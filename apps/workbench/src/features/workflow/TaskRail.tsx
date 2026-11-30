@@ -9,6 +9,7 @@ import { cognitionSummary } from "../../shared/workStatusPresentation";
 import { taskSorts, type TaskListView } from "./taskExperience";
 import { kindFilterLabels, rowMeta, sortLabels, stateFilterLabels } from "./taskListModel";
 import type { TaskListRead } from "./useTaskList";
+import { MilestoneFilterLine, type MilestoneFilter } from "./MilestoneFilterLine";
 
 export function TaskListNotices({ list, query = "", compact = false }: { list: TaskListRead; query?: string; compact?: boolean }) {
   const line = compact ? "text-caption" : "text-label";
@@ -45,15 +46,17 @@ export function ListFooter({ list, matched }: { list: TaskListRead; matched: num
 /** Why the visible list is empty: never "no tasks" while unread pages remain or the project has tasks. */
 export function emptyListText(list: TaskListRead, view: TaskListView): { title: string; reason: string } {
   if (list.hasMore) return { title: "已载入范围内没有匹配任务", reason: "仍有后续页面，可继续载入或搜索全部已读取范围。" };
-  const filtered = !!view.query || view.filter !== "open" || view.kind !== "all" || view.scope !== "all" || !!view.phase;
+  const filtered = !!view.query || view.filter !== "open" || view.kind !== "all" || view.scope !== "all" || !!view.phase || !!view.milestone;
   if (list.openList?.complete && !list.tasks.length && !filtered) return { title: "没有未完成的任务", reason: "未完成的工作已全部读取，现在没有待处理项；切换范围可查看已关闭的任务。" };
   if (list.tasks.length || filtered) return { title: "没有匹配项", reason: "可以调整筛选，查看其他状态的工作。" };
   return { title: "还没有任务", reason: "可以创建一项有明确正文与验收条件的工作，或请智能体登记。" };
 }
 
-export function TaskRail({ list, view, onView, selectedId, linkFor }: {
+export function TaskRail({ list, view, onView, selectedId, linkFor, milestone }: {
   list: TaskListRead; view: TaskListView; onView(next: Partial<TaskListView>): void;
   selectedId: string | null; linkFor(taskId: string): string;
+  /** The milestone the list is narrowed to (`?milestone=`), named. */
+  milestone?: MilestoneFilter | null;
 }) {
   const listRef = React.useRef<HTMLDivElement>(null);
   // Keep the selected row in sight when a task opens from elsewhere (a link, the table, back navigation).
@@ -94,7 +97,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor }: {
       </Button>)}
     </div>
     <div className="grid grid-cols-2 gap-1.5">
-      <Select compact aria-label="任务状态筛选" value={view.filter} onChange={event => onView({ filter: event.target.value, phase: "" })}>
+      <Select compact aria-label="任务状态筛选" value={view.filter} onChange={event => onView({ filter: event.target.value, phase: "", milestone: "" })}>
         {Object.entries(stateFilterLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </Select>
       <Select compact aria-label="任务类型筛选" value={view.kind} onChange={event => onView({ kind: event.target.value })}>
@@ -106,6 +109,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor }: {
     </Select>
     {sorted && <p className="px-1 text-caption text-muted-foreground" data-sort-scope="">
       按{sortLabels[view.sort]}排序作用于{list.openList ? "全部未完成的" : "已载入的"} {list.tasks.length} 项{list.hasMore ? "，后续页尚未载入" : ""}；没有这项数据的任务排在最后。</p>}
+    {milestone && <MilestoneFilterLine filter={milestone} className="px-1" />}
     <TaskListNotices list={list} query={view.query.trim()} compact />
     {selectedId && !list.loading && list.tasks.some(task => task.id === selectedId) && !list.visible.some(task => task.id === selectedId) &&
       <p className="px-1 text-caption text-muted-foreground">打开的任务不在当前筛选结果中。</p>}
@@ -122,7 +126,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor }: {
         <ul className="-ml-[18px] -mr-3 flex flex-col gap-0.5">{cognition.map(task => row(task, list.statuses[task.id] ? cognitionSummary(list.statuses[task.id]!).title : task.title))}</ul>
       </CollapsibleRow>}
       {empty && <EmptyState className="px-4 py-3" {...emptyListText(list, view)}
-        action={<Button size="compact" onClick={() => onView({ query: "", filter: "open", kind: "all", scope: "all", phase: "" })}>清除筛选</Button>} />}
+        action={<Button size="compact" onClick={() => onView({ query: "", filter: "open", kind: "all", scope: "all", phase: "", milestone: "" })}>清除筛选</Button>} />}
     </div>
     {!list.loading && !list.firstError && <div className="flex items-center gap-2 px-1 text-caption text-muted-foreground">
       <ListFooter list={list} matched={list.visible.length} />

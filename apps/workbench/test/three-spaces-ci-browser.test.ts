@@ -61,7 +61,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       assert.equal(await spaceBar(page, width).getByRole("link", { name: /待我处理|智能体/ }).count(), 0, `${width}: 待我处理 and 智能体 are no longer spaces`);
       if (width < 760) await spaceBar(page, width).getByRole("button", { name: "我的：账号与设置" }).waitFor();
       const navigation = await sections(page, width, "今天");
-      assert.deepEqual(await entries(navigation), ["总览*", "目标与阶段", "待我处理", "结果未知的操作"], `${width}: 今天's sections`);
+      assert.deepEqual(await entries(navigation), ["总览*", "待我处理", "结果未知的操作"], `${width}: 今天's sections (目标与里程碑 takes no place since step 4)`);
       assert.match(await navigation.getByRole("link", { name: /^待我处理/ }).innerText(), /3 件等你处理/, `${width}: the same count on the entry that lists them`);
       assert.equal(await page.getByRole("button", { name: "运转" }).count(), 0, `${width}: no folded 运转 group`);
       assert.equal(await page.evaluate(() => document.querySelectorAll("aside[aria-label=项目导航] ul ul").length), 0, `${width}: one level of sections`);

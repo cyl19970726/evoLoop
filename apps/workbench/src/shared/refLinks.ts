@@ -22,7 +22,7 @@ export function refHits(text: string): RefHit[] {
 }
 
 export type RefAnswer = { kind: "one"; match: JumpMatch } | { kind: "many" } | { kind: "none" };
-const kindLabel: Record<JumpObjectKind, string> = { task: "任务", document: "文档", session: "智能体", stage: "阶段", schedule: "日程", delivery: "交付" };
+const kindLabel: Record<JumpObjectKind, string> = { task: "任务", document: "文档", session: "智能体", stage: "里程碑", schedule: "日程", delivery: "交付" };
 /** Where a resolved candidate lands, and what hovering it says. `null`: stays text. */
 export function refTarget(projectId: string, key: string, answer: RefAnswer | undefined): { href: string; description: string } | null {
   if (!answer || answer.kind === "none") return null;

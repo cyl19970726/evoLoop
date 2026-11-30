@@ -168,6 +168,8 @@ export const stages = {
   s1: { id: id(700), goal: "g1", deliverable: "新版任务与文档页", state: "active", version: 2 },
   s2: { id: id(701), goal: "g1", deliverable: "试用反馈", state: "reviewed", version: 3 },
   s3: { id: id(702), goal: "g2", deliverable: "对外说明初稿", state: "proposed", version: 1 },
+  // Accepted, and no Task works towards it: the 里程碑 table says 没人在推 (step 4).
+  s4: { id: id(703), goal: "g1", deliverable: "分工按负载收紧", state: "active", version: 1 },
 };
 export const goals = {
   g1: { id: id(710), outcome: "让试用团队每天用上新版工作台" },
@@ -307,7 +309,9 @@ export function stageProjection() {
   const s2 = entry("s2", { inMainTable: false, status: "partially_achieved", statusLabel: "部分达成", tasks: { inProgress: 0, blocked: 0, notStarted: 0, closed: 1, total: 1 },
     latestReview: { id: id(720), adopted: "每天打开工作台的人变多", rejected: "提醒能代替使用", gap: "缺少周末数据", nextChoice: "stop", createdAt: ago(60 * 30) } });
   const s3 = entry("s3", { shortName: "团队试用", dueOn: "2026-12-09", checkMethod: "接入第二个项目并跑通第一个任务。", status: "not_accepted", statusLabel: "未接受" });
-  return { asOf: ago(0), today: "2026-11-23", timeZone: "UTC", stages: [s1, s2, s3], tasksNoStage: { unowned: 1, declared: 1 }, currentStageId: s1.id, currentNote: null };
+  const s4 = entry("s4", { shortName: "分工按负载收紧", dueOn: "2026-12-07", checkMethod: "接不到活的智能体关掉，连续三天空等的职责重新分配；由验收者写结论。",
+    ladderKeys: ["M1"], status: "accepted_no_tasks", statusLabel: "已接受还没有任务" });
+  return { asOf: ago(0), today: "2026-11-23", timeZone: "UTC", stages: [s1, s2, s3, s4], tasksNoStage: { unowned: 1, declared: 1 }, currentStageId: s1.id, currentNote: null };
 }
 export const ladder = () => ({ available: true, source: { commit: "0000000000000000000000000000000000000000" }, levels: [
   { key: "M0", name: "最小闭环", status: "已完成：任务、交付、验收各有记录", evidenceStages: [] },

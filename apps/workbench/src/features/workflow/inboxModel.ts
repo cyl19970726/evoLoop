@@ -108,7 +108,7 @@ export function shellInboxCount(badge: InboxBadge): number | null {
 
 /** 待我决定: what each kind of item is called, and the page that decides it (a request is answered right in the row). */
 export const decisionKindText: Record<DecisionItem["kind"], string> = {
-  role_proposal: "职责提案", stage_proposal: "阶段提案", task_question: "任务讨论里的问题", decision_request: "请你确认",
+  role_proposal: "职责提案", stage_proposal: "里程碑提案", task_question: "任务讨论里的问题", decision_request: "请你确认",
 };
 const blank = (value: string | null | undefined) => !value || !value.trim();
 /**
@@ -118,7 +118,7 @@ const blank = (value: string | null | undefined) => !value || !value.trim();
 export function decisionLinkProblem(item: DecisionItem): string | null {
   switch (item.kind) {
     case "role_proposal": return blank(item.roleId) ? "这条职责提案没有带职责编号，无法直接打开；请到职责页按标题查找。" : null;
-    case "stage_proposal": return blank(item.stageId) ? "这条阶段提案没有带阶段编号，无法直接打开；请到目标与阶段页按标题查找。" : null;
+    case "stage_proposal": return blank(item.stageId) ? "这条里程碑提案没有带里程碑编号，无法直接打开；请到目标与里程碑页按标题查找。" : null;
     case "task_question":
       return blank(item.taskId) ? "这个问题没有带任务编号，无法直接打开。"
         : blank(item.discussionId) ? "这个问题没有带讨论编号，无法定位到那条讨论；请到该任务的协作里查找。"

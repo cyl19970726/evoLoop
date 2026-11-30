@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StageProjection, StageProjectionStage } from "@evoloop/contracts/stage-projection";
-import { dueCell, groupTasks, isCurrent, isUnowned, ladderHeading, ladderMarks, stageLabel, overdueNote, stageName, stageRows, taskCell, unownedLine } from "../src/features/stages/stagesPresentation.ts";
+import { dueCell, groupTasks, isCurrent, isUnowned, stageLabel, overdueNote, stageName, stageRows, taskCell, unownedLine } from "../src/features/stages/stagesPresentation.ts";
 
 const zero = { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
 const stage = (id: string, extra: Partial<StageProjectionStage> = {}) => ({ id, shortName: null, dueOn: null, inMainTable: true, tasks: zero, ...extra }) as unknown as StageProjectionStage;
@@ -39,9 +39,9 @@ test("the overdue note names the time zone and the day it counted", () => {
   assert.equal(overdueNote(projection([], null)), "按 Asia/Tashkent 的 2026-12-03 算");
 });
 test("the unassigned line never says zero when there are some, and says when the read was partial", () => {
-  assert.equal(unownedLine(3, { items: 10, complete: true }), "3 项未关闭任务未归属阶段");
+  assert.equal(unownedLine(3, { items: 10, complete: true }), "3 项未关闭任务未归属里程碑");
   assert.match(unownedLine(3, { items: 10, complete: false }), /已读 10 项，未读全/);
-  assert.equal(unownedLine(0, null), "没有未归属阶段的未关闭任务");
+  assert.equal(unownedLine(0, null), "没有未归属里程碑的未关闭任务");
 });
 test("tasks group as 进行/卡住/未开始/已关闭 and empty groups are left out", () => {
   const groups = groupTasks([{ phase: "running", taskState: "in_progress" }, { phase: "blocked", taskState: "in_progress" }, { phase: "x", taskState: "closed" }] as never);
@@ -53,12 +53,6 @@ test("only open Tasks the service marks unassigned go in the unassigned area", (
   assert.equal(isUnowned({ taskState: "closed", stageOwnership: { state: "unassigned", reason: null } } as never), false);
   assert.equal(isUnowned({ taskState: "todo", stageOwnership: { state: "none", reason: "x" } } as never), false);
   assert.equal(isUnowned({ taskState: "todo" } as never), false);
-});
-test("the folded ladder row names each level by its number; only a level with no status carries a mark (未登记)", () => {
-  const level = (key: string, status: string | null) => ({ key, name: key, status, evidenceStages: [] });
-  const marks = ladderMarks({ available: true, source: { commit: null }, levels: [level("M0", "旧机上任务、交付、验收各有记录，共三十个字以上的整句说明"), level("M0.5", null), level("M1", "10-30 以来每天都有一份验收结论，已连续多日"), level("M2", "进行中"), level("M3", "未开始，没有证据"), level("M4", "常驻主机已运行，三十个字以上的整句说明")] } as never);
-  assert.deepEqual(marks.map(mark => [mark.key, mark.registered]), [["M0", true], ["M0.5", false], ["M1", true], ["M2", true], ["M3", true], ["M4", true]]);
-  assert.equal(ladderHeading({ available: true, source: { commit: null }, levels: marks.map(mark => ({ key: mark.key })) } as never), "验证阶梯 · 6 级");
 });
 test("a stage without a short name keeps the first line of its text, without the 名称： label", () => {
   assert.equal(stageName({ id: "12345678-aaaa", shortName: null }, "名称：旧阶段的名字\n交付：x"), "旧阶段的名字");

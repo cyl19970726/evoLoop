@@ -36,15 +36,15 @@ export type ReceiptOrigin =
   | { kind: "object"; id: string; candidates: readonly OriginKind[] }
   | { kind: "area"; area: OriginArea | null };
 
-export const originKindLabel: Record<OriginKind, string> = { task: "任务", document: "文档", goal: "目标", stage: "阶段", discussion: "分工讨论" };
+export const originKindLabel: Record<OriginKind, string> = { task: "任务", document: "文档", goal: "目标", stage: "里程碑", discussion: "分工讨论" };
 export const originAreaLabel: Record<OriginArea, string> = {
   agents: "智能体", runtime: "设置 › 运行与接入", roles: "团队 › 职责", schedules: "日程", evaluations: "评价与后果",
-  repository: "仓库规范", work: "任务列表", documents: "过程文档", journey: "目标与阶段", discussions: "团队 › 分工讨论",
+  repository: "仓库规范", work: "任务列表", documents: "过程文档", journey: "目标与里程碑", discussions: "团队 › 分工讨论",
 };
 /** The kind of thing an area holds, for “回执没有记下是哪个…”. */
 const areaThing: Record<OriginArea, string> = {
   agents: "智能体", runtime: "运行", roles: "职责", schedules: "日程", evaluations: "评价", repository: "来源",
-  work: "任务", documents: "文档", journey: "目标或阶段", discussions: "讨论",
+  work: "任务", documents: "文档", journey: "目标或里程碑", discussions: "讨论",
 };
 
 const startsWith = (type: string, ...prefixes: string[]) => prefixes.some(prefix => type.startsWith(prefix));

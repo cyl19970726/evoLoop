@@ -133,7 +133,7 @@ test("a prepare baseline follows the goal version, stage version, task revision 
   assert.deepEqual(changedParts(seen, prepareBaseline(choices, selection)), []);
   const moved = { goals: [{ ...goal, version: 3 }], stages: [{ ...stage, version: 2 }], tasks: [{ ...task, currentRevisionId: id(40) }],
     documents: [{ ...adopted, adoptedRevisionId: id(41) }, draft] };
-  assert.deepEqual(changedParts(seen, prepareBaseline(moved, selection)), ["目标版本", "阶段版本", "任务修订", "采纳文档的修订"]);
+  assert.deepEqual(changedParts(seen, prepareBaseline(moved, selection)), ["目标版本", "里程碑版本", "任务修订", "采纳文档的修订"]);
   assert.match(preparePart({ ...choices, tasks: [] }, "task", selection), /@missing$/, "a picked object that is gone is a change too");
   assert.equal(preparePart(choices, "documents", { ...selection, documentIds: [] }), "");
 });

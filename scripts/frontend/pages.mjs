@@ -3,7 +3,7 @@
 // (true = 1024) opens the right column as a drawer first, with the button `drawerButton` (default 展开右栏). `before` runs before the page loads (e.g. a failing read),
 // `prepare` after it is ready. Names are the file names under docs/assets/frontend-pages/ and stay fixed.
 import { actorId, agentKey, ago, id, projectId, roles } from "./fixture/common.mjs";
-import { docs, tasks, workIndex } from "./fixture/work.mjs";
+import { docs, stages, tasks, workIndex } from "./fixture/work.mjs";
 import { evaluations, knowledge, schedules, timedFocus } from "./fixture/spaces.mjs";
 
 const p = path => `/p/${projectId}/${path}`;
@@ -26,6 +26,8 @@ const plainThree = [1440, 1024, 390];
 const unconfirmedReceipt = { actorId, projectId, taskId: tasks.t1.id, operationId: id(900), commandType: "task.assignment.set", createdAt: ago(12) };
 /** The pointer stays where the login button was; move it off the page so no row is drawn hovered. */
 const restPointer = page => page.mouse.move(0, 0);
+/** The 里程碑 table on 总览 has its rows (its own read, apart from the rest of the page). */
+const milestonesReady = page => page.locator("[data-overview-stages] [data-milestone-row]").first().waitFor();
 
 export const scenes = [
   // Entry: login and the project list; the pages behind the account menu: 项目设置, 结果未知的操作, 仓库规范.
@@ -41,7 +43,18 @@ export const scenes = [
   // 仓库规范 is a part of 项目设置 now; the old address redirects there.
   { name: "repository", path: p("settings"), widths: plainThree, prepare: restPointer,
     ready: both(heading("项目设置", 1), text("登记 Git 固定来源"), text("重启后会变为未配置"), text("design-notes")) },
-  { name: "overview", path: p("overview"), drawer: true, ready: both(heading("项目总览"), text(tasks.t2.title)) },
+  { name: "overview", path: p("overview"), drawer: true, ready: both(heading("项目总览"), text(tasks.t2.title), milestonesReady) },
+  // The 里程碑 table (step 4): the goal line, the time axis, the rows, 没人在推 and the fold; scrolled to the table, the reviewed one opened.
+  { name: "overview-milestones", path: p("overview"), widths: [1440, 390], ready: both(heading("项目总览"), milestonesReady), prepare: async page => {
+    await page.locator("[data-folded-toggle]").click();
+    await page.locator("[data-folded-stages]").waitFor();
+    await restPointer(page);
+    // Centred, so the phone's sticky top bar does not cover the table's first line.
+    await page.locator("[data-overview-stages]").evaluate(node => node.scrollIntoView({ block: "center" }));
+  } },
+  // A milestone's count opens the task list filtered to it.
+  { name: "tasks-milestone", path: p(`work?milestone=${stages.s1.id}`), widths: [1440, 390], prepare: restPointer,
+    ready: both(heading("任务", 1), text("里程碑：首个可用版本"), text(tasks.t2.title)) },
 
   // Tasks: the table view, one task and its five other tabs, a new task.
   { name: "tasks", path: p("work"), drawer: true, ready: both(heading("任务", 1), text(tasks.t2.title)) },
@@ -73,7 +86,7 @@ export const scenes = [
           intervals: round.intervals.map(interval => ({ ...interval, source: { kind: "delivery", id: item.delivery.deliveryId } })) })) } };
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...index, items: index.items.map(mine) }) });
     }) },
-  { name: "journey", path: p("journey"), drawer: true, ready: both(heading("目标与阶段"), text("新版任务与文档页")) },
+  { name: "journey", path: p("journey"), drawer: true, ready: both(heading("目标与里程碑"), text("新版任务与文档页")) },
   { name: "evaluations", path: p("evaluations"), ready: both(heading("评价与后果"), text("只给需求总图")) },
   { name: "evaluation", path: p(`evaluations/${evaluations.id}`), drawer: true, ready: heading("加入固定知识页后，右栏核对是否一次通过？", 1) },
 

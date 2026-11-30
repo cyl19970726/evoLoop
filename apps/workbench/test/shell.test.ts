@@ -16,7 +16,7 @@ const memory = () => { const map = new Map<string, string>(); return { getItem: 
 test("three spaces: 今天, 工作, 团队; every page is in one of them or in the account menu", () => {
   assert.deepEqual(spaces.map(space => spaceLabels[space]), ["今天", "工作", "团队"]);
   const labels = (items: readonly { label: string; optional?: true }[], optional = false) => items.filter(item => !!item.optional === optional).map(item => item.label);
-  assert.deepEqual(labels(todayNavigation), ["总览", "目标与阶段", "待我处理", "结果未知的操作"], "今天 keeps these as sections until they merge into one page");
+  assert.deepEqual(labels(todayNavigation), ["总览", "待我处理", "结果未知的操作"], "今天 keeps these as sections until they merge into one page; 目标与里程碑 takes no place (step 4)");
   assert.deepEqual(labels(workNavigation), ["任务", "文档", "日程"]);
   assert.deepEqual(labels(teamNavigation), ["统筹安排", "职责", "复盘"]);
   assert.deepEqual([...todayNavigation, ...workNavigation, ...teamNavigation].filter(item => item.optional).map(item => item.section), ["knowledge", "discussions"], "only these wait for a backend or records");
@@ -46,7 +46,7 @@ test("three spaces: 今天, 工作, 团队; every page is in one of them or in t
   }
 });
 
-test("the highlighted entry: a task under 任务, a document under 文档, 统筹安排 at both of its addresses, an agent none", () => {
+test("the highlighted entry: a task under 任务, a document under 文档, a milestone under 总览, 统筹安排 at both of its addresses, an agent none", () => {
   const entry = (path: string) => entryOf(parseRoute(`/p/${p}/${path}`));
   assert.equal(entry(`tasks/${id}`), "work");
   assert.equal(entry("tasks/new"), "work");
@@ -54,6 +54,8 @@ test("the highlighted entry: a task under 任务, a document under 文档, 统�
   assert.equal(entry(`documents/${id}`), "documents");
   assert.equal(entry("reviews"), "reviews", "复盘 is its own entry in 团队 again");
   assert.equal(entry("schedules"), "schedules");
+  assert.equal(entry("journey"), "overview", "a milestone's detail is opened from the 里程碑 table on 总览, and highlights it");
+  assert.equal(sectionLabels.journey, "目标与里程碑", "the page keeps its address and is named 目标与里程碑");
   assert.equal(entry("arrangement"), "arrangement");
   assert.equal(entry("sessions"), "arrangement", "/sessions with no agent shows 统筹安排");
   assert.equal(entry(`sessions?session=owned:${id}`), null, "an agent's conversation highlights its row in the directory");

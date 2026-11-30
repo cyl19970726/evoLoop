@@ -10,7 +10,7 @@ import { appendLeaderWorkPage } from "../../shared/leaderWorkLoad";
 import { queryKeys, useProjectPages, useProjectQuery } from "../../shared/query";
 import { visibleWorkGroups, type WorkTaskStatus } from "../../shared/workStatusPresentation";
 import { isMyCurrentWork, matchingProjection, type TaskListView } from "./taskExperience";
-import { isMine, matchesFilters, matchesPhase, sortTasks, sortUsesProjection, taskOfProjection } from "./taskListModel";
+import { isMine, matchesFilters, matchesMilestone, matchesPhase, sortTasks, sortUsesProjection, taskOfProjection } from "./taskListModel";
 
 const pageLimit = 50;
 const autoPageLimit = 10;
@@ -138,7 +138,9 @@ export function useTaskList(projectId: string, view: TaskListView, actorId: stri
 
   // The visible list.
   const inScope = view.scope === "mine" ? filtered.filter(task => isMine(task, projections[task.id], actorId)) : filtered;
-  const scoped = view.phase && view.filter === "open" ? inScope.filter(task => matchesPhase(view.phase, matchingProjection(task, projections[task.id]))) : inScope;
+  const phased = view.phase && view.filter === "open" ? inScope.filter(task => matchesPhase(view.phase, matchingProjection(task, projections[task.id]))) : inScope;
+  // A milestone narrows the open list too: the counts on 总览 are open Tasks, and the open list is read whole from the work index.
+  const scoped = view.milestone && view.filter === "open" ? phased.filter(task => matchesMilestone(view.milestone, matchingProjection(task, projections[task.id]))) : phased;
   const visible = useMemo(() => sortTasks(scoped, view.sort, projections), [scoped, view.sort, projections]);
   const classificationUnavailable = !!statusProblem && !Object.keys(statuses).length;
   const groups = visibleWorkGroups(visible, statuses, classificationUnavailable);

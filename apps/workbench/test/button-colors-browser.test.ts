@@ -68,7 +68,7 @@ test("buttons are ink green, selections are neutral with heavier text, and no ke
     // The disabled button stays translucent as before.
     assert.equal((await colors(page.getByRole("button", { name: "不可用" }).first())).opacity, "0.5", `${mode}: a disabled button is half transparent as before`);
     // Selected row and selected tab: the neutral selected fill, --text at weight 600, no edge bar and no outline.
-    for (const [label, locator] of [["selected row", page.getByRole("button", { name: /阶段一/ })], ["selected tab", page.getByRole("tab", { selected: true }).first()]] as const) {
+    for (const [label, locator] of [["selected row", page.getByRole("button", { name: /里程碑一/ })], ["selected tab", page.getByRole("tab", { selected: true }).first()]] as const) {
       await check(label, locator, "accent-soft", "text");
       const look = await locator.evaluate((el: HTMLElement) => { const st = getComputedStyle(el); return { weight: Number(st.fontWeight), shadow: st.boxShadow }; });
       assert.ok(look.weight >= 600, `${mode} ${label}: weight ${look.weight} ≥ 600`);

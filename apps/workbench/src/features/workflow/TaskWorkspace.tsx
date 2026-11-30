@@ -17,6 +17,8 @@ import { TaskFacts } from "./TaskFacts";
 import { TaskPage } from "./TaskPage";
 import { TaskRail } from "./TaskRail";
 import { TaskTable } from "./TaskTable";
+import { MilestoneFilterLine, type MilestoneFilter } from "./MilestoneFilterLine";
+import { milestoneName, useStageProjection } from "../stages";
 import {
   isMyCurrentWork, narrowLayoutKey, readNarrowLayout, taskListParams, taskListRoute, taskListView, taskRoute, type NarrowTaskLayout, type TaskListView,
 } from "./taskExperience";
@@ -118,13 +120,23 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
     return tab ? `${route}${route.includes("?") ? "&" : "?"}tab=${tab}` : route;
   };
   const tableHref = taskListRoute(projectId, { ...view, selected: selected ?? "" });
+  // The milestone the list is narrowed to, by name: from the stage projection, else from a listed Task that carries it.
+  const projection = useStageProjection(projectId, active && !!view.milestone && view.milestone !== "none");
+  const milestone: MilestoneFilter | null = !view.milestone || view.filter !== "open" ? null : {
+    outside: view.milestone === "none", onClear: () => setView({ milestone: "" }, { push: true }),
+    name: view.milestone === "none" ? "" : (() => {
+      const known = projection.data?.stages.find(stage => stage.id === view.milestone);
+      if (known) return milestoneName(known);
+      return Object.values(list.projections).find(item => item.stage?.stageId === view.milestone)?.stage?.shortName?.trim() || "所选里程碑";
+    })(),
+  };
   const detailHref = selected ? linkFor(selected) : null;
   const tabLink = (id: string) => (tab: TaskSection) => taskId === id && active
     ? taskTabHref(currentPath(), projectId, id, tab, principal.actorId) : linkFor(id, tab);
   const rail = <ContextRailContent><div data-ui="">
     {/* The list page has 新建任务 as its one primary action in the header; the rail offers it only on a task's own page, which has none (docs/frontend/pages/tasks.md). */}
     {taskId && <a href={href(projectId, "create-task")} className="mb-1 flex items-center gap-1.5 rounded-md px-3 py-2 text-label font-medium text-text-secondary no-underline outline-none hover:bg-field/60 hover:text-foreground focus-visible:shadow-[var(--focus-ring)]"><Plus size={15} aria-hidden="true" />新建任务</a>}
-    <TaskRail list={list} view={view} onView={setView} selectedId={selected || null} linkFor={id => linkFor(id)} /></div></ContextRailContent>;
+    <TaskRail list={list} view={view} onView={setView} selectedId={selected || null} linkFor={id => linkFor(id)} milestone={milestone} /></div></ContextRailContent>;
   if (taskId) return <>
     {rail}
     <TaskPage context={context} token={context.token} projectId={projectId} id={taskId} selectedRevision={selectedRevision} refresh={refresh}
@@ -142,6 +154,7 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
         <Button asChild variant="primary" size="compact"><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
       </header>
       <p className="text-label text-text-secondary">批量核对任务的进展、承接与成果。选中一行，右栏显示它的状态、承接、文档与交付；需要推进或调整时，先与相关智能体沟通，再回到这里读回。</p>
+      {milestone && <MilestoneFilterLine filter={milestone} />}
       <TaskTable projectId={projectId} list={list} view={view} selectedId={selected || null} onSelect={id => setView({ selected: id })} onPhase={phase => setView({ phase, ...phase ? { filter: "open" } : {} }, { push: true })} linkFor={linkFor} stacked={stacked} actorId={principal.actorId} />
     </div>
     {selected && <ContextPanelContent><TaskFacts key={selected} context={context} taskId={selected} heading linkForTab={tabLink(selected)}

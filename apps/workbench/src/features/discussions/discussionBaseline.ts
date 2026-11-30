@@ -10,7 +10,7 @@ export type Baseline = Record<string, string>;
 /** The readable name of each part, for “变化的是：…”. */
 export const discussionPartLabels: Readonly<Record<string, string>> = {
   discussion: "讨论版本", package: "登记的交接包", head: "文档当前版", decision: "当前决定", target: "所选对象的修订",
-  goal: "目标版本", stage: "阶段版本", task: "任务修订", documents: "采纳文档的修订",
+  goal: "目标版本", stage: "里程碑版本", task: "任务修订", documents: "采纳文档的修订",
 };
 
 /** The parts whose value differs from what the reader acknowledged, as reader-facing labels. */

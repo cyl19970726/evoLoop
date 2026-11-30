@@ -87,7 +87,7 @@ function ChoiceSample() {
   const [version, setVersion] = React.useState("latest");
   const [confirming, setConfirming] = React.useState(false);
   const [cleared, setCleared] = React.useState(false);
-  const stages = [["s1", "阶段一 · 接入新外壳"], ["s2", "阶段二 · 右栏与抽屉"], ["s3", "阶段三 · 组件收口"]] as const;
+  const stages = [["s1", "里程碑一 · 接入新外壳"], ["s2", "里程碑二 · 右栏与抽屉"], ["s3", "里程碑三 · 组件收口"]] as const;
   const tabs = [["facts", "信息"], ["doc", "对账规则"], ["task", "右栏信息核对"]] as const;
   return <>
     <Row label="文字链接">

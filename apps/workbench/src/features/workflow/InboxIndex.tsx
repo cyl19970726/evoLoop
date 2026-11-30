@@ -77,7 +77,7 @@ export function InboxIndex({ context }: { context: MutationContext; refresh: num
       <DeliveryList projectId={projectId} actorId={actorId} value={deliveries.data} />
     </PageSection> },
     { key: "decisions", label: "待我决定", empty: settledEmpty(decisions, decide?.length), node: <PageSection key="decisions" title="待我决定" action={<span className={mutedText}>{countText(decisions, decide?.length)}</span>}
-      description="等你决定的事：职责提案、阶段提案、任务讨论里指名问你的问题，以及被明确请你确认的事项。每项写明是什么、谁提的、什么时候；打开它的决定位置，或直接在这里答复，决定后从这里消失。">
+      description="等你决定的事：职责提案、里程碑提案、任务讨论里指名问你的问题，以及被明确请你确认的事项。每项写明是什么、谁提的、什么时候；打开它的决定位置，或直接在这里答复，决定后从这里消失。">
       <ReadState read={decisions} what="待我决定" />
       {decide?.length === 0 && <p className="text-small text-text-secondary">当前没有等你决定的事项。</p>}
       {!!decide?.length && <ul aria-label="待我决定" className="flex flex-col">{decide.map(item => <li key={`${item.kind}:${item.id}`}><DecisionRow context={context} item={item} /></li>)}</ul>}

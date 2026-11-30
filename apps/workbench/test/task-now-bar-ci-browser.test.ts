@@ -1,4 +1,4 @@
-// Task 0b60a377: under the task title one "现在" line and one relation bar (阶段 · 来源 · 承接 · 交付 · 依据); the completion conditions are Markdown.
+// Task 0b60a377: under the task title one "现在" line and one relation bar (里程碑 · 来源 · 承接 · 交付 · 依据); the completion conditions are Markdown.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE (EVOLOOP_BROWSER_TEST_REQUIRED=1 in CI). Fixture only: the seven samples of fixture/work.mjs `nowTasks`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -73,21 +73,21 @@ test("the now line and the relation bar say the same five things on every sample
   // (d) nothing registered: the five items are still there, and say so
   s = await open("d");
   await order(s.bar);
-  assert.deepEqual(await Promise.all(["stage", "source", "agent", "delivery", "basis"].map(s.text)), ["阶段 未归属", "来源 未登记", "承接 未登记", "交付 还没有交付", "依据 未登记"]);
+  assert.deepEqual(await Promise.all(["stage", "source", "agent", "delivery", "basis"].map(s.text)), ["里程碑 未归属", "来源 未登记", "承接 未登记", "交付 还没有交付", "依据 未登记"]);
   assert.match(await s.now.innerText(), /等Leader[\s\S]*最新验收：还没有验收结论/);
 
   // (e) made by a schedule: opened by its own address, the source links back to that schedule
   s = await open("e");
   assert.match(await s.text("source"), /^来源 日程 每日验收巡检$/);
   assert.equal(await s.bar.locator('[data-relation="agent"] a').count(), 1);
-  assert.match(await s.text("stage"), /^阶段 不属于阶段（/);
-  assert.doesNotMatch(await s.text("stage"), /不属于阶段（不属于阶段/);
+  assert.match(await s.text("stage"), /^里程碑 不属于里程碑（/);
+  assert.doesNotMatch(await s.text("stage"), /不属于里程碑（不属于/);
   await s.bar.locator('[data-relation="source"] a').click();
   await page.waitForURL(/\/schedules\?schedule=/);
 
   // (f) a daily-repeat series member: the source is the series' previous task
   s = await open("f");
-  assert.equal(await s.text("stage"), "阶段 不属于阶段（日程例行）", "a reason that already says 不属于阶段 is shown once");
+  assert.equal(await s.text("stage"), "里程碑 不属于里程碑（日程例行）", "a reason that already says 不属于阶段 (the service's word) is shown once, in the interface's word");
   assert.equal(await s.text("source"), "来源 系列的上一份");
   assert.equal(await s.bar.locator('[data-relation="source"] a').getAttribute("href"), `/p/${projectId}/tasks/${nowTasks.a.id}`);
 

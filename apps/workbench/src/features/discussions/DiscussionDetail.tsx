@@ -59,7 +59,7 @@ function TargetLink({ target, choices, projectId }: { target: DiscussionTarget; 
     {nameOr(choices?.documents.find(item => item.id === target.id)?.title, "文档", reading)}</a>;
   if (target.kind === "role") return <a className={link} href={`${project(projectId)}/roles?role=${id}`}>
     {nameOr(choices?.roles.find(item => item.id === target.id)?.proposal.title, "职责", reading)}</a>;
-  return <a className={link} href={`${project(projectId)}/journey`}>{nameOr(choices?.stages.find(item => item.id === target.id)?.deliverable, "阶段", reading)} · 第 {target.version} 版</a>;
+  return <a className={link} href={`${project(projectId)}/journey`}>{nameOr(choices?.stages.find(item => item.id === target.id)?.deliverable, "里程碑", reading)} · 第 {target.version} 版</a>;
 }
 
 function usePackage(projectId: string, documentId: string, revisionId: string, enabled = true) {
@@ -186,7 +186,7 @@ export function DiscussionDetail({ context, record, events, choices, choicesLoad
         {!head.data && head.isError && <li>文档当前修订：暂不可读取，无法判断</li>}
       </>}
       {record.goal && <li>目标 <code className={code}>{record.goal.id}</code> · 第 {record.goal.version} 版</li>}
-      {record.stage && <li>阶段 <code className={code}>{record.stage.id}</code> · 第 {record.stage.version} 版</li>}
+      {record.stage && <li>里程碑 <code className={code}>{record.stage.id}</code> · 第 {record.stage.version} 版</li>}
       {record.task && <li>任务 <code className={code}>{record.task.id}</code> · 修订 <code className={code}>{record.task.revisionId}</code></li>}
       {record.adoptedDocuments.map(item => <li key={item.documentId}>采纳文档 <code className={code}>{item.documentId}</code> · 修订 <code className={code}>{item.revisionId}</code></li>)}
       {record.collaboration && <>
@@ -289,7 +289,7 @@ export function DiscussionDetail({ context, record, events, choices, choicesLoad
     <ContextPanelContent><div className="flex flex-col">
       <RailBlock title="讨论依据">
         {record.goal && <Fact label="目标">{goal ? goal.outcome : choicesLoading ? "正在读取目标名称" : "目标名称暂不可读"} · 第 {record.goal.version} 版</Fact>}
-        {record.stage && <Fact label="阶段"><a className={link} href={`${project(projectId)}/journey`}>{nameOr(stage?.deliverable, "阶段", choicesLoading)}</a> · 第 {record.stage.version} 版</Fact>}
+        {record.stage && <Fact label="里程碑"><a className={link} href={`${project(projectId)}/journey`}>{nameOr(stage?.deliverable, "里程碑", choicesLoading)}</a> · 第 {record.stage.version} 版</Fact>}
         {record.task && <Fact label="任务"><a className={link} href={`${project(projectId)}/tasks/${encodeURIComponent(record.task.id)}?revision=${encodeURIComponent(record.task.revisionId)}`}>{nameOr(task?.title, "任务", choicesLoading)}</a></Fact>}
         <Fact label="已采纳文档">{record.adoptedDocuments.length === 0 ? "没有固定已采纳文档。"
           : <ul className="flex flex-col gap-1">{record.adoptedDocuments.map(item => <li key={item.documentId}>

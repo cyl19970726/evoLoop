@@ -1,5 +1,5 @@
-// The overview's version line (⑥, docs/frontend/pages/overview.md): one folded sentence, the version card inside. The 阶段 block (features/stages) is
-// placed by ProjectContext itself, in DOM order, so the phone and the wide screen read the same order. The version comes from GET /api/version.
+// The overview's version line (⑥, docs/frontend/pages/overview.md): one folded sentence, the version card inside (it moves into the settings menu in step 5).
+// The 里程碑 table (features/stages, MilestoneBoard) is placed by ProjectContext itself. The version comes from GET /api/version.
 import { api, errorText } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { versionView } from "./milestonesPresentation";
