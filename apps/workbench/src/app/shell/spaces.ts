@@ -1,7 +1,7 @@
 // Where the reader is: the space (outer rail), the section (inner rail) and the page. Pure, so the rails, the
 // mobile tab bar and the tests agree. Labels follow docs/frontend/principles.md (界面用语): Session → 智能体.
 // The three spaces are DEC-057 (docs/frontend/core-layout-design.md): 今天, 工作, 团队.
-import { href, type Route, type Section } from "../../shared/routes";
+import { href, parseRoute, type Route, type Section } from "../../shared/routes";
 
 export type Space = "today" | "work" | "team";
 /** The outer rail and the narrow tab bar, in order. */
@@ -128,10 +128,15 @@ export function rememberSpace(store: Store | null, actorId: string, projectId: s
   try { store?.setItem(memoryKey(actorId, projectId, space), path); } catch { /* memory is a convenience */ }
 }
 
+/**
+ * Where a space's link points. A saved address is used only if it still belongs to that space: the key
+ * `evoloop:space:…:work` is the same one the earlier two-space shell wrote, which kept 总览, 职责, 运行与接入 and
+ * 项目设置 under 工作. A tab reloaded onto this version must not send 工作 to another space's page.
+ */
 export function spaceHref(store: Store | null, actorId: string, projectId: string, space: Space): string {
   try {
     const saved = store?.getItem(memoryKey(actorId, projectId, space));
-    if (saved?.startsWith(`/p/${projectId}/`)) return saved;
+    if (saved?.startsWith(`/p/${projectId}/`) && spaceOf(parseRoute(saved)) === space) return saved;
   } catch { /* fall back to the space's home */ }
   return spaceHome(projectId, space);
 }

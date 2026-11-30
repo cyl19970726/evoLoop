@@ -125,7 +125,24 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     }
   }
 
-  // 5. Every old address opens its page or its new place, in the right space; none says 找不到这个页面.
+  // 5. A count that cannot be read is a question mark, never a number: on 今天 (rail and tab bar) and on the 待我处理 entry.
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+    const page = await context.newPage();
+    await page.route("**/decisions-for-me", (route: any) => route.fulfill({ status: 500, json: { code: "X", message: "boom" } }));
+    await page.goto(`${fixture.base}${root}/overview`); await login(page);
+    const today = spaceLinks(page, width).first();
+    await today.locator("[data-count=unknown]").waitFor({ timeout: 30000 }); // the read is tried again before it counts as failed
+    const said = await today.innerText();
+    assert.match(said, /等你处理的数目待核对/, `${width}: 今天 says the count is to be checked`);
+    assert.doesNotMatch(said.replace(/数目待核对/g, ""), /\d/, `${width}: no number on 今天 while a part cannot be read`);
+    const entry = (await sections(page, width, "今天")).getByRole("link", { name: /^待我处理/ });
+    await entry.locator("[data-count=unknown]").waitFor();
+    assert.doesNotMatch(await entry.innerText(), /\d/, `${width}: no number on the 待我处理 entry either`);
+    await context.close();
+  }
+
+  // 6. Every old address opens its page or its new place, in the right space; none says 找不到这个页面.
   const lands: Array<[path: string, landing: RegExp, space: string | null, hash?: string]> = [
     ["", /\/p\/[^/]+$/, "today"], ["/overview", /\/overview$/, "today"], ["/journey", /\/journey$/, "today"], ["/inbox", /\/inbox$/, "today"], ["/operations", /\/operations$/, "today"],
     ["/work", /\/work(\?|$)/, "work"], ["/documents", /\/documents$/, "work"], ["/documents?kind=organization_review", /\/documents\?kind=organization_review$/, "work"],
@@ -146,7 +163,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     assert.equal(current, space ?? "today", `${path || "/"} is shown in ${space ?? "the space a fresh page starts in"}`);
     assert.deepEqual(errors, [], `${path || "/"}: no page error`); await context.close();
   }
-  // 6. 仓库规范 reads inside 项目设置; 复盘 is still a filter of 文档 as well; /sessions with no agent shows 统筹安排 and marks its entry.
+  // 7. 仓库规范 reads inside 项目设置; 复盘 is still a filter of 文档 as well; /sessions with no agent shows 统筹安排 and marks its entry.
   {
     const settings = await open(1440, 900, `${root}/settings`);
     await settings.page.getByRole("heading", { name: "仓库规范", exact: true }).waitFor();

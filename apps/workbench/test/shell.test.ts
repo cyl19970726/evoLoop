@@ -102,6 +102,21 @@ test("each space reopens where the reader left it, only inside the same project"
   assert.equal(spaceHref(store, "reader", p, "team"), `/p/${p}/sessions?session=owned:${id}`);
 });
 
+test("an address the two-space shell kept under 工作 is not where a space reopens now", () => {
+  // The earlier shell wrote 总览, 目标与阶段, 职责, 运行与接入 and 项目设置 under the same `…:work` key (and 统筹安排 under `…:agents`).
+  for (const old of ["overview", "journey", `roles?role=${id}`, "runtime", "settings", "collaboration", "schedules"]) {
+    const store = memory();
+    store.setItem(`evoloop:space:reader:${p}:work`, `/p/${p}/${old}`);
+    const expected = spaceOf(parseRoute(`/p/${p}/${old}`)) === "work" ? `/p/${p}/${old}` : `/p/${p}/work`;
+    assert.equal(spaceHref(store, "reader", p, "work"), expected, `${old} under the old 工作 key`);
+  }
+  const store = memory();
+  store.setItem(`evoloop:space:reader:${p}:today`, `/p/${p}/tasks/${id}`);
+  store.setItem(`evoloop:space:reader:${p}:team`, `/p/${p}/runtime`);
+  assert.equal(spaceHref(store, "reader", p, "today"), `/p/${p}/overview`, "a saved address of another space falls back to the space's home");
+  assert.equal(spaceHref(store, "reader", p, "team"), `/p/${p}/arrangement`);
+});
+
 test("在中间打开 closes the tab of the object the center now reads, and the column shows 信息", () => {
   const tab = (key: string, href?: string): PanelObject => ({ id: key, title: key, ...(href ? { href } : {}), render: () => null });
   const doc = tab("document:d@r", `/p/${p}/documents/d?revision=r`);
