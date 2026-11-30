@@ -30,17 +30,20 @@ test("old team links open their current place; a managed agent stays in 运行�
   // Task 0f8c7a15: 统筹安排 has its own address; the directory's old 动态 link moves, every other /sessions address stays.
   assert.equal(legacyTeamAddress("/p/a/sessions?view=flow"), null, "统筹安排 now opens at /sessions while no agent is selected, 动态 view included");
   assert.equal(legacyTeamAddress("/p/a/sessions"), null, "the agents home stays at /sessions");
-  // The navigation cleanup: 组织复盘 is the 复盘 filter of 文档, 仓库规范 a part of 项目设置.
-  assert.equal(legacyTeamAddress("/p/a/reviews"), "/p/a/documents?kind=organization_review");
-  assert.equal(legacyTeamAddress("/p/a/reviews/"), "/p/a/documents?kind=organization_review");
+  // 仓库规范 is a part of 项目设置. 组织复盘 is 团队 › 复盘 again (DEC-057): its address opens the page and is not rewritten.
+  assert.equal(legacyTeamAddress("/p/a/reviews"), null);
+  assert.equal(legacyTeamAddress("/p/a/reviews/"), null);
+  assert.equal(parseRoute("/p/a/reviews").section, "reviews");
   assert.equal(legacyTeamAddress("/p/a/repository"), "/p/a/settings#settings-repository");
   assert.equal(legacyTeamAddress(`/p/a/sessions?session=owned%3A${id}&view=flow`), null, "an agent link keeps its address");
   assert.equal(parseRoute("/p/a/arrangement").section, "arrangement");
   assert.equal(parseRoute("/p/a/arrangement?view=flow").section, "arrangement");
-  assert.equal(spaceOf(parseRoute("/p/a/arrangement")), "agents", "统筹安排 belongs to the agents space (the page while no agent is selected)");
-  assert.equal(spaceOf(parseRoute("/p/a/sessions")), "agents", "the directory belongs to the agents space");
-  assert.equal(spaceOf(parseRoute(`/p/a/runtime?session=${id}`)), "work", "运行与接入 belongs to the work space");
-  assert.equal(spaceOf(parseRoute(`/p/a/runtime?session=owned:${id}`)), "agents");
+  assert.equal(spaceOf(parseRoute("/p/a/arrangement")), "team", "统筹安排 belongs to 团队");
+  assert.equal(spaceOf(parseRoute("/p/a/sessions")), "team", "the directory belongs to 团队");
+  assert.equal(spaceOf(parseRoute("/p/a/roles")), "team", "职责 belongs to 团队");
+  assert.equal(spaceOf(parseRoute("/p/a/reviews")), "team", "复盘 belongs to 团队");
+  assert.equal(spaceOf(parseRoute(`/p/a/runtime?session=${id}`)), null, "运行与接入 opens from the account menu and belongs to no space");
+  assert.equal(spaceOf(parseRoute(`/p/a/runtime?session=owned:${id}`)), "team");
 });
 
 test("established and trial roles group by class; proposals and closed roles come last", () => {

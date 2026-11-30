@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, LayoutDashboard, Plus, Search } from "lucide-react";
+import { ChevronDown, Plus, Search } from "lucide-react";
 import { AgentAvatar, Button, IconButton, Sheet, SheetContent, SheetDescription, SheetTitle, StatusTag, cn } from "@evoloop/ui";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import { href } from "../../shared/ui/shared";
@@ -11,14 +11,13 @@ import { useProjectQuery } from "../../shared/query";
 import { runtimeClient } from "../../shared/runtimeClient";
 import { useSessionDirectoryGroup, type DirectoryMembership } from "./useSessionDirectoryGroup";
 import { agentRowStatus } from "./sessionStatusPresentation";
-import { groupSessionsByClass, sessionClassLabel, type SessionClass } from "./sessionDirectoryPresentation";
+import { groupSessionsByClass, sessionClassLabel, sessionClassOrder } from "./sessionDirectoryPresentation";
 
 /** A link to one agent; `from` (the page of this project it is opened from, the reader, optionally that page's name)
  * gives the agent page its way back (shared/returnLink.ts). */
 export const sessionHref = (projectId: string, key: string, from?: ReturnFrom | null) =>
   withReturn(`${href(projectId, "sessions")}?${new URLSearchParams({ session: key })}`, from);
 
-const classOrder: SessionClass[] = ["business", "system", "unclassified"];
 export interface SessionNavigationState {
   query: string;
   historyOpen: boolean;
@@ -127,12 +126,8 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
       }))} />
       <IconButton label="连接或建立智能体" icon={<Plus size={16} />} compact onClick={() => setConnectOpen(true)} />
     </label>
-    {/* 统筹安排 is a team page now (Task 0f8c7a15): the directory only points to it. */}
-    <a href={href(projectId, "arrangement")} onClick={onNavigate} data-arrangement-entry=""
-      className={cn("flex items-center gap-2.5 rounded-lg px-3 py-2 text-text-secondary hover:bg-selected focus-visible:shadow-[var(--focus-ring)] outline-none")}>
-      <LayoutDashboard size={18} aria-hidden="true" />统筹安排
-      {totals && <span className="ml-auto text-caption text-muted-foreground" title="目录里的智能体总数，含历史与待归类">共 {totals.current + totals.historical + totals.unclassified} 个智能体</span>}
-    </a>
+    {/* 统筹安排 is the section entry above the directory (团队 › 统筹安排); the directory keeps only its total. */}
+    {totals && <p className="px-3 py-1 text-caption text-muted-foreground" data-directory-total="" title="目录里的智能体总数，含历史与待归类">共 {totals.current + totals.historical + totals.unclassified} 个智能体</p>}
     {(waitingCount > 0 || onlyWaiting) && <Button variant="ghost" aria-pressed={onlyWaiting} onClick={() => setOnlyWaiting(value => !value)}
       className="session-nav-waiting mx-3 mb-1 h-auto justify-start rounded-md px-2 py-1 text-small font-normal text-primary hover:bg-accent hover:text-primary">
       {onlyWaiting ? `只看等你处理的（${waitingCount}），点此看全部` : `${waitingCount} 个等你处理`}</Button>}
@@ -140,7 +135,7 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     {(searchPending || current.loading && !current.page) && muted("正在读取智能体目录…")}
     <div className="session-nav-group session-nav-current">
       {!current.loading && current.page && current.items.length === 0 && muted("没有匹配的当前智能体。")}
-      {classOrder.map(groupName => {
+      {sessionClassOrder.map(groupName => {
         const entries = grouped[groupName].filter(show);
         if (!entries.length) return null;
         return <div className="session-nav-class flex flex-col gap-0.5" key={groupName}>{groupLabel(`${sessionClassLabel[groupName]} · ${entries.length}`)}{entries.map(item)}</div>;

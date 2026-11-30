@@ -184,7 +184,8 @@ test("overview first screen: the rows, the counts and the links", { skip }, asyn
   await failing.context().close();
   // The numbers agree: ① (without the stalled row) + ② is what the entry says, and the 待我处理 page's own sections add up to the same.
   const agree = await open(1440, 900);
-  const dot = Number((await agree.locator('a[href$="/inbox"]').filter({ hasText: "待我处理" }).first().innerText()).replace(/\D/g, ""));
+  // The entry reads "待我处理 6，6 件等你处理": the number is the first one.
+  const dot = Number((await agree.locator('a[href$="/inbox"]').filter({ hasText: "待我处理" }).first().innerText()).match(/\d+/)?.[0]);
   const inbox = Number((await agree.locator("[data-overview-block=priority] h2").innerText()).replace(/\D/g, "")) - 1 + await agree.locator("[data-overview-block=use] li").count();
   assert.equal(dot, inbox, "the entry's number is ①'s inbox rows plus ②'s rows");
   await agree.locator('a[href$="/inbox"]').filter({ hasText: "待我处理" }).first().click();

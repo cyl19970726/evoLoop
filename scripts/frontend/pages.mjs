@@ -1,6 +1,6 @@
 // The pages the screenshot script renders. Each scene opens one address of the fixture project and waits for content
 // that only appears once its reads are answered. `widths` (default 1440 and 390) are shot as the page opens; `drawer`
-// (true = 1024) opens the right column as a drawer first. `before` runs before the page loads (e.g. a failing read),
+// (true = 1024) opens the right column as a drawer first, with the button `drawerButton` (default 展开右栏). `before` runs before the page loads (e.g. a failing read),
 // `prepare` after it is ready. Names are the file names under docs/assets/frontend-pages/ and stay fixed.
 import { actorId, agentKey, ago, id, projectId, roles } from "./fixture/common.mjs";
 import { docs, tasks, workIndex } from "./fixture/work.mjs";
@@ -61,9 +61,9 @@ export const scenes = [
     ready: both(heading(tasks.t1.title, 1), page => page.getByRole("tab", { name: new RegExp(`^${label}`), selected: true }).waitFor()),
   })),
   { name: "task-new", path: p("tasks/new"), ready: both(heading("新建任务"), text("要做什么")) },
-  // 待我处理 › 待我验收与判断: nothing arranged for the reader, one delivery that waits for the reader's use, one basis
+  // 今天 › 待我处理: nothing arranged for the reader, one delivery that waits for the reader's use, one basis
   // change waiting. Only this scene answers the work index with the reader as the delivery's consumer.
-  { name: "inbox", path: p("inbox"), ready: both(heading("待我验收与判断", 1), text("依据有新版待复核"), text("必须使用才能关闭")),
+  { name: "inbox", path: p("inbox"), ready: both(heading("待我处理", 1), text("依据有新版待复核"), text("必须使用才能关闭")),
     before: page => page.route(/\/work-management\/index\?/, route => {
       const query = new URL(route.request().url()).searchParams;
       if (query.get("view") !== "tasks") return route.fallback();
@@ -94,16 +94,22 @@ export const scenes = [
   // 定时任务 beside the definitions; the link back from a timed Task lands on its item (`?timing=`).
   { name: "schedules-timed", path: p(`schedules?timing=${timedFocus}`), ready: both(heading("日程"), text("定时任务"), text("已停止，不再复制后续时点")) },
 
-  // 统筹安排 under 团队 (the one Leader home), the agent directory page, one agent's conversation.
+  // 团队: 统筹安排 (the one Leader home) with the agent directory below 团队's sections, one agent's conversation.
   { name: "arrangement", path: p("arrangement"), drawer: true, ready: both(heading("统筹安排"), text("前端实现")) },
-  { name: "agents-directory", path: p("sessions"), drawer: true, ready: heading("智能体") },
+  // `/sessions` with no agent shows 统筹安排; the picture is about the directory (system layer first), so on a phone the navigation drawer is opened.
+  { name: "agents-directory", path: p("sessions"), widths: [1440, 390], ready: both(heading("统筹安排"), async page => { if ((page.viewportSize()?.width ?? 1440) >= 760) await page.locator(".session-navigation .session-nav-class").first().waitFor(); }),
+    prepare: async page => {
+      if ((page.viewportSize()?.width ?? 1440) >= 760) return;
+      await page.getByRole("button", { name: "打开项目导航" }).click();
+      await page.locator(".mobile-navigation .session-nav-class").first().waitFor();
+    } },
   // 项目用量 at the foot of 统筹安排, reached the way an agent's reminder links to it (the page scrolls to the anchor).
   { name: "arrangement-usage", path: p("arrangement#project-usage"), ready: both(heading("项目用量"), text("今日与每日上限")) },
-  { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), drawer: true, ready: text("已核对：1024 下右栏默认收起") },
+  { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), drawer: true, drawerButton: "会话详情", ready: text("已核对：1024 下右栏默认收起") },
   // An idle agent with two Tasks in its Session line: 接下来 in order, the second paused. At 390 the column rises from the bottom.
-  { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], ready: text("从这里开始沟通") },
+  { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], drawerButton: "会话详情", ready: text("从这里开始沟通") },
 
-  // Team.
+  // 团队 › 职责, 复盘 and 分工讨论; 运行与接入 and 协作回执 open from the account menu.
   { name: "team-roles", path: p(`roles?role=${roles.dev.id}`), drawer: true, ready: both(heading("功能开发", 1), text("提出依据")) },
   { name: "team-runtime", path: p("runtime"), drawer: true, ready: both(heading("运行与接入"), text("受管智能体")) },
   { name: "team-discussions", path: p("discussions"), drawer: true, ready: heading("分工讨论") },

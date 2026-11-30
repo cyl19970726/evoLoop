@@ -127,7 +127,7 @@ test("jump box and short ids in the address", { skip }, async t => {
   await page.keyboard.press("Escape");
   // The box gives focus back a tick after it is gone; moving focus before that lets the return overwrite it (Task 06868d2a).
   await closed(page);
-  await page.getByRole("link", { name: "智能体" }).first().focus();
+  await page.getByRole("link", { name: "团队", exact: true }).first().focus();
   const focusedLabel = await page.evaluate(() => (document.activeElement as HTMLElement).outerHTML.slice(0, 120));
   assert.match(focusedLabel, /^<a /, "a link had focus before the box opened");
   await page.keyboard.press("Control+k"); await box(page).waitFor();

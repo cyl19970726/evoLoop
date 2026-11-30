@@ -2,6 +2,9 @@ import type { ObservedSession } from "@evoloop/contracts/session-observation";
 
 export type SessionClass = "business" | "system" | "unclassified";
 
+/** The directory's order (DEC-055, DEC-057): the system layer first, the business layer below it, then what is not classified yet. */
+export const sessionClassOrder: readonly SessionClass[] = ["system", "business", "unclassified"];
+
 export const sessionClassLabel: Record<SessionClass, string> = {
   business: "业务智能体",
   system: "系统智能体",

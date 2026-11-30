@@ -12,7 +12,7 @@ import {
 } from "../src/features/settings/operationsPresentation.ts";
 import { checkedNoticeText } from "../src/app/operationNotice.ts";
 import { OperationsPage } from "../src/features/settings/OperationsPage.tsx";
-import { inboxNavigation, sectionLabels } from "../src/app/shell/spaces.ts";
+import { sectionLabels, todayNavigation } from "../src/app/shell/spaces.ts";
 
 // Shared parts written for the automatic JSX runtime expect React in scope under this test loader.
 Object.assign(globalThis, { React: ReactModule });
@@ -23,7 +23,7 @@ const receipt = (commandType: string, taskId = objectId): ReceiptFacts => ({ act
 
 test("the page title is the navigation's name for it", () => {
   assert.equal(operationsTitle, sectionLabels.operations);
-  assert.equal(operationsTitle, inboxNavigation.find(item => item.section === "operations")?.label);
+  assert.equal(operationsTitle, todayNavigation.find(item => item.section === "operations")?.label);
 });
 
 test("the object kind follows from the command type, in the order the receipt keeps IDs", () => {

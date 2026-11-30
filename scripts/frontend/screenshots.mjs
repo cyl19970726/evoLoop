@@ -102,7 +102,8 @@ async function shoot(scene, shot) {
     await scene.ready(page);
     await settle(page, inflight);
     if (shot.drawer) {
-      await page.getByRole("button", { name: "展开右栏" }).click();
+      // Most pages open it with 展开右栏; an agent's page with 会话详情 in its header (`drawerButton`).
+      await page.getByRole("button", { name: scene.drawerButton ?? "展开右栏", exact: true }).filter({ visible: true }).first().click();
       // Below 1100px the right column opens as a sheet (role dialog): from the right, or from the bottom below 760px.
       await page.getByRole("dialog", { name: "右栏" }).waitFor();
       await settle(page, inflight);

@@ -49,11 +49,10 @@ export function parseRoute(path: string): Route {
 export function legacyTeamAddress(path: string): string | null {
   const [pathname = "", query = ""] = path.split("?");
   const parts = pathname.split("/");
-  // The navigation cleanup (Task 34f2a392): 组织复盘 is the 复盘 filter of 文档, 仓库规范 is a part of 项目设置. Both old addresses go there.
-  if ((parts.length === 4 || parts.length === 5 && parts[4] === "") && parts[1] === "p" && parts[2]) {
-    if (parts[3] === "reviews") return `/p/${parts[2]}/documents?kind=organization_review`;
-    if (parts[3] === "repository") return `/p/${parts[2]}/settings#settings-repository`;
-  }
+  // 仓库规范 is a part of 项目设置 (Task 34f2a392): its old address goes there. `/reviews` is its own page again, 团队 › 复盘
+  // (DEC-057); the 复盘 filter of 文档 (`/documents?kind=organization_review`) stays as a filter.
+  if ((parts.length === 4 || parts.length === 5 && parts[4] === "") && parts[1] === "p" && parts[2] && parts[3] === "repository")
+    return `/p/${parts[2]}/settings#settings-repository`;
   // `/p/{project}/runtime` or `/p/{project}/sessions`, or the same with a trailing slash.
   if (!(parts.length === 4 || parts.length === 5 && parts[4] === "") || parts[1] !== "p" || !parts[2] || parts[3] !== "runtime" && parts[3] !== "sessions") return null;
   const params = new URLSearchParams(query);

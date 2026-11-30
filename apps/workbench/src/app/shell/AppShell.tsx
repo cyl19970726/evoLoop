@@ -1,8 +1,8 @@
-// The workbench frame (docs/frontend/layout.md): outer rail for spaces, inner rail for project, sections and the
-// object list, and one raised work panel with the center column and the right column. The frame is built from
+// The workbench frame (docs/frontend/layout.md): outer rail for the three spaces (今天, 工作, 团队), inner rail for
+// project, sections and the object list, and one work panel with the center column and the right column. The frame is built from
 // @evoloop/ui inside [data-ui]. Pages render in the center; the window scrolls the center.
 import * as React from "react";
-import { BriefcaseBusiness, Check, ChevronDown, ChevronRight, ChevronsUpDown, Monitor, Moon, Sun, Inbox, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, Users, Plug, X } from "lucide-react";
+import { Check, ChevronsUpDown, Monitor, Moon, Sun, LogOut, Menu, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plug, ReceiptText, Settings, X } from "lucide-react";
 import {
   CountDot, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
   Button, IconButton, Logo, Notice, PersonAvatar, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, cn, type NoticeTone,
@@ -17,9 +17,10 @@ import { ContextPanelColumn, ContextPanelProvider } from "../../shared/ui/Contex
 import { ContextRailProvider, ContextRailSlot } from "../../shared/ui/ContextRail";
 import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import {
-  inboxNavigation, leafOf, listedEntries, operationsGroupKey, operationsGroupLabel, operationsNavigation, projectInitial, rememberSpace, sectionLabels, spaceHref, spaceLabels,
-  spaceOf, workNavigation, workSectionOf, type NavItem, type Space,
+  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, rememberSpace, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
+  type NavItem, type Space,
 } from "./spaces";
+import { SpaceIcon } from "./SpaceIcon";
 import { serviceErrorCodes } from "../../shared/errorCodes";
 import { registerErrorCodes } from "../../shared/errorPresentation";
 
@@ -45,14 +46,18 @@ const permissionText = (permissions: readonly string[]) =>
 
 export function AppShell(props: AppShellProps) {
   const { route, projectId, actor } = props;
-  const space = spaceOf(route);
+  // A page of the account menu belongs to no space: the frame stays in the space the reader was in (今天 on a fresh load).
+  const own = spaceOf(route);
+  const [stayed, setStayed] = React.useState<Space>(own ?? "today");
+  if (own && own !== stayed) setStayed(own);
+  const space = own ?? stayed;
   const compact = !useMediaQuery("(min-width: 760px)");
   const store = typeof window === "undefined" ? null : window.sessionStorage;
   // The address including quiet rewrites (a list's filter, search or selected row), so each space is remembered as
   // the reader left it and the space links point there.
   const path = React.useSyncExternalStore(onAddressChange, currentPath, currentPath);
   React.useEffect(() => { rememberSpace(store, actor, projectId, parseRoute(path), path); }, [store, actor, projectId, path]);
-  const title = route.section === "sessions" || space === "agents" ? spaceLabels.agents : sectionLabels[route.section];
+  const title = pageLabel(route);
   React.useEffect(() => { document.title = `${title} · ${props.projectTitle || "evoLoop"}`; }, [title, props.projectTitle]);
   // On a phone the top bar already names the page. A page title that says exactly the same (任务 / 过程文档 / 日程 …) is marked, and shown to screen readers only below 760px
   // (the `max-compact:` class on <main>); a title that says more (a task's name, 项目总览 under 总览) stays. Wide screens have no top bar and keep every title (task 4f6c948f).
@@ -113,7 +118,7 @@ export function AppShell(props: AppShellProps) {
     document.getElementById("workspace-main")?.focus({ preventScroll: true });
   };
   const spaceLink = (target: Space) => spaceHref(store, actor, projectId, target);
-  // The 待我处理 dot: what waits for me plus the unconfirmed operations, or 待核对 when the first cannot be counted.
+  // The count on 今天 (and on its 待我处理 entry): what waits for me plus the unconfirmed operations, or 待核对 when the first cannot be counted.
   const inboxDot = props.inboxCount === null ? null : props.inboxCount + props.receiptCount;
   // One object-list slot at a time: the wide rail, or the drawer on narrow screens.
   const railProps = { ...props, space, sessionState, onSessionState: updateSessionState, onNavigate: afterNavigate, compact };
@@ -145,10 +150,9 @@ export function AppShell(props: AppShellProps) {
         className={cn("block compact:grid compact:min-h-dvh", railHidden ? "compact:grid-cols-[68px_minmax(0,1fr)]" : "compact:grid-cols-[68px_264px_minmax(0,1fr)]")}>
         <nav data-ui="" data-shell="rail" aria-label="空间" className="shell-ground sticky top-0 hidden h-dvh flex-col items-center gap-2 py-4 compact:flex">
           <a href="/" aria-label="evoLoop 项目列表" className="mb-4 rounded-lg focus-visible:shadow-[var(--focus-ring)]"><Logo size={36} /></a>
-          <RailLink href={spaceLink("work")} label="工作" selected={space === "work"} icon={<BriefcaseBusiness size={20} />} />
-          <RailLink href={spaceLink("agents")} label="智能体" selected={space === "agents"} icon={<Users size={20} />} />
+          {spaces.map(target => <RailLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={space === target}
+            icon={<SpaceIcon space={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
           <div className="mt-auto flex flex-col items-center gap-2">
-            <RailLink href={spaceLink("inbox")} label="待我处理" selected={space === "inbox"} icon={<Inbox size={20} />} count={inboxDot} />
             <IconButton label={railHidden ? "展开项目导航" : "收起项目导航"} aria-expanded={!railHidden} icon={railHidden ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />} onClick={toggleRail} />
           </div>
         </nav>
@@ -159,35 +163,48 @@ export function AppShell(props: AppShellProps) {
         </div>
       </div>
       <nav data-ui="" data-shell="tabs" aria-label="空间" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-raised pb-[env(safe-area-inset-bottom)] compact:hidden">
-        <TabLink href={spaceLink("work")} label="工作" selected={space === "work"} icon={<BriefcaseBusiness size={20} />} />
-        <TabLink href={spaceLink("agents")} label="智能体" selected={space === "agents"} icon={<Users size={20} />} />
-        <TabLink href={spaceLink("inbox")} label="待我处理" selected={space === "inbox"} icon={<Inbox size={20} />} count={inboxDot} />
+        {spaces.map(target => <TabLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={space === target}
+          icon={<SpaceIcon space={target} filled={space === target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
         <AccountMenu {...props} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="flex-col gap-0.5 rounded-none py-2 text-caption font-normal text-muted-foreground hover:bg-transparent"><PersonAvatar name={actor} size={22} />我的</Button>} />
       </nav>
     </div>
   </ContextPanelProvider></ContextRailProvider>;
 }
 
-function RailLink({ href: target, label, selected, icon, count = 0 }: { href: string; label: string; selected: boolean; icon: React.ReactNode; count?: number | null }) {
+/** What the count beside 今天 and 待我处理 means, for a screen reader and the tooltip: the number alone would read as part of the name. */
+const waitingLabel = (count: number | null) => count === null ? "等你处理的数目待核对" : `${count} 件等你处理`;
+
+interface SpaceLinkProps { href: string; label: string; selected: boolean; icon: React.ReactNode; count?: number | null; countLabel?: string }
+
+/** A count inside a link: the link keeps its own name, and the count is said in words (`label`), not as a bare number after it. */
+function SpaceCount({ count, label, className }: { count: number | null; label?: string | undefined; className: string }) {
+  return <span title={label} className={className}><span aria-hidden="true"><CountDot count={count} /></span><span className="sr-only">，{label}</span></span>;
+}
+
+function RailLink({ href: target, label, selected, icon, count = 0, countLabel }: SpaceLinkProps) {
   return <a href={target} aria-current={selected ? "page" : undefined}
     className={cn("selected-mark relative flex w-[52px] flex-col items-center gap-1 rounded-lg py-2 text-caption text-muted-foreground hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
       selected && "bg-accent font-semibold text-foreground hover:bg-accent")}>
     {icon}{label}
-    {count !== 0 && <CountDot count={count} className="absolute right-2 top-1" />}
+    {count !== 0 && <SpaceCount count={count} label={countLabel} className="absolute right-0.5 top-0.5 flex" />}
   </a>;
 }
 
-function TabLink({ href: target, label, selected, icon, count = 0 }: { href: string; label: string; selected: boolean; icon: React.ReactNode; count?: number | null }) {
+function TabLink({ href: target, label, selected, icon, count = 0, countLabel }: SpaceLinkProps) {
   return <a href={target} aria-current={selected ? "page" : undefined}
     className={cn("selected-mark relative flex flex-col items-center gap-0.5 py-2 text-caption text-muted-foreground", selected && "font-medium text-foreground")}>
     {icon}{label}
-    {count !== 0 && <CountDot count={count} className="absolute right-[22%] top-1" />}
+    {count !== 0 && <SpaceCount count={count} label={countLabel} className="absolute right-[22%] top-1 flex" />}
   </a>;
 }
 
 function ContextRail(props: AppShellProps & { space: Space; sessionState: SessionNavigationState;
   onSessionState(update: (state: SessionNavigationState) => SessionNavigationState): void; onNavigate(): void; inDrawer?: boolean; compact: boolean }) {
   const { route, projectId, space, inDrawer = false, compact } = props;
+  // The two parts of the count 今天 carries, each on the entry that lists them.
+  const counts: SectionCounts = { inbox: { count: props.inboxCount, label: waitingLabel(props.inboxCount) }, operations: { count: props.receiptCount, label: `${props.receiptCount} 项操作结果未确认` } };
+  const sections = <SectionList items={spaceNavigation[space]} route={route} projectId={projectId} onNavigate={props.onNavigate} present={props.presentSections} counts={counts} />;
+  const scrolls = cn("flex-1", !inDrawer && "min-h-0 overflow-y-auto");
   const selectedSession = route.session ? route.session.includes(":") ? route.session : `owned:${route.session}` : undefined;
   // On the wide frame the object list scrolls inside the rail; in the drawer the whole drawer scrolls.
   return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pb-3 pl-1 pr-3 pt-3.5", inDrawer ? "min-h-full pl-3" : "h-full")}>
@@ -203,14 +220,16 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
       {/* 跳到 (Task 5eb93990): an id, an id prefix or a PR number opens the object; ⌘K / Ctrl+K opens the same box anywhere. */}
       <JumpButton className="mb-2" />
     </div>
-    {space === "agents"
-      ? <div className={cn("flex-1", !inDrawer && "min-h-0 overflow-y-auto")}>
+    {/* Each space lists its sections, then the objects of the section on screen: under 统筹安排 and in an agent's
+        conversation that is the agent directory, elsewhere the list the page itself supplies. */}
+    {space === "team" && listsAgents(route)
+      ? <div className={scrolls}>
+        <nav data-ui="" aria-label={`${spaceLabels[space]}分区`} className="mb-3">{sections}</nav>
         <SessionNavigation key={`${props.actor}:${projectId}`} token={props.token} projectId={projectId} selectedId={selectedSession}
           onNavigate={props.onNavigate} state={props.sessionState} onState={props.onSessionState} />
       </div>
-      : <nav data-ui="" aria-label={space === "inbox" ? "待我处理" : "工作分区"} className={cn("flex-1", !inDrawer && "min-h-0 overflow-y-auto")}>
-        <SectionList items={space === "inbox" ? inboxNavigation : workNavigation} route={route} projectId={projectId} onNavigate={props.onNavigate} present={props.presentSections}
-          group={space === "work"} />
+      : <nav data-ui="" aria-label={`${spaceLabels[space]}分区`} className={scrolls}>
+        {sections}
         {(inDrawer || !compact) && <ContextRailSlot className="mt-3 empty:hidden" onNavigate={props.onNavigate} />}
       </nav>}
     <div data-ui="" className="mt-2 flex items-center gap-2.5 border-t border-border px-2 pt-2.5">
@@ -224,39 +243,23 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
   </aside>;
 }
 
-const operationsKey = "evoloop:nav:operations";
-const readOperationsOpen = () => { try { return localStorage.getItem(operationsKey) === "open"; } catch { return false; } };
+type SectionCounts = Partial<Record<Section, { count: number | null; label: string }>>;
 
-function NavLink({ item, route, projectId, onNavigate, nested = false }: { item: NavItem; route: Route; projectId: string; onNavigate(): void; nested?: boolean }) {
-  const current = leafOf(route.section) === item.section;
+function NavLink({ item, route, projectId, onNavigate, count }: { item: NavItem; route: Route; projectId: string; onNavigate(): void; count?: SectionCounts[Section] }) {
+  const current = entryOf(route) === item.section;
   return <a href={href(projectId, item.section)} onClick={onNavigate} aria-current={current ? "page" : undefined}
-    className={cn("selected-mark flex items-center rounded-md px-3 py-2 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
-      nested && "py-1.5 pl-2.5 text-small text-muted-foreground", current && "bg-accent font-semibold text-foreground hover:bg-accent")}>{item.label}</a>;
+    className={cn("selected-mark flex items-center gap-2 rounded-md px-3 py-2 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
+      current && "bg-accent font-semibold text-foreground hover:bg-accent")}>
+    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+    {count && count.count !== 0 && <SpaceCount count={count.count} label={count.label} className="flex shrink-0" />}
+  </a>;
 }
 
-function SectionList({ items, route, projectId, onNavigate, present, group = false }: { items: readonly NavItem[]; route: Route; projectId: string; onNavigate(): void; present?: ReadonlySet<Section> | undefined; group?: boolean }) {
-  const leaf = leafOf(route.section);
-  const listed = (list: readonly NavItem[]) => listedEntries(list, present, leaf);
-  const inGroup = workSectionOf(route.section) === operationsGroupKey;
-  // 运转 is folded by default and the choice is kept on this machine; a reader on one of its pages sees it open.
-  const [open, setSaved] = React.useState(() => readOperationsOpen() || inGroup);
-  const toggle = () => {
-    const next = !open; setSaved(next);
-    try { localStorage.setItem(operationsKey, next ? "open" : "closed"); } catch { /* memory only */ }
-  };
-  // Arriving on a page of the group opens it for good, so leaving it again does not fold the page the reader just used.
-  React.useEffect(() => { if (inGroup) { setSaved(true); try { localStorage.setItem(operationsKey, "open"); } catch { /* memory only */ } } }, [inGroup]);
+/** One level: a space's sections. */
+function SectionList({ items, route, projectId, onNavigate, present, counts }: { items: readonly NavItem[]; route: Route; projectId: string; onNavigate(): void; present?: ReadonlySet<Section> | undefined; counts: SectionCounts }) {
   return <ul className="flex flex-col gap-0.5">
-    {listed(items).map(item => <li key={item.section}><NavLink item={item} route={route} projectId={projectId} onNavigate={onNavigate} /></li>)}
-    {group && <li>
-      <Button type="button" variant="ghost" size="inline" aria-expanded={open} aria-controls="nav-operations" onClick={toggle} data-nav-group="operations"
-        className={cn("h-auto w-full justify-start gap-1.5 rounded-md px-3 py-2 font-normal text-text-secondary hover:bg-selected hover:text-foreground", inGroup && !open && "font-semibold text-foreground")}>
-        {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}{operationsGroupLabel}
-      </Button>
-      {open && <ul id="nav-operations" className="mb-1 ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-border pl-2">
-        {listed(operationsNavigation).map(item => <li key={item.section}><NavLink item={item} route={route} projectId={projectId} onNavigate={onNavigate} nested /></li>)}
-      </ul>}
-    </li>}
+    {listedEntries(items, present, entryOf(route)).map(item => <li key={item.section}>
+      <NavLink item={item} route={route} projectId={projectId} onNavigate={onNavigate} count={counts[item.section]} /></li>)}
   </ul>;
 }
 
@@ -274,6 +277,12 @@ function ThemeChoice() {
   </div>;
 }
 
+const accountMenuIcons: Partial<Record<Section, React.ReactNode>> = {
+  settings: <Settings size={16} aria-hidden="true" />, runtime: <Plug size={16} aria-hidden="true" />,
+  connectors: <MessagesSquare size={16} aria-hidden="true" />, collaboration: <ReceiptText size={16} aria-hidden="true" />,
+};
+
+/** 设置菜单: the pages about how the project is connected and run (they take no place in a space), then 外观, 切换项目 and 退出. */
 function AccountMenu({ projectId, actor, permissions, logout, trigger }: AppShellProps & { trigger: React.ReactElement }) {
   const go = (section: Section) => navigate(href(projectId, section));
   return <DropdownMenu>
@@ -281,8 +290,7 @@ function AccountMenu({ projectId, actor, permissions, logout, trigger }: AppShel
     <DropdownMenuContent align="end" side="top" className="w-56">
       <DropdownMenuLabel><span className="block truncate text-foreground">{actor}</span><span className="text-caption">{permissionText(permissions)}</span></DropdownMenuLabel>
       <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={() => go("settings")}><Settings size={16} aria-hidden="true" />项目设置</DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => go("connectors")}><Plug size={16} aria-hidden="true" />微信连接</DropdownMenuItem>
+      {accountMenuNavigation.map(item => <DropdownMenuItem key={item.section} onSelect={() => go(item.section)}>{accountMenuIcons[item.section]}{item.label}</DropdownMenuItem>)}
       <DropdownMenuSeparator />
       <ThemeChoice />
       <DropdownMenuSeparator />

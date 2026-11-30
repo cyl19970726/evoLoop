@@ -70,7 +70,8 @@ test("no page sends a refused knowledge read without a backend; a configured pro
   }
 
   configured = true;
-  const { page } = await visit(1440, 900, "");
+  // 知识空间 is a section of 工作 (DEC-057), listed after 文档.
+  const { page } = await visit(1440, 900, "/documents");
   await page.locator("aside[aria-label=项目导航]").getByRole("link", { name: /^知识空间/ }).waitFor();
   await page.close();
 });

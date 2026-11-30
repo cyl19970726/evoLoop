@@ -104,7 +104,7 @@ function OwnedHost({ projectId, sessionId, current, actorId }: { projectId: stri
     <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-small">
       {current ? <>
         <a className="text-primary hover:underline" href={`${href(projectId, "runtime")}?session=${key(sessionId)}`}>查看运行与队列</a>
-        <a className="text-primary hover:underline" href={withReturn(`${href(projectId, "sessions")}?session=${key(`owned:${sessionId}`)}`, hereOrigin(actorId))}>在智能体空间打开</a>
+        <a className="text-primary hover:underline" href={withReturn(`${href(projectId, "sessions")}?session=${key(`owned:${sessionId}`)}`, hereOrigin(actorId))}>在团队空间打开</a>
       </> : <span className={mutedText}>上次读回，暂不可作为当前入口</span>}
       <span className={mutedText}><SessionName projectId={projectId} sessionKey={`owned:${sessionId}`} /></span>
     </p>

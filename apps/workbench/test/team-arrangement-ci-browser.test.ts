@@ -1,4 +1,4 @@
-// CI browser test (Task 0f8c7a15): one Leader home. Who is free, the queues and the conflicts are on 智能体空间的统筹安排 and nowhere else; 运行与接入 and the
+// CI browser test (Task 0f8c7a15): one Leader home. Who is free, the queues and the conflicts are on 团队 › 统筹安排 and nowhere else; 运行与接入 and the
 // agent directory say so in one sentence with a link; every old address still opens somewhere sensible. At 1440x900 and 390x844.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -33,9 +33,10 @@ test("统筹安排 (the agents space home) is the only page with the arrangement
       assert.match(await role.innerText(), /统筹安排：谁在做什么、谁空闲、队伍与冲突，是唯一显示安排的页面/);
       assert.equal(await role.locator("a", { hasText: "运行与接入" }).getAttribute("href"), `/p/${projectId}/runtime`);
       assert.equal(await role.locator("a", { hasText: "智能体目录" }).getAttribute("href"), `/p/${projectId}/sessions`);
-      // 统筹安排 now lives in the agents space: the work navigation is not shown and there is no 团队 group anywhere.
-      assert.equal(await page.getByRole("navigation", { name: "工作分区" }).count(), 0, "the agents space has no work navigation");
-      assert.equal(await page.getByRole("link", { name: "团队", exact: true }).count(), 0, "there is no 团队 group");
+      // 统筹安排 lives in 团队 (DEC-057): the work navigation is not shown, and its entry is the marked one among 团队's sections.
+      assert.equal(await page.getByRole("navigation", { name: "工作分区" }).count(), 0, "团队 has no work navigation");
+      assert.equal(await page.locator(width < 760 ? "[data-shell=tabs]" : "[data-shell=rail]").locator("a[aria-current=page]").locator("[data-space-icon]").getAttribute("data-space-icon"), "team", "统筹安排 is in 团队");
+      if (width >= 760) assert.equal(await page.getByRole("navigation", { name: "团队分区" }).locator("a[aria-current=page]").innerText(), "统筹安排");
       if (shots) await page.screenshot({ path: `${shots}/team-arrangement-${width}.png` });
 
       // 2. 运行与接入: the sentence, the link, and none of the arrangement facts.
@@ -52,7 +53,7 @@ test("统筹安排 (the agents space home) is the only page with the arrangement
       assert.equal(path(), `/p/${projectId}/arrangement`, "the sentence's link opens 统筹安排");
       if (shots) { await go(page, `/p/${projectId}/runtime`); await page.getByRole("heading", { name: "运行与接入", exact: true }).waitFor(); await page.screenshot({ path: `${shots}/team-runtime-${width}.png` }); }
 
-      // 3. The agents space with no agent selected shows 统筹安排 as it was.
+      // 3. `/sessions` with no agent selected shows 统筹安排 as it was.
       await go(page, `/p/${projectId}/sessions`);
       await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
       assert.equal(path(), `/p/${projectId}/sessions`, "/sessions keeps its address and shows 统筹安排");
@@ -75,10 +76,10 @@ test("统筹安排 (the agents space home) is the only page with the arrangement
       await go(page, `/p/${projectId}/sessions?session=owned:${id(2)}`);
       await page.waitForFunction(() => document.querySelector("[data-shell=frame]") !== null);
       assert.equal(await page.getByRole("heading", { level: 1, name: "找不到这个页面" }).count(), 0, "an agent link keeps opening the agent");
-      // 组织复盘 and 仓库规范 moved: their old addresses open the 文档 filter and 项目设置.
+      // 组织复盘 is 团队 › 复盘 at its own address again; 仓库规范 opens inside 项目设置.
       await go(page, `/p/${projectId}/reviews`);
-      await page.waitForFunction(() => location.pathname.endsWith("/documents"));
-      assert.equal(path(), `/p/${projectId}/documents?kind=organization_review`, "组织复盘 opens the 复盘 filter of 文档");
+      await page.getByRole("heading", { name: "组织复盘", exact: true }).waitFor();
+      assert.equal(path(), `/p/${projectId}/reviews`, "组织复盘 opens its own page");
       await go(page, `/p/${projectId}/repository`);
       await page.waitForFunction(() => location.pathname.endsWith("/settings"));
       assert.equal(new URL(page.url()).hash, "#settings-repository", "仓库规范 opens inside 项目设置");

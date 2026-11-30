@@ -144,8 +144,8 @@ test("returning to Task work reflects newer work changes, and a started Run with
 
   await fetch(`${base}/__fixture/append`);
   const spaces = page.getByRole("navigation", { name: "空间" });
-  await spaces.getByRole("link", { name: "智能体", exact: true }).click();
-  await page.waitForURL(new RegExp(`/p/${projectId}/sessions`), { waitUntil: "commit", timeout: 5000 })
+  await spaces.getByRole("link", { name: "团队", exact: true }).click();
+  await page.waitForURL(new RegExp(`/p/${projectId}/(arrangement|sessions)`), { waitUntil: "commit", timeout: 5000 })
     .catch(() => assert.fail(`did not leave Task work: ${page.url()}`));
   await spaces.getByRole("link", { name: "工作", exact: true }).click();
   await page.waitForURL(new RegExp(`/p/${projectId}/work(?:\\?|$)`), { waitUntil: "commit", timeout: 5000 })
