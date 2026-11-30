@@ -47,7 +47,7 @@ export function AllocationTraceCard({ trace, projectId, names, reading = () => f
         </p>
         <StatusTag {...targetStatusTag[relation.targetStatus]} />
       </div>
-      {relation.target.kind === "stage" && <p className={muted}>链接打开当前阶段入口，不是这一版的历史。</p>}
+      {relation.target.kind === "stage" && <p className={muted}>链接打开当前里程碑入口，不是这一版的历史。</p>}
       {relation.target.kind === "task" && relation.taskAcceptanceGap !== undefined && <p className={muted}>{acceptanceGapSentence(relation.taskAcceptanceGap)}</p>}
     </> : <>
       <div className="flex items-start justify-between gap-2">

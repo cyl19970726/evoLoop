@@ -288,7 +288,7 @@ function LoopObservation({ projectId, loop, scope, taskId, context, refresh }: {
         <span key={roleId}>{index ? "、" : ""}<RoleName projectId={projectId} roleId={roleId} /></span>)} · 创建 {date(loop.createdAtUtc)}</p>
       <p className={mutedText}>派发预算 {loop.dispatchCount}/{loop.maxRuns}（记录请求次数，不等于成功运行数）· 同时最多 {loop.maxConcurrent} 个 · 入站起点 {date(loop.sourceAfter.createdAtUtc)}</p>
       {taskId && <p className={mutedText}>只列出与这项任务同来源或父子派发、已读回的记录，不是全项目的循环清单。</p>}
-      <FullIdentifiers summary="循环的完整标识" rows={[{ label: "循环", value: loop.id }, { label: "目标", value: loop.goalId }, { label: "阶段", value: loop.stageId },
+      <FullIdentifiers summary="循环的完整标识" rows={[{ label: "循环", value: loop.id }, { label: "目标", value: loop.goalId }, { label: "里程碑", value: loop.stageId },
         { label: "授权人", value: loop.enrolledBy, text: true }, { label: "初始事件", value: loop.bootstrapEventId }, { label: "入站起点事件", value: loop.sourceAfter.eventId }]} />
     </header>
     {read.isPending && <LoadingState lines={4} label="正在读取这个循环的记录" />}
@@ -415,7 +415,7 @@ function Story({ projectId, item, data, later, title, taskName }: {
         <p>派发理由：{item.reason || purposeLabel(item.purpose)}</p>
         {inbox?.reason && <p>入站处理理由：{inbox.reason}</p>}
         {decision?.reason && <p>署名决定理由：{decision.reason}</p>}
-        {title && item.purpose === "cognition" && <p>完整目标与阶段：{title}</p>}
+        {title && item.purpose === "cognition" && <p>完整目标与里程碑：{title}</p>}
         {detail?.task.title && item.purpose === "cognition" && <p>原任务现名称：{detail.task.title}</p>}
         {detail?.task.content && <details><summary className="w-fit cursor-pointer text-caption text-primary hover:underline">任务现在的正文</summary>
           <p className="mt-1 max-h-[9em] overflow-auto whitespace-pre-wrap">{detail.task.content}</p></details>}

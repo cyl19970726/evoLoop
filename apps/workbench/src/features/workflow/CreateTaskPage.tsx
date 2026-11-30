@@ -1,6 +1,6 @@
 // 新建任务 (docs/frontend/pages/tasks.md 新建任务): what the work is, how it counts as done, who is responsible and which
 // stage it belongs to, with an optional agreed time and daily repeat. The same view opens from the task page
-// (`/tasks/new`) and from 目标与阶段 (`/journey?action=propose`). The whole form is the shared command form
+// (`/tasks/new`) and from 目标与里程碑 (`/journey?action=propose`). The whole form is the shared command form
 // (shared/command: useCommand with CommandFrame): one `task.create`, the receipt saved before it is sent, an unknown
 // result checked by its original operation ID, and the chosen stage's version recorded when it was chosen. The
 // checklist, the chosen stage and the identifiers sit in the right column.
@@ -49,7 +49,7 @@ export function CreateTaskPage({ context, active }: { context: MutationContext; 
 
 export function CreateTaskView({ context, active, pathname, back, embedded = false }: {
   context: MutationContext; active: boolean; pathname: string; back: { href: string; label: string };
-  /** Inside another page's center (目标与阶段), which keeps its own padding and rail. */
+  /** Inside another page's center (目标与里程碑), which keeps its own padding and rail. */
   embedded?: boolean;
 }) {
   const { projectId, principal } = context;
@@ -62,7 +62,7 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
   const [showProblems, setShowProblems] = React.useState(false);
   const [moreOpen, setMoreOpen] = React.useState(false);
   const touched = draftTouched(draft, fresh);
-  // A link here with another stage (目标与阶段 → 新建任务) chooses that stage while nothing has been typed yet.
+  // A link here with another stage (目标与里程碑 → 新建任务) chooses that stage while nothing has been typed yet.
   React.useEffect(() => onNavigate(() => {
     if (currentPath().split("?")[0] !== pathname) return;
     const stageId = stageFromAddress(pathname);
@@ -77,8 +77,8 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
   const chosenStage = stagesRead.data?.find(stage => stage.id === draft.stageId);
   const chosenGoal = chosenStage ? goalsRead.data?.items.find(goal => goal.id === chosenStage.goalId) : undefined;
   const problems = taskDraftProblems(draft, { canReview });
-  if (inStage(draft) && stagesRead.data && !chosenStage) problems.stageId = "所选阶段不在已读的阶段中；请重新选择。";
-  else if (chosenStage && chosenStage.state !== "active") problems.stageId = "所选阶段已不在推进中，不能再建所属任务。";
+  if (inStage(draft) && stagesRead.data && !chosenStage) problems.stageId = "所选里程碑不在已读的里程碑中；请重新选择。";
+  else if (chosenStage && chosenStage.state !== "active") problems.stageId = "所选里程碑已不在推进中，不能再建所属任务。";
   const shown: DraftProblems = showProblems ? problems : {};
   const edit = (patch: Partial<TaskDraft>) => setDraft(current => ({ ...current, ...patch }));
   const roles = rolesRead.data ?? [];
@@ -99,7 +99,7 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
   const stagePart = chosenStage ? `${chosenStage.version}:${chosenStage.state}` : "";
   const partOf = (stageId: string) => { const stage = stagesRead.data?.find(item => item.id === stageId); return stage ? `${stage.version}:${stage.state}` : ""; };
   const command = useCommand(context, { stageId: draft.stageId, stage: stagePart },
-    { onStale: context.onChanged, onApplied: () => applied(), partLabels: { stage: "所属阶段" } });
+    { onStale: context.onChanged, onApplied: () => applied(), partLabels: { stage: "所属里程碑" } });
   const recorded = command.recordedBaseline as { stageId: string; stage: string };
   const chooseStage = (stageId: string) => { edit({ stageId }); command.adopt({ stageId, stage: partOf(stageId) }); };
   React.useEffect(() => {
@@ -127,7 +127,7 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
     permission="task"
     surface="plain" className="gap-4" paused={waitOwners} onReread={context.onChanged}
     onKeep={() => command.rebase()} onRefill={() => { command.rebase(); clear(); }}
-    keepNote="保留我的修改：输入不变，任务建在右栏读回的最新阶段里；先确认这一阶段仍在推进、仍适合这项任务。"
+    keepNote="保留我的修改：输入不变，任务建在右栏读回的最新里程碑里；先确认这一里程碑仍在推进、仍适合这项任务。"
     actions={touched && <Button size="compact" variant="ghost" onClick={clear} disabled={command.busy}>清空草稿</Button>}>
     <section aria-label="要做什么" className={section}>
       <h2 className="text-label font-semibold text-foreground">要做什么</h2>
@@ -166,22 +166,22 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
         职责没有完整读回：{errorText(rolesRead.error)}。请先重新读取，避免把任务交给错误的职责。</Notice>}
       {rolesRead.isSuccess && !roles.length && <p className="text-small text-text-secondary">项目里还没有在用或试行的职责，暂时不能新建任务。请先在团队里建立职责。</p>}
       <div className="grid grid-cols-1 gap-4 compact:grid-cols-2">
-        <Field label="所属阶段" {...field("stageId")} hint={stagesRead.isPending ? "正在读取推进中的阶段…" : stagesRead.error ? "阶段暂不可读取，只能选“不属于阶段”。" : undefined}>
+        <Field label="所属里程碑" {...field("stageId")} hint={stagesRead.isPending ? "正在读取推进中的里程碑…" : stagesRead.error ? "里程碑暂不可读取，只能选“不属于里程碑”。" : undefined}>
           {control => <Select {...control} className="w-full" value={draft.stageId} onChange={event => chooseStage(event.target.value)}>
             <option value="">请选择</option>
             {stages.map(stage => <option key={stage.id} value={stage.id}>{stageLabel(stage, projection.data)}</option>)}
-            <option value={NO_STAGE}>不属于阶段</option>
-            {inStage(draft) && !stages.some(stage => stage.id === draft.stageId) && <option value={draft.stageId}>{chosenStage ? `${stageLabel(chosenStage, projection.data)}（不在推进中）` : "所选阶段（未读到）"}</option>}
+            <option value={NO_STAGE}>不属于里程碑</option>
+            {inStage(draft) && !stages.some(stage => stage.id === draft.stageId) && <option value={draft.stageId}>{chosenStage ? `${stageLabel(chosenStage, projection.data)}（不在推进中）` : "所选里程碑（未读到）"}</option>}
           </Select>}</Field>
         <Field label={draft.closeRule === "decision" ? "任务类型" : "任务类型（可选）"} {...field("kind")}>{control => <Select {...control} className="w-full" value={draft.kind}
           onChange={event => edit({ kind: event.target.value as TaskDraft["kind"] })}>
           <option value="">未指定</option>{Object.entries(taskKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </Select>}</Field>
       </div>
-      {draft.stageId === NO_STAGE && <Field label="不属于阶段的理由" hint="写明为什么这项任务不属于任何阶段，例如日常例行、一次性杂务。" {...field("noStageReason")}>
+      {draft.stageId === NO_STAGE && <Field label="不属于里程碑的理由" hint="写明为什么这项任务不属于任何里程碑，例如日常例行、一次性杂务。" {...field("noStageReason")}>
         {control => <Textarea {...control} rows={2} value={draft.noStageReason} onChange={event => edit({ noStageReason: event.target.value })} />}</Field>}
       {inStage(draft) && <>
-        <Field label="来源或反馈证据" hint="属于阶段的任务要写明为什么现在做。" {...field("evidence")}>
+        <Field label="来源或反馈证据" hint="属于里程碑的任务要写明为什么现在做。" {...field("evidence")}>
           {control => <Textarea {...control} rows={3} value={draft.evidence} onChange={event => edit({ evidence: event.target.value })} />}</Field>
         <Field label="停止条件" hint="在什么情况下停止或改做别的。" {...field("stopCondition")}>
           {control => <Textarea {...control} rows={2} value={draft.stopCondition} onChange={event => edit({ stopCondition: event.target.value })} />}</Field>
@@ -213,7 +213,7 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
           <Field label="来源或反馈证据（可选）">{control => <Textarea {...control} rows={2} value={draft.evidence} onChange={event => edit({ evidence: event.target.value })} />}</Field>
           <Field label="停止条件（可选）">{control => <Textarea {...control} rows={2} value={draft.stopCondition} onChange={event => edit({ stopCondition: event.target.value })} />}</Field>
         </>}
-        <Field label="关闭条件" hint={draft.closeRule === "decision" ? "只适用于认知职责的调研任务：必须属于推进中的阶段，验收身份就是负责职责本身，且需要审阅权限；否则保存会被拒绝。" : undefined}>
+        <Field label="关闭条件" hint={draft.closeRule === "decision" ? "只适用于认知职责的调研任务：必须属于推进中的里程碑，验收身份就是负责职责本身，且需要审阅权限；否则保存会被拒绝。" : undefined}>
           {control => <Select {...control} className="w-full" value={draft.closeRule} onChange={event => edit({ closeRule: event.target.value as TaskDraft["closeRule"] })}>
             <option value="use">需要本次交付的实际使用（默认）</option><option value="decision">只作判断记录，不要求使用</option>
           </Select>}</Field>
@@ -240,19 +240,19 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
             <span className="flex flex-col"><span className="text-label font-medium text-foreground">{title}</span><span className={muted}>{text}</span></span>
           </li>)}</ol>
       </PanelBlock>
-      <PanelBlock title="所属阶段">
+      <PanelBlock title="所属里程碑">
         {chosenStage ? <div className="flex flex-col gap-1.5">
           <p className="text-label font-medium text-foreground">{chosenStage.deliverable}</p>
           <p className={muted}>学习问题：{chosenStage.learningQuestion}</p>
           <p className={muted}>目标：{chosenGoal?.outcome ?? (goalsRead.isPending ? "正在读取…" : "目标未读到")}</p>
-          <p className={muted}>属于阶段的任务要写明实际使用成果的身份、来源证据和停止条件。</p>
-        </div> : <p className={muted}>{inStage(draft) ? "所选阶段未读到。" : draft.stageId === NO_STAGE ? "不属于任何阶段。" : "还没有选所属阶段。"}</p>}
+          <p className={muted}>属于里程碑的任务要写明实际使用成果的身份、来源证据和停止条件。</p>
+        </div> : <p className={muted}>{inStage(draft) ? "所选里程碑未读到。" : draft.stageId === NO_STAGE ? "不属于任何里程碑。" : "还没有选所属里程碑。"}</p>}
       </PanelBlock>
       <PanelBlock title="保存之后">
         <p className={muted}>任务以“待办”建立，主正文随任务自动生成。之后在任务里设置计划时间、截止、优先级和前置依赖，再确认承接的智能体。</p>
       </PanelBlock>
       <FullIdentifiers rows={[{ label: "新任务", value: taskId }, { label: "每日重复的授权范围", value: `task-timing:${taskId}` },
-        { label: "所属阶段", value: inStage(draft) ? draft.stageId : draft.stageId === NO_STAGE ? "不属于阶段" : null }, { label: "负责职责", value: draft.owner || null }]} />
+        { label: "所属里程碑", value: inStage(draft) ? draft.stageId : draft.stageId === NO_STAGE ? "不属于里程碑" : null }, { label: "负责职责", value: draft.owner || null }]} />
     </div></ContextPanelContent>
   </div>;
 }

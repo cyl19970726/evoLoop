@@ -206,7 +206,7 @@ export function ProjectSummary({ token, projectId, actorId, refresh, active, flo
     <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 sm:flex sm:justify-between sm:gap-3">
       <div className="contents min-w-0 sm:block">
         <h1 className="col-start-1 row-start-1 text-title font-semibold text-foreground" tabIndex={-1}>项目总览</h1>
-        <p className="col-span-2 mt-1 text-small text-text-secondary" data-page-role="">总览：差距与下一判断。阶段全文、任务与回看在<a className="text-primary hover:underline" href={href(projectId, "journey")}>目标与阶段</a>。</p>
+        <p className="col-span-2 mt-1 text-small text-text-secondary" data-page-role="">总览：差距与下一判断。点里程碑的一行，看它怎样算到了、名下的任务和回看。</p>
         <p className={cn(muted, "col-span-2 mt-1")}>{read}</p>
       </div>
       <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-3"><LatestBriefLink projectId={projectId} active={active} /><LatestReviewLink projectId={projectId} active={active} />

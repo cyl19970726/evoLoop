@@ -1,4 +1,4 @@
-// Reads behind the stage views. Their query keys start with "journey" so a reread of 目标与阶段 (or any write in the project) refreshes them with the rest.
+// Reads behind the stage views. Their query keys start with "journey" so a reread of 目标与里程碑 (or any write in the project) refreshes them with the rest.
 import type { StatusTone } from "@evoloop/ui";
 import { api } from "../../shared/api";
 import { stageLabel, statusTone } from "./stagesPresentation";
@@ -9,7 +9,7 @@ const key = "journey";
 /** This browser's time zone, sent with the stage projection so "已到期待回看" counts the day where the reader is. */
 export const browserTimeZone = (): string | undefined => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; } };
 
-/** The stages with short name, due date, how to tell it is reached, task counts and status: the overview's 阶段 block, 目标与阶段 and the new-task stage select all read it. */
+/** The stages with short name, due date, how to tell it is reached, task counts and status: the overview's 里程碑 block, 目标与里程碑 and the new-task stage select all read it. */
 export function useStageProjection(projectId: string, enabled = true) {
   return useProjectQuery(projectId, [key, "stage-projection"], signal => api().stageProjection(projectId, signal, browserTimeZone()), { enabled });
 }
@@ -19,7 +19,7 @@ export function useLadder(projectId: string, enabled = true) {
 }
 
 /**
- * The status word to show for a stage on pages that list stages by their own record (目标与阶段's side list, the chosen stage's facts): the service's `statusLabel`
+ * The status word to show for a stage on pages that list stages by their own record (目标与里程碑's side list, the chosen stage's facts): the service's `statusLabel`
  * from the stage projection, so one stage never carries two different words. A stage the projection does not list reads 状态未读到 (never an old lifecycle word).
  */
 export function useStageStatusOf(projectId: string): (stage: { id: string; state: "proposed" | "active" | "reviewed" }) => { tone: StatusTone; label: string } {

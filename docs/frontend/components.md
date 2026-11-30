@@ -2,7 +2,7 @@
 
 工作台只用一套组件。新页面先在这里找，找不到再新增，并把新组件补进本表。
 
-**目标与现状。** 目标是基础组件放在 `packages/ui`（`@evoloop/ui`），基于 shadcn/ui 和 Radix，样式只引用[设计基础](foundations.md)的 token（[DEC-036](../decisions.md#用户已确定的方向)）。这个包不依赖业务合同、不发请求，文案由调用方传入。现状：`@evoloop/ui` 已有下表的基础组件和状态组件、头像与 Logo，以及[图形组件](#图形组件)（[DEC-058](../decisions.md#用户已确定的方向) 的第 3 步，各页面还没有用上），样例页在工作台的 `/ui`；对话流组件也已实现（样例页“对话流与输入框”一节可以实际输入 `/` 和 `@`），对象速览还没有实现。工作台已没有旧组件（本地的 shadcn `Button`、`Sheet` 和旧的 `Alert` 在 #229 PR10 删除），基础样式对整页生效，见[前端架构](architecture.md)。迁移由[前端改版 issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 跟踪。上游组件的来源与许可登记在 `apps/workbench/THIRD_PARTY.md`。工作台源码里不写原生的 `<button>`、`<select>`、复选框、单选和 `confirm()`，由 `apps/workbench/test/style-budget.test.ts` 检查；留下的几个按钮在登录门和首屏的错误页里（首屏不带组件库），写在该测试的例外表里，各带理由。
+**目标与现状。** 目标是基础组件放在 `packages/ui`（`@evoloop/ui`），基于 shadcn/ui 和 Radix，样式只引用[设计基础](foundations.md)的 token（[DEC-036](../decisions.md#用户已确定的方向)）。这个包不依赖业务合同、不发请求，文案由调用方传入。现状：`@evoloop/ui` 已有下表的基础组件和状态组件、头像与 Logo，以及[图形组件](#图形组件)（[DEC-058](../decisions.md#用户已确定的方向) 的第 3 步；第 4 步起总览的里程碑表用上了，其余页面还没有），样例页在工作台的 `/ui`；对话流组件也已实现（样例页“对话流与输入框”一节可以实际输入 `/` 和 `@`），对象速览还没有实现。工作台已没有旧组件（本地的 shadcn `Button`、`Sheet` 和旧的 `Alert` 在 #229 PR10 删除），基础样式对整页生效，见[前端架构](architecture.md)。迁移由[前端改版 issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 跟踪。上游组件的来源与许可登记在 `apps/workbench/THIRD_PARTY.md`。工作台源码里不写原生的 `<button>`、`<select>`、复选框、单选和 `confirm()`，由 `apps/workbench/test/style-budget.test.ts` 检查；留下的几个按钮在登录门和首屏的错误页里（首屏不带组件库），写在该测试的例外表里，各带理由。
 
 ## 基础组件
 
@@ -27,7 +27,7 @@
 
 ## 图形组件
 
-[视觉语言](visual-language-design.md)规定不同类型的信息用不同的表达，这一组组件就是那几种表达。它们在 `packages/ui/src/components/` 的 `icon.tsx`、`avatar.tsx`、`chip.tsx`、`figures.tsx`、`progress.tsx`，形状、尺寸和图标路径取自确认过的设计图；颜色的换算、斜纹、发光和动效在 `packages/ui/src/graphics.css`。现状：组件、样例和测试已有，今天页、团队页、任务页还没有改用它们（[实现顺序](core-layout-design.md#实现顺序)第 4 到 7 步）。
+[视觉语言](visual-language-design.md)规定不同类型的信息用不同的表达，这一组组件就是那几种表达。它们在 `packages/ui/src/components/` 的 `icon.tsx`、`avatar.tsx`、`chip.tsx`、`figures.tsx`、`progress.tsx`，形状、尺寸和图标路径取自确认过的设计图；颜色的换算、斜纹、发光和动效在 `packages/ui/src/graphics.css`。现状：组件、样例和测试已有；总览的里程碑表（[实现顺序](core-layout-design.md#实现顺序)第 4 步，`features/stages/MilestoneBoard.tsx`）用上了 TimeAxis、Meter、Chip、Icon，今天页的其余部分、团队页、任务页还没有（第 5 到 7 步）。
 
 **颜色怎样给。** 每个组件只说一种颜色，属性叫 `tone`：八个职责颜色 `blue`、`sky`、`violet`、`rose`、`amber`、`orange`、`teal`、`green`，Leader 的 `ink`，以及四个状态色 `running`、`waiting`、`blocked`、`idle`。身份和类别用职责颜色，状态用状态色。列出多个职责的页面用 `roleToneAt(序号)` 按顺序发颜色，八个以内不重复；只有一个职责、没有列表可数的地方用 `roleToneFor(职责 ID)`。组件里不写颜色值。
 

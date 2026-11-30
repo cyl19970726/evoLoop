@@ -1,5 +1,5 @@
 // Under a task's title: one "现在" line (where it is stuck, whom it waits on, for how long, why; the latest acceptance)
-// and one relation bar (阶段、来源、承接、交付、依据). Both only say what the existing judgments already say
+// and one relation bar (里程碑、来源、承接、交付、依据). Both only say what the existing judgments already say
 // (currentStageText, workItemNextStep, timingDuration, the delivery and observation records); a fact that is not
 // registered is said as not registered, never left out.
 import { Fragment } from "react";
@@ -26,10 +26,16 @@ import { useTaskTiming } from "./TaskScheduleSection";
 
 const link = "text-primary hover:underline";
 const unregistered = "未登记";
-/** The stored reason may already start with 不属于阶段 (a schedule's 例行 reason does): then it is the whole text, never wrapped a second time. */
+/**
+ * The reason the service writes for a schedule's task (packages/adapter-postgres: scheduling.ts and task-timing.ts) is said in the interface's word.
+ * Only that one sentence: a reason a person wrote is never rewritten. A reason that already starts with 不属于… is the whole text, never wrapped twice.
+ */
+const serviceRoutine = "不属于阶段（日程例行）";
 const noStageText = (reason: string | null | undefined): string => {
   const text = reason?.trim();
-  return !text ? "不属于阶段" : text.startsWith("不属于阶段") ? text : `不属于阶段（${text}）`;
+  if (!text) return "不属于里程碑";
+  if (text === serviceRoutine) return "不属于里程碑（日程例行）";
+  return /^不属于(?:阶段|里程碑)/.test(text) ? text : `不属于里程碑（${text}）`;
 };
 
 type Props = {
@@ -67,7 +73,7 @@ export function TaskNowLine({ detail, leader, leaderState, linkForTab, openTab }
   </p>;
 }
 
-/** 阶段 · 来源 · 承接 · 交付 · 依据 — always these five, in this order, each a name and a link or its absence. */
+/** 里程碑 · 来源 · 承接 · 交付 · 依据 — always these five, in this order, each a name and a link or its absence. */
 export function TaskRelationBar({ projectId, token, detail, leader, actorId, linkForTab, openTab }: Props) {
   const task = detail.task;
   const originRead = useProjectQuery(projectId, ["tasks", "origin", task.id], () => api(token).taskOrigin(projectId, task.id));
@@ -109,7 +115,7 @@ export function TaskRelationBar({ projectId, token, detail, leader, actorId, lin
     ? <a className={link} href={linkForTab("basis")} onClick={event => { event.preventDefault(); openTab("basis"); }}>固定依据 {members} 份</a>
     : unregistered;
 
-  const items: [string, string, React.ReactNode][] = [["stage", "阶段", stage], ["source", "来源", source], ["agent", "承接", taking], ["delivery", "交付", delivery], ["basis", "依据", basis]];
+  const items: [string, string, React.ReactNode][] = [["stage", "里程碑", stage], ["source", "来源", source], ["agent", "承接", taking], ["delivery", "交付", delivery], ["basis", "依据", basis]];
   return <p className="text-label leading-(--leading-body) text-text-secondary [overflow-wrap:anywhere]" data-task-relations="">
     {items.map(([id, label, value], index) => <Fragment key={id}>
       {index > 0 && " · "}<span data-relation={id}>{label} {value}</span>

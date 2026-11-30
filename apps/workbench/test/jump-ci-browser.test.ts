@@ -111,7 +111,7 @@ test("jump box and short ids in the address", { skip }, async t => {
   const stay = where(page);
   wide.jumpRequests.length = 0;
   await jump(page, "deadbeef");
-  await page.getByRole("status").filter({ hasText: "没有找到以 deadbeef 开头的任务、文档、智能体、阶段或日程" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "没有找到以 deadbeef 开头的任务、文档、智能体、里程碑或日程" }).waitFor();
   assert.equal(where(page), stay, `nothing found: the address is unchanged (${stay} -> ${where(page)})`);
   assert.equal(wide.jumpRequests.length, 1);
   await box(page).fill("0123abc"); await box(page).press("Enter");

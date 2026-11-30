@@ -1,4 +1,4 @@
-// 目标与阶段 in words: a stage's next step from its tasks, which tasks belong to which stage, how reviews stand.
+// 目标与里程碑 in words: a stage's next step from its tasks, which tasks belong to which stage, how reviews stand.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StageReview } from "@evoloop/contracts";
@@ -26,7 +26,7 @@ test("a stage's next step follows its state and its tasks, and never concludes f
   assert.match(stageNextStep({ state: "active" }, [row("a", "running", "s"), row("b", "blocked", "s")]), /受阻/);
   assert.match(stageNextStep({ state: "active" }, [row("a", "running", "s")]), /继续执行/);
   assert.match(stageNextStep({ state: "active" }, [row("a", "unassigned", "s")]), /安排承接/);
-  assert.match(stageNextStep({ state: "active" }, [row("a", "closed", "s"), row("b", "cancelled", "s")]), /阶段回看/);
+  assert.match(stageNextStep({ state: "active" }, [row("a", "closed", "s"), row("b", "cancelled", "s")]), /里程碑回看/);
   assert.match(stageNextStep({ state: "active" }, [row("a", "closed", "s")], false), /没有读全，暂不能判断/, "a partial read never says every task has ended");
   assert.deepEqual(Object.values(stageStatus).map(item => item.label), ["待接受", "推进中", "已回看"]);
 });

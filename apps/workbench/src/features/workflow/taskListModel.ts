@@ -20,6 +20,16 @@ export function matchesPhase(phase: string, item: LeaderWorkTask | undefined): b
   if (phase === "review_acknowledged" || phase === "review_deferred") return item.review?.decision === phase.slice("review_".length);
   return item.phase === phase;
 }
+
+/**
+ * Whether a task belongs to the chosen milestone (a stage id), or to none ("none": explicitly outside, or no ownership recorded yet); "" is every task.
+ * Read from the work index's ownership row (`task_stage`), the same row the stage projection counts, so the list matches the count on 总览.
+ */
+export function matchesMilestone(milestone: string, item: LeaderWorkTask | undefined): boolean {
+  if (!milestone) return true;
+  if (!item) return false;
+  return milestone === "none" ? !item.stage : item.stage?.stageId === milestone;
+}
 import { taskTimestamp, taskTypeLabel } from "./taskWorkspacePresentation";
 
 export const sortLabels: Record<TaskSort, string> = {

@@ -15,12 +15,12 @@ export interface NavItem {
 }
 
 /**
- * 今天: the project opens on 总览. 目标与阶段, 待我处理 and 结果未知的操作 stay as sections of it until they are merged
- * into the one page (steps 4 and 5 of the implementation order).
+ * 今天: the project opens on 总览, whose 里程碑 table is the only list of milestones (step 4 of the implementation order); 目标与里程碑
+ * (`/journey`) takes no place of its own and is reached from a row of that table. 待我处理 and 结果未知的操作 stay as sections until
+ * they are merged into the one page (step 5).
  */
 export const todayNavigation: readonly NavItem[] = [
   { section: "overview", label: "总览" },
-  { section: "journey", label: "目标与阶段" },
   { section: "inbox", label: "待我处理" },
   { section: "operations", label: "结果未知的操作" },
 ];
@@ -59,7 +59,7 @@ export function listedEntries(items: readonly NavItem[], present: ReadonlySet<Se
 /** The page each section shows in the header and the browser title. */
 export const sectionLabels: Record<Section, string> = {
   overview: "总览", work: "任务", "create-task": "新建任务", inbox: "待我处理", task: "任务", documents: "过程文档",
-  document: "文档", knowledge: "知识空间", sessions: "智能体", journey: "目标与阶段", discussions: "分工讨论", reviews: "组织复盘",
+  document: "文档", knowledge: "知识空间", sessions: "智能体", journey: "目标与里程碑", discussions: "分工讨论", reviews: "组织复盘",
   collaboration: "协作回执", runtime: "运行与接入", arrangement: "统筹安排", schedules: "日程", roles: "职责", repository: "仓库规范",
   operations: "结果未知的操作", evaluations: "评价与后果", settings: "项目设置", connectors: "微信连接", go: "跳到", "not-found": "找不到页面",
 };
@@ -92,10 +92,12 @@ export function spaceOf(route: Route): Space | null {
 
 /**
  * The navigation entry a page highlights: a task (and an evaluation opened from one) highlights 任务, a document 文档,
- * 统筹安排 both of its addresses. An agent's conversation highlights the agent's own row in the directory, so no entry.
+ * 统筹安排 both of its addresses, a milestone's detail (目标与里程碑) 总览, whose table it is opened from. An agent's
+ * conversation highlights the agent's own row in the directory, so no entry.
  */
 export function entryOf(route: Pick<Route, "section" | "session">): Section | null {
   const { section } = route;
+  if (section === "journey") return "overview";
   if (section === "task" || section === "create-task" || section === "evaluations") return "work";
   if (section === "document") return "documents";
   if (isOldConversation(route)) return null;

@@ -1,4 +1,4 @@
-// 目标与阶段 (docs/frontend/pages/journey.md) in the page's own words: stage states, what a stage needs next, review
+// 目标与里程碑 (docs/frontend/pages/journey.md) in the page's own words: stage states, what a stage needs next, review
 // choices, and which tasks belong to which stage. Pure, so the page and its tests agree. Task rows come from the work
 // index, which names each task's stage from its latest proposal (the same fact the old page read task by task).
 import type { Goal, Stage, StageReview } from "@evoloop/contracts";
@@ -21,8 +21,8 @@ const isOpen = (task: Pick<LeaderWorkTask, "taskState">) => task.taskState === "
  * was only partly read, so "no tasks yet" is never concluded from a partial read.
  */
 export function stageNextStep(stage: Pick<Stage, "state">, tasks: readonly StageTask[] | null, complete = true): string {
-  if (stage.state === "proposed") return "先判断是否接受这个阶段，接受后再建立所属任务。";
-  if (stage.state === "reviewed") return "阶段已回看：阅读最新回看和后续选择；有新证据时追加纠正。";
+  if (stage.state === "proposed") return "先判断是否接受这个里程碑，接受后再建立所属任务。";
+  if (stage.state === "reviewed") return "里程碑已回看：阅读最新回看和后续选择；有新证据时追加纠正。";
   if (tasks === null || !tasks.length && !complete) return "所属任务尚未读全，暂不能判断下一步。";
   if (!tasks.length) return "明确交付与学习问题后，建立首项所属任务。";
   const open = tasks.filter(isOpen);
@@ -33,8 +33,8 @@ export function stageNextStep(stage: Pick<Stage, "state">, tasks: readonly Stage
   if (has("rework", "blocked")) return "先处理待返工或受阻的任务，再推进其他工作。";
   if (has("running", "awaiting_delivery")) return "继续执行，并登记可核对的交付。";
   if (open.length) return "核对任务正文与来源，安排承接后开始。";
-  if (!complete) return "已读的所属任务都已结束，但任务没有读全，暂不能判断阶段能否回看。";
-  return "所属任务都已结束：核对交付与使用结果，再记录阶段回看。";
+  if (!complete) return "已读的所属任务都已结束，但任务没有读全，暂不能判断里程碑能否回看。";
+  return "所属任务都已结束：核对交付与使用结果，再记录里程碑回看。";
 }
 
 /** Open work first, in the order that needs a decision first; then closed, then cancelled. */

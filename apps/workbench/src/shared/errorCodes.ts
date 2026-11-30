@@ -29,7 +29,7 @@ const known: Record<string, string> = {
   // Missing or not visible.
   NOT_FOUND: "要找的记录不存在或已被移除",
   TASK_NOT_FOUND: "任务不存在或已被移除",
-  STAGE_NOT_FOUND: "阶段不存在或已被移除",
+  STAGE_NOT_FOUND: "里程碑不存在或已被移除",
   PROJECT_NOT_FOUND: "项目不存在，或当前身份看不到它",
   OPERATION_NOT_FOUND: "还没有查到这次提交的记录",
   NOTICE_NOT_FOUND: "通知不存在或已被移除",
@@ -97,7 +97,7 @@ const known: Record<string, string> = {
   // Not the right moment, or a precondition is missing: refusals with a next step.
   NOT_REVIEWED: "还没有通过审阅",
   NOT_CANDIDATE: "这不是待处理的候选",
-  STAGE_NOT_ACTIVE: "阶段不在进行中",
+  STAGE_NOT_ACTIVE: "里程碑不在进行中",
   TASK_NOT_ACTIVE: "任务不在进行中",
   TASK_NOT_READY: "任务还没有准备好",
   TASK_BUSY: "任务正在处理别的请求",

@@ -152,15 +152,10 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
     await attention.getByText("下一责任：智能体 · 前端智能体").waitFor();
     assert.doesNotMatch(await attention.innerText(), /受管 Session/);
 
-    // Below 1100px the inner rail is folded: the goal card still lists every stage and switches between them.
+    // Below 1100px the right column stays closed. The goal card with its stage picker is gone since step 4: milestones are only the 里程碑 table
+    // (stages-ci-browser.test.ts covers it), and switching between them is opening a row there.
     await page.setViewportSize({ width: 1024, height: 900 });
-    const goal = page.locator(".overview-goal");
-    await goal.getByRole("button", { name: /阶段交付 4/ }).click();
-    await goal.getByText("要弄清的问题 4").waitFor();
-    const switcher = goal.getByLabel(/切换阶段/);
-    assert.equal(await switcher.locator("option").count(), 4);
-    await switcher.selectOption({ label: "阶段交付 2" });
-    await goal.getByText("要弄清的问题 2").waitFor();
+    assert.equal(await page.locator(".overview-goal, [data-stage-picker]").count(), 0);
     assert.equal(await page.getByRole("dialog").count(), 0, "the right drawer does not open by itself");
     assert.equal(await panel.isVisible(), false);
     if (shots) {
@@ -172,8 +167,6 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
       await page.getByRole("dialog").waitFor({ state: "detached" });
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await switcher.selectOption({ label: "阶段交付 3" });
-    await goal.getByText("要弄清的问题 3").waitFor();
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), true, "the overview fits 390px");
     if (shots) await page.screenshot({ path: `${shots}/overview-wording-390.png`, fullPage: true });
     assert.deepEqual(errors, []);

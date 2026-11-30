@@ -297,14 +297,14 @@ test("a loop's goal and stage say whether they are being read, could not be read
   const ok=<T>(value:T)=>({status:"fulfilled" as const,value});
   const fail=(status:number)=>({status:"rejected" as const,reason:{status}});
   const notFound=(cause:unknown)=>(cause as {status?:number}).status===404;
-  assert.equal(scopeText(undefined),"目标与阶段待读取");
+  assert.equal(scopeText(undefined),"目标与里程碑待读取");
   assert.deepEqual(scopeTitleOf(ok({outcome:"发布说明"}),ok({deliverable:"初稿"}),notFound),{state:"named",title:"发布说明 · 初稿"});
   assert.deepEqual(scopeTitleOf(ok({outcome:"发布说明"}),null,notFound),{state:"named",title:"发布说明"});
-  assert.deepEqual(scopeTitleOf(ok({outcome:"发布说明"}),fail(503),notFound),{state:"named",title:"发布说明 · 阶段暂不可读取"});
-  assert.equal(scopeText(scopeTitleOf(fail(503),null,notFound)),"目标与阶段暂不可读取");
-  assert.equal(scopeText(scopeTitleOf(fail(404),fail(404),notFound)),"目标与阶段未找到");
-  assert.equal(scopeText(scopeTitleOf(fail(404),fail(503),notFound)),"目标与阶段暂不可读取","one part that could not be read is not called missing");
-  assert.equal(loopName(scopeTitleOf(fail(503),null,notFound)),"目标与阶段暂不可读取");
+  assert.deepEqual(scopeTitleOf(ok({outcome:"发布说明"}),fail(503),notFound),{state:"named",title:"发布说明 · 里程碑暂不可读取"});
+  assert.equal(scopeText(scopeTitleOf(fail(503),null,notFound)),"目标与里程碑暂不可读取");
+  assert.equal(scopeText(scopeTitleOf(fail(404),fail(404),notFound)),"目标与里程碑未找到");
+  assert.equal(scopeText(scopeTitleOf(fail(404),fail(503),notFound)),"目标与里程碑暂不可读取","one part that could not be read is not called missing");
+  assert.equal(loopName(scopeTitleOf(fail(503),null,notFound)),"目标与里程碑暂不可读取");
 });
 
 test("a dispatched task is named, waits for unread pages, could not be read, or is not there",()=>{

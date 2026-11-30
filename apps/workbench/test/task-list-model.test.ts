@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Task } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { isMine, matchesFilters, matchesPhase, rowMeta, sortTasks, sortValue, taskOfProjection } from "../src/features/workflow/taskListModel.ts";
+import { isMine, matchesFilters, matchesMilestone, matchesPhase, rowMeta, sortTasks, sortValue, taskOfProjection } from "../src/features/workflow/taskListModel.ts";
 import { rowStatus } from "../src/shared/taskStatus.ts";
 import { agentFacts, phaseFact } from "../src/features/workflow/taskFactsPresentation.ts";
 import { submissionRefusal } from "../src/shared/command/index.ts";
@@ -153,4 +153,18 @@ test("a list row can be built from a work-index row, and a phase narrows by phas
   assert.equal(matchesPhase("review_deferred", item), true);
   assert.equal(matchesPhase("review_acknowledged", item), false);
   assert.equal(matchesPhase("rework", undefined), false);
+});
+
+test("a milestone narrows to the Tasks its ownership row names; none is every Task outside a milestone, explicitly or not yet recorded", () => {
+  const base = task("x");
+  const owned = projection(base, { stage: { stageId: "s1", deliverable: "交付", shortName: "首个可用版本", dueOn: null }, stageOwnership: { state: "stage", reason: null } });
+  const declared = projection(base, { stage: null, stageOwnership: { state: "none", reason: "日程例行" } });
+  const unrecorded = projection(base, { stage: null, stageOwnership: { state: "unassigned", reason: null } });
+  assert.equal(matchesMilestone("", undefined), true, "no milestone chosen: every task");
+  assert.equal(matchesMilestone("s1", owned), true);
+  assert.equal(matchesMilestone("s2", owned), false);
+  assert.equal(matchesMilestone("none", owned), false);
+  assert.equal(matchesMilestone("none", declared), true);
+  assert.equal(matchesMilestone("none", unrecorded), true, "the count on 总览 is declared plus unrecorded, and so is the list");
+  assert.equal(matchesMilestone("s1", undefined), false, "a Task without a work-index row is not guessed into a milestone");
 });

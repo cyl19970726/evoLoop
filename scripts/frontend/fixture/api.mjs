@@ -25,7 +25,7 @@ function projectRoutes(params) {
     "/jump/refs": jumpRefs(params.get("q") ?? ""),
     "/documents": page(work.documentList({ kind: params.get("kind"), status: params.get("status"), search: params.get("search") ?? "" })),
     "/goals": page([work.goalRecord("g1"), work.goalRecord("g2")]),
-    "/stages": ["s1", "s2", "s3"].map(work.stageRecord),
+    "/stages": ["s1", "s2", "s3", "s4"].map(work.stageRecord),
     // The stage projection (总览的阶段块、目标与阶段、新建任务的阶段选择): s1 is the current stage, s2 an old reviewed stage with no short name, s3 not yet accepted.
     "/stages/milestones": work.stageProjection(),
     // The verification ladder of the project's roadmap: M0.5 has no status in the roadmap table, so it says 未登记.

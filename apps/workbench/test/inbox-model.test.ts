@@ -248,7 +248,7 @@ test("待我决定 with a missing id has no link and says why: it never falls ba
   const blank = (kind: "role_proposal" | "stage_proposal" | "task_question", field: string, value: string) => ({ ...decision(kind), [field]: value }) as DecisionItem;
   const cases: Array<[DecisionItem, RegExp]> = [
     [blank("role_proposal", "roleId", ""), /职责/], [blank("role_proposal", "roleId", "   "), /职责/],
-    [blank("stage_proposal", "stageId", ""), /阶段/],
+    [blank("stage_proposal", "stageId", ""), /里程碑/],
     [blank("task_question", "taskId", ""), /任务/], [blank("task_question", "eventId", ""), /问题/], [blank("task_question", "discussionId", ""), /讨论/],
   ];
   for (const [item, why] of cases) {

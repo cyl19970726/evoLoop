@@ -90,7 +90,7 @@ test("overview first screen: the rows, the counts and the links", { skip }, asyn
     }
     await page.goto(`${fx.base}/p/${projectId}/overview`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
-    await page.locator("[data-overview-stages] [data-stage-row], [data-overview-stages] [data-no-stages]").first().waitFor({ timeout: 15000 });
+    await page.locator("[data-overview-stages] [data-milestone-row], [data-overview-stages] [data-no-stages]").first().waitFor({ timeout: 15000 });
     await page.waitForTimeout(800);
     return page;
   };
@@ -104,7 +104,7 @@ test("overview first screen: the rows, the counts and the links", { skip }, asyn
       return { priority: b("[data-overview-block=priority]"), useTitle: b("[data-overview-block=use] h2"), use: b("[data-overview-block=use]"), outcome: b("[data-overview-block=outcome]"), stagesTitle: b("[data-overview-stages] h2") }; })()`) as Record<string, number>;
     readings.push({ view: `${width}x${height}`, edge, ...read });
     assert.ok(read.priority! <= edge && read.useTitle! <= edge, `① whole and the title of ② are on the first screen at ${width}x${height} ${JSON.stringify(read)}`);
-    if (width >= 1000) assert.ok(read.use! <= edge && read.outcome! <= edge && read.stagesTitle! <= edge, `①②③ and the 阶段 title row at ${width}x${height} ${JSON.stringify(read)}`);
+    if (width >= 1000) assert.ok(read.use! <= edge && read.outcome! <= edge && read.stagesTitle! <= edge, `①②③ and the 里程碑 title row at ${width}x${height} ${JSON.stringify(read)}`);
     if (shots) await page.screenshot({ path: `${shots}/overview-first-${width}-light.png` });
     const priority = page.locator("[data-overview-block=priority]");
     // 1 运行问题 + 2 待决定 + 1 待验收 + 1 卡了 4 天 = 5; the 1-day task only counts in the one line; ② is 2 deliveries, so 待我处理 would show 5 + 2.
@@ -136,19 +136,19 @@ test("overview first screen: the rows, the counts and the links", { skip }, asyn
     assert.equal(await line.evaluate(node => (node as HTMLDetailsElement).open), false);
     await line.locator("summary").click();
     await line.getByRole("region", { name: "调度动态" }).waitFor();
-    // ⑥ one line each, folded; the original cards are inside.
-    assert.match(await page.locator("[data-overview-goal] > summary").innerText(), /^目标：/);
+    // The goal is the top line of the 里程碑 table (step 4) and opens to its full text; ⑥ is one folded line for the version.
+    assert.equal(await page.locator("[data-overview-goal]").count(), 0, "no separate goal card");
+    assert.match(await page.locator("[data-overview-stages] [data-milestone-goal] > summary").innerText(), /^目标：/);
+    await page.locator("[data-milestone-goal] > summary").click();
+    assert.match(await page.locator("[data-milestone-goal-text]").innerText(), /谁会使用/);
     assert.match(await page.locator("[data-overview-version] > summary").innerText(), /^线上版本/);
-    await page.locator("[data-overview-goal] > summary").click();
-    await page.locator("[data-overview-goal] .overview-goal").waitFor();
-    assert.ok(await page.locator("[data-overview-goal]").innerText().then(text => text.includes("阶段交付") || text.includes("没有读到正在推进的阶段")), "the goal card keeps its content");
     // The right column is closed by default at every width.
     assert.equal(await page.getByRole("complementary", { name: "右栏" }).count() === 0 || !(await page.getByRole("complementary", { name: "右栏" }).isVisible()), true, "the information column starts closed");
     // The header links to the latest 复盘 and, the fixture having a 简报, to the latest 每日简报 (overview-finish-ci-browser.test.ts covers the choice).
     assert.equal(await page.locator("[data-overview-latest-review]").count(), 1);
     assert.equal(await page.getByRole("link", { name: "每日简报" }).count(), 1);
     // The blocks come in the same order at both widths, and no rule reorders them.
-    const order = await page.evaluate(`[...document.querySelectorAll("[data-overview-block], [data-overview-stages], [data-overview-goal], [data-overview-version]")].map(node => node.getAttribute("data-overview-block") ?? (node.hasAttribute("data-overview-stages") ? "stages" : node.hasAttribute("data-overview-goal") ? "goal" : "version"))`) as string[];
+    const order = await page.evaluate(`[...document.querySelectorAll("[data-overview-block], [data-overview-stages], [data-overview-version]")].map(node => node.getAttribute("data-overview-block") ?? (node.hasAttribute("data-overview-stages") ? "stages" : "version"))`) as string[];
     orders.push(order);
     assert.deepEqual(order.slice(0, 4), ["priority", "use", "outcome", "stages"]);
     await page.context().close();
@@ -169,9 +169,9 @@ test("overview first screen: the rows, the counts and the links", { skip }, asyn
   assert.match(await calm.locator("[data-overview-block=priority]").innerText(), /现在没有等你决定或处理的事。/);
   assert.match(await calm.locator("[data-overview-block=priority] h2").innerText(), /^要你决定或处理的 · 0$/);
   assert.match(await calm.locator("[data-overview-block=outcome]").innerText(), /最近没有使用反馈。/);
-  assert.ok(await calm.locator("[data-overview-stages] [data-stage-row]").count() > 0, "with nothing waiting the whole 阶段 block is on the page");
+  assert.ok(await calm.locator("[data-overview-stages] [data-milestone-row]").count() > 0, "with nothing waiting the whole 里程碑 table is on the page");
   const calmRead = await calm.evaluate(`(() => { const b = s => Math.round(document.querySelector(s).getBoundingClientRect().bottom); return { stage: b("[data-overview-stages]"), edge: innerHeight }; })()`) as Record<string, number>;
-  assert.ok(calmRead.stage <= calmRead.edge, `the whole 阶段 block is on the first screen when nothing waits ${JSON.stringify(calmRead)}`);
+  assert.ok(calmRead.stage <= calmRead.edge, `the whole 里程碑 table is on the first screen when nothing waits ${JSON.stringify(calmRead)}`);
   await calm.context().close();
 
   // A read that fails never says "nothing": the failing list is named and can be read again.

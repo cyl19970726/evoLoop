@@ -60,7 +60,7 @@ export function jumpPrefixRange(prefix: string): { low: string; high: string } {
 
 export const jumpHint = {
   short: "至少要 8 位",
-  none: (text: string) => `没有找到以 ${text} 开头的任务、文档、智能体、阶段或日程`,
+  none: (text: string) => `没有找到以 ${text} 开头的任务、文档、智能体、里程碑或日程`,
 } as const;
 
 /** Body links (Task a910ee96): the most candidates one page asks about, and what the batch read returns for each. */

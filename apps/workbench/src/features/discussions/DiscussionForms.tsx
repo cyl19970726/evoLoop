@@ -105,17 +105,17 @@ export function PrepareForm({ context, choices, rereading, onPrepared, onCancel 
       {(["allocation", "direction"] as const).map(item => <Button key={item} size="compact" variant="ghost" aria-pressed={kind === item}
         className={cn(kind === item && "bg-accent font-semibold text-foreground hover:bg-accent")} onClick={() => setKind(item)}>{item === "allocation" ? "讨论当前分工" : "讨论下一阶段"}</Button>)}
     </div>
-    <p className={muted}>交接包固定所选目标的版本、可选的阶段与任务、已采纳文档，系统生成完整来源头，正文只补充本次的问题。</p>
+    <p className={muted}>交接包固定所选目标的版本、可选的里程碑与任务、已采纳文档，系统生成完整来源头，正文只补充本次的问题。</p>
     <TextField label="交接包标题" value={values.title} error={draft.error("title")} onChange={value => draft.set("title", value)} />
     <SelectField label="固定目标" value={values.goalId} error={draft.error("goalId")} onChange={value => pick("goal", value)}>
       <option value="">请选择</option>{choices.goals.map(goal => <option key={goal.id} value={goal.id}>{goal.outcome} · 第 {goal.version} 版</option>)}
     </SelectField>
     <div className="grid gap-4 compact:grid-cols-2">
-      <SelectField label="关联阶段（可选）" value={values.stageId} disabled={!values.goalId} onChange={value => pick("stage", value)}
-        hint={values.goalId ? (stages.length ? "只列出所选目标下的阶段。" : "所选目标下没有阶段。") : "先选目标。"}>
-        <option value="">不关联阶段</option>{stages.map(stage => <option key={stage.id} value={stage.id}>{stage.deliverable} · 第 {stage.version} 版</option>)}
+      <SelectField label="关联里程碑（可选）" value={values.stageId} disabled={!values.goalId} onChange={value => pick("stage", value)}
+        hint={values.goalId ? (stages.length ? "只列出所选目标下的里程碑。" : "所选目标下没有里程碑。") : "先选目标。"}>
+        <option value="">不关联里程碑</option>{stages.map(stage => <option key={stage.id} value={stage.id}>{stage.deliverable} · 第 {stage.version} 版</option>)}
       </SelectField>
-      <SelectField label="关联任务（可选）" value={values.taskId} onChange={value => pick("task", value)} hint="同时选了阶段时，任务必须属于该阶段。">
+      <SelectField label="关联任务（可选）" value={values.taskId} onChange={value => pick("task", value)} hint="同时选了里程碑时，任务必须属于该里程碑。">
         <option value="">不关联任务</option>{choices.tasks.map(task => <option key={task.id} value={task.id}>{task.title}</option>)}
       </SelectField>
     </div>
@@ -232,7 +232,7 @@ export function LinkForm({ context, record, decision, choices, notReady, rereadi
   return <CommandFrame context={context} command={command} label="链接后续对象" submitLabel="链接对象" dirty={draft.dirty} onSubmit={send}
     onKeep={() => command.rebase()} onRefill={() => { command.rebase(); draft.clear(); }} keepNote={keepNote} permission="task" decision paused={notReady}
     rereading={rereading} onCancel={onCancel} className="gap-4 rounded-xl" copy={draftText("链接后续对象", { reason: "理由" }, draft.values)}>
-    <p className={muted}>只链接已经存在、能读到的对象；讨论决定本身不会创建任务、阶段或常设职责。</p>
+    <p className={muted}>只链接已经存在、能读到的对象；讨论决定本身不会创建任务、里程碑或常设职责。</p>
     <SelectField label="实际的后续对象" value={draft.values.target} error={draft.error("target")} onChange={pick}>
       <option value="">请选择</option>
       {(["task", "stage", "role", "document"] as const).map(kind => {

@@ -1,6 +1,7 @@
 // Stage close-out (Task 523938fb). Without a browser: the old milestones block, its address and its API are gone from the code, and no screenshot test writes
-// through an unset path. In the built app (needs EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_CLOSEOUT_SCREENSHOT_DIR keeps the shots): the folded ladder row
-// is one line of numbers and marks, and the two left columns read "短名 · 到期日" with a long name cut and the date still inside the column.
+// through an unset path. In the built app (needs EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_CLOSEOUT_SCREENSHOT_DIR keeps the shots): 总览 has no ladder row
+// and no left list of milestones (step 4), 目标与里程碑 has the whole ladder with every sentence, and its left column reads "短名", then "到期日 · 任务 · 状态",
+// with a long name cut and the date still inside the column.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -37,7 +38,7 @@ test("no screenshot is written outside its directory variable: every page.screen
   }
 });
 
-test("close-out: folded ladder row and the two left columns", { skip }, async t => {
+test("close-out: the ladder on 目标与里程碑, none on 总览, and the left column", { skip }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { projectId, token } = await import(pathToFileURL(resolve(repo, "scripts/frontend/fixture/common.mjs")).href);
   const { startFixtureServer } = await import(pathToFileURL(resolve(repo, "scripts/frontend/fixture/server.mjs")).href);
@@ -80,59 +81,40 @@ test("close-out: folded ladder row and the two left columns", { skip }, async t 
   const noOverflow = async (page: import("playwright-core").Page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0, "no horizontal overflow");
 
   for (const scheme of ["light", "dark"] as const) for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    // 总览 no longer carries the ladder or a left list of milestones (step 4): the 里程碑 table is the one place.
     const page = await open("overview", width, height, scheme);
-    const summary = page.locator("[data-ladder] > summary"); await summary.waitFor({ timeout: 20000 });
-    // Folded: "验证阶梯 · 6 级", then each level's number and mark; one line; none of the status sentences.
-    const folded = await summary.innerText();
-    assert.match(folded, /^验证阶梯 · 6 级/);
-    assert.equal(await summary.locator("[data-ladder-mark]").count(), 6);
-    for (const key of ["M0", "M0.5", "M1", "M2", "M3", "M4"]) assert.ok(await summary.locator(`[data-ladder-mark="${key}"]`).count() === 1, key);
-    assert.ok(!folded.includes("整句") && !folded.includes("见全文"), "no status sentence and no 见全文 while folded");
-    const box = await summary.boundingBox(); assert.ok(box && box.height < (width >= 1000 ? 28 : 60), `the folded row is one line at 1440 and at most two at 390 (height ${box?.height}, width ${width})`);
-    const marks = await summary.locator("[data-ladder-mark]").evaluateAll(nodes => nodes.map(node => { const r = node.getBoundingClientRect(); return { right: r.right, left: r.left, top: r.top }; }));
-    const nav = await summary.evaluate(node => node.getBoundingClientRect().right);
-    assert.ok(marks.every(mark => mark.right <= nav + 0.5 && mark.left >= 0), `all six numbers, the last included, are inside the row at ${width}: ${JSON.stringify(marks)}`);
-    if (width >= 1000) assert.ok(marks.every(mark => Math.abs(mark.top - marks[0]!.top) < 4), "one line at 1440");
-    assert.deepEqual(await summary.locator("[data-ladder-mark]").evaluateAll(nodes => nodes.map(node => [node.getAttribute("data-ladder-mark"), /未登记/.test((node as HTMLElement).innerText)])),
-      [["M0", false], ["M0.5", true], ["M1", false], ["M2", false], ["M3", false], ["M4", false]], "only the unregistered level carries a mark");
+    await page.locator("[data-overview-stages] [data-milestone-row]").first().waitFor({ timeout: 20000 });
+    assert.equal(await page.locator("[data-ladder], [data-ladder-error], [data-rail-stage]").count(), 0, "no ladder row and no left list on 总览");
+    assert.equal(await page.locator('nav[aria-label="正在推进的阶段"]').count(), 0);
     await noOverflow(page);
     if (shots) await page.screenshot({ path: `${shots}/closeout-overview-${width}-${scheme}.png` });
-    // Expanded: the full sentences.
-    await summary.click();
-    const expanded = await page.locator("[data-ladder-levels]").innerText();
+    await page.context().close();
+    // 目标与里程碑: the ladder is a section with every level's full sentence; the level with no status says 未登记.
+    const journey = await open("journey", width, height, scheme);
+    const ladder = journey.locator("section[data-ladder]"); await ladder.waitFor({ timeout: 20000 });
+    assert.match(await ladder.locator("h2").innerText(), /^验证阶梯$/);
+    const expanded = await journey.locator("[data-ladder-levels]").innerText();
     for (const key of ["M0", "M1", "M2", "M3", "M4"]) assert.ok(expanded.includes(sentence(key)), `${key} full sentence`);
-    assert.ok(expanded.includes("未登记"), "the level with no status says 未登记");
+    assert.match(await journey.locator('[data-ladder-level="M0.5"]').innerText(), /未登记/, "the level with no status says 未登记");
     if (width >= 1000) {
-      // The overview's left column: "短名 · 到期日", the long name cut, the date still inside the column.
-      const rail = page.locator('nav[aria-label="正在推进的阶段"]'); await rail.waitFor();
-      const rows = rail.locator("[data-rail-stage]"); assert.equal(await rows.count(), 3);
-      const read = async (row: import("playwright-core").Locator) => row.evaluate(node => { const label = node.querySelector("[data-stage-label]")!; const name = label.querySelector<HTMLElement>("[data-stage-label-name]")!; const due = label.querySelector<HTMLElement>("[data-stage-label-due]");
-        const outer = node.getBoundingClientRect(); return { name: name.textContent, due: due?.textContent ?? null, cut: name.scrollWidth > name.clientWidth, dueRight: due ? due.getBoundingClientRect().right : null, rowRight: outer.right, rowLeft: outer.left, nameRight: name.getBoundingClientRect().right }; });
-      const first = await read(rows.nth(0)); const second = await read(rows.nth(1)); const third = await read(rows.nth(2));
-      assert.equal(first.name, name24); assert.equal(first.due, "· 12-02"); assert.ok(first.cut, "the 24-character name is cut"); assert.ok(first.dueRight! <= first.rowRight + 0.5, "the due date is inside the column");
-      assert.equal(second.name, "旧阶段的名字", "the 名称： label is not part of the name"); assert.equal(second.due, "· 未定");
-      assert.ok(third.name!.startsWith("没有名称前缀的第一行正文")); assert.equal(third.due, "· 12-14"); assert.ok(third.dueRight! <= third.rowRight + 0.5);
-      // 目标与阶段's left column.
-      await page.context().close();
-      const journey = await open("journey", width, height, scheme);
-      const journeyRail = journey.locator('nav[aria-label="目标与阶段"]'); await journeyRail.locator("[data-stage-label]").first().waitFor({ timeout: 20000 });
-      const labels = journeyRail.locator("a:has([data-stage-label])"); assert.equal(await labels.count(), 3);
-      // Two lines per stage: the name alone, then due date, task count and status. The name column is the column.
-      const jr = await Promise.all([0, 1, 2].map(index => labels.nth(index).evaluate(node => {
+      // 目标与里程碑's left column: two lines per milestone, the name alone, then due date, task count and status. The name column is the column.
+      const journeyRail = journey.locator('nav[aria-label="目标与里程碑"]'); await journeyRail.locator("[data-stage-label]").first().waitFor({ timeout: 20000 });
+      const labels = journeyRail.locator("a:has([data-stage-label])"); assert.equal(await labels.count(), 4);
+      const jr = await Promise.all([0, 1, 2, 3].map(index => labels.nth(index).evaluate(node => {
         const name = node.querySelector<HTMLElement>("[data-stage-label-name]")!; const facts = node.querySelector<HTMLElement>("[data-stage-facts]")!; const due = facts.querySelector<HTMLElement>("[data-stage-label-due]");
         const row = node.getBoundingClientRect(); return { name: name.textContent, nameInName: node.querySelector("[data-stage-label-name] [data-stage-label-due]") === null, cut: name.scrollWidth > name.clientWidth, nameWidth: name.getBoundingClientRect().width,
           due: due?.textContent ?? null, dueRight: due ? due.getBoundingClientRect().right : null, rowRight: row.right, below: facts.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 1, facts: facts.innerText }; })));
-      assert.deepEqual(jr.map(item => item.due), ["12-02", "未定", "12-14"]);
+      // The rail lists milestones under their goal: the first goal's three, then the second goal's one.
+      assert.deepEqual(jr.map(item => item.due), ["12-02", "未定", "12-14", "12-14"]);
       assert.ok(jr.every(item => item.below && item.nameInName), "the facts are the second line");
       assert.equal(jr[0]!.name, name24); assert.ok(jr[0]!.cut, "the 24-character name is cut"); assert.ok(jr[0]!.nameWidth > 150, `the name column is wide (${jr[0]!.nameWidth})`);
-      assert.equal(jr[1]!.name, "旧阶段的名字"); assert.ok(!jr[1]!.cut);
+      assert.equal(jr[1]!.name, "旧阶段的名字", "the 名称： label is not part of the name"); assert.ok(!jr[1]!.cut);
+      assert.ok(jr.some(item => item.name!.startsWith("没有名称前缀的第一行正文")), "an old milestone without the 名称： label keeps its first line");
       for (const item of jr) { assert.ok(item.dueRight! <= item.rowRight + 0.5, "the due date is inside the column"); assert.match(item.facts, /项任务/); }
-      await noOverflow(journey);
-      if (shots) await journey.screenshot({ path: `${shots}/closeout-journey-${width}-${scheme}.png` });
-      await journey.context().close();
-      continue;
     }
-    await page.context().close();
+    await noOverflow(journey);
+    if (shots) await journey.screenshot({ path: `${shots}/closeout-journey-${width}-${scheme}.png` });
+    await journey.context().close();
   }
   assert.deepEqual(errors, []);
 });
