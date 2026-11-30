@@ -3,7 +3,7 @@
    and storage that cannot be read, get 深色. */
 (function () {
   var preference = "dark";
-  try { var saved = window.localStorage.getItem("evoloop.theme"); if (saved === "light" || saved === "system") preference = saved; } catch (e) { /* unreadable: the default */ }
+  try { var saved = window.localStorage.getItem("evoloop.theme"); if (saved === "light" || saved === "dark" || saved === "system") preference = saved; } catch (e) { /* unreadable: the default */ }
   var dark = preference === "dark" || (preference === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
   var root = document.documentElement;
   if (dark) root.setAttribute("data-theme", "dark"); else root.removeAttribute("data-theme");

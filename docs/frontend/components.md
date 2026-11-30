@@ -2,7 +2,7 @@
 
 工作台只用一套组件。新页面先在这里找，找不到再新增，并把新组件补进本表。
 
-**目标与现状。** 目标是基础组件放在 `packages/ui`（`@evoloop/ui`），基于 shadcn/ui 和 Radix，样式只引用[设计基础](foundations.md)的 token（[DEC-036](../decisions.md#用户已确定的方向)）。这个包不依赖业务合同、不发请求，文案由调用方传入。现状：`@evoloop/ui` 已有下表的基础组件和状态组件，以及头像与 Logo，样例页在工作台的 `/ui`；对话流组件也已实现（样例页“对话流与输入框”一节可以实际输入 `/` 和 `@`），对象速览还没有实现。工作台已没有旧组件（本地的 shadcn `Button`、`Sheet` 和旧的 `Alert` 在 #229 PR10 删除），基础样式对整页生效，见[前端架构](architecture.md)。迁移由[前端改版 issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 跟踪。上游组件的来源与许可登记在 `apps/workbench/THIRD_PARTY.md`。工作台源码里不写原生的 `<button>`、`<select>`、复选框、单选和 `confirm()`，由 `apps/workbench/test/style-budget.test.ts` 检查；留下的几个按钮在登录门和首屏的错误页里（首屏不带组件库），写在该测试的例外表里，各带理由。
+**目标与现状。** 目标是基础组件放在 `packages/ui`（`@evoloop/ui`），基于 shadcn/ui 和 Radix，样式只引用[设计基础](foundations.md)的 token（[DEC-036](../decisions.md#用户已确定的方向)）。这个包不依赖业务合同、不发请求，文案由调用方传入。现状：`@evoloop/ui` 已有下表的基础组件和状态组件、头像与 Logo，以及[图形组件](#图形组件)（[DEC-058](../decisions.md#用户已确定的方向) 的第 3 步，各页面还没有用上），样例页在工作台的 `/ui`；对话流组件也已实现（样例页“对话流与输入框”一节可以实际输入 `/` 和 `@`），对象速览还没有实现。工作台已没有旧组件（本地的 shadcn `Button`、`Sheet` 和旧的 `Alert` 在 #229 PR10 删除），基础样式对整页生效，见[前端架构](architecture.md)。迁移由[前端改版 issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 跟踪。上游组件的来源与许可登记在 `apps/workbench/THIRD_PARTY.md`。工作台源码里不写原生的 `<button>`、`<select>`、复选框、单选和 `confirm()`，由 `apps/workbench/test/style-budget.test.ts` 检查；留下的几个按钮在登录门和首屏的错误页里（首屏不带组件库），写在该测试的例外表里，各带理由。
 
 ## 基础组件
 
@@ -22,8 +22,42 @@
 | Table | 表格视图、版本差异 | 原生表格语义，表格内部横向滚动，行点击不吞掉单元格里的链接 |
 | ListRow | 左栏和列表里的一行 | 用细线分隔，不做成一张张卡片 |
 | CollapsibleRow | 一行摘要，点开看详情 | 收起时一行灰字，展开后缩进显示 |
-| AgentAvatar、AgentMark、PersonAvatar | 智能体头像、智能体自选的标识、人的账号 | 按职责取底色、按实例取发型与配饰，规则见[设计基础](foundations.md#智能体头像)；人的账号用首字母；墨绿（`brand`）用于主按钮，不用于状态和计数，Logo 用自己的蓝（`--logo`） |
+| AgentAvatar、AvatarPlaceholder、AgentMark、PersonAvatar | 智能体头像、没人的位置、智能体自选的标识、人的账号 | 按职责取底色、按实例取发型与配饰，规则见[设计基础](foundations.md#智能体头像)；职责颜色、方圆、状态点和虚线占位见[图形组件](#图形组件)；人的账号用首字母；墨绿（`brand`）用于主按钮，不用于状态和计数，Logo 用自己的蓝（`--logo`） |
 | Logo | 产品标志 | 只用 `packages/ui/src/` 里的三个 SVG，规则见[设计基础](foundations.md#logo) |
+
+## 图形组件
+
+[视觉语言](visual-language-design.md)规定不同类型的信息用不同的表达，这一组组件就是那几种表达。它们在 `packages/ui/src/components/` 的 `icon.tsx`、`avatar.tsx`、`chip.tsx`、`figures.tsx`、`progress.tsx`，形状、尺寸和图标路径取自确认过的设计图；颜色的换算、斜纹、发光和动效在 `packages/ui/src/graphics.css`。现状：组件、样例和测试已有，今天页、团队页、任务页还没有改用它们（[实现顺序](core-layout-design.md#实现顺序)第 4 到 7 步）。
+
+**颜色怎样给。** 每个组件只说一种颜色，属性叫 `tone`：八个职责颜色 `blue`、`sky`、`violet`、`rose`、`amber`、`orange`、`teal`、`green`，Leader 的 `ink`，以及四个状态色 `running`、`waiting`、`blocked`、`idle`。身份和类别用职责颜色，状态用状态色。列出多个职责的页面用 `roleToneAt(序号)` 按顺序发颜色，八个以内不重复；只有一个职责、没有列表可数的地方用 `roleToneFor(职责 ID)`。组件里不写颜色值。
+
+| 信息 | 组件 | 用途 | 用法与规则 |
+| --- | --- | --- | --- |
+| 身份 | AgentAvatar | 智能体是谁、属于哪一层、现在的状态 | 卡通头像不变。`tone` 让底色跟职责走；`shape="square"` 是系统层，默认的圆形是业务层；`presence` 在右下角画状态点：`running` 运行中、`waiting` 等你、`idle` 空闲；`ground` 写头像所在的表面（`shell`、`panel`、`card`），状态点外圈跟它同色。状态点总有文字：给了 `label` 读作“名字，状态”，没给时单独读状态 |
+| 身份 | AvatarPlaceholder | 没有配置的位置 | 虚线轮廓加一个弱化的图标，`label` 必填（例如“复盘，未配置”）。不给没配置的位置造头像 |
+| 状态 | StatusDot | 一个圆点表示的状态 | `tone` 只收四个状态色；`live` 让圆点呼吸，只用于运行中。旁边写状态的字，或给 `label` |
+| 状态、类别 | Chip | 带颜色的小标签：谁的、哪一类、什么状态 | 两到几个字。`icon` 在字前放 16px 图标；`live` 在字前放呼吸的圆点；`overdue` 画成琥珀斜纹，用于过期和待回看，斜纹取代 `tone`。`idle` 的标签是灰底配弱化色的字（`text-muted`）：空闲的灰只用于圆点和图形，不当文字用。和 StatusTag 的分工：StatusTag 是一行里的状态文字，Chip 是带底色的标签 |
+| 类别 | IconTile | 淡色底上的图标：待办的每一类、成果的每一种 | `icon` 传一个 Icon；尺寸 36（待办清单）、32（侧栏列表）、28（菜单）。行里已经写了是什么时不给 `label`，它就只是装饰 |
+| 数量 | Ring | 占用：上下文用了多少、额度用了多少 | `percent` 0 到 100，`label` 必填，写出读数（“上下文已用 62%”）。中间默认是取整的百分比，也可以自己传 |
+| 数量 | Meter | 对着上限的用量 | 一条进度条，撑满给它的宽度；`thin` 是表格行里的 6px 款 |
+| 数量 | DayBars | 最近几天的用量，今天亮着 | `values` 从旧到新，最后一根默认是今天；`max` 不传时以最高的一根为满高 |
+| 数量 | StackedBar | 一个总数分给几个对象：智能体按状态分、用量按职责分 | `segments` 每段有 `value` 和 `tone`；`legend` 在下面列出每段的数字和名字；`total` 大于各段之和时，没用到的部分留空；`thin` 加某一段 `overdue`，画一段时间里过期的那一截 |
+| 数量 | UnitGrid | 个数少时一格一个：24 项里 6 项在推进 | `total` 和 `filled`；`overdue` 把亮的格子画成斜纹。只用于几十个以内，再多用 Meter |
+| 进度 | Steps | 一项工作走到哪一步 | `steps` 由调用方给（任务是承接、进行、交付、验收），`current` 是正在进行的那一步的序号，之前的算已完成；等于步数表示全部完成，-1 表示还没开始。`compact` 是右栏卡片里的小款。每一步对读屏写明已完成、进行中或未开始 |
+| 时间 | TimeAxis | 横向时间线：几个日期相对今天在哪 | `start`、`end` 和每个标记的 `at` 用同一种数（第几天或时间戳）；`today` 画菱形；`current` 的标记是发光的实心点；`compact` 是窄屏款，`hideLabel` 只留圆点。整条线对读屏是一张图，`label` 要把日期都写出来 |
+| 时间 | Timeline | 纵向时间线：谁做了什么 | `items` 从旧到新，每条有头像、一句话和时间；`current` 的一条是正在进行的，头像位置换成转动的标记，`tone` 传做这件事的职责颜色 |
+| 图标 | Icon | 设计图上的那一套图标 | `name` 取 `iconNames` 里的名字；1.7px 线条，跟着文字的颜色，设计图画了淡填充的图标带同色淡填充（`filled={false}` 去掉）。旁边有字时不给 `label`，图标对读屏隐藏。设计图上没有的图标继续用 lucide-react，不为它们另画 |
+
+**共同规则。**
+
+1. **每个图形对应一个真实读数，并且有文字。** 圆环、进度条、柱条、堆叠条、小方格和横向时间线对读屏是一张图，`label` 必填，写出它表示的读数；颜色之外总有文字或图案（过期是斜纹，不只是琥珀色）。
+2. **没有读数就照实画。** `percent={null}` 画成虚线，不画成 0%；没配置的位置画虚线轮廓。
+3. **第一次出现时从零长出，之后从上次的值过渡到新值。** 进度条和堆叠条 400 毫秒，柱条 300 毫秒（第一次长出时一根接一根，间隔 30 毫秒），圆环 500 毫秒。数据重新读取、读数变了，图形从原来的位置移到新读数，不先归零；读数没变就不动。页面不用为此做任何事，照常把新读数传进来即可，但不要给图形换 `key`，换了就会从零重长。
+4. **持续的动效只有两处。** 运行中的圆点（`StatusDot` 和 `Chip` 的 `live`）和正在进行的一步（`Icon` 的 `spin`、`Timeline` 的 `current`）。别的图形不循环。
+5. **发光只给“现在”。** 今天的柱条、亮着的小方格、正在进行的一步、当前的日期标记、圆环的弧。
+6. **系统开了“减少动态效果”时全部不动。** 图形直接画到读数，圆点和转动的标记静止。
+
+测试：`packages/ui/test/graphics.test.ts`（每个组件的名称、形状和无读数的画法）、`packages/ui/test/palette.test.ts`（职责颜色的取值，标签、图标块和填充在两套主题下的对比度，动效时长与只有两处持续动效）、`apps/workbench/test/graphic-components-ci-browser.test.ts`（真实浏览器里读样例页：计算出的对比度、重新读取时的生长、“减少动态效果”下全部静止）。
 
 ## 状态组件
 

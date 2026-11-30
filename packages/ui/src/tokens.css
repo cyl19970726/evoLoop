@@ -3,6 +3,26 @@
    docs/frontend/visual-language-design.md): a blue-black ground, colour only for identity, state and quantity. The light one keeps the
    neutral grey and ink green of 2026-11-22 until it is redrawn in the same language. Dark applies under [data-theme="dark"], which the
    app sets unless the person chose 浅色 or 跟随系统. No page hard-codes colours since the old global sheets were removed (#229 PR10). */
+
+/* The narrow numeric face of the drawings, for dates and counts (--font-numeric). Two weights, digits and Latin only, so Chinese text in the
+   same run falls through to the system face. Files, source and licence (SIL OFL 1.1): packages/ui/src/fonts/ and apps/workbench/THIRD_PARTY.md. */
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/barlow-semi-condensed-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   color-scheme: light;
 
@@ -58,12 +78,30 @@
   --count-bg: #171717;
   --count-fg: #ffffff;
 
+  /* Colour: duties (DEC-058). One colour per duty, on avatars, icon tiles, chips and the bars that split a total by who did it; Leader takes the
+     text colour. In the light palette each is dark enough to carry white text and to be read as chip text (palette.test.ts); the hues follow the dark ones. */
+  --role-blue: #2456c8;
+  --role-sky: #0b6c99;
+  --role-violet: #6246d4;
+  --role-rose: #c2255c;
+  --role-amber: #8a5a00;
+  --role-orange: #b84a12;
+  --role-teal: #0c7568;
+  --role-green: #2c7a35;
+  --role-ink: var(--text);
+  --on-role: #ffffff;   /* a glyph or a letter on a role colour */
+  --idle: #6b7280;      /* idle and done marks: dots, bars, ticks; a graphic colour, not a text colour */
+  --tone-lean: #000000; /* chip text is its tone leaned towards this, so it reads on the tone's own tint */
+
   /* Type */
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Dates and counts drawn as figures (rings, legends, time axes): the narrow numeric face, in weights 500 and 600, then the system face. */
+  --font-numeric: "Barlow Semi Condensed", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-caption: 12px;
   --font-label: 13px;
   --font-small: 14px;
+  --font-figure: 15px;  /* the number in a legend or beside a bar */
   --font-body: 16px;
   --font-heading: 20px;
   --font-title: 28px;
@@ -95,6 +133,8 @@
   --radius-card: 14px;    /* containers: cards, popovers, the composer */
   --radius-panel: 16px;   /* the larger containers */
   --radius-pill: 7px;     /* tags and chips; not a capsule, the name stays so old references keep working */
+  --radius-unit: 2px;     /* the small squares that count, and legend swatches */
+  --radius-bar: 3px;      /* the top of a column in a bar series */
 
   /* Elevation: only floating layers (popovers, dialogs, sheets) have a shadow: a 1px line and a very light drop. The work panel and cards have none. */
   --shadow-panel: 0 0 #0000;
@@ -110,6 +150,13 @@
   --duration-fast: 150ms;
   --duration-base: 200ms;
   --duration-slow: 250ms;
+  /* A figure growing from zero when it first appears, and moving from its last reading to the new one when the data is read again: columns, bars, rings (300 to 500ms) */
+  --duration-grow-short: 300ms;
+  --duration-grow: 400ms;
+  --duration-grow-long: 500ms;
+  /* The two motions that keep going (graphics.css): the pulse of a running dot, one turn of the step-in-progress mark */
+  --duration-pulse: 2000ms;
+  --duration-spin: 1100ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -163,6 +210,19 @@
   --count-bg: #ff6b7d;
   --count-fg: #0b0e14;
 
+  /* Duties: the eight colours of the confirmed drawings; Leader is the text colour (--role-ink, set once above). */
+  --role-blue: #5aa2ff;
+  --role-sky: #45c1f0;
+  --role-violet: #a18bff;
+  --role-rose: #ff7aa0;
+  --role-amber: #f0b354;
+  --role-orange: #ff9360;
+  --role-teal: #3fd4c2;
+  --role-green: #6fd27a;
+  --on-role: #0b0e14;
+  --idle: #6f7888;
+  --tone-lean: #ffffff;
+
   --shadow-panel: 0 0 #0000;
   --shadow-control: 0 0 #0000;
   --shadow-popover: 0 0 0 1px var(--border-strong), 0 8px 20px rgb(0 0 0 / 45%);
@@ -176,5 +236,8 @@
     --duration-fast: 0ms;
     --duration-base: 0ms;
     --duration-slow: 0ms;
+    --duration-grow-short: 0ms;
+    --duration-grow: 0ms;
+    --duration-grow-long: 0ms;
   }
 }

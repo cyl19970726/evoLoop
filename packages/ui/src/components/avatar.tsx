@@ -1,10 +1,12 @@
 import * as React from "react";
 import { cn } from "../lib/cn";
+import { groundStyle, type Ground, type RoleTone } from "../lib/tone";
 
 /*
  * Agent avatars are illustrations, so their colours live here rather than in tokens.css.
  * The background colour follows the role (all instances of one role share it); hair and accessories follow the
- * individual agent. No palette uses green (DEC-029).
+ * individual agent. The illustration's own pastel grounds use no green (DEC-029). An avatar given a `tone` stands on its
+ * duty's colour instead (DEC-058, the eight role colours and Leader's ink, which do include teal and green).
  */
 
 type HairStyle = "short" | "bun" | "curly" | "long" | "bob" | "side";
@@ -74,6 +76,33 @@ export function avatarLook(agentSeed: string, roleSeed: string = agentSeed): Ava
 /** Lists every role background, for tests and the sample page. */
 export const avatarRoleBackgrounds: readonly string[] = rolePalettes.map(palette => palette.background);
 
+/**
+ * The ground of an avatar that takes its duty's colour: the role colours of the dark palette. They stay this bright in the
+ * light theme too, because the figure is drawn for a bright ground and the light theme's role tokens are dark enough to be
+ * text. components.test.ts holds these equal to the dark --role-* values in tokens.css.
+ */
+export const avatarRoleGrounds: Record<RoleTone | "ink", string> = {
+  blue: "#5aa2ff", sky: "#45c1f0", violet: "#a18bff", rose: "#ff7aa0", amber: "#f0b354", orange: "#ff9360", teal: "#3fd4c2", green: "#6fd27a", ink: "#eceff4",
+};
+
+/** A darker shade of a ground for the shirt, so the figure stays one colour family with its duty. */
+function shade(hex: string): string {
+  const deep = [0x0b, 0x0e, 0x14];
+  return `#${[1, 3, 5].map((offset, index) => Math.round(Number.parseInt(hex.slice(offset, offset + 2), 16) * 0.5 + (deep[index] as number) * 0.5).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Where an agent stands right now, shown as a dot at the avatar's lower right. */
+export type AgentPresence = "running" | "waiting" | "idle";
+const presenceColors: Record<AgentPresence, string> = { running: "var(--running)", waiting: "var(--warning)", idle: "var(--idle)" };
+const presenceNames: Record<AgentPresence, string> = { running: "运行中", waiting: "等你", idle: "空闲" };
+
+/** System-layer agents sit on a rounded square, business-layer agents on a circle. */
+export type AvatarShape = "circle" | "square";
+
+// The square's corner on the 40 grid: 9px at the 28px the canvas draws it.
+const squareCorner = 12.9;
+const dotSize = (size: number) => (size >= 44 ? 11 : size >= 24 ? 9 : 7);
+
 function Hair({ style, color }: { style: HairStyle; color: string }) {
   const fringe = "M11.6 17.4c.6-4.9 4-7.7 8.4-7.7 4.6 0 7.8 2.8 8.4 7.7-2.4-2.3-5.2-3.7-8.6-3.7-3.2 0-6 1.2-8.2 3.7z";
   switch (style) {
@@ -99,6 +128,16 @@ export interface AgentAvatarProps {
   roleSeed?: string | undefined;
   /** Overrides the derived look, for example systemLooks.leader. */
   look?: AvatarLook | undefined;
+  /** The duty's colour (one colour per duty; Leader is `ink`). The avatar stands on it instead of the illustration's own pastel. */
+  tone?: RoleTone | "ink" | undefined;
+  /** `square` for a system-layer agent, `circle` (the default) for a business-layer one. */
+  shape?: AvatarShape | undefined;
+  /** A dot at the lower right: 运行中 (blue), 等你 (amber) or 空闲 (grey). It is read out with the name, or on its own when there is no label. */
+  presence?: AgentPresence | undefined;
+  /** The words for the dot when 运行中, 等你 or 空闲 do not fit. */
+  presenceLabel?: string | undefined;
+  /** The surface the avatar sits on, so the dot's ring matches it. The rails (`shell`) by default. */
+  ground?: Ground | undefined;
   /** Pixel size: 16–24 in flows and tables, 30 in rails, 32–40 in headers. */
   size?: number | undefined;
   /** Accessible name, usually the agent's name. Omit when the name is printed next to the avatar. */
@@ -106,15 +145,21 @@ export interface AgentAvatarProps {
   className?: string | undefined;
 }
 
-/** A cartoon avatar for an agent. */
-export function AgentAvatar({ seed, roleSeed, look, size = 30, label, className }: AgentAvatarProps) {
+/** A cartoon avatar for an agent: its duty in the ground colour, its layer in the shape, its state in the dot. */
+export function AgentAvatar({ seed, roleSeed, look, tone, shape = "circle", presence, presenceLabel, ground = "shell", size = 30, label, className }: AgentAvatarProps) {
   const clipId = React.useId();
-  const a = look ?? avatarLook(seed, roleSeed);
-  return (
-    <svg width={size} height={size} viewBox="0 0 40 40" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} className={cn("block shrink-0", className)}>
-      <defs><clipPath id={clipId}><circle cx="20" cy="20" r="20" /></clipPath></defs>
+  const derived = look ?? avatarLook(seed, roleSeed);
+  const a = tone ? { ...derived, background: avatarRoleGrounds[tone], shirt: shade(avatarRoleGrounds[tone]) } : derived;
+  // The same shape clips the figure and paints its ground; the circle is drawn exactly as before the square existed.
+  const outline = (fill?: string) => shape === "square" ? <rect width="40" height="40" rx={squareCorner} fill={fill} /> : <circle cx="20" cy="20" r="20" fill={fill} />;
+  const state = presence ? presenceLabel ?? presenceNames[presence] : undefined;
+  const figure = (
+    <svg width={size} height={size} viewBox="0 0 40 40" data-shape={shape} data-tone={tone}
+      {...(presence ? { "aria-hidden": true } : { role: label ? "img" : undefined, "aria-label": label, "aria-hidden": label ? undefined : true })}
+      className={cn("block shrink-0", !presence && className)}>
+      <defs><clipPath id={clipId}>{outline()}</clipPath></defs>
       <g clipPath={`url(#${clipId})`}>
-        <circle cx="20" cy="20" r="20" fill={a.background} />
+        {outline(a.background)}
         <BackHair style={a.hair} color={a.hairColor} />
         <path d="M6.5 41c1.2-7.4 6.8-11.4 13.5-11.4s12.3 4 13.5 11.4z" fill={a.shirt} />
         <rect x="17.4" y="24.8" width="5.2" height="5.4" rx="1.8" fill={a.shade} />
@@ -132,6 +177,42 @@ export function AgentAvatar({ seed, roleSeed, look, size = 30, label, className 
         {a.glasses && <g fill="none" stroke="#2b2420" strokeWidth="0.9"><circle cx="16.9" cy="19.7" r="2.7" /><circle cx="23.1" cy="19.7" r="2.7" /><path d="M19.6 19.6h0.8" /></g>}
       </g>
     </svg>
+  );
+  if (!presence) return figure;
+  const dot = dotSize(size);
+  // The dot says something the picture does not, so it always has words: with the name when there is a label, alone otherwise.
+  return (
+    <span className={cn("relative inline-flex shrink-0", className)} style={groundStyle(ground, { width: size, height: size })}
+      {...(label ? { role: "img", "aria-label": `${label}，${state}` } : {})}>
+      {figure}
+      <span aria-hidden="true" data-presence={presence} className="ground-ring absolute -bottom-0.5 -right-0.5 rounded-full" style={{ width: dot, height: dot, backgroundColor: presenceColors[presence] }} />
+      {!label && <span className="sr-only">{state}</span>}
+    </span>
+  );
+}
+
+export interface AvatarPlaceholderProps {
+  /** What the empty seat is, for example 复盘，未配置. */
+  label: string;
+  /** A glyph for the seat, for example the duty's icon; it is drawn muted. */
+  icon?: React.ReactNode;
+  /** `square` for a system-layer seat, `circle` (the default) for a business-layer one. */
+  shape?: AvatarShape | undefined;
+  size?: number | undefined;
+  className?: string | undefined;
+}
+
+/** A seat nobody holds yet: a dashed outline in the avatar's shape, never a made-up face. */
+export function AvatarPlaceholder({ label, icon, shape = "circle", size = 30, className }: AvatarPlaceholderProps) {
+  return (
+    <span role="img" aria-label={label} data-shape={shape} className={cn("relative inline-flex shrink-0 items-center justify-center text-muted-foreground", className)} style={{ width: size, height: size }}>
+      <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40" className="absolute inset-0" fill="none" stroke="var(--border-strong)" strokeWidth={1.5} strokeDasharray="4 3">
+        {shape === "square"
+          ? <rect x="1" y="1" width="38" height="38" rx={squareCorner - 1} vectorEffect="non-scaling-stroke" />
+          : <circle cx="20" cy="20" r="19" vectorEffect="non-scaling-stroke" />}
+      </svg>
+      {icon && <span aria-hidden="true" className="relative inline-flex size-3/5 items-center justify-center [&>svg]:size-full">{icon}</span>}
+    </span>
   );
 }
 

@@ -1,0 +1,83 @@
+/*
+ * The shapes of the graphic components (docs/frontend/visual-language-design.md): tints, stripes, glows and the motion of figures.
+ * A component sets one colour as --tone (lib/tone.ts) and, where a part cuts into the surface behind it, --figure-ground. Everything
+ * here derives from those two and from tokens.css, so this file writes no colour, size or duration of its own.
+ * Import it from a stylesheet processed by Tailwind, after theme.css.
+ */
+
+/* Tone: the colour a graphic speaks in. */
+@utility tone-fill { background-color: var(--tone); }
+@utility tone-ink { color: var(--tone); }
+@utility tone-edge { border-color: var(--tone); }
+@utility tone-stroke { stroke: var(--tone); }
+
+/* An icon tile: the tone on a faint tint of itself. */
+@utility tone-tile {
+  background-color: color-mix(in srgb, var(--tone) 18%, var(--background));
+  color: var(--tone);
+}
+
+/* A chip: a fainter tint, and text leaned towards white (dark) or black (light) so it reads on that tint (palette.test.ts).
+   A component may name the text colour itself (--tone-text): the idle grey is for dots and shapes and is never a text colour. */
+@utility tone-chip {
+  background-color: color-mix(in srgb, var(--tone) 16%, var(--background));
+  color: var(--tone-text, color-mix(in srgb, var(--tone) 82%, var(--tone-lean)));
+}
+
+/* Overdue is amber stripes, so the meaning does not rest on the hue: a chip, a stretch of a bar, a counting square. */
+@utility overdue-chip {
+  background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warning) 26%, var(--surface-raised)) 0 4px, color-mix(in srgb, var(--warning) 12%, var(--surface-raised)) 4px 8px);
+  color: color-mix(in srgb, var(--warning) 85%, var(--tone-lean));
+}
+@utility overdue-bar {
+  background-image: repeating-linear-gradient(135deg, var(--warning) 0 4px, color-mix(in srgb, var(--warning) 28%, var(--surface-raised)) 4px 8px);
+}
+@utility overdue-unit {
+  background-image: repeating-linear-gradient(135deg, var(--warning) 0 2px, color-mix(in srgb, var(--warning) 28%, var(--surface-raised)) 2px 4px);
+}
+
+/* The surface behind a figure, for the parts that cut into it. */
+@utility ground-fill { background-color: var(--figure-ground, var(--surface-raised)); }
+@utility ground-ring { box-shadow: 0 0 0 2px var(--figure-ground, var(--surface-sunken)); }
+
+/* Glow is for "now" only: today's column, the lit squares, the step in progress and the current milestone, the arc of a live reading. */
+@utility glow-now { box-shadow: 0 0 10px color-mix(in srgb, var(--tone) 55%, transparent); }
+@utility glow-unit { box-shadow: 0 0 6px color-mix(in srgb, var(--tone) 55%, transparent); }
+@utility glow-current { box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 24%, transparent), 0 0 14px color-mix(in srgb, var(--tone) 60%, transparent); }
+@utility glow-arc { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--tone) 65%, transparent)); }
+
+/* Motion. A figure grows from zero when it first appears (the animation). When its data is read again it moves from the last reading
+   to the new one without going back to zero (the transition). Neither loops. */
+@keyframes figure-grow-x { from { transform: scaleX(0); } }
+@keyframes figure-grow-y { from { transform: scaleY(0); } }
+@keyframes figure-arc { from { stroke-dasharray: 0 100; } }
+@keyframes figure-pop { from { opacity: 0; transform: scale(0.4); } }
+@utility figure-grow-x {
+  transform-origin: left center;
+  animation: figure-grow-x var(--duration-grow) var(--ease-out) both;
+  transition: width var(--duration-grow) var(--ease-out);
+}
+@utility figure-grow-y {
+  transform-origin: center bottom;
+  animation: figure-grow-y var(--duration-grow-short) var(--ease-out) both;
+  transition: height var(--duration-grow-short) var(--ease-out);
+}
+@utility figure-arc {
+  animation: figure-arc var(--duration-grow-long) var(--ease-out);
+  transition: stroke-dasharray var(--duration-grow-long) var(--ease-out);
+}
+@utility figure-pop { animation: figure-pop var(--duration-slow) var(--ease-out) both; }
+
+/* The only two motions that keep going: the dot of something running, and the mark of the step in progress. */
+@keyframes live-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone) 55%, transparent); }
+  60% { box-shadow: 0 0 0 6px transparent; }
+}
+@keyframes step-spin { to { transform: rotate(360deg); } }
+@utility live-pulse { animation: live-pulse var(--duration-pulse) var(--ease-out) infinite; }
+@utility step-spin { animation: step-spin var(--duration-spin) linear infinite; }
+
+/* With 减少动态效果 on, nothing here moves: figures are drawn at their reading, the dot and the step mark stand still. */
+@media (prefers-reduced-motion: reduce) {
+  .figure-grow-x, .figure-grow-y, .figure-arc, .figure-pop, .live-pulse, .step-spin { animation: none; transition: none; }
+}
