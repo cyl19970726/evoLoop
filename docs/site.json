@@ -49,7 +49,7 @@
     },
     {
       "path": "docs/frontend/core-layout-design.md",
-      "title": "核心布局：今天、工作、团队（已定，未实现）",
+      "title": "核心布局：今天、工作、团队（已定，实现了导航分区）",
       "group": "前端文档"
     },
     {

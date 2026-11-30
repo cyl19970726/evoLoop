@@ -17,10 +17,11 @@
   color: var(--tone);
 }
 
-/* A chip: a fainter tint, and text leaned towards white (dark) or black (light) so it reads on that tint (palette.test.ts). */
+/* A chip: a fainter tint, and text leaned towards white (dark) or black (light) so it reads on that tint (palette.test.ts).
+   A component may name the text colour itself (--tone-text): the idle grey is for dots and shapes and is never a text colour. */
 @utility tone-chip {
   background-color: color-mix(in srgb, var(--tone) 16%, var(--background));
-  color: color-mix(in srgb, var(--tone) 82%, var(--tone-lean));
+  color: var(--tone-text, color-mix(in srgb, var(--tone) 82%, var(--tone-lean)));
 }
 
 /* Overdue is amber stripes, so the meaning does not rest on the hue: a chip, a stretch of a bar, a counting square. */

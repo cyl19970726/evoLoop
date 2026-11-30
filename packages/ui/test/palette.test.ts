@@ -239,7 +239,9 @@ test("tones read on what they are drawn on: a glyph on a duty colour, a chip, an
     for (const name of [...roles, "role-ink"]) check(`${mode} --on-role on --${name}`, contrast(valueOf(mode, "on-role"), toneOf(mode, name)), 4.5);
     for (const name of [...roles, "role-ink", "running", "warning", "danger", "idle"]) {
       const tone = toneOf(mode, name);
-      check(`${mode} chip text on its tint, --${name}`, contrast(mix(tone, chipText!, lean), mix(tone, chipTint!, ground)), 4.5);
+      // An idle chip's text is the muted text colour: the idle grey itself is for dots and shapes, never for text.
+      const text = name === "idle" ? valueOf(mode, "text-muted") : mix(tone, chipText!, lean);
+      check(`${mode} chip text on its tint, --${name}`, contrast(text, mix(tone, chipTint!, ground)), 4.5);
       // An icon and a fill are graphics, not text: 3:1 (WCAG 1.4.11).
       check(`${mode} icon on its tile, --${name}`, contrast(tone, mix(tone, tile!, ground)), 3);
       for (const surface of ["surface-sunken", "background", "surface-raised"]) check(`${mode} --${name} fill on --${surface}`, contrast(tone, valueOf(mode, surface)), 3);

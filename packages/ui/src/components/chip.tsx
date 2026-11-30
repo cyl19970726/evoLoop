@@ -31,10 +31,13 @@ export interface ChipProps extends React.HTMLAttributes<HTMLSpanElement> {
   overdue?: boolean | undefined;
 }
 
+// The idle grey is a colour for dots and shapes only; an idle chip keeps its grey tint and takes the muted text colour.
+const idleText = { "--tone-text": "var(--text-muted)" } as React.CSSProperties;
+
 /** A small coloured label: two to a few characters that say whose it is, what kind it is or what state it is in. */
 export function Chip({ tone = "ink", icon, live = false, overdue = false, className, style, children, ...props }: ChipProps) {
   return (
-    <span data-tone={overdue ? "overdue" : tone} style={toneStyle(overdue ? "waiting" : tone, style)}
+    <span data-tone={overdue ? "overdue" : tone} style={toneStyle(overdue ? "waiting" : tone, tone === "idle" && !overdue ? { ...idleText, ...style } : style)}
       className={cn("inline-flex min-h-6 max-w-full shrink-0 items-center gap-[5px] whitespace-nowrap rounded-(--radius-pill) px-2 text-caption font-medium leading-(--leading-tight)", overdue ? "overdue-chip" : "tone-chip", className)} {...props}>
       {live && <StatusDot tone={tone === "waiting" || tone === "blocked" || tone === "idle" ? tone : "running"} live />}
       {icon && <span aria-hidden="true" className="inline-flex shrink-0 [&>svg]:size-4">{icon}</span>}
