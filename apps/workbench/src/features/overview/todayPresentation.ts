@@ -47,6 +47,19 @@ export function daysAgoText(key: string, todayKey: string): string {
   return today - day === 1 ? "昨天" : `${today - day} 天前`;
 }
 
+/**
+ * A time for a row of a list, short enough to read as a figure: 今天 09:30, 昨天 17:30, 11-09 17:30, and the year too once it is not this one. In
+ * the reader's own time zone. A time that cannot be read is said as such.
+ */
+export function shortWhen(iso: string | null | undefined, todayKey: string): string {
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime())) return "时间未读到";
+  const key = dayKeyOf(at), time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  const ago = (dayNumberOf(todayKey) ?? NaN) - (dayNumberOf(key) ?? NaN);
+  const day = ago === 0 ? "今天" : ago === 1 ? "昨天" : key.slice(0, 4) === todayKey.slice(0, 4) ? shortDate(key) : key;
+  return `${day} ${time}`;
+}
+
 export interface BriefDocument { id: string; title: string; updatedAt?: string | undefined }
 export interface BriefEntry { id: string; title: string; dayKey: string | null; updatedAt: string | null }
 
@@ -101,29 +114,41 @@ export function plainLine(text: string): string {
 
 /**
  * The outline of a brief for the first screen: its own headings and the first-level points under each. Only what the document says, in its
- * order; nothing is ranked, merged or summarised. Fenced code is skipped. A document with no second-level heading gives its lead only.
+ * order; nothing is ranked, merged or summarised. A point is a first-level list item, or a paragraph: what is indented under a list item (a
+ * nested item, a continuation line) belongs to that item and is not counted again. Fenced code, rules, tables, quotes and HTML lines are not
+ * points. Both ways of writing a heading are read (`## 标题`, and a line underlined with `---`). A document with no second-level heading gives
+ * its lead only.
  */
 export function briefDigest(source: string | null | undefined): BriefDigest {
   const sections: BriefSection[] = [], lead: string[] = [];
-  let current: BriefSection | null = null, fenced = false, paragraph: string[] = [];
+  let fenced = false, inItem = false, paragraph: string[] = [];
+  // Points go under the section opened last, or to the lead before the first one.
+  const points = () => sections.length ? sections[sections.length - 1]!.points : lead;
   const flush = () => {
     const text = plainLine(paragraph.join(" ")); paragraph = [];
-    if (text) (current ? current.points : lead).push(text);
+    if (text) points().push(text);
   };
+  const open = (heading: string) => { sections.push({ heading: plainLine(heading), points: [] }); };
   for (const raw of (source ?? "").split(/\r?\n/)) {
-    if (/^\s*(```|~~~)/.test(raw)) { flush(); fenced = !fenced; continue; }
+    if (/^\s*(```|~~~)/.test(raw)) { flush(); fenced = !fenced; inItem = false; continue; }
     if (fenced) continue;
+    // Indented under a list item: a nested item or the item's own continuation.
+    if (inItem && /^\s+\S/.test(raw)) continue;
+    if (!raw.trim()) { flush(); continue; }
+    // A line of = or - under a paragraph makes that paragraph a heading (first and second level).
+    if (paragraph.length && /^\s{0,3}=+\s*$/.test(raw)) { paragraph = []; inItem = false; continue; }
+    if (paragraph.length && /^\s{0,3}-{2,}\s*$/.test(raw)) { const heading = paragraph.join(" "); paragraph = []; open(heading); inItem = false; continue; }
     const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(raw);
     if (heading) {
-      flush();
-      if (heading[1]!.length === 2) { current = { heading: plainLine(heading[2]!), points: [] }; sections.push(current); }
+      flush(); inItem = false;
+      if (heading[1]!.length === 2) open(heading[2]!);
       continue;
     }
+    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(raw)) { flush(); inItem = false; continue; }
     const item = /^([-*+]|\d+[.)])\s+(.*)$/.exec(raw);
-    if (item) { flush(); const text = plainLine(item[2]!); if (text) (current ? current.points : lead).push(text); continue; }
-    // A nested item or a continuation line belongs to the point above it: the outline keeps first-level points only.
-    if (/^\s+([-*+]|\d+[.)])\s+/.test(raw)) { flush(); continue; }
-    if (!raw.trim() || /^\s*(>|\||---+\s*$)/.test(raw)) { flush(); continue; }
+    if (item) { flush(); inItem = true; const text = plainLine(item[2]!); if (text) points().push(text); continue; }
+    inItem = false;
+    if (/^\s*(>|\||<)/.test(raw)) { flush(); continue; }
     paragraph.push(raw.trim());
   }
   flush();
@@ -197,6 +222,8 @@ export interface WaitingTotal {
   settled: boolean;
   /** Kinds whose read failed, by label. */
   failed: string[];
+  /** Of those, the kinds whose rows on the page are the answer from before the failed reread: shown, and to be checked. */
+  stale: string[];
   /** Kinds read and empty, by label: folded into one line. */
   empty: string[];
   /** Still being read for the first time. */
@@ -209,7 +236,8 @@ export function waitingTotal(parts: readonly WaitingPart[]): WaitingTotal {
   const reading = parts.some(part => part.count === undefined && !part.failed);
   const listed = parts.reduce((sum, part) => sum + (part.count ?? 0), 0);
   const empty = parts.filter(part => !part.failed && !part.incomplete && part.count === 0).map(part => waitingKindLabel[part.kind]);
-  return { listed, settled: !failed.length && !reading && !parts.some(part => part.incomplete), failed, empty, reading };
+  const stale = parts.filter(part => part.failed && (part.count ?? 0) > 0).map(part => waitingKindLabel[part.kind]);
+  return { listed, settled: !failed.length && !reading && !parts.some(part => part.incomplete), failed, stale, empty, reading };
 }
 
 /** "4", "至少 4" while a kind is unread or not read whole, or 待核对 when nothing can be counted. */

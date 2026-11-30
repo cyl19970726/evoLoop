@@ -23,6 +23,6 @@ export function versionView(info: VersionInfo | null): VersionView {
   const deploy = { label: "部署文档", href: `${repoBase}/blob/main/docs/development/local-run.md` };
   const commit = info && typeof info.commit === "string" ? info.commit : "";
   if (!info || !commit) return { readable: false, commit: VERSION_UNREAD, builtAt: VERSION_UNREAD, startedAt: (info ? minute(info.startedAt) : null) ?? VERSION_UNREAD, links: [roadmap, deploy] };
-  return { readable: true, commit: commit.slice(0, 7), builtAt: (info.builtAt ? minute(info.builtAt) : null) ?? NOT_REGISTERED, startedAt: minute(info.startedAt) ?? VERSION_UNREAD,
+  return { readable: true, commit: commit.slice(0, 8), builtAt: (info.builtAt ? minute(info.builtAt) : null) ?? NOT_REGISTERED, startedAt: minute(info.startedAt) ?? VERSION_UNREAD,
     links: [{ label: "这个提交（公开仓库）", href: `${repoBase}/commit/${commit}` }, roadmap, deploy] };
 }

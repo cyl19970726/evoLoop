@@ -9,9 +9,9 @@ test("a missing commit reads 版本未读到, never an old value; links stay pub
   assert.ok(view.links.every(link => link.href.startsWith("https://github.com/")));
   assert.equal(versionView(null).startedAt, VERSION_UNREAD);
 });
-test("a read commit shows 7 chars and a commit link", () => {
+test("a read commit shows its first eight characters, as the menu entry does, and a commit link", () => {
   const view = versionView({ commit: "9a4020a5886be01b2d74fe850687ca7355b2d226", builtAt: "2026-11-12T03:10:00.000Z", startedAt: "2026-11-12T08:00:00.000Z" });
-  assert.equal(view.commit, "9a4020a"); assert.equal(view.builtAt, "2026-11-12 03:10 UTC");
+  assert.equal(view.commit, "9a4020a5"); assert.equal(view.builtAt, "2026-11-12 03:10 UTC");
   assert.ok(view.links[0]!.href.endsWith("/commit/9a4020a5886be01b2d74fe850687ca7355b2d226"));
 });
 test("an answer that is not a version (no commit, no times, wrong types) reads as unread and never throws: the entry is in the menu of every page", () => {
@@ -27,4 +27,6 @@ test("the menu entry says the first eight characters of the commit and the build
   assert.equal(versionLine({ isPending: true }), "正在读取");
   assert.equal(versionLine({ isPending: false, data: { commit: "9a4020a5886be01b2d74fe850687ca7355b2d226", builtAt: "2026-11-12T03:10:00.000Z", startedAt: "2026-11-12T08:00:00.000Z" } }), "9a4020a5 · 构建 2026-11-12 03:10 UTC");
   assert.equal(versionLine({ isPending: false, data: undefined }), VERSION_UNREAD);
+  // A reread that failed over an earlier answer: the entry says unread, never the version from before.
+  assert.equal(versionLine({ isPending: false, isError: true, data: { commit: "9a4020a5886be01b2d74fe850687ca7355b2d226", builtAt: "2026-11-12T03:10:00.000Z", startedAt: "2026-11-12T08:00:00.000Z" } }), VERSION_UNREAD);
 });

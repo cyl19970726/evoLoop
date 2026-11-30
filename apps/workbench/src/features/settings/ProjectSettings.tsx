@@ -1,6 +1,6 @@
 // 项目设置: the project, the signed-in identity and its permissions, and where each kind of record lives. 重新读取
 // reads the project and the identity again; each says when it was read, and a failed reread keeps what was there.
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { BookOpen, ClipboardCheck, ListChecks, RefreshCw, Users } from "lucide-react";
 import { Button, Notice } from "@evoloop/ui";
 import { api, errorText } from "../../shared/api";
@@ -8,6 +8,7 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { onAddressChange } from "../../shared/navigation";
 import { useProjectQuery } from "../../shared/query";
 import { date, href } from "../../shared/ui/shared";
+import { PageActive } from "../../shared/ui/pageActive";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { Facts, LinkList, SettingsPage, SettingsSection } from "../../shared/ui/SettingsParts";
 import { operationsTitle } from "./operationsPresentation";
@@ -38,11 +39,13 @@ export function ProjectSettings({ context, reference }: { context: MutationConte
   // that part into view: in-app navigation does not jump to a fragment by itself, and the parts above it grow as their reads arrive.
   const hash = useSyncExternalStore(onAddressChange, () => window.location.hash, () => "");
   const settled = !!current && !!session.data;
+  // The page stays mounted after it is left; coming back on the same address brings the part into view again.
+  const shown = useContext(PageActive);
   useEffect(() => {
-    if (!hash.startsWith("#settings-")) return;
+    if (!shown || !hash.startsWith("#settings-")) return;
     const frame = requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "start" }));
     return () => cancelAnimationFrame(frame);
-  }, [hash, settled]);
+  }, [hash, settled, shown]);
   return <SettingsPage title="项目设置" description="核对项目、登录身份和可用权限。" className="project-settings"
     action={<Button onClick={() => { void project.refetch(); void session.refetch(); }} disabled={reading}>
       <RefreshCw aria-hidden="true" className={reading ? "animate-spin" : undefined} />重新读取</Button>}>

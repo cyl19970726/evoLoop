@@ -126,7 +126,7 @@ export function ProjectContext({ context, receipts, refresh, active, flowGlance 
   return <section data-ui="" className="project-context flex flex-col gap-5 compact:gap-6" aria-label="今天：简报、等你处理的、结果与里程碑" aria-busy={reading}>
     <TodayBrief projectId={projectId} active={active} />
     <WaitingList context={context} enabled={active && !!actorId} receipts={receipts} />
-    <StalledList projectId={projectId} stalled={stalled} failed={!!value?.workProblem && !stalled.length} />
+    <StalledList projectId={projectId} stalled={stalled} failed={!!value?.workProblem && !value.rows.length} />
     <OutcomeBlock projectId={projectId} outcomes={value?.outcomes ?? []} state={outcomeState} />
     {value?.retainedUse && <p className={problem}>结果是否有效显示的是上次核对的反馈，读于 {value.useObservedAt ? date(value.useObservedAt) : "上次读取"}；本次尚未确认它仍是当前交付。</p>}
     <MilestoneBoard projectId={projectId} active={active} goals={value ? value.goals : null} goalsComplete={value?.goalsComplete} goalProblem={value?.goalProblem || undefined} deliverables={deliverables} />

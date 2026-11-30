@@ -230,6 +230,27 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
   assert.ok(await calm.locator("[data-overview-stages] [data-milestone-row]").count() > 0, "the 里程碑 table is on the page");
   await calm.context().close();
 
+  // 重新读取 rereads the list and the brief, not only the page's own two reads: a request that arrived after the page was read, and a brief written
+  // since, are there after one click, and 今天 carries the new number.
+  const later = await open(1440, 900, "empty", "light", "old");
+  await later.locator("[data-today-block=waiting] [data-waiting-empty]").waitFor({ timeout: 15000 });
+  await later.locator("[data-brief-none]").waitFor({ timeout: 15000 });
+  await later.unroute(`${api}/decisions-for-me`); await later.unroute(`${api}/documents?*`);
+  await later.route(`${api}/decisions-for-me`, route => route.fulfill({ json: { items: [decisions[1]], observedAt: at(0) } }));
+  await later.route(`${api}/documents?*`, route => new URL(route.request().url()).searchParams.get("kind") === "brief" ? route.fulfill({ json: { items: briefs.map(item => item.doc), nextCursor: null } }) : route.fallback());
+  await later.locator("[data-today-reread]").click();
+  await later.locator("[data-today-block=waiting] [data-waiting-row=decision]").waitFor({ timeout: 15000 });
+  assert.equal(await later.locator("[data-today-block=waiting] [data-waiting-count]").innerText(), "1");
+  await later.locator("[data-shell=rail] a:has([data-space-icon=today])").getByText("1 件等你处理").waitFor({ timeout: 15000 });
+  await later.locator("[data-brief-outline] [data-brief-row]").first().waitFor({ timeout: 15000 });
+  // A time at the end of a row is a short figure, with the full time behind it.
+  const when = later.locator("[data-today-block=waiting] [data-waiting-row=decision] time").first();
+  assert.match(await when.innerText(), /^(今天|昨天|\d\d-\d\d) \d\d:\d\d$/);
+  assert.ok((await when.getAttribute("title") ?? "").length > 8, "the full time is the title");
+  // The list says where open to-do Tasks are, which are not part of it.
+  assert.match(await later.locator("[data-waiting-todo]").getAttribute("href") ?? "", /\/work\?state=todo$/);
+  await later.context().close();
+
   // A read that fails never says "nothing": the failing kind is named, the count is a floor, and the list can be read again.
   const failing = await open(1440, 900, "failing");
   const failingList = failing.locator("[data-today-block=waiting]");
@@ -311,6 +332,15 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
   await reader.getByRole("link", { name: "回到今天" }).click();
   await none.waitFor();
   assert.equal(new URL(stale.url()).search, "");
+  // Coming back from a brief, 今天 is where the reader left it; the brief itself opens at its top.
+  await stale.evaluate(() => window.scrollTo(0, 420)); await stale.waitForFunction(() => scrollY > 200);
+  const left = await stale.evaluate(() => Math.round(scrollY)); // as far as this page scrolls, 420 at most
+  await rail.locator(`[data-rail-brief="${briefs[2]!.doc.id}"] a`).click();
+  await reader.getByText("只有一段话。").waitFor({ timeout: 15000 });
+  await stale.waitForFunction(() => scrollY < 5);
+  await rail.getByRole("link", { name: /^今天/ }).click();
+  await none.waitFor();
+  await stale.waitForFunction(at => Math.abs(scrollY - at) < 8, left, { timeout: 5000 });
   await stale.context().close();
 
   // The list of briefs cannot be read: said as unread with a retry, never as "no brief". A project with none says that.

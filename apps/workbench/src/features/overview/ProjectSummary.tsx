@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Button, Icon, Notice, cn } from "@evoloop/ui";
 import type { Task, TaskDetail } from "@evoloop/contracts";
@@ -177,6 +177,8 @@ function PanelSection({ title, children }: { title: string; children: React.Reac
 /**
  * 今天 (`/overview`): the day, 今日简报, 等你处理的 (the complete list), 结果是否有效, the 里程碑 table, then what the organisation handles itself and the
  * work in progress. `?brief=<文档>` shows one brief in the center instead; the page behind it stays as it was read.
+ * 重新读取 rereads everything on the page: it is `context.onChanged`, which makes the project's reads stale (the list 等你处理的, the briefs and the
+ * milestones have reads of their own) and reruns this page's two.
  */
 export function ProjectSummary({ context, receipts, refresh, active, flowGlance }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; flowGlance?: React.ReactNode }) {
   const { token, projectId } = context;
@@ -207,6 +209,18 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [active]);
+  // Reading a brief starts at its top; coming back, 今天 is where the reader left it (the two share one address path, so the shell keeps one position).
+  // A layout effect: the listener is taken off in the same commit that hides the page, before the browser reports the scroll the shorter page causes.
+  const place = useRef(0), readingBrief = useRef(false);
+  useLayoutEffect(() => {
+    if (!active) return;
+    if (brief) { readingBrief.current = true; return; }
+    const remember = () => { place.current = window.scrollY; };
+    let frame = 0;
+    if (readingBrief.current) { readingBrief.current = false; const to = place.current; frame = requestAnimationFrame(() => window.scrollTo(0, to)); }
+    window.addEventListener("scroll", remember, { passive: true });
+    return () => { window.removeEventListener("scroll", remember); cancelAnimationFrame(frame); };
+  }, [brief, active]);
   const current = snapshot?.scope === scope ? snapshot : null;
   const selection = current ? selectSummary(current.queues) : null;
   const groups = current ? visibleWorkGroups(current.activeTasks, current.statuses, !!current.statusError && !Object.keys(current.statuses).length) : null;
@@ -224,7 +238,7 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
         <span className={muted}>{weekdayOf(todayKey)}</span>
       </div>
       <div className="flex shrink-0 items-center gap-3"><LatestReviewLink projectId={projectId} active={active} />
-        <Button aria-label="重新读取" title="重新读取" onClick={() => setReread(value => value + 1)} disabled={pending}><Icon name="refresh" size={16} spin={pending} /><span className="hidden sm:inline">重新读取</span></Button></div>
+        <Button aria-label="重新读取" title="重新读取" onClick={context.onChanged} disabled={pending} data-today-reread=""><Icon name="refresh" size={16} spin={pending} /><span className="hidden sm:inline">重新读取</span></Button></div>
       <p className={cn(muted, "col-span-2 m-0")} data-page-role="">{read}</p>
     </header>
     {error && <Notice tone="error">摘要读取失败：{error}。{current ? "以下保留上次读回，不能视为当前状态。" : "请重试或进入原页面核对。"}</Notice>}

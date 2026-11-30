@@ -87,7 +87,7 @@ export function inboxBadge(parts: readonly InboxPart[]): InboxBadge {
       ...failed.length ? [`${failed.map(part => part.label).join("、")}读取失败`] : [],
       ...incomplete.length ? [`${incomplete.map(part => part.label).join("、")}没有读完`] : [],
     ].join("，");
-    return { state: "unknown", known, text: `待我处理的数目暂时无法判断：${why}${known ? `；已读回的 ${known} 项不是全部` : ""}。` };
+    return { state: "unknown", known, text: `等你处理的数目暂时无法判断：${why}${known ? `；已读回的 ${known} 项不是全部` : ""}。` };
   }
   if (parts.some(part => part.count === undefined)) return { state: "reading" };
   return { state: "known", count: parts.reduce((sum, part) => sum + part.count!, 0) };

@@ -12,21 +12,28 @@ import { onAddressChange } from "../../shared/navigation";
 import { FullIdentifiers, type IdentifierRow } from "../../shared/ui/FullIdentifiers";
 import { SessionName, useSessionName, useTaskName } from "../../shared/ui/RecordName";
 import { date, href } from "../../shared/ui/shared";
+import { useTodayKey } from "./briefReads";
 import { holdCauseLabel, holdFacts, holdIdentifiers, holdSummary, type HeldProvider } from "../../shared/providerHoldPresentation";
 import { useHoldSentence } from "../../shared/ui/HoldSentence";
 import { nameOnly } from "../../shared/workPresentation";
 import {
-  decisionKindText, decisionLink, decisionLinkProblem, inboxTaskLink, lastUseText, useInboxReads, useRequirementText as requirementText, type DeliveryForMe, type UsageAlert,
+  decisionKindText, decisionLink, decisionLinkProblem, inboxTaskLink, lastUseText, todoTasksHref, useInboxReads, useRequirementText as requirementText, type DeliveryForMe, type UsageAlert,
 } from "../workflow";
 import { originText, receiptOrigin, useOriginRead, type ReceiptFacts } from "../settings";
 import type { StalledTask } from "./overviewFirstScreen";
 import {
-  decisionLook, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingRowLimit, waitingTotal, type WaitingKind,
+  decisionLook, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingRowLimit, waitingTotal, type WaitingKind,
 } from "./todayPresentation";
 
 const muted = "text-caption text-muted-foreground";
 const DecisionAnswer = React.lazy(() => import("./DecisionAnswer"));
 const sessionHref = (projectId: string, sessionId: string) => `/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${sessionId}`)}`;
+
+/** A time at the end of a row: the word for what happened, then the time as a short figure (the full time is its title). */
+function When({ label, at }: { label: string; at: string | null | undefined }) {
+  const todayKey = useTodayKey();
+  return <>{label} <time dateTime={at ?? undefined} title={at ? date(at) : undefined} className="font-numeric text-small tabular-nums">{shortWhen(at, todayKey)}</time></>;
+}
 
 interface RowProps {
   kind: WaitingKind;
@@ -94,7 +101,7 @@ function HoldRow({ projectId, hold, first, openedAt }: { projectId: string; hold
   const summary = React.useMemo(() => ({ holds: [hold], sessionIds: hold.sessionIds, queuedMessages: hold.queuedMessages }), [hold]);
   const sentence = useHoldSentence(projectId, summary) ?? holdCauseLabel(hold);
   return <Row kind="runtime" first={first} to={only ? sessionHref(projectId, only) : null} open title={sentence}
-    caption={`${waitingKindLabel.runtime} · 充值或重新授权后，由复核者一次放行`} meta={openedAt ? `自 ${date(openedAt)}` : undefined}>
+    caption={`${waitingKindLabel.runtime} · 充值或重新授权后，由复核者一次放行`} meta={openedAt ? <When label="自" at={openedAt} /> : undefined}>
     <p className="m-0" data-hold-facts="">{holdFacts(hold)}</p>
     {hold.sessionIds.length > 1 && <ul aria-label="受影响的智能体" className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0" data-hold-agents="">{hold.sessionIds.map(id => <li key={id}>
       <a className="rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" href={sessionHref(projectId, id)}><SessionName projectId={projectId} sessionKey={`owned:${id}`} /></a></li>)}</ul>}
@@ -110,7 +117,7 @@ function DecisionRow({ context, item, first }: { context: MutationContext; item:
   // A request with no page of its own is answered right here, and one whose place cannot be opened says why: both start open.
   return <Row kind="decision" first={first} icon={look.icon} tone={look.tone} to={to} open={item.kind === "decision_request" || !!problem}
     title={item.title} caption={`${waitingKindLabel.decision} · ${decisionKindText[item.kind]}`}
-    meta={<><PersonAvatar name={item.proposedBy} size={18} />{item.proposedBy} 提出 · {date(item.at)}</>}>
+    meta={<><PersonAvatar name={item.proposedBy} size={18} /><When label={`${item.proposedBy} 提出`} at={item.at} /></>}>
     {problem && <p className="m-0" role="status" data-decision-link-problem="">{problem}</p>}
     {item.detail.trim() && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.detail}</p>}
     {item.kind === "decision_request" && <div data-decision-answer=""><React.Suspense fallback={<p className={cn(muted, "m-0")} role="status">正在打开答复…</p>}>
@@ -122,9 +129,10 @@ function DecisionRow({ context, item, first }: { context: MutationContext; item:
 function AcceptanceRow({ projectId, actorId, item, first }: { projectId: string; actorId: string; item: AcceptanceHumanItem; first: boolean }) {
   const task = nameOnly("任务", useTaskName(projectId, item.taskId));
   return <Row kind="acceptance" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, "delivery")} title={task}
-    caption={`${waitingKindLabel.acceptance} · ${item.stage === "formal" ? "正式复验" : "候选验收"} · ${item.scopeDescription}`} meta={`安排于 ${date(item.createdAt)}`}>
+    caption={`${waitingKindLabel.acceptance} · ${item.stage === "formal" ? "正式复验" : "候选验收"} · ${item.scopeDescription}`} meta={<When label="安排于" at={item.createdAt} />}>
     <p className="m-0">第 {item.version} 次安排 · {item.readAt ? `读于 ${date(item.readAt)}` : "尚未读取"} · {item.observationId ? "已有使用观察" : "尚未留使用观察"}
       {item.entrypoint ? ` · 入口：${item.entrypoint}` : ""}</p>
+    <p className="m-0">读过没有、用得怎样，由验收人本人记录：在命令行里记，或在任务的“交付与使用”里记录使用。这里只列出安排与当前进度。</p>
     <FullIdentifiers rows={[{ label: "验收安排", value: item.relayId }, { label: "固定交付", value: item.deliveryId },
       { label: "任务修订", value: item.taskRevisionId }, { label: "验收范围", value: item.scopeKey }]} />
   </Row>;
@@ -133,7 +141,8 @@ function AcceptanceRow({ projectId, actorId, item, first }: { projectId: string;
 function DeliveryRow({ projectId, actorId, item, first }: { projectId: string; actorId: string; item: DeliveryForMe; first: boolean }) {
   return <Row kind="delivery" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, "delivery")} title={item.title}
     caption={`${waitingKindLabel.delivery} · ${requirementText(item.useRequired)} · ${lastUseText(item.last)}`}
-    meta={item.deliveredAt ? `交付于 ${date(item.deliveredAt)}` : "交付时间未读回"}>
+    meta={item.deliveredAt ? <When label="交付于" at={item.deliveredAt} /> : "交付时间未读回"}>
+    <p className="m-0">任务声明你是这次交付的使用者，你还没有记录“已使用”。打开任务的“交付与使用”读成果，并记录用过的版本和结果。你记过“使用失败”的交付由执行者返工，不在这里列出。</p>
     {(item.last?.at || item.othersObserved) && <p className="m-0">{[...item.last?.at ? [`你上次记录于 ${date(item.last.at)}`] : [],
       ...item.othersObserved ? ["这次交付最近一条观察来自别人，你的观察按任务记录核对"] : []].join(" · ")}</p>}
     <FullIdentifiers rows={[{ label: "当前交付", value: item.deliveryId }, { label: "任务修订", value: item.taskRevisionId }]} />
@@ -143,7 +152,7 @@ function DeliveryRow({ projectId, actorId, item, first }: { projectId: string; a
 function ImpactRow({ projectId, actorId, item, first }: { projectId: string; actorId: string; item: Impact; first: boolean }) {
   const task = nameOnly("任务", useTaskName(projectId, item.taskId));
   return <Row kind="impact" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, "basis")} title={task}
-    caption={`${waitingKindLabel.impact} · 依据有新版，待你决定采用新版还是保留原依据`} meta={`发现于 ${date(item.createdAt)}`}>
+    caption={`${waitingKindLabel.impact} · 依据有新版，待你决定采用新版还是保留原依据`} meta={<When label="发现于" at={item.createdAt} />}>
     <FullIdentifiers rows={[{ label: "依据文档", value: item.documentId }, { label: "固定修订", value: item.fromRevisionId }, { label: "新采纳修订", value: item.toRevisionId }]} />
   </Row>;
 }
@@ -154,7 +163,9 @@ function UsageRow({ projectId, item, first }: { projectId: string; item: UsageAl
   return <Row kind="usage" first={first} tone={limit ? "blocked" : "amber"} to={item.sessionId ? sessionHref(projectId, item.sessionId) : null}
     title={item.kind === "budget" ? "今日用量" : item.sessionId ? `智能体上下文：${agent}` : "智能体上下文"}
     mark={<Chip tone={limit ? "blocked" : "waiting"} data-alert-severity={item.severity}>{limit ? "已到上限" : "接近上限"}</Chip>}
-    caption={`${waitingKindLabel.usage} · ${item.text}`} />;
+    caption={`${waitingKindLabel.usage} · ${item.text}`}>
+    <p className="m-0">这些告警发给你，不发给 Leader；处理方式在“智能体”页的用量与对话里。</p>
+  </Row>;
 }
 
 function OperationRow({ projectId, receipt, first }: { projectId: string; receipt: ReceiptFacts; first: boolean }) {
@@ -212,12 +223,21 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const hash = React.useSyncExternalStore(onAddressChange, () => window.location.hash, () => "");
   const handled = React.useRef("");
   const ready = !total.reading;
+  // The page stays mounted after it is left: coming back on the same address is a new visit and goes to the place again.
+  React.useEffect(() => { if (!enabled) handled.current = ""; }, [enabled]);
   React.useEffect(() => {
     let id = hash.slice(1); try { id = decodeURIComponent(id); } catch { /* kept as written */ }
     if (handled.current === hash || !ready || !enabled || !(id === waitingAnchor || id.startsWith(`${waitingAnchor}-`))) return;
     handled.current = hash;
     setOpen(true);
-    const frame = requestAnimationFrame(() => (document.getElementById(id) ?? document.getElementById(waitingAnchor))?.scrollIntoView?.({ block: "start" }));
+    // The named row may be past the fold of the list and is drawn only after the list has opened: wait for it a few frames, then settle for the list.
+    let frame = 0, tries = 0;
+    const go = () => {
+      const node = document.getElementById(id);
+      if (node || ++tries > 20) { (node ?? document.getElementById(waitingAnchor))?.scrollIntoView?.({ block: "start" }); return; }
+      frame = requestAnimationFrame(go);
+    };
+    frame = requestAnimationFrame(go);
     return () => cancelAnimationFrame(frame);
   }, [hash, ready, enabled]);
   const more = rows.length > waitingRowLimit ? rows.length - waitingRowLimit : 0;
@@ -230,6 +250,7 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
         className={cn("inline-flex h-[1.375rem] min-w-[1.375rem] items-center justify-center rounded-(--radius-pill) px-1.5 font-numeric text-figure font-semibold tabular-nums",
           total.settled && total.listed > 0 ? "bg-count-bg text-count-fg" : "bg-field text-muted-foreground")}>{waitingCountText(total)}</span>}
       <span className={muted}>完整清单只在这里</span>
+      <a href={todoTasksHref(projectId)} className="ml-auto rounded-sm text-caption text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" data-waiting-todo="" title="待办任务不在这张清单里，在任务表格里按“待办”筛选查看">待办任务</a>
     </div>
     {rows.length > 0 && <ul aria-label="等你处理的" className="m-0 flex list-none flex-col p-0">{open ? rows : rows.slice(0, waitingRowLimit)}</ul>}
     {more > 0 && <p className="m-0"><Button variant="ghost" size="compact" aria-expanded={open} onClick={() => setOpen(value => !value)} className="-ml-2" data-waiting-more="">{open ? "收起" : `还有 ${more} 项`}</Button></p>}
@@ -240,7 +261,8 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
     </div>}
     {rows.length > 0 && total.empty.length > 0 && <p className={cn(muted, "m-0 mt-1.5")} data-waiting-folded="">这些类别当前没有事项：{total.empty.join("、")}。</p>}
     {partial && <p className={cn(muted, "m-0")} role="status">等我使用的交付只读了前 {deliveries.data!.tasksRead} 项未关闭的任务，后面的还没有读到，不能说没有。</p>}
-    {total.failed.length > 0 && <p className={cn(muted, "m-0")} role="status" data-waiting-failed="">有 {total.failed.length} 类没读到（{total.failed.join("、")}）：读取失败不代表没有事{rows.length ? "，上面只是读到的部分" : ""}。{retry}</p>}
+    {total.failed.length > 0 && <p className={cn(muted, "m-0")} role="status" data-waiting-failed="">有 {total.failed.length} 类没读到（{total.failed.join("、")}）：读取失败不代表没有事{rows.length ? "，上面只是读到的部分" : ""}。
+      {total.stale.length > 0 && `其中${total.stale.join("、")}的行是上次读回的，当前待核对。`}{retry}</p>}
   </section>;
 }
 

@@ -6,7 +6,7 @@ import { Button, Chip, Icon, IconTile, cn } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import { date, href } from "../../shared/ui/shared";
 import { briefHref, useBriefBody, useBriefShelf } from "./briefReads";
-import { briefDigest, briefRestText, briefRows, daysAgoText, shortDate, type BriefEntry } from "./todayPresentation";
+import { briefDigest, briefRestText, briefRows, daysAgoText, shortDate, shortWhen, type BriefEntry } from "./todayPresentation";
 
 const muted = "text-caption text-muted-foreground";
 const link = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
@@ -63,7 +63,7 @@ export function TodayBrief({ projectId, active }: { projectId: string; active: b
   const latest = shelf?.latest ?? null;
   return <section aria-labelledby="today-brief" data-today-block="brief" className="flex min-w-0 flex-col gap-2.5">
     <Head id="today-brief" aside={today ? <span className="flex flex-wrap items-baseline gap-x-3">
-      {today.updatedAt && <span className={muted}>写于 {date(today.updatedAt)}</span>}
+      {today.updatedAt && <span className={muted}>写于 <time dateTime={today.updatedAt} title={date(today.updatedAt)} className="font-numeric text-small tabular-nums">{shortWhen(today.updatedAt, todayKey)}</time></span>}
       <a className={cn(link, "text-small")} href={briefHref(projectId, today.id)} data-brief-full="">读全文</a>
     </span> : undefined} />
     {today ? <BriefOutline projectId={projectId} entry={today} active={active} />

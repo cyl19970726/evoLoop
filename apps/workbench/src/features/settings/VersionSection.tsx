@@ -17,15 +17,16 @@ export function useVersion(projectId: string, enabled = true) {
  * What the menu entry says under 线上版本: the first eight characters of the commit and the build time. The service gives the build time, not a
  * release time, so the line says 构建. Unread is said as unread; an old version is never shown.
  */
-export function versionLine(read: { isPending: boolean; data?: import("@evoloop/contracts/milestones").VersionInfo | undefined }): string {
+export function versionLine(read: { isPending: boolean; isError?: boolean; data?: import("@evoloop/contracts/milestones").VersionInfo | undefined }): string {
   if (read.isPending) return "正在读取";
-  const view = versionView(read.data ?? null);
-  return view.readable ? `${String(read.data!.commit).slice(0, 8)} · 构建 ${view.builtAt}` : view.commit;
+  const view = versionView(read.isError ? null : read.data ?? null);
+  return view.readable ? `${view.commit} · 构建 ${view.builtAt}` : view.commit;
 }
 
 export function VersionSection({ projectId }: { projectId: string }) {
   const version = useVersion(projectId);
-  const v = versionView(version.data ?? null);
+  // A reread that failed shows nothing of the answer before it: the version on screen is the one just read, or 未读到.
+  const v = versionView(version.isError ? null : version.data ?? null);
   return <div id={versionAnchor} className="scroll-mt-4"><SettingsSection title="线上版本">
     <div data-settings-version="" className="flex flex-col gap-2">
       {version.isPending ? <p className="text-caption text-muted-foreground" role="status">正在读取版本…</p> : <Facts rows={[

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { iconNames } from "@evoloop/ui";
 import {
   briefDayKey, briefDigest, briefRestText, briefRowLimit, briefRows, briefShelf, dayKeyOf, dayLabel, dayNumberOf, daysAgoText, decisionLook, dotDate, plainLine, railBriefLimit,
-  shortDate, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingKinds, waitingRowLimit, waitingTotal, weekdayOf,
+  shortDate, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingKinds, waitingRowLimit, waitingTotal, weekdayOf,
 } from "../src/features/overview/todayPresentation.ts";
 import { legacyInboxAddress } from "../src/shared/routes.ts";
 
@@ -164,4 +164,34 @@ test("the old 待我处理 address opens the list on 今天, and an address that
   assert.equal(legacyInboxAddress(`/p/${p}/inbox`, "#inbox-usage"), `/p/${p}/overview#${waitingKindAnchor("usage")}`);
   assert.equal(legacyInboxAddress(`/p/${p}/inbox`, "#something-else"), `/p/${p}/overview#${waitingAnchor}`);
   for (const other of [`/p/${p}/overview`, `/p/${p}/inboxes`, `/p/${p}/tasks/inbox`, `/p/${p}/inbox/more`, "/", `/x/${p}/inbox`]) assert.equal(legacyInboxAddress(other), null, other);
+});
+
+test("what is indented under a list item is that item's, not a point of its own; rules, HTML lines and both ways of writing a heading are read", () => {
+  const nested = briefDigest("## 一节\n- 第一条\n  - 子条目\n    子条目的续行\n- 第二条\n  第二条的续行\n\n  隔了一行仍是第二条的\n\n段落也算一条\n");
+  assert.deepEqual(nested.sections.map(section => section.points), [["第一条", "第二条", "段落也算一条"]], "two items and one paragraph: three points, not six");
+  const rules = briefDigest("## 一节\n- a\n\n***\n\n<div>不是条目</div>\n\n___\n\n- b\n\n- - -\n");
+  assert.deepEqual(rules.sections[0]!.points, ["a", "b"], "a rule or an HTML line is not a point");
+  const setext = briefDigest("每日简报\n====\n\n只有你能做的事\n----\n- 一条\n\n队伍\n---\n两个进行中\n");
+  assert.deepEqual(setext.sections.map(section => [section.heading, section.points]), [["只有你能做的事", ["一条"]], ["队伍", ["两个进行中"]]], "a line underlined with --- is a second-level heading");
+  assert.deepEqual(setext.lead, [], "the title underlined with === is not a point");
+  assert.deepEqual(briefDigest("一段\n\n---\n\n另一段").lead, ["一段", "另一段"], "--- after a blank line is a rule, not a heading");
+  assert.deepEqual(briefDigest("> 引用\n| 表 | 格 |\n正文").lead, ["正文"]);
+});
+
+test("a time at the end of a row is a short figure in the reader's own time: 今天, 昨天, the date, the year once it is another one", () => {
+  const today = "2026-11-28";
+  assert.equal(shortWhen(new Date(2026, 10, 28, 9, 5).toISOString(), today), "今天 09:05");
+  assert.equal(shortWhen(new Date(2026, 10, 27, 17, 30).toISOString(), today), "昨天 17:30");
+  assert.equal(shortWhen(new Date(2026, 10, 9, 0, 0).toISOString(), today), "11-09 00:00");
+  assert.equal(shortWhen(new Date(2025, 11, 31, 23, 59).toISOString(), today), "2025-12-31 23:59");
+  assert.equal(shortWhen(new Date(2026, 10, 29, 8, 0).toISOString(), today), "11-29 08:00", "a later day is its date");
+  for (const bad of [null, undefined, "", "not a time"]) assert.equal(shortWhen(bad, today), "时间未读到", String(bad));
+});
+
+test("rows drawn from the answer before a failed reread are named as such", () => {
+  const total = waitingTotal([{ kind: "decision", count: 3, failed: true }, { kind: "acceptance", count: undefined, failed: true }, { kind: "impact", count: 1, failed: false }]);
+  assert.deepEqual(total.failed, ["待我决定", "待我验收"]);
+  assert.deepEqual(total.stale, ["待我决定"], "only the kind that still has rows on the page");
+  assert.equal(waitingCountText(total), "至少 4");
+  assert.deepEqual(waitingTotal([{ kind: "decision", count: 2, failed: false }]).stale, []);
 });
