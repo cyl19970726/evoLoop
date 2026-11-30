@@ -75,8 +75,13 @@ before(async () => {
   await apply(outsider, other, { type: "document.create", documentId: id("a1a1a1a1", 9), title: "别的项目的文档", body: "# x" });
   const seed = await pool.connect();
   try {
-    // The seeded rows name parents that need whole Runs or goals; the lookup reads none of them.
-    await seed.query("SET session_replication_role = replica");
+    await seed.query("BEGIN");
+    // The seeded rows name parents that need whole Runs or goals; the lookup reads none of them. `LOCAL` keeps this
+    // off once the transaction ends, so it can never leak through the pool into a later, unrelated transaction on
+    // the same connection (a plain `SET` did exactly that: it silently turned off every trigger — document_revision's
+    // revision-number assignment included — for whichever later `workflow.execute` call next reused this connection,
+    // which is how "at most 10 matches" could see 0 rows instead of 10).
+    await seed.query("SET LOCAL session_replication_role = replica");
     for (const [sessionId, name] of [[ids.sessionA, "第一位智能体"], [ids.sessionB, "第二位智能体"]]) {
       await seed.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,operation_id,actor_id,created_at,updated_at)
         VALUES($1,$2,'r','/tmp','scope','workspace-write','on-request','reserved',1,$3,'a',now(),now())`, [p, sessionId, randomUUID()]);
@@ -98,7 +103,8 @@ before(async () => {
     // A different PR whose number merely contains 12: neither "12" nor "#12" may match it.
     await seed.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at)
       VALUES($1,$2,$3,$4,'https://github.com/example/repo/pull/1234','abc',$5,'passed','e','r','a',now())`, [p, id("66666666"), ids.taskB, (await seed.query(`SELECT current_revision_id FROM task WHERE project_id=$1 AND task_id=$2`, [p, ids.taskB])).rows[0].current_revision_id, hash("y")]);
-  } finally { seed.release(); }
+    await seed.query("COMMIT");
+  } catch (error) { await seed.query("ROLLBACK"); throw error; } finally { seed.release(); }
 });
 after(async () => {
   await app.close(); await pool.end();
