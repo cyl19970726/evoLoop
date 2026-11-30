@@ -76,7 +76,8 @@ async function settle(page, inflight, quiet = 400, limit = 6000) {
 
 async function shoot(scene, shot) {
   const context = await browser.newContext({ viewport: viewports[shot.width], deviceScaleFactor: 1, locale: "zh-CN",
-    timezoneId: "Asia/Shanghai", colorScheme: "light", reducedMotion: "reduce" });
+    timezoneId: "Asia/Shanghai", colorScheme: "dark", reducedMotion: "reduce" });
+  // The pictures show what a first visit shows: the app's default theme, 深色 (DEC-058). Nothing is stored, so the app decides, not colorScheme.
   context.setDefaultTimeout(15000);
   await context.clock.setFixedTime(NOW);
   await context.addInitScript(style => {

@@ -72,6 +72,7 @@ test("every element the keyboard reaches shows a focus ring that no scroll conta
   let reached = 0;
   for (const scheme of ["light", "dark"] as const) for (const [label, path] of Object.entries(pages)) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     await context.clock.setFixedTime(NOW);
     const page = await context.newPage();
     await page.goto(`${fixture.base}/p/${projectId}/${path}`);

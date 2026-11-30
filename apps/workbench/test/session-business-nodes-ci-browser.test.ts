@@ -72,6 +72,7 @@ test("business nodes stand between the rounds by time; work rounds say what they
 
   const open = async (width: number, height: number, colorScheme: "light" | "dark") => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", colorScheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage();
     const errors: string[] = []; const nodeRequests: URL[] = []; const timelineRequests: URL[] = [];
     page.on("pageerror", error => errors.push(error.message));

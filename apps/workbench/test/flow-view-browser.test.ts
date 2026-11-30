@@ -26,6 +26,7 @@ async function launch(t: { after(fn: () => unknown): void }) {
 }
 const open = async (browser: any, base: string, width: number, height: number, scheme: "light" | "dark", reducedMotion: "reduce" | "no-preference") => {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, reducedMotion, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+  await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
   const page = await context.newPage();
   await page.goto(`${base}/ui/flow`);
   await page.evaluate((s: string) => { document.documentElement.dataset.theme = s; }, scheme);

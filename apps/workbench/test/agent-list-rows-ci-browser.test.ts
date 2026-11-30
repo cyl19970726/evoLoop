@@ -24,6 +24,7 @@ test("agent rows say who and what now, in two lines; the history fold follows th
   for (const [width, height, scheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"], [390, 844, "dark"]] as const) {
     const label = `${width} ${scheme}`;
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", reducedMotion: "reduce", colorScheme: scheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage();
     await page.goto(`${fixture.base}/p/${common.projectId}/sessions?session=${encodeURIComponent(common.agentKey("dev"))}`);
     await page.getByLabel("访问令牌").fill(common.token);

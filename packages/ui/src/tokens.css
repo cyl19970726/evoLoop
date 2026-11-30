@@ -1,6 +1,8 @@
 /* evoLoop design tokens: the only place where colour, type, spacing, radius, shadow and motion values are defined.
-   Usage rules live in docs/frontend/foundations.md. Neutral grey with one ink-green accent (the design language of 2026-11-22, docs/frontend/principles.md#设计语言):
-   light is the default; dark applies under [data-theme="dark"]. No page hard-codes colours since the old global sheets were removed (#229 PR10). */
+   Usage rules live in docs/frontend/foundations.md. Two palettes: the dark one is the default look, "深色仪表" (DEC-058,
+   docs/frontend/visual-language-design.md): a blue-black ground, colour only for identity, state and quantity. The light one keeps the
+   neutral grey and ink green of 2026-11-22 until it is redrawn in the same language. Dark applies under [data-theme="dark"], which the
+   app sets unless the person chose 浅色 or 跟随系统. No page hard-codes colours since the old global sheets were removed (#229 PR10). */
 :root {
   color-scheme: light;
 
@@ -87,12 +89,12 @@
   --sidebar-width: 264px;
   --reading-width: 680px;
 
-  /* Radius */
-  --radius-inline: 4px;   /* inline code, tiny marks */
-  --radius-control: 4px;  /* controls and rows: buttons, list rows, inputs, menu items */
-  --radius-card: 6px;     /* containers: cards, popovers, the composer */
-  --radius-panel: 6px;    /* two sizes only: 6 for containers, 4 for controls; circles are for avatars, status dots and the send button */
-  --radius-pill: 4px;     /* no pills any more; the name stays so old references keep working */
+  /* Radius (DEC-058): containers 14 to 16, controls and rows 10, tags 7; circles are for avatars, status dots and the send button */
+  --radius-inline: 6px;   /* inline code, tiny marks */
+  --radius-control: 10px; /* controls and rows: buttons, list rows, inputs, menu items */
+  --radius-card: 14px;    /* containers: cards, popovers, the composer */
+  --radius-panel: 16px;   /* the larger containers */
+  --radius-pill: 7px;     /* tags and chips; not a capsule, the name stays so old references keep working */
 
   /* Elevation: only floating layers (popovers, dialogs, sheets) have a shadow: a 1px line and a very light drop. The work panel and cards have none. */
   --shadow-panel: 0 0 #0000;
@@ -114,56 +116,59 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --surface-sunken: #1a1a1a;
-  --background: #212121;
-  --surface-raised: #282828;
-  --surface-muted: #252525;
-  --surface-field: #282828;
-  --surface-selected: #333333;
+  /* Surfaces, from back to front: the shell is the deepest, the work panel one step up, cards one more */
+  --surface-sunken: #0b0e14;
+  --background: #10141c;
+  --surface-raised: #171c27;
+  --surface-muted: #141923;
+  --surface-field: #171c27;
+  --surface-selected: #1f2633;
   --tab-track: transparent;
 
-  --text: #e8e8e8;
-  --text-secondary: #adadad;
-  --text-muted: #9c9c9c;
-  --on-accent: #0c1a15;
-  --selected-on-shell: #333333;
-  --logo: #90aef3;
-  --on-logo: #0f1216;
+  --text: #eceff4;
+  --text-secondary: #b5bcc8;
+  --text-muted: #8b93a2;
+  --on-accent: #0b0e14;
+  --selected-on-shell: #1c2230;
+  --logo: #2f5fd0;
+  --on-logo: #ffffff;
 
-  --border: #343434;
-  --border-strong: #474747;
+  --border: #222938;
+  --border-strong: #333d50;
 
-  --accent: #6fd3ae;
-  --accent-strong: #8fe0c2;
-  --accent-soft: #333333;
-  --running: #8fb0ff;
-  --warning: #e3b667;
-  --warning-soft: #2e2413;
-  --danger: #f08e92;
-  --danger-soft: #351b1d;
-  --done: #adadad;
-  --done-soft: #282828;
-  --brand: #5cc9a3;
-  --on-brand: #0c1a15;
-  --brand-hover: #72d3b1;
-  --brand-pressed: #88dcbf;
-  --brand-soft: #282828;
-  --on-brand-soft: #e8e8e8;
-  --brand-soft-hover: #333333;
-  --brand-soft-pressed: #3d3d3d;
+  /* Roles. Blue is the link, the focus ring, the primary button and "in progress"; amber waits for the person; red is blocked and the count.
+     Done stays a quiet grey. */
+  --accent: #5aa2ff;
+  --accent-strong: #8cc0ff;
+  --accent-soft: #1f2633;
+  --running: #5aa2ff;
+  --warning: #f0b354;
+  --warning-soft: #2e2716;
+  --danger: #ff6b7d;
+  --danger-soft: #331a20;
+  --done: #a3abb8;
+  --done-soft: #1c2230;
+  --brand: #5aa2ff;
+  --on-brand: #0b0e14;
+  --brand-hover: #74b1ff;
+  --brand-pressed: #8cc0ff;
+  --brand-soft: #171c27;
+  --on-brand-soft: #eceff4;
+  --brand-soft-hover: #1f2633;
+  --brand-soft-pressed: #283142;
 
-  --user-bubble: #333333;
-  --on-user-bubble: #e8e8e8;
+  --user-bubble: #eceff4;
+  --on-user-bubble: #0b0e14;
 
-  --count-bg: #e8e8e8;
-  --count-fg: #212121;
+  --count-bg: #ff6b7d;
+  --count-fg: #0b0e14;
 
   --shadow-panel: 0 0 #0000;
   --shadow-control: 0 0 #0000;
-  --shadow-popover: 0 0 0 1px var(--border-strong), 0 6px 16px rgb(0 0 0 / 35%);
-  --shadow-overlay: 0 0 0 1px var(--border-strong), 0 12px 32px rgb(0 0 0 / 50%);
+  --shadow-popover: 0 0 0 1px var(--border-strong), 0 8px 20px rgb(0 0 0 / 45%);
+  --shadow-overlay: 0 0 0 1px var(--border-strong), 0 16px 40px rgb(0 0 0 / 55%);
   --focus-ring: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--background);
-  --scrim: rgb(0 0 0 / 45%);
+  --scrim: rgb(0 0 0 / 55%);
 }
 
 @media (prefers-reduced-motion: reduce) {

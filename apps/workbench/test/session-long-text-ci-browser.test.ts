@@ -22,6 +22,7 @@ async function setup(t: { after(fn: () => unknown): void }) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const open = async (width: number, height: number, scheme: "light" | "dark"): Promise<any> => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", reducedMotion: "reduce", colorScheme: scheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage();
     await page.goto(`${fixture.base}/p/${common.projectId}/sessions?session=${encodeURIComponent(common.agentKey("dev"))}`);
     await page.getByLabel("访问令牌").fill(common.token);

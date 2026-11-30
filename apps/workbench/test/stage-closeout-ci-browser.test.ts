@@ -57,6 +57,7 @@ test("close-out: folded ladder row and the two left columns", { skip }, async t 
 
   const open = async (path: string, width: number, height: number, scheme: "light" | "dark") => {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, locale: "zh-CN", timezoneId: "Asia/Tashkent" });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
     await page.route(`${api}/ladder`, route => route.fulfill({ json: { available: true, source: { commit: "0".repeat(40) }, levels } }));
     // All three stages active; the first has a 24-character short name, the other two are old stages: the second's text starts with "名称：", the third's does not.

@@ -44,6 +44,7 @@ test("overview first screen: the rows, the counts and the links", { skip }, asyn
   ];
   const open = async (width: number, height: number, mode: "full" | "empty" | "failing" | "allfail" | "multi" | "outcomes" = "full", colorScheme: "light" | "dark" = "light") => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", colorScheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
     await page.route(`${api}/decisions-for-me`, route => mode === "failing" || mode === "allfail" ? route.fulfill({ status: 500, json: { code: "X", message: "boom" } }) : route.fulfill({ json: { items: mode === "full" || mode === "multi" ? decisions : [], observedAt: at(0) } }));
     const loaded = mode === "full" || mode === "multi";

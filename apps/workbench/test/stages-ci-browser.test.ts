@@ -28,6 +28,7 @@ test("stages: overview block and journey table", { skip }, async t => {
   const ladderRead = new WeakMap<Page, Promise<unknown>>();
   const open = async (path: string, width: number, height: number, setup: Setup = {}, colorScheme: "light" | "dark" = "light"): Promise<Page> => {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme, locale: "zh-CN", timezoneId: "Asia/Tashkent" });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
     await page.route(`${api}/stages/milestones*`, async route => {
       setup.timeZone?.push(new URL(route.request().url()).searchParams.get("timeZone") ?? "");

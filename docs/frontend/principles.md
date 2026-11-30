@@ -56,15 +56,17 @@ Task 承载工作承诺，Session 承载持续协作，Document 承载可核的�
 
 ## 设计语言
 
+**2026-11-30 起分两套**（[DEC-058](../decisions.md#用户已确定的方向)，规则见[视觉语言](visual-language-design.md)）。深色是默认，取值改为“深色仪表”：蓝黑底，链接、主按钮和进行中用同一种蓝，等待用琥珀，受阻和计数用红。浅色仍是下面 2026-11-22 的中性灰加墨绿，待重做。已经落到代码里的是深色取值、圆角和默认主题；图形表达、外壳和动效的改动随后续步骤实现，在那之前下面的规则照旧。
+
 2026-11-22 定稿的设计语言（Task 870a2e38-953d-467c-ad9f-4269be69bd93）：中性灰底，只有一种墨绿强调。**它取代 [DEC-051](../decisions.md#用户已确定的方向) 里“按钮用品牌陶土色、选中用浅蓝”一句**，以及 DEC-037/049 里与之冲突的陶土、墨蓝用法。数值只在 `packages/ui/src/tokens.css` 维护，`packages/ui/test/palette.test.ts` 逐项核对。
 
 七条规则：
 
-1. **少形状。** 圆角只有两档：容器 6px（`--radius-card`、`--radius-panel`），控件与行 4px（`--radius-control`、`--radius-inline`）；不用胶囊。头像、状态点和发送按钮保持圆形。
+1. **少形状。** 圆角分档（DEC-058）：容器 14px 与 16px（`--radius-card`、`--radius-panel`），控件与行 10px（`--radius-control`），标签 7px（`--radius-pill`），行内代码 6px（`--radius-inline`）；不用胶囊。头像、状态点和发送按钮保持圆形。
 2. **阴影只给浮层。** 弹出菜单、对话框、抽屉用 `--shadow-popover` / `--shadow-overlay`（1px 线加很轻的投影）；工作面板、右栏和概览卡片不用阴影，用 1px 线或分隔线。
 3. **选中是中性底加更重的字。** 导航行、列表行、页签和筛选项选中时用 `bg-accent`（即中性的 `--accent-soft`）、字色 `--text`、字重 600，统一由 `selected-mark` 提供；不画左侧竖条，不描蓝框。左右栏上的选中底再深一档（`--selected-on-shell`）。焦点环（`--focus-ring`，墨绿）在浅色与深色下都保持可见。
-4. **每屏一个实心主按钮。** 主按钮是墨绿实底（`--brand` / `--on-brand`）；次要按钮是描边（面板底加 `--border-strong` 细线）；发送按钮就是主按钮，保持圆形；不用陶土或桃色底。
-5. **状态用小点或图标加文字。** 色相与含义不变；“已完成”是中性灰（`--done`），不是绿色；进行中用蓝（`--running`），与链接、焦点的绿（`--accent`）分开。
+4. **每屏一个实心主按钮。** 主按钮是实底（`--brand` / `--on-brand`，浅色墨绿、深色蓝）；次要按钮是描边（面板底加 `--border-strong` 细线）；发送按钮就是主按钮，保持圆形；不用陶土或桃色底。
+5. **状态用小点或图标加文字。** 色相与含义不变；“已完成”是中性灰（`--done`），不是绿色；进行中用蓝（`--running`），与链接、焦点的绿（`--accent`）分开。 深色里链接、主按钮和进行中是同一种蓝（DEC-058）。
 6. **外壳平。** 中间工作面板不是悬浮大圆角卡片，只与左栏之间有 1px 线；页签条没有底色轨道；右栏和概览卡片用边线而不是阴影。
 7. **Logo 保持在线蓝。** 用自己的变量 `--logo` / `--on-logo`，不跟随链接色。
 
@@ -72,18 +74,18 @@ Task 承载工作承诺，Session 承载持续协作，Document 承载可核的�
 
 | 变量 | 用途 | 浅色 | 深色 |
 | --- | --- | --- | --- |
-| `--surface-sunken` / `--background` | 外壳底 / 工作面板 | `#f4f4f3` / `#ffffff` | `#1a1a1a` / `#212121` |
-| `--surface-muted` / `--surface-field` | 次级块 / 输入底 | `#f7f7f6` / `#f2f2f1` | `#252525` / `#282828` |
-| `--accent-soft` / `--selected-on-shell` | 选中底（面板上 / 左右栏上） | `#ececea` / `#e4e4e2` | `#333333` / `#333333` |
-| `--text` / `--text-secondary` / `--text-muted` | 正文 / 次要 / 弱化 | `#171717` / `#525252` / `#666666` | `#e8e8e8` / `#adadad` / `#9c9c9c` |
-| `--border` / `--border-strong` | 分隔线 / 控件与浮层线 | `#e6e6e4` / `#d0d0cd` | `#343434` / `#474747` |
-| `--accent` / `--accent-strong` | 链接、焦点环（墨绿） | `#0b6b52` / `#095843` | `#6fd3ae` / `#8fe0c2` |
-| `--brand` / `--on-brand` | 主按钮底 / 字 | `#0f6b53` / `#ffffff` | `#5cc9a3` / `#0c1a15` |
-| `--running` | 进行中（蓝） | `#2456c8` | `#8fb0ff` |
-| `--done` | 已完成（中性灰） | `#525252` | `#adadad` |
-| `--warning` / `--danger` | 等待 / 受阻 | `#775000` / `#a3203a` | `#e3b667` / `#f08e92` |
-| `--logo` / `--on-logo` | Logo 蓝 | `#2a52a8` / `#ffffff` | `#90aef3` / `#0f1216` |
-| `--radius-card` / `--radius-control` | 容器 / 控件圆角 | 6px / 4px | 同左 |
+| `--surface-sunken` / `--background` | 外壳底 / 工作面板 | `#f4f4f3` / `#ffffff` | `#0b0e14` / `#10141c` |
+| `--surface-muted` / `--surface-field` | 次级块 / 输入底 | `#f7f7f6` / `#f2f2f1` | `#141923` / `#171c27` |
+| `--accent-soft` / `--selected-on-shell` | 选中底（面板上 / 左右栏上） | `#ececea` / `#e4e4e2` | `#1f2633` / `#1c2230` |
+| `--text` / `--text-secondary` / `--text-muted` | 正文 / 次要 / 弱化 | `#171717` / `#525252` / `#666666` | `#eceff4` / `#b5bcc8` / `#8b93a2` |
+| `--border` / `--border-strong` | 分隔线 / 控件与浮层线 | `#e6e6e4` / `#d0d0cd` | `#222938` / `#333d50` |
+| `--accent` / `--accent-strong` | 链接、焦点环（浅色墨绿，深色蓝） | `#0b6b52` / `#095843` | `#5aa2ff` / `#8cc0ff` |
+| `--brand` / `--on-brand` | 主按钮底 / 字 | `#0f6b53` / `#ffffff` | `#5aa2ff` / `#0b0e14` |
+| `--running` | 进行中（蓝） | `#2456c8` | `#5aa2ff` |
+| `--done` | 已完成（中性灰） | `#525252` | `#a3abb8` |
+| `--warning` / `--danger` | 等待 / 受阻 | `#775000` / `#a3203a` | `#f0b354` / `#ff6b7d` |
+| `--logo` / `--on-logo` | Logo 蓝 | `#2a52a8` / `#ffffff` | `#2f5fd0` / `#ffffff` |
+| `--radius-card` / `--radius-control` | 容器 / 控件圆角 | 14px / 10px | 同左 |
 
 代码块（Task 5415aed3）：块头是一行小字（语言名、图标按钮“自动换行”“复制代码”），按钮用文字色加透明度，不另起颜色；`diff`、`patch` 围栏的增、删、片段头三类行只用 `--accent`、`--danger` 与 `--text-secondary`，不新增颜色。不引入通用语法高亮库。
 

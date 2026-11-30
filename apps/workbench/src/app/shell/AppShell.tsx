@@ -8,7 +8,7 @@ import {
   Button, IconButton, Logo, Notice, PersonAvatar, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, cn, type NoticeTone,
 } from "@evoloop/ui";
 import { href, parseRoute, type Route, type Section } from "../../shared/routes";
-import { readThemePreference, setThemePreference, subscribeTheme, themeLabels, type ThemePreference } from "../../shared/theme";
+import { defaultThemePreference, readThemePreference, setThemePreference, subscribeTheme, themeLabels } from "../../shared/theme";
 import { currentPath, navigate, onAddressChange } from "../../shared/navigation";
 import { ProviderHoldBar } from "./ProviderHoldBar";
 import { JumpButton, JumpHost, JumpIconButton } from "./JumpHost";
@@ -262,7 +262,7 @@ function SectionList({ items, route, projectId, onNavigate, present, group = fal
 
 /** 外观: 跟随系统 / 浅色 / 深色, this browser's own preference (shared/theme.ts); in the account menu, so it is on every page. */
 function ThemeChoice() {
-  const preference = React.useSyncExternalStore(subscribeTheme, readThemePreference, () => "system" as ThemePreference);
+  const preference = React.useSyncExternalStore(subscribeTheme, readThemePreference, () => defaultThemePreference);
   return <div role="group" aria-label="外观">
     <DropdownMenuLabel className="text-caption">外观</DropdownMenuLabel>
     {(["system", "light", "dark"] as const).map(value => {
