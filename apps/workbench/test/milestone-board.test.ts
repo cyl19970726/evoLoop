@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StageProjection, StageProjectionStage } from "@evoloop/contracts/stage-projection";
-import { countLabel, dayNumber, foldedHeading, milestoneAxis, milestoneName, boardRows, outsideCount, shareLabel } from "../src/features/stages/milestonePresentation.ts";
+import { LABEL_GAP, boardRows, countLabel, dayNumber, foldedHeading, goalLine, milestoneAxis, milestoneName, outsideCount, shareLabel } from "../src/features/stages/milestonePresentation.ts";
 
 const zero = { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
 const stage = (id: string, extra: Partial<StageProjectionStage> = {}): StageProjectionStage => ({
@@ -73,9 +73,65 @@ test("the time axis: today at the left end, each dated milestone at its day, the
   assert.match(axis.label, /今天 11-28；5 个里程碑分别在 12-02（当前）、12-07、12-09、12-14、12-16 到期/);
   // The narrow axis keeps the current date and the last one; the wide one hides a date that would run into the one before it.
   assert.deepEqual(axis.compactMarks.filter(mark => !mark.hideLabel).map(mark => mark.label), ["12-02", "12-16"]);
-  const crowded = projection([stage("p", { dueOn: "2026-12-01" }), stage("q", { dueOn: "2026-12-02" }), stage("r", { dueOn: "2027-01-28" })], { currentStageId: "q" });
+  // The current date comes right after today's word, before the dates around it.
+  const crowded = projection([stage("p", { dueOn: "2026-12-08" }), stage("q", { dueOn: "2026-12-09" }), stage("r", { dueOn: "2027-01-28" })], { currentStageId: "q" });
   const marks = milestoneAxis(crowded, boardRows(crowded).main)!.marks;
-  assert.deepEqual(marks.map(mark => [mark.label, !!mark.hideLabel]), [["12-01", true], ["12-02", false], ["01-28", false]], "the current date is never hidden");
+  assert.deepEqual(marks.map(mark => [mark.label, !!mark.hideLabel]), [["12-08", true], ["12-09", false], ["01-28", false]], "the current date wins over its neighbour");
+});
+
+/** The centres of the labels an axis writes, in percent of its length: today's word and every date not hidden. */
+const written = (axis: NonNullable<ReturnType<typeof milestoneAxis>>, compact = false) => {
+  const at = (value: number) => ((value - axis.start) / (axis.end - axis.start)) * 100;
+  return [at(axis.today), ...(compact ? axis.compactMarks : axis.marks).filter(mark => !mark.hideLabel).map(mark => at(mark.at))];
+};
+const keepsApart = (centres: number[], gap: number) => centres.every((a, i) => centres.every((b, j) => i === j || Math.abs(a - b) >= gap));
+
+test("no two labels on the axis run into each other: the cases the review named, checked on the phone and the wide axis", () => {
+  // The current milestone one day past due, right next to today: today's word stays, the current date gives way (its mark and the row keep it).
+  const overdue = projection([stage("late", { dueOn: "2026-12-02", tasks: tasks(1), status: "overdue_awaiting_review", statusLabel: "已到期待回看" }),
+    stage("b", { dueOn: "2026-12-09" }), stage("c", { dueOn: "2026-12-23" })], { today: "2026-12-03", currentStageId: "late" });
+  const a = milestoneAxis(overdue, boardRows(overdue).main)!;
+  assert.ok(keepsApart(written(a), LABEL_GAP.wide) && keepsApart(written(a, true), LABEL_GAP.compact));
+  assert.equal(a.compactMarks[0]!.hideLabel, true, "on the phone the current date next to 今天 gives way");
+  assert.match(a.label, /11-28|12-02（当前）/, "the spoken name still says it");
+  // On the phone the current and the last one a day apart: the last one gives way.
+  const close = projection([stage("x", { dueOn: "2026-12-15" }), stage("y", { dueOn: "2026-12-16" })], { currentStageId: "x" });
+  const b = milestoneAxis(close, boardRows(close).main)!;
+  assert.ok(keepsApart(written(b, true), LABEL_GAP.compact));
+  assert.deepEqual(b.compactMarks.map(mark => [mark.label, !!mark.hideLabel]), [["12-15", false], ["12-16", true]]);
+  // A past-due milestone that is not current, far from today, keeps its date (it used to lose it whenever it came before today).
+  const past = projection([stage("old", { dueOn: "2026-11-20", tasks: tasks(1), status: "overdue_awaiting_review", statusLabel: "已到期待回看" }),
+    stage("now", { dueOn: "2026-12-20" }), stage("far", { dueOn: "2026-12-30" })], { today: "2026-12-10", currentStageId: "now" });
+  const c = milestoneAxis(past, boardRows(past).main)!;
+  assert.deepEqual(c.marks.map(mark => [mark.label, !!mark.hideLabel]), [["11-20", false], ["12-20", false], ["12-30", false]]);
+  assert.ok(keepsApart(written(c), LABEL_GAP.wide));
+  // And over many random sets of dates, never two written labels closer than the gap, at either size.
+  let seed = 7; const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let round = 0; round < 200; round++) {
+    const count = 1 + Math.floor(random() * 7);
+    const dues = Array.from({ length: count }, () => new Date(Date.UTC(2026, 10, 20 + Math.floor(random() * 50))).toISOString().slice(0, 10));
+    const p = projection(dues.map((due, index) => stage(`m${index}`, { dueOn: due })), { currentStageId: `m${Math.floor(random() * count)}` });
+    const axis = milestoneAxis(p, boardRows(p).main)!;
+    assert.ok(keepsApart(written(axis), LABEL_GAP.wide), `wide ${dues.join(",")}`);
+    assert.ok(keepsApart(written(axis, true), LABEL_GAP.compact), `compact ${dues.join(",")}`);
+  }
+});
+
+test("the goal line: the current milestone's goal, the only goal of a list read whole, or a sentence saying why there is none", () => {
+  const goals = [{ id: "g1" }, { id: "g2" }];
+  assert.deepEqual(goalLine({ goals: null, complete: false, problem: false }, null), { goalId: null, note: "目标：正在读取", partial: false });
+  assert.equal(goalLine({ goals, complete: true, problem: false }, "g2").goalId, "g2");
+  assert.equal(goalLine({ goals: [{ id: "g1" }], complete: true, problem: false }, null).goalId, "g1", "the only goal of a whole list");
+  assert.equal(goalLine({ goals, complete: true, problem: false }, null).note, "目标：这个项目有 2 个目标");
+  assert.equal(goalLine({ goals: [], complete: true, problem: false }, null).note, "目标还没有登记");
+  // The first read failed: no goals and a problem is "not read this time", never "none registered".
+  assert.deepEqual(goalLine({ goals: [], complete: false, problem: true }, "g1"), { goalId: null, note: "目标这次没有读到", partial: true });
+  // Read in part: one goal read is not "the only goal", and the line says the list was not read whole.
+  assert.deepEqual(goalLine({ goals: [{ id: "g1" }], complete: false, problem: true }, null), { goalId: null, note: "目标：只读到 1 个，没有读全", partial: true });
+  // The current milestone's goal is among those read: shown, with the note that the list is partial.
+  assert.deepEqual(goalLine({ goals: [{ id: "g1" }], complete: false, problem: true }, "g1"), { goalId: "g1", note: "", partial: true });
+  // A problem with the stages read alongside does not hide goals read whole.
+  assert.equal(goalLine({ goals: [{ id: "g1" }], complete: true, problem: true }, null).goalId, "g1");
 });
 
 test("the axis starts at a past-due milestone, leaves out reviewed and undated ones, and is not drawn when there is nothing to place", () => {

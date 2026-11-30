@@ -88,8 +88,8 @@ export async function readPublishedDocuments(projectId: string): Promise<{ items
 export function useGoals(projectId: string) {
   return useProjectQuery(projectId, [journeyKey, "goals"], () => readGoals(projectId));
 }
-export function useStages(projectId: string) {
-  return useProjectQuery(projectId, [journeyKey, "stages"], () => readStages(projectId));
+export function useStages(projectId: string, enabled = true) {
+  return useProjectQuery(projectId, [journeyKey, "stages"], () => readStages(projectId), { enabled });
 }
 export function useStageWork(projectId: string) {
   return useProjectQuery(projectId, [journeyKey, "work"], signal => readStageWork(projectId, signal));

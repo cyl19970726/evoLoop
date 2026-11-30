@@ -198,6 +198,35 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
   assert.match(await late.locator(`${board} [data-milestone-row="${ids[1]}"]`).innerText(), /过了 1 天/);
   await clean(late);
 
+  // The goals cannot be read on the first open: the goal line says so, never "none registered", and no goal is guessed.
+  {
+    const page = await open("overview", 1440, 900);
+    await page.route(`${api}/goals*`, route => route.fulfill({ status: 503, json: { code: "UNAVAILABLE", message: "目标暂不可读" } }));
+    await page.reload(); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await page.locator(`${board} [data-milestone-goal] > summary`).filter({ hasText: "没有读到" }).waitFor({ timeout: 20000 });
+    const summary = await page.locator(`${board} [data-milestone-goal] > summary`).innerText();
+    assert.match(summary, /目标这次没有读到/);
+    assert.doesNotMatch(await page.locator(board).innerText(), /还没有登记/);
+    await clean(page);
+  }
+  // Read in part (the second page fails) with no current milestone: the one goal read is not taken as the project's only goal, and the
+  // goal's text says the list covers only what was read.
+  {
+    const page = await open("overview", 1440, 900, { projection: value => ({ ...value, currentStageId: null }) });
+    await page.route(`${api}/goals*`, async route => {
+      if (new URL(route.request().url()).searchParams.get("cursor")) return route.fulfill({ status: 503, json: { code: "UNAVAILABLE", message: "第二页读不到" } });
+      const response = await route.fetch(); const value = await response.json();
+      await route.fulfill({ response, json: { ...value, items: value.items.slice(0, 1), nextCursor: "second-page" } });
+    });
+    await page.reload(); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    const summary = page.locator(`${board} [data-milestone-goal] > summary`);
+    await summary.filter({ hasText: "只读到" }).waitFor({ timeout: 20000 });
+    assert.match(await summary.innerText(), /目标：只读到 1 个，没有读全/);
+    await summary.click();
+    assert.match(await page.locator("[data-goals-partial]").innerText(), /只覆盖已读的部分/);
+    await clean(page);
+  }
+
   // Reviewed milestones fold under the table; the fold opens in place.
   const folding = await overview(1440, 900, { projection: value => { const v = five(value); v.stages.push({ ...v.stages[4], id: "7a000009-0000-4000-8000-000000000009", shortName: "旧的里程碑", state: "reviewed", status: "achieved", statusLabel: "达成", inMainTable: false, tasks: { inProgress: 0, blocked: 0, notStarted: 0, closed: 4, total: 4 } }); return v; } });
   const toggle = folding.locator("[data-folded-toggle]");
@@ -214,6 +243,13 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     const page = await journey("", width, height, { projection: five });
     assert.equal(await page.locator("[data-stages] [data-stage-row]").count(), 5);
     const first = page.locator("[data-stages] [data-stage-row]").first();
+    // The page keeps its table: 怎样算到了 in full, the column header at 1440, the table on the first screen.
+    const clamped = await first.evaluate(node => [...node.querySelectorAll("*")].some(e => /line-clamp/.test(e.className?.toString?.() ?? "")));
+    assert.equal(clamped, false, "怎样算到了 is not truncated on this page");
+    assert.match(await first.innerText(), new RegExp(checks[0]!.slice(0, 20)));
+    if (width >= 1000) assert.equal(await page.locator("[data-stages] [data-stage-table] > [aria-hidden]").evaluate(node => getComputedStyle(node).display), "grid", "the table has its column header at 1440");
+    const top = await first.evaluate(node => Math.round(node.getBoundingClientRect().top));
+    assert.ok(top < height, `the table starts on the first screen at ${width}x${height} (top ${top})`);
     const everything = await page.locator("main, [aria-label='目标与里程碑的信息']").evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText).join("\n"));
     assert.doesNotMatch(everything, /推进中|已回看(?!的)/, "the old lifecycle words are not on the page");
     assert.match(everything, /未归属里程碑的任务[\s\S]*未关闭、未归属[\s\S]*明确不属于里程碑/);
@@ -224,9 +260,11 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     await region.waitFor();
     const regionText = await region.innerText();
     for (const part of ["任务", "最新回看", "怎样算到了", checks[0]!, "验证阶梯", "M1 可用工作台"]) assert.ok(regionText.includes(part), part);
+    // The milestones here are made up, so no Task of the work index belongs to them: the detail says the read was partial rather than "none".
+    assert.ok(await region.locator("a[href*='/tasks/']").count() > 0 || /还没有任务|没有读全/.test(regionText), "tasks link to the task page, or the detail says why none is listed");
     assert.equal(await first.locator("button").getAttribute("aria-expanded"), "true");
     const flow = await overflow(page); assert.equal(flow.over <= 0, true); assert.equal(flow.past, 0);
-    readings.push({ view: `journey open ${width}x${height}`, scrollOver: flow.over });
+    readings.push({ view: `journey open ${width}x${height}`, scrollOver: flow.over, firstRowTop: top });
     if (shots) await page.screenshot({ path: `${shots}/journey-open-${width}-light.png` });
     await page.reload(); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); // the token lives in page memory
     await page.locator("[data-stages] [data-stage-row]").first().waitFor();
@@ -237,6 +275,17 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
       assert.equal(await navigation.getByRole("link", { name: /目标与/ }).count(), 0, "no navigation entry of its own");
       assert.equal(await navigation.locator("a[aria-current=page]").first().innerText(), "总览");
     }
+    await clean(page);
+  }
+  // With the fixture's own milestones, an opened row lists its Tasks, each a link to the task page.
+  {
+    const page = await journey("", 1440, 900);
+    const current = page.locator("[data-stages] [data-stage-row][data-current='true']");
+    await current.locator("button").click();
+    const region = page.getByRole("region", { name: /任务与回看/ }); await region.waitFor();
+    const links = region.locator("a[href*='/tasks/']");
+    assert.ok(await links.count() > 0, "the opened milestone lists its Tasks");
+    assert.match(await links.first().getAttribute("href") ?? "", new RegExp(`^/p/${projectId}/tasks/[0-9a-f-]+$`));
     await clean(page);
   }
   // The whole ladder stays on 目标与里程碑: present, absent (nothing drawn) and unreadable (阶梯读不到).

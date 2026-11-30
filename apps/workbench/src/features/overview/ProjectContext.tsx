@@ -121,7 +121,7 @@ export function ProjectContext({ token, projectId, actorId, refresh, active, flo
     <UseBlock projectId={projectId} actorId={actorId} enabled={active && !!actorId} />
     <OutcomeBlock projectId={projectId} outcomes={value?.outcomes ?? []} state={outcomeState} />
     {value?.retainedUse && <p className={problem}>结果是否有效显示的是上次核对的反馈，读于 {value.useObservedAt ? date(value.useObservedAt) : "上次读取"}；本次尚未确认它仍是当前交付。</p>}
-    <MilestoneBoard projectId={projectId} active={active} goals={value ? value.goals : null} goalProblem={value?.goalProblem || undefined} deliverables={deliverables} />
+    <MilestoneBoard projectId={projectId} active={active} goals={value ? value.goals : null} goalsComplete={value?.goalsComplete} goalProblem={value?.goalProblem || undefined} deliverables={deliverables} />
     {value?.goalProblem && <div className={problem} role="status">目标与里程碑读取未完成，已读工作仍可查看。<details><summary className="cursor-pointer">读取原因</summary>{value.goalProblem}</details></div>}
     {value?.retainedGoals && <p className={problem}>目标保留上次读回的，读于 {value.goalObservedAt ? date(value.goalObservedAt) : "上次读取"}，本次未能确认最新状态。</p>}
     <OrganisationLine projectId={projectId} parts={value ? organisationParts(value.counts, longestStall(value.rows, now)) : null} text={value ? organisationText(value.counts, longestStall(value.rows, now)) : "组织自己在处理：正在读取"}>{flowGlance}</OrganisationLine>

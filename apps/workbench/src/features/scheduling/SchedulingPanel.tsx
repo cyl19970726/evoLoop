@@ -340,7 +340,7 @@ function ScheduleCard({ definition, context, grants, names, status, fresh, loadi
           <Facts rows={[
             ["日程授权", <>按职责“<RoleName projectId={context.projectId} roleId={revision.authorization.roleId} />”授权</>],
             ["到期", revision.authorization.expiresAtUtc ? scheduleTime(revision.authorization.expiresAtUtc, revision.timezone) : "未设"],
-            ...target ? [["受管目标", targetRead.state === "verified" ? `里程碑产物：${targetRead.stageName}（工作链${({ active: "可运行", paused: "已暂停", stopped: "已停止" } as Record<string, string>)[targetRead.loopState ?? ""] ?? "状态未核"}）` : targetRead.state === "checking" ? "正在核对绑定的工作链与阶段…" : "绑定暂不可核对"] as [string, ReactNode]] : [],
+            ...target ? [["受管目标", targetRead.state === "verified" ? `里程碑产物：${targetRead.stageName}（工作链${({ active: "可运行", paused: "已暂停", stopped: "已停止" } as Record<string, string>)[targetRead.loopState ?? ""] ?? "状态未核"}）` : targetRead.state === "checking" ? "正在核对绑定的工作链与里程碑…" : "绑定暂不可核对"] as [string, ReactNode]] : [],
           ]} />
           <FullIdentifiers rows={[{ label: "授权范围", value: revision.authorization.scopeId }, { label: "授权职责", value: revision.authorization.roleId },
             { label: "授权人", value: revision.authorization.authorizedBy }]} />

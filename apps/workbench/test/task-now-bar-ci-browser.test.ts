@@ -88,6 +88,20 @@ test("the now line and the relation bar say the same five things on every sample
   // (f) a daily-repeat series member: the source is the series' previous task
   s = await open("f");
   assert.equal(await s.text("stage"), "里程碑 不属于里程碑（日程例行）", "a reason that already says 不属于阶段 (the service's word) is shown once, in the interface's word");
+  // A reason a person wrote is never rewritten, even when it starts with the old word: only the service's own sentence is.
+  {
+    const written = "不属于阶段一的收尾，单独排";
+    const rewrite = async (route: import("playwright-core").Route) => {
+      const response = await route.fetch(); const value = await response.json();
+      const set = (item: { taskId: string; stageOwnership?: unknown }) => item.taskId === nowTasks.f.id ? { ...item, stageOwnership: { state: "none", reason: written } } : item;
+      await route.fulfill({ response, json: Array.isArray(value.items) ? { ...value, items: value.items.map(set) } : set(value) });
+    };
+    await page.route(`**/work-management/tasks/${nowTasks.f.id}`, rewrite);
+    await page.route("**/work-management/index*", rewrite);
+    s = await open("f");
+    assert.equal(await s.text("stage"), `里程碑 ${written}`, "a person's reason that starts with 不属于阶段 is shown as written");
+    await page.unroute(`**/work-management/tasks/${nowTasks.f.id}`, rewrite); await page.unroute("**/work-management/index*", rewrite);
+  }
   assert.equal(await s.text("source"), "来源 系列的上一份");
   assert.equal(await s.bar.locator('[data-relation="source"] a').getAttribute("href"), `/p/${projectId}/tasks/${nowTasks.a.id}`);
 

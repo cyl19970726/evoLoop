@@ -19,6 +19,7 @@ import { TaskRail } from "./TaskRail";
 import { TaskTable } from "./TaskTable";
 import { MilestoneFilterLine, type MilestoneFilter } from "./MilestoneFilterLine";
 import { milestoneName, useStageProjection } from "../stages";
+import { useStages } from "./journeyRead";
 import {
   isMyCurrentWork, narrowLayoutKey, readNarrowLayout, taskListParams, taskListRoute, taskListView, taskRoute, type NarrowTaskLayout, type TaskListView,
 } from "./taskExperience";
@@ -120,13 +121,16 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
     return tab ? `${route}${route.includes("?") ? "&" : "?"}tab=${tab}` : route;
   };
   const tableHref = taskListRoute(projectId, { ...view, selected: selected ?? "" });
-  // The milestone the list is narrowed to, by name: from the stage projection, else from a listed Task that carries it.
-  const projection = useStageProjection(projectId, active && !!view.milestone && view.milestone !== "none");
+  // The milestone the list is narrowed to, named as the 里程碑 table on 总览 names it: the short name, else the first line of its text (the
+  // stage records); before those are read, the name a listed Task carries.
+  const named = active && !!view.milestone && view.milestone !== "none";
+  const projection = useStageProjection(projectId, named);
+  const stageRecords = useStages(projectId, named);
   const milestone: MilestoneFilter | null = !view.milestone || view.filter !== "open" ? null : {
     outside: view.milestone === "none", onClear: () => setView({ milestone: "" }, { push: true }),
     name: view.milestone === "none" ? "" : (() => {
       const known = projection.data?.stages.find(stage => stage.id === view.milestone);
-      if (known) return milestoneName(known);
+      if (known && (known.shortName?.trim() || stageRecords.data)) return milestoneName(known, stageRecords.data?.find(stage => stage.id === view.milestone)?.deliverable);
       return Object.values(list.projections).find(item => item.stage?.stageId === view.milestone)?.stage?.shortName?.trim() || "所选里程碑";
     })(),
   };

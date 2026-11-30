@@ -26,15 +26,20 @@ export function milestoneName(stage: Pick<StageProjectionStage, "shortName">, de
   return stage.shortName?.trim() || (deliverable ? firstLine(deliverable) : "") || UNNAMED;
 }
 
-/** The status icon beside the name: its shape and colour differ, and its name is the service's word. Reached words only come with a review. */
+/**
+ * The status icon beside the name: each status has its own shape, so none rests on colour alone (docs/frontend/visual-language-design.md), and its
+ * name is the service's word. The design canvas draws only 进行中 (the turning arc); the others take shapes the components already use: the hollow
+ * ring for accepted with nothing under way (the idle mark), the fork of 待我决定 for one still waiting to be accepted, the clock for past its date,
+ * a tick for reached, a gauge for partly reached, the warning triangle for not reached, a question mark for a review that cannot be read.
+ */
 export const statusIcon: Record<StageStatus, { icon: IconName; color: string }> = {
   in_progress: { icon: "progress", color: "text-running" },
   accepted_no_tasks: { icon: "circle", color: "text-muted-foreground" },
   overdue_awaiting_review: { icon: "clock", color: "text-warning" },
   achieved: { icon: "check", color: "text-muted-foreground" },
-  partially_achieved: { icon: "check", color: "text-warning" },
+  partially_achieved: { icon: "gauge", color: "text-warning" },
   not_achieved: { icon: "warning", color: "text-destructive" },
-  not_accepted: { icon: "circle", color: "text-muted-foreground" },
+  not_accepted: { icon: "branch", color: "text-muted-foreground" },
   review_missing: { icon: "help", color: "text-muted-foreground" },
 };
 
@@ -118,8 +123,28 @@ export interface MilestoneAxis {
   compactMarks: TimeMark[];
 }
 
-/** The smallest gap, as a share of the axis, that two date labels need not to run into each other (a label is about 40px on a 600px axis). */
-const LABEL_GAP = 8;
+/**
+ * The smallest distance, as a share of the axis, between the centres of two labels that must not run into each other. A date in narrow digits is
+ * about 36px wide on the wide axis and 28px on the phone's, "今天" about 24px; the wide axis is drawn from about 570px (the table's own 36rem less the
+ * axis margins) and the phone's is about 300px, so 7% is 40px or more and 12% is 36px or more.
+ */
+export const LABEL_GAP = { wide: 7, compact: 12 } as const;
+
+/**
+ * Which date labels to write: "今天" first and always (it is what the rest is read against), then the dates in `order`, each only where it keeps
+ * `gap` from every label already written. A date that would run into another keeps its mark and loses only its words; the axis's spoken
+ * name still says every date.
+ */
+function pickLabels(positions: readonly number[], todayAt: number, order: readonly number[], gap: number): Set<number> {
+  const written = [todayAt];
+  const picked = new Set<number>();
+  for (const index of order) {
+    const at = positions[index]!;
+    if (picked.has(index) || written.some(other => Math.abs(other - at) < gap)) continue;
+    written.push(at); picked.add(index);
+  }
+  return picked;
+}
 
 /**
  * The time axis: today at the left end, each accepted or proposed milestone with a due date at its date. A milestone that is past due and not reviewed
@@ -138,22 +163,48 @@ export function milestoneAxis(projection: StageProjection, rows: readonly Milest
   const start = Math.min(today, ...placed.map(item => item.at));
   const end = Math.max(today + 1, ...placed.map(item => item.at));
   const span = end - start;
-  const position = (at: number) => ((at - start) / span) * 100;
-  // A date label hides where it would run into the one before it (today's word counts as the first label).
-  let lastShown = position(today);
-  const marks: TimeMark[] = placed.map(({ row, at, proposed }) => {
-    const where = position(at);
-    const hideLabel = !row.current && where - lastShown < LABEL_GAP;
-    if (!hideLabel) lastShown = where;
+  const positions = placed.map(item => ((item.at - start) / span) * 100);
+  const todayAt = ((today - start) / span) * 100;
+  // The current date comes right after today's word; on the wide axis every other date follows in date order, on the phone only the last one.
+  const current = placed.findIndex(item => item.row.current);
+  const last = placed.length - 1;
+  const inOrder = placed.map((_, index) => index);
+  const wide = pickLabels(positions, todayAt, current >= 0 ? [current, ...inOrder] : inOrder, LABEL_GAP.wide);
+  const compact = pickLabels(positions, todayAt, current >= 0 ? [current, last] : [last], LABEL_GAP.compact);
+  const marks: TimeMark[] = placed.map(({ row, at, proposed }, index) => {
     const flagged = row.nobody ? NOBODY : row.when.chip?.overdue ? "已到期待回看" : undefined;
-    return { at, label: row.date.text, current: row.current, hideLabel, ...flagged ? { flagged, tone: "waiting" as const } : proposed ? { tone: "idle" as const } : {} };
+    return { at, label: row.date.text, current: row.current, hideLabel: !wide.has(index), ...flagged ? { flagged, tone: "waiting" as const } : proposed ? { tone: "idle" as const } : {} };
   });
-  const last = marks.length - 1;
-  const compactMarks = marks.map((mark, index) => ({ ...mark, hideLabel: !mark.current && index !== last }));
+  const compactMarks = marks.map((mark, index) => ({ ...mark, hideLabel: !compact.has(index) }));
   const dates = placed.map(({ row, proposed }) => `${row.date.text}${row.current ? "（当前）" : ""}${proposed ? "（未接受）" : ""}`).join("、");
   const undated = rows.filter(row => !dayNumber(projection.stages.find(item => item.id === row.id)?.dueOn)).length;
   const label = `时间线：今天 ${projection.today.slice(5)}；${placed.length} 个里程碑分别在 ${dates} 到期${undated ? `；另有 ${undated} 个没有到期日，不在线上` : ""}`;
   return { start, end, today, marks, compactMarks, label };
+}
+
+export interface GoalRead {
+  /** The goals read for the overview; null while the first read is still under way. */
+  goals: readonly { id: string }[] | null;
+  /** Every page of goals was read. */
+  complete: boolean;
+  /** The read of goals (or of the stages with them) failed this time. */
+  problem: boolean;
+}
+
+/**
+ * The goal line at the top of the table: the current milestone's goal; with no current one, the project's only goal, but only when the list was read
+ * whole (one goal read out of an unfinished list is not "the only goal"). Otherwise a sentence that says why there is none to show: still reading,
+ * not read this time, read in part, several goals, or none registered. `partial` asks for the note that the list covers only what was read.
+ */
+export function goalLine(read: GoalRead, currentGoalId: string | null): { goalId: string | null; note: string; partial: boolean } {
+  const { goals, complete, problem } = read;
+  if (goals === null) return { goalId: null, note: "目标：正在读取", partial: false };
+  const partial = !complete;
+  if (currentGoalId && goals.some(goal => goal.id === currentGoalId)) return { goalId: currentGoalId, note: "", partial };
+  if (!goals.length && (problem || partial)) return { goalId: null, note: "目标这次没有读到", partial };
+  if (partial) return { goalId: null, note: `目标：只读到 ${goals.length} 个，没有读全`, partial };
+  if (goals.length === 1) return { goalId: goals[0]!.id, note: "", partial };
+  return { goalId: null, note: goals.length ? `目标：这个项目有 ${goals.length} 个目标` : "目标还没有登记", partial };
 }
 
 /** The line about Tasks outside every milestone: open ones that are explicitly outside, and open ones with no record yet. */

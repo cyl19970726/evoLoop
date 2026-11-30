@@ -12,7 +12,7 @@ import { isRoleOwnerId } from "../../shared/ownerRole";
 import { RoleName } from "../../shared/ui/RecordName";
 import { href } from "../../shared/ui/shared";
 import { useStageProjection } from "./stagesRead";
-import { NO_MILESTONES, NOBODY, countLabel, foldedHeading, milestoneAxis, boardRows, outsideCount, shareLabel, statusIcon, type MilestoneRow } from "./milestonePresentation";
+import { NO_MILESTONES, NOBODY, boardRows, countLabel, foldedHeading, goalLine, milestoneAxis, outsideCount, shareLabel, statusIcon, type MilestoneRow } from "./milestonePresentation";
 import { overdueNote } from "./stagesPresentation";
 
 const muted = "text-caption text-muted-foreground";
@@ -64,7 +64,7 @@ function Row({ projectId, row, rows, folded = false }: { projectId: string; row:
   </li>;
 }
 
-function GoalLine({ projectId, goal, goals, note }: { projectId: string; goal: Goal | undefined; goals: readonly Goal[]; note: string }) {
+function GoalLine({ projectId, goal, goals, note, partial }: { projectId: string; goal: Goal | undefined; goals: readonly Goal[]; note: string; partial: boolean }) {
   const summary = goal ? `目标：${goal.outcome}` : note;
   return <details className="group min-w-0 flex-1 basis-60 text-small" data-milestone-goal="">
     <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 rounded-sm text-text-secondary outline-none hover:text-foreground focus-visible:shadow-[var(--focus-ring)] [&::-webkit-details-marker]:hidden">
@@ -82,42 +82,40 @@ function GoalLine({ projectId, goal, goals, note }: { projectId: string; goal: G
       </> : goals.length ? <ul className="m-0 flex list-none flex-col gap-1 p-0">{goals.map(item => <li key={item.id}>
         <a className={cn(link, "[overflow-wrap:anywhere]")} href={`${href(projectId, "journey")}?goal=${item.id}`}>{item.outcome}</a></li>)}</ul>
         : <p className="m-0">{note}</p>}
+      {partial && goals.length > 0 && <p className={cn(muted, "m-0")} data-goals-partial="">目标列表只覆盖已读的部分（{goals.length} 个），没读到的不在这里。</p>}
     </div>
   </details>;
 }
 
 export interface MilestoneBoardProps {
   projectId: string; active: boolean;
-  /** The goals read for the overview (null while unread); the goal line shows the current milestone's goal, or the only one. */
+  /** The goals read for the overview (null while unread); the goal line shows the current milestone's goal, or the only one of a list read whole. */
   goals: readonly Goal[] | null;
+  /** Every page of goals was read. */
+  goalsComplete?: boolean | undefined;
+  /** Why the goals (or the stages read with them) were not read this time. */
   goalProblem?: string | undefined;
   /** The text of each stage, for an old milestone without a short name. */
   deliverables?: ReadonlyMap<string, string> | undefined;
 }
 
-export function MilestoneBoard({ projectId, active, goals, goalProblem, deliverables }: MilestoneBoardProps) {
+export function MilestoneBoard({ projectId, active, goals, goalsComplete = false, goalProblem, deliverables }: MilestoneBoardProps) {
   const projection = useStageProjection(projectId, active);
   const [foldOpen, setFoldOpen] = React.useState(false);
   const data = projection.data;
+  const currentGoalId = data?.stages.find(stage => stage.id === data.currentStageId)?.goalId ?? null;
+  const line = goalLine({ goals, complete: goalsComplete, problem: !!goalProblem }, currentGoalId);
   return <section aria-labelledby="overview-milestones" data-overview-stages="" data-milestones=""
     className="@container flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-raised px-4 pb-2 pt-4 compact:px-5">
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
       <h2 id="overview-milestones" className="text-label font-semibold text-foreground">里程碑</h2>
-      <GoalLine projectId={projectId} goals={goals ?? []} goal={goalOf(data, goals)}
-        note={goals === null ? (goalProblem ? "目标这次没有读到" : "目标：正在读取") : goals.length > 1 ? `目标：这个项目有 ${goals.length} 个目标` : "目标还没有登记"} />
+      <GoalLine projectId={projectId} goals={goals ?? []} goal={goals?.find(goal => goal.id === line.goalId)} note={line.note} partial={line.partial} />
       {data && <Outside projectId={projectId} projection={data} />}
     </div>
     {projection.isPending && <p className={muted} role="status">正在读取里程碑…</p>}
     {projection.isError && !data && <p className={muted} role="status">里程碑这次没有读到（{errorText(projection.error)}）。读不到不代表没有里程碑。</p>}
     {data && <Table projectId={projectId} projection={data} deliverables={deliverables} foldOpen={foldOpen} onFold={() => setFoldOpen(open => !open)} />}
   </section>;
-}
-
-/** The goal of the current milestone; with no current one, the project's only goal. */
-function goalOf(projection: StageProjection | undefined, goals: readonly Goal[] | null): Goal | undefined {
-  if (!goals) return undefined;
-  const current = projection?.stages.find(stage => stage.id === projection.currentStageId);
-  return (current && goals.find(goal => goal.id === current.goalId)) || (goals.length === 1 ? goals[0] : undefined);
 }
 
 function Outside({ projectId, projection }: { projectId: string; projection: StageProjection }) {

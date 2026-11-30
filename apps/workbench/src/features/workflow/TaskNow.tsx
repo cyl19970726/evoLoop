@@ -27,13 +27,15 @@ import { useTaskTiming } from "./TaskScheduleSection";
 const link = "text-primary hover:underline";
 const unregistered = "未登记";
 /**
- * The stored reason may already start with the category word (a schedule's 例行 reason is written by the service as 不属于阶段（日程例行）): then it is
- * the whole text, never wrapped a second time, and only that word is said as the interface says it now (不属于里程碑). The rest of the reason is kept.
+ * The reason the service writes for a schedule's task (packages/adapter-postgres: scheduling.ts and task-timing.ts) is said in the interface's word.
+ * Only that one sentence: a reason a person wrote is never rewritten. A reason that already starts with 不属于… is the whole text, never wrapped twice.
  */
-const ownWord = /^不属于(?:阶段|里程碑)/;
+const serviceRoutine = "不属于阶段（日程例行）";
 const noStageText = (reason: string | null | undefined): string => {
   const text = reason?.trim();
-  return !text ? "不属于里程碑" : ownWord.test(text) ? text.replace(ownWord, "不属于里程碑") : `不属于里程碑（${text}）`;
+  if (!text) return "不属于里程碑";
+  if (text === serviceRoutine) return "不属于里程碑（日程例行）";
+  return /^不属于(?:阶段|里程碑)/.test(text) ? text : `不属于里程碑（${text}）`;
 };
 
 type Props = {
