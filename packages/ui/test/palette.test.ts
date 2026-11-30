@@ -58,6 +58,18 @@ const specification: Array<[string, string, string]> = [
   ["on-user-bubble", "#171717", "#0b0e14"],
   ["count-bg", "#171717", "#ff6b7d"],
   ["count-fg", "#ffffff", "#0b0e14"],
+  // Duties (DEC-058). The dark values are the confirmed drawings' (docs/frontend/visual-language-design.md, 取值); the light ones keep each hue and are dark enough for text.
+  ["role-blue", "#2456c8", "#5aa2ff"],
+  ["role-sky", "#0b6c99", "#45c1f0"],
+  ["role-violet", "#6246d4", "#a18bff"],
+  ["role-rose", "#c2255c", "#ff7aa0"],
+  ["role-amber", "#8a5a00", "#f0b354"],
+  ["role-orange", "#b84a12", "#ff9360"],
+  ["role-teal", "#0c7568", "#3fd4c2"],
+  ["role-green", "#2c7a35", "#6fd27a"],
+  ["on-role", "#ffffff", "#0b0e14"],
+  ["idle", "#6b7280", "#6f7888"],
+  ["tone-lean", "#000000", "#ffffff"],
 ];
 
 test("tokens.css holds the specified light and dark value of every colour token", () => {
@@ -183,4 +195,73 @@ test("the count dot is not the brand colour; in light it is ink, apart from the 
   assert.notEqual(valueOf("light", "count-bg"), valueOf("light", "danger"));
   const count = hue(valueOf("dark", "count-bg"));
   assert.ok(count !== null && (count >= 340 || count <= 15), `dark --count-bg is red (hue ${count?.toFixed(0)})`);
+});
+
+// The graphic components (docs/frontend/components.md, 图形组件) speak in one colour each, a "tone": a duty's colour, Leader's ink or a state colour.
+// graphics.css turns a tone into an icon tile (the tone on an 18% tint of itself), a chip (text leaned towards --tone-lean on a 16% tint) and plain fills.
+const roles = ["role-blue", "role-sky", "role-violet", "role-rose", "role-amber", "role-orange", "role-teal", "role-green"];
+const graphics = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/graphics.css"), "utf8");
+const toneOf = (mode: "light" | "dark", name: string) => valueOf(mode, name === "role-ink" ? "text" : name);
+/** color-mix(in srgb, a share, b): the channels are mixed as written, without linearising. */
+function mix(a: string, share: number, b: string): string {
+  return `#${[1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * share + parseInt(b.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, "0")).join("")}`;
+}
+/** The percentages a utility in graphics.css mixes with, in the order written. */
+function shares(utility: string): number[] {
+  const block = graphics.match(new RegExp(`@utility ${utility} \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? graphics.match(new RegExp(`@utility ${utility} \\{([^}]*)\\}`))?.[1];
+  assert.ok(block, `graphics.css defines ${utility}`);
+  return [...block.matchAll(/(\d+)%/g)].map(match => Number(match[1]) / 100);
+}
+
+test("Leader's colour is the text colour, and the eight duty colours keep their hue between light and dark", () => {
+  assert.match(blocks.light, /--role-ink:\s*var\(--text\)/, "--role-ink follows --text in both palettes");
+  assert.doesNotMatch(blocks.dark, /--role-ink:/, "set once, so it cannot drift from --text");
+  const hues = roles.map(name => hue(valueOf("dark", name)) as number);
+  for (const [index, name] of roles.entries()) {
+    const light = hue(valueOf("light", name)), dark = hues[index] as number;
+    assert.ok(light !== null && Math.min(Math.abs(light - dark), 360 - Math.abs(light - dark)) <= 25, `${name}: light hue ${light?.toFixed(0)} follows dark hue ${dark.toFixed(0)}`);
+    for (const [other, otherHue] of hues.entries()) if (other !== index) {
+      const apart = Math.min(Math.abs(otherHue - dark), 360 - Math.abs(otherHue - dark));
+      assert.ok(apart >= 15, `${name} and ${roles[other]} are ${apart.toFixed(0)}° apart: two duties must not look alike`);
+    }
+  }
+  assert.equal(valueOf("dark", "role-blue"), valueOf("dark", "running"), "dark: the first duty colour is the blue of in progress, as drawn");
+  assert.equal(valueOf("dark", "role-amber"), valueOf("dark", "warning"), "dark: the amber duty colour is the amber of waiting, as drawn");
+});
+
+test("tones read on what they are drawn on: a glyph on a duty colour, a chip, an icon tile, a fill on every surface, in both modes", () => {
+  const [tile] = shares("tone-tile"), [chipTint, chipText] = shares("tone-chip");
+  assert.deepEqual([tile, chipTint, chipText], [0.18, 0.16, 0.82], "the tint and lean of the drawings");
+  const low: string[] = [];
+  const check = (label: string, ratio: number, floor: number) => { if (ratio < floor) low.push(`${label}: ${ratio.toFixed(2)} < ${floor}`); };
+  for (const mode of ["light", "dark"] as const) {
+    const ground = valueOf(mode, "background"), lean = valueOf(mode, "tone-lean");
+    for (const name of [...roles, "role-ink"]) check(`${mode} --on-role on --${name}`, contrast(valueOf(mode, "on-role"), toneOf(mode, name)), 4.5);
+    for (const name of [...roles, "role-ink", "running", "warning", "danger", "idle"]) {
+      const tone = toneOf(mode, name);
+      check(`${mode} chip text on its tint, --${name}`, contrast(mix(tone, chipText!, lean), mix(tone, chipTint!, ground)), 4.5);
+      // An icon and a fill are graphics, not text: 3:1 (WCAG 1.4.11).
+      check(`${mode} icon on its tile, --${name}`, contrast(tone, mix(tone, tile!, ground)), 3);
+      for (const surface of ["surface-sunken", "background", "surface-raised"]) check(`${mode} --${name} fill on --${surface}`, contrast(tone, valueOf(mode, surface)), 3);
+    }
+    // 过期: amber stripes. The chip's text must read on both bands; the bar's solid band must stand out from its faint one.
+    const [bandA, bandB, overdueText] = shares("overdue-chip"), card = valueOf(mode, "surface-raised"), amber = valueOf(mode, "warning");
+    for (const band of [bandA!, bandB!]) check(`${mode} overdue chip text on its ${band * 100}% band`, contrast(mix(amber, overdueText!, lean), mix(amber, band, card)), 4.5);
+    const [barBand] = shares("overdue-bar");
+    check(`${mode} overdue bar: the solid band against the faint one`, contrast(amber, mix(amber, barBand!, card)), 3);
+  }
+  assert.deepEqual(low, []);
+});
+
+test("figures grow, and move to a new reading, in 300 to 500ms; only two motions keep going; 减少动态效果 stops all of it", () => {
+  const ms = (name: string) => Number(css.match(new RegExp(`--${name}:\\s*(\\d+)ms`))?.[1]);
+  assert.deepEqual([ms("duration-grow-short"), ms("duration-grow"), ms("duration-grow-long")], [300, 400, 500]);
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  for (const name of ["duration-grow-short", "duration-grow", "duration-grow-long"]) assert.match(reduced, new RegExp(`--${name}: 0ms`), `${name} is zero under reduced motion`);
+  const moving = [...graphics.matchAll(/@utility ([\w-]+) \{[^}]*animation:([^;}]*)/g)].map(match => ({ name: match[1]!, value: match[2]! }));
+  assert.deepEqual(moving.map(item => item.name).sort(), ["figure-arc", "figure-grow-x", "figure-grow-y", "figure-pop", "live-pulse", "step-spin"]);
+  assert.deepEqual(moving.filter(item => /infinite/.test(item.value)).map(item => item.name).sort(), ["live-pulse", "step-spin"], "the running dot and the step in progress are the only two that keep going");
+  const stopped = graphics.match(/@media \(prefers-reduced-motion: reduce\) \{\s*([^{]*)\{\s*animation: none;/)?.[1] ?? "";
+  for (const item of moving) assert.ok(stopped.includes(`.${item.name}`), `.${item.name} stops under reduced motion`);
+  assert.doesNotMatch(graphics.replace(/\/\*[\s\S]*?\*\//g, ""), /#[0-9a-fA-F]{3,8}\b|\d+m?s\b/, "graphics.css takes every colour and duration from tokens.css");
 });

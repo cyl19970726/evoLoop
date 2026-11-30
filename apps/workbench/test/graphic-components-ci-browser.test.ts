@@ -1,0 +1,204 @@
+// Built-app regression for the graphic components of the visual language (DEC-058, docs/frontend/components.md 图形组件), read from the
+// component sample page (/ui) in a real browser, in the dark and the light palette:
+// every figure has words for a screen reader; a chip's text reaches 4.5:1 on its own tint and a tile's icon 3:1, from the computed
+// colours; a tile takes the duty colour of the palette in use; a step's dot sits above the connectors; the status dot hangs at the
+// avatar's lower right. Motion: a figure grows from zero when it first appears; when the data is read again it moves from its last
+// reading to the new one in 300 to 500ms without going back to zero; only the running dot and the step in progress keep moving; and
+// with 减少动态效果 on nothing moves at all. Numbers: the narrow numeric face is loaded, in both weights, from the
+// workbench's own origin, and the page asks no other host for anything.
+// Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_GRAPHICS_SCREENSHOT_DIR keeps screenshots of each section.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mkdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+const shots = process.env.EVOLOOP_GRAPHICS_SCREENSHOT_DIR;
+const dist = resolve(import.meta.dirname, "../dist");
+const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
+const tokens = readFileSync(resolve(import.meta.dirname, "../../../packages/ui/src/tokens.css"), "utf8");
+const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
+
+const darkAt = tokens.indexOf(':root[data-theme="dark"]');
+const token = (mode: "light" | "dark", name: string) => (mode === "light" ? tokens.slice(0, darkAt) : tokens.slice(darkAt)).match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`))![1]!.toLowerCase();
+const sections = ["图标", "标签与图标块", "数量", "进度与时间", "头像与标志"];
+const growing = ["figure-grow-x", "figure-grow-y", "figure-arc", "figure-pop"];
+
+// Runs in the page, as a string: the page cannot see helpers the test runner's transform adds to named functions.
+const pageHelpers = `
+  const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const rgb = css => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = "#000"; paint.fillStyle = css; paint.fillRect(0, 0, 1, 1); const d = paint.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const hex = css => "#" + rgb(css).slice(0, 3).map(v => v.toString(16).padStart(2, "0")).join("");
+  const lum = css => { const c = rgb(css).slice(0, 3).map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const inSection = title => [...document.querySelectorAll("section")].find(section => section.querySelector("h2")?.textContent === title);
+`;
+
+test("the graphic components on the sample page: named, readable in both palettes, moving to the new reading on a re-read and still under reduced motion", { skip }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  if (shots) mkdirSync(shots, { recursive: true });
+
+  for (const mode of ["dark", "light"] as const) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: shots ? 2 : 1, locale: "zh-CN" });
+    const page = await context.newPage();
+    const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
+    const requested: string[] = []; page.on("request", (request: { url(): string }) => requested.push(request.url()));
+    await page.goto(`${fixture.base}/ui`);
+    await page.getByRole("tab", { name: mode === "light" ? "浅色" : "深色" }).click();
+    for (const title of sections) await page.getByRole("heading", { name: title, exact: true }).waitFor();
+    // The first growth has finished (it does not loop): no figure animation is running any more.
+    const settled = () => page.waitForFunction(`document.getAnimations().every(a => a.playState !== "running" || !(${JSON.stringify(growing)}.includes(a.animationName) || ["width", "height", "stroke-dasharray"].includes(a.transitionProperty)))`, undefined, { timeout: 10_000 });
+    await settled();
+
+    // 1. Words for every figure, and no icon that is neither named nor hidden.
+    const names: { figures: Record<string, number>; unnamed: string[]; icons: number; looseIcons: number } = await page.evaluate(`(() => { ${pageHelpers}
+      const figures = {}, unnamed = [];
+      for (const el of document.querySelectorAll("[data-figure]")) {
+        const kind = el.getAttribute("data-figure"); figures[kind] = (figures[kind] ?? 0) + 1;
+        const named = el.getAttribute("role") === "img" ? el : el.querySelector("[role=img]") ?? el;
+        if (!(named.getAttribute("aria-label") ?? "").trim() && !["OL"].includes(el.tagName)) unnamed.push(kind);
+      }
+      for (const el of document.querySelectorAll("[role=img]")) if (!(el.getAttribute("aria-label") ?? "").trim()) unnamed.push(el.outerHTML.slice(0, 80));
+      const icons = [...document.querySelectorAll("svg[data-icon]")];
+      return { figures, unnamed, icons: icons.length, looseIcons: icons.filter(svg => svg.getAttribute("aria-hidden") !== "true" && !svg.getAttribute("aria-label")).length };
+    })()`);
+    assert.deepEqual(names.unnamed, [], `${mode}: every figure has a label`);
+    for (const kind of ["ring", "meter", "day-bars", "stacked-bar", "unit-grid", "steps", "time-axis", "timeline"]) assert.ok((names.figures[kind] ?? 0) > 0, `${mode}: the sample page shows a ${kind}`);
+    assert.ok(names.icons >= 50, `${mode}: the icon set is on the page (${names.icons})`);
+    assert.equal(names.looseIcons, 0, `${mode}: an icon is either named or hidden from screen readers`);
+
+    // 1b. Numbers are set in the narrow numeric face, both weights loaded from this origin; nothing is fetched from anywhere else.
+    const type: { faces: string[]; ring: string; ringWidth: number; systemWidth: number } = await page.evaluate(`(async () => { await document.fonts.ready;
+      const ring = document.querySelector('[data-figure="ring"] span');
+      const measure = family => { const probe = document.createElement("span"); probe.textContent = "0123456789"; probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;font-weight:600";
+        probe.style.fontFamily = family; probe.style.fontSize = getComputedStyle(ring).fontSize; document.body.append(probe); const width = probe.getBoundingClientRect().width; probe.remove(); return width; };
+      return { faces: [...document.fonts].filter(face => face.family.includes("Barlow Semi Condensed")).map(face => face.weight + ":" + face.status).sort(),
+        ring: getComputedStyle(ring).fontFamily, ringWidth: measure(getComputedStyle(ring).fontFamily), systemWidth: measure("-apple-system, BlinkMacSystemFont, sans-serif") };
+    })()`);
+    assert.deepEqual(type.faces, ["500:loaded", "600:loaded"], `${mode}: both weights of the numeric face are loaded`);
+    assert.match(type.ring, /^"?Barlow Semi Condensed/, `${mode}: the ring's reading is set in the numeric face`);
+    assert.ok(type.ringWidth < type.systemWidth * 0.95, `${mode}: its digits are narrower than the system face's (${type.ringWidth.toFixed(1)} against ${type.systemWidth.toFixed(1)})`);
+    const fonts = requested.filter(url => /\.woff2(\?|$)/.test(url));
+    assert.equal(fonts.length, 2, `${mode}: two font files are requested`);
+    const elsewhere = requested.filter(url => !url.startsWith(fixture.base) && !/^(data|blob):/.test(url));
+    assert.deepEqual(elsewhere, [], `${mode}: every request, the fonts included, goes to the workbench's own origin`);
+
+    // 2. Colour, from what the browser computed: chips, icon tiles, and the duty colour of this palette.
+    const colours: { chips: { text: string; ratio: number }[]; tiles: { tone: string; ratio: number }[]; teal: string; overdue: string; stripes: boolean } = await page.evaluate(`(() => { ${pageHelpers}
+      const chips = [...document.querySelectorAll(".tone-chip")].map(el => { const s = getComputedStyle(el); return { text: el.textContent, ratio: contrast(s.color, s.backgroundColor) }; });
+      const tiles = [...document.querySelectorAll(".tone-tile")].map(el => { const s = getComputedStyle(el); return { tone: el.getAttribute("data-tone"), ratio: contrast(s.color, s.backgroundColor) }; });
+      const overdue = document.querySelector(".overdue-chip");
+      return { chips, tiles, teal: hex(getComputedStyle(document.querySelector('.tone-tile[data-tone="teal"]')).color),
+        overdue: overdue.textContent, stripes: getComputedStyle(overdue).backgroundImage.startsWith("repeating-linear-gradient") };
+    })()`);
+    assert.ok(colours.chips.length >= 18, `${mode}: chips on the page (${colours.chips.length})`);
+    for (const chip of colours.chips) assert.ok(chip.ratio >= 4.5, `${mode} chip “${chip.text}”: ${chip.ratio.toFixed(2)} ≥ 4.5`);
+    assert.ok(colours.tiles.length >= 15, `${mode}: icon tiles on the page (${colours.tiles.length})`);
+    for (const tile of colours.tiles) assert.ok(tile.ratio >= 3, `${mode} ${tile.tone} tile: icon ${tile.ratio.toFixed(2)} ≥ 3 on its tint`);
+    assert.equal(colours.teal, token(mode, "role-teal"), `${mode}: a teal tile's icon is --role-teal of this palette`);
+    assert.ok(colours.stripes, `${mode}: “${colours.overdue}” is drawn as stripes`);
+
+    // 3. Shape: the step in progress is not crossed by a connector, and the status dot hangs at the avatar's lower right with a ring of the surface behind it.
+    const shape: { dotOnTop: boolean[]; presence: { right: number; bottom: number; size: number; ring: string }[] } = await page.evaluate(`(() => { ${pageHelpers}
+      const dotOnTop = [...document.querySelectorAll('[data-figure="steps"] li')].map(li => { const dot = li.querySelector("span"); const box = dot.getBoundingClientRect();
+        dot.scrollIntoView({ block: "center" }); const b = dot.getBoundingClientRect(); return document.elementFromPoint(b.left + b.width * 0.8, b.top + b.height / 2) === dot || dot.contains(document.elementFromPoint(b.left + b.width * 0.8, b.top + b.height / 2)); });
+      const presence = [...document.querySelectorAll("[data-presence]")].map(dot => { const a = dot.parentElement.getBoundingClientRect(), d = dot.getBoundingClientRect();
+        return { right: d.right - a.right, bottom: d.bottom - a.bottom, size: d.width, ring: getComputedStyle(dot).boxShadow }; });
+      return { dotOnTop, presence };
+    })()`);
+    assert.ok(shape.dotOnTop.length >= 16 && shape.dotOnTop.every(Boolean), `${mode}: every step's dot is above the connectors`);
+    assert.ok(shape.presence.length >= 12, `${mode}: avatars with a status dot (${shape.presence.length})`);
+    for (const dot of shape.presence) {
+      assert.ok(Math.abs(dot.right - 2) < 0.6 && Math.abs(dot.bottom - 2) < 0.6, `${mode}: the dot overhangs the lower right corner by 2px (${dot.right}, ${dot.bottom})`);
+      assert.ok([7, 9, 11].includes(Math.round(dot.size)), `${mode}: dot size ${dot.size}`);
+      assert.match(dot.ring, /0px 0px 0px 2px/, `${mode}: the dot has a 2px ring`);
+    }
+
+    // 4. Motion. Only two things keep moving, and a re-read grows every figure again from zero.
+    const moving: { endless: string[]; pulse: number; spin: number } = await page.evaluate(`(() => {
+      const scope = [...document.querySelectorAll("section")].filter(section => ${JSON.stringify(sections)}.includes(section.querySelector("h2")?.textContent));
+      const endless = new Set(); let pulse = 0, spin = 0;
+      for (const section of scope) for (const el of section.querySelectorAll("*")) {
+        const s = getComputedStyle(el); if (s.animationName === "none" || s.animationIterationCount !== "infinite") continue;
+        if (el.closest("[data-tone=progress]")) continue;   // StatusTag's own in-progress icon, older than these components
+        endless.add(s.animationName); if (s.animationName === "live-pulse") pulse += 1; if (s.animationName === "step-spin") spin += 1;
+      }
+      return { endless: [...endless].sort(), pulse, spin };
+    })()`);
+    assert.deepEqual(moving.endless, ["live-pulse", "step-spin"], `${mode}: the running dot and the step in progress are the only motions that keep going`);
+    assert.ok(moving.pulse >= 2 && moving.spin >= 3, `${mode}: both are on the page (${moving.pulse} dots, ${moving.spin} marks)`);
+
+    // What is moving right now: growth from zero (a CSS animation) and movement to a new reading (a CSS transition), apart from the two endless ones.
+    // Read in 数量 only: the rest of the sample page has older components with motion of their own (the loading skeleton, 正在核对).
+    const inMotion = () => page.evaluate(`(() => document.getAnimations()
+      .filter(a => a.playState === "running" && a.effect.target?.closest("section")?.querySelector("h2")?.textContent === "数量").map(a => a.animationName
+        ? { kind: "animation", name: a.animationName, duration: a.effect.getComputedTiming().duration }
+        : { kind: "transition", name: a.transitionProperty, duration: a.effect.getComputedTiming().duration }))()`) as Promise<{ kind: string; name: string; duration: number }[]>;
+    const meter = () => page.evaluate(`(() => { const meter = inSectionOf("数量").querySelector('[data-figure="meter"]');
+      return { ratio: meter.firstElementChild.getBoundingClientRect().width / meter.getBoundingClientRect().width, label: meter.getAttribute("aria-label") };
+      function inSectionOf(title) { return [...document.querySelectorAll("section")].find(section => section.querySelector("h2")?.textContent === title); } })()`) as Promise<{ ratio: number; label: string }>;
+    assert.deepEqual((await inMotion()).filter(item => growing.includes(item.name)), [], `${mode}: the first growth does not loop; it has finished`);
+    const before = await meter();
+    assert.equal(before.label, "用了今天上限的 43%");
+    assert.ok(Math.abs(before.ratio - 0.43) < 0.01, `${mode}: the bar rests at its reading (${before.ratio.toFixed(3)})`);
+
+    // A re-read with new values: every figure moves from where it was. Nothing restarts from zero. The click and the reading happen in
+    // one step in the page, so the result does not depend on how fast this test gets back to it.
+    const reread: { moved: { kind: string; name: string; duration: number }[]; frames: string[]; half: number } = await page.evaluate(`(async () => {
+      const section = [...document.querySelectorAll("section")].find(item => item.querySelector("h2")?.textContent === "数量");
+      [...section.querySelectorAll("button")].find(button => button.textContent.includes("重新读取")).click();
+      await new Promise(resolve => setTimeout(resolve, 0));   // the page has drawn the new reading; the style read below starts the transitions
+      const meter = section.querySelector('[data-figure="meter"]'), fill = meter.firstElementChild;
+      const moved = document.getAnimations().filter(a => a.playState === "running" && section.contains(a.effect.target)).map(a => a.animationName
+        ? { kind: "animation", name: a.animationName, duration: a.effect.getComputedTiming().duration }
+        : { kind: "transition", name: a.transitionProperty, duration: a.effect.getComputedTiming().duration });
+      // The bar's own transition: it starts at the last reading, not at zero, and half way it is in between.
+      const move = fill.getAnimations().find(a => a.transitionProperty === "width");
+      const frames = move ? move.effect.getKeyframes().map(frame => frame.width) : [];
+      let half = NaN; if (move) { move.pause(); move.currentTime = 200; half = fill.getBoundingClientRect().width / meter.getBoundingClientRect().width; move.play(); }
+      return { moved, frames, half };
+    })()`);
+    const durations = Object.fromEntries(reread.moved.filter(item => item.kind === "transition" && ["width", "height", "stroke-dasharray"].includes(item.name)).map(item => [item.name, item.duration]));
+    assert.deepEqual(durations, { width: 400, height: 300, "stroke-dasharray": 500 }, `${mode}: bars, columns and rings move to the new reading in 300 to 500ms`);
+    assert.deepEqual(reread.moved.filter(item => ["figure-grow-x", "figure-grow-y", "figure-arc"].includes(item.name)), [], `${mode}: no bar, column or ring grows again from zero on a re-read`);
+    assert.deepEqual(reread.frames, ["43%", "62%"], `${mode}: the bar moves from its last reading to the new one, without going back to zero`);
+    assert.ok(reread.half > 0.44 && reread.half < 0.62, `${mode}: half way it is between the two (${reread.half.toFixed(3)})`);
+    await settled();
+    const after = await meter();
+    assert.equal(after.label, "用了今天上限的 62%", `${mode}: the words follow the reading`);
+    assert.ok(Math.abs(after.ratio - 0.62) < 0.01, `${mode}: and it stops at the new reading (${after.ratio.toFixed(3)})`);
+    assert.deepEqual((await inMotion()).filter(item => !["live-pulse", "step-spin"].includes(item.name) && item.kind === "animation" || ["width", "height", "stroke-dasharray"].includes(item.name)), [], `${mode}: then every figure is still`);
+
+    if (shots) { await page.getByRole("button", { name: "重新读取" }).click(); await settled(); }   // back to the first reading for the pictures
+    if (shots) for (const [index, title] of sections.entries()) {
+      await page.addStyleTag({ content: "header{position:static!important}" });
+      const section = page.locator("section", { has: page.getByRole("heading", { name: title, exact: true }) });
+      await section.scrollIntoViewIfNeeded(); await page.waitForTimeout(700);
+      await section.screenshot({ path: `${shots}/${mode}-${index + 1}.png` });
+    }
+
+    // 5. 减少动态效果: nothing in these components animates, endlessly or once, and a re-read draws the new reading at once.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const still: string[] = await page.evaluate(`(() => [...document.querySelectorAll(".figure-grow-x, .figure-grow-y, .figure-arc, .figure-pop, .live-pulse, .step-spin")]
+      .filter(el => { const s = getComputedStyle(el); return s.animationName !== "none" || parseFloat(s.transitionDuration) > 0.001; }).map(el => el.className.toString().slice(0, 60)))()`);
+    assert.deepEqual(still, [], `${mode}: with reduced motion no figure, dot or step mark has an animation or a transition`);
+    const lastReading = await meter();
+    await page.getByRole("button", { name: "重新读取" }).click();
+    // The button pressed is in this section too; base.css cuts its own colour transition to 0.01ms, which is not movement.
+    assert.deepEqual((await inMotion()).filter(item => item.duration > 1), [], `${mode}: a re-read under reduced motion starts no movement`);
+    const rested = await meter();
+    assert.notEqual(rested.label, lastReading.label, `${mode}: the reading did change`);
+    const wanted = Number(rested.label.match(/(\d+)%/)![1]) / 100;
+    assert.ok(Math.abs(rested.ratio - wanted) < 0.01, `${mode}: the bar is at the new reading straight away (${rested.ratio.toFixed(3)} for ${wanted})`);
+
+    assert.deepEqual(errors, [], `${mode}: no page errors`);
+    await context.close();
+  }
+});

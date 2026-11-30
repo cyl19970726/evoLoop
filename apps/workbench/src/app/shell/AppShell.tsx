@@ -5,7 +5,7 @@ import * as React from "react";
 import { Check, ChevronsUpDown, Monitor, Moon, Sun, LogOut, Menu, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plug, ReceiptText, Settings, X } from "lucide-react";
 import {
   CountDot, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
-  Button, IconButton, Logo, Notice, PersonAvatar, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, cn, type NoticeTone,
+  Button, Icon, IconButton, Logo, Notice, PersonAvatar, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, cn, type NoticeTone,
 } from "@evoloop/ui";
 import { href, parseRoute, type Route, type Section } from "../../shared/routes";
 import { defaultThemePreference, readThemePreference, setThemePreference, subscribeTheme, themeLabels } from "../../shared/theme";
@@ -20,7 +20,6 @@ import {
   accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, rememberSpace, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
   type NavItem, type Space,
 } from "./spaces";
-import { SpaceIcon } from "./SpaceIcon";
 import { serviceErrorCodes } from "../../shared/errorCodes";
 import { registerErrorCodes } from "../../shared/errorPresentation";
 
@@ -151,7 +150,7 @@ export function AppShell(props: AppShellProps) {
         <nav data-ui="" data-shell="rail" aria-label="空间" className="shell-ground sticky top-0 hidden h-dvh flex-col items-center gap-2 py-4 compact:flex">
           <a href="/" aria-label="evoLoop 项目列表" className="mb-4 rounded-lg focus-visible:shadow-[var(--focus-ring)]"><Logo size={36} /></a>
           {spaces.map(target => <RailLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={space === target}
-            icon={<SpaceIcon space={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
+            icon={<Icon name={target} size={22} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
           <div className="mt-auto flex flex-col items-center gap-2">
             <IconButton label={railHidden ? "展开项目导航" : "收起项目导航"} aria-expanded={!railHidden} icon={railHidden ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />} onClick={toggleRail} />
           </div>
@@ -164,7 +163,7 @@ export function AppShell(props: AppShellProps) {
       </div>
       <nav data-ui="" data-shell="tabs" aria-label="空间" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-raised pb-[env(safe-area-inset-bottom)] compact:hidden">
         {spaces.map(target => <TabLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={space === target}
-          icon={<SpaceIcon space={target} filled={space === target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
+          icon={<Icon name={target} size={22} filled={space === target} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
         <AccountMenu {...props} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="flex-col gap-0.5 rounded-none py-2 text-caption font-normal text-muted-foreground hover:bg-transparent"><PersonAvatar name={actor} size={22} />我的</Button>} />
       </nav>
     </div>
@@ -269,9 +268,9 @@ function ThemeChoice() {
   return <div role="group" aria-label="外观">
     <DropdownMenuLabel className="text-caption">外观</DropdownMenuLabel>
     {(["system", "light", "dark"] as const).map(value => {
-      const Icon = value === "system" ? Monitor : value === "light" ? Sun : Moon;
+      const ThemeIcon = value === "system" ? Monitor : value === "light" ? Sun : Moon;
       return <DropdownMenuItem key={value} role="menuitemradio" aria-checked={preference === value} onSelect={() => setThemePreference(value)}>
-        <Icon size={16} aria-hidden="true" />{themeLabels[value]}{preference === value && <Check size={14} aria-hidden="true" className="ml-auto" />}
+        <ThemeIcon size={16} aria-hidden="true" />{themeLabels[value]}{preference === value && <Check size={14} aria-hidden="true" className="ml-auto" />}
       </DropdownMenuItem>;
     })}
   </div>;

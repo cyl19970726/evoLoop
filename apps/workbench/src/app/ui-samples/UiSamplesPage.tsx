@@ -11,6 +11,8 @@ import {
   TooltipProvider, TooltipTrigger, UnknownState, systemLooks, type StatusTone,
   AgentMessage, Composer, LiveStatusLine, Mention, MessageBubble, NestedActivity, QuestionCard, QueuedMessages, TodoList, ToolSummary, TurnSummary,
   type ComposerAgent, type ComposerAttachment, type ComposerCommand, type QueuedMessage,
+  AvatarPlaceholder, Chip, DayBars, Icon, IconTile, Meter, Ring, StackedBar, StatusDot, Steps, TimeAxis, Timeline, UnitGrid, iconNames, roleToneAt, roleTones,
+  type AgentPresence, type IconName, type Tone,
 } from "@evoloop/ui";
 import { claimThemeForSample } from "../../shared/theme";
 import { sampleAgent, sampleAgents, sampleCommands, sampleInbox, samplePerson, sampleTasks, sampleTodos, type SampleAgent } from "../../shared/fixtures";
@@ -188,6 +190,291 @@ function ConversationSample() {
   );
 }
 
+/** One labelled cell of a sample grid: the figure above, what it shows below. */
+function Cell({ caption, children, className }: { caption: string; children: React.ReactNode; className?: string }) {
+  return (
+    <div className={`flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-raised p-4 ${className ?? ""}`}>
+      {children}
+      <span className="mt-auto text-caption text-muted-foreground">{caption}</span>
+    </div>
+  );
+}
+
+function IconSample() {
+  return <>
+    <ul className="grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-6 lg:grid-cols-8">
+      {iconNames.map(name => (
+        <li key={name} className="flex flex-col items-center gap-1.5 text-center">
+          <Icon name={name} size={name === "tray" ? 36 : 22} className={name === "tray" ? "text-idle" : "text-text-secondary"} />
+          <span className="text-caption text-muted-foreground">{name}</span>
+        </li>
+      ))}
+    </ul>
+    <Row label="尺寸">
+      {[16, 20, 22].map(size => <span key={size} className="inline-flex items-center gap-1.5 text-label text-text-secondary"><Icon name="work" size={size} />{size}px</span>)}
+    </Row>
+    <Row label="带淡填充的">
+      {(["today", "work", "team", "shield-check"] as const).map(name => <Icon key={name} name={name} size={22} />)}
+      <span className="text-label text-muted-foreground">窄屏底部标签里，不在的空间不带填充：</span>
+      {(["today", "work", "team"] as const).map(name => <Icon key={name} name={name} size={22} filled={false} className="text-muted-foreground" />)}
+    </Row>
+    <Row label="跟着文字的颜色">
+      <span className="inline-flex items-center gap-1.5 text-label text-running"><Icon name="progress" size={16} strokeWidth={2.4} spin />进行中</span>
+      <span className="inline-flex items-center gap-1.5 text-label text-warning"><Icon name="warning" size={16} />回看日已过 5 天</span>
+      <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><Icon name="check" size={16} className="text-idle" />已完成</span>
+    </Row>
+  </>;
+}
+
+const todoKinds: { icon: IconName; tone: Tone; title: string; kind: string }[] = [
+  { icon: "shield-check", tone: "teal", title: "核心布局设计说明的同步修订", kind: "待我验收" },
+  { icon: "branch", tone: "violet", title: "7 个职责的试行已过回看日，去留待定", kind: "待我决定" },
+  { icon: "message-question", tone: "amber", title: "方案审阅在等你回一个问题", kind: "待我决定" },
+  { icon: "help", tone: "blocked", title: "一次提交没有收到回包", kind: "结果未知的操作" },
+];
+const outcomeKinds: { icon: IconName; tone: Tone; title: string; note: string }[] = [
+  { icon: "merge", tone: "violet", title: "合并请求：导航分区", note: "等验收" },
+  { icon: "image", tone: "teal", title: "改前改后截图", note: "2 张" },
+  { icon: "document", tone: "blue", title: "布局说明的修订", note: "1 处" },
+  { icon: "star", tone: "violet", title: "evoloop-workflow", note: "技能" },
+];
+
+function ChipSample() {
+  return <>
+    <Row label="状态">
+      <Chip tone="running" live>运行中</Chip>
+      <Chip tone="waiting">等你</Chip>
+      <Chip tone="idle">空闲</Chip>
+      <Chip tone="blocked">受阻</Chip>
+      <Chip tone="running" icon={<Icon name="progress" strokeWidth={2.4} spin />}>进行中</Chip>
+      <Chip tone="teal" icon={<Icon name="shield-check" />}>等你验收</Chip>
+    </Row>
+    <Row label="身份与类别">
+      <Chip tone="ink" icon={<Icon name="circle" />}>业务层</Chip>
+      <Chip tone="amber" icon={<Icon name="clock" />}>试行中</Chip>
+      <Chip tone="blue" icon={<Icon name="flag" />}>你只看简报和总览就能做完当天的决定，12-07</Chip>
+      <Chip tone="idle">未配置</Chip>
+    </Row>
+    <Row label="职责颜色">
+      {roleTones.map(tone => <Chip key={tone} tone={tone}>{tone}</Chip>)}
+      <Chip tone="ink">ink · Leader</Chip>
+    </Row>
+    <Row label="过期（斜纹）">
+      <Chip overdue>待回看</Chip>
+      <Chip overdue icon={<Icon name="warning" />}>回看日已过 5 天</Chip>
+    </Row>
+    <Row label="图标块">
+      {([36, 32, 28] as const).map(size => <IconTile key={size} size={size} tone="blue" icon={<Icon name="trend" size={size === 28 ? 18 : 20} />} label={`${size} 像素的图标块`} />)}
+      {roleTones.map(tone => <IconTile key={tone} tone={tone} icon={<Icon name="document" />} label={`${tone} 色的图标块`} />)}
+    </Row>
+    <div className="grid gap-4 md:grid-cols-2">
+      <Cell caption="待办的每一类各有图标和颜色（“今天”页的等你处理的）">
+        <ul className="flex flex-col">
+          {todoKinds.map(item => (
+            <li key={item.title} className="flex min-h-14 items-center gap-3.5 border-t border-border first:border-t-0">
+              <IconTile size={36} tone={item.tone} icon={<Icon name={item.icon} />} />
+              <span className="flex min-w-0 flex-col"><span className="truncate">{item.title}</span><span className="text-caption text-muted-foreground">{item.kind}</span></span>
+            </li>
+          ))}
+        </ul>
+      </Cell>
+      <Cell caption="成果的每一种各有图标（智能体右栏的最近的成果）">
+        <ul className="flex flex-col">
+          {outcomeKinds.map(item => (
+            <li key={item.title} className="flex min-h-11 items-center gap-2.5">
+              <IconTile tone={item.tone} icon={<Icon name={item.icon} size={16} />} />
+              <span className="min-w-0 truncate">{item.title}</span>
+              <span className="ml-auto text-caption text-muted-foreground">{item.note}</span>
+            </li>
+          ))}
+        </ul>
+      </Cell>
+    </div>
+  </>;
+}
+
+/** Two readings of the same things, as if the data had been read twice. */
+const readings = [
+  { context: 62, contextUsed: "12.4", near: 91, quota: 39, tokens: 86, usage: 43, days: [35, 58, 46, 88, 70, 30, 43], states: [4, 1, 4], total: 310, moving: 6, overdue: 7, late: 5,
+    byDuty: [86, 64, 52, 40, 30, 18, 12, 8] },
+  { context: 78, contextUsed: "15.6", near: 96, quota: 55, tokens: 124, usage: 62, days: [58, 46, 88, 70, 30, 43, 62], states: [5, 0, 4], total: 420, moving: 9, overdue: 5, late: 6,
+    byDuty: [124, 70, 81, 46, 30, 35, 22, 12] },
+] as const;
+const duties: { tone: Tone; label: string }[] = [
+  { tone: "blue", label: "功能开发" }, { tone: "violet", label: "文档与架构" }, { tone: "teal", label: "CI/CD 优化" }, { tone: "ink", label: "Leader" },
+  { tone: "amber", label: "方案审阅" }, { tone: "green", label: "CI/CD 优化（GPT）" }, { tone: "rose", label: "模拟用户" }, { tone: "orange", label: "方案审阅（GPT）" },
+];
+
+/** Quantities. 重新读取 swaps in the other reading, as a page does when its data is read again: every figure moves from its last value to the new one. */
+function FigureSample() {
+  const [read, setRead] = React.useState(0);
+  const now = readings[read % readings.length]!;
+  const usage = duties.map((duty, index) => ({ ...duty, value: now.byDuty[index] ?? 0 }));
+  const most = Math.max(...now.byDuty);
+  return <>
+    <Row label="数据更新">
+      <Button size="compact" onClick={() => setRead(value => value + 1)}><Icon name="refresh" size={16} />重新读取</Button>
+      <span className="text-label text-muted-foreground">第一次出现时从零长出；重新读取时从上次的值过渡到新值，不先归零，300 到 500 毫秒；系统开了“减少动态效果”时直接画到读数</span>
+    </Row>
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Cell caption={`圆环：占用。上下文 ${now.contextUsed} 万 / 20 万`} className="items-center">
+        <Ring percent={now.context} label={`上下文已用 ${now.context}%`} />
+      </Cell>
+      <Cell caption="快满时换成等待色" className="items-center">
+        <Ring percent={now.near} tone="waiting" label={`上下文已用 ${now.near}%，接近上限`} />
+      </Cell>
+      <Cell caption="小一号，放进表格或卡片角上" className="items-center">
+        <Ring percent={now.quota} size={56} tone="teal" label={`今天的额度用了 ${now.quota}%`} />
+      </Cell>
+      <Cell caption="没有读数：虚线，不画成 0%" className="items-center">
+        <Ring percent={null} label="上下文用量还没有读到" />
+      </Cell>
+    </div>
+    <div className="grid gap-4 md:grid-cols-2">
+      <Cell caption="进度条加七天柱条：用量。今天的柱条亮着">
+        <span className="flex items-baseline gap-1"><span className="font-numeric text-title font-semibold leading-(--leading-tight)">{now.tokens}</span><span className="text-label text-text-secondary">万 token</span></span>
+        <Meter percent={now.usage} label={`用了今天上限的 ${now.usage}%`} />
+        <span className="text-caption text-muted-foreground">上限 200 万，用了 {now.usage}%</span>
+        <DayBars values={now.days} max={100} label="最近 7 天的用量，今天在最右" />
+      </Cell>
+      <Cell caption="细一号的进度条用在表格行里；没有读数时是虚线框">
+        {usage.slice(0, 4).map(item => (
+          <span key={item.label} className="flex items-center gap-2">
+            <span className="w-24 shrink-0 truncate text-label">{item.label}</span>
+            <Meter thin className="flex-1" tone={item.tone} percent={(item.value / most) * 100} label={`${item.label}今天用了 ${item.value} 万`} />
+            <span className="w-8 shrink-0 text-right font-numeric text-figure font-medium">{item.value}</span>
+          </span>
+        ))}
+        <span className="flex items-center gap-2">
+          <span className="w-24 shrink-0 truncate text-label text-muted-foreground">新来的职责</span>
+          <Meter thin className="flex-1" percent={null} label="新来的职责今天的用量还没有读到" />
+          <span className="w-8 shrink-0 text-right text-label text-muted-foreground">—</span>
+        </span>
+      </Cell>
+      <Cell caption="堆叠条：多个对象合在一起，下面带图例">
+        <StackedBar legend label={`9 个智能体：${now.states[0]} 个运行中，${now.states[1]} 个等你，${now.states[2]} 个空闲`}
+          segments={[{ value: now.states[0], tone: "running", label: "运行中" }, { value: now.states[1], tone: "waiting", label: "等你" }, { value: now.states[2], tone: "idle", label: "空闲" }]} />
+      </Cell>
+      <Cell caption="堆叠条：今天的用量按职责分，上限 800 万，没用到的留空">
+        <span className="flex items-baseline gap-1"><span className="font-numeric text-title font-semibold leading-(--leading-tight)">{now.total}</span><span className="text-label text-text-secondary">万 token，用了 {Math.round((now.total / 800) * 100)}%</span></span>
+        <StackedBar total={800} label="各智能体今天的用量，功能开发最多" segments={usage} />
+      </Cell>
+      <Cell caption={`一段时间里过期的那一截用斜纹：试行从 11-09 开始，回看日 11-23 已过 ${now.late} 天`}>
+        <StackedBar thin label={`试行从 11-09 开始，回看日 11-23 已过 ${now.late} 天`}
+          segments={[{ value: 14, tone: "idle" }, { value: now.late, tone: "waiting", overdue: true }]} />
+        <span className="flex justify-between font-numeric text-caption text-muted-foreground"><span>11-09 开始</span><span>11-23 回看日</span><span>今天</span></span>
+      </Cell>
+      <Cell caption="小方格：个数少时一格一个。亮的是在推进的，斜纹的是过期的">
+        <span className="flex items-center gap-3.5">
+          <IconTile size={36} tone="blue" icon={<Icon name="trend" />} />
+          <span className="min-w-0 flex-1">{now.moving} 项任务在推进</span>
+          <UnitGrid total={24} filled={now.moving} label={`24 项未关闭任务里 ${now.moving} 项在推进`} />
+        </span>
+        <span className="flex items-center gap-3.5">
+          <IconTile size={36} tone="violet" icon={<Icon name="team" />} />
+          <span className="min-w-0 flex-1">{now.overdue} 个职责已过回看日</span>
+          <UnitGrid total={9} filled={now.overdue} overdue label={`9 个职责里 ${now.overdue} 个已过回看日`} />
+        </span>
+      </Cell>
+    </div>
+  </>;
+}
+
+const taskSteps = [{ label: "承接", note: "已接受" }, { label: "进行", note: "现在" }, { label: "交付", note: "还没有" }, { label: "验收", note: "等交付" }];
+const milestoneMarks = [
+  { at: 4, label: "12-02", current: true }, { at: 9, label: "12-07" }, { at: 11, label: "12-09", tone: "waiting" as const },
+  { at: 16, label: "12-14" }, { at: 18, label: "12-16" },
+];
+
+function ProgressSample() {
+  const dev = sampleAgent("agent-dev-1")!;
+  const leader = sampleAgent("agent-leader")!;
+  return <>
+    <div className="grid gap-4 md:grid-cols-2">
+      <Cell caption="步骤条：承接、进行、交付、验收。正在进行的一步有一圈淡光">
+        <Steps steps={taskSteps} current={1} />
+      </Cell>
+      <Cell caption="紧凑款，用在右栏的卡片里">
+        <Steps compact steps={taskSteps} current={1} />
+      </Cell>
+      <Cell caption="四步都已完成">
+        <Steps steps={taskSteps.map(step => ({ label: step.label }))} current={4} tone="idle" />
+      </Cell>
+      <Cell caption="还没有开始：照实画成空的">
+        <Steps steps={taskSteps.map(step => ({ label: step.label }))} current={-1} />
+      </Cell>
+    </div>
+    <Cell caption="横向时间线：菱形是今天，发光的是当前的里程碑，琥珀色的是没人在推的">
+      <div className="overflow-x-auto"><div className="min-w-[560px] pb-1 pt-2">
+        <TimeAxis start={0} end={18} today={0} marks={milestoneMarks} label="时间线：今天 11-28，五个里程碑分别在 12-02、12-07、12-09、12-14、12-16 到期，当前是 12-02" />
+      </div></div>
+    </Cell>
+    <div className="grid gap-4 md:grid-cols-2">
+      <Cell caption="窄屏款：只留首尾和当前的日期">
+        <TimeAxis compact start={0} end={18} today={0} label="时间线：今天到 12-16，五个里程碑"
+          marks={milestoneMarks.map((mark, index) => ({ ...mark, hideLabel: !mark.current && index !== milestoneMarks.length - 1 }))} />
+      </Cell>
+      <Cell caption="纵向时间线：谁做了什么。正在进行的一步是转动的标记">
+        <Timeline label="进展" items={[
+          { avatar: <AgentAvatar seed={leader.id} look={systemLooks.leader} tone="ink" shape="square" size={24} />, title: <><b>Leader</b> 把这项任务交给功能开发</>, meta: "今天 09:12" },
+          { avatar: <AgentAvatar seed={dev.id} roleSeed={dev.roleId} tone="blue" size={24} />, title: <><b>功能开发</b> 接受了，读了设计说明和导航表</>, meta: "今天 09:20" },
+          { current: true, tone: "blue", title: "正在改导航表", meta: "现在" },
+        ]} />
+      </Cell>
+    </div>
+  </>;
+}
+
+const presenceWords: Record<AgentPresence, string> = { running: "运行中", waiting: "等你", idle: "空闲" };
+const businessAgents: { id: string; name: string; presence: AgentPresence }[] = [
+  { id: "agent-dev-1", name: "功能开发", presence: "running" }, { id: "agent-dev-2", name: "功能开发（Codex）", presence: "idle" },
+  { id: "agent-arch-1", name: "文档与架构", presence: "running" }, { id: "agent-user-1", name: "模拟用户", presence: "idle" },
+  { id: "agent-review-1", name: "方案审阅", presence: "waiting" }, { id: "agent-review-2", name: "方案审阅（GPT）", presence: "idle" },
+  { id: "agent-ci-1", name: "CI/CD 优化", presence: "running" }, { id: "agent-ci-2", name: "CI/CD 优化（GPT）", presence: "idle" },
+];
+
+/** Identity on an avatar: the duty in the ground colour, the layer in the shape, the state in the dot. */
+function IdentitySample() {
+  const leader = sampleAgent("agent-leader")!;
+  return <>
+    <div className="grid gap-4 md:grid-cols-2">
+      <Cell caption="系统层是方形：Leader 用正文色；没配置的位置画虚线，不造头像">
+        <ul className="flex flex-col gap-1 rounded-lg bg-sunken p-2">
+          <li className="flex h-10 items-center gap-2.5 px-2.5"><AgentAvatar seed={leader.id} look={systemLooks.leader} tone="ink" shape="square" presence="running" size={28} /><span>Leader</span></li>
+          <li className="flex h-10 items-center gap-2.5 px-2.5 text-text-secondary"><AvatarPlaceholder shape="square" size={28} label="复盘，未配置" icon={<Icon name="history" strokeWidth={2.2} />} /><span>复盘</span><span className="ml-auto text-caption text-muted-foreground">未配置</span></li>
+          <li className="flex h-10 items-center gap-2.5 px-2.5 text-text-secondary"><AvatarPlaceholder shape="square" size={28} label="需求，在工作台外" icon={<Icon name="message" strokeWidth={2.2} />} /><span>需求</span><span className="ml-auto text-caption text-muted-foreground">在工作台外</span></li>
+        </ul>
+      </Cell>
+      <Cell caption="业务层是圆形：一个职责一种颜色，右下角的点是状态">
+        <ul className="grid gap-1 rounded-lg bg-sunken p-2 sm:grid-cols-2">
+          {businessAgents.map((agent, index) => (
+            <li key={agent.id} className="flex h-10 items-center gap-2.5 px-2.5">
+              <AgentAvatar seed={agent.id} tone={roleToneAt(index)} presence={agent.presence} size={28} />
+              <span className="min-w-0 truncate">{agent.name}</span>
+            </li>
+          ))}
+        </ul>
+      </Cell>
+    </div>
+    <Row label="状态点">
+      {(["running", "waiting", "idle"] as const).map(presence => (
+        <span key={presence} className="inline-flex items-center gap-2 text-label text-text-secondary">
+          <AgentAvatar seed="agent-dev-1" tone="blue" presence={presence} ground="panel" size={36} label="功能开发" />{presenceWords[presence]}
+        </span>
+      ))}
+      <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="running" live />单独的圆点，运行中会呼吸</span>
+      <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="waiting" />等你</span>
+      <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="blocked" />受阻</span>
+      <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="idle" />空闲</span>
+    </Row>
+    <Row label="尺寸">
+      {[18, 24, 28, 36, 56].map(size => <AgentAvatar key={size} seed="agent-arch-1" tone="violet" presence={size >= 24 ? "running" : undefined} ground="panel" size={size} label={`文档与架构，${size} 像素`} />)}
+      {[24, 36].map(size => <AgentAvatar key={size} seed="agent-leader" look={systemLooks.leader} tone="ink" shape="square" ground="panel" size={size} label={`Leader，${size} 像素`} />)}
+      <AvatarPlaceholder size={36} label="还没有人承接" icon={<Icon name="person" strokeWidth={2.2} />} />
+    </Row>
+  </>;
+}
+
 export default function UiSamplesPage() {
   // Starts in the theme the page already has (the app's own preference), so opening the samples does not flash to the other one.
   const [theme, setTheme] = React.useState<Theme>(() => typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? "dark" : "light");
@@ -259,6 +546,22 @@ export default function UiSamplesPage() {
               <Notice tone="waiting" title="等你回答" action={<Button size="compact">去回答</Button>}>需求在等你决定排序方式。</Notice>
               <Notice tone="error" title="发送失败">消息没有送达，草稿还在输入框里。</Notice>
             </div>
+          </Section>
+
+          <Section title="图标" note="设计图上的那一套：1.7px 线条，有的带同色淡填充；设计图上没有的图标仍用图标库">
+            <IconSample />
+          </Section>
+
+          <Section title="标签与图标块" note="颜色只给信息：身份、状态和类别；过期用斜纹，不只靠颜色">
+            <ChipSample />
+          </Section>
+
+          <Section title="数量" note="占用用圆环，用量用进度条和七天柱条，多个对象合在一起用堆叠条，个数少时用小方格；每个图形对应一个真实读数">
+            <FigureSample />
+          </Section>
+
+          <Section title="进度与时间" note="进度用步骤条，时间用时间线；发光只给“现在”">
+            <ProgressSample />
           </Section>
 
           <Section title="空、加载、失败与未知" note="四种情况分开说，每种都写原因和下一步">
@@ -358,7 +661,8 @@ export default function UiSamplesPage() {
           <Section title="右栏" note="页面把当前对象的信息放进右栏；在中间点到的对象以页签叠放在旁边，最多 5 个；可以拖宽、收起">
             <PanelSample />
           </Section>
-          <Section title="头像与标志" note="底色跟职责走，发型和配饰跟智能体走">
+          <Section title="头像与标志" note="底色跟职责走，发型和配饰跟智能体走；形状分系统层和业务层，右下角的点是状态">
+            <IdentitySample />
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {sampleAgents.map(agent => (
                 <div key={agent.id} className="flex flex-col items-center gap-2 border-t border-border px-0 py-4">

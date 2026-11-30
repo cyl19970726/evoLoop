@@ -16,9 +16,18 @@ export {
   Sheet, SheetTrigger, SheetClose, SheetContent, SheetTitle, SheetDescription,
 } from "./components/overlays";
 export {
-  AgentAvatar, AgentMark, PersonAvatar, agentMarkColors, avatarLook, avatarRoleBackgrounds, systemLooks,
-  type AgentAvatarProps, type AgentMarkColor, type AgentMarkProps, type AvatarLook, type PersonAvatarProps,
+  AgentAvatar, AgentMark, AvatarPlaceholder, PersonAvatar, agentMarkColors, avatarLook, avatarRoleBackgrounds, avatarRoleGrounds, systemLooks,
+  type AgentAvatarProps, type AgentMarkColor, type AgentMarkProps, type AgentPresence, type AvatarLook, type AvatarPlaceholderProps, type AvatarShape, type PersonAvatarProps,
 } from "./components/avatar";
+// The graphic components of the visual language (DEC-058): identity, state, quantity, progress and time each in their own form.
+export { roleTones, roleToneAt, roleToneFor, toneColor, type Ground, type RoleTone, type StateTone, type Tone } from "./lib/tone";
+export { Icon, iconNames, type IconName, type IconProps } from "./components/icon";
+export { Chip, IconTile, StatusDot, type ChipProps, type IconTileProps, type StatusDotProps } from "./components/chip";
+export {
+  Ring, Meter, DayBars, StackedBar, UnitGrid,
+  type RingProps, type MeterProps, type DayBarsProps, type StackedBarProps, type StackedSegment, type UnitGridProps,
+} from "./components/figures";
+export { Steps, TimeAxis, Timeline, type Step, type StepsProps, type TimeAxisProps, type TimeMark, type TimelineItem, type TimelineProps } from "./components/progress";
 export { Logo, type LogoProps } from "./components/logo";
 export {
   Mention, MessageBubble, AgentMessage, ToolSummary, toolStepVisual, NestedActivity, LiveStatusLine, QuestionCard, TodoList, QueuedMessages, TurnSummary,

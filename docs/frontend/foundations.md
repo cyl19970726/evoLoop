@@ -52,6 +52,7 @@
 - **不使用绿色**，包括青绿、薄荷绿和绿色状态（DEC-029）。“完成、通过”用淡紫 `done` 加勾和文字（DEC-049），“在线”用图标和文字；不引入色相约 90°–160° 的状态色。
 - 颜色之外总有文字或图标；不靠色点表达唯一含义。
 - 以上组合都满足 4.5:1 对比度（小字）；`packages/ui/test/palette.test.ts` 在 CI 里读 `tokens.css` 逐项算两种模式下所有文字与底色的组合，并核对每个 token 与 DEC-049 色值表一致，改任何一个值都会让它失败。
+- **职责颜色（DEC-058）**：`role-blue`、`role-sky`、`role-violet`、`role-rose`、`role-amber`、`role-orange`、`role-teal`、`role-green` 八个，一个职责一种；Leader 用 `role-ink`，就是正文色。它们用在头像底色、图标块、标签，以及按职责分的堆叠条上。深色一组是确认过的设计图的取值；浅色一组保持同一色相并调深，白字压在上面、它自己作标签文字都不低于 4.5:1。职责颜色里有青和绿，这是 DEC-058 的取值表定的：它们只表示“是谁”，不表示状态，上一条“不使用绿色”管的仍是状态色。`on-role` 是压在职责颜色上的字和图标，`idle` 是空闲与已完成的圆点、条和勾（图形色，不作文字色），`tone-lean` 是标签文字偏向的那一端（深色偏白，浅色偏黑）。图形组件怎样用这些颜色见[组件清单 · 图形组件](components.md#图形组件)；标签、图标块和各种填充的对比度同样由 `palette.test.ts` 逐项核对。
 - **状态标签与计数（DEC-049）**：下图是组件样例页的“状态”和“列表”两节，浅色与深色各一张（`/ui`，假数据）。运行中、等待、失败、完成（淡紫）、待办（空心）、未知（虚线）在一行里彼此分得开，计数点是墨色。
 
 - **按钮（DEC-051）**：下图是组件样例页“按钮与输入”一节，浅色与深色各一张（`/ui`，假数据）：主按钮陶土实底，次要按钮陶土浅底，可选中的行与页签条里的选中项是墨蓝浅底。
@@ -85,6 +86,7 @@
 | `font-caption` | 12px | 时间、计数、徽标、输入框下方的提示 |
 | `font-label` | 13px | 区块小标题、工具摘要、筛选标签 |
 | `font-small` | 14px | 界面文字、列表、右栏事实 |
+| `font-figure` | 15px | 图例里、进度条旁的数字 |
 | `font-body` | 16px | 正文阅读（行高 `leading-reading` 1.8） |
 | `font-heading` | 20px | 页头标题、区块标题 |
 | `font-title` | 28px | 对象标题（任务、文档、交付），每页一个 |
@@ -94,12 +96,13 @@
 - 行高三档：正文阅读 1.8，界面 1.55，标题 1.3。正文行宽不超过 `reading-width`（680px）。
 - 页面只用 token 类：字号 `text-caption` 到 `text-title`；行高 `leading-(--leading-reading)`、`leading-(--leading-body)`、`leading-(--leading-tight)`。不写 `text-[11px]`、`leading-[1.6]` 这类方括号值，也不用任意属性（`[font-size:…]`）、字号上的行高修饰（`text-small/6`）、内联样式，或 Tailwind 自带、token 之外的档（`text-sm`、`leading-relaxed`、`leading-5`、`leading-tight` 等）。`packages/ui` 的样式表（`tokens.css` 之外）同样只写 `var(--…)`。
 - 数字用等宽数字（`tabular-nums`）。中文与数字、英文之间留一个空格。
+- 图形里的日期和计数（圆环中间的读数、图例的数字、时间线上的日期）用 `font-numeric`（类名 `font-numeric`）：设计图上的窄体数字字体 Barlow Semi Condensed，500 和 600 两个字重，只含数字和拉丁字母，同一行里的中文仍落到系统字体。字体文件在 `packages/ui/src/fonts/`（使用者 2026-11-30 同意放进仓库），由工作台自己的地址提供，不从外部字体服务加载；来源、许可和校验值登记在 `apps/workbench/THIRD_PARTY.md`。别处的文字不用这个字体。
 
 ## 间距、尺寸与圆角
 
 - 间距只用 4、8、12、16、24、36（`space-1` 到 `space-9`）。工作面板外留 8，内容区左右留 36。
 - 外层栏 68px，内层栏 264px；按钮高 36px，紧凑控件 30px。
-- 圆角四档：行内代码 6px，控件与行 10px，卡片与弹层 14px，较大的容器 16px，对应 `rounded-sm`、`rounded-md`、`rounded-lg`、`rounded-xl`；标签 7px（`--radius-pill`，第 3 步的标签组件用它，现有的标签仍是 10px）；`rounded-full` 只用于头像、状态点和发送按钮。不写 `rounded-[9px]` 这类方括号值，也不用 `rounded`、`rounded-2xl` 等 token 之外的档。字号、行高和圆角的字面量由 `style-budget.test.ts` 检查，确实需要的写进它的例外表并写明理由（#229 F6 之后为空）。
+- 圆角四档：行内代码 6px，控件与行 10px，卡片与弹层 14px，较大的容器 16px，对应 `rounded-sm`、`rounded-md`、`rounded-lg`、`rounded-xl`；标签 7px（`--radius-pill`，图形组件的 Chip 用它；页面里原有的标签仍是 10px，各页改用 Chip 时一起换）；小方格和图例色块 2px（`--radius-unit`），柱条顶部 3px（`--radius-bar`）；`rounded-full` 只用于头像、状态点、发送按钮，以及进度条、堆叠条和步骤圆点这些本来就是圆头的图形。不写 `rounded-[9px]` 这类方括号值，也不用 `rounded`、`rounded-2xl` 等 token 之外的档。字号、行高和圆角的字面量由 `style-budget.test.ts` 检查，确实需要的写进它的例外表并写明理由（#229 F6 之后为空）。
 
 ## 阴影与层级
 
@@ -119,7 +122,11 @@
 
 ## 智能体头像
 
-每个智能体有一个卡通头像：**底色区分职责**，发型和配饰区分同一职责下的不同实例。底色取自暖色和蓝紫系，不用绿色。头像在左栏 30px、标题 32–36px、对话流和表格里 16–24px。头像是插画，配色写在 `packages/ui/src/components/avatar.tsx`，不属于用途 token；职责底色按职责 ID 稳定选取，发型与配饰按智能体 ID 选取，Leader 和复盘用固定形象。头像组件见[组件清单](components.md)。智能体自选的标识（颜色加图标，显示在名字旁）用 `AgentMark`，配色同样写在 `avatar.tsx`；原来的青绿和橄榄绿换成了青蓝和赭黄（PR6d）。
+每个智能体有一个卡通头像：**底色区分职责**，发型和配饰区分同一职责下的不同实例。底色取自暖色和蓝紫系，不用绿色。头像在左栏 30px、标题 32–36px、对话流和表格里 16–24px。头像是插画，配色写在 `packages/ui/src/components/avatar.tsx`，不属于用途 token；职责底色按职责 ID 稳定选取，发型与配饰按智能体 ID 选取，Leader 和复盘用固定形象。头像组件见[组件清单](components.md)。
+
+[视觉语言](visual-language-design.md)给头像加了三件事（组件已有，页面还没用上）：**底色可以跟职责颜色走**（`tone`，一个职责一种；底色取深色一组的职责颜色，浅色主题下也用这一组，因为人物是按亮底画的，浅色的职责 token 调深到了能当文字用）；**形状分层**，系统层是圆角方形，业务层是圆形；**右下角的圆点是状态**，运行中蓝、等你琥珀、空闲灰。没有配置的位置画虚线轮廓，不造头像。原来的暖色和蓝紫底色仍在，没传 `tone` 的头像照旧。
+
+智能体自选的标识（颜色加图标，显示在名字旁）用 `AgentMark`，配色同样写在 `avatar.tsx`；原来的青绿和橄榄绿换成了青蓝和赭黄（PR6d）。
 
 ## 断点
 
@@ -139,8 +146,13 @@
 | `duration-fast` | 150ms | 悬停、按下、小元素出现 |
 | `duration-base` | 200ms | 展开收起、面板进出 |
 | `duration-slow` | 250ms | 抽屉、弹窗 |
+| `duration-grow-short` | 300ms | 柱条第一次长出，以及换到新读数 |
+| `duration-grow` | 400ms | 进度条、堆叠条第一次长出，以及换到新读数 |
+| `duration-grow-long` | 500ms | 圆环的弧第一次长出，以及换到新读数 |
+| `duration-pulse` | 2000ms | 运行中的圆点呼吸一次 |
+| `duration-spin` | 1100ms | 正在进行的一步的标记转一圈 |
 
-缓动统一用减速曲线（ease-out）。尊重 `prefers-reduced-motion`。使用原则见[设计原则](principles.md#动效)。
+缓动统一用减速曲线（ease-out）；转动的标记是匀速。尊重 `prefers-reduced-motion`：上面几种时长归零，图形组件的生长、过渡、呼吸和转动全部关掉（`packages/ui/src/graphics.css`）。使用原则见[设计原则](principles.md#动效)。
 
 ## 状态的视觉表达
 

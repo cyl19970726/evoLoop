@@ -43,6 +43,9 @@
   --color-field: var(--surface-field);
   --color-tab-track: var(--tab-track);
   --color-raised: var(--surface-raised);
+  --color-idle: var(--idle);
+  --color-on-role: var(--on-role);
+  --color-line-strong: var(--border-strong);
   --radius-sm: var(--radius-inline);
   --radius-md: var(--radius-control);
   --radius-lg: var(--radius-card);
@@ -53,11 +56,13 @@
   --text-caption: var(--font-caption);
   --text-label: var(--font-label);
   --text-small: var(--font-small);
+  --text-figure: var(--font-figure);
   --text-body: var(--font-body);
   --text-heading: var(--font-heading);
   --text-title: var(--font-title);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
+  --font-numeric: var(--font-numeric);
   /* The only layout breakpoints (docs/frontend/foundations.md#断点): compact 760, desktop 1100, wide 1440. */
   --breakpoint-compact: 47.5rem;
   --breakpoint-desktop: 68.75rem;
