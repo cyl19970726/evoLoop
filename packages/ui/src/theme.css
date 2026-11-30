@@ -46,6 +46,7 @@
   --color-idle: var(--idle);
   --color-on-role: var(--on-role);
   --color-line-strong: var(--border-strong);
+  --color-figure-rest: var(--figure-rest);
   --radius-sm: var(--radius-inline);
   --radius-md: var(--radius-control);
   --radius-lg: var(--radius-card);

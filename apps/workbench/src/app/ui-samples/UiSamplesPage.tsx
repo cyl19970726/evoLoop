@@ -308,9 +308,12 @@ const duties: { tone: Tone; label: string }[] = [
 /** Quantities. 重新读取 swaps in the other reading, as a page does when its data is read again: every figure moves from its last value to the new one. */
 function FigureSample() {
   const [read, setRead] = React.useState(0);
+  const [byUsage, setByUsage] = React.useState(false);
   const now = readings[read % readings.length]!;
   const usage = duties.map((duty, index) => ({ ...duty, value: now.byDuty[index] ?? 0 }));
   const most = Math.max(...now.byDuty);
+  // The rows a page would sort: by usage, a re-read can change their order. A row that moves keeps its bar where it was.
+  const rows = byUsage ? [...usage.slice(0, 4)].sort((a, b) => a.value - b.value) : usage.slice(0, 4);
   return <>
     <Row label="数据更新">
       <Button size="compact" onClick={() => setRead(value => value + 1)}><Icon name="refresh" size={16} />重新读取</Button>
@@ -335,13 +338,14 @@ function FigureSample() {
         <span className="flex items-baseline gap-1"><span className="font-numeric text-title font-semibold leading-(--leading-tight)">{now.tokens}</span><span className="text-label text-text-secondary">万 token</span></span>
         <Meter percent={now.usage} label={`用了今天上限的 ${now.usage}%`} />
         <span className="text-caption text-muted-foreground">上限 200 万，用了 {now.usage}%</span>
-        <DayBars values={now.days} max={100} label="最近 7 天的用量，今天在最右" />
+        <DayBars values={now.days} max={100} label="最近 7 天的用量，占每日上限的百分比，从旧到新，今天在最右" />
       </Cell>
-      <Cell caption="细一号的进度条用在表格行里；没有读数时是虚线框">
-        {usage.slice(0, 4).map(item => (
-          <span key={item.label} className="flex items-center gap-2">
+      <Cell caption="细一号的进度条用在表格行里；没有读数时是虚线框。行换了位置，条不会从零重长">
+        <Button size="compact" variant="ghost" className="self-start" aria-pressed={byUsage} onClick={() => setByUsage(value => !value)}>{byUsage ? "按用量从少到多" : "按固定顺序"}（点击换序）</Button>
+        {rows.map(item => (
+          <span key={item.label} data-row={item.label} className="flex items-center gap-2">
             <span className="w-24 shrink-0 truncate text-label">{item.label}</span>
-            <Meter thin className="flex-1" tone={item.tone} percent={(item.value / most) * 100} label={`${item.label}今天用了 ${item.value} 万`} />
+            <Meter thin className="flex-1" tone={item.tone} percent={most > 0 ? (item.value / most) * 100 : 0} label={`${item.label}今天用了 ${item.value} 万`} />
             <span className="w-8 shrink-0 text-right font-numeric text-figure font-medium">{item.value}</span>
           </span>
         ))}
@@ -352,16 +356,16 @@ function FigureSample() {
         </span>
       </Cell>
       <Cell caption="堆叠条：多个对象合在一起，下面带图例">
-        <StackedBar legend label={`9 个智能体：${now.states[0]} 个运行中，${now.states[1]} 个等你，${now.states[2]} 个空闲`}
+        <StackedBar legend label="9 个智能体的状态"
           segments={[{ value: now.states[0], tone: "running", label: "运行中" }, { value: now.states[1], tone: "waiting", label: "等你" }, { value: now.states[2], tone: "idle", label: "空闲" }]} />
       </Cell>
       <Cell caption="堆叠条：今天的用量按职责分，上限 800 万，没用到的留空">
         <span className="flex items-baseline gap-1"><span className="font-numeric text-title font-semibold leading-(--leading-tight)">{now.total}</span><span className="text-label text-text-secondary">万 token，用了 {Math.round((now.total / 800) * 100)}%</span></span>
-        <StackedBar total={800} label="各智能体今天的用量，功能开发最多" segments={usage} />
+        <StackedBar total={800} label="今天的用量按职责分，单位万 token，上限 800 万" segments={usage} />
       </Cell>
       <Cell caption={`一段时间里过期的那一截用斜纹：试行从 11-09 开始，回看日 11-23 已过 ${now.late} 天`}>
-        <StackedBar thin label={`试行从 11-09 开始，回看日 11-23 已过 ${now.late} 天`}
-          segments={[{ value: 14, tone: "idle" }, { value: now.late, tone: "waiting", overdue: true }]} />
+        <StackedBar thin label="试行从 11-09 开始，回看日是 11-23，单位天"
+          segments={[{ value: 14, tone: "idle", label: "到回看日" }, { value: now.late, tone: "waiting", overdue: true, label: "已过回看日" }]} />
         <span className="flex justify-between font-numeric text-caption text-muted-foreground"><span>11-09 开始</span><span>11-23 回看日</span><span>今天</span></span>
       </Cell>
       <Cell caption="小方格：个数少时一格一个。亮的是在推进的，斜纹的是过期的">
@@ -376,13 +380,20 @@ function FigureSample() {
           <UnitGrid total={9} filled={now.overdue} overdue label={`9 个职责里 ${now.overdue} 个已过回看日`} />
         </span>
       </Cell>
+      <Cell caption="读不到的照实画：某一天没有读数是基线上的一段虚线，没读到个数的小方格是虚线框。算不出来的数（比如 0 除以 0）同样按没有读数画，不画成 0，也不画成满" className="md:col-span-2">
+        <DayBars values={[35, 58, null, 88, Number.NaN, 30, 43]} max={100} label="最近 7 天的用量，占每日上限的百分比，从旧到新，其中两天没有读数" />
+        <span className="flex items-center gap-3.5">
+          <span className="min-w-0 flex-1 text-text-secondary">在推进的任务数还没有读到</span>
+          <UnitGrid total={24} filled={null} label="24 项未关闭任务，在推进的个数还没有读到" />
+        </span>
+      </Cell>
     </div>
   </>;
 }
 
 const taskSteps = [{ label: "承接", note: "已接受" }, { label: "进行", note: "现在" }, { label: "交付", note: "还没有" }, { label: "验收", note: "等交付" }];
 const milestoneMarks = [
-  { at: 4, label: "12-02", current: true }, { at: 9, label: "12-07" }, { at: 11, label: "12-09", tone: "waiting" as const },
+  { at: 4, label: "12-02", current: true }, { at: 9, label: "12-07" }, { at: 11, label: "12-09", tone: "waiting" as const, flagged: true },
   { at: 16, label: "12-14" }, { at: 18, label: "12-16" },
 ];
 
@@ -404,14 +415,14 @@ function ProgressSample() {
         <Steps steps={taskSteps.map(step => ({ label: step.label }))} current={-1} />
       </Cell>
     </div>
-    <Cell caption="横向时间线：菱形是今天，发光的是当前的里程碑，琥珀色的是没人在推的">
+    <Cell caption="横向时间线：菱形是今天，发光的是当前的里程碑，琥珀色的方块是没人在推的">
       <div className="overflow-x-auto"><div className="min-w-[560px] pb-1 pt-2">
-        <TimeAxis start={0} end={18} today={0} marks={milestoneMarks} label="时间线：今天 11-28，五个里程碑分别在 12-02、12-07、12-09、12-14、12-16 到期，当前是 12-02" />
+        <TimeAxis start={0} end={18} today={0} marks={milestoneMarks} label="时间线：今天 11-28，五个里程碑分别在 12-02、12-07、12-09、12-14、12-16 到期，当前是 12-02，12-09 那个没人在推" />
       </div></div>
     </Cell>
     <div className="grid gap-4 md:grid-cols-2">
       <Cell caption="窄屏款：只留首尾和当前的日期">
-        <TimeAxis compact start={0} end={18} today={0} label="时间线：今天到 12-16，五个里程碑"
+        <TimeAxis compact start={0} end={18} today={0} label="时间线：今天到 12-16，五个里程碑，当前是 12-02，12-09 那个没人在推"
           marks={milestoneMarks.map((mark, index) => ({ ...mark, hideLabel: !mark.current && index !== milestoneMarks.length - 1 }))} />
       </Cell>
       <Cell caption="纵向时间线：谁做了什么。正在进行的一步是转动的标记">
@@ -661,7 +672,7 @@ export default function UiSamplesPage() {
           <Section title="右栏" note="页面把当前对象的信息放进右栏；在中间点到的对象以页签叠放在旁边，最多 5 个；可以拖宽、收起">
             <PanelSample />
           </Section>
-          <Section title="头像与标志" note="底色跟职责走，发型和配饰跟智能体走；形状分系统层和业务层，右下角的点是状态">
+          <Section title="头像与标志" note="底色跟职责走，发型和配饰跟智能体走；形状分系统层和业务层；右下角是状态：实心圆点运行中，菱形等你，空心圆环空闲">
             <IdentitySample />
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {sampleAgents.map(agent => (

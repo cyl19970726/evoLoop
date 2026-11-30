@@ -36,11 +36,14 @@ const stepWords = { done: "已完成", current: "进行中", todo: "未开始" }
 /** How far a piece of work has come, as steps in a row. */
 export function Steps({ steps, current, label, tone = "blue", compact = false, ground = "card", className }: StepsProps) {
   const total = steps.length;
-  const summary = label ?? (current >= total ? `进度：${total} 步都已完成` : current < 0 ? `进度：还没有开始，共 ${total} 步` : `进度：${steps[current]?.label}，第 ${current + 1} 步，共 ${total} 步`);
+  // A position that is not a number (NaN from a failed lookup) is no reading: every step is drawn as not begun and the words say so.
+  const known = Number.isFinite(current);
+  const at = known ? Math.floor(current) : -1;
+  const summary = label ?? (!known ? `进度：没有读到，共 ${total} 步` : at >= total ? `进度：${total} 步都已完成` : at < 0 ? `进度：还没有开始，共 ${total} 步` : `进度：${steps[at]?.label}，第 ${at + 1} 步，共 ${total} 步`);
   return (
     <ol aria-label={summary} data-figure="steps" className={cn("grid", className)} style={toneStyle(tone, groundStyle(ground, { gridTemplateColumns: `repeat(${Math.max(1, total)}, minmax(0, 1fr))` }))}>
       {steps.map((step, index) => {
-        const state = index < current ? "done" : index === current ? "current" : "todo";
+        const state = index < at ? "done" : index === at ? "current" : "todo";
         return (
           <li key={index} data-state={state} aria-current={state === "current" ? "step" : undefined}
             className={cn("relative flex flex-col items-center gap-1.5 text-center", compact ? "text-caption" : "text-label", state === "todo" ? "text-muted-foreground" : "text-foreground",
@@ -70,6 +73,11 @@ export interface TimeMark {
   current?: boolean | undefined;
   /** Draw the dot without its date, where dates would run into each other. */
   hideLabel?: boolean | undefined;
+  /**
+   * Something is wrong with it, for example nobody is working towards it: the mark is a square instead of a circle, so the meaning
+   * does not rest on its colour. Say what is wrong in the axis's `label`.
+   */
+  flagged?: boolean | undefined;
 }
 
 export interface TimeAxisProps {
@@ -94,22 +102,24 @@ export interface TimeAxisProps {
 export function TimeAxis({ start, end, marks, label, today, todayLabel = "今天", compact = false, ground = "card", className }: TimeAxisProps) {
   const span = end - start;
   const left = (at: number) => `${span > 0 ? Math.min(100, Math.max(0, ((at - start) / span) * 100)) : 0}%`;
+  // A mark without a position (not a finite number) is not drawn: it has no place on the line, and a guess would be a made-up date.
+  const placed = marks.filter(item => Number.isFinite(item.at));
   const mark = cn("absolute top-0 flex -translate-x-1/2 flex-col items-center whitespace-nowrap", compact ? "gap-1.5" : "gap-[11px]");
   const text = cn("flex items-center leading-(--leading-tight)", compact ? "h-4" : "h-5");
   return (
     <div role="img" aria-label={label} data-figure="time-axis" className={cn("relative", compact ? "ml-[22px] mr-[18px] h-10" : "ml-[46px] mr-[30px] h-14", className)} style={groundStyle(ground)}>
       <span className={cn("absolute h-0.5 rounded-full bg-line-strong", compact ? "-left-[22px] -right-[18px] top-7" : "-left-[46px] -right-[30px] top-[37px]")} />
-      {today !== undefined && (
+      {today !== undefined && Number.isFinite(today) && (
         <span data-mark="today" className={cn(mark, "text-caption text-muted-foreground")} style={{ left: left(today) }}>
           <span className={text}>{todayLabel}</span>
           <span className={cn("rotate-45 rounded-(--radius-unit) bg-foreground", compact ? "size-2.5" : "size-3")} />
         </span>
       )}
-      {marks.map((item, index) => (
-        <span key={index} data-mark={item.current ? "current" : "date"} style={toneStyle(item.tone ?? "blue", { left: left(item.at) })}
+      {placed.map((item, index) => (
+        <span key={index} data-mark={item.current ? "current" : "date"} data-flagged={item.flagged ? "" : undefined} style={toneStyle(item.tone ?? "blue", { left: left(item.at) })}
           className={cn(mark, "font-numeric font-semibold", compact ? "text-caption" : "text-small", item.current ? "text-foreground" : "text-text-secondary")}>
           <span className={cn(text, item.hideLabel && "invisible")}>{item.label}</span>
-          <span className={cn("box-border rounded-full", item.current
+          <span className={cn("box-border", item.flagged ? "rounded-(--radius-unit)" : "rounded-full", item.current
             ? cn("tone-fill glow-current -mt-0.5", compact ? "size-3.5" : "size-4")
             : cn("ground-fill tone-edge border-[3px]", compact ? "size-2.5" : "size-3"))} />
         </span>

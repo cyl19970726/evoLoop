@@ -2,9 +2,10 @@
 // component sample page (/ui) in a real browser, in the dark and the light palette:
 // every figure has words for a screen reader; a chip's text reaches 4.5:1 on its own tint and a tile's icon 3:1, from the computed
 // colours; a tile takes the duty colour of the palette in use; a step's dot sits above the connectors; the status dot hangs at the
-// avatar's lower right. Motion: a figure grows from zero when it first appears; when the data is read again it moves from its last
-// reading to the new one in 300 to 500ms without going back to zero; only the running dot and the step in progress keep moving; and
-// with 减少动态效果 on nothing moves at all. Numbers: the narrow numeric face is loaded, in both weights, from the
+// avatar's lower right, in a shape of its own for each state; the unlit parts of a figure and Leader's square avatar show on their
+// surface (3:1). Motion: a figure grows from zero the first time it appears and never again, not when its row changes place and not
+// when it is hidden and shown; when the data is read again it moves from its last reading to the new one in 300 to 500ms without
+// going back to zero; only the running dot and the step in progress keep moving; and with 减少动态效果 on nothing moves at all. Numbers: the narrow numeric face is loaded, in both weights, from the
 // workbench's own origin, and the page asks no other host for anything.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_GRAPHICS_SCREENSHOT_DIR keeps screenshots of each section.
 import assert from "node:assert/strict";
@@ -105,23 +106,60 @@ test("the graphic components on the sample page: named, readable in both palette
     assert.equal(colours.teal, token(mode, "role-teal"), `${mode}: a teal tile's icon is --role-teal of this palette`);
     assert.ok(colours.stripes, `${mode}: “${colours.overdue}” is drawn as stripes`);
 
-    // 3. Shape: the step in progress is not crossed by a connector, and the status dot hangs at the avatar's lower right with a ring of the surface behind it.
-    const shape: { dotOnTop: boolean[]; presence: { right: number; bottom: number; size: number; ring: string }[] } = await page.evaluate(`(() => { ${pageHelpers}
+    // 2b. What is not lit still shows: the other days' columns, the squares not reached and the dashed ring of no reading reach 3:1 on the
+    // surface they are on, and so does the ground of Leader's square avatar. Read from the computed colours.
+    const quiet: { part: string; ratio: number }[] = await page.evaluate(`(() => { ${pageHelpers}
+      const behind = el => { for (let node = el.parentElement; node; node = node.parentElement) { const bg = getComputedStyle(node).backgroundColor; if (rgb(bg)[3] > 0.99) return bg; } return "#fff"; };
+      const out = [];
+      const column = document.querySelector('[data-figure="day-bars"] span:not([data-now]):not([data-no-reading])');
+      out.push({ part: "a column that is not today", ratio: contrast(getComputedStyle(column).backgroundColor, behind(column)) });
+      const gap = document.querySelector('[data-figure="day-bars"] [data-no-reading]');
+      out.push({ part: "a day without a reading", ratio: contrast(getComputedStyle(gap).borderTopColor, behind(gap)) });
+      const unlit = document.querySelector('[data-figure="unit-grid"] span:not([data-lit])');
+      out.push({ part: "a square not reached", ratio: contrast(getComputedStyle(unlit).backgroundColor, behind(unlit)) });
+      const ring = [...document.querySelectorAll('[data-figure="ring"]')].find(el => !el.querySelector(".figure-move-arc")).querySelector("circle");
+      out.push({ part: "the dashed ring of no reading", ratio: contrast(getComputedStyle(ring).stroke, behind(ring.closest("[data-figure]"))) });
+      const dashed = document.querySelector('[data-figure="meter"].border-dashed');
+      out.push({ part: "the dashed bar of no reading", ratio: contrast(getComputedStyle(dashed).borderTopColor, behind(dashed)) });
+      for (const svg of document.querySelectorAll('svg[data-tone="ink"][data-shape="square"]')) {
+        const ground = svg.querySelector("g > rect"); out.push({ part: "Leader's square avatar", ratio: contrast(getComputedStyle(ground).fill, behind(svg)) });
+      }
+      return out;
+    })()`);
+    assert.ok(quiet.length >= 7, `${mode}: the quiet parts were found (${quiet.length})`);
+    for (const item of quiet) assert.ok(item.ratio >= 3, `${mode} ${item.part}: ${item.ratio.toFixed(2)} ≥ 3 on its surface`);
+    const inkGround: string = await page.evaluate(`(() => { ${pageHelpers} return hex(getComputedStyle(document.querySelector('svg[data-tone="ink"][data-shape="square"] g > rect')).fill); })()`);
+    assert.equal(inkGround, token(mode, "avatar-ink"), `${mode}: Leader's ground is --avatar-ink of this palette`);
+
+    // 3. Shape: the step in progress is not crossed by a connector, and the status mark hangs at the avatar's lower right with a ring of the surface behind it.
+    const shape: { dotOnTop: boolean[]; presence: { state: string; mark: string; right: number; bottom: number; size: number; ring: string; turned: boolean; hollow: boolean }[] } = await page.evaluate(`(() => { ${pageHelpers}
       const dotOnTop = [...document.querySelectorAll('[data-figure="steps"] li')].map(li => { const dot = li.querySelector("span"); const box = dot.getBoundingClientRect();
         dot.scrollIntoView({ block: "center" }); const b = dot.getBoundingClientRect(); return document.elementFromPoint(b.left + b.width * 0.8, b.top + b.height / 2) === dot || dot.contains(document.elementFromPoint(b.left + b.width * 0.8, b.top + b.height / 2)); });
       const presence = [...document.querySelectorAll("[data-presence]")].map(dot => { const a = dot.parentElement.getBoundingClientRect(), d = dot.getBoundingClientRect();
-        return { right: d.right - a.right, bottom: d.bottom - a.bottom, size: d.width, ring: getComputedStyle(dot).boxShadow }; });
+        const s = getComputedStyle(dot);
+        return { state: dot.getAttribute("data-presence"), mark: dot.getAttribute("data-mark"), right: d.right - a.right, bottom: d.bottom - a.bottom, size: d.width, ring: s.boxShadow,
+          turned: (s.rotate ?? "none") !== "none" || s.transform !== "none", hollow: parseFloat(s.borderTopWidth) >= 2 && hex(s.backgroundColor) !== hex(s.borderTopColor) }; });
       return { dotOnTop, presence };
     })()`);
     assert.ok(shape.dotOnTop.length >= 16 && shape.dotOnTop.every(Boolean), `${mode}: every step's dot is above the connectors`);
     assert.ok(shape.presence.length >= 12, `${mode}: avatars with a status dot (${shape.presence.length})`);
     for (const dot of shape.presence) {
-      assert.ok(Math.abs(dot.right - 2) < 0.6 && Math.abs(dot.bottom - 2) < 0.6, `${mode}: the dot overhangs the lower right corner by 2px (${dot.right}, ${dot.bottom})`);
-      assert.ok([7, 9, 11].includes(Math.round(dot.size)), `${mode}: dot size ${dot.size}`);
-      assert.match(dot.ring, /0px 0px 0px 2px/, `${mode}: the dot has a 2px ring`);
+      assert.ok(Math.abs(dot.right - 2) < 0.8 && Math.abs(dot.bottom - 2) < 0.8, `${mode}: the ${dot.mark} overhangs the lower right corner by about 2px (${dot.right}, ${dot.bottom})`);
+      assert.ok(dot.size >= 6.5 && dot.size <= 12.5, `${mode}: ${dot.mark} size ${dot.size}`);
+      assert.match(dot.ring, /0px 0px 0px 2px/, `${mode}: the ${dot.mark} has a 2px ring of the surface behind`);
+      // Not by colour alone: each state has its own shape, as drawn and not only as named.
+      assert.equal(dot.mark, { running: "dot", waiting: "diamond", idle: "ring" }[dot.state], `${mode}: ${dot.state}`);
+      assert.equal(dot.turned, dot.mark === "diamond", `${mode}: only the waiting mark is a square turned on its corner`);
+      assert.equal(dot.hollow, dot.mark === "ring", `${mode}: only the idle mark is hollow`);
     }
+    assert.deepEqual([...new Set(shape.presence.map(dot => dot.mark))].sort(), ["diamond", "dot", "ring"], `${mode}: all three states are on the page`);
+    const flagged: { flagged: string[]; others: string[] } = await page.evaluate(`(() => { const radius = el => getComputedStyle(el.lastElementChild).borderTopLeftRadius;
+      const marks = [...document.querySelector('[data-figure="time-axis"]').querySelectorAll('[data-mark="date"]')];
+      return { flagged: marks.filter(el => el.hasAttribute("data-flagged")).map(radius), others: marks.filter(el => !el.hasAttribute("data-flagged")).map(radius) }; })()`);
+    assert.deepEqual(flagged.flagged, ["2px"], `${mode}: the milestone nobody is working towards is a square`);
+    assert.ok(flagged.others.length >= 3 && flagged.others.every(radius => parseFloat(radius) > 100), `${mode}: the other milestones are circles (${flagged.others})`);
 
-    // 4. Motion. Only two things keep moving, and a re-read grows every figure again from zero.
+    // 4. Motion. Only two things keep moving; a figure grows from zero once; a re-read moves it from its last reading to the new one.
     const moving: { endless: string[]; pulse: number; spin: number } = await page.evaluate(`(() => {
       const scope = [...document.querySelectorAll("section")].filter(section => ${JSON.stringify(sections)}.includes(section.querySelector("h2")?.textContent));
       const endless = new Set(); let pulse = 0, spin = 0;
@@ -145,6 +183,34 @@ test("the graphic components on the sample page: named, readable in both palette
       return { ratio: meter.firstElementChild.getBoundingClientRect().width / meter.getBoundingClientRect().width, label: meter.getAttribute("aria-label") };
       function inSectionOf(title) { return [...document.querySelectorAll("section")].find(section => section.querySelector("h2")?.textContent === title); } })()`) as Promise<{ ratio: number; label: string }>;
     assert.deepEqual((await inMotion()).filter(item => growing.includes(item.name)), [], `${mode}: the first growth does not loop; it has finished`);
+    // The first growth is over and its class is gone, so nothing is left for CSS to play again.
+    const afterGrowth: { armed: number; rows: string[]; widths: number[] } = await page.evaluate(`(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const section = [...document.querySelectorAll("section")].find(item => item.querySelector("h2")?.textContent === "数量");
+      const rows = [...section.querySelectorAll("[data-row]")];
+      return { armed: section.querySelectorAll(".figure-grow-x, .figure-grow-y, .figure-arc, .figure-pop").length, rows: rows.map(row => row.getAttribute("data-row")),
+        widths: rows.map(row => row.querySelector('[data-figure="meter"]').firstElementChild.getBoundingClientRect().width) };
+    })()`);
+    assert.equal(afterGrowth.armed, 0, `${mode}: once grown, no figure in 数量 still carries a growth class`);
+    // The rows change order (a keyed list: the nodes are moved, not made again), then the whole section is hidden and shown. Either
+    // would make CSS replay a mount animation. No bar grows again, and each stays as wide as it was.
+    const moved: { rows: string[]; widths: Record<string, number>; growing: string[]; afterHide: string[] } = await page.evaluate(`(async () => {
+      const section = [...document.querySelectorAll("section")].find(item => item.querySelector("h2")?.textContent === "数量");
+      const running = () => document.getAnimations().filter(a => a.playState === "running" && section.contains(a.effect.target) && ${JSON.stringify(growing)}.includes(a.animationName)).map(a => a.animationName);
+      [...section.querySelectorAll("button")].find(button => button.textContent.includes("点击换序")).click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const rows = [...section.querySelectorAll("[data-row]")];
+      const growing = running();
+      const widths = Object.fromEntries(rows.map(row => [row.getAttribute("data-row"), row.querySelector('[data-figure="meter"]').firstElementChild.getBoundingClientRect().width]));
+      section.style.display = "none"; section.getBoundingClientRect(); section.style.display = ""; section.getBoundingClientRect();
+      return { rows: rows.map(row => row.getAttribute("data-row")), widths, growing, afterHide: running() };
+    })()`);
+    assert.notDeepEqual(moved.rows, afterGrowth.rows, `${mode}: the rows did change order (${moved.rows})`);
+    assert.deepEqual([...moved.rows].sort(), [...afterGrowth.rows].sort());
+    assert.deepEqual(moved.growing, [], `${mode}: a row that changes place does not grow again from zero`);
+    assert.deepEqual(moved.afterHide, [], `${mode}: nor does a figure hidden and shown again`);
+    for (const [index, name] of afterGrowth.rows.entries()) assert.ok(Math.abs(moved.widths[name]! - afterGrowth.widths[index]!) < 0.5, `${mode}: ${name} is as wide as before the move`);
+
     const before = await meter();
     assert.equal(before.label, "用了今天上限的 43%");
     assert.ok(Math.abs(before.ratio - 0.43) < 0.01, `${mode}: the bar rests at its reading (${before.ratio.toFixed(3)})`);
@@ -186,7 +252,7 @@ test("the graphic components on the sample page: named, readable in both palette
 
     // 5. 减少动态效果: nothing in these components animates, endlessly or once, and a re-read draws the new reading at once.
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const still: string[] = await page.evaluate(`(() => [...document.querySelectorAll(".figure-grow-x, .figure-grow-y, .figure-arc, .figure-pop, .live-pulse, .step-spin")]
+    const still: string[] = await page.evaluate(`(() => [...document.querySelectorAll(".figure-grow-x, .figure-grow-y, .figure-arc, .figure-pop, .figure-move-x, .figure-move-y, .figure-move-arc, .live-pulse, .step-spin")]
       .filter(el => { const s = getComputedStyle(el); return s.animationName !== "none" || parseFloat(s.transitionDuration) > 0.001; }).map(el => el.className.toString().slice(0, 60)))()`);
     assert.deepEqual(still, [], `${mode}: with reduced motion no figure, dot or step mark has an animation or a transition`);
     const lastReading = await meter();

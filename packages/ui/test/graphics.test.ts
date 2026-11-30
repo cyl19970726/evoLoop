@@ -50,7 +50,7 @@ test("Icon: the canvas's line weight, the faint fill where drawn, hidden unless 
   assert.ok(iconNames.length >= 50, "the whole canvas set");
 });
 
-test("AgentAvatar: the duty in the ground, the layer in the shape, the state in a dot with words", () => {
+test("AgentAvatar: the duty in the ground, the layer in the shape, the state in a mark with its own shape and words", () => {
   const plain = html(h(AgentAvatar, { seed: "agent-a", label: "功能开发" }));
   assert.match(plain, /^<svg[^>]*data-shape="circle"[^>]*role="img" aria-label="功能开发"/, "without a dot it is still the bare svg");
   assert.match(plain, /<clipPath[^>]*><circle cx="20" cy="20" r="20">/);
@@ -58,36 +58,44 @@ test("AgentAvatar: the duty in the ground, the layer in the shape, the state in 
   const toned = html(h(AgentAvatar, { seed: "agent-a", tone: "teal" }));
   assert.match(toned, new RegExp(`</defs><g clip-path="[^"]*"><circle cx="20" cy="20" r="20" fill="${avatarRoleGrounds.teal}"`));
   assert.match(html(h(AgentAvatar, { seed: "agent-a" })), /<\/defs><g clip-path="[^"]*"><circle cx="20" cy="20" r="20" fill="#[0-9a-f]{6}"/, "a round avatar's ground is drawn as before");
-  assert.equal(avatarRoleGrounds.ink, "#eceff4");
-  const tokens = source("tokens.css"), dark = tokens.slice(tokens.indexOf(':root[data-theme="dark"]'));
+  const tokens = source("tokens.css"), darkAt = tokens.indexOf(':root[data-theme="dark"]'), light = tokens.slice(0, darkAt), dark = tokens.slice(darkAt);
+  assert.deepEqual(Object.keys(avatarRoleGrounds), [...roleTones]);
   for (const tone of roleTones) assert.match(dark, new RegExp(`--role-${tone}: ${avatarRoleGrounds[tone]};`), `the ${tone} ground is the dark --role-${tone}`);
-  assert.match(dark, new RegExp(`--text: ${avatarRoleGrounds.ink};`), "Leader's ground is the dark text colour");
-  // System layer: a rounded square.
+  // System layer: a rounded square. Leader's ground is a token with a value for each palette, so the square shows on the light shell too.
   const square = html(h(AgentAvatar, { seed: "leader", tone: "ink", shape: "square" }));
   assert.match(square, /data-shape="square"[\s\S]*<clipPath[^>]*><rect width="40" height="40" rx="12.9">/);
-  assert.match(square, new RegExp(`<rect width="40" height="40" rx="12.9" fill="${avatarRoleGrounds.ink}"`));
-  // The dot: three states, each with its colour and its word; read with the name, or alone when the name is printed beside the avatar.
-  for (const [presence, color, word] of [["running", "--running", "运行中"], ["waiting", "--warning", "等你"], ["idle", "--idle", "空闲"]] as const) {
+  assert.match(square, /<rect width="40" height="40" rx="12.9" fill="var\(--avatar-ink\)"/);
+  assert.match(square, /fill="color-mix\(in srgb, var\(--avatar-ink\) 50%, #0b0e14\)"/, "the shirt is a darker shade of whichever ground the palette gives");
+  assert.match(dark, /--avatar-ink: #eceff4;/); assert.match(dark, /--text: #eceff4;/, "dark: Leader's ground is the text colour, as drawn");
+  assert.match(light, /--avatar-ink: #7a8393;/, "light: a ground that shows on the light shell");
+  // The mark: three states, each with its own shape, colour and word; read with the name, or alone when the name is printed beside the avatar.
+  for (const [presence, shape, paint, word] of [["running", "dot", "background-color:var(--running)", "运行中"], ["waiting", "diamond", "background-color:var(--warning)", "等你"], ["idle", "ring", "border-color:var(--idle)", "空闲"]] as const) {
     const named = html(h(AgentAvatar, { seed: "agent-a", presence, label: "功能开发" }));
     assert.match(named, new RegExp(`^<span[^>]*role="img" aria-label="功能开发，${word}"`), presence);
-    assert.match(named, new RegExp(`data-presence="${presence}"[^>]*background-color:var\\(${color}\\)`), `${presence} colour`);
+    const mark = named.match(new RegExp(`<span aria-hidden="true" data-presence="${presence}" data-mark="${shape}"[^>]*>`))?.[0] ?? "";
+    assert.ok(mark, `${presence} is drawn as a ${shape}`);
+    assert.ok(mark.includes(paint), `${presence}: ${paint}`);
+    assert.match(mark, /class="ground-ring absolute box-border/, "a ring of the surface behind keeps it apart from an avatar of the same colour");
     assert.match(named, /<svg[^>]*aria-hidden="true"/, "the picture is inside the named wrapper");
     const unnamed = html(h(AgentAvatar, { seed: "agent-a", presence }));
     assert.doesNotMatch(unnamed, /role="img"/);
     assert.match(unnamed, new RegExp(`<span class="sr-only">${word}</span>`), `${presence} is still said when the name is printed beside`);
   }
+  // Not by colour alone: a filled dot, a diamond (a square turned on its corner) and a hollow ring.
+  const marks = (["running", "waiting", "idle"] as const).map(presence => html(h(AgentAvatar, { seed: "a", presence, size: 36 })).match(/<span aria-hidden="true" data-presence[^>]*>/)![0]);
+  assert.match(marks[0]!, /rounded-full" style="width:9px;height:9px;right:-2px;bottom:-2px;background-color/);
+  assert.match(marks[1]!, /rotate-45 rounded-\(--radius-unit\)" style="width:7px;height:7px;right:-1px;bottom:-1px;background-color/);
+  assert.match(marks[2]!, /rounded-full ground-fill border-2" style="width:9px;height:9px;right:-2px;bottom:-2px;border-color/);
   assert.match(html(h(AgentAvatar, { seed: "a", presence: "waiting", presenceLabel: "等你回答", label: "需求" })), /aria-label="需求，等你回答"/);
-  // The dot sits at the lower right and its ring takes the colour of the surface behind.
-  const onCard = html(h(AgentAvatar, { seed: "a", presence: "running", ground: "card", size: 36 }));
-  assert.match(onCard, /--figure-ground:var\(--surface-raised\);width:36px;height:36px/);
-  assert.match(onCard, /class="ground-ring absolute -bottom-0.5 -right-0.5 rounded-full" style="width:9px;height:9px/);
+  // The ring of the mark takes the colour of the surface behind the avatar.
+  assert.match(html(h(AgentAvatar, { seed: "a", presence: "running", ground: "card", size: 36 })), /--figure-ground:var\(--surface-raised\);width:36px;height:36px/);
   assert.match(html(h(AgentAvatar, { seed: "a", presence: "running" })), /--figure-ground:var\(--surface-sunken\)/, "the rails by default");
 });
 
 test("AvatarPlaceholder: an empty seat is a dashed outline with a name, never a face", () => {
   const seat = html(h(AvatarPlaceholder, { label: "复盘，未配置", shape: "square", size: 28, icon: h(Icon, { name: "history" }) }));
   assert.match(seat, /^<span role="img" aria-label="复盘，未配置" data-shape="square"/);
-  assert.match(seat, /stroke="var\(--border-strong\)" stroke-width="1.5" stroke-dasharray="4 3"><rect/);
+  assert.match(seat, /stroke="var\(--figure-rest\)" stroke-width="1.5" stroke-dasharray="4 3"><rect/, "the outline is the colour of a figure's unlit part, which shows on every surface");
   assert.match(seat, /data-icon="history"/);
   assert.doesNotMatch(seat, /clipPath|fill="#/, "no illustration");
   assert.match(html(h(AvatarPlaceholder, { label: "还没有人承接" })), /<circle cx="20" cy="20" r="19"/);
@@ -116,68 +124,117 @@ test("Chip, StatusDot and IconTile: a tone, never a literal; overdue is stripes;
   assert.match(html(h(IconTile, { label: "待我决定", icon: h(Icon, { name: "branch" }) })), /^<span role="img" aria-label="待我决定"/);
 });
 
-test("Ring: a share of a whole with its reading in words; no reading is a dashed ring, not 0%", () => {
+test("Ring: a share of a whole with its reading in words; no reading, a number that is not finite included, is a dashed ring", () => {
   const ring = html(h(Ring, { percent: 62, label: "上下文已用 62%" }));
   assert.match(ring, /^<span role="img" aria-label="上下文已用 62%" data-figure="ring"/);
   assert.match(ring, /<svg aria-hidden="true" viewBox="0 0 80 80" width="88" height="88"/);
   assert.match(ring, /<circle cx="40" cy="40" r="32" stroke="var\(--border-strong\)" stroke-width="8"><\/circle>/, "the track");
-  assert.match(ring, /pathLength="100" stroke-width="8" stroke-linecap="round" transform="rotate\(-90 40 40\)" class="tone-stroke glow-arc figure-arc" style="stroke-dasharray:62 100"/, "the arc starts at twelve o'clock; its length is a style, so a new reading is a transition from the last one");
+  assert.match(ring, /pathLength="100" stroke-width="8" stroke-linecap="round" transform="rotate\(-90 40 40\)" class="tone-stroke glow-arc figure-move-arc figure-arc" style="stroke-dasharray:62 100"/, "the arc starts at twelve o'clock; its length is a style, so a new reading is a transition from the last one");
   assert.match(ring, /<span aria-hidden="true"[^>]*font-numeric[^>]*style="font-size:22px">62%<\/span>/);
-  assert.match(html(h(Ring, { percent: 140, label: "超出" })), /stroke-dasharray:100 100/, "clamped to a full ring");
   assert.equal(count(html(h(Ring, { percent: 0, label: "还没用" })), /figure-arc/g), 0, "zero draws the track alone");
-  const none = html(h(Ring, { percent: null, label: "上下文用量还没有读到" }));
-  assert.match(none, /aria-label="上下文用量还没有读到"/);
-  assert.match(none, /stroke-width="2" stroke-dasharray="4 4"/);
-  assert.match(none, />—<\/span>/);
-  assert.doesNotMatch(none, /0%|figure-arc/);
   assert.match(html(h(Ring, { percent: 50, label: "一半", size: 56 }, "3/6")), /style="font-size:14px">3\/6</, "the middle can be given, and scales with the ring");
+  // Out of range: the arc cannot pass a full turn, and the number still says the reading, as the label does.
+  const over = html(h(Ring, { percent: 140, label: "上下文已用 140%，超出上限" }));
+  assert.match(over, /stroke-dasharray:100 100/);
+  assert.match(over, />140%<\/span>/, "the middle and the label say the same thing");
+  const under = html(h(Ring, { percent: -5, label: "负数" }));
+  assert.equal(count(under, /figure-arc/g), 0); assert.match(under, />-5%<\/span>/);
+  // No reading. NaN (0 divided by 0) and Infinity are not readings either, and are never printed.
+  for (const percent of [null, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const none = html(h(Ring, { percent, label: "上下文用量还没有读到" }));
+    assert.match(none, /aria-label="上下文用量还没有读到"/);
+    assert.match(none, /stroke="var\(--figure-rest\)" stroke-width="2" stroke-dasharray="4 4"/, `${percent}: a dashed ring that shows on every surface`);
+    assert.match(none, />—<\/span>/);
+    assert.doesNotMatch(none, /NaN|Infinity|\d%|figure-arc|border-strong/, `${percent} is not drawn as a reading`);
+  }
 });
 
-test("Meter and DayBars: usage against a limit and across the last days, today lit", () => {
+test("Meter and DayBars: usage against a limit and across the last days, today lit; what is not a number is no reading", () => {
   const meter = html(h(Meter, { percent: 43, label: "用了今天上限的 43%" }));
   assert.match(meter, /^<span role="img" aria-label="用了今天上限的 43%" data-figure="meter" style="--tone:var\(--role-blue\)" class="[^"]*h-2[^"]*bg-line-strong[^"]*">/);
-  assert.match(meter, /<span class="tone-fill figure-grow-x block h-full rounded-full" style="width:43%"><\/span>/);
+  assert.match(meter, /<span class="figure-move-x figure-grow-x tone-fill block h-full rounded-full" style="width:43%"><\/span>/);
   assert.match(html(h(Meter, { percent: 20, label: "细", thin: true })), /h-1\.5/);
-  const none = html(h(Meter, { percent: null, label: "用量还没有读到" }));
-  assert.match(none, /border-dashed/);
-  assert.doesNotMatch(none, /tone-fill|bg-line-strong/, "no reading is an empty dashed track, not a zero-length bar");
-  const bars = html(h(DayBars, { values: [35, 58, 46, 88, 70, 30, 44], label: "最近 7 天的用量，今天在最右" }));
-  assert.match(bars, /^<span role="img" aria-label="最近 7 天的用量，今天在最右" data-figure="day-bars"/);
+  assert.match(html(h(Meter, { percent: 250, label: "超出" })), /width:100%/, "past the limit the bar is full, not wider than its track");
+  for (const percent of [null, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const none = html(h(Meter, { percent, label: "用量还没有读到" }));
+    assert.match(none, /border border-dashed border-figure-rest/, `${percent}: an empty dashed track`);
+    assert.doesNotMatch(none, /tone-fill|bg-line-strong|width:/, `${percent} is not a zero-length bar, and not a full one`);
+  }
+
+  const bars = html(h(DayBars, { values: [35, 58, 46, 88, 70, 30, 44], label: "最近 7 天的用量（万），今天在最右" }));
+  assert.match(bars, /^<span role="img" aria-label="最近 7 天的用量（万），今天在最右：35、58、46、88、70、30、44" data-figure="day-bars"/, "the numbers are in the spoken name");
   assert.equal(count(bars, /figure-grow-y/g), 7);
   assert.equal(count(bars, /data-now=""/g), 1);
-  assert.match(bars, /<span data-now="" class="[^"]*tone-fill glow-now[^"]*" style="height:50%;animation-delay:180ms"><\/span><\/span>$/, "the last column is today: lit, and half of the tallest");
+  assert.equal(count(bars, /bg-figure-rest/g), 6, "the other days are the colour of a figure's unlit part, not of a track");
+  assert.match(bars, /<span class="[^"]*tone-fill glow-now" data-now="" style="height:50%;animation-delay:180ms"><\/span><\/span>$/, "the last column is today: lit, and half of the tallest");
   assert.match(bars, /style="height:100%;animation-delay:90ms"/, "the tallest column fills the height; columns start 30ms apart");
   assert.equal(count(html(h(DayBars, { values: [1, 2], current: null, label: "两天" })), /data-now/g), 0);
   assert.match(html(h(DayBars, { values: [50], max: 200, label: "对着上限" })), /height:25%/);
   assert.match(html(h(DayBars, { values: [0, 0], label: "没有用量" })), /height:0%/, "all zero is flat, not a division by zero");
+  assert.match(html(h(DayBars, { values: [], label: "没有天数" })), /aria-label="没有天数"/);
+  // A day without a reading (null, NaN) is a dashed mark on the baseline; it does not flatten the other days and is not a zero.
+  const gap = html(h(DayBars, { values: [20, Number.NaN, null, 40], label: "四天" }));
+  assert.match(gap, /aria-label="四天：20、无读数、无读数、40"/);
+  assert.equal(count(gap, /data-no-reading=""/g), 2);
+  assert.equal(count(gap, /border-t border-dashed border-figure-rest/g), 2);
+  assert.match(gap, /height:50%/, "the other days keep their height against the tallest real reading");
+  assert.match(gap, /height:100%/);
+  assert.doesNotMatch(gap, /NaN/);
+  assert.match(html(h(DayBars, { values: [10, 20], max: Number.NaN, label: "上限算不出来" })), /height:50%[\s\S]*height:100%/, "a limit that is not a number is ignored");
 });
 
 test("StackedBar and UnitGrid: a total split between several, and a count of few", () => {
-  const states = html(h(StackedBar, { label: "9 个智能体：4 个运行中，1 个等你，4 个空闲", legend: true,
+  const states = html(h(StackedBar, { label: "9 个智能体的状态", legend: true,
     segments: [{ value: 4, tone: "running", label: "运行中" }, { value: 1, tone: "waiting", label: "等你" }, { value: 4, tone: "idle", label: "空闲" }] }));
-  assert.match(states, /<span role="img" aria-label="9 个智能体：4 个运行中，1 个等你，4 个空闲" class="[^"]*h-3 gap-0\.5[^"]*">/);
-  assert.match(states, /data-tone="running" class="figure-grow-x tone-fill" style="--tone:var\(--running\);width:44\.4444[0-9]*%"/);
+  assert.match(states, /<span role="img" aria-label="9 个智能体的状态：运行中 4、等你 1、空闲 4" class="[^"]*h-3 gap-0\.5[^"]*">/, "each part's name and number are in the spoken name");
+  assert.match(states, /class="figure-move-x figure-grow-x tone-fill" data-tone="running" style="--tone:var\(--running\);width:44\.4444[0-9]*%"/);
   assert.match(states, /<b class="[^"]*font-numeric[^"]*">4<\/b>运行中/, "the legend prints each number and name");
-  const partial = html(h(StackedBar, { label: "用了 39%", total: 800, segments: [{ value: 86, tone: "blue" }, { value: 0, tone: "sky" }, { value: 64, tone: "violet" }] }));
+  const partial = html(h(StackedBar, { label: "用量（万）", total: 800, segments: [{ value: 86, tone: "blue" }, { value: 0, tone: "sky" }, { value: 64, tone: "violet" }] }));
+  assert.match(partial, /aria-label="用量（万）：86、0、64"/);
   assert.match(partial, /width:10\.75%/, "against the limit, so the unused part of the track stays empty");
   assert.equal(count(partial, /figure-grow-x/g), 2, "a segment of zero is not drawn");
   assert.doesNotMatch(partial, /<b/, "no legend unless asked");
-  const span = html(h(StackedBar, { thin: true, label: "试行从 11-09 开始，回看日 11-23 已过 5 天", segments: [{ value: 14, tone: "idle" }, { value: 5, tone: "waiting", overdue: true }] }));
-  assert.match(span, /class="[^"]*h-2"/);
-  assert.match(span, /data-tone="overdue" class="figure-grow-x overdue-bar"/, "the stretch past the date is stripes");
+  const span = html(h(StackedBar, { thin: true, label: "试行，单位天", segments: [{ value: 14, tone: "idle", label: "到回看日" }, { value: 5, tone: "waiting", overdue: true, label: "已过回看日" }] }));
+  assert.match(span, /aria-label="试行，单位天：到回看日 14、已过回看日 5" class="[^"]*h-2"/);
+  assert.match(span, /class="figure-move-x figure-grow-x overdue-bar" data-tone="overdue"/, "the stretch past the date is stripes");
   assert.match(html(h(StackedBar, { label: "没有", segments: [] })), /<span role="img" aria-label="没有" class="[^"]*"><\/span>/, "nothing to split is an empty track");
+  // A part that is not a number takes no room and is said and printed as no reading; the other parts are still drawn.
+  const broken = html(h(StackedBar, { label: "用量", legend: true, segments: [{ value: 30, tone: "blue", label: "功能开发" }, { value: Number.NaN, tone: "violet", label: "文档与架构" }, { value: null, tone: "teal", label: "CI/CD 优化" }, { value: 10, tone: "amber", label: "方案审阅" }] }));
+  assert.match(broken, /aria-label="用量：功能开发 30、文档与架构 无读数、CI\/CD 优化 无读数、方案审阅 10"/);
+  assert.equal(count(broken, /figure-grow-x/g), 2);
+  assert.match(broken, /width:75%[\s\S]*width:25%/);
+  assert.equal(count(broken, /<b class="[^"]*">—<\/b>/g), 2);
+  assert.doesNotMatch(broken, /NaN/);
+  assert.match(html(h(StackedBar, { label: "上限算不出来", total: Number.NaN, segments: [{ value: 1, tone: "blue" }, { value: 3, tone: "sky" }] })), /width:25%[\s\S]*width:75%/, "a limit that is not a number is ignored");
 
   const units = html(h(UnitGrid, { total: 24, filled: 6, label: "24 项未关闭任务里 6 项在推进" }));
   assert.match(units, /^<span role="img" aria-label="24 项未关闭任务里 6 项在推进" data-figure="unit-grid" class="[^"]*" style="--tone:var\(--role-blue\);grid-template-columns:repeat\(12, 8px\)">/);
   assert.equal(count(units, /<span[^>]*style="width:8px;height:8px"/g), 24);
   assert.equal(count(units, /data-lit=""/g), 6);
-  assert.equal(count(units, /tone-fill glow-unit/g), 6);
+  assert.equal(count(units, /figure-pop tone-fill glow-unit/g), 6);
+  assert.equal(count(units, /bg-figure-rest/g), 18, "the squares not reached show on every surface");
   const overdue = html(h(UnitGrid, { total: 9, filled: 7, overdue: true, label: "9 个职责里 7 个已过回看日" }));
   assert.match(overdue, /repeat\(9, 8px\)/, "fewer than twelve sit in one row");
   assert.equal(count(overdue, /overdue-unit/g), 7);
   assert.doesNotMatch(overdue, /tone-fill/);
   assert.equal(count(html(h(UnitGrid, { total: 3, filled: 9, label: "多于总数" })), /data-lit/g), 3, "never more lit than there are");
-  assert.equal(count(html(h(UnitGrid, { total: 5000, filled: 0, label: "太多" })), /width:8px/g), 144, "a count this large is not for squares; the grid stops at 144");
+  // More than the grid can draw: 144 squares that show the share, and neither "some" as none nor "not all" as all.
+  const lit = (total: number, filled: number) => count(html(h(UnitGrid, { total, filled, label: "比例" })), /data-lit/g);
+  assert.equal(count(html(h(UnitGrid, { total: 200, filled: 150, label: "比例" })), /width:8px/g), 144);
+  assert.equal(lit(200, 150), 108, "150 of 200 is three quarters of the squares, not all of them");
+  assert.equal(lit(5000, 0), 0); assert.equal(lit(5000, 5000), 144);
+  assert.equal(lit(5000, 1), 1, "a few of many still light one square"); assert.equal(lit(5000, 4999), 143, "almost all is not all");
+  assert.equal(lit(144, 100), 100, "up to 144 it is one square each");
+  // No reading: dashed squares, none lit. A total that is not a number is one dashed square, not an empty space.
+  for (const filled of [null, Number.NaN]) {
+    const unknown = html(h(UnitGrid, { total: 24, filled, label: "在推进的个数还没有读到" }));
+    assert.equal(count(unknown, /border border-dashed border-figure-rest/g), 24, `${filled}`);
+    assert.doesNotMatch(unknown, /data-lit|bg-figure-rest|tone-fill/);
+  }
+  const noTotal = html(h(UnitGrid, { total: Number.NaN, filled: 3, label: "总数没有读到" }));
+  assert.equal(count(noTotal, /border border-dashed border-figure-rest/g), 1);
+  assert.doesNotMatch(noTotal, /data-lit|NaN/);
+  assert.equal(count(html(h(UnitGrid, { total: 0, filled: 0, label: "一个也没有" })), /width:8px/g), 0, "none is none: no squares");
 });
 
 test("Steps: done, in progress and to come, said in words; only the step in progress glows", () => {
@@ -200,15 +257,22 @@ test("Steps: done, in progress and to come, said in words; only the step in prog
   assert.match(idle, /^<ol aria-label="进度：还没有开始，共 4 步"/);
   assert.equal(count(idle, /data-state="todo"/g), 4);
   assert.match(html(h(Steps, { steps, current: 2, label: "交付中" })), /^<ol aria-label="交付中"/);
+  // A position that is not a number is no reading: nothing is marked done or current, and the words do not say "undefined" or "NaN".
+  const unread = html(h(Steps, { steps, current: Number.NaN }));
+  assert.match(unread, /^<ol aria-label="进度：没有读到，共 4 步"/);
+  assert.equal(count(unread, /data-state="todo"/g), 4);
+  assert.doesNotMatch(unread, /NaN|undefined|aria-current/);
 });
 
-test("TimeAxis: dates placed against today; the current one glows; the figure is described in words", () => {
-  const marks = [{ at: 4, label: "12-02", current: true }, { at: 9, label: "12-07" }, { at: 11, label: "12-09", tone: "waiting" as const }, { at: 18, label: "12-16" }];
-  const axis = html(h(TimeAxis, { start: 0, end: 18, today: 0, marks, label: "时间线：今天 11-28，四个里程碑" }));
-  assert.match(axis, /^<div role="img" aria-label="时间线：今天 11-28，四个里程碑" data-figure="time-axis"/);
+test("TimeAxis: dates placed against today; the current one glows; a flagged one has its own shape; the figure is described in words", () => {
+  const marks = [{ at: 4, label: "12-02", current: true }, { at: 9, label: "12-07" }, { at: 11, label: "12-09", tone: "waiting" as const, flagged: true }, { at: 18, label: "12-16" }];
+  const axis = html(h(TimeAxis, { start: 0, end: 18, today: 0, marks, label: "时间线：今天 11-28，四个里程碑，12-09 那个没人在推" }));
+  assert.match(axis, /^<div role="img" aria-label="时间线：今天 11-28，四个里程碑，12-09 那个没人在推" data-figure="time-axis"/);
   assert.match(axis, /<span data-mark="today" class="[^"]*" style="left:0%"><span class="[^"]*">今天<\/span><span class="rotate-45[^"]*bg-foreground/, "today is a diamond in the text colour");
   assert.match(axis, /data-mark="current" style="--tone:var\(--role-blue\);left:22\.2222[0-9]*%"/);
-  assert.match(axis, /data-mark="date" style="--tone:var\(--warning\);left:61\.1111[0-9]*%"/);
+  // Not by colour alone: the milestone nobody is working towards is amber and a square, where the others are circles.
+  assert.match(axis, /data-mark="date" data-flagged="" style="--tone:var\(--warning\);left:61\.1111[0-9]*%"[^>]*>(<span[^>]*>12-09<\/span>)<span class="box-border rounded-\(--radius-unit\) ground-fill tone-edge border-\[3px\] size-3">/);
+  assert.equal(count(axis, /box-border rounded-full/g), 3, "the others stay circles");
   assert.match(axis, /left:100%/);
   assert.equal(count(axis, /glow-current/g), 1);
   assert.equal(count(html(h(TimeAxis, { start: 0, end: 18, marks, label: "没有今天" })), /data-mark="today"/g), 0);
@@ -217,6 +281,10 @@ test("TimeAxis: dates placed against today; the current one glows; the figure is
   assert.match(compact, /h-10/);
   assert.match(compact, /<span class="[^"]*invisible">12-07<\/span>/, "a hidden date keeps its dot on the line");
   assert.match(html(h(TimeAxis, { start: 5, end: 5, marks: [{ at: 5, label: "同一天" }], label: "零跨度" })), /left:0%/, "no span is not a division by zero");
+  // A date that is not a number has no place on the line: it is left out, not put at the start as if it were due today.
+  const unplaced = html(h(TimeAxis, { start: 0, end: 18, today: Number.NaN, marks: [{ at: Number.NaN, label: "没有日期" }, { at: 9, label: "12-07" }], label: "其中一个读不到" }));
+  assert.equal(count(unplaced, /data-mark=/g), 1);
+  assert.doesNotMatch(unplaced, /NaN|没有日期|data-mark="today"/);
 });
 
 test("Timeline: who did what in order; the event in progress is the one mark that turns", () => {
@@ -243,19 +311,30 @@ test("the graphic components write no colour, size or radius of their own", () =
   }
 });
 
-test("a figure grows from zero once, then moves from its last reading to the new one: the moving part is never remounted", () => {
+test("a figure grows from zero once: the growth class is dropped after it has played, the move to a new reading stays", () => {
   const figures = source("components/figures.tsx");
   assert.doesNotMatch(figures, /revision|replay/, "nothing restarts the growth on a re-read");
   const keys = [...figures.matchAll(/key=\{([^}]*)\}/g)].map(match => match[1]);
   assert.ok(keys.length >= 4);
   for (const key of keys) assert.equal(key, "index", "a part keeps its place by position, whatever it reads");
-  const css = source("graphics.css");
-  for (const [utility, property, duration] of [["figure-grow-x", "width", "--duration-grow"], ["figure-grow-y", "height", "--duration-grow-short"], ["figure-arc", "stroke-dasharray", "--duration-grow-long"]] as const) {
-    const block = css.match(new RegExp(`@utility ${utility} \\{([^}]*)\\}`))?.[1] ?? "";
-    assert.match(block, new RegExp(`animation: ${utility} var\\(${duration}\\)`), `${utility}: the first appearance grows from zero`);
-    assert.match(block, new RegExp(`transition: ${property} var\\(${duration}\\) var\\(--ease-out\\)`), `${utility}: a new reading moves ${property} from the last value, in the same time`);
+  // CSS plays an animation again when its node is moved in the tree or shown after display:none. So growing (the animation) and
+  // moving to a new reading (the transition) are separate classes, and the component takes the first one off once it has played.
+  assert.match(figures, /onAnimationEnd/, "the end of the first growth is noticed");
+  assert.match(figures, /getComputedStyle\(node\)\.animationName === "none"/, "and so is there being nothing to play (减少动态效果)");
+  for (const [grow, move] of [["figure-grow-x", "figure-move-x"], ["figure-grow-y", "figure-move-y"], ["figure-arc", "figure-move-arc"]] as const) {
+    assert.match(figures, new RegExp(`"[^"]*${move}[^"]*", !grown && "${grow}"`), `${grow} is on the node only until it has grown; ${move} stays`);
   }
-  assert.match(css, /prefers-reduced-motion: reduce\) \{[^}]*animation: none; transition: none;/, "减少动态效果 stops both");
+  assert.match(figures, /!popped && "figure-pop"/, "a square pops when it lights up, once");
+  const css = source("graphics.css");
+  for (const [grow, move, property, duration] of [["figure-grow-x", "figure-move-x", "width", "--duration-grow"], ["figure-grow-y", "figure-move-y", "height", "--duration-grow-short"], ["figure-arc", "figure-move-arc", "stroke-dasharray", "--duration-grow-long"]] as const) {
+    const growBlock = css.match(new RegExp(`@utility ${grow} \\{([^}]*)\\}`))?.[1] ?? "", moveBlock = css.match(new RegExp(`@utility ${move} \\{([^}]*)\\}`))?.[1] ?? "";
+    assert.match(growBlock, new RegExp(`animation: ${grow} var\\(${duration}\\)`), `${grow}: the first appearance grows from zero`);
+    assert.doesNotMatch(growBlock, /transition/, `${grow} carries the growth only`);
+    assert.match(moveBlock, new RegExp(`^\\s*transition: ${property} var\\(${duration}\\) var\\(--ease-out\\);\\s*$`), `${move}: a new reading moves ${property} from the last value, in the same time`);
+  }
+  assert.match(css, /prefers-reduced-motion: reduce\) \{[^}]*animation: none; \}\s*\.figure-move-x, \.figure-move-y, \.figure-move-arc \{ transition: none; \}/, "减少动态效果 stops both");
+  // Server-side or static rendering has no effects and no events: the markup carries the reading itself, with the growth class still on.
+  assert.match(html(h(Meter, { percent: 43, label: "静态渲染" })), /figure-grow-x[^"]*" style="width:43%"/);
 });
 
 test("dates and counts use the narrow numeric face: two weights kept in the repository, recorded with their source and checksums", () => {
