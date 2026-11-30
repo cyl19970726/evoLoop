@@ -79,11 +79,17 @@ export const avatarRoleBackgrounds: readonly string[] = rolePalettes.map(palette
 /**
  * The ground of an avatar that takes its duty's colour: the role colours of the dark palette. They stay this bright in the
  * light theme too, because the figure is drawn for a bright ground and the light theme's role tokens are dark enough to be
- * text. components.test.ts holds these equal to the dark --role-* values in tokens.css.
+ * text. graphics.test.ts holds these equal to the dark --role-* values in tokens.css.
  */
-export const avatarRoleGrounds: Record<RoleTone | "ink", string> = {
-  blue: "#5aa2ff", sky: "#45c1f0", violet: "#a18bff", rose: "#ff7aa0", amber: "#f0b354", orange: "#ff9360", teal: "#3fd4c2", green: "#6fd27a", ink: "#eceff4",
+export const avatarRoleGrounds: Record<RoleTone, string> = {
+  blue: "#5aa2ff", sky: "#45c1f0", violet: "#a18bff", rose: "#ff7aa0", amber: "#f0b354", orange: "#ff9360", teal: "#3fd4c2", green: "#6fd27a",
 };
+
+/**
+ * Leader's ground is a token, not one of the literals above: the near-white of the dark palette would leave the square unseen on
+ * the light shell, so --avatar-ink has a value for each palette. The shirt is a darker shade of whichever it is.
+ */
+const inkGround = { background: "var(--avatar-ink)", shirt: "color-mix(in srgb, var(--avatar-ink) 50%, #0b0e14)" };
 
 /** A darker shade of a ground for the shirt, so the figure stays one colour family with its duty. */
 function shade(hex: string): string {
@@ -95,6 +101,12 @@ function shade(hex: string): string {
 export type AgentPresence = "running" | "waiting" | "idle";
 const presenceColors: Record<AgentPresence, string> = { running: "var(--running)", waiting: "var(--warning)", idle: "var(--idle)" };
 const presenceNames: Record<AgentPresence, string> = { running: "运行中", waiting: "等你", idle: "空闲" };
+/**
+ * The three states differ in shape as well as colour, so they can be told apart without the colour (in the light palette the three
+ * are almost the same lightness): a filled dot is running, a diamond waits for the person, a hollow ring is idle.
+ */
+type PresenceShape = "dot" | "diamond" | "ring";
+const presenceShapes: Record<AgentPresence, PresenceShape> = { running: "dot", waiting: "diamond", idle: "ring" };
 
 /** System-layer agents sit on a rounded square, business-layer agents on a circle. */
 export type AvatarShape = "circle" | "square";
@@ -149,7 +161,7 @@ export interface AgentAvatarProps {
 export function AgentAvatar({ seed, roleSeed, look, tone, shape = "circle", presence, presenceLabel, ground = "shell", size = 30, label, className }: AgentAvatarProps) {
   const clipId = React.useId();
   const derived = look ?? avatarLook(seed, roleSeed);
-  const a = tone ? { ...derived, background: avatarRoleGrounds[tone], shirt: shade(avatarRoleGrounds[tone]) } : derived;
+  const a = tone === "ink" ? { ...derived, ...inkGround } : tone ? { ...derived, background: avatarRoleGrounds[tone], shirt: shade(avatarRoleGrounds[tone]) } : derived;
   // The same shape clips the figure and paints its ground; the circle is drawn exactly as before the square existed.
   const outline = (fill?: string) => shape === "square" ? <rect width="40" height="40" rx={squareCorner} fill={fill} /> : <circle cx="20" cy="20" r="20" fill={fill} />;
   const state = presence ? presenceLabel ?? presenceNames[presence] : undefined;
@@ -180,12 +192,18 @@ export function AgentAvatar({ seed, roleSeed, look, tone, shape = "circle", pres
   );
   if (!presence) return figure;
   const dot = dotSize(size);
+  const mark = presenceShapes[presence];
+  // A diamond is a square turned on its corner: drawn a little smaller, so corner to corner it is as wide as the dot.
+  const side = mark === "diamond" ? Math.round(dot * 0.8) : dot;
+  const inset = -2 + (dot - side) / 2;
   // The dot says something the picture does not, so it always has words: with the name when there is a label, alone otherwise.
   return (
     <span className={cn("relative inline-flex shrink-0", className)} style={groundStyle(ground, { width: size, height: size })}
       {...(label ? { role: "img", "aria-label": `${label}，${state}` } : {})}>
       {figure}
-      <span aria-hidden="true" data-presence={presence} className="ground-ring absolute -bottom-0.5 -right-0.5 rounded-full" style={{ width: dot, height: dot, backgroundColor: presenceColors[presence] }} />
+      <span aria-hidden="true" data-presence={presence} data-mark={mark}
+        className={cn("ground-ring absolute box-border", mark === "diamond" ? "rotate-45 rounded-(--radius-unit)" : "rounded-full", mark === "ring" && "ground-fill border-2")}
+        style={{ width: side, height: side, right: inset, bottom: inset, ...(mark === "ring" ? { borderColor: presenceColors[presence] } : { backgroundColor: presenceColors[presence] }) }} />
       {!label && <span className="sr-only">{state}</span>}
     </span>
   );
@@ -206,7 +224,7 @@ export interface AvatarPlaceholderProps {
 export function AvatarPlaceholder({ label, icon, shape = "circle", size = 30, className }: AvatarPlaceholderProps) {
   return (
     <span role="img" aria-label={label} data-shape={shape} className={cn("relative inline-flex shrink-0 items-center justify-center text-muted-foreground", className)} style={{ width: size, height: size }}>
-      <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40" className="absolute inset-0" fill="none" stroke="var(--border-strong)" strokeWidth={1.5} strokeDasharray="4 3">
+      <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40" className="absolute inset-0" fill="none" stroke="var(--figure-rest)" strokeWidth={1.5} strokeDasharray="4 3">
         {shape === "square"
           ? <rect x="1" y="1" width="38" height="38" rx={squareCorner - 1} vectorEffect="non-scaling-stroke" />
           : <circle cx="20" cy="20" r="19" vectorEffect="non-scaling-stroke" />}

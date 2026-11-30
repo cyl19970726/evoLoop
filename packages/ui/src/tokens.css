@@ -91,6 +91,12 @@
   --role-ink: var(--text);
   --on-role: #ffffff;   /* a glyph or a letter on a role colour */
   --idle: #6b7280;      /* idle and done marks: dots, bars, ticks; a graphic colour, not a text colour */
+  /* The part of a figure that is not lit but still says something: the other days' columns, the squares not yet reached, the dashed
+     outline of no reading. At least 3:1 on the shell, the panel and a card (palette.test.ts). A track only frames its fill and stays --border-strong. */
+  --figure-rest: #868c96;
+  /* The ground of Leader's avatar. In the dark palette it is the text colour, as drawn; on the light shell that near-white would not show
+     the square at all, so here it is a mid slate the figure still reads on. */
+  --avatar-ink: #7a8393;
   --tone-lean: #000000; /* chip text is its tone leaned towards this, so it reads on the tone's own tint */
 
   /* Type */
@@ -221,6 +227,8 @@
   --role-green: #6fd27a;
   --on-role: #0b0e14;
   --idle: #6f7888;
+  --figure-rest: #606b82;
+  --avatar-ink: #eceff4;
   --tone-lean: #ffffff;
 
   --shadow-panel: 0 0 #0000;
