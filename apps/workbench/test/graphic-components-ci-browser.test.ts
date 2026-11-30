@@ -121,31 +121,42 @@ test("the graphic components on the sample page: named, readable in both palette
       out.push({ part: "the dashed ring of no reading", ratio: contrast(getComputedStyle(ring).stroke, behind(ring.closest("[data-figure]"))) });
       const dashed = document.querySelector('[data-figure="meter"].border-dashed');
       out.push({ part: "the dashed bar of no reading", ratio: contrast(getComputedStyle(dashed).borderTopColor, behind(dashed)) });
+      const gapInBar = document.querySelector('[data-figure="stacked-bar"] [data-missing]');
+      out.push({ part: "the dashed gap of a stacked bar with a part unread", ratio: contrast(getComputedStyle(gapInBar).borderTopColor, getComputedStyle(gapInBar).backgroundColor) });
+      const unreadBar = document.querySelector('[data-figure="stacked-bar"] [data-unread]');
+      out.push({ part: "the dashed bar of a stacked bar wholly unread", ratio: contrast(getComputedStyle(unreadBar).borderTopColor, behind(unreadBar)) });
+      const unreadAxis = document.querySelector('[data-figure="time-axis"][data-unread]');
+      out.push({ part: "the dashed line of a time axis without a span", ratio: contrast(getComputedStyle(unreadAxis.firstElementChild).borderTopColor, behind(unreadAxis)) });
       for (const svg of document.querySelectorAll('svg[data-tone="ink"][data-shape="square"]')) {
         const ground = svg.querySelector("g > rect"); out.push({ part: "Leader's square avatar", ratio: contrast(getComputedStyle(ground).fill, behind(svg)) });
       }
       return out;
     })()`);
-    assert.ok(quiet.length >= 7, `${mode}: the quiet parts were found (${quiet.length})`);
+    assert.ok(quiet.length >= 10, `${mode}: the quiet parts were found (${quiet.length})`);
     for (const item of quiet) assert.ok(item.ratio >= 3, `${mode} ${item.part}: ${item.ratio.toFixed(2)} ≥ 3 on its surface`);
     const inkGround: string = await page.evaluate(`(() => { ${pageHelpers} return hex(getComputedStyle(document.querySelector('svg[data-tone="ink"][data-shape="square"] g > rect')).fill); })()`);
     assert.equal(inkGround, token(mode, "avatar-ink"), `${mode}: Leader's ground is --avatar-ink of this palette`);
 
     // 3. Shape: the step in progress is not crossed by a connector, and the status mark hangs at the avatar's lower right with a ring of the surface behind it.
-    const shape: { dotOnTop: boolean[]; presence: { state: string; mark: string; right: number; bottom: number; size: number; ring: string; turned: boolean; hollow: boolean }[] } = await page.evaluate(`(() => { ${pageHelpers}
+    const shape: { dotOnTop: boolean[]; presence: { state: string; mark: string; right: number; bottom: number; size: number; avatar: number; centreX: number; centreY: number; sharp: boolean; ring: string; turned: boolean; hollow: boolean }[] } = await page.evaluate(`(() => { ${pageHelpers}
       const dotOnTop = [...document.querySelectorAll('[data-figure="steps"] li')].map(li => { const dot = li.querySelector("span"); const box = dot.getBoundingClientRect();
         dot.scrollIntoView({ block: "center" }); const b = dot.getBoundingClientRect(); return document.elementFromPoint(b.left + b.width * 0.8, b.top + b.height / 2) === dot || dot.contains(document.elementFromPoint(b.left + b.width * 0.8, b.top + b.height / 2)); });
       const presence = [...document.querySelectorAll("[data-presence]")].map(dot => { const a = dot.parentElement.getBoundingClientRect(), d = dot.getBoundingClientRect();
         const s = getComputedStyle(dot);
-        return { state: dot.getAttribute("data-presence"), mark: dot.getAttribute("data-mark"), right: d.right - a.right, bottom: d.bottom - a.bottom, size: d.width, ring: s.boxShadow,
+        return { state: dot.getAttribute("data-presence"), mark: dot.getAttribute("data-mark"), right: d.right - a.right, bottom: d.bottom - a.bottom, size: d.width, avatar: a.width, ring: s.boxShadow,
+          centreX: (d.left + d.right) / 2 - a.left, centreY: (d.top + d.bottom) / 2 - a.top, sharp: parseFloat(s.borderTopLeftRadius) === 0,
           turned: (s.rotate ?? "none") !== "none" || s.transform !== "none", hollow: parseFloat(s.borderTopWidth) >= 2 && hex(s.backgroundColor) !== hex(s.borderTopColor) }; });
       return { dotOnTop, presence };
     })()`);
     assert.ok(shape.dotOnTop.length >= 16 && shape.dotOnTop.every(Boolean), `${mode}: every step's dot is above the connectors`);
     assert.ok(shape.presence.length >= 12, `${mode}: avatars with a status dot (${shape.presence.length})`);
     for (const dot of shape.presence) {
-      assert.ok(Math.abs(dot.right - 2) < 0.8 && Math.abs(dot.bottom - 2) < 0.8, `${mode}: the ${dot.mark} overhangs the lower right corner by about 2px (${dot.right}, ${dot.bottom})`);
-      assert.ok(dot.size >= 6.5 && dot.size <= 12.5, `${mode}: ${dot.mark} size ${dot.size}`);
+      // Whatever the avatar's size: the mark sits in its lower right corner, hangs a little over both edges, and is a small part of it.
+      assert.ok(dot.centreX > dot.avatar * 0.6 && dot.centreY > dot.avatar * 0.6 && dot.centreX < dot.avatar && dot.centreY < dot.avatar, `${mode}: the ${dot.mark} is centred in the lower right corner of a ${dot.avatar}px avatar (${dot.centreX}, ${dot.centreY})`);
+      assert.ok(dot.right > 0 && dot.bottom > 0 && dot.right < dot.size / 2 && dot.bottom < dot.size / 2, `${mode}: the ${dot.mark} hangs over the corner by less than half of itself (${dot.right}, ${dot.bottom})`);
+      assert.ok(dot.size >= 6 && dot.size <= dot.avatar * 0.5, `${mode}: a ${dot.size}px ${dot.mark} on a ${dot.avatar}px avatar`);
+      // On the smallest avatars the diamond keeps sharp corners, so it does not round off into the running dot.
+      if (dot.mark === "diamond") assert.equal(dot.sharp, dot.avatar < 24, `${mode}: the diamond's corners on a ${dot.avatar}px avatar`);
       assert.match(dot.ring, /0px 0px 0px 2px/, `${mode}: the ${dot.mark} has a 2px ring of the surface behind`);
       // Not by colour alone: each state has its own shape, as drawn and not only as named.
       assert.equal(dot.mark, { running: "dot", waiting: "diamond", idle: "ring" }[dot.state], `${mode}: ${dot.state}`);
@@ -153,6 +164,7 @@ test("the graphic components on the sample page: named, readable in both palette
       assert.equal(dot.hollow, dot.mark === "ring", `${mode}: only the idle mark is hollow`);
     }
     assert.deepEqual([...new Set(shape.presence.map(dot => dot.mark))].sort(), ["diamond", "dot", "ring"], `${mode}: all three states are on the page`);
+    assert.deepEqual([...new Set(shape.presence.filter(dot => dot.avatar < 24).map(dot => dot.mark))].sort(), ["diamond", "dot", "ring"], `${mode}: and all three on the smallest avatars`);
     const flagged: { flagged: string[]; others: string[] } = await page.evaluate(`(() => { const radius = el => getComputedStyle(el.lastElementChild).borderTopLeftRadius;
       const marks = [...document.querySelector('[data-figure="time-axis"]').querySelectorAll('[data-mark="date"]')];
       return { flagged: marks.filter(el => el.hasAttribute("data-flagged")).map(radius), others: marks.filter(el => !el.hasAttribute("data-flagged")).map(radius) }; })()`);
@@ -217,7 +229,7 @@ test("the graphic components on the sample page: named, readable in both palette
 
     // A re-read with new values: every figure moves from where it was. Nothing restarts from zero. The click and the reading happen in
     // one step in the page, so the result does not depend on how fast this test gets back to it.
-    const reread: { moved: { kind: string; name: string; duration: number }[]; frames: string[]; half: number } = await page.evaluate(`(async () => {
+    const reread: { moved: { kind: string; name: string; duration: number }[]; frames: string[]; half: number; rows: string[]; travel: Record<string, number[]> } = await page.evaluate(`(async () => {
       const section = [...document.querySelectorAll("section")].find(item => item.querySelector("h2")?.textContent === "数量");
       [...section.querySelectorAll("button")].find(button => button.textContent.includes("重新读取")).click();
       await new Promise(resolve => setTimeout(resolve, 0));   // the page has drawn the new reading; the style read below starts the transitions
@@ -229,8 +241,19 @@ test("the graphic components on the sample page: named, readable in both palette
       const move = fill.getAnimations().find(a => a.transitionProperty === "width");
       const frames = move ? move.effect.getKeyframes().map(frame => frame.width) : [];
       let half = NaN; if (move) { move.pause(); move.currentTime = 200; half = fill.getBoundingClientRect().width / meter.getBoundingClientRect().width; move.play(); }
-      return { moved, frames, half };
+      // The rows are sorted by usage, so this re-read also changes their order. Each row's bar: where its move starts and ends.
+      const rows = [...section.querySelectorAll("[data-row]")];
+      const travel = Object.fromEntries(rows.map(row => { const bar = row.querySelector('[data-figure="meter"]').firstElementChild.getAnimations().find(a => a.transitionProperty === "width");
+        return [row.getAttribute("data-row"), bar ? bar.effect.getKeyframes().map(frame => parseFloat(frame.width)) : []]; }));
+      return { moved, frames, half, rows: rows.map(row => row.getAttribute("data-row")), travel };
     })()`);
+    // 文档与架构 and CI/CD 优化 change places and readings in this one update; Leader only changes its reading; 功能开发 stays the largest, at 100%.
+    assert.notDeepEqual(reread.rows, moved.rows, `${mode}: this re-read changed the order of the rows as well (${reread.rows})`);
+    for (const [name, from, to] of [["文档与架构", 74.42, 56.45], ["CI/CD 优化", 60.47, 65.32], ["Leader", 46.51, 37.1]] as const) {
+      const [start, end] = reread.travel[name] ?? [];
+      assert.ok(start !== undefined && end !== undefined && Math.abs(start - from) < 0.1 && Math.abs(end - to) < 0.1, `${mode}: ${name} moves from ${from}% to ${to}%, moved in the list or not (${reread.travel[name]})`);
+    }
+    assert.deepEqual(reread.travel["功能开发"], [], `${mode}: a bar whose reading did not change does not move`);
     const durations = Object.fromEntries(reread.moved.filter(item => item.kind === "transition" && ["width", "height", "stroke-dasharray"].includes(item.name)).map(item => [item.name, item.duration]));
     assert.deepEqual(durations, { width: 400, height: 300, "stroke-dasharray": 500 }, `${mode}: bars, columns and rings move to the new reading in 300 to 500ms`);
     assert.deepEqual(reread.moved.filter(item => ["figure-grow-x", "figure-grow-y", "figure-arc"].includes(item.name)), [], `${mode}: no bar, column or ring grows again from zero on a re-read`);
@@ -242,7 +265,24 @@ test("the graphic components on the sample page: named, readable in both palette
     assert.ok(Math.abs(after.ratio - 0.62) < 0.01, `${mode}: and it stops at the new reading (${after.ratio.toFixed(3)})`);
     assert.deepEqual((await inMotion()).filter(item => !["live-pulse", "step-spin"].includes(item.name) && item.kind === "animation" || ["width", "height", "stroke-dasharray"].includes(item.name)), [], `${mode}: then every figure is still`);
 
-    if (shots) { await page.getByRole("button", { name: "重新读取" }).click(); await settled(); }   // back to the first reading for the pictures
+    // A ring whose reading fell to zero keeps its arc, hidden; when the reading comes back the arc moves there from zero, as a bar does.
+    const emptied: { empty: boolean; opacity: string } = await page.evaluate(`(() => { const arc = document.querySelector('[data-figure="ring"][aria-label^="今天的额度"] .figure-move-arc');
+      return { empty: arc.hasAttribute("data-empty"), opacity: getComputedStyle(arc).opacity }; })()`);
+    assert.deepEqual(emptied, { empty: true, opacity: "0" }, `${mode}: at zero the arc is in the tree and hidden`);
+    const back: { frames: number[]; opacity: string; label: string } = await page.evaluate(`(async () => {
+      const section = [...document.querySelectorAll("section")].find(item => item.querySelector("h2")?.textContent === "数量");
+      [...section.querySelectorAll("button")].find(button => button.textContent.includes("重新读取")).click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const ring = document.querySelector('[data-figure="ring"][aria-label^="今天的额度"]'), arc = ring.querySelector(".figure-move-arc");
+      const move = arc.getAnimations().find(a => a.transitionProperty === "stroke-dasharray");
+      return { frames: move ? move.effect.getKeyframes().map(frame => parseFloat(frame.strokeDasharray)) : [], opacity: getComputedStyle(arc).opacity, label: ring.getAttribute("aria-label") };
+    })()`);
+    assert.equal(back.label, "今天的额度用了 39%");
+    assert.deepEqual(back.frames, [0, 39], `${mode}: back from zero the arc moves from 0 to 39, it does not appear at 39`);
+    assert.equal(back.opacity, "1", `${mode}: and it is shown from the start of the move`);
+    await settled();
+    // The pictures: the first reading again (the re-read above), and the rows back in their fixed order.
+    if (shots) { await page.getByRole("button", { name: /点击换序/ }).click(); await settled(); }
     if (shots) for (const [index, title] of sections.entries()) {
       await page.addStyleTag({ content: "header{position:static!important}" });
       const section = page.locator("section", { has: page.getByRole("heading", { name: title, exact: true }) });

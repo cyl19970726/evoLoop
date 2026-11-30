@@ -252,6 +252,12 @@ test("tones read on what they are drawn on: a glyph on a duty colour, a chip, an
     // What is not lit still says something (the other days' columns, the squares not reached, the dashed outline of no reading), and
     // Leader's square avatar has to be seen as a square: both are graphics, 3:1 on the shell, the panel and a card.
     for (const name of ["figure-rest", "avatar-ink"]) for (const surface of ["surface-sunken", "background", "surface-raised"]) check(`${mode} --${name} on --${surface}`, contrast(valueOf(mode, name), valueOf(mode, surface)), 3);
+    // Lit against unlit. A lit part (today's column, a lit square) is told from the unlit ones by its colour, its glow and its place.
+    // The colour alone cannot reach 3:1 both ways: the unlit grey has to be 3:1 from the surface to be seen at all, and the lit tones
+    // are themselves only about 6:1 from it, so what is left between the two is about 2:1 (less in the light palette, where both are
+    // darker than the ground). This holds the floor that is there, so a later change of either colour cannot quietly close the gap.
+    // The idle grey is left out: it is nearly the unlit grey, which is why DayBars and UnitGrid do not take it as a tone (LitTone).
+    for (const name of [...roles, "role-ink", "running", "warning", "danger"]) check(`${mode} lit --${name} against the unlit --figure-rest`, contrast(toneOf(mode, name), valueOf(mode, "figure-rest")), 1.5);
     // 过期: amber stripes. The chip's text must read on both bands; the bar's solid band must stand out from its faint one.
     const [bandA, bandB, overdueText] = shares("overdue-chip"), card = valueOf(mode, "surface-raised"), amber = valueOf(mode, "warning");
     for (const band of [bandA!, bandB!]) check(`${mode} overdue chip text on its ${band * 100}% band`, contrast(mix(amber, overdueText!, lean), mix(amber, band, card)), 4.5);
@@ -272,9 +278,19 @@ test("figures grow, and move to a new reading, in 300 to 500ms; only two motions
   const stopped = graphics.match(/@media \(prefers-reduced-motion: reduce\) \{\s*([^{]*)\{\s*animation: none;/)?.[1] ?? "";
   for (const item of moving) assert.ok(stopped.includes(`.${item.name}`), `.${item.name} stops under reduced motion`);
   // Moving to a new reading is a transition on its own class, which stays on the node after the first growth; it stops too.
-  const moves = [...graphics.matchAll(/@utility (figure-move-[\w-]+) \{ transition: [\w-]+ var\(--duration-grow[\w-]*\) var\(--ease-out\); \}/g)].map(match => match[1]!);
+  const moves = [...graphics.matchAll(/@utility (figure-move-[\w-]+) \{ transition: [\w-]+ var\(--duration-grow[\w-]*\) var\(--ease-out\)(?:, opacity var\(--duration-grow-long\) step-start)?; \}/g)].map(match => match[1]!);
   assert.deepEqual(moves.sort(), ["figure-move-arc", "figure-move-x", "figure-move-y"]);
   const eased = graphics.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\s*([^{\n]*)\{ transition: none; \}/)?.[1] ?? "";
   for (const name of moves) assert.ok(eased.includes(`.${name}`), `.${name} does not move under reduced motion`);
   assert.doesNotMatch(graphics.replace(/\/\*[\s\S]*?\*\//g, ""), /#[0-9a-fA-F]{3,8}\b|\d+m?s\b/, "graphics.css takes every colour and duration from tokens.css");
+});
+
+test("the idle grey is not a tone a lit part may take: it is too close to the unlit grey to tell them apart", () => {
+  for (const mode of ["light", "dark"] as const) {
+    const gap = contrast(valueOf(mode, "idle"), valueOf(mode, "figure-rest"));
+    assert.ok(gap < 1.5, `${mode}: idle against the unlit grey is ${gap.toFixed(2)}, which is why the type leaves it out`);
+  }
+  const figures = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/components/figures.tsx"), "utf8");
+  assert.match(figures, /export type LitTone = Exclude<Tone, "idle">;/);
+  for (const component of ["DayBarsProps", "UnitGridProps"]) assert.match(figures, new RegExp(`export interface ${component} \\{[\\s\\S]*?tone\\?: LitTone \\| undefined;`), `${component} takes a lit tone`);
 });

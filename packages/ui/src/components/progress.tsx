@@ -74,10 +74,10 @@ export interface TimeMark {
   /** Draw the dot without its date, where dates would run into each other. */
   hideLabel?: boolean | undefined;
   /**
-   * Something is wrong with it, for example nobody is working towards it: the mark is a square instead of a circle, so the meaning
-   * does not rest on its colour. Say what is wrong in the axis's `label`.
+   * What is wrong with it, in a few words, for example 没人在推. The mark is then a square instead of a circle, so the meaning
+   * does not rest on its colour, and the words are added to the axis's spoken name after the mark's date.
    */
-  flagged?: boolean | undefined;
+  flagged?: string | undefined;
 }
 
 export interface TimeAxisProps {
@@ -100,16 +100,21 @@ export interface TimeAxisProps {
 
 /** Dates against today on one line: milestones and when each falls due. */
 export function TimeAxis({ start, end, marks, label, today, todayLabel = "今天", compact = false, ground = "card", className }: TimeAxisProps) {
-  const span = end - start;
+  // Ends that are not finite numbers are no reading of the span: there is no place to put anything, so the line is drawn dashed and bare
+  // rather than with today and every date piled at its start.
+  const ranged = Number.isFinite(start) && Number.isFinite(end);
+  const span = ranged ? end - start : 0;
   const left = (at: number) => `${span > 0 ? Math.min(100, Math.max(0, ((at - start) / span) * 100)) : 0}%`;
   // A mark without a position (not a finite number) is not drawn: it has no place on the line, and a guess would be a made-up date.
-  const placed = marks.filter(item => Number.isFinite(item.at));
+  const placed = ranged ? marks.filter(item => Number.isFinite(item.at)) : [];
+  // What a flagged mark means is said by the figure itself, after the caller's words, so it cannot be left out of the name.
+  const name = !ranged ? `${label}：时间范围没有读到` : `${label}${placed.filter(item => item.flagged).map(item => `；${item.label} ${item.flagged}`).join("")}`;
   const mark = cn("absolute top-0 flex -translate-x-1/2 flex-col items-center whitespace-nowrap", compact ? "gap-1.5" : "gap-[11px]");
   const text = cn("flex items-center leading-(--leading-tight)", compact ? "h-4" : "h-5");
   return (
-    <div role="img" aria-label={label} data-figure="time-axis" className={cn("relative", compact ? "ml-[22px] mr-[18px] h-10" : "ml-[46px] mr-[30px] h-14", className)} style={groundStyle(ground)}>
-      <span className={cn("absolute h-0.5 rounded-full bg-line-strong", compact ? "-left-[22px] -right-[18px] top-7" : "-left-[46px] -right-[30px] top-[37px]")} />
-      {today !== undefined && Number.isFinite(today) && (
+    <div role="img" aria-label={name} data-figure="time-axis" data-unread={ranged ? undefined : ""} className={cn("relative", compact ? "ml-[22px] mr-[18px] h-10" : "ml-[46px] mr-[30px] h-14", className)} style={groundStyle(ground)}>
+      <span className={cn("absolute", ranged ? "h-0.5 rounded-full bg-line-strong" : "h-0 border-t-2 border-dashed border-figure-rest", compact ? "-left-[22px] -right-[18px] top-7" : "-left-[46px] -right-[30px] top-[37px]")} />
+      {ranged && today !== undefined && Number.isFinite(today) && (
         <span data-mark="today" className={cn(mark, "text-caption text-muted-foreground")} style={{ left: left(today) }}>
           <span className={text}>{todayLabel}</span>
           <span className={cn("rotate-45 rounded-(--radius-unit) bg-foreground", compact ? "size-2.5" : "size-3")} />
