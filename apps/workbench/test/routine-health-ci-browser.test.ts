@@ -57,6 +57,7 @@ test("例行健康: one read, what needs a look first, stopped folded, a row ope
 
   const open = async (width: number, height: number, scheme: "light" | "dark", path: string, options: { failHealth?: { value: boolean } } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce", colorScheme: scheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage();
     const errors: string[] = [], healthReads: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(error.message));

@@ -39,6 +39,7 @@ test("buttons are ink green, selections are neutral with heavier text, and no ke
 
   for (const mode of ["light", "dark"] as const) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: mode, locale: "zh-CN" });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
     await page.goto(`${fixture.base}/ui`);
@@ -83,6 +84,7 @@ test("buttons are ink green, selections are neutral with heavier text, and no ke
       const scene = scenes.find((candidate: { name: string }) => candidate.name === name);
       assert.ok(scene, `scene ${name}`);
       const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: mode, locale: "zh-CN" });
+      await ctx.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
       const p = await ctx.newPage();
       await p.goto(`${fixture.base}${scene.path}`);
       await p.getByLabel("访问令牌").fill(signIn); await p.getByRole("button", { name: "进入", exact: true }).click();

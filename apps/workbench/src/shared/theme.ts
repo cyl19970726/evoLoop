@@ -1,13 +1,16 @@
-// The colour theme preference (task d4a19e72): 跟随系统 / 浅色 / 深色, default 跟随系统. It is this browser's own choice, kept in localStorage; nothing goes to
-// the project data or the server. If the storage cannot be read or written the page follows the system and keeps working. `public/theme-init.js` applies the
-// same rule before the first paint; this module applies later changes and follows the system's light/dark switch while the preference is 跟随系统.
+// The colour theme preference (task d4a19e72; default changed by DEC-058): 跟随系统 / 浅色 / 深色, default 深色. It is this browser's own choice, kept in
+// localStorage; nothing goes to the project data or the server. A browser that never chose, and storage that cannot be read or written, get 深色 and the page keeps
+// working. `public/theme-init.js` applies the same rule before the first paint; this module applies later changes and follows the system's light/dark switch while
+// the preference is 跟随系统.
 export type ThemePreference = "system" | "light" | "dark";
 export const themeStorageKey = "evoloop.theme";
 export const themeLabels: Record<ThemePreference, string> = { system: "跟随系统", light: "浅色", dark: "深色" };
+/** What a browser that never chose gets. The dark palette is the designed look (DEC-058); the light one is kept as a choice. */
+export const defaultThemePreference: ThemePreference = "dark";
 const listeners = new Set<() => void>();
 
 export function readThemePreference(): ThemePreference {
-  try { const saved = window.localStorage.getItem(themeStorageKey); return saved === "light" || saved === "dark" ? saved : "system"; } catch { return "system"; }
+  try { const saved = window.localStorage.getItem(themeStorageKey); return saved === "light" || saved === "dark" || saved === "system" ? saved : defaultThemePreference; } catch { return defaultThemePreference; }
 }
 export function systemPrefersDark(): boolean { return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches; }
 export function effectiveTheme(preference: ThemePreference): "light" | "dark" { return preference === "dark" || (preference === "system" && systemPrefersDark()) ? "dark" : "light"; }
@@ -23,7 +26,8 @@ export function applyTheme(preference: ThemePreference = readThemePreference()) 
 }
 
 export function setThemePreference(preference: ThemePreference) {
-  try { if (preference === "system") window.localStorage.removeItem(themeStorageKey); else window.localStorage.setItem(themeStorageKey, preference); } catch { /* not kept; still applied for this page */ }
+  // Every choice is stored, 深色 included: "nothing stored" means "never chose", so a later change of the default reaches only those browsers.
+  try { window.localStorage.setItem(themeStorageKey, preference); } catch { /* not kept; still applied for this page */ }
   applyTheme(preference); listeners.forEach(listener => listener());
 }
 export function subscribeTheme(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }

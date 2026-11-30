@@ -4,8 +4,10 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-// The design language of 2026-11-22 (process Document 71eed733, revision 38872c80, section two: neutral grey with ink green). tokens.css must hold these values exactly,
-// and every text colour must reach 4.5:1 on every surface it is drawn on (WCAG AA, small text). Both checks read tokens.css itself, so a changed token fails here in CI.
+// Two palettes. The dark one is the default look, "深色仪表" (DEC-058, docs/frontend/visual-language-design.md): a blue-black ground with colour kept for identity,
+// state and quantity. The light one is still the design language of 2026-11-22 (process Document 71eed733, revision 38872c80, section two: neutral grey with ink
+// green) until it is redrawn. tokens.css must hold these values exactly, and every text colour must reach 4.5:1 on every surface it is drawn on (WCAG AA, small
+// text). Both checks read tokens.css itself, so a changed token fails here in CI.
 const tokensPath = join(dirname(fileURLToPath(import.meta.url)), "../src/tokens.css");
 const css = readFileSync(tokensPath, "utf8");
 const darkAt = css.indexOf(':root[data-theme="dark"]');
@@ -19,43 +21,43 @@ function valueOf(mode: "light" | "dark", name: string): string {
 }
 
 const specification: Array<[string, string, string]> = [
-  ["surface-sunken", "#f4f4f3", "#1a1a1a"],
-  ["background", "#ffffff", "#212121"],
-  ["surface-raised", "#ffffff", "#282828"],
-  ["surface-muted", "#f7f7f6", "#252525"],
-  ["surface-field", "#f2f2f1", "#282828"],
-  ["surface-selected", "#ececea", "#333333"],
-  ["selected-on-shell", "#e4e4e2", "#333333"],
-  ["border", "#e6e6e4", "#343434"],
-  ["border-strong", "#d0d0cd", "#474747"],
-  ["text", "#171717", "#e8e8e8"],
-  ["text-secondary", "#525252", "#adadad"],
-  ["text-muted", "#666666", "#9c9c9c"],
-  ["accent", "#0b6b52", "#6fd3ae"],
-  ["accent-strong", "#095843", "#8fe0c2"],
-  ["accent-soft", "#ececea", "#333333"],
-  ["on-accent", "#ffffff", "#0c1a15"],
-  ["running", "#2456c8", "#8fb0ff"],
-  ["warning", "#775000", "#e3b667"],
-  ["warning-soft", "#fceed1", "#2e2413"],
-  ["danger", "#a3203a", "#f08e92"],
-  ["danger-soft", "#fde9e9", "#351b1d"],
-  ["done", "#525252", "#adadad"],
-  ["done-soft", "#f2f2f1", "#282828"],
-  ["brand", "#0f6b53", "#5cc9a3"],
-  ["on-brand", "#ffffff", "#0c1a15"],
-  ["brand-hover", "#0c5c47", "#72d3b1"],
-  ["brand-pressed", "#0a4d3c", "#88dcbf"],
-  ["brand-soft", "#ffffff", "#282828"],
-  ["on-brand-soft", "#171717", "#e8e8e8"],
-  ["brand-soft-hover", "#f2f2f1", "#333333"],
-  ["brand-soft-pressed", "#ececea", "#3d3d3d"],
-  ["logo", "#2a52a8", "#90aef3"],
-  ["on-logo", "#ffffff", "#0f1216"],
-  ["user-bubble", "#ececea", "#333333"],
-  ["on-user-bubble", "#171717", "#e8e8e8"],
-  ["count-bg", "#171717", "#e8e8e8"],
-  ["count-fg", "#ffffff", "#212121"],
+  ["surface-sunken", "#f4f4f3", "#0b0e14"],
+  ["background", "#ffffff", "#10141c"],
+  ["surface-raised", "#ffffff", "#171c27"],
+  ["surface-muted", "#f7f7f6", "#141923"],
+  ["surface-field", "#f2f2f1", "#171c27"],
+  ["surface-selected", "#ececea", "#1f2633"],
+  ["selected-on-shell", "#e4e4e2", "#1c2230"],
+  ["border", "#e6e6e4", "#222938"],
+  ["border-strong", "#d0d0cd", "#333d50"],
+  ["text", "#171717", "#eceff4"],
+  ["text-secondary", "#525252", "#b5bcc8"],
+  ["text-muted", "#666666", "#8b93a2"],
+  ["accent", "#0b6b52", "#5aa2ff"],
+  ["accent-strong", "#095843", "#8cc0ff"],
+  ["accent-soft", "#ececea", "#1f2633"],
+  ["on-accent", "#ffffff", "#0b0e14"],
+  ["running", "#2456c8", "#5aa2ff"],
+  ["warning", "#775000", "#f0b354"],
+  ["warning-soft", "#fceed1", "#2e2716"],
+  ["danger", "#a3203a", "#ff6b7d"],
+  ["danger-soft", "#fde9e9", "#331a20"],
+  ["done", "#525252", "#a3abb8"],
+  ["done-soft", "#f2f2f1", "#1c2230"],
+  ["brand", "#0f6b53", "#5aa2ff"],
+  ["on-brand", "#ffffff", "#0b0e14"],
+  ["brand-hover", "#0c5c47", "#74b1ff"],
+  ["brand-pressed", "#0a4d3c", "#8cc0ff"],
+  ["brand-soft", "#ffffff", "#171c27"],
+  ["on-brand-soft", "#171717", "#eceff4"],
+  ["brand-soft-hover", "#f2f2f1", "#1f2633"],
+  ["brand-soft-pressed", "#ececea", "#283142"],
+  ["logo", "#2a52a8", "#2f5fd0"],
+  ["on-logo", "#ffffff", "#ffffff"],
+  ["user-bubble", "#ececea", "#eceff4"],
+  ["on-user-bubble", "#171717", "#0b0e14"],
+  ["count-bg", "#171717", "#ff6b7d"],
+  ["count-fg", "#ffffff", "#0b0e14"],
 ];
 
 test("tokens.css holds the specified light and dark value of every colour token", () => {
@@ -106,29 +108,53 @@ test("every text colour reaches 4.5:1 on its background, in both modes", () => {
   assert.deepEqual(low, []);
 });
 
-test("green is for links, focus and the primary button only: running, done, warning and danger are not green, and done is a neutral grey", () => {
-  const hue = (hex: string) => {
-    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
-    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-    if (d < 0.04) return null;
-    const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    return (h * 60 + 360) % 360;
-  };
-  for (const mode of ["light", "dark"] as const) {
-    for (const name of ["running", "warning", "danger", "logo"]) {
-      const h = hue(valueOf(mode, name));
-      assert.ok(h === null || h < 90 || h > 160, `${mode} --${name} is green-ish (hue ${h?.toFixed(0)})`);
-    }
-    assert.equal(hue(valueOf(mode, "done")), null, `${mode} --done is a neutral grey`);
-    assert.notEqual(valueOf(mode, "running"), valueOf(mode, "accent"), `${mode} running blue is not the link green`);
-    for (const name of ["surface-sunken", "background", "surface-raised", "surface-selected", "border", "text"]) assert.equal(hue(valueOf(mode, name)), null, `${mode} --${name} is a neutral grey`);
+/** Hue in degrees and the spread between the strongest and weakest channel (0 to 1); a spread under 0.04 counts as no hue. */
+function tint(hex: string): { hue: number | null; spread: number } {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  if (d < 0.04) return { hue: null, spread: d };
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { hue: (h * 60 + 360) % 360, spread: d };
+}
+const hue = (hex: string) => tint(hex).hue;
+
+test("light: green is for links, focus and the primary button only; running, done, warning and danger are not green, and done is a neutral grey", () => {
+  for (const name of ["running", "warning", "danger", "logo"]) {
+    const h = hue(valueOf("light", name));
+    assert.ok(h === null || h < 90 || h > 160, `light --${name} is green-ish (hue ${h?.toFixed(0)})`);
+  }
+  assert.equal(hue(valueOf("light", "done")), null, "light --done is a neutral grey");
+  assert.notEqual(valueOf("light", "running"), valueOf("light", "accent"), "light running blue is not the link green");
+  for (const name of ["surface-sunken", "background", "surface-raised", "surface-selected", "border", "text"]) assert.equal(hue(valueOf("light", name)), null, `light --${name} is a neutral grey`);
+});
+
+test("dark: a blue-black ground; one blue for links, the primary button and in progress; amber waits, red is blocked; done is a quiet grey", () => {
+  // The ground: every surface and line is either without hue or a faint blue, never another tint, and the tint stays faint.
+  for (const name of ["surface-sunken", "background", "surface-raised", "surface-muted", "surface-selected", "selected-on-shell", "border", "border-strong"]) {
+    const { hue: h, spread } = tint(valueOf("dark", name));
+    assert.ok(h === null || (h >= 205 && h <= 235), `dark --${name} is blue-black (hue ${h?.toFixed(0)})`);
+    assert.ok(spread <= 0.14, `dark --${name} is only faintly tinted (spread ${spread.toFixed(2)})`);
+  }
+  assert.ok(tint(valueOf("dark", "text")).spread < 0.05, "dark --text is close to white without a colour of its own");
+  // One blue does three jobs, so the colour means "this is live or actionable" wherever it appears.
+  const blue = hue(valueOf("dark", "accent"));
+  assert.ok(blue !== null && blue >= 200 && blue <= 230, `dark --accent is blue (hue ${blue?.toFixed(0)})`);
+  assert.equal(valueOf("dark", "running"), valueOf("dark", "accent"), "in progress is the same blue as links");
+  assert.equal(valueOf("dark", "brand"), valueOf("dark", "accent"), "the primary button is the same blue");
+  const amber = hue(valueOf("dark", "warning")), red = hue(valueOf("dark", "danger"));
+  assert.ok(amber !== null && amber >= 25 && amber <= 50, `dark --warning is amber (hue ${amber?.toFixed(0)})`);
+  assert.ok(red !== null && (red >= 340 || red <= 15), `dark --danger is red (hue ${red?.toFixed(0)})`);
+  assert.ok(tint(valueOf("dark", "done")).spread < 0.1, "dark --done is a quiet grey, not a state colour");
+  for (const name of ["accent", "running", "warning", "danger", "logo"]) {
+    const h = hue(valueOf("dark", name));
+    assert.ok(h === null || h < 90 || h > 160, `dark --${name} is green-ish (hue ${h?.toFixed(0)})`);
   }
 });
 
-test("the shapes: two radii (6 for containers, 4 for controls), no shadow but on floating layers, no edge bar and no pill in the components", () => {
+test("the shapes: containers 14 and 16, controls 10, tags 7, no shadow but on floating layers, no edge bar and no pill in the components", () => {
   const read = (path: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), path), "utf8");
   const radii = Object.fromEntries(["inline", "control", "card", "panel", "pill"].map(name => [name, css.match(new RegExp(`--radius-${name}:\\s*(\\d+)px`))?.[1]]));
-  assert.deepEqual(radii, { inline: "4", control: "4", card: "6", panel: "6", pill: "4" });
+  assert.deepEqual(radii, { inline: "6", control: "10", card: "14", panel: "16", pill: "7" });
   assert.match(css, /--shadow-panel: 0 0 #0000/); assert.match(css, /--shadow-control: 0 0 #0000/);
   const theme = read("../src/theme.css");
   assert.doesNotMatch(theme, /inset 3px/, "the selected place has no edge bar"); assert.doesNotMatch(theme, /selected-edge/);
@@ -149,10 +175,12 @@ test("hover and pressed are solid fills, not opacity, on the primary and seconda
   }
 });
 
-test("the failure colour and the count dot are different colours, and the count dot is not the brand colour", () => {
+test("the count dot is not the brand colour; in light it is ink, apart from the failure colour; in dark it is the red the person must look at", () => {
   for (const mode of ["light", "dark"] as const) {
-    assert.notEqual(valueOf(mode, "count-bg"), valueOf(mode, "danger"));
     assert.notEqual(valueOf(mode, "count-bg"), valueOf(mode, "brand"));
     assert.notEqual(valueOf(mode, "done"), valueOf(mode, "danger"));
   }
+  assert.notEqual(valueOf("light", "count-bg"), valueOf("light", "danger"));
+  const count = hue(valueOf("dark", "count-bg"));
+  assert.ok(count !== null && (count >= 340 || count <= 15), `dark --count-bg is red (hue ${count?.toFixed(0)})`);
 });

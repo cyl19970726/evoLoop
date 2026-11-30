@@ -32,7 +32,7 @@ test("focus after a page change: a focus the person already chose stays; otherwi
     // Armed before sign-in: the moment the rail link exists, in the same task as the page's first commit, focus it.
     await page.addInitScript(() => {
       const observer = new MutationObserver(() => {
-        const link = [...document.querySelectorAll("nav a, aside a")].find(anchor => anchor.textContent?.trim() === "智能体") as HTMLElement | undefined;
+        const link = [...document.querySelectorAll("nav a, aside a")].find(anchor => anchor.textContent?.trim() === "团队") as HTMLElement | undefined;
         if (link && document.getElementById("workspace-main")) { link.focus(); (window as unknown as { __focusedAt: number }).__focusedAt = performance.now(); observer.disconnect(); }
       });
       document.addEventListener("DOMContentLoaded", () => observer.observe(document.documentElement, { childList: true, subtree: true }));
@@ -44,9 +44,9 @@ test("focus after a page change: a focus the person already chose stays; otherwi
     await page.waitForTimeout(700); // many frames: the landmark's one move has had every chance to run
     const now = await active(page);
     assert.equal(now.tag, "A", `the link focused at the first commit keeps focus, got ${JSON.stringify(now)}`);
-    assert.equal(now.text, "智能体");
+    assert.equal(now.text, "团队");
     // 2. A page change by link still hands focus to the landmark (the screen-reader behaviour stays).
-    await page.getByRole("link", { name: "任务", exact: true }).first().click();
+    await page.locator("[data-shell=rail]").getByRole("link", { name: "工作", exact: true }).click();
     await page.waitForFunction(() => location.pathname.endsWith("/work"));
     await page.waitForFunction(() => document.activeElement?.id === "workspace-main", null, { timeout: 5000 });
     // 3. And on the next page change by link, the same: the landmark again, once.

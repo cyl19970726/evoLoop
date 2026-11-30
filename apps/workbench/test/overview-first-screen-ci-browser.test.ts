@@ -44,6 +44,7 @@ test("overview first screen: the rows, the counts and the links", { skip }, asyn
   ];
   const open = async (width: number, height: number, mode: "full" | "empty" | "failing" | "allfail" | "multi" | "outcomes" = "full", colorScheme: "light" | "dark" = "light") => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", colorScheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
     await page.route(`${api}/decisions-for-me`, route => mode === "failing" || mode === "allfail" ? route.fulfill({ status: 500, json: { code: "X", message: "boom" } }) : route.fulfill({ json: { items: mode === "full" || mode === "multi" ? decisions : [], observedAt: at(0) } }));
     const loaded = mode === "full" || mode === "multi";
@@ -183,7 +184,8 @@ test("overview first screen: the rows, the counts and the links", { skip }, asyn
   await failing.context().close();
   // The numbers agree: ① (without the stalled row) + ② is what the entry says, and the 待我处理 page's own sections add up to the same.
   const agree = await open(1440, 900);
-  const dot = Number((await agree.locator('a[href$="/inbox"]').filter({ hasText: "待我处理" }).first().innerText()).replace(/\D/g, ""));
+  // The entry reads "待我处理 6，6 件等你处理": the number is the first one.
+  const dot = Number((await agree.locator('a[href$="/inbox"]').filter({ hasText: "待我处理" }).first().innerText()).match(/\d+/)?.[0]);
   const inbox = Number((await agree.locator("[data-overview-block=priority] h2").innerText()).replace(/\D/g, "")) - 1 + await agree.locator("[data-overview-block=use] li").count();
   assert.equal(dot, inbox, "the entry's number is ①'s inbox rows plus ②'s rows");
   await agree.locator('a[href$="/inbox"]').filter({ hasText: "待我处理" }).first().click();

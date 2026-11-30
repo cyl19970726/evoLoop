@@ -145,7 +145,7 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
     return page;
   };
 
-  // M5 at 1440: filter, search and selected row survive 工作 → 智能体 → 工作; the agents' directory search and the
+  // M5 at 1440: filter, search and selected row survive 工作 → 团队 → 工作; the agents' directory search and the
   // document table's search survive the same round trip.
   const page = await open(1440, 900, `/p/${projectId}/work`);
   const main = page.getByRole("main");
@@ -159,8 +159,8 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   const listAddress = pathOf(page);
   assert.match(listAddress, /state=all/);
   assert.match(listAddress, /q=/);
-  await spaces.getByRole("link", { name: "智能体" }).click();
-  await page.getByRole("heading", { name: "智能体", exact: true }).waitFor();
+  await spaces.getByRole("link", { name: "团队" }).click();
+  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
   const agentSearch = page.getByLabel("搜索智能体名称或职责");
   await agentSearch.fill("验收");
   await page.getByRole("region", { name: "智能体目录" }).getByRole("link", { name: /验收智能体/ }).waitFor();
@@ -174,16 +174,16 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   assert.equal(await main.getByRole("button", { name: tasks[2]!.title, exact: true }).getAttribute("aria-pressed"), "true");
   await page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${taskC}"]`).waitFor();
   await shot(page, "shell-1440-01-list-kept");
-  await spaces.getByRole("link", { name: "智能体" }).click();
+  await spaces.getByRole("link", { name: "团队" }).click();
   assert.equal(await page.getByLabel("搜索智能体名称或职责").inputValue(), "验收", "the agents' directory keeps its search");
   await spaces.getByRole("link", { name: "工作" }).click();
   await page.getByRole("heading", { level: 1, name: "任务" }).waitFor();
   // The document table keeps its search across the same round trip.
-  await page.getByRole("navigation", { name: "工作分区" }).getByRole("link", { name: "文档与知识" }).click();
+  await page.getByRole("navigation", { name: "工作分区" }).getByRole("link", { name: "文档", exact: true }).click();
   const documentSearch = page.getByRole("searchbox", { name: "搜索文档" }).first();
   await documentSearch.fill("总图");
-  await spaces.getByRole("link", { name: "智能体" }).click();
-  await page.getByRole("heading", { name: "智能体", exact: true }).waitFor();
+  await spaces.getByRole("link", { name: "团队" }).click();
+  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
   await spaces.getByRole("link", { name: "工作" }).click();
   assert.match(pathOf(page), /\/documents$/);
   assert.equal(await page.getByRole("searchbox", { name: "搜索文档" }).first().inputValue(), "总图");
@@ -196,8 +196,8 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   assert.equal(await main.getByRole("link", { name: "回到总览" }).getAttribute("href"), `/p/${projectId}/overview`);
   assert.equal(await main.getByRole("link", { name: "回到任务" }).getAttribute("href"), `/p/${projectId}/work`);
   await shot(page, "shell-1440-02-not-found");
-  await spaces.getByRole("link", { name: "智能体" }).click();
-  await page.getByRole("heading", { name: "智能体", exact: true }).waitFor();
+  await spaces.getByRole("link", { name: "团队" }).click();
+  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
   assert.match(await spaces.getByRole("link", { name: "工作" }).getAttribute("href") ?? "", /\/documents$/, "the wrong address is not where 工作 reopens");
   await go(page, `/p/${projectId}/task/${taskA}`);
   await main.getByRole("link", { name: "回到任务" }).click();

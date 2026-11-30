@@ -76,7 +76,8 @@ async function settle(page, inflight, quiet = 400, limit = 6000) {
 
 async function shoot(scene, shot) {
   const context = await browser.newContext({ viewport: viewports[shot.width], deviceScaleFactor: 1, locale: "zh-CN",
-    timezoneId: "Asia/Shanghai", colorScheme: "light", reducedMotion: "reduce" });
+    timezoneId: "Asia/Shanghai", colorScheme: "dark", reducedMotion: "reduce" });
+  // The pictures show what a first visit shows: the app's default theme, 深色 (DEC-058). Nothing is stored, so the app decides, not colorScheme.
   context.setDefaultTimeout(15000);
   await context.clock.setFixedTime(NOW);
   await context.addInitScript(style => {
@@ -101,7 +102,8 @@ async function shoot(scene, shot) {
     await scene.ready(page);
     await settle(page, inflight);
     if (shot.drawer) {
-      await page.getByRole("button", { name: "展开右栏" }).click();
+      // Most pages open it with 展开右栏; an agent's page with 会话详情 in its header (`drawerButton`).
+      await page.getByRole("button", { name: scene.drawerButton ?? "展开右栏", exact: true }).filter({ visible: true }).first().click();
       // Below 1100px the right column opens as a sheet (role dialog): from the right, or from the bottom below 760px.
       await page.getByRole("dialog", { name: "右栏" }).waitFor();
       await settle(page, inflight);

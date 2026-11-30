@@ -44,12 +44,12 @@ async function scenario(policy: Record<string, number>, t: { after: (fn: () => u
   const fixture = await startFixtureServer(current); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" })).newPage();
-  await page.goto(`${fixture.base}/p/${projectId}/overview`);
+  await page.goto(`${fixture.base}/p/${projectId}/documents`);
   await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
-  await page.getByRole("heading", { name: "项目总览", exact: true }).first().waitFor();
+  await page.getByRole("heading", { name: "过程文档", exact: true }).first().waitFor();
   for (const n of [2, 3, 4]) { await unlink(current); await symlink(dists[n - 1]!, current); } // three releases while the tab stays open
-  await page.getByRole("button", { name: "运转" }).click(); // 日程 sits in the folded 运转 group
-  await page.getByText("日程", { exact: true }).filter({ visible: true }).first().click();
+  // 日程 is a section of 工作, beside 文档: a page this tab has not visited, so its code is fetched now.
+  await page.getByRole("navigation", { name: "工作分区" }).getByRole("link", { name: "日程", exact: true }).click();
   await page.waitForTimeout(2500);
   const heading = await page.getByRole("heading", { level: 1 }).filter({ visible: true }).first().textContent().catch(() => null);
   return { heading, chunkFailed: await page.locator("[data-chunk-failed]").count(), carried };

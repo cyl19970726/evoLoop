@@ -31,6 +31,7 @@ test("overview finish: 每日简报 entry, phase links on the organisation line,
     impact: sessionIds.map(sessionId => ({ sessionId, gatePhase: null, blockedByQuotaFailure: true, queuedMessages: 0 })), queuedMessages: 0 }] });
   const open = async (width: number, height: number, options: { briefs?: Json[]; holds?: Json; path?: string; scheme?: "light" | "dark" } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", colorScheme: options.scheme ?? "light" });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
     if (options.briefs) await page.route(`${api}/documents?*`, async route => {
       const url = new URL(route.request().url());

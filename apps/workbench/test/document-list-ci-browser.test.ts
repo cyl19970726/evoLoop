@@ -23,6 +23,7 @@ test("document list: order, server filters, search and the address", { skip }, a
   const errors: string[] = [];
   const open = async (width: number, height: number, path = "documents", colorScheme: "light" | "dark" = "light") => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", colorScheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
     const requests: string[] = [];
     page.on("request", request => { const url = new URL(request.url()); if (url.pathname.endsWith(`/projects/${projectId}/documents`)) requests.push(url.search); });

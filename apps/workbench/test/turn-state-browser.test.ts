@@ -91,6 +91,7 @@ test("an ended Turn does not show its tool as running, whether it completed, fai
 
   const open = async (width: number, height: number, scheme: "light" | "dark" = "light") => {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
     await page.goto(`${base}/p/${projectId}/sessions?session=${encodeURIComponent(sessionKey)}&tab=activity`);
@@ -158,6 +159,7 @@ test("rows of one interrupted Turn: completed, failed, unconfirmed, pending, sta
   const names: Record<string, string> = { unknown: "结果未确认", completed: "已完成", failed: "失败", pending: "待处理", running: "进行中", stale: "上次进行中，当前待核对" };
   for (const [w, h, scheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"], [390, 844, "dark"]] as const) {
     const context = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
     await page.goto(`${base}/p/${projectId}/sessions?session=${encodeURIComponent(sessionKey)}&tab=activity`);

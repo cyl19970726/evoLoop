@@ -375,7 +375,7 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
     return () => { document.removeEventListener("click", beforeLink, true); window.removeEventListener("scroll", onScroll); window.removeEventListener("pagehide", remember); };
   }, [key, positionKey]);
   const { projectId, token } = context;
-  // 统筹安排 is the agents space's page while no agent is selected: the same content at `/sessions` and at its older address `/arrangement`.
+  // 统筹安排 (团队 › 统筹安排) is `/arrangement`; `/sessions` with no agent selected shows the same content.
   const arrangementPage = () => <ArrangementPage context={context} refresh={refresh} flow={({ leaderSessionId, active: shown }) => <FlowPage token={token} projectId={projectId} leaderSessionId={leaderSessionId} active={shown} />} operations={<ArrangementOperations context={context} refresh={refresh} />} />;
   function page(r: Route, active: boolean) {
     // An id written short in the address (Task 5eb93990) is looked up before any page reads it; a page in the background looks nothing up.

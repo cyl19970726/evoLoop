@@ -189,13 +189,15 @@ function ConversationSample() {
 }
 
 export default function UiSamplesPage() {
-  const [theme, setTheme] = React.useState<Theme>("light");
+  // Starts in the theme the page already has (the app's own preference), so opening the samples does not flash to the other one.
+  const [theme, setTheme] = React.useState<Theme>(() => typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? "dark" : "light");
   const [selected, setSelected] = React.useState(sampleTasks[0].id);
 
   React.useEffect(() => {
     // The sample's own switch wins while the page is open; leaving applies the formal preference again (shared/theme.ts).
     const release = claimThemeForSample();
     document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;   // native controls and scrollbars follow the sample's switch too
     return release;
   }, [theme]);
 
@@ -218,7 +220,7 @@ export default function UiSamplesPage() {
         </header>
 
         <main className="mx-auto flex max-w-[1080px] flex-col gap-4 px-4 pb-16 pt-2 md:px-8">
-          <Section title="按钮与输入" note="主按钮（墨绿实底）每屏最多一个，次要按钮是描边；按钮是 4px 圆角，文字链接、可选中的行和页签不是按钮">
+          <Section title="按钮与输入" note="主按钮（实底：浅色墨绿、深色蓝）每屏最多一个，次要按钮是描边；按钮是 10px 圆角，文字链接、可选中的行和页签不是按钮">
             <Row label="按钮">
               <Button variant="primary">通过验收</Button>
               <Button>退回返工</Button>
