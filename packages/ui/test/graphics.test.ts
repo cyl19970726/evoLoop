@@ -86,6 +86,12 @@ test("AgentAvatar: the duty in the ground, the layer in the shape, the state in 
   assert.match(marks[0]!, /rounded-full" style="width:9px;height:9px;right:-2px;bottom:-2px;background-color/);
   assert.match(marks[1]!, /rotate-45 rounded-\(--radius-unit\)" style="width:7px;height:7px;right:-1px;bottom:-1px;background-color/);
   assert.match(marks[2]!, /rounded-full ground-fill border-2" style="width:9px;height:9px;right:-2px;bottom:-2px;border-color/);
+  // The smallest avatars (under 24px): the diamond keeps sharp corners there, or it could not be told from the dot. Larger ones are as before.
+  const small = (["running", "waiting", "idle"] as const).map(presence => html(h(AgentAvatar, { seed: "a", presence, size: 18 })).match(/<span aria-hidden="true" data-presence[^>]*>/)![0]);
+  assert.match(small[0]!, /class="ground-ring absolute box-border rounded-full" style="width:7px;height:7px;right:-2px;bottom:-2px;background-color/);
+  assert.match(small[1]!, /class="ground-ring absolute box-border rotate-45" style="width:6px;height:6px;right:-1\.5px;bottom:-1\.5px;background-color/);
+  assert.match(small[2]!, /rounded-full ground-fill border-2" style="width:7px;height:7px;right:-2px;bottom:-2px;border-color/);
+  assert.match(html(h(AgentAvatar, { seed: "a", presence: "waiting", size: 24 })), /rotate-45 rounded-\(--radius-unit\)" style="width:7px;height:7px/, "from 24px up the diamond is as it was");
   assert.match(html(h(AgentAvatar, { seed: "a", presence: "waiting", presenceLabel: "等你回答", label: "需求" })), /aria-label="需求，等你回答"/);
   // The ring of the mark takes the colour of the surface behind the avatar.
   assert.match(html(h(AgentAvatar, { seed: "a", presence: "running", ground: "card", size: 36 })), /--figure-ground:var\(--surface-raised\);width:36px;height:36px/);
@@ -131,21 +137,25 @@ test("Ring: a share of a whole with its reading in words; no reading, a number t
   assert.match(ring, /<circle cx="40" cy="40" r="32" stroke="var\(--border-strong\)" stroke-width="8"><\/circle>/, "the track");
   assert.match(ring, /pathLength="100" stroke-width="8" stroke-linecap="round" transform="rotate\(-90 40 40\)" class="tone-stroke glow-arc figure-move-arc figure-arc" style="stroke-dasharray:62 100"/, "the arc starts at twelve o'clock; its length is a style, so a new reading is a transition from the last one");
   assert.match(ring, /<span aria-hidden="true"[^>]*font-numeric[^>]*style="font-size:22px">62%<\/span>/);
-  assert.equal(count(html(h(Ring, { percent: 0, label: "还没用" })), /figure-arc/g), 0, "zero draws the track alone");
+  // Zero: the arc is there at no length and hidden, not taken out, so that a reading coming back from zero moves there from zero.
+  const zero = html(h(Ring, { percent: 0, label: "还没用" }));
+  assert.match(zero, /<circle data-empty="" cx="40" cy="40" r="32" pathLength="100"[^>]*class="tone-stroke glow-arc figure-move-arc figure-arc" style="stroke-dasharray:0 100">/);
+  assert.match(zero, />0%<\/span>/);
+  assert.doesNotMatch(ring, /data-empty/, "an arc with a length is shown");
   assert.match(html(h(Ring, { percent: 50, label: "一半", size: 56 }, "3/6")), /style="font-size:14px">3\/6</, "the middle can be given, and scales with the ring");
   // Out of range: the arc cannot pass a full turn, and the number still says the reading, as the label does.
   const over = html(h(Ring, { percent: 140, label: "上下文已用 140%，超出上限" }));
   assert.match(over, /stroke-dasharray:100 100/);
   assert.match(over, />140%<\/span>/, "the middle and the label say the same thing");
   const under = html(h(Ring, { percent: -5, label: "负数" }));
-  assert.equal(count(under, /figure-arc/g), 0); assert.match(under, />-5%<\/span>/);
+  assert.match(under, /data-empty=""[^>]*style="stroke-dasharray:0 100"/); assert.match(under, />-5%<\/span>/);
   // No reading. NaN (0 divided by 0) and Infinity are not readings either, and are never printed.
   for (const percent of [null, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
     const none = html(h(Ring, { percent, label: "上下文用量还没有读到" }));
     assert.match(none, /aria-label="上下文用量还没有读到"/);
     assert.match(none, /stroke="var\(--figure-rest\)" stroke-width="2" stroke-dasharray="4 4"/, `${percent}: a dashed ring that shows on every surface`);
     assert.match(none, />—<\/span>/);
-    assert.doesNotMatch(none, /NaN|Infinity|\d%|figure-arc|border-strong/, `${percent} is not drawn as a reading`);
+    assert.doesNotMatch(none, /NaN|Infinity|\d%|figure-arc|figure-move-arc|border-strong/, `${percent} is not drawn as a reading: no arc at all, not one of no length`);
   }
 });
 
@@ -166,7 +176,7 @@ test("Meter and DayBars: usage against a limit and across the last days, today l
   assert.equal(count(bars, /figure-grow-y/g), 7);
   assert.equal(count(bars, /data-now=""/g), 1);
   assert.equal(count(bars, /bg-figure-rest/g), 6, "the other days are the colour of a figure's unlit part, not of a track");
-  assert.match(bars, /<span class="[^"]*tone-fill glow-now" data-now="" style="height:50%;animation-delay:180ms"><\/span><\/span>$/, "the last column is today: lit, and half of the tallest");
+  assert.match(bars, /<span class="[^"]*tone-fill glow-now" style="height:50%;animation-delay:180ms" data-now=""><\/span><\/span>$/, "the last column is today: lit, and half of the tallest");
   assert.match(bars, /style="height:100%;animation-delay:90ms"/, "the tallest column fills the height; columns start 30ms apart");
   assert.equal(count(html(h(DayBars, { values: [1, 2], current: null, label: "两天" })), /data-now/g), 0);
   assert.match(html(h(DayBars, { values: [50], max: 200, label: "对着上限" })), /height:25%/);
@@ -181,13 +191,15 @@ test("Meter and DayBars: usage against a limit and across the last days, today l
   assert.match(gap, /height:100%/);
   assert.doesNotMatch(gap, /NaN/);
   assert.match(html(h(DayBars, { values: [10, 20], max: Number.NaN, label: "上限算不出来" })), /height:50%[\s\S]*height:100%/, "a limit that is not a number is ignored");
+  // Numbers are said to two places at most: the sum of 0.1 and 0.2 is 0.3, not a tail of digits.
+  assert.match(html(h(DayBars, { values: [0.1 + 0.2, 1 / 3, 12, 2.5], label: "小数" })), /aria-label="小数：0\.3、0\.33、12、2\.5"/);
 });
 
 test("StackedBar and UnitGrid: a total split between several, and a count of few", () => {
   const states = html(h(StackedBar, { label: "9 个智能体的状态", legend: true,
     segments: [{ value: 4, tone: "running", label: "运行中" }, { value: 1, tone: "waiting", label: "等你" }, { value: 4, tone: "idle", label: "空闲" }] }));
   assert.match(states, /<span role="img" aria-label="9 个智能体的状态：运行中 4、等你 1、空闲 4" class="[^"]*h-3 gap-0\.5[^"]*">/, "each part's name and number are in the spoken name");
-  assert.match(states, /class="figure-move-x figure-grow-x tone-fill" data-tone="running" style="--tone:var\(--running\);width:44\.4444[0-9]*%"/);
+  assert.match(states, /class="figure-move-x figure-grow-x tone-fill" style="--tone:var\(--running\);width:44\.4444[0-9]*%" data-tone="running"/);
   assert.match(states, /<b class="[^"]*font-numeric[^"]*">4<\/b>运行中/, "the legend prints each number and name");
   const partial = html(h(StackedBar, { label: "用量（万）", total: 800, segments: [{ value: 86, tone: "blue" }, { value: 0, tone: "sky" }, { value: 64, tone: "violet" }] }));
   assert.match(partial, /aria-label="用量（万）：86、0、64"/);
@@ -195,16 +207,28 @@ test("StackedBar and UnitGrid: a total split between several, and a count of few
   assert.equal(count(partial, /figure-grow-x/g), 2, "a segment of zero is not drawn");
   assert.doesNotMatch(partial, /<b/, "no legend unless asked");
   const span = html(h(StackedBar, { thin: true, label: "试行，单位天", segments: [{ value: 14, tone: "idle", label: "到回看日" }, { value: 5, tone: "waiting", overdue: true, label: "已过回看日" }] }));
-  assert.match(span, /aria-label="试行，单位天：到回看日 14、已过回看日 5" class="[^"]*h-2"/);
-  assert.match(span, /class="figure-move-x figure-grow-x overdue-bar" data-tone="overdue"/, "the stretch past the date is stripes");
+  assert.match(span, /aria-label="试行，单位天：到回看日 14、已过回看日 5" class="[^"]*h-2[^"]*"/);
+  assert.match(span, /class="figure-move-x figure-grow-x overdue-bar" style="[^"]*" data-tone="overdue"/, "the stretch past the date is stripes");
   assert.match(html(h(StackedBar, { label: "没有", segments: [] })), /<span role="img" aria-label="没有" class="[^"]*"><\/span>/, "nothing to split is an empty track");
   // A part that is not a number takes no room and is said and printed as no reading; the other parts are still drawn.
   const broken = html(h(StackedBar, { label: "用量", legend: true, segments: [{ value: 30, tone: "blue", label: "功能开发" }, { value: Number.NaN, tone: "violet", label: "文档与架构" }, { value: null, tone: "teal", label: "CI/CD 优化" }, { value: 10, tone: "amber", label: "方案审阅" }] }));
-  assert.match(broken, /aria-label="用量：功能开发 30、文档与架构 无读数、CI\/CD 优化 无读数、方案审阅 10"/);
+  assert.match(broken, /aria-label="用量：功能开发 30、文档与架构 无读数、CI\/CD 优化 无读数、方案审阅 10（2 项没有读数）"/, "the spoken name says how many parts are not counted");
   assert.equal(count(broken, /figure-grow-x/g), 2);
   assert.match(broken, /width:75%[\s\S]*width:25%/);
   assert.equal(count(broken, /<b class="[^"]*">—<\/b>/g), 2);
   assert.doesNotMatch(broken, /NaN/);
+  // The parts that were read must not look like the whole: after them a dashed gap, cut into the bar, says something is not counted.
+  assert.match(broken, /data-tone="amber"><\/span><span data-missing="" class="ground-fill box-border w-3 flex-none border border-dashed border-figure-rest"><\/span><\/span>/);
+  assert.equal(count(states + partial + span, /data-missing/g), 0, "no gap when every part was read");
+  // Every part unread is no reading of the whole: a dashed bar, not the solid empty track that parts of zero give.
+  const unread = html(h(StackedBar, { label: "用量", legend: true, segments: [{ value: null, tone: "blue", label: "功能开发" }, { value: Number.NaN, tone: "violet", label: "文档与架构" }] }));
+  assert.match(unread, /<span role="img" aria-label="用量：功能开发 无读数、文档与架构 无读数（2 项没有读数）" data-unread="" class="[^"]*border border-dashed border-figure-rest">/);
+  assert.doesNotMatch(unread.match(/<span role="img"[^>]*>/)![0], /bg-line-strong/);
+  assert.equal(count(unread, /figure-grow-x|data-missing/g), 0);
+  const zeros = html(h(StackedBar, { label: "用量", segments: [{ value: 0, tone: "blue" }, { value: 0, tone: "violet" }] }));
+  assert.match(zeros, /aria-label="用量：0、0" class="[^"]*bg-line-strong">/, "all zero is a reading: a solid, empty track");
+  assert.doesNotMatch(zeros, /data-unread|border-dashed/);
+  assert.match(html(h(StackedBar, { label: "小数", legend: true, segments: [{ value: 0.1 + 0.2, tone: "blue", label: "甲" }] })), /aria-label="小数：甲 0\.3"[\s\S]*>0\.3<\/b>甲/);
   assert.match(html(h(StackedBar, { label: "上限算不出来", total: Number.NaN, segments: [{ value: 1, tone: "blue" }, { value: 3, tone: "sky" }] })), /width:25%[\s\S]*width:75%/, "a limit that is not a number is ignored");
 
   const units = html(h(UnitGrid, { total: 24, filled: 6, label: "24 项未关闭任务里 6 项在推进" }));
@@ -265,9 +289,9 @@ test("Steps: done, in progress and to come, said in words; only the step in prog
 });
 
 test("TimeAxis: dates placed against today; the current one glows; a flagged one has its own shape; the figure is described in words", () => {
-  const marks = [{ at: 4, label: "12-02", current: true }, { at: 9, label: "12-07" }, { at: 11, label: "12-09", tone: "waiting" as const, flagged: true }, { at: 18, label: "12-16" }];
-  const axis = html(h(TimeAxis, { start: 0, end: 18, today: 0, marks, label: "时间线：今天 11-28，四个里程碑，12-09 那个没人在推" }));
-  assert.match(axis, /^<div role="img" aria-label="时间线：今天 11-28，四个里程碑，12-09 那个没人在推" data-figure="time-axis"/);
+  const marks = [{ at: 4, label: "12-02", current: true }, { at: 9, label: "12-07" }, { at: 11, label: "12-09", tone: "waiting" as const, flagged: "没人在推" }, { at: 18, label: "12-16" }];
+  const axis = html(h(TimeAxis, { start: 0, end: 18, today: 0, marks, label: "时间线：今天 11-28，四个里程碑" }));
+  assert.match(axis, /^<div role="img" aria-label="时间线：今天 11-28，四个里程碑；12-09 没人在推" data-figure="time-axis"/, "what a flagged mark means is in the spoken name, said by the figure itself");
   assert.match(axis, /<span data-mark="today" class="[^"]*" style="left:0%"><span class="[^"]*">今天<\/span><span class="rotate-45[^"]*bg-foreground/, "today is a diamond in the text colour");
   assert.match(axis, /data-mark="current" style="--tone:var\(--role-blue\);left:22\.2222[0-9]*%"/);
   // Not by colour alone: the milestone nobody is working towards is amber and a square, where the others are circles.
@@ -285,6 +309,15 @@ test("TimeAxis: dates placed against today; the current one glows; a flagged one
   const unplaced = html(h(TimeAxis, { start: 0, end: 18, today: Number.NaN, marks: [{ at: Number.NaN, label: "没有日期" }, { at: 9, label: "12-07" }], label: "其中一个读不到" }));
   assert.equal(count(unplaced, /data-mark=/g), 1);
   assert.doesNotMatch(unplaced, /NaN|没有日期|data-mark="today"/);
+  assert.doesNotMatch(html(h(TimeAxis, { start: 0, end: 18, marks: [{ at: Number.NaN, label: "12-09", flagged: "没人在推" }], label: "没画出来的不说" })), /没人在推/, "a mark that is not drawn is not described");
+  // Ends that are not numbers are no reading of the span: a dashed line with nothing on it, said so, instead of today and every date piled at the start.
+  for (const [start, end] of [[Number.NaN, 18], [0, Number.NaN], [Number.NEGATIVE_INFINITY, 18], [0, Number.POSITIVE_INFINITY]] as const) {
+    const bare = html(h(TimeAxis, { start, end, today: 0, marks, label: "里程碑时间线" }));
+    assert.match(bare, /^<div role="img" aria-label="里程碑时间线：时间范围没有读到" data-figure="time-axis" data-unread=""/, `${start} to ${end}`);
+    assert.match(bare, /border-t-2 border-dashed border-figure-rest/);
+    assert.equal(count(bare, /data-mark=/g), 0, `${start} to ${end}: nothing is placed`);
+    assert.doesNotMatch(bare, /NaN|left:|没人在推|bg-line-strong/);
+  }
 });
 
 test("Timeline: who did what in order; the event in progress is the one mark that turns", () => {
@@ -330,9 +363,18 @@ test("a figure grows from zero once: the growth class is dropped after it has pl
     const growBlock = css.match(new RegExp(`@utility ${grow} \\{([^}]*)\\}`))?.[1] ?? "", moveBlock = css.match(new RegExp(`@utility ${move} \\{([^}]*)\\}`))?.[1] ?? "";
     assert.match(growBlock, new RegExp(`animation: ${grow} var\\(${duration}\\)`), `${grow}: the first appearance grows from zero`);
     assert.doesNotMatch(growBlock, /transition/, `${grow} carries the growth only`);
-    assert.match(moveBlock, new RegExp(`^\\s*transition: ${property} var\\(${duration}\\) var\\(--ease-out\\);\\s*$`), `${move}: a new reading moves ${property} from the last value, in the same time`);
+    assert.match(moveBlock, new RegExp(`^\\s*transition: ${property} var\\(${duration}\\) var\\(--ease-out\\)(, opacity var\\(--duration-grow-long\\) step-start)?;\\s*$`), `${move}: a new reading moves ${property} from the last value, in the same time`);
   }
   assert.match(css, /prefers-reduced-motion: reduce\) \{[^}]*animation: none; \}\s*\.figure-move-x, \.figure-move-y, \.figure-move-arc \{ transition: none; \}/, "减少动态效果 stops both");
+  // A reading that changes in the same update that moves its row: the node is settled at the old reading before it gets the new one,
+  // or the browser, which has no style to move a moved node from, would put it at the new reading at once.
+  assert.match(figures, /useLayoutEffect\(\(\) => \{\s*if \(shown === value\) return;\s*if \(ref\.current\) void getComputedStyle\(ref\.current\)\.opacity;\s*setShown\(value\);/);
+  for (const part of ["Stretch", "Column", "Arc"]) assert.match(figures, new RegExp(`function ${part}\\([\\s\\S]*?const shown = useSettled\\(ref, (extent|length)\\);`), `${part} moves this way`);
+  // A ring's arc stays in the tree at zero and comes back by moving; taken out, it would come back already at its length.
+  assert.match(figures, /\{value !== null && <Arc length=\{clamp\(value\)\} \/>\}/);
+  assert.match(css, /\.figure-move-arc\[data-empty\] \{ opacity: 0; transition-timing-function: var\(--ease-out\), step-end; \}/, "an arc of no length hides once it has shrunk, and shows again at once");
+  // 减少动态效果: a square that lights up with nothing playing counts as popped, so turning the setting off later starts no pop.
+  assert.match(figures, /if \(ref\.current && getComputedStyle\(ref\.current\)\.animationName === "none"\) setPopped\(true\);/);
   // Server-side or static rendering has no effects and no events: the markup carries the reading itself, with the growth class still on.
   assert.match(html(h(Meter, { percent: 43, label: "静态渲染" })), /figure-grow-x[^"]*" style="width:43%"/);
 });

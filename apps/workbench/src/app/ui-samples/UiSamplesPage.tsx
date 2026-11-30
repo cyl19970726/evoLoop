@@ -297,7 +297,7 @@ function ChipSample() {
 const readings = [
   { context: 62, contextUsed: "12.4", near: 91, quota: 39, tokens: 86, usage: 43, days: [35, 58, 46, 88, 70, 30, 43], states: [4, 1, 4], total: 310, moving: 6, overdue: 7, late: 5,
     byDuty: [86, 64, 52, 40, 30, 18, 12, 8] },
-  { context: 78, contextUsed: "15.6", near: 96, quota: 55, tokens: 124, usage: 62, days: [58, 46, 88, 70, 30, 43, 62], states: [5, 0, 4], total: 420, moving: 9, overdue: 5, late: 6,
+  { context: 78, contextUsed: "15.6", near: 96, quota: 0, tokens: 124, usage: 62, days: [58, 46, 88, 70, 30, 43, 62], states: [5, 0, 4], total: 420, moving: 9, overdue: 5, late: 6,
     byDuty: [124, 70, 81, 46, 30, 35, 22, 12] },
 ] as const;
 const duties: { tone: Tone; label: string }[] = [
@@ -326,7 +326,7 @@ function FigureSample() {
       <Cell caption="快满时换成等待色" className="items-center">
         <Ring percent={now.near} tone="waiting" label={`上下文已用 ${now.near}%，接近上限`} />
       </Cell>
-      <Cell caption="小一号，放进表格或卡片角上" className="items-center">
+      <Cell caption="小一号，放进表格或卡片角上。读数落到 0 再回来时，弧从零移过去，不是直接跳到位" className="items-center">
         <Ring percent={now.quota} size={56} tone="teal" label={`今天的额度用了 ${now.quota}%`} />
       </Cell>
       <Cell caption="没有读数：虚线，不画成 0%" className="items-center">
@@ -386,6 +386,11 @@ function FigureSample() {
           <span className="min-w-0 flex-1 text-text-secondary">在推进的任务数还没有读到</span>
           <UnitGrid total={24} filled={null} label="24 项未关闭任务，在推进的个数还没有读到" />
         </span>
+        <span className="text-text-secondary">堆叠条里有一段没有读数：其余的段后面留一个虚线缺口，不让它们看起来就是全部；每一段都没有读数时整条是虚线</span>
+        <StackedBar legend label="今天的用量按职责分，单位万 token"
+          segments={[{ value: 86, tone: "blue", label: "功能开发" }, { value: null, tone: "violet", label: "文档与架构" }, { value: 52, tone: "teal", label: "CI/CD 优化" }]} />
+        <StackedBar label="今天的用量按职责分，单位万 token"
+          segments={[{ value: null, tone: "blue", label: "功能开发" }, { value: Number.NaN, tone: "violet", label: "文档与架构" }]} />
       </Cell>
     </div>
   </>;
@@ -393,7 +398,7 @@ function FigureSample() {
 
 const taskSteps = [{ label: "承接", note: "已接受" }, { label: "进行", note: "现在" }, { label: "交付", note: "还没有" }, { label: "验收", note: "等交付" }];
 const milestoneMarks = [
-  { at: 4, label: "12-02", current: true }, { at: 9, label: "12-07" }, { at: 11, label: "12-09", tone: "waiting" as const, flagged: true },
+  { at: 4, label: "12-02", current: true }, { at: 9, label: "12-07" }, { at: 11, label: "12-09", tone: "waiting" as const, flagged: "没人在推" },
   { at: 16, label: "12-14" }, { at: 18, label: "12-16" },
 ];
 
@@ -417,13 +422,15 @@ function ProgressSample() {
     </div>
     <Cell caption="横向时间线：菱形是今天，发光的是当前的里程碑，琥珀色的方块是没人在推的">
       <div className="overflow-x-auto"><div className="min-w-[560px] pb-1 pt-2">
-        <TimeAxis start={0} end={18} today={0} marks={milestoneMarks} label="时间线：今天 11-28，五个里程碑分别在 12-02、12-07、12-09、12-14、12-16 到期，当前是 12-02，12-09 那个没人在推" />
+        <TimeAxis start={0} end={18} today={0} marks={milestoneMarks} label="时间线：今天 11-28，五个里程碑分别在 12-02、12-07、12-09、12-14、12-16 到期，当前是 12-02" />
       </div></div>
     </Cell>
     <div className="grid gap-4 md:grid-cols-2">
       <Cell caption="窄屏款：只留首尾和当前的日期">
-        <TimeAxis compact start={0} end={18} today={0} label="时间线：今天到 12-16，五个里程碑，当前是 12-02，12-09 那个没人在推"
+        <TimeAxis compact start={0} end={18} today={0} label="时间线：今天到 12-16，五个里程碑，当前是 12-02"
           marks={milestoneMarks.map((mark, index) => ({ ...mark, hideLabel: !mark.current && index !== milestoneMarks.length - 1 }))} />
+        <TimeAxis compact start={Number.NaN} end={18} today={0} marks={milestoneMarks} label="里程碑时间线" />
+        <span className="text-caption text-muted-foreground">下面一条是时间范围没有读到：画成虚线，不摆任何日期</span>
       </Cell>
       <Cell caption="纵向时间线：谁做了什么。正在进行的一步是转动的标记">
         <Timeline label="进展" items={[
@@ -477,6 +484,14 @@ function IdentitySample() {
       <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="waiting" />等你</span>
       <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="blocked" />受阻</span>
       <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="idle" />空闲</span>
+    </Row>
+    <Row label="最小一档">
+      {(["running", "waiting", "idle"] as const).map(presence => (
+        <span key={presence} className="inline-flex items-center gap-1.5 text-label text-text-secondary">
+          <AgentAvatar seed="agent-dev-1" tone="blue" presence={presence} ground="panel" size={18} label="功能开发" />{presenceWords[presence]}
+        </span>
+      ))}
+      <span className="text-label text-muted-foreground">18 像素：菱形不加圆角，和圆点分得开</span>
     </Row>
     <Row label="尺寸">
       {[18, 24, 28, 36, 56].map(size => <AgentAvatar key={size} seed="agent-arch-1" tone="violet" presence={size >= 24 ? "running" : undefined} ground="panel" size={size} label={`文档与架构，${size} 像素`} />)}

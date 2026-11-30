@@ -60,7 +60,10 @@
 @utility figure-pop { animation: figure-pop var(--duration-slow) var(--ease-out) both; }
 @utility figure-move-x { transition: width var(--duration-grow) var(--ease-out); }
 @utility figure-move-y { transition: height var(--duration-grow-short) var(--ease-out); }
-@utility figure-move-arc { transition: stroke-dasharray var(--duration-grow-long) var(--ease-out); }
+@utility figure-move-arc { transition: stroke-dasharray var(--duration-grow-long) var(--ease-out), opacity var(--duration-grow-long) step-start; }
+/* An arc of no length stays in the tree, hidden, so that a reading coming back from zero moves there from zero. Its round end
+   would show as a dot at zero, so it is hidden there: only once it has shrunk (step-end), and shown again at once (step-start). */
+.figure-move-arc[data-empty] { opacity: 0; transition-timing-function: var(--ease-out), step-end; }
 
 /* The only two motions that keep going: the dot of something running, and the mark of the step in progress. */
 @keyframes live-pulse {

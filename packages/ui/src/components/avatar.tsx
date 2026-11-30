@@ -97,7 +97,7 @@ function shade(hex: string): string {
   return `#${[1, 3, 5].map((offset, index) => Math.round(Number.parseInt(hex.slice(offset, offset + 2), 16) * 0.5 + (deep[index] as number) * 0.5).toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** Where an agent stands right now, shown as a dot at the avatar's lower right. */
+/** Where an agent stands right now, shown as a mark at the avatar's lower right. */
 export type AgentPresence = "running" | "waiting" | "idle";
 const presenceColors: Record<AgentPresence, string> = { running: "var(--running)", waiting: "var(--warning)", idle: "var(--idle)" };
 const presenceNames: Record<AgentPresence, string> = { running: "运行中", waiting: "等你", idle: "空闲" };
@@ -113,7 +113,9 @@ export type AvatarShape = "circle" | "square";
 
 // The square's corner on the 40 grid: 9px at the 28px the canvas draws it.
 const squareCorner = 12.9;
-const dotSize = (size: number) => (size >= 44 ? 11 : size >= 24 ? 9 : 7);
+// How wide the state mark is, by the size of the avatar; the smallest avatars (under 24px) get the smallest.
+const smallestMark = 7;
+const markSize = (size: number) => (size >= 44 ? 11 : size >= 24 ? 9 : smallestMark);
 
 function Hair({ style, color }: { style: HairStyle; color: string }) {
   const fringe = "M11.6 17.4c.6-4.9 4-7.7 8.4-7.7 4.6 0 7.8 2.8 8.4 7.7-2.4-2.3-5.2-3.7-8.6-3.7-3.2 0-6 1.2-8.2 3.7z";
@@ -144,11 +146,11 @@ export interface AgentAvatarProps {
   tone?: RoleTone | "ink" | undefined;
   /** `square` for a system-layer agent, `circle` (the default) for a business-layer one. */
   shape?: AvatarShape | undefined;
-  /** A dot at the lower right: 运行中 (blue), 等你 (amber) or 空闲 (grey). It is read out with the name, or on its own when there is no label. */
+  /** A mark at the lower right: 运行中 (a blue dot), 等你 (an amber diamond) or 空闲 (a grey ring). It is read out with the name, or on its own when there is no label. */
   presence?: AgentPresence | undefined;
-  /** The words for the dot when 运行中, 等你 or 空闲 do not fit. */
+  /** The words for the mark when 运行中, 等你 or 空闲 do not fit. */
   presenceLabel?: string | undefined;
-  /** The surface the avatar sits on, so the dot's ring matches it. The rails (`shell`) by default. */
+  /** The surface the avatar sits on, so the ring around the mark matches it. The rails (`shell`) by default. */
   ground?: Ground | undefined;
   /** Pixel size: 16–24 in flows and tables, 30 in rails, 32–40 in headers. */
   size?: number | undefined;
@@ -157,7 +159,7 @@ export interface AgentAvatarProps {
   className?: string | undefined;
 }
 
-/** A cartoon avatar for an agent: its duty in the ground colour, its layer in the shape, its state in the dot. */
+/** A cartoon avatar for an agent: its duty in the ground colour, its layer in the shape, its state in the mark at its corner. */
 export function AgentAvatar({ seed, roleSeed, look, tone, shape = "circle", presence, presenceLabel, ground = "shell", size = 30, label, className }: AgentAvatarProps) {
   const clipId = React.useId();
   const derived = look ?? avatarLook(seed, roleSeed);
@@ -191,18 +193,20 @@ export function AgentAvatar({ seed, roleSeed, look, tone, shape = "circle", pres
     </svg>
   );
   if (!presence) return figure;
-  const dot = dotSize(size);
+  const dot = markSize(size);
   const mark = presenceShapes[presence];
-  // A diamond is a square turned on its corner: drawn a little smaller, so corner to corner it is as wide as the dot.
+  // A diamond is a square turned on its corner: drawn a little smaller, so corner to corner it is about as wide as the dot.
+  // On the smallest avatars (under 24px) that leaves too few pixels to tell it from the dot, so there its corners stay sharp.
+  const small = dot === smallestMark;
   const side = mark === "diamond" ? Math.round(dot * 0.8) : dot;
   const inset = -2 + (dot - side) / 2;
-  // The dot says something the picture does not, so it always has words: with the name when there is a label, alone otherwise.
+  // The mark says something the picture does not, so it always has words: with the name when there is a label, alone otherwise.
   return (
     <span className={cn("relative inline-flex shrink-0", className)} style={groundStyle(ground, { width: size, height: size })}
       {...(label ? { role: "img", "aria-label": `${label}，${state}` } : {})}>
       {figure}
       <span aria-hidden="true" data-presence={presence} data-mark={mark}
-        className={cn("ground-ring absolute box-border", mark === "diamond" ? "rotate-45 rounded-(--radius-unit)" : "rounded-full", mark === "ring" && "ground-fill border-2")}
+        className={cn("ground-ring absolute box-border", mark === "diamond" ? cn("rotate-45", !small && "rounded-(--radius-unit)") : "rounded-full", mark === "ring" && "ground-fill border-2")}
         style={{ width: side, height: side, right: inset, bottom: inset, ...(mark === "ring" ? { borderColor: presenceColors[presence] } : { backgroundColor: presenceColors[presence] }) }} />
       {!label && <span className="sr-only">{state}</span>}
     </span>
