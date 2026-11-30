@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../lib/cn";
 
 /**
- * Buttons are 4px-radius controls. One primary (brand, solid ink green) button per screen; the secondary is an outline button (panel colour with a strong hairline); a selected row or tab is a neutral fill with heavier text and nothing else. Links are green (accent).
+ * Buttons are 10px-radius controls (`--radius-control`). One primary (brand, solid: ink green in light, blue in dark) button per screen; the secondary is an outline button (panel colour with a strong hairline); a selected row or tab is a neutral fill with heavier text and nothing else. Links are green (accent).
  * Three variants are not pills: `link` is an action written as a link inside text, `row` is a row or card that picks
  * what the page shows (aria-pressed or aria-current marks the chosen one), `tab` is one tab in a strip (aria-selected).
  * They take the `inline` size unless another is given: no height, padding or type size of their own.

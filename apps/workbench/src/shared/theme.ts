@@ -10,7 +10,7 @@ export const defaultThemePreference: ThemePreference = "dark";
 const listeners = new Set<() => void>();
 
 export function readThemePreference(): ThemePreference {
-  try { const saved = window.localStorage.getItem(themeStorageKey); return saved === "light" || saved === "system" ? saved : defaultThemePreference; } catch { return defaultThemePreference; }
+  try { const saved = window.localStorage.getItem(themeStorageKey); return saved === "light" || saved === "dark" || saved === "system" ? saved : defaultThemePreference; } catch { return defaultThemePreference; }
 }
 export function systemPrefersDark(): boolean { return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches; }
 export function effectiveTheme(preference: ThemePreference): "light" | "dark" { return preference === "dark" || (preference === "system" && systemPrefersDark()) ? "dark" : "light"; }
@@ -26,8 +26,8 @@ export function applyTheme(preference: ThemePreference = readThemePreference()) 
 }
 
 export function setThemePreference(preference: ThemePreference) {
-  // The default is kept as "nothing stored", so a later change of the default reaches everyone who never chose.
-  try { if (preference === defaultThemePreference) window.localStorage.removeItem(themeStorageKey); else window.localStorage.setItem(themeStorageKey, preference); } catch { /* not kept; still applied for this page */ }
+  // Every choice is stored, 深色 included: "nothing stored" means "never chose", so a later change of the default reaches only those browsers.
+  try { window.localStorage.setItem(themeStorageKey, preference); } catch { /* not kept; still applied for this page */ }
   applyTheme(preference); listeners.forEach(listener => listener());
 }
 export function subscribeTheme(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }

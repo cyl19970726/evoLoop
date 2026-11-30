@@ -96,6 +96,9 @@ test("the theme choice is in the account menu, defaults to dark, persists in thi
       await r.page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
       await r.page.emulateMedia({ colorScheme: "light" });
       await r.page.waitForFunction(() => !document.documentElement.dataset.theme);
+      // The stored 跟随系统 is applied before the first paint too: with a light system the reloaded page is never dark.
+      await r.page.reload();
+      assert.deepEqual(await seen(r.page), [], `${label}: after a reload 跟随系统 with a light system is light from the first moment (${JSON.stringify(await seen(r.page))})`);
       assert.deepEqual(r.errors, [], `${label}: no page or CSP errors`);
       await r.context.close();
     }
@@ -105,8 +108,8 @@ test("the theme choice is in the account menu, defaults to dark, persists in thi
       await r.page.getByRole("button", { name: /设置与账号|账号与设置/ }).first().waitFor({ timeout: 30000 });
       await choose(r.page, choice);
       assert.equal(await theme(r.page), expected, `${label}: ${choice} applies at once`);
-      // 浅色 is stored; 深色 is the default and is kept as "nothing stored".
-      assert.equal(await stored(r.page), expected === "dark" ? null : expected, `${label}: ${choice} is kept in this browser`);
+      // Both are stored: an explicit choice is kept even when it equals the default.
+      assert.equal(await stored(r.page), expected, `${label}: ${choice} is kept in this browser`);
       await r.page.emulateMedia({ colorScheme: other });
       await new Promise(done => setTimeout(done, 300));
       assert.equal(await theme(r.page), expected, `${label}: ${choice} ignores a system switch`);
@@ -122,6 +125,27 @@ test("the theme choice is in the account menu, defaults to dark, persists in thi
       assert.equal(await stored(r.page), "system", `${label}: 跟随系统 is stored`);
       assert.equal(await theme(r.page), other, `${label}: 跟随系统 follows the system (${other}) again`);
       assert.deepEqual(r.errors, []);
+      await r.context.close();
+    }
+    // From 浅色 back to 深色: the choice is stored as `dark` and is there from the first moment after a reload.
+    {
+      const r = await open({ width, height, scheme: "light" }); await login(r.page);
+      await r.page.getByRole("button", { name: /设置与账号|账号与设置/ }).first().waitFor({ timeout: 30000 });
+      await choose(r.page, "浅色");
+      assert.equal(await theme(r.page), "light");
+      await choose(r.page, "深色");
+      assert.equal(await theme(r.page), "dark", `${label}: back to 深色 applies at once`);
+      assert.equal(await stored(r.page), "dark", `${label}: 深色 is stored, not just the absence of a choice`);
+      await r.page.reload();
+      assert.deepEqual(await seen(r.page), ["dark before body"], `${label}: the stored 深色 is there from the first moment`);
+      assert.deepEqual(r.errors, []);
+      await r.context.close();
+    }
+    // A stored value this version does not write (anything else an older build or a person left there) counts as never chosen: 深色.
+    {
+      const r = await open({ width, height, scheme: "light", stored: "banana" });
+      assert.deepEqual(await seen(r.page), ["dark before body"], `${label}: an unknown stored value gets the default from the first moment`);
+      assert.equal(await theme(r.page), "dark");
       await r.context.close();
     }
     // Storage that cannot be read: 深色 (the default) although the system is light, the page still works, choosing still applies for this page.
