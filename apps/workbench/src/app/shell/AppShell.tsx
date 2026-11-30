@@ -2,7 +2,7 @@
 // project, sections and the object list, and one work panel with the center column and the right column. The frame is built from
 // @evoloop/ui inside [data-ui]. Pages render in the center; the window scrolls the center.
 import * as React from "react";
-import { Check, ChevronsUpDown, Monitor, Moon, Sun, LogOut, Menu, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plug, ReceiptText, Settings, X } from "lucide-react";
+import { Check, ChevronsUpDown, Monitor, Moon, Sun, LogOut, Menu, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plug, ReceiptText, Settings, Tag, X } from "lucide-react";
 import {
   CountDot, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
   Button, Icon, IconButton, Logo, Notice, PersonAvatar, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, cn, type NoticeTone,
@@ -13,6 +13,8 @@ import { currentPath, navigate, onAddressChange } from "../../shared/navigation"
 import { ProviderHoldBar } from "./ProviderHoldBar";
 import { JumpButton, JumpHost, JumpIconButton } from "./JumpHost";
 import { SessionNavigation, emptySessionNavigationState, type SessionNavigationState } from "../../features/sessions/SessionNavigation";
+import { TodayRail } from "../../features/overview/TodayRail";
+import { useVersion, versionAnchor, versionLine } from "../../features/settings/VersionSection";
 import { ContextPanelColumn, ContextPanelProvider } from "../../shared/ui/ContextPanel";
 import { ContextRailProvider, ContextRailSlot } from "../../shared/ui/ContextRail";
 import { useMediaQuery } from "../../shared/ui/useMediaQuery";
@@ -59,7 +61,7 @@ export function AppShell(props: AppShellProps) {
   const title = pageLabel(route);
   React.useEffect(() => { document.title = `${title} · ${props.projectTitle || "evoLoop"}`; }, [title, props.projectTitle]);
   // On a phone the top bar already names the page. A page title that says exactly the same (任务 / 过程文档 / 日程 …) is marked, and shown to screen readers only below 760px
-  // (the `max-compact:` class on <main>); a title that says more (a task's name, 项目总览 under 总览) stays. Wide screens have no top bar and keep every title (task 4f6c948f).
+  // (the `max-compact:` class on <main>); a title that says more (a task's name) stays. Wide screens have no top bar and keep every title (task 4f6c948f).
   const mainRef = React.useRef<HTMLElement>(null);
   // The browser tab names the object on the page (a task's or document's title, an agent's name) when the page's own heading says one, else the section.
   React.useEffect(() => {
@@ -117,12 +119,12 @@ export function AppShell(props: AppShellProps) {
     document.getElementById("workspace-main")?.focus({ preventScroll: true });
   };
   const spaceLink = (target: Space) => spaceHref(store, actor, projectId, target);
-  // The count on 今天 (and on its 待我处理 entry): what waits for me plus the unconfirmed operations, or 待核对 when the first cannot be counted.
+  // The count on 今天 (the outer rail and the 今天 entry of its inner rail): what waits for me plus the unconfirmed operations, or 待核对 when the first cannot be counted.
   const inboxDot = props.inboxCount === null ? null : props.inboxCount + props.receiptCount;
   // One object-list slot at a time: the wide rail, or the drawer on narrow screens.
   const railProps = { ...props, space, sessionState, onSessionState: updateSessionState, onNavigate: afterNavigate, compact };
 
-  return <ContextRailProvider><ContextPanelProvider space={route.section === "overview" ? "overview" : space}>
+  return <ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space}>
     <div className="min-h-dvh bg-sunken text-foreground">
       <div data-ui=""><a href="#workspace-main" onClick={event => { event.preventDefault(); document.getElementById("workspace-main")?.focus(); }}
         className="sr-only z-50 focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:rounded-md focus:bg-raised focus:px-3 focus:py-2 focus:shadow-md">跳到内容</a></div>
@@ -170,7 +172,7 @@ export function AppShell(props: AppShellProps) {
   </ContextPanelProvider></ContextRailProvider>;
 }
 
-/** What the count beside 今天 and 待我处理 means, for a screen reader and the tooltip: the number alone would read as part of the name. */
+/** What the count beside 今天 means, for a screen reader and the tooltip: the number alone would read as part of the name. */
 const waitingLabel = (count: number | null) => count === null ? "等你处理的数目待核对" : `${count} 件等你处理`;
 
 interface SpaceLinkProps { href: string; label: string; selected: boolean; icon: React.ReactNode; count?: number | null; countLabel?: string }
@@ -200,9 +202,10 @@ function TabLink({ href: target, label, selected, icon, count = 0, countLabel }:
 function ContextRail(props: AppShellProps & { space: Space; sessionState: SessionNavigationState;
   onSessionState(update: (state: SessionNavigationState) => SessionNavigationState): void; onNavigate(): void; inDrawer?: boolean; compact: boolean }) {
   const { route, projectId, space, inDrawer = false, compact } = props;
-  // The two parts of the count 今天 carries, each on the entry that lists them.
-  const counts: SectionCounts = { inbox: { count: props.inboxCount, label: waitingLabel(props.inboxCount) }, operations: { count: props.receiptCount, label: `${props.receiptCount} 项操作结果未确认` } };
+  const counts: SectionCounts = {};
   const sections = <SectionList items={spaceNavigation[space]} route={route} projectId={projectId} onNavigate={props.onNavigate} present={props.presentSections} counts={counts} />;
+  // 今天 has one page and no sections: its rail lists 今天 (with the count it carries) and the briefs by day.
+  const waiting = props.inboxCount === null ? null : props.inboxCount + props.receiptCount;
   const scrolls = cn("flex-1", !inDrawer && "min-h-0 overflow-y-auto");
   const selectedSession = route.session ? route.session.includes(":") ? route.session : `owned:${route.session}` : undefined;
   // On the wide frame the object list scrolls inside the rail; in the drawer the whole drawer scrolls.
@@ -227,8 +230,9 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
         <SessionNavigation key={`${props.actor}:${projectId}`} token={props.token} projectId={projectId} selectedId={selectedSession}
           onNavigate={props.onNavigate} state={props.sessionState} onState={props.onSessionState} />
       </div>
-      : <nav data-ui="" aria-label={`${spaceLabels[space]}分区`} className={scrolls}>
-        {sections}
+      : <nav data-ui="" aria-label={space === "today" ? "今天与简报" : `${spaceLabels[space]}分区`} className={scrolls}>
+        {space === "today" ? <TodayRail projectId={projectId} onToday={spaceOf(route) === "today"} onNavigate={props.onNavigate}
+          count={waiting !== 0 ? <SpaceCount count={waiting} label={waitingLabel(waiting)} className="flex shrink-0" /> : undefined} /> : sections}
         {(inDrawer || !compact) && <ContextRailSlot className="mt-3 empty:hidden" onNavigate={props.onNavigate} />}
       </nav>}
     <div data-ui="" className="mt-2 flex items-center gap-2.5 border-t border-border px-2 pt-2.5">
@@ -281,15 +285,30 @@ const accountMenuIcons: Partial<Record<Section, React.ReactNode>> = {
   connectors: <MessagesSquare size={16} aria-hidden="true" />, collaboration: <ReceiptText size={16} aria-hidden="true" />,
 };
 
-/** 设置菜单: the pages about how the project is connected and run (they take no place in a space), then 外观, 切换项目 and 退出. */
-function AccountMenu({ projectId, actor, permissions, logout, trigger }: AppShellProps & { trigger: React.ReactElement }) {
+/** 线上版本 in the settings menu: the commit and build time on the entry itself; it opens the section of 项目设置 with the rest. Read when the menu opens. */
+function VersionItem({ projectId }: { projectId: string }) {
+  const version = useVersion(projectId);
+  return <DropdownMenuItem data-menu-version="" onSelect={() => navigate(`${href(projectId, "settings")}#${versionAnchor}`)}>
+    <Tag size={16} aria-hidden="true" />
+    <span className="flex min-w-0 flex-col"><span>线上版本</span><span className="font-numeric text-caption leading-(--leading-tight) tabular-nums text-muted-foreground [overflow-wrap:anywhere]">{versionLine(version)}</span></span>
+  </DropdownMenuItem>;
+}
+
+/**
+ * 设置菜单: the pages about how the project is connected and run (they take no place in a space), 线上版本, then 外观, 切换项目 and 退出. The page the
+ * reader is on is marked (`aria-current`), since no space entry is lit while it is open.
+ */
+function AccountMenu({ route, projectId, actor, permissions, logout, trigger }: AppShellProps & { trigger: React.ReactElement }) {
   const go = (section: Section) => navigate(href(projectId, section));
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
     <DropdownMenuContent align="end" side="top" className="w-56">
       <DropdownMenuLabel><span className="block truncate text-foreground">{actor}</span><span className="text-caption">{permissionText(permissions)}</span></DropdownMenuLabel>
       <DropdownMenuSeparator />
-      {accountMenuNavigation.map(item => <DropdownMenuItem key={item.section} onSelect={() => go(item.section)}>{accountMenuIcons[item.section]}{item.label}</DropdownMenuItem>)}
+      {accountMenuNavigation.map(item => { const current = route.section === item.section || item.section === "settings" && route.section === "repository";
+        return <DropdownMenuItem key={item.section} aria-current={current ? "page" : undefined} className={current ? "font-semibold text-foreground" : undefined} onSelect={() => go(item.section)}>
+          {accountMenuIcons[item.section]}{item.label}{current && <Check size={14} aria-hidden="true" className="ml-auto" />}</DropdownMenuItem>; })}
+      <VersionItem projectId={projectId} />
       <DropdownMenuSeparator />
       <ThemeChoice />
       <DropdownMenuSeparator />

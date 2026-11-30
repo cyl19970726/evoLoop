@@ -1,4 +1,4 @@
-// The 里程碑 table on 今天 › 总览 (docs/frontend/core-layout-design.md 里程碑; the design canvas "方向 E"): the one place milestones are listed. The goal
+// The 里程碑 table on 今天 (docs/frontend/core-layout-design.md 里程碑; the design canvas "方向 E"): the one place milestones are listed. The goal
 // is the top line and opens to its full text; a time axis runs from today to the last due date; each row is the due date in large narrow digits, the name,
 // the days left and the open Tasks (a bar and the number). A click on the row opens that milestone's detail (目标与里程碑 `?stage=`), a click on the number
 // opens the Task list filtered to it; a milestone with no open Task still has its row and says 没人在推. Reviewed milestones fold under the table.
@@ -12,7 +12,7 @@ import { isRoleOwnerId } from "../../shared/ownerRole";
 import { RoleName } from "../../shared/ui/RecordName";
 import { href } from "../../shared/ui/shared";
 import { useStageProjection } from "./stagesRead";
-import { NO_MILESTONES, NOBODY, boardRows, countLabel, foldedHeading, goalLine, milestoneAxis, outsideCount, shareLabel, statusIcon, type MilestoneRow } from "./milestonePresentation";
+import { NO_MILESTONES, NOBODY, boardRows, countLabel, foldedHeading, goalLine, milestoneAxis, outsideCount, shareLabel, type MilestoneRow, statusLook } from "./milestonePresentation";
 import { overdueNote } from "./stagesPresentation";
 
 const muted = "text-caption text-muted-foreground";
@@ -31,7 +31,7 @@ function When({ row, narrow = false }: { row: MilestoneRow; narrow?: boolean }) 
 }
 
 function Row({ projectId, row, rows, folded = false }: { projectId: string; row: MilestoneRow; rows: readonly MilestoneRow[]; folded?: boolean }) {
-  const status = statusIcon[row.status];
+  const status = statusLook(row.status);
   const count = row.open > 0
     ? <a href={milestoneTasksHref(projectId, row.id)} aria-label={countLabel(row)} data-milestone-count={row.open}
       className="relative z-[2] min-w-11 rounded-sm text-right font-numeric text-figure font-medium tabular-nums text-foreground outline-none hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]">{row.open} 项</a>

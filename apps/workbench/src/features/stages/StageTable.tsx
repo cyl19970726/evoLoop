@@ -1,4 +1,4 @@
-// The stage table (docs/frontend/milestones-design.md §4): one row per stage, five cells: 名称、到期日、怎样算到了、任务、状态. The 总览 shows it with each row a
+// The stage table (docs/frontend/milestones-design.md §4): one row per stage, five cells: 名称、到期日、怎样算到了、任务、状态. The 今天 shows it with each row a
 // link into 目标与里程碑; 目标与里程碑 shows it with the full 怎样算到了 and a row that opens in place. Only the row of the stage the service names is 当前,
 // drawn like a selected item (neutral fill, heavier text); the status is the service's own word in the shared status mark. No cards, no capsules.
 import * as React from "react";

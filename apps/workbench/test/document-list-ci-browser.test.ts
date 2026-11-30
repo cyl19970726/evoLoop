@@ -53,8 +53,8 @@ test("document list: order, server filters, search and the address", { skip }, a
 
   // 简报: a type of its own; the server filters and the address says so.
   await kind(page).selectOption("brief");
-  await page.waitForFunction(() => document.querySelectorAll("table tbody tr").length === 1);
-  assert.deepEqual(await titles(page), ["每日简报 2026-11-20"]);
+  await page.waitForFunction(() => document.querySelectorAll("table tbody tr").length === 3);
+  assert.deepEqual((await titles(page)).sort(), ["每日简报 2026-11-07", "每日简报 2026-11-09", "每日简报 2026-11-10"]);
   assert.equal(query(page), "?kind=brief");
   assert.ok(requests.some(request => request.includes("kind=brief")), "the type reached the server");
   // 交付报告 is a relation (a Delivery names the document); 其他报告 is a report that is not one: the two never overlap.
@@ -97,7 +97,7 @@ test("document list: order, server filters, search and the address", { skip }, a
   await page.getByLabel("过程文档").getByText("没有符合条件的文档").waitFor();
   assert.equal(await kind(page).inputValue(), "other_report");
   await load(page, `documents?kind=brief&status=all&q=${encodeURIComponent("简报")}`);
-  await page.waitForFunction(() => document.querySelectorAll("table tbody tr").length === 1);
+  await page.waitForFunction(() => document.querySelectorAll("table tbody tr").length === 3);
   assert.equal(await kind(page).inputValue(), "brief");
   assert.equal(await search(page).inputValue(), "简报");
   assert.equal(await page.locator('[aria-label="文档状态筛选"]:visible').first().inputValue(), "all");

@@ -1,4 +1,4 @@
-// What the 里程碑 table on 今天 › 总览 says and draws (docs/frontend/core-layout-design.md 里程碑, step 4 of the implementation order; the design canvas
+// What the 里程碑 table on 今天 says and draws (docs/frontend/core-layout-design.md 里程碑, step 4 of the implementation order; the design canvas
 // "方向 E"): one flat table, the goal as its top line, a time axis from today to the last due date, and one row per milestone with its due date in large
 // narrow digits, its name, how many days are left and how many open Tasks it has (a bar and the number). Pure: the stage projection goes in, rows,
 // the axis and sentences come out. Nothing here derives a status (the service's `statusLabel` is the word) and the Task count is never read as progress.
@@ -42,6 +42,20 @@ export const statusIcon: Record<StageStatus, { icon: IconName; color: string }> 
   not_accepted: { icon: "branch", color: "text-muted-foreground" },
   review_missing: { icon: "help", color: "text-muted-foreground" },
 };
+
+/** The icon of a status; one this build does not know (a newer service) takes the question mark of "cannot be read" instead of breaking the table. */
+export function statusLook(status: string): { icon: IconName; color: string } {
+  return statusIcon[status as StageStatus] ?? statusIcon.review_missing;
+}
+
+/**
+ * The name the task list's filter line gives the milestone it is narrowed to, the same as its row on 今天: the short name, else the first line of its
+ * text once the stage records are read; before that, the name a listed Task carries; with none of them, 所选里程碑 (never 未命名 while unread).
+ */
+export function filterMilestoneName(stage: Pick<StageProjectionStage, "shortName"> | undefined, deliverable: string | undefined, recordsRead: boolean, carried?: string | null): string {
+  if (stage && (stage.shortName?.trim() || recordsRead)) return milestoneName(stage, deliverable);
+  return carried?.trim() || "所选里程碑";
+}
 
 /** The chip a row's status takes where days left would say nothing (reviewed, not accepted, past due). Neutral for done, as the status table has it. */
 const statusChipTone: Partial<Record<StageStatus, Tone>> = {
@@ -197,11 +211,13 @@ export interface GoalRead {
  * not read this time, read in part, several goals, or none registered. `partial` asks for the note that the list covers only what was read.
  */
 export function goalLine(read: GoalRead, currentGoalId: string | null): { goalId: string | null; note: string; partial: boolean } {
-  const { goals, complete, problem } = read;
+  const { goals, complete } = read;
   if (goals === null) return { goalId: null, note: "目标：正在读取", partial: false };
   const partial = !complete;
   if (currentGoalId && goals.some(goal => goal.id === currentGoalId)) return { goalId: currentGoalId, note: "", partial };
-  if (!goals.length && (problem || partial)) return { goalId: null, note: "目标这次没有读到", partial };
+  // No goal in hand and the list not read whole: not read. A list read whole and empty is "none registered" even when the stages read with it failed
+  // (`problem`): that failure is said under the table, and is not a reason to call the goals unread.
+  if (!goals.length && partial) return { goalId: null, note: "目标这次没有读到", partial };
   if (partial) return { goalId: null, note: `目标：只读到 ${goals.length} 个，没有读全`, partial };
   if (goals.length === 1) return { goalId: goals[0]!.id, note: "", partial };
   return { goalId: null, note: goals.length ? `目标：这个项目有 ${goals.length} 个目标` : "目标还没有登记", partial };

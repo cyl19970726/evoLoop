@@ -46,23 +46,33 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     if (width < 760 && !await page.getByRole("dialog").count()) { await page.getByRole("button", { name: "打开项目导航" }).click(); await page.waitForTimeout(300); }
     return page.getByRole("navigation", { name: `${name}分区` });
   };
+  // 今天 has no sections: its rail lists 今天 and the briefs by day.
+  const todayRail = async (page: any, width: number) => {
+    if (width < 760 && !await page.getByRole("dialog").count()) { await page.getByRole("button", { name: "打开项目导航" }).click(); await page.waitForTimeout(300); }
+    return page.getByRole("navigation", { name: "今天与简报" });
+  };
   const entries = (navigation: any) => navigation.locator("> ul > li > a > span:first-child").evaluateAll((labels: Element[]) => labels.map(label =>
     `${label.textContent?.trim()}${label.parentElement?.getAttribute("aria-current") ? "*" : ""}`));
   const closeDrawer = async (page: any, width: number) => { if (width < 760 && await page.getByRole("dialog").count()) { await page.keyboard.press("Escape"); await page.waitForTimeout(300); } };
 
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-    // 1. The project opens on 今天 › 总览; three spaces in order, each with its icon, and the count of what waits for me on 今天.
+    // 1. The project opens on 今天; three spaces in order, each with its icon, and the count of what waits for me on 今天.
     {
       const { page, context, errors } = await open(width, height, root);
-      await page.getByRole("heading", { name: "项目总览", exact: true }).waitFor();
+      await page.getByRole("heading", { name: "今天", exact: true }).waitFor({ state: "attached" });
       assert.deepEqual(await spaceNames(page, width), ["today:今天*", "work:工作", "team:团队"], `${width}: the three spaces, 今天 current`);
       const today = spaceLinks(page, width).first();
       assert.match(await today.innerText(), /^今天\s*3\s*，3 件等你处理$/, `${width}: 今天 carries the count, said in words`);
       assert.equal(await spaceBar(page, width).getByRole("link", { name: /待我处理|智能体/ }).count(), 0, `${width}: 待我处理 and 智能体 are no longer spaces`);
       if (width < 760) await spaceBar(page, width).getByRole("button", { name: "我的：账号与设置" }).waitFor();
-      const navigation = await sections(page, width, "今天");
-      assert.deepEqual(await entries(navigation), ["总览*", "待我处理", "结果未知的操作"], `${width}: 今天's sections (目标与里程碑 takes no place since step 4)`);
-      assert.match(await navigation.getByRole("link", { name: /^待我处理/ }).innerText(), /3 件等你处理/, `${width}: the same count on the entry that lists them`);
+      // 今天 is one page (step 5): its rail lists 今天 itself, with the count, and the briefs by day; 待我处理 and 结果未知的操作 are no longer entries.
+      const navigation = await todayRail(page, width);
+      const railEntries: string[] = await navigation.locator("[data-today-rail] > ul > li > a").evaluateAll((links: Element[]) => links.map(link =>
+        `${link.querySelector("span")?.textContent?.trim()}${link.getAttribute("aria-current") ? "*" : ""}`));
+      assert.equal(railEntries[0], "今天*", `${width}: the rail of 今天 starts with 今天, current (${railEntries.join(" / ")})`);
+      assert.ok(railEntries.every((entry: string) => !/总览|待我处理|结果未知的操作/.test(entry)), `${width}: no sections under 今天 (${railEntries.join(" / ")})`);
+      assert.match(await navigation.getByRole("link", { name: /^今天/ }).innerText(), /3 件等你处理/, `${width}: the same count on the 今天 entry`);
+      assert.ok(await navigation.locator("[data-rail-brief]").count() >= 1, `${width}: the briefs are listed by day`);
       assert.equal(await page.getByRole("button", { name: "运转" }).count(), 0, `${width}: no folded 运转 group`);
       assert.equal(await page.evaluate(() => document.querySelectorAll("aside[aria-label=项目导航] ul ul").length), 0, `${width}: one level of sections`);
       if (shots) await page.screenshot({ path: `${shots}/space-today-${width}.png` });
@@ -106,12 +116,15 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       await closeDrawer(page, width);
       assert.deepEqual(await spaceNames(page, width), ["today:今天", "work:工作", "team:团队*"]);
 
-      // 4. The account menu: 项目设置, 运行与接入, 微信连接, 协作回执; neither 仓库规范 nor 结果未知的操作.
+      // 4. The account menu: 项目设置, 运行与接入, 微信连接, 协作回执, then 线上版本 (step 5); neither 仓库规范 nor 结果未知的操作.
       await page.getByRole("button", { name: width < 760 ? "我的：账号与设置" : "设置与账号" }).click();
       const menu = page.getByRole("menu");
       await menu.getByRole("menuitem", { name: "项目设置" }).waitFor();
       assert.deepEqual(await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => item.textContent?.trim()).slice(0, 4)), ["项目设置", "运行与接入", "微信连接", "协作回执"], `${width}: the account menu's pages`);
       assert.equal(await menu.getByRole("menuitem", { name: /仓库规范|结果未知的操作/ }).count(), 0);
+      await menu.locator("[data-menu-version]").getByText(/构建/).waitFor(); // read when the menu opens
+      assert.match(await menu.locator("[data-menu-version]").innerText(), /^线上版本\s*00000000 · 构建 /, `${width}: 线上版本 is in the menu, with the commit and build time on the entry`);
+      assert.equal(await menu.locator("[aria-current=page]").count(), 0, `${width}: no menu page is marked while the reader is on a page of a space`);
       if (shots) await page.screenshot({ path: `${shots}/account-menu-${width}.png` });
       // 运行与接入 belongs to no space: the reader stays in 团队, no section is marked, and 团队 leads back to the page they left.
       await menu.getByRole("menuitem", { name: "运行与接入" }).click();
@@ -125,7 +138,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     }
   }
 
-  // 5. A count that cannot be read is a question mark, never a number: on 今天 (rail and tab bar) and on the 待我处理 entry.
+  // 5. A count that cannot be read is a question mark, never a number: on 今天 (rail and tab bar) and on the 今天 entry of its inner rail.
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
     const page = await context.newPage();
@@ -136,15 +149,15 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     const said = await today.innerText();
     assert.match(said, /等你处理的数目待核对/, `${width}: 今天 says the count is to be checked`);
     assert.doesNotMatch(said.replace(/数目待核对/g, ""), /\d/, `${width}: no number on 今天 while a part cannot be read`);
-    const entry = (await sections(page, width, "今天")).getByRole("link", { name: /^待我处理/ });
+    const entry = (await todayRail(page, width)).getByRole("link", { name: /^今天/ });
     await entry.locator("[data-count=unknown]").waitFor();
-    assert.doesNotMatch(await entry.innerText(), /\d/, `${width}: no number on the 待我处理 entry either`);
+    assert.doesNotMatch((await entry.innerText()).replace(/\d\d-\d\d/g, ""), /\d/, `${width}: no number on the 今天 entry of the rail either (its date aside)`);
     await context.close();
   }
 
   // 6. Every old address opens its page or its new place, in the right space; none says 找不到这个页面.
   const lands: Array<[path: string, landing: RegExp, space: string | null, hash?: string]> = [
-    ["", /\/p\/[^/]+$/, "today"], ["/overview", /\/overview$/, "today"], ["/journey", /\/journey$/, "today"], ["/inbox", /\/inbox$/, "today"], ["/operations", /\/operations$/, "today"],
+    ["", /\/p\/[^/]+$/, "today"], ["/overview", /\/overview$/, "today"], ["/journey", /\/journey$/, "today"], ["/inbox", /\/overview$/, "today", "#waiting"], ["/operations", /\/operations$/, "today"],
     ["/work", /\/work(\?|$)/, "work"], ["/documents", /\/documents$/, "work"], ["/documents?kind=organization_review", /\/documents\?kind=organization_review$/, "work"],
     ["/knowledge", /\/knowledge(\?|$)/, "work"], ["/schedules", /\/schedules$/, "work"], ["/evaluations", /\/evaluations$/, "work"],
     ["/arrangement", /\/arrangement$/, "team"], ["/sessions", /\/sessions$/, "team"], ["/roles", /\/roles(\?|$)/, "team"], ["/reviews", /\/reviews$/, "team"], ["/discussions", /\/discussions$/, "team"],
@@ -168,6 +181,13 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     const settings = await open(1440, 900, `${root}/settings`);
     await settings.page.getByRole("heading", { name: "仓库规范", exact: true }).waitFor();
     await settings.page.getByText("登记 Git 固定来源").first().waitFor();
+    // On a page of the account menu no space entry is lit, so the menu marks the page; 线上版本 (step 5) opens its part of 项目设置 and brings it into view.
+    await settings.page.getByRole("button", { name: "设置与账号" }).click();
+    const settingsMenu = settings.page.getByRole("menu");
+    assert.deepEqual(await settingsMenu.locator("[role=menuitem][aria-current=page]").allInnerTexts(), ["项目设置"], "the menu marks the page the reader is on");
+    await settingsMenu.locator("[data-menu-version]").click();
+    await settings.page.waitForFunction(() => { const top = document.getElementById("settings-version")?.getBoundingClientRect().top ?? 9999; return location.hash === "#settings-version" && top >= 0 && top < innerHeight / 2; });
+    assert.match(await settings.page.locator("[data-settings-version]").innerText(), /源码提交[\s\S]*构建时间[\s\S]*启动时间[\s\S]*不是发布时间/);
     await settings.context.close();
     const docs = await open(1440, 900, `${root}/documents?kind=organization_review`);
     const filter = docs.page.getByRole("combobox", { name: "文档类型筛选" });

@@ -16,7 +16,7 @@ const memory = () => { const map = new Map<string, string>(); return { getItem: 
 test("three spaces: 今天, 工作, 团队; every page is in one of them or in the account menu", () => {
   assert.deepEqual(spaces.map(space => spaceLabels[space]), ["今天", "工作", "团队"]);
   const labels = (items: readonly { label: string; optional?: true }[], optional = false) => items.filter(item => !!item.optional === optional).map(item => item.label);
-  assert.deepEqual(labels(todayNavigation), ["总览", "待我处理", "结果未知的操作"], "今天 keeps these as sections until they merge into one page; 目标与里程碑 takes no place (step 4)");
+  assert.deepEqual(labels(todayNavigation), [], "今天 is one page (step 5): no sections; 目标与里程碑 and 结果未知的操作 are opened from its rows, and its rail lists the briefs");
   assert.deepEqual(labels(workNavigation), ["任务", "文档", "日程"]);
   assert.deepEqual(labels(teamNavigation), ["统筹安排", "职责", "复盘"]);
   assert.deepEqual([...todayNavigation, ...workNavigation, ...teamNavigation].filter(item => item.optional).map(item => item.section), ["knowledge", "discussions"], "only these wait for a backend or records");
@@ -42,11 +42,19 @@ test("three spaces: 今天, 工作, 团队; every page is in one of them or in t
     // 仓库规范 is a part of 项目设置 (its address redirects there).
     if (!space) { assert.ok(menu.has(route.section) || route.section === "repository", `${path} opens from the account menu`); continue; }
     const entry = entryOf(route);
+    // 今天 is one page with no sections: every page of the space highlights 今天 itself (the first entry of its rail).
+    if (space === "today") { assert.equal(entry, "overview", `${path} highlights 今天`); continue; }
     assert.ok(entry && spaceNavigation[space].some(item => item.section === entry), `${path} highlights an entry of ${spaceLabels[space]}`);
   }
 });
 
-test("the highlighted entry: a task under 任务, a document under 文档, a milestone under 总览, 统筹安排 at both of its addresses, an agent none", () => {
+test("a tab that saved the old 待我处理 address under 今天 reopens 今天 itself", () => {
+  const store = memory();
+  store.setItem(`evoloop:space:reader:${p}:today`, `/p/${p}/inbox`);
+  assert.equal(spaceHref(store, "reader", p, "today"), `/p/${p}/overview`);
+});
+
+test("the highlighted entry: a task under 任务, a document under 文档, a milestone and 结果未知的操作 under 今天, 统筹安排 at both of its addresses, an agent none", () => {
   const entry = (path: string) => entryOf(parseRoute(`/p/${p}/${path}`));
   assert.equal(entry(`tasks/${id}`), "work");
   assert.equal(entry("tasks/new"), "work");
@@ -54,7 +62,8 @@ test("the highlighted entry: a task under 任务, a document under 文档, a mil
   assert.equal(entry(`documents/${id}`), "documents");
   assert.equal(entry("reviews"), "reviews", "复盘 is its own entry in 团队 again");
   assert.equal(entry("schedules"), "schedules");
-  assert.equal(entry("journey"), "overview", "a milestone's detail is opened from the 里程碑 table on 总览, and highlights it");
+  assert.equal(entry("journey"), "overview", "a milestone's detail is opened from the 里程碑 table on 今天, and highlights it");
+  assert.equal(entry("operations"), "overview", "结果未知的操作 is opened from its row of 等你处理的 on 今天");
   assert.equal(sectionLabels.journey, "目标与里程碑", "the page keeps its address and is named 目标与里程碑");
   assert.equal(entry("arrangement"), "arrangement");
   assert.equal(entry("sessions"), "arrangement", "/sessions with no agent shows 统筹安排");
@@ -72,7 +81,7 @@ test("the highlighted entry: a task under 任务, a document under 文档, a mil
   assert.equal(label("sessions"), "统筹安排");
   assert.equal(label("arrangement"), "统筹安排");
   assert.equal(label(`sessions?session=owned:${id}`), "智能体");
-  assert.equal(label("overview"), "总览");
+  assert.equal(label("overview"), "今天");
   assert.equal(label("runtime"), "运行与接入");
 });
 
@@ -84,10 +93,10 @@ test("each space reopens where the reader left it, only inside the same project"
   assert.equal(spaceHref(store, "reader", p, "team"), `/p/${p}/arrangement`);
   rememberSpace(store, "reader", p, parseRoute(`/p/${p}/tasks/${id}?tab=runtime`), `/p/${p}/tasks/${id}?tab=runtime`);
   rememberSpace(store, "reader", p, parseRoute(`/p/${p}/sessions?session=owned:${id}`), `/p/${p}/sessions?session=owned:${id}`);
-  rememberSpace(store, "reader", p, parseRoute(`/p/${p}/inbox`), `/p/${p}/inbox`);
+  rememberSpace(store, "reader", p, parseRoute(`/p/${p}/operations`), `/p/${p}/operations`);
   assert.equal(spaceHref(store, "reader", p, "work"), `/p/${p}/tasks/${id}?tab=runtime`);
   assert.equal(spaceHref(store, "reader", p, "team"), `/p/${p}/sessions?session=owned:${id}`);
-  assert.equal(spaceHref(store, "reader", p, "today"), `/p/${p}/inbox`);
+  assert.equal(spaceHref(store, "reader", p, "today"), `/p/${p}/operations`);
   assert.equal(spaceHref(store, "other", p, "work"), `/p/${p}/work`, "another identity starts fresh");
   rememberSpace(store, "reader", p, parseRoute(`/p/${id}/work`), `/p/${id}/work`);
   assert.equal(spaceHref(store, "reader", p, "work"), `/p/${p}/tasks/${id}?tab=runtime`, "another project's address is not kept here");
@@ -100,7 +109,7 @@ test("each space reopens where the reader left it, only inside the same project"
   // A page of the account menu is in no space: every space still reopens on its own last page.
   for (const path of ["settings", "runtime", "collaboration", "connectors"]) rememberSpace(store, "reader", p, parseRoute(`/p/${p}/${path}`), `/p/${p}/${path}`);
   assert.equal(spaceHref(store, "reader", p, "work"), table);
-  assert.equal(spaceHref(store, "reader", p, "today"), `/p/${p}/inbox`);
+  assert.equal(spaceHref(store, "reader", p, "today"), `/p/${p}/operations`);
   assert.equal(spaceHref(store, "reader", p, "team"), `/p/${p}/sessions?session=owned:${id}`);
 });
 

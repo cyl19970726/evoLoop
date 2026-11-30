@@ -11,7 +11,12 @@ export const browserTimeZone = (): string | undefined => { try { return Intl.Dat
 
 /** The stages with short name, due date, how to tell it is reached, task counts and status: the overview's 里程碑 block, 目标与里程碑 and the new-task stage select all read it. */
 export function useStageProjection(projectId: string, enabled = true) {
-  return useProjectQuery(projectId, [key, "stage-projection"], signal => api().stageProjection(projectId, signal, browserTimeZone()), { enabled });
+  return useProjectQuery(projectId, [key, "stage-projection"], async signal => {
+    const value = await api().stageProjection(projectId, signal, browserTimeZone());
+    // An answer without its list of stages is a failed read, said as such by every view; it is never drawn as "no milestones" and never breaks 今天.
+    if (!value || !Array.isArray(value.stages)) throw new Error("里程碑响应不完整");
+    return value;
+  }, { enabled });
 }
 /** The verification ladder (M0 …). Its own query, so an unreadable ladder never hides the stages. */
 export function useLadder(projectId: string, enabled = true) {

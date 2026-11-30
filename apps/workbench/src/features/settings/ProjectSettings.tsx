@@ -1,10 +1,11 @@
 // 项目设置: the project, the signed-in identity and its permissions, and where each kind of record lives. 重新读取
 // reads the project and the identity again; each says when it was read, and a failed reread keeps what was there.
-import type { ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { BookOpen, ClipboardCheck, ListChecks, RefreshCw, Users } from "lucide-react";
 import { Button, Notice } from "@evoloop/ui";
 import { api, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
+import { onAddressChange } from "../../shared/navigation";
 import { useProjectQuery } from "../../shared/query";
 import { date, href } from "../../shared/ui/shared";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
@@ -13,6 +14,7 @@ import { operationsTitle } from "./operationsPresentation";
 import { identityChanges, identityLabel, identityReadText, permissionLabel } from "./settingsPresentation";
 import { readSession, sessionKey } from "./sessionRead";
 import { RepositorySections } from "./RepositoryPage";
+import { VersionSection } from "./VersionSection";
 
 const readTime = (at: number) => at ? date(new Date(at).toISOString()) : "";
 
@@ -32,6 +34,15 @@ export function ProjectSettings({ context, reference }: { context: MutationConte
   const principal = session.data?.principal ?? login;
   const changes = session.data ? identityChanges(login, session.data.principal, projectId) : [];
   const identityError = session.error ? errorText(session.error) : "";
+  // An address that names a part of this page (`#settings-version` from the settings menu, `#settings-repository` from the old 仓库规范 address) brings
+  // that part into view: in-app navigation does not jump to a fragment by itself, and the parts above it grow as their reads arrive.
+  const hash = useSyncExternalStore(onAddressChange, () => window.location.hash, () => "");
+  const settled = !!current && !!session.data;
+  useEffect(() => {
+    if (!hash.startsWith("#settings-")) return;
+    const frame = requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "start" }));
+    return () => cancelAnimationFrame(frame);
+  }, [hash, settled]);
   return <SettingsPage title="项目设置" description="核对项目、登录身份和可用权限。" className="project-settings"
     action={<Button onClick={() => { void project.refetch(); void session.refetch(); }} disabled={reading}>
       <RefreshCw aria-hidden="true" className={reading ? "animate-spin" : undefined} />重新读取</Button>}>
@@ -69,6 +80,7 @@ export function ProjectSettings({ context, reference }: { context: MutationConte
         { href: href(projectId, "operations"), title: operationsTitle, detail: "当前身份保存的操作回执", icon: <ClipboardCheck /> },
       ]} />
     </SettingsSection>
+    <VersionSection projectId={projectId} />
     <div id="settings-repository" className="flex flex-col gap-5 scroll-mt-4">
       <h2 className="text-heading font-semibold text-foreground">仓库规范</h2>
       <p className="text-small text-text-secondary">本项目有哪些能力和仓库，怎样登记固定 Git 来源；产品、架构与开发规范在仓库 docs 维护，与项目的过程文档分开。</p>

@@ -117,7 +117,7 @@ export function markdownSource(body: string | null, original: { data?: Original;
 }
 
 /**
- * Where the reader's way back goes, as a place the link names (返回任务：<名称>, 返回智能体：<名称>, 返回总览 …;
+ * Where the reader's way back goes, as a place the link names (返回任务：<名称>, 返回智能体：<名称>, 返回今天 …;
  * shared/returnLink.ts). An address that is not a page of this project goes back to the document list.
  */
 export function documentReturnPlace(path: string, projectId: string): { href: string; place: ReturnPlace } {

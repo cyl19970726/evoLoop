@@ -26,7 +26,9 @@ const plainThree = [1440, 1024, 390];
 const unconfirmedReceipt = { actorId, projectId, taskId: tasks.t1.id, operationId: id(900), commandType: "task.assignment.set", createdAt: ago(12) };
 /** The pointer stays where the login button was; move it off the page so no row is drawn hovered. */
 const restPointer = page => page.mouse.move(0, 0);
-/** The 里程碑 table on 总览 has its rows (its own read, apart from the rest of the page). */
+/** 今日简报 has settled: the outline of today's brief (the screenshots' clock is the day of the fixture's newest brief), or the line that says today has none. */
+const briefSettled = page => page.locator("[data-brief-outline] [data-brief-row], [data-brief-none]").first().waitFor();
+/** The 里程碑 table on 今天 has its rows (its own read, apart from the rest of the page). */
 const milestonesReady = page => page.locator("[data-overview-stages] [data-milestone-row]").first().waitFor();
 
 export const scenes = [
@@ -43,9 +45,13 @@ export const scenes = [
   // 仓库规范 is a part of 项目设置 now; the old address redirects there.
   { name: "repository", path: p("settings"), widths: plainThree, prepare: restPointer,
     ready: both(heading("项目设置", 1), text("登记 Git 固定来源"), text("重启后会变为未配置"), text("design-notes")) },
-  { name: "overview", path: p("overview"), drawer: true, ready: both(heading("项目总览"), text(tasks.t2.title), milestonesReady) },
+  // 今天 (step 5): the day, 今日简报, 等你处理的 (the complete list), 结果是否有效, the 里程碑 table. The fixture's newest brief is the day of the clock.
+  { name: "overview", path: p("overview"), drawer: true, prepare: restPointer, ready: both(heading("今天"), text(tasks.t2.title), milestonesReady, briefSettled) },
+  // One brief read in the center of 今天 (the day before the clock), opened from the inner rail.
+  { name: "overview-brief", path: p(`overview?brief=${docs.briefYesterday.id}`), widths: [1440, 390], prepare: restPointer,
+    ready: both(heading(docs.briefYesterday.title, 1), text("右栏信息核对开始实现")) },
   // The 里程碑 table (step 4): the goal line, the time axis, the rows, 没人在推 and the fold; scrolled to the table, the reviewed one opened.
-  { name: "overview-milestones", path: p("overview"), widths: [1440, 390], ready: both(heading("项目总览"), milestonesReady), prepare: async page => {
+  { name: "overview-milestones", path: p("overview"), widths: [1440, 390], ready: both(heading("今天"), milestonesReady), prepare: async page => {
     await page.locator("[data-folded-toggle]").click();
     await page.locator("[data-folded-stages]").waitFor();
     await restPointer(page);
@@ -74,10 +80,13 @@ export const scenes = [
     ready: both(heading(tasks.t1.title, 1), page => page.getByRole("tab", { name: new RegExp(`^${label}`), selected: true }).waitFor()),
   })),
   { name: "task-new", path: p("tasks/new"), ready: both(heading("新建任务"), text("要做什么")) },
-  // 今天 › 待我处理: nothing arranged for the reader, one delivery that waits for the reader's use, one basis
-  // change waiting. Only this scene answers the work index with the reader as the delivery's consumer.
-  { name: "inbox", path: p("inbox"), ready: both(heading("待我处理", 1), text("依据有新版待复核"), text("必须使用才能关闭")),
-    before: page => page.route(/\/work-management\/index\?/, route => {
+  // 今天 › 等你处理的, the complete list: the fixture's context alerts and basis change, a delivery that waits for the reader's use, and an operation
+  // whose result is unknown. Only this scene answers the work index with the reader as the delivery's consumer and keeps a receipt; it opens the
+  // old 待我处理 address, which lands on the list.
+  { name: "overview-waiting", path: p("inbox"), widths: [1440, 390], ready: both(heading("今天"), text("必须使用才能关闭"), text("结果确认前，这类提交已暂缓"), briefSettled),
+    prepare: async page => { await page.locator("[data-today-block=waiting]").evaluate(node => node.scrollIntoView({ block: "start" })); await restPointer(page); },
+    before: async page => { await page.addInitScript(receipt => sessionStorage.setItem("evoloop.unconfirmed-operations.v1", JSON.stringify([receipt])), unconfirmedReceipt);
+      await page.route(/\/work-management\/index\?/, route => {
       const query = new URL(route.request().url()).searchParams;
       if (query.get("view") !== "tasks") return route.fallback();
       const index = workIndex(query.get("includeClosed") === "true");
@@ -85,7 +94,7 @@ export const scenes = [
         timing: { ...item.timing, rounds: item.timing.rounds.map(round => ({ ...round,
           intervals: round.intervals.map(interval => ({ ...interval, source: { kind: "delivery", id: item.delivery.deliveryId } })) })) } };
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...index, items: index.items.map(mine) }) });
-    }) },
+    }); } },
   { name: "journey", path: p("journey"), drawer: true, ready: both(heading("目标与里程碑"), text("新版任务与文档页")) },
   { name: "evaluations", path: p("evaluations"), ready: both(heading("评价与后果"), text("只给需求总图")) },
   { name: "evaluation", path: p(`evaluations/${evaluations.id}`), drawer: true, ready: heading("加入固定知识页后，右栏核对是否一次通过？", 1) },

@@ -1,11 +1,12 @@
 import * as React from "react";
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, RefreshCw } from "lucide-react";
-import { Button, Notice, cn } from "@evoloop/ui";
+import { ArrowRight } from "lucide-react";
+import { Button, Icon, Notice, cn } from "@evoloop/ui";
 import type { Task, TaskDetail } from "@evoloop/contracts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { ResidentQueue } from "@evoloop/contracts/queues";
 import { api, errorText, request, type TaskTimingView } from "../../shared/api";
+import type { MutationContext } from "../../shared/ActionForm";
 import { queueClient } from "../../shared/queueClient";
 import { date, href } from "../../shared/ui/shared";
 import { ContextPanelContent } from "../../shared/ui/ContextPanel";
@@ -20,7 +21,12 @@ import { visibleWorkGroups, type WorkTaskStatus } from "../../shared/workStatusP
 import { formatScheduled, nextTimingLabel, repeatLabel } from "../workflow";
 
 import { ProjectContext } from "./ProjectContext";
-import { LatestBriefLink, LatestReviewLink } from "./OverviewTop";
+import { LatestReviewLink } from "./OverviewTop";
+import { useBriefParam, useTodayKey } from "./briefReads";
+import { dotDate, weekdayOf } from "./todayPresentation";
+import type { ReceiptFacts } from "../settings";
+
+const BriefReader = React.lazy(() => import("./BriefReader"));
 
 interface Snapshot {
   scope: string;
@@ -168,7 +174,14 @@ function PanelSection({ title, children }: { title: string; children: React.Reac
   </section>;
 }
 
-export function ProjectSummary({ token, projectId, actorId, refresh, active, flowGlance }: { token: string; projectId: string; actorId: string; refresh: number; active: boolean; flowGlance?: React.ReactNode }) {
+/**
+ * 今天 (`/overview`): the day, 今日简报, 等你处理的 (the complete list), 结果是否有效, the 里程碑 table, then what the organisation handles itself and the
+ * work in progress. `?brief=<文档>` shows one brief in the center instead; the page behind it stays as it was read.
+ */
+export function ProjectSummary({ context, receipts, refresh, active, flowGlance }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; flowGlance?: React.ReactNode }) {
+  const { token, projectId } = context;
+  const brief = useBriefParam();
+  const todayKey = useTodayKey();
   const scope = `${projectId}:${token}`;
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [pending, setPending] = useState(false);
@@ -201,20 +214,22 @@ export function ProjectSummary({ token, projectId, actorId, refresh, active, flo
   const read = current ? `观察于 ${date(current.observedAt)}${stale ? " · 上次读回，当前状态待核对" : ""}` : pending ? "正在读取项目摘要…" : "尚未读回项目摘要";
   const empty = (text: string) => <p className={muted}>{text}</p>;
   const card = "flex min-w-0 flex-col rounded-xl bg-raised px-4 py-3 border border-border compact:px-5";
-  return <div data-ui="" className="project-overview mx-auto flex w-full max-w-[980px] flex-col gap-3 px-4 py-3 compact:gap-5 compact:px-8 compact:py-7">
-    {/* Phone width: the title and the actions share one row and the two lines under the title use the whole width (Task cfa6c763: the first screen must not move down). */}
-    <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 sm:flex sm:justify-between sm:gap-3">
-      <div className="contents min-w-0 sm:block">
-        <h1 className="col-start-1 row-start-1 text-title font-semibold text-foreground" tabIndex={-1}>项目总览</h1>
-        <p className="col-span-2 mt-1 text-small text-text-secondary" data-page-role="">总览：差距与下一判断。点里程碑的一行，看它怎样算到了、名下的任务和回看。</p>
-        <p className={cn(muted, "col-span-2 mt-1")}>{read}</p>
+  return <>{brief && <React.Suspense fallback={<p className="px-4 py-5 text-small text-muted-foreground compact:px-8 compact:py-7" role="status">正在打开简报…</p>}><BriefReader projectId={projectId} documentId={brief} active={active} /></React.Suspense>}
+  <div data-ui="" hidden={!!brief} className={cn("project-overview mx-auto w-full max-w-[980px] flex-col gap-4 px-4 py-3 compact:gap-6 compact:px-8 compact:py-7", brief ? "hidden" : "flex")}>
+    {/* The day leads: 今天, the date in the narrow numerals, the weekday. Phone width keeps the title and the actions on one row. */}
+    <header className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-3 gap-y-1">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-0.5">
+        <h1 className="m-0 text-title font-semibold text-foreground outline-none" tabIndex={-1}>今天</h1>
+        <span className="font-numeric text-title font-medium tabular-nums text-running" data-today-date={todayKey}>{dotDate(todayKey)}</span>
+        <span className={muted}>{weekdayOf(todayKey)}</span>
       </div>
-      <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-3"><LatestBriefLink projectId={projectId} active={active} /><LatestReviewLink projectId={projectId} active={active} />
-        <Button aria-label="重新读取" title="重新读取" onClick={() => setReread(value => value + 1)} disabled={pending}><RefreshCw aria-hidden="true" className={pending ? "animate-spin" : undefined} /><span className="hidden sm:inline">重新读取</span></Button></div>
+      <div className="flex shrink-0 items-center gap-3"><LatestReviewLink projectId={projectId} active={active} />
+        <Button aria-label="重新读取" title="重新读取" onClick={() => setReread(value => value + 1)} disabled={pending}><Icon name="refresh" size={16} spin={pending} /><span className="hidden sm:inline">重新读取</span></Button></div>
+      <p className={cn(muted, "col-span-2 m-0")} data-page-role="">{read}</p>
     </header>
     {error && <Notice tone="error">摘要读取失败：{error}。{current ? "以下保留上次读回，不能视为当前状态。" : "请重试或进入原页面核对。"}</Notice>}
     {current?.failedNames ? <Notice tone="waiting">有 {current.failedNames} 个名称未读回，显示为“名称暂不可读”；完整标识在各项的来源里，原任务与承载入口仍保留。</Notice> : null}
-    <ProjectContext token={token} projectId={projectId} actorId={actorId} refresh={refresh + reread} active={active} flowGlance={flowGlance} />
+    <ProjectContext context={context} receipts={receipts} refresh={refresh + reread} active={active && !brief} flowGlance={flowGlance} />
 
     <section className={cn(card, "overview-current-work")} aria-label="当前工作">
       <div className="flex items-center justify-between gap-2 pb-1"><h2 className="text-label font-semibold text-foreground">当前工作</h2><a href={href(projectId, "work")} className="flex items-center gap-1 text-caption text-text-secondary hover:text-foreground">全部工作 <ArrowRight size={13} aria-hidden="true" /></a></div>
@@ -269,9 +284,9 @@ export function ProjectSummary({ token, projectId, actorId, refresh, active, flo
             {selection?.next.length ? <ul>{selection.next.map(item => <QueueItem key={item.entry.id} item={item} snapshot={current!} projectId={projectId} kind="next" />)}</ul> : selection?.total.next === 0 && !stale ? empty("已采纳队列中没有读到下一顺位。") : !selection?.omittedByKind.next ? empty("下一顺位待读回。") : null}
             {!!selection?.omittedByKind.next && <p role="status" className={muted}>另有 {selection.omittedByKind.next} 项下一顺位未展开；请看<a href={href(projectId, "runtime")} className="underline">完整队列</a>。</p>}
           </section>
-          <div className="flex flex-wrap gap-3 text-small"><a href={href(projectId, "runtime")} className="underline">运行与接入</a><a href={href(projectId, "inbox")} className="underline">待我处理</a></div>
+          <div className="flex flex-wrap gap-3 text-small"><a href={href(projectId, "runtime")} className="underline">运行与接入</a></div>
         </PanelSection>
       </div>
     </ContextPanelContent>
-  </div>;
+  </div></>;
 }
