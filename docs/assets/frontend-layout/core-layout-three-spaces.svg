@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 600" width="1040" height="600" role="img" aria-labelledby="t d" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <title id="t">核心布局线框图：今天、工作、团队（已定，未实现）</title>
+  <desc id="d">左边是完整一屏：外层栏有今天（带计数）、工作、团队三个空间；内层栏是项目切换、跳到、按日期列出的简报，底部是账号和设置菜单；中间是今天页，从上到下为今日简报、等你处理的、结果是否有效、里程碑平表；右栏收起。右边两列是另外两个空间的内层栏：工作有任务、文档、日程和按配置出现的知识空间，任务列表只有一层，里程碑是标签；团队有统筹安排、职责、复盘三个分区，目录分系统层三个固定位置和业务层。</desc>
+
+  <!-- 完整一屏：今天 -->
+  <rect x="0.5" y="0.5" width="639" height="599" rx="8" fill="#ffffff" stroke="#e6e6e4"/>
+  <rect x="1" y="1" width="63" height="598" fill="#f4f4f3"/>
+  <rect x="65" y="1" width="185" height="598" fill="#f4f4f3"/>
+  <line x1="64.5" y1="1" x2="64.5" y2="599" stroke="#e6e6e4"/>
+  <line x1="250.5" y1="1" x2="250.5" y2="599" stroke="#e6e6e4"/>
+  <line x1="606.5" y1="1" x2="606.5" y2="599" stroke="#e6e6e4"/>
+
+  <!-- 外层栏 -->
+  <text x="32" y="36" font-size="16" font-weight="600" fill="#2a52a8" text-anchor="middle">eL</text>
+  <rect x="6" y="58" width="52" height="44" rx="8" fill="#e4e4e2"/>
+  <text x="32" y="85" font-size="12" font-weight="600" fill="#171717" text-anchor="middle">今天</text>
+  <circle cx="52" cy="62" r="8" fill="#171717"/>
+  <text x="52" y="66" font-size="10" fill="#ffffff" text-anchor="middle">3</text>
+  <text x="32" y="139" font-size="12" fill="#525252" text-anchor="middle">工作</text>
+  <text x="32" y="193" font-size="12" fill="#525252" text-anchor="middle">团队</text>
+
+  <!-- 内层栏 -->
+  <rect x="76" y="14" width="164" height="44" rx="6" fill="#ffffff" stroke="#e6e6e4"/>
+  <text x="88" y="33" font-size="13" font-weight="600" fill="#171717">项目名</text>
+  <text x="88" y="50" font-size="11" fill="#666666">所在机器 · 在线</text>
+  <text x="228" y="40" font-size="12" fill="#666666" text-anchor="end">⌄</text>
+  <rect x="76" y="68" width="164" height="28" rx="6" fill="#ffffff" stroke="#e6e6e4"/>
+  <text x="88" y="87" font-size="12" fill="#666666">跳到…</text>
+  <text x="228" y="87" font-size="11" fill="#666666" text-anchor="end">⌘K</text>
+
+  <text x="80" y="124" font-size="11" fill="#666666">简报（按日期）</text>
+  <rect x="76" y="134" width="164" height="28" rx="6" fill="#e4e4e2"/>
+  <text x="88" y="153" font-size="12" font-weight="600" fill="#171717">今天</text>
+  <text x="88" y="185" font-size="12" fill="#171717">昨天</text>
+  <text x="88" y="213" font-size="12" fill="#171717">前天</text>
+  <text x="88" y="241" font-size="12" fill="#666666">更早…</text>
+
+  <rect x="76" y="352" width="164" height="190" rx="6" fill="#ffffff" stroke="#e6e6e4"/>
+  <text x="88" y="372" font-size="11" fill="#666666">设置菜单</text>
+  <text x="88" y="394" font-size="12" fill="#171717">项目设置（含仓库规范）</text>
+  <text x="88" y="414" font-size="12" fill="#171717">运行与接入</text>
+  <text x="88" y="434" font-size="12" fill="#171717">微信连接</text>
+  <text x="88" y="454" font-size="12" fill="#171717">协作回执</text>
+  <text x="88" y="474" font-size="12" fill="#171717">线上版本</text>
+  <text x="88" y="494" font-size="12" fill="#171717">外观</text>
+  <text x="88" y="514" font-size="12" fill="#171717">切换项目</text>
+  <text x="88" y="534" font-size="12" fill="#171717">退出</text>
+  <circle cx="92" cy="572" r="12" fill="#e4e4e2"/>
+  <text x="112" y="576" font-size="12" fill="#171717">账号名</text>
+  <text x="228" y="576" font-size="11" fill="#666666" text-anchor="end">设置</text>
+
+  <!-- 中间：今天 -->
+  <text x="264" y="34" font-size="16" font-weight="600" fill="#171717">今天</text>
+  <text x="304" y="34" font-size="11" fill="#666666">今天要我做什么，结果有没有用，方向到哪了</text>
+
+  <rect x="264" y="50" width="330" height="92" rx="6" fill="#ffffff" stroke="#e6e6e4"/>
+  <text x="276" y="72" font-size="13" font-weight="600" fill="#171717">今日简报</text>
+  <text x="582" y="72" font-size="11" fill="#0b6b52" text-anchor="end">读全文 →</text>
+  <rect x="276" y="86" width="290" height="8" rx="4" fill="#ececea"/>
+  <rect x="276" y="102" width="250" height="8" rx="4" fill="#ececea"/>
+  <rect x="276" y="118" width="200" height="8" rx="4" fill="#ececea"/>
+
+  <rect x="264" y="154" width="330" height="122" rx="6" fill="#ffffff" stroke="#e6e6e4"/>
+  <text x="276" y="176" font-size="13" font-weight="600" fill="#171717">等你处理的 · 3</text>
+  <text x="582" y="176" font-size="11" fill="#666666" text-anchor="end">完整清单只在这里</text>
+  <line x1="276" y1="188" x2="582" y2="188" stroke="#e6e6e4"/>
+  <text x="276" y="206" font-size="12" fill="#171717">待我验收</text>
+  <rect x="340" y="198" width="180" height="8" rx="4" fill="#ececea"/>
+  <text x="276" y="230" font-size="12" fill="#171717">待我决定</text>
+  <rect x="340" y="222" width="150" height="8" rx="4" fill="#ececea"/>
+  <text x="276" y="254" font-size="12" fill="#171717">结果未知的操作</text>
+  <rect x="376" y="246" width="130" height="8" rx="4" fill="#ececea"/>
+
+  <rect x="264" y="288" width="330" height="56" rx="6" fill="#ffffff" stroke="#e6e6e4"/>
+  <text x="276" y="310" font-size="13" font-weight="600" fill="#171717">结果是否有效</text>
+  <rect x="276" y="324" width="260" height="8" rx="4" fill="#ececea"/>
+
+  <rect x="264" y="356" width="330" height="230" rx="6" fill="#ffffff" stroke="#e6e6e4"/>
+  <text x="276" y="378" font-size="13" font-weight="600" fill="#171717">里程碑</text>
+  <text x="326" y="378" font-size="11" fill="#666666">目标：一行，可展开</text>
+  <text x="276" y="402" font-size="11" fill="#666666">短名</text>
+  <text x="436" y="402" font-size="11" fill="#666666">到期</text>
+  <text x="484" y="402" font-size="11" fill="#666666">状态</text>
+  <text x="582" y="402" font-size="11" fill="#666666" text-anchor="end">任务</text>
+  <line x1="276" y1="410" x2="582" y2="410" stroke="#e6e6e4"/>
+  <g font-size="11">
+    <rect x="276" y="422" width="140" height="8" rx="4" fill="#ececea"/>
+    <text x="436" y="430" fill="#171717">12-02</text>
+    <text x="484" y="430" fill="#171717">进行中</text>
+    <text x="582" y="430" fill="#0b6b52" text-anchor="end">17 项 →</text>
+    <rect x="276" y="448" width="120" height="8" rx="4" fill="#ececea"/>
+    <text x="436" y="456" fill="#171717">12-07</text>
+    <text x="484" y="456" fill="#171717">进行中</text>
+    <text x="582" y="456" fill="#0b6b52" text-anchor="end">26 项 →</text>
+    <rect x="276" y="474" width="100" height="8" rx="4" fill="#ececea"/>
+    <text x="436" y="482" fill="#171717">12-09</text>
+    <text x="484" y="482" fill="#171717">进行中</text>
+    <text x="582" y="482" fill="#775000" text-anchor="end">0 项</text>
+    <rect x="276" y="500" width="130" height="8" rx="4" fill="#ececea"/>
+    <text x="436" y="508" fill="#171717">12-14</text>
+    <text x="484" y="508" fill="#171717">进行中</text>
+    <text x="582" y="508" fill="#0b6b52" text-anchor="end">8 项 →</text>
+    <rect x="276" y="526" width="110" height="8" rx="4" fill="#ececea"/>
+    <text x="436" y="534" fill="#171717">12-16</text>
+    <text x="484" y="534" fill="#171717">进行中</text>
+    <text x="582" y="534" fill="#0b6b52" text-anchor="end">1 项 →</text>
+  </g>
+  <line x1="276" y1="548" x2="582" y2="548" stroke="#e6e6e4"/>
+  <text x="276" y="570" font-size="11" fill="#666666">▸ 已回看的</text>
+
+  <!-- 右栏收起 -->
+  <text x="623" y="34" font-size="13" fill="#666666" text-anchor="middle">‹</text>
+  <text x="623" y="304" font-size="10" fill="#666666" text-anchor="middle" writing-mode="vertical-rl">右栏默认收起</text>
+
+  <!-- 工作：内层栏 -->
+  <rect x="660.5" y="0.5" width="179" height="599" rx="8" fill="#f4f4f3" stroke="#e6e6e4"/>
+  <text x="674" y="28" font-size="13" font-weight="600" fill="#171717">工作</text>
+  <text x="706" y="28" font-size="11" fill="#666666">的内层栏</text>
+  <text x="674" y="48" font-size="11" fill="#666666">哪项工作做到哪了</text>
+  <line x1="674" y1="60" x2="826" y2="60" stroke="#e6e6e4"/>
+  <rect x="670" y="70" width="160" height="28" rx="6" fill="#e4e4e2"/>
+  <text x="682" y="89" font-size="12" font-weight="600" fill="#171717">任务</text>
+  <text x="682" y="121" font-size="12" fill="#171717">文档</text>
+  <text x="682" y="149" font-size="12" fill="#171717">日程</text>
+  <text x="682" y="177" font-size="12" fill="#666666">知识空间（配置后出现）</text>
+  <line x1="674" y1="194" x2="826" y2="194" stroke="#e6e6e4"/>
+  <text x="674" y="216" font-size="11" fill="#666666">任务列表：只有一层</text>
+  <g>
+    <rect x="670" y="228" width="160" height="46" rx="6" fill="#ffffff" stroke="#e6e6e4"/>
+    <rect x="682" y="240" width="110" height="8" rx="4" fill="#ececea"/>
+    <rect x="682" y="256" width="52" height="12" rx="6" fill="#e4e4e2"/>
+    <text x="708" y="266" font-size="9" fill="#525252" text-anchor="middle">里程碑</text>
+    <rect x="670" y="282" width="160" height="46" rx="6" fill="#ffffff" stroke="#e6e6e4"/>
+    <rect x="682" y="294" width="90" height="8" rx="4" fill="#ececea"/>
+    <rect x="682" y="310" width="52" height="12" rx="6" fill="#e4e4e2"/>
+    <text x="708" y="320" font-size="9" fill="#525252" text-anchor="middle">里程碑</text>
+    <rect x="670" y="336" width="160" height="46" rx="6" fill="#ffffff" stroke="#e6e6e4"/>
+    <rect x="682" y="348" width="120" height="8" rx="4" fill="#ececea"/>
+    <text x="682" y="374" font-size="9" fill="#666666">不属于里程碑</text>
+  </g>
+  <text x="674" y="410" font-size="11" fill="#666666">里程碑是标签和筛选，</text>
+  <text x="674" y="428" font-size="11" fill="#666666">不是任务的上一级。</text>
+
+  <!-- 团队：内层栏 -->
+  <rect x="860.5" y="0.5" width="179" height="599" rx="8" fill="#f4f4f3" stroke="#e6e6e4"/>
+  <text x="874" y="28" font-size="13" font-weight="600" fill="#171717">团队</text>
+  <text x="906" y="28" font-size="11" fill="#666666">的内层栏</text>
+  <text x="874" y="48" font-size="11" fill="#666666">谁在做，分工合不合理</text>
+  <line x1="874" y1="60" x2="1026" y2="60" stroke="#e6e6e4"/>
+  <text x="882" y="89" font-size="12" fill="#171717">统筹安排</text>
+  <text x="882" y="117" font-size="12" fill="#171717">职责</text>
+  <text x="882" y="145" font-size="12" fill="#171717">复盘</text>
+  <line x1="874" y1="162" x2="1026" y2="162" stroke="#e6e6e4"/>
+  <text x="874" y="184" font-size="11" fill="#666666">系统层（三个固定位置）</text>
+  <rect x="870" y="194" width="160" height="28" rx="6" fill="#e4e4e2"/>
+  <text x="882" y="213" font-size="12" font-weight="600" fill="#171717">Leader</text>
+  <text x="882" y="245" font-size="12" fill="#171717">复盘</text>
+  <text x="1018" y="245" font-size="11" fill="#666666" text-anchor="end">未配置</text>
+  <text x="882" y="273" font-size="12" fill="#171717">需求</text>
+  <text x="1018" y="273" font-size="11" fill="#666666" text-anchor="end">在工作台外</text>
+  <line x1="874" y1="290" x2="1026" y2="290" stroke="#e6e6e4"/>
+  <text x="874" y="312" font-size="11" fill="#666666">业务层 · 9</text>
+  <circle cx="888" cy="336" r="8" fill="#e4e4e2"/>
+  <rect x="904" y="332" width="100" height="8" rx="4" fill="#ececea"/>
+  <circle cx="888" cy="364" r="8" fill="#e4e4e2"/>
+  <rect x="904" y="360" width="80" height="8" rx="4" fill="#ececea"/>
+  <circle cx="888" cy="392" r="8" fill="#e4e4e2"/>
+  <rect x="904" y="388" width="110" height="8" rx="4" fill="#ececea"/>
+  <text x="882" y="424" font-size="12" fill="#666666">…</text>
+  <line x1="874" y1="440" x2="1026" y2="440" stroke="#e6e6e4"/>
+  <text x="874" y="462" font-size="11" fill="#666666">▸ 历史</text>
+</svg>
