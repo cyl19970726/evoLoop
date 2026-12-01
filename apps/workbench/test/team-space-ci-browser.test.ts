@@ -93,6 +93,21 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     assert.match(await detail.getByRole("group", { name: "已分派" }).innerText(), /右栏信息核对[\s\S]*待验收[\s\S]*智能体返回入口/);
     assert.match(await detail.getByRole("group", { name: "排队" }).innerText(), /日程提醒接入[\s\S]*第 1 位 · 暂停中/);
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    // 全部展开 opens every agent that holds something at once (what the old board showed without a click), and folds them again.
+    const expandAll = main.locator("[data-expand-all]");
+    await toggle.click();
+    await detail.waitFor({ state: "detached" });
+    assert.equal((await expandAll.innerText()).trim(), "全部展开");
+    await expandAll.click();
+    await main.locator("[data-agent-row] [data-work-detail]").first().waitFor();
+    assert.equal(await main.locator("[data-agent-row] [data-work-detail]").count(), await main.locator("[data-agent-detail-toggle]").count(), `${width}: every row that holds something is open`);
+    assert.ok(await main.locator("[data-agent-row] [data-work-detail]").count() >= 3);
+    assert.equal((await expandAll.innerText()).trim(), "全部收起");
+    await expandAll.click();
+    await main.locator("[data-agent-row] [data-work-detail]").first().waitFor({ state: "detached" });
+    assert.equal(await main.locator("[data-agent-row] [data-work-detail]").count(), 0);
+    await toggle.click();
+    await detail.waitFor();
     await page.getByRole("region", { name: /没有承接者的任务/ }).waitFor();
     // Read before the rail's drawer opens on a phone: it hides the page from role queries.
     const toneIn = (scope: any) => scope.locator("svg[data-tone]").first().getAttribute("data-tone");
