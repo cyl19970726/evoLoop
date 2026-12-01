@@ -119,13 +119,13 @@ test("the agent page's header and right column draw the drawing's figures from r
     await context.close();
   }
 
-  // 设计走查: idle, its duty on trial with the review date five days ahead.
+  // 设计走查: not running (it asked the reader a question that is still open), its duty on trial with the review date five days ahead.
   {
     const { page, panel, errors, context } = await open("design", 1440, 900);
     const identity = panel.locator("section[aria-label=智能体]");
     await identity.getByText("试行中").waitFor();
-    assert.equal(await identity.locator("[data-running]").count(), 0, "no glow while idle");
-    assert.equal((await page.locator(".session-detail-header .session-status-badge").innerText()).trim().startsWith("空闲"), true);
+    assert.equal(await identity.locator("[data-running]").count(), 0, "no glow while it is not running");
+    assert.equal((await page.locator(".session-detail-header .session-status-badge").innerText()).trim().startsWith("等你处理"), true, "an agent that waits for the reader is not called 空闲");
     // No Task in hand: no step bar.
     const now = panel.locator("section[aria-label=正在做]");
     assert.equal(await now.locator("[data-figure=steps]").count(), 0);
