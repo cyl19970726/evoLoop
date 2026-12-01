@@ -23,6 +23,10 @@ test("the step bar is placed from the phase, a closed task is past all four, and
   assert.equal(accepting.current, 3);
   assert.deepEqual(accepting.notes, ["已接受", undefined, "第 2 份", "现在"]);
   assert.equal(taskStepBar({ ...base, state: "done", phase: null, read: "failed" }).current, 4, "a closed task needs no projection to be past the steps");
+  // A closed task waits for nothing: closed by a decision with no delivery, or closed with a delivery and no use record, its steps never say 等交付 or 待验收.
+  assert.deepEqual(taskStepBar({ ...base, state: "done", phase: "closed", assignment: "released" }).notes, ["已释放", undefined, "没有交付记录", "已关闭"]);
+  assert.deepEqual(taskStepBar({ ...base, state: "done", phase: "closed", deliveries: 1 }).notes, ["已接受", undefined, "第 1 份", "已关闭"]);
+  assert.deepEqual(taskStepBar({ ...base, state: "done", phase: "closed", deliveries: 1, latestUse: "used" }).notes.slice(2), ["第 1 份", "已使用"]);
   const unread = taskStepBar({ ...base, phase: null, read: "failed", assignment: "failed" });
   assert.ok(Number.isNaN(unread.current));
   assert.match(unread.caption!, /未读到/);
@@ -105,4 +109,19 @@ test("a milestone is a span from the day it was set to its due date; a missing e
   assert.match(noStart.label, /定下的日子没有读到/);
   const noDue = milestoneSpan(new Date(2026, 10, 1).toISOString(), null, now);
   assert.deepEqual([noDue.percent, noDue.daysLeft, noDue.words], [null, null, "没有登记到期日"]);
+});
+
+test("closing a task is one event: the revision that sets it done is not listed beside its closure", () => {
+  const closure = (fields: Record<string, unknown>) => ({ projectId: "p", id: "c1", taskId: "t", taskRevisionId: "r3", deliveryId: "d1", acceptanceResult: "met", acceptanceEvidence: "", reason: "", actorId: "lead", createdAt: "2026-11-05T00:00:00Z", ...fields }) as never;
+  const revisions = [
+    { id: "r1", version: 1, state: "todo" as const, actorId: "lead", createdAt: "2026-11-01T00:00:00Z" },
+    { id: "r2", version: 2, state: "in_progress" as const, actorId: "lead", createdAt: "2026-11-02T00:00:00Z" },
+    { id: "r3", version: 3, state: "done" as const, actorId: "lead", createdAt: "2026-11-05T00:00:00Z" },
+  ];
+  const texts = (closures: never[]) => progressEvents({ revisions, assignments: null, deliveries: [], observations: [], closures, agentKey: () => "" }).map(item => item.text);
+  assert.deepEqual(texts([closure({})]), ["新建了任务", "把任务改为“进行中”", "关闭了任务，记录验收已满足"], "the closure names the revision: one event");
+  assert.deepEqual(texts([closure({ taskRevisionId: "other" })]), ["新建了任务", "把任务改为“进行中”", "关闭了任务，记录验收已满足"], "written at the same instant: one event too");
+  assert.deepEqual(texts([closure({ deliveryId: null })]).at(-1), "关闭了任务（凭决定，没有交付）", "a closure by decision says so");
+  // Without a closure record the change of state is what the page knows, and is listed.
+  assert.equal(texts([]).at(-1), "把任务改为“已完成”");
 });

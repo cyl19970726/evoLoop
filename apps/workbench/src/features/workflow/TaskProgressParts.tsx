@@ -71,7 +71,7 @@ type IndexRead = { first?: unknown; page?: LeaderWorkPage<LeaderWorkTask>; probl
  * The open-work index as the task list beside this page read it (useTaskList, "tasks" › "leader-index"), from the cache only: this page never starts
  * that read, so it never reads the index twice. Null when the list has not read it.
  */
-function useListedIndex(projectId: string): { items: LeaderWorkTask[]; complete: boolean } | "pending" | "failed" {
+function useListedIndex(projectId: string): { items: LeaderWorkTask[]; complete: boolean; stale: boolean } | "pending" | "failed" {
   const client = useQueryClient();
   const prefix = queryKeys.project(projectId, "tasks", "leader-index");
   // A snapshot is the cached answer itself (the same object until the list reads again) or a word, so it stays stable between renders.
@@ -81,8 +81,11 @@ function useListedIndex(projectId: string): { items: LeaderWorkTask[]; complete:
     return answered ?? (queries.some(query => query.state.status === "error") ? "failed" : "pending");
   };
   const data = useSyncExternalStore(listener => client.getQueryCache().subscribe(listener), snapshot);
+  // The list's last reread failed and its earlier answer is still in the cache: what is listed from it is the earlier answer, and is said to be.
+  const stale = useSyncExternalStore(listener => client.getQueryCache().subscribe(listener),
+    () => client.getQueryCache().findAll({ queryKey: prefix }).some(query => query.state.status === "error" && Array.isArray((query.state.data as IndexRead)?.page?.items)));
   if (typeof data === "string" || !data?.page) return typeof data === "string" ? data : "pending";
-  return { items: data.page.items, complete: !data.problem && !data.page.nextCursor };
+  return { items: data.page.items, complete: !data.problem && !data.page.nextCursor && !data.page.partial, stale };
 }
 
 /** 关闭后下一步: open Tasks that list this one as a prerequisite. Nothing when no record says any; no order is made up. */
@@ -96,7 +99,7 @@ export function TaskAfterClose({ id, projectId, taskId, closed }: { id: string; 
     {!index ? <p className="text-label text-muted-foreground">未完成任务的列表没有读到，在等这项任务的工作暂不能列出。</p>
       : !dependents.length ? <p className="text-label text-muted-foreground">已读到的未完成任务里没有在等它的；列表没有读全，不能说没有。</p>
       : <>
-        <p className="text-caption text-muted-foreground">按前置记录，下面的任务在等这项任务{closed ? "（它已关闭）" : "关闭"}；先后没有记录，按列表的顺序列出。</p>
+        <p className="text-caption text-muted-foreground">按前置记录，下面的任务在等这项任务{closed ? "（它已关闭）" : "关闭"}；先后没有记录，按列表的顺序列出。{index.stale && <span className="text-warning" data-after-stale=""> 列表重新读取失败，这是上次读回的，当前待核对。</span>}</p>
         <ul className="flex min-w-0 flex-col gap-1.5">{dependents.map(item => {
           const status = phaseStatus[item.phase];
           const look = statusChip[status.tone];

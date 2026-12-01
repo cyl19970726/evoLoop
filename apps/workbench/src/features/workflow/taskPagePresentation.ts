@@ -58,11 +58,13 @@ export function taskStepBar(input: {
           : !phase ? "当前工作安排未登记，进度放不到四步上。" : "结果未知，进度待核对。";
   const current = step.kind === "at" ? step.current : Number.NaN;
   const assigned = ({ loading: undefined, failed: "未读到", none: "未分派", assigned: "已分派", accepted: "已接受", released: "已释放" } as const)[input.assignment];
+  // A closed Task waits for nothing: its two last steps say only what is on record (a Task may be closed by a decision, with no delivery at all).
+  const closed = state === "done";
   const notes: (string | undefined)[] = [
     assigned,
     current === 1 ? "现在" : undefined,
-    input.deliveries ? `第 ${input.deliveries} 份` : "还没有",
-    input.latestUse ? useWord[input.latestUse] : input.deliveries ? "待验收" : "等交付",
+    input.deliveries ? `第 ${input.deliveries} 份` : closed ? "没有交付记录" : "还没有",
+    input.latestUse ? useWord[input.latestUse] : closed ? "已关闭" : input.deliveries ? "待验收" : "等交付",
   ];
   // The step in progress says 现在 unless its own record says more (承接: who took it is the news).
   if (current >= 0 && current < taskSteps.length && current !== 0) notes[current] = "现在";
@@ -133,8 +135,13 @@ export function progressEvents(input: {
 }): ProgressEvent[] {
   const events: ProgressEvent[] = [];
   const revisions = input.revisions ? [...input.revisions].sort((a, b) => a.version - b.version) : [];
+  // Closing a Task writes two records at the same instant: the revision that sets it done and the closure. They are one event to the reader (关闭了任务),
+  // so the revision is left out where a closure names it, or was written at the very same time.
+  const closedRevisions = new Set(input.closures.map(item => item.taskRevisionId));
+  const closedAt = new Set(input.closures.map(item => item.createdAt));
   revisions.forEach((revision, index) => {
     if (index === 0) events.push({ key: `revision:${revision.id}`, at: revision.createdAt, who: { kind: "actor", actorId: revision.actorId }, text: "新建了任务" });
+    else if (revision.state === "done" && (closedRevisions.has(revision.id) || closedAt.has(revision.createdAt))) return;
     else if (revision.state !== revisions[index - 1]!.state)
       events.push({ key: `revision:${revision.id}`, at: revision.createdAt, who: { kind: "actor", actorId: revision.actorId }, text: `把任务改为“${taskStateLabel[revision.state] ?? revision.state}”` });
   });
@@ -150,7 +157,8 @@ export function progressEvents(input: {
   for (const item of input.observations)
     events.push({ key: `observation:${item.id}`, at: item.createdAt, who: { kind: "actor", actorId: item.observer }, text: `验收：${useWord[item.result]}` });
   for (const item of input.closures)
-    events.push({ key: `closure:${item.id}`, at: item.createdAt, who: { kind: "actor", actorId: item.actorId }, text: "关闭了任务，记录验收已满足" });
+    events.push({ key: `closure:${item.id}`, at: item.createdAt, who: { kind: "actor", actorId: item.actorId },
+      text: item.deliveryId ? "关闭了任务，记录验收已满足" : "关闭了任务（凭决定，没有交付）" });
   return events.sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
 }
 

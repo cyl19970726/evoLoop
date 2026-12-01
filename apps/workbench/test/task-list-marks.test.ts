@@ -92,7 +92,15 @@ test("the milestone filter lists the main table's milestones, nearest date first
 test("a row's glyph has a shape for every state; a sort says its key beside the chip and the default says nothing", () => {
   assert.equal(rowGlyph("progress").icon, "progress");
   assert.equal(rowGlyph("waiting", "awaiting_acceptance").icon, "shield-check");
-  assert.equal(rowGlyph("waiting", "awaiting_delivery").icon, "clock");
+  // Phases that share the waiting colour differ in shape, so a glance down the rail tells them apart.
+  assert.equal(rowGlyph("waiting", "awaiting_delivery").icon, "box");
+  assert.equal(rowGlyph("waiting", "awaiting_close").icon, "check");
+  assert.equal(rowGlyph("waiting", "awaiting_prerequisite").icon, "clock");
+  assert.equal(rowGlyph("blocked", "rework").icon, "cycle");
+  assert.equal(rowGlyph("blocked", "blocked").icon, "warning");
+  assert.equal(rowGlyph("idle", "unassigned").icon, "person");
+  assert.equal(new Set((["awaiting_acceptance", "awaiting_delivery", "rework", "awaiting_close", "unassigned", "blocked"] as const).map(phase => rowGlyph("waiting", phase).icon)).size, 6);
+  assert.equal(rowGlyph("done", "awaiting_delivery").icon, "check", "a closed row keeps the tick whatever phase the index last gave");
   assert.equal(rowGlyph("blocked").icon, "warning");
   assert.equal(rowGlyph("idle").icon, "circle");
   assert.equal(rowGlyph("unknown").icon, "help");

@@ -29,6 +29,7 @@ import { taskTimestamp, taskType } from "./taskWorkspacePresentation";
 import { useRevisionOrigin } from "../../shared/useRevisionOrigin";
 import { milestoneDetailHref, milestoneName } from "../stages";
 import { milestoneSpan } from "./taskPagePresentation";
+import { useStages } from "./journeyRead";
 
 const documentKinds: Record<string, string> = { issue: "问题", spec: "规范", discussion: "讨论", report: "报告", organization_review: "组织复盘", task: "任务正文" };
 
@@ -132,7 +133,8 @@ function MilestoneFacts({ projectId, read }: { projectId: string; read: Read<Lea
   const projection = read.state === "ready" ? read.value : null;
   const ownership = projection?.stageOwnership;
   const stage = projection?.stage && ownership?.state !== "none" && ownership?.state !== "unassigned" ? projection.stage : null;
-  const records = useProjectQuery(projectId, ["journey", "stage-records"], () => api().stages(projectId), { enabled: !!stage });
+  // The stage records, under the same key as 目标与里程碑 reads them (journeyRead.useStages): one read, one cache entry.
+  const records = useStages(projectId, !!stage);
   if (read.state !== "ready") return <p className="text-label text-muted-foreground" data-task-milestone="unread">{read.state === "failed" ? "里程碑没有读到：当前工作安排暂不可读取。" : "正在读取里程碑…"}</p>;
   if (!stage) return <p className="text-label text-text-secondary" data-task-milestone="none">{!projection ? "当前工作安排未登记，里程碑无从判断。"
     : ownership?.state === "none" ? `不属于里程碑${ownership.reason ? `：${ownership.reason}` : ""}` : ownership?.state === "unassigned" ? "还没有登记属于哪个里程碑。" : "里程碑未登记。"}</p>;
@@ -146,7 +148,7 @@ function MilestoneFacts({ projectId, read }: { projectId: string; read: Read<Lea
     </div>
     <Meter percent={span.percent} label={span.label} tone={overdue ? "waiting" : "blue"} />
     <div className="flex min-w-0 justify-between gap-2 text-caption text-muted-foreground">
-      <span className="font-numeric tabular-nums">{span.setLabel ? `${span.setLabel} 定下` : records.isError ? "定下的日子没有读到" : records.isPending ? "读取中…" : "定下的日子未记录"}</span>
+      <span className="font-numeric tabular-nums">{span.setLabel ? `${span.setLabel} 定下` : records.isError ? "定下的日子没有读到" : records.isPending ? "读取中…" : record ? "定下的日子未记录" : "这个里程碑的记录没有读到"}</span>
       <span className={cn(overdue && "font-semibold text-warning")} data-milestone-days={span.daysLeft ?? "none"}>{span.words}</span>
     </div>
     <p className="text-caption text-muted-foreground">里程碑只是标签，不是任务的上一级。</p>

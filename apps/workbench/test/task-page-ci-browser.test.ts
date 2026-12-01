@@ -39,6 +39,13 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   assert.equal(await chips.locator('[data-task-chip="state"]').innerText(), "待验收");
   await chips.locator('[data-task-chip="duty"]').waitFor();
   assert.match((await chips.locator('[data-task-chip="milestone"]').innerText()).replace(/\s+/g, " "), /首个可用版本 ?12-02/, "the milestone by its short name, with its due date in numerals");
+  // 承接 → 验收 under the title: the agent that holds the task (avatar, name, a link into its conversation) and who accepts it; an empty side says so.
+  const handoff = main.locator("[data-task-handoff]");
+  const holderSide = handoff.locator('a[data-handoff-side="holder"]');
+  await holderSide.getByText("前端实现").waitFor();
+  assert.match(await holderSide.getAttribute("href") ?? "", /\/sessions\?session=/);
+  assert.equal(await holderSide.locator("svg[data-shape]").count(), 1, "the holder is drawn as an agent, in its duty's colour");
+  assert.match((await handoff.locator('[data-handoff-side="acceptor"]').innerText()).replace(/\s+/g, " "), /^验收 /);
   const steps = main.locator("[data-task-steps]");
   await page.waitForFunction(() => document.querySelector("[data-task-steps]")?.getAttribute("data-task-steps") === "3");
   assert.equal(await steps.getByRole("list").getAttribute("aria-label"), "进度：验收，第 4 步，共 4 步");

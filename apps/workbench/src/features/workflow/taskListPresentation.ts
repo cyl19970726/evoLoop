@@ -26,16 +26,26 @@ export function taskNextStep(state: Task["state"], legacyDecision?: LegacyTaskDe
 
 /**
  * The glyph at the start of a rail row (the design drawing's `.st`): the shape says the state as well as the colour does. The state word is its name
- * (`rowStatus` label), so nothing rests on colour or on a picture alone. A phase that waits for an acceptance has its own shield.
+ * (`rowStatus` label), so nothing rests on colour or on a picture alone. Phases that share a colour still differ in shape: waiting for an acceptance is a
+ * shield, for a delivery a box, back for rework a cycle, ready to close a tick, not yet held a person, blocked the warning triangle. The icons are the ones
+ * 统筹安排 uses for the same phases (features/sessions/teamNowPresentation.ts), so a phase looks the same in both lists.
  */
+const phaseGlyph: Partial<Record<LeaderWorkPhase, IconName>> = {
+  awaiting_acceptance: "shield-check", awaiting_delivery: "box", rework: "cycle", awaiting_close: "check", awaiting_prerequisite: "clock", awaiting_release: "clock",
+  unassigned: "person", awaiting_assignment: "person", blocked: "warning", unknown: "help",
+};
+const toneGlyph: Record<StatusTone, { icon: IconName; className: string }> = {
+  progress: { icon: "progress", className: "text-running" },
+  waiting: { icon: "clock", className: "text-warning" },
+  blocked: { icon: "warning", className: "text-destructive" },
+  done: { icon: "check", className: "text-done" },
+  history: { icon: "circle", className: "text-muted-foreground opacity-60" },
+  unknown: { icon: "help", className: "text-muted-foreground" },
+  idle: { icon: "circle", className: "text-muted-foreground" },
+};
 export function rowGlyph(tone: StatusTone, phase?: LeaderWorkPhase | null): { icon: IconName; className: string } {
-  switch (tone) {
-    case "progress": return { icon: "progress", className: "text-running" };
-    case "waiting": return { icon: phase === "awaiting_acceptance" ? "shield-check" : "clock", className: "text-warning" };
-    case "blocked": return { icon: "warning", className: "text-destructive" };
-    case "done": return { icon: "check", className: "text-done" };
-    case "history": return { icon: "circle", className: "text-muted-foreground opacity-60" };
-    case "unknown": return { icon: "help", className: "text-muted-foreground" };
-    case "idle": return { icon: "circle", className: "text-muted-foreground" };
-  }
+  const look = toneGlyph[tone];
+  // A finished or running row keeps its tone's shape; only the open, waiting kinds are told apart by phase.
+  const icon = tone !== "done" && tone !== "history" && tone !== "progress" && phase ? phaseGlyph[phase] ?? look.icon : look.icon;
+  return { icon, className: look.className };
 }
