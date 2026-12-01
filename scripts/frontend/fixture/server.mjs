@@ -37,6 +37,8 @@ export async function startFixtureServer(dist) {
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   return {
     base: `http://127.0.0.1:${server.address().port}`, misses,
-    close: () => new Promise(done => server.close(() => done())),
+    // Closing does not wait for the browser: a page may hold a request open (a stream, a long poll) when a test ends, and `close` alone would then wait
+    // for it for ever, since the test closes the browser only afterwards.
+    close: () => new Promise(done => { server.close(() => done()); server.closeAllConnections?.(); }),
   };
 }

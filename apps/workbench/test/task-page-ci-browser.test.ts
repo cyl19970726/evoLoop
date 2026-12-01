@@ -36,7 +36,10 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   // (a) awaiting acceptance: the head, the bar on 验收, three unticked conditions and the timeline ending in the step in progress
   let main = await open(tasks.t1);
   const chips = main.locator("[data-task-chips]");
+  // The chip says the task's own state until the work arrangement is read, then its phase: wait for the phase before reading the head.
+  await chips.locator('[data-task-chip="state"]').filter({ hasText: "待验收" }).waitFor();
   assert.equal(await chips.locator('[data-task-chip="state"]').innerText(), "待验收");
+  await chips.locator('[data-task-chip="milestone"]').filter({ hasText: "首个可用版本" }).waitFor();
   await chips.locator('[data-task-chip="duty"]').waitFor();
   assert.match((await chips.locator('[data-task-chip="milestone"]').innerText()).replace(/\s+/g, " "), /首个可用版本 ?12-02/, "the milestone by its short name, with its due date in numerals");
   // 承接 → 验收 under the title: the agent that holds the task (avatar, name, a link into its conversation) and who accepts it; an empty side says so.
