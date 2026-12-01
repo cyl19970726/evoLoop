@@ -17,6 +17,7 @@ import { SessionNavigation, emptySessionNavigationState, type SessionNavigationS
 import { TeamNowCard } from "../../features/sessions/TeamNowCard";
 import { TodayRail } from "../../features/overview/TodayRail";
 import { reviewDueCount, useDuties } from "../../shared/duties";
+import { openTaskCountLabel, openTaskCountText, useOpenTaskCount } from "../../features/workflow/openTaskCount";
 import { useVersion, versionAnchor, versionLine } from "../../features/settings/VersionSection";
 import { ContextPanelColumn, ContextPanelProvider } from "../../shared/ui/ContextPanel";
 import { ContextRailProvider, ContextRailSlot } from "../../shared/ui/ContextRail";
@@ -224,7 +225,10 @@ function TabLink({ href: target, label, selected, icon, count = 0, countLabel }:
 function ContextRail(props: AppShellProps & { space: Space; sessionState: SessionNavigationState;
   onSessionState(update: (state: SessionNavigationState) => SessionNavigationState): void; onNavigate(): void; inDrawer?: boolean; compact: boolean }) {
   const { route, projectId, space, inDrawer = false, compact } = props;
-  const counts: SectionCounts = {};
+  // 任务 carries how many open tasks the work index lists (工作's inner rail only): the read the task list makes, "24+" while it is not read to its end,
+  // and nothing while it is not read.
+  const open = useOpenTaskCount(projectId, space === "work");
+  const counts: SectionCounts = open ? { work: { count: open.read, text: openTaskCountText(open), label: openTaskCountLabel(open) } } : {};
   // 职责 carries how many trials are past their review date (团队's inner rail only; read with the duties every team page shares).
   const duties = useDuties(projectId, space === "team");
   const due = space === "team" && duties.roles ? reviewDueCount(duties.roles, Date.now()) : 0;
@@ -274,19 +278,28 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
   </aside>;
 }
 
-type SectionCounts = Partial<Record<Section, { count: number | null; label: string }>>;
+type SectionCounts = Partial<Record<Section, {
+  count: number | null; label: string;
+  /** A quiet total at the end of the entry (the drawing's `.end`: 任务 24) instead of the red dot of something waiting; `count` is then the number it says. */
+  text?: string;
+}>>;
 /** A few words at the end of an entry, in the waiting colour: something there waits for the reader (职责: 7 个待回看). */
 type SectionHints = Partial<Record<Section, { text: string; label: string }>>;
 
 function NavLink({ item, route, projectId, onNavigate, count, hint }: { item: NavItem; route: Route; projectId: string; onNavigate(): void; count?: SectionCounts[Section]; hint?: SectionHints[Section] }) {
   const current = entryOf(route) === item.section;
-  return <a href={href(projectId, item.section)} onClick={onNavigate} aria-current={current ? "page" : undefined}
+  // A quiet total is the entry's description, not part of its name: the link stays 任务 for a screen reader and for every test and link that names it.
+  const totalId = React.useId();
+  const total = count?.text !== undefined ? count : undefined;
+  return <a href={href(projectId, item.section)} onClick={onNavigate} aria-current={current ? "page" : undefined} aria-describedby={total ? totalId : undefined}
     className={cn("selected-mark flex items-center gap-2.5 rounded-md px-3 py-2 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
       current && "bg-accent font-semibold text-foreground hover:bg-accent")}>
     {item.icon && <Icon name={item.icon} size={18} filled={current} className="shrink-0" data-section-icon={item.section} />}
     <span className="min-w-0 flex-1 truncate">{item.label}</span>
     {hint && <span className="shrink-0 text-caption font-normal text-warning" title={hint.label} data-section-hint={item.section}><span aria-hidden="true">{hint.text}</span><span className="sr-only">，{hint.label}</span></span>}
-    {count && count.count !== 0 && <SpaceCount count={count.count} label={count.label} className="flex shrink-0" />}
+    {total && <span className="shrink-0 font-numeric text-label font-medium tabular-nums text-muted-foreground" title={total.label} data-section-count={item.section}>
+      <span aria-hidden="true">{total.text}</span><span id={totalId} hidden>{total.label}</span></span>}
+    {count && count.text === undefined && count.count !== 0 && <SpaceCount count={count.count} label={count.label} className="flex shrink-0" />}
   </a>;
 }
 

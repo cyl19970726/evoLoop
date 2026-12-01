@@ -7,6 +7,7 @@ import { Plus } from "lucide-react";
 import { hasDecisionAuthority } from "@evoloop/contracts";
 import { Button, cn } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
+import { useDuties } from "../../shared/duties";
 import { currentPath, onNavigate, pushQuietly, replaceQuietly } from "../../shared/navigation";
 import { taskListKeys, taskTabHref, type TaskSection } from "../../shared/taskNavigation";
 import { ContextPanelContent, useContextPanel } from "../../shared/ui/ContextPanel";
@@ -17,6 +18,7 @@ import { TaskFacts } from "./TaskFacts";
 import { TaskPage } from "./TaskPage";
 import { TaskRail } from "./TaskRail";
 import { TaskTable } from "./TaskTable";
+import { useTaskMilestones } from "./taskMilestones";
 import { MilestoneFilterLine, type MilestoneFilter } from "./MilestoneFilterLine";
 import { filterMilestoneName, useStageProjection } from "../stages";
 import { useStages } from "./journeyRead";
@@ -132,13 +134,16 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
       stageRecords.data?.find(stage => stage.id === view.milestone)?.deliverable, !!stageRecords.data,
       Object.values(list.projections).find(item => item.stage?.stageId === view.milestone)?.stage?.shortName),
   };
+  // The rail's rows say their milestone's due date and their duty; the filter lists the milestones. Both are shared reads, made only while this page is on screen.
+  const milestones = useTaskMilestones(projectId, active);
+  const duties = useDuties(projectId, active);
   const detailHref = selected ? linkFor(selected) : null;
   const tabLink = (id: string) => (tab: TaskSection) => taskId === id && active
     ? taskTabHref(currentPath(), projectId, id, tab, principal.actorId) : linkFor(id, tab);
   const rail = <ContextRailContent><div data-ui="">
     {/* The list page has 新建任务 as its one primary action in the header; the rail offers it only on a task's own page, which has none (docs/frontend/pages/tasks.md). */}
     {taskId && <a href={href(projectId, "create-task")} className="mb-1 flex items-center gap-1.5 rounded-md px-3 py-2 text-label font-medium text-text-secondary no-underline outline-none hover:bg-field/60 hover:text-foreground focus-visible:shadow-[var(--focus-ring)]"><Plus size={15} aria-hidden="true" />新建任务</a>}
-    <TaskRail list={list} view={view} onView={setView} selectedId={selected || null} linkFor={id => linkFor(id)} milestone={milestone} /></div></ContextRailContent>;
+    <TaskRail list={list} view={view} onView={setView} selectedId={selected || null} linkFor={id => linkFor(id)} milestone={milestone} milestones={milestones} duties={duties} actorId={principal.actorId} /></div></ContextRailContent>;
   if (taskId) return <>
     {rail}
     <TaskPage context={context} token={context.token} projectId={projectId} id={taskId} selectedRevision={selectedRevision} refresh={refresh}
@@ -156,8 +161,9 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
         <Button asChild variant="primary" size="compact"><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
       </header>
       <p className="text-label text-text-secondary">批量核对任务的进展、承接与成果。选中一行，右栏显示它的状态、承接、文档与交付；需要推进或调整时，先与相关智能体沟通，再回到这里读回。</p>
+      {/* The one place the filter line is said on this page: the rail has the filter's control, not a second line (one status for a screen reader). */}
       {milestone && <MilestoneFilterLine filter={milestone} />}
-      <TaskTable projectId={projectId} list={list} view={view} selectedId={selected || null} onSelect={id => setView({ selected: id })} onPhase={phase => setView({ phase, ...phase ? { filter: "open" } : {} }, { push: true })} linkFor={linkFor} stacked={stacked} actorId={principal.actorId} />
+      <TaskTable projectId={projectId} list={list} view={view} selectedId={selected || null} onSelect={id => setView({ selected: id })} onPhase={phase => setView({ phase, ...phase ? { filter: "open" } : {} }, { push: true })} linkFor={linkFor} dueOf={milestones.dueOf} stacked={stacked} actorId={principal.actorId} />
     </div>
     {selected && <ContextPanelContent><TaskFacts key={selected} context={context} taskId={selected} heading linkForTab={tabLink(selected)}
       outsideFilter={!list.loading && !list.visible.some(task => task.id === selected)}

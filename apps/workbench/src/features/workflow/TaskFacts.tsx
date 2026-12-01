@@ -1,13 +1,13 @@
-// The task's right column (docs/frontend/layout.md 右栏, 任务): state and reconciliation phase → the agent that took
-// it → related documents → delivery and use → version. The same blocks serve the task page and the table view's
+// The task's right column (docs/frontend/layout.md 右栏, 任务; design drawing WorkE 任务信息), as cards: the agent that took
+// it → its milestone as a span of days → state and reconciliation phase → related documents with a tile per kind →
+// delivery and use → version. The same blocks serve the task page and the table view's
 // selected row. Documents open as tabs beside the center (useContextPanel().openInPanel), never replacing it.
 import { currentStageText, usedWaitResponsibility } from "../../shared/leaderWorkLoad";
 import React from "react";
 import type { TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { useQueries } from "@tanstack/react-query";
-import { ChevronRight, FileText } from "lucide-react";
-import { Button, ErrorState, ListRow, LoadingState, Notice, StatusTag } from "@evoloop/ui";
+import { Button, ErrorState, Icon, IconTile, ListRow, LoadingState, Meter, Notice, StatusTag, cn, type IconName, type Tone } from "@evoloop/ui";
 import { ApiError, api, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { deliveryTarget } from "../../shared/deliveryPresentation";
@@ -27,16 +27,22 @@ import { currentDelivery, matchingProjection, matchingTaskDetail } from "./taskE
 import { phaseFact, type Read, type ReadState } from "./taskFactsPresentation";
 import { taskTimestamp, taskType } from "./taskWorkspacePresentation";
 import { useRevisionOrigin } from "../../shared/useRevisionOrigin";
+import { milestoneDetailHref, milestoneName } from "../stages";
+import { milestoneSpan } from "./taskPagePresentation";
+import { useStages } from "./journeyRead";
 
 const documentKinds: Record<string, string> = { issue: "问题", spec: "规范", discussion: "讨论", report: "报告", organization_review: "组织复盘", task: "任务正文" };
 
-function FactsSection({ title, children, label }: { title: string; children: React.ReactNode; label?: string }) {
-  return <details open aria-label={label ?? title} className="group border-t border-border py-3 first:border-t-0 first:pt-1">
-    <summary className="flex cursor-pointer list-none items-center gap-1.5 text-label font-semibold text-foreground outline-none focus-visible:shadow-[var(--focus-ring)] [&::-webkit-details-marker]:hidden">
-      <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none" />{title}
-    </summary>
-    <div className="mt-2.5 flex flex-col gap-2.5 pl-5">{children}</div>
-  </details>;
+// The cards of the right column (docs/frontend/visual-language-design.md 表面; the same card as the agent's right column): 14px corners, a 1px line,
+// the raised surface, and a small heading with its icon.
+const card = "flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-raised p-3.5";
+const cardHeading = "flex min-w-0 items-center gap-1.5 text-label font-semibold text-text-secondary";
+
+function FactsSection({ title, icon, children, label, className }: { title: string; icon: IconName; children: React.ReactNode; label?: string; className?: string }) {
+  return <section aria-label={label ?? title} className={cn(card, className)}>
+    <h3 className={cardHeading}><Icon name={icon} size={16} />{title}</h3>
+    {children}
+  </section>;
 }
 
 // Facts are label/value pairs in plain blocks: the old CSS still styles every `dl > div` as a two-column grid.
@@ -73,18 +79,19 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
     : { state: leaderState, value: leaderState === "ready" ? projection ?? null : null };
   // Without a registered projection there is nothing to tell whether a run is going on.
   const runRead = { state: phaseRead.state === "ready" && !phaseRead.value ? "failed" as const : phaseRead.state, value: phaseRead.value?.latestRun ?? null };
-  return <div data-ui="" className="flex flex-col" data-task-facts={taskId}>
+  return <div data-ui="" className="flex flex-col gap-3" data-task-facts={taskId}>
     {outside}
     {heading && <header className="mb-2 flex flex-col gap-1">
       <p className="text-caption text-muted-foreground">{taskType(detail.task.kind)} · 第 {detail.task.version} 版</p>
       <h2 className="text-body font-semibold leading-(--leading-tight) text-foreground">{detail.task.title}</h2>
       <a href={linkForTab("overview")} className="self-start text-label text-primary hover:underline">打开任务</a>
     </header>}
-    <FactsSection title="状态与对账阶段"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>
-    <FactsSection title="承接智能体"><TaskAgentBlock context={context} task={detail.task} run={runRead} runtimeHref={linkForTab("runtime")} /></FactsSection>
-    <FactsSection title="关联文档"><DocumentFacts projectId={projectId} detail={detail} /></FactsSection>
-    <FactsSection title="交付与使用"><DeliveryFacts projectId={projectId} detail={detail} linkForTab={linkForTab} /></FactsSection>
-    <FactsSection title="版本"><VersionFacts projectId={projectId} detail={detail} linkForTab={linkForTab} /></FactsSection>
+    <FactsSection title="承接" label="承接智能体" icon="person"><TaskAgentBlock context={context} task={detail.task} run={runRead} runtimeHref={linkForTab("runtime")} /></FactsSection>
+    <FactsSection title="里程碑" icon="flag"><MilestoneFacts projectId={projectId} read={phaseRead} /></FactsSection>
+    <FactsSection title="状态与对账阶段" icon="gauge"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>
+    <FactsSection title="关联文档" icon="paperclip" className="gap-1"><DocumentFacts projectId={projectId} detail={detail} /></FactsSection>
+    <FactsSection title="交付与使用" icon="box"><DeliveryFacts projectId={projectId} detail={detail} linkForTab={linkForTab} /></FactsSection>
+    <FactsSection title="版本" icon="history"><VersionFacts projectId={projectId} detail={detail} linkForTab={linkForTab} /></FactsSection>
   </div>;
 }
 
@@ -118,7 +125,41 @@ function StatusFacts({ context, detail, read, linkForTab }: {
   </div>;
 }
 
+/**
+ * 里程碑: its name, its due date in numerals, and a track from the day it was set (the stage record's creation) to its due date with today on it, then the
+ * days left. A milestone without a due date, or whose start is not read, gets a dashed track and the words say which end is missing.
+ */
+function MilestoneFacts({ projectId, read }: { projectId: string; read: Read<LeaderWorkTask | null> }) {
+  const projection = read.state === "ready" ? read.value : null;
+  const ownership = projection?.stageOwnership;
+  const stage = projection?.stage && ownership?.state !== "none" && ownership?.state !== "unassigned" ? projection.stage : null;
+  // The stage records, under the same key as 目标与里程碑 reads them (journeyRead.useStages): one read, one cache entry.
+  const records = useStages(projectId, !!stage);
+  if (read.state !== "ready") return <p className="text-label text-muted-foreground" data-task-milestone="unread">{read.state === "failed" ? "里程碑没有读到：当前工作安排暂不可读取。" : "正在读取里程碑…"}</p>;
+  if (!stage) return <p className="text-label text-text-secondary" data-task-milestone="none">{!projection ? "当前工作安排未登记，里程碑无从判断。"
+    : ownership?.state === "none" ? `不属于里程碑${ownership.reason ? `：${ownership.reason}` : ""}` : ownership?.state === "unassigned" ? "还没有登记属于哪个里程碑。" : "里程碑未登记。"}</p>;
+  const record = Array.isArray(records.data) ? records.data.find(item => item.id === stage.stageId) : undefined;
+  const span = milestoneSpan(record?.createdAt, stage.dueOn, Date.now());
+  const overdue = span.daysLeft !== null && span.daysLeft < 0;
+  return <div className="flex min-w-0 flex-col gap-2" data-task-milestone={stage.stageId}>
+    <div className="flex min-w-0 items-start justify-between gap-3">
+      <a className="min-w-0 font-semibold leading-(--leading-tight) text-foreground [overflow-wrap:anywhere] hover:text-primary" href={milestoneDetailHref(projectId, stage.stageId)}>{milestoneName(stage, stage.deliverable)}</a>
+      {span.dueLabel && <span className="shrink-0 font-numeric text-figure font-semibold leading-(--leading-tight) tabular-nums text-foreground" title={stage.dueOn ?? undefined}>{span.dueLabel}</span>}
+    </div>
+    <Meter percent={span.percent} label={span.label} tone={overdue ? "waiting" : "blue"} />
+    <div className="flex min-w-0 justify-between gap-2 text-caption text-muted-foreground">
+      <span className="font-numeric tabular-nums">{span.setLabel ? `${span.setLabel} 定下` : records.isError ? "定下的日子没有读到" : records.isPending ? "读取中…" : record ? "定下的日子未记录" : "这个里程碑的记录没有读到"}</span>
+      <span className={cn(overdue && "font-semibold text-warning")} data-milestone-days={span.daysLeft ?? "none"}>{span.words}</span>
+    </div>
+    <p className="text-caption text-muted-foreground">里程碑只是标签，不是任务的上一级。</p>
+  </div>;
+}
+
 type RelatedDocument = { key: string; group: string; documentId: string; revisionId: string | null };
+/** Each kind of related document has its own tile (design drawing: 主正文 a page, 依据 a shield). */
+const documentTile: Record<string, { icon: IconName; tone: Tone }> = {
+  "主正文": { icon: "document", tone: "blue" }, "关联文档": { icon: "paperclip", tone: "teal" }, "固定依据": { icon: "shield", tone: "violet" }, "交付物": { icon: "box", tone: "sky" },
+};
 
 function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskDetail }) {
   const panel = useContextPanel();
@@ -136,19 +177,20 @@ function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskD
   const reads = useQueries({ queries: ids.map(id => ({ queryKey: queryKeys.project(projectId, "document-detail", id), queryFn: () => api().document(projectId, id), retry: false })) });
   const documents = Object.fromEntries(ids.map((id, index) => [id, reads[index]]));
   const groups = ["主正文", "关联文档", "固定依据", "交付物"];
-  return <div className="flex flex-col gap-2.5">
+  return <div className="flex flex-col gap-1">
     {groups.map(group => {
       const items = rows.filter(row => row.group === group);
-      if (!items.length) return group === "关联文档" ? <p key={group} className="text-caption text-muted-foreground">没有另行关联的过程文档。</p> : null;
-      return <div key={group} className="flex flex-col gap-0.5">
-        <h4 className="text-caption font-medium text-muted-foreground">{group}</h4>
-        <ul className="-mx-3 flex flex-col">{items.map(row => {
+      if (!items.length) return group === "关联文档" ? <p key={group} className="px-0.5 py-1 text-caption text-muted-foreground">没有另行关联的过程文档。</p> : null;
+      const tile = documentTile[group]!;
+      const leading = <IconTile icon={<Icon name={tile.icon} size={16} />} tone={tile.tone} size={32} />;
+      return <div key={group} role="group" aria-label={group} className="flex flex-col">
+        <ul className="-mx-2 flex flex-col">{items.map(row => {
           const read = documents[row.documentId];
           const document = read?.data?.document;
           const title = document?.title ?? (read?.error ? "文档名称暂不可读" : "正在读取…");
           const kind = document?.kind ? documentKinds[document.kind] : null;
           const moved = row.revisionId && document && document.currentRevisionId !== row.revisionId;
-          const meta = [kind, row.revisionId ? moved ? "任务固定旧版 · 文档已有新版" : "任务固定修订" : "当前修订"].filter(Boolean).join(" · ");
+          const meta = [group, kind, row.revisionId ? moved ? "任务固定旧版 · 文档已有新版" : "任务固定修订" : "当前修订"].filter(Boolean).join(" · ");
           const relation = `${group}${row.revisionId ? " · 任务固定的修订" : ""}`;
           const open = () => panel?.openInPanel({
             id: `document:${row.documentId}@${row.revisionId ?? "current"}`, title: document?.title ?? "文档",
@@ -157,8 +199,8 @@ function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskD
             render: () => <PeekBoundary><TaskDocumentPeek projectId={projectId} documentId={row.documentId} revisionId={row.revisionId} relation={relation} /></PeekBoundary>,
           });
           return <li key={row.key}>{panel
-            ? <ListRow onSelect={open} leading={<FileText size={15} className="text-muted-foreground" />} title={title} meta={meta} />
-            : <ListRow href={href(projectId, "document", row.documentId, row.revisionId ?? undefined)} leading={<FileText size={15} className="text-muted-foreground" />} title={title} meta={meta} />}</li>;
+            ? <ListRow onSelect={open} leading={leading} title={title} meta={meta} />
+            : <ListRow href={href(projectId, "document", row.documentId, row.revisionId ?? undefined)} leading={leading} title={title} meta={meta} />}</li>;
         })}</ul>
       </div>;
     })}
@@ -186,7 +228,9 @@ function DeliveryFacts({ projectId, detail, linkForTab }: { projectId: string; d
       <Fact label="使用记录">{observations.length
         ? <ul className="flex flex-col gap-0.5">{observations.map(item => <li key={item.id}>{observationResultLabel[item.result]} · {item.observer}（{item.observerKind === "human" ? "人" : "智能体"}）</li>)}</ul>
         : <span className="text-text-secondary">尚无本次交付的使用记录；旧记录不沿用。</span>}</Fact>
-    </div> : <p className="text-label text-text-secondary">{(detail.deliveries ?? []).length ? "当前修订尚无交付；历史交付不沿用。" : "当前修订尚无交付。运行结束不代替成果。"}</p>}
+    </div> : <p className="flex min-w-0 items-center gap-3 rounded-lg border border-dashed border-line-strong p-3 text-label text-text-secondary" data-delivery-empty="">
+      <Icon name="tray" size={32} filled={false} className="shrink-0 text-muted-foreground" />
+      <span className="min-w-0">{(detail.deliveries ?? []).length ? "当前修订尚无交付；历史交付不沿用。" : "当前修订尚无交付。运行结束不代替成果。"}</span></p>}
     {relays.error && <p role="status" className="text-caption text-muted-foreground">验收安排暂未读回：{errorText(relays.error)}</p>}
     {!!relays.data?.items?.length && <div className="flex flex-col gap-1.5" aria-label="验收接力">
       <h4 className="text-caption font-medium text-muted-foreground">验收接力</h4>
