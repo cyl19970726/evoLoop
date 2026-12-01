@@ -126,7 +126,7 @@ export function usageSegments(shares: readonly UsageShare[], used: number | null
   const parts: StackedSegment[] = [...shares].filter(share => share.tokens > 0).sort((a, b) => b.tokens - a.tokens)
     .map(share => ({ value: share.tokens, tone: share.tone, label: share.name }));
   const rest = used === null ? 0 : used - shares.reduce((sum, share) => sum + Math.max(0, share.tokens), 0);
-  return rest > 0 ? [...parts, { value: rest, tone: "idle", label: "不在上面列出的智能体" }] : parts;
+  return rest > 0 ? [...parts, { value: rest, tone: "idle", label: "未列出的智能体" }] : parts;
 }
 
 /** The largest reading among the agents, so the table's bars are drawn against it; 0 when nobody has a reading. */

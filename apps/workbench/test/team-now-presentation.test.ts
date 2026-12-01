@@ -79,7 +79,7 @@ test("今天的用量: the ledger's input tokens for the project's own today; no
   assert.deepEqual(parts.map(part => `${part.label}:${part.value}:${part.tone}`), ["乙:40:ink", "甲:10:blue"], "largest first; an agent that used nothing takes no stretch");
   // What the project used beyond the agents listed is one grey stretch at the end, so the bar is as long as the figure says.
   const shares = [{ key: "a", name: "甲", tone: "blue" as const, tokens: 10 }, { key: "b", name: "乙", tone: "ink" as const, tokens: 40 }];
-  assert.deepEqual(usageSegments(shares, 80).map(part => `${part.label}:${part.value}:${part.tone}`), ["乙:40:ink", "甲:10:blue", "不在上面列出的智能体:30:idle"]);
+  assert.deepEqual(usageSegments(shares, 80).map(part => `${part.label}:${part.value}:${part.tone}`), ["乙:40:ink", "甲:10:blue", "未列出的智能体:30:idle"]);
   assert.equal(usageSegments(shares, 50).length, 2, "nothing left over: no extra stretch");
   assert.equal(usageSegments(shares, null).length, 2);
 });

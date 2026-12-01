@@ -237,7 +237,7 @@ export function BusinessLayer({ rows, usage, more, total, ...props }: LayerProps
   return <section aria-labelledby="team-business" className="flex flex-col gap-1.5" data-team-layer="business">
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h2 id="team-business" className={sectionHeading}>业务层</h2>
-      <span className={cn(muted, "min-w-[180px] flex-1")}>{rows.length - unclassified} 个智能体，{dutyCount} 项职责，凭真实工作逐个增减{unclassified ? `；另列 ${unclassified} 个待归类的` : ""}</span>
+      <span className={cn(muted, "min-w-[180px] flex-1")}>{rows.length > unclassified ? `${rows.length - unclassified} 个智能体，${dutyCount} 项职责，凭真实工作逐个增减` : "还没有归入业务层的智能体"}{unclassified ? `；另列 ${unclassified} 个待归类的` : ""}</span>
       <a href={href(props.projectId, "roles")} className={cn(link, "text-small text-primary")}>看职责与回看</a>
     </div>
     {rows.length ? <div className="@container min-w-0">
