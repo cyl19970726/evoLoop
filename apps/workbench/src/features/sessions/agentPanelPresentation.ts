@@ -61,16 +61,8 @@ export function recentResults(results: readonly SessionResult[], count = 3): Ses
   return [...results].sort((a, b) => b.submittedAt.localeCompare(a.submittedAt) || b.deliveryId.localeCompare(a.deliveryId)).slice(0, count);
 }
 
-/**
- * Before the review date, how far a trial has come from its start towards that date, 0–100; null when the start is not
- * recorded or the review date is not ahead of it. (After the review date `trialSpan` in shared/duties.ts places it.)
- */
-export function trialElapsed(role: Pick<RoleRecord, "trialStartedAtUtc" | "reviewAtUtc">, now: number): number | null {
-  const start = role.trialStartedAtUtc ? Date.parse(role.trialStartedAtUtc) : Number.NaN;
-  const review = Date.parse(role.reviewAtUtc);
-  if (!Number.isFinite(start) || !Number.isFinite(review) || review <= start) return null;
-  return Math.max(0, Math.min(100, ((now - start) / (review - start)) * 100));
-}
+// How far a trial has come before its review date is shared with the 职责 page: shared/duties.ts.
+export { trialElapsed } from "../../shared/duties";
 
 /** The words beside a trial's bar: how far the review date is, in calendar days. */
 export function trialLine(role: Pick<RoleRecord, "reviewAtUtc">, now: number): { text: string; overdue: boolean } | null {

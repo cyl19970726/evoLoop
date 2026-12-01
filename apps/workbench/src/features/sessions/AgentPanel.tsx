@@ -5,9 +5,10 @@
 import type { ReactNode } from "react";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { ObservedSession, SessionResult } from "@evoloop/contracts/session-observation";
-import { AgentAvatar, Button, Chip, Icon, IconTile, StackedBar, StatusDot, cn, type StateTone } from "@evoloop/ui";
+import { AgentAvatar, Button, Chip, Icon, IconTile, StatusDot, cn, type StateTone } from "@evoloop/ui";
 import { deliveryTarget } from "../../shared/deliveryPresentation";
 import { trialSpan, trialStanding, trialStandingText } from "../../shared/duties";
+import { TrialBar } from "../../shared/ui/TrialBar";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { date } from "../../shared/ui/shared";
 import type { AgentLook } from "./agentLook";
@@ -66,19 +67,9 @@ export function TrialCard({ role, now, rolesHref }: { role: RoleRecord; now: num
   const line = trialLine(role, now);
   if (!span || !line) return null;
   const elapsed = span.overdueDays ? null : trialElapsed(role, now);
-  // Past the review date the bar ends today: before it neutral, after it striped. Before the date the bar ends on the review
-  // date and the part up to today is filled; without a recorded start, before the date there is no bar, only the words.
-  const bar = span.overdueDays
-    ? <StackedBar thin label={span.label} total={100} segments={[{ value: span.beforeReview, tone: "idle", label: "回看日前" }, { value: 100 - span.beforeReview, tone: "waiting", overdue: true, label: "回看日后" }]} />
-    : elapsed !== null ? <StackedBar thin label={span.label} total={100} segments={[{ value: elapsed, tone: "idle", label: "已试行" }]} /> : null;
   return <section aria-label="试行" className={cn("session-trial", panelCard)}>
     <h3 className={panelCardHeading}><Icon name="clock" size={16} />试行</h3>
-    {bar}
-    <div className="flex min-w-0 justify-between gap-2 font-numeric text-caption text-muted-foreground">
-      <span>{span.startLabel ? `${span.startLabel} 开始` : "开始日未记录"}</span>
-      <span>{span.reviewLabel} 回看日</span>
-      {span.overdueDays > 0 && <span>今天</span>}
-    </div>
+    <TrialBar span={span} elapsed={elapsed} />
     <div className={cn("flex min-w-0 flex-wrap items-center gap-2 text-small font-semibold", line.overdue ? "text-warning" : "text-text-secondary")}>
       <Icon name={line.overdue ? "warning" : "clock"} size={16} />
       <span className="min-w-0 flex-1">{line.text}</span>

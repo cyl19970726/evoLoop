@@ -110,6 +110,17 @@ export function trialSpan(role: Pick<RoleRecord, "state" | "trialStartedAtUtc" |
   return { startLabel, reviewLabel, beforeReview, overdueDays, daysLeft, label };
 }
 
+/**
+ * Before the review date, how far a trial has come from its start towards that date, 0–100; null when the start is not recorded or the review date is
+ * not ahead of it. (After the review date `trialSpan` places it.)
+ */
+export function trialElapsed(role: Pick<RoleRecord, "trialStartedAtUtc" | "reviewAtUtc">, now: number): number | null {
+  const start = role.trialStartedAtUtc ? Date.parse(role.trialStartedAtUtc) : Number.NaN;
+  const review = Date.parse(role.reviewAtUtc);
+  if (!Number.isFinite(start) || !Number.isFinite(review) || review <= start) return null;
+  return Math.max(0, Math.min(100, ((now - start) / (review - start)) * 100));
+}
+
 export interface Duties {
   /** Null while the duties are not read, or when the first read failed. */
   roles: readonly RoleRecord[] | null;

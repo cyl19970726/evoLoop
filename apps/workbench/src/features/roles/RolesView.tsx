@@ -6,7 +6,7 @@ import { Plus, RefreshCw } from "lucide-react";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import { Button, Chip, EmptyState, Icon, IconTile, LoadingState, Notice, cn } from "@evoloop/ui";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
-import { trialSpan, trialStanding, trialStandingText, useDuties } from "../../shared/duties";
+import { trialElapsed, trialSpan, trialStanding, trialStandingText, useDuties } from "../../shared/duties";
 import { currentPath, onNavigate } from "../../shared/navigation";
 import { readReturn } from "../../shared/returnLink";
 import { ContextPanelContent } from "../../shared/ui/ContextPanel";
@@ -141,7 +141,7 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
       <div className="flex flex-col gap-4">
         {selected ? <>
           <PanelSection title="试行与回看">
-            {selectedSpan && <TrialBar span={selectedSpan} className="pb-1" />}
+            {selectedSpan && <TrialBar span={selectedSpan} elapsed={selectedSpan.overdueDays ? null : trialElapsed(selected, now)} className="pb-1" />}
             {selectedSpan && selectedSpan.overdueDays > 0 && <p className="m-0 flex items-center gap-1.5 text-small font-semibold text-warning" data-role-overdue=""><Icon name="warning" size={16} />回看日已过 {selectedSpan.overdueDays} 天，还没有回看记录</p>}
             <RoleTrialFacts projectId={context.projectId} role={selected} roleTitle={roleTitle} />
           </PanelSection>
