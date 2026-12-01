@@ -5,7 +5,7 @@ import type { SessionResult } from "@evoloop/contracts/session-observation";
 import type { WorkspaceEntry, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import {
   elapsedText, latestPlan, liveStatusText, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupStatus, toolGroupSummary, toolLabel,
-  toolStepState, toolStepText, turnSummaries,
+  toolStepParts, toolStepState, toolStepText, turnSummaries,
 } from "../src/features/sessions/conversationPresentation";
 import { composerPlan, destinationNote, queueOnlyHint, receiptPhase, contextUseText, mentionedAgents, messageWithSkill, sentResultText, type ComposerFacts } from "../src/features/sessions/composerPresentation";
 import { sessionTaskReturn, sourceParams } from "../src/features/sessions/sessionReturn";
@@ -198,4 +198,18 @@ test("every way a message went out is told in its own words, and a changed Turn 
   assert.match(sentResultText({ kind: "converted", reason: "Native Turn kind cannot accept input" }), /评审、压缩/);
   assert.match(sentResultText({ kind: "converted", reason: "NOT_BOUND: the primary Turn is not bound and running yet; saved as a queued ordinary message" }), /还没准备好接收补充/);
   for (const kind of ["inserted", "started", "queued", "converted"] as const) assert.doesNotMatch(sentResultText({ kind }), /已阅读。|已经阅读/, "never claims the agent read it");
+});
+
+test("a step in the activity card reads as its verb and the path in monospace; a command, a mix or an unknown tool keeps its whole line", () => {
+  const step = (name: string, summary: string, nativeKind: WorkspaceTool["nativeKind"] = "commandExecution") => toolStepParts({ name, summary, nativeKind });
+  assert.deepEqual(step("Read file", "Read file docs/a.md"), { kind: "read", verb: "读取", target: "docs/a.md" });
+  assert.deepEqual(step("Read file", "Read file a.ts, Read file b.ts"), { kind: "read", verb: "读取", target: "a.ts, b.ts" });
+  assert.deepEqual(step("File change", "Changed src/x.ts, src/y.ts", "fileChange"), { kind: "change", verb: "修改", target: "src/x.ts, src/y.ts" });
+  assert.deepEqual(step("Search", "Search in src"), { kind: "search", verb: "搜索", target: "src" });
+  assert.deepEqual(step("List files", "List files in apps"), { kind: "list", verb: "列出", target: "apps" });
+  assert.deepEqual(step("Command", "Command"), { kind: "command", verb: "执行命令", target: null }, "the record does not carry the command's text");
+  assert.deepEqual(step("Command", "Read file a.ts, Search in b"), { kind: "command", verb: "读取 a.ts，搜索 b", target: null });
+  assert.deepEqual(step("Read file", "Read file"), { kind: "read", verb: "读取文件", target: null });
+  assert.deepEqual(step("Edit", "Edit", null), { kind: "change", verb: "修改文件", target: null });
+  assert.deepEqual(step("github/search_code", "github/search_code", "mcpToolCall"), { kind: "other", verb: "github/search_code", target: null });
 });

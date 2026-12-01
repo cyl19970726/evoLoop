@@ -230,3 +230,23 @@ export function lastReplyId(rounds: readonly Round[]): string | null {
   }
   return null;
 }
+
+/**
+ * The rounds whose steps show open as the activity card (the drawing shows the latest reply with its steps): every round still in
+ * progress, and the newest round that has finished. Older rounds keep their steps behind their one line. A round is in progress
+ * while its Turn runs or one of its tools runs on a live read; a round without a Turn (a saved message not yet handled) is skipped.
+ */
+export function openActivityRounds(rounds: readonly Round[], turns: readonly Pick<WorkspaceTurn, "id" | "state">[]): Set<string> {
+  const open = new Set<string>();
+  const states = new Map(turns.map(turn => [turn.id, turn.state] as const));
+  let finished = false;
+  for (let index = rounds.length - 1; index >= 0; index--) {
+    const round = rounds[index]!;
+    if (!round.turnId) continue;
+    const running = states.get(round.turnId) === "running"
+      || round.body.some(entry => entry.kind === "tool" && entry.state === "running" && entry.freshness === "live");
+    if (running) open.add(round.key);
+    else if (!finished) { open.add(round.key); finished = true; }
+  }
+  return open;
+}

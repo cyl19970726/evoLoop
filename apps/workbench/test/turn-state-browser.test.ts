@@ -169,7 +169,8 @@ test("rows of one interrupted Turn: completed, failed, unconfirmed, pending, sta
     for (const toggle of await page.locator(".workspace-tools-toggle").all()) { if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click().catch(() => undefined); }
     const rows = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".workspace-tool")].map(li => ({
       entry: li.getAttribute("data-workspace-entry")!, state: li.querySelector<HTMLElement>("[data-step-state]")?.getAttribute("data-step-state") ?? null,
-      icon: li.querySelector("svg")?.getAttribute("class")?.match(/lucide-([a-z-]+)/)?.[1] ?? null, name: li.querySelector(".sr-only")?.textContent?.replace("：", "") ?? null,
+      // The state mark (the activity card draws it at the row's end, after the kind icon): the canvas icon's name, or a lucide one's.
+      icon: (() => { const mark = li.querySelector("[data-step-state] svg"); return mark?.getAttribute("data-icon") ?? mark?.getAttribute("class")?.match(/lucide-([a-z-]+)/)?.[1] ?? null; })(), name: li.querySelector(".sr-only")?.textContent?.replace("：", "") ?? null,
       colour: getComputedStyle(li.querySelector("[data-step-state]")!).color })));
     const by = (id: string) => rows.find(r => r.entry === id)!;
     for (const [id, state] of Object.entries(expected)) {

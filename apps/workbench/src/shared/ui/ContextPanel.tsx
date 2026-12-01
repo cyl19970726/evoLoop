@@ -193,7 +193,7 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
   const activeTab = tabs.find(tab => tab.id === active);
   const showFacts = active === "facts" || !activeTab;
   const body = <div className="flex h-full min-h-0 flex-1 flex-col" data-ui="">
-    <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
+    <div hidden={inline && ownSwitches > 0 && tabs.length === 0} className="flex items-center gap-1 border-b border-border px-2 py-1.5">
       <div role="tablist" aria-label="右栏内容" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
         {providers > 0 && <Button role="tab" variant="tab" aria-selected={showFacts} onClick={() => setActive("facts")}>信息</Button>}
         {/* An opened object's tab and its close button share one highlight. */}

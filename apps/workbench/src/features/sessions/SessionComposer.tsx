@@ -11,7 +11,7 @@ import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import {
-  AgentAvatar, Button, Composer, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, QueuedMessages, Textarea, TodoList,
+  AgentAvatar, Button, Composer, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Icon, IconButton, QueuedMessages, Textarea, TodoList,
   composerMenu, type ComposerAgent, type ComposerAttachment, type ComposerCommand,
 } from "@evoloop/ui";
 import { commandDrafts, useCommand, type MutationContext } from "../../shared/command";
@@ -34,6 +34,7 @@ import { nameOnly } from "../../shared/workPresentation";
 import { useTaskName } from "../../shared/ui/RecordName";
 import { date } from "../../shared/ui/shared";
 import { noticeFor, useFileGuard } from "./fileGuard";
+import { agentDisplayName } from "../../shared/agentNamePresentation";
 
 type Agent = ComposerAgent & { target: SessionTarget };
 
@@ -244,6 +245,12 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     } finally { setSending(false); }
   }
 
+  // The drawing's tool row holds only what works here: linking the agent's current Task to the message (the chip 关联任务 · …).
+  // Files and images cannot be sent from this page (fileGuard refuses a pasted or dropped one), so there is no attach or image button.
+  const linkable = session.kind === "owned" ? snapshot.currentWork : null;
+  const linkTask = linkable ? <IconButton label="关联一项任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!!plan.disabledReason}
+    title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
+    compact className="aria-pressed:bg-field aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);
   const meta = [...facts, ...(usage ? [usage] : []),
     ...(plan.hint ? [plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : stopNote && running ? [stopNote] : [])];
@@ -266,6 +273,9 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       value={value}
       onChange={change}
       label="消息"
+      heading={`发给${agentDisplayName(session)}`}
+      rows={2}
+      tools={linkTask}
       maxLength={16000}
       placeholder={plan.placeholder}
       disabled={!!plan.disabledReason}

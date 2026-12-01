@@ -1,6 +1,7 @@
 // The center of the agent page: one continuous flow of what was said and done, in the order the records give.
-// A person's message is a bubble on the right, the agent's reply is plain prose, tool calls fold into one muted line
-// (failures and the running step stay in sight), a finished turn closes with one line of what it produced, and a live
+// A person's message is a bubble on the right, the agent's reply is plain prose, tool calls sit under one muted line: the
+// round in progress and the newest finished round show them open as the drawing's activity card, older rounds keep them
+// folded (failures and the running step stay in sight), a finished turn closes with one line of what it produced, and a live
 // status line ends the flow while a turn runs. The composer stays at the bottom. Reading position, history paging
 // and the long poll come from useSessionTimeline and are kept as they were.
 import { senderClassLabel } from "./senderClassPresentation";
@@ -13,8 +14,8 @@ import type { WorkspaceEntry, WorkspaceReasoning, WorkspaceTool, WorkspaceTurn }
 import type { SessionIdentity } from "@evoloop/contracts/session-identity";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import {
-  AgentAvatar, AgentMessage, Button, CollapsibleRow, Dialog, DialogContent, DialogDescription, DialogTitle, LiveStatusLine, MessageBubble, Notice,
-  StatusTag, TodoList, ToolSummary, TurnSummary, cn,
+  AgentAvatar, AgentMessage, Button, CollapsibleRow, Dialog, DialogContent, DialogDescription, DialogTitle, Icon, LiveStatusLine, MessageBubble, Notice,
+  StatusTag, TodoList, ToolSummary, TurnSummary, cn, type IconName,
 } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
@@ -28,7 +29,7 @@ import { useProjectQuery } from "../../shared/query";
 import { useSessionTimeline } from "./useSessionTimeline";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 import { settleEndedTools, workspaceReadingGroups } from "./workspaceTimelineModel";
-import { buildRounds, lastReplyId, roundEntries, timelineRows, type Round } from "./timelineRounds";
+import { buildRounds, lastReplyId, openActivityRounds, roundEntries, timelineRows, type Round } from "./timelineRounds";
 import { nodeHref, nodeMark, nodeText, rowsWithNodes } from "./businessNodes";
 import { useBusinessNodes } from "./useBusinessNodes";
 import { useMessageFacts } from "./useMessageFacts";
@@ -39,7 +40,7 @@ import { replyingPhrase } from "./sessionStatusPresentation";
 import { api } from "../../shared/api";
 import {
   elapsedText, entryStateLabel, isFailedEntry, toolStepKind, liveStatusText, pinnedToolIds, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupStatus, toolGroupSummary,
-  entryAuthorText, reasoningSourceLabel, toolLabel, toolStepState, toolStepText, turnLabel, turnReasoningTokensText, turnSummaries,
+  entryAuthorText, reasoningSourceLabel, toolLabel, toolStepParts, toolStepState, toolStepText, turnLabel, turnReasoningTokensText, turnSummaries, type ToolKind,
 } from "./conversationPresentation";
 import { SessionIdentityMark } from "./SessionIdentityMark";
 import { SessionComposer } from "./SessionComposer";
@@ -53,7 +54,8 @@ const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "
 const originKinds: Record<string, string> = { run: "任务运行", message: "普通消息", native: "原生来源" };
 type ReadingPosition = { top: number; height: number; id: string | null; offset: number; viewportTop: number | null; follow: boolean };
 const readingPositions = new Map<string, ReadingPosition>();
-const expandedTools = new Map<string, Set<string>>();
+/** The reader's own open / fold choice per tool entry; a group nobody touched follows its round (open when latest or in progress). */
+const expandedTools = new Map<string, Map<string, boolean>>();
 let viewCacheGeneration = 0;
 export function clearSessionTimelineViews() { viewCacheGeneration++; readingPositions.clear(); expandedTools.clear(); }
 function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
@@ -123,29 +125,43 @@ function ReasoningGroup({ entries, turn, context }: { entries: WorkspaceReasonin
   </article>;
 }
 
-function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal }: { entries: WorkspaceTool[]; scope: string; context: MutationContext; sessionKey: string; mayReadOriginal: boolean }) {
-  const [open, setOpen] = useState(() => entries.some(entry => expandedTools.get(scope)?.has(entry.id)));
+/** The icon of each kind of step in the activity card (AgentE: reading is the file, editing the pencil). */
+const toolKindIcon: Record<ToolKind, IconName> = { read: "file", change: "pencil", command: "terminal", list: "folder", search: "search", web: "globe", other: "plug" };
+/** How many of a group's latest steps the open card shows before the earlier ones fold behind one line (100+ steps stay usable). */
+const cardSteps = 6;
+
+function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal, defaultOpen }: { entries: WorkspaceTool[]; scope: string; context: MutationContext; sessionKey: string; mayReadOriginal: boolean; defaultOpen: boolean }) {
+  const [choice, setChoice] = useState<boolean | null>(() => entries.map(entry => expandedTools.get(scope)?.get(entry.id)).find(value => value !== undefined) ?? null);
+  const open = choice ?? defaultOpen;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const pinned = pinnedToolIds(entries, selectedId);
   const toggle = (next: boolean) => {
-    const saved = expandedTools.get(scope) ?? new Set<string>();
-    for (const entry of entries) if (next) saved.add(entry.id); else saved.delete(entry.id);
+    const saved = expandedTools.get(scope) ?? new Map<string, boolean>();
+    for (const entry of entries) saved.set(entry.id, next);
     expandedTools.delete(scope); expandedTools.set(scope, saved);
     while (expandedTools.size > 2) expandedTools.delete(expandedTools.keys().next().value!);
-    setOpen(next);
+    setChoice(next);
   };
   return <ToolSummary
     className="workspace-tools"
     triggerClassName="workspace-tools-toggle"
     open={open}
     onOpenChange={toggle}
+    card
+    limit={cardSteps}
     summary={toolGroupSummary(entries)}
     status={<span className={entries.some(isFailedEntry) ? "text-destructive" : undefined}>{toolGroupStatus(entries)}</span>}
     steps={entries.map(entry => {
       const label = toolLabel(entry.name);
       const selected = selectedId === entry.id;
+      const parts = toolStepParts(entry);
+      const kind = toolStepKind(entry);
       return {
-        id: entry.id, text: toolStepText(entry), meta: toolStepState(entry), failed: isFailedEntry(entry), state: toolStepKind(entry),
+        id: entry.id, text: toolStepText(entry), verb: parts.verb, target: parts.target ?? undefined,
+        icon: <Icon name={toolKindIcon[parts.kind]} size={16} />,
+        // The end mark says done or running; the words stay for what the mark cannot say (time taken, not confirmed, failed).
+        meta: kind === "completed" || kind === "running" ? entry.durationMs !== null ? `${Math.round(entry.durationMs) / 1000} 秒` : undefined : toolStepState(entry),
+        failed: isFailedEntry(entry), state: kind,
         running: entry.state === "running" && entry.freshness === "live", pinned: pinned.has(entry.id),
         rowProps: { className: cn("workspace-tool", entry.state), "data-workspace-entry": entry.id, "data-turn-id": entry.turnId ?? undefined },
         action: <Button variant="link" className={cn(linkButton, "shrink-0")} aria-label={`${selected ? "收起" : "查看"}工具详情：${label}`} aria-expanded={selected}
@@ -160,11 +176,13 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal }: { e
 /** The agent's answer to a saved message, from the message list, for a round whose Turn the timeline has not shown. */
 function ReplyRecord({ id, reply, title, sessionKey, roleSeed, lastReply, projectId, onFull }: { id: string; reply: { body: string; truncated: boolean; at: string | null }; title: string; sessionKey: string; roleSeed: string; lastReply: boolean; projectId: string; onFull(): void }) {
   return <article aria-label={title} className="flex min-w-0 gap-3" data-workspace-entry={id} data-reply-record="" {...(lastReply ? { "data-last-reply": "" } : {})}>
-    <AgentAvatar seed={sessionKey} roleSeed={roleSeed} size={26} className="mt-0.5" />
+    <span className="mt-0.5 inline-flex shrink-0" title={`${title}${reply.at ? ` · ${date(reply.at)}` : ""}`}><AgentAvatar seed={sessionKey} roleSeed={roleSeed} size={26} /></span>
     <div className="min-w-0 flex-1">
-      <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{title}</strong>{reply.at && <time dateTime={reply.at}>{date(reply.at)}</time>}</header>
       <AgentMessage className={replyProse}><MarkdownBody source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks /></AgentMessage>
-      {reply.truncated && <footer className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-caption"><span className="text-text-secondary" data-reply-cut="">已显示前一部分，后面还有内容</span><Button variant="link" className={linkButton} onClick={onFull}>读取完整回复</Button></footer>}
+      {(reply.at || reply.truncated) && <footer className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
+        {reply.at && <time className="text-muted-foreground" dateTime={reply.at}>{date(reply.at)}</time>}
+        {reply.truncated && <><span className="text-text-secondary" data-reply-cut="">已显示前一部分，后面还有内容</span><Button variant="link" className={linkButton} onClick={onFull}>读取完整回复</Button></>}
+      </footer>}
     </div>
   </article>;
 }
@@ -260,15 +278,19 @@ function TimelineEntry({ item, context, title, sessionKey, target, identity, tas
     {bodyError && <p role="alert" className="text-caption text-destructive">{bodyError}</p>}
   </article>;
   return <article aria-label={label} className={cn("flex min-w-0 gap-3", item.kind !== "message" && "text-small")} data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} {...(input ? { "data-round-source": "" } : {})} {...(lastReply ? { "data-last-reply": "" } : {})}>
-    {assistant ? <AgentAvatar seed={sessionKey} roleSeed={title} size={26} className="mt-0.5" />
+    {/* The agent's reply is its avatar and the text, as the drawing has it: who and when move to the avatar's hint and a quiet line under the text. */}
+    {assistant ? <span className="mt-0.5 inline-flex shrink-0" title={`${label}${replyAt ? ` · ${date(replyAt.at)}` : item.occurredAt ? ` · ${date(item.occurredAt)}` : ""}`}><AgentAvatar seed={sessionKey} roleSeed={title} size={26} /></span>
       : <span className="mt-0.5 flex size-[26px] shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden="true">{item.author.kind === "actor" ? <Users size={14} /> : <Info size={14} />}</span>}
     <div className="min-w-0 flex-1">
-      <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground">{provenSession && <SessionIdentityMark target={target} identity={identity} name={title} size="small" />}<strong className="font-medium text-text-secondary">{label}</strong>{time}{stale}{stateTag}</header>
+      {!assistant && <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{label}</strong>{time}{stale}{stateTag}</header>}
       {heading && <h3 className="mb-1 text-label font-medium text-text-secondary">{heading}</h3>}
       {body ? <AgentMessage className={cn(replyProse, item.kind !== "message" && "text-small text-text-secondary")}><MarkdownBody source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks /></AgentMessage>
         : <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
       {bodyError && <p role="alert" className="mt-1 text-caption text-destructive">{bodyError}</p>}
-      <footer className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-caption">{actions}</footer>
+      <footer className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
+        {assistant && <span className="flex items-center gap-1.5 text-muted-foreground" data-reply-meta="">{provenSession && <SessionIdentityMark target={target} identity={identity} name={title} size="small" />}{time}{stale}{stateTag}</span>}
+        {actions}
+      </footer>
     </div>
   </article>;
 }
@@ -393,6 +415,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const deliveryFacts = useMemo(() => nodeRead.loaded && !nodeRead.error ? nodeRead.nodes.flatMap(item => item.node.kind === "delivered" && item.occurredAt
     ? [{ taskId: item.node.taskId, deliveryId: item.node.deliveryId, number: item.node.number, label: item.node.artifact.label, at: item.occurredAt }] : []) : null, [nodeRead]);
   const lastReply = useMemo(() => lastReplyId(rounds), [rounds]);
+  const openRounds = useMemo(() => openActivityRounds(rounds, timeline.turns), [rounds, timeline.turns]);
   // Titles of the Tasks the rounds are for: what the page already knows, then one read for the rest (the newest few).
   const unknownTasks = useMemo(() => [...new Set(rounds.flatMap(round => round.taskId && !knownTitleOf?.(round.taskId) && round.taskId !== snapshot.currentWork?.id ? [round.taskId] : []))].slice(-12).sort(), [rounds, knownTitleOf, snapshot.currentWork?.id]);
   const taskFacts = useProjectQuery(context.projectId, ["round-task-titles", ...unknownTasks], async () => {
@@ -530,7 +553,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const bodyViews = (round: Round) => workspaceReadingGroups(round.body).map(group => group.kind === "reasoning"
     ? [<ReasoningGroup key={`reasoning:${group.id}`} entries={group.entries} turn={timeline.turns.find(turn => turn.id === group.turnId)} context={context} />, summaryFor(group.entries.at(-1)!.id)]
     : group.kind === "tools"
-      ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} />, summaryFor(group.entries.at(-1)!.id)]
+      ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} defaultOpen={openRounds.has(round.key)} />, summaryFor(group.entries.at(-1)!.id)]
       : [entryView(round, group.entry), summaryFor(group.entry.id)]);
   const renderRound = (round: Round) => {
     const { source, input } = round;

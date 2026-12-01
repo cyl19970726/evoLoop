@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { ObservedSession, SessionResult } from "@evoloop/contracts/session-observation";
-import { AgentAvatar, Button, Chip, Icon, IconTile, StatusDot, cn, type StateTone } from "@evoloop/ui";
+import { AgentAvatar, Button, Chip, Icon, IconTile, cn, type StateTone } from "@evoloop/ui";
 import { deliveryTarget } from "../../shared/deliveryPresentation";
 import { trialSpan, trialStanding, trialStandingText } from "../../shared/duties";
 import { TrialBar } from "../../shared/ui/TrialBar";
@@ -47,9 +47,10 @@ export function AgentIdentityBlock({ session, name, look, running, duty, now, fa
         <span className="min-w-0 truncate" title={name}>{name}</span>
         <SessionIdentityMark target={session.target} identity={session.identity} name={name} size="small" />
       </p>
-      <p className="text-small text-text-secondary [overflow-wrap:anywhere]">{responsibility}</p>
-      <p className="text-caption text-muted-foreground [overflow-wrap:anywhere]">{session.roles.map(item => item.title).join("、") || "职责待核对"} · {facts}</p>
-      <p className="flex min-w-0 items-center gap-1.5 text-caption text-text-secondary"><StatusDot tone={status.tone} live={status.live} /><span className="min-w-0 [overflow-wrap:anywhere]">{status.label}</span></p>
+      {/* As the drawing: the name, what the duty is for, the chips. The duty's name and where the agent belongs are the line's hint;
+          the status sentence is the header's (the chip there and the avatar's glow here say it at a glance). */}
+      <p className="text-small text-text-secondary [overflow-wrap:anywhere]" title={`${session.roles.map(item => item.title).join("、") || "职责待核对"} · ${facts}`}>{responsibility}</p>
+      <span className="sr-only">{status.label}</span>
       <div className="flex min-w-0 flex-wrap gap-1.5">
         <Chip tone="ink" icon={<Icon name="circle" size={16} />}>{layerChip[look.layer]}</Chip>
         {role && trialChip}
