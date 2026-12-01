@@ -72,11 +72,18 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
   const listRef = React.useRef<HTMLDivElement>(null);
   // The search field and the state / kind / sort selects are asked for from the tools row. One that holds a value other than the default is shown
   // whatever the toggle says: a filter the reader cannot see must not be on.
-  const [searchShown, setSearchShown] = React.useState(false);
-  const [moreShown, setMoreShown] = React.useState(false);
-  const searchOpen = searchShown || !!view.query;
+  // The search field takes the focus only when the reader's own click opened it, never on a page that loads with words in the address.
+  const focusSearch = React.useRef(false);
   const narrowed = view.filter !== defaultTaskListView.filter || view.kind !== defaultTaskListView.kind || view.sort !== defaultTaskListView.sort;
+  // Opened from an address that already carries words or a filter, the controls start open as if asked for: then they do not vanish under the
+  // reader's hands when the last letter is deleted or a select is put back to its default; only the button folds them.
+  const [searchShown, setSearchShown] = React.useState(() => !!view.query);
+  const [moreShown, setMoreShown] = React.useState(() => narrowed);
+  const searchOpen = searchShown || !!view.query;
   const moreOpen = moreShown || narrowed;
+  // A value that arrives later (Back, a link that changes the address while the rail stays mounted) opens its control for good too.
+  React.useEffect(() => { if (view.query) setSearchShown(true); }, [view.query]);
+  React.useEffect(() => { if (narrowed) setMoreShown(true); }, [narrowed]);
   // Keep the selected row in sight when a task opens from elsewhere (a link, the table, back navigation).
   // Only the rail's own scroll container moves; the page keeps its reading position (Back restores it).
   React.useEffect(() => {
@@ -121,15 +128,18 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
       {list.checking && <RefreshingIndicator label="正在核对" />}
       {/* Closing either one also puts it back to its default (the label says so), so nothing stays on behind a closed control. */}
       <IconButton compact label={searchOpen ? view.query ? "清除搜索并收起" : "收起搜索" : "展开搜索"} aria-expanded={searchOpen} data-rail-tool="search" icon={<Search size={15} />}
-        className={cn(searchOpen && "text-foreground")} onClick={() => { if (view.query) onView({ query: "" }); setSearchShown(!searchOpen); }} />
+        className={cn(searchOpen && "text-foreground")} onClick={() => { if (view.query) onView({ query: "" }); focusSearch.current = !searchOpen; setSearchShown(!searchOpen); }} />
       <IconButton compact label={moreOpen ? narrowed ? "清除筛选与排序并收起" : "收起筛选与排序" : "筛选与排序"} aria-expanded={moreOpen} data-rail-tool="filters" icon={<ListFilter size={15} />}
         className={cn(moreOpen && "text-foreground")} onClick={() => {
-          if (narrowed) onView({ filter: defaultTaskListView.filter, kind: defaultTaskListView.kind, sort: defaultTaskListView.sort });
+          // Going back to 未完成 from another state would bring a phase or milestone left in the address into force without a word (they are
+          // ignored while another state is chosen, and the rail has no mark for a phase): clear them with it, as the state select itself does.
+          if (narrowed) onView({ filter: defaultTaskListView.filter, kind: defaultTaskListView.kind, sort: defaultTaskListView.sort,
+            ...(view.filter !== defaultTaskListView.filter ? { phase: "", milestone: "" } : {}) });
           setMoreShown(!moreOpen);
         }} />
       <IconButton compact label="重新读取列表" icon={<RefreshCw size={15} />} onClick={list.reread} />
     </div>
-    {searchOpen && <Input type="search" aria-label="搜索任务" placeholder="搜索标题或负责职责…" value={view.query} autoFocus={searchShown && !view.query} onChange={event => onView({ query: event.target.value })} className="h-8 text-label max-compact:text-body" />}
+    {searchOpen && <Input type="search" aria-label="搜索任务" placeholder="搜索标题或负责职责…" value={view.query} autoFocus={focusSearch.current} onChange={event => onView({ query: event.target.value })} className="h-8 text-label max-compact:text-body" />}
     {/* 任务范围 as a segmented control (the drawing's `.seg`): the two scopes the address keeps (`scope=mine`). */}
     <div role="group" aria-label="任务范围" className="grid grid-cols-2 gap-1 rounded-lg bg-field p-1">
       {(["all", "mine"] as const).map(scope => <Button key={scope} size="compact" variant="ghost" aria-pressed={view.scope === scope}

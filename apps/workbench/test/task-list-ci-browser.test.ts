@@ -158,6 +158,29 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
     await page.context().close();
   }
 
+  // 3a. Opened from an address that already carries words and a sort, both controls are open without taking the focus, and they stay under the
+  //     reader's hands when emptied or put back to the default: only the button folds them.
+  {
+    const page = await open(`work?sort=priority&q=${encodeURIComponent("右栏")}`, 1440);
+    const search = page.getByRole("searchbox", { name: "搜索任务" });
+    const sort = page.getByRole("combobox", { name: "任务排序" });
+    assert.equal(await search.inputValue(), "右栏");
+    assert.equal(await sort.inputValue(), "priority");
+    assert.equal(await search.evaluate(node => node === document.activeElement), false, "a page that loads with words does not take the focus");
+    await search.fill("");
+    await page.waitForFunction(() => !location.search.includes("q="));
+    assert.equal(await search.count(), 1, "emptied by hand, the field stays");
+    assert.equal(await search.evaluate(node => node === document.activeElement), true, "and keeps the focus");
+    await sort.selectOption("default");
+    await page.waitForFunction(() => !location.search.includes("sort="));
+    assert.equal(await sort.count(), 1, "put back to the default, the selects stay");
+    await page.getByRole("button", { name: "收起筛选与排序" }).click();
+    await sort.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "收起搜索" }).click();
+    await search.waitFor({ state: "detached" });
+    await page.context().close();
+  }
+
   // 3b. On a task's own page the rail keeps the control (and has no filter line of its own).
   {
     const page = await open("work", 1440);
