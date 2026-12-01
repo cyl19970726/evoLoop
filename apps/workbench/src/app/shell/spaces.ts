@@ -15,15 +15,11 @@ export interface NavItem {
 }
 
 /**
- * 今天: the project opens on 总览, whose 里程碑 table is the only list of milestones (step 4 of the implementation order); 目标与里程碑
- * (`/journey`) takes no place of its own and is reached from a row of that table. 待我处理 and 结果未知的操作 stay as sections until
- * they are merged into the one page (step 5).
+ * 今天 is one page (step 5 of the implementation order): 今日简报, 等你处理的 (the complete list, with the operations whose result is unknown),
+ * 结果是否有效 and the 里程碑 table. It has no sections: its inner rail lists the briefs by day (features/overview/TodayRail.tsx). 目标与里程碑
+ * (`/journey`) and 结果未知的操作 (`/operations`) take no place of their own; each is reached from its row on 今天. `/inbox` opens the list on 今天.
  */
-export const todayNavigation: readonly NavItem[] = [
-  { section: "overview", label: "总览" },
-  { section: "inbox", label: "待我处理" },
-  { section: "operations", label: "结果未知的操作" },
-];
+export const todayNavigation: readonly NavItem[] = [];
 
 /** 工作: 任务, 文档, 日程; 知识空间 joins after 文档 once the project has a knowledge backend. */
 export const workNavigation: readonly NavItem[] = [
@@ -58,7 +54,7 @@ export function listedEntries(items: readonly NavItem[], present: ReadonlySet<Se
 
 /** The page each section shows in the header and the browser title. */
 export const sectionLabels: Record<Section, string> = {
-  overview: "总览", work: "任务", "create-task": "新建任务", inbox: "待我处理", task: "任务", documents: "过程文档",
+  overview: "今天", work: "任务", "create-task": "新建任务", inbox: "今天", task: "任务", documents: "过程文档",
   document: "文档", knowledge: "知识空间", sessions: "智能体", journey: "目标与里程碑", discussions: "分工讨论", reviews: "组织复盘",
   collaboration: "协作回执", runtime: "运行与接入", arrangement: "统筹安排", schedules: "日程", roles: "职责", repository: "仓库规范",
   operations: "结果未知的操作", evaluations: "评价与后果", settings: "项目设置", connectors: "微信连接", go: "跳到", "not-found": "找不到页面",
@@ -92,12 +88,12 @@ export function spaceOf(route: Route): Space | null {
 
 /**
  * The navigation entry a page highlights: a task (and an evaluation opened from one) highlights 任务, a document 文档,
- * 统筹安排 both of its addresses, a milestone's detail (目标与里程碑) 总览, whose table it is opened from. An agent's
- * conversation highlights the agent's own row in the directory, so no entry.
+ * 统筹安排 both of its addresses; a milestone's detail (目标与里程碑) and 结果未知的操作 highlight 今天, from whose rows they are
+ * opened. An agent's conversation highlights the agent's own row in the directory, so no entry.
  */
 export function entryOf(route: Pick<Route, "section" | "session">): Section | null {
   const { section } = route;
-  if (section === "journey") return "overview";
+  if (section === "journey" || section === "operations" || section === "inbox") return "overview";
   if (section === "task" || section === "create-task" || section === "evaluations") return "work";
   if (section === "document") return "documents";
   if (isOldConversation(route)) return null;
@@ -110,7 +106,7 @@ export function listsAgents(route: Pick<Route, "section" | "session">): boolean 
   return route.section === "sessions" || route.section === "arrangement" || isOldConversation(route);
 }
 
-/** The address a space opens by default: the project lands on 今天 › 总览; 工作 opens 任务, 团队 统筹安排. */
+/** The address a space opens by default: the project lands on 今天; 工作 opens 任务, 团队 统筹安排. */
 export function spaceHome(projectId: string, space: Space): string {
   return href(projectId, space === "today" ? "overview" : space === "team" ? "arrangement" : "work");
 }
@@ -138,7 +134,8 @@ export function rememberSpace(store: Store | null, actorId: string, projectId: s
 export function spaceHref(store: Store | null, actorId: string, projectId: string, space: Space): string {
   try {
     const saved = store?.getItem(memoryKey(actorId, projectId, space));
-    if (saved?.startsWith(`/p/${projectId}/`) && spaceOf(parseRoute(saved)) === space) return saved;
+    // `/inbox` is part of 今天 now: a tab that saved it reopens 今天 itself, not the redirect to the list.
+    if (saved?.startsWith(`/p/${projectId}/`) && spaceOf(parseRoute(saved)) === space && parseRoute(saved).section !== "inbox") return saved;
   } catch { /* fall back to the space's home */ }
   return spaceHome(projectId, space);
 }

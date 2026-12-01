@@ -1,5 +1,5 @@
 // Built-app regression for the milestone views (needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_STAGES_SCREENSHOT_DIR keeps the shots).
-// 总览 (step 4 of docs/frontend/core-layout-design.md): one 里程碑 table with the goal as its top line, a time axis, one row per milestone (date, name, days
+// 今天 (step 4 of docs/frontend/core-layout-design.md): one 里程碑 table with the goal as its top line, a time axis, one row per milestone (date, name, days
 // left, open Tasks as a bar and a number), 没人在推 on a row with no open Task, the count opening the Task list filtered to it, the reviewed ones folded,
 // and nothing else about milestones on the page (no inner-rail list, no goal card with a stage picker, no ladder row). 目标与里程碑 keeps the full table,
 // the in-place detail kept in `?stage=` (怎样算到了 and the ladder levels it fills), the unassigned area and the whole ladder.
@@ -57,7 +57,11 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
   };
   const board = "[data-overview-stages]";
   const overview = async (width: number, height: number, setup: Setup = {}, scheme: "light" | "dark" = "light") => {
-    const page = await open("overview", width, height, setup, scheme); await page.locator(`${board} [data-milestone-row], ${board} [data-no-stages]`).first().waitFor({ timeout: 15000 }); await page.waitForTimeout(300); return page;
+    const page = await open("overview", width, height, setup, scheme); await page.locator(`${board} [data-milestone-row], ${board} [data-no-stages]`).first().waitFor({ timeout: 15000 });
+    // The blocks above the table (今日简报, 等你处理的) have their own reads: positions are measured, and rows clicked, once they have settled.
+    await page.locator("[data-brief-outline] [data-brief-row], [data-brief-none]").first().waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => !/正在读取/.test(document.querySelector("[data-today-block=waiting]")?.textContent ?? "正在读取"), null, { timeout: 15000 });
+    await page.waitForTimeout(300); return page;
   };
   const journey = async (query: string, width: number, height: number, setup: Setup = {}, scheme: "light" | "dark" = "light") => {
     const page = await open(`journey${query}`, width, height, setup, scheme); await page.locator("[data-stages] [data-stage-row]").first().waitFor({ timeout: 15000 }); await ladderRead.get(page); await page.waitForTimeout(150); return page;
@@ -111,24 +115,26 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     assert.doesNotMatch(await page.locator("main").innerText(), /验证阶梯|正在推进的阶段|目标与阶段/);
     if (width < 500) for (const index of [0, 1, 2, 3, 4]) { const box = await rows.nth(index).boundingBox(); assert.ok(box && box.height > 0 && box.x + box.width <= width + 0.5, `row ${index} is drawn inside the width`); }
     const flow = await overflow(page); assert.equal(flow.over <= 0, true, `no horizontal overflow at ${width}`); assert.equal(flow.past, 0);
-    // The first screen (docs/frontend/pages/overview.md): the same order at both widths, ①②③ whole and the 里程碑 title row at 1440, ① whole and the title of ② at 390.
+    // The order of 今天 (docs/frontend/pages/overview.md), the same at both widths: 今日简报, 等你处理的, 结果是否有效, the 里程碑 table, the organisation line. What must fit
+    // on the first screen is the brief and the start of the list (overview-first-screen-ci-browser.test.ts measures it with a brief and six rows).
     const edge = height - (width >= 1000 ? 0 : 64);
     const read = await page.evaluate(`(() => { const top = s => { const e = document.querySelector(s); return e ? Math.round(e.getBoundingClientRect().top) : null; }; const bottom = s => { const e = document.querySelector(s); return e ? Math.round(e.getBoundingClientRect().bottom) : null; };
-      return { order: ["[data-overview-block=priority]", "[data-overview-block=use]", "[data-overview-block=outcome]", "[data-overview-stages]", "[data-overview-block=organisation]", "[data-overview-version]"].map(top),
-        priorityBottom: bottom("[data-overview-block=priority]"), useTitleBottom: bottom("[data-overview-block=use] h2"), useBottom: bottom("[data-overview-block=use]"), outcomeBottom: bottom("[data-overview-block=outcome]"), stagesTitleBottom: bottom("[data-overview-stages] h2") }; })()`) as
-      { order: (number | null)[]; priorityBottom: number; useTitleBottom: number; useBottom: number; outcomeBottom: number; stagesTitleBottom: number };
+      return { order: ["[data-today-block=brief]", "[data-today-block=waiting]", "[data-overview-block=outcome]", "[data-overview-stages]", "[data-overview-block=organisation]"].map(top),
+        briefBottom: bottom("[data-today-block=brief]"), waitingTitleBottom: bottom("[data-today-block=waiting] h2") }; })()`) as
+      { order: (number | null)[]; briefBottom: number; waitingTitleBottom: number };
     readings.push({ view: `overview ${width}x${height}, five milestones`, scrollOver: flow.over, edge, ...read });
     assert.ok(read.order.every((value, index) => value !== null && (index === 0 || value > read.order[index - 1]!)), `the blocks follow one order at ${width}: ${JSON.stringify(read.order)}`);
-    assert.ok(read.priorityBottom <= edge, `① is whole on the first screen at ${width}x${height} (bottom ${read.priorityBottom}, edge ${edge})`);
-    assert.ok(read.useTitleBottom <= edge, `the title of ② is on the first screen at ${width}x${height} (bottom ${read.useTitleBottom}, edge ${edge})`);
-    if (width >= 1000) for (const [name, value] of Object.entries({ useBottom: read.useBottom, outcomeBottom: read.outcomeBottom, stagesTitleBottom: read.stagesTitleBottom })) assert.ok(value <= edge, `${name} is on the first screen at ${width}x${height} (${value}, edge ${edge})`);
-    for (const [selector, open] of [["[data-overview-block=organisation]", false], ["[data-overview-version]", false], ["[data-milestone-goal]", false]] as const) assert.equal(await page.locator(selector).evaluate(node => (node as HTMLDetailsElement).open), open, `${selector} starts folded`);
+    assert.ok(read.briefBottom <= edge, `今日简报 is whole on the first screen at ${width}x${height} (bottom ${read.briefBottom}, edge ${edge})`);
+    assert.ok(read.waitingTitleBottom <= edge, `the title of 等你处理的 is on the first screen at ${width}x${height} (bottom ${read.waitingTitleBottom}, edge ${edge})`);
+    assert.equal(await page.locator("[data-overview-version]").count(), 0, "线上版本 is in the settings menu, not on 今天 (step 5)");
+    for (const [selector, open] of [["[data-overview-block=organisation]", false], ["[data-milestone-goal]", false]] as const) assert.equal(await page.locator(selector).evaluate(node => (node as HTMLDetailsElement).open), open, `${selector} starts folded`);
     // The goal opens to its full text in place.
     await page.locator("[data-milestone-goal] > summary").click();
     assert.match(await page.locator("[data-milestone-goal-text]").innerText(), /谁会使用/);
     if (shots) await page.screenshot({ path: `${shots}/overview-${width}-light.png` });
     // A click anywhere on a row but its count opens that milestone's detail, opened in place and in the address.
-    await rows.nth(2).scrollIntoViewIfNeeded();
+    // Centred first: 今天 is longer than one screen now, and a row left at the lower edge would sit under the phone's tab bar.
+    await rows.nth(2).evaluate(node => node.scrollIntoView({ block: "center" }));
     const box = (await rows.nth(2).boundingBox())!;
     await page.mouse.click(box.x + box.width * 0.6, box.y + box.height / 2);
     await page.locator("[data-stages] [data-stage-row]").first().waitFor();
@@ -153,7 +159,7 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     await page.locator("[data-milestone-filter]").first().getByRole("button", { name: "看全部任务" }).click();
     await page.waitForFunction(() => !location.search.includes("milestone="));
     assert.ok(await page.locator("[data-task-rail] li[data-task-id]").count() > number);
-    // The Tasks outside every milestone: the same count as the link on 总览.
+    // The Tasks outside every milestone: the same count as the link on 今天.
     await page.goBack(); await page.goBack();
     await page.locator("[data-outside-link]").waitFor();
     const outside = Number((await page.locator("[data-outside-link]").innerText()).match(/^(\d+)/)![1]);
@@ -269,11 +275,11 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     await page.reload(); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); // the token lives in page memory
     await page.locator("[data-stages] [data-stage-row]").first().waitFor();
     assert.equal(await page.locator("[data-stages] [data-stage-row] button").first().getAttribute("aria-expanded"), "true", "a reload lands on the same open row");
-    // The page takes no place in the navigation and highlights 总览, the table it is opened from.
+    // The page takes no place in the navigation and highlights 今天, from whose table it is opened.
     if (width >= 1000) {
       const navigation = page.getByRole("complementary", { name: "项目导航" });
       assert.equal(await navigation.getByRole("link", { name: /目标与/ }).count(), 0, "no navigation entry of its own");
-      assert.equal(await navigation.locator("a[aria-current=page]").first().innerText(), "总览");
+      assert.match(await navigation.locator("a[aria-current=page]").first().innerText(), /^今天/);
     }
     await clean(page);
   }

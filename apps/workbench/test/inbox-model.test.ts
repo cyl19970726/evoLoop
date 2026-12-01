@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { ConsumerObservation } from "@evoloop/contracts";
 import type { LeaderWorkDeliveryFact, LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import {
-  decisionKindText, decisionLink, decisionLinkProblem, deliveredAt, usageAlerts, usageWindow, deliveryLink, inboxBadge, inboxTaskLink, judgeMyDelivery, lastUseText, myLatestObservation, shellInboxCount, useRequirementText,
+  decisionKindText, decisionLink, decisionLinkProblem, deliveredAt, usageAlerts, usageWindow, inboxBadge, inboxTaskLink, judgeMyDelivery, lastUseText, myLatestObservation, shellInboxCount, useRequirementText,
 } from "../src/features/workflow/inboxModel.ts";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
 import { readDeliveriesForMe } from "../src/features/workflow/inboxDeliveries.ts";
@@ -89,18 +89,18 @@ test("row wording and the link into the task's 交付与使用 with the way back
   assert.equal(useRequirementText(false), "只是声明的使用者");
   assert.equal(lastUseText(null), "尚未记录使用");
   assert.equal(lastUseText({ result: "notUsed", at: stamp }), "你上次：未使用");
-  const link = new URL(deliveryLink("p-1", "t-1", "人 a"), "http://x");
+  const link = new URL(inboxTaskLink("p-1", "t-1", "人 a", "delivery"), "http://x");
   assert.equal(link.pathname, "/p/p-1/tasks/t-1");
   assert.equal(link.searchParams.get("tab"), "delivery");
-  assert.equal(link.searchParams.get("return"), "/p/p-1/inbox");
+  assert.equal(link.searchParams.get("return"), "/p/p-1/overview", "every row of 等你处理的 is on 今天, so the way back is 今天");
   assert.equal(link.searchParams.get("actor"), "人 a");
-  assert.equal(link.searchParams.get("returnTitle"), "待我处理");
+  assert.equal(link.searchParams.get("returnTitle"), "今天");
   // 依据变化 and 待我验收 carry the same way back (N1): to 依据与影响, or to the task's first tab.
   const basis = new URL(inboxTaskLink("p-1", "t-2", "人 a", "basis"), "http://x");
   assert.deepEqual([basis.pathname, basis.searchParams.get("tab"), basis.searchParams.get("return"), basis.searchParams.get("actor"), basis.searchParams.get("returnTitle")],
-    ["/p/p-1/tasks/t-2", "basis", "/p/p-1/inbox", "人 a", "待我处理"]);
+    ["/p/p-1/tasks/t-2", "basis", "/p/p-1/overview", "人 a", "今天"]);
   const plain = new URL(inboxTaskLink("p-1", "t-3", "人 a"), "http://x");
-  assert.deepEqual([plain.searchParams.has("tab"), plain.searchParams.get("return"), plain.searchParams.get("returnTitle")], [false, "/p/p-1/inbox", "待我处理"]);
+  assert.deepEqual([plain.searchParams.has("tab"), plain.searchParams.get("return"), plain.searchParams.get("returnTitle")], [false, "/p/p-1/overview", "今天"]);
 });
 
 test("the 待我处理 count adds the three parts, and a part that failed or was not read through is never counted short", () => {
@@ -204,7 +204,7 @@ test("待我决定: every item says what it is, and each opens the place that de
   assert.match(decisionLink("p1", decision("stage_proposal"), me)!, /^\/p\/p1\/journey\?/);
   const question = decisionLink("p1", decision("task_question"), me)!;
   assert.match(question, /^\/p\/p1\/tasks\/task-9\?/);
-  assert.match(question, /return=%2Fp%2Fp1%2Finbox/, "the way back to the inbox is kept");
+  assert.match(question, /return=%2Fp%2Fp1%2Foverview/, "the way back to 今天 is kept");
   assert.equal(decisionLink("p1", decision("decision_request"), me), null, "answered right in the row");
   assert.match(decisionLink("p1", { ...decision("decision_request"), taskId: "task-3" } as DecisionItem, me)!, /tasks\/task-3/);
   // A link is never a conversation: no item sends the reader to a Leader chat.
@@ -223,23 +223,23 @@ test("待我决定 deep links carry the specific id of the item, not a list page
   const role = params(decision("role_proposal"));
   assert.equal(role.pathname, "/p/p1/roles");
   assert.equal(role.searchParams.get("role"), "role-1", "the role page selects this role");
-  assert.equal(role.searchParams.get("return"), "/p/p1/inbox");
+  assert.equal(role.searchParams.get("return"), "/p/p1/overview");
   assert.equal(role.searchParams.get("actor"), me);
-  assert.equal(role.searchParams.get("returnTitle"), "待我处理");
+  assert.equal(role.searchParams.get("returnTitle"), "今天");
   const stage = params(decision("stage_proposal"));
   assert.equal(stage.pathname, "/p/p1/journey");
   assert.equal(stage.searchParams.get("stage"), "stage-1", "the journey page selects this stage");
-  assert.equal(stage.searchParams.get("return"), "/p/p1/inbox");
+  assert.equal(stage.searchParams.get("return"), "/p/p1/overview");
   assert.equal(stage.searchParams.get("actor"), me);
-  assert.equal(stage.searchParams.get("returnTitle"), "待我处理");
+  assert.equal(stage.searchParams.get("returnTitle"), "今天");
   const question = params(decision("task_question"));
   assert.equal(question.pathname, "/p/p1/tasks/task-9");
   assert.equal(question.searchParams.get("section"), "collaboration", "the task page opens its collaboration section");
   assert.equal(question.searchParams.get("discussion"), "d-1");
   assert.equal(question.searchParams.get("question"), "e-1", "and the question event itself");
-  assert.equal(question.searchParams.get("return"), "/p/p1/inbox");
+  assert.equal(question.searchParams.get("return"), "/p/p1/overview");
   assert.equal(question.searchParams.get("actor"), me);
-  assert.equal(question.searchParams.get("returnTitle"), "待我处理", "the task page keeps its existing inbox return name");
+  assert.equal(question.searchParams.get("returnTitle"), "今天");
   // Ids are encoded, never concatenated raw.
   assert.equal(params({ ...decision("role_proposal"), roleId: "a b&c" } as DecisionItem).searchParams.get("role"), "a b&c");
 });

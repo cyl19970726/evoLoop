@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StageProjection, StageProjectionStage } from "@evoloop/contracts/stage-projection";
-import { LABEL_GAP, boardRows, countLabel, dayNumber, foldedHeading, goalLine, milestoneAxis, milestoneName, outsideCount, shareLabel } from "../src/features/stages/milestonePresentation.ts";
+import { LABEL_GAP, boardRows, countLabel, dayNumber, foldedHeading, goalLine, milestoneAxis, milestoneName, outsideCount, shareLabel, statusLook, statusIcon, filterMilestoneName } from "../src/features/stages/milestonePresentation.ts";
 
 const zero = { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
 const stage = (id: string, extra: Partial<StageProjectionStage> = {}): StageProjectionStage => ({
@@ -93,7 +93,7 @@ test("no two labels on the axis run into each other: the cases the review named,
   const a = milestoneAxis(overdue, boardRows(overdue).main)!;
   assert.ok(keepsApart(written(a), LABEL_GAP.wide) && keepsApart(written(a, true), LABEL_GAP.compact));
   assert.equal(a.compactMarks[0]!.hideLabel, true, "on the phone the current date next to 今天 gives way");
-  assert.match(a.label, /11-28|12-02（当前）/, "the spoken name still says it");
+  assert.match(a.label, /12-02（当前）/, "the spoken name still says the current date that gave way on the axis");
   // On the phone the current and the last one a day apart: the last one gives way.
   const close = projection([stage("x", { dueOn: "2026-12-15" }), stage("y", { dueOn: "2026-12-16" })], { currentStageId: "x" });
   const b = milestoneAxis(close, boardRows(close).main)!;
@@ -159,4 +159,31 @@ test("names, the fold heading and the count of Tasks outside every milestone", (
   const mixed = projection([stage("m"), stage("old", { shortName: null, state: "reviewed", inMainTable: false }), stage("nameless", { shortName: null, inMainTable: false })]);
   assert.equal(foldedHeading(boardRows(mixed).folded, mixed), "已回看或没有短名的 2 个");
   assert.deepEqual(outsideCount({ tasksNoStage: { unowned: 2, declared: 13 } }), { total: 15, unowned: 2 });
+});
+
+test("a status this build does not know draws the question mark instead of breaking the table (a newer service may add one)", () => {
+  assert.deepEqual(statusLook("in_progress"), statusIcon.in_progress);
+  assert.deepEqual(statusLook("something_new"), statusIcon.review_missing);
+  assert.equal(statusLook("something_new").icon, "help");
+  const odd = projection([stage("odd", { dueOn: "2026-12-09", status: "something_new" as never, statusLabel: "新状态" })], { currentStageId: null });
+  const rows = boardRows(odd).main;
+  assert.equal(rows.length, 1, "the row is still listed, with the service's own word");
+  assert.equal(rows[0]!.statusLabel, "新状态");
+  assert.ok(statusLook(rows[0]!.status).icon);
+});
+
+test("goals read whole and empty are 还没有登记 even when the stages read with them failed; only an unfinished list is 没有读到", () => {
+  assert.equal(goalLine({ goals: [], complete: true, problem: true }, null).note, "目标还没有登记");
+  assert.equal(goalLine({ goals: [], complete: false, problem: true }, null).note, "目标这次没有读到");
+  assert.equal(goalLine({ goals: [], complete: false, problem: false }, null).note, "目标这次没有读到", "pages left unread without an error are not 'none registered' either");
+});
+
+test("the task list's filter line names the milestone as its row on 今天 does", () => {
+  assert.equal(filterMilestoneName({ shortName: "首个可用版本" }, "正文第一行\n第二行", true), "首个可用版本");
+  assert.equal(filterMilestoneName({ shortName: " " }, "正文第一行\n第二行", true), milestoneName({ shortName: null }, "正文第一行\n第二行"), "no short name: the first line of its text, as on 今天");
+  assert.equal(filterMilestoneName({ shortName: null }, "正文第一行\n第二行", true), "正文第一行");
+  assert.equal(filterMilestoneName({ shortName: null }, undefined, false, "任务带的名字"), "任务带的名字", "the records are not read yet: the name a listed Task carries");
+  assert.equal(filterMilestoneName({ shortName: null }, undefined, false), "所选里程碑", "never 未命名里程碑 while the text is unread");
+  assert.equal(filterMilestoneName(undefined, undefined, true, null), "所选里程碑");
+  assert.equal(filterMilestoneName({ shortName: "短名" }, undefined, false), "短名", "a short name needs no record");
 });

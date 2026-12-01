@@ -11,7 +11,7 @@ export function NotFoundPage({ projectId, path }: { projectId: string; path: str
     <details className="text-caption text-muted-foreground"><summary className="cursor-pointer">完整地址</summary>
       <code className="mt-1 block font-mono [overflow-wrap:anywhere]">{path.split("?")[0]}</code></details>
     <div className="flex flex-wrap gap-2 pt-1">
-      <Button asChild variant="primary" size="compact"><a href={href(projectId, "overview")}>回到总览</a></Button>
+      <Button asChild variant="primary" size="compact"><a href={href(projectId, "overview")}>回到今天</a></Button>
       <Button asChild size="compact"><a href={href(projectId, "work")}>回到任务</a></Button>
     </div>
   </div>;

@@ -3,13 +3,16 @@ import { useEffect, useState } from "react";
 import type { Goal, Stage } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { api, errorText } from "../../shared/api";
+import type { MutationContext } from "../../shared/ActionForm";
 import { date } from "../../shared/ui/shared";
 import { appendLeaderWorkPage, loadLeaderWorkStatuses } from "../../shared/leaderWorkLoad";
 import type { WorkTaskStatus } from "../../shared/workStatusPresentation";
 import { readOutcome, type ProjectOutcome } from "./contextPresentation";
-import { VersionFold } from "./MilestonesBlock";
-import { OrganisationLine, OutcomeBlock, PriorityBlock, UseBlock } from "./OverviewTop";
+import { OrganisationLine, OutcomeBlock } from "./OverviewTop";
 import { feedbackCandidates, longestStall, organisationParts, organisationText, priorityLimit, stalledTasks } from "./overviewFirstScreen";
+import { TodayBrief } from "./TodayBrief";
+import { StalledList, WaitingList } from "./WaitingList";
+import type { ReceiptFacts } from "../settings";
 import { MilestoneBoard } from "../stages";
 
 interface ContextSnapshot {
@@ -19,7 +22,9 @@ interface ContextSnapshot {
   goalObservedAt?: string; workObservedAt?: string; useObservedAt?: string;
   retainedGoals?: boolean; retainedWork?: boolean; retainedUse?: boolean;
 }
-export function ProjectContext({ token, projectId, actorId, refresh, active, flowGlance }: { token: string; projectId: string; actorId: string; refresh: number; active: boolean; flowGlance?: React.ReactNode }) {
+export function ProjectContext({ context, receipts, refresh, active, flowGlance }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; flowGlance?: React.ReactNode }) {
+  const { token, projectId } = context;
+  const actorId = context.principal.actorId;
   const scope = `${projectId}:${token}`;
   const [snapshot, setSnapshot] = useState<ContextSnapshot | null>(null);
   const [reading, setReading] = useState(false);
@@ -44,8 +49,11 @@ export function ProjectContext({ token, projectId, actorId, refresh, active, flo
               if (seen.has(page.nextCursor)) throw new Error("目标分页游标重复");
               seen.add(page.nextCursor); cursor = page.nextCursor;
             }
-            value.stages = await client.stages(projectId);
-            if (value.stages.some(stage => stage.projectId !== projectId)) throw new Error("里程碑响应不属于当前项目");
+            // Kept only once it is known to be this project's list: an answer of another shape is a failed read, never something the page draws from.
+            const stages = await client.stages(projectId);
+            if (!Array.isArray(stages)) throw new Error("里程碑响应不完整");
+            if (stages.some(stage => stage.projectId !== projectId)) throw new Error("里程碑响应不属于当前项目");
+            value.stages = stages;
           } catch (cause) { value.goalProblem = errorText(cause); }
         })(),
         (async () => {
@@ -114,18 +122,17 @@ export function ProjectContext({ token, projectId, actorId, refresh, active, flo
   const deliverables = React.useMemo(() => new Map((value?.stages ?? []).map(stage => [stage.id, stage.deliverable])), [value?.stages]);
   const now = Date.now();
   const stalled = value ? stalledTasks(value.rows, now) : [];
-  const work = !value ? "reading" as const : value.workProblem ? "failed" as const : "ready" as const;
   const outcomeState = !value ? "reading" as const : (value.workProblem || value.useFailures) && !value.outcomes.length ? "failed" as const : "ready" as const;
-  return <section data-ui="" className="project-context flex flex-col gap-3" aria-label="首屏：要你处理的、使用与结果、里程碑" aria-busy={reading}>
-    <PriorityBlock projectId={projectId} actorId={actorId} enabled={active && !!actorId} stalled={stalled} work={work} />
-    <UseBlock projectId={projectId} actorId={actorId} enabled={active && !!actorId} />
+  return <section data-ui="" className="project-context flex flex-col gap-5 compact:gap-6" aria-label="今天：简报、等你处理的、结果与里程碑" aria-busy={reading}>
+    <TodayBrief projectId={projectId} active={active} />
+    <WaitingList context={context} enabled={active && !!actorId} receipts={receipts} />
+    <StalledList projectId={projectId} stalled={stalled} failed={!!value?.workProblem && !value.rows.length} />
     <OutcomeBlock projectId={projectId} outcomes={value?.outcomes ?? []} state={outcomeState} />
     {value?.retainedUse && <p className={problem}>结果是否有效显示的是上次核对的反馈，读于 {value.useObservedAt ? date(value.useObservedAt) : "上次读取"}；本次尚未确认它仍是当前交付。</p>}
     <MilestoneBoard projectId={projectId} active={active} goals={value ? value.goals : null} goalsComplete={value?.goalsComplete} goalProblem={value?.goalProblem || undefined} deliverables={deliverables} />
     {value?.goalProblem && <div className={problem} role="status">目标与里程碑读取未完成，已读工作仍可查看。<details><summary className="cursor-pointer">读取原因</summary>{value.goalProblem}</details></div>}
     {value?.retainedGoals && <p className={problem}>目标保留上次读回的，读于 {value.goalObservedAt ? date(value.goalObservedAt) : "上次读取"}，本次未能确认最新状态。</p>}
     <OrganisationLine projectId={projectId} parts={value ? organisationParts(value.counts, longestStall(value.rows, now)) : null} text={value ? organisationText(value.counts, longestStall(value.rows, now)) : "组织自己在处理：正在读取"}>{flowGlance}</OrganisationLine>
-    <VersionFold projectId={projectId} active={active} />
     <p className={muted}>{value ? `目标与证据读于 ${date(value.observedAt)}${reading ? " · 正在重新核对" : ""}` : "目标与使用证据尚未读回"}。各来源分别读取，完整依据在原对象中查阅。</p>
   </section>;
 }

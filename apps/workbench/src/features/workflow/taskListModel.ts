@@ -23,7 +23,7 @@ export function matchesPhase(phase: string, item: LeaderWorkTask | undefined): b
 
 /**
  * Whether a task belongs to the chosen milestone (a stage id), or to none ("none": explicitly outside, or no ownership recorded yet); "" is every task.
- * Read from the work index's ownership row (`task_stage`), the same row the stage projection counts, so the list matches the count on 总览.
+ * Read from the work index's ownership row (`task_stage`), the same row the stage projection counts, so the list matches the count on 今天.
  */
 export function matchesMilestone(milestone: string, item: LeaderWorkTask | undefined): boolean {
   if (!milestone) return true;

@@ -1,4 +1,4 @@
-// 目标与里程碑, first screen (docs/frontend/milestones-design.md §4): the same table as the 总览 with the full 怎样算到了; a row opens in place (`?stage=<id>`) to its Tasks
+// 目标与里程碑, first screen (docs/frontend/milestones-design.md §4): the same table as 今天 with the full 怎样算到了; a row opens in place (`?stage=<id>`) to its Tasks
 // by state, its latest review, how to tell it is reached and which ladder levels it fills. Below the table: the open Tasks that belong to no stage (each with a
 // select that files it under a stage, `task.stage.set`), how many are explicitly outside any stage, the verification ladder, and the folded 已回看的里程碑.
 import * as React from "react";

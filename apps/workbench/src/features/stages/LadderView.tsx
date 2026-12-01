@@ -1,4 +1,4 @@
-// The verification ladder (M0 …) of the project's own roadmap: a section of 目标与里程碑 (no longer on 总览, step 4). A project with no
+// The verification ladder (M0 …) of the project's own roadmap: a section of 目标与里程碑 (no longer on 今天, step 4). A project with no
 // roadmap has `available:false`: nothing is drawn (that is "none", not an error). A repository that cannot be read is the error: "阶梯读不到".
 import * as React from "react";
 import { errorText } from "../../shared/api";
@@ -19,7 +19,7 @@ function Levels({ projectId, levels }: { projectId: string; levels: NonNullable<
   </ol>;
 }
 
-/** The whole ladder as a section of 目标与里程碑 (each milestone's detail lists the levels it fills). Not on 总览 since step 4. */
+/** The whole ladder as a section of 目标与里程碑 (each milestone's detail lists the levels it fills). Not on 今天 since step 4. */
 export function LadderRow({ projectId, enabled }: { projectId: string; enabled: boolean }) {
   const ladder = useLadder(projectId, enabled);
   if (ladder.isPending) return null;

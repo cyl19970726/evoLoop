@@ -1,4 +1,4 @@
-// What the 里程碑 block (总览) and the 目标与里程碑 table say, in the words of docs/frontend/milestones-design.md §4 and §5. Pure: the stage projection and
+// What the 里程碑 block (今天) and the 目标与里程碑 table say, in the words of docs/frontend/milestones-design.md §4 and §5. Pure: the stage projection and
 // the verification ladder go in, rows and sentences come out. Statuses are the service's `statusLabel`; nothing here derives a status, and a missing
 // value is said as missing ("未定", "未登记", "还没有任务"), never as 0 or a verdict.
 import type { StatusTone } from "@evoloop/ui";

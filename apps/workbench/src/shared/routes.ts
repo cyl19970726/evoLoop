@@ -66,9 +66,18 @@ export function legacyTeamAddress(path: string): string | null {
   return rest(view === "roles" || view === "discussions" ? view : "runtime");
 }
 
-/** Rewrite an old team address in place, keeping the fragment. True when it did. */
+/**
+ * 待我处理 is part of 今天 since step 5 (docs/frontend/core-layout-design.md): `/p/{project}/inbox` opens the list 等你处理的 on 今天, and an address that
+ * named one of its categories (`#inbox-runtime`, `#inbox-usage`) opens that kind. Null for any other address.
+ */
+export function legacyInboxAddress(path: string, hash = ""): string | null {
+  const project = /^\/p\/([^/?]+)\/inbox\/?(\?|$)/.exec(path)?.[1];
+  return project ? `/p/${project}/overview#waiting${hash === "#inbox-runtime" ? "-runtime" : hash === "#inbox-usage" ? "-usage" : ""}` : null;
+}
+
+/** Rewrite an old team address (or the old 待我处理 address) in place, keeping the fragment. True when it did. */
 export function redirectLegacyTeam(): boolean {
-  const target = legacyTeamAddress(currentPath());
+  const target = legacyInboxAddress(currentPath(), appHistory().location.hash) ?? legacyTeamAddress(currentPath());
   if (!target) return false;
   appHistory().replace(target.includes("#") ? target : `${target}${appHistory().location.hash}`, undefined, { ignoreBlocker: true });
   return true;

@@ -1,5 +1,5 @@
 // The line that says the task list is narrowed to one milestone (`?milestone=`), or to the work outside every milestone, with a way back to all of it.
-// The count on the 里程碑 table of 总览 links here. The full milestone label and filter of the task list are step 7 of the implementation order.
+// The count on the 里程碑 table of 今天 links here. The full milestone label and filter of the task list are step 7 of the implementation order.
 import { Button, Chip, Icon, cn } from "@evoloop/ui";
 
 export interface MilestoneFilter { name: string; outside: boolean; onClear(): void }

@@ -1,27 +1,13 @@
-// What the overview's first screen says (docs/frontend/pages/overview.md): the rows a person has to decide or handle, the deliveries waiting for their
-// own use, the latest use feedback, and the one line about what the organisation is handling itself. Pure; the page reads, this decides the words and the
-// order. A read that failed is never turned into "nothing": the caller passes `failed`, and the empty sentence is only for a settled empty read.
+// What 今天 says below 等你处理的 (docs/frontend/pages/overview.md): the Tasks that stopped moving, the latest use feedback, and the one line about what
+// the organisation is handling itself. Pure; the page reads, this decides the words and the order. The kinds of 等你处理的 and the briefs are in
+// todayPresentation.ts.
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { workItemNextStep } from "../../shared/workPresentation";
 
 export const priorityLimit = 3;
-/** A blocked or rework Task with no progress for this long moves up to 要你决定或处理的; younger ones only count in the one organisation line. */
+/** A blocked or rework Task with no progress for this long is listed under 卡住的任务; younger ones only count in the one organisation line. */
 export const stalledDays = 3;
 const dayMs = 86_400_000;
-
-/** The five kinds of 待我处理 the first row of the overview takes, in the order they are listed. */
-export const priorityKinds = ["runtime", "decision", "acceptance", "impact", "usage"] as const;
-export type PriorityKind = typeof priorityKinds[number];
-
-/** "N 项" shown beside a block's title, or why it cannot be counted. */
-export function priorityTitle(count: number | null): string {
-  return count === null ? "要你决定或处理的" : `要你决定或处理的 · ${count}`;
-}
-
-/** The rows after the first `limit`, said as "还有 K 项"; null when everything fits. */
-export function moreText(total: number, limit = priorityLimit): string | null {
-  return total > limit ? `还有 ${total - limit} 项` : null;
-}
 
 const sinceOf = (row: Pick<LeaderWorkTask, "latestProgress"> & { dates?: LeaderWorkTask["dates"] }) => row.latestProgress?.changedAt ?? row.dates?.businessChangedAt;
 
@@ -82,9 +68,9 @@ export function feedbackCandidates<T extends Pick<LeaderWorkTask, "timing" | "ta
 }
 
 export const useResultText = { used: "已使用", failed: "使用失败", notUsed: "未使用" } as const;
-/** The latest use feedback of one delivery: whose, and what they found. */
-export function outcomeText(title: string, observerKind: "human" | "agent" | string, observer: string, result: keyof typeof useResultText): string {
-  return `${title} · ${observerKind === "human" ? "真人" : "智能体"} ${observer} ${useResultText[result]}`;
+/** Whose use it was and what they found, under the task's name: 真人 X 已使用. An unknown result is said as unread, never as a use. */
+export function outcomeWho(observerKind: "human" | "agent" | string, observer: string, result: string): string {
+  return `${observerKind === "human" ? "真人" : "智能体"} ${observer} ${useResultText[result as keyof typeof useResultText] ?? "结果未读到"}`;
 }
 
 /** The newest 复盘: by the day it observed to, else when the document last changed; null when there is none. */

@@ -67,7 +67,7 @@ export const taskSorts: readonly TaskSort[] = ["default", "priority", "due", "pr
 /**
  * `phase`: one phase of open work (or a Leader review mark) the list is narrowed to; "" is every phase.
  * `milestone`: the open work of one milestone (its stage id), or "none" for the open work outside every milestone; "" is all. The 里程碑 table on
- * 总览 links its counts here, so the rows listed are the number that was clicked.
+ * 今天 links its counts here, so the rows listed are the number that was clicked.
  */
 export interface TaskListView { query: string; filter: string; kind: string; scope: string; selected: string; sort: TaskSort; phase: string; milestone: string }
 export const defaultTaskListView: TaskListView = { query: "", filter: "open", kind: "all", scope: "all", selected: "", sort: "default", phase: "", milestone: "" };
@@ -92,6 +92,9 @@ export function taskListParams(value: TaskListView): URLSearchParams {
   return query;
 }
 /** The table view (`/work`) with this view. */
+/** The task table narrowed to 待办: where open to-do Tasks are listed (they are not part of 等你处理的 on 今天). */
+export const todoTasksHref = (projectId: string): string => taskListRoute(projectId, { ...defaultTaskListView, filter: "todo" });
+
 export function taskListRoute(projectId: string, value: TaskListView): string {
   const query = taskListParams(value);
   return `/p/${projectId}/work${query.size ? `?${query}` : ""}`;

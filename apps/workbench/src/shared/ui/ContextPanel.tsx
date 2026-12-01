@@ -34,7 +34,7 @@ export function clampWidth(value: number): number {
   return Math.min(panelWidth.max, Math.max(panelWidth.min, Math.round(value)));
 }
 
-/** Per-space memory: open/closed and width. Wide screens start open, narrower ones closed; the overview starts closed at every width (its first screen is the decision, 总览 docs), and a reader's own choice is kept as everywhere. */
+/** Per-space memory: open/closed and width. Wide screens start open, narrower ones closed; 今天 (kept under `overview`: the page itself and the pages opened from its rows, app/shell/AppShell.tsx) starts closed at every width (its first screen is the day, docs/frontend/pages/overview.md), and a reader's own choice is kept as everywhere. */
 export function readPanelState(store: Store | null, space: Space, wide: boolean): PanelState {
   try {
     const saved = JSON.parse(store?.getItem(`evoloop:panel:${space}`) ?? "null") as Partial<PanelState> | null;

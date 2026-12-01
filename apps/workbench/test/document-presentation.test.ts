@@ -69,7 +69,7 @@ test("the return link names where it goes back to", () => {
   assert.equal(label(`/p/${projectId}/runtime?session=${projectId}`), "返回运行与接入");
   assert.equal(label(`/p/${projectId}/runtime`), "返回运行与接入");
   assert.equal(label(`/p/${projectId}/work`), "返回任务列表");
-  assert.equal(label(`/p/${projectId}/overview`), "返回总览");
+  assert.equal(label(`/p/${projectId}/overview`), "返回今天");
   assert.equal(documentReturnPlace("/", projectId).href, `/p/${projectId}/documents`, "outside the project: back to the list");
 });
 
