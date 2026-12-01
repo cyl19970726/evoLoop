@@ -114,6 +114,18 @@ export function boardRows(projection: StageProjection, deliverables?: ReadonlyMa
   return { main: main.map(stage => row(stage, true)), folded: folded.map(stage => row(stage, false)) };
 }
 
+const underWay = new Set<StageStatus>(["accepted_no_tasks", "in_progress", "overdue_awaiting_review"]);
+
+/**
+ * The milestones the team is working towards, nearest date first: accepted, not reviewed yet, with a due date. 统筹安排's right column lists the first few
+ * as 快到期的里程碑, and names the ones nobody pushes (`nobody`) among its risks. They are the same rows as the table on 今天, so the two never disagree.
+ */
+export function milestonesAhead(projection: StageProjection): MilestoneRow[] {
+  const due = new Map(projection.stages.map(stage => [stage.id, dayNumber(stage.dueOn)] as const));
+  return boardRows(projection).main.filter(row => underWay.has(row.status) && due.get(row.id) != null)
+    .sort((a, b) => (due.get(a.id) as number) - (due.get(b.id) as number));
+}
+
 /** How the fold under the table is named: 已回看的 N 个, unless some folded milestones are only there for want of a short name. */
 export function foldedHeading(folded: readonly MilestoneRow[], projection: StageProjection): string {
   const reviewed = folded.filter(row => projection.stages.find(stage => stage.id === row.id)?.state === "reviewed").length;

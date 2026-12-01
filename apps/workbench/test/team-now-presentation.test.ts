@@ -1,0 +1,104 @@
+// What 统筹安排's cards and its 业务层 table say (features/sessions/teamNowPresentation.ts, agentLook.ts): counts by the one judged state, usage as the ledger
+// recorded it for the project's own today, and one line of 正在做 per agent. A part that was not read is null, never 0 and never 空闲.
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { UsageOverview, UsageDay } from "@evoloop/contracts";
+import type { ObservedRole, ObservedSession } from "@evoloop/contracts/session-observation";
+import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { agentLook, presenceGroupOf, presenceOf, stateChipOf } from "../src/features/sessions/agentLook.ts";
+import { isLeaderSession } from "../src/features/sessions/arrangementModel.ts";
+import {
+  doingLine, largestUsage, ownedIdOf, presenceCounts, presenceSegments, presenceSentence, systemSlots, usageCard, usageSegments, usageTodayBySession, wanFigure,
+} from "../src/features/sessions/teamNowPresentation.ts";
+
+const role = (id: string, roleClass: "system" | "business" | null, templateKey: string | null = null): ObservedRole => ({ id, title: id, state: "active", roleClass, templateKey, responsibility: "" });
+const session = (key: string, roles: ObservedRole[]): ObservedSession => ({ key, title: key, roles, kind: "owned" } as unknown as ObservedSession);
+const task = (title: string, phase: LeaderWorkTask["phase"]): LeaderWorkTask => ({ taskId: title, title, phase } as unknown as LeaderWorkTask);
+
+test("an agent's look: the layer decides the shape, the duty the colour, Leader stands on ink; unread duties give no colour", () => {
+  const toneOf = (id: string | null | undefined) => id === "dev" ? "blue" as const : undefined;
+  assert.deepEqual(agentLook(session("a", [role("dev", "business")]), toneOf), { layer: "business", tone: "blue", shape: "circle", roleSeed: "dev" });
+  assert.deepEqual(agentLook(session("l", [role("lead", "system", "lead")]), toneOf), { layer: "system", tone: "ink", shape: "square", roleSeed: "lead" });
+  assert.deepEqual(agentLook(session("u", []), toneOf), { layer: "unclassified", tone: undefined, shape: "circle", roleSeed: "u" });
+  assert.equal(agentLook(session("x", [role("other", "business")]), () => undefined).tone, undefined, "no colour is made up before the duties are read");
+});
+
+test("only 运行中, 等你 and 空闲 get a mark; a state that was not read or is blocked is never drawn as free", () => {
+  assert.deepEqual((["working", "replying", "waiting", "idle"] as const).map(presenceOf), ["running", "running", "waiting", "idle"]);
+  for (const kind of ["held", "unusable", "lifecycle", "unread", "unverified"] as const) {
+    assert.equal(presenceOf(kind), undefined, kind);
+    assert.equal(presenceGroupOf(kind), "other", kind);
+    assert.notEqual(stateChipOf(kind).label, "空闲", kind);
+  }
+  assert.deepEqual(stateChipOf("working"), { tone: "running", label: "运行中", live: true });
+  assert.deepEqual(stateChipOf("waiting"), { tone: "waiting", label: "等你", live: false });
+  const counts = presenceCounts(["working", "replying", "waiting", "idle", "idle", "unread", "held"]);
+  assert.deepEqual(counts, { running: 2, waiting: 1, idle: 2, other: 2, total: 7 });
+  assert.deepEqual(presenceSegments(counts).map(part => `${part.label}:${part.value}`), ["运行中:2", "等你:1", "空闲:2", "待核对:2"]);
+  assert.deepEqual(presenceSegments(presenceCounts(["idle"])).map(part => part.label), ["运行中", "等你", "空闲"], "待核对 is listed only when some agent is in none of the three");
+  assert.equal(presenceSentence(counts), "2 个在运行，1 个等你，2 个空闲，2 个待核对");
+  assert.equal(presenceSentence(presenceCounts(["idle", "working"])), "1 个在运行，1 个空闲");
+  assert.equal(presenceSentence(presenceCounts([])), "还没有智能体");
+});
+
+const day = (date: string, inputTokens: number): UsageDay => ({ day: date, inputTokens, outputTokens: 0, cachedInputTokens: 0, costUsd: null, costReported: false, costScope: "all_turns" });
+const usage = (fields: Partial<UsageOverview> = {}): UsageOverview => ({
+  projectId: "p", from: "2026-11-01", to: "2026-11-11", timeZone: "Asia/Shanghai", observedAt: "2026-11-10T03:00:00.000Z",
+  sessions: [
+    { sessionId: "s1", roleId: "dev", nativeThreadId: null, recorded: true, days: [day("2026-11-09", 50_000), day("2026-11-10", 180_000)], today: day("2026-11-10", 180_000), total: day("", 0), contextInputTokens: null, observedAt: null, context: {} as never },
+    // Recorded, but nothing today: the service fills `today` with zeros, which is no record.
+    { sessionId: "s2", roleId: "docs", nativeThreadId: null, recorded: true, days: [day("2026-11-09", 9_000)], today: day("2026-11-10", 0), total: day("", 0), contextInputTokens: null, observedAt: null, context: {} as never },
+    { sessionId: "s3", roleId: "new", nativeThreadId: null, recorded: false, days: [], today: day("2026-11-10", 0), total: day("", 0), contextInputTokens: null, observedAt: null, context: {} as never },
+  ],
+  daily: [day("2026-11-09", 59_000), day("2026-11-10", 520_000)],
+  budget: { configured: true, state: "ok", limitKind: "input_tokens", limit: 1_500_000, used: 520_000, ratio: 520_000 / 1_500_000, warningRatio: 0.8, pauseOrdinaryTurns: false, costComplete: true, reason: null },
+  ...fields,
+});
+
+test("今天的用量: the ledger's input tokens for the project's own today; no row is no record, not 0", () => {
+  assert.deepEqual([...usageTodayBySession(usage())], [["s1", 180_000], ["s2", null], ["s3", null]]);
+  assert.equal(usageTodayBySession(null).size, 0);
+  assert.equal(ownedIdOf("owned:abc"), "abc");
+  assert.equal(ownedIdOf("external:abc"), null, "an external agent has no usage ledger");
+  assert.deepEqual([wanFigure(860_000), wanFigure(86_000), wanFigure(4_000), wanFigure(0), wanFigure(3_100_000)], ["86", "8.6", "0.4", "0", "310"]);
+  assert.equal(largestUsage([null, 3, 9, null]), 9);
+  assert.equal(largestUsage([null]), 0);
+
+  const card = usageCard(usage());
+  assert.deepEqual([card.figure, card.after, card.limit, card.total, card.state], ["52", "万 token 输入，用了 35%", "上限 150 万", 1_500_000, "ok"]);
+  const warning = usageCard(usage({ budget: { ...usage().budget, state: "warning" } }));
+  assert.match(warning.after, /接近上限$/);
+  // No limit configured: the figure stands alone and the bar is drawn against today's total.
+  const open = usageCard(usage({ budget: { ...usage().budget, configured: false, limit: null, limitKind: null, ratio: null, state: "unconfigured" } }));
+  assert.deepEqual([open.figure, open.after, open.limit, open.total, open.state], ["52", "万 token 输入", "未设每日上限", 520_000, "plain"]);
+  // Today has no ledger row for the project: said, with no figure, never "0 万".
+  const none = usageCard(usage({ daily: [day("2026-11-09", 59_000)] }));
+  assert.deepEqual([none.figure, none.after], [null, "今天没有用量记录，不按 0 计"]);
+
+  const parts = usageSegments([{ key: "a", name: "甲", tone: "blue", tokens: 10 }, { key: "b", name: "乙", tone: "ink", tokens: 40 }, { key: "c", name: "丙", tone: "sky", tokens: 0 }]);
+  assert.deepEqual(parts.map(part => `${part.label}:${part.value}:${part.tone}`), ["乙:40:ink", "甲:10:blue"], "largest first; an agent that used nothing takes no stretch");
+});
+
+test("正在做 is one line: the task in progress, else the agent's own state, else the first thing it holds", () => {
+  const row = (running: LeaderWorkTask[], assigned: LeaderWorkTask[] = [], queued: { taskId: string; title: string; position: number; held: boolean; holdCode: null }[] = []) => ({ running, assigned, queued });
+  const running = doingLine(row([task("改导航", "running")], [task("甲", "ready"), task("乙", "ready")]), "working", true)!;
+  assert.deepEqual([running.phase, running.text, running.more, running.icon], ["进行中", "改导航", 2, "progress"]);
+  assert.equal(doingLine(row([task("甲", "running"), task("乙", "running")]), "working", true)!.phase, "同时做 2 项");
+  const waiting = doingLine(row([], [task("甲", "ready")]), "waiting", true)!;
+  assert.deepEqual([waiting.text, waiting.taskId, waiting.more, waiting.tone], ["在等你回一个问题", null, 1, "waiting"]);
+  assert.equal(doingLine(row([]), "replying", true)!.text, "在回复消息");
+  const acceptance = doingLine(row([], [task("右栏核对", "awaiting_acceptance")]), "idle", true)!;
+  assert.deepEqual([acceptance.phase, acceptance.icon, acceptance.tone, acceptance.more], ["待验收", "shield-check", "teal", 0], "a task waiting for acceptance is not shown as in progress");
+  assert.equal(doingLine(row([], [], [{ taskId: "q", title: "排队的", position: 2, held: false, holdCode: null }]), "idle", true)!.phase, "排队第 2 位");
+  assert.equal(doingLine(row([]), "idle", true), null);
+  // Tasks not read: nothing is concluded from the lists; only the agent's own state is said.
+  assert.equal(doingLine(row([task("改导航", "running")]), "idle", false), null);
+  assert.equal(doingLine(row([task("改导航", "running")]), "waiting", false)!.more, 0);
+});
+
+test("the system layer's fixed positions: Leader is the lead duty; the others are listed as they are", () => {
+  const lead = session("lead", [role("lead", "system", "lead")]);
+  const review = session("review", [role("review", "system")]);
+  assert.deepEqual(systemSlots([review, lead], isLeaderSession), { leader: lead, others: [review] });
+  assert.deepEqual(systemSlots([], isLeaderSession), { leader: null, others: [] });
+});

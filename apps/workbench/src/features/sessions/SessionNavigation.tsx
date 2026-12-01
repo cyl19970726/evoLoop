@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Plus, Search } from "lucide-react";
-import { AgentAvatar, Button, IconButton, Sheet, SheetContent, SheetDescription, SheetTitle, StatusTag, cn } from "@evoloop/ui";
+import { AgentAvatar, AvatarPlaceholder, Button, Icon, IconButton, Sheet, SheetContent, SheetDescription, SheetTitle, StatusTag, cn } from "@evoloop/ui";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import { href } from "../../shared/ui/shared";
 import { withReturn, type ReturnFrom } from "../../shared/returnLink";
 import { agentDisplayName, agentNameCollisions } from "../../shared/agentNamePresentation";
-import { useProviderHolds } from "../../shared/providerHolds";
-import { holdCauseLabel } from "../../shared/providerHoldPresentation";
-import { useProjectQuery } from "../../shared/query";
-import { runtimeClient } from "../../shared/runtimeClient";
+import { useDuties } from "../../shared/duties";
 import { useSessionDirectoryGroup, type DirectoryMembership } from "./useSessionDirectoryGroup";
-import { agentRowStatus } from "./sessionStatusPresentation";
+import { agentLook, presenceOf } from "./agentLook";
+import { isLeaderSession } from "./arrangementModel";
 import { groupSessionsByClass, sessionClassLabel, sessionClassOrder } from "./sessionDirectoryPresentation";
+import { useAgentStatusOf } from "./useAgentStatusOf";
 
 /** A link to one agent; `from` (the page of this project it is opened from, the reader, optionally that page's name)
  * gives the agent page its way back (shared/returnLink.ts). */
@@ -49,7 +48,6 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   const probing = !!selectedId && !!current.page && !current.items.some(session => session.key === selectedId);
   const historical = useSessionDirectoryGroup(token, projectId, "historical", search, retries.historical, (historyOpen || probing) && !searchPending, state.pages.historical, rememberPages("historical"));
   const unclassified = useSessionDirectoryGroup(token, projectId, "unclassified", search, retries.unclassified, (historyOpen || probing) && !searchPending, state.pages.unclassified, rememberPages("unclassified"));
-  const holds = useProviderHolds(projectId, true);
   const openedFor = useRef<string | null>(null);
   const insideHistory = !!selectedId && [...historical.items, ...unclassified.items].some(session => session.key === selectedId);
   useEffect(() => {
@@ -86,31 +84,39 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   const historicalCount = (totals?.historical ?? 0) + (totals?.unclassified ?? 0);
   // Agents that would show the same name are told apart by their short identifier, first on the second line.
   const collisions = agentNameCollisions([...current.items, ...historical.items, ...unclassified.items]);
-  const heldReasons = new Map((holds.data?.items ?? []).filter(hold => hold.state === "held").map(hold => [hold.provider, holdCauseLabel(hold)] as const));
-  // Whether the native connection is available is read once for the project (the page header reads the same query), so a row never says 空闲 where the header says 状态待核对.
-  const runtimeStatus = useProjectQuery(projectId, ["runtime", "status"], () => runtimeClient("", projectId).status(), { retry: false });
-  const runtimeAvailable = runtimeStatus.isError || typeof runtimeStatus.data?.available !== "boolean" ? null : runtimeStatus.data.available;
-  const statusOf = (session: ObservedSession) => agentRowStatus(session, { holdReason: session.runtime ? heldReasons.get(session.runtime.provider) ?? null : null, runtimeAvailable });
+  // One judgement of each agent's state, shared with 统筹安排 and the agent's page header (useAgentStatusOf), and one colour per duty (shared/duties.ts).
+  const judged = useAgentStatusOf(projectId);
+  const duties = useDuties(projectId);
+  const statusOf = judged.rowStatusOf;
   const waitingCount = [...current.items, ...historical.items, ...unclassified.items].filter(session => statusOf(session).waitingOnMe).length;
   const show = (session: ObservedSession) => !onlyWaiting || statusOf(session).waitingOnMe;
-  // Row: line 1 the display name (the first four characters of the identifier after it only where two agents share the name),
-  // line 2 one sentence of status from the same wording source as the page header. Engineering identifiers live in the right column.
+  // Row: the avatar says who (the duty's colour), which layer (a square for the system layer) and the state (the mark at its corner); line 1 is the display
+  // name (the first four characters of the identifier after it only where two agents share the name), line 2 one sentence of status from the same wording
+  // source as the page header. An agent that waits for the reader says 等你 at the end of the row. Engineering identifiers live in the right column.
   function item(session: ObservedSession) {
     const name = agentDisplayName(session);
     const short = collisions.get(session.key)?.slice(0, 4);
     const status = statusOf(session);
     const selected = selectedId === session.key;
+    const look = agentLook(session, duties.toneOf);
     return <a key={session.key} href={sessionHref(projectId, session.key)} aria-current={selected ? "page" : undefined} onClick={onNavigate}
-      className={cn("selected-mark session-nav-item flex h-[52px] items-center gap-2 rounded-lg py-1.5 pl-2 pr-2 text-text-secondary hover:bg-selected focus-visible:shadow-[var(--focus-ring)] outline-none",
+      className={cn("selected-mark session-nav-item flex h-[52px] items-center gap-2.5 rounded-lg py-1.5 pl-2 pr-2 text-text-secondary hover:bg-selected focus-visible:shadow-[var(--focus-ring)] outline-none",
         selected && "bg-accent font-semibold text-foreground hover:bg-accent")}>
-      <AgentAvatar seed={session.key} roleSeed={session.roles[0]?.id ?? session.title} size={30} />
+      <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} presence={presenceOf(judged.statusOf(session).kind)} ground="shell" size={30} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="session-nav-name flex min-w-0 items-baseline gap-1.5"><span className="truncate" title={name}>{name}</span>
           {short && <span className="session-nav-short shrink-0 text-caption font-normal text-muted-foreground">{short}</span>}</span>
         <StatusTag tone={status.tone} label={status.text} className="session-nav-signal !py-0 font-normal text-muted-foreground" title={status.text} />
       </span>
+      {status.waitingOnMe && <span className="shrink-0 text-caption font-normal text-warning" data-nav-waiting="">等你</span>}
     </a>;
   }
+  // A fixed position of the system layer nobody holds (DEC-055): a dashed seat and what is true of it, never a made-up agent.
+  const seat = (name: string, state: string, icon: "history" | "message" | "flag") => <div key={name} data-system-seat={name}
+    className="flex h-[38px] items-center gap-2.5 rounded-lg pl-2 pr-2 text-text-secondary">
+    <AvatarPlaceholder shape="square" size={30} label={`${name}，${state}`} icon={<Icon name={icon} />} />
+    <span className="min-w-0 flex-1 truncate">{name}</span><span className="shrink-0 text-caption text-muted-foreground">{state}</span>
+  </div>;
   function groupError(membership: DirectoryMembership, message: string) {
     return <p role="alert" className="session-nav-error px-3 py-2 text-small text-destructive">智能体目录暂不可读取：{message}。<Button variant="link" className="ml-1" onClick={() => setRetries(value => ({ ...value, [membership]: value[membership] + 1 }))}>重试</Button></p>;
   }
@@ -137,8 +143,13 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
       {!current.loading && current.page && current.items.length === 0 && muted("没有匹配的当前智能体。")}
       {sessionClassOrder.map(groupName => {
         const entries = grouped[groupName].filter(show);
-        if (!entries.length) return null;
-        return <div className="session-nav-class flex flex-col gap-0.5" key={groupName}>{groupLabel(`${sessionClassLabel[groupName]} · ${entries.length}`)}{entries.map(item)}</div>;
+        // The system layer always lists its fixed positions while the whole directory is shown: Leader, 复盘 and 需求. The two the workbench has no agent for
+        // are drawn as empty seats; a search or the 等你 filter lists only what matches.
+        const seats = groupName === "system" && !!current.page && !search && !onlyWaiting;
+        if (!entries.length && !seats) return null;
+        const others = grouped.system.some(session => !isLeaderSession(session));
+        return <div className="session-nav-class flex flex-col gap-0.5" key={groupName} data-nav-layer={groupName}>{groupLabel(`${sessionClassLabel[groupName]} · ${entries.length}`)}{entries.map(item)}
+          {seats && <>{!grouped.system.some(isLeaderSession) && !current.hasMore && seat("Leader", "未读到", "flag")}{!others && seat("复盘", "未配置", "history")}{seat("需求", "在工作台外", "message")}</>}</div>;
       })}
     </div>
     {current.hasMore && !onlyWaiting && moreButton(current.moreBusy || current.loading, "加载更多当前智能体", () => void current.more())}

@@ -1,6 +1,9 @@
-// 团队: the shell's navigation picks the view (团队 › 职责、复盘、分工讨论; 运行与接入 from the account menu). The app passes the section the
+// 团队: the shell's navigation picks the view (团队 › 职责、复盘; 运行与接入 from the account menu). The app passes the section the
 // page was opened for, so a page mounted late or kept hidden never takes another address's view. 职责 and 运行与接入
-// fill the inner rail and the right column themselves, and so does 分工讨论.
+// fill the inner rail and the right column themselves, and so does 分工讨论. 分工讨论 is part of 复盘 since step 6 (docs/frontend/core-layout-design.md):
+// the 复盘 page has two views, 组织复盘 and 分工讨论, each at its own address (`/reviews`, `/discussions`), and both highlight 复盘 in the rail.
+import { Button, cn } from "@evoloop/ui";
+import { href } from "../../shared/ui/shared";
 import { OrganizationReviewList } from "./OrganizationReviewList";
 import type { MutationContext } from "../../shared/ActionForm";
 import { DiscussionPanel } from "../discussions";
@@ -19,10 +22,19 @@ export function TeamWorkspace({ context, refresh, section, sessionId }: { contex
   if (view === "roles") return <RolesView context={context} refresh={refresh} />;
   if (view === "execution") return <ExecutionView context={context} refresh={refresh} sessionId={sessionId} />;
   const current = titles[view];
+  const views = [["reviews", "组织复盘"], ["discussions", "分工讨论"]] as const;
   return <div data-ui="" className="team-workspace mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7">
-    <header className="min-w-0">
-      <h1 className="text-title font-semibold text-foreground" tabIndex={-1}>{current.label}</h1>
-      <p className="mt-1 text-small text-text-secondary">{current.detail}</p>
+    <header className="flex min-w-0 flex-wrap items-end justify-between gap-3">
+      <div className="min-w-0">
+        <h1 className="m-0 text-title font-semibold text-foreground" tabIndex={-1}>{current.label}</h1>
+        <p className="m-0 mt-1 text-small text-text-secondary">{current.detail}</p>
+      </div>
+      {/* The two views of 复盘. They are links, so each keeps its own address and the browser's back button works between them. */}
+      <nav aria-label="复盘的视图" className="inline-grid grid-cols-2 gap-1 rounded-xl bg-raised p-1" data-review-views="">
+        {views.map(([id, label]) => <Button key={id} asChild variant="ghost" size="compact"
+          className={cn("min-w-[84px] rounded-lg font-normal text-text-secondary hover:bg-transparent hover:text-foreground", view === id && "bg-selected font-semibold text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] hover:bg-selected")}>
+          <a href={href(context.projectId, id)} aria-current={view === id ? "page" : undefined}>{label}</a></Button>)}
+      </nav>
     </header>
     {view === "reviews" ? <OrganizationReviewList context={context} refresh={refresh} />
       : <SectionBoundary label={current.label}><DiscussionPanel context={context} refresh={refresh} /></SectionBoundary>}

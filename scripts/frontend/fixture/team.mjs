@@ -16,16 +16,18 @@ const alternatives = [
 const templateOf = { lead: "lead", dev: "functional-development", verify: null, design: "product", docs: null };
 export function roleRecord(key) {
   const r = roles[key];
-  const state = key === "docs" ? "candidate" : key === "design" ? "trial" : "active";
+  // 独立验收 is on trial with its review date two days behind (待回看); 体验设计 is on trial with five days to go; 文档整理 is still a proposal.
+  const state = key === "docs" ? "candidate" : key === "design" || key === "verify" ? "trial" : "active";
+  const reviewAtUtc = key === "verify" ? ago(60 * 24 * 2) : ago(-60 * 24 * 5);
   return { projectId, id: r.id, version: 3, currentRevisionId: id(1100 + Object.keys(roles).indexOf(key)), state,
     proposal: { title: r.title, roleClass: r.roleClass, templateKey: templateOf[key], goal: r.responsibility,
       independentResponsibility: "需要持续判断交付边界", ownerScope: key === "dev" ? "工作台页面" : r.title, inputs: ["任务", "需求总图"],
       writableAssets: key === "dev" ? ["apps/workbench"] : ["docs/frontend"], deliverables: ["可核对的交付"], triggers: ["任务分派"],
       workflow: "读依据、实现、验证、交付", handoffBoundary: "服务端接口归后端职责", evidence, alternatives, firstTaskId: tasks.t1.id,
-      baseline: "每周返工三次", expectedEffect: "每周不超过一次", costLimit: "两周", trialDays: 14, reviewAtUtc: ago(-60 * 24 * 5),
+      baseline: "每周返工三次", expectedEffect: "每周不超过一次", costLimit: "两周", trialDays: 14, reviewAtUtc,
       exitCriteria: "两周后返工没有减少" },
-    proposedBy: "leader-actor", createdAtUtc: ago(60 * 24 * 20), trialStartedAtUtc: state === "candidate" ? null : ago(60 * 24 * 9),
-    reviewAtUtc: ago(-60 * 24 * 5), mergeTargetRoleId: null };
+    proposedBy: "leader-actor", createdAtUtc: ago(60 * 24 * 20), trialStartedAtUtc: state === "candidate" ? null : ago(60 * 24 * (key === "verify" ? 16 : 9)),
+    reviewAtUtc, mergeTargetRoleId: null };
 }
 const roleKeys = Object.keys(roles);
 export const roleList = () => roleKeys.map(roleRecord);

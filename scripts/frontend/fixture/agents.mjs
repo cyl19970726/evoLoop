@@ -17,7 +17,8 @@ export const dispatches = {
 
 const capability = { available: true, reason: null };
 const unavailable = { available: false, reason: "当前不可用" };
-const observedRole = key => ({ ...roles[key], state: "active" });
+// The same standing as the role records (team.mjs): 独立验收 and 体验设计 are on trial.
+const observedRole = key => ({ ...roles[key], state: key === "verify" || key === "design" ? "trial" : "active" });
 
 // Three kinds of agent for the right column: 前端实现 runs a Task, 文档整理 is idle with two Tasks in its line, 设计走查 is idle.
 const currentTaskOf = {
@@ -40,7 +41,8 @@ export function observedSession(name) {
     identity: { projectId, target: { kind: "owned", sessionId: a.sessionId }, version: 1, color: a.color, mark: a.mark,
       actorId, reason: "建立时选定", updatedAt: ago(60 * 24 * 5) },
     kind: "owned", roles: [observedRole(a.role)], membership: "current", membershipReason: "verified", runtime: { provider: "codex", model: "gpt-6-sol" }, runtimeState: "ready",
-    busy: a.busy, currentTask: task ? observedTask(task) : null,
+    // 设计走查 asked the reader a question that is still open: the one agent that 等你.
+    busy: a.busy, awaitingReader: name === "design", currentTask: task ? observedTask(task) : null,
     latestBusinessRun: name === "dev" ? { id: runIdOf(tasks.t2), taskId: tasks.t2.id, state: "running", updatedAt: ago(3),
       source: { kind: "run", id: runIdOf(tasks.t2), revision: null, evidence: "project-record", href: "" },
       ...(process.env.FIXTURE_HEADER_DISPATCH ? { dispatch: dispatches[process.env.FIXTURE_HEADER_DISPATCH] ?? null } : {}) } : null,

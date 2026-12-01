@@ -4,4 +4,5 @@ export { StagesSection } from "./StagesSection";
 export { StageLabel } from "./StageLabel";
 export { useStageLabelOf, useStageProjection, useStageStatusOf } from "./stagesRead";
 export { dueCell, nextChoiceLabel, stageName } from "./stagesPresentation";
-export { filterMilestoneName, milestoneName } from "./milestonePresentation";
+export { filterMilestoneName, milestoneName, milestonesAhead, type MilestoneRow } from "./milestonePresentation";
+export { milestoneDetailHref } from "./MilestoneBoard";
