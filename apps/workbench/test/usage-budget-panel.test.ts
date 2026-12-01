@@ -36,20 +36,26 @@ const overview: UsageOverview = {
     used: 306_000, ratio: 0.612, warningRatio: 0.8, pauseOrdinaryTurns: true, costComplete: true, reason: null },
 };
 
-test("the agent's usage card shows its context first, today in small figures, and keeps project-wide facts out", () => {
+test("the agent's usage card: its context as a ring, today as a figure against the project's limit, its own seven days, then today's figures", () => {
   const quiet = { ...overview, budget: { ...overview.budget, state: "ok" as const } };
   const html = renderToStaticMarkup(createElement(SessionUsageView, { usage: quiet, sessionId: "session", projectId: "project" }));
   assert.match(html, /上下文/);
   assert.match(html, /需交接新线程/);
   assert.match(html, /请交接新线程/);
-  assert.match(html, /aria-valuenow="100"/, "the bar is full past the threshold");
+  // Past the threshold the ring is full and says how far past, in the blocked colour.
+  assert.match(html, /aria-label="上下文已用 124%，18\.6 万 \/ 15 万（124%）"/);
   assert.match(html, /18\.6 万 \/ 15 万（124%）/);
+  // Today's input as a big figure; the meter is this agent's share of the project's daily input limit, and says so.
+  assert.match(html, /18\.6<\/span><span[^>]*>万 token/);
+  assert.match(html, /aria-label="这个智能体今天的输入占项目日上限 50 万的 37%" data-figure="meter"/);
+  assert.match(html, /输入占项目日上限 50 万的 37%/);
+  // Its own seven days (11-05 to 11-11 in the project's zone): only 11-11 has a row, the other six are no reading.
+  assert.match(html, /aria-label="最近 7 天这个智能体的输入（万 token，11-05 到 11-11），今天在最右：无读数、无读数、无读数、无读数、无读数、无读数、18\.6"/);
   assert.match(html, /今日/);
-  assert.match(html, /18\.6 万/);
   assert.match(html, /未报告/);
   assert.equal(html.includes("$0.0000"), false, "an unreported cost is never rendered as $0");
-  // The project's daily limit, its recent days and the usage time zone belong to the project, not to this agent.
-  for (const projectWide of ["每日上限", "最近 2 天的项目用量", "2026-11-10", "Asia/Shanghai"]) assert.equal(html.includes(projectWide), false, projectWide);
+  // The project's own recent days and the usage time zone belong to 项目用量 on 统筹安排, not to this agent.
+  for (const projectWide of ["最近 2 天的项目用量", "2026-11-10", "Asia/Shanghai"]) assert.equal(html.includes(projectWide), false, projectWide);
   // The project's budget is fine: no reminder.
   assert.equal(html.includes("查看项目用量"), false);
 });
@@ -96,6 +102,8 @@ test("today without a ledger row: no 0 figures on the agent's card and no 0% bar
   const agent = renderToStaticMarkup(createElement(SessionUsageView, { usage: yesterdayOnly, sessionId: "session", projectId: "project" }));
   assert.match(agent, /今日没有用量记录，不按 0 计/);
   assert.equal(/<dt[^>]*>输入<\/dt>/.test(agent), false, "no figure tiles");
+  assert.equal(agent.includes('data-figure="meter"'), false, "no meter for a day nothing was recorded on");
+  assert.match(agent, /今天在最右：无读数、无读数、无读数、无读数、无读数、18\.6、无读数"/, "yesterday is a column, today is no reading");
   const project = renderToStaticMarkup(createElement(ProjectUsageView, { usage: yesterdayOnly }));
   assert.match(project, /今日没有记录/);
   assert.match(project, /今日没有记录，不按 0 计 · 每日上限 50 万/);

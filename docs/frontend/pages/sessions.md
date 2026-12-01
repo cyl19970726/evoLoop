@@ -6,7 +6,7 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 
 | 地址 | 现在 |
 | --- | --- |
-| `/arrangement`（团队 › 统筹安排，DEC-057；与 `/sessions` 未选智能体时相同） | 统筹安排：下面写的看板、冲突与动态，并带编排与执行队列；`?view=flow` 是动态 |
+| `/arrangement`（团队 › 统筹安排，DEC-057；与 `/sessions` 未选智能体时相同） | 统筹安排（第 6 步按画稿重排，见[团队 · 第 6 步定下的五件事](team.md#第-6-步定下的五件事)）：现在的状态、今天的用量、系统层与业务层、冲突与动态，并带编排与执行队列；`?view=flow` 是动态 |
 | `/sessions`（无参数） | Task 34f2a392 起显示统筹安排（原统筹安排页整体搬来，不重排）；智能体目录在内层栏团队分区的下面，窄屏在“打开项目导航”里 |
 | `/sessions?session=` | 照旧打开具体智能体，保存的链接不变；“接下来”里的“在统筹安排中查看”链到统筹安排 |
 | `/sessions?view=flow` | 同一页的“动态”视图，地址不变 |
@@ -24,9 +24,10 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 
 | 栏 | Session | Leader 安排 |
 | --- | --- | --- |
-| 内层栏（对象列表） | 上面是团队的分区（统筹安排、职责、复盘，有记录时加分工讨论），下面是智能体目录：搜索，系统层在上、业务层在下，待归类与历史折起可展开。已绑定职责的 Session（无论经 `session prepare` 还是 reserve + bind 建立）按职责类别归入业务或 System，不进待归类；每行两行字（见“目录行”），没人命名的同职责 Session 写成“<职责> · Claude/Codex”，重名在第一行末尾加标识前 4 位 | 同左 |
-| 中间 | 对话与 Agent 活动流（见下方“目标体验”），输入框固定在底部；从别处进来时页首写“返回任务：<名称>”“返回统筹安排”“返回文档：<名称>”等，点回原页面和页签 | 上半部分是当前的编排总览文档，下半部分是安排看板：每个 Session 一行，写职责、当前任务、排队任务和状态；没有承接者的任务单独一组。下一步是派发（待接手、可开始、返工）而分派固定在任务旧修订上的，写“分派（接手）属于旧修订 · 要重新指定”，不写“待接手”；规则同服务端派发时的 `ASSIGNMENT_STALE`，交付、运行中、待验收换了修订是正常流程，不算。从看板点进的任务和智能体页首写“返回统筹安排”。最后是“项目用量”块（锚点 `#project-usage`）：今日用量对每日上限，用与智能体“上下文”同一种进度条和状态（正常、接近上限、已达上限；未设上限时只写“未设上限”）；近 7 天按日历每天一行（到项目时区的今天为止），输入、输出、缓存输入用“万”，费用没报告写“未报告”，服务没有记账记录的日子写“没有记录”而不是 0（记了 0 才写 0）；计日时区和读取时间放在块底部小字 |
-| 右栏（可收起） | 按下表“右栏信息层级”：实体卡 → 正在做 → 接下来（“动态”页签；“资料库”页签是成果）→ 运行环境 → 上下文与用量 → 详情与来源（收起）；所在机器 #219 之前写“待接入” | 数据能证明的冲突与风险：同一 Session 有多项进行中任务、依赖未通过验收就已开始、截止已过、待验收却未登记下一责任、下一步是派发而分派或接手是按旧版任务做的（要重新指定；任务索引带回分派固定的修订、队列也读回、没有队列领取时才判断）；再下面是空闲与过载、截止临近 |
+| 内层栏（对象列表） | 上面是团队的分区（统筹安排、职责、复盘，各有图标；有试行过了回看日时“职责”后面写“N 个待回看”），下面是智能体目录：搜索，系统层在上（Leader，以及没有智能体时画成虚线的“复盘 未配置”“需求 在工作台外”两个位置），业务层在下，待归类与历史折起可展开。头像底色是职责的颜色，系统层方形、业务层圆形，右下角是状态标记，在等你的那一行末尾写“等你”。已绑定职责的 Session（无论经 `session prepare` 还是 reserve + bind 建立）按职责类别归入业务或 System，不进待归类；每行两行字（见“目录行”），没人命名的同职责 Session 写成“<职责> · Claude/Codex”，重名在第一行末尾加标识前 4 位 | 同左 |
+| 中间 | 对话与 Agent 活动流（见下方“目标体验”），输入框固定在底部；从别处进来时页首写“返回任务：<名称>”“返回统筹安排”“返回文档：<名称>”等，点回原页面和页签 | 从上到下：“现在的状态”（运行中、等你、空闲各几个，一条堆叠条）和“今天的用量”（万 token 输入、占每日上限多少，按智能体分段）两张卡片；系统层三个位置；业务层每个智能体一行，写正在做的一件事、今天的用量、试行和状态，行尾展开是它承接的全部工作（正在做、已分派、排队）；没有承接者的任务单独一组；页脚小字说明这一页是什么、编排总览文档还没有标记。下一步是派发（待接手、可开始、返工）而分派固定在任务旧修订上的，写“分派（接手）属于旧修订 · 要重新指定”，不写“待接手”；规则同服务端派发时的 `ASSIGNMENT_STALE`，交付、运行中、待验收换了修订是正常流程，不算。从看板点进的任务和智能体页首写“返回统筹安排”。最后是“项目用量”块（锚点 `#project-usage`）：今日用量对每日上限，用与智能体“上下文”同一种进度条和状态（正常、接近上限、已达上限；未设上限时只写“未设上限”）；近 7 天按日历每天一行（到项目时区的今天为止），输入、输出、缓存输入用“万”，费用没报告写“未报告”，服务没有记账记录的日子写“没有记录”而不是 0（记了 0 才写 0）；计日时区和读取时间放在块底部小字 |
+| 页头（智能体） | 按设计图 `AgentE`：40px 头像（职责颜色，系统层方形、业务层圆形，`agentLook.ts`）、名字、一行小字“业务层 / 系统层 / 待归类的智能体 · 状态一句话”（`agentHeaderStatus` 原来的长句，测试和别的页面按它的用语核对）、状态标签（运行中带呼吸点、等你、空闲、已暂停等，`stateChipOf`）、正在做的任务标签（链到任务，带返回）。重新读取、会话详情、关闭受管智能体（外部的是归档与归类）改成带名字的图标按钮，都还在。状态标签跟着状态长句走：长句写“运行记录不一致，待核对”时标签写“待核对”，不写“空闲”。“关闭受管智能体”（宽屏带文字）打开的面板在右栏实体卡下面，并滚进视野 | 同左栏外壳 |
+| 右栏（可收起） | 按下表“右栏信息层级”：顶行“动态 / 资料库”分段切换和重新读取 → 实体卡 → 正在做（含接下来）→ 上下文与用量 → 试行 → 最近的成果（“动态”页签；“资料库”页签是全部成果）→ 运行环境 → 详情与来源（收起）；所在机器 #219 之前写“待接入” | 数据能证明的冲突与风险：同一 Session 有多项进行中任务、依赖未通过验收就已开始、截止已过、待验收却未登记下一责任、下一步是派发而分派或接手是按旧版任务做的（要重新指定；任务索引带回分派固定的修订、队列也读回、没有队列领取时才判断）；再下面是空闲与过载、截止临近 |
 
 外壳与左栏见[布局](../layout.md)，场景见[场景 3](../scenarios.md#十个场景)与[场景 11](../scenarios.md#场景-11看清-leader-怎样安排-session)。
 
@@ -34,17 +35,19 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 
 | 顺序 | 块 | 回答 | 数据来源 | 载体与理由 |
 | --- | --- | --- | --- | --- |
-| 1 | 实体卡 | 这是谁，现在怎样 | 名称、职责、受管或外部、归类、状态（与页首同一判断） | 不加框：头像和名字已能认出对象，页首胶囊也在说状态 |
-| 2 | 正在做（“动态”页签） | 现在在做哪项任务 | 当前任务：执行队列的领取优先，其次是任务当前修订上的分派；没有时看未结束的 Run（含已预留）；状态取统筹索引的任务阶段，未读回时取 Run 状态 | 柔底色块（[事实卡片](../foundations.md#表面从后往前)）：标题、阶段、接手方式、用时是同一对象的事实，要读成一个单位；它是首屏的主答案。状态用 StatusTag |
-| 3 | 接下来（“动态”页签） | 接下来做哪项，按什么顺序 | 先列智能体队伍（[DEC-045](../../decisions.md#用户已确定的方向) 的 session line，按位置），再列执行队列里未领取的项，最后列不在两者里的分派；分派按统筹索引的阶段分：待验收算已交出 | 同一种色块，块内一行一项，用细线分隔；序号是在自己队伍或执行队列里的位置，分派没有序号。超过 3 项折叠；已交出或已结束的分派另起一行折叠 |
-| 4 | 运行环境 | 它在用什么跑 | 运行时；模型（最近一轮原生报告的实际模型，没有时用目标）；思考强度（没有逐轮记录，总是配置值）；有新目标待应用时改用最后确认的配置，并标出下一轮改成什么；执行权限（Session 执行配置）；技能（随职责，链到职责页）。修订、最后确认、应用状态、操作标识在“配置记录”里 | 和“正在做”同一种色块：一张卡片回答一个问题。主行一句“运行时 · 模型 · 强度”，每个值标“实际 / 目标 / 已确认”，都是目标时只写一次“目标，尚无实际报告”。目标还没生效时给状态标签。权限是小标签，技能标签可点，链到该职责页。“调整模型与强度”在右上角，不能用时在卡片底部写一行“不能调整：原因 · 去处”，去处是链接（例如“不是完整权限 · 去运行与接入”）。其余收进“配置记录”，说明只在相关时出现 |
-| 5 | 上下文与用量 | 还能用多久；今天用了多少 | 用量读取里这个智能体的一项：上下文压力（当前大小 / 交接阈值）、今日与本会话累计；原生观察回报的这条线程用量 | 同一种色块，标题“上下文与用量”，里面先“上下文”、后“今日”。上下文用进度条加百分比和状态色（正常、接近交接、需交接新线程），需交接时直接给出处理说明和“去运行与接入”。“今日”是四个小数字格（输入、输出、缓存输入用“万”，费用没报告写“未报告”）。累计收进“本会话累计”。每日上限、近几天项目用量、用量时区属于项目，不放这里；只有项目用量接近或达到每日上限时写一行提醒，链到统筹安排的“项目用量”块（`#project-usage`） |
-| 6 | 资料库（页签） | 交出了什么 | 关联的交付与使用观察 | 列表行加细线 |
-| 7 | 详情与来源（收起） | 来源、诊断和低频设置 | 标识设置、原聊天入口、职责与分派、资源观察、恢复、活动与来源记录、完整标识 | 收起；标识设置是低频操作，从首屏移到这里 |
+| 1 | 实体卡 | 这是谁，现在怎样 | 名称与身份标记、职责的 `responsibility`、职责名 · 受管或外部 · 归类 · 所在机器；职责记录（`shared/duties.ts`）的试行状态 | 56px 头像，只有运行中才有一圈运行色的光（发光只给现在）；标签：层（业务层 / 系统层 / 待归类）和试行状态（试行中、待回看画斜纹、持续职责；职责读取失败写“试行未读到”，重读失败沿用旧记录时注明“上次读回”，候选等不在试行的不写）。状态的长句和页首是同一句，这里也写一遍 |
+| 2 | 正在做（“动态”页签） | 现在在做哪项任务，走到哪一步 | 当前任务：执行队列的领取优先，其次是任务当前修订上的分派；没有时看未结束的 Run（含已预留）；状态取统筹索引的任务阶段，未读回时取 Run 状态 | 卡片：任务标题（链接）、紧凑步骤条“承接 → 进行 → 交付 → 验收”，位置取统筹索引的阶段（未分派、待接手在承接；可开始、运行中、返工、受阻在进行；待交付在交付；待验收在验收；已签用及以后全部完成）。阶段没读到时不点亮任何一步并写明，已取消不画；没有任务时不画步骤条，写一句为什么。接手方式、用时、待答问题照旧 |
+| 3 | 接下来（同一张卡片的下半） | 接下来做哪项，按什么顺序 | 先列智能体队伍（[DEC-045](../../decisions.md#用户已确定的方向) 的 session line，按位置），再列执行队列里未领取的项，最后列不在两者里的分派；分派按统筹索引的阶段分：待验收算已交出 | 小标题“接下来 N 项”，序号方块是在自己队伍或执行队列里的位置，分派没有序号。超过 3 项折叠；卡片下面另起两行折叠：已交出或已结束的分派、查看并调整执行队列 |
+| 4 | 上下文与用量 | 还能用多久；今天用了多少 | 用量读取里这个智能体的一项：上下文压力（当前大小 / 交接阈值）、今天与最近 7 天（这个智能体自己的 `days`）、本会话累计；项目的每日上限（`UsageOverview.budget`）；原生观察回报的这条线程用量 | 两张并排的小卡（窄时上下排）。“上下文”是圆环（百分比，超过 100 照写），下面是“当前 / 阈值”和状态（正常、接近交接、需交接新线程；后两种圆环换成状态色），需交接时给出处理说明和“去运行与接入”。“今天的用量”是今天输入的大数字（万 token）、一条进度条和 7 根日柱（今天亮）。没有每个智能体的上限：进度条是这个智能体今天的输入占项目每日输入上限的比例，说明写“输入占项目日上限 150 万的 12%”；项目没设上限、上限按费用计或没读到时不画进度条，说明写原因。服务没列出的日子画虚线，不当 0。下面是四个小数字（输入、输出、缓存输入、费用），累计收进“本会话累计”；项目用量接近或达到上限时一行提醒，链到统筹安排的“项目用量”。项目的逐日用量和用量时区仍不在这里 |
+| 5 | 试行（只在职责试行中时出现） | 这个职责试到哪，回看日过了没有 | 职责记录的 `trialStartedAtUtc`、`reviewAtUtc`（`trialSpan`） | 卡片：一条时间段，开始 → 回看日 → 今天；过了回看日的那段画琥珀斜纹，下面写“回看日已过 N 天”和“去回看”（链到职责页，带返回）；没到时写“还有 N 天到回看日”和“查看职责”。持续职责、候选等不在试行的没有这张卡，日期读不出时也不画 |
+| 6 | 最近的成果 | 最近交出了什么，用上没有 | 关联的交付（最新三项）与最近一次使用观察 | 每项一行：按成果种类的图标块（合并请求、代码修订、文档、图片、其他，按交付引用判断）、任务标题（链接）、末尾的使用状态（已使用、使用失败、未使用、没有使用记录）。没有时一行虚线框写明 |
+| 7 | 资料库（页签） | 交出了什么 | 关联的交付与使用观察 | 同样的图标块行，加技术结果、固定成果链接和完整标识 |
+| 8 | 运行环境 | 它在用什么跑 | 运行时；模型（最近一轮原生报告的实际模型，没有时用目标）；思考强度（没有逐轮记录，总是配置值）；有新目标待应用时改用最后确认的配置，并标出下一轮改成什么；执行权限（Session 执行配置）；技能（随职责，链到职责页）。修订、最后确认、应用状态、操作标识在“配置记录”里 | 设计图没画，放在卡片下面，同一种卡片。主行一句“运行时 · 模型 · 强度”，每个值标“实际 / 目标 / 已确认”，都是目标时只写一次“目标，尚无实际报告”。目标还没生效时给状态标签。“调整模型与强度”在右上角，不能用时在卡片底部写一行“不能调整：原因 · 去处”。其余收进“配置记录”。点“关闭受管智能体”时，结束会话的面板出现在它上面 |
+| 9 | 详情与来源（收起） | 来源、诊断和低频设置 | 标识设置、原聊天入口、职责与分派、资源观察、恢复、活动与来源记录、来源限制、完整标识 | 收起；标识设置是低频操作，从首屏移到这里 |
 
 现状（#229 PR6a–PR6d）：
-- **目录**：搜索、“统筹安排”、业务 / 系统分组，每项有头像、当前任务或职责、状态。
-- **统筹安排**：看板每个智能体一行（正在做、已分派、排队），无承接者的任务单列并写下一步；另列待处理消息、待答问题与待验收数。
+- **目录**：搜索、系统层 / 业务层分组，每项有带职责颜色的头像、当前任务或职责、状态。
+- **统筹安排**：业务层每个智能体一行（展开看正在做、已分派、排队），无承接者的任务单列并写下一步；卡片里另列待处理消息、待答问题与待验收数。
 - **详情**（PR6d 起全部用 `@evoloop/ui`）：
   - 中间：对话流按目标体验实现；原生的英文说明改写成中文。
   - 输入框：Enter 只在运行时声明可补充时补充，否则排到下一轮并写明原因。
@@ -72,7 +75,7 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 - 结果未知的输入保留原文；并发送入与不可补入回合见[即时输入](../../architecture/session-runtime.md#3-即时输入执行中收到的消息怎样处理)。模型配置、回执与实际运行分开写；外部会话只显示已核实能力。
 - 关闭入口列出阻断原因：未完 Task、队列、Run、消息、待答问题、Session 忙碌；来源没读全时不按旧内容关闭。
 - 从 Task 进来再返回，恢复页签和阅读位置；切换项目、身份或 Session 时清掉旧数据。
-- Leader 安排：只写记录能证明的冲突，总览文档另写的以文档为准；任务或队列没读全时，空闲、冲突、无承接者写“?”或“无法判断”，重读失败标“上次读回，当前待核对”；调整安排找 Leader。
+- Leader 安排：只写记录能证明的冲突，总览文档另写的以文档为准；任务或队列没读全时，谁手上没有任务、冲突、无承接者写“无法判断”或不给数，重读失败标“上次读回，当前待核对”；调整安排找 Leader。
 
 | 运行环境与上下文 | 页面上写 |
 | --- | --- |
@@ -80,7 +83,7 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 | 外部接入 | 主行写“外部接入”和外部宿主报过的模型；没有时写“模型与强度由外部宿主决定，没有同步到这里”；“配置记录”里目标模型、思考强度、执行权限写“外部接入不提供” |
 | 没有交接阈值 | 标签“未设阈值”，写当前上下文大小，不画进度条 |
 | 没有任何用量记录 | 上下文标“没有记录”；今日写“这个智能体还没有用量记录，不按 0 计” |
-| 今天没有记账记录（之前有） | 智能体右栏“今日”写“今日没有用量记录，不按 0 计”，不画数字格；统筹安排“项目用量”标“今日没有记录”，写“今日没有记录，不按 0 计 · 每日上限 …”，不画进度条、不写 0%。服务对没有记录的今天给的是 0，只有当天确实记了 0 才写 0 |
+| 今天没有记账记录（之前有） | 智能体右栏“今天的用量”写“今日没有用量记录，不按 0 计”，不画大数字、进度条和数字格，今天那根日柱画虚线；统筹安排“项目用量”标“今日没有记录”，写“今日没有记录，不按 0 计 · 每日上限 …”，不画进度条、不写 0%。服务对没有记录的今天给的是 0，只有当天确实记了 0 才写 0 |
 | 用量读取失败 | 写失败原因，并说明上下文和今日用量暂时无法判断 |
 
 | 正在做与接下来 | 页面上写 |
@@ -100,7 +103,7 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 | 外部智能体的目标模型、思考强度、执行权限 | “外部接入不提供”（外部主机报过的模型照写）。受管智能体读取中写“正在读取”，读取失败写“无法判断（读取失败）”，读到但没登记写“未登记执行配置” | — |
 | 没登记名称的智能体（服务端生成“职责 · 外部 0aba35cb”或职责 ID） | “职责 · 外部接入的智能体”或“职责 · 受管智能体”（职责在前，窄栏截断时仍看得到）。目录第二行写状态一句话（见“目录行”）。同名的几个在目录第一行末尾加标识前 4 位（“0aba”），`@` 菜单里写成“名称（标识 0aba35cb）”，不会出现两项完全同名。任务页首、任务表格、手机列表和右栏用同一个名称。“设置展示信息”的名称默认值仍是服务端的名称，只改团队归属不会把通用称呼登记成名字 | 右栏“详情与来源”的完整标识（服务生成的名称） |
 | 统筹安排旁的数字 | “共 N 个智能体”（含历史与待归类） | — |
-| 统筹安排页首的空闲数 | 任务或队列没读全、或Leader 以外的智能体占用都待核对（右栏写“暂不能确认谁空闲”）时写“无法判断”，不写 0；部分待核对时照数，旁注“另有 N 个待核对” | — |
+| 统筹安排的“空闲”和“手上没有任务” | 空闲是智能体的状态，“现在的状态”卡片和右栏“空闲与过载”第一句是同一个数。谁能接新任务另写“手上没有任务的”：任务或队列没读全时写“无法判断谁手上没有任务”，不列任何人；部分待核对时写“另有 N 个智能体的占用待核对，没有列入” | — |
 
 ### 对话时间线：按“一轮工作”来读（Task f2d82dfe）
 
@@ -141,7 +144,7 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 | `/` 与 `@` | 输入 `/` 弹出当前职责可用的技能和命令（停止这一轮、撤回排队消息、关联任务或文档）；输入 `@` 选择其他智能体，这条消息另发一份给对方，两边时间线各留一条记录（见[组件清单](../components.md#对话流组件)） | 已实现：技能来自职责的运行时视图；`/` 一定有回应：没有技能（Codex 职责常见）或读不到时仍列出三条命令，不能用的写明原因，并说明技能的情况，输入无匹配也会说明；`@` 另存一条普通消息给对方；技能的执行语义与关联文档仍待定 |
 | 头像与称呼 | 界面上 Session 叫“智能体”、Leader 叫“Leader”（[界面用语](../principles.md#界面用语)）；每个智能体有按职责取底色的卡通头像，出现在目录、标题、状态行和 `@` 菜单里 | 头像由职责和实例推出，不需要新数据 |
 | 每轮小结 | 一轮结束时，最后一条回复后跟一行本轮产出：改了什么、交付了什么、下一步等谁 | 已实现：只写记录能证明的（工具计数、本轮开始后关联任务的交付、失败或待答） |
-| 右栏 | 顶部是实体卡：身份标记、名称、职责、所在机器与状态；“动态”页签先答正在做和接下来，“资料库”看产出与交付；再往下是运行环境（含模型与强度）、上下文与用量 | 已实现，见“右栏信息层级”；工作目录未显示，机器等 #219 |
+| 右栏 | 按设计图：顶行分段切换与重新读取，实体卡，“动态”页签是正在做（步骤条与接下来）、上下文圆环与今天的用量、试行、最近的成果，“资料库”看全部成果；再往下是运行环境（含模型与强度）和详情与来源 | 已实现，见“右栏信息层级”；工作目录未显示，机器等 #219 |
 
 **两种运行时的现状差异**
 
@@ -187,11 +190,11 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 | --- | --- | --- |
 | 外壳 | `app/shell/AppShell.tsx` | `shell.test.ts`、`shell-browser.test.ts`（切换空间后保留各空间的地址与智能体目录搜索）、`session-directory-groups-browser.test.ts` |
 | 智能体目录（内层栏） | `features/sessions/SessionNavigation.tsx`（新目录）、`features/sessions/sessionDirectoryPresentation.ts`、`features/sessions/useSessionDirectoryGroup.ts` | `session-directory-presentation.test.ts`、`session-directory-groups.test.ts`、`session-directory-groups-browser.test.ts`、`agent-list-rows-ci-browser.test.ts` |
-| 智能体详情 | `features/sessions/SessionWorkspace.tsx`（页首、右栏；执行队列由 `app/App.tsx` 传入 `features/workflow` 的面板）、`features/sessions/sessionWorkPresentation.ts`（正在做与接下来的判定与用语）、`features/sessions/RuntimeEnvironmentCard.tsx`（运行环境卡片）、`features/sessions/environmentPresentation.ts`（环境与用量的三种状态）、`features/sessions/SessionTimeline.tsx`（对话流）、`features/sessions/readingScopePresentation.ts` 与 `features/sessions/SourceLimitations.tsx`（读取限制的中文与原文）、`shared/agentNamePresentation.ts`（没登记名称时怎样称呼）、`features/sessions/conversationPresentation.ts`（工具、计划、状态行与每轮小结的用语）、`features/sessions/workspaceTimelineModel.ts`、`features/sessions/NativeSessionPanel.tsx`、`features/sessions/SessionModelControl.tsx`、`features/sessions/SessionClosePanel.tsx` | `session-work-presentation.test.ts`、`session-rail-browser.test.ts`（三类智能体在 1440 与 390 宽的首屏、溢出、队伍读取失败）、`session-wording-presentation.test.ts`、`agent-name-presentation.test.ts`、`session-external-wording-browser.test.ts`（`EVOLOOP_AGENT_WORDING_SCREENSHOT_DIR`）、`session-workspace-redesign-browser.test.ts`、`session-timeline-browser.test.ts`、`session-workspace-timeline-model.test.ts`、`session-conversation-presentation.test.ts`、`session-native-input-browser.test.ts`、`session-native-progress-browser.test.ts`、`session-close-entry-browser.test.ts`、`session-activity-narrow-browser.test.ts`、`task-session-return-browser.test.ts` |
+| 智能体详情 | `features/sessions/SessionWorkspace.tsx`（页首、右栏；执行队列由 `app/App.tsx` 传入 `features/workflow` 的面板）、`features/sessions/AgentPanel.tsx`（实体卡、试行、最近的成果、资料库）、`features/sessions/agentPanelPresentation.ts`（步骤、成果种类、试行的用语）、`features/sessions/usagePresentation.ts`（用量占比、7 天日柱）、`shared/ui/TrialBar.tsx`（试行时间条，和职责页共用）、`features/sessions/UsageBudgetPanel.tsx`（上下文与今天的用量）、`features/sessions/sessionWorkPresentation.ts`（正在做与接下来的判定与用语）、`features/sessions/RuntimeEnvironmentCard.tsx`（运行环境卡片）、`features/sessions/environmentPresentation.ts`（环境与用量的三种状态）、`features/sessions/SessionTimeline.tsx`（对话流）、`features/sessions/readingScopePresentation.ts` 与 `features/sessions/SourceLimitations.tsx`（读取限制的中文与原文）、`shared/agentNamePresentation.ts`（没登记名称时怎样称呼）、`features/sessions/conversationPresentation.ts`（工具、计划、状态行与每轮小结的用语）、`features/sessions/workspaceTimelineModel.ts`、`features/sessions/NativeSessionPanel.tsx`、`features/sessions/SessionModelControl.tsx`、`features/sessions/SessionClosePanel.tsx` | `session-work-presentation.test.ts`、`agent-panel-presentation.test.ts`、`agent-panel-ci-browser.test.ts`（页头与右栏的图形都来自读数：用量读不到、项目没设上限或按费用计、职责不在试行、回看日已过；`EVOLOOP_AGENT_PANEL_SCREENSHOT_DIR`）、`usage-budget-panel.test.ts`、`session-rail-browser.test.ts`（三类智能体在 1440 与 390 宽的首屏、溢出、队伍读取失败）、`session-wording-presentation.test.ts`、`agent-name-presentation.test.ts`、`session-external-wording-browser.test.ts`（`EVOLOOP_AGENT_WORDING_SCREENSHOT_DIR`）、`session-workspace-redesign-browser.test.ts`、`session-timeline-browser.test.ts`、`session-workspace-timeline-model.test.ts`、`session-conversation-presentation.test.ts`、`session-native-input-browser.test.ts`、`session-native-progress-browser.test.ts`、`session-close-entry-browser.test.ts`、`session-activity-narrow-browser.test.ts`、`task-session-return-browser.test.ts` |
 | 对话时间线（一轮工作） | `features/sessions/timelineRounds.ts`（把原生条目、保存消息和消息记录合成按时间排的“轮”，来源、折叠与分组规则）、`features/sessions/useMessageFacts.ts`（读消息记录的发送者、发送与开始时间、回复预览）、`features/sessions/businessNodes.ts`、`features/sessions/useBusinessNodes.ts`（业务节点的文字、标记、落点与排位；`session-business-nodes-ci-browser.test.ts`）、`features/sessions/roundPresentation.ts`、`features/sessions/RoundTimes.tsx`、`features/sessions/CoordinationLine.tsx`（折叠的一行与分组）、`features/sessions/SessionTimeline.tsx`（渲染与落点） | `timeline-rounds.test.ts`、`session-timeline-browser.test.ts`、`session-rounds-ci-browser.test.ts`（落在最后一次回复、折叠与分组、时间、来源与状态用语） |
 | 上下文与用量 | `features/sessions/UsageBudgetPanel.tsx`（上下文与用量卡片）、`features/sessions/usagePresentation.ts`（进度、今日、项目上限提醒） | `usage-presentation.test.ts`、`usage-budget-panel.test.ts`、`usage-today-large-browser.test.ts`（今日四格与统筹安排的项目用量在十亿量级下两种宽度可读，单位与完整值都在；无记录与记录为 0 的区别）、`runtime-environment-presentation.test.ts`（运行环境主行与上下文、今日、提醒的说法） |
 | 输入框 | `features/sessions/SessionComposer.tsx`（待办、排队、`/`、`@`、停止、粘贴与拖入文件的提示）、`features/sessions/fileGuard.ts`（拖入拦截与提示用语）、`shared/ui/codeBlock.tsx` 与 `codeBlockHtml.ts`（代码块的块头、复制、换行、改动着色，测试 `code-block.test.ts`、`code-block-ci-browser.test.ts`）、`features/sessions/queuedMessagePresentation.ts`（排队项的中文摘要、授权受阻提示）、`packages/ui` 的 `QueuedMessages`（限高与折叠）、`features/sessions/composerPresentation.ts`（Enter 与 Cmd/Ctrl+Enter 做什么、输入框上方的去向说明、单条回执的阶段）、`features/sessions/useDirectInput.tsx`（即时输入与回执）、`features/sessions/sessionCommand.ts` | `session-grant-blocked-browser.test.ts`（授权受阻的消息可见且页面可用）、`session-queue-area-browser.test.ts`（12 条排队时 1195 与 390 宽：时间线可滚、输入框在屏内、折叠展开、摘要与原文、撤回；无排队不变）、`queued-message-summary.test.ts`、`session-composer-browser.test.ts`（三个宽度，`EVOLOOP_AGENT_SCREENSHOT_DIR` 存截图）、`session-direct-input-layout-browser.test.ts`、`session-message-entry-browser.test.ts`、`session-conversation-presentation.test.ts`、`leader-insert-queue-browser.test.ts`（所有智能体页面同样的两个发送按钮与结果，1440 与 390 宽） |
-| 统筹安排 | `features/sessions/ArrangementPage.tsx`（页面与右栏）、`features/sessions/ProjectUsageSection.tsx`（项目用量块）、`features/sessions/arrangementModel.ts`（看板、空闲与风险规则，含分派是按旧版任务做的）、`features/sessions/arrangementPresentation.ts`（读取状态、页首空闲数与看板阶段用语；按阶段的下一步与总览共用，在 `shared/workPresentation.ts`） | `arrangement-model.test.ts`、`arrangement-presentation.test.ts`、`usage-budget-panel.test.ts`（项目用量块）、`work-presentation.test.ts`、`arrangement-browser.test.ts`、`cross-space-return-browser.test.ts` |
+| 统筹安排 | `features/sessions/ArrangementPage.tsx`（页面）、`features/sessions/TeamLayers.tsx`（两张卡片、系统层、业务层）、`features/sessions/ArrangementPanel.tsx`（右栏）、`features/sessions/ArrangementParts.tsx`、`features/sessions/teamNowPresentation.ts`、`features/sessions/ProjectUsageSection.tsx`（项目用量块）、`features/sessions/arrangementModel.ts`（看板、空闲与风险规则，含分派是按旧版任务做的）、`features/sessions/arrangementPresentation.ts`（读取状态、“手上没有任务”的用语与阶段用语；按阶段的下一步与总览共用，在 `shared/workPresentation.ts`） | `arrangement-model.test.ts`、`arrangement-presentation.test.ts`、`usage-budget-panel.test.ts`（项目用量块）、`work-presentation.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts`、`arrangement-browser.test.ts`、`cross-space-return-browser.test.ts` |
 | 返回来处 | `features/sessions/sessionReturn.ts`（智能体页认哪些来处）、`shared/returnLink.ts`、`shared/ui/ReturnLink.tsx` | `return-link.test.ts`、`session-conversation-presentation.test.ts`、`cross-space-return-browser.test.ts` |
 | Leader 安排的数据 | `shared/leaderWorkLoad.ts`（任务索引分页与阶段名）、`shared/queueClient.ts`；执行队列 `features/workflow/ResidentQueuePanel.tsx` 与分派、确认 `features/workflow/TaskRuntimeTab.tsx` 显示在任务详情的“运行与关联”，见[任务](tasks.md) | `leader-work-load.test.ts`、`leader-work-overview-browser.test.ts` |
 | 数据来源 | `packages/contracts/src/session-timeline.ts`、`packages/adapter-claude-agent-sdk/src/index.ts`、`packages/adapter-codex-app-server/src/workspace-map.ts`、`apps/coordinator/src/runtime/routed.ts` | — |

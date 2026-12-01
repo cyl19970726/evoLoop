@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useIsFetching } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { Button, Icon, Notice, cn } from "@evoloop/ui";
 import type { Task, TaskDetail } from "@evoloop/contracts";
@@ -7,6 +8,7 @@ import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { ResidentQueue } from "@evoloop/contracts/queues";
 import { api, errorText, request, type TaskTimingView } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
+import { currentPath } from "../../shared/navigation";
 import { queueClient } from "../../shared/queueClient";
 import { date, href } from "../../shared/ui/shared";
 import { ContextPanelContent } from "../../shared/ui/ContextPanel";
@@ -18,13 +20,17 @@ import { SessionName } from "../../shared/ui/RecordName";
 import { holdText, scheduledEmptyText, timingWaitText, unsettledRunText } from "./overviewPresentation";
 import { scanProjectTasks, selectSummary, taskMatchesQueue, type SummaryItem } from "./summary";
 import { visibleWorkGroups, type WorkTaskStatus } from "../../shared/workStatusPresentation";
-import { formatScheduled, nextTimingLabel, repeatLabel } from "../workflow";
+import { formatScheduled, inboxKeys, nextTimingLabel, repeatLabel } from "../workflow";
 
 import { ProjectContext } from "./ProjectContext";
 import { LatestReviewLink } from "./OverviewTop";
 import { useBriefParam, useTodayKey } from "./briefReads";
 import { dotDate, weekdayOf } from "./todayPresentation";
 import type { ReceiptFacts } from "../settings";
+
+// The first key part (after the project) of the reads 重新读取 starts that this page shows: the briefs, the list 等你处理的 (not the 30 s poll of the
+// runtime holds), the latest review and the milestones ("journey", features/stages/stagesRead.ts).
+const rereadScopes = new Set<unknown>(["today", "overview", "journey", inboxKeys.acceptance[0], inboxKeys.impacts[0], inboxKeys.decisions("")[0]]);
 
 const BriefReader = React.lazy(() => import("./BriefReader"));
 
@@ -189,6 +195,10 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [reread, setReread] = useState(0);
+  const [contextReading, setContextReading] = useState(false);
+  // The reads of the page that 重新读取 starts, other than this component's own: counted by key, so a background poll never lights the button.
+  const fetching = useIsFetching({ predicate: query => query.queryKey[0] === "project" && query.queryKey[1] === projectId && rereadScopes.has(query.queryKey[2]) }) > 0;
+  const busy = pending || contextReading || fetching;
   const epoch = useRef(0);
   useEffect(() => {
     if (!active) return;
@@ -213,8 +223,10 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   // A layout effect: the listener is taken off in the same commit that hides the page, before the browser reports the scroll the shorter page causes.
   const place = useRef(0), readingBrief = useRef(false);
   useLayoutEffect(() => {
-    if (!active) return;
+    // Leaving the page (hidden, or the address is no longer 今天) ends the reading: only a return from a brief to 今天 on this page restores the place.
+    if (!active) { readingBrief.current = false; return; }
     if (brief) { readingBrief.current = true; return; }
+    if (!/\/overview\/?$/.test(currentPath().split("?")[0] ?? "")) { readingBrief.current = false; return; }
     const remember = () => { place.current = window.scrollY; };
     let frame = 0;
     if (readingBrief.current) { readingBrief.current = false; const to = place.current; frame = requestAnimationFrame(() => window.scrollTo(0, to)); }
@@ -238,12 +250,12 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
         <span className={muted}>{weekdayOf(todayKey)}</span>
       </div>
       <div className="flex shrink-0 items-center gap-3"><LatestReviewLink projectId={projectId} active={active} />
-        <Button aria-label="重新读取" title="重新读取" onClick={context.onChanged} disabled={pending} data-today-reread=""><Icon name="refresh" size={16} spin={pending} /><span className="hidden sm:inline">重新读取</span></Button></div>
+        <Button aria-label="重新读取" title="重新读取" onClick={context.onChanged} disabled={busy} data-today-reread=""><Icon name="refresh" size={16} spin={busy} /><span className="hidden sm:inline">重新读取</span></Button></div>
       <p className={cn(muted, "col-span-2 m-0")} data-page-role="">{read}</p>
     </header>
     {error && <Notice tone="error">摘要读取失败：{error}。{current ? "以下保留上次读回，不能视为当前状态。" : "请重试或进入原页面核对。"}</Notice>}
     {current?.failedNames ? <Notice tone="waiting">有 {current.failedNames} 个名称未读回，显示为“名称暂不可读”；完整标识在各项的来源里，原任务与承载入口仍保留。</Notice> : null}
-    <ProjectContext context={context} receipts={receipts} refresh={refresh + reread} active={active && !brief} flowGlance={flowGlance} />
+    <ProjectContext context={context} receipts={receipts} refresh={refresh + reread} active={active && !brief} onReading={setContextReading} flowGlance={flowGlance} />
 
     <section className={cn(card, "overview-current-work")} aria-label="当前工作">
       <div className="flex items-center justify-between gap-2 pb-1"><h2 className="text-label font-semibold text-foreground">当前工作</h2><a href={href(projectId, "work")} className="flex items-center gap-1 text-caption text-text-secondary hover:text-foreground">全部工作 <ArrowRight size={13} aria-hidden="true" /></a></div>

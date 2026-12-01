@@ -22,7 +22,9 @@ const grid = "grid-cols-[3.25rem_minmax(0,1fr)_auto] @xl:grid-cols-[3.75rem_minm
 
 /** The address of the Task list filtered to one milestone, or to the Tasks outside every milestone. */
 export const milestoneTasksHref = (projectId: string, milestone: string): string => `${href(projectId, "work")}?milestone=${encodeURIComponent(milestone)}`;
-const detailHref = (projectId: string, id: string) => `${href(projectId, "journey")}?stage=${id}`;
+/** The address of one milestone's detail (目标与里程碑 `?stage=`). */
+export const milestoneDetailHref = (projectId: string, id: string) => `${href(projectId, "journey")}?stage=${id}`;
+const detailHref = milestoneDetailHref;
 
 function When({ row, narrow = false }: { row: MilestoneRow; narrow?: boolean }) {
   if (narrow && row.nobody) return <span className="text-caption text-warning">{NOBODY}</span>;

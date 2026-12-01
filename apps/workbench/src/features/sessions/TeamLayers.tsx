@@ -1,0 +1,251 @@
+// The centre of 统筹安排 above the task lists (docs/frontend/pages/sessions.md, design drawing TeamE): 现在的状态 and 今天的用量 as two cards, the system layer
+// as three fixed positions, and the business layer as one table with a row per agent. Each figure is a reading the page made: a part that was not read is
+// drawn dashed and said in words.
+import { useState, type ReactNode } from "react";
+import { AgentAvatar, AvatarPlaceholder, Button, Chip, Icon, IconButton, Meter, StackedBar, cn, toneColor, type Tone } from "@evoloop/ui";
+import type { UsageOverview } from "@evoloop/contracts";
+import type { ObservedSession, SessionDirectory } from "@evoloop/contracts/session-observation";
+import { agentDisplayName } from "../../shared/agentNamePresentation";
+import { trialStanding, trialStandingText, type Duties, type TrialStanding } from "../../shared/duties";
+import type { ReturnFrom } from "../../shared/returnLink";
+import { roleStateText } from "../../shared/rolePresentation";
+import { href } from "../../shared/ui/shared";
+import { agentLook, presenceOf, stateChipOf } from "./agentLook";
+import type { Arrangement, ArrangementRow } from "./arrangementModel";
+import { staleLabel, type ReadState } from "./arrangementPresentation";
+import { WorkDetail, box, boxHeading, heldCount, link, muted, sectionHeading, taskHref } from "./ArrangementParts";
+import { sessionHref } from "./SessionNavigation";
+import type { AgentStatusOf } from "./useAgentStatusOf";
+import { projectUsageAnchor } from "./UsageBudgetPanel";
+import {
+  doingLine, largestUsage, ownedIdOf, presenceCounts, presenceSegments, presenceSentence, slotPurpose, systemSlots, usageCard, usageSegments, wanFigure,
+  type DoingLine, type UsageShare,
+} from "./teamNowPresentation";
+import { isLeaderSession } from "./arrangementModel";
+import { sessionClass } from "./sessionDirectoryPresentation";
+import { tokenFullText } from "./usagePresentation";
+
+export interface UsageRead { usage: UsageOverview | null; error: string | null; stale: boolean; today: ReadonlyMap<string, number | null> }
+
+/** Project-wide counts the agent directory reports, independent of how many agents were read. */
+function Waiting({ attention, stale }: { attention: SessionDirectory["attention"]; stale: boolean }) {
+  return <p className={cn(muted, "m-0")}>
+    项目里：{attention.pendingMessages} 条待处理消息 · {attention.unansweredQuestions} 个待答问题 · {attention.pendingAcceptance === null ? "待验收数待核对" : `${attention.pendingAcceptance} 项待验收`}{stale ? ` · ${staleLabel}` : ""}
+  </p>;
+}
+
+/** 现在的状态 and 今天的用量: who runs, who waits for the reader and who is free; then today's use against the daily limit, split by agent. */
+export function NowCards({ projectId, sessions, status, duties, usage, attention, directoryStale, more }: {
+  projectId: string; sessions: readonly ObservedSession[]; status: AgentStatusOf; duties: Duties; usage: UsageRead;
+  attention: SessionDirectory["attention"] | null; directoryStale: boolean; more: boolean;
+}) {
+  const counts = presenceCounts(sessions.map(session => status.statusOf(session).kind));
+  const card = usage.usage ? usageCard(usage.usage) : null;
+  const shares: UsageShare[] = sessions.flatMap(session => {
+    const id = ownedIdOf(session.key);
+    const tokens = id ? usage.today.get(id) ?? null : null;
+    return tokens === null ? [] : [{ key: session.key, name: agentDisplayName(session), tone: (agentLook(session, duties.toneOf).tone ?? "idle") as Tone, tokens }];
+  });
+  return <div className="grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-3.5" aria-label="概况">
+    <section className={box} aria-labelledby="team-now-state" data-team-card="state">
+      <h2 id="team-now-state" className={boxHeading}><Icon name="clock" size={16} />现在的状态
+        {directoryStale && <span className="ml-auto font-normal text-warning">{staleLabel}</span>}</h2>
+      {counts.total ? <StackedBar segments={presenceSegments(counts)} label={`${counts.total} 个智能体的状态`} legend />
+        : <p className="m-0 text-small text-text-secondary">还没有智能体。</p>}
+      {more && <p className={cn(muted, "m-0")}>智能体较多，这里只数了已读到的 {counts.total} 个：{presenceSentence(counts)}。</p>}
+      {attention && <Waiting attention={attention} stale={directoryStale} />}
+    </section>
+    <section className={box} aria-labelledby="team-now-usage" data-team-card="usage">
+      <h2 id="team-now-usage" className={boxHeading}><Icon name="bars" size={16} />今天的用量
+        <span className="ml-auto font-normal text-muted-foreground">{card ? card.limit : ""}{usage.stale ? ` · ${staleLabel}` : ""}</span></h2>
+      {usage.error ? <>
+        <StackedBar segments={[]} label="今天的用量没有读到" />
+        <p className="m-0 text-small text-text-secondary" role="status">用量这次没有读到（{usage.error}）。读取失败不代表没有用量。</p>
+      </> : !card ? <p className={cn(muted, "m-0")} role="status">正在读取用量…</p> : <>
+        <p className="m-0 flex flex-wrap items-baseline gap-x-1" {...(card.exact ? { title: card.exact } : {})}>
+          {card.figure !== null && <span className="font-numeric text-title font-semibold leading-(--leading-tight) tabular-nums text-foreground" data-usage-figure="">{card.figure}</span>}
+          <span className={cn("text-small", card.state === "exhausted" ? "text-destructive" : card.state === "warning" ? "text-warning" : "text-text-secondary")}>{card.after}</span>
+        </p>
+        <StackedBar segments={usageSegments(shares, card.used)} total={card.total ?? undefined} label="各智能体今天的用量（输入令牌）" />
+        <a className={cn(link, "w-fit text-caption text-primary")} href={`${href(projectId, "arrangement")}#${projectUsageAnchor}`}>近 7 天和每日上限</a>
+      </>}
+    </section>
+  </div>;
+}
+
+function StateChip({ session, status }: { session: ObservedSession; status: AgentStatusOf }) {
+  const chip = stateChipOf(status.statusOf(session).kind);
+  return <Chip tone={chip.tone} live={chip.live} title={status.rowStatusOf(session).text} data-agent-state={chip.label}>{chip.label}</Chip>;
+}
+
+function Doing({ projectId, line, from, empty }: { projectId: string; line: DoingLine | null; from: ReturnFrom; empty: string }) {
+  if (!line) return <span className="min-w-0 text-small text-muted-foreground">{empty}</span>;
+  const overloaded = line.phase.startsWith("同时做");
+  return <span className="flex min-w-0 items-start gap-2">
+    <Icon name={line.icon} size={14} strokeWidth={2.4} label={line.phase} style={{ color: toneColor(line.tone) }} className="mt-[3px] shrink-0" />
+    <span className="flex min-w-0 flex-col">
+      {line.taskId ? <a href={taskHref(projectId, line.taskId, from)} className={cn(link, "line-clamp-2 text-small text-foreground [overflow-wrap:anywhere]")} title={line.text}>{line.text}</a>
+        : <span className="line-clamp-2 text-small text-foreground [overflow-wrap:anywhere]">{line.text}</span>}
+      {(overloaded || line.more > 0) && <span className={cn("text-caption", overloaded ? "text-destructive" : "text-muted-foreground")}>
+        {overloaded ? line.phase : ""}{overloaded && line.more > 0 ? " · " : ""}{line.more > 0 ? `另有 ${line.more} 项` : ""}</span>}
+    </span>
+  </span>;
+}
+
+const emptyDoing = (tasks: ReadState) => tasks === "loading" ? "正在读取任务" : tasks === "failed" ? "任务未读取" : "没有在做的任务";
+
+interface LayerProps {
+  projectId: string; board: Arrangement; status: AgentStatusOf; duties: Duties; tasks: ReadState; queues: ReadState; from: ReturnFrom;
+}
+
+function Slot({ empty = false, children }: { empty?: boolean; children: ReactNode }) {
+  return <li className={cn("@container flex min-w-0 flex-col gap-2 rounded-xl border p-3.5", empty ? "border-dashed border-line-strong" : "border-border bg-raised shadow-[inset_0_1px_0_rgb(255_255_255/0.04)]")}
+    data-system-slot={empty ? "empty" : "held"}>{children}</li>;
+}
+
+function EmptySlot({ name, state, purpose, note, icon, warn = false }: { name: string; state: string; purpose: string; note: string; icon: ReactNode; warn?: boolean }) {
+  return <Slot empty>
+    <span className="flex min-w-0 items-center gap-2.5">
+      <AvatarPlaceholder shape="square" size={36} label={`${name}，${state}`} icon={icon} />
+      <span className="min-w-0 flex-1 truncate text-label font-semibold text-foreground">{name}</span>
+      <Chip tone="idle">{state}</Chip>
+    </span>
+    <span className="text-small text-text-secondary">{purpose}</span>
+    <span className={cn("text-caption", warn ? "text-warning" : "text-muted-foreground")}>{note}</span>
+  </Slot>;
+}
+
+function HeldSlot({ row, leader, ...props }: LayerProps & { row: ArrangementRow; leader: boolean }) {
+  const { projectId, status, duties, tasks, queues, from, board } = props;
+  const { session } = row;
+  const [open, setOpen] = useState(false);
+  const look = agentLook(session, duties.toneOf);
+  const kind = status.statusOf(session).kind;
+  const name = agentDisplayName(session);
+  const role = session.roles[0];
+  const line = doingLine(row, kind, tasks === "ready" || tasks === "stale");
+  const held = heldCount(row, tasks);
+  return <Slot>
+    <span className="flex min-w-0 items-center gap-2.5">
+      <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape="square" presence={presenceOf(kind)} ground="card" size={36} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <a href={sessionHref(projectId, session.key, from)} className={cn(link, "truncate text-label font-semibold text-foreground")} title={name}>{name}</a>
+        {role && role.title !== name && <span className={cn(muted, "truncate")} title={role.title}>{role.title}</span>}
+      </span>
+      <StateChip session={session} status={status} />
+    </span>
+    <span className="text-small text-text-secondary [overflow-wrap:anywhere]">{role?.responsibility?.trim() || (leader ? slotPurpose.leader : "系统层的职责")}</span>
+    <Doing projectId={projectId} line={line} from={from} empty={emptyDoing(tasks)} />
+    <span className="mt-auto flex items-center justify-between gap-2 pt-1">
+      {leader ? <Button asChild size="compact" variant="ghost" className="-ml-2 text-primary"><a href={sessionHref(projectId, session.key, from)}><Icon name="message" size={16} />与 Leader 对话</a></Button> : <span />}
+      {held > 0 && <IconButton compact label={`${open ? "收起" : "展开"}${name}的安排`} aria-expanded={open} icon={<Icon name="chevrons-vertical" size={16} />} onClick={() => setOpen(value => !value)} />}
+    </span>
+    {open && held > 0 && <div className="border-t border-border pt-3"><WorkDetail projectId={projectId} row={row} claimed={board.claimed} stale={board.stale} tasks={tasks} queues={queues} from={from} /></div>}
+  </Slot>;
+}
+
+/**
+ * 系统层: three fixed positions that exist with the project (DEC-055). Leader is the agent of the `lead` duty. The contracts have no mark for the 复盘
+ * (Evocation) duty, so that position is drawn as not configured unless the directory lists another system-layer agent, which is then shown under its own
+ * duty's name instead; 需求 is clarified outside the workbench. Nothing is made up for a position nobody holds.
+ */
+export function SystemLayer(props: LayerProps & { rows: readonly ArrangementRow[]; directoryComplete: boolean }) {
+  const slots = systemSlots(props.rows.map(row => row.session), isLeaderSession);
+  const rowOf = (session: ObservedSession) => props.rows.find(row => row.session === session)!;
+  return <section aria-labelledby="team-system" className="flex flex-col gap-2.5" data-team-layer="system">
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <h2 id="team-system" className={sectionHeading}>系统层</h2>
+      <span className={muted}>三个固定位置，随项目存在</span>
+    </div>
+    <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-3.5 p-0">
+      {slots.leader ? <HeldSlot {...props} row={rowOf(slots.leader)} leader />
+        : <EmptySlot name="Leader" state={props.directoryComplete ? "未读到" : "待核对"} purpose={slotPurpose.leader}
+          note={props.directoryComplete ? "目录里没有读到 Leader 职责的智能体" : "智能体目录没有读全，暂不能判断"} icon={<Icon name="flag" />} warn={props.directoryComplete} />}
+      {slots.others.map(session => <HeldSlot key={session.key} {...props} row={rowOf(session)} leader={false} />)}
+      {/* What was read is only that the directory lists no other system-layer agent; whether anyone writes the daily brief is not read here, so it is not said. */}
+      {!slots.others.length && (props.directoryComplete
+        ? <EmptySlot name="复盘" state="未配置" purpose={slotPurpose.review} note="智能体目录里没有做复盘的智能体" icon={<Icon name="history" />} />
+        : <EmptySlot name="复盘" state="待核对" purpose={slotPurpose.review} note="智能体目录没有读全，暂不能判断" icon={<Icon name="history" />} />)}
+      <EmptySlot name="需求" state="在工作台外" purpose={slotPurpose.requirement} note="在工作台外的对话里进行" icon={<Icon name="message" />} />
+    </ul>
+  </section>;
+}
+
+const columns = "@2xl:grid-cols-[minmax(120px,176px)_minmax(0,1fr)_112px_64px_68px_28px]";
+
+/** The trial column is 64px wide: the standing in two or three characters, the full words as the chip's title. */
+const trialShort: Record<Exclude<TrialStanding, "other">, string> = { trial: "试行中", due: "待回看", active: "持续", closing: "待关闭" };
+
+function TrialChip({ session, duties }: { session: ObservedSession; duties: Duties }) {
+  const role = duties.byId(session.roles[0]?.id);
+  if (!role) return <span className={muted} title={duties.failed ? "职责没有读到" : duties.roles ? "这个智能体的职责不在已读到的职责里" : "正在读取职责"}>—</span>;
+  const standing = trialStanding(role, Date.now());
+  if (standing === "due") return <Chip overdue data-trial="due" title="试行的回看日已过，还没有回看记录">{trialStandingText.due}</Chip>;
+  // A duty that is proposed or closed is not "untried": the column says its own state (待判断, 已撤回 …).
+  if (standing === "other") return <Chip tone="idle" data-trial="other" title="这项职责不在试行">{roleStateText(role.state)}</Chip>;
+  return <Chip tone="idle" data-trial={standing} title={trialStandingText[standing]}>{trialShort[standing]}</Chip>;
+}
+
+function UsageCell({ tokens, most, name, unread }: { tokens: number | null; most: number; name: string; unread: string | null }) {
+  const said = unread ?? (tokens === null ? "今天没有用量记录" : `今天用了 ${tokenFullText(tokens)}（输入）`);
+  return <span className="flex min-w-0 items-center gap-2" title={said} data-usage-cell="">
+    <Meter thin className="min-w-0 flex-1" percent={tokens === null ? null : most > 0 ? (tokens / most) * 100 : 0} label={`${name}：${said}`} />
+    <span className={cn("w-[30px] shrink-0 text-right font-numeric text-label font-medium tabular-nums", tokens === null ? "text-muted-foreground" : "text-foreground")} aria-hidden="true">{tokens === null ? "—" : wanFigure(tokens)}</span>
+  </span>;
+}
+
+function BusinessRow({ row, usage, most, ...props }: LayerProps & { row: ArrangementRow; usage: UsageRead; most: number }) {
+  const { projectId, status, duties, tasks, queues, from, board } = props;
+  const { session } = row;
+  const [open, setOpen] = useState(false);
+  const look = agentLook(session, duties.toneOf);
+  const kind = status.statusOf(session).kind;
+  const name = agentDisplayName(session);
+  const roles = session.roles.map(role => role.title).join("、") || "职责待核对";
+  const line = doingLine(row, kind, tasks === "ready" || tasks === "stale");
+  const held = heldCount(row, tasks);
+  const id = ownedIdOf(session.key);
+  const tokens = id ? usage.today.get(id) ?? null : null;
+  const unread = usage.error ? "用量没有读到" : !usage.usage ? "正在读取用量" : !id ? "外部智能体没有用量记录" : null;
+  return <li className="arrangement-row min-w-0 border-t border-border first:border-t-0" data-agent-row={session.key}>
+    <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-2.5 @2xl:min-h-[54px] @2xl:gap-x-3.5 @2xl:py-1.5", columns)}>
+      <span className="flex min-w-0 items-center gap-2.5">
+        <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} presence={presenceOf(kind)} ground="panel" size={28} />
+        <span className="flex min-w-0 flex-col">
+          <a href={sessionHref(projectId, session.key, from)} className={cn(link, "truncate text-small font-semibold text-foreground")} title={name}>{name}</a>
+          {roles !== name && <span className={cn(muted, "truncate")} title={roles}>{roles}</span>}
+        </span>
+      </span>
+      <span className="justify-self-end @2xl:order-last @2xl:hidden"><StateChip session={session} status={status} /></span>
+      <span className="col-span-2 min-w-0 @2xl:col-span-1" data-agent-doing=""><Doing projectId={projectId} line={line} from={from} empty={emptyDoing(tasks)} /></span>
+      <span className="min-w-0"><UsageCell tokens={tokens} most={most} name={name} unread={unread} /></span>
+      <span className="flex justify-self-end @2xl:justify-self-start"><TrialChip session={session} duties={duties} /></span>
+      <span className="hidden @2xl:flex"><StateChip session={session} status={status} /></span>
+      <span className="col-span-2 flex justify-end @2xl:col-span-1">
+        {held > 0 && <IconButton compact label={`${open ? "收起" : "展开"}${name}的安排`} aria-expanded={open} icon={<Icon name="chevrons-vertical" size={16} />} onClick={() => setOpen(value => !value)} data-agent-detail-toggle="" />}
+      </span>
+    </div>
+    {open && held > 0 && <div className="pb-3 pl-0 @2xl:pl-[38px]"><WorkDetail projectId={projectId} row={row} claimed={board.claimed} stale={board.stale} tasks={tasks} queues={queues} from={from} /></div>}
+  </li>;
+}
+
+/** 业务层: one row per agent, the busiest first. The row is one line (who, what now, today's use, the duty's trial, the state); its detail lists everything it holds. */
+export function BusinessLayer({ rows, usage, more, total, ...props }: LayerProps & { rows: readonly ArrangementRow[]; usage: UsageRead; more: boolean; total: number }) {
+  const most = largestUsage(rows.map(row => { const id = ownedIdOf(row.session.key); return id ? usage.today.get(id) ?? null : null; }));
+  const dutyCount = new Set(rows.flatMap(row => row.session.roles.map(role => role.id))).size;
+  const unclassified = rows.filter(row => sessionClass(row.session) === "unclassified").length;
+  return <section aria-labelledby="team-business" className="flex flex-col gap-1.5" data-team-layer="business">
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <h2 id="team-business" className={sectionHeading}>业务层</h2>
+      <span className={cn(muted, "min-w-[180px] flex-1")}>{rows.length > unclassified ? `${rows.length - unclassified} 个智能体，${dutyCount} 项职责，凭真实工作逐个增减` : "还没有归入业务层的智能体"}{unclassified ? `；另列 ${unclassified} 个待归类的` : ""}</span>
+      <a href={href(props.projectId, "roles")} className={cn(link, "text-small text-primary")}>看职责与回看</a>
+    </div>
+    {rows.length ? <div className="@container min-w-0">
+      <div aria-hidden="true" className={cn("hidden min-h-[30px] items-center gap-x-3.5 text-caption text-muted-foreground @2xl:grid", columns)}>
+        <span>智能体</span><span>正在做</span><span>今天的用量（万）</span><span>试行</span><span>状态</span><span />
+      </div>
+      <ul aria-label="各智能体的安排" className="m-0 list-none p-0">{rows.map(row => <BusinessRow key={row.session.key} {...props} row={row} usage={usage} most={most} />)}</ul>
+    </div> : <p className="m-0 rounded-xl border border-dashed border-line-strong px-4 py-3.5 text-small text-text-secondary">{total ? "业务层还没有智能体。" : "项目里还没有当前的智能体。可以在左侧目录里连接或建立一个。"}</p>}
+    {more && <p className={cn(muted, "m-0")}>智能体较多，这里只列了已读到的前 {total} 个；其余智能体承接的任务列在“未读到”的分组里。</p>}
+  </section>;
+}

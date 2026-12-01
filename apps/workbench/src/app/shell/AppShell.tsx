@@ -13,7 +13,9 @@ import { currentPath, navigate, onAddressChange } from "../../shared/navigation"
 import { ProviderHoldBar } from "./ProviderHoldBar";
 import { JumpButton, JumpHost, JumpIconButton } from "./JumpHost";
 import { SessionNavigation, emptySessionNavigationState, type SessionNavigationState } from "../../features/sessions/SessionNavigation";
+import { TeamNowCard } from "../../features/sessions/TeamNowCard";
 import { TodayRail } from "../../features/overview/TodayRail";
+import { reviewDueCount, useDuties } from "../../shared/duties";
 import { useVersion, versionAnchor, versionLine } from "../../features/settings/VersionSection";
 import { ContextPanelColumn, ContextPanelProvider } from "../../shared/ui/ContextPanel";
 import { ContextRailProvider, ContextRailSlot } from "../../shared/ui/ContextRail";
@@ -203,7 +205,11 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
   onSessionState(update: (state: SessionNavigationState) => SessionNavigationState): void; onNavigate(): void; inDrawer?: boolean; compact: boolean }) {
   const { route, projectId, space, inDrawer = false, compact } = props;
   const counts: SectionCounts = {};
-  const sections = <SectionList items={spaceNavigation[space]} route={route} projectId={projectId} onNavigate={props.onNavigate} present={props.presentSections} counts={counts} />;
+  // 职责 carries how many trials are past their review date (团队's inner rail only; read with the duties every team page shares).
+  const duties = useDuties(projectId, space === "team");
+  const due = space === "team" && duties.roles ? reviewDueCount(duties.roles, Date.now()) : 0;
+  const hints: SectionHints = due ? { roles: { text: `${due} 个待回看`, label: `${due} 项职责的试行已过回看日${duties.stale ? "（上次读回，当前待核对）" : ""}` } } : {};
+  const sections = <SectionList items={spaceNavigation[space]} route={route} projectId={projectId} onNavigate={props.onNavigate} present={props.presentSections} counts={counts} hints={hints} />;
   // 今天 has one page and no sections: its rail lists 今天 (with the count it carries) and the briefs by day.
   const waiting = props.inboxCount === null ? null : props.inboxCount + props.receiptCount;
   const scrolls = cn("flex-1", !inDrawer && "min-h-0 overflow-y-auto");
@@ -235,6 +241,8 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
           count={waiting !== 0 ? <SpaceCount count={waiting} label={waitingLabel(waiting)} className="flex shrink-0" /> : undefined} /> : sections}
         {(inDrawer || !compact) && <ContextRailSlot className="mt-3 empty:hidden" onNavigate={props.onNavigate} />}
       </nav>}
+    {/* 今天's rail ends with 团队现在: who runs and whether anyone waits for the reader, leading to 统筹安排. */}
+    {space === "today" && <div data-ui="" className="pl-2 pt-2"><TeamNowCard projectId={projectId} token={props.token} onNavigate={props.onNavigate} /></div>}
     <div data-ui="" className="mt-2 flex items-center gap-2.5 border-t border-border px-2 pt-2.5">
       <PersonAvatar name={props.actor} size={30} />
       <span className="flex min-w-0 flex-1 flex-col">
@@ -247,22 +255,26 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
 }
 
 type SectionCounts = Partial<Record<Section, { count: number | null; label: string }>>;
+/** A few words at the end of an entry, in the waiting colour: something there waits for the reader (职责: 7 个待回看). */
+type SectionHints = Partial<Record<Section, { text: string; label: string }>>;
 
-function NavLink({ item, route, projectId, onNavigate, count }: { item: NavItem; route: Route; projectId: string; onNavigate(): void; count?: SectionCounts[Section] }) {
+function NavLink({ item, route, projectId, onNavigate, count, hint }: { item: NavItem; route: Route; projectId: string; onNavigate(): void; count?: SectionCounts[Section]; hint?: SectionHints[Section] }) {
   const current = entryOf(route) === item.section;
   return <a href={href(projectId, item.section)} onClick={onNavigate} aria-current={current ? "page" : undefined}
-    className={cn("selected-mark flex items-center gap-2 rounded-md px-3 py-2 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
+    className={cn("selected-mark flex items-center gap-2.5 rounded-md px-3 py-2 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
       current && "bg-accent font-semibold text-foreground hover:bg-accent")}>
+    {item.icon && <Icon name={item.icon} size={18} filled={current} className="shrink-0" data-section-icon={item.section} />}
     <span className="min-w-0 flex-1 truncate">{item.label}</span>
+    {hint && <span className="shrink-0 text-caption font-normal text-warning" title={hint.label} data-section-hint={item.section}><span aria-hidden="true">{hint.text}</span><span className="sr-only">，{hint.label}</span></span>}
     {count && count.count !== 0 && <SpaceCount count={count.count} label={count.label} className="flex shrink-0" />}
   </a>;
 }
 
 /** One level: a space's sections. */
-function SectionList({ items, route, projectId, onNavigate, present, counts }: { items: readonly NavItem[]; route: Route; projectId: string; onNavigate(): void; present?: ReadonlySet<Section> | undefined; counts: SectionCounts }) {
+function SectionList({ items, route, projectId, onNavigate, present, counts, hints }: { items: readonly NavItem[]; route: Route; projectId: string; onNavigate(): void; present?: ReadonlySet<Section> | undefined; counts: SectionCounts; hints: SectionHints }) {
   return <ul className="flex flex-col gap-0.5">
     {listedEntries(items, present, entryOf(route)).map(item => <li key={item.section}>
-      <NavLink item={item} route={route} projectId={projectId} onNavigate={onNavigate} count={counts[item.section]} /></li>)}
+      <NavLink item={item} route={route} projectId={projectId} onNavigate={onNavigate} count={counts[item.section]} hint={hints[item.section]} /></li>)}
   </ul>;
 }
 

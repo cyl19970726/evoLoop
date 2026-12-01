@@ -49,7 +49,7 @@ test("agent rows say who and what now, in two lines; the history fold follows th
     assert.equal((await nav.locator(".session-nav-short").allInnerTexts()).length, 2, `${label}: only the two same-named agents carry a short id`);
     for (const short of await nav.locator(".session-nav-short").allInnerTexts()) assert.match(short, /^[0-9a-f]{4}$/);
     // The mark is the status component: its tone differs by state (colour + shape).
-    const tones = await Promise.all(["长标题执行者", "空闲值守者", "等你处理者", "被暂停的智能体"].map(name => row(name).locator("[data-tone]").getAttribute("data-tone")));
+    const tones = await Promise.all(["长标题执行者", "空闲值守者", "等你处理者", "被暂停的智能体"].map(name => row(name).locator(".session-nav-signal[data-tone]").getAttribute("data-tone")));
     assert.deepEqual(tones, ["progress", "idle", "waiting", "blocked"]);
     // Rows: one height, no truncation of short names, no sideways scrolling, a short name is not cut.
     const heights = await nav.locator(".session-nav-item").evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height)));
@@ -71,10 +71,12 @@ test("agent rows say who and what now, in two lines; the history fold follows th
     assert.equal(await sentence("早先的智能体"), "空闲", "rows in the fold are written like the others");
     // 等你处理: shown with the count, filters, and goes away when none is left.
     const waiting = nav.locator(".session-nav-waiting");
-    assert.equal((await waiting.innerText()).trim(), "1 个等你处理");
+    // Two agents wait for the reader: the row added for this test and the fixture's 设计走查 (it asked a question that is still open).
+    assert.equal((await waiting.innerText()).trim(), "2 个等你处理");
     await waiting.click();
     await row("等你处理者").waitFor();
-    assert.equal(await nav.locator(".session-nav-item").count(), 1, `${label}: the filter keeps the agents waiting on you`);
+    assert.equal(await nav.locator(".session-nav-item").count(), 2, `${label}: the filter keeps the agents waiting on you`);
+    assert.equal(await nav.locator(".session-nav-item [data-nav-waiting]").count(), 2, `${label}: and each says 等你 at the end of its row`);
     await waiting.click();
     assert.ok(await nav.locator(".session-nav-item").count() > 5);
     await context.close();
@@ -138,7 +140,7 @@ test("each row and the page header make one judgement; names of twelve character
       else if (await page.locator("[data-shell=frame]").getAttribute("data-rail") !== "shown") await page.getByRole("button", { name: "展开项目导航" }).click();
       const nav = page.locator(width === 390 ? ".mobile-navigation .session-navigation" : "aside[aria-label=项目导航] .session-navigation");
       const row = nav.locator(".session-nav-item").filter({ has: page.locator(".session-nav-name", { hasText: name }) }).first();
-      const rowText = (await row.locator(".session-nav-signal").innerText()).trim(), rowTone = await row.locator("[data-tone]").getAttribute("data-tone");
+      const rowText = (await row.locator(".session-nav-signal").innerText()).trim(), rowTone = await row.locator(".session-nav-signal[data-tone]").getAttribute("data-tone");
       pairs.push(`${name}｜行 ${rowText}｜页头 ${headerText}｜${rowTone}/${headerTone}`);
       assert.equal(rowTone, headerTone, `${width}: ${name} — the row mark and the header mark are the same state (${pairs.at(-1)})`);
       const consistent: Record<string, RegExp> = {

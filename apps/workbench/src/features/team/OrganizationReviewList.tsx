@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Document } from "@evoloop/contracts";
 import { api } from "../../shared/api";
 import { Search } from "lucide-react";
-import { Button, EmptyState, Notice, cn } from "@evoloop/ui";
+import { Button, Chip, EmptyState, Icon, IconTile, Notice, cn } from "@evoloop/ui";
 import { date, href } from "../../shared/ui/shared";
 import type { MutationContext } from "../../shared/ActionForm";
 import { failureOf, type Failure } from "../../shared/errorPresentation";
@@ -60,11 +60,15 @@ export function OrganizationReviewList({ context, refresh }: { context: Mutation
       ? <p className="text-small text-text-secondary">没有匹配的复盘文档。</p>
       : <EmptyState title="还没有组织复盘" reason="组织复盘保存为文档后会列在这里。报告已保存不等于建议已采纳。" />)}
     {visible.length > 0 && <ul aria-label="复盘文档" className="flex flex-col overflow-hidden rounded-xl bg-raised border border-border">{visible.map(item => <li key={item.id} className="border-t border-border first:border-t-0">
-      <a href={href(projectId, "document", item.id, item.currentRevisionId)} className="flex flex-col gap-0.5 px-4 py-3 outline-none hover:bg-selected focus-visible:shadow-[var(--focus-ring)]">
-        <span className="text-small font-medium text-foreground">{item.title}</span>
-        <span className={muted}>{statusLabel[item.status]}
-          {item.organizationReview ? ` · 观察 ${new Date(item.organizationReview.observedFrom).toLocaleString("zh-CN", { timeZone: item.organizationReview.timeZone })} 至 ${new Date(item.organizationReview.observedTo).toLocaleString("zh-CN", { timeZone: item.organizationReview.timeZone })}（${item.organizationReview.timeZone}）` : ""}
-          {` · 提交 ${date(item.createdAt)} · 最近修订 ${date(item.updatedAt)}`}</span>
+      <a href={href(projectId, "document", item.id, item.currentRevisionId)} className="flex items-center gap-3.5 px-4 py-3 outline-none hover:bg-selected focus-visible:shadow-[var(--focus-ring)]">
+        <IconTile icon={<Icon name="history" size={20} />} tone="violet" size={36} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-body font-semibold text-foreground [overflow-wrap:anywhere]">{item.title}</span>
+        <span className={muted}>
+          {item.organizationReview ? `观察 ${new Date(item.organizationReview.observedFrom).toLocaleString("zh-CN", { timeZone: item.organizationReview.timeZone })} 至 ${new Date(item.organizationReview.observedTo).toLocaleString("zh-CN", { timeZone: item.organizationReview.timeZone })}（${item.organizationReview.timeZone}）` : ""}
+          {`${item.organizationReview ? " · " : ""}提交 ${date(item.createdAt)} · 最近修订 ${date(item.updatedAt)}`}</span>
+        </span>
+        <Chip tone={item.status === "published" ? "blue" : "idle"}>{statusLabel[item.status]}</Chip>
       </a>
     </li>)}</ul>}
   </section>;

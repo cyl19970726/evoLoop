@@ -145,7 +145,7 @@ test("the agent directory says what the record shows in plain words, never inter
 });
 
 test("the agent page header speaks plainly and only claims live work it has observed", async () => {
-  const { agentHeaderStatus } = await import("../src/features/sessions/sessionStatusPresentation.ts");
+  const { agentHeaderStatus, agentStatus, headerChipKind } = await import("../src/features/sessions/sessionStatusPresentation.ts");
   const session = (busy: boolean | null, run: { id: string; state: string } | null = null) => ({ kind: "owned" as const, runtimeState: "ready", busy, latestBusinessRun: run }) as Parameters<typeof agentHeaderStatus>[0];
   const live = (source: { kind: string; id?: string } | null, status = "active", turn = "inProgress") =>
     ({ freshness: "live", status, turn: { status: turn, source } }) as unknown as Parameters<typeof agentHeaderStatus>[1];
@@ -153,6 +153,11 @@ test("the agent page header speaks plainly and only claims live work it has obse
   assert.equal(agentHeaderStatus(session(true, { id: "r1", state: "running" }), live({ kind: "run", id: "r1" }), true, true), "正在执行任务");
   assert.equal(agentHeaderStatus(session(true, { id: "r0", state: "completed" }), live({ kind: "run", id: "r1" }), true, true), "正在执行 · 任务记录待核对");
   assert.equal(agentHeaderStatus(session(false), live({ kind: "message" }), true, true), "运行记录不一致，待核对");
+  // Beside that sentence the header's chip says 待核对 too, never 空闲 (the chip's own judgement does not see the native observation).
+  assert.equal(agentStatus({ ...session(false), currentTask: null }, { runtimeAvailable: true }).kind, "idle");
+  assert.equal(headerChipKind("idle", agentHeaderStatus(session(false), live({ kind: "message" }), true, true)), "unverified");
+  assert.equal(headerChipKind("idle", "空闲 · 已 3 小时"), "idle");
+  assert.equal(headerChipKind("working", "正在做任务「甲」（来源待核对）"), "working", "an unread source does not make a running agent 待核对");
   assert.equal(agentHeaderStatus(session(false), live(null, "idle", "completed"), true, true), "空闲");
   assert.equal(agentHeaderStatus(session(true), live({ kind: "message" }), false, true), "正在回复消息", "a stale read falls back to the directory facts, the same judgement the row makes");
   assert.equal(agentHeaderStatus(session(true), null, true, false), "连接不可用 · 状态待核对");

@@ -10,12 +10,12 @@ import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { RuntimeRunRecord, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import { commandSchema, type Command } from "@evoloop/contracts";
-import { AgentAvatar, Button, CollapsibleRow, Notice, StatusTag, Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
+import { AgentAvatar, Button, Chip, CollapsibleRow, Icon, IconButton, Notice, StatusTag, Steps, Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
 import { ApiError, api, errorText, isUnconfirmed } from "../../shared/api";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { sessionProfileCommand, sessionProfileFields } from "./sessionProfilePresentation";
-import { deliveryTarget } from "../../shared/deliveryPresentation";
-import { useProjectPages, useProjectQuery } from "../../shared/query";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys, useProjectPages, useProjectQuery } from "../../shared/query";
 import { date, href } from "../../shared/ui/shared";
 import { runtimeClient } from "../../shared/runtimeClient";
 import { sessionClient } from "../../shared/sessionClient";
@@ -23,10 +23,12 @@ import { modelLabel } from "../../shared/modelPresentation";
 import { timingDuration, timingStageLabel, timingWaitingFor } from "../../shared/taskTiming";
 import { ContextPanelContent, useContextPanel } from "../../shared/ui/ContextPanel";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
-import { FactList, PanelSection, mutedText } from "../../shared/ui/PageParts";
+import { FactList, mutedText } from "../../shared/ui/PageParts";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { agentDisplayName, agentNameIsGenerated } from "../../shared/agentNamePresentation";
 import { currentPath, onNavigate, replaceQuietly } from "../../shared/navigation";
+import { useDuties } from "../../shared/duties";
+import { returnParams } from "../../shared/returnLink";
 import { AllocationBacklinks } from "../discussions";
 import { SessionOpenEntry } from "./SessionOpenEntry";
 import { nextWork, nowWork, type LineRead, type NextItem, type NowTiming } from "./sessionWorkPresentation";
@@ -34,14 +36,17 @@ import { ActivityFeed, clearActivityDetails, type ActivityFilter } from "./Activ
 import { SessionRecoveryOverview, SessionRecoveryResources } from "./SessionRecoveryObservation";
 import { checkedRecoveryView, type RecoveryRead } from "./recoveryPresentation";
 import { dispatchLabel } from "./roundPresentation";
-import { currentNativeRunId, currentWorkRelationLabel, idleSessionResult, idleDuration, latestSessionResult, agentHeaderStatus, agentStatus, replyingPhrase, sessionResultUseLabel, type HeaderFacts } from "./sessionStatusPresentation";
+import { currentNativeRunId, currentWorkRelationLabel, idleSessionResult, idleDuration, agentHeaderStatus, agentStatus, headerChipKind, replyingPhrase, sessionResultUseLabel, type HeaderFacts } from "./sessionStatusPresentation";
+import { agentLook, stateChipOf } from "./agentLook";
+import { AgentIdentityBlock, RecentResultsCard, ResultsLibrary, TrialCard, type DutyRead } from "./AgentPanel";
+import { layerCaption, taskStepOf, taskSteps } from "./agentPanelPresentation";
+import { panelCard, panelCardHeading } from "./panelCard";
 import { shortClassLabel } from "./timelineRounds";
 import { NativeSessionPanel } from "./NativeSessionPanel";
 import { SessionClosePanel } from "./SessionClosePanel";
 import { SessionExecutionFacts } from "./SessionExecutionFacts";
 import { RuntimeEnvironmentCard } from "./RuntimeEnvironmentCard";
 import { SessionUsagePanel } from "./UsageBudgetPanel";
-import { SessionIdentityMark } from "./SessionIdentityMark";
 import { SessionIdentityControl } from "./SessionIdentityControl";
 import { nativeInputPresentation } from "./nativeInputPresentation";
 import { nativeObservationPresentation } from "./nativeObservationPresentation";
@@ -91,6 +96,12 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const [informationOpen, setInformationOpen] = useState(() => viewFromHash(sessionKey).informationOpen);
   const [source, setSource] = useState(() => sessionTaskReturn(currentPath(), projectId, sessionKey, context.principal.actorId));
   const [closeOpen, setCloseOpen] = useState(false);
+  // Opening the close panel brings it into view: the right column scrolls, and on a phone it has just opened as a sheet.
+  useEffect(() => {
+    if (!closeOpen) return;
+    const timer = window.setTimeout(() => document.getElementById("session-close-panel")?.scrollIntoView({ block: "nearest" }), 80);
+    return () => window.clearTimeout(timer);
+  }, [closeOpen]);
   const [readAgain, setReadAgain] = useState(0);
   const [accessReadAgain, setAccessReadAgain] = useState(0);
   const [changesError, setChangesError] = useState("");
@@ -298,6 +309,9 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const answering = useProjectQuery(projectId, ["session-message-sender", answeringId ?? ""], signal => sessionClient("", projectId).message(answeringId!, signal),
     { enabled: active && answeringId !== null, retry: false, keepPrevious: true });
   const holds = useProjectQuery(projectId, ["provider-holds"], () => api().providerHolds(projectId), { enabled: active && owned, retry: false });
+  // The project's duties: the colour of this agent's duty and where its trial stands (shared/duties.ts, one read for the team pages).
+  const duties = useDuties(projectId, active);
+  const queryClient = useQueryClient();
 
   // Every hook runs before the early return below (a hook after it changes the hook count once the snapshot arrives).
   // The catalog's display names (Codex) in front of the exact IDs; a catalog that cannot be read leaves the IDs as they are.
@@ -310,6 +324,9 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     void snapshotRead.refetch().finally(() => setRereading(false));
     if (currentTaskId) void timing.refetch();
     if (owned) void lineRead.refetch();
+    // The cards also draw the duties (the trial) and the usage read: an explicit reread covers them too.
+    duties.reread();
+    void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId, "runtime", "usage") });
   };
   if (!snapshot) return <div ref={workspaceRef} data-ui="" className="flex flex-col gap-3 p-4 compact:p-6">
     <h1 className="text-title font-semibold">智能体</h1>
@@ -374,7 +391,6 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const statusLabel = agentHeaderStatus(session, observation.progress, nativeReadCurrent && !observation.error, runtimeAvailable, headerFacts);
   const relationLabel = work ? currentWorkRelationLabel(work, session, recoveryRead.status === "ready" ? recoveryRead.view.gate?.phase : undefined) : null;
   const currentRunId = currentNativeRunId(session, observation.progress, nativeReadCurrent && !observation.error, runtimeAvailable);
-  const recentResult = latestSessionResult(current.results);
   const recentRunHref = session.latestBusinessRun ? observedRunTaskLink(session.latestBusinessRun, taskHref) : null;
   const failedRun = session.latestBusinessRun && ["failed", "interrupted", "unknown"].includes(session.latestBusinessRun.state) ? session.latestBusinessRun : null;
   const executionProfile = recoveryRead.status === "ready" ? recoveryRead.view.executionProfile : null;
@@ -401,26 +417,11 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         : !lineRead.data.available ? { status: "none", reason: "服务还不提供智能体队伍" } : { status: "ready", entries: lineEntries };
   const next = nextWork({ kind: session.kind, currentTaskId: now.task?.id ?? null, line, queue: current.queue, assignments: current.assignments,
     partial: current.metadata.partial, titleOf, phaseOf });
-  const card = "flex min-w-0 flex-col gap-1.5 border-t border-border px-0 py-2.5";
   const cardHeading = "flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1";
   const taskTitle = (taskId: string, title: string | null) => <a className="min-w-0 text-small font-medium text-foreground [overflow-wrap:anywhere] hover:underline" href={taskHref(taskId)}>{title || "任务标题暂不可读"}</a>;
-  // 正在做: one Task (or a message, 空闲, or why it cannot be told) with its stage, how it was taken on and how long it has run.
-  const nowSection = <section aria-label="正在做" className={`session-current-work ${card}`}>
-    <div className={cardHeading}><h2 className="text-label font-semibold text-foreground">正在做</h2><StatusTag tone={now.tone} label={now.badge} /></div>
-    {now.task && taskTitle(now.task.id, now.task.title)}
-    {now.summary && <p className="text-small text-text-secondary">{now.summary}</p>}
-    {now.lines.map(text => <p key={text} className="text-caption text-text-secondary [overflow-wrap:anywhere]">{text}</p>)}
-    {now.timing && <p className="session-current-task-timing text-caption text-text-secondary [overflow-wrap:anywhere]">{now.timing}</p>}
-    {now.questions && <p className="text-caption font-medium text-warning">{now.questions}</p>}
-    {/* 空闲 still says what was handed over last: the Task, its technical result and its use, kept apart. */}
-    {now.recent && <div className="flex min-w-0 flex-col gap-0.5 text-caption text-text-secondary [overflow-wrap:anywhere]">
-      <p>最近交付：<a className="text-foreground hover:underline" href={taskHref(now.recent.taskId)}>{now.recent.taskTitle || "任务标题未提供"}</a></p>
-      <p>技术结果：{now.recent.technicalResult || "未提供"} · {sessionResultUseLabel(now.recent)} · {date(now.recent.submittedAt)}{current.metadata.partial ? " · 已读范围有限" : ""}</p>
-    </div>}
-  </section>;
-  const nextRow = (item: NextItem) => <li key={item.key} className="flex min-w-0 items-start gap-2 border-t border-border pt-1.5 first:border-t-0 first:pt-0">
+  const nextRow = (item: NextItem) => <li key={item.key} className="flex min-w-0 items-start gap-2">
     {/* The number is the place in its own line or queue; an assignment nothing has ordered gets an empty mark. */}
-    <span aria-hidden="true" className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-field text-caption text-text-secondary">{item.order ?? ""}</span>
+    <span aria-hidden="true" className="mt-px flex size-5 shrink-0 items-center justify-center rounded-sm bg-line-strong font-numeric text-caption font-semibold text-foreground">{item.order ?? ""}</span>
     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
       {taskTitle(item.taskId, item.title)}
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption text-muted-foreground [overflow-wrap:anywhere]">{item.caption}
@@ -430,47 +431,78 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     </span>
   </li>;
   // 接下来: the agent's line in order, then the execution queue, then assignments nothing has ordered yet.
-  const nextSection = <section aria-label="接下来" className="flex min-w-0 flex-col gap-2">
-    <div className={`session-next-work ${card}`}>
-      <div className={cardHeading}><h2 className="text-label font-semibold text-foreground">接下来{next.items.length > 0 && <span className="ml-1.5 font-normal text-muted-foreground">{next.items.length} 项</span>}</h2>
-        <a className="text-caption text-primary hover:underline" href={queueHref}>在统筹安排中查看</a></div>
-      {next.items.length ? <ol className="session-task-summary flex min-w-0 flex-col gap-1.5">{next.items.slice(0, 3).map(nextRow)}</ol>
-        : <p className="text-small text-text-secondary">{next.empty}</p>}
-      {next.items.length > 3 && <CollapsibleRow summary={`还有 ${next.items.length - 3} 项`}><ol className="flex min-w-0 flex-col gap-1.5">{next.items.slice(3).map(nextRow)}</ol></CollapsibleRow>}
-      {next.note && <p className="text-caption text-text-secondary [overflow-wrap:anywhere]" role={line.status === "failed" ? "alert" : "status"}>{next.note}{line.status === "failed" && <> <Button variant="link" onClick={() => void lineRead.refetch()}>重试</Button></>}</p>}
-    </div>
+  const nextBlock = <section aria-label="接下来" className="session-next-work flex min-w-0 flex-col gap-1.5 border-t border-border pt-2.5">
+    <div className={cardHeading}><h3 className="text-caption font-normal text-muted-foreground">接下来{next.items.length > 0 && <span className="ml-1.5">{next.items.length} 项</span>}</h3>
+      <a className="text-caption text-primary hover:underline" href={queueHref}>在统筹安排中查看</a></div>
+    {next.items.length ? <ol className="session-task-summary flex min-w-0 flex-col gap-2">{next.items.slice(0, 3).map(nextRow)}</ol>
+      : <p className="text-small text-text-secondary">{next.empty}</p>}
+    {next.items.length > 3 && <CollapsibleRow summary={`还有 ${next.items.length - 3} 项`}><ol className="flex min-w-0 flex-col gap-2">{next.items.slice(3).map(nextRow)}</ol></CollapsibleRow>}
+    {next.note && <p className="text-caption text-text-secondary [overflow-wrap:anywhere]" role={line.status === "failed" ? "alert" : "status"}>{next.note}{line.status === "failed" && <> <Button variant="link" onClick={() => void lineRead.refetch()}>重试</Button></>}</p>}
+  </section>;
+  // How this agent is drawn here and on the team's other pages (agentLook.ts): the duty's colour, the layer's shape, the state chip.
+  const status = agentStatus(session, { holdReason: headerFacts.holdReason ?? null, runtimeAvailable });
+  const look = agentLook(session, duties.toneOf);
+  // The chip follows the sentence where the native observation and the project record disagree (headerChipKind): never 空闲 beside 待核对.
+  const chipKind = headerChipKind(status.kind, statusLabel);
+  const stateChip = stateChipOf(chipKind);
+  const running = chipKind === "working" || chipKind === "replying";
+  const dutyId = session.roles[0]?.id ?? null;
+  const dutyRecord = duties.byId(dutyId);
+  const duty: DutyRead = duties.failed ? { status: "failed" } : duties.roles ? { status: "ready", role: dutyRecord, stale: duties.stale } : { status: "loading" };
+  const ownTone = look.tone && look.tone !== "ink" ? look.tone : undefined;
+  const nowAt = Date.now();
+  // The duty's page, with the way back to this agent (shared/returnLink.ts).
+  const rolesHref = dutyId ? `${href(projectId, "roles")}?${new URLSearchParams([["role", dutyId], ...returnParams({ href: viewUrl(), actorId: context.principal.actorId, title: name })])}` : null;
+  // Where the Task in hand stands on 承接 → 进行 → 交付 → 验收: its phase in the Leader index, read for the current Task (timing)
+  // or with the other Tasks this page names (taskFacts). Not read yet is a bar with no step lit that says so; a cancelled Task has none.
+  const nowPhase = !now.task ? null : now.task.id === work?.id ? (timing.data && !timing.isError && timing.data.taskId === work.id ? timing.data.phase : null) : phaseOf(now.task.id);
+  const nowStep = now.task ? taskStepOf(nowPhase) : null;
+  // 正在做: one Task (or a message, 空闲, or why it cannot be told) with its step bar, how it was taken on and how long it has run;
+  // then 接下来 in the same card, as the drawing has it.
+  const nowSection = <section aria-label="正在做" className={`session-current-work ${panelCard}`}>
+    <div className={cardHeading}><h2 className={panelCardHeading}><Icon name="work" size={16} />正在做</h2><StatusTag tone={now.tone} label={now.badge} /></div>
+    {now.task && <a className="min-w-0 text-body font-semibold leading-(--leading-tight) text-foreground [overflow-wrap:anywhere] hover:underline" href={taskHref(now.task.id)}>{now.task.title || "任务标题暂不可读"}</a>}
+    {nowStep && nowStep.kind !== "none" && <Steps compact steps={taskSteps} current={nowStep.kind === "at" ? nowStep.current : Number.NaN} tone={ownTone ?? "blue"} className="my-1"
+      label={nowStep.kind === "unread" ? `进度：${nowPhase === "unknown" ? "阶段结果未知" : "阶段没有读到"}，共 4 步` : undefined} />}
+    {nowStep?.kind === "unread" && <p className="text-caption text-muted-foreground">{nowPhase === "unknown" ? "任务阶段结果未知，不标在哪一步" : timing.isLoading || taskFacts.isLoading ? "正在读取任务阶段…" : "任务阶段没有读到，不标在哪一步"}</p>}
+    {nowStep?.kind === "none" && <p className="text-caption text-muted-foreground">任务已取消，不再标步骤</p>}
+    {!now.task && <p className="flex min-w-0 items-center gap-2 text-small text-text-secondary"><Icon name="circle" size={16} filled={false} className="text-muted-foreground" />{now.summary ?? "没有正在做的任务"}</p>}
+    {now.task && now.summary && <p className="text-small text-text-secondary">{now.summary}</p>}
+    {now.lines.map(text => <p key={text} className="text-caption text-text-secondary [overflow-wrap:anywhere]">{text}</p>)}
+    {now.timing && <p className="session-current-task-timing text-caption text-text-secondary [overflow-wrap:anywhere]">{now.timing}</p>}
+    {now.questions && <p className="text-caption font-medium text-warning">{now.questions}</p>}
+    {/* 空闲 still says what was handed over last: the Task, its technical result and its use, kept apart. */}
+    {now.recent && <div className="flex min-w-0 flex-col gap-0.5 text-caption text-text-secondary [overflow-wrap:anywhere]">
+      <p>最近交付：<a className="text-foreground hover:underline" href={taskHref(now.recent.taskId)}>{now.recent.taskTitle || "任务标题未提供"}</a></p>
+      <p>技术结果：{now.recent.technicalResult || "未提供"} · {sessionResultUseLabel(now.recent)} · {date(now.recent.submittedAt)}{current.metadata.partial ? " · 已读范围有限" : ""}</p>
+    </div>}
+    {nextBlock}
+  </section>;
+  // Under the card, quieter: assignments already handed over, and the project's execution queue for this agent (read when opened).
+  const nextExtras = (next.ended.length > 0 || session.kind === "owned" && session.target.kind === "owned") && <div className="flex min-w-0 flex-col gap-0.5 px-1">
     {next.ended.length > 0 && <CollapsibleRow summary={`已交出或已结束的分派 · ${next.ended.length} 项`}>
       <div className="session-ended-assignments flex min-w-0 flex-col gap-1 text-small">{next.ended.map(({ item, label }) => <p key={`${item.task.id}:${item.assignment.version}`} className="min-w-0"><a className="text-foreground hover:underline" href={taskHref(item.task.id)}>{item.task.title}</a><span className="text-caption text-muted-foreground"> · {label}</span></p>)}</div>
     </CollapsibleRow>}
-    {/* The project's execution queue for this agent, with its order, holds and attempts; read when opened. */}
     {session.kind === "owned" && session.target.kind === "owned" && <CollapsibleRow summary="查看并调整执行队列">
       <OwnedQueue context={context} sessionId={session.target.sessionId} enabled={active} queue={queue} />
     </CollapsibleRow>}
-  </section>;
-  const resultsSection = <PanelSection title="成果与使用">
-    <p className={mutedText}>这里列出与这个智能体关联的交付；关联不证明由它提交。</p>
-    {current.results.length ? <ul className="session-results flex min-w-0 flex-col">{current.results.map(item => {
-      const target = deliveryTarget(item, projectId, viewUrl());
-      return <li key={item.deliveryId} className="flex min-w-0 flex-col gap-1 border-t border-border py-2.5 text-small first:border-t-0">
-        <a className="font-medium text-foreground hover:underline" href={taskHref(item.taskId)}>{item.taskTitle}</a>
-        <span className="text-caption text-text-secondary">技术结果：{item.technicalResult} · {item.latestUse ? `使用观察：${({ used: "已使用", failed: "使用失败", notUsed: "未使用" } as Record<string, string>)[item.latestUse.result] ?? "结果待核对"}（${date(item.latestUse.createdAt)}）` : "尚无实际使用观察"}</span>
-        <span className="text-caption">{target.href ? <a className="text-primary hover:underline" href={target.href}>打开固定成果</a> : target.kind === "fallback" ? target.label : "固定成果不可打开"} · 交付于 {date(item.submittedAt)}</span>
-        <FullIdentifiers summary="交付来源与完整标识" rows={[{ label: "交付来源", value: item.artifactRef }, { label: "固定修订", value: item.artifactRevision }, { label: "内容 SHA-256", value: item.contentHash }, { label: "交付 ID", value: item.deliveryId }]} />
-      </li>;
-    })}</ul> : <p className={mutedText}>{current.metadata.partial ? "已读范围内没有交付记录；来源只读到部分记录。" : "还没有交付记录。"}</p>}
-    {recentResult && <p className={mutedText}>最近一次交付：{recentResult.taskTitle} · {sessionResultUseLabel(recentResult)} · {date(recentResult.submittedAt)}</p>}
-  </PanelSection>;
-  // 运行环境 and 上下文与用量 come right after the work (docs/frontend/pages/sessions.md 右栏): what the agent runs on, then how
-  // much room it has left and what it used today. Only the presentation lives here; the reads are the same as before.
+  </div>;
+  const showLibrary = () => { showPanelTab("results"); };
+  const recentCard = <RecentResultsCard results={current.results} partial={current.metadata.partial} projectId={projectId} taskHref={taskHref} sourceUrl={viewUrl()} onShowAll={showLibrary} />;
+  const resultsSection = <ResultsLibrary results={current.results} partial={current.metadata.partial} projectId={projectId} taskHref={taskHref} sourceUrl={viewUrl()} />;
+  // 试行: only while the duty is on trial and its dates can be read (TrialCard draws nothing otherwise); a duty that is not on trial has no card.
+  const trialCard = dutyRecord && rolesHref ? <TrialCard role={dutyRecord} now={nowAt} rolesHref={rolesHref} stale={duties.stale} /> : null;
+  // 运行环境 sits below the cards the drawing shows: what the agent runs on, with 调整模型与强度 and 配置记录. Only the presentation
+  // moved; the reads are the same as before.
   const environmentCard = <RuntimeEnvironmentCard context={context} session={session} recovery={recoveryRead}
     configuredModel={current.resources.configuredModel.value} actualModel={actualModel} modelLabelOf={model => modelLabel(model, modelCatalog)}
     busy={busyNow} onApplied={() => void snapshotRead.refetch()} />;
   const nativeUsage = observation.progress?.usage ? { inputTokens: observation.progress.usage.total.inputTokens ?? null,
     outputTokens: observation.progress.usage.total.outputTokens ?? null, current: observation.progress.freshness === "live" && nativeReadCurrent } : null;
   const usageCard = session.kind === "owned" && session.target.kind === "owned"
-    ? <SessionUsagePanel projectId={projectId} token={context.token} sessionId={session.target.sessionId} nativeUsage={nativeUsage} />
-    : <section aria-label="上下文与用量" className="session-usage flex min-w-0 flex-col gap-1 border-t border-border px-0 py-2.5">
-      <h2 className="text-label font-semibold text-foreground">上下文与用量</h2>
+    ? <SessionUsagePanel projectId={projectId} token={context.token} sessionId={session.target.sessionId} nativeUsage={nativeUsage} tone={ownTone} />
+    : <section aria-label="上下文与用量" className={`session-usage ${panelCard}`}>
+      <h2 className={panelCardHeading}><Icon name="lines" size={16} />上下文与用量</h2>
       <p className="text-small text-text-secondary">外部接入的智能体没有同步上下文和用量，不按 0 计。</p>
     </section>;
   const details = <details ref={undefined} className="session-information group min-w-0 border-t border-border pt-4" id="session-information-panel" open={informationOpen}
@@ -516,55 +548,74 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         { label: "服务生成的名称", value: agentNameIsGenerated(session) ? session.title : null, text: true }]} />
     </div>
   </details>;
-  // The right column (docs/frontend/pages/sessions.md 右栏): who this agent is; what it does now and next (动态) or what it
-  // produced (资料库); what it runs on (执行配置); how much it used; then details, where the rarely used settings live.
+  // The right column (docs/frontend/pages/sessions.md 右栏, the drawing's 智能体信息): the 动态 / 资料库 switch and 重新读取; who
+  // this agent is; under 动态 what it does now and next, its context and today's use, its trial and its latest deliveries; under
+  // 资料库 everything it delivered. Closing it opens under the identity block, on either tab. Below the cards, for both: what it runs on, and details and sources.
   const facts = <ContextPanelContent>
-    <div className="session-panel flex min-w-0 flex-col gap-4">
-      <section aria-label="智能体" className="flex min-w-0 items-start gap-3">
-        <AgentAvatar seed={session.key} roleSeed={session.roles[0]?.id ?? session.title} size={44} />
-        <div className="min-w-0 flex-1">
-          <p className="flex min-w-0 items-center gap-1.5 font-semibold"><SessionIdentityMark target={session.target} identity={session.identity} name={name} size="small" /><span className="truncate">{name}</span></p>
-          <p className="text-small text-text-secondary">{session.roles.map(role => role.title).join("、") || "职责待核对"}</p>
-          <p className="mt-1 text-caption text-muted-foreground">{session.kind === "owned" ? "项目受管" : "外部接入"} · {sessionMembership(session.membership)} · 所在机器待接入</p>
-          <p className="mt-1 flex items-center gap-1.5 text-caption"><span aria-hidden="true" className={busyNow ? "size-1.5 rounded-full bg-running" : "size-1.5 rounded-full bg-border"} />{statusLabel}</p>
-        </div>
-      </section>
-      <Tabs value={panelTab} onValueChange={value => showPanelTab(value as PanelTab)}>
-        <TabsList aria-label="动态与资料库"><TabsTrigger value="activity">动态</TabsTrigger><TabsTrigger value="results">资料库</TabsTrigger></TabsList>
-        <TabsContent value="activity" className="flex flex-col gap-2.5 pt-3">
-          <SectionBoundary label="正在做">{nowSection}</SectionBoundary>
-          <SectionBoundary label="接下来">{nextSection}</SectionBoundary>
-        </TabsContent>
-        <TabsContent value="results" className="flex flex-col gap-4 pt-3">
-          <SectionBoundary label="成果与使用">{resultsSection}</SectionBoundary>
-        </TabsContent>
-      </Tabs>
-      <div className="flex min-w-0 flex-col gap-2.5">
-        <SectionBoundary label="运行环境">{environmentCard}</SectionBoundary>
-        <SectionBoundary label="上下文与用量">{usageCard}</SectionBoundary>
+    <Tabs value={panelTab} onValueChange={value => showPanelTab(value as PanelTab)} className="session-panel flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <TabsList aria-label="动态与资料库" className="grid min-w-0 flex-1 grid-cols-2 gap-1 rounded-lg bg-raised p-1">
+          <TabsTrigger value="activity" className="h-8 w-full">动态</TabsTrigger><TabsTrigger value="results" className="h-8 w-full">资料库</TabsTrigger>
+        </TabsList>
+        {/* Its own name, so it is not confused with the header's 重新读取 when both are on screen. */}
+        <IconButton label="重新读取智能体信息" icon={<Icon name="refresh" size={18} spin={snapshotRead.isFetching} />} onClick={reread} disabled={snapshotRead.isFetching && !snapshotRead.isRefetching} />
       </div>
-      {closeOpen && <div id="session-close-panel" className="border-t border-border pt-4"><SectionBoundary label="结束会话"><SessionClosePanel context={context} snapshot={current} currentRead={active && readCurrent} onReadAgain={() => void snapshotRead.refetch()} /></SectionBoundary></div>}
+      <AgentIdentityBlock session={session} name={name} look={look} running={running} duty={duty} now={nowAt} status={{ tone: status.tone === "progress" ? "running" : status.tone === "waiting" ? "waiting" : status.tone === "blocked" ? "blocked" : "idle", live: running, label: statusLabel }}
+        facts={`${session.kind === "owned" ? "项目受管" : "外部接入"} · ${sessionMembership(session.membership)} · 所在机器待接入`} />
+      {/* 关闭受管智能体 / 归档与归类 opens here, under the identity block and above the cards on either tab, and is scrolled into view (the effect on
+          `closeOpen`): below the cards a click on the header's button changed nothing the reader could see. */}
+      {closeOpen && <div id="session-close-panel" className="scroll-mt-3 rounded-xl border border-line-strong p-3.5"><SectionBoundary label="结束会话"><SessionClosePanel context={context} snapshot={current} currentRead={active && readCurrent} onReadAgain={() => void snapshotRead.refetch()} /></SectionBoundary></div>}
+      <TabsContent value="activity" tabIndex={-1} className="flex min-w-0 flex-col gap-3">
+        <SectionBoundary label="正在做">{nowSection}</SectionBoundary>
+        {nextExtras}
+        <SectionBoundary label="上下文与用量">{usageCard}</SectionBoundary>
+        {trialCard && <SectionBoundary label="试行">{trialCard}</SectionBoundary>}
+        <SectionBoundary label="最近的成果">{recentCard}</SectionBoundary>
+      </TabsContent>
+      <TabsContent value="results" tabIndex={-1} className="flex min-w-0 flex-col gap-3">
+        <SectionBoundary label="成果与使用">{resultsSection}</SectionBoundary>
+      </TabsContent>
+      <SectionBoundary label="运行环境">{environmentCard}</SectionBoundary>
       <SectionBoundary label="详情与来源">{details}</SectionBoundary>
-    </div>
+    </Tabs>
   </ContextPanelContent>;
+  // The header's actions are quiet icon buttons with their names as hover hints; none of them went away.
   const headerButton = (label: string, icon: ReactNode, onClick: () => void, extra: Record<string, unknown> = {}) =>
-    <Button variant="ghost" size="compact" aria-label={label} title={label} onClick={onClick} {...extra}>{icon}<span className="max-compact:sr-only">{label}</span></Button>;
+    <IconButton label={label} icon={icon} onClick={onClick} {...extra} />;
+  const headerTask = now.task;
   return <div ref={workspaceRef} data-ui="" className="session-workspace mx-auto flex h-[calc(100dvh-var(--session-top,0px)-0.5rem)] min-h-[420px] w-full min-w-0 max-w-[1480px] flex-col px-3 pt-3 max-compact:h-[calc(100dvh-var(--session-top,48px)-5rem)] max-compact:min-h-[360px] compact:px-6 compact:pt-4" data-view={panelTab}>
     {source && <ReturnLink projectId={projectId} href={source.href} place={source.place} label={source.label} className="mb-1 w-fit" />}
-    {/* While the right column is closed its toggle sits at the top right of this area: the header leaves room for it. */}
-    <header className="session-detail-header mb-2 flex min-h-11 min-w-0 shrink-0 items-center gap-2">
-      <div className="session-detail-heading flex min-w-0 flex-1 items-center gap-2 compact:justify-center">
-        <div className="flex min-w-0 items-center gap-2 py-1 pl-1.5 pr-3.5">
-          <AgentAvatar seed={session.key} roleSeed={session.roles[0]?.id ?? session.title} size={26} />
-          <h1 className="min-w-0 truncate text-body font-semibold">{name}</h1>
-          <StatusTag tone={agentStatus(session, { holdReason: headerFacts.holdReason ?? null, runtimeAvailable }).tone} label={statusLabel} className="session-status-badge min-w-0 font-normal text-muted-foreground" />
+    {/* The drawing's header: the avatar in the duty's colour, the name, its layer, the state chip and the Task in hand. The
+        long status sentence stays on the second line (tests and other pages rely on its words). */}
+    <header className="session-detail-header mb-2 flex min-h-11 min-w-0 shrink-0 items-center gap-2 border-b border-border pb-2.5">
+      <div className="session-detail-heading flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div className="flex min-w-0 max-w-full items-center gap-3">
+          <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} ground="panel" size={40} />
+          <div className="flex min-w-0 flex-col">
+            <h1 className="min-w-0 truncate text-heading font-semibold leading-(--leading-tight)">{name}</h1>
+            <p className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+              <span className="shrink-0">{layerCaption[look.layer]}</span><span aria-hidden="true">·</span>
+              <span className="session-status-badge min-w-0 truncate" data-tone={status.tone} title={statusLabel}>{statusLabel}</span>
+            </p>
+          </div>
+        </div>
+        <div className="flex min-w-0 max-w-full items-center gap-1.5">
+          <Chip tone={stateChip.tone} live={stateChip.live} aria-hidden="true">{stateChip.label}</Chip>
+          {headerTask && <a href={taskHref(headerTask.id)} className="min-w-0 rounded-(--radius-pill) outline-none focus-visible:shadow-[var(--focus-ring)]" title={headerTask.title ?? undefined}>
+            <Chip tone="ink" icon={<Icon name="work" size={16} />} className="max-w-[18rem] hover:text-foreground">{headerTask.title || "任务标题暂不可读"}</Chip>
+          </a>}
         </div>
       </div>
-      <div className="session-workspace-actions flex shrink-0 items-center gap-0.5">
+      <div className="session-workspace-actions flex shrink-0 items-center gap-0.5 self-start">
         {headerButton("重新读取", <RefreshCw aria-hidden="true" className={snapshotRead.isFetching ? "animate-spin motion-reduce:animate-none" : undefined} />, reread, { disabled: snapshotRead.isFetching && !snapshotRead.isRefetching })}
         {headerButton("会话详情", <Info aria-hidden="true" />, () => { if (panel?.open) panel.setOpen(false); else showInformation(true); }, { "aria-expanded": !!panel?.open, "aria-controls": "session-information-panel" })}
-        {headerButton(session.kind === "owned" ? "关闭受管智能体" : "归档与归类", session.kind === "owned" ? <X aria-hidden="true" /> : <FileText aria-hidden="true" />,
-          () => { panel?.setOpen(true); setCloseOpen(value => !value); }, { "aria-expanded": closeOpen, "aria-controls": "session-close-panel" })}
+        {/* The one action that ends something keeps its words where there is room: a bare × reads as "close this page". */}
+        <Button variant="ghost" size="compact" aria-label={session.kind === "owned" ? "关闭受管智能体" : "归档与归类"} title={session.kind === "owned" ? "关闭受管智能体" : "归档与归类"}
+          aria-expanded={closeOpen} aria-controls="session-close-panel" onClick={() => { panel?.setOpen(true); setCloseOpen(value => !value); }}
+          className="gap-1.5 px-2 font-normal text-text-secondary hover:text-foreground">
+          {session.kind === "owned" ? <X aria-hidden="true" /> : <FileText aria-hidden="true" />}
+          <span className="hidden min-[1280px]:inline">{session.kind === "owned" ? "关闭受管智能体" : "归档与归类"}</span>
+        </Button>
       </div>
     </header>
     <div className="flex shrink-0 flex-col gap-2 empty:hidden">

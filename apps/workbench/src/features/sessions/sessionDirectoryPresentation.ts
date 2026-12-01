@@ -5,9 +5,10 @@ export type SessionClass = "business" | "system" | "unclassified";
 /** The directory's order (DEC-055, DEC-057): the system layer first, the business layer below it, then what is not classified yet. */
 export const sessionClassOrder: readonly SessionClass[] = ["system", "business", "unclassified"];
 
+/** The two layers as the team space names them (DEC-055, DEC-057): 系统层 exists with the project, 业务层 grows by real work. */
 export const sessionClassLabel: Record<SessionClass, string> = {
-  business: "业务智能体",
-  system: "系统智能体",
+  business: "业务层",
+  system: "系统层",
   unclassified: "待归类",
 };
 

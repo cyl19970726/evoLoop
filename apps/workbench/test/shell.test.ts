@@ -19,7 +19,7 @@ test("three spaces: 今天, 工作, 团队; every page is in one of them or in t
   assert.deepEqual(labels(todayNavigation), [], "今天 is one page (step 5): no sections; 目标与里程碑 and 结果未知的操作 are opened from its rows, and its rail lists the briefs");
   assert.deepEqual(labels(workNavigation), ["任务", "文档", "日程"]);
   assert.deepEqual(labels(teamNavigation), ["统筹安排", "职责", "复盘"]);
-  assert.deepEqual([...todayNavigation, ...workNavigation, ...teamNavigation].filter(item => item.optional).map(item => item.section), ["knowledge", "discussions"], "only these wait for a backend or records");
+  assert.deepEqual([...todayNavigation, ...workNavigation, ...teamNavigation].filter(item => item.optional).map(item => item.section), ["knowledge"], "only this one waits for a configured backend; 分工讨论 is part of 复盘 and takes no entry");
   assert.deepEqual(accountMenuNavigation.map(item => item.label), ["项目设置", "运行与接入", "微信连接", "协作回执"], "运行与接入 and 协作回执 moved to the account menu");
   // 今天
   for (const path of ["overview", "journey", "inbox", "operations"]) assert.equal(spaceOf(parseRoute(`/p/${p}/${path}`)), "today", path);
@@ -184,14 +184,16 @@ test("the project mark skips brackets and punctuation", () => {
 
 test("optional entries are listed only with records or a configured backend, or while the reader is on that page", () => {
   const labels = (items: readonly { label: string }[]) => items.map(item => item.label);
-  // An empty project: neither 知识空间 nor 分工讨论 is listed (their addresses still open).
+  // An empty project: 知识空间 is not listed (its address still opens). 分工讨论 never takes an entry: it is a view of 复盘.
   assert.deepEqual(labels(listedEntries(workNavigation, new Set(), "work")), ["任务", "文档", "日程"]);
   assert.deepEqual(labels(listedEntries(teamNavigation, new Set(), "arrangement")), ["统筹安排", "职责", "复盘"]);
   assert.deepEqual(labels(listedEntries(teamNavigation, undefined, null)), ["统筹安排", "职责", "复盘"], "a read that has not finished lists nothing extra");
-  // A configured knowledge backend joins 工作 after 文档; a 分工讨论 record joins 团队.
+  // A configured knowledge backend joins 工作 after 文档; 分工讨论 records add nothing to 团队's entries.
   assert.deepEqual(labels(listedEntries(workNavigation, new Set(["knowledge"]), "work")), ["任务", "文档", "知识空间", "日程"]);
-  assert.deepEqual(labels(listedEntries(teamNavigation, new Set(["discussions"]), "arrangement")), ["统筹安排", "职责", "复盘", "分工讨论"]);
-  // The page the reader is on stays listed.
-  assert.deepEqual(labels(listedEntries(teamNavigation, new Set(), "discussions")), ["统筹安排", "职责", "复盘", "分工讨论"]);
+  assert.deepEqual(labels(listedEntries(teamNavigation, new Set(["discussions"]), "arrangement")), ["统筹安排", "职责", "复盘"]);
+  assert.deepEqual(labels(listedEntries(teamNavigation, new Set(), "discussions")), ["统筹安排", "职责", "复盘"]);
+  assert.equal(entryOf(parseRoute("/p/x/discussions")), "reviews", "分工讨论 highlights 复盘, which it is part of");
+  // Every listed entry of 工作 and 团队 has its icon from the drawing's set.
+  assert.deepEqual([...workNavigation, ...teamNavigation].map(item => item.icon), ["checkbox", "document", "library", "calendar", "grid", "id-card", "history"]);
   assert.deepEqual(labels(listedEntries(workNavigation, new Set(), "knowledge")), ["任务", "文档", "知识空间", "日程"]);
 });

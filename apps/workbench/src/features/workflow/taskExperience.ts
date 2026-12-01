@@ -91,10 +91,10 @@ export function taskListParams(value: TaskListView): URLSearchParams {
   if (value.selected) query.set("selected", value.selected);
   return query;
 }
-/** The table view (`/work`) with this view. */
 /** The task table narrowed to 待办: where open to-do Tasks are listed (they are not part of 等你处理的 on 今天). */
 export const todoTasksHref = (projectId: string): string => taskListRoute(projectId, { ...defaultTaskListView, filter: "todo" });
 
+/** The table view (`/work`) with this view. */
 export function taskListRoute(projectId: string, value: TaskListView): string {
   const query = taskListParams(value);
   return `/p/${projectId}/work${query.size ? `?${query}` : ""}`;

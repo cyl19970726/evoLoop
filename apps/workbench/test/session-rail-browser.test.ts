@@ -1,7 +1,8 @@
 // Opt-in built-app regression (build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE): the agent page's right
 // column answers “在做哪项、接下来哪项” on its first screen for an agent running a Task, one idle with Tasks in its line and one
-// idle with nothing, at 1440×900 and 390×844, without sideways scrolling; 执行配置 starts on the first screen at 1440; a failed
-// line read is said and never turns into “没有排队的任务”. Everything is the screenshot fixture (scripts/frontend/fixture/).
+// idle with nothing, at 1440×900 and 390×844, without sideways scrolling; 运行环境 follows the cards the design drawing shows
+// (正在做, 上下文与用量, 试行, 最近的成果); a failed line read is said and never turns into “没有排队的任务”. Everything is the
+// screenshot fixture (scripts/frontend/fixture/).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolve } from "node:path";
@@ -67,11 +68,13 @@ test("the agent's right column shows what it does now and next on its first scre
     assert.ok(await bottom(now) <= height && await bottom(next) <= height, `${item.name} ${width}: 正在做 and 接下来 are on the first screen`);
     if (width === 1440) {
       const config = panel.locator("section[aria-label=运行环境]");
-      assert.ok((await config.boundingBox())!.y < height - 60, `${item.name}: 运行环境 starts on the first screen, not at the bottom`);
+      // Below the drawing's cards, not left out: it comes right after 最近的成果.
+      const recent = panel.locator("section[aria-label=最近的成果]");
+      assert.ok((await config.boundingBox())!.y > (await recent.boundingBox())!.y, `${item.name}: 运行环境 follows the cards`);
       // One line: runtime · model · effort, each said once with where it comes from; the record stays folded.
       assert.match(await config.innerText(), item.name === "dev" ? /Codex\s*·\s*gpt-6-sol\s*实际\s*·\s*high\s*目标/ : /Codex\s*·\s*gpt-6-sol\s*·\s*high\s*目标，尚无实际报告/);
       assert.equal(await config.locator(".session-config-record").evaluate(element => (element as HTMLDetailsElement).open), false);
-      assert.match(await panel.locator("section[aria-label=上下文与用量]").innerText(), /^上下文与用量\s*上下文[\s\S]*今日/, "the card is titled 上下文与用量: context first, then today");
+      assert.match(await panel.locator("section[aria-label=上下文与用量]").innerText(), /^上下文与用量\s*上下文[\s\S]*今天的用量/, "the block is named 上下文与用量: context first, then today");
       // The adjust button is off for 文档整理 and 设计走查 (not full access): one line at the card's foot, with where to fix it.
       const blocked = config.locator(".session-adjust-blocked");
       if (item.name === "dev") assert.equal(await blocked.count(), 0, "a full-access agent can adjust: no reason shown");
@@ -92,15 +95,16 @@ test("the agent's right column shows what it does now and next on its first scre
     await page.context().close();
   }
 
-  // 上下文与用量: the context bar comes first with its state; today is small figures; project-wide facts are not here.
+  // 上下文与用量: the context ring comes first with its state; today is a figure against the project's limit, then small figures;
+  // the project's own days and time zone are not here.
   for (const [name, width, height] of [["verify", 1440, 900], ["lead", 390, 844], ["design", 390, 844]] as const) {
     const { page, panel, errors } = await open(name, width, height);
     const usage = panel.locator("section[aria-label=上下文与用量]");
     await usage.locator(".session-context").waitFor();
     const text = await usage.innerText();
     if (name === "verify") {
-      assert.match(text, /上下文\s*接近交接[\s\S]*17\.2 万 \/ 20 万（86%）[\s\S]*今日\s*输入\s*8\.8 万\s*输出\s*9200\s*缓存输入\s*4\.4 万\s*费用\s*未报告/, text);
-      assert.equal(await usage.getByRole("progressbar").getAttribute("aria-valuenow"), "86");
+      assert.match(text, /上下文[\s\S]*17\.2 万 \/ 20 万（86%）\s*接近交接[\s\S]*今日\s*输入\s*8\.8 万[^\n]*\s*(?:（完整值[^）]*）\s*)?输出\s*9200\s*缓存输入\s*4\.4 万[^\n]*\s*(?:（完整值[^）]*）\s*)?费用\s*未报告/, text);
+      assert.equal(await usage.locator("[data-figure=ring]").getAttribute("aria-label"), "上下文已用 86%，17.2 万 / 20 万（86%）");
       // A new target waits: the line keeps what is in effect and the tag says what comes next.
       // The line in effect is labelled 现在 and the next target is its own row below it.
       const environment = panel.locator("section[aria-label=运行环境]");
@@ -109,10 +113,10 @@ test("the agent's right column shows what it does now and next on its first scre
       assert.ok(next.y >= now.y + now.height, "the next-turn tag sits on its own row under the 现在 line");
     }
     if (name === "lead") {
-      assert.match(text, /需交接新线程[\s\S]*21\.2 万 \/ 20 万（106%）[\s\S]*请交接新线程/, text);
+      assert.match(text, /21\.2 万 \/ 20 万（106%）\s*需交接新线程[\s\S]*请交接新线程/, text);
       assert.match(await usage.getByRole("link", { name: "去运行与接入" }).getAttribute("href") ?? "", /\/runtime$/);
     }
-    if (name === "design") assert.match(text, /上下文\s*没有记录[\s\S]*这个智能体还没有用量记录，不按 0 计/, text);
+    if (name === "design") assert.match(text, /上下文[\s\S]*没有记录[\s\S]*这个智能体还没有用量记录，不按 0 计/, text);
     for (const projectWide of ["每日上限", "用量时区", "项目用量", "Asia/Shanghai"]) assert.equal(text.includes(projectWide), false, `${name}: ${projectWide}`);
     assert.ok(await sideways(page) <= 1, `${name} ${width}: no sideways scroll`);
     assert.deepEqual(errors, []);

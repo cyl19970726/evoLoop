@@ -1,6 +1,7 @@
 // Where the reader is: the space (outer rail), the section (inner rail) and the page. Pure, so the rails, the
 // mobile tab bar and the tests agree. Labels follow docs/frontend/principles.md (界面用语): Session → 智能体.
 // The three spaces are DEC-057 (docs/frontend/core-layout-design.md): 今天, 工作, 团队.
+import type { IconName } from "@evoloop/ui";
 import { href, parseRoute, type Route, type Section } from "../../shared/routes";
 
 export type Space = "today" | "work" | "team";
@@ -10,6 +11,8 @@ export const spaceLabels: Record<Space, string> = { today: "今天", work: "工�
 
 export interface NavItem {
   section: Section; label: string;
+  /** The entry's icon in the inner rail (the design drawing's set, packages/ui Icon). */
+  icon?: IconName;
   /** Listed only while the project has something there (records, or a configured backend); the page the reader is on stays listed. */
   optional?: true;
 }
@@ -23,18 +26,20 @@ export const todayNavigation: readonly NavItem[] = [];
 
 /** 工作: 任务, 文档, 日程; 知识空间 joins after 文档 once the project has a knowledge backend. */
 export const workNavigation: readonly NavItem[] = [
-  { section: "work", label: "任务" },
-  { section: "documents", label: "文档" },
-  { section: "knowledge", label: "知识空间", optional: true },
-  { section: "schedules", label: "日程" },
+  { section: "work", label: "任务", icon: "checkbox" },
+  { section: "documents", label: "文档", icon: "document" },
+  { section: "knowledge", label: "知识空间", icon: "library", optional: true },
+  { section: "schedules", label: "日程", icon: "calendar" },
 ];
 
-/** 团队: 统筹安排, 职责, 复盘; 分工讨论 joins once it has records. The agent directory is the object list under 统筹安排. */
+/**
+ * 团队: 统筹安排, 职责, 复盘 (step 6 of the implementation order). 分工讨论 is part of 复盘 now: it takes no entry of its own, its page (`/discussions`) is
+ * opened from 复盘 and highlights 复盘. The agent directory is the object list under 统筹安排.
+ */
 export const teamNavigation: readonly NavItem[] = [
-  { section: "arrangement", label: "统筹安排" },
-  { section: "roles", label: "职责" },
-  { section: "reviews", label: "复盘" },
-  { section: "discussions", label: "分工讨论", optional: true },
+  { section: "arrangement", label: "统筹安排", icon: "grid" },
+  { section: "roles", label: "职责", icon: "id-card" },
+  { section: "reviews", label: "复盘", icon: "history" },
 ];
 
 export const spaceNavigation: Record<Space, readonly NavItem[]> = { today: todayNavigation, work: workNavigation, team: teamNavigation };
@@ -89,11 +94,12 @@ export function spaceOf(route: Route): Space | null {
 /**
  * The navigation entry a page highlights: a task (and an evaluation opened from one) highlights 任务, a document 文档,
  * 统筹安排 both of its addresses; a milestone's detail (目标与里程碑) and 结果未知的操作 highlight 今天, from whose rows they are
- * opened. An agent's conversation highlights the agent's own row in the directory, so no entry.
+ * opened; 分工讨论 highlights 复盘, which it is part of. An agent's conversation highlights the agent's own row in the directory, so no entry.
  */
 export function entryOf(route: Pick<Route, "section" | "session">): Section | null {
   const { section } = route;
   if (section === "journey" || section === "operations" || section === "inbox") return "overview";
+  if (section === "discussions") return "reviews";
   if (section === "task" || section === "create-task" || section === "evaluations") return "work";
   if (section === "document") return "documents";
   if (isOldConversation(route)) return null;

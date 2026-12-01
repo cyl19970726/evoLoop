@@ -136,6 +136,17 @@ export function agentStatus(session: StatusSource & Pick<ObservedSession, "curre
   return { kind, tone: kindTone[kind], waitingOnMe: kind === "waiting" };
 }
 
+/** What the header says when the native host reports a turn in progress while the project record says the agent is not busy. */
+export const inconsistentRunSentence = "运行记录不一致，待核对";
+
+/**
+ * The state the header's chip (and the glow around the avatar) may show beside a status sentence. The sentence is refined by the native observation and
+ * the chip is not, so where the sentence says the records disagree the chip says 待核对 too: it never reads 空闲 next to "待核对".
+ */
+export function headerChipKind(kind: AgentStatusKind, sentence: string): AgentStatusKind {
+  return sentence === inconsistentRunSentence ? "unverified" : kind;
+}
+
 /** Header wording for people: the same judgement as the directory row (agentStatus), in the long form; native detail only refines it. */
 export function agentHeaderStatus(session: StatusSource & Pick<ObservedSession, "currentTask"> & { awaitingReader?: boolean }, progress: NativeProgressView | null,
   currentRead: boolean, runtimeAvailable: boolean | null, facts: HeaderFacts = {}): string {
@@ -153,7 +164,7 @@ export function agentHeaderStatus(session: StatusSource & Pick<ObservedSession, 
   if (currentRead && runtimeAvailable === true && progress?.freshness === "live") {
     const turn = progress.turn;
     if (progress.status === "active" && turn?.status === "inProgress") {
-      if (session.busy !== true) return "运行记录不一致，待核对";
+      if (session.busy !== true) return inconsistentRunSentence;
       if (turn.source?.kind === "message") return replyingPhrase(facts.replyingTo ?? null);
       if (turn.source?.kind === "run") return turn.source.id === session.latestBusinessRun?.id && session.latestBusinessRun.state === "running"
         ? doing() : "正在执行 · 任务记录待核对";

@@ -6,8 +6,9 @@
 
 | 页面 | 只做什么 |
 | --- | --- |
-| 团队空间（外层栏“团队”） | 回答谁在做、分工合不合理、改进有没有发生。分区：统筹安排、职责、复盘，分工讨论有记录才列出；统筹安排和智能体对话页的内层栏在分区下面列智能体目录（系统层在上、业务层在下）。三个分区的内容重排是第 6 步 |
-| 统筹安排（团队 › 统筹安排，`/arrangement`；`/sessions` 未选智能体时同页） | 唯一的 Leader 首页：谁承接、谁空闲、队伍、冲突、动态，以及编排与队列（见 [Sessions](sessions.md)） |
+| 团队空间（外层栏“团队”） | 回答谁在做、分工合不合理、改进有没有发生。分区：统筹安排、职责、复盘，各有图标；有试行过了回看日时“职责”后面写“N 个待回看”。分工讨论是复盘的一个视图。统筹安排和智能体对话页的内层栏在分区下面列智能体目录（系统层在上、业务层在下） |
+| 统筹安排（团队 › 统筹安排，`/arrangement`；`/sessions` 未选智能体时同页） | 唯一的 Leader 首页：现在的状态、今天的用量、系统层三个位置、业务层每个智能体一行、没有承接者的任务，右栏是冲突与风险、快到期的里程碑、空闲与过载，另有动态、编排与队列（见 [Sessions](sessions.md)） |
+| 复盘（团队 › 复盘，`/reviews`；`/discussions` 是它的“分工讨论”视图） | 组织复盘的文档列表；页首右侧在“组织复盘”和“分工讨论”之间切换，两个地址都高亮“复盘” |
 | 运行与接入（账号菜单，`/runtime`，原“分工与运行”） | 执行服务、连接、恢复、受管智能体与运行记录；标题下一句“安排看统筹安排”，链到统筹安排 |
 
 | 旧地址 | 现在 |
@@ -23,6 +24,18 @@
 | 运行与接入 | [1440](../../assets/frontend-pages/team-runtime-before-1440.png)、[390](../../assets/frontend-pages/team-runtime-before-390.png) | [1440](../../assets/frontend-pages/team-runtime-after-1440.png)、[390](../../assets/frontend-pages/team-runtime-after-390.png) |
 | 统筹安排（改前在 `/sessions`，改后在团队下） | [1440](../../assets/frontend-pages/arrangement-before-1440.png)、[390](../../assets/frontend-pages/arrangement-before-390.png) | [1440](../../assets/frontend-pages/team-arrangement-after-1440.png)、[390](../../assets/frontend-pages/team-arrangement-after-390.png) |
 
+## 第 6 步定下的五件事
+
+[第 6 步](../core-layout-design.md#实现顺序)定的细节：
+
+| 定了什么 | 怎样做 | 为什么 |
+| --- | --- | --- |
+| 系统层的三个位置怎样判定 | Leader 是承担 `lead` 模板职责的智能体。目录里另有系统层的智能体时，照它自己职责的名称列在 Leader 后面；没有时，“复盘”画成虚线并写“未配置”，说明只写读到的事（目录里没有做复盘的智能体），不写有没有人在出简报；目录没读全时写“待核对”。“需求”始终写“在工作台外” | 合同里没有标记“复盘”职责的字段，不能按名称猜；2026-11-30 只读核对正式库，系统层只有 Leader 一项职责 |
+| 一个职责一种颜色怎样发 | 业务层里已建立或在试行的职责，按建立的先后取八种职责颜色；Leader 和其他系统职责用正文色。职责没读到时头像沿用原来的底色，不先给一个再改 | 新增一个职责不会让别的职责换颜色；第九个职责才会和第一个同色 |
+| 业务层一行写什么 | 一行只写一件“正在做”：先是进行中的任务，没有就写它自己的状态（在回复消息、在等你回一个问题），再没有就写它承接的第一项和那项的阶段；其余写“另有 N 项”，点行尾的展开看“正在做、已分派、排队”三组 | 画稿一行一件；原来看板的三栏内容一条不少，只是收进了展开 |
+| “空闲”指什么 | 空闲是智能体的状态：没在运行，也没在等你。“现在的状态”卡片、状态标签和右栏“空闲与过载”的第一句数的是同一个数。能不能接新任务是另一件事，右栏单列“手上没有任务的”，任务或队列没读全时写“无法判断谁手上没有任务” | 一页上不能对“谁空闲”给出两个答案（独立审阅指出） |
+| 用量读什么 | “今天的用量”是项目用量账本里今天的输入令牌，单位万；项目每日上限按输入令牌设置时，条的全长是上限，每个智能体占一段。业务层每行的条以当天用得最多的那个为满。今天没有记账记录的写“—”并画虚线，不按 0 计 | 画稿上每个智能体有自己的上限，数据里只有项目的每日上限 |
+
 ## 这一页回答什么
 
 - 项目有哪些持续职责，哪些已建立、在试行或未建立？
@@ -34,10 +47,10 @@
 
 | 栏 | 职责（`/roles?role=`） | 运行与接入（`/runtime?session=`） | 分工讨论（`/discussions?discussion=`） |
 | --- | --- | --- | --- |
-| 内层栏 | 职责目录：业务、系统、提议与已关闭 | 受管智能体：就绪、准备中、需要核对、已关闭 | 讨论列表：当前分工 / 下一阶段 / 全部 |
+| 内层栏 | 职责目录：业务、系统、提议与已关闭；每行是职责颜色的图标块、名称和试行标签（持续职责、试行中，回看日已过的写“待回看”并用斜纹） | 受管智能体：就绪、准备中、需要核对、已关闭 | 讨论列表：当前分工 / 下一阶段 / 全部 |
 | 中间 | 所选职责：目标与范围、提出依据、承载与业务领域、按状态给出的下一步、修订与交接历史、相关讨论；未选时为基础职责、全部职责和提出试行 | 所选智能体：身份与权限、队列、它的运行、关闭条件、线程历史；未选时为执行服务、全部智能体、新建、运行记录（编排与队列已移到统筹安排）。**执行服务**接通不等于没有问题：服务读回里有 error 或 faults 时，“已接通”后面同时写故障条数，并在块里列出每条故障（阶段、类别、服务自己的说明）和“查看这个智能体”的链接；没有故障时只写“已接通” | 所选讨论：准备 → 交接 → 决定；`?new=1` 打开准备表单 |
 | 去智能体页 | 承载里的“在团队空间打开”带返回，智能体页首写“返回职责” | “在团队空间打开”、运行的智能体链接写“返回运行与接入” | 关系里的智能体链接写“返回分工讨论”（`shared/returnLink.ts`） |
-| 右栏 | 试行与回看、运行时与 skill | 所选智能体的事实、执行服务 | 讨论依据、关联的任务 / 职责 / 文档、来源与完整标识 |
+| 右栏 | 试行与回看（在试行的职责先画一条时间条：开始日到今天，过了回看日的一段是斜纹，并写“回看日已过 N 天”；不在试行的不画）、运行时与 skill | 所选智能体的事实、执行服务 | 讨论依据、关联的任务 / 职责 / 文档、来源与完整标识 |
 
 外壳见[布局](../layout.md)。视图由外壳切换（团队的分区；运行与接入、协作回执在账号菜单），App 把所属分区传给页面，懒加载的页面不再从地址推断。旧地址 `/runtime?view=roles` 跳到 `/roles`，`/runtime?session=owned:…` 跳到团队空间里这个智能体的对话；`/runtime?session={ID}` 就是运行与接入里选中该智能体。分工讨论的四种写入都在中间。协作回执是单栏页，右栏放飞书连接与待处理。
 
@@ -92,7 +105,8 @@
 
 | 范围 | 源码（`apps/workbench/src/`） | 测试（`apps/workbench/test/`） |
 | --- | --- | --- |
-| 外壳与组织复盘 | `features/team/TeamWorkspace.tsx`、`features/team/OrganizationReviewList.tsx`、`shared/routes.ts` | `team-browser.test.ts`、`team-presentation.test.ts` |
+| 外壳与组织复盘 | `features/team/TeamWorkspace.tsx`（复盘的两个视图）、`features/team/OrganizationReviewList.tsx`、`shared/routes.ts`、`app/shell/spaces.ts`（分区与图标） | `team-browser.test.ts`、`team-presentation.test.ts`、`team-space-ci-browser.test.ts`、`shell.test.ts` |
+| 职责的颜色与试行状态（团队各页共用） | `shared/duties.ts`、`shared/ui/TrialBar.tsx`（试行时间条）、`features/sessions/agentLook.ts` | `duties.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts` |
 | 职责 | `features/roles/RolesView.tsx`、`features/roles/RoleDetail.tsx`（历史里只有标识的记录者写“未登记名称的身份”，标识在“完整标识”）、`features/roles/RolePresence.tsx`、`features/roles/RoleRuntime.tsx`、`features/roles/RoleTemplates.tsx`、`features/roles/SourceRef.tsx`、`features/roles/rolePresentation.ts` | `role-presentation.test.ts`、`role-runtime-card.test.ts`、`role-template-summary-browser.test.ts`、`role-card-keep-open-browser.test.ts`、`resident-observation-browser.test.ts`、`team-roles-browser.test.ts` |
 | 运行与接入 | `features/runtime/ExecutionView.tsx`、`features/runtime/ManagedSessionDetail.tsx`、`features/runtime/ManagedSessionCreate.tsx`、`features/runtime/RunList.tsx`、`features/runtime/AgentName.tsx`、`features/runtime/executionPresentation.ts`、`features/orchestration/OrchestrationPanel.tsx`（编排）、`features/orchestration/presentation.ts` | `execution-presentation.test.ts`、`orchestration-observation.test.ts`、`task-loop-browser.test.ts`、`legacy-bits-browser.test.ts`、`runtime-session-role-browser.test.ts`、`runtime-model-selection-browser.test.ts`、`runtime-reconcile-browser.test.ts` |
 | 分工讨论 | `features/discussions/DiscussionPanel.tsx`、`features/discussions/DiscussionDetail.tsx`（拟交接对象的引用不是链接时只放进“来源与完整标识”）、`features/discussions/DiscussionForms.tsx`、`features/discussions/formParts.tsx`、`shared/command/CommandForm.tsx`、`features/discussions/discussionClient.ts`、`features/discussions/discussionBaseline.ts`、`features/discussions/discussionPresentation.ts`、`features/discussions/commands.ts`、`features/discussions/AllocationRelationsPanel.tsx`、`features/discussions/AllocationBacklinks.tsx`、`features/discussions/useAllocationTraces.ts` | `team-discussions-browser.test.ts`（`EVOLOOP_DISCUSSIONS_SCREENSHOT_DIR`）、`discussion-presentation.test.ts`、`discussion-panel.test.ts`、`allocation-backlink-groups.test.ts`、`allocation-names.test.ts` |

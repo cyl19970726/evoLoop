@@ -332,8 +332,11 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
   await reader.getByRole("link", { name: "回到今天" }).click();
   await none.waitFor();
   assert.equal(new URL(stale.url()).search, "");
+  // Scroll 今天 down as a reader would. Right after coming back to the page it may still be putting itself where it was (a frame or two), which would undo
+  // a scroll made in that instant; so the scroll is made again until it holds.
+  const scrollDown = (page: Json) => page.waitForFunction(() => { if (scrollY <= 200) window.scrollTo(0, 420); return scrollY > 200; }, undefined, { polling: 100, timeout: 15000 });
   // Coming back from a brief, 今天 is where the reader left it; the brief itself opens at its top.
-  await stale.evaluate(() => window.scrollTo(0, 420)); await stale.waitForFunction(() => scrollY > 200);
+  await scrollDown(stale);
   const left = await stale.evaluate(() => Math.round(scrollY)); // as far as this page scrolls, 420 at most
   await rail.locator(`[data-rail-brief="${briefs[2]!.doc.id}"] a`).click();
   await reader.getByText("只有一段话。").waitFor({ timeout: 15000 });
@@ -341,6 +344,20 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
   await rail.getByRole("link", { name: /^今天/ }).click();
   await none.waitFor();
   await stale.waitForFunction(at => Math.abs(scrollY - at) < 8, left, { timeout: 5000 });
+  // A brief left for another space is not a brief being read: coming back to 今天 does not scroll to the place remembered for the reader's return from it.
+  await scrollDown(stale);
+  await rail.locator(`[data-rail-brief="${briefs[2]!.doc.id}"] a`).click();
+  await reader.getByText("只有一段话。").waitFor({ timeout: 15000 });
+  // The shell also puts the page back where it was, so what shows is only the calls to scrollTo: none may aim at the place kept for a return from a brief.
+  await stale.evaluate(() => { const calls: number[] = []; (window as Json).__scrolls = calls; const real = window.scrollTo.bind(window); window.scrollTo = ((...args: Json[]) => { calls.push(Number(typeof args[0] === "object" ? args[0]?.top : args[1])); return real(...args as [Json]); }) as typeof window.scrollTo; });
+  const spaces = stale.locator("[data-shell=rail] a:has([data-space-icon])");
+  await spaces.nth(1).click();
+  await stale.getByRole("heading", { name: "任务", exact: true, level: 1 }).waitFor({ state: "attached" });
+  // The space link would bring back the brief that was open; an address of 今天 itself (as a link inside the app gives) shows the page.
+  await stale.evaluate(path => { history.pushState({}, "", path); window.dispatchEvent(new PopStateEvent("popstate")); }, `/p/${projectId}/overview`);
+  await none.waitFor();
+  await stale.waitForTimeout(600); // the restore, were it still made, comes within a frame or two
+  assert.deepEqual((await stale.evaluate(() => (window as Json).__scrolls as number[])).filter(top => top > 100), [], "back from another space: 今天 is not scrolled to the place of an earlier return");
   await stale.context().close();
 
   // The list of briefs cannot be read: said as unread with a retry, never as "no brief". A project with none says that.

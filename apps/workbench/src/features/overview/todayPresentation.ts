@@ -130,11 +130,14 @@ export function briefDigest(source: string | null | undefined): BriefDigest {
   };
   const open = (heading: string) => { sections.push({ heading: plainLine(heading), points: [] }); };
   for (const raw of (source ?? "").split(/\r?\n/)) {
-    if (/^\s*(```|~~~)/.test(raw)) { flush(); fenced = !fenced; inItem = false; continue; }
+    // A fence indented under a list item belongs to the item: the text after it stays the item's own.
+    if (/^\s*(```|~~~)/.test(raw)) { flush(); fenced = !fenced; if (!(inItem && /^\s/.test(raw))) inItem = false; continue; }
     if (fenced) continue;
     // Indented under a list item: a nested item or the item's own continuation.
     if (inItem && /^\s+\S/.test(raw)) continue;
     if (!raw.trim()) { flush(); continue; }
+    // Four spaces (or a tab) outside a paragraph and an item is an indented code block, not text; inside a paragraph it is only a continuation.
+    if (!paragraph.length && /^( {4}|\t)/.test(raw)) continue;
     // A line of = or - under a paragraph makes that paragraph a heading (first and second level).
     if (paragraph.length && /^\s{0,3}=+\s*$/.test(raw)) { paragraph = []; inItem = false; continue; }
     if (paragraph.length && /^\s{0,3}-{2,}\s*$/.test(raw)) { const heading = paragraph.join(" "); paragraph = []; open(heading); inItem = false; continue; }

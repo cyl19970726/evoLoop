@@ -169,6 +169,11 @@ test("the old 待我处理 address opens the list on 今天, and an address that
 test("what is indented under a list item is that item's, not a point of its own; rules, HTML lines and both ways of writing a heading are read", () => {
   const nested = briefDigest("## 一节\n- 第一条\n  - 子条目\n    子条目的续行\n- 第二条\n  第二条的续行\n\n  隔了一行仍是第二条的\n\n段落也算一条\n");
   assert.deepEqual(nested.sections.map(section => section.points), [["第一条", "第二条", "段落也算一条"]], "two items and one paragraph: three points, not six");
+  // Text indented after a fenced block inside an item is still the item's; a block indented by four spaces is code, not a paragraph.
+  const fencedItem = briefDigest("## 一节\n- 第一条\n  ```\n  code\n  ```\n  围栏之后的续行\n- 第二条\n\n```\ncode\n```\n  顶格围栏之后是段落\n");
+  assert.deepEqual(fencedItem.sections[0]!.points, ["第一条", "第二条", "顶格围栏之后是段落"], "an indented fence stays inside its item");
+  const indentedCode = briefDigest("## 一节\n- a\n\n    代码行一\n    代码行二\n\n\t制表符代码\n\n正文\n    段内续行\n");
+  assert.deepEqual(indentedCode.sections[0]!.points, ["a", "正文 段内续行"], "four spaces after a blank line is code; inside a paragraph it is a continuation");
   const rules = briefDigest("## 一节\n- a\n\n***\n\n<div>不是条目</div>\n\n___\n\n- b\n\n- - -\n");
   assert.deepEqual(rules.sections[0]!.points, ["a", "b"], "a rule or an HTML line is not a point");
   const setext = briefDigest("每日简报\n====\n\n只有你能做的事\n----\n- 一条\n\n队伍\n---\n两个进行中\n");
