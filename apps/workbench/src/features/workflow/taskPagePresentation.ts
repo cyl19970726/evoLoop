@@ -102,7 +102,9 @@ export function completionStandings(input: {
   if (closure) out.push({ key: "closure", tone: "ink", icon: "check", text: `关闭时记录验收已满足 · ${input.who(closure.actorId)} · ${input.when(closure.createdAt)}` });
   const { delivery, use, count } = latestDeliveryUse(input.deliveries, input.observations);
   if (!delivery) out.push({ key: "use", tone: "idle", icon: "box", text: "还没有交付，也就没有验收记录" });
-  else if (!use) out.push({ key: "use", tone: "waiting", icon: "clock", text: `第 ${count} 份交付待验收` });
+  // A closed Task waits for nothing: a delivery without a use record is said as that, not as 待验收.
+  else if (!use) out.push(closure ? { key: "use", tone: "idle", icon: "box", text: `第 ${count} 份交付没有使用记录` }
+    : { key: "use", tone: "waiting", icon: "clock", text: `第 ${count} 份交付待验收` });
   else out.push({ key: "use", tone: use.result === "used" ? "ink" : use.result === "failed" ? "blocked" : "waiting", icon: use.result === "used" ? "check" : "warning",
     text: `最新验收：${useWord[use.result]} · ${input.who(use.observer)} · ${input.when(use.createdAt)}` });
   if (input.boundary) {

@@ -62,7 +62,7 @@ export function TaskHandoff({ projectId, detail, from }: { projectId: string; de
         <span className="truncate font-semibold">{agent.data ? agentDisplayName(agent.data) : agent.isError ? "智能体（名称暂不可读）" : "智能体（读取名称…）"}</span></span>
     </a> : <span className={side} data-handoff-side="holder">
       <AvatarPlaceholder size={28} label="承接，还没有" icon={<Icon name="person" />} />
-      <span className={words}><span className={cap}>承接</span><span className="text-text-secondary">{assignment.isError ? "没有读到" : assignment.data === undefined ? "读取中…" : "还没有智能体承接"}</span></span>
+      <span className={words}><span className={cap}>承接</span><span className="text-text-secondary">{assignment.isError ? "没有读到" : assignment.data === undefined ? "读取中…" : assignment.data?.state === "released" ? "分派已释放" : "还没有智能体承接"}</span></span>
     </span>}
     <Icon name="arrow-right" size={16} className="shrink-0 text-muted-foreground" />
     <span className={side} data-handoff-side="acceptor">

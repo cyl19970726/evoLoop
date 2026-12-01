@@ -27,12 +27,12 @@ export function taskNextStep(state: Task["state"], legacyDecision?: LegacyTaskDe
 /**
  * The glyph at the start of a rail row (the design drawing's `.st`): the shape says the state as well as the colour does. The state word is its name
  * (`rowStatus` label), so nothing rests on colour or on a picture alone. Phases that share a colour still differ in shape: waiting for an acceptance is a
- * shield, for a delivery a box, back for rework a cycle, ready to close a tick, not yet held a person, blocked the warning triangle. The icons are the ones
+ * shield, for a delivery a box, back for rework a cycle, ready to close a tick, held by nobody a person, blocked the warning triangle. The icons are the ones
  * 统筹安排 uses for the same phases (features/sessions/teamNowPresentation.ts), so a phase looks the same in both lists.
  */
 const phaseGlyph: Partial<Record<LeaderWorkPhase, IconName>> = {
   awaiting_acceptance: "shield-check", awaiting_delivery: "box", rework: "cycle", awaiting_close: "check", awaiting_prerequisite: "clock", awaiting_release: "clock",
-  unassigned: "person", awaiting_assignment: "person", blocked: "warning", unknown: "help",
+  unassigned: "person", awaiting_assignment: "circle", blocked: "warning", unknown: "help",
 };
 const toneGlyph: Record<StatusTone, { icon: IconName; className: string }> = {
   progress: { icon: "progress", className: "text-running" },

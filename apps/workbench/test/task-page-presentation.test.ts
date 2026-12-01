@@ -58,6 +58,9 @@ test("what is recorded about the conditions: the latest delivery's own use, the 
   const closed = completionStandings({ deliveries: [first, second], observations: [use("o2", "d2", "used", "2026-11-04T00:00:00Z")], closures: [closure],
     boundary: { value: "未满足：PR #4 还没有合并进主干", tone: "wait" }, who, when });
   assert.deepEqual(closed.map(item => item.key), ["closure", "use", "boundary"]);
+  // Closed with a delivery that has no use record: it is not "waiting for acceptance" any more.
+  const closedUnused = completionStandings({ deliveries: [first], observations: [], closures: [closure], boundary: null, who, when });
+  assert.equal(closedUnused.find(item => item.key === "use")!.text, "第 1 份交付没有使用记录");
   assert.match(closed[1]!.text, /^最新验收：已使用 · reviewer · 2026-11-04$/);
   assert.equal(closed[2]!.tone, "waiting");
 });
