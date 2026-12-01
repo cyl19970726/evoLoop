@@ -142,6 +142,15 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     assert.match(free[0]!, /设计走查 没有任务，在等你$/, `${width}: who holds no work, with what is true of it`);
     assert.doesNotMatch(await idleBox.locator("[data-free-list]").innerText(), /空闲/, `${width}: an agent that waits for the reader is not called 空闲 anywhere`);
     if (width < 1100) { await page.getByRole("button", { name: "关闭右栏" }).click(); await page.waitForTimeout(300); }
+    else {
+      // Folded by the reader, the column is out of sight on a wide screen too: the header's button takes its place there, and opens it again.
+      await page.getByRole("button", { name: "收起右栏" }).click();
+      await riskButton.waitFor();
+      assert.equal((await riskButton.innerText()).replace(/\s+/g, " ").trim(), "冲突与风险 5", `${width}: the count stays on the page while the column is folded`);
+      await riskButton.click();
+      await page.getByRole("region", { name: "冲突与风险" }).waitFor();
+      assert.equal(await riskButton.isVisible(), false, `${width}: and steps aside once the column is back`);
+    }
 
     // 5. The inner rail: each section with its icon, 职责 with the trials that wait for a review, the two layers, the empty seats and who waits.
     const navigation = await rail(page, width);
@@ -161,8 +170,9 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     await directory.locator("a.session-nav-item").filter({ hasText: "前端实现" }).waitFor({ state: "detached" });
     await directory.locator("a.session-nav-item").filter({ hasText: "验收" }).waitFor();
     assert.deepEqual(await directory.locator("a.session-nav-item .session-nav-name").allInnerTexts(), ["验收"], `${width}: the search filters the directory`);
-    await directory.getByRole("textbox", { name: "搜索智能体名称或职责" }).fill("");
+    // Closing the search with words still in it clears them: no filter stays on that the reader cannot see.
     await directory.getByRole("button", { name: "收起搜索" }).click();
+    await directory.getByRole("textbox", { name: "搜索智能体名称或职责" }).waitFor({ state: "detached" });
     await directory.locator("[data-system-seat]").first().waitFor();
     await directory.locator("a.session-nav-item").filter({ hasText: "前端实现" }).waitFor();
     assert.deepEqual(await directory.locator("[data-system-seat]").evaluateAll((seats: HTMLElement[]) => seats.map(seat => seat.innerText.replace(/\s+/g, " "))), ["复盘 未配置", "需求 在工作台外"]);

@@ -248,7 +248,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   // The drawing's tool row holds only what works here: linking the agent's current Task to the message (the chip 关联任务 · …).
   // Files and images cannot be sent from this page (fileGuard refuses a pasted or dropped one), so there is no attach or image button.
   const linkable = session.kind === "owned" ? snapshot.currentWork : null;
-  const linkTask = linkable ? <IconButton label="关联一项任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!!plan.disabledReason}
+  const linkTask = linkable ? <IconButton label="关联当前任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!!plan.disabledReason}
     title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
     compact className="aria-pressed:bg-field aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);

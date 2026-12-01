@@ -203,6 +203,8 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
     assert.match(await row(0).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/sessions\?session=owned%3Ac0000001/, "it opens the stopped agent");
     assert.equal(await row(0).getAttribute("id"), "waiting-runtime", "the first row of a kind carries the kind's anchor");
     assert.match(await row(0).locator("[data-hold-facts]").innerText(), /1 个智能体受影响/);
+    // The row's end is the agent, so since when it has been held is said under the row: the one place a reader can see it.
+    assert.match(await row(0).locator("[data-hold-since]").innerText(), /^自 /);
     // A request with a task opens the task and leads back to 今天; its answer form is under the row.
     assert.match(await row(1).textContent() ?? "", /是否采用新的验收约定[\s\S]*待我决定 · 请你确认/);
     assert.match(await row(1).locator("[data-waiting-link]").getAttribute("href") ?? "", new RegExp(`/tasks/70000202-0000-4000-8000-000000000202\\?.*return=%2Fp%2F${projectId}%2Foverview`), "a decision opens its own task and leads back here");

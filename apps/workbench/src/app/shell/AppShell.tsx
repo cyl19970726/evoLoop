@@ -335,14 +335,16 @@ const menuEnd = "ml-auto min-w-0 pl-2 text-right text-caption text-muted-foregro
 
 /**
  * What 运行与接入 says at the end of its row: the runtime's state as read when the menu opens (the same read as the page header and the team
- * pages). Unread and a failed read are said as such; nothing says 运行正常 unless the service answered that it is available.
+ * pages). Unread and a failed read are said as such; nothing says 运行正常 unless the service answered that it is available and holds neither
+ * a fault nor a notice: reachable is not the same as healthy (the page's own line, `serviceLine`, says 已接通，但有提示 for the same answer).
  */
-export function runtimeReading(read: { isPending: boolean; isError: boolean; data?: { available: boolean; faults?: readonly unknown[] | undefined } | undefined }): { state: "reading" | "failed" | "ok" | "faults" | "down"; text: string; tone: StateTone | null } {
+export function runtimeReading(read: { isPending: boolean; isError: boolean; data?: { available: boolean; error?: string | null | undefined; faults?: readonly unknown[] | undefined } | undefined }): { state: "reading" | "failed" | "ok" | "faults" | "notice" | "down"; text: string; tone: StateTone | null } {
   if (read.isError) return { state: "failed", text: "状态读取失败", tone: null };
   if (read.isPending || !read.data) return { state: "reading", text: "正在读取", tone: null };
   if (!read.data.available) return { state: "down", text: "未接通", tone: "blocked" };
   const faults = read.data.faults?.length ?? 0;
-  return faults ? { state: "faults", text: `${faults} 条故障`, tone: "waiting" } : { state: "ok", text: "运行正常", tone: "running" };
+  if (faults) return { state: "faults", text: `${faults} 条故障`, tone: "waiting" };
+  return read.data.error ? { state: "notice", text: "已接通，有提示", tone: "waiting" } : { state: "ok", text: "运行正常", tone: "running" };
 }
 
 function RuntimeReading({ projectId }: { projectId: string }) {

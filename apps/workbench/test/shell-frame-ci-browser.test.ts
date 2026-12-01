@@ -24,7 +24,7 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const root = `/p/${projectId}`;
-  const open = async (width: number, height: number, path: string, options: { theme?: "light" | "dark"; runtime?: "ok" | "down" | "failed" | "slow" } = {}) => {
+  const open = async (width: number, height: number, path: string, options: { theme?: "light" | "dark"; runtime?: "ok" | "notice" | "faults" | "down" | "failed" | "slow" } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
     if (options.theme) await context.addInitScript((value: string) => { try { localStorage.setItem("evoloop.theme", value); } catch { /* default */ } }, options.theme);
     const page = await context.newPage();
@@ -32,7 +32,10 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     if (options.runtime) await page.route(/\/api\/projects\/[^/]+\/runtime(\?.*)?$/, async (route: any) => {
       if (options.runtime === "failed") return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "UNAVAILABLE", message: "down" } }) });
       if (options.runtime === "slow") return; // never answered: the menu says it is still reading
-      const body = { available: options.runtime === "ok", error: options.runtime === "ok" ? null : "执行服务未连接", allowedCwds: [], grants: [], faults: [] };
+      // A service that answers can still hold a notice or faults: `available` stays true for both.
+      const fault = { sessionId: "s", phase: "session_close", category: "native_rejected", observedAtUtc: "2026-11-10T02:00:00Z" };
+      const body = options.runtime === "down" ? { available: false, error: "执行服务未连接", allowedCwds: [], grants: [], faults: [] }
+        : { available: true, error: options.runtime === "ok" ? null : "会话归档尚未核实", allowedCwds: [], grants: [], faults: options.runtime === "faults" ? [fault] : [] };
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     });
     await page.goto(`${fixture.base}${path}`);
@@ -146,8 +149,10 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await context.close();
   }
 
-  // 3. The runtime reading's other states: not connected, a failed read, and a read still under way; never 运行正常 by default.
-  for (const [runtime, state, words] of [["down", "down", /未接通/], ["failed", "failed", /状态读取失败/], ["slow", "reading", /正在读取/]] as const) {
+  // 3. The runtime reading's other states: not connected, a failed read, a read still under way, and a service that answers but holds a
+  //    notice or faults (reachable is not healthy); never 运行正常 by default.
+  for (const [runtime, state, words] of [["down", "down", /未接通/], ["failed", "failed", /状态读取失败/], ["slow", "reading", /正在读取/],
+    ["notice", "notice", /已接通，有提示/], ["faults", "faults", /1 条故障/]] as const) {
     const { page, context } = await open(1440, 900, `${root}/arrangement`, { runtime });
     await page.getByRole("button", { name: "设置与账号" }).click();
     const reading = page.getByRole("menu").locator(`[data-runtime-reading=${state}]`);

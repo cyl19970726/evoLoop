@@ -12,7 +12,7 @@ import { isRoleOwnerId } from "../../shared/ownerRole";
 import { RoleName } from "../../shared/ui/RecordName";
 import { href } from "../../shared/ui/shared";
 import { useStageProjection } from "./stagesRead";
-import { NO_MILESTONES, NOBODY, boardRows, countLabel, foldedHeading, goalLine, milestoneAxis, outsideCount, shareLabel, type MilestoneRow, statusLook } from "./milestonePresentation";
+import { NO_MILESTONES, NOBODY, PHONE_ROW_LIMIT, boardRows, countLabel, foldedHeading, goalLine, milestoneAxis, outsideCount, phoneRows, shareLabel, type MilestoneRow, statusLook } from "./milestonePresentation";
 import { overdueNote } from "./stagesPresentation";
 
 const muted = "text-caption text-muted-foreground";
@@ -32,7 +32,7 @@ function When({ row, narrow = false }: { row: MilestoneRow; narrow?: boolean }) 
   return <span className={muted}>{row.when.text}</span>;
 }
 
-function Row({ projectId, row, rows, folded = false }: { projectId: string; row: MilestoneRow; rows: readonly MilestoneRow[]; folded?: boolean }) {
+function Row({ projectId, row, rows, folded = false, phoneHidden = false }: { projectId: string; row: MilestoneRow; rows: readonly MilestoneRow[]; folded?: boolean; /** Past the phone's short list: shown there only after 还有 N 个. */ phoneHidden?: boolean }) {
   const status = statusLook(row.status);
   const count = row.open > 0
     ? <a href={milestoneTasksHref(projectId, row.id)} aria-label={countLabel(row)} data-milestone-count={row.open}
@@ -40,7 +40,7 @@ function Row({ projectId, row, rows, folded = false }: { projectId: string; row:
     : <span data-milestone-count="0" title={row.closed ? `另有 ${row.closed} 项已关闭` : undefined}
       className={cn("min-w-11 whitespace-nowrap text-right font-numeric text-figure font-medium tabular-nums", row.nobody ? "text-warning" : "text-muted-foreground")}>
       {!row.nobody && row.closed ? `已关闭 ${row.closed} 项` : "0 项"}</span>;
-  return <li data-milestone-row={row.id} data-current={row.current ? "true" : undefined} data-nobody={row.nobody ? "" : undefined} className="border-t border-border first:border-t-0">
+  return <li data-milestone-row={row.id} data-current={row.current ? "true" : undefined} data-nobody={row.nobody ? "" : undefined} className={cn("border-t border-border first:border-t-0", phoneHidden && "max-compact:hidden")}>
     <div className={cn("group relative grid min-h-[3.375rem] items-center gap-x-3.5 rounded-lg px-3 py-1.5 transition-colors duration-150 hover:bg-selected motion-reduce:transition-none has-[[data-milestone-link]:focus-visible]:shadow-[var(--focus-ring)]", grid)}>
       <span title={row.date.title} className={cn("whitespace-nowrap font-numeric text-heading font-semibold tabular-nums", row.current ? "text-running @xl:text-foreground" : row.date.text.includes("-") ? "text-foreground" : "text-muted-foreground")}>{row.date.text}</span>
       <span className="flex min-w-0 flex-col gap-0.5">
@@ -131,11 +131,11 @@ function Outside({ projectId, projection }: { projectId: string; projection: Sta
 }
 
 /** A phone shows this many milestones, then 还有 N 个 (the rest opens in place). */
-const phoneRowLimit = 3;
 
 function Table({ projectId, projection, deliverables, foldOpen, onFold }: { projectId: string; projection: StageProjection; deliverables?: ReadonlyMap<string, string> | undefined; foldOpen: boolean; onFold(): void }) {
   const { main, folded } = boardRows(projection, deliverables);
   const [moreOpen, setMoreOpen] = React.useState(false);
+  const phoneShown = phoneRows(main);
   const axis = milestoneAxis(projection, main);
   const overdue = main.some(row => row.when.chip?.overdue);
   if (!main.length && !folded.length) return <p className="m-0 py-2 text-small text-text-secondary" data-no-stages="">{NO_MILESTONES}。<a className={link} href={href(projectId, "journey")}>到目标与里程碑提出里程碑</a></p>;
@@ -144,10 +144,10 @@ function Table({ projectId, projection, deliverables, foldOpen, onFold }: { proj
       <TimeAxis className="hidden @xl:block" start={axis.start} end={axis.end} today={axis.today} marks={axis.marks} label={axis.label} />
       <TimeAxis className="@xl:hidden" compact start={axis.start} end={axis.end} today={axis.today} marks={axis.compactMarks} label={axis.label} />
     </div>}
-    {main.length ? <ul aria-label="里程碑" className={cn("m-0 flex list-none flex-col p-0 max-compact:-mx-3", !moreOpen && "max-compact:[&>li:nth-child(n+4)]:hidden")}>{main.map(row => <Row key={row.id} projectId={projectId} row={row} rows={main} />)}</ul>
+    {main.length ? <ul aria-label="里程碑" className="m-0 flex list-none flex-col p-0 max-compact:-mx-3">{main.map(row => <Row key={row.id} projectId={projectId} row={row} rows={main} phoneHidden={!moreOpen && !phoneShown.has(row.id)} />)}</ul>
       : <p className="m-0 py-2 text-small text-text-secondary" data-no-stages="">{NO_MILESTONES}在推进。<a className={link} href={href(projectId, "journey")}>到目标与里程碑提出里程碑</a></p>}
-    {main.length > phoneRowLimit && <Button variant="ghost" size="compact" aria-expanded={moreOpen} onClick={() => setMoreOpen(open => !open)} data-milestone-more-phone=""
-      className="-ml-2 w-fit text-primary compact:hidden">{moreOpen ? "收起" : `还有 ${main.length - phoneRowLimit} 个`}</Button>}
+    {main.length > PHONE_ROW_LIMIT && <Button variant="ghost" size="compact" aria-expanded={moreOpen} onClick={() => setMoreOpen(open => !open)} data-milestone-more-phone=""
+      className="-ml-2 w-fit text-primary compact:hidden">{moreOpen ? "收起" : `还有 ${main.length - PHONE_ROW_LIMIT} 个`}</Button>}
     {overdue && <p className={cn(muted, "m-0 px-3")} data-overdue-note="">过了几天{overdueNote(projection)}</p>}
     {folded.length > 0 && <>
       <Button variant="ghost" size="compact" aria-expanded={foldOpen} aria-controls="overview-milestones-folded" onClick={onFold} data-folded-toggle=""

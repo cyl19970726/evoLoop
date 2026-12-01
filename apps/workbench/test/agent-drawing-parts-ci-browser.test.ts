@@ -2,7 +2,7 @@
 // drawing gives their own form (tools/design-canvas AgentE, docs/frontend/pages/sessions.md). The round in progress and the newest
 // finished round show their steps as the activity card (a kind icon, the verb, the path in monospace, a grey check or the turning
 // arc); an older round stays folded behind its one line and opens to the same card. The composer is a card with 发给… above the box
-// and 关联一项任务 in its tool row (no attach or image button: files cannot be sent). The header is one band with the chips on the
+// and 关联当前任务 in its tool row (no attach or image button: files cannot be sent). The header is one band with the chips on the
 // name's row, and the right column starts with the 动态 / 资料库 switch. 资料库 lists 它能用的资料: the duty with its version and what
 // the duty's runtime loads, read only when the tab is open; an unread runtime is said in words.
 // Everything is the screenshot fixture (scripts/frontend/fixture/) at its fixed clock; the runtime view and a running round are routed here.
@@ -99,7 +99,7 @@ test("the agent page draws the activity card, the composer card, one header band
     assert.equal(await reply.locator("header").count(), 0, "no line with name and time above the reply");
     await reply.locator("[data-reply-meta] time").waitFor();
 
-    // The composer card: 发给… above a two-line box, 关联一项任务 in the tool row, the round send button at its right end.
+    // The composer card: 发给… above a two-line box, 关联当前任务 in the tool row, the round send button at its right end.
     const composer = page.locator(".session-composer-host");
     assert.equal((await composer.locator("[data-composer-heading]").innerText()).trim(), "发给前端实现");
     const box = composer.getByRole("combobox", { name: "消息" });
@@ -108,7 +108,7 @@ test("the agent page draws the activity card, the composer card, one header band
     assert.ok(height >= 860 ? boxHeight >= 48 : boxHeight >= 30, `${width}: the box is ${height >= 860 ? "two lines" : "one line"} high (${boxHeight}px)`);
     const tools = composer.locator("[data-composer-tools]");
     // On a short window (844 high) the tool moves up beside the label; the hidden copy is out of the accessibility tree.
-    const link = composer.getByRole("button", { name: "关联一项任务" });
+    const link = composer.getByRole("button", { name: "关联当前任务" });
     assert.equal(await link.count(), 1);
     assert.equal(await link.getAttribute("aria-pressed"), "true", "the current Task is linked by default, as the chip says");
     assert.equal(await composer.getByRole("button", { name: /文件|图片/ }).count(), 0, "no attach or image button: files cannot be sent from this page");

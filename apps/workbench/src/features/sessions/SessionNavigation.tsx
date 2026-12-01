@@ -138,13 +138,17 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
       {/* The directory's total, with history and unclassified: for screen readers and tests; the rows themselves are what the reader sees. */}
       {totals && <span className="sr-only" data-directory-total="">共 {totals.current + totals.historical + totals.unclassified} 个智能体</span>}
       <span className="ml-auto flex items-center">
-        <IconButton label={searchOpen ? "收起搜索" : "搜索智能体"} aria-expanded={searchOpen} icon={<Search size={15} />} compact onClick={() => setSearchShown(value => !value)} />
+        <IconButton label={searchOpen ? "收起搜索" : "搜索智能体"} aria-expanded={searchOpen} icon={<Search size={15} />} compact onClick={() => {
+          // Closing a search that has words in it also clears them: a filter the reader cannot see must not stay on.
+          if (searchOpen && query) onState(previous => ({ ...previous, query: "", pages: { current: 1, historical: 1, unclassified: 1 } }));
+          setSearchShown(!searchOpen);
+        }} />
         <IconButton label="连接或建立智能体" icon={<Plus size={16} />} compact onClick={() => setConnectOpen(true)} />
       </span>
     </div>
     {searchOpen && <label className="mb-1 flex h-9 items-center gap-2 rounded-md bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
       <Search size={14} aria-hidden="true" />
-      <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} autoFocus={searchShown} className="w-full bg-transparent text-foreground outline-none" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
+      <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} autoFocus={searchShown} className="w-full bg-transparent text-foreground outline-none max-compact:text-[16px]" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
         pages: { current: 1, historical: 1, unclassified: 1 },
       }))} />
     </label>}

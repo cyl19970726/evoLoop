@@ -137,6 +137,8 @@ function HoldRow({ projectId, hold, first, openedAt }: { projectId: string; hold
     note="充值或重新授权后，由复核者一次放行"
     meta={only ? <AgentWho projectId={projectId} sessionId={only} /> : openedAt ? <ClockWhen label="自" at={openedAt} /> : undefined}>
     <p className="m-0" data-hold-facts="">{holdFacts(hold)}</p>
+    {/* With one agent the row's end is that agent; since when it has been held is said here (the detail is open from the start), nowhere else. */}
+    {only && openedAt && <p className="m-0 flex items-center gap-1.5" data-hold-since=""><ClockWhen label="自" at={openedAt} /></p>}
     {hold.sessionIds.length > 1 && <ul aria-label="受影响的智能体" className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0" data-hold-agents="">{hold.sessionIds.map(id => <li key={id}>
       <a className="rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" href={sessionHref(projectId, id)}><SessionName projectId={projectId} sessionKey={`owned:${id}`} /></a></li>)}</ul>}
     <FullIdentifiers rows={holdIdentifiers(summary)} />
