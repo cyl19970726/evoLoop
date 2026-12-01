@@ -332,8 +332,11 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
   await reader.getByRole("link", { name: "回到今天" }).click();
   await none.waitFor();
   assert.equal(new URL(stale.url()).search, "");
+  // Scroll 今天 down as a reader would. Right after coming back to the page it may still be putting itself where it was (a frame or two), which would undo
+  // a scroll made in that instant; so the scroll is made again until it holds.
+  const scrollDown = (page: Json) => page.waitForFunction(() => { if (scrollY <= 200) window.scrollTo(0, 420); return scrollY > 200; }, undefined, { polling: 100, timeout: 15000 });
   // Coming back from a brief, 今天 is where the reader left it; the brief itself opens at its top.
-  await stale.evaluate(() => window.scrollTo(0, 420)); await stale.waitForFunction(() => scrollY > 200);
+  await scrollDown(stale);
   const left = await stale.evaluate(() => Math.round(scrollY)); // as far as this page scrolls, 420 at most
   await rail.locator(`[data-rail-brief="${briefs[2]!.doc.id}"] a`).click();
   await reader.getByText("只有一段话。").waitFor({ timeout: 15000 });
@@ -342,7 +345,7 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
   await none.waitFor();
   await stale.waitForFunction(at => Math.abs(scrollY - at) < 8, left, { timeout: 5000 });
   // A brief left for another space is not a brief being read: coming back to 今天 does not scroll to the place remembered for the reader's return from it.
-  await stale.evaluate(() => window.scrollTo(0, 420)); await stale.waitForFunction(() => scrollY > 200);
+  await scrollDown(stale);
   await rail.locator(`[data-rail-brief="${briefs[2]!.doc.id}"] a`).click();
   await reader.getByText("只有一段话。").waitFor({ timeout: 15000 });
   // The shell also puts the page back where it was, so what shows is only the calls to scrollTo: none may aim at the place kept for a return from a brief.
