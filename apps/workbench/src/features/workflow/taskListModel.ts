@@ -4,6 +4,7 @@
 import type { Task } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { phaseOrder, phaseStatus, taskStateStatus } from "../../shared/taskStatus";
+import { milestoneName } from "../stages";
 import { cognitionSummary, type WorkTaskStatus } from "../../shared/workStatusPresentation";
 import { isMyCurrentWork, matchingProjection, type TaskListView, type TaskSort } from "./taskExperience";
 
@@ -43,6 +44,21 @@ export const kindFilterLabels: Record<string, string> = { all: "全部类型", .
 /** Search text of a task: its title, owner and id, plus the readable title of a judgement record. */
 function searchText(task: Task, status: WorkTaskStatus | undefined): string {
   return `${task.title} ${task.owner} ${task.id} ${status?.cognition ? cognitionSummary(status).title : ""}`.toLowerCase();
+}
+
+/**
+ * The header's phase counts of the open work in one milestone (a stage id, or "none"), counted from the index rows the way the service counts the
+ * project's: one per phase, and the Leader's review marks. Only for a read that is whole: a count over part of the rows would be a smaller number
+ * standing in for the real one, so the caller shows the project-wide counts, said not to be the table's, until the read is whole.
+ */
+export function phaseCountsOf(items: readonly LeaderWorkTask[], milestone: string): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const item of items) {
+    if (!matchesMilestone(milestone, item)) continue;
+    counts[item.phase] = (counts[item.phase] ?? 0) + 1;
+    if (item.review) counts[`review_${item.review.decision}`] = (counts[`review_${item.review.decision}`] ?? 0) + 1;
+  }
+  return counts;
 }
 
 /** Filters except the 我的承接 scope, which needs the assignment projections. */
@@ -92,22 +108,70 @@ export function sortTasks(tasks: readonly Task[], sort: TaskSort, projections: R
     .map(entry => entry.task);
 }
 
-/** The short line under a row's title: the task state, and what the chosen sort orders by. */
-export function rowMeta(task: Task, sort: TaskSort, projection: LeaderWorkTask | undefined): string {
+/** What the chosen sort orders a row by, as a few words; "" for the default order (the row's own glyph and chip already say the rest). */
+export function sortKeyText(task: Task, sort: TaskSort, projection: LeaderWorkTask | undefined): string {
   const item = matchingProjection(task, projection);
-  const state = taskStateStatus[task.state].label;
   const open = task.state === "todo" || task.state === "in_progress";
-  const key = (() => {
-    switch (sort) {
-      case "default": return "";
-      case "priority": return !item ? "优先级未读回" : item.plan?.priority ? `P${item.plan.priority}` : "优先级未设";
-      case "due": return !item ? "截止未读回" : item.plan?.dueAt ? `截止 ${taskTimestamp(item.plan.dueAt)}` : "截止未设";
-      case "progress": return item?.latestProgress ? `进展 ${taskTimestamp(item.latestProgress.changedAt)}` : item ? "进展未记录" : "进展未读回";
-      case "created": { const created = item?.timing?.createdAt ?? item?.dates.createdAt; return created ? `创建 ${taskTimestamp(created)}` : "创建时间未读回"; }
-      case "phase": return !open ? "" : item ? `阶段 ${phaseStatus[item.phase].label}` : "阶段未读回";
-    }
-  })();
-  return [state, key].filter(Boolean).join(" · ");
+  switch (sort) {
+    case "default": return "";
+    case "priority": return !item ? "优先级未读回" : item.plan?.priority ? `P${item.plan.priority}` : "优先级未设";
+    case "due": return !item ? "截止未读回" : item.plan?.dueAt ? `截止 ${taskTimestamp(item.plan.dueAt)}` : "截止未设";
+    case "progress": return item?.latestProgress ? `进展 ${taskTimestamp(item.latestProgress.changedAt)}` : item ? "进展未记录" : "进展未读回";
+    case "created": { const created = item?.timing?.createdAt ?? item?.dates.createdAt; return created ? `创建 ${taskTimestamp(created)}` : "创建时间未读回"; }
+    case "phase": return !open ? "" : item ? `阶段 ${phaseStatus[item.phase].label}` : "阶段未读回";
+  }
+}
+
+/** The state word, then what the chosen sort orders by, as one plain line (the rail's rows draw the state as a glyph and a chip instead). */
+export function rowMeta(task: Task, sort: TaskSort, projection: LeaderWorkTask | undefined): string {
+  return [taskStateStatus[task.state].label, sortKeyText(task, sort, projection)].filter(Boolean).join(" · ");
+}
+
+/** The reason the service writes for a schedule's task, which has no milestone by design (the same sentence TaskNow turns into 日程例行). */
+const serviceRoutine = "不属于阶段（日程例行）";
+
+/** Where an open task stands against the milestones, for the label on its row (rail) and in its cell (table). */
+export type MilestoneLabel =
+  | { kind: "stage"; name: string; due: { text: string; title: string } | null }
+  | { kind: "outside"; text: string };
+
+/**
+ * The milestone an open task belongs to with its due date as `MM-DD` (the full date is the title; null when the milestone has none), or, for a task
+ * declared outside every milestone, that it is (例行，不属于里程碑 for a schedule's task). Null for a closed task, for a task whose ownership is not
+ * recorded, for a task without a current projection and for a service that does not send ownership: nothing is guessed.
+ * `dueOf` is the milestone projection's due date for a stage id (undefined where that projection does not list it: the row's own date is used).
+ */
+export function milestoneLabel(task: Pick<Task, "state">, item: LeaderWorkTask | undefined, dueOf: (stageId: string) => string | null | undefined): MilestoneLabel | null {
+  if (!item || (task.state !== "todo" && task.state !== "in_progress")) return null;
+  const ownership = item.stageOwnership;
+  if (ownership?.state === "stage" && item.stage) {
+    const read = dueOf(item.stage.stageId);
+    const due = read === undefined ? item.stage.dueOn : read;
+    return { kind: "stage", name: milestoneName(item.stage, item.stage.deliverable), due: due && /^\d{4}-\d{2}-\d{2}$/.test(due) ? { text: due.slice(5), title: due } : null };
+  }
+  if (ownership?.state === "none") return { kind: "outside", text: ownership.reason?.trim() === serviceRoutine ? "例行，不属于里程碑" : "不属于里程碑" };
+  return null;
+}
+
+/** The one mark on a row's second line in the rail: a state that waits for the reader, else the milestone's due date, else (in words) that it is outside every milestone. */
+export type RowMark =
+  | { kind: "attention"; text: string }
+  | { kind: "due"; text: string; title: string; name: string }
+  | { kind: "outside"; text: string };
+
+/**
+ * What a rail row says first. Only open work with a current projection says anything: a state that waits for the reader (the next responsible party is
+ * this actor: 等你验收, 等你关闭, else 等你处理), else the due date of its milestone when that has one, else that it is outside every milestone. A milestone
+ * without a due date says nothing here (its name is in the task's page and the table).
+ */
+export function rowMark(task: Pick<Task, "state">, item: LeaderWorkTask | undefined, actorId: string, dueOf: (stageId: string) => string | null | undefined): RowMark | null {
+  if (!item || (task.state !== "todo" && task.state !== "in_progress")) return null;
+  const { responsible } = item;
+  if ((responsible.kind === "user" || responsible.kind === "consumer") && !!responsible.id && responsible.id === actorId)
+    return { kind: "attention", text: item.phase === "awaiting_acceptance" ? "等你验收" : item.phase === "awaiting_close" ? "等你关闭" : "等你处理" };
+  const label = milestoneLabel(task, item, dueOf);
+  if (label?.kind === "outside") return label;
+  return label?.kind === "stage" && label.due ? { kind: "due", text: label.due.text, title: label.due.title, name: label.name } : null;
 }
 
 /** Whether a sort orders by projection facts (all of them except the default). */
