@@ -65,6 +65,7 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   assert.equal(await holder.locator('[data-avatar], svg').count() > 0, true);
   const milestone = facts.locator("[data-task-milestone]");
   // The fixture's milestone has a due date (12-02): the card names it and draws the track; the dated cases with exact days are (c) and (c2) below.
+  await milestone.getByText(/定下$/).waitFor(); // the day it was set comes from the stage records, read after the task's own facts
   assert.match(await milestone.innerText(), /首个可用版本[\s\S]*12-02[\s\S]*定下/);
   assert.equal(await milestone.locator('[data-figure="meter"]').getAttribute("class").then(value => /border-dashed/.test(value ?? "")), false, "a due date and a start: a real track");
   const documents = facts.getByRole("region", { name: "关联文档" });
@@ -89,6 +90,7 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   await page.route(`**/work-management/tasks/${tasks.t1.id}`, withDue);
   main = await open(tasks.t1);
   await side(tasks.t1.id).locator("[data-milestone-days='9']").waitFor();
+  await side(tasks.t1.id).locator("[data-task-milestone]").getByText(/定下$/).waitFor();
   assert.match(await side(tasks.t1.id).locator("[data-task-milestone]").innerText(), new RegExp(`${dueOn.slice(5)}[\\s\\S]*定下[\\s\\S]*还有 9 天`));
   assert.match(await side(tasks.t1.id).locator('[data-task-milestone] [data-figure="meter"]').getAttribute("aria-label") ?? "", /定下到 .+ 到期.*还有 9 天/);
   await page.unroute(`**/work-management/tasks/${tasks.t1.id}`, withDue);
