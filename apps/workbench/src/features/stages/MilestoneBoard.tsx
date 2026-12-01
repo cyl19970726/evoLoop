@@ -130,8 +130,6 @@ function Outside({ projectId, projection }: { projectId: string; projection: Sta
   </p>;
 }
 
-/** A phone shows this many milestones, then 还有 N 个 (the rest opens in place). */
-
 function Table({ projectId, projection, deliverables, foldOpen, onFold }: { projectId: string; projection: StageProjection; deliverables?: ReadonlyMap<string, string> | undefined; foldOpen: boolean; onFold(): void }) {
   const { main, folded } = boardRows(projection, deliverables);
   const [moreOpen, setMoreOpen] = React.useState(false);

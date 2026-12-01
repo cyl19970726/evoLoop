@@ -137,6 +137,7 @@ test("task list sort survives opening, Back and reload; documents open beside th
   assert.equal(await selectedAgent.getByRole("button", { name: "绑定智能体" }).isDisabled(), false);
 
   // Sort by priority: written to the address, scoped to all open tasks, and kept across open → Back → reload.
+  await rail.getByRole("button", { name: "筛选与排序", exact: true }).click(); // the sort opens from the rail's tools row
   await page.getByLabel("任务排序").selectOption("priority");
   await rail.getByText(/按优先级排序作用于全部未完成的 2 项/).waitFor();
   assert.deepEqual(await railTitles(), ["乙：待办的任务", "甲：进行中的任务"]);

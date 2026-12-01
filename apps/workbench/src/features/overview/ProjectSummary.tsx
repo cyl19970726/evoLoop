@@ -242,11 +242,12 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   const card = "flex min-w-0 flex-col rounded-xl bg-raised px-4 py-3 border border-border compact:px-5";
   return <>{brief && <React.Suspense fallback={<p className="px-4 py-5 text-small text-muted-foreground compact:px-8 compact:py-7" role="status">正在打开简报…</p>}><BriefReader projectId={projectId} documentId={brief} active={active} /></React.Suspense>}
   <div data-ui="" hidden={!!brief} className={cn("project-overview mx-auto w-full max-w-[980px] flex-col gap-4 px-4 py-3 compact:gap-6 compact:px-8 compact:py-7", brief ? "hidden" : "flex")}>
-    {/* The day leads: 今天, the date in the narrow numerals, the weekday. Phone width keeps the title and the actions on one row. */}
+    {/* The day leads: 今天, the date in the narrow numerals, the weekday. Phone width keeps the title and the actions on one row.
+        The drawing gives this one title 30px (the other pages' titles are the 28px token); a phone keeps the token. */}
     <header className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-3 gap-y-1">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-0.5">
-        <h1 className="m-0 text-title font-semibold text-foreground outline-none" tabIndex={-1}>今天</h1>
-        <span className="font-numeric text-title font-medium tabular-nums text-running" data-today-date={todayKey}>{dotDate(todayKey)}</span>
+        <h1 className="m-0 text-title font-semibold text-foreground outline-none compact:text-[30px]" tabIndex={-1}>今天</h1>
+        <span className="font-numeric text-title font-medium tabular-nums text-running compact:text-[30px]" data-today-date={todayKey}>{dotDate(todayKey)}</span>
         <span className={muted}>{weekdayOf(todayKey)}</span>
       </div>
       <div className="flex shrink-0 items-center gap-3"><LatestReviewLink projectId={projectId} active={active} />
