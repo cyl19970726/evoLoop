@@ -132,7 +132,8 @@ export const scenes = [
   { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], drawerButton: "会话详情", ready: text("从这里开始沟通") },
 
   // 团队 › 职责, 复盘 and 分工讨论; 运行与接入 and 协作回执 open from the account menu.
-  { name: "team-roles", path: p(`roles?role=${roles.dev.id}`), drawer: true, ready: both(heading("功能开发", 1), text("提出依据")) },
+  // 独立验收 is the duty whose trial is past its review date: the page shows the trial as a span of time with the overdue part striped.
+  { name: "team-roles", path: p(`roles?role=${roles.verify.id}`), drawer: true, ready: both(heading("独立验收", 1), text("提出依据")) },
   { name: "team-runtime", path: p("runtime"), drawer: true, ready: both(heading("运行与接入"), text("受管智能体")) },
   { name: "team-discussions", path: p("discussions"), drawer: true, ready: heading("分工讨论") },
   { name: "team-reviews", path: p("reviews"), ready: both(heading("组织复盘"), text(docs.review.title)) },

@@ -21,7 +21,7 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
-  const { token, projectId, agentKey } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
+  const { token, projectId, agentKey, roles } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const root = `/p/${projectId}`;
@@ -149,6 +149,30 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     await closeDrawer(page, width);
 
     assert.deepEqual(errors, [], `${width}: no page error`);
+    await context.close();
+  }
+
+  // 8. 职责: each duty in its colour with where its trial stands; a trial past its review date is drawn as a span with the overdue part striped.
+  {
+    const { page, context, errors } = await open(1440, 900, `${root}/roles?role=${roles.verify.id}`);
+    await page.getByRole("heading", { name: "独立验收", exact: true, level: 1 }).waitFor({ state: "attached" });
+    const directory = page.getByRole("navigation", { name: "职责目录" });
+    assert.deepEqual(await directory.locator("a:has([data-role-trial])").evaluateAll((rows: HTMLElement[]) => rows.map(row => `${row.querySelector("span.truncate")?.textContent}:${row.querySelector("[data-role-trial]")?.getAttribute("data-role-trial")}`)),
+      ["功能开发:active", "独立验收:due", "体验设计:trial", "统筹:active", "文档整理:other"]);
+    assert.equal(await directory.locator("[data-role-trial=due]").innerText(), "待回看");
+    assert.equal(await directory.locator("[data-role-trial=due]").getAttribute("data-tone"), "overdue", "待回看 is striped, so it does not rest on colour");
+    const panel = page.getByRole("complementary", { name: "右栏" });
+    const bar = panel.locator("[data-trial-bar]");
+    assert.equal(await bar.getAttribute("data-trial-bar"), "due");
+    assert.match(await bar.locator("[role=img]").getAttribute("aria-label") ?? "", /^试行从 10-25 开始，回看日 11-08，已过 2 天/);
+    assert.equal(await bar.locator("[data-tone=overdue]").count(), 1, "the part past the review date is its own striped stretch");
+    assert.match(await panel.locator("[data-role-overdue]").innerText(), /回看日已过 2 天，还没有回看记录/);
+    // A duty that is not on trial has no bar: nothing is drawn for dates it does not have.
+    await directory.getByRole("link", { name: /功能开发/ }).click();
+    await page.getByRole("heading", { name: "功能开发", exact: true, level: 1 }).waitFor({ state: "attached" });
+    assert.equal(await panel.locator("[data-trial-bar]").count(), 0);
+    assert.equal(await panel.locator("[data-role-overdue]").count(), 0);
+    assert.deepEqual(errors, []);
     await context.close();
   }
 
