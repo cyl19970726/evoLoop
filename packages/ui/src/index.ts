@@ -10,7 +10,7 @@ export { ListRow, CollapsibleRow, type ListRowProps, type CollapsibleRowProps } 
 export {
   Tabs, TabsList, TabsTrigger, TabsContent,
   TooltipProvider, Tooltip, TooltipTrigger, TooltipContent,
-  DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuSeparator,
+  DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSegmented, DropdownMenuSegment,
   HoverCard, HoverCardTrigger, HoverCardContent,
   Dialog, DialogTrigger, DialogClose, DialogContent, DialogTitle, DialogDescription, DialogFooter, ConfirmDialog, type ConfirmDialogProps,
   Sheet, SheetTrigger, SheetClose, SheetContent, SheetTitle, SheetDescription,

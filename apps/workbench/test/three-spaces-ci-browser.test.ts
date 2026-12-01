@@ -121,8 +121,9 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       await page.getByRole("button", { name: width < 760 ? "我的：账号与设置" : "设置与账号" }).click();
       const menu = page.getByRole("menu");
       await menu.getByRole("menuitem", { name: "项目设置" }).waitFor();
-      assert.deepEqual(await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => item.textContent?.trim()).slice(0, 4)), ["项目设置", "运行与接入", "微信连接", "协作回执"], `${width}: the account menu's pages`);
-      assert.equal(await menu.getByRole("menuitem", { name: /仓库规范|结果未知的操作/ }).count(), 0);
+      // Each entry is its name after a coloured tile; some end with a reading (项目设置: 含仓库规范, 运行与接入: the runtime's state), so the name is read from its own span.
+      assert.deepEqual(await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => (item.querySelector("[data-menu-label]") ?? item).textContent?.trim()).slice(0, 4)), ["项目设置", "运行与接入", "微信连接", "协作回执"], `${width}: the account menu's pages`);
+      assert.equal(await menu.getByRole("menuitem", { name: /^(仓库规范|结果未知的操作)/ }).count(), 0);
       await menu.locator("[data-menu-version]").getByText(/构建/).waitFor(); // read when the menu opens
       assert.match(await menu.locator("[data-menu-version]").innerText(), /^线上版本\s*00000000 · 构建 /, `${width}: 线上版本 is in the menu, with the commit and build time on the entry`);
       assert.equal(await menu.locator("[aria-current=page]").count(), 0, `${width}: no menu page is marked while the reader is on a page of a space`);
@@ -185,7 +186,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     // On a page of the account menu no space entry is lit, so the menu marks the page; 线上版本 (step 5) opens its part of 项目设置 and brings it into view.
     await settings.page.getByRole("button", { name: "设置与账号" }).click();
     const settingsMenu = settings.page.getByRole("menu");
-    assert.deepEqual(await settingsMenu.locator("[role=menuitem][aria-current=page]").allInnerTexts(), ["项目设置"], "the menu marks the page the reader is on");
+    assert.deepEqual(await settingsMenu.locator("[role=menuitem][aria-current=page] [data-menu-label]").allInnerTexts(), ["项目设置"], "the menu marks the page the reader is on");
     await settingsMenu.locator("[data-menu-version]").click();
     await settings.page.waitForFunction(() => { const top = document.getElementById("settings-version")?.getBoundingClientRect().top ?? 9999; return location.hash === "#settings-version" && top >= 0 && top < innerHeight / 2; });
     assert.match(await settings.page.locator("[data-settings-version]").innerText(), /源码提交[\s\S]*构建时间[\s\S]*启动时间[\s\S]*不是发布时间/);

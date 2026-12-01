@@ -1,0 +1,182 @@
+// Built-app regression for the shared frame as the direction-E drawings draw it (TodayE / TeamE / SettingsE / MobileE, docs/frontend/layout.md):
+// the selected space is the inverted tile with its hanging count badge, the work panel is a sheet laid 8px below the rails with an 18px
+// top-left corner and top lines, the inner rail's selected row is the card ground with a strong inner outline, the settings menu has its
+// coloured tiles, its head, the segmented 外观 (keyboard included) and a real reading of the runtime in each of its states, and the phone's
+// tab bar marks its space with the short glowing bar. Over the screenshot fixture, in both palettes where colour is checked.
+// Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+const dist = resolve(import.meta.dirname, "../dist");
+const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
+const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
+
+test("the shared frame follows the drawings: inverted space tile, panel sheet, outlined rail row, settings menu, phone tab bar", { skip }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { token, projectId } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const root = `/p/${projectId}`;
+  const open = async (width: number, height: number, path: string, options: { theme?: "light" | "dark"; runtime?: "ok" | "down" | "failed" | "slow" } = {}) => {
+    const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+    if (options.theme) await context.addInitScript((value: string) => { try { localStorage.setItem("evoloop.theme", value); } catch { /* default */ } }, options.theme);
+    const page = await context.newPage();
+    const errors: string[] = []; page.on("pageerror", (e: Error) => errors.push(e.message));
+    if (options.runtime) await page.route(/\/api\/projects\/[^/]+\/runtime(\?.*)?$/, async (route: any) => {
+      if (options.runtime === "failed") return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "UNAVAILABLE", message: "down" } }) });
+      if (options.runtime === "slow") return; // never answered: the menu says it is still reading
+      const body = { available: options.runtime === "ok", error: options.runtime === "ok" ? null : "执行服务未连接", allowedCwds: [], grants: [], faults: [] };
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    });
+    await page.goto(`${fixture.base}${path}`);
+    await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await page.locator("main").waitFor({ timeout: 30000 });
+    await page.waitForTimeout(600);
+    return { page, context, errors };
+  };
+  // A token's value as the browser resolves it, as rgb(), to compare with computed colours.
+  const tokenColor = (page: any, name: string) => page.evaluate((variable: string) => {
+    const probe = document.createElement("span"); probe.style.color = `var(${variable})`; document.body.append(probe);
+    const value = getComputedStyle(probe).color; probe.remove(); return value;
+  }, name);
+
+  // 1. Wide, both palettes: the selected space, its badge, the panel sheet, the rail's selected row, the switcher and the account row.
+  for (const theme of ["dark", "light"] as const) {
+    const { page, context, errors } = await open(1440, 900, `${root}/arrangement`, { theme });
+    const label = `1440 ${theme}`;
+    const rail = page.locator("[data-shell=rail]");
+    const selected = rail.locator("a[aria-current=page]");
+    const tile = await selected.evaluate((element: Element) => { const style = getComputedStyle(element); return { bg: style.backgroundColor, color: style.color, weight: style.fontWeight, height: element.getBoundingClientRect().height }; });
+    assert.equal(tile.bg, await tokenColor(page, "--ink"), `${label}: the selected space is a solid tile in the ink colour`);
+    assert.equal(tile.color, await tokenColor(page, "--on-ink"), `${label}: its words and icon are the shell colour`);
+    assert.equal(tile.height, 56, `${label}: the tile is 56px tall as drawn`);
+    const other = rail.locator("a[data-rail-space]:not([aria-current])").first();
+    assert.equal(await other.evaluate((element: Element) => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)", `${label}: the other spaces have no ground`);
+    assert.equal(await rail.locator("[data-space-icon=work] g[fill-opacity]").count(), 1, `${label}: the space icons carry their faint fill`);
+    const badge = await rail.locator("a[data-rail-space]").first().locator("[data-count-variant=badge]").evaluate((element: Element) => {
+      const box = element.getBoundingClientRect(), tileBox = element.closest("a")!.getBoundingClientRect(), style = getComputedStyle(element);
+      return { height: box.height, shadow: style.boxShadow, family: style.fontFamily, right: box.right - tileBox.right, top: box.top - tileBox.top };
+    });
+    assert.equal(badge.height, 19, `${label}: the badge is 19px`);
+    assert.match(badge.shadow, /0px 0px 0px 2px/, `${label}: the badge is ringed in the shell colour (${badge.shadow})`);
+    assert.match(badge.family, /Barlow Semi Condensed/, `${label}: the badge's number is in the narrow numerals`);
+    assert.ok(badge.right >= 0 && badge.top <= 0.5, `${label}: the badge hangs at the tile's top-right corner (right ${badge.right}, top ${badge.top})`);
+
+    const main = page.locator("#workspace-main");
+    const sheet = await main.evaluate((element: Element) => { const style = getComputedStyle(element); return { radius: style.borderTopLeftRadius, top: style.borderTopWidth, left: style.borderLeftWidth, overflow: style.overflow, y: element.getBoundingClientRect().top }; });
+    assert.deepEqual({ radius: sheet.radius, top: sheet.top, left: sheet.left, y: sheet.y }, { radius: "18px", top: "1px", left: "1px", y: 8 }, `${label}: the centre is a sheet 8px below the rails, with its top and left line and an 18px corner`);
+    assert.equal(sheet.overflow, "clip", `${label}: the corner clips without making the centre a scroll container`);
+    const column = page.getByRole("complementary", { name: "右栏" });
+    assert.equal(await column.evaluate((element: Element) => getComputedStyle(element).borderTopWidth), "1px", `${label}: the right column has its top line`);
+    assert.equal(await column.locator("[data-panel-head=quiet]").count(), 1, `${label}: with only its own facts the column's head is the quiet row`);
+    assert.equal(await column.getByRole("tab").count(), 0, `${label}: no tab pill for 信息 alone`);
+    // The window still scrolls the centre.
+    await page.evaluate(() => window.scrollTo(0, 400)); await page.waitForTimeout(100);
+    assert.ok(await page.evaluate(() => window.scrollY) > 0, `${label}: the window scrolls the centre`);
+    assert.equal(await column.evaluate((element: Element) => Math.round(element.getBoundingClientRect().top)), 8, `${label}: the right column stays in place while the centre scrolls`);
+    await page.evaluate(() => window.scrollTo(0, 0));
+
+    const row = page.locator("aside[aria-label=项目导航] a[aria-current=page]").first();
+    const outline = await row.evaluate((element: Element) => { const style = getComputedStyle(element); return { bg: style.backgroundColor, shadow: style.boxShadow, weight: style.fontWeight }; });
+    assert.equal(outline.bg, await tokenColor(page, "--surface-raised"), `${label}: the inner rail's selected row is the card ground`);
+    assert.match(outline.shadow, /0px 0px 0px 1px inset$/, `${label}: with a 1px inner outline (${outline.shadow})`);
+    assert.ok(outline.shadow.startsWith(await tokenColor(page, "--border-strong")), `${label}: the outline is the strong line`);
+    assert.equal(outline.weight, "600");
+
+    const mark = page.locator("[data-project-mark]");
+    const markBox = await mark.evaluate((element: Element) => ({ width: element.getBoundingClientRect().width, radius: getComputedStyle(element).borderTopLeftRadius, tone: element.getAttribute("data-tone") }));
+    assert.deepEqual(markBox, { width: 32, radius: "10px", tone: "blue" }, `${label}: the project's mark is a 32px rounded square in the blue tone`);
+    const account = page.locator("[data-account-row]");
+    assert.equal(await account.locator("[data-account-role]").innerText(), "项目管理", `${label}: one short line under the name`);
+    assert.match(await account.getAttribute("title"), /可写：任务、文档、Session、项目管理/, `${label}: the full permissions stay in the row's title`);
+    assert.equal(await account.getByRole("button", { name: "设置与账号" }).locator("[data-icon=sliders]").count(), 1, `${label}: the settings button is the sliders icon`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // 2. The settings menu: 300px, the head, a coloured tile on every entry, the trailing readings, and 外观 as one segmented control.
+  {
+    const { page, context, errors } = await open(1440, 900, `${root}/arrangement`, { runtime: "ok" });
+    await page.getByRole("button", { name: "设置与账号" }).click();
+    const menu = page.getByRole("menu");
+    await menu.getByRole("menuitem", { name: /^项目设置/ }).waitFor();
+    await page.waitForTimeout(400); // the menu grows in (zoom-in); measure it once it stands still
+    assert.equal(await menu.evaluate((element: Element) => Math.round(element.getBoundingClientRect().width)), 300, "the menu is 300px wide");
+    assert.equal(await menu.evaluate((element: Element) => getComputedStyle(element).borderTopLeftRadius), "14px");
+    const head = menu.locator("[data-menu-head]");
+    assert.equal(await head.locator("span[aria-hidden=true]").first().evaluate((element: Element) => element.getBoundingClientRect().width), 40, "the head has a 40px avatar");
+    assert.match(await head.innerText(), /zhang-reviewer\s*项目管理，工作台改版\s*可写：任务、文档、Session、项目管理/, "the head: name, role with the project, and the full permissions");
+    const tiles = await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => {
+      const tile = item.querySelector("[data-tone]");
+      return `${(item.querySelector("[data-menu-label]") ?? item).textContent?.trim()}:${tile?.getAttribute("data-tone")}:${tile?.querySelector("svg")?.getAttribute("data-icon")}:${tile ? Math.round(tile.getBoundingClientRect().width) : 0}`;
+    }));
+    assert.deepEqual(tiles, ["项目设置:blue:sliders:28", "运行与接入:teal:plug:28", "微信连接:green:chats:28", "协作回执:violet:receipt:28", "线上版本:amber:tag:28", "切换项目:idle:swap:28", "退出:rose:sign-out:28"], "every entry has its coloured tile");
+    const heights = await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => Math.round(item.getBoundingClientRect().height)));
+    assert.ok(heights.every((height: number) => height >= 44), `rows are about 44px (${heights.join(", ")})`);
+    assert.match(await menu.getByRole("menuitem", { name: /^项目设置/ }).innerText(), /含仓库规范/);
+    await menu.locator("[data-runtime-reading=ok]").waitFor();
+    assert.match(await menu.locator("[data-runtime-reading]").innerText(), /运行正常/, "the runtime's state is read when the menu opens");
+    const group = menu.getByRole("group", { name: "外观" });
+    assert.deepEqual(await group.getByRole("menuitemradio").evaluateAll((items: Element[]) => items.map(item => `${item.textContent}:${item.getAttribute("aria-checked")}`)),
+      ["跟随系统:false", "浅色:false", "深色:true"], "外观 is one group of three radio choices, 深色 chosen");
+    const sameRow = await group.getByRole("menuitemradio").evaluateAll((items: Element[]) => new Set(items.map(item => Math.round(item.getBoundingClientRect().top))).size);
+    assert.equal(sameRow, 1, "the three parts sit in one row");
+    // By keyboard: from the last entry, up past 切换项目 to 浅色, Enter chooses it.
+    const trail: string[] = [];
+    for (const key of ["End", "ArrowUp", "ArrowUp", "ArrowUp"]) { await page.keyboard.press(key); await page.waitForTimeout(50); trail.push(await page.evaluate(() => document.activeElement?.textContent ?? "")); }
+    assert.deepEqual(trail, ["退出", "切换项目", "深色", "浅色"], "the arrow keys move through the segments as through the other entries");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.documentElement.dataset.theme !== "dark");
+    assert.equal(await page.evaluate(() => localStorage.getItem("evoloop.theme")), "light", "Enter on 浅色 switches the theme and keeps it");
+    await page.getByRole("button", { name: "设置与账号" }).click();
+    assert.equal(await page.getByRole("menuitemradio", { name: "浅色" }).getAttribute("aria-checked"), "true");
+    // The entry of the page the reader is on stays marked.
+    await page.getByRole("menuitem", { name: /^运行与接入/ }).click();
+    await page.getByRole("heading", { name: "运行与接入", exact: true }).waitFor({ state: "attached" });
+    await page.getByRole("button", { name: "设置与账号" }).click();
+    assert.equal(await page.getByRole("menu").locator("[aria-current=page] [data-menu-label]").innerText(), "运行与接入");
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // 3. The runtime reading's other states: not connected, a failed read, and a read still under way; never 运行正常 by default.
+  for (const [runtime, state, words] of [["down", "down", /未接通/], ["failed", "failed", /状态读取失败/], ["slow", "reading", /正在读取/]] as const) {
+    const { page, context } = await open(1440, 900, `${root}/arrangement`, { runtime });
+    await page.getByRole("button", { name: "设置与账号" }).click();
+    const reading = page.getByRole("menu").locator(`[data-runtime-reading=${state}]`);
+    await reading.waitFor({ timeout: 10000 });
+    assert.match(await reading.innerText(), words, `${runtime}: the reading says so`);
+    assert.doesNotMatch(await reading.innerText(), /运行正常/);
+    await context.close();
+  }
+
+  // 4. The phone: the selected tab is the short glowing blue bar and bright heavier words, not a block; 我的 is the person line icon.
+  {
+    const { page, context, errors } = await open(390, 844, root);
+    const tabs = page.locator("[data-shell=tabs]");
+    const current = tabs.locator("a[aria-current=page]");
+    const look = await current.evaluate((element: Element) => {
+      const style = getComputedStyle(element), bar = getComputedStyle(element, "::before");
+      return { bg: style.backgroundColor, weight: style.fontWeight, color: style.color, bar: { width: bar.width, height: bar.height, bg: bar.backgroundColor, shadow: bar.boxShadow, top: bar.top } };
+    });
+    assert.equal(look.bg, "rgba(0, 0, 0, 0)", "the selected tab has no block behind it");
+    assert.equal(look.weight, "600");
+    assert.equal(look.color, await tokenColor(page, "--text"));
+    assert.deepEqual({ width: look.bar.width, height: look.bar.height, top: look.bar.top }, { width: "28px", height: "3px", top: "0px" }, "a 28×3 bar at the top");
+    assert.equal(look.bar.bg, await tokenColor(page, "--running"), "the bar is the running blue");
+    assert.match(look.bar.shadow, /10px/, "and it glows");
+    assert.equal(await tabs.getByRole("button", { name: "我的：账号与设置" }).locator("[data-icon=person]").count(), 1, "我的 is the person line icon");
+    // The top bar names the page once; the project's name lives in the drawer.
+    const bar = page.locator("[data-shell=mobile-header]");
+    assert.equal((await bar.innerText()).trim(), "今天", "the top bar says the page's name once");
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+});
