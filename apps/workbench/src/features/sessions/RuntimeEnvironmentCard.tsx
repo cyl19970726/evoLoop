@@ -1,10 +1,11 @@
 // 运行环境 in the agent's right column (docs/frontend/pages/sessions.md 右栏): “它在用什么跑”. One main line (runtime ·
 // model · reasoning effort, each marked actual or target), a tag only when a target is not yet what runs, the permission
 // and skills as small chips, the adjust button at the top right, and every revision fact folded into 配置记录.
-// Explanations appear only when they apply. Values come from the same reads as before; only the layout changed.
+// Explanations appear only when they apply. Values come from the same reads as before; only the layout changed. It sits below
+// the cards the design drawing shows, as a card of the same kind.
 import type { ReactNode } from "react";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
-import { Badge, StatusTag } from "@evoloop/ui";
+import { Badge, Icon, StatusTag } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { FactList } from "../../shared/ui/PageParts";
@@ -12,8 +13,8 @@ import { href } from "../../shared/ui/shared";
 import { environmentRows, runtimeEnvironment, type EnvironmentValue } from "./environmentPresentation";
 import { permissionLabel, type RecoveryRead } from "./recoveryPresentation";
 import { useModelControl, type ModelControl } from "./SessionModelControl";
+import { panelCard, panelCardHeading } from "./panelCard";
 
-const card = "flex min-w-0 flex-col gap-1.5 border-t border-border px-0 py-2.5";
 const chip = "inline-flex max-w-full items-center py-0.5 text-caption text-text-secondary [overflow-wrap:anywhere]";
 
 interface Props {
@@ -56,9 +57,9 @@ function RuntimeEnvironmentView({ context, session, recovery, configuredModel, a
     : [...(control?.recordRows ?? []),
       ["执行权限", profile ? permissionLabel(profile.revision.sandbox, profile.revision.approvalPolicy) : recovery.status === "loading" ? "正在读取" : "未读到"]];
   record.push(["实际运行模型（最近一轮原生报告）", actualModel ? modelLabelOf(String(actualModel)) : "未记录（还没有任何一轮报告过实际模型，不用配置值代替）"]);
-  return <section aria-label="运行环境" className={`session-runtime-environment ${session.kind === "owned" ? "session-model-control " : ""}${card}`}>
+  return <section aria-label="运行环境" className={`session-runtime-environment ${session.kind === "owned" ? "session-model-control " : ""}${panelCard}`}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-      <h2 className="text-label font-semibold text-foreground">运行环境</h2>
+      <h2 className={panelCardHeading}><Icon name="sliders" size={16} />运行环境</h2>
       {control?.button}
     </div>
     {/* While a new target waits, the line is labelled 现在 so “已确认” is not read as the new target in the tag below. */}
