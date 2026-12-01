@@ -148,7 +148,7 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     </div>
     {searchOpen && <label className="mb-1 flex h-9 items-center gap-2 rounded-md bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
       <Search size={14} aria-hidden="true" />
-      <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} autoFocus={searchShown} className="w-full bg-transparent text-foreground outline-none max-compact:text-[16px]" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
+      <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} autoFocus={searchShown} className="w-full bg-transparent text-foreground outline-none max-compact:text-body" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
         pages: { current: 1, historical: 1, unclassified: 1 },
       }))} />
     </label>}

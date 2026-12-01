@@ -129,7 +129,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
         }} />
       <IconButton compact label="重新读取列表" icon={<RefreshCw size={15} />} onClick={list.reread} />
     </div>
-    {searchOpen && <Input type="search" aria-label="搜索任务" placeholder="搜索标题或负责职责…" value={view.query} autoFocus={searchShown && !view.query} onChange={event => onView({ query: event.target.value })} className="h-8 text-label max-compact:text-[16px]" />}
+    {searchOpen && <Input type="search" aria-label="搜索任务" placeholder="搜索标题或负责职责…" value={view.query} autoFocus={searchShown && !view.query} onChange={event => onView({ query: event.target.value })} className="h-8 text-label max-compact:text-body" />}
     {/* 任务范围 as a segmented control (the drawing's `.seg`): the two scopes the address keeps (`scope=mine`). */}
     <div role="group" aria-label="任务范围" className="grid grid-cols-2 gap-1 rounded-lg bg-field p-1">
       {(["all", "mine"] as const).map(scope => <Button key={scope} size="compact" variant="ghost" aria-pressed={view.scope === scope}

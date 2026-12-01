@@ -114,6 +114,7 @@
   --font-body: 16px;
   --font-heading: 20px;
   --font-title: 28px;
+  --font-display: 30px;  /* 今天's title and date on a wide screen (the drawing TodayE); no other page uses it */
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-strong: 600;

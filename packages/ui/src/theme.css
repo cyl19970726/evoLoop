@@ -64,6 +64,7 @@
   --text-body: var(--font-body);
   --text-heading: var(--font-heading);
   --text-title: var(--font-title);
+  --text-display: var(--font-display);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
   --font-numeric: var(--font-numeric);

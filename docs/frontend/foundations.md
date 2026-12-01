@@ -91,6 +91,7 @@
 | `font-body` | 16px | 正文阅读（行高 `leading-reading` 1.8）：Markdown 正文、文档、智能体的回复和输入框自己写 `text-body` |
 | `font-heading` | 20px | 页头标题、区块标题 |
 | `font-title` | 28px | 对象标题（任务、文档、交付），每页一个 |
+| `font-display` | 30px | “今天”页的标题和日期（画稿 TodayE），宽屏上只此一处 |
 
 - 界面基准字号是 14px（画稿的基准：内层栏行 14px、行高 38px，说明 12px，区块标题 15px，对话与阅读 16px）。它设在 `body` 上，不改 `html` 的根字号，所以按 rem 写的间距和尺寸不变。
 - 字体：系统中文无衬线（`-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`）；代码、命令、技能名用等宽字体。
