@@ -62,7 +62,7 @@ test("one 新建任务 action, one name per level, one 文档 / 知识 switch, t
       if (width >= 1100) assert.equal(switches, 0, `${width} ${name}: the rail has no second 文档/知识 switch`); else assert.ok(switches <= 1, `${width} ${name}: at most one 文档/知识 switch in the page (${switches})`);
       if (width >= 1100) {
         const nav = page.getByRole("navigation", { name: "工作分区" });
-        assert.deepEqual(await nav.locator("> ul > li > a").evaluateAll(links => links.map(link => link.textContent?.trim())), ["任务", "文档", "知识空间", "日程"], `${width} ${name}: 工作's sections`);
+        assert.deepEqual(await nav.locator("> ul > li > a").evaluateAll(links => links.map(link => { const copy = link.cloneNode(true) as HTMLElement; copy.querySelector("[data-section-count]")?.remove(); return copy.textContent?.trim(); })), ["任务", "文档", "知识空间", "日程"], `${width} ${name}: 工作's sections (the quiet count at the end of 任务 is not part of its name)`);
         assert.equal(await nav.getByRole("link", { name: "过程文档" }).count(), 0, `${width} ${name}: 文档 is one entry, not 文档与知识 with children`);
       }
       if (shots) await page.screenshot({ path: `${shots}/${name}-${width}.png` });

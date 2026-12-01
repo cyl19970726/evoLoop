@@ -6,16 +6,15 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import type { Task } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { api, errorDiagnostic, errorText } from "../../shared/api";
-import { appendLeaderWorkPage } from "../../shared/leaderWorkLoad";
 import { queryKeys, useProjectPages, useProjectQuery } from "../../shared/query";
 import { visibleWorkGroups, type WorkTaskStatus } from "../../shared/workStatusPresentation";
 import { isMyCurrentWork, matchingProjection, type TaskListView } from "./taskExperience";
+import { indexItemLimit, readProjectionIndex } from "./taskIndexRead";
 import { isMine, matchesFilters, matchesMilestone, matchesPhase, sortTasks, sortUsesProjection, taskOfProjection } from "./taskListModel";
 
 const pageLimit = 50;
 const autoPageLimit = 10;
 const autoItemLimit = 500;
-const indexItemLimit = 500;
 const partialStatusDiagnostic = "接口未返回全部已载入任务的工作进度。";
 
 export interface StatusProblem { kind: "unavailable" | "partial"; diagnostic: string }
@@ -23,22 +22,6 @@ export interface ProjectionIndex {
   first: LeaderWorkPage<LeaderWorkTask> | null; items: Record<string, LeaderWorkTask>; complete: boolean; error: string; loading: boolean;
   /** More open work exists than was read; readMore() reads the next 500 rows. */
   truncated: boolean; reading: boolean; readMore(): void;
-}
-
-/** The current-work index for open tasks, read up to 500 rows. A partial read never becomes "nobody is assigned". */
-async function readProjectionIndex(projectId: string, limit: number): Promise<{ first: LeaderWorkPage<LeaderWorkTask>; page: LeaderWorkPage<LeaderWorkTask>; problem: string }> {
-  const client = api();
-  const first = await client.leaderWork(projectId, "tasks") as LeaderWorkPage<LeaderWorkTask>;
-  let page = first, problem = "";
-  const seen = new Set<string>();
-  try {
-    while (page.nextCursor && page.items.length < limit) {
-      if (seen.has(page.nextCursor)) throw new Error("当前工作分页游标重复");
-      seen.add(page.nextCursor);
-      page = appendLeaderWorkPage(page, await client.leaderWork(projectId, "tasks", page.nextCursor) as LeaderWorkPage<LeaderWorkTask>);
-    }
-  } catch (cause) { problem = errorText(cause); }
-  return { first, page, problem };
 }
 
 export function useTaskList(projectId: string, view: TaskListView, actorId: string, active: boolean, options: { projectionsFor?: "filtered" | "none"; extraIds?: string[] } = {}) {

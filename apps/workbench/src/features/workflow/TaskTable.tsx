@@ -7,7 +7,7 @@ import React from "react";
 import { useQueries } from "@tanstack/react-query";
 import type { Task, TaskAttentionItem } from "@evoloop/contracts";
 import { ArrowUpRight, Columns3, RefreshCw } from "lucide-react";
-import { Button, Checkbox, EmptyState, ErrorState, IconButton, LoadingState, StatusTag, cn } from "@evoloop/ui";
+import { Button, Checkbox, Chip, EmptyState, ErrorState, Icon, IconButton, LoadingState, StatusTag, cn } from "@evoloop/ui";
 import { ApiError, api, errorText, request } from "../../shared/api";
 import { isRoleOwnerId, readOwnerRole } from "../../shared/ownerRole";
 import { queryKeys, useProjectQuery } from "../../shared/query";
@@ -17,9 +17,10 @@ import { cognitionSummary, businessNextStep } from "../../shared/workStatusPrese
 import { waitingText, workItemNextStep } from "../../shared/workPresentation";
 import { href } from "../../shared/ui/shared";
 import { sessionHref } from "../sessions";
+import { StageLabel } from "../stages";
 import { PhaseCounts, ReconciliationDetails, useAgentNames, type AgentNameState } from "./TaskReconciliation";
 import { emptyListText, ListFooter, TaskListNotices } from "./TaskRail";
-import { stateFilterLabels } from "./taskListModel";
+import { milestoneLabel, phaseCountsOf, stateFilterLabels } from "./taskListModel";
 import { assignmentSessionKey, assignmentStatusLabel, isClosedTask, matchingProjection, type TaskListView } from "./taskExperience";
 import { legacyDecisionLabel, taskNextStep } from "./taskListPresentation";
 import { tableOrigin } from "./taskOrigin";
@@ -57,15 +58,19 @@ async function readAttention(projectId: string) {
   return { items, complete: !cursor };
 }
 
-export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase, linkFor, stacked = false, actorId }: {
+export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase, linkFor, dueOf, stacked = false, actorId }: {
   projectId: string; list: TaskListRead; view: TaskListView; selectedId: string | null; onSelect(taskId: string): void; onPhase(phase: string): void;
   linkFor(taskId: string, tab?: string): string; stacked?: boolean; actorId?: string;
+  /** The milestone projection's due date of a stage (undefined while unread): the milestone label on each row. */
+  dueOf(stageId: string): string | null | undefined;
 }) {
   const [chosenColumns, setColumns] = React.useState(readColumns);
   // The compact list has one column; the added columns come back with the table.
   const columns = stacked ? { responsibility: false, nextAction: false, delivery: false, revision: false } : chosenColumns;
   React.useEffect(() => { try { localStorage.setItem(columnsKey, JSON.stringify(chosenColumns)); } catch { /* a display preference */ } }, [chosenColumns]);
   const rows = list.visible;
+  // With a milestone chosen the header counts only that milestone's open work, when the open work was read whole; otherwise they are the project's, and say so.
+  const byMilestone = view.filter === "open" && view.milestone && list.index.complete ? phaseCountsOf(Object.values(list.index.items), view.milestone) : null;
   const owners = [...new Set(rows.map(task => task.owner).filter(isRoleOwnerId))];
   const ownerReads = useQueries({ queries: owners.map(owner => ({
     queryKey: queryKeys.project(projectId, "roles", owner),
@@ -96,8 +101,9 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
   ];
   const roleNames = Object.fromEntries(Object.entries(ownerNames).map(([id, value]) => [id, value.title]));
   return <div className="flex flex-col gap-4">
-    <PhaseCounts counts={list.index.first?.counts} selected={view.phase} onSelect={onPhase} />
+    <PhaseCounts counts={byMilestone ?? list.index.first?.counts} {...byMilestone ? { label: "对账阶段计数（只算所选里程碑）" } : {}} selected={view.phase} onSelect={onPhase} />
     {view.filter !== "open" && <p className="-mt-2 text-caption text-muted-foreground" data-count-scope="">上面的数字是全部未关闭工作的各阶段计数，点一个会回到“未完成”并只看这个阶段；它不是下面这张“{stateFilterLabels[view.filter] ?? view.filter}”表的计数。</p>}
+    {view.filter === "open" && view.milestone && !byMilestone && <p className="-mt-2 text-caption text-muted-foreground" data-count-scope="milestone">上面的数字是全部未关闭工作的各阶段计数；{list.index.loading ? "正在读取全部未完成的工作，" : "未完成的工作没有读全，"}不能只算{view.milestone === "none" ? "不属于里程碑的" : "所选里程碑的"}，它们不是下面这张表的计数。</p>}
     <TaskListNotices list={list} query={view.query.trim()} />
     {attention.error && <p role="status" className="text-caption text-muted-foreground">关注项暂不可读：{errorText(attention.error)}</p>}
     {attention.data && !attention.data.complete && <p role="status" className="text-caption text-muted-foreground">关注项超过当前已读范围；未显示的任务仍需打开核对。</p>}
@@ -131,7 +137,7 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
             {group.label} · {group.tasks.length} 项已载入{group.note && <span className="ml-2 font-normal">{group.note}</span>}</th></tr>}
           {group.tasks.map(task => <TableRow key={task.id} task={task} list={list} projectId={projectId}
             selected={task.id === selectedId} onSelect={onSelect} linkFor={linkFor} columns={columns} owner={ownerNames[task.owner]}
-            agents={agents} attention={attention.data?.items ?? []} timing={timings[rows.indexOf(task)]} stacked={stacked} actorId={actorId} />)}
+            agents={agents} attention={attention.data?.items ?? []} timing={timings[rows.indexOf(task)]} stacked={stacked} actorId={actorId} dueOf={dueOf} />)}
         </tbody>)}
       </table>
     </div>}
@@ -146,11 +152,11 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
   </div>;
 }
 
-function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns, owner, agents, attention, timing, stacked, actorId }: {
+function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns, owner, agents, attention, timing, stacked, actorId, dueOf }: {
   task: Task; list: TaskListRead; projectId: string; selected: boolean; onSelect(id: string): void; linkFor(taskId: string, tab?: string): string;
   actorId?: string | undefined;
   columns: Record<OptionalColumn, boolean>; owner: { title?: string; error?: string; pending?: boolean } | undefined;
-  agents: Record<string, AgentNameState>; attention: TaskAttentionItem[];
+  agents: Record<string, AgentNameState>; attention: TaskAttentionItem[]; dueOf(stageId: string): string | null | undefined;
   timing: { data?: Awaited<ReturnType<ReturnType<typeof api>["taskTiming"]>>; error: unknown } | undefined; stacked: boolean;
 }) {
   const status = list.statuses[task.id];
@@ -176,7 +182,11 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
   const short = key ? agents[key]?.short : undefined;
   const shortText = short ? `标识 ${short} · ` : "";
   const unassigned = !projection ? "承接尚未读回" : closed ? "无当前分派" : "待具体承接";
+  const milestone = milestoneLabel(task, projection, dueOf);
   const notes = <div className="mt-0.5 flex flex-col gap-0.5 text-caption text-muted-foreground">
+    {milestone?.kind === "stage" && <Chip tone="blue" icon={<Icon name="flag" />} className="self-start" data-task-milestone="stage" title={`里程碑：${milestone.name}${milestone.due ? `，到期日 ${milestone.due.title}` : "，没有到期日"}`}>
+      <StageLabel name={milestone.name} due={milestone.due} /></Chip>}
+    {milestone?.kind === "outside" && <span data-task-milestone="outside">{milestone.text}</span>}
     {pending && <span className="text-warning">依据待复核</span>}
     {cognition && <span>判断与接续记录 · <a className="text-primary hover:underline" href={href(projectId, "task", task.id)}>查看来源</a></span>}
     {!cognition && task.legacyDecision && <span>{legacyDecisionLabel(task.legacyDecision)}</span>}
