@@ -22,7 +22,7 @@ interface ContextSnapshot {
   goalObservedAt?: string; workObservedAt?: string; useObservedAt?: string;
   retainedGoals?: boolean; retainedWork?: boolean; retainedUse?: boolean;
 }
-export function ProjectContext({ context, receipts, refresh, active, flowGlance }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; flowGlance?: React.ReactNode }) {
+export function ProjectContext({ context, receipts, refresh, active, onReading, flowGlance }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; onReading?: (reading: boolean) => void; flowGlance?: React.ReactNode }) {
   const { token, projectId } = context;
   const actorId = context.principal.actorId;
   const scope = `${projectId}:${token}`;
@@ -116,6 +116,7 @@ export function ProjectContext({ context, receipts, refresh, active, flowGlance 
     })().finally(() => { if (current) setReading(false); });
     return () => { current = false; };
   }, [token, projectId, scope, refresh, active]);
+  useEffect(() => { onReading?.(reading); }, [reading, onReading]);
   const value = snapshot?.scope === scope ? snapshot : null;
   const muted = "text-caption text-muted-foreground";
   const problem = "rounded-lg bg-warning-soft px-3 py-2 text-caption text-text-secondary";
