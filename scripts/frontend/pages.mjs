@@ -9,6 +9,8 @@ import { evaluations, knowledge, schedules, timedFocus } from "./fixture/spaces.
 const p = path => `/p/${projectId}/${path}`;
 const heading = (name, level) => page => page.getByRole("heading", { name, exact: true, ...(level ? { level } : {}) }).filter({ visible: true }).first().waitFor();
 const text = value => page => page.getByText(value, { exact: false }).filter({ visible: true }).first().waitFor();
+/** A text that is in the page but may be folded at this width (a row's description on a phone): the wait is for it to be there, not on screen. */
+const present = value => page => page.getByText(value, { exact: false }).first().waitFor({ state: "attached" });
 const both = (...waits) => async (page, shot) => { for (const wait of waits) await wait(page, shot); };
 /** Every scrolled area back to its start. */
 const toTop = page => page.evaluate(() => {
@@ -83,7 +85,7 @@ export const scenes = [
   // 今天 › 等你处理的, the complete list: the fixture's context alerts and basis change, a delivery that waits for the reader's use, and an operation
   // whose result is unknown. Only this scene answers the work index with the reader as the delivery's consumer and keeps a receipt; it opens the
   // old 待我处理 address, which lands on the list.
-  { name: "overview-waiting", path: p("inbox"), widths: [1440, 390], ready: both(heading("今天"), text("必须使用才能关闭"), text("结果确认前，这类提交已暂缓"), briefSettled),
+  { name: "overview-waiting", path: p("inbox"), widths: [1440, 390], ready: both(heading("今天"), present("必须使用才能关闭"), present("结果确认前，这类提交已暂缓"), briefSettled),
     prepare: async page => { await page.locator("[data-today-block=waiting]").evaluate(node => node.scrollIntoView({ block: "start" })); await restPointer(page); },
     before: async page => { await page.addInitScript(receipt => sessionStorage.setItem("evoloop.unconfirmed-operations.v1", JSON.stringify([receipt])), unconfirmedReceipt);
       await page.route(/\/work-management\/index\?/, route => {
