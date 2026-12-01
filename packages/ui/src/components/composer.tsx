@@ -108,6 +108,13 @@ export interface ComposerProps {
   notice?: { text: string; onDismiss: () => void } | undefined;
   /** A file is being dragged over the page: the box shows that nothing can be dropped here. */
   fileDrag?: boolean | undefined;
+  /** A small line above the text, for example 发给功能开发 (the drawing's card). Clicking it puts the caret in the box. */
+  heading?: React.ReactNode | undefined;
+  /** How many lines the empty box shows on a window of ordinary height; it still grows with the text. A short window (under 860px
+   *  high) keeps one line and puts the tool row beside the text, so the conversation above keeps its room. */
+  rows?: number | undefined;
+  /** Small controls in the row under the text, left of the send button, for example 关联一项任务. Only controls that work belong here. */
+  tools?: React.ReactNode | undefined;
 }
 
 type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; item: ComposerAgent };
@@ -115,7 +122,7 @@ type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; it
 export function Composer({
   value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, busy, label = "消息", maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
   attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, onPickCommand, agents = [], onPickAgent, meta, disabled, className, skillScope,
-  onPasteFiles, notice, fileDrag,
+  onPasteFiles, notice, fileDrag, heading, rows = 1, tools,
 }: ComposerProps) {
   const mode: ComposerSendMode = sendMode ?? (running ? "queue" : "send");
   const textarea = React.useRef<HTMLTextAreaElement>(null);
@@ -123,6 +130,7 @@ export function Composer({
   const [active, setActive] = React.useState(0);
   const [dismissed, setDismissed] = React.useState<string | null>(null);
   const listId = React.useId();
+  const boxId = React.useId();
 
   const menu = dismissed === value ? null : composerMenu(value, caret ?? value.length);
   const items: MenuItem[] = menu?.kind === "command"
@@ -280,10 +288,15 @@ export function Composer({
           </button>
         </p>
       )}
-      <div data-file-drag={fileDrag ? "blocked" : undefined} className={cn("flex flex-col gap-2 rounded-xl border border-border-strong bg-raised px-2.5 py-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-2 has-[textarea:focus-visible]:outline-primary", open && "shadow-[var(--focus-ring),var(--shadow-panel)]", disabled && "opacity-60", fileDrag && "cursor-not-allowed border-dashed border-destructive")}>
-        {fileDrag && <p role="status" data-file-drag-label="" className="m-0 px-1 text-caption text-destructive">不能放在这里：现在还不能附图片或文件。</p>}
-        {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 px-1 pt-0.5">
+      <div data-file-drag={fileDrag ? "blocked" : undefined} className={cn("flex flex-col gap-1.5 rounded-xl border border-border-strong bg-raised pb-2 pl-4 pr-2.5 pt-3 [@media(max-height:859px)]:pt-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-2 has-[textarea:focus-visible]:outline-primary", open && "shadow-[var(--focus-ring),var(--shadow-panel)]", disabled && "opacity-60", fileDrag && "cursor-not-allowed border-dashed border-destructive")}>
+        {fileDrag && <p role="status" data-file-drag-label="" className="m-0 text-caption text-destructive">不能放在这里：现在还不能附图片或文件。</p>}
+        {/* The label and the chips share one line, so the label costs no height where there are chips. On a short window the tools
+            move up to this line too, and the text and the send buttons share one row as before (the conversation keeps its room). */}
+        {(heading || attachments.length > 0 || tools) && (
+          // Alone on its line (no chips, no tools), the label gives its height back to the conversation on a short window.
+          <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1.5 empty:hidden", attachments.length === 0 && !tools && "[@media(max-height:859px)]:hidden")}>
+            {heading && <label htmlFor={boxId} data-composer-heading="" className="w-fit text-caption text-muted-foreground">{heading}</label>}
+            {tools && <span data-composer-tools-short="" className="hidden items-center gap-0.5 [@media(max-height:859px)]:flex">{tools}</span>}
             {attachments.map(attachment => (
               <span key={attachment.id} className="inline-flex items-center gap-1.5 rounded-md bg-muted py-0.5 pl-2.5 pr-1.5 text-caption text-text-secondary">
                 {attachment.kind === "task" ? <ListChecks aria-hidden="true" className="size-3" /> : attachment.kind === "document" ? <FileText aria-hidden="true" className="size-3" /> : <Sparkles aria-hidden="true" className="size-3 text-primary" />}
@@ -297,34 +310,40 @@ export function Composer({
             ))}
           </div>
         )}
-        <div className="flex items-end gap-2.5">
+        <div className="flex min-w-0 flex-wrap items-end gap-x-2 gap-y-1.5 [@media(max-height:859px)]:flex-nowrap">
+        <textarea
+          ref={textarea}
+          id={boxId}
+          rows={1}
+          style={{ "--composer-rows": rows } as React.CSSProperties}
+          value={value}
+          disabled={disabled}
+          placeholder={placeholder}
+          aria-label={label}
+          maxLength={maxLength}
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-autocomplete="list"
+          aria-activedescendant={open && hasItems ? optionId(activeIndex) : undefined}
+          onChange={event => { onChange(event.target.value, (event.nativeEvent as InputEvent).inputType); setCaret(event.target.selectionStart); setDismissed(null); }}
+          onSelect={event => setCaret(event.currentTarget.selectionStart)}
+          onKeyDown={onKeyDown}
+          onPaste={event => { const files = [...event.clipboardData.files]; if (files.length) onPasteFiles?.(files); }}
+          onBlur={() => setDismissed(value)}
+          onFocus={() => setDismissed(null)}
+          className="max-h-40 min-h-[34px] min-w-0 flex-[1_1_100%] resize-none border-0 bg-transparent px-0 py-1 text-body leading-(--leading-body) text-foreground outline-none placeholder:text-muted-foreground [@media(max-height:859px)]:flex-[1_1_0%] [@media(min-height:860px)]:min-h-[calc(var(--composer-rows)*1lh+0.5rem)]"
+        />
+        {/* The tool row: what can go with the message on the left, the round send (or stop) button at the right end. */}
+        <div data-composer-tools="" className="flex min-w-0 flex-[1_1_100%] items-center gap-0.5 [@media(max-height:859px)]:flex-none">
           {onAttach && (
-            <button type="button" aria-label="添加任务、文档或文件" onClick={onAttach} disabled={disabled} className="inline-flex size-[34px] shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-brand-soft text-on-brand-soft outline-none hover:bg-brand-soft-hover active:bg-brand-soft-pressed focus-visible:shadow-[var(--focus-ring)]">
-              <Plus aria-hidden="true" className="size-4" />
+            <button type="button" aria-label="添加任务、文档或文件" onClick={onAttach} disabled={disabled} className="-ml-2 inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-text-secondary outline-none hover:bg-field hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">
+              <Plus aria-hidden="true" className="size-5" />
             </button>
           )}
-          <textarea
-            ref={textarea}
-            rows={1}
-            value={value}
-            disabled={disabled}
-            placeholder={placeholder}
-            aria-label={label}
-            maxLength={maxLength}
-            role="combobox"
-            aria-expanded={open}
-            aria-controls={open ? listId : undefined}
-            aria-autocomplete="list"
-            aria-activedescendant={open && hasItems ? optionId(activeIndex) : undefined}
-            onChange={event => { onChange(event.target.value, (event.nativeEvent as InputEvent).inputType); setCaret(event.target.selectionStart); setDismissed(null); }}
-            onSelect={event => setCaret(event.currentTarget.selectionStart)}
-            onKeyDown={onKeyDown}
-            onPaste={event => { const files = [...event.clipboardData.files]; if (files.length) onPasteFiles?.(files); }}
-            onBlur={() => setDismissed(value)}
-            onFocus={() => setDismissed(null)}
-            className="max-h-40 min-h-[34px] min-w-0 flex-1 resize-none border-0 bg-transparent px-0.5 py-1.5 text-body leading-(--leading-tight) text-foreground outline-none placeholder:text-muted-foreground"
-          />
-          {showStop && <button type="button" aria-label="停止这一轮" title="停止这一轮（Esc）" onClick={onStop} className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)]">
+          {tools && <span className="-ml-1.5 flex items-center gap-0.5 [@media(max-height:859px)]:hidden">{tools}</span>}
+          <span className="min-w-0 flex-1 [@media(max-height:859px)]:hidden" />
+          {showStop && <button type="button" aria-label="停止这一轮" title="停止这一轮（Esc）" onClick={onStop} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)]">
               <Square aria-hidden="true" className="size-3.5 fill-current" strokeWidth={0} />
             </button>}
           {splitSend && onQueue ? (
@@ -333,10 +352,11 @@ export function Composer({
               <button type="button" data-send-way={splitSend.queueWay ?? "queue"} onClick={queue} disabled={!value.trim() || disabled || busy} className="inline-flex h-9 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border border-border bg-transparent px-3.5 text-small font-medium text-foreground outline-none hover:bg-field focus-visible:shadow-[var(--focus-ring)] disabled:cursor-default disabled:text-muted-foreground disabled:opacity-100">{splitSend.queueLabel}</button>
             </div>
           ) : !showStop && (
-            <button type="button" aria-label={sendLabels[mode]} title={sendLabels[mode]} onClick={send} disabled={!value.trim() || disabled || busy} className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)] disabled:cursor-default disabled:opacity-50">
-              <ArrowUp aria-hidden="true" className="size-4" strokeWidth={2.4} />
+            <button type="button" aria-label={sendLabels[mode]} title={sendLabels[mode]} onClick={send} disabled={!value.trim() || disabled || busy} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)] disabled:cursor-default disabled:opacity-50">
+              <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2.2} />
             </button>
           )}
+        </div>
         </div>
       </div>
       {meta && <div className="flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground">{meta}</div>}

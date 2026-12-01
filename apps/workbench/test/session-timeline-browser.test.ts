@@ -352,7 +352,10 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await shortContext.close();
   const timeline = page.getByRole("log", { name: "消息与工具时间线" });
   await timeline.locator('[data-workspace-entry="current-0"]').waitFor();
-  assert.equal(await timeline.locator(".workspace-tool").count(), 2, "100+ tools fold into one line; the failure and the running step stay in sight");
+  // The round in progress is open as the activity card: 100+ steps show only the latest few with the failure and the running step, the rest behind one line.
+  const shownTools = await timeline.locator(".workspace-tool").count();
+  assert.ok(shownTools >= 2 && shownTools <= 8, `100+ tools stay usable: the card shows the latest few, the failure and the running step (${shownTools})`);
+  if (shownTools > 2) await timeline.getByRole("button", { name: /^还有 \d+ 步未显示 · 全部显示$/ }).waitFor();
   if (process.env.EVOLOOP_TIMELINE_CAPTURE_DIR) {
     console.log("desktop viewport", await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, scale: visualViewport?.scale ?? null })));
     await page.screenshot({ path: join(process.env.EVOLOOP_TIMELINE_CAPTURE_DIR, "desktop.png") });
@@ -1010,7 +1013,7 @@ test("revocation invalidates a held homepage, inspector and cache until an expli
   assert.match(await dispatch.innerText(), /Leader 派发 · 任务「/);
   assert.ok((await dispatch.getByRole("link", { name: "查看任务与指令" }).getAttribute("href"))?.includes(taskId));
   assert.equal(await page.getByRole("article", { name: "我发出的消息", exact: true }).count(), 1, "only the ordinary saved message is mine");
-  await page.locator(".workspace-tools-toggle").click();
+  if (await page.locator(".workspace-tools-toggle").getAttribute("aria-expanded") !== "true") await page.locator(".workspace-tools-toggle").click();
   await page.getByRole("button", { name: "查看工具详情：执行命令", exact: true }).click();
   await page.getByRole("button", { name: "读取原始输入与输出", exact: true }).click();
   await page.getByText("PRIVATE_DETAIL_OUTPUT", { exact: true }).waitFor();

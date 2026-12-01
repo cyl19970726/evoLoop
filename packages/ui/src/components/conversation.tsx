@@ -2,6 +2,7 @@ import * as React from "react";
 import { Check, ChevronRight, Circle, CircleHelp, Clock, CornerDownRight, LoaderCircle, X } from "lucide-react";
 import { cn } from "../lib/cn";
 import { Button } from "./button";
+import { Icon, type IconName } from "./icon";
 import { CollapsibleRow } from "./list";
 
 /* The conversation flow of an agent page. Tasks and documents reuse these rows for their progress timelines. */
@@ -39,7 +40,7 @@ export function toolStepVisual(step: Pick<ToolStep, "failed" | "running" | "stat
   const state = step.state ?? (step.failed ? "failed" : step.running ? "running" : "completed");
   switch (state) {
     case "failed": return { state, label: "失败", icon: "x", tone: "text-destructive" };
-    case "running": return { state, label: "进行中", icon: "spinner", tone: "text-muted-foreground" };
+    case "running": return { state, label: "进行中", icon: "spinner", tone: "text-running" };
     case "unknown": return { state, label: "结果未确认", icon: "help", tone: "text-warning" };
     case "pending": return { state, label: "待处理", icon: "circle", tone: "text-muted-foreground" };
     case "stale": return { state, label: "上次进行中，当前待核对", icon: "clock", tone: "text-warning" };
@@ -72,6 +73,12 @@ export interface ToolStep {
   detail?: React.ReactNode | undefined;
   /** Attributes for the row itself, such as data hooks the page uses to keep the reading position. */
   rowProps?: (React.HTMLAttributes<HTMLLIElement> & Record<`data-${string}`, string | undefined>) | undefined;
+  /** In the card: the kind of step as an icon at the front of the row (the file for reading, the pencil for editing …). */
+  icon?: React.ReactNode | undefined;
+  /** In the card: what was done (读取、修改、执行命令). With `target` the row reads the verb, then the target in monospace; without both, `text`. */
+  verb?: string | undefined;
+  /** In the card: the path or command the step worked on, as the record gives it. */
+  target?: string | undefined;
 }
 
 export interface ToolSummaryProps {
@@ -86,6 +93,13 @@ export interface ToolSummaryProps {
   className?: string | undefined;
   triggerClassName?: string | undefined;
   listClassName?: string | undefined;
+  /**
+   * Opened, the steps are the drawing's activity card (AgentE .acts): one row per step with its kind icon, the verb, the path in
+   * monospace, and at the end a grey check when done or the turning blue arc while it runs. Folded, the pinned steps keep the same rows.
+   */
+  card?: boolean | undefined;
+  /** In the card, how many of the latest steps show before the earlier ones fold behind one line; failures and the running step always show. */
+  limit?: number | undefined;
 }
 
 const stepIcon = { check: Check, x: X, help: CircleHelp, circle: Circle, clock: Clock } as const;
@@ -112,9 +126,62 @@ function StepRow({ step }: { step: ToolStep }) {
 
 const stepList = "m-0 flex list-none flex-col gap-2 rounded-md bg-muted px-3.5 py-2.5 text-label text-text-secondary";
 
-/** Tool calls folded into one muted line; failures are counted in the summary and marked in the steps. Pinned steps
- *  stay in sight while the list is folded. */
-export function ToolSummary({ summary, steps, defaultOpen, open, onOpenChange, status, className, triggerClassName, listClassName }: ToolSummaryProps) {
+const markIcon: Record<ReturnType<typeof toolStepVisual>["icon"], IconName> = { check: "check", x: "x", spinner: "progress", help: "help", circle: "circle", clock: "clock" };
+
+/** One row of the activity card: kind icon, verb, monospace target, then the step's own detail control and its state mark at the end. */
+function CardRow({ step }: { step: ToolStep }) {
+  const { className, ...rowProps } = step.rowProps ?? {};
+  const visual = toolStepVisual(step);
+  const running = visual.state === "running";
+  const failed = visual.state === "failed";
+  const words = step.verb ?? step.text;
+  return (
+    <li {...rowProps} className={cn("flex min-w-0 flex-col border-t border-border first:border-t-0", className)}>
+      <div className="flex min-h-[42px] min-w-0 items-center gap-2.5 px-3 py-1.5">
+        {step.icon && <span aria-hidden="true" data-step-kind="" className={cn("flex shrink-0", running ? "text-running" : failed ? "text-destructive" : "text-muted-foreground")}>{step.icon}</span>}
+        <span className="sr-only">{visual.label}：</span>
+        <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
+          <span className={cn(step.target ? "shrink-0" : "min-w-0 truncate", !step.verb && step.code && "font-mono text-caption",
+            running ? "font-semibold text-foreground" : failed ? "text-destructive" : "text-text-secondary")} title={step.target ? undefined : words}>{words}</span>
+          {step.target && <span data-step-target="" className="min-w-0 truncate font-mono text-caption text-foreground" title={step.target}>{step.target}</span>}
+        </span>
+        {step.meta && <span className={cn("shrink-0 text-caption tabular-nums", visual.state === "unknown" || visual.state === "stale" ? "text-warning" : "text-muted-foreground")}>{step.meta}</span>}
+        {step.action}
+        <span aria-hidden="true" data-step-state={visual.state} className={cn("flex shrink-0", visual.state === "completed" ? "text-idle" : visual.tone)}>
+          <Icon name={markIcon[visual.icon]} size={16} spin={running} />
+        </span>
+      </div>
+      {step.detail && <div className="min-w-0 px-3 pb-3">{step.detail}</div>}
+    </li>
+  );
+}
+
+const card = "m-0 flex min-w-0 list-none flex-col overflow-hidden rounded-lg border border-border bg-raised p-0 text-label";
+
+/** The card's rows: the latest `limit` steps and every pinned one, in the order given; the rest behind one line at the top that opens them. */
+function ActivityCard({ steps, limit, className }: { steps: ToolStep[]; limit: number | undefined; className?: string | undefined }) {
+  const [all, setAll] = React.useState(false);
+  const key = (step: ToolStep, index: number) => step.id ?? String(index);
+  const cut = limit !== undefined && steps.length > limit;
+  const shown = cut && !all ? steps.filter((step, index) => index >= steps.length - limit || step.pinned) : steps;
+  const hidden = steps.length - shown.length;
+  return (
+    <ol data-activity-card="" className={cn(card, className)}>
+      {cut && (hidden > 0 || all) && (
+        <li className="flex min-h-9 items-center border-b border-border px-3 text-caption text-muted-foreground">
+          <Button variant="link" className="text-caption" aria-expanded={all} onClick={() => setAll(value => !value)}>
+            {all ? `只看最近 ${limit} 步` : `还有 ${hidden} 步未显示 · 全部显示`}
+          </Button>
+        </li>
+      )}
+      {shown.map((step, index) => <CardRow key={key(step, index)} step={step} />)}
+    </ol>
+  );
+}
+
+/** Tool calls under one muted line; failures are counted in the summary and marked in the steps. Pinned steps
+ *  stay in sight while the list is folded. With `card`, the steps are the drawing's activity card. */
+export function ToolSummary({ summary, steps, defaultOpen, open, onOpenChange, status, className, triggerClassName, listClassName, card: asCard, limit }: ToolSummaryProps) {
   const failed = steps.filter(step => step.failed).length;
   const pinned = steps.filter(step => step.pinned);
   const key = (step: ToolStep, index: number) => step.id ?? String(index);
@@ -126,11 +193,12 @@ export function ToolSummary({ summary, steps, defaultOpen, open, onOpenChange, s
       className={className}
       triggerClassName={triggerClassName}
       summary={<span>{summary}{status ?? (failed > 0 && <span className="text-destructive">，{failed} 次失败</span>)}</span>}
-      folded={pinned.length > 0 && <ol className={cn(stepList, "ml-[18px]", listClassName)}>{pinned.map((step, index) => <StepRow key={key(step, index)} step={step} />)}</ol>}
+      folded={pinned.length > 0 && (asCard ? <ActivityCard steps={pinned} limit={undefined} className={listClassName} />
+        : <ol className={cn(stepList, "ml-[18px]", listClassName)}>{pinned.map((step, index) => <StepRow key={key(step, index)} step={step} />)}</ol>)}
     >
-      <ol className={cn(stepList, listClassName)}>
+      {asCard ? <ActivityCard steps={steps} limit={limit} className={cn("-ml-[18px]", listClassName)} /> : <ol className={cn(stepList, listClassName)}>
         {steps.map((step, index) => <StepRow key={key(step, index)} step={step} />)}
-      </ol>
+      </ol>}
     </CollapsibleRow>
   );
 }

@@ -80,6 +80,8 @@ const shapes = {
   circle: { line: <circle cx="12" cy="12" r="7.5" /> },
   warning: { line: <path d="M12 4.5 20.5 19h-17zM12 10v4M12 16.5v.2" /> },
   check: { line: <path d="m5 12.5 4.5 4.5L19 7.5" /> },
+  // A step that failed: drawn as an X, never as the check.
+  x: { line: <path d="M7 7l10 10M17 7 7 17" /> },
   // The open arc of "in progress"; with `spin` it is the mark of the step being done right now.
   progress: { line: <path d="M12 4a8 8 0 1 1-8 8" /> },
 
@@ -94,6 +96,11 @@ const shapes = {
   "chevron-right": { line: <path d="m9.5 6.5 5.5 5.5-5.5 5.5" /> },
   "chevrons-vertical": { line: <path d="m8 10 4-4 4 4M8 14l4 4 4-4" /> },
   "panel-right": { line: <><rect x="3.5" y="5" width="17" height="14" rx="3" /><path d="M14.5 5v14" /></> },
+
+  // What an agent's step did, beside file (read) and pencil (edit): run a command, list a folder, look on the web.
+  terminal: { line: <><rect x="3.5" y="5" width="17" height="14" rx="3" /><path d="m7.5 10 2.5 2-2.5 2M12.5 14.5h4" /></> },
+  folder: { line: <path d="M4 7.5a2 2 0 0 1 2-2h3.5l2 2H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" /> },
+  globe: { line: <><circle cx="12" cy="12" r="8" /><path d="M4 12h16M12 4c2.2 2.3 3.2 5 3.2 8s-1 5.7-3.2 8c-2.2-2.3-3.2-5-3.2-8s1-5.7 3.2-8z" /></> },
 
   // The empty tray of "nothing here yet", drawn on a 48 grid with a 2px line.
   tray: { box: 48, width: 2, line: <path d="M8 28 13 12h22l5 16v8H8zM8 28h10a6 6 0 0 0 12 0h10" /> },
