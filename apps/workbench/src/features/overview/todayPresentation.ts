@@ -216,6 +216,8 @@ export const waitingKindAnchor = (kind: WaitingKind) => `${waitingAnchor}-${kind
 
 /** How many rows the list shows before "还有 K 项" (which opens the rest in place). */
 export const waitingRowLimit = 8;
+/** On a phone (below 760px) the list shows this many rows, then 还有 N 件; the rows are short there. */
+export const waitingPhoneRowLimit = 3;
 
 export interface WaitingPart { kind: WaitingKind; count: number | undefined; failed: boolean; incomplete?: boolean }
 export interface WaitingTotal {

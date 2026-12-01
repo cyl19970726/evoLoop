@@ -42,10 +42,11 @@ function Row({ projectId, row, rows, folded = false }: { projectId: string; row:
       {!row.nobody && row.closed ? `已关闭 ${row.closed} 项` : "0 项"}</span>;
   return <li data-milestone-row={row.id} data-current={row.current ? "true" : undefined} data-nobody={row.nobody ? "" : undefined} className="border-t border-border first:border-t-0">
     <div className={cn("group relative grid min-h-[3.375rem] items-center gap-x-3.5 rounded-lg px-3 py-1.5 transition-colors duration-150 hover:bg-selected motion-reduce:transition-none has-[[data-milestone-link]:focus-visible]:shadow-[var(--focus-ring)]", grid)}>
-      <span title={row.date.title} className={cn("whitespace-nowrap font-numeric text-heading font-semibold tabular-nums", row.current ? "text-running" : row.date.text.includes("-") ? "text-foreground" : "text-muted-foreground")}>{row.date.text}</span>
+      <span title={row.date.title} className={cn("whitespace-nowrap font-numeric text-heading font-semibold tabular-nums", row.current ? "text-running @xl:text-foreground" : row.date.text.includes("-") ? "text-foreground" : "text-muted-foreground")}>{row.date.text}</span>
       <span className="flex min-w-0 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-2">
-          {row.current && <Chip tone="ink" data-current-mark="">当前</Chip>}
+          {/* Inverted as the drawing's .tag: the text colour as the ground, the page colour as the text. */}
+          {row.current && <span data-current-mark="" className="shrink-0 rounded-md bg-foreground px-2 py-px text-caption font-semibold text-background">当前</span>}
           <span title={row.statusLabel} className="inline-flex shrink-0"><Icon name={status.icon} size={15} strokeWidth={2.4} label={row.statusLabel} className={status.color} /></span>
           {/* The name is the row's link; its box covers the whole row above the bar and the chips, and the count sits above it as a link of its own. The row draws the ring when the link has focus. */}
           <a href={detailHref(projectId, row.id)} title={row.name} aria-current={row.current ? "true" : undefined} data-milestone-link=""
@@ -108,9 +109,9 @@ export function MilestoneBoard({ projectId, active, goals, goalsComplete = false
   const currentGoalId = data?.stages.find(stage => stage.id === data.currentStageId)?.goalId ?? null;
   const line = goalLine({ goals, complete: goalsComplete, problem: !!goalProblem }, currentGoalId);
   return <section aria-labelledby="overview-milestones" data-overview-stages="" data-milestones=""
-    className="@container flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-raised px-4 pb-2 pt-4 compact:px-5">
+    className="@container flex min-w-0 flex-col gap-1.5 compact:rounded-xl compact:border compact:border-border compact:bg-raised compact:px-5 compact:pb-2 compact:pt-4">
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
-      <h2 id="overview-milestones" className="text-label font-semibold text-foreground">里程碑</h2>
+      <h2 id="overview-milestones" className="text-figure font-semibold text-foreground">里程碑</h2>
       <GoalLine projectId={projectId} goals={goals ?? []} goal={goals?.find(goal => goal.id === line.goalId)} note={line.note} partial={line.partial} />
       {data && <Outside projectId={projectId} projection={data} />}
     </div>
@@ -129,8 +130,12 @@ function Outside({ projectId, projection }: { projectId: string; projection: Sta
   </p>;
 }
 
+/** A phone shows this many milestones, then 还有 N 个 (the rest opens in place). */
+const phoneRowLimit = 3;
+
 function Table({ projectId, projection, deliverables, foldOpen, onFold }: { projectId: string; projection: StageProjection; deliverables?: ReadonlyMap<string, string> | undefined; foldOpen: boolean; onFold(): void }) {
   const { main, folded } = boardRows(projection, deliverables);
+  const [moreOpen, setMoreOpen] = React.useState(false);
   const axis = milestoneAxis(projection, main);
   const overdue = main.some(row => row.when.chip?.overdue);
   if (!main.length && !folded.length) return <p className="m-0 py-2 text-small text-text-secondary" data-no-stages="">{NO_MILESTONES}。<a className={link} href={href(projectId, "journey")}>到目标与里程碑提出里程碑</a></p>;
@@ -139,8 +144,10 @@ function Table({ projectId, projection, deliverables, foldOpen, onFold }: { proj
       <TimeAxis className="hidden @xl:block" start={axis.start} end={axis.end} today={axis.today} marks={axis.marks} label={axis.label} />
       <TimeAxis className="@xl:hidden" compact start={axis.start} end={axis.end} today={axis.today} marks={axis.compactMarks} label={axis.label} />
     </div>}
-    {main.length ? <ul aria-label="里程碑" className="m-0 flex list-none flex-col p-0">{main.map(row => <Row key={row.id} projectId={projectId} row={row} rows={main} />)}</ul>
+    {main.length ? <ul aria-label="里程碑" className={cn("m-0 flex list-none flex-col p-0 max-compact:-mx-3", !moreOpen && "max-compact:[&>li:nth-child(n+4)]:hidden")}>{main.map(row => <Row key={row.id} projectId={projectId} row={row} rows={main} />)}</ul>
       : <p className="m-0 py-2 text-small text-text-secondary" data-no-stages="">{NO_MILESTONES}在推进。<a className={link} href={href(projectId, "journey")}>到目标与里程碑提出里程碑</a></p>}
+    {main.length > phoneRowLimit && <Button variant="ghost" size="compact" aria-expanded={moreOpen} onClick={() => setMoreOpen(open => !open)} data-milestone-more-phone=""
+      className="-ml-2 w-fit text-primary compact:hidden">{moreOpen ? "收起" : `还有 ${main.length - phoneRowLimit} 个`}</Button>}
     {overdue && <p className={cn(muted, "m-0 px-3")} data-overdue-note="">过了几天{overdueNote(projection)}</p>}
     {folded.length > 0 && <>
       <Button variant="ghost" size="compact" aria-expanded={foldOpen} aria-controls="overview-milestones-folded" onClick={onFold} data-folded-toggle=""
