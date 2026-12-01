@@ -134,7 +134,7 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
           <NowCards projectId={projectId} sessions={agents} status={status} duties={duties} usage={usage}
             attention={sessions.data?.page.attention ?? null} directoryStale={sessionRead === "stale"} more={moreAgents} />
           {sessionRead === "stale" && <Notice tone="waiting" title={`智能体目录重新读取失败 · ${staleLabel}`}>{errorText(sessions.error)}。下面沿用上次读回的智能体。</Notice>}
-          {reads.tasks === "failed" && <Notice tone="error" title="任务暂不可读取">{reads.tasksError}。每个智能体的安排里，“已分派”只列出智能体目录记录的当前工作，阶段未读取；空闲、冲突和没有承接者的任务都无法判断。</Notice>}
+          {reads.tasks === "failed" && <Notice tone="error" title="任务暂不可读取">{reads.tasksError}。每个智能体的安排里，“已分派”只列出智能体目录记录的当前工作，阶段未读取；谁手上没有任务、冲突和没有承接者的任务都无法判断。</Notice>}
           {reads.tasks === "stale" && <Notice tone="waiting" title={`任务重新读取失败 · ${staleLabel}`}>{reads.tasksError}。下面沿用 {date(tasks.data!.observedAt)} 读回的任务。</Notice>}
           {reads.queues === "failed" && <Notice tone="waiting" title="队列暂不可读取">{queuesError}。每个智能体的“排队”不完整，谁手上没有任务也无法确认。</Notice>}
           {reads.queues === "stale" && <Notice tone="waiting" title={`队列重新读取失败 · ${staleLabel}`}>{queuesError}。“排队”沿用上次读回的记录。</Notice>}

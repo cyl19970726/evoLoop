@@ -550,7 +550,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   </details>;
   // The right column (docs/frontend/pages/sessions.md 右栏, the drawing's 智能体信息): the 动态 / 资料库 switch and 重新读取; who
   // this agent is; under 动态 what it does now and next, its context and today's use, its trial and its latest deliveries; under
-  // 资料库 everything it delivered. Below, for both: what it runs on, closing it, and details and sources.
+  // 资料库 everything it delivered. Closing it opens under the identity block, on either tab. Below the cards, for both: what it runs on, and details and sources.
   const facts = <ContextPanelContent>
     <Tabs value={panelTab} onValueChange={value => showPanelTab(value as PanelTab)} className="session-panel flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 items-center gap-1.5">
