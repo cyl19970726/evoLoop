@@ -146,11 +146,11 @@ Leader 负责组织任务组合、顺序、承接和验收。它的思考写在�
 | knowledge | 工作 › 知识空间（配置了知识后端才列出） | 地址始终能打开 |
 | evaluations | 有评价的任务详情里的“评价与后果”入口；知识右栏的“评价”入口 | 不占导航位，地址始终能打开，高亮工作 › 任务 |
 | schedules | 工作 › 日程 | 原在“运转”组 |
-| arrangement、sessions | 团队 › 统筹安排 | `/sessions` 未选智能体时与 `/arrangement` 同一内容；内层栏在分区下面列智能体目录，系统层在上 |
+| arrangement、sessions | 团队 › 统筹安排 | `/sessions` 未选智能体时与 `/arrangement` 同一内容；内层栏在分区下面列智能体目录，系统层在上（含“复盘”“需求”两个虚线位置） |
 | sessions?session= | 团队（智能体对话） | 高亮目录里这个智能体；旧的 `/runtime?session=owned:…` 仍转到这里 |
 | roles | 团队 › 职责 | 原在“运转”组 |
 | reviews | 团队 › 复盘 | 地址重新打开组织复盘页，不再跳到文档筛选 |
-| discussions | 团队 › 分工讨论（有记录才列出） | 原在“运转”组 |
+| discussions | 团队 › 复盘的“分工讨论”视图 | 不占导航位，高亮“复盘”；原在“运转”组 |
 | runtime、collaboration | 账号菜单（运行与接入、协作回执） | 不属于任何空间：打开时外层栏仍标着读者刚才所在的空间 |
 | repository、settings、connectors | 账号菜单里的“项目设置”“微信连接”（仓库规范已是项目设置里的分区，`/repository` 跳到 `#settings-repository`） | 连接器仍是独立页 |
 
