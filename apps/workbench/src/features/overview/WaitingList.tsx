@@ -29,9 +29,12 @@ const muted = "text-caption text-muted-foreground";
 const DecisionAnswer = React.lazy(() => import("./DecisionAnswer"));
 const sessionHref = (projectId: string, sessionId: string) => `/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${sessionId}`)}`;
 
+/** The reader's day, read once for the whole list (one timer, however many rows). */
+const DayContext = React.createContext("");
+
 /** A time at the end of a row: the word for what happened, then the time as a short figure (the full time is its title). */
 function When({ label, at }: { label: string; at: string | null | undefined }) {
-  const todayKey = useTodayKey();
+  const todayKey = React.useContext(DayContext);
   return <>{label} <time dateTime={at ?? undefined} title={at ? date(at) : undefined} className="font-numeric text-small tabular-nums">{shortWhen(at, todayKey)}</time></>;
 }
 
@@ -192,6 +195,7 @@ export interface WaitingListProps {
 export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const { projectId } = context;
   const actorId = context.principal.actorId;
+  const todayKey = useTodayKey();
   const reads = useInboxReads(projectId, actorId, enabled);
   const { acceptance, impacts, deliveries, decisions, alerts, holds } = reads;
   const held = holdSummary(holds.data);
@@ -243,7 +247,7 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const more = rows.length > waitingRowLimit ? rows.length - waitingRowLimit : 0;
   const retry = <Button variant="ghost" size="compact" onClick={() => { for (const read of [holds, decisions, acceptance, impacts, deliveries, alerts]) void read.refetch(); }} className="-ml-2">重试</Button>;
   const partial = deliveries.data && !deliveries.data.complete;
-  return <section id={waitingAnchor} aria-labelledby="today-waiting" data-today-block="waiting" data-waiting-settled={total.settled ? "true" : "false"} className="flex min-w-0 scroll-mt-4 flex-col gap-1">
+  return <DayContext.Provider value={todayKey}><section id={waitingAnchor} aria-labelledby="today-waiting" data-today-block="waiting" data-waiting-settled={total.settled ? "true" : "false"} className="flex min-w-0 scroll-mt-4 flex-col gap-1">
     <div className="mb-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
       <h2 id="today-waiting" className="text-label font-semibold text-foreground">等你处理的</h2>
       {(rows.length > 0 || !total.reading) && <span data-waiting-count={total.settled ? total.listed : ""} title={total.settled ? `${total.listed} 件等你处理` : "有类别没有读全，数目不是全部"}
@@ -263,7 +267,7 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
     {partial && <p className={cn(muted, "m-0")} role="status">等我使用的交付只读了前 {deliveries.data!.tasksRead} 项未关闭的任务，后面的还没有读到，不能说没有。</p>}
     {total.failed.length > 0 && <p className={cn(muted, "m-0")} role="status" data-waiting-failed="">有 {total.failed.length} 类没读到（{total.failed.join("、")}）：读取失败不代表没有事{rows.length ? "，上面只是读到的部分" : ""}。
       {total.stale.length > 0 && `其中${total.stale.join("、")}的行是上次读回的，当前待核对。`}{retry}</p>}
-  </section>;
+  </section></DayContext.Provider>;
 }
 
 /** 卡住的任务: blocked or waiting-for-rework Tasks with no progress for three days or more. They are the organisation's to move, so they are not in the count above. */
