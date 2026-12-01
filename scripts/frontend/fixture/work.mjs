@@ -176,11 +176,13 @@ export function taskRecord(t) {
 }
 
 export const stages = {
-  s1: { id: id(700), goal: "g1", deliverable: "新版任务与文档页", state: "active", version: 2 },
+  // `shortName` and `dueOn` are the milestone's registered short name and due date: the stage projection and the work index both give these, so a
+  // task's chip, the table on 今天 and the task page's milestone card name the same milestone the same way.
+  s1: { id: id(700), goal: "g1", deliverable: "新版任务与文档页", state: "active", version: 2, shortName: "首个可用版本", dueOn: "2026-12-02" },
   s2: { id: id(701), goal: "g1", deliverable: "试用反馈", state: "reviewed", version: 3 },
-  s3: { id: id(702), goal: "g2", deliverable: "对外说明初稿", state: "proposed", version: 1 },
+  s3: { id: id(702), goal: "g2", deliverable: "对外说明初稿", state: "proposed", version: 1, shortName: "团队试用", dueOn: "2026-12-09" },
   // Accepted, and no Task works towards it: the 里程碑 table says 没人在推 (step 4).
-  s4: { id: id(703), goal: "g1", deliverable: "分工按负载收紧", state: "active", version: 1 },
+  s4: { id: id(703), goal: "g1", deliverable: "分工按负载收紧", state: "active", version: 1, shortName: "分工按负载收紧", dueOn: "2026-12-07" },
 };
 export const goals = {
   g1: { id: id(710), outcome: "让试用团队每天用上新版工作台" },
@@ -204,7 +206,7 @@ export function projection(t) {
       useRequired: true, observationResult: null, observationActorId: null, observationKind: null } : null,
     pendingImpactCount: t.impact ? 1 : 0, queueHold: null,
     goal: stage ? { goalId: goals[stage.goal].id, outcome: goals[stage.goal].outcome } : null,
-    stage: stage ? { stageId: stage.id, deliverable: stage.deliverable, shortName: stage.deliverable.split("\n")[0].slice(0, 12), dueOn: null } : null,
+    stage: stage ? { stageId: stage.id, deliverable: stage.deliverable, shortName: stage.shortName ?? stage.deliverable.split("\n")[0].slice(0, 12), dueOn: stage.dueOn ?? null } : null,
     stageOwnership: stage ? { state: "stage", reason: null } : t.noStage ? { state: "none", reason: "不属于阶段（日程例行）" } : { state: "unassigned", reason: null },
     plan: t.priority || t.due !== undefined ? { plannedStartAt: null, dueAt: t.due !== undefined ? later(t.due) : null, priority: t.priority ?? null } : null,
     dependencies: t.dependsOn ? [{ taskId: tasks[`t${t.dependsOn}`].id, title: tasks[`t${t.dependsOn}`].title, state: "in_progress",

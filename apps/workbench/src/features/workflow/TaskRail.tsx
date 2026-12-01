@@ -1,15 +1,19 @@
-// The compact task list in the inner rail (docs/frontend/pages/tasks.md 布局 › 左栏): scope, search, state and kind
-// filters and the sort on top; one row per task with its title and status. Rows open the task in the center.
+// The compact task list in the inner rail (docs/frontend/pages/tasks.md 布局 › 左栏): scope, search, milestone, state and kind
+// filters and the sort on top; one row per task: a glyph for its state, the title, and under it one chip (what waits for the reader, else the
+// milestone's due date) and the duty's name. Rows open the task in the center.
 import React from "react";
 import type { Task } from "@evoloop/contracts";
 import { RefreshCw } from "lucide-react";
-import { Button, CollapsibleRow, EmptyState, ErrorState, IconButton, Input, ListRow, LoadingState, Notice, RefreshingIndicator, Select, StatusTag, cn } from "@evoloop/ui";
+import { Button, Chip, CollapsibleRow, EmptyState, ErrorState, Icon, IconButton, Input, ListRow, LoadingState, Notice, RefreshingIndicator, Select, cn } from "@evoloop/ui";
+import type { Duties } from "../../shared/duties";
 import { rowStatus } from "../../shared/taskStatus";
 import { cognitionSummary } from "../../shared/workStatusPresentation";
-import { taskSorts, type TaskListView } from "./taskExperience";
-import { kindFilterLabels, rowMeta, sortLabels, stateFilterLabels } from "./taskListModel";
+import { matchingProjection, taskSorts, type TaskListView } from "./taskExperience";
+import { kindFilterLabels, rowMark, sortKeyText, sortLabels, stateFilterLabels } from "./taskListModel";
+import { rowGlyph } from "./taskListPresentation";
+import type { TaskMilestones } from "./taskMilestones";
 import type { TaskListRead } from "./useTaskList";
-import { MilestoneFilterLine, type MilestoneFilter } from "./MilestoneFilterLine";
+import type { MilestoneFilter } from "./MilestoneFilterLine";
 
 export function TaskListNotices({ list, query = "", compact = false }: { list: TaskListRead; query?: string; compact?: boolean }) {
   const line = compact ? "text-caption" : "text-label";
@@ -52,11 +56,16 @@ export function emptyListText(list: TaskListRead, view: TaskListView): { title: 
   return { title: "还没有任务", reason: "可以创建一项有明确正文与验收条件的工作，或请智能体登记。" };
 }
 
-export function TaskRail({ list, view, onView, selectedId, linkFor, milestone }: {
+export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, milestones, duties, actorId }: {
   list: TaskListRead; view: TaskListView; onView(next: Partial<TaskListView>): void;
   selectedId: string | null; linkFor(taskId: string): string;
-  /** The milestone the list is narrowed to (`?milestone=`), named. */
+  /** The milestone the list is narrowed to (`?milestone=`), named: the filter shows it even where the projection does not list it. */
   milestone?: MilestoneFilter | null;
+  /** The milestone projection, for the filter's options and each row's due date. */
+  milestones: TaskMilestones;
+  /** The project's duties, for the duty's name and colour on each row. */
+  duties: Duties;
+  actorId: string;
 }) {
   const listRef = React.useRef<HTMLDivElement>(null);
   // Keep the selected row in sight when a task opens from elsewhere (a link, the table, back navigation).
@@ -74,10 +83,24 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone }:
   const sorted = view.sort !== "default";
   const row = (task: Task, title = task.title) => {
     const projection = list.projections[task.id];
-    const status = rowStatus(task.state, projection && projection.taskId === task.id && projection.version === task.version ? projection.phase : null);
+    const current = matchingProjection(task, projection);
+    const phase = projection && projection.taskId === task.id && projection.version === task.version ? projection.phase : null;
+    const status = rowStatus(task.state, phase);
+    const glyph = rowGlyph(status.tone, phase);
+    const mark = rowMark(task, current, actorId, milestones.dueOf);
+    const duty = isDutyOwner(task.owner) ? duties.byId(task.owner)?.proposal.title.trim() || null : null;
+    const dutyTone = duties.toneOf(task.owner) ?? "ink";
+    const key = sortKeyText(task, view.sort, projection);
     return <li key={task.id} data-task-id={task.id}>
       <ListRow href={linkFor(task.id)} selected={task.id === selectedId} title={<span title={title}>{title}</span>}
-        meta={rowMeta(task, view.sort, projection)} trailing={<StatusTag tone={status.tone} label={status.label} />} />
+        leading={<span title={status.label} className={cn("flex", glyph.className)}><Icon name={glyph.icon} size={16} strokeWidth={2.4} label={status.label} /></span>}
+        meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
+          {mark?.kind === "attention" && <Chip tone="waiting" icon={<Icon name="shield-check" />} data-row-chip="attention">{mark.text}</Chip>}
+          {mark?.kind === "due" && <Chip tone={dutyTone} title={`${mark.name}，到期日 ${mark.title}`} data-row-chip="due"><span className="font-numeric tabular-nums">{mark.text}</span></Chip>}
+          {mark?.kind === "outside" && <span className="shrink-0" data-row-outside="">{mark.text}</span>}
+          {duty && <span className="min-w-0 truncate" data-row-duty="">{duty}</span>}
+          {key && <span className="min-w-0 shrink truncate" data-row-sort="">{key}</span>}
+        </span>} />
     </li>;
   };
   const { primary, unknown, cognition, primaryKind } = list.groups;
@@ -90,12 +113,14 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone }:
       <IconButton compact label="重新读取列表" icon={<RefreshCw size={15} />} onClick={list.reread} />
     </div>
     <Input type="search" aria-label="搜索任务" placeholder="搜索标题或负责职责…" value={view.query} onChange={event => onView({ query: event.target.value })} className="h-8 text-label" />
-    <div role="group" aria-label="任务范围" className="flex gap-1">
+    {/* 任务范围 as a segmented control (the drawing's `.seg`): the two scopes the address keeps (`scope=mine`). */}
+    <div role="group" aria-label="任务范围" className="grid grid-cols-2 gap-1 rounded-lg bg-field p-1">
       {(["all", "mine"] as const).map(scope => <Button key={scope} size="compact" variant="ghost" aria-pressed={view.scope === scope}
-        className={cn("flex-1", view.scope === scope && "bg-accent font-semibold text-foreground hover:bg-accent")} onClick={() => onView({ scope })}>
+        className={cn("h-7 gap-1.5 rounded-md font-normal text-text-secondary", view.scope === scope && "bg-accent font-semibold text-foreground hover:bg-accent")} onClick={() => onView({ scope })}>
         {scope === "all" ? "全部工作" : "我的承接"}{scope === "mine" && list.mineCount > 0 && <span className="tabular-nums text-muted-foreground">{list.mineCount}</span>}
       </Button>)}
     </div>
+    <MilestoneSelect view={view} onView={onView} milestone={milestone} milestones={milestones} />
     <div className="grid grid-cols-2 gap-1.5">
       <Select compact aria-label="任务状态筛选" value={view.filter} onChange={event => onView({ filter: event.target.value, phase: "", milestone: "" })}>
         {Object.entries(stateFilterLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -109,7 +134,6 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone }:
     </Select>
     {sorted && <p className="px-1 text-caption text-muted-foreground" data-sort-scope="">
       按{sortLabels[view.sort]}排序作用于{list.openList ? "全部未完成的" : "已载入的"} {list.tasks.length} 项{list.hasMore ? "，后续页尚未载入" : ""}；没有这项数据的任务排在最后。</p>}
-    {milestone && <MilestoneFilterLine filter={milestone} className="px-1" />}
     <TaskListNotices list={list} query={view.query.trim()} compact />
     {selectedId && !list.loading && list.tasks.some(task => task.id === selectedId) && !list.visible.some(task => task.id === selectedId) &&
       <p className="px-1 text-caption text-muted-foreground">打开的任务不在当前筛选结果中。</p>}
@@ -133,4 +157,24 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone }:
       {list.hasMore && <Button size="compact" variant="ghost" disabled={list.loadingMore || list.searching} onClick={() => void list.loadMore()}>{list.loadingMore ? "加载中…" : "加载更多"}</Button>}
     </div>}
   </section>;
+}
+
+/** Duties are Roles named by their id; anything else in `owner` (a placeholder a migration left) has no name to look up. */
+const isDutyOwner = (owner: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(owner);
+
+/**
+ * The 里程碑 filter: 全部, each milestone of the projection ("短名 · MM-DD") and 不属于里程碑. Choosing writes `?milestone=<id>` (or `none`), choosing 全部
+ * clears it: the address 今天's counts link to. It narrows open work only, so with another state chosen it is off and says so.
+ */
+function MilestoneSelect({ view, onView, milestone, milestones }: Pick<Parameters<typeof TaskRail>[0], "view" | "onView" | "milestone" | "milestones">) {
+  const open = view.filter === "open";
+  const chosen = open ? view.milestone : "";
+  const listed = chosen === "" || chosen === "none" || milestones.options.some(option => option.id === chosen);
+  return <Select compact aria-label="里程碑筛选" value={chosen} disabled={!open} data-milestone-select=""
+    title={open ? undefined : "里程碑只筛未完成的任务"} onChange={event => onView({ milestone: event.target.value })}>
+    <option value="">{milestones.failed ? "全部里程碑（里程碑未读到）" : "全部里程碑"}</option>
+    {milestones.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+    {!listed && <option value={chosen}>{milestone?.name || "所选里程碑"}</option>}
+    <option value="none">不属于里程碑</option>
+  </Select>;
 }

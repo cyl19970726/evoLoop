@@ -1,7 +1,7 @@
 // The centre of 统筹安排 above the task lists (docs/frontend/pages/sessions.md, design drawing TeamE): 现在的状态 and 今天的用量 as two cards, the system layer
 // as three fixed positions, and the business layer as one table with a row per agent. Each figure is a reading the page made: a part that was not read is
 // drawn dashed and said in words.
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AgentAvatar, AvatarPlaceholder, Button, Chip, Icon, IconButton, Meter, StackedBar, cn, toneColor, type Tone } from "@evoloop/ui";
 import type { UsageOverview } from "@evoloop/contracts";
 import type { ObservedSession, SessionDirectory } from "@evoloop/contracts/session-observation";
@@ -194,10 +194,13 @@ function UsageCell({ tokens, most, name, unread }: { tokens: number | null; most
   </span>;
 }
 
-function BusinessRow({ row, usage, most, ...props }: LayerProps & { row: ArrangementRow; usage: UsageRead; most: number }) {
+function BusinessRow({ row, usage, most, all, ...props }: LayerProps & { row: ArrangementRow; usage: UsageRead; most: number;
+  /** The layer's 全部展开 / 全部收起: each press sets every row at once (`turn` counts the presses); a row toggled afterwards is its own again. */
+  all: { open: boolean; turn: number } }) {
   const { projectId, status, duties, tasks, queues, from, board } = props;
   const { session } = row;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(all.open);
+  useEffect(() => { if (all.turn) setOpen(all.open); }, [all.turn, all.open]);
   const look = agentLook(session, duties.toneOf);
   const kind = status.statusOf(session).kind;
   const name = agentDisplayName(session);
@@ -232,19 +235,24 @@ function BusinessRow({ row, usage, most, ...props }: LayerProps & { row: Arrange
 /** 业务层: one row per agent, the busiest first. The row is one line (who, what now, today's use, the duty's trial, the state); its detail lists everything it holds. */
 export function BusinessLayer({ rows, usage, more, total, ...props }: LayerProps & { rows: readonly ArrangementRow[]; usage: UsageRead; more: boolean; total: number }) {
   const most = largestUsage(rows.map(row => { const id = ownedIdOf(row.session.key); return id ? usage.today.get(id) ?? null : null; }));
+  // What each agent holds used to stand open on the old board; one press brings it all back (and folds it again).
+  const [all, setAll] = useState({ open: false, turn: 0 });
+  const anyHeld = rows.some(row => heldCount(row, props.tasks) > 0);
   const dutyCount = new Set(rows.flatMap(row => row.session.roles.map(role => role.id))).size;
   const unclassified = rows.filter(row => sessionClass(row.session) === "unclassified").length;
   return <section aria-labelledby="team-business" className="flex flex-col gap-1.5" data-team-layer="business">
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h2 id="team-business" className={sectionHeading}>业务层</h2>
       <span className={cn(muted, "min-w-[180px] flex-1")}>{rows.length > unclassified ? `${rows.length - unclassified} 个智能体，${dutyCount} 项职责，凭真实工作逐个增减` : "还没有归入业务层的智能体"}{unclassified ? `；另列 ${unclassified} 个待归类的` : ""}</span>
+      {anyHeld && <Button size="compact" variant="ghost" aria-pressed={all.open} onClick={() => setAll(previous => ({ open: !previous.open, turn: previous.turn + 1 }))}
+        className="gap-1.5 font-normal text-text-secondary" data-expand-all=""><Icon name="chevrons-vertical" size={16} />{all.open ? "全部收起" : "全部展开"}</Button>}
       <a href={href(props.projectId, "roles")} className={cn(link, "text-small text-primary")}>看职责与回看</a>
     </div>
     {rows.length ? <div className="@container min-w-0">
       <div aria-hidden="true" className={cn("hidden min-h-[30px] items-center gap-x-3.5 text-caption text-muted-foreground @2xl:grid", columns)}>
         <span>智能体</span><span>正在做</span><span>今天的用量（万）</span><span>试行</span><span>状态</span><span />
       </div>
-      <ul aria-label="各智能体的安排" className="m-0 list-none p-0">{rows.map(row => <BusinessRow key={row.session.key} {...props} row={row} usage={usage} most={most} />)}</ul>
+      <ul aria-label="各智能体的安排" className="m-0 list-none p-0">{rows.map(row => <BusinessRow key={row.session.key} {...props} row={row} usage={usage} most={most} all={all} />)}</ul>
     </div> : <p className="m-0 rounded-xl border border-dashed border-line-strong px-4 py-3.5 text-small text-text-secondary">{total ? "业务层还没有智能体。" : "项目里还没有当前的智能体。可以在左侧目录里连接或建立一个。"}</p>}
     {more && <p className={cn(muted, "m-0")}>智能体较多，这里只列了已读到的前 {total} 个；其余智能体承接的任务列在“未读到”的分组里。</p>}
   </section>;

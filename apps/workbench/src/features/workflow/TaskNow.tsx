@@ -107,7 +107,7 @@ export function TaskRelationBar({ projectId, token, detail, leader, actorId, lin
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1) : undefined;
   const delivery = latest
     ? <a className={link} href={linkForTab("delivery")} onClick={event => { event.preventDefault(); openTab("delivery"); }}>
-      第 {deliveries.length} 份交付 · {date(latest.createdAt)} · {result ? observationResultLabel[result.result] : "待验收"}</a>
+      第 {deliveries.length} 份交付 · {date(latest.createdAt)} · {result ? observationResultLabel[result.result] : task.state === "done" || task.state === "cancelled" ? "没有使用记录" : "待验收"}</a>
     : "还没有交付";
 
   const members = detail.basis?.members.length ?? 0;

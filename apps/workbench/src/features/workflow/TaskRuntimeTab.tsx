@@ -49,6 +49,15 @@ export function useAssignment(projectId: string, taskId: string) {
   });
 }
 
+/** Every version of the Task's assignment (assigned, accepted, released); 当前工作 builds its timeline from the same read. */
+export function useAssignmentHistory(projectId: string, taskId: string) {
+  return useProjectQuery(projectId, ["task", taskId, "assignment-history"], async signal => {
+    const value = await sessionClient("", projectId).assignmentHistory(taskId, undefined, signal);
+    if (!Array.isArray(value?.items)) throw new Error("分派记录响应格式不符");
+    return value;
+  });
+}
+
 export function TaskRuntimeTab({ context, detail, active, overviewHref }: { context: MutationContext; detail: TaskDetail; active: boolean; overviewHref: string }) {
   const projectId = context.projectId;
   const task = detail.task;
@@ -110,11 +119,7 @@ function AssignmentSection({ context, task, read }: { context: MutationContext; 
   const key = assignment ? assignmentKey(assignment) : null;
   const agent = useProjectQuery(projectId, ["session-names", key], signal => readAgent(projectId, key!, signal), { enabled: !!key });
   const name = agent.data ? agentDisplayName(agent.data) : agent.error ? "智能体名称暂不可读" : "正在读取名称…";
-  const history = useProjectQuery(projectId, ["task", task.id, "assignment-history"], async signal => {
-    const value = await sessionClient("", projectId).assignmentHistory(task.id, undefined, signal);
-    if (!Array.isArray(value?.items)) throw new Error("分派记录响应格式不符");
-    return value;
-  });
+  const history = useAssignmentHistory(projectId, task.id);
   const [binding, setBinding] = React.useState(false);
   // A failed reread keeps the last answer on screen (marked by ReadNote); nothing is written from it.
   const known = read.data !== undefined;
