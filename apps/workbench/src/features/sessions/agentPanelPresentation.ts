@@ -1,9 +1,8 @@
-// The agent page's header and right column in figures (docs/frontend/pages/sessions.md 页头、右栏): where the current Task
-// stands on 承接 → 进行 → 交付 → 验收, what kind of thing each delivery is, and a trial as a span of time (today's use as
+// The agent page's header and right column in figures (docs/frontend/pages/sessions.md 页头、右栏): what kind of thing each
+// delivery is (where the current Task stands on 承接 → 进行 → 交付 → 验收 is shared/taskSteps.ts), and a trial as a span of time (today's use as
 // figures is in usagePresentation.ts). Pure, so the page and its tests
 // agree; every figure comes from a reading, and a reading that is missing is null here, never 0.
 import type { SessionResult } from "@evoloop/contracts/session-observation";
-import type { LeaderWorkPhase } from "@evoloop/contracts/work-index";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { IconName, Tone } from "@evoloop/ui";
 import type { DeliveryTarget } from "../../shared/deliveryPresentation";
@@ -14,29 +13,6 @@ import type { SessionClass } from "./sessionDirectoryPresentation";
 export const layerCaption: Record<SessionClass, string> = { business: "业务层的智能体", system: "系统层的智能体", unclassified: "待归类的智能体" };
 /** The layer chip in the identity block. */
 export const layerChip: Record<SessionClass, string> = { business: "业务层", system: "系统层", unclassified: "待归类" };
-
-/** A Task's four steps (docs/frontend/visual-language-design.md 进度). */
-export const taskSteps = [{ label: "承接" }, { label: "进行" }, { label: "交付" }, { label: "验收" }] as const;
-
-/**
- * Where a Task stands on the four steps, from its reconciliation phase. `at` gives the step in progress (4: all done);
- * `unread` is a phase not read yet or 结果未知 (the bar is drawn with no step lit and says so); `none` is a cancelled Task,
- * which has no place on the bar.
- */
-export type TaskStep = { kind: "at"; current: number } | { kind: "unread" } | { kind: "none" };
-const stepOfPhase: Partial<Record<LeaderWorkPhase, number>> = {
-  unassigned: 0, awaiting_assignment: 0,
-  ready: 1, running: 1, rework: 1, blocked: 1,
-  awaiting_delivery: 2,
-  awaiting_acceptance: 3,
-  // The consumer has signed `used`: acceptance is over, what is left (close, release, a prerequisite) is past the four steps.
-  awaiting_close: 4, awaiting_release: 4, awaiting_prerequisite: 4, closed: 4,
-};
-export function taskStepOf(phase: LeaderWorkPhase | null | undefined): TaskStep {
-  if (phase === "cancelled") return { kind: "none" };
-  const current = phase ? stepOfPhase[phase] : undefined;
-  return current === undefined ? { kind: "unread" } : { kind: "at", current };
-}
 
 /** What kind of thing a delivery is, for its icon tile: the reference says it, nothing is guessed from the title. */
 export interface ResultKind { label: string; icon: IconName; tone: Tone }

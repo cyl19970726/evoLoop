@@ -28,7 +28,8 @@ function RevisionWho({ projectId, revision, children }: { projectId: string; rev
 
 const judgementLabel = { approve: "同意", needsEvidence: "需要补充证据", defer: "暂缓", reject: "不采纳" } as const;
 
-function useRevisions(projectId: string, taskId: string, version: number) {
+/** The Task's revisions; 当前工作 builds its timeline from the same read. */
+export function useRevisions(projectId: string, taskId: string, version: number) {
   return useProjectQuery(projectId, ["task", taskId, "revisions", version], async () => {
     const rows = await api().taskRevisions(projectId, taskId);
     if (!Array.isArray(rows) || rows.some(row => row.revision.taskId !== taskId || row.revision.projectId !== projectId)) throw new Error("修订响应与当前任务不符");
