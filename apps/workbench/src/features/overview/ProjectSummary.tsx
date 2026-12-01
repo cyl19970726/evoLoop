@@ -175,7 +175,7 @@ function QueueItem({ item, snapshot, projectId, kind }: { item: SummaryItem; sna
 
 function PanelSection({ title, children }: { title: string; children: React.ReactNode }) {
   return <section aria-label={title} className="flex flex-col gap-2 border-t border-border pt-4 first:border-t-0 first:pt-0">
-    <h2 className="text-label font-semibold text-foreground">{title}</h2>
+    <h2 className="text-figure font-semibold text-foreground">{title}</h2>
     {children}
   </section>;
 }
@@ -258,7 +258,7 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
     <ProjectContext context={context} receipts={receipts} refresh={refresh + reread} active={active && !brief} onReading={setContextReading} flowGlance={flowGlance} />
 
     <section className={cn(card, "overview-current-work")} aria-label="当前工作">
-      <div className="flex items-center justify-between gap-2 pb-1"><h2 className="text-label font-semibold text-foreground">当前工作</h2><a href={href(projectId, "work")} className="flex items-center gap-1 text-caption text-text-secondary hover:text-foreground">全部工作 <ArrowRight size={13} aria-hidden="true" /></a></div>
+      <div className="flex items-center justify-between gap-2 pb-1"><h2 className="text-figure font-semibold text-foreground">当前工作</h2><a href={href(projectId, "work")} className="flex items-center gap-1 text-caption text-text-secondary hover:text-foreground">全部工作 <ArrowRight size={13} aria-hidden="true" /></a></div>
       {groups?.primary.length ? <ul>{groups.primary.slice(0, 4).map(task => <ActiveTaskItem key={task.id} task={task} snapshot={current!} projectId={projectId} />)}</ul>
         : current && !stale && !current.taskScan.truncated ? empty("已读任务中没有可确认的进行中业务任务；判断接续与未分类记录见下方。")
           : current?.taskScan.truncated ? empty("已读范围内未见进行中的任务；后续任务尚未读到，不能判断项目为空。")
