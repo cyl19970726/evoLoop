@@ -20,7 +20,7 @@ import { SessionIdentityMark } from "./SessionIdentityMark";
 const runningGlow = "shadow-[0_0_0_3px_var(--background),0_0_0_5px_color-mix(in_srgb,var(--running)_55%,transparent),0_0_18px_color-mix(in_srgb,var(--running)_45%,transparent)]";
 
 /** What the page knows about the duties read: the agent's own duty record, or why there is none. */
-export type DutyRead = { status: "loading" } | { status: "failed" } | { status: "ready"; role: RoleRecord | null };
+export type DutyRead = { status: "loading" } | { status: "failed" } | { status: "ready"; role: RoleRecord | null; /** A reread failed: the record is the earlier answer. */ stale?: boolean };
 
 /** 56px avatar, the name with the agent's own mark, what the duty is for, the duty and where the agent runs, and chips for the layer and the trial. */
 export function AgentIdentityBlock({ session, name, look, running, duty, now, facts, status }: {
@@ -54,6 +54,7 @@ export function AgentIdentityBlock({ session, name, look, running, duty, now, fa
         <Chip tone="ink" icon={<Icon name="circle" size={16} />}>{layerChip[look.layer]}</Chip>
         {role && trialChip}
       </div>
+      {role && duty.status === "ready" && duty.stale && trialChip && <p className="text-caption text-warning" data-duty-stale="">职责重新读取失败，试行状态是上次读回的。</p>}
     </div>
   </section>;
 }
@@ -62,13 +63,13 @@ export function AgentIdentityBlock({ session, name, look, running, duty, now, fa
  * 试行: the trial as a span of time, start → review date → today, the part past the review date in amber stripes, then how
  * far the review date is and a way to the duty's page. Nothing for a duty that is not on trial or whose dates cannot be read.
  */
-export function TrialCard({ role, now, rolesHref }: { role: RoleRecord; now: number; rolesHref: string }) {
+export function TrialCard({ role, now, rolesHref, stale = false }: { role: RoleRecord; now: number; rolesHref: string; /** The duty record is an earlier answer kept after a failed reread. */ stale?: boolean }) {
   const span = trialSpan(role, now);
   const line = trialLine(role, now);
   if (!span || !line) return null;
   const elapsed = span.overdueDays ? null : trialElapsed(role, now);
   return <section aria-label="试行" className={cn("session-trial", panelCard)}>
-    <h3 className={panelCardHeading}><Icon name="clock" size={16} />试行</h3>
+    <h3 className={panelCardHeading}><Icon name="clock" size={16} />试行{stale && <span className="ml-auto font-normal text-warning">上次读回，当前待核对</span>}</h3>
     <TrialBar span={span} elapsed={elapsed} />
     <div className={cn("flex min-w-0 flex-wrap items-center gap-2 text-small font-semibold", line.overdue ? "text-warning" : "text-text-secondary")}>
       <Icon name={line.overdue ? "warning" : "clock"} size={16} />

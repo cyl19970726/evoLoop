@@ -115,6 +115,21 @@ test("the agent page's header and right column draw the drawing's figures from r
     await panel.getByRole("heading", { name: "成果与使用" }).waitFor();
     assert.equal(await panel.locator(".session-results li").getByRole("img", { name: "代码修订" }).count(), 1);
     if (shots) { await panel.getByRole("tab", { name: "动态" }).click(); await page.waitForTimeout(300); await panel.screenshot({ path: `${shots}/dev-panel-${width}.png` }); await page.screenshot({ path: `${shots}/dev-page-${width}.png` }); }
+    // 关闭受管智能体 opens its panel where the reader sees it (under the identity block, scrolled into view), not below the cards.
+    if (width === 1440) {
+      await panel.getByRole("tab", { name: "动态" }).click();
+      const closeButton = page.locator(".session-workspace-actions").getByRole("button", { name: "关闭受管智能体" });
+      assert.match(await closeButton.innerText(), /关闭受管智能体/, "the action that ends something keeps its words on a wide screen");
+      await closeButton.click();
+      const closePanel = page.locator("#session-close-panel");
+      await closePanel.waitFor();
+      await page.waitForTimeout(400);
+      const box = await closePanel.boundingBox();
+      assert.ok(box && box.y >= 0 && box.y < 600, `the close panel is on the first screen (y=${box?.y})`);
+      assert.equal(await closeButton.getAttribute("aria-expanded"), "true");
+      await closeButton.click();
+      await closePanel.waitFor({ state: "detached" });
+    }
     assert.deepEqual(errors, []);
     await context.close();
   }

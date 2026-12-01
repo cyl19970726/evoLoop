@@ -14,7 +14,8 @@ import { AgentAvatar, Button, Chip, CollapsibleRow, Icon, IconButton, Notice, St
 import { ApiError, api, errorText, isUnconfirmed } from "../../shared/api";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { sessionProfileCommand, sessionProfileFields } from "./sessionProfilePresentation";
-import { useProjectPages, useProjectQuery } from "../../shared/query";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys, useProjectPages, useProjectQuery } from "../../shared/query";
 import { date, href } from "../../shared/ui/shared";
 import { runtimeClient } from "../../shared/runtimeClient";
 import { sessionClient } from "../../shared/sessionClient";
@@ -35,7 +36,7 @@ import { ActivityFeed, clearActivityDetails, type ActivityFilter } from "./Activ
 import { SessionRecoveryOverview, SessionRecoveryResources } from "./SessionRecoveryObservation";
 import { checkedRecoveryView, type RecoveryRead } from "./recoveryPresentation";
 import { dispatchLabel } from "./roundPresentation";
-import { currentNativeRunId, currentWorkRelationLabel, idleSessionResult, idleDuration, agentHeaderStatus, agentStatus, replyingPhrase, sessionResultUseLabel, type HeaderFacts } from "./sessionStatusPresentation";
+import { currentNativeRunId, currentWorkRelationLabel, idleSessionResult, idleDuration, agentHeaderStatus, agentStatus, headerChipKind, replyingPhrase, sessionResultUseLabel, type HeaderFacts } from "./sessionStatusPresentation";
 import { agentLook, stateChipOf } from "./agentLook";
 import { AgentIdentityBlock, RecentResultsCard, ResultsLibrary, TrialCard, type DutyRead } from "./AgentPanel";
 import { layerCaption, taskStepOf, taskSteps } from "./agentPanelPresentation";
@@ -95,6 +96,12 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const [informationOpen, setInformationOpen] = useState(() => viewFromHash(sessionKey).informationOpen);
   const [source, setSource] = useState(() => sessionTaskReturn(currentPath(), projectId, sessionKey, context.principal.actorId));
   const [closeOpen, setCloseOpen] = useState(false);
+  // Opening the close panel brings it into view: the right column scrolls, and on a phone it has just opened as a sheet.
+  useEffect(() => {
+    if (!closeOpen) return;
+    const timer = window.setTimeout(() => document.getElementById("session-close-panel")?.scrollIntoView({ block: "nearest" }), 80);
+    return () => window.clearTimeout(timer);
+  }, [closeOpen]);
   const [readAgain, setReadAgain] = useState(0);
   const [accessReadAgain, setAccessReadAgain] = useState(0);
   const [changesError, setChangesError] = useState("");
@@ -304,6 +311,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const holds = useProjectQuery(projectId, ["provider-holds"], () => api().providerHolds(projectId), { enabled: active && owned, retry: false });
   // The project's duties: the colour of this agent's duty and where its trial stands (shared/duties.ts, one read for the team pages).
   const duties = useDuties(projectId, active);
+  const queryClient = useQueryClient();
 
   // Every hook runs before the early return below (a hook after it changes the hook count once the snapshot arrives).
   // The catalog's display names (Codex) in front of the exact IDs; a catalog that cannot be read leaves the IDs as they are.
@@ -316,6 +324,9 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     void snapshotRead.refetch().finally(() => setRereading(false));
     if (currentTaskId) void timing.refetch();
     if (owned) void lineRead.refetch();
+    // The cards also draw the duties (the trial) and the usage read: an explicit reread covers them too.
+    duties.reread();
+    void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId, "runtime", "usage") });
   };
   if (!snapshot) return <div ref={workspaceRef} data-ui="" className="flex flex-col gap-3 p-4 compact:p-6">
     <h1 className="text-title font-semibold">智能体</h1>
@@ -431,11 +442,13 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   // How this agent is drawn here and on the team's other pages (agentLook.ts): the duty's colour, the layer's shape, the state chip.
   const status = agentStatus(session, { holdReason: headerFacts.holdReason ?? null, runtimeAvailable });
   const look = agentLook(session, duties.toneOf);
-  const stateChip = stateChipOf(status.kind);
-  const running = status.kind === "working" || status.kind === "replying";
+  // The chip follows the sentence where the native observation and the project record disagree (headerChipKind): never 空闲 beside 待核对.
+  const chipKind = headerChipKind(status.kind, statusLabel);
+  const stateChip = stateChipOf(chipKind);
+  const running = chipKind === "working" || chipKind === "replying";
   const dutyId = session.roles[0]?.id ?? null;
   const dutyRecord = duties.byId(dutyId);
-  const duty: DutyRead = duties.failed ? { status: "failed" } : duties.roles ? { status: "ready", role: dutyRecord } : { status: "loading" };
+  const duty: DutyRead = duties.failed ? { status: "failed" } : duties.roles ? { status: "ready", role: dutyRecord, stale: duties.stale } : { status: "loading" };
   const ownTone = look.tone && look.tone !== "ink" ? look.tone : undefined;
   const nowAt = Date.now();
   // The duty's page, with the way back to this agent (shared/returnLink.ts).
@@ -478,7 +491,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const recentCard = <RecentResultsCard results={current.results} partial={current.metadata.partial} projectId={projectId} taskHref={taskHref} sourceUrl={viewUrl()} onShowAll={showLibrary} />;
   const resultsSection = <ResultsLibrary results={current.results} partial={current.metadata.partial} projectId={projectId} taskHref={taskHref} sourceUrl={viewUrl()} />;
   // 试行: only while the duty is on trial and its dates can be read (TrialCard draws nothing otherwise); a duty that is not on trial has no card.
-  const trialCard = dutyRecord && rolesHref ? <TrialCard role={dutyRecord} now={nowAt} rolesHref={rolesHref} /> : null;
+  const trialCard = dutyRecord && rolesHref ? <TrialCard role={dutyRecord} now={nowAt} rolesHref={rolesHref} stale={duties.stale} /> : null;
   // 运行环境 sits below the cards the drawing shows: what the agent runs on, with 调整模型与强度 and 配置记录. Only the presentation
   // moved; the reads are the same as before.
   const environmentCard = <RuntimeEnvironmentCard context={context} session={session} recovery={recoveryRead}
@@ -549,6 +562,9 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       </div>
       <AgentIdentityBlock session={session} name={name} look={look} running={running} duty={duty} now={nowAt} status={{ tone: status.tone === "progress" ? "running" : status.tone === "waiting" ? "waiting" : status.tone === "blocked" ? "blocked" : "idle", live: running, label: statusLabel }}
         facts={`${session.kind === "owned" ? "项目受管" : "外部接入"} · ${sessionMembership(session.membership)} · 所在机器待接入`} />
+      {/* 关闭受管智能体 / 归档与归类 opens here, under the identity block and above the cards on either tab, and is scrolled into view (the effect on
+          `closeOpen`): below the cards a click on the header's button changed nothing the reader could see. */}
+      {closeOpen && <div id="session-close-panel" className="scroll-mt-3 rounded-xl border border-line-strong p-3.5"><SectionBoundary label="结束会话"><SessionClosePanel context={context} snapshot={current} currentRead={active && readCurrent} onReadAgain={() => void snapshotRead.refetch()} /></SectionBoundary></div>}
       <TabsContent value="activity" tabIndex={-1} className="flex min-w-0 flex-col gap-3">
         <SectionBoundary label="正在做">{nowSection}</SectionBoundary>
         {nextExtras}
@@ -559,7 +575,6 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       <TabsContent value="results" tabIndex={-1} className="flex min-w-0 flex-col gap-3">
         <SectionBoundary label="成果与使用">{resultsSection}</SectionBoundary>
       </TabsContent>
-      {closeOpen && <div id="session-close-panel" className="border-t border-border pt-4"><SectionBoundary label="结束会话"><SessionClosePanel context={context} snapshot={current} currentRead={active && readCurrent} onReadAgain={() => void snapshotRead.refetch()} /></SectionBoundary></div>}
       <SectionBoundary label="运行环境">{environmentCard}</SectionBoundary>
       <SectionBoundary label="详情与来源">{details}</SectionBoundary>
     </Tabs>
@@ -594,8 +609,13 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       <div className="session-workspace-actions flex shrink-0 items-center gap-0.5 self-start">
         {headerButton("重新读取", <RefreshCw aria-hidden="true" className={snapshotRead.isFetching ? "animate-spin motion-reduce:animate-none" : undefined} />, reread, { disabled: snapshotRead.isFetching && !snapshotRead.isRefetching })}
         {headerButton("会话详情", <Info aria-hidden="true" />, () => { if (panel?.open) panel.setOpen(false); else showInformation(true); }, { "aria-expanded": !!panel?.open, "aria-controls": "session-information-panel" })}
-        {headerButton(session.kind === "owned" ? "关闭受管智能体" : "归档与归类", session.kind === "owned" ? <X aria-hidden="true" /> : <FileText aria-hidden="true" />,
-          () => { panel?.setOpen(true); setCloseOpen(value => !value); }, { "aria-expanded": closeOpen, "aria-controls": "session-close-panel" })}
+        {/* The one action that ends something keeps its words where there is room: a bare × reads as "close this page". */}
+        <Button variant="ghost" size="compact" aria-label={session.kind === "owned" ? "关闭受管智能体" : "归档与归类"} title={session.kind === "owned" ? "关闭受管智能体" : "归档与归类"}
+          aria-expanded={closeOpen} aria-controls="session-close-panel" onClick={() => { panel?.setOpen(true); setCloseOpen(value => !value); }}
+          className="gap-1.5 px-2 font-normal text-text-secondary hover:text-foreground">
+          {session.kind === "owned" ? <X aria-hidden="true" /> : <FileText aria-hidden="true" />}
+          <span className="hidden min-[1280px]:inline">{session.kind === "owned" ? "关闭受管智能体" : "归档与归类"}</span>
+        </Button>
       </div>
     </header>
     <div className="flex shrink-0 flex-col gap-2 empty:hidden">
