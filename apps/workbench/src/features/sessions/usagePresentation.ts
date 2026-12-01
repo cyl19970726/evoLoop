@@ -176,3 +176,52 @@ export function recentProjectDays(daily: readonly UsageDay[], today: string | nu
     return found ? row(found) : { day, recorded: false };
   });
 }
+
+// Today's use on the agent's right column as figures (docs/frontend/pages/sessions.md 右栏 上下文与用量).
+/** Context used against the hand-off threshold, in percent and unclamped (past 100 the ring is full and the number says how far); null without a reading. */
+export function contextPercent(context: ContextPressure | null | undefined): number | null {
+  if (!context?.configured || context.state === "unknown" || context.inputTokens === null || context.limit === null || context.limit <= 0) return null;
+  const ratio = context.ratio ?? context.inputTokens / context.limit;
+  return Number.isFinite(ratio) ? ratio * 100 : null;
+}
+
+/** A token count as a big figure and its unit: “18.2” and “万 token”. */
+export function tokenFigure(value: number): { figure: string; unit: string } {
+  const text = tokenText(value);
+  const match = /^([\d.]+) (万|亿)$/.exec(text);
+  return match ? { figure: match[1]!, unit: `${match[2]} token` } : { figure: text, unit: "token" };
+}
+
+/** Whether today has a ledger row for this agent: the service fills `today` with zeros when it has none, which is not a recorded 0. */
+export function recordedToday(session: { recorded: boolean; today: UsageDay; days: readonly UsageDay[] } | null | undefined): boolean {
+  return !!session?.recorded && session.days.some(day => day.day === session.today.day);
+}
+
+/**
+ * This agent's input today as a share of the project's daily limit. There is no limit per agent, so the meter can only say
+ * how much of the project's limit this one agent took; without an input-token limit there is no meter, and the caption says why.
+ */
+export function projectLimitShare(todayInput: number | null, budget: UsageBudget | null | undefined): { percent: number | null; caption: string } {
+  if (!budget?.configured) return { percent: null, caption: "项目没有设每日上限，只记录用量" };
+  if (budget.limitKind === "cost_usd") return { percent: null, caption: "项目每日上限按费用计，不能折成 token 比" };
+  if (budget.limitKind !== "input_tokens" || budget.limit === null || !(budget.limit > 0)) return { percent: null, caption: "项目每日上限没有读到" };
+  // No reading today: the figure above says so; the caption only names the limit there is nothing to compare with.
+  if (todayInput === null || !Number.isFinite(todayInput)) return { percent: null, caption: `项目日上限 ${tokenText(budget.limit)}` };
+  const percent = (todayInput / budget.limit) * 100;
+  return { percent, caption: `输入占项目日上限 ${tokenText(budget.limit)}的${percent > 0 && percent < 1 ? "不到 1%" : ` ${Math.round(percent)}%`}` };
+}
+
+/**
+ * The agent's own last `count` days ending on `today`, oldest first, as input in 万 token. A day the service lists no row
+ * for had no record and is null (drawn as no reading), never 0; a day recorded as 0 stays 0.
+ */
+export function weekColumns(days: readonly UsageDay[], today: string | null, count = 7): Array<{ day: string; value: number | null }> {
+  if (!today || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return [];
+  const byDay = new Map(days.map(day => [day.day, day]));
+  const end = Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1, Number(today.slice(8, 10)));
+  return Array.from({ length: count }, (_, index) => {
+    const day = new Date(end - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10);
+    const found = byDay.get(day);
+    return { day, value: found && Number.isFinite(found.inputTokens) ? Math.round(found.inputTokens / 100) / 100 : null };
+  });
+}
