@@ -593,7 +593,9 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         long status sentence stays under the name, cut to its width (tests and other pages rely on its words). It wraps when
         narrow; the name keeps its room. */}
     <header className="session-detail-header -mx-3 mb-2 flex min-h-11 min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 pb-2.5 compact:-mx-6 compact:px-6">
-      <div className="session-detail-heading flex min-w-[min(150px,100%)] flex-1 items-center gap-3">
+      {/* The name and its status sentence keep their room: on a wide screen at least 240px, so a long task chip or the actions wrap to a second row
+          rather than squeeze the sentence to nothing (it is the one place the header says what the agent is doing, in words). */}
+      <div className="session-detail-heading flex min-w-[min(150px,100%)] flex-1 items-center gap-3 compact:min-w-[min(240px,100%)]">
           <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} ground="panel" size={40} />
           <div className="flex min-w-0 flex-1 flex-col">
             <h1 className="min-w-0 truncate text-heading font-semibold leading-(--leading-tight)" title={name}>{name}</h1>
@@ -607,10 +609,10 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       <div className="flex min-w-0 max-w-full shrink items-center gap-1.5 max-compact:order-3 max-compact:basis-full">
           <Chip tone={stateChip.tone} live={stateChip.live} aria-hidden="true">{stateChip.label}</Chip>
           {headerTask && <a href={taskHref(headerTask.id)} className="min-w-0 rounded-(--radius-pill) outline-none focus-visible:shadow-[var(--focus-ring)]" title={headerTask.title ?? undefined}>
-            <Chip tone="ink" icon={<Icon name="work" size={16} />} className="max-w-[18rem] hover:text-foreground">{headerTask.title || "任务标题暂不可读"}</Chip>
+            <Chip tone="ink" icon={<Icon name="work" size={16} />} className="max-w-[12rem] hover:text-foreground">{headerTask.title || "任务标题暂不可读"}</Chip>
           </a>}
       </div>
-      <div className="session-workspace-actions flex shrink-0 items-center gap-0.5 max-compact:order-2">
+      <div className="session-workspace-actions ml-auto flex shrink-0 items-center gap-0.5 max-compact:order-2">
         {headerButton("重新读取", <RefreshCw aria-hidden="true" className={snapshotRead.isFetching ? "animate-spin motion-reduce:animate-none" : undefined} />, reread, { disabled: snapshotRead.isFetching && !snapshotRead.isRefetching })}
         {headerButton("会话详情", <Info aria-hidden="true" />, () => { if (panel?.open) panel.setOpen(false); else showInformation(true); }, { "aria-expanded": !!panel?.open, "aria-controls": "session-information-panel" })}
         {/* The one action that ends something keeps its words where there is room: a bare × reads as "close this page". */}
