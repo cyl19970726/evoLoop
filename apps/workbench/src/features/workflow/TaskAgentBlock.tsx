@@ -4,14 +4,15 @@ import React from "react";
 import type { Task } from "@evoloop/contracts";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import type { LeaderWorkRunFact } from "@evoloop/contracts/work-index";
-import { AgentAvatar, Button, Field, Input, Notice, Select, StatusTag, Textarea } from "@evoloop/ui";
+import { AgentAvatar, AvatarPlaceholder, Button, Chip, Field, Input, Notice, Select, StatusTag, Textarea } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { useProjectQuery } from "../../shared/query";
 import { sessionClient } from "../../shared/sessionClient";
 import { date } from "../../shared/ui/shared";
 import { agentDisplayName, agentNameCollisions, agentNameIsGenerated } from "../../shared/agentNamePresentation";
-import { sessionHref } from "../sessions";
+import { agentLook, presenceOf, sessionHref, stateChipOf, useAgentStatusOf } from "../sessions";
+import { useDuties } from "../../shared/duties";
 import { CommandFrame, overLimitText, useCommand } from "../../shared/command";
 import { readAgent } from "../../shared/agentRead";
 import { agentFacts, assignmentKey, type Read, type ReadState } from "./taskFactsPresentation";
@@ -46,21 +47,32 @@ export function TaskAgentBlock({ context, task, run, runtimeHref }: {
   const agentName = agent ? agentDisplayName(agent) : "";
   const [binding, setBinding] = React.useState(false);
   const facts = agentFacts(task, { state: assignmentState, value: assignment }, run);
+  // Drawn as the team space draws it: the duty's colour, the layer's shape, the state's mark and chip (features/sessions agentLook).
+  const duties = useDuties(projectId);
+  const statusOf = useAgentStatusOf(projectId, !!agent);
+  const look = agent ? agentLook(agent, duties.toneOf) : null;
+  const status = agent ? statusOf.statusOf(agent) : null;
+  const presence = status ? presenceOf(status.kind) : undefined;
+  const chip = status ? stateChipOf(status.kind) : agentRead.isError ? stateChipOf("unread") : null;
   const closed = task.state === "done" || task.state === "cancelled";
   return <div className="flex flex-col gap-2.5" data-task-agent="">
     {assignmentRead.isPending && <p role="status" className="text-label text-muted-foreground">正在核对承接的智能体…</p>}
     {assignmentRead.error && <Notice tone="error" action={<Button size="compact" disabled={assignmentRead.isFetching} onClick={() => void assignmentRead.refetch()}>重新读取</Button>}>
       承接暂不可读取：{errorText(assignmentRead.error)}。这不表示无人承接。</Notice>}
     {assignmentState === "ready" && (assignment
-      ? <div className="flex items-center gap-2.5">
-        <AgentAvatar seed={key!} roleSeed={agent?.roles[0]?.id ?? task.owner} size={34} />
+      ? <div className="flex min-w-0 items-center gap-2.5">
+        <AgentAvatar seed={key!} roleSeed={look?.roleSeed ?? task.owner} tone={look?.tone ?? duties.toneOf(task.owner)} shape={look?.shape} presence={closed ? undefined : presence}
+          ground="card" size={36} />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-foreground">{agentName || (agentRead.error ? "智能体名称暂不可读" : agentRead.isPending ? "正在读取名称…" : "未登记名称的智能体")}</p>
+          <p className="truncate font-semibold text-foreground">{agentName || (agentRead.error ? "智能体名称暂不可读" : agentRead.isPending ? "正在读取名称…" : "未登记名称的智能体")}</p>
           <p className="text-caption text-muted-foreground">{closed ? "历史承接" : assignment.target.kind === "owned" ? "项目内智能体" : "外部接入的智能体"} · 更新于 {date(assignment.updatedAt)}</p>
         </div>
-        <a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))} className="shrink-0 text-label text-primary hover:underline">进入对话</a>
+        {/* The agent's own state as the team space says it; a closed task's agent is history, so its state now says nothing here. */}
+        {!closed && chip && <Chip tone={chip.tone} live={chip.live} data-agent-state={status?.kind}>{chip.label}</Chip>}
       </div>
-      : <p className="text-label text-text-secondary">尚未绑定具体的智能体。负责职责仍在任务上，但不能据此推定哪个智能体已接手。</p>)}
+      : <p className="flex min-w-0 items-center gap-2.5 text-label text-text-secondary"><AvatarPlaceholder size={36} label="未绑定智能体" />
+        <span className="min-w-0">尚未绑定具体的智能体。负责职责仍在任务上，但不能据此推定哪个智能体已接手。</span></p>)}
+    {assignmentState === "ready" && assignment && <a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))} className="self-start text-label text-primary hover:underline">进入对话</a>}
     <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5">
       {facts.map(fact => <React.Fragment key={fact.label}>
         <dt className="text-caption text-muted-foreground">{fact.label}</dt>

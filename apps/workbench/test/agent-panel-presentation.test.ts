@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { UsageBudget, UsageDay } from "@evoloop/contracts";
 import type { SessionResult } from "@evoloop/contracts/session-observation";
-import { layerCaption, recentResults, resultKind, resultUse, taskStepOf, taskSteps, trialElapsed, trialLine } from "../src/features/sessions/agentPanelPresentation.ts";
+import { layerCaption, recentResults, resultKind, resultUse, trialElapsed, trialLine } from "../src/features/sessions/agentPanelPresentation.ts";
+import { taskStepOf, taskSteps } from "../src/shared/taskSteps.ts";
 import { contextPercent, projectLimitShare, recordedToday, tokenFigure, weekColumns } from "../src/features/sessions/usagePresentation.ts";
 
 test("a Task's phase places it on 承接 → 进行 → 交付 → 验收; an unread phase lights no step and a cancelled one has no bar", () => {
