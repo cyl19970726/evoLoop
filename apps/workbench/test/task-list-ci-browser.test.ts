@@ -39,6 +39,12 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
   const rail = "[data-task-rail]";
   const rows = (page: Awaited<ReturnType<typeof open>>) => page.locator(`${rail} li[data-task-id]`);
   const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
+  // The filter's milestone options come from a read of their own, later than the first row: wait for one before reading or choosing them.
+  const milestoneSelect = async (page: Awaited<ReturnType<typeof open>>) => {
+    const select = page.getByRole("combobox", { name: "里程碑筛选" });
+    await select.locator('option:not([value=""]):not([value="none"])').first().waitFor({ state: "attached", timeout: 15000 });
+    return select;
+  };
   const reader = (value: Json) => ({ ...value, items: value.items.map((item: Json) => item.phase === "awaiting_acceptance"
     ? { ...item, responsible: { kind: "user", id: actorId, label: "你" } } : item.stageOwnership?.state === "none" && /巡检/.test(item.title) ? { ...item, stageOwnership: { state: "unassigned", reason: null } } : item) });
 
@@ -93,7 +99,7 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
   // 3. The 里程碑 filter writes and clears `?milestone=`; the table says it once, labels each task, and its header counts follow it.
   {
     const page = await open("work", 1440);
-    const select = page.getByRole("combobox", { name: "里程碑筛选" });
+    const select = await milestoneSelect(page);
     const options = await select.locator("option").evaluateAll(nodes => nodes.map(node => ({ value: (node as HTMLOptionElement).value, text: node.textContent ?? "" })));
     assert.equal(options[0]!.value, ""); assert.equal(options.at(-1)!.value, "none"); assert.equal(options.at(-1)!.text, "不属于里程碑");
     const stages = options.filter(option => option.value && option.value !== "none");
@@ -153,7 +159,7 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
   {
     const partial = (value: Json, cursor: string | null) => cursor ? null : { ...value, nextCursor: "more" };
     const page = await open("work", 1440, { work: partial });
-    const select = page.getByRole("combobox", { name: "里程碑筛选" });
+    const select = await milestoneSelect(page);
     const id = (await select.locator("option").evaluateAll(nodes => nodes.map(node => (node as HTMLOptionElement).value))).find(value => value && value !== "none")!;
     await select.selectOption(id);
     await page.locator("main [data-count-scope=milestone]").waitFor();
