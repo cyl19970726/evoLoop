@@ -114,8 +114,9 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
         <p className="m-0 text-small text-muted-foreground">谁在做什么，分工合不合理</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {/* Where the right column is a drawer (below 1100px) this is the page's only sign of the conflicts; beside the inline column it would repeat its first box, and the drawing has none. */}
         {view === "board" && board && <Button size="compact" variant="ghost" onClick={() => panel?.setOpen(true)} data-risk-count=""
-          className={cn("gap-1.5 font-normal", riskCount ? "text-warning hover:text-warning" : "text-text-secondary")}>
+          className={cn("gap-1.5 font-normal min-[1100px]:hidden", riskCount ? "text-warning hover:text-warning" : "text-text-secondary")}>
           <Icon name="warning" size={16} />冲突与风险 <span className="font-numeric font-semibold tabular-nums">{riskCount ?? "待核对"}</span></Button>}
         <div role="tablist" aria-label="统筹安排的视图" className="inline-grid grid-cols-2 gap-1 rounded-xl bg-raised p-1">
           {([["board", "安排"], ["flow", "动态"]] as const).map(([id, label]) =>

@@ -75,7 +75,8 @@ export function NowCards({ projectId, sessions, status, duties, usage, attention
 
 function StateChip({ session, status }: { session: ObservedSession; status: AgentStatusOf }) {
   const chip = stateChipOf(status.statusOf(session).kind);
-  return <Chip tone={chip.tone} live={chip.live} title={status.rowStatusOf(session).text} data-agent-state={chip.label}>{chip.label}</Chip>;
+  // One width for every state, so the column reads as one band of colour down the table (the drawing's 84px chips).
+  return <Chip tone={chip.tone} live={chip.live} title={status.rowStatusOf(session).text} data-agent-state={chip.label} className="min-w-[4.25rem] justify-center">{chip.label}</Chip>;
 }
 
 function Doing({ projectId, line, from, empty }: { projectId: string; line: DoingLine | null; from: ReturnFrom; empty: string }) {
@@ -157,7 +158,7 @@ export function SystemLayer(props: LayerProps & { rows: readonly ArrangementRow[
       <h2 id="team-system" className={sectionHeading}>系统层</h2>
       <span className={muted}>三个固定位置，随项目存在</span>
     </div>
-    <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-3.5 p-0">
+    <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))] gap-3.5 p-0">
       {slots.leader ? <HeldSlot {...props} row={rowOf(slots.leader)} leader />
         : <EmptySlot name="Leader" state={props.directoryComplete ? "未读到" : "待核对"} purpose={slotPurpose.leader}
           note={props.directoryComplete ? "目录里没有读到 Leader 职责的智能体" : "智能体目录没有读全，暂不能判断"} icon={<Icon name="flag" />} warn={props.directoryComplete} />}
