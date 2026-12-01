@@ -208,7 +208,9 @@ test("observable-owner tool detail remains readable after real history/live merg
     await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.getByRole("heading", { name: observedSession.title }).waitFor();
     const timeline = page.getByRole("log", { name: "消息与工具时间线" });
-    await timeline.locator(".workspace-tools-toggle").click();
+    // The newest round's steps are already open as the activity card; open them only when folded.
+    const toggle = timeline.locator(".workspace-tools-toggle");
+    if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
     return { page, timeline };
   };
   const ordinary = await openSession("reader-token");

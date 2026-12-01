@@ -39,6 +39,9 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   const [search, setSearch] = useState(query.trim());
   const searchPending = query.trim() !== search;
   const [connectOpen, setConnectOpen] = useState(false);
+  // The search field is shown when the reader asks for it, and whenever a query is kept (coming back to the directory with one).
+  const [searchShown, setSearchShown] = useState(false);
+  const searchOpen = searchShown || !!query;
   const [retries, setRetries] = useState<Record<DirectoryMembership, number>>({ current: 0, historical: 0, unclassified: 0 });
   useEffect(() => { const timer = window.setTimeout(() => setSearch(query.trim()), 250); return () => window.clearTimeout(timer); }, [query]);
   const rememberPages = (membership: DirectoryMembership) => (count: number) => onState(previous =>
@@ -121,22 +124,34 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     return <p role="alert" className="session-nav-error px-3 py-2 text-small text-destructive">智能体目录暂不可读取：{message}。<Button variant="link" className="ml-1" onClick={() => setRetries(value => ({ ...value, [membership]: value[membership] + 1 }))}>重试</Button></p>;
   }
   const muted = (text: string) => <p className="session-nav-muted px-3 py-1.5 text-small text-muted-foreground">{text}</p>;
-  const groupLabel = (text: string) => <span className="block px-3 pb-1.5 pt-4 text-caption text-muted-foreground">{text}</span>;
+  // A group's caption is its name, as the drawing writes it; how many it holds is the caption's title.
+  const groupLabel = (text: string, count?: number) => <span className="block px-3 pb-1 pt-2.5 text-caption text-muted-foreground" title={count === undefined ? undefined : `${count} 个`} data-count={count}>{text}</span>;
   const moreButton = (busy: boolean, label: string, onClick: () => void) => <Button variant="ghost" disabled={busy} onClick={onClick}
     className="session-nav-more mx-3 my-1 h-auto rounded-md px-2 py-1 text-small font-normal text-primary hover:bg-accent hover:text-primary disabled:text-muted-foreground disabled:opacity-100">{busy ? "加载中…" : label}</Button>;
   return <section ref={root} className="session-navigation flex flex-col" aria-label="智能体目录" data-ui="">
-    <label className="mb-1.5 flex h-9 items-center gap-2 rounded-md bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
+    {/* The drawing lists the directory right under the sections. What it does not draw (search, 连接或建立, the 等你 filter) stays, as one quiet row of
+        small controls; the search field opens under it when asked for, and stays open while it holds a query. */}
+    <div className="flex h-7 items-center gap-1 pl-3 pr-1" data-directory-tools="">
+      {(waitingCount > 0 || onlyWaiting) ? <Button variant="ghost" aria-pressed={onlyWaiting} onClick={() => setOnlyWaiting(value => !value)}
+        className="session-nav-waiting -ml-2 h-auto min-w-0 justify-start rounded-md px-2 py-0.5 text-caption font-normal text-warning hover:bg-accent hover:text-warning">
+        {onlyWaiting ? `只看等你处理的（${waitingCount}），点此看全部` : `${waitingCount} 个等你处理`}</Button> : <span />}
+      {/* The directory's total, with history and unclassified: for screen readers and tests; the rows themselves are what the reader sees. */}
+      {totals && <span className="sr-only" data-directory-total="">共 {totals.current + totals.historical + totals.unclassified} 个智能体</span>}
+      <span className="ml-auto flex items-center">
+        <IconButton label={searchOpen ? "收起搜索" : "搜索智能体"} aria-expanded={searchOpen} icon={<Search size={15} />} compact onClick={() => {
+          // Closing a search that has words in it also clears them: a filter the reader cannot see must not stay on.
+          if (searchOpen && query) onState(previous => ({ ...previous, query: "", pages: { current: 1, historical: 1, unclassified: 1 } }));
+          setSearchShown(!searchOpen);
+        }} />
+        <IconButton label="连接或建立智能体" icon={<Plus size={16} />} compact onClick={() => setConnectOpen(true)} />
+      </span>
+    </div>
+    {searchOpen && <label className="mb-1 flex h-9 items-center gap-2 rounded-md bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
       <Search size={14} aria-hidden="true" />
-      <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} className="w-full bg-transparent text-foreground outline-none" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
+      <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} autoFocus={searchShown} className="w-full bg-transparent text-foreground outline-none max-compact:text-body" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
         pages: { current: 1, historical: 1, unclassified: 1 },
       }))} />
-      <IconButton label="连接或建立智能体" icon={<Plus size={16} />} compact onClick={() => setConnectOpen(true)} />
-    </label>
-    {/* 统筹安排 is the section entry above the directory (团队 › 统筹安排); the directory keeps only its total. */}
-    {totals && <p className="px-3 py-1 text-caption text-muted-foreground" data-directory-total="" title="目录里的智能体总数，含历史与待归类">共 {totals.current + totals.historical + totals.unclassified} 个智能体</p>}
-    {(waitingCount > 0 || onlyWaiting) && <Button variant="ghost" aria-pressed={onlyWaiting} onClick={() => setOnlyWaiting(value => !value)}
-      className="session-nav-waiting mx-3 mb-1 h-auto justify-start rounded-md px-2 py-1 text-small font-normal text-primary hover:bg-accent hover:text-primary">
-      {onlyWaiting ? `只看等你处理的（${waitingCount}），点此看全部` : `${waitingCount} 个等你处理`}</Button>}
+    </label>}
     {current.error && groupError("current", current.error)}
     {(searchPending || current.loading && !current.page) && muted("正在读取智能体目录…")}
     <div className="session-nav-group session-nav-current">
@@ -148,7 +163,7 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
         const seats = groupName === "system" && !!current.page && !search && !onlyWaiting;
         if (!entries.length && !seats) return null;
         const others = grouped.system.some(session => !isLeaderSession(session));
-        return <div className="session-nav-class flex flex-col gap-0.5" key={groupName} data-nav-layer={groupName}>{groupLabel(`${sessionClassLabel[groupName]} · ${entries.length}`)}{entries.map(item)}
+        return <div className="session-nav-class flex flex-col gap-0.5" key={groupName} data-nav-layer={groupName}>{groupLabel(sessionClassLabel[groupName], entries.length)}{entries.map(item)}
           {seats && <>{!grouped.system.some(isLeaderSession) && !current.hasMore && seat("Leader", "未读到", "flag")}{!others && seat("复盘", current.hasMore ? "待核对" : "未配置", "history")}{seat("需求", "在工作台外", "message")}</>}</div>;
       })}
     </div>

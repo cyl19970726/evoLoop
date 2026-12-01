@@ -97,6 +97,9 @@ for (const scenario of ["visible", "failure", "closed", "mine"] as const) test({
   const main = page.getByRole("main");
   const filterState = async (value: string) => {
     await page.getByRole("button", { name: "打开项目导航" }).click();
+    // The state select opens from the rail's tools row (it is already in sight while a state other than the default is chosen).
+    const more = page.getByRole("button", { name: "筛选与排序", exact: true });
+    if (await more.count()) await more.click();
     await page.getByLabel("任务状态筛选").selectOption(value);
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "detached" });

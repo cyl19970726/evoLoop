@@ -159,6 +159,7 @@ test("Task list resolves only displayed Role owners and rejects stale or failed 
   // 未完成 lists every open task from the index, so the off-page task's Role is displayed (and read) from the start.
   assert.equal(initialReads.includes(offPageRole),true);
   // Search lives in the inner rail; the table follows it.
+  await page.getByRole("button",{name:"展开搜索"}).click(); // the search field opens from the rail's tools row
   const search=page.getByRole("searchbox",{name:"搜索任务"});
   await search.fill("跨页任务");
   await main.getByRole("row").filter({hasText:"跨页任务"}).getByText("跨页职责",{exact:false}).waitFor();

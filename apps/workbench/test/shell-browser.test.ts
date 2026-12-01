@@ -152,7 +152,10 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   const spaces = page.getByRole("navigation", { name: "空间" });
   const rail = page.getByRole("region", { name: "任务列表" });
   await rail.getByRole("link").first().waitFor();
+  // The state select and the search field open from the rail's tools row.
+  await rail.getByRole("button", { name: "筛选与排序", exact: true }).click();
   await page.getByLabel("任务状态筛选").selectOption("all");
+  await rail.getByRole("button", { name: "展开搜索" }).click();
   await rail.getByRole("searchbox", { name: "搜索任务" }).fill("外壳任务");
   await main.getByRole("button", { name: tasks[2]!.title, exact: true }).click();
   await page.waitForFunction(id => location.search.includes(`selected=${id}`), taskC);

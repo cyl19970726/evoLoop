@@ -118,8 +118,11 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     // 4. The right column (a drawer below 1100px): each risk with the icon of its kind, the milestones ahead with their dates. The header's button says
     // how many there are and opens the column, so a narrow screen has a sign of them in the page itself.
     const riskButton = main.locator("[data-risk-count]");
-    assert.equal((await riskButton.innerText()).replace(/\s+/g, " ").trim(), "冲突与风险 5");
-    if (width < 1100) await riskButton.click();
+    assert.equal(await riskButton.isVisible(), width < 1100, `${width}: the button stands in for the right column only where that is a drawer`);
+    if (width < 1100) {
+      assert.equal((await riskButton.innerText()).replace(/\s+/g, " ").trim(), "冲突与风险 5");
+      await riskButton.click();
+    }
     const risks = page.getByRole("region", { name: "冲突与风险" });
     await risks.waitFor();
     assert.deepEqual(await risks.locator("[data-risk]").evaluateAll((items: Element[]) => items.map(item => item.getAttribute("data-risk"))),
@@ -139,6 +142,15 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     assert.match(free[0]!, /设计走查 没有任务，在等你$/, `${width}: who holds no work, with what is true of it`);
     assert.doesNotMatch(await idleBox.locator("[data-free-list]").innerText(), /空闲/, `${width}: an agent that waits for the reader is not called 空闲 anywhere`);
     if (width < 1100) { await page.getByRole("button", { name: "关闭右栏" }).click(); await page.waitForTimeout(300); }
+    else {
+      // Folded by the reader, the column is out of sight on a wide screen too: the header's button takes its place there, and opens it again.
+      await page.getByRole("button", { name: "收起右栏" }).click();
+      await riskButton.waitFor();
+      assert.equal((await riskButton.innerText()).replace(/\s+/g, " ").trim(), "冲突与风险 5", `${width}: the count stays on the page while the column is folded`);
+      await riskButton.click();
+      await page.getByRole("region", { name: "冲突与风险" }).waitFor();
+      assert.equal(await riskButton.isVisible(), false, `${width}: and steps aside once the column is back`);
+    }
 
     // 5. The inner rail: each section with its icon, 职责 with the trials that wait for a review, the two layers, the empty seats and who waits.
     const navigation = await rail(page, width);
@@ -149,6 +161,20 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     assert.equal(await sections.locator("[data-section-hint]").count(), 1, `${width}: only 职责 carries a hint`);
     const directory = navigation.locator(".session-navigation");
     assert.deepEqual(await directory.locator("[data-nav-layer]").evaluateAll((groups: Element[]) => groups.map(group => group.getAttribute("data-nav-layer"))), ["system", "business"]);
+    assert.deepEqual(await directory.locator("[data-nav-layer] > span:first-child").evaluateAll((labels: HTMLElement[]) => labels.map(label => `${label.innerText}|${label.title}`)), ["系统层|1 个", "业务层|4 个"], `${width}: a layer's caption is its name; the count is its title`);
+    // The directory starts right under the sections: search and 连接或建立 are two small buttons, and the field opens when asked for.
+    assert.equal(await directory.getByRole("textbox", { name: "搜索智能体名称或职责" }).count(), 0);
+    await directory.getByRole("button", { name: "搜索智能体" }).click();
+    await directory.getByRole("textbox", { name: "搜索智能体名称或职责" }).fill("验收");
+    // The search waits a moment after typing, then reads: the other rows go once the answer is in.
+    await directory.locator("a.session-nav-item").filter({ hasText: "前端实现" }).waitFor({ state: "detached" });
+    await directory.locator("a.session-nav-item").filter({ hasText: "验收" }).waitFor();
+    assert.deepEqual(await directory.locator("a.session-nav-item .session-nav-name").allInnerTexts(), ["验收"], `${width}: the search filters the directory`);
+    // Closing the search with words still in it clears them: no filter stays on that the reader cannot see.
+    await directory.getByRole("button", { name: "收起搜索" }).click();
+    await directory.getByRole("textbox", { name: "搜索智能体名称或职责" }).waitFor({ state: "detached" });
+    await directory.locator("[data-system-seat]").first().waitFor();
+    await directory.locator("a.session-nav-item").filter({ hasText: "前端实现" }).waitFor();
     assert.deepEqual(await directory.locator("[data-system-seat]").evaluateAll((seats: HTMLElement[]) => seats.map(seat => seat.innerText.replace(/\s+/g, " "))), ["复盘 未配置", "需求 在工作台外"]);
     assert.equal(await directory.locator("[data-system-seat] a").count(), 0, `${width}: an empty seat is not a link`);
     assert.equal(await directory.locator("[data-nav-layer=system] svg[data-shape=square]").count(), 1, `${width}: the system layer's agent sits on a square`);

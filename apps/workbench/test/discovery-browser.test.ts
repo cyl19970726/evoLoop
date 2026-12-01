@@ -115,6 +115,7 @@ test("built workbench discovers later Chinese task and document pages, linked ta
   await fetch(`${base}/__fixture/hold-task-page`,{method:"POST"});
   await main.getByRole("button",{name:"加载更多"}).click();
   await openNavigation();
+  await page.getByRole("button",{name:"展开搜索"}).click(); // the search field opens from the rail's tools row
   const taskSearch=page.getByRole("searchbox",{name:"搜索任务"});
   await taskSearch.fill("中文跨页实施任务");
   await page.waitForTimeout(250);

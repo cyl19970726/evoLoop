@@ -82,6 +82,8 @@ test("the agent page's header and right column draw the drawing's figures from r
     const identity = panel.locator("section[aria-label=智能体]");
     assert.equal(await identity.locator("[data-running]").count(), 1, "the avatar glows while the agent runs");
     assert.match(await identity.innerText(), /前端实现[\s\S]*实现工作台页面并交付可用版本[\s\S]*业务层[\s\S]*持续职责/);
+    // What the drawing has no place for sits under the chips as a line anyone can read (not a hover hint): the duty's name, whose it is, where it belongs.
+    assert.match(await identity.locator("[data-identity-facts]").innerText(), /^功能开发 · 项目受管 · 当前团队 · /);
     // 正在做: the Task, its step bar placed from its phase (running → 进行), and 接下来 in the same card.
     const now = panel.locator("section[aria-label=正在做]");
     const steps = now.locator("[data-figure=steps]");

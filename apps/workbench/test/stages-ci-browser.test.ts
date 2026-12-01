@@ -87,7 +87,24 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     const zones: string[] = [];
     const page = await overview(width, height, { projection: five, timeZone: zones });
     const rows = page.locator(`${board} [data-milestone-row]`);
-    assert.equal(await rows.count(), 5, "one row per milestone, none hidden");
+    assert.equal(await rows.count(), 5, "one row per milestone, none dropped");
+    const framed = await page.locator(board).evaluate(node => getComputedStyle(node).borderTopWidth !== "0px");
+    if (width < 760) {
+      // A phone: no card frame, three rows, then 还有 2 个 which opens the rest in place.
+      assert.equal(framed, false, "no card frame on a phone");
+      assert.equal(await page.locator(`${board} [data-milestone-row]:visible`).count(), 3);
+      assert.equal(await page.locator("[data-milestone-more-phone]").innerText(), "还有 2 个");
+      await page.locator("[data-milestone-more-phone]").click();
+      assert.equal(await page.locator(`${board} [data-milestone-row]:visible`).count(), 5);
+    } else {
+      assert.equal(framed, true, "the card frame is kept on a wide screen");
+      assert.equal(await page.locator("[data-milestone-more-phone]:visible").count(), 0);
+    }
+    // The 当前 tag is inverted (the text colour as its ground); the current row's date is white on a wide screen and blue on the phone.
+    const tag = await page.locator(`${board} [data-current-mark]`).evaluate(node => { const s = getComputedStyle(node), text = getComputedStyle(document.body); return { ground: s.backgroundColor, text: s.color, body: text.color }; });
+    assert.equal(tag.ground, tag.body, "the tag's ground is the text colour");
+    const dateColor = await page.locator(`${board} [data-current='true'] [title]`).first().evaluate(node => getComputedStyle(node).color);
+    assert.equal(dateColor === tag.body, width >= 760, `the current date is ${width >= 760 ? "white" : "blue"} at ${width}`);
     assert.equal(await page.locator(`${board} [data-current='true']`).count(), 1, "exactly one current row");
     assert.equal(await page.locator(`${board} [data-current='true']`).getAttribute("data-milestone-row"), ids[0]);
     assert.ok(zones.length > 0 && zones.every(zone => zone === "Asia/Tashkent"), "the browser time zone is sent");

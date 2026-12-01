@@ -109,6 +109,11 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
       return route.fulfill({ json: { document: known.doc, adopted: null, current: { projectId, documentId: known.doc.id, id: known.doc.currentRevisionId, body: known.body, format: "markdown", mediaType: "text/markdown",
         originalName: "brief.md", payloadRef: null, entrypoint: null, assetsManifest: [], contentHash: "a".repeat(64), author: "leader", createdAt: known.doc.updatedAt, previousRevisionId: null, reason: "每日简报", revisionNumber: 1 } } });
     });
+    // The agent the hold stops, as the directory names it (the row draws its avatar and name).
+    await page.route(/\/session-work\/owned%3Ac0000001-0000-4000-8000-000000000001$/, route => { const cap = { supported: true, reason: null };
+      return route.fulfill({ json: { session: { key: "owned:c0000001-0000-4000-8000-000000000001", title: "功能开发", target: { kind: "owned", sessionId: "c0000001-0000-4000-8000-000000000001" }, profile: { displayName: "功能开发" },
+        kind: "owned", roles: [], aliases: [], membership: "current", membershipReason: "fixture", runtimeState: "ready", busy: false, currentTask: null, latestBusinessRun: null, lastProgressAt: null, identity: null,
+        capabilities: { observe: cap, send: { ...cap, mode: "owned-conversation" }, open: { ...cap, ref: null }, interrupt: cap, close: cap }, source: {}, metadata: { limitations: [] } }, metadata: { limitations: [] } } }); });
     await page.goto(`${fx.base}/p/${projectId}/${path}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.locator("[data-overview-stages] [data-milestone-row], [data-overview-stages] [data-no-stages]").first().waitFor({ timeout: 15000 });
@@ -122,7 +127,7 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
     const page = await open(width, height);
     const waiting = page.locator("[data-today-block=waiting]");
     await page.locator("[data-brief-outline] [data-brief-row]").first().waitFor({ timeout: 15000 });
-    await waiting.locator("[data-waiting-row=delivery]").first().waitFor({ timeout: 15000 });
+    await waiting.locator("[data-waiting-row=delivery]").first().waitFor({ state: "attached", timeout: 15000 });
     // The first screen with this sample (a brief of four sections, six things waiting): the brief whole, the title of 等你处理的 and its first row, against
     // the lower edge (the phone's 64px tab bar covers the bottom of 390x844).
     const edge = height - (width >= 1000 ? 0 : 64);
@@ -153,13 +158,55 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
     assert.match(await spaceLink.innerText(), /^今天\s*6\s*，6 件等你处理$/, "今天 carries the same number");
     assert.match(await waiting.innerText(), /完整清单只在这里/);
     const row = (index: number) => waiting.locator("[data-waiting-row]").nth(index);
+    // The title of the first row is the heavier one; the others are regular.
+    assert.deepEqual(await waiting.locator("[data-waiting-title]").evaluateAll(nodes => nodes.map(node => Number(getComputedStyle(node).fontWeight) >= 600)), [true, false, false, false, false, false]);
+    if (width < 760) {
+      // A phone: three short rows (tile, title, kind), then 还有 N 件 which opens the rest in place; no arrow, time or long description in the row.
+      assert.equal(await waiting.locator("[data-waiting-row]:visible").count(), 3);
+      assert.equal(await waiting.locator("[data-waiting-more-phone]").innerText(), "还有 3 件");
+      assert.equal(await waiting.locator("[data-waiting-more]:visible").count(), 0, "the wide list's own button is not on a phone");
+      assert.equal((await row(0).locator("[data-waiting-caption]").innerText()).trim(), "只有你能办的运行问题", "the line under the title is the kind alone");
+      assert.equal(await row(0).locator("[data-waiting-meta]:visible, [data-waiting-go]:visible").count(), 0, "who and when, and the arrow, are not in the row");
+      await waiting.locator("[data-waiting-more-phone]").click();
+      assert.equal(await waiting.locator("[data-waiting-row]:visible").count(), 6);
+      assert.equal(await waiting.locator("[data-waiting-more-phone]").innerText(), "收起");
+      // What the row left out is in its 详情.
+      await row(3).locator("[data-waiting-detail-toggle]").click();
+      assert.match(await row(3).locator("[data-waiting-phone-extra]").innerText(), /候选验收 · 候选验收范围[\s\S]*安排于/);
+      await row(3).locator("[data-waiting-detail-toggle]").click();
+    } else {
+      // Wide: who sits at the right end. A row that names an agent shows its avatar and name; a row with only a time shows the clock and the short time.
+      await row(0).locator("[data-waiting-meta] [data-waiting-who=agent]").waitFor({ timeout: 15000 });
+      assert.equal(await row(0).locator("[data-waiting-meta] [data-waiting-who=agent]").innerText(), "功能开发");
+      assert.equal(await row(0).locator("[data-waiting-meta] svg[data-shape]").count(), 1, "the agent's avatar");
+      assert.equal(await row(3).locator("[data-waiting-meta] svg[data-shape]").count(), 0, "an acceptance names nobody: no avatar");
+      assert.equal(await row(3).locator("[data-waiting-meta] svg").count(), 1, "the clock");
+      assert.match(await row(3).locator("[data-waiting-meta]").innerText(), /^安排于 (今天|昨天|\d\d-\d\d) \d\d:\d\d$/);
+      // The arrow appears on hover and on keyboard focus only.
+      const go = row(0).locator("[data-waiting-go]");
+      await page.mouse.move(0, 0); await page.waitForTimeout(300);
+      assert.equal(await go.evaluate(node => getComputedStyle(node).opacity), "0");
+      await row(0).locator("[data-waiting-link]").hover();
+      await page.waitForTimeout(300);
+      assert.equal(await go.evaluate(node => getComputedStyle(node).opacity), "1");
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(300);
+      assert.equal(await go.evaluate(node => getComputedStyle(node).opacity), "0");
+      await row(0).locator("[data-waiting-link]").focus();
+      await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab");
+      await page.waitForTimeout(300);
+      assert.equal(await go.evaluate(node => getComputedStyle(node).opacity), "1", "keyboard focus shows it");
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    }
     // A hold that stops one agent opens that agent; what it costs is told under the row.
     assert.match(await row(0).innerText(), /Claude 额度用完[\s\S]*只有你能办的运行问题/);
     assert.match(await row(0).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/sessions\?session=owned%3Ac0000001/, "it opens the stopped agent");
     assert.equal(await row(0).getAttribute("id"), "waiting-runtime", "the first row of a kind carries the kind's anchor");
     assert.match(await row(0).locator("[data-hold-facts]").innerText(), /1 个智能体受影响/);
+    // The row's end is the agent, so since when it has been held is said under the row: the one place a reader can see it.
+    assert.match(await row(0).locator("[data-hold-since]").innerText(), /^自 /);
     // A request with a task opens the task and leads back to 今天; its answer form is under the row.
-    assert.match(await row(1).innerText(), /是否采用新的验收约定[\s\S]*待我决定 · 请你确认/);
+    assert.match(await row(1).textContent() ?? "", /是否采用新的验收约定[\s\S]*待我决定 · 请你确认/);
     assert.match(await row(1).locator("[data-waiting-link]").getAttribute("href") ?? "", new RegExp(`/tasks/70000202-0000-4000-8000-000000000202\\?.*return=%2Fp%2F${projectId}%2Foverview`), "a decision opens its own task and leads back here");
     await row(1).locator("[data-decision-answer]").getByText("你的决定").first().waitFor({ timeout: 15000 });
     // A proposal opens its place; its detail is folded until asked for.
@@ -171,9 +218,9 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
     await toggle.click();
     assert.match(await row(2).locator("[data-waiting-detail]").innerText(), /提案[\s\S]*来源与完整标识/);
     assert.equal(new URL(page.url()).pathname, `/p/${projectId}/overview`, "the detail button is not the row's link");
-    assert.match(await row(3).innerText(), /待我验收 · 候选验收 · 候选验收范围/);
+    assert.match(await row(3).textContent() ?? "", /待我验收 · 候选验收 · 候选验收范围/);
     assert.match(await row(3).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/tasks\/70000206[^?]*\?tab=delivery/);
-    assert.match(await row(4).innerText(), /等我使用的交付 · (必须使用才能关闭|只是声明的使用者) · 尚未记录使用/);
+    assert.match(await row(4).textContent() ?? "", /等我使用的交付 · (必须使用才能关闭|只是声明的使用者) · 尚未记录使用/);
     assert.match(await row(4).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/tasks\/[^?]+\?tab=delivery/, "a delivery opens the task's 交付与使用");
     assert.equal(await waiting.locator("[data-waiting-folded]").innerText(), "这些类别当前没有事项：依据变化、用量与上下文告警、结果未知的操作。");
     // No two kinds on the page share an icon tile's colour and shape by accident: every row has a tile.

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StageProjection, StageProjectionStage } from "@evoloop/contracts/stage-projection";
-import { LABEL_GAP, boardRows, countLabel, dayNumber, foldedHeading, goalLine, milestoneAxis, milestoneName, outsideCount, shareLabel, statusLook, statusIcon, filterMilestoneName } from "../src/features/stages/milestonePresentation.ts";
+import { LABEL_GAP, PHONE_ROW_LIMIT, phoneRows, boardRows, countLabel, dayNumber, foldedHeading, goalLine, milestoneAxis, milestoneName, outsideCount, shareLabel, statusLook, statusIcon, filterMilestoneName } from "../src/features/stages/milestonePresentation.ts";
 
 const zero = { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
 const stage = (id: string, extra: Partial<StageProjectionStage> = {}): StageProjectionStage => ({
@@ -186,4 +186,20 @@ test("the task list's filter line names the milestone as its row on 今天 does"
   assert.equal(filterMilestoneName({ shortName: null }, undefined, false), "所选里程碑", "never 未命名里程碑 while the text is unread");
   assert.equal(filterMilestoneName(undefined, undefined, true, null), "所选里程碑");
   assert.equal(filterMilestoneName({ shortName: "短名" }, undefined, false), "短名", "a short name needs no record");
+});
+
+test("a phone's short list keeps the current milestone: it is the service's word, not the due date's first", () => {
+  // Three earlier milestones still in the table (due, waiting to be looked back at) and the current one after them.
+  const late = projection([
+    stage("a", { dueOn: "2026-11-20" }), stage("b", { dueOn: "2026-11-22" }), stage("c", { dueOn: "2026-11-25" }),
+    stage("d", { dueOn: "2026-12-02", status: "in_progress", statusLabel: "进行中", tasks: tasks(4) }), stage("e", { dueOn: "2026-12-09" }),
+  ], { currentStageId: "d" });
+  const rows = boardRows(late).main;
+  assert.deepEqual(rows.map(row => row.id), ["a", "b", "c", "d", "e"], "the table stays in due-date order");
+  assert.deepEqual([...phoneRows(rows)], ["a", "b", "d"], "the current milestone takes the last shown place instead of folding away");
+  assert.equal(phoneRows(rows).size, PHONE_ROW_LIMIT, "the count behind 还有 N 个 stays the same");
+  // The current one already among the first three, no current one, and fewer rows than the limit: the first rows as they are.
+  assert.deepEqual([...phoneRows(boardRows(five).main)], ["a", "b", "c"]);
+  assert.deepEqual([...phoneRows(boardRows(projection(late.stages)).main)], ["a", "b", "c"]);
+  assert.deepEqual([...phoneRows(rows.slice(0, 2))], ["a", "b"]);
 });

@@ -55,6 +55,7 @@ import { observedRunTaskLink } from "./taskRunLink";
 import { sessionTaskReturn, sourceParams } from "./sessionReturn";
 import { ReturnLink } from "../../shared/ui/ReturnLink";
 import { SessionTimeline, clearSessionTimelineViews } from "./SessionTimeline";
+import { UsableMaterials } from "./UsableMaterials";
 import { SourceLimitations } from "./SourceLimitations";
 import { clearSessionTimelineReads } from "./useSessionTimeline";
 
@@ -551,7 +552,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   </details>;
   // The right column (docs/frontend/pages/sessions.md 右栏, the drawing's 智能体信息): the 动态 / 资料库 switch and 重新读取; who
   // this agent is; under 动态 what it does now and next, its context and today's use, its trial and its latest deliveries; under
-  // 资料库 everything it delivered. Closing it opens under the identity block, on either tab. Below the cards, for both: what it runs on, and details and sources.
+  // 资料库 what it may use (the duty and what its runtime loads) and everything it delivered. Closing it opens under the identity block, on either tab. Below the cards, for both: what it runs on, and details and sources.
   const facts = <ContextPanelContent>
     <Tabs value={panelTab} onValueChange={value => showPanelTab(value as PanelTab)} className="session-panel flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 items-center gap-1.5">
@@ -574,6 +575,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         <SectionBoundary label="最近的成果">{recentCard}</SectionBoundary>
       </TabsContent>
       <TabsContent value="results" tabIndex={-1} className="flex min-w-0 flex-col gap-3">
+        <SectionBoundary label="它能用的资料"><UsableMaterials projectId={projectId} session={session} duty={duty} rolesHref={rolesHref} enabled={active && panelTab === "results" && (panel?.open ?? true)} /></SectionBoundary>
         <SectionBoundary label="成果与使用">{resultsSection}</SectionBoundary>
       </TabsContent>
       <SectionBoundary label="运行环境">{environmentCard}</SectionBoundary>
@@ -586,28 +588,31 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const headerTask = now.task;
   return <div ref={workspaceRef} data-ui="" className="session-workspace mx-auto flex h-[calc(100dvh-var(--session-top,0px)-0.5rem)] min-h-[420px] w-full min-w-0 max-w-[1480px] flex-col px-3 pt-3 max-compact:h-[calc(100dvh-var(--session-top,48px)-5rem)] max-compact:min-h-[360px] compact:px-6 compact:pt-4" data-view={panelTab}>
     {source && <ReturnLink projectId={projectId} href={source.href} place={source.place} label={source.label} className="mb-1 w-fit" />}
-    {/* The drawing's header: the avatar in the duty's colour, the name, its layer, the state chip and the Task in hand. The
-        long status sentence stays on the second line (tests and other pages rely on its words). */}
-    <header className="session-detail-header mb-2 flex min-h-11 min-w-0 shrink-0 items-center gap-2 border-b border-border pb-2.5">
-      <div className="session-detail-heading flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
-        <div className="flex min-w-0 max-w-full items-center gap-3">
+    {/* The drawing's header: one band across the whole centre column (its line runs edge to edge), the avatar in the duty's
+        colour, the name with its layer under it, then on the same row the state chip, the Task in hand and the actions. The
+        long status sentence stays under the name, cut to its width (tests and other pages rely on its words). It wraps when
+        narrow; the name keeps its room. */}
+    <header className="session-detail-header -mx-3 mb-2 flex min-h-11 min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 pb-2.5 compact:-mx-6 compact:px-6">
+      {/* The name and its status sentence keep their room: on a wide screen at least 240px, so a long task chip or the actions wrap to a second row
+          rather than squeeze the sentence to nothing (it is the one place the header says what the agent is doing, in words). */}
+      <div className="session-detail-heading flex min-w-[min(150px,100%)] flex-1 items-center gap-3 compact:min-w-[min(240px,100%)]">
           <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} ground="panel" size={40} />
-          <div className="flex min-w-0 flex-col">
-            <h1 className="min-w-0 truncate text-heading font-semibold leading-(--leading-tight)">{name}</h1>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h1 className="min-w-0 truncate text-heading font-semibold leading-(--leading-tight)" title={name}>{name}</h1>
             <p className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
               <span className="shrink-0">{layerCaption[look.layer]}</span><span aria-hidden="true">·</span>
               <span className="session-status-badge min-w-0 truncate" data-tone={status.tone} title={statusLabel}>{statusLabel}</span>
             </p>
           </div>
-        </div>
-        <div className="flex min-w-0 max-w-full items-center gap-1.5">
+      </div>
+      {/* On a phone the actions stay on the name's row and the chips take the second line. */}
+      <div className="flex min-w-0 max-w-full shrink items-center gap-1.5 max-compact:order-3 max-compact:basis-full">
           <Chip tone={stateChip.tone} live={stateChip.live} aria-hidden="true">{stateChip.label}</Chip>
           {headerTask && <a href={taskHref(headerTask.id)} className="min-w-0 rounded-(--radius-pill) outline-none focus-visible:shadow-[var(--focus-ring)]" title={headerTask.title ?? undefined}>
-            <Chip tone="ink" icon={<Icon name="work" size={16} />} className="max-w-[18rem] hover:text-foreground">{headerTask.title || "任务标题暂不可读"}</Chip>
+            <Chip tone="ink" icon={<Icon name="work" size={16} />} className="max-w-[12rem] hover:text-foreground">{headerTask.title || "任务标题暂不可读"}</Chip>
           </a>}
-        </div>
       </div>
-      <div className="session-workspace-actions flex shrink-0 items-center gap-0.5 self-start">
+      <div className="session-workspace-actions ml-auto flex shrink-0 items-center gap-0.5 max-compact:order-2">
         {headerButton("重新读取", <RefreshCw aria-hidden="true" className={snapshotRead.isFetching ? "animate-spin motion-reduce:animate-none" : undefined} />, reread, { disabled: snapshotRead.isFetching && !snapshotRead.isRefetching })}
         {headerButton("会话详情", <Info aria-hidden="true" />, () => { if (panel?.open) panel.setOpen(false); else showInformation(true); }, { "aria-expanded": !!panel?.open, "aria-controls": "session-information-panel" })}
         {/* The one action that ends something keeps its words where there is room: a bare × reads as "close this page". */}

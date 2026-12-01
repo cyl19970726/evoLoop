@@ -15,7 +15,7 @@ const dashed = "flex min-w-0 items-center gap-3.5 rounded-xl border border-dashe
 
 function Head({ id, aside }: { id: string; aside?: React.ReactNode }) {
   return <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-    <h2 id={id} className="text-label font-semibold text-foreground">今日简报</h2>{aside}
+    <h2 id={id} className="text-figure font-semibold text-foreground">今日简报</h2>{aside}
   </div>;
 }
 

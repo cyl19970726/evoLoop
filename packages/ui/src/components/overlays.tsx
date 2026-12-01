@@ -66,6 +66,23 @@ export const DropdownMenuItem = React.forwardRef<React.ComponentRef<typeof Dropd
 ));
 DropdownMenuItem.displayName = "DropdownMenuItem";
 
+/*
+ * A segmented choice inside a menu (外观: 跟随系统 / 浅色 / 深色): one row of parts, announced as a group of radio choices (menuitemradio,
+ * aria-checked). The arrow keys move between the parts as between the menu's other items, Enter or Space chooses one; the chosen part is the
+ * lighter one. Choosing closes the menu, as any other item does.
+ */
+export const DropdownMenuSegmented = React.forwardRef<React.ComponentRef<typeof DropdownPrimitive.RadioGroup>, React.ComponentPropsWithoutRef<typeof DropdownPrimitive.RadioGroup>>(({ className, ...props }, ref) => (
+  <DropdownPrimitive.RadioGroup ref={ref} className={cn("grid auto-cols-fr grid-flow-col gap-1 rounded-md bg-sunken p-1", className)} {...props} />
+));
+DropdownMenuSegmented.displayName = "DropdownMenuSegmented";
+
+export const DropdownMenuSegment = React.forwardRef<React.ComponentRef<typeof DropdownPrimitive.RadioItem>, React.ComponentPropsWithoutRef<typeof DropdownPrimitive.RadioItem>>(({ className, ...props }, ref) => (
+  <DropdownPrimitive.RadioItem ref={ref}
+    className={cn("flex h-8 min-w-0 cursor-pointer select-none items-center justify-center rounded-md px-1.5 text-label whitespace-nowrap text-text-secondary transition-colors duration-150 data-[highlighted]:text-foreground data-[state=checked]:bg-selected data-[state=checked]:font-semibold data-[state=checked]:text-foreground data-[state=checked]:shadow-[var(--highlight-top)]", className)}
+    {...props} />
+));
+DropdownMenuSegment.displayName = "DropdownMenuSegment";
+
 export function DropdownMenuLabel({ className, ...props }: React.ComponentPropsWithoutRef<typeof DropdownPrimitive.Label>) {
   return <DropdownPrimitive.Label className={cn("px-2.5 pb-1 pt-1.5 text-caption text-muted-foreground", className)} {...props} />;
 }

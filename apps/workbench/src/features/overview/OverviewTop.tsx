@@ -24,14 +24,14 @@ export function OutcomeBlock({ projectId, outcomes, state }: { projectId: string
     className="flex min-w-0 items-center gap-3.5 rounded-xl border border-dashed border-line-strong px-4 py-3.5 compact:px-[18px]">
     <Icon name="tray" size={40} filled={false} className="shrink-0 text-muted-foreground" />
     <div className="min-w-0 flex-1">
-      <h2 id="today-outcome" className="text-label font-semibold text-foreground">结果是否有效</h2>
+      <h2 id="today-outcome" className="text-figure font-semibold text-foreground">结果是否有效</h2>
       {state === "reading" ? <p className={`m-0 mt-0.5 ${muted}`} role="status">正在读取…</p>
         : state === "failed" ? <p className={`m-0 mt-0.5 ${muted}`} role="status">这一栏读不到：使用反馈的来源没有读全，读取失败不代表没有使用。</p>
           : <p className="m-0 mt-0.5 text-small text-text-secondary">最近没有使用反馈。亲自用过一项交付后，结论会出现在这里。</p>}
     </div>
   </section>;
   return <section aria-labelledby="today-outcome" data-overview-block="outcome" data-today-block="outcome" className="flex min-w-0 flex-col gap-1">
-    <h2 id="today-outcome" className="text-label font-semibold text-foreground">结果是否有效</h2>
+    <h2 id="today-outcome" className="text-figure font-semibold text-foreground">结果是否有效</h2>
     <ul aria-label="结果是否有效" className="m-0 flex list-none flex-col p-0">{rows.map(item => {
       const result = item.observation.result as keyof typeof useResultText;
       const look = resultLook[result] ?? resultLook.notUsed;
@@ -39,7 +39,7 @@ export function OutcomeBlock({ projectId, outcomes, state }: { projectId: string
         <a href={`${href(projectId, "task", item.taskId)}?tab=delivery`} className="group -mx-3 flex min-h-14 items-center gap-3.5 rounded-lg px-3 py-2 outline-none transition-colors duration-150 hover:bg-selected focus-visible:shadow-[var(--focus-ring)] motion-reduce:transition-none">
           <IconTile icon={<Icon name={look.icon} size={20} />} tone={look.tone} size={36} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-body text-foreground [overflow-wrap:anywhere]">{item.title}</span>
+            <span className="text-figure text-foreground [overflow-wrap:anywhere]">{item.title}</span>
             <span className={`${muted} [overflow-wrap:anywhere]`}>{outcomeWho(item.observation.observerKind, item.observation.observer, item.observation.result)}</span>
           </span>
           <span className={`${muted} shrink-0 whitespace-nowrap`}>{date(item.observation.createdAt)}</span>

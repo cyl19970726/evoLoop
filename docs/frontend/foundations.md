@@ -48,6 +48,7 @@
 | `user-bubble` | 人发的消息气泡（深色底、浅色字） | `#1c1714` | `#393633` |
 
 - **按钮不用灰色（DEC-051）**：主按钮用陶土实底（`brand` 底、`on-brand` 字），每屏最多一个；次要按钮用陶土浅底（`brand-soft` 底、`on-brand-soft` 字）；悬停与按下换成上表的实色，不用 `opacity` 叠加（浅色主按钮叠 90% 不透明度后白字只有约 4.1:1），默认、悬停、按下三态都 ≥ 4.5:1，禁用态照旧半透明。透明按钮、危险按钮、链接和焦点框不变。灰色（`surface-field`）只留给页面底、各层面板和输入框。
+- **内层栏和外层栏的选中（DEC-058，画稿方向 E）**：内层栏（宽屏的栏和手机的抽屉）里通向当前页的行（`aria-current`）是卡片底 `surface-raised` 加 1px `border-strong` 内描边、字加粗，悬停不变；这条写在 `packages/ui/src/theme.css` 的 `selected-mark` 里，按内层栏限定，各页的行不用改。外层栏所在的空间是反白的实心块：`ink` 底、`on-ink` 字（深色是浅底深字，浅色是深底浅字），悬停是 `selected-on-shell`。手机标签栏所在的标签不铺底，顶端一条 28×3px 发光的 `running` 蓝条，字变亮、加粗。中间页面里的列表仍用下面的中性底。
 - **选中的行、标签和菜单项（DEC-051）**：墨蓝浅底 `accent-soft`、字 `accent-strong`（`bg-accent text-accent-strong`）；悬停的行仍是 `surface-selected`，选中的行悬停时保持 `accent-soft`。墨蓝仍不用来做按钮底色，陶土仍不用于状态、计数和链接。
 - **不使用绿色**，包括青绿、薄荷绿和绿色状态（DEC-029）。这一条管状态色；职责颜色里的青和绿是 DEC-058 修订的例外，见下面“职责颜色”一条。“完成、通过”用淡紫 `done` 加勾和文字（DEC-049），“在线”用图标和文字；不引入色相约 90°–160° 的状态色。
 - 颜色之外总有文字或图标；不靠色点表达唯一含义。
@@ -69,7 +70,7 @@
 
 ## 主题与外观
 
-**入口。** 账号菜单（宽屏在内层栏底部的设置按钮，窄屏在底部标签栏“我的”）里的“外观”：跟随系统、浅色、深色三选一，当前项带对勾，默认“深色”（DEC-058）。每个页面都能到。控件是三个 `menuitemradio`，代码在 `apps/workbench/src/app/shell/AppShell.tsx`，规则在 `apps/workbench/src/shared/theme.ts`。
+**入口。** 设置菜单（宽屏在内层栏底部的滑杆按钮，窄屏在底部标签栏“我的”）里的“外观”：跟随系统、浅色、深色三段的分段控件，选中段浅一档，默认“深色”（DEC-058）。每个页面都能到。控件是 `DropdownMenuSegmented` 里的三个 `menuitemradio`（读作一组单选项，方向键移动，回车或空格选中，选后菜单关上），代码在 `apps/workbench/src/app/shell/AppShell.tsx`，规则在 `apps/workbench/src/shared/theme.ts`。
 
 **规则。**
 - **偏好只属于这个浏览器**：存在 `localStorage` 的 `evoloop.theme`（`light` / `dark` / `system`；没有这个键就是没选过，按默认的深色）。不进项目数据，不进服务端。读不到或写不进存储时按“深色”，页面照常可用，选择只在当前页面内生效。
@@ -85,12 +86,14 @@
 | --- | --- | --- |
 | `font-caption` | 12px | 时间、计数、徽标、输入框下方的提示 |
 | `font-label` | 13px | 区块小标题、工具摘要、筛选标签 |
-| `font-small` | 14px | 界面文字、列表、右栏事实 |
+| `font-small` | 14px | 界面文字、列表、右栏事实；也是页面继承的字号（`base.css` 的 `body`），没写字号的文字都是 14px |
 | `font-figure` | 15px | 图例里、进度条旁的数字 |
-| `font-body` | 16px | 正文阅读（行高 `leading-reading` 1.8） |
+| `font-body` | 16px | 正文阅读（行高 `leading-reading` 1.8）：Markdown 正文、文档、智能体的回复和输入框自己写 `text-body` |
 | `font-heading` | 20px | 页头标题、区块标题 |
 | `font-title` | 28px | 对象标题（任务、文档、交付），每页一个 |
+| `font-display` | 30px | “今天”页的标题和日期（画稿 TodayE），宽屏上只此一处 |
 
+- 界面基准字号是 14px（画稿的基准：内层栏行 14px、行高 38px，说明 12px，区块标题 15px，对话与阅读 16px）。它设在 `body` 上，不改 `html` 的根字号，所以按 rem 写的间距和尺寸不变。
 - 字体：系统中文无衬线（`-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`）；代码、命令、技能名用等宽字体。
 - 字重三档：常规 400、中等 500（列表标题、按钮）、强调 600（页面与区块标题）。
 - 行高三档：正文阅读 1.8，界面 1.55，标题 1.3。正文行宽不超过 `reading-width`（680px）。
@@ -102,6 +105,7 @@
 
 - 间距只用 4、8、12、16、24、36（`space-1` 到 `space-9`）。工作面板外留 8，内容区左右留 36。
 - 外层栏 68px，内层栏 264px；按钮高 36px，紧凑控件 30px。
+- 工作面板左上角 18px（`--radius-sheet`，`rounded-tl-(--radius-sheet)`），只用在这一处。
 - 圆角四档：行内代码 6px，控件与行 10px，卡片与弹层 14px，较大的容器 16px，对应 `rounded-sm`、`rounded-md`、`rounded-lg`、`rounded-xl`；标签 7px（`--radius-pill`，图形组件的 Chip 用它；页面里原有的标签仍是 10px，各页改用 Chip 时一起换）；小方格和图例色块 2px（`--radius-unit`），柱条顶部 3px（`--radius-bar`）；`rounded-full` 只用于头像、状态点、发送按钮，以及进度条、堆叠条和步骤圆点这些本来就是圆头的图形。不写 `rounded-[9px]` 这类方括号值，也不用 `rounded`、`rounded-2xl` 等 token 之外的档。字号、行高和圆角的字面量由 `style-budget.test.ts` 检查，确实需要的写进它的例外表并写明理由（#229 F6 之后为空）。
 
 ## 阴影与层级

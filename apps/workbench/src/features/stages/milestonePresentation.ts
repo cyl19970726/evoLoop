@@ -116,6 +116,18 @@ export function boardRows(projection: StageProjection, deliverables?: ReadonlyMa
 
 const underWay = new Set<StageStatus>(["accepted_no_tasks", "in_progress", "overdue_awaiting_review"]);
 
+/** A phone shows this many milestones, then 还有 N 个 (the rest opens in place). */
+export const PHONE_ROW_LIMIT = 3;
+/**
+ * The rows a phone shows before 还有 N 个: the first few by due date, and the current milestone always among them. The order is the due date's, but which
+ * one is current is the service's word (`currentStageId`); when it is due later than the first few it takes the last shown place, so it is never folded away.
+ */
+export function phoneRows(rows: readonly Pick<MilestoneRow, "id" | "current">[], limit = PHONE_ROW_LIMIT): ReadonlySet<string> {
+  const shown = rows.slice(0, limit);
+  const current = rows.findIndex(row => row.current);
+  if (current >= limit && limit > 0) shown.splice(limit - 1, 1, rows[current]!);
+  return new Set(shown.map(row => row.id));
+}
 /**
  * The milestones the team is working towards, nearest date first: accepted, not reviewed yet, with a due date. 统筹安排's right column lists the first few
  * as 快到期的里程碑, and names the ones nobody pushes (`nobody`) among its risks. They are the same rows as the table on 今天, so the two never disagree.

@@ -146,10 +146,10 @@ function ConversationSample() {
       <span className="self-center text-caption text-muted-foreground">今天 14:52</span>
       <MessageBubble>先把时间线接上 Claude 运行时，子智能体的内容要能缩进显示。</MessageBubble>
       <AgentMessage><p>好的。我先看适配器现在记录了哪些条目，再决定合同里的父子字段怎么加。</p></AgentMessage>
-      <ToolSummary summary="执行了 5 个指令、读了 3 个文件" steps={[
-        { text: "packages/adapter-claude-agent-sdk/src/history.ts", code: true, meta: "读取" },
-        { text: "npm test -- timeline", code: true, meta: "12 秒" },
-        { text: "npx tsc -p packages/contracts", code: true, meta: "类型错误 2 处", failed: true },
+      <ToolSummary card defaultOpen summary="执行了 2 个指令、读了 1 个文件" steps={[
+        { text: "读取 packages/adapter-claude-agent-sdk/src/history.ts", verb: "读取", target: "packages/adapter-claude-agent-sdk/src/history.ts", icon: <Icon name="file" size={16} /> },
+        { text: "执行命令", verb: "执行命令", icon: <Icon name="terminal" size={16} />, meta: "类型错误 2 处", failed: true },
+        { text: "正在改导航表", verb: "正在改导航表", icon: <Icon name="pencil" size={16} />, running: true },
       ]} />
       <NestedActivity avatar={<Avatar agent={review} size={18} />} summary="子智能体 · 代码审查 · 执行了 2 个指令">
         <AgentMessage><p>原有记录没有保留父子关系，子消息在读取时被丢弃。</p></AgentMessage>
@@ -171,6 +171,8 @@ function ConversationSample() {
         <TodoList items={sampleTodos.map(todo => ({ ...todo }))} />
         <QueuedMessages items={queue} onCancel={id => setQueue(items => items.filter(item => item.id !== id))} onEdit={id => { const item = queue.find(entry => entry.id === id); if (item) { setDraft(typeof item.text === "string" ? item.text : ""); setQueue(items => items.filter(entry => entry.id !== id)); } }} />
         <Composer
+          heading="发给功能开发"
+          rows={2}
           value={draft}
           onChange={setDraft}
           running={running}

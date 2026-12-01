@@ -6,11 +6,14 @@ import * as React from "react";
 import type { AcceptanceHumanItem } from "@evoloop/contracts/acceptance-relay";
 import type { Impact } from "@evoloop/contracts";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
-import { Button, Chip, Icon, IconButton, IconTile, PersonAvatar, cn, type IconName, type Tone } from "@evoloop/ui";
+import { AgentAvatar, Button, Chip, Icon, IconButton, IconTile, PersonAvatar, cn, type IconName, type Tone } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
+import { agentNameKey, readAgent } from "../../shared/agentRead";
+import { useDuties } from "../../shared/duties";
 import { onAddressChange } from "../../shared/navigation";
+import { useProjectQuery } from "../../shared/query";
 import { FullIdentifiers, type IdentifierRow } from "../../shared/ui/FullIdentifiers";
-import { SessionName, useSessionName, useTaskName } from "../../shared/ui/RecordName";
+import { SessionName, agentNameRead, useSessionName, useTaskName } from "../../shared/ui/RecordName";
 import { date, href } from "../../shared/ui/shared";
 import { useTodayKey } from "./briefReads";
 import { holdCauseLabel, holdFacts, holdIdentifiers, holdSummary, type HeldProvider } from "../../shared/providerHoldPresentation";
@@ -20,9 +23,10 @@ import {
   decisionKindText, decisionLink, decisionLinkProblem, inboxTaskLink, lastUseText, todoTasksHref, useInboxReads, useRequirementText as requirementText, type DeliveryForMe, type UsageAlert,
 } from "../workflow";
 import { originText, receiptOrigin, useOriginRead, type ReceiptFacts } from "../settings";
+import { agentLook } from "../sessions";
 import type { StalledTask } from "./overviewFirstScreen";
 import {
-  decisionLook, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingRowLimit, waitingTotal, type WaitingKind,
+  decisionLook, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingRowLimit, waitingPhoneRowLimit as phoneRowLimit, waitingTotal, type WaitingKind,
 } from "./todayPresentation";
 
 const muted = "text-caption text-muted-foreground";
@@ -38,6 +42,27 @@ function When({ label, at }: { label: string; at: string | null | undefined }) {
   return <>{label} <time dateTime={at ?? undefined} title={at ? date(at) : undefined} className="font-numeric text-small tabular-nums">{shortWhen(at, todayKey)}</time></>;
 }
 
+/** A row that has only a time: the clock, then the time as the page writes times. */
+function ClockWhen({ label, at }: { label: string; at: string | null | undefined }) {
+  return <><Icon name="clock" size={16} className="shrink-0" /><span><When label={label} at={at} /></span></>;
+}
+
+/**
+ * The agent a row is about, as the team pages draw it: its avatar in the duty's colour and its name. An agent that could not be read is said in
+ * words, without an avatar; no one is drawn that was not read.
+ */
+function AgentWho({ projectId, sessionId }: { projectId: string; sessionId: string }) {
+  const key = `owned:${sessionId}`;
+  const query = useProjectQuery(projectId, agentNameKey(key), signal => readAgent(projectId, key, signal));
+  const { toneOf } = useDuties(projectId);
+  const read = agentNameRead(query);
+  if (read.state !== "named" || !query.data) return <span data-waiting-who="unread">{nameOnly("智能体", read)}</span>;
+  const look = agentLook(query.data, toneOf);
+  return <span data-waiting-who="agent" className="flex min-w-0 items-center gap-1.5">
+    <AgentAvatar seed={key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} ground="panel" size={18} />
+    <span className="min-w-0 max-w-56 truncate" title={read.name}>{read.name}</span></span>;
+}
+
 interface RowProps {
   kind: WaitingKind;
   /** The first row of its kind carries the kind's anchor. */
@@ -48,9 +73,9 @@ interface RowProps {
   title: string;
   /** A state beside the title (已到上限). */
   mark?: React.ReactNode;
-  /** The kind, then what is asked, on the line under the title. */
-  caption: React.ReactNode;
-  /** Who or when, at the right end (under the caption on a phone). */
+  /** The line under the title: the kind, and on a wide screen what is asked after it. */
+  note?: React.ReactNode;
+  /** Who or when, at the right end. On a phone the row stays short (tile, title, kind): note and meta are in its 详情 there. */
   meta?: React.ReactNode;
   /** What is told or answered under the row: detail, the answer form, the source layer. Folded behind 详情 unless `open`. */
   children?: React.ReactNode;
@@ -62,10 +87,12 @@ interface RowProps {
  * One thing that waits: its kind as an icon tile, what it is, who or when, and the arrow to where it is handled. The title is the link and its
  * box covers the whole row (as the 里程碑 table does), so the 详情 button beside it stays a control of its own.
  */
-function Row({ kind, first, to, icon, tone, title, mark, caption, meta, children, open: startOpen = false }: RowProps) {
+function Row({ kind, first, to, icon, tone, title, mark, note, meta, children, open: startOpen = false }: RowProps) {
   const look = waitingKindLook[kind];
   const [open, setOpen] = React.useState(startOpen);
   const detailId = React.useId();
+  // What a phone folds into 详情; on a wide screen the same sits in the row, so the toggle there is for `children` only.
+  const phoneExtra = !!note || !!meta;
   return <li id={first ? waitingKindAnchor(kind) : undefined} data-waiting-row={kind} className="scroll-mt-4 border-t border-border first:border-t-0">
     <div className={cn("group relative -mx-3 flex min-h-14 items-center gap-3.5 rounded-lg px-3 py-2",
       to && "transition-colors duration-150 hover:bg-selected has-[[data-waiting-link]:focus-visible]:shadow-[var(--focus-ring)] motion-reduce:transition-none")}>
@@ -73,19 +100,22 @@ function Row({ kind, first, to, icon, tone, title, mark, caption, meta, children
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
           {to ? <a href={to} data-waiting-link="" data-waiting-title="" className="min-w-0 text-body text-foreground outline-none [overflow-wrap:anywhere] after:absolute after:inset-0 after:z-[1] after:rounded-lg after:content-['']">{title}</a>
-            : <span data-waiting-title="" className="min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{title}</span>}
+            : <span data-waiting-title="" className="min-w-0 text-figure text-foreground [overflow-wrap:anywhere]">{title}</span>}
           {mark}
         </span>
-        <span className={cn(muted, "[overflow-wrap:anywhere]")}>{caption}</span>
-        {meta && <span className={cn(muted, "flex items-center gap-1.5 compact:hidden")}>{meta}</span>}
+        <span data-waiting-caption="" className={cn(muted, "[overflow-wrap:anywhere]")}>{waitingKindLabel[kind]}{note && <span className="hidden compact:inline"> · {note}</span>}</span>
       </span>
-      {meta && <span className={cn(muted, "hidden shrink-0 items-center gap-1.5 whitespace-nowrap compact:flex")}>{meta}</span>}
-      {children && <IconButton compact label={`${open ? "收起" : "展开"}详情：${title}`} title={open ? "收起详情" : "展开详情"} aria-expanded={open} aria-controls={detailId} data-waiting-detail-toggle=""
-        onClick={() => setOpen(value => !value)} className="relative z-[2] shrink-0 text-muted-foreground"
+      {meta && <span className={cn(muted, "hidden shrink-0 items-center gap-1.5 whitespace-nowrap compact:flex")} data-waiting-meta="">{meta}</span>}
+      {(children || phoneExtra) && <IconButton compact label={`${open ? "收起" : "展开"}详情：${title}`} title={open ? "收起详情" : "展开详情"} aria-expanded={open} aria-controls={detailId} data-waiting-detail-toggle=""
+        onClick={() => setOpen(value => !value)} className={cn("relative z-[2] shrink-0 text-muted-foreground", !children && "compact:hidden")}
         icon={<Icon name="chevrons-vertical" size={16} className={open ? "text-foreground" : undefined} />} />}
-      {to && <Icon name="arrow-right" size={18} className="shrink-0 text-muted-foreground opacity-60 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none" />}
+      {/* The arrow shows on hover and on keyboard focus of the row's link only, as the drawing's .go does; a phone has no hover and shows none. */}
+      {to && <Icon name="arrow-right" size={18} data-waiting-go="" className="hidden shrink-0 -translate-x-1 text-muted-foreground opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-has-[[data-waiting-link]:focus-visible]:translate-x-0 group-has-[[data-waiting-link]:focus-visible]:opacity-100 motion-reduce:transition-none compact:block" />}
     </div>
-    {children && open && <div id={detailId} data-waiting-detail="" className="flex flex-col gap-1.5 pb-2.5 pl-[3.125rem] text-small text-text-secondary">{children}</div>}
+    {(children || phoneExtra) && open && <div id={detailId} data-waiting-detail="" className={cn("flex flex-col gap-1.5 pb-2.5 pl-[3.125rem] text-small text-text-secondary", !children && "compact:hidden")}>
+      {phoneExtra && <p className="m-0 flex flex-col gap-1 compact:hidden" data-waiting-phone-extra="">
+        {note && <span>{note}</span>}{meta && <span className="flex items-center gap-1.5">{meta}</span>}</p>}
+      {children}</div>}
   </li>;
 }
 
@@ -104,8 +134,11 @@ function HoldRow({ projectId, hold, first, openedAt }: { projectId: string; hold
   const summary = React.useMemo(() => ({ holds: [hold], sessionIds: hold.sessionIds, queuedMessages: hold.queuedMessages }), [hold]);
   const sentence = useHoldSentence(projectId, summary) ?? holdCauseLabel(hold);
   return <Row kind="runtime" first={first} to={only ? sessionHref(projectId, only) : null} open title={sentence}
-    caption={`${waitingKindLabel.runtime} · 充值或重新授权后，由复核者一次放行`} meta={openedAt ? <When label="自" at={openedAt} /> : undefined}>
+    note="充值或重新授权后，由复核者一次放行"
+    meta={only ? <AgentWho projectId={projectId} sessionId={only} /> : openedAt ? <ClockWhen label="自" at={openedAt} /> : undefined}>
     <p className="m-0" data-hold-facts="">{holdFacts(hold)}</p>
+    {/* With one agent the row's end is that agent; since when it has been held is said here (the detail is open from the start), nowhere else. */}
+    {only && openedAt && <p className="m-0 flex items-center gap-1.5" data-hold-since=""><ClockWhen label="自" at={openedAt} /></p>}
     {hold.sessionIds.length > 1 && <ul aria-label="受影响的智能体" className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0" data-hold-agents="">{hold.sessionIds.map(id => <li key={id}>
       <a className="rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" href={sessionHref(projectId, id)}><SessionName projectId={projectId} sessionKey={`owned:${id}`} /></a></li>)}</ul>}
     <FullIdentifiers rows={holdIdentifiers(summary)} />
@@ -119,7 +152,7 @@ function DecisionRow({ context, item, first }: { context: MutationContext; item:
   const to = decisionLink(projectId, item, context.principal.actorId);
   // A request with no page of its own is answered right here, and one whose place cannot be opened says why: both start open.
   return <Row kind="decision" first={first} icon={look.icon} tone={look.tone} to={to} open={item.kind === "decision_request" || !!problem}
-    title={item.title} caption={`${waitingKindLabel.decision} · ${decisionKindText[item.kind]}`}
+    title={item.title} note={decisionKindText[item.kind]}
     meta={<><PersonAvatar name={item.proposedBy} size={18} /><When label={`${item.proposedBy} 提出`} at={item.at} /></>}>
     {problem && <p className="m-0" role="status" data-decision-link-problem="">{problem}</p>}
     {item.detail.trim() && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.detail}</p>}
@@ -132,7 +165,7 @@ function DecisionRow({ context, item, first }: { context: MutationContext; item:
 function AcceptanceRow({ projectId, actorId, item, first }: { projectId: string; actorId: string; item: AcceptanceHumanItem; first: boolean }) {
   const task = nameOnly("任务", useTaskName(projectId, item.taskId));
   return <Row kind="acceptance" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, "delivery")} title={task}
-    caption={`${waitingKindLabel.acceptance} · ${item.stage === "formal" ? "正式复验" : "候选验收"} · ${item.scopeDescription}`} meta={<When label="安排于" at={item.createdAt} />}>
+    note={`${item.stage === "formal" ? "正式复验" : "候选验收"} · ${item.scopeDescription}`} meta={<ClockWhen label="安排于" at={item.createdAt} />}>
     <p className="m-0">第 {item.version} 次安排 · {item.readAt ? `读于 ${date(item.readAt)}` : "尚未读取"} · {item.observationId ? "已有使用观察" : "尚未留使用观察"}
       {item.entrypoint ? ` · 入口：${item.entrypoint}` : ""}</p>
     <p className="m-0">读过没有、用得怎样，由验收人本人记录：在命令行里记，或在任务的“交付与使用”里记录使用。这里只列出安排与当前进度。</p>
@@ -143,8 +176,8 @@ function AcceptanceRow({ projectId, actorId, item, first }: { projectId: string;
 
 function DeliveryRow({ projectId, actorId, item, first }: { projectId: string; actorId: string; item: DeliveryForMe; first: boolean }) {
   return <Row kind="delivery" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, "delivery")} title={item.title}
-    caption={`${waitingKindLabel.delivery} · ${requirementText(item.useRequired)} · ${lastUseText(item.last)}`}
-    meta={item.deliveredAt ? <When label="交付于" at={item.deliveredAt} /> : "交付时间未读回"}>
+    note={`${requirementText(item.useRequired)} · ${lastUseText(item.last)}`}
+    meta={item.deliveredAt ? <ClockWhen label="交付于" at={item.deliveredAt} /> : "交付时间未读回"}>
     <p className="m-0">任务声明你是这次交付的使用者，你还没有记录“已使用”。打开任务的“交付与使用”读成果，并记录用过的版本和结果。你记过“使用失败”的交付由执行者返工，不在这里列出。</p>
     {(item.last?.at || item.othersObserved) && <p className="m-0">{[...item.last?.at ? [`你上次记录于 ${date(item.last.at)}`] : [],
       ...item.othersObserved ? ["这次交付最近一条观察来自别人，你的观察按任务记录核对"] : []].join(" · ")}</p>}
@@ -155,7 +188,7 @@ function DeliveryRow({ projectId, actorId, item, first }: { projectId: string; a
 function ImpactRow({ projectId, actorId, item, first }: { projectId: string; actorId: string; item: Impact; first: boolean }) {
   const task = nameOnly("任务", useTaskName(projectId, item.taskId));
   return <Row kind="impact" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, "basis")} title={task}
-    caption={`${waitingKindLabel.impact} · 依据有新版，待你决定采用新版还是保留原依据`} meta={<When label="发现于" at={item.createdAt} />}>
+    note="依据有新版，待你决定采用新版还是保留原依据" meta={<ClockWhen label="发现于" at={item.createdAt} />}>
     <FullIdentifiers rows={[{ label: "依据文档", value: item.documentId }, { label: "固定修订", value: item.fromRevisionId }, { label: "新采纳修订", value: item.toRevisionId }]} />
   </Row>;
 }
@@ -166,7 +199,8 @@ function UsageRow({ projectId, item, first }: { projectId: string; item: UsageAl
   return <Row kind="usage" first={first} tone={limit ? "blocked" : "amber"} to={item.sessionId ? sessionHref(projectId, item.sessionId) : null}
     title={item.kind === "budget" ? "今日用量" : item.sessionId ? `智能体上下文：${agent}` : "智能体上下文"}
     mark={<Chip tone={limit ? "blocked" : "waiting"} data-alert-severity={item.severity}>{limit ? "已到上限" : "接近上限"}</Chip>}
-    caption={`${waitingKindLabel.usage} · ${item.text}`}>
+    note={item.text}
+    meta={item.sessionId ? <AgentWho projectId={projectId} sessionId={item.sessionId} /> : undefined}>
     <p className="m-0">这些告警发给你，不发给 Leader；处理方式在“智能体”页的用量与对话里。</p>
   </Row>;
 }
@@ -176,7 +210,7 @@ function OperationRow({ projectId, receipt, first }: { projectId: string; receip
   const read = useOriginRead(projectId, origin);
   const identifiers: IdentifierRow[] = [{ label: "原操作", value: receipt.operationId }, { label: "原操作类型", value: receipt.commandType }];
   return <Row kind="operation" first={first} to={href(projectId, "operations")} title={originText(origin, read)}
-    caption={`${waitingKindLabel.operation} · 结果确认前，这类提交已暂缓`} meta="按原操作查回">
+    note="结果确认前，这类提交已暂缓" meta="按原操作查回">
     <FullIdentifiers summary="完整标识" rows={identifiers} />
   </Row>;
 }
@@ -249,15 +283,18 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const partial = deliveries.data && !deliveries.data.complete;
   return <DayContext.Provider value={todayKey}><section id={waitingAnchor} aria-labelledby="today-waiting" data-today-block="waiting" data-waiting-settled={total.settled ? "true" : "false"} className="flex min-w-0 scroll-mt-4 flex-col gap-1">
     <div className="mb-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-      <h2 id="today-waiting" className="text-label font-semibold text-foreground">等你处理的</h2>
+      <h2 id="today-waiting" className="text-figure font-semibold text-foreground">等你处理的</h2>
       {(rows.length > 0 || !total.reading) && <span data-waiting-count={total.settled ? total.listed : ""} title={total.settled ? `${total.listed} 件等你处理` : "有类别没有读全，数目不是全部"}
         className={cn("inline-flex h-[1.375rem] min-w-[1.375rem] items-center justify-center rounded-(--radius-pill) px-1.5 font-numeric text-figure font-semibold tabular-nums",
           total.settled && total.listed > 0 ? "bg-count-bg text-count-fg" : "bg-field text-muted-foreground")}>{waitingCountText(total)}</span>}
       <span className={muted}>完整清单只在这里</span>
       <a href={todoTasksHref(projectId)} className="ml-auto rounded-sm text-caption text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" data-waiting-todo="" title="待办任务不在这张清单里，在任务表格里按“待办”筛选查看">待办任务</a>
     </div>
-    {rows.length > 0 && <ul aria-label="等你处理的" className="m-0 flex list-none flex-col p-0">{open ? rows : rows.slice(0, waitingRowLimit)}</ul>}
-    {more > 0 && <p className="m-0"><Button variant="ghost" size="compact" aria-expanded={open} onClick={() => setOpen(value => !value)} className="-ml-2" data-waiting-more="">{open ? "收起" : `还有 ${more} 项`}</Button></p>}
+    {/* The row the list puts first is the one that needs the reader first, so its title is the heavier one (the drawing's first row). A phone shows three rows until the rest is opened. */}
+    {rows.length > 0 && <ul aria-label="等你处理的" data-waiting-list="" className={cn("m-0 flex list-none flex-col p-0", rows.length > 1 && "[&>li:first-child_[data-waiting-title]]:font-semibold",
+      !open && "max-compact:[&>li:nth-child(n+4)]:hidden")}>{open ? rows : rows.slice(0, waitingRowLimit)}</ul>}
+    {more > 0 && <p className="m-0 max-compact:hidden"><Button variant="ghost" size="compact" aria-expanded={open} onClick={() => setOpen(value => !value)} className="-ml-2" data-waiting-more="">{open ? "收起" : `还有 ${more} 项`}</Button></p>}
+    {rows.length > phoneRowLimit && <p className="m-0 compact:hidden"><Button variant="ghost" size="compact" aria-expanded={open} onClick={() => setOpen(value => !value)} className="-ml-2 text-primary" data-waiting-more-phone="">{open ? "收起" : `还有 ${rows.length - phoneRowLimit} 件`}</Button></p>}
     {rows.length === 0 && total.reading && <p className={cn(muted, "m-0")} role="status">正在读取…</p>}
     {rows.length === 0 && total.settled && <div className="flex min-w-0 items-center gap-3.5 rounded-xl border border-dashed border-line-strong px-4 py-3.5 compact:px-[18px]" data-waiting-empty="">
       <Icon name="tray" size={40} filled={false} className="shrink-0 text-muted-foreground" />
@@ -275,18 +312,18 @@ export function StalledList({ projectId, stalled, failed }: { projectId: string;
   if (!stalled.length && !failed) return null;
   return <section aria-labelledby="today-stalled" data-today-block="stalled" className="flex min-w-0 flex-col gap-1">
     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-      <h2 id="today-stalled" className="text-label font-semibold text-foreground">卡住的任务{stalled.length ? ` · ${stalled.length}` : ""}</h2>
+      <h2 id="today-stalled" className="text-figure font-semibold text-foreground">卡住的任务{stalled.length ? ` · ${stalled.length}` : ""}</h2>
       <span className={muted}>受阻或待返工，三天以上没有进展；不计入上面的数</span>
     </div>
     {stalled.length > 0 && <ul aria-label="卡住的任务" className="m-0 flex list-none flex-col p-0">{stalled.map(task => <li key={task.taskId} data-stalled-row={task.taskId} className="border-t border-border first:border-t-0">
       <a href={href(projectId, "task", task.taskId)} className="group -mx-3 flex min-h-14 items-center gap-3.5 rounded-lg px-3 py-2 outline-none transition-colors duration-150 hover:bg-selected focus-visible:shadow-[var(--focus-ring)] motion-reduce:transition-none">
         <IconTile icon={<Icon name="clock" size={20} />} tone="blocked" size={36} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-body text-foreground [overflow-wrap:anywhere]">{task.title}</span>
+          <span className="text-figure text-foreground [overflow-wrap:anywhere]">{task.title}</span>
           <span className={cn(muted, "[overflow-wrap:anywhere]")}>{task.reason}</span>
         </span>
         <Chip tone="blocked" className="font-numeric tabular-nums">卡了 {task.days} 天</Chip>
-        <Icon name="arrow-right" size={18} className="hidden shrink-0 text-muted-foreground opacity-60 group-hover:opacity-100 compact:block" />
+        <Icon name="arrow-right" size={18} className="hidden shrink-0 -translate-x-1 text-muted-foreground opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100 motion-reduce:transition-none compact:block" />
       </a></li>)}</ul>}
     {failed && <p className={cn(muted, "m-0")} role="status">卡住的任务这次没有读到：读取失败不代表没有。</p>}
   </section>;

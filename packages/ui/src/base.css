@@ -27,7 +27,10 @@
   }
 
   /* The body paints its own background as well as the canvas, as it did under the old sheets. */
+  /* Interface text is 14px (the drawings' base size: rail rows, lists, tables, the right column); reading text (Markdown, documents, an agent's
+     reply) and the composer set 16px (text-body) themselves. The root font size stays the browser's, so every rem measure keeps its size. */
   body {
+    font-size: var(--font-small);
     background: var(--background);
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;

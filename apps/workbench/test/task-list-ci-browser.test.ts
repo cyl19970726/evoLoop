@@ -135,10 +135,49 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
     await page.waitForFunction(() => !location.search.includes("milestone="));
     assert.equal(await select.inputValue(), "");
     // Another state is not narrowed by a milestone: the control is off and says so.
+    // The state, kind and sort selects and the search field open from the tools row: the list starts close under the sections, as drawn.
+    assert.equal(await page.getByRole("combobox", { name: "任务状态筛选" }).count(), 0, "folded until asked for");
+    assert.equal(await page.getByRole("searchbox", { name: "搜索任务" }).count(), 0);
+    await page.getByRole("button", { name: "筛选与排序", exact: true }).click();
     await page.getByRole("combobox", { name: "任务状态筛选" }).selectOption("done");
     await page.waitForFunction(() => location.search.includes("state=done"));
     assert.equal(await select.isDisabled(), true);
+    // A filter that is on cannot be folded away unseen: the button now says it clears, and it does.
+    await page.getByRole("button", { name: "清除筛选与排序并收起" }).click();
+    await page.waitForFunction(() => !location.search.includes("state="));
+    await page.getByRole("combobox", { name: "任务状态筛选" }).waitFor({ state: "detached" });
+    assert.equal(await select.isDisabled(), false);
+    // The same for the search: words in it keep it open, closing clears them.
+    await page.getByRole("button", { name: "展开搜索" }).click();
+    await page.getByRole("searchbox", { name: "搜索任务" }).fill("右栏");
+    await page.waitForFunction(() => location.search.includes("q="));
+    await page.getByRole("button", { name: "清除搜索并收起" }).click();
+    await page.waitForFunction(() => !location.search.includes("q="));
+    await page.getByRole("searchbox", { name: "搜索任务" }).waitFor({ state: "detached" });
     assert.equal(await select.inputValue(), "");
+    await page.context().close();
+  }
+
+  // 3a. Opened from an address that already carries words and a sort, both controls are open without taking the focus, and they stay under the
+  //     reader's hands when emptied or put back to the default: only the button folds them.
+  {
+    const page = await open(`work?sort=priority&q=${encodeURIComponent("右栏")}`, 1440);
+    const search = page.getByRole("searchbox", { name: "搜索任务" });
+    const sort = page.getByRole("combobox", { name: "任务排序" });
+    assert.equal(await search.inputValue(), "右栏");
+    assert.equal(await sort.inputValue(), "priority");
+    assert.equal(await search.evaluate(node => node === document.activeElement), false, "a page that loads with words does not take the focus");
+    await search.fill("");
+    await page.waitForFunction(() => !location.search.includes("q="));
+    assert.equal(await search.count(), 1, "emptied by hand, the field stays");
+    assert.equal(await search.evaluate(node => node === document.activeElement), true, "and keeps the focus");
+    await sort.selectOption("default");
+    await page.waitForFunction(() => !location.search.includes("sort="));
+    assert.equal(await sort.count(), 1, "put back to the default, the selects stay");
+    await page.getByRole("button", { name: "收起筛选与排序" }).click();
+    await sort.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "收起搜索" }).click();
+    await search.waitFor({ state: "detached" });
     await page.context().close();
   }
 

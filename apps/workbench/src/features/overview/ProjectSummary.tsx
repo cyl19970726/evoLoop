@@ -175,7 +175,7 @@ function QueueItem({ item, snapshot, projectId, kind }: { item: SummaryItem; sna
 
 function PanelSection({ title, children }: { title: string; children: React.ReactNode }) {
   return <section aria-label={title} className="flex flex-col gap-2 border-t border-border pt-4 first:border-t-0 first:pt-0">
-    <h2 className="text-label font-semibold text-foreground">{title}</h2>
+    <h2 className="text-figure font-semibold text-foreground">{title}</h2>
     {children}
   </section>;
 }
@@ -242,11 +242,12 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   const card = "flex min-w-0 flex-col rounded-xl bg-raised px-4 py-3 border border-border compact:px-5";
   return <>{brief && <React.Suspense fallback={<p className="px-4 py-5 text-small text-muted-foreground compact:px-8 compact:py-7" role="status">正在打开简报…</p>}><BriefReader projectId={projectId} documentId={brief} active={active} /></React.Suspense>}
   <div data-ui="" hidden={!!brief} className={cn("project-overview mx-auto w-full max-w-[980px] flex-col gap-4 px-4 py-3 compact:gap-6 compact:px-8 compact:py-7", brief ? "hidden" : "flex")}>
-    {/* The day leads: 今天, the date in the narrow numerals, the weekday. Phone width keeps the title and the actions on one row. */}
+    {/* The day leads: 今天, the date in the narrow numerals, the weekday. Phone width keeps the title and the actions on one row.
+        The drawing gives this one title 30px (the other pages' titles are the 28px token); a phone keeps the token. */}
     <header className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-3 gap-y-1">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-0.5">
-        <h1 className="m-0 text-title font-semibold text-foreground outline-none" tabIndex={-1}>今天</h1>
-        <span className="font-numeric text-title font-medium tabular-nums text-running" data-today-date={todayKey}>{dotDate(todayKey)}</span>
+        <h1 className="m-0 text-title font-semibold text-foreground outline-none compact:text-display" tabIndex={-1}>今天</h1>
+        <span className="font-numeric text-title font-medium tabular-nums text-running compact:text-display" data-today-date={todayKey}>{dotDate(todayKey)}</span>
         <span className={muted}>{weekdayOf(todayKey)}</span>
       </div>
       <div className="flex shrink-0 items-center gap-3"><LatestReviewLink projectId={projectId} active={active} />
@@ -258,7 +259,7 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
     <ProjectContext context={context} receipts={receipts} refresh={refresh + reread} active={active && !brief} onReading={setContextReading} flowGlance={flowGlance} />
 
     <section className={cn(card, "overview-current-work")} aria-label="当前工作">
-      <div className="flex items-center justify-between gap-2 pb-1"><h2 className="text-label font-semibold text-foreground">当前工作</h2><a href={href(projectId, "work")} className="flex items-center gap-1 text-caption text-text-secondary hover:text-foreground">全部工作 <ArrowRight size={13} aria-hidden="true" /></a></div>
+      <div className="flex items-center justify-between gap-2 pb-1"><h2 className="text-figure font-semibold text-foreground">当前工作</h2><a href={href(projectId, "work")} className="flex items-center gap-1 text-caption text-text-secondary hover:text-foreground">全部工作 <ArrowRight size={13} aria-hidden="true" /></a></div>
       {groups?.primary.length ? <ul>{groups.primary.slice(0, 4).map(task => <ActiveTaskItem key={task.id} task={task} snapshot={current!} projectId={projectId} />)}</ul>
         : current && !stale && !current.taskScan.truncated ? empty("已读任务中没有可确认的进行中业务任务；判断接续与未分类记录见下方。")
           : current?.taskScan.truncated ? empty("已读范围内未见进行中的任务；后续任务尚未读到，不能判断项目为空。")

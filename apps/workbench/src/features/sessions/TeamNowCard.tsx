@@ -46,6 +46,6 @@ export function TeamNowCard({ projectId, token, onNavigate }: { projectId: strin
           <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} ground="card" size={26} /></span>; })}
       {sorted.length > shown && <span className="ml-2 font-numeric text-label font-semibold tabular-nums text-text-secondary">+{sorted.length - shown}</span>}
     </span>}
-    <span className={cn("text-caption [overflow-wrap:anywhere]", waiting.length ? "text-warning" : "text-muted-foreground")} role={agents ? undefined : "status"}>{said}</span>
+    <span className="text-caption text-muted-foreground [overflow-wrap:anywhere]" role={agents ? undefined : "status"}>{said}</span>
   </a>;
 }
