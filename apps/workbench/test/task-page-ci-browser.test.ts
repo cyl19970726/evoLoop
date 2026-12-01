@@ -38,7 +38,7 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   const chips = main.locator("[data-task-chips]");
   assert.equal(await chips.locator('[data-task-chip="state"]').innerText(), "待验收");
   await chips.locator('[data-task-chip="duty"]').waitFor();
-  assert.match(await chips.locator('[data-task-chip="milestone"]').innerText(), /新版任务与文档页/);
+  assert.match((await chips.locator('[data-task-chip="milestone"]').innerText()).replace(/\s+/g, " "), /首个可用版本 ?12-02/, "the milestone by its short name, with its due date in numerals");
   const steps = main.locator("[data-task-steps]");
   await page.waitForFunction(() => document.querySelector("[data-task-steps]")?.getAttribute("data-task-steps") === "3");
   assert.equal(await steps.getByRole("list").getAttribute("aria-label"), "进度：验收，第 4 步，共 4 步");
@@ -64,8 +64,9 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   assert.match(await holder.innerText(), /前端实现/);
   assert.equal(await holder.locator('[data-avatar], svg').count() > 0, true);
   const milestone = facts.locator("[data-task-milestone]");
-  assert.match(await milestone.innerText(), /新版任务与文档页[\s\S]*没有登记到期日/);
-  assert.equal(await milestone.locator('[data-figure="meter"]').getAttribute("class").then(value => /border-dashed/.test(value ?? "")), true, "no due date: a dashed track, not an empty bar");
+  // The fixture's milestone has a due date (12-02): the card names it and draws the track; the dated cases with exact days are (c) and (c2) below.
+  assert.match(await milestone.innerText(), /首个可用版本[\s\S]*12-02[\s\S]*定下/);
+  assert.equal(await milestone.locator('[data-figure="meter"]').getAttribute("class").then(value => /border-dashed/.test(value ?? "")), false, "a due date and a start: a real track");
   const documents = facts.getByRole("region", { name: "关联文档" });
   assert.ok(await documents.locator(".tone-tile").count() >= 3, "each related document has its tile");
 
@@ -91,6 +92,17 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   assert.match(await side(tasks.t1.id).locator("[data-task-milestone]").innerText(), new RegExp(`${dueOn.slice(5)}[\\s\\S]*定下[\\s\\S]*还有 9 天`));
   assert.match(await side(tasks.t1.id).locator('[data-task-milestone] [data-figure="meter"]').getAttribute("aria-label") ?? "", /定下到 .+ 到期.*还有 9 天/);
   await page.unroute(`**/work-management/tasks/${tasks.t1.id}`, withDue);
+  // (c2) no due date registered: said in words, with a dashed track and not an empty bar
+  const withoutDue = async (route: import("playwright-core").Route) => {
+    const response = await route.fetch(); const value = await response.json();
+    await route.fulfill({ response, json: value.stage ? { ...value, stage: { ...value.stage, dueOn: null } } : value });
+  };
+  await page.route(`**/work-management/tasks/${tasks.t1.id}`, withoutDue);
+  main = await open(tasks.t1);
+  await side(tasks.t1.id).locator("[data-milestone-days='none']").waitFor();
+  assert.match(await side(tasks.t1.id).locator("[data-task-milestone]").innerText(), /首个可用版本[\s\S]*没有登记到期日/);
+  assert.equal(await side(tasks.t1.id).locator('[data-task-milestone] [data-figure="meter"]').getAttribute("class").then(value => /border-dashed/.test(value ?? "")), true, "no due date: a dashed track, not an empty bar");
+  await page.unroute(`**/work-management/tasks/${tasks.t1.id}`, withoutDue);
   // t1 has no open task waiting on it and the list is read whole: no 关闭后下一步 at all
   assert.equal(await main.locator("[data-task-after]").count(), 0);
   // t4 lists t2 as its prerequisite: t2's page names it, without making up an order
