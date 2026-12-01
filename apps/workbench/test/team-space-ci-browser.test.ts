@@ -64,7 +64,8 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     assert.deepEqual(await system.locator("[data-system-slot]").evaluateAll((slots: Element[]) => slots.map(slot => slot.getAttribute("data-system-slot"))), ["held", "empty", "empty"]);
     const [leader, review, requirement] = await system.locator("[data-system-slot]").evaluateAll((slots: HTMLElement[]) => slots.map(slot => slot.innerText.replace(/\s+/g, " ")));
     assert.match(leader!, /统筹[\s\S]*空闲[\s\S]*与 Leader 对话/);
-    assert.match(review!, /复盘 未配置[\s\S]*现在没有智能体按日产出/);
+    assert.match(review!, /复盘 未配置[\s\S]*智能体目录里没有做复盘的智能体/);
+    assert.doesNotMatch(review!, /按日产出/, `${width}: the empty seat says what was read (no such agent in the directory), not who writes the brief`);
     assert.match(requirement!, /需求 在工作台外[\s\S]*在工作台外的对话里进行/);
     assert.equal(await system.getByRole("link", { name: "与 Leader 对话" }).getAttribute("href"),
       `${root}/sessions?${new URLSearchParams({ session: agentKey("lead"), return: `${root}/arrangement`, actor: "zhang-reviewer" })}`, `${width}: the agent page offers 返回统筹安排`);
@@ -99,8 +100,11 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `${width}: the page does not scroll sideways (${overflow}px)`);
 
-    // 4. The right column (a drawer below 1100px): each risk with the icon of its kind, the milestones ahead with their dates.
-    if (width < 1100) await page.getByRole("button", { name: "展开右栏" }).click();
+    // 4. The right column (a drawer below 1100px): each risk with the icon of its kind, the milestones ahead with their dates. The header's button says
+    // how many there are and opens the column, so a narrow screen has a sign of them in the page itself.
+    const riskButton = main.locator("[data-risk-count]");
+    assert.equal((await riskButton.innerText()).replace(/\s+/g, " ").trim(), "冲突与风险 5");
+    if (width < 1100) await riskButton.click();
     const risks = page.getByRole("region", { name: "冲突与风险" });
     await risks.waitFor();
     assert.deepEqual(await risks.locator("[data-risk]").evaluateAll((items: Element[]) => items.map(item => item.getAttribute("data-risk"))),
@@ -112,7 +116,13 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     assert.equal(milestones.length, 2);
     assert.match(milestones[0]!, /^12-02 首个可用版本 \d+ 天$/, `${width}: the nearest date first, in numerals, with the days left`);
     assert.match(milestones[1]!, /^12-07 分工按负载收紧 \d+ 天$/);
-    await page.getByRole("region", { name: "空闲与过载" }).waitFor();
+    // 空闲 means the same on the card and here (agents by state); who holds no work is said apart, in its own words.
+    const idleBox = page.getByRole("region", { name: "空闲与过载" });
+    assert.equal(await idleBox.locator("[data-idle-line]").innerText(), "2 个空闲，没有过载的。", `${width}: the same 2 as the 现在的状态 card`);
+    const free = await idleBox.locator("[data-free-list] li").evaluateAll((items: HTMLElement[]) => items.map(item => item.innerText.replace(/\s+/g, " ")));
+    assert.equal(free.length, 1);
+    assert.match(free[0]!, /设计走查 没有任务，在等你$/, `${width}: who holds no work, with what is true of it`);
+    assert.doesNotMatch(await idleBox.locator("[data-free-list]").innerText(), /空闲/, `${width}: an agent that waits for the reader is not called 空闲 anywhere`);
     if (width < 1100) { await page.getByRole("button", { name: "关闭右栏" }).click(); await page.waitForTimeout(300); }
 
     // 5. The inner rail: each section with its icon, 职责 with the trials that wait for a review, the two layers, the empty seats and who waits.

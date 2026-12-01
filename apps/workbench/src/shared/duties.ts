@@ -49,14 +49,17 @@ export function dutyTones(roles: readonly RoleRecord[]): Map<string, DutyTone> {
   return tones;
 }
 
-/** Where a duty's trial stands on a given day. `due` is a trial whose review date has passed without a review record closing it. */
+/**
+ * Where a duty's trial stands on a given day. `due` is a trial whose review date is behind today, by the reader's calendar: on the review date itself the
+ * trial is still `trial` (the span below says 就是今天), so the chip, the count beside 职责 and the bar never disagree about the same day.
+ */
 export type TrialStanding = "trial" | "due" | "active" | "closing" | "other";
 export function trialStanding(role: Pick<RoleRecord, "state" | "reviewAtUtc">, now: number): TrialStanding {
   if (role.state === "active") return "active";
   if (role.state === "retirement-pending") return "closing";
   if (role.state !== "trial") return "other";
   const review = Date.parse(role.reviewAtUtc);
-  return Number.isFinite(review) && review < now ? "due" : "trial";
+  return Number.isFinite(review) && calendarDaysBetween(review, now) >= 1 ? "due" : "trial";
 }
 
 export const trialStandingText: Record<TrialStanding, string> = { trial: "试行中", due: "待回看", active: "持续职责", closing: "待交接关闭", other: "未在试行" };

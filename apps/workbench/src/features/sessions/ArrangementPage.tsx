@@ -15,6 +15,7 @@ import { queueClient } from "../../shared/queueClient";
 import { appendLeaderWorkPage } from "../../shared/leaderWorkLoad";
 import type { ReturnFrom } from "../../shared/returnLink";
 import { useProjectQuery } from "../../shared/query";
+import { useContextPanel } from "../../shared/ui/ContextPanel";
 import { date, href } from "../../shared/ui/shared";
 import { milestonesAhead, useStageProjection } from "../stages";
 import { readSessionDirectoryPages } from "./useSessionDirectoryGroup";
@@ -24,7 +25,7 @@ import { workNextStep } from "../../shared/workPresentation";
 import { ProjectUsageSection } from "./ProjectUsageSection";
 import { appHistory, onNavigate, replaceQuietly } from "../../shared/navigation";
 import { PageActive } from "../../shared/ui/pageActive";
-import { ArrangementPanel, type MilestonesRead, type PanelReads } from "./ArrangementPanel";
+import { ArrangementPanel, riskRows, type MilestonesRead, type PanelReads } from "./ArrangementPanel";
 import { TaskLine, muted, sectionHeading } from "./ArrangementParts";
 import { sessionClass } from "./sessionDirectoryPresentation";
 import { BusinessLayer, NowCards, SystemLayer, type UsageRead } from "./TeamLayers";
@@ -55,6 +56,7 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
   /** 编排与队列: the loops and queues, shown under the board (supplied by the app: a feature does not import its siblings' pages). */
   operations?: ReactNode }) {
   const { token, projectId } = context;
+  const panel = useContextPanel();
   const pageActive = useContext(PageActive);
   const [view, setView] = useState<View>(viewOfAddress);
   useEffect(() => onNavigate(() => setView(viewOfAddress())), []);
@@ -102,13 +104,19 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
   const systemRows = board?.rows.filter(row => sessionClass(row.session) === "system") ?? [];
   const businessRows = board?.rows.filter(row => sessionClass(row.session) !== "system") ?? [];
   const layer = { projectId, status, duties, tasks: reads.tasks, queues: reads.queues, from };
+  const dueReviews = duties.roles ? reviewDueCount(duties.roles, Date.now()) : null;
+  // The same rows the right column lists; null while Tasks are not read, so the button never shows a count the box cannot back.
+  const riskCount = board && tasksShown ? riskRows({ board, tasksShown, dueReviews, milestones, status }).listed : null;
   return <div data-ui="" className="arrangement-page mx-auto flex w-full max-w-[1012px] flex-col gap-[22px] px-4 py-5 compact:px-9 compact:py-[26px]">
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         <h1 className="m-0 text-title font-semibold text-foreground" tabIndex={-1}>统筹安排</h1>
         <p className="m-0 text-small text-muted-foreground">谁在做什么，分工合不合理</p>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {view === "board" && board && <Button size="compact" variant="ghost" onClick={() => panel?.setOpen(true)} data-risk-count=""
+          className={cn("gap-1.5 font-normal", riskCount ? "text-warning hover:text-warning" : "text-text-secondary")}>
+          <Icon name="warning" size={16} />冲突与风险 <span className="font-numeric font-semibold tabular-nums">{riskCount ?? "待核对"}</span></Button>}
         <div role="tablist" aria-label="统筹安排的视图" className="inline-grid grid-cols-2 gap-1 rounded-xl bg-raised p-1">
           {([["board", "安排"], ["flow", "动态"]] as const).map(([id, label]) =>
             <Button key={id} role="tab" variant="ghost" size="compact" aria-selected={view === id} onClick={() => chooseView(id)}
@@ -131,7 +139,7 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
           {reads.queues === "failed" && <Notice tone="waiting" title="队列暂不可读取">{queuesError}。每个智能体的“排队”不完整，谁空闲也无法确认。</Notice>}
           {reads.queues === "stale" && <Notice tone="waiting" title={`队列重新读取失败 · ${staleLabel}`}>{queuesError}。“排队”沿用上次读回的记录。</Notice>}
           {tasks.data && !tasks.data.complete && <Notice tone="waiting">任务较多，下面只包含已读取的前 {tasks.data.items.length} 项。</Notice>}
-          <SystemLayer {...layer} board={board} rows={systemRows} />
+          <SystemLayer {...layer} board={board} rows={systemRows} directoryComplete={!moreAgents} />
           <BusinessLayer {...layer} board={board} rows={businessRows} usage={usage} more={moreAgents} total={agents.length} />
           {board.elsewhere.map(group => <section key={group.target} aria-label={group.label} className="flex flex-col gap-2">
             <h2 className={sectionHeading}>{group.label}<span className="ml-1.5 font-numeric font-normal tabular-nums text-muted-foreground">{group.tasks.length}</span></h2>
@@ -156,7 +164,7 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
           </div>
           {operations}
           <ArrangementPanel projectId={projectId} board={board} reads={reads} from={from} directoryComplete={!moreAgents} status={status} duties={duties}
-            dueReviews={duties.roles ? reviewDueCount(duties.roles, Date.now()) : null} milestones={milestones} />
+            dueReviews={dueReviews} milestones={milestones} />
         </>}
   </div>;
 }

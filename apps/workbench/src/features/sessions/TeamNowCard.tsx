@@ -10,7 +10,8 @@ import { sessionClient } from "../../shared/sessionClient";
 import { href } from "../../shared/ui/shared";
 import { agentLook, presenceGroupOf } from "./agentLook";
 import { isLeaderSession } from "./arrangementModel";
-import { presenceCounts, presenceSentence } from "./teamNowPresentation";
+import { staleLabel } from "./arrangementPresentation";
+import { presenceCounts, teamNowChip, teamNowLine } from "./teamNowPresentation";
 import { useAgentStatusOf } from "./useAgentStatusOf";
 import { readSessionDirectoryPages } from "./useSessionDirectoryGroup";
 
@@ -29,15 +30,15 @@ export function TeamNowCard({ projectId, token, onNavigate }: { projectId: strin
     || order[presenceGroupOf(status.statusOf(a).kind)] - order[presenceGroupOf(status.statusOf(b).kind)]) : [];
   const waiting = agents?.filter(session => status.statusOf(session).waitingOnMe) ?? [];
   const more = !!read.data?.page.nextCursor;
-  const line = !agents ? (read.isError ? `智能体目录这次没有读到（${errorText(read.error)}）。` : "正在读取智能体…")
-    : !agents.length ? "项目里还没有智能体。"
-      : waiting.length ? `${agentDisplayName(waiting[0]!)}${waiting.length > 1 ? ` 等 ${waiting.length} 个` : ""}在等你回一个问题。`
-        : `${presenceSentence(counts!)}${more ? "（只数了已读到的）" : ""}。`;
-  return <a href={href(projectId, "arrangement")} onClick={onNavigate} data-team-now="" aria-label={`团队现在：${line} 去统筹安排`}
+  // A reread that failed keeps the earlier answer on screen: the card says it is the earlier one, as 统筹安排 does.
+  const stale = read.isError && !!read.data;
+  const said = teamNowLine(!agents ? (read.isError ? { state: "failed", error: errorText(read.error) } : { state: "loading" })
+    : { state: "ready", counts: counts!, waiting: waiting.map(agentDisplayName), more, stale }, staleLabel);
+  return <a href={href(projectId, "arrangement")} onClick={onNavigate} data-team-now="" aria-label={`团队现在：${said} 去统筹安排`} data-stale={stale ? "" : undefined}
     className="flex flex-col gap-2 rounded-xl border border-border bg-raised p-3 shadow-[inset_0_1px_0_rgb(255_255_255/0.04)] outline-none hover:border-line-strong focus-visible:shadow-[var(--focus-ring)]">
     <span className="flex items-center justify-between gap-2">
       <span className="text-small font-semibold text-foreground">团队现在</span>
-      {counts && counts.total > 0 && (counts.running ? <Chip tone="running" live>{counts.running} 个在运行</Chip> : <Chip tone="idle">没有在运行的</Chip>)}
+      {counts && counts.total > 0 && <Chip tone={counts.running ? "running" : "idle"} live={!!counts.running && !stale}>{teamNowChip(counts, more)}</Chip>}
     </span>
     {sorted.length > 0 && <span className="flex items-center" aria-hidden="true">
       {sorted.slice(0, shown).map((session, index) => { const look = agentLook(session, duties.toneOf);
@@ -45,6 +46,6 @@ export function TeamNowCard({ projectId, token, onNavigate }: { projectId: strin
           <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} ground="card" size={26} /></span>; })}
       {sorted.length > shown && <span className="ml-2 font-numeric text-label font-semibold tabular-nums text-text-secondary">+{sorted.length - shown}</span>}
     </span>}
-    <span className={cn("text-caption [overflow-wrap:anywhere]", waiting.length ? "text-warning" : "text-muted-foreground")} role={agents ? undefined : "status"}>{line}</span>
+    <span className={cn("text-caption [overflow-wrap:anywhere]", waiting.length ? "text-warning" : "text-muted-foreground")} role={agents ? undefined : "status"}>{said}</span>
   </a>;
 }

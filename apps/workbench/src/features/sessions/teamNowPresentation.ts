@@ -36,6 +36,28 @@ export function presenceSentence(counts: PresenceCounts): string {
   return parts.join("，");
 }
 
+/** What the 团队现在 card read of the agent directory. */
+export type TeamNowRead = { state: "loading" } | { state: "failed"; error: string }
+  | { state: "ready"; counts: PresenceCounts; /** Names of the agents that wait for the reader. */ waiting: readonly string[]; /** The directory was not read to its end. */ more: boolean; /** A reread failed: this is the earlier answer. */ stale: boolean };
+
+/**
+ * The card's one sentence. Someone waiting for the reader comes first; else the counts. A directory that was not read to its end says so, and an earlier
+ * answer kept after a failed reread says it is the earlier one (`staleLabel`): the card never passes old or partial numbers off as now.
+ */
+export function teamNowLine(read: TeamNowRead, staleLabel: string): string {
+  if (read.state === "loading") return "正在读取智能体…";
+  if (read.state === "failed") return `智能体目录这次没有读到（${read.error}）。`;
+  const line = !read.counts.total ? "项目里还没有智能体。"
+    : read.waiting.length ? `${read.waiting[0]}${read.waiting.length > 1 ? ` 等 ${read.waiting.length} 个` : ""}在等你回一个问题。`
+      : `${presenceSentence(read.counts)}${read.more ? "（只数了已读到的）" : ""}。`;
+  return read.stale ? `${line}${staleLabel}。` : line;
+}
+
+/** The chip at the card's corner: how many run, as a floor (至少) while the directory is not read to its end. */
+export function teamNowChip(counts: PresenceCounts, more: boolean): string {
+  return counts.running ? `${more ? "至少 " : ""}${counts.running} 个在运行` : more ? "已读到的都没在运行" : "没有在运行的";
+}
+
 /** A token count in 万 without the unit, as the figures of the cards and the table write it: 86, 8.6, 0.4, 0. */
 export function wanFigure(tokens: number): string {
   const wan = tokens / 10_000;
@@ -72,6 +94,8 @@ export interface UsageCard {
   exact: string | null;
   /** What the full width of the bar stands for, in tokens: the daily limit when it is in input tokens, else today's total. */
   total: number | null;
+  /** Today's input tokens for the whole project, or null without a ledger row. The agents listed may account for less than this. */
+  used: number | null;
   state: "ok" | "warning" | "exhausted" | "plain";
 }
 
@@ -84,20 +108,25 @@ export function usageCard(usage: UsageOverview): UsageCard {
   const tokenLimit = budget.configured && budget.limitKind === "input_tokens" && budget.limit !== null && budget.limit > 0 ? budget.limit : null;
   const limit = !budget.configured ? "未设每日上限" : tokenLimit !== null ? `上限 ${wanFigure(tokenLimit)} 万`
     : budget.limitKind === "cost_usd" && budget.limit !== null ? `费用上限 $${budget.limit.toFixed(2)}` : "上限没有读到";
-  if (!day) return { figure: null, after: "今天没有用量记录，不按 0 计", limit, exact: null, total: tokenLimit, state: "plain" };
+  if (!day) return { figure: null, after: "今天没有用量记录，不按 0 计", limit, exact: null, total: tokenLimit, used: null, state: "plain" };
   const percent = tokenLimit !== null ? Math.round((day.inputTokens / tokenLimit) * 100) : null;
   const state = budget.state === "exhausted" ? "exhausted" : budget.state === "warning" ? "warning" : budget.configured ? "ok" : "plain";
   const after = `万 token 输入${percent !== null ? `，用了 ${percent}%` : budget.limitKind === "cost_usd" && gauge.ratio !== null ? `，费用用了 ${Math.round(gauge.ratio * 100)}%` : ""}`
     + (state === "exhausted" ? "，已达上限" : state === "warning" ? "，接近上限" : "");
-  return { figure: wanFigure(day.inputTokens), after, limit, exact: tokenFullText(day.inputTokens), total: tokenLimit ?? day.inputTokens, state };
+  return { figure: wanFigure(day.inputTokens), after, limit, exact: tokenFullText(day.inputTokens), total: tokenLimit ?? day.inputTokens, used: day.inputTokens, state };
 }
 
 export interface UsageShare { key: string; name: string; tone: Tone; tokens: number }
 
-/** The stretches of the usage bar: one per agent that used something today, largest first, each in its duty's colour. */
-export function usageSegments(shares: readonly UsageShare[]): StackedSegment[] {
-  return [...shares].filter(share => share.tokens > 0).sort((a, b) => b.tokens - a.tokens)
+/**
+ * The stretches of the usage bar: one per agent that used something today, largest first, each in its duty's colour. What the project used beyond the
+ * agents listed (an agent of the history fold, one beyond the pages read) is one grey stretch at the end, so the bar is as long as the figure says.
+ */
+export function usageSegments(shares: readonly UsageShare[], used: number | null = null): StackedSegment[] {
+  const parts: StackedSegment[] = [...shares].filter(share => share.tokens > 0).sort((a, b) => b.tokens - a.tokens)
     .map(share => ({ value: share.tokens, tone: share.tone, label: share.name }));
+  const rest = used === null ? 0 : used - shares.reduce((sum, share) => sum + Math.max(0, share.tokens), 0);
+  return rest > 0 ? [...parts, { value: rest, tone: "idle", label: "不在上面列出的智能体" }] : parts;
 }
 
 /** The largest reading among the agents, so the table's bars are drawn against it; 0 when nobody has a reading. */

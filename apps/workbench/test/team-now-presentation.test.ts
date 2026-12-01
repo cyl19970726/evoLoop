@@ -8,7 +8,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { agentLook, presenceGroupOf, presenceOf, stateChipOf } from "../src/features/sessions/agentLook.ts";
 import { isLeaderSession } from "../src/features/sessions/arrangementModel.ts";
 import {
-  doingLine, largestUsage, ownedIdOf, presenceCounts, presenceSegments, presenceSentence, systemSlots, usageCard, usageSegments, usageTodayBySession, wanFigure,
+  doingLine, largestUsage, ownedIdOf, presenceCounts, presenceSegments, presenceSentence, systemSlots, teamNowChip, teamNowLine, usageCard, usageSegments, usageTodayBySession, wanFigure,
 } from "../src/features/sessions/teamNowPresentation.ts";
 
 const role = (id: string, roleClass: "system" | "business" | null, templateKey: string | null = null): ObservedRole => ({ id, title: id, state: "active", roleClass, templateKey, responsibility: "" });
@@ -65,7 +65,7 @@ test("今天的用量: the ledger's input tokens for the project's own today; no
   assert.equal(largestUsage([null]), 0);
 
   const card = usageCard(usage());
-  assert.deepEqual([card.figure, card.after, card.limit, card.total, card.state], ["52", "万 token 输入，用了 35%", "上限 150 万", 1_500_000, "ok"]);
+  assert.deepEqual([card.figure, card.after, card.limit, card.total, card.used, card.state], ["52", "万 token 输入，用了 35%", "上限 150 万", 1_500_000, 520_000, "ok"]);
   const warning = usageCard(usage({ budget: { ...usage().budget, state: "warning" } }));
   assert.match(warning.after, /接近上限$/);
   // No limit configured: the figure stands alone and the bar is drawn against today's total.
@@ -73,10 +73,15 @@ test("今天的用量: the ledger's input tokens for the project's own today; no
   assert.deepEqual([open.figure, open.after, open.limit, open.total, open.state], ["52", "万 token 输入", "未设每日上限", 520_000, "plain"]);
   // Today has no ledger row for the project: said, with no figure, never "0 万".
   const none = usageCard(usage({ daily: [day("2026-11-09", 59_000)] }));
-  assert.deepEqual([none.figure, none.after], [null, "今天没有用量记录，不按 0 计"]);
+  assert.deepEqual([none.figure, none.after, none.used], [null, "今天没有用量记录，不按 0 计", null]);
 
   const parts = usageSegments([{ key: "a", name: "甲", tone: "blue", tokens: 10 }, { key: "b", name: "乙", tone: "ink", tokens: 40 }, { key: "c", name: "丙", tone: "sky", tokens: 0 }]);
   assert.deepEqual(parts.map(part => `${part.label}:${part.value}:${part.tone}`), ["乙:40:ink", "甲:10:blue"], "largest first; an agent that used nothing takes no stretch");
+  // What the project used beyond the agents listed is one grey stretch at the end, so the bar is as long as the figure says.
+  const shares = [{ key: "a", name: "甲", tone: "blue" as const, tokens: 10 }, { key: "b", name: "乙", tone: "ink" as const, tokens: 40 }];
+  assert.deepEqual(usageSegments(shares, 80).map(part => `${part.label}:${part.value}:${part.tone}`), ["乙:40:ink", "甲:10:blue", "不在上面列出的智能体:30:idle"]);
+  assert.equal(usageSegments(shares, 50).length, 2, "nothing left over: no extra stretch");
+  assert.equal(usageSegments(shares, null).length, 2);
 });
 
 test("正在做 is one line: the task in progress, else the agent's own state, else the first thing it holds", () => {
@@ -101,4 +106,20 @@ test("the system layer's fixed positions: Leader is the lead duty; the others ar
   const review = session("review", [role("review", "system")]);
   assert.deepEqual(systemSlots([review, lead], isLeaderSession), { leader: lead, others: [review] });
   assert.deepEqual(systemSlots([], isLeaderSession), { leader: null, others: [] });
+});
+
+test("团队现在 never passes an earlier or partial answer off as now", () => {
+  const counts = presenceCounts(["working", "working", "idle"]);
+  const stale = "上次读回，当前待核对";
+  assert.equal(teamNowLine({ state: "loading" }, stale), "正在读取智能体…");
+  assert.equal(teamNowLine({ state: "failed", error: "超时" }, stale), "智能体目录这次没有读到（超时）。", "an unread directory is not an empty team");
+  assert.equal(teamNowLine({ state: "ready", counts, waiting: [], more: false, stale: false }, stale), "2 个在运行，1 个空闲。");
+  assert.equal(teamNowLine({ state: "ready", counts, waiting: ["方案审阅"], more: false, stale: false }, stale), "方案审阅在等你回一个问题。");
+  assert.equal(teamNowLine({ state: "ready", counts, waiting: ["甲", "乙"], more: false, stale: false }, stale), "甲 等 2 个在等你回一个问题。");
+  assert.equal(teamNowLine({ state: "ready", counts, waiting: [], more: true, stale: false }, stale), "2 个在运行，1 个空闲（只数了已读到的）。");
+  assert.equal(teamNowLine({ state: "ready", counts, waiting: [], more: false, stale: true }, stale), "2 个在运行，1 个空闲。上次读回，当前待核对。", "a kept answer says it is the earlier one");
+  assert.equal(teamNowLine({ state: "ready", counts, waiting: ["甲"], more: false, stale: true }, stale), "甲在等你回一个问题。上次读回，当前待核对。");
+  assert.equal(teamNowLine({ state: "ready", counts: presenceCounts([]), waiting: [], more: false, stale: false }, stale), "项目里还没有智能体。");
+  assert.deepEqual([teamNowChip(counts, false), teamNowChip(counts, true)], ["2 个在运行", "至少 2 个在运行"], "an incomplete directory gives a floor");
+  assert.deepEqual([teamNowChip(presenceCounts(["idle"]), false), teamNowChip(presenceCounts(["idle"]), true)], ["没有在运行的", "已读到的都没在运行"]);
 });

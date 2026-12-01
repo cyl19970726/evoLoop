@@ -43,6 +43,13 @@ test("a trial is 待回看 once its review date is behind; an unreadable date is
   assert.equal(trialStanding(role("x"), now), "due");
   assert.equal(trialStanding(role("x", { reviewAtUtc: iso("2026-12-09") }), now), "trial");
   assert.equal(trialStanding(role("x", { reviewAtUtc: "not a date" }), now), "trial");
+  // On the review date itself, even after the review's own hour, the trial is not yet 待回看: the span says 就是今天, and the two must agree.
+  const sameDay = role("x", { reviewAtUtc: new Date(at("2026-11-28") - 3 * 3_600_000).toISOString() });
+  assert.equal(trialStanding(sameDay, now), "trial");
+  assert.match(trialSpan(sameDay, now)!.label, /就是今天$/);
+  assert.equal(reviewDueCount([sameDay], now), 0);
+  assert.equal(trialStanding(sameDay, now + 86_400_000), "due", "the day after, it is");
+  assert.equal(trialSpan(sameDay, now + 86_400_000)!.overdueDays, 1);
   assert.equal(trialStanding(role("x", { state: "active" }), now), "active");
   assert.equal(trialStanding(role("x", { state: "retirement-pending" }), now), "closing");
   assert.equal(trialStanding(role("x", { state: "candidate" }), now), "other");

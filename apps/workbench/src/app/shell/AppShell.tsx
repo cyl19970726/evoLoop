@@ -208,7 +208,7 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
   // 职责 carries how many trials are past their review date (团队's inner rail only; read with the duties every team page shares).
   const duties = useDuties(projectId, space === "team");
   const due = space === "team" && duties.roles ? reviewDueCount(duties.roles, Date.now()) : 0;
-  const hints: SectionHints = due ? { roles: { text: `${due} 个待回看`, label: `${due} 项职责的试行已过回看日` } } : {};
+  const hints: SectionHints = due ? { roles: { text: `${due} 个待回看`, label: `${due} 项职责的试行已过回看日${duties.stale ? "（上次读回，当前待核对）" : ""}` } } : {};
   const sections = <SectionList items={spaceNavigation[space]} route={route} projectId={projectId} onNavigate={props.onNavigate} present={props.presentSections} counts={counts} hints={hints} />;
   // 今天 has one page and no sections: its rail lists 今天 (with the count it carries) and the briefs by day.
   const waiting = props.inboxCount === null ? null : props.inboxCount + props.receiptCount;

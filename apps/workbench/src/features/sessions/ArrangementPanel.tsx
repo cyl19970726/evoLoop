@@ -9,6 +9,7 @@ import { ContextPanelContent } from "../../shared/ui/ContextPanel";
 import { href } from "../../shared/ui/shared";
 import { milestoneDetailHref, type MilestoneRow } from "../stages";
 import { agentLook, presenceOf } from "./agentLook";
+import { presenceCounts } from "./teamNowPresentation";
 import { freeCapacity, type Arrangement, type ArrangementRisk, type RiskKind } from "./arrangementModel";
 import { capacityUnknownReason, noConflictText, noFreeAgentText, staleLabel, type ReadState } from "./arrangementPresentation";
 import { TaskLine, box, boxHeading, link, muted, shortDate, taskHref } from "./ArrangementParts";
@@ -51,6 +52,19 @@ function Box({ title, icon, count, children }: { title: string; icon: IconName; 
 
 const text = (value: string) => <p className={cn(muted, "m-0")}>{value}</p>;
 
+/**
+ * What 冲突与风险 lists, in its order: trials that wait for a review, milestones nobody pushes, agents that wait for the reader, then the conflicts the
+ * Task records prove. The page's header counts the same rows, so the number on its button is the number in the box.
+ */
+export function riskRows({ board, tasksShown, dueReviews, milestones, status }: {
+  board: Arrangement; tasksShown: boolean; dueReviews: number | null; milestones: MilestonesRead; status: AgentStatusOf;
+}) {
+  const waiting = board.rows.filter(row => status.statusOf(row.session).waitingOnMe);
+  const nobody = milestones.state === "ready" ? milestones.rows.filter(row => row.nobody) : [];
+  const risks = tasksShown ? board.risks : [];
+  return { waiting, nobody, risks, listed: (dueReviews ? 1 : 0) + nobody.length + waiting.length + risks.length };
+}
+
 export function ArrangementPanel({ projectId, board, reads, from, directoryComplete, status, duties, dueReviews, milestones }: {
   projectId: string; board: Arrangement; reads: PanelReads; from: ReturnFrom; directoryComplete: boolean; status: AgentStatusOf; duties: Duties;
   /** Duties on trial whose review date has passed; null while the duties are not read. */
@@ -60,11 +74,10 @@ export function ArrangementPanel({ projectId, board, reads, from, directoryCompl
   const unknownReason = capacityUnknownReason(reads.tasks, reads.tasksComplete, reads.queues);
   const tasksShown = reads.tasks === "ready" || reads.tasks === "stale";
   const overloaded = board.rows.filter(row => row.load === "overloaded");
-  const waiting = board.rows.filter(row => status.statusOf(row.session).waitingOnMe);
-  const nobody = milestones.state === "ready" ? milestones.rows.filter(row => row.nobody) : [];
-  const riskTarget = (risk: ArrangementRisk) => risk.sessionKey ? sessionHref(projectId, risk.sessionKey, from) : taskHref(projectId, risk.taskIds[0]!, from);
-  const risks = tasksShown ? board.risks : [];
-  const listed = (dueReviews ? 1 : 0) + nobody.length + waiting.length + risks.length;
+  const { waiting, nobody, risks, listed } = riskRows({ board, tasksShown, dueReviews, milestones, status });
+  const riskTarget =(risk: ArrangementRisk) => risk.sessionKey ? sessionHref(projectId, risk.sessionKey, from) : taskHref(projectId, risk.taskIds[0]!, from);
+  // 空闲 here is the same count as on the 现在的状态 card: agents by their state. Who holds no work is said apart, below.
+  const idle = presenceCounts(board.rows.map(row => status.statusOf(row.session).kind)).idle;
   const near = milestones.state === "ready" ? milestones.rows.slice(0, 3) : [];
   const avatar = (row: Arrangement["rows"][number], size: number) => { const look = agentLook(row.session, duties.toneOf);
     return <AgentAvatar seed={row.session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} presence={presenceOf(status.statusOf(row.session).kind)} ground="card" size={size} />; };
@@ -79,9 +92,10 @@ export function ArrangementPanel({ projectId, board, reads, from, directoryCompl
           {risks.map((risk, index) => <Row key={`${risk.kind}:${risk.taskIds.join(",")}:${index}`} kind={risk.kind} target={riskTarget(risk)} {...riskLook[risk.kind]}
             title={risk.title} detail={risk.at ? `截止于 ${shortDate(risk.at)}` : risk.detail || undefined} />)}
         </ul>}
-        {(!tasksShown || !risks.length) && text(noConflictText(reads.tasks, reads.tasksComplete, reads.tasksError))}
+        {(!tasksShown || !risks.length) && text(noConflictText(reads.tasks, reads.tasksComplete, reads.tasksError, listed > 0))}
         {tasksShown && !reads.tasksComplete && risks.length > 0 && text("任务较多，只核对了已读取的部分。")}
         {duties.failed && text("职责没有读到，试行是否待回看无法判断。")}
+        {duties.stale && !!dueReviews && text("职责重新读取失败，待回看的数是上次读回的。")}
       </Box>
       <Box title="快到期的里程碑" icon="flag">
         {milestones.state === "loading" ? text("正在读取里程碑。") : milestones.state === "failed" ? text(`里程碑没有读到（${milestones.error}），不代表没有。`)
@@ -94,16 +108,21 @@ export function ArrangementPanel({ projectId, board, reads, from, directoryCompl
             : text("没有带到期日、还在推进的里程碑。")}
       </Box>
       <Box title="空闲与过载" icon="gauge">
+        <p className="m-0 text-small text-text-secondary" data-idle-line="">{idle} 个空闲{!directoryComplete ? "（只数了已读到的）" : ""}，{tasksShown ? overloaded.length ? `${overloaded.length} 个过载` : "没有过载的" : "过载无法判断"}。</p>
         {overloaded.length > 0 && <ul className="m-0 flex list-none flex-col gap-1.5 p-0">{overloaded.map(row => <li key={row.session.key} className="flex items-center gap-2 text-small">
           {avatar(row, 22)}<a href={sessionHref(projectId, row.session.key, from)} className={cn(link, "truncate")}>{agentDisplayName(row.session)}</a>
           <span className="shrink-0 text-caption text-destructive">同时做 {row.running.length} 项</span></li>)}</ul>}
+        {/* Who could take new work: no Task in progress, assigned or queued. A different question from 空闲, so it has its own words. */}
         {unknownReason ? text(unknownReason)
-          : capacity.free.length ? <ul className="m-0 flex list-none flex-col gap-1.5 p-0">{capacity.free.map(row => <li key={row.session.key} className="flex items-center gap-2 text-small">
-            {avatar(row, 22)}<a href={sessionHref(projectId, row.session.key, from)} className={cn(link, "truncate")}>{agentDisplayName(row.session)}</a><span className="shrink-0 text-caption text-muted-foreground">空闲</span>
-          </li>)}</ul> : text(noFreeAgentText(capacity, directoryComplete))}
-        {!unknownReason && !directoryComplete && capacity.free.length > 0 && text("智能体目录没有读全，上面只是已读到的空闲智能体。")}
-        {!unknownReason && capacity.unknown > 0 && capacity.unknown < capacity.others && text(`另有 ${capacity.unknown} 个智能体的状态待核对，不算空闲。`)}
-        {capacity.unusable > 0 && text(`另有 ${capacity.unusable} 个智能体不可用（没有绑定业务身份、没有原生线程等），不算空闲，见各自的状态行。`)}
+          : capacity.free.length ? <>
+            <span className={muted}>手上没有任务的</span>
+            <ul className="m-0 flex list-none flex-col gap-1.5 p-0" data-free-list="">{capacity.free.map(row => <li key={row.session.key} className="flex items-center gap-2 text-small">
+              {avatar(row, 22)}<a href={sessionHref(projectId, row.session.key, from)} className={cn(link, "truncate")}>{agentDisplayName(row.session)}</a>
+              <span className="shrink-0 text-caption text-muted-foreground">{status.statusOf(row.session).waitingOnMe ? "没有任务，在等你" : "没有任务"}</span>
+            </li>)}</ul></> : text(noFreeAgentText(capacity, directoryComplete))}
+        {!unknownReason && !directoryComplete && capacity.free.length > 0 && text("智能体目录没有读全，上面只是已读到的智能体。")}
+        {!unknownReason && capacity.unknown > 0 && capacity.unknown < capacity.others && text(`另有 ${capacity.unknown} 个智能体的占用待核对，没有列入。`)}
+        {capacity.unusable > 0 && text(`另有 ${capacity.unusable} 个智能体不可用（没有绑定业务身份、没有原生线程等），没有列入，见各自的状态行。`)}
       </Box>
       <Box title="截止临近" icon="calendar" count={tasksShown ? board.dueSoon.length : undefined}>
         {tasksShown && board.dueSoon.length ? <ul className="m-0 flex list-none flex-col gap-2 p-0">{board.dueSoon.map(task => <TaskLine key={task.taskId} projectId={projectId} task={task} from={from} stale={board.stale} />)}</ul>

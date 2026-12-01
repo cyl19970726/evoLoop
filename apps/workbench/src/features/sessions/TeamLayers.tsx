@@ -8,6 +8,7 @@ import type { ObservedSession, SessionDirectory } from "@evoloop/contracts/sessi
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { trialStanding, trialStandingText, type Duties, type TrialStanding } from "../../shared/duties";
 import type { ReturnFrom } from "../../shared/returnLink";
+import { roleStateText } from "../../shared/rolePresentation";
 import { href } from "../../shared/ui/shared";
 import { agentLook, presenceOf, stateChipOf } from "./agentLook";
 import type { Arrangement, ArrangementRow } from "./arrangementModel";
@@ -21,6 +22,7 @@ import {
   type DoingLine, type UsageShare,
 } from "./teamNowPresentation";
 import { isLeaderSession } from "./arrangementModel";
+import { sessionClass } from "./sessionDirectoryPresentation";
 import { tokenFullText } from "./usagePresentation";
 
 export interface UsageRead { usage: UsageOverview | null; error: string | null; stale: boolean; today: ReadonlyMap<string, number | null> }
@@ -64,7 +66,7 @@ export function NowCards({ projectId, sessions, status, duties, usage, attention
           {card.figure !== null && <span className="font-numeric text-title font-semibold leading-(--leading-tight) tabular-nums text-foreground" data-usage-figure="">{card.figure}</span>}
           <span className={cn("text-small", card.state === "exhausted" ? "text-destructive" : card.state === "warning" ? "text-warning" : "text-text-secondary")}>{card.after}</span>
         </p>
-        <StackedBar segments={usageSegments(shares)} total={card.total ?? undefined} label="各智能体今天的用量（输入令牌）" />
+        <StackedBar segments={usageSegments(shares, card.used)} total={card.total ?? undefined} label="各智能体今天的用量（输入令牌）" />
         <a className={cn(link, "w-fit text-caption text-primary")} href={`${href(projectId, "arrangement")}#${projectUsageAnchor}`}>近 7 天和每日上限</a>
       </>}
     </section>
@@ -147,7 +149,7 @@ function HeldSlot({ row, leader, ...props }: LayerProps & { row: ArrangementRow;
  * (Evocation) duty, so that position is drawn as not configured unless the directory lists another system-layer agent, which is then shown under its own
  * duty's name instead; 需求 is clarified outside the workbench. Nothing is made up for a position nobody holds.
  */
-export function SystemLayer(props: LayerProps & { rows: readonly ArrangementRow[] }) {
+export function SystemLayer(props: LayerProps & { rows: readonly ArrangementRow[]; directoryComplete: boolean }) {
   const slots = systemSlots(props.rows.map(row => row.session), isLeaderSession);
   const rowOf = (session: ObservedSession) => props.rows.find(row => row.session === session)!;
   return <section aria-labelledby="team-system" className="flex flex-col gap-2.5" data-team-layer="system">
@@ -157,9 +159,13 @@ export function SystemLayer(props: LayerProps & { rows: readonly ArrangementRow[
     </div>
     <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-3.5 p-0">
       {slots.leader ? <HeldSlot {...props} row={rowOf(slots.leader)} leader />
-        : <EmptySlot name="Leader" state="未读到" purpose={slotPurpose.leader} note="目录里没有读到 Leader 职责的智能体" icon={<Icon name="flag" />} warn />}
+        : <EmptySlot name="Leader" state={props.directoryComplete ? "未读到" : "待核对"} purpose={slotPurpose.leader}
+          note={props.directoryComplete ? "目录里没有读到 Leader 职责的智能体" : "智能体目录没有读全，暂不能判断"} icon={<Icon name="flag" />} warn={props.directoryComplete} />}
       {slots.others.map(session => <HeldSlot key={session.key} {...props} row={rowOf(session)} leader={false} />)}
-      {!slots.others.length && <EmptySlot name="复盘" state="未配置" purpose={slotPurpose.review} note="现在没有智能体按日产出" icon={<Icon name="history" />} warn />}
+      {/* What was read is only that the directory lists no other system-layer agent; whether anyone writes the daily brief is not read here, so it is not said. */}
+      {!slots.others.length && (props.directoryComplete
+        ? <EmptySlot name="复盘" state="未配置" purpose={slotPurpose.review} note="智能体目录里没有做复盘的智能体" icon={<Icon name="history" />} />
+        : <EmptySlot name="复盘" state="待核对" purpose={slotPurpose.review} note="智能体目录没有读全，暂不能判断" icon={<Icon name="history" />} />)}
       <EmptySlot name="需求" state="在工作台外" purpose={slotPurpose.requirement} note="在工作台外的对话里进行" icon={<Icon name="message" />} />
     </ul>
   </section>;
@@ -168,13 +174,15 @@ export function SystemLayer(props: LayerProps & { rows: readonly ArrangementRow[
 const columns = "@2xl:grid-cols-[minmax(120px,176px)_minmax(0,1fr)_112px_64px_68px_28px]";
 
 /** The trial column is 64px wide: the standing in two or three characters, the full words as the chip's title. */
-const trialShort: Record<TrialStanding, string> = { trial: "试行中", due: "待回看", active: "持续", closing: "待关闭", other: "未试行" };
+const trialShort: Record<Exclude<TrialStanding, "other">, string> = { trial: "试行中", due: "待回看", active: "持续", closing: "待关闭" };
 
 function TrialChip({ session, duties }: { session: ObservedSession; duties: Duties }) {
   const role = duties.byId(session.roles[0]?.id);
   if (!role) return <span className={muted} title={duties.failed ? "职责没有读到" : duties.roles ? "这个智能体的职责不在已读到的职责里" : "正在读取职责"}>—</span>;
   const standing = trialStanding(role, Date.now());
   if (standing === "due") return <Chip overdue data-trial="due" title="试行的回看日已过，还没有回看记录">{trialStandingText.due}</Chip>;
+  // A duty that is proposed or closed is not "untried": the column says its own state (待判断, 已撤回 …).
+  if (standing === "other") return <Chip tone="idle" data-trial="other" title="这项职责不在试行">{roleStateText(role.state)}</Chip>;
   return <Chip tone="idle" data-trial={standing} title={trialStandingText[standing]}>{trialShort[standing]}</Chip>;
 }
 
@@ -225,10 +233,11 @@ function BusinessRow({ row, usage, most, ...props }: LayerProps & { row: Arrange
 export function BusinessLayer({ rows, usage, more, total, ...props }: LayerProps & { rows: readonly ArrangementRow[]; usage: UsageRead; more: boolean; total: number }) {
   const most = largestUsage(rows.map(row => { const id = ownedIdOf(row.session.key); return id ? usage.today.get(id) ?? null : null; }));
   const dutyCount = new Set(rows.flatMap(row => row.session.roles.map(role => role.id))).size;
+  const unclassified = rows.filter(row => sessionClass(row.session) === "unclassified").length;
   return <section aria-labelledby="team-business" className="flex flex-col gap-1.5" data-team-layer="business">
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h2 id="team-business" className={sectionHeading}>业务层</h2>
-      <span className={cn(muted, "min-w-[180px] flex-1")}>{rows.length} 个智能体，{dutyCount} 项职责，凭真实工作逐个增减</span>
+      <span className={cn(muted, "min-w-[180px] flex-1")}>{rows.length - unclassified} 个智能体，{dutyCount} 项职责，凭真实工作逐个增减{unclassified ? `；另列 ${unclassified} 个待归类的` : ""}</span>
       <a href={href(props.projectId, "roles")} className={cn(link, "text-small text-primary")}>看职责与回看</a>
     </div>
     {rows.length ? <div className="@container min-w-0">

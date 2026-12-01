@@ -149,7 +149,7 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
         if (!entries.length && !seats) return null;
         const others = grouped.system.some(session => !isLeaderSession(session));
         return <div className="session-nav-class flex flex-col gap-0.5" key={groupName} data-nav-layer={groupName}>{groupLabel(`${sessionClassLabel[groupName]} · ${entries.length}`)}{entries.map(item)}
-          {seats && <>{!grouped.system.some(isLeaderSession) && !current.hasMore && seat("Leader", "未读到", "flag")}{!others && seat("复盘", "未配置", "history")}{seat("需求", "在工作台外", "message")}</>}</div>;
+          {seats && <>{!grouped.system.some(isLeaderSession) && !current.hasMore && seat("Leader", "未读到", "flag")}{!others && seat("复盘", current.hasMore ? "待核对" : "未配置", "history")}{seat("需求", "在工作台外", "message")}</>}</div>;
       })}
     </div>
     {current.hasMore && !onlyWaiting && moreButton(current.moreBusy || current.loading, "加载更多当前智能体", () => void current.more())}

@@ -79,8 +79,11 @@ test("统筹安排 shows who works on what, the unassigned Tasks and the proven 
     assert.equal(await risks.locator("li [data-icon]").count(), 4, "every risk has the icon of its kind");
     assert.doesNotMatch(await risks.innerText(), internalWords);
     const idle = page.getByRole("region", { name: "空闲与过载" });
-    assert.match(await idle.innerText(), /前端实现[\s\S]*同时做 2 项[\s\S]*文档整理[\s\S]*空闲/);
-    assert.doesNotMatch(await idle.innerText(), /统筹/, "the Leader is not counted as free capacity");
+    assert.match(await idle.innerText(), /个空闲，1 个过载。[\s\S]*前端实现[\s\S]*同时做 2 项[\s\S]*手上没有任务的[\s\S]*文档整理[\s\S]*没有任务/);
+    assert.doesNotMatch(await idle.locator("[data-free-list]").innerText(), /统筹/, "the Leader is not counted as free capacity");
+    // 空闲 is the same number on the card and in the right column: agents by their state.
+    const idleCount = /(\d+) 个空闲/.exec(await idle.locator("[data-idle-line]").innerText())![1];
+    assert.match((await page.locator("[data-team-card=state]").innerText()).replace(/\s+/g, " "), new RegExp(`${idleCount} 空闲`));
     assert.match(await page.getByRole("region", { name: "截止临近" }).innerText(), /新版任务页/);
     assert.equal(await page.locator("[data-shell=frame] a[aria-current=page]", { hasText: "统筹安排" }).count(), 1,
       "the inner rail marks 统筹安排 as the current item");
@@ -125,8 +128,10 @@ test("统筹安排 does not conclude from reads that are missing, failed, or kep
     assert.equal((await risks.locator("h2").innerText()).trim(), "冲突与风险", "no count of conflicts from Tasks that were not read");
     assert.match(await risks.innerText(), /任务暂不可读取，无法判断冲突/);
     assert.doesNotMatch(await risks.innerText(), /没有看出冲突/);
-    assert.match(await idle.innerText(), /无法判断谁空闲/);
-    assert.doesNotMatch(await idle.innerText(), /文档整理/, "an agent is not free because its work could not be read");
+    assert.match(await idle.innerText(), /过载无法判断[\s\S]*无法判断谁手上没有任务/);
+    assert.equal(await idle.locator("[data-free-list]").count(), 0, "nobody is listed as holding nothing because its work could not be read");
+    assert.doesNotMatch(await idle.innerText(), /文档整理/);
+    assert.equal((await page.locator("[data-risk-count]").innerText()).replace(/\s+/g, " ").trim(), "冲突与风险 待核对", "no count of conflicts from Tasks that were not read");
     assert.equal(await page.getByRole("region", { name: /没有承接者的任务/ }).count(), 0, "no list of unassigned Tasks from nothing");
     assert.match(await board.locator(":scope > li").filter({ hasText: "文档整理" }).locator("[data-agent-doing]").innerText(), /任务未读取/, "an unread row does not say 没有在做的任务");
     await tester.getByRole("button", { name: "展开测试验收的安排" }).click();
@@ -144,8 +149,8 @@ test("统筹安排 does not conclude from reads that are missing, failed, or kep
     await unassigned.waitFor();
     await risks.locator("li").first().waitFor();
     // While the queues are reread they are 正在读取; once the retries fail they are 暂不可读取. Neither is free.
-    assert.match(await idle.innerText(), /正在读取队列，暂不能判断谁空闲|队列暂不可读取，无法确认谁空闲/);
-    await idle.getByText("队列暂不可读取，无法确认谁空闲。").waitFor();
+    assert.match(await idle.innerText(), /正在读取队列，暂不能判断谁手上没有任务|队列暂不可读取，无法确认谁手上没有任务/);
+    await idle.getByText("队列暂不可读取，无法确认谁手上没有任务。").waitFor();
     assert.doesNotMatch(await idle.innerText(), /文档整理/);
     assert.match((await unassigned.locator("h2").innerText()).replace(/\s+/g, " "), /没有承接者的任务 ?2/);
     assert.match(await unassigned.innerText(), /队列还没读到/);
@@ -154,7 +159,7 @@ test("统筹安排 does not conclude from reads that are missing, failed, or kep
     // Queues come back, then a Task reread fails: the previous Tasks stay, labelled, with no contradicting notice.
     fail.queues = false;
     await reread.click();
-    await idle.getByText("空闲", { exact: true }).last().waitFor();
+    await idle.locator("[data-free-list]").getByText("没有任务", { exact: true }).waitFor();
     fail.tasks = true;
     await reread.click();
     await page.getByText("任务重新读取失败 · 上次读回，当前待核对").waitFor();
