@@ -2,10 +2,11 @@
 // project, sections and the object list, and one work panel with the center column and the right column. The frame is built from
 // @evoloop/ui inside [data-ui]. Pages render in the center; the window scrolls the center.
 import * as React from "react";
-import { Check, ChevronsUpDown, Monitor, Moon, Sun, LogOut, Menu, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plug, ReceiptText, Settings, Tag, X } from "lucide-react";
+import { Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import {
-  CountDot, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
-  Button, Icon, IconButton, Logo, Notice, PersonAvatar, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, cn, type NoticeTone,
+  CountDot, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSegment, DropdownMenuSegmented, DropdownMenuSeparator, DropdownMenuTrigger,
+  Button, Icon, IconButton, IconTile, Logo, Notice, PersonAvatar, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, StatusDot, cn,
+  type IconName, type NoticeTone, type StateTone, type Tone,
 } from "@evoloop/ui";
 import { href, parseRoute, type Route, type Section } from "../../shared/routes";
 import { defaultThemePreference, readThemePreference, setThemePreference, subscribeTheme, themeLabels } from "../../shared/theme";
@@ -25,6 +26,8 @@ import {
   type NavItem, type Space,
 } from "./spaces";
 import { serviceErrorCodes } from "../../shared/errorCodes";
+import { useProjectQuery } from "../../shared/query";
+import { runtimeClient } from "../../shared/runtimeClient";
 import { registerErrorCodes } from "../../shared/errorPresentation";
 
 // The service codes in words load with the workspace, not with the sign-in page (shared/errorCodes.ts).
@@ -46,6 +49,17 @@ export interface AppShellProps {
 const permissionLabel: Record<string, string> = { task: "任务", document: "文档", session: "Session", management: "项目管理" };
 const permissionText = (permissions: readonly string[]) =>
   permissions.length ? `可写：${permissions.map(permission => permissionLabel[permission] ?? permission).join("、")}` : "只读";
+/**
+ * The one short line under the person's name (the drawings write the role there): 项目管理 when the person may manage the project, else a
+ * short form of what they may write. The full list stays in the row's title and in the settings menu's head.
+ */
+export function roleText(permissions: readonly string[]): string {
+  if (permissions.includes("management")) return permissionLabel.management!;
+  if (!permissions.length) return "只读";
+  const labels = permissions.map(permission => permissionLabel[permission] ?? permission);
+  const joined = labels.join("、");
+  return joined.length <= 6 ? `可写${joined}` : `可写${labels[0]}等 ${labels.length} 项`;
+}
 
 export function AppShell(props: AppShellProps) {
   const { route, projectId, actor } = props;
@@ -136,8 +150,7 @@ export function AppShell(props: AppShellProps) {
           viewport change and never remounts the pages (their state and drafts stay). */}
       <header data-ui="" data-shell="mobile-header" className="sticky top-0 z-30 flex h-12 items-center gap-2 border-b border-border bg-sunken/95 pl-2 pr-12 backdrop-blur compact:hidden">
         <IconButton ref={menuButton} label="打开项目导航" icon={<Menu size={19} />} onClick={() => setDrawer(true)} />
-        <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-        <span className="max-w-[40%] truncate text-small text-muted-foreground">{props.projectTitle}</span>
+        <span className="min-w-0 flex-1 truncate text-heading font-semibold leading-(--leading-tight)" title={props.projectTitle ? `${title} · ${props.projectTitle}` : title}>{title}</span>
         <JumpIconButton />
       </header>
       <JumpHost token={props.token} projectId={projectId} />
@@ -160,15 +173,18 @@ export function AppShell(props: AppShellProps) {
           </div>
         </nav>
         {!railHidden && <div className="sticky top-0 hidden h-dvh compact:block"><ContextRail {...railProps} /></div>}
-        <div className="flex min-w-0 bg-background compact:min-h-dvh compact:border-l compact:border-border">
-          <main id="workspace-main" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none max-compact:pb-20 max-compact:[&_h1[data-echo]]:sr-only"><ProviderHoldBar listing={props.providerHolds} projectId={projectId} route={route} />{props.notices?.map(({ key, ...notice }) => <ShellNotice key={key} {...notice} />)}{props.children}</main>
+        {/* The work panel is a sheet laid on the shell (the drawings' <main>): 8px below the top of the two rails, a 1px line along its top
+            and left, an 18px top-left corner; the right column is part of it, with its own top line. The window scrolls the centre, so the
+            corner clips without making <main> a scroll container (overflow: clip), and sticky headers inside still stick to the window. */}
+        <div data-shell="panel" className="flex min-w-0 bg-background compact:mt-2 compact:min-h-[calc(100dvh-8px)] compact:bg-transparent">
+          <main id="workspace-main" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none max-compact:pb-20 max-compact:[&_h1[data-echo]]:sr-only compact:overflow-clip compact:rounded-tl-(--radius-sheet) compact:border-l compact:border-t compact:border-border compact:bg-background"><ProviderHoldBar listing={props.providerHolds} projectId={projectId} route={route} />{props.notices?.map(({ key, ...notice }) => <ShellNotice key={key} {...notice} />)}{props.children}</main>
           <ContextPanelColumn />
         </div>
       </div>
-      <nav data-ui="" data-shell="tabs" aria-label="空间" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-raised pb-[env(safe-area-inset-bottom)] compact:hidden">
+      <nav data-ui="" data-shell="tabs" aria-label="空间" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-sunken pb-[env(safe-area-inset-bottom)] compact:hidden">
         {spaces.map(target => <TabLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={space === target}
           icon={<Icon name={target} size={22} filled={space === target} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
-        <AccountMenu {...props} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="flex-col gap-0.5 rounded-none py-2 text-caption font-normal text-muted-foreground hover:bg-transparent"><PersonAvatar name={actor} size={22} />我的</Button>} />
+        <AccountMenu {...props} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="flex-col gap-0.5 rounded-none py-2 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"><Icon name="person" size={22} />我的</Button>} />
       </nav>
     </div>
   </ContextPanelProvider></ContextRailProvider>;
@@ -180,24 +196,28 @@ const waitingLabel = (count: number | null) => count === null ? "等你处理的
 interface SpaceLinkProps { href: string; label: string; selected: boolean; icon: React.ReactNode; count?: number | null; countLabel?: string }
 
 /** A count inside a link: the link keeps its own name, and the count is said in words (`label`), not as a bare number after it. */
-function SpaceCount({ count, label, className }: { count: number | null; label?: string | undefined; className: string }) {
-  return <span title={label} className={className}><span aria-hidden="true"><CountDot count={count} /></span><span className="sr-only">，{label}</span></span>;
+function SpaceCount({ count, label, className, variant }: { count: number | null; label?: string | undefined; className: string; variant?: "dot" | "badge" }) {
+  return <span title={label} className={className}><span aria-hidden="true" className="flex"><CountDot count={count} {...variant ? { variant } : {}} /></span><span className="sr-only">，{label}</span></span>;
 }
 
+/** A space on the outer rail. The space the reader is in is the drawings' inverted tile: the text colour as a solid ground, the shell colour on it. */
 function RailLink({ href: target, label, selected, icon, count = 0, countLabel }: SpaceLinkProps) {
-  return <a href={target} aria-current={selected ? "page" : undefined}
-    className={cn("selected-mark relative flex w-[52px] flex-col items-center gap-1 rounded-lg py-2 text-caption text-muted-foreground hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
-      selected && "bg-accent font-semibold text-foreground hover:bg-accent")}>
+  return <a href={target} aria-current={selected ? "page" : undefined} data-rail-space=""
+    className={cn("relative flex h-14 w-[52px] flex-col items-center justify-center gap-[3px] rounded-lg text-caption outline-none transition-[background-color,color,transform] duration-150 active:scale-95 motion-reduce:active:scale-100 focus-visible:shadow-[var(--focus-ring)]",
+      selected ? "bg-ink font-semibold text-on-ink" : "text-muted-foreground hover:bg-selected-on-shell hover:text-foreground")}>
     {icon}{label}
-    {count !== 0 && <SpaceCount count={count} label={countLabel} className="absolute right-0.5 top-0.5 flex" />}
+    {count !== 0 && <SpaceCount count={count} label={countLabel} variant="badge" className="absolute -right-0.5 top-0 flex" />}
   </a>;
 }
 
+/** A space on the phone's tab bar. The one the reader is in has the drawings' short glowing blue bar at its top and bright, heavier words. */
 function TabLink({ href: target, label, selected, icon, count = 0, countLabel }: SpaceLinkProps) {
-  return <a href={target} aria-current={selected ? "page" : undefined}
-    className={cn("selected-mark relative flex flex-col items-center gap-0.5 py-2 text-caption text-muted-foreground", selected && "font-medium text-foreground")}>
+  return <a href={target} aria-current={selected ? "page" : undefined} data-tab-space=""
+    className={cn("relative flex flex-col items-center justify-center gap-[3px] py-2 text-caption outline-none focus-visible:shadow-[var(--focus-ring)]",
+      selected ? "font-semibold text-foreground before:absolute before:left-1/2 before:top-0 before:h-[3px] before:w-7 before:-translate-x-1/2 before:rounded-b-(--radius-bar) before:bg-running before:shadow-[0_0_10px_color-mix(in_srgb,var(--running)_70%,transparent)] before:content-['']"
+        : "text-muted-foreground hover:text-foreground")}>
     {icon}{label}
-    {count !== 0 && <SpaceCount count={count} label={countLabel} className="absolute right-[22%] top-1 flex" />}
+    {count !== 0 && <SpaceCount count={count} label={countLabel} variant="badge" className="absolute left-[calc(50%+6px)] top-1 flex" />}
   </a>;
 }
 
@@ -217,13 +237,13 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
   // On the wide frame the object list scrolls inside the rail; in the drawer the whole drawer scrolls.
   return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pb-3 pl-1 pr-3 pt-3.5", inDrawer ? "min-h-full pl-3" : "h-full")}>
     <div data-ui="">
-      <a href="/" onClick={props.onNavigate} className="mb-3 flex items-center gap-2.5 rounded-lg bg-raised px-3 py-2.5 border border-border hover:bg-selected focus-visible:shadow-[var(--focus-ring)] outline-none">
-        <span aria-hidden="true" className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-accent font-semibold text-accent-foreground">{projectInitial(props.projectTitle)}</span>
+      <a href="/" onClick={props.onNavigate} data-project-switch="" className="mb-2 flex items-center gap-2.5 rounded-lg border border-border bg-raised px-3 py-2.5 shadow-[var(--highlight-top)] transition-colors duration-150 hover:border-line-strong focus-visible:shadow-[var(--focus-ring)] outline-none">
+        <IconTile tone="blue" size={32} data-project-mark="" icon={<span className="font-semibold">{projectInitial(props.projectTitle)}</span>} />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate font-semibold" title={props.projectTitle}>{props.projectTitle || "正在读取项目…"}</span>
+          <span className="truncate text-figure font-semibold leading-(--leading-tight)" title={props.projectTitle}>{props.projectTitle || "正在读取项目…"}</span>
           <span className="text-caption text-muted-foreground">切换项目</span>
         </span>
-        <ChevronsUpDown size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+        <Icon name="chevrons-vertical" size={16} className="text-muted-foreground" />
       </a>
       {/* 跳到 (Task 5eb93990): an id, an id prefix or a PR number opens the object; ⌘K / Ctrl+K opens the same box anywhere. */}
       <JumpButton className="mb-2" />
@@ -243,13 +263,13 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
       </nav>}
     {/* 今天's rail ends with 团队现在: who runs and whether anyone waits for the reader, leading to 统筹安排. */}
     {space === "today" && <div data-ui="" className="pl-2 pt-2"><TeamNowCard projectId={projectId} token={props.token} onNavigate={props.onNavigate} /></div>}
-    <div data-ui="" className="mt-2 flex items-center gap-2.5 border-t border-border px-2 pt-2.5">
-      <PersonAvatar name={props.actor} size={30} />
+    <div data-ui="" data-account-row="" className="mt-2 flex items-center gap-2.5 border-t border-border pl-2 pt-3" title={`${props.actor}，${permissionText(props.permissions)}`}>
+      <PersonAvatar name={props.actor} size={34} />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate font-medium" title={props.actor}>{props.actor}</span>
-        <span className="text-caption text-muted-foreground">{permissionText(props.permissions)}</span>
+        <span className="truncate font-semibold leading-(--leading-tight)">{props.actor}</span>
+        <span className="truncate text-caption text-muted-foreground" data-account-role="">{roleText(props.permissions)}</span>
       </span>
-      <AccountMenu {...props} trigger={<IconButton label="设置与账号" icon={<Settings size={18} />} />} />
+      <AccountMenu {...props} trigger={<IconButton label="设置与账号" icon={<Icon name="sliders" size={20} />} />} />
     </div>
   </aside>;
 }
@@ -278,54 +298,87 @@ function SectionList({ items, route, projectId, onNavigate, present, counts, hin
   </ul>;
 }
 
-/** 外观: 跟随系统 / 浅色 / 深色, this browser's own preference (shared/theme.ts); in the account menu, so it is on every page. */
+/** 外观: 跟随系统 / 浅色 / 深色, this browser's own preference (shared/theme.ts); in the settings menu, so it is on every page. One three-part segmented control. */
 function ThemeChoice() {
   const preference = React.useSyncExternalStore(subscribeTheme, readThemePreference, () => defaultThemePreference);
-  return <div role="group" aria-label="外观">
-    <DropdownMenuLabel className="text-caption">外观</DropdownMenuLabel>
-    {(["system", "light", "dark"] as const).map(value => {
-      const ThemeIcon = value === "system" ? Monitor : value === "light" ? Sun : Moon;
-      return <DropdownMenuItem key={value} role="menuitemradio" aria-checked={preference === value} onSelect={() => setThemePreference(value)}>
-        <ThemeIcon size={16} aria-hidden="true" />{themeLabels[value]}{preference === value && <Check size={14} aria-hidden="true" className="ml-auto" />}
-      </DropdownMenuItem>;
-    })}
+  return <div className="flex flex-col gap-2 px-2 pb-1.5 pt-1.5" data-theme-choice="">
+    <span className="flex items-center gap-2 text-label text-text-secondary" aria-hidden="true"><Icon name="palette" size={18} />外观</span>
+    <DropdownMenuSegmented aria-label="外观" value={preference} onValueChange={value => setThemePreference(value as ThemePreferenceValue)}>
+      {(["system", "light", "dark"] as const).map(value => <DropdownMenuSegment key={value} value={value}>{themeLabels[value]}</DropdownMenuSegment>)}
+    </DropdownMenuSegmented>
   </div>;
 }
+type ThemePreferenceValue = Parameters<typeof setThemePreference>[0];
 
-const accountMenuIcons: Partial<Record<Section, React.ReactNode>> = {
-  settings: <Settings size={16} aria-hidden="true" />, runtime: <Plug size={16} aria-hidden="true" />,
-  connectors: <MessagesSquare size={16} aria-hidden="true" />, collaboration: <ReceiptText size={16} aria-hidden="true" />,
+/** Each entry of the settings menu is a coloured icon tile, as the drawings give each its own form. */
+const accountMenuTiles: Partial<Record<Section, { icon: IconName; tone: Tone }>> = {
+  settings: { icon: "sliders", tone: "blue" }, runtime: { icon: "plug", tone: "teal" },
+  connectors: { icon: "chats", tone: "green" }, collaboration: { icon: "receipt", tone: "violet" },
 };
+const menuTile = (icon: IconName, tone: Tone) => <IconTile tone={tone} size={28} icon={<Icon name={icon} size={18} />} />;
+/** A row of the settings menu: about 44px, the tile, the name, and what the data says at the end of the row. */
+const menuRow = "min-h-11 gap-2.5 px-2 py-1 text-small [&_svg]:size-[18px]";
+const menuEnd = "ml-auto min-w-0 pl-2 text-right text-caption text-muted-foreground";
 
-/** 线上版本 in the settings menu: the commit and build time on the entry itself; it opens the section of 项目设置 with the rest. Read when the menu opens. */
+/**
+ * What 运行与接入 says at the end of its row: the runtime's state as read when the menu opens (the same read as the page header and the team
+ * pages). Unread and a failed read are said as such; nothing says 运行正常 unless the service answered that it is available.
+ */
+export function runtimeReading(read: { isPending: boolean; isError: boolean; data?: { available: boolean; faults?: readonly unknown[] | undefined } | undefined }): { state: "reading" | "failed" | "ok" | "faults" | "down"; text: string; tone: StateTone | null } {
+  if (read.isError) return { state: "failed", text: "状态读取失败", tone: null };
+  if (read.isPending || !read.data) return { state: "reading", text: "正在读取", tone: null };
+  if (!read.data.available) return { state: "down", text: "未接通", tone: "blocked" };
+  const faults = read.data.faults?.length ?? 0;
+  return faults ? { state: "faults", text: `${faults} 条故障`, tone: "waiting" } : { state: "ok", text: "运行正常", tone: "running" };
+}
+
+function RuntimeReading({ projectId }: { projectId: string }) {
+  // Mounted with the menu's content, so it reads when the menu opens.
+  const status = useProjectQuery(projectId, ["runtime", "status"], () => runtimeClient("", projectId).status(), { retry: false });
+  const reading = runtimeReading(status);
+  return <span className={cn(menuEnd, "inline-flex items-center justify-end gap-1.5", reading.tone && "text-text-secondary")} data-runtime-reading={reading.state}>
+    {reading.tone && <StatusDot tone={reading.tone} />}{reading.text}</span>;
+}
+
+/** 线上版本 in the settings menu: the commit and build time at the end of the row; it opens the section of 项目设置 with the rest. Read when the menu opens. */
 function VersionItem({ projectId }: { projectId: string }) {
   const version = useVersion(projectId);
-  return <DropdownMenuItem data-menu-version="" onSelect={() => navigate(`${href(projectId, "settings")}#${versionAnchor}`)}>
-    <Tag size={16} aria-hidden="true" />
-    <span className="flex min-w-0 flex-col"><span>线上版本</span><span className="font-numeric text-caption leading-(--leading-tight) tabular-nums text-muted-foreground [overflow-wrap:anywhere]">{versionLine(version)}</span></span>
+  return <DropdownMenuItem data-menu-version="" className={menuRow} onSelect={() => navigate(`${href(projectId, "settings")}#${versionAnchor}`)}>
+    {menuTile("tag", "amber")}<span className="shrink-0" data-menu-label="">线上版本</span>
+    <span className={cn(menuEnd, "font-numeric leading-(--leading-tight) tabular-nums [overflow-wrap:anywhere]")}>{versionLine(version)}</span>
   </DropdownMenuItem>;
 }
 
 /**
- * 设置菜单: the pages about how the project is connected and run (they take no place in a space), 线上版本, then 外观, 切换项目 and 退出. The page the
- * reader is on is marked (`aria-current`), since no space entry is lit while it is open.
+ * 设置菜单 (the drawing SettingsE): a head with the person, the pages about how the project is connected and run (they take no place in a
+ * space), 线上版本, then 外观, 切换项目 and 退出. The page the reader is on is marked (`aria-current`), since no space entry is lit while it is open.
  */
-function AccountMenu({ route, projectId, actor, permissions, logout, trigger }: AppShellProps & { trigger: React.ReactElement }) {
+function AccountMenu({ route, projectId, projectTitle, actor, permissions, logout, trigger }: AppShellProps & { trigger: React.ReactElement }) {
   const go = (section: Section) => navigate(href(projectId, section));
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-    <DropdownMenuContent align="end" side="top" className="w-56">
-      <DropdownMenuLabel><span className="block truncate text-foreground">{actor}</span><span className="text-caption">{permissionText(permissions)}</span></DropdownMenuLabel>
-      <DropdownMenuSeparator />
+    <DropdownMenuContent align="end" side="top" className="w-[300px] max-w-[calc(100vw-16px)]" data-settings-menu="">
+      <DropdownMenuLabel className="flex items-center gap-2.5 px-2 py-2.5 text-text-secondary" data-menu-head="">
+        <PersonAvatar name={actor} size={40} />
+        <span className="flex min-w-0 flex-col leading-(--leading-tight)">
+          <span className="truncate text-small font-semibold text-foreground">{actor}</span>
+          <span className="truncate">{roleText(permissions)}{projectTitle ? `，${projectTitle}` : ""}</span>
+          <span className="text-muted-foreground" data-menu-permissions="">{permissionText(permissions)}</span>
+        </span>
+      </DropdownMenuLabel>
       {accountMenuNavigation.map(item => { const current = route.section === item.section || item.section === "settings" && route.section === "repository";
-        return <DropdownMenuItem key={item.section} aria-current={current ? "page" : undefined} className={current ? "font-semibold text-foreground" : undefined} onSelect={() => go(item.section)}>
-          {accountMenuIcons[item.section]}{item.label}{current && <Check size={14} aria-hidden="true" className="ml-auto" />}</DropdownMenuItem>; })}
+        const tile = accountMenuTiles[item.section];
+        return <DropdownMenuItem key={item.section} aria-current={current ? "page" : undefined} className={cn("selected-mark", menuRow)} onSelect={() => go(item.section)}>
+          {tile && menuTile(tile.icon, tile.tone)}<span className="shrink-0" data-menu-label="">{item.label}</span>
+          {item.section === "settings" && <span className={menuEnd}>含仓库规范</span>}
+          {item.section === "runtime" && <RuntimeReading projectId={projectId} />}
+        </DropdownMenuItem>; })}
       <VersionItem projectId={projectId} />
-      <DropdownMenuSeparator />
+      <DropdownMenuSeparator className="mx-2" />
       <ThemeChoice />
-      <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={() => navigate("/")}><ChevronsUpDown size={16} aria-hidden="true" />切换项目</DropdownMenuItem>
-      <DropdownMenuItem onSelect={logout}><LogOut size={16} aria-hidden="true" />退出</DropdownMenuItem>
+      <DropdownMenuSeparator className="mx-2" />
+      <DropdownMenuItem className={menuRow} onSelect={() => navigate("/")}>{menuTile("swap", "idle")}切换项目</DropdownMenuItem>
+      <DropdownMenuItem className={menuRow} onSelect={logout}>{menuTile("sign-out", "rose")}退出</DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>;
 }

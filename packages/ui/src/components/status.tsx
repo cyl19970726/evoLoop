@@ -49,11 +49,15 @@ const dot = "inline-flex h-4 min-w-4 items-center justify-center rounded-full px
  * The small count on 待我处理 and similar entries. `null` is a count that cannot be checked right now: a muted question
  * mark (the status table's 未知) instead of a number that may be wrong, named 数目待核对 for screen readers and on hover.
  */
-export function CountDot({ count, className }: { count: number | null; className?: string }) {
-  if (count === null) return <span title="数目待核对" data-count="unknown" className={cn(dot, "bg-field text-muted-foreground", className)}>
+// The badge of the drawings (`.badge`): 19px, the narrow numerals, ringed in the shell colour so it can hang over the corner of a space's tile.
+const badge = "inline-flex h-[19px] min-w-[19px] items-center justify-center rounded-full px-[5px] font-numeric text-label font-semibold leading-(--leading-tight) tabular-nums shadow-[0_0_0_2px_var(--surface-sunken)]";
+
+export function CountDot({ count, variant = "dot", className }: { count: number | null; variant?: "dot" | "badge"; className?: string }) {
+  const shape = variant === "badge" ? badge : dot;
+  if (count === null) return <span title="数目待核对" data-count="unknown" className={cn(shape, "bg-field text-muted-foreground", className)}>
     <span aria-hidden="true">?</span><span className="sr-only">数目待核对</span></span>;
   if (count <= 0) return null;
-  return <span className={cn(dot, "bg-count-bg text-count-fg", className)}>{count > 99 ? "99+" : count}</span>;
+  return <span data-count-variant={variant} className={cn(shape, "bg-count-bg text-count-fg", className)}>{count > 99 ? "99+" : count}</span>;
 }
 
 export type NoticeTone = "info" | "waiting" | "error";

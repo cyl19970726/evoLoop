@@ -28,6 +28,9 @@ const specification: Array<[string, string, string]> = [
   ["surface-field", "#f2f2f1", "#171c27"],
   ["surface-selected", "#ececea", "#1f2633"],
   ["selected-on-shell", "#e4e4e2", "#1c2230"],
+  // The inverted tile of the selected space on the outer rail (the drawings' --ink / --on-ink): the text colour as a ground, the shell colour on it.
+  ["ink", "#171717", "#eceff4"],
+  ["on-ink", "#f4f4f3", "#0b0e14"],
   ["border", "#e6e6e4", "#222938"],
   ["border-strong", "#d0d0cd", "#333d50"],
   ["text", "#171717", "#eceff4"],
@@ -105,7 +108,7 @@ const pairs: Array<[string, string]> = [];
 for (const text of ["text", "text-secondary", "text-muted"]) for (const surface of surfaces) pairs.push([text, surface]);
 for (const role of ["accent", "accent-strong", "running", "warning", "danger", "done"]) for (const surface of surfaces) pairs.push([role, surface]);
 pairs.push(["warning", "warning-soft"], ["danger", "danger-soft"], ["done", "done-soft"], ["text", "warning-soft"], ["text", "danger-soft"], ["text-secondary", "warning-soft"], ["text-secondary", "danger-soft"],
-  ["on-accent", "accent"], ["on-brand", "brand"], ["on-brand", "brand-hover"], ["on-brand", "brand-pressed"], ["on-user-bubble", "user-bubble"], ["count-fg", "count-bg"], ["on-logo", "logo"],
+  ["on-accent", "accent"], ["on-brand", "brand"], ["on-brand", "brand-hover"], ["on-brand", "brand-pressed"], ["on-user-bubble", "user-bubble"], ["count-fg", "count-bg"], ["on-logo", "logo"], ["on-ink", "ink"],
   ["on-brand-soft", "brand-soft"], ["on-brand-soft", "brand-soft-hover"], ["on-brand-soft", "brand-soft-pressed"],
   ["text", "accent-soft"], ["text-secondary", "accent-soft"], ["text-muted", "accent-soft"], ["accent", "accent-soft"]);
 

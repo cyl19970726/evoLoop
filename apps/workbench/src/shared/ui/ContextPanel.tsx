@@ -3,8 +3,8 @@
 // per space. Below 1100px the panel opens as a drawer (right) and below 760px as a sheet from the bottom.
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { PanelRightClose, PanelRightOpen, X, ArrowUpRight } from "lucide-react";
-import { Button, IconButton, Sheet, SheetContent, SheetTitle, SheetDescription, cn } from "@evoloop/ui";
+import { X, ArrowUpRight } from "lucide-react";
+import { Button, Icon, IconButton, Sheet, SheetContent, SheetTitle, SheetDescription, cn } from "@evoloop/ui";
 import { appPath, currentPath, onAddressChange, onNavigate } from "../navigation";
 import { parseRoute } from "../routes";
 import { PageActive } from "./pageActive";
@@ -192,8 +192,20 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
   };
   const activeTab = tabs.find(tab => tab.id === active);
   const showFacts = active === "facts" || !activeTab;
+  // With only the page's own facts the head is the drawings' quiet row: a small grey 信息 and the collapse button. Objects opened beside
+  // the centre turn it into the tab strip, 信息 first. A page that carries its own switch heads the column itself (the agent's page:
+  // 动态 / 资料库), so on the wide frame there is no row above it.
+  const quiet = tabs.length === 0;
+  const headless = quiet && inline && ownSwitches > 0;
+  const closeButton = <>
+    {inline && ownSwitches === 0 && <IconButton label="收起右栏" icon={<Icon name="panel-right" size={20} />} compact onClick={() => update({ ...state, open: false })} />}
+    {!inline && <IconButton label="关闭右栏" icon={<X size={17} />} compact onClick={() => update({ ...state, open: false })} />}
+  </>;
   const body = <div className="flex h-full min-h-0 flex-1 flex-col" data-ui="">
-    <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
+    {headless ? null : quiet ? <div className="flex min-h-11 items-center justify-between gap-1 pl-4 pr-2 pt-1.5" data-panel-head="quiet">
+      <span className="text-label font-semibold text-text-secondary">信息</span>{closeButton}
+    </div> :
+    <div className="flex items-center gap-1 border-b border-border px-2 py-1.5" data-panel-head="tabs">
       <div role="tablist" aria-label="右栏内容" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
         {providers > 0 && <Button role="tab" variant="tab" aria-selected={showFacts} onClick={() => setActive("facts")}>信息</Button>}
         {/* An opened object's tab and its close button share one highlight. */}
@@ -204,9 +216,8 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
         </span>)}
       </div>
       {activeTab?.href && <a href={activeTab.href} aria-label="在中间打开" title="在中间打开" className="flex size-8 shrink-0 items-center justify-center rounded-md text-primary hover:bg-accent focus-visible:shadow-[var(--focus-ring)] outline-none"><ArrowUpRight size={16} aria-hidden="true" /></a>}
-      {inline && ownSwitches === 0 && <IconButton label="收起右栏" icon={<PanelRightClose size={17} />} compact onClick={() => update({ ...state, open: false })} />}
-      {!inline && <IconButton label="关闭右栏" icon={<X size={17} />} compact onClick={() => update({ ...state, open: false })} />}
-    </div>
+      {closeButton}
+    </div>}
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
       <div ref={host} hidden={!showFacts} />
       {activeTab && !showFacts && <div key={activeTab.id}>{activeTab.render()}</div>}
@@ -222,9 +233,10 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
   // narrow strip in the work panel for 展开右栏, so the button never covers a page's header; on phones the button sits
   // in the top bar, which keeps room for it. The strip stays while the drawer is open, so the page under the drawer
   // keeps its width (the same element, so focus can come back to it).
+  // Wide, it is the drawings' narrow strip: part of the work panel, with its top and left line, and a borderless button.
   const strip = hasContent && ownSwitches === 0 && <div data-ui="" data-panel-strip="" className={embedded ? "absolute right-2 top-2"
-    : "fixed right-2 top-1.5 z-40 compact:sticky compact:right-auto compact:top-2 compact:z-auto compact:flex compact:h-[calc(100dvh-16px)] compact:w-12 compact:shrink-0 compact:justify-center compact:border-l compact:border-border compact:pt-3"}>
-    <IconButton data-panel-expand="" label="展开右栏" icon={<PanelRightOpen size={17} />} variant="secondary" onClick={() => update({ ...state, open: true })} />
+    : "fixed right-2 top-1.5 z-40 compact:sticky compact:right-auto compact:top-2 compact:z-auto compact:flex compact:h-[calc(100dvh-8px)] compact:w-[60px] compact:shrink-0 compact:justify-center compact:border-l compact:border-t compact:border-border compact:bg-background compact:pt-5"}>
+    <IconButton data-panel-expand="" label="展开右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => update({ ...state, open: true })} />
   </div>;
   if (!hasContent || !state.open) return <><div hidden ref={host} />{strip}{null}</>;
   const bottom = typeof window !== "undefined" && !window.matchMedia("(min-width: 760px)").matches;
@@ -236,7 +248,7 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
       {body}
     </SheetContent>
   </Sheet></>;
-  return <aside aria-label="右栏" style={{ width: state.width }} className={cn("flex shrink-0 flex-col border-l border-border", embedded ? "relative h-[440px]" : "sticky top-2 h-[calc(100dvh-16px)]")}>
+  return <aside aria-label="右栏" style={{ width: state.width }} className={cn("flex shrink-0 flex-col border-l border-border bg-background", embedded ? "relative h-[440px]" : "sticky top-2 h-[calc(100dvh-8px)] border-t")}>
     <div role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" aria-valuemin={panelWidth.min} aria-valuemax={panelWidth.max} aria-valuenow={state.width} tabIndex={0}
       onPointerDown={startDrag}
       onKeyDown={event => { if (event.key === "ArrowLeft") update({ ...state, width: clampWidth(state.width + 16) }); if (event.key === "ArrowRight") update({ ...state, width: clampWidth(state.width - 16) }); }}

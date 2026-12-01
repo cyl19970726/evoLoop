@@ -41,6 +41,9 @@
   --text-muted: #666666;
   --on-accent: #ffffff;
   --selected-on-shell: #e4e4e2; /* a selected row on the shell (the rails) is one step darker than on the panel */
+  /* The inverted tile: the selected space on the outer rail is a solid tile in the text colour with the shell colour on it. */
+  --ink: #171717;
+  --on-ink: #f4f4f3;
   --logo: #2a52a8; /* the mark keeps its blue; it does not follow the link colour */
   --on-logo: #ffffff;
 
@@ -138,6 +141,7 @@
   --radius-control: 10px; /* controls and rows: buttons, list rows, inputs, menu items */
   --radius-card: 14px;    /* containers: cards, popovers, the composer */
   --radius-panel: 16px;   /* the larger containers */
+  --radius-sheet: 18px;   /* the top-left corner of the work panel, the sheet laid on the shell */
   --radius-pill: 7px;     /* tags and chips; not a capsule, the name stays so old references keep working */
   --radius-unit: 2px;     /* the small squares that count, and legend swatches */
   --radius-bar: 3px;      /* the top of a column in a bar series */
@@ -147,6 +151,8 @@
   --shadow-control: 0 0 #0000;
   --shadow-popover: 0 0 0 1px var(--border-strong), 0 6px 16px rgb(0 0 0 / 8%);
   --shadow-overlay: 0 0 0 1px var(--border-strong), 0 12px 32px rgb(0 0 0 / 12%);
+  /* The faint light along the top edge of a raised surface (the project switcher, a chosen segment); dark only. */
+  --highlight-top: 0 0 #0000;
   /* Drawn inside the element: an opaque accent edge with a surface-coloured band within it, plain on any surface
      (WCAG 2.4.7) and never clipped by a scroll container the element sits in. */
   --focus-ring: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--background);
@@ -183,6 +189,8 @@
   --text-muted: #8b93a2;
   --on-accent: #0b0e14;
   --selected-on-shell: #1c2230;
+  --ink: #eceff4;
+  --on-ink: #0b0e14;
   --logo: #2f5fd0;
   --on-logo: #ffffff;
 
@@ -235,6 +243,7 @@
   --shadow-control: 0 0 #0000;
   --shadow-popover: 0 0 0 1px var(--border-strong), 0 8px 20px rgb(0 0 0 / 45%);
   --shadow-overlay: 0 0 0 1px var(--border-strong), 0 16px 40px rgb(0 0 0 / 55%);
+  --highlight-top: inset 0 1px 0 rgb(255 255 255 / 5%);
   --focus-ring: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--background);
   --scrim: rgb(0 0 0 / 55%);
 }
