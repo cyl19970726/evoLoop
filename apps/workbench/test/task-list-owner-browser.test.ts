@@ -202,8 +202,8 @@ test("Task list resolves only displayed Role owners and rejects stale or failed 
   await page.locator("[data-shell=frame][data-rail=shown]").waitFor();
   await panel.waitFor();
   assert.equal(await row.locator("[data-owner-cell]").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
-  assert.equal(await main.locator("[data-task-table]").evaluate(el=>el.scrollWidth>el.clientWidth),true,
-    "six-column task table scrolls independently");
+  assert.equal(await main.locator("[data-task-table]").evaluate(el=>el.scrollWidth<=el.clientWidth),true,
+    "six-column task table fits beside the facts panel without needing its own scroll");
   const mainBox=await main.boundingBox();
   const panelBox=await panel.boundingBox();
   assert.ok(mainBox && panelBox && panelBox.x>=mainBox.x+mainBox.width-1,"desktop facts stay to the right");
