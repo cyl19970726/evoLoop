@@ -77,8 +77,8 @@ const errorStatus = (code: string) => code === "FORBIDDEN" ? 403 : code === "NOT
  * and a release carries older files forward without ever replacing one (scripts/release/carry-assets.mjs), so such a name never comes back with
  * other bytes. A browser keeps these for a year and does not ask again; `private` keeps them out of any cache between the browser and this service
  * (an instance may sit behind a tunnel or a proxy), where nothing has ever been kept. Everything else stays `no-store`: the page, the unhashed
- * files beside it, every API answer, every error, and the answer for a script that is no longer on disk. A release is therefore picked up by the
- * next page load, which names the new files.
+ * files beside it, every API answer, every error (one sent in place of such a file included), and the answer for a script that is no longer on
+ * disk. A release is therefore picked up by the next page load, which names the new files.
  */
 export const HASHED_ASSET_CACHE = "private, max-age=31536000, immutable";
 const hashedAssetName = /^[A-Za-z0-9][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
@@ -974,9 +974,17 @@ export async function buildServer(options: {
   }
   if (options.webRoot) {
     const webRoot = options.webRoot;
-    // The plugin calls setHeaders only when it sends a file that exists, so a missing file can never be answered as one to keep.
+    // The plugin calls setHeaders only once it has found the file, so a missing file is never a candidate. Finding it is not yet sending it: the
+    // file is opened afterwards, and one that cannot be read is answered 500 on the same reply. So setHeaders only notes the candidate, and the
+    // header is decided when an answer leaves, from what that answer is: the file itself (200, a range of it, or "your copy is still good") may
+    // be kept; anything else sent in its place may not, or a browser would hold an error under the file's name for a year.
+    const contentNamed = new WeakSet<object>();
+    app.addHook("onSend", async (_request, reply, payload) => {
+      if (contentNamed.has(reply)) reply.header("Cache-Control", [200, 206, 304].includes(reply.statusCode) ? HASHED_ASSET_CACHE : "no-store");
+      return payload;
+    });
     await app.register(staticPlugin, { root: webRoot, index: "index.html", wildcard: true, cacheControl: false,
-      setHeaders: (reply, file) => { if (isHashedAsset(webRoot, file)) reply.header("Cache-Control", HASHED_ASSET_CACHE); } });
+      setHeaders: (reply, file) => { if (isHashedAsset(webRoot, file)) contentNamed.add(reply); } });
     // Safari probes these paths even when the page declares an icon; send its probes to the one real icon instead
     // of leaving three 404s on every Session and Task page.
     for (const path of ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"])

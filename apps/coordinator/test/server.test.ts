@@ -476,6 +476,26 @@ test("the browser may keep only a workbench file named after its content; the pa
       assert.ok(answer.headers["cache-control"] === "no-store" || (answer.statusCode === 200 && answer.body === "content of index-BFkRO_z-.js"), `${url} -> ${answer.statusCode} ${answer.headers["cache-control"]}`);
       assert.ok(answer.headers["cache-control"] === "no-store" || !/<title>workbench<\/title>/.test(answer.body), `${url}: the page is never kept`);
     }
+    // A file that is there but cannot be read is answered with an error on the reply that was about to carry the file: the error is not kept, and
+    // once the file can be read again it is the file, kept as before. (Root reads any file, so there the answer stays the file.)
+    const { chmod } = await import("node:fs/promises");
+    await chmod(join(webRoot, "assets", hashed[0]!), 0o000);
+    try {
+      const unreadable = await app.inject({ url: `/assets/${hashed[0]}` });
+      if (process.getuid?.() !== 0) {
+        assert.ok(unreadable.statusCode >= 500, `an unreadable file is an error (${unreadable.statusCode})`);
+        assert.equal(unreadable.headers["cache-control"], "no-store", "an error sent in place of the file is kept nowhere");
+      }
+    } finally { await chmod(join(webRoot, "assets", hashed[0]!), 0o644); }
+    assert.deepEqual(await kept(`/assets/${hashed[0]}`), [200, HASHED_ASSET_CACHE]);
+    // A part of the file is the file. A range that cannot be met, or a condition that fails, is not.
+    const part = await app.inject({ url: `/assets/${hashed[0]}`, headers: { range: "bytes=0-3" } });
+    assert.deepEqual([part.statusCode, part.body, part.headers["cache-control"]], [206, "cont", HASHED_ASSET_CACHE]);
+    for (const headers of [{ range: "bytes=9999-" }, { "if-match": '"never"' }]) {
+      const refused = await app.inject({ url: `/assets/${hashed[0]}`, headers });
+      assert.ok(refused.statusCode >= 400, JSON.stringify(headers));
+      assert.equal(refused.headers["cache-control"], "no-store", JSON.stringify(headers));
+    }
     // API answers and refusals.
     assert.deepEqual(await kept("/api/session"), [401, "no-store"]);
     assert.deepEqual(await kept("/health"), [200, "no-store"]);
