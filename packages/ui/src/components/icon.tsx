@@ -85,8 +85,10 @@ const shapes = {
   lines: { line: <path d="M4 7h16M4 12h16M4 17h10" /> },
   bars: { line: <path d="M5 19V9M10 19V5M15 19v-7M20 19v-4" /> },
   gauge: { line: <path d="M4 15a8 8 0 0 1 16 0M12 15l3.5-5" /> },
-  clock: { line: <><path d="M12 7.5V12l3 2" /><circle cx="12" cy="12" r="7.5" /></> },
-  circle: { line: <circle cx="12" cy="12" r="7.5" /> },
+  // The drawings draw the clock three ways; this is the one TodayE (the earliest due date) and TeamE (a trial due) share (inventory A17).
+  clock: { line: <><circle cx="12" cy="12" r="7.5" /><path d="M12 8v4l2.5 1.5" /></> },
+  // The hollow circle of a to-do (WorkE's task list and 关闭后下一步, four times; AgentE's 业务层 label draws it 0.5 smaller).
+  circle: { line: <circle cx="12" cy="12" r="8" /> },
   warning: { line: <path d="M12 4.5 20.5 19h-17zM12 10v4M12 16.5v.2" /> },
   check: { line: <path d="m5 12.5 4.5 4.5L19 7.5" /> },
   // A step that failed: drawn as an X, never as the check.

@@ -32,7 +32,7 @@ test("without a template, the last word of the title that names a kind of work d
     ["Code Review", "search-check"], ["Frontend Development", "code"], ["QA Engineer", "search-check"],
     // Design is the work only when nothing else is named.
     ["体验设计", "palette"], ["UI 设计", "palette"], ["Visual Design", "palette"], ["用户体验设计", "palette"], ["用户界面设计", "palette"],
-    ["产品设计", "compass"],
+    ["产品设计", "palette"], ["Product Design", "palette"], ["Redesign", "palette"],
     // Only standing in for a user is the person; "user" alone is what other work is done for.
     ["用户模拟", "person"], ["Simulated User", "person"], ["用户研究", "id-card"], ["User Research", "id-card"],
     ["架构设计", "document"], ["设计走查", "search-check"], ["设计系统开发", "code"],
@@ -40,6 +40,15 @@ test("without a template, the last word of the title that names a kind of work d
     ["Latest", "id-card"], ["Contest", "id-card"], ["Preview", "id-card"], ["Username 维护", "id-card"],
     // Publishing content is not a release pipeline.
     ["内容发布", "id-card"],
+    // Names written as identifiers (inventory B41): underscores, hyphens and camel case separate words; 审计 is a review.
+    ["code_review", "search-check"], ["code-review", "search-check"], ["CodeReview", "search-check"],
+    // Testing by a user is testing (acceptance of package 1): read as 测试 is.
+    ["UserTest", "search-check"], ["user_test", "search-check"], ["User Testing", "search-check"], ["用户测试", "search-check"],
+    // DevOps survives the camel-case split (main read it as workflow).
+    ["DevOps", "cycle"], ["devops", "cycle"], ["Dev Ops 工程", "cycle"],
+    // 产品设计 is design only as the last kind of work named.
+    ["产品设计评审", "search-check"], ["产品设计走查", "search-check"], ["Product Design Review", "search-check"], ["产品设计系统开发", "code"],
+    ["安全审计", "search-check"], ["frontend_dev", "code"], ["Name_Registry", "id-card"],
   ];
   for (const [title, glyph] of cases) assert.equal(dutyGlyph({ title }), glyph, title);
 });
