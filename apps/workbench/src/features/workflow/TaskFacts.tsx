@@ -179,14 +179,18 @@ function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskD
   const reads = useQueries({ queries: ids.map(id => ({ queryKey: queryKeys.project(projectId, "document-detail", id), queryFn: () => api().document(projectId, id), retry: false })) });
   const documents = Object.fromEntries(ids.map((id, index) => [id, reads[index]]));
   const groups = ["主正文", "关联文档", "固定依据", "交付物"];
-  return <div className="flex flex-col gap-1">
+  // The drawing draws every related document as one flat list, 44px rows 2px apart (`.out`, `.box`'s own gap): the
+  // `role="group"` split below is only for the screen reader (which kind each row is), not a second visual gap on
+  // top of the one between rows — both need the same 2px, and the row itself needs the drawing's 44px, not the
+  // field default's 48px.
+  return <div className="flex flex-col gap-0.5">
     {groups.map(group => {
       const items = rows.filter(row => row.group === group);
       if (!items.length) return group === "关联文档" ? <p key={group} className="px-0.5 py-1 text-caption text-muted-foreground">没有另行关联的过程文档。</p> : null;
       const tile = documentTile[group]!;
       const leading = <IconTile icon={<Icon name={tile.icon} size={16} />} tone={tile.tone} size={32} />;
       return <div key={group} role="group" aria-label={group} className="flex flex-col">
-        <ul className="-mx-2 flex flex-col">{items.map(row => {
+        <ul className="-mx-2 flex flex-col gap-0.5">{items.map(row => {
           const read = documents[row.documentId];
           const document = read?.data?.document;
           const title = document?.title ?? (read?.error ? "文档名称暂不可读" : "正在读取…");
@@ -208,8 +212,8 @@ function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskD
           });
           // One line and a trailing word (design drawing WorkE); the fuller line it used to show (group, kind, revision state) moves to the row's hover title.
           return <li key={row.key} title={meta}>{panel
-            ? <ListRow onSelect={open} leading={leading} title={title} trailing={trailing} />
-            : <ListRow href={href(projectId, "document", row.documentId, row.revisionId ?? undefined)} leading={leading} title={title} trailing={trailing} />}</li>;
+            ? <ListRow onSelect={open} leading={leading} title={title} trailing={trailing} className="py-1.5" />
+            : <ListRow href={href(projectId, "document", row.documentId, row.revisionId ?? undefined)} leading={leading} title={title} trailing={trailing} className="py-1.5" />}</li>;
         })}</ul>
       </div>;
     })}
