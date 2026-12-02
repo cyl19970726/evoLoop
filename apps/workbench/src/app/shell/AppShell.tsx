@@ -321,7 +321,8 @@ function NavLink({ item, route, projectId, onNavigate, count, hint }: { item: Na
     {item.icon && <Icon name={item.icon} size={20} filled={current} className="shrink-0" data-section-icon={item.section} />}
     <span className="min-w-0 flex-1 truncate">{item.label}</span>
     {hint && <span className="shrink-0 text-caption font-normal text-warning" title={hint.label} data-section-hint={item.section}><span aria-hidden="true">{hint.text}</span><span className="sr-only">，{hint.label}</span></span>}
-    {total && <span className="shrink-0 font-numeric text-label font-medium tabular-nums text-muted-foreground" title={total.label} data-section-count={item.section}>
+    {/* The drawing's `.end`: 14px at 500 in the narrow numerals (WorkE: 任务 24). */}
+    {total && <span className="shrink-0 font-numeric text-small font-medium tabular-nums text-muted-foreground" title={total.label} data-section-count={item.section}>
       <span aria-hidden="true">{total.text}</span><span id={totalId} hidden>{total.label}</span></span>}
     {count && count.text === undefined && count.count !== 0 && <SpaceCount count={count.count} label={count.label} className="flex shrink-0" />}
   </a>;

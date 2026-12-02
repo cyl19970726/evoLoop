@@ -200,9 +200,11 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     const columnWidth = () => column().evaluate((element: Element) => Math.round(element.getBoundingClientRect().width));
     await column().waitFor();
     const agentDefault = await columnWidth();
+    assert.equal(agentDefault, 340, "an agent's page declares 340 (AgentE)");
     await page.getByRole("navigation", { name: "团队分区" }).getByRole("link", { name: "统筹安排", exact: true }).click();
     await page.waitForURL(/\/arrangement$/); await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor(); await column().waitFor();
     const before = await columnWidth();
+    assert.equal(before, 300, "统筹安排 declares 300 (TeamE)");
     const handle = await page.getByRole("separator", { name: "调整右栏宽度" }).boundingBox();
     await page.mouse.move(handle.x + 4, handle.y + 200); await page.mouse.down();
     await page.mouse.move(handle.x - 76, handle.y + 200, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(200);

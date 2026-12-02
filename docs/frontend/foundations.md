@@ -99,7 +99,7 @@
 ## 间距、尺寸与圆角
 
 - 间距只用 4、8、12、16、24、36（`space-1` 到 `space-9`）。工作面板外留 8，内容区左右留 36。
-- 外层栏 68px，内层栏 264px（工作空间 284px，`--sidebar-width-work`）；按钮高 36px，紧凑控件 30px；图标按钮 36px、图标 20px（紧凑 32px、图标 16px）；可点范围就是画出来的方块（都高于 WCAG 2.5.8 的 24px），不向外扩，免得盖住紧挨着的按钮。
+- 外层栏 68px，内层栏 264px（工作空间 284px，`--sidebar-width-work`）；按钮高 38px（画稿页头的 `.btn` / `.primary`：14px、字重 600、左右 14px，主按钮 16px），紧凑控件 30px；图标按钮 36px、图标 20px（紧凑 32px、图标 16px）；可点范围就是画出来的方块（都高于 WCAG 2.5.8 的 24px），不向外扩，免得盖住紧挨着的按钮。
 - 工作面板左上角 18px（`--radius-sheet`，`rounded-tl-(--radius-sheet)`），只用在这一处。
 - 圆角四档：行内代码 6px，控件与行 10px，卡片与弹层 14px，较大的容器 16px，对应 `rounded-sm`、`rounded-md`、`rounded-lg`、`rounded-xl`；标签 7px（`--radius-pill`，图形组件的 Chip 用它；页面里原有的标签仍是 10px，各页改用 Chip 时一起换）；小方格和图例色块 2px（`--radius-unit`），柱条顶部 3px（`--radius-bar`）；工作面板里列表行（今天的待办行、里程碑行）的悬停和选中底 12px（`--radius-row`，`rounded-row`）；分段控件的轨道同样 12px（`--radius-segmented` 取 `--radius-row`，`rounded-seg`）、选中的一段 9px（`--radius-segment-chosen`，`rounded-seg-item`）；图标块按尺寸取：36px 是 11px（`--radius-tile-large`，`rounded-tile-lg`），32px 是 10px（`rounded-md`），28px 是 9px（`--radius-tile-small`，`rounded-tile-sm`），由 `IconTile` 自己选；`rounded-full` 只用于头像、状态点、发送按钮，以及进度条、堆叠条和步骤圆点这些本来就是圆头的图形。不写 `rounded-[9px]` 这类方括号值，也不用 `rounded`、`rounded-2xl` 等 token 之外的档。字号、行高和圆角的字面量由 `style-budget.test.ts` 检查，确实需要的写进它的例外表并写明理由（#229 F6 之后为空）。
 

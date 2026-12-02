@@ -46,6 +46,18 @@ test("IconButton always carries a readable name", () => {
   assert.match(markup, /title="设置"/);
 });
 
+test("a default button is the drawings' page-header button: 38px, 14px at 600, 14px in at the sides (16 for the primary), a 16px icon", () => {
+  const classes = (markup: string) => /class="([^"]*)"/.exec(markup)![1]!.replace(/&amp;/g, "&").split(" ");
+  const secondary = classes(html(h(Button, {}, "重新读取")));
+  for (const part of ["h-[38px]", "px-3.5", "text-small", "font-semibold", "[&_svg]:size-4", "gap-2"]) assert.ok(secondary.includes(part), `secondary: ${part}`);
+  assert.ok(!secondary.includes("font-medium"), "600, not 500");
+  const primary = classes(html(h(Button, { variant: "primary" }, "新建任务")));
+  for (const part of ["h-[38px]", "px-4", "font-semibold"]) assert.ok(primary.includes(part), `primary: ${part}`);
+  assert.ok(!primary.includes("px-3.5"), "the primary is 16px in at the sides");
+  const compact = classes(html(h(Button, { size: "compact" }, "重试")));
+  assert.ok(compact.includes("h-(--control-height-compact)") && !compact.includes("h-[38px]"), "compact buttons keep their size");
+});
+
 test("an icon button is 36px with a 20px icon as drawn (compact 32 and 16), and its hit area is the square it draws (inventory B28)", () => {
   const plain = html(h(IconButton, { label: "设置", icon: h("svg") }));
   assert.match(plain, /class="[^"]*\bsize-9\b[^"]*\[&amp;_svg\]:size-5\b/);
