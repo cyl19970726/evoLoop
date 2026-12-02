@@ -102,8 +102,8 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
   const roleNames = Object.fromEntries(Object.entries(ownerNames).map(([id, value]) => [id, value.title]));
   return <div className="flex flex-col gap-4">
     <PhaseCounts counts={byMilestone ?? list.index.first?.counts} {...byMilestone ? { label: "对账阶段计数（只算所选里程碑）" } : {}} selected={view.phase} onSelect={onPhase} />
-    {view.filter !== "open" && <p className="-mt-2 text-caption text-muted-foreground" data-count-scope="">上面的数字是全部未关闭工作的各阶段计数，点一个会回到“未完成”并只看这个阶段；它不是下面这张“{stateFilterLabels[view.filter] ?? view.filter}”表的计数。</p>}
-    {view.filter === "open" && view.milestone && !byMilestone && <p className="-mt-2 text-caption text-muted-foreground" data-count-scope="milestone">上面的数字是全部未关闭工作的各阶段计数；{list.index.loading ? "正在读取全部未完成的工作，" : "未完成的工作没有读全，"}不能只算{view.milestone === "none" ? "不属于里程碑的" : "所选里程碑的"}，它们不是下面这张表的计数。</p>}
+    {view.filter !== "open" && <p className="-mt-2 text-caption text-muted-foreground" data-count-scope="">上面的数字是全部未关闭工作的各阶段计数，点一个会回到“未关闭”并只看这个阶段；它不是下面这张“{stateFilterLabels[view.filter] ?? view.filter}”表的计数。</p>}
+    {view.filter === "open" && view.milestone && !byMilestone && <p className="-mt-2 text-caption text-muted-foreground" data-count-scope="milestone">上面的数字是全部未关闭工作的各阶段计数；{list.index.loading ? "正在读取全部未关闭的工作，" : "未关闭的工作没有读全，"}不能只算{view.milestone === "none" ? "不属于里程碑的" : "所选里程碑的"}，它们不是下面这张表的计数。</p>}
     <TaskListNotices list={list} query={view.query.trim()} />
     {attention.error && <p role="status" className="text-caption text-muted-foreground">关注项暂不可读：{errorText(attention.error)}</p>}
     {attention.data && !attention.data.complete && <p role="status" className="text-caption text-muted-foreground">关注项超过当前已读范围；未显示的任务仍需打开核对。</p>}

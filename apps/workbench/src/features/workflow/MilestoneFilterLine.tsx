@@ -8,7 +8,7 @@ export interface MilestoneFilter { name: string; outside: boolean; onClear(): vo
 export function MilestoneFilterLine({ filter, className }: { filter: MilestoneFilter; className?: string }) {
   return <p className={cn("m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-text-secondary", className)} data-milestone-filter="" role="status">
     <Chip tone={filter.outside ? "idle" : "blue"} icon={<Icon name="flag" />} title={filter.name} className="max-w-full">{filter.outside ? "不属于里程碑" : `里程碑：${filter.name}`}</Chip>
-    <span>{filter.outside ? "只列不属于任何里程碑的未完成任务" : "只列这个里程碑名下的未完成任务"}</span>
+    <span>{filter.outside ? "只列不属于任何里程碑的未关闭任务" : "只列这个里程碑名下的未关闭任务"}</span>
     <Button variant="link" onClick={filter.onClear}>看全部任务</Button>
   </p>;
 }

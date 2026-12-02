@@ -37,7 +37,7 @@ export function useTaskList(projectId: string, view: TaskListView, actorId: stri
     return merged;
   }, [pages.data]);
 
-  // The open-work index (open tasks, up to 500 rows read at a time) is the source of the 未完成 list: every open task is
+  // The open-work index (open tasks, up to 500 rows read at a time) is the source of the 未关闭 list: every open task is
   // listed, the page header's counts come from the same read, and a partial read is said to be partial.
   const [indexLimit, setIndexLimit] = useState(indexItemLimit);
   const indexRead = useProjectQuery(projectId, ["tasks", "leader-index", indexLimit], () => readProjectionIndex(projectId, indexLimit), { keepPrevious: true });
@@ -192,7 +192,7 @@ export function useTaskList(projectId: string, view: TaskListView, actorId: stri
     return () => { live = false; };
   }, [active, client, index.first?.changeSequence, projectId]);
 
-  /** The 未完成 list's footer facts: how many open tasks were read, and whether that is all of them. */
+  /** The 未关闭 list's footer facts: how many open tasks were read, and whether that is all of them. */
   const openList = openMode ? { read: (indexRead.data?.page.items ?? []).length, complete: index.complete, truncated: index.truncated,
     error: index.error, reading: indexRead.isFetching, retry: () => void indexRead.refetch() } : null;
   return {
