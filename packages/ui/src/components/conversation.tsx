@@ -16,18 +16,30 @@ export interface MessageBubbleProps {
   children: React.ReactNode;
   /** Shown under the bubble, for example 已转给架构 · 已送达. */
   footer?: React.ReactNode | undefined;
+  /**
+   * The footer is a quiet line the drawing does not have (who sent it, when, 消息详情): on a screen with hover it is laid over the gap under the
+   * bubble and shows while the message is hovered or holds the focus, so the bubbles keep the drawing's rhythm; on a touch screen it is always there.
+   * Leave it false when the footer says something the reader must see (a failure, a message still queued).
+   */
+  quietFooter?: boolean | undefined;
   className?: string | undefined;
 }
 
-/** What a person sent: a dark bubble on the right. */
-export function MessageBubble({ children, footer, className }: MessageBubbleProps) {
+/** What a person sent (the drawing's .bubble): a light bubble on the right, 16px text, 12px above and below and 14px at the sides, the corner under it cut. */
+export function MessageBubble({ children, footer, quietFooter = false, className }: MessageBubbleProps) {
   return (
-    <div className={cn("flex min-w-0 max-w-[86%] flex-col items-end gap-1.5 self-end", className)}>
-      <div className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl rounded-br-sm bg-user-bubble px-4 py-3 text-small leading-(--leading-body) text-on-user-bubble">{children}</div>
-      {footer && <div className="flex items-center gap-1.5 text-caption text-muted-foreground">{footer}</div>}
+    <div className={cn("group/bubble relative flex min-w-0 max-w-[80%] flex-col items-end gap-1.5 self-end", className)}>
+      <div className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl rounded-br-(--radius-bar) bg-user-bubble px-3.5 py-3 text-body leading-(--leading-reading) text-on-user-bubble">{children}</div>
+      {footer && <div data-bubble-footer={quietFooter ? "quiet" : ""} className={cn("flex items-center gap-1.5 text-caption text-muted-foreground", quietFooter && quietLine)}>{footer}</div>}
     </div>
   );
 }
+
+/**
+ * A quiet line under an entry of the conversation (a message's or reply's time, 消息详情, 查看来源): with hover, laid over the gap below the entry and
+ * shown while the bubble is hovered or holds the focus; without hover (a touch screen), always in its place. The bubble carries `group/bubble`.
+ */
+const quietLine = "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:right-0 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/bubble:pointer-events-auto [@media(hover:hover)]:group-hover/bubble:opacity-100 [@media(hover:hover)]:group-focus-within/bubble:pointer-events-auto [@media(hover:hover)]:group-focus-within/bubble:opacity-100";
 
 /** What an agent wrote: plain prose, no bubble. Pass rendered Markdown as children. */
 export function AgentMessage({ children, className }: { children: React.ReactNode; className?: string | undefined }) {
@@ -128,6 +140,12 @@ const stepList = "m-0 flex list-none flex-col gap-2 rounded-md bg-muted px-3.5 p
 
 const markIcon: Record<ReturnType<typeof toolStepVisual>["icon"], IconName> = { check: "check", x: "x", spinner: "progress", help: "help", circle: "circle", clock: "clock" };
 
+/**
+ * What the drawing's row does not show (how long a step took, its 详情 control): with hover, shown while the row is hovered or holds the focus, or while
+ * its detail is open; on a touch screen always. A meta that says something about the state (not confirmed, earlier read) is never quiet.
+ */
+const quietStep = "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/step:opacity-100 [@media(hover:hover)]:group-focus-within/step:opacity-100";
+
 /** One row of the activity card: kind icon, verb, monospace target, then the step's own detail control and its state mark at the end. */
 function CardRow({ step }: { step: ToolStep }) {
   const { className, ...rowProps } = step.rowProps ?? {};
@@ -135,8 +153,10 @@ function CardRow({ step }: { step: ToolStep }) {
   const running = visual.state === "running";
   const failed = visual.state === "failed";
   const words = step.verb ?? step.text;
+  const quiet = !step.detail;
+  const stateMeta = visual.state === "unknown" || visual.state === "stale";
   return (
-    <li {...rowProps} className={cn("flex min-w-0 flex-col border-t border-border first:border-t-0", className)}>
+    <li {...rowProps} className={cn("group/step flex min-w-0 flex-col border-t border-border first:border-t-0", className)}>
       <div className="flex min-h-[42px] min-w-0 items-center gap-2.5 px-3 py-1.5">
         {step.icon && <span aria-hidden="true" data-step-kind="" className={cn("flex shrink-0", running ? "text-running" : failed ? "text-destructive" : "text-muted-foreground")}>{step.icon}</span>}
         <span className="sr-only">{visual.label}：</span>
@@ -145,8 +165,8 @@ function CardRow({ step }: { step: ToolStep }) {
             running ? "font-semibold text-foreground" : failed ? "text-destructive" : "text-text-secondary")} title={step.target ? undefined : words}>{words}</span>
           {step.target && <span data-step-target="" className="min-w-0 truncate font-mono text-caption text-foreground" title={step.target}>{step.target}</span>}
         </span>
-        {step.meta && <span className={cn("shrink-0 text-caption tabular-nums", visual.state === "unknown" || visual.state === "stale" ? "text-warning" : "text-muted-foreground")}>{step.meta}</span>}
-        {step.action}
+        {step.meta && <span data-step-meta={quiet && !stateMeta ? "quiet" : ""} className={cn("shrink-0 text-caption tabular-nums", stateMeta ? "text-warning" : "text-muted-foreground", quiet && !stateMeta && quietStep)}>{step.meta}</span>}
+        {step.action && <span data-step-action={quiet ? "quiet" : ""} className={cn("flex shrink-0", quiet && quietStep)}>{step.action}</span>}
         <span aria-hidden="true" data-step-state={visual.state} className={cn("flex shrink-0", visual.state === "completed" ? "text-idle" : visual.tone)}>
           <Icon name={markIcon[visual.icon]} size={16} spin={running} />
         </span>

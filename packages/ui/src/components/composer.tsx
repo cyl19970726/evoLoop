@@ -94,6 +94,9 @@ export interface ComposerProps {
   onPickAgent?: ((agent: ComposerAgent) => void) | undefined;
   /** One line under the box: model, context use, queue, keys. */
   meta?: React.ReactNode | undefined;
+  /** For a page whose drawing has no line under the box: from 760px wide `meta` takes no room (it sits in the space below the composer) and shows
+   *  while the composer holds the focus, so revealing it never moves the buttons under a click; a screen reader reads it in place. Narrower, it stays in the flow. */
+  quietMeta?: boolean | undefined;
   disabled?: boolean | undefined;
   className?: string | undefined;
   /** Which skills the menu lists, for the heading, for example 功能开发可用. */
@@ -122,7 +125,7 @@ type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; it
 
 export function Composer({
   value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, busy, label = "消息", maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
-  attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, onPickCommand, agents = [], onPickAgent, meta, disabled, className, skillScope,
+  attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, onPickCommand, agents = [], onPickAgent, meta, quietMeta = false, disabled, className, skillScope,
   onPasteFiles, notice, fileDrag, heading, rows = 1, tools,
 }: ComposerProps) {
   const mode: ComposerSendMode = sendMode ?? (running ? "queue" : "send");
@@ -256,7 +259,7 @@ export function Composer({
   }
 
   return (
-    <div className={cn("relative flex flex-col gap-2", className)}>
+    <div className={cn("group/composer-box relative flex flex-col gap-2", className)}>
       {open && (
         <div className="absolute inset-x-0 bottom-full z-20 mb-2 rounded-lg bg-raised p-1.5 text-small shadow-md">
           <ul id={listId} role="listbox" aria-label={menu?.kind === "command" ? "技能与命令" : "选择智能体"} className="m-0 flex max-h-80 list-none flex-col overflow-y-auto p-0">
@@ -289,7 +292,7 @@ export function Composer({
           </button>
         </p>
       )}
-      <div data-file-drag={fileDrag ? "blocked" : undefined} className={cn("flex flex-col gap-1.5 rounded-xl border border-border-strong bg-raised pb-2 pl-4 pr-2.5 pt-3 [@media(max-height:859px)]:pt-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-2 has-[textarea:focus-visible]:outline-primary", open && "shadow-[var(--focus-ring),var(--shadow-panel)]", disabled && "opacity-60", fileDrag && "cursor-not-allowed border-dashed border-destructive")}>
+      <div data-file-drag={fileDrag ? "blocked" : undefined} className={cn("flex flex-col gap-1.5 rounded-xl border border-line-strong bg-raised pb-2 pl-4 pr-2.5 pt-3 [@media(max-height:859px)]:pt-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-2 has-[textarea:focus-visible]:outline-primary", open && "shadow-[var(--focus-ring),var(--shadow-panel)]", disabled && "opacity-60", fileDrag && "cursor-not-allowed border-dashed border-destructive")}>
         {fileDrag && <p role="status" data-file-drag-label="" className="m-0 text-caption text-destructive">不能放在这里：现在还不能附图片或文件。</p>}
         {/* The label and the chips share one line, so the label costs no height where there are chips. On a short window the tools
             move up to this line too, and the text and the send buttons share one row as before (the conversation keeps its room). */}
@@ -360,7 +363,8 @@ export function Composer({
         </div>
         </div>
       </div>
-      {meta && <div className="flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground">{meta}</div>}
+      {meta && <div data-composer-meta={quietMeta ? "quiet" : ""} className={cn("flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground",
+        quietMeta && "compact:absolute compact:inset-x-0 compact:top-full compact:flex-nowrap compact:overflow-hidden compact:pt-1 compact:opacity-0 compact:group-focus-within/composer-box:opacity-100")}>{meta}</div>}
     </div>
   );
 }

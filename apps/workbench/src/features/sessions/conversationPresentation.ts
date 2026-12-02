@@ -275,3 +275,24 @@ export function turnLabel(turnId: string | null, startedAt: string | null | unde
 export const reasoningSourceLabel: Record<"summary" | "raw" | "thinking" | "none", string> = {
   summary: "推理摘要", raw: "原生推理文字", thinking: "思考内容", none: "不可显示",
 };
+
+/**
+ * 最近读过的文件 (the drawing's AgentE, last rows of 它能用的资料): the files the tool steps already read back in this conversation say they read, newest
+ * first, each once, at most `limit`. Only what this conversation's read shows: it is not the agent's whole history, so the panel says 这段对话里.
+ */
+export function recentReadFiles(entries: readonly WorkspaceEntry[], limit = 3): { path: string; at: string | null }[] {
+  const seen = new Set<string>();
+  const files: { path: string; at: string | null }[] = [];
+  for (const entry of [...entries].reverse()) {
+    if (entry.kind !== "tool" || entry.state === "failed") continue;
+    const parts = toolStepParts(entry);
+    if (parts.verb !== "读取" || !parts.target) continue;
+    for (const path of parts.target.split(", ").map(item => item.trim()).filter(Boolean)) {
+      if (seen.has(path)) continue;
+      seen.add(path);
+      files.push({ path, at: entry.occurredAt });
+      if (files.length >= limit) return files;
+    }
+  }
+  return files;
+}

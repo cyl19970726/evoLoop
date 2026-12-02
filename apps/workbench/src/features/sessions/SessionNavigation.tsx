@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { AgentAvatar, AvatarPlaceholder, Button, Icon, IconButton, Sheet, SheetContent, SheetDescription, SheetTitle, StatusTag, cn } from "@evoloop/ui";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AgentAvatar, AvatarPlaceholder, Button, Icon, IconButton, Sheet, SheetContent, SheetDescription, SheetTitle, cn } from "@evoloop/ui";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import { href } from "../../shared/ui/shared";
 import { withReturn, type ReturnFrom } from "../../shared/returnLink";
@@ -57,7 +57,6 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     openedFor.current = selectedId ?? null;
     onStateRef.current(previous => previous.historyOpen ? previous : { ...previous, historyOpen: true });
   }, [insideHistory, selectedId]);
-  const [onlyWaiting, setOnlyWaiting] = useState(false);
   useEffect(() => {
     const host = root.current?.closest<HTMLElement>(".mobile-navigation") ?? root.current;
     if (!host) return;
@@ -90,32 +89,29 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   const judged = useAgentStatusOf(projectId);
   const duties = useDuties(projectId);
   const statusOf = judged.rowStatusOf;
-  const waitingCount = [...current.items, ...historical.items, ...unclassified.items].filter(session => statusOf(session).waitingOnMe).length;
-  const show = (session: ObservedSession) => !onlyWaiting || statusOf(session).waitingOnMe;
-  // Row: the avatar says who (the duty's colour), which layer (a square for the system layer) and the state (the mark at its corner); line 1 is the display
-  // name (the first four characters of the identifier after it only where two agents share the name), line 2 one sentence of status from the same wording
-  // source as the page header. An agent that waits for the reader says 等你 at the end of the row. Engineering identifiers live in the right column.
+  // Row (design drawing TeamE): one line, as the section rows above it: the avatar says who (the duty's colour), which layer (a square for the system
+  // layer) and the state (the dot at its corner), then the display name (the first four characters of the identifier after it only where two agents share
+  // the name). An agent that waits for the reader says 等你 at the end of the row. The status sentence (the same wording source as the page header and
+  // 统筹安排) is the row's hover hint and part of its name for a screen reader. Engineering identifiers live in the right column.
   function item(session: ObservedSession) {
     const name = agentDisplayName(session);
     const short = collisions.get(session.key)?.slice(0, 4);
     const status = statusOf(session);
     const selected = selectedId === session.key;
     const look = agentLook(session, duties.toneOf);
-    return <a key={session.key} href={sessionHref(projectId, session.key)} aria-current={selected ? "page" : undefined} onClick={onNavigate}
-      className={cn("selected-mark session-nav-item flex h-[52px] items-center gap-2.5 rounded-lg py-1.5 pl-2 pr-2 text-text-secondary hover:bg-selected focus-visible:shadow-[var(--focus-ring)] outline-none",
+    return <a key={session.key} href={sessionHref(projectId, session.key)} aria-current={selected ? "page" : undefined} onClick={onNavigate} title={`${name}：${status.text}`} data-tone={status.tone}
+      className={cn("selected-mark session-nav-item flex h-[38px] items-center gap-2.5 rounded-md px-2.5 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
         selected && "bg-accent font-semibold text-foreground hover:bg-accent")}>
       <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(judged.statusOf(session).kind)} ground="shell" size={28} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="session-nav-name flex min-w-0 items-baseline gap-1.5"><span className="truncate" title={name}>{name}</span>
-          {short && <span className="session-nav-short shrink-0 text-caption font-normal text-muted-foreground">{short}</span>}</span>
-        <StatusTag tone={status.tone} label={status.text} className="session-nav-signal !py-0 font-normal text-muted-foreground" title={status.text} />
-      </span>
-      {status.waitingOnMe && <span className="shrink-0 text-caption font-normal text-warning" data-nav-waiting="">等你</span>}
+      <span className="session-nav-name flex min-w-0 flex-1 items-baseline gap-1.5"><span className="truncate">{name}</span>
+        {short && <span className="session-nav-short shrink-0 text-caption font-normal text-muted-foreground">{short}</span>}</span>
+      <span className="sr-only" data-nav-status="">，{status.text}</span>
+      {status.waitingOnMe && <span className="shrink-0 text-caption font-normal text-warning" aria-hidden="true" data-nav-waiting="">等你</span>}
     </a>;
   }
   // A fixed position of the system layer nobody holds (DEC-055): a dashed seat and what is true of it, never a made-up agent.
   const seat = (name: string, state: string, glyph: "replay" | "message" | "leader") => <div key={name} data-system-seat={name}
-    className="flex h-[38px] items-center gap-2.5 rounded-lg pl-2 pr-2 text-text-secondary">
+    className="flex h-[38px] items-center gap-2.5 rounded-md px-2.5 text-text-secondary">
     <AvatarPlaceholder size={28} label={`${name}，${state}`} glyph={glyph} />
     <span className="min-w-0 flex-1 truncate">{name}</span><span className="shrink-0 text-caption text-muted-foreground">{state}</span>
   </div>;
@@ -123,50 +119,51 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     return <p role="alert" className="session-nav-error px-3 py-2 text-small text-destructive">智能体目录暂不可读取：{message}。<Button variant="link" className="ml-1" onClick={() => setRetries(value => ({ ...value, [membership]: value[membership] + 1 }))}>重试</Button></p>;
   }
   const muted = (text: string) => <p className="session-nav-muted px-3 py-1.5 text-small text-muted-foreground">{text}</p>;
-  // A group's caption is its name, as the drawing writes it; how many it holds is the caption's title.
-  const groupLabel = (text: string, count?: number) => <span className="block px-3 pb-1 pt-2.5 text-caption text-muted-foreground" title={count === undefined ? undefined : `${count} 个`} data-count={count}>{text}</span>;
+  // A group's caption is its name, as the drawing writes it (12px, 10px in, 10px above); how many it holds is the caption's title.
+  const groupLabel = (text: string, count?: number, tools?: ReactNode) => <span className="flex min-h-[31px] items-end gap-1 px-2.5 pb-0.5 pt-2.5 text-caption text-muted-foreground" data-count={count}>
+    <span className="min-w-0 flex-1" data-nav-caption="" title={count === undefined ? undefined : `${count} 个`}>{text}</span>{tools}</span>;
+  // What the drawing does not draw stays, as two small icon buttons at the right end of the first group's caption: search, and 连接或建立智能体.
+  // The search field opens under the caption when asked for, and stays open while it holds a query.
+  const directoryTools = <span className="-mb-1 -mr-1.5 flex shrink-0 items-center" data-directory-tools="">
+    <IconButton label={searchOpen ? "收起搜索" : "搜索智能体"} aria-expanded={searchOpen} icon={<Icon name="search" size={15} />} compact className="size-6 text-muted-foreground" onClick={() => {
+      // Closing a search that has words in it also clears them: a filter the reader cannot see must not stay on.
+      if (searchOpen && query) onState(previous => ({ ...previous, query: "", pages: { current: 1, historical: 1, unclassified: 1 } }));
+      setSearchShown(!searchOpen);
+    }} />
+    <IconButton label="连接或建立智能体" icon={<Icon name="plus" size={16} />} compact className="size-6 text-muted-foreground" onClick={() => setConnectOpen(true)} />
+  </span>;
+  const searchField = searchOpen && <label className="mx-2.5 mb-1 flex h-9 items-center gap-2 rounded-md bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
+    <Icon name="search" size={14} />
+    <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} autoFocus={searchShown} className="w-full bg-transparent text-foreground outline-none max-compact:text-body" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
+      pages: { current: 1, historical: 1, unclassified: 1 },
+    }))} />
+  </label>;
   const moreButton = (busy: boolean, label: string, onClick: () => void) => <Button variant="ghost" disabled={busy} onClick={onClick}
     className="session-nav-more mx-3 my-1 h-auto rounded-md px-2 py-1 text-small font-normal text-primary hover:bg-accent hover:text-primary disabled:text-muted-foreground disabled:opacity-100">{busy ? "加载中…" : label}</Button>;
+  // The groups the directory shows, in order: the first one's caption carries the tools (with no group at all, a caption of their own).
+  const shownGroups = sessionClassOrder.filter(groupName => grouped[groupName].length > 0 || groupName === "system" && !!current.page && !search);
   return <section ref={root} className="session-navigation flex flex-col" aria-label="智能体目录" data-ui="">
-    {/* The drawing lists the directory right under the sections. What it does not draw (search, 连接或建立, the 等你 filter) stays, as one quiet row of
-        small controls; the search field opens under it when asked for, and stays open while it holds a query. */}
-    <div className="flex h-7 items-center gap-1 pl-3 pr-1" data-directory-tools="">
-      {(waitingCount > 0 || onlyWaiting) ? <Button variant="ghost" aria-pressed={onlyWaiting} onClick={() => setOnlyWaiting(value => !value)}
-        className="session-nav-waiting -ml-2 h-auto min-w-0 justify-start rounded-md px-2 py-0.5 text-caption font-normal text-warning hover:bg-accent hover:text-warning">
-        {onlyWaiting ? `只看等你处理的（${waitingCount}），点此看全部` : `${waitingCount} 个等你处理`}</Button> : <span />}
-      {/* The directory's total, with history and unclassified: for screen readers and tests; the rows themselves are what the reader sees. */}
-      {totals && <span className="sr-only" data-directory-total="">共 {totals.current + totals.historical + totals.unclassified} 个智能体</span>}
-      <span className="ml-auto flex items-center">
-        <IconButton label={searchOpen ? "收起搜索" : "搜索智能体"} aria-expanded={searchOpen} icon={<Icon name="search" size={15} />} compact onClick={() => {
-          // Closing a search that has words in it also clears them: a filter the reader cannot see must not stay on.
-          if (searchOpen && query) onState(previous => ({ ...previous, query: "", pages: { current: 1, historical: 1, unclassified: 1 } }));
-          setSearchShown(!searchOpen);
-        }} />
-        <IconButton label="连接或建立智能体" icon={<Icon name="plus" size={16} />} compact onClick={() => setConnectOpen(true)} />
-      </span>
-    </div>
-    {searchOpen && <label className="mb-1 flex h-9 items-center gap-2 rounded-md bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
-      <Icon name="search" size={14} />
-      <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} autoFocus={searchShown} className="w-full bg-transparent text-foreground outline-none max-compact:text-body" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
-        pages: { current: 1, historical: 1, unclassified: 1 },
-      }))} />
-    </label>}
+    {/* The directory's total, with history and unclassified: for screen readers and tests; the rows themselves are what the reader sees. */}
+    {totals && <span className="sr-only" data-directory-total="">共 {totals.current + totals.historical + totals.unclassified} 个智能体</span>}
+    {!shownGroups.length && groupLabel("智能体", undefined, directoryTools)}
+    {!shownGroups.length && searchField}
     {current.error && groupError("current", current.error)}
     {(searchPending || current.loading && !current.page) && muted("正在读取智能体目录…")}
-    <div className="session-nav-group session-nav-current">
+    <div className="session-nav-group session-nav-current flex flex-col gap-2">
       {!current.loading && current.page && current.items.length === 0 && muted("没有匹配的当前智能体。")}
-      {sessionClassOrder.map(groupName => {
-        const entries = grouped[groupName].filter(show);
+      {shownGroups.map((groupName, index) => {
+        const entries = grouped[groupName];
         // The system layer always lists its fixed positions while the whole directory is shown: Leader, 复盘 and 需求. The two the workbench has no agent for
-        // are drawn as empty seats; a search or the 等你 filter lists only what matches.
-        const seats = groupName === "system" && !!current.page && !search && !onlyWaiting;
-        if (!entries.length && !seats) return null;
+        // are drawn as empty seats; a search lists only what matches.
+        const seats = groupName === "system" && !!current.page && !search;
         const others = grouped.system.some(session => !isLeaderSession(session));
-        return <div className="session-nav-class flex flex-col gap-0.5" key={groupName} data-nav-layer={groupName}>{groupLabel(sessionClassLabel[groupName], entries.length)}{entries.map(item)}
+        return <div className="session-nav-class flex flex-col gap-2" key={groupName} data-nav-layer={groupName}>
+          <div className="flex flex-col">{groupLabel(sessionClassLabel[groupName], entries.length, index === 0 ? directoryTools : undefined)}{index === 0 && searchField}</div>
+          {entries.map(item)}
           {seats && <>{!grouped.system.some(isLeaderSession) && !current.hasMore && seat("Leader", "未读到", "leader")}{!others && seat("复盘", current.hasMore ? "待核对" : "未配置", "replay")}{seat("需求", "在工作台外", "message")}</>}</div>;
       })}
     </div>
-    {current.hasMore && !onlyWaiting && moreButton(current.moreBusy || current.loading, "加载更多当前智能体", () => void current.more())}
+    {current.hasMore && moreButton(current.moreBusy || current.loading, "加载更多当前智能体", () => void current.more())}
     {historicalCount > 0 && <div className="session-nav-group mt-3 flex flex-col gap-0.5 border-t border-border pt-2">
       <Button variant="row" onClick={() => onState(previous => ({ ...previous, historyOpen: !previous.historyOpen }))} aria-expanded={historyOpen}
         className="session-nav-history gap-1.5 px-3 py-1.5 text-small">
@@ -176,13 +173,13 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
         {groupLabel(`历史 · ${totals?.historical ?? 0}`)}
         {historical.error && groupError("historical", historical.error)}
         {historical.loading && !historical.page && muted("正在读取历史智能体…")}
-        {historical.items.filter(show).map(item)}
+        {historical.items.map(item)}
         {historical.page && historical.items.length === 0 && muted("没有匹配的历史智能体。")}
         {historical.hasMore && moreButton(historical.moreBusy || historical.loading, "加载更多历史智能体", () => void historical.more())}
         {groupLabel(`待归类 · ${totals?.unclassified ?? 0}`)}
         {unclassified.error && groupError("unclassified", unclassified.error)}
         {unclassified.loading && !unclassified.page && muted("正在读取待归类智能体…")}
-        {unclassified.items.filter(show).map(item)}
+        {unclassified.items.map(item)}
         {unclassified.page && unclassified.items.length === 0 && muted("没有匹配的待归类智能体。")}
         {unclassified.hasMore && moreButton(unclassified.moreBusy || unclassified.loading, "加载更多待归类智能体", () => void unclassified.more())}
       </>}

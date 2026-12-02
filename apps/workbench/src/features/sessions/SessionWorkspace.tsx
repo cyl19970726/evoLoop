@@ -105,6 +105,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     return () => window.clearTimeout(timer);
   }, [closeOpen]);
   const [readAgain, setReadAgain] = useState(0);
+  // The files this conversation's steps read, for 它能用的资料 (reported by the timeline).
+  const [readFiles, setReadFiles] = useState<{ path: string; at: string | null }[]>([]);
   const [accessReadAgain, setAccessReadAgain] = useState(0);
   const [changesError, setChangesError] = useState("");
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -133,7 +135,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     if (lastSnapshotAt.current && at !== lastSnapshotAt.current) { void recovery.refetch(); void runtimeStatus.refetch(); }
     lastSnapshotAt.current = at;
   }, [snapshotRead.dataUpdatedAt]);
-  useEffect(() => { lastSnapshotAt.current = 0; setChangesError(""); setHistoryLoaded(false); setCloseOpen(false); }, [sessionKey, projectId]);
+  useEffect(() => { lastSnapshotAt.current = 0; setChangesError(""); setHistoryLoaded(false); setCloseOpen(false); setReadFiles([]); }, [sessionKey, projectId]);
   // Coming back to the page reads the agent again at once.
   useEffect(() => {
     if (!active) return;
@@ -454,7 +456,9 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const ownTone = look.tone && look.tone !== "ink" ? look.tone : undefined;
   const nowAt = Date.now();
   // The duty's page, with the way back to this agent (shared/returnLink.ts).
-  const rolesHref = dutyId ? `${href(projectId, "roles")}?${new URLSearchParams([["role", dutyId], ...returnParams({ href: viewUrl(), actorId: context.principal.actorId, title: name })])}` : null;
+  const rolesHrefOf = (roleId: string) => `${href(projectId, "roles")}?${new URLSearchParams([["role", roleId], ...returnParams({ href: viewUrl(), actorId: context.principal.actorId, title: name })])}`;
+  const rolesHref = dutyId ? rolesHrefOf(dutyId) : null;
+  const dutyOf = (roleId: string): DutyRead => duties.failed ? { status: "failed" } : duties.roles ? { status: "ready", role: duties.byId(roleId), stale: duties.stale } : { status: "loading" };
   // Where the Task in hand stands on 承接 → 进行 → 交付 → 验收: its phase in the Leader index, read for the current Task (timing)
   // or with the other Tasks this page names (taskFacts). Not read yet is a bar with no step lit that says so; a cancelled Task has none.
   const nowPhase = !now.task ? null : now.task.id === work?.id ? (timing.data && !timing.isError && timing.data.taskId === work.id ? timing.data.phase : null) : phaseOf(now.task.id);
@@ -560,7 +564,9 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
           <TabsTrigger value="activity" className="h-8 w-full">动态</TabsTrigger><TabsTrigger value="results" className="h-8 w-full">资料库</TabsTrigger>
         </TabsList>
         {/* Its own name, so it is not confused with the header's 重新读取 when both are on screen. */}
-        <IconButton label="重新读取智能体信息" icon={<Icon name="refresh" size={18} spin={snapshotRead.isFetching} />} onClick={reread} disabled={snapshotRead.isFetching && !snapshotRead.isRefetching} />
+        <IconButton label="重新读取智能体信息" icon={<Icon name="refresh" size={20} spin={snapshotRead.isFetching} />} onClick={reread} disabled={snapshotRead.isFetching && !snapshotRead.isRefetching} />
+        {/* The drawing's 收起右栏 at the end of the row (this page took the shell's own switch: 会话详情 in the header opens the column again). */}
+        <IconButton label="收起右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => panel?.setOpen(false)} data-panel-close="" />
       </div>
       <AgentIdentityBlock session={session} name={name} look={look} running={running} duty={duty} now={nowAt} status={{ tone: status.tone === "progress" ? "running" : status.tone === "waiting" ? "waiting" : status.tone === "blocked" ? "blocked" : "idle", live: running, label: statusLabel }}
         facts={`${session.kind === "owned" ? "项目受管" : "外部接入"} · ${sessionMembership(session.membership)} · 所在机器待接入`} />
@@ -573,9 +579,13 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         <SectionBoundary label="上下文与用量">{usageCard}</SectionBoundary>
         {trialCard && <SectionBoundary label="试行">{trialCard}</SectionBoundary>}
         <SectionBoundary label="最近的成果">{recentCard}</SectionBoundary>
+        {/* The drawing ends 动态 with what it may use; the runtime is asked only once the card comes into view. */}
+        {panelTab === "activity" && <SectionBoundary label="它能用的资料"><UsableMaterials projectId={projectId} session={session} dutyOf={dutyOf} rolesHrefOf={rolesHrefOf}
+          enabled={active && (panel?.open ?? true)} readFiles={readFiles} /></SectionBoundary>}
       </TabsContent>
       <TabsContent value="results" tabIndex={-1} className="flex min-w-0 flex-col gap-3">
-        <SectionBoundary label="它能用的资料"><UsableMaterials projectId={projectId} session={session} duty={duty} rolesHref={rolesHref} enabled={active && panelTab === "results" && (panel?.open ?? true)} /></SectionBoundary>
+        {panelTab === "results" && <SectionBoundary label="它能用的资料"><UsableMaterials projectId={projectId} session={session} dutyOf={dutyOf} rolesHrefOf={rolesHrefOf}
+          enabled={active && (panel?.open ?? true)} readFiles={readFiles} /></SectionBoundary>}
         <SectionBoundary label="成果与使用">{resultsSection}</SectionBoundary>
       </TabsContent>
       <SectionBoundary label="运行环境">{environmentCard}</SectionBoundary>
@@ -586,28 +596,26 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const headerButton = (label: string, icon: ReactNode, onClick: () => void, extra: Record<string, unknown> = {}) =>
     <IconButton label={label} icon={icon} onClick={onClick} {...extra} />;
   const headerTask = now.task;
-  return <div ref={workspaceRef} data-ui="" className="session-workspace mx-auto flex h-[calc(100dvh-var(--session-top,0px)-0.5rem)] min-h-[420px] w-full min-w-0 max-w-[1480px] flex-col px-3 pt-3 max-compact:h-[calc(100dvh-var(--session-top,48px)-5rem)] max-compact:min-h-[360px] compact:px-6 compact:pt-4" data-view={panelTab}>
+  return <div ref={workspaceRef} data-ui="" className="session-workspace mx-auto flex h-[calc(100dvh-var(--session-top,0px)-0.5rem)] min-h-[420px] w-full min-w-0 max-w-[1480px] flex-col px-3 max-compact:h-[calc(100dvh-var(--session-top,48px)-5rem)] max-compact:min-h-[360px] compact:px-8" data-view={panelTab}>
     {source && <ReturnLink projectId={projectId} href={source.href} place={source.place} label={source.label} className="mb-1 w-fit" />}
-    {/* The drawing's header: one band across the whole centre column (its line runs edge to edge), the avatar in the duty's
-        colour, the name with its layer under it, then on the same row the state chip, the Task in hand and the actions. The
-        long status sentence stays under the name, cut to its width (tests and other pages rely on its words). It wraps when
-        narrow; the name keeps its room. */}
-    <header className="session-detail-header -mx-3 mb-2 flex min-h-11 min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 pb-2.5 compact:-mx-6 compact:px-6">
-      {/* The name and its status sentence keep their room: on a wide screen at least 240px, so a long task chip or the actions wrap to a second row
-          rather than squeeze the sentence to nothing (it is the one place the header says what the agent is doing, in words). */}
-      <div className="session-detail-heading flex min-w-[min(150px,100%)] flex-1 items-center gap-3 compact:min-w-[min(240px,100%)]">
+    {/* The drawing's header: one band across the whole centre column (its line runs edge to edge, 16px above and below, 32px in), the avatar
+        in the duty's colour, the name with its layer under it, then on the same row the state chip, the Task in hand and the actions. The status
+        sentence (what it is doing, in words) is the state chip's hover hint and is read with it; the Task chip beside it already names the work.
+        It wraps when narrow; the name keeps its room. */}
+    <header className="session-detail-header -mx-3 mb-2 flex min-h-11 min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-3 compact:-mx-8 compact:px-8 compact:py-4">
+      <div className="session-detail-heading flex min-w-[min(150px,100%)] flex-1 items-center gap-3">
           <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="panel" size={40} />
           <div className="flex min-w-0 flex-1 flex-col">
             <h1 className="min-w-0 truncate text-heading font-semibold leading-(--leading-tight)" title={name}>{name}</h1>
-            <p className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
-              <span className="shrink-0">{layerCaption[look.layer]}</span><span aria-hidden="true">·</span>
-              <span className="session-status-badge min-w-0 truncate" data-tone={status.tone} title={statusLabel}>{statusLabel}</span>
-            </p>
+            <p className="min-w-0 truncate text-caption text-muted-foreground">{layerCaption[look.layer]}</p>
           </div>
       </div>
       {/* On a phone the actions stay on the name's row and the chips take the second line. */}
       <div className="flex min-w-0 max-w-full shrink items-center gap-1.5 max-compact:order-3 max-compact:basis-full">
-          <Chip tone={stateChip.tone} live={stateChip.live} aria-hidden="true">{stateChip.label}</Chip>
+          <span className="inline-flex shrink-0" title={statusLabel} data-header-status="">
+            <Chip tone={stateChip.tone} live={stateChip.live}>{stateChip.label}</Chip>
+            <span className="sr-only">，</span><span className="session-status-badge sr-only" data-tone={status.tone}>{statusLabel}</span>
+          </span>
           {headerTask && <a href={taskHref(headerTask.id)} className="min-w-0 rounded-(--radius-pill) outline-none focus-visible:shadow-[var(--focus-ring)]" title={headerTask.title ?? undefined}>
             <Chip tone="ink" icon={<Icon name="work" size={16} />} className="max-w-[12rem] hover:text-foreground">{headerTask.title || "任务标题暂不可读"}</Chip>
           </a>}
@@ -633,7 +641,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     </div>
     {active && <SessionTimeline key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
       refresh={refresh + readAgain} reauthorizeVersion={accessReadAgain} onApplied={() => void snapshotRead.refetch()} progress={observation.progress}
-      waitingTurnIds={waitingTurnIds} composerFacts={configuredModel ? [`模型 ${String(configuredModel)}`] : []} holdReason={headerFacts.holdReason ?? null}>
+      waitingTurnIds={waitingTurnIds} composerFacts={configuredModel ? [`模型 ${String(configuredModel)}`] : []} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles}>
       {session.kind === "owned" && session.target.kind === "owned" && (native.questions.some(request => request.state === "pending" || request.state === "response_saved") || native.error) &&
         <NativeSessionPanel projectId={projectId} sessionId={session.target.sessionId} questions={native.questions} progress={observation.progress} progressError={observation.error} progressCurrentRead={nativeReadCurrent && !observation.error}
           readError={(snapshotRead.isError ? errorText(snapshotRead.error) : "") || native.error}

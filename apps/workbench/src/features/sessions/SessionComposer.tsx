@@ -12,7 +12,7 @@ import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-t
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import {
   AgentAvatar, Button, Composer, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Icon, IconButton, QueuedMessages, Textarea, TodoList,
-  composerMenu, type ComposerAgent, type ComposerAttachment, type ComposerCommand,
+  cn, composerMenu, type ComposerAgent, type ComposerAttachment, type ComposerCommand,
 } from "@evoloop/ui";
 import { commandDrafts, useCommand, type MutationContext } from "../../shared/command";
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
@@ -119,6 +119,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const startsAtOnce = direct.capability?.available === true && direct.capability.mode === "start";
   const destination = destinationNote({ kind: session.kind, running, taskTitle: routing.taskTitle, replying: routing.replying, held: routing.held,
     startsAtOnce, canInsert: plan.modEnter === "steer" });
+  const quietDestination = session.kind !== "external" && routing.held === null;
   // Where the last message stands: a saved message by its own record, an inserted or started input by whether its turn has run.
   const sentEntry = delivered?.messageId ? entries.find(entry => entry.kind === "message" && entry.role === "input" && entry.origin?.id === delivered.messageId) : undefined;
   useEffect(() => { if (delivered && !delivered.messageId && running) setWorked(true); }, [delivered, running]);
@@ -252,14 +253,16 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   // The drawing's tool row holds only what works here: linking the agent's current Task to the message (the chip 关联任务 · …).
   // Files and images cannot be sent from this page (fileGuard refuses a pasted or dropped one), so there is no attach or image button.
   const linkable = session.kind === "owned" ? snapshot.currentWork : null;
+  // The drawing's 36px icon button; whether the Task is linked is the chip 关联任务 · … beside the label, so the button itself has no pressed fill.
   const linkTask = linkable ? <IconButton label="关联当前任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!!plan.disabledReason}
     title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
-    compact className="aria-pressed:bg-field aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
+    className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);
   const meta = [...facts, ...(usage ? [usage] : []),
     ...(plan.hint ? [plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : stopNote && running ? [stopNote] : [])];
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
-  return <div className="session-composer-host relative flex shrink-0 flex-col gap-2 pt-2" data-dirty={value.trim() ? "true" : undefined}>
+  // At most 720px, as the conversation above it, and 24px above the panel's foot (the drawing's AgentE).
+  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pb-3 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}>
     {todo && <TodoList items={todo.items} note={todo.note || undefined} />}
     {queued.length > 0 && <QueuedMessages items={queued.map(entry => queuedItem(projectId, entry))}
       note={context.blocked ? "项目里还有结果未确认的操作，核对后才能撤回" : running ? "这一轮结束后按顺序处理" : "按顺序处理"}
@@ -272,7 +275,11 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     {/* One receipt for one message, updated in place. A failure or an unchecked result has its own notice above and is never mixed in here. */}
     {delivered && phase && <p role="status" data-sent-result={delivered.kind} data-receipt-phase={phase} className="text-caption text-muted-foreground">{phase === "sent" ? sentResultText(delivered) : receiptText[phase]}</p>}
     {outcome && <p role={outcome.failed ? "alert" : "status"} className={outcome.failed ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{outcome.text}</p>}
-    <p data-destination="" role="note" className="text-caption text-muted-foreground">{destination}</p>
+    {/* Where the message goes (排在这一轮之后 …): the drawing has no line here, so the routine sentence shows while there is something written and is
+        read to a screen reader in place otherwise. Not on focus: a press on 撤回 or on the box would show it mid-click and move the queue above under the
+        pointer. A message that will not be handled (an external agent, a paused one) is always said. */}
+    <p data-destination={quietDestination ? "quiet" : ""} role="note" className={cn("text-caption text-muted-foreground",
+      quietDestination && "sr-only group-data-[dirty=true]/composer:not-sr-only")}>{destination}</p>
     <Composer
       value={value}
       onChange={change}
@@ -308,6 +315,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       agents={agents}
       onPickAgent={agent => { const found = agents.find(item => item.id === agent.id); if (found) setPicked(old => [...old.filter(item => item.id !== found.id), found]); }}
       meta={meta.map(item => <span key={item}>{item}</span>)}
+      quietMeta
     />
     {mayStop && source && <StopTurn context={context} sessionId={owned!} source={source} open={stopOpen} onOpenChange={setStopOpen}
       onStopped={() => { setStopOpen(false); onApplied(); }} />}

@@ -35,9 +35,9 @@ export function TeamNowCard({ projectId, token, onNavigate }: { projectId: strin
   const said = teamNowLine(!agents ? (read.isError ? { state: "failed", error: errorText(read.error) } : { state: "loading" })
     : { state: "ready", counts: counts!, waiting: waiting.map(agentDisplayName), more, stale }, staleLabel);
   return <a href={href(projectId, "arrangement")} onClick={onNavigate} data-team-now="" aria-label={`团队现在：${said} 去统筹安排`} data-stale={stale ? "" : undefined}
-    className="flex flex-col gap-2 rounded-xl border border-border bg-raised p-3 shadow-[inset_0_1px_0_rgb(255_255_255/0.04)] outline-none hover:border-line-strong focus-visible:shadow-[var(--focus-ring)]">
+    className="flex flex-col gap-2 rounded-lg border border-border bg-raised p-3 shadow-[inset_0_1px_0_rgb(255_255_255/0.04)] outline-none hover:border-line-strong focus-visible:shadow-[var(--focus-ring)]">
     <span className="flex items-center justify-between gap-2">
-      <span className="text-small font-semibold text-foreground">团队现在</span>
+      <span className="text-label font-semibold text-foreground">团队现在</span>
       {counts && counts.total > 0 && <Chip tone={counts.running ? "running" : "idle"}>{teamNowChip(counts, more)}</Chip>}
     </span>
     {sorted.length > 0 && <span className="flex items-center" aria-hidden="true">

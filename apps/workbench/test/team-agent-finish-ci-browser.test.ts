@@ -1,0 +1,250 @@
+// Built-app regression for the finish of the team space and the agent page against the drawings (tools/design-canvas TeamE and AgentE,
+// docs/frontend/pages/team.md and sessions.md). The agent page: the header's small line is the layer alone (the status sentence is the chip's
+// hint), the conversation is one column at most 720px wide from the left with 18px between entries, a reply's and a message's quiet line shows on
+// hover, the round in progress says what it said and then shows its activity card open, a step's duration shows on hover, the composer is a
+// 1px line-strong card whose hint lines take no room until it is used, and the right column's first row ends with 收起右栏. 统筹安排: the
+// business table's columns are the drawing's, a row's expand button shows on hover, 今天的用量's limit links to 项目用量, and 重新读取 turns
+// until every read it asked for is back. Over the screenshot fixture (FIXTURE_ACTIVE_ROUND adds a round in progress) at 1440 × 900.
+// Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+const dist = resolve(import.meta.dirname, "../dist");
+const fixtureDir = resolve(import.meta.dirname, "../../../scripts/frontend/fixture");
+const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
+// Playwright is not a dependency (it is loaded from the module path above), so its pages and locators go untyped here.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Browserless = any;
+
+test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停的小字、进行中的一轮、输入框、右栏顶行、业务层表格、用量上限、重新读取", { skip }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  Object.assign(process.env, { FIXTURE_ACTIVE_ROUND: "1" });
+  t.after(() => { delete process.env.FIXTURE_ACTIVE_ROUND; });
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
+  const { NOW, projectId, token, agentKey } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href) as Record<string, Browserless>;
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const open = async (path: string, width = 1440, height = 900) => {
+    const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+    await context.clock.setFixedTime(NOW);
+    const page = await context.newPage();
+    const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+    await page.goto(`${fixture.base}${path}`);
+    await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    return { page, context, errors };
+  };
+  const opacity = (locator: Browserless) => locator.evaluate((el: HTMLElement) => Number(getComputedStyle(el).opacity));
+  const settle = (page: Browserless) => page.waitForTimeout(260);   // the quiet lines fade in 150ms
+
+  await t.test("the agent page", async () => {
+    const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+    t.after(() => context.close());
+    const timeline = page.getByRole("log", { name: "消息与工具时间线" });
+    await timeline.locator('[data-workspace-entry="answer-active"]').waitFor();
+    await timeline.locator('[data-workspace-entry="tool-change"]').waitFor();
+
+    // Header: 16px above and below, 32px at the sides; the small line is the layer alone; the status sentence is the chip's hint and is read with it.
+    const header = page.locator(".session-detail-header");
+    const pad = await header.evaluate((el: HTMLElement) => { const s = getComputedStyle(el); return [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft].join(" "); });
+    assert.equal(pad, "16px 32px 16px 32px", "the header band's padding is the drawing's");
+    assert.equal((await header.locator("h1 + p").innerText()).trim(), "业务层的智能体", "the small line under the name says the layer and nothing else");
+    const status = header.locator("[data-header-status]");
+    const sentence = (await status.locator(".session-status-badge").textContent())!.trim();
+    assert.ok(sentence.length > 0);
+    assert.equal(await status.getAttribute("title"), sentence, "the status sentence is the chip's hover hint");
+    assert.equal(await status.locator(".session-status-badge").evaluate((el: HTMLElement) => el.getBoundingClientRect().width <= 1), true, "and read, not shown, beside it");
+
+    // The conversation: one column at most 720px wide from its left edge, 18px between entries.
+    const column = await timeline.evaluate((el: HTMLElement) => {
+      const box = el.getBoundingClientRect();
+      const entries = [...el.querySelectorAll<HTMLElement>("[data-workspace-entry]")].map(entry => entry.getBoundingClientRect()).filter(rect => rect.width > 0);
+      return { gap: getComputedStyle(el).rowGap, left: Math.min(...entries.map(rect => rect.left)) - box.left, right: Math.max(...entries.map(rect => rect.right)) - box.left, width: box.width };
+    });
+    assert.equal(column.gap, "18px");
+    assert.ok(column.left <= 1 && column.right <= 721, `the entries stand in the first 720px of the column, from its left (${JSON.stringify(column)})`);
+
+    // A reply's quiet line (who, when, 查看来源) takes no room and shows on hover.
+    const reply = timeline.locator('[data-workspace-entry="answer-active"]');
+    const replyLine = reply.locator("[data-reply-footer=quiet]");
+    assert.equal(await replyLine.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the line is laid over the gap, so the rhythm stays");
+    assert.equal(await opacity(replyLine), 0, "at rest it is not shown");
+    await reply.hover(); await settle(page);
+    assert.equal(await opacity(replyLine), 1, "hovering the reply shows it");
+    // The person's message is the drawing's bubble: 16px text, 12px above and below and 14px at the sides, the corner under it cut; its line shows on hover.
+    const message = timeline.locator('[data-workspace-entry="message:m3"]');
+    const bubble = message.locator("[data-bubble-footer]").locator("xpath=preceding-sibling::div[1]");
+    const look = await bubble.evaluate((el: HTMLElement) => { const s = getComputedStyle(el); return { size: s.fontSize, pad: `${s.paddingTop} ${s.paddingRight}`, cut: s.borderBottomRightRadius, round: s.borderTopLeftRadius }; });
+    assert.deepEqual(look, { size: "16px", pad: "12px 14px", cut: "3px", round: "16px" });
+    assert.equal(await bubble.locator("xpath=..").evaluate((el: HTMLElement) => getComputedStyle(el).maxWidth), "80%", "at most 80% of the column, as the drawing's");
+    const messageLine = message.locator("[data-bubble-footer=quiet]");
+    await page.mouse.move(5, 5); await settle(page);
+    assert.equal(await opacity(messageLine), 0);
+    await message.locator("[data-bubble-footer]").locator("xpath=preceding-sibling::div[1]").hover(); await settle(page);
+    assert.equal(await opacity(messageLine), 1);
+
+    // The round in progress, as the drawing: what it said first, then its activity card, open, with every step in the record's order.
+    const order = await timeline.evaluate((el: HTMLElement) => {
+      const said = el.querySelector('[data-workspace-entry="answer-active"]'), card = el.querySelector('[data-workspace-entry="tool-read-1"]')?.closest(".workspace-tools");
+      return said && card ? !!(said.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
+    });
+    assert.equal(order, true, "the reply so far stands above the round's card");
+    const card = timeline.locator(".workspace-tools").filter({ has: page.locator('[data-workspace-entry="tool-read-1"]') });
+    assert.equal(await card.locator(".workspace-tools-toggle").getAttribute("aria-expanded"), "true");
+    assert.deepEqual(await card.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-1", "tool-read-2", "tool-change"]);
+    // A step's duration and 详情 show on hover; the state mark stays.
+    const step = card.locator('li.workspace-tool[data-workspace-entry="tool-read-1"]');
+    const quiet = step.locator("[data-step-meta=quiet], [data-step-action=quiet]");
+    assert.ok(await quiet.count() >= 1, "the step has a quiet part");
+    await page.mouse.move(5, 5); await settle(page);
+    assert.deepEqual(await quiet.evaluateAll((items: HTMLElement[]) => items.map(item => Number(getComputedStyle(item).opacity))), Array(await quiet.count()).fill(0));
+    await step.hover(); await settle(page);
+    assert.deepEqual(await quiet.evaluateAll((items: HTMLElement[]) => items.map(item => Number(getComputedStyle(item).opacity))), Array(await quiet.count()).fill(1));
+    assert.equal(await step.locator("[data-step-state]").evaluate((el: HTMLElement) => Number(getComputedStyle(el).opacity)), 1);
+
+    // The composer card: a 1px line in the line-strong colour (not the text colour) and 16px corners; its hint lines take no room until it is used.
+    const host = page.locator(".session-composer-host");
+    const box = host.getByRole("combobox", { name: "消息" });
+    const cardBox = host.locator("[data-composer-tools]").locator("xpath=ancestor::div[contains(@class,'rounded-xl')][1]");
+    const border = await cardBox.evaluate((el: HTMLElement) => { const probe = document.createElement("span"); probe.style.color = "var(--border-strong)"; document.body.append(probe);
+      const want = getComputedStyle(probe).color; probe.remove(); const s = getComputedStyle(el); return { width: s.borderTopWidth, colour: s.borderTopColor, want, text: s.color, radius: s.borderTopLeftRadius }; });
+    assert.equal(border.width, "1px"); assert.equal(border.colour, border.want, "the line is the line-strong token"); assert.notEqual(border.colour, border.text, "not the text colour");
+    assert.equal(border.radius, "16px");
+    assert.ok(((await host.boundingBox())?.width ?? 0) <= 720.5, "the composer is at most 720px wide");
+    const meta = host.locator("[data-composer-meta=quiet]"), note = host.locator("[data-destination=quiet]");
+    assert.equal(await meta.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the line under the box takes no room");
+    assert.equal(await opacity(meta), 0);
+    assert.equal(await note.evaluate((el: HTMLElement) => el.getBoundingClientRect().height <= 1), true, "where the message goes is read, not shown, at rest");
+    const sendAt = await host.locator("[data-composer-tools] button").last().boundingBox();
+    await box.focus(); await settle(page);
+    assert.equal(await opacity(meta), 1, "the line under the box shows while the composer holds the focus");
+    assert.deepEqual(await host.locator("[data-composer-tools] button").last().boundingBox(), sendAt, "showing it moves no button under a click");
+    assert.equal(await note.evaluate((el: HTMLElement) => el.getBoundingClientRect().height <= 1), true, "focus alone does not show where the message goes");
+    await box.pressSequentially("看");
+    await note.waitFor();
+    assert.ok(((await note.boundingBox())?.height ?? 0) > 10, "something written shows where the message goes, above the box");
+    assert.deepEqual(await host.locator("[data-composer-tools] button").last().boundingBox(), sendAt, "and the box does not move");
+    await box.fill("");
+    const link = host.getByRole("button", { name: "关联当前任务" });
+    assert.equal(Math.round((await link.boundingBox())?.width ?? 0), 36, "关联当前任务 is the drawing's 36px button");
+
+    // The right column's first row: the switch, 重新读取 and 收起右栏, which closes the column (会话详情 in the header opens it again).
+    const panel = page.locator(".session-panel").filter({ visible: true }).first();
+    const close = panel.getByRole("button", { name: "收起右栏" });
+    const [closeBox, tabsBox] = [await close.boundingBox(), await panel.getByRole("tablist", { name: "动态与资料库" }).boundingBox()];
+    assert.ok(closeBox && tabsBox && Math.abs((closeBox.y + closeBox.height / 2) - (tabsBox.y + tabsBox.height / 2)) < 4 && closeBox.x > tabsBox.x + tabsBox.width, "收起右栏 ends the switch's row");
+    await close.click();
+    await page.locator(".session-panel").filter({ visible: true }).waitFor({ state: "detached" }).catch(() => undefined);
+    assert.equal(await page.locator(".session-panel").filter({ visible: true }).count(), 0, "the column is closed");
+    assert.equal(await header.getByRole("button", { name: "会话详情" }).getAttribute("aria-expanded"), "false");
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test("at 1280 with the right column open, the header keeps its chips on the name's row and no status sentence to cut", async () => {
+    const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, 1280, 800);
+    t.after(() => context.close());
+    const header = page.locator(".session-detail-header");
+    await header.locator("[data-header-status]").waitFor();
+    if (await header.getByRole("button", { name: "会话详情" }).getAttribute("aria-expanded") !== "true") await header.getByRole("button", { name: "会话详情" }).click();
+    await page.locator(".session-panel").filter({ visible: true }).first().waitFor();
+    assert.equal(await page.getByRole("dialog").count(), 0, "at 1280 the column stands beside the page, not over it");
+    const [name, chip, task] = [await header.locator("h1").boundingBox(), await header.locator("[data-header-status]").boundingBox(), await header.locator("[data-header-status] + a").boundingBox()];
+    const middle = (box: { y: number; height: number } | null) => box ? box.y + box.height / 2 : NaN;
+    assert.ok(Math.abs(middle(chip) - middle(name)) < 14 && Math.abs(middle(task) - middle(name)) < 14, `the state and the task chips are on the name's row (${JSON.stringify({ name, chip, task })})`);
+    assert.equal(await header.locator("h1 + p").evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth), true, "the small line is whole");
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test("a card the reader had open does not fold when the next round starts", async () => {
+    const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+    t.after(() => context.close());
+    const timeline = page.getByRole("log", { name: "消息与工具时间线" });
+    await timeline.locator('[data-workspace-entry="tool-change"]').waitFor();
+    const cardOf = (entry: string) => timeline.locator(".workspace-tools").filter({ has: page.locator(`[data-workspace-entry="${entry}"]`) }).locator(".workspace-tools-toggle");
+    assert.equal(await cardOf("tool-3").getAttribute("aria-expanded"), "true", "the newest finished round is open");
+    // A folded card lists no steps, so the oldest round is the first group.
+    const oldest = timeline.locator(".workspace-tools").first().locator(".workspace-tools-toggle");
+    assert.equal(await oldest.getAttribute("aria-expanded"), "false", "an older one is folded");
+    // The round in progress ends and the next one starts, as the live read says it.
+    const stamp = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+    await page.route(/\/timeline\/updates/, (route: Browserless) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      cursor: "4", resetRequired: false, freshness: "live", limitations: [], activeTurnId: "turn-6",
+      turns: [{ id: "turn-5", state: "completed", startedAt: stamp(6), completedAt: stamp(1), origin: null }, { id: "turn-6", state: "running", startedAt: stamp(0.5), completedAt: null, origin: null }],
+      entries: [{ id: "tool-next", kind: "tool", name: "Read file", summary: "Read file docs/frontend/pages/sessions.md", state: "running", turnId: "turn-6", nativeItemId: "tool-next",
+        nativeKind: null, author: { kind: "native", id: null, label: "原生工具" }, origin: null, occurredAt: stamp(0.4), observedAt: stamp(0.4), freshness: "live", truncated: false,
+        durationMs: null, exitCode: null, detailAvailable: false, detailReason: null }] }) }));
+    await timeline.locator('[data-workspace-entry="tool-next"]').waitFor();
+    assert.equal(await cardOf("tool-next").getAttribute("aria-expanded"), "true", "the new round's card is open");
+    assert.equal(await cardOf("tool-change").getAttribute("aria-expanded"), "true", "the round that just ended is open");
+    assert.equal(await cardOf("tool-3").getAttribute("aria-expanded"), "true", "the card the reader had open stays open: what they read does not jump");
+    assert.equal(await oldest.getAttribute("aria-expanded"), "false", "a card first seen folded stays folded");
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test("统筹安排", async () => {
+    let held = null as (() => void) | null, holding = false;
+    const { page, context, errors } = await open(`/p/${projectId}/arrangement`);
+    t.after(() => context.close());
+    // Once 重新读取 is pressed, the usage read waits until the test lets it go: the button has to keep turning for it.
+    await page.route(/\/usage\?from=/, async (route: Browserless) => {
+      if (holding) { holding = false; await new Promise<void>(go => { held = go; }); }
+      await route.continue();
+    });
+    const main = page.locator(".arrangement-page");
+    const rows = main.locator("[data-agent-row]");
+    await rows.first().waitFor();
+    await main.locator("[data-team-card=usage] [data-usage-figure]").waitFor();
+
+    // The business table's columns are the drawing's: 196, the rest, 150, 80 and 84.
+    const head = main.locator("[data-business-head]");
+    const widths = await head.locator(":scope > span").evaluateAll((cells: HTMLElement[]) => cells.map(cell => Math.round(cell.getBoundingClientRect().width)));
+    assert.equal(widths.length, 5);
+    assert.deepEqual([widths[0], widths[2], widths[3], widths[4]], [196, 150, 80, 84], `the fixed columns (${widths})`);
+    assert.ok(widths[1]! > 100, "正在做 takes the rest");
+    // The drawing's sizes that ride on text-figure (15px): the numbers in the table and the system cards' names.
+    assert.deepEqual(await main.locator("[data-usage-cell] > span[aria-hidden=true]").evaluateAll((cells: HTMLElement[]) => [...new Set(cells.map(cell => getComputedStyle(cell).fontSize))]), ["15px"]);
+    assert.deepEqual(await main.locator("[data-system-slot] .font-semibold").evaluateAll((names: HTMLElement[]) => [...new Set(names.map(name => getComputedStyle(name).fontSize))]), ["15px"]);
+    // A row's expand button shows while the row is hovered or holds the focus; an open row keeps it.
+    const row = rows.filter({ has: page.getByRole("link", { name: "前端实现", exact: true }) });
+    const toggle = row.locator("[data-agent-detail-toggle]");
+    const wrap = toggle.locator("xpath=..");
+    await page.mouse.move(5, 5); await settle(page);
+    assert.equal(await opacity(wrap), 0, "at rest the expand button is not shown");
+    await row.hover(); await settle(page);
+    assert.equal(await opacity(wrap), 1, "hovering the row shows it");
+    await toggle.click();
+    await row.locator("[data-work-detail]").waitFor();
+    await page.mouse.move(5, 5); await settle(page);
+    assert.equal(await opacity(wrap), 1, "an open row keeps it");
+    await toggle.click();
+
+    // The risks in the right column are one line each, and the evidence hidden past a cut line does not widen the page.
+    const risks = page.locator("[data-risk]");
+    assert.ok(await risks.count() > 0);
+    assert.ok((await risks.evaluateAll((items: HTMLElement[]) => items.map(item => item.getBoundingClientRect().height))).every((h: number) => h <= 46), "every risk is one line");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, "no sideways scroll");
+
+    // 今天的用量: the limit beside the heading is the way to 项目用量 (近 7 天和每日上限).
+    const limit = main.locator("[data-team-card=usage] [data-usage-limit-link]");
+    assert.match(await limit.innerText(), /上限/);
+    assert.equal(new URL(await limit.getAttribute("href"), fixture.base).hash, "#project-usage");
+    assert.equal(await main.locator("[data-team-card=usage]").getByText("近 7 天和每日上限", { exact: true }).count(), 0, "no separate line for it");
+
+    // 重新读取 turns until every read it asked for is back, the usage included.
+    const reread = page.getByRole("button", { name: "重新读取" }).first();
+    holding = true;
+    await reread.click();
+    await page.waitForFunction(() => document.querySelector("[data-rereading]") !== null);
+    await page.waitForTimeout(800);
+    assert.ok(held, "the usage is read again");
+    assert.notEqual(await reread.getAttribute("data-rereading"), null, "still turning while the usage is out");
+    held!();
+    await page.waitForFunction(() => document.querySelector("[data-rereading]") === null);
+    assert.deepEqual(errors, []);
+  });
+});
