@@ -38,12 +38,12 @@ export function TeamNowCard({ projectId, token, onNavigate }: { projectId: strin
     className="flex flex-col gap-2 rounded-xl border border-border bg-raised p-3 shadow-[inset_0_1px_0_rgb(255_255_255/0.04)] outline-none hover:border-line-strong focus-visible:shadow-[var(--focus-ring)]">
     <span className="flex items-center justify-between gap-2">
       <span className="text-small font-semibold text-foreground">团队现在</span>
-      {counts && counts.total > 0 && <Chip tone={counts.running ? "running" : "idle"} live={!!counts.running && !stale}>{teamNowChip(counts, more)}</Chip>}
+      {counts && counts.total > 0 && <Chip tone={counts.running ? "running" : "idle"}>{teamNowChip(counts, more)}</Chip>}
     </span>
     {sorted.length > 0 && <span className="flex items-center" aria-hidden="true">
       {sorted.slice(0, shown).map((session, index) => { const look = agentLook(session, duties.toneOf);
-        return <span key={session.key} className={cn("flex rounded-full", index > 0 && "-ml-1.5")}>
-          <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} ground="card" size={26} /></span>; })}
+        // As the drawing overlaps them: 8px under the one before, each ringed in the card's colour so the edges stay apart.
+        return <AgentAvatar key={session.key} glyph={look.glyph} tone={look.tone} shape={look.shape} ground="card" size={28} className={cn("ground-ring", index > 0 && "-ml-2")} />; })}
       {sorted.length > shown && <span className="ml-2 font-numeric text-label font-semibold tabular-nums text-text-secondary">+{sorted.length - shown}</span>}
     </span>}
     <span className="text-caption text-muted-foreground [overflow-wrap:anywhere]" role={agents ? undefined : "status"}>{said}</span>

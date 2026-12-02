@@ -8,19 +8,22 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, ErrorState, Field,
   HoverCard, HoverCardContent, HoverCardTrigger, IconButton, Input, ListRow, LoadingState, Logo, Notice, PersonAvatar, RefreshingIndicator, Sheet,
   RadioGroup, RadioGroupItem, SheetContent, SheetDescription, SheetTitle, SheetTrigger, StatusTag, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, Tooltip, TooltipContent,
-  TooltipProvider, TooltipTrigger, UnknownState, systemLooks, type StatusTone,
+  TooltipProvider, TooltipTrigger, UnknownState, type StatusTone,
   AgentMessage, Composer, LiveStatusLine, Mention, MessageBubble, NestedActivity, QuestionCard, QueuedMessages, TodoList, ToolSummary, TurnSummary,
   type ComposerAgent, type ComposerAttachment, type ComposerCommand, type QueuedMessage,
-  AvatarPlaceholder, Chip, DayBars, Icon, IconTile, Meter, Ring, StackedBar, StatusDot, Steps, TimeAxis, Timeline, UnitGrid, iconNames, roleToneAt, roleTones,
+  AvatarPlaceholder, Chip, DayBars, Icon, IconTile, Meter, Ring, StackedBar, StatusDot, Steps, TimeAxis, Timeline, UnitGrid, iconNames, roleToneAt, roleToneFor, roleTones,
   type AgentPresence, type IconName, type Tone,
 } from "@evoloop/ui";
+import { dutyGlyph } from "../../shared/dutyGlyph";
 import { claimThemeForSample } from "../../shared/theme";
 import { sampleAgent, sampleAgents, sampleCommands, sampleInbox, samplePerson, sampleTasks, sampleTodos, type SampleAgent } from "../../shared/fixtures";
 
 type Theme = "light" | "dark";
 
+/** A sample agent as the workbench draws one: its duty's colour and figure (shared/dutyGlyph.ts), a square on the text colour for the system layer. */
 function Avatar({ agent, size }: { agent: SampleAgent; size?: number }) {
-  return <AgentAvatar seed={agent.id} roleSeed={agent.roleId} look={agent.system ? systemLooks[agent.system] : undefined} size={size} />;
+  const glyph = agent.system === "leader" ? "leader" : dutyGlyph({ title: agent.role });
+  return <AgentAvatar glyph={glyph} tone={agent.system ? "ink" : roleToneFor(agent.roleId)} shape={agent.system ? "square" : "circle"} size={size} />;
 }
 
 function Section({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
@@ -422,7 +425,7 @@ function ProgressSample() {
         <Steps steps={taskSteps.map(step => ({ label: step.label }))} current={-1} />
       </Cell>
     </div>
-    <Cell caption="横向时间线：菱形是今天，发光的是当前的里程碑，琥珀色的方块是没人在推的">
+    <Cell caption="横向时间线：菱形是今天，发光的是当前的里程碑，琥珀色的空心圆是没人在推的">
       <div className="overflow-x-auto"><div className="min-w-[560px] pb-1 pt-2">
         <TimeAxis start={0} end={18} today={0} marks={milestoneMarks} label="时间线：今天 11-28，五个里程碑分别在 12-02、12-07、12-09、12-14、12-16 到期，当前是 12-02" />
       </div></div>
@@ -436,8 +439,8 @@ function ProgressSample() {
       </Cell>
       <Cell caption="纵向时间线：谁做了什么。正在进行的一步是转动的标记">
         <Timeline label="进展" items={[
-          { avatar: <AgentAvatar seed={leader.id} look={systemLooks.leader} tone="ink" shape="square" size={24} />, title: <><b>Leader</b> 把这项任务交给功能开发</>, meta: "今天 09:12" },
-          { avatar: <AgentAvatar seed={dev.id} roleSeed={dev.roleId} tone="blue" size={24} />, title: <><b>功能开发</b> 接受了，读了设计说明和导航表</>, meta: "今天 09:20" },
+          { avatar: <Avatar agent={leader} size={24} />, title: <><b>Leader</b> 把这项任务交给功能开发</>, meta: "今天 09:12" },
+          { avatar: <Avatar agent={dev} size={24} />, title: <><b>功能开发</b> 接受了，读了设计说明和导航表</>, meta: "今天 09:20" },
           { current: true, tone: "blue", title: "正在改导航表", meta: "现在" },
         ]} />
       </Cell>
@@ -446,6 +449,7 @@ function ProgressSample() {
 }
 
 const presenceWords: Record<AgentPresence, string> = { running: "运行中", waiting: "等你", idle: "空闲" };
+// The duties the drawing shows, each with the figure dutyGlyph reads from its title; two duties of one kind share the figure and differ in colour.
 const businessAgents: { id: string; name: string; presence: AgentPresence }[] = [
   { id: "agent-dev-1", name: "功能开发", presence: "running" }, { id: "agent-dev-2", name: "功能开发（Codex）", presence: "idle" },
   { id: "agent-arch-1", name: "文档与架构", presence: "running" }, { id: "agent-user-1", name: "模拟用户", presence: "idle" },
@@ -453,23 +457,22 @@ const businessAgents: { id: string; name: string; presence: AgentPresence }[] = 
   { id: "agent-ci-1", name: "CI/CD 优化", presence: "running" }, { id: "agent-ci-2", name: "CI/CD 优化（GPT）", presence: "idle" },
 ];
 
-/** Identity on an avatar: the duty in the ground colour, the layer in the shape, the state in the dot. */
+/** Identity on an avatar: the duty in the ground colour, the kind of work in the figure, the layer in the shape, the state in the dot. */
 function IdentitySample() {
-  const leader = sampleAgent("agent-leader")!;
   return <>
     <div className="grid gap-4 md:grid-cols-2">
-      <Cell caption="系统层是方形：Leader 用正文色；没配置的位置画虚线，不造头像">
+      <Cell caption="系统层是方形：Leader 用正文色、画旗子；没配置的位置画虚线圆，不造头像">
         <ul className="flex flex-col gap-1 rounded-lg bg-sunken p-2">
-          <li className="flex h-10 items-center gap-2.5 px-2.5"><AgentAvatar seed={leader.id} look={systemLooks.leader} tone="ink" shape="square" presence="running" size={28} /><span>Leader</span></li>
-          <li className="flex h-10 items-center gap-2.5 px-2.5 text-text-secondary"><AvatarPlaceholder shape="square" size={28} label="复盘，未配置" icon={<Icon name="history" strokeWidth={2.2} />} /><span>复盘</span><span className="ml-auto text-caption text-muted-foreground">未配置</span></li>
-          <li className="flex h-10 items-center gap-2.5 px-2.5 text-text-secondary"><AvatarPlaceholder shape="square" size={28} label="需求，在工作台外" icon={<Icon name="message" strokeWidth={2.2} />} /><span>需求</span><span className="ml-auto text-caption text-muted-foreground">在工作台外</span></li>
+          <li className="flex h-10 items-center gap-2.5 px-2.5"><AgentAvatar glyph="leader" tone="ink" shape="square" presence="running" size={28} /><span>Leader</span></li>
+          <li className="flex h-10 items-center gap-2.5 px-2.5 text-text-secondary"><AvatarPlaceholder size={28} label="复盘，未配置" glyph="replay" /><span>复盘</span><span className="ml-auto text-caption text-muted-foreground">未配置</span></li>
+          <li className="flex h-10 items-center gap-2.5 px-2.5 text-text-secondary"><AvatarPlaceholder size={28} label="需求，在工作台外" glyph="message" /><span>需求</span><span className="ml-auto text-caption text-muted-foreground">在工作台外</span></li>
         </ul>
       </Cell>
-      <Cell caption="业务层是圆形：一个职责一种颜色，右下角的点是状态">
+      <Cell caption="业务层是圆形：一个职责一种颜色，图形说它做哪类事，右下角的点是状态">
         <ul className="grid gap-1 rounded-lg bg-sunken p-2 sm:grid-cols-2">
           {businessAgents.map((agent, index) => (
-            <li key={agent.id} className="flex h-10 items-center gap-2.5 px-2.5">
-              <AgentAvatar seed={agent.id} tone={roleToneAt(index)} presence={agent.presence} size={28} />
+            <li key={agent.id} className="flex h-10 items-center gap-2.5 px-2.5" data-sample-duty={agent.name}>
+              <AgentAvatar glyph={dutyGlyph({ title: agent.name })} tone={roleToneAt(index)} presence={agent.presence} size={28} />
               <span className="min-w-0 truncate">{agent.name}</span>
             </li>
           ))}
@@ -479,26 +482,28 @@ function IdentitySample() {
     <Row label="状态点">
       {(["running", "waiting", "idle"] as const).map(presence => (
         <span key={presence} className="inline-flex items-center gap-2 text-label text-text-secondary">
-          <AgentAvatar seed="agent-dev-1" tone="blue" presence={presence} ground="panel" size={36} label="功能开发" />{presenceWords[presence]}
+          <AgentAvatar glyph="code" tone="blue" presence={presence} ground="panel" size={36} label="功能开发" />{presenceWords[presence]}
         </span>
       ))}
+      <span className="text-label text-muted-foreground">三种都是圆点，只靠颜色分</span>
       <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="running" live />单独的圆点，运行中会呼吸</span>
       <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="waiting" />等你</span>
       <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="blocked" />受阻</span>
       <span className="inline-flex items-center gap-1.5 text-label text-text-secondary"><StatusDot tone="idle" />空闲</span>
     </Row>
-    <Row label="最小一档">
-      {(["running", "waiting", "idle"] as const).map(presence => (
-        <span key={presence} className="inline-flex items-center gap-1.5 text-label text-text-secondary">
-          <AgentAvatar seed="agent-dev-1" tone="blue" presence={presence} ground="panel" size={18} label="功能开发" />{presenceWords[presence]}
-        </span>
-      ))}
-      <span className="text-label text-muted-foreground">18 像素：菱形不加圆角，和圆点分得开</span>
-    </Row>
     <Row label="尺寸">
-      {[18, 24, 28, 36, 56].map(size => <AgentAvatar key={size} seed="agent-arch-1" tone="violet" presence={size >= 24 ? "running" : undefined} ground="panel" size={size} label={`文档与架构，${size} 像素`} />)}
-      {[24, 36].map(size => <AgentAvatar key={size} seed="agent-leader" look={systemLooks.leader} tone="ink" shape="square" ground="panel" size={size} label={`Leader，${size} 像素`} />)}
-      <AvatarPlaceholder size={36} label="还没有人承接" icon={<Icon name="person" strokeWidth={2.2} />} />
+      {[18, 24, 28, 36, 40, 56].map(size => <AgentAvatar key={size} glyph="document" tone="violet" presence={size >= 24 && size <= 36 ? "running" : undefined} ground="panel" size={size} label={`文档与架构，${size} 像素`} />)}
+      {[24, 28, 36].map(size => <AgentAvatar key={size} glyph="leader" tone="ink" shape="square" ground="panel" size={size} label={`Leader，${size} 像素`} />)}
+      <span className="text-label text-muted-foreground">18 像素时去掉图形里的细节：文档不画字行，放大镜不画勾</span>
+    </Row>
+    <Row label="空位置与人">
+      <AvatarPlaceholder size={36} label="复盘，未配置" glyph="replay" />
+      <AvatarPlaceholder size={36} label="需求，在工作台外" glyph="message" />
+      <AvatarPlaceholder size={28} label="还没有人承接" glyph="person" />
+      <AvatarPlaceholder size={28} label="验收，没有指定" glyph="shield-check" />
+      <AgentAvatar size={28} label="职责没有读到" />
+      <span className="inline-flex items-center gap-2 text-label text-text-secondary"><PersonAvatar name="zhang" self size={34} />使用者自己写“你”</span>
+      <span className="inline-flex items-center gap-2 text-label text-text-secondary"><PersonAvatar name="lin" size={28} />别人写名字的第一个字</span>
     </Row>
   </>;
 }
@@ -689,14 +694,14 @@ export default function UiSamplesPage() {
           <Section title="右栏" note="页面把当前对象的信息放进右栏；在中间点到的对象以页签叠放在旁边，最多 5 个；可以拖宽、收起">
             <PanelSample />
           </Section>
-          <Section title="头像与标志" note="底色跟职责走，发型和配饰跟智能体走；形状分系统层和业务层；右下角是状态：实心圆点运行中，菱形等你，空心圆环空闲">
+          <Section title="头像与标志" note="底色是职责色，图形说职责做哪类事；形状分系统层和业务层；右下角的圆点是状态，只靠颜色分；空位置是虚线圆；使用者写“你”">
             <IdentitySample />
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {sampleAgents.map(agent => (
                 <div key={agent.id} className="flex flex-col items-center gap-2 border-t border-border px-0 py-4">
-                  <Avatar agent={agent} size={64} />
+                  <Avatar agent={agent} size={56} />
                   <span className="font-medium">{agent.name}</span>
-                  <span className="flex items-center gap-1.5"><Avatar agent={agent} size={30} /><Avatar agent={agent} size={20} /></span>
+                  <span className="flex items-center gap-1.5"><Avatar agent={agent} size={28} /><Avatar agent={agent} size={18} /></span>
                   <StatusTag tone={agent.tone} label={agent.state} />
                 </div>
               ))}
@@ -705,6 +710,7 @@ export default function UiSamplesPage() {
               <PersonAvatar name={samplePerson.name} />
               <span className="flex flex-col"><span className="font-medium">{samplePerson.name}</span><span className="text-caption text-muted-foreground">{samplePerson.role}</span></span>
               <Logo size={48} label="evoLoop" />
+              <Logo size={34} />
               <Logo size={24} />
               <Logo size={16} />
             </Row>

@@ -47,7 +47,7 @@ function Row({ projectId, row, rows, folded = false, phoneHidden = false }: { pr
         <span className="flex min-w-0 items-center gap-2">
           {/* Inverted as the drawing's .tag: the text colour as the ground, the page colour as the text. */}
           {row.current && <span data-current-mark="" className="shrink-0 rounded-md bg-foreground px-2 py-px text-caption font-semibold text-background">当前</span>}
-          <span title={row.statusLabel} className="inline-flex shrink-0"><Icon name={status.icon} size={15} strokeWidth={2.4} label={row.statusLabel} className={status.color} /></span>
+          <span title={row.statusLabel} className="inline-flex shrink-0"><Icon name={status.icon} size={14} strokeWidth={2.4} label={row.statusLabel} className={status.color} /></span>
           {/* The name is the row's link; its box covers the whole row above the bar and the chips, and the count sits above it as a link of its own. The row draws the ring when the link has focus. */}
           <a href={detailHref(projectId, row.id)} title={row.name} aria-current={row.current ? "true" : undefined} data-milestone-link=""
             className={cn("min-w-0 truncate text-small text-foreground outline-none after:absolute after:inset-0 after:z-[1] after:rounded-lg after:content-['']", row.current && "font-semibold")}>{row.name}</a>

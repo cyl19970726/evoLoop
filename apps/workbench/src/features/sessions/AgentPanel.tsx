@@ -40,7 +40,7 @@ export function AgentIdentityBlock({ session, name, look, running, duty, now, fa
           : null;
   return <section aria-label="智能体" className="session-identity flex min-w-0 items-center gap-3.5 pb-0.5 pl-1.5 pr-0.5 pt-1.5">
     <span className={cn("inline-flex shrink-0", look.shape === "square" ? "rounded-lg" : "rounded-full", running && runningGlow)} data-running={running ? "" : undefined}>
-      <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} ground="panel" size={56} />
+      <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="panel" size={56} />
     </span>
     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
       <p className="flex min-w-0 items-center gap-1.5 text-body font-semibold leading-(--leading-tight)">

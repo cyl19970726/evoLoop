@@ -37,12 +37,13 @@ function BriefOutline({ projectId, entry, active }: { projectId: string; entry: 
   const rows = briefRows(digest);
   const rest = briefRestText(digest);
   if (!rows.length) return <div className={dashed}>
-    <Icon name="tray" size={40} filled={false} className="shrink-0 text-muted-foreground" />
+    <Icon name="tray" size={44} filled={false} className="shrink-0 text-idle" />
     <p className="m-0 min-w-0 flex-1 text-small text-text-secondary">这份简报没有正文。</p>
   </div>;
   return <div className={card} data-brief-outline={entry.id}>
     <ul className="m-0 flex list-none flex-col p-0">{rows.map(row => <li key={row.key} data-brief-row="" className="flex min-h-[3.75rem] items-center gap-3.5 border-t border-border py-2 first:border-t-0">
-      <IconTile icon={<Icon name={row.icon} size={20} />} tone={row.tone} size={36} />
+      {/* The drawing draws the team figure in a brief row plain, without the faint fill it carries elsewhere. */}
+      <IconTile icon={<Icon name={row.icon} size={20} filled={row.icon !== "team"} />} tone={row.tone} size={36} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className={cn("text-body text-foreground [overflow-wrap:anywhere]", row.text ? "font-semibold" : "line-clamp-3")}>{row.title}</span>
         {row.text && <span className="line-clamp-2 text-small text-text-secondary [overflow-wrap:anywhere]">{row.text}</span>}
@@ -73,7 +74,7 @@ export function TodayBrief({ projectId, active }: { projectId: string; active: b
       </div>
         : !shelf ? <div className={card} role="status"><p className={cn(muted, "m-0 py-3")}>正在读取简报…</p></div>
           : <div className={dashed} data-brief-none="">
-            <Icon name="tray" size={40} filled={false} className="shrink-0 text-muted-foreground" />
+            <Icon name="tray" size={44} filled={false} className="shrink-0 text-idle" />
             <p className="m-0 min-w-0 flex-1 text-small text-text-secondary">今天（{shortDate(todayKey)}）还没有简报。
               {latest?.dayKey ? `最近一份是 ${shortDate(latest.dayKey)} 的，${daysAgoText(latest.dayKey, todayKey)}。` : shelf.earlier.length ? "" : "这个项目还没有简报。"}</p>
             {latest && <a className={cn(link, "shrink-0 text-small")} href={briefHref(projectId, latest.id)} data-brief-latest="">读最近一份</a>}

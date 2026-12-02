@@ -10,7 +10,7 @@ function Entry({ to, icon, label, end, current, onNavigate, count }: { to: strin
   return <a href={to} onClick={onNavigate} aria-current={current ? "page" : undefined}
     className={cn("selected-mark flex items-center gap-2.5 rounded-md px-3 py-2 text-text-secondary outline-none hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)]",
       current && "bg-accent font-semibold text-foreground hover:bg-accent")}>
-    <Icon name={icon} size={18} filled={current} className="shrink-0" />
+    <Icon name={icon} size={20} filled={current} className="shrink-0" />
     <span className="min-w-0 flex-1 truncate">{label}</span>
     {count}
     {end && <span className="shrink-0 font-numeric text-small font-medium tabular-nums text-muted-foreground">{end}</span>}
@@ -36,7 +36,7 @@ export function TodayRail({ projectId, onToday, onNavigate, count }: TodayRailPr
   return <div data-today-rail="" className="flex flex-col gap-0.5">
     <p className="m-0 px-3 pb-0.5 pt-1.5 text-caption text-muted-foreground">简报</p>
     <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-      <li><Entry to={href(projectId, "overview")} icon="today" label="今天" end={shortDate(todayKey)} onNavigate={onNavigate} count={count}
+      <li><Entry to={href(projectId, "overview")} icon="today-plain" label="今天" end={shortDate(todayKey)} onNavigate={onNavigate} count={count}
         current={onToday && (!shown || shown === todayBrief?.id)} /></li>
       {listed.map(entry => <li key={entry.id} data-rail-brief={entry.id}>
         <Entry to={briefHref(projectId, entry.id)} icon="document" label={entry.dayKey ? dayLabel(entry.dayKey, todayKey) : entry.title} end={entry.dayKey ? shortDate(entry.dayKey) : undefined}

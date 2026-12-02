@@ -1,6 +1,7 @@
 import * as React from "react";
-import { ArrowUp, FileText, Info, ListChecks, Plus, Slash, Sparkles, Square, X } from "lucide-react";
+import { Info, Slash, Sparkles, Square } from "lucide-react";
 import { cn } from "../lib/cn";
+import { Icon } from "./icon";
 
 /* The agent page composer. Enter sends; while a turn runs the message is queued (or added to the turn where the
    runtime supports it — the caller decides, says so with `sendMode` and in `meta`). Cmd/Ctrl+Enter queues for the
@@ -227,7 +228,7 @@ export function Composer({
               {entry.type === "command" ? (
                 <>
                   <span aria-hidden="true" className={cn("flex size-7 shrink-0 items-center justify-center rounded-sm", entry.item.kind === "skill" && selected ? "bg-accent text-primary" : "bg-muted text-text-secondary")}>
-                    {entry.item.kind === "skill" ? <Sparkles className="size-3.5" /> : <Slash className="size-3.5" />}
+                    {entry.item.kind === "skill" ? <Sparkles className="size-3.5" strokeWidth={1.7} /> : <Slash className="size-3.5" strokeWidth={1.7} />}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate font-medium text-foreground">{entry.item.name}</span>
@@ -281,10 +282,10 @@ export function Composer({
 
       {notice && (
         <p role="status" data-composer-notice="" className="m-0 flex items-start gap-2 text-caption text-text-secondary">
-          <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+          <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.7} />
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{notice.text}</span>
           <button type="button" aria-label="关闭提示" onClick={notice.onDismiss} className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground outline-none hover:bg-field hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">
-            <X aria-hidden="true" className="size-3" />
+            <Icon name="x" size={12} />
           </button>
         </p>
       )}
@@ -299,11 +300,11 @@ export function Composer({
             {tools && <span data-composer-tools-short="" className="hidden items-center gap-0.5 [@media(max-height:859px)]:flex">{tools}</span>}
             {attachments.map(attachment => (
               <span key={attachment.id} className="inline-flex items-center gap-1.5 rounded-md bg-muted py-0.5 pl-2.5 pr-1.5 text-caption text-text-secondary">
-                {attachment.kind === "task" ? <ListChecks aria-hidden="true" className="size-3" /> : attachment.kind === "document" ? <FileText aria-hidden="true" className="size-3" /> : <Sparkles aria-hidden="true" className="size-3 text-primary" />}
+                {attachment.kind === "task" ? <Icon name="work" size={12} filled={false} /> : attachment.kind === "document" ? <Icon name="document" size={12} /> : <Sparkles aria-hidden="true" className="size-3 text-primary" strokeWidth={1.7} />}
                 {attachment.label}
                 {onRemoveAttachment && (
                   <button type="button" aria-label={`移除 ${attachment.label}`} onClick={() => onRemoveAttachment(attachment.id)} className="inline-flex size-4 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground hover:bg-field hover:text-foreground">
-                    <X aria-hidden="true" className="size-3" />
+                    <Icon name="x" size={12} />
                   </button>
                 )}
               </span>
@@ -338,7 +339,7 @@ export function Composer({
         <div data-composer-tools="" className="flex min-w-0 flex-[1_1_100%] items-center gap-0.5 [@media(max-height:859px)]:flex-none">
           {onAttach && (
             <button type="button" aria-label="添加任务、文档或文件" onClick={onAttach} disabled={disabled} className="-ml-2 inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-text-secondary outline-none hover:bg-field hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">
-              <Plus aria-hidden="true" className="size-5" />
+              <Icon name="plus" size={20} />
             </button>
           )}
           {tools && <span className="-ml-1.5 flex items-center gap-0.5 [@media(max-height:859px)]:hidden">{tools}</span>}
@@ -353,7 +354,7 @@ export function Composer({
             </div>
           ) : !showStop && (
             <button type="button" aria-label={sendLabels[mode]} title={sendLabels[mode]} onClick={send} disabled={!value.trim() || disabled || busy} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)] disabled:cursor-default disabled:opacity-50">
-              <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2.2} />
+              <Icon name="arrow-up" size={20} strokeWidth={2.2} />
             </button>
           )}
         </div>

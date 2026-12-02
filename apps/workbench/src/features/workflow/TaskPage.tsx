@@ -237,7 +237,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         <p className="text-caption text-muted-foreground">{taskType(detail.task.kind)} · 第 {detail.task.version} 版</p>
         <h1 tabIndex={-1} className="text-title font-semibold leading-(--leading-tight) text-foreground outline-none [overflow-wrap:anywhere]">{detail.task.title}</h1>
       </div>
-      <TaskHandoff projectId={projectId} detail={detail} from={taskOrigin(projectId, detail.task, context.principal.actorId)} />
+      <TaskHandoff projectId={projectId} detail={detail} from={taskOrigin(projectId, detail.task, context.principal.actorId)} me={context.principal.actorId} />
       <p className="text-label text-text-secondary" data-task-responsible="">下一责任：{responsibilityLabel}</p>
       <TaskNowLine detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />
       <TaskRelationBar projectId={projectId} token={token} detail={detail} leader={leaderTask} leaderState={leaderState}

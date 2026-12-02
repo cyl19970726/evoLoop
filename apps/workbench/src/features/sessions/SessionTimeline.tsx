@@ -26,6 +26,8 @@ import { readingProse } from "../../shared/ui/readingProse";
 import { sessionClient } from "../../shared/sessionClient";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { useProjectQuery } from "../../shared/query";
+import { useDuties } from "../../shared/duties";
+import { agentLook, type AgentLook } from "./agentLook";
 import { useSessionTimeline } from "./useSessionTimeline";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 import { settleEndedTools, workspaceReadingGroups } from "./workspaceTimelineModel";
@@ -174,9 +176,12 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal, defau
 }
 
 /** The agent's answer to a saved message, from the message list, for a round whose Turn the timeline has not shown. */
-function ReplyRecord({ id, reply, title, sessionKey, roleSeed, lastReply, projectId, onFull }: { id: string; reply: { body: string; truncated: boolean; at: string | null }; title: string; sessionKey: string; roleSeed: string; lastReply: boolean; projectId: string; onFull(): void }) {
+/** The agent beside its replies: no state dot, as the drawing has none in a conversation. */
+const agentAvatar = (look: AgentLook, size: number) => <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="panel" size={size} />;
+
+function ReplyRecord({ id, reply, title, look, lastReply, projectId, onFull }: { id: string; reply: { body: string; truncated: boolean; at: string | null }; title: string; look: AgentLook; lastReply: boolean; projectId: string; onFull(): void }) {
   return <article aria-label={title} className="flex min-w-0 gap-3" data-workspace-entry={id} data-reply-record="" {...(lastReply ? { "data-last-reply": "" } : {})}>
-    <span className="mt-0.5 inline-flex shrink-0" title={`${title}${reply.at ? ` · ${date(reply.at)}` : ""}`}><AgentAvatar seed={sessionKey} roleSeed={roleSeed} size={26} /></span>
+    <span className="mt-0.5 inline-flex shrink-0" title={`${title}${reply.at ? ` · ${date(reply.at)}` : ""}`}>{agentAvatar(look, 28)}</span>
     <div className="min-w-0 flex-1">
       <AgentMessage className={replyProse}><MarkdownBody source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks /></AgentMessage>
       {(reply.at || reply.truncated) && <footer className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
@@ -207,8 +212,8 @@ function BusinessNodeLine({ item, href, me }: { item: import("./businessNodes").
   </article>;
 }
 
-function TimelineEntry({ item, context, title, sessionKey, target, identity, taskHref, times, replyAt, lastReply, onDetail, onMessage, onExpanded }: {
-  item: WorkspaceEntry; context: MutationContext; title: string; sessionKey: string; target: SessionTarget; identity: SessionIdentity | null;
+function TimelineEntry({ item, context, title, look, sessionKey, target, identity, taskHref, times, replyAt, lastReply, onDetail, onMessage, onExpanded }: {
+  item: WorkspaceEntry; context: MutationContext; title: string; look: AgentLook; sessionKey: string; target: SessionTarget; identity: SessionIdentity | null;
   /** An input's send time and processing start; a reply's time is `replyAt`. */
   times: SentStarted | null; replyAt: { at: string; fromTurnStart: boolean } | null; lastReply: boolean;
   taskHref(taskId: string): string;
@@ -279,7 +284,7 @@ function TimelineEntry({ item, context, title, sessionKey, target, identity, tas
   </article>;
   return <article aria-label={label} className={cn("flex min-w-0 gap-3", item.kind !== "message" && "text-small")} data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} {...(input ? { "data-round-source": "" } : {})} {...(lastReply ? { "data-last-reply": "" } : {})}>
     {/* The agent's reply is its avatar and the text, as the drawing has it: who and when move to the avatar's hint and a quiet line under the text. */}
-    {assistant ? <span className="mt-0.5 inline-flex shrink-0" title={`${label}${replyAt ? ` · ${date(replyAt.at)}` : item.occurredAt ? ` · ${date(item.occurredAt)}` : ""}`}><AgentAvatar seed={sessionKey} roleSeed={title} size={26} /></span>
+    {assistant ? <span className="mt-0.5 inline-flex shrink-0" title={`${label}${replyAt ? ` · ${date(replyAt.at)}` : item.occurredAt ? ` · ${date(item.occurredAt)}` : ""}`}>{agentAvatar(look, 28)}</span>
       : <span className="mt-0.5 flex size-[26px] shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden="true">{item.author.kind === "actor" ? <Users size={14} /> : <Info size={14} />}</span>}
     <div className="min-w-0 flex-1">
       {!assistant && <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{label}</strong>{time}{stale}{stateTag}</header>}
@@ -383,6 +388,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; composerFacts?: string[]; holdReason?: string | null; children?: ReactNode;
 }) {
   const timeline = useSessionTimeline(context.token, context.projectId, context.principal.actorId, snapshot.session.key, refresh, reauthorizeVersion);
+  // The agent as the team space draws it (agentLook): its duty's colour, figure and shape, on every reply and on the live line.
+  const duties = useDuties(context.projectId);
+  const look = agentLook(snapshot.session, duties.toneOf);
   const settledEntries = useMemo(() => settleEndedTools(timeline.entries, timeline.turns), [timeline.entries, timeline.turns]);
   // Message ids the page shows, so the message list is read far enough to tell who sent each and what was answered.
   const wantedMessages = useMemo(() => [...new Set([...settledEntries, ...timeline.pending].flatMap(entry => entry.origin?.kind === "message" ? [entry.origin.id] : []))], [settledEntries, timeline.pending]);
@@ -546,7 +554,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   };
   const entryView = (round: Round, entry: WorkspaceEntry, key = entry.id) => {
     const input = entry.kind === "message" && entry.role === "input";
-    return <TimelineEntry key={key} item={entry} context={context} title={agentDisplayName(snapshot.session)} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
+    return <TimelineEntry key={key} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
       taskHref={taskHref} times={input ? sentAndStarted(round) : null} replyAt={input ? null : replyTime(round, entry)} lastReply={entry.id === lastReply}
       onExpanded={timeline.replaceEntry} onDetail={detail => inspect({ entry: detail })} onMessage={messageId => inspect({ messageId })} />;
   };
@@ -566,8 +574,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
         : input ? entryView(round, input, `source:${round.key}`) : null;
     const reply = round.replyRecord;
     return <Fragment key={round.key}>{head}{input && summaryFor(input.id)}{bodyViews(round)}
-      {reply && <ReplyRecord key={`reply:${round.key}`} id={`reply:${round.key}`} reply={reply} title={agentDisplayName(snapshot.session)} sessionKey={snapshot.session.key}
-        roleSeed={snapshot.session.title} lastReply={`reply:${round.key}` === lastReply} projectId={context.projectId} onFull={() => round.messageId && inspect({ messageId: round.messageId })} />}</Fragment>;
+      {reply && <ReplyRecord key={`reply:${round.key}`} id={`reply:${round.key}`} reply={reply} title={agentDisplayName(snapshot.session)} look={look}
+        lastReply={`reply:${round.key}` === lastReply} projectId={context.projectId} onFull={() => round.messageId && inspect({ messageId: round.messageId })} />}</Fragment>;
   };
   // The limits of this read are said where they matter: only when there is one. (The standing “消息怎样处理与读取范围” block is gone.)
   const readingLimits = limitations.length > 0 || timeline.page?.partial ? <details className="workspace-reading-limits text-caption text-muted-foreground">
@@ -598,12 +606,12 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
         ? <CoordinationGroup key={row.id} rounds={row.rounds} projectId={context.projectId} titleOf={titleOf} taskHref={taskHref} onMessage={messageId => inspect({ messageId })} />
         : renderRound(row.round))}
       {activeTurn && (live
-        ? <LiveStatusLine className="workspace-turn-state" avatar={<AgentAvatar seed={snapshot.session.key} roleSeed={snapshot.session.title} size={20} />}
+        ? <LiveStatusLine className="workspace-turn-state" avatar={agentAvatar(look, 20)}
           text={liveStatusText(currentTool, replying)} elapsed={elapsedText(activeTurn.startedAt, now) ?? undefined}>
           {source?.taskId && <a className="text-primary hover:underline" href={taskHref(source.taskId)}>{snapshot.currentWork?.id === source.taskId ? `任务「${snapshot.currentWork.title}」` : "查看关联任务"}</a>}
         </LiveStatusLine>
         : <p className="workspace-turn-state stale text-label text-muted-foreground" role="status">上次读回时这一轮在进行，当前连接状态待核对。</p>)}
-      {waitingSince && !timeline.denied && <LiveStatusLine className="workspace-turn-state" avatar={<AgentAvatar seed={snapshot.session.key} roleSeed={snapshot.session.title} size={20} />}
+      {waitingSince && !timeline.denied && <LiveStatusLine className="workspace-turn-state" avatar={agentAvatar(look, 20)}
         text="等它开始处理你的消息" elapsed={elapsedText(waitingSince, now) ?? undefined} />}
       {!timeline.denied && children}
     </div>

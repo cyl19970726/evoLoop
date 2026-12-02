@@ -26,7 +26,7 @@ export const todayNavigation: readonly NavItem[] = [];
 
 /** 工作: 任务, 文档, 日程; 知识空间 joins after 文档 once the project has a knowledge backend. */
 export const workNavigation: readonly NavItem[] = [
-  { section: "work", label: "任务", icon: "checkbox" },
+  { section: "work", label: "任务", icon: "work" },
   { section: "documents", label: "文档", icon: "document" },
   { section: "knowledge", label: "知识空间", icon: "library", optional: true },
   { section: "schedules", label: "日程", icon: "calendar" },

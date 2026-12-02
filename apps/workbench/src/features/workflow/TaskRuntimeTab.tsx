@@ -20,11 +20,12 @@ import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { date } from "../../shared/ui/shared";
 import { OrchestrationPanel } from "../orchestration";
 import { ReferencePanel } from "../references";
-import { eligibleOwnedSessions, sessionHref } from "../sessions";
+import { agentLook, eligibleOwnedSessions, sessionHref } from "../sessions";
 import { preflightPresentation, preflightView } from "../../shared/preflightPresentation";
 import { CommandForm, overLimitText } from "../../shared/command";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { readAgent } from "../../shared/agentRead";
+import { useDuties } from "../../shared/duties";
 import { BindAgentForm } from "./TaskAgentBlock";
 import { assignmentAcknowledgeCommand, assignmentObserveCommand, assignmentReleaseCommand, handoffRecordCommand, queueCreateCommand,
   runAbandonCommand, runInterruptCommand, runReserveCommand } from "./taskCommands";
@@ -119,6 +120,9 @@ function AssignmentSection({ context, task, read }: { context: MutationContext; 
   const key = assignment ? assignmentKey(assignment) : null;
   const agent = useProjectQuery(projectId, ["session-names", key], signal => readAgent(projectId, key!, signal), { enabled: !!key });
   const name = agent.data ? agentDisplayName(agent.data) : agent.error ? "智能体名称暂不可读" : "正在读取名称…";
+  // Drawn from the agent's own duty once it is read, from the task's duty until then.
+  const duties = useDuties(projectId);
+  const drawn = agent.data ? agentLook(agent.data, duties.toneOf) : duties.lookOf(task.owner);
   const history = useAssignmentHistory(projectId, task.id);
   const [binding, setBinding] = React.useState(false);
   // A failed reread keeps the last answer on screen (marked by ReadNote); nothing is written from it.
@@ -138,7 +142,7 @@ function AssignmentSection({ context, task, read }: { context: MutationContext; 
     {read.error !== null && read.error !== undefined && read.data === undefined && <Fine>读到分派之前，不能说这项任务没有人承接。</Fine>}
     {known && (assignment ? <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2.5">
-        <AgentAvatar seed={key!} roleSeed={agent.data?.roles[0]?.id ?? task.owner} size={30} />
+        <AgentAvatar glyph={drawn.glyph} tone={drawn.tone} shape={drawn.shape} ground="panel" size={28} />
         <span className="text-small font-medium text-foreground">{name}</span>
         {state && <StatusTag tone={state.tone} label={state.label} />}
         <a className="text-label text-primary hover:underline" href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))}>进入对话</a>

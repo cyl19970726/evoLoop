@@ -2,8 +2,9 @@
 // component sample page (/ui) in a real browser, in the dark and the light palette:
 // every figure has words for a screen reader; a chip's text reaches 4.5:1 on its own tint and a tile's icon 3:1, from the computed
 // colours; a tile takes the duty colour of the palette in use; a step's dot sits above the connectors; the status dot hangs at the
-// avatar's lower right, in a shape of its own for each state; the unlit parts of a figure and Leader's square avatar show on their
-// surface (3:1). Motion: a figure grows from zero the first time it appears and never again, not when its row changes place and not
+// avatar's lower right, a round dot in all three states told apart by colour; an agent's avatar is its duty's colour with the figure its
+// duty names, Leader a square with the flag, an empty seat a dashed circle and the reader 你; the unlit parts of a figure and Leader's square
+// avatar show on their surface (3:1). Motion: a figure grows from zero the first time it appears and never again, not when its row changes place and not
 // when it is hidden and shown; when the data is read again it moves from its last reading to the new one in 300 to 500ms without
 // going back to zero; only the running dot and the step in progress keep moving; and with 减少动态效果 on nothing moves at all. Type: Latin text is set in Barlow (three upright weights, and an
 // italic file fetched once emphasis is on the page) and numbers in the narrow numeric face (two weights), Chinese stays in the system face, every file comes from
@@ -147,49 +148,84 @@ test("the graphic components on the sample page: named, readable in both palette
       out.push({ part: "the dashed bar of a stacked bar wholly unread", ratio: contrast(getComputedStyle(unreadBar).borderTopColor, behind(unreadBar)) });
       const unreadAxis = document.querySelector('[data-figure="time-axis"][data-unread]');
       out.push({ part: "the dashed line of a time axis without a span", ratio: contrast(getComputedStyle(unreadAxis.firstElementChild).borderTopColor, behind(unreadAxis)) });
-      for (const svg of document.querySelectorAll('svg[data-tone="ink"][data-shape="square"]')) {
-        const ground = svg.querySelector("g > rect"); out.push({ part: "Leader's square avatar", ratio: contrast(getComputedStyle(ground).fill, behind(svg)) });
+      for (const avatar of document.querySelectorAll('[data-avatar="agent"][data-tone="ink"][data-shape="square"]')) {
+        out.push({ part: "Leader's square avatar", ratio: contrast(getComputedStyle(avatar).backgroundColor, behind(avatar)) });
       }
       return out;
     })()`);
     assert.ok(quiet.length >= 10, `${mode}: the quiet parts were found (${quiet.length})`);
     for (const item of quiet) assert.ok(item.ratio >= 3, `${mode} ${item.part}: ${item.ratio.toFixed(2)} ≥ 3 on its surface`);
-    const inkGround: string = await page.evaluate(`(() => { ${pageHelpers} return hex(getComputedStyle(document.querySelector('svg[data-tone="ink"][data-shape="square"] g > rect')).fill); })()`);
+    const inkGround: string = await page.evaluate(`(() => { ${pageHelpers} return hex(getComputedStyle(document.querySelector('[data-avatar="agent"][data-tone="ink"][data-shape="square"]')).backgroundColor); })()`);
     assert.equal(inkGround, token(mode, "avatar-ink"), `${mode}: Leader's ground is --avatar-ink of this palette`);
 
+    // 2c. Identity as the canvas draws it: an agent is its duty's colour as a solid ground with the figure its duty names, in the dark on-role
+    // colour; Leader is a rounded square with the flag; an empty seat is a dashed circle; the reader is 你 on the text colour.
+    const identity: { agents: { tone: string; ground: string; glyph: string; figure: string; ink: string; size: number; radius: string; shape: string }[]; seats: { style: string; radius: string; ground: string; figure: string | null }[]; me: string[] } = await page.evaluate(`(() => { ${pageHelpers}
+      const agents = [...document.querySelectorAll('[data-avatar="agent"]')].map(el => { const s = getComputedStyle(el), svg = el.querySelector("svg[data-icon]");
+        return { tone: el.getAttribute("data-tone") ?? "", ground: hex(s.backgroundColor), glyph: el.getAttribute("data-glyph"), figure: svg?.getAttribute("data-icon") ?? "",
+          ink: hex(getComputedStyle(svg).stroke === "none" ? s.color : getComputedStyle(svg).stroke), size: el.getBoundingClientRect().width, radius: s.borderTopLeftRadius, shape: el.getAttribute("data-shape") }; });
+      const seats = [...document.querySelectorAll('[data-avatar="seat"]')].map(el => { const s = getComputedStyle(el);
+        return { style: s.borderTopStyle, radius: s.borderTopLeftRadius, ground: s.backgroundColor, figure: el.querySelector("svg")?.getAttribute("data-icon") ?? null }; });
+      const me = [...document.querySelectorAll('[data-avatar="person"]')].map(el => el.textContent);
+      return { agents, seats, me };
+    })()`);
+    const roleTones = ["blue", "sky", "violet", "rose", "amber", "orange", "teal", "green"];
+    const toned = identity.agents.filter(agent => roleTones.includes(agent.tone));
+    assert.ok(toned.length >= 10, `${mode}: agents in duty colours on the page (${toned.length})`);
+    assert.ok(new Set(toned.map(agent => agent.tone)).size === 8, `${mode}: all eight duty colours are drawn`);
+    const plain: Record<string, string> = { document: "file", "search-check": "search" };
+    for (const agent of identity.agents) {
+      if (agent.tone) assert.equal(agent.ground, token(mode, agent.tone === "ink" ? "avatar-ink" : `role-${agent.tone}`), `${mode}: a ${agent.tone} avatar's ground is that duty's colour of this palette`);
+      else assert.equal(agent.ground, token(mode, "idle"), `${mode}: an avatar with no duty read is the idle grey`);
+      assert.equal(agent.figure, agent.size < 22 ? plain[agent.glyph] ?? agent.glyph : agent.glyph, `${mode}: the figure is the one the duty names (${agent.glyph} at ${agent.size}px)`);
+      assert.equal(agent.ink, token(mode, "on-role"), `${mode}: the figure is drawn in the dark on-role colour`);
+      if (agent.shape === "circle") assert.ok(parseFloat(agent.radius) >= agent.size / 2, `${mode}: a business-layer avatar is round`);
+    }
+    const leaders = identity.agents.filter(agent => agent.glyph === "leader");
+    assert.ok(leaders.length >= 3, `${mode}: Leader is on the page`);
+    for (const leader of leaders) {
+      assert.equal(leader.shape, "square", `${mode}: Leader sits on a square`); assert.equal(leader.tone, "ink");
+      assert.ok(parseFloat(leader.radius) > 0 && parseFloat(leader.radius) <= 9 && parseFloat(leader.radius) < leader.size / 2, `${mode}: a rounded square, not a circle (${leader.radius} on ${leader.size}px)`);
+    }
+    assert.ok(identity.seats.length >= 4, `${mode}: empty seats on the page`);
+    for (const seat of identity.seats) {
+      assert.equal(seat.style, "dashed", `${mode}: an empty seat is dashed`);
+      assert.ok(parseFloat(seat.radius) >= 14, `${mode}: and round (${seat.radius})`);
+      assert.equal(seat.ground, "rgba(0, 0, 0, 0)", `${mode}: with no ground of its own`);
+    }
+    assert.ok(identity.seats.some(seat => seat.figure === "replay") && identity.seats.some(seat => seat.figure === "message"), `${mode}: 复盘 and 需求 carry their figures`);
+    assert.ok(identity.me.includes("你"), `${mode}: the reader is 你`);
+
     // 3. Shape: the step in progress is not crossed by a connector, and the status mark hangs at the avatar's lower right with a ring of the surface behind it.
-    const shape: { dotOnTop: boolean[]; presence: { state: string; mark: string; right: number; bottom: number; size: number; avatar: number; centreX: number; centreY: number; sharp: boolean; ring: string; turned: boolean; hollow: boolean }[] } = await page.evaluate(`(() => { ${pageHelpers}
+    const shape: { dotOnTop: boolean[]; presence: { state: string; mark: string; right: number; bottom: number; size: number; avatar: number; centreX: number; centreY: number; sharp: boolean; ring: string; turned: boolean; hollow: boolean; colour: string }[] } = await page.evaluate(`(() => { ${pageHelpers}
       const dotOnTop = [...document.querySelectorAll('[data-figure="steps"] li')].map(li => { const dot = li.querySelector("span"); const box = dot.getBoundingClientRect();
         dot.scrollIntoView({ block: "center" }); const b = dot.getBoundingClientRect(); return document.elementFromPoint(b.left + b.width * 0.8, b.top + b.height / 2) === dot || dot.contains(document.elementFromPoint(b.left + b.width * 0.8, b.top + b.height / 2)); });
       const presence = [...document.querySelectorAll("[data-presence]")].map(dot => { const a = dot.parentElement.getBoundingClientRect(), d = dot.getBoundingClientRect();
         const s = getComputedStyle(dot);
         return { state: dot.getAttribute("data-presence"), mark: dot.getAttribute("data-mark"), right: d.right - a.right, bottom: d.bottom - a.bottom, size: d.width, avatar: a.width, ring: s.boxShadow,
           centreX: (d.left + d.right) / 2 - a.left, centreY: (d.top + d.bottom) / 2 - a.top, sharp: parseFloat(s.borderTopLeftRadius) === 0,
-          turned: (s.rotate ?? "none") !== "none" || s.transform !== "none", hollow: parseFloat(s.borderTopWidth) >= 2 && hex(s.backgroundColor) !== hex(s.borderTopColor) }; });
+          turned: (s.rotate ?? "none") !== "none" || s.transform !== "none", hollow: parseFloat(s.borderTopWidth) >= 2 && hex(s.backgroundColor) !== hex(s.borderTopColor), colour: hex(s.backgroundColor) }; });
       return { dotOnTop, presence };
     })()`);
     assert.ok(shape.dotOnTop.length >= 16 && shape.dotOnTop.every(Boolean), `${mode}: every step's dot is above the connectors`);
     assert.ok(shape.presence.length >= 12, `${mode}: avatars with a status dot (${shape.presence.length})`);
     for (const dot of shape.presence) {
-      // Whatever the avatar's size: the mark sits in its lower right corner, hangs a little over both edges, and is a small part of it.
+      // Whatever the avatar's size: the dot sits in its lower right corner, hangs a little over both edges, and is a small part of it.
       assert.ok(dot.centreX > dot.avatar * 0.6 && dot.centreY > dot.avatar * 0.6 && dot.centreX < dot.avatar && dot.centreY < dot.avatar, `${mode}: the ${dot.mark} is centred in the lower right corner of a ${dot.avatar}px avatar (${dot.centreX}, ${dot.centreY})`);
       assert.ok(dot.right > 0 && dot.bottom > 0 && dot.right < dot.size / 2 && dot.bottom < dot.size / 2, `${mode}: the ${dot.mark} hangs over the corner by less than half of itself (${dot.right}, ${dot.bottom})`);
       assert.ok(dot.size >= 6 && dot.size <= dot.avatar * 0.5, `${mode}: a ${dot.size}px ${dot.mark} on a ${dot.avatar}px avatar`);
-      // On the smallest avatars the diamond keeps sharp corners, so it does not round off into the running dot.
-      if (dot.mark === "diamond") assert.equal(dot.sharp, dot.avatar < 24, `${mode}: the diamond's corners on a ${dot.avatar}px avatar`);
       assert.match(dot.ring, /0px 0px 0px 2px/, `${mode}: the ${dot.mark} has a 2px ring of the surface behind`);
-      // Not by colour alone: each state has its own shape, as drawn and not only as named.
-      assert.equal(dot.mark, { running: "dot", waiting: "diamond", idle: "ring" }[dot.state], `${mode}: ${dot.state}`);
-      assert.equal(dot.turned, dot.mark === "diamond", `${mode}: only the waiting mark is a square turned on its corner`);
-      assert.equal(dot.hollow, dot.mark === "ring", `${mode}: only the idle mark is hollow`);
+      // As the canvas draws it: the same filled round dot in every state, told apart by colour (and named in words with the avatar).
+      assert.equal(dot.mark, "dot", `${mode}: ${dot.state} is a dot`);
+      assert.ok(!dot.sharp && !dot.turned && !dot.hollow, `${mode}: ${dot.state} is round, upright and filled`);
+      assert.equal(dot.colour, token(mode, { running: "running", waiting: "warning", idle: "idle" }[dot.state]!), `${mode}: ${dot.state} in its own colour`);
     }
-    assert.deepEqual([...new Set(shape.presence.map(dot => dot.mark))].sort(), ["diamond", "dot", "ring"], `${mode}: all three states are on the page`);
-    assert.deepEqual([...new Set(shape.presence.filter(dot => dot.avatar < 24).map(dot => dot.mark))].sort(), ["diamond", "dot", "ring"], `${mode}: and all three on the smallest avatars`);
+    assert.deepEqual([...new Set(shape.presence.map(dot => dot.state))].sort(), ["idle", "running", "waiting"], `${mode}: all three states are on the page`);
     const flagged: { flagged: string[]; others: string[] } = await page.evaluate(`(() => { const radius = el => getComputedStyle(el.lastElementChild).borderTopLeftRadius;
       const marks = [...document.querySelector('[data-figure="time-axis"]').querySelectorAll('[data-mark="date"]')];
       return { flagged: marks.filter(el => el.hasAttribute("data-flagged")).map(radius), others: marks.filter(el => !el.hasAttribute("data-flagged")).map(radius) }; })()`);
-    assert.deepEqual(flagged.flagged, ["2px"], `${mode}: the milestone nobody is working towards is a square`);
-    assert.ok(flagged.others.length >= 3 && flagged.others.every(radius => parseFloat(radius) > 100), `${mode}: the other milestones are circles (${flagged.others})`);
+    assert.equal(flagged.flagged.length, 1, `${mode}: one milestone nobody is working towards`);
+    assert.ok([...flagged.flagged, ...flagged.others].every(radius => parseFloat(radius) > 100), `${mode}: every milestone, the one nobody works towards too, is a circle (${flagged.flagged}, ${flagged.others})`);
 
     // 4. Motion. Only two things keep moving; a figure grows from zero once; a re-read moves it from its last reading to the new one.
     const moving: { endless: string[]; pulse: number; spin: number } = await page.evaluate(`(() => {

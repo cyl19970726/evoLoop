@@ -100,6 +100,13 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     assert.equal(await account.locator("[data-account-role]").innerText(), "项目管理", `${label}: one short line under the name`);
     assert.match(await account.getAttribute("title"), /可写：任务、文档、Session、项目管理/, `${label}: the full permissions stay in the row's title`);
     assert.equal(await account.getByRole("button", { name: "设置与账号" }).locator("[data-icon=sliders]").count(), 1, `${label}: the settings button is the sliders icon`);
+    // The reader is 你 on the text colour (the drawing's 34px avatar), the logo is the drawing's loop at 34px, the inner rail's icons are 20px.
+    const reader = account.locator("[data-avatar=person]");
+    assert.deepEqual(await reader.evaluate((element: Element) => ({ text: element.textContent, width: element.getBoundingClientRect().width })), { text: "你", width: 34 }, `${label}: the reader's avatar`);
+    assert.equal(await reader.evaluate((element: Element) => getComputedStyle(element).backgroundColor), await tokenColor(page, "--ink"), `${label}: on the text colour`);
+    assert.equal(await rail.locator("a[aria-label='evoLoop 项目列表'] svg").evaluate((element: Element) => `${element.getBoundingClientRect().width}:${element.getAttribute("viewBox")}`), "34:0 0 36 36", `${label}: the logo`);
+    const sectionIcons = await page.locator("aside[aria-label=项目导航] [data-section-icon]").evaluateAll((icons: Element[]) => icons.map(icon => icon.getBoundingClientRect().width));
+    assert.ok(sectionIcons.length > 0 && sectionIcons.every(size => size === 20), `${label}: the inner rail's icons are 20px (${sectionIcons})`);
     assert.deepEqual(errors, []);
     await context.close();
   }
@@ -114,7 +121,9 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     assert.equal(await menu.evaluate((element: Element) => Math.round(element.getBoundingClientRect().width)), 300, "the menu is 300px wide");
     assert.equal(await menu.evaluate((element: Element) => getComputedStyle(element).borderTopLeftRadius), "14px");
     const head = menu.locator("[data-menu-head]");
-    assert.equal(await head.locator("span[aria-hidden=true]").first().evaluate((element: Element) => element.getBoundingClientRect().width), 40, "the head has a 40px avatar");
+    const me = head.locator("[data-avatar=person]");
+    assert.equal(await me.evaluate((element: Element) => element.getBoundingClientRect().width), 36, "the head has a 36px avatar");
+    assert.equal(await me.innerText(), "你", "the reader is 你, as drawn, whatever the account is called");
     assert.match(await head.innerText(), /zhang-reviewer\s*项目管理，工作台改版\s*可写：任务、文档、Session、项目管理/, "the head: name, role with the project, and the full permissions");
     const tiles = await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => {
       const tile = item.querySelector("[data-tone]");

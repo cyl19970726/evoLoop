@@ -3,7 +3,6 @@
 import * as React from "react";
 import { type ReactNode } from "react";
 import { Icon, IconTile, type IconName, type Tone } from "@evoloop/ui";
-import { ChevronRight } from "lucide-react";
 import { api } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { date, href } from "../../shared/ui/shared";
@@ -22,7 +21,7 @@ export function OutcomeBlock({ projectId, outcomes, state }: { projectId: string
   const rows = outcomes.slice(0, priorityLimit);
   if (!rows.length) return <section aria-labelledby="today-outcome" data-overview-block="outcome" data-today-block="outcome"
     className="flex min-w-0 items-center gap-3.5 rounded-xl border border-dashed border-line-strong px-4 py-3.5 compact:px-[18px]">
-    <Icon name="tray" size={40} filled={false} className="shrink-0 text-muted-foreground" />
+    <Icon name="tray" size={44} filled={false} className="shrink-0 text-idle" />
     <div className="min-w-0 flex-1">
       <h2 id="today-outcome" className="text-figure font-semibold text-foreground">结果是否有效</h2>
       {state === "reading" ? <p className={`m-0 mt-0.5 ${muted}`} role="status">正在读取…</p>
@@ -52,7 +51,7 @@ export function OutcomeBlock({ projectId, outcomes, state }: { projectId: string
 export function OrganisationLine({ text, parts, projectId, children }: { text: string; parts?: OrganisationParts | null; projectId?: string; children: ReactNode }) {
   return <details className="group border-t border-border pt-2 text-small" data-overview-block="organisation">
     <summary className="flex cursor-pointer list-none items-center gap-1.5 text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">
-      <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 transition-transform group-open:rotate-90" />{parts && projectId
+      <Icon name="chevron-right" size={14} className="transition-transform group-open:rotate-90" />{parts && projectId
         ? <span>组织自己在处理：{parts.parts.map((part, index) => <React.Fragment key={part.phase}>{index > 0 && " · "}
           {part.count > 0
             ? <a href={`/p/${projectId}/work?phase=${encodeURIComponent(part.phase)}`} data-organisation-phase={part.phase} className="text-primary hover:underline">{part.label} {part.count}</a>

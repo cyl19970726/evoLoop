@@ -12,7 +12,7 @@ import { useDuties } from "../../shared/duties";
 import { taskSteps } from "../../shared/taskSteps";
 import { phaseStatus, taskStateStatus } from "../../shared/taskStatus";
 import { RoleName } from "../../shared/ui/RecordName";
-import { sessionHref } from "../sessions";
+import { agentLook, sessionHref } from "../sessions";
 import { milestoneDetailHref, milestoneName } from "../stages";
 import { assignmentKey, type ReadState } from "./taskFactsPresentation";
 import { latestDeliveryUse, statusChip, taskStepBar, type AssignmentStanding } from "./taskPagePresentation";
@@ -29,7 +29,7 @@ export function TaskFactChips({ projectId, detail, leader, leaderState }: { proj
   const ownership = leader?.stageOwnership;
   const stage = leader?.stage && ownership?.state !== "none" && ownership?.state !== "unassigned" ? leader.stage : null;
   return <div className="flex min-w-0 flex-wrap items-center gap-2" data-task-chips="">
-    <Chip tone={look.tone} icon={<Icon name={look.icon} size={16} />} data-task-chip="state">{status.label}</Chip>
+    <Chip tone={look.tone} icon={<Icon name={look.icon} size={16} spin={look.icon === "progress"} />} data-task-chip="state">{status.label}</Chip>
     <Chip tone={duties.toneOf(task.owner) ?? "ink"} icon={<Icon name="person" size={16} />} data-task-chip="duty"><RoleName projectId={projectId} roleId={task.owner} /></Chip>
     {stage ? <a href={milestoneDetailHref(projectId, stage.stageId)} className="rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]" data-task-chip="milestone">
       <Chip tone="blue" icon={<Icon name="flag" size={16} />} className="max-w-full"><span className="truncate">{milestoneName(stage, stage.deliverable)}</span>
@@ -43,7 +43,7 @@ export function TaskFactChips({ projectId, detail, leader, leaderState }: { proj
  * 承接 → 验收 under the title (design drawing WorkE): who holds the Task, as an agent's avatar in the duty's colour with its name, and who accepts it. Each
  * side is a record: the current assignment, and the acceptor the Task names. A side with no record is an empty seat that says so, never a made-up person.
  */
-export function TaskHandoff({ projectId, detail, from }: { projectId: string; detail: TaskDetail; from?: Parameters<typeof sessionHref>[2] }) {
+export function TaskHandoff({ projectId, detail, from, me }: { projectId: string; detail: TaskDetail; from?: Parameters<typeof sessionHref>[2]; me?: string }) {
   const task = detail.task;
   const duties = useDuties(projectId);
   const assignment = useAssignment(projectId, task.id);
@@ -51,22 +51,24 @@ export function TaskHandoff({ projectId, detail, from }: { projectId: string; de
   const key = held ? assignmentKey(held) : null;
   // The same read (and cache entry) as the relation line above: the agent's own record gives its name.
   const agent = useProjectQuery(projectId, ["session-names", key], signal => readAgent(projectId, key!, signal), { enabled: !!key });
+  // Drawn from the agent's own duty once it is read, from the task's duty until then.
+  const drawn = agent.data ? agentLook(agent.data, duties.toneOf) : duties.lookOf(task.owner);
   const consumer = detail.proposal?.consumer;
   const side = "flex min-w-0 items-center gap-2";
   const words = "flex min-w-0 flex-col leading-(--leading-tight)";
   const cap = "text-caption text-muted-foreground";
   return <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2" data-task-handoff="">
     {key ? <a href={sessionHref(projectId, key, from)} className={`${side} rounded-md outline-none hover:text-primary focus-visible:shadow-[var(--focus-ring)]`} data-handoff-side="holder">
-      <AgentAvatar seed={key} roleSeed={task.owner} tone={duties.toneOf(task.owner)} ground="panel" size={28} />
+      <AgentAvatar glyph={drawn.glyph} tone={drawn.tone} shape={drawn.shape} ground="panel" size={28} />
       <span className={words}><span className={cap}>承接{held?.state === "assigned" ? " · 待确认" : ""}</span>
         <span className="truncate font-semibold">{agent.data ? agentDisplayName(agent.data) : agent.isError ? "智能体（名称暂不可读）" : "智能体（读取名称…）"}</span></span>
     </a> : <span className={side} data-handoff-side="holder">
-      <AvatarPlaceholder size={28} label="承接，还没有" icon={<Icon name="person" />} />
+      <AvatarPlaceholder size={28} label="承接，还没有" glyph="person" />
       <span className={words}><span className={cap}>承接</span><span className="text-text-secondary">{assignment.isError ? "没有读到" : assignment.data === undefined ? "读取中…" : assignment.data?.state === "released" ? "分派已释放" : "还没有智能体承接"}</span></span>
     </span>}
-    <Icon name="arrow-right" size={16} className="shrink-0 text-muted-foreground" />
+    <Icon name="arrow-right" size={20} className="shrink-0 text-idle" />
     <span className={side} data-handoff-side="acceptor">
-      {consumer ? <PersonAvatar name={actorText(consumer)} size={28} /> : <AvatarPlaceholder size={28} label="验收，没有指定" icon={<Icon name="shield-check" />} />}
+      {consumer ? <PersonAvatar name={actorText(consumer)} self={!!me && consumer === me} size={28} /> : <AvatarPlaceholder size={28} label="验收，没有指定" glyph="shield-check" />}
       <span className={words}><span className={cap}>验收</span><span className={consumer ? "truncate font-semibold" : "text-text-secondary"}>{consumer ? actorText(consumer) : "没有指定验收人"}</span></span>
     </span>
   </div>;

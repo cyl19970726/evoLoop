@@ -2,7 +2,7 @@
 // project, sections and the object list, and one work panel with the center column and the right column. The frame is built from
 // @evoloop/ui inside [data-ui]. Pages render in the center; the window scrolls the center.
 import * as React from "react";
-import { Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
+import { Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import {
   CountDot, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSegment, DropdownMenuSegmented, DropdownMenuSeparator, DropdownMenuTrigger,
   Button, Icon, IconButton, IconTile, Logo, Notice, PersonAvatar, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, StatusDot, cn,
@@ -150,7 +150,7 @@ export function AppShell(props: AppShellProps) {
       {/* One tree for every width, switched by CSS at 760px: crossing it restyles the frame in the same frame as the
           viewport change and never remounts the pages (their state and drafts stay). */}
       <header data-ui="" data-shell="mobile-header" className="sticky top-0 z-30 flex h-12 items-center gap-2 border-b border-border bg-sunken/95 pl-2 pr-12 backdrop-blur compact:hidden">
-        <IconButton ref={menuButton} label="打开项目导航" icon={<Menu size={19} />} onClick={() => setDrawer(true)} />
+        <IconButton ref={menuButton} label="打开项目导航" icon={<Menu size={19} strokeWidth={1.7} />} onClick={() => setDrawer(true)} />
         <span className="min-w-0 flex-1 truncate text-heading font-semibold leading-(--leading-tight)" title={props.projectTitle ? `${title} · ${props.projectTitle}` : title}>{title}</span>
         <JumpIconButton />
       </header>
@@ -159,18 +159,18 @@ export function AppShell(props: AppShellProps) {
         {/* `mobile-navigation` marks the drawer as the scroll container the Session list keeps its position in. */}
         <SheetContent side="left" className="mobile-navigation w-[300px] max-w-[85vw] gap-0 bg-sunken p-0" onCloseAutoFocus={drawerCloseFocus}>
           <SheetTitle className="sr-only">项目导航</SheetTitle><SheetDescription className="sr-only">项目、分区与对象列表</SheetDescription>
-          <div className="flex justify-end px-2 pt-2"><SheetClose asChild><IconButton label="关闭导航" icon={<X size={18} />} /></SheetClose></div>
+          <div className="flex justify-end px-2 pt-2"><SheetClose asChild><IconButton label="关闭导航" icon={<Icon name="x" size={18} />} /></SheetClose></div>
           <ContextRail {...railProps} inDrawer />
         </SheetContent>
       </Sheet>
       <div data-shell="frame" data-rail={compact ? "drawer" : railHidden ? "hidden" : "shown"}
         className={cn("block compact:grid compact:min-h-dvh", railHidden ? "compact:grid-cols-[68px_minmax(0,1fr)]" : "compact:grid-cols-[68px_264px_minmax(0,1fr)]")}>
         <nav data-ui="" data-shell="rail" aria-label="空间" className="shell-ground sticky top-0 hidden h-dvh flex-col items-center gap-2 py-4 compact:flex">
-          <a href="/" aria-label="evoLoop 项目列表" className="mb-4 rounded-lg focus-visible:shadow-[var(--focus-ring)]"><Logo size={36} /></a>
+          <a href="/" aria-label="evoLoop 项目列表" className="mb-4 rounded-lg focus-visible:shadow-[var(--focus-ring)]"><Logo size={34} /></a>
           {spaces.map(target => <RailLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={space === target}
             icon={<Icon name={target} size={22} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
           <div className="mt-auto flex flex-col items-center gap-2">
-            <IconButton label={railHidden ? "展开项目导航" : "收起项目导航"} aria-expanded={!railHidden} icon={railHidden ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />} onClick={toggleRail} />
+            <IconButton label={railHidden ? "展开项目导航" : "收起项目导航"} aria-expanded={!railHidden} icon={railHidden ? <PanelLeftOpen size={18} strokeWidth={1.7} /> : <PanelLeftClose size={18} strokeWidth={1.7} />} onClick={toggleRail} />
           </div>
         </nav>
         {!railHidden && <div className="sticky top-0 hidden h-dvh compact:block"><ContextRail {...railProps} /></div>}
@@ -268,7 +268,7 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
     {/* 今天's rail ends with 团队现在: who runs and whether anyone waits for the reader, leading to 统筹安排. */}
     {space === "today" && <div data-ui="" className="pl-2 pt-2"><TeamNowCard projectId={projectId} token={props.token} onNavigate={props.onNavigate} /></div>}
     <div data-ui="" data-account-row="" className="mt-2 flex items-center gap-2.5 border-t border-border pl-2 pt-3" title={`${props.actor}，${permissionText(props.permissions)}`}>
-      <PersonAvatar name={props.actor} size={34} />
+      <PersonAvatar name={props.actor} self size={34} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-semibold leading-(--leading-tight)">{props.actor}</span>
         <span className="truncate text-caption text-muted-foreground" data-account-role="">{roleText(props.permissions)}</span>
@@ -294,7 +294,7 @@ function NavLink({ item, route, projectId, onNavigate, count, hint }: { item: Na
   return <a href={href(projectId, item.section)} onClick={onNavigate} aria-current={current ? "page" : undefined} aria-describedby={total ? totalId : undefined}
     className={cn("selected-mark flex items-center gap-2.5 rounded-md px-3 py-2 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
       current && "bg-accent font-semibold text-foreground hover:bg-accent")}>
-    {item.icon && <Icon name={item.icon} size={18} filled={current} className="shrink-0" data-section-icon={item.section} />}
+    {item.icon && <Icon name={item.icon} size={20} filled={current} className="shrink-0" data-section-icon={item.section} />}
     <span className="min-w-0 flex-1 truncate">{item.label}</span>
     {hint && <span className="shrink-0 text-caption font-normal text-warning" title={hint.label} data-section-hint={item.section}><span aria-hidden="true">{hint.text}</span><span className="sr-only">，{hint.label}</span></span>}
     {total && <span className="shrink-0 font-numeric text-label font-medium tabular-nums text-muted-foreground" title={total.label} data-section-count={item.section}>
@@ -328,7 +328,9 @@ const accountMenuTiles: Partial<Record<Section, { icon: IconName; tone: Tone }>>
   settings: { icon: "sliders", tone: "blue" }, runtime: { icon: "plug", tone: "teal" },
   connectors: { icon: "chats", tone: "green" }, collaboration: { icon: "receipt", tone: "violet" },
 };
-const menuTile = (icon: IconName, tone: Tone) => <IconTile tone={tone} size={28} icon={<Icon name={icon} size={18} />} />;
+// The menu's tiles tint towards the menu's own surface (the drawing mixes with --card), and 切换项目 is the muted grey, not the idle one.
+const menuTile = (icon: IconName, tone: Tone, color?: string) => <IconTile tone={tone} size={28} icon={<Icon name={icon} size={18} />}
+  style={{ ...color ? { "--tone": color } : {}, backgroundColor: "color-mix(in srgb, var(--tone) 18%, var(--surface-raised))" } as React.CSSProperties} />;
 /** A row of the settings menu: about 44px, the tile, the name, and what the data says at the end of the row. */
 const menuRow = "min-h-11 gap-2.5 px-2 py-1 text-small [&_svg]:size-[18px]";
 const menuEnd = "ml-auto min-w-0 pl-2 text-right text-caption text-muted-foreground";
@@ -374,7 +376,7 @@ function AccountMenu({ route, projectId, projectTitle, actor, permissions, logou
     <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
     <DropdownMenuContent align="end" side="top" className="w-[300px] max-w-[calc(100vw-16px)]" data-settings-menu="">
       <DropdownMenuLabel className="flex items-center gap-2.5 px-2 py-2.5 text-text-secondary" data-menu-head="">
-        <PersonAvatar name={actor} size={40} />
+        <PersonAvatar name={actor} self size={36} />
         <span className="flex min-w-0 flex-col leading-(--leading-tight)">
           <span className="truncate text-small font-semibold text-foreground">{actor}</span>
           <span className="truncate">{roleText(permissions)}{projectTitle ? `，${projectTitle}` : ""}</span>
@@ -392,7 +394,7 @@ function AccountMenu({ route, projectId, projectTitle, actor, permissions, logou
       <DropdownMenuSeparator className="mx-2" />
       <ThemeChoice />
       <DropdownMenuSeparator className="mx-2" />
-      <DropdownMenuItem className={menuRow} onSelect={() => navigate("/")}>{menuTile("swap", "idle")}切换项目</DropdownMenuItem>
+      <DropdownMenuItem className={menuRow} onSelect={() => navigate("/")}>{menuTile("swap", "idle", "var(--text-muted)")}切换项目</DropdownMenuItem>
       <DropdownMenuItem className={menuRow} onSelect={logout}>{menuTile("sign-out", "rose")}退出</DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>;

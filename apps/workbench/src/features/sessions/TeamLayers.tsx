@@ -2,7 +2,7 @@
 // as three fixed positions, and the business layer as one table with a row per agent. Each figure is a reading the page made: a part that was not read is
 // drawn dashed and said in words.
 import { useEffect, useState, type ReactNode } from "react";
-import { AgentAvatar, AvatarPlaceholder, Button, Chip, Icon, IconButton, Meter, StackedBar, cn, toneColor, type Tone } from "@evoloop/ui";
+import { AgentAvatar, AvatarPlaceholder, Button, Chip, Icon, IconButton, Meter, StackedBar, cn, toneColor, type IconName, type Tone } from "@evoloop/ui";
 import type { UsageOverview } from "@evoloop/contracts";
 import type { ObservedSession, SessionDirectory } from "@evoloop/contracts/session-observation";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
@@ -73,10 +73,11 @@ export function NowCards({ projectId, sessions, status, duties, usage, attention
   </div>;
 }
 
-function StateChip({ session, status }: { session: ObservedSession; status: AgentStatusOf }) {
+function StateChip({ session, status, still = false }: { session: ObservedSession; status: AgentStatusOf; still?: boolean }) {
   const chip = stateChipOf(status.statusOf(session).kind);
+  // The table's chips are still, as the drawing draws them; only the Leader card's 运行中 carries the pulse.
   // One width for every state, so the column reads as one band of colour down the table (the drawing's 84px chips).
-  return <Chip tone={chip.tone} live={chip.live} title={status.rowStatusOf(session).text} data-agent-state={chip.label} className="min-w-[4.25rem] justify-center">{chip.label}</Chip>;
+  return <Chip tone={chip.tone} live={chip.live && !still} title={status.rowStatusOf(session).text} data-agent-state={chip.label} className="min-w-[4.25rem] justify-center">{chip.label}</Chip>;
 }
 
 function Doing({ projectId, line, from, empty }: { projectId: string; line: DoingLine | null; from: ReturnFrom; empty: string }) {
@@ -104,10 +105,10 @@ function Slot({ empty = false, children }: { empty?: boolean; children: ReactNod
     data-system-slot={empty ? "empty" : "held"}>{children}</li>;
 }
 
-function EmptySlot({ name, state, purpose, note, icon, warn = false }: { name: string; state: string; purpose: string; note: string; icon: ReactNode; warn?: boolean }) {
+function EmptySlot({ name, state, purpose, note, glyph, warn = false }: { name: string; state: string; purpose: string; note: string; glyph: IconName; warn?: boolean }) {
   return <Slot empty>
     <span className="flex min-w-0 items-center gap-2.5">
-      <AvatarPlaceholder shape="square" size={36} label={`${name}，${state}`} icon={icon} />
+      <AvatarPlaceholder size={36} label={`${name}，${state}`} glyph={glyph} />
       <span className="min-w-0 flex-1 truncate text-label font-semibold text-foreground">{name}</span>
       <Chip tone="idle">{state}</Chip>
     </span>
@@ -128,7 +129,7 @@ function HeldSlot({ row, leader, ...props }: LayerProps & { row: ArrangementRow;
   const held = heldCount(row, tasks);
   return <Slot>
     <span className="flex min-w-0 items-center gap-2.5">
-      <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape="square" presence={presenceOf(kind)} ground="card" size={36} />
+      <AgentAvatar glyph={look.glyph} tone={look.tone} shape="square" presence={presenceOf(kind)} ground="card" size={36} />
       <span className="flex min-w-0 flex-1 flex-col">
         <a href={sessionHref(projectId, session.key, from)} className={cn(link, "truncate text-label font-semibold text-foreground")} title={name}>{name}</a>
         {role && role.title !== name && <span className={cn(muted, "truncate")} title={role.title}>{role.title}</span>}
@@ -161,13 +162,13 @@ export function SystemLayer(props: LayerProps & { rows: readonly ArrangementRow[
     <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))] gap-3.5 p-0">
       {slots.leader ? <HeldSlot {...props} row={rowOf(slots.leader)} leader />
         : <EmptySlot name="Leader" state={props.directoryComplete ? "未读到" : "待核对"} purpose={slotPurpose.leader}
-          note={props.directoryComplete ? "目录里没有读到 Leader 职责的智能体" : "智能体目录没有读全，暂不能判断"} icon={<Icon name="flag" />} warn={props.directoryComplete} />}
+          note={props.directoryComplete ? "目录里没有读到 Leader 职责的智能体" : "智能体目录没有读全，暂不能判断"} glyph="leader" warn={props.directoryComplete} />}
       {slots.others.map(session => <HeldSlot key={session.key} {...props} row={rowOf(session)} leader={false} />)}
       {/* What was read is only that the directory lists no other system-layer agent; whether anyone writes the daily brief is not read here, so it is not said. */}
       {!slots.others.length && (props.directoryComplete
-        ? <EmptySlot name="复盘" state="未配置" purpose={slotPurpose.review} note="智能体目录里没有做复盘的智能体" icon={<Icon name="history" />} />
-        : <EmptySlot name="复盘" state="待核对" purpose={slotPurpose.review} note="智能体目录没有读全，暂不能判断" icon={<Icon name="history" />} />)}
-      <EmptySlot name="需求" state="在工作台外" purpose={slotPurpose.requirement} note="在工作台外的对话里进行" icon={<Icon name="message" />} />
+        ? <EmptySlot name="复盘" state="未配置" purpose={slotPurpose.review} note="智能体目录里没有做复盘的智能体" glyph="replay" />
+        : <EmptySlot name="复盘" state="待核对" purpose={slotPurpose.review} note="智能体目录没有读全，暂不能判断" glyph="replay" />)}
+      <EmptySlot name="需求" state="在工作台外" purpose={slotPurpose.requirement} note="在工作台外的对话里进行" glyph="message" />
     </ul>
   </section>;
 }
@@ -214,17 +215,17 @@ function BusinessRow({ row, usage, most, all, ...props }: LayerProps & { row: Ar
   return <li className="arrangement-row min-w-0 border-t border-border first:border-t-0" data-agent-row={session.key}>
     <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-2.5 @2xl:min-h-[54px] @2xl:gap-x-3.5 @2xl:py-1.5", columns)}>
       <span className="flex min-w-0 items-center gap-2.5">
-        <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} presence={presenceOf(kind)} ground="panel" size={28} />
+        <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(kind)} ground="panel" size={28} />
         <span className="flex min-w-0 flex-col">
           <a href={sessionHref(projectId, session.key, from)} className={cn(link, "truncate text-small font-semibold text-foreground")} title={name}>{name}</a>
           {roles !== name && <span className={cn(muted, "truncate")} title={roles}>{roles}</span>}
         </span>
       </span>
-      <span className="justify-self-end @2xl:order-last @2xl:hidden"><StateChip session={session} status={status} /></span>
+      <span className="justify-self-end @2xl:order-last @2xl:hidden"><StateChip session={session} status={status} still /></span>
       <span className="col-span-2 min-w-0 @2xl:col-span-1" data-agent-doing=""><Doing projectId={projectId} line={line} from={from} empty={emptyDoing(tasks)} /></span>
       <span className="min-w-0"><UsageCell tokens={tokens} most={most} name={name} unread={unread} /></span>
       <span className="flex justify-self-end @2xl:justify-self-start"><TrialChip session={session} duties={duties} /></span>
-      <span className="hidden @2xl:flex"><StateChip session={session} status={status} /></span>
+      <span className="hidden @2xl:flex"><StateChip session={session} status={status} still /></span>
       <span className="col-span-2 flex justify-end @2xl:col-span-1">
         {held > 0 && <IconButton compact label={`${open ? "收起" : "展开"}${name}的安排`} aria-expanded={open} icon={<Icon name="chevrons-vertical" size={16} />} onClick={() => setOpen(value => !value)} data-agent-detail-toggle="" />}
       </span>

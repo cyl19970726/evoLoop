@@ -171,7 +171,7 @@ export function doingLine(row: Pick<ArrangementRow, "running" | "assigned" | "qu
   const held = row.running.length + row.assigned.length + row.queued.length;
   const first = tasksRead ? row.running[0] ?? null : null;
   if (first) return { icon: "progress", tone: "running", phase: row.running.length > 1 ? `同时做 ${row.running.length} 项` : "进行中", text: first.title, taskId: first.taskId, more: held - 1 };
-  if (kind === "waiting") return { icon: "message-question", tone: "waiting", phase: "等你回复", text: "在等你回一个问题", taskId: null, more: tasksRead ? held : 0 };
+  if (kind === "waiting") return { icon: "message", tone: "waiting", phase: "等你回复", text: "在等你回一个问题", taskId: null, more: tasksRead ? held : 0 };
   if (kind === "replying") return { icon: "message", tone: "running", phase: "进行中", text: "在回复消息", taskId: null, more: tasksRead ? held : 0 };
   const next = tasksRead ? row.assigned[0] ?? null : null;
   if (next) {

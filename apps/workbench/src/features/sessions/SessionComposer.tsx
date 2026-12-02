@@ -18,6 +18,8 @@ import { commandDrafts, useCommand, type MutationContext } from "../../shared/co
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
 import { errorText } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
+import { useDuties } from "../../shared/duties";
+import { agentLook } from "./agentLook";
 import { roleClient } from "../../shared/roleClient";
 import { sessionClient } from "../../shared/sessionClient";
 import type { SubmissionOutcome } from "../../shared/submissionOutcome";
@@ -161,12 +163,14 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     if (!Array.isArray(page.items)) throw new Error("智能体目录响应不完整");
     return page;
   }, { enabled: menu?.kind === "mention" || picked.length > 0 });
-  const agents: Agent[] = mentionCandidates(directory.data?.items ?? [], session.key).map(({ item, name }) => ({
+  // Each candidate drawn as the team space draws it (agentLook); the duties are the read the agent's page already holds.
+  const duties = useDuties(projectId, menu?.kind === "mention" || picked.length > 0);
+  const agents: Agent[] = mentionCandidates(directory.data?.items ?? [], session.key).map(({ item, name }) => { const look = agentLook(item, duties.toneOf); return {
     id: item.key, name, target: item.target, state: agentStatusLabel(item),
     // A copy is saved as an ordinary message to that agent and handled in its order: never promised as delivered now.
     delivery: "queued", system: item.roles.length > 0 && item.roles.every(role => role.roleClass === "system"),
-    avatar: <AgentAvatar seed={item.key} roleSeed={item.roles[0]?.id ?? item.title} size={28} />,
-  }));
+    avatar: <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="card" size={28} />,
+  }; });
   // The commands are always listed; one that cannot be used now says why. A role without skills (a Codex role may have none) still gets
   // this menu, so typing / never answers with nothing.
   const queuedLast = queued.at(-1);

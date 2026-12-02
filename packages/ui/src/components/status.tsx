@@ -1,21 +1,22 @@
 import * as React from "react";
-import { Check, CircleHelp, Clock, LoaderCircle, TriangleAlert, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/cn";
+import { Icon, type IconName } from "./icon";
 
 /** The status table in docs/frontend/foundations.md. Business states map onto these tones in the workbench's shared layer. */
 export type StatusTone = "progress" | "done" | "waiting" | "blocked" | "idle" | "unknown" | "history";
 
 // A status is a small icon (or a dot) in the status hue followed by plain text: no filled capsule. Colour never carries the meaning alone.
-// Running keeps its own blue (--running), apart from the green of links; done is neutral grey.
-const tones: Record<StatusTone, { iconClass: string; Icon?: LucideIcon; spin?: boolean; hollow?: boolean }> = {
-  progress: { iconClass: "text-running", Icon: LoaderCircle, spin: true },
-  done: { iconClass: "text-done", Icon: Check },
-  waiting: { iconClass: "text-warning", Icon: Clock },
-  blocked: { iconClass: "text-destructive", Icon: TriangleAlert },
+// Running keeps its own blue (--running), apart from the green of links; done is neutral grey. The marks are the canvas's own icons with the 2.4 line
+// of its small status marks, so a row's state and the figures around it are drawn with one hand.
+const tones: Record<StatusTone, { iconClass: string; icon?: IconName; spin?: boolean; hollow?: boolean }> = {
+  progress: { iconClass: "text-running", icon: "progress", spin: true },
+  done: { iconClass: "text-done", icon: "check" },
+  waiting: { iconClass: "text-warning", icon: "clock" },
+  blocked: { iconClass: "text-destructive", icon: "warning" },
   // 待办: a hollow dot, so it is not mistaken for 完成.
   idle: { iconClass: "text-text-secondary", hollow: true },
   // 未知: a question mark.
-  unknown: { iconClass: "text-muted-foreground", Icon: CircleHelp },
+  unknown: { iconClass: "text-muted-foreground", icon: "help" },
   history: { iconClass: "text-muted-foreground", hollow: true },
 };
 
@@ -28,10 +29,10 @@ export interface StatusTagProps extends React.HTMLAttributes<HTMLSpanElement> {
 }
 
 export function StatusTag({ tone, label, detail, className, ...props }: StatusTagProps) {
-  const { iconClass, Icon, spin, hollow } = tones[tone];
+  const { iconClass, icon, spin, hollow } = tones[tone];
   return (
     <span className={cn("inline-flex max-w-full items-center gap-1 py-0.5 text-caption font-medium leading-(--leading-body) text-text-secondary", className)} data-tone={tone} {...props}>
-      {Icon && <Icon aria-hidden="true" className={cn("size-3 shrink-0", iconClass, spin && "animate-spin motion-reduce:animate-none")} />}
+      {icon && <Icon name={icon} size={12} strokeWidth={2.4} spin={spin} className={iconClass} />}
       {hollow && <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full border border-current", iconClass)} />}
       <span className="truncate">{detail ? `${label} · ${detail}` : label}</span>
     </span>

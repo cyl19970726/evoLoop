@@ -23,6 +23,11 @@ const shapes = {
     fill: <path d="M7 17a5 5 0 0 1 10 0Z" />,
     line: <path d="M3.5 17h17M7 17a5 5 0 0 1 10 0M12 6.5V9M5.3 10.3l1.7 1.7M18.7 10.3 17 12M8.5 20.5h7" />,
   },
+  // 今天 as a row of the inner rail: the same sunrise without the two rays, which belong to the space's own icon.
+  "today-plain": {
+    fill: <path d="M7 17a5 5 0 0 1 10 0Z" />,
+    line: <path d="M3.5 17h17M7 17a5 5 0 0 1 10 0M12 6.5V9M8.5 20.5h7" />,
+  },
   work: {
     fill: <rect x="4" y="4" width="16" height="16" rx="4" />,
     line: <><rect x="4" y="4" width="16" height="16" rx="4" /><path d="m8 10.2 1.7 1.7L13 8.6M8 15.5h8" /></>,
@@ -37,6 +42,8 @@ const shapes = {
   grid: { line: <><rect x="4" y="4" width="7" height="7" rx="2" /><rect x="13" y="4" width="7" height="7" rx="2" /><rect x="4" y="13" width="7" height="7" rx="2" /><rect x="13" y="13" width="7" height="7" rx="2" /></> },
   "id-card": { line: <><rect x="4" y="5" width="16" height="14" rx="3" /><circle cx="9.5" cy="11" r="2" /><path d="M6.5 16c.6-1.4 1.7-2 3-2s2.4.6 3 2M15 10h3M15 13.5h3" /></> },
   history: { line: <path d="M5 12a7 7 0 1 0 2.3-5.2M5 5v3.5h3.5M12 8.5V12l2.5 1.5" /> },
+  // The 复盘 seat in an avatar: the same turn back without the clock hands, which a 16px figure cannot hold.
+  replay: { line: <path d="M5 12a7 7 0 1 0 2.3-5.2M5 5v3.5h3.5" /> },
   document: { line: <path d="M7 4h7l4 4v12H7zM14 4v4h4M10 13h5M10 16.5h5" /> },
   file: { line: <path d="M7 4h7l4 4v12H7zM14 4v4h4" /> },
   calendar: { line: <><rect x="4" y="5.5" width="16" height="14.5" rx="3" /><path d="M4 10.5h16M8.5 3.5v4M15.5 3.5v4M12 13.5v2.5l1.8 1" /></> },
@@ -60,6 +67,8 @@ const shapes = {
   trend: { line: <><path d="M4 18l5-6 4 3 7-9" /><path d="M15 6h5v5" /></> },
   compass: { line: <><circle cx="12" cy="12" r="8" /><path d="m15 9-2 4.5-4 1.5 2-4.5z" /></> },
   flag: { line: <path d="M6 20.5V4.5M6 5h11l-2.5 3.5L17 12H6" /> },
+  // Leader's figure in an avatar: the flag with its pole one unit in, so it sits in the middle of the square.
+  leader: { line: <path d="M7 20.5V4.5M7 5h10l-2.5 3.5L17 12H7" /> },
   target: { line: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4" /><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" /></> },
   checkbox: { line: <><rect x="4" y="4" width="16" height="16" rx="4" /><path d="m8.5 12 2.5 2.5 4.5-5" /></> },
   next: { line: <path d="M5 6v6a3 3 0 0 0 3 3h10M14 11l4 4-4 4" /> },

@@ -74,8 +74,8 @@ export interface TimeMark {
   /** Draw the dot without its date, where dates would run into each other. */
   hideLabel?: boolean | undefined;
   /**
-   * What is wrong with it, in a few words, for example 没人在推. The mark is then a square instead of a circle, so the meaning
-   * does not rest on its colour, and the words are added to the axis's spoken name after the mark's date.
+   * What is wrong with it, in a few words, for example 没人在推. The mark stays the hollow circle the drawing gives every date (the caller colours
+   * it amber); the words are added to the axis's spoken name after the mark's date, and the milestone's row says them in text.
    */
   flagged?: string | undefined;
 }
@@ -124,7 +124,7 @@ export function TimeAxis({ start, end, marks, label, today, todayLabel = "今天
         <span key={index} data-mark={item.current ? "current" : "date"} data-flagged={item.flagged ? "" : undefined} style={toneStyle(item.tone ?? "blue", { left: left(item.at) })}
           className={cn(mark, "font-numeric font-semibold", compact ? "text-caption" : "text-small", item.current ? "text-foreground" : "text-text-secondary")}>
           <span className={cn(text, item.hideLabel && "invisible")}>{item.label}</span>
-          <span className={cn("box-border", item.flagged ? "rounded-(--radius-unit)" : "rounded-full", item.current
+          <span className={cn("box-border rounded-full", item.current
             ? cn("tone-fill glow-current -mt-0.5", compact ? "size-3.5" : "size-4")
             : cn("ground-fill tone-edge border-[3px]", compact ? "size-2.5" : "size-3"))} />
         </span>

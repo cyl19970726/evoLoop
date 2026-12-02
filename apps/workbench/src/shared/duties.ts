@@ -3,7 +3,8 @@
 // The colours are handed out in the order the duties were created, so adding a duty never recolours the others; only the business layer takes a role
 // colour, Leader stands on the text colour (`ink`). A duty this read does not know (not read yet, or the read failed) gets no colour of its own from here.
 import type { RoleRecord } from "@evoloop/contracts/roles";
-import { roleToneAt, roleToneFor, type RoleTone } from "@evoloop/ui";
+import { roleToneAt, roleToneFor, type AvatarShape, type IconName, type RoleTone } from "@evoloop/ui";
+import { dutyGlyph } from "./dutyGlyph";
 import { useProjectQuery } from "./query";
 import { roleClient } from "./roleClient";
 
@@ -128,6 +129,10 @@ export interface Duties {
   /** What is shown is an earlier answer: the reread failed. */
   stale: boolean;
   toneOf: ToneOfDuty;
+  /** The figure an avatar of this duty carries (what kind of work it does); a person while the duties are not read or the duty is not among them. */
+  glyphOf(roleId: string | null | undefined): IconName;
+  /** How an avatar draws an agent known only by its duty (a task's owner): the duty's colour, its figure, a square for a system duty. */
+  lookOf(roleId: string | null | undefined): { tone: DutyTone | undefined; glyph: IconName; shape: AvatarShape };
   byId(roleId: string | null | undefined): RoleRecord | null;
   reread(): void;
 }
@@ -138,10 +143,16 @@ export function useDuties(projectId: string, enabled = true): Duties {
   const roles = read.data ?? null;
   const tones = roles ? dutyTones(roles) : null;
   const index = roles ? new Map(roles.map(role => [role.id, role] as const)) : null;
+  // A duty the read does not list (an agent bound to a duty of another page of history) still gets a stable colour once the read is in.
+  const toneOf: ToneOfDuty = roleId => !roleId || !tones ? undefined : tones.get(roleId) ?? roleToneFor(roleId);
   return {
     roles, failed: read.isError && !roles, stale: read.isError && !!roles,
-    // A duty the read does not list (an agent bound to a duty of another page of history) still gets a stable colour once the read is in.
-    toneOf: roleId => !roleId || !tones ? undefined : tones.get(roleId) ?? roleToneFor(roleId),
+    toneOf,
+    glyphOf: roleId => dutyGlyph(roleId && index ? index.get(roleId)?.proposal : null),
+    lookOf: roleId => {
+      const role = roleId && index ? index.get(roleId) : undefined;
+      return { tone: toneOf(roleId), glyph: dutyGlyph(role?.proposal), shape: role?.proposal.roleClass === "system" ? "square" : "circle" };
+    },
     byId: roleId => roleId && index ? index.get(roleId) ?? null : null,
     reread: () => { void read.refetch(); },
   };

@@ -47,7 +47,8 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   const holderSide = handoff.locator('a[data-handoff-side="holder"]');
   await holderSide.getByText("前端实现").waitFor();
   assert.match(await holderSide.getAttribute("href") ?? "", /\/sessions\?session=/);
-  assert.equal(await holderSide.locator("svg[data-shape]").count(), 1, "the holder is drawn as an agent, in its duty's colour");
+  assert.equal(await holderSide.locator("[data-avatar=agent][data-tone]").count(), 1, "the holder is drawn as an agent, in its duty's colour");
+  assert.equal(await handoff.locator('[data-icon="arrow-right"]').evaluate((arrow: Element) => arrow.getBoundingClientRect().width), 20, "a 20px arrow between the two sides");
   assert.match((await handoff.locator('[data-handoff-side="acceptor"]').innerText()).replace(/\s+/g, " "), /^验收 /);
   const steps = main.locator("[data-task-steps]");
   await page.waitForFunction(() => document.querySelector("[data-task-steps]")?.getAttribute("data-task-steps") === "3");
@@ -72,7 +73,8 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   const holder = facts.getByRole("region", { name: "承接智能体" });
   await holder.locator("[data-task-agent] [data-agent-state]").waitFor();
   assert.match(await holder.innerText(), /前端实现/);
-  assert.equal(await holder.locator('[data-avatar], svg').count() > 0, true);
+  assert.equal(await holder.locator("[data-avatar=agent]").evaluate((avatar: HTMLElement) => avatar.getBoundingClientRect().width), 36, "36px on the right column, as drawn");
+  assert.equal(await holder.locator("[data-avatar=agent] [data-presence]").count(), 0, "no state dot: the chip beside the name says the state");
   const milestone = facts.locator("[data-task-milestone]");
   // The fixture's milestone has a due date (12-02): the card names it and draws the track; the dated cases with exact days are (c) and (c2) below.
   await milestone.getByText(/定下$/).waitFor(); // the day it was set comes from the stage records, read after the task's own facts

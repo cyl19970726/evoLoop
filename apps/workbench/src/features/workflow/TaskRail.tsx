@@ -5,7 +5,7 @@
 // task in the center.
 import React from "react";
 import type { Task } from "@evoloop/contracts";
-import { ListFilter, RefreshCw, Search } from "lucide-react";
+import { ListFilter } from "lucide-react";
 import { Button, Chip, CollapsibleRow, EmptyState, ErrorState, Icon, IconButton, Input, ListRow, LoadingState, Notice, RefreshingIndicator, Select, cn } from "@evoloop/ui";
 import type { Duties } from "../../shared/duties";
 import { rowStatus } from "../../shared/taskStatus";
@@ -111,7 +111,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
       <ListRow href={linkFor(task.id)} selected={task.id === selectedId} title={<span title={title}>{title}</span>}
         leading={<span title={status.label} className={cn("flex", glyph.className)}><Icon name={glyph.icon} size={16} strokeWidth={2.4} label={status.label} /></span>}
         meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
-          {mark?.kind === "attention" && <Chip tone="waiting" icon={<Icon name="shield-check" />} data-row-chip="attention">{mark.text}</Chip>}
+          {mark?.kind === "attention" && <Chip tone={mark.text === "等你验收" ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
           {mark?.kind === "due" && <Chip tone={dutyTone} title={`${mark.name}，到期日 ${mark.title}`} data-row-chip="due"><span className="font-numeric tabular-nums">{mark.text}</span></Chip>}
           {mark?.kind === "outside" && <span className="shrink-0" data-row-outside="">{mark.text}</span>}
           {duty && <span className="min-w-0 truncate" data-row-duty="">{duty}</span>}
@@ -127,9 +127,9 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
       <h2 className="flex-1 text-label font-semibold text-foreground"><span className="sr-only">任务列表 · </span>{list.loading ? "读取中…" : `${list.visible.length} 项`}</h2>
       {list.checking && <RefreshingIndicator label="正在核对" />}
       {/* Closing either one also puts it back to its default (the label says so), so nothing stays on behind a closed control. */}
-      <IconButton compact label={searchOpen ? view.query ? "清除搜索并收起" : "收起搜索" : "展开搜索"} aria-expanded={searchOpen} data-rail-tool="search" icon={<Search size={15} />}
+      <IconButton compact label={searchOpen ? view.query ? "清除搜索并收起" : "收起搜索" : "展开搜索"} aria-expanded={searchOpen} data-rail-tool="search" icon={<Icon name="search" size={15} />}
         className={cn(searchOpen && "text-foreground")} onClick={() => { if (view.query) onView({ query: "" }); focusSearch.current = !searchOpen; setSearchShown(!searchOpen); }} />
-      <IconButton compact label={moreOpen ? narrowed ? "清除筛选与排序并收起" : "收起筛选与排序" : "筛选与排序"} aria-expanded={moreOpen} data-rail-tool="filters" icon={<ListFilter size={15} />}
+      <IconButton compact label={moreOpen ? narrowed ? "清除筛选与排序并收起" : "收起筛选与排序" : "筛选与排序"} aria-expanded={moreOpen} data-rail-tool="filters" icon={<ListFilter size={15} strokeWidth={1.7} />}
         className={cn(moreOpen && "text-foreground")} onClick={() => {
           // Going back to 未完成 from another state would bring a phase or milestone left in the address into force without a word (they are
           // ignored while another state is chosen, and the rail has no mark for a phase): clear them with it, as the state select itself does.
@@ -137,7 +137,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
             ...(view.filter !== defaultTaskListView.filter ? { phase: "", milestone: "" } : {}) });
           setMoreShown(!moreOpen);
         }} />
-      <IconButton compact label="重新读取列表" icon={<RefreshCw size={15} />} onClick={list.reread} />
+      <IconButton compact label="重新读取列表" icon={<Icon name="refresh" size={15} />} onClick={list.reread} />
     </div>
     {searchOpen && <Input type="search" aria-label="搜索任务" placeholder="搜索标题或负责职责…" value={view.query} autoFocus={focusSearch.current} onChange={event => onView({ query: event.target.value })} className="h-8 text-label max-compact:text-body" />}
     {/* 任务范围 as a segmented control (the drawing's `.seg`): the two scopes the address keeps (`scope=mine`). */}
