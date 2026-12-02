@@ -12,6 +12,9 @@ import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+// The browser to drive: the same variable as every other browser test (none downloads a browser).
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const shots = process.env.EVOLOOP_DISCUSSIONS_SCREENSHOT_DIR;
 const skip = !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE";
@@ -102,7 +105,8 @@ function fixture(start: { status: string; version: number; head: number; registe
     }
     if (path.startsWith("/api/")) {
       let value: unknown = { items: [], nextCursor: null };
-      if (path === "/api/session") value = { principal: { actorId: "owner", projectIds: [projectId], permissions: state.permissions }, capabilities: {} };
+      // A person: registering a decision needs a human identity (or an explicit decision grant) besides the task class (hasDecisionAuthority).
+      if (path === "/api/session") value = { principal: { actorId: "owner", identityKind: "human", projectIds: [projectId], permissions: state.permissions }, capabilities: {} };
       else if (path === root) value = { id: projectId, title: "分工讨论回归项目", createdAt: stamp };
       else if (path === `${root}/goals`) value = { items: [goal], nextCursor: null };
       else if (path === `${root}/stages`) value = [stage];
@@ -132,7 +136,7 @@ function fixture(start: { status: string; version: number; head: number; registe
       else if (path === `${root}/session-work`) value = { items: [], nextCursor: null, observationCursor: "cursor-1", metadata: meta,
         totals: { current: 0, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: 0, unclassifiedSessions: 0 } };
       else if (path === `${root}/session-work/changes`) value = { items: [], nextCursor: "cursor-1", hasMore: false, resetRequired: false, metadata: meta };
-      else if (path === `${root}/session-work/${encodeURIComponent(sessionKey)}`) value = { session: { key: sessionKey, aliases: [], title: "frontend-thread", profile: { displayName: "前端智能体" } } };
+      else if (path === `${root}/session-work/${encodeURIComponent(sessionKey)}`) value = { session: { key: sessionKey, target: { kind: "owned", sessionId: id(20) }, aliases: [], title: "frontend-thread", profile: { displayName: "前端智能体" } } }; // the page refuses a snapshot without its target
       else if (path === `${root}/orchestration/status`) value = { state: "active", running: false, busy: false, faults: [], lastError: null };
       else if ([`${root}/runtime/sessions`, `${root}/runtime/runs`, `${root}/resident-queues`, `${root}/impacts`].includes(path)) value = [];
       json(value); return;
@@ -151,7 +155,7 @@ async function open(t: TestContext, server: ReturnType<typeof createServer>) {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE }); t.after(() => browser.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const login = async (path: string) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
     const page = await context.newPage();
@@ -252,7 +256,7 @@ test("分工讨论 lists, reads, records a handoff, a decision and a link, and p
   await prepareForm.waitFor();
   await prepareForm.getByLabel("交接包标题").fill("知识空间分工");
   await prepareForm.getByLabel("固定目标").selectOption(id(1));
-  await prepareForm.getByLabel("关联阶段（可选）").selectOption(id(2));
+  await prepareForm.getByLabel("关联里程碑（可选）").selectOption(id(2));
   await prepareForm.getByLabel("关联任务（可选）").selectOption(id(3));
   await prepareForm.getByLabel("团队空间需求").check();
   await prepareForm.getByLabel("本次要讨论的问题").fill("知识空间由谁接手？");
@@ -389,7 +393,7 @@ test("分工讨论 shows only the writes the identity may make, and says 无法�
   const { login } = await open(t, server);
   const reader = await login(`/p/${projectId}/discussions`);
   await reader.center.getByText("原文已核对").first().waitFor();
-  await reader.center.getByText("当前身份没有写入权限，不能登记承接观察。").waitFor();
+  await reader.center.getByText("当前身份没有任务写入权限，不能登记承接观察。").waitFor();
   assert.equal(await reader.center.getByRole("button", { name: "登记承接观察" }).count(), 0);
   assert.equal(await reader.page.getByRole("link", { name: "准备讨论" }).count(), 0, "no prepare entry without write permission");
   state.discussion.status = "handed_off";

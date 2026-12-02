@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Info, Slash, Sparkles, Square } from "lucide-react";
 import { cn } from "../lib/cn";
+import { Button } from "./button";
 import { Icon } from "./icon";
 
 /* The agent page composer. Enter sends; while a turn runs the message is queued (or added to the turn where the
@@ -96,8 +97,8 @@ export interface ComposerProps {
   meta?: React.ReactNode | undefined;
   /**
    * Plain hints (the model, context use, keys) for a page whose drawing has no line under the box: from 760px wide they take no room (laid over the
-   * space below the composer) and show while the composer holds the focus, so showing them never moves a button under a click; a screen reader reads
-   * them in place. Narrower, they stay in the flow.
+   * space below the composer) and show while the composer holds the focus, so showing them never moves a button under a click. Narrower (a phone,
+   * with no Esc key and little height) they are not shown. A screen reader reads them in place either way.
    */
   hints?: React.ReactNode | undefined;
   disabled?: boolean | undefined;
@@ -339,7 +340,7 @@ export function Composer({
           onPaste={event => { const files = [...event.clipboardData.files]; if (files.length) onPasteFiles?.(files); }}
           onBlur={() => setDismissed(value)}
           onFocus={() => setDismissed(null)}
-          className="max-h-40 min-h-[34px] min-w-0 flex-[1_1_100%] resize-none border-0 bg-transparent px-0 py-1 text-body leading-(--leading-body) text-foreground outline-none placeholder:text-muted-foreground [@media(max-height:859px)]:flex-[1_1_0%] [@media(min-height:860px)]:min-h-[calc(var(--composer-rows)*1lh+0.5rem)]"
+          className="max-h-40 min-h-[34px] min-w-0 flex-[1_1_100%] resize-none border-0 bg-transparent px-0 py-1 text-body leading-(--leading-body) text-foreground outline-none placeholder:text-muted-foreground [@media(max-height:859px)]:flex-[1_1_0%] [@media(min-height:860px)]:min-h-[calc(var(--composer-rows)*1lh)] [@media(min-height:860px)]:py-0"
         />
         {/* The tool row: what can go with the message on the left, the round send (or stop) button at the right end. */}
         <div data-composer-tools="" className="flex min-w-0 flex-[1_1_100%] items-center gap-0.5 [@media(max-height:859px)]:flex-none">
@@ -355,8 +356,10 @@ export function Composer({
             </button>}
           {splitSend && onQueue ? (
             <div role="group" aria-label="发送方式" className="flex shrink-0 items-center gap-1.5">
-              <button type="button" data-send-way={splitSend.sendWay ?? "insert"} onClick={send} disabled={!value.trim() || disabled || busy} className="inline-flex h-9 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border-0 bg-brand px-3.5 text-small font-medium text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)] disabled:cursor-default disabled:opacity-50">{splitSend.sendLabel}</button>
-              <button type="button" data-send-way={splitSend.queueWay ?? "queue"} onClick={queue} disabled={!value.trim() || disabled || busy} className="inline-flex h-9 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border border-border bg-transparent px-3.5 text-small font-medium text-foreground outline-none hover:bg-field focus-visible:shadow-[var(--focus-ring)] disabled:cursor-default disabled:text-muted-foreground disabled:opacity-100">{splitSend.queueLabel}</button>
+              {/* The drawing draws only the round send key (an idle agent); these two, while a turn runs and can take an addition, are the page's
+                  shared text buttons: the default way primary, the other secondary (38px, 14px at 600). */}
+              <Button type="button" variant="primary" data-send-way={splitSend.sendWay ?? "insert"} onClick={send} disabled={!value.trim() || disabled || busy}>{splitSend.sendLabel}</Button>
+              <Button type="button" variant="secondary" data-send-way={splitSend.queueWay ?? "queue"} onClick={queue} disabled={!value.trim() || disabled || busy}>{splitSend.queueLabel}</Button>
             </div>
           ) : !showStop && (
             <button type="button" aria-label={sendLabels[mode]} title={sendLabels[mode]} onClick={send} disabled={!value.trim() || disabled || busy} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)] disabled:cursor-default disabled:opacity-50">
@@ -367,7 +370,7 @@ export function Composer({
         </div>
       </div>
       {meta && <div data-composer-meta="" className="flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground">{meta}</div>}
-      {hints && <div data-composer-hints="" className="flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground compact:absolute compact:inset-x-0 compact:top-full compact:flex-nowrap compact:overflow-hidden compact:pt-1 compact:opacity-0 compact:group-focus-within/composer-box:opacity-100">{hints}</div>}
+      {hints && <div data-composer-hints="" className="max-compact:sr-only flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground compact:absolute compact:inset-x-0 compact:top-full compact:flex-nowrap compact:overflow-hidden compact:pt-1 compact:opacity-0 compact:group-focus-within/composer-box:opacity-100">{hints}</div>}
     </div>
   );
 }

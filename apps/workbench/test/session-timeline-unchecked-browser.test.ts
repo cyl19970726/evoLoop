@@ -71,7 +71,8 @@ test("an unchecked input says it was not checked, and opening its source checks 
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
   const timeline = page.locator(".unified-session-timeline");
-  await timeline.getByText("这条输入的绑定本次未核对，可展开核对").waitFor();
+  // The page says it in its own words (SessionTimeline uncheckedInput), never as an unknown sender.
+  await timeline.getByText("这条输入的来源还在核对，展开可核对；这不表示来源不明。").waitFor();
   assert.ok(!(await timeline.innerText()).includes("未能核实此原生输入的业务发送者"), "the page never says the sender could not be verified for an unchecked input");
   assert.deepEqual(itemReads, [], "nothing was read on demand until asked");
   await timeline.getByRole("button", { name: "查看来源" }).click();

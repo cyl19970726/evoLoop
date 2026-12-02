@@ -123,6 +123,9 @@ for (const viewport of [{ width: 1195, height: 914 }, { width: 390, height: 844 
     await queue.getByText(taskTitle(1)).waitFor();
     // Folded: three rows and “还有 9 条”; the queue is still there (never hidden), with its count.
     assert.match(await queue.innerText(), /排队中 12 条/);
+    // Its note follows the table in sessions.md (发消息前的说明): busy, with processing still to be checked before running, it promises nothing.
+    assert.match(await queue.innerText(), /这一轮结束后按顺序交给它，不保证回复/);
+    assert.doesNotMatch(await page.locator(".session-composer-host").innerText(), /按顺序处理|会回复|并回复/);
     assert.equal(await queue.locator("li").count(), 3);
     await queue.getByRole("button", { name: "还有 9 条 · 展开" }).waitFor();
     // Chinese summary: kind, task title, time — no raw English notice or long IDs in the row.
@@ -164,7 +167,7 @@ for (const viewport of [{ width: 1195, height: 914 }, { width: 390, height: 844 
     assert.equal(await queue.locator("li").count(), 3);
     // Withdraw still works, and names the message it withdraws.
     await queue.getByRole("button", { name: "撤回" }).first().click();
-    await page.getByText("已撤回，正在读取消息记录。").waitFor();
+    await page.getByText("已撤回，原文放回了输入框。").waitFor();
     assert.deepEqual(withdrawals, [queuedId(1)]);
     assert.deepEqual(errors, []);
   });
