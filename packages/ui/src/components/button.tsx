@@ -36,7 +36,8 @@ export const buttonVariants = cva(
         inline: "",
       },
     },
-    compoundVariants: [{ variant: "primary", size: "default", className: "px-4" }],
+    // The primary is 16px in at the sides; a ghost button keeps 500, so it stays a step below the secondary and the primary (600).
+    compoundVariants: [{ variant: "primary", size: "default", className: "px-4" }, { variant: "ghost", size: "default", className: "font-medium" }],
     defaultVariants: { variant: "secondary", size: "default" },
   },
 );

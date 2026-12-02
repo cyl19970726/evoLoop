@@ -3,7 +3,7 @@
 // read, so the card reads it only once it has come into view (the column is on screen and the reader has scrolled to it); loading and failure are said in
 // words, per duty.
 import { useEffect, useRef, useState } from "react";
-import { useIsFetching } from "@tanstack/react-query";
+import { useQueryClient, type Query } from "@tanstack/react-query";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import { CollapsibleRow, Icon, IconTile, cn } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
@@ -27,19 +27,26 @@ function Row({ row }: { row: MaterialRow }) {
 }
 
 /**
- * True once the page's first reads have come back (or a moment has passed): until then the cards above this one are still short, and a block that is
- * on screen only because of that is not one the reader came to. Settles once and stays.
+ * True once the page's first reads have come back, read or failed (later refreshes of what is already shown do not count): until then the cards above
+ * this one are still short, and a block that is on screen only because of that is not one the reader came to. No time limit stands in for a read that
+ * does not come back; the reader scrolling the column to this block settles it too. The cache is looked at two frames after each change, so reads the
+ * page starts in the same commit, or once another read has come back, are counted. Settles once and stays.
  */
-const settleMs = 1500;
-function useSettled(): boolean {
-  const fetching = useIsFetching() > 0;
+const firstLoad = { predicate: (query: Query) => query.state.status === "pending" && query.state.fetchStatus === "fetching" };
+function useSettled(node: React.RefObject<Element | null>): boolean {
+  const client = useQueryClient();
   const [settled, setSettled] = useState(false);
   useEffect(() => {
     if (settled) return;
-    if (!fetching) { setSettled(true); return; }
-    const timer = setTimeout(() => setSettled(true), settleMs);
-    return () => clearTimeout(timer);
-  }, [fetching, settled]);
+    let frame = 0;
+    const check = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => {
+      if (client.isFetching(firstLoad) === 0) setSettled(true); }); }); };
+    const scrolled = (event: Event) => { if (event.target instanceof Element && node.current && event.target.contains(node.current)) setSettled(true); };
+    const unsubscribe = client.getQueryCache().subscribe(check);
+    document.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    check();
+    return () => { unsubscribe(); cancelAnimationFrame(frame); document.removeEventListener("scroll", scrolled, { capture: true }); };
+  }, [client, node, settled]);
   return settled;
 }
 
@@ -47,8 +54,7 @@ function useSettled(): boolean {
  * True once the element has been on screen (and stays true): what is read only when the reader comes to it. It is read at once then, so the rows arrive
  * while the reader is at this block, not after the focus has moved on below it (where their arrival would push the focused element away).
  */
-function useSeen<T extends Element>(active: boolean): [React.RefObject<T | null>, boolean] {
-  const ref = useRef<T | null>(null);
+function useSeen<T extends Element>(ref: React.RefObject<T | null>, active: boolean): boolean {
   const [seen, setSeen] = useState(false);
   useEffect(() => {
     const node = ref.current;
@@ -57,8 +63,8 @@ function useSeen<T extends Element>(active: boolean): [React.RefObject<T | null>
     const observer = new IntersectionObserver(found => { if (found.some(item => item.isIntersecting)) setSeen(true); });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [active, seen]);
-  return [ref, seen];
+  }, [active, ref, seen]);
+  return seen;
 }
 
 type Duty = ObservedSession["roles"][number];
@@ -106,8 +112,9 @@ export function UsableMaterials({ projectId, session, dutyOf, rolesHrefOf, enabl
   /** The files this conversation's steps read (newest first). */
   readFiles?: readonly { path: string; at: string | null }[];
 }) {
-  const settled = useSettled();
-  const [ref, seen] = useSeen<HTMLElement>(enabled && settled);
+  const ref = useRef<HTMLElement | null>(null);
+  const settled = useSettled(ref);
+  const seen = useSeen(ref, enabled && settled);
   return <section ref={ref} aria-label="它能用的资料" className={cn("session-usable-materials gap-1", panelCard)}>
     <h2 className={cn(panelCardHeading, "mb-1")}><Icon name="library" size={16} />它能用的资料</h2>
     {session.roles.length ? session.roles.map(role => <DutyMaterials key={role.id} projectId={projectId} session={session} role={role} duty={dutyOf(role.id)}

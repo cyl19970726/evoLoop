@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   AgentAvatar, AgentMark, Badge, Button, Checkbox, ConfirmDialog, CountDot, EmptyState, ErrorState, Field, IconButton, Input, ListRow, LoadingState, Logo,
   Notice, PersonAvatar, RadioGroup, RadioGroupItem, Segmented, SegmentedItem, StatusTag, Tabs, TabsList, TabsTrigger, UnknownState, agentMarkColors, cardSurface,
-  cn, railGroupTitle, type StatusTone,
+  buttonVariants, cn, plainPrimaryButton, railGroupTitle, type StatusTone,
 } from "../src/index.ts";
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
@@ -54,6 +54,13 @@ test("a default button is the drawings' page-header button: 38px, 14px at 600, 1
   const primary = classes(html(h(Button, { variant: "primary" }, "新建任务")));
   for (const part of ["h-[38px]", "px-4", "font-semibold"]) assert.ok(primary.includes(part), `primary: ${part}`);
   assert.ok(!primary.includes("px-3.5"), "the primary is 16px in at the sides");
+  // A ghost button stays at 500, a step below the secondary and the primary (600).
+  const ghost = classes(html(h(Button, { variant: "ghost" }, "取消")));
+  assert.ok(ghost.includes("font-medium") && !ghost.includes("font-semibold"), "ghost: 500");
+  // The first load's plain string (sign-in page, a stopped page) is the primary Button, class for class.
+  const iconOnly = (name: string) => name === "gap-2" || name.startsWith("[&_svg]:");
+  assert.deepEqual(new Set(plainPrimaryButton.split(" ")), new Set(cn(buttonVariants({ variant: "primary" })).split(" ").filter(name => !iconOnly(name))),
+    "plainPrimaryButton is Button's primary less the classes for an icon (its buttons are text only)");
   const compact = classes(html(h(Button, { size: "compact" }, "重试")));
   assert.ok(compact.includes("h-(--control-height-compact)") && !compact.includes("h-[38px]"), "compact buttons keep their size");
 });

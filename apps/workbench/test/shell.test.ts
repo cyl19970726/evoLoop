@@ -1,10 +1,12 @@
 // The frame's navigation model and right-column rules (docs/frontend/layout.md).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseRoute } from "../src/shared/routes.ts";
 import { projectPaths } from "../src/app/routePaths.ts";
 import {
-  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, rememberSpace, sectionLabels, spaceHome, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
+  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, railWidths, rememberSpace, sectionLabels, spaceHome, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
   teamNavigation, todayNavigation, workNavigation,
 } from "../src/app/shell/spaces.ts";
 import { addObjectTab, afterCenterMoved, afterTaskChanged, clampWidth, maxObjectTabs, panelPageOf, panelPlace, panelWidth, readPanelState, readPanelWidth, type PanelObject } from "../src/shared/ui/ContextPanel.tsx";
@@ -213,4 +215,13 @@ test("optional entries are listed only with records or a configured backend, or 
   // Every listed entry of 工作 and 团队 has its icon from the drawing's set.
   assert.deepEqual([...workNavigation, ...teamNavigation].map(item => item.icon), ["work", "document", "library", "calendar", "grid", "id-card", "history"]);
   assert.deepEqual(labels(listedEntries(workNavigation, new Set(), "knowledge")), ["任务", "文档", "知识空间", "日程"]);
+});
+
+test("each space's inner rail width is the token's value (railWidths and tokens.css say the same)", () => {
+  const tokens = readFileSync(join(import.meta.dirname, "../../../packages/ui/src/tokens.css"), "utf8");
+  const px = (name: string) => Number(new RegExp(`--${name}:\\s*(\\d+)px`).exec(tokens)?.[1]);
+  assert.equal(railWidths.work, px("sidebar-width-work"), "工作: --sidebar-width-work");
+  assert.equal(railWidths.today, px("sidebar-width"), "今天: --sidebar-width");
+  assert.equal(railWidths.team, px("sidebar-width"), "团队: --sidebar-width");
+  assert.deepEqual(railWidths, { today: 264, work: 284, team: 264 }, "as drawn: TodayE 264, WorkE 284, TeamE 264");
 });

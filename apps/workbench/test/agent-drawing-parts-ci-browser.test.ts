@@ -47,7 +47,10 @@ test("the agent page draws the activity card, the composer card, one header band
       { name: "not-loaded", source: "personal", selected: false, reason: "switch_off", description: null, location: null, contentHash: null, delivery: "none" }],
     plugins: [], mcpServers: [] };
 
-  async function open(width: number, height: number, runtime: "ok" | "failed") {
+  // The reads that fill the cards above 它能用的资料 (上下文与用量 and the runtime facts under it), held back for the slow case: while they are on the way
+  // the block stands in view at 1440 × 900, and they push it below the fold when they come back.
+  const above = /\/runtime\/(?:usage|sessions\/[^/]+\/recovery)(\?|$)/;
+  async function open(width: number, height: number, runtime: "ok" | "failed", slowMs = 0) {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
     await context.clock.setFixedTime(NOW);
     const page = await context.newPage();
@@ -56,12 +59,15 @@ test("the agent page draws the activity card, the composer card, one header band
     await page.route(/\/roles\/[^/]+\/runtime(\?|$)/, (route: Browserless) => { runtimeReads.push(route.request().url());
       return runtime === "ok" ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(skills) })
         : route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "RUNTIME_UNAVAILABLE", message: "runtime is not reachable" }) }); });
+    const held: Promise<void>[] = [];
+    if (slowMs) await page.route(above, (route: Browserless) => { const done = new Promise<void>(resolve => setTimeout(resolve, slowMs)).then(() => route.continue());
+      held.push(done); return done; });
     await running(page);
     await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
     await page.getByLabel("访问令牌").fill(token);
     await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.getByRole("heading", { level: 1 }).filter({ visible: true }).first().waitFor();
-    return { page, errors, context, runtimeReads };
+    return { page, errors, context, runtimeReads, held };
   }
 
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
@@ -169,6 +175,29 @@ test("the agent page draws the activity card, the composer card, one header band
     }
     else assert.equal(runtimeReads.length, 0, `${width}: the runtime is not asked while the right column is closed`);
     if (shots) await page.screenshot({ path: `${shots}/page-${width}.png` });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // The reads above come back 3 s late: 它能用的资料 is on screen meanwhile only because the cards above are short, which is not the reader coming to it.
+  // The runtime is not asked while they are on the way, nor once they are back and the block is below the fold; scrolling to it asks, once.
+  {
+    const { page, errors, context, runtimeReads, held } = await open(1440, 900, "ok", 3000);
+    const panel = page.locator(".session-panel").filter({ visible: true }).first();
+    const live = panel.locator("section[aria-label=它能用的资料]");
+    await live.waitFor();
+    assert.ok(held.length > 0, "the reads above are held back");
+    assert.ok(await live.evaluate((el: HTMLElement) => el.getBoundingClientRect().top < innerHeight), "meanwhile the block is on screen, under short cards");
+    await page.waitForTimeout(1800);
+    assert.equal(runtimeReads.length, 0, "not asked while the reads above are on the way");
+    await Promise.all(held);
+    await page.waitForTimeout(800);
+    const below = await live.evaluate((el: HTMLElement) => el.getBoundingClientRect().top >= Math.min(innerHeight, el.closest("aside")!.getBoundingClientRect().bottom));
+    assert.ok(below, "once the reads are back, the cards above push the block below the fold");
+    assert.equal(runtimeReads.length, 0, "not asked after they are back either, before the reader comes to it");
+    await live.scrollIntoViewIfNeeded();
+    await live.locator("[data-material=skill]").first().waitFor();
+    assert.equal(runtimeReads.length, 1, "scrolling to it asks the runtime once");
     assert.deepEqual(errors, []);
     await context.close();
   }
