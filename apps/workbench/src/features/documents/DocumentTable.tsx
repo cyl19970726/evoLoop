@@ -77,8 +77,13 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
     {list.loading && !list.error ? <LoadingState lines={5} label="正在读取文档" />
       : !list.visible.length && !list.error ? <EmptyState title={empty.title} reason={empty.reason}
         action={list.filtered ? <Button size="compact" onClick={() => update({ query: initialListState.query, kind: initialListState.kind, status: initialListState.status })}>清除筛选</Button> : undefined} />
-      : list.visible.length > 0 && <div role="region" aria-label="过程文档表格，可横向查看" tabIndex={0}
-        className="overflow-x-auto rounded-lg border border-border outline-none focus-visible:shadow-[var(--focus-ring)]">
+      : list.visible.length > 0 && <>
+        {/* Below 720px (the table's own min-width) two columns scroll out of sight with nothing on screen to say
+            so; a visible line beats a scrollbar a reader may not notice, the same gap 任务表格 had at 1440 with
+            the facts panel open. */}
+        <p className="hidden max-[720px]:block text-caption text-muted-foreground">表格比这个宽度宽，左右滑动可以看到版本与最近变化两列。</p>
+        <div role="region" aria-label="过程文档表格，可横向查看" tabIndex={0}
+          className="overflow-x-auto rounded-lg border border-border outline-none focus-visible:shadow-[var(--focus-ring)]">
         <table className="w-full min-w-[720px] text-left text-small">
           <thead className="bg-muted text-caption text-muted-foreground">
             <tr><th scope="col" className="w-[38%] px-4 py-2.5 font-medium">文档</th><th scope="col" className="px-4 py-2.5 font-medium">用途与关联任务</th>
@@ -111,7 +116,8 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
             </tr>;
           })}</tbody>
         </table>
-      </div>}
+        </div>
+      </>}
     <div className="flex flex-wrap items-center justify-between gap-3 text-caption text-muted-foreground">
       <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span>{coverageText({ loaded: list.items.length, matched: list.visible.length, filtered: false, more: list.more, coverage: list.coverage })}</span>

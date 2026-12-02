@@ -124,7 +124,7 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
     {!list.loading && !list.firstError && rows.length > 0 && <div role="region" tabIndex={0}
       aria-label={stacked ? "任务紧凑列表：每行是标题、进展、类型与承接" : "任务表格，可横向滚动查看六列和附加列"}
       className="-mx-1 overflow-x-auto px-1 outline-none focus-visible:shadow-[var(--focus-ring)]" data-task-table={stacked ? "stacked" : ""}>
-      <table className={cn("w-full table-fixed text-left text-label", !stacked && "min-w-[960px]")}>
+      <table className="w-full table-fixed text-left text-label">
         {stacked ? <thead className="sr-only"><tr><th scope="col">任务</th></tr></thead> : <>
           <colgroup><col className="w-[30%]" /><col className="w-[8%]" /><col className="w-[15%]" /><col className="w-[17%]" /><col className="w-[13%]" /><col className="w-[17%]" />
             {optionalColumns.filter(column => columns[column.id]).map(column => <col key={column.id} className="w-[14%]" />)}</colgroup>

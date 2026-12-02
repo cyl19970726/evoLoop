@@ -2,18 +2,22 @@
 // right column and the document peek (same query keys). A document that could not be read is reported as such; it
 // never stands for "no newer version".
 import { useQueries } from "@tanstack/react-query";
-import type { DocumentDetail, DocumentRevision, TaskDetail } from "@evoloop/contracts";
+import type { DocumentDetail, DocumentRevision, Task, TaskDetail } from "@evoloop/contracts";
 import { api } from "../../shared/api";
 import { fixedContent, queryKeys, useProjectQuery } from "../../shared/query";
 
 export interface DocumentRead { data: DocumentDetail | undefined; error: unknown; isPending: boolean }
+type TaskDocumentsDetail = Pick<TaskDetail, "basis" | "links" | "impacts"> & { task: Pick<Task, "contentDocumentId"> };
 
-export function taskDocumentIds(detail: Pick<TaskDetail, "basis" | "links" | "impacts">): string[] {
-  return [...new Set([...(detail.basis?.members.map(member => member.documentId) ?? []), ...detail.links.map(link => link.documentId),
-    ...detail.impacts.map(impact => impact.documentId)])];
+/** The task's own content document (依据与影响's 主正文 row) is read the same way its fixed basis and links are;
+ * leaving it out left that row stuck on "正在读取文档名称…" forever (nothing ever populated its entry). */
+export function taskDocumentIds(detail: TaskDocumentsDetail): string[] {
+  return [...new Set([...(detail.task.contentDocumentId ? [detail.task.contentDocumentId] : []),
+    ...(detail.basis?.members.map(member => member.documentId) ?? []),
+    ...detail.links.map(link => link.documentId), ...detail.impacts.map(impact => impact.documentId)])];
 }
 
-export function useTaskDocuments(projectId: string, detail: Pick<TaskDetail, "basis" | "links" | "impacts">) {
+export function useTaskDocuments(projectId: string, detail: TaskDocumentsDetail) {
   const ids = taskDocumentIds(detail);
   const reads = useQueries({ queries: ids.map(id => ({
     queryKey: queryKeys.project(projectId, "document-detail", id),

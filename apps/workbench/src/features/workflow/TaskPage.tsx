@@ -185,7 +185,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   };
   // A fixed historical revision always opens 历史, where it is read (TaskHistoryTab).
   useEffect(() => { if (selectedRevision) setTab("history"); }, [selectedRevision, projectId, id]);
-  const documents = useTaskDocuments(projectId, detail && detail.task.id === id ? detail : { basis: null, links: [], impacts: [] });
+  const documents = useTaskDocuments(projectId, detail && detail.task.id === id ? detail : { task: { contentDocumentId: "" }, basis: null, links: [], impacts: [] });
   if (error && !detail) return <div data-ui="" className="mx-auto w-full max-w-[880px] px-6 pt-6"><ErrorState title="任务读取失败" happened={error} next="可以重新读取；读取失败不代表任务不存在。"
     action={<Button size="compact" onClick={() => setReadVersion(value => value + 1)}>重新读取</Button>} /></div>;
   if (!detail || detail.task.id !== id) return <div data-ui="" className="mx-auto w-full max-w-[880px] px-6 pt-6"><LoadingState lines={6} label="正在读取任务…" /></div>;
