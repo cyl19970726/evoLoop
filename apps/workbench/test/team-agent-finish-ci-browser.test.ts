@@ -27,7 +27,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
   t.after(() => { delete process.env.FIXTURE_ACTIVE_ROUND; });
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
-  const { NOW, projectId, token, agentKey, actorId } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href) as Record<string, Browserless>;
+  const { NOW, projectId, token, agentKey, actorId, roles } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href) as Record<string, Browserless>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const open = async (path: string, width = 1440, height = 900, touch = false) => {
@@ -198,6 +198,43 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.deepEqual(errors, []);
   });
 
+  await t.test("when the next round starts while the reader is up in the conversation, the line they read stays put, without the browser's own scroll anchoring (#561)", async () => {
+    const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, 1440, 640);
+    t.after(() => context.close());
+    const timeline = page.getByRole("log", { name: "消息与工具时间线" });
+    await timeline.locator('[data-workspace-entry="tool-change"]').waitFor();
+    await page.waitForTimeout(600);   // the landing on the last reply has settled
+    const card = timeline.locator(".workspace-tools").filter({ has: page.locator('[data-workspace-entry="tool-3"]') });
+    assert.equal(await card.locator(".workspace-tools-toggle").getAttribute("aria-expanded"), "true");
+    // Safari keeps no place by itself (no scroll anchoring): with Chrome's turned off, only the page can keep it. The reader scrolls up until the open
+    // card of the round before ends just above the view, and reads what follows it.
+    // The fixture's conversation is short, so room is added at its end for the reader to be up in it (nothing above the line read changes).
+    await timeline.evaluate((el: HTMLElement) => { el.style.overflowAnchor = "none"; el.style.paddingBottom = `${el.clientHeight}px`; });
+    await timeline.evaluate((el: HTMLElement) => { const tools = [...el.querySelectorAll(".workspace-tools")].find(item => item.querySelector('[data-workspace-entry="tool-3"]'))!;
+      el.scrollTop += tools.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 10; });
+    await page.waitForTimeout(200);
+    const where = () => timeline.evaluate((el: HTMLElement) => { const top = el.getBoundingClientRect().top;
+      const entry = [...el.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.getBoundingClientRect().top >= top)!;
+      return { id: entry.dataset.workspaceEntry!, top: entry.getBoundingClientRect().top - top, below: el.scrollHeight - el.scrollTop - el.clientHeight }; });
+    const before = await where();
+    assert.ok(before.below >= 90, `the reader is up in the conversation, not following its end (${before.below}px below)`);
+    const at = () => timeline.evaluate((el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-workspace-entry="${id}"]`)!.getBoundingClientRect().top - el.getBoundingClientRect().top, before.id);
+    // The round in progress ends and the next one starts, as the live read says it (the same answer as the test above).
+    const stamp = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+    await page.route(/\/timeline\/updates/, (route: Browserless) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      cursor: "4", resetRequired: false, freshness: "live", limitations: [], activeTurnId: "turn-6",
+      turns: [{ id: "turn-5", state: "completed", startedAt: stamp(6), completedAt: stamp(1), origin: null }, { id: "turn-6", state: "running", startedAt: stamp(0.5), completedAt: null, origin: null }],
+      entries: [{ id: "tool-next", kind: "tool", name: "Read file", summary: "Read file docs/frontend/pages/sessions.md", state: "running", turnId: "turn-6", nativeItemId: "tool-next",
+        nativeKind: null, author: { kind: "native", id: null, label: "原生工具" }, origin: null, occurredAt: stamp(0.4), observedAt: stamp(0.4), freshness: "live", truncated: false,
+        durationMs: null, exitCode: null, detailAvailable: false, detailReason: null }] }) }));
+    await timeline.locator('[data-workspace-entry="tool-next"]').waitFor({ state: "attached" });
+    await page.waitForTimeout(600);
+    const after = await at();
+    assert.ok(Math.abs(after - before.top) <= 1, `what the reader is on stays where it was (${before.top} → ${after})`);
+    assert.equal(await card.locator(".workspace-tools-toggle").getAttribute("aria-expanded"), "true", "the card above did not fold by itself");
+    assert.deepEqual(errors, []);
+  });
+
   // What shows on hover on a desktop is there all the time on a touch screen (no hover to bring it), taking its place; and a keyboard that reaches it
   // brings it up. The parts: a message's and a reply's quiet line, a step's duration and 详情, a business row's expand button.
   const quietParts = (page: Browserless) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>(
@@ -230,6 +267,110 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await sheet.getByRole("tab", { name: "动态" }).waitFor();
     assert.equal(await sheet.getByRole("button", { name: "收起右栏" }).filter({ visible: true }).count(), 0, "one way to close: the sheet's own");
     assert.deepEqual(errors, []);
+  });
+
+  await t.test("a text action in the line under an entry (消息详情, 查看来源) or on a step (详情) takes a press at least 24px high that stops short of the next entry", async () => {
+    // The second pass forces a font with no CJK glyphs, as CI's machines have none: the characters fall back to another font and the line gets wider
+    // (on CI the first pass is already that case; a machine without this font falls back to its default).
+    for (const [width, height, touch, font] of [[1440, 900, false, null], [1440, 900, false, "Apple Color Emoji"], [390, 844, true, null]] as const) {
+      const label = `${width}${font ? ` in ${font}` : ""}`;
+      const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, width, height, touch);
+      const timeline = page.getByRole("log", { name: "消息与工具时间线" });
+      await timeline.locator('[data-workspace-entry="message:m3"]').waitFor();
+      if (font) { await page.addStyleTag({ content: `*, *::before, *::after { font-family: "${font}" !important; }` }); await page.waitForTimeout(300); }
+      // Down the middle of each action, every half pixel: where a press lands on the action, and how far that reach ends above the next entry.
+      const reach = await timeline.evaluate((el: HTMLElement) => [...el.querySelectorAll<HTMLElement>("[data-reply-footer] :is(button, a), [data-bubble-footer] :is(button, a), [data-step-action] :is(button, a)")].map(action => {
+        action.scrollIntoView({ block: "center" });
+        const box = action.getBoundingClientRect(), x = box.left + box.width / 2;
+        let top = Infinity, bottom = -Infinity;
+        for (let y = box.top - 20; y <= box.bottom + 20; y += 0.5) { const hit = document.elementFromPoint(x, y); if (hit && (hit === action || action.contains(hit))) { top = Math.min(top, y); bottom = Math.max(bottom, y); } }
+        const entry = action.closest("[data-workspace-entry]")!, own = entry.getBoundingClientRect();
+        let next = entry.nextElementSibling; while (next && next.getBoundingClientRect().height === 0) next = next.nextElementSibling;
+        return { name: action.textContent!.trim(), step: !!action.closest("[data-step-action]"), high: bottom - top + 0.5,
+          clear: next ? next.getBoundingClientRect().top - bottom : null, inside: top >= own.top && bottom < own.bottom };
+      }));
+      const lines = reach.filter((item: Browserless) => !item.step), steps = reach.filter((item: Browserless) => item.step);
+      assert.ok(lines.some((item: Browserless) => item.name === "消息详情") && lines.some((item: Browserless) => item.name === "查看来源") && steps.length > 0,
+        `${label}: 消息详情, 查看来源 and a step's 详情 are measured (${JSON.stringify(reach)})`);
+      for (const item of reach) assert.ok(item.high >= 24, `${label}: ${item.name} takes a press ${item.high}px high`);
+      for (const item of lines) assert.ok(item.clear === null || item.clear >= 0.5, `${label}: ${item.name}'s press area ends above the next entry (${item.clear}px)`);
+      for (const item of steps) assert.ok(item.inside, `${label}: a step's 详情 takes presses only inside its own row`);
+      // Laid over the gap (with hover), the line stays one row: no action folds onto a second row below it, whatever the font makes its width.
+      if (!touch) assert.deepEqual(await timeline.evaluate((el: HTMLElement) => [...el.querySelectorAll<HTMLElement>("[data-bubble-footer=quiet] :is(button, a), [data-reply-footer=quiet] :is(button, a)")]
+        .filter(action => { const line = action.closest("[data-bubble-footer], [data-reply-footer]")!.getBoundingClientRect(), box = action.getBoundingClientRect();
+          return box.top < line.top - 1 || box.bottom > line.bottom + 1; }).map(action => action.textContent!.trim())), [], `${label}: every action stays on the line's one row`);
+      await context.close();
+      assert.deepEqual(errors, []);
+    }
+  });
+
+  await t.test("how many ordinary replies the grant has used, and when the execution state was read, are small lines under 详情与来源: a phone reaches them through 会话详情, an unread count is not 0, and a failed reread says it is the earlier one", async () => {
+    const path = `/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`;
+    for (const [width, height, touch] of [[1440, 900, false], [390, 844, true]] as const) {
+      const label = `${width}`;
+      const { page, context, errors } = await open(path, width, height, touch);
+      let failing = false, budget: unknown = null;
+      // The agent's snapshot is read again every 2 seconds. The fixture gives no count of ordinary replies; from the moment the test says so, the
+      // service gives one; later, every reread fails.
+      await page.route((url: URL) => url.pathname.endsWith(`/session-work/${encodeURIComponent(agentKey("dev"))}`), async (route: Browserless) => {
+        if (failing) await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "UNAVAILABLE", message: "服务暂不可用" } }) });
+        else if (budget) {
+          const response = await route.fetch(), json = await response.json();
+          json.session.capabilities.ordinaryExecution.messageBudget = budget;
+          await route.fulfill({ response, json });
+        } else await route.continue();
+      });
+      await page.locator("[data-workspace-entry]").first().waitFor();
+      const composer = page.locator(".session-composer-host");
+      assert.doesNotMatch(await composer.innerText(), /读于/, `${label}: the composer does not carry it`);
+      // A tap on 会话详情 on a phone opens the sheet with 详情与来源 open; on a wide screen the section is at the foot of the column.
+      if (touch) await page.locator(".session-detail-header").getByRole("button", { name: "会话详情" }).tap();
+      else await page.locator(".session-panel").filter({ visible: true }).first().locator("summary", { hasText: "详情与来源" }).click();
+      const line = page.locator("[data-execution-read]").filter({ visible: true });
+      await line.waitFor();
+      assert.match(await line.innerText(), /^执行状态读于 \S.*\d$/, `${label}: the line says when, and nothing more while the read is current`);
+      assert.equal(await line.evaluate((el: HTMLElement) => getComputedStyle(el).fontSize), "12px", `${label}: in small type`);
+      assert.ok(((await line.boundingBox())?.height ?? 0) > 8, `${label}: shown`);
+      const count = page.locator("[data-message-budget]").filter({ visible: true });
+      assert.equal(await count.innerText(), "普通回复的已用次数没有读到：服务这次没有给出这项授权的累计次数，不按 0 计。", `${label}: no count given: said in words, not 0`);
+      assert.equal(await count.evaluate((el: HTMLElement) => getComputedStyle(el).fontSize), "12px", `${label}: in small type`);
+      budget = { used: 3, limit: 20, remaining: 17 };
+      await page.waitForFunction(() => [...document.querySelectorAll("[data-message-budget]")].some(el => /已用 3 \/ 20 次/.test(el.textContent ?? "")), undefined, { timeout: 10_000 });
+      assert.equal(await count.innerText(), "普通回复已用 3 / 20 次 · 剩余 17 次。账户额度与此累计次数分开。", `${label}: the count as the service gives it`);
+      failing = true;
+      await page.waitForFunction(() => /上次读回，当前待核对/.test(document.querySelector("[data-execution-read]")?.textContent ?? ""), undefined, { timeout: 10_000 });
+      assert.match(await line.innerText(), /^执行状态读于 \S.*\d · 上次读回，当前待核对$/, `${label}: after a failed reread it says it is the earlier read, as 统筹安排 does`);
+      assert.match(await count.innerText(), /^普通回复已用 3 \/ 20 次/, `${label}: the count kept from the last read stays, above that line`);
+      await context.close();
+      assert.deepEqual(errors, []);
+    }
+  });
+
+  await t.test("every duty is listed (inventory B30): an agent holding two duties lists the materials of each, in the order it holds them", async () => {
+    // The fixture's 前端实现 also holds 文档整理 while this flag is on (scripts/frontend/fixture/agents.mjs, extraDuties).
+    process.env.FIXTURE_TWO_DUTIES = "1";
+    try {
+      const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+      const panel = page.locator(".session-panel").filter({ visible: true }).first();
+      const materials = panel.locator("section[aria-label=它能用的资料]");
+      await materials.scrollIntoViewIfNeeded();
+      const duties = materials.locator("[data-duty-materials]");
+      await duties.nth(1).waitFor();
+      // Each duty asks the runtime for its own skills once the block is in view; wait until both have answered.
+      await page.waitForFunction(() => { const items = [...document.querySelectorAll("[data-duty-materials]")];
+        return items.length === 2 && items.every(item => item.querySelector("[data-material=skill]") || item.querySelector("[data-materials-failed]")); });
+      assert.deepEqual(await duties.evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.dutyMaterials)), [roles.dev.id, roles.docs.id], "both duties, in the order held");
+      assert.deepEqual(await materials.locator("[data-material=duty] a").evaluateAll((links: HTMLAnchorElement[]) => links.map(link => link.textContent!.trim())),
+        ["职责说明 · 功能开发", "职责说明 · 文档整理"], "each with its own 职责说明");
+      for (const nth of [0, 1]) {
+        const duty = duties.nth(nth);
+        assert.equal(await duty.locator("[data-materials-failed]").count(), 0);
+        assert.deepEqual(await duty.locator("[data-material=skill]").evaluateAll((items: HTMLElement[]) => items.map(item => item.innerText.replace(/\s+/g, " ").trim())),
+          ["evoloop-workflow 业务技能", "frontend-design 项目技能"], `duty ${nth + 1} lists the skills its runtime loads`);
+      }
+      await context.close();
+      assert.deepEqual(errors, []);
+    } finally { delete process.env.FIXTURE_TWO_DUTIES; }
   });
 
   await t.test("a keyboard that reaches a quiet part brings it up", async () => {
@@ -358,6 +499,11 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const rows = main.locator("[data-agent-row]");
     await rows.first().waitFor();
     await main.locator("[data-team-card=usage] [data-usage-figure]").waitFor();
+    // Each card and row says its state once, in its state chip: the avatar's dot is drawn and not read a second time (no “空闲 统筹 空闲”).
+    const avatars = main.locator("[data-system-slot=held] [data-avatar=agent], [data-agent-row] [data-avatar=agent]");
+    assert.ok(await avatars.count() >= 2);
+    assert.deepEqual(await avatars.evaluateAll((items: HTMLElement[]) => items.filter(item => !item.closest("[aria-hidden=true]")).map(item => item.dataset.glyph)), [],
+      "no avatar beside a state chip is read");
 
     // The shared frame pieces as the drawing draws them: a 300px right column, the cards' 14px corners, the 12px track with its 9px chosen segment,
     // the 26px figure of today's use and the 18px dates of the milestones.
