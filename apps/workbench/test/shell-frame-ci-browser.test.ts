@@ -24,7 +24,7 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const root = `/p/${projectId}`;
-  const open = async (width: number, height: number, path: string, options: { theme?: "light" | "dark"; runtime?: "ok" | "notice" | "faults" | "down" | "failed" | "slow" } = {}) => {
+  const open = async (width: number, height: number, path: string, options: { theme?: "light" | "dark"; runtime?: "ok" | "notice" | "faults" | "down" | "failed" | "slow"; builtAt?: string } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
     if (options.theme) await context.addInitScript((value: string) => { try { localStorage.setItem("evoloop.theme", value); } catch { /* default */ } }, options.theme);
     const page = await context.newPage();
@@ -38,6 +38,8 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
         : { available: true, error: options.runtime === "ok" ? null : "会话归档尚未核实", allowedCwds: [], grants: [], faults: options.runtime === "faults" ? [fault] : [] };
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     });
+    if (options.builtAt) await page.route(/\/api\/(?:projects\/[^/]+\/)?version(\?.*)?$/, (route: any) => route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ commit: "0".repeat(40), builtAt: options.builtAt, startedAt: "2026-11-10T00:00:00.000Z" }) }));
     await page.goto(`${fixture.base}${path}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.locator("main").waitFor({ timeout: 30000 });
@@ -153,7 +155,11 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     const header = phone.page.locator("[data-shell=mobile-header]");
     assert.equal(await header.evaluate((element: Element) => Math.round(element.getBoundingClientRect().height)), 57, "the phone's top bar is 56px and its line (MobileE)");
     assert.match((await header.locator("[data-mobile-today]").innerText()).replace(/\s+/g, " "), /^今天 \d\d\.\d\d 周[一二三四五六日]$/, "on 今天 it says 今天, the date and the weekday on one line");
-    assert.equal(await header.locator("[data-mobile-today] span:nth-child(2)").evaluate((element: Element) => getComputedStyle(element).color), await tokenColor(phone.page, "--running"), "the date in blue");
+    // The day is 今天's own TodayDate (package 2), the same day the page's title line writes.
+    const day = header.locator("[data-mobile-today] [data-today-date-bar]");
+    assert.equal(await day.getAttribute("data-today-date-bar"), await header.locator("[data-mobile-today]").getAttribute("data-mobile-today"), "the bar's day is the shell's day");
+    assert.deepEqual(await day.locator(":scope > span").evaluateAll((spans: Element[]) => spans.map(span => [getComputedStyle(span).fontSize, getComputedStyle(span).color])),
+      [["20px", await tokenColor(phone.page, "--running")], ["12px", await tokenColor(phone.page, "--text-muted")]], "the date at the bar's 20px in blue, the weekday in small grey");
     assert.equal(await header.getByRole("button", { name: "打开项目导航" }).count(), 1, "the menu key stays");
     assert.deepEqual(await phone.page.locator("[data-shell=tabs] a[data-tab-space]").evaluateAll((links: Element[]) => links.map(link => [Math.round(link.getBoundingClientRect().height), getComputedStyle(link).fontSize])),
       [[68, "11px"], [68, "11px"], [68, "11px"]], "the tab bar is 68px with 11px names (MobileE)");
@@ -305,6 +311,20 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     }
   }
 
+  // 线上版本 for a build from another year: the menu writes its day with the zone and is not cut; the hint has the whole line with 构建, the year and the minute.
+  {
+    const { page, context, errors } = await open(1440, 900, `${root}/arrangement`, { runtime: "ok", builtAt: "2025-12-31T15:50:00.000Z" });
+    await page.getByRole("button", { name: "设置与账号" }).click();
+    const line = page.getByRole("menu").locator("[data-menu-version-line]");
+    await line.locator("[data-menu-version-built]").waitFor();
+    await page.waitForTimeout(400);
+    assert.equal(await line.locator("[data-menu-version-built]").innerText(), "2025-12-31 UTC+8", "another year's build: its day and zone, no clock");
+    assert.equal(await line.evaluate((element: Element) => element.scrollWidth <= element.clientWidth), true, "and the line is not cut");
+    assert.equal(await line.getAttribute("title"), "00000000 · 构建 2025-12-31 23:50 UTC+8", "the hint is the whole line: 构建, the year and the minute (whole even where a line is cut)");
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
   // 2. The settings menu: 300px, the head, a coloured tile on every entry, the trailing readings, and 外观 as one segmented control.
   {
     const { page, context, errors } = await open(1440, 900, `${root}/arrangement`, { runtime: "ok" });
@@ -335,6 +355,7 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     assert.equal(await versionLine.locator("[data-menu-version-built]").innerText(), "11-09 11:00 UTC+8", "the zone is on screen: a phone has no hover");
     assert.ok(await versionLine.locator(".sr-only").evaluate((element: Element) => element.getBoundingClientRect().width <= 1), "构建 is said, not drawn, so the line fits the row");
     assert.equal(await versionLine.evaluate((element: Element) => element.scrollWidth <= element.clientWidth), true, "and is not cut");
+    assert.equal(await versionLine.getAttribute("title"), "00000000 · 构建 11-09 11:00 UTC+8", "the whole line is the hint");
     const tiles = await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => {
       const tile = item.querySelector("[data-tone]");
       return `${(item.querySelector("[data-menu-label]") ?? item).textContent?.trim()}:${tile?.getAttribute("data-tone")}:${tile?.querySelector("svg")?.getAttribute("data-icon")}:${tile ? Math.round(tile.getBoundingClientRect().width) : 0}`;
