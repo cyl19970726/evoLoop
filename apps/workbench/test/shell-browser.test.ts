@@ -176,7 +176,10 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   await page.getByRole("heading", { level: 1, name: "任务" }).waitFor({ timeout: 8000 }).catch(async () =>
     assert.fail(`work did not reopen: ${pathOf(page)} main=${(await main.innerText()).slice(0, 400)} pre=${await main.locator("pre").allTextContents()} errors=${errors.join(" | ")}`));
   assert.equal(pathOf(page), listAddress);
-  assert.equal(await page.getByLabel("任务状态筛选").inputValue(), "all");
+  // 全部/未关闭 is shown by the segmented control itself (TaskRail.tsx's own `filterHidden` only forces 筛选与排序
+  // open for a state that segment cannot show, 已完成 and the like) — it does not need 筛选与排序 open to still
+  // be visible, and a remount after the round trip does not reopen that panel on its own.
+  assert.equal(await rail.getByRole("group", { name: "任务范围" }).getByRole("button", { name: "全部" }).getAttribute("aria-pressed"), "true");
   assert.equal(await rail.getByRole("searchbox", { name: "搜索任务" }).inputValue(), "外壳任务");
   assert.equal(await main.getByRole("button", { name: tasks[2]!.title, exact: true }).getAttribute("aria-pressed"), "true");
   await page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${taskC}"]`).waitFor();
