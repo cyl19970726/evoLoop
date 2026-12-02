@@ -57,11 +57,9 @@ export function DiscussionPanel({ context, refresh }: { context: MutationContext
   return <div className="flex flex-col gap-5">
     <ContextRailContent>
       <nav aria-label="讨论列表" className="flex flex-col gap-0.5 pt-2">
-        <div className="flex items-center justify-between gap-2 px-3 pb-1.5 pt-2">
+        {/* 准备讨论 is the page header's one primary action (as 新建任务 on the task pages); the rail does not repeat it. */}
+        <div className="flex items-center gap-2 px-3 pb-1.5 pt-2">
           <span className="text-caption text-muted-foreground">{listed ? `讨论 · ${items.length}${list.more || list.repeatedCursor ? "+" : ""}` : "讨论"}</span>
-          {canWrite(context, "task") && <a href={prepareHref(projectId)} aria-current={address.preparing ? "page" : undefined}
-            className={cn("selected-mark inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-caption text-text-secondary outline-none hover:bg-selected focus-visible:shadow-[var(--focus-ring)]", address.preparing && "bg-accent font-semibold text-foreground hover:bg-accent")}>
-            <Plus size={12} aria-hidden="true" />准备讨论</a>}
         </div>
         <label className="px-3 pb-2"><span className="sr-only">讨论范围</span>
           <Select value={scope} onChange={event => changeScope(event.target.value as ListScope)} compact className="w-full">
