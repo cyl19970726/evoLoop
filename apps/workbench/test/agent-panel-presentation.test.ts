@@ -30,6 +30,12 @@ const result = (id: string, artifactRef: string, submittedAt: string, use: strin
 test("a delivery's kind comes from its reference, and its use state is what was recorded or that nothing was", () => {
   const fallback = { kind: "fallback" as const };
   assert.equal(resultKind("https://github.com/o/r/pull/12", fallback).label, "合并请求");
+  // The other hosts' review addresses are 合并请求 too (B18): GitLab, Bitbucket, Gitee and the ones that write /pr/N.
+  for (const ref of ["https://gitlab.com/o/r/-/merge_requests/7", "https://bitbucket.org/o/r/pull-requests/3", "https://gitee.com/o/r/pulls/5",
+    "https://git.example.com/o/r/pr/9", "https://git.example.com/o/r/pr/9/files", "pr:42", "mr:7"]) assert.equal(resultKind(ref, fallback).label, "合并请求", ref);
+  // A path that only contains the words is not one: /pr/ must be followed by its number, and a number must end the segment.
+  assert.equal(resultKind("https://example.com/pr/notes", fallback).label, "其他成果");
+  assert.equal(resultKind("https://example.com/pull/12abc", fallback).label, "其他成果");
   assert.equal(resultKind("git:evoloop/workbench", fallback).label, "代码修订");
   assert.equal(resultKind("/p/x/documents/a?revision=b", { kind: "document" }).label, "文档");
   assert.equal(resultKind("https://example.com/notes/plan.md", fallback).label, "文档");

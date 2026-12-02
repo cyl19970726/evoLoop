@@ -265,7 +265,8 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
       {activeTab?.href && <a href={activeTab.href} aria-label="在中间打开" title="在中间打开" className="flex size-8 shrink-0 items-center justify-center rounded-md text-primary hover:bg-accent focus-visible:shadow-[var(--focus-ring)] outline-none"><ArrowUpRight size={16} aria-hidden="true" /></a>}
       {closeButton}
     </div>}
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+    {/* With no head row the page's own top row (an agent's 动态 / 资料库) starts 14px down, as the head row does (AgentE: y 23). */}
+    <div className={cn("min-h-0 flex-1 overflow-y-auto px-4 py-3", headless && "pt-3.5")} data-panel-body="">
       <div ref={host} hidden={!showFacts} />
       {activeTab && !showFacts && <div key={activeTab.id}>{activeTab.render()}</div>}
     </div>

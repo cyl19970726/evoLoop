@@ -36,8 +36,13 @@ const kinds: readonly (readonly [RegExp, IconName])[] = [
 // Design is what a title is about only when nothing else is: 架构设计 is architecture, 设计走查 is a review, 设计系统开发 is development.
 // "Redesign" is design.
 const design = /设计|视觉|\b(?:re)?design\w*\b/i;
-/** Record names written as identifiers read as words: `code_review`, `user-test` and `UserTest` are "code review", "user test", "User Test". */
-const words = (title: string) => title.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2");
+/**
+ * Record names written as identifiers read as words: `code_review`, `user-test` and `UserTest` are "code review", "user test", "User Test";
+ * an acronym before a word is split from it (`PRReview`, `QAEngineer`, `UXDesign` are "PR Review", "QA Engineer", "UX Design"). What a name
+ * says in brackets is which model or tool runs it (功能开发（Codex）, 测试 (claude-code)), not a kind of work, so it is left out.
+ */
+const words = (title: string) => title.replace(/\([^)]*\)|（[^）]*）/g, " ").replace(/[_-]+/g, " ")
+  .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-z])([A-Z])/g, "$1 $2");
 
 /** The figure of an agent whose duty is not read: a person, which is all that is known. */
 export const defaultGlyph: IconName = "person";

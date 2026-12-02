@@ -25,7 +25,7 @@ import { sessionClient } from "../../shared/sessionClient";
 import type { SubmissionOutcome } from "../../shared/submissionOutcome";
 import { href } from "../../shared/ui/shared";
 import type { NativeProgressView } from "./NativeSessionPanel";
-import { composerPlan, contextUseText, destinationNote, mentionCandidates, mentionedAgents, messageWithSkill, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
+import { composerPlan, contextUseText, destinationNote, mentionCandidates, mentionedAgents, messageWithSkill, queueOnlyHint, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
 import { isLeaderSession } from "./arrangementModel";
 import { latestPlan, planExplanation, planSteps } from "./conversationPresentation";
 import { agentStatusLabel } from "./sessionStatusPresentation";
@@ -252,14 +252,18 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   // The drawing's tool row holds only what works here: linking the agent's current Task to the message (the chip 关联任务 · …).
   // Files and images cannot be sent from this page (fileGuard refuses a pasted or dropped one), so there is no attach or image button.
   const linkable = session.kind === "owned" ? snapshot.currentWork : null;
+  // The drawing's 36px icon button; whether the Task is linked is the chip 关联任务 · … beside the label, so the button itself has no pressed fill.
   const linkTask = linkable ? <IconButton label="关联当前任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!!plan.disabledReason}
     title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
-    compact className="aria-pressed:bg-field aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
+    className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);
-  const meta = [...facts, ...(usage ? [usage] : []),
-    ...(plan.hint ? [plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : stopNote && running ? [stopNote] : [])];
+  // Under the box, two kinds of words. What will happen to the message or why something cannot be done now is always shown (只能排在这一轮之后,
+  // 暂不能从这里停止); plain hints (the model and its settings, context use, the keys) show while the reader writes (the drawing has no line here).
+  const said = [...(plan.hint === queueOnlyHint ? [plan.hint] : []), ...(running && !mayStop && stopNote ? [stopNote] : [])];
+  const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint && plan.hint !== queueOnlyHint ? [plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : [])];
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
-  return <div className="session-composer-host relative flex shrink-0 flex-col gap-2 pt-2" data-dirty={value.trim() ? "true" : undefined}>
+  // At most 720px, as the conversation above it, and 24px above the panel's foot (the drawing's AgentE).
+  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pb-3 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}>
     {todo && <TodoList items={todo.items} note={todo.note || undefined} />}
     {queued.length > 0 && <QueuedMessages items={queued.map(entry => queuedItem(projectId, entry))}
       note={context.blocked ? "项目里还有结果未确认的操作，核对后才能撤回" : running ? "这一轮结束后按顺序处理" : "按顺序处理"}
@@ -272,6 +276,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     {/* One receipt for one message, updated in place. A failure or an unchecked result has its own notice above and is never mixed in here. */}
     {delivered && phase && <p role="status" data-sent-result={delivered.kind} data-receipt-phase={phase} className="text-caption text-muted-foreground">{phase === "sent" ? sentResultText(delivered) : receiptText[phase]}</p>}
     {outcome && <p role={outcome.failed ? "alert" : "status"} className={outcome.failed ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{outcome.text}</p>}
+    {/* Where the message goes (排在这一轮之后, 马上开始处理, 只保存不处理): what will happen to it, so always shown. */}
     <p data-destination="" role="note" className="text-caption text-muted-foreground">{destination}</p>
     <Composer
       value={value}
@@ -307,7 +312,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       }}
       agents={agents}
       onPickAgent={agent => { const found = agents.find(item => item.id === agent.id); if (found) setPicked(old => [...old.filter(item => item.id !== found.id), found]); }}
-      meta={meta.map(item => <span key={item}>{item}</span>)}
+      meta={said.length ? said.map(item => <span key={item}>{item}</span>) : undefined}
+      hints={hints.length ? hints.map(item => <span key={item}>{item}</span>) : undefined}
     />
     {mayStop && source && <StopTurn context={context} sessionId={owned!} source={source} open={stopOpen} onOpenChange={setStopOpen}
       onStopped={() => { setStopOpen(false); onApplied(); }} />}

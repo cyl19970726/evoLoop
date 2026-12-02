@@ -102,7 +102,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       assert.deepEqual(await entries(team), ["统筹安排*", "职责", "复盘"], `${width}: 团队's sections`);
       const directory = page.locator(width < 760 ? ".mobile-navigation .session-navigation" : "aside[aria-label=项目导航] .session-navigation");
       await directory.locator(".session-nav-class").first().waitFor();
-      const groups = await directory.locator(".session-nav-class > span:first-child").evaluateAll((labels: Element[]) => labels.map(label => label.textContent?.replace(/ · \d+$/, "")));
+      const groups = await directory.locator(".session-nav-class [data-nav-caption]").evaluateAll((labels: Element[]) => labels.map(label => label.textContent?.replace(/ · \d+$/, "")));
       assert.deepEqual(groups, ["系统层", "业务层"], `${width}: the system layer is listed above the business layer`);
       assert.equal(await directory.locator("[data-arrangement-entry]").count(), 0, `${width}: 统筹安排 is the section entry, not a second link in the directory`);
       assert.match(await directory.locator("[data-directory-total]").innerText(), /^共 \d+ 个智能体$/);

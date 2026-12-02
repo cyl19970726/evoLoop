@@ -5,7 +5,7 @@ import type { SessionResult } from "@evoloop/contracts/session-observation";
 import type { WorkspaceEntry, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import {
   elapsedText, latestPlan, liveStatusText, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupStatus, toolGroupSummary, toolLabel,
-  toolStepParts, toolStepState, toolStepText, turnSummaries,
+  recentReadFiles, toolStepParts, toolStepState, toolStepText, turnSummaries,
 } from "../src/features/sessions/conversationPresentation";
 import { composerPlan, destinationNote, queueOnlyHint, receiptPhase, contextUseText, mentionedAgents, messageWithSkill, sentResultText, type ComposerFacts } from "../src/features/sessions/composerPresentation";
 import { sessionTaskReturn, sourceParams } from "../src/features/sessions/sessionReturn";
@@ -212,4 +212,21 @@ test("a step in the activity card reads as its verb and the path in monospace; a
   assert.deepEqual(step("Read file", "Read file"), { kind: "read", verb: "读取文件", target: null });
   assert.deepEqual(step("Edit", "Edit", null), { kind: "change", verb: "修改文件", target: null });
   assert.deepEqual(step("github/search_code", "github/search_code", "mcpToolCall"), { kind: "other", verb: "github/search_code", target: null });
+});
+
+test("最近读过的文件 lists what this conversation's steps say they read: newest first, each once, at most three, never a failed read or another verb", () => {
+  const at = (minute: number) => `2026-11-10T08:${String(minute).padStart(2, "0")}:00.000Z`;
+  const read = (id: string, summary: string, minute: number, extra: Partial<WorkspaceTool> = {}) => tool(id, { name: "Read file", summary, nativeKind: null, occurredAt: at(minute), ...extra });
+  const entries: WorkspaceEntry[] = [
+    read("r1", "Read file docs/old.md", 1),
+    read("r2", "Read file a.ts, Read file b.ts", 2),
+    tool("c1", { name: "File change", summary: "Changed src/x.ts", nativeKind: "fileChange", occurredAt: at(3) }),
+    read("r3", "Read file secret.md", 4, { state: "failed" }),
+    read("r4", "Read file docs/new.md", 5),
+    read("r5", "Read file a.ts", 6),
+  ];
+  assert.deepEqual(recentReadFiles(entries), [{ path: "a.ts", at: at(6) }, { path: "docs/new.md", at: at(5) }, { path: "b.ts", at: at(2) }],
+    "the newest read of a file counts once; a failed read and a change are not reads");
+  assert.deepEqual(recentReadFiles(entries, 5).map(file => file.path), ["a.ts", "docs/new.md", "b.ts", "docs/old.md"]);
+  assert.deepEqual(recentReadFiles([tool("c", { name: "Command", summary: "Command" })]), [], "a step that does not name what it read lists nothing");
 });
