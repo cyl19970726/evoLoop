@@ -122,7 +122,8 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     const selected = task.id === selectedId;
     return <li key={task.id} data-task-id={task.id}>
       {/* An unselected row's title stays the secondary colour, full colour only for the one open (design drawing WorkE). */}
-      <ListRow href={linkFor(task.id)} selected={selected} className="rounded-row" title={<span title={title} data-row-title="" className={cn(!selected && "text-text-secondary")}>{title}</span>}
+      {/* 66px rows, 9/10 padding (design drawing WorkE's `.task`): the field default (ListRow's own py-2 px-3) is 62/8/12. */}
+      <ListRow href={linkFor(task.id)} selected={selected} className="rounded-row min-h-[66px] px-[10px] py-[9px]" title={<span title={title} data-row-title="" className={cn(!selected && "text-text-secondary")}>{title}</span>}
         leading={<span title={glyphLabel} data-row-glyph={glyphIcon} className={cn("flex", glyph.className)}><Icon name={glyphIcon} size={16} strokeWidth={2.4} label={glyphLabel} /></span>}
         meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
           {mark?.kind === "attention" && <Chip tone={mark.text === "等你验收" ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}

@@ -33,10 +33,10 @@ test("任务's right column selects the same task on repeated fresh loads, at th
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
 
-  const selectedOnce = async () => {
+  const selectedOnce = async (path: string) => {
     const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
     const page = await context.newPage(); t.after(() => context.close());
-    await page.goto(`${fixture.base}${scene.path}`);
+    await page.goto(`${fixture.base}${path}`);
     await page.getByLabel("访问令牌").fill(token);
     await page.getByRole("button", { name: "进入", exact: true }).click();
     await scene.ready(page);
@@ -51,7 +51,16 @@ test("任务's right column selects the same task on repeated fresh loads, at th
   };
 
   const picks: (string | null)[] = [];
-  for (let wave = 0; wave < waves; wave++) picks.push(...await Promise.all(Array.from({ length: waveSize }, selectedOnce)));
+  for (let wave = 0; wave < waves; wave++) picks.push(...await Promise.all(Array.from({ length: waveSize }, () => selectedOnce(scene.path))));
   assert.ok(picks.every(Boolean), `every run selected a task: ${JSON.stringify(picks)}`);
   assert.ok(picks.every(id => id === picks[0]), `the same task is selected every time, not whichever read landed first: ${JSON.stringify(picks)}`);
+
+  // The same race in 全部 (`?state=all`): the fallback there used to wait only on the paged list's own read
+  // (`list.loading`), not the open-work index `mine` draws from regardless of filter — so which task "my current
+  // work" resolved to, versus just the first page's first row, still depended on which of the two reads landed
+  // first, even though 全部's own rows come from the paged list alone.
+  const allPicks: (string | null)[] = [];
+  for (let wave = 0; wave < waves; wave++) allPicks.push(...await Promise.all(Array.from({ length: waveSize }, () => selectedOnce(`${scene.path}?state=all`))));
+  assert.ok(allPicks.every(Boolean), `every 全部 run selected a task: ${JSON.stringify(allPicks)}`);
+  assert.ok(allPicks.every(id => id === allPicks[0]), `全部 selects the same task every time too, not whichever read landed first: ${JSON.stringify(allPicks)}`);
 });

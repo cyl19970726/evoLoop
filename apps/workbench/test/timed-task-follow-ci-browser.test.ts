@@ -25,7 +25,7 @@ test("日程：landing on a timed Task keeps it in view while 例行健康 above
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
   const { projectId, token } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
-  const { timedFocus } = await import(pathToFileURL(`${fixtureDir}/spaces.mjs`).href);
+  const { timedFocus, timedTasks } = await import(pathToFileURL(`${fixtureDir}/spaces.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
 
@@ -89,6 +89,42 @@ test("日程：landing on a timed Task keeps it in view while 例行健康 above
     await page.waitForTimeout(400);
     const after = await page.evaluate(() => document.scrollingElement!.scrollTop);
     assert.equal(after, before, "opening the fold does not scroll the reader back to the focused row");
+    await page.close();
+  });
+
+  // The guard's own effect used to depend on `items.length` directly: 加载更多定时任务 (more rows below the focused
+  // one, nothing to do with 例行健康 above it) changed that number too, tearing the effect down and standing it back
+  // up — `overridden` reset to false, so the fresh ResizeObserver's first `reveal()` pulled the reader back to the
+  // focused row the moment the list's own height changed. Depending on whether the focus item is present instead
+  // (unchanged by more rows loading once it already is) fixed it; this is that fix's own regression test — the
+  // fixture could not reproduce the race before, since the real service answers 定时任务 in one page.
+  await t.test("and not once more timed Tasks have loaded in below it, growing the list's own length", async () => {
+    const all = timedTasks();
+    const focusItem = all[1], rest = [all[0], all[2]];
+    // A short viewport, as the second sub-test above uses: with only the one page (one row) loaded, the page must
+    // already be taller than this so scrolling away is a real move, not a no-op at a position it was already at.
+    const page = await browser.newPage({ viewport: { width: 1440, height: 400 } }); t.after(() => page.close());
+    await page.addInitScript(() => { document.addEventListener("DOMContentLoaded", () => {
+      const style = document.createElement("style"); style.textContent = "html, body { overflow-anchor: none; }"; document.head.append(style);
+    }); });
+    await page.route(/\/task-timings(\?|$)/, route => {
+      const cursor = new URL(route.request().url()).searchParams.get("cursor");
+      route.fulfill({ json: cursor ? { items: rest, nextCursor: null } : { items: [focusItem], nextCursor: "more" } });
+    });
+    await page.goto(`${fixture.base}/#/p/${projectId}/schedules?timing=${timedFocus}`);
+    await page.getByLabel("访问令牌").fill(token);
+    await page.getByRole("button", { name: "进入", exact: true }).click();
+    const row = page.locator(`#timing-${timedFocus}`);
+    await row.waitFor();
+    await page.waitForTimeout(300);
+    const before = await page.evaluate(() => window.scrollY);
+    await page.evaluate(() => window.scrollTo(0, document.scrollingElement!.scrollHeight));
+    const scrolledTo = await page.evaluate(() => window.scrollY);
+    assert.notEqual(scrolledTo, before, "the reader actually moved the page");
+    await page.getByRole("button", { name: "加载更多定时任务" }).click();
+    await page.locator(`#timing-${rest[0].rootTaskId}`).waitFor();
+    await page.waitForTimeout(600);
+    assert.equal(await page.evaluate(() => window.scrollY), scrolledTo, "items.length growing (more rows loaded) does not reset the guard and pull the reader back");
     await page.close();
   });
 });

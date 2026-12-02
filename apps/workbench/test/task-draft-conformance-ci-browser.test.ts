@@ -38,6 +38,20 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
   const rail = page.locator("[data-task-rail]");
   await rail.locator("li[data-task-id]").first().waitFor();
 
+  // Row size and padding (design drawing WorkE's `.task`): 66px rows, 67-68px apart, icon/title padding 9/10 —
+  // not the field default (ListRow's own py-2 px-3, giving 62px rows 8/12 padding, 2px further right than drawn).
+  const railRows = rail.locator("li[data-task-id] a, li[data-task-id] button, li[data-task-id] > div");
+  const railBoxes = await railRows.evaluateAll(nodes => nodes.map(node => {
+    const r = node.getBoundingClientRect(); const s = getComputedStyle(node);
+    return { top: r.top, height: Math.round(r.height), paddingTop: s.paddingTop, paddingLeft: s.paddingLeft };
+  }));
+  assert.ok(railBoxes.length >= 2, "more than one rail row to measure the gap between");
+  for (const box of railBoxes) {
+    assert.equal(box.height, 66, "a rail row is the drawing's 66px, not the field default's 62px");
+    assert.deepEqual([box.paddingTop, box.paddingLeft], ["9px", "10px"], "9/10 padding, not the field default's 8/12");
+  }
+  for (let i = 1; i < railBoxes.length; i++) assert.ok([67, 68].includes(Math.round(railBoxes[i]!.top - railBoxes[i - 1]!.top)), "67-68px row to row");
+
   // A row not currently open keeps the secondary colour (TX2), full colour only for the one open (design drawing WorkE).
   const unselectedTitle = rail.locator(`li[data-task-id]:not(:has(a[aria-current=page])) [data-row-title]`).first();
   await unselectedTitle.waitFor();
@@ -123,6 +137,14 @@ test("the task page: 完成条件/正文/进展与讨论 are 15px/600, the curre
   await ruleRow.waitFor();
   assert.match(await ruleRow.innerText(), /有新版/, "visible in the row, not only its hover title");
   assert.equal(await ruleRow.locator(".text-warning").count() > 0, true, "drawn as a warning");
+
+  // 关联文档's rows (one flat list in the drawing, 44px each, 2px apart — `role="group"` only tells a screen reader
+  // which kind a row is, it is not a second visual gap stacked on top of the one between rows).
+  const docRows = documents.locator("ul > li");
+  const boxes = await docRows.evaluateAll(nodes => nodes.map(node => { const r = node.getBoundingClientRect(); return { top: r.top, height: r.height }; }));
+  assert.ok(boxes.length >= 2, "t1 has more than one related document to measure the gap between");
+  for (const box of boxes) assert.equal(box.height, 44, "a row is the drawing's 44px, not the field default's 48px");
+  for (let i = 1; i < boxes.length; i++) assert.equal(boxes[i]!.top - boxes[i - 1]!.top, 46, "46px row to row, same whether or not the two rows are the same kind");
 
   // The page's own content column: 26px top, 40px either side and at the bottom (design drawing WorkE), no mx-auto centring.
   assert.deepEqual(await main.evaluate(node => { const s = getComputedStyle(node); return [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft]; }),
