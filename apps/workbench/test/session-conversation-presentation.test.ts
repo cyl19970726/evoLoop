@@ -179,7 +179,10 @@ test("what the composer says will happen to a message, row by row of the table i
     enter: "post" as const, modEnter: "post" as const, execution: { state: "unverified" as const, reason: grant }, stopNote: null };
   const stuck = "这一轮的实时状态未读回，暂不能从这里停止";
   const rows: Array<[string, Parameters<typeof messageOutlook>[0], string, string | null, string]> = [
-    ["1 空闲 · 执行前待核验", base, `它现在空闲。这条消息保存为待处理消息，不保证回复。${grant}`, null, "按顺序交给它，不保证回复"],
+    // The service's sentence already says 保存消息不保证回复: ours is not repeated.
+    ["1 空闲 · 执行前待核验", base, `它现在空闲。这条消息保存为待处理消息。${grant}`, null, "按顺序交给它，不保证回复"],
+    ["1′ 空闲 · 执行前待核验，服务原话没说回复", { ...base, execution: { state: "unverified", reason: "执行前仍须核验。" } },
+      "它现在空闲。这条消息保存为待处理消息，不保证回复。执行前仍须核验。", null, "按顺序交给它，不保证回复"],
     ["2 空闲 · 自动回复未启用", { ...base, execution: { state: "disabled", reason: "普通自动回复未启用；保存后当前不会启动此会话。" } },
       "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。", null, "普通自动回复未启用，不会自动处理"],
     ["2′ 空闲 · 自动回复未启用，服务没给原因", { ...base, execution: { state: "disabled", reason: "" } },
@@ -190,9 +193,9 @@ test("what the composer says will happen to a message, row by row of the table i
       "它现在空闲。这条消息保存为待处理消息，不能预期回复。服务没有给出普通回复的执行状态。", null, "能否自动处理无法核实，不能预期回复"],
     ["5 空闲 · 可以直接开始一轮", { ...base, enter: "start" }, "它现在空闲：这条消息会马上开始新的一轮。", null, "按顺序交给它，不保证回复"],
     ["6 运行中 · 只能排队 · 停不了", { ...base, running: true, stopNote: stuck },
-      `它正在工作。这条消息只能排在这一轮之后，不保证回复。${grant}`, stuck, "这一轮结束后按顺序交给它，不保证回复"],
+      `它正在工作。这条消息只能排在这一轮之后。${grant}`, stuck, "这一轮结束后按顺序交给它，不保证回复"],
     ["7 运行中 · 可以插入", { ...base, running: true, taskTitle: "做表格", modEnter: "steer" },
-      `它正在做任务「做表格」。这条消息默认排在这一轮之后，不打断它，不保证回复。${grant}要现在就插入这项任务「做表格」，点“插入当前这一轮”。`,
+      `它正在做任务「做表格」。这条消息默认排在这一轮之后，不打断它。${grant}要现在就插入这项任务「做表格」，点“插入当前这一轮”。`,
       null, "这一轮结束后按顺序交给它，不保证回复"],
     ["8 运行中 · 自动回复未启用", { ...base, running: true, replying: true, execution: { state: "disabled", reason: "" } },
       "它正在回复一条消息。这条消息只能排在这一轮之后，不会自动处理。普通自动回复未启用。", null, "普通自动回复未启用，不会自动处理"],
@@ -210,6 +213,7 @@ test("what the composer says will happen to a message, row by row of the table i
   for (const [name, facts, above, below, queueNote] of rows) assert.deepEqual(messageOutlook(facts), { above, below, queueNote }, name);
   // No row promises a reply, and the stop note shows only while a turn runs.
   for (const [name, facts] of rows) assert.doesNotMatch(Object.values(messageOutlook(facts)).join(" "), /会回复|并回复|保存后按顺序处理/, name);
+  for (const [name, facts] of rows) assert.ok((messageOutlook(facts).above.match(/不保证回复/g)?.length ?? 0) <= 1, `${name}: 不保证回复 said at most once`);
   assert.equal(messageOutlook({ ...base, stopNote: stuck }).below, null, "idle: nothing to stop");
 });
 

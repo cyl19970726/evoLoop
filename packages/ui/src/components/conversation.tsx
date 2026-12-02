@@ -397,7 +397,7 @@ export interface QueuedMessage {
 
 export interface QueuedMessagesProps {
   items: QueuedMessage[];
-  /** For example 这一轮结束后按顺序送达. */
+  /** What happens to the queued messages, in the page's words (an agent page: messageOutlook's queue note); it promises nothing by default. */
   note?: string | undefined;
   /** How many rows show before the rest fold into “还有 N 条”. */
   visibleCount?: number | undefined;
@@ -411,7 +411,7 @@ export interface QueuedMessagesProps {
  * rows show, the rest fold into “还有 N 条”, and opened it scrolls inside its own height, so a long queue never pushes the
  * timeline or the composer out of the page.
  */
-export function QueuedMessages({ items, note = "这一轮结束后按顺序送达", visibleCount = 3, onEdit, onCancel, className }: QueuedMessagesProps) {
+export function QueuedMessages({ items, note = "排在这一轮之后", visibleCount = 3, onEdit, onCancel, className }: QueuedMessagesProps) {
   const [open, setOpen] = React.useState(false);
   if (items.length === 0) return null;
   const folded = items.length > visibleCount;

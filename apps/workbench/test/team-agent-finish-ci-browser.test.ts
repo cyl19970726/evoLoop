@@ -27,7 +27,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
   t.after(() => { delete process.env.FIXTURE_ACTIVE_ROUND; });
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
-  const { NOW, projectId, token, agentKey } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href) as Record<string, Browserless>;
+  const { NOW, projectId, token, agentKey, actorId } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href) as Record<string, Browserless>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const open = async (path: string, width = 1440, height = 900, touch = false) => {
@@ -277,7 +277,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
   await t.test("the composer's lines follow the table in sessions.md, and none promises more than the service says", async () => {
     const grant = "配置准入已核对；执行前仍需核对原生完整执行配置、Task 答复顺序与持久占用。保存消息不保证回复。";
     const idle: Array<[string, { state: string; reason: string } | null, string]> = [
-      ["执行前待核验", { state: "unverified", reason: grant }, `它现在空闲。这条消息保存为待处理消息，不保证回复。${grant}`],
+      ["执行前待核验", { state: "unverified", reason: grant }, `它现在空闲。这条消息保存为待处理消息。${grant}`],
       ["普通自动回复未启用", { state: "disabled", reason: "普通自动回复未启用；保存后当前不会启动此会话。" }, "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。"],
       ["受限", { state: "blocked", reason: "当前发送人与接收会话没有完整的精确授权。" }, "它现在空闲。这条消息保存为待处理消息，现在不能预期自动处理。当前发送人与接收会话没有完整的精确授权。"],
       ["旧服务没给状态", null, "它现在空闲。这条消息保存为待处理消息，不能预期回复。服务没有给出普通回复的执行状态。"],
@@ -300,6 +300,17 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
         }
         await route.fulfill({ response, json: body });
       });
+      // With auto-reply off, one message of the reader's is already waiting: the queue's note says what happens to it, from the same place.
+      const off = name === "普通自动回复未启用";
+      if (off) await page.route(/\/session-work\/owned%3A[^/?]+\/timeline(\?.*)?$/, async (route: Browserless) => {
+        const response = await route.fetch(); const body = await response.json();
+        const at = new Date(NOW - 60_000).toISOString();
+        body.entries = [...(body.entries ?? []), { id: "message:queued-1", kind: "message", role: "input", phase: "unknown", body: "这一条在排队", clientId: "queued-1",
+          state: "pending", turnId: null, nativeItemId: null, nativeKind: null, author: { kind: "actor", id: actorId, label: actorId },
+          origin: { kind: "message", id: "queued-1", taskId: null, taskRevisionId: null, initiatingActorId: actorId }, occurredAt: at, observedAt: at,
+          freshness: "persisted", truncated: false }];
+        await route.fulfill({ response, json: body });
+      });
       await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("docs"))}`);
       await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
       const host = page.locator(".session-composer-host");
@@ -307,6 +318,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       await host.locator("[data-destination]").getByText(above, { exact: true }).waitFor();
       assert.equal(await host.locator("[data-composer-meta]").count(), 0, `${name}: nothing under the box while idle`);
       assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, `${name}: no line promises processing`);
+      assert.ok(((await host.locator("[data-destination]").innerText()).match(/不保证回复/g)?.length ?? 0) <= 1, `${name}: said once`);
+      if (off) await page.getByRole("region", { name: "排队消息" }).getByText("普通自动回复未启用，不会自动处理").waitFor();
       assert.equal(await host.locator("[data-composer-hints]").getByText(starts ? "Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息" : "Enter 保存", { exact: true }).count(), 1,
         `${name}: the hint names the keys only`);
       await context.close();
@@ -320,7 +333,13 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const host = page.locator(".session-composer-host");
     await host.locator("[data-composer-meta]").getByText("这一轮的实时状态未读回，暂不能从这里停止", { exact: true }).waitFor();
     assert.equal(await host.locator("[data-composer-meta]").evaluate((el: HTMLElement) => getComputedStyle(el).position !== "absolute" && Number(getComputedStyle(el).opacity) === 1), true, "always shown, in place");
-    assert.match(await host.locator("[data-destination]").innerText(), /^它正在(工作|做任务「[^」]+」)。这条消息只能排在这一轮之后，不保证回复。配置准入已核对/);
+    // The fixture's reason is the service's own sentence, which already says 保存消息不保证回复: ours is not repeated.
+    assert.match(await host.locator("[data-destination]").innerText(), /^它正在(工作|做任务「[^」]+」)。这条消息只能排在这一轮之后。配置准入已核对.*保存消息不保证回复。$/);
+    // 详情与来源 → 原聊天入口 says what the entry is, and nothing about what happens to a message (that is the composer's line alone).
+    const column = page.locator(".session-panel").filter({ visible: true }).first();
+    await column.locator(".session-information > summary").click();
+    assert.equal((await column.locator("[data-original-entry]").innerText()).trim(), "项目受管：这里打开它原来的对话线程。");
+    assert.doesNotMatch(await column.innerText(), /按顺序|真实处理/, "the right column makes no promise either");
     assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, "no line promises processing while it works either");
     assert.deepEqual(errors, []);
     process.env.FIXTURE_ACTIVE_ROUND = "1";

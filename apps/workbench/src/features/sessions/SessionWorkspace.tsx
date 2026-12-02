@@ -519,7 +519,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         <summary className="w-fit cursor-pointer text-label font-semibold text-foreground">标识设置</summary>
         <div className="mt-2"><SessionIdentityControl context={context} session={session} onApplied={() => void snapshotRead.refetch()} /></div>
       </details>
-      <section aria-label="原聊天入口" className="flex min-w-0 flex-col gap-1.5"><h3 className="text-label font-semibold">原聊天入口</h3><p className={mutedText}>{session.kind === "owned" ? "项目受管；消息保存后按顺序真实处理。" : "外部接入；消息只保存为人工转交。"}</p><SessionOpenEntry session={session} projectId={projectId} currentRead={active && readCurrent} active={active} /></section>
+      <section aria-label="原聊天入口" className="flex min-w-0 flex-col gap-1.5"><h3 className="text-label font-semibold">原聊天入口</h3><p className={mutedText} data-original-entry="">{/* What this entry is, not what happens to a message (that is the composer's line, from messageOutlook). */}
+        {session.kind === "owned" ? "项目受管：这里打开它原来的对话线程。" : "外部接入：原会话在外部宿主里。"}</p><SessionOpenEntry session={session} projectId={projectId} currentRead={active && readCurrent} active={active} /></section>
       <section aria-label="职责与分派" className="flex min-w-0 flex-col gap-1.5">
         <h3 className="text-label font-semibold">职责与分派</h3>
         <p className="text-small text-text-secondary">{session.profile?.purpose || "用途尚未登记"}</p>

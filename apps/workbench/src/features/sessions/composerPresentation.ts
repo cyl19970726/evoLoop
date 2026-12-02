@@ -214,7 +214,10 @@ const sentence = (text: string) => { const trimmed = text.trim(); return trimmed
 export function messageOutlook(f: OutlookFacts): MessageOutlook {
   const execution = f.kind === "owned" ? f.execution ?? { state: "unknown" as const, reason: "" } : null;
   const fate = execution ? fates[execution.state] : fates.manual;
-  const because = execution ? sentence(execution.reason) || fate.cause : "";
+  const said = execution ? sentence(execution.reason) : "";
+  const because = said || (execution ? fate.cause : "");
+  // Said once: when the service's own sentence already says what happens (保存消息不保证回复), our half is not repeated.
+  const then = said.includes(fate.fate) ? "" : `，${fate.fate}`;
   const below = f.running ? f.stopNote : null;
   const queueNote = f.blocked ? "项目里还有结果未确认的操作，核对后才能撤回"
     : f.kind === "external" ? fates.manual.queued
@@ -224,12 +227,12 @@ export function messageOutlook(f: OutlookFacts): MessageOutlook {
   if (f.disabledReason) return outlook(`${f.kind === "external" ? "现在不能向这个外部智能体保存或转交消息。" : "现在不能在这里发消息。"}${sentence(f.disabledReason)}`);
   if (f.kind === "external") return outlook("这是外部智能体：消息只保存，需要人工转交，不会自动处理。");
   if (f.held !== null) return outlook(`${f.held ? `已暂停（${f.held}）` : "已暂停"}。现在发的消息会保存排队，恢复前不会处理。`);
-  if (!f.running) return outlook(f.enter === "start" ? "它现在空闲：这条消息会马上开始新的一轮。" : `它现在空闲。这条消息保存为待处理消息，${fate.fate}。${because}`);
+  if (!f.running) return outlook(f.enter === "start" ? "它现在空闲：这条消息会马上开始新的一轮。" : `它现在空闲。这条消息保存为待处理消息${then}。${because}`);
   const doing = f.taskTitle ? `它正在做任务「${f.taskTitle}」` : f.replying ? "它正在回复一条消息" : "它正在工作";
   if (f.enter === "steer") return outlook(`${doing}。这条消息会补充到当前这一轮。`);
   // Short enough for a phone: what happens first, then the service's own sentence.
-  if (f.modEnter !== "steer") return outlook(`${doing}。这条消息只能排在这一轮之后，${fate.fate}。${because}`);
-  return outlook(`${doing}。这条消息默认排在这一轮之后，不打断它，${fate.fate}。${because}要现在就插入${f.taskTitle ? `这项任务「${f.taskTitle}」` : "这一轮"}，点“插入当前这一轮”。`);
+  if (f.modEnter !== "steer") return outlook(`${doing}。这条消息只能排在这一轮之后${then}。${because}`);
+  return outlook(`${doing}。这条消息默认排在这一轮之后，不打断它${then}。${because}要现在就插入${f.taskTitle ? `这项任务「${f.taskTitle}」` : "这一轮"}，点“插入当前这一轮”。`);
 }
 
 /** The single receipt of a sent message: it changes in place from 已发出 to 处理中 to 已回复, or says why it failed. */
