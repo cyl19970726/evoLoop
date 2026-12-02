@@ -122,7 +122,7 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
       </div>}
     <div className="flex flex-wrap items-center justify-between gap-3 text-caption text-muted-foreground">
       <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span>{coverageText({ loaded: list.items.length, matched: list.visible.length, filtered: false, more: list.more, coverage: list.coverage })}</span>
+        <span>{coverageText({ loaded: list.items.length, matched: list.visible.length, filtered: list.filtered, more: list.more, coverage: list.coverage })}</span>
         {list.checking || list.searchPending ? <RefreshingIndicator label={list.searchPending || state.query.trim() ? "正在按关键词搜索全部文档" : "正在核对列表；已显示的是上次读到的内容"} />
           : list.observedAt && <span>列表读于 {list.observedAt.toLocaleString("zh-CN")}</span>}
       </span>

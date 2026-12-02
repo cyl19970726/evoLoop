@@ -132,7 +132,7 @@ test("built Task page selects the current Loop, preserves manual history and fit
     rail: element.getAttribute("data-rail"),
     columns: getComputedStyle(element).gridTemplateColumns.split(" ").slice(0, 2),
   }));
-  assert.deepEqual(taskShellBaseline, { rail: "shown", columns: ["68px", "264px"] }, "a fresh Task page uses the standard frame");
+  assert.deepEqual(taskShellBaseline, { rail: "shown", columns: ["68px", "284px"] }, "a fresh Task page uses 工作's own 284px rail (f33ab839), not the 264px every other space gets");
   const pageBrowser = await browser.newPage({viewport:{width:1280,height:720}});
   const pageErrors: string[] = [];
   pageBrowser.on("pageerror", error => pageErrors.push(error.stack ?? error.message));
@@ -148,7 +148,8 @@ test("built Task page selects the current Loop, preserves manual history and fit
     columns: getComputedStyle(element).gridTemplateColumns.split(" ").slice(0, 2),
   }));
   const sessionShell = await readShell();
-  assert.deepEqual(sessionShell, taskShellBaseline, "a selected Session uses the same frame as a Task");
+  assert.deepEqual(sessionShell, { rail: "shown", columns: ["68px", "264px"] },
+    "a selected Session uses the same shape of frame as a Task, but 智能体 keeps the 264px every space but 工作 gets (f33ab839), not 工作's own 284px");
   const assertDefaultTaskShell = async () => {
     const viewport = pageBrowser.viewportSize();
     if (viewport) {

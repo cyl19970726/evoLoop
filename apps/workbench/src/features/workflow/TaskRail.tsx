@@ -228,11 +228,12 @@ function MilestoneSelect({ view, onView, milestone, milestones }: Pick<Parameter
   const open = view.filter === "open";
   const chosen = open ? view.milestone : "";
   const listed = chosen === "" || chosen === "none" || milestones.options.some(option => option.id === chosen);
-  // The drawing's select is a 36px card (1px line, 10px corners), not the field-coloured, border-0 default the shared
-  // `Select` draws everywhere else; `selectClassName` reaches the control itself for exactly this (not a native `<select>`).
+  // The drawing's select is a 36px card with a 1px line and 10px corners — the shared `Select` draws exactly that
+  // by default now (#578); only its field colour (this one is a raised card, not the field tone) and its text
+  // size still need to differ here. `selectClassName` reaches the control itself (not a native `<select>`).
   return <Select aria-label="里程碑筛选" value={chosen} disabled={!open} data-milestone-select=""
     title={open ? undefined : "里程碑只筛未关闭的任务"} onChange={event => onView({ milestone: event.target.value })}
-    className="w-full" selectClassName="w-full border border-line-strong bg-raised text-label">
+    className="w-full" selectClassName="w-full bg-raised text-label">
     <option value="">{milestones.failed ? "全部里程碑（里程碑未读到）" : "全部里程碑"}</option>
     {milestones.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
     {!listed && <option value={chosen}>{milestone?.name || "所选里程碑"}</option>}

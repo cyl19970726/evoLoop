@@ -129,7 +129,7 @@ test("schedule wording: reason codes and errors in words, names for roles, ident
 
     // A managed schedule: the fixed target's identifiers come back in the source layer; a bad timezone cannot be worked out.
     await rail.getByRole("button", { name: /受管巡检/ }).click();
-    await panel.getByText(/阶段产物：每周巡检报告（工作链可运行）/).waitFor();
+    await panel.getByText(/里程碑产物：每周巡检报告（工作链可运行）/).waitFor();
     await panel.getByText("无法推算：规则的时区或时间不合法").waitFor();
     await card.getByText("来源与完整标识（含固定目标）").click();
     for (const value of [loopId, stageId, goalId]) assert.match(await card.innerText(), new RegExp(value));

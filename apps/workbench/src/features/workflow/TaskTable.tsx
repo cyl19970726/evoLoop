@@ -131,27 +131,34 @@ async function readAttention(projectId: string) {
   return { items, complete: !cursor };
 }
 
-export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase, linkFor, dueOf, stacked = false, actorId }: {
+export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase, linkFor, dueOf, stacked = false, wideChosen = false, actorId }: {
   projectId: string; list: TaskListRead; view: TaskListView; selectedId: string | null; onSelect(taskId: string): void; onPhase(phase: string): void;
-  linkFor(taskId: string, tab?: string): string; stacked?: boolean; actorId?: string;
+  linkFor(taskId: string, tab?: string): string; stacked?: boolean;
+  /** 任务视图's own 表格 chosen on a phone (ViewSwitch): the reader asked for the table on purpose, so the three
+   * tiers below (meant for the facts panel squeezing the centre on a desktop, where there is no such choice) must
+   * not override it back to the compact list — it gets the wide tier's six columns regardless of how little room
+   * the container actually has, the same overflow-with-a-hint fallback 列设置's own columns can already reach. */
+  wideChosen?: boolean; actorId?: string;
   /** The milestone projection's due date of a stage (undefined while unread): the milestone label on each row. */
   dueOf(stageId: string): string | null | undefined;
 }) {
   const [chosenColumns, setColumns] = React.useState(readColumns);
   const [tableRef, containerWidth] = useContainerWidth<HTMLDivElement>();
-  // `stacked` (a narrow phone, decided by the viewport) always gets the compact list; a wide viewport whose table
-  // region is itself too narrow for even the medium tier's six-or-five core floors gets the same thing, on its own
-  // measurement. 列设置's own columns do not move this: adding one would otherwise be able to force medium or wide
-  // into narrow mid-interaction, which hides 列设置 itself (`!narrow` below) — the control the reader just used
-  // would vanish under their own click.
-  const narrow = stacked || (containerWidth !== null && containerWidth < floorSum(MEDIUM_HEADERS, 0));
-  const dropCreated = !narrow && containerWidth !== null && containerWidth < floorSum(WIDE_HEADERS, 0);
+  // `stacked` (a narrow phone with no explicit 表格 choice, decided by the viewport) always gets the compact
+  // list; a wide viewport whose table region is itself too narrow for even the medium tier's six-or-five core
+  // floors gets the same thing, on its own measurement — unless `wideChosen` says the reader picked the table on
+  // purpose, in which case neither of these may override that choice. 列设置's own columns do not move this
+  // either: adding one would otherwise be able to force medium or wide into narrow mid-interaction, which hides
+  // 列设置 itself (`!narrow` below) — the control the reader just used would vanish under their own click.
+  const narrow = !wideChosen && (stacked || (containerWidth !== null && containerWidth < floorSum(MEDIUM_HEADERS, 0)));
+  const dropCreated = !narrow && !wideChosen && containerWidth !== null && containerWidth < floorSum(WIDE_HEADERS, 0);
   // The compact list has one column; the added columns come back with the table.
   const columns = narrow ? { responsibility: false, nextAction: false, delivery: false, revision: false } : chosenColumns;
   const shownOptionalCount = optionalColumns.filter(column => columns[column.id]).length;
-  // 列设置's own columns can still ask for more than this tier's container has room for at their own floors —
-  // `columnWidths` below then gives every column exactly its floor (never under it) and lets the table overflow
-  // its region, same as 过程文档's own table; this hint is the only thing telling the reader it needs a slide.
+  // 列设置's own columns (or, with `wideChosen`, the six core columns themselves on a container nowhere near
+  // their floors' own sum) can still ask for more than this tier's container has room for — `columnWidths` below
+  // then gives every column exactly its floor (never under it) and lets the table overflow its region, same as
+  // 过程文档's own table; this hint is the only thing telling the reader it needs a slide.
   const columnsOverflow = !narrow && containerWidth !== null && containerWidth < floorSum(dropCreated ? MEDIUM_HEADERS : WIDE_HEADERS, shownOptionalCount);
   React.useEffect(() => { try { localStorage.setItem(columnsKey, JSON.stringify(chosenColumns)); } catch { /* a display preference */ } }, [chosenColumns]);
   const rows = list.visible;
@@ -207,7 +214,7 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
     </div>
     {list.loading && <LoadingState lines={5} label="正在读取任务" />}
     {list.firstError && <ErrorState title="任务列表读取失败" happened={list.firstError} next="可以重新读取；读取失败不代表没有任务。" action={<Button size="compact" onClick={list.reread}>重新读取</Button>} />}
-    {columnsOverflow && <p className="text-caption text-muted-foreground">列设置加的列比这张表这时的宽度宽，左右滑动可以看到全部列。</p>}
+    {columnsOverflow && <p className="text-caption text-muted-foreground">这张表比这时的宽度宽，左右滑动可以看到全部列。</p>}
     {!list.loading && !list.firstError && rows.length > 0 && <div role="region" tabIndex={0} ref={tableRef}
       aria-label={narrow ? "任务紧凑列表：每行是标题、进展、类型与承接" : dropCreated ? "任务表格，五列（创建时间在任务页本身）" : "任务表格，六列和附加列"}
       className="-mx-1 overflow-x-auto px-1 outline-none focus-visible:shadow-[var(--focus-ring)]" data-task-table={narrow ? "stacked" : dropCreated ? "medium" : "wide"}>

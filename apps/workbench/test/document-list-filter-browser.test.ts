@@ -48,7 +48,11 @@ test("Report + active filtering happens before pagination", {
         requests.push(`${url.pathname}?${url.searchParams}`);
         const kind = url.searchParams.get("kind");
         const status = url.searchParams.get("status");
-        const matching = documents.filter(item => (!kind || item.kind === kind) &&
+        // "report" is still a stored kind (DocumentKind), but the list filter no longer offers it directly — a
+        // reader picks 交付报告 (delivery_report, a report some Task names as its artifact) or 其他报告
+        // (other_report, one that is not). None of this fixture's reports are any Task's delivery, so they are
+        // all other_report, same as adapter-postgres's own `d.kind='report' AND NOT EXISTS delivery` for it.
+        const matching = documents.filter(item => (!kind || (kind === "other_report" ? item.kind === "report" : item.kind === kind)) &&
           (!status || (status === "active" ? item.status !== "archived" : item.status === status)));
         const start = Number(url.searchParams.get("cursor") ?? 0);
         const items = matching.slice(start, start + 50);
@@ -81,12 +85,12 @@ test("Report + active filtering happens before pagination", {
   const rail = page.locator("aside[aria-label=项目导航]");
   await main.getByRole("link", { name: "规范 001" }).waitFor();
 
-  await rail.getByLabel("文档类型筛选").selectOption("report");
+  await rail.getByLabel("文档类型筛选").selectOption("other_report");
   await main.getByRole("link", { name: "报告 050" }).waitFor();
   let text = await main.innerText();
   assert.match(text, /已载入 50 项 · 匹配 50 项 · 后续页面未读/);
   assert.doesNotMatch(text, /已归档报告|规范 \d/);
-  assert.match(requests.at(-1)!, /kind=report/);
+  assert.match(requests.at(-1)!, /kind=other_report/);
   assert.match(requests.at(-1)!, /status=active/);
 
   await main.getByRole("button", { name: "载入更多" }).click();
@@ -100,7 +104,7 @@ test("Report + active filtering happens before pagination", {
   text = await main.innerText();
   assert.match(text, /已载入 20 项 · 匹配 20 项 · 已读完/);
   assert.doesNotMatch(text, /\n报告 00[1-9]\n|规范 \d/);
-  assert.match(requests.at(-1)!, /kind=report/);
+  assert.match(requests.at(-1)!, /kind=other_report/);
   assert.match(requests.at(-1)!, /status=archived/);
 
   for (const path of ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"]) {
