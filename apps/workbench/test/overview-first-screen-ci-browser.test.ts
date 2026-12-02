@@ -315,7 +315,9 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
   // The whole column cannot be read: the list says which kinds, offers a retry, and never says "nothing".
   const broken = await open(1440, 900, "allfail");
   const brokenList = broken.locator("[data-today-block=waiting]");
-  await brokenList.locator("[data-waiting-failed]").waitFor({ timeout: 25000 }); // each read is tried again before it counts as failed
+  // Each read is tried again before it counts as failed, and the four do not give up in the same instant (the hold is also read by the bar above every
+  // page, earlier than the list's own reads): the sentence is read once it names all four, not when the first of them has failed.
+  await brokenList.locator("[data-waiting-failed]").filter({ hasText: "有 4 类没读到" }).waitFor({ timeout: 25000 });
   assert.match(await brokenList.locator("[data-waiting-failed]").innerText(), /有 4 类没读到（只有你能办的运行问题、待我决定、待我验收、依据变化）/);
   assert.equal(await brokenList.locator("[data-waiting-empty]").count(), 0);
   assert.equal(await brokenList.locator("[data-waiting-count]").innerText(), "待核对");
