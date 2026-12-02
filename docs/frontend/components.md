@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Button | 触发操作 | 10px 圆角（发送按钮除外，保持圆形）。变体：`primary`（实底，浅色墨绿、深色蓝，每屏最多一个）、`secondary`（默认，描边；悬停与按下是实色，不用透明度）、`ghost`（列表与工具栏）、`danger`（不可逆操作）；尺寸 `default`（38px、14px 字重 600、左右 14px，主按钮 16px，图标 16px，画稿页头的按钮）、`compact`（30px）。文字以动词开头，2–6 个字。另有三种不是胶囊的变体，默认尺寸 `inline`（不带高度、内边距和字号）：`link` 是写在文字里的操作（“重试”“在右栏查看”），墨蓝字、悬停下划线；`row` 是点了会改变页面所显示内容的行或卡片（阶段、循环、目录项），用 `aria-pressed` 标出选中项，选中的行是墨蓝浅底 `accent-soft`、字 `accent-strong`（DEC-051）；`tab` 是页签条里的一项，用 `aria-selected`，选中同样是墨蓝浅底 |
 | IconButton | 只有图标的操作 | `label` 必填，用作可读名称和悬停提示。36px、图标 20px（画稿的 `.icon-btn`），`compact` 是 32px、图标 16px，都高于 24px 的最小点按尺寸（WCAG 2.5.8）。可点范围就是画出来的方块，不向外扩：外扩的范围会盖住紧挨着的按钮。画稿画成 44px 的键（手机顶栏）就画成 44px |
-| Field、Input、Textarea、Select | 表单输入 | 标签在上，说明和错误在下，三者都和输入框关联；错误写原因和改法。Select 是原生下拉，外观同 Input；`compact` 用于工具栏和左栏的筛选 |
+| Field、Input、Textarea、Select | 表单输入 | 标签在上，说明和错误在下，三者都和输入框关联；错误写原因和改法。Select 是原生下拉，外观同 Input；`compact` 用于工具栏和左栏的筛选。输入类控件照画稿（WorkE 的里程碑下拉、AgentE 的输入框）画成 1px `--border-strong` 线框住输入框底色、圆角 10、高 36（`compact` 32）：深色下输入框底色和卡片同色，没有这条线就看不出框在哪里；聚焦时线内加焦点环，出错时线变红色并加粗，禁用时整体半透明。登录页在首屏、不带组件，用同一串类名 `fieldControl`（`packages/ui/src/lib/plainField.ts`）。线和外壳、面板、卡片三种底的对比是画稿的约 1.4–1.8:1，不到图形的 3:1，`palette.test.ts` 守住这个下限 |
 | Checkbox、RadioGroup | 多选、单选 | 基于 Radix。放进 `<label>` 和文字写在一起，点文字也能勾选；空格切换，单选组用方向键移动并选中，Enter 不切换，也不提交表单（原生的会）；在表单里仍随表单提交值。单选组用 `aria-labelledby` 指向组标题（`legend`） |
 | StatusTag | 显示状态 | 只按[状态表](foundations.md#状态的视觉表达)渲染，颜色加图标加文字；完成用淡紫 `done`，待办是空心标签，未知是虚线边（DEC-049） |
 | Badge、CountDot | 计数、类型、短标记 | Badge 只用中性色，不表达状态；CountDot 是“今天”等入口上的计数（`count-bg` / `count-fg`，不用品牌色，免得像报错），0 时不显示；数目核对不了时（`count={null}`）显示灰色问号，读作“数目待核对”，不显示可能错的数字；`variant="badge"` 是画稿的徽标（19px、窄体数字、一圈 2px 外壳色），挂在外层栏和手机标签栏“今天”的右上角 |

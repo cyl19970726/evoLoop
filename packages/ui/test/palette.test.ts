@@ -272,6 +272,21 @@ test("tones read on what they are drawn on: a glyph on a duty colour, a chip, an
   assert.deepEqual(low, []);
 });
 
+test("a field's line shows on the shell, the panel and a card, and on the field's own colour, in both modes", () => {
+  // Input, Textarea and Select are drawn with a 1px --border-strong line round the field colour (lib/plainField.ts). On a card the field colour is
+  // the card's own in the dark palette, so the line alone says where the box is. The drawings' line (#333d50) is about 1.6 to 1.8:1 on the dark
+  // grounds and 1.4 to 1.55:1 on the light ones, not the 3:1 of a figure: this holds that floor, so a later change of the line or a ground cannot
+  // quietly make the box disappear again; a line of 3:1 would be a lighter colour than the drawings'.
+  const low: string[] = [];
+  for (const mode of ["light", "dark"] as const) for (const surface of ["surface-sunken", "background", "surface-raised", "surface-field"]) {
+    const ratio = contrast(valueOf(mode, "border-strong"), valueOf(mode, surface));
+    if (ratio < 1.35) low.push(`${mode} --border-strong on --${surface}: ${ratio.toFixed(2)} < 1.35`);
+  }
+  assert.deepEqual(low, []);
+  // In the dark palette the field is the card's colour, which is why the line is there at all: should the two part, this test is the place to look again.
+  assert.equal(valueOf("dark", "surface-field"), valueOf("dark", "surface-raised"));
+});
+
 test("figures grow, and move to a new reading, in 300 to 500ms; only two motions keep going; 减少动态效果 stops all of it", () => {
   const ms = (name: string) => Number(css.match(new RegExp(`--${name}:\\s*(\\d+)ms`))?.[1]);
   assert.deepEqual([ms("duration-grow-short"), ms("duration-grow"), ms("duration-grow-long")], [300, 400, 500]);

@@ -252,7 +252,7 @@ test("the logo is the canvas's loop on a full rounded square, follows the theme 
 test("Select's className reaches the outer wrapper only; selectClassName reaches the control itself, additively", () => {
   const plain = html(h(Select, { "aria-label": "筛选" }, h("option", { value: "" }, "全部")));
   const plainControl = /<select[^>]*class="([^"]*)"/.exec(plain)![1]!;
-  for (const expected of ["h-9", "border-0", "bg-field"]) assert.match(plainControl, new RegExp(`\\b${expected}\\b`), "unchanged without selectClassName: the control keeps its own default size, border and background");
+  for (const expected of ["h-9", "border", "border-line-strong", "bg-field"]) assert.match(plainControl, new RegExp(`\\b${expected}\\b`), "unchanged without selectClassName: the control keeps its own default size, border and background");
 
   const wrapped = html(h(Select, { "aria-label": "筛选", className: "mx-4" }, h("option", { value: "" }, "全部")));
   assert.match(wrapped, /^<span class="relative inline-flex min-w-0 mx-4">/, "className lands on the wrapper");
@@ -263,7 +263,7 @@ test("Select's className reaches the outer wrapper only; selectClassName reaches
     h("option", { value: "" }, "全部里程碑")));
   const control = /<select[^>]*class="([^"]*)"/.exec(styled)![1]!;
   assert.match(control, /\bborder-line-strong\b/); assert.match(control, /\bbg-raised\b/);
-  assert.doesNotMatch(control, /\bborder-0\b|\bbg-field\b/, "tailwind-merge drops the conflicting defaults, not just appends alongside them");
+  assert.doesNotMatch(control, /\bbg-field\b/, "tailwind-merge drops the conflicting defaults, not just appends alongside them");
   assert.doesNotMatch(/^<span class="([^"]*)"/.exec(styled)![1]!, /\bborder-line-strong\b|\bbg-raised\b/, "selectClassName never lands on the wrapper");
 });
 
