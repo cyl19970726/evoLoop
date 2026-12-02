@@ -120,11 +120,12 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   }
   const muted = (text: string) => <p className="session-nav-muted px-3 py-1.5 text-small text-muted-foreground">{text}</p>;
   // A group's caption is its name, as the drawing writes it (the shared rail group title: 12px, 10px in, 10px above); how many it holds is the caption's title.
-  const groupLabel = (text: string, count?: number, tools?: ReactNode) => <span className={cn(railGroupTitle, "flex min-h-[31px] items-end gap-1")} data-count={count}>
+  // The tools, where a caption carries them, stand centred in its 31px and inside it, so nothing above or below (the search field) covers them.
+  const groupLabel = (text: string, count?: number, tools?: ReactNode) => <span className={cn(railGroupTitle, "relative flex min-h-[31px] items-end", tools && "pr-16")} data-count={count}>
     <span className="min-w-0 flex-1" data-nav-caption="" title={count === undefined ? undefined : `${count} 个`}>{text}</span>{tools}</span>;
   // What the drawing does not draw stays, as two small icon buttons at the right end of the first group's caption: search, and 连接或建立智能体.
   // The search field opens under the caption when asked for, and stays open while it holds a query.
-  const directoryTools = <span className="-mb-1 -mr-1.5 flex shrink-0 items-center" data-directory-tools="">
+  const directoryTools = <span className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center" data-directory-tools="">
     <IconButton label={searchOpen ? "收起搜索" : "搜索智能体"} aria-expanded={searchOpen} icon={<Icon name="search" size={15} />} compact className="size-6 text-muted-foreground" onClick={() => {
       // Closing a search that has words in it also clears them: a filter the reader cannot see must not stay on.
       if (searchOpen && query) onState(previous => ({ ...previous, query: "", pages: { current: 1, historical: 1, unclassified: 1 } }));

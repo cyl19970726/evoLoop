@@ -30,8 +30,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
   const { NOW, projectId, token, agentKey } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href) as Record<string, Browserless>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
-  const open = async (path: string, width = 1440, height = 900) => {
-    const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+  const open = async (path: string, width = 1440, height = 900, touch = false) => {
+    const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", ...(touch ? { hasTouch: true, isMobile: true } : {}) });
     await context.clock.setFixedTime(NOW);
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
@@ -81,6 +81,12 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(await opacity(replyLine), 0, "at rest it is not shown");
     await reply.hover(); await settle(page);
     assert.equal(await opacity(replyLine), 1, "hovering the reply shows it");
+    // Shown, it lies in the 18px gap and ends above the next entry: it never takes a press meant for what follows.
+    const clear = (line: Browserless) => line.evaluate((el: HTMLElement) => { const entry = el.closest("[data-workspace-entry]")!;
+      let next = entry.nextElementSibling; while (next && next.getBoundingClientRect().height === 0) next = next.nextElementSibling;
+      return next ? Math.round(next.getBoundingClientRect().top - el.getBoundingClientRect().bottom) : null; });
+    const replyClear = await clear(replyLine);
+    assert.ok(replyClear !== null && replyClear >= 1, `the reply's line ends above the next entry (${replyClear}px)`);
     // The person's message is the drawing's bubble: 16px text, 12px above and below and 14px at the sides, the corner under it cut; its line shows on hover.
     const message = timeline.locator('[data-workspace-entry="message:m3"]');
     const bubble = message.locator("[data-bubble-footer]").locator("xpath=preceding-sibling::div[1]");
@@ -92,6 +98,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(await opacity(messageLine), 0);
     await message.locator("[data-bubble-footer]").locator("xpath=preceding-sibling::div[1]").hover(); await settle(page);
     assert.equal(await opacity(messageLine), 1);
+    const messageClear = await clear(messageLine);
+    assert.ok(messageClear !== null && messageClear >= 1, `the message's line ends above the next entry (${messageClear}px)`);
 
     // The round in progress, as the drawing: what it said first, then its activity card, open, with every step in the record's order.
     const order = await timeline.evaluate((el: HTMLElement) => {
@@ -121,20 +129,20 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(border.width, "1px"); assert.equal(border.colour, border.want, "the line is the line-strong token"); assert.notEqual(border.colour, border.text, "not the text colour");
     assert.equal(border.radius, "16px");
     assert.ok(((await host.boundingBox())?.width ?? 0) <= 720.5, "the composer is at most 720px wide");
-    const meta = host.locator("[data-composer-meta=quiet]"), note = host.locator("[data-destination=quiet]");
-    assert.equal(await meta.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the line under the box takes no room");
-    assert.equal(await opacity(meta), 0);
-    assert.equal(await note.evaluate((el: HTMLElement) => el.getBoundingClientRect().height <= 1), true, "where the message goes is read, not shown, at rest");
+    // What will happen to the message, and why it can only wait, are always on screen; the plain hints (model, keys) take no room until the composer
+    // holds the focus.
+    const note = host.locator("[data-destination]"), said = host.locator("[data-composer-meta]"), hints = host.locator("[data-composer-hints]");
+    assert.match(await note.innerText(), /排在这一轮之后/, "where the message goes is shown without focus");
+    assert.ok(((await note.boundingBox())?.height ?? 0) > 10);
+    assert.match(await said.innerText(), /只能排在这一轮之后/, "and that it can only wait");
+    assert.equal(await opacity(said), 1);
+    assert.match(await hints.innerText(), /模型/);
+    assert.equal(await hints.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the hints take no room");
+    assert.equal(await opacity(hints), 0);
     const sendAt = await host.locator("[data-composer-tools] button").last().boundingBox();
     await box.focus(); await settle(page);
-    assert.equal(await opacity(meta), 1, "the line under the box shows while the composer holds the focus");
-    assert.deepEqual(await host.locator("[data-composer-tools] button").last().boundingBox(), sendAt, "showing it moves no button under a click");
-    assert.equal(await note.evaluate((el: HTMLElement) => el.getBoundingClientRect().height <= 1), true, "focus alone does not show where the message goes");
-    await box.pressSequentially("看");
-    await note.waitFor();
-    assert.ok(((await note.boundingBox())?.height ?? 0) > 10, "something written shows where the message goes, above the box");
-    assert.deepEqual(await host.locator("[data-composer-tools] button").last().boundingBox(), sendAt, "and the box does not move");
-    await box.fill("");
+    assert.equal(await opacity(hints), 1, "the hints show while the composer holds the focus");
+    assert.deepEqual(await host.locator("[data-composer-tools] button").last().boundingBox(), sendAt, "showing them moves no button under a click");
     const link = host.getByRole("button", { name: "关联当前任务" });
     assert.equal(Math.round((await link.boundingBox())?.width ?? 0), 36, "关联当前任务 is the drawing's 36px button");
 
@@ -189,6 +197,70 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(await cardOf("tool-3").getAttribute("aria-expanded"), "true", "the card the reader had open stays open: what they read does not jump");
     assert.equal(await oldest.getAttribute("aria-expanded"), "false", "a card first seen folded stays folded");
     assert.deepEqual(errors, []);
+  });
+
+  // What shows on hover on a desktop is there all the time on a touch screen (no hover to bring it), taking its place; and a keyboard that reaches it
+  // brings it up. The parts: a message's and a reply's quiet line, a step's duration and 详情, a business row's expand button.
+  const quietParts = (page: Browserless) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>(
+    "[data-bubble-footer=quiet], [data-reply-footer=quiet], [data-step-meta=quiet], [data-step-action=quiet], [data-agent-detail-toggle]")]
+    .map(el => { const part = el.matches("[data-agent-detail-toggle]") ? el.parentElement! : el;
+      return { part: part.dataset.bubbleFooter !== undefined ? "message" : part.dataset.replyFooter !== undefined ? "reply" : part.dataset.stepMeta !== undefined ? "duration" : part.dataset.stepAction !== undefined ? "detail" : "expand",
+        opacity: Number(getComputedStyle(part).opacity), position: getComputedStyle(part).position }; }));
+
+  await t.test("on a touch screen the quiet parts are always shown and take their place", async () => {
+    for (const path of [`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, `/p/${projectId}/arrangement`]) {
+      const { page, context, errors } = await open(path, 1180, 820, true);
+      assert.deepEqual(await page.evaluate(() => [matchMedia("(pointer: coarse)").matches, matchMedia("(hover: hover)").matches]), [true, false], "the page sees a touch screen without hover");
+      if (path.includes("sessions")) await page.locator('[data-workspace-entry="tool-change"]').waitFor(); else await page.locator("[data-agent-detail-toggle]").first().waitFor();
+      await page.waitForTimeout(260);
+      const parts = await quietParts(page);
+      const kinds = path.includes("sessions") ? ["message", "reply", "duration", "detail"] : ["expand"];
+      for (const kind of kinds) assert.ok(parts.some((part: { part: string }) => part.part === kind), `${kind} is on the page`);
+      const hidden = parts.filter((part: { opacity: number; position: string; part: string }) => part.opacity !== 1 || (part.part === "message" || part.part === "reply") && part.position === "absolute");
+      assert.deepEqual(hidden, [], `nothing waits for a hover that cannot come (${path.split("/").at(-1)})`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await t.test("a keyboard that reaches a quiet part brings it up", async () => {
+    const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+    t.after(() => context.close());
+    const timeline = page.getByRole("log", { name: "消息与工具时间线" });
+    await timeline.locator('[data-workspace-entry="tool-change"]').waitFor();
+    await page.mouse.move(5, 5);
+    const shown = (locator: Browserless) => locator.evaluate((el: HTMLElement) => Number(getComputedStyle(el).opacity));
+    // A person's message: 消息详情 in its quiet line.
+    const messageLine = timeline.locator('[data-workspace-entry="message:m3"] [data-bubble-footer=quiet]');
+    assert.equal(await shown(messageLine), 0);
+    await messageLine.getByRole("button").first().focus(); await settle(page);
+    assert.equal(await shown(messageLine), 1, "focus on 消息详情 shows the message's line");
+    // A reply: 查看来源 in its quiet line.
+    const replyLine = timeline.locator('[data-workspace-entry="answer-2"] [data-reply-footer=quiet]');
+    assert.equal(await shown(replyLine), 0);
+    await replyLine.getByRole("button").first().focus(); await settle(page);
+    assert.equal(await shown(replyLine), 1, "focus on 查看来源 shows the reply's line");
+    // A step: its 详情 and its duration.
+    const step = timeline.locator('li.workspace-tool[data-workspace-entry="tool-read-1"]');
+    const detail = step.locator("[data-step-action=quiet]"), duration = step.locator("[data-step-meta=quiet]");
+    assert.equal(await shown(detail), 0);
+    await detail.getByRole("button").first().focus(); await settle(page);
+    assert.equal(await shown(detail), 1, "focus on 详情 shows it");
+    if (await duration.count()) assert.equal(await shown(duration), 1, "and the step's duration with it");
+    assert.deepEqual(errors, []);
+    // 统筹安排: reaching a business row's name brings up its expand button, and the button itself can be reached.
+    await page.goto(`${fixture.base}/p/${projectId}/arrangement`);
+    if (await page.getByLabel("访问令牌").count()) { await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); }
+    const row = page.locator("[data-agent-row]").filter({ has: page.getByRole("link", { name: "前端实现", exact: true }) });
+    const wrap = row.locator("[data-agent-detail-toggle]").locator("xpath=..");
+    await row.getByRole("link", { name: "前端实现", exact: true }).waitFor();
+    await page.mouse.move(5, 5); await settle(page);
+    assert.equal(await shown(wrap), 0);
+    await row.getByRole("link", { name: "前端实现", exact: true }).focus(); await settle(page);
+    assert.equal(await shown(wrap), 1, "focus on the row's name shows its expand button");
+    await page.keyboard.press("Tab");
+    await settle(page);
+    assert.equal(await shown(wrap), 1, "and it stays up while the keyboard moves along the row");
   });
 
   await t.test("统筹安排", async () => {

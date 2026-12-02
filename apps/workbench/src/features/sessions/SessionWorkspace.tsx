@@ -10,7 +10,7 @@ import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { RuntimeRunRecord, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import { commandSchema, type Command } from "@evoloop/contracts";
-import { AgentAvatar, Button, Chip, CollapsibleRow, Icon, IconButton, Notice, StatusTag, Steps, Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
+import { AgentAvatar, Button, Chip, CollapsibleRow, Icon, IconButton, Notice, StatusTag, Steps, Tabs, TabsContent, TabsList, TabsTrigger, cn, segmentedTrack } from "@evoloop/ui";
 import { ApiError, api, errorText, isUnconfirmed } from "../../shared/api";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { sessionProfileCommand, sessionProfileFields } from "./sessionProfilePresentation";
@@ -561,7 +561,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const facts = <ContextPanelContent defaultWidth={340}>
     <Tabs value={panelTab} onValueChange={value => showPanelTab(value as PanelTab)} className="session-panel flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 items-center gap-1.5">
-        <TabsList aria-label="动态与资料库" className="min-w-0 flex-1">
+        {/* As AgentE draws it: the track takes the row up to the two buttons, in two equal halves. */}
+        <TabsList aria-label="动态与资料库" className={cn(segmentedTrack("panel", true), "min-w-0 flex-1")}>
           <TabsTrigger value="activity">动态</TabsTrigger><TabsTrigger value="results">资料库</TabsTrigger>
         </TabsList>
         {/* Its own name, so it is not confused with the header's 重新读取 when both are on screen. */}

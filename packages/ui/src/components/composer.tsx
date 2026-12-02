@@ -92,11 +92,14 @@ export interface ComposerProps {
   onPickCommand?: ((command: ComposerCommand) => void) | undefined;
   agents?: ComposerAgent[] | undefined;
   onPickAgent?: ((agent: ComposerAgent) => void) | undefined;
-  /** One line under the box: model, context use, queue, keys. */
+  /** One line under the box that is always shown: what will happen to the message, or why something cannot be done now. */
   meta?: React.ReactNode | undefined;
-  /** For a page whose drawing has no line under the box: from 760px wide `meta` takes no room (it sits in the space below the composer) and shows
-   *  while the composer holds the focus, so revealing it never moves the buttons under a click; a screen reader reads it in place. Narrower, it stays in the flow. */
-  quietMeta?: boolean | undefined;
+  /**
+   * Plain hints (the model, context use, keys) for a page whose drawing has no line under the box: from 760px wide they take no room (laid over the
+   * space below the composer) and show while the composer holds the focus, so showing them never moves a button under a click; a screen reader reads
+   * them in place. Narrower, they stay in the flow.
+   */
+  hints?: React.ReactNode | undefined;
   disabled?: boolean | undefined;
   className?: string | undefined;
   /** Which skills the menu lists, for the heading, for example 功能开发可用. */
@@ -125,7 +128,7 @@ type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; it
 
 export function Composer({
   value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, busy, label = "消息", maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
-  attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, onPickCommand, agents = [], onPickAgent, meta, quietMeta = false, disabled, className, skillScope,
+  attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
   onPasteFiles, notice, fileDrag, heading, rows = 1, tools,
 }: ComposerProps) {
   const mode: ComposerSendMode = sendMode ?? (running ? "queue" : "send");
@@ -363,8 +366,8 @@ export function Composer({
         </div>
         </div>
       </div>
-      {meta && <div data-composer-meta={quietMeta ? "quiet" : ""} className={cn("flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground",
-        quietMeta && "compact:absolute compact:inset-x-0 compact:top-full compact:flex-nowrap compact:overflow-hidden compact:pt-1 compact:opacity-0 compact:group-focus-within/composer-box:opacity-100")}>{meta}</div>}
+      {meta && <div data-composer-meta="" className="flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground">{meta}</div>}
+      {hints && <div data-composer-hints="" className="flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground compact:absolute compact:inset-x-0 compact:top-full compact:flex-nowrap compact:overflow-hidden compact:pt-1 compact:opacity-0 compact:group-focus-within/composer-box:opacity-100">{hints}</div>}
     </div>
   );
 }

@@ -37,9 +37,10 @@ export function MessageBubble({ children, footer, quietFooter = false, className
 
 /**
  * A quiet line under an entry of the conversation (a message's or reply's time, 消息详情, 查看来源): with hover, laid over the gap below the entry and
- * shown while the bubble is hovered or holds the focus; without hover (a touch screen), always in its place. The bubble carries `group/bubble`.
+ * shown while the bubble is hovered or holds the focus; without hover (a touch screen), always in its place. The bubble carries `group/bubble`. It is 16px
+ * high on the tight line height, so it ends above the next entry of a conversation that keeps 18px between entries.
  */
-const quietLine = "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:right-0 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/bubble:pointer-events-auto [@media(hover:hover)]:group-hover/bubble:opacity-100 [@media(hover:hover)]:group-focus-within/bubble:pointer-events-auto [@media(hover:hover)]:group-focus-within/bubble:opacity-100";
+const quietLine = "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:right-0 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:h-4 [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:leading-(--leading-tight) [@media(hover:hover)]:[&_button]:h-auto [@media(hover:hover)]:[&_button]:leading-(--leading-tight) [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/bubble:pointer-events-auto [@media(hover:hover)]:group-hover/bubble:opacity-100 [@media(hover:hover)]:group-focus-within/bubble:pointer-events-auto [@media(hover:hover)]:group-focus-within/bubble:opacity-100";
 
 /** What an agent wrote: plain prose, no bubble. Pass rendered Markdown as children. */
 export function AgentMessage({ children, className }: { children: React.ReactNode; className?: string | undefined }) {

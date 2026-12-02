@@ -177,9 +177,20 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     const [toolsBox, captionBox] = [await tools.boundingBox(), await directory.locator("[data-nav-layer=system] [data-nav-caption]").boundingBox()];
     assert.ok(toolsBox && captionBox && toolsBox.x > captionBox.x + 40 && Math.abs((toolsBox.y + toolsBox.height) - (captionBox.y + captionBox.height)) < 8, `${width}: on the caption's row, at its right end`);
     assert.equal(await directory.locator(".session-nav-waiting").count(), 0);
+    // Each button is drawn whole inside the caption row and nothing lies over it: just inside each of its four edges (its corners are rounded, so not
+    // there) the button itself is what a press reaches.
+    const uncovered = () => directory.locator("[data-directory-tools]").getByRole("button").evaluateAll((buttons: HTMLElement[]) => buttons.map(button => {
+      const box = button.getBoundingClientRect(), row = button.closest("[data-directory-tools]")!.parentElement!.getBoundingClientRect();
+      const midX = box.left + box.width / 2, midY = box.top + box.height / 2;
+      const corners = [[midX, box.top + 1], [midX, box.bottom - 1], [box.left + 1, midY], [box.right - 1, midY]];
+      const reached = corners.every(([x, y]) => { const hit = document.elementFromPoint(x!, y!); return !!hit && (hit === button || button.contains(hit)); });
+      return `${button.getAttribute("aria-label")}:${box.top >= row.top - 0.5 && box.bottom <= row.bottom + 0.5 ? "inside" : "outside"}:${reached ? "reached" : "covered"}`;
+    }));
+    assert.deepEqual(await uncovered(), ["搜索智能体:inside:reached", "连接或建立智能体:inside:reached"], `${width}: the caption's buttons are whole and uncovered`);
     assert.equal(await directory.getByRole("textbox", { name: "搜索智能体名称或职责" }).count(), 0);
     await directory.getByRole("button", { name: "搜索智能体" }).click();
     await directory.getByRole("textbox", { name: "搜索智能体名称或职责" }).fill("验收");
+    assert.deepEqual(await uncovered(), ["收起搜索:inside:reached", "连接或建立智能体:inside:reached"], `${width}: the open search field does not cover them either (they follow the first group shown)`);
     // The search waits a moment after typing, then reads: the other rows go once the answer is in.
     await directory.locator("a.session-nav-item").filter({ hasText: "前端实现" }).waitFor({ state: "detached" });
     await directory.locator("a.session-nav-item").filter({ hasText: "验收" }).waitFor();

@@ -121,7 +121,7 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
         {view === "board" && board && <Button size="compact" variant="ghost" onClick={() => panel?.setOpen(true)} data-risk-count=""
           className={cn("gap-1.5 font-normal", panel?.open && "min-[1100px]:hidden", riskCount ? "text-warning hover:text-warning" : "text-text-secondary")}>
           <Icon name="warning" size={16} />冲突与风险 <span className="font-numeric font-semibold tabular-nums">{riskCount ?? "待核对"}</span></Button>}
-        <Segmented role="tablist" aria-label="统筹安排的视图" className="inline-grid">
+        <Segmented role="tablist" aria-label="统筹安排的视图">
           {([["board", "安排"], ["flow", "动态"]] as const).map(([id, label]) =>
             <SegmentedItem key={id} role="tab" selected={view === id} onClick={() => chooseView(id)} className="min-w-[84px]">{label}</SegmentedItem>)}
         </Segmented>

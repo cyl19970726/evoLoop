@@ -12,7 +12,7 @@ import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-t
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import {
   AgentAvatar, Button, Composer, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Icon, IconButton, QueuedMessages, Textarea, TodoList,
-  cn, composerMenu, type ComposerAgent, type ComposerAttachment, type ComposerCommand,
+  composerMenu, type ComposerAgent, type ComposerAttachment, type ComposerCommand,
 } from "@evoloop/ui";
 import { commandDrafts, useCommand, type MutationContext } from "../../shared/command";
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
@@ -25,7 +25,7 @@ import { sessionClient } from "../../shared/sessionClient";
 import type { SubmissionOutcome } from "../../shared/submissionOutcome";
 import { href } from "../../shared/ui/shared";
 import type { NativeProgressView } from "./NativeSessionPanel";
-import { composerPlan, contextUseText, destinationNote, mentionCandidates, mentionedAgents, messageWithSkill, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
+import { composerPlan, contextUseText, destinationNote, mentionCandidates, mentionedAgents, messageWithSkill, queueOnlyHint, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
 import { isLeaderSession } from "./arrangementModel";
 import { latestPlan, planExplanation, planSteps } from "./conversationPresentation";
 import { agentStatusLabel } from "./sessionStatusPresentation";
@@ -119,7 +119,6 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const startsAtOnce = direct.capability?.available === true && direct.capability.mode === "start";
   const destination = destinationNote({ kind: session.kind, running, taskTitle: routing.taskTitle, replying: routing.replying, held: routing.held,
     startsAtOnce, canInsert: plan.modEnter === "steer" });
-  const quietDestination = session.kind !== "external" && routing.held === null;
   // Where the last message stands: a saved message by its own record, an inserted or started input by whether its turn has run.
   const sentEntry = delivered?.messageId ? entries.find(entry => entry.kind === "message" && entry.role === "input" && entry.origin?.id === delivered.messageId) : undefined;
   useEffect(() => { if (delivered && !delivered.messageId && running) setWorked(true); }, [delivered, running]);
@@ -258,8 +257,10 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
     className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);
-  const meta = [...facts, ...(usage ? [usage] : []),
-    ...(plan.hint ? [plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : stopNote && running ? [stopNote] : [])];
+  // Under the box, two kinds of words. What will happen to the message or why something cannot be done now is always shown (只能排在这一轮之后,
+  // 暂不能从这里停止); plain hints (the model and its settings, context use, the keys) show while the reader writes (the drawing has no line here).
+  const said = [...(plan.hint === queueOnlyHint ? [plan.hint] : []), ...(running && !mayStop && stopNote ? [stopNote] : [])];
+  const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint && plan.hint !== queueOnlyHint ? [plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : [])];
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
   // At most 720px, as the conversation above it, and 24px above the panel's foot (the drawing's AgentE).
   return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pb-3 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}>
@@ -275,11 +276,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     {/* One receipt for one message, updated in place. A failure or an unchecked result has its own notice above and is never mixed in here. */}
     {delivered && phase && <p role="status" data-sent-result={delivered.kind} data-receipt-phase={phase} className="text-caption text-muted-foreground">{phase === "sent" ? sentResultText(delivered) : receiptText[phase]}</p>}
     {outcome && <p role={outcome.failed ? "alert" : "status"} className={outcome.failed ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{outcome.text}</p>}
-    {/* Where the message goes (排在这一轮之后 …): the drawing has no line here, so the routine sentence shows while there is something written and is
-        read to a screen reader in place otherwise. Not on focus: a press on 撤回 or on the box would show it mid-click and move the queue above under the
-        pointer. A message that will not be handled (an external agent, a paused one) is always said. */}
-    <p data-destination={quietDestination ? "quiet" : ""} role="note" className={cn("text-caption text-muted-foreground",
-      quietDestination && "sr-only group-data-[dirty=true]/composer:not-sr-only")}>{destination}</p>
+    {/* Where the message goes (排在这一轮之后, 马上开始处理, 只保存不处理): what will happen to it, so always shown. */}
+    <p data-destination="" role="note" className="text-caption text-muted-foreground">{destination}</p>
     <Composer
       value={value}
       onChange={change}
@@ -314,8 +312,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       }}
       agents={agents}
       onPickAgent={agent => { const found = agents.find(item => item.id === agent.id); if (found) setPicked(old => [...old.filter(item => item.id !== found.id), found]); }}
-      meta={meta.map(item => <span key={item}>{item}</span>)}
-      quietMeta
+      meta={said.length ? said.map(item => <span key={item}>{item}</span>) : undefined}
+      hints={hints.length ? hints.map(item => <span key={item}>{item}</span>) : undefined}
     />
     {mayStop && source && <StopTurn context={context} sessionId={owned!} source={source} open={stopOpen} onOpenChange={setStopOpen}
       onStopped={() => { setStopOpen(false); onApplied(); }} />}
