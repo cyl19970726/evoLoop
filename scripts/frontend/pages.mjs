@@ -73,12 +73,15 @@ export const scenes = [
     ...(theme === "light" ? { theme } : {}), ready: both(heading(nowTasks.a.title, 1), text("已 2 天"), text("使用失败")) })),
   // At 390 the task's facts open as a sheet from the bottom.
   { name: "task-facts", path: p(`tasks/${tasks.t1.id}`), widths: [], drawer: [390], ready: taskReady },
-  // A basis document opened beside the task, as a tab of the right column.
+  // A basis document opened beside the task, as a tab of the right column. Opening it keeps whatever scroll the
+  // panel's document picker was at (depends on when that list arrived, same D3 as the task tabs below): without
+  // resetting it, the new tab's own heading can start part-way up, under the tab bar. The picture starts at the top.
   { name: "task-document", path: p(`tasks/${tasks.t1.id}`), widths: [1440], ready: taskReady, prepare: async page => {
     const panel = page.getByRole("complementary", { name: "右栏" });
     await panel.getByRole("button", { name: new RegExp(docs.map.title) }).first().click();
     await panel.getByRole("tab", { name: docs.map.title }).waitFor();
     await panel.getByText("本轮切片").first().waitFor();
+    await toTop(page);
   } },
   // Opening a tab scrolls to it, by an amount that depends on when the content arrived; the picture starts at the top.
   ...taskTabs.map(([tab, label]) => ({
@@ -122,8 +125,10 @@ export const scenes = [
   { name: "document", path: p(`documents/${docs.map.id}`), drawer: true, ready: both(heading(docs.map.title, 1), text("完成条件")) },
   // An HTML report fills the space below the header; the right column starts closed.
   { name: "document-html", path: p(`documents/${docs.html.id}`), ready: both(heading(docs.html.title, 1), reportReady) },
-  // The original of the HTML report cannot be read: the page says so and keeps 修订与发布.
-  { name: "document-html-failed", path: p(`documents/${docs.html.id}`), widths: [1440], ready: both(heading(docs.html.title, 1), text("修订与发布")),
+  // The original of the HTML report cannot be read: the page says so and keeps 修订与发布. The read retries twice
+  // before HtmlReport.tsx gives up and shows that (~3s), so the old `ready` (heading + 修订与发布, both up well
+  // before the read settles) caught the loading skeleton instead — wait for the words the failed state actually ends on.
+  { name: "document-html-failed", path: p(`documents/${docs.html.id}`), widths: [1440], ready: both(heading(docs.html.title, 1), text("原件没有读回")),
     before: page => page.route(/\/original$/, route => route.fulfill({ status: 503, contentType: "application/json",
       body: JSON.stringify({ message: "原件存储暂时不可达" }) })) },
   { name: "knowledge", path: p(`knowledge?knowledgeId=${knowledge.firstPage}`), drawer: true, ready: heading("右栏只在要时打开", 1) },
@@ -136,12 +141,20 @@ export const scenes = [
 
   // 团队: 统筹安排 (the one Leader home) with the agent directory below 团队's sections, one agent's conversation.
   { name: "arrangement", path: p("arrangement"), drawer: true, ready: both(heading("统筹安排"), text("前端实现")) },
-  // `/sessions` with no agent shows 统筹安排; the picture is about the directory (system layer first), so on a phone the navigation drawer is opened.
+  // `/sessions` with no agent shows 统筹安排, the same main content `arrangement` already shoots; the picture is
+  // about the directory below it, so it opens the directory's own search (a documented interaction of its own,
+  // sessions.md) to actually show something `arrangement` does not, not a second copy of the same screen.
   { name: "agents-directory", path: p("sessions"), widths: [1440, 390], ready: both(heading("统筹安排"), async page => { if ((page.viewportSize()?.width ?? 1440) >= 760) await page.locator(".session-navigation .session-nav-class").first().waitFor(); }),
     prepare: async page => {
-      if ((page.viewportSize()?.width ?? 1440) >= 760) return;
-      await page.getByRole("button", { name: "打开项目导航" }).click();
-      await page.locator(".mobile-navigation .session-nav-class").first().waitFor();
+      const narrow = (page.viewportSize()?.width ?? 1440) < 760;
+      if (narrow) {
+        await page.getByRole("button", { name: "打开项目导航" }).click();
+        await page.locator(".mobile-navigation .session-nav-class").first().waitFor();
+      }
+      const directory = page.getByRole("region", { name: "智能体目录" });
+      await directory.getByRole("button", { name: "搜索智能体" }).click();
+      await page.getByLabel("搜索智能体名称或职责").fill("前端");
+      await directory.getByRole("link", { name: /前端实现/ }).waitFor();
     } },
   // 项目用量 at the foot of 统筹安排, reached the way an agent's reminder links to it (the page scrolls to the anchor).
   { name: "arrangement-usage", path: p("arrangement#project-usage"), ready: both(heading("项目用量"), text("今日与每日上限")) },
