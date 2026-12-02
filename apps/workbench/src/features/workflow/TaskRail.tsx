@@ -148,9 +148,10 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
       <IconButton compact label="重新读取列表" icon={<Icon name="refresh" size={15} />} onClick={list.reread} />
     </div>
     {searchOpen && <Input type="search" aria-label="搜索任务" placeholder="搜索标题或负责职责…" value={view.query} autoFocus={focusSearch.current} onChange={event => onView({ query: event.target.value })} className="h-8 text-label max-compact:text-body" />}
-    {/* 任务范围 as a segmented control (the drawing's `.seg`): 未关闭/全部 (`state`); a more specific state is chosen
-        below, and 我的承接 (`scope=mine`) moved into 筛选与排序 (design drawing WorkE). */}
-    <Segmented role="group" aria-label="任务范围">
+    {/* 任务范围 as a segmented control (the drawing's `.seg`): 未关闭/全部 (`state`), filling the rail's width in two equal
+        segments as drawn (`fill`; the default now hugs its content and scrolls instead, for a tab strip); a more
+        specific state is chosen below, and 我的承接 (`scope=mine`) moved into 筛选与排序 (design drawing WorkE). */}
+    <Segmented role="group" aria-label="任务范围" fill>
       {(["open", "all"] as const).map(filter => <SegmentedItem key={filter} selected={view.filter === filter}
         onClick={() => onView({ filter, phase: "", milestone: "" })}>
         {filter === "open" ? "未关闭" : "全部"}

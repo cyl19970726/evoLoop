@@ -253,7 +253,8 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       action={<Button size="compact" onClick={() => selectTab("history")}>查看历史</Button>}>当前状态为“{taskStateLabel[detail.task.state]}”，请先核对旧判断与理由，再决定是否推进。旧判断理由：{detail.task.legacyDecision.reason}</Notice>}
     {error && <Notice tone="error">当前任务回读失败：{error}。页首保留上次读回的内容，不能视为当前状态；编辑草稿仍留在本页。</Notice>}
     <Tabs value={tab} onValueChange={value => selectTab(value as TaskTab)}>
-      <TabsList id={tabsId} aria-label="任务详情" className="max-w-full overflow-x-auto">
+      {/* TabsList already scrolls sideways without squeezing a segment when the six tabs do not fit (390px, @evoloop/ui). */}
+      <TabsList id={tabsId} aria-label="任务详情">
         {taskTabs.map(item => <TabsTrigger key={item.id} value={item.id} id={tabId(item.id)} aria-controls={panelId(item.id)}>
           {item.label}{item.id === "basis" && pending.length > 0 && <span className="ml-1 tabular-nums text-warning">{pending.length}</span>}
         </TabsTrigger>)}
