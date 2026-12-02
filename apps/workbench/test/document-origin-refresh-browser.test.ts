@@ -78,7 +78,9 @@ test("document source run rereads after returning from the task and on manual re
   await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve)); t.after(()=>server.close());
   const base=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
   const browser=await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) }); t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:390,height:844}});
+  // Fixed, not whatever zone the machine running this happens to be in: the fixture's stamp is a UTC instant, and
+  // its expected local rendering (2026/10/25) only holds in a zone at or ahead of UTC.
+  const page=await browser.newPage({viewport:{width:390,height:844}, timezoneId: "Asia/Shanghai"});
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   t.after(async () => { if (errors.length) console.log("page errors:", errors); });
@@ -115,7 +117,7 @@ test("document source run rereads after returning from the task and on manual re
   await page.getByRole("button",{name:"关闭右栏"}).click();
   // A manual reread on a fresh page.
   await fetch(`${base}/__fixture/reset`);
-  const second=await browser.newPage({viewport:{width:390,height:844}});
+  const second=await browser.newPage({viewport:{width:390,height:844}, timezoneId: "Asia/Shanghai"});
   const secondSummary = second.locator("[data-origin-run] > summary");
   const reread = () => second.getByRole("button",{name:"重新读取当前文档"}).click();
   await second.goto(`${base}${documentRoute}`);

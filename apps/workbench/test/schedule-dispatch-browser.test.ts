@@ -118,14 +118,20 @@ test("schedule triggers: five samples, dispatch facts, unknown on a failed read,
       assert.equal(rows.length, 6, "all six triggers, newest first");
       // Newest first: day 17 fell back (no session available), day 16 skipped, 15 skipped, 14 generated (no log row), 13 fell back, 12 dispatched.
       assert.deepEqual(rows.map(row => row.state), ["fell_back", "skipped", "skipped", "created", "fell_back", "dispatched"]);
-      // A real "no session can take it" reason is in words in the main view, never "未收录" (dispatch.ts's `unavailable`
-      // map now has this one, so it is fully in words with no code alongside it, same as any other known reason).
+      // A real "no session can take it" reason is in words in the main view, never "未收录" (dispatch.ts's known-reasons
+      // map has this one, so it is fully in words with no code alongside it, same as any other known reason).
       assert.match(rows[0].text, /恢复门还没打开/); assert.doesNotMatch(rows[0].text, /未收录/);
       assert.match(rows[1].text, /已跳过，没有生成任务/); assert.match(rows[1].text, /上一次生成的任务还没关闭/);
       assert.doesNotMatch(rows[1].text, /已创建待办任务|已直派/, "a skip is never shown as a success");
       assert.match(rows[3].text, /已创建待办任务 · 没有直派记录/);
       assert.match(rows[4].text, /交回 Leader 安排/); assert.doesNotMatch(rows[4].text, /已直派到队伍/, "fell_back is not shown as dispatched");
       assert.match(rows[5].text, /已直派到队伍/); assert.match(rows[5].text, /放进队伍不等于已开始/);
+      // The raw code is gone from the main view (it is fully in words there now), but still under 来源与完整标识
+      // as 原因原文 — whoever is diagnosing a dispatch relies on it, same as any other identifier.
+      const firstRowDetails = card.locator("[data-trigger-list] li").first().locator("details", { hasText: "来源与完整标识" });
+      await firstRowDetails.locator(":scope > summary").click();
+      assert.match(await firstRowDetails.innerText(), /原因原文/);
+      assert.match(await firstRowDetails.innerText(), /NOT_AVAILABLE:RECOVERY_GATE_CLOSED/);
       const links = await card.locator("[data-trigger-list] li a").evaluateAll(items => items.map(item => ({ text: item.textContent, href: item.getAttribute("href") })));
       assert.ok(links.some(link => link.text === "仍未关闭的上一个任务" && link.href!.includes(`/tasks/${taskOpen}`)), "a skip links the open Task it waited for");
       assert.ok(links.some(link => link.text === "阅读此任务" && link.href!.includes(`/tasks/${taskDispatched}`)));

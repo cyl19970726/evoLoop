@@ -4,7 +4,8 @@
 // hover, the round in progress says what it said and then shows its activity card open, a step's duration shows on hover, the composer is a
 // 1px line-strong card whose hint lines take no room until it is used, and the right column's first row ends with 收起右栏. 统筹安排: the
 // business table's columns are the drawing's, a row's expand button shows on hover, 今天的用量's limit links to 项目用量, and 重新读取 turns
-// until every read it asked for is back. Over the screenshot fixture (FIXTURE_ACTIVE_ROUND adds a round in progress) at 1440 × 900.
+// until every read it asked for is back. 分工讨论 offers 准备讨论 once, in its header; a question's 其他 text box has the composer's edge.
+// Over the screenshot fixture (FIXTURE_ACTIVE_ROUND adds a round in progress) at 1440 × 900 unless a subtest says otherwise.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -484,6 +485,99 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, "no line promises processing while it works either");
     assert.deepEqual(errors, []);
     process.env.FIXTURE_ACTIVE_ROUND = "1";
+  });
+
+  await t.test("分工讨论 has one 准备讨论, the page header's; the inner rail (wide, or the phone's drawer) does not repeat it, and a phone reaches it", async () => {
+    // Visible links and buttons whose text is 准备讨论; `rail` when one sits in the inner rail (`[data-shell=object-list]`, the wide rail or the drawer).
+    const prepare = (page: Browserless) => page.evaluate(() => [...document.querySelectorAll("a, button")].filter(el => {
+      const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+      return r.width > 2 && r.height > 2 && s.visibility !== "hidden" && (el.textContent ?? "").replace(/\s+/g, "") === "准备讨论";
+    }).map(el => ({ rail: !!el.closest("[data-shell=object-list]") }))) as Promise<{ rail: boolean }[]>;
+    for (const [width, height, touch] of [[1440, 900, false], [1024, 768, false], [390, 844, true]] as const) {
+      const { page, context, errors } = await open(`/p/${projectId}/discussions`, width, height, touch);
+      await page.getByRole("heading", { name: "验收排队偏长，谁来分担界面验收？" }).waitFor();
+      if (width >= 1100) await page.locator("[data-shell=object-list]").getByText(/^讨论 · \d/).waitFor();
+      assert.deepEqual(await prepare(page), [{ rail: false }], `${width}: one 准备讨论, in the page`);
+      // Reached where it is: inside the screen, at least 24px high, nothing (the phone's tab bar, a drawer) over its middle; pressing it opens the form.
+      const action = page.getByRole("link", { name: "准备讨论" });
+      const reach = await action.evaluate((el: HTMLElement) => { const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height, hit: el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }; });
+      assert.ok(reach.left >= 0 && reach.right <= width && reach.top >= 0 && reach.bottom <= height, `${width}: on the first screen (${JSON.stringify(reach)})`);
+      assert.ok(reach.height >= 24 && reach.hit, `${width}: at least 24px high and not covered (${JSON.stringify(reach)})`);
+      await action.click();
+      await page.getByRole("heading", { name: "准备讨论", exact: true }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("new"), "1", `${width}: it opens the form`);
+      assert.deepEqual(await prepare(page), [], `${width}: while the form is open nothing offers it again`);
+      assert.deepEqual(errors, []);
+      await context.close();
+      if (width >= 1100) continue;
+      // Below 1100 the rail is opened on demand (展开项目导航 at 1024, the phone's 打开项目导航 drawer): it lists the discussions, not a second 准备讨论.
+      const narrow = await open(`/p/${projectId}/discussions`, width, height, touch);
+      await narrow.page.getByRole("heading", { name: "验收排队偏长，谁来分担界面验收？" }).waitFor();
+      await narrow.page.getByRole("button", { name: /^(打开|展开)项目导航$/ }).click();
+      await narrow.page.locator("[data-shell=object-list]").getByText(/^讨论 · \d/).waitFor();
+      assert.deepEqual((await prepare(narrow.page)).filter(found => found.rail), [], `${width}: the rail, once opened, has no 准备讨论`);
+      assert.deepEqual(narrow.errors, []);
+      await narrow.context.close();
+    }
+  });
+
+  await t.test("the text box under a question's 其他 has the composer's edge: 1px in the line-strong colour, in both themes", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    await page.goto(`${fixture.base}/ui`);
+    await page.getByRole("heading", { name: "按钮与输入" }).waitFor();
+    const card = page.locator("section").filter({ has: page.getByText("子智能体的内容默认怎样显示？", { exact: true }) }).last();
+    await card.getByRole("radio", { name: "其他" }).click();
+    const other = card.getByRole("textbox", { name: "其他回答" });
+    const composerCard = page.locator("[data-composer-tools]").first().locator("xpath=ancestor::div[contains(@class,'rounded-xl')][1]");
+    for (const theme of ["深色", "浅色"]) {
+      await page.getByRole("tab", { name: theme }).click();
+      await page.waitForTimeout(200);   // the colours change with the theme's tokens
+      const edge = (locator: Browserless) => locator.evaluate((el: HTMLElement) => { const s = getComputedStyle(el); return { width: s.borderTopWidth, style: s.borderTopStyle, colour: s.borderTopColor }; });
+      const want = await composerCard.evaluate((el: HTMLElement) => { const probe = document.createElement("span"); probe.style.color = "var(--border-strong)"; el.append(probe);
+        const colour = getComputedStyle(probe).color; probe.remove(); return colour; });
+      const [box, composer] = [await edge(other), await edge(composerCard)];
+      assert.deepEqual(box, { width: "1px", style: "solid", colour: want }, `${theme}: a 1px line-strong edge`);
+      assert.deepEqual(box, composer, `${theme}: the same edge as the composer`);
+    }
+  });
+
+  await t.test("the team directory's search and 复盘's search are drawn as a field: a 1px line-strong edge, 10px corners, 36px tall, one box (the input inside draws none), a ring on focus; in both themes", async () => {
+    // The box is the hand-drawn label round a bare input; `colour` is whether its edge is the --border-strong token as this theme resolves it.
+    const field = (input: Browserless) => input.evaluate((el: HTMLInputElement) => {
+      const box = el.closest("label") as HTMLElement; const probe = document.createElement("span"); probe.style.color = "var(--border-strong)"; box.append(probe);
+      const want = getComputedStyle(probe).color; probe.remove(); const s = getComputedStyle(box); const inner = getComputedStyle(el);
+      return { width: s.borderWidth, style: s.borderStyle, colour: s.borderColor === want, radius: s.borderRadius, height: box.getBoundingClientRect().height,
+        inner: { border: inner.borderWidth, background: inner.backgroundColor } };
+    });
+    const ringed = (input: Browserless) => input.evaluate((el: HTMLInputElement) => getComputedStyle(el.closest("label") as HTMLElement).boxShadow);
+    const want = { width: "1px", style: "solid", colour: true, radius: "10px", height: 36, inner: { border: "0px", background: "rgba(0, 0, 0, 0)" } };
+    for (const theme of ["dark", "light"]) {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+      await context.addInitScript((chosen: string) => { try { localStorage.setItem("evoloop.theme", chosen); } catch { /* no storage on this page */ } }, theme);
+      await context.clock.setFixedTime(NOW);
+      const page = await context.newPage();
+      const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+      await page.goto(`${fixture.base}/p/${projectId}/arrangement`);
+      await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+      assert.equal(await page.evaluate(() => document.documentElement.style.colorScheme), theme);
+      await page.locator(".session-navigation").getByRole("button", { name: "搜索智能体" }).click();
+      const directory = page.getByRole("textbox", { name: "搜索智能体名称或职责" });
+      assert.deepEqual(await field(directory), want, `${theme}: the directory's search`);
+      await directory.focus(); assert.notEqual(await ringed(directory), "none", `${theme}: the directory's search shows focus`);
+      await page.goto(`${fixture.base}/p/${projectId}/reviews`);
+      const reviews = page.getByRole("textbox", { name: "搜索复盘文档" });
+      const signIn = page.getByLabel("访问令牌");
+      await signIn.or(reviews).first().waitFor();
+      if (await signIn.isVisible()) { await signIn.fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); }
+      await reviews.waitFor();
+      assert.deepEqual(await field(reviews), want, `${theme}: 复盘's search`);
+      await reviews.focus(); assert.notEqual(await ringed(reviews), "none", `${theme}: 复盘's search shows focus`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
   });
 
   await t.test("统筹安排", async () => {
