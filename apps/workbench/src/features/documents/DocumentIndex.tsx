@@ -46,7 +46,12 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
     const wanted = listQuery(state), shown = listConditionsFrom(query);
     if (wanted === listQuery(shown)) return;
     // Typing rests before it becomes an address, so one word is one history entry rather than one per letter.
-    const timer = window.setTimeout(() => navigate(`${listPath}${wanted ? `?${wanted}` : ""}`), state.query.trim() === shown.query ? 0 : searchRestMs);
+    const timer = window.setTimeout(() => {
+      // The reader may have opened a document (this component stays mounted behind it) in the meantime; a sync
+      // this late must not drag them back to the list by writing its address over whatever they navigated to.
+      if (currentPath().split("?")[0] !== listPath) return;
+      navigate(`${listPath}${wanted ? `?${wanted}` : ""}`);
+    }, state.query.trim() === shown.query ? 0 : searchRestMs);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [synced, state.kind, state.status, state.query]);

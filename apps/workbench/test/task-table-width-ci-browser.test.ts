@@ -121,7 +121,7 @@ test("the task table never overflows a column into its neighbour, never drops un
   await page.waitForTimeout(250);
   const widenedMode = await table.getAttribute("data-task-table");
   assert.equal(widenedMode, "medium", "adding one 列设置 column at the same container must not force a narrower tier");
-  const hint = page.getByText("列设置加的列比这张表这时的宽度宽，左右滑动可以看到全部列。");
+  const hint = page.getByText("这张表比这时的宽度宽，左右滑动可以看到全部列。");
   assert.equal(await hint.isVisible(), true, "the hint says what the missing scrollbar cannot");
   const widenedPageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(widenedPageOverflow <= 1, `the overflow stays inside the table's own region, not the page (${widenedPageOverflow}px)`);
