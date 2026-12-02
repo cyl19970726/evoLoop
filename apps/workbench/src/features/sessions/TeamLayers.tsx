@@ -23,6 +23,7 @@ import {
 } from "./teamNowPresentation";
 import { isLeaderSession } from "./arrangementModel";
 import { sessionClass } from "./sessionDirectoryPresentation";
+import { unusableLabel } from "./sessionStatusPresentation";
 import { tokenFullText } from "./usagePresentation";
 
 export interface UsageRead { usage: UsageOverview | null; error: string | null; stale: boolean; today: ReadonlyMap<string, number | null> }
@@ -130,7 +131,7 @@ function HeldSlot({ row, leader, ...props }: LayerProps & { row: ArrangementRow;
   const kind = status.statusOf(session).kind;
   const name = agentDisplayName(session);
   const role = session.roles[0];
-  const line = doingLine(row, kind, tasks === "ready" || tasks === "stale");
+  const line = doingLine(row, kind, tasks === "ready" || tasks === "stale", unusableLabel(row.session));
   const held = heldCount(row, tasks);
   // The drawing's card: avatar, name and the state chip on one line, the duty's purpose, one quiet line of what it does now. What the drawing does not
   // draw stays as two small icon buttons at the end of the first line: 与 Leader 对话 (the conversation itself) and the card's work detail.
@@ -215,7 +216,7 @@ function BusinessRow({ row, usage, most, all, ...props }: LayerProps & { row: Ar
   const kind = status.statusOf(session).kind;
   const name = agentDisplayName(session);
   const roles = session.roles.map(role => role.title).join("、") || "职责待核对";
-  const line = doingLine(row, kind, tasks === "ready" || tasks === "stale");
+  const line = doingLine(row, kind, tasks === "ready" || tasks === "stale", unusableLabel(row.session));
   const held = heldCount(row, tasks);
   const id = ownedIdOf(session.key);
   const tokens = id ? usage.today.get(id) ?? null : null;

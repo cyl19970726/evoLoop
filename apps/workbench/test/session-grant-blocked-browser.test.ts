@@ -8,6 +8,9 @@ import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { timelineAssistant, timelineMessage, timelinePage } from "./session-timeline-fixtures";
 
+// The browser to drive: the same variable as every other browser test (none downloads a browser).
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const dist = resolve(import.meta.dirname, "../dist");
 const projectId = "97000001-0000-4000-8000-000000000001";
@@ -73,7 +76,7 @@ test("a message blocked for a missing grant is visible on the Session page with 
     } catch { res.writeHead(404); res.end(); }
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
-  const browser = await chromium.launch({ headless: true }); t.after(() => browser.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   for (const viewport of [{ width: 1195, height: 914 }, { width: 390, height: 844 }]) {
     const page = await (await browser.newContext({ viewport })).newPage();
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));

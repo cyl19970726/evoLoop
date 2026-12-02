@@ -1,5 +1,6 @@
 // Opt-in built-app regression: build workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE.
-// 团队: the inner rail switches views and lists roles; a role link opens its card; reviews open their document.
+// 团队: the inner rail's sections (统筹安排, 职责, 复盘) open their pages and 职责 lists the roles; a role link opens its card; 复盘 lists the review
+// documents and switches to 分工讨论 in its own header (the views are no longer rail rows since the three spaces, docs/frontend/pages/team.md).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
@@ -7,6 +8,9 @@ import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { initialRoleTemplates } from "@evoloop/contracts/roles";
+
+// The browser to drive: the same variable as every other browser test (none downloads a browser).
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const shots = process.env.EVOLOOP_TEAM_SCREENSHOT_DIR;
@@ -57,8 +61,7 @@ test("团队 switches views in the inner rail, lists roles there and opens organ
     });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); t.after(() => server.close());
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const browser = await chromium.launch({ headless: true,
-      executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE }); t.after(() => browser.close());
+    const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -76,22 +79,23 @@ test("团队 switches views in the inner rail, lists roles there and opens organ
     await page.locator(`#role-${id(3)}`).getByRole("heading", { name: "测试验收" }).waitFor();
     if (shots) await page.screenshot({ path: `${shots}/team-roles-1440.png` });
 
-    await views.getByRole("link", { name: "组织复盘", exact: true }).click();
+    await views.getByRole("link", { name: "复盘", exact: true }).click();
     await page.waitForURL(new RegExp(`/p/${projectId}/reviews`));
     await page.getByRole("heading", { name: "组织复盘", exact: true }).waitFor();
     const list = page.getByRole("list", { name: "复盘文档" });
     await list.getByRole("link").first().waitFor();
-    assert.deepEqual(await list.getByRole("link").evaluateAll(links => links.map(link => link.querySelector("span")?.textContent)), ["第 3 轮组织复盘", "第 2 轮组织复盘"]);
+    assert.deepEqual(await list.getByRole("link").evaluateAll(links => links.map(link => link.querySelector("span.font-semibold")?.textContent)), ["第 3 轮组织复盘", "第 2 轮组织复盘"]);
     assert.equal(await list.getByRole("link").first().getAttribute("href"), `/p/${projectId}/documents/${id(101)}?revision=${id(201)}`);
     await page.getByLabel("搜索复盘文档").fill("第 2");
     assert.equal(await list.getByRole("link").count(), 1);
     if (shots) await page.screenshot({ path: `${shots}/team-reviews-1440.png` });
 
-    await views.getByRole("link", { name: "分工讨论", exact: true }).click();
+    await page.getByRole("navigation", { name: "复盘的视图" }).getByRole("link", { name: "分工讨论", exact: true }).click();
     await page.getByRole("heading", { name: "分工讨论", exact: true }).waitFor();
     assert.equal(await page.getByRole("navigation", { name: "职责目录" }).count(), 0, "the role directory only shows with 职责");
 
-    await views.getByRole("link", { name: "职责", exact: true }).click();
+    // The section's name may carry its hint (N 个待回看) after it.
+    await views.getByRole("link", { name: /^职责/ }).first().click();
     await page.getByRole("heading", { name: "职责", exact: true }).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), true, "no horizontal overflow at 390px");
