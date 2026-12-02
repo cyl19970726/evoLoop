@@ -125,7 +125,15 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     const column = team.page.getByRole("complementary", { name: "右栏" });
     const [columnX, , columnWidth] = await box(column);
     assert.deepEqual(await box(column.getByRole("button", { name: "收起右栏" })), [columnX + columnWidth - 16 - 36, 23, 36, 36], "its collapse button is 36px, 14px down and 16px in from the edge");
+    assert.equal(await column.locator("[data-panel-body]").evaluate((element: Element) => getComputedStyle(element).paddingTop), "12px", "under the 信息 head the facts start 12px down");
     await team.context.close();
+    // A page that heads the column with its own row (an agent's 动态 / 资料库) starts it 14px down, where the head row would be (AgentE: y 23).
+    const agentPage = await open(1440, 900, `${root}/sessions?session=${encodeURIComponent((await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href)).agentKey("dev"))}`);
+    const agentColumn = agentPage.page.getByRole("complementary", { name: "右栏" });
+    await agentColumn.locator("[data-panel-body]").waitFor();
+    assert.equal(await agentColumn.locator("[data-panel-head]").count(), 0, "the agent's page heads the column itself");
+    assert.equal(await agentColumn.locator("[data-panel-body]").evaluate((element: Element) => getComputedStyle(element).paddingTop), "14px", "its own top row starts 14px down");
+    await agentPage.context.close();
     // A page declares its column's drawn width (ContextPanelContent defaultWidth); the component samples declare 300.
     const samples = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" })).newPage();
     await samples.goto(`${fixture.base}/ui`);
