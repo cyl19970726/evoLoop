@@ -94,7 +94,7 @@
 - 页面只用 token 类：字号 `text-caption` 到 `text-title`；行高 `leading-(--leading-reading)`、`leading-(--leading-body)`、`leading-(--leading-tight)`。不写 `text-[11px]`、`leading-[1.6]` 这类方括号值，也不用任意属性（`[font-size:…]`）、字号上的行高修饰（`text-small/6`）、内联样式，或 Tailwind 自带、token 之外的档（`text-sm`、`leading-relaxed`、`leading-5`、`leading-tight` 等）。`packages/ui` 的样式表（`tokens.css` 之外）同样只写 `var(--…)`。
 - 数字用等宽数字（`tabular-nums`）。中文与数字、英文之间留一个空格。
 - 图形里的日期和计数（圆环中间的读数、图例的数字、时间线上的日期）用 `font-numeric`（类名 `font-numeric`）：设计图上的窄体数字字体 Barlow Semi Condensed，500 和 600 两个字重，只含数字和拉丁字母，同一行里的中文仍落到系统字体。别处的文字不用这个字体。
-- 两个字体的文件都在 `packages/ui/src/fonts/`（使用者 2026-11-30 同意把窄体数字放进仓库，2026-12-01 同意下载 Barlow），由工作台自己的地址提供，不从外部字体服务加载；来源、许可和校验值登记在 `apps/workbench/THIRD_PARTY.md`，`packages/ui/test/graphics.test.ts` 核对文件和登记一致。页面不让浏览器合成粗体和斜体（`font-synthesis: none`）：Barlow 另有 400 和 600 两个斜体文件，用在凡是渲染 Markdown 的地方（文档、对话时间线、协调记录、知识阅读等）里英文的强调（`*强调*` 和 `***强调***`），用到哪个字重才取哪个；中文没有斜体，强调的中文不倾斜。
+- 两个字体的文件都在 `packages/ui/src/fonts/`（使用者 2026-11-30 同意把窄体数字放进仓库，2026-12-01 同意下载 Barlow），由工作台自己的地址提供，不从外部字体服务加载；来源、许可和校验值登记在 `apps/workbench/THIRD_PARTY.md`，`packages/ui/test/graphics.test.ts` 核对文件和登记一致。页面不让浏览器合成粗体和斜体（`font-synthesis: none`）：Barlow 另有 400 和 600 两个斜体文件，用在凡经 `MarkdownBody` 渲染 Markdown 的地方（文档、任务正文与历史、对话时间线、协调记录、简报、知识阅读等）里英文的强调（`*强调*` 和 `***强调***`），用到哪个字重才取哪个；中文没有斜体，强调的中文不倾斜。
 
 ## 间距、尺寸与圆角
 
