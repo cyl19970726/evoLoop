@@ -151,6 +151,17 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
 
   // the other layers stay one tab away
   for (const name of ["依据与影响", "交付与使用", "运行与关联", "历史", "任务操作"]) assert.equal(await main.getByRole("tab", { name: new RegExp(`^${name}`) }).count(), 1);
+
+  // (e) the task record itself comes back short the fields the page reads with no guard (`task.version`,
+  // `currentRevisionId`, `revision`): said as 没读到 (task 9e45cd20's D3), not thrown where the page first reads one of them.
+  const malformed = (route: import("playwright-core").Route) => route.fulfill({ status: 200, json: { task: { id: tasks.t3.id } } });
+  await page.route(`**/api/projects/${projectId}/tasks/${tasks.t3.id}`, malformed);
+  await page.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t3.id}`);
+  await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+  await page.getByRole("alert").getByText("任务读取失败").waitFor();
+  assert.match(await page.getByRole("alert").innerText(), /任务记录没读到/);
+  await page.unroute(`**/api/projects/${projectId}/tasks/${tasks.t3.id}`, malformed);
+
   assert.deepEqual(errors, []);
 });
 

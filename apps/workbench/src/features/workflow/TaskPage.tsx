@@ -45,6 +45,14 @@ const taskTabs: { id: TaskTab; label: string }[] = [
   { id: "history", label: "历史" }, { id: "actions", label: "任务操作" },
 ];
 
+/** The fields the page dereferences straight off `detail.task`/`detail.revision` with no guard (the title, the tabs'
+ * content, the leader-task match below); a response short one of these must say so, not throw where it is read. */
+function validTaskDetail(value: TaskDetail, id: string): boolean {
+  return !!value && typeof value === "object" && !!value.task && typeof value.task === "object" && value.task.id === id &&
+    typeof value.task.version === "number" && typeof value.task.currentRevisionId === "string" &&
+    !!value.revision && typeof value.revision === "object" && typeof value.revision.id === "string";
+}
+
 /** The one line the task's text gives its timing; changing it is in 任务操作. */
 function TimingLine({ projectId, taskId, onOpen }: { projectId: string; taskId: string; onOpen(): void }) {
   const read = useTaskTiming(projectId, taskId);
@@ -129,6 +137,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     setError(""); setReading(true);
     api(token).task(projectId, id).then(value => {
       if (!active) return;
+      if (!validTaskDetail(value, id)) throw new Error("任务记录没读到：响应缺少必要字段");
       setDetail(value); setObservedAt(new Date()); setReading(false);
     }).catch(cause => { if (active) { setError(errorText(cause)); setReading(false); } });
     return () => { active = false; };
