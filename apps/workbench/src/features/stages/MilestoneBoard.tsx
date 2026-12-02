@@ -21,11 +21,12 @@ const link = "rounded-sm text-primary outline-none hover:underline focus-visible
 // A phone (MobileE .ms): date 46px, name with the days under it, count; 12px apart, 48px high, set to the column's edges; no tag and no icon.
 // From the compact width on (TodayE .ms-row), with the 当前 tag and the status icon, by the card's own width:
 // - 36rem and wider: date 62px, name, days 72px, bar and count 112–220px, arrow 18px; 14px apart, 54px high.
-// - 28rem to 36rem (1280 with the right column open): the same without the bar; the count stays.
-// - narrower: date, name with the days under it, count.
-// The name column never gets less than 10.5rem (the tag, the icon and six or seven characters of the name): the bar gives way first, then goes.
+// - 28rem to 36rem (1280 with the right column open): the same without the bar; the count stays, and 没人在推 is said under the name.
+// - narrower (1100 with the right column open): date 52px, name with the days under it, count.
+// In the two wider ones the name column never gets less than 10.5rem (the tag, the icon and six or seven characters of the name): the bar gives way
+// first, then goes. Where the bar is not drawn, the count of a milestone nobody works towards is amber, as on the phone.
 // A name longer than its column is cut, and says itself whole on hover. A days column holds a wider chip (过了 12 天) by growing.
-const grid = "grid-cols-[2.875rem_minmax(0,1fr)_auto] gap-x-3 compact:grid-cols-[3.875rem_minmax(0,1fr)_auto] compact:gap-x-3.5 "
+const grid = "grid-cols-[2.875rem_minmax(0,1fr)_auto] gap-x-3 compact:grid-cols-[3.25rem_minmax(0,1fr)_auto] compact:gap-x-3.5 "
   + "compact:@md:grid-cols-[3.875rem_minmax(10.5rem,1fr)_minmax(4.5rem,max-content)_auto_1.125rem] "
   + "compact:@xl:grid-cols-[3.875rem_minmax(10.5rem,1fr)_minmax(4.5rem,max-content)_minmax(7rem,13.75rem)_1.125rem]";
 
@@ -53,7 +54,7 @@ function Row({ projectId, row, rows, folded = false, phoneHidden = false }: { pr
     ? <a href={milestoneTasksHref(projectId, row.id)} aria-label={countLabel(row)} data-milestone-count={row.open}
       className={cn("relative z-[2] min-w-11 rounded-sm text-right text-foreground outline-none hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]", size)}>{row.open} 项</a>
     : <span data-milestone-count="0" title={row.closed ? `另有 ${row.closed} 项已关闭` : undefined}
-      className={cn("min-w-11 whitespace-nowrap text-right", size, row.nobody ? "text-warning compact:text-foreground" : "text-muted-foreground")}>
+      className={cn("min-w-11 whitespace-nowrap text-right", size, row.nobody ? "text-warning compact:@xl:text-foreground" : "text-muted-foreground")}>
       {!row.nobody && row.closed ? `已关闭 ${row.closed} 项` : "0 项"}</span>;
   return <li data-milestone-row={row.id} data-current={row.current ? "true" : undefined} data-nobody={row.nobody ? "" : undefined} className={cn("border-t border-border first:border-t-0", phoneHidden && "max-compact:hidden")}>
     <div className={cn("group relative grid min-h-12 items-center rounded-row transition-colors duration-150 hover:bg-selected motion-reduce:transition-none has-[[data-milestone-link]:focus-visible]:shadow-[var(--focus-ring)] compact:min-h-[3.375rem] compact:px-3 compact:py-1.5", grid)}>
@@ -70,7 +71,8 @@ function Row({ projectId, row, rows, folded = false, phoneHidden = false }: { pr
           <a href={detailHref(projectId, row.id)} title={row.name} aria-current={row.current ? "true" : undefined} data-milestone-link=""
             className={cn("min-w-0 truncate text-figure leading-(--leading-tight) text-foreground outline-none after:absolute after:inset-0 after:z-[1] after:rounded-row after:content-[''] compact:leading-(--leading-body)", row.current && "font-semibold compact:font-normal")}>{row.name}</a>
         </span>
-        <span className="leading-(--leading-tight) compact:@md:hidden"><When row={row} narrow /></span>
+        {/* The line under the name: the days where they have no column of their own; 没人在推 wherever the bar (and its chip) is not drawn. */}
+        <span data-milestone-under="" className={cn("leading-(--leading-tight)", row.nobody ? "compact:@xl:hidden" : "compact:@md:hidden")}><When row={row} narrow /></span>
       </span>
       <span className="hidden compact:@md:block"><When row={row} /></span>
       <span className="flex min-w-0 items-center justify-end gap-2.5">

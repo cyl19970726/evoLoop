@@ -170,8 +170,9 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
   }
 
   // ---- narrow cards on a wide screen (1280 with the right column open, 800): the rows keep the tag and the icon, and each name keeps room ----
-  // (840: the card is just wide enough for the bar, which is where the name's own minimum has to hold the bar back.)
-  for (const [width, panel] of [[1280, true], [800, false], [840, false]] as const) {
+  // (840: the card is just wide enough for the bar, which is where the name's own minimum has to hold the bar back; 1280 with the column open and 800:
+  // the bar is not drawn; 1100 with the column open: the narrowest, the days under the name.)
+  for (const [width, panel] of [[1280, true], [800, false], [840, false], [1100, true]] as const) {
     const { page, errors, close } = await open(width, 900);
     if (panel) {
       await page.getByRole("button", { name: "展开右栏" }).click();
@@ -183,12 +184,23 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.equal(await current.locator("[data-current-mark]").isVisible(), true, `the 当前 tag stays at ${width} however narrow the card`);
     assert.equal(await current.locator("[role=img]").first().isVisible(), true, "and so does the status icon");
     assert.equal((await style(current.locator("[data-milestone-count]"), "font-size"))["font-size"], "16px");
-    // Every name is whole, or has at least six characters' room (90px at 15px) and says itself whole on hover.
-    for (const link of await board.locator("[data-milestone-link]").filter({ visible: true }).all()) {
+    // Every name of the table (none skipped for being drawn 0 wide) is whole, or has at least six characters' room (90px at 15px), and says itself
+    // whole on hover.
+    const links = await board.locator("ul[aria-label=里程碑] [data-milestone-link]").all();
+    assert.ok(links.length >= 3);
+    for (const link of links) {
       const room = await link.evaluate((node: HTMLElement) => ({ width: node.getBoundingClientRect().width, whole: node.scrollWidth <= node.clientWidth + 1, text: node.textContent, title: node.title }));
-      assert.ok(room.whole || room.width >= 90, `the name ${room.text} has room at ${width} (${Math.round(room.width)}px)`);
+      assert.ok(room.width > 0 && (room.whole || room.width >= 90), `the name ${room.text} has room at ${width} (${Math.round(room.width)}px)`);
       assert.equal(room.title, room.text, "the whole name is its title");
     }
+    assert.equal(await current.locator("[data-milestone-link]").evaluate((node: HTMLElement) => node.scrollWidth <= node.clientWidth + 1), true, `the six characters of the current name are whole at ${width}`);
+    // 没人在推 is said at every width: the chip beside the bar where the bar is drawn, else the amber line under the name and an amber count.
+    const nobody = board.locator("[data-nobody]").first();
+    assert.ok(await nobody.getByText("没人在推").filter({ visible: true }).count() >= 1, `没人在推 is said at ${width}`);
+    const chip = await nobody.locator("[data-nobody-chip]").isVisible();
+    const body = await page.evaluate(() => getComputedStyle(document.body).color);
+    const countColor = (await style(nobody.locator("[data-milestone-count]"), "color")).color;
+    assert.equal(countColor === body, chip, `at ${width} the count is ${chip ? "the text colour beside the chip" : "amber without the chip"}`);
     assert.deepEqual(errors, []);
     await close();
   }
@@ -206,11 +218,18 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
 
   // ---- 重新读取 rereads what 今天 shows, not the pages kept behind it ----
   {
-    // The 调度动态's board is answered "not found" here: a 4xx is not retried, so its first read settles at once and the only later read is the one the
-    // click asks for (a read still retrying would take the click into its next attempt, and nothing could be counted).
-    const { page, errors, close, boardRead } = await open(1440, 900, "documents", false,
-      (target: Browserless) => target.route(/\/work-board(\?|$)/, (route: Browserless) => route.fulfill({ status: 404, json: { code: "NOT_FOUND", message: "fixture" } })));
+    // The 调度动态 is answered here with a board and one event whose title is the version of the answer: the click must bring the second one onto the
+    // page (the fixture's own board does not pass the page's shape check, and a read that keeps retrying would take the click into its next attempt).
+    let boardVersion = "第一版";
+    const { page, errors, close, boardRead } = await open(1440, 900, "documents", false, async (target: Browserless) => {
+      await target.route(/\/work-board(\?|$)/, (route: Browserless) => route.fulfill({ json: { sessions: [], readyNotQueued: [], awaitingLeader: [], eventSeq: 1, graph: { counts: {} } } }));
+      await target.route(/\/work-board\/events/, (route: Browserless) => route.fulfill({ json: { items: [{ seq: 1, kind: "fixture_event", at: "2026-11-10T02:00:00.000Z",
+        subject: { title: `调度事件${boardVersion}` } }], cursor: 1, head: 1 } }));
+    });
     await boardRead;   // the page's own first read of the 调度动态, before the requests are counted
+    const glance = page.locator("[data-overview-block=organisation]").getByRole("region", { name: "调度动态", includeHidden: true });
+    await page.waitForFunction(() => /调度事件第一版/.test(document.querySelector("[data-overview-block=organisation]")?.textContent ?? ""), null, { timeout: 15000 });
+    boardVersion = "第二版";
     await page.waitForTimeout(500);
     const seen: string[] = [];
     page.on("request", (request: Browserless) => seen.push(request.url()));
@@ -221,6 +240,8 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.ok(seen.some(url => url.includes("/documents?") && url.includes("kind=brief")), "the briefs are read again");
     assert.ok(seen.some(url => /work-management\/index\?view=tasks.*includeClosed=true/.test(url)), "the page's own reads run again");
     assert.equal(seen.filter(url => /\/work-board(\?|$)/.test(url)).length >= 1, true, "the 调度动态 folded in 组织自己在处理 is read again by the click (its own poll is every 30 s)");
+    await page.waitForFunction(() => /调度事件第二版/.test(document.querySelector("[data-overview-block=organisation]")?.textContent ?? ""), null, { timeout: 10000 })
+      .catch(async () => assert.fail(`the 调度动态 shows what the reread brought: ${await glance.textContent()}`));
     const documentList = seen.filter(url => url.includes("work-management/index?view=documents") || (/\/documents\?/.test(url) && !new URL(url).searchParams.get("kind")));
     assert.deepEqual(documentList, [], "the document list kept behind 今天 is not read again");
     assert.deepEqual(errors, []);
