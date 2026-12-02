@@ -21,7 +21,7 @@ type Browserless = any;
 test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has not under what it draws", { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench" }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
-  const { NOW, projectId, token } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
+  const { NOW, projectId, token, agents } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
 
@@ -159,6 +159,7 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     const fold = await style(board.locator("[data-folded-toggle]"), "font-weight", "font-size");
     assert.deepEqual([fold["font-weight"], fold["font-size"]], ["400", "13px"]);
     assert.equal((await style(board.locator("[data-folded-toggle] svg"))).width, 16);
+    assert.equal(await board.locator("[data-nobody]").first().getByText("没人在推").filter({ visible: true }).count(), 1, "没人在推 is said once at 1440 (the chip)");
     assert.deepEqual(await order(page), ["brief", "waiting", "outcome", "stages"]);
     // A brief read in the center starts at the same left edge as 今天.
     const briefLeft = (await style(page.locator("[data-today-block=brief]"))).x;
@@ -196,7 +197,7 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.equal(await current.locator("[data-milestone-link]").evaluate((node: HTMLElement) => node.scrollWidth <= node.clientWidth + 1), true, `the six characters of the current name are whole at ${width}`);
     // 没人在推 is said at every width: the chip beside the bar where the bar is drawn, else the amber line under the name and an amber count.
     const nobody = board.locator("[data-nobody]").first();
-    assert.ok(await nobody.getByText("没人在推").filter({ visible: true }).count() >= 1, `没人在推 is said at ${width}`);
+    assert.equal(await nobody.getByText("没人在推").filter({ visible: true }).count(), 1, `没人在推 is said once at ${width}: the chip or the line under the name, never both`);
     const chip = await nobody.locator("[data-nobody-chip]").isVisible();
     const body = await page.evaluate(() => getComputedStyle(document.body).color);
     const countColor = (await style(nobody.locator("[data-milestone-count]"), "color")).color;
@@ -221,7 +222,13 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     // The 调度动态 is answered here with a board and one event whose title is the version of the answer: the click must bring the second one onto the
     // page (the fixture's own board does not pass the page's shape check, and a read that keeps retrying would take the click into its next attempt).
     let boardVersion = "第一版";
+    // The runtime holds (they poll every 30 s on their own) answer none at first and one after the page is open: the click must bring it onto the list.
+    let held = false;
+    const hold = { projectId, id: "b0000001-0000-4000-8000-000000000001", provider: "claude", state: "held", category: "quota_exhausted", causeSessionId: null, causeMessageId: null,
+      reason: "额度", version: 1, openedAt: new Date(NOW - 3_600_000).toISOString(), releasedAt: null, releasedBy: null, releaseReason: null, releaseSummary: null,
+      impact: [{ sessionId: agents.dev.sessionId, gatePhase: null, blockedByQuotaFailure: true, queuedMessages: 1 }], queuedMessages: 1 };
     const { page, errors, close, boardRead } = await open(1440, 900, "documents", false, async (target: Browserless) => {
+      await target.route(/\/runtime\/provider-holds(\?|$)/, (route: Browserless) => route.fulfill({ json: { observedAtUtc: new Date(NOW).toISOString(), items: held ? [hold] : [] } }));
       await target.route(/\/work-board(\?|$)/, (route: Browserless) => route.fulfill({ json: { sessions: [], readyNotQueued: [], awaitingLeader: [], eventSeq: 1, graph: { counts: {} } } }));
       await target.route(/\/work-board\/events/, (route: Browserless) => route.fulfill({ json: { items: [{ seq: 1, kind: "fixture_event", at: "2026-11-10T02:00:00.000Z",
         subject: { title: `调度事件${boardVersion}` } }], cursor: 1, head: 1 } }));
@@ -230,6 +237,8 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     const glance = page.locator("[data-overview-block=organisation]").getByRole("region", { name: "调度动态", includeHidden: true });
     await page.waitForFunction(() => /调度事件第一版/.test(document.querySelector("[data-overview-block=organisation]")?.textContent ?? ""), null, { timeout: 15000 });
     boardVersion = "第二版";
+    assert.equal(await page.locator("[data-today-block=waiting] [data-waiting-row=runtime]").count(), 0, "no hold before the click");
+    held = true;
     await page.waitForTimeout(500);
     const seen: string[] = [];
     page.on("request", (request: Browserless) => seen.push(request.url()));
@@ -242,6 +251,8 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.equal(seen.filter(url => /\/work-board(\?|$)/.test(url)).length >= 1, true, "the 调度动态 folded in 组织自己在处理 is read again by the click (its own poll is every 30 s)");
     await page.waitForFunction(() => /调度事件第二版/.test(document.querySelector("[data-overview-block=organisation]")?.textContent ?? ""), null, { timeout: 10000 })
       .catch(async () => assert.fail(`the 调度动态 shows what the reread brought: ${await glance.textContent()}`));
+    await page.locator("[data-today-block=waiting] [data-waiting-row=runtime]").waitFor({ timeout: 8000 })
+      .catch(() => assert.fail("the runtime holds are read again by the click: the new hold is on the list (their own poll is every 30 s)"));
     const documentList = seen.filter(url => url.includes("work-management/index?view=documents") || (/\/documents\?/.test(url) && !new URL(url).searchParams.get("kind")));
     assert.deepEqual(documentList, [], "the document list kept behind 今天 is not read again");
     assert.deepEqual(errors, []);
@@ -278,6 +289,15 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     await phoneRow.locator("[data-waiting-detail-toggle]").click();
     const titleCut = await phoneRow.locator("[data-waiting-title]").evaluate((node: Element) => node.scrollWidth > node.clientWidth + 1);
     assert.equal(await phoneRow.locator("[data-waiting-whole-title]").count(), titleCut ? 1 : 0, "the title is said again only when it was cut");
+    // ... and that is measured again when the width changes while 详情 is open (a phone turned on its side, or back).
+    const usageRow = waiting.locator("[data-waiting-row=usage]").first();
+    await usageRow.locator("[data-waiting-detail-toggle]").click();
+    const cutNow = () => usageRow.locator("[data-waiting-title]").evaluate((node: Element) => node.scrollWidth > node.clientWidth + 1);
+    assert.deepEqual([await cutNow(), await usageRow.locator("[data-waiting-whole-title]").count()], [false, 0], "at 390 the title fits and is not said again");
+    await page.setViewportSize({ width: 260, height: 844 }); await page.waitForTimeout(300);
+    assert.deepEqual([await cutNow(), await usageRow.locator("[data-waiting-whole-title]").count()], [true, 1], "narrower, the title is cut and 详情 says it whole");
+    await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300);
+    assert.equal(await usageRow.locator("[data-waiting-whole-title]").count(), 0, "wider again, it is not repeated");
     // 里程碑: only the title above the axis; rows as the drawing's .ms (no tag, no status icon, 当前 leads the line under the name, the count 15px);
     // the goal and the Tasks outside every milestone come after the rows.
     const board = page.locator("[data-overview-stages]");
@@ -298,6 +318,7 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.deepEqual([count["font-size"], count["font-weight"]], ["15px", "400"]);
     const body = await page.evaluate(() => getComputedStyle(document.body).color);
     assert.notEqual((await style(board.locator("[data-nobody] [data-milestone-count]").first(), "color")).color, body, "0 项 of the row nobody works towards is amber on the phone");
+    assert.equal(await board.locator("[data-nobody]").first().getByText("没人在推").filter({ visible: true }).count(), 1, "没人在推 is said once on the phone");
     const rowsBottom = (await style(board.locator("ul[aria-label=里程碑]"))).bottom;
     assert.ok((await style(board.locator("[data-milestone-goal]"))).y >= rowsBottom, "the goal line comes after the rows");
     assert.ok((await style(board.locator("[data-outside-link]"))).y >= rowsBottom);
