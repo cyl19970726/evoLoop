@@ -26,9 +26,11 @@ export const buttonVariants = cva(
       size: {
         default: "h-9 px-4 text-small [&_svg]:size-4",
         compact: "h-(--control-height-compact) px-3 text-label [&_svg]:size-3.5",
-        // 36px with a 20px icon, as drawn (.icon-btn). On a touch screen the hit area reaches 44px beyond the drawn square.
-        icon: "relative size-9 p-0 [&_svg]:size-5 pointer-coarse:after:absolute pointer-coarse:after:-inset-1",
-        "icon-compact": "relative size-8 p-0 [&_svg]:size-4 pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5",
+        // 36px with a 20px icon, as drawn (.icon-btn); compact 32px with 16px. Both are above the 24px minimum target (WCAG 2.5.8). The hit
+        // area is the drawn square and nothing more: an invisible 44px extension laid over the neighbours took taps meant for the button next
+        // to it (inventory B28, found when package 1 was accepted). Where the drawings draw a 44px key (the phone's top bar) the key is drawn at 44.
+        icon: "size-9 p-0 [&_svg]:size-5",
+        "icon-compact": "size-8 p-0 [&_svg]:size-4",
         inline: "",
       },
     },
