@@ -7,7 +7,7 @@ import { Gateway, type GatewayEvent } from "./gateway.js";
 import { registerMachineRoutes } from "./machine-routes.js";
 import { MachineStore } from "./machines.js";
 import { registerRoutes } from "./routes.js";
-import { registerWorkbench } from "./workbench.js";
+import { HASHED_ASSET_CACHE, keptByBrowser, registerWorkbench } from "./workbench.js";
 import { HubService } from "./service.js";
 import { HubStore } from "./store.js";
 
@@ -90,7 +90,8 @@ export function buildHubApp(options: HubAppOptions): FastifyInstance {
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "no-referrer");
     reply.header("x-frame-options", "DENY");
-    reply.header("cache-control", "no-store");
+    // Nothing the Hub answers is kept anywhere, except a workbench file named after its content, which the browser alone may keep.
+    reply.header("cache-control", keptByBrowser(reply) ? HASHED_ASSET_CACHE : "no-store");
     // The workbench pages set their own policy (apps/hub/src/workbench.ts); everything else keeps the strict one.
     if (!reply.hasHeader("content-security-policy")) {
       reply.header(
