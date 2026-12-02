@@ -122,9 +122,13 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     const selected = task.id === selectedId;
     return <li key={task.id} data-task-id={task.id}>
       {/* An unselected row's title stays the secondary colour, full colour only for the one open (design drawing WorkE). */}
-      {/* 66px rows, 9/10 padding (design drawing WorkE's `.task`): the field default (ListRow's own py-2 px-3) is 62/8/12. */}
-      <ListRow href={linkFor(task.id)} selected={selected} className="rounded-row min-h-[66px] px-[10px] py-[9px]" title={<span title={title} data-row-title="" className={cn(!selected && "text-text-secondary")}>{title}</span>}
-        leading={<span title={glyphLabel} data-row-glyph={glyphIcon} className={cn("flex", glyph.className)}><Icon name={glyphIcon} size={16} strokeWidth={2.4} label={glyphLabel} /></span>}
+      {/* 9/10 padding, top-aligned (design drawing WorkE's `.task`): the field default (ListRow's own py-2 px-3,
+          items-center) is 8/12, the icon centred on the whole row instead of the title's own first line. Height
+          is not fixed: a row with a chip in its second line (min-h-6, 24px) comes out 64px here; a row with only
+          plain text there (its own line-height, no chip) comes out 58px — shorter, as the drawing's own rows do
+          too, by not giving every row the same forced minimum height. */}
+      <ListRow href={linkFor(task.id)} selected={selected} className="rounded-row items-start px-[10px] py-[9px]" title={<span title={title} data-row-title="" className={cn(!selected && "text-text-secondary")}>{title}</span>}
+        leading={<span title={glyphLabel} data-row-glyph={glyphIcon} className={cn("mt-0.5 flex", glyph.className)}><Icon name={glyphIcon} size={16} strokeWidth={2.4} label={glyphLabel} /></span>}
         meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
           {mark?.kind === "attention" && <Chip tone={mark.text === "等你验收" ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
           {mark?.kind === "due" && <Chip tone={dutyTone} title={`${mark.name}，到期日 ${mark.title}`} data-row-chip="due"><span className="font-numeric tabular-nums">{mark.text}</span></Chip>}

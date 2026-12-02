@@ -38,19 +38,26 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
   const rail = page.locator("[data-task-rail]");
   await rail.locator("li[data-task-id]").first().waitFor();
 
-  // Row size and padding (design drawing WorkE's `.task`): 66px rows, 67-68px apart, icon/title padding 9/10 —
-  // not the field default (ListRow's own py-2 px-3, giving 62px rows 8/12 padding, 2px further right than drawn).
-  const railRows = rail.locator("li[data-task-id] a, li[data-task-id] button, li[data-task-id] > div");
-  const railBoxes = await railRows.evaluateAll(nodes => nodes.map(node => {
+  // Row size and padding (design drawing WorkE's `.task`): icon/title padding 9/10, icon top-aligned with the
+  // title's own first line (not the field default's py-2 px-3, items-center: 8/12, icon centred on the whole row).
+  // Height is not fixed: a row with a chip in its second line (min-h-6) draws taller than one with only plain text
+  // there, same as the drawing's own rows do — so the gap to the next row's top varies with the row's own height.
+  const railBoxes = await rail.locator("li[data-task-id]").evaluateAll(lis => lis.map(li => {
+    const node = li.querySelector("a, button, div")!;
     const r = node.getBoundingClientRect(); const s = getComputedStyle(node);
-    return { top: r.top, height: Math.round(r.height), paddingTop: s.paddingTop, paddingLeft: s.paddingLeft };
+    const title = li.querySelector("[data-row-title]")!.getBoundingClientRect();
+    const icon = li.querySelector("[data-row-glyph]")!.getBoundingClientRect();
+    return { top: r.top, height: Math.round(r.height), paddingTop: s.paddingTop, paddingLeft: s.paddingLeft,
+      hasChip: !!li.querySelector("[data-row-chip]"), titleTop: Math.round(title.top), iconTop: Math.round(icon.top) };
   }));
   assert.ok(railBoxes.length >= 2, "more than one rail row to measure the gap between");
+  assert.ok(railBoxes.some(box => box.hasChip) && railBoxes.some(box => !box.hasChip), "both kinds of row (with and without a chip in the second line) are on screen to compare");
   for (const box of railBoxes) {
-    assert.equal(box.height, 66, "a rail row is the drawing's 66px, not the field default's 62px");
+    assert.equal(box.height, box.hasChip ? 64 : 58, `a rail row ${box.hasChip ? "with" : "without"} a chip is ${box.hasChip ? 64 : 58}px, not the field default's uniform 62`);
     assert.deepEqual([box.paddingTop, box.paddingLeft], ["9px", "10px"], "9/10 padding, not the field default's 8/12");
+    assert.equal(box.iconTop, box.titleTop, "the icon is top-aligned with the title's own first line, not centred on the whole row");
   }
-  for (let i = 1; i < railBoxes.length; i++) assert.ok([67, 68].includes(Math.round(railBoxes[i]!.top - railBoxes[i - 1]!.top)), "67-68px row to row");
+  for (let i = 1; i < railBoxes.length; i++) assert.equal(Math.round(railBoxes[i]!.top - railBoxes[i - 1]!.top), railBoxes[i - 1]!.height + 2, "row to row: the previous row's own height plus the rail's 2px gap");
 
   // A row not currently open keeps the secondary colour (TX2), full colour only for the one open (design drawing WorkE).
   const unselectedTitle = rail.locator(`li[data-task-id]:not(:has(a[aria-current=page])) [data-row-title]`).first();
