@@ -123,7 +123,8 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
     await main.locator(".overview-current-work").getByText(/执行正在派发/).waitFor();
     assert.match(await main.locator(".overview-current-work").innerText(), /职责当前为待交接关闭/);
     await panel.getByText("依赖尚未放行").waitFor();
-    await panel.getByRole("link", { name: "前端智能体", exact: true }).first().waitFor();
+    // The queue row names its agent as the work index says who acts next: the kind, then the registered name.
+    await panel.getByRole("link", { name: "智能体 · 前端智能体", exact: true }).first().waitFor();
     assert.match(await panel.innerText(), /承接职责当前为待交接关闭/);
     // A timing read failed: the page cannot say there is no scheduled work.
     await panel.getByText("1 项任务的执行时间未能读回，无法判断是否有定时任务的任务。").waitFor();
