@@ -41,7 +41,13 @@ test("without a template, the last word of the title that names a kind of work d
     // Publishing content is not a release pipeline.
     ["内容发布", "id-card"],
     // Names written as identifiers (inventory B41): underscores, hyphens and camel case separate words; 审计 is a review.
-    ["code_review", "search-check"], ["code-review", "search-check"], ["CodeReview", "search-check"], ["UserTest", "person"], ["user_test", "person"],
+    ["code_review", "search-check"], ["code-review", "search-check"], ["CodeReview", "search-check"],
+    // Testing by a user is testing (acceptance of package 1): read as 测试 is.
+    ["UserTest", "search-check"], ["user_test", "search-check"], ["User Testing", "search-check"], ["用户测试", "search-check"],
+    // DevOps survives the camel-case split (main read it as workflow).
+    ["DevOps", "cycle"], ["devops", "cycle"], ["Dev Ops 工程", "cycle"],
+    // 产品设计 is design only as the last kind of work named.
+    ["产品设计评审", "search-check"], ["产品设计走查", "search-check"], ["Product Design Review", "search-check"], ["产品设计系统开发", "code"],
     ["安全审计", "search-check"], ["frontend_dev", "code"], ["Name_Registry", "id-card"],
   ];
   for (const [title, glyph] of cases) assert.equal(dutyGlyph({ title }), glyph, title);

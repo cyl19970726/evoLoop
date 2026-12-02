@@ -154,6 +154,65 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await phone.context.close();
   }
 
+  // 1c. Shared parts on the pages that use them (found when package 1 was accepted).
+  {
+    const common = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
+    const work = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href) as Record<string, any>;
+    const taskPath = `${root}/tasks/${work.tasks.t1.id}`;
+    // A tab strip is as wide as its tabs and scrolls sideways when they do not fit: at 390 no tab's words run out of its box, and no two tabs overlap.
+    const phone = await open(390, 844, taskPath);
+    const tabs = phone.page.getByRole("tablist", { name: "任务详情" });
+    await tabs.getByRole("tab").first().waitFor();
+    const strip = await tabs.evaluate((list: Element) => {
+      const items = [...list.querySelectorAll("[role=tab]")] as HTMLElement[];
+      const boxes = items.map(item => item.getBoundingClientRect());
+      return { overflowing: items.filter(item => item.scrollWidth > item.clientWidth + 1).map(item => item.textContent),
+        overlapping: boxes.slice(1).filter((box, index) => box.left < boxes[index]!.right - 0.5).length, scrolls: list.scrollWidth > list.clientWidth, width: list.getBoundingClientRect().width };
+    });
+    assert.deepEqual(strip.overflowing, [], "390: no tab's words overflow its box");
+    assert.equal(strip.overlapping, 0, "390: no two tabs overlap");
+    assert.ok(strip.width <= 390, "the strip stays inside the screen and scrolls instead");
+    await phone.context.close();
+    const wideTask = await open(1440, 900, taskPath);
+    const wideStrip = wideTask.page.getByRole("tablist", { name: "任务详情" });
+    await wideStrip.getByRole("tab").first().waitFor();
+    const fits = await wideStrip.evaluate((list: Element) => { const tabs = [...list.querySelectorAll("[role=tab]")] as HTMLElement[]; const inner = tabs.reduce((sum, tab) => sum + tab.getBoundingClientRect().width, 0) + (tabs.length - 1) * 4 + 8; return Math.abs(list.getBoundingClientRect().width - inner) <= 2; });
+    assert.ok(fits, "1440: the strip is as wide as its tabs, not stretched over the page");
+    await wideTask.context.close();
+    // On a touch screen every icon button's drawn square is its own: no point of it reaches a neighbour (an invisible 44px extension once did).
+    const agentPath = `${root}/sessions?session=${encodeURIComponent(common.agentKey("dev"))}`;
+    for (const [width, height, mobile] of [[1440, 900, true], [390, 844, true]] as const) for (const path of [`${root}/overview`, `${root}/arrangement`, agentPath, taskPath]) {
+      const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", hasTouch: true, isMobile: mobile });
+      const page = await context.newPage();
+      await page.goto(`${fixture.base}${path}`);
+      await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+      await page.locator("main").waitFor({ timeout: 30000 }); await page.waitForTimeout(1200);
+      assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true, `${width}: the page sees a touch screen`);
+      // Page source text: the test loader would wrap the inner functions in a helper the page does not have.
+      const stolen = await page.evaluate(String.raw`(() => {
+        const out = [];
+        for (const button of document.querySelectorAll("button[aria-label]")) {
+          const box = button.getBoundingClientRect();
+          if (box.width < 28 || box.width > 44 || Math.abs(box.width - box.height) > 1) continue;
+          const control = (x, y) => document.elementFromPoint(x, y)?.closest("button, a, input, select, textarea, [role=tab], [tabindex]");
+          const own = (x, y) => control(x, y) === button;
+          // Another control taking a tap meant for this button is the fault; a quiet element laid over its edge (a label) is not a control.
+          const taken = (x, y) => { const other = control(x, y); return !!other && other !== button; };
+          const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
+          if (cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight || !own(cx, cy)) continue;
+          // The centre and the middle of each edge, 1.5px inside: inside any rounded shape, and where a neighbour's reach would land first.
+          const points = [[cx, cy], [box.left + 1.5, cy], [box.right - 1.5, cy], [cx, box.top + 1.5], [cx, box.bottom - 1.5]];
+          for (const [x, y] of points) {
+            if (taken(x, y)) { const hit = document.elementFromPoint(x, y); out.push(button.getAttribute("aria-label") + " at " + Math.round(x - box.left) + "," + Math.round(y - box.top) + " → " + (hit?.closest("button, a")?.getAttribute("aria-label") ?? hit?.textContent?.slice(0, 12))); break; }
+          }
+        }
+        return out;
+      })()`) as string[];
+      assert.deepEqual(stolen, [], `${width} ${path}: no other control takes a tap on an icon button's drawn square`);
+      await context.close();
+    }
+  }
+
   // 2. The settings menu: 300px, the head, a coloured tile on every entry, the trailing readings, and 外观 as one segmented control.
   {
     const { page, context, errors } = await open(1440, 900, `${root}/arrangement`, { runtime: "ok" });
