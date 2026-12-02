@@ -7,7 +7,7 @@ import React from "react";
 import type { TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { useQueries } from "@tanstack/react-query";
-import { Button, ErrorState, Icon, IconTile, ListRow, LoadingState, Meter, Notice, StatusTag, cn, type IconName, type Tone } from "@evoloop/ui";
+import { Button, CollapsibleRow, ErrorState, Icon, IconTile, ListRow, LoadingState, Meter, Notice, StatusTag, cardSurface, cn, type IconName, type Tone } from "@evoloop/ui";
 import { ApiError, api, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { deliveryTarget } from "../../shared/deliveryPresentation";
@@ -33,9 +33,9 @@ import { useStages } from "./journeyRead";
 
 const documentKinds: Record<string, string> = { issue: "问题", spec: "规范", discussion: "讨论", report: "报告", organization_review: "组织复盘", task: "任务正文" };
 
-// The cards of the right column (docs/frontend/visual-language-design.md 表面; the same card as the agent's right column): 14px corners, a 1px line,
-// the raised surface, and a small heading with its icon.
-const card = "flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-raised p-3.5";
+// The cards of the right column (docs/frontend/visual-language-design.md 表面; the same card as the agent's right column): `cardSurface`
+// (14px corners, the card colour, a 1px line and the dark top highlight), plus a small heading with its icon.
+const card = cn(cardSurface, "flex min-w-0 flex-col gap-2.5 p-3.5");
 const cardHeading = "flex min-w-0 items-center gap-1.5 text-label font-semibold text-text-secondary";
 
 function FactsSection({ title, icon, children, label, className }: { title: string; icon: IconName; children: React.ReactNode; label?: string; className?: string }) {
@@ -91,7 +91,8 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
     <FactsSection title="状态与对账阶段" icon="gauge"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>
     <FactsSection title="关联文档" icon="paperclip" className="gap-1"><DocumentFacts projectId={projectId} detail={detail} /></FactsSection>
     <FactsSection title="交付与使用" icon="box"><DeliveryFacts projectId={projectId} detail={detail} linkForTab={linkForTab} /></FactsSection>
-    <FactsSection title="版本" icon="history"><VersionFacts projectId={projectId} detail={detail} linkForTab={linkForTab} /></FactsSection>
+    {/* Collapsed to one line, not boxed (design drawing WorkE): the version card sits below the other cards, not inside one. */}
+    <VersionFacts projectId={projectId} detail={detail} linkForTab={linkForTab} />
   </div>;
 }
 
@@ -141,15 +142,14 @@ function MilestoneFacts({ projectId, read }: { projectId: string; read: Read<Lea
   const record = Array.isArray(records.data) ? records.data.find(item => item.id === stage.stageId) : undefined;
   const span = milestoneSpan(record?.createdAt, stage.dueOn, Date.now());
   const overdue = span.daysLeft !== null && span.daysLeft < 0;
+  // The due date sits at the row's end, under the track (design drawing WorkE); the name stays alone above it.
   return <div className="flex min-w-0 flex-col gap-2" data-task-milestone={stage.stageId}>
-    <div className="flex min-w-0 items-start justify-between gap-3">
-      <a className="min-w-0 font-semibold leading-(--leading-tight) text-foreground [overflow-wrap:anywhere] hover:text-primary" href={milestoneDetailHref(projectId, stage.stageId)}>{milestoneName(stage, stage.deliverable)}</a>
-      {span.dueLabel && <span className="shrink-0 font-numeric text-figure font-semibold leading-(--leading-tight) tabular-nums text-foreground" title={stage.dueOn ?? undefined}>{span.dueLabel}</span>}
-    </div>
+    <a className="min-w-0 font-semibold leading-(--leading-tight) text-foreground [overflow-wrap:anywhere] hover:text-primary" href={milestoneDetailHref(projectId, stage.stageId)}>{milestoneName(stage, stage.deliverable)}</a>
     <Meter percent={span.percent} label={span.label} tone={overdue ? "waiting" : "blue"} />
     <div className="flex min-w-0 justify-between gap-2 text-caption text-muted-foreground">
       <span className="font-numeric tabular-nums">{span.setLabel ? `${span.setLabel} 定下` : records.isError ? "定下的日子没有读到" : records.isPending ? "读取中…" : record ? "定下的日子未记录" : "这个里程碑的记录没有读到"}</span>
       <span className={cn(overdue && "font-semibold text-warning")} data-milestone-days={span.daysLeft ?? "none"}>{span.words}</span>
+      {span.dueLabel && <span className="shrink-0 font-numeric tabular-nums" title={stage.dueOn ?? undefined}>{span.dueLabel}</span>}
     </div>
     <p className="text-caption text-muted-foreground">里程碑只是标签，不是任务的上一级。</p>
   </div>;
@@ -160,6 +160,8 @@ type RelatedDocument = { key: string; group: string; documentId: string; revisio
 const documentTile: Record<string, { icon: IconName; tone: Tone }> = {
   "主正文": { icon: "document", tone: "blue" }, "关联文档": { icon: "paperclip", tone: "teal" }, "固定依据": { icon: "shield", tone: "violet" }, "交付物": { icon: "box", tone: "sky" },
 };
+/** The word at a row's end (design drawing WorkE: one line, a trailing word); 关联文档 names its document's own kind instead, since the group name would only repeat the section heading. */
+const documentEndWord: Record<string, string> = { "主正文": "主正文", "固定依据": "依据", "交付物": "交付物" };
 
 function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskDetail }) {
   const panel = useContextPanel();
@@ -191,6 +193,12 @@ function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskD
           const kind = document?.kind ? documentKinds[document.kind] : null;
           const moved = row.revisionId && document && document.currentRevisionId !== row.revisionId;
           const meta = [group, kind, row.revisionId ? moved ? "任务固定旧版 · 文档已有新版" : "任务固定修订" : "当前修订"].filter(Boolean).join(" · ");
+          const end = documentEndWord[group] ?? kind ?? group;
+          // A moved document is a real warning, not just a descriptive word: visible in the row itself (not only the
+          // hover title) and, since the row's own text makes its accessible name, read out as part of it too.
+          const trailing = moved
+            ? <span className="flex shrink-0 items-center gap-1 text-caption text-warning"><Icon name="warning" size={13} />有新版</span>
+            : <span className="shrink-0 text-caption text-muted-foreground">{end}</span>;
           const relation = `${group}${row.revisionId ? " · 任务固定的修订" : ""}`;
           const open = () => panel?.openInPanel({
             id: `document:${row.documentId}@${row.revisionId ?? "current"}`, title: document?.title ?? "文档",
@@ -198,9 +206,10 @@ function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskD
             href: href(projectId, "document", row.documentId, row.revisionId ?? undefined),
             render: () => <PeekBoundary><TaskDocumentPeek projectId={projectId} documentId={row.documentId} revisionId={row.revisionId} relation={relation} /></PeekBoundary>,
           });
-          return <li key={row.key}>{panel
-            ? <ListRow onSelect={open} leading={leading} title={title} meta={meta} />
-            : <ListRow href={href(projectId, "document", row.documentId, row.revisionId ?? undefined)} leading={leading} title={title} meta={meta} />}</li>;
+          // One line and a trailing word (design drawing WorkE); the fuller line it used to show (group, kind, revision state) moves to the row's hover title.
+          return <li key={row.key} title={meta}>{panel
+            ? <ListRow onSelect={open} leading={leading} title={title} trailing={trailing} />
+            : <ListRow href={href(projectId, "document", row.documentId, row.revisionId ?? undefined)} leading={leading} title={title} trailing={trailing} />}</li>;
         })}</ul>
       </div>;
     })}
@@ -255,18 +264,20 @@ function VersionFacts({ projectId, detail, linkForTab }: { projectId: string; de
   // 评价与后果 is not in the navigation; this task's page links to it only when the task has an evaluation.
   const evaluations = useProjectQuery(projectId, ["task-evaluations", task.id], () => api().evaluations(projectId, undefined, task.id), { retry: false });
   const evaluated = (evaluations.data?.items.length ?? 0) > 0;
-  return <div className="flex flex-col gap-2">
-    <div className="flex flex-col gap-2.5">
+  // One line, undecorated (design drawing WorkE: "[当前修订，点开看历史]"); the card it used to be is what opens.
+  return <CollapsibleRow className="px-0.5" triggerClassName="text-caption"
+    summary={<span className="inline-flex items-center gap-1.5"><Icon name="history" size={16} />当前修订，点开看历史</span>}>
+    <div className="flex flex-col gap-2 pt-1">
       <Fact label="当前版本">第 {task.version} 版 · {date(revision.createdAt)}<span className="mt-0.5 block text-caption text-muted-foreground" data-revision-origin="">{origin.line}</span></Fact>
       <Fact label="固定依据">{detail.basis ? `${detail.basis.members.length} 份文档的固定修订` : "这个修订没有固定依据集合"}{pending > 0 && <span className="mt-0.5 block text-caption text-warning">{pending} 项依据变化待复核</span>}</Fact>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-label">
+        <a className="text-primary hover:underline" href={linkForTab("history")}>历史修订与决定</a>
+        <a className="text-primary hover:underline" href={linkForTab("basis")}>依据与影响</a>
+        {evaluated && <a className="text-primary hover:underline" href={`${href(projectId, "evaluations")}?taskId=${encodeURIComponent(task.id)}`}>评价与后果</a>}
+      </div>
+      <FullIdentifiers rows={[{ label: "任务", value: task.id }, { label: "任务修订", value: revision.id },
+        { label: "正文文档", value: task.contentDocumentId }, { label: "正文修订", value: task.contentRevisionId }, ...origin.identifiers]} />
+      {detail.task.legacyDecision && <Notice tone="waiting">这个任务带有旧版判断记录，请在历史里核对理由。</Notice>}
     </div>
-    <div className="flex flex-wrap gap-x-3 gap-y-1 text-label">
-      <a className="text-primary hover:underline" href={linkForTab("history")}>历史修订与决定</a>
-      <a className="text-primary hover:underline" href={linkForTab("basis")}>依据与影响</a>
-      {evaluated && <a className="text-primary hover:underline" href={`${href(projectId, "evaluations")}?taskId=${encodeURIComponent(task.id)}`}>评价与后果</a>}
-    </div>
-    <FullIdentifiers rows={[{ label: "任务", value: task.id }, { label: "任务修订", value: revision.id },
-      { label: "正文文档", value: task.contentDocumentId }, { label: "正文修订", value: task.contentRevisionId }, ...origin.identifiers]} />
-    {detail.task.legacyDecision && <Notice tone="waiting">这个任务带有旧版判断记录，请在历史里核对理由。</Notice>}
-  </div>;
+  </CollapsibleRow>;
 }

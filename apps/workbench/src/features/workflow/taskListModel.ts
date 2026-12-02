@@ -37,7 +37,7 @@ export const sortLabels: Record<TaskSort, string> = {
   default: "默认顺序", priority: "优先级", due: "截止时间", progress: "最近进展", created: "创建时间", phase: "对账阶段",
 };
 export const stateFilterLabels: Record<string, string> = {
-  open: "未完成", all: "全部状态", todo: "待办", in_progress: "进行中", done: "已完成", cancelled: "已取消",
+  open: "未关闭", all: "全部状态", todo: "待办", in_progress: "进行中", done: "已完成", cancelled: "已取消",
 };
 export const kindFilterLabels: Record<string, string> = { all: "全部类型", ...taskTypeLabel };
 

@@ -26,6 +26,10 @@ import { useTaskTiming } from "./TaskScheduleSection";
 
 const link = "text-primary hover:underline";
 const unregistered = "未登记";
+// A non-breaking space before the separator (a plain breaking one after) keeps a wrapped "现在" line from ever
+// starting with a stranded "·": the dot always stays with whatever came before it, never leads a new line on its
+// own (390 wide, task 9e45cd20's D3, acceptance review of PR #567, third pass).
+const sep = "\u00A0· ";
 /**
  * The reason the service writes for a schedule's task (packages/adapter-postgres: scheduling.ts and task-timing.ts) is said in the interface's word.
  * Only that one sentence: a reason a person wrote is never rewritten. A reason that already starts with 不属于… is the whole text, never wrapped twice.
@@ -57,17 +61,17 @@ export function TaskNowLine({ detail, leader, leaderState, linkForTab, openTab }
       : !leader || !timing ? "当前工作安排未登记"
         : <>
           {currentStageText(timing.current.stage, leader.phase, timingStageLabel[timing.current.stage] ?? "阶段未知")}
-          {" · "}等{waitingParty(timing.current.waitingFor)}
-          {" · "}已 {timingDuration(timing.current.elapsedMs)}
-          {" · "}{workItemNextStep(leader)}
+          {sep}等{waitingParty(timing.current.waitingFor)}
+          {sep}已 {timingDuration(timing.current.elapsedMs)}
+          {sep}{workItemNextStep(leader)}
         </>;
-  return <p className="text-body leading-(--leading-body) text-foreground [overflow-wrap:anywhere]" data-task-now="open">
+  return <p className="text-body leading-(--leading-body) text-foreground text-balance [word-break:keep-all] [overflow-wrap:anywhere]" data-task-now="open">
     <span data-task-now-text="">现在：{now}</span>
-    <span className="text-text-secondary"> · </span>
+    <span className="text-text-secondary">{sep}</span>
     <span data-task-latest-acceptance={observation?.result ?? "none"}>
       {observation
         ? <a className={link} href={linkForTab("delivery")} onClick={event => { event.preventDefault(); openTab("delivery"); }}>
-          最新验收：{observationResultLabel[observation.result]} · {actorText(observation.observer)} · {date(observation.createdAt)}</a>
+          最新验收：{observationResultLabel[observation.result]}{sep}{actorText(observation.observer)}{sep}{date(observation.createdAt)}</a>
         : <>最新验收：还没有验收结论</>}
     </span>
   </p>;

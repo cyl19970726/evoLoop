@@ -105,6 +105,8 @@ test("a task's version line says in Chinese who made it and why; identifiers sta
   // 版本: the schedule is named once its name is read; the service's wording and identifiers are not in the text.
   if (await page.getByRole("button", { name: "展开右栏" }).count()) await page.getByRole("button", { name: "展开右栏" }).click();
   const facts = page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${scheduled}"]`);
+  // 版本 collapses to one line (design drawing WorkE); its content, the origin line included, is behind that click.
+  await facts.getByRole("button", { name: /当前修订/ }).click();
   const line = facts.locator("[data-revision-origin]");
   await line.getByText(`按日程「每日巡检」生成，计划时间 ${planned}`, { exact: true }).waitFor();
   const text = await facts.innerText();
@@ -137,6 +139,7 @@ test("a task's version line says in Chinese who made it and why; identifiers sta
   await login();
   await page.getByRole("heading", { level: 1, name: "种子任务：初始版本" }).waitFor();
   const seededFacts = page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${seeded}"]`);
+  await seededFacts.getByRole("button", { name: /当前修订/ }).click();
   await seededFacts.locator("[data-revision-origin]").getByText("test-owner · 新建任务", { exact: true }).waitFor();
   assert.ok(!(await seededFacts.innerText()).includes("Initial task"));
 
@@ -147,7 +150,9 @@ test("a task's version line says in Chinese who made it and why; identifiers sta
   await page.getByRole("heading", { level: 1, name: "每日巡检：交付使用核对" }).waitFor();
   const opener = page.getByRole("main").getByRole("button", { name: "任务信息" });
   if (await opener.count()) await opener.click(); else if (await page.getByRole("button", { name: "展开右栏" }).count()) await page.getByRole("button", { name: "展开右栏" }).click();
-  await page.locator(`[data-task-facts="${scheduled}"] [data-revision-origin]`).getByText(`按日程「每日巡检」生成，计划时间 ${planned}`, { exact: true }).last().waitFor();
+  const drawerFacts = page.locator(`[data-task-facts="${scheduled}"]`).last();
+  await drawerFacts.getByRole("button", { name: /当前修订/ }).click();
+  await drawerFacts.locator("[data-revision-origin]").getByText(`按日程「每日巡检」生成，计划时间 ${planned}`, { exact: true }).waitFor();
   await page.waitForTimeout(500); // the drawer has finished sliding in
   if (shots) await page.screenshot({ path: `${shots}/task-schedule-version-1024.png` });
   await page.keyboard.press("Escape");
