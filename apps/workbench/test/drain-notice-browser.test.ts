@@ -14,7 +14,9 @@ test("the page names a draining and a drained instance and says nothing otherwis
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
   const { projectId, token } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
-  const browser = await chromium.launch({ headless: true }); t.after(() => browser.close());
+  // The same browser choice as the other browser tests: a local Chrome when one is named, else Playwright's own.
+  const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const view = (state: string, total: number) => ({ state, holding: state !== "active", version: 2, actorId: "target-owner", reason: "发布 0dd0baa", changedAt: "2026-11-11T02:00:00.000Z",
     queued: { runs: 1, messages: 8 }, inFlight: { runs: [], messageTurns: [], counts: { runs: Math.min(total, 3), messageTurns: Math.max(total - 3, 0), total } }, safeToStop: state === "drained", observedAt: "2026-11-11T02:01:00.000Z", maintainer: false });
   for (const [state, total, expected] of [["draining", 5, /实例排空中：不再启动新的 Run 和消息 Turn[\s\S]*还有 5 项在途（3 个 Run、2 个消息 Turn）/], ["drained", 0, /实例已排空，可以停服：没有在途的 Run 和消息 Turn/], ["active", 0, null]] as const) {

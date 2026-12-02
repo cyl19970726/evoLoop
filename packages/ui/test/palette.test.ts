@@ -178,7 +178,9 @@ test("the shapes: containers 14 and 16, controls 10, tags 7, no shadow but on fl
   assert.doesNotMatch(theme, /inset 3px/, "the selected place has no edge bar"); assert.doesNotMatch(theme, /selected-edge/);
   const button = read("../src/components/button.tsx");
   assert.doesNotMatch(button, /rounded-full/, "buttons are not pills"); assert.doesNotMatch(button, /color-mix/, "a selected tab has no accent outline");
-  assert.match(button, /bg-brand text-on-brand/); assert.match(button, /secondary: "bg-brand-soft text-on-brand-soft shadow-\[inset_0_0_0_1px_var\(--border-strong\)\]/);
+  assert.match(button, /bg-brand text-on-brand/); assert.match(button, /secondary: "bg-brand-soft text-on-brand-soft shadow-button /);
+  // shadow-button is the 1px strong line plus the dark-only top light (tokens.css --elevation-button).
+  assert.match(css, /--elevation-button: inset 0 0 0 1px var\(--border-strong\), var\(--highlight-button\);/);
   assert.doesNotMatch(read("../src/components/status.tsx"), /rounded-full px-2\.5/, "a status is not a capsule");
   assert.match(theme, /@utility selected-mark[\s\S]*font-weight: 600/, "a selected row is a neutral fill with heavier text");
 });

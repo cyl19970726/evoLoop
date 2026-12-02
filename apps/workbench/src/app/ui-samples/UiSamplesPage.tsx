@@ -57,13 +57,13 @@ function PanelSample() {
   return <ContextPanelProvider space="work">
     <div className="relative flex overflow-hidden rounded-lg border border-border bg-background">
       <div className="min-w-0 flex-1 p-4 text-small">
-        <p className="mb-3 text-text-secondary">中间是正在读的对象。点下面的链接，对象在右栏打开，中间不动。</p>
+        <p className="mb-3 text-text-secondary">中间是正在读的对象。点下面的链接，对象在右栏打开，中间不动。这一页的右栏声明默认宽度 300px（统筹安排的画法）；拖过以后按页记住拖的宽度。</p>
         <PanelOpeners />
       </div>
       <ContextPanelColumn embedded />
     </div>
-    <ContextPanelContent>
-      <dl className="flex flex-col gap-3 text-small">
+    <ContextPanelContent defaultWidth={300}>
+      <dl className="flex flex-col gap-3 text-small" data-panel-sample="">
         <div><dt className="text-muted-foreground">状态</dt><dd><StatusTag tone="progress" label="进行中" /></dd></div>
         <div><dt className="text-muted-foreground">对账阶段</dt><dd>待验收 · 第 2 版</dd></div>
         <div><dt className="text-muted-foreground">承接智能体</dt><dd>功能开发 · 已接受</dd></div>
