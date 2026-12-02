@@ -3,7 +3,7 @@
 // (true = 1024) opens the right column as a drawer first, with the button `drawerButton` (default 展开右栏). `before` runs before the page loads (e.g. a failing read),
 // `prepare` after it is ready. Names are the file names under docs/assets/frontend-pages/ and stay fixed.
 import { actorId, agentKey, ago, id, projectId, roles } from "./fixture/common.mjs";
-import { docs, stages, tasks, workIndex } from "./fixture/work.mjs";
+import { docs, nowTasks, stages, tasks, workIndex } from "./fixture/work.mjs";
 import { evaluations, knowledge, schedules, timedFocus } from "./fixture/spaces.mjs";
 
 const p = path => `/p/${projectId}/${path}`;
@@ -67,6 +67,10 @@ export const scenes = [
   // Tasks: the table view, one task and its five other tabs, a new task.
   { name: "tasks", path: p("work"), drawer: true, ready: both(heading("任务", 1), text(tasks.t2.title)) },
   { name: "task", path: p(`tasks/${tasks.t1.id}`), drawer: true, ready: taskReady },
+  // 现在 line and relation bar (Task 0b60a377), task-now-bar-ci-browser.test.ts sample "a": rework, an agent for two
+  // days, the last acceptance used-failed. Both themes: the app defaults to 深色, so 浅色 also asks for 跟随系统.
+  ...["dark", "light"].map(theme => ({ name: `task-now-${theme}`, path: p(`tasks/${nowTasks.a.id}`), widths: [1440, 390],
+    ...(theme === "light" ? { theme } : {}), ready: both(heading(nowTasks.a.title, 1), text("已 2 天"), text("使用失败")) })),
   // At 390 the task's facts open as a sheet from the bottom.
   { name: "task-facts", path: p(`tasks/${tasks.t1.id}`), widths: [], drawer: [390], ready: taskReady },
   // A basis document opened beside the task, as a tab of the right column.
@@ -111,6 +115,10 @@ export const scenes = [
 
   // Documents and knowledge.
   { name: "documents", path: p("documents"), ready: both(heading("过程文档"), text(docs.map.title)) },
+  // Newest change first (docs/frontend/pages/documents.md), both themes: the app defaults to 深色, so 浅色 also asks
+  // for 跟随系统 (document-list-ci-browser.test.ts).
+  ...["dark", "light"].map(theme => ({ name: `documents-order-${theme}`, path: p("documents"), widths: [1440, 390],
+    ...(theme === "light" ? { theme } : {}), ready: both(heading("过程文档"), text(docs.map.title)) })),
   { name: "document", path: p(`documents/${docs.map.id}`), drawer: true, ready: both(heading(docs.map.title, 1), text("完成条件")) },
   // An HTML report fills the space below the header; the right column starts closed.
   { name: "document-html", path: p(`documents/${docs.html.id}`), ready: both(heading(docs.html.title, 1), reportReady) },

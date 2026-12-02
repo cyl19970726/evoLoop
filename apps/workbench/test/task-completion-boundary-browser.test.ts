@@ -114,11 +114,22 @@ test("ordinary Task row, right-column facts and the full task use current QA res
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const browser = await chromium.launch({ headless: true,
+  // Software raster, one thread, no LCD/subpixel text AA: otherwise two runs' screenshots differ byte for byte
+  // (GPU/partial raster and subpixel glyph positioning round differently from run to run).
+  const rasterFlags = ["--disable-gpu", "--disable-gpu-rasterization", "--disable-partial-raster", "--disable-skia-runtime-opts",
+    "--disable-lcd-text", "--disable-font-subpixel-positioning", "--force-color-profile=srgb", "--disable-threaded-animation",
+    "--disable-threaded-scrolling", "--disable-checker-imaging", "--run-all-compositor-stages-before-draw", "--num-raster-threads=1"];
+  const browser = await chromium.launch({ headless: true, args: rasterFlags,
     ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH
       ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  // Fixed, so a relative-time read elsewhere in the shell does not drift between two runs' screenshots.
+  await page.clock.setFixedTime(stamp);
+  // No transitions, animations or blinking caret: otherwise the frame caught at screenshot time is a coin flip.
+  await page.addInitScript(style => {
+    document.addEventListener("DOMContentLoaded", () => { const el = document.createElement("style"); el.textContent = style; document.head.append(el); });
+  }, "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;scroll-behavior:auto!important}");
   const pageErrors: string[] = [];
   page.on("pageerror", error => pageErrors.push(error.message));
   await page.goto(`${base}/p/${projectId}/work`);

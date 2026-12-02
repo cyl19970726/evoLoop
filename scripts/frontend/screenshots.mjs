@@ -84,9 +84,12 @@ async function settle(page, inflight, quiet = 700, limit = 9000) {
 }
 
 async function shoot(scene, shot) {
+  const theme = scene.theme ?? "dark";
   const context = await browser.newContext({ viewport: viewports[shot.width], deviceScaleFactor: 1, locale: "zh-CN",
-    timezoneId: "Asia/Shanghai", colorScheme: "dark", reducedMotion: "reduce" });
-  // The pictures show what a first visit shows: the app's default theme, 深色 (DEC-058). Nothing is stored, so the app decides, not colorScheme.
+    timezoneId: "Asia/Shanghai", colorScheme: theme, reducedMotion: "reduce" });
+  // The pictures show what a first visit shows: the app's default theme, 深色 (DEC-058). Nothing is stored, so the app
+  // decides, not colorScheme — a scene that wants the other theme also has to ask the app to follow the system.
+  if (scene.theme) await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });
   context.setDefaultTimeout(15000);
   await context.clock.setFixedTime(NOW);
   await context.addInitScript(style => {

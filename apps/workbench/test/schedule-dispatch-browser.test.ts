@@ -80,12 +80,23 @@ test("schedule triggers: five samples, dispatch facts, unknown on a failed read,
     });
     await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
+    // Software raster, one thread, no LCD/subpixel text AA: otherwise two runs' screenshots differ byte for byte
+    // (GPU/partial raster and subpixel glyph positioning round differently from run to run).
+    const rasterFlags = ["--disable-gpu", "--disable-gpu-rasterization", "--disable-partial-raster", "--disable-skia-runtime-opts",
+      "--disable-lcd-text", "--disable-font-subpixel-positioning", "--force-color-profile=srgb", "--disable-threaded-animation",
+      "--disable-threaded-scrolling", "--disable-checker-imaging", "--run-all-compositor-stages-before-draw", "--num-raster-threads=1"];
+    const browser = await chromium.launch({ headless: true, args: rasterFlags, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
     t.after(() => browser.close());
     const errors: string[] = [];
     const open = async (width: number, height: number, schedule: string, state: "ok" | "fail" = "ok") => {
       await fetch(`${base}/__fixture?mode=${state}`);
-      const page = await browser.newPage({ viewport: { width, height } });
+      const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+      // Fixed, so a relative-time read elsewhere in the shell does not drift between two runs' screenshots.
+      await page.clock.setFixedTime(stamp);
+      // No transitions, animations or blinking caret: otherwise the frame caught at screenshot time is a coin flip.
+      await page.addInitScript(style => {
+        document.addEventListener("DOMContentLoaded", () => { const el = document.createElement("style"); el.textContent = style; document.head.append(el); });
+      }, "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;scroll-behavior:auto!important}");
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(`${base}/p/${projectId}/schedules?schedule=${schedule}`);
       await page.getByLabel("访问令牌").fill("fixture-token");
@@ -107,12 +118,13 @@ test("schedule triggers: five samples, dispatch facts, unknown on a failed read,
       assert.equal(rows.length, 6, "all six triggers, newest first");
       // Newest first: day 17 fell back (no session available), day 16 skipped, 15 skipped, 14 generated (no log row), 13 fell back, 12 dispatched.
       assert.deepEqual(rows.map(row => row.state), ["fell_back", "skipped", "skipped", "created", "fell_back", "dispatched"]);
-      // A real "no session can take it" reason is in words in the main view, with the code beside it; never "未收录".
-      assert.match(rows[0].text, /恢复门还没打开/); assert.match(rows[0].text, /NOT_AVAILABLE:RECOVERY_GATE_CLOSED/); assert.doesNotMatch(rows[0].text, /未收录/);
-      assert.match(rows[1].text, /已跳过，没有生成任务/); assert.match(rows[1].text, /上一次生成的任务还没关闭/); assert.match(rows[1].text, /PREVIOUS_STILL_OPEN/);
+      // A real "no session can take it" reason is in words in the main view, never "未收录" (dispatch.ts's `unavailable`
+      // map now has this one, so it is fully in words with no code alongside it, same as any other known reason).
+      assert.match(rows[0].text, /恢复门还没打开/); assert.doesNotMatch(rows[0].text, /未收录/);
+      assert.match(rows[1].text, /已跳过，没有生成任务/); assert.match(rows[1].text, /上一次生成的任务还没关闭/);
       assert.doesNotMatch(rows[1].text, /已创建待办任务|已直派/, "a skip is never shown as a success");
       assert.match(rows[3].text, /已创建待办任务 · 没有直派记录/);
-      assert.match(rows[4].text, /交回 Leader 安排/); assert.match(rows[4].text, /POLICY_PAUSED/); assert.doesNotMatch(rows[4].text, /已直派到队伍/, "fell_back is not shown as dispatched");
+      assert.match(rows[4].text, /交回 Leader 安排/); assert.doesNotMatch(rows[4].text, /已直派到队伍/, "fell_back is not shown as dispatched");
       assert.match(rows[5].text, /已直派到队伍/); assert.match(rows[5].text, /放进队伍不等于已开始/);
       const links = await card.locator("[data-trigger-list] li a").evaluateAll(items => items.map(item => ({ text: item.textContent, href: item.getAttribute("href") })));
       assert.ok(links.some(link => link.text === "仍未关闭的上一个任务" && link.href!.includes(`/tasks/${taskOpen}`)), "a skip links the open Task it waited for");
