@@ -270,10 +270,14 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
   });
 
   await t.test("a text action in the line under an entry (消息详情, 查看来源) or on a step (详情) takes a press at least 24px high that stops short of the next entry", async () => {
-    for (const [width, height, touch] of [[1440, 900, false], [390, 844, true]] as const) {
+    // The second pass forces a font with no CJK glyphs, as CI's machines have none: the characters fall back to another font and the line gets wider
+    // (on CI the first pass is already that case; a machine without this font falls back to its default).
+    for (const [width, height, touch, font] of [[1440, 900, false, null], [1440, 900, false, "Apple Color Emoji"], [390, 844, true, null]] as const) {
+      const label = `${width}${font ? ` in ${font}` : ""}`;
       const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, width, height, touch);
       const timeline = page.getByRole("log", { name: "消息与工具时间线" });
       await timeline.locator('[data-workspace-entry="message:m3"]').waitFor();
+      if (font) { await page.addStyleTag({ content: `*, *::before, *::after { font-family: "${font}" !important; }` }); await page.waitForTimeout(300); }
       // Down the middle of each action, every half pixel: where a press lands on the action, and how far that reach ends above the next entry.
       const reach = await timeline.evaluate((el: HTMLElement) => [...el.querySelectorAll<HTMLElement>("[data-reply-footer] :is(button, a), [data-bubble-footer] :is(button, a), [data-step-action] :is(button, a)")].map(action => {
         action.scrollIntoView({ block: "center" });
@@ -287,10 +291,14 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       }));
       const lines = reach.filter((item: Browserless) => !item.step), steps = reach.filter((item: Browserless) => item.step);
       assert.ok(lines.some((item: Browserless) => item.name === "消息详情") && lines.some((item: Browserless) => item.name === "查看来源") && steps.length > 0,
-        `${width}: 消息详情, 查看来源 and a step's 详情 are measured (${JSON.stringify(reach)})`);
-      for (const item of reach) assert.ok(item.high >= 24, `${width}: ${item.name} takes a press ${item.high}px high`);
-      for (const item of lines) assert.ok(item.clear === null || item.clear >= 0.5, `${width}: ${item.name}'s press area ends above the next entry (${item.clear}px)`);
-      for (const item of steps) assert.ok(item.inside, `${width}: a step's 详情 takes presses only inside its own row`);
+        `${label}: 消息详情, 查看来源 and a step's 详情 are measured (${JSON.stringify(reach)})`);
+      for (const item of reach) assert.ok(item.high >= 24, `${label}: ${item.name} takes a press ${item.high}px high`);
+      for (const item of lines) assert.ok(item.clear === null || item.clear >= 0.5, `${label}: ${item.name}'s press area ends above the next entry (${item.clear}px)`);
+      for (const item of steps) assert.ok(item.inside, `${label}: a step's 详情 takes presses only inside its own row`);
+      // Laid over the gap (with hover), the line stays one row: no action folds onto a second row below it, whatever the font makes its width.
+      if (!touch) assert.deepEqual(await timeline.evaluate((el: HTMLElement) => [...el.querySelectorAll<HTMLElement>("[data-bubble-footer=quiet] :is(button, a), [data-reply-footer=quiet] :is(button, a)")]
+        .filter(action => { const line = action.closest("[data-bubble-footer], [data-reply-footer]")!.getBoundingClientRect(), box = action.getBoundingClientRect();
+          return box.top < line.top - 1 || box.bottom > line.bottom + 1; }).map(action => action.textContent!.trim())), [], `${label}: every action stays on the line's one row`);
       await context.close();
       assert.deepEqual(errors, []);
     }
