@@ -94,12 +94,13 @@
 | `font-display` | 30px | “今天”页的标题和日期（画稿 TodayE），宽屏上只此一处 |
 
 - 界面基准字号是 14px（画稿的基准：内层栏行 14px、行高 38px，说明 12px，区块标题 15px，对话与阅读 16px）。它设在 `body` 上，不改 `html` 的根字号，所以按 rem 写的间距和尺寸不变。
-- 字体：系统中文无衬线（`-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`）；代码、命令、技能名用等宽字体。
+- 字体（`font-sans`）：拉丁字母、数字和一般标点（弯引号、破折号、省略号、间隔号）用画稿的 Barlow，400、500、600 三个字重，正好是下面的三档；中文落到系统中文无衬线（`"Barlow", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`）。字体文件到达之前文字先用系统字体显示，到达后换成 Barlow，首次打开时拉丁字母的宽度会变一次。Barlow 的空格比系统字体窄，所以“中文 12 中文”和“ · ”两边的空隙比以前紧，这是画稿的样子。代码、命令、技能名用等宽字体。
 - 字重三档：常规 400、中等 500（列表标题、按钮）、强调 600（页面与区块标题）。
 - 行高三档：正文阅读 1.8，界面 1.55，标题 1.3。正文行宽不超过 `reading-width`（680px）。
 - 页面只用 token 类：字号 `text-caption` 到 `text-title`；行高 `leading-(--leading-reading)`、`leading-(--leading-body)`、`leading-(--leading-tight)`。不写 `text-[11px]`、`leading-[1.6]` 这类方括号值，也不用任意属性（`[font-size:…]`）、字号上的行高修饰（`text-small/6`）、内联样式，或 Tailwind 自带、token 之外的档（`text-sm`、`leading-relaxed`、`leading-5`、`leading-tight` 等）。`packages/ui` 的样式表（`tokens.css` 之外）同样只写 `var(--…)`。
 - 数字用等宽数字（`tabular-nums`）。中文与数字、英文之间留一个空格。
-- 图形里的日期和计数（圆环中间的读数、图例的数字、时间线上的日期）用 `font-numeric`（类名 `font-numeric`）：设计图上的窄体数字字体 Barlow Semi Condensed，500 和 600 两个字重，只含数字和拉丁字母，同一行里的中文仍落到系统字体。字体文件在 `packages/ui/src/fonts/`（使用者 2026-11-30 同意放进仓库），由工作台自己的地址提供，不从外部字体服务加载；来源、许可和校验值登记在 `apps/workbench/THIRD_PARTY.md`。别处的文字不用这个字体。
+- 图形里的日期和计数（圆环中间的读数、图例的数字、时间线上的日期）用 `font-numeric`（类名 `font-numeric`）：设计图上的窄体数字字体 Barlow Semi Condensed，500 和 600 两个字重，只含数字和拉丁字母，同一行里的中文仍落到系统字体。别处的文字不用这个字体。
+- 两个字体的文件都在 `packages/ui/src/fonts/`（使用者 2026-11-30 同意把窄体数字放进仓库，2026-12-01 同意下载 Barlow），由工作台自己的地址提供，不从外部字体服务加载；来源、许可和校验值登记在 `apps/workbench/THIRD_PARTY.md`，`packages/ui/test/graphics.test.ts` 核对文件和登记一致。只有常规体：没有斜体文件，也不让浏览器合成（`font-synthesis: none`）。
 
 ## 间距、尺寸与圆角
 

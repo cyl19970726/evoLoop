@@ -75,19 +75,28 @@ test("the graphic components on the sample page: named, readable in both palette
     assert.ok(names.icons >= 50, `${mode}: the icon set is on the page (${names.icons})`);
     assert.equal(names.looseIcons, 0, `${mode}: an icon is either named or hidden from screen readers`);
 
-    // 1b. Numbers are set in the narrow numeric face, both weights loaded from this origin; nothing is fetched from anywhere else.
-    const type: { faces: string[]; ring: string; ringWidth: number; systemWidth: number } = await page.evaluate(`(async () => { await document.fonts.ready;
+    // 1b. Latin text is set in Barlow and numbers in the narrow numeric face, every weight loaded from this origin; Chinese stays in the system face; nothing is fetched from anywhere else.
+    const type: { faces: string[]; latin: string[]; ring: string; ringWidth: number; systemWidth: number; body: string; latinWidth: number; latinSystemWidth: number; chineseWidth: number; chineseSystemWidth: number } = await page.evaluate(`(async () => { await document.fonts.ready;
       const ring = document.querySelector('[data-figure="ring"] span');
-      const measure = family => { const probe = document.createElement("span"); probe.textContent = "0123456789"; probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;font-weight:600";
-        probe.style.fontFamily = family; probe.style.fontSize = getComputedStyle(ring).fontSize; document.body.append(probe); const width = probe.getBoundingClientRect().width; probe.remove(); return width; };
-      return { faces: [...document.fonts].filter(face => face.family.includes("Barlow Semi Condensed")).map(face => face.weight + ":" + face.status).sort(),
-        ring: getComputedStyle(ring).fontFamily, ringWidth: measure(getComputedStyle(ring).fontFamily), systemWidth: measure("-apple-system, BlinkMacSystemFont, sans-serif") };
+      const system = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+      const measure = (family, text = "0123456789", weight = 600, size = getComputedStyle(ring).fontSize) => { const probe = document.createElement("span"); probe.textContent = text; probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap";
+        probe.style.fontWeight = weight; probe.style.fontFamily = family; probe.style.fontSize = size; document.body.append(probe); const width = probe.getBoundingClientRect().width; probe.remove(); return width; };
+      const statuses = name => [...document.fonts].filter(face => face.family.replaceAll('"', "") === name).map(face => face.weight + ":" + face.status).sort();
+      const body = getComputedStyle(document.body).fontFamily;
+      return { faces: statuses("Barlow Semi Condensed"), latin: statuses("Barlow"),
+        ring: getComputedStyle(ring).fontFamily, ringWidth: measure(getComputedStyle(ring).fontFamily), systemWidth: measure("-apple-system, BlinkMacSystemFont, sans-serif"),
+        body, latinWidth: measure(body, "evoLoop Session CI/CD 0123456789", 400, "14px"), latinSystemWidth: measure(system, "evoLoop Session CI/CD 0123456789", 400, "14px"),
+        chineseWidth: measure(body, "今天等你处理的任务", 400, "14px"), chineseSystemWidth: measure(system, "今天等你处理的任务", 400, "14px") };
     })()`);
     assert.deepEqual(type.faces, ["500:loaded", "600:loaded"], `${mode}: both weights of the numeric face are loaded`);
     assert.match(type.ring, /^"?Barlow Semi Condensed/, `${mode}: the ring's reading is set in the numeric face`);
     assert.ok(type.ringWidth < type.systemWidth * 0.95, `${mode}: its digits are narrower than the system face's (${type.ringWidth.toFixed(1)} against ${type.systemWidth.toFixed(1)})`);
+    assert.deepEqual(type.latin, ["400:loaded", "500:loaded", "600:loaded"], `${mode}: the three weights of the Latin face are loaded`);
+    assert.match(type.body, /^"?Barlow"?, -apple-system/, `${mode}: the page's text is set in Barlow first, then the system face`);
+    assert.ok(Math.abs(type.latinWidth - type.latinSystemWidth) > 2, `${mode}: Latin text is drawn in Barlow, not the system face (${type.latinWidth.toFixed(1)} against ${type.latinSystemWidth.toFixed(1)})`);
+    assert.equal(type.chineseWidth, type.chineseSystemWidth, `${mode}: Chinese text falls through to the system face`);
     const fonts = requested.filter(url => /\.woff2(\?|$)/.test(url));
-    assert.equal(fonts.length, 2, `${mode}: two font files are requested`);
+    assert.equal(fonts.length, 5, `${mode}: five font files are requested, three of the Latin face and two of the numeric one`);
     const elsewhere = requested.filter(url => !url.startsWith(fixture.base) && !/^(data|blob):/.test(url));
     assert.deepEqual(elsewhere, [], `${mode}: every request, the fonts included, goes to the workbench's own origin`);
 
