@@ -123,7 +123,8 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
     await main.locator(".overview-current-work").getByText(/执行正在派发/).waitFor();
     assert.match(await main.locator(".overview-current-work").innerText(), /职责当前为待交接关闭/);
     await panel.getByText("依赖尚未放行").waitFor();
-    await panel.getByRole("link", { name: "前端智能体", exact: true }).first().waitFor();
+    // The queue row names its agent as the work index says who acts next: the kind, then the registered name.
+    await panel.getByRole("link", { name: "智能体 · 前端智能体", exact: true }).first().waitFor();
     assert.match(await panel.innerText(), /承接职责当前为待交接关闭/);
     // A timing read failed: the page cannot say there is no scheduled work.
     await panel.getByText("1 项任务的执行时间未能读回，无法判断是否有定时任务的任务。").waitFor();
@@ -157,7 +158,9 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
     await page.setViewportSize({ width: 1024, height: 900 });
     assert.equal(await page.locator(".overview-goal, [data-stage-picker]").count(), 0);
     assert.equal(await page.getByRole("dialog").count(), 0, "the right drawer does not open by itself");
-    assert.equal(await panel.isVisible(), false);
+    // The inline column leaves once the narrower layout has been drawn: waited for, not read in the same instant as the resize.
+    await panel.waitFor({ state: "hidden", timeout: 5000 });
+    assert.equal(await page.getByRole("dialog").count(), 0, "and the drawer still has not opened");
     if (shots) {
       await page.screenshot({ path: `${shots}/overview-wording-1024.png`, fullPage: true });
       await page.getByRole("button", { name: "展开右栏" }).click();
