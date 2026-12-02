@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Info, Slash, Sparkles, Square } from "lucide-react";
 import { cn } from "../lib/cn";
+import { Button } from "./button";
 import { Icon } from "./icon";
 
 /* The agent page composer. Enter sends; while a turn runs the message is queued (or added to the turn where the
@@ -355,8 +356,10 @@ export function Composer({
             </button>}
           {splitSend && onQueue ? (
             <div role="group" aria-label="发送方式" className="flex shrink-0 items-center gap-1.5">
-              <button type="button" data-send-way={splitSend.sendWay ?? "insert"} onClick={send} disabled={!value.trim() || disabled || busy} className="inline-flex h-9 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border-0 bg-brand px-3.5 text-small font-medium text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)] disabled:cursor-default disabled:opacity-50">{splitSend.sendLabel}</button>
-              <button type="button" data-send-way={splitSend.queueWay ?? "queue"} onClick={queue} disabled={!value.trim() || disabled || busy} className="inline-flex h-9 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border border-border bg-transparent px-3.5 text-small font-medium text-foreground outline-none hover:bg-field focus-visible:shadow-[var(--focus-ring)] disabled:cursor-default disabled:text-muted-foreground disabled:opacity-100">{splitSend.queueLabel}</button>
+              {/* The drawing draws only the round send key (an idle agent); these two, while a turn runs and can take an addition, are the page's
+                  shared text buttons: the default way primary, the other secondary (38px, 14px at 600). */}
+              <Button type="button" variant="primary" data-send-way={splitSend.sendWay ?? "insert"} onClick={send} disabled={!value.trim() || disabled || busy}>{splitSend.sendLabel}</Button>
+              <Button type="button" variant="secondary" data-send-way={splitSend.queueWay ?? "queue"} onClick={queue} disabled={!value.trim() || disabled || busy}>{splitSend.queueLabel}</Button>
             </div>
           ) : !showStop && (
             <button type="button" aria-label={sendLabels[mode]} title={sendLabels[mode]} onClick={send} disabled={!value.trim() || disabled || busy} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)] disabled:cursor-default disabled:opacity-50">

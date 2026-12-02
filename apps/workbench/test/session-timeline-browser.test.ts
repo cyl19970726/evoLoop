@@ -287,7 +287,9 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   }));
   const assertSessionReaderShell = async () => {
     const shell = await shellLayout();
-    assert.deepEqual(shell, taskShellBaseline, "the selected Session uses the same frame as a Task");
+    // The same frame as a Task, except the inner rail's width, which is drawn per space: 工作 284, 团队 264 (railWidths in app/shell/spaces.ts);
+    // an agent's page is in 团队.
+    assert.deepEqual(shell, { rail: taskShellBaseline.rail, columns: [taskShellBaseline.columns[0], "264px"] }, "the selected Session uses the shared frame at 团队's rail width");
   };
   const assertDefaultShell = async () => {
     const shell = await shellLayout();

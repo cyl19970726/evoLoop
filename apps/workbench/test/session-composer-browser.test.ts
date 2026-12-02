@@ -211,6 +211,9 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     const before = { direct: directInputs.length, posts: posted("session.message.post").length };
     await box.fill("把颜色改成 token");
     await page.getByRole("button", { name: "插入当前这一轮" }).waitFor();
+    // The two ways are the page's shared text buttons (38px, 14px at 600; the drawing draws only the round send key of an idle agent).
+    assert.deepEqual(await page.locator("[role=group][aria-label=发送方式] button").evaluateAll((buttons: HTMLElement[]) => buttons.map(button => {
+      const style = getComputedStyle(button); return `${Math.round(button.getBoundingClientRect().height)} ${style.fontSize} ${style.fontWeight}`; })), ["38 14px 600", "38 14px 600"]);
     await box.press("Control+Enter");
     await page.waitForFunction(count => document.querySelector<HTMLTextAreaElement>("[aria-label='消息']")?.value === "" , before.direct);
     assert.equal(directInputs.length, before.direct + 1, "the explicit second way adds to the running turn");
