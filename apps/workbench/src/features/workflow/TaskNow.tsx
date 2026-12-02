@@ -61,7 +61,7 @@ export function TaskNowLine({ detail, leader, leaderState, linkForTab, openTab }
           {" · "}已 {timingDuration(timing.current.elapsedMs)}
           {" · "}{workItemNextStep(leader)}
         </>;
-  return <p className="text-body leading-(--leading-body) text-foreground [overflow-wrap:anywhere]" data-task-now="open">
+  return <p className="text-body leading-(--leading-body) text-foreground text-balance [overflow-wrap:anywhere]" data-task-now="open">
     <span data-task-now-text="">现在：{now}</span>
     <span className="text-text-secondary"> · </span>
     <span data-task-latest-acceptance={observation?.result ?? "none"}>

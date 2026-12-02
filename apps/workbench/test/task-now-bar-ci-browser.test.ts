@@ -132,10 +132,24 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
       await page.getByRole("heading", { level: 1, name: nowTasks[key].title }).waitFor();
       await page.locator("[data-task-relations]").waitFor();
       await page.waitForFunction(() => !/读取名称…/.test(document.querySelector("[data-task-relations]")?.textContent ?? ""));
-      const lines = await page.locator("[data-task-now]").evaluate(node => {
+      const now = page.locator("[data-task-now]");
+      const lines = await now.evaluate(node => {
         const style = getComputedStyle(node); return Math.round(node.getBoundingClientRect().height / parseFloat(style.lineHeight));
       });
-      if (width === 1440) assert.ok(lines <= 2, `${key}: 现在 is ${lines} lines at ${width}`);
+      if (width === 1440) {
+        assert.ok(lines <= 2, `${key}: 现在 is ${lines} lines at ${width}`);
+        // `text-balance` keeps a wrapped 现在 line from leaving one short word stranded on its own second line
+        // (task 9e45cd20's D3: the rail moving to 284px narrowed the column enough to make this show up).
+        if (lines === 2) {
+          const widths = await now.evaluate(node => {
+            const range = document.createRange(); range.selectNodeContents(node);
+            const tops = [...new Set([...range.getClientRects()].map(r => Math.round(r.top)))].sort((a, b) => a - b);
+            return tops.map(top => { const onLine = [...range.getClientRects()].filter(r => Math.round(r.top) === top);
+              return Math.max(...onLine.map(r => r.right)) - Math.min(...onLine.map(r => r.left)); });
+          });
+          assert.ok(widths[1]! >= widths[0]! * 0.4, `${key}: the second line (${widths[1]}px) is not a short orphan next to the first (${widths[0]}px)`);
+        }
+      }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, `${key}: no sideways scroll at ${width}`);
       const bar = await page.locator("[data-task-relations]").boundingBox();
       assert.ok(bar && bar.x + bar.width <= width, `${key}: the bar fits ${width}`);
