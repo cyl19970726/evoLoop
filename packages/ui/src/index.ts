@@ -3,6 +3,7 @@
 export { cn } from "./lib/cn";
 export { Button, IconButton, buttonVariants, type ButtonProps, type IconButtonProps } from "./components/button";
 export { plainPrimaryButton } from "./lib/plainButton";
+export { fieldControl } from "./lib/plainField";
 export { Field, Input, Select, Textarea, type FieldProps, type SelectProps } from "./components/field";
 export { Checkbox, RadioGroup, RadioGroupItem, type CheckboxProps, type RadioGroupProps, type RadioGroupItemProps } from "./components/choice";
 export { StatusTag, Badge, CountDot, Notice, type StatusTone, type StatusTagProps, type NoticeTone, type NoticeProps } from "./components/status";

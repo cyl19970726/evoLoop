@@ -150,7 +150,30 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     // The shell places 团队现在 across the rail (audit 〇-9); the card's own corners and title belong to TeamNowCard (package 3).
     const look = await card.evaluate((element: Element) => { const r = element.getBoundingClientRect(); return { x: Math.round(r.x), w: Math.round(r.width) }; });
     assert.deepEqual(look, { x: 76, w: 244 }, "团队现在 spans the rail as drawn (TodayE: x 76, width 244)");
+    // The list above 团队现在, as read: where its rows end and where the card begins, whether it is cut by the rail, its fade and end room.
+    const railList = (page: any) => page.locator("[data-rail-list]").evaluate((element: Element) => {
+      const r = element.getBoundingClientRect(), style = getComputedStyle(element), card = document.querySelector("[data-team-now]")!.getBoundingClientRect();
+      const rows = [...element.querySelectorAll("a, button")].map(row => row.getBoundingClientRect()).filter(row => row.height > 0);
+      return { bottom: r.bottom, cardTop: card.top, overflows: element.scrollHeight > element.clientHeight, mask: style.maskImage || style.webkitMaskImage, padding: style.paddingBottom,
+        lastRow: Math.max(...rows.map(row => row.bottom)), visibleRows: rows.filter(row => row.top < r.bottom).length };
+    });
+    const fits = await railList(today.page);
+    assert.ok(!fits.overflows && fits.lastRow <= fits.bottom - 24, `今天: the briefs fit and end above the fade, which shows nothing (last row ${fits.lastRow}, list ends ${fits.bottom})`);
     await today.context.close();
+    // 目标与里程碑 adds the goal tree, longer than the rail: its rows fade out over the last 24px instead of being cut flush against the card,
+    // the card stays 8px (the rail's gap) and more below the list, and scrolled to its end the last row is clear of the fade.
+    const journey = await open(1440, 900, `${root}/journey`);
+    await journey.page.getByRole("heading", { name: "目标与里程碑" }).waitFor();
+    const cut = await railList(journey.page);
+    assert.ok(cut.overflows, "目标与里程碑: the list is longer than the rail");
+    assert.match(cut.mask, /^linear-gradient\(rgb\(0, 0, 0\) calc\(100% - 24px\), rgba\(0, 0, 0, 0\)\)$/, `the list's last 24px fade out (${cut.mask})`);
+    assert.equal(cut.padding, "24px", "with room as tall as the fade at its end");
+    assert.ok(cut.cardTop - cut.bottom >= 8, `团队现在 begins at least the rail's 8px below the list (${cut.cardTop - cut.bottom})`);
+    await journey.page.locator("[data-rail-list]").evaluate((element: Element) => { element.scrollTop = element.scrollHeight; });
+    const end = await railList(journey.page);
+    assert.ok(end.lastRow <= end.bottom - 24, `scrolled to the end, the last row is above the fade (last row ${end.lastRow}, list ends ${end.bottom})`);
+    assert.deepEqual(journey.errors, []);
+    await journey.context.close();
     const phone = await open(390, 844, `${root}/overview`);
     const header = phone.page.locator("[data-shell=mobile-header]");
     assert.equal(await header.evaluate((element: Element) => Math.round(element.getBoundingClientRect().height)), 57, "the phone's top bar is 56px and its line (MobileE)");
@@ -200,6 +223,27 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await phone.page.keyboard.press("Escape");
     assert.deepEqual(await phone.page.locator("[data-jump-phone]").evaluate((element: Element) => { const r = element.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(element.querySelector("svg")!.getBoundingClientRect().width)]; }), [44, 44, 20], "the magnifier is 44px with a 20px icon");
     await phone.context.close();
+    // A page shorter than the screen is one ground down to the tab bar, in both palettes: no band of the shell colour under its content
+    // (the 390 screenshots of 评价, 昨天的简报 and 复盘 showed one).
+    for (const theme of ["dark", "light"] as const) {
+      const short = await open(390, 844, `${root}/evaluations`, { theme });
+      await short.page.getByRole("heading", { name: "评价与后果", level: 1 }).waitFor();
+      const below = await short.page.evaluate(() => {
+        const panel = document.querySelector("[data-shell=panel]")!.getBoundingClientRect(), tabs = document.querySelector("[data-shell=tabs]")!.getBoundingClientRect();
+        // The first painted ground under a point (an anonymous function: tsx would wrap a named one in a helper the page does not have).
+        const [between, inside] = [Math.round((panel.bottom + tabs.top) / 2), Math.round(panel.bottom) - 4].map(y => {
+          let element = document.elementFromPoint(195, y);
+          while (element) { const bg = getComputedStyle(element).backgroundColor; if (bg !== "rgba(0, 0, 0, 0)") return bg; element = element.parentElement; }
+          return getComputedStyle(document.body).backgroundColor;
+        });
+        return { panelEnd: Math.round(panel.bottom), tabsTop: Math.round(tabs.top), between, inside };
+      });
+      assert.ok(below.panelEnd < below.tabsTop - 40, `390 ${theme}: the page is shorter than the screen (content ends at ${below.panelEnd}, tab bar at ${below.tabsTop})`);
+      assert.equal(below.inside, await tokenColor(short.page, "--background"), `390 ${theme}: the content's ground is the panel colour`);
+      assert.equal(below.between, below.inside, `390 ${theme}: under the content, down to the tab bar, the same ground`);
+      assert.deepEqual(short.errors, []);
+      await short.context.close();
+    }
   }
 
   // 1b3. A dragged width belongs to its page: dragging 统筹安排's column does not move an agent page's, and 统筹安排 keeps what was dragged.

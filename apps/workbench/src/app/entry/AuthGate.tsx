@@ -1,13 +1,14 @@
 // The login gate: a local access token, or behind the Hub the browser's own login checked once.
 import { useEffect, useState, type FormEvent } from "react";
-import { Logo, plainPrimaryButton } from "@evoloop/ui";
+import { Logo, fieldControl, plainPrimaryButton } from "@evoloop/ui";
 import { ApiError, api, errorText, type Session } from "../../shared/api";
 import { authMode } from "../../shared/identity";
 
 // The login page is part of the first load, so it uses Tailwind classes directly instead of the @evoloop/ui
-// components (which bring tailwind-merge and icons). Its button is Button's primary as a plain string (plainPrimaryButton); the other
-// classes follow Input and Notice.
+// components (which bring tailwind-merge and icons). Its button is Button's primary as a plain string (plainPrimaryButton), its fields Input's
+// look as one (fieldControl, at Input's 36px); the notices follow Notice.
 const button = plainPrimaryButton;
+const field = `${fieldControl} h-9`;
 const noticeClass = { error: "rounded-lg bg-danger-soft px-4 py-3 text-label leading-(--leading-body) text-text-secondary", waiting: "rounded-lg bg-warning-soft px-4 py-3 text-label leading-(--leading-body) text-text-secondary" };
 
 /** Shown on development servers so a preview is never mistaken for the released workbench. */
@@ -77,12 +78,12 @@ export function AuthGate({ onSuccess, hasReceipts, notice, prefetch }: {
             <div className="flex flex-col gap-1.5">
               <label htmlFor="hub-email" className="text-label font-semibold text-foreground">邮箱</label>
               <input id="hub-email" type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} required
-                className="h-9 w-full rounded-md border-0 bg-field px-3 text-small text-foreground outline-none transition-shadow focus-visible:shadow-[var(--focus-ring)]" />
+                className={field} />
             </div>
             <div className="flex flex-col gap-1.5">
               <label htmlFor="hub-password" className="text-label font-semibold text-foreground">密码</label>
               <input id="hub-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required aria-describedby="hub-hint"
-                className="h-9 w-full rounded-md border-0 bg-field px-3 text-small text-foreground outline-none transition-shadow focus-visible:shadow-[var(--focus-ring)]" />
+                className={field} />
               <p id="hub-hint" className="m-0 text-caption text-muted-foreground">用 Hub 账号登录；刷新页面后登录仍然有效，不需要重新填写。</p>
             </div>
             <button type="submit" className={button} disabled={busy}>{busy ? "正在登录…" : "登录"}</button>
@@ -91,7 +92,7 @@ export function AuthGate({ onSuccess, hasReceipts, notice, prefetch }: {
             <div className="flex flex-col gap-1.5">
               <label htmlFor="token" className="text-label font-semibold text-foreground">访问令牌</label>
               <input id="token" type="password" autoComplete="off" value={input} onChange={event => setInput(event.target.value)} required aria-describedby="token-hint"
-                className="h-9 w-full rounded-md border-0 bg-field px-3 text-small text-foreground outline-none transition-shadow focus-visible:shadow-[var(--focus-ring)]" />
+                className={field} />
               <p id="token-hint" className="m-0 text-caption text-muted-foreground">令牌只保存在当前页面内存中，刷新后需要重新输入。</p>
             </div>
             <button type="submit" className={button} disabled={busy}>{busy ? "正在核对…" : "进入"}</button>
