@@ -58,7 +58,9 @@ test("a default button is the drawings' page-header button: 38px, 14px at 600, 1
   const ghost = classes(html(h(Button, { variant: "ghost" }, "取消")));
   assert.ok(ghost.includes("font-medium") && !ghost.includes("font-semibold"), "ghost: 500");
   // The first load's plain string (sign-in page, a stopped page) is the primary Button, class for class.
-  assert.deepEqual(new Set(plainPrimaryButton.split(" ")), new Set(cn(buttonVariants({ variant: "primary" })).split(" ")), "plainPrimaryButton is Button's primary");
+  const iconOnly = (name: string) => name === "gap-2" || name.startsWith("[&_svg]:");
+  assert.deepEqual(new Set(plainPrimaryButton.split(" ")), new Set(cn(buttonVariants({ variant: "primary" })).split(" ").filter(name => !iconOnly(name))),
+    "plainPrimaryButton is Button's primary less the classes for an icon (its buttons are text only)");
   const compact = classes(html(h(Button, { size: "compact" }, "重试")));
   assert.ok(compact.includes("h-(--control-height-compact)") && !compact.includes("h-[38px]"), "compact buttons keep their size");
 });
