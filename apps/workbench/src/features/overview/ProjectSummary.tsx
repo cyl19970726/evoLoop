@@ -255,7 +255,7 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   // 当前工作 is not in the drawing; it is a card as the other pages draw theirs (14px corners, the top light).
   const card = cn(cardSurface, "flex min-w-0 flex-col px-4 py-3 compact:px-5");
   const reload = (phone: boolean) => <Button aria-label="重新读取" title="重新读取" onClick={rereadPage} disabled={busy} {...phone ? { "data-today-reread-phone": "" } : { "data-today-reread": "" }}
-    className={phone ? "-ml-3 compact:hidden" : "hidden h-9.5 px-3.5 font-semibold compact:inline-flex"} variant={phone ? "ghost" : "secondary"} size="default">
+    className={phone ? "-ml-3 compact:hidden" : "hidden compact:inline-flex"} variant={phone ? "ghost" : "secondary"}>
     <Icon name="refresh" size={16} spin={busy} /><span>重新读取</span></Button>;
   return <>{brief && <React.Suspense fallback={<p className="px-4 py-5 text-small text-muted-foreground compact:px-8 compact:py-7" role="status">正在打开简报…</p>}><BriefReader projectId={projectId} documentId={brief} active={active} /></React.Suspense>}
   {/* As the drawing TodayE: 28px above, 44px to the sides and below, the content at most 920px wide and set at the left; 26px between blocks. A phone
