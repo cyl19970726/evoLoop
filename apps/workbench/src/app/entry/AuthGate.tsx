@@ -1,12 +1,13 @@
 // The login gate: a local access token, or behind the Hub the browser's own login checked once.
 import { useEffect, useState, type FormEvent } from "react";
-import { Logo } from "@evoloop/ui";
+import { Logo, plainPrimaryButton } from "@evoloop/ui";
 import { ApiError, api, errorText, type Session } from "../../shared/api";
 import { authMode } from "../../shared/identity";
 
 // The login page is part of the first load, so it uses Tailwind classes directly instead of the @evoloop/ui
-// components (which bring tailwind-merge and icons). The classes follow Button, Input and Notice.
-const button = "inline-flex h-9 cursor-pointer items-center justify-center rounded-md bg-brand px-4 text-small font-medium text-on-brand outline-none transition-colors hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)] disabled:pointer-events-none disabled:opacity-50";
+// components (which bring tailwind-merge and icons). Its button is Button's primary as a plain string (plainPrimaryButton); the other
+// classes follow Input and Notice.
+const button = plainPrimaryButton;
 const noticeClass = { error: "rounded-lg bg-danger-soft px-4 py-3 text-label leading-(--leading-body) text-text-secondary", waiting: "rounded-lg bg-warning-soft px-4 py-3 text-label leading-(--leading-body) text-text-secondary" };
 
 /** Shown on development servers so a preview is never mistaken for the released workbench. */
