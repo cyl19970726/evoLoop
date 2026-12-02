@@ -17,6 +17,7 @@ import { sessionProfileCommand, sessionProfileFields } from "./sessionProfilePre
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys, useProjectPages, useProjectQuery } from "../../shared/query";
 import { date, href } from "../../shared/ui/shared";
+import { staleLabel } from "./arrangementPresentation";
 import { runtimeClient } from "../../shared/runtimeClient";
 import { sessionClient } from "../../shared/sessionClient";
 import { modelLabel } from "../../shared/modelPresentation";
@@ -539,6 +540,10 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       {session.kind === "owned" && session.target.kind === "owned" && <SessionRecoveryOverview read={recoveryRead} runtimeState={session.runtimeState} queueHref={recoveryHref} />}
       {session.kind === "owned" && session.target.kind === "owned" && <SessionExecutionFacts projectId={projectId} sessionId={session.target.sessionId} progress={observation.progress} currentRead={nativeReadCurrent && !observation.error} refreshKey={`${current.metadata.generatedAt}:${readAgain}`} />}
       {session.kind === "owned" && session.target.kind === "owned" && <NativeSessionPanel projectId={projectId} sessionId={session.target.sessionId} questions={native.questions} progress={observation.progress} progressError={observation.error} progressCurrentRead={nativeReadCurrent && !observation.error} readError={(snapshotRead.isError ? errorText(snapshotRead.error) : "") || native.error} replyBlockedReason={null} onAnswer={answerNative} taskHref={taskHref} section="diagnostics" />}
+      {/* When the service's word on processing a message (the composer's line) was read: small, in the details, so a phone reaches it through 会话详情.
+          A reread that failed keeps it and says so, as 统筹安排 does. */}
+      {session.kind === "owned" && session.capabilities.ordinaryExecution && <p className={mutedText} data-execution-read="">
+        执行状态读于 {date(session.capabilities.ordinaryExecution.observedAt)}{snapshotRead.isError ? ` · ${staleLabel}` : ""}</p>}
       <p className={mutedText}>工作区读于 {date(current.metadata.generatedAt)}。{current.metadata.partial || historyPages.some(page => page.metadata.partial) ? "来源只展示已读范围。" : ""}</p>
       {limitation.length > 0 && <CollapsibleRow summary="来源限制与未确认信息"><SourceLimitations className="text-caption text-muted-foreground" items={limitation} /></CollapsibleRow>}
       <details ref={setActivityDetails} className="session-project-activity min-w-0" open={activitySectionOpen} onToggle={event => setActivitySectionOpen(event.currentTarget.open)}>

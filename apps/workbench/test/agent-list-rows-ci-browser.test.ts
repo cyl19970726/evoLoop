@@ -41,6 +41,9 @@ test("agent rows are one line, say what now in the hint and to a screen reader; 
     const sentence = async (name: string, nth = 0) => {
       const said = (await row(name, nth).locator("[data-nav-status]").textContent())!.replace(/^，/, "").trim();
       assert.equal(await row(name, nth).getAttribute("title"), `${name}：${said}`, `${label}: ${name} — the hover hint is the name and the same sentence`);
+      // A screen reader hears the name and the state once: the avatar's dot is not read before the name (no “空闲 统筹 空闲”).
+      const heard = /^- link "(.*)"/.exec(await row(name, nth).ariaSnapshot())?.[1]?.replace(/\s/g, "");
+      assert.equal(heard, `${name}，${said}`.replace(/\s/g, ""), `${label}: ${name} — read as its name and the sentence, once`);
       return said;
     };
     assert.equal(await sentence("长标题执行者"), "正在做 把项目协作页的智能体列表改成每行写它是谁、现在在做什么，并把工程标识收进右栏", `${label}: task title in full text`);

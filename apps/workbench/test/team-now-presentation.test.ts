@@ -7,6 +7,7 @@ import type { ObservedRole, ObservedSession } from "@evoloop/contracts/session-o
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { agentLook, presenceGroupOf, presenceOf, stateChipOf } from "../src/features/sessions/agentLook.ts";
 import { isLeaderSession } from "../src/features/sessions/arrangementModel.ts";
+import { rowGlyph } from "../src/features/workflow/taskListPresentation.ts";
 import {
   doingLine, largestUsage, ownedIdOf, presenceCounts, presenceSegments, presenceSentence, systemSlots, teamNowChip, teamNowLine, usageCard, usageSegments, usageTodayBySession, wanFigure,
 } from "../src/features/sessions/teamNowPresentation.ts";
@@ -84,6 +85,14 @@ test("今天的用量: the ledger's input tokens for the project's own today; no
   assert.deepEqual(usageSegments(shares, 80).map(part => `${part.label}:${part.value}:${part.tone}`), ["乙:40:ink", "甲:10:blue", "未列出的智能体:30:idle"]);
   assert.equal(usageSegments(shares, 50).length, 2, "nothing left over: no extra stretch");
   assert.equal(usageSegments(shares, null).length, 2);
+});
+
+test("a phase has one shape on 统筹安排 and in the task list (inventory B24): 未分派 is the person in both", () => {
+  const row = (assigned: LeaderWorkTask[]) => ({ running: [], assigned, queued: [] });
+  const phases = ["awaiting_acceptance", "awaiting_delivery", "rework", "awaiting_close", "awaiting_prerequisite", "awaiting_release", "unassigned",
+    "awaiting_assignment", "blocked", "unknown"] as const;
+  for (const phase of phases) assert.equal(doingLine(row([task("甲", phase)]), "idle", true)!.icon, rowGlyph("waiting", phase).icon, phase);
+  assert.equal(doingLine(row([task("甲", "unassigned")]), "idle", true)!.icon, "person");
 });
 
 test("正在做 is one line: the task in progress, else the agent's own state, else the first thing it holds", () => {

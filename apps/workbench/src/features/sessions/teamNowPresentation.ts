@@ -158,6 +158,9 @@ const phaseIcon: Partial<Record<LeaderWorkTask["phase"], { icon: IconName; tone:
   awaiting_release: { icon: "clock", tone: "idle" },
   awaiting_close: { icon: "check", tone: "idle" },
   awaiting_assignment: { icon: "circle", tone: "idle" },
+  // Held by nobody: the person, as the task list draws it (taskListPresentation's rowGlyph), so a phase has one shape on both pages (inventory B24;
+  // TeamE draws neither).
+  unassigned: { icon: "person", tone: "idle" },
   ready: { icon: "circle", tone: "idle" },
   unknown: { icon: "help", tone: "waiting" },
 };

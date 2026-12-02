@@ -102,7 +102,8 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     return <a key={session.key} href={sessionHref(projectId, session.key)} aria-current={selected ? "page" : undefined} onClick={onNavigate} title={`${name}：${status.text}`} data-tone={status.tone}
       className={cn("selected-mark session-nav-item flex h-[38px] items-center gap-2.5 rounded-md px-2.5 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
         selected && "bg-accent font-semibold text-foreground hover:bg-accent")}>
-      <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(judged.statusOf(session).kind)} ground="shell" size={28} />
+      {/* The dot's state is the row's own status words (read with the name below), so the avatar is not read again: one state per row. */}
+      <span aria-hidden="true" className="inline-flex shrink-0"><AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(judged.statusOf(session).kind)} ground="shell" size={28} /></span>
       <span className="session-nav-name flex min-w-0 flex-1 items-baseline gap-1.5"><span className="truncate">{name}</span>
         {short && <span className="session-nav-short shrink-0 text-caption font-normal text-muted-foreground">{short}</span>}</span>
       <span className="sr-only" data-nav-status="">，{status.text}</span>
