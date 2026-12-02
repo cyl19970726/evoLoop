@@ -19,8 +19,10 @@ function base64(buffer: ArrayBuffer): string {
   for (let at = 0; at < bytes.length; at += 32768) binary += String.fromCharCode(...bytes.subarray(at, at + 32768));
   return btoa(binary);
 }
-// A file field is as tall as its button and 5px above and below it: 38px with the field's 1px line (fieldControl) counted in.
-const fileControl = "h-auto py-1.25 file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-raised file:px-3 file:py-1 file:text-label file:text-foreground";
+// A file field is 38px with the field's 1px line (fieldControl) counted in, whatever the platform: its height is set, not grown from the
+// browser's own 选择文件 button (35px on Linux, 38 on macOS when it was h-auto). The button is set to 26px too, so 6px above and below it
+// (the line and 5px), set to the top of its line (not the words' baseline), keep it centred at any size of its words.
+const fileControl = "h-[38px] py-1.25 file:mr-3 file:h-6.5 file:align-top file:cursor-pointer file:rounded-md file:border-0 file:bg-raised file:px-3 file:py-0 file:text-label file:text-foreground";
 
 type Kind = "" | "issue" | "spec" | "discussion" | "report";
 

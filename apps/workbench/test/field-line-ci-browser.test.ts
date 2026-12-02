@@ -100,6 +100,12 @@ test("a field has a 1px strong line on the card, the form card and the shell, in
     await file.waitFor();
     const fileField = await measure(file);
     assert.deepEqual([fileField.widths[0], fileField.colors, fileField.height], ["1px", [await tokenColor(page, "--border-strong")], 38], `${theme} 原件: a 1px line, 38px tall with it`);
+    // The browser's own button differs by platform (35px tall on Linux, 38 on macOS): with its words made smaller or larger, the field stays 38.
+    for (const size of ["9px", "18px"]) {
+      await page.evaluate((value: string) => { const style = document.createElement("style"); style.dataset.probe = ""; style.textContent = `input::file-selector-button { font-size: ${value}; line-height: 1; }`; document.head.append(style); }, size);
+      assert.equal((await measure(file)).height, 38, `${theme} 原件: still 38px with the button's words at ${size}`);
+      await page.evaluate(() => document.querySelectorAll("style[data-probe]").forEach(style => style.remove()));
+    }
 
     assert.deepEqual(errors, [], `${theme}: no page errors`);
     await context.close();
