@@ -1,7 +1,7 @@
 // 团队现在: the small card at the foot of 今天's inner rail (design drawing TodayE). It answers "is the team moving, and does anyone wait for me" in one
 // glance and leads to 统筹安排. It reads the agent directory under the same key as 统筹安排, so the two share one answer; a directory that was not read is
 // said as such, never as an empty team.
-import { AgentAvatar, Chip, cardSurface, cn } from "@evoloop/ui";
+import { AgentAvatar, Chip, cn } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { useDuties } from "../../shared/duties";
@@ -35,9 +35,9 @@ export function TeamNowCard({ projectId, token, onNavigate }: { projectId: strin
   const said = teamNowLine(!agents ? (read.isError ? { state: "failed", error: errorText(read.error) } : { state: "loading" })
     : { state: "ready", counts: counts!, waiting: waiting.map(agentDisplayName), more, stale }, staleLabel);
   return <a href={href(projectId, "arrangement")} onClick={onNavigate} data-team-now="" aria-label={`团队现在：${said} 去统筹安排`} data-stale={stale ? "" : undefined}
-    className={cn(cardSurface, "flex flex-col gap-2 p-3 outline-none hover:border-line-strong focus-visible:shadow-[var(--focus-ring)]")}>
+    className="flex flex-col gap-2 rounded-xl border border-border bg-raised p-3 shadow-[inset_0_1px_0_rgb(255_255_255/0.04)] outline-none hover:border-line-strong focus-visible:shadow-[var(--focus-ring)]">
     <span className="flex items-center justify-between gap-2">
-      <span className="text-label font-semibold text-foreground">团队现在</span>
+      <span className="text-small font-semibold text-foreground">团队现在</span>
       {counts && counts.total > 0 && <Chip tone={counts.running ? "running" : "idle"}>{teamNowChip(counts, more)}</Chip>}
     </span>
     {sorted.length > 0 && <span className="flex items-center" aria-hidden="true">

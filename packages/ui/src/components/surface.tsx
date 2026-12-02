@@ -9,6 +9,12 @@ import { Button, type ButtonProps } from "./button";
  */
 export const cardSurface = "rounded-lg border border-border bg-raised shadow-card";
 
+/**
+ * The small grey title of a group in the inner rail (the drawings' `.cap`: 简报, 系统层, 业务层): 12px muted, 10px above and at the sides,
+ * 2px below. Pages put it on the element that names the group.
+ */
+export const railGroupTitle = "block px-2.5 pb-0.5 pt-2.5 text-caption font-normal text-muted-foreground";
+
 export interface SegmentedProps extends React.HTMLAttributes<HTMLDivElement> {
   /** What the track sits on: the work panel (the track is the card colour) or a card or menu (the track is the panel colour). */
   ground?: "panel" | "card" | undefined;

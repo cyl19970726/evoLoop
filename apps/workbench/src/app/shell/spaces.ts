@@ -112,16 +112,6 @@ export function listsAgents(route: Pick<Route, "section" | "session">): boolean 
   return route.section === "sessions" || route.section === "arrangement" || isOldConversation(route);
 }
 
-/**
- * The right column's width as drawn for the page on screen, until the reader drags it (audit 〇-2): 统筹安排 300 (TeamE), an agent's
- * page 340 (AgentE), every other page 320 (WorkE).
- */
-export function panelInitialWidth(route: Pick<Route, "section" | "session">): number {
-  if (isArrangement(route)) return 300;
-  if (route.section === "sessions" || isOldConversation(route)) return 340;
-  return 320;
-}
-
 /** The address a space opens by default: the project lands on 今天; 工作 opens 任务, 团队 统筹安排. */
 export function spaceHome(projectId: string, space: Space): string {
   return href(projectId, space === "today" ? "overview" : space === "team" ? "arrangement" : "work");

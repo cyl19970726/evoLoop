@@ -20,6 +20,7 @@
 | DropdownMenu、Tooltip | 次要操作、补充说明 | 不把主要操作藏进菜单。菜单里要在几个值里选一个时用 `DropdownMenuSegmented` 和 `DropdownMenuSegment`：一条分段控件（样子同 Segmented，轨道是面板色），读作一组 `menuitemradio`，方向键移动、回车或空格选中，选后菜单关上（设置菜单的“外观”） |
 | Tabs | 同一对象的平级视图 | 少用；优先一条连续的内容流。画成分段控件（和 Segmented 同一个样子），选中的是 `data-state=active` |
 | Segmented、SegmentedItem | 两三个平级视图或范围之间切换（统筹安排的“安排 / 动态”、任务的“未关闭 / 全部”） | 画稿的 `.seg`：轨道 12px 圆角、4px 内边距、卡片色（`ground="card"` 时是面板色，用在卡片和菜单里）；每段 30px 高、13px 字，选中的一段 9px 圆角、`bg-chosen` 加顶边高光、600 字重。`selected` 按 `role` 读作 `aria-selected`（页签）、`aria-checked`（单选）或 `aria-pressed` |
+| railGroupTitle | 内层栏里一组的小标题 | 画稿的 `.cap`（简报、系统层、业务层）：12px 灰字，上和左右 10px、下 2px。用在给这一组起名的元素上 |
 | cardSurface | 卡片 | 画稿的 `.box`：14px 圆角、卡片色、1px 线、深色下顶边高光。内边距和间距由页面自己给；今天页的简报卡和里程碑卡是 16px（`rounded-xl`） |
 | Table | 表格视图、版本差异 | 原生表格语义，表格内部横向滚动，行点击不吞掉单元格里的链接 |
 | ListRow | 左栏和列表里的一行 | 用细线分隔，不做成一张张卡片 |

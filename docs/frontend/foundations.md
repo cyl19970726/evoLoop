@@ -75,12 +75,15 @@
 
 | token | 大小 | 用途 |
 | --- | --- | --- |
+| `font-tab` | 11px | 外层栏和手机标签栏里空间的名字（`text-tab`） |
 | `font-caption` | 12px | 时间、计数、徽标、输入框下方的提示 |
 | `font-label` | 13px | 区块小标题、工具摘要、筛选标签 |
 | `font-small` | 14px | 界面文字、列表、右栏事实；也是页面继承的字号（`base.css` 的 `body`），没写字号的文字都是 14px |
 | `font-figure` | 15px | 图例里、进度条旁的数字 |
+| `font-date` | 18px | 窄栏里的日期：右栏“快到期的里程碑”、手机上里程碑每行的日期（`text-date`） |
 | `font-body` | 16px | 正文阅读（行高 `leading-reading` 1.8）：Markdown 正文、文档、智能体的回复和输入框自己写 `text-body` |
 | `font-heading` | 20px | 页头标题、区块标题 |
+| `font-figure-large` | 26px | 卡片上的大读数，如统筹安排“今天的用量”（`text-figure-large`） |
 | `font-title` | 28px | 对象标题（任务、文档、交付），每页一个 |
 | `font-display` | 30px | “今天”页的标题和日期（画稿 TodayE），宽屏上只此一处 |
 
@@ -99,11 +102,11 @@
 - 间距只用 4、8、12、16、24、36（`space-1` 到 `space-9`）。工作面板外留 8，内容区左右留 36。
 - 外层栏 68px，内层栏 264px；按钮高 36px，紧凑控件 30px；图标按钮 36px、图标 20px（紧凑 32px、图标 16px），触屏上可点的范围向外扩到 44px，画出来的大小不变。
 - 工作面板左上角 18px（`--radius-sheet`，`rounded-tl-(--radius-sheet)`），只用在这一处。
-- 圆角四档：行内代码 6px，控件与行 10px，卡片与弹层 14px，较大的容器 16px，对应 `rounded-sm`、`rounded-md`、`rounded-lg`、`rounded-xl`；标签 7px（`--radius-pill`，图形组件的 Chip 用它；页面里原有的标签仍是 10px，各页改用 Chip 时一起换）；小方格和图例色块 2px（`--radius-unit`），柱条顶部 3px（`--radius-bar`）；分段控件的轨道 12px（`--radius-segmented`，`rounded-seg`）、选中的一段 9px（`--radius-segment-chosen`，`rounded-seg-item`）；图标块按尺寸取：36px 是 11px（`--radius-tile-large`，`rounded-tile-lg`），32px 是 10px（`rounded-md`），28px 是 9px（`--radius-tile-small`，`rounded-tile-sm`），由 `IconTile` 自己选；`rounded-full` 只用于头像、状态点、发送按钮，以及进度条、堆叠条和步骤圆点这些本来就是圆头的图形。不写 `rounded-[9px]` 这类方括号值，也不用 `rounded`、`rounded-2xl` 等 token 之外的档。字号、行高和圆角的字面量由 `style-budget.test.ts` 检查，确实需要的写进它的例外表并写明理由（#229 F6 之后为空）。
+- 圆角四档：行内代码 6px，控件与行 10px，卡片与弹层 14px，较大的容器 16px，对应 `rounded-sm`、`rounded-md`、`rounded-lg`、`rounded-xl`；标签 7px（`--radius-pill`，图形组件的 Chip 用它；页面里原有的标签仍是 10px，各页改用 Chip 时一起换）；小方格和图例色块 2px（`--radius-unit`），柱条顶部 3px（`--radius-bar`）；工作面板里列表行（今天的待办行、里程碑行）的悬停和选中底 12px（`--radius-row`，`rounded-row`）；分段控件的轨道同样 12px（`--radius-segmented` 取 `--radius-row`，`rounded-seg`）、选中的一段 9px（`--radius-segment-chosen`，`rounded-seg-item`）；图标块按尺寸取：36px 是 11px（`--radius-tile-large`，`rounded-tile-lg`），32px 是 10px（`rounded-md`），28px 是 9px（`--radius-tile-small`，`rounded-tile-sm`），由 `IconTile` 自己选；`rounded-full` 只用于头像、状态点、发送按钮，以及进度条、堆叠条和步骤圆点这些本来就是圆头的图形。不写 `rounded-[9px]` 这类方括号值，也不用 `rounded`、`rounded-2xl` 等 token 之外的档。字号、行高和圆角的字面量由 `style-budget.test.ts` 检查，确实需要的写进它的例外表并写明理由（#229 F6 之后为空）。
 
 ## 阴影与层级
 
-**顶边高光**（只在深色）：卡片和项目切换块顶边一条 1px 的淡光，`highlight-card`（4%，`shadow-card`）；分段控件选中的一段 `highlight-chosen`（6%，`shadow-chosen`）。设置菜单是弹层的线和投影加顶边淡光（`elevation-menu`，`shadow-menu`）。浅色下两种淡光为空。共用的卡片写法是 `@evoloop/ui` 的 `cardSurface`（14px、卡片色、1px 线、`shadow-card`）。
+**顶边高光**（只在深色）：卡片和项目切换块顶边一条 1px 的淡光，`highlight-card`（4%，`shadow-card`）；分段控件选中的一段 `highlight-chosen`（6%，`shadow-chosen`）。次要按钮（画稿的 `.btn`，如今天页的“重新读取”）是 1px 强线加 5% 顶边淡光（`highlight-button`，合在 `elevation-button` / `shadow-button` 里，由 `Button` 自己带，页面不写阴影）。设置菜单是弹层的线和投影加顶边淡光（`elevation-menu`，`shadow-menu`）。浅色下两种淡光为空。共用的卡片写法是 `@evoloop/ui` 的 `cardSurface`（14px、卡片色、1px 线、`shadow-card`）。
 
 只有三种东西有阴影：工作面板（`shadow-panel`）、浮在面板上的卡片和选中项（`shadow-control`）、弹出菜单与提示（`shadow-popover`）；弹窗和抽屉用 `shadow-overlay` 并加遮罩 `scrim`。面板内部的区域不加阴影，用柔底色块或细线分隔。焦点用 `focus-ring`：画在元素内侧——外圈 2px 不透明强调色，里面再留 2px 表面色，在任何表面上都看得清（WCAG 2.4.7），也不会被所在的滚动容器裁掉。自身带阴影的控件（选中的页签）和包着输入框的外框（智能体搜索、消息输入框）用同色 2px 向内描边；不自己画焦点的元素（浏览器自动可聚焦的滚动区、`summary`）由基础样式画同色 2px 向内描边，正文里的文字链接描边在文字外侧。工作台的 `focus-ring-ci-browser` 回归按键盘走过关键页，检查每一处都有焦点环且没被裁掉。
 

@@ -27,8 +27,8 @@ export interface PanelObject {
   render: () => React.ReactNode;
 }
 
-/** `width` is null until the reader drags the column: it then follows the page's drawn width (the shell's `initialWidth`). */
-interface PanelState { open: boolean; width: number | null }
+/** Open or closed, kept per space. */
+interface PanelState { open: boolean }
 /** What the column draws: whether it is shown and its width in px. */
 interface ShownState { open: boolean; width: number }
 type Store = Pick<Storage, "getItem" | "setItem">;
@@ -37,19 +37,36 @@ export function clampWidth(value: number): number {
   return Math.min(panelWidth.max, Math.max(panelWidth.min, Math.round(value)));
 }
 
-/** Per-space memory: open/closed and width. Wide screens start open, narrower ones closed; 今天 (kept under `overview`: the page itself and the pages opened from its rows, app/shell/AppShell.tsx) starts closed at every width (its first screen is the day, docs/frontend/pages/overview.md), and a reader's own choice is kept as everywhere. */
+/** Per-space memory of open/closed. Wide screens start open, narrower ones closed; 今天 (kept under `overview`: the page itself and the pages opened from its rows, app/shell/AppShell.tsx) starts closed at every width (its first screen is the day, docs/frontend/pages/overview.md), and a reader's own choice is kept as everywhere. */
 export function readPanelState(store: Store | null, space: Space, wide: boolean): PanelState {
   try {
-    const saved = JSON.parse(store?.getItem(panelKey(space)) ?? "null") as Partial<PanelState> | null;
-    if (saved && typeof saved.open === "boolean") return { open: saved.open, width: typeof saved.width === "number" ? clampWidth(saved.width) : null };
+    const saved = JSON.parse(store?.getItem(openKey(space)) ?? "null") as Partial<PanelState> | null;
+    if (saved && typeof saved.open === "boolean") return { open: saved.open };
   } catch { /* fall back to defaults */ }
-  return { open: wide && space !== "overview", width: null };
+  return { open: wide && space !== "overview" };
 }
+/** The first version kept a width beside open/closed under `evoloop:panel:{space}`; this one keeps only open/closed, so the old entry is not read. */
+const openKey = (space: Space) => `evoloop:panel-v2:${space}`;
+
 /**
- * Version 2 keeps a width only once the reader has dragged the column. The first version stored the width with every
- * open and close, which pinned everyone to 320 and would hide each page's drawn width (audit 〇-2); it is left unread.
+ * The page a dragged width belongs to (audit 〇-2): one space holds pages drawn at different widths (统筹安排 300, an agent's page 340), so a
+ * width dragged on one page must not move another's. A task and the task list are one page; `/sessions` with no agent is 统筹安排.
  */
-const panelKey = (space: Space) => `evoloop:panel-v2:${space}`;
+export function panelPageOf(path: string): string {
+  const route = parseRoute(path);
+  if (route.section === "sessions") return route.session ? "agent" : "arrangement";
+  if (route.section === "runtime" && route.session?.includes(":")) return "agent";
+  if (route.section === "task" || route.section === "create-task") return "work";
+  return route.section;
+}
+const widthKey = (page: string) => `evoloop:panel-width:${page}`;
+/** The width the reader dragged on this page, or null: the page's own default (its `defaultWidth`, else 320) applies. */
+export function readPanelWidth(store: Store | null, page: string): number | null {
+  try {
+    const saved = Number(store?.getItem(widthKey(page)) ?? NaN);
+    return Number.isFinite(saved) && saved > 0 ? clampWidth(saved) : null;
+  } catch { return null; }
+}
 
 /** Opening an object: an existing tab is reused, a new one goes first, and at most five stay (oldest dropped). */
 export function addObjectTab(tabs: readonly PanelObject[], next: PanelObject): PanelObject[] {
@@ -67,7 +84,7 @@ interface PanelApi {
 }
 interface PanelInternals extends PanelApi {
   state: ShownState; update(next: ShownState): void; inline: boolean;
-  target: HTMLElement | null; host(node: HTMLElement | null): void; register(): () => void;
+  target: HTMLElement | null; host(node: HTMLElement | null): void; register(defaultWidth?: number): () => void;
   providers: number; ownSwitches: number; tabs: PanelObject[]; active: string; setActive(id: string): void; close(id: string): void;
 }
 const PanelContext = React.createContext<PanelInternals | null>(null);
@@ -77,11 +94,15 @@ export function useContextPanel(): PanelApi | null {
 }
 
 /** A page's default facts for the right column. Renders nothing when the shell has no panel (tests, samples). */
-export function ContextPanelContent({ children }: { children: React.ReactNode }) {
+/**
+ * A page's facts in the right column. `defaultWidth` is the column's width as the page is drawn (统筹安排 300, an agent's page 340; 320
+ * when not given); a width the reader drags is kept for that page and wins.
+ */
+export function ContextPanelContent({ children, defaultWidth }: { children: React.ReactNode; defaultWidth?: number }) {
   const panel = React.useContext(PanelContext);
   const pageActive = React.useContext(PageActive);
   const register = panel?.register;
-  React.useEffect(() => pageActive ? register?.() : undefined, [register, pageActive]);
+  React.useEffect(() => pageActive ? register?.(defaultWidth) : undefined, [register, pageActive, defaultWidth]);
   return pageActive && panel?.target ? createPortal(children, panel.target) : null;
 }
 
@@ -120,8 +141,7 @@ export function afterTaskChanged(tabs: PanelObject[], active: string, path: stri
 }
 
 /** Panel state for one space; the shell places <ContextPanelColumn> where the column belongs. */
-/** `initialWidth` is the page's drawn width (统筹安排 300, an agent's page 340, the rest 320), used until the reader drags the column. */
-export function ContextPanelProvider({ space, initialWidth = panelWidth.initial, children }: { space: Space; initialWidth?: number; children: React.ReactNode }) {
+export function ContextPanelProvider({ space, children }: { space: Space; children: React.ReactNode }) {
   const wide = useMediaQuery("(min-width: 1440px)");
   const inline = useMediaQuery("(min-width: 1100px)");
   // Reading window.localStorage itself throws where storage is disabled; the panel state then lives in this page only.
@@ -130,15 +150,27 @@ export function ContextPanelProvider({ space, initialWidth = panelWidth.initial,
   const state = states[space] ?? readPanelState(store, space, wide);
   const update = (next: PanelState) => {
     setStates(previous => ({ ...previous, [space]: next }));
-    try { store?.setItem(panelKey(space), JSON.stringify(next)); } catch { /* memory only */ }
+    try { store?.setItem(openKey(space), JSON.stringify(next)); } catch { /* memory only */ }
   };
+  // Width: the page on screen's dragged width, else the default its content declares, else 320.
+  const page = panelPageOf(React.useSyncExternalStore(onAddressChange, currentPath, currentPath));
+  const [dragged, setDragged] = React.useState<Record<string, number | null>>({});
+  const pageWidth = page in dragged ? dragged[page]! : readPanelWidth(store, page);
+  const [declared, setDeclared] = React.useState<number[]>([]);
   // One container for the page's facts for the whole life of the shell. The column, the drawer or a hidden holder
   // takes it in turn (moved in the DOM), so the portal never changes target and forms in it keep their state when the
   // panel collapses or switches between column and drawer.
   const [target] = React.useState<HTMLElement | null>(() => typeof document === "undefined" ? null : document.createElement("div"));
   const host = React.useCallback((node: HTMLElement | null) => { if (node && target && target.parentNode !== node) node.appendChild(target); }, [target]);
   const [providers, setProviders] = React.useState(0);
-  const register = React.useCallback(() => { setProviders(count => count + 1); return () => setProviders(count => count - 1); }, []);
+  const register = React.useCallback((defaultWidth?: number) => {
+    setProviders(count => count + 1);
+    if (defaultWidth !== undefined) setDeclared(list => [...list, defaultWidth]);
+    return () => {
+      setProviders(count => count - 1);
+      if (defaultWidth !== undefined) setDeclared(list => { const at = list.lastIndexOf(defaultWidth); return at < 0 ? list : [...list.slice(0, at), ...list.slice(at + 1)]; });
+    };
+  }, []);
   const [ownSwitches, setOwnSwitches] = React.useState(0);
   const claimSwitch = React.useCallback(() => { setOwnSwitches(count => count + 1); return () => setOwnSwitches(count => count - 1); }, []);
   const [tabs, setTabs] = React.useState<PanelObject[]>([]);
@@ -167,9 +199,13 @@ export function ContextPanelProvider({ space, initialWidth = panelWidth.initial,
   const hasContent = providers > 0 || tabs.length > 0;
   const shown = inline ? state.open : drawerOpen;
   const setShown = (open: boolean) => inline ? update({ ...state, open }) : setDrawerOpen(open);
-  const width = state.width ?? clampWidth(initialWidth);
+  const width = pageWidth ?? clampWidth(declared.at(-1) ?? panelWidth.initial);
+  const dragTo = (next: number) => {
+    setDragged(previous => ({ ...previous, [page]: next }));
+    try { store?.setItem(widthKey(page), String(next)); } catch { /* memory only */ }
+  };
   const value: PanelInternals = {
-    open: shown && hasContent, hasContent, state: { open: shown, width }, update: next => { if (next.open !== shown) setShown(next.open); if (next.width !== width) update({ ...state, width: next.width }); },
+    open: shown && hasContent, hasContent, state: { open: shown, width }, update: next => { if (next.open !== shown) setShown(next.open); if (next.width !== width) dragTo(next.width); },
     inline, target, host, register, claimSwitch, ownSwitches, providers, tabs, active, setActive,
     setOpen: setShown,
     openInPanel: object => { setTabs(current => addObjectTab(current, object)); setActive(object.id); setShown(true); },

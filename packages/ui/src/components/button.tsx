@@ -15,7 +15,8 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         primary: "bg-brand text-on-brand hover:bg-brand-hover active:bg-brand-pressed",
-        secondary: "bg-brand-soft text-on-brand-soft shadow-[inset_0_0_0_1px_var(--border-strong)] hover:bg-brand-soft-hover active:bg-brand-soft-pressed focus-visible:shadow-[var(--focus-ring)]",
+        // The drawings' .btn: its 1px strong line and, in dark only, a 5% top light (shadow-button); a page writes no shadow of its own.
+        secondary: "bg-brand-soft text-on-brand-soft shadow-button hover:bg-brand-soft-hover active:bg-brand-soft-pressed focus-visible:shadow-[var(--focus-ring)]",
         ghost: "bg-transparent text-text-secondary hover:bg-field hover:text-foreground",
         danger: "bg-danger-soft text-destructive hover:bg-selected",
         link: "rounded-sm bg-transparent font-normal text-primary underline-offset-4 hover:underline disabled:text-muted-foreground disabled:opacity-100",

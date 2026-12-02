@@ -25,7 +25,7 @@ import { ContextPanelColumn, ContextPanelProvider } from "../../shared/ui/Contex
 import { ContextRailProvider, ContextRailSlot } from "../../shared/ui/ContextRail";
 import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import {
-  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, panelInitialWidth, projectInitial, rememberSpace, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
+  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, rememberSpace, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
   type NavItem, type Space,
 } from "./spaces";
 import { serviceErrorCodes } from "../../shared/errorCodes";
@@ -146,7 +146,7 @@ export function AppShell(props: AppShellProps) {
   // One object-list slot at a time: the wide rail, or the drawer on narrow screens.
   const railProps = { ...props, space, sessionState, onSessionState: updateSessionState, onNavigate: afterNavigate, compact };
 
-  return <ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space} initialWidth={panelInitialWidth(route)}>
+  return <ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space}>
     <div className="min-h-dvh bg-sunken text-foreground">
       <div data-ui=""><a href="#workspace-main" onClick={event => { event.preventDefault(); document.getElementById("workspace-main")?.focus(); }}
         className="sr-only z-50 focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:rounded-md focus:bg-raised focus:px-3 focus:py-2 focus:shadow-md">跳到内容</a></div>

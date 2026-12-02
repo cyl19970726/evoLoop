@@ -7,11 +7,12 @@ import { extendTailwindMerge } from "tailwind-merge";
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
-      radius: ["seg", "seg-item", "tile-lg", "tile-sm"],
-      shadow: ["card", "chosen", "menu"],
+      radius: ["row", "seg", "seg-item", "tile-lg", "tile-sm"],
+      shadow: ["card", "chosen", "menu", "button"],
     },
     classGroups: {
-      "font-size": [{ text: ["tab", "caption", "label", "small", "figure", "body", "heading", "title", "display"] }],
+      // Every --text-* of theme.css; packages/ui/test/components.test.ts fails when one is added there and not here.
+      "font-size": [{ text: ["tab", "caption", "label", "small", "figure", "date", "figure-large", "body", "heading", "title", "display"] }],
     },
   },
 });

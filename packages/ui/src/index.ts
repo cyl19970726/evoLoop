@@ -23,7 +23,7 @@ export {
 export { roleTones, roleToneAt, roleToneFor, toneColor, type Ground, type RoleTone, type StateTone, type Tone } from "./lib/tone";
 export { Icon, iconNames, type IconName, type IconProps } from "./components/icon";
 export { Chip, IconTile, StatusDot, type ChipProps, type IconTileProps, type StatusDotProps } from "./components/chip";
-export { Segmented, SegmentedItem, cardSurface, segmentedTrack, segmentClass, segmentChosenClass, type SegmentedProps, type SegmentedItemProps } from "./components/surface";
+export { Segmented, SegmentedItem, cardSurface, railGroupTitle, segmentedTrack, segmentClass, segmentChosenClass, type SegmentedProps, type SegmentedItemProps } from "./components/surface";
 export {
   Ring, Meter, DayBars, StackedBar, UnitGrid,
   type RingProps, type MeterProps, type DayBarsProps, type StackedBarProps, type StackedSegment, type UnitGridProps, type LitTone,

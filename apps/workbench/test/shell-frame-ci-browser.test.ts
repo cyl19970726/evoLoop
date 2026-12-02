@@ -123,18 +123,22 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     assert.equal(await team.page.locator("aside[aria-label=项目导航] [data-jump-button]").count(), 0, "no 跳到 box in 团队's rail (audit 〇-1)");
     assert.deepEqual(await box(team.page.locator("aside[aria-label=项目导航] a[aria-current=page]").first()), [76, 84, 244, 38], "统筹安排's row right under the switcher, 38px tall (TeamE: y 84)");
     const column = team.page.getByRole("complementary", { name: "右栏" });
-    assert.equal(await column.evaluate((element: Element) => Math.round(element.getBoundingClientRect().width)), 300, "统筹安排's right column is 300px (TeamE)");
-    assert.deepEqual(await box(column.getByRole("button", { name: "收起右栏" })), [1388, 23, 36, 36], "its collapse button is 36px, 16px in from the edge");
+    const [columnX, , columnWidth] = await box(column);
+    assert.deepEqual(await box(column.getByRole("button", { name: "收起右栏" })), [columnX + columnWidth - 16 - 36, 23, 36, 36], "its collapse button is 36px, 14px down and 16px in from the edge");
     await team.context.close();
-    const agent = await open(1440, 900, `${root}/sessions?session=${encodeURIComponent((await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href)).agentKey("dev"))}`);
-    await agent.page.getByRole("complementary", { name: "右栏" }).waitFor();
-    assert.equal(await agent.page.getByRole("complementary", { name: "右栏" }).evaluate((element: Element) => Math.round(element.getBoundingClientRect().width)), 340, "an agent's right column is 340px (AgentE)");
-    await agent.context.close();
+    // A page declares its column's drawn width (ContextPanelContent defaultWidth); the component samples declare 300.
+    const samples = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" })).newPage();
+    await samples.goto(`${fixture.base}/ui`);
+    const sampleColumn = samples.getByRole("complementary", { name: "右栏" });
+    await sampleColumn.locator("[data-panel-sample]").waitFor();
+    assert.equal(await sampleColumn.evaluate((element: Element) => Math.round(element.getBoundingClientRect().width)), 300, "the declared default width is used");
+    await samples.context().close();
     const today = await open(1440, 900, `${root}/overview`);
     assert.deepEqual(await box(today.page.locator("[data-jump-button]")), [76, 84, 244, 38], "跳到 under the switcher in 今天's rail (TodayE)");
     const card = today.page.locator("[data-team-now]");
-    const look = await card.evaluate((element: Element) => { const r = element.getBoundingClientRect(); return { x: Math.round(r.x), w: Math.round(r.width), radius: getComputedStyle(element).borderTopLeftRadius, title: getComputedStyle(element.querySelector("span span")!).fontSize }; });
-    assert.deepEqual(look, { x: 76, w: 244, radius: "14px", title: "13px" }, "团队现在 spans the rail, 14px corners, a 13px title (audit 〇-9)");
+    // The shell places 团队现在 across the rail (audit 〇-9); the card's own corners and title belong to TeamNowCard (package 3).
+    const look = await card.evaluate((element: Element) => { const r = element.getBoundingClientRect(); return { x: Math.round(r.x), w: Math.round(r.width) }; });
+    assert.deepEqual(look, { x: 76, w: 244 }, "团队现在 spans the rail as drawn (TodayE: x 76, width 244)");
     await today.context.close();
     const phone = await open(390, 844, `${root}/overview`);
     const header = phone.page.locator("[data-shell=mobile-header]");

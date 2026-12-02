@@ -157,6 +157,8 @@
   --font-label: 13px;
   --font-small: 14px;
   --font-figure: 15px;  /* the number in a legend or beside a bar */
+  --font-date: 18px;    /* a date in a narrow column: 快到期的里程碑 in the right column, a milestone row on a phone */
+  --font-figure-large: 26px;  /* the large reading on a card: 统筹安排's 今天的用量 */
   --font-body: 16px;
   --font-heading: 20px;
   --font-title: 28px;
@@ -192,7 +194,8 @@
   --radius-pill: 7px;     /* tags and chips; not a capsule, the name stays so old references keep working */
   --radius-unit: 2px;     /* the small squares that count, and legend swatches */
   --radius-bar: 3px;      /* the top of a column in a bar series */
-  --radius-segmented: 12px;       /* the track of a segmented control (the drawings' .seg) */
+  --radius-row: 12px;             /* a row of a list in the work panel, its hover and selected ground (今天's to-do and milestone rows) */
+  --radius-segmented: var(--radius-row); /* the track of a segmented control (the drawings' .seg): the same 12px as a row */
   --radius-segment-chosen: 9px;   /* the chosen segment inside that track */
   --radius-tile-large: 11px;      /* a 36px icon tile; a 32px one takes --radius-control */
   --radius-tile-small: 9px;       /* a 28px icon tile (the settings menu) */
@@ -207,6 +210,9 @@
   --highlight-top: 0 0 #0000;
   --highlight-card: 0 0 #0000;
   --highlight-chosen: 0 0 #0000;
+  --highlight-button: 0 0 #0000;
+  /* A secondary button (the drawings' .btn): its 1px strong line and, in dark, the faint top light. */
+  --elevation-button: inset 0 0 0 1px var(--border-strong), var(--highlight-button);
   /* The settings menu (SettingsE): the overlay's line and drop with the faint top light inside. */
   --elevation-menu: var(--shadow-overlay), var(--highlight-top);
   /* The chosen segment of a segmented control. */
@@ -304,6 +310,7 @@
   --highlight-top: inset 0 1px 0 rgb(255 255 255 / 5%);
   --highlight-card: inset 0 1px 0 rgb(255 255 255 / 4%);
   --highlight-chosen: inset 0 1px 0 rgb(255 255 255 / 6%);
+  --highlight-button: inset 0 1px 0 rgb(255 255 255 / 5%);
   --surface-chosen: #252d3d;
   --focus-ring: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--background);
   --scrim: rgb(0 0 0 / 55%);

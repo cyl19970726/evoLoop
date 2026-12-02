@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   AgentAvatar, AgentMark, Badge, Button, Checkbox, ConfirmDialog, CountDot, EmptyState, ErrorState, Field, IconButton, Input, ListRow, LoadingState, Logo,
   Notice, PersonAvatar, RadioGroup, RadioGroupItem, Segmented, SegmentedItem, StatusTag, Tabs, TabsList, TabsTrigger, UnknownState, agentMarkColors, cardSurface,
-  cn, type StatusTone,
+  cn, railGroupTitle, type StatusTone,
 } from "../src/index.ts";
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
@@ -55,6 +55,35 @@ test("an icon button is 36px with a 20px icon as drawn, and reaches 44px on a to
   assert.match(compact, /\bsize-8\b[^"]*pointer-coarse:after:-inset-1\.5\b/, "32 + 2 × 6 = 44");
   assert.match(html(h(IconButton, { label: "固定", icon: h("svg"), className: "absolute right-2" })), /class="[^"]*\babsolute\b/, "a button placed by its page keeps its own position");
   assert.doesNotMatch(html(h(IconButton, { label: "固定", icon: h("svg"), className: "absolute right-2" })), /\brelative\b/);
+});
+
+test("cn keeps every theme type size beside a colour, and a later radius or shadow of the theme replaces an earlier one", () => {
+  // Read from theme.css, so a size added there and not to cn's font-size group fails here (a text-figure merged away as a colour fell back to 14px).
+  const theme = readFileSync(join(import.meta.dirname, "../src/theme.css"), "utf8");
+  const names = (prefix: string) => [...theme.matchAll(new RegExp(`--${prefix}-([a-z0-9-]+):`, "g"))].map(match => match[1]!);
+  const sizes = names("text");
+  for (const expected of ["figure", "display", "figure-large", "date", "tab"]) assert.ok(sizes.includes(expected), `theme has text-${expected}`);
+  for (const size of sizes) assert.equal(cn(`text-${size}`, "text-warning"), `text-${size} text-warning`, `text-${size} is a size, not a colour`);
+  for (const size of sizes) assert.equal(cn("text-small", `text-${size}`), `text-${size}`, `text-${size} replaces another size`);
+  for (const radius of names("radius")) assert.equal(cn(`rounded-${radius}`, "rounded-full"), "rounded-full", `rounded-${radius} is a radius`);
+  for (const shadow of names("shadow")) assert.equal(cn(`shadow-${shadow}`, "shadow-none"), "shadow-none", `shadow-${shadow} is a shadow`);
+  // The two type sizes and the row radius the other packages write by name.
+  const tokens = readFileSync(join(import.meta.dirname, "../src/tokens.css"), "utf8");
+  assert.match(tokens, /--font-figure-large: 26px;/);
+  assert.match(tokens, /--font-date: 18px;/);
+  assert.match(tokens, /--radius-row: 12px;/);
+  assert.match(tokens, /--radius-segmented: var\(--radius-row\);/, "a segmented track has the row's 12px");
+});
+
+test("a secondary button carries its own line and top light; the light is dark-only (inventory A-shell, drawings' .btn)", () => {
+  assert.match(html(h(Button, {}, "重新读取")), /class="[^"]*\bshadow-button\b/);
+  const tokens = readFileSync(join(import.meta.dirname, "../src/tokens.css"), "utf8");
+  const darkAt = tokens.indexOf(':root[data-theme="dark"]');
+  for (const name of ["highlight-card", "highlight-button", "highlight-chosen"]) {
+    assert.match(tokens.slice(0, darkAt), new RegExp(`--${name}: 0 0 #0000;`), `${name} draws nothing in light, so a light card has no bright edge`);
+    assert.match(tokens.slice(darkAt), new RegExp(`--${name}: inset 0 1px 0 rgb\\(255 255 255 / [456]%\\);`), `${name} in dark`);
+  }
+  for (const part of ["px-2.5", "pt-2.5", "pb-0.5", "text-caption", "text-muted-foreground"]) assert.ok(railGroupTitle.split(" ").includes(part), `railGroupTitle: ${part}`);
 });
 
 test("a card and a segmented control are drawn as the drawings' .box and .seg (audit 〇-4, 五-2)", () => {
