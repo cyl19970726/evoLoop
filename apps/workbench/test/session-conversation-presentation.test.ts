@@ -7,7 +7,7 @@ import {
   elapsedText, latestPlan, liveStatusText, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupStatus, toolGroupSummary, toolLabel,
   recentReadFiles, toolStepParts, toolStepState, toolStepText, turnSummaries,
 } from "../src/features/sessions/conversationPresentation";
-import { composerPlan, messageOutlook, queueOnlyHint, receiptPhase, contextUseText, mentionedAgents, messageWithSkill, sentResultText, type ComposerFacts } from "../src/features/sessions/composerPresentation";
+import { composerPlan, messageBudgetText, messageOutlook, queueOnlyHint, receiptPhase, contextUseText, mentionedAgents, messageWithSkill, sentResultText, type ComposerFacts } from "../src/features/sessions/composerPresentation";
 import { sessionTaskReturn, sourceParams } from "../src/features/sessions/sessionReturn";
 
 test("an agent page opened from another page offers the way back only to that project's page and its reader", () => {
@@ -263,4 +263,16 @@ test("最近读过的文件 lists what this conversation's steps say they read: 
     "the newest read of a file counts once; a failed read and a change are not reads");
   assert.deepEqual(recentReadFiles(entries, 5).map(file => file.path), ["a.ts", "docs/new.md", "b.ts", "docs/old.md"]);
   assert.deepEqual(recentReadFiles([tool("c", { name: "Command", summary: "Command" })]), [], "a step that does not name what it read lists nothing");
+});
+
+test("the ordinary replies an agent's grant has used are written as the service counts them, and never as 0 when not read", () => {
+  assert.equal(messageBudgetText({ used: 3, limit: 20, remaining: 17 }), "普通回复已用 3 / 20 次 · 剩余 17 次。账户额度与此累计次数分开。");
+  assert.equal(messageBudgetText({ used: 3, limit: null, remaining: null }), "普通回复已用 3 次 · 不限累计次数。账户额度与此累计次数分开。");
+  assert.equal(messageBudgetText({ used: 0, limit: 20, remaining: 20 }), "普通回复已用 0 / 20 次 · 剩余 20 次。账户额度与此累计次数分开。", "a 0 the service read is a 0");
+  assert.equal(messageBudgetText({ used: 3, limit: 20, remaining: null }), "普通回复已用 3 / 20 次。账户额度与此累计次数分开。", "no remaining given, none written");
+  for (const unread of [undefined, null, { used: -1, limit: 20, remaining: 21 }, { used: 1.5, limit: 20, remaining: 18.5 }, { used: 3, limit: 0, remaining: 0 },
+    { used: Number.NaN, limit: null, remaining: null }, { used: 3, limit: 2.5, remaining: null }]) {
+    const text = messageBudgetText(unread as Parameters<typeof messageBudgetText>[0]);
+    assert.equal(text, "普通回复的已用次数没有读到：服务这次没有给出这项授权的累计次数，不按 0 计。", JSON.stringify(unread));
+  }
 });

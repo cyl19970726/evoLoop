@@ -296,16 +296,21 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     }
   });
 
-  await t.test("when the execution state was read is a small line under 详情与来源: a phone reaches it through 会话详情, and a failed reread says it is the earlier one", async () => {
+  await t.test("how many ordinary replies the grant has used, and when the execution state was read, are small lines under 详情与来源: a phone reaches them through 会话详情, an unread count is not 0, and a failed reread says it is the earlier one", async () => {
     const path = `/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`;
     for (const [width, height, touch] of [[1440, 900, false], [390, 844, true]] as const) {
       const label = `${width}`;
       const { page, context, errors } = await open(path, width, height, touch);
-      let failing = false;
-      // The agent's snapshot is read again every 2 seconds; from the moment the test says so, every reread fails.
+      let failing = false, budget: unknown = null;
+      // The agent's snapshot is read again every 2 seconds. The fixture gives no count of ordinary replies; from the moment the test says so, the
+      // service gives one; later, every reread fails.
       await page.route((url: URL) => url.pathname.endsWith(`/session-work/${encodeURIComponent(agentKey("dev"))}`), async (route: Browserless) => {
         if (failing) await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "UNAVAILABLE", message: "服务暂不可用" } }) });
-        else await route.continue();
+        else if (budget) {
+          const response = await route.fetch(), json = await response.json();
+          json.session.capabilities.ordinaryExecution.messageBudget = budget;
+          await route.fulfill({ response, json });
+        } else await route.continue();
       });
       await page.locator("[data-workspace-entry]").first().waitFor();
       const composer = page.locator(".session-composer-host");
@@ -318,9 +323,16 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       assert.match(await line.innerText(), /^执行状态读于 \S.*\d$/, `${label}: the line says when, and nothing more while the read is current`);
       assert.equal(await line.evaluate((el: HTMLElement) => getComputedStyle(el).fontSize), "12px", `${label}: in small type`);
       assert.ok(((await line.boundingBox())?.height ?? 0) > 8, `${label}: shown`);
+      const count = page.locator("[data-message-budget]").filter({ visible: true });
+      assert.equal(await count.innerText(), "普通回复的已用次数没有读到：服务这次没有给出这项授权的累计次数，不按 0 计。", `${label}: no count given: said in words, not 0`);
+      assert.equal(await count.evaluate((el: HTMLElement) => getComputedStyle(el).fontSize), "12px", `${label}: in small type`);
+      budget = { used: 3, limit: 20, remaining: 17 };
+      await page.waitForFunction(() => [...document.querySelectorAll("[data-message-budget]")].some(el => /已用 3 \/ 20 次/.test(el.textContent ?? "")), undefined, { timeout: 10_000 });
+      assert.equal(await count.innerText(), "普通回复已用 3 / 20 次 · 剩余 17 次。账户额度与此累计次数分开。", `${label}: the count as the service gives it`);
       failing = true;
       await page.waitForFunction(() => /上次读回，当前待核对/.test(document.querySelector("[data-execution-read]")?.textContent ?? ""), undefined, { timeout: 10_000 });
       assert.match(await line.innerText(), /^执行状态读于 \S.*\d · 上次读回，当前待核对$/, `${label}: after a failed reread it says it is the earlier read, as 统筹安排 does`);
+      assert.match(await count.innerText(), /^普通回复已用 3 \/ 20 次/, `${label}: the count kept from the last read stays, above that line`);
       await context.close();
       assert.deepEqual(errors, []);
     }

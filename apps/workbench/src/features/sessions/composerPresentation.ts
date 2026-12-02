@@ -162,6 +162,18 @@ export function contextUseText(usage: { last: { totalTokens: number | null }; mo
   return `上下文 ${Math.min(100, Math.round(used / window * 100))}%`;
 }
 
+/**
+ * How many ordinary replies this agent's grant has used (`ordinaryExecution.messageBudget`), as the service counts them; the account's own quota is
+ * another count. When the service gave none, or numbers that are not whole and non-negative, it says so in words and never writes 0.
+ */
+export function messageBudgetText(budget: { used: number; limit: number | null; remaining: number | null } | null | undefined): string {
+  const whole = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+  if (!budget || !whole(budget.used) || !(budget.limit === null || whole(budget.limit) && budget.limit > 0))
+    return "普通回复的已用次数没有读到：服务这次没有给出这项授权的累计次数，不按 0 计。";
+  if (budget.limit === null) return `普通回复已用 ${budget.used} 次 · 不限累计次数。账户额度与此累计次数分开。`;
+  return `普通回复已用 ${budget.used} / ${budget.limit} 次${whole(budget.remaining) ? ` · 剩余 ${budget.remaining} 次` : ""}。账户额度与此累计次数分开。`;
+}
+
 /** What the agent's state means for the message about to be sent (said before sending, in the words of its state right now). */
 /** What the service says of processing an ordinary message (`capabilities.ordinaryExecution`): it never promises a reply. */
 export type ExecutionState = "disabled" | "blocked" | "unverified" | "manual" | "unknown";
