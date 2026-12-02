@@ -304,6 +304,10 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(await opacity(wrap), 0, "at rest the expand button is not shown");
     await row.hover(); await settle(page);
     assert.equal(await opacity(wrap), 1, "hovering the row shows it");
+    // Shown, it is the button a press at any edge reaches: it stays clear of the page's edge, where the right column's resize handle lies.
+    assert.equal(await toggle.evaluate((el: HTMLElement) => { const box = el.getBoundingClientRect(), cy = box.top + box.height / 2;
+      return [[box.left + 1.5, cy], [box.right - 1.5, cy], [box.left + box.width / 2, box.top + 1.5], [box.left + box.width / 2, box.bottom - 1.5]]
+        .every(([x, y]) => { const hit = document.elementFromPoint(x!, y!); return !!hit && (hit === el || el.contains(hit)); }); }), true, "the expand button is whole under a press");
     await toggle.click();
     await row.locator("[data-work-detail]").waitFor();
     await page.mouse.move(5, 5); await settle(page);

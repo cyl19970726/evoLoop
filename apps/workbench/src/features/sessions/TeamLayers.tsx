@@ -237,7 +237,7 @@ function BusinessRow({ row, usage, most, all, ...props }: LayerProps & { row: Ar
       <span className="flex justify-self-end @2xl:justify-self-stretch"><TrialChip session={session} duties={duties} /></span>
       <span className="hidden @2xl:flex"><StateChip session={session} status={status} still fill /></span>
       <span className={cn("col-span-2 flex justify-end",
-        "@2xl:absolute @2xl:right-0 @2xl:top-[27px] @2xl:translate-x-[calc(100%+2px)] @2xl:-translate-y-1/2",
+        "@2xl:absolute @2xl:right-0 @2xl:top-[27px] @2xl:translate-x-[calc(100%-8px)] @2xl:-translate-y-1/2",
         !open && "@2xl:[@media(hover:hover)]:opacity-0 @2xl:[@media(hover:hover)]:group-hover/row:opacity-100 @2xl:[@media(hover:hover)]:group-focus-within/row:opacity-100")}>
         {held > 0 && <IconButton compact label={`${open ? "收起" : "展开"}${name}的安排`} aria-expanded={open} icon={<Icon name="chevrons-vertical" size={16} />} onClick={() => setOpen(value => !value)} data-agent-detail-toggle="" />}
       </span>
