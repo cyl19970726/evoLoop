@@ -2,7 +2,7 @@
 // page was opened for, so a page mounted late or kept hidden never takes another address's view. 职责 and 运行与接入
 // fill the inner rail and the right column themselves, and so does 分工讨论. 分工讨论 is part of 复盘 since step 6 (docs/frontend/core-layout-design.md):
 // the 复盘 page has two views, 组织复盘 and 分工讨论, each at its own address (`/reviews`, `/discussions`), and both highlight 复盘 in the rail.
-import { Button, cn } from "@evoloop/ui";
+import { Button, cn, segmentChosenClass, segmentClass, segmentedTrack } from "@evoloop/ui";
 import { href } from "../../shared/ui/shared";
 import { OrganizationReviewList } from "./OrganizationReviewList";
 import type { MutationContext } from "../../shared/ActionForm";
@@ -29,10 +29,11 @@ export function TeamWorkspace({ context, refresh, section, sessionId }: { contex
         <h1 className="m-0 text-title font-semibold text-foreground" tabIndex={-1}>{current.label}</h1>
         <p className="m-0 mt-1 text-small text-text-secondary">{current.detail}</p>
       </div>
-      {/* The two views of 复盘. They are links, so each keeps its own address and the browser's back button works between them. */}
-      <nav aria-label="复盘的视图" className="inline-grid grid-cols-2 gap-1 rounded-xl bg-raised p-1" data-review-views="">
-        {views.map(([id, label]) => <Button key={id} asChild variant="ghost" size="compact"
-          className={cn("min-w-[84px] rounded-lg font-normal text-text-secondary hover:bg-transparent hover:text-foreground", view === id && "bg-selected font-semibold text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] hover:bg-selected")}>
+      {/* The two views of 复盘, drawn as the shared segmented control. They are links, so each keeps its own address and the browser's back button works
+          between them; the chosen one is said by aria-current. */}
+      <nav aria-label="复盘的视图" className={segmentedTrack("panel")} data-review-views="">
+        {views.map(([id, label]) => <Button key={id} asChild variant="ghost" size="inline" data-chosen={view === id ? "" : undefined}
+          className={cn(segmentClass, "min-w-[84px] justify-center", view === id && segmentChosenClass)}>
           <a href={href(context.projectId, id)} aria-current={view === id ? "page" : undefined}>{label}</a></Button>)}
       </nav>
     </header>

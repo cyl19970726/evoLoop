@@ -18,7 +18,8 @@ export const layerChip: Record<SessionClass, string> = { business: "业务层", 
 export interface ResultKind { label: string; icon: IconName; tone: Tone }
 export function resultKind(artifactRef: string, target: Pick<DeliveryTarget, "kind">): ResultKind {
   const ref = artifactRef.trim();
-  if (/\/(?:pull|pulls|merge_requests)\/\d+/i.test(ref) || /^(?:pr|mr):/i.test(ref)) return { label: "合并请求", icon: "merge", tone: "violet" };
+  // GitHub (/pull/N), GitLab (/merge_requests/N), Bitbucket (/pull-requests/N) and the hosts that write /pr/N (Gitee's /pulls/N is in the first).
+  if (/\/(?:pull|pulls|merge_requests|pull-requests|pr)\/\d+(?:[/?#]|$)/i.test(ref) || /^(?:pr|mr):/i.test(ref)) return { label: "合并请求", icon: "merge", tone: "violet" };
   if (/^(?:git|commit):/i.test(ref)) return { label: "代码修订", icon: "merge", tone: "violet" };
   if (target.kind === "document" || target.kind === "knowledge" || /\.(?:md|markdown|txt|pdf|docx?)(?:[?#]|$)/i.test(ref)) return { label: "文档", icon: "document", tone: "blue" };
   if (/\.(?:png|jpe?g|gif|webp|svg)(?:[?#]|$)/i.test(ref)) return { label: "图片", icon: "image", tone: "teal" };

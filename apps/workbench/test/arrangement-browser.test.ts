@@ -70,7 +70,19 @@ test("统筹安排 shows who works on what, the unassigned Tasks and the proven 
 
     const risks = page.getByRole("region", { name: "冲突与风险" });
     await risks.waitFor();
-    assert.deepEqual(await risks.locator("li a").allTextContents(), [
+    // One line each, as the drawing writes them: the evidence behind a risk is the row's hover hint and the end of its link's name.
+    const said = await risks.locator("li[data-risk]").evaluateAll((items: HTMLElement[]) => items.map(item => {
+      const link = item.querySelector("a")!, detail = link.querySelector<HTMLElement>("[data-risk-detail]");
+      const title = [...link.childNodes].filter(node => node !== detail).map(node => node.textContent).join("");
+      return { title, detail: detail?.textContent?.replace(/^，/, "") ?? null, hint: item.getAttribute("title"), height: Math.round(item.getBoundingClientRect().height),
+        cut: getComputedStyle(link).whiteSpace === "nowrap" };
+    }));
+    for (const row of said) {
+      assert.equal(row.hint, row.detail ? `${row.title}：${row.detail}` : row.title, `the hint is the sentence and its evidence (${row.title})`);
+      assert.ok(row.height <= 46 && row.cut, `one line (${row.title}: ${row.height}px)`);
+    }
+    assert.ok(said.some(row => row.detail), "the evidence is still there, one step away");
+    assert.deepEqual(said.map(row => row.title), [
       "前端实现 同时有 2 项进行中的任务",
       "「事件流接口」已开始，但依赖还没通过验收",
       "「验收新版外壳」待验收，但下一责任未登记",

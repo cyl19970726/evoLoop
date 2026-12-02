@@ -63,7 +63,14 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     const system = main.locator("[data-team-layer=system]");
     assert.deepEqual(await system.locator("[data-system-slot]").evaluateAll((slots: Element[]) => slots.map(slot => slot.getAttribute("data-system-slot"))), ["held", "empty", "empty"]);
     const [leader, review, requirement] = await system.locator("[data-system-slot]").evaluateAll((slots: HTMLElement[]) => slots.map(slot => slot.innerText.replace(/\s+/g, " ")));
-    assert.match(leader!, /统筹[\s\S]*空闲[\s\S]*与 Leader 对话/);
+    assert.match(leader!, /统筹[\s\S]*空闲/);
+    // 与 Leader 对话 is the drawing's place for it: a named icon button on the card's title row, beside the expand button, not a row of its own.
+    const held = system.locator("[data-system-slot=held]");
+    const chat = held.locator("[data-leader-chat]");
+    assert.equal((await chat.innerText()).trim(), "", `${width}: 与 Leader 对话 is an icon`);
+    assert.equal(await chat.getAttribute("aria-label"), "与 Leader 对话");
+    const [chatBox, nameBox] = [await chat.boundingBox(), await held.getByRole("link", { name: /^统筹/ }).first().boundingBox()];
+    assert.ok(chatBox && nameBox && Math.abs((chatBox.y + chatBox.height / 2) - (nameBox.y + nameBox.height / 2)) < 8, `${width}: it sits on the title row (${JSON.stringify({ chatBox, nameBox })})`);
     assert.match(review!, /复盘 未配置[\s\S]*智能体目录里没有做复盘的智能体/);
     assert.doesNotMatch(review!, /按日产出/, `${width}: the empty seat says what was read (no such agent in the directory), not who writes the brief`);
     assert.match(requirement!, /需求 在工作台外[\s\S]*在工作台外的对话里进行/);
@@ -161,11 +168,29 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     assert.equal(await sections.locator("[data-section-hint]").count(), 1, `${width}: only 职责 carries a hint`);
     const directory = navigation.locator(".session-navigation");
     assert.deepEqual(await directory.locator("[data-nav-layer]").evaluateAll((groups: Element[]) => groups.map(group => group.getAttribute("data-nav-layer"))), ["system", "business"]);
-    assert.deepEqual(await directory.locator("[data-nav-layer] > span:first-child").evaluateAll((labels: HTMLElement[]) => labels.map(label => `${label.innerText}|${label.title}`)), ["系统层|1 个", "业务层|4 个"], `${width}: a layer's caption is its name; the count is its title`);
-    // The directory starts right under the sections: search and 连接或建立 are two small buttons, and the field opens when asked for.
+    assert.deepEqual(await directory.locator("[data-nav-layer] [data-nav-caption]").evaluateAll((labels: HTMLElement[]) => labels.map(label => `${label.innerText}|${label.title}`)), ["系统层|1 个", "业务层|4 个"], `${width}: a layer's caption is its name; the count is its title`);
+    // The directory starts right under the sections: search and 连接或建立 are two 24px icon buttons at the right end of the first layer's caption row
+    // (the drawing has no row for them), and the field opens under the caption when asked for. There is no 个等你处理 filter.
+    const tools = directory.locator("[data-nav-layer=system] [data-directory-tools]");
+    assert.deepEqual(await tools.getByRole("button").evaluateAll((buttons: HTMLElement[]) => buttons.map(button => `${button.getAttribute("aria-label")}:${Math.round(button.getBoundingClientRect().width)}`)),
+      ["搜索智能体:24", "连接或建立智能体:24"], `${width}: two small icon buttons`);
+    const [toolsBox, captionBox] = [await tools.boundingBox(), await directory.locator("[data-nav-layer=system] [data-nav-caption]").boundingBox()];
+    assert.ok(toolsBox && captionBox && toolsBox.x > captionBox.x + 40 && Math.abs((toolsBox.y + toolsBox.height) - (captionBox.y + captionBox.height)) < 8, `${width}: on the caption's row, at its right end`);
+    assert.equal(await directory.locator(".session-nav-waiting").count(), 0);
+    // Each button is drawn whole inside the caption row and nothing lies over it: just inside each of its four edges (its corners are rounded, so not
+    // there) the button itself is what a press reaches.
+    const uncovered = () => directory.locator("[data-directory-tools]").getByRole("button").evaluateAll((buttons: HTMLElement[]) => buttons.map(button => {
+      const box = button.getBoundingClientRect(), row = button.closest("[data-directory-tools]")!.parentElement!.getBoundingClientRect();
+      const midX = box.left + box.width / 2, midY = box.top + box.height / 2;
+      const corners = [[midX, box.top + 1], [midX, box.bottom - 1], [box.left + 1, midY], [box.right - 1, midY]];
+      const reached = corners.every(([x, y]) => { const hit = document.elementFromPoint(x!, y!); return !!hit && (hit === button || button.contains(hit)); });
+      return `${button.getAttribute("aria-label")}:${box.top >= row.top - 0.5 && box.bottom <= row.bottom + 0.5 ? "inside" : "outside"}:${reached ? "reached" : "covered"}`;
+    }));
+    assert.deepEqual(await uncovered(), ["搜索智能体:inside:reached", "连接或建立智能体:inside:reached"], `${width}: the caption's buttons are whole and uncovered`);
     assert.equal(await directory.getByRole("textbox", { name: "搜索智能体名称或职责" }).count(), 0);
     await directory.getByRole("button", { name: "搜索智能体" }).click();
     await directory.getByRole("textbox", { name: "搜索智能体名称或职责" }).fill("验收");
+    assert.deepEqual(await uncovered(), ["收起搜索:inside:reached", "连接或建立智能体:inside:reached"], `${width}: the open search field does not cover them either (they follow the first group shown)`);
     // The search waits a moment after typing, then reads: the other rows go once the answer is in.
     await directory.locator("a.session-nav-item").filter({ hasText: "前端实现" }).waitFor({ state: "detached" });
     await directory.locator("a.session-nav-item").filter({ hasText: "验收" }).waitFor();

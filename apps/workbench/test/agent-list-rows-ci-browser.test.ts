@@ -1,6 +1,8 @@
 // Built-app regression (set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench), Task f1e8829a-aba9-48fb-9673-5a4d912ec2a5:
-// each row of the agent list is two lines — who it is, then one sentence of what it is doing now — with no provider, model or identifier,
-// a status mark that is the page header's component, a 历史与待归类 fold that opens for a selected agent inside it, and "M 个等你处理".
+// each row of the agent list is one line as the drawing TeamE draws it — the avatar with its state dot and the name, 等你 at the end where it waits —
+// and the sentence of what it is doing now is the row's hover hint and part of its name for a screen reader, with no provider, model or identifier;
+// the row's state is the page header's judgement (data-tone), and a 历史与待归类 fold opens for a selected agent inside it. There is no
+// "M 个等你处理" filter any more (the drawing has none; each waiting row says 等你).
 // The screenshot fixture with FIXTURE_ROWS (nine more agents, one per state), at 1440×900 and 390×844, light and dark.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -13,7 +15,7 @@ const dist = resolve(import.meta.dirname, "../dist");
 const fixtureDir = resolve(import.meta.dirname, "../../../scripts/frontend/fixture");
 const skip = !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
 
-test("agent rows say who and what now, in two lines; the history fold follows the selection; 等你处理 filters", { skip }, async t => {
+test("agent rows are one line, say what now in the hint and to a screen reader; the history fold follows the selection; 等你 ends a waiting row", { skip }, async t => {
   Object.assign(process.env, { FIXTURE_ROWS: "1", FIXTURE_HOLD: "1", FIXTURE_HOLD_PROVIDER: "claude" });
   t.after(() => { for (const key of ["FIXTURE_ROWS", "FIXTURE_HOLD", "FIXTURE_HOLD_PROVIDER"]) delete process.env[key]; });
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
@@ -35,8 +37,12 @@ test("agent rows say who and what now, in two lines; the history fold follows th
     const nav = page.locator(width === 390 ? ".mobile-navigation .session-navigation" : "aside[aria-label=项目导航] .session-navigation");
     const row = (name: string, nth = 0) => nav.locator(".session-nav-item").filter({ has: page.locator(".session-nav-name", { hasText: name }) }).nth(nth);
     await row("长标题执行者").waitFor();
-    // 1 + 2: line 1 the name, line 2 one sentence; nothing about provider, model or identifier.
-    const sentence = async (name: string, nth = 0) => (await row(name, nth).locator(".session-nav-signal").innerText()).trim();
+    // The sentence: read with the name (a visually hidden part of the link) and shown as the row's hover hint; nothing about provider, model or identifier.
+    const sentence = async (name: string, nth = 0) => {
+      const said = (await row(name, nth).locator("[data-nav-status]").textContent())!.replace(/^，/, "").trim();
+      assert.equal(await row(name, nth).getAttribute("title"), `${name}：${said}`, `${label}: ${name} — the hover hint is the name and the same sentence`);
+      return said;
+    };
     assert.equal(await sentence("长标题执行者"), "正在做 把项目协作页的智能体列表改成每行写它是谁、现在在做什么，并把工程标识收进右栏", `${label}: task title in full text`);
     assert.equal(await sentence("回复消息者"), "在回复消息");
     assert.equal(await sentence("空闲值守者"), "空闲");
@@ -48,12 +54,17 @@ test("agent rows say who and what now, in two lines; the history fold follows th
     // Same-named agents: four characters at the end of line 1, only on those two.
     assert.equal((await nav.locator(".session-nav-short").allInnerTexts()).length, 2, `${label}: only the two same-named agents carry a short id`);
     for (const short of await nav.locator(".session-nav-short").allInnerTexts()) assert.match(short, /^[0-9a-f]{4}$/);
-    // The mark is the status component: its tone differs by state (colour + shape).
-    const tones = await Promise.all(["长标题执行者", "空闲值守者", "等你处理者", "被暂停的智能体"].map(name => row(name).locator(".session-nav-signal[data-tone]").getAttribute("data-tone")));
+    // The row's state is the shared judgement: its tone differs by state (the avatar's dot draws it).
+    const tones = await Promise.all(["长标题执行者", "空闲值守者", "等你处理者", "被暂停的智能体"].map(name => row(name).getAttribute("data-tone")));
     assert.deepEqual(tones, ["progress", "idle", "waiting", "blocked"]);
-    // Rows: one height, no truncation of short names, no sideways scrolling, a short name is not cut.
+    // Rows as the drawing: one line 38px high, 8px apart; no truncation of short names, no sideways scrolling.
     const heights = await nav.locator(".session-nav-item").evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height)));
-    assert.equal(new Set(heights).size, 1, `${label}: one row height (${heights})`);
+    assert.deepEqual([...new Set(heights)], [38], `${label}: every row is one line, 38px high (${heights})`);
+    const gaps = await nav.locator("[data-nav-layer=business] .session-nav-item").evaluateAll(nodes => nodes.slice(1).map((node, i) => Math.round(node.getBoundingClientRect().top - nodes[i]!.getBoundingClientRect().bottom)));
+    assert.ok(gaps.every(gap => gap === 8), `${label}: rows are 8px apart (${gaps})`);
+    const nameLine = await row("长标题执行者").locator(".session-nav-name").evaluate((el: Element) => el.getBoundingClientRect().height);
+    assert.ok(nameLine < 26, `${label}: the name is one line (${nameLine}px)`);
+    assert.equal(await nav.locator(".session-nav-signal").count(), 0, `${label}: no second line under the name`);
     for (const name of ["回复消息者", "等你处理者", "空闲值守者"]) {
       const cut = await row(name).locator(".session-nav-name > span").first().evaluate((el: Element) => el.scrollWidth > el.clientWidth);
       assert.equal(cut, false, `${label}: ${name} is not truncated`);
@@ -69,16 +80,12 @@ test("agent rows say who and what now, in two lines; the history fold follows th
     await fold.click();
     await row("早先的智能体").waitFor();
     assert.equal(await sentence("早先的智能体"), "空闲", "rows in the fold are written like the others");
-    // 等你处理: shown with the count, filters, and goes away when none is left.
-    const waiting = nav.locator(".session-nav-waiting");
-    // Two agents wait for the reader: the row added for this test and the fixture's 设计走查 (it asked a question that is still open).
-    assert.equal((await waiting.innerText()).trim(), "2 个等你处理");
-    await waiting.click();
-    await row("等你处理者").waitFor();
-    assert.equal(await nav.locator(".session-nav-item").count(), 2, `${label}: the filter keeps the agents waiting on you`);
-    assert.equal(await nav.locator(".session-nav-item [data-nav-waiting]").count(), 2, `${label}: and each says 等你 at the end of its row`);
-    await waiting.click();
-    assert.ok(await nav.locator(".session-nav-item").count() > 5);
+    // 等你: no filter line above the list (the drawing has none); the two agents waiting for the reader — the row added for this test and the
+    // fixture's 设计走查 (it asked a question that is still open) — each say 等你 at the end of their row.
+    assert.equal(await nav.locator(".session-nav-waiting").count(), 0, `${label}: no 个等你处理 filter`);
+    assert.doesNotMatch(text, /个等你处理/);
+    assert.equal(await nav.locator(".session-nav-item [data-nav-waiting]").count(), 2, `${label}: each waiting row says 等你 at its end`);
+    assert.equal((await row("等你处理者").locator("[data-nav-waiting]").innerText()).trim(), "等你");
     await context.close();
   }
 });
@@ -140,7 +147,7 @@ test("each row and the page header make one judgement; names of twelve character
       else if (await page.locator("[data-shell=frame]").getAttribute("data-rail") !== "shown") await page.getByRole("button", { name: "展开项目导航" }).click();
       const nav = page.locator(width === 390 ? ".mobile-navigation .session-navigation" : "aside[aria-label=项目导航] .session-navigation");
       const row = nav.locator(".session-nav-item").filter({ has: page.locator(".session-nav-name", { hasText: name }) }).first();
-      const rowText = (await row.locator(".session-nav-signal").innerText()).trim(), rowTone = await row.locator(".session-nav-signal[data-tone]").getAttribute("data-tone");
+      const rowText = (await row.locator("[data-nav-status]").textContent())!.replace(/^，/, "").trim(), rowTone = await row.getAttribute("data-tone");
       pairs.push(`${name}｜行 ${rowText}｜页头 ${headerText}｜${rowTone}/${headerTone}`);
       assert.equal(rowTone, headerTone, `${width}: ${name} — the row mark and the header mark are the same state (${pairs.at(-1)})`);
       const consistent: Record<string, RegExp> = {
@@ -162,7 +169,9 @@ test("each row and the page header make one judgement; names of twelve character
     const nameCell = (name: string) => nav.locator(".session-nav-item").filter({ has: page.locator(".session-nav-name", { hasText: name }) }).first().locator(".session-nav-name > span").first();
     assert.equal(await nameCell("一二三四五六七八九十一二").evaluate((el: Element) => el.scrollWidth > el.clientWidth), false, `${width}: twelve characters are not cut`);
     assert.equal(await nameCell("十六个字的显示名称用来测截断否十六个字的显示名称用来测截断否").evaluate((el: Element) => el.scrollWidth > el.clientWidth), true, `${width}: a longer name is cut`);
-    assert.equal(await nameCell("十六个字的显示名称用来测截断否十六个字的显示名称用来测截断否").getAttribute("title"), "十六个字的显示名称用来测截断否十六个字的显示名称用来测截断否");
+    // The full name is the start of the row's hover hint (the name, then the status sentence).
+    const longRow = nav.locator(".session-nav-item").filter({ has: page.locator(".session-nav-name", { hasText: "十六个字的显示名称用来测截断否" }) }).first();
+    assert.match(await longRow.getAttribute("title") ?? "", /^十六个字的显示名称用来测截断否十六个字的显示名称用来测截断否：/);
     // A selected agent inside the history fold is in view after a reload.
     await page.goto(`${fixture.base}/p/${common.projectId}/sessions?session=${encodeURIComponent(`owned:${rowAgentId(9)}`)}`);
     await page.getByLabel("访问令牌").fill(common.token);
