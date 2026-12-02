@@ -24,7 +24,6 @@
 | `surface-muted` | 面板里的柔底色块：事实卡片、工具步骤、待办 | `#eee9e0` | `#232019` |
 | `surface-field` | 输入底、筛选标签（按钮不用灰色，DEC-051） | `#e1dbd0` | `#363330` |
 | `surface-selected` | 左栏和列表里悬停的行（选中的行用 `accent-soft`，DEC-051） | `#dcd4c8` | `#3c3833` |
-| `tab-track` | 旧的页签轨道，已不用：页签和分段控件的轨道是卡片色（菜单里是面板色），见下面 `surface-chosen` | `=surface-selected` | `=surface-sunken` |
 | `surface-chosen` | 分段控件里选中的一段（`bg-chosen`），带 `highlight-chosen` | `=surface-selected` | `#252d3d` |
 
 配色方案 B（Task a523f45e，由需求 Session 在 Task 294a4d38 的对照报告上选定）把上面的表面层次和线条拉开：浅色“卡片 / 面板”1.03→1.06、动态图连线 / 画布 1.38→1.58、深色 1.77→2.54，文字对比度最低 4.62:1。选中的位置除了 `accent-soft` 底，再加 3px 的 `accent` 边（`selected-edge` 工具类，选中的行、卡片、导航项）；蓝色提示条是柔底加 3px 蓝边；页签条的轨道比选中页签更深，选中页签有一圈细线。按钮颜色、状态色含义、布局、字体、间距和焦点框不变，没有新增绿色。
@@ -100,7 +99,7 @@
 ## 间距、尺寸与圆角
 
 - 间距只用 4、8、12、16、24、36（`space-1` 到 `space-9`）。工作面板外留 8，内容区左右留 36。
-- 外层栏 68px，内层栏 264px；按钮高 36px，紧凑控件 30px；图标按钮 36px、图标 20px（紧凑 32px、图标 16px）；可点范围就是画出来的方块（都高于 WCAG 2.5.8 的 24px），不向外扩，免得盖住紧挨着的按钮。
+- 外层栏 68px，内层栏 264px（工作空间 284px，`--sidebar-width-work`）；按钮高 36px，紧凑控件 30px；图标按钮 36px、图标 20px（紧凑 32px、图标 16px）；可点范围就是画出来的方块（都高于 WCAG 2.5.8 的 24px），不向外扩，免得盖住紧挨着的按钮。
 - 工作面板左上角 18px（`--radius-sheet`，`rounded-tl-(--radius-sheet)`），只用在这一处。
 - 圆角四档：行内代码 6px，控件与行 10px，卡片与弹层 14px，较大的容器 16px，对应 `rounded-sm`、`rounded-md`、`rounded-lg`、`rounded-xl`；标签 7px（`--radius-pill`，图形组件的 Chip 用它；页面里原有的标签仍是 10px，各页改用 Chip 时一起换）；小方格和图例色块 2px（`--radius-unit`），柱条顶部 3px（`--radius-bar`）；工作面板里列表行（今天的待办行、里程碑行）的悬停和选中底 12px（`--radius-row`，`rounded-row`）；分段控件的轨道同样 12px（`--radius-segmented` 取 `--radius-row`，`rounded-seg`）、选中的一段 9px（`--radius-segment-chosen`，`rounded-seg-item`）；图标块按尺寸取：36px 是 11px（`--radius-tile-large`，`rounded-tile-lg`），32px 是 10px（`rounded-md`），28px 是 9px（`--radius-tile-small`，`rounded-tile-sm`），由 `IconTile` 自己选；`rounded-full` 只用于头像、状态点、发送按钮，以及进度条、堆叠条和步骤圆点这些本来就是圆头的图形。不写 `rounded-[9px]` 这类方括号值，也不用 `rounded`、`rounded-2xl` 等 token 之外的档。字号、行高和圆角的字面量由 `style-budget.test.ts` 检查，确实需要的写进它的例外表并写明理由（#229 F6 之后为空）。
 

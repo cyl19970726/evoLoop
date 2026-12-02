@@ -25,7 +25,7 @@ import { ContextPanelColumn, ContextPanelProvider } from "../../shared/ui/Contex
 import { ContextRailProvider, ContextRailSlot } from "../../shared/ui/ContextRail";
 import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import {
-  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, rememberSpace, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
+  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, railWidths, rememberSpace, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
   type NavItem, type Space,
 } from "./spaces";
 import { serviceErrorCodes } from "../../shared/errorCodes";
@@ -171,8 +171,11 @@ export function AppShell(props: AppShellProps) {
           <ContextRail {...railProps} inDrawer />
         </SheetContent>
       </Sheet>
+      {/* The inner rail is 284px in 工作 and 264px elsewhere (railWidths), so the frame moves 20px when the space changes, as drawn. */}
       <div data-shell="frame" data-rail={compact ? "drawer" : railHidden ? "hidden" : "shown"}
-        className={cn("block compact:grid compact:min-h-dvh", railHidden ? "compact:grid-cols-[68px_minmax(0,1fr)]" : "compact:grid-cols-[68px_264px_minmax(0,1fr)]")}>
+        data-rail-width={compact || railHidden ? undefined : railWidths[space]}
+        className={cn("block compact:grid compact:min-h-dvh", railHidden ? "compact:grid-cols-[68px_minmax(0,1fr)]"
+          : space === "work" ? "compact:grid-cols-[68px_var(--sidebar-width-work)_minmax(0,1fr)]" : "compact:grid-cols-[68px_var(--sidebar-width)_minmax(0,1fr)]")}>
         {/* As drawn: 16px down, the 34px logo, the first space at 70px, spaces 6px apart (audit 〇-5). */}
         <nav data-ui="" data-shell="rail" aria-label="空间" className="shell-ground sticky top-0 hidden h-dvh flex-col items-center gap-1.5 pb-3 pt-4 compact:flex">
           <a href="/" aria-label="evoLoop 项目列表" className="mb-3.5 rounded-lg focus-visible:shadow-[var(--focus-ring)]"><Logo size={34} /></a>

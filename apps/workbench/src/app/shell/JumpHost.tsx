@@ -27,11 +27,12 @@ export function JumpButton({ className }: { className?: string }) {
   return <Button type="button" variant="ghost" size="inline" aria-label="跳到：按编号或 PR 号打开对象" aria-keyshortcuts="Control+K Meta+K" onClick={() => openJump()} data-jump-button=""
     className={cn("h-[38px] w-full justify-start gap-2 border border-border bg-transparent pl-2.5 pr-2 text-label font-normal text-muted-foreground hover:bg-raised hover:text-muted-foreground", className)}>
     <Icon name="search" size={16} /><span className="min-w-0 truncate">跳到任务、文档、智能体</span>
-    <kbd className="ml-auto rounded-sm border border-line-strong px-1.5 font-numeric text-caption leading-(--leading-tight) text-text-secondary">{jumpShortcutLabel()}</kbd>
+    <kbd className="ml-auto rounded-sm border border-line-strong px-1.5 py-px font-numeric text-caption leading-(--leading-body) text-text-secondary">{jumpShortcutLabel()}</kbd>
   </Button>;
 }
 
 /** The phone header's way in: the same box. */
 export function JumpIconButton() {
-  return <IconButton label="跳到：按编号或 PR 号打开对象" icon={<Icon name="search" size={20} />} aria-keyshortcuts="Control+K Meta+K" onClick={() => openJump()} />;
+  // 44px as MobileE draws the top bar's magnifier; the icon stays 20px.
+  return <IconButton label="跳到：按编号或 PR 号打开对象" icon={<Icon name="search" size={20} />} aria-keyshortcuts="Control+K Meta+K" onClick={() => openJump()} className="size-11" data-jump-phone="" />;
 }

@@ -19,7 +19,7 @@
 | Sheet | 窄屏导航、窄屏右栏 | 从边缘滑出，Escape 关闭并回到触发位置 |
 | DropdownMenu、Tooltip | 次要操作、补充说明 | 不把主要操作藏进菜单。菜单里要在几个值里选一个时用 `DropdownMenuSegmented` 和 `DropdownMenuSegment`：一条分段控件（样子同 Segmented，轨道是面板色），读作一组 `menuitemradio`，方向键移动、回车或空格选中，选后菜单关上（设置菜单的“外观”） |
 | Tabs | 同一对象的平级视图 | 少用；优先一条连续的内容流。画成分段控件（和 Segmented 同一个样子），选中的是 `data-state=active`；和 Segmented 一样按内容宽，页签多到放不下时那一条横向滚动 |
-| Segmented、SegmentedItem | 两三个平级视图或范围之间切换（统筹安排的“安排 / 动态”、任务的“未关闭 / 全部”） | 画稿的 `.seg`：轨道 12px 圆角、4px 内边距、卡片色（`ground="card"` 时是面板色，用在卡片和菜单里）；默认按内容宽、最宽不超过容器，放不下时横向滚动，每段不压缩；`fill` 时占满给它的宽度、各段等宽（设置菜单的外观、任务左栏）；每段 30px 高、13px 字，选中的一段 9px 圆角、`bg-chosen` 加顶边高光、600 字重。`selected` 按 `role` 读作 `aria-selected`（页签）、`aria-checked`（单选）或 `aria-pressed` |
+| Segmented、SegmentedItem | 两三个平级视图或范围之间切换（统筹安排的“安排 / 动态”、任务的“未关闭 / 全部”） | 画稿的 `.seg`：轨道 12px 圆角、4px 内边距、卡片色（`ground="card"` 时是面板色，用在卡片和菜单里）；默认按内容宽、最宽不超过容器，放不下时横向滚动，每段不压缩；`fill` 时占满给它的宽度、各段等宽（现在只有设置菜单的外观用它；智能体页的“动态 / 资料库”由页面自己写成撑满）；每段 30px 高、13px 字，选中的一段 9px 圆角、`bg-chosen` 加顶边高光、600 字重。`selected` 按 `role` 读作 `aria-selected`（页签）、`aria-checked`（单选）或 `aria-pressed` |
 | railGroupTitle | 内层栏里一组的小标题 | 画稿的 `.cap`（简报、系统层、业务层）：12px 灰字，上和左右 10px、下 2px。用在给这一组起名的元素上 |
 | cardSurface | 卡片 | 画稿的 `.box`：14px 圆角、卡片色、1px 线、深色下顶边高光。内边距和间距由页面自己给；今天页的简报卡和里程碑卡是 16px（`rounded-xl`） |
 | Table | 表格视图、版本差异 | 原生表格语义，表格内部横向滚动，行点击不吞掉单元格里的链接 |
