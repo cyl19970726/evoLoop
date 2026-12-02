@@ -175,9 +175,20 @@ export function timeline(name) {
       assistant("answer-url", "参考：https://example.com/docs/chat-panel?tab=long#section 和 https://github.com/cyl19970726/evoLoop/pull/516，详见 www.example.org。\n\n```sh\nnpm run build && npm run test:unit\n```", 7, "turn-3"),
       { ...assistant("answer-long", longReply.slice(0, longReply.indexOf("const c = comp") + "const c = comp".length), 5, "turn-4"), truncated: true });
   }
-  return { sessionKey: key, sessionTitle: agents[name].title, entries, pending: [], turns: process.env.FIXTURE_ROUND_SOURCES ? sourceRounds.filter(item => item.kind === "message" && item.role === "input").map(item => ({ id: item.turnId, state: "completed", startedAt: item.occurredAt, completedAt: item.occurredAt, origin: item.origin })) : [], nextCursor: null, messagesCursor: null,
+  // FIXTURE_ACTIVE_ROUND=1: a round still in progress (the drawing AgentE): a message, two files read, the reply so far between them in time, and a
+  // change still running. The page shows the reply first and the activity card under it, open; the right column lists the files read.
+  const activeRound = name === "dev" && process.env.FIXTURE_ACTIVE_ROUND === "1";
+  if (activeRound) entries.push(
+    message("m3", "把导航分区那一步做了：外层栏改成今天、工作、团队。", 6),
+    { ...tool("tool-read-1", "Read file", "Read file docs/frontend/core-layout-design.md", 5, "turn-5"), nativeKind: null },
+    assistant("answer-active", "收到。我先读设计说明和导航表，改完给你看改前改后的截图。", 4.5, "turn-5"),
+    { ...tool("tool-read-2", "Read file", "Read file apps/workbench/src/app/shell/spaces.ts", 4, "turn-5"), nativeKind: null },
+    { ...tool("tool-change", "File change", "Changed apps/workbench/src/app/shell/spaces.ts", 3, "turn-5", "running"), nativeKind: "fileChange", freshness: "live", durationMs: null });
+  const activeTurn = { id: "turn-5", state: "running", startedAt: at(6), completedAt: null,
+    origin: { kind: "message", id: "m3", taskId: null, taskRevisionId: null, initiatingActorId: actorId } };
+  return { sessionKey: key, sessionTitle: agents[name].title, entries, pending: [], turns: process.env.FIXTURE_ROUND_SOURCES ? sourceRounds.filter(item => item.kind === "message" && item.role === "input").map(item => ({ id: item.turnId, state: "completed", startedAt: item.occurredAt, completedAt: item.occurredAt, origin: item.origin })) : activeRound ? [activeTurn] : [], nextCursor: null, messagesCursor: null,
     observedAt: ago(1), partial: false, limitations: [], unsupportedKinds: [],
-    live: { cursor: "3", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null },
+    live: { cursor: "3", resetRequired: false, entries: [], turns: activeRound ? [activeTurn] : [], freshness: "live", limitations: [], activeTurnId: activeRound ? "turn-5" : null },
     capabilities: { history: true, live: true, originalToolDetail: false, reason: null } };
 }
 

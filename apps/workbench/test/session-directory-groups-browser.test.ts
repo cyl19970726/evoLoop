@@ -148,7 +148,7 @@ test("Session navigation retains order, pages and filters across selection, back
   await current.getByText("当前成员 51", { exact: true }).waitFor();
   assert.equal(await current.locator(".session-nav-item").count(), 51,
     "the Sessions root continues until all 51 current rows are loaded");
-  assert.deepEqual(await current.locator(".session-nav-class > span").allTextContents(),
+  assert.deepEqual(await current.locator(".session-nav-class [data-nav-caption]").allTextContents(),
     ["业务层", "系统层", "待归类 · 44"]);
   await current.locator(".session-nav-item").first().click();
   await page.waitForURL(/session=external%3Acurrent-0/);

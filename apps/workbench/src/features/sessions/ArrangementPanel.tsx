@@ -33,13 +33,15 @@ const riskLook: Record<RiskKind, { icon: IconName; tone: Tone }> = {
   no_acceptor: { icon: "shield", tone: "amber" }, stale_assignment: { icon: "cycle", tone: "amber" },
 };
 
-function Row({ target, icon, tone, title, detail, kind }: { target: string; icon: IconName; tone: Tone; title: ReactNode; detail?: ReactNode; kind: string }) {
-  return <li className="flex min-h-[46px] min-w-0 items-center gap-2.5 py-1" data-risk={kind}>
+/**
+ * One risk as the drawing writes it: the icon tile and one sentence. The evidence behind it (回看日已过 …, 截止于 …) is the row's hover hint and part of
+ * its link's name for a screen reader, so the reason is still one step away and the column keeps the drawing's single lines. The link is the hidden
+ * text's containing block, so the part past the cut end is clipped with it instead of widening the page.
+ */
+function Row({ target, icon, tone, title, detail, kind }: { target: string; icon: IconName; tone: Tone; title: string; detail?: string | undefined; kind: string }) {
+  return <li className="flex min-h-[46px] min-w-0 items-center gap-2.5 py-1" data-risk={kind} title={detail ? `${title}：${detail}` : title}>
     <IconTile icon={<Icon name={icon} size={16} />} tone={tone} size={32} />
-    <span className="flex min-w-0 flex-1 flex-col">
-      <a href={target} className={cn(link, "text-small text-foreground [overflow-wrap:anywhere]")}>{title}</a>
-      {detail && <span className={cn(muted, "[overflow-wrap:anywhere]")}>{detail}</span>}
-    </span>
+    <a href={target} className={cn(link, "relative min-w-0 flex-1 truncate text-small text-foreground")}>{title}{detail && <span className="sr-only" data-risk-detail="">，{detail}</span>}</a>
   </li>;
 }
 
@@ -81,7 +83,8 @@ export function ArrangementPanel({ projectId, board, reads, from, directoryCompl
   const near = milestones.state === "ready" ? milestones.rows.slice(0, 3) : [];
   const avatar = (row: Arrangement["rows"][number], size: number) => { const look = agentLook(row.session, duties.toneOf);
     return <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(status.statusOf(row.session).kind)} ground="card" size={size} />; };
-  return <ContextPanelContent>
+  // The drawing's TeamE column is 300px wide.
+  return <ContextPanelContent defaultWidth={300}>
     <div className="arrangement-panel flex flex-col gap-3">
       {reads.stale && <Notice tone="waiting" title={staleLabel}>重新读取失败，下面沿用上次读回的记录。</Notice>}
       <Box title="冲突与风险" icon="warning" count={tasksShown ? listed : undefined}>
@@ -100,9 +103,9 @@ export function ArrangementPanel({ projectId, board, reads, from, directoryCompl
       <Box title="快到期的里程碑" icon="flag">
         {milestones.state === "loading" ? text("正在读取里程碑。") : milestones.state === "failed" ? text(`里程碑没有读到（${milestones.error}），不代表没有。`)
           : near.length ? <ul className="m-0 flex list-none flex-col p-0">{near.map(row => <li key={row.id} data-near-milestone="">
-            <a href={milestoneDetailHref(projectId, row.id)} className="flex min-h-[46px] min-w-0 items-center gap-2.5 rounded-lg py-1 outline-none hover:bg-selected focus-visible:shadow-[var(--focus-ring)]">
-              <span className="w-12 shrink-0 font-numeric text-heading font-semibold leading-(--leading-tight) tabular-nums text-foreground" title={row.date.title}>{row.date.text}</span>
-              <span className="min-w-0 flex-1 text-small text-foreground [overflow-wrap:anywhere]">{row.name}</span>
+            <a href={milestoneDetailHref(projectId, row.id)} className="flex min-h-[46px] min-w-0 items-center gap-2.5 rounded-row py-1 outline-none hover:bg-selected focus-visible:shadow-[var(--focus-ring)]">
+              <span className="w-12 shrink-0 font-numeric text-date font-semibold leading-(--leading-tight) tabular-nums text-foreground" title={row.date.title}>{row.date.text}</span>
+              <span className="min-w-0 flex-1 text-label text-foreground [overflow-wrap:anywhere]">{row.name}</span>
               <span className={cn("shrink-0 whitespace-nowrap text-caption", row.when.chip?.overdue ? "text-warning" : "text-muted-foreground")}>{row.when.text.replace(/^还有 /, "")}</span>
             </a></li>)}</ul>
             : text("没有带到期日、还在推进的里程碑。")}
