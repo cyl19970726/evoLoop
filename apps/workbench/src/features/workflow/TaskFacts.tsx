@@ -7,7 +7,7 @@ import React from "react";
 import type { TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { useQueries } from "@tanstack/react-query";
-import { Button, CollapsibleRow, ErrorState, Icon, IconTile, ListRow, LoadingState, Meter, Notice, StatusTag, cn, type IconName, type Tone } from "@evoloop/ui";
+import { Button, CollapsibleRow, ErrorState, Icon, IconTile, ListRow, LoadingState, Meter, Notice, StatusTag, cardSurface, cn, type IconName, type Tone } from "@evoloop/ui";
 import { ApiError, api, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { deliveryTarget } from "../../shared/deliveryPresentation";
@@ -33,9 +33,9 @@ import { useStages } from "./journeyRead";
 
 const documentKinds: Record<string, string> = { issue: "问题", spec: "规范", discussion: "讨论", report: "报告", organization_review: "组织复盘", task: "任务正文" };
 
-// The cards of the right column (docs/frontend/visual-language-design.md 表面; the same card as the agent's right column): 14px corners, a 1px line,
-// the raised surface, and a small heading with its icon.
-const card = "flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-raised p-3.5";
+// The cards of the right column (docs/frontend/visual-language-design.md 表面; the same card as the agent's right column): `cardSurface`
+// (14px corners, the card colour, a 1px line and the dark top highlight), plus a small heading with its icon.
+const card = cn(cardSurface, "flex min-w-0 flex-col gap-2.5 p-3.5");
 const cardHeading = "flex min-w-0 items-center gap-1.5 text-label font-semibold text-text-secondary";
 
 function FactsSection({ title, icon, children, label, className }: { title: string; icon: IconName; children: React.ReactNode; label?: string; className?: string }) {

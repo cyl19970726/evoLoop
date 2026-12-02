@@ -158,7 +158,7 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
     await page.getByRole("combobox", { name: "任务状态筛选" }).waitFor({ state: "detached" });
     assert.equal(await select.isDisabled(), false);
     // The same for the search: words in it keep it open, closing clears them.
-    await page.getByRole("button", { name: "展开搜索" }).click();
+    await page.getByRole("button", { name: "搜索", exact: true }).click();
     await page.getByRole("searchbox", { name: "搜索任务" }).fill("右栏");
     await page.waitForFunction(() => location.search.includes("q="));
     await page.getByRole("button", { name: "清除搜索并收起" }).click();
@@ -184,9 +184,9 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
     await sort.selectOption("default");
     await page.waitForFunction(() => !location.search.includes("sort="));
     assert.equal(await sort.count(), 1, "put back to the default, the selects stay");
-    await page.getByRole("button", { name: "收起筛选与排序" }).click();
+    await page.getByRole("button", { name: "筛选与排序", exact: true }).click();
     await sort.waitFor({ state: "detached" });
-    await page.getByRole("button", { name: "收起搜索" }).click();
+    await page.getByRole("button", { name: "搜索", exact: true }).click();
     await search.waitFor({ state: "detached" });
     await page.context().close();
   }

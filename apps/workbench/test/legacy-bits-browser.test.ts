@@ -83,7 +83,7 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
         value = { projectId, sessionKey: `owned:${sessionId}`, displayName: "文档助手", version: 1, updatedAt: stamp };
       // An agent is named from its directory record (agentDisplayName), with the registered name.
       else if (url.pathname === `${p}/session-work/${encodeURIComponent(`owned:${sessionId}`)}`)
-        value = { session: { key: `owned:${sessionId}`, kind: "owned", title: "文档职责", roles: [], profile: { displayName: "文档助手" } }, observationCursor: "0", currentWork: null };
+        value = { session: { key: `owned:${sessionId}`, kind: "owned", target: { kind: "owned", sessionId }, title: "文档职责", roles: [], profile: { displayName: "文档助手" } }, observationCursor: "0", currentWork: null };
       else if (url.pathname.endsWith("/profile")) { status = 404; value = { message: "未登记" }; }
       else if (url.pathname === `${p}/discussions`) { if (!refused("discussions")) value = page([discussion]); }
       else if (url.pathname === `${p}/discussions/${discussionId}`) value = discussion;
@@ -143,7 +143,9 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
   const taskPage = pageBrowser.locator(`[data-page-key="task:${taskId}:::"]`);
 
   // 当前工作: the Markdown text on tokens (no old wrapper), the collaboration thread read in words.
-  const markdown = taskPage.locator(".markdown-body").first();
+  // Scoped to the body section itself (`data-task-body`): 完成条件 now renders its own acceptance text as Markdown
+  // too (tasks.md), so an unscoped `.markdown-body` picks up two and `.first()` no longer reaches 正文's.
+  const markdown = taskPage.locator("[data-task-body] .markdown-body").first();
   await markdown.getByRole("heading", { name: "背景" }).waitFor();
   assert.equal(await markdown.evaluate(element => !!element.closest("[data-legacy]")), false, "the task text is not old markup");
   assert.equal(await markdown.locator("blockquote").evaluate(element => getComputedStyle(element).borderLeftStyle), "solid");

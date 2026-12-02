@@ -438,7 +438,7 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   const viewerCenter = viewer.locator(`[data-task-page="${taskA}"]`);
   await viewerCenter.getByRole("tab", { name: /^任务操作/ }).click();
   const actions = viewerCenter.getByRole("tabpanel").filter({ visible: true });
-  await actions.getByText(/另有 \d+ 项操作需要写入或审阅权限/).waitFor();
+  await actions.getByText(/另有 \d+ 项操作需要任务写入或任务决定权限/).waitFor();
   assert.equal(await actions.locator("form").count(), 0);
   assert.equal(await actions.getByText("取消任务", { exact: true }).count(), 0);
   await actions.getByText("本次定时任务").waitFor();

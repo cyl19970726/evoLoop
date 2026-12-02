@@ -264,7 +264,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         </CentreSection>}
         <TaskConditions id={`${panelId("overview")}-acceptance`} projectId={projectId} detail={detail} note={acceptanceNote} actorId={context.principal.actorId} />
         <TaskAfterClose id={`${panelId("overview")}-after`} projectId={projectId} taskId={id} closed={detail.task.state === "done" || detail.task.state === "cancelled"} />
-        <CentreSection id={`${panelId("overview")}-body`} icon="document" title="正文"
+        <CentreSection id={`${panelId("overview")}-body`} icon="document" title="正文" data-task-body=""
           meta={panel ? <Button variant="link" className="text-label" onClick={openContent}>在右栏核对固定原件</Button>
             : <a className="text-label text-primary hover:underline" href={href(projectId, "document", detail.task.contentDocumentId, detail.task.contentRevisionId)}>阅读固定原件</a>}>
           <MarkdownBody source={detail.task.content} identity={`task-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks />

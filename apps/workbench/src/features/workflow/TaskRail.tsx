@@ -6,7 +6,7 @@
 import React from "react";
 import type { Task } from "@evoloop/contracts";
 import { ListFilter } from "lucide-react";
-import { Button, Chip, CollapsibleRow, EmptyState, ErrorState, Icon, IconButton, Input, ListRow, LoadingState, Notice, RefreshingIndicator, Select, cn } from "@evoloop/ui";
+import { Button, Chip, CollapsibleRow, EmptyState, ErrorState, Icon, IconButton, Input, ListRow, LoadingState, Notice, RefreshingIndicator, Segmented, SegmentedItem, Select, cn, railGroupTitle } from "@evoloop/ui";
 import type { Duties } from "../../shared/duties";
 import { rowStatus } from "../../shared/taskStatus";
 import { cognitionSummary } from "../../shared/workStatusPresentation";
@@ -115,7 +115,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     const selected = task.id === selectedId;
     return <li key={task.id} data-task-id={task.id}>
       {/* An unselected row's title stays the secondary colour, full colour only for the one open (design drawing WorkE). */}
-      <ListRow href={linkFor(task.id)} selected={selected} title={<span title={title} className={cn(!selected && "text-muted-foreground")}>{title}</span>}
+      <ListRow href={linkFor(task.id)} selected={selected} className="rounded-row" title={<span title={title} className={cn(!selected && "text-muted-foreground")}>{title}</span>}
         leading={<span title={routine ? "例行" : status.label} className={cn("flex", glyph.className)}><Icon name={routine ? "cycle" : glyph.icon} size={16} strokeWidth={2.4} label={routine ? "例行" : status.label} /></span>}
         meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
           {mark?.kind === "attention" && <Chip tone={mark.text === "等你验收" ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
@@ -133,10 +133,11 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
       {/* The name 任务列表 is the section's (inner navigation) and the region's label; the visible line says how many, not the name again. */}
       <h2 className="flex-1 text-label font-semibold text-foreground"><span className="sr-only">任务列表 · </span>{list.loading ? "读取中…" : `${list.visible.length} 项`}</h2>
       {list.checking && <RefreshingIndicator label="正在核对" />}
-      {/* Closing either one also puts it back to its default (the label says so), so nothing stays on behind a closed control. */}
-      <IconButton compact label={searchOpen ? view.query ? "清除搜索并收起" : "收起搜索" : "展开搜索"} aria-expanded={searchOpen} data-rail-tool="search" icon={<Icon name="search" size={15} />}
+      {/* The name says what the button is; open/closed is aria-expanded's job, not said twice (B29). A name that changes the result
+          ("清除…并收起") stays, since that is a different action, not just the same toggle worded differently. */}
+      <IconButton compact label={searchOpen && view.query ? "清除搜索并收起" : "搜索"} aria-expanded={searchOpen} data-rail-tool="search" icon={<Icon name="search" size={15} />}
         className={cn(searchOpen && "text-foreground")} onClick={() => { if (view.query) onView({ query: "" }); focusSearch.current = !searchOpen; setSearchShown(!searchOpen); }} />
-      <IconButton compact label={moreOpen ? narrowed ? "清除筛选与排序并收起" : "收起筛选与排序" : "筛选与排序"} aria-expanded={moreOpen} data-rail-tool="filters" icon={<ListFilter size={15} strokeWidth={1.7} />}
+      <IconButton compact label={moreOpen && narrowed ? "清除筛选与排序并收起" : "筛选与排序"} aria-expanded={moreOpen} data-rail-tool="filters" icon={<ListFilter size={15} strokeWidth={1.7} />}
         className={cn(moreOpen && "text-foreground")} onClick={() => {
           // Going back to 未完成 from another state would bring a phase or milestone left in the address into force without a word (they are
           // ignored while another state is chosen, and the rail has no mark for a phase): clear them with it, as the state select itself does.
@@ -149,13 +150,12 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     {searchOpen && <Input type="search" aria-label="搜索任务" placeholder="搜索标题或负责职责…" value={view.query} autoFocus={focusSearch.current} onChange={event => onView({ query: event.target.value })} className="h-8 text-label max-compact:text-body" />}
     {/* 任务范围 as a segmented control (the drawing's `.seg`): 未关闭/全部 (`state`); a more specific state is chosen
         below, and 我的承接 (`scope=mine`) moved into 筛选与排序 (design drawing WorkE). */}
-    <div role="group" aria-label="任务范围" className="grid grid-cols-2 gap-1 rounded-lg bg-field p-1">
-      {(["open", "all"] as const).map(filter => <Button key={filter} size="compact" variant="ghost" aria-pressed={view.filter === filter}
-        className={cn("h-7 gap-1.5 rounded-md font-normal text-text-secondary", view.filter === filter && "bg-accent font-semibold text-foreground hover:bg-accent")}
+    <Segmented role="group" aria-label="任务范围">
+      {(["open", "all"] as const).map(filter => <SegmentedItem key={filter} selected={view.filter === filter}
         onClick={() => onView({ filter, phase: "", milestone: "" })}>
         {filter === "open" ? "未关闭" : "全部"}
-      </Button>)}
-    </div>
+      </SegmentedItem>)}
+    </Segmented>
     {/* A visible caption (the drawing's `label.cap`); the select itself already carries the accessible name. */}
     <span aria-hidden="true" className="px-1 text-caption text-muted-foreground">里程碑</span>
     <MilestoneSelect view={view} onView={onView} milestone={milestone} milestones={milestones} />
@@ -185,7 +185,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
         action={<Button size="compact" onClick={list.reread}>重新读取</Button>} />}
       {primary.length > 0 && <ul aria-label={primaryKind === "unclassified" ? "已载入任务" : "业务工作"} className="flex flex-col gap-0.5">{primary.map(task => row(task))}</ul>}
       {unknown.length > 0 && <div className="mt-2 flex flex-col gap-0.5">
-        <h3 className="px-3 text-caption font-medium text-muted-foreground">来源与状态待核对 · {unknown.length}</h3>
+        <h3 className={railGroupTitle}>来源与状态待核对 · {unknown.length}</h3>
         <ul className="flex flex-col gap-0.5">{unknown.map(task => row(task))}</ul>
       </div>}
       {cognition.length > 0 && <CollapsibleRow className="mt-2 px-3" summary={`判断与接续记录 · ${cognition.length}`}>

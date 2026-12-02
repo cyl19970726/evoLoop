@@ -171,7 +171,7 @@ test("the 全部 range pages honestly, search reaches every open task, and close
   await main.getByText("未完成 42 项，已全部列出", { exact: true }).waitFor({ timeout: 8000 });
   assert.equal(await main.getByText(/历史任务/).count(), 0, "closed and cancelled tasks are not in 未完成");
   // A task found by its title although the Task pages reach it only after the closed ones.
-  await page.getByRole("button", { name: "展开搜索" }).click(); // the search field opens from the rail's tools row
+  await page.getByRole("button", { name: "搜索", exact: true }).click(); // the search field opens from the rail's tools row
   await page.getByRole("searchbox", { name: "搜索任务" }).fill("ready-40");
   await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 1);
   await page.getByRole("searchbox", { name: "搜索任务" }).fill("");

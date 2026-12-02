@@ -205,7 +205,9 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   assert.equal(await rightPane.getByText("甲任务的固定正文。").count(), 0);
   const taskBFacts = rightPane.locator(`[data-task-facts="${taskB}"]`);
   await taskBFacts.getByText("状态与对账阶段").waitFor();
-  assert.equal(await rightPane.getByRole("tab", { name: "信息" }).getAttribute("aria-selected"), "true", "B starts at its own information");
+  // A's closed tab leaves no other tab open, so the head goes back to its quiet row (信息 as plain text, not a tab) rather than a one-tab strip.
+  assert.equal(await rightPane.locator('[role="tablist"]').count(), 0, "no tabs left open once A's object is gone");
+  assert.equal(await rightPane.getByText("信息", { exact: true }).isVisible(), true, "B starts at its own information");
   await shoot("task-switch-clears-old-right-pane-1440");
   await taskBFacts.getByRole("link", { name: "进入对话" }).click();
   await page.getByRole("heading", { name: agentTitle }).waitFor();
@@ -214,7 +216,7 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   assert.equal(await rightPane.getByRole("tab", { name: "主正文" }).count(), 0, "the return does not resurrect A's object");
   assert.equal(await rightPane.getByText("甲任务的固定正文。").count(), 0);
   await taskBFacts.waitFor();
-  assert.equal(await rightPane.getByRole("tab", { name: "信息" }).getAttribute("aria-selected"), "true");
+  assert.equal(await rightPane.locator('[role="tablist"]').count(), 0, "still no tabs: A's object did not come back");
 
   // 4. The task table's right column → agent → back to the table with the same row.
   const table = `/p/${projectId}/work?state=all&selected=${taskA}`;
