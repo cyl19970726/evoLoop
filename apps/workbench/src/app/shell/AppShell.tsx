@@ -16,6 +16,8 @@ import { JumpButton, JumpHost, JumpIconButton } from "./JumpHost";
 import { SessionNavigation, emptySessionNavigationState, type SessionNavigationState } from "../../features/sessions/SessionNavigation";
 import { TeamNowCard } from "../../features/sessions/TeamNowCard";
 import { TodayRail } from "../../features/overview/TodayRail";
+import { useBriefParam, useTodayKey } from "../../features/overview/briefReads";
+import { dotDate, weekdayOf } from "../../features/overview/todayPresentation";
 import { reviewDueCount, useDuties } from "../../shared/duties";
 import { openTaskCountLabel, openTaskCountText, useOpenTaskCount } from "../../features/workflow/openTaskCount";
 import { useVersion, versionAnchor, versionLine } from "../../features/settings/VersionSection";
@@ -76,6 +78,9 @@ export function AppShell(props: AppShellProps) {
   const path = React.useSyncExternalStore(onAddressChange, currentPath, currentPath);
   React.useEffect(() => { rememberSpace(store, actor, projectId, parseRoute(path), path); }, [store, actor, projectId, path]);
   const title = pageLabel(route);
+  // 今天 itself, not a brief being read on it: the top bar carries the day as the drawing writes it.
+  const briefOpen = useBriefParam() !== null;
+  const todayPage = route.section === "overview" && !briefOpen;
   React.useEffect(() => { document.title = `${title} · ${props.projectTitle || "evoLoop"}`; }, [title, props.projectTitle]);
   // On a phone the top bar already names the page. A page title that says exactly the same (任务 / 过程文档 / 日程 …) is marked, and shown to screen readers only below 760px
   // (the `max-compact:` class on <main>); a title that says more (a task's name) stays. Wide screens have no top bar and keep every title (task 4f6c948f).
@@ -149,9 +154,12 @@ export function AppShell(props: AppShellProps) {
         {window.location.port === "5181" ? "开发测试预览 · 模拟数据 · 尚未发布" : "开发预览 · 连接现有数据 · 尚未发布"}</div>}
       {/* One tree for every width, switched by CSS at 760px: crossing it restyles the frame in the same frame as the
           viewport change and never remounts the pages (their state and drafts stay). */}
-      <header data-ui="" data-shell="mobile-header" className="sticky top-0 z-30 flex h-12 items-center gap-2 border-b border-border bg-sunken/95 pl-2 pr-12 backdrop-blur compact:hidden">
-        <IconButton ref={menuButton} label="打开项目导航" icon={<Menu size={19} strokeWidth={1.7} />} onClick={() => setDrawer(true)} />
-        <span className="min-w-0 flex-1 truncate text-heading font-semibold leading-(--leading-tight)" title={props.projectTitle ? `${title} · ${props.projectTitle}` : title}>{title}</span>
+      {/* The phone's top bar (the drawing MobileE): 56px on the panel colour with a line under it. On 今天 the title is the drawing's one line,
+          今天 11.10 周二; elsewhere the page's name. The menu key (the drawer with the sections), the magnifier (跳到) and the right column's key stay. */}
+      <header data-ui="" data-shell="mobile-header" className="sticky top-0 z-30 flex h-[57px] items-center gap-1.5 border-b border-border bg-background/95 pl-1.5 pr-12 backdrop-blur compact:hidden">
+        <IconButton ref={menuButton} label="打开项目导航" icon={<Menu size={20} strokeWidth={1.7} />} onClick={() => setDrawer(true)} />
+        {todayPage ? <MobileTodayTitle title={props.projectTitle ? `${title} · ${props.projectTitle}` : title} />
+          : <span className="min-w-0 flex-1 truncate text-heading font-semibold leading-(--leading-tight)" title={props.projectTitle ? `${title} · ${props.projectTitle}` : title}>{title}</span>}
         <JumpIconButton />
       </header>
       <JumpHost token={props.token} projectId={projectId} />
@@ -165,8 +173,9 @@ export function AppShell(props: AppShellProps) {
       </Sheet>
       <div data-shell="frame" data-rail={compact ? "drawer" : railHidden ? "hidden" : "shown"}
         className={cn("block compact:grid compact:min-h-dvh", railHidden ? "compact:grid-cols-[68px_minmax(0,1fr)]" : "compact:grid-cols-[68px_264px_minmax(0,1fr)]")}>
-        <nav data-ui="" data-shell="rail" aria-label="空间" className="shell-ground sticky top-0 hidden h-dvh flex-col items-center gap-2 py-4 compact:flex">
-          <a href="/" aria-label="evoLoop 项目列表" className="mb-4 rounded-lg focus-visible:shadow-[var(--focus-ring)]"><Logo size={34} /></a>
+        {/* As drawn: 16px down, the 34px logo, the first space at 70px, spaces 6px apart (audit 〇-5). */}
+        <nav data-ui="" data-shell="rail" aria-label="空间" className="shell-ground sticky top-0 hidden h-dvh flex-col items-center gap-1.5 pb-3 pt-4 compact:flex">
+          <a href="/" aria-label="evoLoop 项目列表" className="mb-3.5 rounded-lg focus-visible:shadow-[var(--focus-ring)]"><Logo size={34} /></a>
           {spaces.map(target => <RailLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={space === target}
             icon={<Icon name={target} size={22} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
           <div className="mt-auto flex flex-col items-center gap-2">
@@ -185,10 +194,20 @@ export function AppShell(props: AppShellProps) {
       <nav data-ui="" data-shell="tabs" aria-label="空间" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-sunken pb-[env(safe-area-inset-bottom)] compact:hidden">
         {spaces.map(target => <TabLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={space === target}
           icon={<Icon name={target} size={22} filled={space === target} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
-        <AccountMenu {...props} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="flex-col gap-0.5 rounded-none py-2 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"><Icon name="person" size={22} />我的</Button>} />
+        <AccountMenu {...props} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="h-17 flex-col gap-[3px] rounded-none text-tab font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"><Icon name="person" size={22} />我的</Button>} />
       </nav>
     </div>
   </ContextPanelProvider></ContextRailProvider>;
+}
+
+/** The phone's top bar on 今天: 今天, the date in the narrow blue numerals, the weekday in small grey (MobileE's header). */
+function MobileTodayTitle({ title }: { title: string }) {
+  const key = useTodayKey();
+  return <span className="flex min-w-0 flex-1 items-baseline gap-2.5 overflow-hidden whitespace-nowrap" title={title} data-mobile-today={key}>
+    <span className="text-heading font-semibold leading-(--leading-tight)">今天</span>
+    <span className="font-numeric text-heading font-medium leading-(--leading-tight) tabular-nums text-running">{dotDate(key)}</span>
+    <span className="text-caption text-muted-foreground">{weekdayOf(key)}</span>
+  </span>;
 }
 
 /** What the count beside 今天 means, for a screen reader and the tooltip: the number alone would read as part of the name. */
@@ -204,7 +223,7 @@ function SpaceCount({ count, label, className, variant }: { count: number | null
 /** A space on the outer rail. The space the reader is in is the drawings' inverted tile: the text colour as a solid ground, the shell colour on it. */
 function RailLink({ href: target, label, selected, icon, count = 0, countLabel }: SpaceLinkProps) {
   return <a href={target} aria-current={selected ? "page" : undefined} data-rail-space=""
-    className={cn("relative flex h-14 w-[52px] flex-col items-center justify-center gap-[3px] rounded-lg text-caption outline-none transition-[background-color,color,transform] duration-150 active:scale-95 motion-reduce:active:scale-100 focus-visible:shadow-[var(--focus-ring)]",
+    className={cn("relative flex h-14 w-[52px] flex-col items-center justify-center gap-[3px] rounded-lg text-tab outline-none transition-[background-color,color,transform] duration-150 active:scale-95 motion-reduce:active:scale-100 focus-visible:shadow-[var(--focus-ring)]",
       selected ? "bg-ink font-semibold text-on-ink" : "text-muted-foreground hover:bg-selected-on-shell hover:text-foreground")}>
     {icon}{label}
     {count !== 0 && <SpaceCount count={count} label={countLabel} variant="badge" className="absolute -right-0.5 top-0 flex" />}
@@ -214,7 +233,7 @@ function RailLink({ href: target, label, selected, icon, count = 0, countLabel }
 /** A space on the phone's tab bar. The one the reader is in has the drawings' short glowing blue bar at its top and bright, heavier words. */
 function TabLink({ href: target, label, selected, icon, count = 0, countLabel }: SpaceLinkProps) {
   return <a href={target} aria-current={selected ? "page" : undefined} data-tab-space=""
-    className={cn("relative flex flex-col items-center justify-center gap-[3px] py-2 text-caption outline-none focus-visible:shadow-[var(--focus-ring)]",
+    className={cn("relative flex h-17 flex-col items-center justify-center gap-[3px] text-tab outline-none focus-visible:shadow-[var(--focus-ring)]",
       selected ? "font-semibold text-foreground before:absolute before:left-1/2 before:top-0 before:h-[3px] before:w-7 before:-translate-x-1/2 before:rounded-b-(--radius-bar) before:bg-running before:shadow-[0_0_10px_color-mix(in_srgb,var(--running)_70%,transparent)] before:content-['']"
         : "text-muted-foreground hover:text-foreground")}>
     {icon}{label}
@@ -234,14 +253,15 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
   const due = space === "team" && duties.roles ? reviewDueCount(duties.roles, Date.now()) : 0;
   const hints: SectionHints = due ? { roles: { text: `${due} 个待回看`, label: `${due} 项职责的试行已过回看日${duties.stale ? "（上次读回，当前待核对）" : ""}` } } : {};
   const sections = <SectionList items={spaceNavigation[space]} route={route} projectId={projectId} onNavigate={props.onNavigate} present={props.presentSections} counts={counts} hints={hints} />;
-  // 今天 has one page and no sections: its rail lists 今天 (with the count it carries) and the briefs by day.
-  const waiting = props.inboxCount === null ? null : props.inboxCount + props.receiptCount;
+  // 今天 has one page and no sections: its rail lists 今天 and the briefs by day.
   const scrolls = cn("flex-1", !inDrawer && "min-h-0 overflow-y-auto");
   const selectedSession = route.session ? route.session.includes(":") ? route.session : `owned:${route.session}` : undefined;
   // On the wide frame the object list scrolls inside the rail; in the drawer the whole drawer scrolls.
-  return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pb-3 pl-1 pr-3 pt-3.5", inDrawer ? "min-h-full pl-3" : "h-full")}>
-    <div data-ui="">
-      <a href="/" onClick={props.onNavigate} data-project-switch="" className="mb-2 flex items-center gap-2.5 rounded-lg border border-border bg-raised px-3 py-2.5 shadow-[var(--highlight-top)] transition-colors duration-150 hover:border-line-strong focus-visible:shadow-[var(--focus-ring)] outline-none">
+  // As drawn: 16px down, 8px in from the outer rail, 12px from the panel and the foot (audit 〇-7).
+  return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pb-3 pl-2 pr-3 pt-4", inDrawer ? "min-h-full pl-3" : "h-full")}>
+    {/* The switcher, then (on 今天) the 跳到 box, 8px apart and 8px above what follows (the drawings' rail gap). */}
+    <div data-ui="" className="mb-1.5 flex flex-col gap-2">
+      <a href="/" onClick={props.onNavigate} data-project-switch="" className="flex items-center gap-2.5 rounded-lg border border-border bg-raised px-3 py-2.5 shadow-card transition-colors duration-150 hover:border-line-strong focus-visible:shadow-[var(--focus-ring)] outline-none">
         <IconTile tone="blue" size={32} data-project-mark="" icon={<span className="font-semibold">{projectInitial(props.projectTitle)}</span>} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-figure font-semibold leading-(--leading-tight)" title={props.projectTitle}>{props.projectTitle || "正在读取项目…"}</span>
@@ -249,8 +269,9 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
         </span>
         <Icon name="chevrons-vertical" size={16} className="text-muted-foreground" />
       </a>
-      {/* 跳到 (Task 5eb93990): an id, an id prefix or a PR number opens the object; ⌘K / Ctrl+K opens the same box anywhere. */}
-      <JumpButton className="mb-2" />
+      {/* 跳到 (Task 5eb93990): an id, an id prefix or a PR number opens the object. As drawn it is in 今天's rail only; ⌘K / Ctrl+K and the
+          phone header's magnifier open the same box from every space. */}
+      {space === "today" && <JumpButton />}
     </div>
     {/* Each space lists its sections, then the objects of the section on screen: under 统筹安排 and in an agent's
         conversation that is the agent directory, elsewhere the list the page itself supplies. */}
@@ -261,12 +282,12 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
           onNavigate={props.onNavigate} state={props.sessionState} onState={props.onSessionState} />
       </div>
       : <nav data-ui="" aria-label={space === "today" ? "今天与简报" : `${spaceLabels[space]}分区`} className={scrolls}>
-        {space === "today" ? <TodayRail projectId={projectId} onToday={spaceOf(route) === "today"} onNavigate={props.onNavigate}
-          count={waiting !== 0 ? <SpaceCount count={waiting} label={waitingLabel(waiting)} className="flex shrink-0" /> : undefined} /> : sections}
+        {/* The 今天 row carries no count (inventory A9): the badge on 今天 in the outer rail says it on every page. */}
+        {space === "today" ? <TodayRail projectId={projectId} onToday={spaceOf(route) === "today"} onNavigate={props.onNavigate} /> : sections}
         {(inDrawer || !compact) && <ContextRailSlot className="mt-3 empty:hidden" onNavigate={props.onNavigate} />}
       </nav>}
     {/* 今天's rail ends with 团队现在: who runs and whether anyone waits for the reader, leading to 统筹安排. */}
-    {space === "today" && <div data-ui="" className="pl-2 pt-2"><TeamNowCard projectId={projectId} token={props.token} onNavigate={props.onNavigate} /></div>}
+    {space === "today" && <div data-ui="" className="pt-2"><TeamNowCard projectId={projectId} token={props.token} onNavigate={props.onNavigate} /></div>}
     <div data-ui="" data-account-row="" className="mt-2 flex items-center gap-2.5 border-t border-border pl-2 pt-3" title={`${props.actor}，${permissionText(props.permissions)}`}>
       <PersonAvatar name={props.actor} self size={34} />
       <span className="flex min-w-0 flex-1 flex-col">
@@ -292,7 +313,7 @@ function NavLink({ item, route, projectId, onNavigate, count, hint }: { item: Na
   const totalId = React.useId();
   const total = count?.text !== undefined ? count : undefined;
   return <a href={href(projectId, item.section)} onClick={onNavigate} aria-current={current ? "page" : undefined} aria-describedby={total ? totalId : undefined}
-    className={cn("selected-mark flex items-center gap-2.5 rounded-md px-3 py-2 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
+    className={cn("selected-mark flex h-[38px] items-center gap-2.5 rounded-md px-2.5 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
       current && "bg-accent font-semibold text-foreground hover:bg-accent")}>
     {item.icon && <Icon name={item.icon} size={20} filled={current} className="shrink-0" data-section-icon={item.section} />}
     <span className="min-w-0 flex-1 truncate">{item.label}</span>
@@ -357,12 +378,22 @@ function RuntimeReading({ projectId }: { projectId: string }) {
     {reading.tone && <StatusDot tone={reading.tone} />}{reading.text}</span>;
 }
 
+/** The menu's version line: "00000000 · 构建 11-09 11:00" in the reader's time; unread and unregistered are said as the settings page says them. */
+export function menuVersionLine(read: Parameters<typeof versionLine>[0]): string {
+  const built = read.data?.builtAt ? new Date(read.data.builtAt) : null;
+  if (read.isPending || read.isError || !read.data?.commit || !built || Number.isNaN(built.getTime())) return versionLine(read);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${read.data.commit.slice(0, 8)} · 构建 ${two(built.getMonth() + 1)}-${two(built.getDate())} ${two(built.getHours())}:${two(built.getMinutes())}`;
+}
+
 /** 线上版本 in the settings menu: the commit and build time at the end of the row; it opens the section of 项目设置 with the rest. Read when the menu opens. */
 function VersionItem({ projectId }: { projectId: string }) {
   const version = useVersion(projectId);
   return <DropdownMenuItem data-menu-version="" className={menuRow} onSelect={() => navigate(`${href(projectId, "settings")}#${versionAnchor}`)}>
     {menuTile("tag", "amber")}<span className="shrink-0" data-menu-label="">线上版本</span>
-    <span className={cn(menuEnd, "font-numeric leading-(--leading-tight) tabular-nums [overflow-wrap:anywhere]")}>{versionLine(version)}</span>
+    {/* One line as drawn (audit 五-5): the build day and time in the reader's own time, as every other time on the workbench, without the
+        year, which fits the 300px menu; the whole UTC line is the hint, and 项目设置 › 线上版本 has all of it. */}
+    <span className={cn(menuEnd, "truncate whitespace-nowrap font-numeric tabular-nums")} title={versionLine(version)} data-menu-version-line="">{menuVersionLine(version)}</span>
   </DropdownMenuItem>;
 }
 
@@ -374,13 +405,16 @@ function AccountMenu({ route, projectId, projectTitle, actor, permissions, logou
   const go = (section: Section) => navigate(href(projectId, section));
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-    <DropdownMenuContent align="end" side="top" className="w-[300px] max-w-[calc(100vw-16px)]" data-settings-menu="">
-      <DropdownMenuLabel className="flex items-center gap-2.5 px-2 py-2.5 text-text-secondary" data-menu-head="">
+    {/* As drawn (SettingsE): 16px corners, a 1px strong line around it and the faint top light (audit 五-3). */}
+    <DropdownMenuContent align="end" side="top" className="w-[300px] max-w-[calc(100vw-16px)] rounded-xl shadow-menu" data-settings-menu="">
+      {/* Two lines as drawn: the name, then the role with the project in small grey. The full list of what the person may write is the
+          head's hover hint and is said to a screen reader (audit 五-1); 项目设置 shows it in full as well. */}
+      <DropdownMenuLabel className="flex min-h-16 items-center gap-2.5 px-2 py-2 font-normal" data-menu-head="" title={permissionText(permissions)}>
         <PersonAvatar name={actor} self size={36} />
         <span className="flex min-w-0 flex-col leading-(--leading-tight)">
           <span className="truncate text-small font-semibold text-foreground">{actor}</span>
-          <span className="truncate">{roleText(permissions)}{projectTitle ? `，${projectTitle}` : ""}</span>
-          <span className="text-muted-foreground" data-menu-permissions="">{permissionText(permissions)}</span>
+          <span className="truncate text-caption text-muted-foreground" data-menu-role="">{roleText(permissions)}{projectTitle ? `，${projectTitle}` : ""}</span>
+          <span className="sr-only" data-menu-permissions="">{permissionText(permissions)}</span>
         </span>
       </DropdownMenuLabel>
       {accountMenuNavigation.map(item => { const current = route.section === item.section || item.section === "settings" && route.section === "repository";

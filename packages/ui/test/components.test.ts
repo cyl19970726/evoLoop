@@ -7,7 +7,8 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   AgentAvatar, AgentMark, Badge, Button, Checkbox, ConfirmDialog, CountDot, EmptyState, ErrorState, Field, IconButton, Input, ListRow, LoadingState, Logo,
-  Notice, PersonAvatar, RadioGroup, RadioGroupItem, StatusTag, UnknownState, agentMarkColors, type StatusTone,
+  Notice, PersonAvatar, RadioGroup, RadioGroupItem, Segmented, SegmentedItem, StatusTag, Tabs, TabsList, TabsTrigger, UnknownState, agentMarkColors, cardSurface,
+  cn, railGroupTitle, type StatusTone,
 } from "../src/index.ts";
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
@@ -43,6 +44,63 @@ test("IconButton always carries a readable name", () => {
   const markup = html(h(IconButton, { label: "设置", icon: h("svg") }));
   assert.match(markup, /aria-label="设置"/);
   assert.match(markup, /title="设置"/);
+});
+
+test("an icon button is 36px with a 20px icon as drawn, and reaches 44px on a touch screen (inventory B28)", () => {
+  const plain = html(h(IconButton, { label: "设置", icon: h("svg") }));
+  assert.match(plain, /class="[^"]*\bsize-9\b[^"]*\[&amp;_svg\]:size-5\b/);
+  assert.match(plain, /pointer-coarse:after:absolute[^"]*pointer-coarse:after:-inset-1\b/, "36 + 2 × 4 = 44");
+  assert.match(plain, /\brelative\b/, "the larger hit area is laid over the button itself");
+  const compact = html(h(IconButton, { label: "设置", icon: h("svg"), compact: true }));
+  assert.match(compact, /\bsize-8\b[^"]*pointer-coarse:after:-inset-1\.5\b/, "32 + 2 × 6 = 44");
+  assert.match(html(h(IconButton, { label: "固定", icon: h("svg"), className: "absolute right-2" })), /class="[^"]*\babsolute\b/, "a button placed by its page keeps its own position");
+  assert.doesNotMatch(html(h(IconButton, { label: "固定", icon: h("svg"), className: "absolute right-2" })), /\brelative\b/);
+});
+
+test("cn keeps every theme type size beside a colour, and a later radius or shadow of the theme replaces an earlier one", () => {
+  // Read from theme.css, so a size added there and not to cn's font-size group fails here (a text-figure merged away as a colour fell back to 14px).
+  const theme = readFileSync(join(import.meta.dirname, "../src/theme.css"), "utf8");
+  const names = (prefix: string) => [...theme.matchAll(new RegExp(`--${prefix}-([a-z0-9-]+):`, "g"))].map(match => match[1]!);
+  const sizes = names("text");
+  for (const expected of ["figure", "display", "figure-large", "date", "tab"]) assert.ok(sizes.includes(expected), `theme has text-${expected}`);
+  for (const size of sizes) assert.equal(cn(`text-${size}`, "text-warning"), `text-${size} text-warning`, `text-${size} is a size, not a colour`);
+  for (const size of sizes) assert.equal(cn("text-small", `text-${size}`), `text-${size}`, `text-${size} replaces another size`);
+  for (const radius of names("radius")) assert.equal(cn(`rounded-${radius}`, "rounded-full"), "rounded-full", `rounded-${radius} is a radius`);
+  for (const shadow of names("shadow")) assert.equal(cn(`shadow-${shadow}`, "shadow-none"), "shadow-none", `shadow-${shadow} is a shadow`);
+  // The two type sizes and the row radius the other packages write by name.
+  const tokens = readFileSync(join(import.meta.dirname, "../src/tokens.css"), "utf8");
+  assert.match(tokens, /--font-figure-large: 26px;/);
+  assert.match(tokens, /--font-date: 18px;/);
+  assert.match(tokens, /--radius-row: 12px;/);
+  assert.match(tokens, /--radius-segmented: var\(--radius-row\);/, "a segmented track has the row's 12px");
+});
+
+test("a secondary button carries its own line and top light; the light is dark-only (inventory A-shell, drawings' .btn)", () => {
+  assert.match(html(h(Button, {}, "重新读取")), /class="[^"]*\bshadow-button\b/);
+  const tokens = readFileSync(join(import.meta.dirname, "../src/tokens.css"), "utf8");
+  const darkAt = tokens.indexOf(':root[data-theme="dark"]');
+  for (const name of ["highlight-card", "highlight-button", "highlight-chosen"]) {
+    assert.match(tokens.slice(0, darkAt), new RegExp(`--${name}: 0 0 #0000;`), `${name} draws nothing in light, so a light card has no bright edge`);
+    assert.match(tokens.slice(darkAt), new RegExp(`--${name}: inset 0 1px 0 rgb\\(255 255 255 / [456]%\\);`), `${name} in dark`);
+  }
+  for (const part of ["px-2.5", "pt-2.5", "pb-0.5", "text-caption", "text-muted-foreground"]) assert.ok(railGroupTitle.split(" ").includes(part), `railGroupTitle: ${part}`);
+});
+
+test("a card and a segmented control are drawn as the drawings' .box and .seg (audit 〇-4, 五-2)", () => {
+  for (const name of ["rounded-lg", "border", "border-border", "bg-raised", "shadow-card"]) assert.ok(cardSurface.split(" ").includes(name), name);
+  assert.equal(cn(cardSurface, "rounded-xl"), "border border-border bg-raised shadow-card rounded-xl", "a page can still widen the corner");
+  assert.equal(cn("shadow-card", "shadow-chosen"), "shadow-chosen", "the two highlights replace each other");
+  const track = html(h(Segmented, { role: "tablist", "aria-label": "视图" }, h(SegmentedItem, { role: "tab", selected: true }, "安排"), h(SegmentedItem, { role: "tab", selected: false }, "动态")));
+  const root = /^<div [^>]*>/.exec(track)![0];
+  for (const part of ['role="tablist"', 'aria-label="视图"', "rounded-seg ", "p-1", "bg-raised"]) assert.ok(root.includes(part), `track: ${part}`);
+  const buttons = [...track.matchAll(/<button [^>]*>/g)].map(match => match[0]);
+  for (const part of ['role="tab"', 'aria-selected="true"', "rounded-seg-item", "bg-chosen", "shadow-chosen", "font-semibold"]) assert.ok(buttons[0]!.includes(part), `chosen: ${part}`);
+  assert.ok(buttons[1]!.includes('aria-selected="false"') && !buttons[1]!.includes("bg-chosen") && buttons[1]!.includes("text-text-secondary"), "the other segment is plain");
+  assert.match(html(h(Segmented, { ground: "card" })), /\bbg-background\b/, "inside a card or a menu the track is the panel colour");
+  assert.match(html(h(SegmentedItem, { selected: true }, "全部")), /aria-pressed="true"/);
+  const tabs = html(h(Tabs, { value: "a" }, h(TabsList, { "aria-label": "页签" }, h(TabsTrigger, { value: "a" }, "动态"), h(TabsTrigger, { value: "b" }, "资料库"))));
+  assert.match(tabs, /role="tablist"[^>]*class="[^"]*\brounded-seg\b/);
+  assert.match(tabs, /data-state="active"[^>]*class="[^"]*data-\[state=active\]:bg-chosen[^"]*data-\[state=active\]:shadow-chosen/);
 });
 
 test("Field links the label, hint and error to its control", () => {
@@ -150,6 +208,11 @@ test("the logo is the canvas's loop on a full rounded square, follows the theme 
     assert.ok(file(name).includes(`d="${loop}"`), `${name} has the canvas's loop`);
   }
   assert.match(file("logo-small.svg"), /stroke-width="3.4"/);
+  // The exported dark mark is the one the app draws in dark and the drawings show (inventory A22): the dark --logo, a white loop.
+  const tokens = readFileSync(join(import.meta.dirname, "../src/tokens.css"), "utf8");
+  const darkLogo = /:root\[data-theme="dark"\][\s\S]*?--logo:\s*(#[0-9a-f]{6})/i.exec(tokens)![1]!;
+  assert.match(file("logo-dark.svg"), new RegExp(`<rect[^>]*fill="${darkLogo}"`, "i"));
+  assert.match(file("logo-dark.svg"), /stroke="#fff"/);
   assert.equal(readFileSync(join(import.meta.dirname, "../../../apps/workbench/public/favicon.svg"), "utf8").replace(/^<!--.*-->\n/, "").replace(/ width="16" height="16"/, ""),
     file("logo-small.svg").replace(/ width="16" height="16"/, ""), "the favicon is logo-small.svg");
 });

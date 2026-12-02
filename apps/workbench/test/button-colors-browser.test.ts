@@ -68,8 +68,10 @@ test("buttons are ink green, selections are neutral with heavier text, and no ke
     // The disabled button stays translucent as before.
     assert.equal((await colors(page.getByRole("button", { name: "不可用" }).first())).opacity, "0.5", `${mode}: a disabled button is half transparent as before`);
     // Selected row and selected tab: the neutral selected fill, --text at weight 600, no edge bar and no outline.
-    for (const [label, locator] of [["selected row", page.getByRole("button", { name: /里程碑一/ })], ["selected tab", page.getByRole("tab", { selected: true }).first()]] as const) {
-      await check(label, locator, "accent-soft", "text");
+    // A tab is drawn as a segmented control (the drawings' .seg): its chosen segment is --surface-chosen (#252d3d in dark; the selected grey in light).
+    for (const [label, locator, ground] of [["selected row", page.getByRole("button", { name: /里程碑一/ }), "accent-soft"],
+      ["selected tab", page.getByRole("tab", { selected: true }).first(), mode === "dark" ? "surface-chosen" : "surface-selected"]] as const) {
+      await check(label, locator, ground, "text");
       const look = await locator.evaluate((el: HTMLElement) => { const st = getComputedStyle(el); return { weight: Number(st.fontWeight), shadow: st.boxShadow }; });
       assert.ok(look.weight >= 600, `${mode} ${label}: weight ${look.weight} ≥ 600`);
       assert.ok(!/inset 3px|color-mix/.test(look.shadow) && (look.shadow === "none" || !look.shadow.includes("0px 0px 0px 1px")), `${mode} ${label}: no edge bar or outline (${look.shadow})`);

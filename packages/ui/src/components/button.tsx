@@ -15,7 +15,8 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         primary: "bg-brand text-on-brand hover:bg-brand-hover active:bg-brand-pressed",
-        secondary: "bg-brand-soft text-on-brand-soft shadow-[inset_0_0_0_1px_var(--border-strong)] hover:bg-brand-soft-hover active:bg-brand-soft-pressed focus-visible:shadow-[var(--focus-ring)]",
+        // The drawings' .btn: its 1px strong line and, in dark only, a 5% top light (shadow-button); a page writes no shadow of its own.
+        secondary: "bg-brand-soft text-on-brand-soft shadow-button hover:bg-brand-soft-hover active:bg-brand-soft-pressed focus-visible:shadow-[var(--focus-ring)]",
         ghost: "bg-transparent text-text-secondary hover:bg-field hover:text-foreground",
         danger: "bg-danger-soft text-destructive hover:bg-selected",
         link: "rounded-sm bg-transparent font-normal text-primary underline-offset-4 hover:underline disabled:text-muted-foreground disabled:opacity-100",
@@ -25,8 +26,9 @@ export const buttonVariants = cva(
       size: {
         default: "h-9 px-4 text-small [&_svg]:size-4",
         compact: "h-(--control-height-compact) px-3 text-label [&_svg]:size-3.5",
-        icon: "size-9 p-0 [&_svg]:size-[18px]",
-        "icon-compact": "size-8 p-0 [&_svg]:size-4",
+        // 36px with a 20px icon, as drawn (.icon-btn). On a touch screen the hit area reaches 44px beyond the drawn square.
+        icon: "relative size-9 p-0 [&_svg]:size-5 pointer-coarse:after:absolute pointer-coarse:after:-inset-1",
+        "icon-compact": "relative size-8 p-0 [&_svg]:size-4 pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5",
         inline: "",
       },
     },

@@ -45,6 +45,9 @@ test("Icon: the canvas's line weight, the faint fill where drawn, hidden unless 
   assert.match(named, /width="16" height="16"[^>]*role="img" aria-label="已完成"[^>]*stroke-width="2.4"/);
   assert.doesNotMatch(named, /aria-hidden/);
   assert.match(html(h(Icon, { name: "progress", spin: true })), /class="[^"]*step-spin/, "only the step in progress turns");
+  // One clock and one hollow circle, as the drawings draw them most (inventory A17).
+  assert.match(html(h(Icon, { name: "clock" })), /<circle cx="12" cy="12" r="7.5"><\/circle><path d="M12 8v4l2.5 1.5"><\/path>/);
+  assert.match(html(h(Icon, { name: "circle" })), /<circle cx="12" cy="12" r="8"><\/circle>/);
   assert.doesNotMatch(html(h(Icon, { name: "progress" })), /step-spin/);
   assert.match(html(h(Icon, { name: "team", "data-space-icon": "team" } as never)), /data-space-icon="team"/, "extra attributes pass through to the svg");
   assert.ok(iconNames.length >= 50, "the whole canvas set");
@@ -142,7 +145,10 @@ test("Chip, StatusDot and IconTile: a tone, never a literal; overdue is stripes;
   assert.match(html(h(StatusDot, { tone: "waiting", label: "等你" })), /^<span role="img" aria-label="等你" data-tone="waiting"/);
   assert.match(html(h(StatusDot, { tone: "idle" })), /^<span aria-hidden="true"/);
   const tile = html(h(IconTile, { tone: "violet", size: 36, icon: h(Icon, { name: "branch" }) }));
-  assert.match(tile, /^<span aria-hidden="true" data-tone="violet" class="[^"]*tone-tile[^"]*rounded-md[^"]*" style="--tone:var\(--role-violet\);width:36px;height:36px">/);
+  assert.match(tile, /^<span aria-hidden="true" data-tone="violet" class="[^"]*tone-tile[^"]*rounded-tile-lg[^"]*" style="--tone:var\(--role-violet\);width:36px;height:36px">/);
+  // The drawings round a tile by its size: 11px at 36, 10px at 32, 9px at 28 (audit 〇-8, inventory A16).
+  assert.match(html(h(IconTile, { size: 32, icon: h(Icon, { name: "branch" }) })), /class="[^"]*\brounded-md\b[^"]*"/);
+  assert.match(html(h(IconTile, { size: 28, icon: h(Icon, { name: "branch" }) })), /class="[^"]*\brounded-tile-sm\b[^"]*"/);
   assert.match(html(h(IconTile, { label: "待我决定", icon: h(Icon, { name: "branch" }) })), /^<span role="img" aria-label="待我决定"/);
 });
 

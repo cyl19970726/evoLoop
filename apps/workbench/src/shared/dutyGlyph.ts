@@ -19,17 +19,22 @@ const byTemplate: Record<string, IconName> = {
 // The words that name a kind of work. English words are matched whole, so "Latest" is not a test and "Preview" is not a review.
 const kinds: readonly (readonly [RegExp, IconName])[] = [
   [/复盘|回顾|\b(?:retro\w*|evocation)\b/gi, "replay"],
-  [/审阅|审查|评审|验收|走查|检查|测试|\b(?:reviews?|reviewer|accept\w*|audit\w*|tests?|testing|tester|qa)\b/gi, "search-check"],
+  [/审阅|审查|评审|审计|验收|走查|检查|测试|\b(?:reviews?|reviewer|accept\w*|audit\w*|tests?|testing|tester|qa)\b/gi, "search-check"],
   [/流程|规范|集成|部署|运维|\bci\s*\/?\s*cd\b|\b(?:workflows?|pipelines?|deploy\w*|devops)\b/gi, "cycle"],
   [/文档|架构|\b(?:documents?|documentation|docs|architect\w*)\b/gi, "document"],
   // Standing in for a user is a kind of work; "user" alone is what other work is done for (用户体验设计 is design, 用户端开发 is development).
-  [/模拟用户|用户模拟|虚拟用户|\b(?:personas?|simulated\s+users?|user\s+simulat\w*)\b/gi, "person"],
+  // "UserTest" (a user testing what is built, as the person would) is that too.
+  [/模拟用户|用户模拟|虚拟用户|\b(?:personas?|simulated\s+users?|user\s+simulat\w*|user\s+test\w*)\b/gi, "person"],
   [/需求|\brequirements?\b/gi, "message"],
   [/产品|\bproducts?\b/gi, "compass"],
   [/开发|实现|前端|后端|\b(?:develop\w*|implement\w*|frontend|backend|coding|code)\b/gi, "code"],
 ];
 // Design is what a title is about only when nothing else is: 架构设计 is architecture, 设计走查 is a review, 设计系统开发 is development.
-const design = /设计|视觉|\bdesign\w*\b/i;
+// "Redesign" is design. 产品设计 is design too: 产品 there says what is designed, not product management.
+const design = /设计|视觉|\b(?:re)?design\w*\b/i;
+const productDesign = /产品\s*设计|\bproducts?\s+design\w*\b/i;
+/** Record names written as identifiers read as words: `code_review`, `user-test` and `UserTest` are "code review", "user test", "User Test". */
+const words = (title: string) => title.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2");
 
 /** The figure of an agent whose duty is not read: a person, which is all that is known. */
 export const defaultGlyph: IconName = "person";
@@ -37,16 +42,22 @@ export const defaultGlyph: IconName = "person";
 export const plainDutyGlyph: IconName = "id-card";
 
 /**
- * The figure of a duty. Always answers. A title is read by its last word that names a kind of work, since that is the work itself and the words
+ * The figure of a duty. Always answers. A title is read by its last word (or phrase) that names a kind of work, since that is the work itself and the words
  * before it say what it is done on: 产品开发 and 需求实现 are development, 代码审阅 is review, 开发流程与规范 is workflow.
  */
 export function dutyGlyph(duty: GlyphSource | null | undefined): IconName {
   if (!duty) return defaultGlyph;
   const template = duty.templateKey ? byTemplate[duty.templateKey] : undefined;
   if (template) return template;
-  const title = duty.title?.trim();
+  const title = duty.title ? words(duty.title).trim() : "";
   if (!title) return plainDutyGlyph;
+  if (productDesign.test(title)) return "palette";
   let found: IconName | undefined, at = -1;
-  for (const [words, glyph] of kinds) for (const match of title.matchAll(words)) if ((match.index ?? -1) > at) { at = match.index ?? -1; found = glyph; }
+  // Compared by where a match ends, and on a tie the later kind in the list wins, so a phrase ("user test", the person) wins over the word
+  // that ends it ("test", a review).
+  for (const [pattern, glyph] of kinds) for (const match of title.matchAll(pattern)) {
+    const end = (match.index ?? -1) + match[0].length;
+    if (end >= at) { at = end; found = glyph; }
+  }
   return found ?? (design.test(title) ? "palette" : plainDutyGlyph);
 }

@@ -57,11 +57,14 @@ export interface IconTileProps extends Omit<React.HTMLAttributes<HTMLSpanElement
   label?: string | undefined;
 }
 
+/** The drawings round a tile by its size: 11px at 36, 10px at 32, 9px at 28. */
+const tileRadius = { 28: "rounded-tile-sm", 32: "rounded-md", 36: "rounded-tile-lg" } as const;
+
 /** A kind of thing as an icon on a faint tint of its colour: each kind of to-do, each kind of outcome. */
 export function IconTile({ icon, tone = "blue", size = 32, label, className, style, ...props }: IconTileProps) {
   return (
     <span role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} data-tone={tone}
-      className={cn("tone-tile inline-flex shrink-0 items-center justify-center rounded-md", className)} style={toneStyle(tone, { width: size, height: size, ...style })} {...props}>
+      className={cn("tone-tile inline-flex shrink-0 items-center justify-center", tileRadius[size], className)} style={toneStyle(tone, { width: size, height: size, ...style })} {...props}>
       {icon}
     </span>
   );
