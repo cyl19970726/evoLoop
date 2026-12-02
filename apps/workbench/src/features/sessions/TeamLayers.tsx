@@ -137,7 +137,8 @@ function HeldSlot({ row, leader, ...props }: LayerProps & { row: ArrangementRow;
   // draw stays as two small icon buttons at the end of the first line: 与 Leader 对话 (the conversation itself) and the card's work detail.
   return <Slot>
     <span className="flex min-w-0 items-center gap-2.5">
-      <AgentAvatar glyph={look.glyph} tone={look.tone} shape="square" presence={presenceOf(kind)} ground="card" size={36} />
+      {/* The state chip on this line says the state; the avatar's dot is not read a second time. */}
+      <span aria-hidden="true" className="inline-flex shrink-0"><AgentAvatar glyph={look.glyph} tone={look.tone} shape="square" presence={presenceOf(kind)} ground="card" size={36} /></span>
       <a href={sessionHref(projectId, session.key, from)} className={cn(link, "min-w-0 flex-1 truncate text-figure font-semibold text-foreground")}
         title={role && role.title !== name ? `${name}（${role.title}）` : name}>{name}{role && role.title !== name && <span className="sr-only">，{role.title}</span>}</a>
       <StateChip session={session} status={status} />
@@ -226,7 +227,7 @@ function BusinessRow({ row, usage, most, all, ...props }: LayerProps & { row: Ar
   return <li className="arrangement-row group/row relative min-w-0 border-t border-border first:border-t-0" data-agent-row={session.key}>
     <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-2.5 @2xl:min-h-[54px] @2xl:gap-x-3.5 @2xl:rounded-row @2xl:py-1.5 @2xl:hover:bg-selected", columns)}>
       <span className="flex min-w-0 items-center gap-2.5">
-        <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(kind)} ground="panel" size={28} />
+        <span aria-hidden="true" className="inline-flex shrink-0"><AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(kind)} ground="panel" size={28} /></span>
         <span className="flex min-w-0 flex-col">
           <a href={sessionHref(projectId, session.key, from)} className={cn(link, "truncate text-small font-semibold text-foreground")} title={name}>{name}</a>
           {roles !== name && <span className={cn(muted, "truncate")} title={roles}>{roles}</span>}

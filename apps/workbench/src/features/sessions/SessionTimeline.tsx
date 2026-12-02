@@ -92,6 +92,13 @@ const replyProse = cn(readingProse, "[&_:is(h2,h3)]:mt-5 [&_:is(h2,h3)]:text-bod
 /** Small text actions under an entry (详情、消息详情、查看来源): Button variant="link" at caption size. */
 const linkButton = "text-caption";
 /**
+ * A text action in the line under an entry (消息详情、查看来源、查看来源任务、读取完整…). Its words are 12px, so its press area reaches 8px above them and
+ * 1px below: at least 24px high, into the entry's own last line spacing and the 18px gap, and still 1px short of the next entry. A step's 详情 reaches
+ * 4px above and below, inside its own row.
+ */
+const lineAction = cn(linkButton, "relative after:absolute after:inset-x-0 after:-top-2 after:-bottom-px");
+const stepAction = cn(linkButton, "relative shrink-0 after:absolute after:inset-x-0 after:-inset-y-1");
+/**
  * The quiet line under a reply (the agent's mark, the time, 查看来源), which the drawing does not have: with hover, laid over the gap below the reply and
  * shown while the reply is hovered or holds the focus, so the conversation keeps the drawing's rhythm; on a touch screen always in its place. The same
  * rule as a person's message (MessageBubble quietFooter). The reply's article carries `group/entry`. Laid over the gap it is 16px high, its words and
@@ -179,7 +186,7 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal, defau
         failed: isFailedEntry(entry), state: kind,
         running: entry.state === "running" && entry.freshness === "live", pinned: pinned.has(entry.id),
         rowProps: { className: cn("workspace-tool", entry.state), "data-workspace-entry": entry.id, "data-turn-id": entry.turnId ?? undefined },
-        action: <Button variant="link" className={cn(linkButton, "shrink-0")} aria-label={`${selected ? "收起" : "查看"}工具详情：${label}`} aria-expanded={selected}
+        action: <Button variant="link" className={stepAction} aria-label={`${selected ? "收起" : "查看"}工具详情：${label}`} aria-expanded={selected}
           onClick={() => setSelectedId(value => value === entry.id ? null : entry.id)}>{selected ? "收起" : "详情"}</Button>,
         detail: selected ? <div className="workspace-tool-inline flex flex-col gap-2 rounded-md bg-raised p-3 text-small text-foreground" role="region" aria-label={`${label}详情`}>
           <EntryInspector key={entry.id} entry={entry} context={context} sessionKey={sessionKey} mayReadOriginal={mayReadOriginal} />
@@ -199,7 +206,7 @@ function ReplyRecord({ id, reply, title, look, lastReply, projectId, onFull }: {
       <AgentMessage className={replyProse}><MarkdownBody source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks /></AgentMessage>
       {(reply.at || reply.truncated) && <footer data-reply-footer={reply.truncated ? "" : "quiet"} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", !reply.truncated && quietReplyLine)}>
         {reply.at && <time className="text-muted-foreground" dateTime={reply.at}>{date(reply.at)}</time>}
-        {reply.truncated && <><span className="text-text-secondary" data-reply-cut="">已显示前一部分，后面还有内容</span><Button variant="link" className={linkButton} onClick={onFull}>读取完整回复</Button></>}
+        {reply.truncated && <><span className="text-text-secondary" data-reply-cut="">已显示前一部分，后面还有内容</span><Button variant="link" className={lineAction} onClick={onFull}>读取完整回复</Button></>}
       </footer>}
     </div>
   </article>;
@@ -270,10 +277,10 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
   const actions = <>
     {cutShort && <span className="text-text-secondary" data-reply-cut="">已显示前 {body.length.toLocaleString("zh-CN")} 字，后面还有内容</span>}
     {assistant && expandedBody && <span className="text-text-secondary" data-reply-full="">已读取完整回复，共 {expandedBody.body.length.toLocaleString("zh-CN")} 字</span>}
-    {(expandedBody?.truncated ?? item.truncated) && <Button variant="link" className={linkButton} disabled={bodyBusy} onClick={() => void expandBody()}>{bodyBusy ? "读取完整内容中…" : `读取完整${assistant ? "回复" : "内容"}`}</Button>}
-    {messageId && <Button variant="link" className={linkButton} onClick={() => onMessage(messageId)}>消息详情</Button>}
-    {runHref && <a className="text-caption text-primary hover:underline" href={runHref}>查看来源任务</a>}
-    {!messageId && item.nativeItemId && !mine && <Button variant="link" className={linkButton} onClick={() => onDetail(item)}>查看来源</Button>}
+    {(expandedBody?.truncated ?? item.truncated) && <Button variant="link" className={lineAction} disabled={bodyBusy} onClick={() => void expandBody()}>{bodyBusy ? "读取完整内容中…" : `读取完整${assistant ? "回复" : "内容"}`}</Button>}
+    {messageId && <Button variant="link" className={lineAction} onClick={() => onMessage(messageId)}>消息详情</Button>}
+    {runHref && <a className={cn(lineAction, "text-primary hover:underline")} href={runHref}>查看来源任务</a>}
+    {!messageId && item.nativeItemId && !mine && <Button variant="link" className={lineAction} onClick={() => onDetail(item)}>查看来源</Button>}
   </>;
   const input = item.kind === "message" && item.role === "input";
   const time = input ? (times ? <RoundTimes times={times} /> : item.occurredAt ? <time dateTime={item.occurredAt}>{date(item.occurredAt)}</time> : null)
