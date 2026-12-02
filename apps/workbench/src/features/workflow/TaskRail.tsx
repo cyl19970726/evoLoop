@@ -108,9 +108,12 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     const glyph = rowGlyph(status.tone, phase);
     const mark = rowMark(task, current, actorId, milestones.dueOf);
     // A daily schedule's task reads as 例行 (the mark's own text says so); the drawing gives it a cycle glyph instead of
-    // its state's (WorkE), but only when there is no more specific state to say (the generic circle: 待办, 可开始).
-    // A state with its own shape (运行中, 待验收, 受阻…) keeps that shape; 例行 still shows in the second line below.
-    const routine = mark?.kind === "outside" && mark.text.startsWith("例行") && glyph.icon === "circle";
+    // its state's (WorkE), but only when there is no more specific state to say (idle: 待办, 可开始— the only two
+    // statuses with no shape of their own). A status with its own shape keeps it, by the status itself, not by
+    // whether its icon happens to be a circle: 待接手 (awaiting_assignment) and 已关闭/已取消 (history) also draw a
+    // circle (a phaseGlyph override, and toneGlyph's own circle) without being idle, and must not be mistaken for it.
+    // 例行 still shows in the second line below either way.
+    const routine = mark?.kind === "outside" && mark.text.startsWith("例行") && status.tone === "idle";
     const glyphIcon = routine ? "cycle" : glyph.icon;
     const glyphLabel = routine ? `例行，${status.label}` : status.label;
     const duty = isDutyOwner(task.owner) ? duties.byId(task.owner)?.proposal.title.trim() || null : null;
@@ -221,7 +224,7 @@ function MilestoneSelect({ view, onView, milestone, milestones }: Pick<Parameter
   // `Select` draws everywhere else; `selectClassName` reaches the control itself for exactly this (not a native `<select>`).
   return <Select aria-label="里程碑筛选" value={chosen} disabled={!open} data-milestone-select=""
     title={open ? undefined : "里程碑只筛未关闭的任务"} onChange={event => onView({ milestone: event.target.value })}
-    className="w-full" selectClassName="w-full border border-border bg-raised text-label">
+    className="w-full" selectClassName="w-full border border-line-strong bg-raised text-label">
     <option value="">{milestones.failed ? "全部里程碑（里程碑未读到）" : "全部里程碑"}</option>
     {milestones.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
     {!listed && <option value={chosen}>{milestone?.name || "所选里程碑"}</option>}

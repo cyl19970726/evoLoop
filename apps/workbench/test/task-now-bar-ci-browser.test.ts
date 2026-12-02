@@ -148,6 +148,26 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
               return Math.max(...onLine.map(r => r.right)) - Math.min(...onLine.map(r => r.left)); });
           });
           assert.ok(widths[1]! >= widths[0]! * 0.4, `${key}: the second line (${widths[1]}px) is not a short orphan next to the first (${widths[0]}px)`);
+          // `word-break: keep-all` keeps the wrap from landing inside a 、·-joined clause (e.g. splitting 等验收者
+          // off from 核对交付与实际使用): whichever character starts the second line must follow actual whitespace
+          // in the source text, never a run of Chinese characters the browser cut in two.
+          const wraps = await now.evaluate(node => {
+            const text = node.textContent ?? ""; const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+            let offset = 0; const marks: Array<{ index: number; top: number }> = [];
+            for (let textNode = walker.nextNode(); textNode; textNode = walker.nextNode()) {
+              const content = textNode.textContent ?? "";
+              for (let i = 0; i < content.length; i++) {
+                const range = document.createRange(); range.setStart(textNode, i); range.setEnd(textNode, i + 1);
+                marks.push({ index: offset + i, top: Math.round(range.getBoundingClientRect().top) });
+              }
+              offset += content.length;
+            }
+            const breaks: number[] = [];
+            for (let i = 1; i < marks.length; i++) if (marks[i]!.top !== marks[i - 1]!.top) breaks.push(marks[i]!.index);
+            return { text, breaks };
+          });
+          for (const index of wraps.breaks) assert.ok(/[\s，。；、！？：·]/.test(wraps.text[index - 1] ?? ""),
+            `${key}: line break lands after whitespace or punctuation, not mid-clause (near "${wraps.text.slice(Math.max(0, index - 6), index + 6)}")`);
         }
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, `${key}: no sideways scroll at ${width}`);

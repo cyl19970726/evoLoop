@@ -52,6 +52,23 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
   await rail.locator(`li[data-task-id="${tasks.t8.id}"] [data-row-outside]`).filter({ hasText: "例行" }).waitFor();
   await page.unroute(new RegExp(`/api/projects/${projectId}/work-management/index`));
 
+  // awaiting_assignment (待接手) draws its icon as a circle too (a phaseGlyph override, not the generic idle tone) —
+  // the rule must tell this apart from 待办/可开始 by the status itself, not by the shape its icon happens to share.
+  const page3 = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" })).newPage();
+  await page3.route(new RegExp(`/api/projects/${projectId}/work-management/index`), async route => {
+    const response = await route.fetch(); const value = await response.json();
+    await route.fulfill({ response, json: { ...value, items: value.items.map((item: { taskId: string; phase: string }) =>
+      item.taskId === tasks.t8.id ? { ...item, phase: "awaiting_assignment" } : item) } });
+  });
+  await page3.goto(`${fixture.base}/p/${projectId}/work`);
+  await page3.getByLabel("访问令牌").fill(token); await page3.getByRole("button", { name: "进入", exact: true }).click();
+  const rail3 = page3.locator("[data-task-rail]");
+  const awaitingRow = rail3.locator(`li[data-task-id="${tasks.t8.id}"] [data-row-glyph]`);
+  await awaitingRow.waitFor();
+  assert.notEqual(await awaitingRow.getAttribute("data-row-glyph"), "cycle", "待接手 keeps its own shape too, not the generic 例行 cycle");
+  assert.equal(await awaitingRow.getAttribute("title"), "待接手", "and its label is the plain state, not padded with 例行");
+  await page3.context().close();
+
   // Unpatched: the same task, back to its real phase (可开始，the generic circle) — now 例行 does take over the icon.
   const page2 = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" })).newPage();
   await page2.goto(`${fixture.base}/p/${projectId}/work`);

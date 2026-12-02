@@ -51,6 +51,9 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
   // 1. The rows: a glyph named by the state, the title, then one chip (or words) and the duty's name.
   {
     const page = await open("work", 1440, { work: reader });
+    // Duties are their own read (useDuties), separate from the task list itself: wait for one row to carry a name
+    // before reading them all, or an early snapshot can catch every row still duty-less (a flaky :75, not a real one).
+    await rows(page).locator("[data-row-duty]").first().waitFor({ timeout: 10000 });
     const all = await rows(page).evaluateAll(nodes => nodes.map(node => ({ id: node.getAttribute("data-task-id"), text: (node.textContent ?? "").replace(/\s+/g, " ").trim(),
       attention: node.querySelector("[data-row-chip=attention]")?.textContent?.trim() ?? null, due: node.querySelector("[data-row-chip=due]")?.textContent?.trim() ?? null,
       dueTitle: node.querySelector("[data-row-chip=due]")?.getAttribute("title") ?? null, outside: node.querySelector("[data-row-outside]")?.textContent?.trim() ?? null,

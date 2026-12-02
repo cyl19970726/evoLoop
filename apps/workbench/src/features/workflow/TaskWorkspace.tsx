@@ -106,12 +106,13 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
   const fallback = mine.find(item => list.visible.some(task => task.id === item.taskId))?.taskId ?? list.visible[0]?.id ?? "";
   const selected = table ? view.selected || fallback : taskId;
   React.useEffect(() => {
-    // Waits for the list's own read (which the current-work projections `mine` draws from) to settle first: committing
-    // a fallback before then can lock in "the first visible task" instead of "my current work" depending on which
-    // read lands first (task 9e45cd20's D3, tasks-1024's non-deterministic screenshot).
-    if (table && active && !list.loading && !view.selected && fallback) setView({ selected: fallback });
+    // Waits for the list's own read AND the open-work index (`mine` always draws from the index, even in 全部, where
+    // `list.loading` alone only tracks the paged read) to settle first: committing a fallback before both are in can
+    // lock in "the first visible task" instead of "my current work" depending on which read lands first (task
+    // 9e45cd20's D3, tasks-1024's non-deterministic screenshot).
+    if (table && active && !list.loading && !list.index.loading && !view.selected && fallback) setView({ selected: fallback });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [table, active, list.loading, view.selected, fallback]);
+  }, [table, active, list.loading, list.index.loading, view.selected, fallback]);
   React.useEffect(() => {
     if (!table || !active) return;
     const route = taskListRoute(projectId, view);
