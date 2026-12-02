@@ -85,7 +85,15 @@ export const scenes = [
   // 今天 › 等你处理的, the complete list: the fixture's context alerts and basis change, a delivery that waits for the reader's use, and an operation
   // whose result is unknown. Only this scene answers the work index with the reader as the delivery's consumer and keeps a receipt; it opens the
   // old 待我处理 address, which lands on the list.
-  { name: "overview-waiting", path: p("inbox"), widths: [1440, 390], ready: both(heading("今天"), present("必须使用才能关闭"), present("结果确认前，这类提交已暂缓"), briefSettled),
+  { name: "overview-waiting", path: p("inbox"), widths: [1440, 390], ready: async page => {
+      // Both sentences are the delivery's and the operation's own 详情, folded behind their row's toggle by default
+      // (WaitingList.tsx's own design: 详情 holds what is asked, open only once the reader asks) — nothing opens
+      // them on its own, so this opens both once the rows themselves are on screen, before waiting for either
+      // sentence to show (a plain `prepare` step runs too late: `ready` is awaited first).
+      await both(heading("今天"), briefSettled)(page);
+      for (const kind of ["delivery", "operation"]) await page.locator(`[data-waiting-row="${kind}"] [data-waiting-detail-toggle]`).first().click();
+      await both(present("必须使用才能关闭"), present("结果确认前，这类提交已暂缓"))(page);
+    },
     prepare: async page => { await page.locator("[data-today-block=waiting]").evaluate(node => node.scrollIntoView({ block: "start" })); await restPointer(page); },
     before: async page => { await page.addInitScript(receipt => sessionStorage.setItem("evoloop.unconfirmed-operations.v1", JSON.stringify([receipt])), unconfirmedReceipt);
       await page.route(/\/work-management\/index\?/, route => {
