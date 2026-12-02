@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { localMinute, versionView, NOT_REGISTERED, VERSION_UNREAD } from "../src/features/settings/versionPresentation.ts";
+import { localMinute, shortLocalTime, versionView, NOT_REGISTERED, VERSION_UNREAD } from "../src/features/settings/versionPresentation.ts";
 
 // The reader's time is the zone the process runs in; these tests read as a reader in Shanghai would (UTC+8), whatever the machine says.
 process.env.TZ = "Asia/Shanghai";
@@ -47,10 +47,18 @@ test("a time is the reader's to the minute with its zone, the year only when it 
   }
   process.env.TZ = "Asia/Shanghai";
 });
-test("the menu's build time is the section's string: one clock, one form; nothing to split while unread or unregistered", () => {
+test("the menu's build time is the section's string: one clock, one form; nothing to split while unread or unregistered; the whole line is the hint", () => {
   const data = { commit: "9a4020a5886be01b2d74fe850687ca7355b2d226", builtAt: `${thisYear}-06-12T03:10:00.000Z`, startedAt: `${thisYear}-06-12T08:00:00.000Z` };
-  assert.deepEqual(versionParts({ isPending: false, data }), { commit: "9a4020a5", built: versionView(data).builtAt });
-  assert.deepEqual(versionParts({ isPending: true }), { line: "正在读取" });
-  assert.deepEqual(versionParts({ isPending: false, data: { ...data, builtAt: null } }), { line: `9a4020a5 · 构建 ${NOT_REGISTERED}` });
-  assert.deepEqual(versionParts({ isPending: false, isError: true, data }), { line: VERSION_UNREAD });
+  assert.deepEqual(versionParts({ isPending: false, data }), { commit: "9a4020a5", built: versionView(data).builtAt, full: "9a4020a5 · 构建 06-12 11:10 UTC+8" });
+  assert.deepEqual(versionParts({ isPending: true }), { line: "正在读取", full: "正在读取" });
+  assert.deepEqual(versionParts({ isPending: false, data: { ...data, builtAt: null } }), { line: `9a4020a5 · 构建 ${NOT_REGISTERED}`, full: `9a4020a5 · 构建 ${NOT_REGISTERED}` });
+  assert.deepEqual(versionParts({ isPending: false, isError: true, data }), { line: VERSION_UNREAD, full: VERSION_UNREAD });
+});
+test("a build from another year: the menu writes its day with the zone, the hint and the section the whole time with the year", () => {
+  const data = { commit: "9a4020a5886be01b2d74fe850687ca7355b2d226", builtAt: "2025-12-31T15:50:00.000Z", startedAt: "2026-01-02T08:00:00.000Z" };
+  assert.equal(shortLocalTime(data.builtAt, now), "2025-12-31 UTC+8");
+  assert.equal(shortLocalTime("2026-11-09T03:00:00.000Z", now), "11-09 11:00 UTC+8", "this year's keeps its minute");
+  assert.equal(shortLocalTime("not a time", now), null);
+  assert.deepEqual(versionParts({ isPending: false, data }, now), { commit: "9a4020a5", built: "2025-12-31 UTC+8", full: "9a4020a5 · 构建 2025-12-31 23:50 UTC+8" });
+  assert.equal(versionView(data, now).builtAt, "2025-12-31 23:50 UTC+8", "the section keeps the minute");
 });

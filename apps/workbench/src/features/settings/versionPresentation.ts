@@ -18,6 +18,14 @@ export function localMinute(value: unknown, now: number = Date.now()): string | 
   const year = at.getFullYear() === new Date(now).getFullYear() ? "" : `${at.getFullYear()}-`;
   return `${year}${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} ${zoneOf(at)}`;
 }
+/**
+ * The same time where a line has no room for a year and a clock (the settings menu): this year's to the minute, as localMinute writes it; another
+ * year's as its day with the zone ("2025-12-31 UTC+8"), the minute left to the full line.
+ */
+export function shortLocalTime(value: unknown, now: number = Date.now()): string | null {
+  const full = localMinute(value, now);
+  return full && /^\d{4}-/.test(full) ? full.replace(/ \d{2}:\d{2} /, " ") : full;
+}
 /** The zone a local time is in, as UTC and its offset: UTC+8, UTC-5, UTC+5:30; UTC itself for none. */
 function zoneOf(at: Date): string {
   const east = -at.getTimezoneOffset();

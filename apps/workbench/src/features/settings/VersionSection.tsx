@@ -3,7 +3,7 @@
 import { api, errorText } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { Facts, SettingsSection } from "../../shared/ui/SettingsParts";
-import { NOT_REGISTERED, versionView } from "./versionPresentation";
+import { NOT_REGISTERED, shortLocalTime, versionView } from "./versionPresentation";
 
 /** The anchor of the section in 项目设置. */
 export const versionAnchor = "settings-version";
@@ -25,11 +25,14 @@ export function versionLine(read: { isPending: boolean; isError?: boolean; data?
 
 /**
  * The menu entry's line in its parts: the commit and the build time, or the whole line when there is no build time to show (正在读取, unread,
- * 未登记). The menu draws the word 构建 for screen readers only: the line with the zone written out has to fit the 300px menu in one line.
+ * 未登记). The menu draws the word 构建 for screen readers only, and a build from another year as its day alone, so the line with its zone fits the
+ * 300px menu in one line; `full` is the whole line (构建, the year and the minute), the entry's hint.
  */
-export function versionParts(read: Parameters<typeof versionLine>[0]): { commit: string; built: string } | { line: string } {
-  const view = read.isPending ? null : versionView(read.isError ? null : read.data ?? null);
-  return view?.readable && view.builtAt !== NOT_REGISTERED ? { commit: view.commit, built: view.builtAt } : { line: versionLine(read) };
+export function versionParts(read: Parameters<typeof versionLine>[0], now: number = Date.now()): ({ commit: string; built: string } | { line: string }) & { full: string } {
+  const full = versionLine(read);
+  const view = read.isPending ? null : versionView(read.isError ? null : read.data ?? null, now);
+  const built = view?.readable && view.builtAt !== NOT_REGISTERED ? shortLocalTime(read.data?.builtAt, now) : null;
+  return view && built ? { commit: view.commit, built, full } : { line: full, full };
 }
 
 export function VersionSection({ projectId }: { projectId: string }) {
