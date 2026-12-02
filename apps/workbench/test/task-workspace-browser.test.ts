@@ -176,7 +176,8 @@ test("task list sort survives opening, Back and reload; documents open beside th
   assert.equal(await panel.getByRole("link", { name: "在中间打开" }).getAttribute("href"), `/p/${projectId}/documents/${docMap}`);
   assert.match(page.url(), new RegExp(`/tasks/${taskA}`), "opening a document does not leave the task");
   await panel.getByRole("tab", { name: "信息" }).click();
-  await facts.getByRole("button", { name: /对账规则.*任务固定旧版 · 文档已有新版/ }).click();
+  // The row's detail ("任务固定旧版 · 文档已有新版") moved to its hover title (design drawing WorkE: one line, a trailing word).
+  await facts.getByRole("button", { name: /对账规则/ }).click();
   await panel.getByText("旧版规则正文。").waitFor();
   await panel.getByText(/文档已有新版；任务仍按这一版/).waitFor();
   assert.equal(await page.getByRole("heading", { level: 1, name: "甲：进行中的任务" }).isVisible(), true);

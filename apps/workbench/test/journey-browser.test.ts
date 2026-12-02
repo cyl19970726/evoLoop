@@ -284,7 +284,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   });
   assert.deepEqual(errors, []);
 
-  // The task list has one 新建任务, the primary in its header (not a second one in the rail); a task's own page offers it in the inner rail (task 4f6c948f). The create page fits 390 without sideways scrolling.
+  // The task list has one 新建任务, the primary in its header; a task's own page offers it in its own header too, not the rail (task 4f6c948f, design drawing WorkE). The create page fits 390 without sideways scrolling.
   await page.goto(`${base}/p/${projectId}/work`);
   await login();
   await main.getByRole("link", { name: "新建任务" }).waitFor();

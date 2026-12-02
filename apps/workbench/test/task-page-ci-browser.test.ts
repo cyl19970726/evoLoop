@@ -41,7 +41,7 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   assert.equal(await chips.locator('[data-task-chip="state"]').innerText(), "待验收");
   await chips.locator('[data-task-chip="milestone"]').filter({ hasText: "首个可用版本" }).waitFor();
   await chips.locator('[data-task-chip="duty"]').waitFor();
-  assert.match((await chips.locator('[data-task-chip="milestone"]').innerText()).replace(/\s+/g, " "), /首个可用版本 ?12-02/, "the milestone by its short name, with its due date in numerals");
+  assert.match((await chips.locator('[data-task-chip="milestone"]').innerText()).replace(/\s+/g, " "), /首个可用版本，12-02/, "the milestone by its short name, comma then its due date in numerals (design drawing WorkE)");
   // 承接 → 验收 under the title: the agent that holds the task (avatar, name, a link into its conversation) and who accepts it; an empty side says so.
   const handoff = main.locator("[data-task-handoff]");
   const holderSide = handoff.locator('a[data-handoff-side="holder"]');
@@ -78,7 +78,7 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   const milestone = facts.locator("[data-task-milestone]");
   // The fixture's milestone has a due date (12-02): the card names it and draws the track; the dated cases with exact days are (c) and (c2) below.
   await milestone.getByText(/定下$/).waitFor(); // the day it was set comes from the stage records, read after the task's own facts
-  assert.match(await milestone.innerText(), /首个可用版本[\s\S]*12-02[\s\S]*定下/);
+  assert.match(await milestone.innerText(), /首个可用版本[\s\S]*定下[\s\S]*12-02/, "the name alone, then the due date under the track (design drawing WorkE)");
   assert.equal(await milestone.locator('[data-figure="meter"]').getAttribute("class").then(value => /border-dashed/.test(value ?? "")), false, "a due date and a start: a real track");
   const documents = facts.getByRole("region", { name: "关联文档" });
   assert.ok(await documents.locator(".tone-tile").count() >= 3, "each related document has its tile");
@@ -103,7 +103,7 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   main = await open(tasks.t1);
   await side(tasks.t1.id).locator("[data-milestone-days='9']").waitFor();
   await side(tasks.t1.id).locator("[data-task-milestone]").getByText(/定下$/).waitFor();
-  assert.match(await side(tasks.t1.id).locator("[data-task-milestone]").innerText(), new RegExp(`${dueOn.slice(5)}[\\s\\S]*定下[\\s\\S]*还有 9 天`));
+  assert.match(await side(tasks.t1.id).locator("[data-task-milestone]").innerText(), new RegExp(`定下[\\s\\S]*还有 9 天[\\s\\S]*${dueOn.slice(5)}`));
   assert.match(await side(tasks.t1.id).locator('[data-task-milestone] [data-figure="meter"]').getAttribute("aria-label") ?? "", /定下到 .+ 到期.*还有 9 天/);
   await page.unroute(`**/work-management/tasks/${tasks.t1.id}`, withDue);
   // (c2) no due date registered: said in words, with a dashed track and not an empty bar

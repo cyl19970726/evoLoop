@@ -36,10 +36,30 @@ export function TimedTasksView({ view, projectId, actorId, coordinator, focus, o
   onRefresh(): void; onMore(): void; now?: number;
 }) {
   const { items, loaded } = view;
-  // A link back from a timed Task lands on its item.
+  // A link back from a timed Task lands on its item. The page's own content above this section (the schedule's
+  // detail, its dispatch history) can still be reading and growing taller after this section has already scrolled
+  // once, pushing the focused row back out of view (task 9e45cd20's D3); keep bringing it back until the page
+  // stops changing size, or the reader scrolls on their own.
   useEffect(() => {
     if (!focus || !items.some(item => item.rootTaskId === focus)) return;
-    document.getElementById(`timing-${focus}`)?.scrollIntoView({ block: "center" });
+    let overridden = false, frame = 0;
+    const reveal = () => {
+      if (overridden) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => { if (!overridden) document.getElementById(`timing-${focus}`)?.scrollIntoView({ block: "center" }); });
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(document.documentElement);
+    const takeOver = () => { overridden = true; };
+    window.addEventListener("wheel", takeOver, { passive: true });
+    window.addEventListener("touchmove", takeOver, { passive: true });
+    // A safety stop: once the page has had time to settle, it is the reader's scroll position to keep.
+    const timer = window.setTimeout(takeOver, 4000);
+    return () => {
+      overridden = true; cancelAnimationFrame(frame); observer.disconnect(); window.clearTimeout(timer);
+      window.removeEventListener("wheel", takeOver); window.removeEventListener("touchmove", takeOver);
+    };
   }, [focus, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const copyBlocked = copyBlockedByCoordinator(coordinator) && items.some(item => item.repeat === "daily" && item.seriesState === "active");
 const renderList = (list: typeof items) => (

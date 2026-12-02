@@ -74,7 +74,10 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
   // whatever the toggle says: a filter the reader cannot see must not be on.
   // The search field takes the focus only when the reader's own click opened it, never on a page that loads with words in the address.
   const focusSearch = React.useRef(false);
-  const narrowed = view.filter !== defaultTaskListView.filter || view.kind !== defaultTaskListView.kind || view.sort !== defaultTaskListView.sort;
+  // 未关闭/全部 (the top segmented control) shows `filter` itself; a more specific state (待办, 已完成…), chosen from
+  // the state select below, has no segment of its own and must still reveal that it is on.
+  const filterHidden = view.filter !== "open" && view.filter !== "all";
+  const narrowed = view.kind !== defaultTaskListView.kind || view.sort !== defaultTaskListView.sort || view.scope !== defaultTaskListView.scope || filterHidden;
   // Opened from an address that already carries words or a filter, the controls start open as if asked for: then they do not vanish under the
   // reader's hands when the last letter is deleted or a select is put back to its default; only the button folds them.
   const [searchShown, setSearchShown] = React.useState(() => !!view.query);
@@ -104,12 +107,16 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     const status = rowStatus(task.state, phase);
     const glyph = rowGlyph(status.tone, phase);
     const mark = rowMark(task, current, actorId, milestones.dueOf);
+    // A daily schedule's task reads as 例行 (the mark's own text says so); the drawing gives it a cycle glyph instead of its state's (WorkE).
+    const routine = mark?.kind === "outside" && mark.text.startsWith("例行");
     const duty = isDutyOwner(task.owner) ? duties.byId(task.owner)?.proposal.title.trim() || null : null;
     const dutyTone = duties.toneOf(task.owner) ?? "ink";
     const key = sortKeyText(task, view.sort, projection);
+    const selected = task.id === selectedId;
     return <li key={task.id} data-task-id={task.id}>
-      <ListRow href={linkFor(task.id)} selected={task.id === selectedId} title={<span title={title}>{title}</span>}
-        leading={<span title={status.label} className={cn("flex", glyph.className)}><Icon name={glyph.icon} size={16} strokeWidth={2.4} label={status.label} /></span>}
+      {/* An unselected row's title stays the secondary colour, full colour only for the one open (design drawing WorkE). */}
+      <ListRow href={linkFor(task.id)} selected={selected} title={<span title={title} className={cn(!selected && "text-muted-foreground")}>{title}</span>}
+        leading={<span title={routine ? "例行" : status.label} className={cn("flex", glyph.className)}><Icon name={routine ? "cycle" : glyph.icon} size={16} strokeWidth={2.4} label={routine ? "例行" : status.label} /></span>}
         meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
           {mark?.kind === "attention" && <Chip tone={mark.text === "等你验收" ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
           {mark?.kind === "due" && <Chip tone={dutyTone} title={`${mark.name}，到期日 ${mark.title}`} data-row-chip="due"><span className="font-numeric tabular-nums">{mark.text}</span></Chip>}
@@ -133,22 +140,30 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
         className={cn(moreOpen && "text-foreground")} onClick={() => {
           // Going back to 未完成 from another state would bring a phase or milestone left in the address into force without a word (they are
           // ignored while another state is chosen, and the rail has no mark for a phase): clear them with it, as the state select itself does.
-          if (narrowed) onView({ filter: defaultTaskListView.filter, kind: defaultTaskListView.kind, sort: defaultTaskListView.sort,
+          if (narrowed) onView({ filter: defaultTaskListView.filter, kind: defaultTaskListView.kind, sort: defaultTaskListView.sort, scope: defaultTaskListView.scope,
             ...(view.filter !== defaultTaskListView.filter ? { phase: "", milestone: "" } : {}) });
           setMoreShown(!moreOpen);
         }} />
       <IconButton compact label="重新读取列表" icon={<Icon name="refresh" size={15} />} onClick={list.reread} />
     </div>
     {searchOpen && <Input type="search" aria-label="搜索任务" placeholder="搜索标题或负责职责…" value={view.query} autoFocus={focusSearch.current} onChange={event => onView({ query: event.target.value })} className="h-8 text-label max-compact:text-body" />}
-    {/* 任务范围 as a segmented control (the drawing's `.seg`): the two scopes the address keeps (`scope=mine`). */}
+    {/* 任务范围 as a segmented control (the drawing's `.seg`): 未关闭/全部 (`state`); a more specific state is chosen
+        below, and 我的承接 (`scope=mine`) moved into 筛选与排序 (design drawing WorkE). */}
     <div role="group" aria-label="任务范围" className="grid grid-cols-2 gap-1 rounded-lg bg-field p-1">
-      {(["all", "mine"] as const).map(scope => <Button key={scope} size="compact" variant="ghost" aria-pressed={view.scope === scope}
-        className={cn("h-7 gap-1.5 rounded-md font-normal text-text-secondary", view.scope === scope && "bg-accent font-semibold text-foreground hover:bg-accent")} onClick={() => onView({ scope })}>
-        {scope === "all" ? "全部工作" : "我的承接"}{scope === "mine" && list.mineCount > 0 && <span className="tabular-nums text-muted-foreground">{list.mineCount}</span>}
+      {(["open", "all"] as const).map(filter => <Button key={filter} size="compact" variant="ghost" aria-pressed={view.filter === filter}
+        className={cn("h-7 gap-1.5 rounded-md font-normal text-text-secondary", view.filter === filter && "bg-accent font-semibold text-foreground hover:bg-accent")}
+        onClick={() => onView({ filter, phase: "", milestone: "" })}>
+        {filter === "open" ? "未关闭" : "全部"}
       </Button>)}
     </div>
+    {/* A visible caption (the drawing's `label.cap`); the select itself already carries the accessible name. */}
+    <span aria-hidden="true" className="px-1 text-caption text-muted-foreground">里程碑</span>
     <MilestoneSelect view={view} onView={onView} milestone={milestone} milestones={milestones} />
     {moreOpen && <div className="grid grid-cols-2 gap-1.5" data-rail-more="">
+      <Button size="compact" variant="ghost" aria-pressed={view.scope === "mine"} className={cn("col-span-2 h-8 justify-start gap-1.5 rounded-md font-normal text-text-secondary",
+        view.scope === "mine" && "bg-accent font-semibold text-foreground hover:bg-accent")} onClick={() => onView({ scope: view.scope === "mine" ? "all" : "mine" })}>
+        我的承接{view.scope === "mine" && list.mineCount > 0 && <span className="tabular-nums text-muted-foreground">{list.mineCount}</span>}
+      </Button>
       <Select compact aria-label="任务状态筛选" value={view.filter} onChange={event => onView({ filter: event.target.value, phase: "", milestone: "" })}>
         {Object.entries(stateFilterLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </Select>

@@ -80,18 +80,28 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
     await page.context().close();
   }
 
-  // 2. The scope switch: a segmented control that keeps the two scopes and their address.
+  // 2. The range switch: a segmented control for 未关闭/全部 and their address (design drawing WorkE); 我的承接 moved
+  //    into 筛选与排序, a toggle rather than a third scope.
   {
     const page = await open("work", 1440);
     const group = page.getByRole("group", { name: "任务范围" });
     const buttons = group.getByRole("button");
-    assert.deepEqual(await buttons.evaluateAll(nodes => nodes.map(node => (node.textContent ?? "").replace(/\d+$/, "").trim())), ["全部工作", "我的承接"]);
-    assert.equal(await group.evaluate(node => getComputedStyle(node).display), "grid", "the two scopes share one track");
+    assert.deepEqual(await buttons.evaluateAll(nodes => nodes.map(node => (node.textContent ?? "").trim())), ["未关闭", "全部"]);
+    assert.equal(await group.evaluate(node => getComputedStyle(node).display), "grid", "the two states share one track");
     assert.equal(await buttons.nth(0).getAttribute("aria-pressed"), "true");
     await buttons.nth(1).click();
-    await page.waitForFunction(() => location.search.includes("scope=mine"));
+    await page.waitForFunction(() => location.search.includes("state=all"));
     assert.equal(await buttons.nth(1).getAttribute("aria-pressed"), "true");
     await buttons.nth(0).click();
+    await page.waitForFunction(() => !location.search.includes("state="));
+    await page.getByRole("button", { name: "筛选与排序", exact: true }).click();
+    const mine = page.getByRole("button", { name: /我的承接/ });
+    await mine.waitFor();
+    assert.equal(await mine.getAttribute("aria-pressed"), "false");
+    await mine.click();
+    await page.waitForFunction(() => location.search.includes("scope=mine"));
+    assert.equal(await mine.getAttribute("aria-pressed"), "true");
+    await mine.click();
     await page.waitForFunction(() => !location.search.includes("scope="));
     await page.context().close();
   }

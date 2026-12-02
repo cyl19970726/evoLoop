@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { Plus } from "lucide-react";
 import { Button, ErrorState, LoadingState, Notice, Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorText } from "../../shared/api";
@@ -220,7 +221,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     href: href(projectId, "document", detail.task.contentDocumentId, detail.task.contentRevisionId),
     render: () => <PeekBoundary><TaskDocumentPeek projectId={projectId} documentId={detail.task.contentDocumentId} revisionId={detail.task.contentRevisionId} relation="主正文 · 任务固定的修订" /></PeekBoundary>,
   });
-  return <TaskWriteBlock.Provider value={writeBlock}><div data-ui="" className="mx-auto flex w-full max-w-[880px] flex-col gap-5 px-6 pb-16 pt-5 max-compact:px-4" data-task-page={id}>
+  return <TaskWriteBlock.Provider value={writeBlock}><div data-ui="" className="flex w-full max-w-[880px] flex-col gap-5 px-10 pb-10 pt-[26px] max-compact:px-4" data-task-page={id}>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       {sessionReturn && <ReturnLink projectId={projectId} href={sessionReturn.href} place={sessionReturn.place} label={sessionReturn.label} />}
       {viewSwitch}
@@ -229,6 +230,8 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       <Button size="compact" variant="ghost" onClick={rereadTask}>重新读取当前任务</Button>
       {/* Below 1100px the right column is a drawer: its facts open from here. */}
       {panel && <Button size="compact" className="min-[1100px]:hidden" onClick={() => panel.setOpen(true)}>任务信息</Button>}
+      {/* 新建任务 is this section's one primary action; the inner rail no longer repeats it (design drawing WorkE). */}
+      <Button asChild variant="primary" size="compact"><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
     </div>
     {selectedRevision && <Notice title={<>正在查看固定历史修订</>}>页首是当前任务；“历史”里单独列出当时的正文、验收与依据。<a className="ml-1 text-primary hover:underline" href={href(projectId, "task", id)}>返回当前任务</a></Notice>}
     <header className="flex min-w-0 flex-col gap-3.5" data-task-header="">

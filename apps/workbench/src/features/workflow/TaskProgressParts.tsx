@@ -32,7 +32,7 @@ export function CentreSection({ id, icon, title, meta, children, className, ...d
 }) {
   return <section aria-labelledby={id} className={cn("flex min-w-0 flex-col gap-2", className)} {...data}>
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      <h2 id={id} className="flex items-center gap-2 text-heading font-semibold leading-(--leading-tight) text-foreground"><Icon name={icon} size={20} className="text-running" />{title}</h2>
+      <h2 id={id} className="flex items-center gap-2 text-figure font-semibold leading-(--leading-body) text-foreground"><Icon name={icon} size={20} className="text-running" />{title}</h2>
       {meta}
     </div>
     {children}

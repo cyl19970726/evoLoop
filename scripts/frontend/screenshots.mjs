@@ -62,8 +62,14 @@ await mkdir(out, { recursive: true });
 const results = [];
 const problems = [];
 
-/** Waits until no API request has been in flight for `quiet` ms (polling reads may keep starting; cap at `limit`). */
-async function settle(page, inflight, quiet = 400, limit = 6000) {
+/**
+ * Waits until no API request has been in flight for `quiet` ms (polling reads may keep starting; cap at `limit`).
+ * A chained read (one request's handler starting the next) can leave the gap between them a little longer than
+ * usual when the machine is busy running several shots at once (task 9e45cd20's D3: `schedules-timed`,
+ * `tasks-1024`, `arrangement-usage-390`, `task-delivery-1440` were each seen landing mid-read under load); `quiet`
+ * and `limit` carry enough slack for that without slowing an already-settled page.
+ */
+async function settle(page, inflight, quiet = 700, limit = 9000) {
   const start = Date.now();
   let calmSince = Date.now();
   while (Date.now() - start < limit) {
@@ -109,6 +115,10 @@ async function shoot(scene, shot) {
       await settle(page, inflight);
     }
     if (scene.prepare) { await scene.prepare(page); await settle(page, inflight); }
+    // A `#id` in the path is a browser anchor scroll: the browser places it once, at load, before content still
+    // reading above it has grown. Reapply it now that everything has settled (same D3 as above, e.g. `arrangement-usage`).
+    const anchor = scene.path.split("#")[1];
+    if (anchor) await page.evaluate(id => document.getElementById(decodeURIComponent(id))?.scrollIntoView({ block: "start" }), anchor);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (overflow > 1) problems.push(`${shot.file}: page scrolls sideways by ${overflow}px`);
     const raw = await page.screenshot({ animations: "disabled", caret: "hide", scale: "css" });

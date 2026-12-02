@@ -49,10 +49,10 @@ test("one 新建任务 action, one name per level, one 文档 / 知识 switch, t
       if (shots) await page.screenshot({ path: `${shots}/tasks-${width}.png` });
       assert.deepEqual(errors, []); await context.close();
     }
-    // A task's own page has no header primary: its one 新建任务 is the rail's (on a phone the rail is the drawer).
-    if (width >= 1100) {
+    // A task's own page has its own header primary too (design drawing WorkE); the rail no longer repeats it.
+    {
       const { page, context } = await open(width, height, scene("task").path, scene("task").ready);
-      assert.equal(await visibleCount(page, "新建任务"), 1, `${width}: a task's page offers 新建任务 once, in the rail`);
+      assert.equal(await visibleCount(page, "新建任务"), 1, `${width}: a task's page offers 新建任务 once, in its header`);
       await context.close();
     }
     // 文档 and 知识: one switch. With the inner rail on screen it is the section navigation; the rail has no second one (it appears in the page only when the rail is not on screen).
