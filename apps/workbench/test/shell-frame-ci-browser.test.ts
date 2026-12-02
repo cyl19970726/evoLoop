@@ -172,6 +172,11 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await rail.getByRole("link", { name: /^工作/ }).click(); await page.waitForURL(/\/work/);
     await page.getByRole("navigation", { name: "工作分区" }).waitFor();
     assert.equal(await width(page), 284, "工作: 284");
+    // The count at the end of 任务 is the drawing's `.end`: 14px at 500 in the narrow numerals (audit 四-14).
+    const count = page.locator("[data-section-count=work]");
+    await count.waitFor();
+    assert.deepEqual(await count.evaluate((element: Element) => { const s = getComputedStyle(element); return [s.fontSize, s.fontWeight, s.fontFamily.split(",")[0]!.replace(/"/g, "")]; }),
+      ["14px", "500", "Barlow Semi Condensed"], "任务's count: 14px, 500, narrow numerals");
     assert.equal(await page.locator("#workspace-main").evaluate((element: Element) => Math.round(element.getBoundingClientRect().x)), 68 + 284, "the panel starts after the wider rail");
     assert.deepEqual(await page.locator("[data-project-switch]").evaluate((element: Element) => { const r = element.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.width)]; }), [76, 264], "the switcher fills the wider rail");
     await rail.getByRole("link", { name: /^团队/ }).click(); await page.waitForURL(/\/arrangement/);
@@ -217,6 +222,25 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await page.waitForURL(/\/arrangement$/); await column().waitFor(); await page.waitForTimeout(300);
     assert.equal(await columnWidth(), dragged, "统筹安排 comes back at the dragged width");
     await context.close();
+  }
+
+  // 1b4. With the 284px 工作 rail, the evaluation page's header keeps one line for its question at 1440 (right column open) and 1280, with
+  // 回读当前记录 in the header (it once fell to its own row and the header grew from 90 to 140px).
+  {
+    const spaces = await import(pathToFileURL(`${frontend}/fixture/spaces.mjs`).href) as Record<string, any>;
+    for (const width of [1440, 1280]) {
+      const { page, context } = await open(width, 900, `${root}/evaluations/${spaces.evaluations.id}`);
+      const header = page.locator("[data-evaluation-header]").filter({ visible: true }).first();
+      await header.locator("h1").waitFor();
+      const look = await header.evaluate((element: Element) => {
+        const h1 = element.querySelector("h1")!, button = [...element.querySelectorAll("button")].find(item => item.textContent?.includes("回读当前记录"))!;
+        return { header: Math.round(element.getBoundingClientRect().height), title: Math.round(h1.getBoundingClientRect().height), lineHeight: parseFloat(getComputedStyle(h1).lineHeight), button: !!button };
+      });
+      assert.ok(look.button, `${width}: 回读当前记录 is in the header`);
+      assert.ok(look.title <= look.lineHeight + 1, `${width}: the question is one line (${look.title}px for a ${look.lineHeight}px line)`);
+      assert.ok(look.header <= 110, `${width}: the header stays about 108px (${look.header})`);
+      await context.close();
+    }
   }
 
   // 1c. Shared parts on the pages that use them (found when package 1 was accepted).

@@ -39,12 +39,13 @@ export function EvaluationPage({ context, evaluationId, selectedRevision, taskId
   const loadingFirst = !list.data && !list.isError;
   return <div data-ui="" className={page}>
     {rail}
-    <header className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0">
+    {/* From 760px the title block takes the room and wraps inside it, so 回读当前记录 stays at the right (284px 工作 rail included). */}
+    <header className="flex flex-wrap items-start justify-between gap-3 compact:flex-nowrap" data-evaluation-header="">
+      <div className="min-w-0 flex-1">
         <h1 className="text-title font-semibold text-foreground" tabIndex={-1}>评价与后果</h1>
         <p className="mt-1 text-small text-text-secondary">同一共同任务、同一指令与环境下，逐次看真实运行、交付、成本和判断。失败与未知也保留。</p>
       </div>
-      <Button onClick={() => void reread()} disabled={list.isFetching}><RefreshCw aria-hidden="true" className={list.isFetching ? "animate-spin" : undefined} />回读当前记录</Button>
+      <Button className="shrink-0" onClick={() => void reread()} disabled={list.isFetching}><RefreshCw aria-hidden="true" className={list.isFetching ? "animate-spin" : undefined} />回读当前记录</Button>
     </header>
     {taskId && <p className="m-0 text-small text-text-secondary">当前仅看此任务的评价 · <a className={linkClass} href={`/p/${context.projectId}/tasks/${taskId}`}><TaskReturnText projectId={context.projectId} taskId={taskId} /></a> · <a className={linkClass} href={evaluationHref(context.projectId)}>查看全部评价</a></p>}
     {knowledgePageId && <p className="m-0 text-small text-text-secondary">当前仅看引用此知识页的评价 · <a className={linkClass} href={`/p/${context.projectId}/knowledge?knowledgeId=${encodeURIComponent(knowledgePageId)}`}>返回知识页</a> · <a className={linkClass} href={evaluationHref(context.projectId)}>查看全部评价</a></p>}
@@ -91,17 +92,19 @@ function DetailView({ context, evaluationId, selectedRevision, onReread }: {
   const read = detail.data;
   const hold = detail.isError && read ? "评价记录最近一次重读失败；页面保留上次读回，写入暂停。请先回读。" : undefined;
   return <>
-    <header className="flex flex-wrap items-start justify-between gap-3">
-      <div className="flex min-w-0 flex-col gap-1">
+    {/* The question is the page's title and can be long: it takes the whole width, and 回读当前记录 sits on the row above it beside the way
+        back, so the header keeps its height with the 284px 工作 rail and the right column open. */}
+    <header className="flex flex-col gap-1" data-evaluation-header="">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <a className="inline-flex w-fit items-center gap-1 text-label font-medium text-primary hover:underline" href={evaluationHref(context.projectId)}>
           <ArrowLeft size={15} aria-hidden="true" />返回评价列表</a>
-        <h1 className="break-words text-title font-semibold text-foreground" tabIndex={-1}>{read ? read.revision.definition.question : "评价详情"}</h1>
-        <p className={cn(muted, "m-0 flex flex-wrap items-center gap-x-2")}>
-          {read ? <>固定定义 v{read.revision.version} · 共同任务《{frozenTaskTitle(read.revision)}》 · 记录读于 {date(new Date(detail.dataUpdatedAt).toISOString())}</> : "固定评价与实际尝试"}
-          {detail.checking && <RefreshingIndicator />}
-        </p>
+        <Button className="shrink-0" onClick={onReread} disabled={detail.isFetching}><RefreshCw aria-hidden="true" className={detail.isFetching ? "animate-spin" : undefined} />回读当前记录</Button>
       </div>
-      <Button onClick={onReread} disabled={detail.isFetching}><RefreshCw aria-hidden="true" className={detail.isFetching ? "animate-spin" : undefined} />回读当前记录</Button>
+      <h1 className="break-words text-title font-semibold text-foreground" tabIndex={-1}>{read ? read.revision.definition.question : "评价详情"}</h1>
+      <p className={cn(muted, "m-0 flex flex-wrap items-center gap-x-2")}>
+        {read ? <>固定定义 v{read.revision.version} · 共同任务《{frozenTaskTitle(read.revision)}》 · 记录读于 {date(new Date(detail.dataUpdatedAt).toISOString())}</> : "固定评价与实际尝试"}
+        {detail.checking && <RefreshingIndicator />}
+      </p>
     </header>
     {hold && <Notice tone="waiting" title="上次读回，当前待核对">评价记录重读失败：{errorText(detail.error)}。写入已暂停。<ErrorDetails error={detail.error} /></Notice>}
     {!read && (detail.isError
