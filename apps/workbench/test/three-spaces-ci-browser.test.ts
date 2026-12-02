@@ -65,13 +65,15 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       assert.match(await today.innerText(), /^今天\s*3\s*，3 件等你处理$/, `${width}: 今天 carries the count, said in words`);
       assert.equal(await spaceBar(page, width).getByRole("link", { name: /待我处理|智能体/ }).count(), 0, `${width}: 待我处理 and 智能体 are no longer spaces`);
       if (width < 760) await spaceBar(page, width).getByRole("button", { name: "我的：账号与设置" }).waitFor();
-      // 今天 is one page (step 5): its rail lists 今天 itself, with the count, and the briefs by day; 待我处理 and 结果未知的操作 are no longer entries.
+      // 今天 is one page (step 5): its rail lists 今天 itself and the briefs by day; 待我处理 and 结果未知的操作 are no longer entries.
       const navigation = await todayRail(page, width);
       const railEntries: string[] = await navigation.locator("[data-today-rail] > ul > li > a").evaluateAll((links: Element[]) => links.map(link =>
         `${link.querySelector("span")?.textContent?.trim()}${link.getAttribute("aria-current") ? "*" : ""}`));
       assert.equal(railEntries[0], "今天*", `${width}: the rail of 今天 starts with 今天, current (${railEntries.join(" / ")})`);
       assert.ok(railEntries.every((entry: string) => !/总览|待我处理|结果未知的操作/.test(entry)), `${width}: no sections under 今天 (${railEntries.join(" / ")})`);
-      assert.match(await navigation.getByRole("link", { name: /^今天/ }).innerText(), /3 件等你处理/, `${width}: the same count on the 今天 entry`);
+      // As drawn, the 今天 row of the rail ends with its date only; the count is the badge on 今天 in the outer rail (inventory A9).
+      assert.equal(await navigation.getByRole("link", { name: /^今天/ }).locator("[data-count], .sr-only").count(), 0, `${width}: no count on the 今天 row of the rail`);
+      assert.doesNotMatch(await navigation.getByRole("link", { name: /^今天/ }).innerText(), /等你处理/);
       assert.ok(await navigation.locator("[data-rail-brief]").count() >= 1, `${width}: the briefs are listed by day`);
       assert.equal(await page.getByRole("button", { name: "运转" }).count(), 0, `${width}: no folded 运转 group`);
       assert.equal(await page.evaluate(() => document.querySelectorAll("aside[aria-label=项目导航] ul ul").length), 0, `${width}: one level of sections`);
@@ -152,8 +154,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     assert.match(said, /等你处理的数目待核对/, `${width}: 今天 says the count is to be checked`);
     assert.doesNotMatch(said.replace(/数目待核对/g, ""), /\d/, `${width}: no number on 今天 while a part cannot be read`);
     const entry = (await todayRail(page, width)).getByRole("link", { name: /^今天/ });
-    await entry.locator("[data-count=unknown]").waitFor();
-    assert.doesNotMatch((await entry.innerText()).replace(/\d\d-\d\d/g, ""), /\d/, `${width}: no number on the 今天 entry of the rail either (its date aside)`);
+    assert.equal(await entry.locator("[data-count]").count(), 0, `${width}: the 今天 row of the rail carries no count (A9), so no question mark either`);
     await context.close();
   }
 
