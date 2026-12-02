@@ -120,7 +120,8 @@ test("overview shows scoped queue evidence, preserves stale read and refreshes o
   if (shots) await page.screenshot({path:`${shots}/overview-1440.png`});
   await page.setViewportSize({width:390,height:844});
   if (shots) await page.screenshot({path:`${shots}/overview-390.png`,fullPage:true});
-  assert.equal(await page.getByRole("heading",{level:1}).filter({visible:true}).first().locator("..").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+  // On a phone the top bar carries the day; the page's own title line is for a screen reader (overview.md 标题行), so it has no box to overflow.
+  assert.ok((await page.locator(".project-overview > header").boundingBox())!.width<=1);
   assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"),true,"the overview fits 390px");
   await page.setViewportSize({width:1440,height:900});
   assert.equal(errors.length,0,errors.join(" | "));

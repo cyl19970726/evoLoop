@@ -61,6 +61,16 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
       else if (path === root) value = { id: projectId, title: "目标与里程碑夹具", createdAt: stamp };
       else if (path === `${root}/goals`) value = state.failRecords ? (status = 503, { message: "目标暂不可读" }) : { items: [
         { ...goal(goalA, "让试用团队每天用上工作台", state.goalVersion), ...state.goalVersion > 1 ? { scope: "本季度和下季度" } : {} }, goal(goalB, "整理第二季度的对外说明")], nextCursor: null };
+      // The stage projection (status words, task counts) that 目标与里程碑's side list reads since step 4; its words are the ones this test reads.
+      else if (path === `${root}/stages/milestones`) {
+        if (state.delay) await hold();
+        const look: Record<string, { status: string; statusLabel: string }> = { active: { status: "in_progress", statusLabel: "推进中" }, reviewed: { status: "achieved", statusLabel: "已回看" },
+          proposed: { status: "not_accepted", statusLabel: "待接受" } };
+        const zero = { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
+        value = state.failRecords || state.failStages ? (status = 503, { message: "里程碑暂不可读" }) : { asOf: stamp, today: stamp.slice(0, 10), timeZone: "UTC", currentStageId: stageActive, currentNote: null,
+          tasksNoStage: { unowned: 0, declared: 0 }, stages: stages.map(item => ({ id: item.id, goalId: item.goalId, shortName: item.deliverable, dueOn: null, checkMethod: null, ladderKeys: [],
+            state: item.state, ...look[item.state]!, latestReview: null, tasks: zero, inMainTable: item.state !== "reviewed" })) };
+      }
       else if (path === `${root}/stages`) {
         if (state.delay) await hold();
         value = state.failRecords || state.failStages ? (status = 503, { message: "里程碑暂不可读" }) : stages;
@@ -83,6 +93,8 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
       else if (path === `${root}/roles`) value = { items: [{ projectId, id: roleId, version: 1, state: "active", proposal: { title: "开发职责" } }], nextCursor: null };
       else if (path === `${root}/roles/${roleId}`) value = { projectId, id: roleId, version: 1, state: "active", proposal: { title: "开发职责" } };
       else if (path === `${root}/documents`) value = { items: [{ projectId, id: documentId, title: "试用反馈汇总", version: 1, kind: "report", status: "published", currentRevisionId: documentId, adoptedRevisionId: documentId }], nextCursor: null };
+      // A Task opened from here is not this test's subject: its record is "not found" (a list-shaped answer would be a malformed record).
+      else if (path.startsWith(`${root}/tasks/`)) { status = 404; value = { code: "NOT_FOUND", message: "任务不在这个夹具里" }; }
       else if (path === "/api/commands" && req.method === "POST") {
         const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
         const command = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
@@ -133,9 +145,13 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   assert.match(await main.locator("[data-stage-next]").innerText(), /核对交付与实际使用/);
   const centerText = await main.innerText();
   for (const raw of [roleId, taskWaiting, stageActive, goalA, "Run the acceptance relay", "role:"]) assert.equal(centerText.includes(raw), false, `${raw} stays in the identifier layer`);
+  // 目标与里程碑 is a page of 今天, whose right column starts closed (step 5; overview.md): open it where the facts are read.
+  const openPanel = async () => { if (!(await page.getByRole("complementary", { name: "右栏" }).isVisible().catch(() => false))) await page.getByRole("button", { name: "展开右栏" }).click(); };
+  await openPanel();
   const facts = page.getByRole("complementary", { name: "右栏" }).getByRole("region", { name: "目标与里程碑的信息" });
   await facts.getByText("3 项", { exact: true }).waitFor();
-  assert.match(await facts.innerText(), /目标\s*2 项\s*里程碑\s*3 项\s*任务\s*4 项，已读全（含已关闭）[\s\S]*任务进展\s*受阻 1 · 待验收 1[\s\S]*不属于里程碑的任务\s*1 项/);
+  // The count of Tasks outside every milestone left these facts for the 里程碑 table on 今天 (step 4; stages-ci-browser.test.ts checks it there).
+  assert.match(await facts.innerText(), /目标\s*2 项\s*里程碑\s*3 项\s*任务\s*4 项，已读全（含已关闭）[\s\S]*任务进展\s*受阻 1 · 待验收 1/);
   assert.ok(closedRead, "closed tasks are read too");
   await shot("journey-1440");
 
@@ -154,7 +170,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await main.getByRole("heading", { level: 2, name: "试用反馈" }).waitFor();
   assert.equal(await main.getByRole("form", { name: "修订目标" }).getByLabel("理由与依据").inputValue(), "未提交草稿");
   // Leaving for a task and coming back keeps the draft.
-  await main.getByRole("link", { name: "汇总试用反馈" }).click();
+  await main.getByRole("link", { name: "汇总试用反馈" }).first().click(); // listed under the milestone and again in its review's evidence
   await page.waitForURL(new RegExp(`/tasks/${taskClosed}`));
   await page.goBack();
   await main.getByRole("heading", { level: 2, name: "试用反馈" }).waitFor();
@@ -191,7 +207,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   state.failRecords = false; state.failWork = false;
   await main.getByRole("button", { name: "再试一次" }).click();
   await main.getByText("重新读取失败，下面是上次读回的内容，当前待核对").waitFor({ state: "detached", timeout: 15000 });
-  assert.deepEqual([...new Set(requests.map(item => item.split(" ")[0]))], ["GET"], "reading never writes");
+  assert.deepEqual([...new Set(requests.map(item => item.split(" ")[0]))], ["GET"], `reading never writes: ${requests.filter(item => !item.startsWith("GET")).join(", ")}`);
 
   // Someone else saves the goal meanwhile: the answer is a version conflict, the page rereads, the draft stays, and
   // only after the latest version is on screen may the person keep the draft (or refill) and send against it.
@@ -247,6 +263,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await main.getByRole("heading", { level: 1, name: "新建任务" }).waitFor();
   const form = main.getByRole("form", { name: "新建任务" });
   assert.equal(await form.getByLabel("所属里程碑").inputValue(), stageActive);
+  await openPanel();
   await page.getByRole("complementary", { name: "右栏" }).getByText("首个可用版本能否被真实使用？", { exact: false }).waitFor();
   await form.getByLabel("负责职责").selectOption(roleId);
   await form.getByRole("button", { name: "保存任务" }).click();
@@ -261,7 +278,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await form.getByLabel("实际使用成果的身份").fill("trial-user");
   await form.getByLabel("来源或反馈证据").fill("试用反馈汇总第 3 条");
   await form.getByLabel("停止条件").fill("试用团队不再需要提醒");
-  await form.getByLabel("执行时间", { exact: true }).fill("2026-11-12T09:30");
+  await form.locator("input[type=datetime-local]").fill("2026-11-12T09:30"); // the section is also named 执行时间
   await form.getByLabel("时区").selectOption("Asia/Taipei");
   await form.getByLabel("是否重复").selectOption("daily");
   await form.locator("[data-schedule-preview]").getByText(/之后每天同一时刻/).waitFor();
@@ -278,7 +295,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   assert.match(page.url(), new RegExp(`/tasks/${taskId}$`));
   assert.deepEqual(sent, {
     type: "task.create", title: "把验收清单接进日程", kind: null, content: "试用团队每天要手动核对。\n\n期望结果\n日程每天生成核对任务",
-    acceptance: "另一位智能体按清单核对三天记录", owner: roleId, acceptanceMode: "independent_agent", useRequired: true, consumer: "trial-user",
+    acceptance: "另一位智能体按清单核对三天记录", owner: roleId, acceptanceMode: "independent_agent", completionBoundary: "delivered", useRequired: true, consumer: "trial-user",
     stageId: stageActive, documentIds: [documentId], timing: { executeAtUtc: "2026-11-12T01:30:00.000Z", timezone: "Asia/Taipei", repeat: "daily" },
     evidence: "试用反馈汇总第 3 条", stopCondition: "试用团队不再需要提醒",
   });
@@ -326,7 +343,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await main.locator("[data-work-partial]").waitFor({ timeout: 15000 });
   assert.match(await main.locator("[data-work-partial]").innerText(), /任务只读了一部分（工作索引暂不可读）/);
   assert.match(await tasks.innerText(), /核对首个版本的使用记录/);
-  assert.match(await facts.innerText(), /任务\s*2 项，只读了一部分[\s\S]*不属于里程碑的任务\s*0 项（已读部分）/);
+  assert.match(await facts.innerText(), /任务\s*2 项，只读了一部分/);
   state.failSecondWorkPage = false;
 
   // Stages that cannot be read leave the goals readable but conclude nothing about stages.
@@ -343,7 +360,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   assert.match(stagesFailed, /目标 · 第 1 版 · 里程碑无法判断/);
   assert.match(stagesFailed, /里程碑没有读回，无法判断这个目标下有哪些里程碑/);
   assert.doesNotMatch(`${stagesFailed}\n${await rail.innerText()}`, /0 个里程碑|还没有里程碑/);
-  assert.match(await facts.innerText(), /里程碑\s*没有读回，无法判断[\s\S]*不属于里程碑的任务\s*没有读回，无法判断/);
+  assert.match(await facts.innerText(), /里程碑\s*没有读回，无法判断/);
   await shot("journey-stages-failed-1440");
   assert.deepEqual(errors, []);
 });

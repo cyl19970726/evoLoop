@@ -28,11 +28,13 @@ export function useLadder(projectId: string, enabled = true) {
  * from the stage projection, so one stage never carries two different words. A stage the projection does not list reads 状态未读到 (never an old lifecycle word).
  */
 export function useStageStatusOf(projectId: string): (stage: { id: string; state: "proposed" | "active" | "reviewed" }) => { tone: StatusTone; label: string } {
-  const projection = useStageProjection(projectId).data;
+  const query = useStageProjection(projectId);
+  const projection = query.data;
   return stage => {
     const read = projection?.stages.find(item => item.id === stage.id);
     if (read) return { tone: statusTone[read.status], label: read.statusLabel };
-    return projection ? { tone: "unknown", label: "状态未读到" } : { tone: "unknown", label: "读取中" };
+    // Still reading says so; a read that failed says it was not read, never "reading" for good.
+    return projection ? { tone: "unknown", label: "状态未读到" } : query.isError ? { tone: "unknown", label: "状态没有读到" } : { tone: "unknown", label: "读取中" };
   };
 }
 

@@ -1,8 +1,8 @@
 import * as React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useIsFetching } from "@tanstack/react-query";
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
-import { Button, Icon, Notice, cn } from "@evoloop/ui";
+import { Button, Icon, Notice, cardSurface, cn } from "@evoloop/ui";
 import type { Task, TaskDetail } from "@evoloop/contracts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { ResidentQueue } from "@evoloop/contracts/queues";
@@ -183,8 +183,9 @@ function PanelSection({ title, children }: { title: string; children: React.Reac
 /**
  * 今天 (`/overview`): the day, 今日简报, 等你处理的 (the complete list), 结果是否有效, the 里程碑 table, then what the organisation handles itself and the
  * work in progress. `?brief=<文档>` shows one brief in the center instead; the page behind it stays as it was read.
- * 重新读取 rereads everything on the page: it is `context.onChanged`, which makes the project's reads stale (the list 等你处理的, the briefs and the
- * milestones have reads of their own) and reruns this page's two.
+ * 重新读取 rereads everything the page shows and nothing else: the page's own two reads, the list 等你处理的, the briefs, the latest review and the
+ * milestones (`rereadScopes`, which also light the button), and the 调度动态, the runtime holds, the names in the rows and 团队现在; pages kept behind
+ * this one do not read again for it.
  */
 export function ProjectSummary({ context, receipts, refresh, active, flowGlance }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; flowGlance?: React.ReactNode }) {
   const { token, projectId } = context;
@@ -197,7 +198,19 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   const [reread, setReread] = useState(0);
   const [contextReading, setContextReading] = useState(false);
   // The reads of the page that 重新读取 starts, other than this component's own: counted by key, so a background poll never lights the button.
-  const fetching = useIsFetching({ predicate: query => query.queryKey[0] === "project" && query.queryKey[1] === projectId && rereadScopes.has(query.queryKey[2]) }) > 0;
+  const onPage = React.useCallback((key: readonly unknown[]) => key[0] === "project" && key[1] === projectId && rereadScopes.has(key[2]), [projectId]);
+  const fetching = useIsFetching({ predicate: query => onPage(query.queryKey) }) > 0;
+  // 重新读取 rereads what this page shows (its own two reads and the reads named above), not every read of the project: pages that were visited and
+  // are kept behind this one do not read again for it. A write still makes every read stale (context.onChanged).
+  const client = useQueryClient();
+  const rereadPage = () => {
+    setReread(value => value + 1);
+    // Also the rest of what the page shows: the 调度动态 folded in 组织自己在处理 and the runtime holds (both poll on their own, so `fetching` leaves
+    // them out), the names in the rows (agents, Tasks, duty titles and colours), and the agent directory of 团队现在 in the inner rail.
+    void client.invalidateQueries({ predicate: ({ queryKey: key }) => onPage(key) || (key[0] === "project" && key[1] === projectId
+      && (key[2] === "flow-glance" || key[2] === "provider-holds" || key[2] === "session-names" || key[2] === "duties"
+        || (key[2] === "name" && key[3] === "task") || (key[2] === "role" && key[4] === "title") || (key[2] === "arrangement" && key[3] === "agents"))) });
+  };
   const busy = pending || contextReading || fetching;
   const epoch = useRef(0);
   useEffect(() => {
@@ -239,24 +252,31 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   const stale = !!current && (pending || !!error);
   const read = current ? `观察于 ${date(current.observedAt)}${stale ? " · 上次读回，当前状态待核对" : ""}` : pending ? "正在读取项目摘要…" : "尚未读回项目摘要";
   const empty = (text: string) => <p className={muted}>{text}</p>;
-  const card = "flex min-w-0 flex-col rounded-xl bg-raised px-4 py-3 border border-border compact:px-5";
+  // 当前工作 is not in the drawing; it is a card as the other pages draw theirs (14px corners, the top light).
+  const card = cn(cardSurface, "flex min-w-0 flex-col px-4 py-3 compact:px-5");
+  const reload = (phone: boolean) => <Button aria-label="重新读取" title="重新读取" onClick={rereadPage} disabled={busy} {...phone ? { "data-today-reread-phone": "" } : { "data-today-reread": "" }}
+    className={phone ? "-ml-3 compact:hidden" : "hidden compact:inline-flex"} variant={phone ? "ghost" : "secondary"}>
+    <Icon name="refresh" size={16} spin={busy} /><span>重新读取</span></Button>;
   return <>{brief && <React.Suspense fallback={<p className="px-4 py-5 text-small text-muted-foreground compact:px-8 compact:py-7" role="status">正在打开简报…</p>}><BriefReader projectId={projectId} documentId={brief} active={active} /></React.Suspense>}
-  <div data-ui="" hidden={!!brief} className={cn("project-overview mx-auto w-full max-w-[980px] flex-col gap-4 px-4 py-3 compact:gap-6 compact:px-8 compact:py-7", brief ? "hidden" : "flex")}>
-    {/* The day leads: 今天, the date in the narrow numerals, the weekday. Phone width keeps the title and the actions on one row.
-        The drawing gives this one title 30px (the other pages' titles are the 28px token); a phone keeps the token. */}
-    <header className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-3 gap-y-1">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-0.5">
-        <h1 className="m-0 text-title font-semibold text-foreground outline-none compact:text-display" tabIndex={-1}>今天</h1>
-        <span className="font-numeric text-title font-medium tabular-nums text-running compact:text-display" data-today-date={todayKey}>{dotDate(todayKey)}</span>
-        <span className={muted}>{weekdayOf(todayKey)}</span>
+  {/* As the drawing TodayE: 28px above, 44px to the sides and below, the content at most 920px wide and set at the left; 26px between blocks. A phone
+      (MobileE) has 14px above and between blocks and 16px to the sides. */}
+  <div data-ui="" hidden={!!brief} className={cn("project-overview w-full max-w-[1008px] flex-col gap-3.5 px-4 pb-3 pt-3.5 compact:gap-6.5 compact:px-8 compact:pb-11 compact:pt-7 desktop:px-11", brief ? "hidden" : "flex")}>
+    {/* The day leads: 今天, the date in the narrow numerals, the weekday, and 重新读取 at the right end; nothing else, as drawn. On a phone the top bar
+        carries the day (今天 11.10 周二), so the page says it to a screen reader only. */}
+    <header className="max-compact:sr-only compact:flex compact:items-end compact:justify-between compact:gap-4">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-1.5">
+        <h1 className="m-0 font-semibold leading-(--leading-tight) text-foreground outline-none text-display" tabIndex={-1}>今天</h1>
+        <span className="font-numeric font-medium leading-(--leading-tight) tabular-nums text-running text-display" data-today-date={todayKey}>{dotDate(todayKey)}</span>
+        <span className="text-label text-muted-foreground">{weekdayOf(todayKey)}</span>
       </div>
-      <div className="flex shrink-0 items-center gap-3"><LatestReviewLink projectId={projectId} active={active} />
-        <Button aria-label="重新读取" title="重新读取" onClick={context.onChanged} disabled={busy} data-today-reread=""><Icon name="refresh" size={16} spin={busy} /><span className="hidden sm:inline">重新读取</span></Button></div>
-      <p className={cn(muted, "col-span-2 m-0")} data-page-role="">{read}</p>
+      {reload(false)}
     </header>
     {error && <Notice tone="error">摘要读取失败：{error}。{current ? "以下保留上次读回，不能视为当前状态。" : "请重试或进入原页面核对。"}</Notice>}
     {current?.failedNames ? <Notice tone="waiting">有 {current.failedNames} 个名称未读回，显示为“名称暂不可读”；完整标识在各项的来源里，原任务与承载入口仍保留。</Notice> : null}
-    <ProjectContext context={context} receipts={receipts} refresh={refresh + reread} active={active && !brief} onReading={setContextReading} flowGlance={flowGlance} />
+    <ProjectContext context={context} receipts={receipts} refresh={refresh + reread} active={active && !brief} onReading={setContextReading} flowGlance={flowGlance}
+      footer={/* Not in the drawing, kept under what it draws: when this page was read, 最新复盘, and on a phone 重新读取 (its top bar has no room). */
+        <p className={cn(muted, "m-0 flex flex-wrap items-center gap-x-3 gap-y-1")} data-today-footer="">
+          <span data-today-observed="">{read}</span><LatestReviewLink projectId={projectId} active={active} />{reload(true)}</p>} />
 
     <section className={cn(card, "overview-current-work")} aria-label="当前工作">
       <div className="flex items-center justify-between gap-2 pb-1"><h2 className="text-figure font-semibold text-foreground">当前工作</h2><a href={href(projectId, "work")} className="flex items-center gap-1 text-caption text-text-secondary hover:text-foreground">全部工作 <ArrowRight size={13} aria-hidden="true" /></a></div>
