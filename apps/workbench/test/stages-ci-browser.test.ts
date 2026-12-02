@@ -122,7 +122,9 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     const axisName = await axis.getAttribute("aria-label");
     assert.match(axisName ?? "", /今天 11-28；5 个里程碑分别在 12-02（当前）、12-07、12-09、12-14、12-16 到期/);
     assert.match(axisName ?? "", /12-07 没人在推/);
-    assert.equal(await axis.locator("[data-flagged]").count(), 3, "the three dates nobody works towards are squares");
+    assert.equal(await axis.locator("[data-flagged]").count(), 3, "three dates nobody works towards are flagged");
+    const flaggedDots = await axis.locator("[data-flagged] > span:last-child").evaluateAll(dots => dots.map(dot => parseFloat(getComputedStyle(dot).borderTopLeftRadius)));
+    assert.ok(flaggedDots.length === 3 && flaggedDots.every(radius => radius > 100), `they are hollow circles like every other date, in amber (${flaggedDots})`);
     // Tasks outside every milestone: one link to the filtered list, and the unrecorded ones to where they are filed.
     assert.match(await page.locator("[data-outside-link]").innerText(), /^15 项任务不属于里程碑$/);
     assert.equal(await page.locator("[data-outside-link]").getAttribute("href"), `/p/${projectId}/work?milestone=none`);

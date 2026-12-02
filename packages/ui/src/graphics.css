@@ -79,3 +79,8 @@
   .figure-grow-x, .figure-grow-y, .figure-arc, .figure-pop, .live-pulse, .step-spin { animation: none; }
   .figure-move-x, .figure-move-y, .figure-move-arc { transition: none; }
 }
+
+/* The dashed outline of an empty seat (AvatarPlaceholder). In the dark palette it is the canvas's own line colour; in the light one that line is too
+   faint to show that a seat is there, so the outline takes the colour of a figure's unlit part, which reaches 3:1 on every surface. */
+.seat-outline { border-color: var(--figure-rest); }
+:root[data-theme="dark"] .seat-outline { border-color: var(--border-strong); }

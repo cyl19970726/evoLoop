@@ -8,8 +8,8 @@ import { test } from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  AgentAvatar, AvatarPlaceholder, Chip, DayBars, Icon, IconTile, Meter, Ring, StackedBar, StatusDot, Steps, TimeAxis, Timeline, UnitGrid,
-  avatarRoleGrounds, iconNames, roleToneAt, roleToneFor, roleTones, toneColor,
+  AgentAvatar, AvatarPlaceholder, Chip, DayBars, Icon, IconTile, Meter, PersonAvatar, Ring, StackedBar, StatusDot, Steps, TimeAxis, Timeline, UnitGrid,
+  iconNames, roleToneAt, roleToneFor, roleTones, toneColor,
 } from "../src/index.ts";
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
@@ -50,61 +50,77 @@ test("Icon: the canvas's line weight, the faint fill where drawn, hidden unless 
   assert.ok(iconNames.length >= 50, "the whole canvas set");
 });
 
-test("AgentAvatar: the duty in the ground, the layer in the shape, the state in a mark with its own shape and words", () => {
-  const plain = html(h(AgentAvatar, { seed: "agent-a", label: "功能开发" }));
-  assert.match(plain, /^<svg[^>]*data-shape="circle"[^>]*role="img" aria-label="功能开发"/, "without a dot it is still the bare svg");
-  assert.match(plain, /<clipPath[^>]*><circle cx="20" cy="20" r="20">/);
-  // A duty colour replaces the illustration's pastel ground; the shirt is a darker shade of it.
-  const toned = html(h(AgentAvatar, { seed: "agent-a", tone: "teal" }));
-  assert.match(toned, new RegExp(`</defs><g clip-path="[^"]*"><circle cx="20" cy="20" r="20" fill="${avatarRoleGrounds.teal}"`));
-  assert.match(html(h(AgentAvatar, { seed: "agent-a" })), /<\/defs><g clip-path="[^"]*"><circle cx="20" cy="20" r="20" fill="#[0-9a-f]{6}"/, "a round avatar's ground is drawn as before");
+test("AgentAvatar: the duty's colour as a solid ground, one dark figure for the kind of work, the layer in the shape", () => {
+  // As the canvas draws it (.av): the duty colour itself, not a tint; the figure in the dark on-role colour at 58% with a 2.2 line, never filled.
+  const dev = html(h(AgentAvatar, { glyph: "code", tone: "teal", label: "功能开发" }));
+  assert.match(dev, /^<span data-avatar="agent" data-shape="circle" data-tone="teal" data-glyph="code" role="img" aria-label="功能开发"/);
+  assert.match(dev, /class="relative inline-flex shrink-0 items-center justify-center text-on-role"/, "the figure takes the dark colour that reads on every duty colour");
+  assert.match(dev, /width:28px;height:28px;border-radius:50%;background-color:var\(--role-teal\)/, "28px by default, a circle, the duty's colour itself");
+  assert.match(dev, /<svg viewBox="0 0 24 24" width="16.2" height="16.2" data-icon="code" aria-hidden="true"[^>]*stroke-width="2.2"/, "the figure is 58% of the avatar, with the 2.2 line");
+  assert.match(dev, /<path d="m9 8-4 4 4 4M15 8l4 4-4 4">/, "the canvas's own brackets");
+  assert.doesNotMatch(dev, /fill-opacity|clipPath|<circle cx="20"|#[0-9a-f]{6}/i, "no faint fill, no illustration, no literal colour");
+  for (const tone of roleTones) assert.match(html(h(AgentAvatar, { glyph: "person", tone })), new RegExp(`background-color:var\\(--role-${tone}\\)`), tone);
+  // Leader: the system layer's rounded square (9px at 28 and up, as drawn), on the text colour, with the flag.
+  const leader = html(h(AgentAvatar, { glyph: "leader", tone: "ink", shape: "square", size: 36 }));
+  assert.match(leader, /data-shape="square" data-tone="ink" data-glyph="leader"/);
+  assert.match(leader, /width:36px;height:36px;border-radius:9px;background-color:var\(--avatar-ink\)/);
+  assert.match(leader, /<path d="M7 20.5V4.5M7 5h10l-2.5 3.5L17 12H7">/, "the flag, its pole one unit in from the icon's");
+  assert.match(html(h(AgentAvatar, { glyph: "leader", tone: "ink", shape: "square", size: 18 })), /border-radius:5.7\d*px/, "a small square keeps its share of corner");
   const tokens = source("tokens.css"), darkAt = tokens.indexOf(':root[data-theme="dark"]'), light = tokens.slice(0, darkAt), dark = tokens.slice(darkAt);
-  assert.deepEqual(Object.keys(avatarRoleGrounds), [...roleTones]);
-  for (const tone of roleTones) assert.match(dark, new RegExp(`--role-${tone}: ${avatarRoleGrounds[tone]};`), `the ${tone} ground is the dark --role-${tone}`);
-  // System layer: a rounded square. Leader's ground is a token with a value for each palette, so the square shows on the light shell too.
-  const square = html(h(AgentAvatar, { seed: "leader", tone: "ink", shape: "square" }));
-  assert.match(square, /data-shape="square"[\s\S]*<clipPath[^>]*><rect width="40" height="40" rx="12.9">/);
-  assert.match(square, /<rect width="40" height="40" rx="12.9" fill="var\(--avatar-ink\)"/);
-  assert.match(square, /fill="color-mix\(in srgb, var\(--avatar-ink\) 50%, #0b0e14\)"/, "the shirt is a darker shade of whichever ground the palette gives");
-  assert.match(dark, /--avatar-ink: #eceff4;/); assert.match(dark, /--text: #eceff4;/, "dark: Leader's ground is the text colour, as drawn");
+  assert.match(dark, /--avatar-ink: #eceff4;/); assert.match(dark, /--on-role: #0b0e14;/, "dark: Leader on the text colour, every figure in the canvas's #0b0e14");
   assert.match(light, /--avatar-ink: #7a8393;/, "light: a ground that shows on the light shell");
-  // The mark: three states, each with its own shape, colour and word; read with the name, or alone when the name is printed beside the avatar.
-  for (const [presence, shape, paint, word] of [["running", "dot", "background-color:var(--running)", "运行中"], ["waiting", "diamond", "background-color:var(--warning)", "等你"], ["idle", "ring", "border-color:var(--idle)", "空闲"]] as const) {
-    const named = html(h(AgentAvatar, { seed: "agent-a", presence, label: "功能开发" }));
+  // A duty that is not read claims no colour and no kind of work: the idle grey with a person.
+  const unread = html(h(AgentAvatar, {}));
+  assert.match(unread, /data-glyph="person"[^>]*aria-hidden="true"/);
+  assert.match(unread, /background-color:var\(--idle\)/);
+  assert.doesNotMatch(unread, /data-tone=/);
+  // Under 22px the canvas drops the inner detail: the document loses its lines of text, the magnifier its tick.
+  assert.match(html(h(AgentAvatar, { glyph: "document", tone: "violet", size: 18 })), /data-glyph="document"[\s\S]*data-icon="file"/);
+  assert.match(html(h(AgentAvatar, { glyph: "search-check", tone: "amber", size: 18 })), /data-icon="search"/);
+  assert.match(html(h(AgentAvatar, { glyph: "document", tone: "violet", size: 24 })), /data-icon="document"/);
+});
+
+test("AgentAvatar: the state is a dot at the corner in all three states, told apart by colour and said in words", () => {
+  for (const [presence, paint, word] of [["running", "var(--running)", "运行中"], ["waiting", "var(--warning)", "等你"], ["idle", "var(--idle)", "空闲"]] as const) {
+    const named = html(h(AgentAvatar, { glyph: "code", tone: "blue", presence, label: "功能开发" }));
     assert.match(named, new RegExp(`^<span[^>]*role="img" aria-label="功能开发，${word}"`), presence);
-    const mark = named.match(new RegExp(`<span aria-hidden="true" data-presence="${presence}" data-mark="${shape}"[^>]*>`))?.[0] ?? "";
-    assert.ok(mark, `${presence} is drawn as a ${shape}`);
-    assert.ok(mark.includes(paint), `${presence}: ${paint}`);
-    assert.match(mark, /class="ground-ring absolute box-border/, "a ring of the surface behind keeps it apart from an avatar of the same colour");
-    assert.match(named, /<svg[^>]*aria-hidden="true"/, "the picture is inside the named wrapper");
-    const unnamed = html(h(AgentAvatar, { seed: "agent-a", presence }));
+    const dot = named.match(new RegExp(`<span aria-hidden="true" data-presence="${presence}" data-mark="dot"[^>]*>`))?.[0] ?? "";
+    assert.ok(dot, `${presence} is a dot`);
+    assert.match(dot, /class="ground-ring absolute box-border rounded-full"/, "round, ringed in the surface behind it");
+    assert.match(dot, new RegExp(`style="width:9px;height:9px;right:-2px;bottom:-2px;background-color:${paint.replace(/[()]/g, "\\$&")}"`), `${presence}: 9px, ${paint}`);
+    const unnamed = html(h(AgentAvatar, { glyph: "code", presence }));
     assert.doesNotMatch(unnamed, /role="img"/);
     assert.match(unnamed, new RegExp(`<span class="sr-only">${word}</span>`), `${presence} is still said when the name is printed beside`);
   }
-  // Not by colour alone: a filled dot, a diamond (a square turned on its corner) and a hollow ring.
-  const marks = (["running", "waiting", "idle"] as const).map(presence => html(h(AgentAvatar, { seed: "a", presence, size: 36 })).match(/<span aria-hidden="true" data-presence[^>]*>/)![0]);
-  assert.match(marks[0]!, /rounded-full" style="width:9px;height:9px;right:-2px;bottom:-2px;background-color/);
-  assert.match(marks[1]!, /rotate-45 rounded-\(--radius-unit\)" style="width:7px;height:7px;right:-1px;bottom:-1px;background-color/);
-  assert.match(marks[2]!, /rounded-full ground-fill border-2" style="width:9px;height:9px;right:-2px;bottom:-2px;border-color/);
-  // The smallest avatars (under 24px): the diamond keeps sharp corners there, or it could not be told from the dot. Larger ones are as before.
-  const small = (["running", "waiting", "idle"] as const).map(presence => html(h(AgentAvatar, { seed: "a", presence, size: 18 })).match(/<span aria-hidden="true" data-presence[^>]*>/)![0]);
-  assert.match(small[0]!, /class="ground-ring absolute box-border rounded-full" style="width:7px;height:7px;right:-2px;bottom:-2px;background-color/);
-  assert.match(small[1]!, /class="ground-ring absolute box-border rotate-45" style="width:6px;height:6px;right:-1\.5px;bottom:-1\.5px;background-color/);
-  assert.match(small[2]!, /rounded-full ground-fill border-2" style="width:7px;height:7px;right:-2px;bottom:-2px;border-color/);
-  assert.match(html(h(AgentAvatar, { seed: "a", presence: "waiting", size: 24 })), /rotate-45 rounded-\(--radius-unit\)" style="width:7px;height:7px/, "from 24px up the diamond is as it was");
-  assert.match(html(h(AgentAvatar, { seed: "a", presence: "waiting", presenceLabel: "等你回答", label: "需求" })), /aria-label="需求，等你回答"/);
-  // The ring of the mark takes the colour of the surface behind the avatar.
-  assert.match(html(h(AgentAvatar, { seed: "a", presence: "running", ground: "card", size: 36 })), /--figure-ground:var\(--surface-raised\);width:36px;height:36px/);
-  assert.match(html(h(AgentAvatar, { seed: "a", presence: "running" })), /--figure-ground:var\(--surface-sunken\)/, "the rails by default");
+  assert.doesNotMatch(html(h(AgentAvatar, { glyph: "code", presence: "waiting" })), /diamond|ring"|rotate-45/, "no other shape");
+  assert.match(html(h(AgentAvatar, { glyph: "code", presence: "idle", size: 18 })), /width:7px;height:7px/, "a smaller dot on the smallest avatar");
+  assert.match(html(h(AgentAvatar, { glyph: "code", presence: "idle", size: 56 })), /width:11px;height:11px/);
+  assert.doesNotMatch(html(h(AgentAvatar, { glyph: "code" })), /data-presence/, "no state given, no dot");
+  assert.match(html(h(AgentAvatar, { glyph: "message", presence: "waiting", presenceLabel: "等你回答", label: "需求" })), /aria-label="需求，等你回答"/);
+  // The ring of the dot takes the colour of the surface behind the avatar.
+  assert.match(html(h(AgentAvatar, { glyph: "code", presence: "running", ground: "card", size: 36 })), /--figure-ground:var\(--surface-raised\);width:36px;height:36px/);
+  assert.match(html(h(AgentAvatar, { glyph: "code", presence: "running" })), /--figure-ground:var\(--surface-sunken\)/, "the rails by default");
 });
 
-test("AvatarPlaceholder: an empty seat is a dashed outline with a name, never a face", () => {
-  const seat = html(h(AvatarPlaceholder, { label: "复盘，未配置", shape: "square", size: 28, icon: h(Icon, { name: "history" }) }));
-  assert.match(seat, /^<span role="img" aria-label="复盘，未配置" data-shape="square"/);
-  assert.match(seat, /stroke="var\(--figure-rest\)" stroke-width="1.5" stroke-dasharray="4 3"><rect/, "the outline is the colour of a figure's unlit part, which shows on every surface");
-  assert.match(seat, /data-icon="history"/);
-  assert.doesNotMatch(seat, /clipPath|fill="#/, "no illustration");
-  assert.match(html(h(AvatarPlaceholder, { label: "还没有人承接" })), /<circle cx="20" cy="20" r="19"/);
+test("AvatarPlaceholder and PersonAvatar: an empty seat is a dashed circle with its figure; the reader is 你", () => {
+  const seat = html(h(AvatarPlaceholder, { label: "复盘，未配置", glyph: "replay", size: 36 }));
+  assert.match(seat, /^<span role="img" aria-label="复盘，未配置" data-avatar="seat" data-glyph="replay"/);
+  assert.match(seat, /class="seat-outline [^"]*rounded-full border-\[1.5px\] border-dashed text-muted-foreground/, "round, 1.5px dashed, the figure muted");
+  // The outline's colour is the canvas's line in the dark palette; the light palette's line is too faint for a seat, so it takes the unlit-figure colour.
+  assert.match(source("graphics.css"), /\.seat-outline \{ border-color: var\(--figure-rest\); \}\n:root\[data-theme="dark"\] \.seat-outline \{ border-color: var\(--border-strong\); \}/);
+  assert.match(seat, /style="width:36px;height:36px"/);
+  assert.match(seat, /data-icon="replay"[^>]*stroke-width="2.2"[^>]*><path d="M5 12a7 7 0 1 0 2.3-5.2M5 5v3.5h3.5">/, "the turn back without the clock hands");
+  assert.doesNotMatch(seat, /background-color|data-shape="square"/, "no ground, never a square");
+  const bare = html(h(AvatarPlaceholder, { label: "还没有人承接" }));
+  assert.doesNotMatch(bare, /<svg/, "a seat with no figure is the dashed circle alone");
+  assert.match(bare, /width:28px;height:28px/);
+  // People: the text colour with one dark character, as the canvas draws the reader.
+  const me = html(h(PersonAvatar, { name: "zuhriddin", self: true, size: 34 }));
+  assert.match(me, /^<span aria-hidden="true" data-avatar="person" class="[^"]*rounded-full bg-ink font-semibold text-on-ink"/);
+  assert.match(me, />你<\/span>$/);
+  assert.match(me, /width:34px;height:34px;font-size:14px/);
+  assert.match(html(h(PersonAvatar, { name: "zuhriddin" })), />Z<\/span>$/, "someone else is the first character of their name");
+  assert.match(html(h(PersonAvatar, { name: "  " })), />\?<\/span>$/);
 });
 
 test("Chip, StatusDot and IconTile: a tone, never a literal; overdue is stripes; the running dot is the one that pulses", () => {
@@ -288,15 +304,16 @@ test("Steps: done, in progress and to come, said in words; only the step in prog
   assert.doesNotMatch(unread, /NaN|undefined|aria-current/);
 });
 
-test("TimeAxis: dates placed against today; the current one glows; a flagged one has its own shape; the figure is described in words", () => {
+test("TimeAxis: dates placed against today; the current one glows; a flagged one is amber and said in words", () => {
   const marks = [{ at: 4, label: "12-02", current: true }, { at: 9, label: "12-07" }, { at: 11, label: "12-09", tone: "waiting" as const, flagged: "没人在推" }, { at: 18, label: "12-16" }];
   const axis = html(h(TimeAxis, { start: 0, end: 18, today: 0, marks, label: "时间线：今天 11-28，四个里程碑" }));
   assert.match(axis, /^<div role="img" aria-label="时间线：今天 11-28，四个里程碑；12-09 没人在推" data-figure="time-axis"/, "what a flagged mark means is in the spoken name, said by the figure itself");
   assert.match(axis, /<span data-mark="today" class="[^"]*" style="left:0%"><span class="[^"]*">今天<\/span><span class="rotate-45[^"]*bg-foreground/, "today is a diamond in the text colour");
   assert.match(axis, /data-mark="current" style="--tone:var\(--role-blue\);left:22\.2222[0-9]*%"/);
-  // Not by colour alone: the milestone nobody is working towards is amber and a square, where the others are circles.
-  assert.match(axis, /data-mark="date" data-flagged="" style="--tone:var\(--warning\);left:61\.1111[0-9]*%"[^>]*>(<span[^>]*>12-09<\/span>)<span class="box-border rounded-\(--radius-unit\) ground-fill tone-edge border-\[3px\] size-3">/);
-  assert.equal(count(axis, /box-border rounded-full/g), 3, "the others stay circles");
+  // As the canvas draws it: the milestone nobody is working towards is the same hollow circle as every date, in amber; its words are in the axis's name.
+  assert.match(axis, /data-mark="date" data-flagged="" style="--tone:var\(--warning\);left:61\.1111[0-9]*%"[^>]*>(<span[^>]*>12-09<\/span>)<span class="box-border rounded-full ground-fill tone-edge border-\[3px\] size-3">/);
+  assert.equal(count(axis, /box-border rounded-full/g), 4, "every date is a circle");
+  assert.doesNotMatch(axis, /radius-unit\) ground-fill/, "no square date");
   assert.match(axis, /left:100%/);
   assert.equal(count(axis, /glow-current/g), 1);
   assert.equal(count(html(h(TimeAxis, { start: 0, end: 18, marks, label: "没有今天" })), /data-mark="today"/g), 0);
@@ -322,7 +339,7 @@ test("TimeAxis: dates placed against today; the current one glows; a flagged one
 
 test("Timeline: who did what in order; the event in progress is the one mark that turns", () => {
   const list = html(h(Timeline, { label: "进展", items: [
-    { avatar: h(AgentAvatar, { seed: "leader", tone: "ink", shape: "square", size: 24 }), title: "Leader 把这项任务交给功能开发", meta: "09:12" },
+    { avatar: h(AgentAvatar, { glyph: "leader", tone: "ink", shape: "square", size: 24 }), title: "Leader 把这项任务交给功能开发", meta: "09:12" },
     { current: true, tone: "blue", title: "正在改导航表", meta: "现在" },
   ] }));
   assert.match(list, /^<ol aria-label="进展" data-figure="timeline"/);

@@ -7,7 +7,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   AgentAvatar, AgentMark, Badge, Button, Checkbox, ConfirmDialog, CountDot, EmptyState, ErrorState, Field, IconButton, Input, ListRow, LoadingState, Logo,
-  Notice, PersonAvatar, RadioGroup, RadioGroupItem, StatusTag, UnknownState, agentMarkColors, avatarLook, avatarRoleBackgrounds, systemLooks, type StatusTone,
+  Notice, PersonAvatar, RadioGroup, RadioGroupItem, StatusTag, UnknownState, agentMarkColors, type StatusTone,
 } from "../src/index.ts";
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
@@ -61,6 +61,11 @@ test("StatusTag shows text for every tone, and an icon for every tone that the s
     assert.match(markup, />状态</, `${tone} renders its label`);
     assert.equal(markup.includes("<svg"), withIcon.includes(tone), `${tone} icon`);
   }
+  // The marks are the canvas's icons with the 2.4 line of its small status marks; only the one in progress turns.
+  const icons = (["progress", "done", "waiting", "blocked", "unknown"] as const).map(tone => html(h(StatusTag, { tone, label: "状态" })).match(/data-icon="([a-z-]+)"/)?.[1]);
+  assert.deepEqual(icons, ["progress", "check", "clock", "warning", "help"]);
+  assert.match(html(h(StatusTag, { tone: "progress", label: "运行中" })), /width="12" height="12" data-icon="progress"[^>]*stroke-width="2.4"[^>]*class="shrink-0 step-spin text-running"/);
+  assert.doesNotMatch(html(h(StatusTag, { tone: "waiting", label: "等你" })), /step-spin|lucide/);
   assert.match(html(h(StatusTag, { tone: "blocked", label: "受阻", detail: "依据待复核" })), /受阻 · 依据待复核/);
 });
 
@@ -114,28 +119,39 @@ test("ListRow is a link, a button or static, and marks the selected row", () => 
   assert.match(html(h(ListRow, { title: "任务" })), /^<div/);
 });
 
-test("avatars are stable, share a background within a role, and never use green", () => {
-  assert.deepEqual(avatarLook("agent-a", "role-x"), avatarLook("agent-a", "role-x"));
-  assert.equal(avatarLook("agent-a", "role-x").background, avatarLook("agent-b", "role-x").background);
-  const hues = new Set<string>();
-  for (let index = 0; index < 200; index += 1) hues.add(`${avatarLook(`agent-${index}`, `role-${index}`).hair}`);
-  assert.ok(hues.size > 3, "hair styles vary between agents");
-  for (const colour of [...avatarRoleBackgrounds, ...Object.values(systemLooks).map(look => look.background), ...Object.values(agentMarkColors)]) {
+test("avatars draw from the record they are given, and the saved marks never use green", () => {
+  // The same duty, the same drawing: an avatar has no randomness of its own (no seed), so two agents of one duty look alike but for the name.
+  assert.equal(html(h(AgentAvatar, { glyph: "code", tone: "blue", label: "甲" })).replace("甲", ""), html(h(AgentAvatar, { glyph: "code", tone: "blue", label: "乙" })).replace("乙", ""));
+  for (const colour of Object.values(agentMarkColors)) {
     const [r = 0, g = 0, b = 0] = [1, 3, 5].map(index => Number.parseInt(colour.slice(index, index + 2), 16));
     assert.ok(!(g > r + 8 && g > b + 8), `${colour} leans green`);
   }
-  const markup = html(h(AgentAvatar, { seed: "agent-a", label: "功能开发" }));
+  const markup = html(h(AgentAvatar, { glyph: "code", tone: "blue", label: "功能开发" }));
   assert.match(markup, /role="img" aria-label="功能开发"/);
-  assert.match(html(h(AgentAvatar, { seed: "agent-a" })), /aria-hidden="true"/);
+  assert.match(html(h(AgentAvatar, { glyph: "code" })), /aria-hidden="true"/);
   assert.match(html(h(PersonAvatar, { name: "zuhriddin" })), />Z</);
+  assert.match(html(h(PersonAvatar, { name: "zuhriddin", self: true })), />你</, "the reader is 你, whatever the account is called");
   const mark = html(h(AgentMark, { color: "teal", icon: "◆", label: "测试的标识：青蓝色、菱形" }));
   assert.match(mark, /role="img" aria-label="测试的标识：青蓝色、菱形"/);
   assert.match(mark, /data-mark-color="teal"/);
 });
 
-test("the logo follows the theme through its own tokens, not the link colour and thickens the loop at small sizes", () => {
-  assert.match(html(h(Logo, { size: 36 })), /fill="var\(--logo\)"[\s\S]*stroke="var\(--on-logo\)"[^>]*stroke-width="2.3"/);
-  assert.match(html(h(Logo, { size: 16 })), /stroke-width="2.8"/);
+test("the logo is the canvas's loop on a full rounded square, follows the theme through its own tokens and thickens the loop at small sizes", () => {
+  const loop = "M10.5 18c0-2.6 1.9-4.3 4.1-4.3 4.4 0 2.7 8.6 7.1 8.6 2.2 0 4.1-1.7 4.1-4.3s-1.9-4.3-4.1-4.3c-4.4 0-2.7 8.6-7.1 8.6-2.2 0-4.1-1.7-4.1-4.3Z";
+  const rail = html(h(Logo, {}));
+  assert.match(rail, /^<svg width="34" height="34" viewBox="0 0 36 36"/, "34px on the outer rail by default, on the canvas's 36 grid");
+  assert.match(rail, /<rect width="36" height="36" rx="10" fill="var\(--logo\)">/, "the square fills the whole box");
+  assert.ok(rail.includes(`<path d="${loop}" fill="none" stroke="var(--on-logo)" stroke-width="2.4"`), "the canvas's loop with its 2.4 line");
+  assert.match(html(h(Logo, { size: 16 })), /stroke-width="3.4"/);
+  // The files for other places (the favicon among them) carry the same loop; the small one with the heavier line.
+  const file = (name: string) => readFileSync(join(import.meta.dirname, "../src", name), "utf8");
+  for (const name of ["logo.svg", "logo-dark.svg", "logo-small.svg"]) {
+    assert.match(file(name), /viewBox="0 0 36 36"[\s\S]*<rect width="36" height="36" rx="10"/, name);
+    assert.ok(file(name).includes(`d="${loop}"`), `${name} has the canvas's loop`);
+  }
+  assert.match(file("logo-small.svg"), /stroke-width="3.4"/);
+  assert.equal(readFileSync(join(import.meta.dirname, "../../../apps/workbench/public/favicon.svg"), "utf8").replace(/^<!--.*-->\n/, "").replace(/ width="16" height="16"/, ""),
+    file("logo-small.svg").replace(/ width="16" height="16"/, ""), "the favicon is logo-small.svg");
 });
 
 test("components use tokens, not colour literals, except the avatar illustration", () => {

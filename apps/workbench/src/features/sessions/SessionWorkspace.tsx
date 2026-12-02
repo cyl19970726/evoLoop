@@ -5,7 +5,7 @@
 // reread keeps the last answer and says so. The conversation's own long poll stays in useSessionTimeline.
 import { holdCauseLabel } from "../../shared/providerHoldPresentation";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { FileText, Info, RefreshCw, X } from "lucide-react";
+import { Info } from "lucide-react";
 import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { RuntimeRunRecord, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
@@ -596,7 +596,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       {/* The name and its status sentence keep their room: on a wide screen at least 240px, so a long task chip or the actions wrap to a second row
           rather than squeeze the sentence to nothing (it is the one place the header says what the agent is doing, in words). */}
       <div className="session-detail-heading flex min-w-[min(150px,100%)] flex-1 items-center gap-3 compact:min-w-[min(240px,100%)]">
-          <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} ground="panel" size={40} />
+          <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="panel" size={40} />
           <div className="flex min-w-0 flex-1 flex-col">
             <h1 className="min-w-0 truncate text-heading font-semibold leading-(--leading-tight)" title={name}>{name}</h1>
             <p className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
@@ -613,13 +613,13 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
           </a>}
       </div>
       <div className="session-workspace-actions ml-auto flex shrink-0 items-center gap-0.5 max-compact:order-2">
-        {headerButton("重新读取", <RefreshCw aria-hidden="true" className={snapshotRead.isFetching ? "animate-spin motion-reduce:animate-none" : undefined} />, reread, { disabled: snapshotRead.isFetching && !snapshotRead.isRefetching })}
-        {headerButton("会话详情", <Info aria-hidden="true" />, () => { if (panel?.open) panel.setOpen(false); else showInformation(true); }, { "aria-expanded": !!panel?.open, "aria-controls": "session-information-panel" })}
+        {headerButton("重新读取", <Icon name="refresh" className={snapshotRead.isFetching ? "animate-spin motion-reduce:animate-none" : undefined} />, reread, { disabled: snapshotRead.isFetching && !snapshotRead.isRefetching })}
+        {headerButton("会话详情", <Info aria-hidden="true" strokeWidth={1.7} />, () => { if (panel?.open) panel.setOpen(false); else showInformation(true); }, { "aria-expanded": !!panel?.open, "aria-controls": "session-information-panel" })}
         {/* The one action that ends something keeps its words where there is room: a bare × reads as "close this page". */}
         <Button variant="ghost" size="compact" aria-label={session.kind === "owned" ? "关闭受管智能体" : "归档与归类"} title={session.kind === "owned" ? "关闭受管智能体" : "归档与归类"}
           aria-expanded={closeOpen} aria-controls="session-close-panel" onClick={() => { panel?.setOpen(true); setCloseOpen(value => !value); }}
           className="gap-1.5 px-2 font-normal text-text-secondary hover:text-foreground">
-          {session.kind === "owned" ? <X aria-hidden="true" /> : <FileText aria-hidden="true" />}
+          {session.kind === "owned" ? <Icon name="x" /> : <Icon name="document" />}
           <span className="hidden min-[1280px]:inline">{session.kind === "owned" ? "关闭受管智能体" : "归档与归类"}</span>
         </Button>
       </div>

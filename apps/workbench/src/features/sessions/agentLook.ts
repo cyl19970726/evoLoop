@@ -1,21 +1,22 @@
-// How one agent is drawn wherever the team space shows it (the inner rail, 统筹安排, its own page): the duty's colour, the layer's shape and the state
-// mark at the avatar's corner, plus the two-character state chip. One place, so the three pages cannot disagree about the same agent.
+// How one agent is drawn wherever the workbench shows it (the inner rail, 统筹安排, its own page, a task, 今天): the duty's colour, the figure for the kind
+// of work, the layer's shape and the state dot at the avatar's corner, plus the two-character state chip. One place, so the three pages cannot disagree about the same agent.
 // A state that was not read, or one the three marks do not cover (暂停, 不可用, 状态待核对), gets no mark: it is never drawn as 空闲.
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
-import type { AgentPresence, AvatarShape, StateTone } from "@evoloop/ui";
+import type { AgentPresence, AvatarShape, IconName, StateTone } from "@evoloop/ui";
 import type { DutyTone, ToneOfDuty } from "../../shared/duties";
+import { dutyGlyph } from "../../shared/dutyGlyph";
 import { isLeaderSession } from "./arrangementModel";
 import { sessionClass, type SessionClass } from "./sessionDirectoryPresentation";
 import type { AgentStatusKind } from "./sessionStatusPresentation";
 
 export interface AgentLook {
   layer: SessionClass;
-  /** The duty's colour; undefined while the duties are not read (the avatar then keeps its own ground). */
+  /** The duty's colour; undefined while the duties are not read (the avatar is then grey: it claims no duty's colour). */
   tone: DutyTone | undefined;
   /** System-layer agents sit on a rounded square, the others on a circle. */
   shape: AvatarShape;
-  /** The id that decides the avatar's ground when there is no tone. */
-  roleSeed: string;
+  /** The figure in the avatar: what kind of work the agent's duty does, read from the duty the agent itself carries (shared/dutyGlyph.ts). */
+  glyph: IconName;
 }
 
 export function agentLook(session: Pick<ObservedSession, "roles" | "title">, toneOf: ToneOfDuty): AgentLook {
@@ -25,7 +26,7 @@ export function agentLook(session: Pick<ObservedSession, "roles" | "title">, ton
     layer,
     tone: isLeaderSession(session) ? "ink" : toneOf(role?.id),
     shape: layer === "system" ? "square" : "circle",
-    roleSeed: role?.id ?? session.title,
+    glyph: isLeaderSession(session) ? "leader" : dutyGlyph(role),
   };
 }
 

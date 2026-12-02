@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Plus, Search } from "lucide-react";
 import { AgentAvatar, AvatarPlaceholder, Button, Icon, IconButton, Sheet, SheetContent, SheetDescription, SheetTitle, StatusTag, cn } from "@evoloop/ui";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import { href } from "../../shared/ui/shared";
@@ -105,7 +104,7 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     return <a key={session.key} href={sessionHref(projectId, session.key)} aria-current={selected ? "page" : undefined} onClick={onNavigate}
       className={cn("selected-mark session-nav-item flex h-[52px] items-center gap-2.5 rounded-lg py-1.5 pl-2 pr-2 text-text-secondary hover:bg-selected focus-visible:shadow-[var(--focus-ring)] outline-none",
         selected && "bg-accent font-semibold text-foreground hover:bg-accent")}>
-      <AgentAvatar seed={session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} presence={presenceOf(judged.statusOf(session).kind)} ground="shell" size={30} />
+      <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(judged.statusOf(session).kind)} ground="shell" size={28} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="session-nav-name flex min-w-0 items-baseline gap-1.5"><span className="truncate" title={name}>{name}</span>
           {short && <span className="session-nav-short shrink-0 text-caption font-normal text-muted-foreground">{short}</span>}</span>
@@ -115,9 +114,9 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     </a>;
   }
   // A fixed position of the system layer nobody holds (DEC-055): a dashed seat and what is true of it, never a made-up agent.
-  const seat = (name: string, state: string, icon: "history" | "message" | "flag") => <div key={name} data-system-seat={name}
+  const seat = (name: string, state: string, glyph: "replay" | "message" | "leader") => <div key={name} data-system-seat={name}
     className="flex h-[38px] items-center gap-2.5 rounded-lg pl-2 pr-2 text-text-secondary">
-    <AvatarPlaceholder shape="square" size={30} label={`${name}，${state}`} icon={<Icon name={icon} />} />
+    <AvatarPlaceholder size={28} label={`${name}，${state}`} glyph={glyph} />
     <span className="min-w-0 flex-1 truncate">{name}</span><span className="shrink-0 text-caption text-muted-foreground">{state}</span>
   </div>;
   function groupError(membership: DirectoryMembership, message: string) {
@@ -138,16 +137,16 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
       {/* The directory's total, with history and unclassified: for screen readers and tests; the rows themselves are what the reader sees. */}
       {totals && <span className="sr-only" data-directory-total="">共 {totals.current + totals.historical + totals.unclassified} 个智能体</span>}
       <span className="ml-auto flex items-center">
-        <IconButton label={searchOpen ? "收起搜索" : "搜索智能体"} aria-expanded={searchOpen} icon={<Search size={15} />} compact onClick={() => {
+        <IconButton label={searchOpen ? "收起搜索" : "搜索智能体"} aria-expanded={searchOpen} icon={<Icon name="search" size={15} />} compact onClick={() => {
           // Closing a search that has words in it also clears them: a filter the reader cannot see must not stay on.
           if (searchOpen && query) onState(previous => ({ ...previous, query: "", pages: { current: 1, historical: 1, unclassified: 1 } }));
           setSearchShown(!searchOpen);
         }} />
-        <IconButton label="连接或建立智能体" icon={<Plus size={16} />} compact onClick={() => setConnectOpen(true)} />
+        <IconButton label="连接或建立智能体" icon={<Icon name="plus" size={16} />} compact onClick={() => setConnectOpen(true)} />
       </span>
     </div>
     {searchOpen && <label className="mb-1 flex h-9 items-center gap-2 rounded-md bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
-      <Search size={14} aria-hidden="true" />
+      <Icon name="search" size={14} />
       <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} autoFocus={searchShown} className="w-full bg-transparent text-foreground outline-none max-compact:text-body" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
         pages: { current: 1, historical: 1, unclassified: 1 },
       }))} />
@@ -164,14 +163,14 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
         if (!entries.length && !seats) return null;
         const others = grouped.system.some(session => !isLeaderSession(session));
         return <div className="session-nav-class flex flex-col gap-0.5" key={groupName} data-nav-layer={groupName}>{groupLabel(sessionClassLabel[groupName], entries.length)}{entries.map(item)}
-          {seats && <>{!grouped.system.some(isLeaderSession) && !current.hasMore && seat("Leader", "未读到", "flag")}{!others && seat("复盘", current.hasMore ? "待核对" : "未配置", "history")}{seat("需求", "在工作台外", "message")}</>}</div>;
+          {seats && <>{!grouped.system.some(isLeaderSession) && !current.hasMore && seat("Leader", "未读到", "leader")}{!others && seat("复盘", current.hasMore ? "待核对" : "未配置", "replay")}{seat("需求", "在工作台外", "message")}</>}</div>;
       })}
     </div>
     {current.hasMore && !onlyWaiting && moreButton(current.moreBusy || current.loading, "加载更多当前智能体", () => void current.more())}
     {historicalCount > 0 && <div className="session-nav-group mt-3 flex flex-col gap-0.5 border-t border-border pt-2">
       <Button variant="row" onClick={() => onState(previous => ({ ...previous, historyOpen: !previous.historyOpen }))} aria-expanded={historyOpen}
         className="session-nav-history gap-1.5 px-3 py-1.5 text-small">
-        <ChevronDown size={13} aria-hidden="true" className={cn("transition-transform", !historyOpen && "-rotate-90")} />历史与待归类{totals && ` · ${historicalCount}`}
+        <Icon name="chevron-right" size={13} className={cn("transition-transform", historyOpen && "rotate-90")} />历史与待归类{totals && ` · ${historicalCount}`}
       </Button>
       {historyOpen && <>
         {groupLabel(`历史 · ${totals?.historical ?? 0}`)}

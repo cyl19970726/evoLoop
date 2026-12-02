@@ -11,7 +11,7 @@ import { useProjectQuery } from "../../shared/query";
 import { sessionClient } from "../../shared/sessionClient";
 import { date } from "../../shared/ui/shared";
 import { agentDisplayName, agentNameCollisions, agentNameIsGenerated } from "../../shared/agentNamePresentation";
-import { agentLook, presenceOf, sessionHref, stateChipOf, useAgentStatusOf } from "../sessions";
+import { agentLook, sessionHref, stateChipOf, useAgentStatusOf } from "../sessions";
 import { useDuties } from "../../shared/duties";
 import { CommandFrame, overLimitText, useCommand } from "../../shared/command";
 import { readAgent } from "../../shared/agentRead";
@@ -47,12 +47,13 @@ export function TaskAgentBlock({ context, task, run, runtimeHref }: {
   const agentName = agent ? agentDisplayName(agent) : "";
   const [binding, setBinding] = React.useState(false);
   const facts = agentFacts(task, { state: assignmentState, value: assignment }, run);
-  // Drawn as the team space draws it: the duty's colour, the layer's shape, the state's mark and chip (features/sessions agentLook).
+  // Drawn as the team space draws it: the duty's colour, the layer's shape, the state's chip (features/sessions agentLook).
   const duties = useDuties(projectId);
   const statusOf = useAgentStatusOf(projectId, !!agent);
   const look = agent ? agentLook(agent, duties.toneOf) : null;
+  // Until the agent itself is read, its task's duty draws it.
+  const drawn = look ?? duties.lookOf(task.owner);
   const status = agent ? statusOf.statusOf(agent) : null;
-  const presence = status ? presenceOf(status.kind) : undefined;
   const chip = status ? stateChipOf(status.kind) : agentRead.isError ? stateChipOf("unread") : null;
   const closed = task.state === "done" || task.state === "cancelled";
   return <div className="flex flex-col gap-2.5" data-task-agent="">
@@ -61,8 +62,8 @@ export function TaskAgentBlock({ context, task, run, runtimeHref }: {
       承接暂不可读取：{errorText(assignmentRead.error)}。这不表示无人承接。</Notice>}
     {assignmentState === "ready" && (assignment
       ? <div className="flex min-w-0 items-center gap-2.5">
-        <AgentAvatar seed={key!} roleSeed={look?.roleSeed ?? task.owner} tone={look?.tone ?? duties.toneOf(task.owner)} shape={look?.shape} presence={closed ? undefined : presence}
-          ground="card" size={36} />
+        {/* No dot here, as the drawing has none: the chip beside the name says the state in words. */}
+        <AgentAvatar glyph={drawn.glyph} tone={drawn.tone} shape={drawn.shape} ground="card" size={36} />
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold text-foreground">{agentName || (agentRead.error ? "智能体名称暂不可读" : agentRead.isPending ? "正在读取名称…" : "未登记名称的智能体")}</p>
           <p className="text-caption text-muted-foreground">{closed ? "历史承接" : assignment.target.kind === "owned" ? "项目内智能体" : "外部接入的智能体"} · 更新于 {date(assignment.updatedAt)}</p>

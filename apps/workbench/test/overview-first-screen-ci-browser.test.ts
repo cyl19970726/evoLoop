@@ -178,8 +178,9 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
       // Wide: who sits at the right end. A row that names an agent shows its avatar and name; a row with only a time shows the clock and the short time.
       await row(0).locator("[data-waiting-meta] [data-waiting-who=agent]").waitFor({ timeout: 15000 });
       assert.equal(await row(0).locator("[data-waiting-meta] [data-waiting-who=agent]").innerText(), "功能开发");
-      assert.equal(await row(0).locator("[data-waiting-meta] svg[data-shape]").count(), 1, "the agent's avatar");
-      assert.equal(await row(3).locator("[data-waiting-meta] svg[data-shape]").count(), 0, "an acceptance names nobody: no avatar");
+      assert.equal(await row(0).locator("[data-waiting-meta] [data-avatar=agent]").count(), 1, "the agent's avatar");
+      assert.equal(await row(0).locator("[data-waiting-meta] [data-avatar=agent]").evaluate((avatar: HTMLElement) => avatar.getBoundingClientRect().width), 18, "18px at the row's end, as drawn");
+      assert.equal(await row(3).locator("[data-waiting-meta] [data-avatar=agent]").count(), 0, "an acceptance names nobody: no avatar");
       assert.equal(await row(3).locator("[data-waiting-meta] svg").count(), 1, "the clock");
       assert.match(await row(3).locator("[data-waiting-meta]").innerText(), /^安排于 (今天|昨天|\d\d-\d\d) \d\d:\d\d$/);
       // The arrow appears on hover and on keyboard focus only.

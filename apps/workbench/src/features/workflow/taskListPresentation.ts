@@ -43,9 +43,13 @@ const toneGlyph: Record<StatusTone, { icon: IconName; className: string }> = {
   unknown: { icon: "help", className: "text-muted-foreground" },
   idle: { icon: "circle", className: "text-muted-foreground" },
 };
+/** The teal of 等你验收: the shield at a row's start and the chip on its second line. */
+const acceptanceInk = "text-[var(--role-teal)]";
 export function rowGlyph(tone: StatusTone, phase?: LeaderWorkPhase | null): { icon: IconName; className: string } {
   const look = toneGlyph[tone];
   // A finished or running row keeps its tone's shape; only the open, waiting kinds are told apart by phase.
-  const icon = tone !== "done" && tone !== "history" && tone !== "progress" && phase ? phaseGlyph[phase] ?? look.icon : look.icon;
-  return { icon, className: look.className };
+  const byPhase = tone !== "done" && tone !== "history" && tone !== "progress" && phase;
+  const icon = byPhase ? phaseGlyph[phase] ?? look.icon : look.icon;
+  // Waiting for an acceptance is the drawing's teal shield, the colour of 等你验收 everywhere (今天's to-do, 统筹安排's 正在做), not the amber of waiting.
+  return { icon, className: byPhase && phase === "awaiting_acceptance" ? acceptanceInk : look.className };
 }

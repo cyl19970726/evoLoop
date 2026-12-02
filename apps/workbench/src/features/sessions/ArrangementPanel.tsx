@@ -80,7 +80,7 @@ export function ArrangementPanel({ projectId, board, reads, from, directoryCompl
   const idle = presenceCounts(board.rows.map(row => status.statusOf(row.session).kind)).idle;
   const near = milestones.state === "ready" ? milestones.rows.slice(0, 3) : [];
   const avatar = (row: Arrangement["rows"][number], size: number) => { const look = agentLook(row.session, duties.toneOf);
-    return <AgentAvatar seed={row.session.key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} presence={presenceOf(status.statusOf(row.session).kind)} ground="card" size={size} />; };
+    return <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(status.statusOf(row.session).kind)} ground="card" size={size} />; };
   return <ContextPanelContent>
     <div className="arrangement-panel flex flex-col gap-3">
       {reads.stale && <Notice tone="waiting" title={staleLabel}>重新读取失败，下面沿用上次读回的记录。</Notice>}
@@ -88,7 +88,7 @@ export function ArrangementPanel({ projectId, board, reads, from, directoryCompl
         {listed > 0 && <ul className="m-0 flex list-none flex-col p-0">
           {!!dueReviews && <Row kind="review-due" target={href(projectId, "roles")} icon="clock" tone="amber" title={`${dueReviews} 项职责的试行待回看`} detail="回看日已过，还没有回看记录" />}
           {nobody.map(row => <Row key={row.id} kind="milestone-idle" target={milestoneDetailHref(projectId, row.id)} icon="flag" tone="amber" title={`「${row.name}」没有任务`} detail={`里程碑 ${row.date.text} 到期，没人在推`} />)}
-          {waiting.map(row => <Row key={row.session.key} kind="waiting" target={sessionHref(projectId, row.session.key, from)} icon="message-question" tone="violet" title={`${agentDisplayName(row.session)}在等你`} detail="它问了一个问题，还没有回答" />)}
+          {waiting.map(row => <Row key={row.session.key} kind="waiting" target={sessionHref(projectId, row.session.key, from)} icon="message" tone="violet" title={`${agentDisplayName(row.session)}在等你`} detail="它问了一个问题，还没有回答" />)}
           {risks.map((risk, index) => <Row key={`${risk.kind}:${risk.taskIds.join(",")}:${index}`} kind={risk.kind} target={riskTarget(risk)} {...riskLook[risk.kind]}
             title={risk.title} detail={risk.at ? `截止于 ${shortDate(risk.at)}` : risk.detail || undefined} />)}
         </ul>}

@@ -194,6 +194,6 @@ test("optional entries are listed only with records or a configured backend, or 
   assert.deepEqual(labels(listedEntries(teamNavigation, new Set(), "discussions")), ["统筹安排", "职责", "复盘"]);
   assert.equal(entryOf(parseRoute("/p/x/discussions")), "reviews", "分工讨论 highlights 复盘, which it is part of");
   // Every listed entry of 工作 and 团队 has its icon from the drawing's set.
-  assert.deepEqual([...workNavigation, ...teamNavigation].map(item => item.icon), ["checkbox", "document", "library", "calendar", "grid", "id-card", "history"]);
+  assert.deepEqual([...workNavigation, ...teamNavigation].map(item => item.icon), ["work", "document", "library", "calendar", "grid", "id-card", "history"]);
   assert.deepEqual(labels(listedEntries(workNavigation, new Set(), "knowledge")), ["任务", "文档", "知识空间", "日程"]);
 });

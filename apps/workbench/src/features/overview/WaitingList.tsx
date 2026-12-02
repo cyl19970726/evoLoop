@@ -59,7 +59,7 @@ function AgentWho({ projectId, sessionId }: { projectId: string; sessionId: stri
   if (read.state !== "named" || !query.data) return <span data-waiting-who="unread">{nameOnly("智能体", read)}</span>;
   const look = agentLook(query.data, toneOf);
   return <span data-waiting-who="agent" className="flex min-w-0 items-center gap-1.5">
-    <AgentAvatar seed={key} roleSeed={look.roleSeed} tone={look.tone} shape={look.shape} ground="panel" size={18} />
+    <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="panel" size={18} />
     <span className="min-w-0 max-w-56 truncate" title={read.name}>{read.name}</span></span>;
 }
 
@@ -153,7 +153,7 @@ function DecisionRow({ context, item, first }: { context: MutationContext; item:
   // A request with no page of its own is answered right here, and one whose place cannot be opened says why: both start open.
   return <Row kind="decision" first={first} icon={look.icon} tone={look.tone} to={to} open={item.kind === "decision_request" || !!problem}
     title={item.title} note={decisionKindText[item.kind]}
-    meta={<><PersonAvatar name={item.proposedBy} size={18} /><When label={`${item.proposedBy} 提出`} at={item.at} /></>}>
+    meta={<><PersonAvatar name={item.proposedBy} self={item.proposedBy === context.principal.actorId} size={18} /><When label={`${item.proposedBy} 提出`} at={item.at} /></>}>
     {problem && <p className="m-0" role="status" data-decision-link-problem="">{problem}</p>}
     {item.detail.trim() && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.detail}</p>}
     {item.kind === "decision_request" && <div data-decision-answer=""><React.Suspense fallback={<p className={cn(muted, "m-0")} role="status">正在打开答复…</p>}>
@@ -297,7 +297,7 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
     {rows.length > phoneRowLimit && <p className="m-0 compact:hidden"><Button variant="ghost" size="compact" aria-expanded={open} onClick={() => setOpen(value => !value)} className="-ml-2 text-primary" data-waiting-more-phone="">{open ? "收起" : `还有 ${rows.length - phoneRowLimit} 件`}</Button></p>}
     {rows.length === 0 && total.reading && <p className={cn(muted, "m-0")} role="status">正在读取…</p>}
     {rows.length === 0 && total.settled && <div className="flex min-w-0 items-center gap-3.5 rounded-xl border border-dashed border-line-strong px-4 py-3.5 compact:px-[18px]" data-waiting-empty="">
-      <Icon name="tray" size={40} filled={false} className="shrink-0 text-muted-foreground" />
+      <Icon name="tray" size={44} filled={false} className="shrink-0 text-idle" />
       <p className="m-0 min-w-0 flex-1 text-small text-text-secondary">现在没有等你处理的事。有了会列在这里，并计在“今天”的数上。</p>
     </div>}
     {rows.length > 0 && total.empty.length > 0 && <p className={cn(muted, "m-0 mt-1.5")} data-waiting-folded="">这些类别当前没有事项：{total.empty.join("、")}。</p>}

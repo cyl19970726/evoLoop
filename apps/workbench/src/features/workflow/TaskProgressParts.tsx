@@ -19,6 +19,7 @@ import { taskSectionHref } from "../../shared/taskNavigation";
 import { phaseStatus } from "../../shared/taskStatus";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { date } from "../../shared/ui/shared";
+import { agentLook } from "../sessions";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
 import { assignmentKey, type ReadState } from "./taskFactsPresentation";
 import { completionStandings, conditionCount, dependentsOf, progressEvents, statusChip, type ProgressActor } from "./taskPagePresentation";
@@ -121,15 +122,16 @@ function ActorAvatar({ actorId, me }: { actorId: string | null; me: string }) {
   if (kind === "worker" || kind === "schedule") return <span aria-hidden="true" className="inline-flex size-6 items-center justify-center rounded-(--radius-pill) bg-foreground text-background">
     <Icon name={kind === "schedule" ? "calendar" : "cycle"} size={14} strokeWidth={2.2} /></span>;
   if (kind === "opaque" || kind === "missing") return <AvatarPlaceholder size={24} label={actorText(actorId, me)} />;
-  return <PersonAvatar name={kind === "me" ? "我" : actorId!} size={24} />;
+  return <PersonAvatar name={kind === "me" ? "我" : actorId!} self={kind === "me"} size={24} />;
 }
 
-/** An agent at timeline size, in its duty's colour once its record is read. */
+/** An agent at timeline size, in its duty's colour, figure and shape once its record is read. */
 function AgentMark({ projectId, agentKey }: { projectId: string; agentKey: string }) {
   const read = useProjectQuery(projectId, agentNameKey(agentKey), signal => readAgent(projectId, agentKey, signal));
   const duties = useDuties(projectId);
-  const role = read.data?.roles[0]?.id;
-  return <AgentAvatar seed={agentKey} roleSeed={role} tone={duties.toneOf(role)} ground="panel" size={24} />;
+  // Until the record is read the avatar is the grey person: it claims no duty.
+  const look = read.data ? agentLook(read.data, duties.toneOf) : null;
+  return <AgentAvatar glyph={look?.glyph} tone={look?.tone} shape={look?.shape} ground="panel" size={24} />;
 }
 
 function AgentNameText({ projectId, agentKey }: { projectId: string; agentKey: string }) {

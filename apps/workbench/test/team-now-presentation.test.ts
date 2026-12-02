@@ -15,11 +15,13 @@ const role = (id: string, roleClass: "system" | "business" | null, templateKey: 
 const session = (key: string, roles: ObservedRole[]): ObservedSession => ({ key, title: key, roles, kind: "owned" } as unknown as ObservedSession);
 const task = (title: string, phase: LeaderWorkTask["phase"]): LeaderWorkTask => ({ taskId: title, title, phase } as unknown as LeaderWorkTask);
 
-test("an agent's look: the layer decides the shape, the duty the colour, Leader stands on ink; unread duties give no colour", () => {
+test("an agent's look: the layer decides the shape, the duty the colour and the figure, Leader stands on ink with the flag; unread duties give no colour", () => {
   const toneOf = (id: string | null | undefined) => id === "dev" ? "blue" as const : undefined;
-  assert.deepEqual(agentLook(session("a", [role("dev", "business")]), toneOf), { layer: "business", tone: "blue", shape: "circle", roleSeed: "dev" });
-  assert.deepEqual(agentLook(session("l", [role("lead", "system", "lead")]), toneOf), { layer: "system", tone: "ink", shape: "square", roleSeed: "lead" });
-  assert.deepEqual(agentLook(session("u", []), toneOf), { layer: "unclassified", tone: undefined, shape: "circle", roleSeed: "u" });
+  assert.deepEqual(agentLook(session("a", [role("dev", "business")]), toneOf), { layer: "business", tone: "blue", shape: "circle", glyph: "person" }, "a title that says no kind of work is a person");
+  assert.deepEqual(agentLook(session("a", [role("dev", "business", "functional-development")]), toneOf), { layer: "business", tone: "blue", shape: "circle", glyph: "code" }, "the figure is read from the duty the agent carries");
+  assert.equal(agentLook(session("r", [{ ...role("r1", "business"), title: "代码审阅" }]), toneOf).glyph, "search-check");
+  assert.deepEqual(agentLook(session("l", [role("lead", "system", "lead")]), toneOf), { layer: "system", tone: "ink", shape: "square", glyph: "leader" });
+  assert.deepEqual(agentLook(session("u", []), toneOf), { layer: "unclassified", tone: undefined, shape: "circle", glyph: "person" });
   assert.equal(agentLook(session("x", [role("other", "business")]), () => undefined).tone, undefined, "no colour is made up before the duties are read");
 });
 
@@ -90,7 +92,7 @@ test("正在做 is one line: the task in progress, else the agent's own state, e
   assert.deepEqual([running.phase, running.text, running.more, running.icon], ["进行中", "改导航", 2, "progress"]);
   assert.equal(doingLine(row([task("甲", "running"), task("乙", "running")]), "working", true)!.phase, "同时做 2 项");
   const waiting = doingLine(row([], [task("甲", "ready")]), "waiting", true)!;
-  assert.deepEqual([waiting.text, waiting.taskId, waiting.more, waiting.tone], ["在等你回一个问题", null, 1, "waiting"]);
+  assert.deepEqual([waiting.text, waiting.taskId, waiting.more, waiting.tone, waiting.icon], ["在等你回一个问题", null, 1, "waiting", "message"], "the drawing's speech bubble, without the question mark");
   assert.equal(doingLine(row([]), "replying", true)!.text, "在回复消息");
   const acceptance = doingLine(row([], [task("右栏核对", "awaiting_acceptance")]), "idle", true)!;
   assert.deepEqual([acceptance.phase, acceptance.icon, acceptance.tone, acceptance.more], ["待验收", "shield-check", "teal", 0], "a task waiting for acceptance is not shown as in progress");

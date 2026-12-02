@@ -110,7 +110,7 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     await detail.waitFor();
     await page.getByRole("region", { name: /没有承接者的任务/ }).waitFor();
     // Read before the rail's drawer opens on a phone: it hides the page from role queries.
-    const toneIn = (scope: any) => scope.locator("svg[data-tone]").first().getAttribute("data-tone");
+    const toneIn = (scope: any) => scope.locator("[data-avatar=agent][data-tone]").first().getAttribute("data-tone");
     const rowTone = await toneIn(rowOf("前端实现"));
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `${width}: the page does not scroll sideways (${overflow}px)`);
@@ -177,8 +177,27 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     await directory.locator("a.session-nav-item").filter({ hasText: "前端实现" }).waitFor();
     assert.deepEqual(await directory.locator("[data-system-seat]").evaluateAll((seats: HTMLElement[]) => seats.map(seat => seat.innerText.replace(/\s+/g, " "))), ["复盘 未配置", "需求 在工作台外"]);
     assert.equal(await directory.locator("[data-system-seat] a").count(), 0, `${width}: an empty seat is not a link`);
-    assert.equal(await directory.locator("[data-nav-layer=system] svg[data-shape=square]").count(), 1, `${width}: the system layer's agent sits on a square`);
-    assert.equal(await directory.locator("[data-nav-layer=business] svg[data-shape=circle]").count(), 4, `${width}: the business layer's on circles`);
+    assert.equal(await directory.locator("[data-nav-layer=system] [data-avatar=agent][data-shape=square]").count(), 1, `${width}: the system layer's agent sits on a square`);
+    assert.equal(await directory.locator("[data-nav-layer=business] [data-avatar=agent][data-shape=circle]").count(), 4, `${width}: the business layer's on circles`);
+    // As the canvas draws them: Leader is the flag on a square; the empty seats are dashed circles with their own figures; a business agent stands on
+    // its duty's colour itself, with the figure its duty names.
+    assert.equal(await directory.locator("[data-nav-layer=system] [data-avatar=agent]").first().getAttribute("data-glyph"), "leader");
+    assert.deepEqual(await directory.locator("[data-system-seat] [data-avatar=seat]").evaluateAll((seats: HTMLElement[]) => seats.map(seat => { const s = getComputedStyle(seat);
+      const width = seat.getBoundingClientRect().width;
+      return `${seat.getAttribute("data-glyph")}:${seat.querySelector("svg")?.getAttribute("data-icon")}:${s.borderTopStyle}:${parseFloat(s.borderTopLeftRadius) >= width / 2 ? "round" : s.borderTopLeftRadius}:${width}`; })),
+      ["replay:replay:dashed:round:28", "message:message:dashed:round:28"], `${width}: 复盘 and 需求 are dashed circles`);
+    const grounds = await directory.locator("[data-nav-layer=business] [data-avatar=agent]").evaluateAll((avatars: HTMLElement[]) => avatars.map(avatar => {
+      const probe = document.createElement("span"); probe.style.backgroundColor = `var(--role-${avatar.getAttribute("data-tone")})`; document.body.append(probe);
+      const duty = getComputedStyle(probe).backgroundColor; probe.remove();
+      return { tone: avatar.getAttribute("data-tone"), glyph: avatar.getAttribute("data-glyph"), figure: avatar.querySelector("svg")?.getAttribute("data-icon"), ground: getComputedStyle(avatar).backgroundColor, duty, size: avatar.getBoundingClientRect().width };
+    }));
+    for (const avatar of grounds) {
+      assert.ok(avatar.tone, `${width}: a business agent has its duty's colour`);
+      assert.equal(avatar.ground, avatar.duty, `${width}: the ${avatar.tone} avatar's ground is --role-${avatar.tone} itself`);
+      assert.equal(avatar.figure, avatar.glyph, `${width}: the figure is the one the duty names`);
+      assert.equal(avatar.size, 28, `${width}: 28px in the rail, as drawn`);
+    }
+    assert.ok(grounds.some(avatar => avatar.glyph !== "person"), `${width}: the fixture's duties name their kinds of work (${grounds.map(avatar => avatar.glyph)})`);
     assert.deepEqual(await directory.locator("a.session-nav-item:has([data-nav-waiting])").evaluateAll((items: Element[]) => items.map(item => item.querySelector(".session-nav-name")?.textContent)), ["设计走查"]);
     // The same agent has the same colour in the rail and in the table.
     assert.ok(rowTone, `${width}: the table's avatar takes its duty's colour`);
@@ -234,8 +253,8 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     const card = (await rail(page, width)).locator("[data-team-now]");
     await card.getByText("在等你回一个问题").waitFor();
     assert.match((await card.innerText()).replace(/\s+/g, " "), /团队现在 2 个在运行[\s\S]*设计走查在等你回一个问题。/);
-    assert.equal(await card.locator("svg[data-shape]").count(), 5, `${width}: every agent of the directory, Leader first`);
-    assert.equal(await card.locator("svg[data-shape]").first().getAttribute("data-shape"), "square");
+    assert.equal(await card.locator("[data-avatar=agent]").count(), 5, `${width}: every agent of the directory, Leader first`);
+    assert.equal(await card.locator("[data-avatar=agent]").first().getAttribute("data-shape"), "square");
     await card.click();
     await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor({ state: "attached" });
     assert.equal(here(page), `${root}/arrangement`);
