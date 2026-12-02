@@ -39,12 +39,19 @@ test("one 新建任务 action, one name per level, one 文档 / 知识 switch, t
   const visibleCount = (page: any, text: string, selector = "a, button, [role=tab]") => page.evaluate(`((text, selector) => [...document.querySelectorAll(selector)].filter(el => {
     const r = el.getBoundingClientRect(); const s = getComputedStyle(el); const label = (el.getAttribute("aria-label") || el.textContent || "").replace(/\\s+/g, " ").trim();
     return r.width > 2 && r.height > 2 && s.visibility !== "hidden" && s.display !== "none" && label === text; }).length)(${JSON.stringify(text)}, ${JSON.stringify(selector)})`) as Promise<number>;
+  // Same, but only counting matches outside the inner rail (`[data-shell=object-list]`, ContextRailContent's own portal
+  // target): a count of 1 is not enough on its own — putting 新建任务 back only in the rail still counts as 1.
+  const visibleCountInPage = (page: any, text: string, selector = "a, button, [role=tab]") => page.evaluate(`((text, selector) => [...document.querySelectorAll(selector)].filter(el => {
+    if (el.closest("[data-shell=object-list]")) return false;
+    const r = el.getBoundingClientRect(); const s = getComputedStyle(el); const label = (el.getAttribute("aria-label") || el.textContent || "").replace(/\\s+/g, " ").trim();
+    return r.width > 2 && r.height > 2 && s.visibility !== "hidden" && s.display !== "none" && label === text; }).length)(${JSON.stringify(text)}, ${JSON.stringify(selector)})`) as Promise<number>;
 
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-    // 任务列表: the header's primary is the only 新建任务; the rail does not say 任务列表 a second time.
+    // 任务列表: the header's primary is the only 新建任务 (not merely one occurrence anywhere — the rail must not carry its own); the rail does not say 任务列表 a second time.
     {
       const { page, context, errors } = await open(width, height, scene("tasks").path, scene("tasks").ready);
       assert.equal(await visibleCount(page, "新建任务"), 1, `${width}: one 新建任务 on the task list`);
+      assert.equal(await visibleCountInPage(page, "新建任务"), 1, `${width}: it is in the page's own header, not (also, or only) the rail`);
       assert.equal(await visibleCount(page, "任务列表", "a, button, h1, h2, [role=tab]"), 0, `${width}: 任务 has no child entry called 任务列表`);
       if (shots) await page.screenshot({ path: `${shots}/tasks-${width}.png` });
       assert.deepEqual(errors, []); await context.close();
@@ -53,6 +60,7 @@ test("one 新建任务 action, one name per level, one 文档 / 知识 switch, t
     {
       const { page, context } = await open(width, height, scene("task").path, scene("task").ready);
       assert.equal(await visibleCount(page, "新建任务"), 1, `${width}: a task's page offers 新建任务 once, in its header`);
+      assert.equal(await visibleCountInPage(page, "新建任务"), 1, `${width}: it is in the page's own header, not (also, or only) the rail`);
       await context.close();
     }
     // 文档 and 知识: one switch. With the inner rail on screen it is the section navigation; the rail has no second one (it appears in the page only when the rail is not on screen).

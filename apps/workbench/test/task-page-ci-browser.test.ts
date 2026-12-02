@@ -119,6 +119,15 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   await page.unroute(`**/work-management/tasks/${tasks.t1.id}`, withoutDue);
   // t1 has no open task waiting on it and the list is read whole: no 关闭后下一步 at all
   assert.equal(await main.locator("[data-task-after]").count(), 0);
+  // The rail's own 未关闭 index backs this reading, so a reread it fails (keeping its earlier, complete answer cached)
+  // must stop the section from vanishing as if nothing-waits were freshly confirmed: it says the answer is stale instead (B25).
+  // 404 (not 500): a 5xx is retried a couple of times by this app's own query client (shared/query.ts), which would mask
+  // a single failed attempt by quietly succeeding on retry.
+  await page.route(`**/work-management/index*`, route => route.fulfill({ status: 404, json: { message: "fixture failure" } }), { times: 1 });
+  await page.getByRole("button", { name: "重新读取列表" }).click();
+  await main.locator('[data-task-after="partial"]').waitFor();
+  assert.match(await main.locator("[data-task-after]").innerText(), /已读到的未完成任务里没有在等它的[\s\S]*最近一次重新读取失败，这是上次读回的，当前待核对/);
+  await page.unroute(`**/work-management/index*`);
   // t4 lists t2 as its prerequisite: t2's page names it, without making up an order
   main = await open(tasks.t2);
   const after = main.locator("[data-task-after]");

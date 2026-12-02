@@ -106,9 +106,12 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
   const fallback = mine.find(item => list.visible.some(task => task.id === item.taskId))?.taskId ?? list.visible[0]?.id ?? "";
   const selected = table ? view.selected || fallback : taskId;
   React.useEffect(() => {
-    if (table && active && !view.selected && fallback) setView({ selected: fallback });
+    // Waits for the list's own read (which the current-work projections `mine` draws from) to settle first: committing
+    // a fallback before then can lock in "the first visible task" instead of "my current work" depending on which
+    // read lands first (task 9e45cd20's D3, tasks-1024's non-deterministic screenshot).
+    if (table && active && !list.loading && !view.selected && fallback) setView({ selected: fallback });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [table, active, view.selected, fallback]);
+  }, [table, active, list.loading, view.selected, fallback]);
   React.useEffect(() => {
     if (!table || !active) return;
     const route = taskListRoute(projectId, view);
@@ -158,7 +161,7 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
         <ViewSwitch detailHref={detailHref} tableHref={tableHref} current="table" narrow={narrow} layout={layout} />
         <span className="flex-1" />
         {panel && selected && <Button size="compact" className="min-[1100px]:hidden" onClick={() => panel.setOpen(true)}>所选任务信息</Button>}
-        <Button asChild variant="primary" size="compact"><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
+        <Button asChild variant="primary"><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
       </header>
       <p className="text-label text-text-secondary">批量核对任务的进展、承接与成果。选中一行，右栏显示它的状态、承接、文档与交付；需要推进或调整时，先与相关智能体沟通，再回到这里读回。</p>
       {/* The one place the filter line is said on this page: the rail has the filter's control, not a second line (one status for a screen reader). */}

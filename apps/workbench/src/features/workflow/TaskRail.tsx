@@ -34,14 +34,14 @@ export function TaskListNotices({ list, query = "", compact = false }: { list: T
 }
 
 /**
- * The footer of the list (rail and table). The 未完成 list is every open task: it says so when all were read, and when not
+ * The footer of the list (rail and table). The 未关闭 list is every open task: it says so when all were read, and when not
  * ("已读 X 项，未读全") offers to read again instead. Other ranges are read page by page and say how far.
  */
 export function ListFooter({ list, matched }: { list: TaskListRead; matched: number }) {
   const open = list.openList;
   if (!open) return <span className="flex-1">已载入 {list.tasks.length} 项，{list.hasMore ? "后面还有，按编号顺序" : "已全部载入"} · 匹配 {matched} 项</span>;
   const filtered = matched !== open.read;
-  if (open.complete) return <span className="flex-1" data-list-footer="complete">未完成 {open.read} 项，已全部列出{filtered ? ` · 匹配 ${matched} 项` : ""}</span>;
+  if (open.complete) return <span className="flex-1" data-list-footer="complete">未关闭 {open.read} 项，已全部列出{filtered ? ` · 匹配 ${matched} 项` : ""}</span>;
   return <span className="flex flex-1 flex-wrap items-center gap-2" data-list-footer="partial" role="status">
     <span>已读 {open.read} 项，未读全{filtered ? ` · 匹配 ${matched} 项` : ""}</span>
     {open.truncated ? <Button size="compact" variant="ghost" disabled={open.reading} onClick={list.index.readMore}>{open.reading ? "正在读取…" : "继续读取"}</Button>
@@ -53,7 +53,7 @@ export function ListFooter({ list, matched }: { list: TaskListRead; matched: num
 export function emptyListText(list: TaskListRead, view: TaskListView): { title: string; reason: string } {
   if (list.hasMore) return { title: "已载入范围内没有匹配任务", reason: "仍有后续页面，可继续载入或搜索全部已读取范围。" };
   const filtered = !!view.query || view.filter !== "open" || view.kind !== "all" || view.scope !== "all" || !!view.phase || !!view.milestone;
-  if (list.openList?.complete && !list.tasks.length && !filtered) return { title: "没有未完成的任务", reason: "未完成的工作已全部读取，现在没有待处理项；切换范围可查看已关闭的任务。" };
+  if (list.openList?.complete && !list.tasks.length && !filtered) return { title: "没有未关闭的任务", reason: "未关闭的工作已全部读取，现在没有待处理项；切换范围可查看已关闭的任务。" };
   if (list.tasks.length || filtered) return { title: "没有匹配项", reason: "可以调整筛选，查看其他状态的工作。" };
   return { title: "还没有任务", reason: "可以创建一项有明确正文与验收条件的工作，或请智能体登记。" };
 }
@@ -107,16 +107,20 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     const status = rowStatus(task.state, phase);
     const glyph = rowGlyph(status.tone, phase);
     const mark = rowMark(task, current, actorId, milestones.dueOf);
-    // A daily schedule's task reads as 例行 (the mark's own text says so); the drawing gives it a cycle glyph instead of its state's (WorkE).
-    const routine = mark?.kind === "outside" && mark.text.startsWith("例行");
+    // A daily schedule's task reads as 例行 (the mark's own text says so); the drawing gives it a cycle glyph instead of
+    // its state's (WorkE), but only when there is no more specific state to say (the generic circle: 待办, 可开始).
+    // A state with its own shape (运行中, 待验收, 受阻…) keeps that shape; 例行 still shows in the second line below.
+    const routine = mark?.kind === "outside" && mark.text.startsWith("例行") && glyph.icon === "circle";
+    const glyphIcon = routine ? "cycle" : glyph.icon;
+    const glyphLabel = routine ? `例行，${status.label}` : status.label;
     const duty = isDutyOwner(task.owner) ? duties.byId(task.owner)?.proposal.title.trim() || null : null;
     const dutyTone = duties.toneOf(task.owner) ?? "ink";
     const key = sortKeyText(task, view.sort, projection);
     const selected = task.id === selectedId;
     return <li key={task.id} data-task-id={task.id}>
       {/* An unselected row's title stays the secondary colour, full colour only for the one open (design drawing WorkE). */}
-      <ListRow href={linkFor(task.id)} selected={selected} className="rounded-row" title={<span title={title} className={cn(!selected && "text-muted-foreground")}>{title}</span>}
-        leading={<span title={routine ? "例行" : status.label} className={cn("flex", glyph.className)}><Icon name={routine ? "cycle" : glyph.icon} size={16} strokeWidth={2.4} label={routine ? "例行" : status.label} /></span>}
+      <ListRow href={linkFor(task.id)} selected={selected} className="rounded-row" title={<span title={title} data-row-title="" className={cn(!selected && "text-text-secondary")}>{title}</span>}
+        leading={<span title={glyphLabel} data-row-glyph={glyphIcon} className={cn("flex", glyph.className)}><Icon name={glyphIcon} size={16} strokeWidth={2.4} label={glyphLabel} /></span>}
         meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
           {mark?.kind === "attention" && <Chip tone={mark.text === "等你验收" ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
           {mark?.kind === "due" && <Chip tone={dutyTone} title={`${mark.name}，到期日 ${mark.title}`} data-row-chip="due"><span className="font-numeric tabular-nums">{mark.text}</span></Chip>}
@@ -139,7 +143,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
         className={cn(searchOpen && "text-foreground")} onClick={() => { if (view.query) onView({ query: "" }); focusSearch.current = !searchOpen; setSearchShown(!searchOpen); }} />
       <IconButton compact label={moreOpen && narrowed ? "清除筛选与排序并收起" : "筛选与排序"} aria-expanded={moreOpen} data-rail-tool="filters" icon={<ListFilter size={15} strokeWidth={1.7} />}
         className={cn(moreOpen && "text-foreground")} onClick={() => {
-          // Going back to 未完成 from another state would bring a phase or milestone left in the address into force without a word (they are
+          // Going back to 未关闭 from another state would bring a phase or milestone left in the address into force without a word (they are
           // ignored while another state is chosen, and the rail has no mark for a phase): clear them with it, as the state select itself does.
           if (narrowed) onView({ filter: defaultTaskListView.filter, kind: defaultTaskListView.kind, sort: defaultTaskListView.sort, scope: defaultTaskListView.scope,
             ...(view.filter !== defaultTaskListView.filter ? { phase: "", milestone: "" } : {}) });
@@ -163,7 +167,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     {moreOpen && <div className="grid grid-cols-2 gap-1.5" data-rail-more="">
       <Button size="compact" variant="ghost" aria-pressed={view.scope === "mine"} className={cn("col-span-2 h-8 justify-start gap-1.5 rounded-md font-normal text-text-secondary",
         view.scope === "mine" && "bg-accent font-semibold text-foreground hover:bg-accent")} onClick={() => onView({ scope: view.scope === "mine" ? "all" : "mine" })}>
-        我的承接{view.scope === "mine" && list.mineCount > 0 && <span className="tabular-nums text-muted-foreground">{list.mineCount}</span>}
+        我的承接{list.mineCount > 0 && <span className="tabular-nums text-muted-foreground">{list.mineCount}</span>}
       </Button>
       <Select compact aria-label="任务状态筛选" value={view.filter} onChange={event => onView({ filter: event.target.value, phase: "", milestone: "" })}>
         {Object.entries(stateFilterLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -176,7 +180,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
       {taskSorts.map(sort => <option key={sort} value={sort}>排序：{sortLabels[sort]}</option>)}
     </Select>}
     {sorted && <p className="px-1 text-caption text-muted-foreground" data-sort-scope="">
-      按{sortLabels[view.sort]}排序作用于{list.openList ? "全部未完成的" : "已载入的"} {list.tasks.length} 项{list.hasMore ? "，后续页尚未载入" : ""}；没有这项数据的任务排在最后。</p>}
+      按{sortLabels[view.sort]}排序作用于{list.openList ? "全部未关闭的" : "已载入的"} {list.tasks.length} 项{list.hasMore ? "，后续页尚未载入" : ""}；没有这项数据的任务排在最后。</p>}
     <TaskListNotices list={list} query={view.query.trim()} compact />
     {selectedId && !list.loading && list.tasks.some(task => task.id === selectedId) && !list.visible.some(task => task.id === selectedId) &&
       <p className="px-1 text-caption text-muted-foreground">打开的任务不在当前筛选结果中。</p>}
@@ -213,8 +217,11 @@ function MilestoneSelect({ view, onView, milestone, milestones }: Pick<Parameter
   const open = view.filter === "open";
   const chosen = open ? view.milestone : "";
   const listed = chosen === "" || chosen === "none" || milestones.options.some(option => option.id === chosen);
-  return <Select compact aria-label="里程碑筛选" value={chosen} disabled={!open} data-milestone-select=""
-    title={open ? undefined : "里程碑只筛未完成的任务"} onChange={event => onView({ milestone: event.target.value })}>
+  // The drawing's select is a 36px card (1px line, 10px corners), not the field-coloured, border-0 default the shared
+  // `Select` draws everywhere else; `selectClassName` reaches the control itself for exactly this (not a native `<select>`).
+  return <Select aria-label="里程碑筛选" value={chosen} disabled={!open} data-milestone-select=""
+    title={open ? undefined : "里程碑只筛未关闭的任务"} onChange={event => onView({ milestone: event.target.value })}
+    className="w-full" selectClassName="w-full border border-border bg-raised text-label">
     <option value="">{milestones.failed ? "全部里程碑（里程碑未读到）" : "全部里程碑"}</option>
     {milestones.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
     {!listed && <option value={chosen}>{milestone?.name || "所选里程碑"}</option>}

@@ -194,7 +194,11 @@ function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskD
           const moved = row.revisionId && document && document.currentRevisionId !== row.revisionId;
           const meta = [group, kind, row.revisionId ? moved ? "任务固定旧版 · 文档已有新版" : "任务固定修订" : "当前修订"].filter(Boolean).join(" · ");
           const end = documentEndWord[group] ?? kind ?? group;
-          const trailing = <span className="shrink-0 text-caption text-muted-foreground">{end}</span>;
+          // A moved document is a real warning, not just a descriptive word: visible in the row itself (not only the
+          // hover title) and, since the row's own text makes its accessible name, read out as part of it too.
+          const trailing = moved
+            ? <span className="flex shrink-0 items-center gap-1 text-caption text-warning"><Icon name="warning" size={13} />有新版</span>
+            : <span className="shrink-0 text-caption text-muted-foreground">{end}</span>;
           const relation = `${group}${row.revisionId ? " · 任务固定的修订" : ""}`;
           const open = () => panel?.openInPanel({
             id: `document:${row.documentId}@${row.revisionId ?? "current"}`, title: document?.title ?? "文档",
@@ -261,7 +265,7 @@ function VersionFacts({ projectId, detail, linkForTab }: { projectId: string; de
   const evaluations = useProjectQuery(projectId, ["task-evaluations", task.id], () => api().evaluations(projectId, undefined, task.id), { retry: false });
   const evaluated = (evaluations.data?.items.length ?? 0) > 0;
   // One line, undecorated (design drawing WorkE: "[当前修订，点开看历史]"); the card it used to be is what opens.
-  return <CollapsibleRow className="px-0.5" triggerClassName="text-text-secondary hover:text-foreground"
+  return <CollapsibleRow className="px-0.5" triggerClassName="text-caption"
     summary={<span className="inline-flex items-center gap-1.5"><Icon name="history" size={16} />当前修订，点开看历史</span>}>
     <div className="flex flex-col gap-2 pt-1">
       <Fact label="当前版本">第 {task.version} 版 · {date(revision.createdAt)}<span className="mt-0.5 block text-caption text-muted-foreground" data-revision-origin="">{origin.line}</span></Fact>

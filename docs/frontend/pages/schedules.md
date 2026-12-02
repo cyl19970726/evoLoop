@@ -86,7 +86,7 @@
 - 长的任务正文放在可展开的材料区，不压住时间和责任。
 - 指定验收人按本项目成员名称选：必须本人验收只列能写入的人且必须选一人（标签不写“可选”）；独立智能体验收只列能写入的智能体，可不指定。能否写入无法判断的成员不可选，不写“没有可选的成员”；身份文件改过时写明重启后的变化。列不出成员，或名称相同、成员还在读取时，可展开后按完整标识填写。发出的命令与手填时相同。
 - 修改普通日程看日程授权；指定受管目标的日程还要核对目标和执行授权。授权撤回后，已有定义仍可暂停或停止。
-- “定时任务”一栏列出 Task 自己的一次执行时间或每日重复（含已停止的系列），不必逐个进任务详情找；修改仍在任务详情里做，本页不复制表单（规则见[一次与每日复制](../../architecture/contracts.md#普通-task-的一次与每日复制)）。每项写下次时间（任务的时区，读者时钟不同时附“你的时间”）、进行中 / 已停止、最近产生的 Task 及状态。点开进入 Task，页首“返回日程：<名称>”回到同一项（`?timing=<首个 Task>`）。没有执行时间的 Task 不出现；读取失败写“本次没有读到”；协调器不可用时写明不会自行复制。
+- “定时任务”一栏列出 Task 自己的一次执行时间或每日重复（含已停止的系列），不必进任务详情找；修改仍在任务详情里做，本页不复制表单（规则见[一次与每日复制](../../architecture/contracts.md#普通-task-的一次与每日复制)）。每项写下次时间（任务的时区，时钟不同附“你的时间”）、进行中 / 已停止、最近产生的 Task 及状态。点开进入 Task，页首“返回日程：<名称>”回到同一项，并持续带回视口直到读者移动页面（见上 D3）。没有执行时间的 Task 不出现；读取失败写“本次没有读到”；协调器不可用时写明不会自行复制。
 
 ## 截图
 
@@ -113,7 +113,7 @@
 | 范围 | 路径 |
 | --- | --- |
 | 源码（`apps/workbench/src/`） | `features/scheduling/dispatch.ts`（触发与派发记录的合并、原因用语）、`features/scheduling/ScheduleDispatch.tsx`（派发方式与最近触发）、`features/scheduling/SchedulingPanel.tsx`（内层栏日程列表、所选日程、右栏、创建视图）、`features/scheduling/scheduleForm.ts`（创建与修订表单的字段和命令）、`shared/zonedTime.ts`（当地时间与时区换算，与协调器同一规则）、`shared/ui/LocalTimeInput.ts`（日期时间控件与较早 / 较晚的选择）、`features/scheduling/presentation.ts`（规则、下次时间、触发原因与授权用语，生成任务带“返回日程”的链接；每日规则的本地时刻用 `packages/contracts/src/scheduling.ts` 的 `dailyRuleInstant`，与 `packages/core/src/scheduling/due.ts` 共用）、`features/scheduling/managedTarget.ts`、`features/scheduling/client.ts`；指定验收人用 `shared/ui/MemberChoice.tsx`（`scheduleForm.ts` 的 `withMemberChoice`）；名称与来源层在 `shared/ui/RecordName.tsx`、`shared/ui/FullIdentifiers.tsx`；定时任务一栏在 `features/scheduling/TimedTasksSection.tsx`（列表、状态与失败写法）和 `features/scheduling/timedTasks.ts`（下次时间用语、`?timing=` 地址与返回链接）；任务详情里的“定时任务”是另一套机制，在 `features/workflow/TaskScheduleSection.tsx`，修改仍在那里 |
-| 测试（`apps/workbench/test/`） | `schedule-dispatch.test.ts`、`schedule-dispatch-browser.test.ts`（五种触发样本、派发方式、读失败写未知，两种宽度）、`schedule-form.test.ts`（命令与原表单一致）、`zoned-time.test.ts`（与 `computeDue` 对照夏令时）、`schedule-form-browser.test.ts`、`command-form-browser.test.ts`、`schedule-presentation.test.ts`、`schedule-next-instant.test.ts`、`schedule-managed-target.test.ts`、`schedule-wording-browser.test.ts`、`schedule-run-session-path-browser.test.ts`（阅读此任务再返回日程）、`legacy-bits-browser.test.ts`（另一时区的日程）、`member-presentation.test.ts`、`member-choice-browser.test.ts`（按成员选指定验收人）、`timed-tasks.test.ts`（定时任务一栏：三类样本与反例、下次时间（含每日首份未到点）与时区、读取失败与协调器不可用的写法、返回日程原位置、列表读取合同）；后端 `packages/adapter-postgres/test/task-timing.test.ts`（项目级列表与分页） |
+| 测试（`apps/workbench/test/`） | `schedule-dispatch.test.ts`、`schedule-dispatch-browser.test.ts`（五种触发样本、派发方式、读失败写未知，两种宽度）、`schedule-form.test.ts`（命令与原表单一致）、`zoned-time.test.ts`（与 `computeDue` 对照夏令时）、`schedule-form-browser.test.ts`、`command-form-browser.test.ts`、`schedule-presentation.test.ts`、`schedule-next-instant.test.ts`、`schedule-managed-target.test.ts`、`schedule-wording-browser.test.ts`、`schedule-run-session-path-browser.test.ts`（阅读此任务再返回日程）、`legacy-bits-browser.test.ts`（另一时区的日程）、`member-presentation.test.ts`、`member-choice-browser.test.ts`（按成员选指定验收人）、`timed-tasks.test.ts`（定时任务一栏：三类样本与反例、下次时间（含每日首份未到点）与时区、读取失败与协调器不可用的写法、返回日程原位置、列表读取合同）、`timed-task-follow-ci-browser.test.ts`（落到的那一项在上方内容还在读取、变长时留在视口；读者自己移动过页面后不再抢）；后端 `packages/adapter-postgres/test/task-timing.test.ts`（项目级列表与分页） |
 
 ## 相关
 

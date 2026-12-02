@@ -19,10 +19,14 @@ Textarea.displayName = "Textarea";
 export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
   /** 32px tall with label-size text, for toolbars and rails. */
   compact?: boolean | undefined;
+  /** Classes for the control itself (height, border, background …): `className` only reaches the outer wrapper, which
+   * has no size or paint of its own to override — a caller whose drawing gives the select its own look (not the field's
+   * default) sets this instead of reaching for a native `<select>`. */
+  selectClassName?: string | undefined;
 }
-export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(({ className, compact, ...props }, ref) => (
+export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(({ className, compact, selectClassName, ...props }, ref) => (
   <span className={cn("relative inline-flex min-w-0", className)}>
-    <select ref={ref} className={cn(control, "cursor-pointer appearance-none pr-8", compact ? "h-8 text-label" : "h-9")} {...props} />
+    <select ref={ref} className={cn(control, "cursor-pointer appearance-none pr-8", compact ? "h-8 text-label" : "h-9", selectClassName)} {...props} />
     <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
   </span>
 ));

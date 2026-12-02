@@ -94,11 +94,13 @@ export function TaskAfterClose({ id, projectId, taskId, closed }: { id: string; 
   const read = useListedIndex(projectId);
   const index = typeof read === "string" ? null : read;
   const dependents = index ? dependentsOf(taskId, index.items) : [];
-  // Nothing while the list is still being read, and nothing when it is read whole and no Task waits on this one.
-  if (read === "pending" || (index && !dependents.length && index.complete)) return null;
+  // Nothing while the list is still being read, and nothing when it is read whole, its last reread has not failed, and no
+  // Task waits on this one: a stale answer (the reread that would confirm it is current has failed) still says so, never
+  // silently vanishing as if "nothing waits" were freshly confirmed.
+  if (read === "pending" || (index && !dependents.length && index.complete && !index.stale)) return null;
   return <CentreSection id={id} icon="next" title="关闭后下一步" data-task-after={read === "failed" ? "unread" : dependents.length ? "listed" : "partial"}>
     {!index ? <p className="text-label text-muted-foreground">未完成任务的列表没有读到，在等这项任务的工作暂不能列出。</p>
-      : !dependents.length ? <p className="text-label text-muted-foreground">已读到的未完成任务里没有在等它的；列表没有读全，不能说没有。</p>
+      : !dependents.length ? <p className="text-label text-muted-foreground">已读到的未完成任务里没有在等它的；{index.stale ? "最近一次重新读取失败，这是上次读回的，当前待核对。" : "列表没有读全，不能说没有。"}</p>
       : <>
         <p className="text-caption text-muted-foreground">按前置记录，下面的任务在等这项任务{closed ? "（它已关闭）" : "关闭"}；先后没有记录，按列表的顺序列出。{index.stale && <span className="text-warning" data-after-stale=""> 列表重新读取失败，这是上次读回的，当前待核对。</span>}</p>
         <ul className="flex min-w-0 flex-col gap-1.5">{dependents.map(item => {

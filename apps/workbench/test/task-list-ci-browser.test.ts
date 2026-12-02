@@ -81,9 +81,13 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
   }
 
   // 2. The range switch: a segmented control for 未关闭/全部 and their address (design drawing WorkE); 我的承接 moved
-  //    into 筛选与排序, a toggle rather than a third scope.
+  //    into 筛选与排序, a toggle rather than a third scope. Its count beside the name is not only shown once chosen
+  //    (a regression from the always-visible count the original rail had): one task is given to this actor so the
+  //    count is there to check.
   {
-    const page = await open("work", 1440);
+    const mine = (value: Json) => ({ ...value, items: value.items.map((item: Json, index: number) => index === 0
+      ? { ...item, assignment: { state: "accepted", targetKind: "owned", targetId: "fixture-session", recipientActorId: actorId } } : item) });
+    const page = await open("work", 1440, { work: mine });
     const group = page.getByRole("group", { name: "任务范围" });
     const buttons = group.getByRole("button");
     assert.deepEqual(await buttons.evaluateAll(nodes => nodes.map(node => (node.textContent ?? "").trim())), ["未关闭", "全部"]);
@@ -95,13 +99,15 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
     await buttons.nth(0).click();
     await page.waitForFunction(() => !location.search.includes("state="));
     await page.getByRole("button", { name: "筛选与排序", exact: true }).click();
-    const mine = page.getByRole("button", { name: /我的承接/ });
-    await mine.waitFor();
-    assert.equal(await mine.getAttribute("aria-pressed"), "false");
-    await mine.click();
+    const mineButton = page.getByRole("button", { name: /我的承接/ });
+    await mineButton.waitFor();
+    assert.equal(await mineButton.getAttribute("aria-pressed"), "false");
+    assert.match(await mineButton.innerText(), /我的承接\s*1/, "the count shows before 我的承接 is even chosen");
+    await mineButton.click();
     await page.waitForFunction(() => location.search.includes("scope=mine"));
-    assert.equal(await mine.getAttribute("aria-pressed"), "true");
-    await mine.click();
+    assert.equal(await mineButton.getAttribute("aria-pressed"), "true");
+    assert.match(await mineButton.innerText(), /我的承接\s*1/, "and stays once chosen");
+    await mineButton.click();
     await page.waitForFunction(() => !location.search.includes("scope="));
     await page.context().close();
   }

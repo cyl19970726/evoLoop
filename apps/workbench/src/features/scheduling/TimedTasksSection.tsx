@@ -38,27 +38,31 @@ export function TimedTasksView({ view, projectId, actorId, coordinator, focus, o
   const { items, loaded } = view;
   // A link back from a timed Task lands on its item. The page's own content above this section (the schedule's
   // detail, its dispatch history) can still be reading and growing taller after this section has already scrolled
-  // once, pushing the focused row back out of view (task 9e45cd20's D3); keep bringing it back until the page
-  // stops changing size, or the reader scrolls on their own.
+  // once, pushing the focused row back out of view (task 9e45cd20's D3); keep bringing it back for as long as the
+  // page keeps changing size, until the reader scrolls on their own. "The reader scrolled" is judged by position, not
+  // by input device (wheel and touch are not the only way to move the page: Home, Page Up, the arrow keys and a
+  // dragged scrollbar all count), and there is no fixed time limit — only the reads above finishing stops the resizing.
   useEffect(() => {
     if (!focus || !items.some(item => item.rootTaskId === focus)) return;
-    let overridden = false, frame = 0;
+    let overridden = false, frame = 0, lastSetY: number | null = null;
     const reveal = () => {
       if (overridden) return;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => { if (!overridden) document.getElementById(`timing-${focus}`)?.scrollIntoView({ block: "center" }); });
+      frame = requestAnimationFrame(() => {
+        if (overridden) return;
+        document.getElementById(`timing-${focus}`)?.scrollIntoView({ block: "center" });
+        lastSetY = window.scrollY;
+      });
     };
     reveal();
     const observer = new ResizeObserver(reveal);
     observer.observe(document.documentElement);
-    const takeOver = () => { overridden = true; };
-    window.addEventListener("wheel", takeOver, { passive: true });
-    window.addEventListener("touchmove", takeOver, { passive: true });
-    // A safety stop: once the page has had time to settle, it is the reader's scroll position to keep.
-    const timer = window.setTimeout(takeOver, 4000);
+    // A scroll event whose position does not match the one `reveal` itself just set is the reader's own move.
+    const onScroll = () => { if (lastSetY !== null && Math.abs(window.scrollY - lastSetY) > 1) overridden = true; };
+    window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      overridden = true; cancelAnimationFrame(frame); observer.disconnect(); window.clearTimeout(timer);
-      window.removeEventListener("wheel", takeOver); window.removeEventListener("touchmove", takeOver);
+      overridden = true; cancelAnimationFrame(frame); observer.disconnect();
+      window.removeEventListener("scroll", onScroll);
     };
   }, [focus, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const copyBlocked = copyBlockedByCoordinator(coordinator) && items.some(item => item.repeat === "daily" && item.seriesState === "active");
