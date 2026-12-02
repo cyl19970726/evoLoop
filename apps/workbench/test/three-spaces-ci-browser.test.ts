@@ -127,7 +127,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       assert.deepEqual(await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => (item.querySelector("[data-menu-label]") ?? item).textContent?.trim()).slice(0, 4)), ["项目设置", "运行与接入", "微信连接", "协作回执"], `${width}: the account menu's pages`);
       assert.equal(await menu.getByRole("menuitem", { name: /^(仓库规范|结果未知的操作)/ }).count(), 0);
       await menu.locator("[data-menu-version]").getByText(/构建/).waitFor(); // read when the menu opens
-      assert.match(await menu.locator("[data-menu-version]").innerText(), /^线上版本\s*00000000 · 构建 /, `${width}: 线上版本 is in the menu, with the commit and build time on the entry`);
+      assert.match(await menu.locator("[data-menu-version]").textContent() ?? "", /^线上版本\s*00000000 · 构建 /, `${width}: 线上版本 is in the menu, with the commit and build time on the entry`);
       assert.equal(await menu.locator("[aria-current=page]").count(), 0, `${width}: no menu page is marked while the reader is on a page of a space`);
       if (shots) await page.screenshot({ path: `${shots}/account-menu-${width}.png` });
       // 运行与接入 belongs to no space: the reader stays in 团队, no section is marked, and 团队 leads back to the page they left.
@@ -188,9 +188,13 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     await settings.page.getByRole("button", { name: "设置与账号" }).click();
     const settingsMenu = settings.page.getByRole("menu");
     assert.deepEqual(await settingsMenu.locator("[role=menuitem][aria-current=page] [data-menu-label]").allInnerTexts(), ["项目设置"], "the menu marks the page the reader is on");
+    // The menu and the section say the build time on one clock, in one form, the zone written out (no hover on a phone).
+    const menuBuilt = await settingsMenu.locator("[data-menu-version-built]").innerText();
+    assert.match(menuBuilt, /^\d{2}-\d{2} \d{2}:\d{2} UTC[+-]\d/, "the menu writes the reader's time with its zone");
     await settingsMenu.locator("[data-menu-version]").click();
     await settings.page.waitForFunction(() => { const top = document.getElementById("settings-version")?.getBoundingClientRect().top ?? 9999; return location.hash === "#settings-version" && top >= 0 && top < innerHeight / 2; });
     assert.match(await settings.page.locator("[data-settings-version]").innerText(), /源码提交[\s\S]*构建时间[\s\S]*启动时间[\s\S]*不是发布时间/);
+    assert.ok((await settings.page.locator("[data-settings-version]").innerText()).includes(menuBuilt), `the section's 构建时间 is the menu's ${menuBuilt}`);
     await settings.context.close();
     const docs = await open(1440, 900, `${root}/documents?kind=organization_review`);
     const filter = docs.page.getByRole("combobox", { name: "文档类型筛选" });
