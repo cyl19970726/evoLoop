@@ -25,8 +25,8 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
 
-  async function open(width: number, height: number, first = "overview") {
-    const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
+  async function open(width: number, height: number, first = "overview", touch = false) {
+    const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce", hasTouch: touch });
     await context.clock.setFixedTime(NOW);
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
@@ -77,6 +77,11 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.equal((await style(rail.locator("p").first(), "padding"))["padding"], "10px 10px 2px");
     assert.equal((await style(rail.locator("a").first(), "padding-left"))["padding-left"], "10px");
     assert.equal((await style(rail.locator("a").first())).height, 38);
+    // ... and 8px apart, the title included (TodayE: the title at 130, the rows at 169, 215, 261).
+    const railTops = await rail.locator("a").evaluateAll((links: Element[]) => links.map(link => Math.round(link.getBoundingClientRect().top)));
+    const titleTop = (await style(rail.locator("p").first())).y;
+    assert.equal(railTops[0]! - Math.round(titleTop), 31 + 8, "8px under the 31px title");
+    for (let index = 1; index < railTops.length; index++) assert.equal(railTops[index]! - railTops[index - 1]!, 38 + 8, "rows 8px apart");
     assert.equal(await header.locator("[data-overview-latest-review]").count(), 0, "最新复盘 is not on the title line");
     assert.doesNotMatch(await header.innerText(), /观察于/);
     // ... it is at the foot of the page with when the page was read; the phone's own 重新读取 there is hidden.
@@ -106,6 +111,13 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.equal((await style(first.locator("[data-waiting-meta] time"), "font-size"))["font-size"], "12px");
     const toggle = first.locator("[data-waiting-detail-toggle]");
     assert.equal((await style(toggle, "opacity")).opacity, "0", "详情 is not shown at rest");
+    // Keyboard: Tab from the row's link reaches 详情, which shows while it has the focus.
+    await first.locator("[data-waiting-link]").focus();
+    await page.keyboard.press("Tab"); await page.waitForTimeout(250);
+    assert.equal(await toggle.evaluate((node: Element) => node === document.activeElement && node.matches(":focus-visible")), true, "Tab reaches 详情");
+    assert.equal((await style(toggle, "opacity")).opacity, "1", "keyboard focus shows 详情");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); await page.waitForTimeout(250);
+    assert.equal((await style(toggle, "opacity")).opacity, "0");
     await first.locator("[data-waiting-link]").hover(); await page.waitForTimeout(250);
     assert.equal((await style(toggle, "opacity")).opacity, "1", "hovering the row shows 详情");
     await toggle.click();
@@ -134,12 +146,45 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.deepEqual([count["font-size"], count["font-weight"]], ["16px", "500"]);
     const body = await page.evaluate(() => getComputedStyle(document.body).color);
     assert.equal((await style(board.locator("[data-nobody] [data-milestone-count]").first(), "color")).color, body, "0 项 of the row nobody works towards is the text colour on a wide screen");
-    const rowsBottom = (await style(board.locator("ul[aria-label=里程碑]"))).bottom;
+    const rowsBox = await style(board.locator("ul[aria-label=里程碑]"));
+    const rowsBottom = rowsBox.bottom;
     assert.ok((await style(board.locator("[data-unowned]"))).y >= rowsBottom, "the unregistered Tasks are said under the rows");
+    const axisBottom = (await style(board.locator("[data-milestone-axis] [data-figure=time-axis]").filter({ visible: true }).first())).bottom;
+    assert.ok(Math.abs(rowsBox.y - axisBottom - 3) <= 1, `the rows start 3px under the axis, as drawn (${rowsBox.y - axisBottom})`);
     const fold = await style(board.locator("[data-folded-toggle]"), "font-weight", "font-size");
     assert.deepEqual([fold["font-weight"], fold["font-size"]], ["400", "13px"]);
     assert.equal((await style(board.locator("[data-folded-toggle] svg"))).width, 16);
     assert.deepEqual(await order(page), ["brief", "waiting", "outcome", "stages"]);
+    // A brief read in the center starts at the same left edge as 今天.
+    const briefLeft = (await style(page.locator("[data-today-block=brief]"))).x;
+    await page.locator("[data-today-block=brief] [data-brief-full]").click();
+    await page.locator("[data-brief-reader] h1").waitFor({ timeout: 15000 });
+    assert.equal(Math.round((await style(page.locator("[data-brief-reader] h1"))).x), Math.round(briefLeft), "the brief and 今天 share their left edge");
+    assert.deepEqual(errors, []);
+    await close();
+  }
+
+  // ---- 1280 with the right column open: the card is narrow, the rows stay whole ----
+  {
+    const { page, errors, close } = await open(1280, 900);
+    await page.getByRole("button", { name: "展开右栏" }).click();
+    await page.getByRole("complementary", { name: "右栏" }).waitFor();
+    await page.waitForTimeout(300);
+    const current = page.locator("[data-overview-stages] [data-current=true]");
+    assert.equal(await current.locator("[data-current-mark]").isVisible(), true, "the 当前 tag stays on a wide screen however narrow the card");
+    assert.equal(await current.locator("[role=img]").first().isVisible(), true, "and so does the status icon");
+    assert.equal((await style(current.locator("[data-milestone-count]"), "font-size"))["font-size"], "16px");
+    assert.deepEqual(errors, []);
+    await close();
+  }
+
+  // ---- a touch screen at 1024: 详情 always shows ----
+  {
+    const { page, errors, close } = await open(1024, 900, "overview", true);
+    assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true, "the context is a touch screen");
+    const toggles = page.locator("[data-today-block=waiting] [data-waiting-detail-toggle]");
+    assert.ok(await toggles.count() > 0);
+    assert.deepEqual([...new Set(await toggles.evaluateAll((nodes: Element[]) => nodes.map(node => getComputedStyle(node).opacity)))], ["1"], "详情 shows without hover on a touch screen");
     assert.deepEqual(errors, []);
     await close();
   }
@@ -155,6 +200,7 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     await page.waitForTimeout(1500);
     assert.ok(seen.some(url => url.includes("/documents?") && url.includes("kind=brief")), "the briefs are read again");
     assert.ok(seen.some(url => /work-management\/index\?view=tasks.*includeClosed=true/.test(url)), "the page's own reads run again");
+    assert.ok(seen.some(url => /\/work-board(\?|$)/.test(url)), "the 调度动态 folded in 组织自己在处理 is read again");
     const documentList = seen.filter(url => url.includes("work-management/index?view=documents") || (/\/documents\?/.test(url) && !new URL(url).searchParams.get("kind")));
     assert.deepEqual(documentList, [], "the document list kept behind 今天 is not read again");
     assert.deepEqual(errors, []);
@@ -170,6 +216,7 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.ok((await style(page.locator(".project-overview > header"))).width <= 1);
     assert.equal(await page.locator("[data-today-reread]").isVisible(), false);
     assert.equal(await page.locator("[data-today-footer] [data-today-reread-phone]").isVisible(), true);
+    assert.equal((await style(page.locator("[data-today-reread-phone]"))).height, 36, "as tall as the page's other buttons");
     assert.equal(await page.locator("[data-today-footer] [data-overview-latest-review]").isVisible(), true);
     // The brief card has no title line; its rows are 15px and 64px high; 读全文 is the card's last line.
     const brief = page.locator("[data-today-block=brief]");
@@ -185,6 +232,11 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.equal((await style(waiting.locator("h2"), "font-size"))["font-size"], "14px");
     assert.equal((await style(waiting.locator("[data-waiting-detail-toggle]").first(), "opacity")).opacity, "1");
     assert.match(await waiting.locator("[data-waiting-todo-line]").innerText(), /^完整清单只在这里。/);
+    // 详情 on a phone: who or when, and the whole title only where the row cut it.
+    const phoneRow = waiting.locator("[data-waiting-row]").first();
+    await phoneRow.locator("[data-waiting-detail-toggle]").click();
+    const titleCut = await phoneRow.locator("[data-waiting-title]").evaluate((node: Element) => node.scrollWidth > node.clientWidth + 1);
+    assert.equal(await phoneRow.locator("[data-waiting-whole-title]").count(), titleCut ? 1 : 0, "the title is said again only when it was cut");
     // 里程碑: only the title above the axis; rows as the drawing's .ms (no tag, no status icon, 当前 leads the line under the name, the count 15px);
     // the goal and the Tasks outside every milestone come after the rows.
     const board = page.locator("[data-overview-stages]");
@@ -193,6 +245,12 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.equal(await current.locator("[data-current-mark]").isVisible(), false);
     assert.match(await current.innerText(), /当前，还有 \d+ 天/);
     assert.equal((await style(current.locator("[data-milestone-link]"), "font-weight"))["font-weight"], "600", "the current name is the heavier one on the phone");
+    // Rows as MobileE's .ms: 48px (49 with the line between), set to the column's edges like the rows of 等你处理的.
+    for (const row of await board.locator("[data-milestone-row]").filter({ visible: true }).all()) {
+      const box = await style(row);
+      assert.deepEqual([Math.round(box.x), Math.round(box.width)], [16, 358], "a row and its line stay inside the 16px margins");
+      assert.equal(Math.round((await style(row.locator(":scope > div"))).height), 48);
+    }
     const phoneDate = await style(current.locator("span[title]").first(), "font-size");
     assert.deepEqual([phoneDate["font-size"], Math.round(phoneDate.width)], ["18px", 46], "the phone's date: 18px in a 46px column");
     const count = await style(current.locator("[data-milestone-count]"), "font-size", "font-weight");

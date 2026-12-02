@@ -28,7 +28,7 @@ export default function BriefReader({ projectId, documentId, active }: { project
   const at = all.findIndex(item => item.id === documentId);
   const newer = at > 0 ? all[at - 1] : null, older = at >= 0 && at < all.length - 1 ? all[at + 1] : null;
   const wrongKind = detail && detail.document.kind !== "brief";
-  return <article data-ui="" data-brief-reader={documentId} className="mx-auto flex w-full max-w-[820px] flex-col gap-4 px-4 py-3 compact:px-8 compact:py-7">
+  return <article data-ui="" data-brief-reader={documentId} className="flex w-full max-w-[908px] flex-col gap-4 px-4 pb-3 pt-3.5 compact:px-8 compact:pb-11 compact:pt-7 desktop:px-11">
     <a href={href(projectId, "overview")} className={cn(link, "flex w-fit items-center gap-1 text-small")}><Icon name="arrow-right" size={14} className="rotate-180" />回到今天</a>
     <header className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">

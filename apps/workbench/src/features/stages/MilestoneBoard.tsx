@@ -18,9 +18,10 @@ import { overdueNote } from "./stagesPresentation";
 
 const muted = "text-caption text-muted-foreground";
 const link = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
-// Narrow (the phone, MobileE .ms): date, name with the days under it, count; 12px apart, 48px high. From 36rem of the card's own width (TodayE
-// .ms-row): date 62px, name, days 72px, bar and count 220px, arrow 18px; 14px apart, 54px high. A days column holds a wider chip (过了 12 天) by growing.
-const grid = "grid-cols-[2.875rem_minmax(0,1fr)_auto] gap-x-3 @xl:grid-cols-[3.875rem_minmax(0,1fr)_minmax(4.5rem,max-content)_minmax(7rem,13.75rem)_1.125rem] @xl:gap-x-3.5";
+// A phone (MobileE .ms): date 46px, name with the days under it, count; 12px apart, 48px high, set to the column's edges. From the compact width on,
+// however narrow the card (TodayE .ms-row): date 62px, name, days 72px, bar and count 112–220px, arrow 18px; 14px apart, 54px high; a name that does not
+// fit is cut. A days column holds a wider chip (过了 12 天) by growing. The phone's layout follows the viewport, not the card.
+const grid = "grid-cols-[2.875rem_minmax(0,1fr)_auto] gap-x-3 compact:grid-cols-[3.875rem_minmax(0,1fr)_minmax(4.5rem,max-content)_minmax(7rem,13.75rem)_1.125rem] compact:gap-x-3.5";
 
 /** The address of the Task list filtered to one milestone, or to the Tasks outside every milestone. */
 export const milestoneTasksHref = (projectId: string, milestone: string): string => `${href(projectId, "work")}?milestone=${encodeURIComponent(milestone)}`;
@@ -40,39 +41,39 @@ function When({ row, narrow = false }: { row: MilestoneRow; narrow?: boolean }) 
 function Row({ projectId, row, rows, folded = false, phoneHidden = false }: { projectId: string; row: MilestoneRow; rows: readonly MilestoneRow[]; folded?: boolean; /** Past the phone's short list: shown there only after 还有 N 个. */ phoneHidden?: boolean }) {
   const status = statusLook(row.status);
   // The count as drawn: 16px medium in the wide table, 15px regular on the phone, where the one nobody works towards is amber.
-  const size = "font-numeric tabular-nums text-figure font-normal @xl:text-body @xl:font-medium";
+  const size = "font-numeric tabular-nums text-figure font-normal compact:text-body compact:font-medium";
   const count = row.open > 0
     ? <a href={milestoneTasksHref(projectId, row.id)} aria-label={countLabel(row)} data-milestone-count={row.open}
       className={cn("relative z-[2] min-w-11 rounded-sm text-right text-foreground outline-none hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]", size)}>{row.open} 项</a>
     : <span data-milestone-count="0" title={row.closed ? `另有 ${row.closed} 项已关闭` : undefined}
-      className={cn("min-w-11 whitespace-nowrap text-right", size, row.nobody ? "text-warning @xl:text-foreground" : "text-muted-foreground")}>
+      className={cn("min-w-11 whitespace-nowrap text-right", size, row.nobody ? "text-warning compact:text-foreground" : "text-muted-foreground")}>
       {!row.nobody && row.closed ? `已关闭 ${row.closed} 项` : "0 项"}</span>;
   return <li data-milestone-row={row.id} data-current={row.current ? "true" : undefined} data-nobody={row.nobody ? "" : undefined} className={cn("border-t border-border first:border-t-0", phoneHidden && "max-compact:hidden")}>
-    <div className={cn("group relative grid min-h-12 items-center rounded-row px-3 py-1.5 transition-colors duration-150 hover:bg-selected motion-reduce:transition-none has-[[data-milestone-link]:focus-visible]:shadow-[var(--focus-ring)] @xl:min-h-[3.375rem]", grid)}>
-      <span title={row.date.title} className={cn("whitespace-nowrap font-numeric text-date font-semibold tabular-nums @xl:text-heading", row.current ? "text-running @xl:text-foreground" : row.date.text.includes("-") ? "text-foreground" : "text-muted-foreground")}>{row.date.text}</span>
+    <div className={cn("group relative grid min-h-12 items-center rounded-row transition-colors duration-150 hover:bg-selected motion-reduce:transition-none has-[[data-milestone-link]:focus-visible]:shadow-[var(--focus-ring)] compact:min-h-[3.375rem] compact:px-3 compact:py-1.5", grid)}>
+      <span title={row.date.title} className={cn("whitespace-nowrap font-numeric text-date font-semibold tabular-nums compact:text-heading", row.current ? "text-running compact:text-foreground" : row.date.text.includes("-") ? "text-foreground" : "text-muted-foreground")}>{row.date.text}</span>
       <span className="flex min-w-0 flex-col">
         <span className="flex min-w-0 items-center gap-2">
           {/* Inverted as the drawing's .tag: ink as the ground, the colour on ink as the text, 6px corners. The phone drawing has no tag and no status
               icon: there 当前 leads the line under the name, and the status is said to a screen reader. */}
-          {row.current && <span data-current-mark="" className="hidden shrink-0 rounded-sm bg-ink px-1.75 py-px text-caption font-semibold text-on-ink @xl:inline">当前</span>}
-          <span title={row.statusLabel} className="hidden shrink-0 @xl:inline-flex"><Icon name={status.icon} size={14} strokeWidth={2.4} label={row.statusLabel} className={status.color} /></span>
+          {row.current && <span data-current-mark="" className="hidden shrink-0 rounded-sm bg-ink px-1.75 py-px text-caption font-semibold text-on-ink compact:inline">当前</span>}
+          <span title={row.statusLabel} className="hidden shrink-0 compact:inline-flex"><Icon name={status.icon} size={14} strokeWidth={2.4} label={row.statusLabel} className={status.color} /></span>
           {/* Narrow: the status word for a screen reader, ahead of the name (inside the truncated link it would sit past the row's end). */}
-          <span className="sr-only @xl:hidden">{row.statusLabel}：</span>
+          <span className="sr-only compact:hidden">{row.statusLabel}：</span>
           {/* The name is the row's link; its box covers the whole row above the bar and the chips, and the count sits above it as a link of its own. The row draws the ring when the link has focus. */}
           <a href={detailHref(projectId, row.id)} title={row.name} aria-current={row.current ? "true" : undefined} data-milestone-link=""
-            className={cn("min-w-0 truncate text-figure text-foreground outline-none after:absolute after:inset-0 after:z-[1] after:rounded-row after:content-['']", row.current && "font-semibold @xl:font-normal")}>{row.name}</a>
+            className={cn("min-w-0 truncate text-figure leading-(--leading-tight) text-foreground outline-none after:absolute after:inset-0 after:z-[1] after:rounded-row after:content-[''] compact:leading-(--leading-body)", row.current && "font-semibold compact:font-normal")}>{row.name}</a>
         </span>
-        <span className="@xl:hidden"><When row={row} narrow /></span>
+        <span className="leading-(--leading-tight) compact:hidden"><When row={row} narrow /></span>
       </span>
-      <span className="hidden @xl:block"><When row={row} /></span>
+      <span className="hidden compact:block"><When row={row} /></span>
       <span className="flex min-w-0 items-center justify-end gap-2.5">
-        {!folded && <span className="hidden min-w-0 flex-1 @xl:flex">
+        {!folded && <span className="hidden min-w-0 flex-1 compact:flex">
           {row.nobody ? <Chip tone="waiting" icon={<Icon name="warning" />} data-nobody-chip="">{NOBODY}</Chip>
             : row.share !== null && row.open > 0 ? <Meter percent={row.share} label={shareLabel(row, rows)} className="w-full" /> : null}
         </span>}
         {count}
       </span>
-      <Icon name="arrow-right" size={18} className="hidden text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none @xl:block" />
+      <Icon name="arrow-right" size={18} className="hidden text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none compact:block" />
     </div>
   </li>;
 }
@@ -158,11 +159,12 @@ function Table({ projectId, projection, deliverables, foldOpen, onFold, phone }:
   const overdue = main.some(row => row.when.chip?.overdue);
   if (!main.length && !folded.length) return <p className="m-0 py-2 text-small text-text-secondary" data-no-stages="">{NO_MILESTONES}。<a className={link} href={href(projectId, "journey")}>到目标与里程碑提出里程碑</a></p>;
   return <>
-    {axis && <div className="pb-1 pt-2" data-milestone-axis="">
+    {/* The rows start 3px under the axis (TodayE: the axis 56px high, then 4px; the first row at 885); the section's own gap is 6px. */}
+    {axis && <div className="-mb-0.75 pt-2" data-milestone-axis="">
       <TimeAxis className="hidden @xl:block" start={axis.start} end={axis.end} today={axis.today} marks={axis.marks} label={axis.label} />
       <TimeAxis className="@xl:hidden" compact start={axis.start} end={axis.end} today={axis.today} marks={axis.compactMarks} label={axis.label} />
     </div>}
-    {main.length ? <ul aria-label="里程碑" className="m-0 flex list-none flex-col p-0 max-compact:-mx-3">{main.map(row => <Row key={row.id} projectId={projectId} row={row} rows={main} phoneHidden={!moreOpen && !phoneShown.has(row.id)} />)}</ul>
+    {main.length ? <ul aria-label="里程碑" className="m-0 flex list-none flex-col p-0">{main.map(row => <Row key={row.id} projectId={projectId} row={row} rows={main} phoneHidden={!moreOpen && !phoneShown.has(row.id)} />)}</ul>
       : <p className="m-0 py-2 text-small text-text-secondary" data-no-stages="">{NO_MILESTONES}在推进。<a className={link} href={href(projectId, "journey")}>到目标与里程碑提出里程碑</a></p>}
     {main.length > PHONE_ROW_LIMIT && <Button variant="ghost" size="compact" aria-expanded={moreOpen} onClick={() => setMoreOpen(open => !open)} data-milestone-more-phone=""
       className="-ml-2 h-9 w-fit font-normal text-primary compact:hidden">{moreOpen ? "收起" : `还有 ${main.length - PHONE_ROW_LIMIT} 个`}</Button>}

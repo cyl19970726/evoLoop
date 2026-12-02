@@ -90,6 +90,10 @@ interface RowProps {
 function Row({ kind, first, to, icon, tone, title, mark, note, meta, children, open: startOpen = false }: RowProps) {
   const look = waitingKindLook[kind];
   const [open, setOpen] = React.useState(startOpen);
+  // A phone cuts the title to one line; its 详情 then says the whole title, and only when it was cut.
+  const titleRef = React.useRef<HTMLElement | null>(null);
+  const [cut, setCut] = React.useState(false);
+  React.useLayoutEffect(() => { const node = titleRef.current; if (open && node) setCut(node.scrollWidth > node.clientWidth + 1); }, [open, title]);
   const detailId = React.useId();
   // 详情 holds the sentence of what is asked (at every width), who or when (on a phone, where the row has no room for it) and the row's own detail.
   const detail = !!children || !!note;
@@ -102,8 +106,8 @@ function Row({ kind, first, to, icon, tone, title, mark, note, meta, children, o
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-x-2 gap-y-0.5 compact:flex-wrap">
           {/* A phone keeps the title on one line (the whole of it is the link's title and in 详情); a wide screen lets it wrap. */}
-          {to ? <a href={to} title={title} data-waiting-link="" data-waiting-title="" className="min-w-0 text-figure text-foreground outline-none [overflow-wrap:anywhere] after:absolute after:inset-0 after:z-[1] after:rounded-row after:content-[''] max-compact:truncate">{title}</a>
-            : <span data-waiting-title="" title={title} className="min-w-0 text-figure text-foreground [overflow-wrap:anywhere] max-compact:truncate">{title}</span>}
+          {to ? <a ref={node => { titleRef.current = node; }} href={to} title={title} data-waiting-link="" data-waiting-title="" className="min-w-0 text-figure text-foreground outline-none [overflow-wrap:anywhere] after:absolute after:inset-0 after:z-[1] after:rounded-row after:content-[''] max-compact:truncate">{title}</a>
+            : <span ref={node => { titleRef.current = node; }} data-waiting-title="" title={title} className="min-w-0 text-figure text-foreground [overflow-wrap:anywhere] max-compact:truncate">{title}</span>}
           {mark}
         </span>
         <span data-waiting-caption="" className={cn(muted, "[overflow-wrap:anywhere]")}>{waitingKindLabel[kind]}</span>
@@ -119,8 +123,8 @@ function Row({ kind, first, to, icon, tone, title, mark, note, meta, children, o
       {to && <Icon name="arrow-right" size={18} data-waiting-go="" className="hidden shrink-0 -translate-x-1 text-muted-foreground opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-has-[[data-waiting-link]:focus-visible]:translate-x-0 group-has-[[data-waiting-link]:focus-visible]:opacity-100 motion-reduce:transition-none compact:block" />}
     </div>
     {toggle && open && <div id={detailId} data-waiting-detail="" className={cn("flex flex-col gap-1.5 pb-2.5 pl-[3.125rem] text-small text-text-secondary", !detail && "compact:hidden")}>
-      <p className="m-0 flex flex-col gap-1 compact:hidden" data-waiting-phone-extra="">
-        <span className="[overflow-wrap:anywhere]">{title}</span>{meta && <span className="flex items-center gap-1.5">{meta}</span>}</p>
+      {(cut || meta) && <p className="m-0 flex flex-col gap-1 compact:hidden" data-waiting-phone-extra="">
+        {cut && <span className="[overflow-wrap:anywhere]" data-waiting-whole-title="">{title}</span>}{meta && <span className="flex items-center gap-1.5">{meta}</span>}</p>}
       {note && <p className="m-0 [overflow-wrap:anywhere]" data-waiting-note="">{note}</p>}
       {children}</div>}
   </li>;

@@ -183,8 +183,9 @@ function PanelSection({ title, children }: { title: string; children: React.Reac
 /**
  * 今天 (`/overview`): the day, 今日简报, 等你处理的 (the complete list), 结果是否有效, the 里程碑 table, then what the organisation handles itself and the
  * work in progress. `?brief=<文档>` shows one brief in the center instead; the page behind it stays as it was read.
- * 重新读取 rereads everything on the page and nothing else: the page's own two reads, and the reads of the list 等你处理的, the briefs, the latest review
- * and the milestones (`rereadScopes`), which it makes stale.
+ * 重新读取 rereads everything the page shows and nothing else: the page's own two reads, the list 等你处理的, the briefs, the latest review and the
+ * milestones (`rereadScopes`, which also light the button), and the 调度动态, the runtime holds, the names in the rows and 团队现在; pages kept behind
+ * this one do not read again for it.
  */
 export function ProjectSummary({ context, receipts, refresh, active, flowGlance }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; flowGlance?: React.ReactNode }) {
   const { token, projectId } = context;
@@ -204,10 +205,11 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   const client = useQueryClient();
   const rereadPage = () => {
     setReread(value => value + 1);
-    // Also what is on the screen beside the page: the runtime holds (they poll on their own, so `fetching` leaves them out) and the agent directory of
-    // 团队现在 in the inner rail.
+    // Also the rest of what the page shows: the 调度动态 folded in 组织自己在处理 and the runtime holds (both poll on their own, so `fetching` leaves
+    // them out), the names in the rows (agents, Tasks, duty titles and colours), and the agent directory of 团队现在 in the inner rail.
     void client.invalidateQueries({ predicate: ({ queryKey: key }) => onPage(key) || (key[0] === "project" && key[1] === projectId
-      && (key[2] === "provider-holds" || (key[2] === "arrangement" && key[3] === "agents"))) });
+      && (key[2] === "flow-glance" || key[2] === "provider-holds" || key[2] === "session-names" || key[2] === "duties"
+        || (key[2] === "name" && key[3] === "task") || (key[2] === "role" && key[4] === "title") || (key[2] === "arrangement" && key[3] === "agents"))) });
   };
   const busy = pending || contextReading || fetching;
   const epoch = useRef(0);
@@ -253,7 +255,7 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   // 当前工作 is not in the drawing; it is a card as the other pages draw theirs (14px corners, the top light).
   const card = cn(cardSurface, "flex min-w-0 flex-col px-4 py-3 compact:px-5");
   const reload = (phone: boolean) => <Button aria-label="重新读取" title="重新读取" onClick={rereadPage} disabled={busy} {...phone ? { "data-today-reread-phone": "" } : { "data-today-reread": "" }}
-    className={phone ? "-ml-2 compact:hidden" : "hidden h-9.5 px-3.5 font-semibold compact:inline-flex"} variant={phone ? "ghost" : "secondary"} size={phone ? "compact" : "default"}>
+    className={phone ? "-ml-3 compact:hidden" : "hidden h-9.5 px-3.5 font-semibold compact:inline-flex"} variant={phone ? "ghost" : "secondary"} size="default">
     <Icon name="refresh" size={16} spin={busy} /><span>重新读取</span></Button>;
   return <>{brief && <React.Suspense fallback={<p className="px-4 py-5 text-small text-muted-foreground compact:px-8 compact:py-7" role="status">正在打开简报…</p>}><BriefReader projectId={projectId} documentId={brief} active={active} /></React.Suspense>}
   {/* As the drawing TodayE: 28px above, 44px to the sides and below, the content at most 920px wide and set at the left; 26px between blocks. A phone

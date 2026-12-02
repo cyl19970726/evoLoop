@@ -33,9 +33,10 @@ export function TodayRail({ projectId, onToday, onNavigate, count }: TodayRailPr
   const earlier = shelf?.earlier ?? [];
   const listed = earlier.slice(0, railBriefLimit);
   const todayBrief = shelf?.today ?? null;
-  return <div data-today-rail="" className="flex flex-col gap-0.5">
+  // As the drawing's rail: 8px between the group title and each row (TodayE: rows at 169, 215, 261).
+  return <div data-today-rail="" className="flex flex-col gap-2">
     <p className={cn(railGroupTitle, "m-0")}>简报</p>
-    <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+    <ul className="m-0 flex list-none flex-col gap-2 p-0">
       <li><Entry to={href(projectId, "overview")} icon="today-plain" label="今天" end={shortDate(todayKey)} onNavigate={onNavigate} count={count}
         current={onToday && (!shown || shown === todayBrief?.id)} /></li>
       {listed.map(entry => <li key={entry.id} data-rail-brief={entry.id}>
