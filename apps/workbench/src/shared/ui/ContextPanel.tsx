@@ -246,7 +246,7 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
   // keeps its width (the same element, so focus can come back to it).
   // Wide, it is the drawings' narrow strip: part of the work panel, with its top and left line, and a borderless button.
   const strip = hasContent && ownSwitches === 0 && <div data-ui="" data-panel-strip="" className={embedded ? "absolute right-2 top-2"
-    : "fixed right-2 top-1.5 z-40 compact:sticky compact:right-auto compact:top-2 compact:z-auto compact:flex compact:h-[calc(100dvh-8px)] compact:w-[60px] compact:shrink-0 compact:justify-center compact:border-l compact:border-t compact:border-border compact:bg-background compact:pt-5"}>
+    : "fixed right-1.5 top-[10.5px] z-40 compact:sticky compact:right-auto compact:top-2 compact:z-auto compact:flex compact:h-[calc(100dvh-8px)] compact:w-[60px] compact:shrink-0 compact:justify-center compact:border-l compact:border-t compact:border-border compact:bg-background compact:pt-5"}>
     <IconButton data-panel-expand="" label="展开右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => update({ ...state, open: true })} />
   </div>;
   if (!hasContent || !state.open) return <><div hidden ref={host} />{strip}{null}</>;

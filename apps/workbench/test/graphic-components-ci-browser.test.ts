@@ -107,8 +107,13 @@ test("the graphic components on the sample page: named, readable in both palette
       const style = getComputedStyle(probe).fontStyle; probe.remove(); return { faces, style };
     })()`);
     assert.equal(slanted.style, "italic", `${mode}: emphasis is italic`);
-    assert.deepEqual(slanted.faces, ["400:loaded", "600:unloaded"], `${mode}: emphasised Latin text is drawn from the italic file, and only the weight in use is fetched`);
-    assert.equal(requested.filter(url => /\.woff2(\?|$)/.test(url)).length, 6, `${mode}: the italic file is the sixth`);
+    // Two italic weights are declared; the one the probe uses is loaded. Whether the other is fetched depends on what else the page shows
+    // (bold emphasis would fetch 600), so it is not pinned; what is pinned is that only the italic weights in use are fetched (inventory B34).
+    assert.deepEqual(slanted.faces.map(face => face.split(":")[0]), ["400", "600"], `${mode}: Barlow italic in 400 and 600`);
+    assert.ok(slanted.faces.includes("400:loaded"), `${mode}: emphasised Latin text is drawn from the italic file`);
+    const italicFiles = requested.filter(url => /italic[^/]*\.woff2(\?|$)/.test(url)).length;
+    assert.equal(italicFiles, slanted.faces.filter(face => face.endsWith(":loaded")).length, `${mode}: only the italic weights in use are fetched`);
+    assert.equal(requested.filter(url => /\.woff2(\?|$)/.test(url)).length, 5 + italicFiles, `${mode}: the italic files come after the five upright ones`);
     const elsewhere = requested.filter(url => !url.startsWith(fixture.base) && !/^(data|blob):/.test(url));
     assert.deepEqual(elsewhere, [], `${mode}: every request, the fonts included, goes to the workbench's own origin`);
 

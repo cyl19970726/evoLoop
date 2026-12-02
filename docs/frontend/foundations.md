@@ -55,17 +55,7 @@
 - 颜色之外总有文字或图标；不靠色点表达唯一含义。
 - 以上组合都满足 4.5:1 对比度（小字）；`packages/ui/test/palette.test.ts` 在 CI 里读 `tokens.css` 逐项算两种模式下所有文字与底色的组合，并核对每个 token 与 DEC-049 色值表一致，改任何一个值都会让它失败。
 - **职责颜色（DEC-058）**：`role-blue`、`role-sky`、`role-violet`、`role-rose`、`role-amber`、`role-orange`、`role-teal`、`role-green` 八个，一个职责一种；Leader 用 `role-ink`，就是正文色。它们用在头像底色、图标块、标签，以及按职责分的堆叠条上。深色一组是确认过的设计图的取值；浅色一组保持同一色相并调深，白字压在上面、它自己作标签文字都不低于 4.5:1。职责颜色里有青和绿，这是 DEC-058 的取值表定的：它们只表示“是谁”，不表示状态，上一条“不使用绿色”管的仍是状态色。`on-role` 是压在职责颜色上的字和图标，`idle` 是空闲与已完成的圆点、条和勾（图形色，不作文字色；空闲的标签文字用 `text-muted`），`figure-rest` 是图形里没亮但仍有意思的部分（今天以外的柱条、没亮的小方格、无读数的虚线），在外壳、面板和卡片上都不低于 3:1（亮的和没亮的之间因此只剩 1.5 到 3:1，亮的部分另靠光晕和位置区分），`avatar-ink` 是 Leader 头像的底（深色一组就是正文色；浅色一组换成一个在浅色外壳上看得见的中灰蓝，否则方形读不出来），`tone-lean` 是标签文字偏向的那一端（深色偏白，浅色偏黑）。图形组件怎样用这些颜色见[组件清单 · 图形组件](components.md#图形组件)；标签、图标块和各种填充的对比度同样由 `palette.test.ts` 逐项核对。
-- **状态标签与计数（DEC-049）**：下图是组件样例页的“状态”和“列表”两节，浅色与深色各一张（`/ui`，假数据）。运行中、等待、失败、完成（淡紫）、待办（空心）、未知（虚线）在一行里彼此分得开，计数点是墨色。
-
-- **按钮（DEC-051）**：下图是组件样例页“按钮与输入”一节，浅色与深色各一张（`/ui`，假数据）：主按钮陶土实底，次要按钮陶土浅底，可选中的行与页签条里的选中项是墨蓝浅底。
-
-![按钮与输入，浅色](../assets/palette/dec051-buttons-light.png)
-![按钮与输入，深色](../assets/palette/dec051-buttons-dark.png)
-
-![状态与计数，浅色](../assets/palette/dec049-status-light.png)
-![状态与计数，深色](../assets/palette/dec049-status-dark.png)
-![任务列表里的状态，浅色](../assets/palette/dec049-list-light.png)
-![任务列表里的状态，深色](../assets/palette/dec049-list-dark.png)
+- **状态标签、计数与按钮**：组件样例页（`/ui`，假数据）把状态标签、计数、列表里的状态和按钮各画一节，截图见[组件样例页](../assets/frontend-pages/ui-samples-1440.png)（深色，随页面截图一起重拍）。运行中、等待、受阻、完成、待办（空心）、未知（虚线）在一行里彼此分得开；主按钮是强调色实底，每屏最多一个，次要按钮是 `brand-soft` 浅底加 1px 强线；可选中的行是中性的选中底加 600 字重，分段控件选中的一段是 `surface-chosen`。DEC-049、DEC-051 当时拍的陶土配色样图已删（它们画的是被 DEC-058 取代的取值）；浅色等重画后再拍（盘点 F3）。
 
 - 深色通过 `<html data-theme="dark">` 切换；入口和规则见下一节“主题与外观”。
 
@@ -102,7 +92,7 @@
 - 页面只用 token 类：字号 `text-caption` 到 `text-title`；行高 `leading-(--leading-reading)`、`leading-(--leading-body)`、`leading-(--leading-tight)`。不写 `text-[11px]`、`leading-[1.6]` 这类方括号值，也不用任意属性（`[font-size:…]`）、字号上的行高修饰（`text-small/6`）、内联样式，或 Tailwind 自带、token 之外的档（`text-sm`、`leading-relaxed`、`leading-5`、`leading-tight` 等）。`packages/ui` 的样式表（`tokens.css` 之外）同样只写 `var(--…)`。
 - 数字用等宽数字（`tabular-nums`）。中文与数字、英文之间留一个空格。
 - 图形里的日期和计数（圆环中间的读数、图例的数字、时间线上的日期）用 `font-numeric`（类名 `font-numeric`）：设计图上的窄体数字字体 Barlow Semi Condensed，500 和 600 两个字重，只含数字和拉丁字母，同一行里的中文仍落到系统字体。别处的文字不用这个字体。
-- 两个字体的文件都在 `packages/ui/src/fonts/`（使用者 2026-11-30 同意把窄体数字放进仓库，2026-12-01 同意下载 Barlow），由工作台自己的地址提供，不从外部字体服务加载；来源、许可和校验值登记在 `apps/workbench/THIRD_PARTY.md`，`packages/ui/test/graphics.test.ts` 核对文件和登记一致。页面不让浏览器合成粗体和斜体（`font-synthesis: none`）：Barlow 另有 400 和 600 两个斜体文件，用在阅读正文里英文的强调（Markdown 的 `*强调*` 和 `***强调***`），用到时才取；中文没有斜体，强调的中文不倾斜。
+- 两个字体的文件都在 `packages/ui/src/fonts/`（使用者 2026-11-30 同意把窄体数字放进仓库，2026-12-01 同意下载 Barlow），由工作台自己的地址提供，不从外部字体服务加载；来源、许可和校验值登记在 `apps/workbench/THIRD_PARTY.md`，`packages/ui/test/graphics.test.ts` 核对文件和登记一致。页面不让浏览器合成粗体和斜体（`font-synthesis: none`）：Barlow 另有 400 和 600 两个斜体文件，用在凡是渲染 Markdown 的地方（文档、对话时间线、协调记录、知识阅读等）里英文的强调（`*强调*` 和 `***强调***`），用到哪个字重才取哪个；中文没有斜体，强调的中文不倾斜。
 
 ## 间距、尺寸与圆角
 
@@ -113,7 +103,7 @@
 
 ## 阴影与层级
 
-**顶边高光**（只在深色）：卡片和项目切换块顶边一条 1px 的淡光，`highlight-card`（4%，`shadow-card`）；分段控件选中的一段 `highlight-chosen`（6%，`shadow-chosen`）。浅色下两者为空。共用的卡片写法是 `@evoloop/ui` 的 `cardSurface`（14px、卡片色、1px 线、`shadow-card`）。
+**顶边高光**（只在深色）：卡片和项目切换块顶边一条 1px 的淡光，`highlight-card`（4%，`shadow-card`）；分段控件选中的一段 `highlight-chosen`（6%，`shadow-chosen`）。设置菜单是弹层的线和投影加顶边淡光（`elevation-menu`，`shadow-menu`）。浅色下两种淡光为空。共用的卡片写法是 `@evoloop/ui` 的 `cardSurface`（14px、卡片色、1px 线、`shadow-card`）。
 
 只有三种东西有阴影：工作面板（`shadow-panel`）、浮在面板上的卡片和选中项（`shadow-control`）、弹出菜单与提示（`shadow-popover`）；弹窗和抽屉用 `shadow-overlay` 并加遮罩 `scrim`。面板内部的区域不加阴影，用柔底色块或细线分隔。焦点用 `focus-ring`：画在元素内侧——外圈 2px 不透明强调色，里面再留 2px 表面色，在任何表面上都看得清（WCAG 2.4.7），也不会被所在的滚动容器裁掉。自身带阴影的控件（选中的页签）和包着输入框的外框（智能体搜索、消息输入框）用同色 2px 向内描边；不自己画焦点的元素（浏览器自动可聚焦的滚动区、`summary`）由基础样式画同色 2px 向内描边，正文里的文字链接描边在文字外侧。工作台的 `focus-ring-ci-browser` 回归按键盘走过关键页，检查每一处都有焦点环且没被裁掉。
 
@@ -124,7 +114,7 @@
 | 文件 | 用途 |
 | --- | --- |
 | `logo.svg` | 产品内主标：墨蓝底、白色回环 |
-| `logo-dark.svg` | 深色界面：提亮的墨蓝底、深色回环 |
+| `logo-dark.svg` | 深色界面：和应用内深色标志、画稿一样，`#2f5fd0` 底、白色回环（取值同深色的 `--logo`） |
 | `logo-small.svg` | 24px 及以下，回环加粗到 3.4；浏览器标签页图标 `apps/workbench/public/favicon.svg` 是它的副本 |
 
 对外页面与社交头像可用陶土底（`brand`）配浅色回环。不加描边、阴影或渐变，不旋转，不单独使用回环，不放在绿色或高饱和底色上。

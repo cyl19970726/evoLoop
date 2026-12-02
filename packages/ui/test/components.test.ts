@@ -179,6 +179,11 @@ test("the logo is the canvas's loop on a full rounded square, follows the theme 
     assert.ok(file(name).includes(`d="${loop}"`), `${name} has the canvas's loop`);
   }
   assert.match(file("logo-small.svg"), /stroke-width="3.4"/);
+  // The exported dark mark is the one the app draws in dark and the drawings show (inventory A22): the dark --logo, a white loop.
+  const tokens = readFileSync(join(import.meta.dirname, "../src/tokens.css"), "utf8");
+  const darkLogo = /:root\[data-theme="dark"\][\s\S]*?--logo:\s*(#[0-9a-f]{6})/i.exec(tokens)![1]!;
+  assert.match(file("logo-dark.svg"), new RegExp(`<rect[^>]*fill="${darkLogo}"`, "i"));
+  assert.match(file("logo-dark.svg"), /stroke="#fff"/);
   assert.equal(readFileSync(join(import.meta.dirname, "../../../apps/workbench/public/favicon.svg"), "utf8").replace(/^<!--.*-->\n/, "").replace(/ width="16" height="16"/, ""),
     file("logo-small.svg").replace(/ width="16" height="16"/, ""), "the favicon is logo-small.svg");
 });

@@ -152,6 +152,7 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   /* Dates and counts drawn as figures (rings, legends, time axes): the narrow numeric face, in weights 500 and 600, then the system face. */
   --font-numeric: "Barlow Semi Condensed", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-tab: 11px;     /* the names under the space icons: the outer rail and the phone tab bar (the drawings' .rail-item, .tab) */
   --font-caption: 12px;
   --font-label: 13px;
   --font-small: 14px;
@@ -206,6 +207,8 @@
   --highlight-top: 0 0 #0000;
   --highlight-card: 0 0 #0000;
   --highlight-chosen: 0 0 #0000;
+  /* The settings menu (SettingsE): the overlay's line and drop with the faint top light inside. */
+  --elevation-menu: var(--shadow-overlay), var(--highlight-top);
   /* The chosen segment of a segmented control. */
   --surface-chosen: var(--surface-selected);
   /* Drawn inside the element: an opaque accent edge with a surface-coloured band within it, plain on any surface

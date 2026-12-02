@@ -64,6 +64,8 @@
   --shadow-lg: var(--shadow-panel);
   --shadow-card: var(--highlight-card);
   --shadow-chosen: var(--highlight-chosen);
+  --shadow-menu: var(--elevation-menu);
+  --text-tab: var(--font-tab);
   --text-caption: var(--font-caption);
   --text-label: var(--font-label);
   --text-small: var(--font-small);

@@ -8,10 +8,10 @@ const twMerge = extendTailwindMerge({
   extend: {
     theme: {
       radius: ["seg", "seg-item", "tile-lg", "tile-sm"],
-      shadow: ["card", "chosen"],
+      shadow: ["card", "chosen", "menu"],
     },
     classGroups: {
-      "font-size": [{ text: ["caption", "label", "small", "figure", "body", "heading", "title", "display"] }],
+      "font-size": [{ text: ["tab", "caption", "label", "small", "figure", "body", "heading", "title", "display"] }],
     },
   },
 });

@@ -111,6 +111,45 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await context.close();
   }
 
+  // 1b. The frame's measures against the drawings (audit 〇-1, 〇-2, 〇-5, 〇-7, 〇-9, 〇-11; 六-1, 六-6), as the audit's probe reads them.
+  {
+    const box = (locator: any) => locator.evaluate((element: Element) => { const r = element.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; });
+    const team = await open(1440, 900, `${root}/arrangement`);
+    const spaces = team.page.locator("[data-shell=rail] a[data-rail-space]");
+    assert.deepEqual(await spaces.evaluateAll((links: Element[]) => links.map(link => Math.round(link.getBoundingClientRect().y))), [70, 132, 194], "the spaces at 70, 132 and 194 (TeamE)");
+    assert.equal(await spaces.first().evaluate((element: Element) => getComputedStyle(element).fontSize), "11px", "their names are 11px");
+    assert.deepEqual(await box(team.page.locator("[data-project-switch]")), [76, 16, 244, 60], "the switcher at 76,16, 244 × 60");
+    assert.match(await team.page.locator("[data-project-switch]").evaluate((element: Element) => getComputedStyle(element).boxShadow), /rgba\(255, 255, 255, 0.04\) 0px 1px 0px 0px inset$/, "with the 4% top light");
+    assert.equal(await team.page.locator("aside[aria-label=项目导航] [data-jump-button]").count(), 0, "no 跳到 box in 团队's rail (audit 〇-1)");
+    assert.deepEqual(await box(team.page.locator("aside[aria-label=项目导航] a[aria-current=page]").first()), [76, 84, 244, 38], "统筹安排's row right under the switcher, 38px tall (TeamE: y 84)");
+    const column = team.page.getByRole("complementary", { name: "右栏" });
+    assert.equal(await column.evaluate((element: Element) => Math.round(element.getBoundingClientRect().width)), 300, "统筹安排's right column is 300px (TeamE)");
+    assert.deepEqual(await box(column.getByRole("button", { name: "收起右栏" })), [1388, 23, 36, 36], "its collapse button is 36px, 16px in from the edge");
+    await team.context.close();
+    const agent = await open(1440, 900, `${root}/sessions?session=${encodeURIComponent((await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href)).agentKey("dev"))}`);
+    await agent.page.getByRole("complementary", { name: "右栏" }).waitFor();
+    assert.equal(await agent.page.getByRole("complementary", { name: "右栏" }).evaluate((element: Element) => Math.round(element.getBoundingClientRect().width)), 340, "an agent's right column is 340px (AgentE)");
+    await agent.context.close();
+    const today = await open(1440, 900, `${root}/overview`);
+    assert.deepEqual(await box(today.page.locator("[data-jump-button]")), [76, 84, 244, 38], "跳到 under the switcher in 今天's rail (TodayE)");
+    const card = today.page.locator("[data-team-now]");
+    const look = await card.evaluate((element: Element) => { const r = element.getBoundingClientRect(); return { x: Math.round(r.x), w: Math.round(r.width), radius: getComputedStyle(element).borderTopLeftRadius, title: getComputedStyle(element.querySelector("span span")!).fontSize }; });
+    assert.deepEqual(look, { x: 76, w: 244, radius: "14px", title: "13px" }, "团队现在 spans the rail, 14px corners, a 13px title (audit 〇-9)");
+    await today.context.close();
+    const phone = await open(390, 844, `${root}/overview`);
+    const header = phone.page.locator("[data-shell=mobile-header]");
+    assert.equal(await header.evaluate((element: Element) => Math.round(element.getBoundingClientRect().height)), 57, "the phone's top bar is 56px and its line (MobileE)");
+    assert.match((await header.locator("[data-mobile-today]").innerText()).replace(/\s+/g, " "), /^今天 \d\d\.\d\d 周[一二三四五六日]$/, "on 今天 it says 今天, the date and the weekday on one line");
+    assert.equal(await header.locator("[data-mobile-today] span:nth-child(2)").evaluate((element: Element) => getComputedStyle(element).color), await tokenColor(phone.page, "--running"), "the date in blue");
+    assert.equal(await header.getByRole("button", { name: "打开项目导航" }).count(), 1, "the menu key stays");
+    assert.deepEqual(await phone.page.locator("[data-shell=tabs] a[data-tab-space]").evaluateAll((links: Element[]) => links.map(link => [Math.round(link.getBoundingClientRect().height), getComputedStyle(link).fontSize])),
+      [[68, "11px"], [68, "11px"], [68, "11px"]], "the tab bar is 68px with 11px names (MobileE)");
+    await phone.page.locator("[data-shell=tabs] a[data-tab-space]").nth(1).click();
+    await phone.page.waitForURL(/\/work/);
+    assert.equal(await header.locator("[data-mobile-today]").count(), 0, "elsewhere the top bar says the page's name");
+    await phone.context.close();
+  }
+
   // 2. The settings menu: 300px, the head, a coloured tile on every entry, the trailing readings, and 外观 as one segmented control.
   {
     const { page, context, errors } = await open(1440, 900, `${root}/arrangement`, { runtime: "ok" });
@@ -119,12 +158,27 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await menu.getByRole("menuitem", { name: /^项目设置/ }).waitFor();
     await page.waitForTimeout(400); // the menu grows in (zoom-in); measure it once it stands still
     assert.equal(await menu.evaluate((element: Element) => Math.round(element.getBoundingClientRect().width)), 300, "the menu is 300px wide");
-    assert.equal(await menu.evaluate((element: Element) => getComputedStyle(element).borderTopLeftRadius), "14px");
+    const frame = await menu.evaluate((element: Element) => { const s = getComputedStyle(element); return { radius: s.borderTopLeftRadius, shadow: s.boxShadow }; });
+    assert.equal(frame.radius, "16px", "16px corners as drawn (audit 五-3)");
+    assert.match(frame.shadow, /0px 0px 0px 1px/, "a 1px line around it");
+    assert.match(frame.shadow, /0px 1px 0px 0px inset/, "the faint top light");
     const head = menu.locator("[data-menu-head]");
     const me = head.locator("[data-avatar=person]");
     assert.equal(await me.evaluate((element: Element) => element.getBoundingClientRect().width), 36, "the head has a 36px avatar");
     assert.equal(await me.innerText(), "你", "the reader is 你, as drawn, whatever the account is called");
-    assert.match(await head.innerText(), /zhang-reviewer\s*项目管理，工作台改版\s*可写：任务、文档、Session、项目管理/, "the head: name, role with the project, and the full permissions");
+    assert.equal(await head.locator("[data-menu-role]").innerText(), "项目管理，工作台改版", "the head's second line: role with the project");
+    assert.deepEqual(await head.locator("[data-menu-role]").evaluate((element: Element) => { const s = getComputedStyle(element); return [s.fontSize, s.color]; }), ["12px", await tokenColor(page, "--text-muted")], "in 12px muted grey");
+    assert.equal(await head.locator("[data-menu-permissions]").innerText(), "可写：任务、文档、Session、项目管理", "the full permissions are said to a screen reader");
+    assert.equal(await head.locator("[data-menu-permissions]").evaluate((element: Element) => element.getBoundingClientRect().width <= 1), true, "and not drawn: the head is two lines (audit 五-1)");
+    assert.equal(await head.getAttribute("title"), "可写：任务、文档、Session、项目管理", "and are the head's hint");
+    // 线上版本 is one line (audit 五-5), the whole reading in its hint.
+    const version = menu.locator("[data-menu-version]");
+    await version.getByText(/构建/).waitFor();
+    assert.equal(await version.evaluate((element: Element) => Math.round(element.getBoundingClientRect().height)), 44, "the version row is one 44px line");
+    const versionLine = version.locator("[data-menu-version-line]");
+    assert.equal(await versionLine.innerText(), "00000000 · 构建 11-09 11:00", "the build day and time in the reader's time (Asia/Shanghai here), without the year, fits the row");
+    assert.equal(await versionLine.evaluate((element: Element) => element.scrollWidth <= element.clientWidth), true, "and is not cut");
+    assert.match(await versionLine.getAttribute("title") ?? "", /^00000000 · 构建 2026-11-09 03:00 UTC$/, "the whole line is the hint");
     const tiles = await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => {
       const tile = item.querySelector("[data-tone]");
       return `${(item.querySelector("[data-menu-label]") ?? item).textContent?.trim()}:${tile?.getAttribute("data-tone")}:${tile?.querySelector("svg")?.getAttribute("data-icon")}:${tile ? Math.round(tile.getBoundingClientRect().width) : 0}`;
@@ -187,9 +241,9 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     assert.equal(look.bar.bg, await tokenColor(page, "--running"), "the bar is the running blue");
     assert.match(look.bar.shadow, /10px/, "and it glows");
     assert.equal(await tabs.getByRole("button", { name: "我的：账号与设置" }).locator("[data-icon=person]").count(), 1, "我的 is the person line icon");
-    // The top bar names the page once; the project's name lives in the drawer.
+    // The top bar names the page once (on 今天 with its date and weekday, as MobileE); the project's name lives in the drawer.
     const bar = page.locator("[data-shell=mobile-header]");
-    assert.equal((await bar.innerText()).trim(), "今天", "the top bar says the page's name once");
+    assert.match((await bar.innerText()).trim().replace(/\s+/g, " "), /^今天 \d\d\.\d\d 周[一二三四五六日]$/, "the top bar says 今天, the date and the weekday, once");
     assert.deepEqual(errors, []);
     await context.close();
   }
