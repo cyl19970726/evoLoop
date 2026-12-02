@@ -24,7 +24,9 @@ export const buttonVariants = cva(
         tab: "selected-mark rounded-md bg-transparent px-2.5 py-1 text-small font-normal text-text-secondary hover:bg-selected focus-visible:shadow-[var(--focus-ring)]",
       },
       size: {
-        default: "h-9 px-4 text-small [&_svg]:size-4",
+        // The drawings' page-header buttons (.btn: 今天's 重新读取; .primary: 新建任务): 38px, 14px text at 600, a 16px icon 8px from it;
+        // 14px in at the sides, 16px for the primary (compound variant below).
+        default: "h-[38px] px-3.5 text-small font-semibold [&_svg]:size-4",
         compact: "h-(--control-height-compact) px-3 text-label [&_svg]:size-3.5",
         // 36px with a 20px icon, as drawn (.icon-btn); compact 32px with 16px. Both are above the 24px minimum target (WCAG 2.5.8). The hit
         // area is the drawn square and nothing more: an invisible 44px extension laid over the neighbours took taps meant for the button next
@@ -34,6 +36,7 @@ export const buttonVariants = cva(
         inline: "",
       },
     },
+    compoundVariants: [{ variant: "primary", size: "default", className: "px-4" }],
     defaultVariants: { variant: "secondary", size: "default" },
   },
 );

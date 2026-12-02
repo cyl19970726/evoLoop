@@ -44,6 +44,9 @@ test("without a template, the last word of the title that names a kind of work d
     ["code_review", "search-check"], ["code-review", "search-check"], ["CodeReview", "search-check"],
     // Testing by a user is testing (acceptance of package 1): read as 测试 is.
     ["UserTest", "search-check"], ["user_test", "search-check"], ["User Testing", "search-check"], ["用户测试", "search-check"],
+    // An acronym before a word splits from it; a model or tool named in brackets is not a kind of work.
+    ["PRReview", "search-check"], ["QAEngineer", "search-check"], ["UXDesign", "palette"], ["UIDesigner", "palette"],
+    ["测试 (claude-code)", "search-check"], ["测试（claude-code）", "search-check"], ["文档整理 (Codex)", "document"], ["方案审阅 (code-reviewer)", "search-check"],
     // DevOps survives the camel-case split (main read it as workflow).
     ["DevOps", "cycle"], ["devops", "cycle"], ["Dev Ops 工程", "cycle"],
     // 产品设计 is design only as the last kind of work named.
