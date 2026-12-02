@@ -51,6 +51,9 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
   // 1. The rows: a glyph named by the state, the title, then one chip (or words) and the duty's name.
   {
     const page = await open("work", 1440, { work: reader });
+    // Duties are their own read (useDuties), separate from the task list itself: wait for one row to carry a name
+    // before reading them all, or an early snapshot can catch every row still duty-less (a flaky :75, not a real one).
+    await rows(page).locator("[data-row-duty]").first().waitFor({ timeout: 10000 });
     const all = await rows(page).evaluateAll(nodes => nodes.map(node => ({ id: node.getAttribute("data-task-id"), text: (node.textContent ?? "").replace(/\s+/g, " ").trim(),
       attention: node.querySelector("[data-row-chip=attention]")?.textContent?.trim() ?? null, due: node.querySelector("[data-row-chip=due]")?.textContent?.trim() ?? null,
       dueTitle: node.querySelector("[data-row-chip=due]")?.getAttribute("title") ?? null, outside: node.querySelector("[data-row-outside]")?.textContent?.trim() ?? null,
@@ -80,18 +83,34 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
     await page.context().close();
   }
 
-  // 2. The scope switch: a segmented control that keeps the two scopes and their address.
+  // 2. The range switch: a segmented control for 未关闭/全部 and their address (design drawing WorkE); 我的承接 moved
+  //    into 筛选与排序, a toggle rather than a third scope. Its count beside the name is not only shown once chosen
+  //    (a regression from the always-visible count the original rail had): one task is given to this actor so the
+  //    count is there to check.
   {
-    const page = await open("work", 1440);
+    const mine = (value: Json) => ({ ...value, items: value.items.map((item: Json, index: number) => index === 0
+      ? { ...item, assignment: { state: "accepted", targetKind: "owned", targetId: "fixture-session", recipientActorId: actorId } } : item) });
+    const page = await open("work", 1440, { work: mine });
     const group = page.getByRole("group", { name: "任务范围" });
     const buttons = group.getByRole("button");
-    assert.deepEqual(await buttons.evaluateAll(nodes => nodes.map(node => (node.textContent ?? "").replace(/\d+$/, "").trim())), ["全部工作", "我的承接"]);
-    assert.equal(await group.evaluate(node => getComputedStyle(node).display), "grid", "the two scopes share one track");
+    assert.deepEqual(await buttons.evaluateAll(nodes => nodes.map(node => (node.textContent ?? "").trim())), ["未关闭", "全部"]);
+    assert.equal(await group.evaluate(node => getComputedStyle(node).display), "grid", "the two states share one track");
     assert.equal(await buttons.nth(0).getAttribute("aria-pressed"), "true");
     await buttons.nth(1).click();
-    await page.waitForFunction(() => location.search.includes("scope=mine"));
+    await page.waitForFunction(() => location.search.includes("state=all"));
     assert.equal(await buttons.nth(1).getAttribute("aria-pressed"), "true");
     await buttons.nth(0).click();
+    await page.waitForFunction(() => !location.search.includes("state="));
+    await page.getByRole("button", { name: "筛选与排序", exact: true }).click();
+    const mineButton = page.getByRole("button", { name: /我的承接/ });
+    await mineButton.waitFor();
+    assert.equal(await mineButton.getAttribute("aria-pressed"), "false");
+    assert.match(await mineButton.innerText(), /我的承接\s*1/, "the count shows before 我的承接 is even chosen");
+    await mineButton.click();
+    await page.waitForFunction(() => location.search.includes("scope=mine"));
+    assert.equal(await mineButton.getAttribute("aria-pressed"), "true");
+    assert.match(await mineButton.innerText(), /我的承接\s*1/, "and stays once chosen");
+    await mineButton.click();
     await page.waitForFunction(() => !location.search.includes("scope="));
     await page.context().close();
   }
@@ -148,7 +167,7 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
     await page.getByRole("combobox", { name: "任务状态筛选" }).waitFor({ state: "detached" });
     assert.equal(await select.isDisabled(), false);
     // The same for the search: words in it keep it open, closing clears them.
-    await page.getByRole("button", { name: "展开搜索" }).click();
+    await page.getByRole("button", { name: "搜索", exact: true }).click();
     await page.getByRole("searchbox", { name: "搜索任务" }).fill("右栏");
     await page.waitForFunction(() => location.search.includes("q="));
     await page.getByRole("button", { name: "清除搜索并收起" }).click();
@@ -174,9 +193,9 @@ test("the task list: rail rows, scope switch, milestone filter, the count beside
     await sort.selectOption("default");
     await page.waitForFunction(() => !location.search.includes("sort="));
     assert.equal(await sort.count(), 1, "put back to the default, the selects stay");
-    await page.getByRole("button", { name: "收起筛选与排序" }).click();
+    await page.getByRole("button", { name: "筛选与排序", exact: true }).click();
     await sort.waitFor({ state: "detached" });
-    await page.getByRole("button", { name: "收起搜索" }).click();
+    await page.getByRole("button", { name: "搜索", exact: true }).click();
     await search.waitFor({ state: "detached" });
     await page.context().close();
   }

@@ -7,7 +7,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   AgentAvatar, AgentMark, Badge, Button, Checkbox, ConfirmDialog, CountDot, EmptyState, ErrorState, Field, IconButton, Input, ListRow, LoadingState, Logo,
-  Notice, PersonAvatar, RadioGroup, RadioGroupItem, Segmented, SegmentedItem, StatusTag, Tabs, TabsList, TabsTrigger, UnknownState, agentMarkColors, cardSurface,
+  Notice, PersonAvatar, RadioGroup, RadioGroupItem, Segmented, SegmentedItem, Select, StatusTag, Tabs, TabsList, TabsTrigger, UnknownState, agentMarkColors, cardSurface,
   buttonVariants, cn, plainPrimaryButton, railGroupTitle, type StatusTone,
 } from "../src/index.ts";
 
@@ -247,6 +247,24 @@ test("the logo is the canvas's loop on a full rounded square, follows the theme 
   assert.match(file("logo-dark.svg"), /stroke="#fff"/);
   assert.equal(readFileSync(join(import.meta.dirname, "../../../apps/workbench/public/favicon.svg"), "utf8").replace(/^<!--.*-->\n/, "").replace(/ width="16" height="16"/, ""),
     file("logo-small.svg").replace(/ width="16" height="16"/, ""), "the favicon is logo-small.svg");
+});
+
+test("Select's className reaches the outer wrapper only; selectClassName reaches the control itself, additively", () => {
+  const plain = html(h(Select, { "aria-label": "筛选" }, h("option", { value: "" }, "全部")));
+  const plainControl = /<select[^>]*class="([^"]*)"/.exec(plain)![1]!;
+  for (const expected of ["h-9", "border-0", "bg-field"]) assert.match(plainControl, new RegExp(`\\b${expected}\\b`), "unchanged without selectClassName: the control keeps its own default size, border and background");
+
+  const wrapped = html(h(Select, { "aria-label": "筛选", className: "mx-4" }, h("option", { value: "" }, "全部")));
+  assert.match(wrapped, /^<span class="relative inline-flex min-w-0 mx-4">/, "className lands on the wrapper");
+  assert.doesNotMatch(/<select[^>]*class="([^"]*)"/.exec(wrapped)![1]!, /\bmx-4\b/, "not on the control");
+
+  // The milestone filter's own look (画稿 WorkE): a 1px line and the card's own background, not the field's.
+  const styled = html(h(Select, { "aria-label": "里程碑筛选", selectClassName: "border border-line-strong bg-raised" },
+    h("option", { value: "" }, "全部里程碑")));
+  const control = /<select[^>]*class="([^"]*)"/.exec(styled)![1]!;
+  assert.match(control, /\bborder-line-strong\b/); assert.match(control, /\bbg-raised\b/);
+  assert.doesNotMatch(control, /\bborder-0\b|\bbg-field\b/, "tailwind-merge drops the conflicting defaults, not just appends alongside them");
+  assert.doesNotMatch(/^<span class="([^"]*)"/.exec(styled)![1]!, /\bborder-line-strong\b|\bbg-raised\b/, "selectClassName never lands on the wrapper");
 });
 
 test("components use tokens, not colour literals, except the avatar illustration", () => {

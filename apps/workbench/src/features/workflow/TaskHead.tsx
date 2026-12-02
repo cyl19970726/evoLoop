@@ -32,8 +32,8 @@ export function TaskFactChips({ projectId, detail, leader, leaderState }: { proj
     <Chip tone={look.tone} icon={<Icon name={look.icon} size={16} spin={look.icon === "progress"} />} data-task-chip="state">{status.label}</Chip>
     <Chip tone={duties.toneOf(task.owner) ?? "ink"} icon={<Icon name="person" size={16} />} data-task-chip="duty"><RoleName projectId={projectId} roleId={task.owner} /></Chip>
     {stage ? <a href={milestoneDetailHref(projectId, stage.stageId)} className="rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]" data-task-chip="milestone">
-      <Chip tone="blue" icon={<Icon name="flag" size={16} />} className="max-w-full"><span className="truncate">{milestoneName(stage, stage.deliverable)}</span>
-        {stage.dueOn && <span className="ml-1.5 shrink-0 font-numeric tabular-nums" title={stage.dueOn}>{stage.dueOn.slice(5)}</span>}</Chip></a>
+      <Chip tone="blue" icon={<Icon name="flag" size={16} />} className="max-w-full" title={stage.dueOn ?? undefined}>
+        <span className="truncate">{milestoneName(stage, stage.deliverable)}{stage.dueOn ? `，${stage.dueOn.slice(5)}` : ""}</span></Chip></a>
       : ownership?.state === "none" ? <Chip tone="idle" icon={<Icon name="flag" size={16} />} data-task-chip="milestone">不属于里程碑</Chip>
         : leaderState === "ready" && leader ? <Chip tone="idle" icon={<Icon name="flag" size={16} />} data-task-chip="milestone">里程碑未归属</Chip> : null}
   </div>;

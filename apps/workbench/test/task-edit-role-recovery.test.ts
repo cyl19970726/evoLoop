@@ -118,7 +118,7 @@ test("Task detail exposes current plan, responsibility, consumer, source and nex
   const nowHtml = render(createElement(TaskNowLine, { detail: withAcceptance, leaderState: "ready", linkForTab: () => "#", openTab: () => {},
     leader: { ...leader, timing: { current: { stage: "unassigned", startedAt: "2026-10-29T00:00:00Z", endedAt: null, elapsedMs: 7200000,
       waitingFor: { kind: "leader", id: null }, source: null } } } as never }));
-  assert.match(nowHtml, /现在：[^<]*等Leader[^<]*已 2 小时[^<]*等待前置任务「前置结果」通过验收；处理后再安排承接/);
+  assert.match(nowHtml, /现在：[^<]*等Leader[^<]*已 2\s小时[^<]*等待前置任务「前置结果」通过验收；处理后再安排承接/);
   assert.match(nowHtml, /最新验收：还没有验收结论/);
   assert.doesNotMatch(html, /等待前置结果验收/);
   assert.match(html, /P2 · 计划开始/);
