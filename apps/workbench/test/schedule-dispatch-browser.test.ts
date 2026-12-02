@@ -138,7 +138,11 @@ test("schedule triggers: five samples, dispatch facts, unknown on a failed read,
       assert.match(await card.locator("[data-kind='schedule']").innerText(), /日程定义/);
       assert.match(await page.getByRole("region", { name: "定时任务" }).innerText(), /这不是上面的日程定义/);
       assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true, `no horizontal overflow at ${width}`);
-      if (shots) { await page.screenshot({ path: `${shots}/schedule-dispatch-${width}.png`, fullPage: true }); }
+      // One viewport-sized shot, not fullPage: fullPage stitches scroll positions together, so the shell's fixed
+      // rail/header/bottom-tab-bar (unaffected by scroll) get drawn again at each stitch, landing in the middle of
+      // the image instead of staying put. Scrolled to the dispatch facts (what this scene is about), not the top —
+      // the schedule definition card above it is its own scene (schedules-detail).
+      if (shots) { await facts.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${shots}/schedule-dispatch-${width}.png` }); }
       await page.close();
     }
 
@@ -154,7 +158,7 @@ test("schedule triggers: five samples, dispatch facts, unknown on a failed read,
     await failed.getByText(/派发记录本次没有读到/).waitFor();
     assert.equal(await failed.locator("[data-trigger-list] li").count(), 6);
     assert.doesNotMatch(await failed.locator("[data-trigger-list]").innerText(), /已直派到队伍|交回 Leader/);
-    if (shots) await failed.screenshot({ path: `${shots}/schedule-dispatch-390-unknown.png`, fullPage: true });
+    if (shots) { await failed.locator("[data-dispatch-facts]").scrollIntoViewIfNeeded(); await failed.screenshot({ path: `${shots}/schedule-dispatch-390-unknown.png` }); }
     await failed.close();
     assert.deepEqual(errors, []);
   });
