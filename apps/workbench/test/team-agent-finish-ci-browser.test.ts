@@ -129,14 +129,13 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(border.width, "1px"); assert.equal(border.colour, border.want, "the line is the line-strong token"); assert.notEqual(border.colour, border.text, "not the text colour");
     assert.equal(border.radius, "16px");
     assert.ok(((await host.boundingBox())?.width ?? 0) <= 720.5, "the composer is at most 720px wide");
-    // What will happen to the message, and why it can only wait, are always on screen; the plain hints (model, keys) take no room until the composer
-    // holds the focus.
-    const note = host.locator("[data-destination]"), said = host.locator("[data-composer-meta]"), hints = host.locator("[data-composer-hints]");
-    assert.match(await note.innerText(), /排在这一轮之后/, "where the message goes is shown without focus");
+    // What will happen to the message, that it can only wait, is on screen once, without focus; the plain hints (model, the keys, Enter 排队) take no
+    // room until the composer holds the focus.
+    const note = host.locator("[data-destination]"), hints = host.locator("[data-composer-hints]");
+    assert.match(await note.innerText(), /只能排在这一轮之后/, "where the message goes, and that it can only wait, is shown without focus");
     assert.ok(((await note.boundingBox())?.height ?? 0) > 10);
-    assert.match(await said.innerText(), /只能排在这一轮之后/, "and that it can only wait");
-    assert.equal(await opacity(said), 1);
-    assert.match(await hints.innerText(), /模型/);
+    assert.equal((await host.innerText()).match(/排在这一轮之后/g)?.length, 1, "said once, not again under the box");
+    assert.match(await hints.innerText(), /模型[\s\S]*Enter 排队/);
     assert.equal(await hints.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the hints take no room");
     assert.equal(await opacity(hints), 0);
     const sendAt = await host.locator("[data-composer-tools] button").last().boundingBox();
@@ -221,6 +220,16 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       assert.deepEqual(errors, []);
       await context.close();
     }
+  });
+
+  await t.test("on a phone the column is a sheet with its own close button, and the page's 收起右栏 stays out of it", async () => {
+    const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, 390, 844);
+    t.after(() => context.close());
+    await page.locator(".session-detail-header").getByRole("button", { name: "会话详情" }).click();
+    const sheet = page.locator(".session-panel").filter({ visible: true }).first();
+    await sheet.getByRole("tab", { name: "动态" }).waitFor();
+    assert.equal(await sheet.getByRole("button", { name: "收起右栏" }).filter({ visible: true }).count(), 0, "one way to close: the sheet's own");
+    assert.deepEqual(errors, []);
   });
 
   await t.test("a keyboard that reaches a quiet part brings it up", async () => {

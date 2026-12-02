@@ -164,7 +164,7 @@ for (const viewport of [{ width: 1195, height: 914 }, { width: 390, height: 844 
     assert.equal(await queue.locator("li").count(), 3);
     // Withdraw still works, and names the message it withdraws.
     await queue.getByRole("button", { name: "撤回" }).first().click();
-    await page.getByText("已撤回，正在读取消息记录。").waitFor();
+    await page.getByText("已撤回，原文放回了输入框。").waitFor();
     assert.deepEqual(withdrawals, [queuedId(1)]);
     assert.deepEqual(errors, []);
   });

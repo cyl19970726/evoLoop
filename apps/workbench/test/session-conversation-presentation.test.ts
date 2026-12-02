@@ -174,10 +174,17 @@ test("before sending, the note says where the message goes, in the words of the 
   const base = { kind: "owned" as const, running: false, taskTitle: null, replying: false, held: null, startsAtOnce: false, canInsert: false };
   assert.match(destinationNote({ ...base, startsAtOnce: true }), /空闲.*马上/);
   assert.match(destinationNote(base), /空闲.*按顺序/);
+  // When the service says ordinary messages are not processed, an idle agent says so instead of "in order"; its own reason first.
+  assert.match(destinationNote({ ...base, execution: { state: "disabled", reason: "" } }), /空闲。普通自动回复未启用；保存后当前不会启动此会话/);
+  assert.match(destinationNote({ ...base, execution: { state: "blocked", reason: "授权已到期" } }), /空闲。授权已到期$/);
+  assert.match(destinationNote({ ...base, execution: { state: "unknown", reason: "" } }), /暂不可核实/);
+  assert.match(destinationNote({ ...base, execution: { state: "unverified", reason: "执行前待核验" } }), /空闲.*按顺序/, "a check still to run is not a refusal");
+  assert.match(destinationNote({ ...base, startsAtOnce: true, execution: { state: "disabled", reason: "" } }), /马上/, "a declared direct start wins");
   const working = destinationNote({ ...base, running: true, taskTitle: "做表格", canInsert: true });
   assert.match(working, /正在做任务「做表格」/); assert.match(working, /排在这一轮之后，不打断/); assert.match(working, /插入这项任务「做表格」/);
   assert.match(destinationNote({ ...base, running: true, replying: true }), /正在回复一条消息/);
   assert.doesNotMatch(destinationNote({ ...base, running: true }), /插入/, "no insert offered, none promised");
+  assert.match(destinationNote({ ...base, running: true }), /只能排在这一轮之后/, "and it says the message can only wait (the line under the box does not repeat it)");
   const paused = destinationNote({ ...base, held: "模型服务额度不足或欠费" });
   assert.match(paused, /已暂停（模型服务额度不足或欠费）/); assert.match(paused, /恢复前不会处理/);
   assert.match(destinationNote({ ...base, kind: "external" }), /人工转交/);

@@ -1,5 +1,10 @@
 // Real timeline service/routes with a controlled observable owner; no native model Turn is started.
+// What it needs: the built workbench (apps/workbench/dist), the built packages (`npm run build:packages`; the coordinator's SessionTimelineService and its
+// routes run here in-process on Fastify, importing @evoloop/core from packages/core/dist), and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE (with
+// EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH to pick a browser). No database, native runtime or outside service is used. Without the Playwright module or the
+// built core package it is skipped, and says which.
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
@@ -11,8 +16,7 @@ import type { RuntimeBinding, RuntimePort } from "@evoloop/contracts/runtime";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, SessionTimelinePage, WorkspaceEntry,
   WorkspaceLiveRead, WorkspaceRuntimeUpdate, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { SessionObservationService } from "@evoloop/core/session-observation";
-import { SessionTimelineService, type WorkspaceHistoryOwner } from "../../coordinator/src/session-timeline/index.ts";
-import { registerSessionTimelineRoutes } from "../../coordinator/src/session-timeline/routes.ts";
+import type { WorkspaceHistoryOwner } from "../../coordinator/src/session-timeline/index.ts";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const dist = resolve(process.env.EVOLOOP_BROWSER_TEST_DIST ?? resolve(import.meta.dirname, "../dist"));
@@ -107,7 +111,8 @@ function assertNoOriginal(value: unknown) {
 }
 
 test("observable-owner tool detail remains readable after real history/live merges and stays denied to ordinary readers", {
-  skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
+  skip: !modulePath ? "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench"
+    : !existsSync(resolve(import.meta.dirname, "../../../packages/core/dist")) && "Build the packages first (npm run build:packages): the real timeline service imports @evoloop/core",
 }, async t => {
   const owner = new ObservableOwner();
   const metadata = { generatedAt: stamp, sourceObservedAt: stamp, partial: false, limitations: [] };
@@ -132,6 +137,9 @@ test("observable-owner tool detail remains readable after real history/live merg
     sessionMessages: { listSessionMessages: async () => ({ items: [], nextCursor: null }),
       listSessionMessageProcessing: async () => [], getSessionMessages: async () => [] },
   }) } as unknown as UnitOfWork;
+  // Loaded here, after the skip check: the service imports the built core package.
+  const { SessionTimelineService } = await import("../../coordinator/src/session-timeline/index.ts");
+  const { registerSessionTimelineRoutes } = await import("../../coordinator/src/session-timeline/routes.ts");
   const service = new SessionTimelineService({ uow, observation, runner: owner });
   owner.observeCompletedTool();
   assert.ok(owner.emitted.some(event => event.kind === "entry" && event.entry.kind === "tool" && event.entry.detailAvailable),
@@ -192,15 +200,18 @@ test("observable-owner tool detail remains readable after real history/live merg
   assert.equal(existingItem.detail?.input, originalInput);
   const readerFeed = await (await http(`${timelinePath}?limit=25`, "reader-token")).json() as SessionTimelinePage;
   assert.equal(readerFeed.capabilities.originalToolDetail, false);
-  assert.equal(toolIn(readerFeed.entries).detailAvailable, false);
-  assert.equal(toolIn(readerFeed.live.entries).detailAvailable, false);
+  // Since the object permissions, a reader without this Session's permission gets no native record at all (not even the Tool row without its
+  // detail), and is told why.
+  assert.equal(readerFeed.entries.some(entry => entry.kind === "tool"), false);
+  assert.equal(readerFeed.live.entries.length, 0);
+  assert.ok(readerFeed.limitations.some(text => /需要此 Session 的 Session 权限/.test(text)), "the reader is told the record needs the Session permission");
   assertNoOriginal(readerFeed);
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH
     ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
   closeBrowser = () => browser.close();
   const pageErrors: string[] = [];
-  const openSession = async (token: string) => {
+  const openSession = async (token: string, tools = true) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.on("pageerror", error => pageErrors.push(error.message));
     await page.goto(`${base}/p/${projectId}/sessions?${new URLSearchParams({ session: sessionKey, tab: "activity" })}`);
@@ -209,20 +220,20 @@ test("observable-owner tool detail remains readable after real history/live merg
     await page.getByRole("heading", { name: observedSession.title }).waitFor();
     const timeline = page.getByRole("log", { name: "消息与工具时间线" });
     // The newest round's steps are already open as the activity card; open them only when folded.
-    const toggle = timeline.locator(".workspace-tools-toggle");
-    if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    if (tools) {
+      const toggle = timeline.locator(".workspace-tools-toggle");
+      if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    }
     return { page, timeline };
   };
-  const ordinary = await openSession("reader-token");
-  await ordinary.timeline.getByRole("button", { name: `查看工具详情：${toolName}` }).click();
-  const ordinaryInspector = ordinary.timeline.locator(".workspace-tool-inline");
-  await ordinaryInspector.getByText("当前身份可阅读活动摘要；原始输入与输出未获授权。", { exact: true }).waitFor();
-  assert.equal(await ordinaryInspector.getByRole("button", { name: "读取原始输入与输出" }).count(), 0);
+  // An ordinary reader (no permission on this Session) gets no native record: no Tool row, nothing to open, and the item route refuses it.
+  const ordinary = await openSession("reader-token", false);
+  await ordinary.page.waitForTimeout(1500);
+  assert.equal(await ordinary.timeline.locator(".workspace-tool").count(), 0, "no Tool row for a reader without this Session's permission");
   assertNoOriginal(await ordinary.page.locator("body").innerText());
   const deniedItem = await http(itemPath, "reader-token");
   assert.equal(deniedItem.status, 403, "ordinary project read cannot fetch this existing Tool's original content");
   assertNoOriginal(await deniedItem.json());
-  await ordinary.timeline.getByRole("button", { name: `收起工具详情：${toolName}` }).click();
 
   const authorized = await openSession("reviewer-token");
   await authorized.timeline.getByRole("button", { name: `查看工具详情：${toolName}` }).click();
@@ -243,7 +254,7 @@ test("observable-owner tool detail remains readable after real history/live merg
   const updatedSummary = "后续 live 事件仍可读取同一工具详情";
   owner.observeCompletedTool(updatedSummary);
   await authorized.timeline.locator(".workspace-tool").getByText(updatedSummary, { exact: true }).waitFor();
-  await ordinary.timeline.locator(".workspace-tool").getByText(updatedSummary, { exact: true }).waitFor();
+  assert.equal(await ordinary.timeline.locator(".workspace-tool").count(), 0, "the live update does not reach the reader without permission either");
   assert.equal(await authorized.timeline.locator(".workspace-tool").count(), 1, "history and live updates merge the same Tool without duplicating it");
   await authorized.timeline.getByRole("button", { name: `查看工具详情：${toolName}` }).click();
   await readOriginal.waitFor();
@@ -252,12 +263,12 @@ test("observable-owner tool detail remains readable after real history/live merg
   assertNoOriginal(await ordinary.page.locator("body").innerText());
   const feedReads = wire.filter(read => !read.url.includes("/items/"));
   for (const read of feedReads) assertNoOriginal(read.body);
-  for (const principal of [reviewer, reader]) {
-    const deltas = feedReads.filter(read => read.actor === principal.actorId && read.url.includes("/updates")
-      && (read.body as WorkspaceLiveRead).entries?.some(entry => entry.id === entryId && entry.kind === "tool" && entry.summary === updatedSummary));
-    assert.ok(deltas.length > 0, `the real update route delivered the new scoped Tool to ${principal.actorId}`);
-    for (const delta of deltas) assert.equal(toolIn((delta.body as WorkspaceLiveRead).entries).detailAvailable, principal === reviewer);
-  }
+  const deltas = feedReads.filter(read => read.actor === reviewer.actorId && read.url.includes("/updates")
+    && (read.body as WorkspaceLiveRead).entries?.some(entry => entry.id === entryId && entry.kind === "tool" && entry.summary === updatedSummary));
+  assert.ok(deltas.length > 0, "the real update route delivered the new scoped Tool to the reviewer");
+  for (const delta of deltas) assert.equal(toolIn((delta.body as WorkspaceLiveRead).entries).detailAvailable, true);
+  assert.equal(feedReads.filter(read => read.actor === reader.actorId && read.url.includes("/updates")
+    && (read.body as WorkspaceLiveRead).entries?.some(entry => entry.kind === "tool")).length, 0, "the update route gives the reader no Tool");
   assert.ok(owner.historyReads.filter(read => read.actorId === reviewer.actorId && read.options.itemId === itemId && read.options.turnId === turnId && read.options.detail).length >= 3,
     "both UI detail reads use the exact existing Item and Turn after history/live merging");
   assert.deepEqual(pageErrors, []);

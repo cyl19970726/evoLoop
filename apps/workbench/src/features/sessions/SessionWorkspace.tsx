@@ -567,8 +567,10 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         </TabsList>
         {/* Its own name, so it is not confused with the header's 重新读取 when both are on screen. */}
         <IconButton label="重新读取智能体信息" icon={<Icon name="refresh" size={20} spin={snapshotRead.isFetching} />} onClick={reread} disabled={snapshotRead.isFetching && !snapshotRead.isRefetching} />
-        {/* The drawing's 收起右栏 at the end of the row (this page took the shell's own switch: 会话详情 in the header opens the column again). */}
-        <IconButton label="收起右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => panel?.setOpen(false)} data-panel-close="" />
+        {/* The drawing's 收起右栏 at the end of the row (this page took the shell's own switch: 会话详情 in the header opens the column again). Only
+            where the column stands beside the page: below 1100px it is a drawer or a sheet with its own close button. */}
+        <IconButton label="收起右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => panel?.setOpen(false)} data-panel-close=""
+          className="hidden min-[1100px]:inline-flex" />
       </div>
       <AgentIdentityBlock session={session} name={name} look={look} running={running} duty={duty} now={nowAt} status={{ tone: status.tone === "progress" ? "running" : status.tone === "waiting" ? "waiting" : status.tone === "blocked" ? "blocked" : "idle", live: running, label: statusLabel }}
         facts={`${session.kind === "owned" ? "项目受管" : "外部接入"} · ${sessionMembership(session.membership)} · 所在机器待接入`} />

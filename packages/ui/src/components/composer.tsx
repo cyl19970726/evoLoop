@@ -339,7 +339,7 @@ export function Composer({
           onPaste={event => { const files = [...event.clipboardData.files]; if (files.length) onPasteFiles?.(files); }}
           onBlur={() => setDismissed(value)}
           onFocus={() => setDismissed(null)}
-          className="max-h-40 min-h-[34px] min-w-0 flex-[1_1_100%] resize-none border-0 bg-transparent px-0 py-1 text-body leading-(--leading-body) text-foreground outline-none placeholder:text-muted-foreground [@media(max-height:859px)]:flex-[1_1_0%] [@media(min-height:860px)]:min-h-[calc(var(--composer-rows)*1lh+0.5rem)]"
+          className="max-h-40 min-h-[34px] min-w-0 flex-[1_1_100%] resize-none border-0 bg-transparent px-0 py-1 text-body leading-(--leading-body) text-foreground outline-none placeholder:text-muted-foreground [@media(max-height:859px)]:flex-[1_1_0%] [@media(min-height:860px)]:min-h-[calc(var(--composer-rows)*1lh)] [@media(min-height:860px)]:py-0"
         />
         {/* The tool row: what can go with the message on the left, the round send (or stop) button at the right end. */}
         <div data-composer-tools="" className="flex min-w-0 flex-[1_1_100%] items-center gap-0.5 [@media(max-height:859px)]:flex-none">

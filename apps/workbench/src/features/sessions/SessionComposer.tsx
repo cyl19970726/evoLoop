@@ -118,7 +118,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
 
   const startsAtOnce = direct.capability?.available === true && direct.capability.mode === "start";
   const destination = destinationNote({ kind: session.kind, running, taskTitle: routing.taskTitle, replying: routing.replying, held: routing.held,
-    startsAtOnce, canInsert: plan.modEnter === "steer" });
+    startsAtOnce, canInsert: plan.modEnter === "steer", execution: session.kind === "owned" ? session.capabilities.ordinaryExecution ?? { state: "unknown", reason: "" } : null });
   // Where the last message stands: a saved message by its own record, an inserted or started input by whether its turn has run.
   const sentEntry = delivered?.messageId ? entries.find(entry => entry.kind === "message" && entry.role === "input" && entry.origin?.id === delivered.messageId) : undefined;
   useEffect(() => { if (delivered && !delivered.messageId && running) setWorked(true); }, [delivered, running]);
@@ -257,13 +257,15 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
     className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);
-  // Under the box, two kinds of words. What will happen to the message or why something cannot be done now is always shown (只能排在这一轮之后,
-  // 暂不能从这里停止); plain hints (the model and its settings, context use, the keys) show while the reader writes (the drawing has no line here).
-  const said = [...(plan.hint === queueOnlyHint ? [plan.hint] : []), ...(running && !mayStop && stopNote ? [stopNote] : [])];
-  const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint && plan.hint !== queueOnlyHint ? [plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : [])];
+  // Under the box, two kinds of words. Why something cannot be done now is always shown (暂不能从这里停止); what will happen to the message is the
+  // destination line above (排在这一轮之后, only once), so the queue-only hint keeps just its key here. Plain hints (the model and its settings,
+  // context use, the keys) show while the reader writes (the drawing has no line here).
+  const said = running && !mayStop && stopNote ? [stopNote] : [];
+  const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint ? [plan.hint === queueOnlyHint ? "Enter 排队" : plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : [])];
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
-  // At most 720px, as the conversation above it, and 24px above the panel's foot (the drawing's AgentE).
-  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pb-3 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}>
+  // At most 720px, as the conversation above it, and 24px above the panel's foot on a wide screen (the drawing's AgentE); on a phone it sits on the
+  // tab bar as before, so the conversation keeps its height.
+  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}>
     {todo && <TodoList items={todo.items} note={todo.note || undefined} />}
     {queued.length > 0 && <QueuedMessages items={queued.map(entry => queuedItem(projectId, entry))}
       note={context.blocked ? "项目里还有结果未确认的操作，核对后才能撤回" : running ? "这一轮结束后按顺序处理" : "按顺序处理"}

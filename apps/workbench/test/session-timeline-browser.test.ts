@@ -275,7 +275,8 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
   // Without a selected agent the Sessions space opens the directory page (统筹安排 is under 团队, Task 0f8c7a15).
-  await page.getByRole("heading", { name: "智能体", exact: true }).waitFor();
+  // /sessions without a selected agent is 统筹安排, the team space's home (docs/frontend/pages/team.md); the directory is in the inner rail.
+  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
   if (await page.locator("[data-shell=frame]").getAttribute("data-rail") !== "shown") await page.getByRole("button", { name: "展开项目导航" }).click();
   const directory = page.locator("aside[aria-label=项目导航] .session-navigation");
   await directory.locator(".session-nav-item").filter({ hasText: "时间线分页会话" }).click();
@@ -460,6 +461,9 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
     "both reset gap cursors exhaust after their new pages load");
 
   await page.setViewportSize({ width: 390, height: 844 });
+  // The shell takes its phone layout in script (the rail becomes a drawer): measure once it has, not in the frame of the resize.
+  await page.waitForFunction(() => document.querySelector("[data-shell=frame]")?.getAttribute("data-rail") === "drawer");
+  await page.waitForTimeout(200);
   const textarea = page.locator(".session-composer-host textarea");
   const mobileBefore = await page.evaluate(() => {
     const messages = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!;

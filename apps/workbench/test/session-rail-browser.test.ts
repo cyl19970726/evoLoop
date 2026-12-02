@@ -152,10 +152,15 @@ test("the agent's right column shows what it does now and next on its first scre
     assert.match(await skills.getAttribute("href") ?? "", new RegExp(`/p/${projectId}/roles\\?role=`));
     await skills.focus(); await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab");
     assert.equal(await skills.evaluate(element => element === document.activeElement && element.matches(":focus-visible")), true);
-    // An opaque accent edge (#2f4bb3) drawn inside the chip, with a surface-coloured band within it (WCAG 2.4.7).
-    await page.waitForFunction(element => /rgb\(47, 75, 179\) 0px 0px 0px 2px inset/.test(getComputedStyle(element!).boxShadow), await skills.elementHandle(), { timeout: 3000 })
+    // An opaque accent edge drawn inside the chip, with a surface-coloured band within it (WCAG 2.4.7), in the theme's own colours (the app opens
+    // dark; the light theme's accent is #2f4bb3).
+    const [accent, ground] = await skills.evaluate(element => ["--accent", "--background"].map(token => { const probe = document.createElement("span");
+      probe.style.color = `var(${token})`; element.parentElement!.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value; }));
+    const ring = { accent, ground };
+    const want = `${ring.accent} 0px 0px 0px 2px inset, ${ring.ground} 0px 0px 0px 4px inset`;
+    await page.waitForFunction(([element, text]) => getComputedStyle(element as Element).boxShadow.includes(text as string), [await skills.elementHandle(), want] as const, { timeout: 3000 })
       .catch(() => undefined);
-    assert.match(await skills.evaluate(element => getComputedStyle(element).boxShadow), /rgb\(47, 75, 179\) 0px 0px 0px 2px inset/);
+    assert.ok((await skills.evaluate(element => getComputedStyle(element).boxShadow)).includes(want), `the focus ring is the accent inside the background (${want})`);
     await page.context().close();
   }
 
@@ -181,11 +186,20 @@ test("the agent's right column shows what it does now and next on its first scre
     await quiet.page.context().close();
   }
 
-  // The rarely used 标识设置 is not on the first screen; it opens from 详情与来源.
+  // The rarely used 标识设置 is not on the first screen; it opens from 详情与来源. open() presses 会话详情 to check the switch, and that press lands on
+  // 详情与来源 by design, so the first screen is a page nobody has pressed anything on.
+  {
+    const first = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", reducedMotion: "reduce" })).newPage();
+    await first.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+    await first.getByLabel("访问令牌").fill(token); await first.getByRole("button", { name: "进入", exact: true }).click();
+    const column = first.locator(".session-panel").filter({ visible: true }).first();
+    await column.locator("section[aria-label=正在做]").waitFor();
+    assert.equal(await column.locator(".session-identity-settings").isVisible(), false);
+    await column.locator(".session-information > summary").click();
+    await column.locator(".session-identity-settings > summary").waitFor();
+    await first.context().close();
+  }
   const { page, panel } = await open("dev", 1440, 900);
-  assert.equal(await panel.locator(".session-identity-settings").isVisible(), false);
-  await panel.locator(".session-information > summary").click();
-  await panel.locator(".session-identity-settings > summary").waitFor();
   // Delivered and waiting for acceptance is not next work; it is kept folded with finished assignments.
   await panel.getByText("已交出或已结束的分派 · 1 项").click();
   assert.match(await panel.locator(".session-ended-assignments").innerText(), /右栏信息核对 · 已交付，等验收/);

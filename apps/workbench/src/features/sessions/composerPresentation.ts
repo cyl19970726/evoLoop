@@ -176,15 +176,30 @@ export interface DestinationFacts {
   startsAtOnce: boolean;
   /** Insertion into the running turn is available as an explicit choice. */
   canInsert: boolean;
+  /**
+   * What the service says of processing an ordinary message (the snapshot's `capabilities.ordinaryExecution`), when it says it: off, restricted or
+   * not verifiable means a saved message does not start the agent, and an idle agent must not read as "processed in order". The caller passes an
+   * older server's missing field as unknown, as the service itself does when it has no execution status.
+   */
+  execution?: { state: "disabled" | "blocked" | "unverified" | "manual" | "unknown"; reason: string } | null | undefined;
 }
+
+const notProcessed: Partial<Record<NonNullable<DestinationFacts["execution"]>["state"], string>> = {
+  disabled: "普通自动回复未启用；保存后当前不会启动此会话。",
+  blocked: "自动处理当前受限；保存后不能预期自动回复。",
+  unknown: "自动处理状态暂不可核实；保存后不能预期自动回复。",
+};
 export function destinationNote(f: DestinationFacts): string {
   if (f.kind === "external") return "这是外部智能体：消息只保存，需要人工转交，不会自动处理。";
   if (f.held !== null) return `${f.held ? `已暂停（${f.held}）` : "已暂停"}。现在发的消息会保存排队，恢复前不会处理。`;
   if (f.running) {
     const doing = f.taskTitle ? `它正在做任务「${f.taskTitle}」` : f.replying ? "它正在回复一条消息" : "它正在工作";
-    return `${doing}。这条消息默认排在这一轮之后，不打断它。${f.canInsert ? `要现在就插入${f.taskTitle ? `这项任务「${f.taskTitle}」` : "这一轮"}，点“插入当前这一轮”。` : ""}`;
+    return `${doing}。这条消息${f.canInsert ? "默认" : "只能"}排在这一轮之后，不打断它。${f.canInsert ? `要现在就插入${f.taskTitle ? `这项任务「${f.taskTitle}」` : "这一轮"}，点“插入当前这一轮”。` : ""}`;
   }
-  return f.startsAtOnce ? "它现在空闲：这条消息会马上开始处理并回复。" : "它现在空闲：这条消息保存后按顺序处理。";
+  if (f.startsAtOnce) return "它现在空闲：这条消息会马上开始处理并回复。";
+  const stopped = f.execution ? notProcessed[f.execution.state] : undefined;
+  if (stopped) return `它现在空闲。${f.execution!.reason.trim() || stopped}`;
+  return "它现在空闲：这条消息保存后按顺序处理。";
 }
 
 /** The single receipt of a sent message: it changes in place from 已发出 to 处理中 to 已回复, or says why it failed. */

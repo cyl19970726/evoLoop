@@ -11,6 +11,9 @@ import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { initialRoleTemplates } from "@evoloop/contracts/roles";
 
+// The browser to drive: the same variable as every other browser test (none downloads a browser).
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const shots = process.env.EVOLOOP_TEAM_ROLES_SCREENSHOT_DIR;
 const dist = resolve(import.meta.dirname, "../dist");
@@ -44,13 +47,15 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   const commands: Array<Record<string, unknown>> = [];
   let available = true, recovered = 0;
   // Later in the test: a reader who may write but not review, and a Role list with a second page that fails once.
-  let permissions = ["task", "document", "session", "management"], paged = false, failNextPage = true;
+  let permissions = ["task", "document", "session", "management"], paged = false, failNextPage = true, human = true;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname.startsWith("/api/")) {
       const root = `/api/projects/${projectId}`;
       let value: unknown = { items: [], nextCursor: null };
-      if (url.pathname === "/api/session") value = { principal: { actorId: "lead", projectIds: [projectId], permissions }, capabilities: {} };
+      // A person reads the page first: a decision (决定是否试行) needs a human identity or an explicit decision grant (hasDecisionAuthority); the second
+      // reader below is an agent identity without that grant.
+      if (url.pathname === "/api/session") value = { principal: { actorId: "lead", identityKind: human ? "human" : "agent", decisions: false, projectIds: [projectId], permissions }, capabilities: {} };
       // Agents are named by their registered profile (never by the identifier's first characters).
       else if (url.pathname.startsWith(`${root}/session-work/`) && url.pathname.endsWith("/profile")) {
         const sessionKey = decodeURIComponent(url.pathname.split("/").at(-2)!);
@@ -59,7 +64,9 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
       // An agent is named from its directory record (agentDisplayName), with the registered name.
       else if (url.pathname.startsWith(`${root}/session-work/`) && url.pathname.split("/").length === 6) {
         const sessionKey = decodeURIComponent(url.pathname.split("/").at(-1)!);
-        value = { session: { key: sessionKey, kind: "owned", title: "前端", roles: [], profile: { displayName: sessionKey === `owned:${id(11)}` ? "前端甲" : "前端乙" } },
+        // The snapshot's session carries its target, as the service sends it (the page refuses a snapshot without one).
+        value = { session: { key: sessionKey, kind: "owned", target: { kind: "owned", sessionId: sessionKey.slice("owned:".length) }, title: "前端", roles: [],
+          profile: { displayName: sessionKey === `owned:${id(11)}` ? "前端甲" : "前端乙" } },
           observationCursor: "0", currentWork: null };
       }
       else if (url.pathname === "/api/commands" && req.method === "POST") {
@@ -101,7 +108,7 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE }); t.after(() => browser.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   const noOverflow = () => page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1");
@@ -242,7 +249,7 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
 
   // A reader with the management class but no decision authority can propose a Role (role.propose is non-decision)
   // but not decide it.
-  permissions = ["management"]; paged = true;
+  permissions = ["management"]; paged = true; human = false;
   const writer = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   writer.on("pageerror", error => errors.push(error.message));
   await writer.goto(`${base}/p/${projectId}/roles`);

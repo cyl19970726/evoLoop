@@ -9,12 +9,14 @@ import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { agents, id, inDays, internalWords, projectId, serve, stamp, tasks } from "./arrangement-fixture.ts";
 
+// The browser to drive: the same variable as every other browser test (none downloads a browser).
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const shots = process.env.EVOLOOP_ARRANGEMENT_SCREENSHOT_DIR;
 async function openBoard(t: { after: (fn: () => unknown) => void }, base: string) {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
-  const browser = await chromium.launch({ headless: true,
-    executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE }); t.after(() => browser.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`${base}/p/${projectId}/arrangement`);
   await page.getByLabel("访问令牌").fill("fixture-token");

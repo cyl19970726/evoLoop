@@ -47,8 +47,10 @@ export function observedSession(name) {
       source: { kind: "run", id: runIdOf(tasks.t2), revision: null, evidence: "project-record", href: "" },
       ...(process.env.FIXTURE_HEADER_DISPATCH ? { dispatch: dispatches[process.env.FIXTURE_HEADER_DISPATCH] ?? null } : {}) } : null,
     lastProgressAt: ago(name === "dev" ? 3 : name === "verify" ? 12 : 60 * 5),
+    // ordinaryExecution as a configured service sends it (apps/coordinator/src/server.ts): messages run after the pre-run check.
     capabilities: { observe: capability, send: { ...capability, mode: "owned-conversation" }, open: { ...unavailable, ref: null },
-      interrupt: unavailable, close: unavailable },
+      interrupt: unavailable, close: unavailable,
+      ordinaryExecution: { state: "unverified", reasonCode: "PRE_RUN_CHECK", reason: "执行前核验后按顺序处理", observedAt: ago(1) } },
     source: { kind: "session", id: a.sessionId, revision: null, evidence: "project-record", href: "" }, metadata,
   };
 }
