@@ -35,7 +35,7 @@ export function OutcomeBlock({ projectId, outcomes, state }: { projectId: string
       const result = item.observation.result as keyof typeof useResultText;
       const look = resultLook[result] ?? resultLook.notUsed;
       return <li key={item.delivery.id} data-outcome-row={result} className="border-t border-border first:border-t-0">
-        <a href={`${href(projectId, "task", item.taskId)}?tab=delivery`} className="group -mx-3 flex min-h-14 items-center gap-3.5 rounded-lg px-3 py-2 outline-none transition-colors duration-150 hover:bg-selected focus-visible:shadow-[var(--focus-ring)] motion-reduce:transition-none">
+        <a href={`${href(projectId, "task", item.taskId)}?tab=delivery`} className="group -mx-3 flex min-h-14 items-center gap-3.5 rounded-row px-3 py-2 outline-none transition-colors duration-150 hover:bg-selected focus-visible:shadow-[var(--focus-ring)] motion-reduce:transition-none">
           <IconTile icon={<Icon name={look.icon} size={20} />} tone={look.tone} size={36} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-figure text-foreground [overflow-wrap:anywhere]">{item.title}</span>

@@ -96,13 +96,13 @@ function Row({ kind, first, to, icon, tone, title, mark, note, meta, children, o
   const toggle = detail || !!meta;
   return <li id={first ? waitingKindAnchor(kind) : undefined} data-waiting-row={kind} className="scroll-mt-4 border-t border-border first:border-t-0">
     {/* As the drawing's .row: 56px high at least, the tile, the title (15px) over the kind (12px), who or when at the end. */}
-    <div className={cn("group relative -mx-3 flex min-h-14 items-center gap-3 rounded-lg px-3 py-1.5 compact:gap-3.5",
+    <div className={cn("group relative -mx-3 flex min-h-14 items-center gap-3 rounded-row px-3 py-1.5 compact:gap-3.5",
       to && "transition-colors duration-150 hover:bg-selected has-[[data-waiting-link]:focus-visible]:shadow-[var(--focus-ring)] motion-reduce:transition-none")}>
       <IconTile icon={<Icon name={icon ?? look.icon} size={20} />} tone={tone ?? look.tone} size={36} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-x-2 gap-y-0.5 compact:flex-wrap">
           {/* A phone keeps the title on one line (the whole of it is the link's title and in 详情); a wide screen lets it wrap. */}
-          {to ? <a href={to} title={title} data-waiting-link="" data-waiting-title="" className="min-w-0 text-figure text-foreground outline-none [overflow-wrap:anywhere] after:absolute after:inset-0 after:z-[1] after:rounded-lg after:content-[''] max-compact:truncate">{title}</a>
+          {to ? <a href={to} title={title} data-waiting-link="" data-waiting-title="" className="min-w-0 text-figure text-foreground outline-none [overflow-wrap:anywhere] after:absolute after:inset-0 after:z-[1] after:rounded-row after:content-[''] max-compact:truncate">{title}</a>
             : <span data-waiting-title="" title={title} className="min-w-0 text-figure text-foreground [overflow-wrap:anywhere] max-compact:truncate">{title}</span>}
           {mark}
         </span>
@@ -293,9 +293,8 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
     <div className="mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 compact:gap-x-2.5">
       <h2 id="today-waiting" className="text-small font-semibold text-foreground compact:text-figure">等你处理的</h2>
       {(rows.length > 0 || !total.reading) && <span data-waiting-count={total.settled ? total.listed : ""} title={total.settled ? `${total.listed} 件等你处理` : "有类别没有读全，数目不是全部"}
-        // The type size stays outside cn: its merge takes text-figure for a colour and would drop it beside text-count-fg.
-        className={`${cn("inline-flex h-[1.375rem] min-w-[1.375rem] items-center justify-center rounded-(--radius-pill) px-1.5 font-numeric font-semibold tabular-nums",
-          total.settled && total.listed > 0 ? "bg-count-bg text-count-fg" : "bg-field text-muted-foreground")} text-figure`}>{waitingCountText(total)}</span>}
+        className={cn("inline-flex h-[1.375rem] min-w-[1.375rem] items-center justify-center rounded-(--radius-pill) px-1.5 font-numeric text-figure font-semibold tabular-nums",
+          total.settled && total.listed > 0 ? "bg-count-bg text-count-fg" : "bg-field text-muted-foreground")}>{waitingCountText(total)}</span>}
       <span className={cn(muted, "max-compact:hidden")}>完整清单只在这里</span>
     </div>
     {/* The row the list puts first is the one that needs the reader first, so its title is the heavier one (the drawing's first row). A phone shows three rows until the rest is opened. */}
@@ -327,7 +326,7 @@ export function StalledList({ projectId, stalled, failed }: { projectId: string;
       <span className={muted}>受阻或待返工，三天以上没有进展；不计入上面的数</span>
     </div>
     {stalled.length > 0 && <ul aria-label="卡住的任务" className="m-0 flex list-none flex-col p-0">{stalled.map(task => <li key={task.taskId} data-stalled-row={task.taskId} className="border-t border-border first:border-t-0">
-      <a href={href(projectId, "task", task.taskId)} className="group -mx-3 flex min-h-14 items-center gap-3.5 rounded-lg px-3 py-2 outline-none transition-colors duration-150 hover:bg-selected focus-visible:shadow-[var(--focus-ring)] motion-reduce:transition-none">
+      <a href={href(projectId, "task", task.taskId)} className="group -mx-3 flex min-h-14 items-center gap-3.5 rounded-row px-3 py-2 outline-none transition-colors duration-150 hover:bg-selected focus-visible:shadow-[var(--focus-ring)] motion-reduce:transition-none">
         <IconTile icon={<Icon name="clock" size={20} />} tone="blocked" size={36} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-figure text-foreground [overflow-wrap:anywhere]">{task.title}</span>

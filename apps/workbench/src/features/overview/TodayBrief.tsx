@@ -11,7 +11,7 @@ import { briefDigest, briefRestText, briefRows, daysAgoText, shortDate, shortWhe
 const muted = "text-caption text-muted-foreground";
 const link = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
 // The card as drawn: 6px above and below the rows and 18px to the sides on a wide screen (TodayE .brief), 2px and 14px on a phone (MobileE).
-const card = "flex min-w-0 flex-col rounded-xl border border-border bg-raised px-3.5 py-0.5 compact:px-[18px] compact:py-1.5";
+const card = "flex min-w-0 flex-col rounded-xl border border-border bg-raised shadow-card px-3.5 py-0.5 compact:px-[18px] compact:py-1.5";
 const dashed = "flex min-w-0 items-center gap-3.5 rounded-xl border border-dashed border-line-strong px-4 py-3.5 compact:px-[18px]";
 
 /** The title line. A phone draws the card without one: there the title is for a screen reader only, and 读全文 is the card's last line. */

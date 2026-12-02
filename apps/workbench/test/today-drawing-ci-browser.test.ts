@@ -63,8 +63,20 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     // The title line: 今天, the date, the weekday in 13px, and 重新读取 as the drawing's .btn (38px, 600). Nothing else.
     const header = page.locator(".project-overview > header");
     assert.equal((await style(header.locator(":scope > div > span").last(), "font-size")) ["font-size"], "13px");
-    const reread = await style(page.locator("[data-today-reread]"), "font-weight");
+    const reread = await style(page.locator("[data-today-reread]"), "font-weight", "box-shadow");
     assert.deepEqual([reread.height, reread["font-weight"]], [38, "600"]);
+    assert.match(reread["box-shadow"], /inset/, "the button's top light (the drawing's .btn)");
+    // Cards: the brief and the milestone card keep 16px corners and take the top light; 当前工作 (not drawn) is a card as the other pages draw theirs.
+    for (const [selector, radius] of [["[data-brief-outline]", "16px"], ["[data-overview-stages]", "16px"], [".overview-current-work", "14px"]] as const) {
+      const card = await style(page.locator(selector).first(), "border-top-left-radius", "box-shadow");
+      assert.equal(card["border-top-left-radius"], radius, selector);
+      assert.match(card["box-shadow"], /inset/, `${selector} has the top light`);
+    }
+    // The inner rail of 今天: the group title as the drawing's .cap (10px above and at the sides), the rows 10px in from their sides.
+    const rail = page.locator("[data-today-rail]");
+    assert.equal((await style(rail.locator("p").first(), "padding"))["padding"], "10px 10px 2px");
+    assert.equal((await style(rail.locator("a").first(), "padding-left"))["padding-left"], "10px");
+    assert.equal((await style(rail.locator("a").first())).height, 38);
     assert.equal(await header.locator("[data-overview-latest-review]").count(), 0, "最新复盘 is not on the title line");
     assert.doesNotMatch(await header.innerText(), /观察于/);
     // ... it is at the foot of the page with when the page was read; the phone's own 重新读取 there is hidden.
@@ -87,7 +99,10 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     const first = waiting.locator("[data-waiting-row]").first();
     assert.equal((await style(first.locator("[data-waiting-title]"), "font-size"))["font-size"], "15px");
     assert.equal((await first.locator("[data-waiting-caption]").innerText()).trim(), "依据变化", "the line under the title is the kind alone; what is asked is in 详情");
-    assert.ok((await style(first.locator(":scope > div"))).height >= 56);
+    const rowBox = await style(first.locator(":scope > div"), "border-top-left-radius");
+    assert.ok(rowBox.height >= 56);
+    assert.equal(rowBox["border-top-left-radius"], "12px", "the row's hover ground has the drawing's 12px corners");
+    assert.equal((await style(first.locator("[data-tone]").first(), "border-top-left-radius"))["border-top-left-radius"], "11px", "a 36px tile has 11px corners");
     assert.equal((await style(first.locator("[data-waiting-meta] time"), "font-size"))["font-size"], "12px");
     const toggle = first.locator("[data-waiting-detail-toggle]");
     assert.equal((await style(toggle, "opacity")).opacity, "0", "详情 is not shown at rest");
@@ -114,6 +129,7 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.deepEqual([name["font-size"], name["font-weight"]], ["15px", "400"], "the current name is not heavier on a wide screen");
     const date = await style(current.locator("span[title]").first());
     assert.ok(Math.abs(date.width - 62) <= 1, `the date column is 62px (${date.width})`);
+    assert.equal((await style(current.locator(":scope > div"), "border-top-left-radius"))["border-top-left-radius"], "12px");
     const count = await style(current.locator("[data-milestone-count]"), "font-size", "font-weight");
     assert.deepEqual([count["font-size"], count["font-weight"]], ["16px", "500"]);
     const body = await page.evaluate(() => getComputedStyle(document.body).color);
@@ -177,6 +193,8 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.equal(await current.locator("[data-current-mark]").isVisible(), false);
     assert.match(await current.innerText(), /当前，还有 \d+ 天/);
     assert.equal((await style(current.locator("[data-milestone-link]"), "font-weight"))["font-weight"], "600", "the current name is the heavier one on the phone");
+    const phoneDate = await style(current.locator("span[title]").first(), "font-size");
+    assert.deepEqual([phoneDate["font-size"], Math.round(phoneDate.width)], ["18px", 46], "the phone's date: 18px in a 46px column");
     const count = await style(current.locator("[data-milestone-count]"), "font-size", "font-weight");
     assert.deepEqual([count["font-size"], count["font-weight"]], ["15px", "400"]);
     const body = await page.evaluate(() => getComputedStyle(document.body).color);

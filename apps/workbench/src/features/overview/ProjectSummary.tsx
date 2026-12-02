@@ -2,7 +2,7 @@ import * as React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
-import { Button, Icon, Notice, cn } from "@evoloop/ui";
+import { Button, Icon, Notice, cardSurface, cn } from "@evoloop/ui";
 import type { Task, TaskDetail } from "@evoloop/contracts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { ResidentQueue } from "@evoloop/contracts/queues";
@@ -250,7 +250,8 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   const stale = !!current && (pending || !!error);
   const read = current ? `观察于 ${date(current.observedAt)}${stale ? " · 上次读回，当前状态待核对" : ""}` : pending ? "正在读取项目摘要…" : "尚未读回项目摘要";
   const empty = (text: string) => <p className={muted}>{text}</p>;
-  const card = "flex min-w-0 flex-col rounded-xl bg-raised px-4 py-3 border border-border compact:px-5";
+  // 当前工作 is not in the drawing; it is a card as the other pages draw theirs (14px corners, the top light).
+  const card = cn(cardSurface, "flex min-w-0 flex-col px-4 py-3 compact:px-5");
   const reload = (phone: boolean) => <Button aria-label="重新读取" title="重新读取" onClick={rereadPage} disabled={busy} {...phone ? { "data-today-reread-phone": "" } : { "data-today-reread": "" }}
     className={phone ? "-ml-2 compact:hidden" : "hidden h-9.5 px-3.5 font-semibold compact:inline-flex"} variant={phone ? "ghost" : "secondary"} size={phone ? "compact" : "default"}>
     <Icon name="refresh" size={16} spin={busy} /><span>重新读取</span></Button>;
