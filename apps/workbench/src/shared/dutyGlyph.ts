@@ -24,24 +24,28 @@ const kinds: readonly (readonly [RegExp, IconName])[] = [
   [/流程|规范|集成|部署|运维|\bci\s*\/?\s*cd\b|\b(?:workflows?|pipelines?|deploy\w*|dev\s*ops)\b/gi, "cycle"],
   [/文档|架构|\b(?:documents?|documentation|docs|architect\w*)\b/gi, "document"],
   // Standing in for a user is a kind of work; "user" alone is what other work is done for (用户体验设计 is design, 用户端开发 is development).
-  // "UserTest", "User Testing" and 用户测试 are testing, as 测试 is: a review, not the person.
-  [/模拟用户|用户模拟|虚拟用户|\b(?:personas?|simulated\s+users?|user\s+simulat\w*)\b/gi, "person"],
+  // "UserTest", "User Testing" and 用户测试 are testing, as 测试 is: a review, not the person. 亲用 is this project's word for using the work for real
+  // in a user's place (独立亲用, 用户亲用, 亲用者), and 试用 the same: the person.
+  [/模拟用户|用户模拟|虚拟用户|亲用|试用|\b(?:personas?|simulated\s+users?|user\s+simulat\w*)\b/gi, "person"],
   [/需求|\brequirements?\b/gi, "message"],
   [/产品|\bproducts?\b/gi, "compass"],
   // 产品设计 is design (产品 says what is designed), but only as the last kind of work named: 产品设计评审 is a review, 产品设计系统开发 is
   // development. It comes after 产品 in this list, so on a tie of ends it wins.
   [/产品\s*设计|\bproducts?\s+design\w*/gi, "palette"],
-  [/开发|实现|前端|后端|\b(?:develop\w*|implement\w*|frontend|backend|coding|code)\b/gi, "code"],
+  // "Dev" on its own is development (Claude3Dev, Dev); "Dev Ops" ends later as workflow, and "device" is not the word.
+  [/开发|实现|前端|后端|\b(?:develop\w*|implement\w*|frontend|backend|coding|code|devs?)\b/gi, "code"],
 ];
 // Design is what a title is about only when nothing else is: 架构设计 is architecture, 设计走查 is a review, 设计系统开发 is development.
 // "Redesign" is design.
 const design = /设计|视觉|\b(?:re)?design\w*\b/i;
 /**
  * Record names written as identifiers read as words: `code_review`, `user-test` and `UserTest` are "code review", "user test", "User Test";
- * an acronym before a word is split from it (`PRReview`, `QAEngineer`, `UXDesign` are "PR Review", "QA Engineer", "UX Design").
+ * an acronym before a word is split from it (`PRReview`, `QAEngineer`, `UXDesign` are "PR Review", "QA Engineer", "UX Design"), and so is a word
+ * after a number (`GPT4Reviewer`, `Claude3Dev` are "GPT4 Reviewer", "Claude3 Dev").
  */
-const words = (title: string) => title.replace(/[_-]+/g, " ").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-z])([A-Z])/g, "$1 $2");
-const bracketed = /\([^)]*\)|（[^）]*）/g;
+const words = (title: string) => title.replace(/[_-]+/g, " ").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-z\d])([A-Z])/g, "$1 $2");
+// Round, square and lenticular brackets, half and full width: 开发 [审阅] and 开发【测试】 are read as 开发（审阅）.
+const bracketed = /\([^)]*\)|（[^）]*）|\[[^\]]*\]|【[^】]*】/g;
 // Tools and models that run an agent, which a name's brackets usually carry: their words ("Claude Code", "claude-code") say nothing about the work.
 const runners = /\b(?:claude(?:\s+code)?|codex|code|gpt[\w.]*|o\d\w*|gemini|copilot|cursor|kimi|deepseek|qwen|llama|sonnet|opus|haiku|anthropic|openai)\b/gi;
 
