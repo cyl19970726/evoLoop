@@ -138,5 +138,30 @@ test("the task table never overflows a column into its neighbour, never drops un
   await page.waitForTimeout(250);
   assert.equal(await hint.isVisible().catch(() => false), false, "the hint goes once the extra column does");
 
+  // 任务视图's own 列表/表格 choice only exists on a phone (<760px). Choosing 表格 there is the reader's own word,
+  // not the container's: even at 390px — nowhere near the six columns' own floors — it must get all six, each at
+  // its floor, with the same overflow-and-slide-hint 列设置's own extra columns can already reach, not silently
+  // back to the compact list (accept-579.md's follow-up; moved here from shell-browser.test.ts so CI runs it).
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(150);
+  const views = page.getByRole("main").getByRole("navigation", { name: "任务视图" });
+  assert.equal(await table.getAttribute("data-task-table"), "stacked", "a phone defaults to the compact list");
+  await views.getByRole("link", { name: "表格" }).click();
+  await table.waitFor();
+  assert.equal(await table.getAttribute("data-task-table"), "wide", "表格 chosen on a phone still gets all six columns");
+  assert.deepEqual(await table.getByRole("columnheader").allInnerTexts(), wideHeaders);
+  const phoneHint = page.getByText("这张表比这时的宽度宽，左右滑动可以看到全部列。");
+  await phoneHint.waitFor();
+  assert.ok(await table.evaluate(el => el.scrollWidth > el.clientWidth), "the table needs its own slide at 390px");
+  const phonePageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  assert.ok(phonePageOverflow <= 1, `the overflow stays inside the table's own region, not the page (${phonePageOverflow}px)`);
+  await table.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  const lastPhoneColumn = table.getByRole("columnheader", { name: "最近进展" });
+  assert.ok(await lastPhoneColumn.evaluate((el, box) => { const r = el.getBoundingClientRect(); return r.right <= box.right + 1 && r.left >= box.left - 1; },
+    await table.evaluate(el => el.getBoundingClientRect())), "the last column is reachable by sliding the table, not cut off");
+  await views.getByRole("link", { name: "列表" }).click();
+  assert.equal(await table.getAttribute("data-task-table"), "stacked");
+  assert.equal(await phoneHint.isVisible().catch(() => false), false, "the hint goes with the table");
+
   assert.deepEqual(errors, []);
 });

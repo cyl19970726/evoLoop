@@ -285,18 +285,9 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   await views.getByRole("link", { name: "表格" }).click();
   await phoneMain.getByRole("columnheader", { name: "工作类型" }).waitFor();
   assert.equal(await views.getByRole("link", { name: "表格" }).getAttribute("aria-current"), "page");
-  // Choosing 表格 is the reader's own word, not the container width's: even at 390px — nowhere near the six
-  // columns' own floors — it gets all six, each at its floor, with the same overflow-and-slide-hint 列设置's own
-  // extra columns can already reach (accept-579.md's follow-up), not silently back to the compact list.
-  const table = phoneMain.locator('[data-task-table="wide"]');
-  await table.waitFor();
-  assert.deepEqual(await table.getByRole("columnheader").allInnerTexts(), ["任务", "工作类型", "当前进展", "承接者", "创建时间", "最近进展"]);
-  await phoneMain.getByText("这张表比这时的宽度宽，左右滑动可以看到全部列。").waitFor();
-  assert.ok(await table.evaluate(el => el.scrollWidth > el.clientWidth), "the table needs its own slide at 390px");
-  await table.evaluate(el => { el.scrollLeft = el.scrollWidth; });
-  const last = table.getByRole("columnheader", { name: "最近进展" });
-  assert.ok(await last.evaluate((el, box) => { const r = el.getBoundingClientRect(); return r.right <= box.right + 1 && r.left >= box.left - 1; },
-    await table.evaluate(el => el.getBoundingClientRect())), "the last column is reachable by sliding the table, not cut off");
+  // Choosing 表格 is the reader's own word, not the container width's — task-table-width-ci-browser.test.ts covers
+  // what it gets at 390px (all six columns, each at its floor, the overflow-and-slide-hint 列设置's own extra
+  // columns can already reach); this file keeps just the choice itself surviving a reload.
   await phone.reload();
   await login(phone);
   await phoneMain.getByRole("columnheader", { name: "工作类型" }).waitFor();
@@ -304,7 +295,6 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   await shot(phone, "shell-390-07-table-chosen");
   await views.getByRole("link", { name: "列表" }).click();
   await phoneMain.locator('[data-task-table="stacked"]').waitFor();
-  assert.equal(await phoneMain.getByText("这张表比这时的宽度宽").count(), 0, "the hint goes with the table");
   assert.deepEqual(errors, []);
 });
 

@@ -222,7 +222,7 @@ test("built documents list finds a later page by search, reads Markdown in full 
   // (it always splits the same two pages, 其他文档 then the real match, whatever `search=` carries) so, same as
   // browsing without a query, 载入更多 is still one manual step to the later page. The 50-item page text does not
   // change with or without the query (this fixture ignores it), so it is no proof the address carries the search
-  // yet — waiting for that directly is: document-search-click-browser.test.ts covers leaving before it does.
+  // yet — waiting for that directly is: document-search-click-ci-browser.test.ts covers leaving before it does.
   await page.waitForFunction(() => location.search.includes("q="));
   await page.getByText("已载入 50 项 · 匹配 50 项 · 后续页面未读").waitFor();
   await page.getByRole("button",{name:"载入更多"}).click();

@@ -9,6 +9,19 @@ import { appPath, isAppPath } from "./appPath";
 
 let history: RouterHistory | undefined;
 let quiet = 0;
+const beforeNavigateListeners = new Set<(path: string) => void>();
+
+/**
+ * Called just before `navigate()` leaves for `path` (not for `replaceQuietly`/`pushQuietly`, which are already a
+ * page's own view-state rewrite, never a reader "leaving"). For a page with its own delayed address sync (a search
+ * box debounced into the address, say): flush it here if `path`'s pathname is some other page, so a click within
+ * that delay does not lose what was typed — but do nothing if `path` is this page's own (the delayed sync calling
+ * `navigate()` on itself is not a reason to intervene in its own write).
+ */
+export function onBeforeNavigate(listener: (path: string) => void): () => void {
+  beforeNavigateListeners.add(listener);
+  return () => beforeNavigateListeners.delete(listener);
+}
 
 /** The one history the router and every page share. Tests without a window get an in-memory one. */
 export function appHistory(): RouterHistory {
@@ -26,6 +39,8 @@ export function currentPath(): string {
 export function navigate(href: string, options: { replace?: boolean } = {}): boolean {
   const path = appPath(href) ?? href;
   if (path === currentPath()) return false;
+  for (const listener of [...beforeNavigateListeners]) listener(path);
+  if (path === currentPath()) return false; // a listener's own replaceQuietly already landed here
   if (options.replace) appHistory().replace(path);
   else appHistory().push(path);
   return true;

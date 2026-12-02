@@ -11,7 +11,7 @@ import { DocumentRail } from "./DocumentRail";
 import { ReadingSpaceSwitch } from "../../shared/ui/ReadingSpaceSwitch";
 import { DocumentTable } from "./DocumentTable";
 import { kindLabel, listConditionsFrom, listQuery } from "./documentPresentation";
-import { currentPath, navigate, onNavigate, replaceQuietly } from "../../shared/navigation";
+import { currentPath, navigate, onBeforeNavigate, onNavigate, replaceQuietly } from "../../shared/navigation";
 import { searchRestMs, useDocumentListState } from "./documentListState";
 import { useDocumentList } from "./useDocumentList";
 import { useRereadOnReturn } from "../../shared/ui/rereadOnReturn";
@@ -45,14 +45,28 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
     if (path !== listPath) return;
     const wanted = listQuery(state), shown = listConditionsFrom(query);
     if (wanted === listQuery(shown)) return;
+    const address = `${listPath}${wanted ? `?${wanted}` : ""}`;
     // Typing rests before it becomes an address, so one word is one history entry rather than one per letter.
     const timer = window.setTimeout(() => {
       // The reader may have opened a document (this component stays mounted behind it) in the meantime; a sync
       // this late must not drag them back to the list by writing its address over whatever they navigated to.
       if (currentPath().split("?")[0] !== listPath) return;
-      navigate(`${listPath}${wanted ? `?${wanted}` : ""}`);
+      navigate(address);
     }, state.query.trim() === shown.query ? 0 : searchRestMs);
-    return () => window.clearTimeout(timer);
+    // Leaving for some other page before the delay above settles must not just drop the sync — the list's own
+    // history entry would then carry the words typed before whatever was last synced, not what the reader is
+    // actually leaving behind, so Back, and a document opened from here reading its own way back
+    // (shared/ui/shared.tsx's documentReturnHref, app/App.tsx's own onNavigate bookkeeping), both give a
+    // different list than the one actually searched before clicking through. Fold the still-pending address into
+    // the list's own entry first — a loud replace (no extra entry, same as `navigate`'s own call below would have
+    // made once the delay settled on its own), not `replaceQuietly`: that bookkeeping only runs on navigations it
+    // can see, and a quiet rewrite is invisible to it by design.
+    const unBefore = onBeforeNavigate(target => {
+      if (target.split("?")[0] === listPath) return; // navigate()'s own call above, or another rewrite of this page
+      window.clearTimeout(timer);
+      navigate(address, { replace: true });
+    });
+    return () => { window.clearTimeout(timer); unBefore(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [synced, state.kind, state.status, state.query]);
   const list = useDocumentList(projectId, state, update);
