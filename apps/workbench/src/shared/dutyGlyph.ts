@@ -22,7 +22,8 @@ const kinds: readonly (readonly [RegExp, IconName])[] = [
   [/审阅|审查|评审|验收|走查|检查|测试|\b(?:reviews?|reviewer|accept\w*|audit\w*|tests?|testing|tester|qa)\b/gi, "search-check"],
   [/流程|规范|集成|部署|运维|\bci\s*\/?\s*cd\b|\b(?:workflows?|pipelines?|deploy\w*|devops)\b/gi, "cycle"],
   [/文档|架构|\b(?:documents?|documentation|docs|architect\w*)\b/gi, "document"],
-  [/用户|\b(?:users?|personas?)\b/gi, "person"],
+  // Standing in for a user is a kind of work; "user" alone is what other work is done for (用户体验设计 is design, 用户端开发 is development).
+  [/模拟用户|用户模拟|虚拟用户|\b(?:personas?|simulated\s+users?|user\s+simulat\w*)\b/gi, "person"],
   [/需求|\brequirements?\b/gi, "message"],
   [/产品|\bproducts?\b/gi, "compass"],
   [/开发|实现|前端|后端|\b(?:develop\w*|implement\w*|frontend|backend|coding|code)\b/gi, "code"],

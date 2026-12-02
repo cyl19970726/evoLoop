@@ -31,7 +31,10 @@ test("without a template, the last word of the title that names a kind of work d
     ["统筹规划开发", "code"], ["Leaderboard 功能开发", "code"],
     ["Code Review", "search-check"], ["Frontend Development", "code"], ["QA Engineer", "search-check"],
     // Design is the work only when nothing else is named.
-    ["体验设计", "palette"], ["UI 设计", "palette"], ["Visual Design", "palette"],
+    ["体验设计", "palette"], ["UI 设计", "palette"], ["Visual Design", "palette"], ["用户体验设计", "palette"], ["用户界面设计", "palette"],
+    ["产品设计", "compass"],
+    // Only standing in for a user is the person; "user" alone is what other work is done for.
+    ["用户模拟", "person"], ["Simulated User", "person"], ["用户研究", "id-card"], ["User Research", "id-card"],
     ["架构设计", "document"], ["设计走查", "search-check"], ["设计系统开发", "code"],
     // English words are matched whole.
     ["Latest", "id-card"], ["Contest", "id-card"], ["Preview", "id-card"], ["Username 维护", "id-card"],
@@ -47,7 +50,6 @@ test("a duty that names no kind of work is the duty card; an agent whose duty is
     assert.equal(dutyGlyph(duty), "id-card", JSON.stringify(duty));
   assert.equal(defaultGlyph, "person");
   for (const duty of [null, undefined]) assert.equal(dutyGlyph(duty), "person", String(duty));
-  // The two are different figures, and neither is the figure of a kind of work the title rules give... except the person of 模拟用户, which is why
-  // an unnamed duty is not drawn as one.
+  // Two different figures: a duty that names no work must not look like 模拟用户, whose figure is the person.
   assert.notEqual(plainDutyGlyph, defaultGlyph);
 });
