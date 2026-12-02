@@ -5,8 +5,9 @@
 // avatar's lower right, in a shape of its own for each state; the unlit parts of a figure and Leader's square avatar show on their
 // surface (3:1). Motion: a figure grows from zero the first time it appears and never again, not when its row changes place and not
 // when it is hidden and shown; when the data is read again it moves from its last reading to the new one in 300 to 500ms without
-// going back to zero; only the running dot and the step in progress keep moving; and with 减少动态效果 on nothing moves at all. Numbers: the narrow numeric face is loaded, in both weights, from the
-// workbench's own origin, and the page asks no other host for anything.
+// going back to zero; only the running dot and the step in progress keep moving; and with 减少动态效果 on nothing moves at all. Type: Latin text is set in Barlow (three upright weights, and an
+// italic file fetched once emphasis is on the page) and numbers in the narrow numeric face (two weights), Chinese stays in the system face, every file comes from
+// the workbench's own origin, and the page asks no other host for anything.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_GRAPHICS_SCREENSHOT_DIR keeps screenshots of each section.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -81,7 +82,7 @@ test("the graphic components on the sample page: named, readable in both palette
       const system = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
       const measure = (family, text = "0123456789", weight = 600, size = getComputedStyle(ring).fontSize) => { const probe = document.createElement("span"); probe.textContent = text; probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap";
         probe.style.fontWeight = weight; probe.style.fontFamily = family; probe.style.fontSize = size; document.body.append(probe); const width = probe.getBoundingClientRect().width; probe.remove(); return width; };
-      const statuses = name => [...document.fonts].filter(face => face.family.replaceAll('"', "") === name).map(face => face.weight + ":" + face.status).sort();
+      const statuses = name => [...document.fonts].filter(face => face.family.replaceAll('"', "") === name && face.style === "normal").map(face => face.weight + ":" + face.status).sort();
       const body = getComputedStyle(document.body).fontFamily;
       return { faces: statuses("Barlow Semi Condensed"), latin: statuses("Barlow"),
         ring: getComputedStyle(ring).fontFamily, ringWidth: measure(getComputedStyle(ring).fontFamily), systemWidth: measure("-apple-system, BlinkMacSystemFont, sans-serif"),
@@ -97,6 +98,16 @@ test("the graphic components on the sample page: named, readable in both palette
     assert.equal(type.chineseWidth, type.chineseSystemWidth, `${mode}: Chinese text falls through to the system face`);
     const fonts = requested.filter(url => /\.woff2(\?|$)/.test(url));
     assert.equal(fonts.length, 5, `${mode}: five font files are requested, three of the Latin face and two of the numeric one`);
+    // English emphasis has an italic file of its own (the page never synthesises a slant); it is fetched once such text is on the page.
+    const slanted: { faces: string[]; style: string } = await page.evaluate(`(async () => {
+      const probe = document.createElement("em"); probe.textContent = "Session"; probe.style.cssText = "position:absolute;visibility:hidden"; document.body.append(probe);
+      probe.getBoundingClientRect(); await document.fonts.ready;
+      const faces = [...document.fonts].filter(face => face.family.replaceAll('"', "") === "Barlow" && face.style === "italic").map(face => face.weight + ":" + face.status).sort();
+      const style = getComputedStyle(probe).fontStyle; probe.remove(); return { faces, style };
+    })()`);
+    assert.equal(slanted.style, "italic", `${mode}: emphasis is italic`);
+    assert.deepEqual(slanted.faces, ["400:loaded", "600:unloaded"], `${mode}: emphasised Latin text is drawn from the italic file, and only the weight in use is fetched`);
+    assert.equal(requested.filter(url => /\.woff2(\?|$)/.test(url)).length, 6, `${mode}: the italic file is the sixth`);
     const elsewhere = requested.filter(url => !url.startsWith(fixture.base) && !/^(data|blob):/.test(url));
     assert.deepEqual(elsewhere, [], `${mode}: every request, the fonts included, goes to the workbench's own origin`);
 

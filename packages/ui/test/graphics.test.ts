@@ -386,24 +386,26 @@ test("the drawings' two faces are kept in the repository, recorded with their so
   assert.ok(tokens.includes(`--font-numeric: "Barlow Semi Condensed", ${system};`), "the numeric face first, then the same system faces");
   assert.match(source("base.css"), /html \{\s*font-family: var\(--font-sans\);[^}]*font-synthesis: none;/, "the page's text is set in --font-sans, and no weight or slant is faked from a file that is not there");
   const faces = [...tokens.matchAll(/@font-face \{([^}]*)\}/g)].map(match => match[1]!);
-  // Every weight the interface sets (--weight-regular, --weight-medium, --weight-strong) has its own Barlow file; the numeric face is only set in 500 and 600.
-  const expected = [["Barlow", "400", "barlow-latin"], ["Barlow", "500", "barlow-latin"], ["Barlow", "600", "barlow-latin"],
-    ["Barlow Semi Condensed", "500", "barlow-semi-condensed-latin"], ["Barlow Semi Condensed", "600", "barlow-semi-condensed-latin"]] as const;
+  // Every weight the interface sets (--weight-regular, --weight-medium, --weight-strong) has its own upright Barlow file. A slant is never synthesised, so
+  // emphasis in reading text has its own italic files, plain and strong. The numeric face is only set upright, in 500 and 600.
+  const expected = [["Barlow", "normal", "400", "barlow-latin"], ["Barlow", "normal", "500", "barlow-latin"], ["Barlow", "normal", "600", "barlow-latin"],
+    ["Barlow", "italic", "400", "barlow-latin"], ["Barlow", "italic", "600", "barlow-latin"],
+    ["Barlow Semi Condensed", "normal", "500", "barlow-semi-condensed-latin"], ["Barlow Semi Condensed", "normal", "600", "barlow-semi-condensed-latin"]] as const;
   assert.equal(faces.length, expected.length);
   for (const weight of ["regular", "medium", "strong"]) {
     const value = tokens.match(new RegExp(`--weight-${weight}: (\\d+);`))?.[1];
-    assert.ok(expected.some(([family, drawn]) => family === "Barlow" && drawn === value), `--weight-${weight} (${value}) has a Barlow file`);
+    assert.ok(expected.some(([family, style, drawn]) => family === "Barlow" && style === "normal" && drawn === value), `--weight-${weight} (${value}) has an upright Barlow file`);
   }
   const record = readFileSync(join(import.meta.dirname, "../../../apps/workbench/THIRD_PARTY.md"), "utf8");
-  for (const [index, [family, weight, name]] of expected.entries()) {
+  for (const [index, [family, style, weight, name]] of expected.entries()) {
     const face = faces[index]!;
     assert.ok(face.includes(`font-family: "${family}";`), `face ${index + 1} is ${family}`);
+    assert.ok(face.includes(`font-style: ${style};`), `face ${index + 1} is ${style}`);
     assert.match(face, new RegExp(`font-weight: ${weight};`));
-    assert.match(face, /font-style: normal;/);
     assert.match(face, /font-display: swap;/, "text shows in the system face until the file arrives");
     assert.match(face, /unicode-range: U\+0000-00FF/, "Latin and digits only, so Chinese falls through to the system face");
     const file = face.match(/src: url\("\.\/(fonts\/[\w.-]+\.woff2)"\) format\("woff2"\)/)?.[1];
-    assert.equal(file, `fonts/${name}-${weight}-normal.woff2`, `${family} ${weight} names its own local woff2 file, not a remote address`);
+    assert.equal(file, `fonts/${name}-${weight}-${style}.woff2`, `${family} ${weight} ${style} names its own local woff2 file, not a remote address`);
     const bytes = readFileSync(join(import.meta.dirname, "../src", file));
     assert.equal(bytes.subarray(0, 4).toString("latin1"), "wOF2");
     assert.ok(record.includes(createHash("sha256").update(bytes).digest("hex")), `${file} is the file recorded in apps/workbench/THIRD_PARTY.md`);
