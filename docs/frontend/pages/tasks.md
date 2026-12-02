@@ -51,7 +51,7 @@
 | 来源的读取 | `GET /api/projects/{id}/tasks/{taskId}/origin` 从 `schedule_occurrence.task_id` 读出生成它的日程和那一次触发（`scheduleId`、`scheduleName`、`scheduleRevisionId`、`plannedAtUtc`），没有则为 `null`；不再靠修订里的文字猜。不新增迁移。每日重复的上一份来自 `…/tasks/{id}/timing` 的 `previousTaskId`。不做“上级任务”“来自消息”，这两种写“未登记” |
 | “阶段区间、计划与来源”里去掉的重复项 | 去掉：“下一步”框、阶段名与已历时（都在“现在”）、“当前交付”（在关系条的交付）、“来源”里的“阶段：”一句；“来源”改名“创建依据”。保留：本阶段起点、计划、时间、责任、创建依据、验收与使用者、完成边界、当前执行、Leader 决定、结果回程、前置任务；右栏不变 |
 
-截图（流程为返工、等智能体两天、最新验收使用失败）：[1440 浅色](../../assets/frontend-pages/task-now-1440-light.png)、[1440 深色](../../assets/frontend-pages/task-now-1440-dark.png)、[390 浅色](../../assets/frontend-pages/task-now-390-light.png)、[390 深色](../../assets/frontend-pages/task-now-390-dark.png)。
+截图（流程为返工、等智能体两天、最新验收使用失败）：[1440 浅色](../../assets/frontend-pages/task-now-light-1440.png)、[1440 深色](../../assets/frontend-pages/task-now-dark-1440.png)、[390 浅色](../../assets/frontend-pages/task-now-light-390.png)、[390 深色](../../assets/frontend-pages/task-now-dark-390.png)。
 
 ## 完成边界（Task b5993311）
 
@@ -135,13 +135,15 @@
 
 ![表格视图，1440：右栏内嵌](../../assets/frontend-pages/tasks-1440.png)
 
-![表格视图，1024：右栏以抽屉打开](../../assets/frontend-pages/tasks-1024.png)
+![表格视图，1024：默认收起右栏，没有第二层栏](../../assets/frontend-pages/tasks-1024.png)
 
 ![表格视图，390：手机上默认的紧凑列表](../../assets/frontend-pages/tasks-390.png)
 
 ![任务正文，1440：右栏内嵌](../../assets/frontend-pages/task-1440.png)
 
-![任务正文，1024：右栏以抽屉打开](../../assets/frontend-pages/task-1024.png)
+![任务正文，1024：默认收起右栏](../../assets/frontend-pages/task-1024.png)
+
+![任务正文，1024：点开后右栏以抽屉打开（1024 的代表示例，其余页面同样是抽屉，不逐一再拍）](../../assets/frontend-pages/task-drawer-1024.png)
 
 ![任务正文，390](../../assets/frontend-pages/task-390.png)
 

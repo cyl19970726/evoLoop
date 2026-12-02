@@ -51,7 +51,12 @@ test("the run-blocked bar is one plain line, goes to the affected object, and чн
   await new Promise<void>(resolveListen => server.listen(0, "127.0.0.1", resolveListen));
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
+  // Software raster, one thread, no LCD/subpixel text AA: otherwise two runs' screenshots differ byte for byte
+  // (GPU/partial raster and subpixel glyph positioning round differently from run to run).
+  const rasterFlags = ["--disable-gpu", "--disable-gpu-rasterization", "--disable-partial-raster", "--disable-skia-runtime-opts",
+    "--disable-lcd-text", "--disable-font-subpixel-positioning", "--force-color-profile=srgb", "--disable-threaded-animation",
+    "--disable-threaded-scrolling", "--disable-checker-imaging", "--run-all-compositor-stages-before-draw", "--num-raster-threads=1"];
+  const browser = await chromium.launch({ headless: true, args: rasterFlags, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
   t.after(() => browser.close());
   const open = async (page: Awaited<ReturnType<typeof browser.newPage>>, path: string) => {
     await page.goto(`${base}${path}`);
@@ -62,7 +67,13 @@ test("the run-blocked bar is one plain line, goes to the affected object, and чн
   const shot = async (page: Awaited<ReturnType<typeof browser.newPage>>, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
   for (const width of [1440, 900]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    // Fixed, so a relative-time read elsewhere in the shell does not drift between two runs' screenshots.
+    await page.clock.setFixedTime(stamp);
+    // No transitions, animations or blinking caret: otherwise the frame caught at screenshot time is a coin flip.
+    await page.addInitScript(style => {
+      document.addEventListener("DOMContentLoaded", () => { const el = document.createElement("style"); el.textContent = style; document.head.append(el); });
+    }, "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;scroll-behavior:auto!important}");
     const pageErrors: string[] = [];
     page.on("pageerror", error => pageErrors.push(error.message));
 

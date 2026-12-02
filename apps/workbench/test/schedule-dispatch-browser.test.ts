@@ -80,12 +80,23 @@ test("schedule triggers: five samples, dispatch facts, unknown on a failed read,
     });
     await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
+    // Software raster, one thread, no LCD/subpixel text AA: otherwise two runs' screenshots differ byte for byte
+    // (GPU/partial raster and subpixel glyph positioning round differently from run to run).
+    const rasterFlags = ["--disable-gpu", "--disable-gpu-rasterization", "--disable-partial-raster", "--disable-skia-runtime-opts",
+      "--disable-lcd-text", "--disable-font-subpixel-positioning", "--force-color-profile=srgb", "--disable-threaded-animation",
+      "--disable-threaded-scrolling", "--disable-checker-imaging", "--run-all-compositor-stages-before-draw", "--num-raster-threads=1"];
+    const browser = await chromium.launch({ headless: true, args: rasterFlags, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
     t.after(() => browser.close());
     const errors: string[] = [];
     const open = async (width: number, height: number, schedule: string, state: "ok" | "fail" = "ok") => {
       await fetch(`${base}/__fixture?mode=${state}`);
-      const page = await browser.newPage({ viewport: { width, height } });
+      const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+      // Fixed, so a relative-time read elsewhere in the shell does not drift between two runs' screenshots.
+      await page.clock.setFixedTime(stamp);
+      // No transitions, animations or blinking caret: otherwise the frame caught at screenshot time is a coin flip.
+      await page.addInitScript(style => {
+        document.addEventListener("DOMContentLoaded", () => { const el = document.createElement("style"); el.textContent = style; document.head.append(el); });
+      }, "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;scroll-behavior:auto!important}");
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(`${base}/p/${projectId}/schedules?schedule=${schedule}`);
       await page.getByLabel("访问令牌").fill("fixture-token");
@@ -127,7 +138,11 @@ test("schedule triggers: five samples, dispatch facts, unknown on a failed read,
       assert.match(await card.locator("[data-kind='schedule']").innerText(), /日程定义/);
       assert.match(await page.getByRole("region", { name: "定时任务" }).innerText(), /这不是上面的日程定义/);
       assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true, `no horizontal overflow at ${width}`);
-      if (shots) { await page.screenshot({ path: `${shots}/schedule-dispatch-${width}.png`, fullPage: true }); }
+      // One viewport-sized shot, not fullPage: fullPage stitches scroll positions together, so the shell's fixed
+      // rail/header/bottom-tab-bar (unaffected by scroll) get drawn again at each stitch, landing in the middle of
+      // the image instead of staying put. Scrolled to the dispatch facts (what this scene is about), not the top —
+      // the schedule definition card above it is its own scene (schedules-detail).
+      if (shots) { await facts.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${shots}/schedule-dispatch-${width}.png` }); }
       await page.close();
     }
 
@@ -143,7 +158,7 @@ test("schedule triggers: five samples, dispatch facts, unknown on a failed read,
     await failed.getByText(/派发记录本次没有读到/).waitFor();
     assert.equal(await failed.locator("[data-trigger-list] li").count(), 6);
     assert.doesNotMatch(await failed.locator("[data-trigger-list]").innerText(), /已直派到队伍|交回 Leader/);
-    if (shots) await failed.screenshot({ path: `${shots}/schedule-dispatch-390-unknown.png`, fullPage: true });
+    if (shots) { await failed.locator("[data-dispatch-facts]").scrollIntoViewIfNeeded(); await failed.screenshot({ path: `${shots}/schedule-dispatch-390-unknown.png` }); }
     await failed.close();
     assert.deepEqual(errors, []);
   });

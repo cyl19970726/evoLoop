@@ -31,13 +31,13 @@
 
 新列表：
 
-![文档列表，1440，浅色](../../assets/frontend-pages/documents-order-1440-light.png)
+![文档列表，1440，浅色](../../assets/frontend-pages/documents-order-light-1440.png)
 
-![文档列表，1440，深色](../../assets/frontend-pages/documents-order-1440-dark.png)
+![文档列表，1440，深色](../../assets/frontend-pages/documents-order-dark-1440.png)
 
-![文档列表，390，浅色](../../assets/frontend-pages/documents-order-390-light.png)
+![文档列表，390，浅色](../../assets/frontend-pages/documents-order-light-390.png)
 
-![文档列表，390，深色](../../assets/frontend-pages/documents-order-390-dark.png)
+![文档列表，390，深色](../../assets/frontend-pages/documents-order-dark-390.png)
 
 上传或导入的 Markdown 只存原件，正文从原件读出，页内目录照常。固定修订和原件只读一次，写入后不重读。
 
@@ -88,7 +88,7 @@ HTML 报告直接作为过程文档保存，脚本不执行，默认静态阅读
 
 ![Markdown 文档阅读，1440：右栏内嵌](../../assets/frontend-pages/document-1440.png)
 
-![Markdown 文档阅读，1024：右栏以抽屉打开](../../assets/frontend-pages/document-1024.png)
+![Markdown 文档阅读，1024：默认收起右栏](../../assets/frontend-pages/document-1024.png)
 
 ![Markdown 文档阅读，390](../../assets/frontend-pages/document-390.png)
 
