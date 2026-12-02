@@ -46,15 +46,13 @@ test("IconButton always carries a readable name", () => {
   assert.match(markup, /title="设置"/);
 });
 
-test("an icon button is 36px with a 20px icon as drawn, and reaches 44px on a touch screen (inventory B28)", () => {
+test("an icon button is 36px with a 20px icon as drawn (compact 32 and 16), and its hit area is the square it draws (inventory B28)", () => {
   const plain = html(h(IconButton, { label: "设置", icon: h("svg") }));
   assert.match(plain, /class="[^"]*\bsize-9\b[^"]*\[&amp;_svg\]:size-5\b/);
-  assert.match(plain, /pointer-coarse:after:absolute[^"]*pointer-coarse:after:-inset-1\b/, "36 + 2 × 4 = 44");
-  assert.match(plain, /\brelative\b/, "the larger hit area is laid over the button itself");
-  const compact = html(h(IconButton, { label: "设置", icon: h("svg"), compact: true }));
-  assert.match(compact, /\bsize-8\b[^"]*pointer-coarse:after:-inset-1\.5\b/, "32 + 2 × 6 = 44");
+  assert.match(html(h(IconButton, { label: "设置", icon: h("svg"), compact: true })), /\bsize-8\b[^"]*\[&amp;_svg\]:size-4\b/);
+  // No invisible extension: it covered the button beside it (checked over the built pages in shell-frame-ci-browser).
+  assert.doesNotMatch(plain, /after:/);
   assert.match(html(h(IconButton, { label: "固定", icon: h("svg"), className: "absolute right-2" })), /class="[^"]*\babsolute\b/, "a button placed by its page keeps its own position");
-  assert.doesNotMatch(html(h(IconButton, { label: "固定", icon: h("svg"), className: "absolute right-2" })), /\brelative\b/);
 });
 
 test("cn keeps every theme type size beside a colour, and a later radius or shadow of the theme replaces an earlier one", () => {
@@ -97,6 +95,12 @@ test("a card and a segmented control are drawn as the drawings' .box and .seg (a
   for (const part of ['role="tab"', 'aria-selected="true"', "rounded-seg-item", "bg-chosen", "shadow-chosen", "font-semibold"]) assert.ok(buttons[0]!.includes(part), `chosen: ${part}`);
   assert.ok(buttons[1]!.includes('aria-selected="false"') && !buttons[1]!.includes("bg-chosen") && buttons[1]!.includes("text-text-secondary"), "the other segment is plain");
   assert.match(html(h(Segmented, { ground: "card" })), /\bbg-background\b/, "inside a card or a menu the track is the panel colour");
+  // As wide as its segments (the drawings' inline grid), scrolling sideways when they do not fit, segments never squeezed (found when package 1 was accepted).
+  for (const part of ["inline-flex", "max-w-full", "overflow-x-auto"]) assert.ok(root.includes(part), `track: ${part}`);
+  assert.ok(buttons.every(button => button.includes("shrink-0") && button.includes("whitespace-nowrap")), "a segment keeps its width and its words");
+  const filled = html(h(Segmented, { fill: true }));
+  assert.match(filled, /\bgrid\b[^"]*\bw-full\b[^"]*\bauto-cols-fr\b/, "fill: the whole width in equal segments");
+  assert.doesNotMatch(filled, /inline-flex/);
   assert.match(html(h(SegmentedItem, { selected: true }, "全部")), /aria-pressed="true"/);
   const tabs = html(h(Tabs, { value: "a" }, h(TabsList, { "aria-label": "页签" }, h(TabsTrigger, { value: "a" }, "动态"), h(TabsTrigger, { value: "b" }, "资料库"))));
   assert.match(tabs, /role="tablist"[^>]*class="[^"]*\brounded-seg\b/);

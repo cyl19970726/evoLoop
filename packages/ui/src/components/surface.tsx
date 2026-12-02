@@ -18,17 +18,23 @@ export const railGroupTitle = "block px-2.5 pb-0.5 pt-2.5 text-caption font-norm
 export interface SegmentedProps extends React.HTMLAttributes<HTMLDivElement> {
   /** What the track sits on: the work panel (the track is the card colour) or a card or menu (the track is the panel colour). */
   ground?: "panel" | "card" | undefined;
+  /** Fill the width it is given, in segments of equal width (the settings menu's 外观, the task rail's 未关闭 / 全部). */
+  fill?: boolean | undefined;
 }
 
-/** The track of a segmented control: 12px corners, 4px inside, segments of equal width 4px apart. */
-export const segmentedTrack = (ground: SegmentedProps["ground"] = "panel") =>
-  cn("grid auto-cols-fr grid-flow-col gap-1 rounded-seg p-1", ground === "card" ? "bg-background" : "bg-raised");
-/** One segment, and the chosen one: 9px corners, the chosen fill with its top light, heavier text. */
-export const segmentClass = "h-(--control-height-compact) min-w-0 rounded-seg-item px-2.5 text-label font-normal text-text-secondary hover:bg-transparent hover:text-foreground";
+/**
+ * The track of a segmented control: 12px corners, 4px inside, segments 4px apart. As drawn (`.seg` is an inline grid) it is as wide as
+ * its segments and no wider than its container; when they do not fit (six task tabs at 390px) the track scrolls sideways and no segment
+ * is squeezed. `fill` makes it take the whole width in equal segments instead.
+ */
+export const segmentedTrack = (ground: SegmentedProps["ground"] = "panel", fill = false) =>
+  cn(fill ? "grid w-full auto-cols-fr grid-flow-col" : "inline-flex max-w-full overflow-x-auto", "gap-1 rounded-seg p-1", ground === "card" ? "bg-background" : "bg-raised");
+/** One segment, and the chosen one: 9px corners, the chosen fill with its top light, heavier text. A segment keeps its words whole. */
+export const segmentClass = "h-(--control-height-compact) min-w-0 shrink-0 whitespace-nowrap rounded-seg-item px-2.5 text-label font-normal text-text-secondary hover:bg-transparent hover:text-foreground";
 export const segmentChosenClass = "bg-chosen font-semibold text-foreground shadow-chosen hover:bg-chosen";
 
-export const Segmented = React.forwardRef<HTMLDivElement, SegmentedProps>(({ ground, className, ...props }, ref) =>
-  <div ref={ref} className={cn(segmentedTrack(ground), className)} {...props} />);
+export const Segmented = React.forwardRef<HTMLDivElement, SegmentedProps>(({ ground, fill, className, ...props }, ref) =>
+  <div ref={ref} className={cn(segmentedTrack(ground, fill), className)} {...props} />);
 Segmented.displayName = "Segmented";
 
 export interface SegmentedItemProps extends Omit<ButtonProps, "variant" | "size"> {

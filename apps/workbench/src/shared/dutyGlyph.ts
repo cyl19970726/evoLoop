@@ -20,19 +20,22 @@ const byTemplate: Record<string, IconName> = {
 const kinds: readonly (readonly [RegExp, IconName])[] = [
   [/复盘|回顾|\b(?:retro\w*|evocation)\b/gi, "replay"],
   [/审阅|审查|评审|审计|验收|走查|检查|测试|\b(?:reviews?|reviewer|accept\w*|audit\w*|tests?|testing|tester|qa)\b/gi, "search-check"],
-  [/流程|规范|集成|部署|运维|\bci\s*\/?\s*cd\b|\b(?:workflows?|pipelines?|deploy\w*|devops)\b/gi, "cycle"],
+  // "DevOps" reads as "Dev Ops" once camel case is split, so the word is matched with or without the space.
+  [/流程|规范|集成|部署|运维|\bci\s*\/?\s*cd\b|\b(?:workflows?|pipelines?|deploy\w*|dev\s*ops)\b/gi, "cycle"],
   [/文档|架构|\b(?:documents?|documentation|docs|architect\w*)\b/gi, "document"],
   // Standing in for a user is a kind of work; "user" alone is what other work is done for (用户体验设计 is design, 用户端开发 is development).
-  // "UserTest" (a user testing what is built, as the person would) is that too.
-  [/模拟用户|用户模拟|虚拟用户|\b(?:personas?|simulated\s+users?|user\s+simulat\w*|user\s+test\w*)\b/gi, "person"],
+  // "UserTest", "User Testing" and 用户测试 are testing, as 测试 is: a review, not the person.
+  [/模拟用户|用户模拟|虚拟用户|\b(?:personas?|simulated\s+users?|user\s+simulat\w*)\b/gi, "person"],
   [/需求|\brequirements?\b/gi, "message"],
   [/产品|\bproducts?\b/gi, "compass"],
+  // 产品设计 is design (产品 says what is designed), but only as the last kind of work named: 产品设计评审 is a review, 产品设计系统开发 is
+  // development. It comes after 产品 in this list, so on a tie of ends it wins.
+  [/产品\s*设计|\bproducts?\s+design\w*/gi, "palette"],
   [/开发|实现|前端|后端|\b(?:develop\w*|implement\w*|frontend|backend|coding|code)\b/gi, "code"],
 ];
 // Design is what a title is about only when nothing else is: 架构设计 is architecture, 设计走查 is a review, 设计系统开发 is development.
-// "Redesign" is design. 产品设计 is design too: 产品 there says what is designed, not product management.
+// "Redesign" is design.
 const design = /设计|视觉|\b(?:re)?design\w*\b/i;
-const productDesign = /产品\s*设计|\bproducts?\s+design\w*\b/i;
 /** Record names written as identifiers read as words: `code_review`, `user-test` and `UserTest` are "code review", "user test", "User Test". */
 const words = (title: string) => title.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2");
 
@@ -51,7 +54,6 @@ export function dutyGlyph(duty: GlyphSource | null | undefined): IconName {
   if (template) return template;
   const title = duty.title ? words(duty.title).trim() : "";
   if (!title) return plainDutyGlyph;
-  if (productDesign.test(title)) return "palette";
   let found: IconName | undefined, at = -1;
   // Compared by where a match ends, and on a tie the later kind in the list wins, so a phrase ("user test", the person) wins over the word
   // that ends it ("test", a review).
