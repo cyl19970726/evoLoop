@@ -25,11 +25,11 @@ export function timingDuration(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value) || value < 0) return "未知";
   const minutes = Math.floor(value / 60000);
   // A non-breaking space keeps a number from wrapping away from its own unit (390 wide, task 9e45cd20's D3).
-  if (minutes < 1) return "不足 1 分钟";
+  if (minutes < 1) return "不足\u00A01\u00A0分钟";
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor(minutes % 1440 / 60);
   const rest = minutes % 60;
-  return [days && `${days} 天`, hours && `${hours} 小时`, rest && `${rest} 分钟`].filter(Boolean).join(" ");
+  return [days && `${days}\u00A0天`, hours && `${hours}\u00A0小时`, rest && `${rest}\u00A0分钟`].filter(Boolean).join(" ");
 }
 /** A waiting party by kind; an actor name follows it, a record's raw ID does not (it belongs to 完整标识). */
 export function waitingParty(waiting: { kind: string; id?: string | null }): string {

@@ -62,9 +62,12 @@ test("日程：landing on a timed Task keeps it in view while 例行健康 above
     // scrolling away is a real move, not a no-op at a position it was already at (which `scrollTo(0, 0)` can be —
     // CI's own font metrics render a few px shorter than this machine's, acceptance review of PR #567, third pass).
     const { page, row, release } = await open(400);
+    // The initial reveal() may itself have left scrollY > 0 (centring the row): > 0 alone does not prove this move
+    // did anything, only that it differs from wherever the reader already was (acceptance review, fourth pass).
+    const before = await page.evaluate(() => window.scrollY);
     await page.evaluate(() => window.scrollTo(0, document.scrollingElement!.scrollHeight));
     const scrolledTo = await page.evaluate(() => window.scrollY);
-    assert.ok(scrolledTo > 0, "the page actually had room to scroll, so this move really happened");
+    assert.notEqual(scrolledTo, before, "the page actually had room to scroll, so this move really happened");
     release();
     await page.waitForTimeout(600);
     assert.equal(await page.evaluate(() => window.scrollY), scrolledTo, "keeps the reader's own position");

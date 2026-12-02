@@ -29,7 +29,7 @@ const unregistered = "未登记";
 // A non-breaking space before the separator (a plain breaking one after) keeps a wrapped "现在" line from ever
 // starting with a stranded "·": the dot always stays with whatever came before it, never leads a new line on its
 // own (390 wide, task 9e45cd20's D3, acceptance review of PR #567, third pass).
-const sep = " · ";
+const sep = "\u00A0· ";
 /**
  * The reason the service writes for a schedule's task (packages/adapter-postgres: scheduling.ts and task-timing.ts) is said in the interface's word.
  * Only that one sentence: a reason a person wrote is never rewritten. A reason that already starts with 不属于… is the whole text, never wrapped twice.
