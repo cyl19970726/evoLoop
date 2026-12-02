@@ -26,7 +26,7 @@ export const TabsTrigger = React.forwardRef<React.ComponentRef<typeof TabsPrimit
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      "h-8 min-w-0 cursor-pointer whitespace-nowrap rounded-seg-item border-0 bg-transparent px-3 text-label text-text-secondary outline-none transition-[background-color,color,box-shadow] duration-150 hover:text-foreground data-[state=active]:bg-chosen data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-chosen focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+      "h-8 min-w-0 shrink-0 cursor-pointer whitespace-nowrap rounded-seg-item border-0 bg-transparent px-3 text-label text-text-secondary outline-none transition-[background-color,color,box-shadow] duration-150 hover:text-foreground data-[state=active]:bg-chosen data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-chosen focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
       className,
     )}
     {...props}
@@ -73,7 +73,7 @@ DropdownMenuItem.displayName = "DropdownMenuItem";
  * lighter one. Choosing closes the menu, as any other item does.
  */
 export const DropdownMenuSegmented = React.forwardRef<React.ComponentRef<typeof DropdownPrimitive.RadioGroup>, React.ComponentPropsWithoutRef<typeof DropdownPrimitive.RadioGroup>>(({ className, ...props }, ref) => (
-  <DropdownPrimitive.RadioGroup ref={ref} className={cn(segmentedTrack("card"), className)} {...props} />
+  <DropdownPrimitive.RadioGroup ref={ref} className={cn(segmentedTrack("card", true), className)} {...props} />
 ));
 DropdownMenuSegmented.displayName = "DropdownMenuSegmented";
 
