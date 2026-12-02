@@ -47,6 +47,12 @@ test("without a template, the last word of the title that names a kind of work d
     // An acronym before a word splits from it; a model or tool named in brackets is not a kind of work.
     ["PRReview", "search-check"], ["QAEngineer", "search-check"], ["UXDesign", "palette"], ["UIDesigner", "palette"],
     ["测试 (claude-code)", "search-check"], ["测试（claude-code）", "search-check"], ["文档整理 (Codex)", "document"], ["方案审阅 (code-reviewer)", "search-check"],
+    // Only when the words outside name a kind of work are the brackets left out; otherwise the brackets say it.
+    ["Claude (代码审阅)", "search-check"], ["(QA)", "search-check"], ["（测试）", "search-check"], ["小张（文档整理）", "document"], ["Codex (frontend)", "code"],
+    ["小张 (Claude)", "id-card"],
+    // A tool's or model's name in brackets is not a kind of work: "code" in Claude Code is not development (acceptance of #570).
+    ["小张 (Claude Code)", "id-card"], ["小张 (claude-code)", "id-card"], ["Agent (claude-code)", "id-card"], ["小张（Codex）", "id-card"],
+    ["助手 (Claude Code 代码审阅)", "search-check"], ["助手 (claude-code, frontend)", "code"],
     // DevOps survives the camel-case split (main read it as workflow).
     ["DevOps", "cycle"], ["devops", "cycle"], ["Dev Ops 工程", "cycle"],
     // 产品设计 is design only as the last kind of work named.

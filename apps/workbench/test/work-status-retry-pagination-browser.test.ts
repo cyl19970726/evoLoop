@@ -57,7 +57,7 @@ test("a delayed retry preserves statuses from a newly loaded Task page", { skip:
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); t.after(() => { releaseRetry?.(); server.close(); });
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const browser = await chromium.launch({ headless: true,
-    executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined }); t.after(() => browser.close());
+    executablePath: (process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined) }); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   // Paging only exists in the 全部 range; the 未完成 range is read whole from the index.
   await page.goto(`${base}/p/${projectId}/work?state=all`);
