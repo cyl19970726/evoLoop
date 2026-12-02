@@ -243,9 +243,27 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
     const line = page.locator("[data-overview-block=organisation]");
     assert.match(await line.locator("summary").innerText(), /^组织自己在处理：运行中 1 · 待返工 1 · 待验收 1 · 受阻 1（最久 4 天）$/);
     assert.equal(await line.evaluate(node => (node as HTMLDetailsElement).open), false);
-    // Opened from its chevron: the counts on the line are links, and on a phone the line wraps, so the middle of it (where a plain click lands) can be one of them.
-    await line.locator("summary > svg").click();
+    // Any spot of the line that is not a count opens and closes it (the counts are links, and on a phone the line wraps so its middle may be one):
+    // the chevron, and the words before the counts. The chevron is 44px to tap, and its reach stops short of the first count.
+    const isOpen = () => line.evaluate(node => (node as HTMLDetailsElement).open);
+    const chevron = line.locator("[data-organisation-toggle]");
+    const reach = await chevron.evaluate(node => { const after = getComputedStyle(node, "::after"); return [parseFloat(after.width), parseFloat(after.height)]; });
+    assert.deepEqual(reach, [44, 44], "the chevron is 44px to tap");
+    await line.evaluate(node => node.scrollIntoView({ block: "center" }));   // measured on the screen: elementFromPoint sees only what is in view
+    const firstCount = await line.locator("[data-organisation-phase]").first().boundingBox();
+    const toggleBox = await chevron.boundingBox();
+    assert.ok(toggleBox && firstCount && toggleBox.x + toggleBox.width + 8 <= firstCount.x, "the chevron's reach ends before the first count");
+    assert.equal(await line.evaluate((node, at) => { const hit = document.elementFromPoint(at.x, at.y); return !!hit?.closest("[data-organisation-phase]"); },
+      { x: firstCount!.x + 2, y: firstCount!.y + firstCount!.height / 2 }), true, "the first count is not under the chevron's reach");
+    await chevron.click();
+    assert.equal(await isOpen(), true, "the chevron opens the line");
     await line.getByRole("region", { name: "调度动态" }).waitFor();
+    await chevron.click();
+    assert.equal(await isOpen(), false, "and closes it");
+    await line.locator("[data-organisation-label]").click({ position: { x: 4, y: 4 } });
+    assert.equal(await isOpen(), true, "the words of the line open it too");
+    await line.getByRole("region", { name: "调度动态" }).waitFor();
+    assert.equal(new URL(page.url()).pathname, `/p/${projectId}/overview`, "and do not leave the page");
     // The goal is the top line of the 里程碑 table (step 4) and opens to its full text. 线上版本 left the page for the settings menu (step 5).
     assert.equal(await page.locator("[data-overview-goal]").count(), 0, "no separate goal card");
     assert.match(await page.locator("[data-overview-stages] [data-milestone-goal] > summary").innerText(), /^目标：/);

@@ -76,7 +76,7 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
   const fold = await open(1440, 900, { briefs });
   const foldLine = fold.page.locator("[data-overview-block=organisation]");
   await fold.page.waitForFunction(() => /运行中 \d/.test(document.querySelector("[data-overview-block=organisation] summary")?.textContent ?? ""), null, { timeout: 15000 });
-  await foldLine.locator("summary svg").click();
+  await foldLine.locator("[data-organisation-toggle]").click(); // the chevron, through its 44px reach
   await foldLine.getByRole("region", { name: "调度动态" }).waitFor();
   assert.equal(new URL(fold.page.url()).pathname, `/p/${projectId}/overview`, "opening the fold does not leave the overview");
   await fold.context.close();
