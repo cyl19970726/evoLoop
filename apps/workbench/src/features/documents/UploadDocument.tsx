@@ -19,7 +19,8 @@ function base64(buffer: ArrayBuffer): string {
   for (let at = 0; at < bytes.length; at += 32768) binary += String.fromCharCode(...bytes.subarray(at, at + 32768));
   return btoa(binary);
 }
-const fileControl = "h-auto py-1.5 file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-raised file:px-3 file:py-1 file:text-label file:text-foreground";
+// A file field is as tall as its button and 5px above and below it: 38px with the field's 1px line (fieldControl) counted in.
+const fileControl = "h-auto py-1.25 file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-raised file:px-3 file:py-1 file:text-label file:text-foreground";
 
 type Kind = "" | "issue" | "spec" | "discussion" | "report";
 

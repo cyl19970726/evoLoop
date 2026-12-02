@@ -290,9 +290,10 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
       </div>
       // 今天's list ends above 团队现在. When it is longer than the rail (目标与里程碑 adds the goal tree) it would be cut flush against the
       // card, a row of text touching its edge: its last 24px fade out instead, with as much room at its end, so scrolled to the bottom the last
-      // row is clear of the fade. A list that fits ends well above the card and shows no change.
+      // row is clear of the fade; a row brought in by the keyboard (Tab) stops the same 24px above the foot (scroll-padding), so its focus ring is
+      // not faded either. A list that fits ends well above the card and shows no change.
       : <nav data-ui="" aria-label={space === "today" ? "今天与简报" : `${spaceLabels[space]}分区`} data-rail-list=""
-        className={cn(scrolls, space === "today" && !inDrawer && "pb-6 [mask-image:linear-gradient(to_bottom,#000_calc(100%-24px),transparent)]")}>
+        className={cn(scrolls, space === "today" && !inDrawer && "scroll-pb-6 pb-6 [mask-image:linear-gradient(to_bottom,#000_calc(100%-24px),transparent)]")}>
         {/* The 今天 row carries no count (inventory A9): the badge on 今天 in the outer rail says it on every page. */}
         {space === "today" ? <TodayRail projectId={projectId} onToday={spaceOf(route) === "today"} onNavigate={props.onNavigate} /> : sections}
         {(inDrawer || !compact) && <ContextRailSlot className="mt-3 empty:hidden" onNavigate={props.onNavigate} />}

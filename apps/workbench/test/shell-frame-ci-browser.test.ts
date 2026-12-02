@@ -169,6 +169,16 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     assert.match(cut.mask, /^linear-gradient\(rgb\(0, 0, 0\) calc\(100% - 24px\), rgba\(0, 0, 0, 0\)\)$/, `the list's last 24px fade out (${cut.mask})`);
     assert.equal(cut.padding, "24px", "with room as tall as the fade at its end");
     assert.ok(cut.cardTop - cut.bottom >= 8, `团队现在 begins at least the rail's 8px below the list (${cut.cardTop - cut.bottom})`);
+    // The keyboard brings a row in from below: Tab to the list's last row, and it stops above the fade with its focus ring (scroll-padding).
+    const lastRow = journey.page.locator("[data-rail-list] a, [data-rail-list] button").last();
+    await lastRow.focus();
+    await journey.page.waitForTimeout(300);
+    const focused = await lastRow.evaluate((element: Element) => ({ row: element.getBoundingClientRect().bottom, list: element.closest("[data-rail-list]")!.getBoundingClientRect().bottom,
+      padding: getComputedStyle(element.closest("[data-rail-list]")!).scrollPaddingBottom, focused: element === document.activeElement }));
+    assert.ok(focused.focused, "the list's last row has the focus");
+    assert.equal(focused.padding, "24px", "the list scrolls a focused row in 24px above its foot, the fade's height");
+    assert.ok(focused.row <= focused.list - 24 + 0.5, `the focused row and its ring stop above the fade (row ${focused.row}, list ends ${focused.list})`);
+    await journey.page.locator("[data-rail-list]").evaluate((element: Element) => { element.scrollTop = 0; });
     await journey.page.locator("[data-rail-list]").evaluate((element: Element) => { element.scrollTop = element.scrollHeight; });
     const end = await railList(journey.page);
     assert.ok(end.lastRow <= end.bottom - 24, `scrolled to the end, the last row is above the fade (last row ${end.lastRow}, list ends ${end.bottom})`);
