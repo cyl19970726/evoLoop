@@ -1,6 +1,7 @@
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
 import { registerReferenceRoutes, type ReferenceRouteOptions } from "./references/routes.js";
+import { relative, sep } from "node:path";
 import Fastify from "fastify";
 import staticPlugin from "@fastify/static";
 import { commandSchema, capabilities, hasAnyDecisionAuthority, hasDecisionAuthority, hasPermission, isProjectMember,
@@ -71,6 +72,21 @@ import { registerProjectConfigurationRoutes, type ProjectConfigurationSource } f
 declare module "fastify" { interface FastifyRequest { principal: Principal | null; workerIdentity: WorkerIdentity | null } }
 const pageSchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50), cursor: idSchema.optional() });
 const errorStatus = (code: string) => code === "FORBIDDEN" ? 403 : code === "NOT_FOUND" ? 404 : 409;
+/**
+ * The one answer a browser may keep. The workbench build names every file it writes into assets/ after the file's content (name-<8 characters>.ext),
+ * and a release carries older files forward without ever replacing one (scripts/release/carry-assets.mjs), so such a name never comes back with
+ * other bytes. A browser keeps these for a year and does not ask again; `private` keeps them out of any cache between the browser and this service
+ * (an instance may sit behind a tunnel or a proxy), where nothing has ever been kept. Everything else stays `no-store`: the page, the unhashed
+ * files beside it, every API answer, every error, and the answer for a script that is no longer on disk. A release is therefore picked up by the
+ * next page load, which names the new files.
+ */
+export const HASHED_ASSET_CACHE = "private, max-age=31536000, immutable";
+const hashedAssetName = /^[A-Za-z0-9][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
+/** True for a file directly in the web root's assets/ whose name carries a content hash. `file` is the path the static plugin is about to send. */
+export function isHashedAsset(webRoot: string, file: string): boolean {
+  const [directory, name, ...deeper] = relative(webRoot, file).split(sep);
+  return directory === "assets" && name !== undefined && deeper.length === 0 && hashedAssetName.test(name);
+}
 /**
  * What an old tab receives for a page file the server no longer has: a notice on the page, and a failed import whose message matches what the
  * workbench's own load-failure page looks for (apps/workbench/src/app/chunkLoad.tsx), so newer tabs show their page, older ones the notice.
@@ -957,7 +973,10 @@ export async function buildServer(options: {
       ...(options.references ? { references: options.references.uow } : {}) });
   }
   if (options.webRoot) {
-    await app.register(staticPlugin, { root: options.webRoot, index: "index.html", wildcard: true, cacheControl: false });
+    const webRoot = options.webRoot;
+    // The plugin calls setHeaders only when it sends a file that exists, so a missing file can never be answered as one to keep.
+    await app.register(staticPlugin, { root: webRoot, index: "index.html", wildcard: true, cacheControl: false,
+      setHeaders: (reply, file) => { if (isHashedAsset(webRoot, file)) reply.header("Cache-Control", HASHED_ASSET_CACHE); } });
     // Safari probes these paths even when the page declares an icon; send its probes to the one real icon instead
     // of leaving three 404s on every Session and Task page.
     for (const path of ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"])

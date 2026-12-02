@@ -95,7 +95,7 @@
 
 - 界面基准字号是 14px（画稿的基准：内层栏行 14px、行高 38px，说明 12px，区块标题 15px，对话与阅读 16px）。它设在 `body` 上，不改 `html` 的根字号，所以按 rem 写的间距和尺寸不变。
 - 字体（`font-sans`）：拉丁字母、数字和一般标点（弯引号、破折号、省略号、间隔号）用画稿的 Barlow，400、500、600 三个字重，正好是下面的三档；中文落到系统中文无衬线（`"Barlow", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`）。Barlow 的空格比系统字体窄，所以中文和数字、英文之间的空隙比以前紧，和画稿一样；页面里用“ · ”分隔的地方（画稿没有这种写法）两边也跟着变紧。代码、命令、技能名用等宽字体。
-- 字体文件到达之前文字先用系统字体显示，到达后换成 Barlow，拉丁字母的宽度会变一次。服务现在对所有响应都不让浏览器缓存，所以每次整页加载都会换这一次，不只是首次打开。
+- 字体文件到达之前文字先用系统字体显示，到达后换成 Barlow，拉丁字母的宽度会变一次。字体文件的名字带内容哈希，浏览器取过一次就自己留着（见[本地运行](../development/local-run.md)的“浏览器留着带哈希的文件”），所以只有浏览器里还没有这个文件时才会换这一次：第一次打开，或者发布换了字体文件之后。
 - 字重三档：常规 400、中等 500（列表标题、按钮）、强调 600（页面与区块标题）。
 - 行高三档：正文阅读 1.8，界面 1.55，标题 1.3。正文行宽不超过 `reading-width`（680px）。
 - 页面只用 token 类：字号 `text-caption` 到 `text-title`；行高 `leading-(--leading-reading)`、`leading-(--leading-body)`、`leading-(--leading-tight)`。不写 `text-[11px]`、`leading-[1.6]` 这类方括号值，也不用任意属性（`[font-size:…]`）、字号上的行高修饰（`text-small/6`）、内联样式，或 Tailwind 自带、token 之外的档（`text-sm`、`leading-relaxed`、`leading-5`、`leading-tight` 等）。`packages/ui` 的样式表（`tokens.css` 之外）同样只写 `var(--…)`。
