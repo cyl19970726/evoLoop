@@ -326,14 +326,15 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     assert.equal(await head.locator("[data-menu-permissions]").innerText(), "可写：任务、文档、Session、项目管理", "the full permissions are said to a screen reader");
     assert.equal(await head.locator("[data-menu-permissions]").evaluate((element: Element) => element.getBoundingClientRect().width <= 1), true, "and not drawn: the head is two lines (audit 五-1)");
     assert.equal(await head.getAttribute("title"), "可写：任务、文档、Session、项目管理", "and are the head's hint");
-    // 线上版本 is one line (audit 五-5), the whole reading in its hint.
+    // 线上版本 is one line (audit 五-5), in the reader's time with the zone written out, as 项目设置 writes it.
     const version = menu.locator("[data-menu-version]");
     await version.getByText(/构建/).waitFor();
     assert.equal(await version.evaluate((element: Element) => Math.round(element.getBoundingClientRect().height)), 44, "the version row is one 44px line");
     const versionLine = version.locator("[data-menu-version-line]");
-    assert.equal(await versionLine.innerText(), "00000000 · 构建 11-09 11:00", "the build day and time in the reader's time (Asia/Shanghai here), without the year, fits the row");
+    assert.equal(await versionLine.textContent(), "00000000 · 构建 11-09 11:00 UTC+8", "the build day and time in the reader's time (Asia/Shanghai here) with its zone, this year's without the year");
+    assert.equal(await versionLine.locator("[data-menu-version-built]").innerText(), "11-09 11:00 UTC+8", "the zone is on screen: a phone has no hover");
+    assert.ok(await versionLine.locator(".sr-only").evaluate((element: Element) => element.getBoundingClientRect().width <= 1), "构建 is said, not drawn, so the line fits the row");
     assert.equal(await versionLine.evaluate((element: Element) => element.scrollWidth <= element.clientWidth), true, "and is not cut");
-    assert.match(await versionLine.getAttribute("title") ?? "", /^00000000 · 构建 2026-11-09 03:00 UTC$/, "the whole line is the hint");
     const tiles = await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => {
       const tile = item.querySelector("[data-tone]");
       return `${(item.querySelector("[data-menu-label]") ?? item).textContent?.trim()}:${tile?.getAttribute("data-tone")}:${tile?.querySelector("svg")?.getAttribute("data-icon")}:${tile ? Math.round(tile.getBoundingClientRect().width) : 0}`;

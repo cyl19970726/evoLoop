@@ -20,7 +20,7 @@ import { useBriefParam, useTodayKey } from "../../features/overview/briefReads";
 import { dotDate, weekdayOf } from "../../features/overview/todayPresentation";
 import { reviewDueCount, useDuties } from "../../shared/duties";
 import { openTaskCountLabel, openTaskCountText, useOpenTaskCount } from "../../features/workflow/openTaskCount";
-import { useVersion, versionAnchor, versionLine } from "../../features/settings/VersionSection";
+import { useVersion, versionAnchor, versionParts } from "../../features/settings/VersionSection";
 import { ContextPanelColumn, ContextPanelProvider } from "../../shared/ui/ContextPanel";
 import { ContextRailProvider, ContextRailSlot } from "../../shared/ui/ContextRail";
 import { useMediaQuery } from "../../shared/ui/useMediaQuery";
@@ -382,22 +382,16 @@ function RuntimeReading({ projectId }: { projectId: string }) {
     {reading.tone && <StatusDot tone={reading.tone} />}{reading.text}</span>;
 }
 
-/** The menu's version line: "00000000 · 构建 11-09 11:00" in the reader's time; unread and unregistered are said as the settings page says them. */
-export function menuVersionLine(read: Parameters<typeof versionLine>[0]): string {
-  const built = read.data?.builtAt ? new Date(read.data.builtAt) : null;
-  if (read.isPending || read.isError || !read.data?.commit || !built || Number.isNaN(built.getTime())) return versionLine(read);
-  const two = (value: number) => String(value).padStart(2, "0");
-  return `${read.data.commit.slice(0, 8)} · 构建 ${two(built.getMonth() + 1)}-${two(built.getDate())} ${two(built.getHours())}:${two(built.getMinutes())}`;
-}
-
 /** 线上版本 in the settings menu: the commit and build time at the end of the row; it opens the section of 项目设置 with the rest. Read when the menu opens. */
 function VersionItem({ projectId }: { projectId: string }) {
   const version = useVersion(projectId);
+  const parts = versionParts(version);
   return <DropdownMenuItem data-menu-version="" className={menuRow} onSelect={() => navigate(`${href(projectId, "settings")}#${versionAnchor}`)}>
     {menuTile("tag", "amber")}<span className="shrink-0" data-menu-label="">线上版本</span>
-    {/* One line as drawn (audit 五-5): the build day and time in the reader's own time, as every other time on the workbench, without the
-        year, which fits the 300px menu; the whole UTC line is the hint, and 项目设置 › 线上版本 has all of it. */}
-    <span className={cn(menuEnd, "truncate whitespace-nowrap font-numeric tabular-nums")} title={versionLine(version)} data-menu-version-line="">{menuVersionLine(version)}</span>
+    {/* One line as drawn (audit 五-5): the commit and the build day and time in the reader's own time with its zone, as 项目设置 › 线上版本
+        writes it (the year only when it is not this year's). 构建 is said to screen readers only, so the line fits the 300px menu. */}
+    <span className={cn(menuEnd, "truncate whitespace-nowrap font-numeric tabular-nums")} data-menu-version-line="">
+      {"line" in parts ? parts.line : <>{parts.commit} · <span className="sr-only">构建 </span><span data-menu-version-built="">{parts.built}</span></>}</span>
   </DropdownMenuItem>;
 }
 

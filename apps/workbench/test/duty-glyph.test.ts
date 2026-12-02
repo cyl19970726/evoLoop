@@ -58,6 +58,14 @@ test("without a template, the last word of the title that names a kind of work d
     // 产品设计 is design only as the last kind of work named.
     ["产品设计评审", "search-check"], ["产品设计走查", "search-check"], ["Product Design Review", "search-check"], ["产品设计系统开发", "code"],
     ["安全审计", "search-check"], ["frontend_dev", "code"], ["Name_Registry", "id-card"],
+    // 亲用 and 试用 (using the work for real in a user's place) are the person; 用户测试 stays a review, and a review named after it wins (closing round).
+    ["独立亲用", "person"], ["用户亲用", "person"], ["亲用者", "person"], ["用户试用", "person"], ["试用者", "person"],
+    ["用户测试", "search-check"], ["亲用验收", "search-check"], ["亲用工具开发", "code"],
+    // Square and lenticular brackets are brackets: the words outside decide, the inside only when they name nothing.
+    ["开发 [审阅]", "code"], ["开发【测试】", "code"], ["小张 [审阅]", "search-check"], ["小张【文档】", "document"], ["小张 [Claude Code]", "id-card"],
+    // A word after a number is its own word; "Dev" alone is development, "DevOps" still workflow and "Device" not development.
+    ["GPT4Reviewer", "search-check"], ["Claude3Dev", "code"], ["Dev", "code"], ["dev", "code"], ["Web3Docs", "document"],
+    ["Claude3DevOps", "cycle"], ["Device 管理", "id-card"], ["GPT4", "id-card"], ["Qwen2", "id-card"],
   ];
   for (const [title, glyph] of cases) assert.equal(dutyGlyph({ title }), glyph, title);
 });
