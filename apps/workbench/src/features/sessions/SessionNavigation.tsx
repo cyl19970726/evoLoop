@@ -134,7 +134,7 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     }} />
     <IconButton label="连接或建立智能体" icon={<Icon name="plus" size={16} />} compact className="size-6 text-muted-foreground" onClick={() => setConnectOpen(true)} />
   </span>;
-  const searchField = searchOpen && <label className="mx-2.5 mb-1 flex h-9 items-center gap-2 rounded-md bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
+  const searchField = searchOpen && <label className="mx-2.5 mb-1 flex h-9 items-center gap-2 rounded-md border border-line-strong bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
     <Icon name="search" size={14} />
     <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} autoFocus={searchShown} className="w-full bg-transparent text-foreground outline-none max-compact:text-body" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
       pages: { current: 1, historical: 1, unclassified: 1 },
