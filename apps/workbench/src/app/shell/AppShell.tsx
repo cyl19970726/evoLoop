@@ -23,7 +23,7 @@ import { ContextPanelColumn, ContextPanelProvider } from "../../shared/ui/Contex
 import { ContextRailProvider, ContextRailSlot } from "../../shared/ui/ContextRail";
 import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import {
-  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, rememberSpace, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
+  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, panelInitialWidth, projectInitial, rememberSpace, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
   type NavItem, type Space,
 } from "./spaces";
 import { serviceErrorCodes } from "../../shared/errorCodes";
@@ -141,7 +141,7 @@ export function AppShell(props: AppShellProps) {
   // One object-list slot at a time: the wide rail, or the drawer on narrow screens.
   const railProps = { ...props, space, sessionState, onSessionState: updateSessionState, onNavigate: afterNavigate, compact };
 
-  return <ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space}>
+  return <ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space} initialWidth={panelInitialWidth(route)}>
     <div className="min-h-dvh bg-sunken text-foreground">
       <div data-ui=""><a href="#workspace-main" onClick={event => { event.preventDefault(); document.getElementById("workspace-main")?.focus(); }}
         className="sr-only z-50 focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:rounded-md focus:bg-raised focus:px-3 focus:py-2 focus:shadow-md">跳到内容</a></div>
@@ -241,7 +241,7 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
   // On the wide frame the object list scrolls inside the rail; in the drawer the whole drawer scrolls.
   return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pb-3 pl-1 pr-3 pt-3.5", inDrawer ? "min-h-full pl-3" : "h-full")}>
     <div data-ui="">
-      <a href="/" onClick={props.onNavigate} data-project-switch="" className="mb-2 flex items-center gap-2.5 rounded-lg border border-border bg-raised px-3 py-2.5 shadow-[var(--highlight-top)] transition-colors duration-150 hover:border-line-strong focus-visible:shadow-[var(--focus-ring)] outline-none">
+      <a href="/" onClick={props.onNavigate} data-project-switch="" className="mb-2 flex items-center gap-2.5 rounded-lg border border-border bg-raised px-3 py-2.5 shadow-card transition-colors duration-150 hover:border-line-strong focus-visible:shadow-[var(--focus-ring)] outline-none">
         <IconTile tone="blue" size={32} data-project-mark="" icon={<span className="font-semibold">{projectInitial(props.projectTitle)}</span>} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-figure font-semibold leading-(--leading-tight)" title={props.projectTitle}>{props.projectTitle || "正在读取项目…"}</span>
@@ -249,8 +249,9 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
         </span>
         <Icon name="chevrons-vertical" size={16} className="text-muted-foreground" />
       </a>
-      {/* 跳到 (Task 5eb93990): an id, an id prefix or a PR number opens the object; ⌘K / Ctrl+K opens the same box anywhere. */}
-      <JumpButton className="mb-2" />
+      {/* 跳到 (Task 5eb93990): an id, an id prefix or a PR number opens the object. As drawn it is in 今天's rail only; ⌘K / Ctrl+K and the
+          phone header's magnifier open the same box from every space. */}
+      {space === "today" && <JumpButton className="mb-2" />}
     </div>
     {/* Each space lists its sections, then the objects of the section on screen: under 统筹安排 and in an agent's
         conversation that is the agent directory, elsewhere the list the page itself supplies. */}

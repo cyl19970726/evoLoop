@@ -25,8 +25,9 @@ export const buttonVariants = cva(
       size: {
         default: "h-9 px-4 text-small [&_svg]:size-4",
         compact: "h-(--control-height-compact) px-3 text-label [&_svg]:size-3.5",
-        icon: "size-9 p-0 [&_svg]:size-[18px]",
-        "icon-compact": "size-8 p-0 [&_svg]:size-4",
+        // 36px with a 20px icon, as drawn (.icon-btn). On a touch screen the hit area reaches 44px beyond the drawn square.
+        icon: "relative size-9 p-0 [&_svg]:size-5 pointer-coarse:after:absolute pointer-coarse:after:-inset-1",
+        "icon-compact": "relative size-8 p-0 [&_svg]:size-4 pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5",
         inline: "",
       },
     },

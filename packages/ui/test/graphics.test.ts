@@ -142,7 +142,10 @@ test("Chip, StatusDot and IconTile: a tone, never a literal; overdue is stripes;
   assert.match(html(h(StatusDot, { tone: "waiting", label: "等你" })), /^<span role="img" aria-label="等你" data-tone="waiting"/);
   assert.match(html(h(StatusDot, { tone: "idle" })), /^<span aria-hidden="true"/);
   const tile = html(h(IconTile, { tone: "violet", size: 36, icon: h(Icon, { name: "branch" }) }));
-  assert.match(tile, /^<span aria-hidden="true" data-tone="violet" class="[^"]*tone-tile[^"]*rounded-md[^"]*" style="--tone:var\(--role-violet\);width:36px;height:36px">/);
+  assert.match(tile, /^<span aria-hidden="true" data-tone="violet" class="[^"]*tone-tile[^"]*rounded-tile-lg[^"]*" style="--tone:var\(--role-violet\);width:36px;height:36px">/);
+  // The drawings round a tile by its size: 11px at 36, 10px at 32, 9px at 28 (audit 〇-8, inventory A16).
+  assert.match(html(h(IconTile, { size: 32, icon: h(Icon, { name: "branch" }) })), /class="[^"]*\brounded-md\b[^"]*"/);
+  assert.match(html(h(IconTile, { size: 28, icon: h(Icon, { name: "branch" }) })), /class="[^"]*\brounded-tile-sm\b[^"]*"/);
   assert.match(html(h(IconTile, { label: "待我决定", icon: h(Icon, { name: "branch" }) })), /^<span role="img" aria-label="待我决定"/);
 });
 

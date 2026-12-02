@@ -191,14 +191,23 @@
   --radius-pill: 7px;     /* tags and chips; not a capsule, the name stays so old references keep working */
   --radius-unit: 2px;     /* the small squares that count, and legend swatches */
   --radius-bar: 3px;      /* the top of a column in a bar series */
+  --radius-segmented: 12px;       /* the track of a segmented control (the drawings' .seg) */
+  --radius-segment-chosen: 9px;   /* the chosen segment inside that track */
+  --radius-tile-large: 11px;      /* a 36px icon tile; a 32px one takes --radius-control */
+  --radius-tile-small: 9px;       /* a 28px icon tile (the settings menu) */
 
   /* Elevation: only floating layers (popovers, dialogs, sheets) have a shadow: a 1px line and a very light drop. The work panel and cards have none. */
   --shadow-panel: 0 0 #0000;
   --shadow-control: 0 0 #0000;
   --shadow-popover: 0 0 0 1px var(--border-strong), 0 6px 16px rgb(0 0 0 / 8%);
   --shadow-overlay: 0 0 0 1px var(--border-strong), 0 12px 32px rgb(0 0 0 / 12%);
-  /* The faint light along the top edge of a raised surface (the project switcher, a chosen segment); dark only. */
+  /* The faint light along the top edge of a raised surface; dark only. A card (and the project switcher) takes 4%,
+     a chosen segment 6% (the drawings' inset highlights). */
   --highlight-top: 0 0 #0000;
+  --highlight-card: 0 0 #0000;
+  --highlight-chosen: 0 0 #0000;
+  /* The chosen segment of a segmented control. */
+  --surface-chosen: var(--surface-selected);
   /* Drawn inside the element: an opaque accent edge with a surface-coloured band within it, plain on any surface
      (WCAG 2.4.7) and never clipped by a scroll container the element sits in. */
   --focus-ring: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--background);
@@ -290,6 +299,9 @@
   --shadow-popover: 0 0 0 1px var(--border-strong), 0 8px 20px rgb(0 0 0 / 45%);
   --shadow-overlay: 0 0 0 1px var(--border-strong), 0 16px 40px rgb(0 0 0 / 55%);
   --highlight-top: inset 0 1px 0 rgb(255 255 255 / 5%);
+  --highlight-card: inset 0 1px 0 rgb(255 255 255 / 4%);
+  --highlight-chosen: inset 0 1px 0 rgb(255 255 255 / 6%);
+  --surface-chosen: #252d3d;
   --focus-ring: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--background);
   --scrim: rgb(0 0 0 / 55%);
 }

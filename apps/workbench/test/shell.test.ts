@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { parseRoute } from "../src/shared/routes.ts";
 import { projectPaths } from "../src/app/routePaths.ts";
 import {
-  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, rememberSpace, sectionLabels, spaceHome, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
+  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, panelInitialWidth, projectInitial, rememberSpace, sectionLabels, spaceHome, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
   teamNavigation, todayNavigation, workNavigation,
 } from "../src/app/shell/spaces.ts";
 import { addObjectTab, afterCenterMoved, afterTaskChanged, clampWidth, maxObjectTabs, panelPlace, panelWidth, readPanelState, type PanelObject } from "../src/shared/ui/ContextPanel.tsx";
@@ -170,10 +170,21 @@ test("the right column keeps at most five objects, reuses an open one, and stays
   assert.deepEqual(addObjectTab(tabs, { ...object(5), title: "文档 5 第 2 版" }).map(tab => tab.title)[2], "文档 5 第 2 版", "reopening replaces in place");
   assert.equal(clampWidth(100), panelWidth.min);
   assert.equal(clampWidth(900), panelWidth.max);
-  assert.deepEqual(readPanelState(null, "work", true), { open: true, width: panelWidth.initial }, "wide screens start open");
-  assert.deepEqual(readPanelState(null, "work", false), { open: false, width: panelWidth.initial });
-  const store = memory(); store.setItem("evoloop:panel:team", JSON.stringify({ open: false, width: 999 }));
-  assert.deepEqual(readPanelState(store, "team", true), { open: false, width: panelWidth.max }, "remembered per space, clamped");
+  // Until the reader drags the column its width is null: the page's drawn width (panelInitialWidth) is used.
+  assert.deepEqual(readPanelState(null, "work", true), { open: true, width: null }, "wide screens start open");
+  assert.deepEqual(readPanelState(null, "work", false), { open: false, width: null });
+  const store = memory(); store.setItem("evoloop:panel-v2:team", JSON.stringify({ open: false, width: 999 }));
+  assert.deepEqual(readPanelState(store, "team", true), { open: false, width: panelWidth.max }, "a dragged width is remembered per space, clamped");
+  store.setItem("evoloop:panel-v2:work", JSON.stringify({ open: false, width: null }));
+  assert.deepEqual(readPanelState(store, "work", true), { open: false, width: null }, "open or closed alone does not pin a width");
+  store.setItem("evoloop:panel:today", JSON.stringify({ open: true, width: 320 }));
+  assert.deepEqual(readPanelState(store, "today", true), { open: true, width: null }, "the first version's entry, which stored 320 on every toggle, is not read");
+  // The drawn widths (audit 〇-2): TeamE 300, AgentE 340, WorkE 320.
+  assert.equal(panelInitialWidth(parseRoute(`/p/${p}/arrangement`)), 300);
+  assert.equal(panelInitialWidth(parseRoute(`/p/${p}/sessions`)), 300, "/sessions with no agent is 统筹安排");
+  assert.equal(panelInitialWidth(parseRoute(`/p/${p}/sessions?session=owned:${id}`)), 340);
+  assert.equal(panelInitialWidth(parseRoute(`/p/${p}/tasks/${id}`)), 320);
+  assert.equal(panelInitialWidth(parseRoute(`/p/${p}/roles`)), 320);
 });
 
 test("the project mark skips brackets and punctuation", () => {

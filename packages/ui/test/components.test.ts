@@ -7,7 +7,8 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   AgentAvatar, AgentMark, Badge, Button, Checkbox, ConfirmDialog, CountDot, EmptyState, ErrorState, Field, IconButton, Input, ListRow, LoadingState, Logo,
-  Notice, PersonAvatar, RadioGroup, RadioGroupItem, StatusTag, UnknownState, agentMarkColors, type StatusTone,
+  Notice, PersonAvatar, RadioGroup, RadioGroupItem, Segmented, SegmentedItem, StatusTag, Tabs, TabsList, TabsTrigger, UnknownState, agentMarkColors, cardSurface,
+  cn, type StatusTone,
 } from "../src/index.ts";
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
@@ -43,6 +44,34 @@ test("IconButton always carries a readable name", () => {
   const markup = html(h(IconButton, { label: "设置", icon: h("svg") }));
   assert.match(markup, /aria-label="设置"/);
   assert.match(markup, /title="设置"/);
+});
+
+test("an icon button is 36px with a 20px icon as drawn, and reaches 44px on a touch screen (inventory B28)", () => {
+  const plain = html(h(IconButton, { label: "设置", icon: h("svg") }));
+  assert.match(plain, /class="[^"]*\bsize-9\b[^"]*\[&amp;_svg\]:size-5\b/);
+  assert.match(plain, /pointer-coarse:after:absolute[^"]*pointer-coarse:after:-inset-1\b/, "36 + 2 × 4 = 44");
+  assert.match(plain, /\brelative\b/, "the larger hit area is laid over the button itself");
+  const compact = html(h(IconButton, { label: "设置", icon: h("svg"), compact: true }));
+  assert.match(compact, /\bsize-8\b[^"]*pointer-coarse:after:-inset-1\.5\b/, "32 + 2 × 6 = 44");
+  assert.match(html(h(IconButton, { label: "固定", icon: h("svg"), className: "absolute right-2" })), /class="[^"]*\babsolute\b/, "a button placed by its page keeps its own position");
+  assert.doesNotMatch(html(h(IconButton, { label: "固定", icon: h("svg"), className: "absolute right-2" })), /\brelative\b/);
+});
+
+test("a card and a segmented control are drawn as the drawings' .box and .seg (audit 〇-4, 五-2)", () => {
+  for (const name of ["rounded-lg", "border", "border-border", "bg-raised", "shadow-card"]) assert.ok(cardSurface.split(" ").includes(name), name);
+  assert.equal(cn(cardSurface, "rounded-xl"), "border border-border bg-raised shadow-card rounded-xl", "a page can still widen the corner");
+  assert.equal(cn("shadow-card", "shadow-chosen"), "shadow-chosen", "the two highlights replace each other");
+  const track = html(h(Segmented, { role: "tablist", "aria-label": "视图" }, h(SegmentedItem, { role: "tab", selected: true }, "安排"), h(SegmentedItem, { role: "tab", selected: false }, "动态")));
+  const root = /^<div [^>]*>/.exec(track)![0];
+  for (const part of ['role="tablist"', 'aria-label="视图"', "rounded-seg ", "p-1", "bg-raised"]) assert.ok(root.includes(part), `track: ${part}`);
+  const buttons = [...track.matchAll(/<button [^>]*>/g)].map(match => match[0]);
+  for (const part of ['role="tab"', 'aria-selected="true"', "rounded-seg-item", "bg-chosen", "shadow-chosen", "font-semibold"]) assert.ok(buttons[0]!.includes(part), `chosen: ${part}`);
+  assert.ok(buttons[1]!.includes('aria-selected="false"') && !buttons[1]!.includes("bg-chosen") && buttons[1]!.includes("text-text-secondary"), "the other segment is plain");
+  assert.match(html(h(Segmented, { ground: "card" })), /\bbg-background\b/, "inside a card or a menu the track is the panel colour");
+  assert.match(html(h(SegmentedItem, { selected: true }, "全部")), /aria-pressed="true"/);
+  const tabs = html(h(Tabs, { value: "a" }, h(TabsList, { "aria-label": "页签" }, h(TabsTrigger, { value: "a" }, "动态"), h(TabsTrigger, { value: "b" }, "资料库"))));
+  assert.match(tabs, /role="tablist"[^>]*class="[^"]*\brounded-seg\b/);
+  assert.match(tabs, /data-state="active"[^>]*class="[^"]*data-\[state=active\]:bg-chosen[^"]*data-\[state=active\]:shadow-chosen/);
 });
 
 test("Field links the label, hint and error to its control", () => {

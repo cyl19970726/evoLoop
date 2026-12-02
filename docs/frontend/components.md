@@ -9,7 +9,7 @@
 | 组件 | 用途 | 规则 |
 | --- | --- | --- |
 | Button | 触发操作 | 10px 圆角（发送按钮除外，保持圆形）。变体：`primary`（实底，浅色墨绿、深色蓝，每屏最多一个）、`secondary`（默认，描边；悬停与按下是实色，不用透明度）、`ghost`（列表与工具栏）、`danger`（不可逆操作）；尺寸 `default`、`compact`。文字以动词开头，2–6 个字。另有三种不是胶囊的变体，默认尺寸 `inline`（不带高度、内边距和字号）：`link` 是写在文字里的操作（“重试”“在右栏查看”），墨蓝字、悬停下划线；`row` 是点了会改变页面所显示内容的行或卡片（阶段、循环、目录项），用 `aria-pressed` 标出选中项，选中的行是墨蓝浅底 `accent-soft`、字 `accent-strong`（DEC-051）；`tab` 是页签条里的一项，用 `aria-selected`，选中同样是墨蓝浅底 |
-| IconButton | 只有图标的操作 | `label` 必填，用作可读名称和悬停提示 |
+| IconButton | 只有图标的操作 | `label` 必填，用作可读名称和悬停提示。36px、图标 20px（画稿的 `.icon-btn`），`compact` 是 32px、图标 16px；触屏（`pointer: coarse`）上可点范围外扩到 44px |
 | Field、Input、Textarea、Select | 表单输入 | 标签在上，说明和错误在下，三者都和输入框关联；错误写原因和改法。Select 是原生下拉，外观同 Input；`compact` 用于工具栏和左栏的筛选 |
 | Checkbox、RadioGroup | 多选、单选 | 基于 Radix。放进 `<label>` 和文字写在一起，点文字也能勾选；空格切换，单选组用方向键移动并选中，Enter 不切换，也不提交表单（原生的会）；在表单里仍随表单提交值。单选组用 `aria-labelledby` 指向组标题（`legend`） |
 | StatusTag | 显示状态 | 只按[状态表](foundations.md#状态的视觉表达)渲染，颜色加图标加文字；完成用淡紫 `done`，待办是空心标签，未知是虚线边（DEC-049） |
@@ -17,8 +17,10 @@
 | Notice | 页内提示 | 信息、等待、失败三种；不代替空状态 |
 | Dialog、ConfirmDialog | 确认危险或低频操作 | 写清影响对象和确认后的结果；不放长表单。会丢东西的一问一答（清空草稿、离开项目）用 ConfirmDialog：焦点先落在取消上；Esc 和关闭按钮算取消，点空白处不作答；关闭后焦点回到打开前的位置（从菜单项打开时回到打开菜单的按钮），那里已不在页面上时回到 `fallbackFocus`。首屏还没有组件库时（`App.tsx` 里离开项目、退出）用 `shared/confirm.ts` 的 `askConfirm()`，由登录后加载的 `ConfirmHost` 显示同一个弹窗；退出、登录失效时未答的问题按取消结束，弹窗的代码加载失败或 10 秒内没加载好也按取消结束并提示。浏览器前进后退先被拦下、地址立即复原再问，确认离开才走到目标；问题开着时其他导航一律拦下。不用浏览器的 `confirm()` |
 | Sheet | 窄屏导航、窄屏右栏 | 从边缘滑出，Escape 关闭并回到触发位置 |
-| DropdownMenu、Tooltip | 次要操作、补充说明 | 不把主要操作藏进菜单。菜单里要在几个值里选一个时用 `DropdownMenuSegmented` 和 `DropdownMenuSegment`：一条分段控件，读作一组 `menuitemradio`，方向键移动、回车或空格选中，选后菜单关上（设置菜单的“外观”） |
-| Tabs | 同一对象的平级视图 | 少用；优先一条连续的内容流 |
+| DropdownMenu、Tooltip | 次要操作、补充说明 | 不把主要操作藏进菜单。菜单里要在几个值里选一个时用 `DropdownMenuSegmented` 和 `DropdownMenuSegment`：一条分段控件（样子同 Segmented，轨道是面板色），读作一组 `menuitemradio`，方向键移动、回车或空格选中，选后菜单关上（设置菜单的“外观”） |
+| Tabs | 同一对象的平级视图 | 少用；优先一条连续的内容流。画成分段控件（和 Segmented 同一个样子），选中的是 `data-state=active` |
+| Segmented、SegmentedItem | 两三个平级视图或范围之间切换（统筹安排的“安排 / 动态”、任务的“未关闭 / 全部”） | 画稿的 `.seg`：轨道 12px 圆角、4px 内边距、卡片色（`ground="card"` 时是面板色，用在卡片和菜单里）；每段 30px 高、13px 字，选中的一段 9px 圆角、`bg-chosen` 加顶边高光、600 字重。`selected` 按 `role` 读作 `aria-selected`（页签）、`aria-checked`（单选）或 `aria-pressed` |
+| cardSurface | 卡片 | 画稿的 `.box`：14px 圆角、卡片色、1px 线、深色下顶边高光。内边距和间距由页面自己给；今天页的简报卡和里程碑卡是 16px（`rounded-xl`） |
 | Table | 表格视图、版本差异 | 原生表格语义，表格内部横向滚动，行点击不吞掉单元格里的链接 |
 | ListRow | 左栏和列表里的一行 | 用细线分隔，不做成一张张卡片 |
 | CollapsibleRow | 一行摘要，点开看详情 | 收起时一行灰字，展开后缩进显示 |

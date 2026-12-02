@@ -27,7 +27,10 @@ export interface PanelObject {
   render: () => React.ReactNode;
 }
 
-interface PanelState { open: boolean; width: number }
+/** `width` is null until the reader drags the column: it then follows the page's drawn width (the shell's `initialWidth`). */
+interface PanelState { open: boolean; width: number | null }
+/** What the column draws: whether it is shown and its width in px. */
+interface ShownState { open: boolean; width: number }
 type Store = Pick<Storage, "getItem" | "setItem">;
 
 export function clampWidth(value: number): number {
@@ -37,11 +40,16 @@ export function clampWidth(value: number): number {
 /** Per-space memory: open/closed and width. Wide screens start open, narrower ones closed; 今天 (kept under `overview`: the page itself and the pages opened from its rows, app/shell/AppShell.tsx) starts closed at every width (its first screen is the day, docs/frontend/pages/overview.md), and a reader's own choice is kept as everywhere. */
 export function readPanelState(store: Store | null, space: Space, wide: boolean): PanelState {
   try {
-    const saved = JSON.parse(store?.getItem(`evoloop:panel:${space}`) ?? "null") as Partial<PanelState> | null;
-    if (saved && typeof saved.open === "boolean" && typeof saved.width === "number") return { open: saved.open, width: clampWidth(saved.width) };
+    const saved = JSON.parse(store?.getItem(panelKey(space)) ?? "null") as Partial<PanelState> | null;
+    if (saved && typeof saved.open === "boolean") return { open: saved.open, width: typeof saved.width === "number" ? clampWidth(saved.width) : null };
   } catch { /* fall back to defaults */ }
-  return { open: wide && space !== "overview", width: panelWidth.initial };
+  return { open: wide && space !== "overview", width: null };
 }
+/**
+ * Version 2 keeps a width only once the reader has dragged the column. The first version stored the width with every
+ * open and close, which pinned everyone to 320 and would hide each page's drawn width (audit 〇-2); it is left unread.
+ */
+const panelKey = (space: Space) => `evoloop:panel-v2:${space}`;
 
 /** Opening an object: an existing tab is reused, a new one goes first, and at most five stay (oldest dropped). */
 export function addObjectTab(tabs: readonly PanelObject[], next: PanelObject): PanelObject[] {
@@ -58,7 +66,7 @@ interface PanelApi {
   claimSwitch(): () => void;
 }
 interface PanelInternals extends PanelApi {
-  state: PanelState; update(next: PanelState): void; inline: boolean;
+  state: ShownState; update(next: ShownState): void; inline: boolean;
   target: HTMLElement | null; host(node: HTMLElement | null): void; register(): () => void;
   providers: number; ownSwitches: number; tabs: PanelObject[]; active: string; setActive(id: string): void; close(id: string): void;
 }
@@ -112,7 +120,8 @@ export function afterTaskChanged(tabs: PanelObject[], active: string, path: stri
 }
 
 /** Panel state for one space; the shell places <ContextPanelColumn> where the column belongs. */
-export function ContextPanelProvider({ space, children }: { space: Space; children: React.ReactNode }) {
+/** `initialWidth` is the page's drawn width (统筹安排 300, an agent's page 340, the rest 320), used until the reader drags the column. */
+export function ContextPanelProvider({ space, initialWidth = panelWidth.initial, children }: { space: Space; initialWidth?: number; children: React.ReactNode }) {
   const wide = useMediaQuery("(min-width: 1440px)");
   const inline = useMediaQuery("(min-width: 1100px)");
   // Reading window.localStorage itself throws where storage is disabled; the panel state then lives in this page only.
@@ -121,7 +130,7 @@ export function ContextPanelProvider({ space, children }: { space: Space; childr
   const state = states[space] ?? readPanelState(store, space, wide);
   const update = (next: PanelState) => {
     setStates(previous => ({ ...previous, [space]: next }));
-    try { store?.setItem(`evoloop:panel:${space}`, JSON.stringify(next)); } catch { /* memory only */ }
+    try { store?.setItem(panelKey(space), JSON.stringify(next)); } catch { /* memory only */ }
   };
   // One container for the page's facts for the whole life of the shell. The column, the drawer or a hidden holder
   // takes it in turn (moved in the DOM), so the portal never changes target and forms in it keep their state when the
@@ -158,8 +167,9 @@ export function ContextPanelProvider({ space, children }: { space: Space; childr
   const hasContent = providers > 0 || tabs.length > 0;
   const shown = inline ? state.open : drawerOpen;
   const setShown = (open: boolean) => inline ? update({ ...state, open }) : setDrawerOpen(open);
+  const width = state.width ?? clampWidth(initialWidth);
   const value: PanelInternals = {
-    open: shown && hasContent, hasContent, state: { ...state, open: shown }, update: next => { if (next.open !== shown) setShown(next.open); if (next.width !== state.width) update({ ...state, width: next.width }); },
+    open: shown && hasContent, hasContent, state: { open: shown, width }, update: next => { if (next.open !== shown) setShown(next.open); if (next.width !== width) update({ ...state, width: next.width }); },
     inline, target, host, register, claimSwitch, ownSwitches, providers, tabs, active, setActive,
     setOpen: setShown,
     openInPanel: object => { setTabs(current => addObjectTab(current, object)); setActive(object.id); setShown(true); },
@@ -198,11 +208,12 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
   const quiet = tabs.length === 0;
   const headless = quiet && inline && ownSwitches > 0;
   const closeButton = <>
-    {inline && ownSwitches === 0 && <IconButton label="收起右栏" icon={<Icon name="panel-right" size={20} />} compact onClick={() => update({ ...state, open: false })} />}
+    {inline && ownSwitches === 0 && <IconButton label="收起右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => update({ ...state, open: false })} />}
     {!inline && <IconButton label="关闭右栏" icon={<X size={17} />} compact onClick={() => update({ ...state, open: false })} />}
   </>;
   const body = <div className="flex h-full min-h-0 flex-1 flex-col" data-ui="">
-    {headless ? null : quiet ? <div className="flex min-h-11 items-center justify-between gap-1 pl-4 pr-2 pt-1.5" data-panel-head="quiet">
+    {/* The drawings' head row: 14px down, 16px in from both sides, 信息 beside a 36px collapse button (audit 〇-11). */}
+    {headless ? null : quiet ? <div className="flex items-center justify-between gap-1 px-4 pt-3.5" data-panel-head="quiet">
       <span className="text-label font-semibold text-text-secondary">信息</span>{closeButton}
     </div> :
     <div className="flex items-center gap-1 border-b border-border px-2 py-1.5" data-panel-head="tabs">
