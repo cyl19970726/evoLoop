@@ -78,5 +78,5 @@ export function LatestReviewLink({ projectId, active }: { projectId: string; act
   }, { enabled: active, retry: false });
   const latest = read.data?.latest;
   const to = latest && read.data?.whole ? href(projectId, "document", latest.id) : `/p/${projectId}/documents?kind=organization_review`;
-  return <a href={to} data-overview-latest-review="" className="text-small text-primary hover:underline">最新复盘</a>;
+  return <a href={to} data-overview-latest-review="" className="rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]">最新复盘</a>;
 }

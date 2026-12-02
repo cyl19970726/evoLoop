@@ -113,7 +113,8 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
   // ---- screenshots and no horizontal overflow, both widths, both schemes ----
   for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const scheme of ["light", "dark"] as const) {
     const view = await open(width, height, { briefs, holds: holdFor(four), scheme });
-    await view.page.locator("[data-today-block=brief] [data-brief-full]").waitFor({ timeout: 15000 });
+    // 读全文 is on the title line, and on a phone (whose card has no title line) the card's last line.
+    await view.page.locator(`[data-today-block=brief] ${width < 760 ? "[data-brief-full-phone]" : "[data-brief-full]"}`).waitFor({ timeout: 15000 });
     await view.page.waitForFunction(() => /运行中 \d/.test(document.querySelector("[data-overview-block=organisation] summary")?.textContent ?? ""), null, { timeout: 15000 });
     await view.page.waitForTimeout(600);
     const overflow = await view.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

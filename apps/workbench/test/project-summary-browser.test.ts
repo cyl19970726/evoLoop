@@ -103,6 +103,8 @@ test("overview shows scoped queue evidence, preserves stale read and refreshes o
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button",{name:"进入",exact:true}).click();
   await page.locator("#workspace-main:focus").waitFor();
+  // The queue (当前任务, 下一任务) is in the right column, which starts closed on 今天 (step 5): open it.
+  await page.getByRole("button",{name:"展开右栏"}).click();
   await page.getByText(/摘要读取失败：队列暂不可读/).waitFor({timeout:5000}).catch(async()=>assert.fail(`First overview read: ${await page.locator("body").innerText()} ${errors.join(" | ")}`));
   assert.match(await page.locator("body").innerText(),/尚未读回项目摘要/);
   assert.equal(await page.getByText("已读队列范围内没有确认的领取占用。").count(),0);
@@ -116,7 +118,8 @@ test("overview shows scoped queue evidence, preserves stale read and refreshes o
   if (shots) await page.screenshot({path:`${shots}/overview-1440.png`});
   await page.setViewportSize({width:390,height:844});
   if (shots) await page.screenshot({path:`${shots}/overview-390.png`,fullPage:true});
-  assert.equal(await page.getByRole("heading",{name:"项目总览",exact:true}).locator("..").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+  // On a phone the top bar carries the day; the page's own title line is for a screen reader (overview.md 标题行).
+  assert.ok((await page.locator(".project-overview > header").boundingBox())!.width<=1);
   assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"),true,"the overview fits 390px");
   await page.setViewportSize({width:1440,height:900});
   assert.equal(errors.length,0,errors.join(" | "));

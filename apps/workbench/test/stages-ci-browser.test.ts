@@ -134,11 +134,13 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     assert.doesNotMatch(await page.locator("main").innerText(), /验证阶梯|正在推进的阶段|目标与阶段/);
     if (width < 500) for (const index of [0, 1, 2, 3, 4]) { const box = await rows.nth(index).boundingBox(); assert.ok(box && box.height > 0 && box.x + box.width <= width + 0.5, `row ${index} is drawn inside the width`); }
     const flow = await overflow(page); assert.equal(flow.over <= 0, true, `no horizontal overflow at ${width}`); assert.equal(flow.past, 0);
-    // The order of 今天 (docs/frontend/pages/overview.md), the same at both widths: 今日简报, 等你处理的, 结果是否有效, the 里程碑 table, the organisation line. What must fit
+    // The order of 今天 (docs/frontend/pages/overview.md): 今日简报, 等你处理的, 结果是否有效, the 里程碑 table, the organisation line; the phone drawing puts
+    // 结果是否有效 after the table. What must fit
     // on the first screen is the brief and the start of the list (overview-first-screen-ci-browser.test.ts measures it with a brief and six rows).
     const edge = height - (width >= 1000 ? 0 : 64);
     const read = await page.evaluate(`(() => { const top = s => { const e = document.querySelector(s); return e ? Math.round(e.getBoundingClientRect().top) : null; }; const bottom = s => { const e = document.querySelector(s); return e ? Math.round(e.getBoundingClientRect().bottom) : null; };
-      return { order: ["[data-today-block=brief]", "[data-today-block=waiting]", "[data-overview-block=outcome]", "[data-overview-stages]", "[data-overview-block=organisation]"].map(top),
+      return { order: (innerWidth < 760 ? ["[data-today-block=brief]", "[data-today-block=waiting]", "[data-overview-stages]", "[data-overview-block=outcome]", "[data-overview-block=organisation]"]
+        : ["[data-today-block=brief]", "[data-today-block=waiting]", "[data-overview-block=outcome]", "[data-overview-stages]", "[data-overview-block=organisation]"]).map(top),
         briefBottom: bottom("[data-today-block=brief]"), waitingTitleBottom: bottom("[data-today-block=waiting] h2") }; })()`) as
       { order: (number | null)[]; briefBottom: number; waitingTitleBottom: number };
     readings.push({ view: `overview ${width}x${height}, five milestones`, scrollOver: flow.over, edge, ...read });
@@ -190,11 +192,12 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     await clean(page);
   }
 
-  // Dark: the current row stands out by weight and the date's colour, drawn from the design-language variables.
+  // Dark: the wide table marks the current row with its tag, not the name's weight (the drawing TodayE: every name 15px regular); the phone's
+  // rows, which have no tag, make the current name the heavier one (today-drawing-ci-browser.test.ts checks both).
   const dark = await overview(1440, 900, { projection: five }, "dark");
   if (shots) await dark.screenshot({ path: `${shots}/overview-1440-dark.png` });
   const weight = (selector: string) => dark.locator(selector).first().evaluate(node => getComputedStyle(node).fontWeight);
-  assert.equal(await weight(`${board} [data-current='true'] [data-milestone-link]`), "600");
+  assert.equal(await weight(`${board} [data-current='true'] [data-milestone-link]`), "400");
   assert.equal(await weight(`${board} [data-milestone-row]:not([data-current]) [data-milestone-link]`), "400");
   await clean(dark);
 

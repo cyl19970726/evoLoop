@@ -11,14 +11,16 @@ import { errorText } from "../../shared/api";
 import { isRoleOwnerId } from "../../shared/ownerRole";
 import { RoleName } from "../../shared/ui/RecordName";
 import { href } from "../../shared/ui/shared";
+import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import { useStageProjection } from "./stagesRead";
 import { NO_MILESTONES, NOBODY, PHONE_ROW_LIMIT, boardRows, countLabel, foldedHeading, goalLine, milestoneAxis, outsideCount, phoneRows, shareLabel, type MilestoneRow, statusLook } from "./milestonePresentation";
 import { overdueNote } from "./stagesPresentation";
 
 const muted = "text-caption text-muted-foreground";
 const link = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
-// Narrow (the phone): date, name with the days under it, count. From 36rem of the card's own width: date, name, days, bar and count, arrow.
-const grid = "grid-cols-[3.25rem_minmax(0,1fr)_auto] @xl:grid-cols-[3.75rem_minmax(0,1fr)_5.75rem_minmax(7rem,13.75rem)_1.125rem]";
+// Narrow (the phone, MobileE .ms): date, name with the days under it, count; 12px apart, 48px high. From 36rem of the card's own width (TodayE
+// .ms-row): date 62px, name, days 72px, bar and count 220px, arrow 18px; 14px apart, 54px high. A days column holds a wider chip (过了 12 天) by growing.
+const grid = "grid-cols-[3.25rem_minmax(0,1fr)_auto] gap-x-3 @xl:grid-cols-[3.875rem_minmax(0,1fr)_minmax(4.5rem,max-content)_minmax(7rem,13.75rem)_1.125rem] @xl:gap-x-3.5";
 
 /** The address of the Task list filtered to one milestone, or to the Tasks outside every milestone. */
 export const milestoneTasksHref = (projectId: string, milestone: string): string => `${href(projectId, "work")}?milestone=${encodeURIComponent(milestone)}`;
@@ -27,30 +29,39 @@ export const milestoneDetailHref = (projectId: string, id: string) => `${href(pr
 const detailHref = milestoneDetailHref;
 
 function When({ row, narrow = false }: { row: MilestoneRow; narrow?: boolean }) {
-  if (narrow && row.nobody) return <span className="text-caption text-warning">{NOBODY}</span>;
-  if (row.when.chip) return <Chip tone={row.when.chip.tone} overdue={row.when.chip.overdue} title={row.statusLabel} className="w-fit">{row.when.text}</Chip>;
-  return <span className={muted}>{row.when.text}</span>;
+  // The phone's line under the name starts with 当前 for the current one (MobileE: 当前，还有 4 天), since the narrow row has no tag.
+  const lead = narrow && row.current ? "当前，" : "";
+  if (narrow && row.nobody) return <span className="text-caption text-warning">{lead}{NOBODY}</span>;
+  if (row.when.chip) return <span className="flex min-w-0 items-center gap-1">{lead && <span className={muted}>当前</span>}
+    <Chip tone={row.when.chip.tone} overdue={row.when.chip.overdue} title={row.statusLabel} className="w-fit">{row.when.text}</Chip></span>;
+  return <span className={muted}>{lead}{row.when.text}</span>;
 }
 
 function Row({ projectId, row, rows, folded = false, phoneHidden = false }: { projectId: string; row: MilestoneRow; rows: readonly MilestoneRow[]; folded?: boolean; /** Past the phone's short list: shown there only after 还有 N 个. */ phoneHidden?: boolean }) {
   const status = statusLook(row.status);
+  // The count as drawn: 16px medium in the wide table, 15px regular on the phone, where the one nobody works towards is amber. The type size is set
+  // outside cn, whose merge takes text-figure for a colour.
+  const size = "font-numeric tabular-nums text-figure font-normal @xl:text-body @xl:font-medium";
   const count = row.open > 0
     ? <a href={milestoneTasksHref(projectId, row.id)} aria-label={countLabel(row)} data-milestone-count={row.open}
-      className="relative z-[2] min-w-11 rounded-sm text-right font-numeric text-figure font-medium tabular-nums text-foreground outline-none hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]">{row.open} 项</a>
+      className={`relative z-[2] min-w-11 rounded-sm text-right text-foreground outline-none hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)] ${size}`}>{row.open} 项</a>
     : <span data-milestone-count="0" title={row.closed ? `另有 ${row.closed} 项已关闭` : undefined}
-      className={cn("min-w-11 whitespace-nowrap text-right font-numeric text-figure font-medium tabular-nums", row.nobody ? "text-warning" : "text-muted-foreground")}>
+      className={`min-w-11 whitespace-nowrap text-right ${row.nobody ? "text-warning @xl:text-foreground" : "text-muted-foreground"} ${size}`}>
       {!row.nobody && row.closed ? `已关闭 ${row.closed} 项` : "0 项"}</span>;
   return <li data-milestone-row={row.id} data-current={row.current ? "true" : undefined} data-nobody={row.nobody ? "" : undefined} className={cn("border-t border-border first:border-t-0", phoneHidden && "max-compact:hidden")}>
-    <div className={cn("group relative grid min-h-[3.375rem] items-center gap-x-3.5 rounded-lg px-3 py-1.5 transition-colors duration-150 hover:bg-selected motion-reduce:transition-none has-[[data-milestone-link]:focus-visible]:shadow-[var(--focus-ring)]", grid)}>
+    <div className={cn("group relative grid min-h-12 items-center rounded-lg px-3 py-1.5 transition-colors duration-150 hover:bg-selected motion-reduce:transition-none has-[[data-milestone-link]:focus-visible]:shadow-[var(--focus-ring)] @xl:min-h-[3.375rem]", grid)}>
       <span title={row.date.title} className={cn("whitespace-nowrap font-numeric text-heading font-semibold tabular-nums", row.current ? "text-running @xl:text-foreground" : row.date.text.includes("-") ? "text-foreground" : "text-muted-foreground")}>{row.date.text}</span>
-      <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex min-w-0 flex-col">
         <span className="flex min-w-0 items-center gap-2">
-          {/* Inverted as the drawing's .tag: the text colour as the ground, the page colour as the text. */}
-          {row.current && <span data-current-mark="" className="shrink-0 rounded-md bg-foreground px-2 py-px text-caption font-semibold text-background">当前</span>}
-          <span title={row.statusLabel} className="inline-flex shrink-0"><Icon name={status.icon} size={14} strokeWidth={2.4} label={row.statusLabel} className={status.color} /></span>
+          {/* Inverted as the drawing's .tag: ink as the ground, the colour on ink as the text, 6px corners. The phone drawing has no tag and no status
+              icon: there 当前 leads the line under the name, and the status is said to a screen reader. */}
+          {row.current && <span data-current-mark="" className="hidden shrink-0 rounded-sm bg-ink px-1.75 py-px text-caption font-semibold text-on-ink @xl:inline">当前</span>}
+          <span title={row.statusLabel} className="hidden shrink-0 @xl:inline-flex"><Icon name={status.icon} size={14} strokeWidth={2.4} label={row.statusLabel} className={status.color} /></span>
+          {/* Narrow: the status word for a screen reader, ahead of the name (inside the truncated link it would sit past the row's end). */}
+          <span className="sr-only @xl:hidden">{row.statusLabel}：</span>
           {/* The name is the row's link; its box covers the whole row above the bar and the chips, and the count sits above it as a link of its own. The row draws the ring when the link has focus. */}
           <a href={detailHref(projectId, row.id)} title={row.name} aria-current={row.current ? "true" : undefined} data-milestone-link=""
-            className={cn("min-w-0 truncate text-small text-foreground outline-none after:absolute after:inset-0 after:z-[1] after:rounded-lg after:content-['']", row.current && "font-semibold")}>{row.name}</a>
+            className={`${cn("min-w-0 truncate text-foreground outline-none after:absolute after:inset-0 after:z-[1] after:rounded-lg after:content-['']", row.current && "font-semibold @xl:font-normal")} text-figure`}>{row.name}</a>
         </span>
         <span className="@xl:hidden"><When row={row} narrow /></span>
       </span>
@@ -67,15 +78,14 @@ function Row({ projectId, row, rows, folded = false, phoneHidden = false }: { pr
   </li>;
 }
 
+/** The goal, one line in 13px as drawn (目标：…), no icon before or after; the line itself opens to the full goal. */
 function GoalLine({ projectId, goal, goals, note, partial }: { projectId: string; goal: Goal | undefined; goals: readonly Goal[]; note: string; partial: boolean }) {
   const summary = goal ? `目标：${goal.outcome}` : note;
-  return <details className="group min-w-0 flex-1 basis-60 text-small" data-milestone-goal="">
-    <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 rounded-sm text-text-secondary outline-none hover:text-foreground focus-visible:shadow-[var(--focus-ring)] [&::-webkit-details-marker]:hidden">
-      <Icon name="target" size={16} className="text-muted-foreground" />
-      <span className="min-w-0 truncate" title={goal?.outcome}>{summary}</span>
-      <Icon name="chevron-right" size={14} className="shrink-0 transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none" />
+  return <details className="group min-w-[12.5rem] flex-1 text-label" data-milestone-goal="">
+    <summary title={goal ? `${goal.outcome}（点开看全文）` : undefined} className="block min-w-0 cursor-pointer list-none truncate rounded-sm text-text-secondary outline-none hover:text-foreground focus-visible:shadow-[var(--focus-ring)] group-open:text-foreground [&::-webkit-details-marker]:hidden">
+      {summary}
     </summary>
-    <div className="mt-2 flex flex-col gap-1.5 border-l-2 border-border pl-3 text-text-secondary" data-milestone-goal-text="">
+    <div className="mt-2 flex flex-col gap-1.5 border-l-2 border-border pl-3 text-small text-text-secondary" data-milestone-goal-text="">
       {goal ? <>
         <p className="m-0 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{goal.outcome}</p>
         <p className="m-0">谁会使用：{goal.consumer} · 承接：{isRoleOwnerId(goal.owner) ? <RoleName projectId={projectId} roleId={goal.owner} /> : goal.owner}</p>
@@ -108,29 +118,40 @@ export function MilestoneBoard({ projectId, active, goals, goalsComplete = false
   const data = projection.data;
   const currentGoalId = data?.stages.find(stage => stage.id === data.currentStageId)?.goalId ?? null;
   const line = goalLine({ goals, complete: goalsComplete, problem: !!goalProblem }, currentGoalId);
+  // The phone drawing's table has only its title above it: there the goal and the Tasks outside every milestone come after the rows.
+  const phone = !useMediaQuery("(min-width: 760px)");
+  const goalLineNode = <GoalLine projectId={projectId} goals={goals ?? []} goal={goals?.find(goal => goal.id === line.goalId)} note={line.note} partial={line.partial} />;
+  const outside = data && <Outside projectId={projectId} projection={data} />;
   return <section aria-labelledby="overview-milestones" data-overview-stages="" data-milestones=""
-    className="@container flex min-w-0 flex-col gap-1.5 compact:rounded-xl compact:border compact:border-border compact:bg-raised compact:px-5 compact:pb-2 compact:pt-4">
+    className="@container flex min-w-0 flex-col gap-1.5 compact:rounded-xl compact:border compact:border-border compact:bg-raised compact:px-5 compact:pb-2 compact:pt-4.5">
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
-      <h2 id="overview-milestones" className="text-figure font-semibold text-foreground">里程碑</h2>
-      <GoalLine projectId={projectId} goals={goals ?? []} goal={goals?.find(goal => goal.id === line.goalId)} note={line.note} partial={line.partial} />
-      {data && <Outside projectId={projectId} projection={data} />}
+      <h2 id="overview-milestones" className="text-small font-semibold text-foreground compact:text-figure">里程碑</h2>
+      {!phone && goalLineNode}
+      {!phone && outside}
     </div>
     {projection.isPending && <p className={muted} role="status">正在读取里程碑…</p>}
     {projection.isError && !data && <p className={muted} role="status">里程碑这次没有读到（{errorText(projection.error)}）。读不到不代表没有里程碑。</p>}
-    {data && <Table projectId={projectId} projection={data} deliverables={deliverables} foldOpen={foldOpen} onFold={() => setFoldOpen(open => !open)} />}
+    {data && <Table projectId={projectId} projection={data} deliverables={deliverables} foldOpen={foldOpen} onFold={() => setFoldOpen(open => !open)} phone={phone} />}
+    {phone && <div className="flex flex-col items-start gap-1.5 border-t border-border pt-2.5" data-milestone-extra="">{goalLineNode}{outside}
+      {data && <Unowned projectId={projectId} projection={data} />}</div>}
   </section>;
 }
 
+/** 15 项任务不属于里程碑, as drawn (13px, the link colour). */
 function Outside({ projectId, projection }: { projectId: string; projection: StageProjection }) {
-  const { total, unowned } = outsideCount(projection);
+  const { total } = outsideCount(projection);
   if (!total) return null;
-  return <p className="m-0 flex flex-wrap items-baseline gap-x-2 text-small" data-outside="">
-    <a className={link} href={milestoneTasksHref(projectId, "none")} data-outside-link="">{total} 项任务不属于里程碑</a>
-    {unowned > 0 && <span className={muted} data-unowned="">其中 {unowned} 项还没登记归属 · <a className={link} href={`${href(projectId, "journey")}#unassigned`}>去登记</a></span>}
-  </p>;
+  return <a className={cn(link, "text-label")} href={milestoneTasksHref(projectId, "none")} data-outside-link="">{total} 项任务不属于里程碑</a>;
 }
 
-function Table({ projectId, projection, deliverables, foldOpen, onFold }: { projectId: string; projection: StageProjection; deliverables?: ReadonlyMap<string, string> | undefined; foldOpen: boolean; onFold(): void }) {
+/** Not in the drawing, kept under the rows: how many of the Tasks outside have no record yet, and where they are filed. */
+function Unowned({ projectId, projection }: { projectId: string; projection: StageProjection }) {
+  const { unowned } = outsideCount(projection);
+  if (!unowned) return null;
+  return <p className={cn(muted, "m-0 compact:px-3")} data-unowned="">不属于里程碑的任务里，{unowned} 项还没登记归属 · <a className={link} href={`${href(projectId, "journey")}#unassigned`}>去登记</a></p>;
+}
+
+function Table({ projectId, projection, deliverables, foldOpen, onFold, phone }: { projectId: string; projection: StageProjection; deliverables?: ReadonlyMap<string, string> | undefined; foldOpen: boolean; onFold(): void; phone: boolean }) {
   const { main, folded } = boardRows(projection, deliverables);
   const [moreOpen, setMoreOpen] = React.useState(false);
   const phoneShown = phoneRows(main);
@@ -145,11 +166,13 @@ function Table({ projectId, projection, deliverables, foldOpen, onFold }: { proj
     {main.length ? <ul aria-label="里程碑" className="m-0 flex list-none flex-col p-0 max-compact:-mx-3">{main.map(row => <Row key={row.id} projectId={projectId} row={row} rows={main} phoneHidden={!moreOpen && !phoneShown.has(row.id)} />)}</ul>
       : <p className="m-0 py-2 text-small text-text-secondary" data-no-stages="">{NO_MILESTONES}在推进。<a className={link} href={href(projectId, "journey")}>到目标与里程碑提出里程碑</a></p>}
     {main.length > PHONE_ROW_LIMIT && <Button variant="ghost" size="compact" aria-expanded={moreOpen} onClick={() => setMoreOpen(open => !open)} data-milestone-more-phone=""
-      className="-ml-2 w-fit text-primary compact:hidden">{moreOpen ? "收起" : `还有 ${main.length - PHONE_ROW_LIMIT} 个`}</Button>}
+      className="-ml-2 h-9 w-fit font-normal text-primary compact:hidden">{moreOpen ? "收起" : `还有 ${main.length - PHONE_ROW_LIMIT} 个`}</Button>}
     {overdue && <p className={cn(muted, "m-0 px-3")} data-overdue-note="">过了几天{overdueNote(projection)}</p>}
+    {!phone && <Unowned projectId={projectId} projection={projection} />}
+    {/* As the drawing's .more-btn: 44px high, 13px regular, the chevron 16px, 8px before it and 10px after the words. */}
     {folded.length > 0 && <>
       <Button variant="ghost" size="compact" aria-expanded={foldOpen} aria-controls="overview-milestones-folded" onClick={onFold} data-folded-toggle=""
-        className="-ml-2 h-11 w-fit gap-1.5 text-text-secondary">
+        className="-ml-2 h-11 w-fit gap-1.5 pl-2 pr-2.5 font-normal text-text-secondary [&_svg]:size-4">
         <Icon name="chevron-right" size={16} className={cn("transition-transform duration-200 motion-reduce:transition-none", foldOpen && "rotate-90")} />{foldedHeading(folded, projection)}
       </Button>
       {foldOpen && <ul id="overview-milestones-folded" aria-label="已回看的里程碑" className="m-0 flex list-none flex-col p-0 pb-2" data-folded-stages="">

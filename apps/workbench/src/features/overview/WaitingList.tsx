@@ -39,12 +39,12 @@ const DayContext = React.createContext("");
 /** A time at the end of a row: the word for what happened, then the time as a short figure (the full time is its title). */
 function When({ label, at }: { label: string; at: string | null | undefined }) {
   const todayKey = React.useContext(DayContext);
-  return <>{label} <time dateTime={at ?? undefined} title={at ? date(at) : undefined} className="font-numeric text-small tabular-nums">{shortWhen(at, todayKey)}</time></>;
+  return <>{label} <time dateTime={at ?? undefined} title={at ? date(at) : undefined} className="font-numeric tabular-nums">{shortWhen(at, todayKey)}</time></>;
 }
 
 /** A row that has only a time: the clock, then the time as the page writes times. */
 function ClockWhen({ label, at }: { label: string; at: string | null | undefined }) {
-  return <><Icon name="clock" size={16} className="shrink-0" /><span><When label={label} at={at} /></span></>;
+  return <><Icon name="clock" size={16} className="shrink-0" /><span data-waiting-when=""><When label={label} at={at} /></span></>;
 }
 
 /**
@@ -73,9 +73,9 @@ interface RowProps {
   title: string;
   /** A state beside the title (已到上限). */
   mark?: React.ReactNode;
-  /** The line under the title: the kind, and on a wide screen what is asked after it. */
+  /** What is asked, in a sentence. The line under the title is the kind alone, as drawn; this sentence opens with 详情. */
   note?: React.ReactNode;
-  /** Who or when, at the right end. On a phone the row stays short (tile, title, kind): note and meta are in its 详情 there. */
+  /** Who or when, at the right end. On a phone the row stays short (tile, title, kind): there it is in its 详情. */
   meta?: React.ReactNode;
   /** What is told or answered under the row: detail, the answer form, the source layer. Folded behind 详情 unless `open`. */
   children?: React.ReactNode;
@@ -91,30 +91,37 @@ function Row({ kind, first, to, icon, tone, title, mark, note, meta, children, o
   const look = waitingKindLook[kind];
   const [open, setOpen] = React.useState(startOpen);
   const detailId = React.useId();
-  // What a phone folds into 详情; on a wide screen the same sits in the row, so the toggle there is for `children` only.
-  const phoneExtra = !!note || !!meta;
+  // 详情 holds the sentence of what is asked (at every width), who or when (on a phone, where the row has no room for it) and the row's own detail.
+  const detail = !!children || !!note;
+  const toggle = detail || !!meta;
   return <li id={first ? waitingKindAnchor(kind) : undefined} data-waiting-row={kind} className="scroll-mt-4 border-t border-border first:border-t-0">
-    <div className={cn("group relative -mx-3 flex min-h-14 items-center gap-3.5 rounded-lg px-3 py-2",
+    {/* As the drawing's .row: 56px high at least, the tile, the title (15px) over the kind (12px), who or when at the end. */}
+    <div className={cn("group relative -mx-3 flex min-h-14 items-center gap-3 rounded-lg px-3 py-1.5 compact:gap-3.5",
       to && "transition-colors duration-150 hover:bg-selected has-[[data-waiting-link]:focus-visible]:shadow-[var(--focus-ring)] motion-reduce:transition-none")}>
       <IconTile icon={<Icon name={icon ?? look.icon} size={20} />} tone={tone ?? look.tone} size={36} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          {to ? <a href={to} data-waiting-link="" data-waiting-title="" className="min-w-0 text-body text-foreground outline-none [overflow-wrap:anywhere] after:absolute after:inset-0 after:z-[1] after:rounded-lg after:content-['']">{title}</a>
-            : <span data-waiting-title="" className="min-w-0 text-figure text-foreground [overflow-wrap:anywhere]">{title}</span>}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-x-2 gap-y-0.5 compact:flex-wrap">
+          {/* A phone keeps the title on one line (the whole of it is the link's title and in 详情); a wide screen lets it wrap. */}
+          {to ? <a href={to} title={title} data-waiting-link="" data-waiting-title="" className="min-w-0 text-figure text-foreground outline-none [overflow-wrap:anywhere] after:absolute after:inset-0 after:z-[1] after:rounded-lg after:content-[''] max-compact:truncate">{title}</a>
+            : <span data-waiting-title="" title={title} className="min-w-0 text-figure text-foreground [overflow-wrap:anywhere] max-compact:truncate">{title}</span>}
           {mark}
         </span>
-        <span data-waiting-caption="" className={cn(muted, "[overflow-wrap:anywhere]")}>{waitingKindLabel[kind]}{note && <span className="hidden compact:inline"> · {note}</span>}</span>
+        <span data-waiting-caption="" className={cn(muted, "[overflow-wrap:anywhere]")}>{waitingKindLabel[kind]}</span>
       </span>
       {meta && <span className={cn(muted, "hidden shrink-0 items-center gap-1.5 whitespace-nowrap compact:flex")} data-waiting-meta="">{meta}</span>}
-      {(children || phoneExtra) && <IconButton compact label={`${open ? "收起" : "展开"}详情：${title}`} title={open ? "收起详情" : "展开详情"} aria-expanded={open} aria-controls={detailId} data-waiting-detail-toggle=""
-        onClick={() => setOpen(value => !value)} className={cn("relative z-[2] shrink-0 text-muted-foreground", !children && "compact:hidden")}
+      {/* 详情 is not in the drawing: on a wide screen it shows while the row is hovered or has keyboard focus, and stays while open; a touch screen,
+          which cannot hover, always shows it. A row whose detail is only who-or-when has none on a wide screen, where that sits in the row. */}
+      {toggle && <IconButton compact label={`${open ? "收起" : "展开"}详情：${title}`} title={open ? "收起详情" : "展开详情"} aria-expanded={open} aria-controls={detailId} data-waiting-detail-toggle=""
+        onClick={() => setOpen(value => !value)} className={cn("relative z-[2] shrink-0 text-muted-foreground transition-opacity duration-150 motion-reduce:transition-none", !detail && "compact:hidden",
+          !open && "compact:opacity-0 compact:group-hover:opacity-100 compact:group-has-[:focus-visible]:opacity-100 compact:pointer-coarse:opacity-100")}
         icon={<Icon name="chevrons-vertical" size={16} className={open ? "text-foreground" : undefined} />} />}
       {/* The arrow shows on hover and on keyboard focus of the row's link only, as the drawing's .go does; a phone has no hover and shows none. */}
       {to && <Icon name="arrow-right" size={18} data-waiting-go="" className="hidden shrink-0 -translate-x-1 text-muted-foreground opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-has-[[data-waiting-link]:focus-visible]:translate-x-0 group-has-[[data-waiting-link]:focus-visible]:opacity-100 motion-reduce:transition-none compact:block" />}
     </div>
-    {(children || phoneExtra) && open && <div id={detailId} data-waiting-detail="" className={cn("flex flex-col gap-1.5 pb-2.5 pl-[3.125rem] text-small text-text-secondary", !children && "compact:hidden")}>
-      {phoneExtra && <p className="m-0 flex flex-col gap-1 compact:hidden" data-waiting-phone-extra="">
-        {note && <span>{note}</span>}{meta && <span className="flex items-center gap-1.5">{meta}</span>}</p>}
+    {toggle && open && <div id={detailId} data-waiting-detail="" className={cn("flex flex-col gap-1.5 pb-2.5 pl-[3.125rem] text-small text-text-secondary", !detail && "compact:hidden")}>
+      <p className="m-0 flex flex-col gap-1 compact:hidden" data-waiting-phone-extra="">
+        <span className="[overflow-wrap:anywhere]">{title}</span>{meta && <span className="flex items-center gap-1.5">{meta}</span>}</p>
+      {note && <p className="m-0 [overflow-wrap:anywhere]" data-waiting-note="">{note}</p>}
       {children}</div>}
   </li>;
 }
@@ -282,19 +289,20 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const retry = <Button variant="ghost" size="compact" onClick={() => { for (const read of [holds, decisions, acceptance, impacts, deliveries, alerts]) void read.refetch(); }} className="-ml-2">重试</Button>;
   const partial = deliveries.data && !deliveries.data.complete;
   return <DayContext.Provider value={todayKey}><section id={waitingAnchor} aria-labelledby="today-waiting" data-today-block="waiting" data-waiting-settled={total.settled ? "true" : "false"} className="flex min-w-0 scroll-mt-4 flex-col gap-1">
-    <div className="mb-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-      <h2 id="today-waiting" className="text-figure font-semibold text-foreground">等你处理的</h2>
+    {/* The title line as drawn: the title, the count, 完整清单只在这里 (a phone draws the title and the count only, 14px). */}
+    <div className="mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 compact:gap-x-2.5">
+      <h2 id="today-waiting" className="text-small font-semibold text-foreground compact:text-figure">等你处理的</h2>
       {(rows.length > 0 || !total.reading) && <span data-waiting-count={total.settled ? total.listed : ""} title={total.settled ? `${total.listed} 件等你处理` : "有类别没有读全，数目不是全部"}
-        className={cn("inline-flex h-[1.375rem] min-w-[1.375rem] items-center justify-center rounded-(--radius-pill) px-1.5 font-numeric text-figure font-semibold tabular-nums",
-          total.settled && total.listed > 0 ? "bg-count-bg text-count-fg" : "bg-field text-muted-foreground")}>{waitingCountText(total)}</span>}
-      <span className={muted}>完整清单只在这里</span>
-      <a href={todoTasksHref(projectId)} className="ml-auto rounded-sm text-caption text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" data-waiting-todo="" title="待办任务不在这张清单里，在任务表格里按“待办”筛选查看">待办任务</a>
+        // The type size stays outside cn: its merge takes text-figure for a colour and would drop it beside text-count-fg.
+        className={`${cn("inline-flex h-[1.375rem] min-w-[1.375rem] items-center justify-center rounded-(--radius-pill) px-1.5 font-numeric font-semibold tabular-nums",
+          total.settled && total.listed > 0 ? "bg-count-bg text-count-fg" : "bg-field text-muted-foreground")} text-figure`}>{waitingCountText(total)}</span>}
+      <span className={cn(muted, "max-compact:hidden")}>完整清单只在这里</span>
     </div>
     {/* The row the list puts first is the one that needs the reader first, so its title is the heavier one (the drawing's first row). A phone shows three rows until the rest is opened. */}
     {rows.length > 0 && <ul aria-label="等你处理的" data-waiting-list="" className={cn("m-0 flex list-none flex-col p-0", rows.length > 1 && "[&>li:first-child_[data-waiting-title]]:font-semibold",
       !open && "max-compact:[&>li:nth-child(n+4)]:hidden")}>{open ? rows : rows.slice(0, waitingRowLimit)}</ul>}
     {more > 0 && <p className="m-0 max-compact:hidden"><Button variant="ghost" size="compact" aria-expanded={open} onClick={() => setOpen(value => !value)} className="-ml-2" data-waiting-more="">{open ? "收起" : `还有 ${more} 项`}</Button></p>}
-    {rows.length > phoneRowLimit && <p className="m-0 compact:hidden"><Button variant="ghost" size="compact" aria-expanded={open} onClick={() => setOpen(value => !value)} className="-ml-2 text-primary" data-waiting-more-phone="">{open ? "收起" : `还有 ${rows.length - phoneRowLimit} 件`}</Button></p>}
+    {rows.length > phoneRowLimit && <p className="m-0 compact:hidden"><Button variant="ghost" size="compact" aria-expanded={open} onClick={() => setOpen(value => !value)} className="-ml-2 h-10 font-normal text-primary" data-waiting-more-phone="">{open ? "收起" : `还有 ${rows.length - phoneRowLimit} 件`}</Button></p>}
     {rows.length === 0 && total.reading && <p className={cn(muted, "m-0")} role="status">正在读取…</p>}
     {rows.length === 0 && total.settled && <div className="flex min-w-0 items-center gap-3.5 rounded-xl border border-dashed border-line-strong px-4 py-3.5 compact:px-[18px]" data-waiting-empty="">
       <Icon name="tray" size={44} filled={false} className="shrink-0 text-idle" />
@@ -304,6 +312,9 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
     {partial && <p className={cn(muted, "m-0")} role="status">等我使用的交付只读了前 {deliveries.data!.tasksRead} 项未关闭的任务，后面的还没有读到，不能说没有。</p>}
     {total.failed.length > 0 && <p className={cn(muted, "m-0")} role="status" data-waiting-failed="">有 {total.failed.length} 类没读到（{total.failed.join("、")}）：读取失败不代表没有事{rows.length ? "，上面只是读到的部分" : ""}。
       {total.stale.length > 0 && `其中${total.stale.join("、")}的行是上次读回的，当前待核对。`}{retry}</p>}
+    {/* Not in the drawing, kept under the list: where the to-do Tasks are (they are not part of this list); a phone also says here that the list is complete only here. */}
+    <p className={cn(muted, "m-0")} data-waiting-todo-line=""><span className="compact:hidden">完整清单只在这里。</span>待办任务另在
+      <a href={todoTasksHref(projectId)} className="rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" data-waiting-todo="">任务表格的待办</a>里。</p>
   </section></DayContext.Provider>;
 }
 
