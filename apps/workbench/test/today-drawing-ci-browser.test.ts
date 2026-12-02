@@ -63,11 +63,9 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     // The title line: 今天, the date, the weekday in 13px, and 重新读取 as the drawing's .btn (38px, 600). Nothing else.
     const header = page.locator(".project-overview > header");
     assert.equal((await style(header.locator(":scope > div > span").last(), "font-size")) ["font-size"], "13px");
-    // 重新读取 is the shared button at its default size, with nothing of its own: 38px, 600 and 14px to the sides once the shared default is the drawing's
-    // page-head button (package 1's #569); 36px, 500 and 16px before that. Any size the page wrote over it would be neither.
-    const reread = await style(page.locator("[data-today-reread]"), "font-weight", "box-shadow", "padding-left");
-    assert.ok([JSON.stringify([38, "600", "14px"]), JSON.stringify([36, "500", "16px"])].includes(JSON.stringify([reread.height, reread["font-weight"], reread["padding-left"]])),
-      `重新读取 is the shared default button (${reread.height}, ${reread["font-weight"]}, ${reread["padding-left"]})`);
+    // 重新读取 is the shared button at its default size, which is the drawing's page-head button (.btn): 38px, 14px type in 600, 14px to the sides.
+    const reread = await style(page.locator("[data-today-reread]"), "font-weight", "font-size", "box-shadow", "padding-left");
+    assert.deepEqual([reread.height, reread["font-size"], reread["font-weight"], reread["padding-left"]], [38, "14px", "600", "14px"]);
     assert.match(reread["box-shadow"], /inset/, "the button's top light (the drawing's .btn)");
     // Cards: the brief and the milestone card keep 16px corners and take the top light; 当前工作 (not drawn) is a card as the other pages draw theirs.
     for (const [selector, radius] of [["[data-brief-outline]", "16px"], ["[data-overview-stages]", "16px"], [".overview-current-work", "14px"]] as const) {
@@ -219,7 +217,7 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     assert.ok((await style(page.locator(".project-overview > header"))).width <= 1);
     assert.equal(await page.locator("[data-today-reread]").isVisible(), false);
     assert.equal(await page.locator("[data-today-footer] [data-today-reread-phone]").isVisible(), true);
-    assert.ok([36, 38].includes((await style(page.locator("[data-today-reread-phone]"))).height), "the shared default size, as tall as the page's other buttons");
+    assert.equal((await style(page.locator("[data-today-reread-phone]"))).height, 38, "the shared default size, as tall as the page's other buttons");
     assert.equal(await page.locator("[data-today-footer] [data-overview-latest-review]").isVisible(), true);
     // The brief card has no title line; its rows are 15px and 64px high; 读全文 is the card's last line.
     const brief = page.locator("[data-today-block=brief]");
