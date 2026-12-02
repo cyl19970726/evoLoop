@@ -98,12 +98,14 @@ test("Session message entry distinguishes saving, execution and manual handoff",
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
   await page.getByRole("heading", { name: "关闭自动回复的会话" }).waitFor();
-  // The composer's one destination line says what saving does (the old 读取范围 block above the conversation is gone since the one send model,
-  // 4c8d2cc5): with ordinary processing off, an idle agent is not "processed in order".
+  // The composer's one line above the box says what saving does (the old 读取范围 block is gone since the one send model, 4c8d2cc5), in the table
+  // of docs/frontend/pages/sessions.md: with ordinary processing off, our words first, then the service's own sentence; nothing anywhere says the
+  // message will be processed in order.
   const destination = page.locator("[data-destination]");
   await destination.waitFor();
-  assert.match(await destination.innerText(), /普通自动回复未启用.*不会启动此会话/);
-  assert.equal(await page.getByText("Enter 保存并按顺序处理", { exact: true }).count(), 1, "the composer says what Enter does here");
+  assert.equal((await destination.innerText()).trim(), "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。");
+  assert.equal(await page.locator("[data-composer-hints]").getByText("Enter 保存", { exact: true }).count(), 1, "the hint names the key only");
+  assert.doesNotMatch(await page.locator(".session-composer-host").innerText(), /按顺序处理/, "no line promises processing");
   const composer = page.getByRole("combobox", { name: "消息" });
   assert.equal(await composer.getAttribute("placeholder"), "发消息，/ 调用技能，@ 转给其他智能体");
   const composerBox = (await composer.boundingBox())!;
@@ -114,7 +116,8 @@ test("Session message entry distinguishes saving, execution and manual handoff",
   assert.equal(await page.locator(".session-composer-host").evaluate(element => getComputedStyle(element).position), "relative", "desktop composer stays in document flow below the activity feed");
   await fetch(`${base}/__fixture/update`);
   await page.getByRole("button", { name: "重新读取", exact: true }).click();
-  await destination.getByText(/不会启动此会话/).waitFor();
+  // The reread brings the service's new sentence: wait for it (the old one would pass before the reread came back).
+  await destination.getByText("它现在空闲。这条消息保存为待处理消息，不会自动处理。本次重读确认：普通自动回复仍未启用。", { exact: true }).waitFor();
   await composer.fill("保存后的消息详情");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await page.getByText(/活动暂不可读取：活动暂不可读/).waitFor();
@@ -127,20 +130,22 @@ test("Session message entry distinguishes saving, execution and manual handoff",
   await page.evaluate(([project, key]) => { location.hash = `/p/${project}/runtime?session=${encodeURIComponent(key)}`; }, [projectId, keys.legacy]);
   await page.getByRole("heading", { name: "旧版只读会话" }).waitFor();
   assert.equal(await page.getByText("保存后的消息详情", { exact: true }).count(), 0);
-  assert.match(await destination.innerText(), /暂不可核实.*不能预期自动回复/);
-  assert.equal(await page.getByText("当前身份只有读取权限。").count(), 1);
+  // Nothing can be sent: the line says that and why, once (no second paragraph repeats the reason).
+  assert.equal((await destination.innerText()).trim(), "现在不能在这里发消息。当前身份只有读取权限。");
+  assert.equal(await page.getByText(/当前身份只有读取权限/).count(), 1);
   assert.equal(await page.getByRole("combobox", { name: "消息" }).isDisabled(), true, "a read-only agent cannot be written to");
 
   await page.evaluate(([project, key]) => { location.hash = `/p/${project}/runtime?session=${encodeURIComponent(key)}`; }, [projectId, keys.manual]);
   await page.getByRole("heading", { name: "外部会话" }).waitFor();
-  assert.match(await destination.innerText(), /外部智能体.*需要人工转交.*不会自动处理/);
+  assert.equal((await destination.innerText()).trim(), "这是外部智能体：消息只保存，需要人工转交，不会自动处理。");
   assert.equal(await page.getByText("Enter 保存，保存后需人工转交", { exact: true }).count(), 1);
   assert.equal(await page.getByRole("combobox", { name: "消息" }).isDisabled(), false);
 
   await page.evaluate(([project, key]) => { location.hash = `/p/${project}/runtime?session=${encodeURIComponent(key)}`; }, [projectId, keys.revoked]);
   await page.getByRole("heading", { name: "已撤销外部会话" }).waitFor();
-  assert.match(await destination.innerText(), /外部智能体/);
-  assert.equal(await page.getByText("外部连接已撤销。", { exact: true }).count(), 1);
+  // A revoked link cannot even save: the line says so, with the reason, and does not offer 只保存.
+  assert.equal((await destination.innerText()).trim(), "现在不能向这个外部智能体保存或转交消息。外部连接已撤销。");
+  assert.doesNotMatch(await page.locator(".session-composer-host").innerText(), /只保存/);
   assert.equal(await page.getByRole("combobox", { name: "消息" }).isDisabled(), true);
 });
 

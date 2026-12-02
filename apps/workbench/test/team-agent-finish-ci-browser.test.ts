@@ -272,6 +272,60 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(await shown(wrap), 1, "and it stays up while the keyboard moves along the row");
   });
 
+  // What the composer says will happen to a message, row by row of the table in docs/frontend/pages/sessions.md (发消息前的说明): the service's
+  // ordinary-execution state is answered here by intercepting the agent's snapshot; nothing on the composer promises processing.
+  await t.test("the composer's lines follow the table in sessions.md, and none promises more than the service says", async () => {
+    const grant = "配置准入已核对；执行前仍需核对原生完整执行配置、Task 答复顺序与持久占用。保存消息不保证回复。";
+    const idle: Array<[string, { state: string; reason: string } | null, string]> = [
+      ["执行前待核验", { state: "unverified", reason: grant }, `它现在空闲。这条消息保存为待处理消息，不保证回复。${grant}`],
+      ["普通自动回复未启用", { state: "disabled", reason: "普通自动回复未启用；保存后当前不会启动此会话。" }, "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。"],
+      ["受限", { state: "blocked", reason: "当前发送人与接收会话没有完整的精确授权。" }, "它现在空闲。这条消息保存为待处理消息，现在不能预期自动处理。当前发送人与接收会话没有完整的精确授权。"],
+      ["旧服务没给状态", null, "它现在空闲。这条消息保存为待处理消息，不能预期回复。服务没有给出普通回复的执行状态。"],
+    ];
+    for (const [name, execution, above] of [...idle, ["运行时能直接开始一轮", { state: "unverified", reason: grant }, "它现在空闲：这条消息会马上开始新的一轮。"]] as typeof idle) {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+      await context.clock.setFixedTime(NOW);
+      const page = await context.newPage();
+      // Whether Enter starts a turn at once is the runtime's own answer, read after the page: answered here so the line settles on one row.
+      const starts = name === "运行时能直接开始一轮";
+      let capabilityReads = 0;
+      await page.route(/\/direct-input-capability$/, (route: Browserless) => { capabilityReads++; return route.fulfill({ status: 200, contentType: "application/json",
+        body: JSON.stringify(starts ? { available: true, mode: "start", expectedTurnId: null, reasonCode: "READY_TO_START", observedAt: new Date(NOW).toISOString() }
+          : { available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_GRANT_MISSING", observedAt: new Date(NOW).toISOString() }) }); });
+      await page.route(/\/session-work\/owned%3A[^/?]+(\?.*)?$/, async (route: Browserless) => {
+        const response = await route.fetch(); const body = await response.json();
+        if (body?.session?.capabilities) {
+          if (execution) body.session.capabilities.ordinaryExecution = { ...execution, reasonCode: "TEST", observedAt: new Date(NOW).toISOString() };
+          else delete body.session.capabilities.ordinaryExecution;
+        }
+        await route.fulfill({ response, json: body });
+      });
+      await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("docs"))}`);
+      await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+      const host = page.locator(".session-composer-host");
+      await page.waitForFunction(() => true); for (let i = 0; i < 100 && !capabilityReads; i++) await page.waitForTimeout(50);
+      await host.locator("[data-destination]").getByText(above, { exact: true }).waitFor();
+      assert.equal(await host.locator("[data-composer-meta]").count(), 0, `${name}: nothing under the box while idle`);
+      assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, `${name}: no line promises processing`);
+      assert.equal(await host.locator("[data-composer-hints]").getByText(starts ? "Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息" : "Enter 保存", { exact: true }).count(), 1,
+        `${name}: the hint names the keys only`);
+      await context.close();
+    }
+    // Running, and its turn cannot be stopped from here (the live state is not read: no live round in the fixture for this part): the reason stays
+    // under the box, unfocused.
+    delete process.env.FIXTURE_ACTIVE_ROUND;
+    t.after(() => { process.env.FIXTURE_ACTIVE_ROUND = "1"; });
+    const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+    t.after(() => context.close());
+    const host = page.locator(".session-composer-host");
+    await host.locator("[data-composer-meta]").getByText("这一轮的实时状态未读回，暂不能从这里停止", { exact: true }).waitFor();
+    assert.equal(await host.locator("[data-composer-meta]").evaluate((el: HTMLElement) => getComputedStyle(el).position !== "absolute" && Number(getComputedStyle(el).opacity) === 1), true, "always shown, in place");
+    assert.match(await host.locator("[data-destination]").innerText(), /^它正在(工作|做任务「[^」]+」)。这条消息只能排在这一轮之后，不保证回复。配置准入已核对/);
+    assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, "no line promises processing while it works either");
+    assert.deepEqual(errors, []);
+    process.env.FIXTURE_ACTIVE_ROUND = "1";
+  });
+
   await t.test("统筹安排", async () => {
     let held = null as (() => void) | null, holding = false;
     const { page, context, errors } = await open(`/p/${projectId}/arrangement`);

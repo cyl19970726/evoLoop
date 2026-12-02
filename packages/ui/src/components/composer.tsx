@@ -97,8 +97,8 @@ export interface ComposerProps {
   meta?: React.ReactNode | undefined;
   /**
    * Plain hints (the model, context use, keys) for a page whose drawing has no line under the box: from 760px wide they take no room (laid over the
-   * space below the composer) and show while the composer holds the focus, so showing them never moves a button under a click; a screen reader reads
-   * them in place. Narrower, they stay in the flow.
+   * space below the composer) and show while the composer holds the focus, so showing them never moves a button under a click. Narrower (a phone,
+   * with no Esc key and little height) they are not shown. A screen reader reads them in place either way.
    */
   hints?: React.ReactNode | undefined;
   disabled?: boolean | undefined;
@@ -370,7 +370,7 @@ export function Composer({
         </div>
       </div>
       {meta && <div data-composer-meta="" className="flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground">{meta}</div>}
-      {hints && <div data-composer-hints="" className="flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground compact:absolute compact:inset-x-0 compact:top-full compact:flex-nowrap compact:overflow-hidden compact:pt-1 compact:opacity-0 compact:group-focus-within/composer-box:opacity-100">{hints}</div>}
+      {hints && <div data-composer-hints="" className="max-compact:sr-only flex flex-wrap justify-center gap-x-3.5 gap-y-1 text-caption text-muted-foreground compact:absolute compact:inset-x-0 compact:top-full compact:flex-nowrap compact:overflow-hidden compact:pt-1 compact:opacity-0 compact:group-focus-within/composer-box:opacity-100">{hints}</div>}
     </div>
   );
 }
