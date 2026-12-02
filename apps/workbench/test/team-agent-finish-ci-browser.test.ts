@@ -68,6 +68,11 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     });
     assert.equal(column.gap, "18px");
     assert.ok(column.left <= 1 && column.right <= 721, `the entries stand in the first 720px of the column, from its left (${JSON.stringify(column)})`);
+    // The right column is the drawing's 340, so at 1440 the conversation is the drawing's 365–1068.
+    assert.equal(Math.round((await page.locator("aside[aria-label=右栏]").boundingBox())?.width ?? 0), 340, "the agent page's right column is 340 wide");
+    const span = await timeline.evaluate((el: HTMLElement) => { const boxes = [...el.querySelectorAll<HTMLElement>("[data-workspace-entry]")].map(entry => entry.getBoundingClientRect()).filter(rect => rect.width > 0);
+      return [Math.round(Math.min(...boxes.map(rect => rect.left))), Math.round(Math.max(...boxes.map(rect => rect.right)))]; });
+    assert.deepEqual(span, [365, 1068], "the conversation spans the drawing's 365–1068");
 
     // A reply's quiet line (who, when, 查看来源) takes no room and shows on hover.
     const reply = timeline.locator('[data-workspace-entry="answer-active"]');
@@ -199,6 +204,16 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const rows = main.locator("[data-agent-row]");
     await rows.first().waitFor();
     await main.locator("[data-team-card=usage] [data-usage-figure]").waitFor();
+
+    // The shared frame pieces as the drawing draws them: a 300px right column, the cards' 14px corners, the 12px track with its 9px chosen segment,
+    // the 26px figure of today's use and the 18px dates of the milestones.
+    assert.equal(Math.round((await page.locator("aside[aria-label=右栏]").boundingBox())?.width ?? 0), 300, "统筹安排's right column is 300 wide");
+    assert.deepEqual(await main.locator("[data-team-card]").evaluateAll((cards: HTMLElement[]) => cards.map(card => getComputedStyle(card).borderTopLeftRadius)), ["14px", "14px"]);
+    const track = page.getByRole("tablist", { name: "统筹安排的视图" });
+    assert.equal(await track.evaluate((el: HTMLElement) => getComputedStyle(el).borderTopLeftRadius), "12px");
+    assert.equal(await track.getByRole("tab", { selected: true }).evaluate((el: HTMLElement) => `${getComputedStyle(el).borderTopLeftRadius} ${getComputedStyle(el).fontWeight} ${Math.round(el.getBoundingClientRect().width)}`), "9px 600 84");
+    assert.equal(await main.locator("[data-usage-figure]").evaluate((el: HTMLElement) => getComputedStyle(el).fontSize), "26px");
+    assert.deepEqual(await page.locator("[data-near-milestone] a > span:first-child").evaluateAll((dates: HTMLElement[]) => [...new Set(dates.map(date => getComputedStyle(date).fontSize))]), ["18px"]);
 
     // The business table's columns are the drawing's: 196, the rest, 150, 80 and 84.
     const head = main.locator("[data-business-head]");

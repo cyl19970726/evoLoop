@@ -557,11 +557,12 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   // The right column (docs/frontend/pages/sessions.md 右栏, the drawing's 智能体信息): the 动态 / 资料库 switch and 重新读取; who
   // this agent is; under 动态 what it does now and next, its context and today's use, its trial and its latest deliveries; under
   // 资料库 what it may use (the duty and what its runtime loads) and everything it delivered. Closing it opens under the identity block, on either tab. Below the cards, for both: what it runs on, and details and sources.
-  const facts = <ContextPanelContent>
+  // The drawing's AgentE column is 340px wide.
+  const facts = <ContextPanelContent defaultWidth={340}>
     <Tabs value={panelTab} onValueChange={value => showPanelTab(value as PanelTab)} className="session-panel flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 items-center gap-1.5">
-        <TabsList aria-label="动态与资料库" className="grid min-w-0 flex-1 grid-cols-2 gap-1 rounded-lg bg-raised p-1">
-          <TabsTrigger value="activity" className="h-8 w-full">动态</TabsTrigger><TabsTrigger value="results" className="h-8 w-full">资料库</TabsTrigger>
+        <TabsList aria-label="动态与资料库" className="min-w-0 flex-1">
+          <TabsTrigger value="activity">动态</TabsTrigger><TabsTrigger value="results">资料库</TabsTrigger>
         </TabsList>
         {/* Its own name, so it is not confused with the header's 重新读取 when both are on screen. */}
         <IconButton label="重新读取智能体信息" icon={<Icon name="refresh" size={20} spin={snapshotRead.isFetching} />} onClick={reread} disabled={snapshotRead.isFetching && !snapshotRead.isRefetching} />

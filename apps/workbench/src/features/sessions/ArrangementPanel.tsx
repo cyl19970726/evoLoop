@@ -83,7 +83,8 @@ export function ArrangementPanel({ projectId, board, reads, from, directoryCompl
   const near = milestones.state === "ready" ? milestones.rows.slice(0, 3) : [];
   const avatar = (row: Arrangement["rows"][number], size: number) => { const look = agentLook(row.session, duties.toneOf);
     return <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(status.statusOf(row.session).kind)} ground="card" size={size} />; };
-  return <ContextPanelContent>
+  // The drawing's TeamE column is 300px wide.
+  return <ContextPanelContent defaultWidth={300}>
     <div className="arrangement-panel flex flex-col gap-3">
       {reads.stale && <Notice tone="waiting" title={staleLabel}>重新读取失败，下面沿用上次读回的记录。</Notice>}
       <Box title="冲突与风险" icon="warning" count={tasksShown ? listed : undefined}>
@@ -102,8 +103,8 @@ export function ArrangementPanel({ projectId, board, reads, from, directoryCompl
       <Box title="快到期的里程碑" icon="flag">
         {milestones.state === "loading" ? text("正在读取里程碑。") : milestones.state === "failed" ? text(`里程碑没有读到（${milestones.error}），不代表没有。`)
           : near.length ? <ul className="m-0 flex list-none flex-col p-0">{near.map(row => <li key={row.id} data-near-milestone="">
-            <a href={milestoneDetailHref(projectId, row.id)} className="flex min-h-[46px] min-w-0 items-center gap-2.5 rounded-lg py-1 outline-none hover:bg-selected focus-visible:shadow-[var(--focus-ring)]">
-              <span className="w-12 shrink-0 font-numeric text-heading font-semibold leading-(--leading-tight) tabular-nums text-foreground" title={row.date.title}>{row.date.text}</span>
+            <a href={milestoneDetailHref(projectId, row.id)} className="flex min-h-[46px] min-w-0 items-center gap-2.5 rounded-row py-1 outline-none hover:bg-selected focus-visible:shadow-[var(--focus-ring)]">
+              <span className="w-12 shrink-0 font-numeric text-date font-semibold leading-(--leading-tight) tabular-nums text-foreground" title={row.date.title}>{row.date.text}</span>
               <span className="min-w-0 flex-1 text-label text-foreground [overflow-wrap:anywhere]">{row.name}</span>
               <span className={cn("shrink-0 whitespace-nowrap text-caption", row.when.chip?.overdue ? "text-warning" : "text-muted-foreground")}>{row.when.text.replace(/^还有 /, "")}</span>
             </a></li>)}</ul>

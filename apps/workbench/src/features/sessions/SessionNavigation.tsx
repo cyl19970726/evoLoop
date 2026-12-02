@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AgentAvatar, AvatarPlaceholder, Button, Icon, IconButton, Sheet, SheetContent, SheetDescription, SheetTitle, cn } from "@evoloop/ui";
+import { AgentAvatar, AvatarPlaceholder, Button, Icon, IconButton, Sheet, SheetContent, SheetDescription, SheetTitle, cn, railGroupTitle } from "@evoloop/ui";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import { href } from "../../shared/ui/shared";
 import { withReturn, type ReturnFrom } from "../../shared/returnLink";
@@ -119,8 +119,8 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     return <p role="alert" className="session-nav-error px-3 py-2 text-small text-destructive">智能体目录暂不可读取：{message}。<Button variant="link" className="ml-1" onClick={() => setRetries(value => ({ ...value, [membership]: value[membership] + 1 }))}>重试</Button></p>;
   }
   const muted = (text: string) => <p className="session-nav-muted px-3 py-1.5 text-small text-muted-foreground">{text}</p>;
-  // A group's caption is its name, as the drawing writes it (12px, 10px in, 10px above); how many it holds is the caption's title.
-  const groupLabel = (text: string, count?: number, tools?: ReactNode) => <span className="flex min-h-[31px] items-end gap-1 px-2.5 pb-0.5 pt-2.5 text-caption text-muted-foreground" data-count={count}>
+  // A group's caption is its name, as the drawing writes it (the shared rail group title: 12px, 10px in, 10px above); how many it holds is the caption's title.
+  const groupLabel = (text: string, count?: number, tools?: ReactNode) => <span className={cn(railGroupTitle, "flex min-h-[31px] items-end gap-1")} data-count={count}>
     <span className="min-w-0 flex-1" data-nav-caption="" title={count === undefined ? undefined : `${count} 个`}>{text}</span>{tools}</span>;
   // What the drawing does not draw stays, as two small icon buttons at the right end of the first group's caption: search, and 连接或建立智能体.
   // The search field opens under the caption when asked for, and stays open while it holds a query.

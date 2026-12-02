@@ -1,14 +1,14 @@
 // The small pieces 统筹安排's centre and right column share: a task line, a queued line, the three groups of one agent's work, and the card surface.
 import type { ReactNode } from "react";
-import { cn } from "@evoloop/ui";
+import { cardSurface, cn } from "@evoloop/ui";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { withReturn, type ReturnFrom } from "../../shared/returnLink";
 import { href } from "../../shared/ui/shared";
 import type { Arrangement, ArrangementRow, QueuedWork } from "./arrangementModel";
 import { boardPhaseText, directoryWorkCaption, type ReadState } from "./arrangementPresentation";
 
-/** A card of the team pages (the drawing's .box): 14px corners, one line, a faint highlight along the top, no shadow (docs/frontend/visual-language-design.md 表面). */
-export const box = "flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-raised p-3.5 shadow-[inset_0_1px_0_rgb(255_255_255/0.04)]";
+/** A card of the team pages (the drawing's .box): the shared card surface (14px corners, one line, a faint light along the top in dark). */
+export const box = cn(cardSurface, "flex min-w-0 flex-col gap-2.5 p-3.5");
 export const boxHeading = "m-0 flex min-w-0 items-center gap-1.5 text-label font-semibold text-text-secondary";
 export const sectionHeading = "m-0 text-figure font-semibold text-foreground";
 export const muted = "text-caption text-muted-foreground";

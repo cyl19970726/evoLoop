@@ -2,7 +2,7 @@
 // as three fixed positions, and the business layer as one table with a row per agent. Each figure is a reading the page made: a part that was not read is
 // drawn dashed and said in words.
 import { useEffect, useState, type ReactNode } from "react";
-import { AgentAvatar, AvatarPlaceholder, Button, Chip, Icon, IconButton, Meter, StackedBar, cn, toneColor, type IconName, type Tone } from "@evoloop/ui";
+import { AgentAvatar, AvatarPlaceholder, Button, Chip, Icon, IconButton, Meter, StackedBar, cardSurface, cn, toneColor, type IconName, type Tone } from "@evoloop/ui";
 import type { UsageOverview } from "@evoloop/contracts";
 import type { ObservedSession, SessionDirectory } from "@evoloop/contracts/session-observation";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
@@ -65,7 +65,7 @@ export function NowCards({ projectId, sessions, status, duties, usage, attention
         <p className="m-0 text-small text-text-secondary" role="status">用量这次没有读到（{usage.error}）。读取失败不代表没有用量。</p>
       </> : !card ? <p className={cn(muted, "m-0")} role="status">正在读取用量…</p> : <>
         <p className="m-0 flex flex-wrap items-baseline gap-x-1" {...(card.exact ? { title: card.exact } : {})}>
-          {card.figure !== null && <span className="font-numeric text-title font-semibold leading-(--leading-tight) tabular-nums text-foreground" data-usage-figure="">{card.figure}</span>}
+          {card.figure !== null && <span className="font-numeric text-figure-large font-semibold leading-(--leading-tight) tabular-nums text-foreground" data-usage-figure="">{card.figure}</span>}
           <span className={cn("text-small", card.state === "exhausted" ? "text-destructive" : card.state === "warning" ? "text-warning" : "text-text-secondary")}>{card.after}</span>
         </p>
         <StackedBar segments={usageSegments(shares, card.used)} total={card.total ?? undefined} label="各智能体今天的用量（输入令牌）" />
@@ -105,7 +105,8 @@ interface LayerProps {
 }
 
 function Slot({ empty = false, children }: { empty?: boolean; children: ReactNode }) {
-  return <li className={cn("@container flex min-w-0 flex-col gap-2 rounded-lg border p-3.5", empty ? "border-dashed border-line-strong" : "border-border bg-raised shadow-[inset_0_1px_0_rgb(255_255_255/0.04)]")}
+  // A held position is the shared card; an empty one is its dashed outline on the panel.
+  return <li className={cn("@container flex min-w-0 flex-col gap-2 p-3.5", empty ? "rounded-lg border border-dashed border-line-strong" : cardSurface)}
     data-system-slot={empty ? "empty" : "held"}>{children}</li>;
 }
 
@@ -131,13 +132,12 @@ function HeldSlot({ row, leader, ...props }: LayerProps & { row: ArrangementRow;
   const role = session.roles[0];
   const line = doingLine(row, kind, tasks === "ready" || tasks === "stale");
   const held = heldCount(row, tasks);
-  // Class strings with text-figure are joined without cn: its tailwind-merge list does not know that size yet and would drop it beside a text colour.
   // The drawing's card: avatar, name and the state chip on one line, the duty's purpose, one quiet line of what it does now. What the drawing does not
   // draw stays as two small icon buttons at the end of the first line: 与 Leader 对话 (the conversation itself) and the card's work detail.
   return <Slot>
     <span className="flex min-w-0 items-center gap-2.5">
       <AgentAvatar glyph={look.glyph} tone={look.tone} shape="square" presence={presenceOf(kind)} ground="card" size={36} />
-      <a href={sessionHref(projectId, session.key, from)} className={`${link} min-w-0 flex-1 truncate text-figure font-semibold text-foreground`}
+      <a href={sessionHref(projectId, session.key, from)} className={cn(link, "min-w-0 flex-1 truncate text-figure font-semibold text-foreground")}
         title={role && role.title !== name ? `${name}（${role.title}）` : name}>{name}{role && role.title !== name && <span className="sr-only">，{role.title}</span>}</a>
       <StateChip session={session} status={status} />
       <span className="-my-1 -mr-1.5 flex shrink-0 items-center">
@@ -200,7 +200,7 @@ function UsageCell({ tokens, most, name, unread }: { tokens: number | null; most
   const said = unread ?? (tokens === null ? "今天没有用量记录" : `今天用了 ${tokenFullText(tokens)}（输入）`);
   return <span className="flex min-w-0 items-center gap-2" title={said} data-usage-cell="">
     <Meter thin className="min-w-0 flex-1" percent={tokens === null ? null : most > 0 ? (tokens / most) * 100 : 0} label={`${name}：${said}`} />
-    <span className={`w-[30px] shrink-0 text-right font-numeric text-figure font-medium tabular-nums ${tokens === null ? "text-muted-foreground" : "text-foreground"}`} aria-hidden="true">{tokens === null ? "—" : wanFigure(tokens)}</span>
+    <span className={cn("w-[30px] shrink-0 text-right font-numeric text-figure font-medium tabular-nums", tokens === null ? "text-muted-foreground" : "text-foreground")} aria-hidden="true">{tokens === null ? "—" : wanFigure(tokens)}</span>
   </span>;
 }
 
@@ -223,7 +223,7 @@ function BusinessRow({ row, usage, most, all, ...props }: LayerProps & { row: Ar
   // On a wide table the row is the drawing's one line; its detail toggle (not drawn) sits just past the row's end and shows while the row is hovered or
   // holds the focus, and always where there is no hover (a touch screen). On a narrow one the row stacks and the toggle has its own line.
   return <li className="arrangement-row group/row relative min-w-0 border-t border-border first:border-t-0" data-agent-row={session.key}>
-    <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-2.5 @2xl:min-h-[54px] @2xl:gap-x-3.5 @2xl:rounded-md @2xl:py-1.5 @2xl:hover:bg-selected", columns)}>
+    <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-2.5 @2xl:min-h-[54px] @2xl:gap-x-3.5 @2xl:rounded-row @2xl:py-1.5 @2xl:hover:bg-selected", columns)}>
       <span className="flex min-w-0 items-center gap-2.5">
         <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(kind)} ground="panel" size={28} />
         <span className="flex min-w-0 flex-col">
