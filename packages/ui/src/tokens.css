@@ -77,7 +77,6 @@
   --surface-muted: #f7f7f6;
   --surface-field: #f2f2f1;
   --surface-selected: #ececea;
-  --tab-track: transparent;
 
   /* Colour: text */
   --text: #171717;
@@ -183,6 +182,7 @@
   --control-height-compact: 30px;
   --rail-width: 68px;
   --sidebar-width: 264px;
+  --sidebar-width-work: 284px; /* 工作's inner rail is 20px wider, as WorkE draws it (the task list needs the room) */
   --reading-width: 680px;
 
   /* Radius (DEC-058): containers 14 to 16, controls and rows 10, tags 7; circles are for avatars, status dots and the send button */
@@ -246,7 +246,6 @@
   --surface-muted: #141923;
   --surface-field: #171c27;
   --surface-selected: #1f2633;
-  --tab-track: transparent;
 
   --text: #eceff4;
   --text-secondary: #b5bcc8;
