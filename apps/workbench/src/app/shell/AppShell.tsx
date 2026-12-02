@@ -147,7 +147,9 @@ export function AppShell(props: AppShellProps) {
   const railProps = { ...props, space, sessionState, onSessionState: updateSessionState, onNavigate: afterNavigate, compact };
 
   return <ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space}>
-    <div className="min-h-dvh bg-sunken text-foreground">
+    {/* On a phone there is no shell to see round the work panel: the page is one ground from the top bar to the tab bar, so a page shorter than
+        the screen does not end in a band of the shell colour below its content. */}
+    <div className="min-h-dvh bg-sunken text-foreground max-compact:bg-background">
       <div data-ui=""><a href="#workspace-main" onClick={event => { event.preventDefault(); document.getElementById("workspace-main")?.focus(); }}
         className="sr-only z-50 focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:rounded-md focus:bg-raised focus:px-3 focus:py-2 focus:shadow-md">跳到内容</a></div>
       {import.meta.env.DEV && <div data-ui="" role="status" className="fixed bottom-3 right-3 z-40 rounded-md bg-warning-soft px-3 py-1 text-caption text-warning compact:bottom-3 max-compact:bottom-20">
@@ -286,7 +288,12 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
         <SessionNavigation key={`${props.actor}:${projectId}`} token={props.token} projectId={projectId} selectedId={selectedSession}
           onNavigate={props.onNavigate} state={props.sessionState} onState={props.onSessionState} />
       </div>
-      : <nav data-ui="" aria-label={space === "today" ? "今天与简报" : `${spaceLabels[space]}分区`} className={scrolls}>
+      // 今天's list ends above 团队现在. When it is longer than the rail (目标与里程碑 adds the goal tree) it would be cut flush against the
+      // card, a row of text touching its edge: its last 24px fade out instead, with as much room at its end, so scrolled to the bottom the last
+      // row is clear of the fade; a row brought in by the keyboard (Tab) stops the same 24px above the foot (scroll-padding), so its focus ring is
+      // not faded either. A list that fits ends well above the card and shows no change.
+      : <nav data-ui="" aria-label={space === "today" ? "今天与简报" : `${spaceLabels[space]}分区`} data-rail-list=""
+        className={cn(scrolls, space === "today" && !inDrawer && "scroll-pb-6 pb-6 [mask-image:linear-gradient(to_bottom,#000_calc(100%-24px),transparent)]")}>
         {/* The 今天 row carries no count (inventory A9): the badge on 今天 in the outer rail says it on every page. */}
         {space === "today" ? <TodayRail projectId={projectId} onToday={spaceOf(route) === "today"} onNavigate={props.onNavigate} /> : sections}
         {(inDrawer || !compact) && <ContextRailSlot className="mt-3 empty:hidden" onNavigate={props.onNavigate} />}
