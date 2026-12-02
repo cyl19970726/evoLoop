@@ -19,6 +19,8 @@ const capability = { available: true, reason: null };
 const unavailable = { available: false, reason: "当前不可用" };
 // The same standing as the role records (team.mjs): 独立验收 and 体验设计 are on trial.
 const observedRole = key => ({ ...roles[key], state: key === "verify" || key === "design" ? "trial" : "active" });
+// FIXTURE_TWO_DUTIES=1: 前端实现 also holds 文档整理, so the agent page has two duties whose materials it lists (inventory B30). Off, nothing changes.
+const extraDuties = name => process.env.FIXTURE_TWO_DUTIES === "1" && name === "dev" ? [observedRole("docs")] : [];
 
 // Three kinds of agent for the right column: 前端实现 runs a Task, 文档整理 is idle with two Tasks in its line, 设计走查 is idle.
 const currentTaskOf = {
@@ -40,7 +42,7 @@ export function observedSession(name) {
       membership: "current", tenure: name === "lead" || name === "verify" ? "resident" : "temporary", actorId, reason: "建立智能体", updatedAt: ago(60 * 24 * 5) },
     identity: { projectId, target: { kind: "owned", sessionId: a.sessionId }, version: 1, color: a.color, mark: a.mark,
       actorId, reason: "建立时选定", updatedAt: ago(60 * 24 * 5) },
-    kind: "owned", roles: [observedRole(a.role)], membership: "current", membershipReason: "verified", runtime: { provider: "codex", model: "gpt-6-sol" }, runtimeState: "ready",
+    kind: "owned", roles: [observedRole(a.role), ...extraDuties(name)], membership: "current", membershipReason: "verified", runtime: { provider: "codex", model: "gpt-6-sol" }, runtimeState: "ready",
     // 设计走查 asked the reader a question that is still open: the one agent that 等你.
     busy: a.busy, awaitingReader: name === "design", currentTask: task ? observedTask(task) : null,
     latestBusinessRun: name === "dev" ? { id: runIdOf(tasks.t2), taskId: tasks.t2.id, state: "running", updatedAt: ago(3),

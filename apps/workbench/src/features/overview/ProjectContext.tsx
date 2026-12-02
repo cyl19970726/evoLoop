@@ -5,6 +5,7 @@ import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-ind
 import { api, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { date } from "../../shared/ui/shared";
+import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import { appendLeaderWorkPage, loadLeaderWorkStatuses } from "../../shared/leaderWorkLoad";
 import type { WorkTaskStatus } from "../../shared/workStatusPresentation";
 import { readOutcome, type ProjectOutcome } from "./contextPresentation";
@@ -22,7 +23,12 @@ interface ContextSnapshot {
   goalObservedAt?: string; workObservedAt?: string; useObservedAt?: string;
   retainedGoals?: boolean; retainedWork?: boolean; retainedUse?: boolean;
 }
-export function ProjectContext({ context, receipts, refresh, active, onReading, flowGlance }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; onReading?: (reading: boolean) => void; flowGlance?: React.ReactNode }) {
+export function ProjectContext({ context, receipts, refresh, active, onReading, flowGlance, footer }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; onReading?: (reading: boolean) => void; flowGlance?: React.ReactNode;
+  /** The page's own line about when it was read, set under the line about the goals and evidence. */
+  footer?: React.ReactNode }) {
+  // The phone drawing (MobileE) goes from 等你处理的 straight to 里程碑: there 结果是否有效 comes after the table. Placed in the document, not moved by CSS,
+  // so reading order and screen order stay one.
+  const phone = !useMediaQuery("(min-width: 760px)");
   const { token, projectId } = context;
   const actorId = context.principal.actorId;
   const scope = `${projectId}:${token}`;
@@ -124,16 +130,23 @@ export function ProjectContext({ context, receipts, refresh, active, onReading, 
   const now = Date.now();
   const stalled = value ? stalledTasks(value.rows, now) : [];
   const outcomeState = !value ? "reading" as const : (value.workProblem || value.useFailures) && !value.outcomes.length ? "failed" as const : "ready" as const;
-  return <section data-ui="" className="project-context flex flex-col gap-5 compact:gap-6" aria-label="今天：简报、等你处理的、结果与里程碑" aria-busy={reading}>
+  const outcome = <>
+    <OutcomeBlock projectId={projectId} outcomes={value?.outcomes ?? []} state={outcomeState} />
+    {value?.retainedUse && <p className={problem}>结果是否有效显示的是上次核对的反馈，读于 {value.useObservedAt ? date(value.useObservedAt) : "上次读取"}；本次尚未确认它仍是当前交付。</p>}
+  </>;
+  return <section data-ui="" className="project-context flex flex-col gap-3.5 compact:gap-6.5" aria-label="今天：简报、等你处理的、结果与里程碑" aria-busy={reading}>
     <TodayBrief projectId={projectId} active={active} />
     <WaitingList context={context} enabled={active && !!actorId} receipts={receipts} />
     <StalledList projectId={projectId} stalled={stalled} failed={!!value?.workProblem && !value.rows.length} />
-    <OutcomeBlock projectId={projectId} outcomes={value?.outcomes ?? []} state={outcomeState} />
-    {value?.retainedUse && <p className={problem}>结果是否有效显示的是上次核对的反馈，读于 {value.useObservedAt ? date(value.useObservedAt) : "上次读取"}；本次尚未确认它仍是当前交付。</p>}
+    {!phone && outcome}
     <MilestoneBoard projectId={projectId} active={active} goals={value ? value.goals : null} goalsComplete={value?.goalsComplete} goalProblem={value?.goalProblem || undefined} deliverables={deliverables} />
     {value?.goalProblem && <div className={problem} role="status">目标与里程碑读取未完成，已读工作仍可查看。<details><summary className="cursor-pointer">读取原因</summary>{value.goalProblem}</details></div>}
     {value?.retainedGoals && <p className={problem}>目标保留上次读回的，读于 {value.goalObservedAt ? date(value.goalObservedAt) : "上次读取"}，本次未能确认最新状态。</p>}
+    {phone && outcome}
     <OrganisationLine projectId={projectId} parts={value ? organisationParts(value.counts, longestStall(value.rows, now)) : null} text={value ? organisationText(value.counts, longestStall(value.rows, now)) : "组织自己在处理：正在读取"}>{flowGlance}</OrganisationLine>
-    <p className={muted}>{value ? `目标与证据读于 ${date(value.observedAt)}${reading ? " · 正在重新核对" : ""}` : "目标与使用证据尚未读回"}。各来源分别读取，完整依据在原对象中查阅。</p>
+    <div className="flex flex-col gap-1">
+      <p className={muted}>{value ? `目标与证据读于 ${date(value.observedAt)}${reading ? " · 正在重新核对" : ""}` : "目标与使用证据尚未读回"}。各来源分别读取，完整依据在原对象中查阅。</p>
+      {footer}
+    </div>
   </section>;
 }

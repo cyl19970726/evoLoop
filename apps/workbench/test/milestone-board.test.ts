@@ -93,7 +93,7 @@ test("no two labels on the axis run into each other: the cases the review named,
   const a = milestoneAxis(overdue, boardRows(overdue).main)!;
   assert.ok(keepsApart(written(a), LABEL_GAP.wide) && keepsApart(written(a, true), LABEL_GAP.compact));
   assert.equal(a.compactMarks[0]!.hideLabel, true, "on the phone the current date next to 今天 gives way");
-  assert.match(a.label, /12-02（当前）/, "the spoken name still says the current date that gave way on the axis");
+  assert.equal(a.label, "时间线：今天 12-03；3 个里程碑分别在 12-02（当前）、12-09、12-23 到期", "the spoken name still says the current date that gave way on the axis");
   // On the phone the current and the last one a day apart: the last one gives way.
   const close = projection([stage("x", { dueOn: "2026-12-15" }), stage("y", { dueOn: "2026-12-16" })], { currentStageId: "x" });
   const b = milestoneAxis(close, boardRows(close).main)!;
@@ -130,8 +130,9 @@ test("the goal line: the current milestone's goal, the only goal of a list read 
   assert.deepEqual(goalLine({ goals: [{ id: "g1" }], complete: false, problem: true }, null), { goalId: null, note: "目标：只读到 1 个，没有读全", partial: true });
   // The current milestone's goal is among those read: shown, with the note that the list is partial.
   assert.deepEqual(goalLine({ goals: [{ id: "g1" }], complete: false, problem: true }, "g1"), { goalId: "g1", note: "", partial: true });
-  // A problem with the stages read alongside does not hide goals read whole.
+  // A problem with the stages read alongside does not hide goals read whole, and an empty list read whole is "none registered", not "not read".
   assert.equal(goalLine({ goals: [{ id: "g1" }], complete: true, problem: true }, null).goalId, "g1");
+  assert.deepEqual(goalLine({ goals: [], complete: true, problem: true }, null), { goalId: null, note: "目标还没有登记", partial: false });
 });
 
 test("the axis starts at a past-due milestone, leaves out reviewed and undated ones, and is not drawn when there is nothing to place", () => {

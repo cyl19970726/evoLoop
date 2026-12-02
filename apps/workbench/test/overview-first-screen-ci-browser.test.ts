@@ -172,7 +172,8 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
       assert.equal(await waiting.locator("[data-waiting-more-phone]").innerText(), "收起");
       // What the row left out is in its 详情.
       await row(3).locator("[data-waiting-detail-toggle]").click();
-      assert.match(await row(3).locator("[data-waiting-phone-extra]").innerText(), /候选验收 · 候选验收范围[\s\S]*安排于/);
+      assert.match(await row(3).locator("[data-waiting-phone-extra]").innerText(), /安排于/);
+      assert.match(await row(3).locator("[data-waiting-note]").innerText(), /候选验收 · 候选验收范围/);
       await row(3).locator("[data-waiting-detail-toggle]").click();
     } else {
       // Wide: who sits at the right end. A row that names an agent shows its avatar and name; a row with only a time shows the clock and the short time.
@@ -207,7 +208,9 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
     // The row's end is the agent, so since when it has been held is said under the row: the one place a reader can see it.
     assert.match(await row(0).locator("[data-hold-since]").innerText(), /^自 /);
     // A request with a task opens the task and leads back to 今天; its answer form is under the row.
-    assert.match(await row(1).textContent() ?? "", /是否采用新的验收约定[\s\S]*待我决定 · 请你确认/);
+    // The line under the title is the kind alone (the drawing); what is asked is the first line of 详情, which a request to confirm has open.
+    assert.equal((await row(1).locator("[data-waiting-caption]").innerText()).trim(), "待我决定");
+    assert.match(await row(1).locator("[data-waiting-note]").innerText(), /^请你确认$/);
     assert.match(await row(1).locator("[data-waiting-link]").getAttribute("href") ?? "", new RegExp(`/tasks/70000202-0000-4000-8000-000000000202\\?.*return=%2Fp%2F${projectId}%2Foverview`), "a decision opens its own task and leads back here");
     await row(1).locator("[data-decision-answer]").getByText("你的决定").first().waitFor({ timeout: 15000 });
     // A proposal opens its place; its detail is folded until asked for.
@@ -219,9 +222,12 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
     await toggle.click();
     assert.match(await row(2).locator("[data-waiting-detail]").innerText(), /提案[\s\S]*来源与完整标识/);
     assert.equal(new URL(page.url()).pathname, `/p/${projectId}/overview`, "the detail button is not the row's link");
-    assert.match(await row(3).textContent() ?? "", /待我验收 · 候选验收 · 候选验收范围/);
+    assert.equal((await row(3).locator("[data-waiting-caption]").innerText()).trim(), "待我验收");
+    if (width >= 760) { await row(3).locator("[data-waiting-detail-toggle]").click(); assert.match(await row(3).locator("[data-waiting-note]").innerText(), /^候选验收 · 候选验收范围$/); }
     assert.match(await row(3).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/tasks\/70000206[^?]*\?tab=delivery/);
-    assert.match(await row(4).textContent() ?? "", /等我使用的交付 · (必须使用才能关闭|只是声明的使用者) · 尚未记录使用/);
+    assert.equal((await row(4).locator("[data-waiting-caption]").innerText()).trim(), "等我使用的交付");
+    await row(4).locator("[data-waiting-detail-toggle]").click();
+    assert.match(await row(4).locator("[data-waiting-note]").innerText(), /^(必须使用才能关闭|只是声明的使用者) · 尚未记录使用$/);
     assert.match(await row(4).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/tasks\/[^?]+\?tab=delivery/, "a delivery opens the task's 交付与使用");
     assert.equal(await waiting.locator("[data-waiting-folded]").innerText(), "这些类别当前没有事项：依据变化、用量与上下文告警、结果未知的操作。");
     // No two kinds on the page share an icon tile's colour and shape by accident: every row has a tile.
@@ -237,9 +243,27 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
     const line = page.locator("[data-overview-block=organisation]");
     assert.match(await line.locator("summary").innerText(), /^组织自己在处理：运行中 1 · 待返工 1 · 待验收 1 · 受阻 1（最久 4 天）$/);
     assert.equal(await line.evaluate(node => (node as HTMLDetailsElement).open), false);
-    // Opened from its chevron: the counts on the line are links, and on a phone the line wraps, so the middle of it (where a plain click lands) can be one of them.
-    await line.locator("summary > svg").click();
+    // Any spot of the line that is not a count opens and closes it (the counts are links, and on a phone the line wraps so its middle may be one):
+    // the chevron, and the words before the counts. The chevron is 44px to tap, and its reach stops short of the first count.
+    const isOpen = () => line.evaluate(node => (node as HTMLDetailsElement).open);
+    const chevron = line.locator("[data-organisation-toggle]");
+    const reach = await chevron.evaluate(node => { const after = getComputedStyle(node, "::after"); return [parseFloat(after.width), parseFloat(after.height)]; });
+    assert.deepEqual(reach, [44, 44], "the chevron is 44px to tap");
+    await line.evaluate(node => node.scrollIntoView({ block: "center" }));   // measured on the screen: elementFromPoint sees only what is in view
+    const firstCount = await line.locator("[data-organisation-phase]").first().boundingBox();
+    const toggleBox = await chevron.boundingBox();
+    assert.ok(toggleBox && firstCount && toggleBox.x + toggleBox.width + 8 <= firstCount.x, "the chevron's reach ends before the first count");
+    assert.equal(await line.evaluate((node, at) => { const hit = document.elementFromPoint(at.x, at.y); return !!hit?.closest("[data-organisation-phase]"); },
+      { x: firstCount!.x + 2, y: firstCount!.y + firstCount!.height / 2 }), true, "the first count is not under the chevron's reach");
+    await chevron.click();
+    assert.equal(await isOpen(), true, "the chevron opens the line");
     await line.getByRole("region", { name: "调度动态" }).waitFor();
+    await chevron.click();
+    assert.equal(await isOpen(), false, "and closes it");
+    await line.locator("[data-organisation-label]").click({ position: { x: 4, y: 4 } });
+    assert.equal(await isOpen(), true, "the words of the line open it too");
+    await line.getByRole("region", { name: "调度动态" }).waitFor();
+    assert.equal(new URL(page.url()).pathname, `/p/${projectId}/overview`, "and do not leave the page");
     // The goal is the top line of the 里程碑 table (step 4) and opens to its full text. 线上版本 left the page for the settings menu (step 5).
     assert.equal(await page.locator("[data-overview-goal]").count(), 0, "no separate goal card");
     assert.match(await page.locator("[data-overview-stages] [data-milestone-goal] > summary").innerText(), /^目标：/);
@@ -250,13 +274,13 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
     // The right column is closed by default at every width.
     assert.equal(await page.getByRole("complementary", { name: "右栏" }).count() === 0 || !(await page.getByRole("complementary", { name: "右栏" }).isVisible()), true, "the information column starts closed");
     assert.equal(await page.locator("[data-overview-latest-review]").count(), 1);
-    // The blocks come in the same order at both widths, and no rule reorders them.
+    // The blocks in their document order, which is the order on the screen (no rule reorders them); the phone drawing puts 结果是否有效 after the table.
     const order = await page.evaluate(`[...document.querySelectorAll("[data-today-block], [data-overview-stages], [data-overview-block=organisation]")].map(node => node.getAttribute("data-today-block") ?? (node.hasAttribute("data-overview-stages") ? "stages" : "organisation"))`) as string[];
     orders.push(order);
-    assert.deepEqual(order, ["brief", "waiting", "stalled", "outcome", "stages", "organisation"]);
+    assert.deepEqual(order, width < 760 ? ["brief", "waiting", "stalled", "stages", "outcome", "organisation"] : ["brief", "waiting", "stalled", "outcome", "stages", "organisation"]);
     await page.context().close();
   }
-  assert.deepEqual(orders[0], orders[1], "the same order at 1440 and 390");
+  assert.deepEqual(orders[0]!.filter(block => block !== "outcome"), orders[1]!.filter(block => block !== "outcome"), "the same order at 1440 and 390 but for 结果是否有效");
 
   if (shots) {
     const dark = await open(1440, 900, "full", "dark");

@@ -17,7 +17,7 @@ import { SessionNavigation, emptySessionNavigationState, type SessionNavigationS
 import { TeamNowCard } from "../../features/sessions/TeamNowCard";
 import { TodayRail } from "../../features/overview/TodayRail";
 import { useBriefParam, useTodayKey } from "../../features/overview/briefReads";
-import { dotDate, weekdayOf } from "../../features/overview/todayPresentation";
+import { TodayDate } from "../../features/overview/TodayDate";
 import { reviewDueCount, useDuties } from "../../shared/duties";
 import { openTaskCountLabel, openTaskCountText, useOpenTaskCount } from "../../features/workflow/openTaskCount";
 import { useVersion, versionAnchor, versionParts } from "../../features/settings/VersionSection";
@@ -203,13 +203,15 @@ export function AppShell(props: AppShellProps) {
   </ContextPanelProvider></ContextRailProvider>;
 }
 
-/** The phone's top bar on 今天: 今天, the date in the narrow blue numerals, the weekday in small grey (MobileE's header). */
+/**
+ * The phone's top bar on 今天 (MobileE's header): 今天, then the day as 今天's own page writes it (TodayDate: the date in the narrow blue numerals at
+ * the bar's 20px, the weekday in small grey), so the bar and the page's title line cannot disagree about the day.
+ */
 function MobileTodayTitle({ title }: { title: string }) {
   const key = useTodayKey();
   return <span className="flex min-w-0 flex-1 items-baseline gap-2.5 overflow-hidden whitespace-nowrap" title={title} data-mobile-today={key}>
     <span className="text-heading font-semibold leading-(--leading-tight)">今天</span>
-    <span className="font-numeric text-heading font-medium leading-(--leading-tight) tabular-nums text-running">{dotDate(key)}</span>
-    <span className="text-caption text-muted-foreground">{weekdayOf(key)}</span>
+    <TodayDate className="text-heading leading-(--leading-tight)" />
   </span>;
 }
 
@@ -389,8 +391,9 @@ function VersionItem({ projectId }: { projectId: string }) {
   return <DropdownMenuItem data-menu-version="" className={menuRow} onSelect={() => navigate(`${href(projectId, "settings")}#${versionAnchor}`)}>
     {menuTile("tag", "amber")}<span className="shrink-0" data-menu-label="">线上版本</span>
     {/* One line as drawn (audit 五-5): the commit and the build day and time in the reader's own time with its zone, as 项目设置 › 线上版本
-        writes it (the year only when it is not this year's). 构建 is said to screen readers only, so the line fits the 300px menu. */}
-    <span className={cn(menuEnd, "truncate whitespace-nowrap font-numeric tabular-nums")} data-menu-version-line="">
+        writes it (the year only when it is not this year's; another year's build is its day alone). 构建 is said to screen readers only, so the
+        line fits the 300px menu; the whole line, with 构建, the year and the minute, is the hint. */}
+    <span className={cn(menuEnd, "truncate whitespace-nowrap font-numeric tabular-nums")} title={parts.full} data-menu-version-line="">
       {"line" in parts ? parts.line : <>{parts.commit} · <span className="sr-only">构建 </span><span data-menu-version-built="">{parts.built}</span></>}</span>
   </DropdownMenuItem>;
 }
