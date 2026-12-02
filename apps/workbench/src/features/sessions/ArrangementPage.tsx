@@ -5,7 +5,8 @@
 // instead of guessing one. A read that is still running or failed is never shown as "free", "no conflict" or 0; a failed reread that keeps the previous
 // answer says it is the previous answer.
 import { Suspense, useContext, useEffect, useState, type ReactNode } from "react";
-import { Button, ErrorState, Icon, IconButton, LoadingState, Notice, cn } from "@evoloop/ui";
+import { useIsFetching } from "@tanstack/react-query";
+import { Button, ErrorState, Icon, IconButton, LoadingState, Notice, Segmented, SegmentedItem, cardSurface, cn } from "@evoloop/ui";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { MutationContext } from "../../shared/ActionForm";
 import { api, errorText } from "../../shared/api";
@@ -14,7 +15,7 @@ import { sessionClient } from "../../shared/sessionClient";
 import { queueClient } from "../../shared/queueClient";
 import { appendLeaderWorkPage } from "../../shared/leaderWorkLoad";
 import type { ReturnFrom } from "../../shared/returnLink";
-import { useProjectQuery } from "../../shared/query";
+import { queryKeys, useProjectQuery } from "../../shared/query";
 import { useContextPanel } from "../../shared/ui/ContextPanel";
 import { date, href } from "../../shared/ui/shared";
 import { milestonesAhead, useStageProjection } from "../stages";
@@ -79,7 +80,9 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
   const status = useAgentStatusOf(projectId);
   const reread = () => { void sessions.refetch(); void tasks.refetch(); void queues.refetch(); void usageRead.refetch(); duties.reread(); void stages.refetch(); };
   useEffect(() => { if (refresh) reread(); }, [refresh]); // eslint-disable-line react-hooks/exhaustive-deps
-  const busy = sessions.isFetching || tasks.isFetching || queues.isFetching;
+  // The button turns while anything it asked for is still being read: the agents, Tasks and queues, and the usage, duties and milestones the page also draws.
+  const dutiesFetching = useIsFetching({ queryKey: queryKeys.project(projectId, "duties") }) > 0;
+  const busy = sessions.isFetching || tasks.isFetching || queues.isFetching || usageRead.isFetching || dutiesFetching || stages.isFetching;
   const sessionRead = readStateOf(sessions);
   const reads: PanelReads = {
     tasks: readStateOf(tasks), tasksComplete: !!tasks.data?.complete, tasksError: tasks.error ? errorText(tasks.error) : "",
@@ -110,20 +113,19 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
   return <div data-ui="" className="arrangement-page mx-auto flex w-full max-w-[1012px] flex-col gap-[22px] px-4 py-5 compact:px-9 compact:py-[26px]">
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="m-0 text-title font-semibold text-foreground" tabIndex={-1}>统筹安排</h1>
-        <p className="m-0 text-small text-muted-foreground">谁在做什么，分工合不合理</p>
+        <h1 className="m-0 text-title font-semibold leading-(--leading-tight) text-foreground" tabIndex={-1}>统筹安排</h1>
+        <p className="m-0 text-label text-muted-foreground">谁在做什么，分工合不合理</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {/* The page's only sign of the conflicts while the right column is not in sight: a drawer below 1100px, or folded by the reader above it. Beside the open column it would repeat its first box, and the drawing has none. */}
         {view === "board" && board && <Button size="compact" variant="ghost" onClick={() => panel?.setOpen(true)} data-risk-count=""
           className={cn("gap-1.5 font-normal", panel?.open && "min-[1100px]:hidden", riskCount ? "text-warning hover:text-warning" : "text-text-secondary")}>
           <Icon name="warning" size={16} />冲突与风险 <span className="font-numeric font-semibold tabular-nums">{riskCount ?? "待核对"}</span></Button>}
-        <div role="tablist" aria-label="统筹安排的视图" className="inline-grid grid-cols-2 gap-1 rounded-xl bg-raised p-1">
+        <Segmented role="tablist" aria-label="统筹安排的视图">
           {([["board", "安排"], ["flow", "动态"]] as const).map(([id, label]) =>
-            <Button key={id} role="tab" variant="ghost" size="compact" aria-selected={view === id} onClick={() => chooseView(id)}
-              className={cn("min-w-[72px] rounded-lg font-normal text-text-secondary hover:bg-transparent hover:text-foreground", view === id && "bg-selected font-semibold text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] hover:bg-selected")}>{label}</Button>)}
-        </div>
-        <IconButton label="重新读取" onClick={reread} disabled={busy} icon={<Icon name="refresh" size={20} className={busy ? "animate-spin" : undefined} />} />
+            <SegmentedItem key={id} role="tab" selected={view === id} onClick={() => chooseView(id)} className="min-w-[84px]">{label}</SegmentedItem>)}
+        </Segmented>
+        <IconButton label="重新读取" onClick={reread} disabled={busy} data-rereading={busy ? "" : undefined} icon={<Icon name="refresh" size={20} className={busy ? "animate-spin motion-reduce:animate-none" : undefined} />} />
       </div>
     </header>
     {view === "flow" ? <div role="tabpanel" aria-label="动态">
@@ -144,14 +146,14 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
           <BusinessLayer {...layer} board={board} rows={businessRows} usage={usage} more={moreAgents} total={agents.length} />
           {board.elsewhere.map(group => <section key={group.target} aria-label={group.label} className="flex flex-col gap-2">
             <h2 className={sectionHeading}>{group.label}<span className="ml-1.5 font-numeric font-normal tabular-nums text-muted-foreground">{group.tasks.length}</span></h2>
-            <ul className="m-0 flex list-none flex-col gap-2 rounded-xl border border-border bg-raised px-4 py-3">{group.tasks.map(task => <TaskLine key={task.taskId} projectId={projectId} task={task} from={from} stale={board.stale} />)}</ul>
+            <ul className={cn(cardSurface, "m-0 flex list-none flex-col gap-2 px-4 py-3")}>{group.tasks.map(task => <TaskLine key={task.taskId} projectId={projectId} task={task} from={from} stale={board.stale} />)}</ul>
           </section>)}
           {tasksShown && <section aria-labelledby="arrangement-unassigned" className="flex flex-col gap-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 id="arrangement-unassigned" className={sectionHeading}>没有承接者的任务<span className="ml-1.5 font-numeric font-normal tabular-nums text-muted-foreground">{board.unassigned.length}</span></h2>
               <span className={muted}>{tasks.data ? `任务${reads.tasks === "stale" ? "上次" : ""}读于 ${date(tasks.data.observedAt)}` : ""}</span>
             </div>
-            {board.unassigned.length ? <ul className="m-0 flex list-none flex-col gap-2 rounded-xl border border-border bg-raised px-4 py-3">{board.unassigned.map(task => <TaskLine key={task.taskId} projectId={projectId} task={task} extra={workNextStep(task.phase)} from={from} stale={board.stale} />)}</ul>
+            {board.unassigned.length ? <ul className={cn(cardSurface, "m-0 flex list-none flex-col gap-2 px-4 py-3")}>{board.unassigned.map(task => <TaskLine key={task.taskId} projectId={projectId} task={task} extra={workNextStep(task.phase)} from={from} stale={board.stale} />)}</ul>
               : <p className={cn(muted, "m-0")}>{reads.tasksComplete ? "每项未关闭的任务都有承接者。" : "已读取的任务都有承接者。"}</p>}
             {(reads.queues === "failed" || reads.queues === "loading") && <p className={cn(muted, "m-0")}>队列还没读到：从排队中领取的任务也可能列在这里。</p>}
           </section>}

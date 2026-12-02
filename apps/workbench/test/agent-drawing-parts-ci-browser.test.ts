@@ -3,8 +3,9 @@
 // finished round show their steps as the activity card (a kind icon, the verb, the path in monospace, a grey check or the turning
 // arc); an older round stays folded behind its one line and opens to the same card. The composer is a card with 发给… above the box
 // and 关联当前任务 in its tool row (no attach or image button: files cannot be sent). The header is one band with the chips on the
-// name's row, and the right column starts with the 动态 / 资料库 switch. 资料库 lists 它能用的资料: the duty with its version and what
-// the duty's runtime loads, read only when the tab is open; an unread runtime is said in words.
+// name's row, and the right column starts with the 动态 / 资料库 switch. 它能用的资料 ends 动态 and opens 资料库: the duty with its version
+// and what the duty's runtime loads, asked of the runtime only once the block is in view in an open column (one read serves both tabs); an unread
+// runtime is said in words.
 // Everything is the screenshot fixture (scripts/frontend/fixture/) at its fixed clock; the runtime view and a running round are routed here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -141,7 +142,14 @@ test("the agent page draws the activity card, the composer card, one header band
       const aside = await page.locator("aside[aria-label=右栏]").boundingBox();
       const switchBox = await panel.getByRole("tablist", { name: "动态与资料库" }).boundingBox();
       assert.ok(aside && switchBox && switchBox.y - aside.y < 30, `the switch is the column's first row (${switchBox && aside ? switchBox.y - aside.y : "?"}px from its top)`);
-      assert.equal(runtimeReads.length, 0, "the runtime is not asked while 资料库 is closed");
+      // 它能用的资料 ends 动态: the runtime is asked when the block comes into view, not before.
+      const live = panel.locator("section[aria-label=它能用的资料]");
+      const below = await live.evaluate((el: HTMLElement) => { const box = el.getBoundingClientRect(), column = el.closest("aside")!.getBoundingClientRect();
+        return box.top >= Math.min(innerHeight, column.bottom); });
+      if (below) { await page.waitForTimeout(400); assert.equal(runtimeReads.length, 0, "the runtime is not asked before 它能用的资料 is in view"); }
+      await live.scrollIntoViewIfNeeded();
+      await live.locator("[data-material=skill]").first().waitFor();
+      assert.equal(runtimeReads.length, 1, "seeing it asks the runtime once");
       await panel.getByRole("tab", { name: "资料库" }).click();
       const materials = panel.locator("section[aria-label=它能用的资料]");
       await materials.locator("[data-material=skill]").first().waitFor();
@@ -151,10 +159,15 @@ test("the agent page draws the activity card, the composer card, one header band
       assert.equal(href.pathname, `/p/${projectId}/roles`); assert.equal(href.searchParams.get("role"), roles.dev.id);
       assert.deepEqual(await materials.locator("[data-material=skill]").evaluateAll((items: HTMLElement[]) => items.map(item => item.innerText.replace(/\s+/g, " ").trim())),
         ["evoloop-workflow 业务技能", "frontend-design 项目技能"], "the skills the runtime loads, each with a tile; one not loaded is not listed");
-      assert.equal(await materials.locator("[data-material] .tone-tile").count(), 3, "every row has its icon tile");
-      assert.equal(runtimeReads.length, 1, "opening 资料库 asks the runtime once");
+      // 最近读过的文件: only what this conversation's steps say they read (the running round reads one file), with where that comes from.
+      const read = materials.locator("[data-material=read-file]");
+      assert.deepEqual(await read.evaluateAll((items: HTMLElement[]) => items.map(item => item.innerText.replace(/\s+/g, " ").trim())), ["core-layout-design.md 这段对话里"]);
+      assert.equal(await read.locator("[title]").first().getAttribute("title"), "docs/frontend/core-layout-design.md", "the full path is the hint");
+      assert.equal(await materials.locator("[data-material] .tone-tile").count(), 4, "every row has its icon tile");
+      assert.equal(runtimeReads.length, 1, "opening 资料库 asks no second time");
       if (shots) await page.screenshot({ path: `${shots}/library-${width}.png` });
     }
+    else assert.equal(runtimeReads.length, 0, `${width}: the runtime is not asked while the right column is closed`);
     if (shots) await page.screenshot({ path: `${shots}/page-${width}.png` });
     assert.deepEqual(errors, []);
     await context.close();

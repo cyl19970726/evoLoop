@@ -103,11 +103,14 @@ test("business nodes stand between the rounds by time; work rounds say what they
     await page.waitForTimeout(2500);
     return { page, context, errors, nodeRequests, timelineRequests, timeline };
   };
+  const short = 720;
   const nodeLines = (timeline: import("playwright-core").Locator) => timeline.locator("[data-business-node]").evaluateAll(els => els.map(el => ({
     kind: el.getAttribute("data-business-node"), text: (el.textContent ?? "").replace(/\s+/g, " ").trim(), href: el.querySelector("a")?.getAttribute("href") ?? null })));
 
   await t.test("newest page: only nodes in range, in time order, outside the folded group; the history comes with its nodes", async () => {
-    const { page, context, errors, nodeRequests, timeline } = await open(1440, 900, "light");
+    // The window is short enough that the newest page overflows: a page that leaves room is topped up with older history by itself (the timeline's
+    // fill), and at 1440 × 900 the rounds no longer fill it since the reply's time and source line shows on hover (the drawing's rhythm).
+    const { page, context, errors, nodeRequests, timeline } = await open(1440, short, "light");
     t.after(() => context.close());
     let lines = await nodeLines(timeline);
     assert.deepEqual(lines.map(line => line.kind), ["observed", "closed"], "only the nodes inside the loaded range");
@@ -157,7 +160,7 @@ test("business nodes stand between the rounds by time; work rounds say what they
     assert.deepEqual(errors, []);
   });
 
-  for (const [width, height, scheme] of [[390, 844, "light"], [1440, 900, "dark"], [390, 844, "dark"]] as const) {
+  for (const [width, height, scheme] of [[390, 844, "light"], [1440, short, "dark"], [390, 844, "dark"]] as const) {
     await t.test(`no horizontal overflow and nodes readable at ${width} ${scheme}`, async () => {
       const { page, context, errors, timeline } = await open(width, height, scheme);
       t.after(() => context.close());
