@@ -6,7 +6,7 @@
 
 /* The two faces of the drawings, both Latin subsets (digits, Latin letters and general punctuation), so Chinese text in the same run falls
    through to the system face. Barlow is the Latin face of all interface text (--font-sans): upright in the three weights the interface uses,
-   and italic in 400 and 600 for emphasis in reading text (base.css forbids a synthesised slant, so without these files English emphasis
+   and italic in 400 and 600 for English emphasis wherever Markdown is rendered (MarkdownBody: documents, task text, the conversation, briefs, knowledge…; base.css forbids a synthesised slant, so without these files English emphasis
    would show upright). Barlow Semi Condensed is the narrow numeric face for dates and counts (--font-numeric), in two weights. A file is
    fetched only when text needs it, and until it arrives the text shows in the system face. Files, source and licences (SIL OFL 1.1):
    packages/ui/src/fonts/ and apps/workbench/THIRD_PARTY.md. */

@@ -3,7 +3,7 @@
 import { api, errorText } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { Facts, SettingsSection } from "../../shared/ui/SettingsParts";
-import { versionView } from "./versionPresentation";
+import { NOT_REGISTERED, versionView } from "./versionPresentation";
 
 /** The anchor of the section in 项目设置. */
 export const versionAnchor = "settings-version";
@@ -21,6 +21,15 @@ export function versionLine(read: { isPending: boolean; isError?: boolean; data?
   if (read.isPending) return "正在读取";
   const view = versionView(read.isError ? null : read.data ?? null);
   return view.readable ? `${view.commit} · 构建 ${view.builtAt}` : view.commit;
+}
+
+/**
+ * The menu entry's line in its parts: the commit and the build time, or the whole line when there is no build time to show (正在读取, unread,
+ * 未登记). The menu draws the word 构建 for screen readers only: the line with the zone written out has to fit the 300px menu in one line.
+ */
+export function versionParts(read: Parameters<typeof versionLine>[0]): { commit: string; built: string } | { line: string } {
+  const view = read.isPending ? null : versionView(read.isError ? null : read.data ?? null);
+  return view?.readable && view.builtAt !== NOT_REGISTERED ? { commit: view.commit, built: view.builtAt } : { line: versionLine(read) };
 }
 
 export function VersionSection({ projectId }: { projectId: string }) {
