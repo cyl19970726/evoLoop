@@ -96,7 +96,7 @@ test("the command form on the schedule page: @evoloop/ui markup, required fields
     assert.deepEqual([look.legacy, look.island], [false, true], "no old region holds this form; the form marks itself as @evoloop/ui markup");
     assert.equal(look.submitBorder, "0px", JSON.stringify(look));
     assert.ok(look.submitRadius === 10 && look.submitHeight <= 32, `the submit button is the compact control (10px --radius-control), not the old 38px button: ${JSON.stringify(look)}`);
-    assert.equal(look.inputBorder, "0px");
+    assert.equal(look.inputBorder, "1px", "shared inputs default to a 1px border-line-strong edge now (#578)");
 
     // Required fields: sending is refused field by field, and nothing is sent.
     await form.getByRole("button", { name: "创建日程" }).click();
