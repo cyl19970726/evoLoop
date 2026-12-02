@@ -2,7 +2,7 @@
 // useTaskList's open-work index), so the rail and the count are one read and cannot disagree about what was read. Imported by the shell directly
 // (app/shell/AppShell.tsx); it holds nothing but the read, so the shell does not load the list's code.
 import { useProjectQuery } from "../../shared/query";
-import { indexItemLimit, readProjectionIndex } from "./taskIndexRead";
+import { readProjectionIndex, useIndexLimit } from "./taskIndexRead";
 
 export interface OpenTaskCount {
   /** Open tasks the index listed. */
@@ -26,7 +26,8 @@ export function openTaskCountLabel(count: OpenTaskCount): string {
 
 /** Null while the open tasks were never read (or the first read failed): the shell then shows nothing, never a 0. */
 export function useOpenTaskCount(projectId: string, enabled: boolean): OpenTaskCount | null {
-  const read = useProjectQuery(projectId, ["tasks", "leader-index", indexItemLimit], () => readProjectionIndex(projectId, indexItemLimit), { enabled });
+  const [limit] = useIndexLimit(projectId);
+  const read = useProjectQuery(projectId, ["tasks", "leader-index", limit], () => readProjectionIndex(projectId, limit), { enabled });
   if (!read.data) return null;
   const { page, problem } = read.data;
   const open = page.items.filter(item => item.taskState === "todo" || item.taskState === "in_progress").length;

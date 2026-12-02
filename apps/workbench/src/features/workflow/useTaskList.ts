@@ -9,7 +9,7 @@ import { api, errorDiagnostic, errorText } from "../../shared/api";
 import { queryKeys, useProjectPages, useProjectQuery } from "../../shared/query";
 import { visibleWorkGroups, type WorkTaskStatus } from "../../shared/workStatusPresentation";
 import { isMyCurrentWork, matchingProjection, type TaskListView } from "./taskExperience";
-import { indexItemLimit, readProjectionIndex } from "./taskIndexRead";
+import { indexItemLimit, readProjectionIndex, useIndexLimit } from "./taskIndexRead";
 import { isMine, matchesFilters, matchesMilestone, matchesPhase, sortTasks, sortUsesProjection, taskOfProjection } from "./taskListModel";
 
 const pageLimit = 50;
@@ -39,7 +39,7 @@ export function useTaskList(projectId: string, view: TaskListView, actorId: stri
 
   // The open-work index (open tasks, up to 500 rows read at a time) is the source of the 未关闭 list: every open task is
   // listed, the page header's counts come from the same read, and a partial read is said to be partial.
-  const [indexLimit, setIndexLimit] = useState(indexItemLimit);
+  const [indexLimit, setIndexLimit] = useIndexLimit(projectId);
   const indexRead = useProjectQuery(projectId, ["tasks", "leader-index", indexLimit], () => readProjectionIndex(projectId, indexLimit), { keepPrevious: true });
   const indexItems = useMemo(() => Object.fromEntries((indexRead.data?.page.items ?? []).map(item => [item.taskId, item])), [indexRead.data]);
   const indexFailed = indexRead.isError && !indexRead.data;
