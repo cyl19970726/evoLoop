@@ -167,10 +167,15 @@ const phaseIcon: Partial<Record<LeaderWorkTask["phase"], { icon: IconName; tone:
  * waiting for the reader; then the first task it holds, with that task's phase. Null when the row has nothing: the cell then says so (or that tasks
  * were not read). `tasksRead` false keeps the line to what the directory itself knows.
  */
-export function doingLine(row: Pick<ArrangementRow, "running" | "assigned" | "queued">, kind: AgentStatusKind, tasksRead: boolean): DoingLine | null {
+/**
+ * `unusable`: the agent's 不可用 label with its first reason (unusableLabel), when the coordinator judged it unable to start a Run; with no Task in
+ * progress the line says that, so the reason is in sight on every screen and not only in the state chip's hint.
+ */
+export function doingLine(row: Pick<ArrangementRow, "running" | "assigned" | "queued">, kind: AgentStatusKind, tasksRead: boolean, unusable: string | null = null): DoingLine | null {
   const held = row.running.length + row.assigned.length + row.queued.length;
   const first = tasksRead ? row.running[0] ?? null : null;
   if (first) return { icon: "progress", tone: "running", phase: row.running.length > 1 ? `同时做 ${row.running.length} 项` : "进行中", text: first.title, taskId: first.taskId, more: held - 1 };
+  if (unusable) return { icon: "warning", tone: "blocked", phase: "不可用", text: unusable, taskId: null, more: tasksRead ? held : 0 };
   if (kind === "waiting") return { icon: "message", tone: "waiting", phase: "等你回复", text: "在等你回一个问题", taskId: null, more: tasksRead ? held : 0 };
   if (kind === "replying") return { icon: "message", tone: "running", phase: "进行中", text: "在回复消息", taskId: null, more: tasksRead ? held : 0 };
   const next = tasksRead ? row.assigned[0] ?? null : null;

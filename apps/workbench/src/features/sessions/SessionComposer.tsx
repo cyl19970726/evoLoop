@@ -25,7 +25,7 @@ import { sessionClient } from "../../shared/sessionClient";
 import type { SubmissionOutcome } from "../../shared/submissionOutcome";
 import { href } from "../../shared/ui/shared";
 import type { NativeProgressView } from "./NativeSessionPanel";
-import { composerPlan, contextUseText, destinationNote, mentionCandidates, mentionedAgents, messageWithSkill, queueOnlyHint, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
+import { composerPlan, contextUseText, mentionCandidates, mentionedAgents, messageOutlook, messageWithSkill, queueOnlyHint, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
 import { isLeaderSession } from "./arrangementModel";
 import { latestPlan, planExplanation, planSteps } from "./conversationPresentation";
 import { agentStatusLabel } from "./sessionStatusPresentation";
@@ -116,9 +116,6 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     leader: isLeaderSession(session),
   });
 
-  const startsAtOnce = direct.capability?.available === true && direct.capability.mode === "start";
-  const destination = destinationNote({ kind: session.kind, running, taskTitle: routing.taskTitle, replying: routing.replying, held: routing.held,
-    startsAtOnce, canInsert: plan.modEnter === "steer" });
   // Where the last message stands: a saved message by its own record, an inserted or started input by whether its turn has run.
   const sentEntry = delivered?.messageId ? entries.find(entry => entry.kind === "message" && entry.role === "input" && entry.origin?.id === delivered.messageId) : undefined;
   useEffect(() => { if (delivered && !delivered.messageId && running) setWorked(true); }, [delivered, running]);
@@ -150,6 +147,11 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const mayStop = !!owned && !!source && canDecideSession && !context.blocked;
   const stopNote = !running ? null : !live || !activeTurn ? "这一轮的实时状态未读回，暂不能从这里停止"
     : !source ? "这一轮的来源未关联，不能从这里停止" : !canDecideSession ? "停止这一轮需要此 Session 的决定权限" : null;
+  // Every sentence about what will happen to the message, from one place (messageOutlook), so the line above the box, the line under it and the queue's
+  // note never disagree, and none promises more than the service says.
+  const outlook = messageOutlook({ kind: session.kind, disabledReason: plan.disabledReason, blocked: context.blocked, held: routing.held, running,
+    taskTitle: routing.taskTitle, replying: routing.replying, enter: plan.enter, modEnter: plan.modEnter,
+    execution: session.kind === "owned" ? session.capabilities.ordinaryExecution ?? null : null, stopNote: mayStop ? null : stopNote });
 
   const menu = composerMenu(value);
   const roleId = owned ? session.roles[0]?.id : undefined;
@@ -257,27 +259,28 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
     className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);
-  // Under the box, two kinds of words. What will happen to the message or why something cannot be done now is always shown (只能排在这一轮之后,
-  // 暂不能从这里停止); plain hints (the model and its settings, context use, the keys) show while the reader writes (the drawing has no line here).
-  const said = [...(plan.hint === queueOnlyHint ? [plan.hint] : []), ...(running && !mayStop && stopNote ? [stopNote] : [])];
-  const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint && plan.hint !== queueOnlyHint ? [plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : [])];
+  // Under the box, two kinds of words. Why something cannot be done now is always shown (暂不能从这里停止); what will happen to the message is the
+  // destination line above (排在这一轮之后, only once), so the queue-only hint keeps just its key here. Plain hints (the model and its settings,
+  // context use, the keys) show while the reader writes (the drawing has no line here).
+  const said = outlook.below ? [outlook.below] : [];
+  const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint ? [plan.hint === queueOnlyHint ? "Enter 排队" : plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : [])];
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
-  // At most 720px, as the conversation above it, and 24px above the panel's foot (the drawing's AgentE).
-  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pb-3 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}>
+  // At most 720px, as the conversation above it, and 24px above the panel's foot on a wide screen (the drawing's AgentE); on a phone it sits on the
+  // tab bar as before, so the conversation keeps its height.
+  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}>
     {todo && <TodoList items={todo.items} note={todo.note || undefined} />}
     {queued.length > 0 && <QueuedMessages items={queued.map(entry => queuedItem(projectId, entry))}
-      note={context.blocked ? "项目里还有结果未确认的操作，核对后才能撤回" : running ? "这一轮结束后按顺序处理" : "按顺序处理"}
+      note={outlook.queueNote}
       onCancel={context.blocked ? undefined : id => void withdraw(id)} />}
     {direct.receipt}
-    {plan.disabledReason && <p role="status" className="text-caption text-muted-foreground">{plan.disabledReason}</p>}
     {command.outcome?.failed && <p role={command.outcome.failed ? "alert" : "status"} className="text-caption text-destructive">{command.outcome.message}
       {/* The service's original answer, folded: for a missing message grant that is only the code (no configuration text, no local path). */}
       {command.outcome.detail && <ErrorDetails failure={{ text: command.outcome.message, detail: command.outcome.detail }} />}</p>}
     {/* One receipt for one message, updated in place. A failure or an unchecked result has its own notice above and is never mixed in here. */}
     {delivered && phase && <p role="status" data-sent-result={delivered.kind} data-receipt-phase={phase} className="text-caption text-muted-foreground">{phase === "sent" ? sentResultText(delivered) : receiptText[phase]}</p>}
     {outcome && <p role={outcome.failed ? "alert" : "status"} className={outcome.failed ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{outcome.text}</p>}
-    {/* Where the message goes (排在这一轮之后, 马上开始处理, 只保存不处理): what will happen to it, so always shown. */}
-    <p data-destination="" role="note" className="text-caption text-muted-foreground">{destination}</p>
+    {/* What will happen to the message (or why nothing can be sent now): always shown. */}
+    <p data-destination="" role="note" className="text-caption text-muted-foreground">{outlook.above}</p>
     <Composer
       value={value}
       onChange={change}

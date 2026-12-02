@@ -96,8 +96,9 @@ const linkButton = "text-caption";
  * shown while the reply is hovered or holds the focus, so the conversation keeps the drawing's rhythm; on a touch screen always in its place. The same
  * rule as a person's message (MessageBubble quietFooter). The reply's article carries `group/entry`. Laid over the gap it is 16px high, its words and
  * buttons on the tight line height and the mark at 16px, so it ends 2px above the next entry and never takes a press meant for it (the gap is 18px).
+ * It takes the pointer even while faded, so a pointer that lands on it straight away brings it up and reaches its link.
  */
-const quietReplyLine = "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:left-10 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:mt-0 [@media(hover:hover)]:h-4 [@media(hover:hover)]:flex-nowrap [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:leading-(--leading-tight) [@media(hover:hover)]:[&_button]:h-auto [@media(hover:hover)]:[&_button]:leading-(--leading-tight) [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/entry:pointer-events-auto [@media(hover:hover)]:group-hover/entry:opacity-100 [@media(hover:hover)]:group-focus-within/entry:pointer-events-auto [@media(hover:hover)]:group-focus-within/entry:opacity-100";
+const quietReplyLine = "[@media(hover:hover)]:absolute [@media(hover:hover)]:left-10 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:mt-0 [@media(hover:hover)]:h-4 [@media(hover:hover)]:flex-nowrap [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:leading-(--leading-tight) [@media(hover:hover)]:[&_button]:h-auto [@media(hover:hover)]:[&_button]:leading-(--leading-tight) [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/entry:opacity-100 [@media(hover:hover)]:group-focus-within/entry:opacity-100";
 
 
 /** Ticks once a second while `active`, for the live status line's elapsed time. */
@@ -472,6 +473,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const cacheGeneration = useRef(viewCacheGeneration);
   const scope = `${context.token}\0${context.projectId}\0${context.principal.actorId}\0${snapshot.session.key}`;
   const historyFill = useRef({ scope, count: 0, busy: false });
+  // Bumped when an automatic read has settled: the page it brought re-renders before the read is marked done, so the check that follows it would
+  // still see it busy and stop after one page; this runs the check again once it is done.
+  const [fillSettled, setFillSettled] = useState(0);
   /** Opening an agent lands on its last reply once; a saved reading position (coming back from a Task) wins. */
   const landing = useRef(false);
   useLayoutEffect(() => {
@@ -533,18 +537,19 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       const budget = historyFill.current;
       if (budget.scope !== scope || budget.busy || budget.count >= 3 || !follow.current ||
         !timeline.loaded || timeline.denied || timeline.error || timeline.moreBusy || timeline.reconciling ||
-        !(timeline.nextCursor || timeline.messagesCursor) || node.clientHeight < 1 ||
-        node.scrollHeight > node.clientHeight + 2) return;
+        !(timeline.nextCursor || timeline.messagesCursor) || node.clientHeight < 1) return;
+      // Judged by the entries themselves, not scrollHeight: a quiet line laid over the gap under the last entry may reach past the padding without the
+      // conversation filling anything.
       const first = node.firstElementChild?.getBoundingClientRect(), last = node.lastElementChild?.getBoundingClientRect();
-      if (first && last && node.clientHeight - (last.bottom - first.top) < Math.max(120, node.clientHeight * .2)) return;
+      if (!first || !last || node.clientHeight - (last.bottom - first.top) < Math.max(120, node.clientHeight * .2)) return;
       budget.count++; budget.busy = true;
-      void more(true).finally(() => { budget.busy = false; });
+      void more(true).finally(() => { budget.busy = false; setFillSettled(turn => turn + 1); });
     };
     const observer = new ResizeObserver(fill);
     observer.observe(node); fill();
     return () => observer.disconnect();
   }, [scope, items, timeline.loaded, timeline.denied, timeline.error, timeline.moreBusy,
-    timeline.reconciling, timeline.nextCursor, timeline.messagesCursor]);
+    timeline.reconciling, timeline.nextCursor, timeline.messagesCursor, fillSettled]);
   const applied = () => { timeline.refresh(); onApplied(); };
   const activeTurn = timeline.live?.activeTurnId
     ? timeline.turns.find(turn => turn.id === timeline.live!.activeTurnId && turn.state === "running") : undefined;

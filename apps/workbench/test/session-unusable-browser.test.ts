@@ -85,7 +85,8 @@ test("the workbench labels an unusable Session 不可用 with its reason and doe
   for (const [w, h, scheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"]] as const) {
     const r = await open(w, h, "/arrangement", scheme);
     await r.page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor({ timeout: 30000 });
-    await r.page.getByText("没绑身份的开发").first().waitFor({ timeout: 30000 });
+    // The board's own row (the name shows in the rail directory first).
+    await r.page.locator(".arrangement-page [data-agent-row]", { hasText: "没绑身份的开发" }).waitFor({ timeout: 30000 });
     await r.theme(scheme);
     const board = await r.page.locator(".arrangement-page").innerText();
     assert.match(board, /不可用 · 没有绑定业务身份/, `${w} ${scheme}: the arrangement board says 不可用 and why`);
@@ -93,8 +94,9 @@ test("the workbench labels an unusable Session 不可用 with its reason and doe
     if (w >= 1100) assert.match(await r.page.locator("body").innerText(), /另有 1 个智能体不可用/, `${w} ${scheme}: the panel counts it apart from free agents`);
     const rows = await r.page.locator(".arrangement-row").evaluateAll((els: Element[]) => els.map(el => (el as HTMLElement).innerText.replace(/\s+/g, " ")));
     const bad = rows.find(x => x.includes("没绑身份的开发"))!, good = rows.find(x => x.includes("已绑身份的开发"))!;
-    assert.ok(/不可用/.test(bad) && !/无在途工作/.test(bad), `${w} ${scheme}: the unusable row (${bad})`);
-    assert.ok(/无在途工作/.test(good) && !/不可用/.test(good), `${w} ${scheme}: the bound Session still reads as before (${good})`);
+    // An idle agent's 正在做 says 没有在做的任务; an unusable one says why it cannot work instead (doingLine).
+    assert.ok(/不可用 · 没有绑定业务身份/.test(bad) && !/没有在做的任务/.test(bad), `${w} ${scheme}: the unusable row (${bad})`);
+    assert.ok(/没有在做的任务/.test(good) && !/不可用/.test(good), `${w} ${scheme}: the bound Session still reads as before (${good})`);
     if (w >= 1100) {
       const free = await r.page.locator("section[aria-label=空闲与过载]").innerText();
       assert.ok(free.includes("已绑身份的开发") && !free.includes("没绑身份的开发"), `${w} ${scheme}: only the bound Session is in the free list (${free.replace(/\s+/g, " ")})`);

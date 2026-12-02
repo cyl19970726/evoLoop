@@ -6,6 +6,9 @@ import { test } from "node:test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+// The browser to drive: the same variable as every other browser test (none downloads a browser).
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const dist = resolve(import.meta.dirname, "../dist");
 const fixtureDir = resolve(import.meta.dirname, "../../../scripts/frontend/fixture");
@@ -15,7 +18,7 @@ test("bound Sessions of one Role are business agents, told apart by runtime and 
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
   const { projectId, token } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
-  const browser = await chromium.launch({ headless: true }); t.after(() => browser.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const stamp = new Date().toISOString();
   const unavailable = { available: false, reason: "未开放" };
   const role = { id: "30000009-0000-4000-8000-000000000001", title: "功能开发", state: "active", roleClass: "business", templateKey: "functional-development", responsibility: "实现" };
