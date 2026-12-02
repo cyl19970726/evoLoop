@@ -158,7 +158,9 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
     await page.setViewportSize({ width: 1024, height: 900 });
     assert.equal(await page.locator(".overview-goal, [data-stage-picker]").count(), 0);
     assert.equal(await page.getByRole("dialog").count(), 0, "the right drawer does not open by itself");
-    assert.equal(await panel.isVisible(), false);
+    // The inline column leaves once the narrower layout has been drawn: waited for, not read in the same instant as the resize.
+    await panel.waitFor({ state: "hidden", timeout: 5000 });
+    assert.equal(await page.getByRole("dialog").count(), 0, "and the drawer still has not opened");
     if (shots) {
       await page.screenshot({ path: `${shots}/overview-wording-1024.png`, fullPage: true });
       await page.getByRole("button", { name: "展开右栏" }).click();
