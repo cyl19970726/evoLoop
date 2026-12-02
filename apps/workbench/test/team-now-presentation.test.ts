@@ -17,7 +17,7 @@ const task = (title: string, phase: LeaderWorkTask["phase"]): LeaderWorkTask => 
 
 test("an agent's look: the layer decides the shape, the duty the colour and the figure, Leader stands on ink with the flag; unread duties give no colour", () => {
   const toneOf = (id: string | null | undefined) => id === "dev" ? "blue" as const : undefined;
-  assert.deepEqual(agentLook(session("a", [role("dev", "business")]), toneOf), { layer: "business", tone: "blue", shape: "circle", glyph: "person" }, "a title that says no kind of work is a person");
+  assert.deepEqual(agentLook(session("a", [role("dev", "business")]), toneOf), { layer: "business", tone: "blue", shape: "circle", glyph: "id-card" }, "a title that says no kind of work is the duty card, not a person");
   assert.deepEqual(agentLook(session("a", [role("dev", "business", "functional-development")]), toneOf), { layer: "business", tone: "blue", shape: "circle", glyph: "code" }, "the figure is read from the duty the agent carries");
   assert.equal(agentLook(session("r", [{ ...role("r1", "business"), title: "代码审阅" }]), toneOf).glyph, "search-check");
   assert.deepEqual(agentLook(session("l", [role("lead", "system", "lead")]), toneOf), { layer: "system", tone: "ink", shape: "square", glyph: "leader" });

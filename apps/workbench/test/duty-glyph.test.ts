@@ -1,44 +1,53 @@
-// The figure in an agent's avatar is read from its duty's own record (shared/dutyGlyph.ts): the template first, then the words of the title, and a
-// person when neither says what kind of work it is.
+// The figure in an agent's avatar is read from its duty's own record (shared/dutyGlyph.ts): the template first, then the last word of the title that
+// names a kind of work. A duty that names none is the duty card; an agent whose duty is not read is a person.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultGlyph, dutyGlyph } from "../src/shared/dutyGlyph.ts";
+import { defaultGlyph, dutyGlyph, plainDutyGlyph } from "../src/shared/dutyGlyph.ts";
 
 test("a duty's template decides its figure before its title does", () => {
   assert.equal(dutyGlyph({ templateKey: "functional-development", title: "代码审阅" }), "code", "the template wins over the words");
   assert.equal(dutyGlyph({ templateKey: "development-workflow", title: "前端实现" }), "cycle");
   assert.equal(dutyGlyph({ templateKey: "architecture", title: "随便起的名字" }), "document");
   assert.equal(dutyGlyph({ templateKey: "lead", title: "" }), "leader");
+  // Leader's flag is the template's alone: a title that says 统筹 or "leader" does not make a duty Leader.
+  for (const title of ["统筹", "统筹规划开发", "Leaderboard 功能开发", "Team Leader"]) assert.notEqual(dutyGlyph({ title }), "leader", title);
   // A template the table does not know falls through to the title.
   assert.equal(dutyGlyph({ templateKey: "something-new", title: "代码审阅" }), "search-check");
 });
 
-test("without a template, the words of the title say the kind of work", () => {
+test("without a template, the last word of the title that names a kind of work decides", () => {
   const cases: [string, string][] = [
-    ["开发流程与规范", "cycle"], // workflow, not development: two turning arrows, not angle brackets
-    ["代码审阅", "search-check"], // review, not development
-    ["文档整理", "document"],
-    ["前端实现", "code"],
-    ["功能开发（Codex）", "code"],
-    ["验收", "search-check"],
-    ["独立验收", "search-check"],
-    ["设计走查", "search-check"],
-    ["方案审阅（GPT）", "search-check"],
+    // As the drawings draw them.
+    ["功能开发", "code"], ["功能开发（Codex）", "code"], ["前端实现", "code"],
+    ["文档与架构", "document"], ["文档整理", "document"],
     ["模拟用户", "person"],
-    ["体验设计", "palette"],
-    ["架构设计", "document"],
-    ["CI/CD 优化", "cycle"],
-    ["CI / CD 优化（GPT）", "cycle"],
-    ["文档与架构", "document"],
-    ["统筹", "leader"],
-    ["复盘", "replay"],
-    ["需求整理", "message"],
+    ["方案审阅", "search-check"], ["方案审阅（GPT）", "search-check"], ["验收", "search-check"], ["独立验收", "search-check"],
+    ["CI/CD 优化", "cycle"], ["CI / CD 优化（GPT）", "cycle"],
+    ["复盘", "replay"], ["需求整理", "message"], ["产品", "compass"],
+    // The work is the last such word; the words before it say what it is done on.
+    ["开发流程与规范", "cycle"], // workflow, not development
+    ["代码审阅", "search-check"], // review, not development
+    ["产品开发", "code"], ["需求开发", "code"], ["需求实现", "code"], ["用户端开发", "code"], ["UserService 开发", "code"],
+    ["统筹规划开发", "code"], ["Leaderboard 功能开发", "code"],
+    ["Code Review", "search-check"], ["Frontend Development", "code"], ["QA Engineer", "search-check"],
+    // Design is the work only when nothing else is named.
+    ["体验设计", "palette"], ["UI 设计", "palette"], ["Visual Design", "palette"],
+    ["架构设计", "document"], ["设计走查", "search-check"], ["设计系统开发", "code"],
+    // English words are matched whole.
+    ["Latest", "id-card"], ["Contest", "id-card"], ["Preview", "id-card"], ["Username 维护", "id-card"],
+    // Publishing content is not a release pipeline.
+    ["内容发布", "id-card"],
   ];
   for (const [title, glyph] of cases) assert.equal(dutyGlyph({ title }), glyph, title);
 });
 
-test("a duty that says nothing about its work, or is not read, is a person", () => {
+test("a duty that names no kind of work is the duty card; an agent whose duty is not read is a person", () => {
+  assert.equal(plainDutyGlyph, "id-card");
+  for (const duty of [{}, { title: "" }, { title: "   " }, { title: null, templateKey: null }, { title: "小张" }, { title: "杂项" }, { title: "Software Engineer" }])
+    assert.equal(dutyGlyph(duty), "id-card", JSON.stringify(duty));
   assert.equal(defaultGlyph, "person");
-  for (const duty of [null, undefined, {}, { title: "" }, { title: "   " }, { title: null, templateKey: null }, { title: "小张" }, { title: "杂项" }])
-    assert.equal(dutyGlyph(duty), "person", JSON.stringify(duty));
+  for (const duty of [null, undefined]) assert.equal(dutyGlyph(duty), "person", String(duty));
+  // The two are different figures, and neither is the figure of a kind of work the title rules give... except the person of 模拟用户, which is why
+  // an unnamed duty is not drawn as one.
+  assert.notEqual(plainDutyGlyph, defaultGlyph);
 });

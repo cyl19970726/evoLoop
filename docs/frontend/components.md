@@ -33,7 +33,7 @@
 
 | 信息 | 组件 | 用途 | 用法与规则 |
 | --- | --- | --- | --- |
-| 身份 | AgentAvatar | 智能体是谁、做哪类事、属于哪一层、现在的状态 | 画稿的画法：`tone` 是职责色，整个头像的实底（没给时是灰底，不编颜色）；`glyph` 是 Icon 里的一个图形，深色线条画在中间，占 58%、线宽 2.2，工作台用 `shared/dutyGlyph.ts` 从职责记录读出（Leader 是 `leader`）；`shape="square"` 是系统层，默认的圆形是业务层；`size` 默认 28；`presence` 在右下角画圆点，三种状态都是圆点，只靠颜色分：`running` 蓝、`waiting` 琥珀、`idle` 灰；`ground` 写头像所在的表面（`shell`、`panel`、`card`），标记外圈跟它同色。状态总有文字：给了 `label` 读作“名字，状态”，没给时单独读状态 |
+| 身份 | AgentAvatar | 智能体是谁、做哪类事、属于哪一层、现在的状态 | 画稿的画法：`tone` 是职责色，整个头像的实底（没给时是灰底，不编颜色）；`glyph` 是 Icon 里的一个图形，用 `on-role` 色的线条画在中间（深色配色里是深色，浅色配色里是白色），占 58%、线宽 2.2，工作台用 `shared/dutyGlyph.ts` 从职责记录读出（Leader 是 `leader`）；`shape="square"` 是系统层，默认的圆形是业务层；`size` 默认 28；`presence` 在右下角画圆点，三种状态都是圆点，只靠颜色分：`running` 蓝、`waiting` 琥珀、`idle` 灰；`ground` 写头像所在的表面（`shell`、`panel`、`card`），标记外圈跟它同色。状态总有文字：给了 `label` 读作“名字，状态”，没给时单独读状态 |
 | 身份 | AvatarPlaceholder | 没有配置的位置 | 一律是虚线圆，`glyph` 是该位置的弱化图形（复盘 `replay`，需求 `message`），`label` 必填（例如“复盘，未配置”）。不给没配置的位置造头像 |
 | 状态 | StatusDot | 一个圆点表示的状态 | `tone` 只收四个状态色；`live` 让圆点呼吸，只用于运行中。旁边写状态的字，或给 `label` |
 | 状态、类别 | Chip | 带颜色的小标签：谁的、哪一类、什么状态 | 两到几个字。`icon` 在字前放 16px 图标；`live` 在字前放呼吸的圆点；`overdue` 画成琥珀斜纹，用于过期和待回看，斜纹取代 `tone`。`idle` 的标签是灰底配弱化色的字（`text-muted`）：空闲的灰只用于圆点和图形，不当文字用。和 StatusTag 的分工：StatusTag 是一行里的状态文字，Chip 是带底色的标签 |

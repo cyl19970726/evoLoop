@@ -5,7 +5,7 @@ import { Icon, type IconName } from "./icon";
 
 /*
  * Avatars as the design canvas draws them (docs/frontend/visual-language-design.md, 身份): an agent is its duty's colour as a solid ground with one
- * dark line figure on it. The colour says which duty, the figure says what kind of work the duty does, the shape says the layer (a rounded square
+ * line figure on it, in the colour that reads on a duty colour (--on-role: dark in the dark palette the canvas is drawn in, white in the light one). The colour says which duty, the figure says what kind of work the duty does, the shape says the layer (a rounded square
  * for the system layer, a circle for the business layer), and a dot at the lower right says the state. The figure is one of the canvas's own icons,
  * drawn at 58% of the avatar with a 2.2 line. A person is the same circle on the text colour with one character in it.
  */
