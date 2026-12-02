@@ -40,10 +40,27 @@ export function navigate(href: string, options: { replace?: boolean } = {}): boo
   const path = appPath(href) ?? href;
   if (path === currentPath()) return false;
   for (const listener of [...beforeNavigateListeners]) listener(path);
-  if (path === currentPath()) return false; // a listener's own replaceQuietly already landed here
+  if (path === currentPath()) return false; // a listener's own replaceAddressNow already landed here
   if (options.replace) appHistory().replace(path);
   else appHistory().push(path);
   return true;
+}
+
+/**
+ * Rewrites the CURRENT entry's address in the browser's own history immediately, keeping its `history.state`
+ * exactly as it is (the router keeps its own index and key there). For an `onBeforeNavigate` listener's own flush,
+ * ahead of the navigation it is reacting to: `appHistory().replace()` goes through this library's own microtask
+ * batching (createBrowserHistory, @tanstack/history) — a replace immediately followed by a push in the same
+ * microtask collapses into one real `pushState`, so the browser's own history (what Back and a native link read,
+ * unlike the router's in-memory position, which every push or replace updates synchronously) never sees the
+ * replace at all. Calling the browser's `history.replaceState` directly, the same way code outside this router
+ * would, has no such batching, so it reaches the real entry before the push that follows it.
+ */
+export function replaceAddressNow(href: string): void {
+  if (typeof window === "undefined") { replaceQuietly(href); return; }
+  const path = appPath(href) ?? href;
+  if (path === currentPath()) return;
+  window.history.replaceState(window.history.state, "", path);
 }
 
 /** Rewrite the address bar for view state already on screen (filters, open item) without telling pages. */
