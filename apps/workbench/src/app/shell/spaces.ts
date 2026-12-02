@@ -8,6 +8,8 @@ export type Space = "today" | "work" | "team";
 /** The outer rail and the narrow tab bar, in order. */
 export const spaces: readonly Space[] = ["today", "work", "team"];
 export const spaceLabels: Record<Space, string> = { today: "今天", work: "工作", team: "团队" };
+/** The inner rail's width in each space, as drawn: 工作 284 (WorkE), 今天 and 团队 264 (TodayE, TeamE). Tokens --sidebar-width-work and --sidebar-width. */
+export const railWidths: Record<Space, number> = { today: 264, work: 284, team: 264 };
 
 export interface NavItem {
   section: Section; label: string;

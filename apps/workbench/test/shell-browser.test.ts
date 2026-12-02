@@ -54,6 +54,7 @@ const agent = (n: number, title: string) => ({
   metadata: { generatedAt: stamp, sourceObservedAt: null, partial: false, limitations: [] },
 });
 const agents = [agent(1, "开发智能体"), agent(2, "验收智能体")];
+const otherProjectId = "99999999-9999-4999-8999-999999999999";
 
 async function serve(t: { after: (fn: () => unknown) => void }) {
   const server = createServer(async (req, res) => {
@@ -63,8 +64,9 @@ async function serve(t: { after: (fn: () => unknown) => void }) {
       const path = decodeURIComponent(url.pathname);
       let value: unknown = { items: [], nextCursor: null }, status = 200;
       const tail = (prefix: string) => path.slice(prefix.length).split("/");
-      if (path === "/api/session") value = { principal: { actorId: "reader", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
-      else if (path === "/api/projects") value = [{ id: projectId, title: "外壳夹具", createdAt: stamp }];
+      // Two projects: with one the chooser goes straight into it, and these tests leave for the project list (你的项目) on purpose.
+      if (path === "/api/session") value = { principal: { actorId: "reader", projectIds: [projectId, otherProjectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
+      else if (path === "/api/projects") value = [{ id: projectId, title: "外壳夹具", createdAt: stamp }, { id: otherProjectId, title: "另一个项目", createdAt: stamp }];
       else if (path === root) value = { id: projectId, title: "外壳夹具", createdAt: stamp };
       else if (path === `${root}/tasks`) value = { items: tasks, nextCursor: null };
       else if (path === `${root}/orchestration/work-status`) value = { items: (url.searchParams.get("taskIds") ?? "").split(",").filter(Boolean)
@@ -164,6 +166,8 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   assert.match(listAddress, /q=/);
   await spaces.getByRole("link", { name: "团队" }).click();
   await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
+  // The directory's search field opens from its magnifier (the tools row of the agent directory).
+  await page.getByRole("region", { name: "智能体目录" }).getByRole("button", { name: "搜索智能体" }).click();
   const agentSearch = page.getByLabel("搜索智能体名称或职责");
   await agentSearch.fill("验收");
   await page.getByRole("region", { name: "智能体目录" }).getByRole("link", { name: /验收智能体/ }).waitFor();
@@ -185,23 +189,25 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   await page.getByRole("navigation", { name: "工作分区" }).getByRole("link", { name: "文档", exact: true }).click();
   const documentSearch = page.getByRole("searchbox", { name: "搜索文档" }).first();
   await documentSearch.fill("总图");
+  // The list writes its conditions into the address once typing rests (documents/DocumentIndex.tsx); the space remembers that address.
+  await page.waitForFunction(() => location.search.includes("q="));
   await spaces.getByRole("link", { name: "团队" }).click();
   await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
   await spaces.getByRole("link", { name: "工作" }).click();
-  assert.match(pathOf(page), /\/documents$/);
+  assert.match(pathOf(page), /\/documents\?(.*&)?q=/);
   assert.equal(await page.getByRole("searchbox", { name: "搜索文档" }).first().inputValue(), "总图");
 
   // L10: an address that names no page says so, keeps the address, and offers the way back.
   await go(page, `/p/${projectId}/task/${taskA}`);
   await page.getByRole("heading", { level: 1, name: "找不到这个页面" }).waitFor();
   assert.equal(pathOf(page), `/p/${projectId}/task/${taskA}`);
-  assert.match(await page.title(), /^找不到页面/);
-  assert.equal(await main.getByRole("link", { name: "回到总览" }).getAttribute("href"), `/p/${projectId}/overview`);
+  assert.match(await page.title(), /^找不到这个页面 · /, "the tab names the page by its heading");
+  assert.equal(await main.getByRole("link", { name: "回到今天" }).getAttribute("href"), `/p/${projectId}/overview`);
   assert.equal(await main.getByRole("link", { name: "回到任务" }).getAttribute("href"), `/p/${projectId}/work`);
   await shot(page, "shell-1440-02-not-found");
   await spaces.getByRole("link", { name: "团队" }).click();
   await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
-  assert.match(await spaces.getByRole("link", { name: "工作" }).getAttribute("href") ?? "", /\/documents$/, "the wrong address is not where 工作 reopens");
+  assert.match(await spaces.getByRole("link", { name: "工作" }).getAttribute("href") ?? "", /\/documents\?(.*&)?q=/, "the wrong address is not where 工作 reopens: the document list it left, search included");
   await go(page, `/p/${projectId}/task/${taskA}`);
   await main.getByRole("link", { name: "回到任务" }).click();
   await page.getByRole("heading", { level: 1, name: "任务" }).waitFor();
@@ -216,7 +222,8 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   await main.getByText("总图正文：先修外壳，再修右栏。", { exact: true }).waitFor();
   assert.equal(pathOf(page), `/p/${projectId}/documents/${docMap}`);
   assert.equal(await panel.getByRole("tab", { name: "需求总图：外壳修复" }).count(), 0, "the tab of the document now in the center closes");
-  assert.equal(await panel.getByRole("tab", { name: "信息" }).getAttribute("aria-selected"), "true");
+  // With no object open beside it the column is back to its quiet 信息 head (no tab strip).
+  await panel.locator("[data-panel-head=quiet]").waitFor();
   await panel.getByRole("region", { name: "文档版本、来源与关联" }).getByRole("link", { name: new RegExp(tasks[0]!.title) }).waitFor();
   assert.equal(await panel.getByText("总图正文：先修外壳，再修右栏。").count(), 0, "the right column does not repeat the text");
   await shot(page, "shell-1440-03-open-in-center");
@@ -226,7 +233,8 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   await panel.getByRole("link", { name: "在中间打开" }).click();
   await page.getByRole("heading", { level: 1, name: tasks[0]!.title }).waitFor();
   assert.equal(await panel.getByRole("tab", { name: tasks[0]!.title }).count(), 0);
-  assert.equal(await panel.getByRole("tab", { name: "信息" }).getAttribute("aria-selected"), "true");
+  // With no object open beside it the column is back to its quiet 信息 head (no tab strip).
+  await panel.locator("[data-panel-head=quiet]").waitFor();
   await panel.locator(`[data-task-facts="${taskA}"]`).waitFor();
 
   // L4: with the right column collapsed (1280 inline, 1024 drawer), 展开右栏 leaves the header's buttons uncovered.

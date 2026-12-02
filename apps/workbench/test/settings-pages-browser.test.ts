@@ -117,26 +117,29 @@ test("结果未知的操作, 仓库规范 and 项目设置: back to the object, 
     assert.match(await current.innerText(), new RegExp(`项目\\s*${projectId}`));
     const access = settings.getByRole("region", { name: "当前登录身份" });
     await access.getByText(/^\d{4}\/\d{1,2}\/\d{1,2} \d{1,2}:\d{2}:\d{2}$/).waitFor();
-    assert.match(await access.innerText(), /zhang-reviewer[\s\S]*人[\s\S]*读取项目[\s\S]*提交业务变更[\s\S]*审阅与复核[\s\S]*最后读取/);
+    assert.match(await access.innerText(), /zhang-reviewer[\s\S]*人[\s\S]*可用权限[\s\S]*任务[\s\S]*文档[\s\S]*Session[\s\S]*项目管理[\s\S]*最后读取/);
     assert.equal(await settings.getByRole("list", { name: "各类记录的入口" }).getByRole("link", { name: /^结果未知的操作/ }).count(), 1,
       "the entry uses the navigation's name for the page");
     await shoot(settings, "settings");
     state.permissions = ["document"];
-    await settings.getByRole("button", { name: "重新读取" }).click();
+    // The page header's 重新读取 (the repository and capability sections below have their own).
+    await settings.getByRole("button", { name: "重新读取" }).first().click();
     await access.getByText("与登录时读回的不同").waitFor();
-    assert.match(await access.innerText(), /不再有的权限：提交业务变更/);
-    assert.doesNotMatch(await access.locator("dl").innerText(), /提交业务变更/, "the permissions shown are the ones read again");
+    assert.match(await access.innerText(), /不再有的权限：任务、Session、项目管理/); // the permissions are written by their names now
+    assert.doesNotMatch(await access.locator("dl").innerText(), /项目管理/, "the permissions shown are the ones read again");
     state.failSession = true;
-    await settings.getByRole("button", { name: "重新读取" }).click();
+    // The page header's 重新读取 (the repository and capability sections below have their own).
+    await settings.getByRole("button", { name: "重新读取" }).first().click();
     await access.getByText("上次读回，当前待核对").first().waitFor({ timeout: 20000 });
     assert.match(await access.innerText(), /身份与权限本次重新读取失败：身份服务暂不可用/);
-    assert.match(await access.locator("dl").innerText(), /审阅与复核[\s\S]*最后读取[\s\S]*上次读回，当前待核对/, "the last answer stays, marked");
+    assert.match(await access.locator("dl").innerText(), /可用权限[\s\S]*文档[\s\S]*最后读取[\s\S]*上次读回，当前待核对/, "the last answer stays, marked");
     state.failSession = false; state.permissions = ["task", "document", "session", "management"];
 
     // 仓库规范: what the server declared, then a Git source registered and a formal decision with the revision chosen by name.
     await go(settings, `/p/${projectId}/settings`);
     const repository = settings;
-    await heading(repository, "仓库规范").waitFor();
+    // 仓库规范 is a section of 项目设置 (Task 34f2a392): a second-level heading there.
+    await repository.getByRole("heading", { name: "仓库规范", exact: true, level: 2 }).waitFor();
     // The capabilities judged for this project (GET /capabilities), not the identity's declaration on /api/session.
     const capabilities = repository.getByRole("region", { name: "已配置的能力" });
     await capabilities.getByText("本项目已配置。").first().waitFor();

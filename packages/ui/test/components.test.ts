@@ -46,6 +46,18 @@ test("IconButton always carries a readable name", () => {
   assert.match(markup, /title="设置"/);
 });
 
+test("a default button is the drawings' page-header button: 38px, 14px at 600, 14px in at the sides (16 for the primary), a 16px icon", () => {
+  const classes = (markup: string) => /class="([^"]*)"/.exec(markup)![1]!.replace(/&amp;/g, "&").split(" ");
+  const secondary = classes(html(h(Button, {}, "重新读取")));
+  for (const part of ["h-[38px]", "px-3.5", "text-small", "font-semibold", "[&_svg]:size-4", "gap-2"]) assert.ok(secondary.includes(part), `secondary: ${part}`);
+  assert.ok(!secondary.includes("font-medium"), "600, not 500");
+  const primary = classes(html(h(Button, { variant: "primary" }, "新建任务")));
+  for (const part of ["h-[38px]", "px-4", "font-semibold"]) assert.ok(primary.includes(part), `primary: ${part}`);
+  assert.ok(!primary.includes("px-3.5"), "the primary is 16px in at the sides");
+  const compact = classes(html(h(Button, { size: "compact" }, "重试")));
+  assert.ok(compact.includes("h-(--control-height-compact)") && !compact.includes("h-[38px]"), "compact buttons keep their size");
+});
+
 test("an icon button is 36px with a 20px icon as drawn (compact 32 and 16), and its hit area is the square it draws (inventory B28)", () => {
   const plain = html(h(IconButton, { label: "设置", icon: h("svg") }));
   assert.match(plain, /class="[^"]*\bsize-9\b[^"]*\[&amp;_svg\]:size-5\b/);
@@ -82,6 +94,15 @@ test("a secondary button carries its own line and top light; the light is dark-o
     assert.match(tokens.slice(darkAt), new RegExp(`--${name}: inset 0 1px 0 rgb\\(255 255 255 / [456]%\\);`), `${name} in dark`);
   }
   for (const part of ["px-2.5", "pt-2.5", "pb-0.5", "text-caption", "text-muted-foreground"]) assert.ok(railGroupTitle.split(" ").includes(part), `railGroupTitle: ${part}`);
+  // The classes take those lights and nothing else, so what is empty in light stays empty in the class (no bright edge on a light card).
+  const theme = readFileSync(join(import.meta.dirname, "../src/theme.css"), "utf8");
+  assert.match(theme, /--shadow-card: var\(--highlight-card\);/);
+  assert.match(theme, /--shadow-chosen: var\(--highlight-chosen\);/);
+  assert.match(theme, /--shadow-button: var\(--elevation-button\);/);
+  assert.match(tokens, /--elevation-button: inset 0 0 0 1px var\(--border-strong\), var\(--highlight-button\);/, "the button's light is --highlight-button beside its line");
+  assert.match(theme, /--shadow-menu: var\(--elevation-menu\);/);
+  assert.match(tokens, /--elevation-menu: var\(--shadow-overlay\), var\(--highlight-top\);/);
+  assert.match(tokens.slice(0, darkAt), /--highlight-top: 0 0 #0000;/, "the menu's light is empty in light too");
 });
 
 test("a card and a segmented control are drawn as the drawings' .box and .seg (audit 〇-4, 五-2)", () => {
@@ -96,7 +117,7 @@ test("a card and a segmented control are drawn as the drawings' .box and .seg (a
   assert.ok(buttons[1]!.includes('aria-selected="false"') && !buttons[1]!.includes("bg-chosen") && buttons[1]!.includes("text-text-secondary"), "the other segment is plain");
   assert.match(html(h(Segmented, { ground: "card" })), /\bbg-background\b/, "inside a card or a menu the track is the panel colour");
   // As wide as its segments (the drawings' inline grid), scrolling sideways when they do not fit, segments never squeezed (found when package 1 was accepted).
-  for (const part of ["inline-flex", "max-w-full", "overflow-x-auto"]) assert.ok(root.includes(part), `track: ${part}`);
+  for (const part of ["inline-flex", "max-w-full", "overflow-x-auto", "[scrollbar-width:none]", "[&amp;::-webkit-scrollbar]:hidden"]) assert.ok(root.includes(part), `track: ${part}`);
   assert.ok(buttons.every(button => button.includes("shrink-0") && button.includes("whitespace-nowrap")), "a segment keeps its width and its words");
   const filled = html(h(Segmented, { fill: true }));
   assert.match(filled, /\bgrid\b[^"]*\bw-full\b[^"]*\bauto-cols-fr\b/, "fill: the whole width in equal segments");

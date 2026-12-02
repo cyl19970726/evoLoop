@@ -125,7 +125,15 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     const column = team.page.getByRole("complementary", { name: "右栏" });
     const [columnX, , columnWidth] = await box(column);
     assert.deepEqual(await box(column.getByRole("button", { name: "收起右栏" })), [columnX + columnWidth - 16 - 36, 23, 36, 36], "its collapse button is 36px, 14px down and 16px in from the edge");
+    assert.equal(await column.locator("[data-panel-body]").evaluate((element: Element) => getComputedStyle(element).paddingTop), "12px", "under the 信息 head the facts start 12px down");
     await team.context.close();
+    // A page that heads the column with its own row (an agent's 动态 / 资料库) starts it 14px down, where the head row would be (AgentE: y 23).
+    const agentPage = await open(1440, 900, `${root}/sessions?session=${encodeURIComponent((await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href)).agentKey("dev"))}`);
+    const agentColumn = agentPage.page.getByRole("complementary", { name: "右栏" });
+    await agentColumn.locator("[data-panel-body]").waitFor();
+    assert.equal(await agentColumn.locator("[data-panel-head]").count(), 0, "the agent's page heads the column itself");
+    assert.equal(await agentColumn.locator("[data-panel-body]").evaluate((element: Element) => getComputedStyle(element).paddingTop), "14px", "its own top row starts 14px down");
+    await agentPage.context.close();
     // A page declares its column's drawn width (ContextPanelContent defaultWidth); the component samples declare 300.
     const samples = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" })).newPage();
     await samples.goto(`${fixture.base}/ui`);
@@ -135,6 +143,7 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await samples.context().close();
     const today = await open(1440, 900, `${root}/overview`);
     assert.deepEqual(await box(today.page.locator("[data-jump-button]")), [76, 84, 244, 38], "跳到 under the switcher in 今天's rail (TodayE)");
+    assert.equal(await today.page.locator("[data-jump-button] kbd").evaluate((element: Element) => Math.round(element.getBoundingClientRect().height)), 23, "the shortcut's frame is 23px tall (TodayE)");
     const card = today.page.locator("[data-team-now]");
     // The shell places 团队现在 across the rail (audit 〇-9); the card's own corners and title belong to TeamNowCard (package 3).
     const look = await card.evaluate((element: Element) => { const r = element.getBoundingClientRect(); return { x: Math.round(r.x), w: Math.round(r.width) }; });
@@ -154,6 +163,62 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await phone.context.close();
   }
 
+  // 1b2. The inner rail is 284px in 工作 (WorkE) and 264px in 今天 and 团队 (TodayE, TeamE); collapsed and as a drawer it is unaffected.
+  {
+    const width = async (page: any) => page.locator("aside[aria-label=项目导航]").first().evaluate((element: Element) => Math.round(element.getBoundingClientRect().width));
+    const { page, context } = await open(1440, 900, `${root}/overview`);
+    const rail = page.locator("[data-shell=rail]");
+    assert.equal(await width(page), 264, "今天: 264");
+    await rail.getByRole("link", { name: /^工作/ }).click(); await page.waitForURL(/\/work/);
+    await page.getByRole("navigation", { name: "工作分区" }).waitFor();
+    assert.equal(await width(page), 284, "工作: 284");
+    assert.equal(await page.locator("#workspace-main").evaluate((element: Element) => Math.round(element.getBoundingClientRect().x)), 68 + 284, "the panel starts after the wider rail");
+    assert.deepEqual(await page.locator("[data-project-switch]").evaluate((element: Element) => { const r = element.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.width)]; }), [76, 264], "the switcher fills the wider rail");
+    await rail.getByRole("link", { name: /^团队/ }).click(); await page.waitForURL(/\/arrangement/);
+    await page.getByRole("navigation", { name: "团队分区" }).waitFor();
+    assert.equal(await width(page), 264, "团队: 264");
+    await rail.getByRole("button", { name: "收起项目导航" }).click();
+    assert.equal(await page.locator("[data-shell=frame]").getAttribute("data-rail"), "hidden");
+    assert.equal(await page.locator("#workspace-main").evaluate((element: Element) => Math.round(element.getBoundingClientRect().x)), 68, "collapsed, no rail width is kept");
+    await context.close();
+    // On a phone the rail is a drawer of its own width in every space.
+    const phone = await open(390, 844, `${root}/work`);
+    await phone.page.getByRole("button", { name: "打开项目导航" }).click();
+    assert.equal(await phone.page.locator(".mobile-navigation").evaluate((element: Element) => Math.round(element.getBoundingClientRect().width)), 300, "the drawer is 300px in 工作 too");
+    // The top bar's magnifier is the drawing's 44px key (MobileE).
+    await phone.page.keyboard.press("Escape");
+    assert.deepEqual(await phone.page.locator("[data-jump-phone]").evaluate((element: Element) => { const r = element.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(element.querySelector("svg")!.getBoundingClientRect().width)]; }), [44, 44, 20], "the magnifier is 44px with a 20px icon");
+    await phone.context.close();
+  }
+
+  // 1b3. A dragged width belongs to its page: dragging 统筹安排's column does not move an agent page's, and 统筹安排 keeps what was dragged.
+  {
+    const common = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
+    const agentPath = `${root}/sessions?session=${encodeURIComponent(common.agentKey("dev"))}`;
+    const { page, context } = await open(1440, 900, agentPath);
+    const column = () => page.getByRole("complementary", { name: "右栏" });
+    const columnWidth = () => column().evaluate((element: Element) => Math.round(element.getBoundingClientRect().width));
+    await column().waitFor();
+    const agentDefault = await columnWidth();
+    assert.equal(agentDefault, 340, "an agent's page declares 340 (AgentE)");
+    await page.getByRole("navigation", { name: "团队分区" }).getByRole("link", { name: "统筹安排", exact: true }).click();
+    await page.waitForURL(/\/arrangement$/); await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor(); await column().waitFor();
+    const before = await columnWidth();
+    assert.equal(before, 300, "统筹安排 declares 300 (TeamE)");
+    const handle = await page.getByRole("separator", { name: "调整右栏宽度" }).boundingBox();
+    await page.mouse.move(handle.x + 4, handle.y + 200); await page.mouse.down();
+    await page.mouse.move(handle.x - 76, handle.y + 200, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(200);
+    const dragged = await columnWidth();
+    assert.ok(dragged >= before + 70, `the drag widened 统筹安排's column (${before} → ${dragged})`);
+    await page.goto(`${fixture.base}${agentPath}`); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await column().waitFor(); await page.waitForTimeout(300);
+    assert.equal(await columnWidth(), agentDefault, "the agent's page keeps its own width");
+    await page.getByRole("navigation", { name: "团队分区" }).getByRole("link", { name: "统筹安排", exact: true }).click();
+    await page.waitForURL(/\/arrangement$/); await column().waitFor(); await page.waitForTimeout(300);
+    assert.equal(await columnWidth(), dragged, "统筹安排 comes back at the dragged width");
+    await context.close();
+  }
+
   // 1c. Shared parts on the pages that use them (found when package 1 was accepted).
   {
     const common = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
@@ -167,11 +232,14 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
       const items = [...list.querySelectorAll("[role=tab]")] as HTMLElement[];
       const boxes = items.map(item => item.getBoundingClientRect());
       return { overflowing: items.filter(item => item.scrollWidth > item.clientWidth + 1).map(item => item.textContent),
-        overlapping: boxes.slice(1).filter((box, index) => box.left < boxes[index]!.right - 0.5).length, scrolls: list.scrollWidth > list.clientWidth, width: list.getBoundingClientRect().width };
+        overlapping: boxes.slice(1).filter((box, index) => box.left < boxes[index]!.right - 0.5).length, scrolls: list.scrollWidth > list.clientWidth, width: list.getBoundingClientRect().width,
+        bar: getComputedStyle(list).scrollbarWidth, height: Math.round(list.getBoundingClientRect().height) };
     });
     assert.deepEqual(strip.overflowing, [], "390: no tab's words overflow its box");
     assert.equal(strip.overlapping, 0, "390: no two tabs overlap");
     assert.ok(strip.width <= 390, "the strip stays inside the screen and scrolls instead");
+    assert.equal(strip.bar, "none", "its scroll bar takes no room where bars are classic (a mouse on macOS, Windows)");
+    assert.equal(strip.height, 40, "so the strip is 40px tall, as when everything fits");
     await phone.context.close();
     const wideTask = await open(1440, 900, taskPath);
     const wideStrip = wideTask.page.getByRole("tablist", { name: "任务详情" });
