@@ -40,8 +40,8 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
 
   // Row size and padding (design drawing WorkE's `.task`): icon/title padding 9/10, icon top-aligned with the
   // title's own first line (not the field default's py-2 px-3, items-center: 8/12, icon centred on the whole row).
-  // Height is not fixed: a row with a chip in its second line (min-h-6) draws taller than one with only plain text
-  // there, same as the drawing's own rows do — so the gap to the next row's top varies with the row's own height.
+  // Height follows the drawing's own two rows (66 with a chip in the second line, 58 with only plain text there —
+  // not a uniform 62), so the gap to the next row's top varies with the row's own height.
   const railBoxes = await rail.locator("li[data-task-id]").evaluateAll(lis => lis.map(li => {
     const node = li.querySelector("a, button, div")!;
     const r = node.getBoundingClientRect(); const s = getComputedStyle(node);
@@ -53,7 +53,7 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
   assert.ok(railBoxes.length >= 2, "more than one rail row to measure the gap between");
   assert.ok(railBoxes.some(box => box.hasChip) && railBoxes.some(box => !box.hasChip), "both kinds of row (with and without a chip in the second line) are on screen to compare");
   for (const box of railBoxes) {
-    assert.equal(box.height, box.hasChip ? 64 : 58, `a rail row ${box.hasChip ? "with" : "without"} a chip is ${box.hasChip ? 64 : 58}px, not the field default's uniform 62`);
+    assert.equal(box.height, box.hasChip ? 66 : 58, `a rail row ${box.hasChip ? "with" : "without"} a chip is ${box.hasChip ? 66 : 58}px (the drawing's own number), not the field default's uniform 62`);
     assert.deepEqual([box.paddingTop, box.paddingLeft], ["9px", "10px"], "9/10 padding, not the field default's 8/12");
     assert.equal(box.iconTop, box.titleTop, "the icon is top-aligned with the title's own first line, not centred on the whole row");
   }

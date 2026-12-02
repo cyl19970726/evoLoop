@@ -120,14 +120,17 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     const dutyTone = duties.toneOf(task.owner) ?? "ink";
     const key = sortKeyText(task, view.sort, projection);
     const selected = task.id === selectedId;
+    // A chip's own second line is a fixed 24px (min-h-6) in both the drawing and here, but the drawing's gap
+    // above it (`.t{gap:4px}`) has nowhere to live in the shared ListRow — adding it here would overshoot the
+    // plain-text second line instead (it already lands within 1px of the drawing's own shorter row with no gap at
+    // all, since this app's title line is itself a little taller than the drawing's raw 14px/1.4). Only the
+    // chip case needs a push to reach the drawing's 66px; the plain-text case already gets there from content alone.
+    const hasChip = mark?.kind === "attention" || mark?.kind === "due";
     return <li key={task.id} data-task-id={task.id}>
       {/* An unselected row's title stays the secondary colour, full colour only for the one open (design drawing WorkE). */}
       {/* 9/10 padding, top-aligned (design drawing WorkE's `.task`): the field default (ListRow's own py-2 px-3,
-          items-center) is 8/12, the icon centred on the whole row instead of the title's own first line. Height
-          is not fixed: a row with a chip in its second line (min-h-6, 24px) comes out 64px here; a row with only
-          plain text there (its own line-height, no chip) comes out 58px — shorter, as the drawing's own rows do
-          too, by not giving every row the same forced minimum height. */}
-      <ListRow href={linkFor(task.id)} selected={selected} className="rounded-row items-start px-[10px] py-[9px]" title={<span title={title} data-row-title="" className={cn(!selected && "text-text-secondary")}>{title}</span>}
+          items-center) is 8/12, the icon centred on the whole row instead of the title's own first line. */}
+      <ListRow href={linkFor(task.id)} selected={selected} className={cn("rounded-row items-start px-[10px] py-[9px]", hasChip && "min-h-[66px]")} title={<span title={title} data-row-title="" className={cn(!selected && "text-text-secondary")}>{title}</span>}
         leading={<span title={glyphLabel} data-row-glyph={glyphIcon} className={cn("mt-0.5 flex", glyph.className)}><Icon name={glyphIcon} size={16} strokeWidth={2.4} label={glyphLabel} /></span>}
         meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
           {mark?.kind === "attention" && <Chip tone={mark.text === "等你验收" ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
