@@ -80,7 +80,7 @@ test("结果未知的操作, 仓库规范 and 项目设置: back to the object, 
     });
     await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE } : {}) });
+    const browser = await chromium.launch({ headless: true, ...((process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined) ? { executablePath: (process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined) } : {}) });
     t.after(() => browser.close());
     const errors: string[] = [];
     async function open(path: string, init?: (context: import("playwright").BrowserContext) => Promise<void>) {

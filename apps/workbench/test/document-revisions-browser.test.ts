@@ -65,7 +65,7 @@ test("过程文档: 第 N 版 / 共 M 版 in the header and the right column, �
     });
     await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE } : {}) });
+    const browser = await chromium.launch({ headless: true, ...((process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined) ? { executablePath: (process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined) } : {}) });
     t.after(() => browser.close());
     const errors: string[] = [];
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });

@@ -38,11 +38,12 @@ const kinds: readonly (readonly [RegExp, IconName])[] = [
 const design = /设计|视觉|\b(?:re)?design\w*\b/i;
 /**
  * Record names written as identifiers read as words: `code_review`, `user-test` and `UserTest` are "code review", "user test", "User Test";
- * an acronym before a word is split from it (`PRReview`, `QAEngineer`, `UXDesign` are "PR Review", "QA Engineer", "UX Design"). What a name
- * says in brackets is which model or tool runs it (功能开发（Codex）, 测试 (claude-code)), not a kind of work, so it is left out.
+ * an acronym before a word is split from it (`PRReview`, `QAEngineer`, `UXDesign` are "PR Review", "QA Engineer", "UX Design").
  */
-const words = (title: string) => title.replace(/\([^)]*\)|（[^）]*）/g, " ").replace(/[_-]+/g, " ")
-  .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-z])([A-Z])/g, "$1 $2");
+const words = (title: string) => title.replace(/[_-]+/g, " ").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-z])([A-Z])/g, "$1 $2");
+const bracketed = /\([^)]*\)|（[^）]*）/g;
+// Tools and models that run an agent, which a name's brackets usually carry: their words ("Claude Code", "claude-code") say nothing about the work.
+const runners = /\b(?:claude(?:\s+code)?|codex|code|gpt[\w.]*|o\d\w*|gemini|copilot|cursor|kimi|deepseek|qwen|llama|sonnet|opus|haiku|anthropic|openai)\b/gi;
 
 /** The figure of an agent whose duty is not read: a person, which is all that is known. */
 export const defaultGlyph: IconName = "person";
@@ -57,14 +58,25 @@ export function dutyGlyph(duty: GlyphSource | null | undefined): IconName {
   if (!duty) return defaultGlyph;
   const template = duty.templateKey ? byTemplate[duty.templateKey] : undefined;
   if (template) return template;
-  const title = duty.title ? words(duty.title).trim() : "";
-  if (!title) return plainDutyGlyph;
-  let found: IconName | undefined, at = -1;
+  const whole = duty.title ? words(duty.title).trim() : "";
+  if (!whole) return plainDutyGlyph;
+  // What a name says in brackets is usually which model or tool runs it (功能开发（Codex）, 测试 (claude-code)): when the words outside the
+  // brackets name a kind of work, the brackets are left out. When they name none (Claude (代码审阅), (QA)), the brackets are what says it, read
+  // without the names of tools and models in them, so 小张 (Claude Code) is still the duty card and not development.
+  const outside = whole.replace(bracketed, " ").trim();
+  if (outside) { const kind = kindOf(outside); if (kind) return kind; }
+  const inside = (whole.match(bracketed) ?? []).map(part => part.slice(1, -1).replace(runners, " ")).join(" ");
+  return kindOf(inside) ?? plainDutyGlyph;
+}
+
+/** The kind of work a title names, or null. */
+function kindOf(title: string): IconName | null {
+  let found: IconName | null = null, at = -1;
   // Compared by where a match ends, and on a tie the later kind in the list wins, so a phrase ("user test", the person) wins over the word
   // that ends it ("test", a review).
   for (const [pattern, glyph] of kinds) for (const match of title.matchAll(pattern)) {
     const end = (match.index ?? -1) + match[0].length;
     if (end >= at) { at = end; found = glyph; }
   }
-  return found ?? (design.test(title) ? "palette" : plainDutyGlyph);
+  return found ?? (design.test(title) ? "palette" : null);
 }
