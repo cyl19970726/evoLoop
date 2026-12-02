@@ -62,7 +62,7 @@ export function OrganisationLine({ text, parts, projectId, children }: { text: s
         ? <span><span data-organisation-label="">组织自己在处理：</span>{parts.parts.map((part, index) => <React.Fragment key={part.phase}>{index > 0 && " · "}
           {part.count > 0
             ? <a href={`/p/${projectId}/work?phase=${encodeURIComponent(part.phase)}`} data-organisation-phase={part.phase} className="rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]">{part.label} {part.count}</a>
-            : <span>{part.label} {part.count}</span>}</React.Fragment>)}<span data-organisation-tail="">{parts.tail}</span></span>
+            : <span>{part.label} {part.count}</span>}</React.Fragment>)}<span data-organisation-tail="" className="whitespace-nowrap">{parts.tail}</span></span>
         : <span data-organisation-label="">{text}</span>}</summary>
     <div className="mb-2 text-small">{children}</div>
   </details>;

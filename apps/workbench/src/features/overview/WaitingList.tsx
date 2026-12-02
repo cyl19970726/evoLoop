@@ -93,7 +93,14 @@ function Row({ kind, first, to, icon, tone, title, mark, note, meta, children, o
   // A phone cuts the title to one line; its 详情 then says the whole title, and only when it was cut.
   const titleRef = React.useRef<HTMLElement | null>(null);
   const [cut, setCut] = React.useState(false);
-  React.useLayoutEffect(() => { const node = titleRef.current; if (open && node) setCut(node.scrollWidth > node.clientWidth + 1); }, [open, title]);
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    // Measured when 详情 opens, and again when the width changes while it is open (a phone turned on its side).
+    const measure = () => { const node = titleRef.current; if (node) setCut(node.scrollWidth > node.clientWidth + 1); };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [open, title]);
   const detailId = React.useId();
   // 详情 holds the sentence of what is asked (at every width), who or when (on a phone, where the row has no room for it) and the row's own detail.
   const detail = !!children || !!note;

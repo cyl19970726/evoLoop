@@ -18,10 +18,16 @@ import { overdueNote } from "./stagesPresentation";
 
 const muted = "text-caption text-muted-foreground";
 const link = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
-// A phone (MobileE .ms): date 46px, name with the days under it, count; 12px apart, 48px high, set to the column's edges. From the compact width on,
-// however narrow the card (TodayE .ms-row): date 62px, name, days 72px, bar and count 112–220px, arrow 18px; 14px apart, 54px high; a name that does not
-// fit is cut. A days column holds a wider chip (过了 12 天) by growing. The phone's layout follows the viewport, not the card.
-const grid = "grid-cols-[2.875rem_minmax(0,1fr)_auto] gap-x-3 compact:grid-cols-[3.875rem_minmax(0,1fr)_minmax(4.5rem,max-content)_minmax(7rem,13.75rem)_1.125rem] compact:gap-x-3.5";
+// A phone (MobileE .ms): date 46px, name with the days under it, count; 12px apart, 48px high, set to the column's edges; no tag and no icon.
+// From the compact width on (TodayE .ms-row), with the 当前 tag and the status icon, by the card's own width:
+// - 36rem and wider: date 62px, name, days 72px, bar and count 112–220px, arrow 18px; 14px apart, 54px high.
+// - 28rem to 36rem (1280 with the right column open): the same without the bar; the count stays.
+// - narrower: date, name with the days under it, count.
+// The name column never gets less than 10.5rem (the tag, the icon and six or seven characters of the name): the bar gives way first, then goes.
+// A name longer than its column is cut, and says itself whole on hover. A days column holds a wider chip (过了 12 天) by growing.
+const grid = "grid-cols-[2.875rem_minmax(0,1fr)_auto] gap-x-3 compact:grid-cols-[3.875rem_minmax(0,1fr)_auto] compact:gap-x-3.5 "
+  + "compact:@md:grid-cols-[3.875rem_minmax(10.5rem,1fr)_minmax(4.5rem,max-content)_auto_1.125rem] "
+  + "compact:@xl:grid-cols-[3.875rem_minmax(10.5rem,1fr)_minmax(4.5rem,max-content)_minmax(7rem,13.75rem)_1.125rem]";
 
 /** The address of the Task list filtered to one milestone, or to the Tasks outside every milestone. */
 export const milestoneTasksHref = (projectId: string, milestone: string): string => `${href(projectId, "work")}?milestone=${encodeURIComponent(milestone)}`;
@@ -32,10 +38,11 @@ const detailHref = milestoneDetailHref;
 function When({ row, narrow = false }: { row: MilestoneRow; narrow?: boolean }) {
   // The phone's line under the name starts with 当前 for the current one (MobileE: 当前，还有 4 天), since the narrow row has no tag.
   const lead = narrow && row.current ? "当前，" : "";
-  if (narrow && row.nobody) return <span className="text-caption text-warning">{lead}{NOBODY}</span>;
-  if (row.when.chip) return <span className="flex min-w-0 items-center gap-1">{lead && <span className={muted}>当前</span>}
+  // A narrow card on a wide screen has the tag, so 当前 is not said twice there.
+  if (narrow && row.nobody) return <span className="text-caption text-warning"><span className="compact:hidden">{lead}</span>{NOBODY}</span>;
+  if (row.when.chip) return <span className="flex min-w-0 items-center gap-1">{lead && <span className={cn(muted, "compact:hidden")}>当前</span>}
     <Chip tone={row.when.chip.tone} overdue={row.when.chip.overdue} title={row.statusLabel} className="w-fit">{row.when.text}</Chip></span>;
-  return <span className={muted}>{lead}{row.when.text}</span>;
+  return <span className={muted}><span className="compact:hidden">{lead}</span>{row.when.text}</span>;
 }
 
 function Row({ projectId, row, rows, folded = false, phoneHidden = false }: { projectId: string; row: MilestoneRow; rows: readonly MilestoneRow[]; folded?: boolean; /** Past the phone's short list: shown there only after 还有 N 个. */ phoneHidden?: boolean }) {
@@ -63,17 +70,17 @@ function Row({ projectId, row, rows, folded = false, phoneHidden = false }: { pr
           <a href={detailHref(projectId, row.id)} title={row.name} aria-current={row.current ? "true" : undefined} data-milestone-link=""
             className={cn("min-w-0 truncate text-figure leading-(--leading-tight) text-foreground outline-none after:absolute after:inset-0 after:z-[1] after:rounded-row after:content-[''] compact:leading-(--leading-body)", row.current && "font-semibold compact:font-normal")}>{row.name}</a>
         </span>
-        <span className="leading-(--leading-tight) compact:hidden"><When row={row} narrow /></span>
+        <span className="leading-(--leading-tight) compact:@md:hidden"><When row={row} narrow /></span>
       </span>
-      <span className="hidden compact:block"><When row={row} /></span>
+      <span className="hidden compact:@md:block"><When row={row} /></span>
       <span className="flex min-w-0 items-center justify-end gap-2.5">
-        {!folded && <span className="hidden min-w-0 flex-1 compact:flex">
+        {!folded && <span className="hidden min-w-0 flex-1 compact:@xl:flex">
           {row.nobody ? <Chip tone="waiting" icon={<Icon name="warning" />} data-nobody-chip="">{NOBODY}</Chip>
             : row.share !== null && row.open > 0 ? <Meter percent={row.share} label={shareLabel(row, rows)} className="w-full" /> : null}
         </span>}
         {count}
       </span>
-      <Icon name="arrow-right" size={18} className="hidden text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none compact:block" />
+      <Icon name="arrow-right" size={18} className="hidden text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none compact:@md:block" />
     </div>
   </li>;
 }

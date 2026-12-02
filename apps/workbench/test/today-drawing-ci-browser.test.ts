@@ -25,25 +25,29 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
 
-  async function open(width: number, height: number, first = "overview", touch = false) {
+  async function open(width: number, height: number, first = "overview", touch = false, prepare?: (page: Browserless) => Promise<void>) {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce", hasTouch: touch });
     await context.clock.setFixedTime(NOW);
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+    await prepare?.(page);
     await page.goto(`${fixture.base}/p/${projectId}/${first}`);
     await page.getByLabel("访问令牌").fill(token);
     await page.getByRole("button", { name: "进入", exact: true }).click();
+    // 今天's 调度动态 (folded in 组织自己在处理) reads /work-board when the page opens; a caller that counts its reads waits for this first one.
+    let boardRead: Promise<unknown> = Promise.resolve();
     if (first !== "overview") {
       // A page visited first stays behind 今天 (pages are kept, not unmounted); 今天 is then opened from the outer rail.
       await page.locator("[data-page-key]:not([hidden])").first().waitFor({ timeout: 15000 });
       await page.waitForTimeout(1500);
+      boardRead = page.waitForResponse((response: Browserless) => /\/work-board(\?|$)/.test(response.url()), { timeout: 20000 });
       await page.locator("[data-shell=rail] a:has([data-space-icon=today])").click();
     }
     await page.locator("[data-brief-outline] [data-brief-row]").first().waitFor({ timeout: 15000 });
     await page.locator("[data-overview-stages] [data-milestone-row]").first().waitFor({ timeout: 15000 });
     await page.locator("[data-today-block=waiting][data-waiting-settled=true]").waitFor({ timeout: 15000 });
     await page.mouse.move(0, 0); await page.waitForTimeout(300);
-    return { page, errors, close: () => context.close() };
+    return { page, errors, close: () => context.close(), boardRead };
   }
   const style = (locator: Browserless, ...names: string[]) => locator.evaluate((node: Element, keys: string[]) => {
     const s = getComputedStyle(node); const box = node.getBoundingClientRect();
@@ -165,16 +169,26 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     await close();
   }
 
-  // ---- 1280 with the right column open: the card is narrow, the rows stay whole ----
-  {
-    const { page, errors, close } = await open(1280, 900);
-    await page.getByRole("button", { name: "展开右栏" }).click();
-    await page.getByRole("complementary", { name: "右栏" }).waitFor();
-    await page.waitForTimeout(300);
-    const current = page.locator("[data-overview-stages] [data-current=true]");
-    assert.equal(await current.locator("[data-current-mark]").isVisible(), true, "the 当前 tag stays on a wide screen however narrow the card");
+  // ---- narrow cards on a wide screen (1280 with the right column open, 800): the rows keep the tag and the icon, and each name keeps room ----
+  // (840: the card is just wide enough for the bar, which is where the name's own minimum has to hold the bar back.)
+  for (const [width, panel] of [[1280, true], [800, false], [840, false]] as const) {
+    const { page, errors, close } = await open(width, 900);
+    if (panel) {
+      await page.getByRole("button", { name: "展开右栏" }).click();
+      await page.getByRole("complementary", { name: "右栏" }).waitFor();
+      await page.waitForTimeout(300);
+    }
+    const board = page.locator("[data-overview-stages]");
+    const current = board.locator("[data-current=true]");
+    assert.equal(await current.locator("[data-current-mark]").isVisible(), true, `the 当前 tag stays at ${width} however narrow the card`);
     assert.equal(await current.locator("[role=img]").first().isVisible(), true, "and so does the status icon");
     assert.equal((await style(current.locator("[data-milestone-count]"), "font-size"))["font-size"], "16px");
+    // Every name is whole, or has at least six characters' room (90px at 15px) and says itself whole on hover.
+    for (const link of await board.locator("[data-milestone-link]").filter({ visible: true }).all()) {
+      const room = await link.evaluate((node: HTMLElement) => ({ width: node.getBoundingClientRect().width, whole: node.scrollWidth <= node.clientWidth + 1, text: node.textContent, title: node.title }));
+      assert.ok(room.whole || room.width >= 90, `the name ${room.text} has room at ${width} (${Math.round(room.width)}px)`);
+      assert.equal(room.title, room.text, "the whole name is its title");
+    }
     assert.deepEqual(errors, []);
     await close();
   }
@@ -192,7 +206,12 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
 
   // ---- 重新读取 rereads what 今天 shows, not the pages kept behind it ----
   {
-    const { page, errors, close } = await open(1440, 900, "documents");
+    // The 调度动态's board is answered "not found" here: a 4xx is not retried, so its first read settles at once and the only later read is the one the
+    // click asks for (a read still retrying would take the click into its next attempt, and nothing could be counted).
+    const { page, errors, close, boardRead } = await open(1440, 900, "documents", false,
+      (target: Browserless) => target.route(/\/work-board(\?|$)/, (route: Browserless) => route.fulfill({ status: 404, json: { code: "NOT_FOUND", message: "fixture" } })));
+    await boardRead;   // the page's own first read of the 调度动态, before the requests are counted
+    await page.waitForTimeout(500);
     const seen: string[] = [];
     page.on("request", (request: Browserless) => seen.push(request.url()));
     const reread = page.waitForResponse((response: Browserless) => response.url().includes("/documents?") && response.url().includes("kind=brief"), { timeout: 15000 });
@@ -201,7 +220,7 @@ test("今天 follows the drawing at 1440 and 390, and keeps what the drawing has
     await page.waitForTimeout(1500);
     assert.ok(seen.some(url => url.includes("/documents?") && url.includes("kind=brief")), "the briefs are read again");
     assert.ok(seen.some(url => /work-management\/index\?view=tasks.*includeClosed=true/.test(url)), "the page's own reads run again");
-    assert.ok(seen.some(url => /\/work-board(\?|$)/.test(url)), "the 调度动态 folded in 组织自己在处理 is read again");
+    assert.equal(seen.filter(url => /\/work-board(\?|$)/.test(url)).length >= 1, true, "the 调度动态 folded in 组织自己在处理 is read again by the click (its own poll is every 30 s)");
     const documentList = seen.filter(url => url.includes("work-management/index?view=documents") || (/\/documents\?/.test(url) && !new URL(url).searchParams.get("kind")));
     assert.deepEqual(documentList, [], "the document list kept behind 今天 is not read again");
     assert.deepEqual(errors, []);
