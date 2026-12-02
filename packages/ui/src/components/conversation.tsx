@@ -40,7 +40,7 @@ export function MessageBubble({ children, footer, quietFooter = false, className
  * shown while the bubble is hovered or holds the focus; without hover (a touch screen), always in its place. The bubble carries `group/bubble`. It is 16px
  * high on the tight line height, so it ends above the next entry of a conversation that keeps 18px between entries.
  */
-const quietLine = "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:right-0 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:h-4 [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:leading-(--leading-tight) [@media(hover:hover)]:[&_button]:h-auto [@media(hover:hover)]:[&_button]:leading-(--leading-tight) [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/bubble:pointer-events-auto [@media(hover:hover)]:group-hover/bubble:opacity-100 [@media(hover:hover)]:group-focus-within/bubble:pointer-events-auto [@media(hover:hover)]:group-focus-within/bubble:opacity-100";
+const quietLine = "[@media(hover:hover)]:absolute [@media(hover:hover)]:right-0 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:h-4 [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:leading-(--leading-tight) [@media(hover:hover)]:[&_button]:h-auto [@media(hover:hover)]:[&_button]:leading-(--leading-tight) [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/bubble:opacity-100 [@media(hover:hover)]:group-focus-within/bubble:opacity-100";
 
 /** What an agent wrote: plain prose, no bubble. Pass rendered Markdown as children. */
 export function AgentMessage({ children, className }: { children: React.ReactNode; className?: string | undefined }) {
@@ -397,7 +397,7 @@ export interface QueuedMessage {
 
 export interface QueuedMessagesProps {
   items: QueuedMessage[];
-  /** For example 这一轮结束后按顺序送达. */
+  /** What happens to the queued messages, in the page's words (an agent page: messageOutlook's queue note); it promises nothing by default. */
   note?: string | undefined;
   /** How many rows show before the rest fold into “还有 N 条”. */
   visibleCount?: number | undefined;
@@ -411,7 +411,7 @@ export interface QueuedMessagesProps {
  * rows show, the rest fold into “还有 N 条”, and opened it scrolls inside its own height, so a long queue never pushes the
  * timeline or the composer out of the page.
  */
-export function QueuedMessages({ items, note = "这一轮结束后按顺序送达", visibleCount = 3, onEdit, onCancel, className }: QueuedMessagesProps) {
+export function QueuedMessages({ items, note = "排在这一轮之后", visibleCount = 3, onEdit, onCancel, className }: QueuedMessagesProps) {
   const [open, setOpen] = React.useState(false);
   if (items.length === 0) return null;
   const folded = items.length > visibleCount;

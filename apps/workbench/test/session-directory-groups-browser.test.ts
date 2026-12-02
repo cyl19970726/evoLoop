@@ -98,7 +98,8 @@ test("Session navigation retains order, pages and filters across selection, back
   await page.goto(`${base}/p/${projectId}/sessions`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
-  await page.locator(".agent-directory").waitFor();  // the Sessions root without a selection is the directory page; 统筹安排 is under 团队
+  // The Sessions root without a selection is 统筹安排 (the team space's home); the directory is the inner rail's.
+  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
   const navigationToggle = page.getByRole("button", { name: /^(展开|收起)项目导航$/ });
   if (await navigationToggle.getAttribute("aria-expanded") !== "true") await navigationToggle.click();
   const sidebar = page.locator("aside[aria-label=项目导航] .session-navigation");
@@ -129,6 +130,8 @@ test("Session navigation retains order, pages and filters across selection, back
   await fetch(`${base}/__fixture/hold`);
   await sidebar.getByRole("button", { name: "加载更多当前智能体" }).click();
   await page.waitForFunction(async base => (await (await fetch(`${base}/__fixture/pending`)).json()).pending, base);
+  // The search field opens from the small button at the end of the first group's caption.
+  await sidebar.getByRole("button", { name: "搜索智能体" }).click();
   await sidebar.getByRole("textbox", { name: "搜索智能体名称或职责" }).fill("当前成员 24");
   await page.waitForFunction(() => document.querySelectorAll("aside[aria-label=项目导航] .session-nav-current .session-nav-item").length === 0);
   await fetch(`${base}/__fixture/release`);
@@ -148,17 +151,20 @@ test("Session navigation retains order, pages and filters across selection, back
   await current.getByText("当前成员 51", { exact: true }).waitFor();
   assert.equal(await current.locator(".session-nav-item").count(), 51,
     "the Sessions root continues until all 51 current rows are loaded");
-  assert.deepEqual(await current.locator(".session-nav-class [data-nav-caption]").allTextContents(),
-    ["业务层", "系统层", "待归类 · 44"]);
-  await current.locator(".session-nav-item").first().click();
+  // The system layer above the business layer, each caption its name alone; how many a group holds is its hint.
+  assert.deepEqual(await current.locator(".session-nav-class [data-nav-caption]").allTextContents(), ["系统层", "业务层", "待归类"]);
+  assert.equal(await current.locator("[data-nav-caption]", { hasText: "待归类" }).getAttribute("title"), "44 个");
+  // Rows by their address: the system layer now comes first, so position no longer names a member.
+  await current.locator('.session-nav-item[href*="current-0"]').click();
   await page.waitForURL(/session=external%3Acurrent-0/);
   await page.setViewportSize({ width: 1920, height: 1200 });
   if (process.env.EVOLOOP_SESSION_NAV_SCREENSHOT) await page.screenshot({ path: process.env.EVOLOOP_SESSION_NAV_SCREENSHOT });
   await page.setViewportSize({ width: 1280, height: 800 });
   await sidebar.locator(".session-nav-history").click();
-  await current.locator(".session-nav-item").nth(44).scrollIntoViewIfNeeded();
+  const member45 = current.locator('.session-nav-item[href*="current-44"]');
+  await member45.scrollIntoViewIfNeeded();
   const priorScroll = await sidebar.evaluate(element => element.scrollTop);
-  await current.locator(".session-nav-item").nth(44).click();
+  await member45.click();
   await page.waitForURL(/session=external%3Acurrent-44/);
   await page.getByRole("heading", { name: "当前成员 45" }).waitFor();
   assert.equal(await sidebar.evaluate(element => element.scrollTop), priorScroll,
@@ -201,6 +207,7 @@ test("Session navigation retains order, pages and filters across selection, back
     "the narrow Session detail has no page-wide horizontal overflow");
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1280, height: 800 });
+  if (!await sidebar.getByRole("textbox", { name: "搜索智能体名称或职责" }).count()) await sidebar.getByRole("button", { name: "搜索智能体" }).click();
   await sidebar.getByRole("textbox", { name: "搜索智能体名称或职责" }).fill("当前成员 24");
   await page.waitForFunction(() => document.querySelectorAll("aside[aria-label=项目导航] .session-nav-current .session-nav-item").length === 1);
   await current.getByText("当前成员 24", { exact: true }).waitFor();

@@ -98,6 +98,10 @@ test("正在做 is one line: the task in progress, else the agent's own state, e
   assert.deepEqual([acceptance.phase, acceptance.icon, acceptance.tone, acceptance.more], ["待验收", "shield-check", "teal", 0], "a task waiting for acceptance is not shown as in progress");
   assert.equal(doingLine(row([], [], [{ taskId: "q", title: "排队的", position: 2, held: false, holdCode: null }]), "idle", true)!.phase, "排队第 2 位");
   assert.equal(doingLine(row([]), "idle", true), null);
+  // An agent judged unable to start a Run says so, with its reason, in the line (not only in the state chip's hint); a Task in progress still comes first.
+  const unusable = doingLine(row([], [task("甲", "ready")]), "unusable", true, "不可用 · 没有绑定业务身份")!;
+  assert.deepEqual([unusable.phase, unusable.text, unusable.taskId, unusable.more], ["不可用", "不可用 · 没有绑定业务身份", null, 1]);
+  assert.equal(doingLine(row([task("改导航", "running")]), "unusable", true, "不可用 · 没有绑定业务身份")!.text, "改导航");
   // Tasks not read: nothing is concluded from the lists; only the agent's own state is said.
   assert.equal(doingLine(row([task("改导航", "running")]), "idle", false), null);
   assert.equal(doingLine(row([task("改导航", "running")]), "waiting", false)!.more, 0);
