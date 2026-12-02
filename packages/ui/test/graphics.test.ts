@@ -379,26 +379,42 @@ test("a figure grows from zero once: the growth class is dropped after it has pl
   assert.match(html(h(Meter, { percent: 43, label: "静态渲染" })), /figure-grow-x[^"]*" style="width:43%"/);
 });
 
-test("dates and counts use the narrow numeric face: two weights kept in the repository, recorded with their source and checksums", () => {
+test("the drawings' two faces are kept in the repository, recorded with their source and checksums: Barlow for Latin text, the narrow one for dates and counts", () => {
   const tokens = source("tokens.css");
-  assert.match(tokens, /--font-numeric: "Barlow Semi Condensed", -apple-system/, "the numeric face first, then the system face for everything it does not cover");
+  const system = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+  assert.ok(tokens.includes(`--font-sans: "Barlow", ${system};`), "Barlow first, then the system face for Chinese and for everything Barlow does not cover");
+  assert.ok(tokens.includes(`--font-numeric: "Barlow Semi Condensed", ${system};`), "the numeric face first, then the same system faces");
+  assert.match(source("base.css"), /html \{\s*font-family: var\(--font-sans\);[^}]*font-synthesis: none;/, "the page's text is set in --font-sans, and no weight or slant is faked from a file that is not there");
   const faces = [...tokens.matchAll(/@font-face \{([^}]*)\}/g)].map(match => match[1]!);
-  assert.equal(faces.length, 2);
+  // Every weight the interface sets (--weight-regular, --weight-medium, --weight-strong) has its own upright Barlow file. A slant is never synthesised, so
+  // emphasis in reading text has its own italic files, plain and strong. The numeric face is only set upright, in 500 and 600.
+  const expected = [["Barlow", "normal", "400", "barlow-latin"], ["Barlow", "normal", "500", "barlow-latin"], ["Barlow", "normal", "600", "barlow-latin"],
+    ["Barlow", "italic", "400", "barlow-latin"], ["Barlow", "italic", "600", "barlow-latin"],
+    ["Barlow Semi Condensed", "normal", "500", "barlow-semi-condensed-latin"], ["Barlow Semi Condensed", "normal", "600", "barlow-semi-condensed-latin"]] as const;
+  assert.equal(faces.length, expected.length);
+  for (const weight of ["regular", "medium", "strong"]) {
+    const value = tokens.match(new RegExp(`--weight-${weight}: (\\d+);`))?.[1];
+    assert.ok(expected.some(([family, style, drawn]) => family === "Barlow" && style === "normal" && drawn === value), `--weight-${weight} (${value}) has an upright Barlow file`);
+  }
   const record = readFileSync(join(import.meta.dirname, "../../../apps/workbench/THIRD_PARTY.md"), "utf8");
-  for (const [index, weight] of ["500", "600"].entries()) {
+  for (const [index, [family, style, weight, name]] of expected.entries()) {
     const face = faces[index]!;
-    assert.match(face, /font-family: "Barlow Semi Condensed"/);
+    assert.ok(face.includes(`font-family: "${family}";`), `face ${index + 1} is ${family}`);
+    assert.ok(face.includes(`font-style: ${style};`), `face ${index + 1} is ${style}`);
     assert.match(face, new RegExp(`font-weight: ${weight};`));
     assert.match(face, /font-display: swap;/, "text shows in the system face until the file arrives");
     assert.match(face, /unicode-range: U\+0000-00FF/, "Latin and digits only, so Chinese falls through to the system face");
     const file = face.match(/src: url\("\.\/(fonts\/[\w.-]+\.woff2)"\) format\("woff2"\)/)?.[1];
-    assert.ok(file, `weight ${weight} names a local woff2 file, not a remote address`);
+    assert.equal(file, `fonts/${name}-${weight}-${style}.woff2`, `${family} ${weight} ${style} names its own local woff2 file, not a remote address`);
     const bytes = readFileSync(join(import.meta.dirname, "../src", file));
     assert.equal(bytes.subarray(0, 4).toString("latin1"), "wOF2");
     assert.ok(record.includes(createHash("sha256").update(bytes).digest("hex")), `${file} is the file recorded in apps/workbench/THIRD_PARTY.md`);
   }
-  const licence = readFileSync(join(import.meta.dirname, "../src/fonts/OFL.txt"));
-  assert.match(licence.toString("utf8"), /SIL OPEN FONT LICENSE Version 1\.1/);
-  assert.ok(record.includes(createHash("sha256").update(licence).digest("hex")), "the licence text is the one recorded");
+  for (const [name, authors] of [["OFL.txt", /BarlowSemiCondensed-Regular\.ttf/], ["OFL-barlow.txt", /Barlow-Regular\.ttf/]] as const) {
+    const licence = readFileSync(join(import.meta.dirname, "../src/fonts", name));
+    assert.match(licence.toString("utf8"), /SIL OPEN FONT LICENSE Version 1\.1/);
+    assert.match(licence.toString("utf8"), authors, `${name} is the licence of its own family`);
+    assert.ok(record.includes(createHash("sha256").update(licence).digest("hex")), `${name} is the licence text recorded`);
+  }
   assert.doesNotMatch(tokens + source("graphics.css") + source("base.css") + source("theme.css"), /https?:\/\/|@import url/, "no stylesheet of the design system loads anything from another host");
 });

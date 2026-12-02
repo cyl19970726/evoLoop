@@ -236,7 +236,8 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
     const line = page.locator("[data-overview-block=organisation]");
     assert.match(await line.locator("summary").innerText(), /^组织自己在处理：运行中 1 · 待返工 1 · 待验收 1 · 受阻 1（最久 4 天）$/);
     assert.equal(await line.evaluate(node => (node as HTMLDetailsElement).open), false);
-    await line.locator("summary").click();
+    // Opened from its chevron: the counts on the line are links, and on a phone the line wraps, so the middle of it (where a plain click lands) can be one of them.
+    await line.locator("summary > svg").click();
     await line.getByRole("region", { name: "调度动态" }).waitFor();
     // The goal is the top line of the 里程碑 table (step 4) and opens to its full text. 线上版本 left the page for the settings menu (step 5).
     assert.equal(await page.locator("[data-overview-goal]").count(), 0, "no separate goal card");
@@ -314,7 +315,9 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
   // The whole column cannot be read: the list says which kinds, offers a retry, and never says "nothing".
   const broken = await open(1440, 900, "allfail");
   const brokenList = broken.locator("[data-today-block=waiting]");
-  await brokenList.locator("[data-waiting-failed]").waitFor({ timeout: 25000 }); // each read is tried again before it counts as failed
+  // Each read is tried again before it counts as failed, and the four do not give up in the same instant (the hold is also read by the bar above every
+  // page, earlier than the list's own reads): the sentence is read once it names all four, not when the first of them has failed.
+  await brokenList.locator("[data-waiting-failed]").filter({ hasText: "有 4 类没读到" }).waitFor({ timeout: 25000 });
   assert.match(await brokenList.locator("[data-waiting-failed]").innerText(), /有 4 类没读到（只有你能办的运行问题、待我决定、待我验收、依据变化）/);
   assert.equal(await brokenList.locator("[data-waiting-empty]").count(), 0);
   assert.equal(await brokenList.locator("[data-waiting-count]").innerText(), "待核对");

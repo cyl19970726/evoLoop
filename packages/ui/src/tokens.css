@@ -4,8 +4,52 @@
    neutral grey and ink green of 2026-11-22 until it is redrawn in the same language. Dark applies under [data-theme="dark"], which the
    app sets unless the person chose 浅色 or 跟随系统. No page hard-codes colours since the old global sheets were removed (#229 PR10). */
 
-/* The narrow numeric face of the drawings, for dates and counts (--font-numeric). Two weights, digits and Latin only, so Chinese text in the
-   same run falls through to the system face. Files, source and licence (SIL OFL 1.1): packages/ui/src/fonts/ and apps/workbench/THIRD_PARTY.md. */
+/* The two faces of the drawings, both Latin subsets (digits, Latin letters and general punctuation), so Chinese text in the same run falls
+   through to the system face. Barlow is the Latin face of all interface text (--font-sans): upright in the three weights the interface uses,
+   and italic in 400 and 600 for emphasis in reading text (base.css forbids a synthesised slant, so without these files English emphasis
+   would show upright). Barlow Semi Condensed is the narrow numeric face for dates and counts (--font-numeric), in two weights. A file is
+   fetched only when text needs it, and until it arrives the text shows in the system face. Files, source and licences (SIL OFL 1.1):
+   packages/ui/src/fonts/ and apps/workbench/THIRD_PARTY.md. */
+@font-face {
+  font-family: "Barlow";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/barlow-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/barlow-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/barlow-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/barlow-latin-400-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow";
+  font-style: italic;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/barlow-latin-600-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 @font-face {
   font-family: "Barlow Semi Condensed";
   font-style: normal;
@@ -103,7 +147,8 @@
   --tone-lean: #000000; /* chip text is its tone leaned towards this, so it reads on the tone's own tint */
 
   /* Type */
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* Interface text: Barlow for Latin letters and digits, as drawn; Chinese comes from the system face, which is also what shows when the files have not arrived. */
+  --font-sans: "Barlow", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   /* Dates and counts drawn as figures (rings, legends, time axes): the narrow numeric face, in weights 500 and 600, then the system face. */
   --font-numeric: "Barlow Semi Condensed", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
