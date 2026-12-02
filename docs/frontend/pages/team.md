@@ -84,15 +84,15 @@
 
 ![职责，1440](../../assets/frontend-pages/team-roles-1440.png)
 
-职责的其他宽度：[1024 右栏抽屉](../../assets/frontend-pages/team-roles-1024.png)、[390](../../assets/frontend-pages/team-roles-390.png)。
+职责的其他宽度：[1024 默认收起右栏](../../assets/frontend-pages/team-roles-1024.png)、[390](../../assets/frontend-pages/team-roles-390.png)。
 
 ![运行与接入，1440](../../assets/frontend-pages/team-runtime-1440.png)
 
-运行与接入的其他宽度：[1024 右栏抽屉](../../assets/frontend-pages/team-runtime-1024.png)、[390](../../assets/frontend-pages/team-runtime-390.png)。
+运行与接入的其他宽度：[1024 默认收起右栏](../../assets/frontend-pages/team-runtime-1024.png)、[390](../../assets/frontend-pages/team-runtime-390.png)。
 
 ![分工讨论，1440](../../assets/frontend-pages/team-discussions-1440.png)
 
-分工讨论的其他宽度：[1024 右栏抽屉](../../assets/frontend-pages/team-discussions-1024.png)、[390](../../assets/frontend-pages/team-discussions-390.png)。
+分工讨论的其他宽度：[1024 默认收起右栏](../../assets/frontend-pages/team-discussions-1024.png)、[390](../../assets/frontend-pages/team-discussions-390.png)。
 
 ![组织复盘，1440](../../assets/frontend-pages/team-reviews-1440.png)
 

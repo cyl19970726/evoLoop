@@ -46,7 +46,7 @@
 
 ![知识页阅读，1440：右栏内嵌](../../assets/frontend-pages/knowledge-1440.png)
 
-![知识页阅读，1024：右栏以抽屉打开](../../assets/frontend-pages/knowledge-1024.png)
+![知识页阅读，1024：默认收起右栏](../../assets/frontend-pages/knowledge-1024.png)
 
 ![知识页阅读，390](../../assets/frontend-pages/knowledge-390.png)
 

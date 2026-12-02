@@ -42,7 +42,7 @@
 
 ![目标与里程碑，1440：右栏内嵌](../../assets/frontend-pages/journey-1440.png)
 
-![目标与里程碑，1024：右栏以抽屉打开](../../assets/frontend-pages/journey-1024.png)
+![目标与里程碑，1024：默认收起右栏](../../assets/frontend-pages/journey-1024.png)
 
 ![目标与里程碑，390](../../assets/frontend-pages/journey-390.png)
 

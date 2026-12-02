@@ -48,7 +48,7 @@ export const scenes = [
   { name: "repository", path: p("settings"), widths: plainThree, prepare: restPointer,
     ready: both(heading("项目设置", 1), text("登记 Git 固定来源"), text("重启后会变为未配置"), text("design-notes")) },
   // 今天 (step 5): the day, 今日简报, 等你处理的 (the complete list), 结果是否有效, the 里程碑 table. The fixture's newest brief is the day of the clock.
-  { name: "overview", path: p("overview"), drawer: true, prepare: restPointer, ready: both(heading("今天"), text(tasks.t2.title), milestonesReady, briefSettled) },
+  { name: "overview", path: p("overview"), widths: [1440, 390, 1024], prepare: restPointer, ready: both(heading("今天"), text(tasks.t2.title), milestonesReady, briefSettled) },
   // One brief read in the center of 今天 (the day before the clock), opened from the inner rail.
   { name: "overview-brief", path: p(`overview?brief=${docs.briefYesterday.id}`), widths: [1440, 390], prepare: restPointer,
     ready: both(heading(docs.briefYesterday.title, 1), text("右栏信息核对开始实现")) },
@@ -65,8 +65,12 @@ export const scenes = [
     ready: both(heading("任务", 1), text("里程碑：首个可用版本"), text(tasks.t2.title)) },
 
   // Tasks: the table view, one task and its five other tabs, a new task.
-  { name: "tasks", path: p("work"), drawer: true, ready: both(heading("任务", 1), text(tasks.t2.title)) },
-  { name: "task", path: p(`tasks/${tasks.t1.id}`), drawer: true, ready: taskReady },
+  { name: "tasks", path: p("work"), widths: [1440, 390, 1024], ready: both(heading("任务", 1), text(tasks.t2.title)) },
+  // 1024's own default is 右栏收起 (no page opens it there on its own); task is the one representative page that
+  // also keeps a drawer-open 1024 shot (task-drawer below), so a reader can still see what that looks like without
+  // every one of the other drawer pages needing a second shot of the same mechanism.
+  { name: "task", path: p(`tasks/${tasks.t1.id}`), widths: [1440, 390, 1024], ready: taskReady },
+  { name: "task-drawer", path: p(`tasks/${tasks.t1.id}`), widths: [], drawer: [1024], ready: taskReady },
   // 现在 line and relation bar (Task 0b60a377), task-now-bar-ci-browser.test.ts sample "a": rework, an agent for two
   // days, the last acceptance used-failed. Both themes: the app defaults to 深色, so 浅色 also asks for 跟随系统.
   ...["dark", "light"].map(theme => ({ name: `task-now-${theme}`, path: p(`tasks/${nowTasks.a.id}`), widths: [1440, 390],
@@ -112,9 +116,9 @@ export const scenes = [
           intervals: round.intervals.map(interval => ({ ...interval, source: { kind: "delivery", id: item.delivery.deliveryId } })) })) } };
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...index, items: index.items.map(mine) }) });
     }); } },
-  { name: "journey", path: p("journey"), drawer: true, ready: both(heading("目标与里程碑"), text("新版任务与文档页")) },
+  { name: "journey", path: p("journey"), widths: [1440, 390, 1024], ready: both(heading("目标与里程碑"), text("新版任务与文档页")) },
   { name: "evaluations", path: p("evaluations"), ready: both(heading("评价与后果"), text("只给需求总图")) },
-  { name: "evaluation", path: p(`evaluations/${evaluations.id}`), drawer: true, ready: heading("加入固定知识页后，右栏核对是否一次通过？", 1) },
+  { name: "evaluation", path: p(`evaluations/${evaluations.id}`), widths: [1440, 390, 1024], ready: heading("加入固定知识页后，右栏核对是否一次通过？", 1) },
 
   // Documents and knowledge.
   { name: "documents", path: p("documents"), ready: both(heading("过程文档"), text(docs.map.title)) },
@@ -122,7 +126,7 @@ export const scenes = [
   // for 跟随系统 (document-list-ci-browser.test.ts).
   ...["dark", "light"].map(theme => ({ name: `documents-order-${theme}`, path: p("documents"), widths: [1440, 390],
     ...(theme === "light" ? { theme } : {}), ready: both(heading("过程文档"), text(docs.map.title)) })),
-  { name: "document", path: p(`documents/${docs.map.id}`), drawer: true, ready: both(heading(docs.map.title, 1), text("完成条件")) },
+  { name: "document", path: p(`documents/${docs.map.id}`), widths: [1440, 390, 1024], ready: both(heading(docs.map.title, 1), text("完成条件")) },
   // An HTML report fills the space below the header; the right column starts closed.
   { name: "document-html", path: p(`documents/${docs.html.id}`), ready: both(heading(docs.html.title, 1), reportReady) },
   // The original of the HTML report cannot be read: the page says so and keeps 修订与发布. The read retries twice
@@ -131,16 +135,16 @@ export const scenes = [
   { name: "document-html-failed", path: p(`documents/${docs.html.id}`), widths: [1440], ready: both(heading(docs.html.title, 1), text("原件没有读回")),
     before: page => page.route(/\/original$/, route => route.fulfill({ status: 503, contentType: "application/json",
       body: JSON.stringify({ message: "原件存储暂时不可达" }) })) },
-  { name: "knowledge", path: p(`knowledge?knowledgeId=${knowledge.firstPage}`), drawer: true, ready: heading("右栏只在要时打开", 1) },
+  { name: "knowledge", path: p(`knowledge?knowledgeId=${knowledge.firstPage}`), widths: [1440, 390, 1024], ready: heading("右栏只在要时打开", 1) },
 
   // 例行健康 is the first screen; a row opens the schedule's detail (`?schedule=`) with 返回例行健康.
-  { name: "schedules", path: p("schedules"), drawer: true, ready: both(heading("日程"), text("例行健康"), text("每日验收巡检")) },
-  { name: "schedules-detail", path: p(`schedules?schedule=${schedules.list()[0].id}`), drawer: true, ready: both(heading("日程"), text("返回例行健康")) },
+  { name: "schedules", path: p("schedules"), widths: [1440, 390, 1024], ready: both(heading("日程"), text("例行健康"), text("每日验收巡检")) },
+  { name: "schedules-detail", path: p(`schedules?schedule=${schedules.list()[0].id}`), widths: [1440, 390, 1024], ready: both(heading("日程"), text("返回例行健康")) },
   // 定时任务 beside the definitions; the link back from a timed Task lands on its item (`?timing=`).
   { name: "schedules-timed", path: p(`schedules?timing=${timedFocus}`), ready: both(heading("日程"), text("定时任务"), text("已停止，不再复制后续时点")) },
 
   // 团队: 统筹安排 (the one Leader home) with the agent directory below 团队's sections, one agent's conversation.
-  { name: "arrangement", path: p("arrangement"), drawer: true, ready: both(heading("统筹安排"), text("前端实现")) },
+  { name: "arrangement", path: p("arrangement"), widths: [1440, 390, 1024], ready: both(heading("统筹安排"), text("前端实现")) },
   // `/sessions` with no agent shows 统筹安排, the same main content `arrangement` already shoots; the picture is
   // about the directory below it, so it opens the directory's own search (a documented interaction of its own,
   // sessions.md) to actually show something `arrangement` does not, not a second copy of the same screen.
@@ -158,15 +162,18 @@ export const scenes = [
     } },
   // 项目用量 at the foot of 统筹安排, reached the way an agent's reminder links to it (the page scrolls to the anchor).
   { name: "arrangement-usage", path: p("arrangement#project-usage"), ready: both(heading("项目用量"), text("今日与每日上限")) },
-  { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), drawer: true, drawerButton: "会话详情", ready: text("已核对：1024 下右栏默认收起") },
+  // The other representative drawer-open 1024 shot (see task-drawer above); 已核对：1024 下右栏默认收起 is the fixture's
+  // own confirmation that the default (no drawer) is what a fresh open shows, true for both shots below.
+  { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [1440, 390, 1024], ready: text("已核对：1024 下右栏默认收起") },
+  { name: "agent-drawer", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [], drawer: [1024], drawerButton: "会话详情", ready: text("已核对：1024 下右栏默认收起") },
   // An idle agent with two Tasks in its Session line: 接下来 in order, the second paused. At 390 the column rises from the bottom.
   { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], drawerButton: "会话详情", ready: text("从这里开始沟通") },
 
   // 团队 › 职责, 复盘 and 分工讨论; 运行与接入 and 协作回执 open from the account menu.
   // 独立验收 is the duty whose trial is past its review date: the page shows the trial as a span of time with the overdue part striped.
-  { name: "team-roles", path: p(`roles?role=${roles.verify.id}`), drawer: true, ready: both(heading("独立验收", 1), text("提出依据")) },
-  { name: "team-runtime", path: p("runtime"), drawer: true, ready: both(heading("运行与接入"), text("受管智能体")) },
-  { name: "team-discussions", path: p("discussions"), drawer: true, ready: heading("分工讨论") },
+  { name: "team-roles", path: p(`roles?role=${roles.verify.id}`), widths: [1440, 390, 1024], ready: both(heading("独立验收", 1), text("提出依据")) },
+  { name: "team-runtime", path: p("runtime"), widths: [1440, 390, 1024], ready: both(heading("运行与接入"), text("受管智能体")) },
+  { name: "team-discussions", path: p("discussions"), widths: [1440, 390, 1024], ready: heading("分工讨论") },
   { name: "team-reviews", path: p("reviews"), ready: both(heading("组织复盘"), text(docs.review.title)) },
   { name: "team-collaboration", path: p("collaboration"), ready: heading("协作回执") },
 

@@ -191,7 +191,7 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 
 ![统筹安排，1440：右栏内嵌](../../assets/frontend-pages/arrangement-1440.png)
 
-![统筹安排，1024：右栏以抽屉打开](../../assets/frontend-pages/arrangement-1024.png)
+![统筹安排，1024：默认收起右栏，没有第二层栏](../../assets/frontend-pages/arrangement-1024.png)
 
 ![统筹安排，390](../../assets/frontend-pages/arrangement-390.png)
 
@@ -201,7 +201,9 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 
 ![智能体页，1440：右栏内嵌](../../assets/frontend-pages/agent-1440.png)
 
-![智能体页，1024：右栏以抽屉打开](../../assets/frontend-pages/agent-1024.png)
+![智能体页，1024：默认收起右栏](../../assets/frontend-pages/agent-1024.png)
+
+![智能体页，1024：点开后右栏以抽屉打开（1024 的代表示例，其余页面同样是抽屉，不逐一再拍）](../../assets/frontend-pages/agent-drawer-1024.png)
 
 ![智能体页，390](../../assets/frontend-pages/agent-390.png)
 

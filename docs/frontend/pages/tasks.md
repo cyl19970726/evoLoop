@@ -135,13 +135,15 @@
 
 ![表格视图，1440：右栏内嵌](../../assets/frontend-pages/tasks-1440.png)
 
-![表格视图，1024：右栏以抽屉打开](../../assets/frontend-pages/tasks-1024.png)
+![表格视图，1024：默认收起右栏，没有第二层栏](../../assets/frontend-pages/tasks-1024.png)
 
 ![表格视图，390：手机上默认的紧凑列表](../../assets/frontend-pages/tasks-390.png)
 
 ![任务正文，1440：右栏内嵌](../../assets/frontend-pages/task-1440.png)
 
-![任务正文，1024：右栏以抽屉打开](../../assets/frontend-pages/task-1024.png)
+![任务正文，1024：默认收起右栏](../../assets/frontend-pages/task-1024.png)
+
+![任务正文，1024：点开后右栏以抽屉打开（1024 的代表示例，其余页面同样是抽屉，不逐一再拍）](../../assets/frontend-pages/task-drawer-1024.png)
 
 ![任务正文，390](../../assets/frontend-pages/task-390.png)
 

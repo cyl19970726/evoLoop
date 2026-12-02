@@ -94,7 +94,7 @@
 
 ![日程首屏（例行健康），1440：右栏内嵌](../../assets/frontend-pages/schedules-1440.png)
 
-![日程首屏（例行健康），1024：右栏以抽屉打开](../../assets/frontend-pages/schedules-1024.png)
+![日程首屏（例行健康），1024：默认收起右栏](../../assets/frontend-pages/schedules-1024.png)
 
 ![日程首屏（例行健康），390](../../assets/frontend-pages/schedules-390.png)
 
