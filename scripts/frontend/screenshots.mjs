@@ -54,8 +54,11 @@ const stillStyle = "*,*::before,*::after{transition:none!important;animation:non
 const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
 const fixture = await startFixtureServer(dist);
 // Software raster in one pass: GPU and partial raster round anti-aliased edges differently from run to run.
+// Text itself needs its own two flags: subpixel (LCD) text AA and fractional glyph positioning both round differently
+// run to run under CPU contention (several shots rastering at once), so `task-history`'s long, text-dense page kept
+// coming out a few hundred pixels different byte for byte between two full batches even with every flag above.
 const rasterFlags = ["--disable-gpu", "--disable-gpu-rasterization", "--disable-partial-raster", "--disable-skia-runtime-opts",
-  "--force-color-profile=srgb", "--disable-threaded-animation", "--disable-threaded-scrolling", "--disable-checker-imaging",
+  "--disable-lcd-text", "--disable-font-subpixel-positioning", "--force-color-profile=srgb", "--disable-threaded-animation", "--disable-threaded-scrolling", "--disable-checker-imaging",
   "--run-all-compositor-stages-before-draw", "--num-raster-threads=1"];
 const browser = await chromium.launch({ headless: true, args: rasterFlags, ...(executablePath ? { executablePath } : {}) });
 await mkdir(out, { recursive: true });

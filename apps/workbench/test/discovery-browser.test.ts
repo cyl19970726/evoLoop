@@ -111,6 +111,12 @@ test("built workbench discovers later Chinese task and document pages, linked ta
   // At 390px the task list (with its search box) is in the navigation drawer; the table view fills the center.
   const openNavigation=async () => { await page.getByRole("button",{name:"打开项目导航"}).click(); };
   const closeNavigation=async () => { await page.keyboard.press("Escape"); await page.getByRole("dialog").waitFor({state:"detached"}); };
+  // 未关闭 (the default range) is read whole from the work index and never pages through raw task reads (task
+  // 849c458e's D3: "全部列出，无'加载更多'"); this test's own pagination/search story is the raw /api/.../tasks
+  // pages, so it needs 全部 — otherwise 加载更多 never appears at all, for any task, ever.
+  await openNavigation();
+  await page.getByRole("dialog").getByRole("button",{name:"全部",exact:true}).click();
+  await closeNavigation();
   await main.getByRole("button",{name:"加载更多"}).waitFor();
   await fetch(`${base}/__fixture/hold-task-page`,{method:"POST"});
   await main.getByRole("button",{name:"加载更多"}).click();
@@ -127,7 +133,12 @@ test("built workbench discovers later Chinese task and document pages, linked ta
   assert.equal(await main.getByRole("button",{name:"中文跨页实施任务",exact:true}).count(),1);
   await openNavigation(); await taskSearch.fill(""); await closeNavigation();
   await main.getByText(/已载入 51 项/).waitFor();
-  await openNavigation(); await taskSearch.fill("中文跨页实施任务"); await closeNavigation();
+  // The drawer (and the search field's own "opened" toggle with it) unmounts on close; with the query now empty,
+  // reopening it needs the same explicit "搜索" click the first open used, or the field stays collapsed and fill()
+  // on it hangs forever.
+  await openNavigation();
+  await page.getByRole("button",{name:"搜索",exact:true}).click();
+  await taskSearch.fill("中文跨页实施任务"); await closeNavigation();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   // Open the task from the table; Back returns to the same searched list (the search is in the address).
   await main.getByRole("link",{name:"打开任务：中文跨页实施任务"}).click();
@@ -183,7 +194,11 @@ test("built workbench discovers later Chinese task and document pages, linked ta
   await fetch(`${base}/__fixture/long-pages`,{method:"POST"});
   await go(`/p/${projectId}/work`);
   await page.getByRole("main").getByRole("button",{name:"重新读取列表"}).click();
+  // A bare /work (no ?state=/?q=) reads back as the default view — 未关闭 again, query included — so both the
+  // search field and 全部 (needed for the auto-continue-while-searching read below) have to be set again.
   await page.getByRole("button",{name:"打开项目导航"}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"全部",exact:true}).click();
+  await page.getByRole("button",{name:"搜索",exact:true}).click();
   await page.getByRole("searchbox",{name:"搜索任务"}).fill("不存在的中文任务");
   await page.getByRole("dialog").getByText(/自动搜索已达 10 页或 500 项上限；结果未完整/).waitFor();
   assert.equal(await page.getByText("没有匹配项").count(),0);

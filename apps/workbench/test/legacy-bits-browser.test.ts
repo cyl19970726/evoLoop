@@ -272,7 +272,9 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
 
   // 日程: the schedule's own zone, with the reader's clock (Asia/Shanghai) added because it reads otherwise.
   await go(`/p/${projectId}/schedules`);
-  await pageBrowser.getByRole("heading", { name: "纽约晨检" }).waitFor();
+  // The bare /schedules address lists every definition (ListRow, a button — no auto-selected one, so no <h2> of its
+  // own) rather than opening one; the row itself already carries the zone line this test is really after.
+  await pageBrowser.getByRole("button", { name: /纽约晨检/ }).waitFor();
   await pageBrowser.getByText("仅一次 · 2026/11/12 09:00:00 · 纽约（你的时间 2026/11/12 22:00:00）").first().waitFor();
   // (The revision form's time zone choice lists 台北 among the zones; no time is said in it.)
   assert.equal(await pageBrowser.getByText(/台北/).filter({ hasNot: pageBrowser.locator("option") }).and(pageBrowser.locator(":not(option)")).count(), 0);
