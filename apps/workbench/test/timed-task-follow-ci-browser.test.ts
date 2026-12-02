@@ -29,8 +29,13 @@ test("日程：landing on a timed Task keeps it in view while 例行健康 above
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
 
-  const open = async () => {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }); t.after(() => page.close());
+  const open = async (height = 900) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height } }); t.after(() => page.close());
+    // Chrome's own scroll anchoring would otherwise adjust scrollY on its own as content loads above the viewport,
+    // confounding the assertions below either way (making a kept position look moved, or a moved one look kept).
+    await page.addInitScript(() => { document.addEventListener("DOMContentLoaded", () => {
+      const style = document.createElement("style"); style.textContent = "html, body { overflow-anchor: none; }"; document.head.append(style);
+    }); });
     let release!: () => void; const gate = new Promise<void>(done => { release = done; });
     await page.route(/\/routine-health(\?|$)/, async route => { await gate; await route.continue(); });
     await page.goto(`${fixture.base}/#/p/${projectId}/schedules?timing=${timedFocus}`);
@@ -53,11 +58,16 @@ test("日程：landing on a timed Task keeps it in view while 例行健康 above
   });
 
   await t.test("but not once the reader has already scrolled away themselves", async () => {
-    const { page, row, release } = await open();
-    await page.evaluate(() => window.scrollTo(0, 0));
+    // A short viewport (not 900): before 例行健康 has even loaded, the page must already be taller than this so
+    // scrolling away is a real move, not a no-op at a position it was already at (which `scrollTo(0, 0)` can be —
+    // CI's own font metrics render a few px shorter than this machine's, acceptance review of PR #567, third pass).
+    const { page, row, release } = await open(400);
+    await page.evaluate(() => window.scrollTo(0, document.scrollingElement!.scrollHeight));
+    const scrolledTo = await page.evaluate(() => window.scrollY);
+    assert.ok(scrolledTo > 0, "the page actually had room to scroll, so this move really happened");
     release();
     await page.waitForTimeout(600);
-    assert.equal(await page.evaluate(() => window.scrollY), 0, "keeps the reader's own position");
+    assert.equal(await page.evaluate(() => window.scrollY), scrolledTo, "keeps the reader's own position");
     assert.equal(await inView(row), false, "and is not pulled back into view for them");
     await page.close();
   });

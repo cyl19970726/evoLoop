@@ -41,7 +41,7 @@ test("the now line and the relation bar say the same five things on every sample
   // (a) rework, an agent for two days, the last acceptance failed
   let s = await open("a");
   await order(s.bar);
-  assert.match(await s.now.innerText(), /^现在：[^\n]*返工[^\n]*等智能体[^\n]*已 2 天[^\n]*最新验收：使用失败 · [^\n]+ · /);
+  assert.match(await s.now.innerText(), /^现在：[^\n]*返工[^\n]*等智能体[^\n]*已 2\s天[^\n]*最新验收：使用失败\s·\s[^\n]+\s·\s/);
   assert.match(await s.text("delivery"), /^交付 第 1 份交付 · .+ · 使用失败$/);
   assert.match(await s.text("basis"), /^依据 固定依据 2 份$/);
   assert.match(await s.text("source"), /^来源 未登记$/);
@@ -52,7 +52,7 @@ test("the now line and the relation bar say the same five things on every sample
   // (b) awaiting acceptance by the declared consumer, three hours
   s = await open("b");
   // The first delivery was used; the second is the one waiting, so the line must not show the first one's 已使用.
-  assert.match(await s.now.innerText(), /^现在：[^\n]*等待验收[^\n]*等指定验收者[^\n]*已 3 小时[^\n]*最新验收：还没有验收结论/);
+  assert.match(await s.now.innerText(), /^现在：[^\n]*等待验收[^\n]*等指定验收者[^\n]*已 3\s小时[^\n]*最新验收：还没有验收结论/);
   assert.doesNotMatch(await s.now.innerText(), /已使用/);
   assert.match(await s.text("delivery"), /第 2 份交付 · .+ · 待验收/);
 
@@ -166,8 +166,35 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
             for (let i = 1; i < marks.length; i++) if (marks[i]!.top !== marks[i - 1]!.top) breaks.push(marks[i]!.index);
             return { text, breaks };
           });
-          for (const index of wraps.breaks) assert.ok(/[\s，。；、！？：·]/.test(wraps.text[index - 1] ?? ""),
-            `${key}: line break lands after whitespace or punctuation, not mid-clause (near "${wraps.text.slice(Math.max(0, index - 6), index + 6)}")`);
+          // A wrap's own trailing space is collapsed (zero width) and different fonts report its per-character rect
+          // on either side of the break inconsistently — so check both sides, and only call it a real mid-clause
+          // split when NEITHER side is whitespace or punctuation (acceptance review of PR #567, third pass).
+          const boundary = /[\s，。；、！？：·]/;
+          for (const index of wraps.breaks) assert.ok(boundary.test(wraps.text[index - 1] ?? "") || boundary.test(wraps.text[index] ?? ""),
+            `${key}: line break lands mid-clause, not after whitespace or punctuation on either side (near "${wraps.text.slice(Math.max(0, index - 6), index + 6)}")`);
+        }
+      } else {
+        // 390 wide can wrap to three lines; a non-breaking space before every `·` (sep, TaskNow.tsx) keeps one from
+        // ever starting a line on its own, and one inside a duration (timingDuration) keeps a number with its unit.
+        const starts = await now.evaluate(node => {
+          const text = node.textContent ?? ""; const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          let offset = 0; const marks: Array<{ index: number; top: number }> = [];
+          for (let textNode = walker.nextNode(); textNode; textNode = walker.nextNode()) {
+            const content = textNode.textContent ?? "";
+            for (let i = 0; i < content.length; i++) {
+              const range = document.createRange(); range.setStart(textNode, i); range.setEnd(textNode, i + 1);
+              marks.push({ index: offset + i, top: Math.round(range.getBoundingClientRect().top) });
+            }
+            offset += content.length;
+          }
+          const lineStarts = [marks[0]!.index];
+          for (let i = 1; i < marks.length; i++) if (marks[i]!.top !== marks[i - 1]!.top) lineStarts.push(marks[i]!.index);
+          return { text, lineStarts };
+        });
+        for (const index of starts.lineStarts.slice(1)) {
+          assert.notEqual(starts.text[index], "·", `${key}: no line starts with a stranded “·” (near "${starts.text.slice(index, index + 12)}")`);
+          assert.ok(!/^\d+$/.test(starts.text.slice(Math.max(0, index - 3), index)) || !/^[一-龥]/.test(starts.text[index] ?? ""),
+            `${key}: a number does not wrap away from its own unit (near "${starts.text.slice(Math.max(0, index - 6), index + 6)}")`);
         }
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, `${key}: no sideways scroll at ${width}`);
