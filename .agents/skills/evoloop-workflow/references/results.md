@@ -18,6 +18,18 @@
 
 开发者的自检报告交任务指定的独立验收者在当前候选上亲用；Leader 负责组织接力，实际使用者以本人身份记录结果。合并、发布、正式入口复测和关闭按[工程接力](../../../../docs/development/standards.md#共享主分支与审阅)及[接力判断](coordination.md)继续，各步只补实际发生的证据；发布后的正式入口复测在另建的正式核验 Task 上做（DEC-050）。研究或讨论任务按其决定与阅读判据交付，无仓库变更不制造 PR，也不因报告已保存就宣称验收通过。
 
+## 验收截图随固定报告交付
+
+当验收结论取决于画面，在清理浏览器和工作目录前保留用于判定的选定图片；文字、回执或日志足以判断的条件可直接用相应证据。
+
+1. 验收者以自己的绑定 CLI 身份核对项目和 Document 写权限。项目文档的读者可能多于原 Session 的读者，只选可供该项目读者查看的图；先去除不应公开的账号、内容和凭据。仍需要限制在 Session 内的图交有权者确定证据入口。
+2. HTML 报告按图写明候选提交、操作、视口、预期和实际。在对应步骤用清单里的相对名引用图，例如 `<img src="evidence.png" alt="操作后的状态">`。在报告里放回任务的站内链接，例如 `<a href="/p/PROJECT_UUID/tasks/TASK_UUID">返回任务</a>`。工作台在报告底部的“报告里的站内链接”提供该入口。
+3. 先用绑定 CLI 的 `request schema document.import` 核字段，再以 `request document.import --project PROJECT_UUID --file PRIVATE_JSON` 导入。新报告的 `command` 用 `mode: create`、`kind: report`、`format: html`、`mediaType: text/html`，`source.storage` 用 `blob`。`source` 记录原件的 blob 标识、入口文件名、大小、SHA-256 和资源清单，`uploads` 提供每个 blob 对应的 base64 字节。附件名应与正文逐字相同。每版最多 50 个附件，原件和附件解码后合计 16 MiB，HTTP 请求体最多 24 MiB。超过时按检查项拆成几份固定报告，并在观察里逐项链接。
+4. 核导入回执，用 `document DOCUMENT_UUID --project PROJECT_UUID --revision REVISION_UUID` 读回固定修订与清单，再用 `original DOCUMENT_UUID --project PROJECT_UUID --revision REVISION_UUID --out NEW_PRIVATE_DIRECTORY` 导出并核对原件与附件的字节大小和 SHA-256。在工作台打开该修订的正文，逐张确认图对应检查项、完整解码（如 `complete && naturalWidth > 0`）且可见。读回和正文检查都过了再清理临时源图；要求验证清理后的回看时，用同一修订重开并复核实际字节和显示。
+5. 在对应 Delivery 的 Task 观察证据和验收对话回复里附同一个带 `revision` 的工作台地址（`/p/PROJECT_UUID/documents/DOCUMENT_UUID?revision=REVISION_UUID`，共享时用实际工作台的完整地址）。如果观察把 URL 显示成普通文字，复制完整地址打开；从回复点开的修订也要与之相同。回到任务时用报告里的站内链接。验收报告另作交付时，产物也用这份固定修订。
+
+条件依赖图而图缺失、附件名对不上、无权读、校验失败或正文无法解码时，对应条件记“未验”，写明缺口；本机路径、文件名或清单不能证明看到过图。未知导入结果按原回执对账后再清理。清理源图后回看成功只说明所测修订当时仍可读取，长期保存与备份另有验证条件。
+
 ## 逐步使用报告示例
 
 下面两个例子把候选和正式两段列在同一张表里，是为了说明证据怎样逐段对应；实际按 DEC-050 分成开发 Task 和正式核验 Task，各自的报告只填自己那一段。
