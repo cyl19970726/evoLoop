@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { WorkspaceMessage, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { WorkspaceEntry, WorkspaceMessage, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { SessionConversationItem } from "../src/shared/sessionClient";
 import { buildRounds, coordinationSummary, isCoordinationRound, openActivityRounds, roundEntries, timelineRows, type MessageFact } from "../src/features/sessions/timelineRounds";
 import { timelineAssistant, timelineMessage, timelineTool } from "./session-timeline-fixtures";
@@ -36,6 +36,28 @@ test("a Turn with no time takes the time of the message's processing start; nati
     facts(fact("m1", { createdAt: at(7), processing: { startedAt: at(9) } as never }), fact("m2", { createdAt: at(7), processing: { startedAt: at(10) } as never }), fact("m0", { createdAt: at(8) })));
   // m0 (sent 08:00) comes before the Turns that began at 09:00 and 10:00 even though m1 and m2 were sent earlier.
   assert.deepEqual(rounds.map(round => round.messageId), ["m0", "m1", "m2"]);
+});
+
+test("an unresolved native input never takes a sender from a separately saved message", () => {
+  const message = leaderInput("m1", "t1", { nativeItemId: null, nativeKind: null });
+  const notice: WorkspaceEntry = {
+    ...leaderInput("native", "t1"), kind: "notice", label: "标识冲突的原生输入",
+    author: { kind: "native", id: null, label: "原生输入" }, origin: null, state: "completed",
+  };
+  const rounds = buildRounds([notice], [message], [turn("t1", at(9), messageOrigin("m1"))], facts(fact("m1")));
+  const native = rounds.find(round => round.turnId === "t1")!;
+  assert.equal(native.input, null);
+  assert.equal(native.source.kind, "none");
+  assert.deepEqual(native.body, [notice]);
+  assert.ok(rounds.some(round => round.turnId === null && round.input?.id === message.id));
+});
+
+test("a Leader message with an unchecked binding keeps its text in the round rather than folding into a coordination group", () => {
+  const inputs = ["m1", "m2", "m3"].map(id => leaderInput(id, id, { inputBinding: "unchecked" }));
+  const rounds = buildRounds(inputs, [], [], facts(fact("m1"), fact("m2"), fact("m3")));
+  assert.deepEqual(timelineRows(rounds).map(row => row.kind), ["round", "round", "round"]);
+  const [withoutFact] = buildRounds([inputs[0]!], [], [], facts());
+  assert.equal(withoutFact?.source.kind === "message" && withoutFact.source.classLabel, null);
 });
 
 test("the send time stays when processing starts, and the start is kept apart", () => {

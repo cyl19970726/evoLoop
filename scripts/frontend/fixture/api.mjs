@@ -157,7 +157,10 @@ export function answer(path, params) {
   }
   if ((match = /^\/sessions\/([^/]+)\/direct-input-capability$/.exec(rest))) {
     const name = agents.sessionNameOf(`owned:${match[1]}`);
-    return name ? ok({ available: true, mode: "start", expectedTurnId: null, reasonCode: "READY_TO_START", observedAt: ago(1) }) : missing("没有这个智能体");
+    if (!name) return missing("没有这个智能体");
+    const expectedTurnId = agents.directInputTurnId(name);
+    return ok({ available: true, mode: expectedTurnId ? "steer" : "start", expectedTurnId,
+      reasonCode: expectedTurnId ? "READY_TO_STEER" : "READY_TO_START", observedAt: ago(1) });
   }
   if ((match = /^\/runtime\/sessions\/([^/]+)\/recovery$/.exec(rest))) {
     const name = agents.sessionNameOf(`owned:${match[1]}`);

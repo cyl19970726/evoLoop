@@ -77,6 +77,8 @@ export interface ComposerProps {
   busy?: boolean | undefined;
   /** Accessible name of the text box. */
   label?: string | undefined;
+  /** ID of an explanation associated with the text box. */
+  descriptionId?: string | undefined;
   maxLength?: number | undefined;
   /** Stops the current turn. The stop button shows while `running` and the box is empty. */
   onStop?: (() => void) | undefined;
@@ -128,10 +130,12 @@ export interface ComposerProps {
 type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; item: ComposerAgent };
 
 export function Composer({
-  value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, busy, label = "消息", maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
+  value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, busy, label = "消息", descriptionId, maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
   attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
   onPasteFiles, notice, fileDrag, heading, rows = 1, tools,
 }: ComposerProps) {
+  // Two text buttons leave too little room beside the input on a phone.
+  const keepInputRow = splitSend && onQueue;
   const mode: ComposerSendMode = sendMode ?? (running ? "queue" : "send");
   const textarea = React.useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = React.useState<number | null>(null);
@@ -299,7 +303,7 @@ export function Composer({
       <div data-file-drag={fileDrag ? "blocked" : undefined} className={cn("flex flex-col gap-1.5 rounded-xl border border-line-strong bg-raised pb-2 pl-4 pr-2.5 pt-3 [@media(max-height:859px)]:pt-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-2 has-[textarea:focus-visible]:outline-primary", open && "shadow-[var(--focus-ring),var(--shadow-panel)]", disabled && "opacity-60", fileDrag && "cursor-not-allowed border-dashed border-destructive")}>
         {fileDrag && <p role="status" data-file-drag-label="" className="m-0 text-caption text-destructive">不能放在这里：现在还不能附图片或文件。</p>}
         {/* The label and the chips share one line, so the label costs no height where there are chips. On a short window the tools
-            move up to this line too, and the text and the send buttons share one row as before (the conversation keeps its room). */}
+            move up to this line too. The textarea can share the send row when there is room for it. */}
         {(heading || attachments.length > 0 || tools) && (
           // Alone on its line (no chips, no tools), the label gives its height back to the conversation on a short window.
           <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1.5 empty:hidden", attachments.length === 0 && !tools && "[@media(max-height:859px)]:hidden")}>
@@ -318,7 +322,8 @@ export function Composer({
             ))}
           </div>
         )}
-        <div className="flex min-w-0 flex-wrap items-end gap-x-2 gap-y-1.5 [@media(max-height:859px)]:flex-nowrap">
+        <div className={cn("flex min-w-0 flex-wrap items-end gap-x-2 gap-y-1.5",
+          keepInputRow ? "compact:[@media(max-height:859px)]:flex-nowrap" : "[@media(max-height:859px)]:flex-nowrap")}>
         <textarea
           ref={textarea}
           id={boxId}
@@ -328,6 +333,7 @@ export function Composer({
           disabled={disabled}
           placeholder={placeholder}
           aria-label={label}
+          aria-describedby={descriptionId}
           maxLength={maxLength}
           role="combobox"
           aria-expanded={open}
@@ -340,10 +346,12 @@ export function Composer({
           onPaste={event => { const files = [...event.clipboardData.files]; if (files.length) onPasteFiles?.(files); }}
           onBlur={() => setDismissed(value)}
           onFocus={() => setDismissed(null)}
-          className="max-h-40 min-h-[34px] min-w-0 flex-[1_1_100%] resize-none border-0 bg-transparent px-0 py-1 text-body leading-(--leading-body) text-foreground outline-none placeholder:text-muted-foreground [@media(max-height:859px)]:flex-[1_1_0%] [@media(min-height:860px)]:min-h-[calc(var(--composer-rows)*1lh)] [@media(min-height:860px)]:py-0"
+          className={cn("max-h-40 min-h-[34px] min-w-0 flex-[1_1_100%] resize-none border-0 bg-transparent px-0 py-1 text-body leading-(--leading-body) text-foreground outline-none placeholder:text-muted-foreground [@media(min-height:860px)]:min-h-[calc(var(--composer-rows)*1lh)] [@media(min-height:860px)]:py-0",
+            keepInputRow ? "compact:[@media(max-height:859px)]:flex-[1_1_0%]" : "[@media(max-height:859px)]:flex-[1_1_0%]")}
         />
         {/* The tool row: what can go with the message on the left, the round send (or stop) button at the right end. */}
-        <div data-composer-tools="" className="flex min-w-0 flex-[1_1_100%] items-center gap-0.5 [@media(max-height:859px)]:flex-none">
+        <div data-composer-tools="" className={cn("flex min-w-0 flex-[1_1_100%] items-center gap-0.5",
+          keepInputRow ? "compact:[@media(max-height:859px)]:flex-none max-compact:justify-end" : "[@media(max-height:859px)]:flex-none")}>
           {onAttach && (
             <button type="button" aria-label="添加任务、文档或文件" onClick={onAttach} disabled={disabled} className="-ml-2 inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-text-secondary outline-none hover:bg-field hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">
               <Icon name="plus" size={20} />

@@ -1,16 +1,19 @@
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { ApiError, request } from "../../shared/api";
 
-function checkedCapability(value: DirectInputCapability): DirectInputCapability {
+type CapabilityResponse = Omit<DirectInputCapability, "reasonCode"> & { reasonCode?: string | null };
+
+function checkedCapability(value: CapabilityResponse): DirectInputCapability {
   if (!value || typeof value.available !== "boolean" ||
     ![null, "steer", "start"].includes(value.mode) ||
     (value.available && !value.mode) || (!value.available && value.mode !== null) ||
     (value.expectedTurnId !== null && typeof value.expectedTurnId !== "string") ||
     (value.mode === "steer" && !value.expectedTurnId) ||
     (value.mode !== "steer" && value.expectedTurnId !== null) ||
-    typeof value.reasonCode !== "string" || typeof value.observedAt !== "string")
+    (typeof value.reasonCode !== "string" && (value.reasonCode != null || value.available ||
+      typeof value.detail !== "string" || !value.detail.trim())) || typeof value.observedAt !== "string")
     throw new ApiError(0, "即时输入能力响应不完整");
-  return value;
+  return { ...value, reasonCode: value.reasonCode ?? "" };
 }
 
 /**
@@ -42,7 +45,7 @@ export function directInputClient(token:string,projectId:string,sessionId:string
   const part=encodeURIComponent;
   const base=`/api/projects/${part(projectId)}/sessions/${part(sessionId)}`;
   return {
-    capability:(signal?:AbortSignal)=>request<DirectInputCapability>(token,`${base}/direct-input-capability`,15000,{signal}).then(checkedCapability),
+    capability:(signal?:AbortSignal)=>request<CapabilityResponse>(token,`${base}/direct-input-capability`,15000,{signal}).then(checkedCapability),
     submit:(command:DirectInputCommand,signal?:AbortSignal)=>request<DirectInputReceipt>(token,`${base}/direct-inputs`,30000,
       {method:"POST",body:JSON.stringify(command),signal}),
     read:(inputId:string,signal?:AbortSignal)=>request<DirectInputReceipt>(token,`${base}/direct-inputs/${part(inputId)}`,15000,{signal}),

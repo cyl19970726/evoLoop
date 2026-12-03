@@ -61,6 +61,8 @@ export interface WorkspaceMessage extends WorkspaceEntryBase {
   state: WorkspaceState;
   /** Why a saved, still pending message is waiting (for example a missing message grant); absent when nothing blocks it. */
   blockedReason?: string | null;
+  /** The body and sender come from the unique saved message. Its native Item binding still needs proof. */
+  inputBinding?: 'unchecked';
   /** Explicit dispatch marker, retained without exposing the generated input envelope. */
   inputReference?: { kind: 'operation-marker'; source: 'run' | 'message'; operationId: string };
 }
@@ -80,6 +82,8 @@ export interface WorkspaceRecord extends WorkspaceEntryBase {
   label: string;
   body: string;
   state: WorkspaceState;
+  /** A native input notice that supersedes an earlier attribution for the same Item. */
+  inputBindingIssue?: 'multiple-sources' | 'duplicate' | 'conflict' | 'compacted';
 }
 /**
  * One native reasoning record of a Turn: a Codex `reasoning` Item or one Claude thinking block, in native order.

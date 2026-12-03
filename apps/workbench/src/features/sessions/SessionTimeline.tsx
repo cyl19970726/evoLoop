@@ -31,7 +31,7 @@ import { agentLook, type AgentLook } from "./agentLook";
 import { useSessionTimeline } from "./useSessionTimeline";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 import { settleEndedTools, workspaceReadingGroups } from "./workspaceTimelineModel";
-import { buildRounds, lastReplyId, openActivityRounds, roundEntries, timelineRows, type Round } from "./timelineRounds";
+import { buildRounds, isCoordinationRound, lastReplyId, openActivityRounds, roundEntries, timelineRows, type Round } from "./timelineRounds";
 import { nodeHref, nodeMark, nodeText, rowsWithNodes } from "./businessNodes";
 import { useBusinessNodes } from "./useBusinessNodes";
 import { useMessageFacts } from "./useMessageFacts";
@@ -233,11 +233,12 @@ function BusinessNodeLine({ item, href, me }: { item: import("./businessNodes").
   </article>;
 }
 
-function TimelineEntry({ item, context, title, look, sessionKey, target, identity, taskHref, times, replyAt, lastReply, onDetail, onMessage, onExpanded }: {
+function TimelineEntry({ item, context, title, look, sessionKey, target, identity, taskHref, times, replyAt, lastReply, senderClassLabel, onDetail, onMessage, onExpanded }: {
   item: WorkspaceEntry; context: MutationContext; title: string; look: AgentLook; sessionKey: string; target: SessionTarget; identity: SessionIdentity | null;
   /** An input's send time and processing start; a reply's time is `replyAt`. */
   times: SentStarted | null; replyAt: { at: string; fromTurnStart: boolean } | null; lastReply: boolean;
   taskHref(taskId: string): string;
+  senderClassLabel?: string | null;
   onDetail(entry: WorkspaceEntry): void; onMessage(id: string): void; onExpanded?(entry: WorkspaceEntry): void;
 }) {
   const [fullText, setFullText] = useState<{ body: string; truncated: boolean } | null>(null);
@@ -263,13 +264,15 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
   const mine = !dispatched && item.kind === "message" && item.role === "input" && item.author.kind === "actor" && item.author.id === context.principal.actorId;
   const assistant = item.kind === "message" && item.role === "assistant";
   const provenSession = assistant && target.kind === "owned" && item.author.kind === "session" && item.author.id === target.sessionId;
-  const label = mine ? "我" : assistant ? title : entryAuthorText(item.author, title, context.principal.actorId);
+  const label = mine ? "我" : assistant ? title : senderClassLabel ?? entryAuthorText(item.author, title, context.principal.actorId);
   const messageId = item.origin?.kind === "message" ? item.origin.id : null;
   const heading = item.kind === "message" ? null : item.kind === "tool" ? toolLabel(item.name) : item.kind === "reasoning" ? "思考过程" : recordLabel(item.label);
   const expandedBody = item.kind === "message" && fullText && item.state !== "running" && fullText.body.startsWith(item.body) ? fullText : null;
-  const uncheckedInput = item.kind === "notice" && item.nativeKind === "userMessage" && item.label === "未核对的原生输入";
+  const uncheckedNotice = item.kind === "notice" && item.nativeKind === "userMessage" && item.label === "未核对的原生输入";
+  const uncheckedMessage = item.kind === "message" && item.role === "input" && item.inputBinding === "unchecked";
+  const inputCheck = uncheckedMessage && <span data-input-binding-check="" className="text-muted-foreground">原生对应待核对</span>;
   const cutShort = assistant && !expandedBody && item.truncated;
-  const rawBody = expandedBody?.body ?? (uncheckedInput ? "这条输入的来源还在核对，展开可核对；这不表示来源不明。" : item.kind === "tool" ? toolStepText(item) : item.body);
+  const rawBody = expandedBody?.body ?? (uncheckedNotice ? "这条输入的来源还在核对，展开可核对；这不表示来源不明。" : item.kind === "tool" ? toolStepText(item) : item.body);
   const body = cutShort ? foldAtBlock(rawBody).shown : rawBody;
   const runHref = item.origin?.kind === "run" && item.origin.taskId ? `${taskHref(item.origin.taskId)}${taskHref(item.origin.taskId).includes("?") ? "&" : "?"}run=${encodeURIComponent(item.origin.id)}` : null;
   const failedInput = item.kind === "message" && item.role === "input" && ["failed", "unknown", "interrupted"].includes(item.state);
@@ -281,7 +284,7 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
     {(expandedBody?.truncated ?? item.truncated) && <Button variant="link" className={lineAction} disabled={bodyBusy} onClick={() => void expandBody()}>{bodyBusy ? "读取完整内容中…" : `读取完整${assistant ? "回复" : "内容"}`}</Button>}
     {messageId && <Button variant="link" className={lineAction} onClick={() => onMessage(messageId)}>消息详情</Button>}
     {runHref && <a className={cn(lineAction, "text-primary hover:underline")} href={runHref}>查看来源任务</a>}
-    {!messageId && item.nativeItemId && !mine && <Button variant="link" className={lineAction} onClick={() => onDetail(item)}>查看来源</Button>}
+    {(uncheckedMessage || !messageId && !mine) && item.nativeItemId && <Button variant="link" className={lineAction} onClick={() => onDetail(item)}>查看来源</Button>}
   </>;
   const input = item.kind === "message" && item.role === "input";
   const time = input ? (times ? <RoundTimes times={times} /> : item.occurredAt ? <time dateTime={item.occurredAt}>{date(item.occurredAt)}</time> : null)
@@ -301,9 +304,9 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
   const stale = item.freshness === "stale" && <span className="workspace-stale">上次观察</span>;
   // Who sent it, when, and 消息详情 are quiet (shown on hover or focus) unless the line also says something the reader must see: a state (排队中, 失败 …),
   // an earlier read, a cut body.
-  const urgent = !!stateTag || !!stale || cutShort || !!(expandedBody?.truncated ?? item.truncated);
+  const urgent = uncheckedMessage || !!stateTag || !!stale || cutShort || !!(expandedBody?.truncated ?? item.truncated);
   if (mine) return <article aria-label="我发出的消息" className="flex min-w-0 max-w-full flex-col items-end gap-1 self-end" data-workspace-entry={item.id} data-round-source="" data-turn-id={item.turnId ?? undefined}>
-    <MessageBubble quietFooter={!urgent} footer={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1"><span>你的消息</span>{stateTag}{time}{stale}{actions}</span>}>{body ? <LongMessage text={body} identity={item.id} projectId={context.projectId} /> : "（没有可公开的正文）"}</MessageBubble>
+    <MessageBubble quietFooter={!urgent} footer={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1"><span>你的消息</span>{inputCheck}{stateTag}{time}{stale}{actions}</span>}>{body ? <LongMessage text={body} identity={item.id} projectId={context.projectId} /> : "（没有可公开的正文）"}</MessageBubble>
     {bodyError && <p role="alert" className="text-caption text-destructive">{bodyError}</p>}
   </article>;
   return <article aria-label={label} className={cn("group/entry relative flex min-w-0 gap-3", item.kind !== "message" && "text-small")} data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} {...(input ? { "data-round-source": "" } : {})} {...(lastReply ? { "data-last-reply": "" } : {})}>
@@ -311,7 +314,7 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
     {assistant ? <span className="mt-0.5 inline-flex shrink-0" title={`${label}${replyAt ? ` · ${date(replyAt.at)}` : item.occurredAt ? ` · ${date(item.occurredAt)}` : ""}`}>{agentAvatar(look, 28)}</span>
       : <span className="mt-0.5 flex size-[26px] shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden="true">{item.author.kind === "actor" ? <Users size={14} /> : <Info size={14} />}</span>}
     <div className="min-w-0 flex-1">
-      {!assistant && <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{label}</strong>{time}{stale}{stateTag}</header>}
+      {!assistant && <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{label}</strong>{inputCheck}{time}{stale}{stateTag}</header>}
       {heading && <h3 className="mb-1 text-label font-medium text-text-secondary">{heading}</h3>}
       {body ? <AgentMessage className={cn(replyProse, item.kind !== "message" && "text-small text-text-secondary")}><MarkdownBody source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks /></AgentMessage>
         : <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
@@ -325,12 +328,16 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
 }
 
 /** A tool's or message's source: what the summary shows, the original input and output where the reader may see them. */
-function EntryInspector({ entry, context, sessionKey, mayReadOriginal, agentName = "这个智能体" }: { entry: WorkspaceEntry; context: MutationContext; sessionKey: string; mayReadOriginal: boolean; agentName?: string }) {
+function EntryInspector({ entry, context, sessionKey, mayReadOriginal, agentName = "这个智能体", onChecked }: {
+  entry: WorkspaceEntry; context: MutationContext; sessionKey: string; mayReadOriginal: boolean;
+  agentName?: string; onChecked?(entry: WorkspaceEntry): void;
+}) {
   const [value, setValue] = useState(entry);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const scope = `${context.projectId}\0${sessionKey}\0${entry.id}`;
   const current = useRef(scope); current.current = scope;
+  const uncheckedMessage = entry.kind === "message" && entry.role === "input" && entry.inputBinding === "unchecked";
   const read = async () => {
     if (!entry.turnId || !entry.nativeItemId) return;
     setBusy(true); setError("");
@@ -339,12 +346,15 @@ function EntryInspector({ entry, context, sessionKey, mayReadOriginal, agentName
       if (current.current !== scope) return;
       if (result.turnId !== entry.turnId || result.nativeItemId !== entry.nativeItemId) throw new Error("详情与所选活动不符");
       setValue(result);
+      if (uncheckedMessage && result.nativeKind === "userMessage" &&
+        (result.kind === "message" && result.role === "input" && !result.inputBinding ||
+          result.kind === "notice" && result.label !== "未核对的原生输入")) onChecked?.(result);
     } catch (cause) { if (current.current === scope) setError(errorText(cause)); }
     finally { if (current.current === scope) setBusy(false); }
   };
   // A "not checked" input: opening its source asks the service to check this one Item with its own budget; what comes back replaces the notice.
   const unchecked = entry.kind === "notice" && entry.nativeKind === "userMessage" && entry.label === "未核对的原生输入";
-  useEffect(() => { if (entry.kind === "message" && entry.truncated || unchecked) void read(); return () => { current.current = ""; }; }, [scope]);
+  useEffect(() => { if (entry.kind === "message" && entry.truncated || uncheckedMessage || unchecked) void read(); return () => { current.current = ""; }; }, [scope]);
   const block = "max-h-[42vh] overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-caption [overflow-wrap:anywhere]";
   return <>
     <p className="text-caption text-muted-foreground">{entryAuthorText(value.author, agentName, context.principal.actorId)}{value.occurredAt ? ` · ${date(value.occurredAt)}` : " · 来源未提供时间"}</p>
@@ -591,6 +601,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const input = entry.kind === "message" && entry.role === "input";
     return <TimelineEntry key={key} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
       taskHref={taskHref} times={input ? sentAndStarted(round) : null} replyAt={input ? null : replyTime(round, entry)} lastReply={entry.id === lastReply}
+      senderClassLabel={entry.kind === "message" && entry.inputBinding === "unchecked" && round.source.kind === "message"
+        && round.source.classLabel !== "其他智能体" ? round.source.classLabel : null}
       onExpanded={timeline.replaceEntry} onDetail={detail => inspect({ entry: detail })} onMessage={messageId => inspect({ messageId })} />;
   };
   // The round in progress reads as the drawing's AgentE: what the agent has said in it so far, then the card of what it is doing, open. The rounds that
@@ -611,7 +623,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       ? <RunStrip key={`source:${round.key}`} id={input?.id ?? round.key} turnId={round.turnId} label={runSourceLabel(source.label, titleOf(source.taskId ?? input!.origin!.taskId!))}
         at={round.startedAt ?? round.at} href={taskLink(source.taskId ?? input!.origin!.taskId!, source.runId)}
         reworkHref={source.dispatch?.source === "rework" ? reworkHref(taskHref(source.taskId ?? input!.origin!.taskId!), source.dispatch) : null} />
-      : source.kind === "message" && source.from === "leader" && input
+      : isCoordinationRound(round) && input
         ? <CoordinationLine key={`source:${round.key}`} round={round} projectId={context.projectId} titleOf={titleOf} taskHref={taskHref} onMessage={messageId => inspect({ messageId })} />
         : input ? entryView(round, input, `source:${round.key}`) : null;
     const reply = round.replyRecord;
@@ -666,7 +678,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       <DialogContent className="workspace-inspector max-h-[85dvh] w-[min(640px,calc(100vw-32px))] overflow-y-auto" aria-describedby="workspace-inspector-description" onCloseAutoFocus={event => { const trigger = inspectorTrigger.current; if (trigger?.isConnected && trigger.getClientRects().length) { event.preventDefault(); trigger.focus({ preventScroll: true }); } inspectorTrigger.current = null; }}>
         <DialogTitle>活动详情</DialogTitle>
         <DialogDescription id="workspace-inspector-description">核对所选内容、消息状态与来源。</DialogDescription>
-        {inspector && !timeline.denied && ("entry" in inspector ? <EntryInspector key={inspector.entry.id} entry={inspector.entry} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} agentName={agentDisplayName(snapshot.session)} /> : <MessageInspector key={inspector.messageId} id={inspector.messageId} context={context} snapshot={snapshot} onApplied={applied} />)}
+        {inspector && !timeline.denied && ("entry" in inspector ? <EntryInspector key={inspector.entry.id} entry={inspector.entry} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} agentName={agentDisplayName(snapshot.session)} onChecked={timeline.replaceEntry} /> : <MessageInspector key={inspector.messageId} id={inspector.messageId} context={context} snapshot={snapshot} onApplied={applied} />)}
       </DialogContent>
     </Dialog>
   </section>;

@@ -109,6 +109,12 @@ test("a late unknown native notice cannot downgrade or duplicate an exact saved 
   const merged = mergeWorkspaceEntries([saved], [lateNotice]);
   assert.deepEqual(merged.map(entry => entry.id), ["message:pg-input"]);
   assert.equal(merged[0]?.kind === "message" ? merged[0].body : "", "authoritative saved message");
+  const unchecked = { ...saved, inputBinding: "unchecked" as const };
+  const conflict = { ...lateNotice, inputBindingIssue: "conflict" as const };
+  assert.deepEqual(mergeWorkspaceEntries([unchecked], [saved]), [saved]);
+  assert.deepEqual(mergeWorkspaceEntries([saved], [unchecked]), [saved]);
+  assert.deepEqual(mergeWorkspaceEntries([saved], [conflict]), [conflict]);
+  assert.deepEqual(mergeWorkspaceEntries([unchecked], [conflict]), [conflict]);
 });
 
 test("a terminal history item wins a delayed running overlay, while a running item accepts completion", () => {

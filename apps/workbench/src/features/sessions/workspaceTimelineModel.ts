@@ -6,12 +6,13 @@ export const workspaceEntryKey = (entry: WorkspaceEntry): string => entry.turnId
 
 function preferredEntry(prior: WorkspaceEntry, next: WorkspaceEntry): WorkspaceEntry {
   const resolved = prior.kind === "message" && prior.role === "input" && prior.nativeItemId !== null && prior.origin !== null;
-  const unresolved = next.nativeKind === "userMessage" && (next.kind === "notice" && next.origin === null
+  const unresolved = next.nativeKind === "userMessage" && (next.kind === "notice" && next.origin === null && !next.inputBindingIssue
     || next.kind === "message" && next.role === "input" && next.author.kind === "native");
-  if (resolved && unresolved) return prior;
+  // A later conflict or duplicate is evidence, even when an earlier read could link the Item.
+  if (resolved && !prior.inputBinding && (unresolved || next.kind === "message" && next.inputBinding === "unchecked")) return prior;
   const terminal = prior.nativeItemId !== null && (prior.kind === "message" || prior.kind === "tool")
     && ["completed", "failed", "interrupted", "declined"].includes(prior.state);
-  if (terminal && next.state === "running") return prior;
+  if (terminal && next.state === "running" && !(prior.kind === "message" && prior.inputBinding)) return prior;
   if (prior.kind === "message" && next.kind === "message") {
     if (!prior.truncated && next.truncated && prior.state !== "running" && next.state !== "running" && prior.body.startsWith(next.body))
       return { ...next, body: prior.body, truncated: false };
@@ -30,7 +31,7 @@ function uniqueEntries(entries: WorkspaceEntry[]): WorkspaceEntry[] {
     const key = workspaceEntryKey(entry), prior = result.get(key);
     const repeatedFullMessage = prior?.kind === "message" && entry.kind === "message" && prior.id === entry.id
       && prior.state === entry.state && prior.state !== "running" && !prior.truncated
-      && !(prior.origin === null && entry.origin !== null);
+      && prior.inputBinding === entry.inputBinding && !(prior.origin === null && entry.origin !== null);
     result.set(key, repeatedFullMessage ? prior : prior ? preferredEntry(prior, entry) : entry);
   }
   return [...result.values()];

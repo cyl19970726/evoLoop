@@ -10,9 +10,19 @@ import {
 import { roleNameOf } from "../src/features/runtime/useRoleNames.ts";
 import { ApiError } from "../src/shared/api.ts";
 import { preflightPresentation, preflightView } from "../src/shared/preflightPresentation.ts";
+import { runtimeUnconfigured } from "../src/shared/runtimeClient.ts";
 
 const sessionId = "40000004-0000-4000-8000-000000000004";
 const roleId = "40000002-0000-4000-8000-000000000002";
+
+test("only known missing configuration hides recovery, including on older coordinators", () => {
+  const old = { available: false, error: "尚未配置 Codex 执行服务" };
+  assert.equal(runtimeUnconfigured(old), true);
+  assert.equal(runtimeUnconfigured({ ...old, configured: true }), false);
+  assert.equal(runtimeUnconfigured({ available: false, configured: false, error: null }), true);
+  assert.equal(runtimeUnconfigured({ available: false, error: "连接已断开" }), false);
+  assert.equal(runtimeUnconfigured({ available: true, configured: true, error: null }), false);
+});
 const session = (overrides: Partial<RuntimeSessionRecord> = {}): RuntimeSessionRecord => ({
   projectId: "p", id: sessionId, roleId, cwd: "/w", authorizationScope: "固定任务", model: "m", sandbox: "danger-full-access", approvalPolicy: "never",
   state: "ready", version: 3, nativeThreadId: "t", nativeSessionId: "n", operationId: "o", actorId: "a", createdAt: "2026-11-01T00:00:00.000Z",
@@ -103,6 +113,7 @@ test("执行服务 line: reachable is not healthy — faults and an error are sa
   assert.equal(serviceLine({ available: true, error: "会话归档尚未核实", faults: [{ sessionId: "s", phase: "session_close", category: "native_rejected", observedAtUtc: "" }] }), "已接通，但有 1 条故障未清除");
   assert.equal(serviceLine({ available: true, error: "只有提示", faults: [] }), "已接通，但有提示");
   assert.equal(serviceLine({ available: false, error: "没配置", faults: [] }), "未接通：没配置");
+  assert.equal(serviceLine({ available: false, configured: false, error: "尚未配置 Codex 执行服务" }), "尚未配置");
   const lines = faultLines({ faults: [{ sessionId: "s", phase: "session_close", category: "native_rejected", message: "归档未核实", observedAtUtc: "" }, { sessionId: null, phase: "mystery", category: "odd", observedAtUtc: "" }] });
   assert.deepEqual(lines.map(line => [line.title, line.text, line.sessionId]), [["关闭智能体 · 原生服务拒绝", "归档未核实", "s"], ["mystery · odd", "", null]], "an unknown phase or category is shown as it is, not guessed");
   assert.deepEqual(faultLines({}), []);
