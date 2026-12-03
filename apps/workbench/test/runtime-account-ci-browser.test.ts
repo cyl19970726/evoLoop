@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const skip = !modulePath && process.env.EVOLOOP_BROWSER_TEST_REQUIRED !== "1" && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
+const fixtureDir = resolve(import.meta.dirname, "../../../scripts/frontend/fixture");
+const dist = resolve(import.meta.dirname, "../dist");
+
+test("the runtime and collaboration account pages have their own navigation and the recovery controls follow configuration", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(resolve(fixtureDir, "server.mjs")).href);
+  const { agents, projectId, token } = await import(pathToFileURL(resolve(fixtureDir, "common.mjs")).href);
+  const { runtime } = await import(pathToFileURL(resolve(fixtureDir, "team.mjs")).href);
+  const { tasks } = await import(pathToFileURL(resolve(fixtureDir, "work.mjs")).href);
+  const fixture = await startFixtureServer(dist);
+  t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH });
+  t.after(() => browser.close());
+  const root = `/p/${projectId}`;
+  const apiRoot = `/api/projects/${projectId}/runtime`;
+  for (const width of [1440, 390]) {
+    const mobile = width === 390;
+    for (const configured of [false, true]) {
+      const page = await browser.newPage({ viewport: { width, height: mobile ? 844 : 900 }, locale: "zh-CN" });
+      page.setDefaultTimeout(12_000);
+      const main = page.locator("#workspace-main");
+      const spaceLinks = page.locator(mobile ? "[data-shell=tabs] [data-tab-space]" : "[data-shell=rail] [data-rail-space]");
+      const rail = page.locator(mobile ? ".mobile-navigation aside" : 'aside[aria-label="项目导航"]');
+      const recovery = main.getByRole("button", { name: "受控恢复执行连接", exact: true });
+      let available = false, recoveries = 0;
+      try {
+        await page.route(url => url.pathname === apiRoot, route => route.fulfill({ json: {
+          ...runtime(), configured, available, error: available ? null : configured ? "执行连接已断开" : null,
+        } }));
+        await page.route(url => url.pathname === `${apiRoot}/recover`, route => {
+          assert.equal(route.request().method(), "POST");
+          recoveries++;
+          available = true;
+          return route.fulfill({ json: { available: true } });
+        });
+        const open = async (path: string) => {
+          await page.goto(`${fixture.base}${path}`);
+          const field = page.getByLabel("访问令牌");
+          await Promise.race([field.waitFor(), main.waitFor()]);
+          if (await field.isVisible()) {
+            await field.fill(token);
+            await page.getByRole("button", { name: "进入", exact: true }).click();
+          }
+        };
+        const assertStandalone = async (managed: boolean) => {
+          assert.deepEqual(await spaceLinks.evaluateAll((links: Element[]) => links.map(link => link.getAttribute("aria-current"))),
+            [null, null, null], `${width}: no space is highlighted`);
+          if (mobile) await page.getByRole("button", { name: "打开项目导航" }).click();
+          else if (await page.locator("[data-shell=frame]").getAttribute("data-rail") !== "shown")
+            await page.getByRole("button", { name: "展开项目导航" }).click();
+          await rail.getByRole("navigation", { name: "本页导航" }).waitFor({ state: "attached" });
+          assert.equal(await rail.locator("[data-today-rail]").count(), 0);
+          if (managed) await rail.getByRole("link", { name: "运行总览与新建", exact: true }).waitFor();
+          else assert.equal(await rail.getByRole("navigation", { name: "受管智能体" }).count(), 0);
+          if (mobile) await page.getByRole("button", { name: "关闭导航", exact: true }).click();
+        };
+
+        await open(`${root}/runtime`);
+        await main.getByRole("heading", { name: "运行与接入", exact: true }).waitFor({ state: "attached" });
+        await assertStandalone(true);
+        if (configured) {
+          await recovery.click();
+          await main.getByText(/执行服务已接通。/).waitFor();
+          assert.equal(recoveries, 1);
+        } else {
+          await main.getByText("执行服务尚未配置。", { exact: true }).waitFor();
+          assert.equal(await recovery.count(), 0, "unconfigured runtime has no recovery action");
+        }
+
+        available = false;
+        const taskPath = `${root}/tasks/${tasks.t1.id}?tab=runtime`;
+        await open(taskPath);
+        const runTab = main.getByRole("tab", { name: /^运行与关联/, selected: true });
+        await runTab.waitFor();
+        if (configured) {
+          await recovery.waitFor();
+          assert.equal(await recovery.isEnabled(), true, "the Task also offers recovery for a configured disconnected service");
+        } else {
+          await main.getByText("执行服务尚未配置", { exact: true }).waitFor();
+          assert.equal(await recovery.count(), 0, "the Task hides recovery when there is no configured service");
+        }
+        await page.getByRole("button", { name: mobile ? "我的：账号与设置" : "设置与账号", exact: true }).click();
+        await page.getByRole("menuitem", { name: /^协作回执/ }).click();
+        await main.getByRole("heading", { name: "协作回执", exact: true }).waitFor({ state: "attached" });
+        await assertStandalone(false);
+        await page.goBack();
+        await runTab.waitFor();
+        assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, taskPath);
+
+        if (configured) {
+          const sessionPath = `${root}/runtime?session=${agents.dev.sessionId}`;
+          await open(sessionPath);
+          const conversation = main.getByRole("link", { name: "在团队空间打开对话与活动", exact: true });
+          await conversation.click();
+          const back = main.getByRole("link", { name: "返回运行与接入", exact: true });
+          assert.equal(await back.getAttribute("href"), sessionPath);
+          await back.click();
+          await conversation.waitFor();
+        }
+      } finally { await page.close(); }
+    }
+  }
+});

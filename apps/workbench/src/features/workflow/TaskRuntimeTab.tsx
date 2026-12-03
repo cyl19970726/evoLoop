@@ -12,7 +12,7 @@ import { ApiError, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { activeFullExecution } from "../../shared/fullExecution";
 import { queryKeys, useProjectQuery } from "../../shared/query";
-import { runtimeClient, type NativeResult } from "../../shared/runtimeClient";
+import { runtimeClient, runtimeUnconfigured, type NativeResult } from "../../shared/runtimeClient";
 import { sessionClient } from "../../shared/sessionClient";
 import { currentPath, onNavigate } from "../../shared/navigation";
 import { taskRunFromHash, taskSectionHref } from "../../shared/taskNavigation";
@@ -213,12 +213,13 @@ function RunsSection({ context, detail, assignment, runs, runsRead, sessionsRead
     assignmentVersion: assigned?.version ?? 0, assignmentState: assigned?.state ?? "none", assignmentTarget: assigned ? assignmentKey(assigned) : "",
     agents: eligible.map(session => `${session.id}@${session.version}`).join(",") };
   const recover = useRecover(context);
+  const unconfigured = !!status.data && runtimeUnconfigured(status.data);
   return <div className="flex flex-col gap-3" ref={useRevealRun(task.id, projectId, runs, targetRunId)}>
     {!!runsRead.error && <Notice tone="error">运行列表暂不可读取：{errorText(runsRead.error)}。{targetRunId && runs.some(run => run.id === targetRunId) ? "链接指向的运行已单独核对；" : ""}其他运行不能据此推断。</Notice>}
     {!!sessionsRead.error && <Notice tone="error">智能体列表暂不可读取：{errorText(sessionsRead.error)}。参与的智能体范围不能据此推断。</Notice>}
     {targetProblem && <Notice tone="error">链接指向的运行暂不可核对：{targetProblem}。没有定位到其他运行。</Notice>}
-    {status.data && !status.data.available && <Notice tone="waiting" title="执行服务尚未接通"
-      action={hasDecisionAuthority(context.principal, projectId, "session") ? <Button size="compact" disabled={recover.busy} onClick={() => void recover.run()}>{recover.busy ? "正在核对…" : "受控恢复执行连接"}</Button> : undefined}>
+    {status.data && !status.data.available && <Notice tone="waiting" title={unconfigured ? "执行服务尚未配置" : "执行服务尚未接通"}
+      action={!unconfigured && hasDecisionAuthority(context.principal, projectId, "session") ? <Button size="compact" disabled={recover.busy} onClick={() => void recover.run()}>{recover.busy ? "正在核对…" : "受控恢复执行连接"}</Button> : undefined}>
       已有运行记录仍保留；不会自动重发结果未知的启动。{recover.message}</Notice>}
     {runsRead.isPending && !runsRead.error ? <ReadNote read={runsRead} what="运行记录" />
       : readCurrent(runsRead) && !runs.length && <p className="text-label text-text-secondary">这项任务还没有登记运行。</p>}

@@ -11,7 +11,7 @@ import { Button, ListRow, LoadingState, Notice, StatusTag, cn } from "@evoloop/u
 import { errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { queryKeys, useProjectQuery } from "../../shared/query";
-import { runtimeClient } from "../../shared/runtimeClient";
+import { runtimeClient, runtimeUnconfigured } from "../../shared/runtimeClient";
 import { ContextPanelContent, PageActive } from "../../shared/ui/ContextPanel";
 import { ContextRailContent } from "../../shared/ui/ContextRail";
 import { FactList, PageSection, PanelSection, mutedText } from "../../shared/ui/PageParts";
@@ -55,6 +55,7 @@ export function ExecutionView({ context, sessionId }: { context: MutationContext
   const sessionsError = sessionsRead.error ? errorText(sessionsRead.error) : "";
   const runsError = runsRead.error ? errorText(runsRead.error) : "";
   const statusError = status.error ? errorText(status.error) : "";
+  const unconfigured = !!status.data && runtimeUnconfigured(status.data);
   const runsCurrent = !!runsRead.data && !runsError;
   const validTarget = !!sessionId && uuidPattern.test(sessionId);
   const selected = validTarget ? sessions.find(item => item.id === sessionId) : undefined;
@@ -135,7 +136,8 @@ export function ExecutionView({ context, sessionId }: { context: MutationContext
           {status.data && (status.data.available
             ? <p className="text-small text-text-secondary">执行服务已接通。{grants.length ? `当前身份有 ${grants.length} 项可创建智能体的完整权限授权。` : status.data.grants.length
               ? "当前没有同时允许完整本机权限、无需逐次审批和联网的精确授权；请核对项目执行配置后再创建新智能体。" : "当前身份在本项目没有执行授权，不能创建新智能体。"}</p>
-            : <Notice tone="waiting" title="执行服务尚未接通">{status.data.error || "已有运行记录仍保留；不自动重发结果未知的启动。"}</Notice>)}
+            : unconfigured ? <p className="text-small text-text-secondary">执行服务尚未配置。</p>
+              : <Notice tone="waiting" title="执行服务尚未接通">{status.data.error || "已有运行记录仍保留；不自动重发结果未知的启动。"}</Notice>)}
           {status.data?.available && (faultLines(status.data).length > 0 || status.data.error) && <Notice tone="waiting" title={faultLines(status.data).length ? `有 ${faultLines(status.data).length} 条运行故障未清除` : "执行服务有提示"} data-testid="runtime-faults">
             {status.data.error && !(status.data.faults ?? []).some(fault => fault.message === status.data!.error) && <p>{status.data.error}</p>}   {/* the service puts the latest fault's sentence in `error` too; once is enough */}
             {faultLines(status.data).length > 0 && <ul className="mt-1 flex flex-col gap-1">{faultLines(status.data).map(fault => <li key={fault.key}>
@@ -145,7 +147,7 @@ export function ExecutionView({ context, sessionId }: { context: MutationContext
             <p className="mt-1 text-caption">故障是服务当前仍记着的未核实事项；已有运行记录保留，不自动重发结果未知的启动。</p>
           </Notice>}
           {statusError && <Notice tone="error">执行服务状态{status.data ? "本次核对失败，上面是上次读回" : "暂不可读"}：{statusError}<ErrorDetails error={status.error} /></Notice>}
-          {status.data && !status.data.available && hasDecisionAuthority(context.principal, projectId, "management") && <Button className="w-fit" disabled={recovering} onClick={() => void recover()}>{recovering ? "恢复核对中…" : "受控恢复执行连接"}</Button>}
+          {status.data && !status.data.available && !unconfigured && hasDecisionAuthority(context.principal, projectId, "management") && <Button className="w-fit" disabled={recovering} onClick={() => void recover()}>{recovering ? "恢复核对中…" : "受控恢复执行连接"}</Button>}
           {recoverError && <Notice tone="error">恢复未完成：{recoverError.text}。请先读取运行状态，不要重复发起。<ErrorDetails failure={recoverError} /></Notice>}
         </PageSection>
         {creating && status.data?.available && grants.length > 0 && <PageSection title="新建受管智能体">
