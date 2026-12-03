@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { CodexAppServerAdapter, RuntimeCompactionPreflightError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError, type CodexAppServerOptions } from "../src/index.js";
+import { CodexAppServerAdapter, pinnedSchemaHashes, RuntimeCompactionPreflightError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError, type CodexAppServerOptions } from "../src/index.js";
 
 test('compaction readback requires the exact persisted item entry, not a Turn summary', async () => {
   const adapter = new CodexAppServerAdapter({expectedVersion:'codex-cli 0.166.0-alpha.6'});
@@ -274,7 +274,7 @@ const restoreSpec: RuntimeSessionSpec = { ...spec };
 const connectorBindingId='123e4567-e89b-42d3-a456-426614174000';
 const connectorSpec:RuntimeSessionSpec={...spec,authorizationScope:`connector-receiver:${connectorBindingId}`,
   sandbox:'read-only',approvalPolicy:'never'};
-const supportedVersions = ["codex-cli 0.154.0", "codex-cli 0.164.0-alpha.11.1", "codex-cli 0.166.0-alpha.5.1", "codex-cli 0.166.0-alpha.6", "codex-cli 0.167.0-alpha.3.2"] as const;
+const supportedVersions = ["codex-cli 0.154.0", "codex-cli 0.164.0-alpha.11.1", "codex-cli 0.166.0-alpha.5.1", "codex-cli 0.166.0-alpha.6", "codex-cli 0.167.0-alpha.3.2", "codex-cli 0.170.0"] as const;
 const modernVersions = supportedVersions.slice(1);
 // Whole-repository parallel tests can delay fake-child startup. Keep each test's
 // short request deadline for the deliberately lost native operation.
@@ -316,6 +316,13 @@ test("only the reviewed CLI protocol versions can be selected", () => {
   assert.throws(() => testAdapter({ expectedVersion: "codex-cli 0.166.0" }), /unsupported Codex CLI protocol version/);
   assert.throws(() => testAdapter({ expectedVersion: "codex-cli 0.167.0-alpha.3.1" }), /unsupported Codex CLI protocol version/);
   assert.throws(() => testAdapter({ expectedVersion: "0.164.0-alpha.11.1" }), /unsupported Codex CLI protocol version/);
+});
+
+test("Codex 0.170.0 uses the reviewed standard and experimental schema fingerprints", () => {
+  assert.deepEqual(pinnedSchemaHashes("codex-cli 0.170.0"), {
+    standard: "4ff1f902e0e4a7a6f343128b98cd38706094ca339e66010878584908c058a4a3",
+    experimental: "21ee4c3c04c96cfa0746fa6b8d826e4e73afee19ebba6944ddb2291cae225ace",
+  });
 });
 
 test('transport EOF does not prove child exit and close waits for the actual receipt',async t=>{

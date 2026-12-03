@@ -349,7 +349,7 @@ HostLink 独立记录 Role、owned Session 或外部 Codex Desktop 引用及历�
 
 已完成 retry 且原 claim 仍等待验收时，独立复核可要求同 Task 返工。若依据是业务输入变更，控制者先修订并重新封存 Task 业务输入、amend 并 readopt 队列；若依据是合法问答，则固定前一 Task 通道的真实问答。随后以 `queue.continue.rework` 固定 gate 版本、最近 completed Run 的 ID/version/inputHash、active 执行配置及依据。项目事务只为此原 claim 的一个新 Run 进入 `reworking`，PG 启动栅栏和 attempt 追加只认该 Run；旧失败来源、retry 决定、消息 pin 和累计预算不变。完成后回 `awaiting_acceptance`，失败或未知重回 `blocked`；其他 Task、claim、Run 或普通消息均不因返工许可开放。若业务输入未改且无合法问答，或来源、身份、权限、预算、配置、采纳版本不符，事务拒绝且不留下许可。
 
-`runtime.session.executionProfile.revise` 只登记新的不可变执行配置修订，本次可改已授权的 model；它不是运行时观测到的实际模型，也不直接调用原生宿主或解除恢复门槛。每个 Run 固定其启动时的配置修订快照，旧 Run 不随 Session 后续换模改写。重试还必须明确匹配受审的 `expectedExecutionProfileRevisionId`，不能在读入后悄悄换用另一配置。新配置需要在同一原生 Thread 以显式配置恢复并取得肯定回读后才可启动；激活回执未知时只对原 Thread 只读对账，不重复调用激活。即使只读对账确认配置已 active，有权者仍须显式作 `runtime.session.recovery.resume`，不会因回读成功自动启动后续工作。显示配置、激活状态与逐 Turn 实际模型时必须区分；没有可靠原生实际模型遥测时仍为未知。 已确认完整权限的 Session 可在新修订固定原生目录所列的模型和思考强度；已确认运行的旧 Turn 继续使用原不可变快照，目标修订 pending 时不启动新业务。激活用原 Thread 的模型与强度读回证明配置，后续 `turn/start` 仍同时显式携带固定的两个参数；原生请求入队回包和启动回包均不能证明 provider 真实执行参数。模型与思考强度修订依赖运行时声明的 `executionProfileActivation`：Codex 仅在有 `thread/settings/update` 的协议（当前为 `0.166.0-alpha.6`）声明支持，`0.167.0-alpha.3.2` 与其他版本不支持；Claude 适配器不支持，Claude Session 沿用创建时的模型。
+`runtime.session.executionProfile.revise` 只登记新的不可变执行配置修订，本次可改已授权的 model；它不是运行时观测到的实际模型，也不直接调用原生宿主或解除恢复门槛。每个 Run 固定其启动时的配置修订快照，旧 Run 不随 Session 后续换模改写。重试还必须明确匹配受审的 `expectedExecutionProfileRevisionId`，不能在读入后悄悄换用另一配置。新配置需要在同一原生 Thread 以显式配置恢复并取得肯定回读后才可启动；激活回执未知时只对原 Thread 只读对账，不重复调用激活。即使只读对账确认配置已 active，有权者仍须显式作 `runtime.session.recovery.resume`，不会因回读成功自动启动后续工作。显示配置、激活状态与逐 Turn 实际模型时必须区分；没有可靠原生实际模型遥测时仍为未知。 已确认完整权限的 Session 可在新修订固定原生目录所列的模型和思考强度；已确认运行的旧 Turn 继续使用原不可变快照，目标修订 pending 时不启动新业务。激活用原 Thread 的模型与强度读回证明配置，后续 `turn/start` 仍同时显式携带固定的两个参数；原生请求入队回包和启动回包均不能证明 provider 真实执行参数。模型与思考强度修订依赖运行时声明的 `executionProfileActivation`：Codex 仅在 `0.166.0-alpha.6` 声明支持，`0.167.0-alpha.3.2` 和 `0.170.0` 等其他版本关闭该能力；Claude 适配器不支持，Claude Session 沿用创建时的模型。
 
 **同职责容量归 Leader（DEC-038）。** 同一 Role 增减 Session 实例是 Leader 的编制决定，不另设审批，也不由 Evocation 提出。Leader 在工作周期里主动读取项目全部未完成、未分派、阻塞、待验收和待发布的工作，结合依赖与各 Session 的能力、占用、健康和预算，每次判断给出“补人”“先拆开”“必须等”之一，并写明哪些工作可以并行、当前合适的最大并行度；过度并行算风险，不是目标。编制按天调整，一次只增减一个：上一次增加的实例有被接受的交付后，才考虑下一个。增加实例时划清它的工作树、文件与整合责任；负担下降或任务结束时决定复用、释放或退役（Leader 核业务责任，引擎核运行状态，见[验收接力与临时 Session 退役](#验收接力与临时-session-退役)）。
 
@@ -366,6 +366,14 @@ Evocation 在授权范围内对照任务负荷、结果、User Session 亲用和
 显式新职责试行许可在 `newRoleAllocation.creation`，缺省无创建权。只有精确模板授权 `allowProposeAndAcceptTrial: true`、限定最多 90 天的 `maxTrialDays` 时，研究者才能随 `division.decide` 提交完整 Role 提案及首 Task 当前 owner；首 Task 须为同 Goal／Stage 下观察版本一致的 todo、无在途或未知执行，固定诊断 Document 原文须由研究者实际有权读回。原 Role 提案与接受规则在同一项目锁和 PostgreSQL 事务内运行，两次正式 Role 操作及 role effect 与一次 binding 名额、策略、分工事件和操作一起提交；失败整体回滚，成功后撤回不返名额。同一操作重试回读，异正文拒绝。研究者的提案署名、控制者按模板接受的署名分别保留；创建许可不代表永久激活、延长期限、增额或扩大运行目录。真正接收、执行、独立使用和成本回看仍分别取证，未知成本保持未知。
 
 每个新 Session 引用当前职责说明或临时任务约定，补充实例目标、输入修订、首项任务、操作范围和交接/退出条件。新 Role 另附缺口证据、替代办法、独立责任与工作流程、试行基线和回看条件；换窗口仅更新实例关联。撤回 Role 时交接未完任务与知识、停止相应触发并核对在途实例，不能仅更改登记状态。流程见[动态多 session](../product/agent-loop.md)。
+
+### 分工检查与加人规则
+
+两层 Session（DEC-055）里，系统层随项目存在，业务层凭此前的真实工作一次增减一处。下面三项让服务按记录执行这条，而不只把它写在文档里。实现已在代码里，默认关闭；启用和配置见[运行接线手册](../development/runtime-operations.md#8-加人规则与试行回看任务)。
+
+- 分工检查读取：`GET /api/projects/:projectId/staffing-check`（项目成员只读，契约 `@evoloop/contracts/staffing`）一次返回两层队伍（`team`）、已过回看日的试行职责（`trialsDue`）、最近加入的业务 Session 是否已有被接受的交付（`lastAddition`）、连续多天没有 Run 的就绪业务 Session（`idle`，建议收回），以及此刻新加业务 Session 会被拒绝的原因（`blockers`）。由 `PgStaffing` 的两条查询和 `buildStaffingCheck` 推算，不落库、不新增迁移。口径：系统层是 `roleClass` 为 `system` 的职责，没有记录类别的职责和没有对应 Role 记录的 Session 都算业务层；“被接受”指这个 Session 的 Run 所产生的交付有一条 `used` 观察；已关闭和关闭中的 Session 不参与；受管循环自己创建的 Session 不参与。
+- 加人规则（DEC-038、DEC-055）：私有配置 `staffing` 对某个项目启用后，`POST /api/commands` 收到非受管循环的 `runtime.session.reserve`，在授权核对之后按同一份分工检查判断。目标职责属于业务层且 `blockers` 不为空时拒绝，错误码取第一条（`TRIAL_REVIEW_OVERDUE` 或 `LAST_ADDITION_UNPROVEN`），不写入任何记录。请求带 `staffingException`（1 至 4000 字的原因）时放行，原因随命令进入操作日志，并写进该 Session 的 `session.reserved` 事件。系统层职责不受限；已入日志的原操作重放不再判断。未启用时命令行为与此前相同，`staffingException` 仍会被记录。
+- 试行回看任务：同一配置里的 `reviewTasks` 为项目指定创建者、负责职责和验收身份后，协调服务每轮读分工检查，为每个到期的试行职责用真实的 `task.create` 建一个回看任务。任务编号由项目、职责和回看日推出，所以重启或多轮只会有一个；继续试行到新的回看日后，到期时会有新的一个。操作编号每次尝试都换新：core 会把被拒的结果按操作编号记下并原样重放，固定的操作编号会让一次被拒变成永远被拒，改了配置还会得到 `OPERATION_REUSED`。
 
 ### 具体承接与职责分开
 

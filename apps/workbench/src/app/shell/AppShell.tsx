@@ -167,7 +167,7 @@ export function AppShell(props: AppShellProps) {
       <JumpHost token={props.token} projectId={projectId} />
       <Sheet open={drawer && compact} onOpenChange={setDrawer}>
         {/* `mobile-navigation` marks the drawer as the scroll container the Session list keeps its position in. */}
-        <SheetContent side="left" className="mobile-navigation w-[300px] max-w-[85vw] gap-0 bg-sunken p-0" onCloseAutoFocus={drawerCloseFocus}>
+        <SheetContent side="left" className="mobile-navigation w-[300px] max-w-[85vw] scroll-pb-6 gap-0 bg-sunken p-0" onCloseAutoFocus={drawerCloseFocus}>
           <SheetTitle className="sr-only">项目导航</SheetTitle><SheetDescription className="sr-only">项目、分区与对象列表</SheetDescription>
           <div className="flex justify-end px-2 pt-2"><SheetClose asChild><IconButton label="关闭导航" icon={<Icon name="x" size={18} />} /></SheetClose></div>
           <ContextRail {...railProps} inDrawer />
@@ -265,7 +265,7 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
   const selectedSession = route.session ? route.session.includes(":") ? route.session : `owned:${route.session}` : undefined;
   // On the wide frame the object list scrolls inside the rail; in the drawer the whole drawer scrolls.
   // As drawn: 16px down, 8px in from the outer rail, 12px from the panel and the foot (audit 〇-7).
-  return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pb-3 pl-2 pr-3 pt-4", inDrawer ? "min-h-full pl-3" : "h-full")}>
+  return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pl-2 pr-3 pt-4", inDrawer ? "min-h-full pl-3" : "h-full pb-3")}>
     {/* The switcher, then (on 今天) the 跳到 box, 8px apart and 8px above what follows (the drawings' rail gap). */}
     <div data-ui="" className="mb-1.5 flex flex-col gap-2">
       <a href="/" onClick={props.onNavigate} data-project-switch="" className="flex items-center gap-2.5 rounded-lg border border-border bg-raised px-3 py-2.5 shadow-card transition-colors duration-150 hover:border-line-strong focus-visible:shadow-[var(--focus-ring)] outline-none">
@@ -308,6 +308,11 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
       </span>
       <AccountMenu {...props} trigger={<IconButton label="设置与账号" icon={<Icon name="sliders" size={20} />} />} />
     </div>
+    {/* In the phone's drawer the whole drawer scrolls, so a long list is cut by the screen's edge: its last 24px fade into the drawer's ground
+        instead (a band that stays at the bottom while there is more below), and the same band is the room at the end, so scrolled to the
+        bottom nothing is under the fade. A drawer that fits shows the band over empty room only. (Not a mask on the drawer: that would cut
+        off the drawer's own shadow.) */}
+    {inDrawer && <div aria-hidden="true" data-drawer-fade="" className="pointer-events-none sticky bottom-0 -mx-3 h-6 shrink-0 bg-linear-to-t from-sunken to-transparent" />}
   </aside>;
 }
 

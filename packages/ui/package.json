@@ -15,7 +15,9 @@
     "./graphics.css": "./src/graphics.css",
     "./logo.svg": "./src/logo.svg",
     "./logo-dark.svg": "./src/logo-dark.svg",
-    "./logo-small.svg": "./src/logo-small.svg"
+    "./logo-small.svg": "./src/logo-small.svg",
+    "./fonts/OFL-barlow.txt": "./src/fonts/OFL-barlow.txt",
+    "./fonts/OFL.txt": "./src/fonts/OFL.txt"
   },
   "files": [
     "src"

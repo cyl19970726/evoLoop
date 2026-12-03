@@ -71,6 +71,7 @@ test("the reviewed feature table matches each pinned protocol", () => {
   assert.equal(pinnedFeatures("codex-cli 0.167.0-alpha.3.2")?.compaction, false);
   assert.equal(pinnedFeatures("codex-cli 0.167.0-alpha.3.2")?.midTurnInput, true);
   assert.equal(pinnedFeatures("codex-cli 0.167.0-alpha.3.2")?.executionProfileSwitch, false);
+  assert.deepEqual(pinnedFeatures("codex-cli 0.170.0"), pinnedFeatures("codex-cli 0.167.0-alpha.3.2"));
   assert.equal(pinnedFeatures("codex-cli 9.9.9"), null);
   assert.equal(new CodexAppServerAdapter({ expectedVersion: "codex-cli 0.166.0-alpha.6" }).capabilities().compaction.mode, "owned_request");
   assert.equal(new CodexAppServerAdapter({ expectedVersion: "codex-cli 0.167.0-alpha.3.2" }).capabilities().compaction.mode, "unavailable");

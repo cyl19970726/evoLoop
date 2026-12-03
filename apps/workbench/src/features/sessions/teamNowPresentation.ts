@@ -148,11 +148,16 @@ export interface DoingLine {
   more: number;
 }
 
+// One colour per phase, the same on the task list (inventory F-15). The drawings (TeamE, WorkE) draw three: 进行中 in the running blue, 等你验收 in
+// teal, and a row that is not moving (WorkE's 待办) in the idle grey. The rest follow docs/frontend/foundations.md (状态的视觉表达): amber is for what
+// waits on the reader (等你), red for 受阻 and 待返工. 待交付, 待接手, 未分派, 等前置, 等发布, 等关闭 wait on an agent, the Leader or another task,
+// not on the reader, so they take the idle grey with 可开始; 未识别 too (a glyph is a graphic: the graphic grey, its question mark tells it apart).
+// Phases that share a colour differ in shape.
 const phaseIcon: Partial<Record<LeaderWorkTask["phase"], { icon: IconName; tone: Tone }>> = {
   running: { icon: "progress", tone: "running" },
   awaiting_acceptance: { icon: "shield-check", tone: "teal" },
-  awaiting_delivery: { icon: "box", tone: "violet" },
-  rework: { icon: "cycle", tone: "waiting" },
+  awaiting_delivery: { icon: "box", tone: "idle" },
+  rework: { icon: "cycle", tone: "blocked" },
   blocked: { icon: "warning", tone: "blocked" },
   awaiting_prerequisite: { icon: "clock", tone: "idle" },
   awaiting_release: { icon: "clock", tone: "idle" },
@@ -162,7 +167,7 @@ const phaseIcon: Partial<Record<LeaderWorkTask["phase"], { icon: IconName; tone:
   // TeamE draws neither).
   unassigned: { icon: "person", tone: "idle" },
   ready: { icon: "circle", tone: "idle" },
-  unknown: { icon: "help", tone: "waiting" },
+  unknown: { icon: "help", tone: "idle" },
 };
 
 /**

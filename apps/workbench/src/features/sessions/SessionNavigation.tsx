@@ -134,7 +134,9 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     }} />
     <IconButton label="连接或建立智能体" icon={<Icon name="plus" size={16} />} compact className="size-6 text-muted-foreground" onClick={() => setConnectOpen(true)} />
   </span>;
-  const searchField = searchOpen && <label className="mx-2.5 mb-1 flex h-9 items-center gap-2 rounded-md border border-line-strong bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
+  // Focused, one ring the reader can see, as the composer draws it: a 2px outline in the focus blue laid over the 1px line (the shared focus ring, an
+  // accent edge with a band of the panel colour inside it, read here as two rings, a bright one and a dark one within).
+  const searchField = searchOpen && <label className="mx-2.5 mb-1 flex h-9 items-center gap-2 rounded-md border border-line-strong bg-field px-3 text-muted-foreground has-[input:focus-visible]:outline-solid has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-primary">
     <Icon name="search" size={14} />
     <input aria-label="搜索智能体名称或职责" placeholder="搜索智能体" value={query} autoFocus={searchShown} className="w-full bg-transparent text-foreground outline-none max-compact:text-body" onChange={event => onState(previous => ({ ...previous, query: event.target.value,
       pages: { current: 1, historical: 1, unclassified: 1 },
@@ -152,7 +154,8 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     {current.error && groupError("current", current.error)}
     {(searchPending || current.loading && !current.page) && muted("正在读取智能体目录…")}
     <div className="session-nav-group session-nav-current flex flex-col gap-2">
-      {!current.loading && current.page && current.items.length === 0 && muted("没有匹配的当前智能体。")}
+      {/* 没有匹配 only answers a search; with none, the group is simply empty. */}
+      {!current.loading && current.page && current.items.length === 0 && muted(search ? "没有匹配的当前智能体。" : "还没有当前的智能体，可以用“+”连接或建立一个。")}
       {shownGroups.map((groupName, index) => {
         const entries = grouped[groupName];
         // The system layer always lists its fixed positions while the whole directory is shown: Leader, 复盘 and 需求. The two the workbench has no agent for
@@ -176,13 +179,13 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
         {historical.error && groupError("historical", historical.error)}
         {historical.loading && !historical.page && muted("正在读取历史智能体…")}
         {historical.items.map(item)}
-        {historical.page && historical.items.length === 0 && muted("没有匹配的历史智能体。")}
+        {historical.page && historical.items.length === 0 && muted(search ? "没有匹配的历史智能体。" : "没有历史智能体。")}
         {historical.hasMore && moreButton(historical.moreBusy || historical.loading, "加载更多历史智能体", () => void historical.more())}
         {groupLabel(`待归类 · ${totals?.unclassified ?? 0}`)}
         {unclassified.error && groupError("unclassified", unclassified.error)}
         {unclassified.loading && !unclassified.page && muted("正在读取待归类智能体…")}
         {unclassified.items.map(item)}
-        {unclassified.page && unclassified.items.length === 0 && muted("没有匹配的待归类智能体。")}
+        {unclassified.page && unclassified.items.length === 0 && muted(search ? "没有匹配的待归类智能体。" : "没有待归类的智能体。")}
         {unclassified.hasMore && moreButton(unclassified.moreBusy || unclassified.loading, "加载更多待归类智能体", () => void unclassified.more())}
       </>}
     </div>}

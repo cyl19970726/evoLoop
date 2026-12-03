@@ -28,9 +28,10 @@ printf 'app server must not start' >&2; exit 9
 }
 
 test("conformance reports hashes, pinning and used-surface problems without starting the App Server", { skip: process.platform === "win32" }, async t => {
-  const bin = await fakeCodex(t, "codex-cli 0.170.0", "{}");
+  const unpinnedVersion = "codex-cli 9.9.9";
+  const bin = await fakeCodex(t, unpinnedVersion, "{}");
   const report = await conformance({ bin, expected: "0.166.0-alpha.5.1", surface });
-  assert.equal(report.version, "codex-cli 0.170.0");
+  assert.equal(report.version, unpinnedVersion);
   assert.equal(report.versionOrder, 1);
   assert.equal(report.exactVersionMatch, false);
   assert.equal(report.ok, false);

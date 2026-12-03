@@ -47,7 +47,7 @@ export function OrganizationReviewList({ context, refresh }: { context: Mutation
   const muted = "text-caption text-muted-foreground";
   return <section className="organization-reviews flex flex-col gap-3" aria-label="组织复盘文档" aria-busy={loading}>
     <div className="flex flex-wrap items-center gap-2">
-      <label className="flex h-9 min-w-[220px] flex-1 items-center gap-2 rounded-md border border-line-strong bg-field px-3 text-muted-foreground has-[input:focus-visible]:shadow-[var(--focus-ring)]">
+      <label className="flex h-9 min-w-[220px] flex-1 items-center gap-2 rounded-md border border-line-strong bg-field px-3 text-muted-foreground has-[input:focus-visible]:outline-solid has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-primary">
         <Search size={14} aria-hidden="true" />
         <input aria-label="搜索复盘文档" placeholder="搜索复盘标题" value={query} onChange={event => setQuery(event.target.value)} className="w-full bg-transparent text-small text-foreground outline-none" />
       </label>

@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   AgentAvatar, AgentMark, Badge, Button, Checkbox, ConfirmDialog, CountDot, EmptyState, ErrorState, Field, IconButton, Input, ListRow, LoadingState, Logo,
   Notice, PersonAvatar, RadioGroup, RadioGroupItem, Segmented, SegmentedItem, Select, StatusTag, Tabs, TabsList, TabsTrigger, UnknownState, agentMarkColors, cardSurface,
-  buttonVariants, cn, plainPrimaryButton, railGroupTitle, type StatusTone,
+  buttonVariants, cn, fieldControl, plainPrimaryButton, railGroupTitle, type StatusTone,
 } from "../src/index.ts";
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
@@ -252,7 +252,10 @@ test("the logo is the canvas's loop on a full rounded square, follows the theme 
 test("Select's className reaches the outer wrapper only; selectClassName reaches the control itself, additively", () => {
   const plain = html(h(Select, { "aria-label": "筛选" }, h("option", { value: "" }, "全部")));
   const plainControl = /<select[^>]*class="([^"]*)"/.exec(plain)![1]!;
-  for (const expected of ["h-9", "border", "border-line-strong", "bg-field"]) assert.match(plainControl, new RegExp(`\\b${expected}\\b`), "unchanged without selectClassName: the control keeps its own default size, border and background");
+  assert.equal(plainControl, cn(fieldControl, "cursor-pointer appearance-none pr-8", "h-9"),
+    "omitting selectClassName keeps the original class string assembled from the shared field style");
+  const compact = html(h(Select, { "aria-label": "筛选", compact: true }));
+  assert.equal(/<select[^>]*class="([^"]*)"/.exec(compact)![1], cn(fieldControl, "cursor-pointer appearance-none pr-8", "h-8 text-label"));
 
   const wrapped = html(h(Select, { "aria-label": "筛选", className: "mx-4" }, h("option", { value: "" }, "全部")));
   assert.match(wrapped, /^<span class="relative inline-flex min-w-0 mx-4">/, "className lands on the wrapper");
@@ -265,6 +268,13 @@ test("Select's className reaches the outer wrapper only; selectClassName reaches
   assert.match(control, /\bborder-line-strong\b/); assert.match(control, /\bbg-raised\b/);
   assert.doesNotMatch(control, /\bbg-field\b/, "tailwind-merge drops the conflicting defaults, not just appends alongside them");
   assert.doesNotMatch(/^<span class="([^"]*)"/.exec(styled)![1]!, /\bborder-line-strong\b|\bbg-raised\b/, "selectClassName never lands on the wrapper");
+});
+
+test("the component guide describes the 2px height difference and how to align a field beside a button", () => {
+  const guide = readFileSync(join(import.meta.dirname, "../../../docs/frontend/components.md"), "utf8");
+  const fields = guide.split("\n").find(line => line.startsWith("| Field、Input、Textarea、Select |")) ?? "";
+  assert.match(fields, /输入框和下拉框高 36px，默认按钮高 38px，相差 2px/);
+  assert.match(fields, /并排时在同一行内垂直居中/);
 });
 
 test("components use tokens, not colour literals, except the avatar illustration", () => {

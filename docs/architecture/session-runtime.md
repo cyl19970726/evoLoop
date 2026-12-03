@@ -150,7 +150,7 @@ flowchart TD
   G -->|否| Q["只提供普通消息入口<br/>输入排队等待"]
   G -->|是| S{"Session 当前状态"}
   S -->|"主来源已有绑定的运行中 Turn"| R{"运行时支持补入？"}
-  R -->|"Codex alpha.6 或 0.167"| ST["补入当前 Turn（turn/steer）<br/>不新建 Turn，不计额度"]
+  R -->|"支持运行中补入的 Codex"| ST["补入当前 Turn（turn/steer）<br/>不新建 Turn，不计额度"]
   R -->|"Claude，或其他 Codex 版本"| NO["能力查询明确回答不能补入<br/>普通消息入口排队"]
   ST -->|"压缩/评审等不可补入回合"| NQ["明确拒绝 direct input<br/>同一内容转为普通排队消息"]
   S -->|"确切空闲"| START["在原会话开一个新 Turn<br/>记为一条普通消息，计一次 Turn"]
@@ -182,7 +182,7 @@ flowchart TD
 
 | 消息来源 | Session 正在执行时 |
 | --- | --- |
-| 用户从工作台即时输入 | Codex `0.166.0-alpha.6` 或 `0.167.0-alpha.3.2` 补入当前 Turn；Claude 和其他 Codex 版本不能补入，用户改走普通消息 |
+| 用户从工作台即时输入 | Codex `0.166.0-alpha.6`、`0.167.0-alpha.3.2` 或 `0.170.0` 补入当前 Turn；Claude 和其他 Codex 版本不能补入，用户改走普通消息 |
 | 普通消息：Agent 或人经 `session.message.post` 发出的消息、Leader 通知、消息 Connector 写入的外部平台消息 | 排队，等当前 Turn 结束、恢复门开放后，在原会话开新 Turn |
 | 业务 Task 队列的下一项 | 不进消息队列；队列控制者在 Session 空闲、上一项按释放规则放行后，才领取并启动新 Run |
 
@@ -190,7 +190,7 @@ flowchart TD
 
 普通消息和业务 Run 共用同一个 Session 槽位，轮流启动；即时输入不借用这两条排队路径，它们也不借用即时输入。协调服务另用一把短锁串行化“开新一轮”和“送入当前轮”的原生发送，避免同一 Session 同时出现两个准入。
 
-**两种运行时的差别。** Codex 的 `delivery.midTurnInput` 按协议特性表开启：`0.166.0-alpha.6` 与 `0.167.0-alpha.3.2` 为是，早期版本和默认的 `0.166.0-alpha.5.1` 为否；`delivery.idleTurnStart` 在所有现代协议为是。`thread/settings/update` 只控制执行配置切换，不再与补入共用开关，因此只有 alpha.6 声明执行配置切换。Claude 适配器没有补入方法，两项即时能力均为否。两种运行时都实现了空闲直启所用的普通消息启动。
+**两种运行时的差别。** Codex 的 `delivery.midTurnInput` 按协议特性表开启：`0.166.0-alpha.6`、`0.167.0-alpha.3.2` 和 `0.170.0` 为是，早期版本和默认的 `0.166.0-alpha.5.1` 为否；`delivery.idleTurnStart` 在所有现代协议为是。`thread/settings/update` 只控制执行配置切换，不再与补入共用开关，因此只有 alpha.6 声明执行配置切换。Claude 适配器没有补入方法，两项即时能力均为否。两种运行时都实现了空闲直启所用的普通消息启动。
 
 工作台入口与核对按钮的设计见[Sessions 页面](../frontend/pages/sessions.md)，配置、入口、对账与检查清单见[运行接线手册](../development/runtime-operations.md#2-即时输入)。
 
@@ -266,7 +266,7 @@ Codex 的 Thread 和 Claude 的 session 是两种不同的原生对象，一个 
 
 以代码为准：Codex 见 `packages/adapter-codex-app-server/src/index.ts` 的 `capabilities()`（约第 376–390 行）与 `src/protocol-surface.ts` 的协议特性表；Claude 见 `packages/adapter-claude-agent-sdk/src/index.ts` 的 `capabilities()`（约第 186–198 行）。
 
-Codex 一列有几项取决于运行配置选的协议版本。“现代协议”指除 `0.154.0` 以外的 4 个已核版本：`0.164.0-alpha.11.1`、`0.166.0-alpha.5.1`、`0.166.0-alpha.6`、`0.167.0-alpha.3.2`；托管压缩与执行配置切换标“仅 alpha.6”，运行中补入标“alpha.6 或 0.167”，默认的 `0.166.0-alpha.5.1` 下都不可用但空闲直启可用。各版本的完整特性见[Codex 接入](codex-integration.md#协议版本与可选能力)；当前实例选的是哪个版本，见[阶段路线](../roadmap.md#当前基线)。
+Codex 一列有几项取决于运行配置选的协议版本。“现代协议”指除 `0.154.0` 以外的 5 个已核版本：`0.164.0-alpha.11.1`、`0.166.0-alpha.5.1`、`0.166.0-alpha.6`、`0.167.0-alpha.3.2`、`0.170.0`；托管压缩与执行配置切换标“仅 alpha.6”，默认的 `0.166.0-alpha.5.1` 支持空闲直启，托管压缩、执行配置切换与运行中补入关闭。各版本的完整特性见[Codex 接入](codex-integration.md#协议版本与可选能力)；当前实例选的是哪个版本，见[阶段路线](../roadmap.md#当前基线)。
 
 | 能力 | Codex（默认协议 `0.166.0-alpha.5.1`） | Claude |
 | --- | --- | --- |
@@ -274,7 +274,7 @@ Codex 一列有几项取决于运行配置选的协议版本。“现代协议�
 | 原生会话 ID | 由运行时分配 Thread ID | 由适配器预先生成（`callerAssignedSessionId: true`） |
 | 执行配置 | 完全访问＋不需审批，创建和续接都要原生回执确认 | 完全访问＋不需审批，每个 Turn 以 `bypassPermissions` 启动；没有原生回执可核，续接只核本地绑定 |
 | 普通消息与空闲直启 | 支持 | 支持（PR #224） |
-| 执行中补入 | alpha.6 或 0.167；默认版本不支持 | 不支持 |
+| 执行中补入 | `0.166.0-alpha.6`、`0.167.0-alpha.3.2` 或 `0.170.0`；默认版本不支持 | 不支持 |
 | 自动压缩 | 运行时自己压缩 | 运行时自己压缩 |
 | 托管压缩 | 仅 alpha.6；默认版本不支持 | 不支持 |
 | Turn 历史 | 原生 `thread/turns/list`、`thread/items/list` | 适配器账本，在进程启动前先记账 |
@@ -282,7 +282,7 @@ Codex 一列有几项取决于运行配置选的协议版本。“现代协议�
 | 时间线思考过程 | `reasoning` Item：有摘要显示摘要，否则显示可读原生推理文字，都没有标“不可显示”；业务 Turn 以 `summary: auto` 请求摘要 | thinking 块原文；以 `--thinking-display summarized` 取得可读摘要，不改思考开关与预算；空块与 `redacted_thinking` 标“不可显示” |
 | 会话命名 | 现代协议支持 | 不支持 |
 | 归档 | 原生 `thread/archive` | 适配器账本登记，拒绝后续 Turn |
-| 模型与思考强度修订 | 仅 alpha.6 做原生激活，需精确读回；没有 `thread/settings/update` 的版本（0.167）只改强度时立即生效、随每轮 `turn/start` 传入；带强度的任何模型修改都不支持（预检拒绝、不保存，换模型须新建 Session） | 只改强度随下一轮生效（每轮传 SDK 的 effort 选项）；换模型不支持（带强度的模型修改同样预检拒绝），沿用创建时的模型 |
+| 模型与思考强度修订 | 仅 alpha.6 做原生激活，需精确读回；未开启 `executionProfileSwitch` 的版本（如 0.167 和 0.170.0）只改强度时立即生效、随每轮 `turn/start` 传入；带强度的任何模型修改都不支持（预检拒绝、不保存，换模型须新建 Session） | 只改强度随下一轮生效（每轮传 SDK 的 effort 选项）；换模型不支持（带强度的模型修改同样预检拒绝），沿用创建时的模型 |
 | 原生提问桥（`request_user_input`） | 默认关闭，可按配置打开 | 不支持；提问工具被禁用 |
 | 明确拒绝的启动结果 | 能区分“未发送”“被拒绝” | 只能区分“未发送”，其余为未知 |
 | 逐 Turn 用量与费用 | 不写入 Run；Token 读数只在原生观察里，最近 24 个 Turn 的推理与输出 token 由 Thread 累计读数相减，显示在时间线。只有同一连接先看到该 Turn 的 `turn/started`、再看到它的第一个用量通知时才算确定读数；中途重启或重连看不到起点的 Turn 标“未知（读数不完整）”，不显示偏小的数字。投影超过 24 KiB 时先丢旧 Turn 的读数，再丢当前 Turn 的条目预览 | 写入 Run 的 `usage` 与 `cost_usd`（schema 067）；每轮思考 token 取 SDK `modelUsage.thinkingTokens` 的累计差，旧 CLI 不报时为未知 |

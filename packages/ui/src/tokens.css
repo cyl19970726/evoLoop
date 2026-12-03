@@ -92,7 +92,9 @@
 
   /* Colour: lines */
   --border: #e6e6e4;
-  --border-strong: #d0d0cd;
+  /* The line of a control (a field, a secondary button, a menu's edge). A step darker than the first light value (#d0d0cd, 1.38:1 on the field
+     colour, so a field on a light card was hard to find): at least the dark palette's 1.56:1 on the field colour (palette.test.ts). */
+  --border-strong: #bdbdb9;
 
   /* Colour: roles. Green is the link, the focus ring and the one primary button; in-progress has its own blue (--running); done is neutral grey, never green. */
   --accent: #0b6b52;
@@ -143,6 +145,13 @@
   /* The ground of Leader's avatar. In the dark palette it is the text colour, as drawn; on the light shell that near-white would not show
      the square at all, so here it is a mid slate the figure still reads on. */
   --avatar-ink: #7a8393;
+  /* The state dot at an avatar's corner. The light duty colours and the running blue are about as dark as each other, so a running dot on a blue
+     agent or an idle dot on Leader's grey was the avatar's own colour (1.00 and 1.27:1) and only its 2px ring told them apart: in the light
+     palette the dot takes a darker step of its own hue (palette.test.ts). The dark palette's dots are the state colours themselves, bright on
+     the dark ring, as drawn. */
+  --presence-running: #173782;
+  --presence-waiting: #5a3c00;
+  --presence-idle: #3f4550;
   --tone-lean: #000000; /* chip text is its tone leaned towards this, so it reads on the tone's own tint */
 
   /* Type */
@@ -216,6 +225,9 @@
   --elevation-menu: var(--shadow-overlay), var(--highlight-top);
   /* The chosen segment of a segmented control. */
   --surface-chosen: var(--surface-selected);
+  /* The track of a segmented control is the panel or card colour on the other one; in the light palette those are both white, so the track
+     carries a 1px control line to be seen at all. The dark track is a step off its ground and has no line, as drawn. */
+  --edge-track: inset 0 0 0 1px var(--border-strong);
   /* Drawn inside the element: an opaque accent edge with a surface-coloured band within it, plain on any surface
      (WCAG 2.4.7) and never clipped by a scroll container the element sits in. */
   --focus-ring: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--background);
@@ -297,6 +309,9 @@
   --role-green: #6fd27a;
   --on-role: #0b0e14;
   --idle: #6f7888;
+  --presence-running: var(--running);
+  --presence-waiting: var(--warning);
+  --presence-idle: var(--idle);
   --figure-rest: #606b82;
   --avatar-ink: #eceff4;
   --tone-lean: #ffffff;
@@ -310,6 +325,7 @@
   --highlight-chosen: inset 0 1px 0 rgb(255 255 255 / 6%);
   --highlight-button: inset 0 1px 0 rgb(255 255 255 / 5%);
   --surface-chosen: #252d3d;
+  --edge-track: 0 0 #0000;
   --focus-ring: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--background);
   --scrim: rgb(0 0 0 / 55%);
 }

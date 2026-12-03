@@ -13,7 +13,8 @@ import { Icon, type IconName } from "./icon";
 
 /** Where an agent stands right now, shown as a dot at the avatar's lower right. */
 export type AgentPresence = "running" | "waiting" | "idle";
-const presenceColors: Record<AgentPresence, string> = { running: "var(--running)", waiting: "var(--warning)", idle: "var(--idle)" };
+// The dot's own colours: the state colours in the dark palette, a darker step of each in the light one, so a dot is not its avatar's colour.
+const presenceColors: Record<AgentPresence, string> = { running: "var(--presence-running)", waiting: "var(--presence-waiting)", idle: "var(--presence-idle)" };
 const presenceNames: Record<AgentPresence, string> = { running: "运行中", waiting: "等你", idle: "空闲" };
 
 /** System-layer agents sit on a rounded square, business-layer agents on a circle. */

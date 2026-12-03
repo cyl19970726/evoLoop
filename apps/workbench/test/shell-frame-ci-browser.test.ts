@@ -95,6 +95,19 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     assert.ok(outline.shadow.startsWith(await tokenColor(page, "--border-strong")), `${label}: the outline is the strong line`);
     assert.equal(outline.weight, "600");
 
+    // A segmented track (统筹安排's 安排 / 动态): white on white in the light palette, so there it carries the 1px control line; the dark one has none.
+    const track = await page.locator("[data-chosen]").first().evaluate((element: Element) => getComputedStyle(element.parentElement!).boxShadow);
+    if (theme === "light") assert.ok(track.includes(`${await tokenColor(page, "--border-strong")} 0px 0px 0px 1px inset`), `${label}: the track has its line (${track})`);
+    else assert.ok(track === "none" || track.split(/,(?![^(]*\))/).every(part => part.trim().startsWith("rgba(0, 0, 0, 0)")), `${label}: the dark track has no line, as drawn (${track})`);
+    // The state dots on the rail's avatars are their own colours: in the light palette a darker step, never the avatar's own colour.
+    const dots = await rail.page().locator("aside[aria-label=项目导航] [data-mark=dot]").evaluateAll((marks: Element[]) => marks.map(mark => ({
+      state: mark.getAttribute("data-presence")!, dot: getComputedStyle(mark).backgroundColor, avatar: getComputedStyle(mark.parentElement!).backgroundColor })));
+    assert.ok(dots.length >= 3, `${label}: the directory shows its agents' dots`);
+    for (const { state, dot, avatar } of dots) {
+      assert.equal(dot, await tokenColor(page, `--presence-${state}`), `${label}: a ${state} dot is the ${state} dot colour`);
+      if (theme === "light") assert.notEqual(dot, avatar, `${label}: a ${state} dot is not its avatar's colour`);
+    }
+
     const mark = page.locator("[data-project-mark]");
     const markBox = await mark.evaluate((element: Element) => ({ width: element.getBoundingClientRect().width, radius: getComputedStyle(element).borderTopLeftRadius, tone: element.getAttribute("data-tone") }));
     assert.deepEqual(markBox, { width: 32, radius: "10px", tone: "blue" }, `${label}: the project's mark is a 32px rounded square in the blue tone`);
@@ -233,6 +246,34 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await phone.page.keyboard.press("Escape");
     assert.deepEqual(await phone.page.locator("[data-jump-phone]").evaluate((element: Element) => { const r = element.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(element.querySelector("svg")!.getBoundingClientRect().width)]; }), [44, 44, 20], "the magnifier is 44px with a 20px icon");
     await phone.context.close();
+    // In the phone's drawer the whole drawer scrolls: a list longer than the screen fades out over its last 24px instead of being cut by the
+    // screen's edge, a link brought in by the keyboard stops above the fade, and scrolled to the end the account row is clear of it.
+    {
+      const tall = await open(390, 600, `${root}/journey`);
+      await tall.page.getByRole("button", { name: "打开项目导航" }).click();
+      const drawer = tall.page.locator(".mobile-navigation");
+      await drawer.locator("[data-drawer-fade]").waitFor();
+      const look = () => drawer.evaluate((element: Element) => {
+        const box = element.getBoundingClientRect(), fade = element.querySelector("[data-drawer-fade]")!.getBoundingClientRect(), account = element.querySelector("[data-account-row]")!.getBoundingClientRect();
+        return { overflows: element.scrollHeight > element.clientHeight, bottom: box.bottom, fadeTop: fade.top, fadeBottom: fade.bottom, account: account.bottom,
+          image: getComputedStyle(element.querySelector("[data-drawer-fade]")!).backgroundImage, padding: getComputedStyle(element).scrollPaddingBottom };
+      });
+      const top = await look();
+      assert.ok(top.overflows, "390×600 目标与里程碑: the drawer is longer than the screen");
+      assert.deepEqual([Math.round(top.fadeBottom), Math.round(top.fadeBottom - top.fadeTop)], [Math.round(top.bottom), 24], "a 24px band stays at the drawer's bottom edge");
+      assert.ok(top.image.startsWith("linear-gradient(to top") && top.image.includes(`${await tokenColor(tall.page, "--surface-sunken")} 0%`), `the band fades up from the drawer's ground (${top.image})`);
+      assert.equal(top.padding, "24px", "the drawer scrolls a focused link in above the band");
+      const links = drawer.locator("nav a");
+      await links.nth((await links.count()) - 1).focus();
+      await tall.page.waitForTimeout(300);
+      const focused = await links.nth((await links.count()) - 1).evaluate((element: Element) => element.getBoundingClientRect().bottom);
+      assert.ok(focused <= top.bottom - 24 + 0.5, `the last link of the list, focused, is above the band (${focused}, drawer ends ${top.bottom})`);
+      await drawer.evaluate((element: Element) => { element.scrollTop = element.scrollHeight; });
+      const end = await look();
+      assert.ok(end.account <= end.fadeTop + 0.5, `scrolled to the end, the account row is clear of the band (${end.account}, band from ${end.fadeTop})`);
+      assert.deepEqual(tall.errors, []);
+      await tall.context.close();
+    }
     // A page shorter than the screen is one ground down to the tab bar, in both palettes: no band of the shell colour under its content
     // (the 390 screenshots of 评价, 昨天的简报 and 复盘 showed one).
     for (const theme of ["dark", "light"] as const) {
@@ -285,7 +326,11 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
   }
 
   // 1b4. With the 284px 工作 rail, the evaluation page's header keeps one line for its question at 1440 (right column open) and 1280, with
-  // 回读当前记录 in the header (it once fell to its own row and the header grew from 90 to 140px).
+  // 回读当前记录 in the header (it once sat beside the question and, with the right column open, squeezed it to two lines: 140px). It sits on
+  // the way back's row, so the question has the whole width and the header is 108px at 1280 where it was 90 before the wider rail: the 18px
+  // are the drawn 38px header button over the 20px link. Kept so (checked in A2-1): beside the question, or floated so the question runs round
+  // it, the button takes the question's width and 1440 with the column open folds it to two lines again; a smaller button is not the drawn one.
+  // A long question wraps inside the header, and the reading order is the way back, the button, the question.
   {
     const spaces = await import(pathToFileURL(`${frontend}/fixture/spaces.mjs`).href) as Record<string, any>;
     for (const width of [1440, 1280]) {
@@ -299,6 +344,18 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
       assert.ok(look.button, `${width}: 回读当前记录 is in the header`);
       assert.ok(look.title <= look.lineHeight + 1, `${width}: the question is one line (${look.title}px for a ${look.lineHeight}px line)`);
       assert.ok(look.header <= 110, `${width}: the header stays about 108px (${look.header})`);
+      assert.deepEqual(await header.evaluate((element: Element) => [...element.querySelectorAll("a, button, h1")].map(item => item.tagName)), ["A", "BUTTON", "H1"], `${width}: the way back, the button, the question`);
+      // A long question (60 characters) wraps inside the header: no line of it reaches under the button, and nothing runs out of the header.
+      const long = await header.evaluate((element: Element) => {
+        const h1 = element.querySelector("h1")!, button = [...element.querySelectorAll("button")].find(item => item.textContent?.includes("回读当前记录"))!.getBoundingClientRect();
+        h1.textContent = "加入固定知识页后，右栏核对是否一次通过，以及在开着右栏的中等宽度下标题能不能完整显示而不被按钮挡住或折坏？";
+        const range = document.createRange(); range.selectNodeContents(h1);
+        const lines = [...range.getClientRects()];
+        return { overlaps: lines.filter(line => line.right > button.left + 0.5 && line.bottom > button.top + 0.5 && line.top < button.bottom - 0.5).length,
+          lines: new Set(lines.map(line => Math.round(line.top))).size, overflows: h1.scrollWidth > h1.clientWidth + 1 || element.scrollWidth > element.clientWidth + 1 };
+      });
+      assert.equal(long.overlaps, 0, `${width}: no line of a long question reaches under the button`);
+      assert.ok(long.lines >= 2 && !long.overflows, `${width}: a long question wraps inside the header (${long.lines} lines)`);
       await context.close();
     }
   }
