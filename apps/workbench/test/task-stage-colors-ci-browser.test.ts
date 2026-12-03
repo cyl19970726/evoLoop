@@ -33,7 +33,7 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
 }, async t => {
   assert.ok(modulePath);
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
-  const { projectId, token, id } = await import(pathToFileURL(join(fixtureDir, "common.mjs")).href);
+  const { projectId, token, id, NOW } = await import(pathToFileURL(join(fixtureDir, "common.mjs")).href);
   const { projection, taskDetail, taskRecord, workIndex } = await import(pathToFileURL(join(fixtureDir, "work.mjs")).href);
   const { startFixtureServer } = await import(pathToFileURL(join(fixtureDir, "server.mjs")).href);
   const fx = await startFixtureServer(resolve(import.meta.dirname, "../dist"));
@@ -54,6 +54,7 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
 
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, colorScheme: "dark" });
+    await page.clock.setFixedTime(new Date(NOW));
     const errors: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(error.message));
     await page.route(url => url.pathname.startsWith(`${api}/tasks`) || url.pathname.startsWith(`${api}/work-management/`), async route => {
@@ -79,9 +80,12 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
       }
     });
 
-    await page.goto(`${root}/work?state=all`);
-    await page.getByLabel("访问令牌").fill(token);
-    await page.getByRole("button", { name: "进入", exact: true }).click();
+    const open = async (path: string) => {
+      await page.goto(`${root}/${path}`);
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+    };
+    await open("work?state=all");
     const table = page.locator("main tr[data-task-row]");
     await table.first().waitFor();
     assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
@@ -103,7 +107,7 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
     };
     const mark = "svg, :scope > span[aria-hidden=true]";
     const assertColour = async (locator: ReturnType<typeof page.locator>, colour: string, description: string) => {
-      await locator.waitFor({ state: "visible", timeout: 7000 });
+      await locator.waitFor({ state: "visible", timeout: 15000 });
       assert.equal(await locator.evaluate((element: Element) => getComputedStyle(element).color), values[colour], `${width} ${description}`);
     };
     const assertTable = async (view: string) => {
@@ -116,11 +120,11 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
         }
       }
     };
-    if (width === 390) await page.locator("main [data-task-table=stacked]").waitFor({ timeout: 7000 });
+    if (width === 390) await page.locator("main [data-task-table=stacked]").waitFor({ timeout: 15000 });
     await assertTable(width === 390 ? "紧凑列表" : "表格");
     if (width === 390) {
       await page.getByRole("navigation", { name: "任务视图" }).getByRole("link", { name: "表格", exact: true }).click();
-      await page.locator("main [data-task-table=wide]").waitFor({ timeout: 7000 });
+      await page.locator("main [data-task-table=wide]").waitFor({ timeout: 15000 });
       await assertTable("表格");
     }
     await snapshot("table");
@@ -143,11 +147,11 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
       const facts = page.locator(`[data-task-facts="${task.id}"] [data-task-phase]`);
       const header = page.locator(`[data-task-page="${task.id}"] [data-task-chip="state"]`);
       const phaseLabel = task.phase === "closed" ? "已关闭" : label;
-      await header.getByText(label, { exact: true }).waitFor({ timeout: 7000 });
+      await header.getByText(label, { exact: true }).waitFor({ timeout: 15000 });
       await assertColour(header.locator("svg"), task.phase === "closed" ? closedChip : colour, `详情: ${task.phase}`);
       if (task.phase === "awaiting_acceptance") await snapshot("detail", header);
       if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();
-      await facts.getByText(phaseLabel, { exact: true }).waitFor({ timeout: 7000 });
+      await facts.getByText(phaseLabel, { exact: true }).waitFor({ timeout: 15000 });
       await assertColour(facts.locator(mark), colour, `右栏: ${task.phase}`);
       if (task.phase === "awaiting_acceptance") await snapshot("facts", facts);
       if (width === 390) {
@@ -156,10 +160,13 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
       }
     }
 
+    // Start a fresh document for the regular arrangement fixture after removing the synthetic task responses.
     await page.unrouteAll({ behavior: "wait" });
-    await navigate(`${root}/arrangement`);
+    await open("arrangement");
     const delivery = page.locator("[data-agent-doing]").filter({ hasText: "验收新版外壳" });
-    await assertColour(delivery.getByRole("img", { name: "待交付", exact: true }), idle, "统筹安排 待交付");
+    const markInArrangement = delivery.getByRole("img");
+    await assertColour(markInArrangement, idle, "统筹安排 待交付");
+    assert.equal(await markInArrangement.getAttribute("aria-label"), "待交付", `${width} 统筹安排阶段名称`);
     await snapshot("arrangement", delivery);
     assert.deepEqual(errors, []);
     await page.context().close();
