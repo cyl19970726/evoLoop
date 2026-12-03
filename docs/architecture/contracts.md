@@ -331,7 +331,7 @@ PG 在源写入的同一事务追加只含引用、状态与短预览的观察�
 
 ## 4. RoleRegistry 与 SessionRuntime
 
-`RoleRegistry` 记录逻辑责任的稳定 ID、目标、范围、主要输入、可写资产、交付、触发条件、与其他 Role 的交接、试行状态和修订。Role 可处于候选、试行、活跃、调整中、撤回；这描述职责约定，不是 session 运行状态。一个 Role 可有先后多个 Session，或由 Leader 按编制决定的并行实例（DEC-038）。会话换窗、上下文压缩、模型替换都不自动变成新 Role。
+`RoleRegistry` 记录逻辑责任的稳定 ID、目标、范围、主要输入、可写资产、交付、触发条件、与其他 Role 的交接、试行状态和修订。Role 可处于候选、试行、活跃、调整中、撤回；这描述职责约定，不是 session 运行状态。一个 Role 可有先后多个 Session，或依编制决定增加并行实例（DEC-038、DEC-059）。会话换窗、上下文压缩、模型替换都不自动变成新 Role。
 
 正式 Role 的可选 `roleClass` 区分 system/business，旧未分类 Role 仍可读取；Lead、认知、分工、产品、架构、开发流程、功能开发是分类模板，不自动生成七个 Role。分类沿 Role 的不可变修订与 reviewer CAS 决定更新，模板键须与分类一致；持续新责任仍走原 `role.propose` 与试行审阅。**空项目的第一个 Role** 用 `role.bootstrap`：项目已有 `project.create` 操作，但尚无任何 Role（连 candidate、retired 也算已有）时，具备 `management` 类别与决定权的身份可提交不含 `firstTaskId`、但保留其余 proposal 规则与四条备选的同一个 system `lead` 提案，并给出 `projectCreateOperationId` 与理由。服务端校验该操作确为同项目已应用的 `project.create`，原子创建版本 1 的 trial Lead、该修订及 `accept-trial` 决定；proposal 至少一条依据须引用 `project:<projectId>`。项目只要已有 Role 就返回 `ROLE_BOOTSTRAP_NOT_EMPTY`，`role.propose` 仍必须引用仍未完成的首 Task，不能用引导路径跳过正常证据。操作日志、Role 的 `proposedBy`、不可变修订与决定记录同一执行者；之后的业务 Role 仍走普通 `role.propose` / `role.decide`。**修订既有职责**用 `role.revise`（`roleId`、`expectedVersion`、同 `role.propose` 的 `proposal`、可选 `reason`）：只给同一 Role 追加一条不可变修订（版本加一、新修订 ID，不新建 Role 行；旧修订、旧决定、Task owner 与 Session 都不动），要求 `management` 类别、决定权与版本 CAS，Role 须是 candidate、trial 或 active；proposal 与 `role.propose` 一样校验分类与模板、受限的试行期和仍未完成的首 Task。新修订的状态是 candidate，须再经 `role.decide` 才回到 trial；在此之前该 Role 不能被指为新建 Task 的 owner（沿用对 candidate 的现有规则）。相同操作 ID 且正文相同的重放返回原结果，正文不同则拒绝。BusinessDomain 有稳定 ID、标题、修订、Role 映射、路由选择理由和授权证据；Task 的可选 `domainId` 与 `kind` 独立并固定于 TaskRevision。只读领域路由仅对当前 trial/active Role 给出承载状态，不能凭显示名、领域或模板取得执行权。
 
@@ -351,9 +351,9 @@ HostLink 独立记录 Role、owned Session 或外部 Codex Desktop 引用及历�
 
 `runtime.session.executionProfile.revise` 只登记新的不可变执行配置修订，本次可改已授权的 model；它不是运行时观测到的实际模型，也不直接调用原生宿主或解除恢复门槛。每个 Run 固定其启动时的配置修订快照，旧 Run 不随 Session 后续换模改写。重试还必须明确匹配受审的 `expectedExecutionProfileRevisionId`，不能在读入后悄悄换用另一配置。新配置需要在同一原生 Thread 以显式配置恢复并取得肯定回读后才可启动；激活回执未知时只对原 Thread 只读对账，不重复调用激活。即使只读对账确认配置已 active，有权者仍须显式作 `runtime.session.recovery.resume`，不会因回读成功自动启动后续工作。显示配置、激活状态与逐 Turn 实际模型时必须区分；没有可靠原生实际模型遥测时仍为未知。 已确认完整权限的 Session 可在新修订固定原生目录所列的模型和思考强度；已确认运行的旧 Turn 继续使用原不可变快照，目标修订 pending 时不启动新业务。激活用原 Thread 的模型与强度读回证明配置，后续 `turn/start` 仍同时显式携带固定的两个参数；原生请求入队回包和启动回包均不能证明 provider 真实执行参数。模型与思考强度修订依赖运行时声明的 `executionProfileActivation`：Codex 仅在 `0.166.0-alpha.6` 声明支持，`0.167.0-alpha.3.2` 和 `0.170.0` 等其他版本关闭该能力；Claude 适配器不支持，Claude Session 沿用创建时的模型。
 
-**同职责容量归 Leader（DEC-038）。** 同一 Role 增减 Session 实例是 Leader 的编制决定，不另设审批，也不由 Evocation 提出。Leader 在工作周期里主动读取项目全部未完成、未分派、阻塞、待验收和待发布的工作，结合依赖与各 Session 的能力、占用、健康和预算，每次判断给出“补人”“先拆开”“必须等”之一，并写明哪些工作可以并行、当前合适的最大并行度；过度并行算风险，不是目标。编制按天调整，一次只增减一个：上一次增加的实例有被接受的交付后，才考虑下一个。增加实例时划清它的工作树、文件与整合责任；负担下降或任务结束时决定复用、释放或退役（Leader 核业务责任，引擎核运行状态，见[验收接力与临时 Session 退役](#验收接力与临时-session-退役)）。
+**同职责容量（DEC-038、DEC-059）。** 试行中的分工智能体在授权内决定同一 Role 增减 Session。未设置分工智能体的项目由 Leader 的每日评估承担。Leader 读取未完成、未分派、阻塞、待验收和待发布的工作，结合依赖、Session 能力、占用、健康与预算，提供可并行范围、合适的最大并行度及在途事实。分工用这些事实判断是否增减，一次一个。上次增加的实例有被接受的交付、变动有成效证据后，再考虑下一次。增加实例时划清工作树、文件与整合责任，负担下降或任务结束时评估复用、释放或退役。退役由 Leader 核业务责任，引擎核运行状态，见[验收接力与临时 Session 退役](#验收接力与临时-session-退役)。
 
-Evocation 在授权范围内对照任务负荷、结果、User Session 亲用和 Wiki 缺口，提出方法与组织的替代动作：改方法/工具、临时专项、新 Role、合并或撤回；新增长期职责（新 Role）仍按 DEC-001/003 凭证据提出并试行。提案进入 TaskStore，不在 RoleRegistry 中直接悄悄改正式约定；试行含目标、成本、效果观察和退出条件。所有 Session 可提出，Evocation 不控制全部业务任务。[产品职责](../product/functional-scenarios.md#共同前提谁负责信息在哪里)
+Evocation 对照任务负荷、结果、User Session 亲用和 Wiki 缺口，提出方法与工具的改进，回看分工对编制和技能配置的决定。分工带证据提出新增长期职责或撤回职责，交使用者决定（DEC-001/003、DEC-059）。提案进入 TaskStore，试行含目标、成本、效果观察和退出条件。任何 Session 都可提供问题和证据。[产品职责](../product/functional-scenarios.md#共同前提谁负责信息在哪里)
 
 要在后台 runner 已运行时给首次认知固定 trace，`loop.enroll` 可选以 paused 状态登记，再由原有声明命令以 Loop CAS 固定材料，最后通过原有 `loop.state active` 开始。旧 enroll 省略初态仍为 active，历史操作摘要与预算不变；暂停中的 runner 不建立新的 Task/Dispatch/Run。
 
@@ -551,7 +551,7 @@ Task 协作通道把 question/answer/progress/blocker/handoff/result 固定到�
 - **开始前再核。** 验收消息真正开始处理前，触发器再次核对 Task 未结束、当前修订和最新 Delivery 仍是安排时那一份；不符就拒绝开始，避免验收旧版本。
 - **验收证据。** 人的阅读记入 `task_acceptance_human_read`；验收者本人的 Observation 经 `task_acceptance_observation_link` 关联到安排，并标明证据级别。存在现行安排时，Task 关闭要求指定收件人对该 Delivery 有已关联的 `used` 观察。候选阶段通过不等于正式通过：同一 Delivery 的候选与正式安排可以并存，但存在现行正式安排时，关闭只按正式安排核对；候选安排保留为历史证据，不因没有关联观察而阻塞正式收口。安排无法开始时生成 `acceptance_blocked` 通知交给 Leader。
 - **临时 Session 退役。** 标为临时的 Session 进入 `closing` 前，必须有一条匹配的 `session_retirement_decision`（理由、交接证据、所见版本、Role 与原 Thread）；它名下若还有未释放的未结束 Task 分派或未结束的验收安排，数据库拒绝关闭。Leader 核业务责任，引擎核运行状态。
-- **容量视图。** 只读的容量视图按 Session 汇总在途 Run、排队消息、队列条目、未结束分派和验收安排，是 Leader 做编制判断的输入；它只反映数据库里的持久占用，不证明原生写入权。
+- **容量视图。** 只读的容量视图按 Session 汇总在途 Run、排队消息、队列条目、未结束分派和验收安排，是 Leader 提供排程事实、分工判断编制的输入；它只反映数据库里的持久占用，不证明原生写入权。
 
 **释放不再可能满足的接力（迁移 109）。** 关闭闸门（迁移 070）要求 Task 当前交付上、governing 阶段（有正式接力就看正式，否则看候选）的**每一条有效接力**都有已链接、接收者匹配的 used。旧的（接收者当时记了 notUsed，之后又有新的接力记了 used）或被阻塞的（如 `MESSAGE_BINDING_CHANGED`）接力一直处在有效状态，之前没有服务路径把它们移出去（重新指派 `supersedesRelayId` 只能取代没有被读、没有链接观察的接力）。`acceptance.release`（Task 类别与决定权，`POST …/tasks/:taskId/acceptance-relay/:relayId/release`，CLI `request acceptance.release`）把这样的接力置为 `released`，理由、操作者和原状态进不可改的 `task_acceptance_relay_release`。规则不放松：同一交付同一阶段必须还剩另一条有效接力（否则 `LAST_ARRANGEMENT`，阶段里最后一条没有 used 时仍拒绝关闭）；接收者已记 used 的不释放（`ARRANGEMENT_SATISFIED`，那是证据）；消息已在运行时拒绝；有正式接力时，候选的 used 仍不能代替它。选“有权限的释放命令”而不是“再建时自动取代”，因为旧接力常常已经有链接的观察（不能被重新指派取代），而且哪些旧接力过时是 Leader 的判断，要留理由。
 
