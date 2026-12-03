@@ -2,8 +2,9 @@
 // records; people see a next step per phase instead (`workNextStep` in shared/workPresentation.ts, shared with
 // the overview). Read states decide what the page may conclude: a read that is still running or failed never becomes
 // "free", "no conflict" or a count of 0, and a failed reread that keeps the previous answer on screen says so.
-import type { ObservedTask } from "@evoloop/contracts/session-observation";
+import type { ObservedTask, SessionDirectory } from "@evoloop/contracts/session-observation";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import type { Duties } from "../../shared/duties";
 import { leaderPhaseLabel } from "../../shared/leaderWorkLoad";
 import type { FreeCapacity } from "./arrangementModel";
 
@@ -34,6 +35,22 @@ export function readStateOf(query: { data?: unknown; error?: unknown }): ReadSta
 }
 
 export const staleLabel = "上次读回，当前待核对";
+
+export interface LeaderSeat { label: string; note: string; failed?: boolean }
+
+/** An empty Leader seat can be confirmed only from the duties and the complete current directory. */
+export function leaderSeat(duties: Pick<Duties, "roles" | "failed" | "stale">, directory: ReadState,
+  page: Pick<SessionDirectory, "nextCursor" | "metadata"> | null | undefined): LeaderSeat {
+  if (directory === "failed") return { label: "读取失败", note: "智能体目录暂不可读取", failed: true };
+  if (directory === "stale" || duties.stale) return { label: "待核对", note: staleLabel };
+  if (duties.failed) return { label: "读取失败", note: "Leader 职责暂不可读取", failed: true };
+  if (!page || page.nextCursor || page.metadata?.partial) return { label: "待核对", note: "智能体目录没有读全，暂不能判断" };
+  if (!duties.roles) return { label: "待核对", note: "正在读取 Leader 职责" };
+  const established = duties.roles.some(role => role.proposal.templateKey === "lead"
+    && (role.state === "trial" || role.state === "active" || role.state === "retirement-pending"));
+  return established ? { label: "还没有智能体", note: "Leader 职责已建立，可以连接或建立智能体" }
+    : { label: "未配置", note: "还没有已建立的 Leader 职责" };
+}
 
 /**
  * 空闲 is an agent's state (not running, not waiting for the reader), as its chip and the 现在的状态 card say it. Whether an agent could take new work is a

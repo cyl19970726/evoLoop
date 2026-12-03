@@ -1,6 +1,6 @@
 import type { LegacyTaskDecision, Task } from "@evoloop/contracts";
 import type { LeaderWorkPhase } from "@evoloop/contracts/work-index";
-import type { IconName, StatusTone } from "@evoloop/ui";
+import { toneColor, type IconName, type StatusTone, type Tone } from "@evoloop/ui";
 
 const legacyStates: Record<LegacyTaskDecision["state"], string> = {
   proposed: "待判断", ready: "可做", active: "进行中", review: "待验收", blocked: "受阻", deferred: "暂缓",
@@ -43,13 +43,21 @@ const toneGlyph: Record<StatusTone, { icon: IconName; className: string }> = {
   unknown: { icon: "help", className: "text-muted-foreground" },
   idle: { icon: "circle", className: "text-muted-foreground" },
 };
-/** The teal of 等你验收: the shield at a row's start and the chip on its second line. */
-const acceptanceInk = "text-[var(--role-teal)]";
-export function rowGlyph(tone: StatusTone, phase?: LeaderWorkPhase | null): { icon: IconName; className: string } {
+// WorkE's task-phase colours apply to the list, details and table. Keep phaseStatus's tones for other consumers and the icon shapes.
+const taskPhaseTones: Partial<Record<LeaderWorkPhase, Tone>> = {
+  unknown: "idle", rework: "blocked", blocked: "blocked", awaiting_delivery: "idle", awaiting_acceptance: "teal",
+  awaiting_prerequisite: "idle", awaiting_release: "idle", awaiting_close: "idle", awaiting_assignment: "idle",
+  ready: "idle", running: "running", unassigned: "idle",
+};
+export function taskPhaseTone(phase?: LeaderWorkPhase | null): Tone | undefined {
+  return phase && Object.hasOwn(taskPhaseTones, phase) ? taskPhaseTones[phase] : undefined;
+}
+
+export function rowGlyph(tone: StatusTone, phase?: LeaderWorkPhase | null): { icon: IconName; className: string; color?: string } {
   const look = toneGlyph[tone];
   // A finished or running row keeps its tone's shape; only the open, waiting kinds are told apart by phase.
   const byPhase = tone !== "done" && tone !== "history" && tone !== "progress" && phase;
   const icon = byPhase ? phaseGlyph[phase] ?? look.icon : look.icon;
-  // Waiting for an acceptance is the drawing's teal shield, the colour of 等你验收 everywhere (今天's to-do, 统筹安排's 正在做), not the amber of waiting.
-  return { icon, className: byPhase && phase === "awaiting_acceptance" ? acceptanceInk : look.className };
+  const tint = tone === "done" || tone === "history" ? undefined : taskPhaseTone(phase);
+  return { icon, className: look.className, ...(tint && { color: toneColor(tint) }) };
 }

@@ -488,6 +488,26 @@ for(const expectedVersion of supportedVersions){
   });
 }
 
+test('business and ordinary message Turn start request the configured reasoning summary',async t=>{
+  for(const reasoningSummary of [undefined,'detailed'] as const)
+    for(const mode of ['business','message'] as const)
+      await t.test(`${mode} · ${reasoningSummary??'default'}`,async t=>{
+        const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-normal'],
+          expectedVersion:'codex-cli 0.170.0',...(reasoningSummary?{reasoningSummary}:{})});
+        t.after(()=>adapter.close());
+        await adapter.open();
+        const binding=await adapter.create(fullSpec);
+        if(mode==='business')await adapter.startTurn(binding,'work','work-op');
+        else{
+          assert.equal((await adapter.qualifyConversationThread(binding)).available,true);
+          await adapter.startConversationTurn(binding,'message','message-op');
+        }
+        const observed=await adapter.inspect(binding) as {lastTurnSummary:string;observedTurnStarts:number};
+        assert.equal(observed.observedTurnStarts,1);
+        assert.equal(observed.lastTurnSummary,reasoningSummary??'auto');
+      });
+});
+
 test('alpha.6 creates only the exact restricted connector receiver and blocks its native Turn',async t=>{
   const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'connector-normal'],
     expectedVersion:'codex-cli 0.166.0-alpha.6'});
