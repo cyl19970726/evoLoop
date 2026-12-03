@@ -1,8 +1,10 @@
 // A trial Role that reaches its review date gets a Task (DEC-056, PROP-012): reviews were a rule nobody was asked to carry out, so seven trials passed
 // their date with no review on record. The pump reads the staffing check and, for each due trial, creates one review Task through the real
-// `task.create` command, as the actor and for the owner the private configuration names. The Task and operation ids are derived from the Role and its
-// review date, so a restart or a second round is the same Task, and a trial continued to a new date gets a new one when that date passes.
-import { createHash } from "node:crypto";
+// `task.create` command, as the actor and for the owner the private configuration names. The Task id is derived from the Role and its review date, so
+// a restart or a second round finds the same Task and does not make another, and a trial continued to a new date gets a new one when that date passes.
+// Each attempt carries a fresh operation id: core journals a refusal under its operation id and replays it for the same id, so a derived one would
+// keep a refused review Task refused forever, and after a configuration change would be refused as OPERATION_REUSED. Only the Task id deduplicates.
+import { createHash, randomUUID } from "node:crypto";
 import type { Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { StaffingCheck, StaffingTrialDue } from "@evoloop/contracts/staffing";
@@ -50,12 +52,11 @@ const stableId = (...parts: string[]): string => {
   const hex = bytes.toString("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
-export const reviewTaskIds = (projectId: string, roleId: string, reviewAtUtc: string) => ({
-  taskId: stableId("trial-review", projectId, roleId, reviewAtUtc, "task"),
-  operationId: stableId("trial-review", projectId, roleId, reviewAtUtc, "operation"),
-});
+/** The review Task's id: one per Role and review date, whoever creates it and however many attempts it takes. */
+export const reviewTaskId = (projectId: string, roleId: string, reviewAtUtc: string) => stableId("trial-review", projectId, roleId, reviewAtUtc, "task");
 
-export function reviewTaskCommand(grant: ReviewTaskGrant, due: StaffingTrialDue) {
+/** One attempt to create the review Task. The operation id is new for every attempt (see the head of this file). */
+export function reviewTaskCommand(grant: ReviewTaskGrant, due: StaffingTrialDue, operationId: string = randomUUID()) {
   const day = due.reviewAtUtc.slice(0, 10);
   const content = [
     `试行职责「${due.title}」的回看日是 ${day}，到这一天还没有回看记录。系统据此自动生成本任务。`,
@@ -79,7 +80,7 @@ export function reviewTaskCommand(grant: ReviewTaskGrant, due: StaffingTrialDue)
     "关闭后下一步：结论是收回或合并时，由 Leader 按 role.handoff 交接并收回这个职责的 Session；结论是继续试行时，到新的回看日系统会再生成一个回看任务。",
   ].join("\n");
   return {
-    type: "task.create" as const, projectId: grant.projectId, ...reviewTaskIds(grant.projectId, due.roleId, due.reviewAtUtc),
+    type: "task.create" as const, projectId: grant.projectId, taskId: reviewTaskId(grant.projectId, due.roleId, due.reviewAtUtc), operationId,
     title: `试行回看：${due.title}（${day} 到期）`.slice(0, 240), content,
     acceptance: `这个职责有一条回看日之后的 role.review 记录，结论是继续试行、转正、合并或收回之一，并引用了具体的任务、交付或统计。`,
     owner: grant.owner, kind: "operation" as const, noStage: true, noStageReason: "试行回看是组织维护，不属于某个交付阶段。",
@@ -99,19 +100,26 @@ export class TrialReviewPump {
     this.busy = this.scan().catch(error => this.deps.onError?.(error)).finally(() => { this.busy = null; });
     return this.busy;
   }
+  /** Every project and every due trial on its own: a failed read or a thrown creation is reported and the rest of the round goes on. */
   private async scan(): Promise<void> {
     if (!this.deps.canWrite()) return;
     for (const grant of await this.deps.grants()) {
-      const principal = await this.deps.principal(grant);
-      if (!principal) continue;
-      const check = await this.deps.check(principal, grant.projectId);
+      let principal: Principal | null, check: StaffingCheck;
+      try {
+        principal = await this.deps.principal(grant);
+        if (!principal) continue;
+        check = await this.deps.check(principal, grant.projectId);
+      } catch (error) { this.deps.onError?.(error); continue; }
       for (const due of check.trialsDue) {
-        const command = reviewTaskCommand(grant, due);
-        if (await this.deps.taskExists(principal, grant.projectId, command.taskId)) continue;
-        const result = await this.deps.createTask(principal, command);
-        if (result.status === "applied") this.deps.onCreated?.(grant.projectId, command.taskId, due);
-        else if (!this.told.has(command.taskId)) { this.told.add(command.taskId); this.deps.onRefused?.(grant.projectId, command.taskId, result.code ?? "unknown"); }
+        try { await this.review(principal, grant, due); } catch (error) { this.deps.onError?.(error); }
       }
     }
+  }
+  private async review(principal: Principal, grant: ReviewTaskGrant, due: StaffingTrialDue): Promise<void> {
+    const command = reviewTaskCommand(grant, due);
+    if (await this.deps.taskExists(principal, grant.projectId, command.taskId)) return;
+    const result = await this.deps.createTask(principal, command);
+    if (result.status === "applied") this.deps.onCreated?.(grant.projectId, command.taskId, due);
+    else if (!this.told.has(command.taskId)) { this.told.add(command.taskId); this.deps.onRefused?.(grant.projectId, command.taskId, result.code ?? "unknown"); }
   }
 }

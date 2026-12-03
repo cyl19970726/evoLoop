@@ -14,7 +14,7 @@ import { loadIntegrations } from "../src/configuration.js";
 import type { RuntimeRunner } from "../src/runtime/runner.js";
 import { buildServer } from "../src/server.js";
 import { assertStaffingAllows, staffingReadOptions, type StaffingGateDeps } from "../src/staffing/gate.js";
-import { reviewGrants, reviewTaskCommand, reviewTaskExists, reviewTaskIds, TrialReviewPump, type ReviewTaskGrant } from "../src/staffing/review-pump.js";
+import { reviewGrants, reviewTaskCommand, reviewTaskExists, reviewTaskId, TrialReviewPump, type ReviewTaskGrant } from "../src/staffing/review-pump.js";
 import { DomainError } from "@evoloop/contracts/ports";
 import { registerWorkManagementRoutes } from "../src/work-management/routes.js";
 
@@ -154,13 +154,15 @@ test("through /api/commands: a refused reservation never reaches core, an except
   } finally { await app.close(); }
 });
 
-test("a due trial becomes one review Task: the same ids every round, created once, as the configured actor and for the configured owner", async () => {
+test("a due trial becomes one review Task: the same Task id every round, a new operation every attempt, created once, as the configured actor and owner", async () => {
   const grant: ReviewTaskGrant = { projectId, actorId: "leader-agent", owner: leaderRole, consumer: "requirements-agent" };
   const command = reviewTaskCommand(grant, due);
-  assert.deepEqual(reviewTaskIds(projectId, devRole, due.reviewAtUtc), { taskId: command.taskId, operationId: command.operationId });
+  assert.equal(reviewTaskId(projectId, devRole, due.reviewAtUtc), command.taskId);
   assert.match(command.taskId, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  assert.notEqual(command.taskId, command.operationId);
-  assert.notEqual(reviewTaskIds(projectId, devRole, "2026-12-07T00:00:00.000Z").taskId, command.taskId, "a trial continued to a new date gets a new Task when that date passes");
+  const retry = reviewTaskCommand(grant, due);
+  assert.equal(retry.taskId, command.taskId, "every attempt names the same Task");
+  assert.notEqual(retry.operationId, command.operationId, "and is a new operation, so a journalled refusal is not replayed to it");
+  assert.notEqual(reviewTaskId(projectId, devRole, "2026-12-07T00:00:00.000Z"), command.taskId, "a trial continued to a new date gets a new Task when that date passes");
   assert.equal(command.title, "试行回看：功能开发（2026-11-23 到期）");
   assert.equal(command.owner, leaderRole);
   assert.equal(command.consumer, "requirements-agent");
@@ -172,14 +174,20 @@ test("a due trial becomes one review Task: the same ids every round, created onc
 
   const tasks = new Set<string>();
   const created: string[] = [], said: string[] = [];
+  // As core does: the result of an operation is journalled under its id and replayed, refusals included, when the same id comes again.
+  const journal = new Map<string, { status: string; code?: string }>();
   let writable = true, current = blocked, refuse = false;
   const pump = new TrialReviewPump({ canWrite: () => writable, grants: async () => [grant, { ...grant, actorId: "gone" }],
     principal: async value => value.actorId === "gone" ? null : { actorId: value.actorId, projectIds: [projectId], permissions: ["task"] },
     check: async () => current,
     taskExists: async (_principal, _project, taskId) => tasks.has(taskId),
     createTask: async (principal, value) => {
-      if (refuse) return { status: "rejected", code: "TASK_OWNER_ROLE_REQUIRED" };
-      created.push(`${principal.actorId}:${value.taskId}`); tasks.add(value.taskId); return { status: "applied" };
+      const prior = journal.get(value.operationId);
+      if (prior) return prior;
+      const result = refuse ? { status: "rejected", code: "TASK_OWNER_ROLE_REQUIRED" } : { status: "applied" };
+      if (!refuse) { created.push(`${principal.actorId}:${value.taskId}`); tasks.add(value.taskId); }
+      journal.set(value.operationId, result);
+      return result;
     },
     onCreated: (_project, taskId, item) => said.push(`created ${taskId} ${item.roleId}`), onRefused: (_project, taskId, code) => said.push(`refused ${taskId} ${code}`) }, 60_000);
 
@@ -193,7 +201,7 @@ test("a due trial becomes one review Task: the same ids every round, created onc
   const again = { ...due, reviewAtUtc: "2026-12-07T00:00:00.000Z" };
   current = check({ trialsDue: [again] }); refuse = true;
   await pump.tick(); await pump.tick();
-  const second = reviewTaskIds(projectId, devRole, again.reviewAtUtc).taskId;
+  const second = reviewTaskId(projectId, devRole, again.reviewAtUtc);
   assert.deepEqual(said.slice(1), [`refused ${second} TASK_OWNER_ROLE_REQUIRED`]);
   refuse = false; await pump.tick();
   assert.deepEqual(created, [`leader-agent:${command.taskId}`, `leader-agent:${second}`]);
@@ -204,7 +212,7 @@ test("a due trial becomes one review Task: the same ids every round, created onc
 
 test("a round whose reads fail creates nothing, reports the failure, and tries again next round", async () => {
   const grant: ReviewTaskGrant = { projectId, actorId: "leader-agent", owner: leaderRole, consumer: "requirements-agent" };
-  const { taskId } = reviewTaskIds(projectId, devRole, due.reviewAtUtc);
+  const taskId = reviewTaskId(projectId, devRole, due.reviewAtUtc);
   const tasks = new Set<string>(), created: string[] = [], errors: string[] = [];
   let checkFails = true, taskReadFails = false;
   const pump = new TrialReviewPump({ canWrite: () => true, grants: async () => [grant],
@@ -225,4 +233,21 @@ test("a round whose reads fail creates nothing, reports the failure, and tries a
   taskReadFails = false; await pump.tick(); await pump.tick();
   assert.deepEqual(created, [taskId], "once the reads work, one Task");
   assert.equal(errors.length, 2);
+});
+
+test("one failing trial or project does not hold up the others in the same round", async () => {
+  const otherDue: StaffingTrialDue = { ...due, roleId: leaderRole, title: "方案审阅", reviewAtUtc: "2026-11-24T00:00:00.000Z" };
+  const grants: ReviewTaskGrant[] = [{ projectId: otherProject, actorId: "leader-agent", owner: leaderRole, consumer: "requirements-agent" },
+    { projectId, actorId: "leader-agent", owner: leaderRole, consumer: "requirements-agent" }];
+  const brokenTask = reviewTaskId(projectId, devRole, due.reviewAtUtc);
+  const created: string[] = [], errors: string[] = [];
+  const pump = new TrialReviewPump({ canWrite: () => true, grants: async () => grants,
+    principal: async value => ({ actorId: value.actorId, projectIds: [projectId, otherProject], permissions: ["task"] }),
+    check: async (_principal, project) => { if (project === otherProject) throw new Error("the other project's check failed"); return check({ trialsDue: [due, otherDue] }); },
+    taskExists: async (_principal, _project, taskId) => { if (taskId === brokenTask) throw new Error("the first trial's Task could not be read"); return created.includes(taskId); },
+    createTask: async (_principal, value) => { created.push(value.taskId); return { status: "applied" }; },
+    onError: error => errors.push((error as Error).message) }, 60_000);
+  await pump.tick();
+  assert.deepEqual(created, [reviewTaskId(projectId, leaderRole, otherDue.reviewAtUtc)], "the second trial of the listed project is reviewed");
+  assert.deepEqual(errors, ["the other project's check failed", "the first trial's Task could not be read"]);
 });

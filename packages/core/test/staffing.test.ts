@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { StaffingFacts, StaffingRoleFact, StaffingSessionFact } from "@evoloop/contracts/staffing";
 import { buildStaffingCheck, staffingRefusal } from "../src/staffing/index.js";
+import { reserveRuntime } from "../src/runtime/reserve.js";
 
 const now = "2026-11-27T08:00:00.000Z";
 const projectId = "00000000-0000-4000-8000-000000000001";
@@ -33,6 +34,12 @@ test("a trial Role past its review date is due, oldest first, and blocks a new b
   assert.deepEqual(result.blockers.map(item => item.code), ["TRIAL_REVIEW_OVERDUE"]);
   assert.match(result.blockers[0]!.message, /2 个试行职责/);
   assert.match(result.blockers[0]!.message, /role\.review/);
+});
+
+test("a trial is due from the very moment of its review date, not a millisecond before", () => {
+  const at = (reviewAtUtc: string) => check({ roles: [role("dev", { state: "trial", reviewAtUtc })], sessions: [] }).trialsDue.map(item => [item.roleId, item.daysOverdue]);
+  assert.deepEqual(at(now), [["dev", 0]]);
+  assert.deepEqual(at(new Date(Date.parse(now) + 1).toISOString()), []);
 });
 
 test("the last business addition without an accepted delivery blocks the next one; closing it or one used delivery lifts the block", () => {
@@ -116,4 +123,22 @@ test("a project with no business Session may add its first one; an invalid clock
   assert.deepEqual(result.blockers, []);
   assert.equal(staffingRefusal(result, "dev"), null);
   assert.throws(() => buildStaffingCheck({ projectId, facts: { roles: [], sessions: [] }, now: "not a time" }), /valid instant/);
+});
+
+test("a written exception is kept in the reservation event of the Session it let through; without one the event reads as before", async () => {
+  const reserve = async (staffingException?: string) => {
+    const events: Array<{ kind: string; detail: string; actorId: string }> = [];
+    // A Role id that is not a UUID needs no Role record, so the reservation reads and writes only these three.
+    const tx = { getRuntimeSession: async () => null, insertRuntimeSession: async () => {},
+      appendRuntimeEvent: async (event: { kind: string; detail: string; actorId: string }) => { events.push({ kind: event.kind, detail: event.detail, actorId: event.actorId }); } };
+    await reserveRuntime({ tx: tx as never, principal: { actorId: "leader-agent", projectIds: [projectId], permissions: ["session"], decisions: true }, now,
+      nextId: () => "00000000-0000-4000-8000-0000000000e1", hash: value => value,
+      command: { type: "runtime.session.reserve", projectId, operationId: "00000000-0000-4000-8000-0000000000a1", sessionId: "00000000-0000-4000-8000-0000000000b1",
+        roleId: "dev", cwd: "/tmp/evoloop-staffing", authorizationScope: "project", model: "gpt-6", sandbox: "danger-full-access", approvalPolicy: "never",
+        ...(staffingException === undefined ? {} : { staffingException }) } });
+    return events;
+  };
+  assert.deepEqual(await reserve("起步配置：先放一个开发"),
+    [{ kind: "session.reserved", detail: "Session reserved before external creation; staffing exception: 起步配置：先放一个开发", actorId: "leader-agent" }]);
+  assert.deepEqual(await reserve(), [{ kind: "session.reserved", detail: "Session reserved before external creation", actorId: "leader-agent" }]);
 });

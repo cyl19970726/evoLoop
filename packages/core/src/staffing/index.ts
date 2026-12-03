@@ -77,5 +77,5 @@ export function staffingRefusal(check: StaffingCheck, roleId: string, exception?
   if (exception?.trim() || !check.blockers.length) return null;
   if (check.team.find(row => row.roleId === roleId)?.layer === "system") return null;
   return { code: check.blockers[0]!.code,
-    message: `${check.blockers.map(blocker => blocker.message).join(" ")} 确有必要现在就加时，在创建时写明例外原因（staffingException），它会随这次创建一起留档。` };
+    message: `${check.blockers.map(blocker => blocker.message).join(" ")} 确有必要现在就加时，用 CLI 的 session prepare 在请求里写明例外原因（staffingException），它会随这次创建一起留档；工作台的创建页还没有这一栏。` };
 }

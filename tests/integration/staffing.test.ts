@@ -11,7 +11,7 @@ import { WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { assertStaffingAllows, type StaffingGateDeps } from "../../apps/coordinator/src/staffing/gate.js";
-import { reviewTaskIds, TrialReviewPump } from "../../apps/coordinator/src/staffing/review-pump.js";
+import { reviewTaskExists, reviewTaskId, TrialReviewPump, type ReviewTaskGrant } from "../../apps/coordinator/src/staffing/review-pump.js";
 
 const database = process.env.TEST_DATABASE_URL;
 if (!database || !/^\/evoloop(?:_[a-z0-9]+)*_test$/.test(new URL(database).pathname)) throw new Error("A dedicated evoloop_*_test database is required");
@@ -71,7 +71,7 @@ test("a due trial blocks a business Session, becomes one review Task, and stops 
     onRefused: (_project, _task, code) => refusals.push(code), onError: error => { throw error; } }, 60_000);
   await pump.tick(); await pump.tick();
   assert.deepEqual(refusals, []);
-  const reviewAt = first.trialsDue[0]!.reviewAtUtc, { taskId } = reviewTaskIds(projectId, dev, reviewAt);
+  const reviewAt = first.trialsDue[0]!.reviewAtUtc, taskId = reviewTaskId(projectId, dev, reviewAt);
   assert.deepEqual(await tasks(), [{ task_id: taskId, title: `试行回看：功能开发（${reviewAt.slice(0, 10)} 到期）`, owner: leader, state: "todo" }], "one Task, owned by the configured Role");
   assert.deepEqual((await pool.query("SELECT stage_id,no_stage_reason FROM task_stage WHERE task_id=$1", [taskId])).rows.map(row => [row.stage_id, !!row.no_stage_reason]), [[null, true]]);
   assert.deepEqual((await pool.query("SELECT consumer,acceptance_mode,completion_boundary FROM task_proposal WHERE task_id=$1", [taskId])).rows,
@@ -100,4 +100,51 @@ test("a due trial blocks a business Session, becomes one review Task, and stops 
   assert.equal((await tasks()).length, 1);
   await assert.rejects(assertStaffingAllows(gate, decider, { projectId, roleId: dev }), (error: unknown) => error instanceof DomainError && error.code === "LAST_ADDITION_UNPROVEN");
   await assertStaffingAllows(gate, decider, { projectId, roleId: dev, staffingException: "第二个开发：第一个的任务已排满" });
+});
+
+// Core journals a refused command under its operation id and replays the refusal for that id; the same id with a different command is OPERATION_REUSED.
+// The pump therefore uses a new operation id for every attempt and lets only the fixed Task id prevent a second Task.
+test("a refused review Task is tried afresh: a corrected grant is not a reused operation, and once the owner exists the Tasks are made", async t => {
+  const schema = `el_staffing_retry_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+  await migrate(database!, schema);
+  const pool = new pg.Pool({ connectionString: database, options: `-c search_path=${schema}` });
+  t.after(async () => { await pool.end(); const admin = new pg.Client({ connectionString: database }); await admin.connect(); try { await admin.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await admin.end(); } });
+  const projectId = randomUUID(), dev = randomUUID(), design = randomUUID(), firstOwner = randomUUID(), secondOwner = randomUUID();
+  const decider: Principal = { actorId: "decider", projectIds: [projectId], permissions: ["read", "write", "task", "document", "session", "management"], decisions: true };
+  const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
+    hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") }, requireTaskStage: true, requireCompletionBoundary: true });
+  assert.equal((await workflow.execute(decider, { type: "project.create", projectId, operationId: randomUUID(), title: "Staffing retry" } as never)).status, "applied");
+  await seedRole(pool, projectId, dev, { title: "功能开发", roleClass: "business" }, -3);
+  await seedRole(pool, projectId, design, { title: "方案审阅", roleClass: "business" }, -2);
+  const tasks = async () => (await pool.query("SELECT task_id,owner FROM task WHERE project_id=$1 ORDER BY task_id", [projectId])).rows;
+  const attempts = async () => Number((await pool.query("SELECT count(*) FROM operation_journal WHERE project_id=$1 AND command_type='task.create'", [projectId])).rows[0].count);
+
+  const reviewTasks = (await workflow.getStaffingCheck(decider, projectId)).trialsDue.map(item => reviewTaskId(projectId, item.roleId, item.reviewAtUtc));
+  assert.equal(reviewTasks.length, 2);
+
+  // The grant names an owner Role that is not recorded yet, so task.create refuses.
+  let grant: ReviewTaskGrant = { projectId, actorId: decider.actorId, owner: firstOwner, consumer: "requirements-agent" };
+  const refusals: string[] = [], errors: unknown[] = [];
+  const pump = new TrialReviewPump({ canWrite: () => true, grants: async () => [grant], principal: async () => decider,
+    check: (principal, project) => workflow.getStaffingCheck(principal, project),
+    taskExists: (principal, project, taskId) => reviewTaskExists(() => workflow.getTask(principal, project, taskId)),
+    createTask: (principal, command) => workflow.execute(principal, command),
+    onRefused: (_project, _task, code) => refusals.push(code), onError: error => errors.push(error) }, 60_000);
+
+  await pump.tick();
+  assert.deepEqual(refusals, ["TASK_OWNER_ROLE_REQUIRED", "TASK_OWNER_ROLE_REQUIRED"], "both due trials are refused, each said once");
+  assert.deepEqual([await tasks(), errors], [[], []]);
+
+  // The configuration is corrected to another owner. An operation id derived from the Role and date would now be OPERATION_REUSED and stop the round.
+  grant = { ...grant, owner: secondOwner };
+  await pump.tick();
+  assert.deepEqual([await tasks(), errors], [[], []], "still refused, as a fresh attempt, and nothing thrown");
+
+  // The owner is recorded; the configuration does not change. A replayed refusal would keep both Tasks out for good.
+  await seedRole(pool, projectId, secondOwner, { title: "Leader", roleClass: "system", templateKey: "lead" }, 30);
+  await pump.tick(); await pump.tick();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(await tasks(), [...reviewTasks].sort().map(task_id => ({ task_id, owner: secondOwner })));
+  assert.equal(refusals.length, 2, "a refusal is said once per Task");
+  assert.equal(await attempts(), 6, "four refused attempts and two applied ones, each its own operation; the later rounds made none");
 });
