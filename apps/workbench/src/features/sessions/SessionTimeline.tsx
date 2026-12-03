@@ -103,9 +103,10 @@ const stepAction = cn(linkButton, "relative shrink-0 after:absolute after:inset-
  * shown while the reply is hovered or holds the focus, so the conversation keeps the drawing's rhythm; on a touch screen always in its place. The same
  * rule as a person's message (MessageBubble quietFooter). The reply's article carries `group/entry`. Laid over the gap it is 16px high, its words and
  * buttons on the tight line height and the mark at 16px, so it ends 2px above the next entry and never takes a press meant for it (the gap is 18px).
- * It takes the pointer even while faded, so a pointer that lands on it straight away brings it up and reaches its link.
+ * While faded it lets the pointer through (inventory F-16): a pointer resting in the gap between two entries does not bring it up; the reply hovered
+ * or focused does, and then it takes the pointer, so moving down onto it keeps it up and reaches its link.
  */
-const quietReplyLine = "[@media(hover:hover)]:absolute [@media(hover:hover)]:left-10 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:mt-0 [@media(hover:hover)]:h-4 [@media(hover:hover)]:flex-nowrap [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:leading-(--leading-tight) [@media(hover:hover)]:[&_button]:h-auto [@media(hover:hover)]:[&_button]:leading-(--leading-tight) [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/entry:opacity-100 [@media(hover:hover)]:group-focus-within/entry:opacity-100";
+const quietReplyLine = "[@media(hover:hover)]:absolute [@media(hover:hover)]:left-10 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:mt-0 [@media(hover:hover)]:h-4 [@media(hover:hover)]:flex-nowrap [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:leading-(--leading-tight) [@media(hover:hover)]:[&_button]:h-auto [@media(hover:hover)]:[&_button]:leading-(--leading-tight) [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/entry:opacity-100 [@media(hover:hover)]:group-focus-within/entry:opacity-100 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:group-hover/entry:pointer-events-auto [@media(hover:hover)]:group-focus-within/entry:pointer-events-auto";
 
 
 /** Ticks once a second while `active`, for the live status line's elapsed time. */

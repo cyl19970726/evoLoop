@@ -118,10 +118,21 @@ test("running: Enter queues behind the turn by default; inserting into it is an 
     .map(reasonCode => composerPlan(facts({ running: true, direct: { ...capability(null), reasonCode } })).hint));
   assert.deepEqual([...hints], [queueOnlyHint], "however the runtime words it, the same reason is shown every time");
   const because = (reasonCode: string) => composerPlan(facts({ running: true, direct: { ...capability(null), reasonCode } })).steerNote;
-  assert.equal(because("DIRECT_STEER_DISABLED"), "这个智能体的即时输入授权不包含补入这一轮，需要在私有配置里为它开启补入", "the detail is still kept for the source layer");
+  assert.equal(because("DIRECT_STEER_DISABLED"), "不能插入当前这一轮：它的即时输入授权不包含插入这一轮，需要在私有配置里为它开启", "the cause its code stands for");
   assert.doesNotMatch(because("NATIVE_STEER_UNAVAILABLE") ?? "", /授权/);
-  assert.equal(composerPlan(facts({ running: true, direct: undefined })).steerNote, "正在核对能否补充到这一轮", "a capability still being read is not a no");
-  assert.equal(composerPlan(facts({ running: true, direct: null })).steerNote, "能否补充到这一轮暂无法判断");
+  assert.equal(because("SOMETHING_NEW"), "不能插入当前这一轮：服务没有给出可读的原因", "a code this build does not know");
+  assert.equal(because("toString"), "不能插入当前这一轮：服务没有给出可读的原因", "nor a name an object carries anyway");
+  // The service's own words win over our cause when it gave them (inventory F-17).
+  const said = composerPlan(facts({ running: true, direct: { ...capability(null), reasonCode: "DIRECT_GRANT_MISSING", detail: "Session direct input grant is missing for this sender." } })).steerNote;
+  assert.equal(said, "不能插入当前这一轮：Session direct input grant is missing for this sender");
+  assert.equal(composerPlan(facts({ running: true, direct: { ...capability(null), reasonCode: "DIRECT_GRANT_MISSING", detail: "  " } })).steerNote,
+    "不能插入当前这一轮：这个智能体没有即时输入的授权", "blank words are none");
+  assert.equal(composerPlan(facts({ running: true, direct: capability("steer"), directPending: true })).steerNote, "不能插入当前这一轮：上一条即时输入的结果还没核对");
+  assert.equal(composerPlan(facts({ running: true, direct: undefined })).steerNote, "正在核对能否插入当前这一轮", "a capability still being read is not a no");
+  assert.equal(composerPlan(facts({ running: true, direct: null })).steerNote, "能否插入当前这一轮暂无法判断");
+  assert.equal(composerPlan(facts({ running: true, direct: capability("steer") })).steerNote, null, "nothing to explain when it can be inserted");
+  assert.equal(composerPlan(facts({ running: true, direct: capability("start") })).steerNote, "正在核对能否插入当前这一轮", "ready to start while a turn runs: read before it began");
+  assert.equal(composerPlan(facts({ running: false, direct: capability(null) })).steerNote, null, "nor while no turn runs");
   assert.equal(composerPlan(facts({ running: true, direct: capability("steer"), directPending: true })).enter, "post", "an unchecked earlier input blocks another addition");
   assert.equal(composerPlan(facts({ running: false, direct: capability("steer") })).running, true, "a steer capability means a turn runs");
 });
@@ -176,45 +187,68 @@ test("every agent's page shows the same two named ways only while it works and b
 test("what the composer says will happen to a message, row by row of the table in sessions.md", () => {
   const grant = "配置准入已核对；执行前仍需核对原生完整执行配置、Task 答复顺序与持久占用。保存消息不保证回复。";
   const base = { kind: "owned" as const, disabledReason: null, blocked: false, held: null, running: false, taskTitle: null, replying: false,
-    enter: "post" as const, modEnter: "post" as const, execution: { state: "unverified" as const, reason: grant }, stopNote: null };
+    enter: "post" as const, modEnter: "post" as const, execution: { state: "unverified" as const, reason: grant }, stopNote: null, steerNote: null };
+  const noInsert = "不能插入当前这一轮：当前运行时不支持插入正在进行的一轮";
   const stuck = "这一轮的实时状态未读回，暂不能从这里停止";
-  const rows: Array<[string, Parameters<typeof messageOutlook>[0], string, string | null, string]> = [
+  const rows: Array<[string, Parameters<typeof messageOutlook>[0], string, string[], string]> = [
     // The service's sentence already says 保存消息不保证回复: ours is not repeated.
-    ["1 空闲 · 执行前待核验", base, `它现在空闲。这条消息保存为待处理消息。${grant}`, null, "按顺序交给它，不保证回复"],
+    ["1 空闲 · 执行前待核验", base, `它现在空闲。这条消息保存为待处理消息。${grant}`, [], "按顺序交给它，不保证回复"],
     ["1′ 空闲 · 执行前待核验，服务原话没说回复", { ...base, execution: { state: "unverified", reason: "执行前仍须核验。" } },
-      "它现在空闲。这条消息保存为待处理消息，不保证回复。执行前仍须核验。", null, "按顺序交给它，不保证回复"],
+      "它现在空闲。这条消息保存为待处理消息，不保证回复。执行前仍须核验。", [], "按顺序交给它，不保证回复"],
     ["2 空闲 · 自动回复未启用", { ...base, execution: { state: "disabled", reason: "普通自动回复未启用；保存后当前不会启动此会话。" } },
-      "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。", null, "普通自动回复未启用，不会自动处理"],
+      "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。", [], "普通自动回复未启用，不会自动处理"],
     ["2′ 空闲 · 自动回复未启用，服务没给原因", { ...base, execution: { state: "disabled", reason: "" } },
-      "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用。", null, "普通自动回复未启用，不会自动处理"],
+      "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用。", [], "普通自动回复未启用，不会自动处理"],
     ["3 空闲 · 受限", { ...base, execution: { state: "blocked", reason: "当前发送人与接收会话没有完整的精确授权。" } },
-      "它现在空闲。这条消息保存为待处理消息，现在不能预期自动处理。当前发送人与接收会话没有完整的精确授权。", null, "自动处理当前受限，现在不能预期自动处理"],
+      "它现在空闲。这条消息保存为待处理消息，现在不能预期自动处理。当前发送人与接收会话没有完整的精确授权。", [], "自动处理当前受限，现在不能预期自动处理"],
     ["4 空闲 · 无法核实（旧服务没给状态）", { ...base, execution: null },
-      "它现在空闲。这条消息保存为待处理消息，不能预期回复。服务没有给出普通回复的执行状态。", null, "能否自动处理无法核实，不能预期回复"],
-    ["5 空闲 · 可以直接开始一轮", { ...base, enter: "start" }, "它现在空闲：这条消息会马上开始新的一轮。", null, "按顺序交给它，不保证回复"],
+      "它现在空闲。这条消息保存为待处理消息，不能预期回复。服务没有给出普通回复的执行状态。", [], "能否自动处理无法核实，不能预期回复"],
+    ["5 空闲 · 可以直接开始一轮", { ...base, enter: "start" }, "它现在空闲：这条消息会马上开始新的一轮。", [], "按顺序交给它，不保证回复"],
     ["6 运行中 · 只能排队 · 停不了", { ...base, running: true, stopNote: stuck },
-      `它正在工作。这条消息只能排在这一轮之后。${grant}`, stuck, "这一轮结束后按顺序交给它，不保证回复"],
+      `它正在工作。这条消息只能排在这一轮之后。${grant}`, [stuck], "这一轮结束后按顺序交给它，不保证回复"],
+    ["6′ 运行中 · 只能排队 · 不能插入的原因", { ...base, running: true, steerNote: noInsert },
+      `它正在工作。这条消息只能排在这一轮之后。${grant}`, [noInsert], "这一轮结束后按顺序交给它，不保证回复"],
+    ["6″ 运行中 · 只能排队 · 不能插入也停不了", { ...base, running: true, steerNote: noInsert, stopNote: stuck },
+      `它正在工作。这条消息只能排在这一轮之后。${grant}`, [noInsert, stuck], "这一轮结束后按顺序交给它，不保证回复"],
     ["7 运行中 · 可以插入", { ...base, running: true, taskTitle: "做表格", modEnter: "steer" },
       `它正在做任务「做表格」。这条消息默认排在这一轮之后，不打断它。${grant}要现在就插入这项任务「做表格」，点“插入当前这一轮”。`,
-      null, "这一轮结束后按顺序交给它，不保证回复"],
+      [], "这一轮结束后按顺序交给它，不保证回复"],
     ["8 运行中 · 自动回复未启用", { ...base, running: true, replying: true, execution: { state: "disabled", reason: "" } },
-      "它正在回复一条消息。这条消息只能排在这一轮之后，不会自动处理。普通自动回复未启用。", null, "普通自动回复未启用，不会自动处理"],
-    ["9 运行中 · 只能补充到这一轮", { ...base, running: true, enter: "steer", modEnter: null }, "它正在工作。这条消息会补充到当前这一轮。", null,
+      "它正在回复一条消息。这条消息只能排在这一轮之后，不会自动处理。普通自动回复未启用。", [], "普通自动回复未启用，不会自动处理"],
+    ["9 运行中 · 只能补充到这一轮", { ...base, running: true, enter: "steer", modEnter: null }, "它正在工作。这条消息会补充到当前这一轮。", [],
       "这一轮结束后按顺序交给它，不保证回复"],
-    ["10 已暂停", { ...base, held: "模型服务额度不足或欠费" }, "已暂停（模型服务额度不足或欠费）。现在发的消息会保存排队，恢复前不会处理。", null, "已暂停：恢复前不会处理"],
-    ["11 外部 · 可保存", { ...base, kind: "external", execution: null }, "这是外部智能体：消息只保存，需要人工转交，不会自动处理。", null, "需要人工转交，不会自动处理"],
+    ["10 已暂停", { ...base, held: "模型服务额度不足或欠费" }, "已暂停（模型服务额度不足或欠费）。现在发的消息会保存排队，恢复前不会处理。", [], "已暂停：恢复前不会处理"],
+    ["11 外部 · 可保存", { ...base, kind: "external", execution: null }, "这是外部智能体：消息只保存，需要人工转交，不会自动处理。", [], "需要人工转交，不会自动处理"],
     ["12 外部 · 不能保存", { ...base, kind: "external", execution: null, disabledReason: "外部连接已撤销。" },
-      "现在不能向这个外部智能体保存或转交消息。外部连接已撤销。", null, "需要人工转交，不会自动处理"],
-    ["13 不能发 · 只读身份", { ...base, disabledReason: "当前身份只有读取权限，不能发消息。" }, "现在不能在这里发消息。当前身份只有读取权限，不能发消息。", null,
+      "现在不能向这个外部智能体保存或转交消息。外部连接已撤销。", [], "需要人工转交，不会自动处理"],
+    ["13 不能发 · 只读身份", { ...base, disabledReason: "当前身份只有读取权限，不能发消息。" }, "现在不能在这里发消息。当前身份只有读取权限，不能发消息。", [],
       "按顺序交给它，不保证回复"],
     ["13′ 不能发 · 项目有结果未确认的操作", { ...base, blocked: true, disabledReason: "本项目还有结果未确认的操作，请先按原操作核对，再发消息。" },
-      "现在不能在这里发消息。本项目还有结果未确认的操作，请先按原操作核对，再发消息。", null, "项目里还有结果未确认的操作，核对后才能撤回"],
+      "现在不能在这里发消息。本项目还有结果未确认的操作，请先按原操作核对，再发消息。", [], "项目里还有结果未确认的操作，核对后才能撤回"],
   ];
   for (const [name, facts, above, below, queueNote] of rows) assert.deepEqual(messageOutlook(facts), { above, below, queueNote }, name);
   // No row promises a reply, and the stop note shows only while a turn runs.
   for (const [name, facts] of rows) assert.doesNotMatch(Object.values(messageOutlook(facts)).join(" "), /会回复|并回复|保存后按顺序处理/, name);
   for (const [name, facts] of rows) assert.ok((messageOutlook(facts).above.match(/不保证回复/g)?.length ?? 0) <= 1, `${name}: 不保证回复 said at most once`);
-  assert.equal(messageOutlook({ ...base, stopNote: stuck }).below, null, "idle: nothing to stop");
+  assert.deepEqual(messageOutlook({ ...base, stopNote: stuck }).below, [], "idle: nothing to stop");
+  assert.deepEqual(messageOutlook({ ...base, steerNote: noInsert }).below, [], "idle: no turn to insert into");
+});
+
+test("an execution state this build does not know is never told as ready: it reads as 无法核实, without the service's sentence for it", () => {
+  // The deleted sessionMessageEntry test asked the same of the old entry text (inventory F-11): a newer service's state, or a name every object carries.
+  const base = { kind: "owned" as const, disabledReason: null, blocked: false, held: null, running: false, taskTitle: null, replying: false,
+    enter: "post" as const, modEnter: "post" as const, stopNote: null, steerNote: null };
+  const unknown = messageOutlook({ ...base, execution: null });
+  for (const state of ["ready", "toString", "constructor", "__proto__", "hasOwnProperty"]) {
+    const execution = { state, reason: "自动回复已就绪。" } as unknown as { state: "unknown"; reason: string };
+    for (const running of [false, true]) {
+      const outlook = messageOutlook({ ...base, running, execution });
+      const said = Object.values(outlook).join(" ");
+      assert.doesNotMatch(said, /已就绪|undefined|function|object/, `${state}${running ? " while running" : ""}: ${said}`);
+      assert.match(outlook.above, /不能预期回复。服务没有给出普通回复的执行状态。/, state);
+      assert.equal(outlook.queueNote, running ? "能否自动处理无法核实，不能预期回复" : unknown.queueNote, state);
+    }
+  }
 });
 
 test("the one receipt follows the message's own record: sent, working, replied, or failed", () => {

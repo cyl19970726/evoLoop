@@ -84,7 +84,7 @@ test("AgentAvatar: the duty's colour as a solid ground, one dark figure for the 
 });
 
 test("AgentAvatar: the state is a dot at the corner in all three states, told apart by colour and said in words", () => {
-  for (const [presence, paint, word] of [["running", "var(--running)", "运行中"], ["waiting", "var(--warning)", "等你"], ["idle", "var(--idle)", "空闲"]] as const) {
+  for (const [presence, paint, word] of [["running", "var(--presence-running)", "运行中"], ["waiting", "var(--presence-waiting)", "等你"], ["idle", "var(--presence-idle)", "空闲"]] as const) {
     const named = html(h(AgentAvatar, { glyph: "code", tone: "blue", presence, label: "功能开发" }));
     assert.match(named, new RegExp(`^<span[^>]*role="img" aria-label="功能开发，${word}"`), presence);
     const dot = named.match(new RegExp(`<span aria-hidden="true" data-presence="${presence}" data-mark="dot"[^>]*>`))?.[0] ?? "";

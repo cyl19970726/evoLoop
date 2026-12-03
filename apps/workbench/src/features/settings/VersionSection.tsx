@@ -3,6 +3,7 @@
 import { api, errorText } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { Facts, SettingsSection } from "../../shared/ui/SettingsParts";
+import { ThirdPartyLicences } from "./ThirdPartyLicences";
 import { NOT_REGISTERED, shortLocalTime, versionView } from "./versionPresentation";
 
 /** The anchor of the section in 项目设置. */
@@ -49,6 +50,8 @@ export function VersionSection({ projectId }: { projectId: string }) {
       {version.isError && <p className="text-caption text-muted-foreground" role="status">版本接口这次没有读到（{errorText(version.error)}）；不显示旧版本。</p>}
       <p className="m-0 flex flex-wrap gap-x-3 text-caption">{v.links.map(link => <a key={link.href} className="text-primary hover:underline" href={link.href} target="_blank" rel="noreferrer">{link.label}</a>)}</p>
       <p className="text-caption text-muted-foreground">服务给的是构建时间，不是发布时间。</p>
+      {/* The fonts' licence travels with them: a quiet link at the section's foot, not a place of its own. */}
+      <p className="m-0 text-caption"><ThirdPartyLicences /></p>
     </div>
   </SettingsSection></div>;
 }

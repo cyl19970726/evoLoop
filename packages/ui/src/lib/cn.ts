@@ -8,7 +8,7 @@ const twMerge = extendTailwindMerge({
   extend: {
     theme: {
       radius: ["row", "seg", "seg-item", "tile-lg", "tile-sm"],
-      shadow: ["card", "chosen", "menu", "button"],
+      shadow: ["card", "chosen", "track", "menu", "button"],
     },
     classGroups: {
       // Every --text-* of theme.css; packages/ui/test/components.test.ts fails when one is added there and not here.
