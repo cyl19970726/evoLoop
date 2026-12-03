@@ -62,8 +62,16 @@ test("the Leader seat distinguishes absence from an incomplete and a failed dire
         if (scene === "vacant") {
           const waiting = nav.locator(".session-nav-item").filter({ has: page.getByText("设计走查", { exact: true }) });
           await waiting.locator("[data-nav-waiting]").waitFor();
-          const name = /^- link "(.*)"/.exec(await waiting.ariaSnapshot())?.[1]?.replace(/\s/g, "");
-          assert.equal(name, "设计走查，等你处理", `${width}: the accessible link name says its name and state once`);
+          const cdp = await page.context().newCDPSession(page);
+          try {
+            const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+            const links = nodes.filter(node => !node.ignored && node.role?.value === "link"
+              && node.name?.value.replace(/\s/g, "") === "设计走查，等你处理");
+            assert.equal(links.length, 1, `${width}: the accessible link name says its name and state once`);
+            assert.equal(links[0]!.description?.value ?? "", "", `${width}: the link description does not repeat its name and state`);
+          } finally {
+            await cdp.detach();
+          }
           if (width === 390) await page.keyboard.press("Escape");
           process.env.FIXTURE_LEADER_DIRECTORY = "failed";
           await main.locator(":scope > header").getByRole("button", { name: "重新读取", exact: true }).click();

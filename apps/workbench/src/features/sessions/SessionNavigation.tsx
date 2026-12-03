@@ -94,18 +94,18 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   // Row (design drawing TeamE): one line, as the section rows above it: the avatar says who (the duty's colour), which layer (a square for the system
   // layer) and the state (the dot at its corner), then the display name (the first four characters of the identifier after it only where two agents share
   // the name). An agent that waits for the reader says 等你 at the end of the row. The status sentence (the same wording source as the page header and
-  // 统筹安排) is the row's hover hint and part of its name for a screen reader. Engineering identifiers live in the right column.
+  // 统筹安排) is the avatar's hover hint and part of the link's accessible name. Engineering identifiers live in the right column.
   function item(session: ObservedSession) {
     const name = agentDisplayName(session);
     const short = collisions.get(session.key)?.slice(0, 4);
     const status = statusOf(session);
     const selected = selectedId === session.key;
     const look = agentLook(session, duties.toneOf);
-    return <a key={session.key} href={sessionHref(projectId, session.key)} aria-current={selected ? "page" : undefined} onClick={onNavigate} title={`${name}：${status.text}`} data-tone={status.tone}
+    return <a key={session.key} href={sessionHref(projectId, session.key)} aria-current={selected ? "page" : undefined} onClick={onNavigate} data-tone={status.tone}
       className={cn("selected-mark session-nav-item flex h-[38px] items-center gap-2.5 rounded-md px-2.5 text-text-secondary hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)] outline-none",
         selected && "bg-accent font-semibold text-foreground hover:bg-accent")}>
-      {/* The dot's state is the row's own status words (read with the name below), so the avatar is not read again: one state per row. */}
-      <span aria-hidden="true" className="inline-flex shrink-0"><AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(judged.statusOf(session).kind)} ground="shell" size={28} /></span>
+      {/* Keep the hover hint on the decorative avatar so it cannot duplicate the link's accessible name. */}
+      <span aria-hidden="true" title={`${name}：${status.text}`} className="inline-flex shrink-0"><AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(judged.statusOf(session).kind)} ground="shell" size={28} /></span>
       <span className="session-nav-name flex min-w-0 flex-1 items-baseline gap-1.5"><span className="truncate">{name}</span>
         {short && <span className="session-nav-short shrink-0 text-caption font-normal text-muted-foreground">{short}</span>}</span>
       <span className="sr-only" data-nav-status="">，{status.text}</span>
