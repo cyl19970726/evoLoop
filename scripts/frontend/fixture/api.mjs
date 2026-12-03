@@ -79,6 +79,8 @@ export function answer(path, params) {
   if (path === `/api/projects/${otherProject.id}`) return ok(otherProject);
   if (!path.startsWith(root)) return undefined;
   const rest = path.slice(root.length);
+  if (rest === "/session-work" && (params.get("membership") ?? "current") === "current" && process.env.FIXTURE_LEADER_DIRECTORY === "failed")
+    return { status: 503, value: { message: "演示的智能体目录读取失败" } };
   const exact = projectRoutes(params);
   if (Object.hasOwn(exact, rest)) return ok(exact[rest]);
 
