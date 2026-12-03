@@ -195,6 +195,7 @@ export function buildLedger({ projectId, period, data, map = {}, thresholds = DE
     if (review.result in reviews) reviews[review.result] += 1;
   }
 
+  // reviewed：当前回看日当天或之后有回看记录。“继续试行”会把回看日推后，所以更早的回看不算，否则续过一次又过期的试行会被漏掉。
   const roles = dedupe(data.roles ?? [], "role_id");
   for (const role of roles) {
     const reviewAt = role.review_at_utc ? new Date(role.review_at_utc).toISOString() : null;
@@ -304,7 +305,8 @@ export const LEDGER_QUERIES = {
     WHERE s.project_id=$1 ORDER BY s.created_at` },
   roles: { params: "project", sql: `SELECT rd.role_id,rd.state,rd.review_at_utc,
       COALESCE(rr.proposal->>'title','') AS title,COALESCE(rr.proposal->>'roleClass','') AS role_class,
-      EXISTS (SELECT 1 FROM role_trial_review tr WHERE tr.project_id=rd.project_id AND tr.role_id=rd.role_id) AS reviewed
+      EXISTS (SELECT 1 FROM role_trial_review tr WHERE tr.project_id=rd.project_id AND tr.role_id=rd.role_id
+        AND tr.created_at_utc >= rd.review_at_utc) AS reviewed
     FROM role_definition rd
     LEFT JOIN role_revision rr ON rr.project_id=rd.project_id AND rr.revision_id=rd.current_revision_id
     WHERE rd.project_id=$1 ORDER BY rd.created_at_utc` },
