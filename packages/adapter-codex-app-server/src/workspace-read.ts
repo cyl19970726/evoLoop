@@ -38,7 +38,7 @@ export class WorkspaceHistoryReader{
     for(const value of raw){
       const wrapper=obj(value),item=obj(wrapper?.item),turnId=str(wrapper?.turnId);
       if(!wrapper||!item||!str(item.id)||!str(item.type)||!turnId||expectedTurn&&turnId!==expectedTurn)throw new Error('workspace history: invalid item entry');
-      const entry=mapWorkspaceItem(item,turnId,binding,observedAt,wrapper.startedAtMs??wrapper.completedAtMs,detail||fullPublic&&item.type==='agentMessage');
+      const entry=mapWorkspaceItem(item,turnId,binding,observedAt,wrapper.startedAtMs??wrapper.completedAtMs,detail||fullPublic&&item.type==='agentMessage',wrapper);
       if(entry)mapped.push(entry);
     }
     return mapped;

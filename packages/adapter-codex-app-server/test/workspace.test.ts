@@ -10,6 +10,58 @@ const msg=(id:string,phase?:string)=>({type:'agentMessage',id,text:`text ${id}`,
 const wrap=(turnId:string,item:unknown,startedAtMs?:number)=>({turnId,item,startedAtMs});
 const fake=(rpc:(method:string,params:any)=>unknown,experimental=false)=>new WorkspaceHistoryReader(async(m,p)=>rpc(m,p),()=>experimental);
 
+test('one native list page supplies safe command, file, tool and image previews',async()=>{
+  const rows=[
+    {turnId:'turn',startedAtMs:1000,completedAtMs:2250,item:{id:'command',type:'commandExecution',
+      command:`/bin/zsh -lc '/example/fixture/private/bin/evoloop work list --project DEMO && cat "/example/private path/file.txt"'`,
+      aggregatedOutput:'fixture output',commandActions:[],durationMs:0,exitCode:7,status:'failed'}},
+    wrap('turn',{id:'change',type:'fileChange',status:'completed',
+      changes:[{path:'/example/private/a.ts'},{path:'D:\\example\\private\\b.ts'},{path:'/example/private/c.ts'}]}),
+    wrap('turn',{id:'tool',type:'mcpToolCall',server:'fixture',tool:'lookup',status:'completed',result:{}}),
+    wrap('turn',{id:'image',type:'imageView',path:'/example/private/compare-390.png'}),
+  ];
+  const methods:string[]=[];
+  const reader=fake(method=>{
+    methods.push(method);
+    if(method==='thread/read')return meta();
+    if(method==='thread/items/list')return {data:[...rows].reverse(),nextCursor:null};
+    if(method==='thread/turns/list')return {data:[{id:'turn',status:'completed'}],nextCursor:null};
+    assert.fail(method);
+  });
+  const page=await reader.read(binding);
+  assert.deepEqual(methods,['thread/read','thread/items/list','thread/turns/list']);
+  const [command,change,tool,image]=page.entries;
+  if(command?.kind!=='tool'||change?.kind!=='tool'||tool?.kind!=='tool'||image?.kind!=='notice')assert.fail('expected mapped steps');
+  assert.equal(command.preview,'evoloop work list --project DEMO && cat "file.txt"');
+  assert.equal(command.summary,'Command');
+  assert.equal(command.detail,undefined);
+  assert.equal(command.exitCode,7);
+  assert.equal(command.durationMs,1250);
+  assert.equal(change.preview,'3 个文件 · a.ts、b.ts');
+  assert.equal(change.durationMs,null);
+  assert.equal(tool.preview,'fixture/lookup');
+  assert.equal(image.imageName,'compare-390.png');
+  assert.doesNotMatch(JSON.stringify(page),/\/example\/private|private path|aggregatedOutput|fixture output/);
+  const selected=await reader.read(binding,{turnId:'turn',itemId:'command',detail:true});
+  const original=selected.entries[0];
+  if(original?.kind!=='tool')assert.fail('expected detail');
+  assert.equal(original.detail?.input,rows[0]!.item.command);
+  assert.equal(original.detail?.output,'fixture output');
+  const selectedImage=await reader.read(binding,{turnId:'turn',itemId:'image',detail:true});
+  assert.doesNotMatch(JSON.stringify(selectedImage),/\/example\/private/);
+});
+
+test('zero or unusable Item timings do not create an elapsed value, and previews are bounded',()=>{
+  const item={id:'command',type:'commandExecution',command:"printf \""+'一'.repeat(200)+'\"',status:'completed',durationMs:0};
+  const value=mapWorkspaceItem(item,'turn',binding,'now',1000,false,{startedAtMs:1000,completedAtMs:900});
+  if(value?.kind!=='tool')assert.fail('expected a tool');
+  assert.equal(value.durationMs,null);
+  assert.equal(Array.from(value.preview??'').length,111);
+  assert.ok(value.preview?.endsWith('…'));
+  const live=mapWorkspaceEvent('item/completed',{threadId:'thread',turnId:'turn',item,startedAtMs:1000,completedAtMs:1400},binding,'now');
+  assert.equal(live?.kind==='entry'&&live.entry.kind==='tool'&&live.entry.durationMs,400);
+});
+
 test('standard pages span 21 turns and over 100 items without skipping source IDs',async()=>{
   const rows=Array.from({length:21},(_,t)=>Array.from({length:t===20?121:1},(_,i)=>wrap(`turn-${t}`,msg(`${t}-${i}`),1700000000000+t*1000+i))).flat();
   let reads=0;
@@ -237,7 +289,9 @@ test('original detail is advertised only when native tool evidence exists',()=>{
     assert.equal(summary.detailAvailable,true);
     assert.equal(summary.detailReason,null);
     assert.equal('detail' in summary,false);
-    assert.equal(JSON.stringify(summary).includes('private'),false);
+    const {preview,...projected}=summary;
+    assert.equal(JSON.stringify(projected).includes('private'),false);
+    if(item.type==='commandExecution')assert.equal(preview,'private command');
     assert.equal(selected.detailAvailable,true);
     assert.equal(JSON.stringify(selected.detail).includes('private'),true);
   }
