@@ -223,7 +223,8 @@ test("the graphic components on the sample page: named, readable in both palette
       // As the canvas draws it: the same filled round dot in every state, told apart by colour (and named in words with the avatar).
       assert.equal(dot.mark, "dot", `${mode}: ${dot.state} is a dot`);
       assert.ok(!dot.sharp && !dot.turned && !dot.hollow, `${mode}: ${dot.state} is round, upright and filled`);
-      assert.equal(dot.colour, token(mode, { running: "running", waiting: "warning", idle: "idle" }[dot.state]!), `${mode}: ${dot.state} in its own colour`);
+      // The dark dots are the state colours; the light ones a darker step of each, so a dot is not its avatar's colour (tokens.css --presence-*).
+      assert.equal(dot.colour, mode === "light" ? token(mode, `presence-${dot.state}`) : token(mode, { running: "running", waiting: "warning", idle: "idle" }[dot.state]!), `${mode}: ${dot.state} in its own colour`);
     }
     assert.deepEqual([...new Set(shape.presence.map(dot => dot.state))].sort(), ["idle", "running", "waiting"], `${mode}: all three states are on the page`);
     const flagged: { flagged: string[]; others: string[] } = await page.evaluate(`(() => { const radius = el => getComputedStyle(el.lastElementChild).borderTopLeftRadius;

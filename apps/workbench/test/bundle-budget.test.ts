@@ -16,4 +16,7 @@ test("first-load JavaScript stays within the budget", { skip: !existsSync(index)
   const gzip = scripts.reduce((sum, file) => sum + gzipSync(readFileSync(join(workbench, "dist/assets", file))).length, 0);
   assert.ok(gzip <= budget.initialJsGzipBytes,
     `First-load JS is ${gzip} bytes gzip (budget ${budget.initialJsGzipBytes}). Load the new code on demand, or raise the budget with a reason.`);
+  // A budget far above the size would let the entry grow unnoticed: it keeps a margin of at most 2 KB (CI reads about 250 bytes more than a local build).
+  assert.ok(budget.initialJsGzipBytes - gzip <= 2048,
+    `First-load JS is ${gzip} bytes gzip, ${budget.initialJsGzipBytes - gzip} under the budget: lower the budget to within 2 KB of the size.`);
 });

@@ -31,7 +31,7 @@ export interface PanelObject {
 interface PanelState { open: boolean }
 /** What the column draws: whether it is shown and its width in px. */
 interface ShownState { open: boolean; width: number }
-type Store = Pick<Storage, "getItem" | "setItem">;
+type Store = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 
 export function clampWidth(value: number): number {
   return Math.min(panelWidth.max, Math.max(panelWidth.min, Math.round(value)));
@@ -39,14 +39,31 @@ export function clampWidth(value: number): number {
 
 /** Per-space memory of open/closed. Wide screens start open, narrower ones closed; 今天 (kept under `overview`: the page itself and the pages opened from its rows, app/shell/AppShell.tsx) starts closed at every width (its first screen is the day, docs/frontend/pages/overview.md), and a reader's own choice is kept as everywhere. */
 export function readPanelState(store: Store | null, space: Space, wide: boolean): PanelState {
+  migrateFirstVersion(store, space);
   try {
     const saved = JSON.parse(store?.getItem(openKey(space)) ?? "null") as Partial<PanelState> | null;
     if (saved && typeof saved.open === "boolean") return { open: saved.open };
   } catch { /* fall back to defaults */ }
   return { open: wide && space !== "overview" };
 }
-/** The first version kept a width beside open/closed under `evoloop:panel:{space}`; this one keeps only open/closed, so the old entry is not read. */
 const openKey = (space: Space) => `evoloop:panel-v2:${space}`;
+/**
+ * The first version kept open/closed and a width per space under `evoloop:panel:{space}`. A reader who had closed the column in a space would
+ * otherwise see it open again once, and the old entry would stay in the browser: its open/closed is carried over once (unless the new entry
+ * already holds a choice) and the old entry is removed. Its width is not carried: widths are now kept per page (统筹安排 and an agent's page
+ * share 团队 but not a width), and the page's own default is the better start. Storage that refuses is left as it is.
+ */
+function migrateFirstVersion(store: Store | null, space: Space): void {
+  const oldKey = `evoloop:panel:${space}`;
+  try {
+    const old = store?.getItem(oldKey);
+    if (old == null || !store) return;
+    let saved: Partial<PanelState> | null = null;
+    try { saved = JSON.parse(old) as Partial<PanelState> | null; } catch { /* unreadable: only removed */ }
+    if (saved && typeof saved.open === "boolean" && store.getItem(openKey(space)) == null) store.setItem(openKey(space), JSON.stringify({ open: saved.open }));
+    store.removeItem?.(oldKey);
+  } catch { /* storage refused: nothing is carried, nothing is lost */ }
+}
 
 /**
  * The page a dragged width belongs to (audit 〇-2): one space holds pages drawn at different widths (统筹安排 300, an agent's page 340), so a
