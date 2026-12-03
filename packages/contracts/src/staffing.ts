@@ -14,6 +14,12 @@ export const staffingExceptionSchema = z.string().trim().min(1).max(4000);
 export type StaffingLayer = "system" | "business";
 export type StaffingBlockerCode = "TRIAL_REVIEW_OVERDUE" | "LAST_ADDITION_UNPROVEN";
 
+export const staffingReadLimitCode = "STAFFING_CHECK_LIMIT_EXCEEDED";
+export type StaffingBypassCode = StaffingBlockerCode | typeof staffingReadLimitCode;
+
+/** The HTTP read includes the coordinator's current configuration for this project. */
+export interface StaffingCheckResponse extends StaffingCheck { gateEnabled: boolean }
+
 export interface StaffingRoleFact {
   roleId: string; title: string; roleClass: StaffingLayer | null; state: RoleState; reviewAtUtc: string; trialStartedAtUtc: string | null;
 }

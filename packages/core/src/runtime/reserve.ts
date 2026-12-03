@@ -1,5 +1,6 @@
 import { mayAccessSession, type AppliedResult, type BasisSet, type Command, type Principal, type RuntimeRecordEvent, type RuntimeRunRecord, type RuntimeSessionRecord, type TaskRevision } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
+import { staffingReadLimitCode, type StaffingBypassCode } from "@evoloop/contracts/staffing";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { Transaction } from "@evoloop/contracts/ports";
 import { validateDispatchBasis } from "./basis.js";
@@ -14,6 +15,8 @@ import { assertRunReserveAvailable, taskDispatchConflict } from "../task-dispatc
 type ReserveCommand = Extract<Command, { type: "runtime.session.reserve" | "runtime.session.close" | "runtime.run.reserve" | "runtime.run.interrupt" | "runtime.run.stop" | "runtime.run.abandonReadOnly" | "runtime.handoff.record" }>;
 type Effect = { kind: string; entityId: string; version: number };
 export interface ReserveContext {
+  /** Server-observed exceptions, separate from the journalled command for replay. */
+  bypassedStaffingChecks?: readonly StaffingBypassCode[];
   tx: Transaction;
   command: ReserveCommand;
   principal: Principal;
@@ -39,7 +42,7 @@ const requireSessionScope = (principal: Principal, projectId: string, sessionId:
     throw new DomainError("FORBIDDEN", "This identity is not granted access to that Session");
 };
 
-export async function reserveRuntime({ tx, command, principal, now, nextId, hash, queueClaim, runtimeProvider, runtimeProviders }: ReserveContext): Promise<{ result: AppliedResult; effects: Effect[] }> {
+export async function reserveRuntime({ tx, command, principal, now, nextId, hash, queueClaim, runtimeProvider, runtimeProviders, bypassedStaffingChecks = [] }: ReserveContext): Promise<{ result: AppliedResult; effects: Effect[] }> {
   if (command.type === "runtime.handoff.record") {
     const run = required(await tx.getRuntimeRun(command.runId), "runtime run");
     requireSessionScope(principal, command.projectId, run.sessionId);
@@ -133,9 +136,14 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
       actorId: principal.actorId, createdAt: now, updatedAt: now,
       ...(provider !== "codex" ? { runtimeProvider: provider } : {}),
     };
+    let detail = "Session reserved before external creation";
+    if (command.staffingException && bypassedStaffingChecks.length) {
+      const bypass = bypassedStaffingChecks.includes(staffingReadLimitCode) ? "staffing check incomplete; allowed by exception" : "staffing exception";
+      detail += `; ${bypass} (${bypassedStaffingChecks.join(", ")}): ${command.staffingException}`;
+    }
     await tx.insertRuntimeSession(session);
     await tx.appendRuntimeEvent(event(command.projectId, nextId(), null, session.id, "session.reserved",
-      command.staffingException ? `Session reserved before external creation; staffing exception: ${command.staffingException}` : "Session reserved before external creation",
+      detail,
       null, principal.actorId, now));
     const effects: Effect[] = [{ kind: "runtime.session.reserved", entityId: session.id, version: 1 }];
     if (resolved.bound) effects.push({ kind: "role.runtime", entityId: resolved.bound.roleId, version: resolved.bound.revision });

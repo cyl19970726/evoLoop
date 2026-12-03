@@ -3,7 +3,7 @@
 // the same records the 分工检查 page and CLI show, so what a person reads and what the door does cannot differ. Nothing is written here.
 import type { Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { StaffingCheck } from "@evoloop/contracts/staffing";
+import { staffingReadLimitCode, type StaffingBypassCode, type StaffingCheck } from "@evoloop/contracts/staffing";
 import { staffingRefusal } from "@evoloop/core/staffing";
 
 export interface StaffingConfiguration { enabled: boolean; projectIds: string[]; idleDays: number }
@@ -15,22 +15,40 @@ export interface StaffingGateDeps {
   dynamicSessionIds(projectId: string): Promise<string[]>;
 }
 
+const gateEnabled = (configuration: StaffingConfiguration | undefined, projectId: string) =>
+  configuration?.enabled === true && configuration.projectIds.includes(projectId);
+
+const factOptions = (configuration: StaffingConfiguration | undefined, excludeSessionIds: string[]) =>
+  ({ ...(configuration ? { idleDays: configuration.idleDays } : {}), excludeSessionIds });
+
 /** What every staffing read passes to the check: the configured idle threshold and the Sessions left out. */
 export const staffingReadOptions = (deps: Pick<StaffingGateDeps, "configuration" | "dynamicSessionIds">) => async (projectId: string) => {
   const configuration = await deps.configuration();
-  return { ...(configuration ? { idleDays: configuration.idleDays } : {}), excludeSessionIds: await deps.dynamicSessionIds(projectId) };
+  return { gateEnabled: gateEnabled(configuration, projectId), ...factOptions(configuration, await deps.dynamicSessionIds(projectId)) };
 };
 
 /**
- * Throws the refusal for this reservation, or returns when it may go on. Off unless the project is listed in an enabled staffing section: then nothing
- * else is read. `isReplay` says whether this operation was already journalled; a replay was judged when it was first made and is not judged again.
+ * Returns the codes actually bypassed by this reservation, or throws the refusal. A disabled gate does no further reads.
+ * A journalled operation already has its original decision and event.
  */
 export async function assertStaffingAllows(deps: StaffingGateDeps, principal: Principal,
-  command: { projectId: string; roleId: string; staffingException?: string | undefined }, isReplay?: () => Promise<boolean>): Promise<void> {
+  command: { projectId: string; roleId: string; staffingException?: string | undefined }, isReplay?: () => Promise<boolean>): Promise<StaffingBypassCode[]> {
   const configuration = await deps.configuration();
-  if (!configuration?.enabled || !configuration.projectIds.includes(command.projectId)) return;
-  if (await isReplay?.()) return;
-  const check = await deps.check(principal, command.projectId, await staffingReadOptions(deps)(command.projectId));
-  const refusal = staffingRefusal(check, command.roleId, command.staffingException);
-  if (refusal) throw new DomainError(refusal.code, refusal.message);
+  if (!gateEnabled(configuration, command.projectId)) return [];
+  if (await isReplay?.()) return [];
+
+  const options = factOptions(configuration, await deps.dynamicSessionIds(command.projectId));
+  let check: StaffingCheck;
+  try {
+    check = await deps.check(principal, command.projectId, options);
+  } catch (error) {
+    if (error instanceof DomainError && error.code === staffingReadLimitCode && command.staffingException?.trim())
+      return [staffingReadLimitCode];
+    throw error;
+  }
+
+  const refusal = staffingRefusal(check, command.roleId);
+  if (!refusal) return [];
+  if (command.staffingException?.trim()) return check.blockers.map(blocker => blocker.code);
+  throw new DomainError(refusal.code, refusal.message);
 }

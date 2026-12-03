@@ -79,10 +79,14 @@ test("a due trial blocks a business Session, becomes one review Task, and stops 
 
   // A business Session added with a written exception keeps the reason in its reservation event, and is then the unproven last addition.
   const sessionId = randomUUID();
-  await applied({ type: "runtime.session.reserve", sessionId, roleId: dev, cwd: "/tmp/evoloop-staffing", authorizationScope: "project", model: "gpt-6",
-    sandbox: "danger-full-access", approvalPolicy: "never", staffingException: "起步配置：先放一个开发" });
+  const reservation = { projectId, operationId: randomUUID(), type: "runtime.session.reserve" as const, sessionId, roleId: dev, cwd: "/tmp/evoloop-staffing", authorizationScope: "project", model: "gpt-6",
+    sandbox: "danger-full-access" as const, approvalPolicy: "never" as const, staffingException: "起步配置：先放一个开发" };
+  const bypassed = await assertStaffingAllows(gate, decider, reservation);
+  const reserved = await workflow.execute(decider, reservation, bypassed);
+  assert.equal(reserved.status, "applied");
+  assert.deepEqual(await workflow.execute(decider, reservation), reserved, "replay returns the original result without judging the gate again");
   assert.deepEqual((await pool.query("SELECT kind,detail FROM runtime_record_event WHERE project_id=$1 AND session_id=$2", [projectId, sessionId])).rows,
-    [{ kind: "session.reserved", detail: "Session reserved before external creation; staffing exception: 起步配置：先放一个开发" }]);
+    [{ kind: "session.reserved", detail: "Session reserved before external creation; staffing exception (TRIAL_REVIEW_OVERDUE): 起步配置：先放一个开发" }]);
   const second = await workflow.getStaffingCheck(decider, projectId);
   assert.equal(second.lastAddition?.sessionId, sessionId);
   assert.equal(second.lastAddition?.proven, false);
