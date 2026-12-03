@@ -58,9 +58,9 @@ export function flagsFor(row, thresholds = DEFAULT_THRESHOLDS) {
   if (overdue.length)
     flags.push({ code: "TRIAL_OVERDUE", message: `试行到期未回看：${overdue.map(role => `${role.title}（${role.reviewAt.slice(0, 10)}）`).join("、")}` });
   if (row.sessions.neverRan.length)
-    flags.push({ code: "NEVER_RAN", message: `就绪但从未跑过 Run：${row.sessions.neverRan.map(item => item.name).join("、")}` });
+    flags.push({ code: "NEVER_RAN", message: `就绪但从未跑过 Run，也没有处理过消息：${row.sessions.neverRan.map(item => item.name).join("、")}` });
   if (row.sessions.idle.length)
-    flags.push({ code: "IDLE", message: `连续 ${thresholds.idleDays} 天以上没有 Run，建议收回或合并：${row.sessions.idle.map(item => `${item.name}（${item.idleDays} 天）`).join("、")}` });
+    flags.push({ code: "IDLE", message: `连续 ${thresholds.idleDays} 天以上没有 Run，也没有处理消息，建议收回或合并：${row.sessions.idle.map(item => `${item.name}（${item.idleDays} 天）`).join("、")}` });
   if (row.observed >= thresholds.reworkMinObserved && row.rejectRate !== null && row.rejectRate >= thresholds.reworkRate)
     flags.push({ code: "REWORK", message: `打回率 ${Math.round(row.rejectRate * 100)}%（${row.rejected}/${row.observed}），先查方法和输入，不先加人` });
   return flags;
@@ -93,6 +93,21 @@ export function buildLedger({ projectId, period, data, map = {}, thresholds = DE
       runTotals.set(sessionId, { count: runs.length, lastRunAt: runs.reduce((latest, run) => Math.max(latest, ms(run.updated_at) ?? ms(run.created_at) ?? 0), 0) || null });
   }
 
+  // 消息轮次：Leader 的工作主要在这里，不走 Run。它和 Run 一起算占用、算有没有开工，但不算交付。
+  const turnsBySession = new Map();
+  for (const turn of data.turns ?? []) {
+    if (!sessionDuty.has(turn.session_id) || ms(turn.started_at) >= periodEnd) continue;
+    if (!turnsBySession.has(turn.session_id)) turnsBySession.set(turn.session_id, []);
+    turnsBySession.get(turn.session_id).push(turn);
+  }
+  const turnTotals = new Map();
+  if (data.turnTotals) {
+    for (const total of data.turnTotals) turnTotals.set(total.session_id, { count: Number(total.total_turns ?? 0), lastTurnAt: ms(total.last_turn_at) });
+  } else {
+    for (const [sessionId, turns] of turnsBySession)
+      turnTotals.set(sessionId, { count: turns.length, lastTurnAt: turns.reduce((latest, turn) => Math.max(latest, ms(turn.updated_at) ?? ms(turn.started_at) ?? 0), 0) || null });
+  }
+
   const observationsByDelivery = new Map();
   for (const observation of data.observations ?? []) {
     if (!observation.delivery_id) continue;
@@ -113,8 +128,9 @@ export function buildLedger({ projectId, period, data, map = {}, thresholds = DE
   const rows = new Map();
   const rowFor = duty => {
     if (!rows.has(duty)) rows.set(duty, {
-      duty, sessions: { existed: 0, ready: 0, active: 0, neverRan: [], idle: [] }, runs: 0, taskIds: new Set(),
-      runSeconds: 0, availableSeconds: 0, deliveries: 0, observed: 0, accepted: 0, rejected: 0, pending: 0,
+      duty, sessions: { existed: 0, ready: 0, active: 0, neverRan: [], idle: [] }, runs: 0, taskIds: new Set(), turns: 0,
+      runSeconds: 0, busySeconds: 0, availableSeconds: 0, deliveries: 0, observed: 0, accepted: 0, rejected: 0, pending: 0,
+      reviews: { total: 0, used: 0, notUsed: 0, failed: 0 },
       cost: { usd: 0, known: false, partialSessions: [], unreportedSessions: [] }, lastRunAt: null, roles: [],
     });
     return rows.get(duty);
@@ -131,14 +147,22 @@ export function buildLedger({ projectId, period, data, map = {}, thresholds = DE
     if (periodRuns.length) row.sessions.active += 1;
     row.runs += periodRuns.length;
     for (const run of periodRuns) if (run.task_id) row.taskIds.add(run.task_id);
-    row.runSeconds += overlapSeconds({ start: period.start, end: period.end }, runs.map(run => ({ start: run.created_at, end: run.updated_at })));
+    const turns = turnsBySession.get(session.session_id) ?? [];
+    row.turns += turns.filter(turn => inPeriod(turn.started_at)).length;
+    const runIntervals = runs.map(run => ({ start: run.created_at, end: run.updated_at }));
+    const window = { start: period.start, end: period.end };
+    row.runSeconds += overlapSeconds(window, runIntervals);
+    row.busySeconds += overlapSeconds(window, [...runIntervals, ...turns.map(turn => ({ start: turn.started_at, end: turn.updated_at }))]);
     const totals = runTotals.get(session.session_id) ?? { count: 0, lastRunAt: null };
+    const turnTotal = turnTotals.get(session.session_id) ?? { count: 0, lastTurnAt: null };
     const lastRunAt = totals.lastRunAt;
     if (lastRunAt && (row.lastRunAt === null || lastRunAt > row.lastRunAt)) row.lastRunAt = lastRunAt;
-    if (ready && !totals.count) row.sessions.neverRan.push({ sessionId: session.session_id, name: label(session) });
-    else if (ready && lastRunAt) {
-      const idleDays = Math.floor((periodEnd - Math.min(lastRunAt, periodEnd)) / DAY_MS);
-      if (idleDays >= thresholds.idleDays) row.sessions.idle.push({ sessionId: session.session_id, name: label(session), lastRunAt: new Date(lastRunAt).toISOString(), idleDays });
+    // 开没开工、闲了几天，看 Run 和消息轮次里较晚的一次；只看 Run 会把天天处理消息的 Leader 报成从未开工。
+    const lastActiveAt = Math.max(lastRunAt ?? 0, turnTotal.lastTurnAt ?? 0) || null;
+    if (ready && !totals.count && !turnTotal.count) row.sessions.neverRan.push({ sessionId: session.session_id, name: label(session) });
+    else if (ready && lastActiveAt) {
+      const idleDays = Math.floor((periodEnd - Math.min(lastActiveAt, periodEnd)) / DAY_MS);
+      if (idleDays >= thresholds.idleDays) row.sessions.idle.push({ sessionId: session.session_id, name: label(session), lastActiveAt: new Date(lastActiveAt).toISOString(), idleDays });
     }
     const cost = costBySession.get(session.session_id);
     const recorded = cost && (cost.usd > 0 || cost.complete);
@@ -161,6 +185,16 @@ export function buildLedger({ projectId, period, data, map = {}, thresholds = DE
     if (results.has("notUsed") || results.has("failed")) row.rejected += 1;
   }
 
+  // 验收观察：经验收安排转给某个 Session 的验收，观察经安排归到那个 Session；业务身份直接登记的观察没有 Session，不在这里。
+  for (const review of dedupe(data.reviews ?? [], "observation_id")) {
+    if (review.created_at !== undefined && !inPeriod(review.created_at)) continue;
+    const duty = sessionDuty.get(review.session_id);
+    if (!duty) continue;
+    const reviews = rowFor(duty).reviews;
+    reviews.total += 1;
+    if (review.result in reviews) reviews[review.result] += 1;
+  }
+
   const roles = dedupe(data.roles ?? [], "role_id");
   for (const role of roles) {
     const reviewAt = role.review_at_utc ? new Date(role.review_at_utc).toISOString() : null;
@@ -175,11 +209,12 @@ export function buildLedger({ projectId, period, data, map = {}, thresholds = DE
 
   const duties = [...rows.values()].map(row => {
     const out = {
-      duty: row.duty, sessions: row.sessions, runs: row.runs, tasks: row.taskIds.size,
+      duty: row.duty, sessions: row.sessions, runs: row.runs, tasks: row.taskIds.size, turns: row.turns,
       runHours: round(row.runSeconds / 3600, 1),
-      busyShare: row.availableSeconds > 0 ? round(row.runSeconds / row.availableSeconds, 3) : null,
+      busyShare: row.availableSeconds > 0 ? round(row.busySeconds / row.availableSeconds, 3) : null,
       deliveries: row.deliveries, observed: row.observed, accepted: row.accepted, rejected: row.rejected, pending: row.pending,
       rejectRate: row.observed ? round(row.rejected / row.observed, 3) : null,
+      reviews: row.reviews,
       cost: { usd: row.cost.known ? round(row.cost.usd, 2) : null, partialSessions: row.cost.partialSessions, unreportedSessions: row.cost.unreportedSessions },
       costPerAccepted: row.cost.known && row.accepted && !row.cost.partialSessions.length && !row.cost.unreportedSessions.length
         ? round(row.cost.usd / row.accepted, 2) : null,
@@ -189,7 +224,7 @@ export function buildLedger({ projectId, period, data, map = {}, thresholds = DE
     };
     out.flags = flagsFor(out, thresholds);
     return out;
-  }).filter(row => row.sessions.ready > 0 || row.runs > 0 || row.deliveries > 0 || row.flags.length > 0)
+  }).filter(row => row.sessions.ready > 0 || row.runs > 0 || row.turns > 0 || row.deliveries > 0 || row.reviews.total > 0 || row.flags.length > 0)
     .sort((left, right) => right.runs - left.runs || left.duty.localeCompare(right.duty, "zh"));
 
   const sum = key => duties.reduce((total, row) => total + row[key], 0);
@@ -200,7 +235,8 @@ export function buildLedger({ projectId, period, data, map = {}, thresholds = DE
     totals: {
       duties: duties.length, sessionsReady: duties.reduce((total, row) => total + row.sessions.ready, 0),
       sessionsActive: duties.reduce((total, row) => total + row.sessions.active, 0),
-      runs: sum("runs"), deliveries: sum("deliveries"), observed: sum("observed"), accepted: sum("accepted"), rejected: sum("rejected"),
+      runs: sum("runs"), turns: sum("turns"), deliveries: sum("deliveries"), observed: sum("observed"), accepted: sum("accepted"), rejected: sum("rejected"),
+      reviews: duties.reduce((total, row) => total + row.reviews.total, 0),
       costUsd: knownCost.length ? round(knownCost.reduce((total, row) => total + row.cost.usd, 0), 2) : null,
       unattributedDeliveries,
       rolesOverdue: dedupe(duties.flatMap(row => row.roles.filter(role => role.overdue)), "roleId").length,
@@ -218,11 +254,11 @@ export function renderMarkdown(ledger) {
   const last = ledger.period.dates.at(-1) ?? "?";
   const lines = [`# 分工账（${first}${last === first ? "" : ` 至 ${last}`}）`, ""];
   lines.push(`时区：${ledger.timezone}；生成时间：${ledger.generatedAt}；项目：\`${ledger.projectId}\`；只读：是。`, "");
-  lines.push(`合计：${ledger.totals.duties} 个职责，就绪会话 ${ledger.totals.sessionsReady} 个，这段时间跑过 Run 的会话 ${ledger.totals.sessionsActive} 个；Run ${ledger.totals.runs} 个，交付 ${ledger.totals.deliveries} 份（被接受 ${ledger.totals.accepted}，打回 ${ledger.totals.rejected}）；已记花费 ${money(ledger.totals.costUsd)} 美元；到期未回看的试行 Role ${ledger.totals.rolesOverdue} 个。`, "");
-  lines.push("| 职责 | 就绪会话 | 跑过的 | Run | 任务 | 交付 | 被接受 | 打回 | 打回率 | 忙碌占比 | 距上次 Run | 花费（美元） | 每件被接受 |");
-  lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+  lines.push(`合计：${ledger.totals.duties} 个职责，就绪会话 ${ledger.totals.sessionsReady} 个，这段时间跑过 Run 的会话 ${ledger.totals.sessionsActive} 个；Run ${ledger.totals.runs} 个，消息轮次 ${ledger.totals.turns} 个，交付 ${ledger.totals.deliveries} 份（被接受 ${ledger.totals.accepted}，打回 ${ledger.totals.rejected}），经验收安排的验收观察 ${ledger.totals.reviews} 条；已记花费 ${money(ledger.totals.costUsd)} 美元；到期未回看的试行 Role ${ledger.totals.rolesOverdue} 个。`, "");
+  lines.push("| 职责 | 就绪会话 | 跑过的 | Run | 任务 | 消息轮次 | 交付 | 被接受 | 打回 | 打回率 | 验收观察 | 忙碌占比 | 距上次 Run | 花费（美元） | 每件被接受 |");
+  lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const row of ledger.duties)
-    lines.push(`| ${row.duty} | ${row.sessions.ready} | ${row.sessions.active} | ${row.runs} | ${row.tasks} | ${row.deliveries} | ${row.accepted} | ${row.rejected} | ${percent(row.rejectRate)} | ${percent(row.busyShare)} | ${row.idleDays === null ? "从未" : `${row.idleDays} 天`} | ${money(row.cost.usd)}${row.cost.partialSessions.length || row.cost.unreportedSessions.length ? "＊" : ""} | ${money(row.costPerAccepted)} |`);
+    lines.push(`| ${row.duty} | ${row.sessions.ready} | ${row.sessions.active} | ${row.runs} | ${row.tasks} | ${row.turns} | ${row.deliveries} | ${row.accepted} | ${row.rejected} | ${percent(row.rejectRate)} | ${row.reviews.total} | ${percent(row.busyShare)} | ${row.idleDays === null ? "从未" : `${row.idleDays} 天`} | ${money(row.cost.usd)}${row.cost.partialSessions.length || row.cost.unreportedSessions.length ? "＊" : ""} | ${money(row.costPerAccepted)} |`);
   lines.push("", "## 需要处理", "");
   const flagged = ledger.duties.filter(row => row.flags.length);
   if (!flagged.length) lines.push("没有越线的项。");
@@ -239,11 +275,12 @@ export function renderMarkdown(ledger) {
   }
   lines.push("", "## 口径", "");
   lines.push("- 职责按会话显示名“职责 · 实例”归类，没有显示名的按 Role 标题去掉运行时括号归类；可用 `--duty-map` 指定。");
-  lines.push("- 就绪会话是读取时仍为就绪状态的会话；忙碌占比是 Run 时长除以会话在这段时间里存在的时长，是近似值。");
+  lines.push("- 就绪会话是读取时仍为就绪状态的会话；忙碌占比是 Run 和消息轮次的时长（重叠只算一次）除以会话在这段时间里存在的时长，是近似值。");
   lines.push("- 被接受指交付有一条“已使用”的观察；打回指有“未使用”或“失败”的观察；打回率的分母是已有观察的交付。");
-  lines.push("- 这张表按 Run 和交付计产出。主要产出是观察的职责（如验收）和不走 Run 的工作（如 Leader 的消息轮次）会被低估。");
-  lines.push("- 花费是账本里已记到的下限。带＊的职责有会话只记了一部分（费用只含 Run，或有记账没有报费用）或运行时不报费用，这时不算每件被接受的花费。");
-  lines.push(`- 越线规则是初值：连续 ${ledger.thresholds.idleDays} 天没有 Run；打回率不低于 ${Math.round(ledger.thresholds.reworkRate * 100)}% 且已有观察的交付不少于 ${ledger.thresholds.reworkMinObserved} 份。它们只提示该看哪里，不代替判断。`);
+  lines.push("- 验收观察是这段时间里经验收安排转给该职责的会话、由它登记的观察，不论结论。业务身份直接登记、没有经过验收安排的观察库里对不上会话，不计。");
+  lines.push("- 交付只按 Run 计。消息轮次只计次数和时长，看不出每一轮的产出，所以 Leader 这类主要靠消息工作的职责，产出仍会被低估。");
+  lines.push("- 花费是账本里已记到的下限，日期按用量记账的时区切分。带＊的职责有会话只记了一部分（费用只含 Run，或有记账没有报费用）或运行时不报费用，这时不算每件被接受的花费。");
+  lines.push(`- 越线规则是初值：连续 ${ledger.thresholds.idleDays} 天既没有 Run 也没有消息轮次；打回率不低于 ${Math.round(ledger.thresholds.reworkRate * 100)}% 且已有观察的交付不少于 ${ledger.thresholds.reworkMinObserved} 份。它们只提示该看哪里，不代替判断。`);
   if (ledger.totals.unattributedDeliveries) lines.push(`- 另有 ${ledger.totals.unattributedDeliveries} 份交付没有对应的 Run，没有计入任何职责。`);
   return `${lines.join("\n")}\n`;
 }
@@ -251,7 +288,7 @@ export function renderMarkdown(ledger) {
 export function renderText(ledger) {
   const lines = [`分工账 ${ledger.period.dates[0] ?? "?"}..${ledger.period.dates.at(-1) ?? "?"} (${ledger.timezone})`];
   for (const row of ledger.duties)
-    lines.push(`${row.duty}: 就绪 ${row.sessions.ready}，Run ${row.runs}，交付 ${row.deliveries}（接受 ${row.accepted}／打回 ${row.rejected}），忙碌 ${percent(row.busyShare)}，花费 ${money(row.cost.usd)}${row.flags.length ? `；${row.flags.map(flag => flag.code).join(",")}` : ""}`);
+    lines.push(`${row.duty}: 就绪 ${row.sessions.ready}，Run ${row.runs}，消息 ${row.turns}，交付 ${row.deliveries}（接受 ${row.accepted}／打回 ${row.rejected}），验收观察 ${row.reviews.total}，忙碌 ${percent(row.busyShare)}，花费 ${money(row.cost.usd)}${row.flags.length ? `；${row.flags.map(flag => flag.code).join(",")}` : ""}`);
   return `${lines.join("\n")}\n`;
 }
 
@@ -283,6 +320,14 @@ export const LEDGER_QUERIES = {
     WHERE o.project_id=$1 AND d.created_at >= $2 AND d.created_at < $3` },
   usage: { params: "days", sql: `SELECT session_id,day::text AS day,cost_usd,cost_reported,cost_scope FROM session_usage_daily
     WHERE project_id=$1 AND day >= $2::date AND day <= $3::date` },
+  turns: { params: "range", sql: `SELECT session_id,started_at,updated_at FROM session_message_processing
+    WHERE project_id=$1 AND started_at < $3 AND updated_at >= $2 ORDER BY started_at` },
+  turnTotals: { params: "until", sql: `SELECT session_id,count(*)::int AS total_turns,max(updated_at) AS last_turn_at FROM session_message_processing
+    WHERE project_id=$1 AND started_at < $2 GROUP BY session_id` },
+  reviews: { params: "range", sql: `SELECT o.observation_id,o.result,o.created_at,a.session_id FROM task_acceptance_observation_link l
+    JOIN task_acceptance_relay a ON a.project_id=l.project_id AND a.relay_id=l.relay_id
+    JOIN consumer_observation o ON o.project_id=l.project_id AND o.observation_id=l.observation_id
+    WHERE l.project_id=$1 AND a.session_id IS NOT NULL AND o.created_at >= $2 AND o.created_at < $3` },
 };
 
 export async function collectLedgerData(databaseUrl, projectId, period) {

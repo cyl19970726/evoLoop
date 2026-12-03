@@ -153,7 +153,7 @@ test("an explicit duty map overrides the naming convention", () => {
 test("the markdown ledger has one row per duty, the flags and the definitions", () => {
   const markdown = renderMarkdown(ledgerOf());
   assert.match(markdown, /^# 分工账（2026-11-17 至 2026-11-23）/);
-  assert.match(markdown, /\| 功能开发 \| 2 \| 1 \| 3 \| 3 \| 3 \| 1 \| 1 \| 50% \| 4% \| 1 天 \| 20\.00 \| 20\.00 \|/);
+  assert.match(markdown, /\| 功能开发 \| 2 \| 1 \| 3 \| 3 \| 0 \| 3 \| 1 \| 1 \| 50% \| 0 \| 4% \| 1 天 \| 20\.00 \| 20\.00 \|/);
   assert.match(markdown, /\*\*方案审阅\*\*：连续 3 天以上没有 Run/);
   assert.match(markdown, /\*\*方案审阅\*\*：只记了一部分：方案审阅 · GPT。/);
   assert.match(markdown, /\*\*验收\*\*：运行时没有报费用：验收 · GPT 1。/);
@@ -192,9 +192,56 @@ test("a delivery is attributed through its own session when its run lies before 
   assert.deepEqual([qa.deliveries, qa.accepted, qa.rejected], [2, 1, 1]);
 });
 
+test("a Leader that only handles messages is not reported as never ran or idle, and its turns are busy time", () => {
+  const leader = () => {
+    const data = fixture();
+    data.sessions.push(session("leader-1", { role_id: "role-leader", role_title: "统筹（Claude）", display_name: "统筹 · Claude" }));
+    data.roles.push({ role_id: "role-leader", state: "active", review_at_utc: null, title: "统筹（Claude）", role_class: "system", reviewed: false });
+    return data;
+  };
+  const silent = row(buildLedger({ projectId: "project-1", period: PERIOD, data: leader() }), "统筹");
+  assert.deepEqual(silent.flags.map(flag => flag.code), ["NEVER_RAN"]);
+
+  const data = leader();
+  data.turns = [
+    { session_id: "leader-1", started_at: "2026-11-17T01:00:00Z", updated_at: "2026-11-17T01:30:00Z" },
+    { session_id: "leader-1", started_at: "2026-11-23T10:00:00Z", updated_at: "2026-11-23T11:00:00Z" },
+    // the review session ran on 11-18 only; a message turn on 11-22 means it was not idle for three days
+    { session_id: "review-1", started_at: "2026-11-22T00:00:00Z", updated_at: "2026-11-22T00:10:00Z" },
+    // started after the period: neither counted nor busy
+    { session_id: "leader-1", started_at: "2026-11-24T00:00:00Z", updated_at: "2026-11-24T01:00:00Z" },
+  ];
+  const ledger = buildLedger({ projectId: "project-1", period: PERIOD, data });
+  const lead = row(ledger, "统筹");
+  assert.deepEqual(lead.flags, []);
+  assert.equal(lead.turns, 2);
+  assert.equal(lead.runs, 0);
+  assert.equal(lead.busyShare, 0.009); // 1.5 h of 168 h
+  assert.deepEqual(row(ledger, "方案审阅").flags.map(flag => flag.code), []);
+  assert.equal(row(ledger, "方案审阅").runHours, 1);
+  assert.equal(ledger.totals.turns, 3);
+});
+
+test("acceptance observations made through an arrangement count for the session it was sent to", () => {
+  const data = fixture();
+  data.reviews = [
+    { observation_id: "o1", result: "used", session_id: "qa-1", created_at: "2026-11-22T07:00:00Z" },
+    { observation_id: "o1", result: "used", session_id: "qa-1", created_at: "2026-11-22T07:00:00Z" },
+    { observation_id: "o2", result: "notUsed", session_id: "qa-1", created_at: "2026-11-21T07:00:00Z" },
+    { observation_id: "o3", result: "used", session_id: "qa-1", created_at: "2026-11-10T07:00:00Z" },
+  ];
+  const ledger = buildLedger({ projectId: "project-1", period: PERIOD, data });
+  assert.deepEqual(row(ledger, "验收").reviews, { total: 2, used: 1, notUsed: 1, failed: 0 });
+  assert.equal(row(ledger, "功能开发").reviews.total, 0);
+  assert.equal(ledger.totals.reviews, 2);
+  // the deliveries the acceptance session judged still belong to the duty that made them
+  assert.equal(row(ledger, "验收").deliveries, 1);
+  assert.match(renderMarkdown(ledger), /\| 验收 \| 1 \| 1 \| 1 \| 1 \| 0 \| 1 \| 1 \| 0 \| 0% \| 2 \|/);
+});
+
 test("every ledger query passes the read-only guard and reads only the period where it can", () => {
   for (const { sql } of Object.values(LEDGER_QUERIES)) assert.doesNotThrow(() => assertReadOnlySql(sql));
-  for (const key of ["runs", "deliveries", "observations"]) assert.equal(LEDGER_QUERIES[key].params, "range");
-  assert.equal(LEDGER_QUERIES.runTotals.params, "until");
+  for (const key of ["runs", "deliveries", "observations", "turns", "reviews"]) assert.equal(LEDGER_QUERIES[key].params, "range");
+  for (const key of ["runTotals", "turnTotals"]) assert.equal(LEDGER_QUERIES[key].params, "until");
   assert.equal(LEDGER_QUERIES.usage.params, "days");
 });
