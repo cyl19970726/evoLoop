@@ -14,7 +14,8 @@ import { loadIntegrations } from "../src/configuration.js";
 import type { RuntimeRunner } from "../src/runtime/runner.js";
 import { buildServer } from "../src/server.js";
 import { assertStaffingAllows, staffingReadOptions, type StaffingGateDeps } from "../src/staffing/gate.js";
-import { reviewTaskCommand, reviewTaskIds, TrialReviewPump, type ReviewTaskGrant } from "../src/staffing/review-pump.js";
+import { reviewGrants, reviewTaskCommand, reviewTaskExists, reviewTaskIds, TrialReviewPump, type ReviewTaskGrant } from "../src/staffing/review-pump.js";
+import { DomainError } from "@evoloop/contracts/ports";
 import { registerWorkManagementRoutes } from "../src/work-management/routes.js";
 
 const projectId = randomUUID(), otherProject = randomUUID();
@@ -45,8 +46,17 @@ test("the door refuses a business Session while the check has blockers, and lets
 
 test("the door is off without a staffing section, when disabled, and for a project the section does not list", async () => {
   const never: StaffingGateDeps["check"] = async () => { throw new Error("the check must not be read while the door is off"); };
+  const replay = async () => { throw new Error("the journal must not be read while the door is off"); };
   for (const configuration of [undefined, { enabled: false, projectIds: [projectId], idleDays: 3 }, { enabled: true, projectIds: [otherProject], idleDays: 3 }])
-    await assertStaffingAllows({ ...deps(blocked), configuration: async () => configuration, check: never }, reviewer, { projectId, roleId: devRole });
+    await assertStaffingAllows({ ...deps(blocked), configuration: async () => configuration, check: never }, reviewer, { projectId, roleId: devRole }, replay);
+  // On, a journalled operation is a replay: it was judged when it was first made.
+  await assertStaffingAllows({ ...deps(blocked), check: never }, reviewer, { projectId, roleId: devRole }, async () => true);
+  // No section, disabled, or a project it does not list: the pump has no grants and so creates nothing.
+  const reviewGrant: ReviewTaskGrant = { projectId, actorId: "leader-agent", owner: leaderRole, consumer: "requirements-agent" };
+  assert.deepEqual(reviewGrants(undefined), []);
+  assert.deepEqual(reviewGrants({ enabled: false, projectIds: [projectId], reviewTasks: [reviewGrant] }), []);
+  assert.deepEqual(reviewGrants({ enabled: true, projectIds: [otherProject], reviewTasks: [reviewGrant] }), []);
+  assert.deepEqual(reviewGrants({ enabled: true, projectIds: [projectId], reviewTasks: [reviewGrant, { ...reviewGrant, projectId: otherProject }] }), [reviewGrant]);
   assert.deepEqual(await staffingReadOptions(deps(blocked, undefined))(projectId), { idleDays: 5, excludeSessionIds: ["loop-session"] });
   assert.deepEqual(await staffingReadOptions({ configuration: async () => undefined, dynamicSessionIds: async () => [] })(projectId), { excludeSessionIds: [] });
 });
@@ -98,20 +108,23 @@ test("through /api/commands: a refused reservation never reaches core, an except
     authorizationScope: grant.authorizationScope, cwd, sandbox: "danger-full-access", approvalPolicy: "never", model: "gpt-6" };
   const executed: Array<Record<string, unknown>> = [];
   const journalled = new Set<string>();
+  let journalReads = 0, off = false;
   const service = {
     listRoles: async () => ({ items: [], nextCursor: null }), listRoleRevisions: async () => [], listRoleReviews: async () => [],
     listRoleHandoffs: async () => [], listRoleSessionBindings: async () => [], listSchedules: async () => [], listScheduleRevisions: async () => [],
     listScheduleOccurrences: async () => [], roleRuntimeProvider: async () => "codex" as const,
-    getOperation: async (_who: Principal, _project: string, operationId: string) => journalled.has(operationId) ? { operationId } : null,
+    getOperation: async (_who: Principal, _project: string, operationId: string) => { journalReads += 1; return journalled.has(operationId) ? { operationId } : null; },
     execute: async (_who: Principal, value: Record<string, unknown>) => { executed.push(value); return { status: "applied", operationId: value.operationId, entityId: sessionId, version: 1 }; },
   } as unknown as WorkflowService;
-  const gate = deps(blocked);
+  const gate: StaffingGateDeps = { ...deps(blocked),
+    configuration: async () => off ? undefined : { enabled: true, projectIds: [projectId], idleDays: 5 },
+    check: async () => { if (off) throw new Error("the check must not be read without a staffing section"); return blocked; } };
   const dynamic = new Set<string>();
   const app = await buildServer({ service, credentials: credentials as never, runtime: { status: () => ({ available: true, error: null }) } as RuntimeRunner,
     listRuntimeModels: async () => ({ status: "available", models: ["gpt-6"], error: null, observedAtUtc: new Date().toISOString() }),
     allowedRuntimeCwd: async () => true, hasRuntimeGrant: scope => scope.roleId === grant.roleId && scope.actorId === grant.actorId,
     isDynamicSession: async (_project, id) => dynamic.has(id), authorizeDynamicSession: async () => true,
-    staffingGate: (principal, value) => assertStaffingAllows(gate, principal, value) });
+    staffingGate: (principal, value, isReplay) => assertStaffingAllows(gate, principal, value, isReplay) });
   const post = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/api/commands", headers, payload });
   try {
     const refused = await post(command);
@@ -131,6 +144,13 @@ test("through /api/commands: a refused reservation never reaches core, an except
     const loopSession = randomUUID(); dynamic.add(loopSession);
     assert.equal((await post({ ...command, operationId: randomUUID(), sessionId: loopSession })).statusCode, 200, "a managed loop's own Session is not a staffing decision");
     assert.equal(executed.length, 3);
+
+    // No staffing section: the reservation goes through as it did before #549, and nothing more is read on the way, not even the journal.
+    off = true; const readsBefore = journalReads;
+    const unconfigured = await post({ ...command, operationId: randomUUID(), sessionId: randomUUID() });
+    assert.equal(unconfigured.statusCode, 200, unconfigured.body);
+    assert.equal(executed.length, 4);
+    assert.equal(journalReads, readsBefore, "the journal is not read while the rules are off");
   } finally { await app.close(); }
 });
 
@@ -180,4 +200,29 @@ test("a due trial becomes one review Task: the same ids every round, created onc
 
   current = check(); await pump.tick();
   assert.equal(created.length, 2, "no due trial, nothing made");
+});
+
+test("a round whose reads fail creates nothing, reports the failure, and tries again next round", async () => {
+  const grant: ReviewTaskGrant = { projectId, actorId: "leader-agent", owner: leaderRole, consumer: "requirements-agent" };
+  const { taskId } = reviewTaskIds(projectId, devRole, due.reviewAtUtc);
+  const tasks = new Set<string>(), created: string[] = [], errors: string[] = [];
+  let checkFails = true, taskReadFails = false;
+  const pump = new TrialReviewPump({ canWrite: () => true, grants: async () => [grant],
+    principal: async value => ({ actorId: value.actorId, projectIds: [projectId], permissions: ["task"] }),
+    check: async () => { if (checkFails) throw new Error("database unavailable"); return blocked; },
+    taskExists: (_principal, _project, id) => reviewTaskExists(async () => {
+      if (taskReadFails) throw new DomainError("FORBIDDEN", "the actor can no longer read Tasks");
+      if (!tasks.has(id)) throw new DomainError("NOT_FOUND", "no such Task");
+      return { id };
+    }),
+    createTask: async (_principal, value) => { created.push(value.taskId); tasks.add(value.taskId); return { status: "applied" }; },
+    onError: error => errors.push((error as Error).message) }, 60_000);
+
+  await pump.tick();
+  assert.deepEqual([created, errors], [[], ["database unavailable"]], "the staffing check could not be read: nothing is created");
+  checkFails = false; taskReadFails = true; await pump.tick();
+  assert.deepEqual([created, errors.at(-1)], [[], "the actor can no longer read Tasks"], "whether the Task exists is unknown: nothing is created");
+  taskReadFails = false; await pump.tick(); await pump.tick();
+  assert.deepEqual(created, [taskId], "once the reads work, one Task");
+  assert.equal(errors.length, 2);
 });

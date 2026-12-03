@@ -21,11 +21,15 @@ export const staffingReadOptions = (deps: Pick<StaffingGateDeps, "configuration"
   return { ...(configuration ? { idleDays: configuration.idleDays } : {}), excludeSessionIds: await deps.dynamicSessionIds(projectId) };
 };
 
-/** Throws the refusal for this reservation, or returns when it may go on. Off unless the project is listed in an enabled staffing section. */
+/**
+ * Throws the refusal for this reservation, or returns when it may go on. Off unless the project is listed in an enabled staffing section: then nothing
+ * else is read. `isReplay` says whether this operation was already journalled; a replay was judged when it was first made and is not judged again.
+ */
 export async function assertStaffingAllows(deps: StaffingGateDeps, principal: Principal,
-  command: { projectId: string; roleId: string; staffingException?: string | undefined }): Promise<void> {
+  command: { projectId: string; roleId: string; staffingException?: string | undefined }, isReplay?: () => Promise<boolean>): Promise<void> {
   const configuration = await deps.configuration();
   if (!configuration?.enabled || !configuration.projectIds.includes(command.projectId)) return;
+  if (await isReplay?.()) return;
   const check = await deps.check(principal, command.projectId, await staffingReadOptions(deps)(command.projectId));
   const refusal = staffingRefusal(check, command.roleId, command.staffingException);
   if (refusal) throw new DomainError(refusal.code, refusal.message);

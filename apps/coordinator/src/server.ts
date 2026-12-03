@@ -154,7 +154,7 @@ export async function buildServer(options: {
   hasRuntimeGrant?: (scope: RuntimeGrant) => boolean | Promise<boolean>;
   isDynamicSession?: (projectId: string, sessionId: string) => Promise<boolean>;
   /** The team growth rules (DEC-038, DEC-055): throws the refusal for a new business Session, returns otherwise; must not write. */
-  staffingGate?: (principal: Principal, command: Extract<Command,{type:"runtime.session.reserve"}>) => Promise<void>;
+  staffingGate?: (principal: Principal, command: Extract<Command,{type:"runtime.session.reserve"}>, isReplay: () => Promise<boolean>) => Promise<void>;
   /** The idle threshold and the Sessions left out of the staffing check; absent: the defaults, nothing left out. */
   staffingRead?: import("./work-management/routes.js").StaffingReadOptions;
   authorizeDynamicSession?: (principal: Principal, command: Extract<Command,{type:"runtime.session.reserve"}>) => Promise<boolean>;
@@ -414,8 +414,9 @@ export async function buildServer(options: {
         if(!dynamic)await requireActiveModel(command.model!,
           await options.service.roleRuntimeProvider(principal,command.projectId,command.roleId));
         // Judged last, after authorization, and only for a new request: a replay of a journalled reservation was decided when it was first made.
-        if(!dynamic&&options.staffingGate&&!await options.service.getOperation(principal,command.projectId,command.operationId))
-          await options.staffingGate(principal,command);
+        // The gate asks about the replay only once it knows the rules are on, so with no staffing section this path reads nothing more than before.
+        if(!dynamic&&options.staffingGate)
+          await options.staffingGate(principal,command,async()=>Boolean(await options.service.getOperation(principal,command.projectId,command.operationId)));
       }
       // Closing is a reviewer request; the runner archives under the original Session grant.
       if (command.type === "runtime.session.executionProfile.revise" && command.reasoningEffort &&

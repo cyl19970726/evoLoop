@@ -4,6 +4,7 @@
 // review date, so a restart or a second round is the same Task, and a trial continued to a new date gets a new one when that date passes.
 import { createHash } from "node:crypto";
 import type { Principal } from "@evoloop/contracts";
+import { DomainError } from "@evoloop/contracts/ports";
 import type { StaffingCheck, StaffingTrialDue } from "@evoloop/contracts/staffing";
 
 export interface ReviewTaskGrant {
@@ -28,6 +29,17 @@ export interface TrialReviewDeps {
   /** A refused creation, said once per Task while the process runs. */
   onRefused?(projectId: string, taskId: string, code: string): void;
   onError?(error: unknown): void;
+}
+
+/** The grants a round acts on: none without an enabled staffing section, and only those for a project the section lists. */
+export function reviewGrants(staffing: { enabled: boolean; projectIds: string[]; reviewTasks: ReviewTaskGrant[] } | undefined): ReviewTaskGrant[] {
+  return staffing?.enabled ? staffing.reviewTasks.filter(grant => staffing.projectIds.includes(grant.projectId)) : [];
+}
+
+/** Whether the review Task is already there. Only "not found" means no; any other failed read is thrown, so the round creates nothing. */
+export async function reviewTaskExists(read: () => Promise<unknown>): Promise<boolean> {
+  try { await read(); return true; }
+  catch (error) { if (error instanceof DomainError && error.code === "NOT_FOUND") return false; throw error; }
 }
 
 /** Stable RFC 4122 UUID for one logical intent (the same construction as the managed loop's ids). */

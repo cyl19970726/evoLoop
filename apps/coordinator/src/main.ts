@@ -82,7 +82,7 @@ import { managedRuntimeAdmission } from "./orchestration/admission.js";
 import { workerGuardFacts } from "./workers/facts.js";
 import { boundDynamicSessionIds, currentSessionGrant, dynamicRuntimeAdmission, isBoundDynamicSession } from "./orchestration/dynamic-admission.js";
 import { assertStaffingAllows, staffingReadOptions, type StaffingGateDeps } from "./staffing/gate.js";
-import { TrialReviewPump } from "./staffing/review-pump.js";
+import { reviewGrants, reviewTaskExists, TrialReviewPump } from "./staffing/review-pump.js";
 import { staticRunSessionAvailable } from "./references/source-run.js";
 import { BrowserReadBridge, createPlaywrightBrowserBackend, matchesBrowserRun, readerTokenForScope } from "./runtime/browser-read.js";
 import type { BrowserReadScope } from "./runtime/browser-read.js";
@@ -937,17 +937,14 @@ const staffingDeps: StaffingGateDeps = {
 };
 // A trial Role past its review date gets one review Task, created as the actor and for the owner the staffing section names.
 const trialReviewPump = new TrialReviewPump({ canWrite: lease.canWrite,
-  grants: async () => { const staffing = await staffingConfiguration(); return staffing?.enabled ? staffing.reviewTasks.filter(grant => staffing.projectIds.includes(grant.projectId)) : []; },
+  grants: async () => reviewGrants(await staffingConfiguration()),
   principal: async grant => {
     const item = (await currentIdentity()).find(value => value.actorId === grant.actorId && value.projectIds.includes(grant.projectId));
     return item ? { actorId: item.actorId, projectIds: [...item.projectIds], permissions: [...item.permissions],
       ...(item.decisions === undefined ? {} : { decisions: item.decisions }), identityKind: item.identityKind ?? "agent" } : null;
   },
   check: async (principal, projectId) => service.getStaffingCheck(principal, projectId, await staffingReadOptions(staffingDeps)(projectId)),
-  taskExists: async (principal, projectId, taskId) => {
-    try { await service.getTask(principal, projectId, taskId); return true; }
-    catch (error) { if (error instanceof DomainError && error.code === "NOT_FOUND") return false; throw error; }
-  },
+  taskExists: (principal, projectId, taskId) => reviewTaskExists(() => service.getTask(principal, projectId, taskId)),
   createTask: (principal, command) => service.execute(principal, command),
   onCreated: (projectId, taskId, due) => console.log(`Trial review Task ${taskId} created for Role ${due.roleId} in project ${projectId}.`),
   onRefused: (projectId, taskId, code) => console.error(`Trial review Task ${taskId} in project ${projectId} was refused (${code}); check the staffing reviewTasks actor and owner.`),
@@ -1147,7 +1144,7 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
   allowedRuntimeCwds: integrations.allowedRuntimeCwds,
   hasRuntimeGrant: async scope => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).hasRuntimeGrant(scope),
   isDynamicSession: sessionOrigin.isDynamicSession,
-  staffingGate: (principal, command) => assertStaffingAllows(staffingDeps, principal, command),
+  staffingGate: (principal, command, isReplay) => assertStaffingAllows(staffingDeps, principal, command, isReplay),
   staffingRead: { options: staffingReadOptions(staffingDeps) },
   authorizeDynamicSession: async (principal,command) => hasDecisionAuthority(principal,command.projectId,"session") &&
     await dynamicAdmission?.canReserveSession({projectId:command.projectId,sessionId:command.sessionId,
