@@ -243,6 +243,9 @@ export function buildLedger({ projectId, period, data, map = {}, thresholds = DE
       rolesOverdue: dedupe(duties.flatMap(row => row.roles.filter(role => role.overdue)), "roleId").length,
     },
     duties,
+    ...(!sessions.length || !duties.length ? {
+      error: { code: "NO_SESSIONS", message: "没有读到任何会话，先核对项目 id" },
+    } : {}),
   };
 }
 
@@ -255,6 +258,7 @@ export function renderMarkdown(ledger) {
   const last = ledger.period.dates.at(-1) ?? "?";
   const lines = [`# 分工账（${first}${last === first ? "" : ` 至 ${last}`}）`, ""];
   lines.push(`时区：${ledger.timezone}；生成时间：${ledger.generatedAt}；项目：\`${ledger.projectId}\`；只读：是。`, "");
+  if (ledger.error) return [...lines, ledger.error.message, ""].join("\n");
   lines.push(`合计：${ledger.totals.duties} 个职责，就绪会话 ${ledger.totals.sessionsReady} 个，这段时间跑过 Run 的会话 ${ledger.totals.sessionsActive} 个；Run ${ledger.totals.runs} 个，消息轮次 ${ledger.totals.turns} 个，交付 ${ledger.totals.deliveries} 份（被接受 ${ledger.totals.accepted}，打回 ${ledger.totals.rejected}），经验收安排的验收观察 ${ledger.totals.reviews} 条；已记花费 ${money(ledger.totals.costUsd)} 美元；到期未回看的试行 Role ${ledger.totals.rolesOverdue} 个。`, "");
   lines.push("| 职责 | 就绪会话 | 跑过的 | Run | 任务 | 消息轮次 | 交付 | 被接受 | 打回 | 打回率 | 验收观察 | 忙碌占比 | 距上次 Run | 花费（美元） | 每件被接受 |");
   lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
@@ -288,12 +292,13 @@ export function renderMarkdown(ledger) {
 
 export function renderText(ledger) {
   const lines = [`分工账 ${ledger.period.dates[0] ?? "?"}..${ledger.period.dates.at(-1) ?? "?"} (${ledger.timezone})`];
+  if (ledger.error) return [...lines, ledger.error.message, ""].join("\n");
   for (const row of ledger.duties)
     lines.push(`${row.duty}: 就绪 ${row.sessions.ready}，Run ${row.runs}，消息 ${row.turns}，交付 ${row.deliveries}（接受 ${row.accepted}／打回 ${row.rejected}），验收观察 ${row.reviews.total}，忙碌 ${percent(row.busyShare)}，花费 ${money(row.cost.usd)}${row.flags.length ? `；${row.flags.map(flag => flag.code).join(",")}` : ""}`);
   return `${lines.join("\n")}\n`;
 }
 
-// 每条查询的参数：project 只带项目；range 带这段时间的起止时刻；until 只带结束时刻；days 带起止日期。只读取这段时间需要的行，账本变大也不会全表读取。
+// project 读取该项目全量会话或职责；range 传窗口起止；until 按项目聚合截止窗口结束前的记录；days 传窗口日期。
 export const LEDGER_QUERIES = {
   sessions: { params: "project", sql: `SELECT s.session_id,s.role_id,s.state,s.created_at,s.updated_at,s.close_verified_at,
       COALESCE(s.observed_model,s.model) AS model,s.runtime_provider,
@@ -326,10 +331,13 @@ export const LEDGER_QUERIES = {
     WHERE project_id=$1 AND started_at < $3 AND updated_at >= $2 ORDER BY started_at` },
   turnTotals: { params: "until", sql: `SELECT session_id,count(*)::int AS total_turns,max(updated_at) AS last_turn_at FROM session_message_processing
     WHERE project_id=$1 AND started_at < $2 GROUP BY session_id` },
-  reviews: { params: "range", sql: `SELECT o.observation_id,o.result,o.created_at,a.session_id FROM task_acceptance_observation_link l
+  // 每条观察从已连到会话的安排中取最早建立的一条。时间相同按 relay_id 升序。
+  reviews: { params: "range", sql: `SELECT DISTINCT ON (o.observation_id) o.observation_id,o.result,o.created_at,a.session_id
+    FROM task_acceptance_observation_link l
     JOIN task_acceptance_relay a ON a.project_id=l.project_id AND a.relay_id=l.relay_id
     JOIN consumer_observation o ON o.project_id=l.project_id AND o.observation_id=l.observation_id
-    WHERE l.project_id=$1 AND a.session_id IS NOT NULL AND o.created_at >= $2 AND o.created_at < $3` },
+    WHERE l.project_id=$1 AND a.session_id IS NOT NULL AND o.created_at >= $2 AND o.created_at < $3
+    ORDER BY o.observation_id, a.created_at, a.relay_id` },
 };
 
 export async function collectLedgerData(databaseUrl, projectId, period) {
@@ -407,6 +415,7 @@ async function main() {
   if (format === "json") process.stdout.write(`${JSON.stringify(ledger, null, 2)}\n`);
   else if (format === "text") process.stdout.write(renderText(ledger));
   else process.stdout.write(renderMarkdown(ledger));
+  if (ledger.error) process.exitCode = 2;
 }
 
 if (process.argv[1]?.endsWith("duty-ledger.mjs")) {

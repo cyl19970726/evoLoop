@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertReadOnlySql } from "./scheduling-metrics.mjs";
 import {
-  DEFAULT_THRESHOLDS, LEDGER_QUERIES, TEMPORARY, UNCLASSIFIED, buildLedger, dutyOf, flagsFor, periodFrom, renderMarkdown, roleDuty,
+  DEFAULT_THRESHOLDS, LEDGER_QUERIES, TEMPORARY, UNCLASSIFIED, buildLedger, dutyOf, flagsFor, periodFrom, renderMarkdown, renderText, roleDuty,
 } from "./duty-ledger.mjs";
 
 const PERIOD = { start: "2026-11-16T19:00:00.000Z", end: "2026-11-23T19:00:00.000Z",
@@ -160,6 +160,40 @@ test("the markdown ledger has one row per duty, the flags and the definitions", 
   assert.match(markdown, /另有 1 份交付没有对应的 Run/);
 });
 
+test("all ledger formats report an empty read even if an overdue role exists", () => {
+  const message = "没有读到任何会话，先核对项目 id";
+  const inputs = [
+    {},
+    { roles: fixture().roles },
+    { sessions: [session("closed", { state: "closed" })] },
+    { sessions: [session("created-at-end", { created_at: PERIOD.end })] },
+  ];
+  for (const data of inputs) {
+    const ledger = ledgerOf({ data });
+    assert.deepEqual(JSON.parse(JSON.stringify(ledger)).error, { code: "NO_SESSIONS", message });
+    for (const formatted of [renderMarkdown(ledger), renderText(ledger)]) {
+      assert.ok(formatted.includes(message));
+      assert.doesNotMatch(formatted, /没有越线的项|0 个职责/);
+    }
+  }
+  assert.equal(Object.hasOwn(ledgerOf(), "error"), false);
+});
+
+test("past deliveries follow the duty read now, and a new ready session can already be flagged", () => {
+  const data = fixture();
+  data.sessions = data.sessions.map(item => item.session_id === "dev-1"
+    ? { ...item, display_name: "实现 · 当前名称" } : item);
+  data.sessions.push(session("new", {
+    role_id: "role-new",
+    display_name: "刚建 · GPT",
+    created_at: "2026-11-23T18:00:00Z",
+  }));
+  const ledger = ledgerOf({ data });
+  assert.equal(row(ledger, "实现").deliveries, 3);
+  assert.equal(row(ledger, "功能开发").deliveries, 0);
+  assert.deepEqual(row(ledger, "刚建").flags.map(flag => flag.code), ["NEVER_RAN"]);
+});
+
 test("periods are whole Asia/Tashkent days, by count or by explicit range", () => {
   const byCount = periodFrom({ now: new Date("2026-11-24T03:00:00Z"), days: 7 });
   assert.deepEqual(byCount, PERIOD);
@@ -242,6 +276,7 @@ test("acceptance observations made through an arrangement count for the session 
 test("every ledger query passes the read-only guard and reads only the period where it can", () => {
   for (const { sql } of Object.values(LEDGER_QUERIES)) assert.doesNotThrow(() => assertReadOnlySql(sql));
   for (const key of ["runs", "deliveries", "observations", "turns", "reviews"]) assert.equal(LEDGER_QUERIES[key].params, "range");
+  for (const key of ["sessions", "roles"]) assert.equal(LEDGER_QUERIES[key].params, "project");
   for (const key of ["runTotals", "turnTotals"]) assert.equal(LEDGER_QUERIES[key].params, "until");
   assert.equal(LEDGER_QUERIES.usage.params, "days");
 });
