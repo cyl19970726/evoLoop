@@ -110,3 +110,24 @@ test("the check built from those rows names the due trials, the unproven last ad
   assert.deepEqual(check.blockers.map(item => item.code), ["TRIAL_REVIEW_OVERDUE", "LAST_ADDITION_UNPROVEN"]);
   assert.deepEqual(check.team.map(row => [row.title, row.layer, row.openSessions]), [["Leader", "system", 1], ["功能开发", "business", 2], ["验收", "business", 1]]);
 });
+
+test("2000 roles or open Sessions can be read, and one more returns the staffing limit code", async () => {
+  for (const kind of ["roles", "sessions"] as const) {
+    const project = randomUUID();
+    const insert = kind === "roles"
+      ? `INSERT INTO role_definition(project_id,role_id,version,current_revision_id,state,proposed_by,created_at_utc,review_at_utc)
+         SELECT $1,gen_random_uuid(),1,gen_random_uuid(),'active','fixture',now(),now() FROM generate_series(1,$2::int)`
+      : `INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,operation_id,actor_id,created_at,updated_at)
+         SELECT $1,gen_random_uuid(),'dev','/tmp/staffing','project','danger-full-access','never','reserved',1,gen_random_uuid(),'fixture',now(),now()
+         FROM generate_series(1,$2::int)`;
+    await client.query("BEGIN");
+    try {
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query(insert, [project, 2000]);
+      const reader = new PgStaffing(client, project);
+      assert.equal((await reader.staffingFacts())[kind].length, 2000);
+      await client.query(insert, [project, 1]);
+      await assert.rejects(reader.staffingFacts(), { code: "STAFFING_CHECK_LIMIT_EXCEEDED" });
+    } finally { await client.query("ROLLBACK"); }
+  }
+});
