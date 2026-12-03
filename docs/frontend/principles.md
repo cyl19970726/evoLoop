@@ -78,7 +78,7 @@ Task 承载工作承诺，Session 承载持续协作，Document 承载可核的�
 | `--surface-muted` / `--surface-field` | 次级块 / 输入底 | `#f7f7f6` / `#f2f2f1` | `#141923` / `#171c27` |
 | `--accent-soft` / `--selected-on-shell` | 选中底（面板上 / 左右栏上） | `#ececea` / `#e4e4e2` | `#1f2633` / `#1c2230` |
 | `--text` / `--text-secondary` / `--text-muted` | 正文 / 次要 / 弱化 | `#171717` / `#525252` / `#666666` | `#eceff4` / `#b5bcc8` / `#8b93a2` |
-| `--border` / `--border-strong` | 分隔线 / 控件与浮层线 | `#e6e6e4` / `#d0d0cd` | `#222938` / `#333d50` |
+| `--border` / `--border-strong` | 分隔线 / 控件与浮层线 | `#e6e6e4` / `#bdbdb9` | `#222938` / `#333d50` |
 | `--accent` / `--accent-strong` | 链接、焦点环（浅色墨绿，深色蓝） | `#0b6b52` / `#095843` | `#5aa2ff` / `#8cc0ff` |
 | `--brand` / `--on-brand` | 主按钮底 / 字 | `#0f6b53` / `#ffffff` | `#5aa2ff` / `#0b0e14` |
 | `--running` | 进行中（蓝） | `#2456c8` | `#5aa2ff` |

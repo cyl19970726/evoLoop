@@ -32,7 +32,7 @@ const specification: Array<[string, string, string]> = [
   ["ink", "#171717", "#eceff4"],
   ["on-ink", "#f4f4f3", "#0b0e14"],
   ["border", "#e6e6e4", "#222938"],
-  ["border-strong", "#d0d0cd", "#333d50"],
+  ["border-strong", "#bdbdb9", "#333d50"],
   ["text", "#171717", "#eceff4"],
   ["text-secondary", "#525252", "#b5bcc8"],
   ["text-muted", "#666666", "#8b93a2"],
@@ -274,17 +274,38 @@ test("tones read on what they are drawn on: a glyph on a duty colour, a chip, an
 
 test("a field's line shows on the shell, the panel and a card, and on the field's own colour, in both modes", () => {
   // Input, Textarea and Select are drawn with a 1px --border-strong line round the field colour (lib/plainField.ts). On a card the field colour is
-  // the card's own in the dark palette, so the line alone says where the box is. The drawings' line (#333d50) is about 1.6 to 1.8:1 on the dark
-  // grounds and 1.4 to 1.55:1 on the light ones, not the 3:1 of a figure: this holds that floor, so a later change of the line or a ground cannot
-  // quietly make the box disappear again; a line of 3:1 would be a lighter colour than the drawings'.
+  // the card's own in the dark palette, so the line alone says where the box is. The drawings' line (#333d50) is 1.56 to 1.77:1 on the dark
+  // grounds, not the 3:1 of a figure (a line of 3:1 would be a lighter colour than the drawings'). The light line was 1.38:1 on the field colour;
+  // it is now a step darker and holds the same floor as the dark one, 1.56:1, on every ground, so neither palette's box can quietly fade again.
   const low: string[] = [];
   for (const mode of ["light", "dark"] as const) for (const surface of ["surface-sunken", "background", "surface-raised", "surface-field"]) {
     const ratio = contrast(valueOf(mode, "border-strong"), valueOf(mode, surface));
-    if (ratio < 1.35) low.push(`${mode} --border-strong on --${surface}: ${ratio.toFixed(2)} < 1.35`);
+    if (ratio < 1.56) low.push(`${mode} --border-strong on --${surface}: ${ratio.toFixed(2)} < 1.56`);
   }
   assert.deepEqual(low, []);
   // In the dark palette the field is the card's colour, which is why the line is there at all: should the two part, this test is the place to look again.
   assert.equal(valueOf("dark", "surface-field"), valueOf("dark", "surface-raised"));
+});
+
+test("light: an avatar's state dot is not its avatar's colour; a segmented track has a line, since panel and card are both white", () => {
+  // The dot sits on the avatar's corner inside a 2px ring of the ground. In the light palette the duty colours and the state colours are about
+  // as dark as each other (a running dot on a blue agent was 1.00:1, an idle dot on Leader's grey 1.27:1), so the dot takes a darker step of
+  // its hue: at least 1.6:1 from the avatar it is most often the colour of, and still a state colour on the white ring (3:1).
+  const dot = (state: string) => valueOf("light", `presence-${state}`);
+  const low: string[] = [];
+  const check = (label: string, ratio: number, floor: number) => { if (ratio < floor) low.push(`${label}: ${ratio.toFixed(2)} < ${floor}`); };
+  check("running dot on a blue agent", contrast(dot("running"), valueOf("light", "role-blue")), 1.6);
+  check("waiting dot on an amber agent", contrast(dot("waiting"), valueOf("light", "role-amber")), 1.6);
+  check("idle dot on Leader's grey", contrast(dot("idle"), valueOf("light", "avatar-ink")), 1.6);
+  check("idle dot on an unread duty's idle grey", contrast(dot("idle"), valueOf("light", "idle")), 1.6);
+  for (const state of ["running", "waiting", "idle"]) for (const ground of ["surface-sunken", "background", "surface-raised"]) check(`${state} dot on --${ground}`, contrast(dot(state), valueOf("light", ground)), 3);
+  assert.deepEqual(low, []);
+  // The dark dots are the state colours, as drawn.
+  for (const [state, colour] of [["running", "running"], ["waiting", "warning"], ["idle", "idle"]]) assert.match(blocks.dark, new RegExp(`--presence-${state}: var\\(--${colour}\\);`));
+  // The track: white on white in the light palette without a line; the line is the control line. None in the dark palette, as drawn.
+  assert.equal(valueOf("light", "background"), valueOf("light", "surface-raised"), "light panel and card are one white, which is why the track needs its line");
+  assert.match(blocks.light, /--edge-track: inset 0 0 0 1px var\(--border-strong\);/);
+  assert.match(blocks.dark, /--edge-track: 0 0 #0000;/);
 });
 
 test("figures grow, and move to a new reading, in 300 to 500ms; only two motions keep going; 减少动态效果 stops all of it", () => {

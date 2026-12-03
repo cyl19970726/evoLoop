@@ -13,7 +13,7 @@ import { addObjectTab, afterCenterMoved, afterTaskChanged, clampWidth, maxObject
 
 const p = "11111111-1111-4111-8111-111111111111";
 const id = "22222222-2222-4222-8222-222222222222";
-const memory = () => { const map = new Map<string, string>(); return { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v); } }; };
+const memory = () => { const map = new Map<string, string>(); return { map, getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v); }, removeItem: (k: string) => { map.delete(k); } }; };
 
 test("three spaces: 今天, 工作, 团队; every page is in one of them or in the account menu", () => {
   assert.deepEqual(spaces.map(space => spaceLabels[space]), ["今天", "工作", "团队"]);
@@ -172,14 +172,24 @@ test("the right column keeps at most five objects, reuses an open one, and stays
   assert.deepEqual(addObjectTab(tabs, { ...object(5), title: "文档 5 第 2 版" }).map(tab => tab.title)[2], "文档 5 第 2 版", "reopening replaces in place");
   assert.equal(clampWidth(100), panelWidth.min);
   assert.equal(clampWidth(900), panelWidth.max);
-  // Open or closed is kept per space; the first version's entry (which also pinned a width of 320) is not read.
+  // Open or closed is kept per space; the first version's entry (which also kept a width per space) is carried over once and removed.
   assert.deepEqual(readPanelState(null, "work", true), { open: true }, "wide screens start open");
   assert.deepEqual(readPanelState(null, "work", false), { open: false });
   assert.deepEqual(readPanelState(null, "overview", true), { open: false }, "今天 starts closed");
   const store = memory(); store.setItem("evoloop:panel-v2:team", JSON.stringify({ open: false }));
   assert.deepEqual(readPanelState(store, "team", true), { open: false }, "remembered per space");
-  store.setItem("evoloop:panel:today", JSON.stringify({ open: false, width: 320 }));
-  assert.deepEqual(readPanelState(store, "today", true), { open: true }, "the first version's entry is not read");
+  store.setItem("evoloop:panel:work", JSON.stringify({ open: false, width: 420 }));
+  assert.deepEqual(readPanelState(store, "work", true), { open: false }, "a column closed under the first version stays closed");
+  assert.equal(store.getItem("evoloop:panel:work"), null, "the first version's entry is removed");
+  assert.equal(store.getItem("evoloop:panel-v2:work"), JSON.stringify({ open: false }), "its open/closed is kept under the new entry, without its width");
+  assert.equal(readPanelWidth(store, "work"), null, "the old per-space width is not carried to a page");
+  store.setItem("evoloop:panel:team", JSON.stringify({ open: true, width: 320 }));
+  assert.deepEqual(readPanelState(store, "team", true), { open: false }, "a choice already kept under the new entry wins over the old one");
+  assert.equal(store.getItem("evoloop:panel:team"), null, "and the old entry is removed all the same");
+  store.setItem("evoloop:panel:overview", "not json");
+  assert.deepEqual(readPanelState(store, "overview", true), { open: false }, "an unreadable old entry changes nothing");
+  assert.equal(store.getItem("evoloop:panel:overview"), null, "and is removed");
+  assert.deepEqual([...store.map.keys()].filter(key => key.startsWith("evoloop:panel:")), [], "no first-version entry is left");
   // A dragged width is kept per page (audit 〇-2): 统筹安排 and an agent's page share 团队 but not a width.
   assert.equal(panelPageOf(`/p/${p}/arrangement`), "arrangement");
   assert.equal(panelPageOf(`/p/${p}/sessions`), "arrangement", "/sessions with no agent is 统筹安排");
