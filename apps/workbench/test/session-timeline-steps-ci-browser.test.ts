@@ -19,7 +19,8 @@ test("conversation previews, reasoning and image groups respect detail permissio
   const shots = process.env.EVOLOOP_TIMELINE_STEPS_SCREENSHOT_DIR;
   const previous = process.env.FIXTURE_TIMELINE_STEPS;
   t.after(() => { if (previous === undefined) delete process.env.FIXTURE_TIMELINE_STEPS; else process.env.FIXTURE_TIMELINE_STEPS = previous; });
-  const toolPath = `/api/projects/${projectId}/session-work/${encodeURIComponent(`owned:${agents.dev.sessionId}`)}/timeline/items/steps-command?turnId=steps-fixture-turn`;
+  const timelinePath = `/api/projects/${projectId}/session-work/${encodeURIComponent(`owned:${agents.dev.sessionId}`)}/timeline`;
+  const toolPath = `${timelinePath}/items/steps-command?turnId=steps-fixture-turn`;
 
   for (const width of [1440, 390]) {
     for (const permitted of [true, false]) {
@@ -28,7 +29,7 @@ test("conversation previews, reasoning and image groups respect detail permissio
       page.setDefaultTimeout(10_000);
       try {
         let detailReads = 0;
-        page.on("request", request => { if (new URL(request.url()).pathname.endsWith("/timeline/items/steps-command")) detailReads++; });
+        page.on("request", request => { if (new URL(request.url()).pathname.includes("/timeline/items/steps-")) detailReads++; });
         await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${agents.dev.sessionId}`)}`);
         await page.getByLabel("访问令牌").fill(token);
         await page.getByRole("button", { name: "进入", exact: true }).click();
@@ -89,7 +90,7 @@ test("conversation previews, reasoning and image groups respect detail permissio
           await imageButton.click();
           assert.deepEqual(await images.getByRole("listitem").allInnerTexts(), Array.from({ length: 5 }, (_, i) => `fixture-compare-${i + 1}.png`));
           assert.match(await single.innerText(), /看了图片.*fixture-single.png/s);
-          const api = await page.request.get(fixture.base + toolPath.replace(/\/items\/steps-command\?turnId=.*/, ""),
+          const api = await page.request.get(fixture.base + timelinePath,
             { headers: { Authorization: `Bearer ${token}` } });
           const imageRecords = (await api.json()).entries.filter((entry: { nativeKind: string }) => entry.nativeKind === "imageView");
           assert.equal(imageRecords.length, 6);
@@ -99,12 +100,32 @@ test("conversation previews, reasoning and image groups respect detail permissio
             await images.screenshot({ path: resolve(shots, `images-${width}.png`) });
           }
         } else {
+          const feed = await page.request.get(fixture.base + timelinePath,
+            { headers: { Authorization: `Bearer ${token}` } });
+          assert.equal(feed.status(), 200);
+          const entries = (await feed.json()).entries;
+          const legacyChange = entries.find((entry: { id: string }) => entry.id === "steps-change");
+          const legacyTool = entries.find((entry: { id: string }) => entry.id === "steps-tool");
+          assert.equal(legacyChange.summary, "Changed src/App.tsx, src/SessionTimeline.tsx, src/LegacyOnly.ts");
+          assert.equal(legacyTool.name, "fixture/lookup");
+          assert.equal(legacyTool.summary, "fixture/lookup");
+          assert.equal(legacyChange.preview, undefined);
+          assert.equal(legacyTool.preview, undefined);
           assert.equal(await commandPreview.count(), 0);
-          assert.doesNotMatch(await card.innerText(), /evoloop work list|App\.tsx|fixture\/lookup/);
+          const restricted = /evoloop work list|App\.tsx|SessionTimeline\.tsx|LegacyOnly\.ts|fixture\/lookup/;
+          assert.doesNotMatch(await card.innerText(), restricted, `${width}: legacy names and summaries stay out of the step rows`);
+          assert.equal(await card.locator("[data-step-target]").count(), 0);
           assert.doesNotMatch(await images.innerText() + await single.innerText(), /\.png/);
           assert.equal(await images.getByRole("button").count(), 0);
-          await command.getByRole("button", { name: "查看工具详情：执行命令" }).click();
-          await command.getByText(/原始输入与输出未获授权/).waitFor();
+          for (const [id, kind] of [["command", "执行命令"], ["change", "修改文件"], ["tool", "调用工具"]] as const) {
+            const step = getStep(id);
+            await step.getByText(kind, { exact: true }).waitFor();
+            await step.getByRole("button", { name: `查看工具详情：${kind}` }).click();
+            const inspector = step.getByRole("region", { name: `${kind}详情` });
+            await inspector.getByText(/原始输入与输出未获授权/).waitFor();
+            assert.doesNotMatch(await inspector.innerText(), restricted);
+            await step.getByRole("button", { name: `收起工具详情：${kind}` }).click();
+          }
           assert.equal(detailReads, 0);
           const api = await page.request.get(fixture.base + toolPath, { headers: { Authorization: `Bearer ${token}` } });
           assert.equal(api.status(), 403);

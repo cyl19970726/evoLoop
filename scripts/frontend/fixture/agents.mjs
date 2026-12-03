@@ -182,8 +182,10 @@ function stepsTimeline(name) {
   const entries = [
     ...Array.from({ length: 18 }, (_, index) => step(`steps-earlier-${index}`, "commandExecution", "Command", "npm run test:unit")),
     step("steps-command", "commandExecution", "Command", longCommandPreview, { detailAvailable: permitted, state: "failed", exitCode: 7 }),
-    step("steps-change", "fileChange", "File change", "3 个文件 · App.tsx、SessionTimeline.tsx", { durationMs: 1500 }),
-    step("steps-tool", "mcpToolCall", "Tool", "fixture/lookup"),
+    step("steps-change", "fileChange", "File change", "3 个文件 · App.tsx、SessionTimeline.tsx", {
+      durationMs: 1500, summary: "Changed src/App.tsx, src/SessionTimeline.tsx, src/LegacyOnly.ts",
+    }),
+    step("steps-tool", "mcpToolCall", "fixture/lookup", "fixture/lookup"),
     reasoning("steps-reasoning-body", "**核对输入与输出**\n\n这里是来源提供的推理摘要。"),
     reasoning("steps-reasoning-title", "**只返回标题**"),
     reasoning("steps-reasoning-unavailable", "", "来源未提供可读摘要。"),

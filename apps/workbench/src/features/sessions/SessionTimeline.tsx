@@ -166,6 +166,9 @@ function ImageViews({ entries, mayReadOriginal }: { entries: WorkspaceRecord[]; 
 
 /** The icon of each kind of step in the activity card (AgentE: reading is the file, editing the pencil). */
 const toolKindIcon: Record<ToolKind, IconName> = { read: "file", change: "pencil", command: "terminal", list: "folder", search: "search", web: "globe", other: "plug" };
+const toolKindLabel: Record<ToolKind, string> = {
+  read: "读取文件", change: "修改文件", command: "执行命令", list: "列出文件", search: "搜索", web: "网页搜索", other: "调用工具",
+};
 /** How many of a group's latest steps the open card shows before the earlier ones fold behind one line (100+ steps stay usable). */
 const cardSteps = 6;
 
@@ -196,18 +199,20 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal, defau
     summary={toolGroupSummary(entries)}
     status={<span className={entries.some(isFailedEntry) ? "text-destructive" : undefined}>{toolGroupStatus(entries)}</span>}
     steps={entries.map(entry => {
-      const label = toolLabel(entry.name);
+      const category = toolKind(entry);
+      const label = mayReadOriginal ? toolLabel(entry.name) : toolKindLabel[category];
       const selected = selectedId === entry.id;
       const preview = mayReadOriginal ? entry.preview : undefined;
       const previewLabel = entry.nativeKind === "commandExecution" ? "执行命令" : entry.nativeKind === "fileChange" ? "修改文件" : "调用工具";
-      const parts = preview ? { kind: toolKind(entry), verb: previewLabel, target: `· ${preview}` } : toolStepParts(entry);
+      const parts = !mayReadOriginal ? { verb: label, target: null }
+        : preview ? { verb: previewLabel, target: `· ${preview}` } : toolStepParts(entry);
       const kind = toolStepKind(entry);
       const exit = entry.exitCode !== null && (kind === "failed" || entry.exitCode !== 0) ? `退出码 ${entry.exitCode}` : undefined;
       const time = kind === "completed" || kind === "running" ? toolDuration(entry.durationMs) : toolStepState(entry);
       const toggleDetail = () => setSelectedId(value => value === entry.id ? null : entry.id);
       return {
-        id: entry.id, text: toolStepText(entry), verb: parts.verb, target: parts.target ?? undefined,
-        icon: <Icon name={toolKindIcon[parts.kind]} size={16} />,
+        id: entry.id, text: parts.verb, verb: parts.verb, target: parts.target ?? undefined,
+        icon: <Icon name={toolKindIcon[category]} size={16} />,
         // The end mark says done or running; the words stay for what the mark cannot say (time taken, not confirmed, failed).
         meta: exit ? [exit, kind === "failed" ? toolDuration(entry.durationMs) : time].filter(Boolean).join(" · ") : time,
         failed: isFailedEntry(entry), state: kind,
@@ -398,8 +403,8 @@ function EntryInspector({ entry, context, sessionKey, mayReadOriginal, readToolO
     <p className="text-caption text-muted-foreground">{entryAuthorText(value.author, agentName, context.principal.actorId)}{value.occurredAt ? ` · ${date(value.occurredAt)}` : " · 来源未提供时间"}</p>
     <ActorIdentifiers actors={[["发送者", value.author.kind === "actor" ? value.author.id ?? value.author.label : null]]} />
     {value.kind === "tool" ? <>
-      <p className="font-medium">{toolLabel(value.name)}</p>
-      <p className="text-text-secondary [overflow-wrap:anywhere]">{mayReadOriginal && value.preview || toolStepText(value)}</p>
+      <p className="font-medium">{mayReadOriginal ? toolLabel(value.name) : toolKindLabel[toolKind(value)]}</p>
+      {mayReadOriginal && <p className="text-text-secondary [overflow-wrap:anywhere]">{value.preview || toolStepText(value)}</p>}
       <p className="text-caption text-muted-foreground">{toolStepState(value)}{value.exitCode !== null ? ` · 退出码 ${value.exitCode}` : ""}</p>
       {value.detail && mayReadOriginal ? <>
         {value.detail.input !== null && <details open><summary className="cursor-pointer text-caption text-text-secondary">输入</summary><pre className={block}>{value.detail.input}</pre></details>}
