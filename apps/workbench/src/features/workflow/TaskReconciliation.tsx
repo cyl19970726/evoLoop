@@ -12,6 +12,7 @@ import { currentStageText, leaderWorkItemPresentation, loadLeaderWorkStatuses } 
 import { queryKeys, useProjectQuery } from "../../shared/query";
 import { capabilityGapText } from "../../shared/capabilityPresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
+import { taskPhaseTone } from "./taskListPresentation";
 import { tableOrigin } from "./taskOrigin";
 import { phaseOrder, phaseStatus } from "../../shared/taskStatus";
 import { timingDate, timingDuration, timingStageLabel } from "../../shared/taskTiming";
@@ -33,7 +34,7 @@ export function PhaseCounts({ counts, label = "对账阶段计数", selected = "
       className={cn("h-auto px-2 py-0.5 font-normal text-text-secondary", selected === key && "bg-accent font-semibold text-foreground hover:bg-accent")}>{content}</Button>
     : <span key={key}>{content}</span>;
   return <div className="flex flex-wrap items-center gap-1" aria-label={label} role="group">
-    {shown.map(phase => button(phase, <StatusTag tone={phaseStatus[phase].tone} label={phaseStatus[phase].label} detail={String(counts[phase])} className={selected === phase ? "font-semibold" : ""} />))}
+    {shown.map(phase => button(phase, <StatusTag tone={phaseStatus[phase].tone} indicatorTone={taskPhaseTone(phase)} label={phaseStatus[phase].label} detail={String(counts[phase])} className={selected === phase ? "font-semibold" : ""} />))}
     {!!counts.review_acknowledged && button("review_acknowledged", <Badge className={selected === "review_acknowledged" ? "font-semibold" : ""}>Leader 已核对 {counts.review_acknowledged}</Badge>)}
     {!!counts.review_deferred && button("review_deferred", <Badge className={selected === "review_deferred" ? "font-semibold" : ""}>Leader 已暂缓 {counts.review_deferred}</Badge>)}
     {!shown.length && <span className="text-label text-muted-foreground">当前没有未关闭的工作。</span>}
@@ -98,7 +99,7 @@ export function LeaderOverview({ projectId, page, statuses, roleNames, actorId }
         key ? names[key]?.name ?? undefined : undefined, !!(key && names[key]?.describesKind));
       const status = phaseStatus[item.phase];
       return <li key={item.taskId} className="flex flex-col gap-1 py-2.5">
-        <div className="flex flex-wrap items-center gap-2"><StatusTag tone={status.tone} label={status.label} />
+        <div className="flex flex-wrap items-center gap-2"><StatusTag tone={status.tone} indicatorTone={taskPhaseTone(item.phase)} label={status.label} />
           <a className="font-medium text-foreground hover:underline" href={href(projectId, "task", item.taskId)}>{presentation.title}</a>
           <span className="ml-auto text-caption text-muted-foreground">第 {item.version} 版</span></div>
         <p className="text-label text-text-secondary">{workItemNextStep(item)}</p>

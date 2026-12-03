@@ -24,6 +24,7 @@ import { TaskAgentBlock } from "./TaskAgentBlock";
 import { PeekBoundary, TaskDocumentPeek } from "./TaskDocumentPeek";
 import { observationResultLabel, observationsForDelivery } from "./observationPresentation";
 import { currentDelivery, matchingProjection, matchingTaskDetail } from "./taskExperience";
+import { taskPhaseTone } from "./taskListPresentation";
 import { phaseFact, type Read, type ReadState } from "./taskFactsPresentation";
 import { taskTimestamp, taskType } from "./taskWorkspacePresentation";
 import { useRevisionOrigin } from "../../shared/useRevisionOrigin";
@@ -110,7 +111,7 @@ function StatusFacts({ context, detail, read, linkForTab }: {
   return <div className="flex flex-col gap-2.5" aria-label="状态与下一步">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       {(!open || !projection) && <span className="flex items-center gap-1.5 text-caption text-muted-foreground">任务<StatusTag tone={state.tone} label={state.label} /></span>}
-      <span className="flex items-center gap-1.5 text-caption text-muted-foreground">对账<StatusTag tone={phase.tone} label={phase.label} /></span>
+      <span className="flex items-center gap-1.5 text-caption text-muted-foreground">对账<StatusTag tone={phase.tone} indicatorTone={taskPhaseTone(projection?.phase)} label={phase.label} data-task-phase="" /></span>
     </div>
     {open || projection ? <Fact label="下一步">{phase.next}
       {projection && <span className="mt-0.5 block text-caption text-muted-foreground"><ResponsibleName projectId={projectId} item={projection} /></span>}</Fact> : null}

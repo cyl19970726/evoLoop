@@ -3,7 +3,7 @@
 // identity file comes from a private config file outside the repository (EVOLOOP_RELEASE_CONFIG).
 // Default is a dry run that prints the plan. Nothing is executed without --execute.
 import { carryAssets, DEFAULT_KEEP, DEFAULT_KEEP_DAYS } from "./carry-assets.mjs";
-import { checkSkillSync, sessionRunCheck, syncSkills } from "./sync-skills.mjs";
+import { checkSkillSync, skippedWorkspaces, syncSkills, verifySkills } from "./sync-skills.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, stat, symlink, readlink, rm, writeFile } from "node:fs/promises";
@@ -21,7 +21,6 @@ const OPTIONAL_HOOKS = new Set(["repoint-cli"]);
 // optional: data-counts prints a stable text snapshot of row counts (run while the service is stopped);
 // post-migrate runs project-specific checks right after the migration, still before the switch.
 const EXTRA_HOOKS = new Set(["data-counts", "post-migrate"]);
-const SKILLS_DIR_LABEL = ".agents/skills/";
 const fromRepo = path => resolve(path).startsWith(repoRoot + sep) || resolve(path) === repoRoot;
 
 export function loadConfig(text, path) {
@@ -53,7 +52,7 @@ export function loadConfig(text, path) {
     let url; try { url = new URL(config.versionUrl); } catch { url = null; }
     if (!url || !/^https?:$/.test(url.protocol)) throw new Error("config.versionUrl (the http(s) URL of GET /api/version of the service being released) is required, or set config.skipVersionCheck: true");
   }
-  // After the release, the skills the managed Sessions' workspaces read are made the same as this release's (scripts/release/sync-skills.mjs); the
+  // Between stop and start, the managed workspaces may be updated to the release commit; the
   // workspaces are named here, in the private config, never in the repository.
   const skillSync = checkSkillSync(config.skillSync);
   for (const path of skillSync?.workspaces ?? []) if (fromRepo(path)) throw new Error(`config.skillSync.workspaces must be outside the repository: ${path}`);
@@ -184,6 +183,39 @@ async function gitFacts({ runner, env, releaseDir, ref, remote, branch }) {
   return { sha, ref, remote: `${remote}/${branch}`, remoteHead, onRemote, equalsRemoteHead: sha === remoteHead, checkedAt: new Date().toISOString() };
 }
 
+// Hook completion is the authority for a stopped window; never infer it from an old release record.
+async function recordSkills({ config, sourceDir, env, runner, log, stoppedWindow, rollbackFrom, verify = false }) {
+  const label = verify ? "技能只读核对" : "技能同步";
+  try {
+    if (!verify && !(stoppedWindow?.waitIdleCompletedAt && stoppedWindow.stopCompletedAt)) throw new Error("缺少本次 wait-idle 和 stop 均已完成的依据，未动");
+    const sha = String(await runner(["git", "-C", sourceDir, "rev-parse", "HEAD"], { cwd: sourceDir, env, capture: true })).trim();
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("无法读取目标发布提交");
+    const settings = config.skillSync;
+    const result = verify
+      ? await verifySkills({ workspaces: settings.workspaces, sourceDir, sha })
+      : await syncSkills({ workspaces: settings.workspaces, sourceDir, sha, stoppedWindow, rollbackFrom,
+        baseBranch: settings.baseBranch ?? config.baseBranch ?? "main", remote: settings.remote ?? config.remote ?? "origin", lister: settings.lister });
+    log(result.summary);
+    for (const item of result.updated ?? []) if (item.fromBranch) log(`  已切换 ${item.path}：${item.mode}`);
+    for (const item of result.unsynced ?? []) log(`  未同步 ${item.path}：${item.reason}`);
+    return verify ? result : { ...result, stoppedWindow };
+  } catch (error) {
+    const summary = `${label}：没有完成（${error.message}）`;
+    log(`WARN ${summary} (the release continues)`);
+    return { error: error.message, summary, workspaces: await skippedWorkspaces(config.skillSync.workspaces, error.message) };
+  }
+}
+
+async function drainForRollback({ config, cwd, env, runner, log }) {
+  try {
+    await runner(config.hooks["wait-idle"], { cwd, env });
+    return new Date().toISOString();
+  } catch (error) {
+    log(`WARN rollback wait-idle: ${error.message}; workspace updates will be skipped`);
+    return null;
+  }
+}
+
 export async function run({ config, id, ref = "HEAD", execute = false, from = null, only = null, allowNoPrevious = false, allowOffMain = false, acknowledgeManualRecovery = false,
   env: processEnv = process.env, log = console.log, runner = exec, readManifest = path => readFile(path, "utf8"), fetchVersion = undefined, sleep = undefined, now = () => new Date() }) {
   const steps = selectSteps({ from, only });
@@ -224,13 +256,18 @@ export async function run({ config, id, ref = "HEAD", execute = false, from = nu
     catch (error) { acceptance[`${label}Error`] = error.message; log(`WARN ${label} could not be recorded: ${error.message} (the release continues)`); return null; }
   };
   const counts = async label => { if (config.hooks?.["data-counts"]) { const text = await record(label, config.hooks["data-counts"]); if (text !== null) acceptance[label] = text; } };
-  let stopAt = null;
+  let stopAt = null, waitIdleCompletedAt = null;
   for (const step of steps) {
     const argv = commandFor(step, config, ctx);
     const action = step === "prepare" ? `git worktree add --detach ${sourceDir} ${ref}` : step === "switch" ? `link ${config.currentLink} -> ${releaseDir}` : argv ? argv.join(" ") : "(skipped)";
     const extra = step === "build" ? "; then write build-info.json (commit, builtAt) in the source directory" : step === "post-check" ? (config.skipVersionCheck ? "; then NO version check (config.skipVersionCheck)" : "; then GET /api/version must report the release commit") : "";
     log(`${execute ? "RUN " : "PLAN"} ${step}: ${action}${extra}`);
-    if (!execute) continue;
+    if (!execute) {
+      if (config.skillSync && step === "stop") log("PLAN skill-sync: after successful wait-idle and stop, update eligible workspaces");
+      if (config.skillSync && step === "post-check") log("PLAN skill-verify: compare workspace skill files read-only");
+      continue;
+    }
+    if (step === "start") waitIdleCompletedAt = null;
     const entry = { step, startedAt: new Date().toISOString() };
     state.steps = state.steps.filter(old => old.step !== step).concat(entry);
     try {
@@ -282,7 +319,12 @@ export async function run({ config, id, ref = "HEAD", execute = false, from = nu
         if (!state.commit.onRemote && !allowOffMain) throw new Error(`Release commit ${state.commit.sha.slice(0, 8)} is not on ${state.commit.remote} (${state.commit.remoteHead.slice(0, 8)}); merge it first or pass --allow-off-main for a rehearsal`);
       }
       entry.result = argv || step === "prepare" || step === "switch" ? "ok" : "skipped";
-      if (step === "stop") { stopAt = Date.now(); acceptance.stopCompletedAt = new Date().toISOString(); }
+      if (step === "wait-idle" && argv) waitIdleCompletedAt = new Date().toISOString();
+      if (step === "stop" && argv) { stopAt = Date.now(); acceptance.stopCompletedAt = new Date().toISOString(); }
+      if (step === "stop" && config.skillSync) {
+        acceptance.skillSync = await recordSkills({ config, sourceDir, runner, env, log,
+          stoppedWindow: { waitIdleCompletedAt, stopCompletedAt: argv ? acceptance.stopCompletedAt : null } });
+      }
       if (step === "migrate") {
         if (config.hooks?.["post-migrate"]) await runner(config.hooks["post-migrate"], { cwd: sourceDir, env });
         acceptance.postMigrateCheck = config.hooks?.["post-migrate"] ? "passed" : "not configured";
@@ -296,7 +338,7 @@ export async function run({ config, id, ref = "HEAD", execute = false, from = nu
         log(`FAILED ${step} before anything was stopped: nothing changed. Fix the cause and run again (resume with --from ${step}).`);
       } else {
         // Past the stop the service is down: stop whatever is running, bring the old version back automatically.
-        state.recovery = await recoverOldService({ config, state, execute, env, log, runner, switched: state.steps.some(item => item.step === "switch" && item.result === "ok") });
+        state.recovery = await recoverOldService({ config, state, execute, env, log, runner, waitIdleCompletedAt, switched: state.steps.some(item => item.step === "switch" && item.result === "ok") });
         if (step === "post-check") { acceptance.postCheck = "failed"; if (/^Version check failed/.test(error.message)) acceptance.versionCheck = { result: "failed", error: error.message }; }
         acceptance.dataMayBeChanged = STEPS.indexOf(step) >= STEPS.indexOf("migrate");
         if (state.recovery.result === "restored") {
@@ -328,18 +370,10 @@ export async function run({ config, id, ref = "HEAD", execute = false, from = nu
     }
     await save();
   }
-  if (!execute && steps.includes("post-check") && config.skillSync) log(`PLAN skill-sync: after post-check, check ${config.skillSync.workspaces.length} workspace(s) and make their ${SKILLS_DIR_LABEL} the release's, or list why not in the release record`);
   if (execute && stopAt) { acceptance.downtimeSeconds = Math.round((Date.now() - stopAt) / 1000); log(`downtime (stop to last step): ${acceptance.downtimeSeconds}s`); }
   if (execute && typeof acceptance.countsBefore === "string" && typeof acceptance.countsAfter === "string") acceptance.countsEqual = acceptance.countsBefore === acceptance.countsAfter;
   if (execute && steps.includes("post-check") && config.skillSync) {
-    // Recorded, never acted on: a workspace that cannot be synced is listed with the reason and tried again at the next release.
-    try {
-      const sha = state.buildInfo?.commit ?? state.commit?.sha ?? String(await runner(["git", "-C", sourceDir, "rev-parse", "HEAD"], { cwd: sourceDir, env, capture: true })).trim();
-      acceptance.skillSync = await syncSkills({ workspaces: config.skillSync.workspaces, sourceDir, sha, baseBranch: config.skillSync.baseBranch ?? config.baseBranch ?? "main", remote: config.skillSync.remote ?? config.remote ?? "origin", lister: config.skillSync.lister, runActive: config.skillSync.runActive ?? (config.skillSync.sessions ? sessionRunCheck(config.skillSync.sessions) : undefined) });
-      log(acceptance.skillSync.summary);
-      for (const item of Array.isArray(acceptance.skillSync.updated) ? acceptance.skillSync.updated : []) if (item.fromBranch) log(`  已切换 ${item.path}：${item.mode}`);
-      for (const item of acceptance.skillSync.unsynced) log(`  未同步 ${item.path}：${item.reason}`);
-    } catch (error) { acceptance.skillSync = { error: error.message, summary: `技能同步：没有完成（${error.message}）` }; log(`WARN ${acceptance.skillSync.summary} (the release continues)`); }
+    acceptance.skillVerification = await recordSkills({ config, sourceDir, env, runner, log, verify: true });
   }
   if (execute && steps.includes("post-check")) {
     // A successful run clears the failure that was being resumed; the history stays in `failures`.
@@ -352,21 +386,26 @@ export async function run({ config, id, ref = "HEAD", execute = false, from = nu
 // Stop whatever is running first (the new version may be up after a failed post-check or a half-finished start),
 // then point the link back, re-point the CLI wrapper and start the previous version. Never throws:
 // the outcome is recorded so the operator sees whether the old service is really up.
-async function recoverOldService({ config, state, execute, env, log, runner, switched }) {
+async function recoverOldService({ config, state, execute, env, log, runner, switched, waitIdleCompletedAt }) {
   if (!execute) return { result: "not attempted (dry run)" };
   if (!state.previous) return { result: "not possible: no previous release was recorded" };
   const prevEnv = { ...env, EVOLOOP_RELEASE_DIR: state.previous, EVOLOOP_RELEASE_SOURCE: config.sourceSubdir ? join(state.previous, config.sourceSubdir) : state.previous };
   const steps = [];
+  const skills = {};
   try {
+    if (config.skillSync && !waitIdleCompletedAt) waitIdleCompletedAt = await drainForRollback({ config, cwd: env.EVOLOOP_RELEASE_SOURCE, env, runner, log });
     await runner(config.hooks.stop, { cwd: state.previous, env }); steps.push("stop");
+    if (config.skillSync) skills.skillSync = await recordSkills({ config, sourceDir: prevEnv.EVOLOOP_RELEASE_SOURCE, env: prevEnv, runner, log,
+      stoppedWindow: { waitIdleCompletedAt, stopCompletedAt: new Date().toISOString() }, rollbackFrom: state.buildInfo?.commit ?? state.commit?.sha ?? state.acceptance?.skillSync?.commit });
     if (switched) { await switchLink(config.currentLink, state.previous); steps.push("switch"); }
     if (config.hooks["repoint-cli"]) { await runner(config.hooks["repoint-cli"], { cwd: state.previous, env: prevEnv }); steps.push("repoint-cli"); }
     await runner(config.hooks.start, { cwd: state.previous, env: prevEnv }); steps.push("start");
     await runner(config.hooks["post-check"], { cwd: state.previous, env: prevEnv }); steps.push("post-check");
-    return { result: "restored", steps, at: new Date().toISOString() };
+    if (config.skillSync) skills.skillVerification = await recordSkills({ config, sourceDir: prevEnv.EVOLOOP_RELEASE_SOURCE, env: prevEnv, runner, log, verify: true });
+    return { result: "restored", ...skills, steps, at: new Date().toISOString() };
   } catch (error) {
     log(`RECOVERY FAILED after ${steps.join(", ") || "no step"}: ${error.message}. The service may be down or the new version may still be running; restore it by hand.`);
-    return { result: "failed", steps, error: error.message, at: new Date().toISOString() };
+    return { result: "failed", ...skills, steps, error: error.message, at: new Date().toISOString() };
   }
 }
 
@@ -384,17 +423,35 @@ export async function rollback({ config, id, execute = false, log = console.log,
   if (current !== resolve(releaseDir)) throw new Error(`Cannot roll back ${id}: the current link points at ${current ?? "nothing"}, not at this release (${releaseDir}). It may already have been rolled back or replaced by a later release.`);
   if (!(await exists(state.previous))) throw new Error(`Cannot roll back ${id}: the previous release directory ${state.previous} no longer exists.`);
   const env = { EVOLOOP_RELEASE_ID: id, EVOLOOP_RELEASE_DIR: state.previous, EVOLOOP_RELEASE_SOURCE: config.sourceSubdir ? join(state.previous, config.sourceSubdir) : state.previous, EVOLOOP_RELEASE_PREVIOUS: state.previous, EVOLOOP_RELEASE_CURRENT_LINK: config.currentLink };
-  const startedAt = new Date().toISOString();
+  const attempt = { startedAt: new Date().toISOString(), to: state.previous };
+  const save = () => writeFile(stateFileFor(config, id), JSON.stringify(state, null, 2));
+  if (execute) (state.rollbacks ??= []).push(attempt);
+  let waitIdleCompletedAt = null;
+  if (config.skillSync) {
+    const sourceDir = config.sourceSubdir ? join(releaseDir, config.sourceSubdir) : releaseDir;
+    log(`${execute ? "RUN " : "PLAN"} rollback wait-idle: drain the running release before skill sync`);
+    if (execute) waitIdleCompletedAt = await drainForRollback({ config, cwd: sourceDir, env: { ...env, EVOLOOP_RELEASE_DIR: releaseDir, EVOLOOP_RELEASE_SOURCE: sourceDir }, runner, log });
+  }
   for (const step of ["stop", "switch", "repoint-cli", "start", "post-check"]) {
     const argv = commandFor(step, config, { id, releaseDir: state.previous });
     log(`${execute ? "RUN " : "PLAN"} rollback ${step}: ${step === "switch" ? `link ${config.currentLink} -> ${state.previous}` : argv ? argv.join(" ") : "(skipped)"}`);
-    if (!execute) continue;
+    if (!execute) {
+      if (config.skillSync && step === "stop") log("PLAN rollback skill-sync: update eligible workspaces to previous release");
+      if (config.skillSync && step === "post-check") log("PLAN rollback skill-verify: compare workspace skill files read-only");
+      continue;
+    }
     if (step === "switch") await switchLink(config.currentLink, state.previous);
     else if (argv) await runner(argv, { cwd: state.previous, env });
+    if (config.skillSync && step === "stop") {
+      attempt.skillSync = await recordSkills({ config, sourceDir: env.EVOLOOP_RELEASE_SOURCE, env, runner, log,
+        stoppedWindow: { waitIdleCompletedAt, stopCompletedAt: argv ? new Date().toISOString() : null }, rollbackFrom: state.buildInfo?.commit ?? state.commit?.sha ?? state.acceptance?.skillSync?.commit });
+      await save();
+    }
+    if (config.skillSync && step === "post-check") attempt.skillVerification = await recordSkills({ config, sourceDir: env.EVOLOOP_RELEASE_SOURCE, env, runner, log, verify: true });
   }
   if (execute) {
-    (state.rollbacks ??= []).push({ startedAt, endedAt: new Date().toISOString(), to: state.previous });
-    await writeFile(stateFileFor(config, id), JSON.stringify(state, null, 2));
+    attempt.endedAt = new Date().toISOString();
+    await save();
   }
 }
 

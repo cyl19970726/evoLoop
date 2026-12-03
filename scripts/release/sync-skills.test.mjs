@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -45,8 +45,10 @@ test("S1. a clean idle workspace on main is fast-forwarded, a clean idle one on 
   assert.equal(git(onMain, "branch", "--show-current"), "main", "the branch is still main"); assert.equal(git(detached, "branch", "--show-current"), "", "a detached workspace stays detached");
 });
 
-test("S2. a workspace with local changes under the skills, or in use, or on a business branch, or not there, is not touched and says why", async () => {
+test("S2. a workspace with local changes under the skills, or in use, or on a business branch, or not there, is not touched and says why in the stopped window", async t => {
   const { root, repo, c1, c2 } = origin();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const stoppedWindow = { waitIdleCompletedAt: "drained", stopCompletedAt: "stopped" };
   const want = await skillHashes(repo);
   const edited = clone(root, repo, "edited", c1); write(edited, `${SKILLS_DIR}/a/SKILL.md`, "my own change\n"); write(edited, `${SKILLS_DIR}/mine/SKILL.md`, "new skill\n");
   const busy = clone(root, repo, "busy", c1);
@@ -55,11 +57,11 @@ test("S2. a workspace with local changes under the skills, or in use, or on a bu
   const before = { edited: await skillHashes(edited), busy: await skillHashes(busy), feature: await skillHashes(feature) };
   const using = async () => [{ pid: 4242, command: "codex", cwd: join(busy, "apps") }];
   const results = {
-    edited: await syncWorkspace({ path: edited, sha: c2, want, lister: none }),
-    busy: await syncWorkspace({ path: busy, sha: c2, want, lister: using }),
-    feature: await syncWorkspace({ path: feature, sha: c2, want, lister: none }),
-    missing: await syncWorkspace({ path: join(root, "nowhere"), sha: c2, want, lister: none }),
-    plain: await syncWorkspace({ path: notRepo, sha: c2, want, lister: none }),
+    edited: await syncWorkspace({ path: edited, sha: c2, want, stoppedWindow, lister: none }),
+    busy: await syncWorkspace({ path: busy, sha: c2, want, stoppedWindow, lister: using }),
+    feature: await syncWorkspace({ path: feature, sha: c2, want, stoppedWindow, lister: none }),
+    missing: await syncWorkspace({ path: join(root, "nowhere"), sha: c2, want, stoppedWindow, lister: none }),
+    plain: await syncWorkspace({ path: notRepo, sha: c2, want, stoppedWindow, lister: none }),
   };
   assert.equal(results.edited.result, "unsynced"); assert.match(results.edited.reason, /技能目录有本地改动（\d+ 项.*），未动/);
   assert.equal(results.busy.result, "unsynced"); assert.match(results.busy.reason, /正被使用（codex\[4242\].*未切换/);
@@ -238,4 +240,24 @@ esac
   writeFileSync(cli, "#!/bin/sh\nexit 1\n");
   const failed = await syncWorkspace({ path: busy, sha: c2, want, lister: none, runActive: sessionRunCheck({ cli, project: "P" }) });
   assert.match(failed.reason, /无法确认它的 Session 有没有进行中的 Run/);
+});
+
+test("stopped window permits a clean merged branch and protects dirty main and detached trees", async t => {
+  const { root, repo, c1, c2 } = origin();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const merged = clone(root, repo, "merged", c1);
+  git(merged, "checkout", "-qb", "done");
+  const main = clone(root, repo, "main");
+  git(main, "reset", "--hard", c1);
+  const detached = clone(root, repo, "detached", c1);
+  for (const path of [main, detached]) write(path, "notes", "local");
+  const result = await syncSkills({ sourceDir: repo, sha: c2, workspaces: [merged, main, detached], lister: none,
+    stoppedWindow: { waitIdleCompletedAt: "drained", stopCompletedAt: "stopped" },
+    runActive: () => { throw new Error("coordinator is stopped"); } });
+  assert.deepEqual(result.workspaces.map(({ from, to }) => [from, to]), [[c1, c2], [c1, c1], [c1, c1]]);
+  assert.equal(result.updated[0].fromBranch, "done");
+  for (const row of result.unsynced) {
+    assert.match(row.reason, /工作树有改动/);
+    assert.equal(readFileSync(join(row.path, "notes"), "utf8"), "local");
+  }
 });

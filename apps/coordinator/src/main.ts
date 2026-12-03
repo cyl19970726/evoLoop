@@ -480,6 +480,7 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
   blockedVersions: runtimeConfig.blockedVersions.map(version => `codex-cli ${version}`),
   ...(runtimeConfig.codexHome ? { codexHome: runtimeConfig.codexHome } : {}),
   nativeUserInput: runtimeConfig.nativeUserInput,
+  reasoningSummary: runtimeConfig.reasoningSummary,
   onChildDetail: createChildDetailSink(),
   workspaceExperimental: runtimeConfig.protocolVersion === "0.166.0-alpha.6",
   verifyBinding: verifyRuntimeBinding,
