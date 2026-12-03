@@ -687,6 +687,12 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
               return { width: el.getBoundingClientRect().width, border: css.borderTopWidth, radius: css.borderTopLeftRadius };
             });
             assert.ok(shape.width > 0 && shape.width <= Math.min(720.5, width), `${width}: the card fits`);
+            if (width === 390 && key === agentKey("dev")) {
+              const input = await host.getByRole("combobox", { name: "消息" }).boundingBox();
+              const actions = await host.getByRole("group", { name: "发送方式" }).boundingBox();
+              assert.ok(input && actions && input.width >= shape.width - 32 && actions.y >= input.y + input.height,
+                "phone: both named actions sit below the full-width input");
+            }
             assert.deepEqual([shape.border, shape.radius], ["1px", "16px"]);
             assert.deepEqual(errors, []);
           } finally { await context.close(); }
