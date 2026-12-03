@@ -108,7 +108,7 @@
 
 **顶边高光**（只在深色）：卡片和项目切换块顶边一条 1px 的淡光，`highlight-card`（4%，`shadow-card`）；分段控件选中的一段 `highlight-chosen`（6%，`shadow-chosen`）。次要按钮（画稿的 `.btn`，如今天页的“重新读取”）是 1px 强线加 5% 顶边淡光（`highlight-button`，合在 `elevation-button` / `shadow-button` 里，由 `Button` 自己带，页面不写阴影）。设置菜单是弹层的线和投影加顶边淡光（`elevation-menu`，`shadow-menu`）。浅色下两种淡光为空。共用的卡片写法是 `@evoloop/ui` 的 `cardSurface`（14px、卡片色、1px 线、`shadow-card`）。
 
-只有三种东西有阴影：工作面板（`shadow-panel`）、浮在面板上的卡片和选中项（`shadow-control`）、弹出菜单与提示（`shadow-popover`）；弹窗和抽屉用 `shadow-overlay` 并加遮罩 `scrim`。面板内部的区域不加阴影，用柔底色块或细线分隔。焦点用 `focus-ring`：画在元素内侧——外圈 2px 不透明强调色，里面再留 2px 表面色，在任何表面上都看得清（WCAG 2.4.7），也不会被所在的滚动容器裁掉。自身带阴影的控件（选中的页签）和包着输入框的外框（智能体搜索、消息输入框）用同色 2px 向内描边；不自己画焦点的元素（浏览器自动可聚焦的滚动区、`summary`）由基础样式画同色 2px 向内描边，正文里的文字链接描边在文字外侧。工作台的 `focus-ring-ci-browser` 回归按键盘走过关键页，检查每一处都有焦点环且没被裁掉。
+只有三种东西有阴影：工作面板（`shadow-panel`）、浮在面板上的卡片和选中项（`shadow-control`）、弹出菜单与提示（`shadow-popover`）；弹窗和抽屉用 `shadow-overlay` 并加遮罩 `scrim`。面板内部的区域不加阴影，用柔底色块或细线分隔。按钮等控件的焦点用 `focus-ring`：画在元素内侧——外圈 2px 不透明强调色，里面再留 2px 表面色，在任何表面上都看得清（WCAG 2.4.7），也不会被所在的滚动容器裁掉。自身带阴影的控件（选中的页签）和包着输入框的外框（智能体搜索、消息输入框）用同色 2px 向内描边；不自己画焦点的元素（浏览器自动可聚焦的滚动区、`summary`）由基础样式画同色 2px 向内描边，正文里的文字链接描边在文字外侧。工作台的 `focus-ring-ci-browser` 回归按键盘走过关键页，检查每一处都有焦点环且没被裁掉。
 
 ## Logo
 
