@@ -8,6 +8,7 @@ import { useDuties } from "../../shared/duties";
 import { useSessionDirectoryGroup, type DirectoryMembership } from "./useSessionDirectoryGroup";
 import { agentLook, presenceOf } from "./agentLook";
 import { isLeaderSession } from "./arrangementModel";
+import { leaderSeat, readStateOf } from "./arrangementPresentation";
 import { groupSessionsByClass, sessionClassLabel, sessionClassOrder } from "./sessionDirectoryPresentation";
 import { useAgentStatusOf } from "./useAgentStatusOf";
 
@@ -88,6 +89,7 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   // One judgement of each agent's state, shared with 统筹安排 and the agent's page header (useAgentStatusOf), and one colour per duty (shared/duties.ts).
   const judged = useAgentStatusOf(projectId);
   const duties = useDuties(projectId);
+  const emptyLeader = leaderSeat(duties, readStateOf({ data: current.page ?? undefined, error: current.error }), current.page);
   const statusOf = judged.rowStatusOf;
   // Row (design drawing TeamE): one line, as the section rows above it: the avatar says who (the duty's colour), which layer (a square for the system
   // layer) and the state (the dot at its corner), then the display name (the first four characters of the identifier after it only where two agents share
@@ -111,10 +113,10 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     </a>;
   }
   // A fixed position of the system layer nobody holds (DEC-055): a dashed seat and what is true of it, never a made-up agent.
-  const seat = (name: string, state: string, glyph: "replay" | "message" | "leader") => <div key={name} data-system-seat={name}
+  const seat = (name: string, state: string, glyph: "replay" | "message" | "leader", note?: string, failed = false) => <div key={name} data-system-seat={name} title={note}
     className="flex h-[38px] items-center gap-2.5 rounded-md px-2.5 text-text-secondary">
     <AvatarPlaceholder size={28} label={`${name}，${state}`} glyph={glyph} />
-    <span className="min-w-0 flex-1 truncate">{name}</span><span className="shrink-0 text-caption text-muted-foreground">{state}</span>
+    <span className="min-w-0 flex-1 truncate">{name}</span><span className={cn("shrink-0 text-caption", failed ? "text-destructive" : "text-muted-foreground")}>{state}</span>
   </div>;
   function groupError(membership: DirectoryMembership, message: string) {
     return <p role="alert" className="session-nav-error px-3 py-2 text-small text-destructive">智能体目录暂不可读取：{message}。<Button variant="link" className="ml-1" onClick={() => setRetries(value => ({ ...value, [membership]: value[membership] + 1 }))}>重试</Button></p>;
@@ -145,7 +147,8 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   const moreButton = (busy: boolean, label: string, onClick: () => void) => <Button variant="ghost" disabled={busy} onClick={onClick}
     className="session-nav-more mx-3 my-1 h-auto rounded-md px-2 py-1 text-small font-normal text-primary hover:bg-accent hover:text-primary disabled:text-muted-foreground disabled:opacity-100">{busy ? "加载中…" : label}</Button>;
   // The groups the directory shows, in order: the first one's caption carries the tools (with no group at all, a caption of their own).
-  const shownGroups = sessionClassOrder.filter(groupName => grouped[groupName].length > 0 || groupName === "system" && !!current.page && !search);
+  const showSystemSeats = !search && (!!current.page || !!current.error);
+  const shownGroups = sessionClassOrder.filter(groupName => grouped[groupName].length > 0 || groupName === "system" && showSystemSeats);
   return <section ref={root} className="session-navigation flex flex-col" aria-label="智能体目录" data-ui="">
     {/* The directory's total, with history and unclassified: for screen readers and tests; the rows themselves are what the reader sees. */}
     {totals && <span className="sr-only" data-directory-total="">共 {totals.current + totals.historical + totals.unclassified} 个智能体</span>}
@@ -160,12 +163,15 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
         const entries = grouped[groupName];
         // The system layer always lists its fixed positions while the whole directory is shown: Leader, 复盘 and 需求. The two the workbench has no agent for
         // are drawn as empty seats; a search lists only what matches.
-        const seats = groupName === "system" && !!current.page && !search;
+        const seats = groupName === "system" && showSystemSeats;
         const others = grouped.system.some(session => !isLeaderSession(session));
         return <div className="session-nav-class flex flex-col gap-2" key={groupName} data-nav-layer={groupName}>
           <div className="flex flex-col">{groupLabel(sessionClassLabel[groupName], entries.length, index === 0 ? directoryTools : undefined)}{index === 0 && searchField}</div>
           {entries.map(item)}
-          {seats && <>{!grouped.system.some(isLeaderSession) && !current.hasMore && seat("Leader", "未读到", "leader")}{!others && seat("复盘", current.hasMore ? "待核对" : "未配置", "replay")}{seat("需求", "在工作台外", "message")}</>}</div>;
+          {seats && <>
+            {!grouped.system.some(isLeaderSession) && seat("Leader", emptyLeader.label, "leader", emptyLeader.note, emptyLeader.failed)}
+            {current.page && <>{!others && seat("复盘", current.hasMore ? "待核对" : "未配置", "replay")}{seat("需求", "在工作台外", "message")}</>}
+          </>}</div>;
       })}
     </div>
     {current.hasMore && moreButton(current.moreBusy || current.loading, "加载更多当前智能体", () => void current.more())}

@@ -86,10 +86,15 @@ const rowAgents = () => [
   rowAgent(11, { title: "十六个字的显示名称用来测截断否十六个字的显示名称用来测截断否", fields: {} }),
 ];
 export const directory = (search = "", membership = "current") => {
-  const all = [...order.map(observedSession), ...(process.env.FIXTURE_ROWS ? rowAgents() : [])]
-    .filter(item => item.title.includes(search) && item.membership === membership);
-  const count = m => [...order.map(observedSession), ...(process.env.FIXTURE_ROWS ? rowAgents() : [])].filter(item => item.membership === m).length;
-  return { items: all, nextCursor: null, observationCursor: "12", metadata,
+  // The Leader duty still exists in these scenes. Its directory can be complete and vacant, or a partial read.
+  const scenario = process.env.FIXTURE_LEADER_DIRECTORY;
+  const names = scenario === "vacant" || scenario === "partial" ? order.filter(name => name !== "lead") : order;
+  const all = [...names.map(observedSession), ...(process.env.FIXTURE_ROWS ? rowAgents() : [])];
+  const count = m => all.filter(item => item.membership === m).length;
+  const observed = scenario === "partial" && membership === "current"
+    ? { ...metadata, partial: true, limitations: ["演示目录只读到部分智能体"] } : metadata;
+  return { items: all.filter(item => item.title.includes(search) && item.membership === membership),
+    nextCursor: null, observationCursor: "12", metadata: observed,
     totals: { current: count("current"), historical: count("historical"), unclassified: 0 },
     attention: { unansweredQuestions: 1, pendingMessages: 2, pendingAcceptance: 1, unclassifiedSessions: 0 } };
 };
