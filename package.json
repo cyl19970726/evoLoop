@@ -42,6 +42,7 @@
     "pilot:storage:check": "node scripts/pilot-storage-check.mjs",
     "metrics:scheduling": "node scripts/scheduling-metrics.mjs",
     "metrics:duties": "node scripts/duty-ledger.mjs",
+    "metrics:models": "node scripts/model-ledger.mjs",
     "metrics:ci": "node scripts/ci-metrics.mjs",
     "release": "node scripts/release/release.mjs",
     "merge:gate": "node scripts/release/merge-gate.mjs",
