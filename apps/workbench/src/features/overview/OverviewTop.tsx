@@ -59,10 +59,12 @@ export function OrganisationLine({ text, parts, projectId, children }: { text: s
       <span data-organisation-toggle="" aria-hidden="true" className="relative inline-flex shrink-0 after:absolute after:-inset-y-[15px] after:-left-[22px] after:-right-2 after:content-['']">
         <Icon name="chevron-right" size={14} className="transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none" /></span>
       {parts && projectId
+        // A phone under 340px wrapped this line right between a phase's word and its own number ("受阻" / "1"):
+        // whitespace-nowrap keeps each pair on one line, the same way tail's "（最久 N 天）" already does below.
         ? <span><span data-organisation-label="">组织自己在处理：</span>{parts.parts.map((part, index) => <React.Fragment key={part.phase}>{index > 0 && " · "}
           {part.count > 0
-            ? <a href={`/p/${projectId}/work?phase=${encodeURIComponent(part.phase)}`} data-organisation-phase={part.phase} className="rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]">{part.label} {part.count}</a>
-            : <span>{part.label} {part.count}</span>}</React.Fragment>)}<span data-organisation-tail="" className="whitespace-nowrap">{parts.tail}</span></span>
+            ? <a href={`/p/${projectId}/work?phase=${encodeURIComponent(part.phase)}`} data-organisation-phase={part.phase} className="whitespace-nowrap rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]">{part.label} {part.count}</a>
+            : <span className="whitespace-nowrap">{part.label} {part.count}</span>}</React.Fragment>)}<span data-organisation-tail="" className="whitespace-nowrap">{parts.tail}</span></span>
         : <span data-organisation-label="">{text}</span>}</summary>
     <div className="mb-2 text-small">{children}</div>
   </details>;

@@ -330,7 +330,11 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
           <span className="mt-0.5 block text-caption text-muted-foreground">{owner?.title ? `负责职责 · ${owner.title}` : owner?.error ?? "负责职责待核对"}</span></>}
     </td>
     {!dropCreated && <td className={cell}>{projection ? <><time dateTime={projection.timing?.createdAt ?? undefined}>{timingDate(projection.timing?.createdAt)}</time><span className="block text-caption text-muted-foreground">首次任务修订</span></> : <span className="text-muted-foreground">创建时间尚未读回</span>}</td>}
-    <td className={cell}><span className={progress.missing ? "text-muted-foreground" : "text-foreground"}>{progress.name}</span><span className="block text-caption text-muted-foreground">{progress.time || progress.source}</span></td>
+    {/* progress.name is one of progressKindLabel's dozen fixed phrases (taskWorkspacePresentation.ts); at
+        several widths this column wraps one right where only its last character fits the second line. Balanced
+        wrapping is exactly for this — a short, known string, not body text where redistributing lines could cost
+        readability. */}
+    <td className={cell} data-progress-cell=""><span className={cn(progress.missing ? "text-muted-foreground" : "text-foreground", "block [text-wrap:balance]")}>{progress.name}</span><span className="block text-caption text-muted-foreground">{progress.time || progress.source}</span></td>
     {columns.responsibility && <td className={cell}>{owner?.title ? <a className="text-primary hover:underline" href={href(projectId, "roles")}>{owner.title}</a> : <span className="text-muted-foreground">{owner?.error ?? "职责尚未读回"}</span>}</td>}
     {columns.nextAction && <td className={cell} data-next-cell="">{next}</td>}
     {columns.delivery && <td className={cell}>{projection?.delivery ? <a className="text-primary hover:underline" href={linkFor(task.id, "delivery")}>查看固定成果与使用</a> : <span className="text-muted-foreground">尚无当前交付</span>}</td>}

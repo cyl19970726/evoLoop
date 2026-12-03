@@ -105,7 +105,11 @@ export function boardRows(projection: StageProjection, deliverables?: ReadonlyMa
     const open = openOf(stage);
     return {
       id: stage.id, name: milestoneName(stage, deliverables?.get(stage.id)), current: isCurrent(projection, stage), status: stage.status, statusLabel: stage.statusLabel,
-      date: stage.dueOn ? { text: stage.dueOn.slice(5), title: stage.dueOn } : { text: NOT_SET, title: "这个里程碑没有登记到期日" },
+      // MM-DD, same as this year's; a due date in another year keeps its own year (settings/versionPresentation.ts's
+      // localMinute: a year is written only where it is not the reader's current one) — otherwise a milestone due
+      // next January reads as if it were due this coming 1月, weeks away instead of nearly a year.
+      date: stage.dueOn ? { text: stage.dueOn.slice(0, 4) === projection.today.slice(0, 4) ? stage.dueOn.slice(5) : stage.dueOn, title: stage.dueOn }
+        : { text: NOT_SET, title: "这个里程碑没有登记到期日" },
       when: whenOf(stage, today), open, closed: stage.tasks.closed,
       nobody: stage.state === "active" && open === 0,
       share: inMain && most > 0 ? (open / most) * 100 : null,

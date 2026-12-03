@@ -447,5 +447,20 @@ test("今天: the brief, the complete list with its count, the lower blocks and 
   assert.equal(await blank.locator("[data-brief-latest]").count(), 0);
   await blank.context().close();
 
+  // Under 340px 组织自己在处理's line wraps (it is long and CJK has no word spaces to keep a break away from), and
+  // used to split "受阻" from its own "1" across two lines — OverviewTop.tsx's OrganisationLine now keeps a
+  // phase's word and its number together (whitespace-nowrap), the same way tail's "（最久 N 天）" already did.
+  {
+    const narrowest = await open(335, 844);
+    const blocked = narrowest.locator('[data-organisation-phase="blocked"]');
+    const running = narrowest.locator('[data-organisation-phase="running"]');
+    await blocked.waitFor();
+    assert.equal((await blocked.innerText()).replace(/\s+/g, " "), "受阻 1");
+    // A wrapped "受阻 / 1" is two lines tall; compare against 运行中 1, short enough it never wraps, as the single-line reference.
+    const blockedHeight = (await blocked.boundingBox())!.height, runningHeight = (await running.boundingBox())!.height;
+    assert.ok(blockedHeight <= runningHeight + 1, `受阻 1 stays on one line at 335px (${blockedHeight}px vs 运行中 1's ${runningHeight}px)`);
+    await narrowest.context().close();
+  }
+
   assert.deepEqual(errors, []);
 });

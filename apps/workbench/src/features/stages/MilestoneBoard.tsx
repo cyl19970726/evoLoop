@@ -26,9 +26,13 @@ const link = "rounded-sm text-primary outline-none hover:underline focus-visible
 // In the two wider ones the name column never gets less than 10.5rem (the tag, the icon and six or seven characters of the name): the bar gives way
 // first, then goes. Where the bar is not drawn, the count of a milestone nobody works towards is amber, as on the phone.
 // A name longer than its column is cut, and says itself whole on hover. A days column holds a wider chip (过了 12 天) by growing.
-const grid = "grid-cols-[2.875rem_minmax(0,1fr)_auto] gap-x-3 compact:grid-cols-[3.25rem_minmax(0,1fr)_auto] compact:gap-x-3.5 "
-  + "compact:@md:grid-cols-[3.875rem_minmax(10.5rem,1fr)_minmax(4.5rem,max-content)_auto_1.125rem] "
-  + "compact:@xl:grid-cols-[3.875rem_minmax(10.5rem,1fr)_minmax(4.5rem,max-content)_minmax(7rem,13.75rem)_1.125rem]";
+// The date column's own floor stays the drawing's exact figure (46/52/62px): a same-year date (MM-DD, the
+// ordinary case) renders at exactly that width, unchanged. `max-content` only grows it past that floor for a date
+// that also carries a year (milestonePresentation.ts's date.text) — "2027-12-02" measures ~96px at text-heading,
+// more than twice 52px, and a fixed column let it run into the 当前/未接受 tag sharing the row with it.
+const grid = "grid-cols-[minmax(2.875rem,max-content)_minmax(0,1fr)_auto] gap-x-3 compact:grid-cols-[minmax(3.25rem,max-content)_minmax(0,1fr)_auto] compact:gap-x-3.5 "
+  + "compact:@md:grid-cols-[minmax(3.875rem,max-content)_minmax(10.5rem,1fr)_minmax(4.5rem,max-content)_auto_1.125rem] "
+  + "compact:@xl:grid-cols-[minmax(3.875rem,max-content)_minmax(10.5rem,1fr)_minmax(4.5rem,max-content)_minmax(7rem,13.75rem)_1.125rem]";
 
 /** The address of the Task list filtered to one milestone, or to the Tasks outside every milestone. */
 export const milestoneTasksHref = (projectId: string, milestone: string): string => `${href(projectId, "work")}?milestone=${encodeURIComponent(milestone)}`;
