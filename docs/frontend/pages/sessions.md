@@ -47,7 +47,7 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 | 9 | 详情与来源（收起） | 来源、诊断和低频设置 | 标识设置、原聊天入口、职责与分派、资源观察、恢复、活动与来源记录、来源限制、完整标识 | 收起；标识设置是低频操作，从首屏移到这里 |
 
 现状（#229 PR6a–PR6d）：
-- **目录**：系统层 / 业务层分组，每行是职责颜色的头像和名字，状态在提示里。
+- **目录**：分系统层和业务层，每行显示职责头像和名字，悬停头像看状态。
 - **统筹安排**：业务层每个智能体一行（展开看正在做、已分派、排队），无承接者的任务单列并写下一步；卡片里另列待处理消息、待答问题与待验收数。
 - **详情**（PR6d 起全部用 `@evoloop/ui`）：
   - 中间：对话流按目标体验实现；原生的英文说明改写成中文。
@@ -102,7 +102,7 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 | --- | --- | --- |
 | 读取范围的限制（`Native history is unsupported for this Session`、`Manual handoff records do not prove native delivery or reading`、`Live native updates unavailable` 等） | 已知的逐条写成中文，包括服务端带实现词的中文（“原生 Item / Turn”“原输入 ID”）；纯中文原样保留；不认识的英文和中英混写写“来源还说明了一项读取限制（原文未翻译，可展开“原文”查看）”；对话读取失败的错误行也一样 | “消息怎样处理与读取范围”、“来源限制与未确认信息”和读取失败提示下的“原文” |
 | 外部智能体的目标模型、思考强度、执行权限 | “外部接入不提供”（外部主机报过的模型照写）。受管智能体读取中写“正在读取”，读取失败写“无法判断（读取失败）”，读到但没登记写“未登记执行配置” | — |
-| 没登记名称的智能体（服务端生成“职责 · 外部 0aba35cb”或职责 ID） | “职责 · 外部接入的智能体”或“职责 · 受管智能体”（职责在前，窄栏截断时仍看得到）。目录行的悬停提示和读屏名称写状态一句话（见“目录行”）。同名的几个在目录行名字后面加标识前 4 位（“0aba”），`@` 菜单里写成“名称（标识 0aba35cb）”，不会出现两项完全同名。任务页首、任务表格、手机列表和右栏用同一个名称。“设置展示信息”的名称默认值仍是服务端的名称，只改团队归属不会把通用称呼登记成名字 | 右栏“详情与来源”的完整标识（服务生成的名称） |
+| 没登记名称的智能体（服务端生成“职责 · 外部 0aba35cb”或职责 ID） | “职责 · 外部接入的智能体”或“职责 · 受管智能体”（职责在前，窄栏截断时仍看得到）。头像的悬停提示和目录链接的读屏名称写状态一句话（见“目录行”）。同名的几个在目录行名字后面加标识前 4 位（“0aba”），`@` 菜单里写成“名称（标识 0aba35cb）”，不会出现两项完全同名。任务页首、任务表格、手机列表和右栏用同一个名称。“设置展示信息”的名称默认值仍是服务端的名称，只改团队归属不会把通用称呼登记成名字 | 右栏“详情与来源”的完整标识（服务生成的名称） |
 | 目录的个数 | “共 N 个智能体”（含历史与待归类）只读给读屏，画面上不写；系统层、业务层的个数在分组标题的悬停提示里（画稿的分组标题不写数），“历史 · N”“待归类 · N”照写。当前团队各状态有几个，看统筹安排的“现在的状态” | — |
 | 统筹安排的“空闲”和“手上没有任务” | 空闲是智能体的状态，“现在的状态”卡片和右栏“空闲与过载”第一句是同一个数。谁能接新任务另写“手上没有任务的”：任务或队列没读全时写“无法判断谁手上没有任务”，不列任何人；部分待核对时写“另有 N 个智能体的占用待核对，没有列入” | — |
 
@@ -223,7 +223,7 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 | 对话时间线（一轮工作） | `features/sessions/timelineRounds.ts`（把原生条目、保存消息和消息记录合成按时间排的“轮”，来源、折叠与分组规则）、`features/sessions/useMessageFacts.ts`（读消息记录的发送者、发送与开始时间、回复预览）、`features/sessions/businessNodes.ts`、`features/sessions/useBusinessNodes.ts`（业务节点的文字、标记、落点与排位；`session-business-nodes-ci-browser.test.ts`）、`features/sessions/roundPresentation.ts`、`features/sessions/RoundTimes.tsx`、`features/sessions/CoordinationLine.tsx`（折叠的一行与分组）、`features/sessions/SessionTimeline.tsx`（渲染与落点） | `timeline-rounds.test.ts`、`session-timeline-browser.test.ts`、`session-rounds-ci-browser.test.ts`（落在最后一次回复、折叠与分组、时间、来源与状态用语） |
 | 上下文与用量 | `features/sessions/UsageBudgetPanel.tsx`（上下文与用量卡片）、`features/sessions/usagePresentation.ts`（进度、今日、项目上限提醒） | `usage-presentation.test.ts`、`usage-budget-panel.test.ts`、`usage-today-large-browser.test.ts`（今日四格与统筹安排的项目用量在十亿量级下两种宽度可读，单位与完整值都在；无记录与记录为 0 的区别）、`runtime-environment-presentation.test.ts`（运行环境主行与上下文、今日、提醒的说法） |
 | 输入框 | `features/sessions/SessionComposer.tsx`（待办、排队、`/`、`@`、停止、粘贴与拖入文件的提示）、`features/sessions/fileGuard.ts`（拖入拦截与提示用语）、`shared/ui/codeBlock.tsx` 与 `codeBlockHtml.ts`（代码块的块头、复制、换行、改动着色，测试 `code-block.test.ts`、`code-block-ci-browser.test.ts`）、`features/sessions/queuedMessagePresentation.ts`（排队项的中文摘要、授权受阻提示）、`packages/ui` 的 `QueuedMessages`（限高与折叠）、`features/sessions/composerPresentation.ts`（Enter 与 Cmd/Ctrl+Enter 做什么、输入框上方的去向说明、单条回执的阶段）、`features/sessions/useDirectInput.tsx`（即时输入与回执）、`features/sessions/sessionCommand.ts` | `session-grant-blocked-browser.test.ts`（授权受阻的消息可见且页面可用）、`session-queue-area-browser.test.ts`（12 条排队时 1195 与 390 宽：时间线可滚、输入框在屏内、折叠展开、摘要与原文、撤回；无排队不变）、`queued-message-summary.test.ts`、`session-composer-browser.test.ts`（三个宽度，`EVOLOOP_AGENT_SCREENSHOT_DIR` 存截图）、`session-direct-input-layout-browser.test.ts`、`session-message-entry-browser.test.ts`、`session-conversation-presentation.test.ts`、`leader-insert-queue-browser.test.ts`（所有智能体页面同样的两个发送按钮与结果，1440 与 390 宽） |
-| 统筹安排 | `features/sessions/ArrangementPage.tsx`（页面）、`features/sessions/TeamLayers.tsx`（两张卡片、系统层、业务层）、`features/sessions/ArrangementPanel.tsx`（右栏）、`features/sessions/ArrangementParts.tsx`、`features/sessions/teamNowPresentation.ts`、`features/sessions/ProjectUsageSection.tsx`（项目用量块）、`features/sessions/arrangementModel.ts`（看板、空闲与风险规则，含分派是按旧版任务做的）、`features/sessions/arrangementPresentation.ts`（读取状态、“手上没有任务”的用语与阶段用语；按阶段的下一步与总览共用，在 `shared/workPresentation.ts`） | `arrangement-model.test.ts`、`arrangement-presentation.test.ts`、`usage-budget-panel.test.ts`（项目用量块）、`work-presentation.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts`、`arrangement-browser.test.ts`、`cross-space-return-browser.test.ts` |
+| 统筹安排 | `features/sessions/ArrangementPage.tsx`（页面）、`features/sessions/TeamLayers.tsx`（两张卡片、系统层、业务层）、`features/sessions/ArrangementPanel.tsx`（右栏）、`features/sessions/ArrangementParts.tsx`、`features/sessions/teamNowPresentation.ts`、`features/sessions/ProjectUsageSection.tsx`（项目用量块）、`features/sessions/arrangementModel.ts`（看板、空闲与风险规则，含分派是按旧版任务做的）、`features/sessions/arrangementPresentation.ts`（读取状态、“手上没有任务”的用语与阶段用语；按阶段的下一步与总览共用，在 `shared/workPresentation.ts`） | `arrangement-model.test.ts`、`arrangement-presentation.test.ts`、`usage-budget-panel.test.ts`（项目用量块）、`work-presentation.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts`、`arrangement-leader-seat-ci-browser.test.ts`（`FIXTURE_LEADER_DIRECTORY` 的三种读数、读屏与双职责）、`arrangement-browser.test.ts`、`cross-space-return-browser.test.ts` |
 | 返回来处 | `features/sessions/sessionReturn.ts`（智能体页认哪些来处）、`shared/returnLink.ts`、`shared/ui/ReturnLink.tsx` | `return-link.test.ts`、`session-conversation-presentation.test.ts`、`cross-space-return-browser.test.ts` |
 | Leader 安排的数据 | `shared/leaderWorkLoad.ts`（任务索引分页与阶段名）、`shared/queueClient.ts`；执行队列 `features/workflow/ResidentQueuePanel.tsx` 与分派、确认 `features/workflow/TaskRuntimeTab.tsx` 显示在任务详情的“运行与关联”，见[任务](tasks.md) | `leader-work-load.test.ts`、`leader-work-overview-browser.test.ts` |
 | 数据来源 | `packages/contracts/src/session-timeline.ts`、`packages/adapter-claude-agent-sdk/src/index.ts`、`packages/adapter-codex-app-server/src/workspace-map.ts`、`apps/coordinator/src/runtime/routed.ts` | — |
@@ -239,7 +239,7 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 
 ## 目录行（Task f1e8829a）
 
-| 状态 | 目录行头像角上的圆点（只有三种状态有，按颜色分） | 目录行的悬停提示与读屏名称 | 页首状态标签的悬停提示 | 依据 |
+| 状态 | 目录行头像角上的圆点（只有三种状态有，按颜色分） | 头像的悬停提示与目录链接的读屏名称 | 页首状态标签的悬停提示 | 依据 |
 | --- | --- | --- | --- | --- |
 | 在做任务 | 运行色 | “正在做 〈任务标题〉”（全文） | “正在做任务「〈标题〉」（来源）” | 目录读到它占用且有当前任务 |
 | 在回复消息 | 运行色 | “在回复消息” | “正在回复〈谁〉的消息” | 占用但没有当前任务 |
@@ -252,8 +252,8 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 | 其他规则 | 写法 |
 | --- | --- |
 | 同一个判断 | 行与页首由 `agentStatus`（`sessionStatusPresentation.ts`）一次判出状态种类与标记，行取短写法、页首取长写法；页首只在读到实时原生回合与记录矛盾时多写“运行记录不一致，待核对” |
-| 行 | 照画稿一行：38px 高，行间 8px，28px 头像、显示名，行尾只有“等你”这类标记；状态那一句是行的悬停提示，读屏和名字一起读；运行时、模型、标识、接入时间留在右栏 |
-| 同名 | 名字后面加标识前 4 位，仅同名时出现；12 个汉字宽以内的显示名不截断（1440 默认栏宽），更长的截断并在悬停时显示全名；刷新后选中的行滚入视口 |
+| 行 | 照画稿一行：38px 高，行间 8px，28px 头像、显示名，行尾只有“等你”这类标记；悬停头像可查看全名和状态，目录链接的读屏名称各读一遍；运行时、模型、标识、接入时间留在右栏 |
+| 同名 | 名字后面加标识前 4 位，仅同名时出现；12 个汉字宽以内的显示名不截断（1440 默认栏宽），更长的截断并在悬停头像时显示全名；刷新后选中的行滚入视口 |
 | 选中、悬停、聚焦 | 按画稿：选中是卡片底色加一圈内描边、字重 600，没有侧条和胶囊；悬停是浅一档的底色，键盘聚焦另有焦点环；顺序不因状态变化重排 |
 | 分组 | 系统层、业务层的标题只写名称（个数在悬停提示里），“历史 · N”“待归类 · N”写数；不写“已加载”；没有“测试与样本”，不按名字猜分类 |
 | 历史与待归类 · N | 默认收起；选中的智能体在组内（含刷新后）自动展开；总数为 0 整组不显示；组内行写法同当前团队 |

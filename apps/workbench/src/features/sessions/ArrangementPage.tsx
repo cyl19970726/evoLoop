@@ -21,7 +21,7 @@ import { date, href } from "../../shared/ui/shared";
 import { milestonesAhead, useStageProjection } from "../stages";
 import { readSessionDirectoryPages } from "./useSessionDirectoryGroup";
 import { buildArrangement } from "./arrangementModel";
-import { readStateOf, staleLabel } from "./arrangementPresentation";
+import { leaderSeat, readStateOf, staleLabel } from "./arrangementPresentation";
 import { workNextStep } from "../../shared/workPresentation";
 import { ProjectUsageSection } from "./ProjectUsageSection";
 import { appHistory, onNavigate, replaceQuietly } from "../../shared/navigation";
@@ -107,6 +107,8 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
   const systemRows = board?.rows.filter(row => sessionClass(row.session) === "system") ?? [];
   const businessRows = board?.rows.filter(row => sessionClass(row.session) !== "system") ?? [];
   const layer = { projectId, status, duties, tasks: reads.tasks, queues: reads.queues, from };
+  const systemLayer = <SystemLayer {...layer} board={board} rows={systemRows} directoryComplete={!!board && !moreAgents}
+    leaderSeat={leaderSeat(duties, sessionRead, sessions.data?.page)} />;
   const dueReviews = duties.roles ? reviewDueCount(duties.roles, Date.now()) : null;
   // The same rows the right column lists; null while Tasks are not read, so the button never shows a count the box cannot back.
   const riskCount = board && tasksShown ? riskRows({ board, tasksShown, dueReviews, milestones, status }).listed : null;
@@ -131,7 +133,10 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
     {view === "flow" ? <div role="tabpanel" aria-label="动态">
       {sessions.isPending ? <LoadingState label="正在读取智能体目录" lines={2} />
         : <Suspense fallback={<LoadingState label="正在加载动态" lines={4} />}>{flow({ leaderSessionId, active: pageActive })}</Suspense>}
-    </div> : sessionRead === "failed" ? <ErrorState title="智能体目录暂不可读取" happened={errorText(sessions.error)} next="稍后重试；如果一直失败，检查与服务的连接。" action={<Button onClick={reread}>重试</Button>} />
+    </div> : sessionRead === "failed" ? <>
+      <ErrorState title="智能体目录暂不可读取" happened={errorText(sessions.error)} next="稍后重试；如果一直失败，检查与服务的连接。" action={<Button onClick={reread}>重试</Button>} />
+      {systemLayer}
+    </>
       : !board ? <LoadingState label="正在读取智能体与任务" lines={4} />
         : <>
           <NowCards projectId={projectId} sessions={agents} status={status} duties={duties} usage={usage}
@@ -142,7 +147,7 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
           {reads.queues === "failed" && <Notice tone="waiting" title="队列暂不可读取">{queuesError}。每个智能体的“排队”不完整，谁手上没有任务也无法确认。</Notice>}
           {reads.queues === "stale" && <Notice tone="waiting" title={`队列重新读取失败 · ${staleLabel}`}>{queuesError}。“排队”沿用上次读回的记录。</Notice>}
           {tasks.data && !tasks.data.complete && <Notice tone="waiting">任务较多，下面只包含已读取的前 {tasks.data.items.length} 项。</Notice>}
-          <SystemLayer {...layer} board={board} rows={systemRows} directoryComplete={!moreAgents} />
+          {systemLayer}
           <BusinessLayer {...layer} board={board} rows={businessRows} usage={usage} more={moreAgents} total={agents.length} />
           {board.elsewhere.map(group => <section key={group.target} aria-label={group.label} className="flex flex-col gap-2">
             <h2 className={sectionHeading}>{group.label}<span className="ml-1.5 font-numeric font-normal tabular-nums text-muted-foreground">{group.tasks.length}</span></h2>

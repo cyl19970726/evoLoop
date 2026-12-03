@@ -12,7 +12,7 @@ import { roleStateText } from "../../shared/rolePresentation";
 import { href } from "../../shared/ui/shared";
 import { agentLook, presenceOf, stateChipOf } from "./agentLook";
 import type { Arrangement, ArrangementRow } from "./arrangementModel";
-import { staleLabel, type ReadState } from "./arrangementPresentation";
+import { staleLabel, type LeaderSeat, type ReadState } from "./arrangementPresentation";
 import { WorkDetail, box, boxHeading, heldCount, link, muted, sectionHeading, taskHref } from "./ArrangementParts";
 import { sessionHref } from "./SessionNavigation";
 import type { AgentStatusOf } from "./useAgentStatusOf";
@@ -111,7 +111,7 @@ function Slot({ empty = false, children }: { empty?: boolean; children: ReactNod
     data-system-slot={empty ? "empty" : "held"}>{children}</li>;
 }
 
-function EmptySlot({ name, state, purpose, note, glyph, warn = false }: { name: string; state: string; purpose: string; note: string; glyph: IconName; warn?: boolean }) {
+function EmptySlot({ name, state, purpose, note, glyph, failed = false }: { name: string; state: string; purpose: string; note: string; glyph: IconName; failed?: boolean }) {
   return <Slot empty>
     <span className="flex min-w-0 items-center gap-2.5">
       <AvatarPlaceholder size={36} label={`${name}，${state}`} glyph={glyph} />
@@ -119,7 +119,7 @@ function EmptySlot({ name, state, purpose, note, glyph, warn = false }: { name: 
       <Chip tone="idle">{state}</Chip>
     </span>
     <span className="text-small text-text-secondary">{purpose}</span>
-    <span className={cn("text-caption", warn ? "text-warning" : "text-muted-foreground")}>{note}</span>
+    <span className={cn("text-caption", failed ? "text-destructive" : "text-muted-foreground")}>{note}</span>
   </Slot>;
 }
 
@@ -159,19 +159,21 @@ function HeldSlot({ row, leader, ...props }: LayerProps & { row: ArrangementRow;
  * (Evocation) duty, so that position is drawn as not configured unless the directory lists another system-layer agent, which is then shown under its own
  * duty's name instead; 需求 is clarified outside the workbench. Nothing is made up for a position nobody holds.
  */
-export function SystemLayer(props: LayerProps & { rows: readonly ArrangementRow[]; directoryComplete: boolean }) {
+export function SystemLayer(props: Omit<LayerProps, "board"> & {
+  board: Arrangement | null; rows: readonly ArrangementRow[]; directoryComplete: boolean; leaderSeat: LeaderSeat;
+}) {
   const slots = systemSlots(props.rows.map(row => row.session), isLeaderSession);
   const rowOf = (session: ObservedSession) => props.rows.find(row => row.session === session)!;
+  const { board, leaderSeat } = props;
   return <section aria-labelledby="team-system" className="flex flex-col gap-2.5" data-team-layer="system">
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h2 id="team-system" className={sectionHeading}>系统层</h2>
       <span className={muted}>三个固定位置，随项目存在</span>
     </div>
     <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))] gap-3.5 p-0">
-      {slots.leader ? <HeldSlot {...props} row={rowOf(slots.leader)} leader />
-        : <EmptySlot name="Leader" state={props.directoryComplete ? "未读到" : "待核对"} purpose={slotPurpose.leader}
-          note={props.directoryComplete ? "目录里没有读到 Leader 职责的智能体" : "智能体目录没有读全，暂不能判断"} glyph="leader" warn={props.directoryComplete} />}
-      {slots.others.map(session => <HeldSlot key={session.key} {...props} row={rowOf(session)} leader={false} />)}
+      {slots.leader && board ? <HeldSlot {...props} board={board} row={rowOf(slots.leader)} leader />
+        : <EmptySlot name="Leader" state={leaderSeat.label} purpose={slotPurpose.leader} note={leaderSeat.note} glyph="leader" failed={leaderSeat.failed} />}
+      {board && slots.others.map(session => <HeldSlot key={session.key} {...props} board={board} row={rowOf(session)} leader={false} />)}
       {/* What was read is only that the directory lists no other system-layer agent; whether anyone writes the daily brief is not read here, so it is not said. */}
       {!slots.others.length && (props.directoryComplete
         ? <EmptySlot name="复盘" state="未配置" purpose={slotPurpose.review} note="智能体目录里没有做复盘的智能体" glyph="replay" />
