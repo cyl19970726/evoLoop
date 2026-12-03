@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { WorkspaceEntry, WorkspaceMessage, WorkspaceTool } from "@evoloop/contracts/session-timeline";
+import type { WorkspaceEntry, WorkspaceMessage, WorkspaceRecord, WorkspaceTool } from "@evoloop/contracts/session-timeline";
 import { mergeWorkspaceEntries, mergeWorkspaceTurns, workspaceEntryKey, workspaceReadingGroups, workspaceReadingOrder } from "../src/features/sessions/workspaceTimelineModel";
 import { pinnedToolIds, turnLabel, turnReasoningTokensText } from "../src/features/sessions/conversationPresentation";
 
@@ -17,6 +17,20 @@ function tool(id: string, turnId: string | null, overrides: Partial<WorkspaceToo
     author: { kind: "native", id: null, label: "原生活动" }, origin: null, occurredAt: stamp,
     observedAt: stamp, freshness: "persisted", truncated: false, ...overrides };
 }
+
+test("image views group only when adjacent and bound to the same Turn", () => {
+  const image = (id: string, turnId: string | null): WorkspaceRecord => ({
+    id, kind: "notice", label: "Image", body: "", imageName: `${id}.png`, state: "unknown", turnId,
+    nativeItemId: id, nativeKind: "imageView", author: { kind: "native", id: null, label: "Agent" }, origin: null,
+    occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false,
+  });
+  const groups = workspaceReadingGroups([
+    image("one", "turn-a"), image("two", "turn-a"), tool("between", "turn-a"), image("three", "turn-a"),
+    image("four", "turn-b"), image("five", null), image("six", null),
+  ]);
+  assert.deepEqual(groups.map(group => group.kind === "images" ? group.entries.map(entry => entry.id) : group.kind),
+    [["one", "two"], "tools", ["three"], ["four"], ["five"], ["six"]]);
+});
 
 test("native entry reading order follows the supplied sequence, not observed or occurrence time", () => {
   const lateObserved = message("first", "assistant", { occurredAt: "2026-11-02T00:00:00.000Z", observedAt: "2026-11-02T00:00:00.000Z" });
