@@ -40,6 +40,8 @@ export interface ComposerPlan {
   hint: string;
   /** While a turn runs and nothing can be inserted into it: the line saying why (steerNote), shown under the box by messageOutlook. */
   steerNote: string | null;
+  /** Original wording for the tooltip and the message field’s accessible description. */
+  steerDetail: string | null;
   /** Why Cmd/Ctrl+Enter cannot queue for the next turn, when Enter can still send. */
   queueNote: string | null;
   placeholder: string;
@@ -64,24 +66,23 @@ const steerCauses: Record<string, string> = {
   NATIVE_TURN_UNKNOWN: "运行时里这一轮的状态无法判断",
   PROVIDER_HELD: "模型服务因额度或鉴权问题已暂停新的一轮",
 };
-/**
- * The line under the box while a turn runs and nothing can be inserted into it (inventory F-17): why. The service's own words when it gave them
- * (`detail`), else the cause its reason code stands for; a capability still being read, or not read, says that instead of a no.
- */
-export function steerNote(direct: DirectInputCapability | null | undefined, pending: boolean): string {
-  if (pending) return "不能插入当前这一轮：上一条即时输入的结果还没核对";
-  if (direct === undefined) return "正在核对能否插入当前这一轮";
-  if (direct === null) return "能否插入当前这一轮暂无法判断";
-  // Ready (to start a turn) while one runs: read before the turn began, so not yet an answer for this one.
-  if (direct.available) return "正在核对能否插入当前这一轮";
-  const said = typeof direct.detail === "string" ? direct.detail.trim().replace(/[。.]+$/, "") : "";
-  return `不能插入当前这一轮：${said || (Object.hasOwn(steerCauses, direct.reasonCode) ? steerCauses[direct.reasonCode] : "服务没有给出可读的原因")}`;
+/** Refusals use a local category and retain the original wording separately when the service gives a code. */
+function steerNotice(direct: DirectInputCapability | null | undefined, pending: boolean): Pick<ComposerPlan, "steerNote" | "steerDetail"> {
+  if (pending) return { steerNote: "不能插入当前这一轮：上一条即时输入的结果还没核对", steerDetail: null };
+  // An answer about starting a turn predates this running turn.
+  if (direct === undefined || direct?.available) return { steerNote: "正在核对能否插入当前这一轮", steerDetail: null };
+  if (direct === null) return { steerNote: "能否插入当前这一轮暂无法判断", steerDetail: null };
+  const detail = typeof direct.detail === "string" && direct.detail.trim() ? direct.detail : null;
+  const code = direct.reasonCode.trim();
+  const cause = Object.hasOwn(steerCauses, code) ? steerCauses[code]
+    : (!code && detail) || "服务没有给出可读的原因";
+  return { steerNote: "不能插入当前这一轮：" + cause, steerDetail: code ? detail : null };
 }
 
 export function composerPlan(facts: ComposerFacts): ComposerPlan {
   const direct = facts.direct && facts.direct.available && !facts.directPending ? facts.direct : null;
   const running = facts.running || facts.direct?.mode === "steer";
-  const base = { running, split: null, steerNote: null, queueNote: null, placeholder: defaultPlaceholder };
+  const base = { running, split: null, steerNote: null, steerDetail: null, queueNote: null, placeholder: defaultPlaceholder };
   const queueNote = facts.canSave ? null : `现在不能排到下一轮：${facts.saveReason || "这个智能体不能保存普通消息"}`;
   const off = (reason: string): ComposerPlan => ({ ...base, enter: null, modEnter: null, sendMode: running ? "queue" : "send", disabledReason: reason, hint: "" });
   if (!facts.canWrite) return off("当前身份只有读取权限，不能发消息。");
@@ -100,10 +101,9 @@ export function composerPlan(facts: ComposerFacts): ComposerPlan {
         hint: "Enter 排到这一轮之后 · ⌘/Ctrl+Enter 插入当前这一轮", placeholder: "发消息，默认排在这一轮之后…" }
       : { ...base, enter: "steer", modEnter: null, sendMode: "steer", disabledReason: null, queueNote,
         hint: "Enter 补充到这一轮", placeholder: "补充到这一轮…" };
-    // Only queueing is possible while it works: one stable reason, however the runtime words its refusal (the detail stays in steerNote).
-    const note = steerNote(facts.direct, facts.directPending);
-    if (!post) return { ...off(facts.saveReason || "当前不能保存消息。"), steerNote: note };
-    return { ...base, enter: "post", modEnter: "post", sendMode: "queue", disabledReason: null, steerNote: note,
+    const notice = steerNotice(facts.direct, facts.directPending);
+    if (!post) return { ...off(facts.saveReason || "当前不能保存消息。"), ...notice };
+    return { ...base, ...notice, enter: "post", modEnter: "post", sendMode: "queue", disabledReason: null,
       hint: queueOnlyHint };
   }
   if (direct?.mode === "start") return { ...base, enter: "start", modEnter: post, sendMode: "send", disabledReason: null, queueNote,

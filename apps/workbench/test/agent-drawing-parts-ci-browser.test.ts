@@ -106,7 +106,7 @@ test("the agent page draws the activity card, the composer card, one header band
     assert.equal(await reply.locator("header").count(), 0, "no line with name and time above the reply");
     await reply.locator("[data-reply-meta] time").waitFor();
 
-    // The composer card: 发给… above a two-line box, 关联当前任务 in the tool row, the round send button at its right end.
+    // The composer card: 发给… above the box, 关联当前任务 on the left, and the running turn’s two send choices at the right end.
     const composer = page.locator(".session-composer-host");
     assert.equal((await composer.locator("[data-composer-heading]").innerText()).trim(), "发给前端实现");
     const box = composer.getByRole("combobox", { name: "消息" });
@@ -119,9 +119,12 @@ test("the agent page draws the activity card, the composer card, one header band
     assert.equal(await link.count(), 1);
     assert.equal(await link.getAttribute("aria-pressed"), "true", "the current Task is linked by default, as the chip says");
     assert.equal(await composer.getByRole("button", { name: /文件|图片/ }).count(), 0, "no attach or image button: files cannot be sent from this page");
-    const send = tools.getByRole("button", { name: /^发送/ }).last();
-    const [linkBox, sendBox, toolsBox] = [await link.boundingBox(), await send.boundingBox(), await tools.boundingBox()];
-    assert.ok(linkBox && sendBox && toolsBox && sendBox.x + sendBox.width >= toolsBox.x + toolsBox.width - 2 && linkBox.x < sendBox.x, `${width}: the send button is at the row's right end`);
+    const ways = tools.getByRole("group", { name: "发送方式" });
+    const queue = ways.getByRole("button", { name: "排到这一轮之后", exact: true });
+    const insert = ways.getByRole("button", { name: "插入当前这一轮", exact: true });
+    const [linkBox, queueBox, insertBox, toolsBox] = await Promise.all([link.boundingBox(), queue.boundingBox(), insert.boundingBox(), tools.boundingBox()]);
+    assert.ok(queueBox && insertBox && queueBox.x < insertBox.x, `${width}: the default queue button comes first`);
+    assert.ok(linkBox && insertBox && toolsBox && insertBox.x + insertBox.width >= toolsBox.x + toolsBox.width - 2 && linkBox.x < insertBox.x, `${width}: the insert button is at the row's right end`);
     await link.click();
     assert.equal(await link.getAttribute("aria-pressed"), "false");
     assert.equal(await composer.getByText(/^关联任务 · /).count(), 0, "unlinking takes the chip away");

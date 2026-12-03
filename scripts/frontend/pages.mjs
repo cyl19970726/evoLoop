@@ -17,6 +17,11 @@ const toTop = page => page.evaluate(() => {
   for (const element of document.querySelectorAll("*")) if (element.scrollTop) element.scrollTop = 0;
   window.scrollTo(0, 0);
 });
+const agentReady = both(text("已核对：1024 下右栏默认收起"), async page => {
+  const ways = page.getByRole("group", { name: "发送方式" });
+  await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).waitFor();
+  await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).waitFor();
+});
 const taskReady = both(heading(tasks.t1.title, 1), heading("完成条件"));
 /** The report renders inside an isolated frame; wait for its last section. */
 const reportReady = page => page.frameLocator("iframe").first().getByText("下一步").waitFor();
@@ -164,8 +169,8 @@ export const scenes = [
   { name: "arrangement-usage", path: p("arrangement#project-usage"), ready: both(heading("项目用量"), text("今日与每日上限")) },
   // The other representative drawer-open 1024 shot (see task-drawer above); 已核对：1024 下右栏默认收起 is the fixture's
   // own confirmation that the default (no drawer) is what a fresh open shows, true for both shots below.
-  { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [1440, 390, 1024], ready: text("已核对：1024 下右栏默认收起") },
-  { name: "agent-drawer", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [], drawer: [1024], drawerButton: "会话详情", ready: text("已核对：1024 下右栏默认收起") },
+  { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [1440, 390, 1024], ready: agentReady },
+  { name: "agent-drawer", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [], drawer: [1024], drawerButton: "会话详情", ready: agentReady },
   // An idle agent with two Tasks in its Session line: 接下来 in order, the second paused. At 390 the column rises from the bottom.
   { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], drawerButton: "会话详情", ready: text("从这里开始沟通") },
 

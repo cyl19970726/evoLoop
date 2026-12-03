@@ -32,7 +32,7 @@ const openTask = (task: Pick<ObservedTask, "state">) => task.state === "todo" ||
 const activeRunStates = new Set(["requested", "dispatching", "running", "unknown"]);
 const stageTone: Record<string, StatusTone> = {
   running: "progress", run_reserved: "waiting", awaiting_run: "waiting", awaiting_ack: "waiting", awaiting_submission: "waiting",
-  awaiting_delivery: "waiting", awaiting_acceptance: "waiting", awaiting_publication: "waiting", rework: "waiting", unassigned: "waiting",
+  awaiting_delivery: "idle", awaiting_acceptance: "waiting", awaiting_publication: "waiting", rework: "blocked", unassigned: "idle",
   blocked: "blocked", closed: "done", cancelled: "history", unknown: "unknown",
 };
 const runTone: Record<string, StatusTone> = {
