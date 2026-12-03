@@ -280,8 +280,9 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       await timeline.locator('[data-workspace-entry="message:m3"]').waitFor();
       if (font) { await page.addStyleTag({ content: `*, *::before, *::after { font-family: "${font}" !important; }` }); await page.waitForTimeout(300); }
       // Down the middle of each action, every half pixel: where a press lands on the action, and how far that reach ends above the next entry.
+      // A faded line lets the pointer through (F-16): each action is focused first, which brings its line up, as hovering its entry does.
       const reach = await timeline.evaluate((el: HTMLElement) => [...el.querySelectorAll<HTMLElement>("[data-reply-footer] :is(button, a), [data-bubble-footer] :is(button, a), [data-step-action] :is(button, a)")].map(action => {
-        action.scrollIntoView({ block: "center" });
+        action.scrollIntoView({ block: "center" }); action.focus({ preventScroll: true });
         const box = action.getBoundingClientRect(), x = box.left + box.width / 2;
         let top = Infinity, bottom = -Infinity;
         for (let y = box.top - 20; y <= box.bottom + 20; y += 0.5) { const hit = document.elementFromPoint(x, y); if (hit && (hit === action || action.contains(hit))) { top = Math.min(top, y); bottom = Math.max(bottom, y); } }
@@ -544,7 +545,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     }
   });
 
-  await t.test("the team directory's search and 复盘's search are drawn as a field: a 1px line-strong edge, 10px corners, 36px tall, one box (the input inside draws none), a ring on focus; in both themes", async () => {
+  await t.test("the team directory's search and 复盘's search are drawn as a field: a 1px line-strong edge, 10px corners, 36px tall, one box (the input inside draws none), one ring on focus; in both themes", async () => {
     // The box is the hand-drawn label round a bare input; `colour` is whether its edge is the --border-strong token as this theme resolves it.
     const field = (input: Browserless) => input.evaluate((el: HTMLInputElement) => {
       const box = el.closest("label") as HTMLElement; const probe = document.createElement("span"); probe.style.color = "var(--border-strong)"; box.append(probe);
@@ -552,7 +553,13 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       return { width: s.borderWidth, style: s.borderStyle, colour: s.borderColor === want, radius: s.borderRadius, height: box.getBoundingClientRect().height,
         inner: { border: inner.borderWidth, background: inner.backgroundColor } };
     });
-    const ringed = (input: Browserless) => input.evaluate((el: HTMLInputElement) => getComputedStyle(el.closest("label") as HTMLElement).boxShadow);
+    // Focused, one ring (inventory F-25): a 2px outline in the focus blue laid over the 1px line, inside the box, and no band of the panel colour within it.
+    const ringed = (input: Browserless) => input.evaluate((el: HTMLInputElement) => {
+      const box = el.closest("label") as HTMLElement; const probe = document.createElement("span"); probe.style.color = "var(--accent)"; box.append(probe);
+      const blue = getComputedStyle(probe).color; probe.remove(); const s = getComputedStyle(box);
+      return { outline: `${s.outlineStyle} ${s.outlineWidth} ${s.outlineOffset}`, blue: s.outlineColor === blue, shadow: s.boxShadow };
+    });
+    const oneRing = { outline: "solid 2px -2px", blue: true, shadow: "none" };
     const want = { width: "1px", style: "solid", colour: true, radius: "10px", height: 36, inner: { border: "0px", background: "rgba(0, 0, 0, 0)" } };
     for (const theme of ["dark", "light"]) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
@@ -566,7 +573,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       await page.locator(".session-navigation").getByRole("button", { name: "搜索智能体" }).click();
       const directory = page.getByRole("textbox", { name: "搜索智能体名称或职责" });
       assert.deepEqual(await field(directory), want, `${theme}: the directory's search`);
-      await directory.focus(); assert.notEqual(await ringed(directory), "none", `${theme}: the directory's search shows focus`);
+      await directory.focus(); assert.deepEqual(await ringed(directory), oneRing, `${theme}: the directory's search shows focus as one ring`);
       await page.goto(`${fixture.base}/p/${projectId}/reviews`);
       const reviews = page.getByRole("textbox", { name: "搜索复盘文档" });
       const signIn = page.getByLabel("访问令牌");
@@ -574,10 +581,152 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       if (await signIn.isVisible()) { await signIn.fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); }
       await reviews.waitFor();
       assert.deepEqual(await field(reviews), want, `${theme}: 复盘's search`);
-      await reviews.focus(); assert.notEqual(await ringed(reviews), "none", `${theme}: 复盘's search shows focus`);
+      await reviews.focus(); assert.deepEqual(await ringed(reviews), oneRing, `${theme}: 复盘's search shows focus as one ring`);
       assert.deepEqual(errors, []);
       await context.close();
     }
+  });
+
+  await t.test("the directory says 没有匹配 only to a search: with none, an empty group says there is none yet (inventory F-24)", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+    await context.clock.setFixedTime(NOW);
+    const page = await context.newPage();
+    const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+    // A project with no current agent (the pause bar's own test serves one): the directory without a search comes back empty.
+    await page.route((url: URL) => url.pathname.endsWith("/session-work"), async (route: Browserless) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("search")) return route.continue();
+      const response = await route.fetch(); const json = await response.json();
+      if (url.searchParams.get("membership") === "current") { json.items = []; json.totals = { ...json.totals, current: 0 }; }
+      await route.fulfill({ response, json });
+    });
+    await page.goto(`${fixture.base}/p/${projectId}/arrangement`);
+    await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    const directory = page.locator(".session-navigation");
+    await directory.getByText("还没有当前的智能体，可以用“+”连接或建立一个。", { exact: true }).waitFor();
+    assert.doesNotMatch(await directory.innerText(), /没有匹配/, "no search, no 没有匹配");
+    // A search that finds nothing is answered as one.
+    await directory.getByRole("button", { name: "搜索智能体" }).click();
+    await directory.getByRole("textbox", { name: "搜索智能体名称或职责" }).fill("没有这个名字");
+    await directory.getByText("没有匹配的当前智能体。", { exact: true }).waitFor();
+    assert.doesNotMatch(await directory.innerText(), /还没有当前的智能体/, "a search that finds nothing is not an empty project");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("a quiet line takes no pointer while faded: a pointer resting in the gap under an entry leaves it faded; hovering the entry brings it up, and moving down onto it keeps it (inventory F-16)", async () => {
+    const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+    const timeline = page.getByRole("log", { name: "消息与工具时间线" });
+    await timeline.locator('[data-workspace-entry="message:m3"]').waitFor();
+    for (const kind of ["[data-bubble-footer=quiet]", "[data-reply-footer=quiet]"]) {
+      const line = timeline.locator(kind).first();
+      const action = line.locator("button, a").last();
+      await line.scrollIntoViewIfNeeded();
+      await page.mouse.move(2, 2); await settle(page);
+      const target = (await action.boundingBox())!;
+      const at = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
+      // Straight into the gap, onto where the line's action sits, from outside the entry.
+      await page.mouse.move(at.x, at.y); await settle(page);
+      assert.equal(await opacity(line), 0, `${kind}: a pointer resting in the gap leaves the line faded`);
+      assert.equal(await page.evaluate(({ x, y }: { x: number; y: number }) => !!document.elementFromPoint(x, y)?.closest("[data-bubble-footer], [data-reply-footer]"), at), false,
+        `${kind}: the faded line lets the pointer through`);
+      // The entry hovered (its own box, just above the line), then down onto the action: up, and kept up, and the press lands on it.
+      const group = line.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' group/bubble ') or contains(concat(' ', normalize-space(@class), ' '), ' group/entry ')][1]");
+      const own = (await group.boundingBox())!;
+      await page.mouse.move(Math.min(Math.max(at.x, own.x + 4), own.x + own.width - 4), own.y + own.height - 4); await settle(page);
+      assert.equal(await opacity(line), 1, `${kind}: hovering the entry brings it up`);
+      await page.mouse.move(at.x, at.y, { steps: 6 }); await settle(page);
+      assert.equal(await opacity(line), 1, `${kind}: moving down onto it keeps it up`);
+      assert.equal(await action.evaluate((el: HTMLElement, p: { x: number; y: number }) => el.contains(document.elementFromPoint(p.x, p.y)), at), true, `${kind}: the press lands on its action`);
+    }
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("while a turn runs and nothing can be inserted into it, the line under the box says why, always shown, in the service's own words when it gave them (inventory F-17)", async () => {
+    const refusal = { available: false, mode: null, expectedTurnId: null, observedAt: new Date(NOW).toISOString() };
+    for (const [capability, said, width, height, touch] of [
+      [{ ...refusal, reasonCode: "NATIVE_STEER_UNAVAILABLE" }, "不能插入当前这一轮：当前运行时不支持插入正在进行的一轮", 1440, 900, false],
+      [{ ...refusal, reasonCode: "DIRECT_GRANT_MISSING", detail: "Session direct input grant is missing for this sender." },
+        "不能插入当前这一轮：Session direct input grant is missing for this sender", 1440, 900, false],
+      [{ ...refusal, reasonCode: "NATIVE_STEER_UNAVAILABLE" }, "不能插入当前这一轮：当前运行时不支持插入正在进行的一轮", 390, 844, true],
+    ] as const) {
+      const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", ...(touch ? { hasTouch: true, isMobile: true } : {}) });
+      await context.clock.setFixedTime(NOW);
+      const page = await context.newPage();
+      const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+      await page.route(/\/direct-input-capability$/, (route: Browserless) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(capability) }));
+      await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+      await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+      const host = page.locator(".session-composer-host");
+      const line = host.locator("[data-composer-meta]").getByText(said, { exact: true });
+      await line.waitFor();
+      const label = `${width} ${capability.reasonCode}`;
+      assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".session-composer-host")), false, `${label}: nothing in the composer has the focus`);
+      assert.equal(await line.evaluate((el: HTMLElement) => { const meta = el.closest("[data-composer-meta]") as HTMLElement; const s = getComputedStyle(meta);
+        return s.position !== "absolute" && Number(s.opacity) === 1 && s.visibility !== "hidden" && el.getBoundingClientRect().height > 8; }), true, `${label}: always shown, in place`);
+      assert.match(await host.locator("[data-destination]").innerText(), /这条消息只能排在这一轮之后/, `${label}: the line above still says what happens to the message`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await t.test("an external agent's execution state has its read time under 详情与来源 too, and no count of replies (inventory F-19)", async () => {
+    // FIXTURE_ROWS adds an external agent (状态未读者); its snapshot is given an external agent's capabilities as the service sends them
+    // (apps/coordinator/src/session-messages/execution-capability.ts: manual handoff).
+    Object.assign(process.env, { FIXTURE_ROWS: "1" });
+    try {
+      const { rowAgentId } = await import(pathToFileURL(`${fixtureDir}/agents.mjs`).href) as Record<string, Browserless>;
+      const key = `owned:${rowAgentId(6)}`;
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+      await context.clock.setFixedTime(NOW);
+      const page = await context.newPage();
+      const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+      await page.route((url: URL) => url.pathname.endsWith(`/session-work/${encodeURIComponent(key)}`), async (route: Browserless) => {
+        const response = await route.fetch(); const json = await response.json();
+        json.session.capabilities = { ...json.session.capabilities, send: { available: true, reason: null, mode: "manual-handoff" },
+          ordinaryExecution: { state: "manual", reasonCode: "MANUAL_HANDOFF", reason: "外部会话需要由宿主手工转交消息。", observedAt: new Date(NOW - 60_000).toISOString() } };
+        await route.fulfill({ response, json });
+      });
+      await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(key)}`);
+      await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+      await page.locator(".session-composer-host [data-destination]").getByText(/外部智能体/).waitFor();
+      await page.locator(".session-panel").filter({ visible: true }).first().locator("summary", { hasText: "详情与来源" }).click();
+      const line = page.locator("[data-execution-read]").filter({ visible: true });
+      await line.waitFor();
+      assert.match(await line.innerText(), /^执行状态读于 \S.*\d$/, "the read time, as for a managed agent");
+      assert.equal(await page.locator("[data-message-budget]").count(), 0, "no count of ordinary replies: an external agent replies to nothing on its own");
+      assert.deepEqual(errors, []);
+      await context.close();
+    } finally { delete process.env.FIXTURE_ROWS; }
+  });
+
+  await t.test("opening an agent's page shows the last entry whole; scrolled up to the start, the first one is whole too, below the header (inventory F-26)", async () => {
+    const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+    const log = page.getByRole("log", { name: "消息与工具时间线" });
+    await log.locator('[data-workspace-entry="message:m3"]').waitFor(); await page.waitForTimeout(800);
+    // How an entry sits in the log's own box, and whether what is at its top and bottom edge is the entry itself (nothing, the header included, over it).
+    const placed = (which: "first" | "last") => log.evaluate((el: HTMLElement, end: string) => {
+      const box = el.getBoundingClientRect(); const entries = [...el.querySelectorAll<HTMLElement>("[data-workspace-entry]")].filter(entry => entry.getBoundingClientRect().height > 0);
+      const entry = end === "first" ? entries[0]! : entries.at(-1)!; const r = entry.getBoundingClientRect(); const x = r.left + Math.min(24, r.width / 2);
+      return { id: entry.dataset.workspaceEntry, above: Math.round(r.top - box.top), below: Math.round(box.bottom - r.bottom),
+        top: entry.contains(document.elementFromPoint(x, r.top + 1)), bottom: entry.contains(document.elementFromPoint(x, r.bottom - 1)), scrollTop: el.scrollTop };
+    }, which);
+    // Opening lands on the last reply from its beginning (landOnLastReply); here it and what follows it fit, so the last entry is whole as well.
+    const reply = await log.locator("[data-last-reply]").evaluate((el: HTMLElement) => { const box = el.closest("[role=log]")!.getBoundingClientRect(), r = el.getBoundingClientRect();
+      return { above: Math.round(r.top - box.top), top: el.contains(document.elementFromPoint(r.left + 24, r.top + 1)) }; });
+    assert.ok(reply.above >= 0 && reply.top, `on opening, the last reply's beginning is in view and uncovered (${JSON.stringify(reply)})`);
+    const last = await placed("last");
+    assert.ok(last.below >= 0 && last.bottom, `on opening, the last entry is whole and uncovered (${JSON.stringify(last)})`);
+    const box = (await log.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < 12 && (await log.evaluate((el: HTMLElement) => el.scrollTop)) > 0; i++) { await page.mouse.wheel(0, -400); await page.waitForTimeout(120); }
+    await page.waitForTimeout(300);
+    const first = await placed("first");
+    assert.equal(first.scrollTop, 0, "scrolled up to the start");
+    assert.ok(first.above >= 0 && first.top, `at the start, the first entry is whole, below the header (${JSON.stringify(first)})`);
+    assert.deepEqual(errors, []);
+    await context.close();
   });
 
   await t.test("统筹安排", async () => {

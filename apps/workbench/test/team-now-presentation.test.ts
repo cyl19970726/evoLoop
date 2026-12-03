@@ -95,6 +95,19 @@ test("a phase has one shape on 统筹安排 and in the task list (inventory B24)
   assert.equal(doingLine(row([task("甲", "unassigned")]), "idle", true)!.icon, "person");
 });
 
+test("a phase has one colour on 统筹安排 (inventory F-15): the drawings' blue and teal, red for 受阻 and 待返工, the idle grey for what waits on others", () => {
+  const row = (assigned: LeaderWorkTask[]) => ({ running: [], assigned, queued: [] });
+  // TeamE / WorkE draw 进行中 (running), 等你验收 (teal) and a row that is not moving (idle). The rest by foundations.md: amber only for what waits on the
+  // reader, so none of these; red for 受阻 and 待返工; grey for the phases that wait on an agent, the Leader or another task, and for 未识别.
+  const decided = {
+    running: "running", awaiting_acceptance: "teal", blocked: "blocked", rework: "blocked",
+    awaiting_delivery: "idle", awaiting_assignment: "idle", unassigned: "idle", awaiting_prerequisite: "idle", awaiting_release: "idle", awaiting_close: "idle",
+    ready: "idle", unknown: "idle",
+  } as const;
+  for (const [phase, tone] of Object.entries(decided)) assert.equal(doingLine(row([task("甲", phase as LeaderWorkTask["phase"])]), "idle", true)!.tone, tone, phase);
+  assert.ok(!Object.values(decided).some(tone => (tone as string) === "waiting" || (tone as string) === "violet"), "no amber and no duty colour for a phase");
+});
+
 test("正在做 is one line: the task in progress, else the agent's own state, else the first thing it holds", () => {
   const row = (running: LeaderWorkTask[], assigned: LeaderWorkTask[] = [], queued: { taskId: string; title: string; position: number; held: boolean; holdCode: null }[] = []) => ({ running, assigned, queued });
   const running = doingLine(row([task("改导航", "running")], [task("甲", "ready"), task("乙", "ready")]), "working", true)!;
