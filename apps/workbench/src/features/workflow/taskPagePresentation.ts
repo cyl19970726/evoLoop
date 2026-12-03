@@ -161,7 +161,13 @@ export function progressEvents(input: {
   for (const item of input.closures)
     events.push({ key: `closure:${item.id}`, at: item.createdAt, who: { kind: "actor", actorId: item.actorId },
       text: item.deliveryId ? "关闭了任务，记录验收已满足" : "关闭了任务（凭决定，没有交付）" });
-  return events.sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
+  // Two independent commands' own clocks can land on the same millisecond — not a designed case, but a real one:
+  // fed a same-millisecond delivery/observation/closure, the old tiebreak (the key's kind prefix, alphabetically)
+  // read 关闭 before 交付 before 验收, which is backwards (a closure cannot precede what it closes). Ties now break
+  // by the workflow's own causal order instead; a tie within one kind (e.g. two closures at the same instant)
+  // still falls back to the key so the sort stays total and stable.
+  const causalRank: Record<string, number> = { revision: 0, assignment: 1, delivery: 2, observation: 3, closure: 4 };
+  return events.sort((a, b) => a.at.localeCompare(b.at) || causalRank[a.key.split(":", 1)[0]!]! - causalRank[b.key.split(":", 1)[0]!]! || a.key.localeCompare(b.key));
 }
 
 /** Open Tasks whose prerequisites include this one, from the open-work index; in the order the index lists them, never ranked here. */

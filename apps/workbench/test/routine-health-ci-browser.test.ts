@@ -111,6 +111,13 @@ test("例行健康: one read, what needs a look first, stopped folded, a row ope
     assert.equal(await table.locator("[data-stopped-fold]").evaluate((node: any) => node.open), false, "the stopped fold is closed");
     assert.equal(await table.locator("[data-sample-fold]").evaluate((node: any) => node.open), false);
     assert.equal(await overflow(page), true, `${label}: no horizontal scroll`);
+    // The name column's own longest content: both 定时任务 titles carry a "（定时任务）" qualifier (171.375px of
+    // text at this size) — the column must stay wide enough that neither one ends in an ellipsis at 1440.
+    if (width === 1440) for (const n of [1, 2]) {
+      const name = table.locator(`[data-routine="${uuid(20 + n)}"]`).locator("a, button").first();
+      const { scrollWidth, clientWidth, text } = await name.evaluate((el: HTMLElement) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, text: el.textContent }));
+      assert.ok(scrollWidth <= clientWidth + 0.5, `${label}: 定时任务 name "${text}" is cut off (${scrollWidth}px of text, ${clientWidth}px shown)`);
+    }
     // The row's longest line (上次触发, here "跳过：" plus the reason) gets most of the row's own width on
     // mobile, not squeezed down to share one line with 连续跳过/下次 next to it.
     if (width < 760) {

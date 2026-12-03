@@ -14,8 +14,13 @@ const stateTone = { active: "progress", paused: "idle", stopped: "history" } as 
 const Warn = () => <><TriangleAlert size={13} aria-hidden="true" className="mr-1 inline shrink-0 align-[-2px] text-warning" /><span className="sr-only">需要注意：</span></>;
 // Wide: name | last trigger | skips in a row | next | state. Narrow: two lines (name, state / last trigger, skips, next).
 // Name keeps a floor (7.5rem) so a real name (parenthetical qualifier included) stays recognizable instead of
-// cutting to a handful of characters; the rest of its share comes out of 上次触发's, which still has room.
-const columns = "desktop:grid-cols-[minmax(7.5rem,2.6fr)_minmax(0,3fr)_7.5rem_minmax(0,1fr)_5rem]";
+// cutting to a handful of characters. At 1440 the demo fixture's longest 定时任务 names ("验收新版外壳（定时任务）"/
+// "汇总试用反馈（定时任务）", 171.375px of text) needed more than 2.6fr gave once the column's own desktop:pr-3
+// padding came out — measured 167px against a 171.375px name. The extra comes from two places that had real
+// slack measured against their own longest content: 连续跳过's fixed floor (7.5rem, longest content "需要注意：连续
+// 跳过 2 次" only needs ~101px) down to 6.75rem, and 上次触发's share down a touch (its own longest row,
+// "周报整理 本周" plus the time and state text, only needs ~195px of its 207px).
+const columns = "desktop:grid-cols-[minmax(7.5rem,2.7fr)_minmax(0,2.9fr)_6.75rem_minmax(0,1fr)_5rem]";
 
 export interface RoutineHealthView { health: RoutineHealth | null; loading: boolean; error: string | null }
 
