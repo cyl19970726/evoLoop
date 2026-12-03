@@ -6,6 +6,7 @@ import Fastify from "fastify";
 import staticPlugin from "@fastify/static";
 import { commandSchema, capabilities, hasAnyDecisionAuthority, hasDecisionAuthority, hasPermission, isProjectMember,
   mayAccessSession, idSchema, documentKindSchema, documentListKindSchema, documentStatusSchema, type Command, type Principal, type RuntimeSessionRecord } from "@evoloop/contracts";
+import type { StaffingBypassCode } from "@evoloop/contracts/staffing";
 import { DomainError } from "@evoloop/contracts/ports";
 import { sessionPreparationHints } from "@evoloop/contracts/session-preparation";
 import type { WorkflowService } from "@evoloop/core";
@@ -153,8 +154,8 @@ export async function buildServer(options: {
   allowedRuntimeCwd?: (projectId: string, cwd: string) => Promise<boolean>;
   hasRuntimeGrant?: (scope: RuntimeGrant) => boolean | Promise<boolean>;
   isDynamicSession?: (projectId: string, sessionId: string) => Promise<boolean>;
-  /** The team growth rules (DEC-038, DEC-055): throws the refusal for a new business Session, returns otherwise; must not write. */
-  staffingGate?: (principal: Principal, command: Extract<Command,{type:"runtime.session.reserve"}>, isReplay: () => Promise<boolean>) => Promise<void>;
+  /** The team growth rules (DEC-038, DEC-055): throws a refusal or returns the codes actually bypassed by this reservation. */
+  staffingGate?: (principal: Principal, command: Extract<Command,{type:"runtime.session.reserve"}>, isReplay: () => Promise<boolean>) => Promise<StaffingBypassCode[]>;
   /** The idle threshold and the Sessions left out of the staffing check; absent: the defaults, nothing left out. */
   staffingRead?: import("./work-management/routes.js").StaffingReadOptions;
   authorizeDynamicSession?: (principal: Principal, command: Extract<Command,{type:"runtime.session.reserve"}>) => Promise<boolean>;
@@ -327,6 +328,7 @@ export async function buildServer(options: {
   app.get("/api/session", async request => ({ principal: who(request.principal), capabilities: currentCapabilities(request.principal) }));
   app.post("/api/commands", async (request, reply) => {
     const command = commandSchema.parse(request.body);
+    let bypassedStaffingChecks: StaffingBypassCode[] = [];
     if (command.type === "runtime.session.reserve" && !command.model) {
       const principal = who(request.principal);
       if (!hasDecisionAuthority(principal, command.projectId, "session"))
@@ -416,7 +418,7 @@ export async function buildServer(options: {
         // Judged last, after authorization, and only for a new request: a replay of a journalled reservation was decided when it was first made.
         // The gate asks about the replay only once it knows the rules are on, so with no staffing section this path reads nothing more than before.
         if(!dynamic&&options.staffingGate)
-          await options.staffingGate(principal,command,async()=>Boolean(await options.service.getOperation(principal,command.projectId,command.operationId)));
+          bypassedStaffingChecks = await options.staffingGate(principal,command,async()=>Boolean(await options.service.getOperation(principal,command.projectId,command.operationId)));
       }
       // Closing is a reviewer request; the runner archives under the original Session grant.
       if (command.type === "runtime.session.executionProfile.revise" && command.reasoningEffort &&
@@ -462,7 +464,7 @@ export async function buildServer(options: {
     await options.service.checkRequiredLines?.(command); // optional: unit-test doubles of the service do not implement it
     const result = command.type === "session.message.manualStop"
       ? await options.manualStop!.execute(who(request.principal),command)
-      : await options.service.execute(who(request.principal), command);
+      : await options.service.execute(who(request.principal), command, bypassedStaffingChecks);
     return reply.code(result.status === "applied" ? 200 : errorStatus(result.code)).send(result);
   });
   app.get("/api/projects/:projectId", async request => options.service.getProject(who(request.principal), params(request.params).projectId!));
