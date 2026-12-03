@@ -2,6 +2,8 @@
 
 本页写给负责打开、核对和关闭运行机制的维护者，覆盖五项：Leader 结果通知、即时输入、托管压缩、普通 Task 的每日复制和阶段关注。它们都已合入 main。Leader 结果通知、即时输入和每日复制要在私有配置里打开或授权后才生效；托管压缩默认开着，但只在特定 Codex 协议版本下可用；阶段关注没有开关，随服务运行。新实例当前打开了哪几项，看[阶段路线](../roadmap.md#已实现但新实例未用)。规则和设计理由在架构页：[接口与协作合同](../architecture/contracts.md)、[Session 运行时](../architecture/session-runtime.md)。服务的启动、身份、备份见[本机运行](local-run.md)，CLI 的通用用法见 [Agent CLI](agent-cli.md)。
 
+**发布时怎样核对会话读到的技能。** 本次 `wait-idle` 和 `stop` 成功后，发布脚本在启动前同步符合条件的工作区。发布记录里的 `acceptance.skillSync.workspaces` 给出每个工作区前后的提交和移动方式或跳过原因。重启后的 `post-check` 通过后，`acceptance.skillVerification.workspaces` 逐文件列出剩余差异。回滚以旧发布提交为目标，在 `rollbacks` 里读对应结果。配置和工作区保护条件见[发布脚本](local-run.md#发布脚本)。
+
 ## 共同做法
 
 - **配置放在私有文件里。** 前四项的配置都写在 `EVOLOOP_INTEGRATIONS_FILE` 指向的私有 integrations 文件中；阶段关注没有开关，门槛用命令修订。这个文件放在仓库外，或明确被 Git 忽略。改动时保留所有原字段，只增加本节要的键；令牌、地址和真实 ID 不写进公开文档或日志。
