@@ -27,9 +27,11 @@ const devTaskTurnId = "turn-3";
 const devMessageTurnId = "turn-5";
 
 export function directInputTurnId(name) {
-  if (!agents[name]?.busy) return null;
+  const row = name.startsWith("row:");
+  const session = row ? rowSession(name) : agents[name] && observedSession(name);
+  if (!session?.busy || session.target.kind !== "owned" || session.runtime?.provider !== "codex") return null;
   if (name === "dev") return process.env.FIXTURE_ACTIVE_ROUND === "1" ? devMessageTurnId : devTaskTurnId;
-  return "turn-" + name;
+  return "turn-" + (row ? session.target.sessionId : name);
 }
 
 const currentTaskOf = {

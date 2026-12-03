@@ -655,23 +655,30 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
   await t.test("fixture composer shows running, idle and external choices at 1440 and 390", async () => {
     const { scenes } = await import(pathToFileURL(`${fixtureDir}/../pages.mjs`).href);
     const { rowAgentId } = await import(pathToFileURL(`${fixtureDir}/agents.mjs`).href);
+    const replying = `owned:${rowAgentId(2)}`;
     process.env.FIXTURE_ROWS = "1";
     try {
       for (const width of [1440, 390]) {
         const height = width === 1440 ? 900 : 844;
         for (const [key, destination] of [
           [agentKey("dev"), /默认排在这一轮之后/],
+          [replying, /默认排在这一轮之后/],
           [agentKey("docs"), /它现在空闲/],
+          [`owned:${rowAgentId(3)}`, /它现在空闲/],
           [`owned:${rowAgentId(6)}`, /这是外部智能体.*需要人工转交/],
         ] as const) {
           const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(key)}`, width, height, width === 390);
           try {
             const host = page.locator(".session-composer-host");
-            if (key === agentKey("dev")) {
-              const scene = scenes.find((entry: { name: string }) => entry.name === "agent");
-              page.setDefaultTimeout(12000);
-              await scene.ready(page);
+            const running = key === agentKey("dev") || key === replying;
+            if (running) {
+              if (key === agentKey("dev")) {
+                const scene = scenes.find((entry: { name: string }) => entry.name === "agent");
+                page.setDefaultTimeout(12000);
+                await scene.ready(page);
+              }
               const ways = host.getByRole("group", { name: "发送方式" });
+              await ways.waitFor({ timeout: 12000 });
               assert.equal(await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).isVisible(), true);
               assert.equal(await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).isVisible(), true);
             } else {
@@ -687,7 +694,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
               return { width: el.getBoundingClientRect().width, border: css.borderTopWidth, radius: css.borderTopLeftRadius };
             });
             assert.ok(shape.width > 0 && shape.width <= Math.min(720.5, width), `${width}: the card fits`);
-            if (width === 390 && key === agentKey("dev")) {
+            if (width === 390 && running) {
               const input = await host.getByRole("combobox", { name: "消息" }).boundingBox();
               const actions = await host.getByRole("group", { name: "发送方式" }).boundingBox();
               assert.ok(input && actions && input.width >= shape.width - 32 && actions.y >= input.y + input.height,
