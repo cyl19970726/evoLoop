@@ -69,6 +69,8 @@ const PINNED_FEATURES: Readonly<Record<string, ProtocolFeatures>> = {
     executionProfileSwitch: true, capabilityLists: true },
   "codex-cli 0.167.0-alpha.3.2": { modern: true, workspace: true, compaction: false, midTurnInput: true,
     executionProfileSwitch: false, capabilityLists: true },
+  "codex-cli 0.170.0": { modern: true, workspace: true, compaction: false, midTurnInput: true,
+    executionProfileSwitch: false, capabilityLists: true },
 };
 
 /** Reviewed feature table for exact pinning. */

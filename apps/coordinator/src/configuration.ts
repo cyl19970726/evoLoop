@@ -191,7 +191,7 @@ const integrationSchema = z.strictObject({
     /** Fixed modern experimental Default-mode input, scoped to this owned child only. */
     nativeUserInput: z.boolean().default(false),
     /** Exact locally reviewed App Server protocol; new configurations keep the reviewed 0.166 default. */
-    protocolVersion: z.enum(["0.154.0", "0.164.0-alpha.11.1", "0.166.0-alpha.5.1", "0.166.0-alpha.6", "0.167.0-alpha.3.2"]).default("0.166.0-alpha.5.1"),
+    protocolVersion: z.enum(["0.154.0", "0.164.0-alpha.11.1", "0.166.0-alpha.5.1", "0.166.0-alpha.6", "0.167.0-alpha.3.2", "0.170.0"]).default("0.166.0-alpha.5.1"),
     /**
      * Runtime a Role is bound to when its first Session is reserved and it has no binding yet. A bound Role
      * keeps its runtime; a Session keeps the runtime it was created with.
@@ -279,7 +279,7 @@ const integrationSchema = z.strictObject({
       value.projectId, value.actorId, value.roleId, value.authorizationScope, value.cwd, value.sandbox,
     ]))).size === values.length, "Runtime authorization profiles must be unique"),
   }).refine(value => !value.nativeUserInput ||
-    value.protocolVersion === "0.164.0-alpha.11.1" || value.protocolVersion === "0.166.0-alpha.5.1" || value.protocolVersion === "0.166.0-alpha.6" || value.protocolVersion === "0.167.0-alpha.3.2",
+    value.protocolVersion === "0.164.0-alpha.11.1" || value.protocolVersion === "0.166.0-alpha.5.1" || value.protocolVersion === "0.166.0-alpha.6" || value.protocolVersion === "0.167.0-alpha.3.2" || value.protocolVersion === "0.170.0",
   "Native user input requires a reviewed modern protocol")
     .refine(value => !value.providers || value.providers.includes(value.provider), "runtime.provider must be one of runtime.providers")
     .refine(value => !drivenRuntimeProviders(value).includes("claude") || !!value.claude, "The claude provider requires runtime.claude settings")
