@@ -37,6 +37,11 @@ const PINNED_PROTOCOLS = {
     standard: "f2576ca5d46be4cfb159906264fbc173efcfcc917ea8fdc38323770e7b657b5a",
     experimental: "b1e5d17224b9d9732b5976012438ba78e2cf7e418b67f8f8a5f5cffe301b875d",
   },
+  // Adds account security and model provider RPCs, plus experimental thread/prepareApprovedPlan.
+  "codex-cli 0.170.0": {
+    standard: "4ff1f902e0e4a7a6f343128b98cd38706094ca339e66010878584908c058a4a3",
+    experimental: "21ee4c3c04c96cfa0746fa6b8d826e4e73afee19ebba6944ddb2291cae225ace",
+  },
 } as const;
 type PinnedProtocolVersion = keyof typeof PINNED_PROTOCOLS;
 /** Reviewed v2 schema hashes for one pinned version, or null; read by the conformance script. */

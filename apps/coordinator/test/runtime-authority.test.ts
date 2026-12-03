@@ -44,6 +44,10 @@ test("runtime protocol version defaults to the reviewed 0.166 schema and preserv
     await writeFile(file, JSON.stringify({runtime:{enabled:true,protocolVersion:"0.167.0-alpha.3.2",nativeUserInput:true,grants:[]}}));
     assert.equal((await loadIntegrations(file)).runtime?.protocolVersion, "0.167.0-alpha.3.2");
     assert.equal((await loadIntegrations(file)).runtime?.nativeUserInput, true);
+    await writeFile(file, JSON.stringify({runtime:{enabled:true,protocolVersion:"0.170.0",nativeUserInput:true,grants:[]}}));
+    const runtime0170 = (await loadIntegrations(file)).runtime;
+    assert.equal(runtime0170?.protocolVersion, "0.170.0");
+    assert.equal(runtime0170?.nativeUserInput, true);
     await writeFile(file, JSON.stringify({runtime:{enabled:true,protocolVersion:"0.166.0-alpha.6",nativeUserInput:true,grants:[]}}));
     assert.equal((await loadIntegrations(file)).runtime?.protocolVersion, "0.166.0-alpha.6");
     assert.equal((await loadIntegrations(file)).runtime?.nativeUserInput, true);
