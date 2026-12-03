@@ -27,9 +27,10 @@ export interface SegmentedProps extends React.HTMLAttributes<HTMLDivElement> {
  * its segments and no wider than its container; when they do not fit (six task tabs at 390px) the track scrolls sideways and no segment
  * is squeezed. Its scroll bar is not drawn: where scroll bars take room (a mouse on macOS, Windows) it would make the track taller than
  * drawn; the track still scrolls by trackpad, wheel, drag and keyboard focus (a focused segment is scrolled into view). `fill` makes it take the whole width in equal segments instead.
+ * In the light palette, where panel and card are both white, the track has a 1px control line (`shadow-track`).
  */
 export const segmentedTrack = (ground: SegmentedProps["ground"] = "panel", fill = false) =>
-  cn(fill ? "grid w-full auto-cols-fr grid-flow-col" : "inline-flex max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", "gap-1 rounded-seg p-1", ground === "card" ? "bg-background" : "bg-raised");
+  cn(fill ? "grid w-full auto-cols-fr grid-flow-col" : "inline-flex max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", "gap-1 rounded-seg p-1 shadow-track", ground === "card" ? "bg-background" : "bg-raised");
 /** One segment, and the chosen one: 9px corners, the chosen fill with its top light, heavier text. A segment keeps its words whole. */
 export const segmentClass = "h-(--control-height-compact) min-w-0 shrink-0 whitespace-nowrap rounded-seg-item px-2.5 text-label font-normal text-text-secondary hover:bg-transparent hover:text-foreground";
 export const segmentChosenClass = "bg-chosen font-semibold text-foreground shadow-chosen hover:bg-chosen";

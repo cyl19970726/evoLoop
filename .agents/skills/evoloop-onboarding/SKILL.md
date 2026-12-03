@@ -73,6 +73,9 @@ description: 把一个新项目接入 evoLoop：先判断情况，再按步骤�
 
 1. **第一个 Role 的引导。** 项目已有 `project.create`、但 `list roles` 还是空时，用 `command schema role.bootstrap` 建立第一个 system Lead。命令必须由有项目 write 与 review 权限的身份发出；proposal 不填 `firstTaskId`，其余仍按下面的建议证据规则填写，并至少有一条 evidence 的 `sourceRef` 是 `project:<PROJECT>`。同时提交 `projectCreateOperationId`（第 2 步 `project.create` 回执里的 operationId）和理由。服务端只在项目没有任何 Role、且该操作确实是同项目已应用的 `project.create` 时，原子建立版本 1 的 trial Lead、不可变修订和 `accept-trial` 决定；不要直接写数据库，也不要再手工造 Task 绕过。字段和读回见[私有配置·引导](references/private-config.md#2-第一个-role-的引导)。
 2. **建 Lead 的第一个 Task。** 引导之后 Lead 已是 `trial`，用需求 Session 的身份按 `command schema task.create` 建一个 `owner` 为 Lead Role 的普通 Task（建任务要选阶段：带 `stageId`，或 `"noStage": true` 加 `noStageReason`，例如“接入初期，尚无阶段”），例如“接入后的第一次编制评估”。没有单独的“引导 Task”：它和以后的 Task 一样，只是 Lead 的第一项工作。业务 Role 的 `firstTaskId` 可以指它，第 5 步也用它确认 Leader 能执行自己的 Task。项目还没有 `trial` 或 `active` 的 Role 时，`task.create` 报 `TASK_OWNER_ROLE_REQUIRED`（`packages/core/src/index.ts` 的 `requireRealTaskOwner`）。
+   - 用 `task.create` 新建时，在 `content` 中写一行 `关闭后下一步：<谁做什么>`，确实没有下一步就写“无”。缺这行、留空或写“待定”会报 `TASK_AFTER_CLOSE_LINE_REQUIRED`。
+   - 新建交付型 Task 时填写 `completionBoundary`，纯决策认知 Task 例外。首次编制评估在交付被使用后即可关闭时填 `"delivered"`，还要等 PR 合入主干时填 `"merged"`。缺填会报 `COMPLETION_BOUNDARY_REQUIRED`。
+   - 首次评估采用 `independent_agent`，显式写 `useRequired: true`，`consumer` 填独立验收者的业务身份。普通业务 Task 省略 `useRequired` 时默认要求使用验收，显式填 `false` 会报 `ACCEPTANCE_POLICY`。验收模式为 `human_required` 或目标为 `named_agent` 时，缺少 `consumer` 也会报这个错误。
 3. **提议并接受业务 Role。** 第一个 system Lead 已由引导命令建立；不要再提第二个 active 或 trial 的 system Lead。业务 Role 仍用 `role.propose`。把“只用本 Session 的 CLI 和工作目录、被拒就回报错误码、不到磁盘上自行排查”写进每个 Role 提议的 `handoffBoundary`：平台通知触发的 Turn 只带 Role 的职责上下文，不带你写在消息里的提醒。`role.propose` 的硬性要求：`evidence` 至少含缺口类（`backlog`/`omission`/`rework` 之一）、`effect`、`cost` 各一条；`alternatives` 恰好四条，`method`、`knowledge`、`another-instance`、`temporary-assignment` 各一；`reviewAtUtc` 在现在之后、`trialDays` 之内；`firstTaskId` 指本项目一个已存在、未完成的 Task（上一条建的那个即可），否则报 `INVALID_FIRST_TASK`（`packages/core/src/roles/index.ts` 的 `checkProposal`）。再由有审阅权的身份 `role.decide accept-trial`（决定类）。
 4. **绑定运行时。** `role runtime set <ROLE> --project <PROJECT> --provider codex|claude --reason …`，首次绑定后不能换。
 
@@ -98,6 +101,9 @@ description: 把一个新项目接入 evoLoop：先判断情况，再按步骤�
 接入以第一个真实 Task 被独立验收并关闭为准。选一件小而真实、能在一个 Run 里交付、验收者能实际使用的工作（例如给样本仓库补一个带测试的小功能）。**等第 4 步往返通过后再建这个 Task**：Leader 一有结果通知就会自己读到新 Task 并开始安排，配置没就绪时派出去的条目会被挂起。
 
 1. 按 [evoloop-requirements](../evoloop-requirements/SKILL.md) 写 Task：负责人是业务 Role，`consumer` 写验收 Session 的业务身份，`useRequired: true`，验收方式 `independent_agent`，验收方案写清样本、入口、预期和反例；正文写明交付放在哪里（例如推到裸仓库的某个分支）、验收者从哪里取。
+   - 用 `task.create` 新建时，在 `content` 中写一行 `关闭后下一步：<谁做什么>`，确实没有下一步就写“无”。缺这行、留空或写“待定”会报 `TASK_AFTER_CLOSE_LINE_REQUIRED`。
+   - 新建交付型 Task 时填写 `completionBoundary`，纯决策认知 Task 例外。交付被使用后即可关闭时填 `"delivered"`，还要等 PR 合入主干时填 `"merged"`。缺填会报 `COMPLETION_BOUNDARY_REQUIRED`。
+   - 普通业务 Task 省略 `useRequired` 时默认要求使用验收，显式填 `false` 会报 `ACCEPTANCE_POLICY`。验收模式为 `human_required` 或目标为 `named_agent` 时，缺少 `consumer` 也会报这个错误。
 2. 交 Leader 安排：Leader 会从新 Task 的结果通知自己读到它并开始安排，不等你的消息；你给 Leader 的消息只作补充说明（为什么做、验收要注意什么）。之后开始、分派、开 Run、交付、验收接力和关闭，按 [evoloop-workflow](../evoloop-workflow/SKILL.md)、[协作要点](../evoloop-workflow/references/coordination.md)与 [Leader 安排验收](../evoloop-workflow/references/leader-scheduling.md)走；验收者的 `used` 观察要关联到验收接力，关闭才会通过（规则见后者）。接入者只读回，不替 Leader、执行者或验收者签。
 3. 中途卡住先看[常见卡点](references/private-config.md#5-常见卡点)，按原 ID 对账，不换 ID 重发。
 
