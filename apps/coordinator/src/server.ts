@@ -1,8 +1,9 @@
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
 import { registerReferenceRoutes, type ReferenceRouteOptions } from "./references/routes.js";
+import { STATUS_CODES } from "node:http";
 import { relative, sep } from "node:path";
-import Fastify from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import staticPlugin from "@fastify/static";
 import { commandSchema, capabilities, hasAnyDecisionAuthority, hasDecisionAuthority, hasPermission, isProjectMember,
   mayAccessSession, idSchema, documentKindSchema, documentListKindSchema, documentStatusSchema, type Command, type Principal, type RuntimeSessionRecord } from "@evoloop/contracts";
@@ -987,34 +988,45 @@ export async function buildServer(options: {
   }
   if (options.webRoot) {
     const webRoot = options.webRoot;
-    // The plugin calls setHeaders only once it has found the file, so a missing file is never a candidate. Finding it is not yet sending it: the
-    // file is opened afterwards, and one that cannot be read is answered 500 on the same reply. So setHeaders only notes the candidate, and the
-    // header is decided when an answer leaves, from what that answer is: the file itself (200, a range of it, or "your copy is still good") may
-    // be kept; anything else sent in its place may not, or a browser would hold an error under the file's name for a year.
-    const contentNamed = new WeakSet<object>();
-    app.addHook("onSend", async (_request, reply, payload) => {
-      if (contentNamed.has(reply)) reply.header("Cache-Control", [200, 206, 304].includes(reply.statusCode) ? HASHED_ASSET_CACHE : "no-store");
-      return payload;
+    const notFound = (request: FastifyRequest, reply: FastifyReply) =>
+      reply.code(404).send({ message: `Route ${request.method}:${request.raw.url} not found`, error: "Not Found", statusCode: 404 });
+    await app.register(async workbench => {
+      // Keep static read errors separate from API errors that can leave a write unconfirmed.
+      workbench.setErrorHandler((error, request, reply) => {
+        const status = error instanceof Error && "statusCode" in error ? error.statusCode : undefined;
+        if (status === 400 || status === 403 || status === 404) return notFound(request, reply);
+        if (status === 412 || status === 416) {
+          const range = (error as { headers?: { "Content-Range"?: string } }).headers?.["Content-Range"];
+          if (status === 416 && range) reply.header("Content-Range", range);
+          return reply.code(status).send({ statusCode: status, error: STATUS_CODES[status], message: STATUS_CODES[status] });
+        }
+        return reply.code(503).type("application/json; charset=utf-8")
+          .send({ code: "WORKBENCH_UNAVAILABLE", message: "工作台文件暂不可读取。" });
+      });
+      // setHeaders marks a file that was found. Only a successful transfer or cache validation may keep it.
+      const contentNamed = new WeakSet<object>();
+      workbench.addHook("onSend", async (_request, reply, payload) => {
+        if (contentNamed.has(reply)) reply.header("Cache-Control", [200, 206, 304].includes(reply.statusCode) ? HASHED_ASSET_CACHE : "no-store");
+        return payload;
+      });
+      await workbench.register(staticPlugin, { root: webRoot, index: "index.html", wildcard: true, cacheControl: false,
+        setHeaders: (reply, file) => { if (isHashedAsset(webRoot, file)) contentNamed.add(reply); } });
+      // Send Safari's undeclared icon probes to the one real icon.
+      for (const path of ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"])
+        workbench.get(path, (_request, reply) => reply.redirect("/favicon.svg"));
+      // The workbench routes these page addresses in the browser.
+      workbench.get("/p/*", (_request, reply) => reply.sendFile("index.html"));
+      workbench.get("/ui", (_request, reply) => reply.sendFile("index.html"));
     });
-    await app.register(staticPlugin, { root: webRoot, index: "index.html", wildcard: true, cacheControl: false,
-      setHeaders: (reply, file) => { if (isHashedAsset(webRoot, file)) contentNamed.add(reply); } });
-    // Safari probes these paths even when the page declares an icon; send its probes to the one real icon instead
-    // of leaving three 404s on every Session and Task page.
-    for (const path of ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"])
-      app.get(path, (_request, reply) => reply.redirect("/favicon.svg"));
-    // The workbench uses path addresses (/p/{project}/…, /ui); each loads the same page, which routes in the browser.
-    const workbenchPage = (_request: unknown, reply: { sendFile(name: string): unknown }) => reply.sendFile("index.html");
-    app.get("/p/*", workbenchPage);
-    app.get("/ui", workbenchPage);
     // A page chunk that is no longer on disk (a tab opened before a release that is older than the carried files, defect 581441ad). A tab from before the
     // "workbench has been updated" page (#396) shows only a generic error for the failed import. The answer to a missing script under /assets/ is
     // therefore a small module that says what happened and where to go, then fails the import with the message newer tabs already recognise.
     // Other missing files keep their own 404, and so does everything outside /assets/.
     app.setNotFoundHandler((request, reply) => {
       const path = request.raw.url?.split("?")[0] ?? "";
-      if (request.method === "GET" && /^\/assets\/[^/]+\.js$/.test(path))
+      if (request.method === "GET" && /^\/assets\/[A-Za-z0-9][A-Za-z0-9._-]*\.js$/.test(path))
         return reply.code(200).header("Content-Type", "text/javascript; charset=utf-8").header("Cache-Control", "no-store").send(staleChunkModule);
-      return reply.code(404).send({ message: `Route ${request.method}:${request.raw.url} not found`, error: "Not Found", statusCode: 404 });
+      return notFound(request, reply);
     });
   }
   return app;
