@@ -1,3 +1,4 @@
+import type { StaffingCheckResponse } from "@evoloop/contracts/staffing";
 import type { FastifyInstance } from "fastify";
 import type { WorkflowService } from "@evoloop/core";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -6,8 +7,8 @@ import { initialRoleTemplates } from "@evoloop/contracts/roles";
 import type { LeaderWorkIndexReader } from "./work-index.js";
 import { registerLeaderWorkRoutes } from "./leader-routes.js";
 
-/** What the staffing check reads besides the store: the configured idle threshold and the Sessions the rules do not cover. */
-export interface StaffingReadOptions { options(projectId: string): Promise<{ idleDays?: number; excludeSessionIds?: string[] }> }
+/** Host configuration and excluded Sessions for a project staffing read. */
+export interface StaffingReadOptions { options(projectId: string): Promise<{ gateEnabled: boolean; idleDays?: number; excludeSessionIds?: string[] }> }
 
 export async function registerWorkManagementRoutes(app: FastifyInstance, service: WorkflowService, workIndex?: LeaderWorkIndexReader, staffing?: StaffingReadOptions) {
   const params = (value: unknown) => z.object({ projectId: z.uuid(), id: z.uuid().optional() }).parse(value);
@@ -58,8 +59,9 @@ export async function registerWorkManagementRoutes(app: FastifyInstance, service
   // 分工检查: read-only. The Sessions a managed loop created for itself are left out when the host can name them.
   app.get("/api/projects/:projectId/staffing-check", async request => {
     const p = params(request.params);
-    const options = await staffing?.options(p.projectId);
-    return service.getStaffingCheck(principal(request), p.projectId, options ?? {});
+    const { gateEnabled, ...options } = await staffing?.options(p.projectId) ?? { gateEnabled: false };
+    const check = await service.getStaffingCheck(principal(request), p.projectId, options);
+    return { ...check, gateEnabled } satisfies StaffingCheckResponse;
   });
   app.get("/api/projects/:projectId/task-timings", request => {
     const q = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50), cursor: z.string().min(1).max(512).optional() }).parse(request.query);

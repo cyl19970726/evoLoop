@@ -39,9 +39,9 @@ test("the door refuses a business Session while the check has blockers, and lets
   await assert.rejects(assertStaffingAllows(gate, reviewer, { projectId, roleId: devRole }),
     (error: Error & { code?: string }) => error.code === "TRIAL_REVIEW_OVERDUE" && /staffingException/.test(error.message));
   assert.deepEqual(seen, [[projectId, { idleDays: 5, excludeSessionIds: ["loop-session"] }]], "the check is read with the configured threshold and without loop Sessions");
-  await assertStaffingAllows(gate, reviewer, { projectId, roleId: leaderRole });
+  assert.deepEqual(await assertStaffingAllows(gate, reviewer, { projectId, roleId: leaderRole, staffingException: "起步配置" }), []);
   await assertStaffingAllows(gate, reviewer, { projectId, roleId: devRole, staffingException: "起步配置" });
-  await assertStaffingAllows(deps(check()), reviewer, { projectId, roleId: devRole });
+  assert.deepEqual(await assertStaffingAllows(deps(check()), reviewer, { projectId, roleId: devRole, staffingException: "起步配置" }), []);
 });
 
 test("the door is off without a staffing section, when disabled, and for a project the section does not list", async () => {
@@ -57,8 +57,8 @@ test("the door is off without a staffing section, when disabled, and for a proje
   assert.deepEqual(reviewGrants({ enabled: false, projectIds: [projectId], reviewTasks: [reviewGrant] }), []);
   assert.deepEqual(reviewGrants({ enabled: true, projectIds: [otherProject], reviewTasks: [reviewGrant] }), []);
   assert.deepEqual(reviewGrants({ enabled: true, projectIds: [projectId], reviewTasks: [reviewGrant, { ...reviewGrant, projectId: otherProject }] }), [reviewGrant]);
-  assert.deepEqual(await staffingReadOptions(deps(blocked, undefined))(projectId), { idleDays: 5, excludeSessionIds: ["loop-session"] });
-  assert.deepEqual(await staffingReadOptions({ configuration: async () => undefined, dynamicSessionIds: async () => [] })(projectId), { excludeSessionIds: [] });
+  assert.deepEqual(await staffingReadOptions(deps(blocked, undefined))(projectId), { gateEnabled: true, idleDays: 5, excludeSessionIds: ["loop-session"] });
+  assert.deepEqual(await staffingReadOptions({ configuration: async () => undefined, dynamicSessionIds: async () => [] })(projectId), { gateEnabled: false, excludeSessionIds: [] });
 });
 
 test("the staffing section has defaults, and a review grant must name a Role and an accepting identity", async () => {
@@ -85,7 +85,9 @@ test("the staffing check is one project-read route and passes the host's read op
   const app = Fastify();
   app.decorateRequest("principal", null);
   app.addHook("onRequest", async request => { request.principal = { actorId: "reader", projectIds: [projectId], permissions: [] }; });
-  await registerWorkManagementRoutes(app, service, undefined, { options: async () => ({ idleDays: 5, excludeSessionIds: ["loop-session"] }) });
+  let enabled = true, projects = [projectId];
+  const options = staffingReadOptions({ ...deps(blocked), configuration: async () => ({ enabled, projectIds: projects, idleDays: 5 }) });
+  await registerWorkManagementRoutes(app, service, undefined, { options });
   const bare = Fastify();
   bare.decorateRequest("principal", null);
   bare.addHook("onRequest", async request => { request.principal = { actorId: "reader", projectIds: [projectId], permissions: [] }; });
@@ -93,9 +95,13 @@ test("the staffing check is one project-read route and passes the host's read op
   try {
     const read = await app.inject({ url: `/api/projects/${projectId}/staffing-check` });
     assert.equal(read.statusCode, 200);
-    assert.deepEqual(read.json(), blocked);
-    assert.equal((await bare.inject({ url: `/api/projects/${projectId}/staffing-check` })).statusCode, 200);
+    assert.deepEqual(read.json(), { ...blocked, gateEnabled: true });
+    assert.deepEqual((await bare.inject({ url: `/api/projects/${projectId}/staffing-check` })).json(), { ...blocked, gateEnabled: false });
     assert.deepEqual(calls, [["reader", projectId, { idleDays: 5, excludeSessionIds: ["loop-session"] }], ["reader", projectId, {}]]);
+    enabled = false;
+    assert.deepEqual((await app.inject({ url: `/api/projects/${projectId}/staffing-check` })).json(), { ...blocked, gateEnabled: false });
+    enabled = true; projects = [otherProject];
+    assert.deepEqual((await app.inject({ url: `/api/projects/${projectId}/staffing-check` })).json(), { ...blocked, gateEnabled: false });
   } finally { await app.close(); await bare.close(); }
 });
 
@@ -107,6 +113,9 @@ test("through /api/commands: a refused reservation never reaches core, an except
   const command = { type: "runtime.session.reserve", projectId, operationId: randomUUID(), sessionId, roleId: devRole,
     authorizationScope: grant.authorizationScope, cwd, sandbox: "danger-full-access", approvalPolicy: "never", model: "gpt-6" };
   const executed: Array<Record<string, unknown>> = [];
+  const bypasses: string[][] = [];
+  let checkError: Error | undefined;
+  const current = check({ blockers: [...blocked.blockers, { code: "LAST_ADDITION_UNPROVEN", message: "尚无交付" }] });
   const journalled = new Set<string>();
   let journalReads = 0, off = false;
   const service = {
@@ -114,11 +123,12 @@ test("through /api/commands: a refused reservation never reaches core, an except
     listRoleHandoffs: async () => [], listRoleSessionBindings: async () => [], listSchedules: async () => [], listScheduleRevisions: async () => [],
     listScheduleOccurrences: async () => [], roleRuntimeProvider: async () => "codex" as const,
     getOperation: async (_who: Principal, _project: string, operationId: string) => { journalReads += 1; return journalled.has(operationId) ? { operationId } : null; },
-    execute: async (_who: Principal, value: Record<string, unknown>) => { executed.push(value); return { status: "applied", operationId: value.operationId, entityId: sessionId, version: 1 }; },
+    getStaffingCheck: async () => { if (checkError) throw checkError; return current; },
+    execute: async (_who: Principal, value: Record<string, unknown>, bypass: string[]) => { bypasses.push(bypass); executed.push(value); return { status: "applied", operationId: value.operationId, entityId: sessionId, version: 1 }; },
   } as unknown as WorkflowService;
   const gate: StaffingGateDeps = { ...deps(blocked),
     configuration: async () => off ? undefined : { enabled: true, projectIds: [projectId], idleDays: 5 },
-    check: async () => { if (off) throw new Error("the check must not be read without a staffing section"); return blocked; } };
+    check: async () => { if (off) throw new Error("the check must not be read without a staffing section"); if (checkError) throw checkError; return current; } };
   const dynamic = new Set<string>();
   const app = await buildServer({ service, credentials: credentials as never, runtime: { status: () => ({ available: true, error: null }) } as RuntimeRunner,
     listRuntimeModels: async () => ({ status: "available", models: ["gpt-6"], error: null, observedAtUtc: new Date().toISOString() }),
@@ -135,6 +145,7 @@ test("through /api/commands: a refused reservation never reaches core, an except
     const excepted = await post({ ...command, operationId: randomUUID(), staffingException: "起步配置：产品、架构、开发各一个" });
     assert.equal(excepted.statusCode, 200, excepted.body);
     assert.equal(executed.at(-1)!.staffingException, "起步配置：产品、架构、开发各一个", "the exception travels with the reservation");
+    assert.deepEqual(bypasses.at(-1), ["TRIAL_REVIEW_OVERDUE", "LAST_ADDITION_UNPROVEN"]);
     assert.equal((await post({ ...command, operationId: randomUUID(), staffingException: "   " })).statusCode, 400, "a blank exception is not an exception");
 
     // The original reservation was journalled before the rule began to refuse: its replay is not judged again.
@@ -144,12 +155,26 @@ test("through /api/commands: a refused reservation never reaches core, an except
     const loopSession = randomUUID(); dynamic.add(loopSession);
     assert.equal((await post({ ...command, operationId: randomUUID(), sessionId: loopSession })).statusCode, 200, "a managed loop's own Session is not a staffing decision");
     assert.equal(executed.length, 3);
+    assert.deepEqual(bypasses.slice(-2), [[], []]);
+
+    checkError = new DomainError("STAFFING_CHECK_LIMIT_EXCEEDED", "too many roles");
+    const overflowRead = await app.inject({ url: `/api/projects/${projectId}/staffing-check`, headers });
+    const overflowReserve = await post({ ...command, operationId: randomUUID() });
+    for (const response of [overflowRead, overflowReserve]) {
+      assert.equal(response.statusCode, 409, response.body);
+      assert.equal(response.json().code, "STAFFING_CHECK_LIMIT_EXCEEDED");
+    }
+    assert.equal((await post({ ...command, operationId: randomUUID(), staffingException: "先放行" })).statusCode, 200);
+    assert.deepEqual(bypasses.at(-1), ["STAFFING_CHECK_LIMIT_EXCEEDED"]);
+    checkError = new DomainError("FORBIDDEN", "unrelated failure");
+    assert.equal((await post({ ...command, operationId: randomUUID(), staffingException: "先放行" })).statusCode, 403);
+    checkError = undefined;
 
     // No staffing section: the reservation goes through as it did before #549, and nothing more is read on the way, not even the journal.
     off = true; const readsBefore = journalReads;
     const unconfigured = await post({ ...command, operationId: randomUUID(), sessionId: randomUUID() });
     assert.equal(unconfigured.statusCode, 200, unconfigured.body);
-    assert.equal(executed.length, 4);
+    assert.equal(executed.length, 5);
     assert.equal(journalReads, readsBefore, "the journal is not read while the rules are off");
   } finally { await app.close(); }
 });
