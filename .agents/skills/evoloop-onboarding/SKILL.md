@@ -41,7 +41,7 @@ description: 把一个新项目接入 evoLoop：先判断情况，再按步骤�
 | | 新仓库 | 先建仓库并有第一个提交，再做第 1 步 |
 | | 没有仓库（纯文档/运营项目） | 不配 `repositories`；工作目录仍要有，放 Session 的工作材料 |
 | 向上游报告问题 | 需要给 evoLoop 提 issue | 接入时一并把 [evoloop-issue](../evoloop-issue/SKILL.md) 交给业务 Session；它规定同一套八项字段、先查重、去敏和智能体归属标签，不授予代班回复权限 |
-| 有没有现成 Role | 没有（最常见） | 从 **Leader（system Lead）+ 一个业务 Role** 起步，不一次建全阵容（DEC-001）；验收由业务 Role 下另一个有独立身份的 Session 承担，不新建 QA Role（DEC-038、DEC-046） |
+| 有没有现成 Role | 没有（最常见） | 从 **Leader（system Lead）+ 一个业务 Role** 起步，不一次建全阵容（DEC-001）；验收由业务 Role 下另一个有独立身份的 Session 承担，不新建 QA Role（DEC-038、DEC-046）。项目可以在 Leader 之外设分工智能体，由它负责增减同职责会话。没有设时由 Leader 的每日评估承担（DEC-059）。 |
 | | 想沿用 evoLoop 自己的 Role 写法 | 只借鉴职责写法；每个 Role 仍在新项目里重新提议、重新接受试行 |
 | 运行时与模型（决定类） | Codex / Claude | 每个 Role 只绑定一种运行时，绑定后不能换（DEC-035）；选的运行时必须是实例在驱动的（`runtime.providers`，没写时只有 `runtime.provider`，默认 `codex`），沿用已有实例时先核对，不在就交使用者定，见[终态清单·E4](references/end-state.md#e4-读到-not_configured-时)；运行时要先在主机上登录好（[本机运行](../../../docs/development/local-run.md)的 Codex 与 Claude 两段），接入者不替人登录。每个 Session 用哪个模型由使用者定；没定时按使用者已表达的偏好选，并写进接入记录。Codex 会为每个新工作目录往 codexHome 的 `config.toml` 追加一条信任条目；与使用者共用 codexHome 时，这会改动使用者自己的配置，接入前说明，试用结束后由使用者决定是否清理 |
 
@@ -91,6 +91,8 @@ description: 把一个新项目接入 evoLoop：先判断情况，再按步骤�
 **读回：** 先做不花模型的：用 Leader 的 CLI `work acceptance --project <PROJECT>`，容量视图里每个业务 Session 和验收 Session 的 `missingCapabilities` 为空（它核“Leader → 该 Session”的消息授权、`receiverActorId` 是否等于该 Session 绑定的 CLI 身份、执行授权；**不核反方向**；Leader 自己那一行显示 `MESSAGE_GRANT_MISSING` 是正常的，没有人需要给自己发消息）。再核往返：用 `work messages owned:<SESSION>`、`work message <MSG>`、`work status owned:<SESSION> --message <MSG>` 读回两个方向的消息都已处理、有原生 Turn、标记一致，且回报消息的发送者是该 Session 的 CLI 业务身份。`session prepare` 成功、`state: ready`、发送返回 `applied` 都**不算**就绪。往返期间看着各 Session 的 `work timeline`，出现越出工作目录的读取就停下（见“受管 Session 能碰到什么”）。
 
 ## 5. Leader 每日评估
+
+项目可以在 Leader 之外设分工智能体，由它负责增减同职责会话，Leader 的每日评估提供排程事实。没有设时，仍由 Leader 的每日评估决定增减（DEC-059）。
 
 给 Leader 一个每天固定时点的评估 Task（DEC-038）。默认用普通 Task 的每日复制：建一个负责人是 Lead Role 的评估 Task 并设每日时点，授权 `scheduling.taskTimingGrants` 每次使用时重读；做法见[运行接线手册·普通 Task 的每日复制](../../../docs/development/runtime-operations.md#4-普通-task-的每日复制)。授权的 `actorId` 是建这个系列的身份（要有读写审阅），`roleId` 是 Lead Role。也可以用旧 Schedule（`schedule.create`），但它的 `scheduling.grants` 只在启动时读。
 

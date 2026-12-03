@@ -6,10 +6,19 @@ import type { SessionResult } from "@evoloop/contracts/session-observation";
 import type { WorkspaceEntry, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import {
   elapsedText, latestPlan, liveStatusText, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupStatus, toolGroupSummary, toolLabel,
-  recentReadFiles, toolStepParts, toolStepState, toolStepText, turnSummaries,
+  reasoningTextParts, recentReadFiles, toolDuration, toolStepParts, toolStepState, toolStepText, turnSummaries,
 } from "../src/features/sessions/conversationPresentation";
 import { composerPlan, messageBudgetText, messageOutlook, queueOnlyHint, receiptPhase, contextUseText, mentionedAgents, messageWithSkill, sentResultText, type ComposerFacts } from "../src/features/sessions/composerPresentation";
 import { sessionTaskReturn, sourceParams } from "../src/features/sessions/sessionReturn";
+
+test("reasoning separates explicit headings and the elapsed label uses positive measurements", () => {
+  assert.deepEqual(reasoningTextParts("**Summary**\n\nDetails from the provider."), { title: "Summary", body: "Details from the provider." });
+  assert.deepEqual(reasoningTextParts("### Heading only"), { title: "Heading only", body: "" });
+  assert.deepEqual(reasoningTextParts("Unstructured text\nkeeps its first line."), { title: null, body: "Unstructured text\nkeeps its first line." });
+  assert.equal(toolDuration(0), undefined);
+  assert.equal(toolDuration(null), undefined);
+  assert.equal(toolDuration(105), "0.105 秒");
+});
 
 test("an agent page opened from another page offers the way back only to that project's page and its reader", () => {
   const project = "96000001-0000-4000-8000-000000000001", task = "96000000-0000-4000-8000-000000000005", key = "owned:96000000-0000-4000-8000-000000000002";
