@@ -66,11 +66,12 @@ export function roleText(permissions: readonly string[]): string {
 
 export function AppShell(props: AppShellProps) {
   const { route, projectId, actor } = props;
-  // A page of the account menu belongs to no space: the frame stays in the space the reader was in (今天 on a fresh load).
+  // Keep the last space's frame width on account pages. The two standalone pages supply their own inner list.
   const own = spaceOf(route);
   const [stayed, setStayed] = React.useState<Space>(own ?? "today");
   if (own && own !== stayed) setStayed(own);
   const space = own ?? stayed;
+  const navigationSpace = own === null && (route.section === "runtime" || route.section === "collaboration") ? null : space;
   const compact = !useMediaQuery("(min-width: 760px)");
   const store = typeof window === "undefined" ? null : window.sessionStorage;
   // The address including quiet rewrites (a list's filter, search or selected row), so each space is remembered as
@@ -144,7 +145,7 @@ export function AppShell(props: AppShellProps) {
   // The count on 今天 (the outer rail and the 今天 entry of its inner rail): what waits for me plus the unconfirmed operations, or 待核对 when the first cannot be counted.
   const inboxDot = props.inboxCount === null ? null : props.inboxCount + props.receiptCount;
   // One object-list slot at a time: the wide rail, or the drawer on narrow screens.
-  const railProps = { ...props, space, sessionState, onSessionState: updateSessionState, onNavigate: afterNavigate, compact };
+  const railProps = { ...props, space: navigationSpace, sessionState, onSessionState: updateSessionState, onNavigate: afterNavigate, compact };
 
   return <ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space}>
     {/* On a phone there is no shell to see round the work panel: the page is one ground from the top bar to the tab bar, so a page shorter than
@@ -181,7 +182,7 @@ export function AppShell(props: AppShellProps) {
         {/* As drawn: 16px down, the 34px logo, the first space at 70px, spaces 6px apart (audit 〇-5). */}
         <nav data-ui="" data-shell="rail" aria-label="空间" className="shell-ground sticky top-0 hidden h-dvh flex-col items-center gap-1.5 pb-3 pt-4 compact:flex">
           <a href="/" aria-label="evoLoop 项目列表" className="mb-3.5 rounded-lg focus-visible:shadow-[var(--focus-ring)]"><Logo size={34} /></a>
-          {spaces.map(target => <RailLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={space === target}
+          {spaces.map(target => <RailLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={navigationSpace === target}
             icon={<Icon name={target} size={22} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
           <div className="mt-auto flex flex-col items-center gap-2">
             <IconButton label={railHidden ? "展开项目导航" : "收起项目导航"} aria-expanded={!railHidden} icon={railHidden ? <PanelLeftOpen size={18} strokeWidth={1.7} /> : <PanelLeftClose size={18} strokeWidth={1.7} />} onClick={toggleRail} />
@@ -197,8 +198,8 @@ export function AppShell(props: AppShellProps) {
         </div>
       </div>
       <nav data-ui="" data-shell="tabs" aria-label="空间" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-sunken pb-[env(safe-area-inset-bottom)] compact:hidden">
-        {spaces.map(target => <TabLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={space === target}
-          icon={<Icon name={target} size={22} filled={space === target} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
+        {spaces.map(target => <TabLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={navigationSpace === target}
+          icon={<Icon name={target} size={22} filled={navigationSpace === target} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
         <AccountMenu {...props} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="h-17 flex-col gap-[3px] rounded-none text-tab font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"><Icon name="person" size={22} />我的</Button>} />
       </nav>
     </div>
@@ -248,7 +249,7 @@ function TabLink({ href: target, label, selected, icon, count = 0, countLabel }:
   </a>;
 }
 
-function ContextRail(props: AppShellProps & { space: Space; sessionState: SessionNavigationState;
+function ContextRail(props: AppShellProps & { space: Space | null; sessionState: SessionNavigationState;
   onSessionState(update: (state: SessionNavigationState) => SessionNavigationState): void; onNavigate(): void; inDrawer?: boolean; compact: boolean }) {
   const { route, projectId, space, inDrawer = false, compact } = props;
   // 任务 carries how many open tasks the work index lists (工作's inner rail only): the read the task list makes, "24+" while it is not read to its end,
@@ -259,7 +260,7 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
   const duties = useDuties(projectId, space === "team");
   const due = space === "team" && duties.roles ? reviewDueCount(duties.roles, Date.now()) : 0;
   const hints: SectionHints = due ? { roles: { text: `${due} 个待回看`, label: `${due} 项职责的试行已过回看日${duties.stale ? "（上次读回，当前待核对）" : ""}` } } : {};
-  const sections = <SectionList items={spaceNavigation[space]} route={route} projectId={projectId} onNavigate={props.onNavigate} present={props.presentSections} counts={counts} hints={hints} />;
+  const sections = space && <SectionList items={spaceNavigation[space]} route={route} projectId={projectId} onNavigate={props.onNavigate} present={props.presentSections} counts={counts} hints={hints} />;
   // 今天 has one page and no sections: its rail lists 今天 and the briefs by day.
   const scrolls = cn("flex-1", !inDrawer && "min-h-0 overflow-y-auto");
   const selectedSession = route.session ? route.session.includes(":") ? route.session : `owned:${route.session}` : undefined;
@@ -292,7 +293,7 @@ function ContextRail(props: AppShellProps & { space: Space; sessionState: Sessio
       // card, a row of text touching its edge: its last 24px fade out instead, with as much room at its end, so scrolled to the bottom the last
       // row is clear of the fade; a row brought in by the keyboard (Tab) stops the same 24px above the foot (scroll-padding), so its focus ring is
       // not faded either. A list that fits ends well above the card and shows no change.
-      : <nav data-ui="" aria-label={space === "today" ? "今天与简报" : `${spaceLabels[space]}分区`} data-rail-list=""
+      : <nav data-ui="" aria-label={space === "today" ? "今天与简报" : space ? `${spaceLabels[space]}分区` : "本页导航"} data-rail-list=""
         className={cn(scrolls, space === "today" && !inDrawer && "scroll-pb-6 pb-6 [mask-image:linear-gradient(to_bottom,#000_calc(100%-24px),transparent)]")}>
         {/* The 今天 row carries no count (inventory A9): the badge on 今天 in the outer rail says it on every page. */}
         {space === "today" ? <TodayRail projectId={projectId} onToday={spaceOf(route) === "today"} onNavigate={props.onNavigate} /> : sections}
