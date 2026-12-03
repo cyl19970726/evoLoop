@@ -53,8 +53,11 @@ function harness(){
   const uow={read:async (_project:string,fn:(r:unknown)=>Promise<unknown>)=>fn({
     getRuntimeSession:async()=>revoked?null:session,
     sessionLines:{listRunDispatches:async (ids:string[])=>ids.includes(sourceRun.runId)&&!noDispatch?new Map([[sourceRun.runId,runDispatch]]):new Map()},
-    nativeInputs:{findSources:async (_p:string,_s:string,turnIds:string[])=>{
-      if(ambiguous)throw new DomainError('INPUT_SOURCE_AMBIGUOUS','two sources');
+    nativeInputs:{findSource:async (_p:string,_s:string,turnId:string)=>{
+      if(ambiguous&&turnId==='turn-message')throw new DomainError('INPUT_SOURCE_AMBIGUOUS','two sources');
+      return sources.get(turnId)??null;
+    },findSources:async (_p:string,_s:string,turnIds:string[])=>{
+      if(ambiguous&&turnIds.includes('turn-message'))throw new DomainError('INPUT_SOURCE_AMBIGUOUS','two sources');
       return new Map(turnIds.flatMap(turnId=>sources.has(turnId)?[[turnId,sources.get(turnId)!]]:[]));}},
     sessionMessages:{listSessionMessages:async (_target:unknown,limit:number,cursor?:string)=>{
       const start=cursor?messages.findIndex(m=>m.id===cursor)+1:0;
@@ -162,15 +165,20 @@ test('a 5000 character assistant preview does not invalidate complete Item enume
   }finally{h.service.close()}
 });
 
-test('explicitly incomplete Item enumeration cannot bind an input even when partial is false',async()=>{
+test('explicitly incomplete Item enumeration shows the saved message without proving its native identity',async()=>{
   const h=enumerationProofHarness(false,false);
   try{
     const page=await h.service.page(reader,project,key,{limit:25});
-    assert.equal(page.entries[0]?.kind,'notice');
-    assert.equal(page.pending[0]?.id,`message:${id(10)}`);
+    const entry=page.entries[0];
+    assert.ok(entry?.kind==='message');
+    assert.equal(entry.inputBinding,'unchecked');
+    assert.equal(entry.body,'Message 10 from human-a');
+    assert.ok(page.pending.every(message=>message.id!==entry.id));
     assert.equal((await h.service.item(reader,project,key,h.turnId,'proof-a')).kind,'notice');
     h.emit({projectId:project,sessionId,threadId:thread,turnId:h.turnId,observedAt:now,kind:'entry',entry:h.a});
-    assert.equal((await h.service.updates(reader,project,key)).entries[0]?.kind,'notice');
+    const live=(await h.service.updates(reader,project,key)).entries[0];
+    assert.ok(live?.kind==='message');
+    assert.equal(live.inputBinding,'unchecked');
   }finally{h.service.close()}
 });
 
@@ -179,8 +187,10 @@ test('legacy pages without enumeration evidence conservatively retain the partia
     const h=enumerationProofHarness(undefined,partial);
     try{
       const page=await h.service.page(reader,project,key,{limit:25});
-      assert.equal(page.entries[0]?.kind,partial?'notice':'message');
-      assert.equal(page.entries[0]?.author.id,partial?null:'human-a');
+      const entry=page.entries[0];
+      assert.ok(entry?.kind==='message');
+      assert.equal(entry.inputBinding,partial?'unchecked':undefined);
+      assert.equal(entry.author.id,'human-a');
     }finally{h.service.close()}
   }
 });
@@ -241,25 +251,30 @@ test('one exact input is bound consistently only after a complete settled Turn r
   }finally{h.service.close()}
 });
 
-test('unsettled or bounded incomplete Turn reads never select an input from the visible page',async()=>{
+test('unsettled or bounded incomplete Turn reads show the saved message with an unchecked binding',async()=>{
   for(const options of [{unique:true,unsettled:true},{unique:true,spill:true}]){
     const h=inputProofHarness('message',options);
     try{
       h.emit({projectId:project,sessionId,threadId:thread,turnId:h.turnId,observedAt:now,kind:'entry',entry:h.a});
-      const page=await h.service.page(reader,project,key,{limit:1,source:'native'});
-      assert.equal(page.entries[0]?.kind,'notice');
-      assert.equal(page.entries[0]?.author.id,null);
-      assert.equal(page.pending[0]?.id,`message:${id(10)}`);
+      const first=await h.service.page(reader,project,key,{limit:1,source:'native'});
+      if(options.unsettled)assert.equal(first.entries[0]?.kind,'notice','the other native input does not match');
+      const page=options.unsettled?await h.service.page(reader,project,key,{limit:1,source:'native',cursor:first.nextCursor!}):first;
+      const entry=page.entries[0];
+      assert.ok(entry?.kind==='message');
+      assert.equal(entry.inputBinding,'unchecked');
+      assert.equal(entry.author.id,'human-a');
+      assert.ok(page.pending.every(saved=>saved.id!==entry.id));
       assert.ok(h.proofReads()<=10,'input proof has a fixed request read budget');
-      const detail=await h.service.item(reader,project,key,h.turnId,page.entries[0]!.nativeItemId!);
+      const detail=await h.service.item(reader,project,key,h.turnId,entry.nativeItemId!);
       assert.equal(detail.kind,'notice');
-      h.emit({projectId:project,sessionId,threadId:thread,turnId:h.turnId,observedAt:now,kind:'entry',entry:h.a});
-      assert.equal((await h.service.updates(reader,project,key)).entries[0]?.kind,'notice');
+      const live=(await h.service.updates(reader,project,key)).entries[0];
+      assert.ok(live?.kind==='message');
+      assert.equal(live.inputBinding,'unchecked');
     }finally{h.service.close()}
   }
 });
 
-test('a failed separate proof read leaves the input "not checked" (never an unverified sender) where the page does not hold the Turn, and native permission denial propagates',async()=>{
+test('without a settled proof, an unreadable Turn still shows the saved message and native denial propagates',async()=>{
   const h=inputProofHarness('message',{unique:true});
   const history=h.runner.workspaceHistory.bind(h.runner);
   let forbidden=false;
@@ -268,26 +283,19 @@ test('a failed separate proof read leaves the input "not checked" (never an unve
     return history(principal,projectId,sessionId,query);
   };
   try{
-    // The page lists the whole Turn (both Items, no continuation): it proves the Turn without the separate read that fails here.
-    const whole=await h.service.page(reader,project,key,{limit:2,source:'native'});
-    assert.equal(whole.entries.find(entry=>entry.nativeItemId==='proof-a')?.kind,'message');
-    // A request for one Item cannot lean on a page: its own proof read fails, so the input is "not checked", not "unverified".
     const item=await h.service.item(reader,project,key,h.turnId,'proof-a');
-    assert.equal(item.kind,'notice');
-    assert.equal((item as {label:string}).label,'未核对的原生输入');
-    assert.match((item as {body:string}).body,/本次未核对，可展开核对/);
-    assert.doesNotMatch((item as {body:string}).body,/未能核实/);
-    // A page that continues past the Turn cannot prove it either: the Turn is at its edge.
+    assert.ok(item.kind==='notice');
+    assert.equal(item.label,'未核对的原生输入');
     const edge=await h.service.page(reader,project,key,{limit:1,source:'native'});
-    assert.equal(edge.pending[0]?.body,'Message 10 from human-a');
     assert.equal(edge.partial,true);
+    const entry=edge.entries.find(entry=>entry.nativeItemId==='proof-b');
+    assert.ok(entry?.kind==='notice','a marker that does not match still stays unassociated');
     h.emit({projectId:project,sessionId,threadId:thread,turnId:h.turnId,observedAt:now,kind:'entry',entry:h.a});
     const live=(await h.service.updates(reader,project,key)).entries[0];
-    assert.equal(live?.kind,'notice');
-    assert.equal((live as {label:string}).label,'未核对的原生输入');
+    assert.ok(live?.kind==='message');
+    assert.equal(live.inputBinding,'unchecked');
     forbidden=true;
     const denied=(error:unknown)=>error instanceof DomainError&&error.code==='FORBIDDEN';
-    await assert.rejects(h.service.page(reader,project,key,{limit:2,source:'native'}),denied);
     await assert.rejects(h.service.item(reader,project,key,h.turnId,'proof-a'),denied);
     await assert.rejects(h.service.updates(reader,project,key),denied);
   }finally{h.service.close()}
@@ -390,8 +398,11 @@ test('source ambiguity, cursor scope, revoked binding and original detail remain
   if(reviewedTool?.kind==='tool'){assert.equal(reviewedTool.detailAvailable,true);assert.equal(reviewedTool.detail,undefined)}
   await assert.rejects(h.service.item(reviewer,project,key,'turn-run','tool-1',id(999)),DomainError);
   h.ambiguous();
-  await assert.rejects(h.service.page(reader,project,key,{limit:1}),
-    (error:unknown)=>error instanceof DomainError&&error.code==='INPUT_SOURCE_AMBIGUOUS');
+  const ambiguousPage=await h.service.page(reader,project,key,{limit:1});
+  const ambiguousInput=ambiguousPage.entries.find(entry=>entry.nativeItemId==='input-1');
+  assert.ok(ambiguousInput?.kind==='notice');
+  assert.equal(ambiguousInput.label,'原生输入对应多个业务来源');
+  assert.equal(ambiguousInput.author.id,null);
   h.revoke();
   await assert.rejects(h.service.updates(reader,project,key),DomainError);
   h.service.close();

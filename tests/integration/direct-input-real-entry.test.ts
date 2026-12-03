@@ -8,6 +8,7 @@ import { WorkflowService } from "@evoloop/core";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { PgDirectInputs } from "@evoloop/adapter-postgres/direct-input";
+import type { DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import type { RuntimeBinding, RuntimeCapabilities } from "@evoloop/contracts/runtime";
 import type { NativeWorkspacePage } from "@evoloop/contracts/session-timeline";
 import { buildServer } from "../../apps/coordinator/src/server.js";
@@ -164,19 +165,20 @@ test("idle direct start and a later supplement both show their verified sender t
 
 /**
  * Opt-in (needs a Playwright module and the built workbench): the same real coordinator serves the built workbench, and a real browser
- * does what a person does: opens the Session, sends to the idle Session, and watches the receipt and the timeline.
+ * does what a person does: opens the Session, sends to the idle Session, and watches its send status and timeline.
  *   EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE=/path/to/playwright-core/index.js (and apps/workbench built, or EVOLOOP_BROWSER_TEST_DIST)
  */
 const playwrightModule = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const dist = process.env.EVOLOOP_BROWSER_TEST_DIST ?? new URL("../../apps/workbench/dist", import.meta.url).pathname;
-test("in a real browser: a direct send to the idle Session shows no identity conflict, the receipt turns from 'received' to 'read' once the Turn ends and the Item is recorded", {
+test("in a real browser: an idle direct send starts one native Turn and reads back the matching Item after the Turn ends", {
   skip: !playwrightModule && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE and build apps/workbench",
 }, async t => {
   const { chromium } = (await import(new URL(`file://${playwrightModule}`).href)).default;
   const h = await setup(t, dist);
   await h.app.listen({ port: 0, host: "127.0.0.1" });
   const base = `http://127.0.0.1:${(h.app.server.address() as { port: number }).port}`;
-  const browser = await chromium.launch();
+  const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH;
+  const browser = await chromium.launch({ executablePath });
   t.after(() => browser.close());
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
   await page.goto(`${base}/p/${h.projectId}/sessions?session=${encodeURIComponent(h.key)}`);
@@ -184,23 +186,50 @@ test("in a real browser: a direct send to the idle Session shows no identity con
   await page.getByRole("button", { name: "进入", exact: true }).click();
   const box = page.getByRole("combobox", { name: "消息" });
   await box.waitFor();
-  await page.screenshot({ path: process.env.EVOLOOP_BROWSER_TEST_SHOTS ? `${process.env.EVOLOOP_BROWSER_TEST_SHOTS}/1-idle.png` : "/dev/null" }).catch(() => undefined);
-  await box.fill("请开始处理这件事（浏览器里发的）");
-  await page.getByRole("button", { name: /直接发送|发送/ }).first().waitFor();
-  await box.press("Enter");
-  const receipt = page.locator(".session-direct-receipt");
-  await receipt.getByText("运行时已接收；不代表智能体已阅读或采用").waitFor({ timeout: 20_000 });
+  await page.getByText("它现在空闲：这条消息会马上开始新的一轮。", { exact: true }).waitFor();
+  const shots = process.env.EVOLOOP_BROWSER_TEST_SHOTS;
+  if (shots) await page.screenshot({ path: `${shots}/1-idle.png` });
+  const content = "请开始处理这件事（浏览器里发的）";
+  await box.fill(content);
+  const directUrl = `${base}${h.root}/sessions/${h.sessionId}/direct-inputs`;
+  type InputResponse = { url(): string; request(): { method(): string }; json(): Promise<DirectInputReceipt> };
+  const [acceptedResponse] = await Promise.all([
+    page.waitForResponse((response: InputResponse) => response.url() === directUrl && response.request().method() === "POST"),
+    box.press("Enter"),
+  ]);
+  assert.equal(acceptedResponse.status(), 200);
+  const accepted: DirectInputReceipt = await acceptedResponse.json();
   assert.equal(h.turns.length, 1, "the browser's send started one native Turn");
-  // The Turn ends and the service reads its history back: the page looks again and says it was read, never adopted.
-  h.endTurn("turn-1");
-  assert.equal(await h.directInput.backfillItems(), 1);
-  await receipt.getByText("已读到：运行时已记录这条输入的原生条目；不代表智能体已采用").waitFor({ timeout: 20_000 });
-  await page.screenshot({ path: process.env.EVOLOOP_BROWSER_TEST_SHOTS ? `${process.env.EVOLOOP_BROWSER_TEST_SHOTS}/2-read.png` : "/dev/null" }).catch(() => undefined);
-  // While the Turn ran, the page's timeline could not yet bind the input; after the Turn ended and the page reads again, it names the sender.
-  await page.getByRole("button", { name: "重新读取" }).click();
-  await page.waitForFunction(() => !document.querySelector(".unified-session-timeline")?.textContent?.includes("未关联的原生输入"), null, { timeout: 20_000 });
-  await page.screenshot({ path: process.env.EVOLOOP_BROWSER_TEST_SHOTS ? `${process.env.EVOLOOP_BROWSER_TEST_SHOTS}/3-after-reread.png` : "/dev/null" }).catch(() => undefined);
-  const timeline = await page.locator(".unified-session-timeline").innerText();
-  assert.ok(!/标识冲突|标识互相冲突|无法核实发送者|未关联的原生输入/.test(timeline), timeline);
-  assert.ok(timeline.includes("请开始处理这件事（浏览器里发的）"), `the timeline shows the sent input: ${timeline}`);
+  const turn = h.turns[0]!;
+  const [input] = turn.items;
+  assert.ok(input?.type === "userMessage" && input.clientId);
+  assert.deepEqual([accepted.state, accepted.mode, accepted.inputId, accepted.actualTurnId, accepted.nativeItemId],
+    ["accepted", "start", input.clientId, turn.id, null]);
+  const receipt = page.locator("[data-receipt-phase]");
+  await receipt.getByText("处理中：它已开始处理这条消息。", { exact: true }).waitFor({ timeout: 20_000 });
+  assert.equal(await receipt.count(), 1, "one visible status for an accepted input");
+  assert.equal(await page.locator(".session-direct-receipt").count(), 0, "the reconciliation notice is gone");
+  if (shots) await page.screenshot({ path: `${shots}/2-processing.png` });
+
+  // The browser polls the accepted receipt. The Item becomes available only after the service reads the ended Turn.
+  h.endTurn(turn.id);
+  const [readResponse, recorded] = await Promise.all([
+    page.waitForResponse(async (response: InputResponse) => response.url() === `${directUrl}/${accepted.inputId}`
+      && response.request().method() === "GET" && !!(await response.json()).nativeItemId, { timeout: 20_000 }),
+    h.directInput.backfillItems(),
+  ]);
+  assert.equal(recorded, 1);
+  assert.equal(readResponse.status(), 200);
+  const read: DirectInputReceipt = await readResponse.json();
+  assert.deepEqual([read.state, read.inputId, read.actualTurnId, read.nativeItemId],
+    ["accepted", accepted.inputId, turn.id, input.id], "the browser read back the exact native Item");
+  assert.equal(h.turns.length, 1, "reading the receipt does not send another Turn");
+
+  await page.getByRole("button", { name: "重新读取", exact: true }).click();
+  const timeline = page.getByRole("log", { name: "消息与工具时间线" });
+  const entry = timeline.locator(`[data-workspace-entry="message:${accepted.inputId}"]`);
+  await entry.getByText(content, { exact: true }).waitFor({ timeout: 20_000 });
+  assert.equal(await entry.getAttribute("aria-label"), "我发出的消息");
+  assert.doesNotMatch(await timeline.innerText(), /标识冲突|标识互相冲突|无法核实发送者|未关联的原生输入/);
+  if (shots) await page.screenshot({ path: `${shots}/3-after-reread.png` });
 });
