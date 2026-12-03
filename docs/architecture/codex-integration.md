@@ -177,13 +177,13 @@ flowchart LR
 | `resume(sessionId)` | 从映射取 `threadId`，按当前完整执行 profile 调用 `thread/resume(excludeTurns: true)` | 不因续窗或恢复生成新 Role；核 actor、现行授权、绑定、配置降权与已知在途 Turn；只读历史可达不代表可恢复写入。 |
 | `inspect(sessionId)` | `thread/read`、分页 `thread/turns/list` 与 `thread/items/list` | 授权读范围、历史锚点、去重 ID；若后端不支持分页或历史不可达，返回 `unsupported`／`unknown`。 |
 | `run(sessionId, taskId, brief, operationId)` | `turn/start` 返回初始 `turn.id`；通知 `item/*`、`turn/completed` | 派发意图与唯一操作 ID、任务和知识基线、请求 ID／时间、返回的 Turn ID、实际终态；重复请求无强幂等保证。 |
-| 即时输入（DEC-039，PR #216） | 运行中补入：`turn/steer(expectedTurnId)`；原 Thread 空闲：普通消息的 `turn/start` | 补入只针对数据库与原生都确认仍在运行的那个 Turn，不新建 Turn，不改原 Run 的固定输入；保存每条输入的 `inputId`、期望与实际 Turn 和状态（schema 059），回执丢失记 `unknown` 并只读核对。运行中补入与 `thread/settings/update` 是两个独立特性：`0.166.0-alpha.6` 与 `0.167.0-alpha.3.2` 支持补入，前者还支持执行配置切换。非补入回合明确拒绝后，内容转为一条普通排队消息。设计与两种运行时的差别见[Session 运行时](session-runtime.md#3-即时输入执行中收到的消息怎样处理)。 |
+| 即时输入（DEC-039，PR #216） | 运行中补入：`turn/steer(expectedTurnId)`；原 Thread 空闲：普通消息的 `turn/start` | 补入只针对数据库与原生都确认仍在运行的那个 Turn，不新建 Turn，不改原 Run 的固定输入；保存每条输入的 `inputId`、期望与实际 Turn 和状态（schema 059），回执丢失记 `unknown` 并只读核对。支持运行中补入的版本见[协议能力表](#协议版本与可选能力)。执行配置切换对应 `thread/settings/update`，仅在 `0.166.0-alpha.6` 启用。非补入回合明确拒绝后，内容转为一条普通排队消息。设计与两种运行时的差别见[Session 运行时](session-runtime.md#3-即时输入执行中收到的消息怎样处理)。 |
 | `interrupt(sessionId, runId)` | 适配器把项目运行映射到原生 `threadId`／`turnId`，调用 `turn/interrupt` 并继续等最终 `turn/completed` | “请求已收”与“实际停止”分开；仍须核对已发生副作用。 |
 | `observe`／`reconcile` | 消费通知；断线后分页回读 | 运行记录、水位、未知结果与下次对账时间；不能把通知当完整持久事件流。 |
 
 ### 协议版本与可选能力
 
-运行配置 `runtime.protocolVersion` 可选 5 个已核版本：`0.154.0`、`0.164.0-alpha.11.1`、`0.166.0-alpha.5.1`、`0.166.0-alpha.6`、`0.167.0-alpha.3.2`；默认值以 `apps/coordinator/src/configuration.ts` 为准，当前为 `0.166.0-alpha.5.1`（与[本机运行](../development/local-run.md)一致）。默认的 `protocolCheck: "exact"` 下，适配器启动前核实安装二进制报告的版本，并生成对应标准或实验 v2 schema，与该版本登记的 SHA-256 指纹精确匹配；不匹配就拒绝接入，不能跳过指纹检查或更改全局 CLI。另有 `protocolCheck: "surface"`：接受不低于 `minimumVersion`、不在 `blockedVersions` 中、且生成的 schema 仍含 evoLoop 发送的全部方法与参数的版本，可选能力随该 schema 决定。
+运行配置 `runtime.protocolVersion` 可选 6 个已核版本：`0.154.0`、`0.164.0-alpha.11.1`、`0.166.0-alpha.5.1`、`0.166.0-alpha.6`、`0.167.0-alpha.3.2`、`0.170.0`；默认值以 `apps/coordinator/src/configuration.ts` 为准，当前为 `0.166.0-alpha.5.1`（与[本机运行](../development/local-run.md)一致）。默认的 `protocolCheck: "exact"` 下，适配器启动前核实安装二进制报告的版本，并生成对应标准或实验 v2 schema，与该版本登记的 SHA-256 指纹精确匹配；不匹配就拒绝接入，不能跳过指纹检查或更改全局 CLI。另有 `protocolCheck: "surface"`：接受不低于 `minimumVersion`、不在 `blockedVersions` 中、且生成的 schema 仍含 evoLoop 发送的全部方法与参数的版本，可选能力随该 schema 决定。
 
 各版本可用的可选能力由协议特性表固定（`packages/adapter-codex-app-server/src/protocol-surface.ts`）；一项能力只在其全部方法都存在时开启：
 
@@ -194,10 +194,11 @@ flowchart LR
 | `0.166.0-alpha.5.1`（默认） | 是 | 是 | 否 | 否 | 是 | 否 | 是 |
 | `0.166.0-alpha.6` | 是 | 是 | 是 | 是 | 是 | 是 | 是 |
 | `0.167.0-alpha.3.2` | 是 | 是 | 否 | 是 | 是 | 否 | 是 |
+| `0.170.0` | 是 | 是 | 否 | 是 | 是 | 否 | 是 |
 
-托管压缩与执行配置切换仍只在 `0.166.0-alpha.6` 可用；`0.164.0-alpha.11.1`、`0.166.0-alpha.5.1` 与 `0.167.0-alpha.3.2` 的 `executionProfileActivation` 都是 `false`，只有 alpha.6 为 `true`。运行中补入在 alpha.6 与 `0.167.0-alpha.3.2` 可用。0.167 的 v2 schema 有 `turn/steer`，但没有 `thread/settings/update`，因此不能再把两个方法绑在同一个开关上；它的 `CodexErrorInfo.activeTurnNotSteerable` 序列化为 `{"activeTurnNotSteerable":{"turnKind":"review"|"compact"}}`，适配器只按这个结构或精确文字判断不可补入，不按泛化的 `review`／`compaction` 文字匹配。0.167 在 `turn/start` 刚返回时会短暂拒绝 `thread/turns/list`，适配器对此做有界重试（PR #213）。
+托管压缩与执行配置切换仍只在 `0.166.0-alpha.6` 可用；`0.164.0-alpha.11.1`、`0.166.0-alpha.5.1`、`0.167.0-alpha.3.2` 和 `0.170.0` 的 `executionProfileActivation` 都是 `false`，只有 alpha.6 为 `true`。运行中补入在 alpha.6、`0.167.0-alpha.3.2` 和 `0.170.0` 可用。0.167 与 0.170.0 的标准 v2 schema 都有 `turn/steer`，`thread/settings/update` 则出现在实验 schema。两版固定能力表均开启补入、关闭执行配置切换。0.167 的 `CodexErrorInfo.activeTurnNotSteerable` 序列化为 `{"activeTurnNotSteerable":{"turnKind":"review"|"compact"}}`，适配器只按这个结构或精确文字判断不可补入，不按泛化的 `review`／`compaction` 文字匹配。0.167 在 `turn/start` 刚返回时会短暂拒绝 `thread/turns/list`，适配器对此做有界重试（PR #213）。
 
-各版本的标准/实验指纹登记在 `packages/adapter-codex-app-server/src/index.ts` 的 `PINNED_PROTOCOLS`。例如 alpha.5.1 为 `3164e5e1b190371566a3c163f6f4e56ee75552b5652ece246149e028cbabf23d` 和 `ab788279bb5212b13701b505f7d8f119a71705d91f46e6e09c1e893e98c4a541`；alpha.6 为 `e025e54fb11354eb82767ea040b40efa17b34dfc706c9433a6115b5f4771c465` 和 `f72bb03a3f519cd19b37a030b42453128ff5b88abaad8c1264cf1ca197dbbed0`；0.167.0-alpha.3.2 为 `f2576ca5d46be4cfb159906264fbc173efcfcc917ea8fdc38323770e7b657b5a` 和 `b1e5d17224b9d9732b5976012438ba78e2cf7e418b67f8f8a5f5cffe301b875d`。以下只是可选运行配置片段，不代表安装路径或凭据：
+各版本的标准/实验指纹登记在 `packages/adapter-codex-app-server/src/index.ts` 的 `PINNED_PROTOCOLS`。例如 alpha.5.1 为 `3164e5e1b190371566a3c163f6f4e56ee75552b5652ece246149e028cbabf23d` 和 `ab788279bb5212b13701b505f7d8f119a71705d91f46e6e09c1e893e98c4a541`；alpha.6 为 `e025e54fb11354eb82767ea040b40efa17b34dfc706c9433a6115b5f4771c465` 和 `f72bb03a3f519cd19b37a030b42453128ff5b88abaad8c1264cf1ca197dbbed0`；0.167.0-alpha.3.2 为 `f2576ca5d46be4cfb159906264fbc173efcfcc917ea8fdc38323770e7b657b5a` 和 `b1e5d17224b9d9732b5976012438ba78e2cf7e418b67f8f8a5f5cffe301b875d`；0.170.0 为 `4ff1f902e0e4a7a6f343128b98cd38706094ca339e66010878584908c058a4a3` 和 `21ee4c3c04c96cfa0746fa6b8d826e4e73afee19ebba6944ddb2291cae225ace`。以下只是可选运行配置片段，不代表安装路径或凭据：
 
 ```json
 {"runtime":{"enabled":true,"protocolVersion":"0.166.0-alpha.5.1"}}
