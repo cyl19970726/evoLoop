@@ -43,15 +43,15 @@ test("documents: a phone defaults to the compact list, 表格 is the reader's ow
   const text = await row.innerText();
   assert.match(text, /规范/); assert.match(text, /已发布/); assert.match(text, /最近变化/);
   assert.doesNotMatch(text, /用途与关联任务|项任务引用/, "the compact list drops 用途与关联任务, not squeezed into one column");
-  const switcher = page.getByRole("navigation", { name: "文档视图" });
-  assert.equal(await switcher.getByRole("button", { name: "列表" }).getAttribute("aria-current"), "page");
+  const switcher = page.getByRole("tablist", { name: "文档视图" });
+  assert.equal(await switcher.getByRole("tab", { name: "列表" }).getAttribute("aria-selected"), "true");
 
   // 表格: the reader's own choice, and then it is exactly the sideways-scrolling table document-table-hint-ci-browser.test.ts covers.
-  await switcher.getByRole("button", { name: "表格" }).click();
+  await switcher.getByRole("tab", { name: "表格" }).click();
   const table = page.getByRole("region", { name: "过程文档表格，可横向查看" });
   await table.locator("tbody tr").first().waitFor();
   assert.equal(await compact.count(), 0, "the compact list is gone once 表格 is chosen");
-  assert.equal(await switcher.getByRole("button", { name: "表格" }).getAttribute("aria-current"), "page");
+  assert.equal(await switcher.getByRole("tab", { name: "表格" }).getAttribute("aria-selected"), "true");
 
   // Kept across a reload, same tab.
   await page.reload();
@@ -72,7 +72,7 @@ test("documents: a phone defaults to the compact list, 表格 is the reader's ow
   page.on("pageerror", error => errors.push(error.message));
   await login(wide);
   await wide.getByRole("region", { name: "过程文档表格，可横向查看" }).locator("tbody tr").first().waitFor();
-  assert.equal(await wide.getByRole("navigation", { name: "文档视图" }).count(), 0, "no 列表/表格 choice at 760px — the table is the only view");
+  assert.equal(await wide.getByRole("tablist", { name: "文档视图" }).count(), 0, "no 列表/表格 choice at 760px — the table is the only view");
   await wide.close();
 
   assert.deepEqual(errors, []);

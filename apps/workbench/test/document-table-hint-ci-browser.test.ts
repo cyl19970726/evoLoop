@@ -33,7 +33,7 @@ test("the documents table's sideways-scroll hint shows exactly when its own regi
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     // Below 760 the table itself is now a reader's own choice (documentNarrowLayout.ts), not the default — ask for it,
     // same as a narrow reader choosing 表格 over the compact list this test is not about.
-    if (width < 760) await page.getByRole("navigation", { name: "文档视图" }).getByRole("button", { name: "表格" }).click();
+    if (width < 760) await page.getByRole("tablist", { name: "文档视图" }).getByRole("tab", { name: "表格" }).click();
     const region = page.getByRole("region", { name: "过程文档表格，可横向查看" });
     await region.locator("tbody tr").first().waitFor();
     const { clientWidth, scrollWidth } = await region.evaluate(el => ({ clientWidth: el.clientWidth, scrollWidth: el.scrollWidth }));
