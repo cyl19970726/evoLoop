@@ -3,7 +3,7 @@
 import type { ResidentQueue } from "@evoloop/contracts/queues";
 import type { RuntimeRunRecord, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { StatusTone } from "@evoloop/ui";
-import type { ExecutionGrant, RuntimeStatus } from "../../shared/runtimeClient";
+import { runtimeUnconfigured, type ExecutionGrant, type RuntimeStatus } from "../../shared/runtimeClient";
 
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -149,7 +149,8 @@ export function faultLines(status: Pick<RuntimeStatus, "faults">): FaultLine[] {
  * The one line for 执行服务. Reachable is not the same as healthy: a service that answers can still hold an error or faults (`available` stays true),
  * and a reader who sees only 已接通 would take everything to be fine.
  */
-export function serviceLine(status: Pick<RuntimeStatus, "available" | "error" | "faults">): string {
+export function serviceLine(status: Pick<RuntimeStatus, "available" | "configured" | "error" | "faults">): string {
+  if (runtimeUnconfigured(status)) return "尚未配置";
   const faults = status.faults?.length ?? 0;
   if (!status.available) return `未接通${status.error ? `：${status.error}` : ""}`;
   if (faults) return `已接通，但有 ${faults} 条故障未清除`;

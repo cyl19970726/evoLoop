@@ -4,12 +4,17 @@ import { request } from "./api";
 export interface ExecutionGrant { projectId: string; actorId: string; roleId: string; authorizationScope: string; cwd: string;
   sandbox: "read-only" | "workspace-write" | "danger-full-access"; model?: string | null; models?: string[];
   approvalPolicy?: "on-request" | "untrusted" | "never"; networkAccess?: boolean }
-export interface RuntimeStatus { available: boolean; error: string | null; allowedCwds: string[]; grants: ExecutionGrant[];
+export interface RuntimeStatus { available: boolean; configured?: boolean; error: string | null; allowedCwds: string[]; grants: ExecutionGrant[];
   faults?: { sessionId: string | null; runId?: string | null; phase: string; category: string; message?: string; nativeMethod?: string; nativeCode?: number;
     nativeCategory?: string; observedAtUtc: string }[] }
 export interface RuntimeModels { status: "available" | "empty" | "unavailable"; models: string[];
   authorizedModels?: string[]; modelStatus?: { model: string; authorized: boolean }[]; error?: string | null }
 export interface NativeResult { messages: string[]; source: "owned-native-history"; finalPhaseConfirmed: boolean; observedAt: string }
+export function runtimeUnconfigured(status: Pick<RuntimeStatus, "available" | "configured" | "error">): boolean {
+  // Older coordinators reported missing configuration through this one status message.
+  return status.configured === false || status.configured === undefined && !status.available && status.error === "尚未配置 Codex 执行服务";
+}
+
 export function runtimeClient(token: string, projectId: string) {
   const base = `/api/projects/${encodeURIComponent(projectId)}/runtime`;
   const get = <T>(path: string) => request<T>(token, base + path, 15000);
