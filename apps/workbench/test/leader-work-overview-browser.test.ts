@@ -6,6 +6,9 @@ import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+// The browser to drive: the same variable as every other browser test (none downloads a browser).
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const dist = resolve(import.meta.dirname, "../dist");
 const projectId = "31000001-0000-4000-8000-000000000001";
@@ -137,8 +140,7 @@ test("reconciliation overview hides empty review counts and maps cognition histo
     });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); t.after(() => server.close());
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const browser = await chromium.launch({ headless: true,
-      executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE }); t.after(() => browser.close());
+    const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const pageErrors: string[] = [];
     page.on("pageerror", error => pageErrors.push(error.message));
@@ -160,7 +162,9 @@ test("reconciliation overview hides empty review counts and maps cognition histo
     await agentLink.waitFor();
     await page.getByRole("heading", { name: "哪些阶段可以并行，谁还能接工作" }).waitFor();
     await page.getByText("2 个智能体 · 1 个可接新验收 · 1 个已登记工作已清 · 1 个有能力缺项").waitFor();
-    await page.getByText("缺：MESSAGE_GRANT_MISSING").waitFor();
+    // The gap in words (capabilityGapText); the code itself is kept under 缺项原文.
+    await page.getByText("缺：没有给验收者发消息的授权").waitFor();
+    assert.equal(await page.getByText("MESSAGE_GRANT_MISSING", { exact: true }).count(), 1, "the code stays readable under 缺项原文");
     if (process.env.EVOLOOP_ACCEPTANCE_CAPACITY_SCREENSHOT)
       await page.screenshot({ path: process.env.EVOLOOP_ACCEPTANCE_CAPACITY_SCREENSHOT, fullPage: false });
     const text = await overview.innerText();
@@ -182,11 +186,6 @@ test("reconciliation overview hides empty review counts and maps cognition histo
     assert.equal(await overview.evaluate(element => element.scrollWidth <= element.clientWidth), true);
     if (process.env.EVOLOOP_LEADER_OVERVIEW_MOBILE_SCREENSHOT)
       await page.screenshot({ path: process.env.EVOLOOP_LEADER_OVERVIEW_MOBILE_SCREENSHOT, fullPage: false });
-    // In-app navigation keeps the in-memory login, as a click on an inbox link would.
-    await page.evaluate(path => { const link = Object.assign(document.createElement("a"), { href: path }); document.body.append(link); link.click(); link.remove(); }, `/p/${projectId}/inbox`);
-    await page.getByRole("heading", { name: "待我验收", exact: true }).waitFor();
-    await page.getByText("候选验收 · 使用当前固定交付").waitFor();
-    await page.getByText(/尚未读取/).first().waitFor();
-    if (process.env.EVOLOOP_HUMAN_INBOX_SCREENSHOT)
-      await page.screenshot({ path: process.env.EVOLOOP_HUMAN_INBOX_SCREENSHOT, fullPage: false });
+    // The old inbox page is gone: its address opens 今天, whose acceptance row (待我验收, 候选验收 · scope, 安排于) overview-first-screen-ci-browser
+    // checks, and three-spaces-ci-browser checks that the old addresses still open.
   });

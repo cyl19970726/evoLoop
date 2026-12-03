@@ -1,4 +1,4 @@
-// Task 0b60a377: under the task title one "现在" line and one relation bar (阶段 · 来源 · 承接 · 交付 · 依据); the completion conditions are Markdown.
+// Task 0b60a377: under the task title one "现在" line and one relation bar (里程碑 · 来源 · 承接 · 交付 · 依据); the completion conditions are Markdown.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE (EVOLOOP_BROWSER_TEST_REQUIRED=1 in CI). Fixture only: the seven samples of fixture/work.mjs `nowTasks`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -41,7 +41,7 @@ test("the now line and the relation bar say the same five things on every sample
   // (a) rework, an agent for two days, the last acceptance failed
   let s = await open("a");
   await order(s.bar);
-  assert.match(await s.now.innerText(), /^现在：[^\n]*返工[^\n]*等智能体[^\n]*已 2 天[^\n]*最新验收：使用失败 · [^\n]+ · /);
+  assert.match(await s.now.innerText(), /^现在：[^\n]*返工[^\n]*等智能体[^\n]*已 2\s天[^\n]*最新验收：使用失败\s·\s[^\n]+\s·\s/);
   assert.match(await s.text("delivery"), /^交付 第 1 份交付 · .+ · 使用失败$/);
   assert.match(await s.text("basis"), /^依据 固定依据 2 份$/);
   assert.match(await s.text("source"), /^来源 未登记$/);
@@ -52,7 +52,7 @@ test("the now line and the relation bar say the same five things on every sample
   // (b) awaiting acceptance by the declared consumer, three hours
   s = await open("b");
   // The first delivery was used; the second is the one waiting, so the line must not show the first one's 已使用.
-  assert.match(await s.now.innerText(), /^现在：[^\n]*等待验收[^\n]*等指定验收者[^\n]*已 3 小时[^\n]*最新验收：还没有验收结论/);
+  assert.match(await s.now.innerText(), /^现在：[^\n]*等待验收[^\n]*等指定验收者[^\n]*已 3\s小时[^\n]*最新验收：还没有验收结论/);
   assert.doesNotMatch(await s.now.innerText(), /已使用/);
   assert.match(await s.text("delivery"), /第 2 份交付 · .+ · 待验收/);
 
@@ -73,21 +73,35 @@ test("the now line and the relation bar say the same five things on every sample
   // (d) nothing registered: the five items are still there, and say so
   s = await open("d");
   await order(s.bar);
-  assert.deepEqual(await Promise.all(["stage", "source", "agent", "delivery", "basis"].map(s.text)), ["阶段 未归属", "来源 未登记", "承接 未登记", "交付 还没有交付", "依据 未登记"]);
+  assert.deepEqual(await Promise.all(["stage", "source", "agent", "delivery", "basis"].map(s.text)), ["里程碑 未归属", "来源 未登记", "承接 未登记", "交付 还没有交付", "依据 未登记"]);
   assert.match(await s.now.innerText(), /等Leader[\s\S]*最新验收：还没有验收结论/);
 
   // (e) made by a schedule: opened by its own address, the source links back to that schedule
   s = await open("e");
   assert.match(await s.text("source"), /^来源 日程 每日验收巡检$/);
   assert.equal(await s.bar.locator('[data-relation="agent"] a').count(), 1);
-  assert.match(await s.text("stage"), /^阶段 不属于阶段（/);
-  assert.doesNotMatch(await s.text("stage"), /不属于阶段（不属于阶段/);
+  assert.match(await s.text("stage"), /^里程碑 不属于里程碑（/);
+  assert.doesNotMatch(await s.text("stage"), /不属于里程碑（不属于/);
   await s.bar.locator('[data-relation="source"] a').click();
   await page.waitForURL(/\/schedules\?schedule=/);
 
   // (f) a daily-repeat series member: the source is the series' previous task
   s = await open("f");
-  assert.equal(await s.text("stage"), "阶段 不属于阶段（日程例行）", "a reason that already says 不属于阶段 is shown once");
+  assert.equal(await s.text("stage"), "里程碑 不属于里程碑（日程例行）", "a reason that already says 不属于阶段 (the service's word) is shown once, in the interface's word");
+  // A reason a person wrote is never rewritten, even when it starts with the old word: only the service's own sentence is.
+  {
+    const written = "不属于阶段一的收尾，单独排";
+    const rewrite = async (route: import("playwright-core").Route) => {
+      const response = await route.fetch(); const value = await response.json();
+      const set = (item: { taskId: string; stageOwnership?: unknown }) => item.taskId === nowTasks.f.id ? { ...item, stageOwnership: { state: "none", reason: written } } : item;
+      await route.fulfill({ response, json: Array.isArray(value.items) ? { ...value, items: value.items.map(set) } : set(value) });
+    };
+    await page.route(`**/work-management/tasks/${nowTasks.f.id}`, rewrite);
+    await page.route("**/work-management/index*", rewrite);
+    s = await open("f");
+    assert.equal(await s.text("stage"), `里程碑 ${written}`, "a person's reason that starts with 不属于阶段 is shown as written");
+    await page.unroute(`**/work-management/tasks/${nowTasks.f.id}`, rewrite); await page.unroute("**/work-management/index*", rewrite);
+  }
   assert.equal(await s.text("source"), "来源 系列的上一份");
   assert.equal(await s.bar.locator('[data-relation="source"] a').getAttribute("href"), `/p/${projectId}/tasks/${nowTasks.a.id}`);
 
@@ -118,10 +132,71 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
       await page.getByRole("heading", { level: 1, name: nowTasks[key].title }).waitFor();
       await page.locator("[data-task-relations]").waitFor();
       await page.waitForFunction(() => !/读取名称…/.test(document.querySelector("[data-task-relations]")?.textContent ?? ""));
-      const lines = await page.locator("[data-task-now]").evaluate(node => {
+      const now = page.locator("[data-task-now]");
+      const lines = await now.evaluate(node => {
         const style = getComputedStyle(node); return Math.round(node.getBoundingClientRect().height / parseFloat(style.lineHeight));
       });
-      if (width === 1440) assert.ok(lines <= 2, `${key}: 现在 is ${lines} lines at ${width}`);
+      if (width === 1440) {
+        assert.ok(lines <= 2, `${key}: 现在 is ${lines} lines at ${width}`);
+        // `text-balance` keeps a wrapped 现在 line from leaving one short word stranded on its own second line
+        // (task 9e45cd20's D3: the rail moving to 284px narrowed the column enough to make this show up).
+        if (lines === 2) {
+          const widths = await now.evaluate(node => {
+            const range = document.createRange(); range.selectNodeContents(node);
+            const tops = [...new Set([...range.getClientRects()].map(r => Math.round(r.top)))].sort((a, b) => a - b);
+            return tops.map(top => { const onLine = [...range.getClientRects()].filter(r => Math.round(r.top) === top);
+              return Math.max(...onLine.map(r => r.right)) - Math.min(...onLine.map(r => r.left)); });
+          });
+          assert.ok(widths[1]! >= widths[0]! * 0.4, `${key}: the second line (${widths[1]}px) is not a short orphan next to the first (${widths[0]}px)`);
+          // `word-break: keep-all` keeps the wrap from landing inside a 、·-joined clause (e.g. splitting 等验收者
+          // off from 核对交付与实际使用): whichever character starts the second line must follow actual whitespace
+          // in the source text, never a run of Chinese characters the browser cut in two.
+          const wraps = await now.evaluate(node => {
+            const text = node.textContent ?? ""; const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+            let offset = 0; const marks: Array<{ index: number; top: number }> = [];
+            for (let textNode = walker.nextNode(); textNode; textNode = walker.nextNode()) {
+              const content = textNode.textContent ?? "";
+              for (let i = 0; i < content.length; i++) {
+                const range = document.createRange(); range.setStart(textNode, i); range.setEnd(textNode, i + 1);
+                marks.push({ index: offset + i, top: Math.round(range.getBoundingClientRect().top) });
+              }
+              offset += content.length;
+            }
+            const breaks: number[] = [];
+            for (let i = 1; i < marks.length; i++) if (marks[i]!.top !== marks[i - 1]!.top) breaks.push(marks[i]!.index);
+            return { text, breaks };
+          });
+          // A wrap's own trailing space is collapsed (zero width) and different fonts report its per-character rect
+          // on either side of the break inconsistently — so check both sides, and only call it a real mid-clause
+          // split when NEITHER side is whitespace or punctuation (acceptance review of PR #567, third pass).
+          const boundary = /[\s，。；、！？：·]/;
+          for (const index of wraps.breaks) assert.ok(boundary.test(wraps.text[index - 1] ?? "") || boundary.test(wraps.text[index] ?? ""),
+            `${key}: line break lands mid-clause, not after whitespace or punctuation on either side (near "${wraps.text.slice(Math.max(0, index - 6), index + 6)}")`);
+        }
+      } else {
+        // 390 wide can wrap to three lines; a non-breaking space before every `·` (sep, TaskNow.tsx) keeps one from
+        // ever starting a line on its own, and one inside a duration (timingDuration) keeps a number with its unit.
+        const starts = await now.evaluate(node => {
+          const text = node.textContent ?? ""; const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          let offset = 0; const marks: Array<{ index: number; top: number }> = [];
+          for (let textNode = walker.nextNode(); textNode; textNode = walker.nextNode()) {
+            const content = textNode.textContent ?? "";
+            for (let i = 0; i < content.length; i++) {
+              const range = document.createRange(); range.setStart(textNode, i); range.setEnd(textNode, i + 1);
+              marks.push({ index: offset + i, top: Math.round(range.getBoundingClientRect().top) });
+            }
+            offset += content.length;
+          }
+          const lineStarts = [marks[0]!.index];
+          for (let i = 1; i < marks.length; i++) if (marks[i]!.top !== marks[i - 1]!.top) lineStarts.push(marks[i]!.index);
+          return { text, lineStarts };
+        });
+        for (const index of starts.lineStarts.slice(1)) {
+          assert.notEqual(starts.text[index], "·", `${key}: no line starts with a stranded “·” (near "${starts.text.slice(index, index + 12)}")`);
+          assert.ok(!/^\d+$/.test(starts.text.slice(Math.max(0, index - 3), index)) || !/^[一-龥]/.test(starts.text[index] ?? ""),
+            `${key}: a number does not wrap away from its own unit (near "${starts.text.slice(Math.max(0, index - 6), index + 6)}")`);
+        }
+      }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, `${key}: no sideways scroll at ${width}`);
       const bar = await page.locator("[data-task-relations]").boundingBox();
       assert.ok(bar && bar.x + bar.width <= width, `${key}: the bar fits ${width}`);

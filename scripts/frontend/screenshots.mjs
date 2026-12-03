@@ -54,16 +54,25 @@ const stillStyle = "*,*::before,*::after{transition:none!important;animation:non
 const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
 const fixture = await startFixtureServer(dist);
 // Software raster in one pass: GPU and partial raster round anti-aliased edges differently from run to run.
+// Text itself needs its own two flags: subpixel (LCD) text AA and fractional glyph positioning both round differently
+// run to run under CPU contention (several shots rastering at once), so `task-history`'s long, text-dense page kept
+// coming out a few hundred pixels different byte for byte between two full batches even with every flag above.
 const rasterFlags = ["--disable-gpu", "--disable-gpu-rasterization", "--disable-partial-raster", "--disable-skia-runtime-opts",
-  "--force-color-profile=srgb", "--disable-threaded-animation", "--disable-threaded-scrolling", "--disable-checker-imaging",
+  "--disable-lcd-text", "--disable-font-subpixel-positioning", "--force-color-profile=srgb", "--disable-threaded-animation", "--disable-threaded-scrolling", "--disable-checker-imaging",
   "--run-all-compositor-stages-before-draw", "--num-raster-threads=1"];
 const browser = await chromium.launch({ headless: true, args: rasterFlags, ...(executablePath ? { executablePath } : {}) });
 await mkdir(out, { recursive: true });
 const results = [];
 const problems = [];
 
-/** Waits until no API request has been in flight for `quiet` ms (polling reads may keep starting; cap at `limit`). */
-async function settle(page, inflight, quiet = 400, limit = 6000) {
+/**
+ * Waits until no API request has been in flight for `quiet` ms (polling reads may keep starting; cap at `limit`).
+ * A chained read (one request's handler starting the next) can leave the gap between them a little longer than
+ * usual when the machine is busy running several shots at once (task 9e45cd20's D3: `schedules-timed`,
+ * `tasks-1024`, `arrangement-usage-390`, `task-delivery-1440` were each seen landing mid-read under load); `quiet`
+ * and `limit` carry enough slack for that without slowing an already-settled page.
+ */
+async function settle(page, inflight, quiet = 700, limit = 9000) {
   const start = Date.now();
   let calmSince = Date.now();
   while (Date.now() - start < limit) {
@@ -75,8 +84,12 @@ async function settle(page, inflight, quiet = 400, limit = 6000) {
 }
 
 async function shoot(scene, shot) {
+  const theme = scene.theme ?? "dark";
   const context = await browser.newContext({ viewport: viewports[shot.width], deviceScaleFactor: 1, locale: "zh-CN",
-    timezoneId: "Asia/Shanghai", colorScheme: "light", reducedMotion: "reduce" });
+    timezoneId: "Asia/Shanghai", colorScheme: theme, reducedMotion: "reduce" });
+  // The pictures show what a first visit shows: the app's default theme, 深色 (DEC-058). Nothing is stored, so the app
+  // decides, not colorScheme — a scene that wants the other theme also has to ask the app to follow the system.
+  if (scene.theme) await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });
   context.setDefaultTimeout(15000);
   await context.clock.setFixedTime(NOW);
   await context.addInitScript(style => {
@@ -101,12 +114,17 @@ async function shoot(scene, shot) {
     await scene.ready(page);
     await settle(page, inflight);
     if (shot.drawer) {
-      await page.getByRole("button", { name: "展开右栏" }).click();
+      // Most pages open it with 展开右栏; an agent's page with 会话详情 in its header (`drawerButton`).
+      await page.getByRole("button", { name: scene.drawerButton ?? "展开右栏", exact: true }).filter({ visible: true }).first().click();
       // Below 1100px the right column opens as a sheet (role dialog): from the right, or from the bottom below 760px.
       await page.getByRole("dialog", { name: "右栏" }).waitFor();
       await settle(page, inflight);
     }
     if (scene.prepare) { await scene.prepare(page); await settle(page, inflight); }
+    // A `#id` in the path is a browser anchor scroll: the browser places it once, at load, before content still
+    // reading above it has grown. Reapply it now that everything has settled (same D3 as above, e.g. `arrangement-usage`).
+    const anchor = scene.path.split("#")[1];
+    if (anchor) await page.evaluate(id => document.getElementById(decodeURIComponent(id))?.scrollIntoView({ block: "start" }), anchor);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (overflow > 1) problems.push(`${shot.file}: page scrolls sideways by ${overflow}px`);
     const raw = await page.screenshot({ animations: "disabled", caret: "hide", scale: "css" });

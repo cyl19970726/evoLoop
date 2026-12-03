@@ -1,17 +1,17 @@
 import * as React from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "../lib/cn";
+import { fieldControl } from "../lib/plainField";
 
-const control =
-  "w-full rounded-md border-0 bg-field px-3 text-small text-foreground outline-none transition-shadow duration-150 placeholder:text-muted-foreground focus-visible:shadow-[var(--focus-ring)] disabled:opacity-50 aria-[invalid=true]:shadow-[inset_0_0_0_1.5px_var(--danger)]";
+
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(({ className, ...props }, ref) => (
-  <input ref={ref} className={cn(control, "h-9", className)} {...props} />
+  <input ref={ref} className={cn(fieldControl, "h-9", className)} {...props} />
 ));
 Input.displayName = "Input";
 
 export const Textarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(({ className, ...props }, ref) => (
-  <textarea ref={ref} className={cn(control, "min-h-20 py-2.5 leading-(--leading-body)", className)} {...props} />
+  <textarea ref={ref} className={cn(fieldControl, "min-h-20 py-2.5 leading-(--leading-body)", className)} {...props} />
 ));
 Textarea.displayName = "Textarea";
 
@@ -19,10 +19,14 @@ Textarea.displayName = "Textarea";
 export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
   /** 32px tall with label-size text, for toolbars and rails. */
   compact?: boolean | undefined;
+  /** Classes for the control itself (height, border, background …): `className` only reaches the outer wrapper, which
+   * has no size or paint of its own to override — a caller whose drawing gives the select its own look (not the field's
+   * default) sets this instead of reaching for a native `<select>`. */
+  selectClassName?: string | undefined;
 }
-export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(({ className, compact, ...props }, ref) => (
+export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(({ className, compact, selectClassName, ...props }, ref) => (
   <span className={cn("relative inline-flex min-w-0", className)}>
-    <select ref={ref} className={cn(control, "cursor-pointer appearance-none pr-8", compact ? "h-8 text-label" : "h-9")} {...props} />
+    <select ref={ref} className={cn(fieldControl, "cursor-pointer appearance-none pr-8", compact ? "h-8 text-label" : "h-9", selectClassName)} {...props} />
     <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
   </span>
 ));

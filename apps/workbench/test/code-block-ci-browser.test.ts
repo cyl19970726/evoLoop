@@ -42,6 +42,7 @@ test("code blocks copy, wrap and colour a diff; a pasted or dropped file is answ
 
   const open = async (width: number, height: number, colorScheme: "light" | "dark") => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", colorScheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     // The clipboard is the browser's and CI's Chrome may refuse to read it back (a read has no timeout and can wait forever), so the page's own write is recorded:
     // what the button hands to writeText is what the person's clipboard receives.
     await context.addInitScript("Object.defineProperty(navigator, \"clipboard\", { configurable: true, value: { writeText: text => { window.__copied = text; return Promise.resolve(); } } });");

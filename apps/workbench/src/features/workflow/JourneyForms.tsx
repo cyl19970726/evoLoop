@@ -1,4 +1,4 @@
-// The writes on 目标与阶段: create and revise a goal, propose, accept and review a stage, correct the latest review.
+// The writes on 目标与里程碑: create and revise a goal, propose, accept and review a stage, correct the latest review.
 // Each form is the shared command form (shared/command, docs/frontend/components.md “提交表单”): the operation ID is
 // kept as a recovery receipt first, and a form opened on one version refuses to send after the record moved until
 // the person has looked again. Drafts live in the page (not storage), each kept with the baseline it was written
@@ -82,14 +82,14 @@ export function GoalReviseForm({ context, goal, paused }: { context: MutationCon
 
 export function StageProposeForm({ context, goal, paused }: { context: MutationContext; goal: Goal; paused?: string | null }) {
   const fields: FormField[] = [
-    { name: "shortName", label: "短名", kind: "text", maxLength: 40, hint: "阶段表里这一行的名称，40 字以内。" },
-    { name: "deliverable", label: "阶段交付", kind: "textarea", maxLength: 4000, hint: "这一阶段要交出什么。" },
+    { name: "shortName", label: "短名", kind: "text", maxLength: 40, hint: "里程碑表里这一行的名称，40 字以内。" },
+    { name: "deliverable", label: "里程碑交付", kind: "textarea", maxLength: 4000, hint: "这一里程碑要交出什么。" },
     { name: "checkMethod", label: "怎样算到了", kind: "textarea", maxLength: 4000, hint: "谁来查、用什么样本、什么算没到。" },
     { name: "dueOn", label: "到期日", kind: "text", optional: true, placeholder: "2026-12-31", hint: "可不填（写“未定”）。格式：年-月-日。" },
     { name: "ladderKeys", label: "补验证阶梯的哪一级", kind: "text", optional: true, placeholder: "M1, M4", hint: "可不填；多个用逗号隔开。" },
-    { name: "learningQuestion", label: "学习问题", kind: "textarea", maxLength: 4000, hint: "这一阶段想弄清什么。" }, reason,
+    { name: "learningQuestion", label: "学习问题", kind: "textarea", maxLength: 4000, hint: "这一里程碑想弄清什么。" }, reason,
   ];
-  return <RecordForm context={context} label="提出阶段" submitLabel="提出阶段" permission="task" paused={paused} draftKey={draftKeys.stageNew(goal.id)}
+  return <RecordForm context={context} label="提出里程碑" submitLabel="提出里程碑" permission="task" paused={paused} draftKey={draftKeys.stageNew(goal.id)}
     fields={fields} initial={{ shortName: "", deliverable: "", checkMethod: "", dueOn: "", ladderKeys: "", learningQuestion: "", reason: "" }}
     build={values => {
       const keys = (values.ladderKeys ?? "").split(/[,，\s]+/).map(key => key.trim()).filter(Boolean);
@@ -99,7 +99,7 @@ export function StageProposeForm({ context, goal, paused }: { context: MutationC
 }
 
 export function StageAcceptForm({ context, stage, paused }: { context: MutationContext; stage: Stage; paused?: string | null }) {
-  return <RecordForm context={context} label="接受阶段" submitLabel="接受阶段" permission="task" decision paused={paused} draftKey={draftKeys.accept(stage.id)}
+  return <RecordForm context={context} label="接受里程碑" submitLabel="接受里程碑" permission="task" decision paused={paused} draftKey={draftKeys.accept(stage.id)}
     fields={[reason]} baseline={String(stage.version)} initial={{ reason: "" }}
     build={(values, seen) => ({ type: "stage.accept", stageId: stage.id, expectedVersion: Number(seen), reason: values.reason })} />;
 }
@@ -114,14 +114,14 @@ const reviewFields: FormField[] = [
 const reviewNames = reviewFields.map(field => field.name);
 
 export function StageReviewForm({ context, stage, paused }: { context: MutationContext; stage: Stage; paused?: string | null }) {
-  return <RecordForm context={context} label="记录阶段回看" submitLabel="记录回看" permission="task" decision paused={paused} draftKey={draftKeys.review(stage.id)}
+  return <RecordForm context={context} label="记录里程碑回看" submitLabel="记录回看" permission="task" decision paused={paused} draftKey={draftKeys.review(stage.id)}
     fields={reviewFields} baseline={String(stage.version)} initial={Object.fromEntries(reviewNames.map(name => [name, ""]))}
     build={(values, seen) => ({ type: "stage.review", stageId: stage.id, expectedVersion: Number(seen), ...pick(values, reviewNames) })} />;
 }
 
 /** A correction names the latest review it replaces; the old judgement stays in the history. */
 export function StageCorrectForm({ context, stage, latest, paused }: { context: MutationContext; stage: Stage; latest: StageReview; paused?: string | null }) {
-  return <RecordForm context={context} label="追加阶段回看纠正" submitLabel="追加纠正" permission="task" decision paused={paused} draftKey={draftKeys.correct(stage.id, latest.id)} earlierDrafts={draftKeys.corrections(stage.id)}
+  return <RecordForm context={context} label="追加里程碑回看纠正" submitLabel="追加纠正" permission="task" decision paused={paused} draftKey={draftKeys.correct(stage.id, latest.id)} earlierDrafts={draftKeys.corrections(stage.id)}
     fields={reviewFields} baseline={`${stage.version}:${latest.id}`}
     initial={{ ...pick(latest as unknown as Record<string, string>, reviewNames.filter(name => name !== "reason")), reason: "" }}
     build={(values, seen) => {

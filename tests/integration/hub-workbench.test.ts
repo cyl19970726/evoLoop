@@ -33,6 +33,9 @@ test("the Hub serves the workbench and answers its session, project list and mac
   await writeFile(join(webRoot, "index.html"), '<!doctype html><html><head>\n    <meta charset="UTF-8" />\n    <script type="module" src="/assets/index-AAAA.js"></script>\n  </head><body><div id="root"></div></body></html>');
   await writeFile(join(webRoot, "assets", "index-AAAA.js"), "export const live = true;");
   await writeFile(join(webRoot, "assets", "index-AAAA.css"), "body{}");
+  // As the build names them: a chunk and a font whose names carry eight characters of content hash.
+  await writeFile(join(webRoot, "assets", "TasksPage-BFkRO_z-.js"), "export const page = true;");
+  await writeFile(join(webRoot, "assets", "barlow-latin-400-normal-qiz4-Cze.woff2"), "font");
   await writeFile(join(webRoot, "favicon.svg"), "<svg/>");
   await writeFile(join(webRoot, "theme-init.js"), "// theme");
   const config: HubConfig = { publicOrigin: "http://hub.test", port: 4319, host: "127.0.0.1", sessionTtlMs: 12 * 60 * 60 * 1000, inviteTtlMs: 7 * 24 * 60 * 60 * 1000, loginMaxFailures: 5,
@@ -89,7 +92,23 @@ test("the Hub serves the workbench and answers its session, project list and mac
       const response = await app.inject({ method: "GET", url });
       // Either refused, or (a dot segment the HTTP layer resolved away) the workbench's own index page; never a file from anywhere else.
       assert.ok([400, 404].includes(response.statusCode) || (response.statusCode === 200 && /<div id="root">/.test(response.body) && !response.body.includes("export const live")), `${url} -> ${response.statusCode}`);
+      assert.equal(response.headers["cache-control"], "no-store", url);
     }
+    // The browser may keep only a file named after its content; the page, the unhashed files, the old-tab notice, a missing file and every other answer are kept nowhere.
+    for (const url of ["/assets/TasksPage-BFkRO_z-.js", "/assets/barlow-latin-400-normal-qiz4-Cze.woff2"]) {
+      const file = await app.inject({ method: "GET", url });
+      assert.equal(file.statusCode, 200, url);
+      assert.equal(file.headers["cache-control"], "private, max-age=31536000, immutable", url);
+      assert.equal(file.headers["x-content-type-options"], "nosniff", `${url}: the other headers are still sent`);
+      assert.match(String(file.headers["content-security-policy"]), /script-src 'self'/, url);
+    }
+    for (const [url, status] of [["/", 200], ["/ui", 200], [`/p/${randomUUID()}/work`, 200], ["/favicon.svg", 200], ["/theme-init.js", 200], ["/assets/index-AAAA.js", 200], ["/assets/index-AAAA.css", 200],
+      ["/assets/OldPage-AbCdEf12.js", 200], ["/assets/OldStyle-AbCdEf12.css", 404], ["/login", 200], ["/api/session", 401], ["/favicon.ico", 302]] as const) {
+      const answer = await app.inject({ method: "GET", url });
+      assert.equal(answer.statusCode, status, url);
+      assert.equal(answer.headers["cache-control"], "no-store", url);
+    }
+    assert.match((await app.inject({ method: "GET", url: "/assets/OldPage-AbCdEf12.js" })).body, /工作台已经更新到新版本/, "a missing script named like a built file is the notice, and is not kept");
   });
 
   let project = "";

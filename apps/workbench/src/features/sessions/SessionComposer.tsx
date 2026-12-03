@@ -11,19 +11,21 @@ import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import {
-  AgentAvatar, Button, Composer, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, QueuedMessages, Textarea, TodoList,
+  AgentAvatar, Button, Composer, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Icon, IconButton, QueuedMessages, Textarea, TodoList,
   composerMenu, type ComposerAgent, type ComposerAttachment, type ComposerCommand,
 } from "@evoloop/ui";
 import { commandDrafts, useCommand, type MutationContext } from "../../shared/command";
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
 import { errorText } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
+import { useDuties } from "../../shared/duties";
+import { agentLook } from "./agentLook";
 import { roleClient } from "../../shared/roleClient";
 import { sessionClient } from "../../shared/sessionClient";
 import type { SubmissionOutcome } from "../../shared/submissionOutcome";
 import { href } from "../../shared/ui/shared";
 import type { NativeProgressView } from "./NativeSessionPanel";
-import { composerPlan, contextUseText, destinationNote, mentionCandidates, mentionedAgents, messageWithSkill, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
+import { composerPlan, contextUseText, mentionCandidates, mentionedAgents, messageOutlook, messageWithSkill, queueOnlyHint, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
 import { isLeaderSession } from "./arrangementModel";
 import { latestPlan, planExplanation, planSteps } from "./conversationPresentation";
 import { agentStatusLabel } from "./sessionStatusPresentation";
@@ -34,6 +36,7 @@ import { nameOnly } from "../../shared/workPresentation";
 import { useTaskName } from "../../shared/ui/RecordName";
 import { date } from "../../shared/ui/shared";
 import { noticeFor, useFileGuard } from "./fileGuard";
+import { agentDisplayName } from "../../shared/agentNamePresentation";
 
 type Agent = ComposerAgent & { target: SessionTarget };
 
@@ -113,9 +116,6 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     leader: isLeaderSession(session),
   });
 
-  const startsAtOnce = direct.capability?.available === true && direct.capability.mode === "start";
-  const destination = destinationNote({ kind: session.kind, running, taskTitle: routing.taskTitle, replying: routing.replying, held: routing.held,
-    startsAtOnce, canInsert: plan.modEnter === "steer" });
   // Where the last message stands: a saved message by its own record, an inserted or started input by whether its turn has run.
   const sentEntry = delivered?.messageId ? entries.find(entry => entry.kind === "message" && entry.role === "input" && entry.origin?.id === delivered.messageId) : undefined;
   useEffect(() => { if (delivered && !delivered.messageId && running) setWorked(true); }, [delivered, running]);
@@ -147,6 +147,11 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const mayStop = !!owned && !!source && canDecideSession && !context.blocked;
   const stopNote = !running ? null : !live || !activeTurn ? "这一轮的实时状态未读回，暂不能从这里停止"
     : !source ? "这一轮的来源未关联，不能从这里停止" : !canDecideSession ? "停止这一轮需要此 Session 的决定权限" : null;
+  // Every sentence about what will happen to the message, from one place (messageOutlook), so the line above the box, the line under it and the queue's
+  // note never disagree, and none promises more than the service says.
+  const outlook = messageOutlook({ kind: session.kind, disabledReason: plan.disabledReason, blocked: context.blocked, held: routing.held, running,
+    taskTitle: routing.taskTitle, replying: routing.replying, enter: plan.enter, modEnter: plan.modEnter,
+    execution: session.kind === "owned" ? session.capabilities.ordinaryExecution ?? null : null, stopNote: mayStop ? null : stopNote });
 
   const menu = composerMenu(value);
   const roleId = owned ? session.roles[0]?.id : undefined;
@@ -160,12 +165,14 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     if (!Array.isArray(page.items)) throw new Error("智能体目录响应不完整");
     return page;
   }, { enabled: menu?.kind === "mention" || picked.length > 0 });
-  const agents: Agent[] = mentionCandidates(directory.data?.items ?? [], session.key).map(({ item, name }) => ({
+  // Each candidate drawn as the team space draws it (agentLook); the duties are the read the agent's page already holds.
+  const duties = useDuties(projectId, menu?.kind === "mention" || picked.length > 0);
+  const agents: Agent[] = mentionCandidates(directory.data?.items ?? [], session.key).map(({ item, name }) => { const look = agentLook(item, duties.toneOf); return {
     id: item.key, name, target: item.target, state: agentStatusLabel(item),
     // A copy is saved as an ordinary message to that agent and handled in its order: never promised as delivered now.
     delivery: "queued", system: item.roles.length > 0 && item.roles.every(role => role.roleClass === "system"),
-    avatar: <AgentAvatar seed={item.key} roleSeed={item.roles[0]?.id ?? item.title} size={28} />,
-  }));
+    avatar: <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="card" size={28} />,
+  }; });
   // The commands are always listed; one that cannot be used now says why. A role without skills (a Codex role may have none) still gets
   // this menu, so typing / never answers with nothing.
   const queuedLast = queued.at(-1);
@@ -244,28 +251,43 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     } finally { setSending(false); }
   }
 
+  // The drawing's tool row holds only what works here: linking the agent's current Task to the message (the chip 关联任务 · …).
+  // Files and images cannot be sent from this page (fileGuard refuses a pasted or dropped one), so there is no attach or image button.
+  const linkable = session.kind === "owned" ? snapshot.currentWork : null;
+  // The drawing's 36px icon button; whether the Task is linked is the chip 关联任务 · … beside the label, so the button itself has no pressed fill.
+  const linkTask = linkable ? <IconButton label="关联当前任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!!plan.disabledReason}
+    title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
+    className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);
-  const meta = [...facts, ...(usage ? [usage] : []),
-    ...(plan.hint ? [plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : stopNote && running ? [stopNote] : [])];
+  // Under the box, two kinds of words. Why something cannot be done now is always shown (暂不能从这里停止); what will happen to the message is the
+  // destination line above (排在这一轮之后, only once), so the queue-only hint keeps just its key here. Plain hints (the model and its settings,
+  // context use, the keys) show while the reader writes (the drawing has no line here).
+  const said = outlook.below ? [outlook.below] : [];
+  const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint ? [plan.hint === queueOnlyHint ? "Enter 排队" : plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : [])];
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
-  return <div className="session-composer-host relative flex shrink-0 flex-col gap-2 pt-2" data-dirty={value.trim() ? "true" : undefined}>
+  // At most 720px, as the conversation above it, and 24px above the panel's foot on a wide screen (the drawing's AgentE); on a phone it sits on the
+  // tab bar as before, so the conversation keeps its height.
+  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}>
     {todo && <TodoList items={todo.items} note={todo.note || undefined} />}
     {queued.length > 0 && <QueuedMessages items={queued.map(entry => queuedItem(projectId, entry))}
-      note={context.blocked ? "项目里还有结果未确认的操作，核对后才能撤回" : running ? "这一轮结束后按顺序处理" : "按顺序处理"}
+      note={outlook.queueNote}
       onCancel={context.blocked ? undefined : id => void withdraw(id)} />}
     {direct.receipt}
-    {plan.disabledReason && <p role="status" className="text-caption text-muted-foreground">{plan.disabledReason}</p>}
     {command.outcome?.failed && <p role={command.outcome.failed ? "alert" : "status"} className="text-caption text-destructive">{command.outcome.message}
       {/* The service's original answer, folded: for a missing message grant that is only the code (no configuration text, no local path). */}
       {command.outcome.detail && <ErrorDetails failure={{ text: command.outcome.message, detail: command.outcome.detail }} />}</p>}
     {/* One receipt for one message, updated in place. A failure or an unchecked result has its own notice above and is never mixed in here. */}
     {delivered && phase && <p role="status" data-sent-result={delivered.kind} data-receipt-phase={phase} className="text-caption text-muted-foreground">{phase === "sent" ? sentResultText(delivered) : receiptText[phase]}</p>}
     {outcome && <p role={outcome.failed ? "alert" : "status"} className={outcome.failed ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{outcome.text}</p>}
-    <p data-destination="" role="note" className="text-caption text-muted-foreground">{destination}</p>
+    {/* What will happen to the message (or why nothing can be sent now): always shown. */}
+    <p data-destination="" role="note" className="text-caption text-muted-foreground">{outlook.above}</p>
     <Composer
       value={value}
       onChange={change}
       label="消息"
+      heading={`发给${agentDisplayName(session)}`}
+      rows={2}
+      tools={linkTask}
       maxLength={16000}
       placeholder={plan.placeholder}
       disabled={!!plan.disabledReason}
@@ -293,7 +315,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       }}
       agents={agents}
       onPickAgent={agent => { const found = agents.find(item => item.id === agent.id); if (found) setPicked(old => [...old.filter(item => item.id !== found.id), found]); }}
-      meta={meta.map(item => <span key={item}>{item}</span>)}
+      meta={said.length ? said.map(item => <span key={item}>{item}</span>) : undefined}
+      hints={hints.length ? hints.map(item => <span key={item}>{item}</span>) : undefined}
     />
     {mayStop && source && <StopTurn context={context} sessionId={owned!} source={source} open={stopOpen} onOpenChange={setStopOpen}
       onStopped={() => { setStopOpen(false); onApplied(); }} />}

@@ -1,7 +1,8 @@
 // Opt-in built-app regression (build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE): the agent page's right
 // column answers “在做哪项、接下来哪项” on its first screen for an agent running a Task, one idle with Tasks in its line and one
-// idle with nothing, at 1440×900 and 390×844, without sideways scrolling; 执行配置 starts on the first screen at 1440; a failed
-// line read is said and never turns into “没有排队的任务”. Everything is the screenshot fixture (scripts/frontend/fixture/).
+// idle with nothing, at 1440×900 and 390×844, without sideways scrolling; 运行环境 follows the cards the design drawing shows
+// (正在做, 上下文与用量, 试行, 最近的成果); a failed line read is said and never turns into “没有排队的任务”. Everything is the
+// screenshot fixture (scripts/frontend/fixture/).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolve } from "node:path";
@@ -67,11 +68,13 @@ test("the agent's right column shows what it does now and next on its first scre
     assert.ok(await bottom(now) <= height && await bottom(next) <= height, `${item.name} ${width}: 正在做 and 接下来 are on the first screen`);
     if (width === 1440) {
       const config = panel.locator("section[aria-label=运行环境]");
-      assert.ok((await config.boundingBox())!.y < height - 60, `${item.name}: 运行环境 starts on the first screen, not at the bottom`);
+      // Below the drawing's cards, not left out: it comes right after 最近的成果.
+      const recent = panel.locator("section[aria-label=最近的成果]");
+      assert.ok((await config.boundingBox())!.y > (await recent.boundingBox())!.y, `${item.name}: 运行环境 follows the cards`);
       // One line: runtime · model · effort, each said once with where it comes from; the record stays folded.
       assert.match(await config.innerText(), item.name === "dev" ? /Codex\s*·\s*gpt-6-sol\s*实际\s*·\s*high\s*目标/ : /Codex\s*·\s*gpt-6-sol\s*·\s*high\s*目标，尚无实际报告/);
       assert.equal(await config.locator(".session-config-record").evaluate(element => (element as HTMLDetailsElement).open), false);
-      assert.match(await panel.locator("section[aria-label=上下文与用量]").innerText(), /^上下文与用量\s*上下文[\s\S]*今日/, "the card is titled 上下文与用量: context first, then today");
+      assert.match(await panel.locator("section[aria-label=上下文与用量]").innerText(), /^上下文与用量\s*上下文[\s\S]*今天的用量/, "the block is named 上下文与用量: context first, then today");
       // The adjust button is off for 文档整理 and 设计走查 (not full access): one line at the card's foot, with where to fix it.
       const blocked = config.locator(".session-adjust-blocked");
       if (item.name === "dev") assert.equal(await blocked.count(), 0, "a full-access agent can adjust: no reason shown");
@@ -92,15 +95,16 @@ test("the agent's right column shows what it does now and next on its first scre
     await page.context().close();
   }
 
-  // 上下文与用量: the context bar comes first with its state; today is small figures; project-wide facts are not here.
+  // 上下文与用量: the context ring comes first with its state; today is a figure against the project's limit, then small figures;
+  // the project's own days and time zone are not here.
   for (const [name, width, height] of [["verify", 1440, 900], ["lead", 390, 844], ["design", 390, 844]] as const) {
     const { page, panel, errors } = await open(name, width, height);
     const usage = panel.locator("section[aria-label=上下文与用量]");
     await usage.locator(".session-context").waitFor();
     const text = await usage.innerText();
     if (name === "verify") {
-      assert.match(text, /上下文\s*接近交接[\s\S]*17\.2 万 \/ 20 万（86%）[\s\S]*今日\s*输入\s*8\.8 万\s*输出\s*9200\s*缓存输入\s*4\.4 万\s*费用\s*未报告/, text);
-      assert.equal(await usage.getByRole("progressbar").getAttribute("aria-valuenow"), "86");
+      assert.match(text, /上下文[\s\S]*17\.2 万 \/ 20 万（86%）\s*接近交接[\s\S]*今日\s*输入\s*8\.8 万[^\n]*\s*(?:（完整值[^）]*）\s*)?输出\s*9200\s*缓存输入\s*4\.4 万[^\n]*\s*(?:（完整值[^）]*）\s*)?费用\s*未报告/, text);
+      assert.equal(await usage.locator("[data-figure=ring]").getAttribute("aria-label"), "上下文已用 86%，17.2 万 / 20 万（86%）");
       // A new target waits: the line keeps what is in effect and the tag says what comes next.
       // The line in effect is labelled 现在 and the next target is its own row below it.
       const environment = panel.locator("section[aria-label=运行环境]");
@@ -109,10 +113,10 @@ test("the agent's right column shows what it does now and next on its first scre
       assert.ok(next.y >= now.y + now.height, "the next-turn tag sits on its own row under the 现在 line");
     }
     if (name === "lead") {
-      assert.match(text, /需交接新线程[\s\S]*21\.2 万 \/ 20 万（106%）[\s\S]*请交接新线程/, text);
+      assert.match(text, /21\.2 万 \/ 20 万（106%）\s*需交接新线程[\s\S]*请交接新线程/, text);
       assert.match(await usage.getByRole("link", { name: "去运行与接入" }).getAttribute("href") ?? "", /\/runtime$/);
     }
-    if (name === "design") assert.match(text, /上下文\s*没有记录[\s\S]*这个智能体还没有用量记录，不按 0 计/, text);
+    if (name === "design") assert.match(text, /上下文[\s\S]*没有记录[\s\S]*这个智能体还没有用量记录，不按 0 计/, text);
     for (const projectWide of ["每日上限", "用量时区", "项目用量", "Asia/Shanghai"]) assert.equal(text.includes(projectWide), false, `${name}: ${projectWide}`);
     assert.ok(await sideways(page) <= 1, `${name} ${width}: no sideways scroll`);
     assert.deepEqual(errors, []);
@@ -148,10 +152,15 @@ test("the agent's right column shows what it does now and next on its first scre
     assert.match(await skills.getAttribute("href") ?? "", new RegExp(`/p/${projectId}/roles\\?role=`));
     await skills.focus(); await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab");
     assert.equal(await skills.evaluate(element => element === document.activeElement && element.matches(":focus-visible")), true);
-    // An opaque accent edge (#2f4bb3) drawn inside the chip, with a surface-coloured band within it (WCAG 2.4.7).
-    await page.waitForFunction(element => /rgb\(47, 75, 179\) 0px 0px 0px 2px inset/.test(getComputedStyle(element!).boxShadow), await skills.elementHandle(), { timeout: 3000 })
+    // An opaque accent edge drawn inside the chip, with a surface-coloured band within it (WCAG 2.4.7), in the theme's own colours (the app opens
+    // dark; the light theme's accent is #2f4bb3).
+    const [accent, ground] = await skills.evaluate(element => ["--accent", "--background"].map(token => { const probe = document.createElement("span");
+      probe.style.color = `var(${token})`; element.parentElement!.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value; }));
+    const ring = { accent, ground };
+    const want = `${ring.accent} 0px 0px 0px 2px inset, ${ring.ground} 0px 0px 0px 4px inset`;
+    await page.waitForFunction(([element, text]) => getComputedStyle(element as Element).boxShadow.includes(text as string), [await skills.elementHandle(), want] as const, { timeout: 3000 })
       .catch(() => undefined);
-    assert.match(await skills.evaluate(element => getComputedStyle(element).boxShadow), /rgb\(47, 75, 179\) 0px 0px 0px 2px inset/);
+    assert.ok((await skills.evaluate(element => getComputedStyle(element).boxShadow)).includes(want), `the focus ring is the accent inside the background (${want})`);
     await page.context().close();
   }
 
@@ -177,11 +186,20 @@ test("the agent's right column shows what it does now and next on its first scre
     await quiet.page.context().close();
   }
 
-  // The rarely used 标识设置 is not on the first screen; it opens from 详情与来源.
+  // The rarely used 标识设置 is not on the first screen; it opens from 详情与来源. open() presses 会话详情 to check the switch, and that press lands on
+  // 详情与来源 by design, so the first screen is a page nobody has pressed anything on.
+  {
+    const first = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", reducedMotion: "reduce" })).newPage();
+    await first.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+    await first.getByLabel("访问令牌").fill(token); await first.getByRole("button", { name: "进入", exact: true }).click();
+    const column = first.locator(".session-panel").filter({ visible: true }).first();
+    await column.locator("section[aria-label=正在做]").waitFor();
+    assert.equal(await column.locator(".session-identity-settings").isVisible(), false);
+    await column.locator(".session-information > summary").click();
+    await column.locator(".session-identity-settings > summary").waitFor();
+    await first.context().close();
+  }
   const { page, panel } = await open("dev", 1440, 900);
-  assert.equal(await panel.locator(".session-identity-settings").isVisible(), false);
-  await panel.locator(".session-information > summary").click();
-  await panel.locator(".session-identity-settings > summary").waitFor();
   // Delivered and waiting for acceptance is not next work; it is kept folded with finished assignments.
   await panel.getByText("已交出或已结束的分派 · 1 项").click();
   assert.match(await panel.locator(".session-ended-assignments").innerText(), /右栏信息核对 · 已交付，等验收/);

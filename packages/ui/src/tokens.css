@@ -1,6 +1,72 @@
 /* evoLoop design tokens: the only place where colour, type, spacing, radius, shadow and motion values are defined.
-   Usage rules live in docs/frontend/foundations.md. Neutral grey with one ink-green accent (the design language of 2026-11-22, docs/frontend/principles.md#设计语言):
-   light is the default; dark applies under [data-theme="dark"]. No page hard-codes colours since the old global sheets were removed (#229 PR10). */
+   Usage rules live in docs/frontend/foundations.md. Two palettes: the dark one is the default look, "深色仪表" (DEC-058,
+   docs/frontend/visual-language-design.md): a blue-black ground, colour only for identity, state and quantity. The light one keeps the
+   neutral grey and ink green of 2026-11-22 until it is redrawn in the same language. Dark applies under [data-theme="dark"], which the
+   app sets unless the person chose 浅色 or 跟随系统. No page hard-codes colours since the old global sheets were removed (#229 PR10). */
+
+/* The two faces of the drawings, both Latin subsets (digits, Latin letters and general punctuation), so Chinese text in the same run falls
+   through to the system face. Barlow is the Latin face of all interface text (--font-sans): upright in the three weights the interface uses,
+   and italic in 400 and 600 for English emphasis wherever Markdown is rendered (MarkdownBody: documents, task text, the conversation, briefs, knowledge…; base.css forbids a synthesised slant, so without these files English emphasis
+   would show upright). Barlow Semi Condensed is the narrow numeric face for dates and counts (--font-numeric), in two weights. A file is
+   fetched only when text needs it, and until it arrives the text shows in the system face. Files, source and licences (SIL OFL 1.1):
+   packages/ui/src/fonts/ and apps/workbench/THIRD_PARTY.md. */
+@font-face {
+  font-family: "Barlow";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/barlow-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/barlow-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/barlow-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/barlow-latin-400-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow";
+  font-style: italic;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/barlow-latin-600-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/barlow-semi-condensed-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   color-scheme: light;
 
@@ -11,7 +77,6 @@
   --surface-muted: #f7f7f6;
   --surface-field: #f2f2f1;
   --surface-selected: #ececea;
-  --tab-track: transparent;
 
   /* Colour: text */
   --text: #171717;
@@ -19,6 +84,9 @@
   --text-muted: #666666;
   --on-accent: #ffffff;
   --selected-on-shell: #e4e4e2; /* a selected row on the shell (the rails) is one step darker than on the panel */
+  /* The inverted tile: the selected space on the outer rail is a solid tile in the text colour with the shell colour on it. */
+  --ink: #171717;
+  --on-ink: #f4f4f3;
   --logo: #2a52a8; /* the mark keeps its blue; it does not follow the link colour */
   --on-logo: #ffffff;
 
@@ -56,15 +124,44 @@
   --count-bg: #171717;
   --count-fg: #ffffff;
 
+  /* Colour: duties (DEC-058). One colour per duty, on avatars, icon tiles, chips and the bars that split a total by who did it; Leader takes the
+     text colour. In the light palette each is dark enough to carry white text and to be read as chip text (palette.test.ts); the hues follow the dark ones. */
+  --role-blue: #2456c8;
+  --role-sky: #0b6c99;
+  --role-violet: #6246d4;
+  --role-rose: #c2255c;
+  --role-amber: #8a5a00;
+  --role-orange: #b84a12;
+  --role-teal: #0c7568;
+  --role-green: #2c7a35;
+  --role-ink: var(--text);
+  --on-role: #ffffff;   /* a glyph or a letter on a role colour */
+  --idle: #6b7280;      /* idle and done marks: dots, bars, ticks; a graphic colour, not a text colour */
+  /* The part of a figure that is not lit but still says something: the other days' columns, the squares not yet reached, the dashed
+     outline of no reading. At least 3:1 on the shell, the panel and a card (palette.test.ts). A track only frames its fill and stays --border-strong. */
+  --figure-rest: #868c96;
+  /* The ground of Leader's avatar. In the dark palette it is the text colour, as drawn; on the light shell that near-white would not show
+     the square at all, so here it is a mid slate the figure still reads on. */
+  --avatar-ink: #7a8393;
+  --tone-lean: #000000; /* chip text is its tone leaned towards this, so it reads on the tone's own tint */
+
   /* Type */
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* Interface text: Barlow for Latin letters and digits, as drawn; Chinese comes from the system face, which is also what shows when the files have not arrived. */
+  --font-sans: "Barlow", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Dates and counts drawn as figures (rings, legends, time axes): the narrow numeric face, in weights 500 and 600, then the system face. */
+  --font-numeric: "Barlow Semi Condensed", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-tab: 11px;     /* the names under the space icons: the outer rail and the phone tab bar (the drawings' .rail-item, .tab) */
   --font-caption: 12px;
   --font-label: 13px;
   --font-small: 14px;
+  --font-figure: 15px;  /* the number in a legend or beside a bar */
+  --font-date: 18px;    /* a date in a narrow column: 快到期的里程碑 in the right column, a milestone row on a phone */
+  --font-figure-large: 26px;  /* the large reading on a card: 统筹安排's 今天的用量 */
   --font-body: 16px;
   --font-heading: 20px;
   --font-title: 28px;
+  --font-display: 30px;  /* 今天's title and date on a wide screen (the drawing TodayE); no other page uses it */
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-strong: 600;
@@ -81,24 +178,44 @@
   --space-9: 36px;
 
   /* Size */
-  --control-height: 36px;
   --control-height-compact: 30px;
   --rail-width: 68px;
   --sidebar-width: 264px;
+  --sidebar-width-work: 284px; /* 工作's inner rail is 20px wider, as WorkE draws it (the task list needs the room) */
   --reading-width: 680px;
 
-  /* Radius */
-  --radius-inline: 4px;   /* inline code, tiny marks */
-  --radius-control: 4px;  /* controls and rows: buttons, list rows, inputs, menu items */
-  --radius-card: 6px;     /* containers: cards, popovers, the composer */
-  --radius-panel: 6px;    /* two sizes only: 6 for containers, 4 for controls; circles are for avatars, status dots and the send button */
-  --radius-pill: 4px;     /* no pills any more; the name stays so old references keep working */
+  /* Radius (DEC-058): containers 14 to 16, controls and rows 10, tags 7; circles are for avatars, status dots and the send button */
+  --radius-inline: 6px;   /* inline code, tiny marks */
+  --radius-control: 10px; /* controls and rows: buttons, list rows, inputs, menu items */
+  --radius-card: 14px;    /* containers: cards, popovers, the composer */
+  --radius-panel: 16px;   /* the larger containers */
+  --radius-sheet: 18px;   /* the top-left corner of the work panel, the sheet laid on the shell */
+  --radius-pill: 7px;     /* tags and chips; not a capsule, the name stays so old references keep working */
+  --radius-unit: 2px;     /* the small squares that count, and legend swatches */
+  --radius-bar: 3px;      /* the top of a column in a bar series */
+  --radius-row: 12px;             /* a row of a list in the work panel, its hover and selected ground (今天's to-do and milestone rows) */
+  --radius-segmented: var(--radius-row); /* the track of a segmented control (the drawings' .seg): the same 12px as a row */
+  --radius-segment-chosen: 9px;   /* the chosen segment inside that track */
+  --radius-tile-large: 11px;      /* a 36px icon tile; a 32px one takes --radius-control */
+  --radius-tile-small: 9px;       /* a 28px icon tile (the settings menu) */
 
   /* Elevation: only floating layers (popovers, dialogs, sheets) have a shadow: a 1px line and a very light drop. The work panel and cards have none. */
   --shadow-panel: 0 0 #0000;
   --shadow-control: 0 0 #0000;
   --shadow-popover: 0 0 0 1px var(--border-strong), 0 6px 16px rgb(0 0 0 / 8%);
   --shadow-overlay: 0 0 0 1px var(--border-strong), 0 12px 32px rgb(0 0 0 / 12%);
+  /* The faint light along the top edge of a raised surface; dark only. A card (and the project switcher) takes 4%,
+     a chosen segment 6% (the drawings' inset highlights). */
+  --highlight-top: 0 0 #0000;
+  --highlight-card: 0 0 #0000;
+  --highlight-chosen: 0 0 #0000;
+  --highlight-button: 0 0 #0000;
+  /* A secondary button (the drawings' .btn): its 1px strong line and, in dark, the faint top light. */
+  --elevation-button: inset 0 0 0 1px var(--border-strong), var(--highlight-button);
+  /* The settings menu (SettingsE): the overlay's line and drop with the faint top light inside. */
+  --elevation-menu: var(--shadow-overlay), var(--highlight-top);
+  /* The chosen segment of a segmented control. */
+  --surface-chosen: var(--surface-selected);
   /* Drawn inside the element: an opaque accent edge with a surface-coloured band within it, plain on any surface
      (WCAG 2.4.7) and never clipped by a scroll container the element sits in. */
   --focus-ring: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--background);
@@ -108,62 +225,93 @@
   --duration-fast: 150ms;
   --duration-base: 200ms;
   --duration-slow: 250ms;
+  /* A figure growing from zero when it first appears, and moving from its last reading to the new one when the data is read again: columns, bars, rings (300 to 500ms) */
+  --duration-grow-short: 300ms;
+  --duration-grow: 400ms;
+  --duration-grow-long: 500ms;
+  /* The two motions that keep going (graphics.css): the pulse of a running dot, one turn of the step-in-progress mark */
+  --duration-pulse: 2000ms;
+  --duration-spin: 1100ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --surface-sunken: #1a1a1a;
-  --background: #212121;
-  --surface-raised: #282828;
-  --surface-muted: #252525;
-  --surface-field: #282828;
-  --surface-selected: #333333;
-  --tab-track: transparent;
+  /* Surfaces, from back to front: the shell is the deepest, the work panel one step up, cards one more */
+  --surface-sunken: #0b0e14;
+  --background: #10141c;
+  --surface-raised: #171c27;
+  --surface-muted: #141923;
+  --surface-field: #171c27;
+  --surface-selected: #1f2633;
 
-  --text: #e8e8e8;
-  --text-secondary: #adadad;
-  --text-muted: #9c9c9c;
-  --on-accent: #0c1a15;
-  --selected-on-shell: #333333;
-  --logo: #90aef3;
-  --on-logo: #0f1216;
+  --text: #eceff4;
+  --text-secondary: #b5bcc8;
+  --text-muted: #8b93a2;
+  --on-accent: #0b0e14;
+  --selected-on-shell: #1c2230;
+  --ink: #eceff4;
+  --on-ink: #0b0e14;
+  --logo: #2f5fd0;
+  --on-logo: #ffffff;
 
-  --border: #343434;
-  --border-strong: #474747;
+  --border: #222938;
+  --border-strong: #333d50;
 
-  --accent: #6fd3ae;
-  --accent-strong: #8fe0c2;
-  --accent-soft: #333333;
-  --running: #8fb0ff;
-  --warning: #e3b667;
-  --warning-soft: #2e2413;
-  --danger: #f08e92;
-  --danger-soft: #351b1d;
-  --done: #adadad;
-  --done-soft: #282828;
-  --brand: #5cc9a3;
-  --on-brand: #0c1a15;
-  --brand-hover: #72d3b1;
-  --brand-pressed: #88dcbf;
-  --brand-soft: #282828;
-  --on-brand-soft: #e8e8e8;
-  --brand-soft-hover: #333333;
-  --brand-soft-pressed: #3d3d3d;
+  /* Roles. Blue is the link, the focus ring, the primary button and "in progress"; amber waits for the person; red is blocked and the count.
+     Done stays a quiet grey. */
+  --accent: #5aa2ff;
+  --accent-strong: #8cc0ff;
+  --accent-soft: #1f2633;
+  --running: #5aa2ff;
+  --warning: #f0b354;
+  --warning-soft: #2e2716;
+  --danger: #ff6b7d;
+  --danger-soft: #331a20;
+  --done: #a3abb8;
+  --done-soft: #1c2230;
+  --brand: #5aa2ff;
+  --on-brand: #0b0e14;
+  --brand-hover: #74b1ff;
+  --brand-pressed: #8cc0ff;
+  --brand-soft: #171c27;
+  --on-brand-soft: #eceff4;
+  --brand-soft-hover: #1f2633;
+  --brand-soft-pressed: #283142;
 
-  --user-bubble: #333333;
-  --on-user-bubble: #e8e8e8;
+  --user-bubble: #eceff4;
+  --on-user-bubble: #0b0e14;
 
-  --count-bg: #e8e8e8;
-  --count-fg: #212121;
+  --count-bg: #ff6b7d;
+  --count-fg: #0b0e14;
+
+  /* Duties: the eight colours of the confirmed drawings; Leader is the text colour (--role-ink, set once above). */
+  --role-blue: #5aa2ff;
+  --role-sky: #45c1f0;
+  --role-violet: #a18bff;
+  --role-rose: #ff7aa0;
+  --role-amber: #f0b354;
+  --role-orange: #ff9360;
+  --role-teal: #3fd4c2;
+  --role-green: #6fd27a;
+  --on-role: #0b0e14;
+  --idle: #6f7888;
+  --figure-rest: #606b82;
+  --avatar-ink: #eceff4;
+  --tone-lean: #ffffff;
 
   --shadow-panel: 0 0 #0000;
   --shadow-control: 0 0 #0000;
-  --shadow-popover: 0 0 0 1px var(--border-strong), 0 6px 16px rgb(0 0 0 / 35%);
-  --shadow-overlay: 0 0 0 1px var(--border-strong), 0 12px 32px rgb(0 0 0 / 50%);
+  --shadow-popover: 0 0 0 1px var(--border-strong), 0 8px 20px rgb(0 0 0 / 45%);
+  --shadow-overlay: 0 0 0 1px var(--border-strong), 0 16px 40px rgb(0 0 0 / 55%);
+  --highlight-top: inset 0 1px 0 rgb(255 255 255 / 5%);
+  --highlight-card: inset 0 1px 0 rgb(255 255 255 / 4%);
+  --highlight-chosen: inset 0 1px 0 rgb(255 255 255 / 6%);
+  --highlight-button: inset 0 1px 0 rgb(255 255 255 / 5%);
+  --surface-chosen: #252d3d;
   --focus-ring: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--background);
-  --scrim: rgb(0 0 0 / 45%);
+  --scrim: rgb(0 0 0 / 55%);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -171,5 +319,8 @@
     --duration-fast: 0ms;
     --duration-base: 0ms;
     --duration-slow: 0ms;
+    --duration-grow-short: 0ms;
+    --duration-grow: 0ms;
+    --duration-grow-long: 0ms;
   }
 }

@@ -87,8 +87,12 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
         else if (url.pathname === `${base}/session-work/${encodeURIComponent(sessionKey)}/profile`) value = { projectId, target: { kind: "owned", sessionId },
           version: 1, displayName: "前端智能体", purpose: null, membership: "current", tenure: "resident", actorId: "reader", reason: "夹具", updatedAt: stamp };
         // An agent is named from its directory record (agentDisplayName), with the registered name.
-        else if (url.pathname === `${base}/session-work/${encodeURIComponent(sessionKey)}`) value = { session: { key: sessionKey, kind: "owned", title: "开发职责",
-          roles: [], profile: { displayName: "前端智能体" } }, observationCursor: "0", currentWork: null };
+        // The record in the shape the directory answers now (as overview-first-screen-ci-browser.test.ts gives it).
+        else if (url.pathname === `${base}/session-work/${encodeURIComponent(sessionKey)}`) { const cap = { supported: true, reason: null };
+          value = { session: { key: sessionKey, title: "开发职责", target: { kind: "owned", sessionId }, profile: { displayName: "前端智能体" }, kind: "owned", roles: [], aliases: [],
+            membership: "current", membershipReason: "fixture", runtimeState: "ready", busy: false, currentTask: null, latestBusinessRun: null, lastProgressAt: null, identity: null,
+            capabilities: { observe: cap, send: { ...cap, mode: "owned-conversation" }, open: { ...cap, ref: null }, interrupt: cap, close: cap }, source: {}, metadata: { limitations: [] } },
+            metadata: { limitations: [] }, observationCursor: "0", currentWork: null }; }
         res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); return;
       }
       const file = join(dist, /^\/(?:$|p\/|ui$)/.test(url.pathname) ? "index.html" : url.pathname);
@@ -109,18 +113,18 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
     await page.locator("#workspace-main:focus").waitFor();
     const main = page.locator("#workspace-main");
     const panel = page.getByRole("complementary", { name: "右栏" });
-    const attention = page.locator(".overview-attention");
     const reread = async () => { await page.getByRole("button", { name: "重新读取" }).click(); await page.getByRole("button", { name: "重新读取" }).and(page.locator(":enabled")).waitFor(); };
 
-    // 本次优先核对: the phase's next step and a named responsibility, not the server's agent-facing text.
-    await attention.getByText("上次执行结果未知，先核对，不要重复派发").waitFor();
-    await attention.getByText("下一责任：职责 · 开发职责").waitFor({ timeout: 5000 })
-      .catch(async () => assert.fail(`Responsibility not named: ${await attention.innerText()} ${errors.join(" | ")}`));
+    // 本次优先核对 left 今天 before step 5 (overview.md); the next responsibility named in words is now the Task page's, kept by work-presentation.test.ts
+    // and stages-ci-browser.test.ts. The right column, where the queue and the timing are, starts closed on 今天: open it.
+    await page.getByRole("button", { name: "展开右栏" }).click();
+    await panel.waitFor();
     // 当前工作 and the queue: state codes in words.
     await main.locator(".overview-current-work").getByText(/执行正在派发/).waitFor();
     assert.match(await main.locator(".overview-current-work").innerText(), /职责当前为待交接关闭/);
     await panel.getByText("依赖尚未放行").waitFor();
-    await panel.getByRole("link", { name: "智能体 · 前端智能体" }).first().waitFor();
+    // The queue row names its agent as the work index says who acts next: the kind, then the registered name.
+    await panel.getByRole("link", { name: "智能体 · 前端智能体", exact: true }).first().waitFor();
     assert.match(await panel.innerText(), /承接职责当前为待交接关闭/);
     // A timing read failed: the page cannot say there is no scheduled work.
     await panel.getByText("1 项任务的执行时间未能读回，无法判断是否有定时任务的任务。").waitFor();
@@ -136,8 +140,6 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
     assert.match(await held.innerText(), /prerequisite not accepted/);
     assert.match(await held.innerText(), new RegExp(sessionId));
     assert.match(await held.innerText(), /acceptance-owner/);
-    await attention.getByText("来源与完整标识").click();
-    assert.match(await attention.innerText(), new RegExp(roleId));
     if (shots) await page.screenshot({ path: `${shots}/overview-wording-1440.png`, fullPage: true });
 
     // A complete read with no timing may say there is none; a waiting reason is summarised and folded.
@@ -149,20 +151,16 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
     assert.doesNotMatch(await scheduled.innerText(), uuid);
     await scheduled.getByText("来源与完整标识").click();
     assert.match(await scheduled.innerText(), new RegExp(`上一份任务 ${previousTask} 仍为进行中`));
-    await attention.getByText("下一责任：智能体 · 前端智能体").waitFor();
-    assert.doesNotMatch(await attention.innerText(), /受管 Session/);
+    assert.doesNotMatch(await main.innerText(), /受管 Session/);
 
-    // Below 1100px the inner rail is folded: the goal card still lists every stage and switches between them.
+    // Below 1100px the right column, opened above, is a drawer that does not open by itself. The goal card with its stage picker is gone since step 4: milestones are only the 里程碑 table
+    // (stages-ci-browser.test.ts covers it), and switching between them is opening a row there.
     await page.setViewportSize({ width: 1024, height: 900 });
-    const goal = page.locator(".overview-goal");
-    await goal.getByRole("button", { name: /阶段交付 4/ }).click();
-    await goal.getByText("要弄清的问题 4").waitFor();
-    const switcher = goal.getByLabel(/切换阶段/);
-    assert.equal(await switcher.locator("option").count(), 4);
-    await switcher.selectOption({ label: "阶段交付 2" });
-    await goal.getByText("要弄清的问题 2").waitFor();
+    assert.equal(await page.locator(".overview-goal, [data-stage-picker]").count(), 0);
     assert.equal(await page.getByRole("dialog").count(), 0, "the right drawer does not open by itself");
-    assert.equal(await panel.isVisible(), false);
+    // The inline column leaves once the narrower layout has been drawn: waited for, not read in the same instant as the resize.
+    await panel.waitFor({ state: "hidden", timeout: 5000 });
+    assert.equal(await page.getByRole("dialog").count(), 0, "and the drawer still has not opened");
     if (shots) {
       await page.screenshot({ path: `${shots}/overview-wording-1024.png`, fullPage: true });
       await page.getByRole("button", { name: "展开右栏" }).click();
@@ -172,8 +170,6 @@ test("overview wording: next step and responsibility in words, codes mapped, ide
       await page.getByRole("dialog").waitFor({ state: "detached" });
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await switcher.selectOption({ label: "阶段交付 3" });
-    await goal.getByText("要弄清的问题 3").waitFor();
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), true, "the overview fits 390px");
     if (shots) await page.screenshot({ path: `${shots}/overview-wording-390.png`, fullPage: true });
     assert.deepEqual(errors, []);

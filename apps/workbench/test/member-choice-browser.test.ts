@@ -65,7 +65,7 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     });
     await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE } : {}) });
+    const browser = await chromium.launch({ headless: true, ...((process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined) ? { executablePath: (process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined) } : {}) });
     t.after(() => browser.close());
     const errors: string[] = [];
     async function open(path: string) {
@@ -116,7 +116,7 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     assert.equal(await consumer.locator("option").first().isDisabled(), true, "必须本人验收 offers no 不指定");
     await form.getByText("另有 1 位不能写入、3 位不是人，没有列出。").waitFor();
     await form.getByText("身份文件已改动，部分成员的权限要重启后才生效").waitFor();
-    await form.getByText("chen-pm：重启后才能复核").waitFor();
+    await form.getByText("chen-pm：重启后才能决定").waitFor(); // the review permission is written 决定 since the object-permission refactor
     // An independent agent: the agents who can write, and 不指定 again.
     await form.getByLabel("验收方式").selectOption("independent_agent");
     await form.locator("option", { hasText: "verify-agent · 智能体" }).waitFor({ state: "attached" });
@@ -174,11 +174,14 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     const owner = create.getByLabel("负责职责");
     await owner.locator("option", { hasText: roles.verify.title }).waitFor({ state: "attached" });
     await owner.selectOption(roles.verify.id);
+    // Every new task names its milestone or says why it has none (since the task-stage change).
+    await create.getByRole("combobox", { name: "所属里程碑" }).selectOption("none");
+    await create.getByLabel("不属于里程碑的理由").fill("一次性杂务");
     await shoot(create, "members-task-new");
     await create.getByRole("button", { name: "保存任务" }).click();
     assert.deepEqual(fixed(await sentOf(create, "task.create"), ["taskId"]), { type: "task.create", title: "整理验收清单", kind: null,
-      content: "旧清单过时\n\n期望结果\n新清单", acceptance: "本人用过新清单", owner: roles.verify.id, acceptanceMode: "human_required", useRequired: true,
-      consumer: "chen-pm" });
+      content: "旧清单过时\n\n期望结果\n新清单", acceptance: "本人用过新清单", owner: roles.verify.id, acceptanceMode: "human_required", completionBoundary: "delivered", useRequired: true,
+      consumer: "chen-pm", noStage: true, noStageReason: "一次性杂务" });
     await create.context().close();
 
     // 创建日程: the same chooser, submitted once.
@@ -216,6 +219,8 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
 
     // 保存日程修订 on the fixture's daily schedule: another person chosen, submitted once.
     const revising = await open(`/p/${projectId}/schedules`);
+    // The page opens on 例行健康; the schedule is chosen from the list first.
+    await revising.locator(".schedule-item", { hasText: "每日验收巡检" }).first().click();
     const card = revising.locator(".schedule-definition");
     await card.getByText("每日验收巡检", { exact: true }).first().waitFor();
     await card.locator("summary", { hasText: "修订规则、暂停或恢复" }).click();

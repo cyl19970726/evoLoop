@@ -45,7 +45,6 @@ const JourneyPage = named(() => import("../features/workflow/JourneyPage"), "Jou
 const TaskWorkspace = named(() => import("../features/workflow/TaskWorkspace"), "TaskWorkspace");
 const DocumentPage = named(() => import("../features/documents/DocumentPage"), "DocumentPage");
 const DocumentIndex = named(() => import("../features/documents/DocumentIndex"), "DocumentIndex");
-const InboxIndex = named(() => import("../features/workflow/InboxIndex"), "InboxIndex");
 const CreateTaskPage = named(() => import("../features/workflow/CreateTaskPage"), "CreateTaskPage");
 const ProjectSummary = named(() => import("../features/overview/ProjectSummary"), "ProjectSummary");
 const ProjectSettings = named(() => import("../features/settings/ProjectSettings"), "ProjectSettings");
@@ -305,7 +304,7 @@ export function App() {
     ...hubOfflineNotice((projectRead.data as { machine?: { name: string; online: boolean; state: string } | null } | undefined)?.machine) ? [hubOfflineNotice((projectRead.data as { machine?: { name: string; online: boolean; state: string } | null }).machine)!] : [],
     ...projectError ? [{ key: "project", tone: "error" as const, text: `项目暂不可读取：${projectError}`, button: { label: "重试读取项目", onClick: context.onChanged } }] : [],
     ...drain ? [{ key: drain.key, tone: drain.tone, text: drain.text, ...(drain.detail ? { detail: drain.detail } : {}) }] : [],
-    ...route.section !== "inbox" && inbox.state === "unknown" ? [{ key: "inbox", tone: "waiting" as const, text: inbox.text, link: { href: href(projectId, "inbox"), label: "去待我处理核对" } }] : [],
+    ...route.section !== "overview" && inbox.state === "unknown" ? [{ key: "inbox", tone: "waiting" as const, text: inbox.text, link: { href: `${href(projectId, "overview")}#waiting`, label: "去今天核对" } }] : [],
   ];
   return <>{confirmHost}<Suspense fallback={<p className={opening} role="status">正在打开工作台…</p>}><AppShell route={route} projectId={projectId} projectTitle={projectTitle} actor={principal.actorId} permissions={principal.permissions}
     receiptCount={projectReceipts.length} inboxCount={shellInboxCount(inbox)} token={token} logout={logout} notices={notices} providerHolds={holdsRead.data} presentSections={presentSections}>
@@ -375,7 +374,7 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
     return () => { document.removeEventListener("click", beforeLink, true); window.removeEventListener("scroll", onScroll); window.removeEventListener("pagehide", remember); };
   }, [key, positionKey]);
   const { projectId, token } = context;
-  // 统筹安排 is the agents space's page while no agent is selected: the same content at `/sessions` and at its older address `/arrangement`.
+  // 统筹安排 (团队 › 统筹安排) is `/arrangement`; `/sessions` with no agent selected shows the same content.
   const arrangementPage = () => <ArrangementPage context={context} refresh={refresh} flow={({ leaderSessionId, active: shown }) => <FlowPage token={token} projectId={projectId} leaderSessionId={leaderSessionId} active={shown} />} operations={<ArrangementOperations context={context} refresh={refresh} />} />;
   function page(r: Route, active: boolean) {
     // An id written short in the address (Task 5eb93990) is looked up before any page reads it; a page in the background looks nothing up.
@@ -385,7 +384,8 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
     if (r.section === "not-found") return <NotFoundPage projectId={projectId} path={currentPath()} />;
     if (r.section === "documents") return <DocumentIndex context={context} />;
     if (r.section === "work") return <TaskWorkspace context={context} refresh={refresh} active={active} />;
-    if (r.section === "inbox") return <InboxIndex context={context} refresh={refresh} />;
+    // `/inbox` is rewritten to 今天 before any page reads it (shared/routes.ts); nothing is drawn for the moment in between.
+    if (r.section === "inbox") return null;
     if (r.section === "create-task") return <CreateTaskPage context={context} active={active} />;
     if (r.section === "journey") return <JourneyPage context={context} active={active} propose={r.action === "propose"} />;
     if (r.section === "task" && r.id) return <TaskWorkspace context={context} refresh={refresh} active={active} taskId={r.id} selectedRevision={r.revision} />;
@@ -403,7 +403,7 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
       : arrangementPage();
     if (r.section === "arrangement") return arrangementPage();
     if (r.section === "schedules") return <SchedulingPanel context={context} refresh={refresh} />;
-    if (r.section === "overview") return <ProjectSummary token={token} projectId={projectId} actorId={context.principal.actorId} refresh={refresh} active={active}
+    if (r.section === "overview") return <ProjectSummary context={context} receipts={operations.map(item => item.receipt)} refresh={refresh} active={active}
       flowGlance={<Suspense fallback={null}><FlowGlance token={token} projectId={projectId} active={active} /></Suspense>} />;
     if (r.section === "settings") return <ProjectSettings context={context} refresh={refresh} reference={<ReferencePanel context={context} />} />;
     if (r.section === "connectors") return <ConnectorPage context={context} />;

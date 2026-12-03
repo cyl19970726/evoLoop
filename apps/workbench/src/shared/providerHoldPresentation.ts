@@ -40,9 +40,9 @@ export function holdLine(summary: HoldSummary, firstName?: string | null): strin
   return `模型服务 ${causes}，${who}：需要你充值或重新授权`;
 }
 
-/** Where "去处理" goes: the one affected Session itself, else 待我处理, whose runtime-problem section lists exactly the Sessions the line counts. */
+/** Where "去处理" goes: the one affected Session itself, else 等你处理的 on 今天, whose runtime-problem rows list exactly the Sessions the line counts. */
 export function holdTarget(projectId: string, summary: HoldSummary): string {
-  return summary.sessionIds.length === 1 ? `/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${summary.sessionIds[0]}`)}` : `/p/${projectId}/inbox`;
+  return summary.sessionIds.length === 1 ? `/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${summary.sessionIds[0]}`)}` : `/p/${projectId}/overview#waiting-runtime`;
 }
 
 /** The page being read is an affected agent's own page: only there the line turns into the red prompt. */

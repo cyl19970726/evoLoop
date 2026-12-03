@@ -5,9 +5,9 @@ import type { SessionResult } from "@evoloop/contracts/session-observation";
 import type { WorkspaceEntry, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import {
   elapsedText, latestPlan, liveStatusText, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupStatus, toolGroupSummary, toolLabel,
-  toolStepState, toolStepText, turnSummaries,
+  recentReadFiles, toolStepParts, toolStepState, toolStepText, turnSummaries,
 } from "../src/features/sessions/conversationPresentation";
-import { composerPlan, destinationNote, queueOnlyHint, receiptPhase, contextUseText, mentionedAgents, messageWithSkill, sentResultText, type ComposerFacts } from "../src/features/sessions/composerPresentation";
+import { composerPlan, messageBudgetText, messageOutlook, queueOnlyHint, receiptPhase, contextUseText, mentionedAgents, messageWithSkill, sentResultText, type ComposerFacts } from "../src/features/sessions/composerPresentation";
 import { sessionTaskReturn, sourceParams } from "../src/features/sessions/sessionReturn";
 
 test("an agent page opened from another page offers the way back only to that project's page and its reader", () => {
@@ -130,7 +130,8 @@ test("idle: Enter starts a turn where the runtime allows it, Cmd/Ctrl+Enter save
   const start = composerPlan(facts({ direct: capability("start") }));
   assert.deepEqual([start.enter, start.modEnter, start.sendMode], ["start", "post", "send"]);
   const ordinary = composerPlan(facts({ direct: capability(null) }));
-  assert.deepEqual([ordinary.enter, ordinary.modEnter, ordinary.hint], ["post", "post", "Enter 保存并按顺序处理"]);
+  // The hint names the key and what it does; what happens to the message after saving is messageOutlook's (no promise here).
+  assert.deepEqual([ordinary.enter, ordinary.modEnter, ordinary.hint], ["post", "post", "Enter 保存"]);
   const external = composerPlan(facts({ kind: "external", direct: null }));
   assert.deepEqual([external.enter, external.placeholder], ["post", "写给外部智能体，保存后需人工转交…"]);
 });
@@ -170,17 +171,50 @@ test("every agent's page shows the same two named ways only while it works and b
   }
 });
 
-test("before sending, the note says where the message goes, in the words of the agent's state now", () => {
-  const base = { kind: "owned" as const, running: false, taskTitle: null, replying: false, held: null, startsAtOnce: false, canInsert: false };
-  assert.match(destinationNote({ ...base, startsAtOnce: true }), /空闲.*马上/);
-  assert.match(destinationNote(base), /空闲.*按顺序/);
-  const working = destinationNote({ ...base, running: true, taskTitle: "做表格", canInsert: true });
-  assert.match(working, /正在做任务「做表格」/); assert.match(working, /排在这一轮之后，不打断/); assert.match(working, /插入这项任务「做表格」/);
-  assert.match(destinationNote({ ...base, running: true, replying: true }), /正在回复一条消息/);
-  assert.doesNotMatch(destinationNote({ ...base, running: true }), /插入/, "no insert offered, none promised");
-  const paused = destinationNote({ ...base, held: "模型服务额度不足或欠费" });
-  assert.match(paused, /已暂停（模型服务额度不足或欠费）/); assert.match(paused, /恢复前不会处理/);
-  assert.match(destinationNote({ ...base, kind: "external" }), /人工转交/);
+// The table in docs/frontend/pages/sessions.md (发消息前的说明), row by row: every sentence about what happens to a message comes from messageOutlook,
+// so the line above the box, the line under it and the queue's note cannot disagree, and none promises more than the service says.
+test("what the composer says will happen to a message, row by row of the table in sessions.md", () => {
+  const grant = "配置准入已核对；执行前仍需核对原生完整执行配置、Task 答复顺序与持久占用。保存消息不保证回复。";
+  const base = { kind: "owned" as const, disabledReason: null, blocked: false, held: null, running: false, taskTitle: null, replying: false,
+    enter: "post" as const, modEnter: "post" as const, execution: { state: "unverified" as const, reason: grant }, stopNote: null };
+  const stuck = "这一轮的实时状态未读回，暂不能从这里停止";
+  const rows: Array<[string, Parameters<typeof messageOutlook>[0], string, string | null, string]> = [
+    // The service's sentence already says 保存消息不保证回复: ours is not repeated.
+    ["1 空闲 · 执行前待核验", base, `它现在空闲。这条消息保存为待处理消息。${grant}`, null, "按顺序交给它，不保证回复"],
+    ["1′ 空闲 · 执行前待核验，服务原话没说回复", { ...base, execution: { state: "unverified", reason: "执行前仍须核验。" } },
+      "它现在空闲。这条消息保存为待处理消息，不保证回复。执行前仍须核验。", null, "按顺序交给它，不保证回复"],
+    ["2 空闲 · 自动回复未启用", { ...base, execution: { state: "disabled", reason: "普通自动回复未启用；保存后当前不会启动此会话。" } },
+      "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。", null, "普通自动回复未启用，不会自动处理"],
+    ["2′ 空闲 · 自动回复未启用，服务没给原因", { ...base, execution: { state: "disabled", reason: "" } },
+      "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用。", null, "普通自动回复未启用，不会自动处理"],
+    ["3 空闲 · 受限", { ...base, execution: { state: "blocked", reason: "当前发送人与接收会话没有完整的精确授权。" } },
+      "它现在空闲。这条消息保存为待处理消息，现在不能预期自动处理。当前发送人与接收会话没有完整的精确授权。", null, "自动处理当前受限，现在不能预期自动处理"],
+    ["4 空闲 · 无法核实（旧服务没给状态）", { ...base, execution: null },
+      "它现在空闲。这条消息保存为待处理消息，不能预期回复。服务没有给出普通回复的执行状态。", null, "能否自动处理无法核实，不能预期回复"],
+    ["5 空闲 · 可以直接开始一轮", { ...base, enter: "start" }, "它现在空闲：这条消息会马上开始新的一轮。", null, "按顺序交给它，不保证回复"],
+    ["6 运行中 · 只能排队 · 停不了", { ...base, running: true, stopNote: stuck },
+      `它正在工作。这条消息只能排在这一轮之后。${grant}`, stuck, "这一轮结束后按顺序交给它，不保证回复"],
+    ["7 运行中 · 可以插入", { ...base, running: true, taskTitle: "做表格", modEnter: "steer" },
+      `它正在做任务「做表格」。这条消息默认排在这一轮之后，不打断它。${grant}要现在就插入这项任务「做表格」，点“插入当前这一轮”。`,
+      null, "这一轮结束后按顺序交给它，不保证回复"],
+    ["8 运行中 · 自动回复未启用", { ...base, running: true, replying: true, execution: { state: "disabled", reason: "" } },
+      "它正在回复一条消息。这条消息只能排在这一轮之后，不会自动处理。普通自动回复未启用。", null, "普通自动回复未启用，不会自动处理"],
+    ["9 运行中 · 只能补充到这一轮", { ...base, running: true, enter: "steer", modEnter: null }, "它正在工作。这条消息会补充到当前这一轮。", null,
+      "这一轮结束后按顺序交给它，不保证回复"],
+    ["10 已暂停", { ...base, held: "模型服务额度不足或欠费" }, "已暂停（模型服务额度不足或欠费）。现在发的消息会保存排队，恢复前不会处理。", null, "已暂停：恢复前不会处理"],
+    ["11 外部 · 可保存", { ...base, kind: "external", execution: null }, "这是外部智能体：消息只保存，需要人工转交，不会自动处理。", null, "需要人工转交，不会自动处理"],
+    ["12 外部 · 不能保存", { ...base, kind: "external", execution: null, disabledReason: "外部连接已撤销。" },
+      "现在不能向这个外部智能体保存或转交消息。外部连接已撤销。", null, "需要人工转交，不会自动处理"],
+    ["13 不能发 · 只读身份", { ...base, disabledReason: "当前身份只有读取权限，不能发消息。" }, "现在不能在这里发消息。当前身份只有读取权限，不能发消息。", null,
+      "按顺序交给它，不保证回复"],
+    ["13′ 不能发 · 项目有结果未确认的操作", { ...base, blocked: true, disabledReason: "本项目还有结果未确认的操作，请先按原操作核对，再发消息。" },
+      "现在不能在这里发消息。本项目还有结果未确认的操作，请先按原操作核对，再发消息。", null, "项目里还有结果未确认的操作，核对后才能撤回"],
+  ];
+  for (const [name, facts, above, below, queueNote] of rows) assert.deepEqual(messageOutlook(facts), { above, below, queueNote }, name);
+  // No row promises a reply, and the stop note shows only while a turn runs.
+  for (const [name, facts] of rows) assert.doesNotMatch(Object.values(messageOutlook(facts)).join(" "), /会回复|并回复|保存后按顺序处理/, name);
+  for (const [name, facts] of rows) assert.ok((messageOutlook(facts).above.match(/不保证回复/g)?.length ?? 0) <= 1, `${name}: 不保证回复 said at most once`);
+  assert.equal(messageOutlook({ ...base, stopNote: stuck }).below, null, "idle: nothing to stop");
 });
 
 test("the one receipt follows the message's own record: sent, working, replied, or failed", () => {
@@ -198,4 +232,47 @@ test("every way a message went out is told in its own words, and a changed Turn 
   assert.match(sentResultText({ kind: "converted", reason: "Native Turn kind cannot accept input" }), /评审、压缩/);
   assert.match(sentResultText({ kind: "converted", reason: "NOT_BOUND: the primary Turn is not bound and running yet; saved as a queued ordinary message" }), /还没准备好接收补充/);
   for (const kind of ["inserted", "started", "queued", "converted"] as const) assert.doesNotMatch(sentResultText({ kind }), /已阅读。|已经阅读/, "never claims the agent read it");
+});
+
+test("a step in the activity card reads as its verb and the path in monospace; a command, a mix or an unknown tool keeps its whole line", () => {
+  const step = (name: string, summary: string, nativeKind: WorkspaceTool["nativeKind"] = "commandExecution") => toolStepParts({ name, summary, nativeKind });
+  assert.deepEqual(step("Read file", "Read file docs/a.md"), { kind: "read", verb: "读取", target: "docs/a.md" });
+  assert.deepEqual(step("Read file", "Read file a.ts, Read file b.ts"), { kind: "read", verb: "读取", target: "a.ts, b.ts" });
+  assert.deepEqual(step("File change", "Changed src/x.ts, src/y.ts", "fileChange"), { kind: "change", verb: "修改", target: "src/x.ts, src/y.ts" });
+  assert.deepEqual(step("Search", "Search in src"), { kind: "search", verb: "搜索", target: "src" });
+  assert.deepEqual(step("List files", "List files in apps"), { kind: "list", verb: "列出", target: "apps" });
+  assert.deepEqual(step("Command", "Command"), { kind: "command", verb: "执行命令", target: null }, "the record does not carry the command's text");
+  assert.deepEqual(step("Command", "Read file a.ts, Search in b"), { kind: "command", verb: "读取 a.ts，搜索 b", target: null });
+  assert.deepEqual(step("Read file", "Read file"), { kind: "read", verb: "读取文件", target: null });
+  assert.deepEqual(step("Edit", "Edit", null), { kind: "change", verb: "修改文件", target: null });
+  assert.deepEqual(step("github/search_code", "github/search_code", "mcpToolCall"), { kind: "other", verb: "github/search_code", target: null });
+});
+
+test("最近读过的文件 lists what this conversation's steps say they read: newest first, each once, at most three, never a failed read or another verb", () => {
+  const at = (minute: number) => `2026-11-10T08:${String(minute).padStart(2, "0")}:00.000Z`;
+  const read = (id: string, summary: string, minute: number, extra: Partial<WorkspaceTool> = {}) => tool(id, { name: "Read file", summary, nativeKind: null, occurredAt: at(minute), ...extra });
+  const entries: WorkspaceEntry[] = [
+    read("r1", "Read file docs/old.md", 1),
+    read("r2", "Read file a.ts, Read file b.ts", 2),
+    tool("c1", { name: "File change", summary: "Changed src/x.ts", nativeKind: "fileChange", occurredAt: at(3) }),
+    read("r3", "Read file secret.md", 4, { state: "failed" }),
+    read("r4", "Read file docs/new.md", 5),
+    read("r5", "Read file a.ts", 6),
+  ];
+  assert.deepEqual(recentReadFiles(entries), [{ path: "a.ts", at: at(6) }, { path: "docs/new.md", at: at(5) }, { path: "b.ts", at: at(2) }],
+    "the newest read of a file counts once; a failed read and a change are not reads");
+  assert.deepEqual(recentReadFiles(entries, 5).map(file => file.path), ["a.ts", "docs/new.md", "b.ts", "docs/old.md"]);
+  assert.deepEqual(recentReadFiles([tool("c", { name: "Command", summary: "Command" })]), [], "a step that does not name what it read lists nothing");
+});
+
+test("the ordinary replies an agent's grant has used are written as the service counts them, and never as 0 when not read", () => {
+  assert.equal(messageBudgetText({ used: 3, limit: 20, remaining: 17 }), "普通回复已用 3 / 20 次 · 剩余 17 次。账户额度与此累计次数分开。");
+  assert.equal(messageBudgetText({ used: 3, limit: null, remaining: null }), "普通回复已用 3 次 · 不限累计次数。账户额度与此累计次数分开。");
+  assert.equal(messageBudgetText({ used: 0, limit: 20, remaining: 20 }), "普通回复已用 0 / 20 次 · 剩余 20 次。账户额度与此累计次数分开。", "a 0 the service read is a 0");
+  assert.equal(messageBudgetText({ used: 3, limit: 20, remaining: null }), "普通回复已用 3 / 20 次。账户额度与此累计次数分开。", "no remaining given, none written");
+  for (const unread of [undefined, null, { used: -1, limit: 20, remaining: 21 }, { used: 1.5, limit: 20, remaining: 18.5 }, { used: 3, limit: 0, remaining: 0 },
+    { used: Number.NaN, limit: null, remaining: null }, { used: 3, limit: 2.5, remaining: null }]) {
+    const text = messageBudgetText(unread as Parameters<typeof messageBudgetText>[0]);
+    assert.equal(text, "普通回复的已用次数没有读到：服务这次没有给出这项授权的累计次数，不按 0 计。", JSON.stringify(unread));
+  }
 });

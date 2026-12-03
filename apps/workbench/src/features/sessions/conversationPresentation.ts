@@ -54,8 +54,9 @@ export function toolStepText(entry: Pick<WorkspaceTool, "name" | "summary" | "na
   return toolKind(entry) === "other" && !toolNames[entry.name] ? `${entry.name}：${words.join("，")}` : words.join("，");
 }
 
-type ToolKind = "command" | "read" | "list" | "search" | "change" | "web" | "other";
-function toolKind(entry: Pick<WorkspaceTool, "name" | "nativeKind">): ToolKind {
+export type ToolKind = "command" | "read" | "list" | "search" | "change" | "web" | "other";
+/** What kind of step a tool call is, from the name and native kind the record gives. */
+export function toolKind(entry: Pick<WorkspaceTool, "name" | "nativeKind">): ToolKind {
   if (entry.name === "Read file" || entry.name === "Read") return "read";
   if (entry.name === "List files" || entry.name === "Glob") return "list";
   if (entry.name === "Search" || entry.name === "Grep") return "search";
@@ -64,6 +65,23 @@ function toolKind(entry: Pick<WorkspaceTool, "name" | "nativeKind">): ToolKind {
   if (entry.nativeKind === "commandExecution" || entry.name === "Command" || entry.name === "Bash") return "command";
   return "other";
 }
+/**
+ * A step as the activity card's row reads it: the verb, and the path or command it worked on in monospace when the record names one.
+ * Several actions of one kind ("Read file a, Read file b") share the verb; mixed actions, or a step that names no target, keep the
+ * whole line (toolStepText) as the verb. A command's own text is not in the record's summary, so a command row has no target.
+ */
+export function toolStepParts(entry: Pick<WorkspaceTool, "name" | "summary" | "nativeKind">): { kind: ToolKind; verb: string; target: string | null } {
+  const kind = toolKind(entry);
+  const text = toolStepText(entry);
+  const summary = entry.summary.trim();
+  const parts = summary.split(/,\s(?=Read file|List files|Search|Command)/).map(part => part.trim());
+  const patterns: Array<[RegExp, string]> = [[/^Read file\s+(.+)$/, "读取"], [/^List files(?: in)?\s+(.+)$/, "列出"], [/^Search(?: in)?\s+(.+)$/, "搜索"], [/^Changed\s+(.+)$/, "修改"]];
+  const read = parts.map(part => { for (const [pattern, verb] of patterns) { const match = pattern.exec(part); if (match) return { verb, target: match[1]!.trim() }; } return null; });
+  if (summary && read.every(Boolean) && new Set(read.map(item => item!.verb)).size === 1)
+    return { kind, verb: read[0]!.verb, target: read.map(item => item!.target).join(", ") };
+  return { kind, verb: text, target: null };
+}
+
 const kindPhrase: Record<ToolKind, (count: number) => string> = {
   command: count => `执行了 ${count} 个指令`, read: count => `读了 ${count} 个文件`, list: count => `列出 ${count} 次目录`,
   search: count => `搜索 ${count} 次`, change: count => `改了 ${count} 处文件`, web: count => `网页搜索 ${count} 次`,
@@ -257,3 +275,24 @@ export function turnLabel(turnId: string | null, startedAt: string | null | unde
 export const reasoningSourceLabel: Record<"summary" | "raw" | "thinking" | "none", string> = {
   summary: "推理摘要", raw: "原生推理文字", thinking: "思考内容", none: "不可显示",
 };
+
+/**
+ * 最近读过的文件 (the drawing's AgentE, last rows of 它能用的资料): the files the tool steps already read back in this conversation say they read, newest
+ * first, each once, at most `limit`. Only what this conversation's read shows: it is not the agent's whole history, so the panel says 这段对话里.
+ */
+export function recentReadFiles(entries: readonly WorkspaceEntry[], limit = 3): { path: string; at: string | null }[] {
+  const seen = new Set<string>();
+  const files: { path: string; at: string | null }[] = [];
+  for (const entry of [...entries].reverse()) {
+    if (entry.kind !== "tool" || entry.state === "failed") continue;
+    const parts = toolStepParts(entry);
+    if (parts.verb !== "读取" || !parts.target) continue;
+    for (const path of parts.target.split(", ").map(item => item.trim()).filter(Boolean)) {
+      if (seen.has(path)) continue;
+      seen.add(path);
+      files.push({ path, at: entry.occurredAt });
+      if (files.length >= limit) return files;
+    }
+  }
+  return files;
+}

@@ -1,4 +1,4 @@
-// What the 阶段 block (总览) and the 目标与阶段 table say, in the words of docs/frontend/milestones-design.md §4 and §5. Pure: the stage projection and
+// What the 里程碑 block (今天) and the 目标与里程碑 table say, in the words of docs/frontend/milestones-design.md §4 and §5. Pure: the stage projection and
 // the verification ladder go in, rows and sentences come out. Statuses are the service's `statusLabel`; nothing here derives a status, and a missing
 // value is said as missing ("未定", "未登记", "还没有任务"), never as 0 or a verdict.
 import type { StatusTone } from "@evoloop/ui";
@@ -11,7 +11,7 @@ export const NOT_SET = "未定";
 export const NOT_REGISTERED = "未登记";
 export const NO_REVIEW = "暂无回看";
 export const NO_TASKS = "还没有任务";
-export const NO_STAGES = "这个项目还没有阶段";
+export const NO_STAGES = "这个项目还没有里程碑";
 export const LADDER_UNREADABLE = "阶梯读不到";
 
 /** The status table's tone for each of the seven words (and the one record-missing case). Reached words only ever come with a review. */
@@ -30,7 +30,7 @@ export function taskCell(tasks: StageProjectionTasks): string {
 
 /** 到期日格: MM-DD (the full date is the title), 未定 when none. */
 export function dueCell(dueOn: string | null): { text: string; title: string } {
-  return dueOn ? { text: dueOn.slice(5), title: dueOn } : { text: NOT_SET, title: "这个阶段没有登记到期日" };
+  return dueOn ? { text: dueOn.slice(5), title: dueOn } : { text: NOT_SET, title: "这个里程碑没有登记到期日" };
 }
 
 /** 怎样算到了: the registered text, or 未登记. */
@@ -51,7 +51,7 @@ export function stageLabel(known: Pick<StageProjectionStage, "id" | "shortName" 
 
 const byDue = (a: StageProjectionStage, b: StageProjectionStage) => a.dueOn && b.dueOn ? (a.dueOn < b.dueOn ? -1 : a.dueOn > b.dueOn ? 1 : 0) : a.dueOn ? -1 : b.dueOn ? 1 : 0;
 export interface StageRows { main: StageProjectionStage[]; folded: StageProjectionStage[] }
-/** Main table: the stages the service puts there, due date first (no due date after the ones that have one). The rest is the folded 已回看的阶段. */
+/** Main table: the stages the service puts there, due date first (no due date after the ones that have one). The rest is the folded 已回看的里程碑. */
 export function stageRows(projection: StageProjection): StageRows {
   const main = projection.stages.filter(stage => stage.inMainTable).sort(byDue);
   return { main, folded: projection.stages.filter(stage => !stage.inMainTable) };
@@ -65,8 +65,8 @@ export const overdueNote = (projection: Pick<StageProjection, "today" | "timeZon
 
 /** The line under the table: unassigned open Tasks (never shown as 0 when there are some), and the part of them that was read. */
 export function unownedLine(unowned: number, read: { items: number; complete: boolean } | null): string {
-  if (unowned > 0 && read && !read.complete) return `${unowned} 项未关闭任务未归属阶段（已读 ${read.items} 项，未读全）`;
-  return unowned > 0 ? `${unowned} 项未关闭任务未归属阶段` : "没有未归属阶段的未关闭任务";
+  if (unowned > 0 && read && !read.complete) return `${unowned} 项未关闭任务未归属里程碑（已读 ${read.items} 项，未读全）`;
+  return unowned > 0 ? `${unowned} 项未关闭任务未归属里程碑` : "没有未归属里程碑的未关闭任务";
 }
 
 export interface LadderLine { key: string; name: string; status: string }
@@ -74,12 +74,6 @@ export interface LadderLine { key: string; name: string; status: string }
 export function ladderLines(ladder: LadderView): LadderLine[] {
   return ladder.levels.map(level => ({ key: level.key, name: level.name, status: level.status?.trim() || NOT_REGISTERED }));
 }
-/** The folded row names every level by its number; only a level the roadmap has no status for carries a mark (未登记). A status sentence is never summarised by guessing: it is read in full when the row is opened. */
-export interface LadderMark { key: string; registered: boolean; full: string }
-export const ladderMarks = (ladder: LadderView): LadderMark[] => ladderLines(ladder).map(line => ({ key: line.key, registered: line.status !== NOT_REGISTERED, full: line.status }));
-/** "验证阶梯 · 6 级": the words at the left of the folded row. */
-export const ladderHeading = (ladder: LadderView): string => `验证阶梯 · ${ladder.levels.length} 级`;
-
 export type Bucket = ReturnType<typeof taskBucket>;
 export const bucketLabel: Record<Bucket, string> = { inProgress: "进行", blocked: "卡住", notStarted: "未开始", closed: "已关闭" };
 export const bucketOrder: Bucket[] = ["inProgress", "blocked", "notStarted", "closed"];

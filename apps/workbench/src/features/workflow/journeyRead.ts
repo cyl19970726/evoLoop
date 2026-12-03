@@ -1,4 +1,4 @@
-// Reads behind 目标与阶段 and 新建任务, as project queries under one key prefix so a reread (or any write in the project)
+// Reads behind 目标与里程碑 and 新建任务, as project queries under one key prefix so a reread (or any write in the project)
 // refreshes them together and every page instance shares the answers. Paged reads stop at a bound and say so; a
 // partial read is never presented as the whole project.
 import type { Document, Goal, Stage } from "@evoloop/contracts";
@@ -43,7 +43,7 @@ export async function readGoals(projectId: string): Promise<GoalsRead> {
 
 export async function readStages(projectId: string): Promise<Stage[]> {
   const stages = await api().stages(projectId);
-  if (stages.some(stage => stage.projectId !== projectId)) throw new Error("阶段响应不属于当前项目");
+  if (stages.some(stage => stage.projectId !== projectId)) throw new Error("里程碑响应不属于当前项目");
   return stages;
 }
 
@@ -88,8 +88,8 @@ export async function readPublishedDocuments(projectId: string): Promise<{ items
 export function useGoals(projectId: string) {
   return useProjectQuery(projectId, [journeyKey, "goals"], () => readGoals(projectId));
 }
-export function useStages(projectId: string) {
-  return useProjectQuery(projectId, [journeyKey, "stages"], () => readStages(projectId));
+export function useStages(projectId: string, enabled = true) {
+  return useProjectQuery(projectId, [journeyKey, "stages"], () => readStages(projectId), { enabled });
 }
 export function useStageWork(projectId: string) {
   return useProjectQuery(projectId, [journeyKey, "work"], signal => readStageWork(projectId, signal));

@@ -120,7 +120,8 @@ test("external agents are named without the short identifier, same-role ones sta
 
   // 运行环境: not applicable, and still so after the page has had time to read (its 配置记录 is open for an external agent).
   if (await page.getByRole("button", { name: "展开右栏" }).count()) await page.getByRole("button", { name: "展开右栏" }).click();
-  const panel = page.locator(".session-panel");
+  // The right column's content also exists in the hidden phone sheet: read the copy on screen.
+  const panel = page.locator(".session-panel").filter({ visible: true }).first();
   await panel.getByText("外部接入不提供", { exact: true }).first().waitFor();
   await page.waitForTimeout(1500);
   const environment = await panel.locator('section[aria-label="运行环境"]').innerText();
@@ -166,8 +167,10 @@ test("external agents are named without the short identifier, same-role ones sta
   await page.getByRole("button", { name: "进入", exact: true }).click();
   await page.setViewportSize({ width: 1024, height: 800 });
   await page.getByRole("heading", { level: 1, name: shownName }).waitFor();
-  if (await page.getByRole("button", { name: "展开右栏" }).count()) await page.getByRole("button", { name: "展开右栏" }).click();
-  await page.locator(".session-panel").getByText("外部接入不提供", { exact: true }).first().waitFor();
+  // On the agent page the header's 会话详情 opens the column (the shell's own 展开右栏 gives way here).
+  const opener = page.locator(".session-detail-header").getByRole("button", { name: "会话详情" });
+  if (await opener.getAttribute("aria-expanded") !== "true") await opener.click();
+  await page.locator(".session-panel").filter({ visible: true }).first().getByText("外部接入不提供", { exact: true }).first().waitFor();
   await page.waitForTimeout(500); // the drawer has finished sliding in
   if (shots) await page.screenshot({ path: `${shots}/agent-external-1024.png` });
   await page.keyboard.press("Escape");

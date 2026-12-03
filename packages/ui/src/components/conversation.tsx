@@ -2,6 +2,7 @@ import * as React from "react";
 import { Check, ChevronRight, Circle, CircleHelp, Clock, CornerDownRight, LoaderCircle, X } from "lucide-react";
 import { cn } from "../lib/cn";
 import { Button } from "./button";
+import { Icon, type IconName } from "./icon";
 import { CollapsibleRow } from "./list";
 
 /* The conversation flow of an agent page. Tasks and documents reuse these rows for their progress timelines. */
@@ -15,18 +16,33 @@ export interface MessageBubbleProps {
   children: React.ReactNode;
   /** Shown under the bubble, for example 已转给架构 · 已送达. */
   footer?: React.ReactNode | undefined;
+  /**
+   * The footer is a quiet line the drawing does not have (who sent it, when, 消息详情): on a screen with hover it is laid over the gap under the
+   * bubble and shows while the message is hovered or holds the focus, so the bubbles keep the drawing's rhythm; on a touch screen it is always there.
+   * Leave it false when the footer says something the reader must see (a failure, a message still queued).
+   */
+  quietFooter?: boolean | undefined;
   className?: string | undefined;
 }
 
-/** What a person sent: a dark bubble on the right. */
-export function MessageBubble({ children, footer, className }: MessageBubbleProps) {
+/** What a person sent (the drawing's .bubble): a light bubble on the right, 16px text, 12px above and below and 14px at the sides, the corner under it cut. */
+export function MessageBubble({ children, footer, quietFooter = false, className }: MessageBubbleProps) {
   return (
-    <div className={cn("flex min-w-0 max-w-[86%] flex-col items-end gap-1.5 self-end", className)}>
-      <div className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl rounded-br-sm bg-user-bubble px-4 py-3 text-small leading-(--leading-body) text-on-user-bubble">{children}</div>
-      {footer && <div className="flex items-center gap-1.5 text-caption text-muted-foreground">{footer}</div>}
+    <div className={cn("group/bubble relative flex min-w-0 max-w-[80%] flex-col items-end gap-1.5 self-end", className)}>
+      <div className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl rounded-br-(--radius-bar) bg-user-bubble px-3.5 py-3 text-body leading-(--leading-reading) text-on-user-bubble">{children}</div>
+      {footer && <div data-bubble-footer={quietFooter ? "quiet" : ""} className={cn("flex items-center gap-1.5 text-caption text-muted-foreground", quietFooter && quietLine)}>{footer}</div>}
     </div>
   );
 }
+
+/**
+ * A quiet line under an entry of the conversation (a message's or reply's time, 消息详情, 查看来源): with hover, laid over the gap below the entry and
+ * shown while the bubble is hovered or holds the focus; without hover (a touch screen), always in its place. The bubble carries `group/bubble`. It is 16px
+ * high on the tight line height, so it ends above the next entry of a conversation that keeps 18px between entries. Laid over, it stays one row: what the
+ * caller puts in it (a wrapping row of parts) does not wrap, even when a wider fallback font (no CJK glyphs) makes it longer than the bubble; it then
+ * reaches further left under the bubble instead of folding a second row, centred on the 16px, down onto the next entry.
+ */
+const quietLine = "[@media(hover:hover)]:absolute [@media(hover:hover)]:right-0 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:h-4 [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:*:flex-nowrap [@media(hover:hover)]:leading-(--leading-tight) [@media(hover:hover)]:[&_button]:h-auto [@media(hover:hover)]:[&_button]:leading-(--leading-tight) [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/bubble:opacity-100 [@media(hover:hover)]:group-focus-within/bubble:opacity-100";
 
 /** What an agent wrote: plain prose, no bubble. Pass rendered Markdown as children. */
 export function AgentMessage({ children, className }: { children: React.ReactNode; className?: string | undefined }) {
@@ -39,7 +55,7 @@ export function toolStepVisual(step: Pick<ToolStep, "failed" | "running" | "stat
   const state = step.state ?? (step.failed ? "failed" : step.running ? "running" : "completed");
   switch (state) {
     case "failed": return { state, label: "失败", icon: "x", tone: "text-destructive" };
-    case "running": return { state, label: "进行中", icon: "spinner", tone: "text-muted-foreground" };
+    case "running": return { state, label: "进行中", icon: "spinner", tone: "text-running" };
     case "unknown": return { state, label: "结果未确认", icon: "help", tone: "text-warning" };
     case "pending": return { state, label: "待处理", icon: "circle", tone: "text-muted-foreground" };
     case "stale": return { state, label: "上次进行中，当前待核对", icon: "clock", tone: "text-warning" };
@@ -72,6 +88,12 @@ export interface ToolStep {
   detail?: React.ReactNode | undefined;
   /** Attributes for the row itself, such as data hooks the page uses to keep the reading position. */
   rowProps?: (React.HTMLAttributes<HTMLLIElement> & Record<`data-${string}`, string | undefined>) | undefined;
+  /** In the card: the kind of step as an icon at the front of the row (the file for reading, the pencil for editing …). */
+  icon?: React.ReactNode | undefined;
+  /** In the card: what was done (读取、修改、执行命令). With `target` the row reads the verb, then the target in monospace; without both, `text`. */
+  verb?: string | undefined;
+  /** In the card: the path or command the step worked on, as the record gives it. */
+  target?: string | undefined;
 }
 
 export interface ToolSummaryProps {
@@ -86,6 +108,13 @@ export interface ToolSummaryProps {
   className?: string | undefined;
   triggerClassName?: string | undefined;
   listClassName?: string | undefined;
+  /**
+   * Opened, the steps are the drawing's activity card (AgentE .acts): one row per step with its kind icon, the verb, the path in
+   * monospace, and at the end a grey check when done or the turning blue arc while it runs. Folded, the pinned steps keep the same rows.
+   */
+  card?: boolean | undefined;
+  /** In the card, how many of the latest steps show before the earlier ones fold behind one line; failures and the running step always show. */
+  limit?: number | undefined;
 }
 
 const stepIcon = { check: Check, x: X, help: CircleHelp, circle: Circle, clock: Clock } as const;
@@ -112,9 +141,70 @@ function StepRow({ step }: { step: ToolStep }) {
 
 const stepList = "m-0 flex list-none flex-col gap-2 rounded-md bg-muted px-3.5 py-2.5 text-label text-text-secondary";
 
-/** Tool calls folded into one muted line; failures are counted in the summary and marked in the steps. Pinned steps
- *  stay in sight while the list is folded. */
-export function ToolSummary({ summary, steps, defaultOpen, open, onOpenChange, status, className, triggerClassName, listClassName }: ToolSummaryProps) {
+const markIcon: Record<ReturnType<typeof toolStepVisual>["icon"], IconName> = { check: "check", x: "x", spinner: "progress", help: "help", circle: "circle", clock: "clock" };
+
+/**
+ * What the drawing's row does not show (how long a step took, its 详情 control): with hover, shown while the row is hovered or holds the focus, or while
+ * its detail is open; on a touch screen always. A meta that says something about the state (not confirmed, earlier read) is never quiet.
+ */
+const quietStep = "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/step:opacity-100 [@media(hover:hover)]:group-focus-within/step:opacity-100";
+
+/** One row of the activity card: kind icon, verb, monospace target, then the step's own detail control and its state mark at the end. */
+function CardRow({ step }: { step: ToolStep }) {
+  const { className, ...rowProps } = step.rowProps ?? {};
+  const visual = toolStepVisual(step);
+  const running = visual.state === "running";
+  const failed = visual.state === "failed";
+  const words = step.verb ?? step.text;
+  const quiet = !step.detail;
+  const stateMeta = visual.state === "unknown" || visual.state === "stale";
+  return (
+    <li {...rowProps} className={cn("group/step flex min-w-0 flex-col border-t border-border first:border-t-0", className)}>
+      <div className="flex min-h-[42px] min-w-0 items-center gap-2.5 px-3 py-1.5">
+        {step.icon && <span aria-hidden="true" data-step-kind="" className={cn("flex shrink-0", running ? "text-running" : failed ? "text-destructive" : "text-muted-foreground")}>{step.icon}</span>}
+        <span className="sr-only">{visual.label}：</span>
+        <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
+          <span className={cn(step.target ? "shrink-0" : "min-w-0 truncate", !step.verb && step.code && "font-mono text-caption",
+            running ? "font-semibold text-foreground" : failed ? "text-destructive" : "text-text-secondary")} title={step.target ? undefined : words}>{words}</span>
+          {step.target && <span data-step-target="" className="min-w-0 truncate font-mono text-caption text-foreground" title={step.target}>{step.target}</span>}
+        </span>
+        {step.meta && <span data-step-meta={quiet && !stateMeta ? "quiet" : ""} className={cn("shrink-0 text-caption tabular-nums", stateMeta ? "text-warning" : "text-muted-foreground", quiet && !stateMeta && quietStep)}>{step.meta}</span>}
+        {step.action && <span data-step-action={quiet ? "quiet" : ""} className={cn("flex shrink-0", quiet && quietStep)}>{step.action}</span>}
+        <span aria-hidden="true" data-step-state={visual.state} className={cn("flex shrink-0", visual.state === "completed" ? "text-idle" : visual.tone)}>
+          <Icon name={markIcon[visual.icon]} size={16} spin={running} />
+        </span>
+      </div>
+      {step.detail && <div className="min-w-0 px-3 pb-3">{step.detail}</div>}
+    </li>
+  );
+}
+
+const card = "m-0 flex min-w-0 list-none flex-col overflow-hidden rounded-lg border border-border bg-raised p-0 text-label";
+
+/** The card's rows: the latest `limit` steps and every pinned one, in the order given; the rest behind one line at the top that opens them. */
+function ActivityCard({ steps, limit, className }: { steps: ToolStep[]; limit: number | undefined; className?: string | undefined }) {
+  const [all, setAll] = React.useState(false);
+  const key = (step: ToolStep, index: number) => step.id ?? String(index);
+  const cut = limit !== undefined && steps.length > limit;
+  const shown = cut && !all ? steps.filter((step, index) => index >= steps.length - limit || step.pinned) : steps;
+  const hidden = steps.length - shown.length;
+  return (
+    <ol data-activity-card="" className={cn(card, className)}>
+      {cut && (hidden > 0 || all) && (
+        <li className="flex min-h-9 items-center border-b border-border px-3 text-caption text-muted-foreground">
+          <Button variant="link" className="text-caption" aria-expanded={all} onClick={() => setAll(value => !value)}>
+            {all ? `只看最近 ${limit} 步` : `还有 ${hidden} 步未显示 · 全部显示`}
+          </Button>
+        </li>
+      )}
+      {shown.map((step, index) => <CardRow key={key(step, index)} step={step} />)}
+    </ol>
+  );
+}
+
+/** Tool calls under one muted line; failures are counted in the summary and marked in the steps. Pinned steps
+ *  stay in sight while the list is folded. With `card`, the steps are the drawing's activity card. */
+export function ToolSummary({ summary, steps, defaultOpen, open, onOpenChange, status, className, triggerClassName, listClassName, card: asCard, limit }: ToolSummaryProps) {
   const failed = steps.filter(step => step.failed).length;
   const pinned = steps.filter(step => step.pinned);
   const key = (step: ToolStep, index: number) => step.id ?? String(index);
@@ -126,11 +216,12 @@ export function ToolSummary({ summary, steps, defaultOpen, open, onOpenChange, s
       className={className}
       triggerClassName={triggerClassName}
       summary={<span>{summary}{status ?? (failed > 0 && <span className="text-destructive">，{failed} 次失败</span>)}</span>}
-      folded={pinned.length > 0 && <ol className={cn(stepList, "ml-[18px]", listClassName)}>{pinned.map((step, index) => <StepRow key={key(step, index)} step={step} />)}</ol>}
+      folded={pinned.length > 0 && (asCard ? <ActivityCard steps={pinned} limit={undefined} className={listClassName} />
+        : <ol className={cn(stepList, "ml-[18px]", listClassName)}>{pinned.map((step, index) => <StepRow key={key(step, index)} step={step} />)}</ol>)}
     >
-      <ol className={cn(stepList, listClassName)}>
+      {asCard ? <ActivityCard steps={steps} limit={limit} className={cn("-ml-[18px]", listClassName)} /> : <ol className={cn(stepList, listClassName)}>
         {steps.map((step, index) => <StepRow key={key(step, index)} step={step} />)}
-      </ol>
+      </ol>}
     </CollapsibleRow>
   );
 }
@@ -244,7 +335,7 @@ export function QuestionCard({ question, options, note, answer, onSubmit, classN
           value={other}
           onChange={event => setOther(event.target.value)}
           placeholder="直接写你的回答"
-          className="min-h-16 w-full rounded-md border-0 bg-field px-3 py-2.5 text-small text-foreground outline-none placeholder:text-muted-foreground focus-visible:shadow-[var(--focus-ring)]"
+          className="min-h-16 w-full rounded-md border border-line-strong bg-field px-3 py-2.5 text-small text-foreground outline-none placeholder:text-muted-foreground focus-visible:shadow-[var(--focus-ring)]"
         />
       )}
       <div className="flex items-center gap-2 pt-1">
@@ -308,7 +399,7 @@ export interface QueuedMessage {
 
 export interface QueuedMessagesProps {
   items: QueuedMessage[];
-  /** For example 这一轮结束后按顺序送达. */
+  /** What happens to the queued messages, in the page's words (an agent page: messageOutlook's queue note); it promises nothing by default. */
   note?: string | undefined;
   /** How many rows show before the rest fold into “还有 N 条”. */
   visibleCount?: number | undefined;
@@ -322,7 +413,7 @@ export interface QueuedMessagesProps {
  * rows show, the rest fold into “还有 N 条”, and opened it scrolls inside its own height, so a long queue never pushes the
  * timeline or the composer out of the page.
  */
-export function QueuedMessages({ items, note = "这一轮结束后按顺序送达", visibleCount = 3, onEdit, onCancel, className }: QueuedMessagesProps) {
+export function QueuedMessages({ items, note = "排在这一轮之后", visibleCount = 3, onEdit, onCancel, className }: QueuedMessagesProps) {
   const [open, setOpen] = React.useState(false);
   if (items.length === 0) return null;
   const folded = items.length > visibleCount;

@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../lib/cn";
 
 /**
- * Buttons are 4px-radius controls. One primary (brand, solid ink green) button per screen; the secondary is an outline button (panel colour with a strong hairline); a selected row or tab is a neutral fill with heavier text and nothing else. Links are green (accent).
+ * Buttons are 10px-radius controls (`--radius-control`). One primary (brand, solid: ink green in light, blue in dark) button per screen; the secondary is an outline button (panel colour with a strong hairline); a selected row or tab is a neutral fill with heavier text and nothing else. Links are green (accent).
  * Three variants are not pills: `link` is an action written as a link inside text, `row` is a row or card that picks
  * what the page shows (aria-pressed or aria-current marks the chosen one), `tab` is one tab in a strip (aria-selected).
  * They take the `inline` size unless another is given: no height, padding or type size of their own.
@@ -15,7 +15,8 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         primary: "bg-brand text-on-brand hover:bg-brand-hover active:bg-brand-pressed",
-        secondary: "bg-brand-soft text-on-brand-soft shadow-[inset_0_0_0_1px_var(--border-strong)] hover:bg-brand-soft-hover active:bg-brand-soft-pressed focus-visible:shadow-[var(--focus-ring)]",
+        // The drawings' .btn: its 1px strong line and, in dark only, a 5% top light (shadow-button); a page writes no shadow of its own.
+        secondary: "bg-brand-soft text-on-brand-soft shadow-button hover:bg-brand-soft-hover active:bg-brand-soft-pressed focus-visible:shadow-[var(--focus-ring)]",
         ghost: "bg-transparent text-text-secondary hover:bg-field hover:text-foreground",
         danger: "bg-danger-soft text-destructive hover:bg-selected",
         link: "rounded-sm bg-transparent font-normal text-primary underline-offset-4 hover:underline disabled:text-muted-foreground disabled:opacity-100",
@@ -23,13 +24,20 @@ export const buttonVariants = cva(
         tab: "selected-mark rounded-md bg-transparent px-2.5 py-1 text-small font-normal text-text-secondary hover:bg-selected focus-visible:shadow-[var(--focus-ring)]",
       },
       size: {
-        default: "h-9 px-4 text-small [&_svg]:size-4",
+        // The drawings' page-header buttons (.btn: 今天's 重新读取; .primary: 新建任务): 38px, 14px text at 600, a 16px icon 8px from it;
+        // 14px in at the sides, 16px for the primary (compound variant below).
+        default: "h-[38px] px-3.5 text-small font-semibold [&_svg]:size-4",
         compact: "h-(--control-height-compact) px-3 text-label [&_svg]:size-3.5",
-        icon: "size-9 p-0 [&_svg]:size-[18px]",
+        // 36px with a 20px icon, as drawn (.icon-btn); compact 32px with 16px. Both are above the 24px minimum target (WCAG 2.5.8). The hit
+        // area is the drawn square and nothing more: an invisible 44px extension laid over the neighbours took taps meant for the button next
+        // to it (inventory B28, found when package 1 was accepted). Where the drawings draw a 44px key (the phone's top bar) the key is drawn at 44.
+        icon: "size-9 p-0 [&_svg]:size-5",
         "icon-compact": "size-8 p-0 [&_svg]:size-4",
         inline: "",
       },
     },
+    // The primary is 16px in at the sides; a ghost button keeps 500, so it stays a step below the secondary and the primary (600).
+    compoundVariants: [{ variant: "primary", size: "default", className: "px-4" }, { variant: "ghost", size: "default", className: "font-medium" }],
     defaultVariants: { variant: "secondary", size: "default" },
   },
 );

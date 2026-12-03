@@ -31,13 +31,13 @@
 
 新列表：
 
-![文档列表，1440，浅色](../../assets/frontend-pages/documents-order-1440-light.png)
+![文档列表，1440，浅色](../../assets/frontend-pages/documents-order-light-1440.png)
 
-![文档列表，1440，深色](../../assets/frontend-pages/documents-order-1440-dark.png)
+![文档列表，1440，深色](../../assets/frontend-pages/documents-order-dark-1440.png)
 
-![文档列表，390，浅色](../../assets/frontend-pages/documents-order-390-light.png)
+![文档列表，390，浅色](../../assets/frontend-pages/documents-order-light-390.png)
 
-![文档列表，390，深色](../../assets/frontend-pages/documents-order-390-dark.png)
+![文档列表，390，深色](../../assets/frontend-pages/documents-order-dark-390.png)
 
 上传或导入的 Markdown 只存原件，正文从原件读出，页内目录照常。固定修订和原件只读一次，写入后不重读。
 
@@ -50,9 +50,9 @@
 - 过程文档用表格逐行查阅，点标题读完整正文（[DEC-024](../../decisions.md)）；卡片摘要不代替列表和全文。
 - 标题支持键盘打开；行内的任务链接单独跳转。
 - 筛选、搜索和分页计数都是服务端的，条件写在地址里（见下表）。
-- 页首写回到哪里：“返回任务：<名称>”“返回智能体：<名称>”“返回总览”“返回文档列表”。从文档或文档列表打开任务，任务页写“返回文档：<名称>”或“返回文档列表”。
+- 页首写回到哪里：“返回任务：<名称>”“返回智能体：<名称>”“返回今天”“返回文档列表”。从文档或文档列表打开任务，任务页写“返回文档：<名称>”或“返回文档列表”。
 - 载入更多只读下一页，失败只重试该页；重读失败标“上次读回”。
-- 窄屏时表格横向滚动，标题和打开入口始终可读。
+- 放不下才横向滚动（有提示），标题入口可读。
 
 | 格式 | 怎样读 | 怎样保存 |
 | --- | --- | --- |
@@ -88,7 +88,7 @@ HTML 报告直接作为过程文档保存，脚本不执行，默认静态阅读
 
 ![Markdown 文档阅读，1440：右栏内嵌](../../assets/frontend-pages/document-1440.png)
 
-![Markdown 文档阅读，1024：右栏以抽屉打开](../../assets/frontend-pages/document-1024.png)
+![Markdown 文档阅读，1024：默认收起右栏](../../assets/frontend-pages/document-1024.png)
 
 ![Markdown 文档阅读，390](../../assets/frontend-pages/document-390.png)
 

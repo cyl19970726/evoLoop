@@ -25,7 +25,7 @@ function projectRoutes(params) {
     "/jump/refs": jumpRefs(params.get("q") ?? ""),
     "/documents": page(work.documentList({ kind: params.get("kind"), status: params.get("status"), search: params.get("search") ?? "" })),
     "/goals": page([work.goalRecord("g1"), work.goalRecord("g2")]),
-    "/stages": ["s1", "s2", "s3"].map(work.stageRecord),
+    "/stages": ["s1", "s2", "s3", "s4"].map(work.stageRecord),
     // The stage projection (总览的阶段块、目标与阶段、新建任务的阶段选择): s1 is the current stage, s2 an old reviewed stage with no short name, s3 not yet accepted.
     "/stages/milestones": work.stageProjection(),
     // The verification ladder of the project's roadmap: M0.5 has no status in the roadmap table, so it says 未登记.
@@ -147,7 +147,8 @@ export function answer(path, params) {
     if (sub === "/timeline") return ok(agents.timeline(name));
     const itemRead = /^\/timeline\/items\/([^/]+)$/.exec(sub ?? "");
     if (itemRead) { const found = agents.timelineItem(name, params.get("turnId"), decodeURIComponent(itemRead[1])); return found ? ok(found) : missing("没有这条内容"); }
-    if (sub === "/timeline/updates") return ok({ cursor: "3", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [] });
+    if (sub === "/timeline/updates") return ok(process.env.FIXTURE_ACTIVE_ROUND === "1" && name === "dev" ? agents.timeline(name).live
+      : { cursor: "3", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [] });
     if (sub === "/messages") return ok({ items: [], nextCursor: null, metadata: agents.directory().metadata });
     if (sub === "/profile") return ok(agents.observedSession(name).profile);
     return undefined;

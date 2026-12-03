@@ -27,8 +27,16 @@ test("例行健康: one read, what needs a look first, stopped folded, a row ope
   const { token, projectId, actorId } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
   const spaces = await import(pathToFileURL(`${frontend}/fixture/spaces.mjs`).href) as Record<string, any>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
-  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  // Software raster, one thread, no LCD/subpixel text AA: otherwise two runs' screenshots differ byte for byte
+  // (GPU/partial raster and subpixel glyph positioning round differently from run to run).
+  const rasterFlags = ["--disable-gpu", "--disable-gpu-rasterization", "--disable-partial-raster", "--disable-skia-runtime-opts",
+    "--disable-lcd-text", "--disable-font-subpixel-positioning", "--force-color-profile=srgb", "--disable-threaded-animation",
+    "--disable-threaded-scrolling", "--disable-checker-imaging", "--run-all-compositor-stages-before-draw", "--num-raster-threads=1"];
+  const browser = await chromium.launch({ headless: true, args: rasterFlags, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   if (shots) mkdirSync(shots, { recursive: true });
+  // One frozen moment for every page this test opens, close to when the fixture's own `ago`/`ahead` calls below ran,
+  // so a relative-time read ("已 X 分钟") does not drift between two runs' screenshots.
+  const frozenNow = new Date();
 
   const [template] = spaces.schedules.list();
   const ids = { a: uuid(1), b: uuid(2), c: uuid(3), d: uuid(4), e: uuid(5), f: uuid(6), sample: uuid(7) };
@@ -57,6 +65,12 @@ test("例行健康: one read, what needs a look first, stopped folded, a row ope
 
   const open = async (width: number, height: number, scheme: "light" | "dark", path: string, options: { failHealth?: { value: boolean } } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce", colorScheme: scheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
+    await context.clock.setFixedTime(frozenNow);
+    // No transitions, animations or blinking caret: otherwise the frame caught at screenshot time is a coin flip.
+    await context.addInitScript(style => {
+      document.addEventListener("DOMContentLoaded", () => { const el = document.createElement("style"); el.textContent = style; document.head.append(el); });
+    }, "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;scroll-behavior:auto!important}");
     const page = await context.newPage();
     const errors: string[] = [], healthReads: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(error.message));

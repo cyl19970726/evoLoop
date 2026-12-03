@@ -9,7 +9,7 @@ export interface SampleAgent {
   role: string;
   state: string;
   tone: StatusTone;
-  /** Fixed look for system agents (统筹, 复盘); business agents derive theirs from id and role. */
+  /** A system agent (统筹, 复盘): drawn as a square on the text colour; business agents take their duty's colour and figure. */
   system?: "leader" | "review";
 }
 

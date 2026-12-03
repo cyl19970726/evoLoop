@@ -1,4 +1,4 @@
-// 目标与阶段 (docs/frontend/pages/journey.md): goals with their stages in the inner rail; the chosen stage in the center
+// 目标与里程碑 (docs/frontend/pages/journey.md): goals with their stages in the inner rail; the chosen stage in the center
 // (its goal, learning question, next step, the tasks under it, acceptance and review, history); read scope and full
 // identifiers in the right column. `?action=propose` opens 新建任务 in the center for the chosen stage. Reads are
 // project queries (journeyRead.ts); writes go through useCommand (JourneyForms.tsx, CreateTaskPage.tsx).
@@ -73,13 +73,13 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   const work = workRead.data;
   const states = { goals: readState(goalsRead), stages: readState(stagesRead), work: readState(workRead) };
   // Goals and stages are read apart: goals can be on screen while stages are still unread, and then nothing about
-  // stages ("0 个阶段", "还没有阶段", tasks outside any stage) may be concluded.
+  // stages ("0 个里程碑", "还没有里程碑", tasks outside any stage) may be concluded.
   const goalsKnown = goalsRead.data !== undefined;
   const stagesKnown = stagesRead.data !== undefined;
   const recordsShown = goalsKnown && stagesKnown;
-  const stagesUnknown = states.stages === "failed" ? "阶段无法判断" : "阶段正在读取";
+  const stagesUnknown = states.stages === "failed" ? "里程碑无法判断" : "里程碑正在读取";
   const recordsFresh = states.goals === "fresh" && states.stages === "fresh";
-  const paused = recordsFresh ? null : "目标与阶段正在核对或没有读回最新状态，提交暂停；读回后再提交，草稿会保留。";
+  const paused = recordsFresh ? null : "目标与里程碑正在核对或没有读回最新状态，提交暂停；读回后再提交，草稿会保留。";
   const find = (choice: Selection | null) => {
     const stage = choice && "stageId" in choice ? stages.find(item => item.id === choice.stageId) : undefined;
     const goal = stage ? goals.find(item => item.id === stage.goalId) : choice && "goalId" in choice ? goals.find(item => item.id === choice.goalId) : undefined;
@@ -118,19 +118,19 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
     </span>;
   };
   const rail = <ContextRailContent><div data-ui="">
-    <nav aria-label="目标与阶段" className="flex flex-col gap-0.5 pb-2 pt-2">
-      <div className="flex items-center gap-2 px-3 pb-1.5 pt-2"><span className={cn(muted, "flex-1")}>目标与阶段{goalsKnown ? ` · ${goals.length} 个目标` : ""}</span>
+    <nav aria-label="目标与里程碑" className="flex flex-col gap-0.5 pb-2 pt-2">
+      <div className="flex items-center gap-2 px-3 pb-1.5 pt-2"><span className={cn(muted, "flex-1")}>目标与里程碑{goalsKnown ? ` · ${goals.length} 个目标` : ""}</span>
         {(states.goals === "checking" || states.stages === "checking") && <RefreshingIndicator />}</div>
-      {!goalsKnown && (states.goals === "failed" ? <p className={cn(muted, "px-3")}>目标没有读回。</p> : <LoadingState lines={3} label="正在读取目标与阶段" />)}
-      {goalsKnown && !stagesKnown && <p className={cn(muted, "px-3")} data-stages-unknown="">{states.stages === "failed" ? "阶段没有读回，无法判断各目标下有哪些阶段。" : "正在读取各目标下的阶段…"}</p>}
+      {!goalsKnown && (states.goals === "failed" ? <p className={cn(muted, "px-3")}>目标没有读回。</p> : <LoadingState lines={3} label="正在读取目标与里程碑" />)}
+      {goalsKnown && !stagesKnown && <p className={cn(muted, "px-3")} data-stages-unknown="">{states.stages === "failed" ? "里程碑没有读回，无法判断各目标下有哪些里程碑。" : "正在读取各目标下的里程碑…"}</p>}
       {tree.items.map(({ goal: item, stages: owned }) => <div key={item.id} className="flex flex-col gap-0.5">
-        <ListRow href={goalHref(item.id)} selected={!stage && goal?.id === item.id} title={<span title={item.outcome}>{item.outcome}</span>} meta={stagesKnown ? `目标 · ${owned.length} 个阶段` : `目标 · ${stagesUnknown}`} />
-        {owned.length > 0 && <ul aria-label={`${item.outcome}的阶段`} className="flex flex-col gap-0.5 pl-3">{owned.map(entry => <li key={entry.id}>
+        <ListRow href={goalHref(item.id)} selected={!stage && goal?.id === item.id} title={<span title={item.outcome}>{item.outcome}</span>} meta={stagesKnown ? `目标 · ${owned.length} 个里程碑` : `目标 · ${stagesUnknown}`} />
+        {owned.length > 0 && <ul aria-label={`${item.outcome}的里程碑`} className="flex flex-col gap-0.5 pl-3">{owned.map(entry => <li key={entry.id}>
           <ListRow href={stageHref(entry.id)} selected={stage?.id === entry.id} title={<span title={entry.deliverable} className="block min-w-0"><StageLabel {...labelOf(entry)} due={null} /></span>}
             meta={stageFacts(entry)} />
         </li>)}</ul>}
       </div>)}
-      {tree.orphans.length > 0 && <div className="mt-2 flex flex-col gap-0.5"><span className={cn(muted, "px-3")}>所属目标未读到的阶段</span>
+      {tree.orphans.length > 0 && <div className="mt-2 flex flex-col gap-0.5"><span className={cn(muted, "px-3")}>所属目标未读到的里程碑</span>
         {tree.orphans.map(entry => <ListRow key={entry.id} href={stageHref(entry.id)} selected={stage?.id === entry.id} title={<span title={entry.deliverable} className="block min-w-0"><StageLabel {...labelOf(entry)} due={null} /></span>} meta={stageFacts(entry)} />)}</div>}
       {goalsRead.data && !goalsRead.data.complete && <p className={cn(muted, "px-3")}>目标只列出了已读的部分。</p>}
     </nav>
@@ -138,27 +138,27 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   const header = <header className="flex flex-wrap items-start justify-between gap-3">
     <div className="min-w-0">
       {returnTo && <ReturnLink projectId={projectId} href={returnTo.href} place={returnTo.place} label={returnTo.label} className="mb-1" />}
-      <h1 tabIndex={-1} className="text-title font-semibold text-foreground outline-none">目标与阶段</h1>
-      <p className="mt-1 text-small text-text-secondary" data-page-role="">目标与阶段：阶段全文、任务与回看，来自本项目的记录，不按工程路线图推算完成比例。差距与下一判断回到<a className="text-primary hover:underline" data-back-overview="" href={href(projectId, "overview")}>总览</a>。</p>
+      <h1 tabIndex={-1} className="text-title font-semibold text-foreground outline-none">目标与里程碑</h1>
+      <p className="mt-1 text-small text-text-secondary" data-page-role="">目标与里程碑：里程碑全文、任务与回看，来自本项目的记录，不按工程路线图推算完成比例。差距与下一判断回到<a className="text-primary hover:underline" data-back-overview="" href={href(projectId, "overview")}>今天</a>。</p>
       <p className={cn(muted, "mt-1")} role="status" data-read-scope="">{scopeLine(goalsRead.data, stagesKnown ? stages.length : stagesUnknown, work, goalsKnown, fetching)}</p>
     </div>
     <div className="flex flex-wrap items-center gap-2">
-      {panel && !propose && <Button size="compact" className="desktop:hidden" onClick={() => panel.setOpen(true)}>阶段信息</Button>}
+      {panel && !propose && <Button size="compact" className="desktop:hidden" onClick={() => panel.setOpen(true)}>里程碑信息</Button>}
       <Button size="compact" variant="ghost" onClick={reread} disabled={fetching}><RefreshCw aria-hidden="true" className={fetching ? "animate-spin motion-reduce:animate-none" : undefined} />{fetching ? "正在核对…" : "重新读取"}</Button>
       {!propose && <Button asChild size="compact" variant="primary"><a href={proposeHref}><Plus aria-hidden="true" />新建任务</a></Button>}
     </div>
   </header>;
   const readNotices = <>
     {(states.goals === "failed" || states.stages === "failed") && <ErrorState
-      title={states.goals !== "failed" ? "阶段读取失败" : states.stages === "failed" ? "目标与阶段读取失败" : "目标读取失败"}
-      happened={errorText(goalsRead.error ?? stagesRead.error)} next="可以重新读取；读取失败不代表项目没有目标或阶段。" action={<Button size="compact" onClick={reread}>重新读取</Button>} />}
+      title={states.goals !== "failed" ? "里程碑读取失败" : states.stages === "failed" ? "目标与里程碑读取失败" : "目标读取失败"}
+      happened={errorText(goalsRead.error ?? stagesRead.error)} next="可以重新读取；读取失败不代表项目没有目标或里程碑。" action={<Button size="compact" onClick={reread}>重新读取</Button>} />}
     {(states.goals === "stale" || states.stages === "stale") && <Notice tone="error" title="重新读取失败，下面是上次读回的内容，当前待核对"
       action={<Button size="compact" onClick={reread}>再试一次</Button>}>{errorText(goalsRead.error ?? stagesRead.error)}。不能据此判断当前进度；草稿保留，提交暂停。</Notice>}
-    {(states.goals === "checking" || states.stages === "checking") && <p role="status" className={muted}>正在核对目标与阶段；旧内容和草稿保留，读回前不能据此判断当前进度。</p>}
+    {(states.goals === "checking" || states.stages === "checking") && <p role="status" className={muted}>正在核对目标与里程碑；旧内容和草稿保留，读回前不能据此判断当前进度。</p>}
     {goalsRead.data?.problem && <Notice tone="waiting">目标只读了一部分：{goalsRead.data.problem}。没有列出的目标不在下面的关系里。</Notice>}
-    {missingChoice && <Notice tone="waiting">地址里所选的目标或阶段不在已读的记录里，下面改为显示默认的阶段。</Notice>}
+    {missingChoice && <Notice tone="waiting">地址里所选的目标或里程碑不在已读的记录里，下面改为显示默认的里程碑。</Notice>}
   </>;
-  const narrowChooser = goalsKnown && stages.length + goals.length > 1 && <label className="flex flex-col gap-1 desktop:hidden"><span className={muted}>切换目标或阶段</span>
+  const narrowChooser = goalsKnown && stages.length + goals.length > 1 && <label className="flex flex-col gap-1 desktop:hidden"><span className={muted}>切换目标或里程碑</span>
     <Select className="w-full" value={stage ? `stage:${stage.id}` : goal ? `goal:${goal.id}` : ""} onChange={event => {
       const [kind, id = ""] = event.target.value.split(":");
       choose(kind === "stage" ? { stageId: id } : { goalId: id });
@@ -170,20 +170,20 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
       {tree.orphans.map(entry => <option key={entry.id} value={`stage:${entry.id}`}>{statusOf(entry).label} · {entry.deliverable}</option>)}
     </Select></label>;
   const center = propose
-    ? <CreateTaskView context={context} active={active} pathname={journeyHref} embedded back={{ href: stage ? stageHref(stage.id) : journeyHref, label: "返回目标与阶段" }} />
+    ? <CreateTaskView context={context} active={active} pathname={journeyHref} embedded back={{ href: stage ? stageHref(stage.id) : journeyHref, label: "返回目标与里程碑" }} />
     : <>
       {header}
       {readNotices}
       {projectionRead.data && <StagesSection context={context} active={active} projection={projectionRead.data} deliverables={new Map(stages.map(item => [item.id, item.deliverable]))}
         work={work} openId={openId} onToggle={toggleRow} onApplied={reread} propose={propose} />}
-      {projectionRead.isPending && <p role="status" className={muted}>正在读取阶段表…</p>}
-      {projectionRead.isError && !projectionRead.data && <Notice tone="error">阶段表没有读到：{errorText(projectionRead.error)}。读不到不代表没有阶段。</Notice>}
+      {projectionRead.isPending && <p role="status" className={muted}>正在读取里程碑表…</p>}
+      {projectionRead.isError && !projectionRead.data && <Notice tone="error">里程碑表没有读到：{errorText(projectionRead.error)}。读不到不代表没有里程碑。</Notice>}
       {narrowChooser}
-      {states.goals === "loading" && <LoadingState lines={5} label="正在读取目标与阶段" />}
+      {states.goals === "loading" && <LoadingState lines={5} label="正在读取目标与里程碑" />}
       {recordsShown && !goals.length && !stages.length && <EmptyState title={goalsRead.data?.complete ? "还没有目标" : "已读范围内没有目标"}
-        reason="先写下想达成的结果、谁会使用成果和授权范围，再提出阶段。这里不会自动创建示例数据。" />}
-      {goalsKnown && !stagesKnown && !goal && (states.stages === "failed" ? <p className="text-small text-text-secondary">阶段没有读回，可以在左栏选一个目标阅读；阶段读回前不判断目标下有哪些阶段。</p>
-        : <LoadingState lines={4} label="正在读取阶段" />)}
+        reason="先写下想达成的结果、谁会使用成果和授权范围，再提出里程碑。这里不会自动创建示例数据。" />}
+      {goalsKnown && !stagesKnown && !goal && (states.stages === "failed" ? <p className="text-small text-text-secondary">里程碑没有读回，可以在左栏选一个目标阅读；里程碑读回前不判断目标下有哪些里程碑。</p>
+        : <LoadingState lines={4} label="正在读取里程碑" />)}
       {goal && <GoalCard context={context} goal={goal} paused={paused} stageCount={stagesKnown ? stages.filter(item => item.goalId === goal.id).length : stagesUnknown} />}
       {stage && <StageView context={context} stage={stage} tasks={groups ? groups.byStage.get(stage.id) ?? [] : null} workState={states.work} workError={workRead.error}
         workComplete={!!work?.complete} workProblem={work?.problem} onReread={reread} paused={paused} recordsFresh={recordsFresh} proposeHref={proposeHref} />}
@@ -205,9 +205,9 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
 }
 
 function scopeLine(goals: { items: Goal[]; complete: boolean } | undefined, stages: number | string, work: { items: unknown[]; complete: boolean } | undefined, shown: boolean, fetching: boolean): string {
-  if (!shown) return fetching ? "正在读取目标、阶段与阶段下的任务…" : "目标与阶段尚未读回。";
+  if (!shown) return fetching ? "正在读取目标、里程碑与里程碑下的任务…" : "目标与里程碑尚未读回。";
   const tasks = work ? `任务 ${work.items.length} 项${work.complete ? "（含已关闭）" : "（只读了一部分）"}` : "任务尚未读回";
-  return `目标 ${goals?.items.length ?? 0} 项${goals?.complete ? "" : "（只读了一部分）"} · ${typeof stages === "number" ? `阶段 ${stages} 项` : stages} · ${tasks}${fetching ? " · 正在核对" : ""}`;
+  return `目标 ${goals?.items.length ?? 0} 项${goals?.complete ? "" : "（只读了一部分）"} · ${typeof stages === "number" ? `里程碑 ${stages} 项` : stages} · ${tasks}${fetching ? " · 正在核对" : ""}`;
 }
 
 /** A native disclosure: forms inside stay mounted while folded, so an unsent draft still counts when leaving. */
@@ -227,7 +227,7 @@ function OwnerText({ projectId, owner }: { projectId: string; owner: string }) {
 function GoalCard({ context, goal, paused, stageCount }: { context: MutationContext; goal: Goal; paused: string | null; stageCount: number | string }) {
   const projectId = context.projectId;
   return <section aria-label="目标" className={card} data-goal={goal.id}>
-    <p className={muted}>目标 · 第 {goal.version} 版 · {typeof stageCount === "number" ? `${stageCount} 个阶段` : stageCount}</p>
+    <p className={muted}>目标 · 第 {goal.version} 版 · {typeof stageCount === "number" ? `${stageCount} 个里程碑` : stageCount}</p>
     <h2 className="text-heading font-semibold text-foreground [overflow-wrap:anywhere]">{goal.outcome}</h2>
     <p className="text-small text-text-secondary">谁会使用：{goal.consumer} · 承接：<OwnerText projectId={projectId} owner={goal.owner} /></p>
     <Disclosure summary="约束、授权与范围">
@@ -235,7 +235,7 @@ function GoalCard({ context, goal, paused, stageCount }: { context: MutationCont
         <p className={muted}>{goalFieldLabels[key]}</p><p className="whitespace-pre-wrap text-small text-foreground [overflow-wrap:anywhere]">{goal[key]}</p></div>)}</div>
     </Disclosure>
     <Disclosure summary="修订目标"><GoalReviseForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
-    <Disclosure summary="为这个目标提出阶段"><StageProposeForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
+    <Disclosure summary="为这个目标提出里程碑"><StageProposeForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
     <RevisionHistory projectId={projectId} summary="目标修订历史" queryKey={["goal", goal.id, "revisions", goal.version]}
       read={async () => (await api().goalRevisions(projectId, goal.id)).map((revision: GoalRevision) => ({
         key: String(revision.version), title: `第 ${revision.version} 版`, body: [revision.outcome, `谁会使用：${revision.consumer}`, `约束：${revision.constraints}`, `授权：${revision.authority}`, `范围：${revision.scope}`],
@@ -247,16 +247,16 @@ function GoalCard({ context, goal, paused, stageCount }: { context: MutationCont
 
 function GoalStages({ goal, stages, unknown, stageHref, stageMeta }: { goal: Goal; stages: Stage[] | null; unknown: string; stageHref(id: string): string; stageMeta(stage: Stage): string }) {
   const statusOf = useStageStatusOf(goal.projectId);
-  if (!stages) return <section aria-label="这个目标的阶段" className={card}>
-    <h2 className="text-label font-semibold text-foreground">这个目标的阶段</h2>
-    <p className="text-small text-text-secondary">{unknown === "阶段无法判断" ? "阶段没有读回，无法判断这个目标下有哪些阶段；可以重新读取。" : "正在读取这个目标下的阶段…"}</p>
+  if (!stages) return <section aria-label="这个目标的里程碑" className={card}>
+    <h2 className="text-label font-semibold text-foreground">这个目标的里程碑</h2>
+    <p className="text-small text-text-secondary">{unknown === "里程碑无法判断" ? "里程碑没有读回，无法判断这个目标下有哪些里程碑；可以重新读取。" : "正在读取这个目标下的里程碑…"}</p>
   </section>;
-  return <section aria-label="这个目标的阶段" className={card}>
-    <h2 className="text-label font-semibold text-foreground">这个目标的阶段 · {stages.length}</h2>
+  return <section aria-label="这个目标的里程碑" className={card}>
+    <h2 className="text-label font-semibold text-foreground">这个目标的里程碑 · {stages.length}</h2>
     {stages.length ? <ul className="flex flex-col gap-0.5">{stages.map(stage => <li key={stage.id}>
       <ListRow href={stageHref(stage.id)} title={stage.deliverable} meta={stageMeta(stage)} trailing={<StatusTag tone={statusOf(stage).tone} label={statusOf(stage).label} />} />
-    </li>)}</ul> : <p className="text-small text-text-secondary">还没有阶段。下一步：在上面“为这个目标提出阶段”里写下阶段交付和学习问题。</p>}
-    <p className={muted}>“{goal.outcome}”下的阶段按记录列出；选一个阶段查看所属任务和回看。</p>
+    </li>)}</ul> : <p className="text-small text-text-secondary">还没有里程碑。下一步：在上面“为这个目标提出里程碑”里写下里程碑交付和学习问题。</p>}
+    <p className={muted}>“{goal.outcome}”下的里程碑按记录列出；选一个里程碑查看所属任务和回看。</p>
   </section>;
 }
 
@@ -269,7 +269,7 @@ function StageView({ context, stage, tasks, workState, workError, workComplete, 
   const shownTasks = workState === "loading" || workState === "failed" ? null : tasks ?? [];
   const reviewsRead = useProjectQuery(projectId, [journeyKey, "stage", stage.id, "reviews", stage.version], async () => {
     const reviews = await api().stageReviews(projectId, stage.id);
-    if (reviews.some(review => review.stageId !== stage.id)) throw new Error("阶段回看与所选阶段不符");
+    if (reviews.some(review => review.stageId !== stage.id)) throw new Error("里程碑回看与所选里程碑不符");
     return reviews;
   });
   const reviews = orderReviews(reviewsRead.data ?? []);
@@ -278,7 +278,7 @@ function StageView({ context, stage, tasks, workState, workError, workComplete, 
   const reviewsFresh = reviewsState === "fresh" && recordsFresh;
   const status = statusOf(stage);
   return <>
-    <section aria-label="阶段" className="flex flex-col gap-2" data-stage={stage.id}>
+    <section aria-label="里程碑" className="flex flex-col gap-2" data-stage={stage.id}>
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-heading font-semibold text-foreground [overflow-wrap:anywhere]">{stage.deliverable}</h2>
         <StatusTag tone={status.tone} label={status.label} />
@@ -286,37 +286,37 @@ function StageView({ context, stage, tasks, workState, workError, workComplete, 
       <p className="text-small text-text-secondary"><span className="text-muted-foreground">学习问题　</span>{stage.learningQuestion}</p>
       <p className="text-small text-foreground" data-stage-next=""><span className="font-semibold">下一步：</span>{stageNextStep(stage, shownTasks, workComplete)}</p>
     </section>
-    <section aria-label="阶段下的任务" className={card}>
+    <section aria-label="里程碑下的任务" className={card}>
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="flex-1 text-label font-semibold text-foreground">阶段下的任务{shownTasks ? ` · ${shownTasks.length}` : ""}</h3>
+        <h3 className="flex-1 text-label font-semibold text-foreground">里程碑下的任务{shownTasks ? ` · ${shownTasks.length}` : ""}</h3>
         {workState === "checking" && <RefreshingIndicator />}
       </div>
-      {workState === "loading" && <LoadingState lines={3} label="正在读取阶段下的任务" />}
-      {workState === "failed" && <ErrorState title="阶段下的任务暂不可读取" happened={errorText(workError)} next="这不表示阶段没有任务；可以重新读取，或到任务列表查看。"
+      {workState === "loading" && <LoadingState lines={3} label="正在读取里程碑下的任务" />}
+      {workState === "failed" && <ErrorState title="里程碑下的任务暂不可读取" happened={errorText(workError)} next="这不表示里程碑没有任务；可以重新读取，或到任务列表查看。"
         action={<Button size="compact" onClick={onReread}>重新读取</Button>} />}
-      {shownTasks && !workComplete && <p className={muted} data-work-partial="">任务只读了一部分{workProblem ? `（${workProblem}）` : ""}；没有列出的任务不能断定不属于这个阶段。</p>}
+      {shownTasks && !workComplete && <p className={muted} data-work-partial="">任务只读了一部分{workProblem ? `（${workProblem}）` : ""}；没有列出的任务不能断定不属于这个里程碑。</p>}
       {workState === "stale" && <Notice tone="error">任务没有重新读回：{errorText(workError)}。下面是上次读回的任务，当前待核对。</Notice>}
       {shownTasks && !shownTasks.length && <p className="text-small text-text-secondary">{workComplete
-        ? stage.state === "active" ? "这个阶段还没有所属任务。" : "这个阶段没有所属任务。"
-        : "已读的任务里没有属于这个阶段的；任务没有读全，不能断定没有。"}
+        ? stage.state === "active" ? "这个里程碑还没有所属任务。" : "这个里程碑没有所属任务。"
+        : "已读的任务里没有属于这个里程碑的；任务没有读全，不能断定没有。"}
         {stage.state === "active" && <> <a href={proposeHref} className="font-medium text-primary hover:underline">新建所属任务</a></>}</p>}
       {shownTasks && shownTasks.length > 0 && <ul className="flex flex-col">{orderStageTasks(shownTasks).map(item => <StageTaskRow key={item.taskId} projectId={projectId} item={item} />)}</ul>}
     </section>
     {stage.state !== "reviewed" || latest || reviewsState !== "fresh" ? <section aria-label="接受与回看" className={card}>
-      <h3 className="text-label font-semibold text-foreground">{stage.state === "proposed" ? "接受阶段" : stage.state === "active" ? "阶段回看" : "纠正回看"}</h3>
-      {stage.state === "proposed" && <><p className={muted}>接受后阶段进入推进，才能建立所属任务。</p>
-        <Disclosure summary="接受这个阶段"><StageAcceptForm key={stage.id} context={context} stage={stage} paused={paused} /></Disclosure></>}
-      {stage.state === "active" && <><p className={muted}>阶段的交付和使用结果出来后，记录采用了什么、推翻了什么、还差什么，以及下一选择。</p>
-        <Disclosure summary="记录阶段回看"><StageReviewForm key={stage.id} context={context} stage={stage} paused={paused} /></Disclosure></>}
+      <h3 className="text-label font-semibold text-foreground">{stage.state === "proposed" ? "接受里程碑" : stage.state === "active" ? "里程碑回看" : "纠正回看"}</h3>
+      {stage.state === "proposed" && <><p className={muted}>接受后里程碑进入推进，才能建立所属任务。</p>
+        <Disclosure summary="接受这个里程碑"><StageAcceptForm key={stage.id} context={context} stage={stage} paused={paused} /></Disclosure></>}
+      {stage.state === "active" && <><p className={muted}>里程碑的交付和使用结果出来后，记录采用了什么、推翻了什么、还差什么，以及下一选择。</p>
+        <Disclosure summary="记录里程碑回看"><StageReviewForm key={stage.id} context={context} stage={stage} paused={paused} /></Disclosure></>}
       {stage.state === "reviewed" && <>
-        <p className={muted}>阶段已回看。新证据改变判断时，追加一条纠正；旧判断保留在下面的记录里。</p>
+        <p className={muted}>里程碑已回看。新证据改变判断时，追加一条纠正；旧判断保留在下面的记录里。</p>
         {reviewsState === "loading" && <p role="status" className={muted}>正在读取最新回看；读回前不能提交纠正。</p>}
         {reviewsState === "fresh" && !latest && <Notice tone="error">没有读到可纠正的回看记录，请先核对回看历史。</Notice>}
         {latest && <Disclosure summary="追加回看纠正"><StageCorrectForm key={`${stage.id}:${latest.id}`} context={context} stage={stage} latest={latest}
           paused={paused ?? (reviewsFresh ? null : "最新回看正在核对或没有读回，纠正暂停；读回后再提交。")} /></Disclosure>}
       </>}
     </section> : null}
-    <section aria-label="阶段回看记录" className={card}>
+    <section aria-label="里程碑回看记录" className={card}>
       <div className="flex flex-wrap items-center gap-2"><h3 className="flex-1 text-label font-semibold text-foreground">回看记录{reviewsRead.data ? ` · ${reviews.length}` : ""}</h3>
         {reviewsState === "checking" && <RefreshingIndicator />}</div>
       {reviewsState === "loading" && <LoadingState lines={2} label="正在读取回看记录" />}
@@ -327,7 +327,7 @@ function StageView({ context, stage, tasks, workState, workError, workComplete, 
       {reviews.length > 0 && <ol className="flex flex-col">{[...reviews].reverse().map(review => <ReviewItem key={review.id} review={review}
         standing={reviewStanding(review, latest?.id, reviewsFresh)} />)}</ol>}
     </section>
-    <RevisionHistory projectId={projectId} summary="阶段修订历史" queryKey={["stage", stage.id, "revisions", stage.version]}
+    <RevisionHistory projectId={projectId} summary="里程碑修订历史" queryKey={["stage", stage.id, "revisions", stage.version]}
       read={async () => (await api().stageRevisions(projectId, stage.id)).map((revision: StageRevision) => ({
         key: revision.id, title: `第 ${revision.version} 版`, body: [`交付：${revision.deliverable}`, `学习问题：${revision.learningQuestion}`],
         reason: revision.reason, createdAt: revision.createdAt, actorId: revision.actorId,
@@ -404,14 +404,14 @@ function JourneyFacts({ projectId, goal, stage, states, goalsComplete, goalsCoun
   const kept = (state: ReadState) => state === "stale" ? "上次读回，当前待核对" : state === "checking" ? "正在核对" : state === "failed" ? "没有读回，无法判断" : state === "loading" ? "正在读取" : "";
   // Each read says what it holds, or why it holds nothing yet; a kept answer carries its state after the count.
   const counted = (state: ReadState, count: string) => state === "loading" || state === "failed" ? kept(state) : `${count}${kept(state) ? ` · ${kept(state)}` : ""}`;
-  return <div data-ui="" role="region" aria-label="目标与阶段的信息" className="flex flex-col gap-4">
+  return <div data-ui="" role="region" aria-label="目标与里程碑的信息" className="flex flex-col gap-4">
     <PanelBlock title="读取范围">
       <Fact label="目标">{counted(states.goals, `${goalsCount} 项${goalsComplete ? "" : "（只读了一部分）"}`)}</Fact>
-      <Fact label="阶段">{counted(states.stages, `${stagesCount} 项`)}</Fact>
+      <Fact label="里程碑">{counted(states.stages, `${stagesCount} 项`)}</Fact>
       <Fact label="任务">{work ? `${work.items.length} 项${work.complete ? "，已读全（含已关闭）" : "，只读了一部分"}` : kept(states.work)}{work && kept(states.work) ? ` · ${kept(states.work)}` : ""}</Fact>
       {observedAt > 0 && <Fact label="读于">{date(new Date(observedAt).toISOString())}</Fact>}
     </PanelBlock>
-    {stage && <PanelBlock title="所选阶段">
+    {stage && <PanelBlock title="所选里程碑">
       <Fact label="状态"><StatusTag tone={statusOf(stage).tone} label={statusOf(stage).label} /> · 第 {stage.version} 版</Fact>
       <Fact label="任务进展">{tasks ? tasks.length ? phaseCounts(tasks, phase => leaderPhaseLabel[phase]) : work?.complete ? "没有所属任务" : "已读部分没有所属任务" : kept(states.work) || "无法判断"}</Fact>
       <Fact label="提出于">{date(stage.createdAt)}</Fact>
@@ -421,13 +421,13 @@ function JourneyFacts({ projectId, goal, stage, states, goalsComplete, goalsCoun
       <Fact label="承接">{isRoleOwnerId(goal.owner) ? <RoleName projectId={projectId} roleId={goal.owner} /> : goal.owner}</Fact>
       <Fact label="版本">第 {goal.version} 版 · 建立于 {date(goal.createdAt)}</Fact>
     </PanelBlock>}
-    <PanelBlock title="未归属阶段的任务">
+    <PanelBlock title="未归属里程碑的任务">
       {noStage ? <>
         <Fact label="未关闭、未归属">{noStage.unowned} 项</Fact>
-        <Fact label="明确不属于阶段">{noStage.declared} 项</Fact>
-        <p className={muted}>与阶段表下两行同一口径，已关闭的任务不计。<a href="#unassigned" className="text-primary hover:underline">归到阶段</a></p>
+        <Fact label="明确不属于里程碑">{noStage.declared} 项</Fact>
+        <p className={muted}>与里程碑表下两行同一口径，已关闭的任务不计。<a href="#unassigned" className="text-primary hover:underline">归到里程碑</a></p>
       </> : <p className="text-label text-foreground">{projection.isError ? "没有读回，无法判断" : "正在读取"}</p>}
     </PanelBlock>
-    <FullIdentifiers rows={[{ label: "目标", value: goal?.id }, { label: "阶段", value: stage?.id }, { label: "阶段提出者", value: stage?.actorId }]} />
+    <FullIdentifiers rows={[{ label: "目标", value: goal?.id }, { label: "里程碑", value: stage?.id }, { label: "里程碑提出者", value: stage?.actorId }]} />
   </div>;
 }

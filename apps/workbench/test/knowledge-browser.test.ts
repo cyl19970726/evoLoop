@@ -182,7 +182,7 @@ async function serve(t: TestContext, fx: Fixture) {
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE }); t.after(() => browser.close());
+  const browser = await chromium.launch({ headless: true, executablePath: (process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined) }); t.after(() => browser.close());
   const errors: string[] = [];
   const consoleErrors: string[] = [];
   const open = async (width: number, height: number, path = "") => {

@@ -39,20 +39,28 @@ test("one 新建任务 action, one name per level, one 文档 / 知识 switch, t
   const visibleCount = (page: any, text: string, selector = "a, button, [role=tab]") => page.evaluate(`((text, selector) => [...document.querySelectorAll(selector)].filter(el => {
     const r = el.getBoundingClientRect(); const s = getComputedStyle(el); const label = (el.getAttribute("aria-label") || el.textContent || "").replace(/\\s+/g, " ").trim();
     return r.width > 2 && r.height > 2 && s.visibility !== "hidden" && s.display !== "none" && label === text; }).length)(${JSON.stringify(text)}, ${JSON.stringify(selector)})`) as Promise<number>;
+  // Same, but only counting matches outside the inner rail (`[data-shell=object-list]`, ContextRailContent's own portal
+  // target): a count of 1 is not enough on its own — putting 新建任务 back only in the rail still counts as 1.
+  const visibleCountInPage = (page: any, text: string, selector = "a, button, [role=tab]") => page.evaluate(`((text, selector) => [...document.querySelectorAll(selector)].filter(el => {
+    if (el.closest("[data-shell=object-list]")) return false;
+    const r = el.getBoundingClientRect(); const s = getComputedStyle(el); const label = (el.getAttribute("aria-label") || el.textContent || "").replace(/\\s+/g, " ").trim();
+    return r.width > 2 && r.height > 2 && s.visibility !== "hidden" && s.display !== "none" && label === text; }).length)(${JSON.stringify(text)}, ${JSON.stringify(selector)})`) as Promise<number>;
 
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-    // 任务列表: the header's primary is the only 新建任务; the rail does not say 任务列表 a second time.
+    // 任务列表: the header's primary is the only 新建任务 (not merely one occurrence anywhere — the rail must not carry its own); the rail does not say 任务列表 a second time.
     {
       const { page, context, errors } = await open(width, height, scene("tasks").path, scene("tasks").ready);
       assert.equal(await visibleCount(page, "新建任务"), 1, `${width}: one 新建任务 on the task list`);
+      assert.equal(await visibleCountInPage(page, "新建任务"), 1, `${width}: it is in the page's own header, not (also, or only) the rail`);
       assert.equal(await visibleCount(page, "任务列表", "a, button, h1, h2, [role=tab]"), 0, `${width}: 任务 has no child entry called 任务列表`);
       if (shots) await page.screenshot({ path: `${shots}/tasks-${width}.png` });
       assert.deepEqual(errors, []); await context.close();
     }
-    // A task's own page has no header primary: its one 新建任务 is the rail's (on a phone the rail is the drawer).
-    if (width >= 1100) {
+    // A task's own page has its own header primary too (design drawing WorkE); the rail no longer repeats it.
+    {
       const { page, context } = await open(width, height, scene("task").path, scene("task").ready);
-      assert.equal(await visibleCount(page, "新建任务"), 1, `${width}: a task's page offers 新建任务 once, in the rail`);
+      assert.equal(await visibleCount(page, "新建任务"), 1, `${width}: a task's page offers 新建任务 once, in its header`);
+      assert.equal(await visibleCountInPage(page, "新建任务"), 1, `${width}: it is in the page's own header, not (also, or only) the rail`);
       await context.close();
     }
     // 文档 and 知识: one switch. With the inner rail on screen it is the section navigation; the rail has no second one (it appears in the page only when the rail is not on screen).
@@ -62,7 +70,7 @@ test("one 新建任务 action, one name per level, one 文档 / 知识 switch, t
       if (width >= 1100) assert.equal(switches, 0, `${width} ${name}: the rail has no second 文档/知识 switch`); else assert.ok(switches <= 1, `${width} ${name}: at most one 文档/知识 switch in the page (${switches})`);
       if (width >= 1100) {
         const nav = page.getByRole("navigation", { name: "工作分区" });
-        assert.deepEqual(await nav.locator("ul > li > a").evaluateAll(links => links.map(link => link.textContent?.trim()).filter(text => ["总览", "目标与阶段", "任务", "文档"].includes(text ?? ""))), ["总览", "目标与阶段", "任务", "文档"], `${width} ${name}: the work navigation's top level`);
+        assert.deepEqual(await nav.locator("> ul > li > a").evaluateAll(links => links.map(link => { const copy = link.cloneNode(true) as HTMLElement; copy.querySelector("[data-section-count]")?.remove(); return copy.textContent?.trim(); })), ["任务", "文档", "知识空间", "日程"], `${width} ${name}: 工作's sections (the quiet count at the end of 任务 is not part of its name)`);
         assert.equal(await nav.getByRole("link", { name: "过程文档" }).count(), 0, `${width} ${name}: 文档 is one entry, not 文档与知识 with children`);
       }
       if (shots) await page.screenshot({ path: `${shots}/${name}-${width}.png` });

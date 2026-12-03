@@ -1,4 +1,4 @@
-// Built-app regression for Task 849c458e: the 未完成 list is every open task read from the work index, the header's phase
+// Built-app regression for Task 849c458e: the 未关闭 list is every open task read from the work index, the header's phase
 // counts are buttons that filter it, and the default order follows the urgency constant. Run after `npm run build`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -94,7 +94,7 @@ test("every open task is listed, the header numbers add up to the rows, and each
   const data = sample(phases, 130);
   const { page, state, main, errors } = await open(t, data);
   const rows = main.locator("tr[data-task-row]");
-  await main.getByText("未完成 32 项，已全部列出", { exact: true }).waitFor({ timeout: 8000 });
+  await main.getByText("未关闭 32 项，已全部列出", { exact: true }).waitFor({ timeout: 8000 });
   assert.equal(await rows.count(), 32);
   assert.equal(await main.getByRole("button", { name: "加载更多", exact: true }).count(), 0);
   assert.deepEqual(state.taskCursors.filter(cursor => cursor !== "0"), [], "no Task page beyond the first is needed");
@@ -158,19 +158,20 @@ test("130 open tasks are all listed; a failed index page says how much was read 
   assert.equal(await main.locator("tr[data-task-row]").count(), 50);
   await fetch(`${base}/__fixture/recover`);
   await main.getByRole("button", { name: "重试", exact: true }).first().click();
-  await main.getByText("未完成 130 项，已全部列出", { exact: true }).waitFor({ timeout: 8000 });
+  await main.getByText("未关闭 130 项，已全部列出", { exact: true }).waitFor({ timeout: 8000 });
   assert.equal(await main.locator("tr[data-task-row]").count(), 130);
   const total = await main.locator("[data-phase]").evaluateAll(nodes => nodes.reduce((sum, node) => sum + Number(node.textContent?.match(/(\d+)\s*$/)?.[1]), 0));
   assert.equal(total, 130);
   assert.deepEqual(errors, []);
 });
 
-test("the 全部 range pages honestly, search reaches every open task, and closed work stays out of 未完成", { skip }, async t => {
+test("the 全部 range pages honestly, search reaches every open task, and closed work stays out of 未关闭", { skip }, async t => {
   const data = sample({ ready: 40, running: 2 }, 130);
   const { page, main, errors } = await open(t, data);
-  await main.getByText("未完成 42 项，已全部列出", { exact: true }).waitFor({ timeout: 8000 });
-  assert.equal(await main.getByText(/历史任务/).count(), 0, "closed and cancelled tasks are not in 未完成");
+  await main.getByText("未关闭 42 项，已全部列出", { exact: true }).waitFor({ timeout: 8000 });
+  assert.equal(await main.getByText(/历史任务/).count(), 0, "closed and cancelled tasks are not in 未关闭");
   // A task found by its title although the Task pages reach it only after the closed ones.
+  await page.getByRole("button", { name: "搜索", exact: true }).click(); // the search field opens from the rail's tools row
   await page.getByRole("searchbox", { name: "搜索任务" }).fill("ready-40");
   await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 1);
   await page.getByRole("searchbox", { name: "搜索任务" }).fill("");

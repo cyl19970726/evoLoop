@@ -6,16 +6,15 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import type { Task } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { api, errorDiagnostic, errorText } from "../../shared/api";
-import { appendLeaderWorkPage } from "../../shared/leaderWorkLoad";
 import { queryKeys, useProjectPages, useProjectQuery } from "../../shared/query";
 import { visibleWorkGroups, type WorkTaskStatus } from "../../shared/workStatusPresentation";
 import { isMyCurrentWork, matchingProjection, type TaskListView } from "./taskExperience";
-import { isMine, matchesFilters, matchesPhase, sortTasks, sortUsesProjection, taskOfProjection } from "./taskListModel";
+import { indexItemLimit, readProjectionIndex, useIndexLimit } from "./taskIndexRead";
+import { isMine, matchesFilters, matchesMilestone, matchesPhase, sortTasks, sortUsesProjection, taskOfProjection } from "./taskListModel";
 
 const pageLimit = 50;
 const autoPageLimit = 10;
 const autoItemLimit = 500;
-const indexItemLimit = 500;
 const partialStatusDiagnostic = "接口未返回全部已载入任务的工作进度。";
 
 export interface StatusProblem { kind: "unavailable" | "partial"; diagnostic: string }
@@ -23,22 +22,6 @@ export interface ProjectionIndex {
   first: LeaderWorkPage<LeaderWorkTask> | null; items: Record<string, LeaderWorkTask>; complete: boolean; error: string; loading: boolean;
   /** More open work exists than was read; readMore() reads the next 500 rows. */
   truncated: boolean; reading: boolean; readMore(): void;
-}
-
-/** The current-work index for open tasks, read up to 500 rows. A partial read never becomes "nobody is assigned". */
-async function readProjectionIndex(projectId: string, limit: number): Promise<{ first: LeaderWorkPage<LeaderWorkTask>; page: LeaderWorkPage<LeaderWorkTask>; problem: string }> {
-  const client = api();
-  const first = await client.leaderWork(projectId, "tasks") as LeaderWorkPage<LeaderWorkTask>;
-  let page = first, problem = "";
-  const seen = new Set<string>();
-  try {
-    while (page.nextCursor && page.items.length < limit) {
-      if (seen.has(page.nextCursor)) throw new Error("当前工作分页游标重复");
-      seen.add(page.nextCursor);
-      page = appendLeaderWorkPage(page, await client.leaderWork(projectId, "tasks", page.nextCursor) as LeaderWorkPage<LeaderWorkTask>);
-    }
-  } catch (cause) { problem = errorText(cause); }
-  return { first, page, problem };
 }
 
 export function useTaskList(projectId: string, view: TaskListView, actorId: string, active: boolean, options: { projectionsFor?: "filtered" | "none"; extraIds?: string[] } = {}) {
@@ -54,9 +37,9 @@ export function useTaskList(projectId: string, view: TaskListView, actorId: stri
     return merged;
   }, [pages.data]);
 
-  // The open-work index (open tasks, up to 500 rows read at a time) is the source of the 未完成 list: every open task is
+  // The open-work index (open tasks, up to 500 rows read at a time) is the source of the 未关闭 list: every open task is
   // listed, the page header's counts come from the same read, and a partial read is said to be partial.
-  const [indexLimit, setIndexLimit] = useState(indexItemLimit);
+  const [indexLimit, setIndexLimit] = useIndexLimit(projectId);
   const indexRead = useProjectQuery(projectId, ["tasks", "leader-index", indexLimit], () => readProjectionIndex(projectId, indexLimit), { keepPrevious: true });
   const indexItems = useMemo(() => Object.fromEntries((indexRead.data?.page.items ?? []).map(item => [item.taskId, item])), [indexRead.data]);
   const indexFailed = indexRead.isError && !indexRead.data;
@@ -138,7 +121,9 @@ export function useTaskList(projectId: string, view: TaskListView, actorId: stri
 
   // The visible list.
   const inScope = view.scope === "mine" ? filtered.filter(task => isMine(task, projections[task.id], actorId)) : filtered;
-  const scoped = view.phase && view.filter === "open" ? inScope.filter(task => matchesPhase(view.phase, matchingProjection(task, projections[task.id]))) : inScope;
+  const phased = view.phase && view.filter === "open" ? inScope.filter(task => matchesPhase(view.phase, matchingProjection(task, projections[task.id]))) : inScope;
+  // A milestone narrows the open list too: the counts on 今天 are open Tasks, and the open list is read whole from the work index.
+  const scoped = view.milestone && view.filter === "open" ? phased.filter(task => matchesMilestone(view.milestone, matchingProjection(task, projections[task.id]))) : phased;
   const visible = useMemo(() => sortTasks(scoped, view.sort, projections), [scoped, view.sort, projections]);
   const classificationUnavailable = !!statusProblem && !Object.keys(statuses).length;
   const groups = visibleWorkGroups(visible, statuses, classificationUnavailable);
@@ -207,7 +192,7 @@ export function useTaskList(projectId: string, view: TaskListView, actorId: stri
     return () => { live = false; };
   }, [active, client, index.first?.changeSequence, projectId]);
 
-  /** The 未完成 list's footer facts: how many open tasks were read, and whether that is all of them. */
+  /** The 未关闭 list's footer facts: how many open tasks were read, and whether that is all of them. */
   const openList = openMode ? { read: (indexRead.data?.page.items ?? []).length, complete: index.complete, truncated: index.truncated,
     error: index.error, reading: indexRead.isFetching, retry: () => void indexRead.refetch() } : null;
   return {

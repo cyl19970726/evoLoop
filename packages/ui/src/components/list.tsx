@@ -1,7 +1,7 @@
 import * as React from "react";
 import * as CollapsiblePrimitive from "@radix-ui/react-collapsible";
-import { ChevronRight } from "lucide-react";
 import { cn } from "../lib/cn";
+import { Icon } from "./icon";
 
 export interface ListRowProps {
   /** Avatar, icon or status mark on the left. */
@@ -64,7 +64,7 @@ export function CollapsibleRow({ summary, children, defaultOpen, open, onOpenCha
   return (
     <CollapsiblePrimitive.Root open={isOpen} onOpenChange={change} className={cn("flex flex-col gap-2", className)}>
       <CollapsiblePrimitive.Trigger className={cn("group inline-flex cursor-pointer items-center gap-1.5 self-start rounded-md border-0 bg-transparent p-0 text-left text-label text-muted-foreground outline-none hover:text-text-secondary focus-visible:shadow-[var(--focus-ring)]", triggerClassName)}>
-        <ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-90 motion-reduce:transition-none" />
+        <Icon name="chevron-right" size={12} className="transition-transform duration-150 group-data-[state=open]:rotate-90 motion-reduce:transition-none" />
         {summary}
       </CollapsiblePrimitive.Trigger>
       {!isOpen && folded}

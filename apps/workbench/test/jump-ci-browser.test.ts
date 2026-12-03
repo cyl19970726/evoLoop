@@ -31,6 +31,7 @@ test("jump box and short ids in the address", { skip }, async t => {
 
   const open = async (width: number, height: number, path = "overview", colorScheme: "light" | "dark" = "light") => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", colorScheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
     const jumpRequests: string[] = [];
     page.on("request", request => { const url = new URL(request.url()); if (url.pathname.endsWith("/jump")) jumpRequests.push(url.searchParams.get("q") ?? ""); });
@@ -54,7 +55,10 @@ test("jump box and short ids in the address", { skip }, async t => {
   const page = wide.page;
   const taskTitle = (taskId: string) => Object.values(work.tasks as Record<string, { id: string; title: string }>).find(task => task.id === taskId)!.title;
   assert.ok(await page.getByRole("button", { name: /^跳到/ }).first().isVisible(), "the rail has the entry");
-  assert.match(await page.getByRole("button", { name: /^跳到/ }).first().innerText(), /跳到…\s*(⌘K|Ctrl K)/, "it says 跳到… and the shortcut");
+  assert.match(await page.getByRole("button", { name: /^跳到/ }).first().innerText(), /跳到任务、文档、智能体\s*(⌘K|Ctrl K)/, "it says what it opens and the shortcut");
+  // As drawn (TodayE's .jump): 38px, no fill, a 1px line, the shortcut in its own frame (audit 〇-1).
+  const look = await page.locator("[data-jump-button]").evaluate((el: Element) => { const s = getComputedStyle(el); const k = getComputedStyle(el.querySelector("kbd")!); return { h: el.getBoundingClientRect().height, bg: s.backgroundColor, border: s.borderTopWidth, radius: s.borderTopLeftRadius, kbdBorder: k.borderTopWidth }; });
+  assert.deepEqual(look, { h: 38, bg: "rgba(0, 0, 0, 0)", border: "1px", radius: "10px", kbdBorder: "1px" });
   const documents = work.documentList({}) as Array<{ id: string }>;
   const stageIds = Object.values(work.stages as Record<string, { id: string }>).map(stage => stage.id);
   const scheduleIds = (spaces.schedules.list() as Array<{ id: string }>).map(schedule => schedule.id);
@@ -110,7 +114,7 @@ test("jump box and short ids in the address", { skip }, async t => {
   const stay = where(page);
   wide.jumpRequests.length = 0;
   await jump(page, "deadbeef");
-  await page.getByRole("status").filter({ hasText: "没有找到以 deadbeef 开头的任务、文档、智能体、阶段或日程" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "没有找到以 deadbeef 开头的任务、文档、智能体、里程碑或日程" }).waitFor();
   assert.equal(where(page), stay, `nothing found: the address is unchanged (${stay} -> ${where(page)})`);
   assert.equal(wide.jumpRequests.length, 1);
   await box(page).fill("0123abc"); await box(page).press("Enter");
@@ -126,14 +130,24 @@ test("jump box and short ids in the address", { skip }, async t => {
   await page.keyboard.press("Escape");
   // The box gives focus back a tick after it is gone; moving focus before that lets the return overwrite it (Task 06868d2a).
   await closed(page);
-  await page.getByRole("link", { name: "智能体" }).first().focus();
+  await page.getByRole("link", { name: "团队", exact: true }).first().focus();
   const focusedLabel = await page.evaluate(() => (document.activeElement as HTMLElement).outerHTML.slice(0, 120));
   assert.match(focusedLabel, /^<a /, "a link had focus before the box opened");
   await page.keyboard.press("Control+k"); await box(page).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("role")), "combobox", "focus is in the box");
   await page.keyboard.press("Escape"); await closed(page);
   assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).outerHTML.slice(0, 120)), focusedLabel, "focus is back on the element that had it");
-  // The shell button opens the same box.
+  // 工作 and 团队 draw no 跳到 box in their rail; ⌘K still opens it there.
+  for (const space of ["工作", "团队"]) {
+    await page.locator("[data-shell=rail]").getByRole("link", { name: new RegExp(`^${space}`) }).click();
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator("aside[aria-label=项目导航] [data-jump-button]").count(), 0, `${space}: no 跳到 box in the rail`);
+    await page.keyboard.press("Control+k"); await box(page).waitFor();
+    await page.keyboard.press("Escape"); await closed(page);
+  }
+  // The shell button (in 今天's rail) opens the same box.
+  await page.locator("[data-shell=rail]").getByRole("link", { name: /^今天/ }).click();
+  await page.locator("[data-jump-button]").waitFor();
   await page.getByRole("button", { name: /^跳到/ }).first().click(); await box(page).waitFor();
   await page.keyboard.press("Escape"); await closed(page);
   assert.equal(await page.evaluate(() => document.activeElement?.textContent?.includes("跳到")), true, "focus returns to the button that opened it");

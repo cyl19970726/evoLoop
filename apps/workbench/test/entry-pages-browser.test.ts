@@ -44,7 +44,7 @@ test("login, project list and settings pages use the new layout and keep their b
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); t.after(() => server.close());
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     const browser = await chromium.launch({ headless: true,
-      executablePath: process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE }); t.after(() => browser.close());
+      executablePath: (process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined) }); t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -62,7 +62,7 @@ test("login, project list and settings pages use the new layout and keep their b
 
     await page.getByRole("heading", { name: "你的项目" }).waitFor();
     const list = page.getByRole("list", { name: "项目" });
-    await list.getByRole("link", { name: /入口回归项目/ }).waitFor();
+    await list.getByRole("link", { name: /入口回归项目/ }).and(list.locator(".project-item")).waitFor();
     assert.match(await list.innerText(), /建立于/);
     assert.doesNotMatch(await list.innerText(), /本机/, "a project is not assumed to be on this machine");
     await page.getByText("有 1 个授权项目尚未创建或暂不可读取").waitFor();
@@ -75,8 +75,8 @@ test("login, project list and settings pages use the new layout and keep their b
     assert.equal(await noOverflow(), true);
     if (shots) await page.screenshot({ path: `${shots}/projects-1440.png` });
 
-    await list.getByRole("link", { name: /入口回归项目/ }).click();
-    await page.waitForURL(new RegExp(`/p/${projectId}/work`));
+    await list.getByRole("link", { name: /入口回归项目/ }).and(list.locator(".project-item")).click();
+    await page.waitForURL(new RegExp(`/p/${projectId}/overview`)); // a project opens on 今天 (DEC-057)
     await go(`/p/${projectId}/settings`);
     await page.getByRole("heading", { name: "项目设置" }).waitFor();
     const projectFacts = page.getByRole("region", { name: "当前项目" });
@@ -90,8 +90,9 @@ test("login, project list and settings pages use the new layout and keep their b
       columns: getComputedStyle(el).gridTemplateColumns, gap: getComputedStyle(el).columnGap }));
     assert.ok(factRow.columns.startsWith("160px ") && factRow.gap === "16px", `settings fact row: ${JSON.stringify(factRow)}`);
     const access = page.getByRole("region", { name: "当前登录身份" });
-    assert.match(await access.innerText(), /zhang-reviewer[\s\S]*人[\s\S]*读取项目[\s\S]*提交业务变更[\s\S]*审阅与复核/);
-    assert.equal(await page.getByRole("list", { name: "各类记录的入口" }).getByRole("link").count(), 5);
+    assert.match(await access.innerText(), /zhang-reviewer[\s\S]*人[\s\S]*可用权限[\s\S]*任务[\s\S]*文档[\s\S]*Session[\s\S]*项目管理/);
+    // 工作记录, 知识空间, 团队与智能体, 结果未知的操作; 仓库规范 is a section of this page now (Task 34f2a392).
+    assert.equal(await page.getByRole("list", { name: "各类记录的入口" }).getByRole("link").count(), 4);
     if (shots) await page.screenshot({ path: `${shots}/settings-1440.png` });
 
     await go(`/p/${projectId}/operations`);

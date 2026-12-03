@@ -7,6 +7,7 @@ import { Plus } from "lucide-react";
 import { hasDecisionAuthority } from "@evoloop/contracts";
 import { Button, cn } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
+import { useDuties } from "../../shared/duties";
 import { currentPath, onNavigate, pushQuietly, replaceQuietly } from "../../shared/navigation";
 import { taskListKeys, taskTabHref, type TaskSection } from "../../shared/taskNavigation";
 import { ContextPanelContent, useContextPanel } from "../../shared/ui/ContextPanel";
@@ -17,6 +18,10 @@ import { TaskFacts } from "./TaskFacts";
 import { TaskPage } from "./TaskPage";
 import { TaskRail } from "./TaskRail";
 import { TaskTable } from "./TaskTable";
+import { useTaskMilestones } from "./taskMilestones";
+import { MilestoneFilterLine, type MilestoneFilter } from "./MilestoneFilterLine";
+import { filterMilestoneName, useStageProjection } from "../stages";
+import { useStages } from "./journeyRead";
 import {
   isMyCurrentWork, narrowLayoutKey, readNarrowLayout, taskListParams, taskListRoute, taskListView, taskRoute, type NarrowTaskLayout, type TaskListView,
 } from "./taskExperience";
@@ -83,6 +88,10 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
   const narrow = !useMediaQuery("(min-width: 760px)");
   const layout = React.useSyncExternalStore(subscribeLayout, currentLayout, () => "list" as const);
   const stacked = table && narrow && layout === "list";
+  // A phone offers 任务视图's own 列表/表格 choice; choosing 表格 there means the reader asked for the table on
+  // purpose, so the table's own container-width tiers (for the desktop case: the facts panel squeezing the
+  // centre, where there is no such choice to honour) must not override it back to the compact list.
+  const wideChosen = table && narrow && layout === "table";
   const list = useTaskList(projectId, view, principal.actorId, active, { projectionsFor: table ? "filtered" : "none", extraIds: view.selected ? [view.selected] : [] });
   /** `push`: the change adds a history entry, so Back returns to the list as it was (a phase chosen from the header). */
   const setView = (patch: Partial<TaskListView>, options: { push?: boolean } = {}) => {
@@ -101,9 +110,13 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
   const fallback = mine.find(item => list.visible.some(task => task.id === item.taskId))?.taskId ?? list.visible[0]?.id ?? "";
   const selected = table ? view.selected || fallback : taskId;
   React.useEffect(() => {
-    if (table && active && !view.selected && fallback) setView({ selected: fallback });
+    // Waits for the list's own read AND the open-work index (`mine` always draws from the index, even in 全部, where
+    // `list.loading` alone only tracks the paged read) to settle first: committing a fallback before both are in can
+    // lock in "the first visible task" instead of "my current work" depending on which read lands first (task
+    // 9e45cd20's D3, tasks-1024's non-deterministic screenshot).
+    if (table && active && !list.loading && !list.index.loading && !view.selected && fallback) setView({ selected: fallback });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [table, active, view.selected, fallback]);
+  }, [table, active, list.loading, list.index.loading, view.selected, fallback]);
   React.useEffect(() => {
     if (!table || !active) return;
     const route = taskListRoute(projectId, view);
@@ -118,13 +131,27 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
     return tab ? `${route}${route.includes("?") ? "&" : "?"}tab=${tab}` : route;
   };
   const tableHref = taskListRoute(projectId, { ...view, selected: selected ?? "" });
+  // The milestone the list is narrowed to, named as the 里程碑 table on 今天 names it: the short name, else the first line of its text (the
+  // stage records); before those are read, the name a listed Task carries.
+  const named = active && !!view.milestone && view.milestone !== "none";
+  const projection = useStageProjection(projectId, named);
+  const stageRecords = useStages(projectId, named);
+  const milestone: MilestoneFilter | null = !view.milestone || view.filter !== "open" ? null : {
+    outside: view.milestone === "none", onClear: () => setView({ milestone: "" }, { push: true }),
+    name: view.milestone === "none" ? "" : filterMilestoneName(projection.data?.stages.find(stage => stage.id === view.milestone),
+      stageRecords.data?.find(stage => stage.id === view.milestone)?.deliverable, !!stageRecords.data,
+      Object.values(list.projections).find(item => item.stage?.stageId === view.milestone)?.stage?.shortName),
+  };
+  // The rail's rows say their milestone's due date and their duty; the filter lists the milestones. Both are shared reads, made only while this page is on screen.
+  const milestones = useTaskMilestones(projectId, active);
+  const duties = useDuties(projectId, active);
   const detailHref = selected ? linkFor(selected) : null;
   const tabLink = (id: string) => (tab: TaskSection) => taskId === id && active
     ? taskTabHref(currentPath(), projectId, id, tab, principal.actorId) : linkFor(id, tab);
+  // 新建任务 is the one primary action of this section, in the page's own header (both the list and a task's own
+  // page have one): the rail no longer repeats it (design drawing WorkE, task 4f6c948f).
   const rail = <ContextRailContent><div data-ui="">
-    {/* The list page has 新建任务 as its one primary action in the header; the rail offers it only on a task's own page, which has none (docs/frontend/pages/tasks.md). */}
-    {taskId && <a href={href(projectId, "create-task")} className="mb-1 flex items-center gap-1.5 rounded-md px-3 py-2 text-label font-medium text-text-secondary no-underline outline-none hover:bg-field/60 hover:text-foreground focus-visible:shadow-[var(--focus-ring)]"><Plus size={15} aria-hidden="true" />新建任务</a>}
-    <TaskRail list={list} view={view} onView={setView} selectedId={selected || null} linkFor={id => linkFor(id)} /></div></ContextRailContent>;
+    <TaskRail list={list} view={view} onView={setView} selectedId={selected || null} linkFor={id => linkFor(id)} milestone={milestone} milestones={milestones} duties={duties} actorId={principal.actorId} /></div></ContextRailContent>;
   if (taskId) return <>
     {rail}
     <TaskPage context={context} token={context.token} projectId={projectId} id={taskId} selectedRevision={selectedRevision} refresh={refresh}
@@ -139,10 +166,12 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
         <ViewSwitch detailHref={detailHref} tableHref={tableHref} current="table" narrow={narrow} layout={layout} />
         <span className="flex-1" />
         {panel && selected && <Button size="compact" className="min-[1100px]:hidden" onClick={() => panel.setOpen(true)}>所选任务信息</Button>}
-        <Button asChild variant="primary" size="compact"><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
+        <Button asChild variant="primary"><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
       </header>
       <p className="text-label text-text-secondary">批量核对任务的进展、承接与成果。选中一行，右栏显示它的状态、承接、文档与交付；需要推进或调整时，先与相关智能体沟通，再回到这里读回。</p>
-      <TaskTable projectId={projectId} list={list} view={view} selectedId={selected || null} onSelect={id => setView({ selected: id })} onPhase={phase => setView({ phase, ...phase ? { filter: "open" } : {} }, { push: true })} linkFor={linkFor} stacked={stacked} actorId={principal.actorId} />
+      {/* The one place the filter line is said on this page: the rail has the filter's control, not a second line (one status for a screen reader). */}
+      {milestone && <MilestoneFilterLine filter={milestone} />}
+      <TaskTable projectId={projectId} list={list} view={view} selectedId={selected || null} onSelect={id => setView({ selected: id })} onPhase={phase => setView({ phase, ...phase ? { filter: "open" } : {} }, { push: true })} linkFor={linkFor} dueOf={milestones.dueOf} stacked={stacked} wideChosen={wideChosen} actorId={principal.actorId} />
     </div>
     {selected && <ContextPanelContent><TaskFacts key={selected} context={context} taskId={selected} heading linkForTab={tabLink(selected)}
       outsideFilter={!list.loading && !list.visible.some(task => task.id === selected)}

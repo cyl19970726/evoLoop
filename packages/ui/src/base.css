@@ -27,7 +27,10 @@
   }
 
   /* The body paints its own background as well as the canvas, as it did under the old sheets. */
+  /* Interface text is 14px (the drawings' base size: rail rows, lists, tables, the right column); reading text (Markdown, documents, an agent's
+     reply) and the composer set 16px (text-body) themselves. The root font size stays the browser's, so every rem measure keeps its size. */
   body {
+    font-size: var(--font-small);
     background: var(--background);
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
@@ -67,7 +70,9 @@
      keyboard is, drawn inward so a scroll container never clips it. Inline text links keep it outside the text. */
   :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   a:focus-visible { outline-offset: 2px; }
-  ::selection { background-color: var(--accent-soft); }
+  /* The text colour is set too: a selection inside a light surface on the dark theme (the person's own message bubble) would otherwise
+     keep its dark text on the dark selection fill. */
+  ::selection { background-color: var(--accent-soft); color: var(--text); }
 
   @media (prefers-reduced-motion: reduce) {
     *,

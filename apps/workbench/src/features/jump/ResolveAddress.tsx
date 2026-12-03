@@ -36,7 +36,7 @@ function NotFoundObject({ projectId, what, reason, text, matches, list }: {
     </div>
   </div>;
 }
-const listLabels = { work: "回到任务列表", documents: "回到文档列表", sessions: "回到智能体", journey: "回到目标与阶段", schedules: "回到日程" } as const;
+const listLabels = { work: "回到任务列表", documents: "回到文档列表", sessions: "回到智能体", journey: "回到目标与里程碑", schedules: "回到日程" } as const;
 
 /** A task, document, agent, stage or schedule address whose id is written short. `active` is false for a page kept in the background: it looks nothing up. */
 export function ResolveAddress({ token, projectId, short, active }: { token: string; projectId: string; short: ShortAddress; active: boolean }) {

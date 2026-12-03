@@ -17,7 +17,10 @@ export const dispatches = {
 
 const capability = { available: true, reason: null };
 const unavailable = { available: false, reason: "当前不可用" };
-const observedRole = key => ({ ...roles[key], state: "active" });
+// The same standing as the role records (team.mjs): 独立验收 and 体验设计 are on trial.
+const observedRole = key => ({ ...roles[key], state: key === "verify" || key === "design" ? "trial" : "active" });
+// FIXTURE_TWO_DUTIES=1: 前端实现 also holds 文档整理, so the agent page has two duties whose materials it lists (inventory B30). Off, nothing changes.
+const extraDuties = name => process.env.FIXTURE_TWO_DUTIES === "1" && name === "dev" ? [observedRole("docs")] : [];
 
 // Three kinds of agent for the right column: 前端实现 runs a Task, 文档整理 is idle with two Tasks in its line, 设计走查 is idle.
 const currentTaskOf = {
@@ -39,14 +42,18 @@ export function observedSession(name) {
       membership: "current", tenure: name === "lead" || name === "verify" ? "resident" : "temporary", actorId, reason: "建立智能体", updatedAt: ago(60 * 24 * 5) },
     identity: { projectId, target: { kind: "owned", sessionId: a.sessionId }, version: 1, color: a.color, mark: a.mark,
       actorId, reason: "建立时选定", updatedAt: ago(60 * 24 * 5) },
-    kind: "owned", roles: [observedRole(a.role)], membership: "current", membershipReason: "verified", runtime: { provider: "codex", model: "gpt-6-sol" }, runtimeState: "ready",
-    busy: a.busy, currentTask: task ? observedTask(task) : null,
+    kind: "owned", roles: [observedRole(a.role), ...extraDuties(name)], membership: "current", membershipReason: "verified", runtime: { provider: "codex", model: "gpt-6-sol" }, runtimeState: "ready",
+    // 设计走查 asked the reader a question that is still open: the one agent that 等你.
+    busy: a.busy, awaitingReader: name === "design", currentTask: task ? observedTask(task) : null,
     latestBusinessRun: name === "dev" ? { id: runIdOf(tasks.t2), taskId: tasks.t2.id, state: "running", updatedAt: ago(3),
       source: { kind: "run", id: runIdOf(tasks.t2), revision: null, evidence: "project-record", href: "" },
       ...(process.env.FIXTURE_HEADER_DISPATCH ? { dispatch: dispatches[process.env.FIXTURE_HEADER_DISPATCH] ?? null } : {}) } : null,
     lastProgressAt: ago(name === "dev" ? 3 : name === "verify" ? 12 : 60 * 5),
+    // ordinaryExecution as a configured service sends it (apps/coordinator/src/session-messages/execution-capability.ts), in its own words.
     capabilities: { observe: capability, send: { ...capability, mode: "owned-conversation" }, open: { ...unavailable, ref: null },
-      interrupt: unavailable, close: unavailable },
+      interrupt: unavailable, close: unavailable,
+      ordinaryExecution: { state: "unverified", reasonCode: "NATIVE_EXECUTION_UNVERIFIED",
+        reason: "配置准入已核对；执行前仍需核对原生完整执行配置、Task 答复顺序与持久占用。保存消息不保证回复。", observedAt: ago(1) } },
     source: { kind: "session", id: a.sessionId, revision: null, evidence: "project-record", href: "" }, metadata,
   };
 }
@@ -173,9 +180,20 @@ export function timeline(name) {
       assistant("answer-url", "参考：https://example.com/docs/chat-panel?tab=long#section 和 https://github.com/cyl19970726/evoLoop/pull/516，详见 www.example.org。\n\n```sh\nnpm run build && npm run test:unit\n```", 7, "turn-3"),
       { ...assistant("answer-long", longReply.slice(0, longReply.indexOf("const c = comp") + "const c = comp".length), 5, "turn-4"), truncated: true });
   }
-  return { sessionKey: key, sessionTitle: agents[name].title, entries, pending: [], turns: process.env.FIXTURE_ROUND_SOURCES ? sourceRounds.filter(item => item.kind === "message" && item.role === "input").map(item => ({ id: item.turnId, state: "completed", startedAt: item.occurredAt, completedAt: item.occurredAt, origin: item.origin })) : [], nextCursor: null, messagesCursor: null,
+  // FIXTURE_ACTIVE_ROUND=1: a round still in progress (the drawing AgentE): a message, two files read, the reply so far between them in time, and a
+  // change still running. The page shows the reply first and the activity card under it, open; the right column lists the files read.
+  const activeRound = name === "dev" && process.env.FIXTURE_ACTIVE_ROUND === "1";
+  if (activeRound) entries.push(
+    message("m3", "把导航分区那一步做了：外层栏改成今天、工作、团队。", 6),
+    { ...tool("tool-read-1", "Read file", "Read file docs/frontend/core-layout-design.md", 5, "turn-5"), nativeKind: null },
+    assistant("answer-active", "收到。我先读设计说明和导航表，改完给你看改前改后的截图。", 4.5, "turn-5"),
+    { ...tool("tool-read-2", "Read file", "Read file apps/workbench/src/app/shell/spaces.ts", 4, "turn-5"), nativeKind: null },
+    { ...tool("tool-change", "File change", "Changed apps/workbench/src/app/shell/spaces.ts", 3, "turn-5", "running"), nativeKind: "fileChange", freshness: "live", durationMs: null });
+  const activeTurn = { id: "turn-5", state: "running", startedAt: at(6), completedAt: null,
+    origin: { kind: "message", id: "m3", taskId: null, taskRevisionId: null, initiatingActorId: actorId } };
+  return { sessionKey: key, sessionTitle: agents[name].title, entries, pending: [], turns: process.env.FIXTURE_ROUND_SOURCES ? sourceRounds.filter(item => item.kind === "message" && item.role === "input").map(item => ({ id: item.turnId, state: "completed", startedAt: item.occurredAt, completedAt: item.occurredAt, origin: item.origin })) : activeRound ? [activeTurn] : [], nextCursor: null, messagesCursor: null,
     observedAt: ago(1), partial: false, limitations: [], unsupportedKinds: [],
-    live: { cursor: "3", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null },
+    live: { cursor: "3", resetRequired: false, entries: [], turns: activeRound ? [activeTurn] : [], freshness: "live", limitations: [], activeTurnId: activeRound ? "turn-5" : null },
     capabilities: { history: true, live: true, originalToolDetail: false, reason: null } };
 }
 
