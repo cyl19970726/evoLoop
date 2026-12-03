@@ -556,9 +556,14 @@ test("知识空间 writes: request bodies, conflicts, unknown results by the ori
     assert.match(text, /这个项目还没有配置外置知识后端/);
     assert.doesNotMatch(text, /可以重试|上次读回|。。/);
     assert.equal(await unconfiguredRail.getByRole("region", { name: "知识目录" }).getByRole("button", { name: "重试", exact: true }).count(), 0);
-    // 提出候选 says at the entry that nothing can be proposed now, instead of failing later at the form's source field.
-    await unconfigured.locator("main").getByText("知识后端未配置，暂时不能提出", { exact: true }).waitFor();
-    assert.equal(await unconfigured.locator("main").getByRole("button", { name: "提出候选" }).isDisabled(), true);
+    // 提出候选 says, at the entry, that nothing can be proposed now (so it fails there, not later at the form's
+    // source field) — in its title and aria-describedby, not a second visible copy of 知识服务与读取范围's own
+    // "知识后端未配置" line (the header used to carry both, crowding it and wrapping 提出候选 alone at 390px).
+    const proposeButton = unconfigured.locator("main").getByRole("button", { name: "提出候选" });
+    assert.equal(await proposeButton.isDisabled(), true);
+    assert.equal(await proposeButton.getAttribute("title"), "知识后端未配置，暂时不能提出");
+    assert.equal(await proposeButton.getAttribute("aria-describedby"), "knowledge-service-title");
+    assert.equal(await unconfigured.locator("main").getByText("知识后端未配置", { exact: true }).count(), 1, "said once, not repeated in the header");
     if (shots) await unconfigured.screenshot({ path: `${shots}/knowledge-unconfigured-1440.png` });
     // Task 306bdd7a: the service's setting is read once, and the three reads that could only be refused are not sent at all: no 409, no console error.
     const sentUnconfigured = state.reads.slice(readsBefore);

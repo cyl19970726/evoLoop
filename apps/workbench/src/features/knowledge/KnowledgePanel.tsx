@@ -257,7 +257,7 @@ export function KnowledgePanel({ context }: { context: MutationContext; refresh:
         : availability;
   const facts = (service.capabilities ?? index.capabilities.data);
   const serviceBlock = <section aria-label="知识服务与读取范围" className={cn("flex flex-col gap-1 rounded-lg px-4 py-3", availability.fullRead && service.standing !== "stale" ? "bg-muted" : "bg-warning-soft")}>
-    <p className="flex flex-wrap items-center gap-x-2 text-small font-semibold text-foreground">{serviceLine.title}
+    <p id="knowledge-service-title" className="flex flex-wrap items-center gap-x-2 text-small font-semibold text-foreground">{serviceLine.title}
       {service.standing === "checking" ? <RefreshingIndicator label="正在核对" /> : observed > 0 && <span className="text-caption font-normal text-muted-foreground">{service.standing === "stale" ? "上次读于" : "读于"} {new Date(observed).toLocaleTimeString("zh-CN", { hour12: false })}</span>}</p>
     <p className="text-label text-text-secondary">{serviceLine.detail}</p>
     {facts && <details className="text-caption text-muted-foreground">
@@ -311,10 +311,12 @@ export function KnowledgePanel({ context }: { context: MutationContext; refresh:
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="ghost" size="compact" onClick={reread}>重新读取</Button>
         <Button asChild variant="ghost" size="compact"><a href={href(projectId, "evaluations")}>评价</a></Button>
-        {entry.shown && <>
-          {entry.reason && <span id="knowledge-propose-reason" className="text-caption text-muted-foreground">{entry.reason}</span>}
-          <Button variant="primary" size="compact" disabled={entry.disabled} aria-describedby={entry.reason ? "knowledge-propose-reason" : undefined} onClick={startNew}>{entry.label}</Button>
-        </>}
+        {/* entry.reason says why (notConfigured is its only case) in the same words 知识服务与读取范围 already
+            gives below in full — repeating it here as a fourth header item crowded the row and, at 390px,
+            wrapped 提出候选 onto its own line. aria-describedby still reaches that explanation, just not a
+            second copy of it. */}
+        {entry.shown && <Button variant="primary" size="compact" disabled={entry.disabled} title={entry.reason ?? undefined}
+          aria-describedby={entry.reason ? "knowledge-service-title" : undefined} onClick={startNew}>{entry.label}</Button>}
       </div>
     </header>
     {serviceBlock}

@@ -36,6 +36,14 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
       else if (path === `${root}/runtime/provider-holds`) value = { items: holds, observedAtUtc: stamp };
       else if (path === `${root}/impacts`) value = [];
       else if (path === `${root}/work-management/index`) value = { items: [], nextCursor: null, total: 0, counts: {}, changeSequence: 1, observedAt: stamp, partial: false };
+      // 今天's own 里程碑 card (ProjectContext.tsx → MilestoneBoard) reads this through react-query with its default
+      // retry (shouldRetry: up to 2 attempts, exponential backoff) — the generic `{items:[],nextCursor:null}` fallback
+      // below has no `stages` array, so stagesRead.ts's useStageProjection threw on every attempt and the card sat on
+      // "正在读取里程碑…" for however long that retry cycle happened to still be running, a few seconds of its own —
+      // independent of every wait this test does. That is what made today-runtime-1440.png unstable: whether the
+      // screenshot landed before or after the retries gave up was a race, not a size this test ever chose. A
+      // well-formed (if empty) answer here resolves on the first try, so the card's height is settled immediately.
+      else if (path === `${root}/stages/milestones`) value = { asOf: stamp, today: "2026-11-22", timeZone: "Asia/Shanghai", stages: [], tasksNoStage: { unowned: 0, declared: 0 }, currentStageId: null, currentNote: null };
       else for (const [id, name] of Object.entries(names)) {
         if (path === `${root}/session-work/owned:${id}/profile`) value = { projectId, target: { kind: "owned", sessionId: id }, version: 1, displayName: name, purpose: null, membership: "current", tenure: "resident", actorId: "lead", reason: "fixture", updatedAt: stamp };
         if (path === `${root}/session-work/owned:${id}`) value = { session: { key: `owned:${id}`, title: name, target: { kind: "owned", sessionId: id }, profile: { displayName: name }, kind: "owned", roles: [], aliases: [], membership: "current", membershipReason: "fixture", runtimeState: "ready", busy: false, currentTask: null, latestBusinessRun: null, lastProgressAt: null, identity: null, capabilities: { observe: cap, send: { ...cap, mode: "owned-conversation" }, open: { ...cap, ref: null }, interrupt: cap, close: cap }, source: {}, metadata: { limitations: [] } }, metadata: { limitations: [] } };
@@ -64,7 +72,31 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
     await page.getByRole("button", { name: "进入", exact: true }).click();
   };
   const line = (page: Awaited<ReturnType<typeof browser.newPage>>) => page.locator("[data-provider-hold-line]");
-  const shot = async (page: Awaited<ReturnType<typeof browser.newPage>>, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
+  // The hold bar lives in the shell, outside the page's own Suspense boundary (App.tsx) — its text can be ready
+  // (waited for above) while the routed page's own lazy chunk is still showing "正在打开页面…" under it, caught
+  // mid-load especially at 900px. Wait for that fallback to clear too, not just the bar, before any screenshot.
+  const settled = (page: Awaited<ReturnType<typeof browser.newPage>>) => page.waitForFunction(() => !document.body.textContent?.includes("正在打开页面"));
+  // An address naming a row (`#waiting-runtime`) scrolls it into view once (WaitingList.tsx), as soon as 等你处理的's
+  // own six reads settle — but how far that one scroll reaches depends on how much of the rest of 今天 (里程碑,
+  // 当前工作, …, each its own independent read against this same fixture server) has rendered under it so far,
+  // which is its own race the app never revisits once scrolled. Settling 等你处理的 does not settle that race —
+  // measured directly: the row's position was already different, and already stable, within a few ms of
+  // settling, on different runs (76px once, 158px three times). Asking for the same scroll again once the page
+  // has actually finished loading is this test's own business, same as freezing the clock or killing animations
+  // above — not a product behavior this screenshot is testing.
+  const scrollWaitingRowIntoView = async (page: Awaited<ReturnType<typeof browser.newPage>>) => {
+    await page.waitForFunction(() => !document.body.textContent?.includes("正在读取里程碑"));
+    await page.evaluate(() => { delete (window as unknown as { __lastScrollHeight?: number }).__lastScrollHeight; });
+    await page.waitForFunction(() => {
+      const w = window as unknown as { __lastScrollHeight?: number };
+      const current = document.documentElement.scrollHeight;
+      if (w.__lastScrollHeight === current) return true;
+      w.__lastScrollHeight = current;
+      return false;
+    });
+    await page.locator("#waiting-runtime").evaluate(el => el.scrollIntoView({ block: "start" }));
+  };
+  const shot = async (page: Awaited<ReturnType<typeof browser.newPage>>, name: string) => { await settled(page); if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
   for (const width of [1440, 900]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
@@ -105,6 +137,13 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
     const holdRow = page.locator("[data-today-block=waiting] [data-waiting-row=runtime]").first();
     const rows = holdRow.locator('ul[aria-label="受影响的智能体"] > li');
     await rows.first().waitFor();
+    // The runtime row itself only needs the hold read, one of six 等你处理的 reads the list waits on together
+    // before it calls itself settled (data-waiting-settled, from total.settled in WaitingList.tsx) — the other
+    // five are independent fetches against this same fixture server with no fixed order between them. The
+    // scroll-to-row effect below waits for that same `settled`, so without this the previous line's wait can
+    // already be satisfied while that one is still pending by anywhere from zero to a few of its own fetches'
+    // worth of real local-server round trips — not a fixed number of frames.
+    await page.locator('[data-today-block="waiting"][data-waiting-settled="true"]').waitFor();
     assert.equal(new URL(page.url()).hash, "#waiting-runtime");
     assert.equal(await rows.count(), 2, "the list has as many rows as the line says");
     assert.match(await rows.first().innerText(), /统筹 Leader/);
@@ -114,6 +153,7 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
     assert.match(await emptyLine.innerText(), /待我决定.*待我验收.*等我使用的交付.*依据变化.*用量与上下文告警/);
     assert.doesNotMatch(await emptyLine.innerText(), /只有你能办的运行问题/, "the kind with content is not folded");
     assert.equal(await page.locator("[data-today-block=waiting] [data-waiting-row]").first().getAttribute("data-waiting-row"), "runtime", "the runtime problem is first");
+    await scrollWaitingRowIntoView(page);
     await shot(page, `today-runtime-${width}`);
 
     // One affected agent: the link goes straight to it; on its own page the line is red, on another agent's page it stays neutral.

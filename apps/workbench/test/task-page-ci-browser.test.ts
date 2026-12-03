@@ -83,6 +83,14 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   const documents = facts.getByRole("region", { name: "关联文档" });
   assert.ok(await documents.locator(".tone-tile").count() >= 3, "each related document has its tile");
 
+  // 任务表格中档收起"创建时间"列后 (COLUMN_FLOOR/MEDIUM_HEADERS, TaskTable.tsx) that date is only explicit here, in
+  // 历史's own 修订时间线 section (TaskHistoryTab.tsx) — the first revision (version 1, rows sorted ascending) is
+  // when the task was created, now said in words next to the section's own count, not left for a reader to infer
+  // from "第 1 版" alone.
+  await main.getByRole("tab", { name: /^历史/ }).click();
+  await main.getByRole("heading", { name: "修订时间线" }).waitFor();
+  assert.match(await main.locator("h2", { hasText: "修订时间线" }).locator("xpath=following-sibling::span[1]").innerText(), /^\d+ 个修订 · 创建于 /);
+
   // (b) another phase: 返工 is back on 进行
   main = await open(nowTasks.a);
   await page.waitForFunction(() => document.querySelector("[data-task-steps]")?.getAttribute("data-task-steps") === "1");
@@ -161,6 +169,18 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   await page.getByRole("alert").getByText("任务读取失败").waitFor();
   assert.match(await page.getByRole("alert").innerText(), /任务记录没读到/);
   await page.unroute(`**/api/projects/${projectId}/tasks/${tasks.t3.id}`, malformed);
+
+  // (f) 关联文档's own per-document read (TaskFacts.tsx's DocumentFacts) comes back 200 but is not the document
+  // asked for: said as 没读到 (same reasoning as (e)), not left on "正在读取…" forever — there was nothing here to
+  // catch that shape before (task-completion-boundary-browser.test.ts's own fixture hit this the same way).
+  const { docs } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const malformedDocument = (route: import("playwright-core").Route) => route.fulfill({ status: 200, json: { items: [], nextCursor: null } });
+  await page.route(`**/api/projects/${projectId}/documents/${docs.taskBody.id}`, malformedDocument);
+  main = await open(tasks.t1);
+  const contentRow = side(tasks.t1.id).getByRole("group", { name: "主正文" });
+  await contentRow.getByText("文档名称暂不可读").waitFor();
+  assert.doesNotMatch(await contentRow.innerText(), /正在读取/);
+  await page.unroute(`**/api/projects/${projectId}/documents/${docs.taskBody.id}`, malformedDocument);
 
   assert.deepEqual(errors, []);
 });

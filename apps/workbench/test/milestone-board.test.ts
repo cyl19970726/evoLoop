@@ -37,6 +37,18 @@ test("a row: the due date as MM-DD, the days left, the open Tasks and a bar agai
   assert.match(shareLabel(main[0]!, main), /最多的一个里程碑有 26 项；不表示进度/);
 });
 
+test("a due date keeps MM-DD for this year, and its own year once it is not — the same rule localMinute uses, not read as this coming January", () => {
+  const nextYear = projection([stage("this-year", { dueOn: "2026-12-20" }), stage("next-year", { dueOn: "2027-01-28" })]);
+  const { main } = boardRows(nextYear);
+  assert.deepEqual(main.map(row => row.date.text), ["12-20", "2027-01-28"]);
+  // The title (the hover, and a phone's only way to see the full date) is always the plain ISO day, year included,
+  // whichever text is shown.
+  assert.deepEqual(main.map(row => row.date.title), ["2026-12-20", "2027-01-28"]);
+  // A due date in the PAST year (an overdue milestone never reviewed) gets the same treatment, not just a future one.
+  const lastYear = projection([stage("overdue-last-year", { dueOn: "2025-12-30", status: "overdue_awaiting_review", statusLabel: "已到期待回看" })]);
+  assert.equal(boardRows(lastYear).main[0]!.date.text, "2025-12-30");
+});
+
 test("a milestone with no open Task keeps its row and says 没人在推; with no Tasks anywhere no bar is drawn (never 0/0)", () => {
   const { main } = boardRows(five);
   assert.deepEqual(main.filter(row => row.nobody).map(row => row.id), ["c"]);
@@ -76,7 +88,9 @@ test("the time axis: today at the left end, each dated milestone at its day, the
   // The current date comes right after today's word, before the dates around it.
   const crowded = projection([stage("p", { dueOn: "2026-12-08" }), stage("q", { dueOn: "2026-12-09" }), stage("r", { dueOn: "2027-01-28" })], { currentStageId: "q" });
   const marks = milestoneAxis(crowded, boardRows(crowded).main)!.marks;
-  assert.deepEqual(marks.map(mark => [mark.label, !!mark.hideLabel]), [["12-08", true], ["12-09", false], ["01-28", false]], "the current date wins over its neighbour");
+  // r is due the next year: its label keeps "2027-" (milestonePresentation.ts's date.text, the same year-only-
+  // when-not-this-one's rule settings/versionPresentation.ts's localMinute uses), not "01-28" read as this January.
+  assert.deepEqual(marks.map(mark => [mark.label, !!mark.hideLabel]), [["12-08", true], ["12-09", false], ["2027-01-28", false]], "the current date wins over its neighbour");
 });
 
 /** The centres of the labels an axis writes, in percent of its length: today's word and every date not hidden. */

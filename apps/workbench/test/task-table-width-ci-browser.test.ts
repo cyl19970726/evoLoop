@@ -81,6 +81,22 @@ test("the task table never overflows a column into its neighbour, never drops un
     }
     const overflowing = await table.locator("tbody td").evaluateAll(tds => tds.filter(td => td.scrollWidth > td.clientWidth + 1).map(td => td.textContent?.slice(0, 40)));
     assert.deepEqual(overflowing, [], `${label}: no cell's content overflows into the next column`);
+    // 最近进展's own text is one of a dozen short fixed phrases (progressKindLabel); wrapped at the wrong width it
+    // used to leave just its last character alone on a second line. text-wrap:balance (TaskTable.tsx) fixes it,
+    // checked here by literally counting how many characters share the last line's own top position.
+    const orphans = await table.locator('[data-progress-cell] > span:first-child').evaluateAll(spans => spans.map(span => {
+      const text = span.textContent ?? ""; const node = span.firstChild; if (!node || text.length < 2) return 0;
+      const tops: number[] = [];
+      for (let i = 0; i < text.length; i++) {
+        const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + 1);
+        tops.push(Math.round(r.getClientRects()[0]?.top ?? -1));
+      }
+      if (tops[0] === tops[tops.length - 1]) return 0; // one line: nothing wrapped, so no orphan to check
+      const lastTop = tops[tops.length - 1];
+      let count = 0; for (let i = tops.length - 1; i >= 0 && tops[i] === lastTop; i--) count++;
+      return count;
+    }));
+    for (const [index, count] of orphans.entries()) assert.ok(count !== 1, `${label}: 最近进展 row ${index} wraps to a single orphan character on its last line`);
     const rowHeights = await table.locator("tbody tr[data-task-row]").evaluateAll(trs => trs.map(tr => tr.getBoundingClientRect().height));
     const rowCap = label === "1440, facts closed" ? MAX_ROW_HEIGHT_1440_CLOSED : MAX_ROW_HEIGHT;
     for (const height of rowHeights) assert.ok(height <= rowCap, `${label}: a row is ${height.toFixed(1)}px, over the ${rowCap}px cap`);

@@ -17,7 +17,11 @@ const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
 const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const ago = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+// Fixed, not Date.now(): every relative-time read ("已 X 分钟", overdue, 下次触发) is computed against this one
+// moment regardless of when the test actually runs, so two runs' screenshots are byte-identical (they used to
+// differ by however much real wall-clock time passed between runs — a known, accepted gap, now closed).
+const stamp = "2026-11-22T00:00:00.000Z";
+const ago = (minutes: number) => new Date(Date.parse(stamp) - minutes * 60000).toISOString();
 const ahead = (minutes: number) => ago(-minutes);
 
 test("例行健康: one read, what needs a look first, stopped folded, a row opens the detail and Back returns, a failed read keeps the rest", { skip }, async t => {
@@ -34,9 +38,8 @@ test("例行健康: one read, what needs a look first, stopped folded, a row ope
     "--disable-threaded-scrolling", "--disable-checker-imaging", "--run-all-compositor-stages-before-draw", "--num-raster-threads=1"];
   const browser = await chromium.launch({ headless: true, args: rasterFlags, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   if (shots) mkdirSync(shots, { recursive: true });
-  // One frozen moment for every page this test opens, close to when the fixture's own `ago`/`ahead` calls below ran,
-  // so a relative-time read ("已 X 分钟") does not drift between two runs' screenshots.
-  const frozenNow = new Date();
+  // The same fixed moment the fixture's own `ago`/`ahead` calls below used — not just "close to" it, exactly it.
+  const frozenNow = new Date(stamp);
 
   const [template] = spaces.schedules.list();
   const ids = { a: uuid(1), b: uuid(2), c: uuid(3), d: uuid(4), e: uuid(5), f: uuid(6), sample: uuid(7) };
@@ -51,7 +54,7 @@ test("例行健康: one read, what needs a look first, stopped folded, a row ope
   const seriesItem = (n: number, title: string, over: Record<string, unknown>) => ({ ...base, kind: "timed_series", id: uuid(20 + n), title, state: "active", rule: null, repeat: "daily",
     rootTaskId: uuid(30 + n), misfire: null, watermarkUtc: null, nextAtUtc: ahead(60 * 20), lastTaskOpen: false,
     lastTrigger: created(title, "done", uuid(40 + n)), ...over });
-  const health = { projectId, observedAt: new Date().toISOString(), complete: true, items: [
+  const health = { projectId, observedAt: stamp, complete: true, items: [
     { ...base, id: ids.d, title: titles.d, state: "active", nextAtUtc: ahead(60 * 20), overdue: { expectedAtUtc: ago(60 * 4) }, lastTrigger: created("发布窗口检查报告", "done", uuid(50)) },
     { ...base, id: ids.c, title: titles.c, state: "active", nextAtUtc: ahead(60 * 18), consecutiveSkips: 2, lastTaskOpen: true, lastTrigger: skipped },
     { ...base, id: ids.b, title: titles.b, state: "active", nextAtUtc: ahead(60 * 19), lastTaskOpen: true, lastTrigger: created("周报整理 本周", "in_progress", uuid(51)) },
@@ -108,7 +111,24 @@ test("例行健康: one read, what needs a look first, stopped folded, a row ope
     assert.equal(await table.locator("[data-stopped-fold]").evaluate((node: any) => node.open), false, "the stopped fold is closed");
     assert.equal(await table.locator("[data-sample-fold]").evaluate((node: any) => node.open), false);
     assert.equal(await overflow(page), true, `${label}: no horizontal scroll`);
-    if (width < 760) for (const row of await rowsOf(page).all()) assert.ok((await row.boundingBox()).height < 84, `${label}: a row is two lines`);
+    // The name column's own longest content: both 定时任务 titles carry a "（定时任务）" qualifier (171.375px of
+    // text at this size) — the column must stay wide enough that neither one ends in an ellipsis at 1440.
+    if (width === 1440) for (const n of [1, 2]) {
+      const name = table.locator(`[data-routine="${uuid(20 + n)}"]`).locator("a, button").first();
+      const { scrollWidth, clientWidth, text } = await name.evaluate((el: HTMLElement) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, text: el.textContent }));
+      assert.ok(scrollWidth <= clientWidth + 0.5, `${label}: 定时任务 name "${text}" is cut off (${scrollWidth}px of text, ${clientWidth}px shown)`);
+    }
+    // The row's longest line (上次触发, here "跳过：" plus the reason) gets most of the row's own width on
+    // mobile, not squeezed down to share one line with 连续跳过/下次 next to it.
+    if (width < 760) {
+      const row = table.locator(`[data-routine="${ids.c}"]`);
+      const rowWidth = (await row.boundingBox())!.width, lastWidth = (await row.locator('[data-cell="last"]').boundingBox())!.width;
+      assert.ok(lastWidth > rowWidth * 0.85, `${label}: 上次触发 (${lastWidth}px) has most of the row's width (${rowWidth}px), not squeezed`);
+    }
+    // 上次触发 (often the longest text here, e.g. "跳过：" plus the reason) now gets its own full-width line
+    // instead of sharing one with 连续跳过/下次, which never shrank — three lines, not two, but a fixed count:
+    // every row lands in the same ~95px band regardless of which cells it fills in.
+    if (width < 760) for (const row of await rowsOf(page).all()) assert.ok((await row.boundingBox()).height < 110, `${label}: a row is three lines, not stretched further`);
     if (shots) await page.screenshot({ path: `${shots}/routine-health-${width}-${scheme}.png`, fullPage: false });
     if (scheme === "light") {
       // Open the stopped fold, then a row: the detail opens, the schedule is in the address, Back returns to the table.

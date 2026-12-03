@@ -164,6 +164,35 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     await clean(page);
   }
 
+  // A due date in another year than today's keeps its own year (milestonePresentation.ts's date.text, the same
+  // year-only-when-not-this-one's rule as settings/versionPresentation.ts's localMinute) — and the date column
+  // grows to fit it (MilestoneBoard.tsx's grid), so "2027-12-02" (measured ~96px at text-heading) does not run
+  // into the 当前 tag or the name next to it the way a fixed 52px/62px floor did.
+  {
+    const nextYear = (value: Json) => {
+      const v = five(value);
+      return { ...v, stages: v.stages.map((stage: Json) => ({ ...stage, dueOn: stage.dueOn.replace(/^\d{4}/, String(Number(stage.dueOn.slice(0, 4)) + 1)) })) };
+    };
+    for (const [width, height] of [[1440, 900], [1100, 900], [390, 844]] as const) {
+      const page = await overview(width, height, { projection: nextYear });
+      const rows = page.locator(`${board} [data-milestone-row]`);
+      const count = width < 760 ? 3 : 5; // a phone shows 3 before 还有 N 个, same as the main loop above
+      assert.equal(await page.locator(`${board} [data-milestone-row]:visible`).count(), count);
+      for (const row of await page.locator(`${board} [data-milestone-row]:visible`).all()) {
+        const dateSpan = row.locator("span[title]").first();
+        assert.match(await dateSpan.innerText(), /^20\d{2}-\d{2}-\d{2}$/, `${width}: the date keeps its year`);
+        // white-space:nowrap text can render past its own element's box without changing that box's own
+        // getBoundingClientRect (the grid track, not the overflowed text) — a Range measures the glyphs themselves.
+        const dateTextRight = await dateSpan.evaluate(el => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().right; });
+        const nameBox = (await row.locator("[data-milestone-link]").boundingBox())!;
+        assert.ok(dateTextRight <= nameBox.x + 0.5, `${width}: the year-inclusive date (rendered right edge ${dateTextRight.toFixed(1)}) does not run into the name (left edge ${nameBox.x.toFixed(1)})`);
+      }
+      const page_overflow = await overflow(page);
+      assert.equal(page_overflow.over, 0, `${width}: no sideways scroll from the wider date column`);
+      await clean(page);
+    }
+  }
+
   // The count opens the Task list filtered to that milestone: the rows listed are the number clicked (the fixture's own projection and work index).
   {
     const page = await overview(1440, 900);
