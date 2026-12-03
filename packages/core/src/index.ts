@@ -35,7 +35,7 @@ import type { DomainRoute, HostLink } from "@evoloop/contracts/resident-hosts";
 import { applySchedule } from "./scheduling/commands.js";
 import { buildRoutineHealth } from "./scheduling/health.js";
 import type { StaffingBypassCode } from "@evoloop/contracts/staffing";
-import { buildStaffingCheck } from "./staffing/index.js";
+import { buildStaffingCheck, latestBusinessAddition } from "./staffing/index.js";
 import { applyScheduleDispatch } from "./scheduling/dispatch.js";
 import { applyDiscussion } from "./discussions.js";
 import { applyTaskCollaboration, taskAnswerInputBlock } from "./task-collaboration.js";
@@ -1459,7 +1459,11 @@ export class WorkflowService {
   getStaffingCheck(principal: Principal, projectId: string, options: { idleDays?: number; excludeSessionIds?: Iterable<string> } = {}): Promise<import("@evoloop/contracts/staffing").StaffingCheck> {
     return this.read(principal, projectId, async reader => {
       if (!reader.staffing) throw new DomainError("CAPABILITY_UNAVAILABLE", "Staffing reads are not configured");
-      return buildStaffingCheck({ projectId, facts: await reader.staffing.staffingFacts(), now: new Date().toISOString(), ...options });
+      const facts = await reader.staffing.staffingFacts();
+      const excludeSessionIds = new Set(options.excludeSessionIds);
+      const latest = latestBusinessAddition(facts, excludeSessionIds);
+      const reviews = latest ? await reader.staffing.reviewEvidence(latest.sessionId) : [];
+      return buildStaffingCheck({ projectId, facts, now: new Date().toISOString(), ...options, excludeSessionIds }, latest, reviews);
     });
   }
   getScheduleDispatchPolicy(principal: Principal, projectId: string, scheduleId: string) {
