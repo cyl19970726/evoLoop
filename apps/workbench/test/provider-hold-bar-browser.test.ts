@@ -64,7 +64,11 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
     await page.getByRole("button", { name: "进入", exact: true }).click();
   };
   const line = (page: Awaited<ReturnType<typeof browser.newPage>>) => page.locator("[data-provider-hold-line]");
-  const shot = async (page: Awaited<ReturnType<typeof browser.newPage>>, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
+  // The hold bar lives in the shell, outside the page's own Suspense boundary (App.tsx) — its text can be ready
+  // (waited for above) while the routed page's own lazy chunk is still showing "正在打开页面…" under it, caught
+  // mid-load especially at 900px. Wait for that fallback to clear too, not just the bar, before any screenshot.
+  const settled = (page: Awaited<ReturnType<typeof browser.newPage>>) => page.waitForFunction(() => !document.body.textContent?.includes("正在打开页面"));
+  const shot = async (page: Awaited<ReturnType<typeof browser.newPage>>, name: string) => { await settled(page); if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
   for (const width of [1440, 900]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });

@@ -176,7 +176,14 @@ function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskD
     ...(deliveryDoc?.kind === "document" ? [{ key: "delivery", group: "交付物", documentId: deliveryDoc.documentId, revisionId: deliveryDoc.revisionId }] : []),
   ];
   const ids = [...new Set(rows.map(row => row.documentId))];
-  const reads = useQueries({ queries: ids.map(id => ({ queryKey: queryKeys.project(projectId, "document-detail", id), queryFn: () => api().document(projectId, id), retry: false })) });
+  // Same validation as taskDocuments.ts's useTaskDocuments (same queryKey, a separate read here since this ids
+  // set also covers 交付物): a response that comes back 200 but is not actually this document is treated as a
+  // failed read, not silently kept as "still loading" forever (there was nothing here to catch it).
+  const reads = useQueries({ queries: ids.map(id => ({ queryKey: queryKeys.project(projectId, "document-detail", id), queryFn: async () => {
+    const value = await api().document(projectId, id);
+    if (value?.document?.id !== id || value.document.projectId !== projectId) throw new Error("文档响应与当前项目不符");
+    return value;
+  }, retry: false })) });
   const documents = Object.fromEntries(ids.map((id, index) => [id, reads[index]]));
   const groups = ["主正文", "关联文档", "固定依据", "交付物"];
   // The drawing draws every related document as one flat list, 44px rows 2px apart (`.out`, `.box`'s own gap): the

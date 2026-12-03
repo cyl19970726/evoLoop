@@ -43,10 +43,13 @@ function useDocumentUsage(projectId: string, documents: readonly Document[], sta
     error: usage.error ? readProblem(usage.error, "文档用途与关联工作") : "", diagnostic: usage.error ? errorDiagnostic(usage.error) : "" };
 }
 
-export function DocumentTable({ projectId, list, state, update, toolbar, actorId }: {
+export function DocumentTable({ projectId, list, state, update, toolbar, actorId, compact = false }: {
   projectId: string; list: List; state: DocumentListState; update(patch: Partial<DocumentListState>): void; toolbar: React.ReactNode;
   /** The reader, so a task opened from the list comes back to it. */
   actorId?: string;
+  /** A phone with no explicit 表格 choice (DocumentIndex.tsx): one column, the four facts a reader needs most
+   * (标题、类型、版本、最近变化) — 用途与关联任务 stays in the full table a reader can still choose. */
+  compact?: boolean;
 }) {
   const from = actorId ? documentListOrigin(projectId, actorId) : null;
   const usage = useDocumentUsage(projectId, list.visible, state.status);
@@ -77,7 +80,25 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
     {list.loading && !list.error ? <LoadingState lines={5} label="正在读取文档" />
       : !list.visible.length && !list.error ? <EmptyState title={empty.title} reason={empty.reason}
         action={list.filtered ? <Button size="compact" onClick={() => update({ query: initialListState.query, kind: initialListState.kind, status: initialListState.status })}>清除筛选</Button> : undefined} />
-      : list.visible.length > 0 && <div className="@container">
+      : list.visible.length > 0 && (compact ? <div role="region" aria-label="过程文档紧凑列表：每行是标题、类型、版本与最近变化" tabIndex={0}
+          className="rounded-lg border border-border outline-none focus-visible:shadow-[var(--focus-ring)]">
+        <table className="w-full text-left text-small">
+          <thead className="sr-only"><tr><th scope="col">文档</th></tr></thead>
+          <tbody>{list.visible.map(document => <tr key={document.id} data-document-row={document.id}
+            className={cn("border-t border-border align-top first:border-t-0", state.lastOpened === document.id && "bg-accent font-semibold")}>
+            <td className="px-4 py-3">
+              <a href={href(projectId, "document", document.id)} data-document-title={document.id} onClick={() => open(document.id)}
+                className="font-medium text-foreground outline-none [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]">{document.title}</a>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
+                <span>{kindText(document.kind)}</span>
+                <StatusTag tone={lifecycleTone[document.status]} label={lifecycleLabel[document.status]} />
+              </div>
+              <p className="mt-1 text-caption text-muted-foreground">{publicationText(document)}</p>
+              <p className="mt-0.5 text-caption text-muted-foreground">最近变化 · {document.updatedAt ? date(document.updatedAt) : "待核对"}</p>
+            </td>
+          </tr>)}</tbody>
+        </table>
+      </div> : <div className="@container">
         {/* Below 720px (the table's own min-width) two columns scroll out of sight with nothing on screen to say
             so; a visible line beats a scrollbar a reader may not notice, the same gap 任务表格 had at 1440 with
             the facts panel open. A container query, not the viewport's width: this region can be narrower than
@@ -119,7 +140,7 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
           })}</tbody>
         </table>
         </div>
-      </div>}
+      </div>)}
     <div className="flex flex-wrap items-center justify-between gap-3 text-caption text-muted-foreground">
       <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span>{coverageText({ loaded: list.items.length, matched: list.visible.length, filtered: list.filtered, more: list.more, coverage: list.coverage })}</span>
