@@ -4,8 +4,8 @@
 // 只读：在 READ ONLY 事务里只跑 SELECT/WITH；不写数据库，不改任何 Task、Role 或 Session。口径见 docs/development/scheduling-metrics.md。
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import pg from "pg";
-import { MetricsError, TIMEZONE, assertReadOnlySql, completeDayWindows, dayWindow, overlapSeconds } from "./scheduling-metrics.mjs";
+import { MetricsError, TIMEZONE, completeDayWindows, dayWindow, overlapSeconds } from "./scheduling-metrics.mjs";
+import { withReadOnlyMetrics } from "./lib/metrics-read-only.mjs";
 
 const DAY_MS = 86_400_000;
 const fail = (code, message) => { throw new MetricsError(code, message); };
@@ -334,24 +334,14 @@ export const LEDGER_QUERIES = {
 
 export async function collectLedgerData(databaseUrl, projectId, period) {
   const paramsFor = { project: [projectId], range: [projectId, period.start, period.end], until: [projectId, period.end], days: [projectId, period.dates[0], period.dates.at(-1)] };
-  const client = new pg.Client({ connectionString: databaseUrl, connectionTimeoutMillis: 10_000, query_timeout: 30_000, statement_timeout: 30_000 });
-  await client.connect();
-  try {
-    await client.query("BEGIN TRANSACTION READ ONLY");
+  return withReadOnlyMetrics(databaseUrl, async query => {
     const data = {};
     for (const [key, { sql, params }] of Object.entries(LEDGER_QUERIES)) {
-      assertReadOnlySql(sql);
-      data[key] = (await client.query(sql, paramsFor[params])).rows.map(row => key === "sessions" || key === "roles"
+      data[key] = (await query(sql, paramsFor[params])).map(row => key === "sessions" || key === "roles"
         ? { ...row, session_id: row.session_id && String(row.session_id), role_id: row.role_id && String(row.role_id) } : row);
     }
-    await client.query("COMMIT");
     return data;
-  } catch (error) {
-    try { await client.query("ROLLBACK"); } catch {}
-    throw error;
-  } finally {
-    await client.end();
-  }
+  });
 }
 
 function help() {
