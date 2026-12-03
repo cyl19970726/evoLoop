@@ -28,7 +28,7 @@ import { PhaseCounts, ReconciliationDetails, useAgentNames, type AgentNameState 
 import { emptyListText, ListFooter, TaskListNotices } from "./TaskRail";
 import { milestoneLabel, phaseCountsOf, stateFilterLabels } from "./taskListModel";
 import { assignmentSessionKey, assignmentStatusLabel, isClosedTask, matchingProjection, type TaskListView } from "./taskExperience";
-import { legacyDecisionLabel, taskNextStep } from "./taskListPresentation";
+import { legacyDecisionLabel, taskNextStep, taskPhaseTone } from "./taskListPresentation";
 import { tableOrigin } from "./taskOrigin";
 import { formatScheduled, nextTimingLabel, repeatLabel } from "./taskTimingPresentation";
 import { latestProgressPresentation, taskType } from "./taskWorkspacePresentation";
@@ -263,6 +263,7 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
   const projection = matchingProjection(task, list.projections[task.id]);
   const closed = isClosedTask(task.state);
   const shown = cognition ? { tone: "unknown" as const, label: cognition.phase } : rowStatus(task.state, projection?.phase);
+  const indicatorTone = !cognition && !closed ? taskPhaseTone(projection?.phase) : undefined;
   const key = projection ? assignmentSessionKey(projection) : null;
   const progress = latestProgressPresentation(projection);
   const next = cognition?.next ?? (projection ? workItemNextStep(projection) : null) ?? (status && businessNextStep(task, status)) ?? taskNextStep(task.state, task.legacyDecision);
@@ -304,7 +305,7 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
     <td className={cell}>
       {heading}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
-        <StatusTag tone={shown.tone} label={shown.label} />{taskStateNote && <span>{taskStateNote}</span>}<span>{kind}</span>
+        <StatusTag tone={shown.tone} indicatorTone={indicatorTone} label={shown.label} data-task-phase="" />{taskStateNote && <span>{taskStateNote}</span>}<span>{kind}</span>
       </div>
       <p className="mt-1 text-caption text-muted-foreground">承接 · {agent ? <>{agent} · {shortText}{assignmentStatusLabel(projection!)}</>
         : <>{unassigned} · {owner?.title ? `负责职责 · ${owner.title}` : owner?.error ?? "负责职责待核对"}</>}</p>
@@ -319,7 +320,7 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
     </td>
     <td className={cell}>{kind}</td>
     <td className={cell}>
-      <StatusTag tone={shown.tone} label={shown.label} />
+      <StatusTag tone={shown.tone} indicatorTone={indicatorTone} label={shown.label} data-task-phase="" />
       {taskStateNote && <span className="mt-1 block text-caption text-muted-foreground">{taskStateNote}</span>}
       {projection?.timing && <span className="mt-0.5 block text-caption text-muted-foreground" data-stage-time="">{currentStageText(projection.timing.current.stage, projection.phase, timingStageLabel[projection.timing.current.stage] ?? "阶段未知")} · 本阶段 {timingDuration(projection.timing.current.elapsedMs)} · {usedWaitResponsibility(projection) ?? waitingText(projection.timing.current.waitingFor, projection.assignment)}</span>}
     </td>
