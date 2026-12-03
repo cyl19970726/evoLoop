@@ -84,6 +84,7 @@ const historyIndex = (location: { state: unknown }) => (location.state as { __TS
 // The frame loads after login; the login gate starts fetching it while the token is typed.
 const loadShell = () => import("./shell/AppShell");
 const AppShell = named(loadShell, "AppShell");
+const ProjectEntryShell = named(loadShell, "ProjectEntryShell");
 type ShellNoticeItem = import("./shell/AppShell").ShellNoticeItem;
 const prefetchShell = () => { void loadShell(); };
 // Shown only after login, so they load with the shell instead of the login page.
@@ -210,17 +211,24 @@ export function App() {
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, []);
   // Behind the Hub the project read also says whether the project's machine is connected; it is read again often enough to show a machine coming back.
-  const projectRead = useProjectQuery(projectId ?? "", ["project"], () => client.project(projectId!), { enabled: !!session, ...authMode() === "hub" ? { refetchInterval: 10_000 } : {} });
+  const projectRead = useProjectQuery(projectId ?? "", ["project"], () => client.project(projectId!), {
+    enabled: !!session, retry: false, refetchInterval: authMode() === "hub" ? 10_000 : false,
+  });
+  const projectStatus = projectRead.error instanceof ApiError ? projectRead.error.status : null;
+  // Keep the workspace and its drafts during a temporary refresh failure. A missing or forbidden project cannot stay open.
+  const projectEntry = projectStatus === 404 ? "missing" : projectStatus === 403 ? "forbidden"
+    : projectRead.data ? "ready" : projectRead.isError ? "unavailable" : "reading";
+  const projectReady = projectEntry === "ready";
   // Drain mode: the instance is being emptied for a release; read often while it is.
-  const drainRead = useProjectQuery(projectId ?? "", ["instance", "drain"], signal => client.instanceDrain(signal, projectId ?? undefined), { enabled: !!session && !!projectId, refetchInterval: 15_000, retry: false });
+  const drainRead = useProjectQuery(projectId ?? "", ["instance", "drain"], signal => client.instanceDrain(signal, projectId ?? undefined), { enabled: projectReady, refetchInterval: 15_000, retry: false });
   const drain = drainNotice(drainRead.data, iso => new Date(iso).toLocaleString("zh-CN"));
   const projectTitle = projectRead.data?.title ?? "";
-  const holdsRead = useProviderHolds(projectId ?? "", !!session);
-  const presentShared = usePresentSections(projectId ?? "", token, !!session);
-  const knowledgeConfigured = useKnowledgeConfigured(projectId ?? "", !!session);
+  const holdsRead = useProviderHolds(projectId ?? "", projectReady);
+  const presentShared = usePresentSections(projectId ?? "", token, projectReady);
+  const knowledgeConfigured = useKnowledgeConfigured(projectId ?? "", projectReady);
   const presentSections = useMemo(() => knowledgeConfigured ? new Set([...presentShared, "knowledge" as const]) : presentShared, [presentShared, knowledgeConfigured]);
   // 待我处理 counts 验收安排, 依据变化 and 等我使用的交付 under the page's own keys; an unknown part is never counted as 0.
-  const inbox = useInboxCount(projectId ?? "", session?.principal.actorId ?? "", !!session);
+  const inbox = useInboxCount(projectId ?? "", session?.principal.actorId ?? "", projectReady);
   const projectError = projectRead.error ? errorText(projectRead.error) : "";
   const shownProject = useRef<string | null>(null);
   useEffect(() => {
@@ -289,6 +297,9 @@ export function App() {
   }
   const confirmHost = <ConfirmHostSlot />;
   if (!projectId) return <>{confirmHost}<Suspense fallback={<p role="status" className="p-8 text-small">正在打开项目列表…</p>}><ProjectChooser context={context} token={token} principal={principal} receipts={visibleReceipts} operationNotice={operationNotice} operationDetail={operationDetail} onConfirmed={confirmReceipt} onRefreshSession={async () => setSession(await api(token).session())} logout={logout} /></Suspense></>;
+  if (projectEntry !== "ready") return <Suspense fallback={<p className={opening} role="status">正在打开工作台…</p>}>
+    <ProjectEntryShell state={projectEntry} retrying={projectRead.isFetching} onRetry={() => { void projectRead.refetch(); }} />
+  </Suspense>;
   const projectReceipts = visibleReceipts.filter(r => r.projectId === projectId);
   // 结果未知的操作 gets each receipt with its check card. OperationCheck loads on demand; its own boundary keeps a first
   // receipt from suspending the page around it.
