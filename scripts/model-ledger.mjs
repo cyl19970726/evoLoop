@@ -30,7 +30,8 @@ export function parseTaskLabels(text) {
   const line = firstLine(text).trim();
   const labels = taskLabel.exec(line);
   const comparison = comparisonLabel.exec(labels?.[4] ?? line);
-  if (!labels || !clean(labels[1]) || !clean(labels[2]) || !clean(labels[3]) || (labels[4] && !comparison)) {
+  if (!labels || !clean(labels[1]) || !clean(labels[2]) || !clean(labels[3])
+    || labels[3].includes("对照：") || (labels[4] && !comparison)) {
     return { domain: UNMARKED, size: UNMARKED, originalTaskId: comparisonLabel.exec(line)?.[1].toLowerCase() ?? null };
   }
   return { domain: labels[1].trim(), size: labels[2].trim(), originalTaskId: comparison?.[1].toLowerCase() ?? null };
@@ -134,10 +135,12 @@ function controlSide(taskId, runs, deliveries, profileAt) {
   const taskRuns = runs.get(taskId) ?? [];
   const taskDeliveries = deliveries.get(taskId) ?? [];
   const durations = taskRuns.map(durationSeconds).filter(value => value !== null);
+  const observations = taskDeliveries.flatMap(delivery =>
+    delivery.observations.filter(observation => observation.before_window_end));
   return {
     taskId, models: unique(taskRuns.map(run => runProfile(run, profileAt).model)).sort(),
-    passed: taskDeliveries.some(acceptedDelivery) ? true
-      : taskDeliveries.some(delivery => delivery.observations.some(observation => rejected(observation.result))) ? false : null,
+    passed: observations.some(observation => observation.result === "used") ? true
+      : observations.some(observation => rejected(observation.result)) ? false : null,
     deliveries: taskDeliveries.length,
     runSeconds: durations.length ? durations.reduce((sum, seconds) => sum + seconds, 0) : null,
   };
@@ -304,7 +307,8 @@ export async function collectModelLedgerData(databaseUrl, projectId, period) {
       COALESCE(observations.items,'[]'::jsonb) AS observations
       FROM delivery d
       LEFT JOIN LATERAL (
-        SELECT jsonb_agg(jsonb_build_object('result',o.result,'first_line',split_part(o.reason,E'\\n',1))
+        SELECT jsonb_agg(jsonb_build_object('result',o.result,'first_line',split_part(o.reason,E'\\n',1),
+          'before_window_end',o.created_at < $3)
           ORDER BY o.sequence) AS items FROM consumer_observation o
         WHERE (o.project_id,o.delivery_id)=(d.project_id,d.delivery_id)
       ) observations ON true

@@ -40,6 +40,15 @@ test("recognizes only the documented first-line labels and the optional comparis
   assert.equal(rejectionCategory("打回原因：其他"), "未分类");
 });
 
+test("marks a comparison header without the separator before 对照 as unmarked", () => {
+  const valid = "领域：验收；大小：小；建议模型：M；对照：00000000-0000-4000-8000-000000000456";
+  const malformed = valid.replace("；对照：", "对照：");
+  assert.deepEqual(parseTaskLabels(malformed), {domain:"未标", size:"未标", originalTaskId:null});
+  const ledger = report({runs:[run("malformed", {first_line:malformed})]});
+  assert.deepEqual(ledger.rows.map(row => [row.domain,row.size,row.runs]), [["未标","未标",1]]);
+  assert.deepEqual(ledger.comparisons, []);
+});
+
 test("counts delivery observations like the duty ledger and takes medians from chronological attempts", () => {
   const data = {
     runs: [run("one", {usage:{inputTokens:12, outputTokens:4}, cost_usd:"0.250000"}),
@@ -105,8 +114,8 @@ test("keeps paired tasks and session-day usage separate from the main rows", () 
     profiles:[revision("stable","single-model"), revision("mixed","other-model"), revision("partial","single-model")],
     usage:[usage("stable"),usage("mixed"),usage("partial",{cost_usd:"0.200000",cost_reported:false,cost_scope:"runs_only"})],
     deliveries:[
-      delivery("base","2026-11-15T09:00:00Z",[obs("used")]),
-      delivery("comparison","2026-11-17T09:00:00Z",[obs("failed")],control),
+      delivery("base","2026-11-15T09:00:00Z",[{...obs("used"), before_window_end:true}]),
+      delivery("comparison","2026-11-17T09:00:00Z",[{...obs("failed"), before_window_end:true}],control),
     ],
   });
   assert.deepEqual(ledger.rows, []);

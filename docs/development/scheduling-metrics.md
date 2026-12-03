@@ -157,5 +157,5 @@ EVOLOOP_METRICS_DATABASE_URL='postgres://READONLY_USER@HOST:PORT/evoloop' \
 | 表 | 计算方式 | 当前边界 |
 | --- | --- | --- |
 | 按模型的会话日用量 | 选定日期内，按 `session_usage_daily.session_id` 汇总 `input_tokens`、`output_tokens`、`cached_input_tokens`、`cost_usd`，并计会话数和会话日数。用重叠的 Run、已绑定的普通消息和历史配置验证归属 | 日桶使用实例的记账时区且行上没有时区。归属检查在报告窗口两侧各多看一天以避免误归。只有可确认单一模型的会话进入该模型，多模型或证据不足进入“分不清”。费用按 `cost_reported` 和 `cost_scope` 标出未报或部分记录。日桶用量没有分配到任务 |
-| 对照组 | 带 `对照：<原任务 UUID>` 的窗口 Run 或交付单独列出。在同项目内，原任务与对照任务各自读取截至窗口结束前的历史，列出 Run 模型、是否至少一份交付被接受、交付总数和已知终态 Run 秒数之和 | 模型可能有多个。无接受但有打回时显示“打回”，无结论时显示“未验”。原任务可早于窗口，只有标记覆盖的 Run 或交付从主表移出 |
+| 对照组 | 带 `对照：<原任务 UUID>` 的窗口 Run 或交付单独列出。在同项目内，原任务与对照任务各自读取窗口结束前的历史，列出 Run 模型、是否至少一份交付被接受、交付总数和已知终态 Run 秒数之和。是否通过只用登记时间早于窗口结束的验收观察 | 模型可能有多个。无接受但有打回时显示“打回”，无结论时显示“未验”。原任务可早于窗口，只有标记覆盖的 Run 或交付从主表移出 |
 | 验收会话 | 按窗口内的观察经 `task_acceptance_observation_link` 和 `task_acceptance_relay` 归到验收 Session。验收数为观察数，`used` 计通过，`failed` 或 `notUsed` 计打回 | 模型以对应 `session_message_processing.started_at` 时的历史配置为准，缺处理时间时以观察登记时间近似。历史模型缺证时为“未知”。未连到验收 Session 的观察只进入作者交付的接受或打回判定 |
