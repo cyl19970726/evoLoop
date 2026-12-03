@@ -1,6 +1,6 @@
 // Built-app regression (DEC-057, step 2 of docs/frontend/core-layout-design.md; replaces the navigation cleanup test of task 34f2a392): the outer rail has
 // three spaces, 今天, 工作, 团队, with the icons of the design canvas and the count of what waits for me on 今天 on every page; each space lists its own
-// sections and nothing is folded (运转 is gone); 运行与接入 and 协作回执 open from the account menu and keep the reader in the space they were in; every old
+// sections and nothing is folded (运转 is gone); 运行与接入 and 协作回执 open from the account menu with no space selected; every old
 // address opens its page or its new place. Over the screenshot fixture at 1440×900 and 390×844.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_NAV_SCREENSHOT_DIR keeps screenshots; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
@@ -130,12 +130,14 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       assert.match(await menu.locator("[data-menu-version]").textContent() ?? "", /^线上版本\s*00000000 · 构建 /, `${width}: 线上版本 is in the menu, with the commit and build time on the entry`);
       assert.equal(await menu.locator("[aria-current=page]").count(), 0, `${width}: no menu page is marked while the reader is on a page of a space`);
       if (shots) await page.screenshot({ path: `${shots}/account-menu-${width}.png` });
-      // 运行与接入 belongs to no space: the reader stays in 团队, no section is marked, and 团队 leads back to the page they left.
+      // 运行与接入 has its own navigation. 团队 leads back to the page the reader left.
       await menu.getByRole("menuitem", { name: "运行与接入" }).click();
       await page.getByRole("heading", { name: "运行与接入", exact: true }).waitFor({ state: "attached" });
       assert.equal(here(page), `${root}/runtime`);
-      assert.deepEqual(await spaceNames(page, width), ["today:今天", "work:工作", "team:团队*"], `${width}: opening a page of the account menu does not change the space`);
-      assert.deepEqual(await entries(await sections(page, width, "团队")), ["统筹安排", "职责", "复盘"], `${width}: no section is marked on 运行与接入`);
+      assert.deepEqual(await spaceNames(page, width), ["today:今天", "work:工作", "team:团队"], `${width}: 运行与接入 selects no space`);
+      if (width < 760) await page.getByRole("button", { name: "打开项目导航" }).click();
+      await page.getByRole("navigation", { name: "本页导航" }).getByRole("link", { name: "运行总览与新建", exact: true }).waitFor();
+      assert.equal(await page.getByRole("navigation", { name: "团队分区" }).count(), 0);
       await closeDrawer(page, width);
       assert.equal(await spaceLinks(page, width).nth(2).getAttribute("href"), `${root}/reviews`, `${width}: 团队 leads back to the page the reader left`);
       assert.deepEqual(errors, [], `${width}: no page error`); await context.close();
@@ -165,9 +167,8 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     ["/knowledge", /\/knowledge(\?|$)/, "work"], ["/schedules", /\/schedules$/, "work"], ["/evaluations", /\/evaluations$/, "work"],
     ["/arrangement", /\/arrangement$/, "team"], ["/sessions", /\/sessions$/, "team"], ["/roles", /\/roles(\?|$)/, "team"], ["/reviews", /\/reviews$/, "team"], ["/discussions", /\/discussions$/, "team"],
     ["/runtime?view=roles", /\/roles$/, "team"], ["/runtime?view=discussions", /\/discussions$/, "team"],
-    // The account menu's pages open in the space a fresh page starts in.
-    ["/runtime", /\/runtime$/, null], ["/collaboration", /\/collaboration$/, null], ["/settings", /\/settings$/, null], ["/connectors", /\/connectors$/, null],
-    ["/repository", /\/settings$/, null, "#settings-repository"],
+    ["/runtime", /\/runtime$/, null], ["/collaboration", /\/collaboration$/, null], ["/settings", /\/settings$/, "today"], ["/connectors", /\/connectors$/, "today"],
+    ["/repository", /\/settings$/, "today", "#settings-repository"],
   ];
   for (const [path, landing, space, hash] of lands) {
     const { page, context, errors } = await open(1440, 900, `${root}${path}`);
@@ -175,8 +176,8 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     assert.match(url.pathname + url.search, landing, `${path || "/"} opens ${landing}`);
     if (hash) assert.equal(url.hash, hash);
     assert.ok(!/找不到这个页面/.test(await page.locator("body").innerText()), `${path || "/"} opens a page`);
-    const current = (await spaceNames(page, 1440)).find((name: string) => name.endsWith("*"))?.split(":")[0];
-    assert.equal(current, space ?? "today", `${path || "/"} is shown in ${space ?? "the space a fresh page starts in"}`);
+    const current = (await spaceNames(page, 1440)).find((name: string) => name.endsWith("*"))?.split(":")[0] ?? null;
+    assert.equal(current, space, `${path || "/"} has the expected space selection`);
     assert.deepEqual(errors, [], `${path || "/"}: no page error`); await context.close();
   }
   // 7. 仓库规范 reads inside 项目设置; 复盘 is still a filter of 文档 as well; /sessions with no agent shows 统筹安排 and marks its entry.
@@ -184,7 +185,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     const settings = await open(1440, 900, `${root}/settings`);
     await settings.page.getByRole("heading", { name: "仓库规范", exact: true }).waitFor();
     await settings.page.getByText("登记 Git 固定来源").first().waitFor();
-    // On a page of the account menu no space entry is lit, so the menu marks the page; 线上版本 (step 5) opens its part of 项目设置 and brings it into view.
+    // The menu marks 项目设置. 线上版本 (step 5) opens its part of 项目设置 and brings it into view.
     await settings.page.getByRole("button", { name: "设置与账号" }).click();
     const settingsMenu = settings.page.getByRole("menu");
     assert.deepEqual(await settingsMenu.locator("[role=menuitem][aria-current=page] [data-menu-label]").allInnerTexts(), ["项目设置"], "the menu marks the page the reader is on");

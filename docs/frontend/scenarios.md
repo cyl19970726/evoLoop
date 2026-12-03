@@ -151,7 +151,7 @@ Leader 负责组织任务组合、顺序、承接和验收。它的思考写在�
 | roles | 团队 › 职责 | 原在“运转”组 |
 | reviews | 团队 › 复盘 | 地址重新打开组织复盘页，不再跳到文档筛选 |
 | discussions | 团队 › 复盘的“分工讨论”视图 | 不占导航位，高亮“复盘”；原在“运转”组 |
-| runtime、collaboration | 账号菜单（运行与接入、协作回执） | 不属于任何空间：打开时外层栏仍标着读者刚才所在的空间 |
+| runtime、collaboration | 账号菜单（运行与接入、协作回执） | 外层栏没有选中的空间。运行与接入的内层栏列受管智能体 |
 | repository、settings、connectors | 账号菜单里的“项目设置”“微信连接”（仓库规范已是项目设置里的分区，`/repository` 跳到 `#settings-repository`） | 连接器仍是独立页 |
 
 ## 已发现的交互缺口
