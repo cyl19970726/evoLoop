@@ -77,6 +77,8 @@ export interface ComposerProps {
   busy?: boolean | undefined;
   /** Accessible name of the text box. */
   label?: string | undefined;
+  /** ID of an explanation associated with the text box. */
+  descriptionId?: string | undefined;
   maxLength?: number | undefined;
   /** Stops the current turn. The stop button shows while `running` and the box is empty. */
   onStop?: (() => void) | undefined;
@@ -128,7 +130,7 @@ export interface ComposerProps {
 type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; item: ComposerAgent };
 
 export function Composer({
-  value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, busy, label = "消息", maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
+  value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, busy, label = "消息", descriptionId, maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
   attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
   onPasteFiles, notice, fileDrag, heading, rows = 1, tools,
 }: ComposerProps) {
@@ -328,6 +330,7 @@ export function Composer({
           disabled={disabled}
           placeholder={placeholder}
           aria-label={label}
+          aria-describedby={descriptionId}
           maxLength={maxLength}
           role="combobox"
           aria-expanded={open}

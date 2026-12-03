@@ -23,6 +23,15 @@ const observedRole = key => ({ ...roles[key], state: key === "verify" || key ===
 const extraDuties = name => process.env.FIXTURE_TWO_DUTIES === "1" && name === "dev" ? [observedRole("docs")] : [];
 
 // Three kinds of agent for the right column: 前端实现 runs a Task, 文档整理 is idle with two Tasks in its line, 设计走查 is idle.
+const devTaskTurnId = "turn-3";
+const devMessageTurnId = "turn-5";
+
+export function directInputTurnId(name) {
+  if (!agents[name]?.busy) return null;
+  if (name === "dev") return process.env.FIXTURE_ACTIVE_ROUND === "1" ? devMessageTurnId : devTaskTurnId;
+  return "turn-" + name;
+}
+
 const currentTaskOf = {
   dev: tasks.t2, verify: tasks.t6, design: null, docs: null, lead: null,
 };
@@ -124,7 +133,7 @@ export function snapshot(name) {
     metadata,
     nativeObservation: name === "dev" ? { projectId, sessionId: agents.dev.sessionId, threadId: "thread-dev", version: 4, observedAt: ago(1),
       lastEventAt: ago(1), freshness: "live", staleReason: null, status: "active",
-      currentTurn: { id: "turn-3", status: "inProgress", source: { kind: "run", runId: runIdOf(tasks.t2), taskId: tasks.t2.id, taskRevisionId: tasks.t2.id, operationId: id(902), actorId: "leader-codex-agent" } },
+      currentTurn: { id: devTaskTurnId, status: "inProgress", source: { kind: "run", runId: runIdOf(tasks.t2), taskId: tasks.t2.id, taskRevisionId: tasks.t2.id, operationId: id(902), actorId: "leader-codex-agent" } },
       items: [{ id: "tool-a", kind: "commandExecution", name: "运行单元测试", status: "completed", summary: "48 项通过", truncated: false },
         { id: "tool-b", kind: "commandExecution", name: "构建工作台", status: "inProgress", summary: "正在构建", truncated: false }],
       plan: null, diff: null, usage: null } : null,
@@ -185,15 +194,15 @@ export function timeline(name) {
   const activeRound = name === "dev" && process.env.FIXTURE_ACTIVE_ROUND === "1";
   if (activeRound) entries.push(
     message("m3", "把导航分区那一步做了：外层栏改成今天、工作、团队。", 6),
-    { ...tool("tool-read-1", "Read file", "Read file docs/frontend/core-layout-design.md", 5, "turn-5"), nativeKind: null },
-    assistant("answer-active", "收到。我先读设计说明和导航表，改完给你看改前改后的截图。", 4.5, "turn-5"),
-    { ...tool("tool-read-2", "Read file", "Read file apps/workbench/src/app/shell/spaces.ts", 4, "turn-5"), nativeKind: null },
-    { ...tool("tool-change", "File change", "Changed apps/workbench/src/app/shell/spaces.ts", 3, "turn-5", "running"), nativeKind: "fileChange", freshness: "live", durationMs: null });
-  const activeTurn = { id: "turn-5", state: "running", startedAt: at(6), completedAt: null,
+    { ...tool("tool-read-1", "Read file", "Read file docs/frontend/core-layout-design.md", 5, devMessageTurnId), nativeKind: null },
+    assistant("answer-active", "收到。我先读设计说明和导航表，改完给你看改前改后的截图。", 4.5, devMessageTurnId),
+    { ...tool("tool-read-2", "Read file", "Read file apps/workbench/src/app/shell/spaces.ts", 4, devMessageTurnId), nativeKind: null },
+    { ...tool("tool-change", "File change", "Changed apps/workbench/src/app/shell/spaces.ts", 3, devMessageTurnId, "running"), nativeKind: "fileChange", freshness: "live", durationMs: null });
+  const activeTurn = { id: devMessageTurnId, state: "running", startedAt: at(6), completedAt: null,
     origin: { kind: "message", id: "m3", taskId: null, taskRevisionId: null, initiatingActorId: actorId } };
   return { sessionKey: key, sessionTitle: agents[name].title, entries, pending: [], turns: process.env.FIXTURE_ROUND_SOURCES ? sourceRounds.filter(item => item.kind === "message" && item.role === "input").map(item => ({ id: item.turnId, state: "completed", startedAt: item.occurredAt, completedAt: item.occurredAt, origin: item.origin })) : activeRound ? [activeTurn] : [], nextCursor: null, messagesCursor: null,
     observedAt: ago(1), partial: false, limitations: [], unsupportedKinds: [],
-    live: { cursor: "3", resetRequired: false, entries: [], turns: activeRound ? [activeTurn] : [], freshness: "live", limitations: [], activeTurnId: activeRound ? "turn-5" : null },
+    live: { cursor: "3", resetRequired: false, entries: [], turns: activeRound ? [activeTurn] : [], freshness: "live", limitations: [], activeTurnId: activeRound ? devMessageTurnId : null },
     capabilities: { history: true, live: true, originalToolDetail: false, reason: null } };
 }
 

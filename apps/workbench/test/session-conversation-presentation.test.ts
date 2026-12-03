@@ -1,5 +1,6 @@
 // The agent page's flow wording (conversationPresentation) and what its composer does (composerPresentation).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { SessionResult } from "@evoloop/contracts/session-observation";
 import type { WorkspaceEntry, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -117,16 +118,6 @@ test("running: Enter queues behind the turn by default; inserting into it is an 
   const hints = new Set(["DIRECT_STEER_DISABLED", "NATIVE_STEER_UNAVAILABLE", "SESSION_INPUT_BUSY", "SESSION_BUSY", "NATIVE_UNAVAILABLE", "DIRECT_GRANT_MISSING", "NATIVE_TURN_UNKNOWN", "OTHER"]
     .map(reasonCode => composerPlan(facts({ running: true, direct: { ...capability(null), reasonCode } })).hint));
   assert.deepEqual([...hints], [queueOnlyHint], "however the runtime words it, the same reason is shown every time");
-  const because = (reasonCode: string) => composerPlan(facts({ running: true, direct: { ...capability(null), reasonCode } })).steerNote;
-  assert.equal(because("DIRECT_STEER_DISABLED"), "不能插入当前这一轮：它的即时输入授权不包含插入这一轮，需要在私有配置里为它开启", "the cause its code stands for");
-  assert.doesNotMatch(because("NATIVE_STEER_UNAVAILABLE") ?? "", /授权/);
-  assert.equal(because("SOMETHING_NEW"), "不能插入当前这一轮：服务没有给出可读的原因", "a code this build does not know");
-  assert.equal(because("toString"), "不能插入当前这一轮：服务没有给出可读的原因", "nor a name an object carries anyway");
-  // The service's own words win over our cause when it gave them (inventory F-17).
-  const said = composerPlan(facts({ running: true, direct: { ...capability(null), reasonCode: "DIRECT_GRANT_MISSING", detail: "Session direct input grant is missing for this sender." } })).steerNote;
-  assert.equal(said, "不能插入当前这一轮：Session direct input grant is missing for this sender");
-  assert.equal(composerPlan(facts({ running: true, direct: { ...capability(null), reasonCode: "DIRECT_GRANT_MISSING", detail: "  " } })).steerNote,
-    "不能插入当前这一轮：这个智能体没有即时输入的授权", "blank words are none");
   assert.equal(composerPlan(facts({ running: true, direct: capability("steer"), directPending: true })).steerNote, "不能插入当前这一轮：上一条即时输入的结果还没核对");
   assert.equal(composerPlan(facts({ running: true, direct: undefined })).steerNote, "正在核对能否插入当前这一轮", "a capability still being read is not a no");
   assert.equal(composerPlan(facts({ running: true, direct: null })).steerNote, "能否插入当前这一轮暂无法判断");
@@ -136,6 +127,50 @@ test("running: Enter queues behind the turn by default; inserting into it is an 
   assert.equal(composerPlan(facts({ running: true, direct: capability("steer"), directPending: true })).enter, "post", "an unchecked earlier input blocks another addition");
   assert.equal(composerPlan(facts({ running: false, direct: capability("steer") })).running, true, "a steer capability means a turn runs");
 });
+
+const insertionCauses = {
+  FORBIDDEN: "当前身份没有即时输入的权限",
+  NATIVE_UNAVAILABLE: "运行时连接暂不可用",
+  DIRECT_GRANT_MISSING: "这个智能体没有即时输入的授权",
+  SESSION_BUSY: "这一轮正在做的工作不接受插入",
+  SESSION_INPUT_BUSY: "它正在开始另一轮或接收另一条输入，稍后再试",
+  DIRECT_STEER_DISABLED: "它的即时输入授权不包含插入这一轮，需要在私有配置里为它开启",
+  NATIVE_STEER_UNAVAILABLE: "当前运行时不支持插入正在进行的一轮",
+  NATIVE_IDLE_START_UNAVAILABLE: "当前运行时版本不支持空闲时直接开始一轮",
+  NATIVE_CAPABILITY_UNKNOWN: "运行时版本能力暂无法核对",
+  NATIVE_TURN_NOT_ACTIVE: "运行时里这一轮已经不在进行",
+  NATIVE_TURN_UNKNOWN: "运行时里这一轮的状态无法判断",
+  PROVIDER_HELD: "模型服务因额度或鉴权问题已暂停新的一轮",
+};
+
+test("every insertion refusal code gives its exact Chinese sentence and keeps the service detail separately", () => {
+  const detail = "Session direct input grant is missing for this sender.";
+  for (const [reasonCode, cause] of Object.entries(insertionCauses)) {
+    const { steerNote, steerDetail } = composerPlan(facts({ running: true, direct: { ...capability(null), reasonCode, detail } }));
+    assert.deepEqual([steerNote, steerDetail], ["不能插入当前这一轮：" + cause, detail], reasonCode);
+  }
+});
+
+test("an insertion refusal may give only its original wording, or a code without readable wording", () => {
+  const detail = "Session direct input grant is missing for this sender.";
+  const refusal = (reasonCode: string, words = detail) => {
+    const { steerNote, steerDetail } = composerPlan(facts({ running: true, direct: { ...capability(null), reasonCode, detail: words } }));
+    return [steerNote, steerDetail];
+  };
+  assert.deepEqual(refusal(""), ["不能插入当前这一轮：" + detail, null]);
+  assert.deepEqual(refusal("DIRECT_GRANT_MISSING", "  "), ["不能插入当前这一轮：这个智能体没有即时输入的授权", null]);
+  for (const code of ["SOMETHING_NEW", "toString"]) {
+    assert.deepEqual(refusal(code), ["不能插入当前这一轮：服务没有给出可读的原因", detail], code);
+  }
+});
+
+test("the session guide describes the localized insertion refusal and where the original wording goes", () => {
+  const guide = readFileSync(new URL("../../../docs/frontend/pages/sessions.md", import.meta.url), "utf8");
+  const row = guide.split("\n").find(line => line.startsWith("| 运行中 · 只能排在这一轮之后 |")) ?? "";
+  assert.match(row, /中文类别说明/);
+  assert.match(row, /有代码时原话供悬停和读屏。没有代码时显示原话。/);
+});
+
 
 test("idle: Enter starts a turn where the runtime allows it, Cmd/Ctrl+Enter saves an ordinary message", () => {
   const start = composerPlan(facts({ direct: capability("start") }));
