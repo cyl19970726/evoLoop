@@ -38,6 +38,40 @@ const base=(item:Record<string,unknown>,turnId:string,binding:RuntimeBinding,obs
   order:{kind:'native-item',key:itemKey(binding.nativeThreadId,turnId,item.id as string),position:null,generation:null},
 });
 const detailText=(v:unknown):string|null=>{if(typeof v==='string')return v;const o=obj(v);if(!o)return null;if(Array.isArray(o.content))return o.content.map(x=>str(obj(x)?.text)).filter((x):x is string=>x!==null).join('\n');return null;};
+const displayFileName=(value:unknown):string|null=>{
+  const name=str(value)?.split(/[\\/]/).at(-1);
+  return name&&name!=='.'&&name!=='..'&&!/[\p{Cc}\p{Cf}]/u.test(name)?name:null;
+};
+const previewText=(text:string):string=>{
+  const oneLine=text.replace(/[\s\p{Cc}\p{Cf}]+/gu,' ').trim();
+  const prefix=Array.from(oneLine.slice(0,224)).slice(0,110).join('');
+  return prefix.length<oneLine.length?prefix+'…':prefix;
+};
+function commandPreview(value:unknown):string{
+  const command=str(value)?.trim()??'';
+  const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
+  const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
+  // Display only. No shell expansion or re-tokenization for execution.
+  return previewText(inner
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
+    .replace(/(["'])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))[^"'\r\n]+)\1/g,
+      (_,quote:string,filename:string)=>quote+(displayFileName(filename)??'.')+quote)
+    .replace(/(^|[\s"'\x60=(:,<>])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))(?:\\ |[^\s"'\x60;&|()<>])+)/g,
+      (_,boundary:string,filename:string)=>boundary+(displayFileName(filename)??'.')));
+}
+function fileChangePreview(changes:unknown):string{
+  if(!Array.isArray(changes)||!changes.length)return '';
+  const names=changes.flatMap(change=>{const name=displayFileName(obj(change)?.path);return name?[name]:[]}).slice(0,2);
+  return previewText(`${changes.length} 个文件${names.length?` · ${names.join('、')}`:''}`);
+}
+function positiveDuration(value:unknown):number|null{
+  return typeof value==='number'&&Number.isSafeInteger(value)&&value>0?value:null;
+}
+function workspaceDuration(item:Record<string,unknown>,timings?:{startedAtMs?:unknown;completedAtMs?:unknown}):number|null{
+  const started=positiveDuration(timings?.startedAtMs??item.startedAtMs);
+  const completed=positiveDuration(timings?.completedAtMs??item.completedAtMs);
+  return positiveDuration(item.durationMs)??(started!==null&&completed!==null?positiveDuration(completed-started):null);
+}
 const toolDetail=(item:Record<string,unknown>):{input:string|null;output:string|null;error:string|null;resources:string[]}=>{
   switch(item.type){
     case 'commandExecution':return {input:str(item.command),output:str(item.aggregatedOutput),error:null,resources:[]};
@@ -59,7 +93,8 @@ function mapReasoning(item:Record<string,unknown>,b:ReturnType<typeof base>,deta
   return {...b,kind:'reasoning',source,readable:source!=='none',body:body.value,truncated:body.truncated,state:'completed',
     unavailableReason:source==='none'?'原生记录没有可读的推理内容（未返回摘要，原始推理已加密或未提供）。':null};
 }
-export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBinding,observedAt:string,at?:unknown,detail=false):WorkspaceEntry|null{
+export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBinding,observedAt:string,at?:unknown,detail=false,
+  timings?:{startedAtMs?:unknown;completedAtMs?:unknown}):WorkspaceEntry|null{
   const item=obj(value);if(!item||typeof item.id!=='string'||!item.id||typeof item.type!=='string'||!turnId)return null;
   const b=base(item,turnId,binding,observedAt,at);
   if(item.type==='hookPrompt')return null;
@@ -99,16 +134,24 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     }else if(item.type==='webSearch'){name='Web search';summary='Web search';}
     else if(item.type==='collabAgentToolCall'){name='Agent collaboration';summary=safe(item.tool)??name;}
     else if(item.type==='functionCallOutput'){name='Tool result';summary=safe(item.name)??name;}
-    const duration=typeof item.durationMs==='number'&&Number.isSafeInteger(item.durationMs)&&item.durationMs>=0?item.durationMs:null;
+    const preview=item.type==='commandExecution'?commandPreview(item.command):item.type==='fileChange'?fileChangePreview(item.changes):
+      item.type==='mcpToolCall'||item.type==='dynamicToolCall'||item.type==='collabAgentToolCall'||item.type==='functionCallOutput'
+        ? previewText(summary==='Tool'? '':summary) : '';
+    const duration=workspaceDuration(item,timings);
     const exit=typeof item.exitCode==='number'&&Number.isSafeInteger(item.exitCode)?item.exitCode:null;
     const outcome=item.type==='dynamicToolCall'&&item.success===false||item.type==='mcpToolCall'&&item.error!=null?'failed':state(item.status);
     const supportedDetail=['commandExecution','mcpToolCall','dynamicToolCall','fileChange'].includes(item.type);
     const original=supportedDetail?toolDetail(item):null;
     const detailAvailable=original!==null&&([original.input,original.output,original.error].some(value=>value!==null&&value.length>0)||original.resources.length>0);
     const detailReason=detailAvailable?null:supportedDetail?'Native source did not provide original tool evidence.':'Original detail is unsupported for this native tool kind.';
-    return {...b,kind:'tool',name,summary,state:outcome,durationMs:duration,exitCode:exit,detailAvailable,detailReason,...(detailAvailable&&detail?{detail:original!}:{})};
+    return {...b,kind:'tool',name,summary,state:outcome,durationMs:duration,exitCode:exit,detailAvailable,detailReason,
+      ...(preview?{preview}:{}),...(detailAvailable&&detail?{detail:original!}:{})};
   }
-  const labels:Record<string,string>={imageView:'Image',imageGeneration:'Image generation',subAgentActivity:'Subagent activity',sleep:'Wait',contextCompaction:'Context compacted',enteredReviewMode:'Review started',exitedReviewMode:'Review ended'};
+  if(item.type==='imageView'){
+    const imageName=displayFileName(item.path);
+    return {...b,kind:'notice',label:'Image',body:'',state:'unknown',...(imageName?{imageName:previewText(imageName)}:{})};
+  }
+  const labels:Record<string,string>={imageGeneration:'Image generation',subAgentActivity:'Subagent activity',sleep:'Wait',contextCompaction:'Context compacted',enteredReviewMode:'Review started',exitedReviewMode:'Review ended'};
   return {...b,kind:'notice',label:labels[item.type]??'Unsupported native item',body:'',state:'unknown'};
 }
 export function mapWorkspaceTurn(value:unknown):WorkspaceTurn|null{
@@ -145,7 +188,7 @@ export function mapWorkspaceEvent(method:string,params:unknown,binding:RuntimeBi
     return {...envelope,kind:'text-delta',itemId:p.itemId,delta:delta.value,truncated:delta.truncated};
   }
   if((method==='item/started'||method==='item/completed')&&turnId){
-    const entry=mapWorkspaceItem(p.item,turnId,binding,observedAt,p.startedAtMs??p.completedAtMs);
+    const entry=mapWorkspaceItem(p.item,turnId,binding,observedAt,p.startedAtMs??p.completedAtMs,false,p);
     if(entry){
       entry.freshness='live';entry.order={kind:'live-item',key:entry.id,position:null,generation};
       if(method==='item/started'&&(entry.kind==='tool'||entry.kind==='plan'||entry.kind==='reasoning'||entry.kind==='message'&&entry.role==='assistant'))entry.state='running';

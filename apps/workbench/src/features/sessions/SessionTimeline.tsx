@@ -10,7 +10,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import { ArrowDown, FileText, Info, LoaderCircle, MessageCircle, Users } from "lucide-react";
 import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SessionMessageProcessing, SessionMessageRecord } from "@evoloop/contracts/session-messages";
-import type { WorkspaceEntry, WorkspaceReasoning, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { WorkspaceEntry, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { SessionIdentity } from "@evoloop/contracts/session-identity";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import {
@@ -42,7 +42,7 @@ import { replyingPhrase } from "./sessionStatusPresentation";
 import { api } from "../../shared/api";
 import {
   elapsedText, entryStateLabel, isFailedEntry, toolStepKind, liveStatusText, pinnedToolIds, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupStatus, toolGroupSummary,
-  entryAuthorText, reasoningSourceLabel, recentReadFiles, toolLabel, toolStepParts, toolStepState, toolStepText, turnLabel, turnReasoningTokensText, turnSummaries, type ToolKind,
+  entryAuthorText, reasoningSourceLabel, reasoningTextParts, recentReadFiles, toolDuration, toolKind, toolLabel, toolStepParts, toolStepState, toolStepText, turnLabel, turnReasoningTokensText, turnSummaries, type ToolKind,
 } from "./conversationPresentation";
 import { SessionIdentityMark } from "./SessionIdentityMark";
 import { SessionComposer } from "./SessionComposer";
@@ -122,24 +122,45 @@ function useNow(active: boolean): number {
 }
 
 /**
- * One Turn's reasoning, folded by default. Entries keep native order and are numbered within the Turn. Unreadable
+ * One Turn's reasoning, folded by default. Entries keep native order within the Turn. Unreadable
  * reasoning says so with its reason; nothing is filled in from the answer.
  */
 function ReasoningGroup({ entries, turn, context }: { entries: WorkspaceReasoning[]; turn: WorkspaceTurn | undefined; context: MutationContext }) {
-  const readable = entries.filter(entry => entry.readable).length;
   const running = entries.some(entry => entry.state === "running" && entry.freshness === "live");
   return <article aria-label="思考过程" className="workspace-reasoning min-w-0 pl-[38px] text-small" data-workspace-entry={entries[0]!.id} data-turn-id={entries[0]!.turnId ?? undefined}>
-    <CollapsibleRow summary={<span>思考过程 · {turnLabel(entries[0]!.turnId, turn?.startedAt)} · {entries.length} 条{readable < entries.length ? `（${entries.length - readable} 条不可显示）` : ""} · {turnReasoningTokensText(turn?.usage)}{running ? " · 进行中" : ""}</span>}>
+    <CollapsibleRow summary={<span>思考过程 · {entries.length} 条{running ? " · 进行中" : ""}</span>}>
+      <p className="mb-2 text-caption text-muted-foreground">{turnLabel(entries[0]!.turnId, turn?.startedAt)} · {turnReasoningTokensText(turn?.usage)}</p>
       <ol className="flex flex-col gap-3">
-        {entries.map((entry, index) => <li key={entry.id} className="flex flex-col gap-1" data-workspace-entry={entry.id} data-reasoning-item={entry.nativeItemId ?? undefined}>
-          <p className="text-caption text-muted-foreground">条目 {index + 1} / {entries.length} · {entry.readable ? reasoningSourceLabel[entry.source] : entry.state === "running" ? "进行中" : "不可显示"}{entry.truncated ? " · 已截断" : ""}</p>
-          {entry.readable
-            ? <div className={cn(replyProse, "text-small text-text-secondary")}><MarkdownBody source={entry.body} identity={`workspace-reasoning-${entry.id}`} projectId={context.projectId} topHeading={4} /></div>
-            : entry.state === "running" ? <p className="text-caption text-muted-foreground">思考尚未结束。</p>
+        {entries.map(entry => {
+          const { title, body } = reasoningTextParts(entry.body);
+          return <li key={entry.id} className="flex min-w-0 flex-col gap-1" data-workspace-entry={entry.id} data-reasoning-item={entry.nativeItemId ?? undefined}>
+            {entry.readable ? <>
+              {title && <p className="text-small font-semibold text-foreground [overflow-wrap:anywhere]">{title}</p>}
+              {body && <div className={cn(replyProse, "text-small text-text-secondary")}><MarkdownBody source={body} identity={`workspace-reasoning-${entry.id}`} projectId={context.projectId} topHeading={4} /></div>}
+              {(!title || body || entry.truncated) && <p className="text-caption text-muted-foreground">{reasoningSourceLabel[entry.source]}{entry.truncated ? " · 已截断" : ""}</p>}
+            </> : entry.state === "running" ? <p className="text-caption text-muted-foreground">思考尚未结束。</p>
               : <p className="text-caption text-muted-foreground">不可显示：{entry.unavailableReason ?? "原生记录没有可读的推理内容。"}</p>}
-        </li>)}
+          </li>;
+        })}
       </ol>
     </CollapsibleRow>
+  </article>;
+}
+
+function ImageViews({ entries, mayReadOriginal }: { entries: WorkspaceRecord[]; mayReadOriginal: boolean }) {
+  const grouped = entries.length > 1;
+  const title = grouped ? `看了 ${entries.length} 张图片` : "看了图片";
+  const names = mayReadOriginal ? entries.filter(entry => entry.imageName) : [];
+  const summary = <span className="flex min-w-0 items-baseline gap-2">
+    <span className="shrink-0">{title}</span>
+    {names.length > 0 && <span className="min-w-0 truncate font-mono text-caption" data-image-preview="">· {names.slice(0, 2).map(entry => entry.imageName).join("、")}</span>}
+  </span>;
+  return <article className="min-w-0 pl-[38px] text-small text-text-secondary" aria-label={title} data-image-views="" data-workspace-entry={entries[0]!.id} data-turn-id={entries[0]!.turnId ?? undefined}>
+    {grouped && names.length ? <CollapsibleRow summary={summary} triggerClassName="max-w-full">
+      <ul className="flex min-w-0 flex-col gap-1 font-mono text-caption [overflow-wrap:anywhere]">
+        {names.map(entry => <li key={entry.id}>{entry.imageName}</li>)}
+      </ul>
+    </CollapsibleRow> : summary}
   </article>;
 }
 
@@ -177,20 +198,31 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal, defau
     steps={entries.map(entry => {
       const label = toolLabel(entry.name);
       const selected = selectedId === entry.id;
-      const parts = toolStepParts(entry);
+      const preview = mayReadOriginal ? entry.preview : undefined;
+      const previewLabel = entry.nativeKind === "commandExecution" ? "执行命令" : entry.nativeKind === "fileChange" ? "修改文件" : "调用工具";
+      const parts = preview ? { kind: toolKind(entry), verb: previewLabel, target: `· ${preview}` } : toolStepParts(entry);
       const kind = toolStepKind(entry);
+      const exit = entry.exitCode !== null && (kind === "failed" || entry.exitCode !== 0) ? `退出码 ${entry.exitCode}` : undefined;
+      const time = kind === "completed" || kind === "running" ? toolDuration(entry.durationMs) : toolStepState(entry);
+      const toggleDetail = () => setSelectedId(value => value === entry.id ? null : entry.id);
       return {
         id: entry.id, text: toolStepText(entry), verb: parts.verb, target: parts.target ?? undefined,
         icon: <Icon name={toolKindIcon[parts.kind]} size={16} />,
         // The end mark says done or running; the words stay for what the mark cannot say (time taken, not confirmed, failed).
-        meta: kind === "completed" || kind === "running" ? entry.durationMs !== null ? `${Math.round(entry.durationMs) / 1000} 秒` : undefined : toolStepState(entry),
+        meta: exit ? [exit, kind === "failed" ? toolDuration(entry.durationMs) : time].filter(Boolean).join(" · ") : time,
         failed: isFailedEntry(entry), state: kind,
         running: entry.state === "running" && entry.freshness === "live", pinned: pinned.has(entry.id),
-        rowProps: { className: cn("workspace-tool", entry.state), "data-workspace-entry": entry.id, "data-turn-id": entry.turnId ?? undefined },
+        rowProps: { className: cn("workspace-tool [&>div:first-child]:cursor-pointer", entry.state), "data-workspace-entry": entry.id, "data-turn-id": entry.turnId ?? undefined,
+          onClick: event => {
+            const target = event.target;
+            if (target instanceof Element && event.currentTarget.firstElementChild?.contains(target) &&
+              !target.closest("button") && window.getSelection()?.isCollapsed !== false) toggleDetail();
+          },
+        },
         action: <Button variant="link" className={stepAction} aria-label={`${selected ? "收起" : "查看"}工具详情：${label}`} aria-expanded={selected}
-          onClick={() => setSelectedId(value => value === entry.id ? null : entry.id)}>{selected ? "收起" : "详情"}</Button>,
-        detail: selected ? <div className="workspace-tool-inline flex flex-col gap-2 rounded-md bg-raised p-3 text-small text-foreground" role="region" aria-label={`${label}详情`}>
-          <EntryInspector key={entry.id} entry={entry} context={context} sessionKey={sessionKey} mayReadOriginal={mayReadOriginal} />
+          onClick={toggleDetail}>{selected ? "收起" : "详情"}</Button>,
+        detail: selected ? <div className="workspace-tool-inline flex min-w-0 flex-col gap-2 rounded-md bg-raised p-3 text-small text-foreground" role="region" aria-label={`${label}详情`}>
+          <EntryInspector key={entry.id} entry={entry} context={context} sessionKey={sessionKey} mayReadOriginal={mayReadOriginal} readToolOnOpen={!!preview} />
         </div> : undefined,
       };
     })} />;
@@ -317,7 +349,7 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
       {!assistant && <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{label}</strong>{inputCheck}{time}{stale}{stateTag}</header>}
       {heading && <h3 className="mb-1 text-label font-medium text-text-secondary">{heading}</h3>}
       {body ? <AgentMessage className={cn(replyProse, item.kind !== "message" && "text-small text-text-secondary")}><MarkdownBody source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks /></AgentMessage>
-        : <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
+        : item.kind === "message" && <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
       {bodyError && <p role="alert" className="mt-1 text-caption text-destructive">{bodyError}</p>}
       <footer data-reply-footer={assistant && !urgent ? "quiet" : ""} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", assistant && !urgent && quietReplyLine)}>
         {assistant && <span className="flex items-center gap-1.5 text-muted-foreground" data-reply-meta="">{provenSession && <SessionIdentityMark target={target} identity={identity} name={title} size={urgent ? "small" : "line"} />}{time}{stale}{stateTag}</span>}
@@ -328,13 +360,14 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
 }
 
 /** A tool's or message's source: what the summary shows, the original input and output where the reader may see them. */
-function EntryInspector({ entry, context, sessionKey, mayReadOriginal, agentName = "这个智能体", onChecked }: {
+function EntryInspector({ entry, context, sessionKey, mayReadOriginal, readToolOnOpen = false, agentName = "这个智能体", onChecked }: {
   entry: WorkspaceEntry; context: MutationContext; sessionKey: string; mayReadOriginal: boolean;
-  agentName?: string; onChecked?(entry: WorkspaceEntry): void;
+  readToolOnOpen?: boolean; agentName?: string; onChecked?(entry: WorkspaceEntry): void;
 }) {
   const [value, setValue] = useState(entry);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [allOutput, setAllOutput] = useState(false);
   const scope = `${context.projectId}\0${sessionKey}\0${entry.id}`;
   const current = useRef(scope); current.current = scope;
   const uncheckedMessage = entry.kind === "message" && entry.role === "input" && entry.inputBinding === "unchecked";
@@ -354,18 +387,31 @@ function EntryInspector({ entry, context, sessionKey, mayReadOriginal, agentName
   };
   // A "not checked" input: opening its source asks the service to check this one Item with its own budget; what comes back replaces the notice.
   const unchecked = entry.kind === "notice" && entry.nativeKind === "userMessage" && entry.label === "未核对的原生输入";
-  useEffect(() => { if (entry.kind === "message" && entry.truncated || uncheckedMessage || unchecked) void read(); return () => { current.current = ""; }; }, [scope]);
+  const autoReadTool = entry.kind === "tool" && mayReadOriginal && readToolOnOpen && entry.detailAvailable && !entry.detail;
+  useEffect(() => {
+    current.current = scope;
+    if (entry.kind === "message" && entry.truncated || uncheckedMessage || unchecked || autoReadTool) void read();
+    return () => { current.current = ""; };
+  }, [scope, autoReadTool]);
   const block = "max-h-[42vh] overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-caption [overflow-wrap:anywhere]";
   return <>
     <p className="text-caption text-muted-foreground">{entryAuthorText(value.author, agentName, context.principal.actorId)}{value.occurredAt ? ` · ${date(value.occurredAt)}` : " · 来源未提供时间"}</p>
     <ActorIdentifiers actors={[["发送者", value.author.kind === "actor" ? value.author.id ?? value.author.label : null]]} />
     {value.kind === "tool" ? <>
       <p className="font-medium">{toolLabel(value.name)}</p>
-      <p className="text-text-secondary">{toolStepText(value)}</p>
+      <p className="text-text-secondary [overflow-wrap:anywhere]">{mayReadOriginal && value.preview || toolStepText(value)}</p>
       <p className="text-caption text-muted-foreground">{toolStepState(value)}{value.exitCode !== null ? ` · 退出码 ${value.exitCode}` : ""}</p>
       {value.detail && mayReadOriginal ? <>
         {value.detail.input !== null && <details open><summary className="cursor-pointer text-caption text-text-secondary">输入</summary><pre className={block}>{value.detail.input}</pre></details>}
-        {value.detail.output !== null && <details open><summary className="cursor-pointer text-caption text-text-secondary">输出</summary><pre className={block}>{value.detail.output}</pre></details>}
+        {value.detail.output !== null && <details open>
+          <summary className="cursor-pointer text-caption text-text-secondary">输出</summary>
+          <pre className={block}>{!allOutput && value.detail.output.length > 3200
+            ? `${value.detail.output.slice(0, 2000)}\n\n… 中间内容已折叠 …\n\n${value.detail.output.slice(-1000)}`
+            : value.detail.output}</pre>
+          {value.detail.output.length > 3200 && <Button variant="link" className={lineAction} aria-expanded={allOutput} onClick={() => setAllOutput(visible => !visible)}>
+            {allOutput ? "收起输出中段" : "展开全部输出"}
+          </Button>}
+        </details>}
         {value.detail.error && <Notice tone="error">{value.detail.error}</Notice>}
         {value.detail.resources.length > 0 && <ul className="flex flex-col gap-0.5 font-mono text-caption">{value.detail.resources.map(resource => <li key={resource}>{resource}</li>)}</ul>}
       </> : value.detailAvailable && mayReadOriginal ? <Button size="compact" className="self-start" disabled={busy} onClick={() => void read()}>{busy ? "读取中…" : "读取原始输入与输出"}</Button>
@@ -610,12 +656,16 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const inProgress = (round: Round) => !!activeTurn && round.turnId === activeTurn.id;
   const bodyViews = (round: Round) => {
     const running = inProgress(round);
-    const body = running ? [...round.body.filter(entry => entry.kind !== "tool"), ...round.body.filter(entry => entry.kind === "tool")] : round.body;
-    return workspaceReadingGroups(body).map(group => group.kind === "reasoning"
+    const groups = workspaceReadingGroups(round.body);
+    const tools = running ? groups.flatMap(group => group.kind === "tools" ? group.entries : []) : [];
+    const body = tools.length ? [...groups.filter(group => group.kind !== "tools"), { kind: "tools" as const, id: tools[0]!.id, entries: tools }] : groups;
+    return body.map(group => group.kind === "reasoning"
       ? [<ReasoningGroup key={`reasoning:${group.id}`} entries={group.entries} turn={timeline.turns.find(turn => turn.id === group.turnId)} context={context} />, summaryFor(group.entries.at(-1)!.id)]
       : group.kind === "tools"
         ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} defaultOpen={running || openRounds.has(round.key)} />, summaryFor(group.entries.at(-1)!.id)]
-        : [entryView(round, group.entry), summaryFor(group.entry.id)]);
+        : group.kind === "images"
+          ? [<ImageViews key={group.id} entries={group.entries} mayReadOriginal={mayReadOriginal} />, summaryFor(group.entries.at(-1)!.id)]
+          : [entryView(round, group.entry), summaryFor(group.entry.id)]);
   };
   const renderRound = (round: Round) => {
     const { source, input } = round;
