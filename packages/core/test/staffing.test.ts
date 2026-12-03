@@ -2,7 +2,7 @@
 // Sessions are idle, what blocks a new business Session, and who is never blocked.
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { StaffingFacts, StaffingRoleFact, StaffingSessionFact } from "@evoloop/contracts/staffing";
+import type { StaffingBypassCode, StaffingFacts, StaffingRoleFact, StaffingSessionFact } from "@evoloop/contracts/staffing";
 import { buildStaffingCheck, staffingRefusal } from "../src/staffing/index.js";
 import { reserveRuntime } from "../src/runtime/reserve.js";
 
@@ -126,19 +126,23 @@ test("a project with no business Session may add its first one; an invalid clock
 });
 
 test("a written exception is kept in the reservation event of the Session it let through; without one the event reads as before", async () => {
-  const reserve = async (staffingException?: string) => {
+  const reserve = async (staffingException?: string, bypassedStaffingChecks: StaffingBypassCode[] = []) => {
     const events: Array<{ kind: string; detail: string; actorId: string }> = [];
     // A Role id that is not a UUID needs no Role record, so the reservation reads and writes only these three.
     const tx = { getRuntimeSession: async () => null, insertRuntimeSession: async () => {},
       appendRuntimeEvent: async (event: { kind: string; detail: string; actorId: string }) => { events.push({ kind: event.kind, detail: event.detail, actorId: event.actorId }); } };
-    await reserveRuntime({ tx: tx as never, principal: { actorId: "leader-agent", projectIds: [projectId], permissions: ["session"], decisions: true }, now,
+    await reserveRuntime({ bypassedStaffingChecks, tx: tx as never, principal: { actorId: "leader-agent", projectIds: [projectId], permissions: ["session"], decisions: true }, now,
       nextId: () => "00000000-0000-4000-8000-0000000000e1", hash: value => value,
       command: { type: "runtime.session.reserve", projectId, operationId: "00000000-0000-4000-8000-0000000000a1", sessionId: "00000000-0000-4000-8000-0000000000b1",
         roleId: "dev", cwd: "/tmp/evoloop-staffing", authorizationScope: "project", model: "gpt-6", sandbox: "danger-full-access", approvalPolicy: "never",
         ...(staffingException === undefined ? {} : { staffingException }) } });
     return events;
   };
-  assert.deepEqual(await reserve("起步配置：先放一个开发"),
-    [{ kind: "session.reserved", detail: "Session reserved before external creation; staffing exception: 起步配置：先放一个开发", actorId: "leader-agent" }]);
+  const reason = "起步配置：先放一个开发";
+  assert.deepEqual(await reserve(reason, ["TRIAL_REVIEW_OVERDUE", "LAST_ADDITION_UNPROVEN"]),
+    [{ kind: "session.reserved", detail: `Session reserved before external creation; staffing exception (TRIAL_REVIEW_OVERDUE, LAST_ADDITION_UNPROVEN): ${reason}`, actorId: "leader-agent" }]);
+  assert.deepEqual(await reserve(reason, ["STAFFING_CHECK_LIMIT_EXCEEDED"]),
+    [{ kind: "session.reserved", detail: `Session reserved before external creation; staffing check incomplete; allowed by exception (STAFFING_CHECK_LIMIT_EXCEEDED): ${reason}`, actorId: "leader-agent" }]);
+  assert.deepEqual(await reserve(reason), await reserve());
   assert.deepEqual(await reserve(), [{ kind: "session.reserved", detail: "Session reserved before external creation", actorId: "leader-agent" }]);
 });

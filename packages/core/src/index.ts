@@ -34,6 +34,7 @@ import type { SessionAssignmentCommand } from "@evoloop/contracts/session-assign
 import type { DomainRoute, HostLink } from "@evoloop/contracts/resident-hosts";
 import { applySchedule } from "./scheduling/commands.js";
 import { buildRoutineHealth } from "./scheduling/health.js";
+import type { StaffingBypassCode } from "@evoloop/contracts/staffing";
 import { buildStaffingCheck } from "./staffing/index.js";
 import { applyScheduleDispatch } from "./scheduling/dispatch.js";
 import { applyDiscussion } from "./discussions.js";
@@ -196,7 +197,7 @@ export class WorkflowService {
     await this.deps.uow.read(command.projectId, reader => assertRequiredLines(() => reader, command));
   }
 
-  async execute(principal: Principal, input: CommandInput): Promise<CommandResult> {
+  async execute(principal: Principal, input: CommandInput, bypassedStaffingChecks: readonly StaffingBypassCode[] = []): Promise<CommandResult> {
     const parsed = commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
@@ -218,7 +219,7 @@ export class WorkflowService {
       let result: CommandResult;
       let effects: Effect[] = [];
       try {
-        const outcome = await tx.savepoint(() => this.apply(tx, principal, command, createdAt));
+        const outcome = await tx.savepoint(() => this.apply(tx, principal, command, createdAt, bypassedStaffingChecks));
         result = outcome.result;
         effects = outcome.effects;
       } catch (error) {
@@ -263,7 +264,7 @@ export class WorkflowService {
     if (!latest || latest.id !== delivery.id) throw new DomainError("DELIVERY_NOT_CURRENT", "Only the Task's current delivery can be marked");
     return { task, delivery };
   }
-  private async apply(tx: Transaction, principal: Principal, command: Command, now: string): Promise<Outcome> {
+  private async apply(tx: Transaction, principal: Principal, command: Command, now: string, bypassedStaffingChecks: readonly StaffingBypassCode[]): Promise<Outcome> {
     if (command.type.startsWith("task.attention."))
       return applyTaskAttention(tx, command as import("@evoloop/contracts").TaskAttentionCommand,
         principal.actorId, now);
@@ -1027,7 +1028,7 @@ export class WorkflowService {
         }
         if (command.type === "runtime.session.reserve" || command.type === "runtime.session.close" || command.type === "runtime.run.reserve" || command.type === "runtime.handoff.record" || (command.type === "runtime.run.interrupt" || command.type === "runtime.run.stop" || command.type === "runtime.run.abandonReadOnly")) {
           if (command.type === "runtime.run.reserve") await requireTaskTimingReady(tx, command.taskId, now);
-          return reserveRuntime({ tx, command, principal, now, nextId: () => this.deps.ids.next(), hash: value => this.deps.hasher.hash(value),
+          return reserveRuntime({ tx, command, principal, now, bypassedStaffingChecks, nextId: () => this.deps.ids.next(), hash: value => this.deps.hasher.hash(value),
             ...(this.deps.runtimeProvider ? { runtimeProvider: this.deps.runtimeProvider } : {}), runtimeProviders: this.runtimeProviders() });
         }
         return applyWorkflow({ tx, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
