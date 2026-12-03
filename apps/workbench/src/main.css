@@ -7,5 +7,6 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "tw-animate-css";
 @import "@evoloop/ui/theme.css";
+@import "@evoloop/ui/graphics.css";
 @import "@evoloop/ui/base.css";
 @source "../../../packages/ui/src";

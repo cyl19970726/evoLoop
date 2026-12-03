@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
 const dist = resolve(import.meta.dirname, "../dist");
 const fixtureDir = resolve(import.meta.dirname, "../../../scripts/frontend/fixture");
 
@@ -16,7 +17,7 @@ test("日程 lists one-time, daily and stopped timed Tasks, opens one with the w
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
   const { projectId, token } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
-  const browser = await chromium.launch({ headless: true }); t.after(() => browser.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     const page = await browser.newPage({ viewport }); t.after(() => page.close());
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));

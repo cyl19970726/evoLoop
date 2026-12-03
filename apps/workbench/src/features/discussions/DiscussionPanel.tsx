@@ -27,8 +27,8 @@ function PrepareView({ context, choices }: { context: MutationContext; choices: 
   if (choices.isPending) return <LoadingState lines={4} label="正在读取可固定的目标与来源" />;
   if (choices.isError) return <ErrorState title="可选的目标与来源没有读全" happened={errorText(choices.error)} diagnostics={diagnosticOf(choices.error)}
     next="交接包要固定完整的选择，读全之前不生成。请重新读取。" action={<Button size="compact" onClick={() => void choices.refetch()}>重新读取</Button>} />;
-  if (!choices.data.goals.length) return <EmptyState title="还没有目标" reason="交接包要固定一个目标版本。先在“目标与阶段”建立目标，再回来准备讨论。"
-    action={<a href={href(context.projectId, "journey")} className="text-small font-medium text-primary hover:underline">打开目标与阶段</a>} />;
+  if (!choices.data.goals.length) return <EmptyState title="还没有目标" reason="交接包要固定一个目标版本。先在“目标与里程碑”建立目标，再回来准备讨论。"
+    action={<a href={href(context.projectId, "journey")} className="text-small font-medium text-primary hover:underline">打开目标与里程碑</a>} />;
   return <PrepareForm context={context} choices={choices.data} rereading={choices.isFetching} onPrepared={id => navigate(discussionHref(context.projectId, id))}
     onCancel={() => navigate(discussionHref(context.projectId))} />;
 }
@@ -57,11 +57,9 @@ export function DiscussionPanel({ context, refresh }: { context: MutationContext
   return <div className="flex flex-col gap-5">
     <ContextRailContent>
       <nav aria-label="讨论列表" className="flex flex-col gap-0.5 pt-2">
-        <div className="flex items-center justify-between gap-2 px-3 pb-1.5 pt-2">
+        {/* 准备讨论 is the page header's one primary action (as 新建任务 on the task pages); the rail does not repeat it. */}
+        <div className="flex items-center gap-2 px-3 pb-1.5 pt-2">
           <span className="text-caption text-muted-foreground">{listed ? `讨论 · ${items.length}${list.more || list.repeatedCursor ? "+" : ""}` : "讨论"}</span>
-          {canWrite(context, "task") && <a href={prepareHref(projectId)} aria-current={address.preparing ? "page" : undefined}
-            className={cn("selected-mark inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-caption text-text-secondary outline-none hover:bg-selected focus-visible:shadow-[var(--focus-ring)]", address.preparing && "bg-accent font-semibold text-foreground hover:bg-accent")}>
-            <Plus size={12} aria-hidden="true" />准备讨论</a>}
         </div>
         <label className="px-3 pb-2"><span className="sr-only">讨论范围</span>
           <Select value={scope} onChange={event => changeScope(event.target.value as ListScope)} compact className="w-full">

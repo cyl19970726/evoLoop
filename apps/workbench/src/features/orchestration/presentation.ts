@@ -86,16 +86,16 @@ export function scopeTitleOf(goal: Settled<{ outcome: string }>, stage: Settled<
   const part = <T>(read: Settled<T>, kind: string, text: (value: T) => string) => read.status === "fulfilled"
     ? { known: true, missing: false, text: text(read.value).trim() || `${kind}（未写内容）` }
     : { known: false, missing: notFound(read.reason), text: `${kind}${notFound(read.reason) ? "未找到" : "暂不可读取"}` };
-  const parts = [part(goal, "目标", value => value.outcome), ...stage ? [part(stage, "阶段", value => value?.deliverable ?? "")] : []];
+  const parts = [part(goal, "目标", value => value.outcome), ...stage ? [part(stage, "里程碑", value => value?.deliverable ?? "")] : []];
   if (parts.some(item => item.known)) return { state: "named", title: parts.map(item => item.text).join(" · ") };
   return parts.every(item => item.missing) ? { state: "missing" } : { state: "failed" };
 }
 
 /** A loop's goal and stage in full: their names, or whether they are being read, could not be read, or are not there. */
 export function scopeText(scope: ScopeTitle | undefined): string {
-  if (!scope) return "目标与阶段待读取";
-  if (scope.state === "failed") return "目标与阶段暂不可读取";
-  if (scope.state === "missing") return "目标与阶段未找到";
+  if (!scope) return "目标与里程碑待读取";
+  if (scope.state === "failed") return "目标与里程碑暂不可读取";
+  if (scope.state === "missing") return "目标与里程碑未找到";
   return scope.title;
 }
 

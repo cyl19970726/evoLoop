@@ -14,14 +14,18 @@ const icons = { diamond: Diamond, dot: CircleDot, layers: Layers3, brackets: Bra
 const markNames = { diamond: "菱形", dot: "圆点", layers: "叠层", brackets: "括号", spark: "星形",
   grid: "方格", check: "勾章", code: "代码" } as const;
 
+const markSize = { regular: 28, small: 22, line: 16 } as const;
+const markIcon = { regular: 16, small: 13, line: 10 } as const;
+
+/** `line` is the mark inside a 16px quiet line under a reply. */
 export function SessionIdentityMark({ target, identity, name, size = "regular" }: {
-  target: SessionTarget; identity: SessionIdentity | null; name: string; size?: "regular" | "small";
+  target: SessionTarget; identity: SessionIdentity | null; name: string; size?: keyof typeof markSize;
 }) {
   if (!target) return null;
   const visual = identity ?? fallbackSessionIdentity(target);
   const Icon = icons[visual.mark];
   const colour = identityColorLabels[identityColors.indexOf(visual.color)] ?? "未识别";
-  return <AgentMark color={visual.color} size={size === "small" ? 22 : 28} label={`${name}的标识：${colour}色、${markNames[visual.mark]}`}
+  return <AgentMark color={visual.color} size={markSize[size]} label={`${name}的标识：${colour}色、${markNames[visual.mark]}`}
     className={`session-identity-mark session-identity-${visual.color}`}
-    icon={<Icon size={size === "small" ? 13 : 16} strokeWidth={2.2} aria-hidden="true" />} />;
+    icon={<Icon size={markIcon[size]} strokeWidth={2.2} aria-hidden="true" />} />;
 }

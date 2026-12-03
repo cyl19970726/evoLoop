@@ -31,16 +31,16 @@ test("an authentication hold says so; each provider is named; a Session under tw
   assert.equal(holdSummary(listing(hold({ state: "released" }))), null);
 });
 
-test("the link goes to the one affected agent, else to 待我处理; the page turns it red only on an affected agent's own page", () => {
+test("the link goes to the one affected agent, else to the runtime problems of 等你处理的 on 今天; the page turns it red only on an affected agent's own page", () => {
   const several = holdSummary(listing(hold()))!;
   const one = holdSummary(listing(hold({ impact: [hold().impact[0]!] })))!;
-  assert.equal(holdTarget("p", several), "/p/p/inbox");
+  assert.equal(holdTarget("p", several), "/p/p/overview#waiting-runtime");
   assert.equal(holdTarget("p", one), "/p/p/sessions?session=owned%3As1");
   assert.equal(holdIsHere(several, { section: "sessions", session: "owned:s2" }), true);
   assert.equal(holdIsHere(several, { section: "sessions", session: "owned:s3" }), false, "a Session the hold does not touch stays neutral");
   assert.equal(holdIsHere(several, { section: "work" }), false);
   assert.equal(holdIsHere(several, { section: "sessions" }), false);
-  assert.equal(holdTarget("p", holdSummary(listing(hold({ impact: [] })))!), "/p/p/inbox", "a hold with no affected Session still has a place to go");
+  assert.equal(holdTarget("p", holdSummary(listing(hold({ impact: [] })))!), "/p/p/overview#waiting-runtime", "a hold with no affected Session still has a place to go");
   assert.match(holdLine(holdSummary(listing(hold({ impact: [] })))!), /新的运行已暂停/);
 });
 

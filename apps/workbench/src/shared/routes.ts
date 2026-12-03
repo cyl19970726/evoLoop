@@ -49,11 +49,10 @@ export function parseRoute(path: string): Route {
 export function legacyTeamAddress(path: string): string | null {
   const [pathname = "", query = ""] = path.split("?");
   const parts = pathname.split("/");
-  // The navigation cleanup (Task 34f2a392): 组织复盘 is the 复盘 filter of 文档, 仓库规范 is a part of 项目设置. Both old addresses go there.
-  if ((parts.length === 4 || parts.length === 5 && parts[4] === "") && parts[1] === "p" && parts[2]) {
-    if (parts[3] === "reviews") return `/p/${parts[2]}/documents?kind=organization_review`;
-    if (parts[3] === "repository") return `/p/${parts[2]}/settings#settings-repository`;
-  }
+  // 仓库规范 is a part of 项目设置 (Task 34f2a392): its old address goes there. `/reviews` is its own page again, 团队 › 复盘
+  // (DEC-057); the 复盘 filter of 文档 (`/documents?kind=organization_review`) stays as a filter.
+  if ((parts.length === 4 || parts.length === 5 && parts[4] === "") && parts[1] === "p" && parts[2] && parts[3] === "repository")
+    return `/p/${parts[2]}/settings#settings-repository`;
   // `/p/{project}/runtime` or `/p/{project}/sessions`, or the same with a trailing slash.
   if (!(parts.length === 4 || parts.length === 5 && parts[4] === "") || parts[1] !== "p" || !parts[2] || parts[3] !== "runtime" && parts[3] !== "sessions") return null;
   const params = new URLSearchParams(query);
@@ -67,9 +66,18 @@ export function legacyTeamAddress(path: string): string | null {
   return rest(view === "roles" || view === "discussions" ? view : "runtime");
 }
 
-/** Rewrite an old team address in place, keeping the fragment. True when it did. */
+/**
+ * 待我处理 is part of 今天 since step 5 (docs/frontend/core-layout-design.md): `/p/{project}/inbox` opens the list 等你处理的 on 今天, and an address that
+ * named one of its categories (`#inbox-runtime`, `#inbox-usage`) opens that kind. Null for any other address.
+ */
+export function legacyInboxAddress(path: string, hash = ""): string | null {
+  const project = /^\/p\/([^/?]+)\/inbox\/?(\?|$)/.exec(path)?.[1];
+  return project ? `/p/${project}/overview#waiting${hash === "#inbox-runtime" ? "-runtime" : hash === "#inbox-usage" ? "-usage" : ""}` : null;
+}
+
+/** Rewrite an old team address (or the old 待我处理 address) in place, keeping the fragment. True when it did. */
 export function redirectLegacyTeam(): boolean {
-  const target = legacyTeamAddress(currentPath());
+  const target = legacyInboxAddress(currentPath(), appHistory().location.hash) ?? legacyTeamAddress(currentPath());
   if (!target) return false;
   appHistory().replace(target.includes("#") ? target : `${target}${appHistory().location.hash}`, undefined, { ignoreBlocker: true });
   return true;

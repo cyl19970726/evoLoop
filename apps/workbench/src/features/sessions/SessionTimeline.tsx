@@ -1,6 +1,7 @@
 // The center of the agent page: one continuous flow of what was said and done, in the order the records give.
-// A person's message is a bubble on the right, the agent's reply is plain prose, tool calls fold into one muted line
-// (failures and the running step stay in sight), a finished turn closes with one line of what it produced, and a live
+// A person's message is a bubble on the right, the agent's reply is plain prose, tool calls sit under one muted line: the
+// round in progress and the newest finished round show them open as the drawing's activity card, older rounds keep them
+// folded (failures and the running step stay in sight), a finished turn closes with one line of what it produced, and a live
 // status line ends the flow while a turn runs. The composer stays at the bottom. Reading position, history paging
 // and the long poll come from useSessionTimeline and are kept as they were.
 import { senderClassLabel } from "./senderClassPresentation";
@@ -13,8 +14,8 @@ import type { WorkspaceEntry, WorkspaceReasoning, WorkspaceTool, WorkspaceTurn }
 import type { SessionIdentity } from "@evoloop/contracts/session-identity";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import {
-  AgentAvatar, AgentMessage, Button, CollapsibleRow, Dialog, DialogContent, DialogDescription, DialogTitle, LiveStatusLine, MessageBubble, Notice,
-  StatusTag, TodoList, ToolSummary, TurnSummary, cn,
+  AgentAvatar, AgentMessage, Button, CollapsibleRow, Dialog, DialogContent, DialogDescription, DialogTitle, Icon, LiveStatusLine, MessageBubble, Notice,
+  StatusTag, TodoList, ToolSummary, TurnSummary, cn, type IconName,
 } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
@@ -25,10 +26,12 @@ import { readingProse } from "../../shared/ui/readingProse";
 import { sessionClient } from "../../shared/sessionClient";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { useProjectQuery } from "../../shared/query";
+import { useDuties } from "../../shared/duties";
+import { agentLook, type AgentLook } from "./agentLook";
 import { useSessionTimeline } from "./useSessionTimeline";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 import { settleEndedTools, workspaceReadingGroups } from "./workspaceTimelineModel";
-import { buildRounds, lastReplyId, roundEntries, timelineRows, type Round } from "./timelineRounds";
+import { buildRounds, lastReplyId, openActivityRounds, roundEntries, timelineRows, type Round } from "./timelineRounds";
 import { nodeHref, nodeMark, nodeText, rowsWithNodes } from "./businessNodes";
 import { useBusinessNodes } from "./useBusinessNodes";
 import { useMessageFacts } from "./useMessageFacts";
@@ -39,7 +42,7 @@ import { replyingPhrase } from "./sessionStatusPresentation";
 import { api } from "../../shared/api";
 import {
   elapsedText, entryStateLabel, isFailedEntry, toolStepKind, liveStatusText, pinnedToolIds, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupStatus, toolGroupSummary,
-  entryAuthorText, reasoningSourceLabel, toolLabel, toolStepState, toolStepText, turnLabel, turnReasoningTokensText, turnSummaries,
+  entryAuthorText, reasoningSourceLabel, recentReadFiles, toolLabel, toolStepParts, toolStepState, toolStepText, turnLabel, turnReasoningTokensText, turnSummaries, type ToolKind,
 } from "./conversationPresentation";
 import { SessionIdentityMark } from "./SessionIdentityMark";
 import { SessionComposer } from "./SessionComposer";
@@ -53,7 +56,8 @@ const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "
 const originKinds: Record<string, string> = { run: "任务运行", message: "普通消息", native: "原生来源" };
 type ReadingPosition = { top: number; height: number; id: string | null; offset: number; viewportTop: number | null; follow: boolean };
 const readingPositions = new Map<string, ReadingPosition>();
-const expandedTools = new Map<string, Set<string>>();
+/** The reader's own open / fold choice per tool entry; a group nobody touched follows its round (open when latest or in progress). */
+const expandedTools = new Map<string, Map<string, boolean>>();
 let viewCacheGeneration = 0;
 export function clearSessionTimelineViews() { viewCacheGeneration++; readingPositions.clear(); expandedTools.clear(); }
 function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
@@ -87,6 +91,21 @@ function restorePosition(node: HTMLElement, prior: ReadingPosition) {
 const replyProse = cn(readingProse, "[&_:is(h2,h3)]:mt-5 [&_:is(h2,h3)]:text-body [&_:is(h4,h5,h6)]:mt-4");
 /** Small text actions under an entry (详情、消息详情、查看来源): Button variant="link" at caption size. */
 const linkButton = "text-caption";
+/**
+ * A text action in the line under an entry (消息详情、查看来源、查看来源任务、读取完整…). Its words are 12px, so its press area reaches 8px above them and
+ * 1px below: at least 24px high, into the entry's own last line spacing and the 18px gap, and still 1px short of the next entry. A step's 详情 reaches
+ * 4px above and below, inside its own row.
+ */
+const lineAction = cn(linkButton, "relative after:absolute after:inset-x-0 after:-top-2 after:-bottom-px");
+const stepAction = cn(linkButton, "relative shrink-0 after:absolute after:inset-x-0 after:-inset-y-1");
+/**
+ * The quiet line under a reply (the agent's mark, the time, 查看来源), which the drawing does not have: with hover, laid over the gap below the reply and
+ * shown while the reply is hovered or holds the focus, so the conversation keeps the drawing's rhythm; on a touch screen always in its place. The same
+ * rule as a person's message (MessageBubble quietFooter). The reply's article carries `group/entry`. Laid over the gap it is 16px high, its words and
+ * buttons on the tight line height and the mark at 16px, so it ends 2px above the next entry and never takes a press meant for it (the gap is 18px).
+ * It takes the pointer even while faded, so a pointer that lands on it straight away brings it up and reaches its link.
+ */
+const quietReplyLine = "[@media(hover:hover)]:absolute [@media(hover:hover)]:left-10 [@media(hover:hover)]:top-full [@media(hover:hover)]:z-10 [@media(hover:hover)]:mt-0 [@media(hover:hover)]:h-4 [@media(hover:hover)]:flex-nowrap [@media(hover:hover)]:whitespace-nowrap [@media(hover:hover)]:leading-(--leading-tight) [@media(hover:hover)]:[&_button]:h-auto [@media(hover:hover)]:[&_button]:leading-(--leading-tight) [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-150 [@media(hover:hover)]:group-hover/entry:opacity-100 [@media(hover:hover)]:group-focus-within/entry:opacity-100";
 
 
 /** Ticks once a second while `active`, for the live status line's elapsed time. */
@@ -123,32 +142,51 @@ function ReasoningGroup({ entries, turn, context }: { entries: WorkspaceReasonin
   </article>;
 }
 
-function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal }: { entries: WorkspaceTool[]; scope: string; context: MutationContext; sessionKey: string; mayReadOriginal: boolean }) {
-  const [open, setOpen] = useState(() => entries.some(entry => expandedTools.get(scope)?.has(entry.id)));
+/** The icon of each kind of step in the activity card (AgentE: reading is the file, editing the pencil). */
+const toolKindIcon: Record<ToolKind, IconName> = { read: "file", change: "pencil", command: "terminal", list: "folder", search: "search", web: "globe", other: "plug" };
+/** How many of a group's latest steps the open card shows before the earlier ones fold behind one line (100+ steps stay usable). */
+const cardSteps = 6;
+
+function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal, defaultOpen }: { entries: WorkspaceTool[]; scope: string; context: MutationContext; sessionKey: string; mayReadOriginal: boolean; defaultOpen: boolean }) {
+  const [choice, setChoice] = useState<boolean | null>(() => entries.map(entry => expandedTools.get(scope)?.get(entry.id)).find(value => value !== undefined) ?? null);
+  // A card that was shown open stays open when its round stops being the newest (a new round started below it): folding it by itself would pull the
+  // text the reader is on upwards. Only the reader folds it then. A card first seen folded (an older round) stays folded until opened.
+  const [shownOpen, setShownOpen] = useState(defaultOpen);
+  useEffect(() => { if (defaultOpen) setShownOpen(true); }, [defaultOpen]);
+  const open = choice ?? (defaultOpen || shownOpen);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const pinned = pinnedToolIds(entries, selectedId);
   const toggle = (next: boolean) => {
-    const saved = expandedTools.get(scope) ?? new Set<string>();
-    for (const entry of entries) if (next) saved.add(entry.id); else saved.delete(entry.id);
+    const saved = expandedTools.get(scope) ?? new Map<string, boolean>();
+    for (const entry of entries) saved.set(entry.id, next);
     expandedTools.delete(scope); expandedTools.set(scope, saved);
     while (expandedTools.size > 2) expandedTools.delete(expandedTools.keys().next().value!);
-    setOpen(next);
+    setChoice(next);
   };
+  // The card sits in the reply's column, under the text (the drawing's AgentE: 40px in, past the agent's avatar).
   return <ToolSummary
-    className="workspace-tools"
+    className="workspace-tools pl-10"
     triggerClassName="workspace-tools-toggle"
     open={open}
     onOpenChange={toggle}
+    card
+    limit={cardSteps}
     summary={toolGroupSummary(entries)}
     status={<span className={entries.some(isFailedEntry) ? "text-destructive" : undefined}>{toolGroupStatus(entries)}</span>}
     steps={entries.map(entry => {
       const label = toolLabel(entry.name);
       const selected = selectedId === entry.id;
+      const parts = toolStepParts(entry);
+      const kind = toolStepKind(entry);
       return {
-        id: entry.id, text: toolStepText(entry), meta: toolStepState(entry), failed: isFailedEntry(entry), state: toolStepKind(entry),
+        id: entry.id, text: toolStepText(entry), verb: parts.verb, target: parts.target ?? undefined,
+        icon: <Icon name={toolKindIcon[parts.kind]} size={16} />,
+        // The end mark says done or running; the words stay for what the mark cannot say (time taken, not confirmed, failed).
+        meta: kind === "completed" || kind === "running" ? entry.durationMs !== null ? `${Math.round(entry.durationMs) / 1000} 秒` : undefined : toolStepState(entry),
+        failed: isFailedEntry(entry), state: kind,
         running: entry.state === "running" && entry.freshness === "live", pinned: pinned.has(entry.id),
         rowProps: { className: cn("workspace-tool", entry.state), "data-workspace-entry": entry.id, "data-turn-id": entry.turnId ?? undefined },
-        action: <Button variant="link" className={cn(linkButton, "shrink-0")} aria-label={`${selected ? "收起" : "查看"}工具详情：${label}`} aria-expanded={selected}
+        action: <Button variant="link" className={stepAction} aria-label={`${selected ? "收起" : "查看"}工具详情：${label}`} aria-expanded={selected}
           onClick={() => setSelectedId(value => value === entry.id ? null : entry.id)}>{selected ? "收起" : "详情"}</Button>,
         detail: selected ? <div className="workspace-tool-inline flex flex-col gap-2 rounded-md bg-raised p-3 text-small text-foreground" role="region" aria-label={`${label}详情`}>
           <EntryInspector key={entry.id} entry={entry} context={context} sessionKey={sessionKey} mayReadOriginal={mayReadOriginal} />
@@ -158,13 +196,18 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal }: { e
 }
 
 /** The agent's answer to a saved message, from the message list, for a round whose Turn the timeline has not shown. */
-function ReplyRecord({ id, reply, title, sessionKey, roleSeed, lastReply, projectId, onFull }: { id: string; reply: { body: string; truncated: boolean; at: string | null }; title: string; sessionKey: string; roleSeed: string; lastReply: boolean; projectId: string; onFull(): void }) {
-  return <article aria-label={title} className="flex min-w-0 gap-3" data-workspace-entry={id} data-reply-record="" {...(lastReply ? { "data-last-reply": "" } : {})}>
-    <AgentAvatar seed={sessionKey} roleSeed={roleSeed} size={26} className="mt-0.5" />
+/** The agent beside its replies: no state dot, as the drawing has none in a conversation. */
+const agentAvatar = (look: AgentLook, size: number) => <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="panel" size={size} />;
+
+function ReplyRecord({ id, reply, title, look, lastReply, projectId, onFull }: { id: string; reply: { body: string; truncated: boolean; at: string | null }; title: string; look: AgentLook; lastReply: boolean; projectId: string; onFull(): void }) {
+  return <article aria-label={title} className="group/entry relative flex min-w-0 gap-3" data-workspace-entry={id} data-reply-record="" {...(lastReply ? { "data-last-reply": "" } : {})}>
+    <span className="mt-0.5 inline-flex shrink-0" title={`${title}${reply.at ? ` · ${date(reply.at)}` : ""}`}>{agentAvatar(look, 28)}</span>
     <div className="min-w-0 flex-1">
-      <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{title}</strong>{reply.at && <time dateTime={reply.at}>{date(reply.at)}</time>}</header>
       <AgentMessage className={replyProse}><MarkdownBody source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks /></AgentMessage>
-      {reply.truncated && <footer className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-caption"><span className="text-text-secondary" data-reply-cut="">已显示前一部分，后面还有内容</span><Button variant="link" className={linkButton} onClick={onFull}>读取完整回复</Button></footer>}
+      {(reply.at || reply.truncated) && <footer data-reply-footer={reply.truncated ? "" : "quiet"} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", !reply.truncated && quietReplyLine)}>
+        {reply.at && <time className="text-muted-foreground" dateTime={reply.at}>{date(reply.at)}</time>}
+        {reply.truncated && <><span className="text-text-secondary" data-reply-cut="">已显示前一部分，后面还有内容</span><Button variant="link" className={lineAction} onClick={onFull}>读取完整回复</Button></>}
+      </footer>}
     </div>
   </article>;
 }
@@ -189,8 +232,8 @@ function BusinessNodeLine({ item, href, me }: { item: import("./businessNodes").
   </article>;
 }
 
-function TimelineEntry({ item, context, title, sessionKey, target, identity, taskHref, times, replyAt, lastReply, onDetail, onMessage, onExpanded }: {
-  item: WorkspaceEntry; context: MutationContext; title: string; sessionKey: string; target: SessionTarget; identity: SessionIdentity | null;
+function TimelineEntry({ item, context, title, look, sessionKey, target, identity, taskHref, times, replyAt, lastReply, onDetail, onMessage, onExpanded }: {
+  item: WorkspaceEntry; context: MutationContext; title: string; look: AgentLook; sessionKey: string; target: SessionTarget; identity: SessionIdentity | null;
   /** An input's send time and processing start; a reply's time is `replyAt`. */
   times: SentStarted | null; replyAt: { at: string; fromTurnStart: boolean } | null; lastReply: boolean;
   taskHref(taskId: string): string;
@@ -234,10 +277,10 @@ function TimelineEntry({ item, context, title, sessionKey, target, identity, tas
   const actions = <>
     {cutShort && <span className="text-text-secondary" data-reply-cut="">已显示前 {body.length.toLocaleString("zh-CN")} 字，后面还有内容</span>}
     {assistant && expandedBody && <span className="text-text-secondary" data-reply-full="">已读取完整回复，共 {expandedBody.body.length.toLocaleString("zh-CN")} 字</span>}
-    {(expandedBody?.truncated ?? item.truncated) && <Button variant="link" className={linkButton} disabled={bodyBusy} onClick={() => void expandBody()}>{bodyBusy ? "读取完整内容中…" : `读取完整${assistant ? "回复" : "内容"}`}</Button>}
-    {messageId && <Button variant="link" className={linkButton} onClick={() => onMessage(messageId)}>消息详情</Button>}
-    {runHref && <a className="text-caption text-primary hover:underline" href={runHref}>查看来源任务</a>}
-    {!messageId && item.nativeItemId && !mine && <Button variant="link" className={linkButton} onClick={() => onDetail(item)}>查看来源</Button>}
+    {(expandedBody?.truncated ?? item.truncated) && <Button variant="link" className={lineAction} disabled={bodyBusy} onClick={() => void expandBody()}>{bodyBusy ? "读取完整内容中…" : `读取完整${assistant ? "回复" : "内容"}`}</Button>}
+    {messageId && <Button variant="link" className={lineAction} onClick={() => onMessage(messageId)}>消息详情</Button>}
+    {runHref && <a className={cn(lineAction, "text-primary hover:underline")} href={runHref}>查看来源任务</a>}
+    {!messageId && item.nativeItemId && !mine && <Button variant="link" className={lineAction} onClick={() => onDetail(item)}>查看来源</Button>}
   </>;
   const input = item.kind === "message" && item.role === "input";
   const time = input ? (times ? <RoundTimes times={times} /> : item.occurredAt ? <time dateTime={item.occurredAt}>{date(item.occurredAt)}</time> : null)
@@ -255,20 +298,27 @@ function TimelineEntry({ item, context, title, sessionKey, target, identity, tas
     </article>;
   }
   const stale = item.freshness === "stale" && <span className="workspace-stale">上次观察</span>;
+  // Who sent it, when, and 消息详情 are quiet (shown on hover or focus) unless the line also says something the reader must see: a state (排队中, 失败 …),
+  // an earlier read, a cut body.
+  const urgent = !!stateTag || !!stale || cutShort || !!(expandedBody?.truncated ?? item.truncated);
   if (mine) return <article aria-label="我发出的消息" className="flex min-w-0 max-w-full flex-col items-end gap-1 self-end" data-workspace-entry={item.id} data-round-source="" data-turn-id={item.turnId ?? undefined}>
-    <MessageBubble footer={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1"><span>你的消息</span>{stateTag}{time}{stale}{actions}</span>}>{body ? <LongMessage text={body} identity={item.id} projectId={context.projectId} /> : "（没有可公开的正文）"}</MessageBubble>
+    <MessageBubble quietFooter={!urgent} footer={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1"><span>你的消息</span>{stateTag}{time}{stale}{actions}</span>}>{body ? <LongMessage text={body} identity={item.id} projectId={context.projectId} /> : "（没有可公开的正文）"}</MessageBubble>
     {bodyError && <p role="alert" className="text-caption text-destructive">{bodyError}</p>}
   </article>;
-  return <article aria-label={label} className={cn("flex min-w-0 gap-3", item.kind !== "message" && "text-small")} data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} {...(input ? { "data-round-source": "" } : {})} {...(lastReply ? { "data-last-reply": "" } : {})}>
-    {assistant ? <AgentAvatar seed={sessionKey} roleSeed={title} size={26} className="mt-0.5" />
+  return <article aria-label={label} className={cn("group/entry relative flex min-w-0 gap-3", item.kind !== "message" && "text-small")} data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} {...(input ? { "data-round-source": "" } : {})} {...(lastReply ? { "data-last-reply": "" } : {})}>
+    {/* The agent's reply is its avatar and the text, as the drawing has it: who and when move to the avatar's hint and a quiet line under the text. */}
+    {assistant ? <span className="mt-0.5 inline-flex shrink-0" title={`${label}${replyAt ? ` · ${date(replyAt.at)}` : item.occurredAt ? ` · ${date(item.occurredAt)}` : ""}`}>{agentAvatar(look, 28)}</span>
       : <span className="mt-0.5 flex size-[26px] shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden="true">{item.author.kind === "actor" ? <Users size={14} /> : <Info size={14} />}</span>}
     <div className="min-w-0 flex-1">
-      <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground">{provenSession && <SessionIdentityMark target={target} identity={identity} name={title} size="small" />}<strong className="font-medium text-text-secondary">{label}</strong>{time}{stale}{stateTag}</header>
+      {!assistant && <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{label}</strong>{time}{stale}{stateTag}</header>}
       {heading && <h3 className="mb-1 text-label font-medium text-text-secondary">{heading}</h3>}
       {body ? <AgentMessage className={cn(replyProse, item.kind !== "message" && "text-small text-text-secondary")}><MarkdownBody source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks /></AgentMessage>
         : <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
       {bodyError && <p role="alert" className="mt-1 text-caption text-destructive">{bodyError}</p>}
-      <footer className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-caption">{actions}</footer>
+      <footer data-reply-footer={assistant && !urgent ? "quiet" : ""} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", assistant && !urgent && quietReplyLine)}>
+        {assistant && <span className="flex items-center gap-1.5 text-muted-foreground" data-reply-meta="">{provenSession && <SessionIdentityMark target={target} identity={identity} name={title} size={urgent ? "small" : "line"} />}{time}{stale}{stateTag}</span>}
+        {actions}
+      </footer>
     </div>
   </article>;
 }
@@ -356,11 +406,17 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
   </div>;
 }
 
-export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, composerFacts = [], holdReason = null, children }: {
+export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, composerFacts = [], holdReason = null, onReadFiles, children }: {
   context: MutationContext; snapshot: SessionSnapshot; onApplied(): void; taskHref(taskId: string): string; titleOf?(taskId: string): string | null; refresh?: number; reauthorizeVersion?: number;
-  progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; composerFacts?: string[]; holdReason?: string | null; children?: ReactNode;
+  progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; composerFacts?: string[]; holdReason?: string | null;
+  /** The files the steps read back so far say they read (newest first), for the right column's 最近读过的文件. Called when they change. */
+  onReadFiles?(files: { path: string; at: string | null }[]): void;
+  children?: ReactNode;
 }) {
   const timeline = useSessionTimeline(context.token, context.projectId, context.principal.actorId, snapshot.session.key, refresh, reauthorizeVersion);
+  // The agent as the team space draws it (agentLook): its duty's colour, figure and shape, on every reply and on the live line.
+  const duties = useDuties(context.projectId);
+  const look = agentLook(snapshot.session, duties.toneOf);
   const settledEntries = useMemo(() => settleEndedTools(timeline.entries, timeline.turns), [timeline.entries, timeline.turns]);
   // Message ids the page shows, so the message list is read far enough to tell who sent each and what was answered.
   const wantedMessages = useMemo(() => [...new Set([...settledEntries, ...timeline.pending].flatMap(entry => entry.origin?.kind === "message" ? [entry.origin.id] : []))], [settledEntries, timeline.pending]);
@@ -376,6 +432,10 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const rounds = useMemo(() => buildRounds(settledEntries, timeline.pending, timeline.turns, { messages: facts.messages, me: context.principal.actorId }),
     [settledEntries, timeline.pending, timeline.turns, facts.messages, context.principal.actorId]);
   const items = useMemo(() => roundEntries(rounds), [rounds]);
+  const readFiles = useMemo(() => recentReadFiles(items), [items]);
+  const readFilesKey = readFiles.map(file => file.path).join("\n");
+  const onReadFilesRef = useRef(onReadFiles); onReadFilesRef.current = onReadFiles;
+  useEffect(() => { onReadFilesRef.current?.(readFiles); }, [readFilesKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const roundRows = useMemo(() => timelineRows(rounds), [rounds]);
   // The business nodes of the Tasks this agent accepted, from the earliest round on the page: reading history further back brings the nodes of its range.
   const historyLeft = !!(timeline.nextCursor || timeline.messagesCursor);
@@ -393,6 +453,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const deliveryFacts = useMemo(() => nodeRead.loaded && !nodeRead.error ? nodeRead.nodes.flatMap(item => item.node.kind === "delivered" && item.occurredAt
     ? [{ taskId: item.node.taskId, deliveryId: item.node.deliveryId, number: item.node.number, label: item.node.artifact.label, at: item.occurredAt }] : []) : null, [nodeRead]);
   const lastReply = useMemo(() => lastReplyId(rounds), [rounds]);
+  const openRounds = useMemo(() => openActivityRounds(rounds, timeline.turns), [rounds, timeline.turns]);
   // Titles of the Tasks the rounds are for: what the page already knows, then one read for the rest (the newest few).
   const unknownTasks = useMemo(() => [...new Set(rounds.flatMap(round => round.taskId && !knownTitleOf?.(round.taskId) && round.taskId !== snapshot.currentWork?.id ? [round.taskId] : []))].slice(-12).sort(), [rounds, knownTitleOf, snapshot.currentWork?.id]);
   const taskFacts = useProjectQuery(context.projectId, ["round-task-titles", ...unknownTasks], async () => {
@@ -419,6 +480,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const cacheGeneration = useRef(viewCacheGeneration);
   const scope = `${context.token}\0${context.projectId}\0${context.principal.actorId}\0${snapshot.session.key}`;
   const historyFill = useRef({ scope, count: 0, busy: false });
+  // Bumped when an automatic read has settled: the page it brought re-renders before the read is marked done, so the check that follows it would
+  // still see it busy and stop after one page; this runs the check again once it is done.
+  const [fillSettled, setFillSettled] = useState(0);
   /** Opening an agent lands on its last reply once; a saved reading position (coming back from a Task) wins. */
   const landing = useRef(false);
   useLayoutEffect(() => {
@@ -480,18 +544,19 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       const budget = historyFill.current;
       if (budget.scope !== scope || budget.busy || budget.count >= 3 || !follow.current ||
         !timeline.loaded || timeline.denied || timeline.error || timeline.moreBusy || timeline.reconciling ||
-        !(timeline.nextCursor || timeline.messagesCursor) || node.clientHeight < 1 ||
-        node.scrollHeight > node.clientHeight + 2) return;
+        !(timeline.nextCursor || timeline.messagesCursor) || node.clientHeight < 1) return;
+      // Judged by the entries themselves, not scrollHeight: a quiet line laid over the gap under the last entry may reach past the padding without the
+      // conversation filling anything.
       const first = node.firstElementChild?.getBoundingClientRect(), last = node.lastElementChild?.getBoundingClientRect();
-      if (first && last && node.clientHeight - (last.bottom - first.top) < Math.max(120, node.clientHeight * .2)) return;
+      if (!first || !last || node.clientHeight - (last.bottom - first.top) < Math.max(120, node.clientHeight * .2)) return;
       budget.count++; budget.busy = true;
-      void more(true).finally(() => { budget.busy = false; });
+      void more(true).finally(() => { budget.busy = false; setFillSettled(turn => turn + 1); });
     };
     const observer = new ResizeObserver(fill);
     observer.observe(node); fill();
     return () => observer.disconnect();
   }, [scope, items, timeline.loaded, timeline.denied, timeline.error, timeline.moreBusy,
-    timeline.reconciling, timeline.nextCursor, timeline.messagesCursor]);
+    timeline.reconciling, timeline.nextCursor, timeline.messagesCursor, fillSettled]);
   const applied = () => { timeline.refresh(); onApplied(); };
   const activeTurn = timeline.live?.activeTurnId
     ? timeline.turns.find(turn => turn.id === timeline.live!.activeTurnId && turn.state === "running") : undefined;
@@ -523,15 +588,22 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   };
   const entryView = (round: Round, entry: WorkspaceEntry, key = entry.id) => {
     const input = entry.kind === "message" && entry.role === "input";
-    return <TimelineEntry key={key} item={entry} context={context} title={agentDisplayName(snapshot.session)} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
+    return <TimelineEntry key={key} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
       taskHref={taskHref} times={input ? sentAndStarted(round) : null} replyAt={input ? null : replyTime(round, entry)} lastReply={entry.id === lastReply}
       onExpanded={timeline.replaceEntry} onDetail={detail => inspect({ entry: detail })} onMessage={messageId => inspect({ messageId })} />;
   };
-  const bodyViews = (round: Round) => workspaceReadingGroups(round.body).map(group => group.kind === "reasoning"
-    ? [<ReasoningGroup key={`reasoning:${group.id}`} entries={group.entries} turn={timeline.turns.find(turn => turn.id === group.turnId)} context={context} />, summaryFor(group.entries.at(-1)!.id)]
-    : group.kind === "tools"
-      ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} />, summaryFor(group.entries.at(-1)!.id)]
-      : [entryView(round, group.entry), summaryFor(group.entry.id)]);
+  // The round in progress reads as the drawing's AgentE: what the agent has said in it so far, then the card of what it is doing, open. The rounds that
+  // ended keep the order the records give (their steps where they happened).
+  const inProgress = (round: Round) => !!activeTurn && round.turnId === activeTurn.id;
+  const bodyViews = (round: Round) => {
+    const running = inProgress(round);
+    const body = running ? [...round.body.filter(entry => entry.kind !== "tool"), ...round.body.filter(entry => entry.kind === "tool")] : round.body;
+    return workspaceReadingGroups(body).map(group => group.kind === "reasoning"
+      ? [<ReasoningGroup key={`reasoning:${group.id}`} entries={group.entries} turn={timeline.turns.find(turn => turn.id === group.turnId)} context={context} />, summaryFor(group.entries.at(-1)!.id)]
+      : group.kind === "tools"
+        ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} defaultOpen={running || openRounds.has(round.key)} />, summaryFor(group.entries.at(-1)!.id)]
+        : [entryView(round, group.entry), summaryFor(group.entry.id)]);
+  };
   const renderRound = (round: Round) => {
     const { source, input } = round;
     const head = source.kind === "run" && (input?.origin?.taskId ?? source.taskId) !== null
@@ -543,8 +615,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
         : input ? entryView(round, input, `source:${round.key}`) : null;
     const reply = round.replyRecord;
     return <Fragment key={round.key}>{head}{input && summaryFor(input.id)}{bodyViews(round)}
-      {reply && <ReplyRecord key={`reply:${round.key}`} id={`reply:${round.key}`} reply={reply} title={agentDisplayName(snapshot.session)} sessionKey={snapshot.session.key}
-        roleSeed={snapshot.session.title} lastReply={`reply:${round.key}` === lastReply} projectId={context.projectId} onFull={() => round.messageId && inspect({ messageId: round.messageId })} />}</Fragment>;
+      {reply && <ReplyRecord key={`reply:${round.key}`} id={`reply:${round.key}`} reply={reply} title={agentDisplayName(snapshot.session)} look={look}
+        lastReply={`reply:${round.key}` === lastReply} projectId={context.projectId} onFull={() => round.messageId && inspect({ messageId: round.messageId })} />}</Fragment>;
   };
   // The limits of this read are said where they matter: only when there is one. (The standing “消息怎样处理与读取范围” block is gone.)
   const readingLimits = limitations.length > 0 || timeline.page?.partial ? <details className="workspace-reading-limits text-caption text-muted-foreground">
@@ -559,7 +631,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       {timeline.errorOriginal && <details className="mt-1 text-caption text-muted-foreground"><summary className="w-fit cursor-pointer">原文</summary><p lang="en" className="mt-1 font-mono [overflow-wrap:anywhere]">{timeline.errorOriginal}</p></details>}</Notice>}
     {grantNotice && <Notice tone="waiting"><span role="status" data-grant-blocked-notice="">有 {grantNotice.count} 条来自 {grantNotice.senders.join("、")} 的消息因缺少消息授权而受阻：补上授权前不会送达，它们没有占用队列，后面的消息照常处理。{grantNotice.reason}</span></Notice>}
     <div className="relative flex min-h-0 flex-1 flex-col">
-    <div ref={scroll} className="session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-1 py-3 outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto" role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded} onScroll={event => {
+    {/* The conversation reads in a column of at most 720px from the left (the drawing's AgentE), 18px between entries; the scroll bar stays at the edge. */}
+    <div ref={scroll} className="session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto" role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded} onScroll={event => {
       const node = event.currentTarget;
       if (!node.clientHeight || timeline.denied || cacheGeneration.current !== viewCacheGeneration) return;
       const near = node.scrollHeight - node.scrollTop - node.clientHeight < 90;
@@ -575,12 +648,12 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
         ? <CoordinationGroup key={row.id} rounds={row.rounds} projectId={context.projectId} titleOf={titleOf} taskHref={taskHref} onMessage={messageId => inspect({ messageId })} />
         : renderRound(row.round))}
       {activeTurn && (live
-        ? <LiveStatusLine className="workspace-turn-state" avatar={<AgentAvatar seed={snapshot.session.key} roleSeed={snapshot.session.title} size={20} />}
+        ? <LiveStatusLine className="workspace-turn-state" avatar={agentAvatar(look, 20)}
           text={liveStatusText(currentTool, replying)} elapsed={elapsedText(activeTurn.startedAt, now) ?? undefined}>
           {source?.taskId && <a className="text-primary hover:underline" href={taskHref(source.taskId)}>{snapshot.currentWork?.id === source.taskId ? `任务「${snapshot.currentWork.title}」` : "查看关联任务"}</a>}
         </LiveStatusLine>
         : <p className="workspace-turn-state stale text-label text-muted-foreground" role="status">上次读回时这一轮在进行，当前连接状态待核对。</p>)}
-      {waitingSince && !timeline.denied && <LiveStatusLine className="workspace-turn-state" avatar={<AgentAvatar seed={snapshot.session.key} roleSeed={snapshot.session.title} size={20} />}
+      {waitingSince && !timeline.denied && <LiveStatusLine className="workspace-turn-state" avatar={agentAvatar(look, 20)}
         text="等它开始处理你的消息" elapsed={elapsedText(waitingSince, now) ?? undefined} />}
       {!timeline.denied && children}
     </div>

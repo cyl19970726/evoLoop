@@ -2,24 +2,40 @@
 
 这些页说明每项持续职责的目标、承载它的智能体、运行时与 skill。具体实例的对话与活动在 [Sessions](sessions.md)。
 
-## 团队里的两个入口（Task 0f8c7a15）
+## 团队空间（DEC-057）与运行与接入（Task 0f8c7a15）
 
 | 页面 | 只做什么 |
 | --- | --- |
-| 统筹安排（`/sessions`，旧 `/arrangement` 同页） | 唯一的 Leader 首页：谁承接、谁空闲、队伍、冲突、动态，以及编排与队列（见 [Sessions](sessions.md)） |
-| 运行与接入（`/runtime`，原“分工与运行”） | 执行服务、连接、恢复、受管智能体与运行记录；标题下一句“安排看统筹安排”，链到统筹安排 |
+| 团队空间（外层栏“团队”） | 回答谁在做、分工合不合理、改进有没有发生。分区：统筹安排、职责、复盘，各有图标；有试行过了回看日时“职责”后面写“N 个待回看”。分工讨论是复盘的一个视图。统筹安排和智能体对话页的内层栏在分区下面直接列智能体目录（系统层在上、业务层在下；分组标题只写层名）。每行一行字，状态那一句在悬停提示和读屏名称里。画稿没画的搜索和连接或建立是第一个分组标题行右端的两个小图标按钮，搜索框点开才出现在标题下面；“N 个等你处理”筛选去掉了，等你的行末尾已经写“等你” |
+| 统筹安排（团队 › 统筹安排，`/arrangement`；`/sessions` 未选智能体时同页） | 唯一的 Leader 首页：现在的状态、今天的用量、系统层三个位置、业务层每个智能体一行、没有承接者的任务，右栏是冲突与风险、快到期的里程碑、空闲与过载（右栏不在眼前时，即 1100px 以下的抽屉或被读者收起，页首有一枚“冲突与风险 N”的按钮，点它打开右栏；右栏开着时不重复写），另有动态、编排与队列（见 [Sessions](sessions.md)） |
+| 复盘（团队 › 复盘，`/reviews`；`/discussions` 是它的“分工讨论”视图） | 组织复盘的文档列表；页首右侧在“组织复盘”和“分工讨论”之间切换，两个地址都高亮“复盘” |
+| 运行与接入（账号菜单，`/runtime`，原“分工与运行”） | 执行服务、连接、恢复、受管智能体与运行记录；标题下一句“安排看统筹安排”，链到统筹安排 |
 
 | 旧地址 | 现在 |
 | --- | --- |
 | `/runtime`、`/runtime?session={UUID}` | 不变，仍是运行与接入，选中该受管智能体 |
 | `/runtime?session={含冒号的键}` | 跳到智能体对话 `/sessions?session=` |
 | `/sessions`（无参数） | 统筹安排 |
-| `/reviews`、`/repository` | 跳到文档“复盘”筛选、设置里的仓库规范 |
+| `/reviews` | 团队 › 复盘，打开组织复盘页（Task 34f2a392 起曾跳到文档“复盘”筛选；筛选仍保留） |
+| `/repository` | 跳到设置里的仓库规范 |
 
 | 前后对照 | 改前 | 改后 |
 | --- | --- | --- |
 | 运行与接入 | [1440](../../assets/frontend-pages/team-runtime-before-1440.png)、[390](../../assets/frontend-pages/team-runtime-before-390.png) | [1440](../../assets/frontend-pages/team-runtime-after-1440.png)、[390](../../assets/frontend-pages/team-runtime-after-390.png) |
 | 统筹安排（改前在 `/sessions`，改后在团队下） | [1440](../../assets/frontend-pages/arrangement-before-1440.png)、[390](../../assets/frontend-pages/arrangement-before-390.png) | [1440](../../assets/frontend-pages/team-arrangement-after-1440.png)、[390](../../assets/frontend-pages/team-arrangement-after-390.png) |
+
+## 第 6 步定下的五件事
+
+[第 6 步](../core-layout-design.md#实现顺序)定的细节：
+
+| 定了什么 | 怎样做 | 为什么 |
+| --- | --- | --- |
+| 系统层的三个位置怎样判定 | Leader 是承担 `lead` 模板职责的智能体。目录里另有系统层的智能体时，照它自己职责的名称列在 Leader 后面；没有时，“复盘”画成虚线并写“未配置”，说明只写读到的事（目录里没有做复盘的智能体），不写有没有人在出简报；目录没读全时写“待核对”。“需求”始终写“在工作台外” | 合同里没有标记“复盘”职责的字段，不能按名称猜；2026-11-30 只读核对正式库，系统层只有 Leader 一项职责 |
+| 一个职责一种颜色怎样发 | 业务层里已建立或在试行的职责，按建立的先后取八种职责颜色；Leader 和其他系统职责用正文色。头像里的图形由职责自己的记录读出（`shared/dutyGlyph.ts`：先看模板，再看名字里最后一个说做哪类事的词，名字没说的画职责卡片）。职责没读到时头像是灰底的人，不先给一个再改 | 新增一个职责不会让别的职责换颜色；第九个职责才会和第一个同色 |
+| 业务层一行写什么 | 一行只写一件“正在做”：先是进行中的任务，没有就写它自己的状态（在回复消息、在等你回一个问题；不能开始运行的写“不可用 · 原因”，原因不只在状态标签的悬停提示里），再没有就写它承接的第一项和那项的阶段；其余写“另有 N 项”，点行尾的展开看“正在做、已分派、排队”三组；业务层标题旁的“全部展开”一次打开所有行（第 7 步补的） | 画稿一行一件；原来看板的三栏内容一条不少，只是收进了展开 |
+| 画稿没画的东西放在哪 | 业务层的表头和列宽照画稿（196 / 余下 / 150 / 80 / 84）。Leader 卡片的“与 Leader 对话”是标题行右端带名字的图标按钮，和展开按钮并排；业务层行尾的展开按钮宽屏上悬停或聚焦这一行时出现（展开后、触屏上一直在）；冲突与风险每条一行，说明在悬停提示和读屏名称里；“今天的用量”标题右边的上限是链接，点到“项目用量”看近 7 天和每日上限；“重新读取”转圈直到这一页的每项读取都回来 | 画稿在这些位置只有一行字；去掉会少功能，所以退到悬停、聚焦或链接里，触屏和键盘仍够得到 |
+| “空闲”指什么 | 空闲是智能体的状态：没在运行，也没在等你。“现在的状态”卡片、状态标签和右栏“空闲与过载”的第一句数的是同一个数。能不能接新任务是另一件事，右栏单列“手上没有任务的”，任务或队列没读全时写“无法判断谁手上没有任务” | 一页上不能对“谁空闲”给出两个答案（独立审阅指出） |
+| 用量读什么 | “今天的用量”是项目用量账本里今天的输入令牌，单位万；项目每日上限按输入令牌设置时，条的全长是上限，每个智能体占一段。业务层每行的条以当天用得最多的那个为满。今天没有记账记录的写“—”并画虚线，不按 0 计 | 画稿上每个智能体有自己的上限，数据里只有项目的每日上限 |
 
 ## 这一页回答什么
 
@@ -32,12 +48,12 @@
 
 | 栏 | 职责（`/roles?role=`） | 运行与接入（`/runtime?session=`） | 分工讨论（`/discussions?discussion=`） |
 | --- | --- | --- | --- |
-| 内层栏 | 职责目录：业务、系统、提议与已关闭 | 受管智能体：就绪、准备中、需要核对、已关闭 | 讨论列表：当前分工 / 下一阶段 / 全部 |
+| 内层栏 | 职责目录：业务、系统、提议与已关闭；每行是职责颜色的图标块、名称和试行标签（持续职责、试行中，回看日已过的写“待回看”并用斜纹） | 受管智能体：就绪、准备中、需要核对、已关闭 | 讨论列表：当前分工 / 下一阶段 / 全部；“准备讨论”只在页头（一页一个主操作，同任务页的“新建任务”），列表头不重复 |
 | 中间 | 所选职责：目标与范围、提出依据、承载与业务领域、按状态给出的下一步、修订与交接历史、相关讨论；未选时为基础职责、全部职责和提出试行 | 所选智能体：身份与权限、队列、它的运行、关闭条件、线程历史；未选时为执行服务、全部智能体、新建、运行记录（编排与队列已移到统筹安排）。**执行服务**接通不等于没有问题：服务读回里有 error 或 faults 时，“已接通”后面同时写故障条数，并在块里列出每条故障（阶段、类别、服务自己的说明）和“查看这个智能体”的链接；没有故障时只写“已接通” | 所选讨论：准备 → 交接 → 决定；`?new=1` 打开准备表单 |
-| 去智能体页 | 承载里的“在智能体空间打开”带返回，智能体页首写“返回职责” | “在智能体空间打开”、运行的智能体链接写“返回运行与接入” | 关系里的智能体链接写“返回分工讨论”（`shared/returnLink.ts`） |
-| 右栏 | 试行与回看、运行时与 skill | 所选智能体的事实、执行服务 | 讨论依据、关联的任务 / 职责 / 文档、来源与完整标识 |
+| 去智能体页 | 承载里的“在团队空间打开”带返回，智能体页首写“返回职责” | “在团队空间打开”、运行的智能体链接写“返回运行与接入” | 关系里的智能体链接写“返回分工讨论”（`shared/returnLink.ts`） |
+| 右栏 | 试行与回看（在试行的职责先画一条时间条：开始日到今天，过了回看日的一段是斜纹，并写“回看日已过 N 天”；不在试行的不画）、运行时与 skill | 所选智能体的事实、执行服务 | 讨论依据、关联的任务 / 职责 / 文档、来源与完整标识 |
 
-外壳见[布局](../layout.md)。视图由外壳“运转”组切换（运行与接入、职责、有记录才列的分工讨论与协作回执；复盘见文档筛选），App 把所属分区传给页面，懒加载的页面不再从地址推断。旧地址 `/runtime?view=roles` 跳到 `/roles`，`/runtime?session=owned:…` 跳到智能体空间；`/runtime?session={ID}` 就是运行与接入里选中该智能体。分工讨论的四种写入都在中间。协作回执是单栏页，右栏放飞书连接与待处理。
+外壳见[布局](../layout.md)。视图由外壳切换（团队的分区；运行与接入、协作回执在账号菜单），App 把所属分区传给页面，懒加载的页面不再从地址推断。旧地址 `/runtime?view=roles` 跳到 `/roles`，`/runtime?session=owned:…` 跳到团队空间里这个智能体的对话；`/runtime?session={ID}` 就是运行与接入里选中该智能体。分工讨论的四种写入都在中间。协作回执是单栏页，右栏放飞书连接与待处理。
 
 ## 内容与状态
 
@@ -48,9 +64,9 @@
 - 各视图的报错写成中文，服务端原文收在可展开的“诊断信息”里。
 - 提出试行只需管理类别；决定、回看、撤回要管理决定权，交接与绑定只需类别。
 - 运行时写明是否已绑定（绑定后不可更换）、每个 skill 是否加载及原因、清单来自运行时还是按文件推断。保存后所选职责不变，下一轮生效；规则见 [Agent CLI](../../development/agent-cli.md#准备或复用受管-session)。
-- 从待我决定进入职责页时，页首可“返回待我处理”；直接打开不显示。
+- 从今天页的待我决定进入职责页时，页首可“返回今天”；直接打开不显示。
 - 承载列表只有在最近一次读取成功时才给出打开、复制后的入口和路由核对；重读失败时保留旧内容并标明。
-- 关闭只在没有阻断时提供。阻断逐条写明：状态不是就绪、原生线程未绑定、在途或结果未知的运行、队列占用，以及运行或队列没读回。消息与分派的完整核对在智能体空间的关闭面板。
+- 关闭只在没有阻断时提供。阻断逐条写明：状态不是就绪、原生线程未绑定、在途或结果未知的运行、队列占用，以及运行或队列没读回。消息与分派的完整核对在团队空间里这个智能体的关闭面板。
 - 同职责 ≠ 已接手：接手只认同一任务修订的接受记录（[可信关系](../../architecture/contracts.md#9-分工讨论的可信关系反查)）。新聊天或绑定职责 ≠ 试行有效（[分工试行](../../product/daily-loop.md#分工提议怎样试行)）。
 - 分工讨论分开显示未落到任务、未接受、已转交、被取代。讨论正文另被修订时并列两版，由人明确确认后再接续（[项目数据](../../architecture/project-data.md#3-关系与认知读取)）。交接包原文和文档当前版都核对通过才能登记，读取失败时写“无法判断”；“来源与完整标识”里的文档当前版不是这一版讨论新读到的，就标“上次读回”。填写中讨论、文档当前版或所选对象的修订变了，或服务端答复所见已过期（先自动重读），都保留输入但拒绝提交，写明变了哪部分，由人选保留修改或重填；恢复确认要重新勾选。结果未知的写入按原操作核对为已应用后，草稿自动清除。
 - 分工讨论列表和协作回执的“加载更多”只读下一页，游标没有前进时写“列表可能不完整”。协作回执后面的行随项目重读，失败时标“上次读回”，重读完成前不能对账、采纳或拒绝。“连接诊断”显示原文。
@@ -68,15 +84,15 @@
 
 ![职责，1440](../../assets/frontend-pages/team-roles-1440.png)
 
-职责的其他宽度：[1024 右栏抽屉](../../assets/frontend-pages/team-roles-1024.png)、[390](../../assets/frontend-pages/team-roles-390.png)。
+职责的其他宽度：[1024 默认收起右栏](../../assets/frontend-pages/team-roles-1024.png)、[390](../../assets/frontend-pages/team-roles-390.png)。
 
 ![运行与接入，1440](../../assets/frontend-pages/team-runtime-1440.png)
 
-运行与接入的其他宽度：[1024 右栏抽屉](../../assets/frontend-pages/team-runtime-1024.png)、[390](../../assets/frontend-pages/team-runtime-390.png)。
+运行与接入的其他宽度：[1024 默认收起右栏](../../assets/frontend-pages/team-runtime-1024.png)、[390](../../assets/frontend-pages/team-runtime-390.png)。
 
 ![分工讨论，1440](../../assets/frontend-pages/team-discussions-1440.png)
 
-分工讨论的其他宽度：[1024 右栏抽屉](../../assets/frontend-pages/team-discussions-1024.png)、[390](../../assets/frontend-pages/team-discussions-390.png)。
+分工讨论的其他宽度：[1024 默认收起右栏](../../assets/frontend-pages/team-discussions-1024.png)、[390](../../assets/frontend-pages/team-discussions-390.png)。
 
 ![组织复盘，1440](../../assets/frontend-pages/team-reviews-1440.png)
 
@@ -90,7 +106,8 @@
 
 | 范围 | 源码（`apps/workbench/src/`） | 测试（`apps/workbench/test/`） |
 | --- | --- | --- |
-| 外壳与组织复盘 | `features/team/TeamWorkspace.tsx`、`features/team/OrganizationReviewList.tsx`、`shared/routes.ts` | `team-browser.test.ts`、`team-presentation.test.ts` |
+| 外壳与组织复盘 | `features/team/TeamWorkspace.tsx`（复盘的两个视图）、`features/team/OrganizationReviewList.tsx`、`shared/routes.ts`、`app/shell/spaces.ts`（分区与图标） | `team-browser.test.ts`、`team-presentation.test.ts`、`team-space-ci-browser.test.ts`、`shell.test.ts` |
+| 职责的颜色与试行状态（团队各页共用） | `shared/duties.ts`、`shared/ui/TrialBar.tsx`（试行时间条）、`features/sessions/agentLook.ts` | `duties.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts` |
 | 职责 | `features/roles/RolesView.tsx`、`features/roles/RoleDetail.tsx`（历史里只有标识的记录者写“未登记名称的身份”，标识在“完整标识”）、`features/roles/RolePresence.tsx`、`features/roles/RoleRuntime.tsx`、`features/roles/RoleTemplates.tsx`、`features/roles/SourceRef.tsx`、`features/roles/rolePresentation.ts` | `role-presentation.test.ts`、`role-runtime-card.test.ts`、`role-template-summary-browser.test.ts`、`role-card-keep-open-browser.test.ts`、`resident-observation-browser.test.ts`、`team-roles-browser.test.ts` |
 | 运行与接入 | `features/runtime/ExecutionView.tsx`、`features/runtime/ManagedSessionDetail.tsx`、`features/runtime/ManagedSessionCreate.tsx`、`features/runtime/RunList.tsx`、`features/runtime/AgentName.tsx`、`features/runtime/executionPresentation.ts`、`features/orchestration/OrchestrationPanel.tsx`（编排）、`features/orchestration/presentation.ts` | `execution-presentation.test.ts`、`orchestration-observation.test.ts`、`task-loop-browser.test.ts`、`legacy-bits-browser.test.ts`、`runtime-session-role-browser.test.ts`、`runtime-model-selection-browser.test.ts`、`runtime-reconcile-browser.test.ts` |
 | 分工讨论 | `features/discussions/DiscussionPanel.tsx`、`features/discussions/DiscussionDetail.tsx`（拟交接对象的引用不是链接时只放进“来源与完整标识”）、`features/discussions/DiscussionForms.tsx`、`features/discussions/formParts.tsx`、`shared/command/CommandForm.tsx`、`features/discussions/discussionClient.ts`、`features/discussions/discussionBaseline.ts`、`features/discussions/discussionPresentation.ts`、`features/discussions/commands.ts`、`features/discussions/AllocationRelationsPanel.tsx`、`features/discussions/AllocationBacklinks.tsx`、`features/discussions/useAllocationTraces.ts` | `team-discussions-browser.test.ts`（`EVOLOOP_DISCUSSIONS_SCREENSHOT_DIR`）、`discussion-presentation.test.ts`、`discussion-panel.test.ts`、`allocation-backlink-groups.test.ts`、`allocation-names.test.ts` |

@@ -1,6 +1,6 @@
-// Opt-in built-app regression (task d4a19e72): the colour theme preference 跟随系统 / 浅色 / 深色 is in the account menu on every page, kept in this
-// browser only, applied before the first paint, follows the system's light/dark switch without a reload while it is 跟随系统, falls back to 跟随系统 when
-// storage cannot be read, and the /ui sample page's own switch never changes it. Build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+// Opt-in built-app regression (task d4a19e72; default changed by DEC-058): the colour theme preference 跟随系统 / 浅色 / 深色 is in the account menu on every
+// page, kept in this browser only, applied before the first paint. A browser that never chose is 深色 whatever the system says; 跟随系统 is a kept choice that
+// follows the system's light/dark switch without a reload; storage that cannot be read gets 深色; and the /ui sample page's own switch never changes it. Build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 // EVOLOOP_THEME_SCREENSHOT_DIR keeps screenshots; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -16,7 +16,7 @@ const dist = process.env.EVOLOOP_BROWSER_TEST_DIST ?? resolve(import.meta.dirnam
 const projectId = "35000001-0000-4000-8000-000000000001";
 const stamp = "2026-11-15T00:00:00.000Z";
 
-test("the theme choice is in the account menu, persists in this browser, follows the system, applies before first paint, and survives unreadable storage and the /ui sample", {
+test("the theme choice is in the account menu, defaults to dark, persists in this browser, follows the system when asked to, applies before first paint, and survives unreadable storage and the /ui sample", {
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
@@ -75,23 +75,30 @@ test("the theme choice is in the account menu, persists in this browser, follows
 
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const label = `${width}`;
-    // Default: 跟随系统, with the menu on a page that is not the overview. The system says dark, the page is dark, with no reload when the system turns light.
+    // Default: 深色, with the menu on a page that is not the overview. The system says light and the page is dark all the same. 跟随系统 is then a choice
+    // that is kept and follows the system with no reload.
     {
-      const r = await open({ width, height, scheme: "dark" }); await login(r.page);
+      const r = await open({ width, height, scheme: "light" }); await login(r.page);
       await r.page.getByRole("button", { name: /设置与账号|账号与设置/ }).first().waitFor({ timeout: 30000 });
-      assert.equal(await theme(r.page), "dark", `${label}: a first visit follows the system (dark)`);
+      assert.equal(await theme(r.page), "dark", `${label}: a first visit is dark although the system is light`);
       assert.deepEqual(await seen(r.page), ["dark before body"], `${label}: dark from the first moment, no flash of light (${JSON.stringify(await seen(r.page))})`);
       const darkBg = await bg(r.page);
       await openMenu(r.page);
-      assert.equal(await r.page.getByRole("menuitemradio", { name: "跟随系统" }).getAttribute("aria-checked"), "true", `${label}: 跟随系统 is the selected choice`);
-      assert.equal(await r.page.getByRole("menuitemradio", { name: "深色" }).getAttribute("aria-checked"), "false");
+      assert.equal(await r.page.getByRole("menuitemradio", { name: "深色" }).getAttribute("aria-checked"), "true", `${label}: 深色 is the selected choice`);
+      assert.equal(await r.page.getByRole("menuitemradio", { name: "跟随系统" }).getAttribute("aria-checked"), "false");
       if (shots) { await new Promise(done => setTimeout(done, 400)); await r.page.screenshot({ path: `${shots}/menu-${width}-dark.png` }); }
       await r.page.keyboard.press("Escape");
-      await r.page.emulateMedia({ colorScheme: "light" });
+      await choose(r.page, "跟随系统");
+      assert.equal(await stored(r.page), "system", `${label}: 跟随系统 is kept in this browser`);
       await r.page.waitForFunction(() => !document.documentElement.dataset.theme);
-      assert.notEqual(await bg(r.page), darkBg, `${label}: the page background changed with the system, no reload`);
+      assert.notEqual(await bg(r.page), darkBg, `${label}: 跟随系统 takes the system's light`);
       await r.page.emulateMedia({ colorScheme: "dark" });
       await r.page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+      await r.page.emulateMedia({ colorScheme: "light" });
+      await r.page.waitForFunction(() => !document.documentElement.dataset.theme);
+      // The stored 跟随系统 is applied before the first paint too: with a light system the reloaded page is never dark.
+      await r.page.reload();
+      assert.deepEqual(await seen(r.page), [], `${label}: after a reload 跟随系统 with a light system is light from the first moment (${JSON.stringify(await seen(r.page))})`);
       assert.deepEqual(r.errors, [], `${label}: no page or CSP errors`);
       await r.context.close();
     }
@@ -101,6 +108,7 @@ test("the theme choice is in the account menu, persists in this browser, follows
       await r.page.getByRole("button", { name: /设置与账号|账号与设置/ }).first().waitFor({ timeout: 30000 });
       await choose(r.page, choice);
       assert.equal(await theme(r.page), expected, `${label}: ${choice} applies at once`);
+      // Both are stored: an explicit choice is kept even when it equals the default.
       assert.equal(await stored(r.page), expected, `${label}: ${choice} is kept in this browser`);
       await r.page.emulateMedia({ colorScheme: other });
       await new Promise(done => setTimeout(done, 300));
@@ -112,18 +120,39 @@ test("the theme choice is in the account menu, persists in this browser, follows
       await openMenu(r.page);
       assert.equal(await r.page.getByRole("menuitemradio", { name: choice }).getAttribute("aria-checked"), "true", `${label}: the menu shows ${choice} after a reload`);
       await r.page.keyboard.press("Escape");
-      // Back to 跟随系统: the stored value is removed and the system rules again.
+      // On to 跟随系统: it is stored and the system rules.
       await choose(r.page, "跟随系统");
-      assert.equal(await stored(r.page), null, `${label}: 跟随系统 removes the stored value`);
+      assert.equal(await stored(r.page), "system", `${label}: 跟随系统 is stored`);
       assert.equal(await theme(r.page), other, `${label}: 跟随系统 follows the system (${other}) again`);
       assert.deepEqual(r.errors, []);
       await r.context.close();
     }
-    // Storage that cannot be read: 跟随系统, the page still works, choosing still applies for this page.
+    // From 浅色 back to 深色: the choice is stored as `dark` and is there from the first moment after a reload.
     {
-      const r = await open({ width, height, scheme: "dark", brokenStorage: true }); await login(r.page);
+      const r = await open({ width, height, scheme: "light" }); await login(r.page);
+      await r.page.getByRole("button", { name: /设置与账号|账号与设置/ }).first().waitFor({ timeout: 30000 });
+      await choose(r.page, "浅色");
+      assert.equal(await theme(r.page), "light");
+      await choose(r.page, "深色");
+      assert.equal(await theme(r.page), "dark", `${label}: back to 深色 applies at once`);
+      assert.equal(await stored(r.page), "dark", `${label}: 深色 is stored, not just the absence of a choice`);
+      await r.page.reload();
+      assert.deepEqual(await seen(r.page), ["dark before body"], `${label}: the stored 深色 is there from the first moment`);
+      assert.deepEqual(r.errors, []);
+      await r.context.close();
+    }
+    // A stored value this version does not write (anything else an older build or a person left there) counts as never chosen: 深色.
+    {
+      const r = await open({ width, height, scheme: "light", stored: "banana" });
+      assert.deepEqual(await seen(r.page), ["dark before body"], `${label}: an unknown stored value gets the default from the first moment`);
+      assert.equal(await theme(r.page), "dark");
+      await r.context.close();
+    }
+    // Storage that cannot be read: 深色 (the default) although the system is light, the page still works, choosing still applies for this page.
+    {
+      const r = await open({ width, height, scheme: "light", brokenStorage: true }); await login(r.page);
       await r.page.getByRole("button", { name: /设置与账号|账号与设置/ }).first().waitFor({ timeout: 30000 }).catch(async (e: Error) => { throw new Error(`${e.message}; body: ${(await r.page.locator("body").innerText()).slice(0, 500)}; page errors: ${JSON.stringify(r.errors)}`); });
-      assert.equal(await theme(r.page), "dark", `${label}: unreadable storage follows the system`);
+      assert.equal(await theme(r.page), "dark", `${label}: unreadable storage gets the default`);
       await choose(r.page, "浅色");
       assert.equal(await theme(r.page), "light", `${label}: a choice still applies when it cannot be kept`);
       assert.deepEqual(r.errors, [], `${label}: no errors with unreadable storage`);

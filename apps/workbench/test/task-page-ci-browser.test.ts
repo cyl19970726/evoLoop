@@ -1,0 +1,185 @@
+// The Task's own page after the design drawing (docs/frontend/pages/tasks.md 中间、右栏; tools/design-canvas WorkE): chips and the title, the step bar
+// 承接 → 进行 → 交付 → 验收 placed from the real phase, 完成条件 as a checklist without made-up ticks, 关闭后下一步 from the prerequisite records, the
+// progress timeline ending in the step in progress, and the right column's 承接, 里程碑 and 关联文档 cards; and what each says when its answer is not read.
+// Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE (EVOLOOP_BROWSER_TEST_REQUIRED=1 in CI). Fixture only (fixture/work.mjs), with a
+// few answers rewritten in the browser for the unread and due-date cases.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+const dist = resolve(import.meta.dirname, "../dist");
+const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
+const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
+
+test("the task page draws its head, step bar, checklist, timeline and right column from what it read, and says what it did not read", { skip }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { tasks, nowTasks } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", reducedMotion: "reduce" });
+  const page = await context.newPage(); const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+  const open = async (task: { id: string; title: string }) => {
+    await page.goto(`${fixture.base}/p/${projectId}/tasks/${task.id}`);
+    await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await page.getByRole("heading", { level: 1, name: task.title }).waitFor();
+    return page.locator(`[data-task-page="${task.id}"]`);
+  };
+  const side = (taskId: string) => page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${taskId}"]`);
+
+  // (a) awaiting acceptance: the head, the bar on 验收, three unticked conditions and the timeline ending in the step in progress
+  let main = await open(tasks.t1);
+  const chips = main.locator("[data-task-chips]");
+  // The chip says the task's own state until the work arrangement is read, then its phase: wait for the phase before reading the head.
+  await chips.locator('[data-task-chip="state"]').filter({ hasText: "待验收" }).waitFor();
+  assert.equal(await chips.locator('[data-task-chip="state"]').innerText(), "待验收");
+  await chips.locator('[data-task-chip="milestone"]').filter({ hasText: "首个可用版本" }).waitFor();
+  await chips.locator('[data-task-chip="duty"]').waitFor();
+  assert.match((await chips.locator('[data-task-chip="milestone"]').innerText()).replace(/\s+/g, " "), /首个可用版本，12-02/, "the milestone by its short name, comma then its due date in numerals (design drawing WorkE)");
+  // 承接 → 验收 under the title: the agent that holds the task (avatar, name, a link into its conversation) and who accepts it; an empty side says so.
+  const handoff = main.locator("[data-task-handoff]");
+  const holderSide = handoff.locator('a[data-handoff-side="holder"]');
+  await holderSide.getByText("前端实现").waitFor();
+  assert.match(await holderSide.getAttribute("href") ?? "", /\/sessions\?session=/);
+  assert.equal(await holderSide.locator("[data-avatar=agent][data-tone]").count(), 1, "the holder is drawn as an agent, in its duty's colour");
+  assert.equal(await handoff.locator('[data-icon="arrow-right"]').evaluate((arrow: Element) => arrow.getBoundingClientRect().width), 20, "a 20px arrow between the two sides");
+  assert.match((await handoff.locator('[data-handoff-side="acceptor"]').innerText()).replace(/\s+/g, " "), /^验收 /);
+  const steps = main.locator("[data-task-steps]");
+  await page.waitForFunction(() => document.querySelector("[data-task-steps]")?.getAttribute("data-task-steps") === "3");
+  assert.equal(await steps.getByRole("list").getAttribute("aria-label"), "进度：验收，第 4 步，共 4 步");
+  assert.deepEqual(await steps.locator("li").evaluateAll(items => items.map(item => item.getAttribute("data-state"))), ["done", "done", "done", "current"]);
+  assert.match(await steps.innerText(), /第 1 份/);
+  const conditions = main.locator("[data-task-acceptance]");
+  assert.equal(await conditions.locator("[data-condition-count]").innerText(), "3 条");
+  assert.equal(await conditions.locator(".markdown-body ol > li").count(), 3);
+  assert.equal(await conditions.locator("input[type=checkbox], [aria-checked]").count(), 0, "no condition is ticked: no record says which one is met");
+  assert.match(await conditions.locator("[data-condition-records]").innerText(), /逐条是否满足没有记录[\s\S]*第 1 份交付待验收/);
+  assert.doesNotMatch(await conditions.innerText(), /\d+ \/ \d+/, "no made-up met / total count");
+  const timeline = main.locator("[data-task-timeline]");
+  await timeline.locator('[data-progress-event="revision"]').first().waitFor();
+  const events = await timeline.locator("ol > li").evaluateAll(items => items.map(item => ({ text: item.textContent ?? "", current: item.getAttribute("aria-current") })));
+  assert.match(events[0]!.text, /新建了任务/);
+  assert.ok(events.some(item => /交付了第 1 份成果/.test(item.text)));
+  assert.deepEqual(events.at(-1), { text: events.at(-1)!.text, current: "step" });
+  assert.match(events.at(-1)!.text, /等待验收[\s\S]*等指定验收者/);
+  // the right column: who holds it (avatar, name, state chip), the milestone card, related documents as rows with tiles
+  const facts = side(tasks.t1.id);
+  const holder = facts.getByRole("region", { name: "承接智能体" });
+  await holder.locator("[data-task-agent] [data-agent-state]").waitFor();
+  assert.match(await holder.innerText(), /前端实现/);
+  assert.equal(await holder.locator("[data-avatar=agent]").evaluate((avatar: HTMLElement) => avatar.getBoundingClientRect().width), 36, "36px on the right column, as drawn");
+  assert.equal(await holder.locator("[data-avatar=agent] [data-presence]").count(), 0, "no state dot: the chip beside the name says the state");
+  const milestone = facts.locator("[data-task-milestone]");
+  // The fixture's milestone has a due date (12-02): the card names it and draws the track; the dated cases with exact days are (c) and (c2) below.
+  await milestone.getByText(/定下$/).waitFor(); // the day it was set comes from the stage records, read after the task's own facts
+  assert.match(await milestone.innerText(), /首个可用版本[\s\S]*定下[\s\S]*12-02/, "the name alone, then the due date under the track (design drawing WorkE)");
+  assert.equal(await milestone.locator('[data-figure="meter"]').getAttribute("class").then(value => /border-dashed/.test(value ?? "")), false, "a due date and a start: a real track");
+  const documents = facts.getByRole("region", { name: "关联文档" });
+  assert.ok(await documents.locator(".tone-tile").count() >= 3, "each related document has its tile");
+
+  // (b) another phase: 返工 is back on 进行
+  main = await open(nowTasks.a);
+  await page.waitForFunction(() => document.querySelector("[data-task-steps]")?.getAttribute("data-task-steps") === "1");
+  assert.equal(await main.locator("[data-task-steps]").getByRole("list").getAttribute("aria-label"), "进度：进行，第 2 步，共 4 步");
+  // and a closed task is past all four
+  main = await open(nowTasks.g);
+  await page.waitForFunction(() => document.querySelector("[data-task-steps]")?.getAttribute("data-task-steps") === "4");
+  assert.equal(await main.locator('[data-progress-event="now"]').count(), 0, "a closed task has no step in progress");
+
+  // (c) a due date read: the milestone's track runs from the day it was set to it, with the days left beside
+  const due = new Date(Date.now() + 9 * 86_400_000);
+  const dueOn = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(due.getDate()).padStart(2, "0")}`;
+  const withDue = async (route: import("playwright-core").Route) => {
+    const response = await route.fetch(); const value = await response.json();
+    await route.fulfill({ response, json: value.stage ? { ...value, stage: { ...value.stage, dueOn } } : value });
+  };
+  await page.route(`**/work-management/tasks/${tasks.t1.id}`, withDue);
+  main = await open(tasks.t1);
+  await side(tasks.t1.id).locator("[data-milestone-days='9']").waitFor();
+  await side(tasks.t1.id).locator("[data-task-milestone]").getByText(/定下$/).waitFor();
+  assert.match(await side(tasks.t1.id).locator("[data-task-milestone]").innerText(), new RegExp(`定下[\\s\\S]*还有 9 天[\\s\\S]*${dueOn.slice(5)}`));
+  assert.match(await side(tasks.t1.id).locator('[data-task-milestone] [data-figure="meter"]').getAttribute("aria-label") ?? "", /定下到 .+ 到期.*还有 9 天/);
+  await page.unroute(`**/work-management/tasks/${tasks.t1.id}`, withDue);
+  // (c2) no due date registered: said in words, with a dashed track and not an empty bar
+  const withoutDue = async (route: import("playwright-core").Route) => {
+    const response = await route.fetch(); const value = await response.json();
+    await route.fulfill({ response, json: value.stage ? { ...value, stage: { ...value.stage, dueOn: null } } : value });
+  };
+  await page.route(`**/work-management/tasks/${tasks.t1.id}`, withoutDue);
+  main = await open(tasks.t1);
+  await side(tasks.t1.id).locator("[data-milestone-days='none']").waitFor();
+  assert.match(await side(tasks.t1.id).locator("[data-task-milestone]").innerText(), /首个可用版本[\s\S]*没有登记到期日/);
+  assert.equal(await side(tasks.t1.id).locator('[data-task-milestone] [data-figure="meter"]').getAttribute("class").then(value => /border-dashed/.test(value ?? "")), true, "no due date: a dashed track, not an empty bar");
+  await page.unroute(`**/work-management/tasks/${tasks.t1.id}`, withoutDue);
+  // t1 has no open task waiting on it and the list is read whole: no 关闭后下一步 at all
+  assert.equal(await main.locator("[data-task-after]").count(), 0);
+  // The rail's own 未关闭 index backs this reading, so a reread it fails (keeping its earlier, complete answer cached)
+  // must stop the section from vanishing as if nothing-waits were freshly confirmed: it says the answer is stale instead (B25).
+  // 404 (not 500): a 5xx is retried a couple of times by this app's own query client (shared/query.ts), which would mask
+  // a single failed attempt by quietly succeeding on retry.
+  await page.route(`**/work-management/index*`, route => route.fulfill({ status: 404, json: { message: "fixture failure" } }), { times: 1 });
+  await page.getByRole("button", { name: "重新读取列表" }).click();
+  await main.locator('[data-task-after="partial"]').waitFor();
+  assert.match(await main.locator("[data-task-after]").innerText(), /已读到的未完成任务里没有在等它的[\s\S]*最近一次重新读取失败，这是上次读回的，当前待核对/);
+  await page.unroute(`**/work-management/index*`);
+  // t4 lists t2 as its prerequisite: t2's page names it, without making up an order
+  main = await open(tasks.t2);
+  const after = main.locator("[data-task-after]");
+  await after.locator(`[data-dependent="${tasks.t4.id}"]`).waitFor();
+  assert.match(await after.innerText(), /关闭后下一步[\s\S]*日程提醒接入[\s\S]*受阻/);
+  assert.doesNotMatch(await after.innerText(), /第 \d+ 步/, "no order is made up");
+
+  // (d) the current work arrangement and the revisions are not read: nothing is placed or drawn as empty, the page says so
+  const fail = (route: import("playwright-core").Route) => route.fulfill({ status: 500, json: { error: "fixture failure" } });
+  await page.route(`**/work-management/tasks/${nowTasks.b.id}`, fail);
+  await page.route(`**/tasks/${nowTasks.b.id}/revisions`, fail);
+  main = await open(nowTasks.b);
+  await main.locator("[data-task-steps-caption]").getByText("进度未读到：当前工作安排暂不可读取。").waitFor();
+  assert.equal(await main.locator("[data-task-steps]").getAttribute("data-task-steps"), "unread");
+  assert.equal(await main.locator("[data-task-steps]").getByRole("list").getAttribute("aria-label"), "进度：没有读到，共 4 步");
+  assert.equal(await main.locator('[data-task-steps] li[data-state="done"], [data-task-steps] li[data-state="current"]').count(), 0);
+  await main.locator("[data-progress-unread]").getByText(/没有读到修订历史/).waitFor();
+  assert.match(await main.locator('[data-progress-now="unread"]').innerText(), /现在走到哪一步没有读到/);
+  assert.match(await side(nowTasks.b.id).locator("[data-task-milestone]").innerText(), /里程碑没有读到/);
+  await page.unroute(`**/work-management/tasks/${nowTasks.b.id}`, fail); await page.unroute(`**/tasks/${nowTasks.b.id}/revisions`, fail);
+
+  // the other layers stay one tab away
+  for (const name of ["依据与影响", "交付与使用", "运行与关联", "历史", "任务操作"]) assert.equal(await main.getByRole("tab", { name: new RegExp(`^${name}`) }).count(), 1);
+
+  // (e) the task record itself comes back short the fields the page reads with no guard (`task.version`,
+  // `currentRevisionId`, `revision`): said as 没读到 (task 9e45cd20's D3), not thrown where the page first reads one of them.
+  const malformed = (route: import("playwright-core").Route) => route.fulfill({ status: 200, json: { task: { id: tasks.t3.id } } });
+  await page.route(`**/api/projects/${projectId}/tasks/${tasks.t3.id}`, malformed);
+  await page.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t3.id}`);
+  await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+  await page.getByRole("alert").getByText("任务读取失败").waitFor();
+  assert.match(await page.getByRole("alert").innerText(), /任务记录没读到/);
+  await page.unroute(`**/api/projects/${projectId}/tasks/${tasks.t3.id}`, malformed);
+
+  assert.deepEqual(errors, []);
+});
+
+test("the head, the checklist and the right column fit 390 without sideways scrolling", { skip }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { tasks } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "zh-CN", reducedMotion: "reduce" })).newPage();
+  await page.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t1.id}`);
+  await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+  await page.getByRole("heading", { level: 1, name: tasks.t1.title }).waitFor();
+  await page.locator("[data-task-timeline] ol > li").first().waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, "no sideways scroll at 390");
+  await page.getByRole("button", { name: "任务信息" }).click();
+  await page.getByRole("dialog").locator("[data-task-milestone]").waitFor();
+  assert.equal(await page.getByRole("dialog").evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, "the right column fits the sheet");
+});

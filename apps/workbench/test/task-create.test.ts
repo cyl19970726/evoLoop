@@ -81,8 +81,8 @@ test("a problem is never reported for a field the form hides", () => {
 
 test("the draft names each missing or contradictory field before anything is sent", () => {
   assert.deepEqual(Object.keys(taskDraftProblems(emptyTaskDraft("Asia/Taipei"), { canReview: true })).sort(), ["acceptance", "outcome", "owner", "stageId", "title", "why"]);
-  // A stage must be chosen: empty and "不属于阶段" without a reason are both refused, each with a hint saying what to choose.
-  assert.match(taskDraftProblems(draft({ stageId: "" }), { canReview: true }).stageId ?? "", /不属于阶段/);
+  // A milestone must be chosen: empty and "不属于里程碑" without a reason are both refused, each with a hint saying what to choose.
+  assert.match(taskDraftProblems(draft({ stageId: "" }), { canReview: true }).stageId ?? "", /不属于里程碑/);
   assert.ok(taskDraftProblems(draft({ noStageReason: "" }), { canReview: true }).noStageReason);
   const none = taskCreateCommand(draft({}), taskId);
   assert.equal(none.noStage, true); assert.equal(none.noStageReason, "不属于任何阶段"); assert.equal(none.stageId, undefined);

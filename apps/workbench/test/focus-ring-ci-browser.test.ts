@@ -1,6 +1,6 @@
 // Built-app regression that runs in CI (`npm run test:browser`): Tab through the key pages over the screenshot fixture, in
 // the light and the dark theme, and require that every element the keyboard reaches shows a focus indicator (the accent
-// ring, outline or fill — on the element or, for a bare field inside a styled wrapper, on a near ancestor) and that no
+// ring or outline, not a fill — on the element or, for a bare field inside a styled wrapper, on a near ancestor) and that no
 // scroll container clips it (docs/frontend/foundations.md 阴影与层级, WCAG 2.4.7). Acceptance of #402 found rings cut off
 // in the left rail and seven controls with none; this keeps both from coming back.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE (EVOLOOP_BROWSER_TEST_REQUIRED=1 in CI).
@@ -33,8 +33,9 @@ const probe = String.raw`(() => {
     const s = getComputedStyle(el);
     const outline = s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0 && accent.test(s.outlineColor);
     const shadows = s.boxShadow === "none" ? [] : s.boxShadow.split(/,(?![^(]*\))/).map(x => x.trim()).filter(x => accent.test(x) && !/ 0px 0px 0px 0px/.test(x));
-    const fill = accent.test(s.backgroundColor);
-    if (!outline && !shadows.length && !fill) return null;
+    // A fill in the accent colour does not count: in dark the primary button is filled with it whether or not it has focus, so a primary
+    // button that drew no ring would pass (inventory D5). Only an outline or a ring (box-shadow) in the accent colour marks focus.
+    if (!outline && !shadows.length) return null;
     let ext = 0;
     if (outline) ext = Math.max(ext, parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset));
     for (const x of shadows) if (!/inset/.test(x)) { const m = /(\d+(?:\.\d+)?)px$/.exec(x); if (m) ext = Math.max(ext, parseFloat(m[1])); }
@@ -72,6 +73,7 @@ test("every element the keyboard reaches shows a focus ring that no scroll conta
   let reached = 0;
   for (const scheme of ["light", "dark"] as const) for (const [label, path] of Object.entries(pages)) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     await context.clock.setFixedTime(NOW);
     const page = await context.newPage();
     await page.goto(`${fixture.base}/p/${projectId}/${path}`);

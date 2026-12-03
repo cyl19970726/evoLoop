@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  capacityUnknownReason, directoryWorkCaption, freeCountStat, noConflictText, noFreeAgentText, readStateOf,
+  capacityUnknownReason, directoryWorkCaption, noConflictText, noFreeAgentText, readStateOf,
 } from "../src/features/sessions/arrangementPresentation.ts";
 
 // The next step per phase moved to shared/workPresentation.ts; its tests are in work-presentation.test.ts.
@@ -21,7 +21,10 @@ test("read states separate no answer, a failed read and a previous answer kept a
 
 test("free capacity is only judged with every open Task and the queues", () => {
   assert.match(capacityUnknownReason("loading", false, "ready")!, /正在读取任务/);
-  assert.match(capacityUnknownReason("failed", false, "ready")!, /无法判断谁空闲/);
+  assert.match(capacityUnknownReason("failed", false, "ready")!, /无法判断谁手上没有任务/);
+  // 空闲 is the agent's state; whether it could take new work is worded apart, so the page never answers "谁空闲" twice.
+  for (const state of [["loading", false, "ready"], ["failed", false, "ready"], ["ready", false, "ready"], ["ready", true, "failed"], ["ready", true, "loading"]] as const)
+    assert.doesNotMatch(capacityUnknownReason(...state)!, /空闲/);
   assert.match(capacityUnknownReason("ready", false, "ready")!, /没有读全/);
   assert.match(capacityUnknownReason("ready", true, "failed")!, /队列暂不可读取/);
   assert.match(capacityUnknownReason("ready", true, "loading")!, /正在读取队列/);
@@ -34,39 +37,18 @@ test("nobody free is only 'everyone has work' when every other agent's work is o
   assert.doesNotMatch(noFreeAgentText({ judged: true, free: [], others: 0, unknown: 0 }), /都有|每个/);
   assert.match(noFreeAgentText({ judged: true, free: [], others: 3, unknown: 0 }), /都有在做、已分派或排队的工作/);
   assert.match(noFreeAgentText({ judged: true, free: [], others: 1, unknown: 0 }), /唯一的智能体有在做/);
-  assert.equal(noFreeAgentText({ judged: true, free: [], others: 3, unknown: 1 }), "没有可确认空闲的智能体。");
+  assert.equal(noFreeAgentText({ judged: true, free: [], others: 3, unknown: 1 }), "没有可确认手上没有任务的智能体。");
   assert.match(noFreeAgentText({ judged: true, free: [], others: 2, unknown: 2 }), /都待核对/);
 });
 
-test("the 空闲 count at the top is never 0 while the right column cannot say who is free (N6)", () => {
-  const row = {} as never;
-  // Records not complete enough to judge: 无法判断, not 0 and not a bare question mark.
-  assert.deepEqual(freeCountStat({ judged: false, free: [], others: 2, unknown: 0 }, "任务没有读全，无法确认谁空闲。", false), { value: "无法判断", label: "谁空闲" });
-  // Every other agent's occupation is still 待核对 (the right column: 暂不能确认谁空闲): 无法判断 as well.
-  assert.deepEqual(freeCountStat({ judged: true, free: [], others: 2, unknown: 2 }, null, false), { value: "无法判断", label: "谁空闲" });
-  assert.deepEqual(freeCountStat({ judged: true, free: [], others: 3, unknown: 1 }, null, false), { value: "无法判断", label: "谁空闲" });
-  // Known: the number, with the agents still to check noted rather than counted.
-  assert.deepEqual(freeCountStat({ judged: true, free: [row], others: 3, unknown: 1 }, null, false), { value: 1, label: "个智能体空闲", note: "另有 1 个待核对" });
-  assert.deepEqual(freeCountStat({ judged: true, free: [], others: 2, unknown: 0 }, null, false), { value: 0, label: "个智能体空闲" }, "0 only when everyone's work is on record");
-  assert.deepEqual(freeCountStat({ judged: true, free: [row, row], others: 2, unknown: 0 }, null, true), { value: 2, label: "个智能体空闲", note: "上次读回" });
+test("an agent directory that was not read to its end never says everyone has work (#295 item 1)", () => {
+  assert.match(noFreeAgentText({ judged: true, free: [], others: 3, unknown: 0 }, false), /智能体目录没有读全，无法确认谁手上没有任务/);
+  assert.doesNotMatch(noFreeAgentText({ judged: true, free: [], others: 3, unknown: 0 }, false), /没有手上空着的智能体：/);
+  assert.match(noFreeAgentText({ judged: true, free: [], others: 3, unknown: 0 }, true), /没有手上空着的智能体：/);
 });
 
-test("no conflict is only claimed from a complete read", () => {
-  assert.match(noConflictText("loading", false, ""), /正在读取任务/);
-  assert.equal(noConflictText("failed", false, "服务不可用"), "任务暂不可读取，无法判断冲突：服务不可用");
-  assert.match(noConflictText("ready", false, ""), /其余任务还没核对/);
+test("rows listed above the task risks do not make the box say that nothing is wrong", () => {
+  assert.equal(noConflictText("ready", true, "", true), "任务之间没有看出冲突（重复承接、依赖、截止、验收责任）。");
   assert.match(noConflictText("ready", true, ""), /记录里没有看出冲突/);
-});
-
-test("an agent directory that was not read to its end never yields a '0 个空闲' (#295 item 1)", () => {
-  const row = {} as never;
-  // Nobody known to be free, but agents were left unread: not 0.
-  assert.deepEqual(freeCountStat({ judged: true, free: [], others: 3, unknown: 0 }, null, false, false), { value: "无法判断", label: "谁空闲", note: "智能体目录没读全" });
-  // Some known to be free: the count is a floor and says so.
-  assert.deepEqual(freeCountStat({ judged: true, free: [row], others: 3, unknown: 0 }, null, false, false), { value: 1, label: "个智能体空闲", note: "目录没读全，未读到的智能体未计入" });
-  // A fully read directory keeps the old, exact behaviour (0 only when everyone's work is on record).
-  assert.deepEqual(freeCountStat({ judged: true, free: [], others: 2, unknown: 0 }, null, false, true), { value: 0, label: "个智能体空闲" });
-  assert.match(noFreeAgentText({ judged: true, free: [], others: 3, unknown: 0 }, false), /智能体目录没有读全，无法确认谁空闲/);
-  assert.doesNotMatch(noFreeAgentText({ judged: true, free: [], others: 3, unknown: 0 }, false), /没有空闲的智能体：/);
-  assert.match(noFreeAgentText({ judged: true, free: [], others: 3, unknown: 0 }, true), /没有空闲的智能体：/);
+  assert.match(noConflictText("failed", true, "超时", true), /无法判断冲突：超时/, "an unread list is said first, whatever is listed above");
 });

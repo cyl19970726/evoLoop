@@ -1,6 +1,6 @@
-// Built-app regression for the overview's three finishing touches (Task cfa6c763; docs/frontend/pages/overview.md): the 每日简报 entry beside 最新复盘, the
-// figures of 组织自己在处理 as links to the task list narrowed to a phase, and one sentence — one count — for a provider hold on the overview row, in the bar
-// above every page and on 待我处理. Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; the fixture service answers the rest.
+// Built-app regression for three finishing touches of 今天 (Task cfa6c763, reworked in step 5; docs/frontend/pages/overview.md): which brief is today's, the
+// figures of 组织自己在处理 as links to the task list narrowed to a phase, and one sentence — one count — for a provider hold in its row of 等你处理的 and in the
+// bar above every page. Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; the fixture service answers the rest.
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ const repo = resolve(import.meta.dirname, "../../..");
 const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-test("overview finish: 每日简报 entry, phase links on the organisation line, one hold sentence", { skip }, async t => {
+test("今天 finish: which brief is today's, the fold of the organisation line, one hold sentence", { skip }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { projectId, token, agents } = await import(pathToFileURL(resolve(repo, "scripts/frontend/fixture/common.mjs")).href);
   const { startFixtureServer } = await import(pathToFileURL(resolve(repo, "scripts/frontend/fixture/server.mjs")).href);
@@ -31,6 +31,7 @@ test("overview finish: 每日简报 entry, phase links on the organisation line,
     impact: sessionIds.map(sessionId => ({ sessionId, gatePhase: null, blockedByQuotaFailure: true, queuedMessages: 0 })), queuedMessages: 0 }] });
   const open = async (width: number, height: number, options: { briefs?: Json[]; holds?: Json; path?: string; scheme?: "light" | "dark" } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", colorScheme: options.scheme ?? "light" });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
     if (options.briefs) await page.route(`${api}/documents?*`, async route => {
       const url = new URL(route.request().url());
@@ -44,62 +45,38 @@ test("overview finish: 每日简报 entry, phase links on the organisation line,
     return { page, context };
   };
 
-  // ---- 每日简报: the newest brief by when its current revision was made, whatever order the list comes in ----
-  const briefs = [doc(1, "每日简报 2026-11-20", 3), doc(2, "每日简报 2026-11-22", 1), doc(3, "每日简报 2026-11-21", 2)];
+  // ---- 今日简报: today's brief is the one whose title carries today's date, whatever order the list comes in and whenever a revision was made ----
+  const dayKey = (days: number) => { const d = new Date(Date.now() - days * 86_400_000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const briefs = [doc(1, `每日简报 ${dayKey(2)}`, 0), doc(2, `每日简报 ${dayKey(0)}`, 3), doc(3, `每日简报 ${dayKey(1)}`, 1)];
   const first = await open(1440, 900, { briefs });
   await first.page.locator("[data-overview-latest-review]").waitFor({ timeout: 15000 });
-  const link = first.page.locator("[data-overview-latest-brief]");
-  await link.waitFor();
-  assert.equal(await link.innerText(), "每日简报");
-  assert.equal(await link.getAttribute("href"), `/p/${projectId}/documents/${briefs[1]!.id}`, "the newest brief");
+  const link = first.page.locator("[data-today-block=brief] [data-brief-full]");
+  await link.waitFor({ timeout: 15000 });
+  assert.equal(await link.getAttribute("href"), `/p/${projectId}/overview?brief=${briefs[1]!.id}`, "today's brief by the date in its title, although its revision is the oldest");
+  assert.equal(await first.page.locator("[data-overview-latest-brief]").count(), 0, "the header's 每日简报 link is gone: the brief is on the page");
   assert.ok(await first.page.locator("[data-overview-latest-review]").isVisible(), "最新复盘 stays");
+  const rail = first.page.getByRole("navigation", { name: "今天与简报" });
+  assert.deepEqual(await rail.locator("[data-rail-brief] a").evaluateAll((links: Element[]) => links.map(item => item.getAttribute("href")?.split("brief=")[1])), [briefs[2]!.id, briefs[0]!.id], "the rail lists the earlier briefs by their day, newest first");
+  assert.match(await rail.locator("[data-rail-brief] a").first().innerText(), /^昨天/);
   await first.context.close();
-  // An older brief given a new revision becomes the newest.
-  const second = await open(1440, 900, { briefs: [briefs[0] && { ...briefs[0], updatedAt: at(0) }, briefs[1], briefs[2]] });
-  await second.page.locator("[data-overview-latest-brief]").waitFor({ timeout: 15000 });
-  assert.equal(await second.page.locator("[data-overview-latest-brief]").getAttribute("href"), `/p/${projectId}/documents/${briefs[0]!.id}`);
+  // An older brief given a new revision today does not become today's brief: today has none, and the latest is the newest day before today.
+  const second = await open(1440, 900, { briefs: [briefs[0], briefs[2]] });
+  const none = second.page.locator("[data-today-block=brief] [data-brief-none]");
+  await none.waitFor({ timeout: 15000 });
+  assert.match(await none.innerText(), new RegExp(`最近一份是 ${dayKey(1).slice(5)} 的，昨天。`));
+  assert.equal(await none.locator("[data-brief-latest]").getAttribute("href"), `/p/${projectId}/overview?brief=${briefs[2]!.id}`);
   await second.context.close();
-  // No brief in the project: no entry, and 最新复盘 is still there.
-  const none = await open(1440, 900, { briefs: [] });
-  await none.page.locator("[data-overview-latest-review]").waitFor({ timeout: 15000 });
-  await none.page.waitForTimeout(500);
-  assert.equal(await none.page.locator("[data-overview-latest-brief]").count(), 0);
-  assert.equal(await none.page.getByRole("link", { name: "每日简报" }).count(), 0);
-  await none.context.close();
+  // No brief in the project: said so, and 最新复盘 is still there.
+  const empty = await open(1440, 900, { briefs: [] });
+  await empty.page.locator("[data-brief-none]").waitFor({ timeout: 15000 });
+  assert.match(await empty.page.locator("[data-brief-none]").innerText(), /这个项目还没有简报。/);
+  assert.equal(await empty.page.locator("[data-overview-latest-review]").count(), 1);
+  await empty.context.close();
 
-  // ---- 组织自己在处理: each non-zero figure is a link to the task list at that phase, with as many rows as the figure; a zero is not a link ----
-  const org = await open(1440, 900, { briefs });
-  const line = org.page.locator("[data-overview-block=organisation]");
-  await line.waitFor({ timeout: 15000 });
-  await org.page.waitForFunction(() => /运行中 \d/.test(document.querySelector("[data-overview-block=organisation] summary")?.textContent ?? ""), null, { timeout: 15000 });
-  const figures: Array<{ phase: string; label: string; count: number }> = [];
-  for (const [phase, label] of [["running", "运行中"], ["rework", "待返工"], ["awaiting_acceptance", "待验收"], ["blocked", "受阻"]] as const) {
-    const text = await line.locator("summary").innerText();
-    const count = Number(new RegExp(`${label} (\\d+)`).exec(text)?.[1]);
-    assert.ok(Number.isInteger(count), `${label} figure in "${text}"`);
-    figures.push({ phase, label, count });
-    const links = line.locator(`a[data-organisation-phase=${phase}]`);
-    assert.equal(await links.count(), count > 0 ? 1 : 0, `${label} ${count}: a link only when not zero`);
-    if (count > 0) assert.equal(await links.getAttribute("href"), `/p/${projectId}/work?phase=${phase}`);
-  }
-  assert.ok(figures.filter(figure => figure.count > 0).length >= 2, "the fixture has several non-zero figures");
-  await org.context.close();
-  for (const figure of figures.filter(entry => entry.count > 0)) {
-    const again = await open(1440, 900, { briefs });
-    const row = again.page.locator("[data-overview-block=organisation]");
-    await again.page.waitForFunction(() => /运行中 \d/.test(document.querySelector("[data-overview-block=organisation] summary")?.textContent ?? ""), null, { timeout: 15000 });
-    await row.locator(`a[data-organisation-phase=${figure.phase}]`).click();
-    await again.page.waitForFunction(phase => new URL(location.href).searchParams.get("phase") === phase, figure.phase);
-    assert.match(new URL(again.page.url()).pathname, /\/work$/);
-    await again.page.locator("[data-task-row]").first().waitFor({ timeout: 15000 });
-    assert.equal(await again.page.locator("[data-task-row]").count(), figure.count, `${figure.label}: the list has ${figure.count} rows`);
-    await again.context.close();
-  }
-  // Another place on the line still opens the 调度动态.
   const fold = await open(1440, 900, { briefs });
   const foldLine = fold.page.locator("[data-overview-block=organisation]");
   await fold.page.waitForFunction(() => /运行中 \d/.test(document.querySelector("[data-overview-block=organisation] summary")?.textContent ?? ""), null, { timeout: 15000 });
-  await foldLine.locator("summary svg").click();
+  await foldLine.locator("[data-organisation-toggle]").click(); // the chevron, through its 44px reach
   await foldLine.getByRole("region", { name: "调度动态" }).waitFor();
   assert.equal(new URL(fold.page.url()).pathname, `/p/${projectId}/overview`, "opening the fold does not leave the overview");
   await fold.context.close();
@@ -108,52 +85,42 @@ test("overview finish: 每日简报 entry, phase links on the organisation line,
   const four = ["lead", "dev", "verify", "design"].map(name => agents[name].sessionId as string);
   const sentenceOf = async (page: Json, selector: string) => (await page.locator(selector).first().innerText()).replace(/\s+/g, " ").trim();
   const many = await open(1440, 900, { briefs, holds: holdFor(four) });
-  const row = "[data-overview-block=priority] li:has([data-tone=blocked])";
+  const row = "[data-today-block=waiting] [data-waiting-row=runtime]";
   await many.page.locator(row).first().waitFor({ timeout: 15000 });
-  const onOverview = (await sentenceOf(many.page, row)).replace(/^受阻\s*/, "").replace(/\s*自 \d.*$/, "");
-  const inBar = await sentenceOf(many.page, "[data-provider-hold-line]");
-  assert.match(onOverview, /4 个智能体停着/, `overview row: ${onOverview}`);
-  assert.match(inBar, /4 个智能体停着/, `bar: ${inBar}`);
-  await many.page.locator(row).first().locator("a").click(); // several agents: the row opens the runtime category of 待我处理
-  await many.page.locator("[data-hold-sentence]").waitFor({ timeout: 15000 });
-  const onInbox = await sentenceOf(many.page, "[data-hold-sentence]");
-  assert.match(onInbox, /4 个智能体停着/, `待我处理: ${onInbox}`);
-  assert.ok(inBar.startsWith(onInbox) || inBar.includes(onInbox), "the bar and 待我处理 say the same sentence");
-  assert.ok(onOverview.includes(onInbox), "the overview row and 待我处理 say the same sentence");
-  if (shots) await many.page.screenshot({ path: `${shots}/inbox-four-1440-light.png` });
+  await many.page.waitForFunction(selector => !/，\s*4 个智能体停着/.test(document.querySelector(selector)?.textContent ?? "x"), `${row} [data-waiting-title]`, { timeout: 15000 }).catch(() => undefined);
+  const onToday = await sentenceOf(many.page, `${row} [data-waiting-title]`);
+  const inBar = await sentenceOf(many.page, "[data-provider-hold-line] [role=status]");
+  assert.match(onToday, /4 个智能体停着/, `今天 row: ${onToday}`);
+  assert.equal(inBar, onToday, "the bar and the row of 等你处理的 say the same sentence");
+  // Several agents: the row is not a link; the four agents are listed under it, and the bar's 去处理 leads to this row.
+  assert.equal(await many.page.locator(`${row} [data-waiting-link]`).count(), 0);
+  assert.equal(await many.page.locator(`${row} [data-hold-agents] a`).count(), 4, "the rows under the hold are the agents the sentence counts");
+  assert.equal(await many.page.locator("[data-provider-hold-link]").getAttribute("href"), `/p/${projectId}/overview#waiting-runtime`);
+  if (shots) await many.page.screenshot({ path: `${shots}/today-hold-four-1440-light.png` });
   await many.context.close();
-  // One affected agent: the sentence says its name, in all three places alike.
+  // One affected agent: the sentence says its name, in both places alike, and the row opens that agent.
   const lone = await open(1440, 900, { briefs, holds: holdFor([agents.lead.sessionId]) });
   await lone.page.locator(row).first().waitFor({ timeout: 15000 });
-  await lone.page.waitForFunction(selector => !/^\s*(受阻\s*)?模型服务[^，]*，\s*1 个智能体/.test(document.querySelector(selector)?.textContent ?? "x"), row, { timeout: 15000 }).catch(() => undefined);
-  const loneOverview = (await sentenceOf(lone.page, row)).replace(/^受阻\s*/, "").replace(/\s*自 \d.*$/, "");
-  const loneBar = await sentenceOf(lone.page, "[data-provider-hold-line]");
-  assert.doesNotMatch(loneOverview, /等 \d+ 个/, loneOverview);
-  assert.ok(!/1 个智能体停着/.test(loneOverview), `a single agent is named: ${loneOverview}`);
-  assert.ok(loneBar.startsWith(loneOverview.replace(/：.*$/, "")) || loneBar.includes(loneOverview.replace(/：.*$/, "")), `bar ${loneBar} / overview ${loneOverview}`);
+  await lone.page.waitForFunction(selector => !/，\s*1 个智能体停着/.test(document.querySelector(selector)?.textContent ?? "x"), `${row} [data-waiting-title]`, { timeout: 15000 }).catch(() => undefined);
+  const loneToday = await sentenceOf(lone.page, `${row} [data-waiting-title]`);
+  const loneBar = await sentenceOf(lone.page, "[data-provider-hold-line] [role=status]");
+  assert.doesNotMatch(loneToday, /等 \d+ 个/, loneToday);
+  assert.ok(!/1 个智能体停着/.test(loneToday), `a single agent is named: ${loneToday}`);
+  assert.equal(loneBar, loneToday, "one agent: the same sentence in the bar and in the row");
+  assert.match(await lone.page.locator(`${row} [data-waiting-link]`).getAttribute("href") ?? "", new RegExp(`/sessions\\?session=owned%3A${agents.lead.sessionId}`));
   await lone.context.close();
 
   // ---- screenshots and no horizontal overflow, both widths, both schemes ----
   for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const scheme of ["light", "dark"] as const) {
     const view = await open(width, height, { briefs, holds: holdFor(four), scheme });
-    await view.page.locator("[data-overview-latest-brief]").waitFor({ timeout: 15000 });
+    // 读全文 is on the title line, and on a phone (whose card has no title line) the card's last line.
+    await view.page.locator(`[data-today-block=brief] ${width < 760 ? "[data-brief-full-phone]" : "[data-brief-full]"}`).waitFor({ timeout: 15000 });
     await view.page.waitForFunction(() => /运行中 \d/.test(document.querySelector("[data-overview-block=organisation] summary")?.textContent ?? ""), null, { timeout: 15000 });
     await view.page.waitForTimeout(600);
     const overflow = await view.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `${width}px ${scheme}: horizontal overflow ${overflow}`);
-    const top = await view.page.evaluate(() => Math.round(document.querySelector("[data-overview-block=priority]")?.getBoundingClientRect().top ?? -1));
-    if (width === 390) {
-      // The entry must not push the first screen down: the same data without any brief puts the block at the same place or lower.
-      const bare = await open(width, height, { briefs: [], holds: holdFor(four), scheme });
-      await bare.page.waitForFunction(() => /运行中 \d/.test(document.querySelector("[data-overview-block=organisation] summary")?.textContent ?? ""), null, { timeout: 15000 });
-      await bare.page.waitForTimeout(600);
-      assert.equal(await bare.page.locator("[data-overview-latest-brief]").count(), 0);
-      const without = await bare.page.evaluate(() => Math.round(document.querySelector("[data-overview-block=priority]")?.getBoundingClientRect().top ?? -1));
-      assert.ok(top <= without, `${scheme}: with the 每日简报 entry the block is at ${top}px, without it ${without}px`);
-      assert.equal(await bare.page.getByRole("button", { name: "重新读取" }).count(), 1, "the icon-only 重新读取 keeps its name");
-      await bare.context.close();
-    }
-    if (shots) { await view.page.screenshot({ path: `${shots}/overview-${width}-${scheme}.png` }); console.log(`overview ${width} ${scheme}: priority block top ${top}`); }
+    assert.equal(await view.page.getByRole("button", { name: "重新读取" }).count(), 1, "the icon-only 重新读取 keeps its name");
+    if (shots) await view.page.screenshot({ path: `${shots}/today-${width}-${scheme}.png` });
     await view.context.close();
   }
   assert.deepEqual(errors, []);

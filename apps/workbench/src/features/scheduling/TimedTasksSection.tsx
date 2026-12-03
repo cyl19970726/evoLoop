@@ -36,11 +36,45 @@ export function TimedTasksView({ view, projectId, actorId, coordinator, focus, o
   onRefresh(): void; onMore(): void; now?: number;
 }) {
   const { items, loaded } = view;
-  // A link back from a timed Task lands on its item.
+  const hasFocusItem = !!focus && items.some(item => item.rootTaskId === focus);
+  // A link back from a timed Task lands on its item. The page's own content above this section (the schedule's
+  // detail, its dispatch history) can still be reading and growing taller after this section has already scrolled
+  // once, pushing the focused row back out of view (task 9e45cd20's D3); keep bringing it back for as long as the
+  // reads above are still settling, until the reader takes over. Taking over is not only a scroll the reveal itself
+  // did not cause (Home, Page Up, the arrow keys and a dragged scrollbar all count, not just wheel and touch): a
+  // reader who presses, clicks or types anything on the page — opening a fold under the focused row, say — has
+  // taken the page back too, even before anything scrolls, so a later resize from that click must not recentre them
+  // either; resizing the window itself (not the page's own content loading) counts the same way.
   useEffect(() => {
-    if (!focus || !items.some(item => item.rootTaskId === focus)) return;
-    document.getElementById(`timing-${focus}`)?.scrollIntoView({ block: "center" });
-  }, [focus, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!hasFocusItem) return;
+    let overridden = false, frame = 0, lastSetY: number | null = null;
+    const reveal = () => {
+      if (overridden) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (overridden) return;
+        document.getElementById(`timing-${focus}`)?.scrollIntoView({ block: "center" });
+        lastSetY = window.scrollY;
+      });
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(document.documentElement);
+    // A scroll event whose position does not match the one `reveal` itself just set is the reader's own move.
+    const onScroll = () => { if (lastSetY !== null && Math.abs(window.scrollY - lastSetY) > 1) overridden = true; };
+    const takeOver = () => { overridden = true; };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("pointerdown", takeOver);
+    window.addEventListener("keydown", takeOver);
+    window.addEventListener("resize", takeOver);
+    return () => {
+      overridden = true; cancelAnimationFrame(frame); observer.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("pointerdown", takeOver);
+      window.removeEventListener("keydown", takeOver);
+      window.removeEventListener("resize", takeOver);
+    };
+  }, [focus, hasFocusItem]); // eslint-disable-line react-hooks/exhaustive-deps
   const copyBlocked = copyBlockedByCoordinator(coordinator) && items.some(item => item.repeat === "daily" && item.seriesState === "active");
 const renderList = (list: typeof items) => (
     list.length > 0 && <ul className="flex flex-col">{list.map(item => <li key={item.seriesId} id={`timing-${item.rootTaskId}`}

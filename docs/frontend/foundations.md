@@ -4,6 +4,8 @@
 
 **目标与现状。** 视觉已定稿（[DEC-037](../decisions.md#用户已确定的方向)，具体色值由 [DEC-049](../decisions.md#用户已确定的方向) 改为浅色“宣纸”、深色“松烟”）：暖纸底、墨蓝强调、陶土品牌色（Logo、账号头像和按钮，DEC-051），浅色为默认，另有一套深色。token 在 `packages/ui/src/tokens.css`，Tailwind 主题在 `packages/ui/src/theme.css`，元素的默认样式（正文字体与行高、文字颜色、等宽数字、键盘焦点框、选中底色、减少动效）在 `packages/ui/src/base.css`，也只引用 token。旧的全局 CSS 和旧变量名已在 #229 PR10 删除，工作台只有一个样式入口 `apps/workbench/src/main.css`，不写规则，页面用 Tailwind 工具类引用 token。`apps/workbench/test/style-budget.test.ts` 固定这几条：颜色字面量只出现在 `tokens.css`（头像插画的配色在 `avatar.tsx`，见下文），工作台不写 CSS 规则，源码里不再有 `data-legacy`。迁移由[前端改版 issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 跟踪。
 > **2026-11-22 起，色值、圆角、阴影、按钮与选中的写法以[设计语言](principles.md#设计语言)和 `packages/ui/src/tokens.css` 为准**（Task 870a2e38-953d-467c-ad9f-4269be69bd93）：中性灰加墨绿，不用陶土做按钮，选中是中性底加粗字，没有胶囊和左侧竖条。下面凡与之冲突的色值和 DEC-051 的叙述，是被取代的历史记录。
+>
+> **2026-11-30 起，深色是默认，取值改为“深色仪表”**（[DEC-058](../decisions.md#用户已确定的方向)，规则见[视觉语言](visual-language-design.md)）：蓝黑底，一种蓝管链接、主按钮和进行中；圆角改为 6、10、14、16，标签 7。浅色仍按上一条。
 
 
 ## 颜色
@@ -22,7 +24,7 @@
 | `surface-muted` | 面板里的柔底色块：事实卡片、工具步骤、待办 | `#eee9e0` | `#232019` |
 | `surface-field` | 输入底、筛选标签（按钮不用灰色，DEC-051） | `#e1dbd0` | `#363330` |
 | `surface-selected` | 左栏和列表里悬停的行（选中的行用 `accent-soft`，DEC-051） | `#dcd4c8` | `#3c3833` |
-| `tab-track` | 页签条的轨道（选中页签落在它上面）：浅色同悬停灰，深色同最底层 | `=surface-selected` | `=surface-sunken` |
+| `surface-chosen` | 分段控件里选中的一段（`bg-chosen`），带 `highlight-chosen` | `=surface-selected` | `#252d3d` |
 
 配色方案 B（Task a523f45e，由需求 Session 在 Task 294a4d38 的对照报告上选定）把上面的表面层次和线条拉开：浅色“卡片 / 面板”1.03→1.06、动态图连线 / 画布 1.38→1.58、深色 1.77→2.54，文字对比度最低 4.62:1。选中的位置除了 `accent-soft` 底，再加 3px 的 `accent` 边（`selected-edge` 工具类，选中的行、卡片、导航项）；蓝色提示条是柔底加 3px 蓝边；页签条的轨道比选中页签更深，选中页签有一圈细线。按钮颜色、状态色含义、布局、字体、间距和焦点框不变，没有新增绿色。
 
@@ -38,86 +40,100 @@
 | `warning` / `warning-soft` | 等你处理、待验收 | `#775000` / `#fceed1` | `#e3b667` / `#362913` |
 | `danger` / `danger-soft` | 受阻、失败、返工、危险操作 | `#a3203a` / `#fde9e9` | `#f08e92` / `#3f1e20` |
 | `done` / `done-soft` | 完成、通过（淡紫，不是绿色） | `#72487c` / `#f5eaf7` | `#c99dd3` / `#332337` |
-| `count-bg` / `count-fg` | “待我处理”等计数点（墨色，不像报错） | `#1c1714` / `#fcfbf8` | `#eae7e3` / `#161412` |
-| `brand` / `on-brand` | **主按钮底**、Logo 的对外版本、账号头像（不用于状态、计数和链接）/ 其上的文字 | `#b1582b` / `#ffffff` | `#e18c5f` / `#15110d` |
+| `count-bg` / `count-fg` | “今天”上等你处理的计数点（墨色，不像报错） | `#1c1714` / `#fcfbf8` | `#eae7e3` / `#161412` |
+| `brand` / `on-brand` | **主按钮底**、Logo 的对外版本（不用于状态、计数和链接；使用者的头像是正文色 `ink`，见[智能体头像](#智能体头像)）/ 其上的文字 | `#b1582b` / `#ffffff` | `#e18c5f` / `#15110d` |
 | `brand-hover` / `brand-pressed` | 主按钮悬停 / 按下的实色（不用透明度叠加） | `#9c4a22` / `#8a3f1b` | `#ea9a70` / `#f0a984` |
 | `brand-soft` / `on-brand-soft` | **次要按钮**的陶土浅底 / 其上的字 | `#f6e6dc` / `#8f431d` | `#3a2518` / `#f0a77f` |
 | `brand-soft-hover` / `brand-soft-pressed` | 次要按钮悬停 / 按下的实色 | `#f0d9ca` / `#e9ccb9` | `#46301f` / `#523a27` |
 | `user-bubble` | 人发的消息气泡（深色底、浅色字） | `#1c1714` | `#393633` |
 
 - **按钮不用灰色（DEC-051）**：主按钮用陶土实底（`brand` 底、`on-brand` 字），每屏最多一个；次要按钮用陶土浅底（`brand-soft` 底、`on-brand-soft` 字）；悬停与按下换成上表的实色，不用 `opacity` 叠加（浅色主按钮叠 90% 不透明度后白字只有约 4.1:1），默认、悬停、按下三态都 ≥ 4.5:1，禁用态照旧半透明。透明按钮、危险按钮、链接和焦点框不变。灰色（`surface-field`）只留给页面底、各层面板和输入框。
+- **内层栏和外层栏的选中（DEC-058，画稿方向 E）**：内层栏（宽屏的栏和手机的抽屉）里通向当前页的行（`aria-current`）是卡片底 `surface-raised` 加 1px `border-strong` 内描边、字加粗，悬停不变；这条写在 `packages/ui/src/theme.css` 的 `selected-mark` 里，按内层栏限定，各页的行不用改。外层栏所在的空间是反白的实心块：`ink` 底、`on-ink` 字（深色是浅底深字，浅色是深底浅字），悬停是 `selected-on-shell`。手机标签栏所在的标签不铺底，顶端一条 28×3px 发光的 `running` 蓝条，字变亮、加粗。中间页面里的列表仍用下面的中性底。
 - **选中的行、标签和菜单项（DEC-051）**：墨蓝浅底 `accent-soft`、字 `accent-strong`（`bg-accent text-accent-strong`）；悬停的行仍是 `surface-selected`，选中的行悬停时保持 `accent-soft`。墨蓝仍不用来做按钮底色，陶土仍不用于状态、计数和链接。
-- **不使用绿色**，包括青绿、薄荷绿和绿色状态（DEC-029）。“完成、通过”用淡紫 `done` 加勾和文字（DEC-049），“在线”用图标和文字；不引入色相约 90°–160° 的状态色。
+- **不使用绿色**，包括青绿、薄荷绿和绿色状态（DEC-029）。这一条管状态色；职责颜色里的青和绿是 DEC-058 修订的例外，见下面“职责颜色”一条。“完成、通过”用淡紫 `done` 加勾和文字（DEC-049），“在线”用图标和文字；不引入色相约 90°–160° 的状态色。
 - 颜色之外总有文字或图标；不靠色点表达唯一含义。
 - 以上组合都满足 4.5:1 对比度（小字）；`packages/ui/test/palette.test.ts` 在 CI 里读 `tokens.css` 逐项算两种模式下所有文字与底色的组合，并核对每个 token 与 DEC-049 色值表一致，改任何一个值都会让它失败。
-- **状态标签与计数（DEC-049）**：下图是组件样例页的“状态”和“列表”两节，浅色与深色各一张（`/ui`，假数据）。运行中、等待、失败、完成（淡紫）、待办（空心）、未知（虚线）在一行里彼此分得开，计数点是墨色。
-
-- **按钮（DEC-051）**：下图是组件样例页“按钮与输入”一节，浅色与深色各一张（`/ui`，假数据）：主按钮陶土实底，次要按钮陶土浅底，可选中的行与页签条里的选中项是墨蓝浅底。
-
-![按钮与输入，浅色](../assets/palette/dec051-buttons-light.png)
-![按钮与输入，深色](../assets/palette/dec051-buttons-dark.png)
-
-![状态与计数，浅色](../assets/palette/dec049-status-light.png)
-![状态与计数，深色](../assets/palette/dec049-status-dark.png)
-![任务列表里的状态，浅色](../assets/palette/dec049-list-light.png)
-![任务列表里的状态，深色](../assets/palette/dec049-list-dark.png)
+- **职责颜色（DEC-058）**：`role-blue`、`role-sky`、`role-violet`、`role-rose`、`role-amber`、`role-orange`、`role-teal`、`role-green` 八个，一个职责一种；Leader 用 `role-ink`，就是正文色。它们用在头像底色、图标块、标签，以及按职责分的堆叠条上。深色一组是确认过的设计图的取值；浅色一组保持同一色相并调深，白字压在上面、它自己作标签文字都不低于 4.5:1。职责颜色里有青和绿，这是 DEC-058 的取值表定的：它们只表示“是谁”，不表示状态，上一条“不使用绿色”管的仍是状态色。`on-role` 是压在职责颜色上的字和图标，`idle` 是空闲与已完成的圆点、条和勾（图形色，不作文字色；空闲的标签文字用 `text-muted`），`figure-rest` 是图形里没亮但仍有意思的部分（今天以外的柱条、没亮的小方格、无读数的虚线），在外壳、面板和卡片上都不低于 3:1（亮的和没亮的之间因此只剩 1.5 到 3:1，亮的部分另靠光晕和位置区分），`avatar-ink` 是 Leader 头像的底（深色一组就是正文色；浅色一组换成一个在浅色外壳上看得见的中灰蓝，否则方形读不出来），`tone-lean` 是标签文字偏向的那一端（深色偏白，浅色偏黑）。图形组件怎样用这些颜色见[组件清单 · 图形组件](components.md#图形组件)；标签、图标块和各种填充的对比度同样由 `palette.test.ts` 逐项核对。
+- **状态标签、计数与按钮**：组件样例页（`/ui`，假数据）把状态标签、计数、列表里的状态和按钮各画一节，截图见[组件样例页](../assets/frontend-pages/ui-samples-1440.png)（深色，随页面截图一起重拍）。运行中、等待、受阻、完成、待办（空心）、未知（虚线）在一行里彼此分得开；主按钮是强调色实底，每屏最多一个，次要按钮是 `brand-soft` 浅底加 1px 强线；可选中的行是中性的选中底加 600 字重，分段控件选中的一段是 `surface-chosen`。DEC-049、DEC-051 当时拍的陶土配色样图已删（它们画的是被 DEC-058 取代的取值）；浅色等重画后再拍（盘点 F3）。
 
 - 深色通过 `<html data-theme="dark">` 切换；入口和规则见下一节“主题与外观”。
 
 ## 主题与外观
 
-**入口。** 账号菜单（宽屏在内层栏底部的设置按钮，窄屏在底部标签栏“我的”）里的“外观”：跟随系统、浅色、深色三选一，当前项带对勾，默认“跟随系统”。每个页面都能到。控件是三个 `menuitemradio`，代码在 `apps/workbench/src/app/shell/AppShell.tsx`，规则在 `apps/workbench/src/shared/theme.ts`。
+**入口。** 设置菜单（宽屏在内层栏底部的滑杆按钮，窄屏在底部标签栏“我的”）里的“外观”：跟随系统、浅色、深色三段的分段控件，选中段浅一档，默认“深色”（DEC-058）。每个页面都能到。控件是 `DropdownMenuSegmented` 里的三个 `menuitemradio`（读作一组单选项，方向键移动，回车或空格选中，选后菜单关上），代码在 `apps/workbench/src/app/shell/AppShell.tsx`，规则在 `apps/workbench/src/shared/theme.ts`。
 
 **规则。**
-- **偏好只属于这个浏览器**：存在 `localStorage` 的 `evoloop.theme`（`light` / `dark`；“跟随系统”就是没有这个键）。不进项目数据，不进服务端。读不到或写不进存储时按“跟随系统”，页面照常可用，选择只在当前页面内生效。
+- **偏好只属于这个浏览器**：存在 `localStorage` 的 `evoloop.theme`（`light` / `dark` / `system`；没有这个键就是没选过，按默认的深色）。不进项目数据，不进服务端。读不到或写不进存储时按“深色”，页面照常可用，选择只在当前页面内生效。
 - **首次绘制前就生效**：`apps/workbench/public/theme-init.js` 在 `<head>` 里同步读取偏好并设置 `<html data-theme>` 与 `color-scheme`，所以不会先闪一下浅色。它是单独的文件而不是内联脚本，因为页面的内容安全策略只允许同源脚本。它和 `theme.ts` 的规则一致，改一处要改另一处。
 - **跟随系统时不用刷新**：监听 `prefers-color-scheme` 的变化；其他标签页改了偏好也会同步。
 - **样例页自管**：`/ui` 和 `/ui/flow` 的临时开关只在样例页打开期间管 `data-theme`（页面上带 `data-theme-sample` 标记，正式偏好的应用暂停），离开后恢复正式偏好；样例页的开关不写偏好。
-- 不改色值与页面结构；色值仍以 DEC-049 为准。
+- 色值见[设计语言](principles.md#设计语言)。
 
-测试：`apps/workbench/test/theme-switch-browser.test.ts`（真实浏览器，宽屏与窄屏）覆盖入口、三个选项、跟随系统不刷新、刷新后保持、首绘不闪、存储不可读、样例页不改偏好。
+测试：`apps/workbench/test/theme-switch-browser.test.ts`（真实浏览器，宽屏与窄屏）覆盖入口、三个选项、默认深色、跟随系统不刷新、刷新后保持、首绘不闪、存储不可读、样例页不改偏好。
 ## 文字
 
 | token | 大小 | 用途 |
 | --- | --- | --- |
+| `font-tab` | 11px | 外层栏和手机标签栏里空间的名字（`text-tab`） |
 | `font-caption` | 12px | 时间、计数、徽标、输入框下方的提示 |
 | `font-label` | 13px | 区块小标题、工具摘要、筛选标签 |
-| `font-small` | 14px | 界面文字、列表、右栏事实 |
-| `font-body` | 16px | 正文阅读（行高 `leading-reading` 1.8） |
+| `font-small` | 14px | 界面文字、列表、右栏事实；也是页面继承的字号（`base.css` 的 `body`），没写字号的文字都是 14px |
+| `font-figure` | 15px | 图例里、进度条旁的数字 |
+| `font-date` | 18px | 窄栏里的日期：右栏“快到期的里程碑”、手机上里程碑每行的日期（`text-date`） |
+| `font-body` | 16px | 正文阅读（行高 `leading-reading` 1.8）：Markdown 正文、文档、智能体的回复和输入框自己写 `text-body` |
 | `font-heading` | 20px | 页头标题、区块标题 |
+| `font-figure-large` | 26px | 卡片上的大读数，如统筹安排“今天的用量”（`text-figure-large`） |
 | `font-title` | 28px | 对象标题（任务、文档、交付），每页一个 |
+| `font-display` | 30px | “今天”页的标题和日期（画稿 TodayE），宽屏上只此一处 |
 
-- 字体：系统中文无衬线（`-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`）；代码、命令、技能名用等宽字体。
+- 界面基准字号是 14px（画稿的基准：内层栏行 14px、行高 38px，说明 12px，区块标题 15px，对话与阅读 16px）。它设在 `body` 上，不改 `html` 的根字号，所以按 rem 写的间距和尺寸不变。
+- 字体（`font-sans`）：拉丁字母、数字和一般标点（弯引号、破折号、省略号、间隔号）用画稿的 Barlow，400、500、600 三个字重，正好是下面的三档；中文落到系统中文无衬线（`"Barlow", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`）。Barlow 的空格比系统字体窄，所以中文和数字、英文之间的空隙比以前紧，和画稿一样；页面里用“ · ”分隔的地方（画稿没有这种写法）两边也跟着变紧。代码、命令、技能名用等宽字体。
+- 字体文件到达之前文字先用系统字体显示，到达后换成 Barlow，拉丁字母的宽度会变一次。字体文件的名字带内容哈希，浏览器取过一次就自己留着（见[本地运行](../development/local-run.md)的“浏览器留着带哈希的文件”），所以只有浏览器里还没有这个文件时才会换这一次：第一次打开，或者发布换了字体文件之后。
 - 字重三档：常规 400、中等 500（列表标题、按钮）、强调 600（页面与区块标题）。
 - 行高三档：正文阅读 1.8，界面 1.55，标题 1.3。正文行宽不超过 `reading-width`（680px）。
 - 页面只用 token 类：字号 `text-caption` 到 `text-title`；行高 `leading-(--leading-reading)`、`leading-(--leading-body)`、`leading-(--leading-tight)`。不写 `text-[11px]`、`leading-[1.6]` 这类方括号值，也不用任意属性（`[font-size:…]`）、字号上的行高修饰（`text-small/6`）、内联样式，或 Tailwind 自带、token 之外的档（`text-sm`、`leading-relaxed`、`leading-5`、`leading-tight` 等）。`packages/ui` 的样式表（`tokens.css` 之外）同样只写 `var(--…)`。
 - 数字用等宽数字（`tabular-nums`）。中文与数字、英文之间留一个空格。
+- 图形里的日期和计数（圆环中间的读数、图例的数字、时间线上的日期）用 `font-numeric`（类名 `font-numeric`）：设计图上的窄体数字字体 Barlow Semi Condensed，500 和 600 两个字重，只含数字和拉丁字母，同一行里的中文仍落到系统字体。别处的文字不用这个字体。
+- 两个字体的文件都在 `packages/ui/src/fonts/`（使用者 2026-11-30 同意把窄体数字放进仓库，2026-12-01 同意下载 Barlow），由工作台自己的地址提供，不从外部字体服务加载；来源、许可和校验值登记在 `apps/workbench/THIRD_PARTY.md`，`packages/ui/test/graphics.test.ts` 核对文件和登记一致。页面不让浏览器合成粗体和斜体（`font-synthesis: none`）：Barlow 另有 400 和 600 两个斜体文件，用在凡经 `MarkdownBody` 渲染 Markdown 的地方（文档、任务正文与历史、对话时间线、协调记录、简报、知识阅读等）里英文的强调（`*强调*` 和 `***强调***`），用到哪个字重才取哪个；中文没有斜体，强调的中文不倾斜。
 
 ## 间距、尺寸与圆角
 
 - 间距只用 4、8、12、16、24、36（`space-1` 到 `space-9`）。工作面板外留 8，内容区左右留 36。
-- 外层栏 68px，内层栏 264px；按钮高 36px，紧凑控件 30px。
-- 圆角五档：行内代码 6px，列表项与输入 10px，卡片与弹层 14px，工作面板与提问卡 18px，按钮、标签、输入框 999px（胶囊），对应 `rounded-sm`、`rounded-md`、`rounded-lg`、`rounded-xl`、`rounded-full`。不写 `rounded-[9px]` 这类方括号值，也不用 `rounded`、`rounded-2xl` 等 token 之外的档。字号、行高和圆角的字面量由 `style-budget.test.ts` 检查，确实需要的写进它的例外表并写明理由（#229 F6 之后为空）。
+- 外层栏 68px，内层栏 264px（工作空间 284px，`--sidebar-width-work`）；按钮高 38px（画稿页头的 `.btn` / `.primary`：14px、字重 600、左右 14px，主按钮 16px），紧凑控件 30px；图标按钮 36px、图标 20px（紧凑 32px、图标 16px）；可点范围就是画出来的方块（都高于 WCAG 2.5.8 的 24px），不向外扩，免得盖住紧挨着的按钮。
+- 工作面板左上角 18px（`--radius-sheet`，`rounded-tl-(--radius-sheet)`），只用在这一处。
+- 圆角四档：行内代码 6px，控件与行 10px，卡片与弹层 14px，较大的容器 16px，对应 `rounded-sm`、`rounded-md`、`rounded-lg`、`rounded-xl`；标签 7px（`--radius-pill`，图形组件的 Chip 用它；页面里原有的标签仍是 10px，各页改用 Chip 时一起换）；小方格和图例色块 2px（`--radius-unit`），柱条顶部 3px（`--radius-bar`）；工作面板里列表行（今天的待办行、里程碑行）的悬停和选中底 12px（`--radius-row`，`rounded-row`）；分段控件的轨道同样 12px（`--radius-segmented` 取 `--radius-row`，`rounded-seg`）、选中的一段 9px（`--radius-segment-chosen`，`rounded-seg-item`）；图标块按尺寸取：36px 是 11px（`--radius-tile-large`，`rounded-tile-lg`），32px 是 10px（`rounded-md`），28px 是 9px（`--radius-tile-small`，`rounded-tile-sm`），由 `IconTile` 自己选；`rounded-full` 只用于头像、状态点、发送按钮，以及进度条、堆叠条和步骤圆点这些本来就是圆头的图形。不写 `rounded-[9px]` 这类方括号值，也不用 `rounded`、`rounded-2xl` 等 token 之外的档。字号、行高和圆角的字面量由 `style-budget.test.ts` 检查，确实需要的写进它的例外表并写明理由（#229 F6 之后为空）。
 
 ## 阴影与层级
+
+**顶边高光**（只在深色）：卡片和项目切换块顶边一条 1px 的淡光，`highlight-card`（4%，`shadow-card`）；分段控件选中的一段 `highlight-chosen`（6%，`shadow-chosen`）。次要按钮（画稿的 `.btn`，如今天页的“重新读取”）是 1px 强线加 5% 顶边淡光（`highlight-button`，合在 `elevation-button` / `shadow-button` 里，由 `Button` 自己带，页面不写阴影）。设置菜单是弹层的线和投影加顶边淡光（`elevation-menu`，`shadow-menu`）。浅色下两种淡光为空。共用的卡片写法是 `@evoloop/ui` 的 `cardSurface`（14px、卡片色、1px 线、`shadow-card`）。
 
 只有三种东西有阴影：工作面板（`shadow-panel`）、浮在面板上的卡片和选中项（`shadow-control`）、弹出菜单与提示（`shadow-popover`）；弹窗和抽屉用 `shadow-overlay` 并加遮罩 `scrim`。面板内部的区域不加阴影，用柔底色块或细线分隔。焦点用 `focus-ring`：画在元素内侧——外圈 2px 不透明强调色，里面再留 2px 表面色，在任何表面上都看得清（WCAG 2.4.7），也不会被所在的滚动容器裁掉。自身带阴影的控件（选中的页签）和包着输入框的外框（智能体搜索、消息输入框）用同色 2px 向内描边；不自己画焦点的元素（浏览器自动可聚焦的滚动区、`summary`）由基础样式画同色 2px 向内描边，正文里的文字链接描边在文字外侧。工作台的 `focus-ring-ci-browser` 回归按键盘走过关键页，检查每一处都有焦点环且没被裁掉。
 
 ## Logo
 
-圆角方块里一条不断开的回环（“方块回环”）：工作交出去、被使用、再回来。文件在 `packages/ui/src/`：
+圆角方块里一条不断开的回环（“方块回环”）：工作交出去、被使用、再回来。画法以方向 E 画稿为准（2026-12-02）：36 格，满幅圆角方块（圆角 10），中间一条闭合的 8 字回环，线宽 2.4。工作台里用 `Logo` 组件（外层栏 34px，24px 及以下回环加粗到 3.4）；文件在 `packages/ui/src/`，回环与组件同一条路径：
 
 | 文件 | 用途 |
 | --- | --- |
-| `logo.svg` | 产品内主标：墨蓝底、白色回环；外层栏左上角 36px |
-| `logo-dark.svg` | 深色界面：提亮的墨蓝底、深色回环 |
-| `logo-small.svg` | 24px 及以下（浏览器标签页图标），回环加粗到 2.8 |
+| `logo.svg` | 产品内主标：墨蓝底、白色回环 |
+| `logo-dark.svg` | 深色界面：和应用内深色标志、画稿一样，`#2f5fd0` 底、白色回环（取值同深色的 `--logo`） |
+| `logo-small.svg` | 24px 及以下，回环加粗到 3.4；浏览器标签页图标 `apps/workbench/public/favicon.svg` 是它的副本 |
 
 对外页面与社交头像可用陶土底（`brand`）配浅色回环。不加描边、阴影或渐变，不旋转，不单独使用回环，不放在绿色或高饱和底色上。
 
 ## 智能体头像
 
-每个智能体有一个卡通头像：**底色区分职责**，发型和配饰区分同一职责下的不同实例。底色取自暖色和蓝紫系，不用绿色。头像在左栏 30px、标题 32–36px、对话流和表格里 16–24px。头像是插画，配色写在 `packages/ui/src/components/avatar.tsx`，不属于用途 token；职责底色按职责 ID 稳定选取，发型与配饰按智能体 ID 选取，Leader 和复盘用固定形象。头像组件见[组件清单](components.md)。智能体自选的标识（颜色加图标，显示在名字旁）用 `AgentMark`，配色同样写在 `avatar.tsx`；原来的青绿和橄榄绿换成了青蓝和赭黄（PR6d）。
+头像以方向 E 画稿为准（使用者 2026-12-02），原来的卡通头像已删除。组件在 `packages/ui/src/components/avatar.tsx`，用法见[组件清单](components.md#图形组件)。
+
+- **智能体**：职责色的实底（`--role-*`，一个职责一种），中间一个线条图形，颜色 `on-role`（深色里是 `#0b0e14`），占头像的 58%，线宽 2.2。颜色说是哪个职责，图形说这个职责做哪类事。
+- **图形从哪来**：由职责自己的记录读出，规则在 `apps/workbench/src/shared/dutyGlyph.ts`：先看职责的模板（功能开发是尖括号，架构是文档，开发流程是循环箭头，Lead 是旗子……），再看职责名里的词（审阅、验收、走查是放大镜加勾，CI/CD、流程、规范是循环箭头，文档、架构是文档，模拟用户是人，开发、实现是尖括号；画稿没画的几类取它自己图标集里的图形：设计是调色板，产品是罗盘，需求是对话框）。职责名里有几个这样的词时，取最后一个：它说的是做的事，前面的词说的是在什么上做（“产品开发”“需求实现”是开发，“代码审阅”是审阅，“开发流程与规范”是流程）；“设计”只在没有别的词时才算。英文词按整词认。Leader 的旗子只来自模板，职责名里写“统筹”不算。职责名没说做哪类事的，画职责卡片（内层栏“职责”的那个图形），不画成人，免得和“模拟用户”分不清。职责没读到时头像是灰底（`--idle`）的人，不编颜色。
+- **形状分层**：系统层是圆角方形（28px 及以上圆角 9px），业务层是圆形。Leader 是正文色（`--avatar-ink`）的方块加旗子。
+- **状态**：右下角 9px 的圆点（18px 头像上 7px，44px 以上 11px），三种状态都是圆点，只靠颜色分：运行中 `running`、等你 `warning`、空闲 `idle`；外面一圈所在表面的底色。有名字时读屏读“名字，状态”。只在内层栏、统筹安排的卡片和表格上画；标题、右栏、对话、时间线不画。
+- **没人的位置**：虚线圆（1.5px；深色用画稿的线色 `border-strong`，浅色下这条线太淡，改用 `figure-rest`），里面是该位置的弱化图形：复盘是不带表针的逆时针箭头，需求是对话框。
+- **尺寸**：待办行 18，时间线 24，内层栏、表格、对话 28，系统层卡片和任务右栏 36，智能体页标题 40，右栏资料卡 56。不到 22px 时去掉图形里的细节（文档不画字行，放大镜不画勾）。
+- **人**：正文色（`ink`）的圆，深色一个字；使用者自己写“你”，别人写名字的第一个字。
+
+智能体自选的标识（颜色加图标，显示在名字旁）用 `AgentMark`，配色同样写在 `avatar.tsx`；原来的青绿和橄榄绿换成了青蓝和赭黄（PR6d）。
 
 ## 断点
 
@@ -137,8 +153,13 @@
 | `duration-fast` | 150ms | 悬停、按下、小元素出现 |
 | `duration-base` | 200ms | 展开收起、面板进出 |
 | `duration-slow` | 250ms | 抽屉、弹窗 |
+| `duration-grow-short` | 300ms | 柱条第一次长出，以及换到新读数 |
+| `duration-grow` | 400ms | 进度条、堆叠条第一次长出，以及换到新读数 |
+| `duration-grow-long` | 500ms | 圆环的弧第一次长出，以及换到新读数 |
+| `duration-pulse` | 2000ms | 运行中的圆点呼吸一次 |
+| `duration-spin` | 1100ms | 正在进行的一步的标记转一圈 |
 
-缓动统一用减速曲线（ease-out）。尊重 `prefers-reduced-motion`。使用原则见[设计原则](principles.md#动效)。
+缓动统一用减速曲线（ease-out）；转动的标记是匀速。尊重 `prefers-reduced-motion`：上面几种时长归零，图形组件的生长、过渡、呼吸和转动全部关掉（`packages/ui/src/graphics.css`）。使用原则见[设计原则](principles.md#动效)。
 
 ## 状态的视觉表达
 

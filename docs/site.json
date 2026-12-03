@@ -48,6 +48,16 @@
       "group": "前端文档"
     },
     {
+      "path": "docs/frontend/core-layout-design.md",
+      "title": "核心布局：今天、工作、团队（已定，实现了导航分区和里程碑平表）",
+      "group": "前端文档"
+    },
+    {
+      "path": "docs/frontend/visual-language-design.md",
+      "title": "视觉语言：深色仪表（已定，实现了取值与图形组件）",
+      "group": "前端文档"
+    },
+    {
       "path": "docs/frontend/overview-top-design.md",
       "title": "总览顶部重做设计（已被取代）",
       "group": "前端文档"

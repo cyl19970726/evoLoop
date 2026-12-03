@@ -95,8 +95,8 @@ test("the command form on the schedule page: @evoloop/ui markup, required fields
     });
     assert.deepEqual([look.legacy, look.island], [false, true], "no old region holds this form; the form marks itself as @evoloop/ui markup");
     assert.equal(look.submitBorder, "0px", JSON.stringify(look));
-    assert.ok(look.submitRadius === 4 && look.submitHeight <= 32, `the submit button is the compact 4px control, not the old 38px button: ${JSON.stringify(look)}`);
-    assert.equal(look.inputBorder, "0px");
+    assert.ok(look.submitRadius === 10 && look.submitHeight <= 32, `the submit button is the compact control (10px --radius-control), not the old 38px button: ${JSON.stringify(look)}`);
+    assert.equal(look.inputBorder, "1px", "shared inputs default to a 1px border-line-strong edge now (#578)");
 
     // Required fields: sending is refused field by field, and nothing is sent.
     await form.getByRole("button", { name: "创建日程" }).click();
@@ -207,7 +207,9 @@ test("a field both the person and someone else changed is never kept silently; l
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
-    await page.goto(`${base}/p/${projectId}/schedules`);
+    // 日程's front screen is 例行健康 (a table of every schedule); a specific one's own detail — where this form
+    // lives — only opens from `?schedule=`, same as a reader clicking its row.
+    await page.goto(`${base}/p/${projectId}/schedules?schedule=${scheduleId}`);
     await page.getByLabel("访问令牌").fill("fixture-token");
     await page.getByRole("button", { name: "进入", exact: true }).click();
     const form = page.getByRole("form", { name: "保存日程修订" });

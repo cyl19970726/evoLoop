@@ -52,7 +52,7 @@ export function ManagedSessionDetail({ context, session, name, runs, runsRead, s
       <div className="flex flex-wrap items-center gap-2">
         <StatusTag tone={sessionStateTone(session.state)} label={sessionStateText[session.state]} />
         <span className={mutedText}>登记版本 {session.version}</span>
-        <a href={sessionHref(projectId, `owned:${session.id}`, hereOrigin(context.principal.actorId))} className="text-small text-primary hover:underline">在智能体空间打开对话与活动</a>
+        <a href={sessionHref(projectId, `owned:${session.id}`, hereOrigin(context.principal.actorId))} className="text-small text-primary hover:underline">在团队空间打开对话与活动</a>
         <Button size="compact" variant="ghost" onClick={onReread}><RefreshCw aria-hidden="true" />读取运行状态</Button>
       </div>
     </header>
@@ -98,7 +98,7 @@ export function ManagedSessionDetail({ context, session, name, runs, runsRead, s
       </Notice>}
       {queues.error && <div className="text-small text-destructive">队列读取失败：{errorText(queues.error)}<ErrorDetails error={queues.error} /></div>}
       {!queueReading && blockers.length === 0 && <>
-        <p className="text-small text-text-secondary">在本次读到的运行与队列中没有发现在途运行或占用。消息与具体分派的完整核对在<a className="text-primary hover:underline" href={`${sessionHref(projectId, `owned:${session.id}`)}`}>智能体空间的关闭面板</a>；提交时服务端会再次检查。</p>
+        <p className="text-small text-text-secondary">在本次读到的运行与队列中没有发现在途运行或占用。消息与具体分派的完整核对在<a className="text-primary hover:underline" href={`${sessionHref(projectId, `owned:${session.id}`)}`}>团队空间里这个智能体的关闭面板</a>；提交时服务端会再次检查。</p>
         <ActionForm key={`${session.id}:${session.version}`} context={{ ...context, draftScope: `runtime-close:${session.id}`, draftBaseline: String(session.version) }}
           requiredPermissions={["session"]} decision embedded title="请求关闭受管智能体" fields={[{ ...reasonField, label: "关闭理由与核对依据" }]}
           build={v => ({ type: "runtime.session.close", sessionId: session.id, expectedVersion: session.version, reason: v.reason })} />

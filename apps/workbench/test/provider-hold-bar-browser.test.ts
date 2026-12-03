@@ -1,6 +1,6 @@
 // Opt-in built-app regression for Task 92ec6597: the "运行受阻" bar above every page is one line of plain words that names who is stopped and what the person
-// has to do, links to the affected agent (one) or to 待我处理 (several, where the runtime-problem list has exactly as many rows as the line counts), is red
-// only on an affected agent's own page, and is absent when nothing is held; 待我处理 puts what has content on top and folds the empty categories into one line.
+// has to do, links to the affected agent (one) or to 等你处理的 on 今天 (several, where the hold's row lists exactly as many agents as the line counts), is red
+// only on an affected agent's own page, and is absent when nothing is held; the list puts what has content on top and folds the empty kinds into one line.
 // All IDs and API responses are synthetic fixture data; the fixture is read-only. EVOLOOP_HOLD_SCREENSHOT_DIR=<dir> saves screenshots.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -23,7 +23,7 @@ const hold = (impacts: ReturnType<typeof impact>[]) => ({ projectId, id: holdId,
   reason: "x", version: 4, openedAt: stamp, releasedAt: null, releasedBy: null, releaseReason: null, releaseSummary: null, impact: impacts, queuedMessages: impacts.reduce((n, i) => n + i.queuedMessages, 0) });
 let holds: unknown[] = [];
 
-test("the run-blocked bar is one plain line, goes to the affected object, and 待我处理 folds what is empty", { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench" }, async t => {
+test("the run-blocked bar is one plain line, goes to the affected object, and 等你处理的 folds what is empty", { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench" }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
@@ -51,7 +51,12 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
   await new Promise<void>(resolveListen => server.listen(0, "127.0.0.1", resolveListen));
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
+  // Software raster, one thread, no LCD/subpixel text AA: otherwise two runs' screenshots differ byte for byte
+  // (GPU/partial raster and subpixel glyph positioning round differently from run to run).
+  const rasterFlags = ["--disable-gpu", "--disable-gpu-rasterization", "--disable-partial-raster", "--disable-skia-runtime-opts",
+    "--disable-lcd-text", "--disable-font-subpixel-positioning", "--force-color-profile=srgb", "--disable-threaded-animation",
+    "--disable-threaded-scrolling", "--disable-checker-imaging", "--run-all-compositor-stages-before-draw", "--num-raster-threads=1"];
+  const browser = await chromium.launch({ headless: true, args: rasterFlags, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
   t.after(() => browser.close());
   const open = async (page: Awaited<ReturnType<typeof browser.newPage>>, path: string) => {
     await page.goto(`${base}${path}`);
@@ -62,7 +67,13 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
   const shot = async (page: Awaited<ReturnType<typeof browser.newPage>>, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
   for (const width of [1440, 900]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    // Fixed, so a relative-time read elsewhere in the shell does not drift between two runs' screenshots.
+    await page.clock.setFixedTime(stamp);
+    // No transitions, animations or blinking caret: otherwise the frame caught at screenshot time is a coin flip.
+    await page.addInitScript(style => {
+      document.addEventListener("DOMContentLoaded", () => { const el = document.createElement("style"); el.textContent = style; document.head.append(el); });
+    }, "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;scroll-behavior:auto!important}");
     const pageErrors: string[] = [];
     page.on("pageerror", error => pageErrors.push(error.message));
 
@@ -77,7 +88,7 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
     assert.match(text, /^模型服务 Codex 额度用完，统筹 Leader 等 2 个智能体停着：需要你充值或重新授权/);
     assert.doesNotMatch(text, /runtime\.providerHold|暂停编号|版本|92000005/, "the line has no command name, hold number or version");
     assert.equal(await page.locator("[data-provider-hold-bar]").getAttribute("data-here"), "false", "neutral on a page the hold does not touch");
-    assert.equal(await page.locator("[data-provider-hold-link]").getAttribute("href"), `/p/${projectId}/inbox`, "several affected agents go to 待我处理");
+    assert.equal(await page.locator("[data-provider-hold-link]").getAttribute("href"), `/p/${projectId}/overview#waiting-runtime`, "several affected agents go to the runtime problems of 等你处理的 on 今天");
     await shot(page, `hold-bar-neutral-${width}`);
     // Unfolded: the source layer has the full identifiers and the release command.
     await page.locator("[data-provider-hold-line]").click({ position: { x: 4, y: 4 } });
@@ -89,19 +100,21 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
     await shot(page, `hold-bar-open-${width}`);
     await page.locator("[data-provider-hold-line]").click({ position: { x: 4, y: 4 } });
 
-    // The link lists exactly the agents the line counts; what is empty is one line.
+    // The link opens the hold's row of 等你处理的 on 今天, which lists exactly the agents the line counts; what is empty is one line.
     await page.locator("[data-provider-hold-link]").click();
-    const rows = page.locator('[data-runtime-problems] ul[aria-label="受影响的智能体"] > li');
+    const holdRow = page.locator("[data-today-block=waiting] [data-waiting-row=runtime]").first();
+    const rows = holdRow.locator('ul[aria-label="受影响的智能体"] > li');
     await rows.first().waitFor();
+    assert.equal(new URL(page.url()).hash, "#waiting-runtime");
     assert.equal(await rows.count(), 2, "the list has as many rows as the line says");
     assert.match(await rows.first().innerText(), /统筹 Leader/);
-    const emptyLine = page.locator("[data-inbox-empty]");
+    assert.equal((await holdRow.locator("[data-waiting-title]").innerText()).trim(), (await line(page).innerText()).trim().split("\n")[0], "the row says the bar's own sentence");
+    const emptyLine = page.locator("[data-waiting-folded]");
     await emptyLine.waitFor();
-    assert.match(await emptyLine.innerText(), /待我验收.*等我使用的交付.*待我决定.*依据变化.*用量与上下文告警/);
-    assert.doesNotMatch(await emptyLine.innerText(), /只有你能办的运行问题/, "the category with content is not folded");
-    const sections = await page.locator("[data-inbox] section h2").allInnerTexts();
-    assert.deepEqual(sections.slice(0, 1), ["只有你能办的运行问题"], "the category with content is first");
-    await shot(page, `inbox-runtime-${width}`);
+    assert.match(await emptyLine.innerText(), /待我决定.*待我验收.*等我使用的交付.*依据变化.*用量与上下文告警/);
+    assert.doesNotMatch(await emptyLine.innerText(), /只有你能办的运行问题/, "the kind with content is not folded");
+    assert.equal(await page.locator("[data-today-block=waiting] [data-waiting-row]").first().getAttribute("data-waiting-row"), "runtime", "the runtime problem is first");
+    await shot(page, `today-runtime-${width}`);
 
     // One affected agent: the link goes straight to it; on its own page the line is red, on another agent's page it stays neutral.
     holds = [hold([impact(leader, true, 0)])];
@@ -115,14 +128,14 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
     await open(page, `/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${idle}`)}`);
     await page.locator('[data-provider-hold-bar][data-here="false"]').waitFor();
 
-    // Nothing held: no bar, and 待我处理 with every category empty says so in one line within one screen.
+    // Nothing held: no bar, and 等你处理的 with every kind empty says so once.
     holds = [];
-    await open(page, `/p/${projectId}/inbox`);
-    await page.locator("[data-inbox-empty]").waitFor();
+    await open(page, `/p/${projectId}/overview`);
+    await page.locator("[data-waiting-empty]").waitFor();
     assert.equal(await page.locator("[data-provider-hold-bar]").count(), 0, "no hold, no bar");
-    assert.match(await page.locator("[data-inbox-empty]").innerText(), /当前没有等你处理的事：.*只有你能办的运行问题/);
-    assert.ok((await page.locator("[data-inbox]").boundingBox())!.height <= 300, "all empty: said within one screen");
-    await shot(page, `inbox-empty-${width}`);
+    assert.match(await page.locator("[data-waiting-empty]").innerText(), /现在没有等你处理的事。/);
+    assert.equal(await page.locator("[data-today-block=waiting] [data-waiting-count]").innerText(), "0");
+    await shot(page, `today-empty-${width}`);
     assert.equal(pageErrors.length, 0, pageErrors.join(" | "));
     await page.close();
   }

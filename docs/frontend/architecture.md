@@ -157,9 +157,10 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 
 [页面说明](README.md#页面说明)里的截图由 `npm run docs:screenshots`（`scripts/frontend/screenshots.mjs`）生成，不手工放图：
 
-- **数据**：`scripts/frontend/fixture/` 是一个合成项目（智能体、任务、文档、目标与阶段、知识、日程、评价、微信连接等），名称、标识和时间都是编的。夹具只应答读取，写入一律拒绝。个别失败状态（如 HTML 原件读不回）由场景自己拦截那一次读取；结果未知的操作的回执由场景在打开页面前写进浏览器会话。截图展示的是夹具数据下的界面，不是使用证据；真实路径的证据按[前端旅程与截图](../development/documentation.md#前端旅程与截图怎样进入仓库)进实景旅程。
-- **画面**：先构建工作台，再逐页打开 `scripts/frontend/pages.mjs` 里列的地址。每页截 1440（右栏内嵌）和 390；有右栏的页面再截 1024，点“展开右栏”打开抽屉；登录、项目列表和账号菜单里的项目设置、结果未知的操作、仓库规范没有右栏，1024 照原样截。任务页另外五个页签等补充状态只截一个宽度。输出为 `docs/assets/frontend-pages/<页面>-<宽度>.png`，文件名固定。
-- **稳定**：浏览器时钟固定在 2026-11-10 11:00（Asia/Shanghai）、`zh-CN`、DPR 1，减少动态效果并关掉过渡、动画和光标；用软件光栅、单线程栅格化（GPU 栅格化每次抗锯齿边缘略有不同）；等读取停下、字体就绪后才截。PNG 压成 256 色索引图（`scripts/frontend/png.mjs`）。同一构建和夹具得到同样的字节，没变的图不重写。字体用本机系统字体，换操作系统重跑会整批变化。
+- **数据**：`scripts/frontend/fixture/` 是一个合成项目（智能体、任务、文档、目标与里程碑、知识、日程、评价、微信连接等），名称、标识和时间都是编的。夹具只应答读取，写入一律拒绝。个别失败状态（如 HTML 原件读不回）由场景自己拦截那一次读取；结果未知的操作的回执由场景在打开页面前写进浏览器会话。截图展示的是夹具数据下的界面，不是使用证据；真实路径的证据按[前端旅程与截图](../development/documentation.md#前端旅程与截图怎样进入仓库)进实景旅程。
+- **画面**：先构建工作台，再逐页打开 `scripts/frontend/pages.mjs` 里列的地址。每页截 1440（右栏内嵌）和 390；有右栏的页面再截 1024，拍默认收起右栏的样子（这是 1024 的默认状态，不是场景带出来的）；登录、项目列表和账号菜单里的项目设置、结果未知的操作、仓库规范没有右栏，1024 照原样截。任务页和智能体页各留一张点开“展开右栏”/“会话详情”后的 1024 代表图（`task-drawer-1024.png`、`agent-drawer-1024.png`），其余有右栏的页面不逐一再拍抽屉打开的样子。任务页另外五个页签等补充状态只截一个宽度。输出为 `docs/assets/frontend-pages/<页面>-<宽度>.png`，文件名固定。
+- **主题**：不预存外观偏好，截到的是第一次打开时的样子，也就是默认的深色（DEC-058）。
+- **稳定**：浏览器时钟固定在 2026-11-10 11:00（Asia/Shanghai）、`zh-CN`、DPR 1，减少动态效果并关掉过渡、动画和光标；用软件光栅、单线程栅格化（GPU 栅格化每次抗锯齿边缘略有不同）；等读取停下、字体就绪后才截。PNG 压成 256 色索引图（`scripts/frontend/png.mjs`）。同一构建和夹具得到同样的字节，没变的图不重写。拉丁字母和数字用仓库里的字体（Barlow、Barlow Semi Condensed），中文用本机系统字体，换操作系统重跑会整批变化。
 - **报告**：结束时列出几张变化、几张新增、目录总大小，以及页面读到而夹具没应答的接口（按空页应答）。页面报错、横向溢出或等不到内容时退出码非 0，失败画面存为 `failed-*.png`，不要提交。
 
 Playwright 不进依赖，和浏览器回归一样从环境变量载入：
@@ -170,6 +171,8 @@ export EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH=/path/to/chromium   # 不设则用 P
 npm run docs:screenshots                                    # 全部页面
 npm run docs:screenshots -- --only task,tasks --skip-build  # 只截几页，复用已有构建
 ```
+
+**浏览器测试**用同样的两个变量：先 `npm run build`，CI 那一组是 `npm run test:browser`（文件名以 `-ci-browser.test.ts` 结尾的，加一张冻结的旧名单），只在本地跑的是其余的 `*-browser.test.ts`，一次跑一个文件：`node --import tsx --test apps/workbench/test/<文件>`。浏览器路径的变量名是 `EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH`；有几份旧测试只认旧名 `EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE`，所以在本机用自己的 Chrome 跑本地测试时两个都设上最稳（`entry-pages`、`settings-pages`、`connectors`、`evaluations`、`document-revisions`、`knowledge`、`member-choice`、`work-status-retry-pagination` 已两个都认）。没设时用 Playwright 自带的浏览器，没装就在启动时失败，这不是页面的问题。
 
 **什么时候重跑**：改了页面源码、布局或共用组件的 PR，重跑受影响的页面，提交变化的图，并在 PR 里写明变化了几张。新页面在 `pages.mjs` 加一项、在夹具里补数据，再在页面说明的“截图”一节引用。组件样例页 `/ui` 没有页面说明（组件外观以它为准，见[组件样例页](components.md#组件样例页)），它的截图也在这里：
 

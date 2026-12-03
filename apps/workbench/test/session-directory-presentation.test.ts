@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ObservedRole, ObservedSession } from "@evoloop/contracts/session-observation";
-import { groupSessionsByClass, sessionClass, sessionClassReason } from "../src/features/sessions/sessionDirectoryPresentation.ts";
+import { groupSessionsByClass, sessionClass, sessionClassOrder, sessionClassReason } from "../src/features/sessions/sessionDirectoryPresentation.ts";
 
 const role = (id: string, roleClass: ObservedRole["roleClass"]): ObservedRole => ({
   id, title: id, state: "active", roleClass, templateKey: null, responsibility: `${id} responsibility`,
@@ -34,4 +34,8 @@ test("Session directory groups only complete formal Role classes and keeps ambig
   assert.deepEqual(groups.business.map(item => item.key), ["business"]);
   assert.deepEqual(groups.system.map(item => item.key), ["system"]);
   assert.deepEqual(groups.unclassified.map(item => item.key), ["cross", "missing", "unknown"]);
+});
+
+test("the directory lists the system layer first, the business layer below it", () => {
+  assert.deepEqual(sessionClassOrder, ["system", "business", "unclassified"]);
 });

@@ -180,18 +180,18 @@ test("Sessions is the sole directory and renders conversation, source, reply and
   await page.goto(`${base}/p/${projectId}/sessions`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
-  // Without a selected agent the Sessions space opens the directory page (one directory: the rail), with a way to 统筹安排.
-  await page.getByRole("heading", { name: "智能体", exact: true }).waitFor();
+  // /sessions without a selected agent is 统筹安排, the team space's home (docs/frontend/pages/team.md); the one directory is in the inner rail. That
+  // 统筹安排 is the section entry rather than a second link, and the outer rail's three spaces, three-spaces-ci-browser checks.
+  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
   assert.equal(await page.locator(".session-navigation").count(), 1, "one directory");
-  assert.equal(await page.locator("main [data-arrangement-entry]").getAttribute("href"), `/p/${projectId}/arrangement`);
-  assert.deepEqual(await page.locator('[data-shell=rail] a:not([aria-label])').evaluateAll(links => links.map(link => link.firstChild?.nextSibling?.textContent ?? link.textContent)), ["工作", "智能体", "待我处理"]);
   if (await page.locator("[data-shell=frame]").getAttribute("data-rail") !== "shown") await page.getByRole("button", { name: "展开项目导航" }).click();
   const sidebar = page.locator("aside[aria-label=项目导航] .session-navigation");
   // The directory shows each agent with its role-based avatar; the saved colour mark stays on the agent page.
   await sidebar.locator(`.session-nav-item[href*="${sessionId}"]`).waitFor();
-  await sidebar.getByText("业务智能体 · 1", { exact: true }).waitFor();
-  await sidebar.getByText("系统智能体 · 1", { exact: true }).waitFor();
-  await sidebar.getByText("待归类 · 1", { exact: true }).waitFor();
+  await sidebar.getByText("业务层", { exact: true }).waitFor();
+  await sidebar.getByText("系统层", { exact: true }).waitFor();
+  // A group's caption is its name; how many it holds is its hint (the drawing's captions carry no count).
+  assert.equal(await sidebar.locator("[data-nav-caption]", { hasText: "待归类" }).getAttribute("title"), "1 个");
   const workPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const workPageErrors: string[] = [];
   workPage.on("pageerror", error => workPageErrors.push(error.message));
@@ -253,9 +253,8 @@ test("Sessions is the sole directory and renders conversation, source, reply and
     "a reply with the exact Session author uses the saved identity");
   assert.equal(await page.locator('[data-workspace-entry="long-answer"] .session-identity-mark').count(), 0,
     "an unproven Session author does not inherit the selected Session mark");
-  // Folded, the tool group is one line; the failed step stays in sight, the finished one folds away.
+  // The tool group of the newest round is open as the activity card; the failed step is in sight either way.
   await page.locator(".workspace-tools").getByText("图片暂不可读", { exact: true }).waitFor();
-  assert.equal(await page.locator(".workspace-tools").getByText("工具已完成", { exact: true }).count(), 0);
   const fullMessage = page.locator('[data-workspace-entry="long-answer"]');
   await fullMessage.getByText("截断预览", { exact: true }).waitFor();
   await fullMessage.getByRole("button", { name: "读取完整回复" }).click();
@@ -267,7 +266,7 @@ test("Sessions is the sole directory and renders conversation, source, reply and
   await tools.getByText("图片暂不可读", { exact: true }).waitFor();
   assert.equal(await tools.getByText(/1 项失败或中断/).count(), 1, "failed tools remain visible in the collapsed preview");
   const toolToggle = tools.locator(".workspace-tools-toggle");
-  await toolToggle.click();
+  if (await toolToggle.getAttribute("aria-expanded") !== "true") await toolToggle.click();
   assert.equal(await toolToggle.getAttribute("aria-expanded"), "true");
   await tools.getByText("图片暂不可读", { exact: true }).waitFor();
   await tools.getByText("工具已完成", { exact: true }).waitFor();

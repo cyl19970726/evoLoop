@@ -275,7 +275,8 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
   // Without a selected agent the Sessions space opens the directory page (统筹安排 is under 团队, Task 0f8c7a15).
-  await page.getByRole("heading", { name: "智能体", exact: true }).waitFor();
+  // /sessions without a selected agent is 统筹安排, the team space's home (docs/frontend/pages/team.md); the directory is in the inner rail.
+  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
   if (await page.locator("[data-shell=frame]").getAttribute("data-rail") !== "shown") await page.getByRole("button", { name: "展开项目导航" }).click();
   const directory = page.locator("aside[aria-label=项目导航] .session-navigation");
   await directory.locator(".session-nav-item").filter({ hasText: "时间线分页会话" }).click();
@@ -286,7 +287,9 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   }));
   const assertSessionReaderShell = async () => {
     const shell = await shellLayout();
-    assert.deepEqual(shell, taskShellBaseline, "the selected Session uses the same frame as a Task");
+    // The same frame as a Task, except the inner rail's width, which is drawn per space: 工作 284, 团队 264 (railWidths in app/shell/spaces.ts);
+    // an agent's page is in 团队.
+    assert.deepEqual(shell, { rail: taskShellBaseline.rail, columns: [taskShellBaseline.columns[0], "264px"] }, "the selected Session uses the shared frame at 团队's rail width");
   };
   const assertDefaultShell = async () => {
     const shell = await shellLayout();
@@ -352,7 +355,10 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await shortContext.close();
   const timeline = page.getByRole("log", { name: "消息与工具时间线" });
   await timeline.locator('[data-workspace-entry="current-0"]').waitFor();
-  assert.equal(await timeline.locator(".workspace-tool").count(), 2, "100+ tools fold into one line; the failure and the running step stay in sight");
+  // The round in progress is open as the activity card: 100+ steps show only the latest few with the failure and the running step, the rest behind one line.
+  const shownTools = await timeline.locator(".workspace-tool").count();
+  assert.ok(shownTools >= 2 && shownTools <= 8, `100+ tools stay usable: the card shows the latest few, the failure and the running step (${shownTools})`);
+  if (shownTools > 2) await timeline.getByRole("button", { name: /^还有 \d+ 步未显示 · 全部显示$/ }).waitFor();
   if (process.env.EVOLOOP_TIMELINE_CAPTURE_DIR) {
     console.log("desktop viewport", await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, scale: visualViewport?.scale ?? null })));
     await page.screenshot({ path: join(process.env.EVOLOOP_TIMELINE_CAPTURE_DIR, "desktop.png") });
@@ -457,6 +463,9 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
     "both reset gap cursors exhaust after their new pages load");
 
   await page.setViewportSize({ width: 390, height: 844 });
+  // The shell takes its phone layout in script (the rail becomes a drawer): measure once it has, not in the frame of the resize.
+  await page.waitForFunction(() => document.querySelector("[data-shell=frame]")?.getAttribute("data-rail") === "drawer");
+  await page.waitForTimeout(200);
   const textarea = page.locator(".session-composer-host textarea");
   const mobileBefore = await page.evaluate(() => {
     const messages = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!;
@@ -1010,7 +1019,7 @@ test("revocation invalidates a held homepage, inspector and cache until an expli
   assert.match(await dispatch.innerText(), /Leader 派发 · 任务「/);
   assert.ok((await dispatch.getByRole("link", { name: "查看任务与指令" }).getAttribute("href"))?.includes(taskId));
   assert.equal(await page.getByRole("article", { name: "我发出的消息", exact: true }).count(), 1, "only the ordinary saved message is mine");
-  await page.locator(".workspace-tools-toggle").click();
+  if (await page.locator(".workspace-tools-toggle").getAttribute("aria-expanded") !== "true") await page.locator(".workspace-tools-toggle").click();
   await page.getByRole("button", { name: "查看工具详情：执行命令", exact: true }).click();
   await page.getByRole("button", { name: "读取原始输入与输出", exact: true }).click();
   await page.getByText("PRIVATE_DETAIL_OUTPUT", { exact: true }).waitFor();

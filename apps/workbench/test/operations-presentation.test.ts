@@ -12,7 +12,8 @@ import {
 } from "../src/features/settings/operationsPresentation.ts";
 import { checkedNoticeText } from "../src/app/operationNotice.ts";
 import { OperationsPage } from "../src/features/settings/OperationsPage.tsx";
-import { inboxNavigation, sectionLabels } from "../src/app/shell/spaces.ts";
+import { sectionLabels } from "../src/app/shell/spaces.ts";
+import { waitingKindLabel } from "../src/features/overview/todayPresentation.ts";
 
 // Shared parts written for the automatic JSX runtime expect React in scope under this test loader.
 Object.assign(globalThis, { React: ReactModule });
@@ -21,9 +22,9 @@ const projectId = "10000000-0000-4000-8000-000000000001";
 const objectId = "20000000-0000-4000-8000-000000000002";
 const receipt = (commandType: string, taskId = objectId): ReceiptFacts => ({ actorId: "lead", projectId, taskId, operationId: "30000000-0000-4000-8000-000000000003", commandType });
 
-test("the page title is the navigation's name for it", () => {
+test("the page title is the name the shell gives the page and the kind 等你处理的 lists it under", () => {
   assert.equal(operationsTitle, sectionLabels.operations);
-  assert.equal(operationsTitle, inboxNavigation.find(item => item.section === "operations")?.label);
+  assert.equal(operationsTitle, waitingKindLabel.operation, "今天 lists an unconfirmed operation under the page's own name");
 });
 
 test("the object kind follows from the command type, in the order the receipt keeps IDs", () => {

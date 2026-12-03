@@ -99,6 +99,18 @@ test("ordinary Task row, right-column facts and the full task use current QA res
           target: { kind: "owned", sessionId: developerSessionId },
           profile: { displayName: "功能开发" } },
       };
+      // Not bound to a concrete agent in this fixture — null, not the generic {items:[]} default, so the right
+      // column reads it as settled ("尚未绑定具体的智能体") instead of being stuck on "正在核对承接的智能体…" forever.
+      else if (url.pathname === `${root}/tasks/${taskId}/assignment`) value = null;
+      // 关联文档's 主正文 row reads this (task.contentDocumentId === taskId); same reasoning — a real document,
+      // not the generic default, so the row settles on a title instead of staying on "正在读取文档名称…".
+      else if (url.pathname === `${root}/documents/${taskId}`) value = {
+        document: { projectId, id: taskId, title, version: 1, currentRevisionId: revisionId, adoptedRevisionId: null, kind: null, status: "published" },
+        current: { projectId, documentId: taskId, id: revisionId, body: "合成夹具正文", format: "markdown", mediaType: "text/markdown",
+          originalName: title, payloadRef: null, entrypoint: null, assetsManifest: [], contentHash: "fixture", author: "fixture",
+          createdAt: stamp, previousRevisionId: null, reason: "synthetic" },
+        adopted: null,
+      };
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(value)); return;
     }
@@ -114,13 +126,33 @@ test("ordinary Task row, right-column facts and the full task use current QA res
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const browser = await chromium.launch({ headless: true,
+  // Software raster, one thread, no LCD/subpixel text AA: otherwise two runs' screenshots differ byte for byte
+  // (GPU/partial raster and subpixel glyph positioning round differently from run to run).
+  const rasterFlags = ["--disable-gpu", "--disable-gpu-rasterization", "--disable-partial-raster", "--disable-skia-runtime-opts",
+    "--disable-lcd-text", "--disable-font-subpixel-positioning", "--force-color-profile=srgb", "--disable-threaded-animation",
+    "--disable-threaded-scrolling", "--disable-checker-imaging", "--run-all-compositor-stages-before-draw", "--num-raster-threads=1"];
+  const browser = await chromium.launch({ headless: true, args: rasterFlags,
     ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH
       ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  // Fixed, so a relative-time read elsewhere in the shell does not drift between two runs' screenshots.
+  await page.clock.setFixedTime(stamp);
+  // No transitions, animations or blinking caret: otherwise the frame caught at screenshot time is a coin flip.
+  await page.addInitScript(style => {
+    document.addEventListener("DOMContentLoaded", () => { const el = document.createElement("style"); el.textContent = style; document.head.append(el); });
+  }, "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;scroll-behavior:auto!important}");
   const pageErrors: string[] = [];
   page.on("pageerror", error => pageErrors.push(error.message));
+  // The task page's own reads (修订与分派记录, 承接的智能体, each 关联文档 row) are independent of the completion-boundary
+  // one this test waits on above; a screenshot taken right after that alone can still catch them mid-"正在读取…".
+  // Only on-screen text counts: an inactive tab's own unrelated reads (依据与影响 etc.) can sit unread forever
+  // without showing in this screenshot, and must not block it.
+  const settled = (page: Awaited<ReturnType<typeof browser.newPage>>) => page.waitForFunction(() => ![...document.querySelectorAll("*")].some(el => {
+    if (el.children.length !== 0 || !/正在读取|正在核对/.test(el.textContent || "")) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }));
   await page.goto(`${base}/p/${projectId}/work`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
@@ -163,7 +195,7 @@ test("ordinary Task row, right-column facts and the full task use current QA res
   assert.equal(await boundary.getAttribute("data-completion-boundary"), "merged");
   assert.equal(await boundary.getAttribute("data-completion-met"), "false");
   assert.match(await boundary.locator("xpath=..").innerText(), /未满足：PR #12 还没有合并进主干[\s\S]*关闭者自报“已合并”无效/);
-  if (process.env.EVOLOOP_COMPLETION_SCREENSHOT_DIR) { await fold.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.EVOLOOP_COMPLETION_SCREENSHOT_DIR}/task-completion-unmet-1440.png` }); }
+  if (process.env.EVOLOOP_COMPLETION_SCREENSHOT_DIR) { await fold.scrollIntoViewIfNeeded(); await settled(page); await page.screenshot({ path: `${process.env.EVOLOOP_COMPLETION_SCREENSHOT_DIR}/task-completion-unmet-1440.png` }); }
   completionState.met = true;
   await page.reload(); await page.getByLabel("访问令牌").fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click();
   await page.getByRole("heading", { level: 1, name: title }).waitFor();
@@ -172,7 +204,7 @@ test("ordinary Task row, right-column facts and the full task use current QA res
   await met.waitFor();
   assert.equal(await met.getAttribute("data-completion-met"), "true");
   assert.match(await met.locator("xpath=..").innerText(), /已满足：PR #12 已合并进主干[\s\S]*仓库读到的事实/);
-  if (process.env.EVOLOOP_COMPLETION_SCREENSHOT_DIR) { await met.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.EVOLOOP_COMPLETION_SCREENSHOT_DIR}/task-completion-met-1440.png` }); }
+  if (process.env.EVOLOOP_COMPLETION_SCREENSHOT_DIR) { await met.scrollIntoViewIfNeeded(); await settled(page); await page.screenshot({ path: `${process.env.EVOLOOP_COMPLETION_SCREENSHOT_DIR}/task-completion-met-1440.png` }); }
   completionState.met = null;
   assert.equal(pageErrors.length, 0, pageErrors.join(" | "));
 });

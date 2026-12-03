@@ -44,7 +44,7 @@
 
 ![一项评价，1440：右栏内嵌](../../assets/frontend-pages/evaluation-1440.png)
 
-![一项评价，1024：右栏以抽屉打开](../../assets/frontend-pages/evaluation-1024.png)
+![一项评价，1024：默认收起右栏](../../assets/frontend-pages/evaluation-1024.png)
 
 ![一项评价，390](../../assets/frontend-pages/evaluation-390.png)
 

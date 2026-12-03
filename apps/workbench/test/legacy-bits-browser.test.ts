@@ -83,7 +83,7 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
         value = { projectId, sessionKey: `owned:${sessionId}`, displayName: "文档助手", version: 1, updatedAt: stamp };
       // An agent is named from its directory record (agentDisplayName), with the registered name.
       else if (url.pathname === `${p}/session-work/${encodeURIComponent(`owned:${sessionId}`)}`)
-        value = { session: { key: `owned:${sessionId}`, kind: "owned", title: "文档职责", roles: [], profile: { displayName: "文档助手" } }, observationCursor: "0", currentWork: null };
+        value = { session: { key: `owned:${sessionId}`, kind: "owned", target: { kind: "owned", sessionId }, title: "文档职责", roles: [], profile: { displayName: "文档助手" } }, observationCursor: "0", currentWork: null };
       else if (url.pathname.endsWith("/profile")) { status = 404; value = { message: "未登记" }; }
       else if (url.pathname === `${p}/discussions`) { if (!refused("discussions")) value = page([discussion]); }
       else if (url.pathname === `${p}/discussions/${discussionId}`) value = discussion;
@@ -143,7 +143,9 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
   const taskPage = pageBrowser.locator(`[data-page-key="task:${taskId}:::"]`);
 
   // 当前工作: the Markdown text on tokens (no old wrapper), the collaboration thread read in words.
-  const markdown = taskPage.locator(".markdown-body").first();
+  // Scoped to the body section itself (`data-task-body`): 完成条件 now renders its own acceptance text as Markdown
+  // too (tasks.md), so an unscoped `.markdown-body` picks up two and `.first()` no longer reaches 正文's.
+  const markdown = taskPage.locator("[data-task-body] .markdown-body").first();
   await markdown.getByRole("heading", { name: "背景" }).waitFor();
   assert.equal(await markdown.evaluate(element => !!element.closest("[data-legacy]")), false, "the task text is not old markup");
   assert.equal(await markdown.locator("blockquote").evaluate(element => getComputedStyle(element).borderLeftStyle), "solid");
@@ -241,29 +243,38 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
   assert.equal(await repository.evaluate(element => !!element.closest("[data-legacy]")), false);
   await shoot("repository");
 
-  // 待我处理: both lists in words; a failed list says it cannot tell, never "0 项".
+  // 等你处理的 on 今天 (the 待我处理 page became this list in step 5; the old address lands on it): the rows in words and no identifiers; a reread that
+  // fails keeps the rows it had and says they are the last read; a first read that fails names the kind and never says there is nothing. (That a failed
+  // kind is named, the count is a floor and there is a retry is also in overview-first-screen-ci-browser.test.ts; the kept rows are only here.)
   await go(`/p/${projectId}/inbox`);
-  const inbox = pageBrowser.locator("[data-inbox]");
-  await inbox.getByText("候选验收 · 按说明改一处文档").waitFor();
-  await inbox.getByRole("link", { name: /补齐来源/ }).waitFor();
+  const inbox = pageBrowser.locator("[data-today-block=waiting]");
+  const acceptance = inbox.locator("[data-waiting-row=acceptance]").first();
+  await acceptance.waitFor({ timeout: 15000 });
+  assert.equal((await acceptance.locator("[data-waiting-caption]").innerText()).trim(), "待我验收");
+  await acceptance.locator("[data-waiting-detail-toggle]").click();
+  assert.equal((await acceptance.locator("[data-waiting-note]").innerText()).trim(), "候选验收 · 按说明改一处文档", "what is asked is the first line of 详情");
+  await inbox.locator("[data-waiting-row=impact] [data-waiting-link]").filter({ hasText: "补齐来源" }).waitFor({ timeout: 15000 });
   assert.doesNotMatch(await inbox.innerText(), /doc-use|29000\d{3}/);
   await shoot("inbox");
   await fetch(`${base}/__fixture/fail?what=impacts`);
-  await inbox.getByRole("button", { name: "重新读取" }).first().click();
-  await inbox.getByText("上次读回，当前待核对").waitFor({ timeout: 15000 });
+  await pageBrowser.locator("[data-today-reread]").click();
+  await inbox.locator("[data-waiting-failed]").filter({ hasText: "依据变化的行是上次读回的，当前待核对" }).waitFor({ timeout: 20000 });
+  assert.equal(await inbox.locator("[data-waiting-row=impact]").count(), 1, "the row read before is kept, said as the last read");
   // A first read that fails (a fresh page, nothing read before).
   await pageBrowser.goto(`${base}/p/${projectId}/inbox`);
   await pageBrowser.getByLabel("访问令牌").fill("fixture-token");
   await pageBrowser.getByRole("button", { name: "进入", exact: true }).click();
-  await inbox.getByRole("alert").getByText("依据变化暂不可读取").waitFor({ timeout: 15000 });
-  const impactHeader = inbox.getByRole("region", { name: "依据变化" });
-  assert.match(await impactHeader.innerText(), /暂不可读取/);
-  assert.doesNotMatch(await impactHeader.innerText(), /0 项|没有待复核/, "a failed read never says there is nothing");
+  await inbox.locator("[data-waiting-failed]").waitFor({ timeout: 20000 });   // tried again before it counts as failed
+  assert.match(await inbox.locator("[data-waiting-failed]").innerText(), /有 1 类没读到（依据变化）：读取失败不代表没有事/);
+  assert.doesNotMatch(await inbox.locator("[data-waiting-folded]").innerText().catch(() => ""), /依据变化/, "a failed kind is never among the empty ones");
+  assert.equal(await inbox.locator("[data-waiting-row=impact]").count(), 0);
   await fetch(`${base}/__fixture/heal?what=impacts`);
 
   // 日程: the schedule's own zone, with the reader's clock (Asia/Shanghai) added because it reads otherwise.
   await go(`/p/${projectId}/schedules`);
-  await pageBrowser.getByRole("heading", { name: "纽约晨检" }).waitFor();
+  // The bare /schedules address lists every definition (ListRow, a button — no auto-selected one, so no <h2> of its
+  // own) rather than opening one; the row itself already carries the zone line this test is really after.
+  await pageBrowser.getByRole("button", { name: /纽约晨检/ }).waitFor();
   await pageBrowser.getByText("仅一次 · 2026/11/12 09:00:00 · 纽约（你的时间 2026/11/12 22:00:00）").first().waitFor();
   // (The revision form's time zone choice lists 台北 among the zones; no time is said in it.)
   assert.equal(await pageBrowser.getByText(/台北/).filter({ hasNot: pageBrowser.locator("option") }).and(pageBrowser.locator(":not(option)")).count(), 0);

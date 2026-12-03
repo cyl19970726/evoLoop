@@ -72,6 +72,7 @@ test("business nodes stand between the rounds by time; work rounds say what they
 
   const open = async (width: number, height: number, colorScheme: "light" | "dark") => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", colorScheme });
+    await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage();
     const errors: string[] = []; const nodeRequests: URL[] = []; const timelineRequests: URL[] = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -102,17 +103,20 @@ test("business nodes stand between the rounds by time; work rounds say what they
     await page.waitForTimeout(2500);
     return { page, context, errors, nodeRequests, timelineRequests, timeline };
   };
+  const short = 720;
   const nodeLines = (timeline: import("playwright-core").Locator) => timeline.locator("[data-business-node]").evaluateAll(els => els.map(el => ({
     kind: el.getAttribute("data-business-node"), text: (el.textContent ?? "").replace(/\s+/g, " ").trim(), href: el.querySelector("a")?.getAttribute("href") ?? null })));
 
   await t.test("newest page: only nodes in range, in time order, outside the folded group; the history comes with its nodes", async () => {
-    const { page, context, errors, nodeRequests, timeline } = await open(1440, 900, "light");
+    // The window is short enough that the newest page overflows: a page that leaves room is topped up with older history by itself (the timeline's
+    // fill), and at 1440 × 900 the rounds no longer fill it since the reply's time and source line shows on hover (the drawing's rhythm).
+    const { page, context, errors, nodeRequests, timeline } = await open(1440, short, "light");
     t.after(() => context.close());
     let lines = await nodeLines(timeline);
     assert.deepEqual(lines.map(line => line.kind), ["observed", "closed"], "only the nodes inside the loaded range");
     assert.match(lines[0]!.text, /验收.*已使用.*acceptance-1/);
     assert.ok(nodeRequests.length >= 1, "the foreign node was handed to the page"); assert.ok(!(await timeline.innerText()).includes(foreignTitle) && !(await page.content()).includes("99999999-9999-4999"), "another agent's Task node is not shown");
-    assert.equal(await timeline.locator("[data-business-node] .animate-spin").count(), 0, "no node turns like work in progress"); assert.match(lines[1]!.text, /任务已关闭 · acceptance-1/);
+    assert.equal(await timeline.locator("[data-business-node] .step-spin, [data-business-node] .animate-spin").count(), 0, "no node turns like work in progress"); assert.match(lines[1]!.text, /任务已关闭 · acceptance-1/);
     assert.match(lines[0]!.href ?? "", new RegExp(`${taskId}.*tab=delivery.*delivery=d2|tab=delivery.*delivery=d2.*${taskId}|delivery=d2`));
     assert.ok(lines[1]!.href?.includes(taskId) && !lines[1]!.href?.includes("tab=delivery"), "closing lands on the Task");
     assert.ok(nodeRequests.length >= 1); assert.ok(nodeRequests.every(url => decodeURIComponent(url.pathname).includes("/session-work/owned:")), "asked of the opened Session only"); assert.ok(nodeRequests.every(url => url.searchParams.get("business") === "1" && url.searchParams.get("since")), "business read with since");
@@ -140,7 +144,7 @@ test("business nodes stand between the rounds by time; work rounds say what they
     lines = await nodeLines(timeline);
     assert.deepEqual(lines.map(line => line.kind), ["accepted", "delivered", "observed", "delivered", "observed", "closed"], "older nodes arrive with the older history, in time order");
     assert.match(lines[0]!.text, /接手了「做表格视图」 · leader-1分派/);
-    assert.equal(await timeline.locator("[data-business-node] .animate-spin").count(), 0, "接手 is a static mark, also in the history");
+    assert.equal(await timeline.locator("[data-business-node] .step-spin, [data-business-node] .animate-spin").count(), 0, "接手 is a static mark, also in the history");
     assert.equal(await timeline.locator("[data-business-node=accepted] [data-tone=history]").count(), 1);
     assert.match(lines[1]!.text, /提交了第 1 份交付 · PR #537/); assert.match(lines[2]!.text, /验收：使用失败（第 1 份） · acceptance-1 · 表头没有对齐。/);
     assert.match(lines[3]!.text, /提交了第 2 份交付 · 表格视图交付报告/);
@@ -156,7 +160,7 @@ test("business nodes stand between the rounds by time; work rounds say what they
     assert.deepEqual(errors, []);
   });
 
-  for (const [width, height, scheme] of [[390, 844, "light"], [1440, 900, "dark"], [390, 844, "dark"]] as const) {
+  for (const [width, height, scheme] of [[390, 844, "light"], [1440, short, "dark"], [390, 844, "dark"]] as const) {
     await t.test(`no horizontal overflow and nodes readable at ${width} ${scheme}`, async () => {
       const { page, context, errors, timeline } = await open(width, height, scheme);
       t.after(() => context.close());

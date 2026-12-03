@@ -3,8 +3,8 @@
 // per space. Below 1100px the panel opens as a drawer (right) and below 760px as a sheet from the bottom.
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { PanelRightClose, PanelRightOpen, X, ArrowUpRight } from "lucide-react";
-import { Button, IconButton, Sheet, SheetContent, SheetTitle, SheetDescription, cn } from "@evoloop/ui";
+import { X, ArrowUpRight } from "lucide-react";
+import { Button, Icon, IconButton, Sheet, SheetContent, SheetTitle, SheetDescription, cn } from "@evoloop/ui";
 import { appPath, currentPath, onAddressChange, onNavigate } from "../navigation";
 import { parseRoute } from "../routes";
 import { PageActive } from "./pageActive";
@@ -27,20 +27,45 @@ export interface PanelObject {
   render: () => React.ReactNode;
 }
 
-interface PanelState { open: boolean; width: number }
+/** Open or closed, kept per space. */
+interface PanelState { open: boolean }
+/** What the column draws: whether it is shown and its width in px. */
+interface ShownState { open: boolean; width: number }
 type Store = Pick<Storage, "getItem" | "setItem">;
 
 export function clampWidth(value: number): number {
   return Math.min(panelWidth.max, Math.max(panelWidth.min, Math.round(value)));
 }
 
-/** Per-space memory: open/closed and width. Wide screens start open, narrower ones closed; the overview starts closed at every width (its first screen is the decision, 总览 docs), and a reader's own choice is kept as everywhere. */
+/** Per-space memory of open/closed. Wide screens start open, narrower ones closed; 今天 (kept under `overview`: the page itself and the pages opened from its rows, app/shell/AppShell.tsx) starts closed at every width (its first screen is the day, docs/frontend/pages/overview.md), and a reader's own choice is kept as everywhere. */
 export function readPanelState(store: Store | null, space: Space, wide: boolean): PanelState {
   try {
-    const saved = JSON.parse(store?.getItem(`evoloop:panel:${space}`) ?? "null") as Partial<PanelState> | null;
-    if (saved && typeof saved.open === "boolean" && typeof saved.width === "number") return { open: saved.open, width: clampWidth(saved.width) };
+    const saved = JSON.parse(store?.getItem(openKey(space)) ?? "null") as Partial<PanelState> | null;
+    if (saved && typeof saved.open === "boolean") return { open: saved.open };
   } catch { /* fall back to defaults */ }
-  return { open: wide && space !== "overview", width: panelWidth.initial };
+  return { open: wide && space !== "overview" };
+}
+/** The first version kept a width beside open/closed under `evoloop:panel:{space}`; this one keeps only open/closed, so the old entry is not read. */
+const openKey = (space: Space) => `evoloop:panel-v2:${space}`;
+
+/**
+ * The page a dragged width belongs to (audit 〇-2): one space holds pages drawn at different widths (统筹安排 300, an agent's page 340), so a
+ * width dragged on one page must not move another's. A task and the task list are one page; `/sessions` with no agent is 统筹安排.
+ */
+export function panelPageOf(path: string): string {
+  const route = parseRoute(path);
+  if (route.section === "sessions") return route.session ? "agent" : "arrangement";
+  if (route.section === "runtime" && route.session?.includes(":")) return "agent";
+  if (route.section === "task" || route.section === "create-task") return "work";
+  return route.section;
+}
+const widthKey = (page: string) => `evoloop:panel-width:${page}`;
+/** The width the reader dragged on this page, or null: the page's own default (its `defaultWidth`, else 320) applies. */
+export function readPanelWidth(store: Store | null, page: string): number | null {
+  try {
+    const saved = Number(store?.getItem(widthKey(page)) ?? NaN);
+    return Number.isFinite(saved) && saved > 0 ? clampWidth(saved) : null;
+  } catch { return null; }
 }
 
 /** Opening an object: an existing tab is reused, a new one goes first, and at most five stay (oldest dropped). */
@@ -58,8 +83,8 @@ interface PanelApi {
   claimSwitch(): () => void;
 }
 interface PanelInternals extends PanelApi {
-  state: PanelState; update(next: PanelState): void; inline: boolean;
-  target: HTMLElement | null; host(node: HTMLElement | null): void; register(): () => void;
+  state: ShownState; update(next: ShownState): void; inline: boolean;
+  target: HTMLElement | null; host(node: HTMLElement | null): void; register(defaultWidth?: number): () => void;
   providers: number; ownSwitches: number; tabs: PanelObject[]; active: string; setActive(id: string): void; close(id: string): void;
 }
 const PanelContext = React.createContext<PanelInternals | null>(null);
@@ -69,11 +94,15 @@ export function useContextPanel(): PanelApi | null {
 }
 
 /** A page's default facts for the right column. Renders nothing when the shell has no panel (tests, samples). */
-export function ContextPanelContent({ children }: { children: React.ReactNode }) {
+/**
+ * A page's facts in the right column. `defaultWidth` is the column's width as the page is drawn (统筹安排 300, an agent's page 340; 320
+ * when not given); a width the reader drags is kept for that page and wins.
+ */
+export function ContextPanelContent({ children, defaultWidth }: { children: React.ReactNode; defaultWidth?: number }) {
   const panel = React.useContext(PanelContext);
   const pageActive = React.useContext(PageActive);
   const register = panel?.register;
-  React.useEffect(() => pageActive ? register?.() : undefined, [register, pageActive]);
+  React.useEffect(() => pageActive ? register?.(defaultWidth) : undefined, [register, pageActive, defaultWidth]);
   return pageActive && panel?.target ? createPortal(children, panel.target) : null;
 }
 
@@ -121,15 +150,27 @@ export function ContextPanelProvider({ space, children }: { space: Space; childr
   const state = states[space] ?? readPanelState(store, space, wide);
   const update = (next: PanelState) => {
     setStates(previous => ({ ...previous, [space]: next }));
-    try { store?.setItem(`evoloop:panel:${space}`, JSON.stringify(next)); } catch { /* memory only */ }
+    try { store?.setItem(openKey(space), JSON.stringify(next)); } catch { /* memory only */ }
   };
+  // Width: the page on screen's dragged width, else the default its content declares, else 320.
+  const page = panelPageOf(React.useSyncExternalStore(onAddressChange, currentPath, currentPath));
+  const [dragged, setDragged] = React.useState<Record<string, number | null>>({});
+  const pageWidth = page in dragged ? dragged[page]! : readPanelWidth(store, page);
+  const [declared, setDeclared] = React.useState<number[]>([]);
   // One container for the page's facts for the whole life of the shell. The column, the drawer or a hidden holder
   // takes it in turn (moved in the DOM), so the portal never changes target and forms in it keep their state when the
   // panel collapses or switches between column and drawer.
   const [target] = React.useState<HTMLElement | null>(() => typeof document === "undefined" ? null : document.createElement("div"));
   const host = React.useCallback((node: HTMLElement | null) => { if (node && target && target.parentNode !== node) node.appendChild(target); }, [target]);
   const [providers, setProviders] = React.useState(0);
-  const register = React.useCallback(() => { setProviders(count => count + 1); return () => setProviders(count => count - 1); }, []);
+  const register = React.useCallback((defaultWidth?: number) => {
+    setProviders(count => count + 1);
+    if (defaultWidth !== undefined) setDeclared(list => [...list, defaultWidth]);
+    return () => {
+      setProviders(count => count - 1);
+      if (defaultWidth !== undefined) setDeclared(list => { const at = list.lastIndexOf(defaultWidth); return at < 0 ? list : [...list.slice(0, at), ...list.slice(at + 1)]; });
+    };
+  }, []);
   const [ownSwitches, setOwnSwitches] = React.useState(0);
   const claimSwitch = React.useCallback(() => { setOwnSwitches(count => count + 1); return () => setOwnSwitches(count => count - 1); }, []);
   const [tabs, setTabs] = React.useState<PanelObject[]>([]);
@@ -158,8 +199,13 @@ export function ContextPanelProvider({ space, children }: { space: Space; childr
   const hasContent = providers > 0 || tabs.length > 0;
   const shown = inline ? state.open : drawerOpen;
   const setShown = (open: boolean) => inline ? update({ ...state, open }) : setDrawerOpen(open);
+  const width = pageWidth ?? clampWidth(declared.at(-1) ?? panelWidth.initial);
+  const dragTo = (next: number) => {
+    setDragged(previous => ({ ...previous, [page]: next }));
+    try { store?.setItem(widthKey(page), String(next)); } catch { /* memory only */ }
+  };
   const value: PanelInternals = {
-    open: shown && hasContent, hasContent, state: { ...state, open: shown }, update: next => { if (next.open !== shown) setShown(next.open); if (next.width !== state.width) update({ ...state, width: next.width }); },
+    open: shown && hasContent, hasContent, state: { open: shown, width }, update: next => { if (next.open !== shown) setShown(next.open); if (next.width !== width) dragTo(next.width); },
     inline, target, host, register, claimSwitch, ownSwitches, providers, tabs, active, setActive,
     setOpen: setShown,
     openInPanel: object => { setTabs(current => addObjectTab(current, object)); setActive(object.id); setShown(true); },
@@ -192,8 +238,21 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
   };
   const activeTab = tabs.find(tab => tab.id === active);
   const showFacts = active === "facts" || !activeTab;
+  // With only the page's own facts the head is the drawings' quiet row: a small grey 信息 and the collapse button. Objects opened beside
+  // the centre turn it into the tab strip, 信息 first. A page that carries its own switch heads the column itself (the agent's page:
+  // 动态 / 资料库), so on the wide frame there is no row above it.
+  const quiet = tabs.length === 0;
+  const headless = quiet && inline && ownSwitches > 0;
+  const closeButton = <>
+    {inline && ownSwitches === 0 && <IconButton label="收起右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => update({ ...state, open: false })} />}
+    {!inline && <IconButton label="关闭右栏" icon={<X size={17} />} compact onClick={() => update({ ...state, open: false })} />}
+  </>;
   const body = <div className="flex h-full min-h-0 flex-1 flex-col" data-ui="">
-    <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
+    {/* The drawings' head row: 14px down, 16px in from both sides, 信息 beside a 36px collapse button (audit 〇-11). */}
+    {headless ? null : quiet ? <div className="flex items-center justify-between gap-1 px-4 pt-3.5" data-panel-head="quiet">
+      <span className="text-label font-semibold text-text-secondary">信息</span>{closeButton}
+    </div> :
+    <div className="flex items-center gap-1 border-b border-border px-2 py-1.5" data-panel-head="tabs">
       <div role="tablist" aria-label="右栏内容" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
         {providers > 0 && <Button role="tab" variant="tab" aria-selected={showFacts} onClick={() => setActive("facts")}>信息</Button>}
         {/* An opened object's tab and its close button share one highlight. */}
@@ -204,10 +263,10 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
         </span>)}
       </div>
       {activeTab?.href && <a href={activeTab.href} aria-label="在中间打开" title="在中间打开" className="flex size-8 shrink-0 items-center justify-center rounded-md text-primary hover:bg-accent focus-visible:shadow-[var(--focus-ring)] outline-none"><ArrowUpRight size={16} aria-hidden="true" /></a>}
-      {inline && ownSwitches === 0 && <IconButton label="收起右栏" icon={<PanelRightClose size={17} />} compact onClick={() => update({ ...state, open: false })} />}
-      {!inline && <IconButton label="关闭右栏" icon={<X size={17} />} compact onClick={() => update({ ...state, open: false })} />}
-    </div>
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+      {closeButton}
+    </div>}
+    {/* With no head row the page's own top row (an agent's 动态 / 资料库) starts 14px down, as the head row does (AgentE: y 23). */}
+    <div className={cn("min-h-0 flex-1 overflow-y-auto px-4 py-3", headless && "pt-3.5")} data-panel-body="">
       <div ref={host} hidden={!showFacts} />
       {activeTab && !showFacts && <div key={activeTab.id}>{activeTab.render()}</div>}
     </div>
@@ -222,9 +281,10 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
   // narrow strip in the work panel for 展开右栏, so the button never covers a page's header; on phones the button sits
   // in the top bar, which keeps room for it. The strip stays while the drawer is open, so the page under the drawer
   // keeps its width (the same element, so focus can come back to it).
+  // Wide, it is the drawings' narrow strip: part of the work panel, with its top and left line, and a borderless button.
   const strip = hasContent && ownSwitches === 0 && <div data-ui="" data-panel-strip="" className={embedded ? "absolute right-2 top-2"
-    : "fixed right-2 top-1.5 z-40 compact:sticky compact:right-auto compact:top-2 compact:z-auto compact:flex compact:h-[calc(100dvh-16px)] compact:w-12 compact:shrink-0 compact:justify-center compact:border-l compact:border-border compact:pt-3"}>
-    <IconButton data-panel-expand="" label="展开右栏" icon={<PanelRightOpen size={17} />} variant="secondary" onClick={() => update({ ...state, open: true })} />
+    : "fixed right-1.5 top-[10.5px] z-40 compact:sticky compact:right-auto compact:top-2 compact:z-auto compact:flex compact:h-[calc(100dvh-8px)] compact:w-[60px] compact:shrink-0 compact:justify-center compact:border-l compact:border-t compact:border-border compact:bg-background compact:pt-5"}>
+    <IconButton data-panel-expand="" label="展开右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => update({ ...state, open: true })} />
   </div>;
   if (!hasContent || !state.open) return <><div hidden ref={host} />{strip}{null}</>;
   const bottom = typeof window !== "undefined" && !window.matchMedia("(min-width: 760px)").matches;
@@ -236,7 +296,7 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
       {body}
     </SheetContent>
   </Sheet></>;
-  return <aside aria-label="右栏" style={{ width: state.width }} className={cn("flex shrink-0 flex-col border-l border-border", embedded ? "relative h-[440px]" : "sticky top-2 h-[calc(100dvh-16px)]")}>
+  return <aside aria-label="右栏" style={{ width: state.width }} className={cn("flex shrink-0 flex-col border-l border-border bg-background", embedded ? "relative h-[440px]" : "sticky top-2 h-[calc(100dvh-8px)] border-t")}>
     <div role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" aria-valuemin={panelWidth.min} aria-valuemax={panelWidth.max} aria-valuenow={state.width} tabIndex={0}
       onPointerDown={startDrag}
       onKeyDown={event => { if (event.key === "ArrowLeft") update({ ...state, width: clampWidth(state.width + 16) }); if (event.key === "ArrowRight") update({ ...state, width: clampWidth(state.width - 16) }); }}

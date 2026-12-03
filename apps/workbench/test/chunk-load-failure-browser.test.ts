@@ -53,9 +53,8 @@ test("a page chunk that cannot be fetched shows the updated-workbench state, is 
     await page.goto(`${base}/`);
     await page.getByLabel("访问令牌").fill("fixture-token");
     await page.getByRole("button", { name: "进入", exact: true }).click();
-    await page.getByRole("heading", { name: "你的项目" }).waitFor();
-    await page.getByRole("list", { name: "项目" }).getByRole("link", { name: /分块加载回归项目/ }).click();
-    await page.waitForURL(new RegExp(`/p/${projectId}/work`));
+    // The only project opens by itself, on 今天 (the chooser skips its list when there is one project).
+    await page.waitForURL(new RegExp(`/p/${projectId}/overview`));
     const go = (path: string) => page.evaluate(`(() => { const a = Object.assign(document.createElement("a"), { href: ${JSON.stringify(path)} }); document.body.append(a); a.click(); a.remove(); })()`);
     const url = page.url();
     await page.evaluate("window.__sameDocument = true");
@@ -105,8 +104,7 @@ test("a page chunk that cannot be fetched shows the updated-workbench state, is 
   await page.goto(`${base}/`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
-  await page.getByRole("list", { name: "项目" }).getByRole("link", { name: /分块加载回归项目/ }).click();
-  await page.waitForURL(new RegExp(`/p/${projectId}/work`));
+  await page.waitForURL(new RegExp(`/p/${projectId}/overview`)); // the only project opens by itself, on 今天
   const go = (path: string) => page.evaluate(`(() => { const a = Object.assign(document.createElement("a"), { href: ${JSON.stringify(path)} }); document.body.append(a); a.click(); a.remove(); })()`);
   chunkAvailable = false;
   await go(`/p/${projectId}/operations`);

@@ -58,19 +58,26 @@ test("no page sends a refused knowledge read without a backend; a configured pro
   };
 
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-    for (const path of ["", "/tasks", "/documents", "/schedules", "/settings"]) {
+    // The reads are checked on pages of every kind; 知识空间 would be listed only in 工作's sections, so its absence is checked on 工作's pages.
+    for (const path of ["", "/work", "/documents", "/schedules", "/settings"]) {
       knowledgeReads.length = 0;
       const { page, consoleErrors, failed } = await visit(width, height, path);
       assert.deepEqual(knowledgeReads, [], `${path || "/"} at ${width}: no knowledge read goes out without a backend`);
       assert.deepEqual(failed, [], `${path || "/"} at ${width}: no refused knowledge request`);
       assert.deepEqual(consoleErrors.filter(line => /Failed to load resource/.test(line)), [], `${path || "/"} at ${width}: no failed-resource line in the console`);
-      assert.equal(await page.locator("aside[aria-label=项目导航]").getByRole("link", { name: /^知识空间/ }).count(), 0, `${path || "/"} at ${width}: not listed in the navigation without a backend`);
+      if (["/work", "/documents", "/schedules"].includes(path)) {
+        if (width < 760) { await page.getByRole("button", { name: "打开项目导航" }).click(); await page.waitForTimeout(300); }
+        const sections = page.getByRole("navigation", { name: "工作分区" });
+        await sections.getByRole("link", { name: "任务", exact: true }).waitFor();
+        assert.equal(await sections.getByRole("link", { name: /^知识空间/ }).count(), 0, `${path} at ${width}: not listed in 工作's sections without a backend`);
+      }
       await page.close();
     }
   }
 
   configured = true;
-  const { page } = await visit(1440, 900, "");
+  // 知识空间 is a section of 工作 (DEC-057), listed after 文档.
+  const { page } = await visit(1440, 900, "/documents");
   await page.locator("aside[aria-label=项目导航]").getByRole("link", { name: /^知识空间/ }).waitFor();
   await page.close();
 });

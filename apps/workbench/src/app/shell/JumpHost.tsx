@@ -1,8 +1,7 @@
 // What the shell holds of “跳到”: the two buttons, ⌘K / Ctrl+K, and the place the box mounts. The box itself (dialog, list, lookup)
 // loads the first time it is asked for, so the first-load bundle carries only this.
 import * as React from "react";
-import { Search } from "lucide-react";
-import { Button, IconButton, cn } from "@evoloop/ui";
+import { Button, Icon, IconButton, cn } from "@evoloop/ui";
 import { lazyChunk } from "../chunkLoad";
 import { isJumpShortcut, jumpShortcutLabel, onOpenJump, openJump } from "../../features/jump/jumpEvents";
 
@@ -19,15 +18,21 @@ export function JumpHost({ token, projectId }: { token: string; projectId: strin
   return wanted ? <React.Suspense fallback={null}><Box token={token} projectId={projectId} /></React.Suspense> : null;
 }
 
-/** The shell's way in on a wide screen: under the project switcher, with the shortcut written on it. */
+/**
+ * The shell's way in, under the project switcher of 今天's inner rail (the drawing TodayE's `.jump`): 38px, no fill, a 1px line,
+ * a 16px magnifier, 跳到任务、文档、智能体 and the shortcut in its own frame. The other spaces' rails do not show it; ⌘K / Ctrl+K and the
+ * phone header's magnifier open the same box everywhere.
+ */
 export function JumpButton({ className }: { className?: string }) {
-  return <Button type="button" size="compact" aria-label="跳到：按编号或 PR 号打开对象" aria-keyshortcuts="Control+K Meta+K" onClick={() => openJump()}
-    className={cn("w-full justify-start gap-2 font-normal text-text-secondary", className)}>
-    <Search aria-hidden="true" />跳到…<kbd className="ml-auto rounded-sm bg-field px-1.5 text-caption text-muted-foreground">{jumpShortcutLabel()}</kbd>
+  return <Button type="button" variant="ghost" size="inline" aria-label="跳到：按编号或 PR 号打开对象" aria-keyshortcuts="Control+K Meta+K" onClick={() => openJump()} data-jump-button=""
+    className={cn("h-[38px] w-full justify-start gap-2 border border-border bg-transparent pl-2.5 pr-2 text-label font-normal text-muted-foreground hover:bg-raised hover:text-muted-foreground", className)}>
+    <Icon name="search" size={16} /><span className="min-w-0 truncate">跳到任务、文档、智能体</span>
+    <kbd className="ml-auto rounded-sm border border-line-strong px-1.5 py-px font-numeric text-caption leading-(--leading-body) text-text-secondary">{jumpShortcutLabel()}</kbd>
   </Button>;
 }
 
 /** The phone header's way in: the same box. */
 export function JumpIconButton() {
-  return <IconButton label="跳到：按编号或 PR 号打开对象" icon={<Search size={19} />} aria-keyshortcuts="Control+K Meta+K" onClick={() => openJump()} />;
+  // 44px as MobileE draws the top bar's magnifier; the icon stays 20px.
+  return <IconButton label="跳到：按编号或 PR 号打开对象" icon={<Icon name="search" size={20} />} aria-keyshortcuts="Control+K Meta+K" onClick={() => openJump()} className="size-11" data-jump-phone="" />;
 }

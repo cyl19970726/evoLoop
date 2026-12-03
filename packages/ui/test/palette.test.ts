@@ -4,8 +4,10 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-// The design language of 2026-11-22 (process Document 71eed733, revision 38872c80, section two: neutral grey with ink green). tokens.css must hold these values exactly,
-// and every text colour must reach 4.5:1 on every surface it is drawn on (WCAG AA, small text). Both checks read tokens.css itself, so a changed token fails here in CI.
+// Two palettes. The dark one is the default look, "深色仪表" (DEC-058, docs/frontend/visual-language-design.md): a blue-black ground with colour kept for identity,
+// state and quantity. The light one is still the design language of 2026-11-22 (process Document 71eed733, revision 38872c80, section two: neutral grey with ink
+// green) until it is redrawn. tokens.css must hold these values exactly, and every text colour must reach 4.5:1 on every surface it is drawn on (WCAG AA, small
+// text). Both checks read tokens.css itself, so a changed token fails here in CI.
 const tokensPath = join(dirname(fileURLToPath(import.meta.url)), "../src/tokens.css");
 const css = readFileSync(tokensPath, "utf8");
 const darkAt = css.indexOf(':root[data-theme="dark"]');
@@ -19,43 +21,61 @@ function valueOf(mode: "light" | "dark", name: string): string {
 }
 
 const specification: Array<[string, string, string]> = [
-  ["surface-sunken", "#f4f4f3", "#1a1a1a"],
-  ["background", "#ffffff", "#212121"],
-  ["surface-raised", "#ffffff", "#282828"],
-  ["surface-muted", "#f7f7f6", "#252525"],
-  ["surface-field", "#f2f2f1", "#282828"],
-  ["surface-selected", "#ececea", "#333333"],
-  ["selected-on-shell", "#e4e4e2", "#333333"],
-  ["border", "#e6e6e4", "#343434"],
-  ["border-strong", "#d0d0cd", "#474747"],
-  ["text", "#171717", "#e8e8e8"],
-  ["text-secondary", "#525252", "#adadad"],
-  ["text-muted", "#666666", "#9c9c9c"],
-  ["accent", "#0b6b52", "#6fd3ae"],
-  ["accent-strong", "#095843", "#8fe0c2"],
-  ["accent-soft", "#ececea", "#333333"],
-  ["on-accent", "#ffffff", "#0c1a15"],
-  ["running", "#2456c8", "#8fb0ff"],
-  ["warning", "#775000", "#e3b667"],
-  ["warning-soft", "#fceed1", "#2e2413"],
-  ["danger", "#a3203a", "#f08e92"],
-  ["danger-soft", "#fde9e9", "#351b1d"],
-  ["done", "#525252", "#adadad"],
-  ["done-soft", "#f2f2f1", "#282828"],
-  ["brand", "#0f6b53", "#5cc9a3"],
-  ["on-brand", "#ffffff", "#0c1a15"],
-  ["brand-hover", "#0c5c47", "#72d3b1"],
-  ["brand-pressed", "#0a4d3c", "#88dcbf"],
-  ["brand-soft", "#ffffff", "#282828"],
-  ["on-brand-soft", "#171717", "#e8e8e8"],
-  ["brand-soft-hover", "#f2f2f1", "#333333"],
-  ["brand-soft-pressed", "#ececea", "#3d3d3d"],
-  ["logo", "#2a52a8", "#90aef3"],
-  ["on-logo", "#ffffff", "#0f1216"],
-  ["user-bubble", "#ececea", "#333333"],
-  ["on-user-bubble", "#171717", "#e8e8e8"],
-  ["count-bg", "#171717", "#e8e8e8"],
-  ["count-fg", "#ffffff", "#212121"],
+  ["surface-sunken", "#f4f4f3", "#0b0e14"],
+  ["background", "#ffffff", "#10141c"],
+  ["surface-raised", "#ffffff", "#171c27"],
+  ["surface-muted", "#f7f7f6", "#141923"],
+  ["surface-field", "#f2f2f1", "#171c27"],
+  ["surface-selected", "#ececea", "#1f2633"],
+  ["selected-on-shell", "#e4e4e2", "#1c2230"],
+  // The inverted tile of the selected space on the outer rail (the drawings' --ink / --on-ink): the text colour as a ground, the shell colour on it.
+  ["ink", "#171717", "#eceff4"],
+  ["on-ink", "#f4f4f3", "#0b0e14"],
+  ["border", "#e6e6e4", "#222938"],
+  ["border-strong", "#d0d0cd", "#333d50"],
+  ["text", "#171717", "#eceff4"],
+  ["text-secondary", "#525252", "#b5bcc8"],
+  ["text-muted", "#666666", "#8b93a2"],
+  ["accent", "#0b6b52", "#5aa2ff"],
+  ["accent-strong", "#095843", "#8cc0ff"],
+  ["accent-soft", "#ececea", "#1f2633"],
+  ["on-accent", "#ffffff", "#0b0e14"],
+  ["running", "#2456c8", "#5aa2ff"],
+  ["warning", "#775000", "#f0b354"],
+  ["warning-soft", "#fceed1", "#2e2716"],
+  ["danger", "#a3203a", "#ff6b7d"],
+  ["danger-soft", "#fde9e9", "#331a20"],
+  ["done", "#525252", "#a3abb8"],
+  ["done-soft", "#f2f2f1", "#1c2230"],
+  ["brand", "#0f6b53", "#5aa2ff"],
+  ["on-brand", "#ffffff", "#0b0e14"],
+  ["brand-hover", "#0c5c47", "#74b1ff"],
+  ["brand-pressed", "#0a4d3c", "#8cc0ff"],
+  ["brand-soft", "#ffffff", "#171c27"],
+  ["on-brand-soft", "#171717", "#eceff4"],
+  ["brand-soft-hover", "#f2f2f1", "#1f2633"],
+  ["brand-soft-pressed", "#ececea", "#283142"],
+  ["logo", "#2a52a8", "#2f5fd0"],
+  ["on-logo", "#ffffff", "#ffffff"],
+  ["user-bubble", "#ececea", "#eceff4"],
+  ["on-user-bubble", "#171717", "#0b0e14"],
+  ["count-bg", "#171717", "#ff6b7d"],
+  ["count-fg", "#ffffff", "#0b0e14"],
+  // Duties (DEC-058). The dark values are the confirmed drawings' (docs/frontend/visual-language-design.md, 取值); the light ones keep each hue and are dark enough for text.
+  ["role-blue", "#2456c8", "#5aa2ff"],
+  ["role-sky", "#0b6c99", "#45c1f0"],
+  ["role-violet", "#6246d4", "#a18bff"],
+  ["role-rose", "#c2255c", "#ff7aa0"],
+  ["role-amber", "#8a5a00", "#f0b354"],
+  ["role-orange", "#b84a12", "#ff9360"],
+  ["role-teal", "#0c7568", "#3fd4c2"],
+  ["role-green", "#2c7a35", "#6fd27a"],
+  ["on-role", "#ffffff", "#0b0e14"],
+  ["idle", "#6b7280", "#6f7888"],
+  // The unlit but meaningful part of a figure, and the ground of Leader's avatar: both must show on every surface (checked below).
+  ["figure-rest", "#868c96", "#606b82"],
+  ["avatar-ink", "#7a8393", "#eceff4"],
+  ["tone-lean", "#000000", "#ffffff"],
 ];
 
 test("tokens.css holds the specified light and dark value of every colour token", () => {
@@ -88,7 +108,7 @@ const pairs: Array<[string, string]> = [];
 for (const text of ["text", "text-secondary", "text-muted"]) for (const surface of surfaces) pairs.push([text, surface]);
 for (const role of ["accent", "accent-strong", "running", "warning", "danger", "done"]) for (const surface of surfaces) pairs.push([role, surface]);
 pairs.push(["warning", "warning-soft"], ["danger", "danger-soft"], ["done", "done-soft"], ["text", "warning-soft"], ["text", "danger-soft"], ["text-secondary", "warning-soft"], ["text-secondary", "danger-soft"],
-  ["on-accent", "accent"], ["on-brand", "brand"], ["on-brand", "brand-hover"], ["on-brand", "brand-pressed"], ["on-user-bubble", "user-bubble"], ["count-fg", "count-bg"], ["on-logo", "logo"],
+  ["on-accent", "accent"], ["on-brand", "brand"], ["on-brand", "brand-hover"], ["on-brand", "brand-pressed"], ["on-user-bubble", "user-bubble"], ["count-fg", "count-bg"], ["on-logo", "logo"], ["on-ink", "ink"],
   ["on-brand-soft", "brand-soft"], ["on-brand-soft", "brand-soft-hover"], ["on-brand-soft", "brand-soft-pressed"],
   ["text", "accent-soft"], ["text-secondary", "accent-soft"], ["text-muted", "accent-soft"], ["accent", "accent-soft"]);
 
@@ -106,35 +126,61 @@ test("every text colour reaches 4.5:1 on its background, in both modes", () => {
   assert.deepEqual(low, []);
 });
 
-test("green is for links, focus and the primary button only: running, done, warning and danger are not green, and done is a neutral grey", () => {
-  const hue = (hex: string) => {
-    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
-    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-    if (d < 0.04) return null;
-    const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    return (h * 60 + 360) % 360;
-  };
-  for (const mode of ["light", "dark"] as const) {
-    for (const name of ["running", "warning", "danger", "logo"]) {
-      const h = hue(valueOf(mode, name));
-      assert.ok(h === null || h < 90 || h > 160, `${mode} --${name} is green-ish (hue ${h?.toFixed(0)})`);
-    }
-    assert.equal(hue(valueOf(mode, "done")), null, `${mode} --done is a neutral grey`);
-    assert.notEqual(valueOf(mode, "running"), valueOf(mode, "accent"), `${mode} running blue is not the link green`);
-    for (const name of ["surface-sunken", "background", "surface-raised", "surface-selected", "border", "text"]) assert.equal(hue(valueOf(mode, name)), null, `${mode} --${name} is a neutral grey`);
+/** Hue in degrees and the spread between the strongest and weakest channel (0 to 1); a spread under 0.04 counts as no hue. */
+function tint(hex: string): { hue: number | null; spread: number } {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  if (d < 0.04) return { hue: null, spread: d };
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { hue: (h * 60 + 360) % 360, spread: d };
+}
+const hue = (hex: string) => tint(hex).hue;
+
+test("light: green is for links, focus and the primary button only; running, done, warning and danger are not green, and done is a neutral grey", () => {
+  for (const name of ["running", "warning", "danger", "logo"]) {
+    const h = hue(valueOf("light", name));
+    assert.ok(h === null || h < 90 || h > 160, `light --${name} is green-ish (hue ${h?.toFixed(0)})`);
+  }
+  assert.equal(hue(valueOf("light", "done")), null, "light --done is a neutral grey");
+  assert.notEqual(valueOf("light", "running"), valueOf("light", "accent"), "light running blue is not the link green");
+  for (const name of ["surface-sunken", "background", "surface-raised", "surface-selected", "border", "text"]) assert.equal(hue(valueOf("light", name)), null, `light --${name} is a neutral grey`);
+});
+
+test("dark: a blue-black ground; one blue for links, the primary button and in progress; amber waits, red is blocked; done is a quiet grey", () => {
+  // The ground: every surface and line is either without hue or a faint blue, never another tint, and the tint stays faint.
+  for (const name of ["surface-sunken", "background", "surface-raised", "surface-muted", "surface-selected", "selected-on-shell", "border", "border-strong"]) {
+    const { hue: h, spread } = tint(valueOf("dark", name));
+    assert.ok(h === null || (h >= 205 && h <= 235), `dark --${name} is blue-black (hue ${h?.toFixed(0)})`);
+    assert.ok(spread <= 0.14, `dark --${name} is only faintly tinted (spread ${spread.toFixed(2)})`);
+  }
+  assert.ok(tint(valueOf("dark", "text")).spread < 0.05, "dark --text is close to white without a colour of its own");
+  // One blue does three jobs, so the colour means "this is live or actionable" wherever it appears.
+  const blue = hue(valueOf("dark", "accent"));
+  assert.ok(blue !== null && blue >= 200 && blue <= 230, `dark --accent is blue (hue ${blue?.toFixed(0)})`);
+  assert.equal(valueOf("dark", "running"), valueOf("dark", "accent"), "in progress is the same blue as links");
+  assert.equal(valueOf("dark", "brand"), valueOf("dark", "accent"), "the primary button is the same blue");
+  const amber = hue(valueOf("dark", "warning")), red = hue(valueOf("dark", "danger"));
+  assert.ok(amber !== null && amber >= 25 && amber <= 50, `dark --warning is amber (hue ${amber?.toFixed(0)})`);
+  assert.ok(red !== null && (red >= 340 || red <= 15), `dark --danger is red (hue ${red?.toFixed(0)})`);
+  assert.ok(tint(valueOf("dark", "done")).spread < 0.1, "dark --done is a quiet grey, not a state colour");
+  for (const name of ["accent", "running", "warning", "danger", "logo"]) {
+    const h = hue(valueOf("dark", name));
+    assert.ok(h === null || h < 90 || h > 160, `dark --${name} is green-ish (hue ${h?.toFixed(0)})`);
   }
 });
 
-test("the shapes: two radii (6 for containers, 4 for controls), no shadow but on floating layers, no edge bar and no pill in the components", () => {
+test("the shapes: containers 14 and 16, controls 10, tags 7, no shadow but on floating layers, no edge bar and no pill in the components", () => {
   const read = (path: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), path), "utf8");
   const radii = Object.fromEntries(["inline", "control", "card", "panel", "pill"].map(name => [name, css.match(new RegExp(`--radius-${name}:\\s*(\\d+)px`))?.[1]]));
-  assert.deepEqual(radii, { inline: "4", control: "4", card: "6", panel: "6", pill: "4" });
+  assert.deepEqual(radii, { inline: "6", control: "10", card: "14", panel: "16", pill: "7" });
   assert.match(css, /--shadow-panel: 0 0 #0000/); assert.match(css, /--shadow-control: 0 0 #0000/);
   const theme = read("../src/theme.css");
   assert.doesNotMatch(theme, /inset 3px/, "the selected place has no edge bar"); assert.doesNotMatch(theme, /selected-edge/);
   const button = read("../src/components/button.tsx");
   assert.doesNotMatch(button, /rounded-full/, "buttons are not pills"); assert.doesNotMatch(button, /color-mix/, "a selected tab has no accent outline");
-  assert.match(button, /bg-brand text-on-brand/); assert.match(button, /secondary: "bg-brand-soft text-on-brand-soft shadow-\[inset_0_0_0_1px_var\(--border-strong\)\]/);
+  assert.match(button, /bg-brand text-on-brand/); assert.match(button, /secondary: "bg-brand-soft text-on-brand-soft shadow-button /);
+  // shadow-button is the 1px strong line plus the dark-only top light (tokens.css --elevation-button).
+  assert.match(css, /--elevation-button: inset 0 0 0 1px var\(--border-strong\), var\(--highlight-button\);/);
   assert.doesNotMatch(read("../src/components/status.tsx"), /rounded-full px-2\.5/, "a status is not a capsule");
   assert.match(theme, /@utility selected-mark[\s\S]*font-weight: 600/, "a selected row is a neutral fill with heavier text");
 });
@@ -149,10 +195,122 @@ test("hover and pressed are solid fills, not opacity, on the primary and seconda
   }
 });
 
-test("the failure colour and the count dot are different colours, and the count dot is not the brand colour", () => {
+test("the count dot is not the brand colour; in light it is ink, apart from the failure colour; in dark it is the red the person must look at", () => {
   for (const mode of ["light", "dark"] as const) {
-    assert.notEqual(valueOf(mode, "count-bg"), valueOf(mode, "danger"));
     assert.notEqual(valueOf(mode, "count-bg"), valueOf(mode, "brand"));
     assert.notEqual(valueOf(mode, "done"), valueOf(mode, "danger"));
   }
+  assert.notEqual(valueOf("light", "count-bg"), valueOf("light", "danger"));
+  const count = hue(valueOf("dark", "count-bg"));
+  assert.ok(count !== null && (count >= 340 || count <= 15), `dark --count-bg is red (hue ${count?.toFixed(0)})`);
+});
+
+// The graphic components (docs/frontend/components.md, 图形组件) speak in one colour each, a "tone": a duty's colour, Leader's ink or a state colour.
+// graphics.css turns a tone into an icon tile (the tone on an 18% tint of itself), a chip (text leaned towards --tone-lean on a 16% tint) and plain fills.
+const roles = ["role-blue", "role-sky", "role-violet", "role-rose", "role-amber", "role-orange", "role-teal", "role-green"];
+const graphics = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/graphics.css"), "utf8");
+const toneOf = (mode: "light" | "dark", name: string) => valueOf(mode, name === "role-ink" ? "text" : name);
+/** color-mix(in srgb, a share, b): the channels are mixed as written, without linearising. */
+function mix(a: string, share: number, b: string): string {
+  return `#${[1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * share + parseInt(b.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, "0")).join("")}`;
+}
+/** The percentages a utility in graphics.css mixes with, in the order written. */
+function shares(utility: string): number[] {
+  const block = graphics.match(new RegExp(`@utility ${utility} \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? graphics.match(new RegExp(`@utility ${utility} \\{([^}]*)\\}`))?.[1];
+  assert.ok(block, `graphics.css defines ${utility}`);
+  return [...block.matchAll(/(\d+)%/g)].map(match => Number(match[1]) / 100);
+}
+
+test("Leader's colour is the text colour, and the eight duty colours keep their hue between light and dark", () => {
+  assert.match(blocks.light, /--role-ink:\s*var\(--text\)/, "--role-ink follows --text in both palettes");
+  assert.doesNotMatch(blocks.dark, /--role-ink:/, "set once, so it cannot drift from --text");
+  const hues = roles.map(name => hue(valueOf("dark", name)) as number);
+  for (const [index, name] of roles.entries()) {
+    const light = hue(valueOf("light", name)), dark = hues[index] as number;
+    assert.ok(light !== null && Math.min(Math.abs(light - dark), 360 - Math.abs(light - dark)) <= 25, `${name}: light hue ${light?.toFixed(0)} follows dark hue ${dark.toFixed(0)}`);
+    for (const [other, otherHue] of hues.entries()) if (other !== index) {
+      const apart = Math.min(Math.abs(otherHue - dark), 360 - Math.abs(otherHue - dark));
+      assert.ok(apart >= 15, `${name} and ${roles[other]} are ${apart.toFixed(0)}° apart: two duties must not look alike`);
+    }
+  }
+  assert.equal(valueOf("dark", "role-blue"), valueOf("dark", "running"), "dark: the first duty colour is the blue of in progress, as drawn");
+  assert.equal(valueOf("dark", "role-amber"), valueOf("dark", "warning"), "dark: the amber duty colour is the amber of waiting, as drawn");
+});
+
+test("tones read on what they are drawn on: a glyph on a duty colour, a chip, an icon tile, a fill on every surface, in both modes", () => {
+  const [tile] = shares("tone-tile"), [chipTint, chipText] = shares("tone-chip");
+  assert.deepEqual([tile, chipTint, chipText], [0.18, 0.16, 0.82], "the tint and lean of the drawings");
+  const low: string[] = [];
+  const check = (label: string, ratio: number, floor: number) => { if (ratio < floor) low.push(`${label}: ${ratio.toFixed(2)} < ${floor}`); };
+  for (const mode of ["light", "dark"] as const) {
+    const ground = valueOf(mode, "background"), lean = valueOf(mode, "tone-lean");
+    for (const name of [...roles, "role-ink"]) check(`${mode} --on-role on --${name}`, contrast(valueOf(mode, "on-role"), toneOf(mode, name)), 4.5);
+    for (const name of [...roles, "role-ink", "running", "warning", "danger", "idle"]) {
+      const tone = toneOf(mode, name);
+      // An idle chip's text is the muted text colour: the idle grey itself is for dots and shapes, never for text.
+      const text = name === "idle" ? valueOf(mode, "text-muted") : mix(tone, chipText!, lean);
+      check(`${mode} chip text on its tint, --${name}`, contrast(text, mix(tone, chipTint!, ground)), 4.5);
+      // An icon and a fill are graphics, not text: 3:1 (WCAG 1.4.11).
+      check(`${mode} icon on its tile, --${name}`, contrast(tone, mix(tone, tile!, ground)), 3);
+      for (const surface of ["surface-sunken", "background", "surface-raised"]) check(`${mode} --${name} fill on --${surface}`, contrast(tone, valueOf(mode, surface)), 3);
+    }
+    // What is not lit still says something (the other days' columns, the squares not reached, the dashed outline of no reading), and
+    // Leader's square avatar has to be seen as a square: both are graphics, 3:1 on the shell, the panel and a card.
+    for (const name of ["figure-rest", "avatar-ink"]) for (const surface of ["surface-sunken", "background", "surface-raised"]) check(`${mode} --${name} on --${surface}`, contrast(valueOf(mode, name), valueOf(mode, surface)), 3);
+    // Lit against unlit. A lit part (today's column, a lit square) is told from the unlit ones by its colour, its glow and its place.
+    // The colour alone cannot reach 3:1 both ways: the unlit grey has to be 3:1 from the surface to be seen at all, and the lit tones
+    // are themselves only about 6:1 from it, so what is left between the two is about 2:1 (less in the light palette, where both are
+    // darker than the ground). This holds the floor that is there, so a later change of either colour cannot quietly close the gap.
+    // The idle grey is left out: it is nearly the unlit grey, which is why DayBars and UnitGrid do not take it as a tone (LitTone).
+    for (const name of [...roles, "role-ink", "running", "warning", "danger"]) check(`${mode} lit --${name} against the unlit --figure-rest`, contrast(toneOf(mode, name), valueOf(mode, "figure-rest")), 1.5);
+    // 过期: amber stripes. The chip's text must read on both bands; the bar's solid band must stand out from its faint one.
+    const [bandA, bandB, overdueText] = shares("overdue-chip"), card = valueOf(mode, "surface-raised"), amber = valueOf(mode, "warning");
+    for (const band of [bandA!, bandB!]) check(`${mode} overdue chip text on its ${band * 100}% band`, contrast(mix(amber, overdueText!, lean), mix(amber, band, card)), 4.5);
+    const [barBand] = shares("overdue-bar");
+    check(`${mode} overdue bar: the solid band against the faint one`, contrast(amber, mix(amber, barBand!, card)), 3);
+  }
+  assert.deepEqual(low, []);
+});
+
+test("a field's line shows on the shell, the panel and a card, and on the field's own colour, in both modes", () => {
+  // Input, Textarea and Select are drawn with a 1px --border-strong line round the field colour (lib/plainField.ts). On a card the field colour is
+  // the card's own in the dark palette, so the line alone says where the box is. The drawings' line (#333d50) is about 1.6 to 1.8:1 on the dark
+  // grounds and 1.4 to 1.55:1 on the light ones, not the 3:1 of a figure: this holds that floor, so a later change of the line or a ground cannot
+  // quietly make the box disappear again; a line of 3:1 would be a lighter colour than the drawings'.
+  const low: string[] = [];
+  for (const mode of ["light", "dark"] as const) for (const surface of ["surface-sunken", "background", "surface-raised", "surface-field"]) {
+    const ratio = contrast(valueOf(mode, "border-strong"), valueOf(mode, surface));
+    if (ratio < 1.35) low.push(`${mode} --border-strong on --${surface}: ${ratio.toFixed(2)} < 1.35`);
+  }
+  assert.deepEqual(low, []);
+  // In the dark palette the field is the card's colour, which is why the line is there at all: should the two part, this test is the place to look again.
+  assert.equal(valueOf("dark", "surface-field"), valueOf("dark", "surface-raised"));
+});
+
+test("figures grow, and move to a new reading, in 300 to 500ms; only two motions keep going; 减少动态效果 stops all of it", () => {
+  const ms = (name: string) => Number(css.match(new RegExp(`--${name}:\\s*(\\d+)ms`))?.[1]);
+  assert.deepEqual([ms("duration-grow-short"), ms("duration-grow"), ms("duration-grow-long")], [300, 400, 500]);
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  for (const name of ["duration-grow-short", "duration-grow", "duration-grow-long"]) assert.match(reduced, new RegExp(`--${name}: 0ms`), `${name} is zero under reduced motion`);
+  const moving = [...graphics.matchAll(/@utility ([\w-]+) \{[^}]*animation:([^;}]*)/g)].map(match => ({ name: match[1]!, value: match[2]! }));
+  assert.deepEqual(moving.map(item => item.name).sort(), ["figure-arc", "figure-grow-x", "figure-grow-y", "figure-pop", "live-pulse", "step-spin"]);
+  assert.deepEqual(moving.filter(item => /infinite/.test(item.value)).map(item => item.name).sort(), ["live-pulse", "step-spin"], "the running dot and the step in progress are the only two that keep going");
+  const stopped = graphics.match(/@media \(prefers-reduced-motion: reduce\) \{\s*([^{]*)\{\s*animation: none;/)?.[1] ?? "";
+  for (const item of moving) assert.ok(stopped.includes(`.${item.name}`), `.${item.name} stops under reduced motion`);
+  // Moving to a new reading is a transition on its own class, which stays on the node after the first growth; it stops too.
+  const moves = [...graphics.matchAll(/@utility (figure-move-[\w-]+) \{ transition: [\w-]+ var\(--duration-grow[\w-]*\) var\(--ease-out\)(?:, opacity var\(--duration-grow-long\) step-start)?; \}/g)].map(match => match[1]!);
+  assert.deepEqual(moves.sort(), ["figure-move-arc", "figure-move-x", "figure-move-y"]);
+  const eased = graphics.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\s*([^{\n]*)\{ transition: none; \}/)?.[1] ?? "";
+  for (const name of moves) assert.ok(eased.includes(`.${name}`), `.${name} does not move under reduced motion`);
+  assert.doesNotMatch(graphics.replace(/\/\*[\s\S]*?\*\//g, ""), /#[0-9a-fA-F]{3,8}\b|\d+m?s\b/, "graphics.css takes every colour and duration from tokens.css");
+});
+
+test("the idle grey is not a tone a lit part may take: it is too close to the unlit grey to tell them apart", () => {
+  for (const mode of ["light", "dark"] as const) {
+    const gap = contrast(valueOf(mode, "idle"), valueOf(mode, "figure-rest"));
+    assert.ok(gap < 1.5, `${mode}: idle against the unlit grey is ${gap.toFixed(2)}, which is why the type leaves it out`);
+  }
+  const figures = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/components/figures.tsx"), "utf8");
+  assert.match(figures, /export type LitTone = Exclude<Tone, "idle">;/);
+  for (const component of ["DayBarsProps", "UnitGridProps"]) assert.match(figures, new RegExp(`export interface ${component} \\{[\\s\\S]*?tone\\?: LitTone \\| undefined;`), `${component} takes a lit tone`);
 });

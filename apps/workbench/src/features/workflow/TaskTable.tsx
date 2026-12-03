@@ -1,13 +1,19 @@
 // 表格视图 (tasks.md 表格视图（Leader 对账）): the same list as the inner rail, as six columns for scanning and
 // reconciliation. Selecting a row shows its facts in the right column without leaving the table; the open link
-// goes to the task. The table scrolls sideways in its own region; the page never does. `stacked` is the compact list
-// phones get by default: one column whose rows carry the title, status, type, taker and latest progress.
+// goes to the task. `stacked` is the compact list phones get by default (one column whose rows carry the title,
+// status, type, taker and latest progress); the table's own container width can also call for it (the facts panel
+// open at 1440 leaves the same ~430px a narrow phone would) — three tiers, by the table's own measured width, not
+// the viewport: wide (all six columns), medium (创建时间 drops first, read on the task page itself), narrow (the
+// same compact list `stacked` already draws), decided from the six core columns alone. No tier lets one of them go
+// under its own readable minimum or wraps its text into another column; 列设置's own extra columns do not move the
+// tier itself (so checking one can never hide 列设置 under the reader's own click), but can still outgrow the tier
+// that was picked — the table then overflows its own region with a visible hint to slide, the same as 过程文档's.
 import { currentStageText, usedWaitResponsibility } from "../../shared/leaderWorkLoad";
 import React from "react";
 import { useQueries } from "@tanstack/react-query";
 import type { Task, TaskAttentionItem } from "@evoloop/contracts";
 import { ArrowUpRight, Columns3, RefreshCw } from "lucide-react";
-import { Button, Checkbox, EmptyState, ErrorState, IconButton, LoadingState, StatusTag, cn } from "@evoloop/ui";
+import { Button, Checkbox, Chip, EmptyState, ErrorState, Icon, IconButton, LoadingState, StatusTag, cn } from "@evoloop/ui";
 import { ApiError, api, errorText, request } from "../../shared/api";
 import { isRoleOwnerId, readOwnerRole } from "../../shared/ownerRole";
 import { queryKeys, useProjectQuery } from "../../shared/query";
@@ -17,9 +23,10 @@ import { cognitionSummary, businessNextStep } from "../../shared/workStatusPrese
 import { waitingText, workItemNextStep } from "../../shared/workPresentation";
 import { href } from "../../shared/ui/shared";
 import { sessionHref } from "../sessions";
+import { StageLabel } from "../stages";
 import { PhaseCounts, ReconciliationDetails, useAgentNames, type AgentNameState } from "./TaskReconciliation";
 import { emptyListText, ListFooter, TaskListNotices } from "./TaskRail";
-import { stateFilterLabels } from "./taskListModel";
+import { milestoneLabel, phaseCountsOf, stateFilterLabels } from "./taskListModel";
 import { assignmentSessionKey, assignmentStatusLabel, isClosedTask, matchingProjection, type TaskListView } from "./taskExperience";
 import { legacyDecisionLabel, taskNextStep } from "./taskListPresentation";
 import { tableOrigin } from "./taskOrigin";
@@ -37,6 +44,73 @@ function readColumns(): Record<OptionalColumn, boolean> {
   const none = { responsibility: false, nextAction: false, delivery: false, revision: false };
   try { return { ...none, ...JSON.parse(localStorage.getItem(columnsKey) ?? "{}") as Partial<Record<OptionalColumn, boolean>> }; }
   catch { return none; }
+}
+
+// Each column's own floor: under this and its content starts wrapping into enough lines to overlap the row below
+// or (table-fixed's own behaviour once the floors' sum would exceed the container) silently shrinking the whole
+// row past every floor at once, which `max(%, px)` in a `<col>` cannot prevent — table-fixed scales every column's
+// width proportionally when they do not all fit, floors included. `columnWidths` below works in pixels instead,
+// against the container's own measured width, so the floors are never scaled past. 工作类型's floor is the
+// narrowest its own 4-character header stays on one line at (65px exactly; 72 keeps a small margin) — its cell
+// text wraps well under that, so the header, not the cell, sets this one.
+const COLUMN_FLOOR: Record<string, number> = { "任务": 140, "工作类型": 72, "当前进展": 104, "承接者": 104, "创建时间": 88, "最近进展": 104 };
+const OPTIONAL_COLUMN_FLOOR = 104;
+// What is left over every floor goes by these shares, not all to 任务 (that squeezed every other column onto its
+// own floor and grew row height from ~105px to ~124px at 1440 with the facts panel closed) — close to each
+// column's own share of the six before this tiered redesign, so a wide container reads the same proportions it
+// did before.
+const COLUMN_WEIGHT: Record<string, number> = { "任务": 30, "工作类型": 8, "当前进展": 15, "承接者": 17, "创建时间": 13, "最近进展": 17 };
+const OPTIONAL_COLUMN_WEIGHT = 14;
+const WIDE_HEADERS = ["任务", "工作类型", "当前进展", "承接者", "创建时间", "最近进展"];
+const MEDIUM_HEADERS = ["任务", "工作类型", "当前进展", "承接者", "最近进展"];
+
+/** The floor sum of a tier's headers plus however many optional columns are passed — the width the container must
+ * at least reach for every one of those columns to keep its own floor. Used two ways below: with 0 optional
+ * columns, to pick the tier itself (列设置's own columns must not move this, or checking one could force the
+ * tier narrower mid-interaction and hide 列设置 along with itself); with however many 列设置 currently shows, to
+ * tell whether those columns still fit the tier that was picked without them. */
+function floorSum(headers: string[], optionalCount: number): number {
+  return headers.reduce((sum, header) => sum + (COLUMN_FLOOR[header] ?? OPTIONAL_COLUMN_FLOOR), 0) + optionalCount * OPTIONAL_COLUMN_FLOOR;
+}
+
+/** Pixel widths for the visible columns (任务 first, 最近进展-relative order after), never under its own
+ * `COLUMN_FLOOR`, splitting anything beyond every floor by `COLUMN_WEIGHT`. When 列设置's own columns ask for
+ * more than the container has room for at their floors, every column still gets exactly its floor (never less)
+ * and the widths' own sum exceeds `containerWidth`: table-fixed renders the table at that wider sum instead of
+ * shrinking columns to fit (pixel `<col>` widths, unlike the `max(%, px)` this replaced, are not scaled down),
+ * so the table overflows its own region — `columnsOverflow` above is what tells the reader it can slide. */
+function columnWidths(containerWidth: number, headers: string[], optionalCount: number): number[] {
+  const floors = [...headers.map(header => COLUMN_FLOOR[header] ?? OPTIONAL_COLUMN_FLOOR), ...Array(optionalCount).fill(OPTIONAL_COLUMN_FLOOR)];
+  const weights = [...headers.map(header => COLUMN_WEIGHT[header] ?? OPTIONAL_COLUMN_WEIGHT), ...Array(optionalCount).fill(OPTIONAL_COLUMN_WEIGHT)];
+  const extra = Math.max(0, containerWidth - floors.reduce((sum, floor) => sum + floor, 0));
+  const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
+  return floors.map((floor, index) => floor + (weightSum > 0 ? extra * weights[index]! / weightSum : 0));
+}
+
+/** The table's own rendered width (not the viewport's), read by `ResizeObserver`; null until the first measurement.
+ * A callback ref, not `useRef` + an empty-deps effect: the region this measures only exists once the list has
+ * loaded and has rows (`rows.length > 0` below), so a plain effect that runs once on mount can find no node yet —
+ * list.loading was still true at that point — and, with nothing left to re-run it, never measures at all. */
+function useContainerWidth<T extends HTMLElement>(): [(node: T | null) => void, number | null] {
+  const [width, setWidth] = React.useState<number | null>(null);
+  const observerRef = React.useRef<ResizeObserver | null>(null);
+  const setRef = React.useCallback((node: T | null) => {
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+    if (!node) return;
+    // clientWidth includes the region's own left+right padding (`px-1`); the table itself sits inside that
+    // padding, so its own available width is clientWidth minus both sides, not clientWidth itself — that extra
+    // ~8px was exactly where the table (sized to fill what this hook reported) kept overflowing its own wrapper.
+    const measure = () => {
+      const style = getComputedStyle(node);
+      setWidth(node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    observerRef.current = observer;
+  }, []);
+  return [setRef, width];
 }
 
 /** Open attention items, read up to five pages; an incomplete read is said, never treated as "nothing to see". */
@@ -57,15 +131,39 @@ async function readAttention(projectId: string) {
   return { items, complete: !cursor };
 }
 
-export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase, linkFor, stacked = false, actorId }: {
+export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase, linkFor, dueOf, stacked = false, wideChosen = false, actorId }: {
   projectId: string; list: TaskListRead; view: TaskListView; selectedId: string | null; onSelect(taskId: string): void; onPhase(phase: string): void;
-  linkFor(taskId: string, tab?: string): string; stacked?: boolean; actorId?: string;
+  linkFor(taskId: string, tab?: string): string; stacked?: boolean;
+  /** 任务视图's own 表格 chosen on a phone (ViewSwitch): the reader asked for the table on purpose, so the three
+   * tiers below (meant for the facts panel squeezing the centre on a desktop, where there is no such choice) must
+   * not override it back to the compact list — it gets the wide tier's six columns regardless of how little room
+   * the container actually has, the same overflow-with-a-hint fallback 列设置's own columns can already reach. */
+  wideChosen?: boolean; actorId?: string;
+  /** The milestone projection's due date of a stage (undefined while unread): the milestone label on each row. */
+  dueOf(stageId: string): string | null | undefined;
 }) {
   const [chosenColumns, setColumns] = React.useState(readColumns);
+  const [tableRef, containerWidth] = useContainerWidth<HTMLDivElement>();
+  // `stacked` (a narrow phone with no explicit 表格 choice, decided by the viewport) always gets the compact
+  // list; a wide viewport whose table region is itself too narrow for even the medium tier's six-or-five core
+  // floors gets the same thing, on its own measurement — unless `wideChosen` says the reader picked the table on
+  // purpose, in which case neither of these may override that choice. 列设置's own columns do not move this
+  // either: adding one would otherwise be able to force medium or wide into narrow mid-interaction, which hides
+  // 列设置 itself (`!narrow` below) — the control the reader just used would vanish under their own click.
+  const narrow = !wideChosen && (stacked || (containerWidth !== null && containerWidth < floorSum(MEDIUM_HEADERS, 0)));
+  const dropCreated = !narrow && !wideChosen && containerWidth !== null && containerWidth < floorSum(WIDE_HEADERS, 0);
   // The compact list has one column; the added columns come back with the table.
-  const columns = stacked ? { responsibility: false, nextAction: false, delivery: false, revision: false } : chosenColumns;
+  const columns = narrow ? { responsibility: false, nextAction: false, delivery: false, revision: false } : chosenColumns;
+  const shownOptionalCount = optionalColumns.filter(column => columns[column.id]).length;
+  // 列设置's own columns (or, with `wideChosen`, the six core columns themselves on a container nowhere near
+  // their floors' own sum) can still ask for more than this tier's container has room for — `columnWidths` below
+  // then gives every column exactly its floor (never under it) and lets the table overflow its region, same as
+  // 过程文档's own table; this hint is the only thing telling the reader it needs a slide.
+  const columnsOverflow = !narrow && containerWidth !== null && containerWidth < floorSum(dropCreated ? MEDIUM_HEADERS : WIDE_HEADERS, shownOptionalCount);
   React.useEffect(() => { try { localStorage.setItem(columnsKey, JSON.stringify(chosenColumns)); } catch { /* a display preference */ } }, [chosenColumns]);
   const rows = list.visible;
+  // With a milestone chosen the header counts only that milestone's open work, when the open work was read whole; otherwise they are the project's, and say so.
+  const byMilestone = view.filter === "open" && view.milestone && list.index.complete ? phaseCountsOf(Object.values(list.index.items), view.milestone) : null;
   const owners = [...new Set(rows.map(task => task.owner).filter(isRoleOwnerId))];
   const ownerReads = useQueries({ queries: owners.map(owner => ({
     queryKey: queryKeys.project(projectId, "roles", owner),
@@ -96,15 +194,16 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
   ];
   const roleNames = Object.fromEntries(Object.entries(ownerNames).map(([id, value]) => [id, value.title]));
   return <div className="flex flex-col gap-4">
-    <PhaseCounts counts={list.index.first?.counts} selected={view.phase} onSelect={onPhase} />
-    {view.filter !== "open" && <p className="-mt-2 text-caption text-muted-foreground" data-count-scope="">上面的数字是全部未关闭工作的各阶段计数，点一个会回到“未完成”并只看这个阶段；它不是下面这张“{stateFilterLabels[view.filter] ?? view.filter}”表的计数。</p>}
+    <PhaseCounts counts={byMilestone ?? list.index.first?.counts} {...byMilestone ? { label: "对账阶段计数（只算所选里程碑）" } : {}} selected={view.phase} onSelect={onPhase} />
+    {view.filter !== "open" && <p className="-mt-2 text-caption text-muted-foreground" data-count-scope="">上面的数字是全部未关闭工作的各阶段计数，点一个会回到“未关闭”并只看这个阶段；它不是下面这张“{stateFilterLabels[view.filter] ?? view.filter}”表的计数。</p>}
+    {view.filter === "open" && view.milestone && !byMilestone && <p className="-mt-2 text-caption text-muted-foreground" data-count-scope="milestone">上面的数字是全部未关闭工作的各阶段计数；{list.index.loading ? "正在读取全部未关闭的工作，" : "未关闭的工作没有读全，"}不能只算{view.milestone === "none" ? "不属于里程碑的" : "所选里程碑的"}，它们不是下面这张表的计数。</p>}
     <TaskListNotices list={list} query={view.query.trim()} />
     {attention.error && <p role="status" className="text-caption text-muted-foreground">关注项暂不可读：{errorText(attention.error)}</p>}
     {attention.data && !attention.data.complete && <p role="status" className="text-caption text-muted-foreground">关注项超过当前已读范围；未显示的任务仍需打开核对。</p>}
     <div className="flex items-center gap-2">
       <p className="flex-1 text-caption text-muted-foreground">{list.loading ? "正在核对当前列表…" : list.observedAt ? `列表读于 ${list.observedAt.toLocaleString("zh-CN")}；回到页面或窗口时自动重读。` : "列表尚未读回。"}</p>
       <IconButton compact label="重新读取列表" icon={<RefreshCw size={15} />} onClick={list.reread} />
-      {!stacked && <details className="relative">
+      {!narrow && <details className="relative">
         <summary aria-label="列设置" className="flex cursor-pointer list-none items-center gap-1.5 rounded-md px-3 py-1 text-label text-text-secondary hover:bg-field [&::-webkit-details-marker]:hidden"><Columns3 size={15} aria-hidden="true" />列设置</summary>
         <fieldset className="absolute right-0 z-10 mt-1 flex w-44 flex-col gap-1.5 rounded-lg bg-raised p-3 shadow-md">
           <legend className="mb-1 text-caption text-muted-foreground">附加列</legend>
@@ -115,23 +214,29 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
     </div>
     {list.loading && <LoadingState lines={5} label="正在读取任务" />}
     {list.firstError && <ErrorState title="任务列表读取失败" happened={list.firstError} next="可以重新读取；读取失败不代表没有任务。" action={<Button size="compact" onClick={list.reread}>重新读取</Button>} />}
-    {!list.loading && !list.firstError && rows.length > 0 && <div role="region" tabIndex={0}
-      aria-label={stacked ? "任务紧凑列表：每行是标题、进展、类型与承接" : "任务表格，可横向滚动查看六列和附加列"}
-      className="-mx-1 overflow-x-auto px-1 outline-none focus-visible:shadow-[var(--focus-ring)]" data-task-table={stacked ? "stacked" : ""}>
-      <table className={cn("w-full table-fixed text-left text-label", !stacked && "min-w-[960px]")}>
-        {stacked ? <thead className="sr-only"><tr><th scope="col">任务</th></tr></thead> : <>
-          <colgroup><col className="w-[30%]" /><col className="w-[8%]" /><col className="w-[15%]" /><col className="w-[17%]" /><col className="w-[13%]" /><col className="w-[17%]" />
-            {optionalColumns.filter(column => columns[column.id]).map(column => <col key={column.id} className="w-[14%]" />)}</colgroup>
-          <thead><tr className="border-b border-border text-caption text-muted-foreground">
-            {["任务", "工作类型", "当前进展", "承接者", "创建时间", "最近进展"].map(label => <th key={label} scope="col" className="px-2 py-2 font-medium">{label}</th>)}
-            {optionalColumns.filter(column => columns[column.id]).map(column => <th key={column.id} scope="col" className="px-2 py-2 font-medium">{column.label}</th>)}
-          </tr></thead></>}
+    {columnsOverflow && <p className="text-caption text-muted-foreground">这张表比这时的宽度宽，左右滑动可以看到全部列。</p>}
+    {!list.loading && !list.firstError && rows.length > 0 && <div role="region" tabIndex={0} ref={tableRef}
+      aria-label={narrow ? "任务紧凑列表：每行是标题、进展、类型与承接" : dropCreated ? "任务表格，五列（创建时间在任务页本身）" : "任务表格，六列和附加列"}
+      className="-mx-1 overflow-x-auto px-1 outline-none focus-visible:shadow-[var(--focus-ring)]" data-task-table={narrow ? "stacked" : dropCreated ? "medium" : "wide"}>
+      <table className="w-full table-fixed text-left text-label">
+        {narrow ? <thead className="sr-only"><tr><th scope="col">任务</th></tr></thead> : (() => {
+          const shownOptional = optionalColumns.filter(column => columns[column.id]);
+          const headers = dropCreated ? MEDIUM_HEADERS : WIDE_HEADERS;
+          const widths = columnWidths(containerWidth ?? 960, headers, shownOptional.length);
+          return <>
+            <colgroup>{widths.map((width, index) => <col key={index} style={{ width: `${width}px` }} />)}</colgroup>
+            <thead><tr className="border-b border-border text-caption text-muted-foreground">
+              {headers.map(label => <th key={label} scope="col" className="px-2 py-2 font-medium">{label}</th>)}
+              {shownOptional.map(column => <th key={column.id} scope="col" className="px-2 py-2 font-medium">{column.label}</th>)}
+            </tr></thead>
+          </>;
+        })()}
         {groups.map(group => group.tasks.length > 0 && <tbody key={group.id} data-group={group.id}>
-          {group.label && <tr><th colSpan={stacked ? 1 : 6 + optionalColumns.filter(column => columns[column.id]).length} scope="colgroup" className="px-2 pb-1.5 pt-4 text-left text-caption font-medium text-muted-foreground">
+          {group.label && <tr><th colSpan={narrow ? 1 : (dropCreated ? 5 : 6) + optionalColumns.filter(column => columns[column.id]).length} scope="colgroup" className="px-2 pb-1.5 pt-4 text-left text-caption font-medium text-muted-foreground">
             {group.label} · {group.tasks.length} 项已载入{group.note && <span className="ml-2 font-normal">{group.note}</span>}</th></tr>}
           {group.tasks.map(task => <TableRow key={task.id} task={task} list={list} projectId={projectId}
             selected={task.id === selectedId} onSelect={onSelect} linkFor={linkFor} columns={columns} owner={ownerNames[task.owner]}
-            agents={agents} attention={attention.data?.items ?? []} timing={timings[rows.indexOf(task)]} stacked={stacked} actorId={actorId} />)}
+            agents={agents} attention={attention.data?.items ?? []} timing={timings[rows.indexOf(task)]} stacked={narrow} dropCreated={dropCreated} actorId={actorId} dueOf={dueOf} />)}
         </tbody>)}
       </table>
     </div>}
@@ -146,12 +251,12 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
   </div>;
 }
 
-function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns, owner, agents, attention, timing, stacked, actorId }: {
+function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns, owner, agents, attention, timing, stacked, dropCreated, actorId, dueOf }: {
   task: Task; list: TaskListRead; projectId: string; selected: boolean; onSelect(id: string): void; linkFor(taskId: string, tab?: string): string;
   actorId?: string | undefined;
   columns: Record<OptionalColumn, boolean>; owner: { title?: string; error?: string; pending?: boolean } | undefined;
-  agents: Record<string, AgentNameState>; attention: TaskAttentionItem[];
-  timing: { data?: Awaited<ReturnType<ReturnType<typeof api>["taskTiming"]>>; error: unknown } | undefined; stacked: boolean;
+  agents: Record<string, AgentNameState>; attention: TaskAttentionItem[]; dueOf(stageId: string): string | null | undefined;
+  timing: { data?: Awaited<ReturnType<ReturnType<typeof api>["taskTiming"]>>; error: unknown } | undefined; stacked: boolean; dropCreated: boolean;
 }) {
   const status = list.statuses[task.id];
   const cognition = status?.cognition ? cognitionSummary(status) : null;
@@ -176,7 +281,11 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
   const short = key ? agents[key]?.short : undefined;
   const shortText = short ? `标识 ${short} · ` : "";
   const unassigned = !projection ? "承接尚未读回" : closed ? "无当前分派" : "待具体承接";
+  const milestone = milestoneLabel(task, projection, dueOf);
   const notes = <div className="mt-0.5 flex flex-col gap-0.5 text-caption text-muted-foreground">
+    {milestone?.kind === "stage" && <Chip tone="blue" icon={<Icon name="flag" />} className="self-start" data-task-milestone="stage" title={`里程碑：${milestone.name}${milestone.due ? `，到期日 ${milestone.due.title}` : "，没有到期日"}`}>
+      <StageLabel name={milestone.name} due={milestone.due} /></Chip>}
+    {milestone?.kind === "outside" && <span data-task-milestone="outside">{milestone.text}</span>}
     {pending && <span className="text-warning">依据待复核</span>}
     {cognition && <span>判断与接续记录 · <a className="text-primary hover:underline" href={href(projectId, "task", task.id)}>查看来源</a></span>}
     {!cognition && task.legacyDecision && <span>{legacyDecisionLabel(task.legacyDecision)}</span>}
@@ -220,7 +329,7 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
         : <><span className="text-text-secondary">{unassigned}</span>
           <span className="mt-0.5 block text-caption text-muted-foreground">{owner?.title ? `负责职责 · ${owner.title}` : owner?.error ?? "负责职责待核对"}</span></>}
     </td>
-    <td className={cell}>{projection ? <><time dateTime={projection.timing?.createdAt ?? undefined}>{timingDate(projection.timing?.createdAt)}</time><span className="block text-caption text-muted-foreground">首次任务修订</span></> : <span className="text-muted-foreground">创建时间尚未读回</span>}</td>
+    {!dropCreated && <td className={cell}>{projection ? <><time dateTime={projection.timing?.createdAt ?? undefined}>{timingDate(projection.timing?.createdAt)}</time><span className="block text-caption text-muted-foreground">首次任务修订</span></> : <span className="text-muted-foreground">创建时间尚未读回</span>}</td>}
     <td className={cell}><span className={progress.missing ? "text-muted-foreground" : "text-foreground"}>{progress.name}</span><span className="block text-caption text-muted-foreground">{progress.time || progress.source}</span></td>
     {columns.responsibility && <td className={cell}>{owner?.title ? <a className="text-primary hover:underline" href={href(projectId, "roles")}>{owner.title}</a> : <span className="text-muted-foreground">{owner?.error ?? "职责尚未读回"}</span>}</td>}
     {columns.nextAction && <td className={cell} data-next-cell="">{next}</td>}

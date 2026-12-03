@@ -137,8 +137,9 @@ test("task list sort survives opening, Back and reload; documents open beside th
   assert.equal(await selectedAgent.getByRole("button", { name: "绑定智能体" }).isDisabled(), false);
 
   // Sort by priority: written to the address, scoped to all open tasks, and kept across open → Back → reload.
+  await rail.getByRole("button", { name: "筛选与排序", exact: true }).click(); // the sort opens from the rail's tools row
   await page.getByLabel("任务排序").selectOption("priority");
-  await rail.getByText(/按优先级排序作用于全部未完成的 2 项/).waitFor();
+  await rail.getByText(/按优先级排序作用于全部未关闭的 2 项/).waitFor();
   assert.deepEqual(await railTitles(), ["乙：待办的任务", "甲：进行中的任务"]);
   assert.match(page.url(), /\/work\?.*sort=priority/);
   await rail.getByRole("link", { name: /甲：进行中的任务/ }).click();
@@ -175,7 +176,8 @@ test("task list sort survives opening, Back and reload; documents open beside th
   assert.equal(await panel.getByRole("link", { name: "在中间打开" }).getAttribute("href"), `/p/${projectId}/documents/${docMap}`);
   assert.match(page.url(), new RegExp(`/tasks/${taskA}`), "opening a document does not leave the task");
   await panel.getByRole("tab", { name: "信息" }).click();
-  await facts.getByRole("button", { name: /对账规则.*任务固定旧版 · 文档已有新版/ }).click();
+  // The row's detail ("任务固定旧版 · 文档已有新版") moved to its hover title (design drawing WorkE: one line, a trailing word).
+  await facts.getByRole("button", { name: /对账规则/ }).click();
   await panel.getByText("旧版规则正文。").waitFor();
   await panel.getByText(/文档已有新版；任务仍按这一版/).waitFor();
   assert.equal(await page.getByRole("heading", { level: 1, name: "甲：进行中的任务" }).isVisible(), true);

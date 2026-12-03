@@ -37,8 +37,19 @@ export const docs = {
     body: "# 窄屏下内层栏遮住正文\n\n390 宽度下打开内层栏后，关闭按钮不明显。" },
   discussion: { id: id(113), rev: id(114), title: "验收排队怎样分担", kind: "discussion", status: "draft",
     body: "# 验收排队怎样分担\n\n两种做法：增加一位常驻验收，或让设计走查分担界面验收。" },
-  brief: { id: id(117), rev: id(118), title: "每日简报 2026-11-20", kind: "brief", status: "published",
-    body: "# 每日简报 2026-11-20\n\n昨天两项任务通过验收，一项被阻塞。" },
+  // The briefs carry their day in the title, as the organisation writes them; the newest is the day of the fixture's clock (common.mjs NOW).
+  brief: { id: id(117), rev: id(118), title: "每日简报 2026-11-10", kind: "brief", status: "published",
+    body: ["# 每日简报 2026-11-10", "", "## 一、只有你能做的事",
+      "- **待你验收：右栏信息核对。** 功能开发昨晚交付，按任务的验收范围走一遍即可。",
+      "- 团队试用的时间要不要顺延到 12-09 之后（已挂 2 天）", "- 模型服务额度：这周用量比上周高三成，要不要调高每日上限", "",
+      "## 二、昨天：交付与决定", "- 两项任务通过验收：任务列表与筛选、智能体返回入口", "- 一项被阻塞：导航图标对齐，等设计走查的结论",
+      "- 定了 1 件：验收排队由设计走查分担界面验收", "",
+      "## 三、队伍与用量", "- 排着 3 个待办、4 个进行中", "- 昨天用量 12.40 美元，功能开发占七成", "",
+      "## 四、里程碑", "- “首个可用版本”还有 22 天，名下 5 项未关闭"].join("\n") },
+  briefYesterday: { id: id(131), rev: id(132), title: "每日简报 2026-11-09", kind: "brief", status: "published",
+    body: "# 每日简报 2026-11-09\n\n## 一、只有你能做的事\n- 没有新的事项\n\n## 二、昨天：交付与决定\n- 右栏信息核对开始实现\n- 试用反馈汇总写完" },
+  briefEarlier: { id: id(133), rev: id(134), title: "每日简报 2026-11-07", kind: "brief", status: "published",
+    body: "# 每日简报 2026-11-07\n\n本周三个职责都按时交付，验收排队偏长。" },
   html: { id: id(115), rev: id(116), title: "首轮试用报告", kind: "report", status: "published", html: [
     "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>首轮试用报告</title><style>",
     "body{font-family:system-ui,sans-serif;margin:0;padding:32px 40px;color:#1f2a2e;line-height:1.7}h1{font-size:26px;margin:0 0 8px}",
@@ -165,9 +176,13 @@ export function taskRecord(t) {
 }
 
 export const stages = {
-  s1: { id: id(700), goal: "g1", deliverable: "新版任务与文档页", state: "active", version: 2 },
+  // `shortName` and `dueOn` are the milestone's registered short name and due date: the stage projection and the work index both give these, so a
+  // task's chip, the table on 今天 and the task page's milestone card name the same milestone the same way.
+  s1: { id: id(700), goal: "g1", deliverable: "新版任务与文档页", state: "active", version: 2, shortName: "首个可用版本", dueOn: "2026-12-02" },
   s2: { id: id(701), goal: "g1", deliverable: "试用反馈", state: "reviewed", version: 3 },
-  s3: { id: id(702), goal: "g2", deliverable: "对外说明初稿", state: "proposed", version: 1 },
+  s3: { id: id(702), goal: "g2", deliverable: "对外说明初稿", state: "proposed", version: 1, shortName: "团队试用", dueOn: "2026-12-09" },
+  // Accepted, and no Task works towards it: the 里程碑 table says 没人在推 (step 4).
+  s4: { id: id(703), goal: "g1", deliverable: "分工按负载收紧", state: "active", version: 1, shortName: "分工按负载收紧", dueOn: "2026-12-07" },
 };
 export const goals = {
   g1: { id: id(710), outcome: "让试用团队每天用上新版工作台" },
@@ -191,7 +206,7 @@ export function projection(t) {
       useRequired: true, observationResult: null, observationActorId: null, observationKind: null } : null,
     pendingImpactCount: t.impact ? 1 : 0, queueHold: null,
     goal: stage ? { goalId: goals[stage.goal].id, outcome: goals[stage.goal].outcome } : null,
-    stage: stage ? { stageId: stage.id, deliverable: stage.deliverable, shortName: stage.deliverable.split("\n")[0].slice(0, 12), dueOn: null } : null,
+    stage: stage ? { stageId: stage.id, deliverable: stage.deliverable, shortName: stage.shortName ?? stage.deliverable.split("\n")[0].slice(0, 12), dueOn: stage.dueOn ?? null } : null,
     stageOwnership: stage ? { state: "stage", reason: null } : t.noStage ? { state: "none", reason: "不属于阶段（日程例行）" } : { state: "unassigned", reason: null },
     plan: t.priority || t.due !== undefined ? { plannedStartAt: null, dueAt: t.due !== undefined ? later(t.due) : null, priority: t.priority ?? null } : null,
     dependencies: t.dependsOn ? [{ taskId: tasks[`t${t.dependsOn}`].id, title: tasks[`t${t.dependsOn}`].title, state: "in_progress",
@@ -307,7 +322,9 @@ export function stageProjection() {
   const s2 = entry("s2", { inMainTable: false, status: "partially_achieved", statusLabel: "部分达成", tasks: { inProgress: 0, blocked: 0, notStarted: 0, closed: 1, total: 1 },
     latestReview: { id: id(720), adopted: "每天打开工作台的人变多", rejected: "提醒能代替使用", gap: "缺少周末数据", nextChoice: "stop", createdAt: ago(60 * 30) } });
   const s3 = entry("s3", { shortName: "团队试用", dueOn: "2026-12-09", checkMethod: "接入第二个项目并跑通第一个任务。", status: "not_accepted", statusLabel: "未接受" });
-  return { asOf: ago(0), today: "2026-11-23", timeZone: "UTC", stages: [s1, s2, s3], tasksNoStage: { unowned: 1, declared: 1 }, currentStageId: s1.id, currentNote: null };
+  const s4 = entry("s4", { shortName: "分工按负载收紧", dueOn: "2026-12-07", checkMethod: "接不到活的智能体关掉，连续三天空等的职责重新分配；由验收者写结论。",
+    ladderKeys: ["M1"], status: "accepted_no_tasks", statusLabel: "已接受还没有任务" });
+  return { asOf: ago(0), today: "2026-11-23", timeZone: "UTC", stages: [s1, s2, s3, s4], tasksNoStage: { unowned: 1, declared: 1 }, currentStageId: s1.id, currentNote: null };
 }
 export const ladder = () => ({ available: true, source: { commit: "0000000000000000000000000000000000000000" }, levels: [
   { key: "M0", name: "最小闭环", status: "已完成：任务、交付、验收各有记录", evidenceStages: [] },

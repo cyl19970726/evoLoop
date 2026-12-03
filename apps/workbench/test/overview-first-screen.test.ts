@@ -1,9 +1,9 @@
-// The words and rules behind the overview's first screen (src/features/overview/overviewFirstScreen.ts): who is stalled, the one organisation line,
-// "还有 K 项", the result words, and which document is the latest 复盘.
+// The words and rules of the lower blocks of 今天 (src/features/overview/overviewFirstScreen.ts): who is stalled, the one organisation line, the result
+// words, and which document is the latest 复盘. The kinds of 等你处理的 and the briefs are in today-presentation.test.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { daysSince, feedbackCandidates, latestFeedbackAt, latestReview, longestStall, moreText, organisationText, outcomeText, priorityLimit, priorityTitle, stalledTasks } from "../src/features/overview/overviewFirstScreen.ts";
+import { daysSince, feedbackCandidates, latestFeedbackAt, latestReview, longestStall, organisationText, outcomeWho, stalledTasks } from "../src/features/overview/overviewFirstScreen.ts";
 
 const now = Date.parse("2026-11-23T08:00:00Z");
 const ago = (days: number) => new Date(now - days * 86_400_000 - 1000).toISOString();
@@ -38,18 +38,11 @@ test("the organisation line uses the index counts, names the longest wait only w
   assert.equal(organisationText(undefined, null), "组织自己在处理：这一项读不到");
 });
 
-test("the title counts the rows, never a number when it could not be counted; more rows than three say how many are left", () => {
-  assert.equal(priorityTitle(5), "要你决定或处理的 · 5");
-  assert.equal(priorityTitle(null), "要你决定或处理的");
-  assert.equal(moreText(5), "还有 2 项");
-  assert.equal(moreText(priorityLimit), null);
-  assert.equal(moreText(0), null);
-});
-
 test("a use result names whose and what", () => {
-  assert.equal(outcomeText("任务甲", "human", "zhang", "used"), "任务甲 · 真人 zhang 已使用");
-  assert.equal(outcomeText("任务乙", "agent", "acceptance-agent", "failed"), "任务乙 · 智能体 acceptance-agent 使用失败");
-  assert.equal(outcomeText("任务丙", "agent", "a", "notUsed"), "任务丙 · 智能体 a 未使用");
+  assert.equal(outcomeWho("human", "zhang", "used"), "真人 zhang 已使用");
+  assert.equal(outcomeWho("agent", "acceptance-agent", "failed"), "智能体 acceptance-agent 使用失败");
+  assert.equal(outcomeWho("agent", "a", "notUsed"), "智能体 a 未使用");
+  assert.equal(outcomeWho("agent", "a", "something-new"), "智能体 a 结果未读到", "a result this page does not know is said as unread, never as a use");
 });
 
 test("the latest 复盘 is the one that observed to the latest day, else the one changed last", () => {

@@ -205,7 +205,9 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   assert.equal(await rightPane.getByText("甲任务的固定正文。").count(), 0);
   const taskBFacts = rightPane.locator(`[data-task-facts="${taskB}"]`);
   await taskBFacts.getByText("状态与对账阶段").waitFor();
-  assert.equal(await rightPane.getByRole("tab", { name: "信息" }).getAttribute("aria-selected"), "true", "B starts at its own information");
+  // A's closed tab leaves no other tab open, so the head goes back to its quiet row (信息 as plain text, not a tab) rather than a one-tab strip.
+  assert.equal(await rightPane.locator('[role="tablist"]').count(), 0, "no tabs left open once A's object is gone");
+  assert.equal(await rightPane.getByText("信息", { exact: true }).isVisible(), true, "B starts at its own information");
   await shoot("task-switch-clears-old-right-pane-1440");
   await taskBFacts.getByRole("link", { name: "进入对话" }).click();
   await page.getByRole("heading", { name: agentTitle }).waitFor();
@@ -214,7 +216,7 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   assert.equal(await rightPane.getByRole("tab", { name: "主正文" }).count(), 0, "the return does not resurrect A's object");
   assert.equal(await rightPane.getByText("甲任务的固定正文。").count(), 0);
   await taskBFacts.waitFor();
-  assert.equal(await rightPane.getByRole("tab", { name: "信息" }).getAttribute("aria-selected"), "true");
+  assert.equal(await rightPane.locator('[role="tablist"]').count(), 0, "still no tabs: A's object did not come back");
 
   // 4. The task table's right column → agent → back to the table with the same row.
   const table = `/p/${projectId}/work?state=all&selected=${taskA}`;
@@ -246,6 +248,8 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   await page.getByRole("button", { name: "进入", exact: true }).click();
   await page.getByRole("heading", { name: "统筹安排" }).waitFor();
   const board = page.getByRole("list", { name: "各智能体的安排" });
+  // A business row is one line (the drawing's); what an agent holds, the stale assignment among it, is in the row's detail: open them all.
+  await page.locator("[data-expand-all]").click();
   const staleLine = board.locator("[data-stale-assignment]");
   await staleLine.waitFor({ timeout: 8000 }).catch(() => fail("stale assignment not marked on the board"));
   assert.match(await staleLine.innerText(), new RegExp(`${titleB}[\\s\\S]*分派是按旧版任务做的 · 要重新指定`));
@@ -254,9 +258,11 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   assert.match(await board.locator("li", { hasText: titleD }).last().innerText(), /待验收/, "a delivered task waiting for acceptance is not stale");
   const risks = page.getByRole("region", { name: "冲突与风险" });
   await risks.getByRole("link", { name: `「${titleB}」的分派是按旧版任务做的，要重新指定` }).waitFor();
-  assert.match(await page.getByLabel("概况").innerText(), /1\s*个冲突与风险/);
+  // The count is beside the right column's heading (the 概况 cards are the state and today's use, as drawn).
+  assert.match(await risks.locator("h2").innerText(), /冲突与风险\s*1$/);
   await shoot("arrangement-stale-1440");
-  await board.getByRole("link", { name: titleA }).click();
+  // The row's 正在做 line (the open detail lists the same task again).
+  await board.getByRole("link", { name: titleA }).first().click();
   await page.getByRole("heading", { level: 1, name: titleA }).waitFor();
   const backToBoard = returnLink("返回统筹安排");
   await backToBoard.waitFor({ timeout: 5000 }).catch(() => fail("task from 统筹安排 has no way back"));
@@ -281,7 +287,12 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
       ["arrangement-stale", `/p/${projectId}/arrangement`, null]] as const) {
       await page.evaluate(next => { history.pushState(null, "", next); dispatchEvent(new PopStateEvent("popstate")); }, path);
       if (label) await returnLink(label).waitFor({ timeout: 8000 }).catch(() => fail(`${name} at ${width}`));
-      else await page.locator("[data-stale-assignment]").waitFor();
+      else {
+        // The stale assignment is in a row's detail: open the rows when they are folded.
+        await page.locator("[data-agent-row]").first().waitFor();
+        if (await page.locator("[data-expand-all]").getAttribute("aria-pressed") !== "true") await page.locator("[data-expand-all]").click();
+        await page.locator("[data-stale-assignment]").waitFor();
+      }
       // The way back sits at the top of the page: show it (a cached page comes back at its old scroll position).
       await page.waitForTimeout(300);
       await page.evaluate(() => window.scrollTo(0, 0));

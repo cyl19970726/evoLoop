@@ -1,10 +1,13 @@
 // Opt-in built-app regression (build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE): two Sessions of one
-// business Role that nobody named — one on Claude, one on Codex — both sit under 业务智能体, not 待归类, and the list says
+// business Role that nobody named — one on Claude, one on Codex — both sit under 业务层, not 待归类, and the list says
 // which is which and what each runs on. The directory read is replaced; everything else is the screenshot fixture.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+
+// The browser to drive: the same variable as every other browser test (none downloads a browser).
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const dist = resolve(import.meta.dirname, "../dist");
@@ -15,7 +18,7 @@ test("bound Sessions of one Role are business agents, told apart by runtime and 
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
   const { projectId, token } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
-  const browser = await chromium.launch({ headless: true }); t.after(() => browser.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const stamp = new Date().toISOString();
   const unavailable = { available: false, reason: "未开放" };
   const role = { id: "30000009-0000-4000-8000-000000000001", title: "功能开发", state: "active", roleClass: "business", templateKey: "functional-development", responsibility: "实现" };
@@ -38,7 +41,7 @@ test("bound Sessions of one Role are business agents, told apart by runtime and 
   await page.getByLabel("访问令牌").fill(token);
   await page.getByRole("button", { name: "进入", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "智能体目录" }).or(page.locator("section[aria-label='智能体目录']")).first();
-  await nav.getByText("业务智能体 · 3", { exact: true }).waitFor();
+  await nav.getByText("业务层", { exact: true }).waitFor();
   const text = await nav.innerText();
   assert.equal(await nav.getByText(/^待归类/).count(), 0, "nothing is filed under 待归类");
   assert.equal((text.match(/功能开发 · Claude/g) ?? []).length, 2, "the two Claude agents read alike by name …");

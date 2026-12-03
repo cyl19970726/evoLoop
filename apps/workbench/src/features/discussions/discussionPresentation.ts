@@ -61,7 +61,7 @@ export const discussionHref = (projectId: string, id?: string) =>
 export const prepareHref = (projectId: string) => `/p/${encodeURIComponent(projectId)}/discussions?new=1`;
 
 export type TargetKind = DiscussionTarget["kind"];
-export const targetKindLabel: Record<TargetKind, string> = { task: "任务", stage: "阶段", role: "职责", document: "文档" };
+export const targetKindLabel: Record<TargetKind, string> = { task: "任务", stage: "里程碑", role: "职责", document: "文档" };
 
 export const targetStatusTag: Record<AllocationTargetStatus, { label: string; tone: StatusTone }> = {
   current: { label: "当前修订", tone: "idle" },
@@ -85,7 +85,7 @@ export function acceptanceGapSentence(gap: AllocationTaskAcceptanceGap | null | 
 
 export const sourceKindLabel: Record<ObservationSource["kind"], string> = {
   session: "智能体", "host-link": "外部连接", role: "职责", task: "任务", run: "运行", queue: "队列", discussion: "讨论", document: "文档",
-  stage: "阶段", delivery: "交付", "consumer-observation": "使用记录", message: "消息", "session-profile": "智能体资料", "task-assignment": "任务分派",
+  stage: "里程碑", delivery: "交付", "consumer-observation": "使用记录", message: "消息", "session-profile": "智能体资料", "task-assignment": "任务分派",
 };
 
 const limitationTexts: Record<string, string> = {

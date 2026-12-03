@@ -9,7 +9,7 @@ export const isFullId = (text: string) => fullId.test(text);
 /** What the address names that is not a full id: the object kind, the text written, and the address once the full id is known. */
 export interface ShortAddress { kind: Exclude<JumpObjectKind, "delivery">; text: string; withId(id: string): string }
 
-const kindLabels: Record<Exclude<JumpObjectKind, "delivery">, string> = { task: "任务", document: "文档", session: "智能体", stage: "阶段", schedule: "日程" };
+const kindLabels: Record<Exclude<JumpObjectKind, "delivery">, string> = { task: "任务", document: "文档", session: "智能体", stage: "里程碑", schedule: "日程" };
 export const jumpKindLabel = (kind: JumpObjectKind) => kind === "delivery" ? "交付" : kindLabels[kind];
 /** Where each kind is listed, for 回到列表. */
 export const kindListSection = { task: "work", document: "documents", session: "sessions", stage: "journey", schedule: "schedules" } as const;

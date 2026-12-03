@@ -97,6 +97,9 @@ for (const scenario of ["visible", "failure", "closed", "mine"] as const) test({
   const main = page.getByRole("main");
   const filterState = async (value: string) => {
     await page.getByRole("button", { name: "打开项目导航" }).click();
+    // The state select opens from the rail's tools row (it is already in sight while a state other than the default is chosen).
+    const more = page.getByRole("button", { name: "筛选与排序", exact: true });
+    if (await more.count()) await more.click();
     await page.getByLabel("任务状态筛选").selectOption(value);
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "detached" });
@@ -112,7 +115,7 @@ for (const scenario of ["visible", "failure", "closed", "mine"] as const) test({
     assert.deepEqual(errors, []); return;
   }
   if (onlyClosed) {
-    await main.getByText("没有未完成的任务", { exact: true }).waitFor({ timeout: 5000 });
+    await main.getByText("没有未关闭的任务", { exact: true }).waitFor({ timeout: 5000 });
     assert.deepEqual(cursors, ["first"], "the open list is read from the index, not by paging closed Tasks");
     assert.equal(await main.getByText("还没有任务", { exact: true }).count(), 0);
     await filterState("all");
@@ -129,11 +132,11 @@ for (const scenario of ["visible", "failure", "closed", "mine"] as const) test({
   await page.waitForTimeout(300);
   if (visibleScenario) {
     // The old assertion (“stop automatic continuation once a match is visible”) guarded a list that had to page through
-    // closed Tasks to find open ones. The 未完成 list is now read whole from the open-work index, so it never continues
+    // closed Tasks to find open ones. The 未关闭 list is now read whole from the open-work index, so it never continues
     // through Task pages at all: the replacement asserts exactly that, and that the footer says the list is complete.
     assert.deepEqual(cursors, ["first"], "the open list needs no Task page beyond the first");
     await main.getByRole("row").filter({ hasText: future.title }).waitFor();
-    await main.getByText("未完成 2 项，已全部列出", { exact: true }).waitFor();
+    await main.getByText("未关闭 2 项，已全部列出", { exact: true }).waitFor();
     assert.equal(await main.getByRole("button", { name: "加载更多", exact: true }).count(), 0);
     await filterState("todo");
     assert.match(page.url(), /[?&]state=todo/, "the filter is written into the address");

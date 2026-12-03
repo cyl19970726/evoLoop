@@ -4,14 +4,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import type { RoleRecord } from "@evoloop/contracts/roles";
-import { Button, EmptyState, ListRow, LoadingState, Notice, cn } from "@evoloop/ui";
+import { Button, Chip, EmptyState, Icon, IconTile, LoadingState, Notice, cn } from "@evoloop/ui";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
+import { trialElapsed, trialSpan, trialStanding, trialStandingText, useDuties } from "../../shared/duties";
 import { currentPath, onNavigate } from "../../shared/navigation";
 import { readReturn } from "../../shared/returnLink";
 import { ContextPanelContent } from "../../shared/ui/ContextPanel";
 import { ContextRailContent } from "../../shared/ui/ContextRail";
 import { FactList, PageSection, PanelSection, mutedText } from "../../shared/ui/PageParts";
 import { ReturnLink } from "../../shared/ui/ReturnLink";
+import { TrialBar } from "../../shared/ui/TrialBar";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
 import { href } from "../../shared/ui/shared";
 import { RoleDetail, RoleTrialFacts } from "./RoleDetail";
@@ -60,6 +62,18 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
     return () => cancelAnimationFrame(frame);
   }, [selected?.id, tick]);
   const roleLink = (role: RoleRecord) => `${href(projectId, "roles")}?role=${encodeURIComponent(role.id)}`;
+  // Each duty in its own colour (the same one its agents carry in the team space), and where its trial stands as a chip: 待回看 in stripes once the
+  // review date has passed. A proposed or closed duty says its own state instead.
+  const duties = useDuties(projectId);
+  const now = Date.now();
+  const tile = (role: RoleRecord, size: 28 | 32) => <IconTile icon={<Icon name="id-card" size={size === 28 ? 16 : 18} />} tone={duties.toneOf(role.id) ?? "idle"} size={size} />;
+  const standingChip = (role: RoleRecord) => {
+    const standing = trialStanding(role, now);
+    return standing === "due" ? <Chip overdue data-role-trial="due">{trialStandingText.due}</Chip>
+      : standing === "other" ? <Chip tone="idle" data-role-trial="other">{roleStateText[role.state]}</Chip>
+        : <Chip tone={standing === "active" ? "ink" : "idle"} data-role-trial={standing}>{trialStandingText[standing]}</Chip>;
+  };
+  const selectedSpan = selected ? trialSpan(selected, now) : null;
   const showProposal = proposing || !list.loading && !list.error && roles.length === 0;
   return <div data-ui="" className="team-roles mx-auto flex w-full max-w-[980px] flex-col gap-6 px-4 py-5 compact:px-8 compact:py-7" ref={detailRef}>
     {returnTo && <div className="flex flex-wrap items-center gap-2"><ReturnLink projectId={projectId} href={returnTo.href} place={returnTo.place} label={returnTo.label} /></div>}
@@ -72,9 +86,10 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
         {groups.map(group => <div key={group.key} className="flex flex-col gap-0.5">
           <span className="px-3 pb-1 pt-3 text-caption text-muted-foreground">{group.label} · {group.items.length}</span>
           {group.items.map(item => <a key={item.id} href={roleLink(item)} aria-current={target === item.id ? "page" : undefined}
-            className={cn("selected-mark flex flex-col rounded-lg px-3 py-1.5 outline-none focus-visible:shadow-[var(--focus-ring)]", target === item.id ? "bg-accent hover:bg-accent" : "hover:bg-selected")}>
-            <span className="truncate text-small text-foreground">{item.proposal.title}</span>
-            <span className="truncate text-caption text-muted-foreground">{roleStateText[item.state]}</span>
+            className={cn("selected-mark flex min-h-[44px] items-center gap-2.5 rounded-lg px-2 py-1.5 outline-none focus-visible:shadow-[var(--focus-ring)]", target === item.id ? "bg-accent hover:bg-accent" : "hover:bg-selected")}>
+            {tile(item, 28)}
+            <span className={cn("min-w-0 flex-1 truncate text-small text-foreground", target === item.id && "font-semibold")} title={item.proposal.title}>{item.proposal.title}</span>
+            {standingChip(item)}
           </a>)}
         </div>)}
         {list.more && <span className="px-3 py-2 text-caption text-muted-foreground">已列出 {roles.length} 项；更多职责在“全部职责”页底继续加载。</span>}
@@ -108,8 +123,15 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
           {!list.loading && !list.error && roles.length === 0 && <EmptyState title="还没有职责提案" reason="本项目不会自动创建常设职责。提出有证据的试行后，审阅接受才开始试行。" />}
           {groups.map(group => <div key={group.key} className="flex flex-col gap-1">
             <h3 className={cn(mutedText, "px-3")}>{group.label} · {group.items.length}</h3>
-            <ul aria-label={group.label} className="flex flex-col">{group.items.map(role => <li key={role.id}>
-              <ListRow href={roleLink(role)} title={role.proposal.title} meta={`${roleClassText(role.proposal)} · ${roleStateText[role.state]} · 回看 ${new Date(role.reviewAtUtc).toLocaleDateString("zh-CN")}`} />
+            <ul aria-label={group.label} className="m-0 flex list-none flex-col p-0">{group.items.map(role => <li key={role.id} className="border-t border-border first:border-t-0">
+              <a href={roleLink(role)} className="flex min-h-[54px] items-center gap-3 rounded-lg px-3 py-2 outline-none hover:bg-selected focus-visible:shadow-[var(--focus-ring)]" data-role-row={role.id}>
+                {tile(role, 32)}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-semibold text-foreground" title={role.proposal.title}>{role.proposal.title}</span>
+                  <span className={cn(mutedText, "truncate")}>{roleClassText(role.proposal)} · {roleStateText[role.state]} · 回看 <span className="font-numeric tabular-nums">{new Date(role.reviewAtUtc).toLocaleDateString("zh-CN")}</span></span>
+                </span>
+                {standingChip(role)}
+              </a>
             </li>)}</ul>
           </div>)}
           {list.more && !list.loading && <Button variant="ghost" className="w-fit" disabled={list.loadingMore} onClick={list.loadMore}>{list.loadingMore ? "继续读取中…" : list.moreError ? "重新加载下一页" : "加载更多职责"}</Button>}
@@ -118,7 +140,11 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
     <ContextPanelContent>
       <div className="flex flex-col gap-4">
         {selected ? <>
-          <PanelSection title="试行与回看"><RoleTrialFacts projectId={context.projectId} role={selected} roleTitle={roleTitle} /></PanelSection>
+          <PanelSection title="试行与回看">
+            {selectedSpan && <TrialBar span={selectedSpan} elapsed={selectedSpan.overdueDays ? null : trialElapsed(selected, now)} className="pb-1" />}
+            {selectedSpan && selectedSpan.overdueDays > 0 && <p className="m-0 flex items-center gap-1.5 text-small font-semibold text-warning" data-role-overdue=""><Icon name="warning" size={16} />回看日已过 {selectedSpan.overdueDays} 天，还没有回看记录</p>}
+            <RoleTrialFacts projectId={context.projectId} role={selected} roleTitle={roleTitle} />
+          </PanelSection>
           <SectionBoundary label="运行时与 skill"><RoleRuntime key={selected.id} context={context} roleId={selected.id} /></SectionBoundary>
         </> : <PanelSection title="职责概况">
           {list.observedAt ? <FactList rows={[

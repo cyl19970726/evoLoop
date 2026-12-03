@@ -156,9 +156,10 @@ test("Task list resolves only displayed Role owners and rejects stale or failed 
   assert.match(await main.getByRole("row").filter({hasText:"未知职责"}).innerText(),/未找到已登记职责|负责职责待核对/);
   const initialReads:string[]=await (await fetch(`${base}/__fixture/reads`)).json();
   assert.equal(initialReads.includes("acceptance-owner"),false);
-  // 未完成 lists every open task from the index, so the off-page task's Role is displayed (and read) from the start.
+  // 未关闭 lists every open task from the index, so the off-page task's Role is displayed (and read) from the start.
   assert.equal(initialReads.includes(offPageRole),true);
   // Search lives in the inner rail; the table follows it.
+  await page.getByRole("button",{name:"搜索",exact:true}).click(); // the search field opens from the rail's tools row
   const search=page.getByRole("searchbox",{name:"搜索任务"});
   await search.fill("跨页任务");
   await main.getByRole("row").filter({hasText:"跨页任务"}).getByText("跨页职责",{exact:false}).waitFor();
@@ -201,8 +202,8 @@ test("Task list resolves only displayed Role owners and rejects stale or failed 
   await page.locator("[data-shell=frame][data-rail=shown]").waitFor();
   await panel.waitFor();
   assert.equal(await row.locator("[data-owner-cell]").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
-  assert.equal(await main.locator("[data-task-table]").evaluate(el=>el.scrollWidth>el.clientWidth),true,
-    "six-column task table scrolls independently");
+  assert.equal(await main.locator("[data-task-table]").evaluate(el=>el.scrollWidth<=el.clientWidth),true,
+    "six-column task table fits beside the facts panel without needing its own scroll");
   const mainBox=await main.boundingBox();
   const panelBox=await panel.boundingBox();
   assert.ok(mainBox && panelBox && panelBox.x>=mainBox.x+mainBox.width-1,"desktop facts stay to the right");

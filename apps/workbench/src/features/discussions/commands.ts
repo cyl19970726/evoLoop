@@ -41,7 +41,7 @@ export function discussionPreparePayload(choices: PrepareChoices, values: Prepar
   const task = values.taskId ? choices.tasks.find(item => item.id === values.taskId) : undefined;
   const documents = values.documentIds.map(id => choices.documents.find(item => item.id === id));
   if (!goal || (values.stageId && (!stage || stage.goalId !== goal.id)) || (values.taskId && !task) || documents.some(item => !item?.adoptedRevisionId))
-    throw new Error("所选目标、阶段、任务或文档已不在读回的清单里，请重新选择。");
+    throw new Error("所选目标、里程碑、任务或文档已不在读回的清单里，请重新选择。");
   if (values.targetSessionRef.trim() && !safeSessionReference(values.targetSessionRef, projectId))
     throw new Error("智能体引用只接受本项目页面、http(s) 地址或固定 codex://threads/<ID>。");
   const options = optionLines(values.options);

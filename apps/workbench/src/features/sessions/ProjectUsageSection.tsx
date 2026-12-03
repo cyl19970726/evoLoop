@@ -4,7 +4,7 @@
 // project is close to or at its limit. A missing count is 未知 and a missing cost 未报告, never 0.
 import { useEffect, useRef } from "react";
 import type { UsageOverview } from "@evoloop/contracts";
-import { Notice, StatusTag } from "@evoloop/ui";
+import { Notice, StatusTag, cardSurface, cn } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import { mutedText } from "../../shared/ui/PageParts";
 import { date } from "../../shared/ui/shared";
@@ -33,7 +33,8 @@ export function ProjectUsageView({ usage, error = null, stale = false }: { usage
   // Today counts as recorded only when the service lists a ledger row for it; without a usable today, as before.
   const gauge = usage ? projectBudgetGauge(usage.budget, today ? usage.daily.some(day => day.day === today) : null) : null;
   const days = usage ? recentProjectDays(usage.daily, today) : [];
-  return <div className="flex min-w-0 flex-col gap-3 rounded-xl bg-raised px-4 py-3 border border-border">
+  // The shared card (14px, as the other cards of 统筹安排).
+  return <div className={cn(cardSurface, "flex min-w-0 flex-col gap-3 px-4 py-3")}>
       {error ? <Notice tone="error">项目用量暂不可读取：{error}。每日上限和近几天用量暂时无法判断。</Notice>
         : !usage || !gauge ? <p role="status" className={mutedText}>正在读取项目用量…</p>
           : <>

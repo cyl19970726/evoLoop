@@ -36,18 +36,20 @@ test("overview shows scoped queue evidence, preserves stale read and refreshes o
   const { chromium } = (await import(pathToFileURL(playwrightModule!).href)).default;
   let mode: "normal" | "empty" | "fail" | "crowded" | "released" = "normal";
   let taskMode: "none" | "active" | "later" | "logical" | "truncated" | "pagefail" = "none";
-  let reads = 0, roleReads = 0, holdB = false, releaseB: (()=>void) | null = null;
+  let reads = 0, roleReads = 0, holdB = false; const rolesRead: string[] = []; let releaseB: (()=>void) | null = null;
   const server = createServer(async (req,res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     if (url.pathname === "/__fixture/mode") { mode = url.searchParams.get("value") as typeof mode; res.end("ok"); return; }
     if (url.pathname === "/__fixture/task-mode") { taskMode = url.searchParams.get("value") as typeof taskMode; res.end("ok"); return; }
     if (url.pathname === "/__fixture/reads") { res.end(String(reads)); return; }
     if (url.pathname === "/__fixture/role-reads") { res.end(String(roleReads)); return; }
+    if (url.pathname === "/__fixture/roles-read") { res.end(JSON.stringify(rolesRead)); return; }
     if (url.pathname === "/__fixture/hold-b") { holdB = true; res.end("ok"); return; }
     if (url.pathname === "/__fixture/release-b") { releaseB?.(); res.end("ok"); return; }
     if (url.pathname.startsWith("/api/")) {
       const projectId = url.pathname.includes(`/projects/${b}`) ? b : a;
       const base = `/api/projects/${projectId}`;
+      if (url.pathname.startsWith(`${base}/roles/`)) rolesRead.push(decodeURIComponent(url.pathname.slice(`${base}/roles/`.length)));
       let value:unknown = {items:[],nextCursor:null}, status=200;
       if (url.pathname === "/api/session") value={principal:{actorId:"reader",projectIds:[a,b],permissions:[]},capabilities:{}};
       else if (url.pathname === base) value={id:projectId,title:projectId === a ? "项目甲" : "项目乙",createdAt:stamp};
@@ -103,6 +105,8 @@ test("overview shows scoped queue evidence, preserves stale read and refreshes o
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button",{name:"进入",exact:true}).click();
   await page.locator("#workspace-main:focus").waitFor();
+  // The overview's address opens 今天, whose right column starts closed: the queue and scheduled work are read there once it is opened (kept open).
+  await page.getByRole("button",{name:"展开右栏",exact:true}).click();
   await page.getByText(/摘要读取失败：队列暂不可读/).waitFor({timeout:5000}).catch(async()=>assert.fail(`First overview read: ${await page.locator("body").innerText()} ${errors.join(" | ")}`));
   assert.match(await page.locator("body").innerText(),/尚未读回项目摘要/);
   assert.equal(await page.getByText("已读队列范围内没有确认的领取占用。").count(),0);
@@ -116,7 +120,8 @@ test("overview shows scoped queue evidence, preserves stale read and refreshes o
   if (shots) await page.screenshot({path:`${shots}/overview-1440.png`});
   await page.setViewportSize({width:390,height:844});
   if (shots) await page.screenshot({path:`${shots}/overview-390.png`,fullPage:true});
-  assert.equal(await page.getByRole("heading",{name:"项目总览",exact:true}).locator("..").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+  // On a phone the top bar carries the day; the page's own title line is for a screen reader (overview.md 标题行), so it has no box to overflow.
+  assert.ok((await page.locator(".project-overview > header").boundingBox())!.width<=1);
   assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"),true,"the overview fits 390px");
   await page.setViewportSize({width:1440,height:900});
   assert.equal(errors.length,0,errors.join(" | "));
@@ -168,11 +173,12 @@ test("overview shows scoped queue evidence, preserves stale read and refreshes o
   assert.match(await activeSection.innerText(),/已读 2 页/);
   await fetch(`${base}/__fixture/mode?value=empty`);
   await fetch(`${base}/__fixture/task-mode?value=logical`);
-  const rolesBefore=Number(await (await fetch(`${base}/__fixture/role-reads`)).text());
   await page.getByRole("button",{name:"重新读取"}).click();
   await activeSection.getByRole("link",{name:"外部人工任务"}).waitFor();
   assert.match(await activeSection.innerText(),/负责人 logicalactor:lead/);
-  assert.equal(Number(await (await fetch(`${base}/__fixture/role-reads`)).text()),rolesBefore);
+  // A logical owner is not looked up as a duty. (The count of reads of the duty itself is not compared: 重新读取 refreshes every read on 今天,
+  // so a duty still on screen from the step before may be read again.)
+  assert.deepEqual((JSON.parse(await (await fetch(`${base}/__fixture/roles-read`)).text()) as string[]).filter(id => id.includes("logicalactor")), []);
   await fetch(`${base}/__fixture/task-mode?value=truncated`);
   await page.getByRole("button",{name:"重新读取"}).click();
   await activeSection.getByText(/后续任务尚未读完/).waitFor();
@@ -208,8 +214,10 @@ test("overview shows scoped queue evidence, preserves stale read and refreshes o
   })()`);
   await page.getByLabel("打开项目导航", {exact:true}).click();
   await observeMenuClose();
-  await page.getByRole("link", {name:"文档与知识",exact:true}).press("Enter");
-  await page.getByRole("heading", {name:"过程文档",exact:true}).waitFor();
+  // From 今天's drawer to another page (its 团队现在 card opens 统筹安排): a cold route, then the drawer closes and focus goes to the content.
+  await page.getByRole("dialog").getByRole("link", {name:/^团队现在/}).press("Enter");
+  await page.waitForURL(/\/arrangement$/);
+  await page.locator("#workspace-main").getByRole("heading", {name:"统筹安排"}).first().waitFor();
   await page.getByRole("dialog").waitFor({state:"hidden"});
   await page.locator("#workspace-main:focus").waitFor();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -220,7 +228,10 @@ test("overview shows scoped queue evidence, preserves stale read and refreshes o
     "after the cold route and close lifecycle, next Tab starts in content");
   await page.getByLabel("打开项目导航", {exact:true}).click();
   await observeMenuClose();
-  await page.getByRole("link", {name:"文档与知识",exact:true}).press("Enter");
+  // The page the reader is on, chosen again from the drawer (统筹安排 in 团队's list): no route change, focus still goes to the content.
+  const currentPage = page.getByRole("dialog").getByRole("link", {name:"统筹安排",exact:true});
+  assert.equal(await currentPage.getAttribute("aria-current"), "page");
+  await currentPage.press("Enter");
   await page.getByRole("dialog").waitFor({state:"hidden"});
   await page.locator("#workspace-main:focus").waitFor();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));

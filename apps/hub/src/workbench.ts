@@ -28,6 +28,17 @@ const WORKBENCH_CSP = "default-src 'self'; script-src 'self'; style-src 'self' '
 const TYPES: Record<string, string> = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2",
   ".woff": "font/woff", ".json": "application/json", ".map": "application/json", ".ico": "image/x-icon", ".webp": "image/webp" };
 const ASSET = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/**
+ * The one answer a browser may keep, as on the coordinator (apps/coordinator/src/server.ts): a file in assets/ that the workbench build named after
+ * its content (name-<8 characters>.ext) never comes back with other bytes, so the browser keeps it for a year without asking again. `private` keeps it
+ * out of any cache between the browser and the Hub. The Hub's own hook sends `no-store` with every other answer (apps/hub/src/server.ts) and asks
+ * `keptByBrowser` which replies are these files; nothing else can opt out, whatever headers it carries.
+ */
+export const HASHED_ASSET_CACHE = "private, max-age=31536000, immutable";
+const HASHED_ASSET = /^[A-Za-z0-9][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
+const kept = new WeakSet<FastifyReply>();
+/** True for a reply that carries a content-named workbench file read from disk. */
+export const keptByBrowser = (reply: FastifyReply): boolean => kept.has(reply) && reply.statusCode === 200;
 const ROOT_FILES = ["favicon.svg", "theme-init.js"];
 
 /** The workbench's index page, with the one tag that tells it to use the Hub's login. */
@@ -51,6 +62,7 @@ export function registerWorkbench(app: FastifyInstance, webRoot: string): void {
     const extension = name.slice(name.lastIndexOf("."));
     try {
       const body = await readFile(join(webRoot, stale ? "assets" : ".", name));
+      if (stale && HASHED_ASSET.test(name)) kept.add(reply);
       return reply.header("content-security-policy", WORKBENCH_CSP).type(TYPES[extension] ?? "application/octet-stream").send(body);
     } catch {
       if (stale && extension === ".js") return reply.code(200).header("cache-control", "no-store").type("text/javascript; charset=utf-8").send(HUB_STALE_CHUNK);

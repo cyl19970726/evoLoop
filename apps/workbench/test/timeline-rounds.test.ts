@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WorkspaceMessage, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { SessionConversationItem } from "../src/shared/sessionClient";
-import { buildRounds, coordinationSummary, isCoordinationRound, roundEntries, timelineRows, type MessageFact } from "../src/features/sessions/timelineRounds";
+import { buildRounds, coordinationSummary, isCoordinationRound, openActivityRounds, roundEntries, timelineRows, type MessageFact } from "../src/features/sessions/timelineRounds";
 import { timelineAssistant, timelineMessage, timelineTool } from "./session-timeline-fixtures";
 
 const ME = "reader";
@@ -101,4 +101,18 @@ test("tools stay inside the Turn they belong to and a Turn's input is not repeat
   const [round] = buildRounds([leaderInput("m1", "t1"), timelineTool("tool-1", "Bash", "ls", "completed", { turnId: "t1" }), timelineAssistant("a1", "ok", { turnId: "t1" })], [], [turn("t1", at(9), messageOrigin("m1"))], facts());
   assert.equal(round!.input?.id, "message:m1");
   assert.deepEqual(round!.body.map(entry => entry.id), ["tool-1", "a1"]);
+});
+
+test("the activity card is open for the round in progress and the newest finished round; older rounds stay folded", () => {
+  const entries = [leaderInput("m1", "t1", { occurredAt: at(8) }), timelineTool("x1", "Read file", "Read file a.ts", "completed", { turnId: "t1" }), timelineAssistant("a1", "reply 1", { turnId: "t1" }),
+    leaderInput("m2", "t2", { occurredAt: at(9) }), timelineTool("x2", "Read file", "Read file b.ts", "completed", { turnId: "t2" }), timelineAssistant("a2", "reply 2", { turnId: "t2" }),
+    leaderInput("m3", "t3", { occurredAt: at(10) }), timelineTool("x3", "Command", "Command", "running", { turnId: "t3", freshness: "live" })];
+  const turns = [turn("t1", at(8), messageOrigin("m1")), turn("t2", at(9), messageOrigin("m2")), { ...turn("t3", at(10), messageOrigin("m3")), state: "running" as const }];
+  const rounds = buildRounds(entries, [], turns, facts(fact("m1", { createdAt: at(8) }), fact("m2", { createdAt: at(9) }), fact("m3", { createdAt: at(10) })));
+  assert.deepEqual([...openActivityRounds(rounds, turns)].sort(), ["t2", "t3"].map(id => rounds.find(round => round.turnId === id)!.key).sort());
+  // Once the third round ends it is the newest finished one, and the second folds.
+  const ended = turns.map(item => ({ ...item, state: "completed" as const }));
+  const settled = buildRounds(entries.map(entry => entry.kind === "tool" ? { ...entry, state: "completed" as const } : entry), [], ended, facts());
+  assert.deepEqual([...openActivityRounds(settled, ended)], [settled.find(round => round.turnId === "t3")!.key]);
+  assert.equal(openActivityRounds([], []).size, 0);
 });
