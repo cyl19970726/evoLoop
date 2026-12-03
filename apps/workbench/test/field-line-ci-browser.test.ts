@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
 const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+const screenshots = process.env.EVOLOOP_FIELD_FOCUS_SCREENSHOT_DIR;
 const dist = resolve(import.meta.dirname, "../dist");
 const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
 const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
@@ -59,29 +60,76 @@ test("a field has a 1px strong line on the card, the form card and the shell, in
       assert.notEqual(field.colors[0], field.ground, `${label}: the line is not the ground's colour, so the box shows`);
     };
 
+    const tabTo = async (label: string, locator: any) => {
+      await locator.waitFor();
+      for (let index = 0; index < 50; index += 1) {
+        await page.keyboard.press("Tab");
+        if (await locator.evaluate((element: Element) => element === document.activeElement && element.matches(":focus-visible"))) return;
+      }
+      assert.fail(`${label}: reached with Tab`);
+    };
+    const checkFocus = async (label: string, locator: any, color = "--accent") => {
+      await tabTo(label, locator);
+      const style = await locator.evaluate((element: Element) => {
+        const computed = getComputedStyle(element);
+        return [computed.outlineWidth, computed.outlineStyle, computed.outlineOffset, computed.outlineColor, computed.boxShadow];
+      });
+      assert.deepEqual(style, ["2px", "solid", "-2px", await tokenColor(page, color), "none"],
+        `${theme} ${label}: one inset outline without a shadow`);
+    };
+
     // 1. The sign-in page: the token field on its card.
     await page.goto(`${fixture.base}${root}/tasks/new`);
     const tokenField = page.getByLabel("访问令牌");
-    await tokenField.waitFor({ timeout: 30000 });
     await check(`${theme} 登录 访问令牌`, tokenField, "--surface-raised", 36);
-    // Focus keeps the ring inside the line; an error turns the line red; disabled fades the whole field.
-    await tokenField.focus();
-    await page.waitForTimeout(300); // the ring fades in over 150ms
-    const focused = await tokenField.evaluate((element: Element) => getComputedStyle(element).boxShadow);
-    assert.ok(focused.includes(`${await tokenColor(page, "--accent")} 0px 0px 0px 2px inset`), `${theme} 登录: focus draws the 2px ring in the accent (${focused})`);
-    assert.equal((await measure(tokenField)).widths[0], "1px", `${theme} 登录: the line stays under the ring`);
-    await tokenField.evaluate((element: HTMLInputElement) => { element.blur(); element.setAttribute("aria-invalid", "true"); });
-    await page.waitForTimeout(300);
-    assert.deepEqual((await measure(tokenField)).colors, [await tokenColor(page, "--danger")], `${theme} 登录: an error turns the line the danger colour`);
-    await tokenField.evaluate((element: HTMLInputElement) => { element.removeAttribute("aria-invalid"); element.disabled = true; });
+    assert.equal((await page.locator("html").getAttribute("data-theme")) ?? "light", theme);
+    await checkFocus("登录 访问令牌", tokenField);
+    if (screenshots) await tokenField.screenshot({ path: resolve(screenshots, `${theme}-sign-in.png`) });
+    await tokenField.evaluate((element: HTMLInputElement) => { element.disabled = true; });
     assert.equal(await tokenField.evaluate((element: Element) => getComputedStyle(element).opacity), "0.5", `${theme} 登录: disabled fades the field`);
     await tokenField.evaluate((element: HTMLInputElement) => { element.disabled = false; });
 
+    // The sign-in button still uses both insets of its focus-shadow token.
+    await tokenField.fill(token);
+    const enter = page.getByRole("button", { name: "进入", exact: true });
+    await tabTo("登录 进入", enter);
+    const buttonFocus = await enter.evaluate(async (element: Element) => {
+      getComputedStyle(element).boxShadow;
+      await Promise.all(element.getAnimations().map(animation => animation.finished));
+      const computed = getComputedStyle(element);
+      return { shadow: computed.boxShadow, outline: computed.outlineStyle, height: element.getBoundingClientRect().height };
+    });
+    assert.equal(buttonFocus.height, 38);
+    assert.equal(buttonFocus.outline, "none", `${theme} 登录: the button still draws with its focus shadow`);
+    assert.match(buttonFocus.shadow, /0px 0px 0px 2px inset.*0px 0px 0px 4px inset/);
+
     // 2. The new-task form: its name field and a text area on the form's card.
-    await tokenField.fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await enter.press("Enter");
     await page.getByRole("heading", { name: "新建任务" }).waitFor({ timeout: 30000 });
-    await check(`${theme} 新建任务 任务名称`, page.getByLabel("任务名称"), "--surface-raised", 36);
-    await check(`${theme} 新建任务 为什么要做`, page.getByRole("textbox", { name: /为什么要做/ }), "--surface-raised", null);
+    const name = page.getByLabel("任务名称");
+    const why = page.getByRole("textbox", { name: /为什么要做/ });
+    await check(`${theme} 新建任务 任务名称`, name, "--surface-raised", 36);
+    await check(`${theme} 新建任务 为什么要做`, why, "--surface-raised", null);
+    await checkFocus("新建任务 任务名称", name);
+    if (screenshots) await name.screenshot({ path: resolve(screenshots, `${theme}-new-task.png`) });
+    await checkFocus("新建任务 为什么要做", why);
+
+    // Project settings uses the same text and select controls in the Git source form.
+    await page.goto(`${fixture.base}${root}/settings`);
+    await page.getByLabel("访问令牌").fill(token);
+    await page.getByRole("button", { name: "进入", exact: true }).click();
+    await page.getByText("登记 Git 固定来源", { exact: true }).click();
+    const repo = page.getByLabel("仓库标识", { exact: true });
+    const path = page.getByLabel("相对路径", { exact: true });
+    assert.equal(await repo.evaluate((element: Element) => element.getBoundingClientRect().height), 36);
+    await checkFocus("项目设置 仓库标识", repo);
+    await checkFocus("项目设置 相对路径", path);
+    if (screenshots) await path.screenshot({ path: resolve(screenshots, `${theme}-settings.png`) });
+    await path.fill("/guide.md"); // Leading slash fails the relative-path validator.
+    assert.equal(await path.getAttribute("aria-invalid"), "true", `${theme} 项目设置: the invalid path is marked`);
+    await checkFocus("项目设置 相对路径错误", path, "--danger");
+    assert.deepEqual((await measure(path)).colors, [await tokenColor(page, "--danger")],
+      `${theme} 项目设置: the error border stays red while focused`);
 
     // 3. The task rail on the shell: its search field (a toolbar field, 32px).
     // The token lives in the page's memory only, so a new address signs in again.
