@@ -6,8 +6,10 @@ import { hasPermission } from "@evoloop/contracts";
 import { Button } from "@evoloop/ui";
 import { ActionForm, option, type MutationContext } from "../../shared/ActionForm";
 import { useContextRailShown } from "../../shared/ui/ContextRail";
+import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import { DocumentFilters } from "./DocumentFilters";
 import { DocumentRail } from "./DocumentRail";
+import { readDocumentNarrowLayout, writeDocumentNarrowLayout, type DocumentNarrowLayout } from "./documentNarrowLayout";
 import { ReadingSpaceSwitch } from "../../shared/ui/ReadingSpaceSwitch";
 import { DocumentTable } from "./DocumentTable";
 import { kindLabel, listConditionsFrom, listQuery } from "./documentPresentation";
@@ -77,10 +79,24 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
   const railShown = useContextRailShown();
   const [create, setCreate] = useState(false);
   const canWrite = hasPermission(context.principal, projectId, "document");
+  // A phone — 760px, the same breakpoint 任务表格 itself uses for its own 列表/表格 choice, not railShown's 1100px
+  // (that one decides when the rail collapses to a drawer on an ordinary desktop window, a different question) —
+  // defaults to the compact list the task table also gives one; 表格 is the reader's own choice, kept for this
+  // tab (documentNarrowLayout.ts).
+  const phone = !useMediaQuery("(min-width: 760px)");
+  const [layout, setLayoutState] = useState<DocumentNarrowLayout>(() => readDocumentNarrowLayout());
+  const setLayout = (next: DocumentNarrowLayout) => { setLayoutState(next); writeDocumentNarrowLayout(next); };
+  const layoutSwitch = phone && <div role="tablist" aria-label="文档视图" className="inline-flex items-center gap-0.5 rounded-md">
+    {(["list", "table"] as const).map(value => <Button key={value} role="tab" variant="tab" size="compact" aria-selected={layout === value}
+      onClick={() => setLayout(value)}>
+      {value === "list" ? "列表" : "表格"}
+    </Button>)}
+  </div>;
   const toolbar = railShown ? null : <div className="flex flex-col gap-2.5">
     <ReadingSpaceSwitch projectId={projectId} current="documents" className="w-40" />
     <div className="flex flex-wrap items-center gap-2">
       <DocumentFilters state={state} update={update} layout="toolbar" />
+      {layoutSwitch}
       <Button variant="ghost" size="compact" onClick={() => void list.reread()}>重新读取</Button>
     </div>
   </div>;
@@ -108,7 +124,7 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
         <UploadDocument context={context} />
       </div>
     </section>}
-    <DocumentTable projectId={projectId} list={list} state={state} update={update} toolbar={toolbar} actorId={context.principal.actorId} />
+    <DocumentTable projectId={projectId} list={list} state={state} update={update} toolbar={toolbar} actorId={context.principal.actorId} compact={phone && layout === "list"} />
   </div>;
 }
 

@@ -5,6 +5,7 @@ import { ApiError } from "../src/shared/api";
 import { directInputClient, explicitlyUnaccepted, retryableInputBusy } from "../src/features/sessions/directInputClient";
 
 test("direct input distinguishes a missing receipt after 503 from an explicit pre-reservation rejection", async t => {
+  let capabilityReply: object = { items: [] }; // A 200 from an older route is not a capability.
   let submitStatus = 503;
   let submitCode = "SERVICE_UNAVAILABLE";
   let submitMessage = "commit outcome unknown";
@@ -13,7 +14,7 @@ test("direct input distinguishes a missing receipt after 503 from an explicit pr
     paths.push(`${request.method} ${request.url}`);
     response.setHeader("content-type", "application/json");
     if (request.url?.endsWith("/direct-input-capability")) {
-      response.end(JSON.stringify({ items: [] })); // A 200 from an older route is not a capability.
+      response.end(JSON.stringify(capabilityReply));
     } else if (request.method === "POST") {
       response.statusCode = submitStatus;
       response.end(JSON.stringify({ code: submitCode, message: submitMessage }));
@@ -30,6 +31,11 @@ test("direct input distinguishes a missing receipt after 503 from an explicit pr
   globalThis.fetch = (input, init) => originalFetch(new URL(String(input), `http://127.0.0.1:${address.port}`), init);
   t.after(() => { globalThis.fetch = originalFetch; });
   const client = directInputClient("fixture-token", "97000001-0000-4000-8000-000000000001", "97000002-0000-4000-8000-000000000002");
+  await assert.rejects(client.capability(), (error: unknown) => error instanceof ApiError && error.status === 0);
+  capabilityReply = { available: false, mode: null, expectedTurnId: null,
+    observedAt: "2026-11-10T08:00:00.000Z", detail: "The current turn cannot accept input." };
+  assert.deepEqual(await client.capability(), { ...capabilityReply, reasonCode: "" });
+  capabilityReply = { ...capabilityReply, detail: " " };
   await assert.rejects(client.capability(), (error: unknown) => error instanceof ApiError && error.status === 0);
   const command = { inputId: "97000003-0000-4000-8000-000000000003",
     operationId: "97000004-0000-4000-8000-000000000004", content: "sample", expectedTurnId: null };

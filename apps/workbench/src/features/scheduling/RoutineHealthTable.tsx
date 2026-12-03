@@ -13,7 +13,14 @@ const stateTone = { active: "progress", paused: "idle", stopped: "history" } as 
 // One warning marker for both an overdue routine and skips in a row; no row background.
 const Warn = () => <><TriangleAlert size={13} aria-hidden="true" className="mr-1 inline shrink-0 align-[-2px] text-warning" /><span className="sr-only">需要注意：</span></>;
 // Wide: name | last trigger | skips in a row | next | state. Narrow: two lines (name, state / last trigger, skips, next).
-const columns = "desktop:grid-cols-[minmax(0,2fr)_minmax(0,3.6fr)_7.5rem_minmax(0,1fr)_5rem]";
+// Name keeps a floor (7.5rem) so a real name (parenthetical qualifier included) stays recognizable instead of
+// cutting to a handful of characters. At 1440 the demo fixture's longest 定时任务 names ("验收新版外壳（定时任务）"/
+// "汇总试用反馈（定时任务）", 171.375px of text) needed more than 2.6fr gave once the column's own desktop:pr-3
+// padding came out — measured 167px against a 171.375px name. The extra comes from two places that had real
+// slack measured against their own longest content: 连续跳过's fixed floor (7.5rem, longest content "需要注意：连续
+// 跳过 2 次" only needs ~101px) down to 6.75rem, and 上次触发's share down a touch (its own longest row,
+// "周报整理 本周" plus the time and state text, only needs ~195px of its 207px).
+const columns = "desktop:grid-cols-[minmax(7.5rem,2.7fr)_minmax(0,2.9fr)_6.75rem_minmax(0,1fr)_5rem]";
 
 export interface RoutineHealthView { health: RoutineHealth | null; loading: boolean; error: string | null }
 
@@ -28,8 +35,8 @@ export function RoutineHealthTable({ view, projectId, actorId, onOpen, onRetry, 
     const schedule = item.kind === "schedule";
     const open = () => { if (schedule) onOpen(item.id); };
     const name = schedule
-      ? <Button variant="link" onClick={open} className="min-w-0 max-w-[65%] shrink-0 justify-start truncate text-small font-medium text-foreground desktop:max-w-full"><span className="truncate">{item.title}</span></Button>
-      : <a href={timedTaskHref(projectId, item.lastTrigger?.task?.taskId ?? item.rootTaskId ?? "", { rootTaskId: item.rootTaskId ?? "", title: item.title }, actorId)} className="min-w-0 max-w-[65%] shrink-0 truncate text-small font-medium text-foreground underline desktop:max-w-full">{item.title}</a>;
+      ? <Button variant="link" title={item.title} onClick={open} className="min-w-0 max-w-[65%] shrink-0 justify-start truncate text-small font-medium text-foreground desktop:max-w-full"><span className="truncate">{item.title}</span></Button>
+      : <a href={timedTaskHref(projectId, item.lastTrigger?.task?.taskId ?? item.rootTaskId ?? "", { rootTaskId: item.rootTaskId ?? "", title: item.title }, actorId)} title={item.title} className="min-w-0 max-w-[65%] shrink-0 truncate text-small font-medium text-foreground underline desktop:max-w-full">{item.title}</a>;
     const lastCell = overdue
       ? <><span data-cell="overdue" className="block truncate font-medium" title={last.kind === "none" ? overdue : `${overdue}；上次 ${last.full}`}><Warn />{overdue}</span>
         {last.kind !== "none" && <span className={cn(muted, "hidden truncate desktop:block")}>上次 {last.at} · {last.kind === "skipped" ? `跳过：${last.reason}` : last.task.title}</span>}</>
@@ -44,15 +51,17 @@ export function RoutineHealthTable({ view, projectId, actorId, onOpen, onRetry, 
       className={cn("grid grid-cols-1 items-baseline gap-x-3 gap-y-1 border-t border-border py-2.5 first:border-t-0", columns, schedule && "cursor-pointer")}
       onClick={event => { if (!(event.target as HTMLElement).closest("a,button")) open(); }}>
       <div className="flex min-w-0 items-baseline justify-between gap-3 desktop:contents">
-      <div className="flex min-w-0 flex-1 items-baseline gap-2 desktop:flex-col desktop:gap-0">
+      <div className="flex min-w-0 flex-1 items-baseline gap-2 desktop:flex-col desktop:gap-0 desktop:pr-3">
         {name}
         <span className={cn(muted, "hidden min-w-0 truncate desktop:block")}>{periodText(item, it => it.rule ? scheduleRuleText(it.rule, it.timezone, now) : "")}</span>
       </div>
       <div className="flex shrink-0 justify-end desktop:col-start-5 desktop:row-start-1 desktop:justify-start"><StatusTag tone={stateTone[item.state]} label={routineStateLabel[item.state]} /></div>
       </div>
-      <div className="flex min-w-0 items-baseline justify-between gap-3 desktop:contents">
+      {/* Narrow: 上次触发 on its own full-width line — sharing one with 连续跳过/下次 (which never shrink) left
+          it as little as a third of the row for what is often the longest text here ("跳过：" plus the reason). */}
+      <div className="flex flex-col gap-1 desktop:contents">
       <div className="min-w-0 text-small text-foreground desktop:col-start-2 desktop:row-start-1">{lastCell}</div>
-      <div className="flex shrink-0 items-baseline justify-end gap-3 desktop:contents">
+      <div className="flex items-baseline gap-3 desktop:contents">
         <span data-cell="skips" className="text-small tabular-nums text-foreground desktop:col-start-3 desktop:row-start-1 empty:hidden desktop:empty:block">
           {item.consecutiveSkips > 0 && <>{warnsSkips(item) && <Warn />}连续跳过 {item.consecutiveSkips} 次</>}
           {item.kind === "timed_series" && item.skippedTotal ? <span className={muted}>累计漏过 {item.skippedTotal}</span> : null}

@@ -57,7 +57,9 @@ export function TaskHistoryTab({ projectId, detail, selectedRevision }: { projec
         </>}</RevisionWho>
       </div> : <p className="text-label text-text-secondary">目前只有初始任务，还没有状态变化。</p>)}
     </TabSection>
-    <TabSection title="修订时间线" meta={rows ? `${rows.length} 个修订` : undefined}>
+    {/* 任务表格中档收起"创建时间"列后，这是读这项信息唯一明确的地方：第一个修订（rows 按版本升序排）就是任务创建时，
+        同一张表的创建时间列就取自它——这里用同样的意思说一次，不抢眼（小字，紧跟标题），不是另起一行。 */}
+    <TabSection title="修订时间线" meta={rows ? `${rows.length} 个修订${rows[0] ? ` · 创建于 ${date(rows[0].revision.createdAt)}` : ""}` : undefined}>
       {rows && <ol className="flex flex-col" aria-label="任务修订">{[...rows].reverse().map(({ revision, basis }) => <RevisionRow key={revision.id}
         projectId={projectId} revision={revision} basisCount={basis?.members.length ?? 0} current={revision.id === detail.revision.id} viewing={revision.id === selectedRevision} />)}</ol>}
     </TabSection>

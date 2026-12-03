@@ -37,6 +37,18 @@ test("正在做 names the current Task with its stage, how it was taken on and h
   assert.deepEqual([failed.badge, failed.lines, failed.timing, failed.questions], ["待确认接手", ["已分派，待确认接手"], "阶段时间暂不可读：超时", "有 2 个问题等你回答"]);
 });
 
+test("正在做 preserves each stage tone, with rework red and awaiting delivery and unassigned grey", () => {
+  const tones = {
+    running: "progress", run_reserved: "waiting", awaiting_run: "waiting", awaiting_ack: "waiting", awaiting_submission: "waiting",
+    awaiting_delivery: "idle", awaiting_acceptance: "waiting", awaiting_publication: "waiting", rework: "blocked", unassigned: "idle",
+    blocked: "blocked", closed: "done", cancelled: "history", unknown: "unknown",
+  };
+  for (const [stageKey, tone] of Object.entries(tones)) {
+    const current = nowWork({ ...none, session: owned, work: task("a") as never, timing: { status: "ready", stageKey } });
+    assert.equal(current.tone, tone, stageKey);
+  }
+});
+
 test("without a Task 正在做 still says something: a reserved Run, a message, 空闲, external or unknown", () => {
   const run = nowWork({ ...none, titleOf: id => id === "b" ? "预留的任务" : null, work: null,
     session: { ...owned, busy: true, latestBusinessRun: { id: "run", taskId: "b", state: "requested", updatedAt: "", source } } });

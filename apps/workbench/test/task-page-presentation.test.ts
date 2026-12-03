@@ -89,6 +89,17 @@ test("progress lists creation, state changes, each assignment version, deliverie
   assert.deepEqual(progressEvents({ revisions: null, assignments: null, deliveries: [], observations: [], closures: [], agentKey: () => "" }), [], "unread history adds nothing made up");
 });
 
+test("same-millisecond events still sort causally (交付 → 验收 → 关闭), never by the key's kind prefix alphabetically", () => {
+  const stamp = "2026-11-05T00:00:00.000Z";
+  const closure = { projectId: "p", id: "c1", taskId: "t", taskRevisionId: "r1", deliveryId: "d1", acceptanceResult: "met", acceptanceEvidence: "", reason: "", actorId: "lead", createdAt: stamp } as TaskClosure;
+  const events = progressEvents({
+    revisions: null, assignments: null, deliveries: [delivery("d1", stamp)], observations: [use("o1", "d1", "used", stamp)], closures: [closure], agentKey: () => "",
+  });
+  // All three share one timestamp. Alphabetically by key prefix ("closure" < "delivery" < "observation") this used to read 关闭、交付、验收 — a
+  // closure ahead of the delivery and observation it closes, which cannot have happened first.
+  assert.deepEqual(events.map(event => event.text), ["交付了第 1 份成果", "验收：已使用", "关闭了任务，记录验收已满足"]);
+});
+
 test("tasks after this one are the open tasks that list it as a prerequisite, in the index's order", () => {
   const row = (taskId: string, deps: string[]) => ({ taskId, dependencies: deps.map(id => ({ taskId: id })) }) as unknown as LeaderWorkTask;
   assert.deepEqual(dependentsOf("a", [row("c", ["a"]), row("a", ["a"]), row("b", []), row("d", ["x", "a"])]).map(item => item.taskId), ["c", "d"]);
