@@ -17,7 +17,8 @@ const templateOf = { lead: "lead", dev: "functional-development", verify: null, 
 export function roleRecord(key) {
   const r = roles[key];
   // 独立验收 is on trial with its review date two days behind (待回看); 体验设计 is on trial with five days to go; 文档整理 is still a proposal.
-  const state = key === "docs" ? "candidate" : key === "design" || key === "verify" ? "trial" : "active";
+  const leadOnTrial = key === "lead" && !!process.env.FIXTURE_LEADER_DIRECTORY;
+  const state = key === "docs" ? "candidate" : key === "design" || key === "verify" || leadOnTrial ? "trial" : "active";
   const reviewAtUtc = key === "verify" ? ago(60 * 24 * 2) : ago(-60 * 24 * 5);
   return { projectId, id: r.id, version: 3, currentRevisionId: id(1100 + Object.keys(roles).indexOf(key)), state,
     proposal: { title: r.title, roleClass: r.roleClass, templateKey: templateOf[key], goal: r.responsibility,
