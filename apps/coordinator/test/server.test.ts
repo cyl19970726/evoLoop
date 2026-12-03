@@ -16,6 +16,21 @@ const workManagementQueries = {
   listScheduleRevisions: async () => [], listScheduleOccurrences: async () => [],
 };
 
+test("runtime status tells missing configuration from a disconnected execution service", async () => {
+  const service = { ...workManagementQueries, getProject: async () => ({ id: projectId }) } as unknown as WorkflowService;
+  for (const status of [null, { available: false, error: "offline", faults: [] }, { available: true, error: null, faults: [] }]) {
+    const runtime = { status: () => status } as unknown as NonNullable<Parameters<typeof buildServer>[0]["runtime"]>;
+    const app = await buildServer({ credentials, service, ...(status ? { runtime } : {}) });
+    try {
+      const response = await app.inject({ url: `/api/projects/${projectId}/runtime`, headers: { authorization: `Bearer ${token}` } });
+      assert.equal(response.statusCode, 200, response.body);
+      const { configured, available, error } = response.json();
+      assert.deepEqual({ configured, available, error },
+        { configured: status !== null, available: status?.available ?? false, error: status ? status.error : "尚未配置 Codex 执行服务" });
+    } finally { await app.close(); }
+  }
+});
+
 test("identity comes from configured token and is not editable by the request", async () => {
   let calls = 0;
   const app = await buildServer({ credentials, service: { ...workManagementQueries, execute: async () => { calls++; throw Error("unexpected"); } } as unknown as WorkflowService });

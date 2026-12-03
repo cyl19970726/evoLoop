@@ -59,6 +59,7 @@ export interface RoundFacts {
 }
 
 const isInput = (entry: WorkspaceEntry): entry is WorkspaceMessage => entry.kind === "message" && entry.role === "input";
+const isUnboundNativeInput = (entry: WorkspaceEntry): boolean => entry.kind === "notice" && entry.nativeKind === "userMessage";
 const isReply = (entry: WorkspaceEntry): boolean => entry.kind === "message" && entry.role === "assistant";
 const ms = (value: string | null | undefined): number | null => {
   if (!value) return null;
@@ -83,6 +84,7 @@ function classify(input: WorkspaceEntry | null, fact: MessageFact | null, me: st
   const senderClass = fact?.senderClass ?? null;
   if (senderClass === "leader") return { from: "leader", classLabel: "Leader" };
   if (senderClass) return { from: "other", classLabel: shortClassLabel(senderClass) };
+  if (input?.kind === "message" && input.inputBinding === "unchecked") return { from: "unknown", classLabel: null };
   // No class was read for this message: only the Leader's own protocol texts are taken as Leader's, anything else stays unclassified.
   const body = fact?.content ?? (input && input.kind === "message" ? input.body : "");
   if (isCoordinationText(body)) return { from: "leader", classLabel: "Leader" };
@@ -104,7 +106,8 @@ function sourceOf(turn: WorkspaceTurn | undefined, input: WorkspaceEntry | null,
 }
 
 /** Whether a round's message is the Leader's coordination (folded to one line), as opposed to a person's or another agent's words. */
-export const isCoordinationRound = (round: Round): boolean => round.source.kind === "message" && round.source.from === "leader";
+export const isCoordinationRound = (round: Round): boolean => round.source.kind === "message" && round.source.from === "leader"
+  && !(round.input?.kind === "message" && round.input.inputBinding === "unchecked");
 
 function replyRecordOf(round: { body: WorkspaceEntry[]; fact: MessageFact | null }): ReplyFromRecord | null {
   const processing = round.fact?.processing;
@@ -141,12 +144,16 @@ export function buildRounds(entries: readonly WorkspaceEntry[], pending: readonl
     const id = message.origin?.kind === "message" ? message.origin.id : null;
     if (id !== null && shownMessages.has(id)) continue;
     const draft = message.turnId !== null ? byTurn.get(message.turnId) : undefined;
-    if (draft && draft.input === null) { draft.input = message; if (id !== null) shownMessages.add(id); continue; }
-    saved.push({ key: `message:${id ?? message.id}`, turnId: null, input: message, body: [] });
+    const separate = draft?.body.some(isUnboundNativeInput);
+    if (draft && draft.input === null && !separate) { draft.input = message; if (id !== null) shownMessages.add(id); continue; }
+    saved.push({ key: `message:${id ?? message.id}`, turnId: null, input: separate ? { ...message, turnId: null } : message, body: [] });
   }
 
   const toRound = (draft: Draft): Round => {
-    const turn = draft.turnId !== null ? turnById.get(draft.turnId) : undefined;
+    const recordedTurn = draft.turnId !== null ? turnById.get(draft.turnId) : undefined;
+    // Saved messages still have their own places. A native input notice cannot establish a sender for this round.
+    const turn = !draft.input && draft.body.some(isUnboundNativeInput) && recordedTurn?.origin?.kind === "message"
+      ? { ...recordedTurn, origin: null } : recordedTurn;
     const originId = turn?.origin?.kind === "message" ? turn.origin.id : draft.input?.origin?.kind === "message" ? draft.input.origin.id : null;
     const fact = originId ? facts.messages.get(originId) ?? null : null;
     const { source, messageId, taskId } = sourceOf(turn, draft.input, fact, facts.me);

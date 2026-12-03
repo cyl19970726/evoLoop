@@ -32,10 +32,10 @@ type LiveEvent = {seq:number; entry?:WorkspaceEntry; turn?:WorkspaceTurn};
 type LiveState = {generation:string; seq:number; events:LiveEvent[]; entries:Map<string,WorkspaceEntry>;
   turns:Map<string,WorkspaceTurn>; activeTurnId:string|null; terminalTurns:Set<string>;
   stale:boolean; qualified:boolean; resetReason:string|null};
-type InputBinding = {itemId:string|null; ambiguous:boolean};
+type InputBinding = {itemId:string|null; ambiguous:boolean; completedAt?:string};
 type InputRead = {remaining:number; proofs:Map<string,InputBinding>; limitations:Set<string>};
 type DirectInputLookup = Pick<import('@evoloop/adapter-postgres/direct-input').PgDirectInputs,'acceptedForInputs'>;
-// Proofs belong to one read request; a display page or the process's first observed Item grants no binding.
+// The remaining budget is shared by the page and its live projection.
 const inputRead=():InputRead=>({remaining:10,proofs:new Map(),limitations:new Set()});
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const encode=(value:unknown)=>Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -83,14 +83,15 @@ const exactInput=(raw:WorkspaceEntry,source:NativeInputSource|null):raw is Works
   if(raw.clientId!==null)return clientIdMatches(raw,source,markerMatches)&&(!marker||markerMatches);
   return markerMatches;
 };
-type InputNoticeReason='unassociated'|'duplicate'|'conflict'|'compacted'|'unchecked';
+type InputNoticeReason='unassociated'|'duplicate'|'conflict'|'compacted'|'unchecked'|'multiple-sources';
 const nativeInputNotice=(raw:WorkspaceMessage,reason:InputNoticeReason='unassociated'):WorkspaceEntry=>({
   id:raw.id,turnId:raw.turnId,nativeItemId:raw.nativeItemId,nativeKind:raw.nativeKind,
   author:{kind:'native',id:null,label:'原生输入'},origin:null,occurredAt:raw.occurredAt,
   observedAt:raw.observedAt,freshness:raw.freshness,truncated:false,
   ...(raw.order?{order:raw.order}:{}),kind:'notice',
-  label:reason==='unchecked'?'未核对的原生输入':reason==='duplicate'?'重复的原生输入':reason==='conflict'?'标识冲突的原生输入':reason==='compacted'?'压缩后无法对应的原生输入':'未关联的原生输入',
-  body:reason==='unchecked'?'这条输入的绑定本次未核对，可展开核对。它的来源标记与处理记录一致，这不表示来源不明。':reason==='duplicate'?'此原生输入重复指向同一业务来源；其独立身份未核实。':
+  ...(reason==='unassociated'||reason==='unchecked'?{}:{inputBindingIssue:reason}),
+  label:reason==='multiple-sources'?'原生输入对应多个业务来源':reason==='unchecked'?'未核对的原生输入':reason==='duplicate'?'重复的原生输入':reason==='conflict'?'标识冲突的原生输入':reason==='compacted'?'压缩后无法对应的原生输入':'未关联的原生输入',
+  body:reason==='multiple-sources'?'同一原生轮次对应多条业务记录，无法核实这条输入的发送者。':reason==='unchecked'?'这条输入的绑定本次未核对，可展开核对。它的来源标记与处理记录一致，这不表示来源不明。':reason==='duplicate'?'此原生输入重复指向同一业务来源；其独立身份未核实。':
     reason==='conflict'?'原生输入的标识互相冲突，无法核实发送者。':reason==='compacted'?'上下文压缩后，此原生输入的业务标记已不在，无法对应到业务发送者；这不表示来源不明，业务消息仍可独立读取。':'未能核实此原生输入的业务发送者。',
   state:raw.state,
 });
@@ -169,6 +170,9 @@ const withUsage=(turn:WorkspaceTurn,observation:NativeObservationRecord|null):Wo
 export class SessionTimelineService {
   private readonly live=new Map<string,LiveState>();
   private readonly waiters=new Map<string,Set<()=>void>>();
+  // Only settled evidence is shared across requests, never message text or reader permissions.
+  private readonly settledInputBindings=new Map<string,InputBinding>();
+  private proofEpoch=0;
   private readonly historyAvailability=new Map<string,boolean>();
   private readonly instance=randomUUID();
   private unsubscribeUpdate:()=>void;
@@ -179,7 +183,8 @@ export class SessionTimelineService {
     this.unsubscribeDisconnect=deps.runner?.onWorkspaceDisconnect(()=>this.disconnect())??(()=>{});
   }
   close(){this.unsubscribeUpdate();this.unsubscribeDisconnect();for(const key of this.waiters.keys())this.wake(key);
-    this.live.clear();this.historyAvailability.clear()}
+    this.live.clear();this.historyAvailability.clear();this.resetInputProofs()}
+  private resetInputProofs(){this.proofEpoch++;this.settledInputBindings.clear()}
   private wake(key:string){const listeners=this.waiters.get(key);this.waiters.delete(key);
     for(const listener of listeners??[])listener()}
   private wait(key:string,ms:number):Promise<void>{return new Promise(resolve=>{
@@ -200,6 +205,7 @@ export class SessionTimelineService {
     if(!event.projectId||!event.sessionId||!event.threadId)return;
     const key=liveKey(event.projectId,event.sessionId,event.threadId),state=this.state(key);
     if(event.kind==='reset'){
+      this.resetInputProofs();
       state.generation=`${this.instance}:${randomUUID()}`;state.seq=0;state.events=[];state.entries.clear();state.turns.clear();
       state.activeTurnId=null;state.terminalTurns.clear();
       state.stale=true;state.qualified=false;state.resetReason=event.reason;this.wake(key);return;
@@ -208,6 +214,7 @@ export class SessionTimelineService {
     if(event.kind==='entry'){
       if(event.entry.turnId!==event.turnId||!event.entry.id||
           !event.entry.nativeItemId&&!event.entry.order?.key)return;
+      if(event.entry.nativeKind==='contextCompaction')this.resetInputProofs();
       entry=bufferEntry({...event.entry,freshness:'live'});
       state.entries.delete(entry.id);state.entries.set(entry.id,entry);
     }else if(event.kind==='text-delta'){
@@ -236,7 +243,7 @@ export class SessionTimelineService {
     while(state.turns.size>64)state.turns.delete(state.turns.keys().next().value!);
     this.wake(key);
   }
-  private disconnect(){for(const [key,state] of this.live){
+  private disconnect(){this.resetInputProofs();for(const [key,state] of this.live){
     state.generation=`${this.instance}:${randomUUID()}`;state.seq=0;state.events=[];state.stale=true;state.qualified=false;
     state.activeTurnId=null;state.terminalTurns.clear();
     state.resetReason='Native connection disconnected';
@@ -330,13 +337,14 @@ export class SessionTimelineService {
     if(!scope.sessionId||!live.entries.length&&!live.turns.length)return live;
     const turns=[...new Set([...live.entries.flatMap(e=>e.turnId?[e.turnId]:[]),...live.turns.map(t=>t.id)])];
     const associations=await this.sources(scope.projectId,scope.sessionId,turns);
-    const bindings=await this.inputBindings(principal,scope,live.entries,associations.found,read);
+    const bindings=await this.inputBindings(principal,scope,live.entries,associations.found,read,live.turns);
     const direct=await this.directBindings(principal,scope,live.entries,read);
     const contexts=turnContexts(live.entries);
     const entries=live.entries.map(raw=>{
       const source=raw.turnId?associations.found.get(raw.turnId)??null:null;
       const origin=originOf(source);
       if(raw.kind==='message'&&raw.role==='input'){
+        if(raw.turnId&&associations.ambiguous.has(raw.turnId))return nativeInputNotice(raw,'multiple-sources');
         const steer=this.projectDirectInput(principal,scope,raw,source,direct.get(raw.clientId??''));
         if(steer)return steer;
         return this.projectInput(raw,source,source?.kind==='message'?associations.messages.get(source.messageId):undefined,
@@ -359,9 +367,24 @@ export class SessionTimelineService {
     return this.deps.uow.read(projectId,async r=>{
       const native=r.nativeInputs;
       if(!native)throw new DomainError('CAPABILITY_UNAVAILABLE','Native source storage is unavailable');
-      const found=native.findSources?await native.findSources(projectId,sessionId,turnIds):new Map<string,NativeInputSource>();
-      if(!native.findSources)for(const turnId of turnIds){const source=await native.findSource(projectId,sessionId,turnId);
-        if(source)found.set(turnId,source)}
+      let found=new Map<string,NativeInputSource>(),ambiguous=new Set<string>();
+      const readIndividually=async()=>{
+        for(const turnId of turnIds)try{
+          const source=await native.findSource(projectId,sessionId,turnId);
+          if(source)found.set(turnId,source);
+        }catch(error){
+          if(!(error instanceof DomainError)||error.code!=='INPUT_SOURCE_AMBIGUOUS')throw error;
+          ambiguous.add(turnId);
+        }
+      };
+      if(native.findTimelineSources){
+        ({found,ambiguous}=await native.findTimelineSources(projectId,sessionId,turnIds));
+      }else if(native.findSources)try{
+        found=await native.findSources(projectId,sessionId,turnIds);
+      }catch(error){
+        if(!(error instanceof DomainError)||error.code!=='INPUT_SOURCE_AMBIGUOUS')throw error;
+        await readIndividually();
+      }else await readIndividually();
       const runs=[...found.values()].filter((source):source is Extract<NativeInputSource,{kind:'run'}>=>source.kind==='run');
       const dispatches=r.sessionLines?.listRunDispatches&&runs.length?await r.sessionLines.listRunDispatches(runs.map(source=>source.runId)):new Map();
       for(const source of runs)source.dispatch=dispatches.get(source.runId)??null;
@@ -375,7 +398,7 @@ export class SessionTimelineService {
           message.senderActorId!==source.actorId)
           throw new DomainError('INPUT_SOURCE_INVALID','Native message source does not match its saved sender and Session');
       }
-      return {found,messages:byId};
+      return {found,ambiguous,messages:byId};
     });
   }
   async page(principal:Principal,projectId:string,key:string,query:Query):Promise<SessionTimelinePage>{
@@ -408,9 +431,9 @@ export class SessionTimelineService {
     while(this.historyAvailability.size>64)this.historyAvailability.delete(this.historyAvailability.keys().next().value!);
     const turnIds=[...new Set([...(native?.turns.map(t=>t.id)??[]),...(native?.entries.flatMap(e=>e.turnId?[e.turnId]:[])??[])])];
     const associations=scope.sessionId?await this.sources(projectId,scope.sessionId,turnIds):
-      {found:new Map<string,NativeInputSource>(),messages:new Map<string,SessionMessageRecord>()};
+      {found:new Map<string,NativeInputSource>(),ambiguous:new Set<string>(),messages:new Map<string,SessionMessageRecord>()};
     const batch=this.batchBindings(native,nativeCursor!==undefined,!!(query.turnId||query.itemId),associations.found);
-    const bindings=await this.inputBindings(principal,scope,native?.entries??[],associations.found,inputReading,batch);
+    const bindings=await this.inputBindings(principal,scope,native?.entries??[],associations.found,inputReading,native?.turns??[],batch);
     const direct=await this.directBindings(principal,scope,native?.entries??[],inputReading);
     const page=readMessages?await this.deps.uow.read(projectId,async r=>{
       if(!r.sessionMessages)throw new DomainError('CAPABILITY_UNAVAILABLE','Session message storage unavailable');
@@ -428,6 +451,7 @@ export class SessionTimelineService {
         const source=raw.turnId?associations.found.get(raw.turnId)??null:null;
         const origin=originOf(source);
         if(raw.kind==='message'&&raw.role==='input'){
+          if(raw.turnId&&associations.ambiguous.has(raw.turnId))return [nativeInputNotice(raw,'multiple-sources')];
           const steer=this.projectDirectInput(principal,scope,raw,source,direct.get(raw.clientId??''));
           if(steer)return [steer];
           const projected=this.projectInput(raw,source,
@@ -497,13 +521,16 @@ export class SessionTimelineService {
     if(!raw)throw new DomainError('NOT_FOUND','Native Item was not found in the exact Turn');
     const direct=await this.directBindings(principal,scope,[raw],inputRead());
     const binding=source&&exactInput(raw,source)
-      ? await this.inputBinding(principal,scope,turnId,source,inputRead()):undefined;
+      ? await this.inputBinding(principal,scope,turnId,source,inputRead(),{known:undefined,
+        turn:native.turns.find(turn=>turn.id===turnId),exactIds:raw.nativeItemId?new Set([raw.nativeItemId]):undefined,compacted:false}):undefined;
     const current=await this.scope(principal,projectId,key);
     if(current.threadId!==scope.threadId||current.nativeSessionId!==scope.nativeSessionId)
       throw new DomainError('FORBIDDEN','Session binding changed during Item read');
     if(raw.kind==='tool'&&!detail)throw new DomainError('FORBIDDEN','Original tool detail requires project review access');
     if(raw.kind==='message'&&raw.role==='assistant')return {...raw,origin:originOf(source),
       author:{kind:'session',id:scope.sessionId,label:scope.title}};
+    if(raw.kind==='message'&&raw.role==='input'&&associations.ambiguous.has(turnId))
+      return nativeInputNotice(raw,'multiple-sources');
     if(raw.kind==='message'&&raw.role==='input')return this.projectDirectInput(principal,scope,raw,source,direct.get(raw.clientId??''))??
       this.projectInput(raw,source,source?.kind==='message'?associations.messages.get(source.messageId):undefined,binding);
     return {...safeEntry(raw,detail),origin:originOf(source)};
@@ -597,25 +624,41 @@ export class SessionTimelineService {
     // The marker and the saved record agree (exactInput held above); what is missing is the proof that this is the Turn's only such Item.
     // That is "not checked this time" (budget spent, Turn still running, history unreadable), not an unverified sender; only a second
     // Item claiming the same source is a duplicate. A missing or contradicting marker never gets here.
-    if(!binding?.itemId||binding.itemId!==raw.nativeItemId)
-      return nativeInputNotice(raw,binding?.ambiguous||binding?.itemId?'duplicate':'unchecked');
+    if(binding?.ambiguous||binding?.itemId&&binding.itemId!==raw.nativeItemId)
+      return nativeInputNotice(raw,'duplicate');
+    const unchecked=!binding?.itemId;
+    if(unchecked&&binding?.completedAt)return nativeInputNotice(raw,context?.compacted?'compacted':'unassociated');
+    if(unchecked&&(source.kind!=='message'||!raw.nativeItemId||context?.inputs!==1||context.compacted))
+      return nativeInputNotice(raw,context?.compacted?'compacted':'unchecked');
     if(source.kind==='run')return runInput(raw,source);
     if(!message||message.id!==source.messageId)
       throw new DomainError('INPUT_SOURCE_INVALID','Native message source does not match its saved message');
     return {...messageEntry(message,raw.turnId),nativeItemId:raw.nativeItemId,nativeKind:raw.nativeKind,
       occurredAt:raw.occurredAt??message.createdAt,observedAt:raw.observedAt,freshness:raw.freshness,
+      ...(unchecked?{inputBinding:'unchecked' as const}:{}),
       ...(raw.order?{order:raw.order}:{})};
   }
   private async inputBindings(principal:Principal,scope:Scope,entries:WorkspaceEntry[],
-    sources:ReadonlyMap<string,NativeInputSource>,read:InputRead,
+    sources:ReadonlyMap<string,NativeInputSource>,read:InputRead,turns:readonly WorkspaceTurn[],
     batch:ReadonlyMap<string,InputBinding>=new Map()):Promise<Map<string,InputBinding>>{
     const bindings=new Map<string,InputBinding>();
+    const byTurn=new Map(turns.map(turn=>[turn.id,turn]));
+    const contexts=turnContexts(entries);
+    const exactIds=new Map<string,Set<string>>();
+    for(const entry of entries){
+      const source=entry.turnId?sources.get(entry.turnId):undefined;
+      if(!entry.turnId||!entry.nativeItemId||!source||!exactInput(entry,source))continue;
+      const ids=exactIds.get(entry.turnId)??new Set<string>();
+      ids.add(entry.nativeItemId);exactIds.set(entry.turnId,ids);
+    }
     for(const raw of entries){
       const source=raw.turnId?sources.get(raw.turnId):undefined;
       if(raw.turnId&&raw.nativeItemId&&source&&exactInput(raw,source)&&!bindings.has(raw.turnId)){
         // A Turn the page itself holds completely is proven from the page already read; only the rest costs a read each.
-        const known=batch.get(raw.turnId);
-        bindings.set(raw.turnId,known??await this.inputBinding(principal,scope,raw.turnId,source,read));
+        const ids=exactIds.get(raw.turnId);
+        const known=batch.get(raw.turnId)??(ids&&ids.size>1?{itemId:null,ambiguous:true}:undefined);
+        bindings.set(raw.turnId,await this.inputBinding(principal,scope,raw.turnId,source,read,
+          {known,turn:byTurn.get(raw.turnId),exactIds:ids,compacted:contexts.get(raw.turnId)?.compacted}));
       }
     }
     return bindings;
@@ -653,17 +696,29 @@ export class SessionTimelineService {
       const exact=group.entries.filter(entry=>exactInput(entry,source));
       if(!exact.length||exact.some(entry=>!entry.nativeItemId))return;
       const ids=new Set(exact.map(entry=>entry.nativeItemId));
-      result.set(group.turnId,ids.size>1?{itemId:null,ambiguous:true}:{itemId:[...ids][0]!,ambiguous:false});
+      result.set(group.turnId,{itemId:ids.size>1?null:[...ids][0]!,ambiguous:ids.size>1,completedAt:turn.completedAt});
     });
     return result;
   }
   private async inputBinding(principal:Principal,scope:Scope,turnId:string,source:NativeInputSource,
-    read:InputRead):Promise<InputBinding>{
-    const key=JSON.stringify([turnId,source]);
-    const cached=read.proofs.get(key);if(cached)return cached;
-    const proof=await this.proveInputBinding(principal,scope,turnId,source,read);
+    read:InputRead,observed?:{known:InputBinding|undefined;turn:WorkspaceTurn|undefined;exactIds:Set<string>|undefined;compacted:boolean|undefined}):Promise<InputBinding>{
+    const key=JSON.stringify([scope.projectId,scope.sessionId,scope.threadId,scope.nativeSessionId,turnId,source]);
+    const saved=this.settledInputBindings.get(key);
+    const contradicts=saved&&((observed?.turn?.completedAt&&observed.turn.completedAt!==saved.completedAt)||
+      observed?.compacted||saved.itemId!==null&&observed?.exactIds&&
+      (observed.exactIds.size!==1||!observed.exactIds.has(saved.itemId)));
+    const active=observed?.turn?.state==='running';
+    if(contradicts||active){this.settledInputBindings.delete(key);read.proofs.delete(key)}
+    const epoch=this.proofEpoch;
+    const proof:InputBinding=observed?.known??(active?{itemId:null,ambiguous:false}:
+      read.proofs.get(key)??(!contradicts?saved:undefined)??await this.proveInputBinding(principal,scope,turnId,source,read));
     read.proofs.set(key,proof);
-    if(!proof.itemId)read.limitations.add(proof.ambiguous?
+    if(proof.completedAt&&!observed?.compacted&&epoch===this.proofEpoch){
+      this.settledInputBindings.delete(key);
+      this.settledInputBindings.set(key,proof);
+      while(this.settledInputBindings.size>4096)this.settledInputBindings.delete(this.settledInputBindings.keys().next().value!);
+    }
+    if(proof.ambiguous||!proof.completedAt)read.limitations.add(proof.ambiguous?
       '同一原生 Turn 有多个精确匹配的输入 Item，无法核实唯一发送者绑定。':
       '本次读取没能确认部分输入的绑定（这一轮未结束、核对次数用尽或历史读取受限）；它们写作“未核对”，展开可单独核对，业务消息仍可独立读取。');
     return proof;
@@ -688,10 +743,10 @@ export class SessionTimelineService {
       completedAt=turn.completedAt;
       for(const entry of page.entries)if(exactInput(entry,source)){
         if(!entry.nativeItemId)return unverified;
-        if(itemId&&itemId!==entry.nativeItemId)return {itemId:null,ambiguous:true};
+        if(itemId&&itemId!==entry.nativeItemId)return {itemId:null,ambiguous:true,completedAt};
         itemId=entry.nativeItemId;
       }
-      if(!page.nextCursor)return (page.itemEnumerationComplete??!page.partial)?{itemId,ambiguous:false}:unverified;
+      if(!page.nextCursor)return (page.itemEnumerationComplete??!page.partial)?{itemId,ambiguous:false,completedAt}:unverified;
       if(!page.entries.length||seen.has(page.nextCursor))return unverified;
       seen.add(page.nextCursor);cursor=page.nextCursor;
     }

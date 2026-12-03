@@ -70,6 +70,9 @@ export interface NativeInputReader {
   findSource(projectId: string, sessionId: string, turnId: string): Promise<NativeInputSource | null>;
   /** Same ambiguity rejection as findSource, in one bounded read for a native page. */
   findSources?(projectId: string, sessionId: string, turnIds: string[]): Promise<Map<string, NativeInputSource>>;
+  /** Timeline reads keep ambiguous Turns separate so they do not hide unrelated inputs on the page. */
+  findTimelineSources?(projectId: string, sessionId: string, turnIds: string[]):
+    Promise<{ found: Map<string, NativeInputSource>; ambiguous: Set<string> }>;
 }
 
 export interface NativeInputTransaction extends NativeInputReader {

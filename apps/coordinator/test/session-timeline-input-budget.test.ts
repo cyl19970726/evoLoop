@@ -29,10 +29,11 @@ const message=(k:number):SessionMessageRecord=>({projectId:project,id:id(1000+k)
   content:`【验收样本】第 ${k} 条`,context:null,replyToMessageId:null,state:'replied',version:1,blockedReason:null,readReceipt:null,createdAt:now,updatedAt:now});
 
 /** COUNT short Turns, each an input then an answer, newest first like the real listing; `perTurnReads` counts reads of a single Turn. */
-function harness(options:{method?:'items'|'turns-full';failPerTurn?:boolean;extraInputInTurn?:number;noMarkerTurn?:number}={}){
+function harness(options:{method?:'items'|'turns-full';failPerTurn?:boolean;extraInputInTurn?:number;noMarkerTurn?:number;ambiguousTurn?:number;conflictTurn?:number}={}){
   const turnsAsc=Array.from({length:COUNT},(_,i)=>i+1);
   const itemsOf=(k:number):WorkspaceEntry[]=>[
-    options.noMarkerTurn===k?input(k,{clientId:null,inputReference:undefined as never}):input(k),
+    options.noMarkerTurn===k?input(k,{clientId:null,inputReference:undefined as never}):
+      options.conflictTurn===k?input(k,{clientId:'different-client'}):input(k),
     ...(options.extraInputInTurn===k?[input(k,{id:`native:${thread}:${turnId(k)}:input-${k}-again`,nativeItemId:`input-${k}-again`})]:[]),answer(k)];
   const all=turnsAsc.flatMap(itemsOf);               // ascending
   const messages=turnsAsc.map(message);
@@ -40,7 +41,15 @@ function harness(options:{method?:'items'|'turns-full';failPerTurn?:boolean;extr
     nativeTurnId:turnId(k),response:'ok',failure:null,version:1,startedAt:now,updatedAt:now}));
   let perTurnReads=0,pageReads=0;
   const uow={read:async (_p:string,fn:(r:unknown)=>Promise<unknown>)=>fn({getRuntimeSession:async()=>session,
-    nativeInputs:{findSources:async (_p:string,_s:string,ids:string[])=>new Map(ids.flatMap(t=>{const k=Number(t.slice(5));return k>=1&&k<=COUNT?[[t,sourceOf(k)]]:[]}))},
+    nativeInputs:{findTimelineSources:async (_p:string,_s:string,ids:string[])=>{
+      const found=new Map<string,NativeInputSource>(),ambiguous=new Set<string>();
+      for(const t of ids){
+        const k=Number(t.slice(5));
+        if(k===options.ambiguousTurn)ambiguous.add(t);
+        else if(k>=1&&k<=COUNT)found.set(t,sourceOf(k));
+      }
+      return {found,ambiguous};
+    }},
     sessionMessages:{listSessionMessages:async()=>({items:[],nextCursor:null}),listSessionMessageProcessing:async(ids:string[])=>process.filter(p=>ids.includes(p.messageId)),
       getSessionMessages:async(ids:string[])=>messages.filter(m=>ids.includes(m.id))}})} as unknown as UnitOfWork;
   const observation={snapshot:async()=>({session:{key,target:{kind:'owned',sessionId},title:'Session'}})} as unknown as SessionObservationService;
@@ -89,35 +98,51 @@ test('a page of many short Turns attributes every input it holds in full from th
   }finally{h.service.close()}
 });
 
-test('when no proof can be obtained (unreadable per-Turn history, nothing the page can prove) inputs are "not checked", with the neutral wording, and one Item can still be checked on demand',async()=>{
-  // method 'turns-full' is not an Item-order page: the page proves nothing, so every proof is a read of one Turn, and the budget is spent.
+test('unchecked one-to-one inputs show the saved message until on-demand verification',async()=>{
   const h=harness({method:'turns-full'});
   try{
     const page=await h.service.page(reader,project,key,{limit:50,source:'native'});
     const inputs=inputsOf(page.entries);
-    const checked=inputs.filter(e=>e.kind==='message'),unchecked=inputs.filter(e=>e.kind==='notice');
-    assert.ok(checked.length>0&&unchecked.length>0,'the budget covers some Turns and not the rest');
+    const unchecked=inputs.filter((e):e is WorkspaceMessage=>e.kind==='message'&&e.inputBinding==='unchecked');
+    assert.equal(h.reads().perTurnReads,10);
+    assert.equal(unchecked.length,15,'25 Turns minus the fixed budget of 10 reads');
     for(const entry of unchecked){
-      assert.equal((entry as {label:string}).label,'未核对的原生输入');
-      assert.match((entry as {body:string}).body,/这条输入的绑定本次未核对，可展开核对/);
-      assert.doesNotMatch((entry as {body:string}).body,/未能核实|未关联/);
+      const k=Number(entry.turnId!.slice(5));
+      assert.equal(entry.body,message(k).content);
+      assert.equal(entry.author.id,message(k).senderActorId);
+      assert.equal(entry.nativeItemId,`input-${k}`);
+      assert.ok(page.pending.every(saved=>saved.origin?.id!==entry.origin?.id));
     }
-    assert.ok(!JSON.stringify(page.entries).includes('未能核实此原生输入的业务发送者'));
-    assert.ok(page.limitations.some(text=>text.includes('未核对')),'the page says some inputs were not checked');
-    // On demand: reading that one Item proves it with its own budget.
+    assert.ok(page.limitations.some(text=>text.includes('未核对')));
     const target=unchecked[0]!;
     const one=await h.service.item(reader,project,key,target.turnId!,target.nativeItemId!);
     assert.equal(one.kind,'message');
-    assert.equal(one.author.id,`human-${Number(target.turnId!.slice(5))}`);
+    assert.equal(one.author.id,target.author.id);
+    assert.equal(one.kind==='message'&&one.inputBinding,undefined);
+    assert.equal(h.reads().perTurnReads,11);
   }finally{h.service.close()}
 });
 
-test('a proof read that fails leaves the input "not checked", never an unverified sender',async()=>{
+test('a failed proof keeps a unique saved message marked and leaves the page visibly partial',async()=>{
   const h=harness({method:'turns-full',failPerTurn:true});
   try{
     const page=await h.service.page(reader,project,key,{limit:50,source:'native'});
     const inputs=inputsOf(page.entries);
-    assert.ok(inputs.length>0&&inputs.every(e=>e.kind==='notice'&&(e as {label:string}).label==='未核对的原生输入'));
+    assert.equal(inputs.length,25);
+    assert.ok(inputs.every(e=>e.kind==='message'&&e.inputBinding==='unchecked'));
+    assert.equal(page.partial,true);
+  }finally{h.service.close()}
+});
+
+test('settled proofs are reused across reads, without exhausting the budget on the same Turns',async()=>{
+  const h=harness({method:'turns-full'});
+  try{
+    for(const expected of [10,20,25,25]){
+      const page=await h.service.page(reader,project,key,{limit:50,source:'native'});
+      assert.equal(h.reads().perTurnReads,expected);
+      assert.equal(inputsOf(page.entries).filter(e=>e.kind==='message'&&e.inputBinding==='unchecked').length,25-expected);
+    }
+    assert.equal(h.reads().pageReads,4);
   }finally{h.service.close()}
 });
 
@@ -137,4 +162,24 @@ test('the page proof does not weaken the source check: a marker that is missing 
     assert.equal(both.length,2);
     assert.ok(both.every(e=>e.kind==='notice'&&(e as {label:string}).label==='重复的原生输入'),'neither of two exact inputs is trusted');
   }finally{twice.service.close()}
+});
+
+test('a page with unverified history never assigns conflicting or multiple business sources',async()=>{
+  const h=harness({method:'turns-full',failPerTurn:true,ambiguousTurn:COUNT,conflictTurn:COUNT-1});
+  try{
+    const page=await h.service.page(reader,project,key,{limit:50,source:'native'});
+    const inputs=inputsOf(page.entries);
+    for(const [k,label] of [[COUNT,'原生输入对应多个业务来源'],[COUNT-1,'标识冲突的原生输入']] as const){
+      const entry=inputs.find(e=>e.turnId===turnId(k));
+      assert.ok(entry?.kind==='notice');
+      assert.equal(entry.label,label);
+      assert.equal(entry.author.id,null);
+      assert.equal(entry.origin,null);
+      const detail=await h.service.item(reader,project,key,turnId(k),`input-${k}`);
+      assert.deepEqual(detail,entry);
+    }
+    const unique=inputs.find(e=>e.turnId===turnId(COUNT-2));
+    assert.ok(unique?.kind==='message');
+    assert.equal(unique.inputBinding,'unchecked');
+  }finally{h.service.close()}
 });

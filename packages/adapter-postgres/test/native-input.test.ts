@@ -228,6 +228,9 @@ test('Run source links only the exact project Session and Turn, including after 
     receiver_actor_id,state,native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at)
     VALUES($1,$2,$3,$4,$5,'worker','completed',$6,$7,1,$8,$8)`,
     [projectId,processingId,messageId,runSessionId,randomUUID(),turn,'a'.repeat(64),now]);
+  const timelineSources=await uow.read(projectId,r=>r.nativeInputs!.findTimelineSources!(projectId,runSessionId,[turn,'unrelated-turn']));
+  assert.deepEqual([...timelineSources.found],[]);
+  assert.deepEqual([...timelineSources.ambiguous],[turn]);
   const ambiguous={...capture(14,turn),sessionId:runSessionId,threadId:'run-thread'};
   await assert.rejects(()=>service.capture(ambiguous),/multiple business sources/);
   await assert.rejects(()=>uow.read(projectId,r=>r.nativeInputs!.findSources!(projectId,runSessionId,[turn])),

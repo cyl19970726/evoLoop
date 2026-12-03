@@ -31,11 +31,12 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
   const { NOW, projectId, token, agentKey, actorId, roles } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href) as Record<string, Browserless>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
-  const open = async (path: string, width = 1440, height = 900, touch = false) => {
+  const open = async (path: string, width = 1440, height = 900, touch = false, setup?: (page: Browserless) => Promise<void>) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", ...(touch ? { hasTouch: true, isMobile: true } : {}) });
     await context.clock.setFixedTime(NOW);
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+    await setup?.(page);
     await page.goto(`${fixture.base}${path}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     return { page, context, errors };
@@ -130,13 +131,16 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(border.width, "1px"); assert.equal(border.colour, border.want, "the line is the line-strong token"); assert.notEqual(border.colour, border.text, "not the text colour");
     assert.equal(border.radius, "16px");
     assert.ok(((await host.boundingBox())?.width ?? 0) <= 720.5, "the composer is at most 720px wide");
-    // What will happen to the message, that it can only wait, is on screen once, without focus; the plain hints (model, the keys, Enter 排队) take no
-    // room until the composer holds the focus.
+    // The running fixture offers both choices. The destination stays above the box and the key hints take no room.
     const note = host.locator("[data-destination]"), hints = host.locator("[data-composer-hints]");
-    assert.match(await note.innerText(), /只能排在这一轮之后/, "where the message goes, and that it can only wait, is shown without focus");
+    const ways = host.getByRole("group", { name: "发送方式" });
+    await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).waitFor();
+    assert.equal(await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).isVisible(), true);
+    assert.match(await note.innerText(), /默认排在这一轮之后，不打断它/, "where the message goes is shown without focus");
     assert.ok(((await note.boundingBox())?.height ?? 0) > 10);
-    assert.equal((await host.innerText()).match(/排在这一轮之后/g)?.length, 1, "said once, not again under the box");
-    assert.match(await hints.innerText(), /模型[\s\S]*Enter 排队/);
+    assert.equal((await note.innerText()).match(/排在这一轮之后/g)?.length, 1, "the default is stated once in the destination");
+    assert.equal(await host.locator("[data-composer-meta]").getByText(/排在这一轮之后/).count(), 0);
+    assert.match(await hints.innerText(), /模型[\s\S]*Enter 排到这一轮之后 · ⌘\/Ctrl\+Enter 插入当前这一轮/);
     assert.equal(await hints.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the hints take no room");
     assert.equal(await opacity(hints), 0);
     const sendAt = await host.locator("[data-composer-tools] button").last().boundingBox();
@@ -417,7 +421,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
 
   // What the composer says will happen to a message, row by row of the table in docs/frontend/pages/sessions.md (发消息前的说明): the service's
   // ordinary-execution state is answered here by intercepting the agent's snapshot; nothing on the composer promises processing.
-  await t.test("the composer's lines follow the table in sessions.md, and none promises more than the service says", async () => {
+  await t.test("the composer's lines follow the table in sessions.md, and none promises more than the service says", async subtest => {
     const grant = "配置准入已核对；执行前仍需核对原生完整执行配置、Task 答复顺序与持久占用。保存消息不保证回复。";
     const idle: Array<[string, { state: string; reason: string } | null, string]> = [
       ["执行前待核验", { state: "unverified", reason: grant }, `它现在空闲。这条消息保存为待处理消息。${grant}`],
@@ -467,14 +471,19 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
         `${name}: the hint names the keys only`);
       await context.close();
     }
-    // Running, and its turn cannot be stopped from here (the live state is not read: no live round in the fixture for this part): the reason stays
-    // under the box, unfocused.
+    // Exercise the queue-only row with an explicit refusal and no bound live turn to stop from here.
     delete process.env.FIXTURE_ACTIVE_ROUND;
-    t.after(() => { process.env.FIXTURE_ACTIVE_ROUND = "1"; });
-    const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
-    t.after(() => context.close());
+    subtest.after(() => { process.env.FIXTURE_ACTIVE_ROUND = "1"; });
+    const path = `/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`;
+    const { page, context, errors } = await open(path, 1440, 900, false, async page => {
+      await page.route(/\/direct-input-capability$/, (route: Browserless) => route.fulfill({ json: {
+        available: false, mode: null, expectedTurnId: null, reasonCode: "NATIVE_STEER_UNAVAILABLE", observedAt: new Date(NOW).toISOString(),
+      } }));
+    });
+    subtest.after(() => context.close());
     const host = page.locator(".session-composer-host");
     await host.locator("[data-composer-meta]").getByText("这一轮的实时状态未读回，暂不能从这里停止", { exact: true }).waitFor();
+    await host.getByText("不能插入当前这一轮：当前运行时不支持插入正在进行的一轮", { exact: true }).waitFor();
     assert.equal(await host.locator("[data-composer-meta]").evaluate((el: HTMLElement) => getComputedStyle(el).position !== "absolute" && Number(getComputedStyle(el).opacity) === 1), true, "always shown, in place");
     // The fixture's reason is the service's own sentence, which already says 保存消息不保证回复: ours is not repeated.
     assert.match(await host.locator("[data-destination]").innerText(), /^它正在(工作|做任务「[^」]+」)。这条消息只能排在这一轮之后。配置准入已核对.*保存消息不保证回复。$/);
@@ -643,31 +652,94 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await context.close();
   });
 
-  await t.test("while a turn runs and nothing can be inserted into it, the line under the box says why, always shown, in the service's own words when it gave them (inventory F-17)", async () => {
+  await t.test("fixture composer shows running, idle and external choices at 1440 and 390", async () => {
+    const { scenes } = await import(pathToFileURL(`${fixtureDir}/../pages.mjs`).href);
+    const { rowAgentId } = await import(pathToFileURL(`${fixtureDir}/agents.mjs`).href);
+    const replying = `owned:${rowAgentId(2)}`;
+    process.env.FIXTURE_ROWS = "1";
+    try {
+      for (const width of [1440, 390]) {
+        const height = width === 1440 ? 900 : 844;
+        for (const [key, destination] of [
+          [agentKey("dev"), /默认排在这一轮之后/],
+          [replying, /默认排在这一轮之后/],
+          [agentKey("docs"), /它现在空闲/],
+          [`owned:${rowAgentId(3)}`, /它现在空闲/],
+          [`owned:${rowAgentId(6)}`, /这是外部智能体.*需要人工转交/],
+        ] as const) {
+          const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(key)}`, width, height, width === 390);
+          try {
+            const host = page.locator(".session-composer-host");
+            const running = key === agentKey("dev") || key === replying;
+            if (running) {
+              if (key === agentKey("dev")) {
+                const scene = scenes.find((entry: { name: string }) => entry.name === "agent");
+                page.setDefaultTimeout(12000);
+                await scene.ready(page);
+              }
+              const ways = host.getByRole("group", { name: "发送方式" });
+              await ways.waitFor({ timeout: 12000 });
+              assert.equal(await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).isVisible(), true);
+              assert.equal(await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).isVisible(), true);
+            } else {
+              await host.getByRole("button", { name: "发送", exact: true }).waitFor({ timeout: 12000 });
+              assert.equal(await host.getByRole("group", { name: "发送方式" }).count(), 0);
+              assert.equal(await host.locator("[data-composer-meta]").count(), 0, "no insertion or stop explanation");
+            }
+            assert.match(await host.locator("[data-destination]").innerText(), destination);
+            assert.equal(await host.getByText("正在核对能否插入当前这一轮").count(), 0);
+            const card = host.locator("[data-composer-tools]").locator("xpath=ancestor::div[contains(@class,'rounded-xl')][1]");
+            const shape = await card.evaluate((el: HTMLElement) => {
+              const css = getComputedStyle(el);
+              return { width: el.getBoundingClientRect().width, border: css.borderTopWidth, radius: css.borderTopLeftRadius };
+            });
+            assert.ok(shape.width > 0 && shape.width <= Math.min(720.5, width), `${width}: the card fits`);
+            if (width === 390 && running) {
+              const input = await host.getByRole("combobox", { name: "消息" }).boundingBox();
+              const actions = await host.getByRole("group", { name: "发送方式" }).boundingBox();
+              assert.ok(input && actions && input.width >= shape.width - 32 && actions.y >= input.y + input.height,
+                "phone: both named actions sit below the full-width input");
+            }
+            assert.deepEqual([shape.border, shape.radius], ["1px", "16px"]);
+            assert.deepEqual(errors, []);
+          } finally { await context.close(); }
+        }
+      }
+    } finally { delete process.env.FIXTURE_ROWS; }
+  });
+
+  await t.test("a running turn shows its refusal in Chinese and makes the original wording available (inventory F-17)", async () => {
     const refusal = { available: false, mode: null, expectedTurnId: null, observedAt: new Date(NOW).toISOString() };
-    for (const [capability, said, width, height, touch] of [
-      [{ ...refusal, reasonCode: "NATIVE_STEER_UNAVAILABLE" }, "不能插入当前这一轮：当前运行时不支持插入正在进行的一轮", 1440, 900, false],
-      [{ ...refusal, reasonCode: "DIRECT_GRANT_MISSING", detail: "Session direct input grant is missing for this sender." },
-        "不能插入当前这一轮：Session direct input grant is missing for this sender", 1440, 900, false],
-      [{ ...refusal, reasonCode: "NATIVE_STEER_UNAVAILABLE" }, "不能插入当前这一轮：当前运行时不支持插入正在进行的一轮", 390, 844, true],
+    const original = "Session direct input grant is missing for this sender.";
+    for (const [capability, said, detail, width] of [
+      [{ ...refusal, reasonCode: "NATIVE_STEER_UNAVAILABLE" }, "不能插入当前这一轮：当前运行时不支持插入正在进行的一轮", null, 1440],
+      [{ ...refusal, reasonCode: "DIRECT_GRANT_MISSING", detail: original }, "不能插入当前这一轮：这个智能体没有即时输入的授权", original, 1440],
+      [{ ...refusal, reasonCode: "DIRECT_GRANT_MISSING", detail: original }, "不能插入当前这一轮：这个智能体没有即时输入的授权", original, 390],
+      [{ ...refusal, detail: original }, "不能插入当前这一轮：" + original, null, 390],
     ] as const) {
-      const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", ...(touch ? { hasTouch: true, isMobile: true } : {}) });
-      await context.clock.setFixedTime(NOW);
-      const page = await context.newPage();
-      const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
-      await page.route(/\/direct-input-capability$/, (route: Browserless) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(capability) }));
-      await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
-      await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
-      const host = page.locator(".session-composer-host");
-      const line = host.locator("[data-composer-meta]").getByText(said, { exact: true });
-      await line.waitFor();
-      const label = `${width} ${capability.reasonCode}`;
-      assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".session-composer-host")), false, `${label}: nothing in the composer has the focus`);
-      assert.equal(await line.evaluate((el: HTMLElement) => { const meta = el.closest("[data-composer-meta]") as HTMLElement; const s = getComputedStyle(meta);
-        return s.position !== "absolute" && Number(s.opacity) === 1 && s.visibility !== "hidden" && el.getBoundingClientRect().height > 8; }), true, `${label}: always shown, in place`);
-      assert.match(await host.locator("[data-destination]").innerText(), /这条消息只能排在这一轮之后/, `${label}: the line above still says what happens to the message`);
-      assert.deepEqual(errors, []);
-      await context.close();
+      const touch = width === 390;
+      const context = await browser.newContext({ viewport: { width, height: touch ? 844 : 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai", ...(touch ? { hasTouch: true, isMobile: true } : {}) });
+      try {
+        await context.clock.setFixedTime(NOW);
+        const page = await context.newPage();
+        const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+        await page.route(/\/direct-input-capability$/, (route: Browserless) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(capability) }));
+        await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
+        await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+        const host = page.locator(".session-composer-host");
+        const line = host.locator("[data-composer-meta]").getByText(said, { exact: true });
+        await line.waitFor();
+        const label = `${width} ${"reasonCode" in capability ? capability.reasonCode : "detail only"}`;
+        assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".session-composer-host")), false, `${label}: nothing in the composer has the focus`);
+        assert.equal(await line.evaluate((el: HTMLElement) => { const meta = el.closest("[data-composer-meta]") as HTMLElement; const css = getComputedStyle(meta);
+          return css.position !== "absolute" && Number(css.opacity) === 1 && css.visibility !== "hidden" && el.getBoundingClientRect().height > 8; }), true, `${label}: always shown, in place`);
+        assert.equal(await line.getAttribute("title"), detail, `${label}: hover carries the exact service wording when available`);
+        const described = await host.getByRole("combobox", { name: "消息" }).evaluate((el: HTMLElement) =>
+          el.ariaDescribedByElements?.map(description => description.textContent) ?? []);
+        assert.deepEqual(described, detail ? [detail] : [], `${label}: screen readers get the same wording as a description of the input`);
+        assert.match(await host.locator("[data-destination]").innerText(), /这条消息只能排在这一轮之后/, `${label}: the line above still says what happens to the message`);
+        assert.deepEqual(errors, []);
+      } finally { await context.close(); }
     }
   });
 

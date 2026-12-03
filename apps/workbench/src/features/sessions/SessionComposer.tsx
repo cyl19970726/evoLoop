@@ -5,7 +5,7 @@
 // hook: an unknown result keeps the draft with its original operation ID and, once checked, applied clears it. A
 // 即时输入 found received on any path (at once, on reading the receipt, after 核对结果) clears the draft too, so the same
 // text is never sent again by mistake.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { hasDecisionAuthority, hasPermission, mayAccessSession } from "@evoloop/contracts";
 import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -264,6 +264,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   // destination line above (排在这一轮之后, only once), so the queue-only hint keeps just its key here. Plain hints (the model and its settings,
   // context use, the keys) show while the reader writes (the drawing has no line here).
   const said = outlook.below;
+  const steerDescriptionId = useId();
+  const steerDetail = plan.steerNote && said.includes(plan.steerNote) ? plan.steerDetail : null;
   const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint ? [plan.hint === queueOnlyHint ? "Enter 排队" : plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : [])];
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
   // At most 720px, as the conversation above it, and 24px above the panel's foot on a wide screen (the drawing's AgentE); on a phone it sits on the
@@ -286,6 +288,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       value={value}
       onChange={change}
       label="消息"
+      descriptionId={steerDetail ? steerDescriptionId : undefined}
       heading={`发给${agentDisplayName(session)}`}
       rows={2}
       tools={linkTask}
@@ -316,7 +319,10 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       }}
       agents={agents}
       onPickAgent={agent => { const found = agents.find(item => item.id === agent.id); if (found) setPicked(old => [...old.filter(item => item.id !== found.id), found]); }}
-      meta={said.length ? said.map(item => <span key={item}>{item}</span>) : undefined}
+      meta={said.length ? <>
+        {said.map(item => <span key={item} title={item === plan.steerNote ? steerDetail ?? undefined : undefined}>{item}</span>)}
+        {steerDetail && <span id={steerDescriptionId} className="sr-only">{steerDetail}</span>}
+      </> : undefined}
       hints={hints.length ? hints.map(item => <span key={item}>{item}</span>) : undefined}
     />
     {mayStop && source && <StopTurn context={context} sessionId={owned!} source={source} open={stopOpen} onOpenChange={setStopOpen}

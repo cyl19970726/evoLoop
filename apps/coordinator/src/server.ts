@@ -614,8 +614,11 @@ export async function buildServer(options: {
   });
   app.get("/api/projects/:projectId/runtime", async request => {
     const projectId = params(request.params).projectId!;
-    await options.service.getProject(who(request.principal), projectId);
-    return { ...(options.runtime?.status(projectId) ?? { available: false, error: "尚未配置 Codex 执行服务", faults: [] }), allowedCwds: [...new Set(callerGrants(projectId,who(request.principal).actorId).map(g=>g.cwd))], grants: callerGrants(projectId,who(request.principal).actorId) };
+    const principal = who(request.principal);
+    await options.service.getProject(principal, projectId);
+    const grants = callerGrants(projectId, principal.actorId);
+    return { ...(options.runtime?.status(projectId) ?? { available: false, error: "尚未配置 Codex 执行服务", faults: [] }),
+      configured: !!options.runtime, allowedCwds: [...new Set(grants.map(grant => grant.cwd))], grants };
   });
   app.get("/api/projects/:projectId/runtime/models", async request => {
     const projectId=params(request.params).projectId!,principal=who(request.principal);

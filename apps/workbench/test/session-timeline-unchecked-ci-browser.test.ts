@@ -1,5 +1,4 @@
-// Opt-in built-app regression: build workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE.
-// An input the service did not check this time is shown with a neutral line (never "未能核实…发送者"); opening its source checks that one Item.
+// Built-app regression for a saved one-to-one message before and after checking its native Item, and for sources that do not match.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
@@ -26,14 +25,22 @@ const agent = { key: sessionKey, target: { kind: "owned", sessionId }, aliases: 
     ordinaryExecution: { state: "unverified", reasonCode: "fixture", reason: "执行前仍须核验。", observedAt: stamp } },
   source: { kind: "session", id: sessionId, revision: null, evidence: "project-record", href: "" }, metadata };
 const entryBase = { turnId: "turn-16", nativeItemId: "input-16", nativeKind: "userMessage", occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false, state: "completed" };
-const notice = { ...entryBase, id: "native:thread:turn-16:input-16", author: { kind: "native", id: null, label: "原生输入" }, origin: null, kind: "notice",
-  label: "未核对的原生输入", body: "这条输入的绑定本次未核对，可展开核对。它的来源标记与处理记录一致，这不表示来源不明。" };
-const checked = { ...entryBase, id: notice.id, kind: "message", role: "input", phase: "unknown", body: "【验收样本】第 16 条", clientId: "operation-16",
-  author: { kind: "actor", id: "acceptance-sender", label: "acceptance-sender" }, origin: { kind: "message", id: "94000004-0000-4000-8000-000000000004", taskId: null, taskRevisionId: null, initiatingActorId: "acceptance-sender" } };
+const checked = { ...entryBase, id: "message:94000004-0000-4000-8000-000000000004", kind: "message", role: "input",
+  phase: "unknown", body: "【验收样本】第 16 条", clientId: null, author: { kind: "actor", id: "acceptance-sender", label: "acceptance-sender" },
+  origin: { kind: "message", id: "94000004-0000-4000-8000-000000000004", taskId: null, taskRevisionId: null, initiatingActorId: "acceptance-sender" } };
+const unchecked = { ...checked, inputBinding: "unchecked" };
+const unresolved = (n: number, label: string, body: string) => ({ ...entryBase, id: "native:thread:turn-" + n + ":input-" + n,
+  turnId: "turn-" + n, nativeItemId: "input-" + n, kind: "notice", author: { kind: "native", id: null, label: "原生输入" }, origin: null,
+  label, body });
+const multiple = unresolved(17, "原生输入对应多个业务来源", "同一原生轮次对应多条业务记录，无法核实这条输入的发送者。");
+const conflict = unresolved(18, "标识冲突的原生输入", "原生输入的标识互相冲突，无法核实发送者。");
+const savedOnly = (turnId: string, id: string) => ({ ...checked, id: "message:" + id, turnId, nativeItemId: null, nativeKind: null,
+  origin: { ...checked.origin, id }, body: "单独保存的正文 " + id });
 
-test("an unchecked input says it was not checked, and opening its source checks that one Item and shows the sender", {
-  skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
+test("the conversation shows the saved sender and body with a check marker only when the records agree", {
+  skip: !modulePath && process.env.EVOLOOP_BROWSER_TEST_REQUIRED !== "1" && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
+  assert.ok(modulePath, "the built-app browser test needs Playwright");
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const itemReads: string[] = [];
   const server = createServer(async (req, res) => {
@@ -49,7 +56,10 @@ test("an unchecked input says it was not checked, and opening its source checks 
       if (url.pathname === `${root}/session-work/${encodeURIComponent(sessionKey)}`) return json({ session: agent, observationCursor: "1", currentWork: null,
         assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata });
       if (url.pathname === `${root}/session-work/${encodeURIComponent(sessionKey)}/timeline/items/input-16`) { itemReads.push(url.search); return json(checked); }
-      if (url.pathname === `${root}/session-work/${encodeURIComponent(sessionKey)}/timeline`) return json(timelinePage(sessionKey, { title: agent.title, entries: [notice as never] }));
+      if (url.pathname === `${root}/session-work/${encodeURIComponent(sessionKey)}/timeline`) return json(timelinePage(sessionKey, {
+        title: agent.title, entries: [unchecked, multiple, conflict] as never,
+        pending: [savedOnly("turn-17", "saved-a"), savedOnly("turn-17", "saved-b"), savedOnly("turn-18", "saved-c")] as never,
+      }));
       if (url.pathname.endsWith("/timeline/updates")) return json({ cursor: "1", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null });
       if (url.pathname.endsWith("/recovery")) return json({ message: "无恢复记录" }, 404);
       if (url.pathname === `${root}/runtime`) return json({ available: true, error: null, allowedCwds: [], grants: [] });
@@ -66,17 +76,39 @@ test("an unchecked input says it was not checked, and opening its source checks 
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  await page.goto(`${base}/p/${projectId}/sessions?session=${encodeURIComponent(sessionKey)}`);
-  await page.getByLabel("访问令牌").fill("fixture-token");
-  await page.getByRole("button", { name: "进入", exact: true }).click();
-  const timeline = page.locator(".unified-session-timeline");
-  // The page says it in its own words (SessionTimeline uncheckedInput), never as an unknown sender.
-  await timeline.getByText("这条输入的来源还在核对，展开可核对；这不表示来源不明。").waitFor();
-  assert.ok(!(await timeline.innerText()).includes("未能核实此原生输入的业务发送者"), "the page never says the sender could not be verified for an unchecked input");
-  assert.deepEqual(itemReads, [], "nothing was read on demand until asked");
-  await timeline.getByRole("button", { name: "查看来源" }).click();
-  await page.getByText("acceptance-sender").first().waitFor({ timeout: 15_000 });
-  assert.equal(itemReads.length, 1, "opening the source checked that one Item");
-  assert.match(itemReads[0]!, /turnId=turn-16/);
+  const shots = process.env.EVOLOOP_TIMELINE_VERIFICATION_SCREENSHOTS;
+  for (const width of [1440, 390]) {
+    itemReads.length = 0;
+    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
+    try {
+      await page.goto(`${base}/p/${projectId}/sessions?session=${encodeURIComponent(sessionKey)}`);
+      await page.getByLabel("访问令牌").fill("fixture-token");
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+      const timeline = page.locator(".unified-session-timeline");
+      const input = timeline.locator('[data-workspace-entry="' + unchecked.id + '"]');
+      const marker = input.locator("[data-input-binding-check]");
+      await input.getByText(checked.body, { exact: true }).waitFor();
+      assert.equal(await marker.getByText("原生对应待核对", { exact: true }).count(), 1);
+      assert.equal(await input.getByText(checked.body, { exact: true }).isVisible(), true);
+      assert.equal(await input.getByText("acceptance-sender", { exact: true }).isVisible(), true);
+      assert.equal(await input.getByText(/这条输入的来源还在核对/).count(), 0);
+
+      for (const notice of [multiple, conflict]) {
+        const entry = timeline.locator('[data-workspace-entry="' + notice.id + '"]');
+        await entry.getByText(notice.body, { exact: true }).waitFor();
+        assert.equal(await timeline.locator('[data-round-source][data-turn-id="' + notice.turnId + '"]').count(), 0);
+        assert.equal(await entry.getByText(/acceptance-sender|单独保存的正文/).count(), 0);
+        if (shots) await entry.screenshot({ path: join(shots, notice.turnId + "-" + width + ".png") });
+      }
+      if (shots) await input.screenshot({ path: join(shots, "unchecked-" + width + ".png") });
+      assert.deepEqual(itemReads, [], "nothing was read on demand until asked");
+      await input.getByRole("button", { name: "查看来源" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText(checked.body, { exact: true }).waitFor();
+      await marker.waitFor({ state: "detached" });
+      assert.equal(await input.getByText(checked.body, { exact: true }).isVisible(), true);
+      assert.equal(itemReads.length, 1, "opening the source checked that one Item");
+      assert.match(itemReads[0]!, /turnId=turn-16/);
+    } finally { await page.close(); }
+  }
 });
