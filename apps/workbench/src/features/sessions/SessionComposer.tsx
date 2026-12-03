@@ -151,7 +151,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   // note never disagree, and none promises more than the service says.
   const outlook = messageOutlook({ kind: session.kind, disabledReason: plan.disabledReason, blocked: context.blocked, held: routing.held, running,
     taskTitle: routing.taskTitle, replying: routing.replying, enter: plan.enter, modEnter: plan.modEnter,
-    execution: session.kind === "owned" ? session.capabilities.ordinaryExecution ?? null : null, stopNote: mayStop ? null : stopNote });
+    execution: session.kind === "owned" ? session.capabilities.ordinaryExecution ?? null : null, stopNote: mayStop ? null : stopNote,
+    steerNote: plan.steerNote });
 
   const menu = composerMenu(value);
   const roleId = owned ? session.roles[0]?.id : undefined;
@@ -259,10 +260,10 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
     className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);
-  // Under the box, two kinds of words. Why something cannot be done now is always shown (暂不能从这里停止); what will happen to the message is the
+  // Under the box, two kinds of words. Why something cannot be done now is always shown (不能插入当前这一轮：…, 暂不能从这里停止); what will happen to the message is the
   // destination line above (排在这一轮之后, only once), so the queue-only hint keeps just its key here. Plain hints (the model and its settings,
   // context use, the keys) show while the reader writes (the drawing has no line here).
-  const said = outlook.below ? [outlook.below] : [];
+  const said = outlook.below;
   const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint ? [plan.hint === queueOnlyHint ? "Enter 排队" : plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : [])];
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
   // At most 720px, as the conversation above it, and 24px above the panel's foot on a wide screen (the drawing's AgentE); on a phone it sits on the

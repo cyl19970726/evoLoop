@@ -38,7 +38,7 @@ export interface ComposerPlan {
   disabledReason: string | null;
   /** Keys and what they do, for the line under the composer. */
   hint: string;
-  /** Why Enter cannot add to the running turn, when it cannot. */
+  /** While a turn runs and nothing can be inserted into it: the line saying why (steerNote), shown under the box by messageOutlook. */
   steerNote: string | null;
   /** Why Cmd/Ctrl+Enter cannot queue for the next turn, when Enter can still send. */
   queueNote: string | null;
@@ -49,26 +49,33 @@ export interface ComposerPlan {
 export const queueOnlyHint = "它正在工作，这条消息只能排在这一轮之后 · Enter 排队";
 const defaultPlaceholder = "发消息，/ 调用技能，@ 转给其他智能体";
 
-/** Why the running turn cannot take an addition now, from the reason the runtime's capability gives. */
-const steerReasons: Record<string, string> = {
-  FORBIDDEN: "当前身份不能即时输入，不能补充到这一轮",
-  NATIVE_UNAVAILABLE: "运行时连接暂不可用，不能补充到这一轮",
-  DIRECT_GRANT_MISSING: "这个智能体没有即时输入的授权，不能补充到这一轮",
-  SESSION_BUSY: "这一轮正在做的工作不接受补充",
-  SESSION_INPUT_BUSY: "这个智能体正在开始另一轮或接收另一条输入，稍后再试",
-  DIRECT_STEER_DISABLED: "这个智能体的即时输入授权不包含补入这一轮，需要在私有配置里为它开启补入",
-  NATIVE_STEER_UNAVAILABLE: "当前运行时不支持补入正在进行的一轮，消息可以排到下一轮",
+/** Why the running turn cannot take an insertion now, by the reason code of the runtime's capability: the cause alone (the line says the rest). */
+const steerCauses: Record<string, string> = {
+  FORBIDDEN: "当前身份没有即时输入的权限",
+  NATIVE_UNAVAILABLE: "运行时连接暂不可用",
+  DIRECT_GRANT_MISSING: "这个智能体没有即时输入的授权",
+  SESSION_BUSY: "这一轮正在做的工作不接受插入",
+  SESSION_INPUT_BUSY: "它正在开始另一轮或接收另一条输入，稍后再试",
+  DIRECT_STEER_DISABLED: "它的即时输入授权不包含插入这一轮，需要在私有配置里为它开启",
+  NATIVE_STEER_UNAVAILABLE: "当前运行时不支持插入正在进行的一轮",
   NATIVE_IDLE_START_UNAVAILABLE: "当前运行时版本不支持空闲时直接开始一轮",
-  NATIVE_CAPABILITY_UNKNOWN: "运行时版本能力暂无法核对，暂不发送",
-  NATIVE_TURN_NOT_ACTIVE: "运行时里这一轮已经不在进行，不能补充",
-  NATIVE_TURN_UNKNOWN: "运行时里这一轮的状态无法判断，暂不补充",
-  PROVIDER_HELD: "模型服务因额度或鉴权问题已暂停新的一轮，消息会照常保存排队，处理后一次放行",
+  NATIVE_CAPABILITY_UNKNOWN: "运行时版本能力暂无法核对",
+  NATIVE_TURN_NOT_ACTIVE: "运行时里这一轮已经不在进行",
+  NATIVE_TURN_UNKNOWN: "运行时里这一轮的状态无法判断",
+  PROVIDER_HELD: "模型服务因额度或鉴权问题已暂停新的一轮",
 };
+/**
+ * The line under the box while a turn runs and nothing can be inserted into it (inventory F-17): why. The service's own words when it gave them
+ * (`detail`), else the cause its reason code stands for; a capability still being read, or not read, says that instead of a no.
+ */
 export function steerNote(direct: DirectInputCapability | null | undefined, pending: boolean): string {
-  if (pending) return "上一条即时输入的结果还没核对，这一轮暂不接受补充";
-  if (direct === undefined) return "正在核对能否补充到这一轮";
-  if (direct === null) return "能否补充到这一轮暂无法判断";
-  return steerReasons[direct.reasonCode] ?? "这个智能体现在不能补充到这一轮";
+  if (pending) return "不能插入当前这一轮：上一条即时输入的结果还没核对";
+  if (direct === undefined) return "正在核对能否插入当前这一轮";
+  if (direct === null) return "能否插入当前这一轮暂无法判断";
+  // Ready (to start a turn) while one runs: read before the turn began, so not yet an answer for this one.
+  if (direct.available) return "正在核对能否插入当前这一轮";
+  const said = typeof direct.detail === "string" ? direct.detail.trim().replace(/[。.]+$/, "") : "";
+  return `不能插入当前这一轮：${said || (Object.hasOwn(steerCauses, direct.reasonCode) ? steerCauses[direct.reasonCode] : "服务没有给出可读的原因")}`;
 }
 
 export function composerPlan(facts: ComposerFacts): ComposerPlan {
@@ -199,12 +206,15 @@ export interface OutlookFacts {
   execution: { state: ExecutionState; reason: string } | null;
   /** While a turn runs: why it cannot be stopped from here, when it cannot. */
   stopNote: string | null;
+  /** While a turn runs: why nothing can be inserted into it, when nothing can (composerPlan's steerNote). */
+  steerNote: string | null;
 }
 
 /** What the person is told about a message before sending: one line above the box, one always shown under it, and the queue's note. */
 export interface MessageOutlook {
   above: string;
-  below: string | null;
+  /** Under the box, always shown: why something cannot be done now, one sentence each (none when everything can). */
+  below: string[];
   queueNote: string;
 }
 
@@ -224,13 +234,17 @@ const sentence = (text: string) => { const trimmed = text.trim(); return trimmed
  * the queue's note): from the agent's kind, a pause, whether a turn runs and what Enter does, and the service's word on ordinary processing.
  */
 export function messageOutlook(f: OutlookFacts): MessageOutlook {
-  const execution = f.kind === "owned" ? f.execution ?? { state: "unknown" as const, reason: "" } : null;
+  // A state this build does not know (a newer service, or a name like "toString") reads as 无法核实, and the service's sentence for it is not repeated:
+  // it may say what no known state says (已就绪). Never a promise from a state we cannot read.
+  const read = f.kind === "owned" ? f.execution : null;
+  const execution = f.kind === "owned" ? (read && Object.hasOwn(fates, read.state) ? read : { state: "unknown" as const, reason: "" }) : null;
   const fate = execution ? fates[execution.state] : fates.manual;
   const said = execution ? sentence(execution.reason) : "";
   const because = said || (execution ? fate.cause : "");
   // Said once: when the service's own sentence already says what happens (保存消息不保证回复), our half is not repeated.
   const then = said.includes(fate.fate) ? "" : `，${fate.fate}`;
-  const below = f.running ? f.stopNote : null;
+  // Under the box, always shown while a turn runs: why it cannot take an insertion, then why it cannot be stopped from here.
+  const below = f.running ? [f.steerNote, f.stopNote].filter((part): part is string => !!part) : [];
   const queueNote = f.blocked ? "项目里还有结果未确认的操作，核对后才能撤回"
     : f.kind === "external" ? fates.manual.queued
       : f.held !== null ? "已暂停：恢复前不会处理"
