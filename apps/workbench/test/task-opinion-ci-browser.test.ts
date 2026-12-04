@@ -151,7 +151,7 @@ test("the task header offers its fixed question before opening the form for the 
     await page.locator('[data-task-now="followed"]').getByText(/回看取消，负责方待跟进.*功能开发/).waitFor();
     assert.equal(await openOpinion.count(), 0);
     assert.equal(await page.locator("[data-progress-event=now]").count(), 0);
-    if (width === 1440) await page.getByLabel("状态与下一步").getByText("回看取消，负责方待跟进", { exact: true }).waitFor();
+    if (width === 1440) await page.locator('[aria-label="状态与下一步"]').filter({ hasText: "回看取消，负责方待跟进" }).waitFor();
     await page.unroute(terminal);
 
     await open(fixture.base + "/p/" + projectId + "/tasks/" + formalAcceptanceTask.id);
