@@ -210,7 +210,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const currentDelivery = detail.deliveries?.at(-1);
   const namedHuman = detail.proposal?.acceptanceMode === "human_required" && detail.proposal.acceptanceTarget === "human"
     ? detail.proposal.consumer : null;
-  const missingQuestion = !followUp && !opinion && !selectedRevision && namedHuman && detail.task.state === "in_progress" &&
+  const missingQuestion = !followUp && !opinion && !selectedRevision && !!namedHuman && detail.task.state === "in_progress" &&
     !attention.isPending && !attention.isError && currentDelivery?.taskRevisionId === detail.revision.id &&
     !detail.observations?.some(item => item.deliveryId === currentDelivery.id && item.result === "used" &&
       item.observerKind === "human" && item.actorId === namedHuman && item.observer === namedHuman);
@@ -269,7 +269,8 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       </div>
       <TaskHandoff projectId={projectId} detail={detail} from={taskOrigin(projectId, detail.task, context.principal.actorId)} me={context.principal.actorId} />
       <p className="text-label text-text-secondary" data-task-responsible="">下一责任：{responsibilityLabel}</p>
-      <TaskNowLine detail={detail} followUp={followUp} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />
+      <TaskNowLine detail={detail} followUp={followUp} missingOpinionQuestion={missingQuestion} leader={leaderTask}
+        leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />
       {(opinion || missingQuestion) && <TaskOpinion key={id} context={taskContext} detail={detail} prompt={opinion} leader={leaderTask}
         historical={!!selectedRevision} readBlock={writeBlock || opinionStatus} onReread={rereadTask} />}
       <TaskRelationBar projectId={projectId} token={token} detail={detail} leader={leaderTask} leaderState={leaderState}
@@ -328,7 +329,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         <SectionBoundary label="历史"><TaskHistoryTab projectId={projectId} detail={detail} selectedRevision={selectedRevision} /></SectionBoundary>
       </TabsContent>
       <TabsContent value="actions" forceMount hidden={tab !== "actions"} id={panelId("actions")} aria-labelledby={tabId("actions")} className="pt-5 outline-none">
-        <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState} missingOpinionQuestion={!!missingQuestion}
+        <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState} missingOpinionQuestion={missingQuestion}
           documents={documents.documents} documentsPending={documents.pending} documentsFailed={documents.failed} onRereadDocuments={rereadTask}
           onRereadLeader={() => setReadVersion(value => value + 1)} /></SectionBoundary>
       </TabsContent>

@@ -106,6 +106,7 @@ test("the task header offers its fixed question and form to the named human on e
       await open(path);
       await section.getByText("还没有写清要你回答的问题，等待负责人补充", { exact: true }).waitFor();
       await section.getByText(/负责补充问题的职责 功能开发/).waitFor();
+      assert.equal(await page.locator("[data-task-now-text]").innerText(), "现在：等待负责人补充要回答的问题");
       assert.equal(await field.count(), 0);
       assert.equal(await submit.count(), 0);
       assert.doesNotMatch(await section.innerText(), /证据里的问句/);
