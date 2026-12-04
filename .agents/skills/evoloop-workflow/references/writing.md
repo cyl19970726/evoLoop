@@ -34,7 +34,22 @@
 
 ##### 指定使用者在任务页给意见
 
-确实还有一件事要指定的人决定时，声明 `acceptanceMode: human_required`、`acceptanceTarget: human` 并写明 `consumer`。在任务正文起首写下面的区块，每个字段各占一行，字段之间以及区块与后续正文之间留一空行。
+确实还要请指定的人就当前成果给意见时，在 `task.create` 中保存以下验收字段。把示例的 `consumer` 换成具备当前项目任务写权限的本人业务身份。
+
+~~~json
+{
+  "acceptanceMode": "human_required",
+  "acceptanceTarget": "human",
+  "consumer": "指定使用者的业务身份",
+  "acceptancePurpose": "opinion"
+}
+~~~
+
+真正要求本人使用或核对成果并登记验收时，沿用具名本人约定，将 `acceptancePurpose` 写为 `acceptance`。用途随 Task 修订保存，正文区块只提供决定背景和具体问题。旧记录未声明用途时按未知呈现，仍可查原要求、负责职责和固定交付，并沿原入口登记授权的使用观察。
+
+修改用途时，由有 Task 决定权限的人使用 `task.update`。先读回当前 Task 版本，进行中的任务按原流程返回待办，再在更新命令中显式写 `acceptancePurpose`。省略时继承当时的约定，显式写 `null` 会清空。更新后读回对应的固定任务修订，确认用途已保存；旧修订保留当时的约定。
+
+征求意见时，在任务正文起首写下面的区块，每个字段各占一行，字段之间以及区块与后续正文之间留一空行。
 
 ~~~markdown
 ## 请你给意见
