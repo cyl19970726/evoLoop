@@ -119,7 +119,7 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
 function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
   return `WITH facts AS (
     SELECT t.project_id,t.task_id,t.version,t.current_revision_id,t.title,t.kind,t.owner,t.state,
-      tr.content_document_id,tr.content_revision_id,
+      tr.content_document_id,tr.content_revision_id,tr.acceptance AS task_acceptance,
       tr.created_at AS business_changed_at,
       first_revision.first_at AS created_at,
       first_run.started_at,
@@ -762,7 +762,7 @@ function taskReaderState(row: QueryResultRow, phase: LeaderWorkPhase): TaskReade
   if (row.consumer_own_result === "used") return prompt ? { kind: "answered", consumer } : null;
   if (acceptanceReadiness(row.acceptance_precondition, row.precondition_marked === true) === "waiting_precondition")
     return { kind: "waiting-precondition", consumer };
-  return { kind: prompt ? "opinion" : hasTaskOpinionRequest(content) ? "missing-question" : "acceptance", consumer };
+  return { kind: prompt ? "opinion" : hasTaskOpinionRequest(content, row.task_acceptance) ? "missing-question" : "acceptance", consumer };
 }
 
 export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): LeaderWorkTask {

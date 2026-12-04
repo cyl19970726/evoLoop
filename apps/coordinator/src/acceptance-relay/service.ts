@@ -4,7 +4,7 @@ import { readLeaderWorkTasks } from "@evoloop/adapter-postgres/work-index";
 import { observationLinkProblem } from "./observation-link.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
+import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, mayRespondAsHuman,
   type Principal, type RuntimeSessionRecord } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { type AcceptanceArrangeInput, type AcceptanceCapacityView, type AcceptanceReleaseInput } from "@evoloop/contracts/acceptance-relay";
@@ -202,6 +202,7 @@ export class AcceptanceRelayService {
   async mine(principal: Principal, projectId: string): Promise<unknown[]> {
     if (!isProjectMember(principal, projectId))
       throw new DomainError("FORBIDDEN", "Project read authority required");
+    if (!mayRespondAsHuman(principal, projectId)) return [];
     const result = await this.deps.pool.query(`SELECT a.project_id,a.relay_id,a.task_id,a.task_revision_id,a.delivery_id,a.version,
       a.stage,a.scope_key,a.scope_description,a.entrypoint,a.publication_ref,a.created_at,
       hr.read_at,l.observation_id
@@ -210,6 +211,12 @@ export class AcceptanceRelayService {
       LEFT JOIN task_acceptance_observation_link l ON l.project_id=a.project_id AND l.relay_id=a.relay_id
       WHERE a.project_id=$1 AND a.mode='human' AND a.recipient_actor_id=$2
         AND a.state NOT IN ('superseded','released')
+        AND NOT EXISTS (
+          SELECT 1 FROM consumer_observation o
+          WHERE o.project_id=a.project_id AND o.observation_id=l.observation_id
+            AND o.task_id=a.task_id AND o.delivery_id=a.delivery_id
+            AND o.observer=a.recipient_actor_id AND o.observer_kind='human' AND o.result='used'
+        )
       ORDER BY a.created_at DESC,a.relay_id DESC LIMIT 100`,[projectId,principal.actorId]);
     return result.rows.map(r=>({projectId:r.project_id,relayId:r.relay_id,taskId:r.task_id,
       taskRevisionId:r.task_revision_id,deliveryId:r.delivery_id,stage:r.stage,scopeKey:r.scope_key,
@@ -227,6 +234,7 @@ export class AcceptanceRelayService {
   async mineDirect(principal: Principal, projectId: string): Promise<{ items: unknown[]; complete: boolean; tasksRead: number }> {
     if (!isProjectMember(principal, projectId))
       throw new DomainError("FORBIDDEN", "Project read authority required");
+    if (!hasPermission(principal, projectId, "task")) return { items: [], complete: true, tasksRead: 0 };
     const maxPages = 40;
     let tasks: LeaderWorkTask[] = [], complete = false;
     // A write between two pages changes the snapshot; read again from the first page once, as the workbench does.
@@ -249,6 +257,7 @@ export class AcceptanceRelayService {
     }
     const items: unknown[] = [];
     for (const task of tasks) {
+      if (task.acceptanceConvention?.acceptanceTarget === "human" && principal.identityKind !== "human") continue;
       const judgement = judgeMyDelivery(task, principal.actorId);
       if (judgement.kind === "none" || judgement.kind === "used" || judgement.kind === "failed") continue;
       const delivery = task.delivery!;

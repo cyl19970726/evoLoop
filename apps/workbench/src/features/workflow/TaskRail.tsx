@@ -58,7 +58,7 @@ export function emptyListText(list: TaskListRead, view: TaskListView): { title: 
   return { title: "还没有任务", reason: "可以创建一项有明确正文与验收条件的工作，或请智能体登记。" };
 }
 
-export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, milestones, duties, actorId }: {
+export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, milestones, duties, actorId, canRespond }: {
   list: TaskListRead; view: TaskListView; onView(next: Partial<TaskListView>): void;
   selectedId: string | null; linkFor(taskId: string): string;
   /** The milestone the list is narrowed to (`?milestone=`), named: the filter shows it even where the projection does not list it. */
@@ -68,6 +68,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
   /** The project's duties, for the duty's name and colour on each row. */
   duties: Duties;
   actorId: string;
+  canRespond: boolean;
 }) {
   const listRef = React.useRef<HTMLDivElement>(null);
   // The search field and the state / kind / sort selects are asked for from the tools row. One that holds a value other than the default is shown
@@ -106,7 +107,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     const phase = projection && projection.taskId === task.id && projection.version === task.version ? projection.phase : null;
     const status = rowStatus(task.state, phase);
     const glyph = rowGlyph(status.tone, phase);
-    const mark = rowMark(task, current, actorId, milestones.dueOf);
+    const mark = rowMark(task, current, actorId, milestones.dueOf, canRespond);
     // A daily schedule's task reads as 例行 (the mark's own text says so); the drawing gives it a cycle glyph instead of
     // its state's (WorkE), but only when there is no more specific state to say (idle: 待办, 可开始— the only two
     // statuses with no shape of their own). A status with its own shape keeps it, by the status itself, not by

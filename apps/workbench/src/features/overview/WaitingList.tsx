@@ -251,7 +251,7 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const { projectId } = context;
   const actorId = context.principal.actorId;
   const todayKey = useTodayKey();
-  const reads = useInboxReads(projectId, actorId, enabled);
+  const reads = useInboxReads(projectId, context.principal, enabled);
   const { acceptance, impacts, deliveries, decisions, alerts, holds } = reads;
   const held = holdSummary(holds.data);
   const pending = impacts.data?.filter(item => item.state === "pending");

@@ -146,7 +146,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
       element: <DeliveryRecordForm context={context} detail={detail} /> });
     const humanRequired = acceptanceMode === "human_required";
     const humanCanUse = context.principal.identityKind === "human" && detail.proposal?.consumer === context.principal.actorId &&
-      !hasTaskOpinionRequest(task.content) && latest?.taskRevisionId === detail.revision.id && latest.technicalResult === "passed";
+      !hasTaskOpinionRequest(task.content, detail.revision.acceptance) && latest?.taskRevisionId === detail.revision.id && latest.technicalResult === "passed";
     if (latest && !waitingPrecondition && !missingOpinionQuestion && !handledByFollowUp && (!humanRequired || humanCanUse)) {
       const results = [{ value: "used", label: "实际使用并有结果" }, { value: "failed", label: "尝试使用但失败" },
         { value: "notUsed", label: "尚未使用" }];

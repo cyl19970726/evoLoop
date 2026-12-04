@@ -514,7 +514,7 @@ export async function applyWorkflow({
         if (c.opinionBaseline && (!hasOpinionPrompt || c.result !== "used"))
           throw new DomainError("TASK_OPINION_UNAVAILABLE", "This Task has no current request for the declared human's opinion");
         if (c.acceptanceBaseline && (c.opinionBaseline || proposal?.acceptanceMode !== "human_required" ||
-            hasTaskOpinionRequest(task.content) || delivery.technicalResult !== "passed"))
+            hasTaskOpinionRequest(task.content, task.acceptance) || delivery.technicalResult !== "passed"))
           throw new DomainError("TASK_ACCEPTANCE_UNAVAILABLE", "This Task has no current formal acceptance for the declared human");
         const handoff = taskOpinionHandoff(task.id, task.currentRevisionId, await tx.attention?.getFollowUp(task.id), delivery.createdAt);
         if (handoff) {

@@ -15,6 +15,7 @@ import { queryKeys, useProjectQuery } from "../../shared/query";
 import { timingDuration, timingStageLabel } from "../../shared/taskTiming";
 import type { TaskSection } from "../../shared/taskNavigation";
 import { taskStateStatus } from "../../shared/taskStatus";
+import { mayRespondAsHuman } from "@evoloop/contracts";
 import { readerNextText, relayProgress, relayRecipient, relayStageLabel, relayStateLabel, waitingText } from "../../shared/workPresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { ResponsibleName } from "../../shared/ui/RecordName";
@@ -107,7 +108,7 @@ function StatusFacts({ context, detail, read, linkForTab }: {
   const open = task.state === "todo" || task.state === "in_progress";
   const pending = detail.impacts.filter(impact => impact.state === "pending").length;
   const timing = projection?.timing;
-  const readerNext = readerNextText(projection?.reader, context.principal.actorId);
+  const readerNext = readerNextText(projection?.reader, context.principal.actorId, mayRespondAsHuman(context.principal, context.projectId));
   const state = taskStateStatus[task.state];
   return <div className="flex flex-col gap-2.5" aria-label="状态与下一步">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

@@ -77,6 +77,9 @@ test("human and agent acceptance preserve exact Delivery, recipient and temporar
   await assert.rejects(relay.arrange(reviewer,{...input,operationId:randomUUID(),relayId:randomUUID()}),
     {code:"ACCEPTANCE_ALREADY_ASSIGNED"});
   assert.equal((await relay.mine(human,projectId)).length,1);
+  const readOnly = { ...human, permissions: ["document"] as Principal["permissions"] };
+  assert.deepEqual(await relay.mine(readOnly, projectId), []);
+  assert.deepEqual(await relay.mineDirect(readOnly, projectId), { items: [], complete: true, tasksRead: 0 });
   await assert.rejects(relay.humanRead(agent,projectId,taskId,saved.relayId,randomUUID(),1,"read"),
     {code:"TRUSTED_HUMAN_REQUIRED"});
   const readOperation=randomUUID();
@@ -90,6 +93,7 @@ test("human and agent acceptance preserve exact Delivery, recipient and temporar
     observer_kind,result,evidence,reason,actor_id,created_at)
     VALUES($1,$2,$3,$4,$5,'human','used','Read and checked','Matches', $5,now())`,
     [projectId,observationId,taskId,deliveryId,human.actorId]);
+  assert.equal((await relay.mine(human,projectId)).length, 1, "the signed observation still needs to be linked");
   await assert.rejects(relay.linkObservation(agent,projectId,taskId,saved.relayId,observationId,
     randomUUID(),2),{code:"HUMAN_READ_REQUIRED"});
   const linkOperation=randomUUID();
@@ -101,6 +105,7 @@ test("human and agent acceptance preserve exact Delivery, recipient and temporar
     relayId:observationResponse.json().relayId,observationId:observationResponse.json().observationId},
     {status:"recorded",operationId:linkOperation,relayId:saved.relayId,observationId});
   await relay.linkObservation(human,projectId,taskId,saved.relayId,observationId,linkOperation,2);
+  assert.deepEqual(await relay.mine(human,projectId), [], "linked use clears the personal reminder");
   const item=(await relay.list(projectId,taskId))[0] as Record<string,unknown>;
   assert.equal(item.observationId,observationId);
   assert.equal(item.observationOperationId,linkOperation);

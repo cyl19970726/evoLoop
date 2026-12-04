@@ -124,15 +124,19 @@ export function blockedReasons(item: BlockFacts): string[] {
 }
 
 /** The next step for one piece of work: blocked work names what holds it, rework after the consumer's answer says so; every other phase uses `workNextStep`. */
-export function readerNextText(reader: TaskReaderState | null | undefined, actorId?: string) {
+export function readerNextText(reader: TaskReaderState | null | undefined, actorId?: string, canRespond = false) {
   if (!reader) return null;
   switch (reader.kind) {
     case "followed":
       if (reader.nextTask.state === "done") return "回看已完成";
       if (reader.nextTask.state === "cancelled") return "回看取消，负责方待跟进";
       return "接下来 · " + reader.nextTask.title;
-    case "acceptance": return reader.consumer === actorId ? "轮到你验收" : "等 " + actorText(reader.consumer) + " 验收";
-    case "opinion": return reader.consumer === actorId ? "轮到你给意见" : "等 " + actorText(reader.consumer) + " 给意见";
+    case "acceptance":
+    case "opinion": {
+      const action = reader.kind === "acceptance" ? "验收" : "给意见";
+      if (reader.consumer !== actorId) return "等 " + actorText(reader.consumer) + " " + action;
+      return canRespond ? "轮到你" + action : "当前账号只有查看权限";
+    }
     case "answered": return "意见已收到，等负责人处理";
     case "missing-question": return "等负责人补问题";
     case "waiting-delivery": return "等当前交付";

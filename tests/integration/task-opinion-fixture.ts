@@ -38,11 +38,11 @@ export async function opinionFixture() {
   const owner = fixtureRoleId(reviewer.actorId);
   await seedFixtureRole(pool, projectId, owner, { title: "产品开发" });
   const task = (taskId: string, actor = human) => workflow.getTask(actor, projectId, taskId);
-  async function create({ title, content = divisionPrompt, precondition = "none" }: {
-    title: string; content?: string; precondition?: "none" | "release";
+  async function create({ title, content = divisionPrompt, acceptance = "使用者亲读固定成果并给意见。", precondition = "none" }: {
+    title: string; content?: string; acceptance?: string; precondition?: "none" | "release";
   }) {
     const taskId = randomUUID();
-    await applied({ type: "task.create", taskId, title, content, acceptance: "使用者亲读固定成果并给意见。",
+    await applied({ type: "task.create", taskId, title, content, acceptance,
       owner, consumer: human.actorId, acceptanceTarget: "human", acceptanceMode: "human_required",
       acceptancePrecondition: precondition, completionBoundary: "delivered", noStage: true, noStageReason: "隔离样本" });
     await applied({ type: "task.start", taskId, expectedVersion: 1, basis: [], reason: "固定样本材料" });

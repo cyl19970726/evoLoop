@@ -131,14 +131,14 @@ async function readAttention(projectId: string) {
   return { items, complete: !cursor };
 }
 
-export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase, linkFor, dueOf, stacked = false, wideChosen = false, actorId }: {
+export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase, linkFor, dueOf, stacked = false, wideChosen = false, actorId, canRespond }: {
   projectId: string; list: TaskListRead; view: TaskListView; selectedId: string | null; onSelect(taskId: string): void; onPhase(phase: string): void;
   linkFor(taskId: string, tab?: string): string; stacked?: boolean;
   /** 任务视图's own 表格 chosen on a phone (ViewSwitch): the reader asked for the table on purpose, so the three
    * tiers below (meant for the facts panel squeezing the centre on a desktop, where there is no such choice) must
    * not override it back to the compact list — it gets the wide tier's six columns regardless of how little room
    * the container actually has, the same overflow-with-a-hint fallback 列设置's own columns can already reach. */
-  wideChosen?: boolean; actorId?: string;
+  wideChosen?: boolean; actorId?: string; canRespond: boolean;
   /** The milestone projection's due date of a stage (undefined while unread): the milestone label on each row. */
   dueOf(stageId: string): string | null | undefined;
 }) {
@@ -236,7 +236,7 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
             {group.label} · {group.tasks.length} 项已载入{group.note && <span className="ml-2 font-normal">{group.note}</span>}</th></tr>}
           {group.tasks.map(task => <TableRow key={task.id} task={task} list={list} projectId={projectId}
             selected={task.id === selectedId} onSelect={onSelect} linkFor={linkFor} columns={columns} owner={ownerNames[task.owner]}
-            agents={agents} attention={attention.data?.items ?? []} timing={timings[rows.indexOf(task)]} stacked={narrow} dropCreated={dropCreated} actorId={actorId} dueOf={dueOf} />)}
+            agents={agents} attention={attention.data?.items ?? []} timing={timings[rows.indexOf(task)]} stacked={narrow} dropCreated={dropCreated} actorId={actorId} canRespond={canRespond} dueOf={dueOf} />)}
         </tbody>)}
       </table>
     </div>}
@@ -251,9 +251,10 @@ export function TaskTable({ projectId, list, view, selectedId, onSelect, onPhase
   </div>;
 }
 
-function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns, owner, agents, attention, timing, stacked, dropCreated, actorId, dueOf }: {
+function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns, owner, agents, attention, timing, stacked, dropCreated, actorId, canRespond, dueOf }: {
   task: Task; list: TaskListRead; projectId: string; selected: boolean; onSelect(id: string): void; linkFor(taskId: string, tab?: string): string;
   actorId?: string | undefined;
+  canRespond: boolean;
   columns: Record<OptionalColumn, boolean>; owner: { title?: string; error?: string; pending?: boolean } | undefined;
   agents: Record<string, AgentNameState>; attention: TaskAttentionItem[]; dueOf(stageId: string): string | null | undefined;
   timing: { data?: Awaited<ReturnType<ReturnType<typeof api>["taskTiming"]>>; error: unknown } | undefined; stacked: boolean; dropCreated: boolean;
@@ -266,7 +267,7 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
   const indicatorTone = !cognition && !closed ? taskPhaseTone(projection?.phase) : undefined;
   const key = projection ? assignmentSessionKey(projection) : null;
   const progress = latestProgressPresentation(projection);
-  const readerNext = readerNextText(projection?.reader, actorId);
+  const readerNext = readerNextText(projection?.reader, actorId, canRespond);
   const next = readerNext ?? cognition?.next ?? (projection ? workItemNextStep(projection) : null) ?? (status && businessNextStep(task, status)) ?? taskNextStep(task.state, task.legacyDecision);
   const attentionCount = attention.filter(item => item.taskId === task.id && item.taskRevisionId === task.currentRevisionId).length;
   const title = cognition?.title ?? task.title;

@@ -180,3 +180,23 @@ test("formal human acceptance without an opinion request stays visible and guard
   assert.equal(saved?.actorId, f.human.actorId);
   assert.equal(saved?.evidence, command.evidence);
 });
+
+test("an explicit request without a question section waits for its author, not human acceptance", async t => {
+  const f = await opinionFixture();
+  t.after(f.cleanup);
+  const taskId = await f.create({
+    title: "排班方案等负责人补问题",
+    content: "# 验收步骤\n\n请本人对下一轮排班方案给意见。具体待答问题由产品开发补充。\n\n关闭后下一步：无。",
+    acceptance: "指定本人就当前排班方案给意见，提出人须先给出具体问题和背景，再由本人答复。",
+  });
+  await f.deliver(taskId);
+  const row = await readLeaderWorkTask(f.pool, f.projectId, taskId);
+  assert.ok(row);
+  assert.deepEqual(row.reader, { kind: "missing-question", consumer: f.human.actorId });
+  assert.equal(row.responsible.kind, "role");
+  assert.equal(row.responsible.id, (await f.task(taskId)).task.owner);
+  assert.equal(judgeMyDelivery(row, f.human.actorId).kind, "none");
+  const { opinionBaseline, ...draft } = await f.opinion(taskId, "该意见还没有说明要回答的问题。");
+  rejected(await f.issue(f.human, { ...draft, acceptanceBaseline: opinionBaseline }), "TASK_ACCEPTANCE_UNAVAILABLE");
+  assert.deepEqual((await f.task(taskId)).observations, []);
+});

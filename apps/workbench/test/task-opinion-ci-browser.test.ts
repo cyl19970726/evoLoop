@@ -170,6 +170,32 @@ test("the task header offers its fixed question before opening the form for the 
     await page.route("**/api/session", async route => {
       const response = await route.fetch();
       const session = await response.json();
+      await route.fulfill({ response, json: { ...session, principal: { ...session.principal, permissions: ["document"] } } });
+    });
+    await page.route(list, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, items: [answer.task, ...body.items] } });
+    });
+    await page.route(index, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const item = { ...projection(opinionTask), reader: { kind: "opinion", consumer: actorId } };
+      await route.fulfill({ response, json: { ...body, total: body.total + 1, items: [item, ...body.items] } });
+    });
+    await open(fixture.base + "/p/" + projectId + "/work");
+    await listRow.getByText("当前账号只有查看权限", { exact: true }).waitFor();
+    assert.equal(await listRow.getByText("轮到你给意见", { exact: true }).count(), 0);
+    await listRow.getByRole("link", { name: /打开任务/ }).click();
+    await section.getByText("当前账号只有查看权限。", { exact: true }).waitFor();
+    assert.equal(await openOpinion.count(), 0);
+    await page.unroute("**/api/session");
+    await page.unroute(index);
+    await page.unroute(list);
+
+    await page.route("**/api/session", async route => {
+      const response = await route.fetch();
+      const session = await response.json();
       await route.fulfill({ response, json: { ...session, principal: { ...session.principal, actorId, identityKind: "agent" } } });
     });
     await open(path);

@@ -165,10 +165,10 @@ export type RowMark =
  * this actor: 等你验收, 等你关闭, else 等你处理), else the due date of its milestone when that has one, else that it is outside every milestone. A milestone
  * without a due date says nothing here (its name is in the task's page and the table).
  */
-export function rowMark(task: Pick<Task, "state">, item: LeaderWorkTask | undefined, actorId: string, dueOf: (stageId: string) => string | null | undefined): RowMark | null {
+export function rowMark(task: Pick<Task, "state">, item: LeaderWorkTask | undefined, actorId: string, dueOf: (stageId: string) => string | null | undefined, canRespond = false): RowMark | null {
   if (!item || (task.state !== "todo" && task.state !== "in_progress")) return null;
-  const next = readerNextText(item.reader, actorId);
-  if (next) return { kind: (item.reader?.kind === "opinion" || item.reader?.kind === "acceptance") && item.reader.consumer === actorId ? "attention" : "reader", text: next };
+  const next = readerNextText(item.reader, actorId, canRespond);
+  if (next) return { kind: canRespond && (item.reader?.kind === "opinion" || item.reader?.kind === "acceptance") && item.reader.consumer === actorId ? "attention" : "reader", text: next };
   const { responsible } = item;
   if ((responsible.kind === "user" || responsible.kind === "consumer") && !!responsible.id && responsible.id === actorId)
     return { kind: "attention", text: item.phase === "awaiting_acceptance" ? "等你验收" : item.phase === "awaiting_close" ? "等你关闭" : "等你处理" };
