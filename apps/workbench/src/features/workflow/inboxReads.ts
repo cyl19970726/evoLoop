@@ -4,9 +4,9 @@
 import type { AcceptanceHumanItem } from "@evoloop/contracts/acceptance-relay";
 import { hasPermission, mayRespondAsHuman, type Impact, type Principal } from "@evoloop/contracts";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
-import { api, ApiError } from "../../shared/api";
+import { api } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
-import { inboxBadge, usageAlerts, usageWindow, type InboxBadge, type UsageAlert } from "./inboxModel";
+import { inboxBadge, type InboxBadge } from "./inboxModel";
 import type { DeliveriesForMe } from "./inboxDeliveries";
 import { useProviderHolds } from "../../shared/providerHolds";
 import { holdSummary } from "../../shared/providerHoldPresentation";
@@ -39,21 +39,6 @@ export async function readDecisions(projectId: string): Promise<DecisionsForMe> 
   return value;
 }
 
-/**
- * The budget and context alerts (W5). A project without usage accounting has no alerts: that is not a failed read. Any other failure is, so the
- * count says 待核对 instead of 0.
- */
-export async function readUsageAlerts(projectId: string): Promise<UsageAlert[]> {
-  try {
-    const { from, to } = usageWindow(new Date().toISOString());
-    const overview = await api().usageOverview(projectId, from, to);
-    return overview && typeof overview === "object" && "budget" in overview && Array.isArray(overview.sessions) ? usageAlerts(overview) : [];
-  } catch (error) {
-    if (error instanceof ApiError && [404, 501, 503].includes(error.status) || /USAGE_UNAVAILABLE|Usage accounting is unavailable/.test(error instanceof Error ? error.message : "")) return [];
-    throw error;
-  }
-}
-
 const readDeliveries = async (projectId: string, actorId: string, signal: AbortSignal, canRespond: boolean): Promise<DeliveriesForMe> =>
   (await import("./inboxDeliveries")).readDeliveriesForMe(projectId, actorId, signal, canRespond);
 
@@ -73,7 +58,7 @@ export function useInboxReads(projectId: string, principal: Principal | undefine
     { enabled: enabled && canUseDelivery });
   const deliveryRead = canUseDelivery ? deliveryQuery : { ...deliveryQuery, data: emptyDeliveries, isError: false };
   const decisions = useProjectQuery(projectId, inboxKeys.decisions(actorId), () => readDecisions(projectId), { enabled: enabled && !!actorId });
-  const alerts = useProjectQuery(projectId, inboxKeys.usage, () => readUsageAlerts(projectId), { enabled });
+  const alerts = useProjectQuery(projectId, inboxKeys.usage, async () => (await import("./inboxUsage")).readUsageAlerts(projectId), { enabled });
   const holds = useProviderHolds(projectId, enabled);
   // A named relay for the same fixed delivery is the more specific route to the same formal acceptance.
   const arranged = new Set(acceptance.data?.items.map(item => item.deliveryId));

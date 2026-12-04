@@ -4,8 +4,9 @@ import { test } from "node:test";
 import type { ConsumerObservation } from "@evoloop/contracts";
 import type { LeaderWorkDeliveryFact, LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import {
-  decisionKindText, decisionLink, decisionLinkProblem, deliveredAt, usageAlerts, usageWindow, inboxBadge, inboxTaskLink, judgeMyDelivery, lastUseText, myLatestObservation, shellInboxCount, useRequirementText,
+  decisionKindText, decisionLink, decisionLinkProblem, deliveredAt, inboxBadge, inboxTaskLink, judgeMyDelivery, lastUseText, myLatestObservation, shellInboxCount, useRequirementText,
 } from "../src/features/workflow/inboxModel.ts";
+import { usageAlerts, usageWindow } from "../src/features/workflow/inboxUsage.ts";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
 import { readDeliveriesForMe } from "../src/features/workflow/inboxDeliveries.ts";
 
