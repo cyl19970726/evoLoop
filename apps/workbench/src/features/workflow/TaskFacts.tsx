@@ -15,7 +15,8 @@ import { queryKeys, useProjectQuery } from "../../shared/query";
 import { timingDuration, timingStageLabel } from "../../shared/taskTiming";
 import type { TaskSection } from "../../shared/taskNavigation";
 import { taskStateStatus } from "../../shared/taskStatus";
-import { relayProgress, relayRecipient, relayStageLabel, relayStateLabel, waitingText } from "../../shared/workPresentation";
+import { mayRespondAsHuman } from "@evoloop/contracts";
+import { readerNextText, relayProgress, relayRecipient, relayStageLabel, relayStateLabel, waitingText } from "../../shared/workPresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { ResponsibleName } from "../../shared/ui/RecordName";
 import { useContextPanel } from "../../shared/ui/ContextPanel";
@@ -107,16 +108,20 @@ function StatusFacts({ context, detail, read, linkForTab }: {
   const open = task.state === "todo" || task.state === "in_progress";
   const pending = detail.impacts.filter(impact => impact.state === "pending").length;
   const timing = projection?.timing;
+  const readerNext = readerNextText(projection?.reader, context.principal.actorId, mayRespondAsHuman(context.principal, context.projectId));
   const state = taskStateStatus[task.state];
   return <div className="flex flex-col gap-2.5" aria-label="状态与下一步">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       {(!open || !projection) && <span className="flex items-center gap-1.5 text-caption text-muted-foreground">任务<StatusTag tone={state.tone} label={state.label} /></span>}
-      <span className="flex items-center gap-1.5 text-caption text-muted-foreground">对账<StatusTag tone={phase.tone} indicatorTone={taskPhaseTone(projection?.phase)} label={phase.label} data-task-phase="" /></span>
+      <span className="flex items-center gap-1.5 text-caption text-muted-foreground">{readerNext ? "技术对账" : "对账"}<StatusTag tone={phase.tone} indicatorTone={taskPhaseTone(projection?.phase)} label={phase.label} data-task-phase="" /></span>
     </div>
-    {open || projection ? <Fact label="下一步">{phase.next}
-      {projection && <span className="mt-0.5 block text-caption text-muted-foreground"><ResponsibleName projectId={projectId} item={projection} /></span>}</Fact> : null}
+    {open || projection ? <Fact label="下一步">{readerNext ?? phase.next}
+      {projection && projection.reader?.kind !== "acceptance" && projection.reader?.kind !== "opinion" &&
+        !(projection.reader?.kind === "followed" && projection.reader.nextTask.state === "done") &&
+        <span className="mt-0.5 block text-caption text-muted-foreground"><ResponsibleName projectId={projectId} item={projection} /></span>}</Fact> : null}
     {timing && <Fact label="阶段时间">{currentStageText(timing.current.stage, projection?.phase, timingStageLabel[timing.current.stage] ?? "阶段未知")}
-      <span className="mt-0.5 block text-caption text-muted-foreground">已历时 {timingDuration(timing.current.elapsedMs)} · {(projection && usedWaitResponsibility(projection)) ?? waitingText(timing.current.waitingFor, projection?.assignment ?? null)}</span></Fact>}
+      <span className="mt-0.5 block text-caption text-muted-foreground">已历时 {timingDuration(timing.current.elapsedMs)}
+        {!readerNext && <> · {(projection && usedWaitResponsibility(projection)) ?? waitingText(timing.current.waitingFor, projection?.assignment ?? null)}</>}</span></Fact>}
     {projection?.plan && (projection.plan.priority || projection.plan.dueAt || projection.plan.plannedStartAt) && <Fact label="优先级与截止">
       {[projection.plan.priority ? `P${projection.plan.priority}` : "", projection.plan.dueAt ? `截止 ${taskTimestamp(projection.plan.dueAt)}` : "",
         projection.plan.plannedStartAt ? `计划开始 ${taskTimestamp(projection.plan.plannedStartAt)}` : ""].filter(Boolean).join(" · ")}</Fact>}

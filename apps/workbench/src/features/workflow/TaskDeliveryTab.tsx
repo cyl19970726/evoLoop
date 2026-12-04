@@ -4,9 +4,11 @@
 // their own records and are never carried over to a newer revision.
 import React from "react";
 import { useQueries } from "@tanstack/react-query";
-import type { DocumentDetail, DocumentRevision, RuntimeRunRecord, TaskDetail } from "@evoloop/contracts";
+import { hasPermission, type DocumentDetail, DocumentRevision, RuntimeRunRecord, TaskDetail } from "@evoloop/contracts";
 import { Button, StatusTag, cn } from "@evoloop/ui";
-import { api, errorText } from "../../shared/api";
+import { api, ApiError, errorText } from "../../shared/api";
+import type { MutationContext } from "../../shared/command";
+import type { AcceptanceRelayView } from "@evoloop/contracts/acceptance-relay";
 import { deliveryTarget, verifiedDocumentTitle, type DeliveryTarget } from "../../shared/deliveryPresentation";
 import { fixedContent, queryKeys, useProjectQuery } from "../../shared/query";
 import { runtimeClient } from "../../shared/runtimeClient";
@@ -49,23 +51,72 @@ function useDeliveryTitles(projectId: string, deliveries: Delivery[]) {
   return titles;
 }
 
+/** The same recorded read and observation link used by the CLI. Each remains a separate act by the named reader. */
+function HumanRelayAction({ context, item, observation, onChanged }: {
+  context: MutationContext; item: AcceptanceRelayView; observation?: Observation | undefined; onChanged(): void;
+}) {
+  const [pending, setPending] = React.useState<{
+    step: "read" | "observation";
+    command: { operationId: string; expectedVersion: number; evidence?: string; observationId?: string };
+  }>();
+  const [status, setStatus] = React.useState("");
+  const busy = React.useRef(false);
+  const [sending, setSending] = React.useState(false);
+  async function record() {
+    if (busy.current) return;
+    const step = item.humanReadAt ? "observation" : "read";
+    if (step === "observation" && !observation) return;
+    const fixed = pending ?? { step, command: { operationId: crypto.randomUUID(), expectedVersion: item.version,
+      ...(step === "read" ? { evidence: "指定使用者本人确认已查阅这份固定验收安排。" } : { observationId: observation!.id }) } };
+    busy.current = true;
+    setSending(true);
+    setStatus("");
+    try {
+      await api().recordHumanAcceptance(context.projectId, item.taskId, item.relayId, fixed.step, fixed.command);
+      setPending(undefined);
+      setStatus("已登记，正在读取验收安排。");
+      onChanged();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) {
+        setPending(undefined);
+        setStatus(errorText(cause));
+      } else {
+        setPending(fixed);
+        setStatus("这次接力操作的结果未确认。重试会核对原操作。");
+      }
+    } finally {
+      busy.current = false;
+      setSending(false);
+    }
+  }
+  if (item.observationId) return null;
+  if (item.humanReadAt && !observation) return <Fine>已确认阅读。核对固定成果并登记使用观察后，可在这里关联该条记录。</Fine>;
+  return <div className="flex flex-col items-start gap-1">
+    <Button variant="secondary" size="compact" disabled={context.blocked || sending} onClick={() => void record()}>
+      {item.humanReadAt ? "关联本次使用观察" : "确认已读验收安排"}
+    </Button>
+    {status && <p className="text-caption text-text-secondary" role="status">{status}</p>}
+  </div>;
+}
+
 /** The delivery a link asked for (?delivery=ID), if any. */
 const locatedDelivery = (): string | null => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("delivery");
 
 /** The observation a link asked for (?observation=ID), if any: the return opinion a rework round points to. */
 const locatedObservation = (): string | null => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("observation");
 
-export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorId, convention }: {
+export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorId, convention, context, allowHumanRelay }: {
   projectId: string; detail: TaskDetail; active: boolean; actionsHref: string; actorId?: string;
   /** The work index's acceptance convention for this Task, when read: gives the precondition line. */
   convention?: Parameters<typeof preconditionStatus>[0];
+  context?: MutationContext | undefined; allowHumanRelay?: boolean;
 }) {
   const deliveries = detail.deliveries ?? emptyDeliveries;
   const latestId = deliveries.at(-1)?.id;
   const titles = useDeliveryTitles(projectId, deliveries);
   // A link from the dynamic view (?tab=delivery&delivery=ID) lands on that delivery: it is scrolled into view and marked, only when this tab is on screen.
-  const located = React.useMemo(locatedDelivery, []);
-  const locatedOpinion = React.useMemo(locatedObservation, []);
+  const located = locatedDelivery();
+  const locatedOpinion = locatedObservation();
   React.useEffect(() => {
     if (!active || !(located || locatedOpinion)) return;
     const frame = window.requestAnimationFrame(() => {
@@ -102,6 +153,8 @@ export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorI
   const relayItems = Array.isArray(relays.data?.items) ? relays.data!.items : null;
   const open = detail.task.state === "in_progress";
   const precondition = preconditionStatus(convention, date, actorText);
+  const mayReadRelay = allowHumanRelay && !!context && context.principal.identityKind === "human" &&
+    hasPermission(context.principal, projectId, "task") && !precondition?.waiting;
   return <div className="flex flex-col gap-8">
     <TabSection title="交付记录" meta={deliveries.length ? `${deliveries.length} 次交付` : undefined}
       action={open ? <a href={actionsHref} className="text-label text-primary hover:underline">{precondition?.waiting ? "登记交付" : "登记交付或使用观察"}</a> : undefined}>
@@ -123,6 +176,14 @@ export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorI
           <p className="text-label font-medium text-foreground">{relayStageLabel[item.stage] ?? "验收"} · {relayStateLabel[item.state] ?? "状态未识别"} · {relayRecipient(item)}</p>
           <p className="text-label text-text-secondary">{item.scopeDescription}</p>
           <Fine>{relayProgress(item)}</Fine>
+          {context && mayReadRelay && item.mode === "human" && item.recipientActorId === actorId &&
+            item.state === "pending" && item.deliveryId === latestId && item.taskRevisionId === detail.revision.id &&
+            <HumanRelayAction key={item.version} context={context} item={item}
+              observation={(detail.observations ?? []).filter(result =>
+                result.deliveryId === item.deliveryId && result.observerKind === "human" && result.observer === actorId &&
+                result.actorId === actorId && Date.parse(result.createdAt) >= Date.parse(item.createdAt)).at(-1)}
+              onChanged={() => { void relays.refetch(); context.onChanged(); }} />}
+
           {item.blockedReason && <p className="text-caption text-warning">投递受阻，需要处理；原因见完整标识。</p>}
           <FullIdentifiers rows={[{ label: "验收范围", value: item.scopeKey }, { label: "接收者", value: item.recipientActorId },
             { label: "受阻原因", value: item.blockedReason, text: true }, { label: "固定交付", value: item.deliveryId }, { label: "验收安排", value: item.relayId }]} />

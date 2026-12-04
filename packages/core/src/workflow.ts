@@ -1,4 +1,4 @@
-import { hasDecisionAuthority } from "@evoloop/contracts";
+import { hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
 import type {
   AppliedResult,
   BasisSet,
@@ -501,9 +501,40 @@ export async function applyWorkflow({
       if (c.observerKind === "human" && !proposal?.acceptanceMode &&
         !hasDecisionAuthority(principal, c.projectId, "task"))
         throw new DomainError("ATTESTATION_REQUIRED", "external human use requires reviewer attestation");
+      const opinionRequested = proposal?.acceptancePurpose === "opinion";
+      const hasOpinionPrompt = opinionRequested && !!taskOpinionPrompt(task.content);
+      if (opinionRequested && !c.opinionBaseline && !c.acceptanceBaseline)
+        throw new DomainError("TASK_OPINION_BASELINE_REQUIRED", "Include the current Task revision and version when recording this opinion");
+      const baseline = c.opinionBaseline ?? c.acceptanceBaseline;
+      if (baseline) {
+        version(task.version, baseline.expectedVersion);
+        const latest = (await tx.listDeliveries(task.id)).at(-1);
+        if (task.currentRevisionId !== baseline.taskRevisionId ||
+            latest?.id !== delivery.id || delivery.taskRevisionId !== task.currentRevisionId)
+          throw new DomainError("VERSION_CONFLICT", "The Task revision or current Delivery has changed", task.version);
+        if (c.opinionBaseline && (!hasOpinionPrompt || c.result !== "used"))
+          throw new DomainError("TASK_OPINION_UNAVAILABLE", "This Task has no current request for the declared human's opinion");
+        if (c.acceptanceBaseline && (c.opinionBaseline || proposal?.acceptanceMode !== "human_required" ||
+            opinionRequested || delivery.technicalResult !== "passed"))
+          throw new DomainError("TASK_ACCEPTANCE_UNAVAILABLE", "This Task has no current formal acceptance for the declared human");
+        const handoff = taskOpinionHandoff(task.id, task.currentRevisionId, await tx.attention?.getFollowUp(task.id), delivery.createdAt);
+        if (handoff) {
+          const next = await tx.getTask(handoff.nextTaskId);
+          const evidence = await tx.getTaskRevision(handoff.evidence.taskId, handoff.evidence.revisionId);
+          if (next && evidence && (evidence.state === "done" ||
+              (next.id === evidence.taskId && next.state !== "done" && next.state !== "cancelled")))
+            throw new DomainError("VERSION_CONFLICT", "The current follow-up has already moved on to another Task", task.version);
+        }
+        if (proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" && !await tx.getPreconditionMark(delivery.id))
+          throw new DomainError(c.opinionBaseline ? "TASK_OPINION_PRECONDITION" : "TASK_ACCEPTANCE_PRECONDITION",
+            "The current Delivery is still waiting for its acceptance precondition");
+        if (c.opinionBaseline && (await tx.listObservations(task.id)).some(item => item.deliveryId === delivery.id &&
+          item.observerKind === "human" && item.observer === actorId && item.actorId === actorId && item.result === "used"))
+          throw new DomainError("TASK_OPINION_ALREADY_RECORDED", "The declared human already responded to the current Delivery");
+      }
       const observation: ConsumerObservation = { projectId: c.projectId, id: nextId(), taskId: task.id,
         deliveryId: delivery.id, observer: c.observer, observerKind: c.observerKind, result: c.result,
-        evidence: c.evidence, reason: c.reason, actorId, createdAt: now };
+        evidence: c.evidence, reason: c.opinionBaseline ? taskOpinionReason : c.reason, actorId, createdAt: now };
       await tx.insertObservation(observation);
       const rework = await appendObservationRework({ tx, task, delivery, observation, now, nextId });
       const outcome = result(c.operationId, task.id, observation.id, task.version);

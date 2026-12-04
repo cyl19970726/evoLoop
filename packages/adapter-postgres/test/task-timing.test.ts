@@ -19,7 +19,7 @@ const second = "2026-11-08T00:00:00.000Z";
 const third = "2026-11-09T00:00:00.000Z";
 const hash = (s:string) => createHash("sha256").update(s).digest("hex");
 
-async function task(title:string,content:string,priority:number|null=null,convention?:{target:string;precondition:string}):Promise<string> {
+async function task(title:string,content:string,priority:number|null=null,convention?:{target:string;precondition:string;purpose?:"opinion"|"acceptance"}):Promise<string> {
   const taskId=randomUUID(),revisionId=randomUUID(),documentId=randomUUID(),contentId=randomUUID();
   const client=await pool.connect();
   try {
@@ -38,9 +38,10 @@ async function task(title:string,content:string,priority:number|null=null,conven
       VALUES($1,$2,$3,1,$4,'accept',$5,'todo',$6,$7,$8,'test',$9)`,
       [projectId,taskId,revisionId,title,roleId,documentId,contentId,actorId,"2026-11-06T00:00:00.000Z"]);
     await client.query(`INSERT INTO task_proposal(project_id,task_id,task_revision_id,consumer,use_required,
-      acceptance_mode,evidence,stop_condition,created_at,acceptance_target,acceptance_precondition)
-      VALUES($1,$2,$3,'consumer',true,'independent_agent','source','','2026-11-06T00:00:00.000Z',$4,$5)`,
-      [projectId,taskId,revisionId,convention?.target??null,convention?.precondition??null]);
+      acceptance_mode,evidence,stop_condition,created_at,acceptance_target,acceptance_precondition,acceptance_purpose)
+      VALUES($1,$2,$3,'consumer',true,$4,'source','','2026-11-06T00:00:00.000Z',$5,$6,$7)`,
+      [projectId,taskId,revisionId,convention?.target==="human" ? "human_required" : "independent_agent",
+        convention?.target??null,convention?.precondition??null,convention?.purpose??null]);
     if(priority!==null) await client.query(`INSERT INTO task_work_plan(project_id,task_id,version,
       priority,actor_id,reason,updated_at) VALUES($1,$2,1,$3,$4,'test','2026-11-06T00:00:00.000Z')`,
       [projectId,taskId,priority,actorId]);
@@ -324,4 +325,19 @@ test("a copy of a Task keeps its declared acceptance target and precondition, on
     expectedTaskVersion:1,expectedTimingVersion:1,scope:"this",...timing(second),
     content:"Edited prompt",reason:"edit this instance"},actorId,"2026-11-08T02:00:00.000Z"));
   assert.deepEqual(await convention(b.taskId),{acceptance_target:"named_agent",acceptance_precondition:"release"},"the edited revision");
+});
+
+test("an occurrence and its text revision keep the separately declared human purpose", async () => {
+  const root = await task("Opinion request", "The purpose is a proposal fact", null,
+    { target: "human", precondition: "none", purpose: "opinion" });
+  await queries(q => q.create(root, timing(first), actorId, "2026-11-06T00:00:00.000Z"));
+  await tick(root).tick(projectId, first, actorId, roleId);
+  const occurrence = (await tick(root).tick(projectId, second, actorId, roleId))[0]!;
+  assert.equal(occurrence.created, true);
+  await queries(q => q.set({ type: "task.timing.set", projectId, operationId: randomUUID(), taskId: occurrence.taskId,
+    expectedTaskVersion: 1, expectedTimingVersion: 1, scope: "this", ...timing(second),
+    content: "A new description of the same request", reason: "Update wording" }, actorId, "2026-11-08T02:00:00.000Z"));
+  const saved = await pool.query(`SELECT acceptance_purpose FROM task_proposal WHERE project_id=$1 AND task_id=$2`,
+    [projectId, occurrence.taskId]);
+  assert.deepEqual(saved.rows.map(row => row.acceptance_purpose), ["opinion", "opinion"]);
 });

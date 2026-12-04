@@ -19,7 +19,7 @@ import { runtimeClient } from "../../shared/runtimeClient";
 import { date, href } from "../../shared/ui/shared";
 import { actorText } from "../../shared/actorPresentation";
 import { preconditionStatus } from "./acceptanceConventionPresentation";
-import { CommandForm, CommandFrame, overLimitText, useCommand } from "../../shared/command";
+import { CommandForm, CommandFrame, commandDrafts, draftKeyFor, overLimitText, useCommand } from "../../shared/command";
 import { attributableRuns } from "./deliveryRun";
 import { runStateName } from "./taskExperience";
 import {
@@ -60,9 +60,11 @@ export function ownerOptions(owner: string, read: { data?: RoleRecord[] | undefi
   return roles.some(role => role.value === owner) ? roles : [{ value: owner, label: "当前负责者（未核为使用中的职责）" }, ...roles];
 }
 
-export function TaskActionsTab({ context, detail, leader, leaderState, documents, documentsPending, documentsFailed = false, onRereadDocuments, onRereadLeader, open }: {
+export function TaskActionsTab({ context, detail, leader, leaderState, documents, documentsPending, documentsFailed = false, onRereadDocuments, onRereadLeader, missingOpinionQuestion = false, handledByFollowUp = false, open }: {
   context: MutationContext; detail: TaskDetail; leader: LeaderWorkTask | null; leaderState: ReadState;
   documents: Record<string, DocumentDetail | undefined>; documentsPending: boolean; documentsFailed?: boolean; onRereadDocuments?(): void; onRereadLeader(): void;
+  missingOpinionQuestion?: boolean;
+  handledByFollowUp?: boolean;
   /** The action opened when the tab first shows (its key). */
   open?: string | undefined;
 }) {
@@ -113,6 +115,8 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
       { name: "acceptanceMode", label: "验收方式", kind: "select", initial: acceptanceMode ?? "legacy", options: [
         ...(acceptanceMode ? [] : [{ value: "legacy", label: "保留旧任务的历史约定" }]),
         { value: "independent_agent", label: "独立的智能体验收" }, { value: "human_required", label: "必须本人验收" }] },
+      { name: "acceptancePurpose", label: "本人请求用途", kind: "select", optional: true, initial: detail.proposal?.acceptancePurpose ?? "",
+        options: [{ value: "", label: "未声明" }, { value: "opinion", label: "征求意见" }, { value: "acceptance", label: "本人实际验收" }] },
       { name: "consumer", label: "指定验收身份", optional: true, kind: "custom", initial: detail.proposal?.consumer ?? "", maxLength: 4000,
         hint: "必须本人验收时选验收的人本人，独立智能体验收可以不指定，这两种只列能写入的成员（使用记录由验收人自己登记）。保留旧约定时，人的使用记录由复核者代为登记，人可以选任何成员，也可以按完整标识填写不在本项目的人；智能体要自己登记使用，仍要能写入。",
         render: ({ control, value, values, onChange }) => <MemberChoice projectId={projectId} control={control} value={value} onChange={onChange}
@@ -121,7 +125,8 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
       build={(values, seen) => {
         // The service refuses 必须本人验收 without the person; said before sending.
         if (values.acceptanceMode === "human_required" && !values.consumer?.trim()) throw new Error("必须本人验收时，请选验收的人本人。");
-        return acceptanceResponsibilityCommand(detail, seen, { acceptanceMode: values.acceptanceMode ?? "legacy", consumer: values.consumer ?? "", reason: values.reason ?? "" });
+        return acceptanceResponsibilityCommand(detail, seen, { acceptanceMode: values.acceptanceMode ?? "legacy",
+          acceptancePurpose: values.acceptancePurpose === "opinion" || values.acceptancePurpose === "acceptance" ? values.acceptancePurpose : null, consumer: values.consumer ?? "", reason: values.reason ?? "" });
       }} /> });
 
   const progress: Action[] = [];
@@ -142,19 +147,38 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
     progress.push({ key: "delivery", title: latest ? "提交新的交付" : "登记本次交付", needs: "write",
       description: latest ? "旧交付的记录保留；新交付要重新检查和使用。" : "成果的位置、固定修订、内容摘要和技术检查结果。",
       element: <DeliveryRecordForm context={context} detail={detail} /> });
-    const humanOnly = acceptanceMode === "human_required" && context.principal.identityKind !== "human";
-    if (latest && !humanOnly && !waitingPrecondition) progress.push({ key: "observation", title: "记录本次交付的使用观察", needs: "write",
-      description: "谁实际用了最新的交付、结果怎样。登记不自动证明长期效果。",
-      element: <CommandForm context={context} submitLabel="记录使用观察" permission="task" baseline={{ deliveryId: latest.id, acceptanceMode: acceptanceMode ?? "legacy" }} fields={[
-        { name: "observer", label: "实际使用者", initial: context.principal.actorId, maxLength: 4000 },
-        { name: "observerKind", label: "使用者类型", kind: "select", initial: acceptanceMode === "human_required" ? "human" : "agent",
-          options: acceptanceMode === "independent_agent" ? [{ value: "agent", label: "智能体使用" }]
-            : acceptanceMode === "human_required" ? [{ value: "human", label: "指定的人本人使用" }]
-              : [{ value: "agent", label: "智能体使用" }, { value: "human", label: "人使用（需要实际证据）" }] },
-        { name: "result", label: "使用结果", kind: "select", options: [{ value: "used", label: "实际使用并有结果" }, { value: "failed", label: "尝试使用但失败" }, { value: "notUsed", label: "尚未使用" }] },
-        { name: "evidence", label: "使用过程、结果与反馈证据", kind: "textarea", maxLength: 4000 }, reasonField()]}
-        build={(values, seen) => observationRecordCommand(detail, seen, { observer: values.observer ?? "", observerKind: values.observerKind ?? "",
-          result: values.result ?? "", evidence: values.evidence ?? "", reason: values.reason ?? "" })} /> });
+    const humanRequired = acceptanceMode === "human_required";
+    const humanCanUse = context.principal.identityKind === "human" && detail.proposal?.consumer === context.principal.actorId &&
+      detail.proposal?.acceptancePurpose !== "opinion" && latest?.taskRevisionId === detail.revision.id && latest.technicalResult === "passed";
+    if (latest && !waitingPrecondition && !missingOpinionQuestion && !handledByFollowUp && (!humanRequired || humanCanUse)) {
+      const results = [{ value: "used", label: "实际使用并有结果" }, { value: "failed", label: "尝试使用但失败" },
+        { value: "notUsed", label: "尚未使用" }];
+      progress.push({ key: "observation", title: "记录本次交付的使用观察", needs: "write",
+        description: "记录实际使用经过和结果。",
+        element: humanRequired
+          ? <CommandForm context={context} submitLabel="记录使用观察" permission="task"
+            paused={leaderState !== "ready" ? "读回当前交付与责任后才能登记。" : undefined}
+            options={{ onStale: onRereadLeader, draft: { store: commandDrafts, key: draftKeyFor(context, task.id, "task-acceptance") } }}
+            baseline={{ taskVersion: task.version, revisionId: detail.revision.id, deliveryId: latest.id }}
+            fields={[{ name: "result", label: "使用结果", kind: "select", options: results },
+              { name: "evidence", label: "核对经过与结果", kind: "textarea", maxLength: 4000 }]}
+            build={(values, seen) => ({
+              type: "observation.record", taskId: task.id, deliveryId: seen.deliveryId,
+              acceptanceBaseline: { expectedVersion: seen.taskVersion, taskRevisionId: seen.revisionId },
+              observer: context.principal.actorId, observerKind: "human", result: values.result,
+              evidence: values.evidence, reason: "指定使用者本人登记本次固定交付的实际使用情况。"
+            })} />
+          : <CommandForm context={context} submitLabel="记录使用观察" permission="task"
+            baseline={{ deliveryId: latest.id, acceptanceMode: acceptanceMode ?? "legacy" }} fields={[
+              { name: "observer", label: "实际使用者", initial: context.principal.actorId, maxLength: 4000 },
+              { name: "observerKind", label: "使用者类型", kind: "select", initial: "agent",
+                options: acceptanceMode === "independent_agent" ? [{ value: "agent", label: "智能体使用" }]
+                  : [{ value: "agent", label: "智能体使用" }, { value: "human", label: "人使用（需要实际证据）" }] },
+              { name: "result", label: "使用结果", kind: "select", options: results },
+              { name: "evidence", label: "使用过程、结果与反馈证据", kind: "textarea", maxLength: 4000 }, reasonField()]}
+            build={(values, seen) => observationRecordCommand(detail, seen, { observer: values.observer ?? "", observerKind: values.observerKind ?? "",
+              result: values.result ?? "", evidence: values.evidence ?? "", reason: values.reason ?? "" })} /> });
+    }
     if (latest && closable && !waitingPrecondition) progress.push({ key: "close", title: "核对验收并关闭任务", needs: "decision", description: "逐项写明验收已满足的证据与限制。",
       element: <CommandForm context={context} submitLabel="关闭任务" permission="task" decision baseline={{ taskVersion: task.version, deliveryId: latest.id }} fields={[
         { name: "acceptanceEvidence", label: "逐项验收已满足的证据与限制", kind: "textarea", rows: 4, maxLength: 4000 }, reasonField()]}
@@ -182,7 +206,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
     {groups.slice(0, 2).map(group => visible(group.actions).length > 0 && <TabSection key={group.title} title={group.title}>
       <div className="flex flex-col">{visible(group.actions).map(action => <ActionRow key={action.key} title={action.title} description={action.description} defaultOpen={action.key === open}>{action.element}</ActionRow>)}</div>
       {group.title === "推进与交付" && task.state === "in_progress" && latest && !closable && may("decision") && <Fine>当前修订还需要技术检查通过的交付{detail.proposal?.useRequired ? "，以及约定的使用者对这次交付的实际使用记录" : ""}，满足后才能关闭。</Fine>}
-      {group.title === "推进与交付" && task.state === "in_progress" && latest && acceptanceMode === "human_required" && context.principal.identityKind !== "human" && <Fine>这项任务等指定的人本人登录后记录使用结果。</Fine>}
+      {group.title === "推进与交付" && task.state === "in_progress" && latest && detail.proposal?.acceptancePurpose === "acceptance" && context.principal.identityKind !== "human" && <Fine>这项任务等指定的人本人登录后记录使用结果。</Fine>}
     </TabSection>)}
     {canArrange && <TabSection title="统筹安排">
       {(leaderState === "loading" || leaderState === "checking") && <Fine>{shownLeader ? "正在重新核对当前工作安排…" : "正在读取当前工作安排…"}</Fine>}

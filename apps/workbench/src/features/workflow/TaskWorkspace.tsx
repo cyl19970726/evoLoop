@@ -4,7 +4,7 @@
 // refresh, Back and a shared link come back to the same list.
 import React from "react";
 import { Plus } from "lucide-react";
-import { hasDecisionAuthority } from "@evoloop/contracts";
+import { hasDecisionAuthority, mayRespondAsHuman } from "@evoloop/contracts";
 import { Button, cn } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
 import { useDuties } from "../../shared/duties";
@@ -85,6 +85,7 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
     });
   }), [projectId, taskId]);
   const table = !taskId;
+  const canRespond = mayRespondAsHuman(principal, projectId);
   const narrow = !useMediaQuery("(min-width: 760px)");
   const layout = React.useSyncExternalStore(subscribeLayout, currentLayout, () => "list" as const);
   const stacked = table && narrow && layout === "list";
@@ -151,7 +152,7 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
   // 新建任务 is the one primary action of this section, in the page's own header (both the list and a task's own
   // page have one): the rail no longer repeats it (design drawing WorkE, task 4f6c948f).
   const rail = <ContextRailContent><div data-ui="">
-    <TaskRail list={list} view={view} onView={setView} selectedId={selected || null} linkFor={id => linkFor(id)} milestone={milestone} milestones={milestones} duties={duties} actorId={principal.actorId} /></div></ContextRailContent>;
+    <TaskRail list={list} view={view} onView={setView} selectedId={selected || null} linkFor={id => linkFor(id)} milestone={milestone} milestones={milestones} duties={duties} actorId={principal.actorId} canRespond={canRespond} /></div></ContextRailContent>;
   if (taskId) return <>
     {rail}
     <TaskPage context={context} token={context.token} projectId={projectId} id={taskId} selectedRevision={selectedRevision} refresh={refresh}
@@ -171,7 +172,7 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
       <p className="text-label text-text-secondary">批量核对任务的进展、承接与成果。选中一行，右栏显示它的状态、承接、文档与交付；需要推进或调整时，先与相关智能体沟通，再回到这里读回。</p>
       {/* The one place the filter line is said on this page: the rail has the filter's control, not a second line (one status for a screen reader). */}
       {milestone && <MilestoneFilterLine filter={milestone} />}
-      <TaskTable projectId={projectId} list={list} view={view} selectedId={selected || null} onSelect={id => setView({ selected: id })} onPhase={phase => setView({ phase, ...phase ? { filter: "open" } : {} }, { push: true })} linkFor={linkFor} dueOf={milestones.dueOf} stacked={stacked} wideChosen={wideChosen} actorId={principal.actorId} />
+      <TaskTable projectId={projectId} list={list} view={view} selectedId={selected || null} onSelect={id => setView({ selected: id })} onPhase={phase => setView({ phase, ...phase ? { filter: "open" } : {} }, { push: true })} linkFor={linkFor} dueOf={milestones.dueOf} stacked={stacked} wideChosen={wideChosen} actorId={principal.actorId} canRespond={canRespond} />
     </div>
     {selected && <ContextPanelContent><TaskFacts key={selected} context={context} taskId={selected} heading linkForTab={tabLink(selected)}
       outsideFilter={!list.loading && !list.visible.some(task => task.id === selected)}
