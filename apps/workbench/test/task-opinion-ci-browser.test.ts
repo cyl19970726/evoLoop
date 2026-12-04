@@ -55,6 +55,23 @@ test("the task header offers its fixed question and form to the named human on e
     await field.waitFor();
     assert.equal(await page.getByText("记录本次交付的使用观察", { exact: true }).count(), 0);
 
+    const observationId = "70001050-0000-4000-8000-000000001050";
+    await page.route("**/api/projects/" + projectId + "/tasks/" + opinionTask.id, route => route.fulfill({ json: {
+      ...answer, observations: [{ projectId, taskId: opinionTask.id, id: observationId, deliveryId: answer.deliveries[0].id,
+        observer: actorId, actorId, observerKind: "human", result: "used", evidence: "采纳与实施另行决定。",
+        reason: "读后给意见", createdAt: answer.deliveries[0].createdAt }],
+    } }));
+    await open(path);
+    await section.getByRole("link", { name: /查看本人意见记录/ }).click();
+    const observation = page.locator('[data-observation="' + observationId + '"][aria-current="true"]');
+    await observation.waitFor();
+    assert.match(await observation.innerText(), /采纳与实施另行决定/);
+    await page.waitForFunction(id => {
+      const bounds = document.querySelector('[data-observation="' + id + '"]')?.getBoundingClientRect();
+      return !!bounds && bounds.top >= 0 && bounds.top < innerHeight / 2 + 60;
+    }, observationId);
+    await page.unroute("**/api/projects/" + projectId + "/tasks/" + opinionTask.id);
+
     await open(path + "?revision=" + answer.revision.id);
     await section.getByText("这里是当前任务的问题。要给意见，请先返回当前任务。").waitFor();
     assert.equal(await field.count(), 0);

@@ -64,8 +64,8 @@ export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorI
   const latestId = deliveries.at(-1)?.id;
   const titles = useDeliveryTitles(projectId, deliveries);
   // A link from the dynamic view (?tab=delivery&delivery=ID) lands on that delivery: it is scrolled into view and marked, only when this tab is on screen.
-  const located = React.useMemo(locatedDelivery, []);
-  const locatedOpinion = React.useMemo(locatedObservation, []);
+  const located = locatedDelivery();
+  const locatedOpinion = locatedObservation();
   React.useEffect(() => {
     if (!active || !(located || locatedOpinion)) return;
     const frame = window.requestAnimationFrame(() => {
