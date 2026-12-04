@@ -53,6 +53,16 @@
 
 截图（流程为返工、等智能体两天、最新验收使用失败）：[1440 浅色](../../assets/frontend-pages/task-now-light-1440.png)、[1440 深色](../../assets/frontend-pages/task-now-dark-1440.png)、[390 浅色](../../assets/frontend-pages/task-now-light-390.png)、[390 深色](../../assets/frontend-pages/task-now-dark-390.png)。
 
+### 给意见
+
+| 位置与状态 | 处理 |
+| --- | --- |
+| 标题和“现在”之后、各页签之前 | 任务正文显式征求意见时，显示“这次要你决定什么”、背景、问题和本次固定成果的链接。旧任务或无提问区块的任务沿用原入口。 |
+| 指定使用者有任务写权限 | 显示多行“给意见”和“提交意见”。无当前交付、前置未满足、历史修订和其他身份只显示状态。 |
+| 提交与读回 | 按当前任务修订及交付核对。明确失败保留草稿，结果未知按原操作 ID 核对；新交付出现时先核对它再选是否沿用草稿。成功读回后显示本人意见和原记录入口。采纳、执行与关闭有各自的决定。 |
+| 窄屏与键盘 | 输入框有可见标签并支持键盘操作，长文字在窄屏内换行。 |
+| 合成样本 | [1440 浅色](../../assets/frontend-pages/task-opinion-light-1440.png) · [1440 深色](../../assets/frontend-pages/task-opinion-dark-1440.png) · [390 浅色](../../assets/frontend-pages/task-opinion-light-390.png) · [390 深色](../../assets/frontend-pages/task-opinion-dark-390.png) |
+
 ## 完成边界（Task b5993311）
 
 | 位置 | 内容 |
@@ -177,6 +187,7 @@
 | 右栏 | `TaskFacts.tsx`、`TaskAgentBlock.tsx`、`taskFactsPresentation.ts`、`apps/workbench/src/shared/revisionPresentation.ts`、`apps/workbench/src/shared/useRevisionOrigin.ts`（版本行的作者与理由）、`TaskDocumentPeek.tsx`、`apps/workbench/src/shared/workPresentation.ts`（下一步、责任、验收接力用语）、`apps/workbench/src/shared/ui/RecordName.tsx`（智能体名称读 `apps/workbench/src/shared/agentRead.ts`，叫法同 `apps/workbench/src/shared/agentNamePresentation.ts`） | `agent-name-task-side-browser.test.ts`（外部智能体在任务侧和智能体侧同名、正文没有短标识）、`revision-presentation.test.ts`、`task-wording-browser.test.ts`（`EVOLOOP_TASK_WORDING_SCREENSHOT_DIR`）、`task-list-model.test.ts`、`task-work-wording.test.ts`、`task-workspace-browser.test.ts`、`task-preview-current-responsibility-browser.test.ts`、`task-draft-conformance-ci-browser.test.ts`（当前修订默认收起到点开才展开、关联文档里任务固定的修订已有新版时在行内可见地警示，不止悬停标题） |
 | 跨空间返回 | `taskOrigin.ts`（链接从哪个页签或表格行出发）、`apps/workbench/src/shared/returnLink.ts`（哪些页面可返回、怎样称呼）、`apps/workbench/src/shared/ui/ReturnLink.tsx`、`apps/workbench/src/shared/taskNavigation.ts` | `return-link.test.ts`、`cross-space-return-browser.test.ts`（`EVOLOOP_RETURNS_SCREENSHOT_DIR` 存三个宽度的截图）、`task-session-return-browser.test.ts` |
 | 任务正文与进展 | `TaskPage.tsx`、`TaskHead.tsx`（标签行与步骤条）、`TaskProgressParts.tsx`（完成条件、关闭后下一步、进展时间线）、`taskPagePresentation.ts`、`apps/workbench/src/shared/taskSteps.ts`、`TaskNow.tsx`（现在与关系条）、`TaskArrangement.tsx`（当前关注、阶段区间与计划）、`TaskOwner.tsx`、`taskOwnerPresentation.ts`、`apps/workbench/src/features/discussions/TaskCollaborationThread.tsx`、`apps/workbench/src/shared/ui/MarkdownBody.tsx`（标题层级在 `apps/workbench/src/shared/ui/markdownContent.ts`） | `task-page-presentation.test.ts`、`task-page-ci-browser.test.ts`（页头、两种阶段的步骤条、完成条件、时间线、右栏，以及工作安排和修订读取失败时；左栏索引读全、无前置任务时本不出现，但索引重读失败、沿用上次读回时不会悄悄消失，照实说“当前待核对”）、`task-draft-conformance-ci-browser.test.ts`（完成条件/正文/进展与讨论三个标题是 15px/600、页面内容列边距 26/40/40）、`markdown-content.test.ts`、`task-workspace-presentation.test.ts`、`legacy-bits-browser.test.ts`、`task-edit-role-recovery.test.ts`、`task-owner-browser.test.ts`、`task-list-owner-browser.test.ts`、`task-session-return-browser.test.ts`、`discovery-browser.test.ts` |
+| 给意见 | `TaskOpinion.tsx`、`packages/contracts/src/task-opinion.ts` | `task-opinion-ci-browser.test.ts`、`packages/contracts/test/task-opinion.test.ts` |
 | 五个页签 | 记录者的叫法统一用 `apps/workbench/src/shared/actorPresentation.ts`（账号名照写，只有 UUID 的写“未登记名称的身份”，`worker-` 凭据写“自动执行方”，完整值在“完整标识”）；`TaskBasisTab.tsx`（两版对照里的非 Markdown 原件用 `apps/workbench/src/shared/ui/OriginalDocumentReader.tsx`）、`TaskDeliveryTab.tsx`、`TaskRuntimeTab.tsx`、`ResidentQueuePanel.tsx`（团队的运行与接入也用）、`apps/workbench/src/features/orchestration/`（自动循环）、`apps/workbench/src/features/references/`（Git 与外部来源登记，仓库规范也用；写入在 `referenceCommands.ts`）、`TaskHistoryTab.tsx`、`TaskActionsTab.tsx`、`EvidenceText.tsx` | `actor-presentation.test.ts`、`task-tabs-browser.test.ts`、`task-evidence-reading.test.ts`、`reference-commands.test.ts`、`legacy-bits-browser.test.ts`、`task-owner-presentation.test.ts`、`task-loop-browser.test.ts`（审计事件与交付页签的记录者不显示标识）、`schedule-run-session-path-browser.test.ts`、`document-original-reading-browser.test.ts` |
 | 写入 | `apps/workbench/src/shared/command/`（唯一的提交表单：基线、回执与表单）、`TaskForms.tsx`（页签部件与读取状态）、`taskCommands.ts`（各命令） | `use-command.test.ts`、`task-commands.test.ts`、`task-list-model.test.ts` |
 | 等你处理的读取与计数（清单本身在今天页，`features/overview/WaitingList.tsx`） | `inboxModel.ts`（等我使用的判断、计数、带返回参数的链接）、`inboxReads.ts`（各项读取，外壳计数共用；含运行受阻的读取）、`inboxDeliveries.ts`（逐页读工作索引） | `inbox-model.test.ts`、`overview-first-screen-ci-browser.test.ts`、`provider-hold-bar-browser.test.ts`（运行受阻一行与清单里“只有你能办的运行问题”，`EVOLOOP_HOLD_SCREENSHOT_DIR` 存截图）、`provider-hold-notice.test.ts`、`decision-return-browser.test.ts`（`EVOLOOP_DECISION_RETURN_SCREENSHOT_DIR` 存两种宽度的截图）、`leader-work-overview-browser.test.ts`、`legacy-bits-browser.test.ts` |

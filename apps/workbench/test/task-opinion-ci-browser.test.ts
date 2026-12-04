@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE;
+const skip = !required && !modulePath && "Build the app and set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE";
+const dist = resolve(import.meta.dirname, "../dist");
+const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
+
+test("the task header offers its fixed question and form to the named human on either width", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(frontend + "/fixture/server.mjs").href);
+  const { actorId, projectId, token } = await import(pathToFileURL(frontend + "/fixture/common.mjs").href);
+  const { docs, opinionTask, taskDetail, tasks } = await import(pathToFileURL(frontend + "/fixture/work.mjs").href);
+  const fixture = await startFixtureServer(dist);
+  t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, executablePath });
+  t.after(() => browser.close());
+  const path = fixture.base + "/p/" + projectId + "/tasks/" + opinionTask.id;
+  const answer = taskDetail(opinionTask);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const page = await browser.newPage({ viewport: { width: width!, height: height! }, locale: "zh-CN" });
+    let commands = 0;
+    await page.route("**/api/commands", route => { commands++; return route.abort(); });
+    async function open(address: string) {
+      await page.goto(address);
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+    }
+    await open(path);
+    const section = page.getByRole("region", { name: "这次要你决定什么" });
+    const field = section.getByRole("textbox", { name: "给意见" });
+    const submit = section.getByRole("button", { name: "提交意见" });
+    await field.waitFor();
+    assert.match(await section.innerText(), /你希望哪一项改为专人负责，为什么？/);
+    const artifact = section.getByRole("link", { name: "打开这次的固定成果" });
+    assert.equal(new URL(await artifact.getAttribute("href") ?? "", page.url()).searchParams.get("revision"), docs.report.rev);
+    const location = await section.evaluate(el => {
+      const h1 = el.closest("header")?.querySelector("h1");
+      const tabs = el.closest("[data-task-page]")?.querySelector('[aria-label="任务详情"]');
+      return !!h1 && !!tabs && !!(h1.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+        !!(el.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+        document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+    });
+    assert.ok(location);
+    await field.fill("   ");
+    await submit.click();
+    await section.getByText("请填写给意见。", { exact: true }).waitFor();
+    assert.equal(commands, 0);
+    await page.getByRole("tab", { name: "任务操作" }).click();
+    await field.waitFor();
+    assert.equal(await page.getByText("记录本次交付的使用观察", { exact: true }).count(), 0);
+
+    await open(path + "?revision=" + answer.revision.id);
+    await section.getByText("这里是当前任务的问题。要给意见，请先返回当前任务。").waitFor();
+    assert.equal(await field.count(), 0);
+
+    await page.route("**/api/session", async route => {
+      const response = await route.fetch();
+      const session = await response.json();
+      await route.fulfill({ response, json: { ...session, principal: { ...session.principal, actorId, identityKind: "agent" } } });
+    });
+    await open(path);
+    await section.getByText("此问题由任务指定的使用者本人回答。").waitFor();
+    assert.equal(await field.count(), 0);
+    await open(fixture.base + "/p/" + projectId + "/tasks/" + tasks.t1.id);
+    await page.getByRole("heading", { level: 1, name: tasks.t1.title }).waitFor();
+    assert.equal(await section.count(), 0);
+    await page.close();
+  }
+});

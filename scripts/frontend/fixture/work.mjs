@@ -153,7 +153,17 @@ export const nowTasks = {
   f: task(16, "每日整理草稿（第二天）", "todo", "docs", { phase: "ready", agent: "docs", ack: "accepted", noStage: true, dailyOf: "a", elapsedMin: 50 }),
   g: task(17, "已收尾的试用汇总", "done", "design", { phase: "closed", agent: "design", ack: "accepted", delivery: true, obs: "used", stage: "s2" }),
 };
-export const findTask = taskId => taskList.find(t => t.id === taskId) ?? Object.values(nowTasks).find(t => t.id === taskId) ?? null;
+export const opinionTask = task(18, "讨论分工调整", "in_progress", "dev", {
+  phase: "awaiting_acceptance", delivery: true, opinion: true,
+  content: [
+    "## 请你给意见", "",
+    "决定：流程改进由现有开发负责、文档随每次代码一同修改、架构评审先按需安排。", "",
+    "问题：你希望哪一项改为专人负责，为什么？", "",
+    "## 背景", "", "讨论职责是否需要调整。",
+  ].join("\n"),
+});
+export const findTask = taskId => taskList.find(t => t.id === taskId) ?? Object.values(nowTasks).find(t => t.id === taskId)
+  ?? (taskId === opinionTask.id ? opinionTask : null);
 /** The schedule occurrence that made a task (null when none), as GET …/tasks/{id}/origin answers. */
 export const originOf = t => t.scheduleOrigin ? { scheduleId: id(1400), scheduleName: "每日验收巡检", scheduleRevisionId: id(1400),
   plannedAtUtc: ago(60 * 2), observedAtUtc: ago(60 * 2) } : null;
@@ -169,7 +179,7 @@ const priorDeliveryId = t => id(540 + t.n);
 
 export function taskRecord(t) {
   return { projectId, id: t.id, version: 2, currentRevisionId: revisionId(t), title: t.title,
-    content: t === tasks.t1 ? docs.taskBody.body + (refMarkdown() ? `\n\n## 编号\n\n${refMarkdown()}\n` : "") : `# ${t.title}\n\n${t.title}的正文：说明要做什么、为什么做。`,
+    content: t.content ?? (t === tasks.t1 ? docs.taskBody.body + (refMarkdown() ? `\n\n## 编号\n\n${refMarkdown()}\n` : "") : `# ${t.title}\n\n${t.title}的正文：说明要做什么、为什么做。`),
     contentDocumentId: t === tasks.t1 ? docs.taskBody.id : id(600 + t.n), contentRevisionId: t === tasks.t1 ? docs.taskBody.rev : id(650 + t.n),
     kind: t.kind, acceptance: (t === tasks.t1 && refMarkdown()) || t.acceptance || "1. 选中哪一项，右栏就换成这一项。\n2. 1024 以下右栏是抽屉，不会自己弹出。\n3. 读取失败写“无法判断”。",
     owner: roles[t.owner].id, state: t.state };
@@ -251,10 +261,15 @@ export function taskDetail(t) {
     impacts: featured ? [{ projectId, id: id(802), taskId: t.id, taskRevisionId: revisionId(t), documentId: docs.rule.id,
       fromRevisionId: docs.rule.oldRev, toRevisionId: docs.rule.rev, state: "pending", decisionId: null, createdAt: ago(90) }] : [],
     decisions: [],
+    ...(t.opinion ? { proposal: { projectId, taskId: t.id, taskRevisionId: revisionId(t), stageId: null,
+      consumer: actorId, useRequired: true, acceptanceMode: "human_required", acceptanceTarget: "human",
+      acceptancePrecondition: "none", evidence: "准备意见", stopCondition: "收到指定使用者的意见", createdAt: ago(60) } } : {}),
     deliveries: t.delivery ? [...t.priorDelivery ? [{ projectId, id: priorDeliveryId(t), taskId: t.id, taskRevisionId: revisionId(t), runId: runId(t), sourceRunVersion: 2,
       submittedByActorId: "agent-dev", artifactRef: "git:evoloop/workbench", artifactRevision: "3a9d0ce", contentHash: hash("b"),
       technicalResult: "passed", technicalEvidence: "第一轮交付", reason: "第一份交付", actorId: "agent-dev", createdAt: ago(60 * 30) }] : [], { projectId, id: deliveryId(t), taskId: t.id, taskRevisionId: revisionId(t), runId: runId(t), sourceRunVersion: 3,
-      submittedByActorId: "agent-dev", artifactRef: "git:evoloop/workbench", artifactRevision: "4f1c2ab", contentHash: hash("c"),
+      submittedByActorId: "agent-dev",
+      artifactRef: t.opinion ? `#/p/${projectId}/documents/${docs.report.id}?revision=${docs.report.rev}` : "git:evoloop/workbench",
+      artifactRevision: t.opinion ? docs.report.rev : "4f1c2ab", contentHash: t.opinion ? hash("a") : hash("c"),
       technicalResult: "passed", technicalEvidence: t === tasks.t1 && refPlain() ? refPlain() : "类型检查、单元测试和三个宽度的浏览器回归通过", reason: "交付右栏信息核对",
       actorId: "agent-dev", createdAt: ago(45) }] : [],
     // FIXTURE_REWORK_OBS: the return opinion a rework round's link points to (?observation=ID), id(881) like agents.mjs's rework dispatch.

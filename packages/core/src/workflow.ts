@@ -1,4 +1,4 @@
-import { hasDecisionAuthority } from "@evoloop/contracts";
+import { hasDecisionAuthority, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
 import type {
   AppliedResult,
   BasisSet,
@@ -501,9 +501,26 @@ export async function applyWorkflow({
       if (c.observerKind === "human" && !proposal?.acceptanceMode &&
         !hasDecisionAuthority(principal, c.projectId, "task"))
         throw new DomainError("ATTESTATION_REQUIRED", "external human use requires reviewer attestation");
+      const hasOpinionPrompt = proposal?.acceptanceMode === "human_required" && !!taskOpinionPrompt(task.content);
+      if (hasOpinionPrompt && c.result === "used" && !c.opinionBaseline)
+        throw new DomainError("TASK_OPINION_BASELINE_REQUIRED", "Include the current Task revision and version when recording this opinion");
+      if (c.opinionBaseline) {
+        version(task.version, c.opinionBaseline.expectedVersion);
+        const latest = (await tx.listDeliveries(task.id)).at(-1);
+        if (task.currentRevisionId !== c.opinionBaseline.taskRevisionId ||
+            latest?.id !== delivery.id || delivery.taskRevisionId !== task.currentRevisionId)
+          throw new DomainError("VERSION_CONFLICT", "The Task revision or current Delivery has changed", task.version);
+        if (!hasOpinionPrompt || c.result !== "used")
+          throw new DomainError("TASK_OPINION_UNAVAILABLE", "This Task has no current request for the declared human's opinion");
+        if (proposal.acceptancePrecondition && proposal.acceptancePrecondition !== "none" && !await tx.getPreconditionMark(delivery.id))
+          throw new DomainError("TASK_OPINION_PRECONDITION", "The current Delivery is still waiting for its acceptance precondition");
+        if ((await tx.listObservations(task.id)).some(item => item.deliveryId === delivery.id &&
+          item.observerKind === "human" && item.observer === actorId && item.actorId === actorId && item.result === "used"))
+          throw new DomainError("TASK_OPINION_ALREADY_RECORDED", "The declared human already responded to the current Delivery");
+      }
       const observation: ConsumerObservation = { projectId: c.projectId, id: nextId(), taskId: task.id,
         deliveryId: delivery.id, observer: c.observer, observerKind: c.observerKind, result: c.result,
-        evidence: c.evidence, reason: c.reason, actorId, createdAt: now };
+        evidence: c.evidence, reason: c.opinionBaseline ? taskOpinionReason : c.reason, actorId, createdAt: now };
       await tx.insertObservation(observation);
       const rework = await appendObservationRework({ tx, task, delivery, observation, now, nextId });
       const outcome = result(c.operationId, task.id, observation.id, task.version);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { TaskDetail } from "@evoloop/contracts";
+import { taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Plus } from "lucide-react";
 import { Button, ErrorState, LoadingState, Notice, Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
@@ -28,6 +28,7 @@ import { useTaskDocuments } from "./taskDocuments";
 import { TaskWriteBlock } from "./TaskForms";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
 import { TaskBasisTab } from "./TaskBasisTab";
+import { TaskOpinion } from "./TaskOpinion";
 import { TaskDeliveryTab } from "./TaskDeliveryTab";
 import { TaskRuntimeTab } from "./TaskRuntimeTab";
 import { TaskHistoryTab } from "./TaskHistoryTab";
@@ -200,6 +201,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   if (!detail || detail.task.id !== id) return <div data-ui="" className="mx-auto w-full max-w-[880px] px-6 pt-6"><LoadingState lines={6} label="正在读取任务…" /></div>;
   const taskContext = { ...context, blocked: context.blocked || reading || !!error || !!selectedRevision,
     draftScope: `task:${id}`, draftBaseline: detail.revision.id };
+  const opinion = taskOpinionPrompt(detail.task.content);
   const pending = detail.impacts.filter(i => i.state === "pending");
   // Why the page may not write now; an unconfirmed operation is reported by the form itself.
   const writeBlock = selectedRevision ? "正在查看历史修订；回到当前任务后再提交。" : error ? "当前任务回读失败，不能按旧版本提交；请先重新读取。"
@@ -239,8 +241,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       <Button size="compact" variant="ghost" onClick={rereadTask}>重新读取当前任务</Button>
       {/* Below 1100px the right column is a drawer: its facts open from here. */}
       {panel && <Button size="compact" className="min-[1100px]:hidden" onClick={() => panel.setOpen(true)}>任务信息</Button>}
-      {/* 新建任务 is this section's one primary action; the inner rail no longer repeats it (design drawing WorkE). */}
-      <Button asChild variant="primary"><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
+      <Button asChild variant={opinion ? "secondary" : "primary"}><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
     </div>
     {selectedRevision && <Notice title={<>正在查看固定历史修订</>}>页首是当前任务；“历史”里单独列出当时的正文、验收与依据。<a className="ml-1 text-primary hover:underline" href={href(projectId, "task", id)}>返回当前任务</a></Notice>}
     <header className="flex min-w-0 flex-col gap-3.5" data-task-header="">
@@ -252,6 +253,8 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       <TaskHandoff projectId={projectId} detail={detail} from={taskOrigin(projectId, detail.task, context.principal.actorId)} me={context.principal.actorId} />
       <p className="text-label text-text-secondary" data-task-responsible="">下一责任：{responsibilityLabel}</p>
       <TaskNowLine detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />
+      {opinion && <TaskOpinion key={id} context={taskContext} detail={detail} prompt={opinion} leader={leaderTask}
+        historical={!!selectedRevision} readBlock={writeBlock} onReread={rereadTask} />}
       <TaskRelationBar projectId={projectId} token={token} detail={detail} leader={leaderTask} leaderState={leaderState}
         actorId={context.principal.actorId} linkForTab={linkForTab} openTab={selectTab} />
       <TaskStepCard projectId={projectId} detail={detail} leader={leaderTask} leaderState={leaderState} />

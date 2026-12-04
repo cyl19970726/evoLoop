@@ -2,7 +2,7 @@
 // task's current state is shown; what needs another permission is counted in one line, never listed as forms.
 // Each form records the versions it opened on (useCommand); the commands are pinned in task-commands.test.ts.
 import React from "react";
-import { hasDecisionAuthority, hasPermission, type DocumentDetail, type RuntimeRunRecord, type TaskDetail } from "@evoloop/contracts";
+import { hasDecisionAuthority, hasPermission, taskOpinionPrompt, type DocumentDetail, type RuntimeRunRecord, type TaskDetail } from "@evoloop/contracts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import {
   leaderWorkDependenciesCommandSchema, leaderWorkPlanCommandSchema, leaderWorkReviewCommandSchema,
@@ -143,7 +143,8 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
       description: latest ? "旧交付的记录保留；新交付要重新检查和使用。" : "成果的位置、固定修订、内容摘要和技术检查结果。",
       element: <DeliveryRecordForm context={context} detail={detail} /> });
     const humanOnly = acceptanceMode === "human_required" && context.principal.identityKind !== "human";
-    if (latest && !humanOnly && !waitingPrecondition) progress.push({ key: "observation", title: "记录本次交付的使用观察", needs: "write",
+    const hasOpinionForm = acceptanceMode === "human_required" && !!taskOpinionPrompt(task.content);
+    if (latest && !humanOnly && !waitingPrecondition && !hasOpinionForm) progress.push({ key: "observation", title: "记录本次交付的使用观察", needs: "write",
       description: "谁实际用了最新的交付、结果怎样。登记不自动证明长期效果。",
       element: <CommandForm context={context} submitLabel="记录使用观察" permission="task" baseline={{ deliveryId: latest.id, acceptanceMode: acceptanceMode ?? "legacy" }} fields={[
         { name: "observer", label: "实际使用者", initial: context.principal.actorId, maxLength: 4000 },
