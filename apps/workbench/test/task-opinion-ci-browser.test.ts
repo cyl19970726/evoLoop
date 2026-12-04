@@ -139,6 +139,21 @@ test("the task header offers its fixed question before opening the form for the 
       await page.unroute(taskRoute);
     }
 
+    const terminal = "**/api/projects/" + projectId + "/work-management/tasks/" + opinionTask.id;
+    await page.route(terminal, route => route.fulfill({ json: {
+      ...projection(opinionTask),
+      reader: { kind: "followed", summary: "分工安排已落实。", nextCheckAt: answer.deliveries[0].createdAt,
+        nextTask: { id: nextTask, title: "复核分工效果", owner: answer.task.owner, state: "cancelled" },
+        evidence: { taskId: tasks.t1.id, revisionId: laterRevision } },
+      responsible: { kind: "role", id: answer.task.owner, label: "负责职责" },
+    } }));
+    await open(path);
+    await page.locator('[data-task-now="followed"]').getByText(/回看取消，负责方待跟进.*功能开发/).waitFor();
+    assert.equal(await openOpinion.count(), 0);
+    assert.equal(await page.locator("[data-progress-event=now]").count(), 0);
+    if (width === 1440) await page.getByLabel("状态与下一步").getByText("回看取消，负责方待跟进", { exact: true }).waitFor();
+    await page.unroute(terminal);
+
     await open(fixture.base + "/p/" + projectId + "/tasks/" + formalAcceptanceTask.id);
     await page.getByRole("heading", { name: "轮到你验收" }).waitFor();
     assert.equal(await section.count(), 0);

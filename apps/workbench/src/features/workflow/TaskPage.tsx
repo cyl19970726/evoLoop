@@ -357,7 +357,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         </details> : body}
         <CentreSection id={`${panelId("overview")}-progress`} icon="message" title="进展与讨论" className="gap-3 border-t border-border pt-6" data-task-progress="">
           <TaskProgressTimeline projectId={projectId} detail={detail} leader={leaderTask} leaderState={leaderState} actorId={context.principal.actorId}
-            historyHref={linkForTab("history")} openHistory={() => selectTab("history")} />
+            historyHref={linkForTab("history")} openHistory={() => selectTab("history")} currentInHeader={readerView} />
           <TimingLine projectId={projectId} taskId={id} onOpen={openSchedule} />
           <TaskCollaborationThread projectId={projectId} taskId={id} refresh={refresh + readVersion} from={taskOrigin(projectId, detail.task, context.principal.actorId)} />
           {leaderTask && <TaskAttentionSection key={`${projectId}:${id}:${detail.task.currentRevisionId}`} context={taskContext} detail={detail} leader={leaderTask} />}

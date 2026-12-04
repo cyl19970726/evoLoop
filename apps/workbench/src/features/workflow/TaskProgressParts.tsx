@@ -146,8 +146,8 @@ function AgentNameText({ projectId, agentKey }: { projectId: string; agentKey: s
 const shown = 8;
 
 /** 进展: what happened, oldest first, with who did it, ending in the step in progress. The full record stays in 历史. */
-export function TaskProgressTimeline({ projectId, detail, leader, leaderState, actorId, historyHref, openHistory }: {
-  projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; leaderState: ReadState; actorId: string; historyHref: string; openHistory(): void;
+export function TaskProgressTimeline({ projectId, detail, leader, leaderState, actorId, historyHref, openHistory, currentInHeader = false }: {
+  projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; leaderState: ReadState; actorId: string; historyHref: string; openHistory(): void; currentInHeader?: boolean;
 }) {
   const task = detail.task;
   const revisions = useRevisions(projectId, task.id, task.version);
@@ -165,7 +165,7 @@ export function TaskProgressTimeline({ projectId, detail, leader, leaderState, a
   }));
   const open = task.state === "todo" || task.state === "in_progress";
   const timing = leader?.timing;
-  if (open && leaderState === "ready" && leader && timing) {
+  if (open && !currentInHeader && leaderState === "ready" && leader && timing) {
     const waiting = timing.current.waitingFor;
     const tone = waiting.kind === "session" ? duties.toneOf(task.owner) ?? "running" : waiting.kind === "unknown" ? "idle" : "waiting";
     items.push({
