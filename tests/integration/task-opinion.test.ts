@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { readLeaderWorkTask } from "@evoloop/adapter-postgres/work-index";
+import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import { taskOpinionReason, type CommandResult } from "@evoloop/contracts";
 import { opinionFixture } from "./task-opinion-fixture.js";
 
@@ -69,4 +71,51 @@ test("a task opinion needs an explicit question and the current Delivery's activ
 
   await f.deliver(taskId, "等待新成果发布");
   rejected(await f.issue(f.human, await f.opinion(taskId, "新交付还没发布。")), "TASK_OPINION_PRECONDITION");
+});
+
+test("the current handoff changes the reader's next action and prevents a late opinion without writing a signature", async t => {
+  const f = await opinionFixture();
+  t.after(f.cleanup);
+  const taskId = await f.create({ title: "分工提案" });
+  const original = await f.deliver(taskId);
+  const draft = await f.opinion(taskId, "还没发出的意见。");
+  const unrelated = await f.create({ title: "仍然需要本人给意见" });
+  await f.deliver(unrelated);
+  const needsQuestion = await f.create({ title: "等负责人补问题", content: "## 材料\n\n这句话是问题吗？" });
+  await f.deliver(needsQuestion);
+  const read = async (id: string) => {
+    const item = await readLeaderWorkTask(f.pool, f.projectId, id);
+    assert.ok(item);
+    return item;
+  };
+  assert.deepEqual((await read(taskId)).reader, { kind: "opinion", consumer: f.human.actorId });
+  assert.deepEqual((await read(needsQuestion)).reader, { kind: "missing-question", consumer: f.human.actorId });
+  assert.equal(judgeMyDelivery(await read(needsQuestion), f.human.actorId).kind, "none");
+
+  const implementation = await f.create({ title: "按决定落实分工" });
+  const implemented = await f.deliver(implementation);
+  assert.equal((await f.issue(f.human, await f.opinion(implementation, "已读回分工实施。"))).status, "applied");
+  const closed = await f.applied({ type:"task.close", taskId: implementation, expectedVersion: (await f.task(implementation)).task.version,
+    deliveryId: implemented.id, acceptanceResult: "met", acceptanceEvidence: "已读回实施", reason: "固定实施结果" });
+  const nextTask = await f.create({ title: "回看分工效果" });
+  const state = await f.task(taskId);
+  const nextCheckAt = "2026-12-04T12:00:00.000Z";
+  const followUp = { type: "task.attention.followUp.set", taskId, expectedTaskVersion: state.task.version,
+    expectedTaskRevisionId: state.revision.id, waitingOn: { kind: "task", id: nextTask }, decision: "acted",
+    actionTaken: "分工安排已落实。试行由现有团队承担。验收约定见历史。",
+    nextCheckAt, releaseHandoff: null, reason: "记录已批准并落实的分工" };
+  await f.applied({ ...followUp, expectedVersion: 0, evidenceRef: "task:" + implementation + "@" + implemented.taskRevisionId });
+  assert.equal((await read(taskId)).reader?.kind, "opinion", "an implementation still open at the cited revision does not establish the result");
+  await f.applied({ ...followUp, expectedVersion: 1, evidenceRef: "task:" + implementation + "@" + closed.revisionId });
+
+  const handedOff = await read(taskId);
+  assert.deepEqual(handedOff.reader, { kind: "followed", summary: "分工安排已落实。试行由现有团队承担。", nextCheckAt,
+    nextTask: { id: nextTask, title: "回看分工效果", owner: state.task.owner },
+    evidence: { taskId: implementation, revisionId: closed.revisionId } });
+  assert.equal(handedOff.responsible.id, nextTask);
+  assert.equal(handedOff.delivery?.deliveryId, original.id);
+  assert.equal(judgeMyDelivery(handedOff, f.human.actorId).kind, "none");
+  assert.equal(judgeMyDelivery(await read(unrelated), f.human.actorId).kind, "waiting");
+  rejected(await f.issue(f.human, draft), "VERSION_CONFLICT");
+  assert.deepEqual((await f.task(taskId)).observations, []);
 });

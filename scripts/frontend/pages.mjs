@@ -41,7 +41,7 @@ const milestonesReady = page => page.locator("[data-overview-stages] [data-miles
 export const scenes = [
   ...["light", "dark"].map(theme => ({
     name: `task-opinion-${theme}`, theme, path: p(`tasks/${opinionTask.id}`), prepare: restPointer,
-    ready: both(heading("这次要你决定什么", 2), page => page.getByLabel("给意见", { exact: true }).waitFor()),
+    ready: both(heading("你希望哪一项改为专人负责，为什么？", 2), text("轮到你给意见")),
   })),
   // Entry: login and the project list; the pages behind the account menu: 项目设置, 结果未知的操作, 仓库规范.
   { name: "login", path: "/", login: false, widths: plainThree, ready: heading("进入项目工作台") },

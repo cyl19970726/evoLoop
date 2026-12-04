@@ -10,7 +10,7 @@ const skip = !required && !modulePath && "Build the app and set EVOLOOP_BROWSER_
 const dist = resolve(import.meta.dirname, "../dist");
 const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
 
-test("the task header offers its fixed question and form to the named human on either width", { skip }, async t => {
+test("the task header offers its fixed question before opening the form for the named human on either width", { skip }, async t => {
   assert.ok(modulePath);
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(frontend + "/fixture/server.mjs").href);
@@ -35,7 +35,12 @@ test("the task header offers its fixed question and form to the named human on e
     const section = page.getByRole("region", { name: "这次要你决定什么" });
     const field = section.getByRole("textbox", { name: "给意见" });
     const submit = section.getByRole("button", { name: "提交意见" });
+    const openOpinion = section.getByRole("button", { name: "给意见", exact: true });
+    await openOpinion.waitFor();
+    assert.equal(await field.count(), 0);
+    await openOpinion.press("Enter");
     await field.waitFor();
+    assert.equal(await field.evaluate(el => el === document.activeElement), true);
     assert.match(await section.innerText(), /你希望哪一项改为专人负责，为什么？/);
     const artifact = section.getByRole("link", { name: "打开这次的固定成果" });
     assert.equal(new URL(await artifact.getAttribute("href") ?? "", page.url()).searchParams.get("revision"), docs.report.rev);
@@ -83,15 +88,15 @@ test("the task header offers its fixed question and form to the named human on e
       followUpHistory: [], items: [], itemsNextCursor: null,
     } }));
     await open(path);
-    const now = page.locator("[data-task-now]");
+    const now = page.locator('[data-task-now="followed"]');
     await now.getByText(/使用者已在需求对话同意，正在落实/).waitFor();
     assert.equal(await field.count(), 0);
-    assert.equal(await now.getByText("最新验收：还没有验收结论").count(), 1);
+    assert.equal(await now.getByText("最新验收：还没有验收结论").count(), 0);
     assert.equal(new URL(await now.getByRole("link", { name: "核对固定跟进依据" }).getAttribute("href") ?? "", page.url()).searchParams.get("revision"), laterRevision);
     assert.ok((await page.locator("[data-task-responsible]").getByRole("link", { name: "打开后续任务" }).getAttribute("href"))?.endsWith(nextTask));
     followUpRevision = laterRevision;
     await open(path);
-    await field.waitFor();
+    await openOpinion.waitFor();
     assert.equal(await now.getByText(/使用者已在需求对话同意/).count(), 0);
     await page.unroute("**/api/projects/" + projectId + "/tasks/" + opinionTask.id + "/attention");
 
@@ -105,8 +110,8 @@ test("the task header offers its fixed question and form to the named human on e
       } }));
       await open(path);
       await section.getByText("还没有写清要你回答的问题，等待负责人补充", { exact: true }).waitFor();
-      await section.getByText(/负责补充问题的职责 功能开发/).waitFor();
-      assert.equal(await page.locator("[data-task-now-text]").innerText(), "现在：等待负责人补充要回答的问题");
+      await section.getByText(/补问题 · 功能开发/).waitFor();
+      assert.equal(await openOpinion.count(), 0);
       assert.equal(await field.count(), 0);
       assert.equal(await submit.count(), 0);
       assert.doesNotMatch(await section.innerText(), /证据里的问句/);
@@ -125,7 +130,7 @@ test("the task header offers its fixed question and form to the named human on e
       await route.fulfill({ response, json: { ...session, principal: { ...session.principal, actorId, identityKind: "agent" } } });
     });
     await open(path);
-    await section.getByText("此问题由任务指定的使用者本人回答。").waitFor();
+    await section.getByText("等 " + actorId + " 给意见。").waitFor();
     assert.equal(await field.count(), 0);
     await open(fixture.base + "/p/" + projectId + "/tasks/" + tasks.t1.id);
     await page.getByRole("heading", { level: 1, name: tasks.t1.title }).waitFor();

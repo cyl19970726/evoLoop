@@ -33,6 +33,7 @@ export interface DeliveryForMe {
   taskRevisionId: string;
   deliveredAt: string | null;
   useRequired: boolean;
+  opinion?: boolean;
   /** My latest observation of this delivery (only 未使用 here), or null when I have not recorded one. */
   last: { result: NotUsedResult; at: string | null } | null;
   /** Someone else observed this delivery after me or instead of me; `last` was read from the task. */

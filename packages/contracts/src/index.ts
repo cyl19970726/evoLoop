@@ -35,7 +35,7 @@ export type { RuntimeSessionRecord, RuntimeRunRecord, RuntimeRecordEvent, Runtim
 export type { UsageTotals, UsageDay, SessionUsage, UsageBudget, UsageOverview, UsageBudgetConfig, UsageBucketRow, UsageContextRow, UsageDelta } from "./usage.js";
 export type { ContextPressureState, ContextBudgetConfig, ContextObservation, ContextPressure, ContextHandoffSummaryInput } from "./context-budget.js";
 export * from "./stage-projection.js";
-export { taskOpinionPrompt, taskOpinionReason } from "./task-opinion.js";
+export { taskOpinionPrompt, taskOpinionReason, taskOpinionHandoff, type TaskReaderState } from "./task-opinion.js";
 export type { Goal, GoalRevision, Stage, StageMilestone, TaskStageLink, StageRevision, StageReview, TaskProposal, TaskJudgement, Delivery, ConsumerObservation, TaskClosure, AcceptanceMode, CompletionBoundary, MergeFact, MergeFactReader, TaskCompletionView } from "./workflow.js";
 export type { DiscussionRecord, DiscussionEvent, DiscussionTarget, DiscussionStatus } from "./discussions.js";
 export type { ResidentQueue, ResidentQueueEntry, QueueClaim, QueueAttempt } from "./queues.js";

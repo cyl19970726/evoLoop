@@ -53,7 +53,7 @@ export async function readDeliveriesForMe(projectId: string, actorId: string, si
     if (judgement.kind === "none" || judgement.kind === "used" || judgement.kind === "failed") return null;
     const delivery = task.delivery!;
     const row: DeliveryForMe = { taskId: task.taskId, title: task.title, deliveryId: delivery.deliveryId, taskRevisionId: delivery.taskRevisionId,
-      deliveredAt: deliveredAt(task), useRequired: delivery.useRequired, last: null, othersObserved: false };
+      deliveredAt: deliveredAt(task), useRequired: delivery.useRequired, opinion: task.reader?.kind === "opinion", last: null, othersObserved: false };
     if (judgement.kind === "waiting") return { ...row, last: judgement.last ? { result: judgement.last, at: null } : null };
     const detail: TaskDetail = await api().task(projectId, task.taskId);
     if (detail?.task?.projectId !== projectId || detail.task.id !== task.taskId || !Array.isArray(detail.observations))

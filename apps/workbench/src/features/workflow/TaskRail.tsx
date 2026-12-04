@@ -133,8 +133,9 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
       <ListRow href={linkFor(task.id)} selected={selected} className={cn("rounded-row items-start px-[10px] py-[9px]", hasChip && "min-h-[66px]")} title={<span title={title} data-row-title="" className={cn(!selected && "text-text-secondary")}>{title}</span>}
         leading={<span title={glyphLabel} data-row-glyph={glyphIcon} className={cn("mt-0.5 flex", glyph.className)} style={{ color: glyph.color }}><Icon name={glyphIcon} size={16} strokeWidth={2.4} label={glyphLabel} /></span>}
         meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
-          {mark?.kind === "attention" && <Chip tone={mark.text === "等你验收" ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
+          {mark?.kind === "attention" && <Chip tone={(mark.text === "等你验收" || mark.text === "轮到你给意见") ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
           {mark?.kind === "due" && <Chip tone={dutyTone} title={`${mark.name}，到期日 ${mark.title}`} data-row-chip="due"><span className="font-numeric tabular-nums">{mark.text}</span></Chip>}
+          {mark?.kind === "reader" && <span className="min-w-0 truncate" data-row-current="">{mark.text}</span>}
           {mark?.kind === "outside" && <span className="shrink-0" data-row-outside="">{mark.text}</span>}
           {duty && <span className="min-w-0 truncate" data-row-duty="">{duty}</span>}
           {key && <span className="min-w-0 shrink truncate" data-row-sort="">{key}</span>}

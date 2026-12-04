@@ -21,7 +21,6 @@ import type { ReadState } from "./taskFactsPresentation";
 import { assignmentKey } from "./taskFactsPresentation";
 import { observationResultLabel } from "./observationPresentation";
 import { taskOrigin } from "./taskOrigin";
-import type { currentFollowUpTask } from "./taskFollowUp";
 import { useAssignment } from "./TaskRuntimeTab";
 import { useTaskTiming } from "./TaskScheduleSection";
 
@@ -49,10 +48,7 @@ type Props = {
 };
 
 /** "现在" and the latest acceptance. A closed or cancelled task has no "now": it says when it ended. */
-export function TaskNowLine({ detail, leader, leaderState, linkForTab, openTab, followUp, missingOpinionQuestion }: Pick<Props, "detail" | "leader" | "leaderState" | "linkForTab" | "openTab"> & {
-  followUp?: ReturnType<typeof currentFollowUpTask>;
-  missingOpinionQuestion?: boolean;
-}) {
+export function TaskNowLine({ detail, leader, leaderState, linkForTab, openTab }: Pick<Props, "detail" | "leader" | "leaderState" | "linkForTab" | "openTab">) {
   const state = detail.task.state;
   if (state === "done" || state === "cancelled")
     return <p className="text-body text-foreground" data-task-now="closed">{state === "done" ? "已关闭" : "已取消"} · {date(detail.revision.createdAt)}</p>;
@@ -60,10 +56,7 @@ export function TaskNowLine({ detail, leader, leaderState, linkForTab, openTab, 
   const current = [...(detail.deliveries ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1);
   const observation = current ? [...(detail.observations ?? [])].filter(item => item.deliveryId === current.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1) : undefined;
   const timing = leader?.timing;
-  const now = followUp ? <>
-    {followUp.summary}{sep}<a className={link} href={taskSectionHref(detail.task.projectId, followUp.taskId, { revisionId: followUp.revisionId })}>核对固定跟进依据</a>
-  </> : missingOpinionQuestion ? "等待负责人补充要回答的问题"
-    : leaderState === "loading" || leaderState === "checking" ? "正在核对…"
+  const now = leaderState === "loading" || leaderState === "checking" ? "正在核对…"
     : leaderState === "failed" ? "暂无法判断"
       : !leader || !timing ? "当前工作安排未登记"
         : <>

@@ -20,7 +20,7 @@ import { queryKeys, useProjectQuery } from "../../shared/query";
 import { rowStatus, taskStateStatus } from "../../shared/taskStatus";
 import { timingDate, timingDuration, timingStageLabel } from "../../shared/taskTiming";
 import { cognitionSummary, businessNextStep } from "../../shared/workStatusPresentation";
-import { waitingText, workItemNextStep } from "../../shared/workPresentation";
+import { readerNextText, waitingText, workItemNextStep } from "../../shared/workPresentation";
 import { href } from "../../shared/ui/shared";
 import { sessionHref } from "../sessions";
 import { StageLabel } from "../stages";
@@ -266,7 +266,8 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
   const indicatorTone = !cognition && !closed ? taskPhaseTone(projection?.phase) : undefined;
   const key = projection ? assignmentSessionKey(projection) : null;
   const progress = latestProgressPresentation(projection);
-  const next = cognition?.next ?? (projection ? workItemNextStep(projection) : null) ?? (status && businessNextStep(task, status)) ?? taskNextStep(task.state, task.legacyDecision);
+  const readerNext = readerNextText(projection?.reader, actorId);
+  const next = readerNext ?? cognition?.next ?? (projection ? workItemNextStep(projection) : null) ?? (status && businessNextStep(task, status)) ?? taskNextStep(task.state, task.legacyDecision);
   const attentionCount = attention.filter(item => item.taskId === task.id && item.taskRevisionId === task.currentRevisionId).length;
   const title = cognition?.title ?? task.title;
   const scheduled = timing?.data;
@@ -310,6 +311,7 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
       <p className="mt-1 text-caption text-muted-foreground">承接 · {agent ? <>{agent} · {shortText}{assignmentStatusLabel(projection!)}</>
         : <>{unassigned} · {owner?.title ? `负责职责 · ${owner.title}` : owner?.error ?? "负责职责待核对"}</>}</p>
       <p className="mt-0.5 text-caption text-muted-foreground">最近进展 · <span className={progress.missing ? undefined : "text-foreground"}>{progress.name}</span>{(progress.time || progress.source) && <> · {progress.time || progress.source}</>}</p>
+      {readerNext && <p className="mt-0.5 text-caption text-text-secondary">{readerNext}</p>}
       {notes}
     </td>
   </tr>;
@@ -322,7 +324,7 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
     <td className={cell}>
       <StatusTag tone={shown.tone} indicatorTone={indicatorTone} label={shown.label} data-task-phase="" />
       {taskStateNote && <span className="mt-1 block text-caption text-muted-foreground">{taskStateNote}</span>}
-      {projection?.timing && <span className="mt-0.5 block text-caption text-muted-foreground" data-stage-time="">{currentStageText(projection.timing.current.stage, projection.phase, timingStageLabel[projection.timing.current.stage] ?? "阶段未知")} · 本阶段 {timingDuration(projection.timing.current.elapsedMs)} · {usedWaitResponsibility(projection) ?? waitingText(projection.timing.current.waitingFor, projection.assignment)}</span>}
+      {projection?.timing && !readerNext && <span className="mt-0.5 block text-caption text-muted-foreground" data-stage-time="">{currentStageText(projection.timing.current.stage, projection.phase, timingStageLabel[projection.timing.current.stage] ?? "阶段未知")} · 本阶段 {timingDuration(projection.timing.current.elapsedMs)} · {usedWaitResponsibility(projection) ?? waitingText(projection.timing.current.waitingFor, projection.assignment)}</span>}
     </td>
     <td className={cell} data-owner-cell="">
       {agent ? <>{agent}

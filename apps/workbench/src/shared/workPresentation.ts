@@ -1,3 +1,5 @@
+import type { TaskReaderState } from "@evoloop/contracts";
+import { actorText } from "./actorPresentation";
 // Who acts next on a piece of work, and what they do, in the page's own words. The work index also carries
 // `nextAction` and `responsible.label`, but those are written for agents working through the CLI: they name
 // internal records and print raw identifiers. People read a next step per phase and a responsibility per kind,
@@ -122,6 +124,18 @@ export function blockedReasons(item: BlockFacts): string[] {
 }
 
 /** The next step for one piece of work: blocked work names what holds it, rework after the consumer's answer says so; every other phase uses `workNextStep`. */
+export function readerNextText(reader: TaskReaderState | null | undefined, actorId?: string) {
+  if (!reader) return null;
+  switch (reader.kind) {
+    case "followed": return "接下来 · " + reader.nextTask.title;
+    case "opinion": return reader.consumer === actorId ? "轮到你给意见" : "等 " + actorText(reader.consumer) + " 给意见";
+    case "answered": return "意见已收到，等负责人处理";
+    case "missing-question": return "等负责人补问题";
+    case "waiting-delivery": return "等当前交付";
+    case "waiting-precondition": return "等验收前置满足";
+  }
+}
+
 export function workItemNextStep(item: BlockFacts & Pick<LeaderWorkTask, "phase" | "consumerAnswer">): string {
   // Rework that follows the declared consumer's answer is not "check a failed result": the delivery was judged, nobody is owed an acceptance (defect a29100df).
   if (item.phase === "rework" && item.consumerAnswer) return `验收者已判 ${item.consumerAnswer}，不需要再验收；先在原任务安排返工并重新交付，新交付登记后才回到待验收`;

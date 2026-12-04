@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
-import type { CommandResult, Principal } from "@evoloop/contracts";
+import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
 import type {
   LeaderWorkChange, LeaderWorkChangesPage, LeaderWorkDependenciesCommand, LeaderWorkDocument, LeaderWorkPage,
   LeaderWorkPhase, LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
@@ -119,6 +119,7 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
 function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
   return `WITH facts AS (
     SELECT t.project_id,t.task_id,t.version,t.current_revision_id,t.title,t.kind,t.owner,t.state,
+      tr.content_document_id,tr.content_revision_id,
       tr.created_at AS business_changed_at,
       first_revision.first_at AS created_at,
       first_run.started_at,
@@ -149,6 +150,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       closure.closure_id IS NOT NULL AS has_closure,
       consumer_conclusion.result AS consumer_conclusion_result,
       waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,
+      waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
       CASE
         WHEN t.state='cancelled' THEN 'cancelled'
         WHEN t.state='done' OR closure.closure_id IS NOT NULL THEN 'closed'
@@ -224,7 +226,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       ORDER BY o.sequence DESC LIMIT 1) consumer_conclusion ON true
     LEFT JOIN LATERAL (SELECT f.waiting_on,f.release_handoff FROM task_attention_follow_up f
       WHERE f.project_id=t.project_id AND f.task_id=t.task_id AND f.task_revision_id=t.current_revision_id) follow_up_wait ON true
-    LEFT JOIN LATERAL (SELECT wt.state,
+    LEFT JOIN LATERAL (SELECT wt.task_id,wt.title,wt.owner,wt.state,
         (wt.state NOT IN ('done','cancelled') AND NOT EXISTS(SELECT 1 FROM task_closure wc
           WHERE wc.project_id=wt.project_id AND wc.task_id=wt.task_id AND wc.task_revision_id=wt.current_revision_id)) AS open
       FROM task wt WHERE follow_up_wait.waiting_on->>'kind'='task' AND wt.project_id=t.project_id
@@ -737,9 +739,34 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
   };
 }
 
+function taskReaderState(row: QueryResultRow, phase: LeaderWorkPhase): TaskReaderState | null {
+  if (row.state !== "in_progress" || row.acceptance_mode !== "human_required" || !row.consumer) return null;
+  const prompt = taskOpinionPrompt(row.content ?? "");
+  const handoff = row.follow_up_decision ? taskOpinionHandoff(row.task_id, row.current_revision_id, {
+    taskId: row.task_id, taskRevisionId: row.follow_up_task_revision_id, waitingOn: row.follow_up_waiting_on,
+    decision: row.follow_up_decision, actionTaken: row.follow_up_action, evidenceRef: row.follow_up_evidence,
+    nextCheckAt: optionalIso(row.follow_up_next_check_at),
+  }) : null;
+  if (handoff && handoff.nextTaskId === row.waiting_task_id && row.waiting_task_open === true &&
+      handoff.evidence.taskId === row.reader_evidence_task && handoff.evidence.revisionId === row.reader_evidence_revision &&
+      (handoff.evidence.taskId === handoff.nextTaskId || row.reader_evidence_state === "done")) {
+    return { kind: "followed", summary: handoff.summary, nextCheckAt: handoff.nextCheckAt, evidence: handoff.evidence,
+      nextTask: { id: row.waiting_task_id, title: row.waiting_task_title, owner: row.waiting_task_owner } };
+  }
+  if (phase === "rework" || phase === "blocked" || (!prompt && row.acceptance_target !== "human")) return null;
+  const consumer = row.consumer as string;
+  if (phase === "awaiting_delivery" || row.delivery_task_revision_id !== row.current_revision_id || row.delivery_result !== "passed")
+    return prompt ? { kind: "waiting-delivery", consumer } : null;
+  if (row.consumer_own_result === "used") return prompt ? { kind: "answered", consumer } : null;
+  if (acceptanceReadiness(row.acceptance_precondition, row.precondition_marked === true) === "waiting_precondition")
+    return { kind: "waiting-precondition", consumer };
+  return { kind: prompt ? "opinion" : "missing-question", consumer };
+}
+
 export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): LeaderWorkTask {
   const phase = taskPhase(row);
   const timing = taskTiming(row, observedAt);
+  const reader = taskReaderState(row, phase);
   const assignment = row.assignment_state ? {
     state: row.assignment_state as "assigned" | "accepted" | "released",
     targetKind: row.assignment_target_kind as "owned" | "external",
@@ -752,7 +779,11 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
     currentRevisionId: row.current_revision_id, workChangeSequence: int(row.work_change_sequence ?? 0),
     title: row.title, taskKind: row.kind, taskState: row.state, owner: row.owner ?? null,
     phase, nextAction: stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),
-    responsible: conventionResponsible(row, phase, taskResponsibility(row, phase, timing)), assignment,
+    reader,
+    responsible: reader?.kind === "followed" ? { kind: "task", id: reader.nextTask.id, label: reader.nextTask.title }
+      : reader?.kind === "missing-question" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }
+      : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
+      : conventionResponsible(row, phase, taskResponsibility(row, phase, timing)), assignment,
     consumerAnswer: phase === "rework" && row.delivery_id && consumerRejected(row) ? row.consumer_conclusion_result as "notUsed" | "failed" : null,
     waitingTask: phase === "awaiting_prerequisite" && (row.follow_up_waiting_on as LeaderWorkWaitingFor | null)?.id
       ? { taskId: String((row.follow_up_waiting_on as LeaderWorkWaitingFor).id), state: String(row.waiting_task_state ?? "unknown") } : null,
@@ -993,7 +1024,7 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
     if (offset > total) throw new DomainError("INVALID_CURSOR", "待处理工作分页位置超出当前快照");
     const pageResult = await snapshot.query(`${taskFactsSql(query.includeClosed === true, query.taskId ? 4 : undefined)}
       SELECT facts.*,proposal.consumer,proposal.use_required,
-        proposal.acceptance_target,proposal.acceptance_precondition,
+        proposal.acceptance_target,proposal.acceptance_precondition,proposal.acceptance_mode,task_body.body AS content,
         EXISTS(SELECT 1 FROM task_acceptance_precondition_mark pm WHERE pm.project_id=facts.project_id
           AND pm.delivery_id=facts.delivery_id AND NOT EXISTS(SELECT 1 FROM task_acceptance_precondition_mark_void v WHERE v.project_id=pm.project_id AND v.mark_id=pm.mark_id)) AS precondition_marked,
         (SELECT jsonb_build_object('markId',pm.mark_id,'actorId',pm.actor_id,'evidence',pm.evidence,'markedAt',pm.created_at,'satisfiedAt',pm.satisfied_at)
@@ -1019,9 +1050,13 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
         follow_up.waiting_on AS follow_up_waiting_on,
         follow_up.release_handoff AS current_release_handoff,
         follow_up.updated_at AS follow_up_updated_at,
-        follow_up.version AS follow_up_version
+        follow_up.version AS follow_up_version,
+        follow_up.decision AS follow_up_decision,follow_up.action_taken AS follow_up_action,
+        follow_up.evidence_ref AS follow_up_evidence,follow_up.next_check_at AS follow_up_next_check_at,
+        reader_evidence.task_id AS reader_evidence_task,reader_evidence.revision_id AS reader_evidence_revision,
+        reader_evidence.state AS reader_evidence_state
       FROM facts
-      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition FROM task_proposal p
+      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode FROM task_proposal p
         JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id
         WHERE p.project_id=facts.project_id AND p.task_id=facts.task_id
@@ -1034,6 +1069,12 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
         native_observation.project_id=facts.project_id AND native_observation.session_id=facts.latest_run_session_id
       LEFT JOIN task_attention_follow_up follow_up ON follow_up.project_id=facts.project_id
         AND follow_up.task_id=facts.task_id
+      LEFT JOIN document_revision task_body ON proposal.acceptance_mode='human_required'
+        AND task_body.project_id=facts.project_id AND task_body.document_id=facts.content_document_id
+        AND task_body.revision_id=facts.content_revision_id
+      LEFT JOIN task_revision reader_evidence ON reader_evidence.project_id=facts.project_id
+        AND reader_evidence.task_id=substring(follow_up.evidence_ref FROM '^task:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})@')::uuid
+        AND reader_evidence.revision_id=substring(follow_up.evidence_ref FROM '@([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$')::uuid
       LEFT JOIN LATERAL (
         SELECT jsonb_agg(jsonb_build_object('taskId',d.depends_on_task_id,'title',dt.title,'state',dt.state,
           'currentRevisionId',dt.current_revision_id,'actorId',d.actor_id,'reason',d.reason,'createdAt',d.created_at,

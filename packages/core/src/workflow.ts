@@ -1,4 +1,4 @@
-import { hasDecisionAuthority, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
+import { hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
 import type {
   AppliedResult,
   BasisSet,
@@ -512,6 +512,14 @@ export async function applyWorkflow({
           throw new DomainError("VERSION_CONFLICT", "The Task revision or current Delivery has changed", task.version);
         if (!hasOpinionPrompt || c.result !== "used")
           throw new DomainError("TASK_OPINION_UNAVAILABLE", "This Task has no current request for the declared human's opinion");
+        const handoff = taskOpinionHandoff(task.id, task.currentRevisionId, await tx.attention?.getFollowUp(task.id));
+        if (handoff) {
+          const next = await tx.getTask(handoff.nextTaskId);
+          const evidence = await tx.getTaskRevision(handoff.evidence.taskId, handoff.evidence.revisionId);
+          if (next && next.state !== "done" && next.state !== "cancelled" && evidence &&
+              (next.id === evidence.taskId || evidence.state === "done"))
+            throw new DomainError("VERSION_CONFLICT", "The current follow-up has already moved on to another Task", task.version);
+        }
         if (proposal.acceptancePrecondition && proposal.acceptancePrecondition !== "none" && !await tx.getPreconditionMark(delivery.id))
           throw new DomainError("TASK_OPINION_PRECONDITION", "The current Delivery is still waiting for its acceptance precondition");
         if ((await tx.listObservations(task.id)).some(item => item.deliveryId === delivery.id &&

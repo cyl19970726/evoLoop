@@ -71,6 +71,7 @@ interface RowProps {
   icon?: IconName; tone?: Tone;
   /** What it is, in plain text: the row's link when it has a place to open. */
   title: string;
+  caption?: string | undefined;
   /** A state beside the title (已到上限). */
   mark?: React.ReactNode;
   /** What is asked, in a sentence. The line under the title is the kind alone, as drawn; this sentence opens with 详情. */
@@ -87,7 +88,7 @@ interface RowProps {
  * One thing that waits: its kind as an icon tile, what it is, who or when, and the arrow to where it is handled. The title is the link and its
  * box covers the whole row (as the 里程碑 table does), so the 详情 button beside it stays a control of its own.
  */
-function Row({ kind, first, to, icon, tone, title, mark, note, meta, children, open: startOpen = false }: RowProps) {
+function Row({ kind, first, to, icon, tone, title, caption, mark, note, meta, children, open: startOpen = false }: RowProps) {
   const look = waitingKindLook[kind];
   const [open, setOpen] = React.useState(startOpen);
   // A phone cuts the title to one line; its 详情 then says the whole title, and only when it was cut.
@@ -117,7 +118,7 @@ function Row({ kind, first, to, icon, tone, title, mark, note, meta, children, o
             : <span ref={node => { titleRef.current = node; }} data-waiting-title="" title={title} className="min-w-0 text-figure text-foreground [overflow-wrap:anywhere] max-compact:truncate">{title}</span>}
           {mark}
         </span>
-        <span data-waiting-caption="" className={cn(muted, "[overflow-wrap:anywhere]")}>{waitingKindLabel[kind]}</span>
+        <span data-waiting-caption="" className={cn(muted, "[overflow-wrap:anywhere]")}>{caption ?? waitingKindLabel[kind]}</span>
       </span>
       {meta && <span className={cn(muted, "hidden shrink-0 items-center gap-1.5 whitespace-nowrap compact:flex")} data-waiting-meta="">{meta}</span>}
       {/* 详情 is not in the drawing: on a wide screen it shows while the row is hovered or has keyboard focus, and stays while open; a touch screen,
@@ -193,10 +194,12 @@ function AcceptanceRow({ projectId, actorId, item, first }: { projectId: string;
 }
 
 function DeliveryRow({ projectId, actorId, item, first }: { projectId: string; actorId: string; item: DeliveryForMe; first: boolean }) {
-  return <Row kind="delivery" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, "delivery")} title={item.title}
-    note={`${requirementText(item.useRequired)} · ${lastUseText(item.last)}`}
+  return <Row kind="delivery" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, item.opinion ? undefined : "delivery")} title={item.title}
+    caption={item.opinion ? "轮到你给意见" : undefined}
+    note={item.opinion ? undefined : `${requirementText(item.useRequired)} · ${lastUseText(item.last)}`}
     meta={item.deliveredAt ? <ClockWhen label="交付于" at={item.deliveredAt} /> : "交付时间未读回"}>
-    <p className="m-0">任务声明你是这次交付的使用者，你还没有记录“已使用”。打开任务的“交付与使用”读成果，并记录用过的版本和结果。你记过“使用失败”的交付由执行者返工，不在这里列出。</p>
+    <p className="m-0">{item.opinion ? "在任务页查看具体问题和固定成果，准备好后给意见。"
+      : "任务声明你是这次交付的使用者，你还没有记录“已使用”。打开任务的“交付与使用”读成果，并记录用过的版本和结果。你记过“使用失败”的交付由执行者返工，不在这里列出。"}</p>
     {(item.last?.at || item.othersObserved) && <p className="m-0">{[...item.last?.at ? [`你上次记录于 ${date(item.last.at)}`] : [],
       ...item.othersObserved ? ["这次交付最近一条观察来自别人，你的观察按任务记录核对"] : []].join(" · ")}</p>}
     <FullIdentifiers rows={[{ label: "当前交付", value: item.deliveryId }, { label: "任务修订", value: item.taskRevisionId }]} />
