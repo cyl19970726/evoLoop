@@ -17,7 +17,7 @@ import { taskOrigin } from "./taskOrigin";
 import { legacyDecisionLabel } from "./taskListPresentation";
 import { navigateTaskTab, scrollToTaskSection, taskSectionHref, taskRunFromHash, taskSectionFromHash, taskSessionReturn, type TaskSection } from "../../shared/taskNavigation";
 import { leaderProjectionMatchesTask } from "../../shared/leaderWorkLoad";
-import { ResponsibleName } from "../../shared/ui/RecordName";
+import { ResponsibleName, RoleName } from "../../shared/ui/RecordName";
 import type { ReadState } from "./taskFactsPresentation";
 import { PeekBoundary, TaskDocumentPeek } from "./TaskDocumentPeek";
 import { TaskFacts } from "./TaskFacts";
@@ -207,6 +207,13 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     draftScope: `task:${id}`, draftBaseline: detail.revision.id };
   const followUp = !selectedRevision && !attention.isError ? currentFollowUpTask(detail, attention.data?.followUp) : null;
   const opinion = followUp ? null : taskOpinionPrompt(detail.task.content);
+  const currentDelivery = detail.deliveries?.at(-1);
+  const namedHuman = detail.proposal?.acceptanceMode === "human_required" && detail.proposal.acceptanceTarget === "human"
+    ? detail.proposal.consumer : null;
+  const missingQuestion = !followUp && !opinion && !selectedRevision && namedHuman && detail.task.state === "in_progress" &&
+    !attention.isPending && !attention.isError && currentDelivery?.taskRevisionId === detail.revision.id &&
+    !detail.observations?.some(item => item.deliveryId === currentDelivery.id && item.result === "used" &&
+      item.observerKind === "human" && item.actorId === namedHuman && item.observer === namedHuman);
   const opinionStatus = !selectedRevision && detail.task.state === "in_progress" && detail.proposal?.acceptanceMode === "human_required"
     ? attention.isError ? "跟进安排暂未读回，请重新读取任务。" : attention.isPending ? "正在核对谁负责下一步…" : ""
     : "";
@@ -229,6 +236,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   }
   const goal = taskGoal(leaderTask);
   const responsibilityLabel = followUp ? <a className="text-primary hover:underline" href={taskSectionHref(projectId, followUp.taskId)}>打开后续任务</a>
+    : missingQuestion ? <><RoleName projectId={projectId} roleId={detail.task.owner} />（补充问题）</>
     : leaderState === "loading" || leaderState === "checking" ? "正在核对责任…"
     : leaderState === "failed" ? "责任暂无法判断"
       : !leaderTask ? "当前工作安排未登记"
@@ -262,7 +270,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       <TaskHandoff projectId={projectId} detail={detail} from={taskOrigin(projectId, detail.task, context.principal.actorId)} me={context.principal.actorId} />
       <p className="text-label text-text-secondary" data-task-responsible="">下一责任：{responsibilityLabel}</p>
       <TaskNowLine detail={detail} followUp={followUp} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />
-      {opinion && <TaskOpinion key={id} context={taskContext} detail={detail} prompt={opinion} leader={leaderTask}
+      {(opinion || missingQuestion) && <TaskOpinion key={id} context={taskContext} detail={detail} prompt={opinion} leader={leaderTask}
         historical={!!selectedRevision} readBlock={writeBlock || opinionStatus} onReread={rereadTask} />}
       <TaskRelationBar projectId={projectId} token={token} detail={detail} leader={leaderTask} leaderState={leaderState}
         actorId={context.principal.actorId} linkForTab={linkForTab} openTab={selectTab} />
@@ -320,7 +328,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         <SectionBoundary label="历史"><TaskHistoryTab projectId={projectId} detail={detail} selectedRevision={selectedRevision} /></SectionBoundary>
       </TabsContent>
       <TabsContent value="actions" forceMount hidden={tab !== "actions"} id={panelId("actions")} aria-labelledby={tabId("actions")} className="pt-5 outline-none">
-        <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState}
+        <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState} missingOpinionQuestion={!!missingQuestion}
           documents={documents.documents} documentsPending={documents.pending} documentsFailed={documents.failed} onRereadDocuments={rereadTask}
           onRereadLeader={() => setReadVersion(value => value + 1)} /></SectionBoundary>
       </TabsContent>

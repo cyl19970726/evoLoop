@@ -6,6 +6,7 @@ import { parseArtifactReference } from "@evoloop/contracts/artifact-reference";
 import { CommandForm, commandDrafts, draftKeyFor, type MutationContext } from "../../shared/command";
 import { deliveryTarget } from "../../shared/deliveryPresentation";
 import { taskSectionHref } from "../../shared/taskNavigation";
+import { RoleName } from "../../shared/ui/RecordName";
 import { date } from "../../shared/ui/shared";
 import { DocumentLink } from "./DocumentLink";
 
@@ -23,7 +24,7 @@ function opinionArtifact(delivery: NonNullable<TaskDetail["deliveries"]>[number]
 export function TaskOpinion({ context, detail, prompt, leader, historical, readBlock, onReread }: {
   context: MutationContext;
   detail: TaskDetail;
-  prompt: NonNullable<ReturnType<typeof taskOpinionPrompt>>;
+  prompt: ReturnType<typeof taskOpinionPrompt>;
   leader: LeaderWorkTask | null;
   historical: boolean;
   readBlock: string;
@@ -52,17 +53,23 @@ export function TaskOpinion({ context, detail, prompt, leader, historical, readB
     note = leader?.delivery?.deliveryId === current.id
       ? "验收前置尚未满足，等待" + preconditionText[precondition] + "并标记后再给意见。"
       : "正在核对这份成果是否已具备给意见的条件。";
-  const canWrite = !note && current;
+  else if (!prompt) note = readBlock || "还没有写清要你回答的问题，等待负责人补充";
+  const canWrite = !!prompt && !note && current;
   const waitingForRecord = !!appliedObservationId && !detail.observations?.some(item => item.id === appliedObservationId);
   return <section aria-labelledby={titleId} data-task-opinion="" className="flex min-w-0 flex-col gap-1.5 border-t border-border pt-4 [overflow-wrap:anywhere]">
     <h2 id={titleId} className="text-small font-semibold text-foreground">这次要你决定什么</h2>
-    <p className="text-label text-text-secondary">{prompt.context}</p>
-    <p className="text-small font-medium text-foreground">{prompt.question}</p>
+    {prompt && <>
+      <p className="text-label text-text-secondary">{prompt.context}</p>
+      <p className="text-small font-medium text-foreground">{prompt.question}</p>
+    </>}
     {!historical && target?.href && (target.kind === "document"
       ? <DocumentLink projectId={context.projectId} taskId={task.id} documentId={target.documentId} revisionId={target.revisionId}
         title="本次成果" relation="给意见 · 本次交付的固定修订" className="w-fit max-w-full text-label font-medium">打开这次的固定成果</DocumentLink>
       : <a className="w-fit max-w-full text-label font-medium text-primary hover:underline" href={target.href}>打开这次的固定成果</a>)}
-    {note && <p role="status" className="text-caption text-text-secondary">{note}</p>}
+    {note && <div role="status" className="text-caption text-text-secondary">
+      <p>{note}</p>
+      {!prompt && !readBlock && <p className="mt-1">负责补充问题的职责 <RoleName projectId={context.projectId} roleId={task.owner} /></p>}
+    </div>}
     {answer && current && <div className="flex min-w-0 flex-col gap-1">
       <p className="whitespace-pre-wrap text-label text-foreground" data-task-opinion-answer={answer.id}>{answer.evidence}</p>
       <a className="w-fit text-caption text-primary hover:underline" href={taskSectionHref(task.projectId, task.id, { tab: "delivery" }) + "&" +

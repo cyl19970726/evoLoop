@@ -60,9 +60,10 @@ export function ownerOptions(owner: string, read: { data?: RoleRecord[] | undefi
   return roles.some(role => role.value === owner) ? roles : [{ value: owner, label: "当前负责者（未核为使用中的职责）" }, ...roles];
 }
 
-export function TaskActionsTab({ context, detail, leader, leaderState, documents, documentsPending, documentsFailed = false, onRereadDocuments, onRereadLeader, open }: {
+export function TaskActionsTab({ context, detail, leader, leaderState, documents, documentsPending, documentsFailed = false, onRereadDocuments, onRereadLeader, missingOpinionQuestion = false, open }: {
   context: MutationContext; detail: TaskDetail; leader: LeaderWorkTask | null; leaderState: ReadState;
   documents: Record<string, DocumentDetail | undefined>; documentsPending: boolean; documentsFailed?: boolean; onRereadDocuments?(): void; onRereadLeader(): void;
+  missingOpinionQuestion?: boolean;
   /** The action opened when the tab first shows (its key). */
   open?: string | undefined;
 }) {
@@ -144,7 +145,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
       element: <DeliveryRecordForm context={context} detail={detail} /> });
     const humanOnly = acceptanceMode === "human_required" && context.principal.identityKind !== "human";
     const hasOpinionForm = acceptanceMode === "human_required" && !!taskOpinionPrompt(task.content);
-    if (latest && !humanOnly && !waitingPrecondition && !hasOpinionForm) progress.push({ key: "observation", title: "记录本次交付的使用观察", needs: "write",
+    if (latest && !humanOnly && !waitingPrecondition && !hasOpinionForm && !missingOpinionQuestion) progress.push({ key: "observation", title: "记录本次交付的使用观察", needs: "write",
       description: "谁实际用了最新的交付、结果怎样。登记不自动证明长期效果。",
       element: <CommandForm context={context} submitLabel="记录使用观察" permission="task" baseline={{ deliveryId: latest.id, acceptanceMode: acceptanceMode ?? "legacy" }} fields={[
         { name: "observer", label: "实际使用者", initial: context.principal.actorId, maxLength: 4000 },

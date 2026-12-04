@@ -95,6 +95,25 @@ test("the task header offers its fixed question and form to the named human on e
     assert.equal(await now.getByText(/使用者已在需求对话同意/).count(), 0);
     await page.unroute("**/api/projects/" + projectId + "/tasks/" + opinionTask.id + "/attention");
 
+    for (const content of [
+      "## 请你给意见\n\n决定：暂时沿用目前安排。\n\n## 技术检查\n\n证据里的问句不能成任务问题？",
+      "# 历史背景\n\n以先前记录为准。\n\n## 技术检查\n\n证据里的问句不能成任务问题？",
+    ]) {
+      const taskRoute = "**/api/projects/" + projectId + "/tasks/" + opinionTask.id;
+      await page.route(taskRoute, route => route.fulfill({ json: {
+        ...answer, task: { ...answer.task, content }, revision: { ...answer.revision, content },
+      } }));
+      await open(path);
+      await section.getByText("还没有写清要你回答的问题，等待负责人补充", { exact: true }).waitFor();
+      await section.getByText(/负责补充问题的职责 功能开发/).waitFor();
+      assert.equal(await field.count(), 0);
+      assert.equal(await submit.count(), 0);
+      assert.doesNotMatch(await section.innerText(), /证据里的问句/);
+      await page.getByRole("tab", { name: "任务操作" }).click();
+      assert.equal(await page.getByText("记录本次交付的使用观察", { exact: true }).count(), 0);
+      await page.unroute(taskRoute);
+    }
+
     await open(path + "?revision=" + answer.revision.id);
     await section.getByText("这里是当前任务的问题。要给意见，请先返回当前任务。").waitFor();
     assert.equal(await field.count(), 0);
