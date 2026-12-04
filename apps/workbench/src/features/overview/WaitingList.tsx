@@ -194,11 +194,11 @@ function AcceptanceRow({ projectId, actorId, item, first }: { projectId: string;
 }
 
 function DeliveryRow({ projectId, actorId, item, first }: { projectId: string; actorId: string; item: DeliveryForMe; first: boolean }) {
-  return <Row kind="delivery" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, item.opinion ? undefined : "delivery")} title={item.title}
-    caption={item.opinion ? "轮到你给意见" : undefined}
-    note={item.opinion ? undefined : `${requirementText(item.useRequired)} · ${lastUseText(item.last)}`}
+  return <Row kind="delivery" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, item.reader === "opinion" ? undefined : "delivery")} title={item.title}
+    caption={item.reader === "opinion" ? "轮到你给意见" : item.reader === "acceptance" ? "轮到你验收" : undefined}
+    note={item.reader === "opinion" ? undefined : `${requirementText(item.useRequired)} · ${lastUseText(item.last)}`}
     meta={item.deliveredAt ? <ClockWhen label="交付于" at={item.deliveredAt} /> : "交付时间未读回"}>
-    <p className="m-0">{item.opinion ? "在任务页查看具体问题和固定成果，准备好后给意见。"
+    <p className="m-0">{item.reader === "opinion" ? "在任务页查看具体问题和固定成果，准备好后给意见。"
       : "任务声明你是这次交付的使用者，你还没有记录“已使用”。打开任务的“交付与使用”读成果，并记录用过的版本和结果。你记过“使用失败”的交付由执行者返工，不在这里列出。"}</p>
     {(item.last?.at || item.othersObserved) && <p className="m-0">{[...item.last?.at ? [`你上次记录于 ${date(item.last.at)}`] : [],
       ...item.othersObserved ? ["这次交付最近一条观察来自别人，你的观察按任务记录核对"] : []].join(" · ")}</p>}

@@ -112,6 +112,7 @@ export const workflowCommands = [
     type: z.literal("observation.record"),
     taskId: id,
     deliveryId: id,
+    acceptanceBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional(),
     opinionBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional(),
     observer: text,
     observerKind: z.enum(["human", "agent"]),

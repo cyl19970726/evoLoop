@@ -168,7 +168,7 @@ export type RowMark =
 export function rowMark(task: Pick<Task, "state">, item: LeaderWorkTask | undefined, actorId: string, dueOf: (stageId: string) => string | null | undefined): RowMark | null {
   if (!item || (task.state !== "todo" && task.state !== "in_progress")) return null;
   const next = readerNextText(item.reader, actorId);
-  if (next) return { kind: item.reader?.kind === "opinion" && item.reader.consumer === actorId ? "attention" : "reader", text: next };
+  if (next) return { kind: (item.reader?.kind === "opinion" || item.reader?.kind === "acceptance") && item.reader.consumer === actorId ? "attention" : "reader", text: next };
   const { responsible } = item;
   if ((responsible.kind === "user" || responsible.kind === "consumer") && !!responsible.id && responsible.id === actorId)
     return { kind: "attention", text: item.phase === "awaiting_acceptance" ? "等你验收" : item.phase === "awaiting_close" ? "等你关闭" : "等你处理" };

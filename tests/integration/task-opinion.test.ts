@@ -81,7 +81,7 @@ test("the current handoff changes the reader's next action and prevents a late o
   const draft = await f.opinion(taskId, "还没发出的意见。");
   const unrelated = await f.create({ title: "仍然需要本人给意见" });
   await f.deliver(unrelated);
-  const needsQuestion = await f.create({ title: "等负责人补问题", content: "## 材料\n\n这句话是问题吗？" });
+  const needsQuestion = await f.create({ title: "等负责人补问题", content: "## 请你给意见\n\n决定：核对分工。\n\n## 材料\n\n这句话是问题吗？" });
   await f.deliver(needsQuestion);
   const read = async (id: string) => {
     const item = await readLeaderWorkTask(f.pool, f.projectId, id);
@@ -110,12 +110,73 @@ test("the current handoff changes the reader's next action and prevents a late o
 
   const handedOff = await read(taskId);
   assert.deepEqual(handedOff.reader, { kind: "followed", summary: "分工安排已落实。试行由现有团队承担。", nextCheckAt,
-    nextTask: { id: nextTask, title: "回看分工效果", owner: state.task.owner },
+    nextTask: { id: nextTask, title: "回看分工效果", owner: state.task.owner, state: "open" },
     evidence: { taskId: implementation, revisionId: closed.revisionId } });
   assert.equal(handedOff.responsible.id, nextTask);
   assert.equal(handedOff.delivery?.deliveryId, original.id);
   assert.equal(judgeMyDelivery(handedOff, f.human.actorId).kind, "none");
   assert.equal(judgeMyDelivery(await read(unrelated), f.human.actorId).kind, "waiting");
   rejected(await f.issue(f.human, draft), "VERSION_CONFLICT");
+  const reviewDelivery = await f.deliver(nextTask);
+  assert.equal((await f.issue(f.human, await f.opinion(nextTask, "读回分工回看。"))).status, "applied");
+  await f.applied({ type: "task.close", taskId: nextTask, expectedVersion: (await f.task(nextTask)).task.version,
+    deliveryId: reviewDelivery.id, acceptanceResult: "met", acceptanceEvidence: "已独立核对回看", reason: "复验完成" });
+  const completed = await read(taskId);
+  assert.equal(completed.reader?.kind === "followed" && completed.reader.nextTask.state, "done");
+  assert.equal(completed.delivery?.deliveryId, original.id);
+  assert.equal(judgeMyDelivery(completed, f.human.actorId).kind, "none");
+  rejected(await f.issue(f.human, draft), "VERSION_CONFLICT");
+
+  const revisedReview = await f.create({ title: "下一次分工回看" });
+  await f.applied({ ...followUp, waitingOn: { kind: "task", id: revisedReview }, expectedVersion: 2,
+    evidenceRef: "task:" + implementation + "@" + closed.revisionId });
+  await f.applied({ type: "task.cancel", taskId: revisedReview, expectedVersion: (await f.task(revisedReview)).task.version,
+    reason: "分工负责人需要另约回看时间" });
+  const cancelled = await read(taskId);
+  assert.equal(cancelled.reader?.kind === "followed" && cancelled.reader.nextTask.state, "cancelled");
+  assert.equal(cancelled.responsible.kind, "role");
+  assert.equal(cancelled.responsible.id, (await f.task(revisedReview)).task.owner);
+  assert.equal(cancelled.currentRevisionId, state.revision.id);
+  assert.equal(cancelled.delivery?.deliveryId, original.id);
+  assert.equal(judgeMyDelivery(cancelled, f.human.actorId).kind, "none");
+  rejected(await f.issue(f.human, draft), "VERSION_CONFLICT");
   assert.deepEqual((await f.task(taskId)).observations, []);
+
+  const replacement = await f.deliver(taskId, "新待答议题的固定交付");
+  assert.notEqual(replacement.id, original.id);
+  assert.notEqual(replacement.taskRevisionId, state.revision.id);
+  assert.equal((await read(taskId)).reader?.kind, "opinion");
+  assert.equal(judgeMyDelivery(await read(taskId), f.human.actorId).kind, "waiting");
+  const fresh = await f.opinion(taskId, "下一季再核本次争议。");
+  assert.equal((await f.issue(f.human, fresh)).status, "applied");
+  assert.equal((await f.task(taskId)).observations?.at(-1)?.deliveryId, replacement.id);
+
+});
+
+test("formal human acceptance without an opinion request stays visible and guards the fixed Delivery", async t => {
+  const f = await opinionFixture();
+  t.after(f.cleanup);
+  const taskId = await f.create({ title: "本人验收两个月的报告",
+    content: "## 核对报告\n\n开固定报告，核两个月总数，再登记验收。" });
+  const first = await f.deliver(taskId);
+  const row = await readLeaderWorkTask(f.pool, f.projectId, taskId);
+  assert.ok(row);
+  assert.deepEqual(row.reader, { kind: "acceptance", consumer: f.human.actorId });
+  assert.equal(judgeMyDelivery(row, f.human.actorId).kind, "waiting");
+  const { opinionBaseline, ...draft } = await f.opinion(taskId, "十月 37，十一月 52，合计 89。");
+  const command = { ...draft, acceptanceBaseline: opinionBaseline };
+  rejected(await f.issue(f.other, command), "TRUSTED_HUMAN_REQUIRED");
+  const second = await f.deliver(taskId, "新版核数报告");
+  assert.notEqual(first.id, second.id);
+  rejected(await f.issue(f.human, command), "VERSION_CONFLICT");
+  assert.equal((await f.task(taskId)).observations?.length, 0);
+  const { opinionBaseline: currentBaseline, ...currentDraft } = await f.opinion(taskId, command.evidence);
+  const current = { ...currentDraft, operationId: randomUUID(), acceptanceBaseline: currentBaseline };
+  const applied = await f.issue(f.human, current);
+  assert.equal(applied.status, "applied", JSON.stringify(applied));
+  assert.deepEqual(await f.issue(f.human, current), applied);
+  const [saved] = (await f.task(taskId)).observations!;
+  assert.equal(saved?.deliveryId, second.id);
+  assert.equal(saved?.actorId, f.human.actorId);
+  assert.equal(saved?.evidence, command.evidence);
 });

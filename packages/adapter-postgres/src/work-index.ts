@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
-import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
+import { hasTaskOpinionRequest, taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
 import type {
   LeaderWorkChange, LeaderWorkChangesPage, LeaderWorkDependenciesCommand, LeaderWorkDocument, LeaderWorkPage,
   LeaderWorkPhase, LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
@@ -741,26 +741,28 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
 
 function taskReaderState(row: QueryResultRow, phase: LeaderWorkPhase): TaskReaderState | null {
   if (row.state !== "in_progress" || row.acceptance_mode !== "human_required" || !row.consumer) return null;
-  const prompt = taskOpinionPrompt(row.content ?? "");
+  const content = row.content ?? "";
+  const prompt = taskOpinionPrompt(content);
   const handoff = row.follow_up_decision ? taskOpinionHandoff(row.task_id, row.current_revision_id, {
     taskId: row.task_id, taskRevisionId: row.follow_up_task_revision_id, waitingOn: row.follow_up_waiting_on,
     decision: row.follow_up_decision, actionTaken: row.follow_up_action, evidenceRef: row.follow_up_evidence,
-    nextCheckAt: optionalIso(row.follow_up_next_check_at),
-  }) : null;
-  if (handoff && handoff.nextTaskId === row.waiting_task_id && row.waiting_task_open === true &&
+    nextCheckAt: optionalIso(row.follow_up_next_check_at), updatedAt: iso(row.follow_up_updated_at),
+  }, optionalIso(row.delivery_created_at)) : null;
+  if (handoff && handoff.nextTaskId === row.waiting_task_id &&
       handoff.evidence.taskId === row.reader_evidence_task && handoff.evidence.revisionId === row.reader_evidence_revision &&
-      (handoff.evidence.taskId === handoff.nextTaskId || row.reader_evidence_state === "done")) {
+      (row.reader_evidence_state === "done" || (handoff.evidence.taskId === handoff.nextTaskId && row.waiting_task_open === true))) {
+    const state = row.waiting_task_state === "cancelled" ? "cancelled" : row.waiting_task_open ? "open" : "done";
     return { kind: "followed", summary: handoff.summary, nextCheckAt: handoff.nextCheckAt, evidence: handoff.evidence,
-      nextTask: { id: row.waiting_task_id, title: row.waiting_task_title, owner: row.waiting_task_owner } };
+      nextTask: { id: row.waiting_task_id, title: row.waiting_task_title, owner: row.waiting_task_owner, state } };
   }
-  if (phase === "rework" || phase === "blocked" || (!prompt && row.acceptance_target !== "human")) return null;
+  if (phase === "rework" || phase === "blocked" || (!prompt && row.acceptance_target && row.acceptance_target !== "human")) return null;
   const consumer = row.consumer as string;
   if (phase === "awaiting_delivery" || row.delivery_task_revision_id !== row.current_revision_id || row.delivery_result !== "passed")
     return prompt ? { kind: "waiting-delivery", consumer } : null;
   if (row.consumer_own_result === "used") return prompt ? { kind: "answered", consumer } : null;
   if (acceptanceReadiness(row.acceptance_precondition, row.precondition_marked === true) === "waiting_precondition")
     return { kind: "waiting-precondition", consumer };
-  return { kind: prompt ? "opinion" : "missing-question", consumer };
+  return { kind: prompt ? "opinion" : hasTaskOpinionRequest(content) ? "missing-question" : "acceptance", consumer };
 }
 
 export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): LeaderWorkTask {
@@ -780,7 +782,9 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
     title: row.title, taskKind: row.kind, taskState: row.state, owner: row.owner ?? null,
     phase, nextAction: stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),
     reader,
-    responsible: reader?.kind === "followed" ? { kind: "task", id: reader.nextTask.id, label: reader.nextTask.title }
+    responsible: reader?.kind === "followed" ? reader.nextTask.state === "cancelled"
+      ? { kind: "role", id: reader.nextTask.owner, label: "负责职责" }
+      : { kind: "task", id: reader.nextTask.id, label: reader.nextTask.title }
       : reader?.kind === "missing-question" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }
       : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
       : conventionResponsible(row, phase, taskResponsibility(row, phase, timing)), assignment,

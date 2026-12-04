@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
+import { hasPermission, hasTaskOpinionRequest, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Plus } from "lucide-react";
 import { Button, ErrorState, LoadingState, Notice, Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
@@ -216,7 +216,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const namedHuman = detail.proposal?.acceptanceMode === "human_required" && detail.proposal.acceptanceTarget === "human"
     ? detail.proposal.consumer : null;
   const missingQuestion = !followUp && !opinion && !selectedRevision && leaderState === "ready" &&
-    (reader?.kind === "missing-question" || (reader === undefined && !!namedHuman && detail.task.state === "in_progress" &&
+    (reader?.kind === "missing-question" || (reader === undefined && !!namedHuman && hasTaskOpinionRequest(detail.task.content) && detail.task.state === "in_progress" &&
       !attention.isPending && !attention.isError && currentDelivery?.taskRevisionId === detail.revision.id &&
       !detail.observations?.some(item => item.deliveryId === currentDelivery.id && item.result === "used" &&
         item.observerKind === "human" && item.actorId === namedHuman && item.observer === namedHuman)));
@@ -225,9 +225,12 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       ? "当前责任暂无法确认，请重新读取任务。"
       : leaderState !== "ready" || reader === undefined && attention.isPending ? "正在核对谁负责下一步…" : ""
     : "";
-  const readerView = !!(followUp || opinion || missingQuestion);
+  const acceptance = !followUp && !selectedRevision && leaderState === "ready" && reader?.kind === "acceptance" ? reader : null;
+  const acceptsHere = acceptance && context.principal.identityKind === "human" && acceptance.consumer === context.principal.actorId &&
+    hasPermission(context.principal, projectId, "task");
+  const readerView = !!(followUp || opinion || missingQuestion || acceptance);
   const currentHandoff = followUp?.nextTask;
-  const checkDate = followUp?.nextCheckAt && date(followUp.nextCheckAt);
+  const checkDate = currentHandoff?.state === "open" && followUp?.nextCheckAt && date(followUp.nextCheckAt);
   const pending = detail.impacts.filter(i => i.state === "pending");
   // Why the page may not write now; an unconfirmed operation is reported by the form itself.
   const writeBlock = selectedRevision ? "正在查看历史修订；回到当前任务后再提交。" : error ? "当前任务回读失败，不能按旧版本提交；请先重新读取。"
@@ -293,13 +296,25 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       {followUp && currentHandoff && <div className="flex flex-col gap-1.5 [overflow-wrap:anywhere]" data-task-now="followed">
         <p data-task-now-text="" className="text-body font-medium text-foreground">{followUp.summary}</p>
         <p className="text-label text-text-secondary" data-task-responsible="">
-          接下来 · {currentHandoff.owner && <><RoleName projectId={projectId} roleId={currentHandoff.owner} /> · </>}
-          <a className="text-primary hover:underline" href={taskSectionHref(projectId, currentHandoff.id)}>{currentHandoff.title}</a>
+          {currentHandoff.state === "done" ? "回看已完成"
+            : currentHandoff.state === "cancelled" ? <>回看取消，负责方待跟进 · <RoleName projectId={projectId} roleId={currentHandoff.owner} /></>
+            : <>接下来{currentHandoff.owner && <> · <RoleName projectId={projectId} roleId={currentHandoff.owner} /></>}</>}
+          {" · "}<a className="text-primary hover:underline"
+            href={currentHandoff.state === "done" ? taskSectionHref(projectId, currentHandoff.id, { tab: "delivery" }) : taskSectionHref(projectId, currentHandoff.id)}>
+            {currentHandoff.title}
+          </a>
           {checkDate && <> · <time dateTime={followUp.nextCheckAt!} title={followUp.nextCheckAt!}>{checkDate}（当地时间）</time></>}
         </p>
         <a className="w-fit text-label text-primary hover:underline"
           href={taskSectionHref(projectId, followUp.evidence.taskId, { revisionId: followUp.evidence.revisionId })}>核对固定跟进依据</a>
       </div>}
+      {acceptance && <section aria-label="本次验收" className="flex min-w-0 flex-col gap-1.5 [overflow-wrap:anywhere]">
+        <h2 className="text-body font-semibold">{acceptsHere ? "轮到你验收"
+          : acceptance.consumer === context.principal.actorId ? "当前账号只有查看权限" : "等 " + actorText(acceptance.consumer) + " 验收"}</h2>
+        <p className="text-label text-text-secondary">{detail.task.acceptance}</p>
+        <a className="w-fit text-label text-primary hover:underline" href={linkForTab("delivery")}
+          onClick={event => { event.preventDefault(); selectTab("delivery"); }}>阅读固定成果与验收安排</a>
+      </section>}
       {(opinion || missingQuestion) && <TaskOpinion key={id + ":" + taskContext.principal.actorId} context={taskContext} detail={detail} prompt={opinion} leader={leaderTask}
         historical={!!selectedRevision} readBlock={writeBlock || opinionStatus} onReread={rereadTask} />}
       {readerView ? <details className="text-label text-text-secondary">
@@ -359,7 +374,9 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         <SectionBoundary label="依据与影响"><TaskBasisTab context={taskContext} detail={detail} reads={documents.reads} canReview={canReview} /></SectionBoundary>
       </TabsContent>
       <TabsContent value="delivery" forceMount hidden={tab !== "delivery"} id={panelId("delivery")} aria-labelledby={tabId("delivery")} className="pt-5 outline-none">
-        <SectionBoundary label="交付与使用"><TaskDeliveryTab projectId={projectId} actorId={context.principal.actorId} detail={detail} active={active && tab === "delivery"} actionsHref={linkForTab("actions")} convention={leaderTask?.acceptanceConvention ?? null} /></SectionBoundary>
+        <SectionBoundary label="交付与使用"><TaskDeliveryTab projectId={projectId} actorId={context.principal.actorId} detail={detail} active={active && tab === "delivery"} actionsHref={linkForTab("actions")} convention={leaderTask?.acceptanceConvention ?? null}
+          context={taskContext} allowHumanRelay={leaderState === "ready" && !selectedRevision && !followUp && !hasTaskOpinionRequest(detail.task.content)
+            && detail.task.state === "in_progress" && currentDelivery?.taskRevisionId === detail.revision.id && currentDelivery.technicalResult === "passed"} /></SectionBoundary>
       </TabsContent>
       <TabsContent value="runtime" forceMount hidden={tab !== "runtime"} id={panelId("runtime")} aria-labelledby={tabId("runtime")} className="pt-5 outline-none">
         <SectionBoundary label="运行与关联"><TaskRuntimeTab context={taskContext} detail={detail} active={active && tab === "runtime"} overviewHref={linkForTab("overview")} /></SectionBoundary>
@@ -368,7 +385,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         <SectionBoundary label="历史"><TaskHistoryTab projectId={projectId} detail={detail} selectedRevision={selectedRevision} /></SectionBoundary>
       </TabsContent>
       <TabsContent value="actions" forceMount hidden={tab !== "actions"} id={panelId("actions")} aria-labelledby={tabId("actions")} className="pt-5 outline-none">
-        <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState} missingOpinionQuestion={missingQuestion}
+        <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState} missingOpinionQuestion={missingQuestion} handledByFollowUp={!!followUp}
           documents={documents.documents} documentsPending={documents.pending} documentsFailed={documents.failed} onRereadDocuments={rereadTask}
           onRereadLeader={() => setReadVersion(value => value + 1)} /></SectionBoundary>
       </TabsContent>

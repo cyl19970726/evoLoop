@@ -61,11 +61,17 @@ const readDeliveries = async (projectId: string, actorId: string, signal: AbortS
 export function useInboxReads(projectId: string, actorId: string, enabled = true) {
   const acceptance = useProjectQuery(projectId, inboxKeys.acceptance, () => readAcceptanceMine(projectId), { enabled });
   const impacts = useProjectQuery(projectId, inboxKeys.impacts, () => readImpacts(projectId), { enabled });
-  const deliveries = useProjectQuery(projectId, inboxKeys.deliveries(actorId), signal => readDeliveries(projectId, actorId, signal),
+  const deliveryRead = useProjectQuery(projectId, inboxKeys.deliveries(actorId), signal => readDeliveries(projectId, actorId, signal),
     { enabled: enabled && !!actorId });
   const decisions = useProjectQuery(projectId, inboxKeys.decisions(actorId), () => readDecisions(projectId), { enabled: enabled && !!actorId });
   const alerts = useProjectQuery(projectId, inboxKeys.usage, () => readUsageAlerts(projectId), { enabled });
   const holds = useProviderHolds(projectId, enabled);
+  // A named relay for the same fixed delivery is the more specific route to the same formal acceptance.
+  const arranged = new Set(acceptance.data?.items.map(item => item.deliveryId));
+  const deliveries = arranged.size && deliveryRead.data ? {
+    ...deliveryRead, data: { ...deliveryRead.data, items: deliveryRead.data.items.filter(item =>
+      item.reader !== "acceptance" || !arranged.has(item.deliveryId)) },
+  } : deliveryRead;
   return { acceptance, impacts, deliveries, decisions, alerts, holds };
 }
 

@@ -15,7 +15,7 @@ test("the task header offers its fixed question before opening the form for the 
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(frontend + "/fixture/server.mjs").href);
   const { actorId, projectId, token } = await import(pathToFileURL(frontend + "/fixture/common.mjs").href);
-  const { docs, opinionTask, projection, taskDetail, tasks } = await import(pathToFileURL(frontend + "/fixture/work.mjs").href);
+  const { docs, formalAcceptanceTask, opinionTask, projection, taskDetail, tasks } = await import(pathToFileURL(frontend + "/fixture/work.mjs").href);
   const fixture = await startFixtureServer(dist);
   t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, executablePath });
@@ -121,7 +121,7 @@ test("the task header offers its fixed question before opening the form for the 
 
     for (const content of [
       "## 请你给意见\n\n决定：暂时沿用目前安排。\n\n## 技术检查\n\n证据里的问句不能成任务问题？",
-      "# 历史背景\n\n以先前记录为准。\n\n## 技术检查\n\n证据里的问句不能成任务问题？",
+      "## 请你给意见\n\n## 材料\n\n证据里的问句不能成任务问题？",
     ]) {
       const taskRoute = "**/api/projects/" + projectId + "/tasks/" + opinionTask.id;
       await page.route(taskRoute, route => route.fulfill({ json: {
@@ -138,6 +138,15 @@ test("the task header offers its fixed question before opening the form for the 
       assert.equal(await page.getByText("记录本次交付的使用观察", { exact: true }).count(), 0);
       await page.unroute(taskRoute);
     }
+
+    await open(fixture.base + "/p/" + projectId + "/tasks/" + formalAcceptanceTask.id);
+    await page.getByRole("heading", { name: "轮到你验收" }).waitFor();
+    assert.equal(await section.count(), 0);
+    await page.getByRole("link", { name: "阅读固定成果与验收安排" }).click();
+    await page.getByRole("tab", { name: "交付与使用", selected: true }).waitFor();
+    await page.getByRole("link", { name: "登记交付或使用观察" }).click();
+    await page.getByText("记录本次交付的使用观察", { exact: true }).click();
+    await page.getByRole("textbox", { name: "核对经过与结果", exact: true }).waitFor();
 
     await open(path + "?revision=" + answer.revision.id);
     await section.getByText("这里是当前任务的问题。要给意见，请先返回当前任务。").waitFor();

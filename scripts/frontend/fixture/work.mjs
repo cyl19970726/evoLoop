@@ -162,8 +162,13 @@ export const opinionTask = task(18, "讨论分工调整", "in_progress", "dev", 
     "## 背景", "", "讨论职责是否需要调整。",
   ].join("\n"),
 });
+export const formalAcceptanceTask = task(19, "验收两个月的汇总报告", "in_progress", "dev", {
+  phase: "awaiting_acceptance", delivery: true, formalAcceptance: true,
+  content: "## 核对报告\n\n打开固定报告，核对十月和十一月的总数，再登记验收。",
+  acceptance: "核对十月和十一月各自的总数及合计，登记使用观察。",
+});
 export const findTask = taskId => taskList.find(t => t.id === taskId) ?? Object.values(nowTasks).find(t => t.id === taskId)
-  ?? (taskId === opinionTask.id ? opinionTask : null);
+  ?? (taskId === opinionTask.id ? opinionTask : taskId === formalAcceptanceTask.id ? formalAcceptanceTask : null);
 /** The schedule occurrence that made a task (null when none), as GET …/tasks/{id}/origin answers. */
 export const originOf = t => t.scheduleOrigin ? { scheduleId: id(1400), scheduleName: "每日验收巡检", scheduleRevisionId: id(1400),
   plannedAtUtc: ago(60 * 2), observedAtUtc: ago(60 * 2) } : null;
@@ -205,14 +210,15 @@ export function projection(t) {
   const nextAction = { awaiting_acceptance: "由声明验收责任者核对当前交付与实际使用", running: "等待当前运行的真实终态",
     rework: "按验收意见返工后重新交付", blocked: "等待前置任务通过验收", unassigned: "负责人选择真实职责并按当前版本正式分派",
     awaiting_delivery: "核对运行终态与本人提交", closed: "", ready: "可以开始" }[t.phase] ?? "";
-  const responsible = t.phase === "awaiting_acceptance" ? { kind: "consumer", id: agents.verify.sessionId, label: "独立验收" }
+  const responsible = t.formalAcceptance ? { kind: "consumer", id: actorId, label: "指定使用者" } : t.phase === "awaiting_acceptance" ? { kind: "consumer", id: agents.verify.sessionId, label: "独立验收" }
     : t.phase === "unassigned" ? { kind: "leader", id: null, label: "统筹" } : { kind: "role", id: roles[t.owner].id, label: roles[t.owner].title };
   return {
     kind: "task", taskId: t.id, version: 2, currentRevisionId: revisionId(t), workChangeSequence: 40 + t.n, title: t.title,
     taskKind: t.kind, taskState: t.state, phase: t.phase, nextAction, responsible,
+    ...(t.formalAcceptance ? { reader: { kind: "acceptance", consumer: actorId } } : {}),
     assignment: agent ? { state: t.ack, targetKind: "owned", targetId: agent.sessionId, recipientActorId: `agent-${t.agent}` } : null,
     latestRun: t.run ? { runId: runId(t), state: t.run } : null,
-    delivery: t.delivery ? { deliveryId: deliveryId(t), taskRevisionId: revisionId(t), technicalResult: "passed", consumer: "独立验收",
+    delivery: t.delivery ? { deliveryId: deliveryId(t), taskRevisionId: revisionId(t), technicalResult: "passed", consumer: t.formalAcceptance ? actorId : "独立验收",
       useRequired: true, observationResult: null, observationActorId: null, observationKind: null } : null,
     pendingImpactCount: t.impact ? 1 : 0, queueHold: null,
     goal: stage ? { goalId: goals[stage.goal].id, outcome: goals[stage.goal].outcome } : null,
@@ -261,15 +267,15 @@ export function taskDetail(t) {
     impacts: featured ? [{ projectId, id: id(802), taskId: t.id, taskRevisionId: revisionId(t), documentId: docs.rule.id,
       fromRevisionId: docs.rule.oldRev, toRevisionId: docs.rule.rev, state: "pending", decisionId: null, createdAt: ago(90) }] : [],
     decisions: [],
-    ...(t.opinion ? { proposal: { projectId, taskId: t.id, taskRevisionId: revisionId(t), stageId: null,
+    ...(t.opinion || t.formalAcceptance ? { proposal: { projectId, taskId: t.id, taskRevisionId: revisionId(t), stageId: null,
       consumer: actorId, useRequired: true, acceptanceMode: "human_required", acceptanceTarget: "human",
-      acceptancePrecondition: "none", evidence: "准备意见", stopCondition: "收到指定使用者的意见", createdAt: ago(60) } } : {}),
+      acceptancePrecondition: "none", evidence: t.formalAcceptance ? "核对固定成果" : "准备意见", stopCondition: t.formalAcceptance ? "收到使用观察" : "收到指定使用者的意见", createdAt: ago(60) } } : {}),
     deliveries: t.delivery ? [...t.priorDelivery ? [{ projectId, id: priorDeliveryId(t), taskId: t.id, taskRevisionId: revisionId(t), runId: runId(t), sourceRunVersion: 2,
       submittedByActorId: "agent-dev", artifactRef: "git:evoloop/workbench", artifactRevision: "3a9d0ce", contentHash: hash("b"),
       technicalResult: "passed", technicalEvidence: "第一轮交付", reason: "第一份交付", actorId: "agent-dev", createdAt: ago(60 * 30) }] : [], { projectId, id: deliveryId(t), taskId: t.id, taskRevisionId: revisionId(t), runId: runId(t), sourceRunVersion: 3,
       submittedByActorId: "agent-dev",
-      artifactRef: t.opinion ? `#/p/${projectId}/documents/${docs.report.id}?revision=${docs.report.rev}` : "git:evoloop/workbench",
-      artifactRevision: t.opinion ? docs.report.rev : "4f1c2ab", contentHash: t.opinion ? hash("a") : hash("c"),
+      artifactRef: t.opinion || t.formalAcceptance ? `#/p/${projectId}/documents/${docs.report.id}?revision=${docs.report.rev}` : "git:evoloop/workbench",
+      artifactRevision: t.opinion || t.formalAcceptance ? docs.report.rev : "4f1c2ab", contentHash: t.opinion || t.formalAcceptance ? hash("a") : hash("c"),
       technicalResult: "passed", technicalEvidence: t === tasks.t1 && refPlain() ? refPlain() : "类型检查、单元测试和三个宽度的浏览器回归通过", reason: "交付右栏信息核对",
       actorId: "agent-dev", createdAt: ago(45) }] : [],
     // FIXTURE_REWORK_OBS: the return opinion a rework round's link points to (?observation=ID), id(881) like agents.mjs's rework dispatch.

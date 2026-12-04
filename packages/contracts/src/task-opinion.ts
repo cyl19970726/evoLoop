@@ -1,5 +1,10 @@
 import type { TaskAttentionFollowUp } from "./task-attention.js";
 
+/** The heading opts into asking for an opinion even when its author left a required field blank. */
+export function hasTaskOpinionRequest(content: string): boolean {
+  return /^(?:[ \t]*\r?\n)*## 请你给意见[ \t]*(?:\r?\n|$)/u.test(content);
+}
+
 // An opt-in block at the start of the fixed Task body. Each value is one plain-text paragraph on one line.
 export function taskOpinionPrompt(content: string): { context: string; question: string } | null {
   const block = content.replace(/\r\n/g, "\n");
@@ -12,8 +17,8 @@ export const taskOpinionReason = "指定使用者本人查阅本次固定成果�
 
 export type TaskReaderState =
   | { kind: "followed"; summary: string; nextCheckAt: string | null;
-      nextTask: { id: string; title: string; owner: string }; evidence: { taskId: string; revisionId: string } }
-  | { kind: "opinion" | "missing-question" | "waiting-delivery" | "waiting-precondition" | "answered"; consumer: string };
+      nextTask: { id: string; title: string; owner: string; state: "open" | "done" | "cancelled" }; evidence: { taskId: string; revisionId: string } }
+  | { kind: "opinion" | "acceptance" | "missing-question" | "waiting-delivery" | "waiting-precondition" | "answered"; consumer: string };
 
 const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const taskIdFormat = new RegExp("^" + uuid + "$", "i");
@@ -21,9 +26,9 @@ const fixedTask = new RegExp("^task:(" + uuid + ")@(" + uuid + ")$", "i");
 
 /** A current acted handoff names a real next task and a fixed task revision. A separate implementation must already be closed at that revision. */
 export function taskOpinionHandoff(taskId: string, revisionId: string, followUp: Pick<TaskAttentionFollowUp,
-  "taskId" | "taskRevisionId" | "decision" | "waitingOn" | "evidenceRef" | "actionTaken" | "nextCheckAt"> | null | undefined) {
+  "taskId" | "taskRevisionId" | "decision" | "waitingOn" | "evidenceRef" | "actionTaken" | "nextCheckAt" | "updatedAt"> | null | undefined, deliveredAt?: string | null) {
   if (!followUp || followUp.taskId !== taskId || followUp.taskRevisionId !== revisionId ||
-      followUp.decision !== "acted" || followUp.waitingOn?.kind !== "task" ||
+      (deliveredAt && Date.parse(deliveredAt) > Date.parse(followUp.updatedAt)) || followUp.decision !== "acted" || followUp.waitingOn?.kind !== "task" ||
       !followUp.waitingOn.id || !taskIdFormat.test(followUp.waitingOn.id) || followUp.waitingOn.id === taskId || !followUp.evidenceRef) return null;
   const evidence = fixedTask.exec(followUp.evidenceRef);
   if (!evidence || evidence[1] === taskId) return null;

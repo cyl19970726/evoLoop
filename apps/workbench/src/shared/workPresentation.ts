@@ -127,7 +127,11 @@ export function blockedReasons(item: BlockFacts): string[] {
 export function readerNextText(reader: TaskReaderState | null | undefined, actorId?: string) {
   if (!reader) return null;
   switch (reader.kind) {
-    case "followed": return "接下来 · " + reader.nextTask.title;
+    case "followed":
+      if (reader.nextTask.state === "done") return "回看已完成";
+      if (reader.nextTask.state === "cancelled") return "回看取消，负责方待跟进";
+      return "接下来 · " + reader.nextTask.title;
+    case "acceptance": return reader.consumer === actorId ? "轮到你验收" : "等 " + actorText(reader.consumer) + " 验收";
     case "opinion": return reader.consumer === actorId ? "轮到你给意见" : "等 " + actorText(reader.consumer) + " 给意见";
     case "answered": return "意见已收到，等负责人处理";
     case "missing-question": return "等负责人补问题";

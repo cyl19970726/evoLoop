@@ -219,6 +219,14 @@ export function api(token = "", timeoutMs = 15000) {
       `${projectPath(p)}/work-management/tasks/${key(id)}`),
     acceptanceRelay: (p: string, id: string) => call<{ items: import("@evoloop/contracts/acceptance-relay").AcceptanceRelayView[] }>(
       `${projectPath(p)}/tasks/${key(id)}/acceptance-relay`),
+    recordHumanAcceptance: async (p: string, taskId: string, relayId: string, step: "read" | "observation",
+      command: { operationId: string; expectedVersion: number; evidence?: string; observationId?: string }) => {
+      const result = await call<{ status: string; operationId: string }>(
+        `${projectPath(p)}/tasks/${key(taskId)}/acceptance-relay/${key(relayId)}/${step}`,
+        { method: "POST", body: JSON.stringify({ projectId: p, taskId, relayId, ...command }) });
+      if (result?.status !== "recorded" || result.operationId !== command.operationId)
+        throw new Error("验收接力回执与原操作不符，请重新读取。");
+    },
     acceptanceOverview: (p: string, cursor?: string) => call<import("@evoloop/contracts/acceptance-relay").AcceptanceOverviewView>(
       `${projectPath(p)}/acceptance-relay/overview?limit=50${cursor ? `&cursor=${key(cursor)}` : ""}`),
     acceptanceMine: (p: string) => call<{ items: import("@evoloop/contracts/acceptance-relay").AcceptanceHumanItem[] }>(
