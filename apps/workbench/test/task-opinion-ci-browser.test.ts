@@ -72,6 +72,29 @@ test("the task header offers its fixed question and form to the named human on e
     }, observationId);
     await page.unroute("**/api/projects/" + projectId + "/tasks/" + opinionTask.id);
 
+    const nextTask = tasks.t2.id;
+    let followUpRevision = answer.revision.id;
+    const laterRevision = "70001050-0000-4000-8000-000000001051";
+    await page.route("**/api/projects/" + projectId + "/tasks/" + opinionTask.id + "/attention", route => route.fulfill({ json: {
+      followUp: { taskId: opinionTask.id, taskRevisionId: followUpRevision, version: 2, decision: "acted",
+        waitingOn: { kind: "task", id: nextTask }, evidenceRef: "task:" + nextTask + "@" + laterRevision,
+        actionTaken: "使用者已在需求对话同意，正在落实。此处仅为示例。", reason: "保留本人使用合同。",
+        actorId: "fixture-leader", updatedAt: answer.deliveries[0].createdAt, publication: null, releaseHandoff: null, nextCheckAt: null },
+      followUpHistory: [], items: [], itemsNextCursor: null,
+    } }));
+    await open(path);
+    const now = page.locator("[data-task-now]");
+    await now.getByText(/使用者已在需求对话同意，正在落实/).waitFor();
+    assert.equal(await field.count(), 0);
+    assert.equal(await now.getByText("最新验收：还没有验收结论").count(), 1);
+    assert.equal(new URL(await now.getByRole("link", { name: "核对固定跟进依据" }).getAttribute("href") ?? "", page.url()).searchParams.get("revision"), laterRevision);
+    assert.ok((await page.locator("[data-task-responsible]").getByRole("link", { name: "打开后续任务" }).getAttribute("href"))?.endsWith(nextTask));
+    followUpRevision = laterRevision;
+    await open(path);
+    await field.waitFor();
+    assert.equal(await now.getByText(/使用者已在需求对话同意/).count(), 0);
+    await page.unroute("**/api/projects/" + projectId + "/tasks/" + opinionTask.id + "/attention");
+
     await open(path + "?revision=" + answer.revision.id);
     await section.getByText("这里是当前任务的问题。要给意见，请先返回当前任务。").waitFor();
     assert.equal(await field.count(), 0);

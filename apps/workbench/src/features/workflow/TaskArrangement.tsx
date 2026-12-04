@@ -47,6 +47,10 @@ async function readAttention(projectId: string, taskId: string): Promise<Attenti
   return value;
 }
 
+export function useTaskAttention(projectId: string, taskId: string, revisionId: string, enabled = true) {
+  return useProjectQuery(projectId, ["task", taskId, "attention", revisionId], () => readAttention(projectId, taskId), { enabled });
+}
+
 /** Who an attention item waits on: a kind, and an actor's name (a record's raw ID stays in 完整标识). */
 function attentionWaiting(item: TaskAttentionItem, revisionId: string, leader: LeaderWorkTask): string {
   if (item.waitingOn) return `等待方 ${waitingParty(item.waitingOn)}`;
@@ -58,7 +62,7 @@ function attentionWaiting(item: TaskAttentionItem, revisionId: string, leader: L
 export function TaskAttentionSection({ context, detail, leader }: { context: MutationContext; detail: TaskDetail; leader: LeaderWorkTask }) {
   const projectId = context.projectId;
   const taskId = detail.task.id, revisionId = detail.task.currentRevisionId;
-  const read = useProjectQuery(projectId, ["task", taskId, "attention", revisionId], () => readAttention(projectId, taskId));
+  const read = useTaskAttention(projectId, taskId, revisionId);
   const [more, setMore] = React.useState<{ items: TaskAttentionItem[]; cursor: string | null; error: string } | null>(null);
   const value = read.data;
   const items = value ? [...value.items, ...(more?.items ?? []).filter(item => !value.items.some(old => old.id === item.id))] : [];
