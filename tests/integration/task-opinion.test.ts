@@ -52,7 +52,7 @@ test("a task opinion belongs to the named real human and the current fixed Deliv
 test("a task opinion needs an explicit question and the current Delivery's active precondition", async t => {
   const f = await opinionFixture();
   t.after(f.cleanup);
-  const legacy = await f.create({ title: "旧验收", content: "# 已登记决定\n\n决定：维持现有分工。\n\n问题：历史讨论内容。" });
+  const legacy = await f.create({ title: "旧验收", acceptancePurpose: null, content: "# 已登记决定\n\n决定：维持现有分工。\n\n问题：历史讨论内容。" });
   await f.deliver(legacy);
   rejected(await f.issue(f.human, await f.opinion(legacy, "旧任务并未征求意见。")), "TASK_OPINION_UNAVAILABLE");
 
@@ -89,7 +89,7 @@ test("the current handoff changes the reader's next action and prevents a late o
     return item;
   };
   assert.deepEqual((await read(taskId)).reader, { kind: "opinion", consumer: f.human.actorId });
-  assert.deepEqual((await read(needsQuestion)).reader, { kind: "missing-question", consumer: f.human.actorId });
+  assert.deepEqual((await read(needsQuestion)).reader, { kind: "missing-question", consumer: f.human.actorId, requirement: (await f.task(needsQuestion)).revision.acceptance });
   assert.equal(judgeMyDelivery(await read(needsQuestion), f.human.actorId).kind, "none");
 
   const implementation = await f.create({ title: "按决定落实分工" });
@@ -156,7 +156,7 @@ test("the current handoff changes the reader's next action and prevents a late o
 test("formal human acceptance without an opinion request stays visible and guards the fixed Delivery", async t => {
   const f = await opinionFixture();
   t.after(f.cleanup);
-  const taskId = await f.create({ title: "本人验收两个月的报告",
+  const taskId = await f.create({ title: "本人验收两个月的报告", acceptancePurpose: "acceptance",
     content: "## 核对报告\n\n开固定报告，核两个月总数，再登记验收。" });
   const first = await f.deliver(taskId);
   const row = await readLeaderWorkTask(f.pool, f.projectId, taskId);
@@ -192,11 +192,65 @@ test("an explicit request without a question section waits for its author, not h
   await f.deliver(taskId);
   const row = await readLeaderWorkTask(f.pool, f.projectId, taskId);
   assert.ok(row);
-  assert.deepEqual(row.reader, { kind: "missing-question", consumer: f.human.actorId });
+  assert.deepEqual(row.reader, { kind: "missing-question", consumer: f.human.actorId, requirement: (await f.task(taskId)).revision.acceptance });
   assert.equal(row.responsible.kind, "role");
   assert.equal(row.responsible.id, (await f.task(taskId)).task.owner);
   assert.equal(judgeMyDelivery(row, f.human.actorId).kind, "none");
   const { opinionBaseline, ...draft } = await f.opinion(taskId, "该意见还没有说明要回答的问题。");
   rejected(await f.issue(f.human, { ...draft, acceptanceBaseline: opinionBaseline }), "TASK_ACCEPTANCE_UNAVAILABLE");
   assert.deepEqual((await f.task(taskId)).observations, []);
+});
+
+test("only the saved purpose classifies reworded and historical requests, and it reads back on the exact revision", async t => {
+  const f = await opinionFixture();
+  t.after(f.cleanup);
+  const sourceText = "请本人对下一轮排班方案给意见。具体待答问题由产品开发补充。";
+  const sourceRequirement = "指定本人就当前排班方案给意见，提出人须先给出具体问题和背景，再由本人答复。";
+  const original = await f.create({ title: "排班原句", content: sourceText, acceptance: sourceRequirement });
+  const paraphrase = await f.create({ title: "排班同义改写",
+    content: "# 轮班安排\n\n产品开发先把想问的事情列清楚。等问题齐了，再请我说说对下轮排班的看法。",
+    acceptance: "开发把要讨论的事和来龙去脉写清后，请我谈谈这份轮班安排。" });
+  const read = async (id: string) => {
+    const item = await readLeaderWorkTask(f.pool, f.projectId, id);
+    assert.ok(item?.delivery);
+    return item;
+  };
+  for (const id of [original, paraphrase]) {
+    await f.deliver(id);
+    const row = await read(id);
+    assert.equal(row.reader?.kind, "missing-question");
+    assert.equal(row.responsible.id, (await f.task(id)).task.owner);
+    assert.equal(judgeMyDelivery(row, f.human.actorId).kind, "none");
+  }
+
+  const prior = await f.task(original);
+  const tally = "本轮只核数：打开固定报告，复算十月和十一月合计，再登记使用观察。";
+  const reopened = await f.applied({ type: "task.reopen", taskId: original, expectedVersion: prior.task.version, reason: "本期核数采用新约定" });
+  const changed = await f.applied({ type: "task.update", taskId: original, expectedVersion: reopened.version,
+    title: "本期核数", content: tally + "\n\n上期作废，原文留档。\n" + sourceText,
+    acceptance: tally + "\n\n上期作废，原文留档。\n" + sourceRequirement,
+    acceptancePurpose: "acceptance", owner: prior.task.owner, reason: "本期以实际核数验收" });
+  await f.applied({ type: "task.start", taskId: original, expectedVersion: changed.version, basis: [], reason: "固定本期核数" });
+  const delivery = await f.deliver(original);
+  const row = await read(original);
+  assert.equal(row.reader?.kind, "acceptance");
+  assert.equal(judgeMyDelivery(row, f.human.actorId).kind, "waiting");
+  assert.equal((await f.task(original)).proposal?.acceptancePurpose, "acceptance");
+  const originalProposal = await f.workflow.getTaskRevision(f.human, f.projectId, original, prior.revision.id);
+  const changedProposal = await f.workflow.getTaskRevision(f.human, f.projectId, original, changed.revisionId);
+  assert.equal(originalProposal.acceptancePurpose, "opinion");
+  assert.equal(changedProposal.acceptancePurpose, "acceptance");
+  const { opinionBaseline, ...draft } = await f.opinion(original, "37 + 52 = 89。");
+  assert.equal((await f.issue(f.human, { ...draft, acceptanceBaseline: opinionBaseline })).status, "applied");
+  assert.deepEqual((await f.task(original)).observations?.map(value => [value.deliveryId, value.evidence]), [[delivery.id, draft.evidence]]);
+
+  const legacy = await f.create({ title: "旧记录 · 用途未声明", acceptancePurpose: null,
+    content: "# 旧交付\n\n阅读固定报告中的两个月数据。", acceptance: "阅读固定报告中的两个月数据。" });
+  await f.deliver(legacy);
+  const unknown = await read(legacy);
+  assert.deepEqual(unknown.reader, { kind: "purpose-unspecified", consumer: f.human.actorId, requirement: "阅读固定报告中的两个月数据。" });
+  assert.equal(judgeMyDelivery(unknown, f.human.actorId).kind, "none");
+  assert.equal(unknown.responsible.id, (await f.task(legacy)).task.owner);
+  const { opinionBaseline: legacyBaseline, ...legacyDraft } = await f.opinion(legacy, "我实际核对了历史报告。");
+  assert.equal((await f.issue(f.human, { ...legacyDraft, acceptanceBaseline: legacyBaseline })).status, "applied");
 });

@@ -2,7 +2,7 @@
 // `task.create` command it becomes. The command keeps the fields of both earlier forms: the create page's content with
 // 期望结果, acceptance mode, execution time and daily repeat, and the journey form's stage, linked documents and
 // decision-only close rule. Pure, so the page and its tests agree.
-import type { TaskKind } from "@evoloop/contracts";
+import type { AcceptancePurpose, TaskKind } from "@evoloop/contracts";
 import { localInstant } from "../../shared/zonedTime";
 import { taskTypeLabel } from "./taskWorkspacePresentation";
 import { dailyScheduledInstant, scheduledInstant, scheduledTimezone } from "./taskTimingPresentation";
@@ -29,6 +29,7 @@ export interface TaskDraft {
   noStageReason: string;
   kind: TaskKind | "";
   acceptanceMode: "independent_agent" | "human_required";
+  acceptancePurpose?: AcceptancePurpose | "";
   /** When the Task may close (Task b5993311): on the used Delivery alone, or only once its PR is merged. The service requires one for every new delivery Task. */
   completionBoundary: "delivered" | "merged";
   consumer: string;
@@ -48,7 +49,7 @@ export function browserTimezone(): string {
 }
 
 export function emptyTaskDraft(timezone = browserTimezone(), stageId = ""): TaskDraft {
-  return { title: "", why: "", outcome: "", acceptance: "", owner: "", stageId, noStageReason: "", kind: "", acceptanceMode: "independent_agent", completionBoundary: "delivered", consumer: "",
+  return { title: "", why: "", outcome: "", acceptance: "", owner: "", stageId, noStageReason: "", kind: "", acceptanceMode: "independent_agent", acceptancePurpose: "", completionBoundary: "delivered", consumer: "",
     closeRule: "use", executeAt: "", timezone, repeat: "none", evidence: "", stopCondition: "", documentIds: [] };
 }
 
@@ -71,7 +72,7 @@ export type DraftProblems = Partial<Record<keyof TaskDraft, string>>;
 /** The form's label for each field, so a summary can say where the problems are. */
 export const draftFieldLabels: Record<keyof TaskDraft, string> = {
   title: "任务名称", why: "为什么要做", outcome: "期望结果", acceptance: "怎样独立验收", owner: "负责职责", stageId: "所属里程碑", noStageReason: "不属于里程碑的理由",
-  kind: "任务类型", acceptanceMode: "验收方式", completionBoundary: "完成边界", consumer: "实际使用成果的身份", closeRule: "关闭条件", executeAt: "执行时间",
+  kind: "任务类型", acceptanceMode: "验收方式", acceptancePurpose: "本人请求用途", completionBoundary: "完成边界", consumer: "实际使用成果的身份", closeRule: "关闭条件", executeAt: "执行时间",
   timezone: "时区", repeat: "是否重复", evidence: "来源或反馈证据", stopCondition: "停止条件", documentIds: "关联已发布的文档",
 };
 
@@ -160,6 +161,7 @@ export function taskCreateCommand(draft: TaskDraft, taskId: string): Record<stri
     content: taskContent(draft), acceptance: draft.acceptance, owner: draft.owner,
     // A decision-only task names no acceptance mode: the service accepts `useRequired: false` only then.
     ...(decision ? {} : { acceptanceMode: draft.acceptanceMode, completionBoundary: draft.completionBoundary ?? "delivered" }), useRequired: !decision,
+    ...(!decision && draft.acceptanceMode === "human_required" && draft.acceptancePurpose ? { acceptancePurpose: draft.acceptancePurpose } : {}),
     ...(consumer ? { consumer } : {}),
     ...(inStage(draft) ? { stageId: draft.stageId } : draft.stageId === NO_STAGE ? { noStage: true, noStageReason: text(draft.noStageReason) } : {}),
     ...(draft.documentIds.length ? { documentIds: [...draft.documentIds] } : {}),

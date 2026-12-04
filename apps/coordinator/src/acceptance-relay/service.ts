@@ -84,11 +84,13 @@ export class AcceptanceRelayService {
       // The declared acceptance policy is read right after the replay check, so a direct-acceptance Task is refused for what it is
       // (not as a missing Delivery or a stale version).
       // Execution/basis revisions inherit the most recent declared policy; they do not insert a new proposal row.
-      const proposal = (await client.query(`SELECT p.consumer,p.acceptance_mode,p.acceptance_target
+      const proposal = (await client.query(`SELECT p.consumer,p.acceptance_mode,p.acceptance_target,p.acceptance_purpose
         FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id
         WHERE p.project_id=$1 AND p.task_id=$2 ORDER BY r.version DESC LIMIT 1`,
         [input.projectId, input.taskId])).rows[0];
+      if (proposal?.acceptance_purpose === "opinion")
+        throw new DomainError("ACCEPTANCE_PURPOSE_MISMATCH", "本次交付用于征求意见，请使用任务上的给意见入口。");
       if (proposal?.acceptance_target === "named_agent")
         throw new DomainError("ACCEPTANCE_NAMED_AGENT",
           `该 Task 由声明的业务身份 ${proposal.consumer || "（未写明）"} 直接验收，不经验收接力；不要安排接力，由该身份用 consumer observation 直接签署。`);
@@ -207,9 +209,10 @@ export class AcceptanceRelayService {
       a.stage,a.scope_key,a.scope_description,a.entrypoint,a.publication_ref,a.created_at,
       hr.read_at,l.observation_id
       FROM task_acceptance_relay a
+      JOIN task t ON t.project_id=a.project_id AND t.task_id=a.task_id AND t.current_revision_id=a.task_revision_id
       LEFT JOIN task_acceptance_human_read hr ON hr.project_id=a.project_id AND hr.relay_id=a.relay_id
       LEFT JOIN task_acceptance_observation_link l ON l.project_id=a.project_id AND l.relay_id=a.relay_id
-      WHERE a.project_id=$1 AND a.mode='human' AND a.recipient_actor_id=$2
+      WHERE a.project_id=$1 AND a.mode='human' AND t.state NOT IN ('done','cancelled') AND a.recipient_actor_id=$2
         AND a.state NOT IN ('superseded','released')
         AND NOT EXISTS (
           SELECT 1 FROM consumer_observation o

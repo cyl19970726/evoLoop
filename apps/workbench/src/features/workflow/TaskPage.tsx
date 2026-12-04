@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { hasTaskOpinionRequest, mayRespondAsHuman, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
+import { mayRespondAsHuman, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Plus } from "lucide-react";
 import { Button, ErrorState, LoadingState, Notice, Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
@@ -212,12 +212,13 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const reader = leaderTask?.reader;
   const followUp = !selectedRevision && leaderState !== "failed"
     ? currentFollowUpTask(detail, reader, attention.isError ? null : attention.data?.followUp) : null;
-  const opinion = followUp ? null : taskOpinionPrompt(detail.task.content);
+  const opinionRequested = detail.proposal?.acceptancePurpose === "opinion";
+  const opinion = !followUp && opinionRequested ? taskOpinionPrompt(detail.task.content) : null;
   const currentDelivery = detail.deliveries?.at(-1);
   const namedHuman = detail.proposal?.acceptanceMode === "human_required" && detail.proposal.acceptanceTarget === "human"
     ? detail.proposal.consumer : null;
   const missingQuestion = !followUp && !opinion && !selectedRevision && leaderState === "ready" &&
-    (reader?.kind === "missing-question" || (reader === undefined && !!namedHuman && hasTaskOpinionRequest(detail.task.content, detail.revision.acceptance) && detail.task.state === "in_progress" &&
+    (reader?.kind === "missing-question" || (reader === undefined && !!namedHuman && opinionRequested && detail.task.state === "in_progress" &&
       !attention.isPending && !attention.isError && currentDelivery?.taskRevisionId === detail.revision.id &&
       !detail.observations?.some(item => item.deliveryId === currentDelivery.id && item.result === "used" &&
         item.observerKind === "human" && item.actorId === namedHuman && item.observer === namedHuman)));
@@ -227,7 +228,8 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       : leaderState !== "ready" || reader === undefined && attention.isPending ? "正在核对谁负责下一步…" : ""
     : "";
   const acceptance = !followUp && !selectedRevision && leaderState === "ready" && reader?.kind === "acceptance" ? reader : null;
-  const readerView = !!(followUp || opinion || missingQuestion || acceptance);
+  const unspecified = !selectedRevision && leaderState === "ready" && reader?.kind === "purpose-unspecified" ? reader : null;
+  const readerView = !!(followUp || opinion || missingQuestion || acceptance || unspecified);
   const currentHandoff = followUp?.nextTask;
   const checkDate = currentHandoff?.state === "open" && followUp?.nextCheckAt && date(followUp.nextCheckAt);
   const pending = detail.impacts.filter(i => i.state === "pending");
@@ -307,11 +309,12 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         <a className="w-fit text-label text-primary hover:underline"
           href={taskSectionHref(projectId, followUp.evidence.taskId, { revisionId: followUp.evidence.revisionId })}>核对固定跟进依据</a>
       </div>}
-      {acceptance && <section aria-label="本次验收" className="flex min-w-0 flex-col gap-1.5 [overflow-wrap:anywhere]">
-        <h2 className="text-body font-semibold">{readerNextText(acceptance, context.principal.actorId, mayRespondAsHuman(context.principal, projectId))}</h2>
-        <p className="text-label text-text-secondary">{detail.task.acceptance}</p>
+      {(acceptance || unspecified) && <section aria-label={unspecified ? "当前交付" : "本次验收"} className="flex min-w-0 flex-col gap-1.5 [overflow-wrap:anywhere]">
+        <h2 className="text-body font-semibold">{readerNextText(acceptance ?? unspecified, context.principal.actorId, mayRespondAsHuman(context.principal, projectId))}</h2>
+        <p className="whitespace-pre-wrap text-label text-text-secondary">{detail.revision.acceptance}</p>
+        {unspecified && <p className="text-label text-text-secondary">负责职责 · {responsibilityLabel}</p>}
         <a className="w-fit text-label text-primary hover:underline" href={linkForTab("delivery")}
-          onClick={event => { event.preventDefault(); selectTab("delivery"); }}>阅读固定成果与验收安排</a>
+          onClick={event => { event.preventDefault(); selectTab("delivery"); }}>{unspecified ? "阅读固定成果与使用记录" : "阅读固定成果与验收安排"}</a>
       </section>}
       {(opinion || missingQuestion) && <TaskOpinion key={id + ":" + taskContext.principal.actorId} context={taskContext} detail={detail} prompt={opinion} leader={leaderTask}
         historical={!!selectedRevision} readBlock={writeBlock || opinionStatus} onReread={rereadTask} />}
@@ -373,7 +376,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       </TabsContent>
       <TabsContent value="delivery" forceMount hidden={tab !== "delivery"} id={panelId("delivery")} aria-labelledby={tabId("delivery")} className="pt-5 outline-none">
         <SectionBoundary label="交付与使用"><TaskDeliveryTab projectId={projectId} actorId={context.principal.actorId} detail={detail} active={active && tab === "delivery"} actionsHref={linkForTab("actions")} convention={leaderTask?.acceptanceConvention ?? null}
-          context={taskContext} allowHumanRelay={leaderState === "ready" && !selectedRevision && !followUp && !hasTaskOpinionRequest(detail.task.content, detail.revision.acceptance)
+          context={taskContext} allowHumanRelay={leaderState === "ready" && !selectedRevision && !followUp && !opinionRequested
             && detail.task.state === "in_progress" && currentDelivery?.taskRevisionId === detail.revision.id && currentDelivery.technicalResult === "passed"} /></SectionBoundary>
       </TabsContent>
       <TabsContent value="runtime" forceMount hidden={tab !== "runtime"} id={panelId("runtime")} aria-labelledby={tabId("runtime")} className="pt-5 outline-none">

@@ -145,6 +145,13 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
         onChange={event => edit({ acceptanceMode: event.target.value as TaskDraft["acceptanceMode"] })}>
         <option value="independent_agent">独立的智能体验收（默认）</option><option value="human_required">必须由本人验收</option>
       </Select>}</Field>}
+      {draft.closeRule === "use" && draft.acceptanceMode === "human_required" && <Field label="本人请求用途"
+        hint="征求意见时，在正文开头写“## 请你给意见”，接着分别写“决定：…”和“问题：…”，各段之间留一行。">
+        {control => <Select {...control} className="w-full" value={draft.acceptancePurpose ?? ""}
+          onChange={event => edit({ acceptancePurpose: event.target.value as NonNullable<TaskDraft["acceptancePurpose"]> })}>
+          <option value="">未声明</option><option value="opinion">征求意见</option><option value="acceptance">本人实际验收</option>
+        </Select>}
+      </Field>}
       {draft.closeRule === "use" && <Field label="完成边界" hint="“交付并被使用”：交付通过检查、被使用后即可关闭。“还要 PR 合并”：交付里写明的 PR 已合并进主干才可关闭，系统读仓库核对，关闭者说“已合并”不算。">{control => <Select {...control} className="w-full" value={draft.completionBoundary ?? "delivered"}
         onChange={event => edit({ completionBoundary: event.target.value as TaskDraft["completionBoundary"] })}>
         <option value="delivered">交付并被使用即可关闭（delivered）</option><option value="merged">交付的 PR 已合并进主干才可关闭（merged）</option>

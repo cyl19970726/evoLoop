@@ -2,7 +2,7 @@
 // task's current state is shown; what needs another permission is counted in one line, never listed as forms.
 // Each form records the versions it opened on (useCommand); the commands are pinned in task-commands.test.ts.
 import React from "react";
-import { hasDecisionAuthority, hasPermission, hasTaskOpinionRequest, type DocumentDetail, type RuntimeRunRecord, type TaskDetail } from "@evoloop/contracts";
+import { hasDecisionAuthority, hasPermission, type DocumentDetail, type RuntimeRunRecord, type TaskDetail } from "@evoloop/contracts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import {
   leaderWorkDependenciesCommandSchema, leaderWorkPlanCommandSchema, leaderWorkReviewCommandSchema,
@@ -115,6 +115,8 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
       { name: "acceptanceMode", label: "验收方式", kind: "select", initial: acceptanceMode ?? "legacy", options: [
         ...(acceptanceMode ? [] : [{ value: "legacy", label: "保留旧任务的历史约定" }]),
         { value: "independent_agent", label: "独立的智能体验收" }, { value: "human_required", label: "必须本人验收" }] },
+      { name: "acceptancePurpose", label: "本人请求用途", kind: "select", optional: true, initial: detail.proposal?.acceptancePurpose ?? "",
+        options: [{ value: "", label: "未声明" }, { value: "opinion", label: "征求意见" }, { value: "acceptance", label: "本人实际验收" }] },
       { name: "consumer", label: "指定验收身份", optional: true, kind: "custom", initial: detail.proposal?.consumer ?? "", maxLength: 4000,
         hint: "必须本人验收时选验收的人本人，独立智能体验收可以不指定，这两种只列能写入的成员（使用记录由验收人自己登记）。保留旧约定时，人的使用记录由复核者代为登记，人可以选任何成员，也可以按完整标识填写不在本项目的人；智能体要自己登记使用，仍要能写入。",
         render: ({ control, value, values, onChange }) => <MemberChoice projectId={projectId} control={control} value={value} onChange={onChange}
@@ -123,7 +125,8 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
       build={(values, seen) => {
         // The service refuses 必须本人验收 without the person; said before sending.
         if (values.acceptanceMode === "human_required" && !values.consumer?.trim()) throw new Error("必须本人验收时，请选验收的人本人。");
-        return acceptanceResponsibilityCommand(detail, seen, { acceptanceMode: values.acceptanceMode ?? "legacy", consumer: values.consumer ?? "", reason: values.reason ?? "" });
+        return acceptanceResponsibilityCommand(detail, seen, { acceptanceMode: values.acceptanceMode ?? "legacy",
+          acceptancePurpose: values.acceptancePurpose === "opinion" || values.acceptancePurpose === "acceptance" ? values.acceptancePurpose : null, consumer: values.consumer ?? "", reason: values.reason ?? "" });
       }} /> });
 
   const progress: Action[] = [];
@@ -146,7 +149,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
       element: <DeliveryRecordForm context={context} detail={detail} /> });
     const humanRequired = acceptanceMode === "human_required";
     const humanCanUse = context.principal.identityKind === "human" && detail.proposal?.consumer === context.principal.actorId &&
-      !hasTaskOpinionRequest(task.content, detail.revision.acceptance) && latest?.taskRevisionId === detail.revision.id && latest.technicalResult === "passed";
+      detail.proposal?.acceptancePurpose !== "opinion" && latest?.taskRevisionId === detail.revision.id && latest.technicalResult === "passed";
     if (latest && !waitingPrecondition && !missingOpinionQuestion && !handledByFollowUp && (!humanRequired || humanCanUse)) {
       const results = [{ value: "used", label: "实际使用并有结果" }, { value: "failed", label: "尝试使用但失败" },
         { value: "notUsed", label: "尚未使用" }];
@@ -203,7 +206,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
     {groups.slice(0, 2).map(group => visible(group.actions).length > 0 && <TabSection key={group.title} title={group.title}>
       <div className="flex flex-col">{visible(group.actions).map(action => <ActionRow key={action.key} title={action.title} description={action.description} defaultOpen={action.key === open}>{action.element}</ActionRow>)}</div>
       {group.title === "推进与交付" && task.state === "in_progress" && latest && !closable && may("decision") && <Fine>当前修订还需要技术检查通过的交付{detail.proposal?.useRequired ? "，以及约定的使用者对这次交付的实际使用记录" : ""}，满足后才能关闭。</Fine>}
-      {group.title === "推进与交付" && task.state === "in_progress" && latest && acceptanceMode === "human_required" && context.principal.identityKind !== "human" && <Fine>这项任务等指定的人本人登录后记录使用结果。</Fine>}
+      {group.title === "推进与交付" && task.state === "in_progress" && latest && detail.proposal?.acceptancePurpose === "acceptance" && context.principal.identityKind !== "human" && <Fine>这项任务等指定的人本人登录后记录使用结果。</Fine>}
     </TabSection>)}
     {canArrange && <TabSection title="统筹安排">
       {(leaderState === "loading" || leaderState === "checking") && <Fine>{shownLeader ? "正在重新核对当前工作安排…" : "正在读取当前工作安排…"}</Fine>}

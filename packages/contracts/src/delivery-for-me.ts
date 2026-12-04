@@ -34,7 +34,7 @@ export function judgeMyDelivery(item: Pick<LeaderWorkTask, "taskState" | "curren
   // A delivery whose technical check failed goes back to rework; there is nothing to use until the next one.
   if (delivery.technicalResult !== "passed") return { kind: "none", reason: "not-passed" };
   if (item.reader?.kind === "followed") return { kind: "none", reason: "handled" };
-  if (item.reader?.kind === "missing-question" || item.reader?.kind === "waiting-precondition" || item.reader?.kind === "waiting-delivery")
+  if (item.reader?.kind === "missing-question" || item.reader?.kind === "purpose-unspecified" || item.reader?.kind === "waiting-precondition" || item.reader?.kind === "waiting-delivery")
     return { kind: "none", reason: "waiting-on-task" };
   if (!delivery.observationActorId || !delivery.observationResult) return { kind: "waiting", last: null };
   if (delivery.observationActorId !== actorId) return { kind: "check-own" };

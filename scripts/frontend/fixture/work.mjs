@@ -268,7 +268,7 @@ export function taskDetail(t) {
       fromRevisionId: docs.rule.oldRev, toRevisionId: docs.rule.rev, state: "pending", decisionId: null, createdAt: ago(90) }] : [],
     decisions: [],
     ...(t.opinion || t.formalAcceptance ? { proposal: { projectId, taskId: t.id, taskRevisionId: revisionId(t), stageId: null,
-      consumer: actorId, useRequired: true, acceptanceMode: "human_required", acceptanceTarget: "human",
+      consumer: actorId, useRequired: true, acceptanceMode: "human_required", acceptanceTarget: "human", acceptancePurpose: t.opinion ? "opinion" : "acceptance",
       acceptancePrecondition: "none", evidence: t.formalAcceptance ? "核对固定成果" : "准备意见", stopCondition: t.formalAcceptance ? "收到使用观察" : "收到指定使用者的意见", createdAt: ago(60) } } : {}),
     deliveries: t.delivery ? [...t.priorDelivery ? [{ projectId, id: priorDeliveryId(t), taskId: t.id, taskRevisionId: revisionId(t), runId: runId(t), sourceRunVersion: 2,
       submittedByActorId: "agent-dev", artifactRef: "git:evoloop/workbench", artifactRevision: "3a9d0ce", contentHash: hash("b"),

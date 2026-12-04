@@ -1,4 +1,4 @@
-import { hasDecisionAuthority, hasTaskOpinionRequest, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
+import { hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
 import type {
   AppliedResult,
   BasisSet,
@@ -501,8 +501,9 @@ export async function applyWorkflow({
       if (c.observerKind === "human" && !proposal?.acceptanceMode &&
         !hasDecisionAuthority(principal, c.projectId, "task"))
         throw new DomainError("ATTESTATION_REQUIRED", "external human use requires reviewer attestation");
-      const hasOpinionPrompt = proposal?.acceptanceMode === "human_required" && !!taskOpinionPrompt(task.content);
-      if (hasOpinionPrompt && c.result === "used" && !c.opinionBaseline)
+      const opinionRequested = proposal?.acceptancePurpose === "opinion";
+      const hasOpinionPrompt = opinionRequested && !!taskOpinionPrompt(task.content);
+      if (opinionRequested && !c.opinionBaseline && !c.acceptanceBaseline)
         throw new DomainError("TASK_OPINION_BASELINE_REQUIRED", "Include the current Task revision and version when recording this opinion");
       const baseline = c.opinionBaseline ?? c.acceptanceBaseline;
       if (baseline) {
@@ -514,7 +515,7 @@ export async function applyWorkflow({
         if (c.opinionBaseline && (!hasOpinionPrompt || c.result !== "used"))
           throw new DomainError("TASK_OPINION_UNAVAILABLE", "This Task has no current request for the declared human's opinion");
         if (c.acceptanceBaseline && (c.opinionBaseline || proposal?.acceptanceMode !== "human_required" ||
-            hasTaskOpinionRequest(task.content, task.acceptance) || delivery.technicalResult !== "passed"))
+            opinionRequested || delivery.technicalResult !== "passed"))
           throw new DomainError("TASK_ACCEPTANCE_UNAVAILABLE", "This Task has no current formal acceptance for the declared human");
         const handoff = taskOpinionHandoff(task.id, task.currentRevisionId, await tx.attention?.getFollowUp(task.id), delivery.createdAt);
         if (handoff) {

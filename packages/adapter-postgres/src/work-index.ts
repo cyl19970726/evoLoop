@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
-import { hasTaskOpinionRequest, taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
+import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
 import type {
   LeaderWorkChange, LeaderWorkChangesPage, LeaderWorkDependenciesCommand, LeaderWorkDocument, LeaderWorkPage,
   LeaderWorkPhase, LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
@@ -741,8 +741,7 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
 
 function taskReaderState(row: QueryResultRow, phase: LeaderWorkPhase): TaskReaderState | null {
   if (row.state !== "in_progress" || row.acceptance_mode !== "human_required" || !row.consumer) return null;
-  const content = row.content ?? "";
-  const prompt = taskOpinionPrompt(content);
+  const purpose = row.acceptance_purpose;
   const handoff = row.follow_up_decision ? taskOpinionHandoff(row.task_id, row.current_revision_id, {
     taskId: row.task_id, taskRevisionId: row.follow_up_task_revision_id, waitingOn: row.follow_up_waiting_on,
     decision: row.follow_up_decision, actionTaken: row.follow_up_action, evidenceRef: row.follow_up_evidence,
@@ -755,14 +754,16 @@ function taskReaderState(row: QueryResultRow, phase: LeaderWorkPhase): TaskReade
     return { kind: "followed", summary: handoff.summary, nextCheckAt: handoff.nextCheckAt, evidence: handoff.evidence,
       nextTask: { id: row.waiting_task_id, title: row.waiting_task_title, owner: row.waiting_task_owner, state } };
   }
-  if (phase === "rework" || phase === "blocked" || (!prompt && row.acceptance_target && row.acceptance_target !== "human")) return null;
+  if (phase === "rework" || phase === "blocked" || (row.acceptance_target && row.acceptance_target !== "human")) return null;
   const consumer = row.consumer as string;
   if (phase === "awaiting_delivery" || row.delivery_task_revision_id !== row.current_revision_id || row.delivery_result !== "passed")
-    return prompt ? { kind: "waiting-delivery", consumer } : null;
-  if (row.consumer_own_result === "used") return prompt ? { kind: "answered", consumer } : null;
+    return purpose === "opinion" ? { kind: "waiting-delivery", consumer } : null;
+  if (row.consumer_own_result === "used") return purpose === "opinion" ? { kind: "answered", consumer } : null;
   if (acceptanceReadiness(row.acceptance_precondition, row.precondition_marked === true) === "waiting_precondition")
     return { kind: "waiting-precondition", consumer };
-  return { kind: prompt ? "opinion" : hasTaskOpinionRequest(content, row.task_acceptance) ? "missing-question" : "acceptance", consumer };
+  if (purpose === "acceptance") return { kind: "acceptance", consumer };
+  if (purpose === "opinion" && taskOpinionPrompt(row.content ?? "")) return { kind: "opinion", consumer };
+  return { kind: purpose === "opinion" ? "missing-question" : "purpose-unspecified", consumer, requirement: row.task_acceptance };
 }
 
 export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): LeaderWorkTask {
@@ -785,7 +786,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
     responsible: reader?.kind === "followed" ? reader.nextTask.state === "cancelled"
       ? { kind: "role", id: reader.nextTask.owner, label: "负责职责" }
       : { kind: "task", id: reader.nextTask.id, label: reader.nextTask.title }
-      : reader?.kind === "missing-question" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }
+      : reader?.kind === "missing-question" || reader?.kind === "purpose-unspecified" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }
       : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
       : conventionResponsible(row, phase, taskResponsibility(row, phase, timing)), assignment,
     consumerAnswer: phase === "rework" && row.delivery_id && consumerRejected(row) ? row.consumer_conclusion_result as "notUsed" | "failed" : null,
@@ -1028,7 +1029,7 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
     if (offset > total) throw new DomainError("INVALID_CURSOR", "待处理工作分页位置超出当前快照");
     const pageResult = await snapshot.query(`${taskFactsSql(query.includeClosed === true, query.taskId ? 4 : undefined)}
       SELECT facts.*,proposal.consumer,proposal.use_required,
-        proposal.acceptance_target,proposal.acceptance_precondition,proposal.acceptance_mode,task_body.body AS content,
+        proposal.acceptance_target,proposal.acceptance_precondition,proposal.acceptance_mode,proposal.acceptance_purpose,task_body.body AS content,
         EXISTS(SELECT 1 FROM task_acceptance_precondition_mark pm WHERE pm.project_id=facts.project_id
           AND pm.delivery_id=facts.delivery_id AND NOT EXISTS(SELECT 1 FROM task_acceptance_precondition_mark_void v WHERE v.project_id=pm.project_id AND v.mark_id=pm.mark_id)) AS precondition_marked,
         (SELECT jsonb_build_object('markId',pm.mark_id,'actorId',pm.actor_id,'evidence',pm.evidence,'markedAt',pm.created_at,'satisfiedAt',pm.satisfied_at)
@@ -1060,7 +1061,7 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
         reader_evidence.task_id AS reader_evidence_task,reader_evidence.revision_id AS reader_evidence_revision,
         reader_evidence.state AS reader_evidence_state
       FROM facts
-      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode FROM task_proposal p
+      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode,p.acceptance_purpose FROM task_proposal p
         JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id
         WHERE p.project_id=facts.project_id AND p.task_id=facts.task_id
@@ -1073,7 +1074,7 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
         native_observation.project_id=facts.project_id AND native_observation.session_id=facts.latest_run_session_id
       LEFT JOIN task_attention_follow_up follow_up ON follow_up.project_id=facts.project_id
         AND follow_up.task_id=facts.task_id
-      LEFT JOIN document_revision task_body ON proposal.acceptance_mode='human_required'
+      LEFT JOIN document_revision task_body ON proposal.acceptance_purpose='opinion'
         AND task_body.project_id=facts.project_id AND task_body.document_id=facts.content_document_id
         AND task_body.revision_id=facts.content_revision_id
       LEFT JOIN task_revision reader_evidence ON reader_evidence.project_id=facts.project_id

@@ -139,6 +139,7 @@ export function readerNextText(reader: TaskReaderState | null | undefined, actor
     }
     case "answered": return "意见已收到，等负责人处理";
     case "missing-question": return "等负责人补问题";
+    case "purpose-unspecified": return "交付已登记 · 用途待确认";
     case "waiting-delivery": return "等当前交付";
     case "waiting-precondition": return "等验收前置满足";
   }

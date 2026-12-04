@@ -286,7 +286,9 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
   const unassigned = !projection ? "承接尚未读回" : closed ? "无当前分派" : "待具体承接";
   const milestone = milestoneLabel(task, projection, dueOf);
   const notes = <div className="mt-0.5 flex flex-col gap-0.5 text-caption text-muted-foreground">
-    {readerNext && !columns.nextAction && <span className="text-text-secondary">{readerNext}</span>}
+    {readerNext && (stacked || !columns.nextAction) && <span className="text-text-secondary">{readerNext}</span>}
+    {(projection?.reader?.kind === "purpose-unspecified" || projection?.reader?.kind === "missing-question") &&
+      <span className="line-clamp-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{projection.reader.requirement}</span>}
     {milestone?.kind === "stage" && <Chip tone="blue" icon={<Icon name="flag" />} className="self-start" data-task-milestone="stage" title={`里程碑：${milestone.name}${milestone.due ? `，到期日 ${milestone.due.title}` : "，没有到期日"}`}>
       <StageLabel name={milestone.name} due={milestone.due} /></Chip>}
     {milestone?.kind === "outside" && <span data-task-milestone="outside">{milestone.text}</span>}
