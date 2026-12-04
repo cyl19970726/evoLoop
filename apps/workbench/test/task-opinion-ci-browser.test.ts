@@ -170,8 +170,17 @@ test("the task header offers its fixed question before opening the form for the 
     await page.route("**/api/session", async route => {
       const response = await route.fetch();
       const session = await response.json();
-      await route.fulfill({ response, json: { ...session, principal: { ...session.principal, permissions: ["document"] } } });
+      await route.fulfill({ response, json: { ...session, principal: { ...session.principal, projectPermissions: { [projectId]: ["document"] } } } });
     });
+    const relayMine = base + "/acceptance-relay/mine";
+    let relayReads = 0;
+    await page.route(relayMine, route => { relayReads++; return route.continue(); });
+    await open(fixture.base + "/p/" + projectId + "/overview#waiting");
+    const waiting = page.locator('[data-today-block="waiting"][data-waiting-settled="true"]');
+    await waiting.waitFor();
+    assert.equal(await waiting.getByRole("link", { name: answer.task.title, exact: true }).count(), 0);
+    assert.equal(relayReads, 0, "the shell count uses the same project grant as the page");
+    await page.unroute(relayMine);
     await page.route(list, async route => {
       const response = await route.fetch();
       const body = await response.json();
