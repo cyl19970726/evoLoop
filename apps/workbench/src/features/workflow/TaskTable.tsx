@@ -285,6 +285,7 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
   const unassigned = !projection ? "承接尚未读回" : closed ? "无当前分派" : "待具体承接";
   const milestone = milestoneLabel(task, projection, dueOf);
   const notes = <div className="mt-0.5 flex flex-col gap-0.5 text-caption text-muted-foreground">
+    {readerNext && !columns.nextAction && <span className="text-text-secondary">{readerNext}</span>}
     {milestone?.kind === "stage" && <Chip tone="blue" icon={<Icon name="flag" />} className="self-start" data-task-milestone="stage" title={`里程碑：${milestone.name}${milestone.due ? `，到期日 ${milestone.due.title}` : "，没有到期日"}`}>
       <StageLabel name={milestone.name} due={milestone.due} /></Chip>}
     {milestone?.kind === "outside" && <span data-task-milestone="outside">{milestone.text}</span>}
@@ -311,7 +312,6 @@ function TableRow({ task, list, projectId, selected, onSelect, linkFor, columns,
       <p className="mt-1 text-caption text-muted-foreground">承接 · {agent ? <>{agent} · {shortText}{assignmentStatusLabel(projection!)}</>
         : <>{unassigned} · {owner?.title ? `负责职责 · ${owner.title}` : owner?.error ?? "负责职责待核对"}</>}</p>
       <p className="mt-0.5 text-caption text-muted-foreground">最近进展 · <span className={progress.missing ? undefined : "text-foreground"}>{progress.name}</span>{(progress.time || progress.source) && <> · {progress.time || progress.source}</>}</p>
-      {readerNext && <p className="mt-0.5 text-caption text-text-secondary">{readerNext}</p>}
       {notes}
     </td>
   </tr>;

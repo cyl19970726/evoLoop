@@ -15,7 +15,7 @@ test("the task header offers its fixed question before opening the form for the 
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(frontend + "/fixture/server.mjs").href);
   const { actorId, projectId, token } = await import(pathToFileURL(frontend + "/fixture/common.mjs").href);
-  const { docs, opinionTask, taskDetail, tasks } = await import(pathToFileURL(frontend + "/fixture/work.mjs").href);
+  const { docs, opinionTask, projection, taskDetail, tasks } = await import(pathToFileURL(frontend + "/fixture/work.mjs").href);
   const fixture = await startFixtureServer(dist);
   t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, executablePath });
@@ -31,7 +31,26 @@ test("the task header offers its fixed question before opening the form for the 
       await page.getByLabel("访问令牌").fill(token);
       await page.getByRole("button", { name: "进入", exact: true }).click();
     }
-    await open(path);
+    const base = "**/api/projects/" + projectId;
+    const index = base + "/work-management/index?view=tasks&*";
+    const list = base + "/tasks?limit=50";
+    await page.route(list, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, items: [answer.task, ...body.items] } });
+    });
+    await page.route(index, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const item = { ...projection(opinionTask), reader: { kind: "opinion", consumer: actorId } };
+      await route.fulfill({ response, json: { ...body, total: body.total + 1, items: [item, ...body.items] } });
+    });
+    await open(fixture.base + "/p/" + projectId + "/work");
+    const listRow = page.locator(`[data-task-row="${opinionTask.id}"]`);
+    await listRow.getByText("轮到你给意见", { exact: true }).waitFor();
+    await listRow.getByRole("link", { name: /打开任务/ }).click();
+    await page.unroute(index);
+    await page.unroute(list);
     const section = page.getByRole("region", { name: "这次要你决定什么" });
     const field = section.getByRole("textbox", { name: "给意见" });
     const submit = section.getByRole("button", { name: "提交意见" });
