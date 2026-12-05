@@ -36,28 +36,39 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
   await page.goto(`${fixture.base}/p/${projectId}/work`);
   await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
   const rail = page.locator("[data-task-rail]");
-  await rail.locator("li[data-task-id]").first().waitFor();
+  const expectedIds = [tasks.t1, tasks.t2, tasks.t3, tasks.t4, tasks.t5, tasks.t6, tasks.t8].map(task => task.id).sort();
+  const pendingGroup = /^来源与状态待核对 · /;
 
-  // Row size and padding (design drawing WorkE's `.task`): icon/title padding 9/10, icon top-aligned with the
-  // title's own first line (not the field default's py-2 px-3, items-center: 8/12, icon centred on the whole row).
-  // Height follows the drawing's own two rows (66 with a chip in the second line, 58 with only plain text there —
-  // not a uniform 62), so the gap to the next row's top varies with the row's own height.
-  const railBoxes = await rail.locator("li[data-task-id]").evaluateAll(lis => lis.map(li => {
-    const node = li.querySelector("a, button, div")!;
-    const r = node.getBoundingClientRect(); const s = getComputedStyle(node);
-    const title = li.querySelector("[data-row-title]")!.getBoundingClientRect();
-    const icon = li.querySelector("[data-row-glyph]")!.getBoundingClientRect();
-    return { top: r.top, height: Math.round(r.height), paddingTop: s.paddingTop, paddingLeft: s.paddingLeft,
-      hasChip: !!li.querySelector("[data-row-chip]"), titleTop: Math.round(title.top), iconTop: Math.round(icon.top) };
-  }));
-  assert.ok(railBoxes.length >= 2, "more than one rail row to measure the gap between");
-  assert.ok(railBoxes.some(box => box.hasChip) && railBoxes.some(box => !box.hasChip), "both kinds of row (with and without a chip in the second line) are on screen to compare");
-  for (const box of railBoxes) {
-    assert.equal(box.height, box.hasChip ? 66 : 58, `a rail row ${box.hasChip ? "with" : "without"} a chip is ${box.hasChip ? 66 : 58}px (the drawing's own number), not the field default's uniform 62`);
-    assert.deepEqual([box.paddingTop, box.paddingLeft], ["9px", "10px"], "9/10 padding, not the field default's 8/12");
-    assert.equal(box.iconTop, box.titleTop, "the icon is top-aligned with the title's own first line, not centred on the whole row");
-  }
-  for (let i = 1; i < railBoxes.length; i++) assert.equal(Math.round(railBoxes[i]!.top - railBoxes[i - 1]!.top), railBoxes[i - 1]!.height + 2, "row to row: the previous row's own height plus the rail's 2px gap");
+  const checkRailLayout = async (target: typeof page) => {
+    const targetRail = target.locator("[data-task-rail]");
+    await targetRail.getByRole("list", { name: "业务工作", exact: true }).waitFor();
+    await targetRail.getByRole("heading", { name: pendingGroup }).waitFor({ state: "hidden" });
+
+    // Resolve the current rows and measure them in the same browser call. A work-status response can move a
+    // task to a different group and detach its previous row even though the task ID is still present.
+    // Row size and padding (design drawing WorkE's `.task`): icon/title padding 9/10, icon top-aligned with the
+    // title's own first line (not the field default's py-2 px-3, items-center: 8/12, icon centred on the whole row).
+    // Height follows the drawing's own two rows (66 with a chip in the second line, 58 with only plain text there —
+    // not a uniform 62), so the gap to the next row's top varies with the row's own height.
+    const railBoxes = await target.evaluate(() => Array.from(
+      document.querySelectorAll<HTMLElement>("[data-task-rail] li[data-task-id]"), li => {
+        const node = li.querySelector("a, button, div")!;
+        const r = node.getBoundingClientRect(); const s = getComputedStyle(node);
+        const title = li.querySelector("[data-row-title]")!.getBoundingClientRect();
+        const icon = li.querySelector("[data-row-glyph]")!.getBoundingClientRect();
+        return { id: li.dataset.taskId, top: r.top, height: Math.round(r.height), paddingTop: s.paddingTop, paddingLeft: s.paddingLeft,
+          hasChip: !!li.querySelector("[data-row-chip]"), titleTop: Math.round(title.top), iconTop: Math.round(icon.top) };
+      }));
+    assert.deepEqual(railBoxes.map(box => box.id).sort(), expectedIds, "measure every expected task in the current rail");
+    assert.ok(railBoxes.some(box => box.hasChip) && railBoxes.some(box => !box.hasChip), "both kinds of row (with and without a chip in the second line) are on screen to compare");
+    for (const box of railBoxes) {
+      assert.equal(box.height, box.hasChip ? 66 : 58, `a rail row ${box.hasChip ? "with" : "without"} a chip is ${box.hasChip ? 66 : 58}px (the drawing's own number), not the field default's uniform 62`);
+      assert.deepEqual([box.paddingTop, box.paddingLeft], ["9px", "10px"], "9/10 padding, not the field default's 8/12");
+      assert.equal(box.iconTop, box.titleTop, "the icon is top-aligned with the title's own first line, not centred on the whole row");
+    }
+    for (let i = 1; i < railBoxes.length; i++) assert.equal(Math.round(railBoxes[i]!.top - railBoxes[i - 1]!.top), railBoxes[i - 1]!.height + 2, "row to row: the previous row's own height plus the rail's 2px gap");
+  };
+  await checkRailLayout(page);
 
   // A row not currently open keeps the secondary colour (TX2), full colour only for the one open (design drawing WorkE).
   const unselectedTitle = rail.locator(`li[data-task-id]:not(:has(a[aria-current=page])) [data-row-title]`).first();
@@ -72,6 +83,35 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
   assert.equal(await routineRow.getAttribute("title"), "运行中", "and its label is the plain state, not padded with 例行");
   await rail.locator(`li[data-task-id="${tasks.t8.id}"] [data-row-outside]`).filter({ hasText: "例行" }).waitFor();
   await page.unroute(new RegExp(`/api/projects/${projectId}/work-management/index`));
+
+  await t.test("the same seven tasks are measured after a delayed work-status response regroups them", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
+    const delayed = await context.newPage();
+    const release = Promise.withResolvers<void>();
+    try {
+      await delayed.route(`**/api/projects/${projectId}/orchestration/work-status?*`, async route => {
+        const response = await route.fetch();
+        await release.promise;
+        await route.fulfill({ response });
+      });
+      await delayed.goto(`${fixture.base}/p/${projectId}/work`);
+      await delayed.getByLabel("访问令牌").fill(token);
+      await delayed.getByRole("button", { name: "进入", exact: true }).click();
+      await delayed.locator("[data-task-rail]").getByRole("heading", {
+        name: `来源与状态待核对 · ${expectedIds.length}`, exact: true,
+      }).waitFor();
+      const pendingIds = await delayed.evaluate(() => Array.from(
+        document.querySelectorAll<HTMLElement>("[data-task-rail] li[data-task-id]"), row => row.dataset.taskId,
+      ).sort());
+      assert.deepEqual(pendingIds, expectedIds, "the held response leaves the same tasks in the pending group");
+
+      release.resolve();
+      await checkRailLayout(delayed);
+    } finally {
+      release.resolve();
+      await context.close();
+    }
+  });
 
   // awaiting_assignment (待接手) draws its icon as a circle too (a phaseGlyph override, not the generic idle tone) —
   // the rule must tell this apart from 待办/可开始 by the status itself, not by the shape its icon happens to share.
