@@ -63,7 +63,9 @@ jobs:
   # runner's own Chrome is used so no browser is downloaded. EVOLOOP_BROWSER_TEST_REQUIRED turns a missing module into a failure.
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Healthy runs have reached 10 minutes including setup. The runner in
+    # test:browser also bounds individual tests and test files.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
