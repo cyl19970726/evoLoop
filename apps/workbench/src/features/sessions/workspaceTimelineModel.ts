@@ -1,4 +1,4 @@
-import type { WorkspaceEntry, WorkspaceMessage, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { WorkspaceEntry, WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 
 /** Exact source identity survives sender enrichment; never infer it from text or time. */
 export const workspaceEntryKey = (entry: WorkspaceEntry): string => entry.turnId && entry.nativeItemId
@@ -121,6 +121,7 @@ export function workspaceReadingOrder(entries: WorkspaceEntry[], pending: Worksp
 }
 
 export type WorkspaceReadingGroup = { kind: "entry"; entry: WorkspaceEntry } | { kind: "tools"; id: string; entries: Extract<WorkspaceEntry, { kind: "tool" }>[] }
+  | { kind: "images"; id: string; entries: WorkspaceRecord[] }
   | { kind: "reasoning"; id: string; turnId: string | null; entries: Extract<WorkspaceEntry, { kind: "reasoning" }>[] };
 /**
  * Reading groups in record order. A Turn's reasoning entries fold into one group at the place of its first entry and
@@ -129,7 +130,17 @@ export type WorkspaceReadingGroup = { kind: "entry"; entry: WorkspaceEntry } | {
 export function workspaceReadingGroups(entries: WorkspaceEntry[]): WorkspaceReadingGroup[] {
   const groups: WorkspaceReadingGroup[] = [];
   const reasoning = new Map<string, Extract<WorkspaceReadingGroup, { kind: "reasoning" }>>();
+  let images: Extract<WorkspaceReadingGroup, { kind: "images" }> | null = null;
   for (const entry of entries) {
+    if (entry.kind === "notice" && entry.nativeKind === "imageView") {
+      if (images && entry.turnId !== null && images.entries[0]!.turnId === entry.turnId) images.entries.push(entry);
+      else {
+        images = { kind: "images", id: entry.id, entries: [entry] };
+        groups.push(images);
+      }
+      continue;
+    }
+    images = null;
     if (entry.kind === "reasoning") {
       const existing = entry.turnId !== null ? reasoning.get(entry.turnId) : undefined;
       if (existing) { existing.entries.push(entry); continue; }

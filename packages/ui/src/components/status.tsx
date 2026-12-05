@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cn } from "../lib/cn";
 import { Icon, type IconName } from "./icon";
+import { toneColor, type Tone } from "../lib/tone";
 
 /** The status table in docs/frontend/foundations.md. Business states map onto these tones in the workbench's shared layer. */
 export type StatusTone = "progress" | "done" | "waiting" | "blocked" | "idle" | "unknown" | "history";
@@ -22,18 +23,21 @@ const tones: Record<StatusTone, { iconClass: string; icon?: IconName; spin?: boo
 
 export interface StatusTagProps extends React.HTMLAttributes<HTMLSpanElement> {
   tone: StatusTone;
+  /** A page can choose a different hue for the existing mark. */
+  indicatorTone?: Tone | undefined;
   /** Two to four characters, for example 待验收. Colour never carries the meaning alone. */
   label: string;
   /** Optional second part, for example the reason after 受阻. */
   detail?: string | undefined;
 }
 
-export function StatusTag({ tone, label, detail, className, ...props }: StatusTagProps) {
+export function StatusTag({ tone, indicatorTone, label, detail, className, ...props }: StatusTagProps) {
   const { iconClass, icon, spin, hollow } = tones[tone];
+  const color = indicatorTone ? { color: toneColor(indicatorTone) } : undefined;
   return (
     <span className={cn("inline-flex max-w-full items-center gap-1 py-0.5 text-caption font-medium leading-(--leading-body) text-text-secondary", className)} data-tone={tone} {...props}>
-      {icon && <Icon name={icon} size={12} strokeWidth={2.4} spin={spin} className={iconClass} />}
-      {hollow && <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full border border-current", iconClass)} />}
+      {icon && <Icon name={icon} size={12} strokeWidth={2.4} spin={spin} className={iconClass} style={color} />}
+      {hollow && <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full border border-current", iconClass)} style={color} />}
       <span className="truncate">{detail ? `${label} · ${detail}` : label}</span>
     </span>
   );

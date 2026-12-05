@@ -17,6 +17,7 @@ let turnStarts = 0;
 let observedResumes = 0;
 let writerConflicts = 0;
 let lastTurnModel = null;
+let lastTurnSummary = null;
 let threadName = null;
 let modelListReads = 0;
 let selectedModel = mode==='model-effort-active'?'new-model':'old-model';
@@ -317,7 +318,7 @@ for await (const line of lines) {
     const networkFailure=mode.startsWith('full-network-')&&turnStarts===0;
     const nativeThread={...thread,...(mode.startsWith('name-sync')?{name:threadName}:{}),...(mode.startsWith('full-')||mode.startsWith('zero-turn')||mode==='full-sequence'||mode==='resume-writer-conflict'?{model:mode==='zero-turn-not-loaded'?null:mode==='full-network-model-mismatch'?'other-model':mode==='full-network-model-missing'||unloaded?null:'gpt-6-sol'}:{}),status:{type:mode==='zero-turn-not-loaded'&&turnStarts===0?'notLoaded':networkFailure?(mode==='full-network-active'?'active':mode==='full-network-unknown-status'?'unknown':'systemError'):unloaded?'notLoaded':mode==='full-active'?'active':'idle',activeFlags:[]}};
     send({ id, result: { thread: mode === "changed-session" ? { ...nativeThread, sessionId: "different-session" } : nativeThread,
-      observedTurnStarts:turnStarts,observedResumes,lastTurnModel,
+      observedTurnStarts:turnStarts,observedResumes,lastTurnModel,lastTurnSummary,
       ...(observedEnvironment ? { observedEnvironment } : {}) } });
     if(mode==='connector-host-shell'&&method==='thread/read'){
       send({id:toolId,method:'item/tool/call',params:{threadId:thread.id,turnId:'turn-1',callId:'shell-1',tool:'shell',arguments:{command:'echo unsafe'}}});
@@ -390,6 +391,7 @@ for await (const line of lines) {
   }
   if (method === "turn/interrupt") { send({ id, result: {} }); send({ method: "turn/completed", params: { threadId: thread.id, turn: { id: params.turnId, status: "interrupted" } } }); continue; }
   if (method === "turn/start") {
+    lastTurnSummary = params.summary ?? null;
     turnStarts++;
     if(unloaded){send({id,error:{code:-32000,message:'ThreadNotLoaded'}});continue;}
     if(mode.startsWith('model-effort')&&(params.model!=='new-model'||params.effort!=='max')){

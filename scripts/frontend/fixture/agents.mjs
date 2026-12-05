@@ -97,10 +97,15 @@ const rowAgents = () => [
   rowAgent(11, { title: "十六个字的显示名称用来测截断否十六个字的显示名称用来测截断否", fields: {} }),
 ];
 export const directory = (search = "", membership = "current") => {
-  const all = [...order.map(observedSession), ...(process.env.FIXTURE_ROWS ? rowAgents() : [])]
-    .filter(item => item.title.includes(search) && item.membership === membership);
-  const count = m => [...order.map(observedSession), ...(process.env.FIXTURE_ROWS ? rowAgents() : [])].filter(item => item.membership === m).length;
-  return { items: all, nextCursor: null, observationCursor: "12", metadata,
+  // The Leader duty still exists in these scenes. Its directory can be complete and vacant, or a partial read.
+  const scenario = process.env.FIXTURE_LEADER_DIRECTORY;
+  const names = scenario === "vacant" || scenario === "partial" ? order.filter(name => name !== "lead") : order;
+  const all = [...names.map(observedSession), ...(process.env.FIXTURE_ROWS ? rowAgents() : [])];
+  const count = m => all.filter(item => item.membership === m).length;
+  const observed = scenario === "partial" && membership === "current"
+    ? { ...metadata, partial: true, limitations: ["演示目录只读到部分智能体"] } : metadata;
+  return { items: all.filter(item => item.title.includes(search) && item.membership === membership),
+    nextCursor: null, observationCursor: "12", metadata: observed,
     totals: { current: count("current"), historical: count("historical"), unclassified: 0 },
     attention: { unansweredQuestions: 1, pendingMessages: 2, pendingAcceptance: 1, unclassifiedSessions: 0 } };
 };
@@ -145,8 +150,15 @@ export function snapshot(name) {
 const at = minutes => ago(minutes);
 // The whole of the reply the source cut inside a code block (Task b2daa3b1): the item read returns it, so 读取完整回复 can expand it.
 const fullLongReply = `## 逐项结果\n\n第一段说明，已经完整。\n\n第二段说明，也完整。\n\n| 项 | 结果 |\n| --- | --- |\n| 表格第一行 | 通过 |\n| 表格第二行 | 通过 |\n\n\`\`\`js\nconst a = 1;\n\nconst b = 2;\nconst c = compute(a, b);\nconsole.log(c);\n\`\`\`\n\n${Array.from({ length: 8 }, (_, index) => `后续第 ${index + 1} 段说明，在被截断的位置之后。`).join("\n\n")}\n`;
+const stepsScenario = name => name === "dev" && ["1", "reader"].includes(process.env.FIXTURE_TIMELINE_STEPS);
+export const restrictedStepFixture = name => stepsScenario(name) && process.env.FIXTURE_TIMELINE_STEPS === "reader";
+const longCommandPreview = "evoloop work list --project DEMO --membership current --search example-with-a-long-argument --limit 30";
 export const timelineItem = (name, turnId, itemId) => {
   const item = timeline(name).entries.find(entry => entry.nativeItemId === itemId && entry.turnId === turnId);
+  if (item?.id === "steps-command" && !restrictedStepFixture(name)) {
+    const output = `输出开头\n${"a".repeat(2100)}\n输出中段证据\n${"b".repeat(1200)}\n输出结尾`;
+    return { ...item, detail: { input: `/bin/zsh -lc '${longCommandPreview}'`, output, error: null, resources: [] } };
+  }
   return item?.id === "answer-long" ? { ...item, body: fullLongReply, truncated: false } : item ?? null;
 };
 const message = (key, body, minutes, extra = {}) => ({ id: `message:${key}`, kind: "message", role: "input", phase: "unknown", body, clientId: key,
@@ -160,7 +172,45 @@ const tool = (key, name, summary, minutes, turnId, state = "completed") => ({ id
   nativeKind: "commandExecution", author: { kind: "native", id: null, label: "原生工具" }, origin: null, occurredAt: at(minutes),
   observedAt: at(minutes), freshness: "persisted", truncated: false, durationMs: 4200, exitCode: state === "failed" ? 1 : 0, detailAvailable: false, detailReason: null });
 
+function stepsTimeline(name) {
+  const turnId = "steps-fixture-turn";
+  const permitted = !restrictedStepFixture(name);
+  const record = (id, nativeKind, fields = {}) => ({ id, kind: "notice", turnId, nativeItemId: id, nativeKind,
+    author: { kind: "native", id: null, label: "原生记录" }, origin: null, occurredAt: at(3), observedAt: at(3),
+    freshness: "persisted", truncated: false, state: "completed", label: "Image", body: "", ...fields });
+  const image = (id, imageName) => record(id, "imageView", permitted ? { imageName } : {});
+  const reasoning = (id, body, unavailableReason = null) => record(id, "reasoning",
+    { kind: "reasoning", readable: body.length > 0, source: body ? "summary" : "none", body, unavailableReason });
+  const step = (id, nativeKind, title, preview, extra = {}) => ({
+    ...tool(id, title, title, 3, turnId), nativeKind, durationMs: 0, ...(permitted && preview ? { preview } : {}), ...extra,
+  });
+  const entries = [
+    ...Array.from({ length: 18 }, (_, index) => step(`steps-earlier-${index}`, "commandExecution", "Command", "npm run test:unit")),
+    step("steps-command", "commandExecution", "Command", longCommandPreview, { detailAvailable: permitted, state: "failed", exitCode: 7 }),
+    step("steps-change", "fileChange", "File change", "3 个文件 · App.tsx、SessionTimeline.tsx", {
+      durationMs: 1500, summary: "Changed src/App.tsx, src/SessionTimeline.tsx, src/LegacyOnly.ts",
+    }),
+    step("steps-tool", "mcpToolCall", "fixture/lookup", "fixture/lookup"),
+    reasoning("steps-reasoning-body", "**核对输入与输出**\n\n这里是来源提供的推理摘要。"),
+    reasoning("steps-reasoning-title", "**只返回标题**"),
+    reasoning("steps-reasoning-unavailable", "", "来源未提供可读摘要。"),
+    ...Array.from({ length: 5 }, (_, index) => image(`steps-image-${index}`, `fixture-compare-${index + 1}.png`)),
+    record("steps-wait", "sleep", { label: "Wait" }),
+    image("steps-image-alone", "fixture-single.png"),
+    record("steps-generation", "imageGeneration", { label: "Image generation" }),
+    record("steps-compaction", "contextCompaction", { label: "Context compacted" }),
+    assistant("steps-answer", "完成了这轮步骤预览演示。", 2, turnId),
+  ];
+  return { sessionKey: agentKey(name), sessionTitle: agents[name].title, entries, pending: [],
+    turns: [{ id: turnId, state: "completed", startedAt: at(4), completedAt: at(2), origin: null,
+      usage: { reasoningOutputTokens: 106, outputTokens: 4369, source: "codex-token-usage", complete: true } }],
+    nextCursor: null, messagesCursor: null, observedAt: at(1), partial: false, limitations: [], unsupportedKinds: [],
+    live: { cursor: "3", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null },
+    capabilities: { history: true, live: true, originalToolDetail: permitted, reason: null } };
+}
+
 export function timeline(name) {
+  if (stepsScenario(name)) return stepsTimeline(name);
   const key = agentKey(name);
   // FIXTURE_ROUND_SOURCES=1: one Run round per source, for the screenshots of the five labels and the unread one.
   const sourceRounds = Object.keys(dispatches).flatMap((variant, index) => {

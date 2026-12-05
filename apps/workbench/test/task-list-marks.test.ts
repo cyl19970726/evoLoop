@@ -92,8 +92,8 @@ test("the milestone filter lists the main table's milestones, nearest date first
 test("a row's glyph has a shape for every state; a sort says its key beside the chip and the default says nothing", () => {
   assert.equal(rowGlyph("progress").icon, "progress");
   assert.equal(rowGlyph("waiting", "awaiting_acceptance").icon, "shield-check");
-  assert.equal(rowGlyph("waiting", "awaiting_acceptance").className, "text-[var(--role-teal)]", "waiting for an acceptance is the drawing's teal shield");
-  assert.equal(rowGlyph("waiting", "awaiting_delivery").className, "text-warning", "the other waits keep the amber of waiting");
+  assert.equal(rowGlyph("waiting", "awaiting_acceptance").color, "var(--role-teal)", "waiting for an acceptance is the drawing's teal shield");
+  assert.equal(rowGlyph("waiting", "awaiting_delivery").color, "var(--idle)", "the delivery wait keeps the drawing’s idle grey");
   // Phases that share the waiting colour differ in shape, so a glance down the rail tells them apart.
   assert.equal(rowGlyph("waiting", "awaiting_delivery").icon, "box");
   assert.equal(rowGlyph("waiting", "awaiting_close").icon, "check");

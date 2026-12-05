@@ -159,6 +159,7 @@ function CardRow({ step }: { step: ToolStep }) {
   const words = step.verb ?? step.text;
   const quiet = !step.detail;
   const stateMeta = visual.state === "unknown" || visual.state === "stale";
+  const quietMeta = quiet && !stateMeta && !failed;
   return (
     <li {...rowProps} className={cn("group/step flex min-w-0 flex-col border-t border-border first:border-t-0", className)}>
       <div className="flex min-h-[42px] min-w-0 items-center gap-2.5 px-3 py-1.5">
@@ -169,7 +170,7 @@ function CardRow({ step }: { step: ToolStep }) {
             running ? "font-semibold text-foreground" : failed ? "text-destructive" : "text-text-secondary")} title={step.target ? undefined : words}>{words}</span>
           {step.target && <span data-step-target="" className="min-w-0 truncate font-mono text-caption text-foreground" title={step.target}>{step.target}</span>}
         </span>
-        {step.meta && <span data-step-meta={quiet && !stateMeta ? "quiet" : ""} className={cn("shrink-0 text-caption tabular-nums", stateMeta ? "text-warning" : "text-muted-foreground", quiet && !stateMeta && quietStep)}>{step.meta}</span>}
+        {step.meta && <span data-step-meta={quietMeta ? "quiet" : ""} className={cn("shrink-0 text-caption tabular-nums", stateMeta ? "text-warning" : "text-muted-foreground", quietMeta && quietStep)}>{step.meta}</span>}
         {step.action && <span data-step-action={quiet ? "quiet" : ""} className={cn("flex shrink-0", quiet && quietStep)}>{step.action}</span>}
         <span aria-hidden="true" data-step-state={visual.state} className={cn("flex shrink-0", visual.state === "completed" ? "text-idle" : visual.tone)}>
           <Icon name={markIcon[visual.icon]} size={16} spin={running} />

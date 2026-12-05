@@ -58,7 +58,7 @@ export function emptyListText(list: TaskListRead, view: TaskListView): { title: 
   return { title: "还没有任务", reason: "可以创建一项有明确正文与验收条件的工作，或请智能体登记。" };
 }
 
-export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, milestones, duties, actorId }: {
+export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, milestones, duties, actorId, canRespond }: {
   list: TaskListRead; view: TaskListView; onView(next: Partial<TaskListView>): void;
   selectedId: string | null; linkFor(taskId: string): string;
   /** The milestone the list is narrowed to (`?milestone=`), named: the filter shows it even where the projection does not list it. */
@@ -68,6 +68,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
   /** The project's duties, for the duty's name and colour on each row. */
   duties: Duties;
   actorId: string;
+  canRespond: boolean;
 }) {
   const listRef = React.useRef<HTMLDivElement>(null);
   // The search field and the state / kind / sort selects are asked for from the tools row. One that holds a value other than the default is shown
@@ -106,7 +107,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
     const phase = projection && projection.taskId === task.id && projection.version === task.version ? projection.phase : null;
     const status = rowStatus(task.state, phase);
     const glyph = rowGlyph(status.tone, phase);
-    const mark = rowMark(task, current, actorId, milestones.dueOf);
+    const mark = rowMark(task, current, actorId, milestones.dueOf, canRespond);
     // A daily schedule's task reads as 例行 (the mark's own text says so); the drawing gives it a cycle glyph instead of
     // its state's (WorkE), but only when there is no more specific state to say (idle: 待办, 可开始— the only two
     // statuses with no shape of their own). A status with its own shape keeps it, by the status itself, not by
@@ -131,10 +132,11 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
       {/* 9/10 padding, top-aligned (design drawing WorkE's `.task`): the field default (ListRow's own py-2 px-3,
           items-center) is 8/12, the icon centred on the whole row instead of the title's own first line. */}
       <ListRow href={linkFor(task.id)} selected={selected} className={cn("rounded-row items-start px-[10px] py-[9px]", hasChip && "min-h-[66px]")} title={<span title={title} data-row-title="" className={cn(!selected && "text-text-secondary")}>{title}</span>}
-        leading={<span title={glyphLabel} data-row-glyph={glyphIcon} className={cn("mt-0.5 flex", glyph.className)}><Icon name={glyphIcon} size={16} strokeWidth={2.4} label={glyphLabel} /></span>}
+        leading={<span title={glyphLabel} data-row-glyph={glyphIcon} className={cn("mt-0.5 flex", glyph.className)} style={{ color: glyph.color }}><Icon name={glyphIcon} size={16} strokeWidth={2.4} label={glyphLabel} /></span>}
         meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
-          {mark?.kind === "attention" && <Chip tone={mark.text === "等你验收" ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
+          {mark?.kind === "attention" && <Chip tone={(mark.text === "等你验收" || mark.text === "轮到你给意见" || mark.text === "轮到你验收") ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
           {mark?.kind === "due" && <Chip tone={dutyTone} title={`${mark.name}，到期日 ${mark.title}`} data-row-chip="due"><span className="font-numeric tabular-nums">{mark.text}</span></Chip>}
+          {mark?.kind === "reader" && <span className="min-w-0 truncate" data-row-current="">{mark.text}</span>}
           {mark?.kind === "outside" && <span className="shrink-0" data-row-outside="">{mark.text}</span>}
           {duty && <span className="min-w-0 truncate" data-row-duty="">{duty}</span>}
           {key && <span className="min-w-0 shrink truncate" data-row-sort="">{key}</span>}

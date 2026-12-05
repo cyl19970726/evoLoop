@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readdir, readlink, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
@@ -532,4 +533,82 @@ test("K2. the skill sync workspaces are config: absolute, outside the repository
   assert.deepEqual(loadConfig(JSON.stringify({ ...ok, skillSync: { workspaces: ["/srv/ws/one"], sessions: { cli: "/srv/bin/evoloop", project: "P" } } }), "/etc/release.json").skillSync.sessions, { cli: "/srv/bin/evoloop", project: "P" });
   assert.throws(() => loadConfig(JSON.stringify({ ...ok, skillSync: { workspaces: ["/srv/ws/one"], sessions: { cli: "evoloop", project: "P" } } }), "/etc/release.json"), /skillSync\.sessions/);
   assert.throws(() => loadConfig(JSON.stringify({ ...ok, skillSync: { workspaces: [join(repoRoot, "apps")] } }), "/etc/release.json"), /outside the repository/);
+});
+
+test("K3. dry run, stopped-window sync, read-only post-check and rollback on temporary workspaces", async t => {
+  const root = await fresh();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.com", ...args], { encoding: "utf8" }).trim();
+  const head = dir => git(dir, "rev-parse", "HEAD");
+  const previous = join(root, "rel", "old"), source = join(root, "rel", "next");
+  const clean = join(root, "clean"), edited = join(root, "edited"), file = ".agents/skills/example/SKILL.md";
+  await mkdir(join(previous, ".agents/skills/example"), { recursive: true });
+  git(previous, "init", "-qb", "main");
+  await writeFile(join(previous, file), "old");
+  git(previous, "add", "."); git(previous, "commit", "-qm", "old");
+  for (const dest of [source, clean, edited]) git(root, "clone", "-q", previous, dest);
+  await writeFile(join(source, file), "new"); git(source, "commit", "-qam", "new");
+  git(clean, "fetch", "-q", source, "main");
+  await writeFile(join(edited, file), "local");
+  const old = head(previous), next = head(source);
+  const config = { ...base(root), skillSync: { workspaces: [clean, edited], lister: async () => [] } };
+  const id = "next", lines = [];
+  const options = { id, ref: next, config, env: ENV, log: line => lines.push(line) };
+  await run({ ...options, runner: () => assert.fail("dry run executed a hook") });
+  const plan = lines.map(line => line.split(":")[0]);
+  order(plan, "PLAN stop", "PLAN skill-sync"); order(plan, "PLAN skill-sync", "PLAN start");
+  order(plan, "PLAN post-check", "PLAN skill-verify");
+  assert.equal(head(clean), old);
+  const { runner: simulate } = sim();
+  let changeAfterCheck = false;
+  const atHooks = [];
+  const runner = async (argv, options) => {
+    if (argv[0] === "git" && argv.includes("rev-parse")) return argv[2] === previous ? old : next;
+    if (["wait", "stop", "start", "check"].includes(argv[0])) atHooks.push([argv[0], head(clean)]);
+    if (argv[0] === "check" && changeAfterCheck) git(clean, "checkout", "-q", "--detach", old);
+    return simulate(argv, options);
+  };
+  await run({ ...options, execute: true, runner });
+  assert.deepEqual(atHooks, [["wait", old], ["stop", old], ["start", next], ["check", next]]);
+  const { skillSync, skillVerification } = (await stateOf(root, id)).acceptance;
+  assert.ok(skillSync.stoppedWindow.waitIdleCompletedAt && skillSync.stoppedWindow.stopCompletedAt);
+  assert.deepEqual(skillSync.workspaces.map(row => [row.from, row.to, row.result]), [[old, next, "updated"], [old, old, "unsynced"]]);
+  assert.match(skillSync.workspaces[1].reason, /技能目录有本地改动/);
+  assert.equal(await readFile(join(edited, file), "utf8"), "local");
+  assert.deepEqual(skillVerification.workspaces.map(row => row.differentFiles), [[], ["example/SKILL.md"]]);
+
+  // A clean, idle checkout drifts during the post-check hook. A second sync could move it.
+  changeAfterCheck = true;
+  await run({ ...options, execute: true, only: ["post-check"], runner });
+  assert.equal(head(clean), old, "post-check must leave a clean but divergent checkout alone");
+  assert.deepEqual((await stateOf(root, id)).acceptance.skillVerification.workspaces[0].differentFiles, ["example/SKILL.md"]);
+  changeAfterCheck = false;
+  await run({ ...options, execute: true, only: ["stop"], runner });
+  assert.equal(head(clean), old, "an earlier drain in the record cannot authorize this partial run");
+  assert.match((await stateOf(root, id)).acceptance.skillSync.error, /wait-idle/);
+
+  git(clean, "checkout", "-q", "main");
+  atHooks.length = 0;
+  await rollback({ ...options, execute: true, runner });
+  assert.deepEqual(atHooks, [["wait", next], ["stop", next], ["start", old], ["check", old]]);
+  const back = (await stateOf(root, id)).rollbacks.at(-1);
+  assert.equal(back.skillSync.commit, old);
+  assert.deepEqual(back.skillSync.workspaces.map(row => [row.from, row.to]), [[next, old], [old, old]]);
+  assert.equal(git(clean, "rev-parse", "main"), next, "rollback preserves the base branch");
+  assert.deepEqual(back.skillVerification.workspaces[0].differentFiles, []);
+  assert.equal(await readFile(join(edited, file), "utf8"), "local");
+
+  // When a post-check fails after start, recovery needs a fresh drain before restoring workspaces.
+  atHooks.length = 0;
+  let failOnce = true;
+  await assert.rejects(run({ ...options, execute: true, runner: async (argv, opts) => {
+    const out = await runner(argv, opts);
+    if (argv[0] === "check" && failOnce) { failOnce = false; throw new Error("rehearsal post-check failed"); }
+    return out;
+  } }), /rehearsal post-check failed/);
+  const { recovery } = await stateOf(root, id);
+  assert.equal(recovery.result, "restored");
+  assert.deepEqual(atHooks.slice(-4), [["wait", next], ["stop", next], ["start", old], ["check", old]]);
+  assert.equal(recovery.skillSync.commit, old);
+  assert.deepEqual(recovery.skillVerification.workspaces[0].differentFiles, []);
 });

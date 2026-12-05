@@ -35,6 +35,7 @@ test("the agent page draws the activity card, the composer card, one header band
   const running = (page: Browserless) => page.route(/\/session-work\/[^/]+\/timeline(\?|$)/, async (route: Browserless) => {
     const response = await route.fetch();
     const body = await response.json();
+    body.capabilities.originalToolDetail = true;
     body.entries.push(tool("tool-r1", "Read file", "Read file docs/frontend/core-layout-design.md", "completed", "persisted", "commandExecution"),
       tool("tool-r2", "File change", "Changed apps/workbench/src/app/shell/spaces.ts", "running", "live", "fileChange"));
     body.turns = [...body.turns, { id: "turn-3", state: "running", startedAt: stamp(5), completedAt: null, origin: null }];
