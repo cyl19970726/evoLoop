@@ -303,9 +303,10 @@ function ContextRail(props: AppShellProps & { space: Space | null; sessionState:
   // 今天 has one page and no sections: its rail lists 今天 and the briefs by day.
   const scrolls = cn("flex-1", !inDrawer && "min-h-0 overflow-y-auto");
   const selectedSession = route.session ? route.session.includes(":") ? route.session : `owned:${route.session}` : undefined;
-  // On the wide frame the object list scrolls inside the rail; in the drawer the whole drawer scrolls.
+  // On the wide frame the object list scrolls inside the rail. In the drawer the rail fills the room below the close row
+  // and keeps its content height when the whole drawer needs to scroll.
   // As drawn: 16px down, 8px in from the outer rail, 12px from the panel and the foot (audit 〇-7).
-  return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pl-2 pr-3 pt-4", inDrawer ? "min-h-full pl-3" : "h-full pb-3")}>
+  return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pl-2 pr-3 pt-4", inDrawer ? "grow shrink-0 pl-3" : "h-full pb-3")}>
     {/* The switcher, then (on 今天) the 跳到 box, 8px apart and 8px above what follows (the drawings' rail gap). */}
     <div data-ui="" className="mb-1.5 flex flex-col gap-2">
       <ProjectSwitcher title={props.projectTitle} onNavigate={props.onNavigate} />
