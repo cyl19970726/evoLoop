@@ -3,7 +3,7 @@
 // (true = 1024) opens the right column as a drawer first, with the button `drawerButton` (default 展开右栏). `before` runs before the page loads (e.g. a failing read),
 // `prepare` after it is ready. Names are the file names under docs/assets/frontend-pages/ and stay fixed.
 import { actorId, agentKey, ago, id, projectId, roles } from "./fixture/common.mjs";
-import { docs, nowTasks, stages, tasks, workIndex } from "./fixture/work.mjs";
+import { docs, formalAcceptanceTask, nowTasks, opinionTask, stages, tasks, workIndex } from "./fixture/work.mjs";
 import { evaluations, knowledge, schedules, timedFocus } from "./fixture/spaces.mjs";
 
 const p = path => `/p/${projectId}/${path}`;
@@ -39,9 +39,18 @@ const briefSettled = page => page.locator("[data-brief-outline] [data-brief-row]
 const milestonesReady = page => page.locator("[data-overview-stages] [data-milestone-row]").first().waitFor();
 
 export const scenes = [
+  ...["light", "dark"].map(theme => ({
+    name: `task-opinion-${theme}`, theme, path: p(`tasks/${opinionTask.id}`), prepare: restPointer,
+    ready: both(heading("你希望哪一项改为专人负责，为什么？", 2), text("轮到你给意见")),
+  })),
+  { name: "task-human-acceptance", path: p(`tasks/${formalAcceptanceTask.id}`), prepare: restPointer,
+    ready: both(heading(formalAcceptanceTask.title, 1), heading("轮到你验收", 2)) },
   // Entry: login and the project list; the pages behind the account menu: 项目设置, 结果未知的操作, 仓库规范.
   { name: "login", path: "/", login: false, widths: plainThree, ready: heading("进入项目工作台") },
   { name: "projects", path: "/", widths: plainThree, ready: both(heading("你的项目"), text("对外说明整理")) },
+  { name: "project-not-built", path: p("work"), widths: [1440, 390], prepare: restPointer,
+    before: page => page.route(`**/api/projects/${projectId}`, route => route.fulfill({ status: 404, json: { message: "Project not found" } })),
+    ready: text("项目尚未建立") },
   { name: "settings", path: p("settings"), widths: plainThree, prepare: restPointer,
     ready: both(heading("项目设置"), text("zhang-reviewer"), page => page.getByText("正在读取；下面先显示").waitFor({ state: "detached" })) },
   // The receipt names the task its operation was about; the page reads the task's name and links there.

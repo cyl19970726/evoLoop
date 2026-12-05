@@ -37,10 +37,10 @@ test("agent rows are one line, say what now in the hint and to a screen reader; 
     const nav = page.locator(width === 390 ? ".mobile-navigation .session-navigation" : "aside[aria-label=项目导航] .session-navigation");
     const row = (name: string, nth = 0) => nav.locator(".session-nav-item").filter({ has: page.locator(".session-nav-name", { hasText: name }) }).nth(nth);
     await row("长标题执行者").waitFor();
-    // The sentence: read with the name (a visually hidden part of the link) and shown as the row's hover hint; nothing about provider, model or identifier.
+    // The sentence is read with the link name and shown as the avatar's hover hint.
     const sentence = async (name: string, nth = 0) => {
       const said = (await row(name, nth).locator("[data-nav-status]").textContent())!.replace(/^，/, "").trim();
-      assert.equal(await row(name, nth).getAttribute("title"), `${name}：${said}`, `${label}: ${name} — the hover hint is the name and the same sentence`);
+      assert.equal(await row(name, nth).locator('[aria-hidden="true"][title]').getAttribute("title"), `${name}：${said}`, `${label}: ${name} — the avatar hover hint has the name and the same sentence`);
       // A screen reader hears the name and the state once: the avatar's dot is not read before the name (no “空闲 统筹 空闲”).
       const heard = /^- link "(.*)"/.exec(await row(name, nth).ariaSnapshot())?.[1]?.replace(/\s/g, "");
       assert.equal(heard, `${name}，${said}`.replace(/\s/g, ""), `${label}: ${name} — read as its name and the sentence, once`);
@@ -174,7 +174,7 @@ test("each row and the page header make one judgement; names of twelve character
     assert.equal(await nameCell("十六个字的显示名称用来测截断否十六个字的显示名称用来测截断否").evaluate((el: Element) => el.scrollWidth > el.clientWidth), true, `${width}: a longer name is cut`);
     // The full name is the start of the row's hover hint (the name, then the status sentence).
     const longRow = nav.locator(".session-nav-item").filter({ has: page.locator(".session-nav-name", { hasText: "十六个字的显示名称用来测截断否" }) }).first();
-    assert.match(await longRow.getAttribute("title") ?? "", /^十六个字的显示名称用来测截断否十六个字的显示名称用来测截断否：/);
+    assert.match(await longRow.locator('[aria-hidden="true"][title]').getAttribute("title") ?? "", /^十六个字的显示名称用来测截断否十六个字的显示名称用来测截断否：/);
     // A selected agent inside the history fold is in view after a reload.
     await page.goto(`${fixture.base}/p/${common.projectId}/sessions?session=${encodeURIComponent(`owned:${rowAgentId(9)}`)}`);
     await page.getByLabel("访问令牌").fill(common.token);

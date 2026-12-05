@@ -36,10 +36,26 @@ export interface StaffingSessionFact {
   lastRunAt: string | null;
   deliveries: number;
   /** Deliveries of this Session's Runs that have a `used` observation. */
-  acceptedDeliveries: number;
+  acceptedDeliveries: number; acceptedDeliveryIds: string[];
 }
 export interface StaffingFacts { roles: StaffingRoleFact[]; sessions: StaffingSessionFact[] }
-export interface StaffingFactsReader { staffingFacts(): Promise<StaffingFacts> }
+export type StaffingReviewFinding = "closed" | "reworked" | "noDecision" | "ownDelivery" | "ineffectiveStage"
+  | "missingSignerSession" | "missingReworkSource" | "missingReplacement" | "unknownAuthor" | "signerMismatch";
+export interface StaffingReviewGroup {
+  finding: StaffingReviewFinding;
+  count: number;
+  /** Scope of the fixed record: unattached observations cannot be attributed to the selected Session. */
+  scope: "session" | "projectUnattributed";
+  examples: {
+    taskId: string; deliveryId: string; observationId: string; actorId: string; observationResult: "used" | "failed" | "notUsed";
+    signerSessionId: string | null; relayId: string | null; closureId: string | null;
+    reworkEntryId: string | null; reworkRunId: string | null; replacementDeliveryId: string | null;
+  }[];
+}
+export interface StaffingFactsReader {
+  staffingFacts(): Promise<StaffingFacts>;
+  reviewEvidence(sessionId: string): Promise<StaffingReviewGroup[]>;
+}
 
 export interface StaffingTeamRow {
   roleId: string; title: string; layer: StaffingLayer; state: RoleState | "unrecorded";
@@ -54,7 +70,12 @@ export interface StaffingTrialDue {
 export interface StaffingSessionRef { sessionId: string; displayName: string | null; roleId: string; roleTitle: string; createdAt: string }
 export interface StaffingLastAddition extends StaffingSessionRef {
   runs: number; deliveries: number; acceptedDeliveries: number;
-  /** True once one of its deliveries was used by its consumer. */
+  acceptedDeliveryIds: string[];
+  adoptedReviews: number;
+  proofStatus: "proven" | "noAdoption" | "insufficientEvidence";
+  proofSource: "ownDelivery" | "adoptedReview" | null;
+  reviewEvidence: StaffingReviewGroup[];
+  /** True when its delivery was used or its independent acceptance decision was acted on. */
   proven: boolean;
 }
 export interface StaffingIdleSession extends StaffingSessionRef {

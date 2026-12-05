@@ -57,11 +57,12 @@ export function taskUpdateCommand(detail: Detail, seen: TaskSeen, values: { titl
     ...proposalFields(detail), reason: values.reason };
 }
 
-export function acceptanceResponsibilityCommand(detail: Detail, seen: TaskSeen, values: { acceptanceMode: string; consumer: string; reason: string }) {
+export function acceptanceResponsibilityCommand(detail: Detail, seen: TaskSeen, values: { acceptanceMode: string; acceptancePurpose?: "opinion" | "acceptance" | null; consumer: string; reason: string }) {
   const task = detail.task;
   return { taskId: task.id, expectedVersion: seen.taskVersion, type: "task.update", title: task.title, content: task.content, acceptance: task.acceptance,
     owner: task.owner, kind: task.kind, documentIds: documentIds(detail),
     ...(values.acceptanceMode !== "legacy" ? { acceptanceMode: values.acceptanceMode, useRequired: true } : {}),
+    ...(values.acceptanceMode === "human_required" && values.acceptancePurpose !== undefined ? { acceptancePurpose: values.acceptancePurpose } : {}),
     consumer: values.consumer.trim() || null, reason: values.reason };
 }
 

@@ -448,7 +448,8 @@ test("the browser may keep only a workbench file named after its content; the pa
   const { join } = await import("node:path");
   const { tmpdir } = await import("node:os");
   const webRoot = await mkdtemp(join(tmpdir(), "evoloop-web-"));
-  await mkdir(join(webRoot, "assets", "deeper"), { recursive: true });
+  const nested = "deeper-AbCdEf12.js";
+  await mkdir(join(webRoot, "assets", nested), { recursive: true });
   await writeFile(join(webRoot, "index.html"), "<!doctype html><title>workbench</title>");
   await writeFile(join(webRoot, "favicon.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
   await writeFile(join(webRoot, "theme-init.js"), "// theme");
@@ -456,7 +457,7 @@ test("the browser may keep only a workbench file named after its content; the pa
   const hashed = ["index-BFkRO_z-.js", "index-Dq3x9LmA.css", "barlow-latin-400-normal-qiz4-Cze.woff2"];
   for (const name of hashed) await writeFile(join(webRoot, "assets", name), `content of ${name}`);
   await writeFile(join(webRoot, "assets", "plain.js"), "export const plain = true;");                       // in assets/, but not named after its content
-  await writeFile(join(webRoot, "assets", "deeper", "index-BFkRO_z-.js"), "export const deeper = true;");   // such a name below assets/, where the build writes nothing
+  await writeFile(join(webRoot, "assets", nested, "index-BFkRO_z-.js"), "export const deeper = true;");
   await writeFile(join(webRoot, "index-BFkRO_z-.js"), "export const outside = true;");                      // such a name outside assets/
   const app = await buildServer({ credentials, service: workManagementQueries as unknown as WorkflowService, webRoot });
   try {
@@ -479,7 +480,19 @@ test("the browser may keep only a workbench file named after its content; the pa
     // The page under every address, and the unhashed files beside it: a release must reach the next page load.
     for (const url of ["/", "/index.html", "/ui", `/p/${projectId}/work`, "/favicon.svg", "/theme-init.js"]) assert.deepEqual(await kept(url), [200, "no-store"], url);
     // A name that only looks like a built file, or a built-looking file where the build writes nothing.
-    for (const url of ["/assets/plain.js", "/assets/deeper/index-BFkRO_z-.js", "/index-BFkRO_z-.js"]) assert.deepEqual(await kept(url), [200, "no-store"], url);
+    // Even a parent directory that matches the hash pattern must not make a nested file cacheable.
+    for (const url of ["/assets/plain.js", `/assets/${nested}/index-BFkRO_z-.js`, "/index-BFkRO_z-.js"]) assert.deepEqual(await kept(url), [200, "no-store"], url);
+    // Send the request targets as written. inject() normalizes dot segments before handing them to Fastify.
+    const { get } = await import("node:http");
+    const { hostname, port } = new URL(await app.listen({ host: "127.0.0.1", port: 0 }));
+    for (const path of ["/assets//index-BFkRO_z-.js", "/assets/./index-BFkRO_z-.js", "/Assets/index-BFkRO_z-.js", "/assets/.hidden.js"]) {
+      const response = await new Promise((resolve, reject) => {
+        get({ hostname, port, path, agent: false }, answer => {
+          answer.once("error", reject).once("end", () => resolve([answer.statusCode, answer.headers["cache-control"]])).resume();
+        }).once("error", reject);
+      });
+      assert.deepEqual(response, [404, "no-store"], path);
+    }
     // Files that are not there. A missing script is answered 200 with the old-tab notice: that answer above all must not be kept under the file's name.
     assert.deepEqual(await kept("/assets/Gone-AbCdEf12.js"), [200, "no-store"]);
     assert.match((await app.inject({ url: "/assets/Gone-AbCdEf12.js" })).body, /工作台已经更新到新版本/);
@@ -498,7 +511,7 @@ test("the browser may keep only a workbench file named after its content; the pa
     try {
       const unreadable = await app.inject({ url: `/assets/${hashed[0]}` });
       if (process.getuid?.() !== 0) {
-        assert.ok(unreadable.statusCode >= 500, `an unreadable file is an error (${unreadable.statusCode})`);
+        assert.equal(unreadable.statusCode, 503, "an existing file that cannot be read is unavailable");
         assert.equal(unreadable.headers["cache-control"], "no-store", "an error sent in place of the file is kept nowhere");
       }
     } finally { await chmod(join(webRoot, "assets", hashed[0]!), 0o644); }
@@ -506,11 +519,11 @@ test("the browser may keep only a workbench file named after its content; the pa
     // A part of the file is the file. A range that cannot be met, or a condition that fails, is not.
     const part = await app.inject({ url: `/assets/${hashed[0]}`, headers: { range: "bytes=0-3" } });
     assert.deepEqual([part.statusCode, part.body, part.headers["cache-control"]], [206, "cont", HASHED_ASSET_CACHE]);
-    for (const headers of [{ range: "bytes=9999-" }, { "if-match": '"never"' }]) {
-      const refused = await app.inject({ url: `/assets/${hashed[0]}`, headers });
-      assert.ok(refused.statusCode >= 400, JSON.stringify(headers));
-      assert.equal(refused.headers["cache-control"], "no-store", JSON.stringify(headers));
-    }
+    const unsatisfiable = await app.inject({ url: `/assets/${hashed[0]}`, headers: { range: "bytes=9999-" } });
+    assert.deepEqual([unsatisfiable.statusCode, unsatisfiable.headers["cache-control"]], [416, "no-store"]);
+    assert.equal(unsatisfiable.headers["content-range"], `bytes */${Buffer.byteLength(`content of ${hashed[0]}`)}`);
+    const failedCondition = await app.inject({ url: `/assets/${hashed[0]}`, headers: { "if-match": '"never"' } });
+    assert.deepEqual([failedCondition.statusCode, failedCondition.headers["cache-control"]], [412, "no-store"]);
     // API answers and refusals.
     assert.deepEqual(await kept("/api/session"), [401, "no-store"]);
     assert.deepEqual(await kept("/health"), [200, "no-store"]);

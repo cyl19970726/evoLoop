@@ -152,3 +152,144 @@ test("a refused review Task is tried afresh: a corrected grant is not a reused o
   assert.equal(refusals.length, 2, "a refusal is said once per Task");
   assert.equal(await attempts(), 6, "four refused attempts and two applied ones, each its own operation; the later rounds made none");
 });
+
+test("review proof follows the signing Session, governing closure and exact rework source", async t => {
+  const schema = `el_staff_proof_${randomUUID().replaceAll("-", "")}`;
+  await migrate(database!, schema);
+  const pool = new pg.Pool({ connectionString: database, options: `-c search_path=${schema}` });
+  t.after(async () => {
+    await pool.end();
+    const admin = new pg.Client({ connectionString: database }); await admin.connect();
+    try { await admin.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await admin.end(); }
+  });
+  const projectId = randomUUID(), owner = randomUUID(), author = randomUUID(), reviewer = randomUUID(), successor = randomUUID();
+  const lead: Principal = { actorId: "lead", projectIds: [projectId], permissions: ["read", "write", "task", "document", "session", "management"], decisions: true };
+  const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() },
+    ids: { next: randomUUID }, hasher: { hash: s => createHash("sha256").update(s).digest("hex") } });
+  const apply = async (command: Record<string, unknown>) => {
+    const outcome = await workflow.execute(lead, { projectId, operationId: randomUUID(), ...command } as never);
+    assert.equal(outcome.status, "applied", JSON.stringify(outcome)); return outcome;
+  };
+  await apply({ type: "project.create", title: "Staffing review proof" });
+  await seedRole(pool, projectId, owner, { title: "Business", roleClass: "business" }, 30);
+  const reserve = (sessionId: string) => apply({ type: "runtime.session.reserve", sessionId, roleId: owner, cwd: "/tmp/proof",
+    authorizationScope: "project", model: "gpt-6", sandbox: "danger-full-access", approvalPolicy: "never" });
+  await reserve(author); await reserve(reviewer);
+  const task = async () => {
+    const taskId = randomUUID();
+    const created = await apply({ type: "task.create", taskId, title: "Review", content: "验收样本。关闭后下一步：无", acceptance: "Review evidence",
+      owner, consumer: "qa", useRequired: true, acceptanceMode: "independent_agent", acceptanceTarget: "business_session" });
+    await apply({ type: "task.start", taskId, expectedVersion: created.version, reason: "fixture" });
+    const { revision } = await workflow.getTask(lead, projectId, taskId);
+    return { taskId, revisionId: revision.id, basis: revision.basisSetId, version: revision.version };
+  };
+  type Sample = Awaited<ReturnType<typeof task>>;
+  const makeRun = async (s: Sample, sessionId: string, input: string) => {
+    const runId = randomUUID();
+    await pool.query(`INSERT INTO runtime_run(project_id,run_id,task_id,task_revision_id,basis_set_id,session_id,operation_id,input,input_hash,
+      state,version,native_turn_id,actor_id,created_at,updated_at,execution_profile_snapshot)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'completed',1,$10,'lead',now(),now(),NULL)`,
+      [projectId,runId,s.taskId,s.revisionId,s.basis,sessionId,randomUUID(),input,createHash("sha256").update(input).digest("hex"),randomUUID()]);
+    return runId;
+  };
+  const deliver = async (s: Sample, runId: string | null, submitter = "developer") => {
+    const id = randomUUID();
+    await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,run_id,artifact_ref,artifact_revision,content_hash,
+      technical_result,technical_evidence,reason,actor_id,submitted_by_actor_id,source_run_version,created_at)
+      VALUES($1,$2,$3,$4,$5,'fixture:report','r1',$6,'passed','tested','delivered','lead',$7,1,now())`,
+      [projectId,id,s.taskId,s.revisionId,runId,"a".repeat(64),submitter]);
+    return id;
+  };
+  const observe = async (s: Sample, delivery: string, result: string, sessionId: string | null, stage = "candidate", signer = "qa") => {
+    const observation = randomUUID(), relay = randomUUID();
+    if (sessionId) await pool.query(`INSERT INTO task_acceptance_relay(project_id,relay_id,operation_id,request_hash,task_id,task_revision_id,
+      delivery_id,stage,scope_key,scope_description,reason,mode,recipient_actor_id,session_id,native_thread_id,role_id,sender_actor_id,
+      message_id,message_operation_id,state,arranged_by,created_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'review','review','session','qa',$10,'thread',$11,'lead',$12,$13,'linked','lead',now(),now())`,
+      [projectId,relay,randomUUID(),"a".repeat(64),s.taskId,s.revisionId,delivery,stage,relay,sessionId,owner,randomUUID(),randomUUID()]);
+    await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
+      VALUES($1,$2,$3,$4,'qa','agent',$5,'read','fixture',$6,now())`, [projectId,observation,s.taskId,delivery,result,signer]);
+    if (sessionId) await pool.query(`INSERT INTO task_acceptance_observation_link(project_id,relay_id,observation_id,operation_id,actor_id,evidence_level,linked_at)
+      VALUES($1,$2,$3,$4,'qa','actor_message_turn',now())`, [projectId,relay,observation,randomUUID()]);
+    return { observation, relay };
+  };
+  const read = async (excludeSessionIds: string[] = []) => (await workflow.getStaffingCheck(lead, projectId, { excludeSessionIds })).lastAddition!;
+  // The historical submitter used a different actor in this same Session. Even a linked use and a real closure cannot prove independence.
+  const mine = await task(), myDelivery = await deliver(mine, await makeRun(mine, reviewer, "my implementation"), "former-actor");
+  await observe(mine, myDelivery, "used", reviewer);
+  await apply({ type: "task.close", taskId: mine.taskId, expectedVersion: mine.version, deliveryId: myDelivery,
+    acceptanceResult: "met", acceptanceEvidence: "used", reason: "close fixture" });
+  const onlySelf = await read();
+  assert.deepEqual([onlySelf.proven, onlySelf.acceptedDeliveries, onlySelf.adoptedReviews, onlySelf.reviewEvidence[0]?.finding],
+    [false, 0, 0, "ownDelivery"]);
+
+  const a = await task(), original = await deliver(a, await makeRun(a, author, "implement"));
+  const candidate = await observe(a, original, "used", reviewer);
+  const pending = await read();
+  assert.deepEqual([pending.proven, pending.proofStatus, pending.adoptedReviews], [false, "noAdoption", 0]);
+  assert.deepEqual(pending.reviewEvidence.map(g => g.finding), ["noDecision", "ownDelivery"]);
+
+  // The same actor is later assigned a different Session on the same delivery. Only the formal arrangement governs closure.
+  await reserve(successor);
+  const formal = await observe(a, original, "used", successor, "formal");
+  await apply({ type: "task.close", taskId: a.taskId, expectedVersion: a.version, deliveryId: original,
+    acceptanceResult: "met", acceptanceEvidence: "formal acceptance", reason: "adopt formal review" });
+  const closed = await read();
+  assert.deepEqual([closed.sessionId, closed.proofStatus, closed.proofSource, closed.acceptedDeliveries, closed.adoptedReviews],
+    [successor, "proven", "adoptedReview", 0, 1], JSON.stringify(closed.reviewEvidence));
+  assert.equal(closed.reviewEvidence[0]?.examples[0]?.observationId, formal.observation);
+  assert.ok(closed.reviewEvidence[0]?.examples[0]?.closureId);
+  const older = await read([successor]);
+  assert.equal(older.proven, false);
+  assert.deepEqual(older.reviewEvidence.filter(g => g.finding !== "ownDelivery").map(g => [g.finding,g.examples[0]?.observationId]), [["ineffectiveStage",candidate.observation]]);
+
+  const b = await task(), rejected = await deliver(b, await makeRun(b, author, "implement"));
+  const refusal = await observe(b, rejected, "failed", reviewer);
+  const unrelated = await observe(b, rejected, "notUsed", reviewer);
+  await deliver(b, null); // A manual delivery follows both observations. Time alone proves neither caused it.
+  const incomplete = await read([successor]);
+  assert.deepEqual([incomplete.proven, incomplete.proofStatus, incomplete.adoptedReviews], [false,"insufficientEvidence",0]);
+  assert.equal(incomplete.reviewEvidence.find(g => g.finding === "missingReworkSource")?.count, 2);
+
+  const redo = await makeRun(b, author, `交付 ${rejected}；观察 ${refusal.observation}`);
+  await pool.query("INSERT INTO session_line(project_id,session_id,controller_actor_id,version,created_at,updated_at) VALUES($1,$2,'lead',1,now(),now())",[projectId,author]);
+  await pool.query(`INSERT INTO session_line_entry(project_id,entry_id,session_id,task_id,position,state,source,source_actor_id,version,appended_at,updated_at,
+    rework_observation_id,rework_delivery_id,run_id) VALUES($1,$2,$3,$4,1,'started','rework','qa',1,now(),now(),$5,$6,$7)`,
+    [projectId,randomUUID(),author,b.taskId,refusal.observation,rejected,redo]);
+  assert.equal((await read([successor])).reviewEvidence.find(g => g.finding === "missingReplacement")?.count, 1);
+  const replacement = await deliver(b, redo);
+  const reworked = await read([successor]);
+  assert.deepEqual([reworked.proven, reworked.proofSource, reworked.adoptedReviews], [true,"adoptedReview",1]);
+  const evidence = reworked.reviewEvidence.find(g => g.finding === "reworked")?.examples[0];
+  assert.deepEqual([evidence?.observationId,evidence?.reworkRunId,evidence?.replacementDeliveryId], [refusal.observation,redo,replacement]);
+  assert.equal(reworked.reviewEvidence.find(g => g.finding === "missingReworkSource")?.examples[0]?.observationId, unrelated.observation);
+
+  const direct = await observe(b, replacement, "failed", null);
+  const forged = await observe(b, replacement, "failed", successor, "candidate", "different-actor");
+  const gaps = await read();
+  assert.equal(gaps.adoptedReviews, 1, "neither direct nor borrowed signatures count");
+  const unbound = gaps.reviewEvidence.find(g => g.finding === "missingSignerSession")?.examples[0];
+  assert.deepEqual([unbound?.observationId,unbound?.signerSessionId], [direct.observation,null]);
+  assert.equal(gaps.reviewEvidence.find(g => g.finding === "signerMismatch")?.examples[0]?.observationId, forged.observation);
+
+  const selfTask = await task(), own = await deliver(selfTask, await makeRun(selfTask, successor, "my implementation"), "qa");
+  await observe(selfTask, own, "failed", successor);
+  const self = await read();
+  assert.equal(self.reviewEvidence.find(g => g.finding === "ownDelivery")?.count, 1);
+  assert.equal(self.adoptedReviews, 1);
+  const developer = await read([reviewer, successor]);
+  assert.equal(developer.proofSource, "ownDelivery");
+  assert.ok(developer.acceptedDeliveryIds.includes(original));
+
+  // A direct observation on a manually re-delivered Task has no fixed signer Session. It is visible at project scope only.
+  const newest = randomUUID();
+  await reserve(newest);
+  const manualTask = await task(), manual = await deliver(manualTask, null);
+  const unassigned = await observe(manualTask, manual, "failed", null);
+  await deliver(manualTask, null);
+  const uncertain = await read();
+  const gap = uncertain.reviewEvidence.find(g => g.finding === "missingSignerSession");
+  assert.deepEqual([uncertain.proven, uncertain.proofStatus, uncertain.adoptedReviews, gap?.scope],
+    [false, "insufficientEvidence", 0, "projectUnattributed"]);
+  assert.ok(gap?.examples.some(example => example.observationId === unassigned.observation && example.signerSessionId === null && example.reworkEntryId === null));
+});

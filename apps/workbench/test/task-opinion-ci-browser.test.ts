@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE;
+const skip = !required && !modulePath && "Build the app and set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE";
+const dist = resolve(import.meta.dirname, "../dist");
+const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
+
+test("the task header offers its fixed question before opening the form for the named human on either width", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(frontend + "/fixture/server.mjs").href);
+  const { actorId, projectId, token } = await import(pathToFileURL(frontend + "/fixture/common.mjs").href);
+  const { docs, formalAcceptanceTask, opinionTask, projection, taskDetail, tasks } = await import(pathToFileURL(frontend + "/fixture/work.mjs").href);
+  const fixture = await startFixtureServer(dist);
+  t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, executablePath });
+  t.after(() => browser.close());
+  const path = fixture.base + "/p/" + projectId + "/tasks/" + opinionTask.id;
+  const answer = taskDetail(opinionTask);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const page = await browser.newPage({ viewport: { width: width!, height: height! }, locale: "zh-CN" });
+    let commands = 0;
+    await page.route("**/api/commands", route => { commands++; return route.abort(); });
+    async function open(address: string) {
+      await page.goto(address);
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+    }
+    const base = "**/api/projects/" + projectId;
+    const index = base + "/work-management/index?view=tasks&*";
+    const list = base + "/tasks?limit=50";
+    await page.route(list, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, items: [answer.task, ...body.items] } });
+    });
+    await page.route(index, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const item = { ...projection(opinionTask), reader: { kind: "opinion", consumer: actorId } };
+      await route.fulfill({ response, json: { ...body, total: body.total + 1, items: [item, ...body.items] } });
+    });
+    await open(fixture.base + "/p/" + projectId + "/work");
+    const listRow = page.locator(`[data-task-row="${opinionTask.id}"]`);
+    await listRow.getByText("轮到你给意见", { exact: true }).waitFor();
+    await listRow.getByRole("link", { name: /打开任务/ }).click();
+    await page.unroute(index);
+    await page.unroute(list);
+    const section = page.getByRole("region", { name: "这次要你决定什么" });
+    const field = section.getByRole("textbox", { name: "给意见" });
+    const submit = section.getByRole("button", { name: "提交意见" });
+    const openOpinion = section.getByRole("button", { name: "给意见", exact: true });
+    await openOpinion.waitFor();
+    assert.equal(await field.count(), 0);
+    await openOpinion.press("Enter");
+    await field.waitFor();
+    assert.equal(await field.evaluate(el => el === document.activeElement), true);
+    assert.match(await section.innerText(), /你希望哪一项改为专人负责，为什么？/);
+    const artifact = section.getByRole("link", { name: "打开这次的固定成果" });
+    assert.equal(new URL(await artifact.getAttribute("href") ?? "", page.url()).searchParams.get("revision"), docs.report.rev);
+    const location = await section.evaluate(el => {
+      const h1 = el.closest("header")?.querySelector("h1");
+      const tabs = el.closest("[data-task-page]")?.querySelector('[aria-label="任务详情"]');
+      return !!h1 && !!tabs && !!(h1.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+        !!(el.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+        document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+    });
+    assert.ok(location);
+    await field.fill("   ");
+    await submit.click();
+    await section.getByText("请填写给意见。", { exact: true }).waitFor();
+    assert.equal(commands, 0);
+    await page.getByRole("tab", { name: "任务操作" }).click();
+    await field.waitFor();
+    assert.equal(await page.getByText("记录本次交付的使用观察", { exact: true }).count(), 0);
+
+    const observationId = "70001050-0000-4000-8000-000000001050";
+    await page.route("**/api/projects/" + projectId + "/tasks/" + opinionTask.id, route => route.fulfill({ json: {
+      ...answer, observations: [{ projectId, taskId: opinionTask.id, id: observationId, deliveryId: answer.deliveries[0].id,
+        observer: actorId, actorId, observerKind: "human", result: "used", evidence: "采纳与实施另行决定。",
+        reason: "读后给意见", createdAt: answer.deliveries[0].createdAt }],
+    } }));
+    await open(path);
+    await section.getByRole("link", { name: /查看本人意见记录/ }).click();
+    const observation = page.locator('[data-observation="' + observationId + '"][aria-current="true"]');
+    await observation.waitFor();
+    assert.match(await observation.innerText(), /采纳与实施另行决定/);
+    await page.waitForFunction(id => {
+      const bounds = document.querySelector('[data-observation="' + id + '"]')?.getBoundingClientRect();
+      return !!bounds && bounds.top >= 0 && bounds.top < innerHeight / 2 + 60;
+    }, observationId);
+    await page.unroute("**/api/projects/" + projectId + "/tasks/" + opinionTask.id);
+
+    const nextTask = tasks.t2.id;
+    let followUpRevision = answer.revision.id;
+    const laterRevision = "70001050-0000-4000-8000-000000001051";
+    await page.route("**/api/projects/" + projectId + "/tasks/" + opinionTask.id + "/attention", route => route.fulfill({ json: {
+      followUp: { taskId: opinionTask.id, taskRevisionId: followUpRevision, version: 2, decision: "acted",
+        waitingOn: { kind: "task", id: nextTask }, evidenceRef: "task:" + nextTask + "@" + laterRevision,
+        actionTaken: "使用者已在需求对话同意，正在落实。此处仅为示例。", reason: "保留本人使用合同。",
+        actorId: "fixture-leader", updatedAt: answer.deliveries[0].createdAt, publication: null, releaseHandoff: null, nextCheckAt: null },
+      followUpHistory: [], items: [], itemsNextCursor: null,
+    } }));
+    await open(path);
+    const now = page.locator('[data-task-now="followed"]');
+    await now.getByText(/使用者已在需求对话同意，正在落实/).waitFor();
+    assert.equal(await field.count(), 0);
+    assert.equal(await now.getByText("最新验收：还没有验收结论").count(), 0);
+    assert.equal(new URL(await now.getByRole("link", { name: "核对固定跟进依据" }).getAttribute("href") ?? "", page.url()).searchParams.get("revision"), laterRevision);
+    assert.ok((await page.locator("[data-task-responsible]").getByRole("link", { name: "打开后续任务" }).getAttribute("href"))?.endsWith(nextTask));
+    followUpRevision = laterRevision;
+    await open(path);
+    await openOpinion.waitFor();
+    assert.equal(await now.getByText(/使用者已在需求对话同意/).count(), 0);
+    await page.unroute("**/api/projects/" + projectId + "/tasks/" + opinionTask.id + "/attention");
+
+    for (const content of [
+      "## 请你给意见\n\n决定：暂时沿用目前安排。\n\n## 技术检查\n\n证据里的问句不能成任务问题？",
+      "## 请你给意见\n\n## 材料\n\n证据里的问句不能成任务问题？",
+    ]) {
+      const taskRoute = "**/api/projects/" + projectId + "/tasks/" + opinionTask.id;
+      await page.route(taskRoute, route => route.fulfill({ json: {
+        ...answer, task: { ...answer.task, content }, revision: { ...answer.revision, content },
+      } }));
+      await open(path);
+      await section.getByText("还没有写清要你回答的问题，等待负责人补充", { exact: true }).waitFor();
+      await section.getByText(/补问题 · 功能开发/).waitFor();
+      assert.equal(await openOpinion.count(), 0);
+      assert.equal(await field.count(), 0);
+      assert.equal(await submit.count(), 0);
+      assert.doesNotMatch(await section.innerText(), /证据里的问句/);
+      await page.getByRole("tab", { name: "任务操作" }).click();
+      assert.equal(await page.getByText("记录本次交付的使用观察", { exact: true }).count(), 0);
+      await page.unroute(taskRoute);
+    }
+
+    const terminal = "**/api/projects/" + projectId + "/work-management/tasks/" + opinionTask.id;
+    await page.route(terminal, route => route.fulfill({ json: {
+      ...projection(opinionTask),
+      reader: { kind: "followed", summary: "分工安排已落实。", nextCheckAt: answer.deliveries[0].createdAt,
+        nextTask: { id: nextTask, title: "复核分工效果", owner: answer.task.owner, state: "cancelled" },
+        evidence: { taskId: tasks.t1.id, revisionId: laterRevision } },
+      responsible: { kind: "role", id: answer.task.owner, label: "负责职责" },
+    } }));
+    await open(path);
+    await page.locator('[data-task-now="followed"]').getByText(/回看取消，负责方待跟进.*功能开发/).waitFor();
+    assert.equal(await openOpinion.count(), 0);
+    assert.equal(await page.locator("[data-progress-event=now]").count(), 0);
+    if (width === 1440) await page.locator('[aria-label="状态与下一步"]').filter({ hasText: "回看取消，负责方待跟进" }).waitFor();
+    await page.unroute(terminal);
+
+    await open(fixture.base + "/p/" + projectId + "/tasks/" + formalAcceptanceTask.id);
+    await page.getByRole("heading", { name: "轮到你验收" }).waitFor();
+    assert.equal(await section.count(), 0);
+    await page.getByRole("link", { name: "阅读固定成果与验收安排" }).click();
+    await page.getByRole("tab", { name: "交付与使用", selected: true }).waitFor();
+    await page.getByRole("link", { name: "登记交付或使用观察" }).click();
+    await page.getByText("记录本次交付的使用观察", { exact: true }).click();
+    await page.getByRole("textbox", { name: "核对经过与结果", exact: true }).waitFor();
+
+    await open(path + "?revision=" + answer.revision.id);
+    await section.getByText("这里是当前任务的问题。要给意见，请先返回当前任务。").waitFor();
+    assert.equal(await field.count(), 0);
+
+    await page.route("**/api/session", async route => {
+      const response = await route.fetch();
+      const session = await response.json();
+      await route.fulfill({ response, json: { ...session, principal: { ...session.principal, projectPermissions: { [projectId]: ["document"] } } } });
+    });
+    const relayMine = base + "/acceptance-relay/mine";
+    let relayReads = 0;
+    await page.route(relayMine, route => { relayReads++; return route.continue(); });
+    await open(fixture.base + "/p/" + projectId + "/overview#waiting");
+    const waiting = page.locator('[data-today-block="waiting"][data-waiting-settled="true"]');
+    await waiting.waitFor();
+    assert.equal(await waiting.getByRole("link", { name: answer.task.title, exact: true }).count(), 0);
+    assert.equal(relayReads, 0, "the shell count uses the same project grant as the page");
+    await page.unroute(relayMine);
+    await page.route(list, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, items: [answer.task, ...body.items] } });
+    });
+    await page.route(index, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const item = { ...projection(opinionTask), reader: { kind: "opinion", consumer: actorId } };
+      await route.fulfill({ response, json: { ...body, total: body.total + 1, items: [item, ...body.items] } });
+    });
+    await open(fixture.base + "/p/" + projectId + "/work");
+    await listRow.getByText("当前账号只有查看权限", { exact: true }).waitFor();
+    assert.equal(await listRow.getByText("轮到你给意见", { exact: true }).count(), 0);
+    await listRow.getByRole("link", { name: /打开任务/ }).click();
+    await section.getByText("当前账号只有查看权限。", { exact: true }).waitFor();
+    assert.equal(await openOpinion.count(), 0);
+    await page.unroute("**/api/session");
+    await page.unroute(index);
+    await page.unroute(list);
+
+    await page.route("**/api/session", async route => {
+      const response = await route.fetch();
+      const session = await response.json();
+      await route.fulfill({ response, json: { ...session, principal: { ...session.principal, actorId, identityKind: "agent" } } });
+    });
+    await open(path);
+    await section.getByText("等 " + actorId + " 给意见。").waitFor();
+    assert.equal(await field.count(), 0);
+    await open(fixture.base + "/p/" + projectId + "/tasks/" + tasks.t1.id);
+    await page.getByRole("heading", { level: 1, name: tasks.t1.title }).waitFor();
+    assert.equal(await section.count(), 0);
+    await page.close();
+  }
+});

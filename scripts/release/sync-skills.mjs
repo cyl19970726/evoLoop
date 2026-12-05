@@ -1,17 +1,4 @@
-// After a release: make the `.agents/skills/` every managed Session workspace reads the same as this release's, or say in the release record why not.
-// The workspaces come from the private release config (`skillSync.workspaces`, absolute paths outside the repository). Nothing here fails the release:
-// a workspace that cannot be synced is listed with the reason and tried again at the next release.
-//   per workspace:   missing / not a git work tree      -> unsynced, with the reason
-//                    skills already identical (SHA-256 of every file) -> consistent, untouched
-//                    local changes under .agents/skills/ -> unsynced, never touched, never discarded
-//                    a process has its working directory there (a Run or a message turn) -> unsynced, never switched while in use
-//                    idle and clean, on the base branch  -> fast-forwarded to the release commit
-//                    idle and clean, on a detached commit -> detached checkout of the release commit
-//                    idle and clean, on a business branch already merged into the release (0 commits ahead of it), whole work tree clean
-//                                         -> detached checkout of the release commit, the record says "从已合并分支 X 切到发布提交" (the branch itself is kept)
-//                    a business branch with commits not in the release, or a changed work tree, or a Session with a Run in progress (read from the coordinator),
-//                    or no way to read that -> unsynced, the reason says which
-//   afterwards every updated workspace is read back and compared file by file with the release; one that still differs is unsynced.
+// Compare managed workspace skills with the release. Only the stopped-window phase may update a checkout.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
@@ -114,48 +101,56 @@ export function sessionRunCheck({ cli, project, exec = (...argv) => run(argv) })
   };
 }
 
+const workspaceGit = (cwd, ...args) => run(["git", "-C", cwd, ...args]);
+const readHead = async (git, path) => (await git(path, "rev-parse", "HEAD")).trim();
+
 /**
  * Sync one workspace to the release commit `sha`, whose skills are `want` (the hashes of the release's .agents/skills).
  * `runActive(path)` answers whether a Session working there has a Run (or message Turn) in progress: a reason string when it has, falsy when not; it throwing counts as "cannot confirm".
- * A release gets it from the coordinator (`sessionRunCheck`, config `skillSync.sessions`), not from processes: a resident Codex app-server is not in the workspace and a Claude Turn is a process only while it runs.
+ * During release, stoppedWindow records completed drain and stop hooks. Outside that window a live coordinator check is needed for a business branch.
  * Moving a business branch needs this source; without one it stays untouched. The process check below stays as a second guard.
  * Returns { path, result: "consistent" | "updated" | "unsynced", reason?, from?, mode?, fromBranch? }; never throws.
  */
-export async function syncWorkspace({ path, sha, want, baseBranch = "main", remote = "origin", git = (cwd, ...args) => run(["git", "-C", cwd, ...args]), lister, runActive }) {
+export async function syncWorkspace({ path, sha, want, baseBranch = "main", remote = "origin", git = workspaceGit, lister, runActive, stoppedWindow, rollbackFrom }) {
   const skills = join(path, SKILLS_DIR);
   try {
     if (!(await stat(path).then(item => item.isDirectory(), () => false))) return { path, result: "unsynced", reason: "目录不存在" };
     try { await git(path, "rev-parse", "--is-inside-work-tree"); } catch { return { path, result: "unsynced", reason: "不是 git 工作区" }; }
     const before = await hashTree(skills);
     const diffBefore = differences(want, before);
-    if (!diffBefore.length) return { path, result: "consistent" };
+    if (!diffBefore.length) return { path, result: "consistent", reason: "技能文件已一致" };
     const dirty = (await git(path, "status", "--porcelain", "--untracked-files=all", "--", SKILLS_DIR)).split("\n").filter(Boolean);
     if (dirty.length) return { path, result: "unsynced", reason: `技能目录有本地改动（${dirty.length} 项，如 ${dirty[0].trim()}），未动`, differing: diffBefore.length };
     const using = await processesIn(path, { lister });
     if (using === null) return { path, result: "unsynced", reason: "无法列出进程工作目录，不能确认没有在使用，未动", differing: diffBefore.length };
     if (using.length) return { path, result: "unsynced", reason: `正被使用（${using.slice(0, 3).map(item => `${item.command}[${item.pid}]`).join("、")} 的工作目录在这里），未切换`, differing: diffBefore.length };
-    if (runActive) {
+    if (!stoppedWindow && runActive) {
       let active; try { active = await runActive(path); } catch (error) { return { path, result: "unsynced", reason: `无法确认它的 Session 有没有进行中的 Run（${String(error.message).slice(0, 100)}），未动`, differing: diffBefore.length }; }
       if (active) return { path, result: "unsynced", reason: `它的 Session 有进行中的 Run（${String(active).slice(0, 100)}），未切换`, differing: diffBefore.length };
     }
     const branch = (await git(path, "branch", "--show-current")).trim();
-    const head = (await git(path, "rev-parse", "HEAD")).trim();
+    const head = await readHead(git, path);
+    const changes = (await git(path, "status", "--porcelain", "--untracked-files=all")).split("\n").filter(Boolean);
+    if (changes.length && (!branch || branch === baseBranch)) return { path, result: "unsynced", reason: `工作树有改动（${changes.length} 项，如 ${changes[0].trim()}），未动`, differing: diffBefore.length };
     try { await git(path, "cat-file", "-e", `${sha}^{commit}`); } catch {
       try { await git(path, "fetch", "--quiet", remote, sha); } catch (error) { return { path, result: "unsynced", reason: `取不到发布提交 ${sha.slice(0, 8)}（${error.message.slice(0, 120)}）`, differing: diffBefore.length }; }
     }
     let mode, fromBranch;
     if (branch === "") { await git(path, "checkout", "--quiet", "--detach", sha); mode = "游离提交，改到发布提交"; }
-    else if (branch === baseBranch) {
+    else if (branch === baseBranch && stoppedWindow && head === rollbackFrom && head !== sha) {
+      await git(path, "checkout", "--quiet", "--detach", sha);
+      mode = `从 ${branch} 的被回滚提交切到上一发布提交（游离，分支保留）`;
+      fromBranch = branch;
+    } else if (branch === baseBranch) {
       try { await git(path, "merge", "--ff-only", "--quiet", sha); } catch (error) { return { path, result: "unsynced", reason: `${baseBranch} 不能快进到发布提交（${error.message.slice(0, 120)}）`, differing: diffBefore.length }; }
       mode = `${baseBranch} 快进到发布提交`;
     } else {
       // only one already merged into the release (nothing ahead of it) with a clean work tree is left; the branch stays as it is
       const ahead = Number((await git(path, "rev-list", "--count", `${sha}..HEAD`)).trim());
       if (ahead > 0) return { path, result: "unsynced", reason: `在业务分支 ${branch} 上，有 ${ahead} 个提交不在发布提交里（未合并），不切换分支也不移动它`, differing: diffBefore.length };
-      const changes = (await git(path, "status", "--porcelain", "--untracked-files=all")).split("\n").filter(Boolean);
       if (changes.length) return { path, result: "unsynced", reason: `分支 ${branch} 已合并，但工作树有改动（${changes.length} 项，如 ${changes[0].trim()}），未动`, differing: diffBefore.length };
       // a business branch: a switch moves HEAD under whoever works here, so it needs a real answer to "is a Run in progress": without a source, nothing moves
-      if (!runActive) return { path, result: "unsynced", reason: `在业务分支 ${branch} 上，没有配置能读出 Session 进行中 Run 的来源（skillSync.sessions），不能确认没有在使用，未切换`, differing: diffBefore.length };
+      if (!stoppedWindow && !runActive) return { path, result: "unsynced", reason: `在业务分支 ${branch} 上，没有配置能读出 Session 进行中 Run 的来源（skillSync.sessions），不能确认没有在使用，未切换`, differing: diffBefore.length };
       await git(path, "checkout", "--quiet", "--detach", sha); mode = `从已合并分支 ${branch} 切到发布提交（游离，分支保留）`; fromBranch = branch;
     }
     const diffAfter = differences(want, await hashTree(skills));
@@ -164,15 +159,47 @@ export async function syncWorkspace({ path, sha, want, baseBranch = "main", remo
   } catch (error) { return { path, result: "unsynced", reason: `核对时出错：${error.message.slice(0, 160)}` }; }
 }
 
+export async function skippedWorkspaces(workspaces, reason) {
+  const rows = [];
+  for (const path of workspaces) {
+    const head = await readHead(workspaceGit, path).catch(() => null);
+    rows.push({ path, result: "unsynced", from: head, to: head, reason });
+  }
+  return rows;
+}
+
 /** Sync every workspace in the list against the release source tree; returns the facts for the release record, with the one-line summary. */
-export async function syncSkills({ workspaces, sourceDir, sha, baseBranch, remote, git, lister, runActive }) {
+export async function syncSkills({ workspaces, sourceDir, sha, baseBranch, remote, git = workspaceGit, lister, runActive, stoppedWindow, rollbackFrom }) {
   const want = await hashTree(join(sourceDir, SKILLS_DIR));
-  if (!want || !want.size) return { checkedAt: new Date().toISOString(), commit: sha, error: `发布的源码目录里没有 ${SKILLS_DIR}，没有核对`, consistent: 0, updated: 0, unsynced: [], summary: `技能同步：没有核对（发布里没有 ${SKILLS_DIR}）` };
+  if (!want || !want.size) return { checkedAt: new Date().toISOString(), commit: sha, error: `发布的源码目录里没有 ${SKILLS_DIR}，没有核对`, workspaces: await skippedWorkspaces(workspaces, "发布源码缺少技能文件"), consistent: 0, updated: [], unsynced: [], summary: `技能同步：没有核对（发布里没有 ${SKILLS_DIR}）` };
   const results = [];
-  for (const path of workspaces) results.push(await syncWorkspace({ path, sha, want, baseBranch, remote, git, lister, runActive }));
+  for (const path of workspaces) {
+    const from = await readHead(git, path).catch(() => null);
+    const result = await syncWorkspace({ path, sha, want, baseBranch, remote, git, lister, runActive, stoppedWindow, rollbackFrom });
+    const to = await readHead(git, path).catch(() => null);
+    results.push({ ...result, from, to });
+  }
   const consistent = results.filter(item => item.result === "consistent").length, updated = results.filter(item => item.result === "updated");
   const unsynced = results.filter(item => item.result === "unsynced").map(({ path, reason, differing }) => ({ path, reason, ...(differing ? { differingFiles: differing } : {}) }));
   const total = consistent + updated.length;
   return { checkedAt: new Date().toISOString(), commit: sha, files: want.size, consistent: total, updated: updated.map(({ path, mode, from, changed, fromBranch }) => ({ path, mode, from, changedFiles: changed, ...(fromBranch ? { fromBranch } : {}) })), unsynced,
+    workspaces: results,
     summary: `技能同步：${workspaces.length} 个工作区，${total} 个一致（其中本次更新 ${updated.length} 个），${unsynced.length} 个未同步${unsynced.length ? "，下次发布再试" : ""}` };
+}
+
+/** Report missing, extra and changed files, including drift introduced after start. */
+export async function verifySkills({ workspaces, sourceDir, sha }) {
+  const want = await hashTree(join(sourceDir, SKILLS_DIR));
+  if (!want?.size) throw new Error(`发布的源码目录里没有 ${SKILLS_DIR}，没有核对`);
+  const results = [];
+  for (const path of workspaces) {
+    try {
+      const differentFiles = differences(want, await hashTree(join(path, SKILLS_DIR)));
+      results.push({ path, result: differentFiles.length ? "different" : "consistent", differentFiles });
+    } catch (error) {
+      results.push({ path, result: "unreadable", reason: error.message });
+    }
+  }
+  const differing = results.filter(row => row.result !== "consistent").length;
+  return { commit: sha, checkedAt: new Date().toISOString(), workspaces: results, summary: `技能只读核对：${workspaces.length} 个工作区，${differing} 个存在差异或无法核对` };
 }

@@ -35,7 +35,7 @@ import type { DomainRoute, HostLink } from "@evoloop/contracts/resident-hosts";
 import { applySchedule } from "./scheduling/commands.js";
 import { buildRoutineHealth } from "./scheduling/health.js";
 import type { StaffingBypassCode } from "@evoloop/contracts/staffing";
-import { buildStaffingCheck } from "./staffing/index.js";
+import { buildStaffingCheck, latestBusinessAddition } from "./staffing/index.js";
 import { applyScheduleDispatch } from "./scheduling/dispatch.js";
 import { applyDiscussion } from "./discussions.js";
 import { applyTaskCollaboration, taskAnswerInputBlock } from "./task-collaboration.js";
@@ -515,6 +515,8 @@ export class WorkflowService {
           throw new DomainError("ACCEPTANCE_POLICY", "human-required Tasks need the exact human consumer actor");
         if (command.acceptanceTarget && (command.acceptanceTarget === "human") !== (createdMode === "human_required"))
           throw new DomainError("ACCEPTANCE_POLICY", "acceptance target and mode disagree");
+        if (command.acceptancePurpose && createdMode !== "human_required")
+          throw new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader");
         if (command.acceptanceTarget === "named_agent" && !command.consumer)
           throw new DomainError("ACCEPTANCE_POLICY", "named_agent acceptance needs the declared consumer: the business identity that accepts directly");
         // A delivery-type Task (everything but a decision-only cognition Task) says when it may close. Tasks made before this existed declare nothing and close as `delivered`.
@@ -526,6 +528,7 @@ export class WorkflowService {
           stageId: command.stageId ?? null, consumer: command.consumer ?? "", useRequired: !decisionOnly,
           acceptanceMode: decisionOnly ? null : command.acceptanceMode ?? "independent_agent",
           acceptanceTarget: decisionOnly ? null : command.acceptanceTarget ?? null,
+          acceptancePurpose: command.acceptancePurpose ?? null,
           acceptancePrecondition: command.acceptancePrecondition ?? null,
           completionBoundary: decisionOnly ? null : command.completionBoundary ?? null,
           evidence: command.evidence ?? "", stopCondition: command.stopCondition ?? "", createdAt: now });
@@ -574,6 +577,13 @@ export class WorkflowService {
         const acceptancePrecondition = command.acceptancePrecondition !== undefined ? command.acceptancePrecondition : priorProposal?.acceptancePrecondition ?? null;
         if (acceptanceTarget && (acceptanceTarget === "human") !== (acceptanceMode === "human_required"))
           throw new DomainError("ACCEPTANCE_POLICY", "acceptance target and mode disagree");
+        if (command.acceptancePurpose && acceptanceMode !== "human_required")
+          throw new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader");
+        const acceptancePurpose = command.acceptancePurpose !== undefined ? command.acceptancePurpose :
+          acceptanceMode === "human_required" ? priorProposal?.acceptancePurpose ?? null : null;
+        const purposeChanged = acceptancePurpose !== (priorProposal?.acceptancePurpose ?? null);
+        if (purposeChanged && !hasDecisionAuthority(principal, command.projectId, "task"))
+          throw new DomainError("FORBIDDEN", "Changing the acceptance purpose requires Task decision authority");
         const effectiveConsumer = command.consumer !== undefined ? command.consumer : priorProposal?.consumer ?? null;
         if (acceptanceTarget === "named_agent" && !effectiveConsumer)
           throw new DomainError("ACCEPTANCE_POLICY", "named_agent acceptance needs the declared consumer: the business identity that accepts directly");
@@ -624,7 +634,7 @@ export class WorkflowService {
           command.consumer !== undefined && command.consumer !== priorProposal?.consumer ||
           command.useRequired !== undefined && command.useRequired !== priorProposal?.useRequired ||
           command.acceptanceMode !== undefined && command.acceptanceMode !== priorProposal?.acceptanceMode ||
-          conventionChanged ||
+          conventionChanged || purposeChanged ||
           command.evidence !== undefined && command.evidence !== priorProposal?.evidence ||
           command.stopCondition !== undefined && command.stopCondition !== priorProposal?.stopCondition))
           throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its execution scope");
@@ -680,7 +690,7 @@ export class WorkflowService {
             stageId, consumer,
             useRequired: acceptanceMode ? true : command.useRequired ?? priorProposal?.useRequired ?? false,
             acceptanceMode,
-            acceptanceTarget, acceptancePrecondition, completionBoundary: priorProposal?.completionBoundary ?? null,
+            acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: priorProposal?.completionBoundary ?? null,
             evidence, stopCondition, createdAt: now });
         }
         if (stageChanged && tx.getTaskStage) {
@@ -1157,12 +1167,13 @@ export class WorkflowService {
       return reader.taskTiming.list(limit, cursor);
     });
   }
-  getTaskRevision(principal: Principal, projectId: string, taskId: string, revisionId: string): Promise<{ revision: TaskRevision; basis: BasisSet | null }> {
+  getTaskRevision(principal: Principal, projectId: string, taskId: string, revisionId: string): Promise<{ revision: TaskRevision; basis: BasisSet | null; acceptancePurpose?: import("@evoloop/contracts").AcceptancePurpose | null }> {
     return this.read(principal, projectId, async (reader) => {
       const revision = required(await reader.getTaskRevision(taskId, revisionId), "Task revision");
       const basis = revision.basisSetId
         ? required(await reader.getBasisSet(taskId, revision.id, revision.basisSetId), "Basis set") : null;
-      return { revision, basis };
+      const proposal = await reader.getTaskProposal(taskId, revisionId);
+      return { revision, basis, ...(proposal?.acceptanceMode === "human_required" ? { acceptancePurpose: proposal.acceptancePurpose ?? null } : {}) };
     });
   }
   /** Recheck an owned, fixed Task revision with the same source rules used at dispatch. */
@@ -1459,7 +1470,11 @@ export class WorkflowService {
   getStaffingCheck(principal: Principal, projectId: string, options: { idleDays?: number; excludeSessionIds?: Iterable<string> } = {}): Promise<import("@evoloop/contracts/staffing").StaffingCheck> {
     return this.read(principal, projectId, async reader => {
       if (!reader.staffing) throw new DomainError("CAPABILITY_UNAVAILABLE", "Staffing reads are not configured");
-      return buildStaffingCheck({ projectId, facts: await reader.staffing.staffingFacts(), now: new Date().toISOString(), ...options });
+      const facts = await reader.staffing.staffingFacts();
+      const excludeSessionIds = new Set(options.excludeSessionIds);
+      const latest = latestBusinessAddition(facts, excludeSessionIds);
+      const reviews = latest ? await reader.staffing.reviewEvidence(latest.sessionId) : [];
+      return buildStaffingCheck({ projectId, facts, now: new Date().toISOString(), ...options, excludeSessionIds }, latest, reviews);
     });
   }
   getScheduleDispatchPolicy(principal: Principal, projectId: string, scheduleId: string) {
