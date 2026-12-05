@@ -1,3 +1,4 @@
+import { readerNextText } from "../../shared/workPresentation";
 // The task list in the inner rail and the table view: which tasks match the filters and in what order.
 // Pure, so the rail, the table and the tests agree. The task list API only pages; every sort here works on the
 // pages already loaded, and the list says so.
@@ -133,7 +134,7 @@ const serviceRoutine = "不属于阶段（日程例行）";
 /** Where an open task stands against the milestones, for the label on its row (rail) and in its cell (table). */
 export type MilestoneLabel =
   | { kind: "stage"; name: string; due: { text: string; title: string } | null }
-  | { kind: "outside"; text: string };
+  | { kind: "reader" | "outside"; text: string };
 
 /**
  * The milestone an open task belongs to with its due date as `MM-DD` (the full date is the title; null when the milestone has none), or, for a task
@@ -157,15 +158,17 @@ export function milestoneLabel(task: Pick<Task, "state">, item: LeaderWorkTask |
 export type RowMark =
   | { kind: "attention"; text: string }
   | { kind: "due"; text: string; title: string; name: string }
-  | { kind: "outside"; text: string };
+  | { kind: "reader" | "outside"; text: string };
 
 /**
  * What a rail row says first. Only open work with a current projection says anything: a state that waits for the reader (the next responsible party is
  * this actor: 等你验收, 等你关闭, else 等你处理), else the due date of its milestone when that has one, else that it is outside every milestone. A milestone
  * without a due date says nothing here (its name is in the task's page and the table).
  */
-export function rowMark(task: Pick<Task, "state">, item: LeaderWorkTask | undefined, actorId: string, dueOf: (stageId: string) => string | null | undefined): RowMark | null {
+export function rowMark(task: Pick<Task, "state">, item: LeaderWorkTask | undefined, actorId: string, dueOf: (stageId: string) => string | null | undefined, canRespond = false): RowMark | null {
   if (!item || (task.state !== "todo" && task.state !== "in_progress")) return null;
+  const next = readerNextText(item.reader, actorId, canRespond);
+  if (next) return { kind: canRespond && (item.reader?.kind === "opinion" || item.reader?.kind === "acceptance") && item.reader.consumer === actorId ? "attention" : "reader", text: next };
   const { responsible } = item;
   if ((responsible.kind === "user" || responsible.kind === "consumer") && !!responsible.id && responsible.id === actorId)
     return { kind: "attention", text: item.phase === "awaiting_acceptance" ? "等你验收" : item.phase === "awaiting_close" ? "等你关闭" : "等你处理" };

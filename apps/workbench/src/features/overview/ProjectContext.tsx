@@ -4,7 +4,9 @@ import type { Goal, Stage } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { api, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
-import { date } from "../../shared/ui/shared";
+import { date, href } from "../../shared/ui/shared";
+import { ResponsibleName } from "../../shared/ui/RecordName";
+import { readerNextText } from "../../shared/workPresentation";
 import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import { appendLeaderWorkPage, loadLeaderWorkStatuses } from "../../shared/leaderWorkLoad";
 import type { WorkTaskStatus } from "../../shared/workStatusPresentation";
@@ -129,6 +131,12 @@ export function ProjectContext({ context, receipts, refresh, active, onReading, 
   const deliverables = React.useMemo(() => new Map((value?.stages ?? []).map(stage => [stage.id, stage.deliverable])), [value?.stages]);
   const now = Date.now();
   const stalled = value ? stalledTasks(value.rows, now) : [];
+  // These are delivery facts for the named reader. The personal action count only includes things they can act on.
+  const related = value?.rows.flatMap(item => {
+    const reader = item.reader;
+    if ((reader?.kind !== "purpose-unspecified" && reader?.kind !== "missing-question") || reader.consumer !== actorId) return [];
+    return [{ item, reader }];
+  }) ?? [];
   const outcomeState = !value ? "reading" as const : (value.workProblem || value.useFailures) && !value.outcomes.length ? "failed" as const : "ready" as const;
   const outcome = <>
     <OutcomeBlock projectId={projectId} outcomes={value?.outcomes ?? []} state={outcomeState} />
@@ -137,6 +145,16 @@ export function ProjectContext({ context, receipts, refresh, active, onReading, 
   return <section data-ui="" className="project-context flex flex-col gap-3.5 compact:gap-6.5" aria-label="今天：简报、等你处理的、结果与里程碑" aria-busy={reading}>
     <TodayBrief projectId={projectId} active={active} />
     <WaitingList context={context} enabled={active && !!actorId} receipts={receipts} />
+    {related.length > 0 && <section aria-labelledby="today-related-deliveries" className="flex min-w-0 flex-col gap-1" data-today-block="related-deliveries">
+      <h2 id="today-related-deliveries" className="text-small font-semibold text-foreground compact:text-figure">与你有关的交付</h2>
+      {value?.retainedWork && <p className={muted}>上次读回 · 当前待核对</p>}
+      <ul className="m-0 flex list-none flex-col p-0">{related.map(({ item, reader }) => <li key={item.taskId}
+        className="flex min-w-0 flex-col gap-0.5 border-t border-border py-2.5 [overflow-wrap:anywhere]">
+        <a className="w-fit max-w-full text-label font-medium text-primary hover:underline" href={href(projectId, "task", item.taskId)}>{item.title}</a>
+        <span className={muted}>{readerNextText(reader)} · <ResponsibleName projectId={projectId} item={item} /></span>
+        <span className="line-clamp-2 whitespace-pre-wrap text-caption text-text-secondary">{reader.requirement}</span>
+      </li>)}</ul>
+    </section>}
     <StalledList projectId={projectId} stalled={stalled} failed={!!value?.workProblem && !value.rows.length} />
     {!phone && outcome}
     <MilestoneBoard projectId={projectId} active={active} goals={value ? value.goals : null} goalsComplete={value?.goalsComplete} goalProblem={value?.goalProblem || undefined} deliverables={deliverables} />

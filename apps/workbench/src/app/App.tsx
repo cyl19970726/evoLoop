@@ -228,7 +228,7 @@ export function App() {
   const knowledgeConfigured = useKnowledgeConfigured(projectId ?? "", projectReady);
   const presentSections = useMemo(() => knowledgeConfigured ? new Set([...presentShared, "knowledge" as const]) : presentShared, [presentShared, knowledgeConfigured]);
   // 待我处理 counts 验收安排, 依据变化 and 等我使用的交付 under the page's own keys; an unknown part is never counted as 0.
-  const inbox = useInboxCount(projectId ?? "", session?.principal.actorId ?? "", projectReady);
+  const inbox = useInboxCount(projectId ?? "", session ? scopedPrincipal(session.principal, projectId) : undefined, projectReady);
   const projectError = projectRead.error ? errorText(projectRead.error) : "";
   const shownProject = useRef<string | null>(null);
   useEffect(() => {

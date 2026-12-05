@@ -46,14 +46,15 @@ async function readOpenTasks(projectId: string, signal?: AbortSignal): Promise<{
  * 使用失败 (that one goes back to rework). When someone else observed the delivery last, my own latest observation is
  * read from the task.
  */
-export async function readDeliveriesForMe(projectId: string, actorId: string, signal?: AbortSignal): Promise<DeliveriesForMe> {
+export async function readDeliveriesForMe(projectId: string, actorId: string, signal?: AbortSignal, canRespond = true): Promise<DeliveriesForMe> {
   const { items: tasks, complete } = await readOpenTasks(projectId, signal);
   const rows = await Promise.all(tasks.map(async (task): Promise<DeliveryForMe | null> => {
+    if (!canRespond && task.acceptanceConvention?.acceptanceTarget === "human") return null;
     const judgement = judgeMyDelivery(task, actorId);
     if (judgement.kind === "none" || judgement.kind === "used" || judgement.kind === "failed") return null;
     const delivery = task.delivery!;
     const row: DeliveryForMe = { taskId: task.taskId, title: task.title, deliveryId: delivery.deliveryId, taskRevisionId: delivery.taskRevisionId,
-      deliveredAt: deliveredAt(task), useRequired: delivery.useRequired, last: null, othersObserved: false };
+      deliveredAt: deliveredAt(task), useRequired: delivery.useRequired, reader: task.reader?.kind === "opinion" || task.reader?.kind === "acceptance" ? task.reader.kind : undefined, last: null, othersObserved: false };
     if (judgement.kind === "waiting") return { ...row, last: judgement.last ? { result: judgement.last, at: null } : null };
     const detail: TaskDetail = await api().task(projectId, task.taskId);
     if (detail?.task?.projectId !== projectId || detail.task.id !== task.taskId || !Array.isArray(detail.observations))

@@ -1,3 +1,4 @@
+import type { TaskReaderState } from "./task-opinion.js";
 import { z } from "zod";
 import type { DocumentKind, DocumentStatus, TaskKind, TaskState } from "./index.js";
 
@@ -151,6 +152,8 @@ export interface LeaderWorkTask {
   owner?: string | null;
   phase: LeaderWorkPhase;
   nextAction: string;
+  /** Current human-facing work, separate from the formal phase and signature. */
+  reader?: TaskReaderState | null;
   responsible: {
     kind: "role" | "session" | "consumer" | "leader" | "publisher" | "user" | "task" | "unknown";
     id: string | null;
