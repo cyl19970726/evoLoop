@@ -95,7 +95,7 @@ export function reviewTaskCommand(grant: ReviewTaskGrant, due: StaffingTrialDue,
   };
 }
 
-type Retry = { delayMs: number; retryAt: number };
+type Retry = { delayMs: number; attemptedAt: number };
 const maxRetryMs = 24 * 60 * 60 * 1000;
 
 export class TrialReviewPump {
@@ -136,9 +136,14 @@ export class TrialReviewPump {
   }
   private async review(principal: Principal, grant: ReviewTaskGrant, id: string, due: StaffingTrialDue, retries: Map<string, Retry>): Promise<void> {
     const retry = retries.get(id);
-    if (retry && Date.now() < retry.retryAt) return;
+    if (retry) {
+      const elapsed = Date.now() - retry.attemptedAt;
+      // Retry on this poll if waiting for the next scheduled poll would exceed the one-day cap.
+      if (elapsed < retry.delayMs && elapsed + this.pollMs <= maxRetryMs) return;
+    }
     if (await this.deps.taskExists(principal, grant.projectId, id)) { retries.delete(id); return; }
     const command = reviewTaskCommand(grant, due);
+    const attemptedAt = Date.now();
     const result = await this.deps.createTask(principal, command);
     if (result.status === "applied") {
       retries.delete(id);
@@ -146,7 +151,7 @@ export class TrialReviewPump {
       return;
     }
     const delayMs = Math.min(maxRetryMs, (retry?.delayMs ?? this.pollMs) * 2);
-    retries.set(id, { delayMs, retryAt: Date.now() + delayMs });
+    retries.set(id, { delayMs, attemptedAt });
     if (!this.told.has(id)) { this.told.add(id); this.deps.onRefused?.(grant.projectId, id, result.code ?? "unknown"); }
   }
 }
