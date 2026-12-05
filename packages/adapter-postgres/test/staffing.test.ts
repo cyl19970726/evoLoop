@@ -49,6 +49,7 @@ const run = async (project: string, sessionId: string, state: string, updatedAt:
     VALUES($1,$2,$3,$4,'fixture:report','r1',$5,'passed','fixture','candidate','agent',$6,$7)`, [project, deliveryId, taskId, revisionId, sha, updatedAt, runId]);
   for (const result of observations) await client.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
     VALUES($1,$2,$3,$4,'qa','agent',$5,'actual use','checked','qa',$6)`, [project, randomUUID(), taskId, deliveryId, result, updatedAt]);
+  return deliveryId;
 };
 const ids: Record<string, string> = {};
 
@@ -68,7 +69,7 @@ before(async () => {
   ids.qa1 = await session(projectId, qa, "ready", days(6));
   ids.closed = await session(projectId, dev, "closed", days(0.5), "功能开发 · 已收回");
   // dev1: three Runs, one still running; two deliveries, one used, one refused and then used by a second observation is still one delivery.
-  await run(projectId, ids.dev1!, "completed", days(5), ["notUsed", "used"]);
+  ids.accepted = (await run(projectId, ids.dev1!, "completed", days(5), ["notUsed", "used"]))!;
   await run(projectId, ids.dev1!, "completed", days(3), ["failed"]);
   await run(projectId, ids.dev1!, "running", days(0.2));
   // dev2: one Run, a delivery nobody has used yet.
@@ -94,11 +95,11 @@ test("the facts list every Role and every Session that is not closed, with Runs 
   const byId = new Map(facts.sessions.map(item => [item.sessionId, item]));
   assert.deepEqual([...byId.keys()].sort(), [ids.leader, ids.dev1, ids.dev2, ids.qa1].sort(), "the closed Session and the other project's are left out");
   assert.deepEqual(byId.get(ids.dev1!), { sessionId: ids.dev1, roleId: dev, displayName: "功能开发 · 1", tenure: "resident", state: "ready", createdAt: days(12),
-    runs: 3, openRuns: 1, lastRunAt: days(0.2), deliveries: 2, acceptedDeliveries: 1 });
+    runs: 3, openRuns: 1, lastRunAt: days(0.2), deliveries: 2, acceptedDeliveries: 1, acceptedDeliveryIds: [ids.accepted] });
   assert.deepEqual(byId.get(ids.dev2!), { sessionId: ids.dev2, roleId: dev, displayName: "功能开发 · 2", tenure: "resident", state: "ready", createdAt: days(1),
-    runs: 1, openRuns: 0, lastRunAt: days(0.5), deliveries: 1, acceptedDeliveries: 0 });
+    runs: 1, openRuns: 0, lastRunAt: days(0.5), deliveries: 1, acceptedDeliveries: 0, acceptedDeliveryIds: [] });
   assert.deepEqual(byId.get(ids.qa1!), { sessionId: ids.qa1, roleId: qa, displayName: null, tenure: null, state: "ready", createdAt: days(6),
-    runs: 0, openRuns: 0, lastRunAt: null, deliveries: 0, acceptedDeliveries: 0 });
+    runs: 0, openRuns: 0, lastRunAt: null, deliveries: 0, acceptedDeliveries: 0, acceptedDeliveryIds: [] });
 });
 
 test("the check built from those rows names the due trials, the unproven last addition and the idle Session", async () => {

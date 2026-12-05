@@ -501,13 +501,15 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 }
 ```
 
-- **拦什么。** `projectIds` 里的项目新建业务 Session 时，有试行职责过了回看日还没回看，或最近加入的业务 Session 还没有被接受的交付，请求被拒绝并说明原因。系统层职责不受限，受管循环自己创建的 Session 不受限。
+- **拦什么。** `projectIds` 里的项目新建业务 Session 时，有试行职责过了回看日还没回看，或最近加入的业务 Session 还没有被接受的交付或已采用的独立验收结论，请求被拒绝并说明原因。系统层职责不受限，受管循环自己创建的 Session 不受限。
 - **怎样放行。** 写明例外原因：`session prepare` 的 JSON 加 `staffingException`。原因写进这个 Session 的预留事件，之后查得到是谁、为什么在规则之外加的人。起步时一次配齐几个职责属于这种情况。工作台创建智能体被拒时也会提示写明例外，但创建页没有这一栏，要改用 CLI 的 `session prepare`。
 - **回看任务。** `reviewTasks` 为项目指定三项：用哪个身份创建（要有本项目的任务写权限）、归哪个职责负责（试行或已转正的职责）、交付由谁验收（不能是作者）。配置后，每个到期的试行职责得到一个标题为“试行回看：职责名（日期 到期）”的任务，不属于任何阶段。没有配置这一项时只拦不建。建任务被拒（例如负责的职责还不是试行或已转正，或验收身份写成了创建者）时，进程日志说一次原因；改好职责或配置后，下一轮会重新尝试。每次尝试都是一次新的操作，被拒的尝试各自留在操作日志里；只有任务编号是固定的，所以不会建出第二个。一个职责或一个项目出错，不影响同一轮里其他的。
 - **读现状。** `staffing check --project PROJECT`，或 `GET /api/projects/PROJECT/staffing-check`。未启用拦截时也能读，`blockers` 说的是“如果启用会因为什么被拒”。
+- **最近加入的会话凭什么算已证明。** 看 `lastAddition.proofSource`。`ownDelivery` 表示其 Run 的交付已被使用；`adoptedReview` 表示它对他人交付签署的验收结论已有采用记录。两个数量分别在 `acceptedDeliveries`、`adoptedReviews`。关闭采用要有同一交付的关闭记录和适用阶段的已关联 `used` 观察。返工采用要有队列指明原交付、失败或不用观察，且该次返工 Run 已产出新交付。两条路径都核验收签署身份及当时的收件 Session。
+- **证据不全时怎样读。** `proofStatus` 区分已证明（`proven`）、没有采用记录（`noAdoption`）、有记录但依据不足（`insufficientEvidence`）。`reviewEvidence` 按原因给全量计数和最多五个固定样本。例子的 `signerSessionId` 为 `null` 表示未证实签署会话；其中 `scope=projectUnattributed` 是项目内待归属的记录。可用 `taskId`、`deliveryId`、`observationId` 核原件，沿 `closureId` 或 `reworkEntryId`、`reworkRunId`、`replacementDeliveryId` 核采用经过。若只有证据不足的记录，仍保留原阻拦；以后确有提名因此受阻时，将固定样本交需求会话。
 - **`idleDays`。** 就绪的业务 Session 连续这么多天没有 Run、也没有在途的 Run，就列进 `idle`，含义是建议收回或合并。它只是提示，服务不会自动关闭任何 Session。默认 3 天是初值，没有用实际数据校准。
 - **先关着核对，再打开。** 先读一次分工检查，确认 `trialsDue` 和 `lastAddition` 与实际相符，再把项目写进 `projectIds`。还要看 `team` 里每个职责的 `layer`：没有记下类别的职责，以及 `roleId` 不是职责记录的 Session（`team` 里 `state` 为 `unrecorded` 的行），都按业务层算。打开前要确认 Leader、复盘等系统层 Session 不在其中：前一种先用 `role.classify` 记成 `system`；后一种改不了类别，只能在加它时写例外。打开后第一次被拒通常是因为积压的回看：先用 `role.review` 逐个记下结论。
-- **已知边界。** 拦截的判断在预留的事务之外：两个预留同时到达时都可能通过，最多多加一个 Session；多出来的那个随即成为还没有被接受交付的“上一次加入”，挡住再下一个。“被接受的交付”按 Run 关联的交付计，主要产出是观察的职责（验收）和不走 Run 的工作不会让一个新 Session 变成“已有被接受的交付”，这类 Session 之后再加人需要写例外。空闲只看 Run，不看消息轮次。
+- **已知边界。** 拦截的判断在预留的事务之外：两个预留同时到达时都可能通过，最多多加一个 Session；多出来的那个随即成为还没有被接受交付的“上一次加入”，挡住再下一个。空闲只看 Run，不看消息轮次。
 
 ## 已知缺口
 
