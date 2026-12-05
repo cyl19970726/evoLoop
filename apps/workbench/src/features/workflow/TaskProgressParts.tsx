@@ -5,7 +5,7 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import type { TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { AgentAvatar, AvatarPlaceholder, Button, Chip, Icon, PersonAvatar, Timeline, cn, type IconName, type TimelineItem } from "@evoloop/ui";
+import { AgentAvatar, AvatarPlaceholder, Button, Chip, Icon, PersonAvatar, Timeline, cn, toneColor, type IconName, type TimelineItem } from "@evoloop/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { actorKind, actorText } from "../../shared/actorPresentation";
 import { errorText } from "../../shared/api";
@@ -22,6 +22,7 @@ import { date } from "../../shared/ui/shared";
 import { agentLook } from "../sessions";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
 import { assignmentKey, type ReadState } from "./taskFactsPresentation";
+import { taskPhaseTone } from "./taskListPresentation";
 import { completionStandings, conditionCount, dependentsOf, progressEvents, statusChip, type ProgressActor } from "./taskPagePresentation";
 import { useRevisions } from "./TaskHistoryTab";
 import { useAssignmentHistory } from "./TaskRuntimeTab";
@@ -106,11 +107,12 @@ export function TaskAfterClose({ id, projectId, taskId, closed }: { id: string; 
         <ul className="flex min-w-0 flex-col gap-1.5">{dependents.map(item => {
           const status = phaseStatus[item.phase];
           const look = statusChip[status.tone];
+          const tint = taskPhaseTone(item.phase);
           return <li key={item.taskId}><a href={taskSectionHref(projectId, item.taskId)} data-dependent={item.taskId}
             className="flex min-h-11 min-w-0 items-center gap-2.5 rounded-md border border-border bg-raised px-3 text-foreground outline-none transition-colors duration-150 hover:bg-accent focus-visible:shadow-[var(--focus-ring)]">
-            <Icon name={look.icon} size={16} className="text-muted-foreground" />
+            <Icon name={look.icon} size={16} className="text-muted-foreground" style={tint ? { color: toneColor(tint) } : undefined} />
             <span className="min-w-0 flex-1 truncate">{item.title}</span>
-            <Chip tone={look.tone}>{status.label}</Chip>
+            <Chip tone={tint ?? look.tone}>{status.label}</Chip>
           </a></li>;
         })}</ul>
         {!index.complete && <p className="text-caption text-muted-foreground">未完成任务没有读全，可能还有任务在等它。</p>}
@@ -144,8 +146,8 @@ function AgentNameText({ projectId, agentKey }: { projectId: string; agentKey: s
 const shown = 8;
 
 /** 进展: what happened, oldest first, with who did it, ending in the step in progress. The full record stays in 历史. */
-export function TaskProgressTimeline({ projectId, detail, leader, leaderState, actorId, historyHref, openHistory }: {
-  projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; leaderState: ReadState; actorId: string; historyHref: string; openHistory(): void;
+export function TaskProgressTimeline({ projectId, detail, leader, leaderState, actorId, historyHref, openHistory, currentInHeader = false }: {
+  projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; leaderState: ReadState; actorId: string; historyHref: string; openHistory(): void; currentInHeader?: boolean;
 }) {
   const task = detail.task;
   const revisions = useRevisions(projectId, task.id, task.version);
@@ -163,7 +165,7 @@ export function TaskProgressTimeline({ projectId, detail, leader, leaderState, a
   }));
   const open = task.state === "todo" || task.state === "in_progress";
   const timing = leader?.timing;
-  if (open && leaderState === "ready" && leader && timing) {
+  if (open && !currentInHeader && leaderState === "ready" && leader && timing) {
     const waiting = timing.current.waitingFor;
     const tone = waiting.kind === "session" ? duties.toneOf(task.owner) ?? "running" : waiting.kind === "unknown" ? "idle" : "waiting";
     items.push({

@@ -14,6 +14,14 @@ const draft = (patch: Partial<TaskDraft>): TaskDraft => ({ ...emptyTaskDraft("As
 const parse = (command: Record<string, unknown>) =>
   commandSchema.parse({ ...command, projectId: "41000000-0000-4000-8000-000000000000", operationId: "41000005-0000-4000-8000-000000000005" });
 
+test("the saved purpose is explicit and for a named human only", () => {
+  const values = draft({ acceptanceMode: "human_required", consumer: "owner-actor", acceptancePurpose: "opinion" });
+  const withPurpose = taskCreateCommand(values, taskId);
+  assert.equal(withPurpose.acceptancePurpose, "opinion");
+  assert.equal(taskCreateCommand({ ...values, acceptancePurpose: "" }, taskId).acceptancePurpose, undefined);
+  assert.equal(taskCreateCommand({ ...values, acceptanceMode: "independent_agent" }, taskId).acceptancePurpose, undefined);
+});
+
 test("the create page's fields: content with 期望结果, acceptance mode, use required, consumer, timing, evidence and stop condition", () => {
   // main CreateTaskPage built: { type, taskId, title, kind: v.kind || null, content: `${content}\n\n期望结果\n${outcome}`, acceptance, owner,
   // acceptanceMode, useRequired: true, consumer?, timing?: { executeAtUtc, timezone, repeat }, evidence?, stopCondition? }.

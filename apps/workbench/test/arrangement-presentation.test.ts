@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { RoleRecord } from "@evoloop/contracts/roles";
 import {
-  capacityUnknownReason, directoryWorkCaption, noConflictText, noFreeAgentText, readStateOf,
+  capacityUnknownReason, directoryWorkCaption, leaderSeat, noConflictText, noFreeAgentText, readStateOf,
 } from "../src/features/sessions/arrangementPresentation.ts";
 
 // The next step per phase moved to shared/workPresentation.ts; its tests are in work-presentation.test.ts.
@@ -17,6 +18,22 @@ test("read states separate no answer, a failed read and a previous answer kept a
   assert.equal(readStateOf({ error: new Error("x") }), "failed");
   assert.equal(readStateOf({ data: [], error: new Error("x") }), "stale");
   assert.equal(readStateOf({ data: [], error: null }), "ready");
+});
+
+test("a vacant Leader seat requires an established duty and a complete current directory", () => {
+  const lead = { proposal: { templateKey: "lead" }, state: "trial" } as RoleRecord;
+  const duties = { roles: [lead], failed: false, stale: false };
+  const page = { nextCursor: null, metadata: { partial: false, limitations: [], generatedAt: "", sourceObservedAt: "" } };
+  assert.equal(leaderSeat(duties, "ready", page).label, "还没有智能体");
+  assert.equal(leaderSeat(duties, "ready", { ...page, nextCursor: "next" }).label, "待核对");
+  assert.equal(leaderSeat(duties, "ready", { ...page, metadata: { ...page.metadata, partial: true } }).label, "待核对");
+  assert.equal(leaderSeat(duties, "loading", null).label, "待核对");
+  assert.equal(leaderSeat(duties, "stale", page).note, "上次读回，当前待核对");
+  assert.equal(leaderSeat(duties, "failed", null).label, "读取失败");
+  assert.equal(leaderSeat({ ...duties, roles: null }, "ready", page).label, "待核对");
+  assert.equal(leaderSeat({ ...duties, roles: null, failed: true }, "ready", page).label, "读取失败");
+  assert.equal(leaderSeat({ ...duties, stale: true }, "ready", page).label, "待核对");
+  assert.equal(leaderSeat({ ...duties, roles: [] }, "ready", page).label, "未配置");
 });
 
 test("free capacity is only judged with every open Task and the queues", () => {

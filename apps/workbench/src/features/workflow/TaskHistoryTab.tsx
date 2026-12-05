@@ -3,7 +3,7 @@
 // basis of that time and one way back: “返回当前任务” (no shortcut to today's delivery).
 import { acceptanceConventionFacts } from "./acceptanceConventionPresentation";
 import React from "react";
-import type { TaskDetail, TaskRevision } from "@evoloop/contracts";
+import type { AcceptancePurpose, TaskDetail, TaskRevision } from "@evoloop/contracts";
 import { Badge, Button, ErrorState, LoadingState, StatusTag } from "@evoloop/ui";
 import { api, errorText } from "../../shared/api";
 import { fixedContent, useProjectQuery } from "../../shared/query";
@@ -25,6 +25,9 @@ import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 function RevisionWho({ projectId, revision, children }: { projectId: string; revision: { actorId?: string | null; reason?: string | null; taskId?: string }; children(origin: RevisionOrigin): React.ReactNode }) {
   return <>{children(useRevisionOrigin(projectId, revision, revision.taskId))}</>;
 }
+
+const purposeLabel = (purpose: AcceptancePurpose | null | undefined) =>
+  purpose === "opinion" ? "征求意见" : purpose === "acceptance" ? "本人实际验收" : "未声明";
 
 const judgementLabel = { approve: "同意", needsEvidence: "需要补充证据", defer: "暂缓", reject: "不采纳" } as const;
 
@@ -73,9 +76,10 @@ export function TaskHistoryTab({ projectId, detail, selectedRevision }: { projec
           <ActorIdentifiers actors={[["决定者", decision.actorId]]} />
         </li>)}</ul>}
     </TabSection>
-    {proposal && <TabSection title="验收约定">
+    {proposal && <TabSection title={selectedRevision ? "当前验收约定" : "验收约定"}>
       <div className="grid grid-cols-2 gap-x-6 gap-y-3 max-compact:grid-cols-1">
         <Fact label="验收方式">{proposal.acceptanceMode === "independent_agent" ? "独立的智能体使用当前交付" : proposal.acceptanceMode === "human_required" ? "指定的人本人使用当前交付" : "历史约定"}</Fact>
+        {proposal.acceptanceMode === "human_required" && <Fact label="本人请求用途">{purposeLabel(proposal.acceptancePurpose)}</Fact>}
         <Fact label="指定验收身份">{proposal.consumer ? actorText(proposal.consumer) : "未指定；由符合验收方式的身份签收"}</Fact>
         <Fact label="完成要求">{proposal.useRequired ? "要有本次交付的实际使用记录" : "按历史约定核对"}</Fact>
         {acceptanceConventionFacts(proposal).map(fact => <Fact key={fact.label} label={fact.label}>{fact.value}</Fact>)}
@@ -140,6 +144,7 @@ function FixedRevision({ projectId, taskId, revisionId }: { projectId: string; t
             revisionId={read.data.revision.contentRevisionId} title="当时的正文" relation="当时的主正文 · 固定修订">阅读当时的原件</DocumentLink></p>
           <MarkdownBody source={read.data.revision.content} identity={`history-${read.data.revision.id}`} projectId={projectId} topHeading={4} />
         </div>
+        {read.data.acceptancePurpose !== undefined && <Fact label="当时的本人请求用途">{purposeLabel(read.data.acceptancePurpose)}</Fact>}
         <EvidenceText label="当时的验收" value={read.data.revision.acceptance} />
         <div className="flex flex-col gap-1">
           <p className="text-caption font-medium text-muted-foreground">当时的固定依据</p>

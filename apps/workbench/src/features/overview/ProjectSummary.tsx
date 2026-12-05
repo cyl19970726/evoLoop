@@ -30,7 +30,7 @@ import type { ReceiptFacts } from "../settings";
 
 // The first key part (after the project) of the reads 重新读取 starts that this page shows: the briefs, the list 等你处理的 (not the 30 s poll of the
 // runtime holds), the latest review and the milestones ("journey", features/stages/stagesRead.ts).
-const rereadScopes = new Set<unknown>(["today", "overview", "journey", inboxKeys.acceptance[0], inboxKeys.impacts[0], inboxKeys.decisions("")[0]]);
+const rereadScopes = new Set<unknown>(["today", "overview", "journey", inboxKeys.acceptance("")[0], inboxKeys.impacts[0], inboxKeys.decisions("")[0]]);
 
 const BriefReader = React.lazy(() => import("./BriefReader"));
 

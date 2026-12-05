@@ -9,7 +9,7 @@ import { DomainError } from '@evoloop/contracts/ports';
 import type { UnitOfWork } from '@evoloop/contracts/ports';
 import type { SessionObservationService } from '@evoloop/core/session-observation';
 import type { RuntimeRunner } from '../src/runtime/runner.js';
-import { SessionTimelineService } from '../src/session-timeline/index.js';
+import { publicEntry, SessionTimelineService } from '../src/session-timeline/index.js';
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const project=id(1),sessionId=id(2),key=`owned:${sessionId}`,thread='native-thread',now='2026-11-01T00:00:00.000Z';
@@ -28,7 +28,7 @@ const agent=(itemId:string,turnId:string):WorkspaceMessage=>({id:`native:${threa
 const tool:WorkspaceEntry={id:`native:${thread}:turn-run:tool-1`,kind:'tool',turnId:'turn-run',nativeItemId:'tool-1',
   nativeKind:'commandExecution',author:{kind:'session',id:sessionId,label:'Agent'},origin:null,occurredAt:null,
   observedAt:now,freshness:'persisted',truncated:false,name:'command',summary:'Read 2 files',state:'completed',
-  durationMs:10,exitCode:0,detailAvailable:true,detailReason:null,
+  durationMs:10,exitCode:0,detailAvailable:true,detailReason:null,preview:'evoloop work list',
   detail:{input:'private command',output:'private output',error:null,resources:[]}};
 const pg=(n:number,state:SessionMessageRecord['state'],sender:string):SessionMessageRecord=>({projectId:project,id:id(n),
   operationId:id(n+100),target:{kind:'owned',sessionId},senderActorId:sender,content:`Message ${n} from ${sender}`,
@@ -377,6 +377,35 @@ for(const kind of ['run','message'] as const)test(`accepted ${kind} steer uses e
   }finally{h.service.close()}
 });
 
+test('preview uses the original tool detail permission for each Session',async t=>{
+  const h=harness();
+  t.after(()=>h.service.close());
+  const image:WorkspaceEntry={id:'image',kind:'notice',turnId:'turn-run',nativeItemId:'image',nativeKind:'imageView',
+    label:'Image',body:'',imageName:'fixture.png',state:'unknown',author:tool.author,origin:null,
+    occurredAt:null,observedAt:now,freshness:'persisted',truncated:false};
+  for(const who of [member,{...reader,sessionIds:[id(999)]}] satisfies Principal[]){
+    const projected=publicEntry(tool,who,project,sessionId);
+    assert.equal(projected.kind,'tool');
+    if(projected.kind!=='tool')assert.fail('expected a tool');
+    assert.equal(projected.preview,undefined);
+    assert.equal(projected.detail,undefined);
+    assert.equal(projected.detailAvailable,false);
+    assert.ok(!('imageName' in publicEntry(image,who,project,sessionId)));
+  }
+  assert.equal('imageName' in publicEntry(image,reader,project,sessionId),true);
+  assert.equal((await h.service.updates(member,project,key)).entries.length,0);
+  for(const item of [tool,image])if(item.nativeItemId)
+    await assert.rejects(h.service.item(member,project,key,'turn-run',item.nativeItemId),
+      (error:unknown)=>error instanceof DomainError&&error.code==='FORBIDDEN');
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-run',observedAt:now,kind:'entry',entry:tool});
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-run',observedAt:now,kind:'entry',entry:image});
+  const live=await h.service.updates(reader,project,key);
+  assert.equal(live.entries.find(e=>e.kind==='tool')?.preview,'evoloop work list');
+  assert.equal(live.entries.find(e=>e.kind==='notice')?.imageName,'fixture.png');
+  assert.ok(!JSON.stringify(live).includes('private output'));
+  assert.ok(!JSON.stringify(await h.service.updates(member,project,key)).includes('fixture.png'));
+});
+
 test('source ambiguity, cursor scope, revoked binding and original detail remain fenced',async()=>{
   const h=harness();
   const page=await h.service.page(reader,project,key,{limit:1});
@@ -395,7 +424,10 @@ test('source ambiguity, cursor scope, revoked binding and original detail remain
   const reviewerPage=await h.service.page(reviewer,project,key,{limit:1,cursor:(await h.service.page(reviewer,project,key,{limit:1})).nextCursor!});
   const reviewedTool=reviewerPage.entries.find(e=>e.kind==='tool');
   assert.equal(reviewedTool?.kind,'tool');
-  if(reviewedTool?.kind==='tool'){assert.equal(reviewedTool.detailAvailable,true);assert.equal(reviewedTool.detail,undefined)}
+  if(reviewedTool?.kind==='tool'){
+    assert.equal(reviewedTool.detailAvailable,true);assert.equal(reviewedTool.detail,undefined);
+    assert.equal(reviewedTool.preview,'evoloop work list');assert.equal(reviewedTool.summary,'Read 2 files');
+  }
   await assert.rejects(h.service.item(reviewer,project,key,'turn-run','tool-1',id(999)),DomainError);
   h.ambiguous();
   const ambiguousPage=await h.service.page(reader,project,key,{limit:1});

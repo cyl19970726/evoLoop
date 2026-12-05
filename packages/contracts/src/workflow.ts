@@ -112,6 +112,8 @@ export const workflowCommands = [
     type: z.literal("observation.record"),
     taskId: id,
     deliveryId: id,
+    acceptanceBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional(),
+    opinionBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional(),
     observer: text,
     observerKind: z.enum(["human", "agent"]),
     result: z.enum(["used", "failed", "notUsed"]),
@@ -249,6 +251,8 @@ export interface TaskProposal {
   /** Explicitly permits Leader acceptance; historical null requires a concrete arrangement decision. */
   /** `named_agent`: the declared consumer (a business identity, not a managed Session) accepts directly; no relay is arranged. */
   acceptanceTarget?: "human" | "leader" | "business_session" | "named_agent" | null;
+  /** The author’s explicit purpose for the named human on this revision. Null preserves an undeclared historical purpose. */
+  acceptancePurpose?: import("./task-opinion.js").AcceptancePurpose | null;
   /** What must happen before the delivery can be checked at its real entrance. Null: not declared. */
   acceptancePrecondition?: "none" | "refresh" | "release" | "migration" | "config_restart" | null;
   /**

@@ -17,6 +17,22 @@ test("native input is a default-off capability of the fixed 0.164 child", async 
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test("private Codex reasoning summary setting defaults to auto and accepts the four wire values", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "evoloop-reasoning-config-"));
+  const path = join(dir, "integrations.json");
+  const write = (reasoningSummary?: string) => writeFile(path, JSON.stringify({ runtime: { enabled: true, grants: [], reasoningSummary } }));
+  try {
+    await write();
+    assert.equal((await loadIntegrations(path)).runtime?.reasoningSummary, "auto");
+    for (const setting of ["auto", "concise", "detailed", "none"]) {
+      await write(setting);
+      assert.equal((await loadIntegrations(path)).runtime?.reasoningSummary, setting);
+    }
+    await write("verbose");
+    await assert.rejects(loadIntegrations(path), /Invalid integration configuration/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test("material CLI entry follows exact Session and recipient across Tasks, with optional Task override", async () => {
   const dir = await mkdtemp(join(tmpdir(), "evoloop-material-cli-config-")), path = join(dir, "integrations.json");
   const entry = { projectId: "00000000-0000-4000-8000-000000000001",

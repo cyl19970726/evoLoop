@@ -2,7 +2,7 @@
 // last one has an accepted delivery; DEC-055 applies the same to every business addition and keeps the system layer out of it. A trial Role past its
 // review date is the third thing that must be settled first. Pure: the store supplies the facts, the caller the clock.
 import { staffingIdleDays, type StaffingBlocker, type StaffingCheck, type StaffingFacts, type StaffingLayer, type StaffingSessionFact,
-  type StaffingTeamRow } from "@evoloop/contracts/staffing";
+  type StaffingReviewGroup, type StaffingLastAddition, type StaffingTeamRow } from "@evoloop/contracts/staffing";
 
 const dayMs = 86_400_000;
 const inUse = new Set(["candidate", "trial", "active", "retirement-pending"]);
@@ -19,7 +19,29 @@ export interface StaffingCheckInput {
   excludeSessionIds?: Iterable<string>;
 }
 
-export function buildStaffingCheck(input: StaffingCheckInput): StaffingCheck {
+/** The same selection drives the evidence lookup and the public check, including managed-loop exclusions. */
+export function latestBusinessAddition(facts: StaffingFacts, excluded: Set<string>) {
+  const systemRoles = new Set(facts.roles.filter(role => role.roleClass === "system").map(role => role.roleId));
+  return facts.sessions.reduce<StaffingSessionFact | null>((latest, session) => {
+    if (!isOpen(session) || excluded.has(session.sessionId) || systemRoles.has(session.roleId)) return latest;
+    const newer = !latest || Date.parse(session.createdAt) > Date.parse(latest.createdAt)
+      || (Date.parse(session.createdAt) === Date.parse(latest.createdAt) && session.sessionId > latest.sessionId);
+    return newer ? session : latest;
+  }, null);
+}
+
+function additionProof(acceptedDeliveries: number, reviewEvidence: StaffingReviewGroup[]) {
+  const adoptedReviews = reviewEvidence.reduce((n, group) =>
+    n + (group.finding === "closed" || group.finding === "reworked" ? group.count : 0), 0);
+  const proofSource = acceptedDeliveries > 0 ? "ownDelivery" : adoptedReviews > 0 ? "adoptedReview" : null;
+  const incomplete = reviewEvidence.some(({ finding }) =>
+    ["missingSignerSession", "missingReworkSource", "missingReplacement", "unknownAuthor", "signerMismatch"].includes(finding));
+  return { adoptedReviews, reviewEvidence, proven: !!proofSource, proofSource,
+    proofStatus: proofSource ? "proven" : incomplete ? "insufficientEvidence" : "noAdoption" } as const;
+}
+
+export function buildStaffingCheck(input: StaffingCheckInput,
+  selected?: StaffingSessionFact | null, reviewEvidence: StaffingReviewGroup[] = []): StaffingCheck {
   const now = Date.parse(input.now);
   if (!Number.isFinite(now)) throw new Error("staffing check needs a valid instant");
   const idleDays = input.idleDays ?? staffingIdleDays;
@@ -47,11 +69,9 @@ export function buildStaffingCheck(input: StaffingCheckInput): StaffingCheck {
   const ref = (session: StaffingSessionFact) => ({ sessionId: session.sessionId, displayName: session.displayName, roleId: session.roleId,
     roleTitle: titleOf(session.roleId), createdAt: session.createdAt });
   const business = open.filter(session => layerOf(session.roleId) === "business");
-  const latest = business.reduce<StaffingSessionFact | null>((found, session) => !found ||
-    Date.parse(session.createdAt) > Date.parse(found.createdAt) ||
-    (Date.parse(session.createdAt) === Date.parse(found.createdAt) && session.sessionId > found.sessionId) ? session : found, null);
-  const lastAddition = latest ? { ...ref(latest), runs: latest.runs, deliveries: latest.deliveries,
-    acceptedDeliveries: latest.acceptedDeliveries, proven: latest.acceptedDeliveries > 0 } : null;
+  const latest = selected === undefined ? latestBusinessAddition(input.facts, excluded) : selected;
+  const lastAddition: StaffingLastAddition | null = latest ? { ...ref(latest), runs: latest.runs, deliveries: latest.deliveries,
+    acceptedDeliveries: latest.acceptedDeliveries, acceptedDeliveryIds: latest.acceptedDeliveryIds, ...additionProof(latest.acceptedDeliveries, reviewEvidence) } : null;
 
   const idle = business.filter(session => session.state === "ready" && session.openRuns === 0)
     .map(session => ({ ...ref(session), lastRunAt: session.lastRunAt, idleDays: wholeDays(session.lastRunAt ?? session.createdAt, now), neverRan: session.lastRunAt === null }))
@@ -63,8 +83,8 @@ export function buildStaffingCheck(input: StaffingCheckInput): StaffingCheck {
     message: `有 ${trialsDue.length} 个试行职责已过回看日还没有回看：${trialsDue.map(item => `${item.title}（${day(item.reviewAtUtc)} 到期）`).join("、")}。` +
       "先用 role.review 记下继续试行、转正、合并或收回，再加业务 Session。" });
   if (lastAddition && !lastAddition.proven) blockers.push({ code: "LAST_ADDITION_UNPROVEN",
-    message: `上一次加入的业务 Session「${name(lastAddition)}」（${lastAddition.roleTitle}，${day(lastAddition.createdAt)} 加入）还没有被接受的交付。` +
-      "等它有一份被使用的交付，或先收回它，再加下一个。" });
+    message: `上一次加入的业务 Session「${name(lastAddition)}」（${lastAddition.roleTitle}，${day(lastAddition.createdAt)} 加入）尚未证明有被接受的交付或被采用的验收结论。` +
+      (lastAddition.proofStatus === "insufficientEvidence" ? "现有记录不足，详见 lastAddition.reviewEvidence。" : "等有采用记录，或先收回它，再加下一个。") });
 
   return { projectId: input.projectId, observedAt: input.now, thresholds: { idleDays }, team, trialsDue, lastAddition, idle, blockers };
 }

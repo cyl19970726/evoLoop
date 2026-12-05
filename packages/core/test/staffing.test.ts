@@ -13,7 +13,7 @@ const role = (roleId: string, extra: Partial<StaffingRoleFact> = {}): StaffingRo
   ({ roleId, title: roleId, roleClass: "business", state: "active", reviewAtUtc: days(-30), trialStartedAtUtc: days(20), ...extra });
 const session = (sessionId: string, roleId: string, extra: Partial<StaffingSessionFact> = {}): StaffingSessionFact =>
   ({ sessionId, roleId, displayName: sessionId, tenure: "resident", state: "ready", createdAt: days(10), runs: 5, openRuns: 0,
-    lastRunAt: days(0), deliveries: 3, acceptedDeliveries: 2, ...extra });
+    lastRunAt: days(0), deliveries: 3, acceptedDeliveries: 2, acceptedDeliveryIds: ["one", "two"], ...extra });
 const check = (facts: StaffingFacts, extra: { idleDays?: number; excludeSessionIds?: string[] } = {}) => buildStaffingCheck({ projectId, facts, now, ...extra });
 
 test("a team whose trials are reviewed and whose last addition delivered has no blocker", () => {
@@ -145,4 +145,22 @@ test("a written exception is kept in the reservation event of the Session it let
     [{ kind: "session.reserved", detail: `Session reserved before external creation; staffing check incomplete; allowed by exception (STAFFING_CHECK_LIMIT_EXCEEDED): ${reason}`, actorId: "leader-agent" }]);
   assert.deepEqual(await reserve(reason), await reserve());
   assert.deepEqual(await reserve(), [{ kind: "session.reserved", detail: "Session reserved before external creation", actorId: "leader-agent" }]);
+});
+
+test("review counts distinguish adopted independent decisions, inadequate evidence and no adoption", () => {
+  const latest = session("reviewer", "qa", { deliveries: 0, acceptedDeliveries: 0, acceptedDeliveryIds: [] });
+  const input = { projectId, facts: { roles: [role("qa")], sessions: [latest] }, now };
+  const reviewed = buildStaffingCheck(input, latest, [
+    { finding: "closed", scope: "session", count: 2, examples: [] }, { finding: "reworked", scope: "session", count: 3, examples: [] },
+    { finding: "ownDelivery", scope: "session", count: 4, examples: [] }]);
+  assert.deepEqual([reviewed.lastAddition?.proofSource, reviewed.lastAddition?.adoptedReviews, reviewed.blockers],
+    ["adoptedReview", 5, []]);
+  for (const [finding, status] of [["noDecision", "noAdoption"], ["ownDelivery", "noAdoption"],
+    ["missingSignerSession", "insufficientEvidence"], ["missingReworkSource", "insufficientEvidence"]] as const) {
+    const result = buildStaffingCheck(input, latest, [{ finding, scope: finding === "missingSignerSession" ? "projectUnattributed" : "session", count: 1, examples: [] }]);
+    assert.equal(result.lastAddition?.proofStatus, status);
+    assert.equal(result.lastAddition?.proofSource, null);
+    assert.equal(result.lastAddition?.proven, false);
+    assert.deepEqual(result.blockers.map(b => b.code), ["LAST_ADDITION_UNPROVEN"]);
+  }
 });

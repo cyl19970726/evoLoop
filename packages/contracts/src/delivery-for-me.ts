@@ -15,7 +15,7 @@ export type NotUsedResult = "notUsed";
 /** What the work index says about one task's current delivery for this reader. */
 export type MyDeliveryJudgement =
   /** Not a current, passed delivery declared for me on an open task. */
-  | { kind: "none"; reason: "closed" | "no-delivery" | "old-revision" | "other-consumer" | "not-passed" }
+  | { kind: "none"; reason: "closed" | "no-delivery" | "old-revision" | "other-consumer" | "not-passed" | "handled" | "waiting-on-task" }
   /** My latest observation of the current delivery is 已使用. */
   | { kind: "used" }
   /** My latest observation of the current delivery is 使用失败: it goes back to the executor for rework, not to me. */
@@ -25,7 +25,7 @@ export type MyDeliveryJudgement =
   /** The latest observation is someone else's: whether I recorded 已使用 is read from the task's observations. */
   | { kind: "check-own" };
 
-export function judgeMyDelivery(item: Pick<LeaderWorkTask, "taskState" | "currentRevisionId" | "delivery">, actorId: string): MyDeliveryJudgement {
+export function judgeMyDelivery(item: Pick<LeaderWorkTask, "taskState" | "currentRevisionId" | "delivery" | "reader">, actorId: string): MyDeliveryJudgement {
   if (item.taskState === "done" || item.taskState === "cancelled") return { kind: "none", reason: "closed" };
   const delivery = item.delivery;
   if (!delivery) return { kind: "none", reason: "no-delivery" };
@@ -33,6 +33,9 @@ export function judgeMyDelivery(item: Pick<LeaderWorkTask, "taskState" | "curren
   if (!actorId || delivery.consumer !== actorId) return { kind: "none", reason: "other-consumer" };
   // A delivery whose technical check failed goes back to rework; there is nothing to use until the next one.
   if (delivery.technicalResult !== "passed") return { kind: "none", reason: "not-passed" };
+  if (item.reader?.kind === "followed") return { kind: "none", reason: "handled" };
+  if (item.reader?.kind === "missing-question" || item.reader?.kind === "purpose-unspecified" || item.reader?.kind === "waiting-precondition" || item.reader?.kind === "waiting-delivery")
+    return { kind: "none", reason: "waiting-on-task" };
   if (!delivery.observationActorId || !delivery.observationResult) return { kind: "waiting", last: null };
   if (delivery.observationActorId !== actorId) return { kind: "check-own" };
   const result = delivery.observationResult;

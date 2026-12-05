@@ -3,7 +3,7 @@
 // the Task's real phase. Each chip and step is a record the page read; one that is not read is said as such.
 import type { TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { AgentAvatar, AvatarPlaceholder, Chip, Icon, PersonAvatar, Steps } from "@evoloop/ui";
+import { AgentAvatar, AvatarPlaceholder, Chip, Icon, PersonAvatar, Steps, toneColor } from "@evoloop/ui";
 import { actorText } from "../../shared/actorPresentation";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { readAgent } from "../../shared/agentRead";
@@ -16,6 +16,7 @@ import { agentLook, sessionHref } from "../sessions";
 import { milestoneDetailHref, milestoneName } from "../stages";
 import { assignmentKey, type ReadState } from "./taskFactsPresentation";
 import { latestDeliveryUse, statusChip, taskStepBar, type AssignmentStanding } from "./taskPagePresentation";
+import { taskPhaseTone } from "./taskListPresentation";
 import { useAssignment } from "./TaskRuntimeTab";
 
 /** State, duty, milestone and acceptor as chips. */
@@ -25,11 +26,12 @@ export function TaskFactChips({ projectId, detail, leader, leaderState }: { proj
   // One layer for the reader: an open task says where it waits (等关闭, 待返工), not 进行中 and then that; other states say the state.
   const status = leader && open ? phaseStatus[leader.phase] : taskStateStatus[task.state];
   const look = statusChip[status.tone];
+  const tint = open ? taskPhaseTone(leader?.phase) : undefined;
   const duties = useDuties(projectId);
   const ownership = leader?.stageOwnership;
   const stage = leader?.stage && ownership?.state !== "none" && ownership?.state !== "unassigned" ? leader.stage : null;
   return <div className="flex min-w-0 flex-wrap items-center gap-2" data-task-chips="">
-    <Chip tone={look.tone} icon={<Icon name={look.icon} size={16} spin={look.icon === "progress"} />} data-task-chip="state">{status.label}</Chip>
+    <Chip tone={tint ?? look.tone} icon={<Icon name={look.icon} size={16} spin={look.icon === "progress"} style={tint ? { color: toneColor(tint) } : undefined} />} data-task-chip="state">{status.label}</Chip>
     <Chip tone={duties.toneOf(task.owner) ?? "ink"} icon={<Icon name="person" size={16} />} data-task-chip="duty"><RoleName projectId={projectId} roleId={task.owner} /></Chip>
     {stage ? <a href={milestoneDetailHref(projectId, stage.stageId)} className="rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]" data-task-chip="milestone">
       <Chip tone="blue" icon={<Icon name="flag" size={16} />} className="max-w-full" title={stage.dueOn ?? undefined}>

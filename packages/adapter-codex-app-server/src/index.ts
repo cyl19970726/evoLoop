@@ -205,7 +205,6 @@ const MAX_SEEN_TOOL_CALLS = 10_000;
  * Reasoning summaries for business Turns. `auto` lets Codex pick the most detailed summary the model supports and
  * sends nothing to a model whose catalog entry does not support summaries; `none` (the catalog default) hid them.
  */
-const REASONING_SUMMARY='auto';
 // Bounded wait for the post-turn/start history attach window of thread/turns/list (about 1.5 s in total).
 const TURN_LIST_ATTACH_RETRIES = 5;
 const TURN_LIST_ATTACH_DELAY_MS = 100;
@@ -258,6 +257,8 @@ export interface CodexAppServerOptions {
   clientVersion?: string;
   /** Enable pinned modern native request_user_input on this child only; never writes user configuration. */
   nativeUserInput?: boolean;
+  /** Summary requested in both ordinary message and business Turns. */
+  reasoningSummary?: 'auto'|'concise'|'detailed'|'none';
   /** Experimental workspace history needs explicit owner-connection opt-in after wire/store validation. */
   workspaceExperimental?: boolean;
   /** For fixtures only; production uses `app-server --stdio`. */
@@ -1578,7 +1579,7 @@ export class CodexAppServerAdapter implements RuntimePort {
           threadId,input:[{type:'text',text:input}],clientUserMessageId:operationId,
           cwd:binding.cwd,...(prior.model!=null?{model:prior.model}:{}),
           ...(profile.reasoningEffort?{effort:profile.reasoningEffort}:{}),
-          summary:REASONING_SUMMARY,sandboxPolicy:FULL_POLICY,approvalPolicy:'never',
+          summary:this.options.reasoningSummary??'auto',sandboxPolicy:FULL_POLICY,approvalPolicy:'never',
         }));
       }catch(error){
         if(error instanceof RuntimeProtocolError&&!(error instanceof RuntimeServerError)&&
@@ -1948,7 +1949,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       result = object(await this.request("turn/start", { threadId: binding.nativeThreadId, input: [{ type: "text", text: input }], clientUserMessageId: operationId,
         ...(binding.resumeProfile?.model?{model:binding.resumeProfile.model}:{}),
         ...(executionProfile?.reasoningEffort?{effort:executionProfile.reasoningEffort}:{}),
-        summary:REASONING_SUMMARY,cwd:binding.cwd,sandboxPolicy:FULL_POLICY,approvalPolicy:'never' }));
+        summary:this.options.reasoningSummary??'auto',cwd:binding.cwd,sandboxPolicy:FULL_POLICY,approvalPolicy:'never' }));
     } catch (error) {
       // Nothing was written, so the caller may withdraw its intent and dispatch this operation again.
       if (error instanceof RuntimeNotSentError) fullAttempts.delete(operationId);
