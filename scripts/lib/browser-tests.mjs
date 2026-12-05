@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Discovers the browser tests that `npm run test:browser` runs, so adding one never means editing package.json: the old
 // one-line list of files made every PR that added a browser test conflict with every other (#469 and #470 did, on 2026-11-16).
-// Used as `$(node scripts/lib/browser-tests.mjs)` in the test:browser command and by scripts/lib/browser-tests.test.mjs.
+// npm runs the discovered files with --run. Without it, print the list for inspection.
 // Prints repo-relative paths, one per line, sorted.
 //
 // The rule: a browser test that CI runs is a file named `apps/workbench/test/**/<name>-ci-browser.test.ts`. The other
@@ -46,7 +46,7 @@ export function listBrowserTests(root = repoRoot) {
   return [...new Set([...LEGACY, ...found])].sort();
 }
 
-/** The output goes to `node --test` through the shell, so an empty or garbled list must fail instead of running fewer tests. */
+/** An empty or garbled list must fail instead of running fewer tests. */
 export function assertValidList(list) {
   if (!Array.isArray(list) || list.length === 0) throw new Error("browser test discovery found no tests; test:browser would silently skip them all");
   const bad = list.filter(path => typeof path !== "string" || !/^apps\/workbench\/test\/[\w./-]+-browser\.test\.ts$/.test(path));
@@ -59,7 +59,17 @@ const isMain = () => { try { return realpathSync(fileURLToPath(import.meta.url))
 if (isMain()) {
   const rootArg = process.argv.indexOf("--root");
   const root = rootArg > 0 ? resolve(process.argv[rootArg + 1]) : repoRoot;
-  // Any failure exits non-zero BEFORE anything is printed, so `files=$(…) && …` in test:browser stops instead of running without them.
-  try { process.stdout.write(assertValidList(listBrowserTests(root)).map(path => `${path}\n`).join("")); }
-  catch (error) { process.stderr.write(`browser-tests: ${error.message}\n`); process.exit(1); }
+  // Any failure exits non-zero before emitting a partial list.
+  try {
+    const files = assertValidList(listBrowserTests(root));
+    if (process.argv.includes("--run")) {
+      const { runBrowserTests } = await import("./browser-test-runner.mjs");
+      process.exitCode = await runBrowserTests(files, { cwd: root }) ? 0 : 1;
+    } else {
+      process.stdout.write(files.map(path => `${path}\n`).join(""));
+    }
+  } catch (error) {
+    process.stderr.write(`browser-tests: ${error.message}\n`);
+    process.exitCode = 1;
+  }
 }
