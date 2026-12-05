@@ -163,6 +163,7 @@ export interface ChildHandoffFact {
   division?: { bindingId: string; waitingDecisionId: string; acknowledgedRunId: string };
 }
 export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "getRuntimeSession">, ResidentTransaction, SchedulingTransaction, DocumentPayloadTransaction, ReferenceTransaction, EvaluationTransaction {
+  readonly attention?: { getFollowUp(taskId: string): Promise<import("./task-attention.js").TaskAttentionFollowUp | null> };
   taskTiming?: TaskTimingQueries;
   /** Lock the current coordinator generation until commit for an externally reviewed stop. */
   assertCoordinatorLeaseEpoch?(nonce: string): Promise<void>;

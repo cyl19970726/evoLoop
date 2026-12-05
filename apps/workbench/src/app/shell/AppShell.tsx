@@ -64,6 +64,45 @@ export function roleText(permissions: readonly string[]): string {
   return joined.length <= 6 ? `可写${joined}` : `可写${labels[0]}等 ${labels.length} 项`;
 }
 
+function ProjectSwitcher({ title, status, onNavigate }: { title?: string; status?: string; onNavigate?: () => void }) {
+  const label = title || status || "正在读取项目…";
+  return <a href="/" onClick={onNavigate} data-project-switch="" className="flex items-center gap-2.5 rounded-lg border border-border bg-raised px-3 py-2.5 shadow-card transition-colors duration-150 hover:border-line-strong focus-visible:shadow-[var(--focus-ring)] outline-none">
+    <IconTile tone="blue" size={32} data-project-mark="" icon={title ? <span className="font-semibold">{projectInitial(title)}</span> : <Icon name="folder" size={16} />} />
+    <span className="flex min-w-0 flex-1 flex-col">
+      <span className="truncate text-figure font-semibold leading-(--leading-tight)" title={title || status}>{label}</span>
+      <span className="text-caption text-muted-foreground">切换项目</span>
+    </span>
+    <Icon name="chevrons-vertical" size={16} className="text-muted-foreground" />
+  </a>;
+}
+
+const projectEntryMessages = {
+  reading: { title: "", switcher: "" },
+  missing: { title: "项目尚未建立", switcher: "尚未建立" },
+  forbidden: { title: "无权访问项目", switcher: "无访问权限" },
+  unavailable: { title: "项目暂不可读取", switcher: "暂不可用" },
+};
+
+/** Keep navigation that loads project data out of the tree until the project is available. */
+export function ProjectEntryShell({ state, retrying, onRetry }: { state: keyof typeof projectEntryMessages; retrying: boolean; onRetry(): void }) {
+  const { title, switcher } = projectEntryMessages[state];
+  React.useEffect(() => { document.title = title ? `${title} · evoLoop` : "evoLoop"; }, [title]);
+  return <div data-ui="" className="min-h-dvh bg-background text-foreground compact:grid compact:grid-cols-[var(--sidebar-width)_minmax(0,1fr)] compact:bg-sunken">
+    <header className="shell-ground border-b border-border p-3 compact:border-b-0 compact:px-3 compact:pt-4">
+      <ProjectSwitcher status={switcher} />
+    </header>
+    <main className="min-w-0 bg-background px-4 py-5 compact:mt-2 compact:rounded-tl-(--radius-sheet) compact:border-l compact:border-t compact:border-border compact:px-8 compact:py-7">
+      {state === "reading" ? <p role="status" className="text-small text-muted-foreground">正在打开项目…</p>
+        : <Notice tone={state === "unavailable" ? "error" : "info"} title={title}>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {state === "unavailable" && <Button size="compact" variant="secondary" disabled={retrying} onClick={onRetry}>{retrying ? "正在重试…" : "重试读取项目"}</Button>}
+            <Button asChild size="compact" variant="secondary"><a href="/">返回项目列表</a></Button>
+          </div>
+        </Notice>}
+    </main>
+  </div>;
+}
+
 export function AppShell(props: AppShellProps) {
   const { route, projectId, actor } = props;
   // Keep the last space's frame width on account pages. The two standalone pages supply their own inner list.
@@ -264,19 +303,13 @@ function ContextRail(props: AppShellProps & { space: Space | null; sessionState:
   // 今天 has one page and no sections: its rail lists 今天 and the briefs by day.
   const scrolls = cn("flex-1", !inDrawer && "min-h-0 overflow-y-auto");
   const selectedSession = route.session ? route.session.includes(":") ? route.session : `owned:${route.session}` : undefined;
-  // On the wide frame the object list scrolls inside the rail; in the drawer the whole drawer scrolls.
+  // On the wide frame the object list scrolls inside the rail. In the drawer the rail fills the room below the close row
+  // and keeps its content height when the whole drawer needs to scroll.
   // As drawn: 16px down, 8px in from the outer rail, 12px from the panel and the foot (audit 〇-7).
-  return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pl-2 pr-3 pt-4", inDrawer ? "min-h-full pl-3" : "h-full pb-3")}>
+  return <aside aria-label="项目导航" className={cn("shell-ground flex flex-col gap-0.5 pl-2 pr-3 pt-4", inDrawer ? "grow shrink-0 pl-3" : "h-full pb-3")}>
     {/* The switcher, then (on 今天) the 跳到 box, 8px apart and 8px above what follows (the drawings' rail gap). */}
     <div data-ui="" className="mb-1.5 flex flex-col gap-2">
-      <a href="/" onClick={props.onNavigate} data-project-switch="" className="flex items-center gap-2.5 rounded-lg border border-border bg-raised px-3 py-2.5 shadow-card transition-colors duration-150 hover:border-line-strong focus-visible:shadow-[var(--focus-ring)] outline-none">
-        <IconTile tone="blue" size={32} data-project-mark="" icon={<span className="font-semibold">{projectInitial(props.projectTitle)}</span>} />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-figure font-semibold leading-(--leading-tight)" title={props.projectTitle}>{props.projectTitle || "正在读取项目…"}</span>
-          <span className="text-caption text-muted-foreground">切换项目</span>
-        </span>
-        <Icon name="chevrons-vertical" size={16} className="text-muted-foreground" />
-      </a>
+      <ProjectSwitcher title={props.projectTitle} onNavigate={props.onNavigate} />
       {/* 跳到 (Task 5eb93990): an id, an id prefix or a PR number opens the object. As drawn it is in 今天's rail only; ⌘K / Ctrl+K and the
           phone header's magnifier open the same box from every space. */}
       {space === "today" && <JumpButton />}

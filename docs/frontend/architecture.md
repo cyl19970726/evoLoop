@@ -40,7 +40,7 @@
   - **旧链接**：文档正文、交付登记、消息里保存的 `#/p/…` 链接继续可用。打开带 `#/…` 的地址（书签、粘贴、Agent 只读浏览器）时先换成对应路径；渲染保存的链接时用 `appPath()` 改写为路径。合同和数据库里的保存格式不变。团队页的旧地址 `/runtime?view=roles|discussions` 与 `/runtime?session={含冒号的键}` 由 `shared/routes.ts` 的 `legacyTeamAddress` 改写到 `/roles`、`/discussions`、`/sessions`；`/runtime?session={UUID}` 就是“运行与接入”里选中该受管智能体的地址。
   - **站内跳转**：`shared/navigation.ts` 是唯一入口：`navigate()`、`currentPath()`、`onNavigate()`；只改地址栏、不通知页面的视图状态（筛选、展开项）用 `replaceQuietly()`。站内 `<a href="/p/…">` 的点击统一转成历史导航，不整页刷新，所以内存里的登录不丢；带修饰键、新标签页、下载和外站链接不拦。
   - **离开项目**：有未提交草稿时先确认，前进后退同样拦截。
-  - **拆包**：每个页面是单独的 chunk，首屏只带登录门与共用代码，外壳（`app/shell/`）登录后再加载。首屏 JS 预算以 `apps/workbench/bundle-budget.json` 为准（现为 gzip 170 KB；拆包前单包 392 KB，历次调整写在该文件的 `note` 里），由 `bundle-budget.test.ts` 对构建产物检查。
+  - **拆包**：每个页面是单独的 chunk，首屏只带登录门与共用代码，外壳（`app/shell/`）登录后再加载。首屏 JS 预算以 `apps/workbench/bundle-budget.json` 为准（现为 gzip 170 KB；拆包前单包 392 KB，历次调整写在该文件的 `note` 里），由 `bundle-budget.test.ts` 对构建产物检查。往首屏加代码前先检查能否按需加载。实测首屏体积确实增加时才提高预算，在同一改动里说明原因，预算最多比实测体积高 2 KB（2048 字节）。
   - **旧标签页与分块取不到**：发布后旧的 chunk 文件会消失，令牌只在页面内存里所以旧标签页会一直开着，打开没访问过的页面就取不到分块。页面边界（`app/PageBoundary.tsx`）认出这类错误（`app/chunkLoad.tsx` 的 `isChunkLoadError`），单独显示“工作台已经更新到新版本，这一页需要刷新后才能打开。刷新后需要重新输入访问令牌。”，带“刷新页面”和“重试”，原始错误放在可展开的详情里；**不自动刷新**（会丢令牌）。React.lazy 会记住第一次失败，所以页面分块经 `lazyChunk` 加载：点“重试”或再次进入该页面时先 `resetChunks()`，下一次渲染重新请求分块，只有再次失败才显示该状态。测试：`chunk-load.test.ts`、`chunk-load-failure-browser.test.ts`（1440 与 390 宽）。
   - **服务**：coordinator 对 `/p/*` 和 `/ui` 返回 `index.html`，`/api` 与静态资源不受影响；Vite 开发服务默认同样回退。页面声明 `/favicon.svg`；Safari 还会探测 `/favicon.ico`、`/apple-touch-icon.png` 和 `/apple-touch-icon-precomposed.png`，这三条统一重定向到同一图标，避免每个页面留下三个静默 404。
 - **目标**：页面改为路由组件（布局路由承载外壳），筛选与排序用路由的 search 校验写进地址栏。以后要服务端渲染，可在同一套路由上换 TanStack Start。

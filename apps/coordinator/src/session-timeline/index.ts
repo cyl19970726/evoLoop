@@ -121,14 +121,16 @@ const runInput=(raw:WorkspaceMessage,source:Extract<NativeInputSource,{kind:'run
   return {...publicInput,body:'项目派发任务',clientId:null,
     author:{kind:'actor',id:source.actorId,label:source.actorId},origin:originOf(source),truncated:false};
 };
-const safeEntry=(entry:WorkspaceEntry,allowDetail:boolean):WorkspaceEntry=>{
+const mayReadNative=(principal:Principal,projectId:string,sessionId:string|null):boolean=>
+  !!sessionId&&hasPermission(principal,projectId,'session')&&mayAccessSession(principal,projectId,sessionId);
+const safeEntry=(entry:WorkspaceEntry,allowDetail:boolean,allowPreview=allowDetail):WorkspaceEntry=>{
   if(entry.kind==='tool'){
     // Provider summaries are bounded public projections; original fields are never copied into the ordinary feed.
     const summary=bounded(entry.summary,300).replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/gi,'[redacted]');
-    const {detail:originalDetail,...publicTool}=entry;
+    const {detail:originalDetail,preview,...publicTool}=entry;
     return {...publicTool,origin:null,name:bounded(entry.name,120),summary,detailAvailable:allowDetail&&entry.detailAvailable,
       detailReason:allowDetail?entry.detailReason:toolDetailDenied,
-      ...(allowDetail&&originalDetail?{detail:originalDetail}:{})};
+      ...(allowPreview&&preview?{preview}:{}),...(allowDetail&&originalDetail?{detail:originalDetail}:{})};
   }
   // Readable reasoning is shown only through project-read timeline reads; it never enters notices or notice packages.
   if(entry.kind==='reasoning')return {...entry,origin:null,body:entry.readable?bounded(entry.body):'',
@@ -136,21 +138,23 @@ const safeEntry=(entry:WorkspaceEntry,allowDetail:boolean):WorkspaceEntry=>{
   if(entry.kind==='message')return entry.role==='assistant'
     ? {...entry,origin:null,body:bounded(entry.body),truncated:entry.truncated||entry.body.length>16000}
     : nativeInputNotice(entry);
-  return {...entry,origin:null,body:entry.kind==='plan'?bounded(entry.body):'',label:bounded(entry.label,120),
+  const {imageName,...record}=entry;
+  return {...record,origin:null,body:entry.kind==='plan'?bounded(entry.body):'',label:bounded(entry.label,120),
+    ...(allowPreview&&imageName?{imageName}:{}),
     truncated:entry.truncated||entry.kind==='plan'&&entry.body.length>16000};
 };
-const publicEntry=(entry:WorkspaceEntry,principal:Principal,projectId:string,sessionId:string):WorkspaceEntry=>{
-  const projected=safeEntry(entry,false);
+export const publicEntry=(entry:WorkspaceEntry,principal:Principal,projectId:string,sessionId:string):WorkspaceEntry=>{
+  const authorized=mayReadNative(principal,projectId,sessionId);
+  const projected=safeEntry(entry,false,authorized);
   if(entry.kind!=='tool'||projected.kind!=='tool')return projected;
-  const authorized=hasPermission(principal,projectId,'session')&&mayAccessSession(principal,projectId,sessionId);
   return {...projected,detailAvailable:authorized&&entry.detailAvailable,
     detailReason:authorized?entry.detailReason:toolDetailDenied};
 };
 const bufferEntry=(entry:WorkspaceEntry):WorkspaceEntry=>{
   if(entry.kind==='message'&&entry.role==='input')
     return {...entry,body:'',origin:null,author:{kind:'native',id:null,label:'原生输入'},truncated:false};
-  const projected=safeEntry(entry,false);
-  // The shared buffer has no reader identity. Keep source availability, never the original payload.
+  const projected=safeEntry(entry,false,true);
+  // The internal buffer keeps the bounded preview. Each reader is checked again by publicEntry.
   return entry.kind==='tool'&&projected.kind==='tool'
     ? {...projected,detailAvailable:entry.detailAvailable,detailReason:entry.detailReason}:projected;
 };
@@ -290,7 +294,7 @@ export class SessionTimelineService {
   }
   private token(position:string|null,fence:string){return position?encode({v:1,fence,position}):null}
   private mayReadFullNative(principal:Principal,projectId:string,sessionId:string|null):boolean{
-    return !!sessionId&&hasPermission(principal,projectId,'session')&&mayAccessSession(principal,projectId,sessionId);
+    return mayReadNative(principal,projectId,sessionId);
   }
   private liveRead(principal:Principal,scope:Scope,after?:string):WorkspaceLiveRead{
     if(!this.mayReadFullNative(principal,scope.projectId,scope.sessionId)||

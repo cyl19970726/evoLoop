@@ -79,6 +79,10 @@ export function hasPermission(principal: Principal, projectId: string, permissio
   return isProjectMember(principal, projectId) && principal.permissions.includes(permission);
 }
 
+export function mayRespondAsHuman(principal: Principal, projectId: string): boolean {
+  return principal.identityKind === "human" && hasPermission(principal, projectId, "task");
+}
+
 export function hasAnyObjectPermission(principal: Principal, projectId: string): boolean {
   return hasPermission(principal, projectId, "task") ||
     hasPermission(principal, projectId, "document") ||

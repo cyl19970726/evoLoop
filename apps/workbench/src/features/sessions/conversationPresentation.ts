@@ -133,7 +133,18 @@ export function settleTraceItems<T extends { status: string | null }>(items: rea
 export function toolStepState(entry: Pick<WorkspaceTool, "state" | "freshness" | "durationMs">): string {
   const state = entry.state === "running" && entry.freshness !== "live" ? "上次进行中，当前待核对"
     : entry.state === "unknown" ? "结果未确认（没有记下它的结果）" : entryStateLabel[entry.state];
-  return entry.durationMs !== null ? `${state} · ${Math.round(entry.durationMs) / 1000} 秒` : state;
+  const time = toolDuration(entry.durationMs);
+  return time ? `${state} · ${time}` : state;
+}
+
+export function toolDuration(durationMs: number | null): string | undefined {
+  return durationMs && durationMs > 0 ? `${durationMs / 1000} 秒` : undefined;
+}
+
+/** Codex commonly supplies a bold Markdown heading on its own line. Preserve text with no explicit heading as prose. */
+export function reasoningTextParts(source: string): { title: string | null; body: string } {
+  const match = /^(?:\*\*(.+?)\*\*|#{1,6}[ \t]+(.+?))[ \t]*(?:\r?\n|$)/.exec(source.trimStart());
+  return match ? { title: (match[1] ?? match[2])!, body: source.trimStart().slice(match[0].length).trim() } : { title: null, body: source };
 }
 
 /** Folded, a group keeps in sight what must not be folded: every failure, the step running now, the step being read. */
@@ -146,7 +157,7 @@ export function pinnedToolIds(entries: readonly Pick<WorkspaceTool, "id" | "stat
 }
 
 const noticeLabels: Record<string, string> = {
-  Plan: "执行计划", Image: "图片", "Image generation": "生成图片", "Subagent activity": "子智能体活动", Wait: "等待",
+  Plan: "执行计划", Image: "看了图片", "Image generation": "生成图片", "Subagent activity": "子智能体活动", Wait: "等待",
   "未核对的原生输入": "这条输入的来源还在核对", "Context compacted": "上下文已压缩", "Review started": "开始审查", "Review ended": "审查结束", "Unsupported native item": "暂不支持显示的原生条目",
 };
 /** A record's heading (a plan, a notice from the native source) in Chinese. */

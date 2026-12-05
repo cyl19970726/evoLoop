@@ -70,6 +70,8 @@ export interface WorkspaceTool extends WorkspaceEntryBase {
   kind: 'tool';
   name: string;
   summary: string;
+  /** Bounded preview for readers authorized to read this Session's original tool details. */
+  preview?: string;
   state: WorkspaceState;
   durationMs: number | null;
   exitCode: number | null;
@@ -82,6 +84,8 @@ export interface WorkspaceRecord extends WorkspaceEntryBase {
   label: string;
   body: string;
   state: WorkspaceState;
+  /** Basename of an imageView Item for readers authorized to read original tool details. */
+  imageName?: string;
   /** A native input notice that supersedes an earlier attribution for the same Item. */
   inputBindingIssue?: 'multiple-sources' | 'duplicate' | 'conflict' | 'compacted';
 }

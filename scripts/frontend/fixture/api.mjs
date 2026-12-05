@@ -79,6 +79,8 @@ export function answer(path, params) {
   if (path === `/api/projects/${otherProject.id}`) return ok(otherProject);
   if (!path.startsWith(root)) return undefined;
   const rest = path.slice(root.length);
+  if (rest === "/session-work" && (params.get("membership") ?? "current") === "current" && process.env.FIXTURE_LEADER_DIRECTORY === "failed")
+    return { status: 503, value: { message: "演示的智能体目录读取失败" } };
   const exact = projectRoutes(params);
   if (Object.hasOwn(exact, rest)) return ok(exact[rest]);
 
@@ -146,7 +148,11 @@ export function answer(path, params) {
     if (name.startsWith("row:")) return sub === "/messages" ? ok({ items: [], nextCursor: null, metadata: agents.directory().metadata }) : sub === "/timeline" ? ok(agents.timeline("dev")) : undefined;
     if (sub === "/timeline") return ok(agents.timeline(name));
     const itemRead = /^\/timeline\/items\/([^/]+)$/.exec(sub ?? "");
-    if (itemRead) { const found = agents.timelineItem(name, params.get("turnId"), decodeURIComponent(itemRead[1])); return found ? ok(found) : missing("没有这条内容"); }
+    if (itemRead) {
+      if (agents.restrictedStepFixture(name)) return { status: 403, value: { message: "无工具详情权限" } };
+      const found = agents.timelineItem(name, params.get("turnId"), decodeURIComponent(itemRead[1]));
+      return found ? ok(found) : missing("没有这条内容");
+    }
     if (sub === "/timeline/updates") return ok(process.env.FIXTURE_ACTIVE_ROUND === "1" && name === "dev" ? agents.timeline(name).live
       : { cursor: "3", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [] });
     if (sub === "/messages") return ok({ items: [], nextCursor: null, metadata: agents.directory().metadata });

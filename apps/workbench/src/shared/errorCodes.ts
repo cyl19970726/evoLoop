@@ -8,6 +8,10 @@ import type { ErrorCodeTable } from "./errorPresentation";
 const known: Record<string, string> = {
   // Something seen before has changed: read it again before deciding.
   VERSION_CONFLICT: "所见版本已经变化",
+  TASK_OPINION_BASELINE_REQUIRED: "请从当前任务的问题入口提交意见，以核对任务和交付版本",
+  TASK_OPINION_UNAVAILABLE: "当前任务没有向这位使用者征求意见",
+  TASK_OPINION_PRECONDITION: "当前成果的验收前置尚未满足，请重新读取任务",
+  TASK_OPINION_ALREADY_RECORDED: "本次成果已经收到你的意见，请重新读取任务",
   BASELINE_CHANGED: "依据的基线已经变化",
   BASELINE_MISMATCH: "所依据的基线与当前记录不一致",
   CONTENT_BASELINE_CHANGED: "正文依据的基线已经变化",

@@ -60,14 +60,19 @@ export function registerWorkbench(app: FastifyInstance, webRoot: string): void {
   app.get("/p/*", async (_request, reply) => page(reply));
   const file = async (reply: FastifyReply, name: string, stale: boolean) => {
     const extension = name.slice(name.lastIndexOf("."));
+    let body: Buffer;
     try {
-      const body = await readFile(join(webRoot, stale ? "assets" : ".", name));
-      if (stale && HASHED_ASSET.test(name)) kept.add(reply);
-      return reply.header("content-security-policy", WORKBENCH_CSP).type(TYPES[extension] ?? "application/octet-stream").send(body);
-    } catch {
-      if (stale && extension === ".js") return reply.code(200).header("cache-control", "no-store").type("text/javascript; charset=utf-8").send(HUB_STALE_CHUNK);
+      body = await readFile(join(webRoot, stale ? "assets" : ".", name));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" && stale && extension === ".js")
+        return reply.code(200).header("cache-control", "no-store").type("text/javascript; charset=utf-8").send(HUB_STALE_CHUNK);
+      if (!["ENOENT", "ENOTDIR", "ENAMETOOLONG", "EISDIR"].includes(code ?? ""))
+        return reply.code(503).send({ error: { code: "WORKBENCH_UNAVAILABLE", message: "The workbench file could not be read.", details: null } });
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "The file does not exist.", details: null } });
     }
+    if (stale && HASHED_ASSET.test(name)) kept.add(reply);
+    return reply.header("content-security-policy", WORKBENCH_CSP).type(TYPES[extension] ?? "application/octet-stream").send(body);
   };
   app.get("/assets/:name", async (request, reply) => {
     const { name } = request.params as { name: string };
