@@ -938,7 +938,10 @@ const staffingDeps: StaffingGateDeps = {
 };
 // A trial Role past its review date gets one review Task, created as the actor and for the owner the staffing section names.
 const trialReviewPump = new TrialReviewPump({ canWrite: lease.canWrite,
-  grants: async () => reviewGrants(await staffingConfiguration()),
+  grants: async () => {
+    const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    return reviewGrants(config.staffing, config.runtime?.dailyBudget?.timeZone);
+  },
   principal: async grant => {
     const item = (await currentIdentity()).find(value => value.actorId === grant.actorId && value.projectIds.includes(grant.projectId));
     return item ? { actorId: item.actorId, projectIds: [...item.projectIds], permissions: [...item.permissions],

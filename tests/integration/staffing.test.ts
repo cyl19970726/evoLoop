@@ -72,7 +72,7 @@ test("a due trial blocks a business Session, becomes one review Task, and stops 
   await pump.tick(); await pump.tick();
   assert.deepEqual(refusals, []);
   const reviewAt = first.trialsDue[0]!.reviewAtUtc, taskId = reviewTaskId(projectId, dev, reviewAt);
-  assert.deepEqual(await tasks(), [{ task_id: taskId, title: `试行回看：功能开发（${reviewAt.slice(0, 10)} 到期）`, owner: leader, state: "todo" }], "one Task, owned by the configured Role");
+  assert.deepEqual(await tasks(), [{ task_id: taskId, title: `试行回看：功能开发（${reviewAt.slice(0, 10)} 到期）（UTC）`, owner: leader, state: "todo" }], "one Task, owned by the configured Role");
   assert.deepEqual((await pool.query("SELECT stage_id,no_stage_reason FROM task_stage WHERE task_id=$1", [taskId])).rows.map(row => [row.stage_id, !!row.no_stage_reason]), [[null, true]]);
   assert.deepEqual((await pool.query("SELECT consumer,acceptance_mode,completion_boundary FROM task_proposal WHERE task_id=$1", [taskId])).rows,
     [{ consumer: "requirements-agent", acceptance_mode: "independent_agent", completion_boundary: "delivered" }]);
@@ -121,11 +121,14 @@ test("a refused review Task is tried afresh: a corrected grant is not a reused o
   await seedRole(pool, projectId, dev, { title: "功能开发", roleClass: "business" }, -3);
   await seedRole(pool, projectId, design, { title: "方案审阅", roleClass: "business" }, -2);
   const tasks = async () => (await pool.query("SELECT task_id,owner FROM task WHERE project_id=$1 ORDER BY task_id", [projectId])).rows;
-  const attempts = async () => Number((await pool.query("SELECT count(*) FROM operation_journal WHERE project_id=$1 AND command_type='task.create'", [projectId])).rows[0].count);
+  const journal = async () => (await pool.query<{ status: string; created_at: Date }>(
+    "SELECT result->>'status' AS status, created_at FROM operation_journal WHERE project_id=$1 AND command_type='task.create' ORDER BY created_at", [projectId])).rows;
 
   const reviewTasks = (await workflow.getStaffingCheck(decider, projectId)).trialsDue.map(item => reviewTaskId(projectId, item.roleId, item.reviewAtUtc));
   assert.equal(reviewTasks.length, 2);
 
+  const poll = 55 * 60_000, start = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: start });
   // The grant names an owner Role that is not recorded yet, so task.create refuses.
   let grant: ReviewTaskGrant = { projectId, actorId: decider.actorId, owner: firstOwner, consumer: "requirements-agent" };
   const refusals: string[] = [], errors: unknown[] = [];
@@ -133,7 +136,7 @@ test("a refused review Task is tried afresh: a corrected grant is not a reused o
     check: (principal, project) => workflow.getStaffingCheck(principal, project),
     taskExists: (principal, project, taskId) => reviewTaskExists(() => workflow.getTask(principal, project, taskId)),
     createTask: (principal, command) => workflow.execute(principal, command),
-    onRefused: (_project, _task, code) => refusals.push(code), onError: error => errors.push(error) }, 60_000);
+    onRefused: (_project, _task, code) => refusals.push(code), onError: error => errors.push(error) }, poll);
 
   await pump.tick();
   assert.deepEqual(refusals, ["TASK_OWNER_ROLE_REQUIRED", "TASK_OWNER_ROLE_REQUIRED"], "both due trials are refused, each said once");
@@ -144,13 +147,19 @@ test("a refused review Task is tried afresh: a corrected grant is not a reused o
   await pump.tick();
   assert.deepEqual([await tasks(), errors], [[], []], "still refused, as a fresh attempt, and nothing thrown");
 
-  // The owner is recorded; the configuration does not change. A replayed refusal would keep both Tasks out for good.
-  await seedRole(pool, projectId, secondOwner, { title: "Leader", roleClass: "system", templateKey: "lead" }, 30);
-  await pump.tick(); await pump.tick();
+  // With 55-minute polls the last eligible poll within a day is 26 rounds later (23h50m).
+  for (let round = 1; round <= 57; round++) {
+    t.mock.timers.tick(poll);
+    if (round === 31) await seedRole(pool, projectId, secondOwner, { title: "Leader", roleClass: "system", templateKey: "lead" }, 30);
+    await pump.tick();
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(await tasks(), [...reviewTasks].sort().map(task_id => ({ task_id, owner: secondOwner })));
   assert.equal(refusals.length, 2, "a refusal is said once per Task");
-  assert.equal(await attempts(), 6, "four refused attempts and two applied ones, each its own operation; the later rounds made none");
+  const rows = await journal();
+  const rounds = (status: string) => rows.filter(row => row.status === status).map(row => (row.created_at.getTime() - start) / poll);
+  assert.deepEqual(rounds("rejected"), [0, 0, 0, 0, 2, 2, 6, 6, 14, 14, 30, 30], "each grant change or eligible retry is a fresh operation");
+  assert.deepEqual(rounds("applied"), [56, 56], "both Tasks must be created within 24 hours of their last refusal");
 });
 
 test("review proof follows the signing Session, governing closure and exact rework source", async t => {
