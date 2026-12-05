@@ -20,7 +20,8 @@ export function ThirdPartyLicences() {
     <DialogContent className="max-h-[min(720px,calc(100dvh-32px))] w-[min(640px,calc(100vw-32px))]">
       <DialogTitle>第三方许可</DialogTitle>
       <DialogDescription>界面用到的两套字体按 SIL Open Font License 1.1 随工作台分发，许可全文如下；构建产物的 licenses 目录里也有同样的文本。其余组件的来源和许可见仓库里的 apps/workbench/THIRD_PARTY.md。</DialogDescription>
-      <div className="min-h-0 flex-1 overflow-y-auto" data-licence-texts="">
+      <div role="region" aria-label="许可全文" tabIndex={0} data-licence-texts=""
+        className="min-h-0 flex-1 overflow-y-auto rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]">
         {failed ? <p role="alert" className="m-0 text-small text-destructive">许可全文没有读到，关闭后再打开会重新读取。</p>
           : !texts ? <p role="status" className="m-0 text-small text-muted-foreground">正在读取许可全文…</p>
           : texts.map(font => <section key={font.name} className="mb-4 last:mb-0">

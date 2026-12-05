@@ -263,6 +263,7 @@ test("acceptance observations made through an arrangement count for the session 
     { observation_id: "o1", result: "used", session_id: "qa-1", created_at: "2026-11-22T07:00:00Z" },
     { observation_id: "o2", result: "notUsed", session_id: "qa-1", created_at: "2026-11-21T07:00:00Z" },
     { observation_id: "o3", result: "used", session_id: "qa-1", created_at: "2026-11-10T07:00:00Z" },
+    { observation_id: "o4", result: "failed", session_id: "qa-1", created_at: PERIOD.end },
   ];
   const ledger = buildLedger({ projectId: "project-1", period: PERIOD, data });
   assert.deepEqual(row(ledger, "验收").reviews, { total: 2, used: 1, notUsed: 1, failed: 0 });
