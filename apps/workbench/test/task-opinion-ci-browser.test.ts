@@ -48,18 +48,39 @@ test("the task header offers its fixed question before opening the form for the 
     await open(fixture.base + "/p/" + projectId + "/work");
     const listRow = page.locator(`[data-task-row="${opinionTask.id}"]`);
     await listRow.getByText("轮到你给意见", { exact: true }).waitFor();
-    await listRow.getByRole("link", { name: /打开任务/ }).click();
-    await page.unroute(index);
-    await page.unroute(list);
     const section = page.getByRole("region", { name: "这次要你决定什么" });
     const field = section.getByRole("textbox", { name: "给意见" });
     const submit = section.getByRole("button", { name: "提交意见" });
     const openOpinion = section.getByRole("button", { name: "给意见", exact: true });
-    await openOpinion.waitFor();
+    const responsibilityPath = "/api/projects/" + projectId + "/work-management/tasks/" + opinionTask.id;
+    const releaseResponsibility = Promise.withResolvers<void>();
+    await page.route("**" + responsibilityPath, async route => {
+      await releaseResponsibility.promise;
+      await route.continue();
+    });
+    try {
+      await Promise.all([
+        page.waitForRequest(request => new URL(request.url()).pathname === responsibilityPath),
+        listRow.getByRole("link", { name: /打开任务/ }).click(),
+      ]);
+      await page.unroute(index);
+      await page.unroute(list);
+      await section.getByRole("status").getByText("正在核对谁负责下一步…", { exact: true }).waitFor();
+      await openOpinion.waitFor();
+      assert.equal(await openOpinion.isDisabled(), true, `${width}px: opinion is disabled while responsibility is loading`);
+      await openOpinion.press("Enter");
+      assert.equal(await field.count(), 0, `${width}px: Enter during the read does not open the editor`);
+      assert.equal(commands, 0);
+    } finally {
+      releaseResponsibility.resolve();
+    }
+    const enabledOpinion = openOpinion.and(page.locator("button:enabled"));
+    await enabledOpinion.waitFor();
+    await page.unroute("**" + responsibilityPath);
     assert.equal(await field.count(), 0);
-    await openOpinion.press("Enter");
+    await enabledOpinion.press("Enter");
     await field.waitFor();
-    assert.equal(await field.evaluate(el => el === document.activeElement), true);
+    await field.and(page.locator(":focus")).waitFor();
     assert.match(await section.innerText(), /你希望哪一项改为专人负责，为什么？/);
     const artifact = section.getByRole("link", { name: "打开这次的固定成果" });
     assert.equal(new URL(await artifact.getAttribute("href") ?? "", page.url()).searchParams.get("revision"), docs.report.rev);
@@ -86,6 +107,9 @@ test("the task header offers its fixed question before opening the form for the 
         reason: "读后给意见", createdAt: answer.deliveries[0].createdAt }],
     } }));
     await open(path);
+    await section.getByRole("heading", { name: "已收到你的意见", exact: true }).waitFor();
+    assert.equal(await openOpinion.count(), 0);
+    assert.equal(await field.count(), 0);
     await section.getByRole("link", { name: /查看本人意见记录/ }).click();
     const observation = page.locator('[data-observation="' + observationId + '"][aria-current="true"]');
     await observation.waitFor();
@@ -198,21 +222,27 @@ test("the task header offers its fixed question before opening the form for the 
     await listRow.getByRole("link", { name: /打开任务/ }).click();
     await section.getByText("当前账号只有查看权限。", { exact: true }).waitFor();
     assert.equal(await openOpinion.count(), 0);
+    assert.equal(await field.count(), 0);
     await page.unroute("**/api/session");
     await page.unroute(index);
     await page.unroute(list);
 
-    await page.route("**/api/session", async route => {
-      const response = await route.fetch();
-      const session = await response.json();
-      await route.fulfill({ response, json: { ...session, principal: { ...session.principal, actorId, identityKind: "agent" } } });
-    });
-    await open(path);
-    await section.getByText("等 " + actorId + " 给意见。").waitFor();
-    assert.equal(await field.count(), 0);
+    for (const principal of [{ actorId: "fixture-other-human", identityKind: "human" }, { actorId, identityKind: "agent" }]) {
+      await page.route("**/api/session", async route => {
+        const response = await route.fetch();
+        const session = await response.json();
+        await route.fulfill({ response, json: { ...session, principal: { ...session.principal, ...principal } } });
+      });
+      await open(path);
+      await section.getByText("等 " + actorId + " 给意见。").waitFor();
+      assert.equal(await openOpinion.count(), 0);
+      assert.equal(await field.count(), 0);
+      await page.unroute("**/api/session");
+    }
     await open(fixture.base + "/p/" + projectId + "/tasks/" + tasks.t1.id);
     await page.getByRole("heading", { level: 1, name: tasks.t1.title }).waitFor();
     assert.equal(await section.count(), 0);
+    assert.equal(commands, 0, `${width}px: the keyboard and read-only checks must not submit commands`);
     await page.close();
   }
 });
