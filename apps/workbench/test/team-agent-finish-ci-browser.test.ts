@@ -386,11 +386,36 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await timeline.locator('[data-workspace-entry="tool-change"]').waitFor();
     await page.mouse.move(5, 5);
     const shown = (locator: Browserless) => locator.evaluate((el: HTMLElement) => Number(getComputedStyle(el).opacity));
-    // A person's message: 消息详情 in its quiet line.
-    const messageLine = timeline.locator('[data-workspace-entry="message:m3"] [data-bubble-footer=quiet]');
-    assert.equal(await shown(messageLine), 0);
-    await messageLine.getByRole("button").first().focus(); await settle(page);
-    assert.equal(await shown(messageLine), 1, "focus on 消息详情 shows the message's line");
+    // A person's message: Tab into and out of the actual details button, with the pointer away.
+    const messageFooter = '[data-workspace-entry="message:m3"] [data-bubble-footer=quiet]';
+    const messageLine = timeline.locator(messageFooter);
+    const details = messageLine.getByRole("button", { name: "消息详情", exact: true });
+    const focused = () => details.evaluate((el: HTMLElement) => el === document.activeElement);
+    const waitForMessageOpacity = async (expected: 0 | 1) => {
+      try {
+        await page.waitForFunction(({ selector, expected }: { selector: string; expected: number }) => {
+          const line = document.querySelector(selector);
+          return line && Number(getComputedStyle(line).opacity) === expected;
+        }, { selector: messageFooter, expected }, { timeout: 5000 });
+      } catch (cause) {
+        const observed = await page.evaluate((selector: string) => {
+          const line = document.querySelector(selector);
+          return line ? `opacity=${getComputedStyle(line).opacity}, focus=${document.activeElement?.textContent?.trim().slice(0, 40)}` : "footer missing";
+        }, messageFooter);
+        throw new Error(`message:m3 消息详情: expected footer opacity ${expected} within 5000ms; ${observed}`, { cause });
+      }
+    };
+    await details.waitFor({ state: "attached" });
+    assert.equal(await shown(messageLine), 0, "message:m3 starts with its footer hidden");
+    assert.equal(await focused(), false);
+    for (let tab = 0; tab < 50 && !await focused(); tab++) await page.keyboard.press("Tab");
+    assert.ok(await focused(), "Tab must reach 消息详情 on message:m3");
+    await waitForMessageOpacity(1);
+    assert.ok(await focused(), "消息详情 still holds focus when its footer is fully visible");
+    assert.equal(await messageLine.evaluate((el: HTMLElement) => el.closest("[data-workspace-entry]")!.matches(":hover")), false, "keyboard focus alone reveals the footer");
+    await page.keyboard.press("Tab");
+    assert.equal(await messageLine.evaluate((el: HTMLElement) => el.contains(document.activeElement)), false, "Tab leaves the message footer");
+    await waitForMessageOpacity(0);
     // A reply: 查看来源 in its quiet line.
     const replyLine = timeline.locator('[data-workspace-entry="answer-2"] [data-reply-footer=quiet]');
     assert.equal(await shown(replyLine), 0);
