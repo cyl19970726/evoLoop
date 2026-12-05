@@ -5,6 +5,7 @@
 // Each attempt carries a fresh operation id: core journals a refusal under its operation id and replays it for the same id, so a derived one would
 // keep a refused review Task refused forever, and after a configuration change would be refused as OPERATION_REUSED. Only the Task id deduplicates.
 import { createHash, randomUUID } from "node:crypto";
+import { usageDay } from "@evoloop/core/usage";
 import type { Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { StaffingCheck, StaffingTrialDue } from "@evoloop/contracts/staffing";
@@ -17,6 +18,8 @@ export interface ReviewTaskGrant {
   owner: string;
   /** The identity that accepts the review's delivery; never the author. */
   consumer: string;
+  /** Calendar shared with the runtime daily window. */
+  timeZone?: string;
 }
 export interface TrialReviewDeps {
   canWrite(): boolean;
@@ -34,8 +37,10 @@ export interface TrialReviewDeps {
 }
 
 /** The grants a round acts on: none without an enabled staffing section, and only those for a project the section lists. */
-export function reviewGrants(staffing: { enabled: boolean; projectIds: string[]; reviewTasks: ReviewTaskGrant[] } | undefined): ReviewTaskGrant[] {
-  return staffing?.enabled ? staffing.reviewTasks.filter(grant => staffing.projectIds.includes(grant.projectId)) : [];
+export function reviewGrants(staffing: { enabled: boolean; projectIds: string[]; reviewTasks: ReviewTaskGrant[] } | undefined, timeZone?: string): ReviewTaskGrant[] {
+  if (!staffing?.enabled) return [];
+  const grants = staffing.reviewTasks.filter(grant => staffing.projectIds.includes(grant.projectId));
+  return timeZone ? grants.map(grant => ({ ...grant, timeZone })) : grants;
 }
 
 /** Whether the review Task is already there. Only "not found" means no; any other failed read is thrown, so the round creates nothing. */
@@ -57,7 +62,9 @@ export const reviewTaskId = (projectId: string, roleId: string, reviewAtUtc: str
 
 /** One attempt to create the review Task. The operation id is new for every attempt (see the head of this file). */
 export function reviewTaskCommand(grant: ReviewTaskGrant, due: StaffingTrialDue, operationId: string = randomUUID()) {
-  const day = due.reviewAtUtc.slice(0, 10);
+  const zone = grant.timeZone ?? "UTC";
+  const day = usageDay(due.reviewAtUtc, zone);
+  const suffix = `（${day} 到期）${zone === "UTC" ? "（UTC）" : ""}`;
   const content = [
     `试行职责「${due.title}」的回看日是 ${day}，到这一天还没有回看记录。系统据此自动生成本任务。`,
     "",
@@ -81,17 +88,22 @@ export function reviewTaskCommand(grant: ReviewTaskGrant, due: StaffingTrialDue,
   ].join("\n");
   return {
     type: "task.create" as const, projectId: grant.projectId, taskId: reviewTaskId(grant.projectId, due.roleId, due.reviewAtUtc), operationId,
-    title: `试行回看：${due.title}（${day} 到期）`.slice(0, 240), content,
+    title: `试行回看：${due.title}`.slice(0, 240 - suffix.length) + suffix, content,
     acceptance: `这个职责有一条回看日之后的 role.review 记录，结论是继续试行、转正、合并或收回之一，并引用了具体的任务、交付或统计。`,
     owner: grant.owner, kind: "operation" as const, noStage: true, noStageReason: "试行回看是组织维护，不属于某个交付阶段。",
     consumer: grant.consumer, completionBoundary: "delivered" as const,
   };
 }
 
+type Retry = { delayMs: number; retryAt: number };
+const maxRetryMs = 24 * 60 * 60 * 1000;
+
 export class TrialReviewPump {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy: Promise<void> | null = null;
   private readonly told = new Set<string>();
+  // Ephemeral by design: a restart or a changed/removed grant starts with a fresh attempt.
+  private readonly retriesByGrant = new Map<string, Map<string, Retry>>();
   constructor(private readonly deps: TrialReviewDeps, private readonly pollMs = 300_000) {}
   start(): void { if (this.timer) return; this.timer = setInterval(() => { void this.tick(); }, this.pollMs); this.timer.unref(); void this.tick(); }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
@@ -103,23 +115,38 @@ export class TrialReviewPump {
   /** Every project and every due trial on its own: a failed read or a thrown creation is reported and the rest of the round goes on. */
   private async scan(): Promise<void> {
     if (!this.deps.canWrite()) return;
-    for (const grant of await this.deps.grants()) {
+    const grants = new Map((await this.deps.grants()).map(grant =>
+      [JSON.stringify([grant.projectId, grant.actorId, grant.owner, grant.consumer, grant.timeZone]), grant]));
+    for (const key of this.retriesByGrant.keys()) if (!grants.has(key)) this.retriesByGrant.delete(key);
+    for (const [key, grant] of grants) {
       let principal: Principal | null, check: StaffingCheck;
       try {
         principal = await this.deps.principal(grant);
         if (!principal) continue;
         check = await this.deps.check(principal, grant.projectId);
       } catch (error) { this.deps.onError?.(error); continue; }
-      for (const due of check.trialsDue) {
-        try { await this.review(principal, grant, due); } catch (error) { this.deps.onError?.(error); }
+      const retries = this.retriesByGrant.get(key) ?? new Map<string, Retry>();
+      this.retriesByGrant.set(key, retries);
+      const dueTasks = new Map(check.trialsDue.map(due => [reviewTaskId(grant.projectId, due.roleId, due.reviewAtUtc), due]));
+      for (const id of retries.keys()) if (!dueTasks.has(id)) retries.delete(id);
+      for (const [id, due] of dueTasks) {
+        try { await this.review(principal, grant, id, due, retries); } catch (error) { this.deps.onError?.(error); }
       }
     }
   }
-  private async review(principal: Principal, grant: ReviewTaskGrant, due: StaffingTrialDue): Promise<void> {
+  private async review(principal: Principal, grant: ReviewTaskGrant, id: string, due: StaffingTrialDue, retries: Map<string, Retry>): Promise<void> {
+    const retry = retries.get(id);
+    if (retry && Date.now() < retry.retryAt) return;
+    if (await this.deps.taskExists(principal, grant.projectId, id)) { retries.delete(id); return; }
     const command = reviewTaskCommand(grant, due);
-    if (await this.deps.taskExists(principal, grant.projectId, command.taskId)) return;
     const result = await this.deps.createTask(principal, command);
-    if (result.status === "applied") this.deps.onCreated?.(grant.projectId, command.taskId, due);
-    else if (!this.told.has(command.taskId)) { this.told.add(command.taskId); this.deps.onRefused?.(grant.projectId, command.taskId, result.code ?? "unknown"); }
+    if (result.status === "applied") {
+      retries.delete(id);
+      this.deps.onCreated?.(grant.projectId, id, due);
+      return;
+    }
+    const delayMs = Math.min(maxRetryMs, (retry?.delayMs ?? this.pollMs) * 2);
+    retries.set(id, { delayMs, retryAt: Date.now() + delayMs });
+    if (!this.told.has(id)) { this.told.add(id); this.deps.onRefused?.(grant.projectId, id, result.code ?? "unknown"); }
   }
 }

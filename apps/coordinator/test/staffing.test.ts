@@ -179,7 +179,8 @@ test("through /api/commands: a refused reservation never reaches core, an except
   } finally { await app.close(); }
 });
 
-test("a due trial becomes one review Task: the same Task id every round, a new operation every attempt, created once, as the configured actor and owner", async () => {
+test("a due trial becomes one review Task: the same Task id every round, a new operation every attempt, created once, as the configured actor and owner", async t => {
+  t.mock.timers.enable({ apis: ["Date"] });
   const grant: ReviewTaskGrant = { projectId, actorId: "leader-agent", owner: leaderRole, consumer: "requirements-agent" };
   const command = reviewTaskCommand(grant, due);
   assert.equal(reviewTaskId(projectId, devRole, due.reviewAtUtc), command.taskId);
@@ -188,7 +189,7 @@ test("a due trial becomes one review Task: the same Task id every round, a new o
   assert.equal(retry.taskId, command.taskId, "every attempt names the same Task");
   assert.notEqual(retry.operationId, command.operationId, "and is a new operation, so a journalled refusal is not replayed to it");
   assert.notEqual(reviewTaskId(projectId, devRole, "2026-12-07T00:00:00.000Z"), command.taskId, "a trial continued to a new date gets a new Task when that date passes");
-  assert.equal(command.title, "试行回看：功能开发（2026-11-23 到期）");
+  assert.equal(command.title, "试行回看：功能开发（2026-11-23 到期）（UTC）");
   assert.equal(command.owner, leaderRole);
   assert.equal(command.consumer, "requirements-agent");
   assert.equal(command.noStage, true);
@@ -222,13 +223,13 @@ test("a due trial becomes one review Task: the same Task id every round, a new o
   assert.deepEqual(created, [`leader-agent:${command.taskId}`], "one Task, however many rounds");
   assert.deepEqual(said, [`created ${command.taskId} ${devRole}`]);
 
-  // The trial was continued and is due again: a second Task. A refusal is said once, and tried again next round.
+  // The trial was continued and is due again: a second Task. A refusal is said once, and its next real attempt gets a fresh operation id.
   const again = { ...due, reviewAtUtc: "2026-12-07T00:00:00.000Z" };
   current = check({ trialsDue: [again] }); refuse = true;
   await pump.tick(); await pump.tick();
   const second = reviewTaskId(projectId, devRole, again.reviewAtUtc);
   assert.deepEqual(said.slice(1), [`refused ${second} TASK_OWNER_ROLE_REQUIRED`]);
-  refuse = false; await pump.tick();
+  refuse = false; t.mock.timers.tick(120_000); await pump.tick();
   assert.deepEqual(created, [`leader-agent:${command.taskId}`, `leader-agent:${second}`]);
 
   current = check(); await pump.tick();
@@ -275,4 +276,87 @@ test("one failing trial or project does not hold up the others in the same round
   await pump.tick();
   assert.deepEqual(created, [reviewTaskId(projectId, leaderRole, otherDue.reviewAtUtc)], "the second trial of the listed project is reviewed");
   assert.deepEqual(errors, ["the other project's check failed", "the first trial's Task could not be read"]);
+});
+
+test("the review date in the title and body follows the daily window, with a visible UTC fallback", () => {
+  const grant = { projectId, actorId: "reviewer", owner: leaderRole, consumer: "consumer" };
+  const section = { enabled: true, projectIds: [projectId], reviewTasks: [grant] };
+  const local = reviewTaskCommand(reviewGrants(section, "America/Los_Angeles")[0]!, due);
+  const utc = reviewTaskCommand(reviewGrants(section)[0]!, due);
+  assert.match(local.title, /（2026-11-22 到期）$/);
+  assert.match(local.content, /回看日是 2026-11-22，/);
+  assert.match(utc.title, /（2026-11-23 到期）（UTC）$/);
+  assert.match(utc.content, /回看日是 2026-11-23，/);
+  assert.equal(local.taskId, utc.taskId);
+});
+
+test("repeated refusals back off per trial up to one day and recover on the next eligible attempt", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const poll = 300_000;
+  const grant = { projectId, actorId: "reviewer", owner: leaderRole, consumer: "consumer" };
+  const first = reviewTaskId(projectId, due.roleId, due.reviewAtUtc);
+  const other = { ...due, roleId: leaderRole };
+  const attempts: number[] = [], created = new Set<string>();
+  let trialsDue = [due], refuse = true;
+  const pump = new TrialReviewPump({ canWrite: () => true, grants: async () => [grant], principal: async () => reviewer,
+    check: async () => check({ trialsDue }), taskExists: async (_principal, _project, id) => created.has(id),
+    createTask: async (_principal, cmd) => {
+      if (cmd.taskId === first) {
+        attempts.push(Date.now() / poll);
+        if (refuse) return { status: "rejected" };
+      }
+      created.add(cmd.taskId);
+      return { status: "applied" };
+    } });
+  await pump.tick();
+  trialsDue = [due, other];
+  for (let round = 1; round <= 798; round++) {
+    t.mock.timers.tick(poll);
+    await pump.tick();
+    if (round === 1) assert.deepEqual([...created], [reviewTaskId(projectId, other.roleId, other.reviewAtUtc)]);
+  }
+  assert.deepEqual(attempts, [0, 2, 6, 14, 30, 62, 126, 254, 510, 798]);
+  refuse = false;
+  t.mock.timers.tick(288 * poll);
+  await pump.tick();
+  assert.ok(created.has(first));
+  assert.equal(attempts.at(-1), 1086);
+});
+
+test("a corrected or re-enabled review grant discards the old refusal delay", async () => {
+  const grant = { projectId, actorId: "reviewer", owner: leaderRole, consumer: "old" };
+  let grants = [grant];
+  const consumers: string[] = [];
+  const pump = new TrialReviewPump({ canWrite: () => true, grants: async () => grants, principal: async () => reviewer,
+    check: async () => blocked, taskExists: async () => false, createTask: async (_principal, cmd) => {
+      consumers.push(cmd.consumer);
+      return { status: "rejected" };
+    } });
+  await pump.tick();
+  await pump.tick();
+  grants = [{ ...grant, consumer: "new" }];
+  await pump.tick();
+  grants = [];
+  await pump.tick();
+  grants = [{ ...grant, consumer: "new" }];
+  await pump.tick();
+  assert.deepEqual(consumers, ["old", "new", "new"]);
+});
+
+test("the unconfigured review timer reads configuration once per round without database or creation calls", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let reads = 0;
+  const calls: string[] = [];
+  const pump = new TrialReviewPump({ canWrite: () => true, grants: async () => { reads++; return reviewGrants(undefined); },
+    principal: async () => { calls.push("principal"); return reviewer; }, check: async () => { calls.push("check"); return blocked; },
+    taskExists: async () => { calls.push("exists"); return false; }, createTask: async () => { calls.push("create"); return { status: "applied" }; } });
+  try {
+    pump.start();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(reads, 1);
+    t.mock.timers.tick(300_000);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(reads, 2);
+    assert.deepEqual(calls, []);
+  } finally { pump.stop(); }
 });
