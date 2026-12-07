@@ -30,6 +30,8 @@ jobs:
       - run: npm ci
       # The PR is checked out merged into main, so a migration number main already holds shows up here, before any build.
       - run: npm run check:migrations
+        env:
+          MIGRATION_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       # Another OPEN PR that took the same migration number is invisible in the merged tree above (#442 and #448 both took 110). Only on pull requests.
       - if: github.event_name == 'pull_request'
         run: npm run check:open-pr-migrations -- --pr ${{ github.event.pull_request.number }}
