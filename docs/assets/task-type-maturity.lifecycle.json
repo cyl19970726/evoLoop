@@ -1,0 +1,72 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "一份方法怎样变成熟",
+    "locale": "zh-CN",
+    "output": "docs/assets/task-type-maturity.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "mainPath": [
+    "fresh",
+    "trial",
+    "approved"
+  ],
+  "states": [
+    {
+      "id": "fresh",
+      "type": "start",
+      "label": "没做过",
+      "sublabel": "验收靠三问现推",
+      "step": "01"
+    },
+    {
+      "id": "trial",
+      "type": "active",
+      "label": "试行",
+      "sublabel": "验收靠这一类的方法",
+      "step": "02"
+    },
+    {
+      "id": "approved",
+      "type": "success",
+      "label": "已认可",
+      "sublabel": "验收靠这一类的方法",
+      "step": "03"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "t1",
+      "from": "fresh",
+      "to": "trial",
+      "label": "第一项做完，写下方法"
+    },
+    {
+      "id": "t2",
+      "from": "trial",
+      "to": "approved",
+      "label": "看过两三项，无新问题"
+    },
+    {
+      "id": "t3",
+      "from": "approved",
+      "to": "trial",
+      "label": "验收没拦住问题",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "使用者要做什么",
+      "items": [
+        "没做过、试行：看结果，指出问题。",
+        "已认可：不用看，只收日报。"
+      ]
+    }
+  ]
+}

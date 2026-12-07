@@ -1,0 +1,218 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "一项任务的一生",
+    "locale": "zh-CN",
+    "output": "docs/assets/task-flow.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "external": {
+          "label": "使用者"
+        },
+        "cloud": {
+          "label": "方法"
+        },
+        "backend": {
+          "label": "Agent 动作"
+        },
+        "security": {
+          "label": "验收"
+        },
+        "database": {
+          "label": "记录"
+        },
+        "messagebus": {
+          "label": "派单"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "intent",
+      "label": "待处理 · 登记"
+    },
+    {
+      "id": "method",
+      "label": "待处理 · 找方法"
+    },
+    {
+      "id": "execution",
+      "label": "进行中 · 执行"
+    },
+    {
+      "id": "acceptance",
+      "label": "进行中 · 验收 → 已完成"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "purpose",
+      "lane": "intent",
+      "col": 0,
+      "type": "external",
+      "label": "写下目的",
+      "sublabel": "留下：任务说明"
+    },
+    {
+      "id": "kind",
+      "lane": "intent",
+      "col": 1,
+      "type": "backend",
+      "icon": "decision",
+      "label": "这类事做过吗",
+      "sublabel": "有没有现成方法"
+    },
+    {
+      "id": "derive",
+      "lane": "method",
+      "col": 1,
+      "type": "cloud",
+      "label": "没做过：三问现推",
+      "sublabel": "记成新的一类"
+    },
+    {
+      "id": "skill",
+      "lane": "method",
+      "col": 2,
+      "type": "cloud",
+      "label": "做过：带上方法",
+      "sublabel": "怎么做 · 怎么验"
+    },
+    {
+      "id": "dispatch",
+      "lane": "execution",
+      "col": 2,
+      "type": "messagebus",
+      "label": "Leader 派单",
+      "sublabel": "承接后变进行中"
+    },
+    {
+      "id": "work",
+      "lane": "execution",
+      "col": 3,
+      "type": "backend",
+      "label": "执行并自检",
+      "sublabel": "留下：交付"
+    },
+    {
+      "id": "verify",
+      "lane": "acceptance",
+      "col": 4,
+      "type": "security",
+      "label": "验收者照做一遍",
+      "sublabel": "留下：使用观察"
+    },
+    {
+      "id": "done",
+      "lane": "acceptance",
+      "col": 5,
+      "type": "database",
+      "label": "关闭",
+      "sublabel": "留下：关闭记录"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "purpose",
+      "to": "kind",
+      "label": "目的定验收",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "kind",
+      "to": "skill",
+      "label": "做过",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "kind",
+      "to": "derive",
+      "label": "没做过",
+      "role": "branch"
+    },
+    {
+      "id": "e4",
+      "from": "skill",
+      "to": "dispatch",
+      "label": "方法随任务",
+      "role": "main"
+    },
+    {
+      "id": "e5",
+      "from": "derive",
+      "to": "dispatch",
+      "label": "三问的答案",
+      "role": "branch"
+    },
+    {
+      "id": "e6",
+      "from": "dispatch",
+      "to": "work",
+      "label": "交业务会话",
+      "role": "main"
+    },
+    {
+      "id": "e7",
+      "from": "work",
+      "to": "verify",
+      "label": "交付",
+      "role": "main"
+    },
+    {
+      "id": "e8",
+      "from": "verify",
+      "to": "done",
+      "label": "做到了",
+      "role": "main"
+    },
+    {
+      "id": "e9",
+      "from": "verify",
+      "to": "work",
+      "label": "做不到：原任务返工",
+      "role": "error"
+    }
+  ],
+  "mainPath": [
+    "purpose",
+    "kind",
+    "skill",
+    "dispatch",
+    "work",
+    "verify",
+    "done"
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "三问（没做过时现推验收）",
+      "items": [
+        "结果给谁用？",
+        "用完他能做到什么？",
+        "验收者怎样照做一遍？"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "自检不算验收",
+      "items": [
+        "数据对不对、测试过没过，是作者自检。",
+        "验收只看：使用的人能不能做成那件事。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "同一份方法",
+      "items": [
+        "执行者和验收者读的是同一个 skill。",
+        "任务上记着方法的名字。"
+      ]
+    }
+  ]
+}
