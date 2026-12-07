@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { daysSince, feedbackCandidates, latestFeedbackAt, latestReview, longestStall, organisationText, outcomeWho, stalledTasks } from "../src/features/overview/overviewFirstScreen.ts";
 
-import { milestoneReviewInitiator } from "../src/features/overview/dailyReport.ts";
+import { reportSourceText } from "../src/features/overview/dailyReport.ts";
 
 const now = Date.parse("2026-11-23T08:00:00Z");
 const ago = (days: number) => new Date(now - days * 86_400_000 - 1000).toISOString();
@@ -65,35 +65,9 @@ test("the latest use feedback is read from the work index's own timeline, newest
 });
 
 
-test("a completed milestone keeps the explicit current initiator across normal phrasings", () => {
-  const stage = {
-    id: "milestone", goalId: "goal", shortName: "回看评估", state: "active", status: "overdue_awaiting_review",
-    statusLabel: "已到期待回看", checkMethod: null, dueOn: null, ladderKeys: [], inMainTable: true, latestReview: null,
-    tasks: { total: 2, closed: 2, inProgress: 0, blocked: 0, notStarted: 0 },
-  } satisfies Parameters<typeof milestoneReviewInitiator>[0];
-
-  for (const checkMethod of [
-    "本次回看由需求会话发起。",
-    "需求会话负责发起本次回看。",
-    "回看安排：由需求会话牵头启动本轮回看。",
-    "此次回看，需求会话负责发起。",
-    "本轮回看由需求会话负责发起。需求会话发起本次回看。",
-  ]) assert.equal(milestoneReviewInitiator({ ...stage, checkMethod }), "需求会话", checkMethod);
-
-  for (const checkMethod of [
-    null,
-    "历史记录：上次是需求会话核对样本并登记结果。本次尚未明确由谁发起。",
-    "上次由需求会话负责发起本次回看。",
-    "本次回看由需求会话或分工会话发起。",
-    "本次回看由谁发起？",
-    "需求会话不负责发起本次回看。",
-    "需求会话可以负责发起本次回看。",
-    "本次回看可能由需求会话发起。",
-    "样本：需求会话负责发起本次回看。",
-    "分工会话负责发起本次回看。本次回看由需求会话发起。",
-  ]) assert.equal(milestoneReviewInitiator({ ...stage, checkMethod }), null, checkMethod ?? "no assignment");
-
-  const assigned = { ...stage, checkMethod: "需求会话负责发起本次回看。" };
-  assert.equal(milestoneReviewInitiator({ ...assigned, tasks: { ...stage.tasks, closed: 1 } }), null);
-  assert.equal(milestoneReviewInitiator({ ...assigned, latestReview: { id: "review", adopted: "已达成", rejected: "无", gap: "无", nextChoice: "stop", createdAt: ago(0) } }), null);
+test("daily report source text retains review wording and line breaks while omitting identifiers", () => {
+  const method = "需求会话是本次回看的发起人。\n已核对 2026-12-10 的纪录。";
+  assert.equal(reportSourceText(method), method);
+  assert.equal(reportSourceText(`${method}\n${"a".repeat(64)} stage_overdue 70000001-0000-4000-8000-000000000001`), method);
+  assert.equal(reportSourceText(null), "");
 });
