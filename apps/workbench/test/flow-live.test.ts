@@ -176,6 +176,17 @@ test("people nodes and the tray: the scheduler and the requirements Session open
   assert.match(closed.targets.find(t => t.label === "打开已完成的任务")!.href, /\/work\?state=done$/, "a link to the filter that exists");
 });
 
+test("an idle Session with an overdue message shows the wait and its start time", () => {
+  const overdueMessage = { messageId: "message", queuedAt: "2026-01-04T01:02:00Z" };
+  const idle = { ...fixtureBoard.sessions[0]!, current: null, queue: [], queuedMessages: 1, overdueMessage,
+    health: { recoveryGate: "open", gateCause: null, providerHeld: false } };
+  const board = { ...fixtureBoard, sessions: [idle] };
+  const markup = renderToStaticMarkup(createElement(FlowView, { board, events: [], context: fixtureContext, source: "live",
+    selectNode: `session:${idle.sessionId}`, nodeInfo: (id: NodeId) => nodeInfoOf(P, id, board, null) }));
+  assert.match(markup, /消息已等待超过 30 分钟/);
+  assert.ok(markup.includes(new Date(overdueMessage.queuedAt).toLocaleString("zh-CN")));
+});
+
 test("the detail on screen renders a node's links and its 读不到 reasons for a live board, and nothing is invented for a fixture node", () => {
   const render = (source: "live" | "fixture", selectNode: NodeId) => renderToStaticMarkup(createElement(FlowView, { board: fixtureBoard, events: [], context: fixtureContext, source, selectNode, windowHours: 6,
     ...(source === "live" ? { nodeInfo: (id: NodeId) => nodeInfoOf(P, id, fixtureBoard, null, 6) } : {}) }));
