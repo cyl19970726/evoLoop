@@ -3,6 +3,7 @@
 // selects open from the tools row, and stay in sight whenever one of them is not at its default, so no filter is ever on unseen. One row per task: a
 // glyph for its state, the title, and under it one chip (what waits for the reader, else the milestone's due date) and the duty's name. Rows open the
 // task in the center.
+import { BriefText } from "./TaskActor";
 import React from "react";
 import type { Task } from "@evoloop/contracts";
 import { ListFilter } from "lucide-react";
@@ -136,7 +137,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
         meta={<span className="flex min-w-0 items-center gap-1.5" data-row-meta="">
           {mark?.kind === "attention" && <Chip tone={(mark.text === "等你验收" || mark.text === "轮到你给意见" || mark.text === "轮到你验收") ? "teal" : "waiting"} data-row-chip="attention">{mark.text}</Chip>}
           {mark?.kind === "due" && <Chip tone={dutyTone} title={`${mark.name}，到期日 ${mark.title}`} data-row-chip="due"><span className="font-numeric tabular-nums">{mark.text}</span></Chip>}
-          {mark?.kind === "reader" && <span className="min-w-0 truncate" data-row-current="">{mark.text}</span>}
+          {mark?.kind === "reader" && <span className="min-w-0 truncate" data-row-current="">{selectedId ? <BriefText projectId={task.projectId} text={mark.text} /> : mark.text}</span>}
           {mark?.kind === "outside" && <span className="shrink-0" data-row-outside="">{mark.text}</span>}
           {duty && <span className="min-w-0 truncate" data-row-duty="">{duty}</span>}
           {key && <span className="min-w-0 shrink truncate" data-row-sort="">{key}</span>}

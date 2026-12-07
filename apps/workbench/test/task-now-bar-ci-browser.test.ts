@@ -16,18 +16,48 @@ test("the now line and the relation bar say the same five things on every sample
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
-  const { projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
-  const { nowTasks, stages } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const { projectId, token, agents } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { nowTasks, stages, docs } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", reducedMotion: "reduce" });
   const page = await context.newPage(); const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+  const report = `/p/${projectId}/documents/${docs.report.id}?revision=${docs.report.rev}`;
+  await page.route(`**/api/projects/${projectId}/tasks/${nowTasks.a.id}`, async route => {
+    const response = await route.fetch();
+    const value = await response.json();
+    value.observations[0].reason = "打回原因：没做对\n选中行的字重没有达到约定。";
+    value.observations[0].evidence = "核对记录 " + report;
+    await route.fulfill({ response, json: value });
+  });
+  await page.route(`**/api/projects/${projectId}/members`, async route => {
+    const response = await route.fetch();
+    const value = await response.json();
+    value.items.push({ ...value.items[0], actorId: "acceptance-claude-agent", displayBinding: { kind: "session", id: agents.verify.sessionId } });
+    await route.fulfill({ response, json: value });
+  });
   const open = async (key: string) => {
     const task = nowTasks[key];
     await page.goto(`${fixture.base}/p/${projectId}/tasks/${task.id}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.getByRole("heading", { level: 1, name: task.title }).waitFor();
     const bar = page.locator("[data-task-relations]");
+    const brief = page.locator("[data-task-brief]");
+    await brief.waitFor();
+    assert.equal(await page.locator("[data-task-diagnostics]").getAttribute("open"), null);
+    if (key === "a") {
+      await brief.getByText(/重新交付，已等 2\s天/).waitFor();
+      assert.match(await brief.innerText(), /上次验收没通过/);
+      assert.match(await brief.innerText(), /选中行的字重没有达到约定/);
+      assert.equal(await brief.getByRole("link", { name: "看验收报告" }).getAttribute("href"), report);
+      const verifier = page.getByRole("list", { name: "任务接力" }).getByRole("listitem").filter({ has: page.locator("small", { hasText: "验收" }) });
+      await page.waitForFunction(wanted => document.querySelectorAll('[aria-label="任务接力"] li')[3]?.textContent === "验收" + wanted, agents.verify.title);
+      assert.doesNotMatch(await verifier.innerText(), /acceptance-claude-agent|项目成员|指定验收者/);
+    }
+    if (key === "d") await brief.getByText(/还没人接/).waitFor();
+    if (key === "e") await page.locator("[data-task-intro]").getByRole("link", {name: "每日验收巡检"}).waitFor();
+    if (key === "f") await page.locator("[data-task-intro]").getByRole("link", {name: "系列的上一份"}).waitFor();
+    await page.locator("[data-task-diagnostics] > summary").click();
     await bar.waitFor();
     // the assignment and the schedule origin are separate reads: wait until neither says it is still reading
     await page.waitForFunction(() => !/读取名称…/.test(document.querySelector("[data-task-relations]")?.textContent ?? ""));
@@ -126,10 +156,18 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", reducedMotion: "reduce" });
     const page = await context.newPage();
-      for (const key of ["a", "b", "c", "d"]) {
+    for (const key of ["a", "b", "c", "d"]) {
       await page.goto(`${fixture.base}/p/${projectId}/tasks/${nowTasks[key].id}`);
       await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
       await page.getByRole("heading", { level: 1, name: nowTasks[key].title }).waitFor();
+      const intro = page.locator("[data-task-intro]");
+      for (const title of ["为什么做", "怎么来的", "在目标中的位置", "现在和目标"]) {
+        const row = intro.getByRole("heading", {name: title, exact: true});
+        await row.waitFor();
+        const box = await row.boundingBox();
+        if (width === 1440) assert.ok(box && box.y >= 0 && box.y + box.height <= height, title);
+      }
+      await page.locator("[data-task-diagnostics] > summary").click();
       await page.locator("[data-task-relations]").waitFor();
       await page.waitForFunction(() => !/读取名称…/.test(document.querySelector("[data-task-relations]")?.textContent ?? ""));
       const now = page.locator("[data-task-now]");

@@ -108,7 +108,7 @@ export function markdownRefKeys(source: string, projectId?: string): string[] {
   return [...keys];
 }
 
-export function splitMarkdown(source: string, options: { omitLeadingTitle?: string; projectId?: string; topHeading?: number; linkify?: boolean; readableIds?: boolean; refs?: (key: string) => RefAnswer | undefined } = {}): MarkdownPart[] {
+export function splitMarkdown(source: string, options: { omitLeadingTitle?: string; projectId?: string; topHeading?: number; linkify?: boolean; readableIds?: boolean; formatText?: (text: string) => string; refs?: (key: string) => RefAnswer | undefined } = {}): MarkdownPart[] {
   const markdown = markdownFor(options.projectId, options.linkify === true);
   const tokens = markdown.parse(source, {});
   const TokenCtor = (MarkdownIt as unknown as {Token: new (type: string, tag: string, nesting: number) =>
@@ -169,7 +169,10 @@ export function splitMarkdown(source: string, options: { omitLeadingTitle?: stri
     });
     for (const token of tokens) {
       for (const child of token.children ?? []) {
-        if (child.type === "text" || child.type === "code_inline") child.content = readable(child.content);
+        if (child.type === "text" || child.type === "code_inline") {
+          const label = readable(child.content);
+          child.content = child.type === "text" && options.formatText ? options.formatText(label) : label;
+        }
       }
       if (token.type === "code_block" || (token.type === "fence" && token.info.trim() !== "mermaid")) token.content = readable(token.content);
     }
