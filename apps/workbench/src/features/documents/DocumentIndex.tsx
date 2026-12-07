@@ -11,6 +11,7 @@ import { DocumentFilters } from "./DocumentFilters";
 import { DocumentRail } from "./DocumentRail";
 import { readDocumentNarrowLayout, writeDocumentNarrowLayout, type DocumentNarrowLayout } from "./documentNarrowLayout";
 import { ReadingSpaceSwitch } from "../../shared/ui/ReadingSpaceSwitch";
+import { DocumentGroups } from "./DocumentGroups";
 import { DocumentTable } from "./DocumentTable";
 import { kindLabel, listConditionsFrom, listQuery } from "./documentPresentation";
 import { currentPath, navigate, onBeforeNavigate, onNavigate, replaceAddressNow, replaceQuietly } from "../../shared/navigation";
@@ -86,7 +87,8 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
   const phone = !useMediaQuery("(min-width: 760px)");
   const [layout, setLayoutState] = useState<DocumentNarrowLayout>(() => readDocumentNarrowLayout());
   const setLayout = (next: DocumentNarrowLayout) => { setLayoutState(next); writeDocumentNarrowLayout(next); };
-  const layoutSwitch = phone && <div role="tablist" aria-label="文档视图" className="inline-flex items-center gap-0.5 rounded-md">
+  const showTable = state.byTime || list.filtered;
+  const layoutSwitch = showTable && phone && <div role="tablist" aria-label="文档视图" className="inline-flex items-center gap-0.5 rounded-md">
     {(["list", "table"] as const).map(value => <Button key={value} role="tab" variant="tab" size="compact" aria-selected={layout === value}
       onClick={() => setLayout(value)}>
       {value === "list" ? "列表" : "表格"}
@@ -103,12 +105,10 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
   return <div data-ui="" className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-4 py-6 compact:px-8 compact:py-8">
     <DocumentRail projectId={projectId} scope={scope} />
     <header className="flex flex-wrap items-start justify-between gap-3 pr-12">
-      <div className="min-w-0">
-        <h1 tabIndex={-1} className="text-title font-semibold leading-(--leading-tight) outline-none">过程文档</h1>
-        <p className="mt-1 text-small text-text-secondary">从固定原件读工作依据，核对版本与引用它的任务。点标题读完整正文。</p>
-      </div>
+      <h1 tabIndex={-1} className="text-title font-semibold leading-(--leading-tight) outline-none">过程文档</h1>
       <div className="flex items-center gap-2">
         {railShown && <Button variant="ghost" size="compact" onClick={() => void list.reread()}>重新读取</Button>}
+        {!list.filtered && <Button variant="secondary" size="compact" onClick={() => update({ byTime: !state.byTime })}>{showTable ? "按任务查看" : "按时间查看"}</Button>}
         {canWrite && <Button variant="primary" size="compact" aria-expanded={create} onClick={() => setCreate(value => !value)}>保存文档</Button>}
       </div>
     </header>
@@ -124,7 +124,7 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
         <UploadDocument context={context} />
       </div>
     </section>}
-    <DocumentTable projectId={projectId} list={list} state={state} update={update} toolbar={toolbar} actorId={context.principal.actorId} compact={phone && layout === "list"} />
+    {showTable ? <DocumentTable projectId={projectId} list={list} state={state} update={update} toolbar={toolbar} actorId={context.principal.actorId} compact={phone && layout === "list"} /> : <>{toolbar}<DocumentGroups projectId={projectId} /></>}
   </div>;
 }
 

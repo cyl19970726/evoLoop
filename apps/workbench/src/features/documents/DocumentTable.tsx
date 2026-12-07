@@ -15,7 +15,7 @@ import { documentListOrigin, taskLinkFrom } from "./taskLinks";
 import { PageActive } from "../../shared/ui/pageActive";
 import { documentLifecycleMatches } from "./documentListModel";
 import {
-  coverageText, emptyListText, kindText, lifecycleLabel, lifecycleTone, publicationText, referenceText,
+  coverageText, emptyListText, kindText, lifecycleLabel, lifecycleTone, referenceText,
 } from "./documentPresentation";
 import { initialListState, type DocumentListState } from "./documentListState";
 import { readProblem, type useDocumentList } from "./useDocumentList";
@@ -93,7 +93,6 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
                 <span>{kindText(document.kind)}</span>
                 <StatusTag tone={lifecycleTone[document.status]} label={lifecycleLabel[document.status]} />
               </div>
-              <p className="mt-1 text-caption text-muted-foreground">{publicationText(document)}</p>
               <p className="mt-0.5 text-caption text-muted-foreground">最近变化 · {document.updatedAt ? date(document.updatedAt) : "待核对"}</p>
             </td>
           </tr>)}</tbody>
@@ -129,12 +128,12 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
                   {others.length > 0 && <li><details><summary className="cursor-pointer text-caption text-muted-foreground">另有 {others.length} 项任务引用</summary>
                     <ul className="mt-1 flex flex-col gap-1">{others.map(reference => <TaskReference key={reference.taskId} projectId={projectId} from={from}
                       taskId={reference.taskId} title={reference.title} relation={referenceText(reference.relations)} />)}</ul></details></li>}
-                </ul> : <span className="text-muted-foreground">{usage.stale ? "上次读回时还没有任务引用" : "还没有任务引用"}</span>
+                </ul> : <span className="text-muted-foreground">{usage.stale ? "关联待核对" : "无关联任务"}</span>
                   : <span className="text-muted-foreground">{usage.checking ? "正在核对…" : "待核对"}</span>}
                 {owner && <span className="mt-1 block">{owner}</span>}
               </td>
               <td className="px-4 py-3"><StatusTag tone={lifecycleTone[document.status]} label={lifecycleLabel[document.status]} />
-                <span className="mt-1 block whitespace-nowrap text-caption text-muted-foreground">{publicationText(document)}</span></td>
+              </td>
               <td className="whitespace-nowrap px-4 py-3 text-caption text-muted-foreground">{document.updatedAt ? date(document.updatedAt) : "待核对"}</td>
             </tr>;
           })}</tbody>

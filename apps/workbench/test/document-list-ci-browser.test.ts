@@ -29,6 +29,7 @@ test("document list: order, server filters, search and the address", { skip }, a
     page.on("request", request => { const url = new URL(request.url()); if (url.pathname.endsWith(`/projects/${projectId}/documents`)) requests.push(url.search); });
     await page.goto(`${fx.base}/p/${projectId}/${path}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    if (path === "documents") await page.getByRole("button", { name: "按时间查看" }).click();
     await page.locator("table tbody tr").first().waitFor({ timeout: 15000 });
     return { page, requests };
   };
@@ -105,7 +106,7 @@ test("document list: order, server filters, search and the address", { skip }, a
 
   // The old address of the organisation review still works; 390 wide and both colour schemes have no sideways overflow.
   const legacy = await open(1440, 900, "documents?kind=organization_review");
-  assert.deepEqual(await titles(legacy.page), ["十一月第一周组织复盘"]);
+  assert.deepEqual(await titles(legacy.page), ["十一月第一周组织复盘", "每日复盘", "Leader 编制评估（接入后）"]);
   await legacy.page.context().close();
   for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const scheme of ["light", "dark"] as const) {
     const view = await open(width, height, "documents", scheme);
@@ -113,6 +114,27 @@ test("document list: order, server filters, search and the address", { skip }, a
     assert.ok((overflow as number) <= 0, `no sideways overflow at ${width} ${scheme}: ${overflow}`);
     if (shots) await view.page.screenshot({ path: `${shots}/documents-${width}-${scheme}.png` });
     await view.page.context().close();
+  }
+  for (const width of [1440, 390]) {
+    const reader = await browser.newPage({ viewport: { width, height: 900 }, locale: "zh-CN" });
+    await reader.goto(`${fx.base}/p/${projectId}/documents`);
+    await reader.getByLabel("访问令牌").fill(token);
+    await reader.getByRole("button", { name: "进入", exact: true }).click();
+    const daily = reader.getByRole("region", { name: "每天读的" });
+    await daily.getByText("两项任务已完成。团队今天开始验收。", { exact: true }).waitFor();
+    await daily.getByText("今天有三项任务待接手。先复核新版任务页。", { exact: true }).waitFor();
+    assert.equal(await daily.getByRole("link").count(), 2);
+    const groups = reader.getByRole("region", { name: "按任务看" });
+    await groups.locator("summary").filter({ hasText: "右栏信息核对" }).click();
+    const report = groups.getByRole("link", { name: "首轮试用报告" });
+    assert.match(await report.getAttribute("href"), /[?]revision=/);
+    assert.match(await report.locator("..").innerText(), /验收报告/);
+    const loose = reader.getByRole("region", { name: "不属于任何任务的" });
+    assert.equal(await loose.getByText("首轮试用报告").count(), 0);
+    assert.match(await loose.innerText(), /作者 · /);
+    assert.doesNotMatch(await reader.locator("main").innerText(), /固定原件|当前与发布版一致|还没有任务引用/);
+    assert.equal(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await reader.close();
   }
   assert.deepEqual(errors, []);
 });

@@ -70,7 +70,8 @@ export function publicationText(document: Pick<Document, "status" | "currentRevi
 }
 
 /** The strongest reference a task holds on this document, said as a short label. */
-export function referenceText(relations: readonly DocumentTaskReference["relations"][number][]): string {
+export function referenceText(relations: readonly (DocumentTaskReference["relations"][number] | "observation")[]): string {
+  if (relations.includes("observation")) return "验收报告";
   for (const relation of ["delivery", "origin", "basis", "content"] as const) if (relations.includes(relation)) return relationLabel[relation];
   return relationLabel.link;
 }

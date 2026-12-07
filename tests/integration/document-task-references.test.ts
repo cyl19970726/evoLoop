@@ -9,6 +9,7 @@ import { PostgresUnitOfWork, migrate } from "@evoloop/adapter-postgres";
 import { WorkflowService } from "@evoloop/core";
 import type { CommandResult, Principal } from "@evoloop/contracts";
 import type { Reader, UnitOfWork } from "@evoloop/contracts/ports";
+import { readLeaderWorkDocuments } from "../../packages/adapter-postgres/src/work-index.js";
 import { buildServer } from "../../apps/coordinator/src/server.js";
 
 const database = process.env.TEST_DATABASE_URL;
@@ -129,4 +130,31 @@ test("document reverse Task lookup returns current exact references in UUID page
   });
   await assert.rejects(() => isolatedService.listDocumentTaskReferences(owner, projectId, sourceDocumentId),
     (error: unknown) => error instanceof Error && "code" in error && error.code === "UNSUPPORTED_QUERY");
+  // The directory also attaches reports named only by a delivery or by an acceptance observation.
+  const deliveryId = randomUUID(), reportId = randomUUID(), looseId = randomUUID(), linkedId = randomUUID();
+  const report = await send({ type: "document.create", documentId: reportId, kind: "report", title: "Review evidence", body: "Evidence" });
+  await send({ type: "document.create", documentId: linkedId, kind: "report", title: "Linked report", body: "Evidence" });
+  const loose = await send({ type: "document.create", documentId: looseId, kind: "report", title: "Review evidence", body: "Other evidence" });
+  await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,
+    technical_result,technical_evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'passed','checked','delivery','author',now())`,
+    [projectId, deliveryId, contentTaskId, contentTask.task.currentRevisionId, `document:${sourceDocumentId}@${source.revisionId}`, source.revisionId, "a".repeat(64)]);
+  const evidence = [`报告文档 ${reportId}@${report.revisionId}`,
+    `http://localhost/p/${projectId}/documents/${reportId}?revision=${report.revisionId}`,
+    `/p/${projectId}/documents/${linkedId}`,
+    `/p/${randomUUID()}/documents/${looseId}?revision=${loose.revisionId}`,
+    `document:${looseId}@${report.revisionId}`].join("\n");
+  await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,
+    evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'reviewer','agent','used',$5,'tested','reviewer',now())`,
+    [projectId, randomUUID(), contentTaskId, deliveryId, evidence]);
+  const directory = await readLeaderWorkDocuments(pool, projectId, { view: "documents", limit: 100 });
+  const cited = directory.items.find(doc => doc.documentId === reportId)!;
+  assert.equal(cited.author, owner.actorId);
+  assert.deepEqual(cited.references, [{ taskId: contentTaskId, title: contentTask.task.title, state: "todo",
+    relations: ["observation"], reportRevisionId: report.revisionId, stage: null }]);
+  assert.deepEqual(directory.items.find(doc => doc.documentId === looseId)?.references, []);
+  assert.equal(directory.items.find(doc => doc.documentId === linkedId)?.references[0]?.taskId, contentTaskId);
+  assert.equal(directory.items.find(doc => doc.documentId === sourceDocumentId)?.references
+    .find(ref => ref.taskId === contentTaskId)?.reportRevisionId, source.revisionId);
+
+
 });
