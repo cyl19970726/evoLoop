@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { StageProjection, StageProjectionStage } from "@evoloop/contracts/stage-projection";
 import { dueCell, groupTasks, isCurrent, isUnowned, stageLabel, overdueNote, stageName, stageRows, unownedLine } from "../src/features/stages/stagesPresentation.ts";
 import { journeyMilestones } from "../src/features/stages/journeyMilestones.ts";
-import { goalDeadlineDate } from "../src/shared/goalDeadline.ts";
+import { goalDeadlineDate } from "../src/features/workflow/journeyPresentation.ts";
 
 const zero = { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
 const stage = (id: string, extra: Partial<StageProjectionStage> = {}) => ({ id, shortName: null, dueOn: null, inMainTable: true, tasks: zero, ...extra }) as unknown as StageProjectionStage;

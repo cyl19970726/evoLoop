@@ -13,6 +13,14 @@ export const stageStatus: Record<Stage["state"], StatusPresentation> = {
 
 export { nextChoiceLabel } from "../stages";
 
+/** Goal has no deadline field. A valid date stated at the start of its outcome gives the deadline. */
+export function goalDeadlineDate(outcome: string): string | undefined {
+  const date = /^(?:到|截至)\s*(\d{4}-\d{2}-\d{2})(?=[\s，、。])/u.exec(outcome)?.[1];
+  if (!date) return undefined;
+  const time = Date.parse(date);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date ? date : undefined;
+}
+
 type StageTask = Pick<LeaderWorkTask, "phase" | "taskState">;
 const isOpen = (task: Pick<LeaderWorkTask, "taskState">) => task.taskState === "todo" || task.taskState === "in_progress";
 

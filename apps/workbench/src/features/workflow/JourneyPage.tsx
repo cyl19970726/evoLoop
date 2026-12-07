@@ -10,7 +10,6 @@ import { ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { Button, EmptyState, ErrorState, ListRow, LoadingState, Notice, RefreshingIndicator, Select, StackedBar, StatusTag, cn } from "@evoloop/ui";
 import { api, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
-import { goalDeadlineDate } from "../../shared/goalDeadline";
 import { leaderPhaseLabel } from "../../shared/leaderWorkLoad";
 import { currentPath, onNavigate, replaceQuietly } from "../../shared/navigation";
 import { isRoleOwnerId } from "../../shared/ownerRole";
@@ -27,7 +26,7 @@ import { date, href } from "../../shared/ui/shared";
 import { dayNumber, journeyMilestones, StageLabel, StagesSection, useStageLabelOf, useStageProjection, useStageStatusOf, type JourneyMilestone } from "../stages";
 import { CreateTaskView } from "./CreateTaskPage";
 import { DraftsContext, GoalCreateForm, GoalReviseForm, StageAcceptForm, StageCorrectForm, StageProposeForm, StageReviewForm, goalFieldLabels, type Drafts } from "./JourneyForms";
-import { defaultSelection, goalTree, groupByStage, nextChoiceLabel, orderReviews, orderStageTasks, phaseCounts, reviewStanding, stageNextStep } from "./journeyPresentation";
+import { defaultSelection, goalDeadlineDate, goalTree, groupByStage, nextChoiceLabel, orderReviews, orderStageTasks, phaseCounts, reviewStanding, stageNextStep } from "./journeyPresentation";
 import { journeyKey, useGoals, useStageWork, useStages } from "./journeyRead";
 
 const muted = "text-caption text-muted-foreground";
