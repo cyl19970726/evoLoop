@@ -277,7 +277,7 @@ export class ManagedLoopRunner {
         Preserve the old Decision and rejected operations; do not replay their Run.` : "";
       const scheduledTask = sourceFact?.kind === "schedule.task.todo" && sourceFact.scheduleId && sourceFact.plannedAtUtc
         ? ` Schedule ${sourceFact.scheduleId} revision ${sourceFact.scheduleRevisionId} created existing todo Task ${sourceFact.subjectId} at ${sourceFact.plannedAtUtc}. Read that exact Task and reuse it for the next_action child dispatch if still eligible. Do not create a duplicate Task for this occurrence.` : "";
-      applied(await this.deps.workflow.execute(cognitive.principal, { type: "task.create", projectId: loop.projectId,
+      applied(await this.deps.workflow.execute(cognitive.principal, { affectsInterface: false, type: "task.create", projectId: loop.projectId,
         operationId: loopIntentId(taskId, "create"), taskId, stageId: loop.stageId,
         title: `Cognition: ${source}`, owner: loop.cognitiveRoleId, kind: "research",
         content: `Review the verified ${source} for Goal ${loop.goalId}, Stage ${loop.stageId}. Read actual project state and decide a bounded next action. Inbox ${inbox.id}.${fixedIssue}${resumedFrom}${scheduledTask}`,

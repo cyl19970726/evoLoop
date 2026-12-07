@@ -87,7 +87,7 @@ export function reviewTaskCommand(grant: ReviewTaskGrant, due: StaffingTrialDue,
     "关闭后下一步：结论是收回或合并时，由 Leader 按 role.handoff 交接并收回这个职责的 Session；结论是继续试行时，到新的回看日系统会再生成一个回看任务。",
   ].join("\n");
   return {
-    type: "task.create" as const, projectId: grant.projectId, taskId: reviewTaskId(grant.projectId, due.roleId, due.reviewAtUtc), operationId,
+    affectsInterface: false, type: "task.create" as const, projectId: grant.projectId, taskId: reviewTaskId(grant.projectId, due.roleId, due.reviewAtUtc), operationId,
     title: `试行回看：${due.title}`.slice(0, 240 - suffix.length) + suffix, content,
     acceptance: `这个职责有一条回看日之后的 role.review 记录，结论是继续试行、转正、合并或收回之一，并引用了具体的任务、交付或统计。`,
     owner: grant.owner, kind: "operation" as const, noStage: true, noStageReason: "试行回看是组织维护，不属于某个交付阶段。",

@@ -50,9 +50,9 @@ export function preconditionStatus(convention: {
 export function completionBoundaryFact(boundary: "delivered" | "merged" | null | undefined,
   completion: { met: boolean | null; pullRequest: number | null; reason: string } | null | undefined): { value: string; note: string; tone: "ok" | "wait" | "unknown" | "plain" } | null {
   if (!boundary) return null;
-  if (boundary === "delivered") return { value: "交付并被使用即可关闭（delivered）", note: "不要求 PR 已合并。", tone: "plain" };
+  if (boundary === "delivered") return { value: "交付并被使用即可关闭", note: "不要求 PR 已合并。", tone: "plain" };
   const pr = completion?.pullRequest ? `PR #${completion.pullRequest}` : "交付里的 PR";
-  if (!completion) return { value: "PR 合并进主干后才可关闭（merged）", note: "当前是否满足还没读回。", tone: "unknown" };
+  if (!completion) return { value: "PR 合并进主干后才可关闭", note: "当前是否满足还没读回。", tone: "unknown" };
   if (completion.met === true) return { value: `已满足：${pr} 已合并进主干`, note: `${completion.reason}。这是仓库读到的事实，不是关闭者的说法。`, tone: "ok" };
   if (completion.met === false) return { value: `未满足：${pr} 还没有合并进主干`, note: `${completion.reason}。合并后再关闭；关闭者自报“已合并”无效。`, tone: "wait" };
   return { value: `读不到：${pr} 的合并状态`, note: `${completion.reason}。读不到时不能关闭。`, tone: "unknown" };

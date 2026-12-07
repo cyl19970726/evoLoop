@@ -35,7 +35,7 @@ const sep = "\u00A0· ";
  * Only that one sentence: a reason a person wrote is never rewritten. A reason that already starts with 不属于… is the whole text, never wrapped twice.
  */
 const serviceRoutine = "不属于阶段（日程例行）";
-const noStageText = (reason: string | null | undefined): string => {
+export const noStageText = (reason: string | null | undefined): string => {
   const text = reason?.trim();
   if (!text) return "不属于里程碑";
   if (text === serviceRoutine) return "不属于里程碑（日程例行）";

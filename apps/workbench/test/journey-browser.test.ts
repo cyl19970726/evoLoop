@@ -271,7 +271,8 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await form.getByText("属于里程碑的任务要写明来源或反馈证据。").waitFor();
   assert.match(await form.getByText(/还有 \d+ 处需要补充/).innerText(), /任务名称[\s\S]*来源或反馈证据/, "the summary names the fields");
   assert.equal(commands.filter(item => item.type === "task.create").length, 0);
-  await form.getByLabel("任务名称").fill("把验收清单接进日程");
+  await form.getByLabel("是否改变使用者看到的页面、组件或交互").selectOption("no");
+    await form.getByLabel("任务名称").fill("把验收清单接进日程");
   await form.getByLabel("为什么要做").fill("试用团队每天要手动核对。");
   await form.getByLabel("期望结果").fill("日程每天生成核对任务");
   await form.getByLabel("怎样独立验收").fill("另一位智能体按清单核对三天记录");
@@ -294,7 +295,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   assert.equal(sentProject, projectId);
   assert.match(page.url(), new RegExp(`/tasks/${taskId}$`));
   assert.deepEqual(sent, {
-    type: "task.create", title: "把验收清单接进日程", kind: null, content: "试用团队每天要手动核对。\n\n期望结果\n日程每天生成核对任务",
+    type: "task.create", affectsInterface: false, title: "把验收清单接进日程", kind: null, content: "试用团队每天要手动核对。\n\n期望结果\n日程每天生成核对任务",
     acceptance: "另一位智能体按清单核对三天记录", owner: roleId, acceptanceMode: "independent_agent", completionBoundary: "delivered", useRequired: true, consumer: "trial-user",
     stageId: stageActive, documentIds: [documentId], timing: { executeAtUtc: "2026-11-12T01:30:00.000Z", timezone: "Asia/Taipei", repeat: "daily" },
     evidence: "试用反馈汇总第 3 条", stopCondition: "试用团队不再需要提醒",
