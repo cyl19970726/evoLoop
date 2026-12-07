@@ -8,7 +8,7 @@ import { Chip, Icon, cardSurface, cn } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
 import { actorText } from "../../shared/actorPresentation";
 import { agentNameKey, readAgent } from "../../shared/agentRead";
-import { onAddressChange } from "../../shared/navigation";
+import { appHistory, onAddressChange } from "../../shared/navigation";
 import { projectQueryOptions, useProjectQuery } from "../../shared/query";
 import { date, href } from "../../shared/ui/shared";
 import { agentNameRead, useRoleName, useTaskName } from "../../shared/ui/RecordName";
@@ -19,7 +19,7 @@ import { decisionLink, inboxKeys, readDecisions } from "../workflow";
 import { briefHref, useBriefShelf, useTodayKey } from "./briefReads";
 import { goalDigest, milestoneStatus, reportText, type DailyWork } from "./dailyReport";
 import { readDailyGoals, readDailyWork, readDiscussionQuestion, readOpinion } from "./dailyReportReads";
-import { dayKeyOf, shortWhen } from "./todayPresentation";
+import { dayKeyOf, decisionRequestAnchor, shortWhen } from "./todayPresentation";
 import { StalledList, WaitingList } from "./WaitingList";
 import { OrganisationLine } from "./OverviewTop";
 import { longestStall, organisationParts, organisationText, stalledTasks } from "./overviewFirstScreen";
@@ -118,10 +118,9 @@ function Milestone({ projectId, actorId, canRespond, stage, rows, complete, byId
   </article>;
 }
 
-function decisionText(item: DecisionItem, question: string | null | undefined) {
+function decisionText(item: Exclude<DecisionItem, { kind: "decision_request" }>, question: string | null | undefined) {
   const subject = reportText(item.title) || "事项名称未登记";
   switch (item.kind) {
-    case "decision_request": return { question: reportText(item.detail), context: subject };
     case "task_question": return { question: reportText(question), context: subject };
     case "stage_proposal": return { question: `是否接受「${subject}」为里程碑？`, context: reportText(item.detail.replace(/^阶段提案，等你决定是否开始：/u, "")) };
     case "role_proposal": return { question: `是否试行「${subject}」这项职责？`, context: reportText(item.detail.replace(/^职责提案，等你决定是否试行：/u, "")) };
@@ -140,7 +139,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const canRespond = mayRespondAsHuman(principal, projectId);
   const todayKey = useTodayKey();
   const saved = useBriefShelf(projectId, active).shelf?.today;
-  const hash = useSyncExternalStore(onAddressChange, () => window.location.hash, () => "");
+  const hash = useSyncExternalStore(onAddressChange, () => appHistory().location.hash, () => "");
   const inbox = /^#waiting(?:-|$)/.test(hash);
   const work = useProjectQuery(projectId, ["today", "daily-work"], signal => readDailyWork(projectId, signal), { enabled: active, retry: false });
   const goals = useProjectQuery(projectId, ["today", "daily-goals"], () => readDailyGoals(projectId), { enabled: active, retry: false });
@@ -153,8 +152,11 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const waiting = new Set(rows.filter(row => !row.verified || row.wait || row.item.reader?.kind === "followed").map(row => row.item.taskId));
   const closed = new Set(work.data?.items.filter(item => item.taskState === "done" || item.taskState === "cancelled").map(item => item.taskId));
   const requests = (decisions.isError ? [] : decisions.data?.items ?? []).filter(item => {
+    if (!canDecide(item, principal, projectId)) return false;
+    // An open request addressed to this reader has its own lifecycle, even when a linked Task is waiting or closed.
+    if (item.kind === "decision_request") return true;
     const task = linkedTask(item);
-    return canDecide(item, principal, projectId) && (!task || workReadable && !waiting.has(task) && !closed.has(task));
+    return !task || workReadable && !waiting.has(task) && !closed.has(task);
   });
   const questionRequests = requests.filter((item): item is Extract<DecisionItem, { kind: "task_question" }> => item.kind === "task_question");
   const requested = new Set(requests.map(linkedTask));
@@ -168,16 +170,25 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     ["today", "discussion-question", item.eventId], () => readDiscussionQuestion(projectId, actorId, item), { enabled: active, retry: false })) });
   const cards = [
     ...requests.map(item => {
+      if (item.kind === "decision_request") return {
+        id: item.id,
+        question: item.readerBrief?.question ?? "决定问题待发起人补充",
+        facts: item.readerBrief?.facts ?? [],
+        why: null,
+        to: `${href(projectId, "overview")}#${decisionRequestAnchor(item.id)}`,
+        linkText: "打开决定请求",
+      };
       const data = decisionText(item, questions[questionRequests.findIndex(question => question.id === item.id)]?.data);
-      return { id: item.id, question: data.question || "具体问题未读回", context: data.context,
+      return { id: item.id, question: data.question || "具体问题未读回", facts: data.context ? [data.context] : [],
         why: reportText(actorText(item.proposedBy)) ? `${reportText(actorText(item.proposedBy))} 请你决定。` : "这项决定指向你的账号。",
         to: decisionLink(projectId, item, actorId) ?? `${href(projectId, "overview")}#waiting-decision`,
         linkText: item.kind === "stage_proposal" ? "打开里程碑" : linkedTask(item) ? "打开任务" : item.kind === "role_proposal" ? "打开职责" : "打开待处理事项" };
     }),
     ...opinions.map(({ item }, index) => {
       const prompt = prompts[index]?.data;
+      const fact = reportText(prompt?.context);
       return { id: item.taskId, question: reportText(prompt?.question) || "具体问题未读回",
-        context: reportText(prompt?.context), why: "这份交付已通过检查，任务请你本人给意见。",
+        facts: fact ? [fact] : [], why: "这份交付已通过检查，任务请你本人给意见。",
         to: href(projectId, "task", item.taskId), linkText: "打开任务" };
     }),
   ];
@@ -227,8 +238,8 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
       {cards.map(card => <article key={card.id} data-daily-decision={card.id}
         className={cn(cardSurface, "flex min-w-0 flex-col gap-1.5 border-l-2 border-l-running px-3.5 py-3 compact:px-4 [overflow-wrap:anywhere]")}>
         <h3 className="m-0 text-body font-semibold text-foreground">{card.question}</h3>
-        {card.context && <p className={cn(secondary, "m-0")}>{card.context}</p>}
-        <p className={cn(muted, "m-0")}>{card.why}</p>
+        {card.facts.map((fact, index) => <p className={cn(secondary, "m-0")} key={index}>{fact}</p>)}
+        {card.why && <p className={cn(muted, "m-0")}>{card.why}</p>}
         <a className={cn(link, "inline-flex min-h-8 items-center gap-1.5 text-small font-medium")} href={card.to}>{card.linkText}<Icon name="chevron-right" size={14} /></a>
       </article>)}
       {(!cards.length || decisionIncomplete) && <p className={cn(secondary, "m-0")} role={decisionLoading || decisionIncomplete ? "status" : undefined}>

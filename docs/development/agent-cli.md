@@ -496,4 +496,6 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。不再需要时用 `decision.request.withdraw` 撤回。被请求的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权）答复。
 
+写给日报读者的短文可在创建时用 `readerBrief` 提交。把要决定的事写成一句 `question`（单行，最多 96 字），把影响及可选做法写入最多三个单行 `facts`（每条最多 100 字）。用普通文字写，技术依据和全文留在原 `question`。开放请求缺短稿时，原发起人可以用 `decision.request.brief.set` 提交 `requestId`、`expectedVersion` 和 `readerBrief`，需要 Task 写权限和决定权。读回短稿、原全文及新版本。旧请求缺稿时，日报提示待补并保留全文入口。
+
 `request acceptance.release --project PROJECT --id RELAY --file BODY.json`（操作编号只在 body 的 `operationId`，不带 `--receipt`；body：`projectId`、`taskId`、`relayId`、`operationId`、`expectedVersion`、`reason`，需要 Task 决定权）把一条**不可能再被满足**的有效验收接力置为 `released`：被阻塞（如 `MESSAGE_BINDING_CHANGED`）的，或接收者记的不是 used 的旧接力。它只在同一交付、同一阶段还剩另一条有效接力时允许（最后一条拒绝 `LAST_ARRANGEMENT`，关闭规则不放松），已有 used 的接力拒绝（`ARRANGEMENT_SATISFIED`，那是证据），消息还没落定时拒绝（`ACCEPTANCE_IN_FLIGHT`：消息状态是 processing 或 unknown；replied、completed_without_reply、failed、cancelled 视为已落定，排队中的消息随释放撤下）。理由进 `task_acceptance_relay_release`，不可改。释放后 `task.close` 的闸门（迁移 070）只看剩下的有效接力。

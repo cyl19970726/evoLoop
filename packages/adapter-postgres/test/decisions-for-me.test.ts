@@ -123,3 +123,41 @@ test("a question in a Task discussion that names me stays until I answer or reso
   items = (await mine()).items.filter(i => i.kind === "task_question");
   assert.equal(items.length, 0, "my reply to the question clears it");
 });
+
+test("reader briefs are authored explicitly, private to the addressee and versioned separately from the full question", async () => {
+  const requestId = randomUUID();
+  const original = { subject: "旧标题", question: "完整问题和 HTTP 409 证据", options: ["同意", "再核对"] };
+  const brief = { question: "是否采用新的安排？", facts: ["仍在等待你的确认。"] };
+  const create = (id: string) => ({ type: "decision.request.create", requestId: id, requestedFrom: user.actorId, ...original });
+  const set = (expectedVersion: number) => ({ type: "decision.request.brief.set", requestId, expectedVersion, readerBrief: brief });
+  const resultCode = (result: Awaited<ReturnType<typeof send>>) => "code" in result ? result.code : null;
+  const read = async (id: string) => (await mine()).items.find(value => value.kind === "decision_request" && value.id === id);
+  assert.equal((await send(leader, create(requestId))).status, "applied");
+  const before = await read(requestId);
+  assert.ok(before?.kind === "decision_request");
+  assert.equal(before.readerBrief, null);
+  assert.equal(resultCode(await send(other, set(1))), "NOT_THE_ASKER");
+  assert.equal(resultCode(await send(user, set(1))), "NOT_THE_ASKER");
+  await assert.rejects(send({ ...noDecision, actorId: leader.actorId }, set(1)), { code: "FORBIDDEN" });
+  await assert.rejects(send({ ...leader, permissions: ["document"] }, set(1)), { code: "FORBIDDEN" });
+  assert.equal(resultCode(await send(leader, set(3))), "VERSION_CONFLICT");
+  assert.equal((await send(leader, set(1))).status, "applied");
+  assert.deepEqual(await read(requestId), { ...before, readerBrief: brief, version: 2 });
+  assert.ok(!(await mine(leader.actorId)).items.some(item => item.id === requestId));
+  assert.ok(!(await mine(other.actorId)).items.some(item => item.id === requestId));
+  assert.equal(resultCode(await send(leader, set(1))), "VERSION_CONFLICT");
+  assert.equal((await send(user, { type: "decision.request.answer", requestId, expectedVersion: 2, answer: "同意", reason: "已读原问题" })).status, "applied");
+  assert.equal(resultCode(await send(leader, set(3))), "DECISION_CLOSED");
+  assert.equal(await read(requestId), undefined);
+
+  const newId = randomUUID();
+  assert.equal((await send(leader, { ...create(newId), readerBrief: brief })).status, "applied");
+  const fromCreate = await read(newId);
+  assert.ok(fromCreate?.kind === "decision_request");
+  assert.deepEqual(fromCreate.readerBrief, brief);
+  assert.equal(fromCreate.taskId, null);
+  assert.equal(fromCreate.detail, original.question);
+  assert.equal((await send(leader, { type: "decision.request.withdraw", requestId: newId, expectedVersion: 1, reason: "取消原请求" })).status, "applied");
+  assert.equal(resultCode(await send(leader, { ...set(2), requestId: newId })), "DECISION_CLOSED");
+  assert.equal(await read(newId), undefined);
+});

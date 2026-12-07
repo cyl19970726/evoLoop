@@ -213,6 +213,7 @@ export function decisionLook(kind: "role_proposal" | "stage_proposal" | "task_qu
 /** The anchor of the list, and of the first row of a kind (`/inbox#inbox-runtime` and `#inbox-usage` open these now: shared/routes.ts, legacyInboxAddress). */
 export const waitingAnchor = "waiting";
 export const waitingKindAnchor = (kind: WaitingKind) => `${waitingAnchor}-${kind}`;
+export const decisionRequestAnchor = (id: string) => `${waitingKindAnchor("decision")}-${id}`;
 
 /** How many rows the list shows before "还有 K 项" (which opens the rest in place). */
 export const waitingRowLimit = 8;

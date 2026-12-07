@@ -64,8 +64,15 @@ test("daily report shows current decisions, milestones and real waiting parties 
     clone(14, { title: "汇编模型资料", stage: noReviewer, taskState: "done" }),
   ];
   const errors: string[] = [];
+  const request = {
+    kind: "decision_request", id: key(16), taskId: closed.taskId, title: "旧技术标题 HTTP 409",
+    detail: "完整请求：HTTP 409 的具体证据和需要确认的选项。", options: ["继续核对", "本轮结束"],
+    proposedBy: "leader", at: now.toISOString(), version: 2,
+    readerBrief: { question: "是否再核对一次发布准备？", facts: ["准备工作已经完成。", "本轮仍可安排一次复核。"] },
+  };
+  const legacyRequest = { ...request, id: key(17), taskId: null, detail: "没有关联任务的完整原请求。", readerBrief: null };
 
-  const open = async (width: number, height: number, mode: "decision" | "calm" | "failure", first = "overview", reviewCheckMethod = reviewMethod, comparisonMethod: string | null = historicalMethod) => {
+  const open = async (width: number, height: number, mode: "decision" | "requests" | "calm" | "failure", first = "overview", reviewCheckMethod = reviewMethod, comparisonMethod: string | null = historicalMethod) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
     await context.clock.setFixedTime(now);
     const page = await context.newPage();
@@ -85,7 +92,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
       items: [{ id: key(9), projectId, outcome: `到 ${dated}，${digest}。旧附注。` }], nextCursor: null,
     } }));
     await page.route(`${routeBase}/decisions-for-me`, route => route.fulfill(mode === "failure" ? { status: 503, json: {} } : { json: {
-      items: [], observedAt: now.toISOString(),
+      items: mode === "requests" ? [request, legacyRequest] : [], observedAt: now.toISOString(),
     } }));
     await page.route(`${routeBase}/work-management/index?view=tasks&*`, async route => {
       const value = workIndex();
@@ -150,6 +157,28 @@ test("daily report shows current decisions, milestones and real waiting parties 
       await page.screenshot({ path: `${shots}/today-${width}-full.png`, fullPage: true });
     }
     await page.context().close();
+
+    const requestsPage = await open(width, height, "requests");
+    const requestsReport = requestsPage.locator("[data-today-report]");
+    await requestsReport.getByText(/今天有 2 件事要你决定/).waitFor();
+    const brief = requestsReport.locator(`[data-daily-decision="${request.id}"]`);
+    await brief.getByRole("heading", { name: request.readerBrief.question, exact: true }).waitFor();
+    assert.deepEqual(await brief.locator("p").allTextContents(), request.readerBrief.facts);
+    assert.doesNotMatch(await brief.innerText(), /HTTP 409/);
+    assert.ok((await brief.boundingBox())!.y < height - 64);
+    const missing = requestsReport.locator(`[data-daily-decision="${legacyRequest.id}"]`);
+    assert.equal(await missing.getByRole("heading").textContent(), "决定问题待发起人补充");
+    assert.equal(await missing.locator("p").count(), 0);
+    for (const [item, card] of [[request, brief], [legacyRequest, missing]] as const) {
+      await card.getByRole("link", { name: "打开决定请求" }).press("Enter");
+      const target = `waiting-decision-${item.id}`;
+      const row = requestsPage.locator(`#${target}`);
+      await row.getByText(item.detail, { exact: true }).waitFor();
+      await row.locator("[data-decision-answer]").waitFor();
+      await requestsPage.waitForFunction(id => document.activeElement?.id === id, target);
+      await requestsPage.goBack();
+    }
+    await requestsPage.context().close();
 
     for (const [index, method] of reviewExamples.entries()) {
       const equivalent = await open(width, height, "calm", "overview", method, null);

@@ -15,7 +15,7 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
     if (command.taskId && !await tx.getTask(command.taskId)) throw new DomainError("NOT_FOUND", "Task was not found");
     if (command.requestedFrom === principal.actorId) throw new DomainError("DECISION_SELF", "A request is for someone else to decide");
     await store.insertDecisionRequest({ projectId: command.projectId, id: command.requestId, requestedBy: principal.actorId, requestedFrom: command.requestedFrom,
-      taskId: command.taskId ?? null, subject: command.subject, question: command.question, options: command.options, state: "open", answer: null, answerReason: null,
+      taskId: command.taskId ?? null, subject: command.subject, question: command.question, options: command.options, readerBrief: command.readerBrief ?? null, state: "open", answer: null, answerReason: null,
       answeredBy: null, answeredAt: null, withdrawnReason: null, version: 1, createdAt: now, updatedAt: now });
     return ok(command.requestId, 1);
   }
@@ -28,6 +28,11 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
     if (request.options.length && !request.options.includes(command.answer)) throw new DomainError("ANSWER_NOT_AN_OPTION", "Choose one of the offered options");
     await store.updateDecisionRequest({ ...request, state: "answered", answer: command.answer, answerReason: command.reason, answeredBy: principal.actorId, answeredAt: now,
       version: request.version + 1, updatedAt: now }, request.version);
+    return ok(request.id, request.version + 1);
+  }
+  if (command.type === "decision.request.brief.set") {
+    if (principal.actorId !== request.requestedBy) throw new DomainError("NOT_THE_ASKER", "Only who asked can write the reader brief");
+    await store.setDecisionReaderBrief(request.id, command.readerBrief, request.version, now);
     return ok(request.id, request.version + 1);
   }
   if (principal.actorId !== request.requestedBy) throw new DomainError("NOT_THE_ASKER", "Only who asked can withdraw the request");
