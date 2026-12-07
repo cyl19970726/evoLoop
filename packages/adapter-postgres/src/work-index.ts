@@ -1164,7 +1164,7 @@ async function documentRows(db: Database, projectId: string, limit: number, offs
   const result = await db.query(`${documentFactsSql(includeClosed)}, cited AS MATERIALIZED (
       SELECT DISTINCT ON (o.task_id,pd.document_id) o.task_id,pd.document_id,r.revision_id
       FROM consumer_observation o
-      CROSS JOIN LATERAL regexp_matches(o.evidence,$4,'gi') AS hit(parts)
+      CROSS JOIN LATERAL regexp_matches(concat_ws(chr(10),o.evidence,o.reason),$4,'gi') AS hit(parts)
       JOIN process_document pd ON pd.project_id=o.project_id AND pd.document_id=coalesce(parts[1],parts[3])::uuid
       LEFT JOIN document_revision r ON r.project_id=pd.project_id AND r.document_id=pd.document_id
         AND r.revision_id=coalesce(parts[2],parts[4])::uuid

@@ -15,7 +15,7 @@ import { documentListOrigin, taskLinkFrom } from "./taskLinks";
 import { PageActive } from "../../shared/ui/pageActive";
 import { documentLifecycleMatches } from "./documentListModel";
 import {
-  coverageText, emptyListText, kindText, lifecycleLabel, lifecycleTone, referenceText,
+  coverageText, directoryStatus, emptyListText, kindText, lifecycleLabel, lifecycleTone, referenceText,
 } from "./documentPresentation";
 import { initialListState, type DocumentListState } from "./documentListState";
 import { readProblem, type useDocumentList } from "./useDocumentList";
@@ -91,7 +91,7 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
                 className="font-medium text-foreground outline-none [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]">{document.title}</a>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
                 <span>{kindText(document.kind)}</span>
-                <StatusTag tone={lifecycleTone[document.status]} label={lifecycleLabel[document.status]} />
+                <StatusTag tone={lifecycleTone[directoryStatus(document)]} label={lifecycleLabel[directoryStatus(document)]} />
               </div>
               <p className="mt-0.5 text-caption text-muted-foreground">最近变化 · {document.updatedAt ? date(document.updatedAt) : "待核对"}</p>
             </td>
@@ -132,7 +132,7 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
                   : <span className="text-muted-foreground">{usage.checking ? "正在核对…" : "待核对"}</span>}
                 {owner && <span className="mt-1 block">{owner}</span>}
               </td>
-              <td className="px-4 py-3"><StatusTag tone={lifecycleTone[document.status]} label={lifecycleLabel[document.status]} />
+              <td className="px-4 py-3"><StatusTag tone={lifecycleTone[directoryStatus(document)]} label={lifecycleLabel[directoryStatus(document)]} />
               </td>
               <td className="whitespace-nowrap px-4 py-3 text-caption text-muted-foreground">{document.updatedAt ? date(document.updatedAt) : "待核对"}</td>
             </tr>;

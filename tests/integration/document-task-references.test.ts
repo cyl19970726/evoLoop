@@ -140,12 +140,11 @@ test("document reverse Task lookup returns current exact references in UUID page
     [projectId, deliveryId, contentTaskId, contentTask.task.currentRevisionId, `document:${sourceDocumentId}@${source.revisionId}`, source.revisionId, "a".repeat(64)]);
   const evidence = [`报告文档 ${reportId}@${report.revisionId}`,
     `http://localhost/p/${projectId}/documents/${reportId}?revision=${report.revisionId}`,
-    `/p/${projectId}/documents/${linkedId}`,
     `/p/${randomUUID()}/documents/${looseId}?revision=${loose.revisionId}`,
     `document:${looseId}@${report.revisionId}`].join("\n");
   await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,
-    evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'reviewer','agent','used',$5,'tested','reviewer',now())`,
-    [projectId, randomUUID(), contentTaskId, deliveryId, evidence]);
+    evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'reviewer','agent','used',$5,$6,'reviewer',now())`,
+    [projectId, randomUUID(), contentTaskId, deliveryId, evidence, `测试见 /p/${projectId}/documents/${linkedId}`]);
   const directory = await readLeaderWorkDocuments(pool, projectId, { view: "documents", limit: 100 });
   const cited = directory.items.find(doc => doc.documentId === reportId)!;
   assert.equal(cited.author, owner.actorId);
