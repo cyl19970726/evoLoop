@@ -55,7 +55,7 @@ async function createDocument(title, body, kind = null) {
 async function createTask(title, fields = {}) {
   const taskId = fields.taskId ?? randomUUID();
   await command({
-    type: "task.create", taskId, title: `${LABEL}${title}`,
+    type: "task.create", affectsInterface: false, taskId, title: `${LABEL}${title}`,
     content: fields.content ?? `## 目标\n${title}\n\n## 背景\n这是用于走查工作台场景的合成任务。`,
     acceptance: fields.acceptance ?? "按任务正文完成，并能从工作台读回结果。",
     owner: fields.owner ?? ids.devRole ?? ownerRole, completionBoundary: "delivered", ...fields.extra,

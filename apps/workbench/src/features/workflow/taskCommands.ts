@@ -9,7 +9,7 @@ import type { TaskAttentionFollowUp } from "@evoloop/contracts";
 import type { TaskTimingView } from "../../shared/api";
 import { timingSetPayload } from "./taskTimingPresentation";
 
-type Detail = Pick<TaskDetail, "task" | "links" | "proposal">;
+type Detail = Pick<TaskDetail, "task" | "links" | "proposal"> & Partial<Pick<TaskDetail, "revision">>;
 type Id = () => string;
 const newId: Id = () => crypto.randomUUID();
 
@@ -28,7 +28,10 @@ function proposalFields(detail: Detail) {
     ...(proposal.stopCondition ? { stopCondition: proposal.stopCondition } : {}),
   } : {};
 }
-const documentIds = (detail: Detail) => detail.links.map(link => link.documentId);
+// These forms edit text, acceptance or timing. Sending documentIds on a visual task
+// would explicitly select the documents' published revisions again.
+const unchangedLinks = (detail: Detail) => detail.revision?.visualEvidence?.affectsInterface ? {}
+  : { documentIds: detail.links.map(link => link.documentId) };
 
 /** A local date-time input ("2026-11-10T09:30") or an ISO time as an instant; empty is null. */
 export function instantOrNull(value: string, label: string): string | null {
@@ -53,14 +56,14 @@ export interface TaskSeen { taskVersion: number }
 
 export function taskUpdateCommand(detail: Detail, seen: TaskSeen, values: { title: string; kind: string; content: string; acceptance: string; owner: string; reason: string }) {
   return { taskId: detail.task.id, expectedVersion: seen.taskVersion, type: "task.update", title: values.title, kind: values.kind || null,
-    content: values.content, acceptance: values.acceptance, owner: values.owner, documentIds: documentIds(detail),
+    content: values.content, acceptance: values.acceptance, owner: values.owner, ...unchangedLinks(detail),
     ...proposalFields(detail), reason: values.reason };
 }
 
 export function acceptanceResponsibilityCommand(detail: Detail, seen: TaskSeen, values: { acceptanceMode: string; acceptancePurpose?: "opinion" | "acceptance" | null; consumer: string; reason: string }) {
   const task = detail.task;
   return { taskId: task.id, expectedVersion: seen.taskVersion, type: "task.update", title: task.title, content: task.content, acceptance: task.acceptance,
-    owner: task.owner, kind: task.kind, documentIds: documentIds(detail),
+    owner: task.owner, kind: task.kind, ...unchangedLinks(detail),
     ...(values.acceptanceMode !== "legacy" ? { acceptanceMode: values.acceptanceMode, useRequired: true } : {}),
     ...(values.acceptanceMode === "human_required" && values.acceptancePurpose !== undefined ? { acceptancePurpose: values.acceptancePurpose } : {}),
     consumer: values.consumer.trim() || null, reason: values.reason };
@@ -176,7 +179,7 @@ export function seriesCurrentPromptCommand(detail: Detail, seen: TimingSeen, val
   const task = detail.task;
   return { type: "task.update", taskId: task.id, expectedVersion: seen.taskVersion,
     title: values.title, content: values.content, acceptance: values.acceptance, owner: task.owner, kind: task.kind,
-    documentIds: documentIds(detail), ...proposalFields(detail),
+    ...unchangedLinks(detail), ...proposalFields(detail),
     repeatScope: values.scope, ...(values.scope === "this_and_future" ? { expectedTimingVersion: seen.timingVersion } : {}), reason: values.reason.trim() };
 }
 

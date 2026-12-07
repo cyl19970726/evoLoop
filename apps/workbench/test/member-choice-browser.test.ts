@@ -130,7 +130,7 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     assert.deepEqual(fixed(await sentOf(task, "task.update"), []), {
       type: "task.update", taskId: tasks.t5.id, expectedVersion: 2, title: tasks.t5.title, content: `# ${tasks.t5.title}\n\n${tasks.t5.title}的正文：说明要做什么、为什么做。`,
       acceptance: "1. 选中哪一项，右栏就换成这一项。\n2. 1024 以下右栏是抽屉，不会自己弹出。\n3. 读取失败写“无法判断”。", owner: roles.docs.id, kind: "validation",
-      documentIds: [], acceptanceMode: "human_required", useRequired: true, consumer: "chen-pm", reason: "由产品本人验收" });
+      documentIds: [], acceptanceMode: "human_required", acceptancePurpose: null, useRequired: true, consumer: "chen-pm", reason: "由产品本人验收" });
     await task.context().close();
 
     // No member list from the service: the identity is typed, with the reason.
@@ -167,6 +167,7 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     assert.equal(await user.locator("option:checked").innerText(), "li-observer（当前所填；不能写入）");
     await user.selectOption("chen-pm");
     assert.equal(await create.getByLabel("完整标识").inputValue(), "chen-pm");
+    await create.getByLabel("是否改变使用者看到的页面、组件或交互").selectOption("no");
     await create.getByLabel("任务名称").fill("整理验收清单");
     await create.getByLabel("为什么要做").fill("旧清单过时");
     await create.getByLabel("期望结果").fill("新清单");
@@ -179,7 +180,7 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     await create.getByLabel("不属于里程碑的理由").fill("一次性杂务");
     await shoot(create, "members-task-new");
     await create.getByRole("button", { name: "保存任务" }).click();
-    assert.deepEqual(fixed(await sentOf(create, "task.create"), ["taskId"]), { type: "task.create", title: "整理验收清单", kind: null,
+    assert.deepEqual(fixed(await sentOf(create, "task.create"), ["taskId"]), { type: "task.create", affectsInterface: false, title: "整理验收清单", kind: null,
       content: "旧清单过时\n\n期望结果\n新清单", acceptance: "本人用过新清单", owner: roles.verify.id, acceptanceMode: "human_required", completionBoundary: "delivered", useRequired: true,
       consumer: "chen-pm", noStage: true, noStageReason: "一次性杂务" });
     await create.context().close();
@@ -257,6 +258,7 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     const racing = await open(`/p/${projectId}/tasks/new`);
     await racing.getByRole("heading", { name: "新建任务" }).first().waitFor();
     await racing.locator("option", { hasText: "正在读取本项目的成员…" }).waitFor({ state: "attached" });
+    await racing.getByLabel("是否改变使用者看到的页面、组件或交互").selectOption("no");
     await racing.getByLabel("任务名称").fill("整理验收清单");
     const send = racing.locator("form button[type=submit]").last();
     assert.equal(await send.isDisabled(), true, "the form waits while the members are read");

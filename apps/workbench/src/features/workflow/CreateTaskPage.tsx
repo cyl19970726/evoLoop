@@ -185,6 +185,12 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
           <option value="">未指定</option>{Object.entries(taskKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </Select>}</Field>
       </div>
+      <Field label="是否改变使用者看到的页面、组件或交互" {...field("interfaceChoice")}>
+        {control => <Select {...control} value={draft.interfaceChoice} onChange={event => edit({ interfaceChoice: event.target.value as TaskDraft["interfaceChoice"] })}>
+          <option value="">请选择</option><option value="yes">改变界面</option><option value="no">不改变界面</option>
+        </Select>}
+      </Field>
+      {draft.interfaceChoice === "yes" && <p className={muted}>在关联文档中选择已发布的材料。当前截图放在 current/，目标图放在 target/；目标也可以是 target.html 静态原型。</p>}
       {draft.stageId === NO_STAGE && <Field label="不属于里程碑的理由" hint="写明为什么这项任务不属于任何里程碑，例如日常例行、一次性杂务。" {...field("noStageReason")}>
         {control => <Textarea {...control} rows={2} value={draft.noStageReason} onChange={event => edit({ noStageReason: event.target.value })} />}</Field>}
       {inStage(draft) && <>

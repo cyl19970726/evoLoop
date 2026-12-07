@@ -1,3 +1,4 @@
+import { TaskIntro } from "./TaskIntro";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { mayRespondAsHuman, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -294,6 +295,9 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         <p className="text-caption text-muted-foreground">{taskType(detail.task.kind)} · 第 {detail.task.version} 版</p>
         <h1 tabIndex={-1} className="text-title font-semibold leading-(--leading-tight) text-foreground outline-none [overflow-wrap:anywhere]">{detail.task.title}</h1>
       </div>
+      <TaskIntro projectId={projectId} detail={detail} leader={leaderTask} state={leaderState} reads={documents.reads}
+        actorId={context.principal.actorId} reader={followUp ?? reader} responsible={responsibilityLabel}
+        canRespond={mayRespondAsHuman(context.principal, projectId)} conditions={<TaskConditions id={`${panelId("overview")}-acceptance`} projectId={projectId} detail={detail} note={acceptanceNote} actorId={context.principal.actorId} />} />
       {followUp && currentHandoff && <div className="flex flex-col gap-1.5 [overflow-wrap:anywhere]" data-task-now="followed">
         <p data-task-now-text="" className="text-body font-medium text-foreground">{followUp.summary}</p>
         <p className="text-label text-text-secondary" data-task-responsible="">
@@ -325,7 +329,6 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
           {factChips}
           {handoff}
           {linksAndSteps}
-        <TaskConditions id={`${panelId("overview")}-acceptance`} projectId={projectId} detail={detail} note={acceptanceNote} actorId={context.principal.actorId} />
         </div>
       </details> : <>
         {handoff}
@@ -350,12 +353,8 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         {goal && <CentreSection id={`${panelId("overview")}-goal`} icon="target" title="目标">
           <MarkdownBody source={goal} identity={`task-goal-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks />
         </CentreSection>}
-        {!readerView && <TaskConditions id={`${panelId("overview")}-acceptance`} projectId={projectId} detail={detail} note={acceptanceNote} actorId={context.principal.actorId} />}
         <TaskAfterClose id={`${panelId("overview")}-after`} projectId={projectId} taskId={id} closed={detail.task.state === "done" || detail.task.state === "cancelled"} />
-        {readerView ? <details className="text-label text-text-secondary">
-          <summary className="w-fit cursor-pointer hover:underline">查看任务正文</summary>
-          <div className="mt-3">{body}</div>
-        </details> : body}
+        {body}
         <CentreSection id={`${panelId("overview")}-progress`} icon="message" title="进展与讨论" className="gap-3 border-t border-border pt-6" data-task-progress="">
           <TaskProgressTimeline projectId={projectId} detail={detail} leader={leaderTask} leaderState={leaderState} actorId={context.principal.actorId}
             historyHref={linkForTab("history")} openHistory={() => selectTab("history")} currentInHeader={readerView} />

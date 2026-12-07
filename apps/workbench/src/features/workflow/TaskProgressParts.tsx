@@ -48,23 +48,29 @@ const checklist = cn("[&>div>:is(ol,ul)>li]:relative [&>div>:is(ol,ul)>li]:my-2 
 
 /** 完成条件: the conditions as written, as a checklist when they are one list, and what the records say about them as a whole. */
 export function TaskConditions({ id, projectId, detail, note, actorId }: { id: string; projectId: string; detail: TaskDetail; note: string; actorId: string }) {
-  const count = conditionCount(detail.task.acceptance);
   const standings = completionStandings({
     deliveries: detail.deliveries ?? [], observations: detail.observations ?? [], closures: detail.closures ?? [],
     boundary: completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion),
     who: actor => actorText(actor, actorId), when: at => date(at),
   });
-  return <CentreSection id={id} icon="checkbox" title="完成条件" data-task-acceptance=""
-    meta={count !== null && <span className="font-numeric text-small tabular-nums text-muted-foreground" data-condition-count={count}>{count} 条</span>}>
-    <MarkdownBody source={detail.task.acceptance} identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
+  // Keep structured Markdown intact. Short prose conditions get one list item per statement.
+  const acceptance = detail.task.acceptance.trim();
+  const plain = !/^(?:\s*[-+*#>|\d]|`{3}|~{3})/m.test(acceptance);
+  const list = plain ? acceptance.split(/(?<=[。！？])|\n+/u).map(line => line.trim()).filter(Boolean).map(line => "- " + line).join("\n") : acceptance;
+  const count = conditionCount(list);
+  return <section aria-labelledby={id} className="grid min-w-0 gap-1 py-2.5 sm:grid-cols-[7em_minmax(0,1fr)] sm:gap-4" data-task-acceptance="">
+    <div><h2 id={id} className="text-figure font-semibold">完成条件</h2>
+      {count !== null && <small className="text-caption text-muted-foreground" data-condition-count={count}>{count} 条</small>}</div>
+    <div className="min-w-0">
+    <MarkdownBody readableIds source={list} identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
       className={count !== null ? checklist : undefined} />
     <div className="flex min-w-0 flex-col gap-1.5" data-condition-records="">
-      <p className="text-caption text-muted-foreground">{count !== null ? "逐条是否满足没有记录，所以不打勾。" : "完成条件不是逐条列出的清单，逐条是否满足也没有记录。"}已记录的是：</p>
+      <p className="text-caption text-muted-foreground">逐条是否满足没有记录，所以不打勾。已记录的是：</p>
       <div className="flex min-w-0 flex-wrap gap-1.5">{standings.map(item => <Chip key={item.key} tone={item.tone} icon={<Icon name={item.icon} size={16} />}
         className="max-w-full" data-condition-record={item.key}><span className="min-w-0 [overflow-wrap:anywhere]">{item.text}</span></Chip>)}</div>
       <p className="text-caption text-muted-foreground">{note}</p>
-    </div>
-  </CentreSection>;
+    </div></div>
+  </section>;
 }
 
 type IndexRead = { first?: unknown; page?: LeaderWorkPage<LeaderWorkTask>; problem?: string } | undefined;

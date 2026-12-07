@@ -108,7 +108,7 @@ export function markdownRefKeys(source: string, projectId?: string): string[] {
   return [...keys];
 }
 
-export function splitMarkdown(source: string, options: { omitLeadingTitle?: string; projectId?: string; topHeading?: number; linkify?: boolean; refs?: (key: string) => RefAnswer | undefined } = {}): MarkdownPart[] {
+export function splitMarkdown(source: string, options: { omitLeadingTitle?: string; projectId?: string; topHeading?: number; linkify?: boolean; readableIds?: boolean; refs?: (key: string) => RefAnswer | undefined } = {}): MarkdownPart[] {
   const markdown = markdownFor(options.projectId, options.linkify === true);
   const tokens = markdown.parse(source, {});
   const TokenCtor = (MarkdownIt as unknown as {Token: new (type: string, tag: string, nesting: number) =>
@@ -160,6 +160,20 @@ export function splitMarkdown(source: string, options: { omitLeadingTitle?: stri
     }
   }
   if (options.refs && options.projectId) linkRefs(tokens as unknown as ParsedTokenView[], TokenCtor, options.projectId, options.refs);
+  if (options.readableIds) {
+    const ids = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
+    // Change visible text after resolving references, leaving every link destination intact.
+    const readable = (content: string) => content.replace(ids, id => {
+      const answer = options.refs?.(id.toLowerCase());
+      return answer?.kind === "one" ? answer.match.title.replace(ids, "关联记录") : "关联记录";
+    });
+    for (const token of tokens) {
+      for (const child of token.children ?? []) {
+        if (child.type === "text" || child.type === "code_inline") child.content = readable(child.content);
+      }
+      if (token.type === "code_block" || (token.type === "fence" && token.info.trim() !== "mermaid")) token.content = readable(token.content);
+    }
+  }
   const expectedTitle = options.omitLeadingTitle?.replace(/\s+/gu, " ").trim();
   if (expectedTitle) {
     const parsed = tokens as unknown as ParsedTokenView[];

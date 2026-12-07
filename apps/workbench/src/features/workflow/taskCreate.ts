@@ -28,6 +28,7 @@ export interface TaskDraft {
   /** Required with `NO_STAGE`: why this task is not part of any stage. */
   noStageReason: string;
   kind: TaskKind | "";
+  interfaceChoice: "" | "yes" | "no";
   acceptanceMode: "independent_agent" | "human_required";
   acceptancePurpose?: AcceptancePurpose | "";
   /** When the Task may close (Task b5993311): on the used Delivery alone, or only once its PR is merged. The service requires one for every new delivery Task. */
@@ -49,7 +50,7 @@ export function browserTimezone(): string {
 }
 
 export function emptyTaskDraft(timezone = browserTimezone(), stageId = ""): TaskDraft {
-  return { title: "", why: "", outcome: "", acceptance: "", owner: "", stageId, noStageReason: "", kind: "", acceptanceMode: "independent_agent", acceptancePurpose: "", completionBoundary: "delivered", consumer: "",
+  return { title: "", why: "", outcome: "", acceptance: "", owner: "", stageId, noStageReason: "", kind: "", interfaceChoice: "", acceptanceMode: "independent_agent", acceptancePurpose: "", completionBoundary: "delivered", consumer: "",
     closeRule: "use", executeAt: "", timezone, repeat: "none", evidence: "", stopCondition: "", documentIds: [] };
 }
 
@@ -72,7 +73,7 @@ export type DraftProblems = Partial<Record<keyof TaskDraft, string>>;
 /** The form's label for each field, so a summary can say where the problems are. */
 export const draftFieldLabels: Record<keyof TaskDraft, string> = {
   title: "任务名称", why: "为什么要做", outcome: "期望结果", acceptance: "怎样独立验收", owner: "负责职责", stageId: "所属里程碑", noStageReason: "不属于里程碑的理由",
-  kind: "任务类型", acceptanceMode: "验收方式", acceptancePurpose: "本人请求用途", completionBoundary: "完成边界", consumer: "实际使用成果的身份", closeRule: "关闭条件", executeAt: "执行时间",
+  interfaceChoice: "是否改变界面", kind: "任务类型", acceptanceMode: "验收方式", acceptancePurpose: "本人请求用途", completionBoundary: "完成边界", consumer: "实际使用成果的身份", closeRule: "关闭条件", executeAt: "执行时间",
   timezone: "时区", repeat: "是否重复", evidence: "来源或反馈证据", stopCondition: "停止条件", documentIds: "关联已发布的文档",
 };
 
@@ -88,6 +89,7 @@ export function hiddenFields(draft: Pick<TaskDraft, "closeRule">): (keyof TaskDr
 export function taskDraftProblems(draft: TaskDraft, options: { canReview: boolean }): DraftProblems {
   const problems: DraftProblems = {};
   const missing = (key: keyof TaskDraft, text: string) => { if (!String(draft[key]).trim()) problems[key] = text; };
+  if (!draft.interfaceChoice) problems.interfaceChoice = "请选择这项任务是否改变使用者看到的界面。";
   missing("title", "写一个能在列表里认出的名称。");
   missing("why", "写明为什么要做、要做什么。");
   missing("outcome", "写明做完后应得到什么。");
@@ -158,6 +160,7 @@ export function taskCreateCommand(draft: TaskDraft, taskId: string): Record<stri
   const consumer = decision ? draft.owner : text(draft.consumer);
   return {
     type: "task.create", taskId, title: draft.title, kind: draft.kind || null,
+    ...(draft.interfaceChoice ? { affectsInterface: draft.interfaceChoice === "yes" } : {}),
     content: taskContent(draft), acceptance: draft.acceptance, owner: draft.owner,
     // A decision-only task names no acceptance mode: the service accepts `useRequired: false` only then.
     ...(decision ? {} : { acceptanceMode: draft.acceptanceMode, completionBoundary: draft.completionBoundary ?? "delivered" }), useRequired: !decision,
