@@ -177,6 +177,7 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
   assert.equal(await taskPage.locator("[data-task-collaboration] [data-target-question]").count(), 0, "nothing else is marked in its place");
 
   // 运行与关联 › Git 与外部来源登记: the recorded decision, its fixed original checked by hash, and two writes.
+  await taskPage.locator("[data-task-diagnostics] > summary").click();
   await taskPage.getByRole("tab", { name: "运行与关联" }).click();
   const references = taskPage.locator("[data-reference-panel]");
   const recorded = references.locator(`[data-reference-decision="${decisionId}"]`);

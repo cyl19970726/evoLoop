@@ -29,6 +29,7 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
     await page.goto(`${fixture.base}/p/${projectId}/tasks/${task.id}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.getByRole("heading", { level: 1, name: task.title }).waitFor();
+    await page.locator("[data-task-diagnostics] > summary").click();
     return page.locator(`[data-task-page="${task.id}"]`);
   };
   const side = (taskId: string) => page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${taskId}"]`);
@@ -229,8 +230,12 @@ test("the four opening blocks follow the Task and keep both pictures on its pinn
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     const intro = page.locator("[data-task-intro]");
     await intro.getByRole("img", { name: "目标图" }).waitFor();
-    assert.deepEqual(await intro.getByRole("heading", { level: 2 }).allTextContents(), ["在目标中的位置", "现在和目标", "谁交给谁", "完成条件"]);
+    assert.deepEqual(await intro.getByRole("heading", { level: 2 }).allTextContents(), ["为什么做", "怎么来的", "在目标中的位置", "现在和目标", "完成条件", "谁交给谁"]);
     await page.waitForFunction(() => Array.from(document.querySelectorAll<HTMLImageElement>("[data-task-intro] figure img")).filter(img => img.complete && img.naturalWidth > 0).length === 2);
+    if (width === 1440) {
+      const images = await intro.locator("figure").evaluateAll(figures => figures.map(node => node.getBoundingClientRect().bottom));
+      assert.ok(images.every(bottom => bottom <= height), "both figures and captions fit on first open");
+    }
     assert.deepEqual(await intro.locator("figure img").evaluateAll(nodes => nodes.map(node => (node as HTMLImageElement).naturalWidth)), [1, 1]);
     assert.doesNotMatch(await intro.innerText(), /[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i);
     assert.ok(await page.locator("[data-task-body]").isVisible());

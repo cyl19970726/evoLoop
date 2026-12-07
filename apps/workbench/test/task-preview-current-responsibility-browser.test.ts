@@ -149,7 +149,8 @@ test("ordinary Task row, right-column facts and the full task use current QA res
   // The full task shows the same facts beside its body.
   await facts.getByRole("link", { name: "打开任务" }).click();
   await page.getByRole("heading", { level: 1, name: title }).waitFor();
-  const detailNext = page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${taskId}"] [aria-label="状态与下一步"]`);
+  await page.locator("[data-task-diagnostics] > summary").click();
+  const detailNext = page.locator(`[data-task-page="${taskId}"] [aria-label="状态与下一步"]`);
   await detailNext.getByText("智能体 · 当前验收负责人").waitFor({ timeout: 5000 }).catch(async () => {
     assert.fail(`detail QA missing: url=${page.url()} detail=${await detailNext.innerText().catch(() => "absent")} body=${(await page.locator("body").innerText()).slice(0,1200)} errors=${pageErrors.join(" | ")}`);
   });

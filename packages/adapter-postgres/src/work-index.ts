@@ -137,6 +137,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       observation.result AS observation_result,observation.observer AS observation_actor_id,
       observation.observer_kind AS observation_kind,observation.created_at AS observation_created_at,
       pending_impact.pending_impact_count,queue_gate.hold_code AS queue_hold,
+      line_entry.session_id AS line_session_id,line_entry.state AS line_state,
       work_change_latest.work_change_sequence,
       latest_change.sequence AS latest_change_sequence,latest_change.entity_kind AS latest_change_kind,
       latest_change.entity_id AS latest_change_entity_id,latest_change.changed_at AS latest_change_at,
@@ -233,6 +234,8 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
         AND wt.task_id::text=follow_up_wait.waiting_on->>'id') waiting_task ON true
     LEFT JOIN LATERAL (SELECT count(*)::int AS pending_impact_count FROM impact_review i
       WHERE i.project_id=t.project_id AND i.task_id=t.task_id AND i.state='pending') pending_impact ON true
+    LEFT JOIN session_line_entry line_entry ON line_entry.project_id=t.project_id AND line_entry.task_id=t.task_id
+      AND line_entry.state IN ('queued','starting','suspended')
     LEFT JOIN LATERAL (SELECT e.hold_code FROM resident_queue_entry e
       WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.hold_code IS NOT NULL
       ORDER BY e.position,e.entry_id LIMIT 1) queue_gate ON true
@@ -802,6 +805,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       observationActorId: row.observation_actor_id ?? null, observationKind: row.observation_kind ?? null,
     } : null,
     pendingImpactCount: int(row.pending_impact_count),
+    sessionLine: row.line_session_id ? { sessionId: row.line_session_id, state: row.line_state } : null,
     queueHold: row.queue_hold ?? null,
     goal: row.goal_id ? { goalId: row.goal_id, outcome: row.goal_outcome } : null,
     stage: row.stage_id ? { stageId: row.stage_id, deliverable: row.stage_deliverable,

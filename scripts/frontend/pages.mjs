@@ -84,7 +84,7 @@ export const scenes = [
   // 现在 line and relation bar (Task 0b60a377), task-now-bar-ci-browser.test.ts sample "a": rework, an agent for two
   // days, the last acceptance used-failed. Both themes: the app defaults to 深色, so 浅色 also asks for 跟随系统.
   ...["dark", "light"].map(theme => ({ name: `task-now-${theme}`, path: p(`tasks/${nowTasks.a.id}`), widths: [1440, 390],
-    ...(theme === "light" ? { theme } : {}), ready: both(heading(nowTasks.a.title, 1), text("已 2 天"), text("使用失败")) })),
+    ...(theme === "light" ? { theme } : {}), ready: both(heading(nowTasks.a.title, 1), text("已等 2 天"), text("上次验收没通过")) })),
   // At 390 the task's facts open as a sheet from the bottom.
   { name: "task-facts", path: p(`tasks/${tasks.t1.id}`), widths: [], drawer: [390], ready: taskReady },
   // A basis document opened beside the task, as a tab of the right column. Opening it keeps whatever scroll the

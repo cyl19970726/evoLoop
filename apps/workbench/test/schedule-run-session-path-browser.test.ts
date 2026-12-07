@@ -126,6 +126,7 @@ test("old Schedule occurrence reaches its exact closed Run Session workspace", {
   assert.equal(await scheduleItem.getAttribute("aria-current"), "true");
   await page.getByRole("link", { name: "阅读此任务" }).click();
   await backToSchedule.waitFor();
+  if (!await page.locator("[data-task-diagnostics]").evaluate(el => (el as HTMLDetailsElement).open)) await page.locator("[data-task-diagnostics] > summary").click();
   await page.getByRole("tab", { name: "运行与关联" }).waitFor({ timeout: 5000 }).catch(async () => {
     assert.fail(`Task tabs missing: ${page.url()} body=${await page.locator("body").innerHTML()} errors=${errors.join(" | ")} requests=${requests.slice(-15).join(",")}`);
   });

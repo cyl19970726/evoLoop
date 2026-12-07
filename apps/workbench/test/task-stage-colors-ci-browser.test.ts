@@ -144,20 +144,19 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
     }, url);
     for (const { task, label, colour } of samples) {
       await navigate(`${root}/tasks/${task.id}`);
-      const facts = page.locator(`[data-task-facts="${task.id}"] [data-task-phase]`);
+      const facts = page.locator(`[data-task-page="${task.id}"] [data-task-diagnostics] [data-task-phase]`);
       const header = page.locator(`[data-task-page="${task.id}"] [data-task-chip="state"]`);
       const phaseLabel = task.phase === "closed" ? "已关闭" : label;
       await header.getByText(label, { exact: true }).waitFor({ timeout: 15000 });
       await assertColour(header.locator("svg"), task.phase === "closed" ? closedChip : colour, `详情: ${task.phase}`);
       if (task.phase === "awaiting_acceptance") await snapshot("detail", header);
-      if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();
+      const diagnostics = page.locator(`[data-task-page="${task.id}"] [data-task-diagnostics] > summary`);
+      await diagnostics.click();
       await facts.getByText(phaseLabel, { exact: true }).waitFor({ timeout: 15000 });
-      await assertColour(facts.locator(mark), colour, `右栏: ${task.phase}`);
+      await assertColour(facts.locator(mark), colour, `排查信息: ${task.phase}`);
       if (task.phase === "awaiting_acceptance") await snapshot("facts", facts);
-      if (width === 390) {
-        await page.keyboard.press("Escape");
-        await facts.waitFor({ state: "hidden" });
-      }
+      await diagnostics.click();
+      await facts.waitFor({ state: "hidden" });
     }
 
     // Start a fresh document for the regular arrangement fixture after removing the synthetic task responses.
