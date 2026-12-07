@@ -59,7 +59,7 @@ function Relay({ projectId, detail, leader, actorId, reader, responsible, canRes
   ];
   const activeStep = reader?.kind === "followed" ? "关闭后" : reader?.kind === "acceptance" ? "验收"
     : leader?.phase === "awaiting_acceptance" && !reader ? "验收"
-    : leader?.phase === "running" || leader?.phase === "rework" ? "执行"
+    : leader?.phase === "running" || leader?.phase === "awaiting_delivery" || leader?.phase === "rework" ? "执行"
     : leader?.phase === "unassigned" || leader?.phase === "awaiting_assignment" ? "分派" : null;
   return <div className="space-y-2">
     <p className="text-label font-semibold">{leader ? phaseStatus[leader.phase].label : taskStateStatus[detail.task.state].label}

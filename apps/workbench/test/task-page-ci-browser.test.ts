@@ -239,3 +239,53 @@ test("the four opening blocks follow the Task and keep both pictures on its pinn
     await page.close();
   }
 });
+
+test("awaiting delivery stays with the executor and condition notes agree with prose and mixed lists", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { tasks } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const task = tasks.t6;
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const sentences = ["说明现状。", "提出建议。", "注明回看时间。"];
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    // A prose-only contract can be counted after splitting. A preamble can contain further
+    // obligations, so its three bullets must not be labelled as the total for that contract.
+    const acceptance = width === 1440 ? sentences.join("") : "先核对固定报告。\n\n" + sentences.map(line => "- " + line).join("\n");
+    const page = await browser.newPage({ viewport: { width, height } });
+    await page.route(`**/work-management/tasks/${task.id}`, async route => {
+      const response = await route.fetch(), work = await response.json();
+      assert.equal(work.phase, "awaiting_delivery");
+      assert.equal(work.delivery, null);
+      await route.fulfill({ response, json: { ...work, latestRun: { runId: "38000000-0000-4000-9000-000000000103", state: "completed" } } });
+    });
+    await page.route(`**/api/projects/${projectId}/tasks/${task.id}`, async route => {
+      const response = await route.fetch(), detail = await response.json();
+      detail.task.acceptance = detail.revision.acceptance = acceptance;
+      detail.proposal = { ...detail.proposal, completionBoundary: "delivered" };
+      await route.fulfill({ response, json: detail });
+    });
+    await page.goto(`${fixture.base}/p/${projectId}/tasks/${task.id}`);
+    await page.getByLabel("访问令牌").fill(token);
+    await page.getByRole("button", { name: "进入", exact: true }).click();
+    const intro = page.locator("[data-task-intro]");
+    await intro.getByText(/^待交付 ·/).waitFor();
+    const current = intro.getByRole("list", { name: "任务接力" }).locator('[aria-current="step"]');
+    const conditions = intro.locator("[data-task-acceptance]");
+    assert.deepEqual(await conditions.locator(".markdown-body li").allTextContents(), sentences);
+    assert.deepEqual({
+      current: await current.locator("small").allTextContents(),
+      hasVisibleMark: await current.locator("span").evaluateAll(nodes => nodes.some(n => parseFloat(getComputedStyle(n).borderLeftWidth) > 0)),
+      count: await conditions.locator("[data-condition-count]").allTextContents(),
+      explainsMissingEvidence: (await conditions.innerText()).includes("逐条是否满足没有记录"),
+      contradictsList: (await conditions.innerText()).includes("不是逐条列出的清单"),
+      boundary: await conditions.locator('[data-condition-record="boundary"]').innerText(),
+    }, {
+      current: ["执行"], hasVisibleMark: true, count: width === 1440 ? ["3 条"] : [], explainsMissingEvidence: true,
+      contradictsList: false, boundary: "完成边界：交付并被使用即可关闭",
+    }, `first open at ${width}px`);
+    await page.close();
+  }
+});
