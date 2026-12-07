@@ -57,8 +57,16 @@ export function milestoneReviewInitiator(stage: StageProjectionStage): string | 
   const instructions = stage.checkMethod?.split(/(?:样本|算到了|算没到)\s*[：:]/u, 1)[0] ?? "";
   const initiators = new Set<string>();
   for (const sentence of instructions.split(/[。！？；\n]/u)) {
-    const label = /^本次回看由\s*([\p{L}\p{N} ·]{1,40}?)\s*发起$/u.exec(sentence.trim())?.[1];
-    if (label && reportText(label) === label && !/^(?:待定|未登记)$/.test(label)) initiators.add(label);
+    const clause = sentence.trim().replace(/^(?:谁查|回看安排)\s*[：:]\s*/u, "");
+    const subject =
+      /^(?:本次|此次|本轮)回看[，,]?\s*由\s*(.+?)\s*(?:负责|牵头)?\s*(?:发起|启动)$/u.exec(clause)?.[1] ??
+      /^(?:本次|此次|本轮)回看[，,]\s*(.+?)\s*(?:负责|牵头)\s*(?:发起|启动)$/u.exec(clause)?.[1] ??
+      /^(?:由\s*)?(.+?)\s*(?:负责|牵头)?\s*(?:发起|启动)\s*(?:本次|此次|本轮)回看$/u.exec(clause)?.[1];
+    const label = subject?.trim();
+    if (!label || !/^[\p{L}\p{N} ·]{1,40}$/u.test(label) || reportText(label) !== label) continue;
+    // An earlier, proposed or conditional arrangement does not identify the current initiator.
+    if (/上次|上轮|此前|之前|曾经|历史|原定|如果|若|可能|可以|暂定|待定|待登记|未登记|尚未|拟由|建议|计划|或|谁|何人|哪[个位]|不由|不负责|不再|无需|无须|(?:不|未)$/.test(label)) continue;
+    initiators.add(label);
   }
   return initiators.size === 1 ? initiators.values().next().value ?? null : null;
 }
