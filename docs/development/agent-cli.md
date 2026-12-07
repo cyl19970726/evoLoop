@@ -80,7 +80,7 @@ npm run --silent cli -- command schema task.create
 
 当前 todo Task 尚无 basis 时，`context` 另列 `observedPlanningCandidates`：关联过程文档当时已发布、已采纳的修订、hash、来源 Task 修订与固定原件路径。`planningObservedAtUtc` 记录观察时间；这些指针尚未封存，也不表示本次命令读过候选正文。按指针读取精确 `original`；采纳版改变后旧候选可能失效，应重新观察并说明变化。未发布、归档、超限或不可发现的关联材料会明确列为 partial。历史 `--revision` 与已封存 context 沿用自己的依据，不混入当前候选。此只读发现不启动 Task，也不要求启用自动执行；受管 worker 中仅认知职责可在已授权 Goal/Stage 范围查询。
 
-创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。
+创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。
 
 ## 提交与核对
 

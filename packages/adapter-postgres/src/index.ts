@@ -872,7 +872,7 @@ class PgTransaction extends PgReader implements Transaction {
     // A revision with no declaration can also be written while upgrading a pre-122 database.
     const withEvidence = r.visualEvidence !== undefined;
     if (withEvidence) values.push(JSON.stringify(r.visualEvidence));
-    // Likewise the method column (123) is named only when the revision carries one.
+    // Likewise the method column (125) is named only when the revision carries one.
     if (r.method) values.push(r.method);
     const methodAt = r.method ? `,$${values.length}` : "";
     await this.client.query(`INSERT INTO task_revision(project_id,task_id,revision_id,version,title,acceptance,
