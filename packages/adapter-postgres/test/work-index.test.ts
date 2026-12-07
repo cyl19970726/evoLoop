@@ -132,7 +132,7 @@ test("the current Session line names the next pickup before a formal assignment"
     await tx.insertSealedBasisSet(item.basis);
   });
   const read = () => readLeaderWorkTask(pool, project.id, item.head.id);
-  assert.equal((await read())?.queuedSessionId, null);
+  assert.equal((await read())?.sessionLine, null);
   await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,model,
       sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
     VALUES($1,$2,$3,'/tmp/leader-work','project',NULL,'danger-full-access','never','ready',1,$4,$5,$6,$3,$7,$7)`,
@@ -144,28 +144,28 @@ test("the current Session line names the next pickup before a formal assignment"
   await enqueue(withdrawnEntry);
   await pool.query(`UPDATE session_line_entry SET state='suspended',suspend_reason='Session unavailable'
     WHERE project_id=$1 AND entry_id=$2`, [project.id, withdrawnEntry]);
-  assert.equal((await read())?.queuedSessionId, null);
+  assert.deepEqual((await read())?.sessionLine, { sessionId, state: "suspended" });
   await pool.query(`UPDATE session_line_entry SET state='withdrawn',withdrawn_reason='Leader withdrew the order'
     WHERE project_id=$1 AND entry_id=$2`, [project.id, withdrawnEntry]);
-  assert.equal((await read())?.queuedSessionId, null);
+  assert.equal((await read())?.sessionLine, null);
   await enqueue(entryId);
   const page = await readLeaderWorkTasks(pool, project.id, { view: "tasks", limit: 10 });
   const queued = page.items.find(row => row.taskId === item.head.id);
-  assert.equal(queued?.queuedSessionId, sessionId);
+  assert.deepEqual(queued?.sessionLine, { sessionId, state: "queued" });
   assert.equal(queued?.phase, "unassigned");
   assert.equal(queued?.assignment, null);
   assert.equal(queued?.latestRun, null);
   assert.equal(queued?.timing.current.startedAt, now);
-  assert.equal((await read())?.queuedSessionId, sessionId);
+  assert.deepEqual((await read())?.sessionLine, { sessionId, state: "queued" });
 
   await pool.query(`UPDATE session_line_entry SET state='starting',step='assign' WHERE project_id=$1 AND entry_id=$2`, [project.id, entryId]);
-  assert.equal((await read())?.queuedSessionId, sessionId);
+  assert.deepEqual((await read())?.sessionLine, { sessionId, state: "starting" });
   await pool.query(`INSERT INTO task_session_assignment(project_id,task_id,version,task_revision_id,
       target_kind,target_id,recipient_actor_id,state,actor_id,reason,updated_at)
     VALUES($1,$2,1,$3,'owned',$4,NULL,'assigned',$5,'The Session takes its turn',$6)`,
     [project.id, item.head.id, item.revision.id, sessionId, actor, now]);
   const assigned = await read();
-  assert.equal(assigned?.queuedSessionId, null);
+  assert.deepEqual(assigned?.sessionLine, { sessionId, state: "starting" });
   assert.equal(assigned?.phase, "awaiting_assignment");
   assert.equal(assigned?.assignment?.targetId, sessionId);
 });

@@ -41,7 +41,7 @@ function When({ at, today }: { at: string; today: string }) {
 
 function Party({ projectId, actorId, item }: { projectId: string; actorId: string; item: LeaderWorkTask }) {
   const party = dailyParty(item);
-  const sessionKey = responsibleSessionKey(party, item.assignment);
+  const sessionKey = responsibleSessionKey(party, item.phase === "unassigned" ? null : item.assignment);
   const agent = useProjectQuery(projectId, agentNameKey(sessionKey), signal => readAgent(projectId, sessionKey!, signal), { enabled: !!sessionKey, retry: false });
   const name = agentNameRead(agent);
   const role = useRoleName(projectId, party.kind === "role" ? party.id : party.kind === "session" ? item.owner : null);
@@ -61,7 +61,11 @@ const actions: Partial<Record<LeaderWorkTask["phase"], string>> = {
 };
 
 function actionFor(item: LeaderWorkTask): string {
-  if (item.phase === "unassigned" && item.queuedSessionId) return "接手";
+  if (item.phase === "unassigned" && item.sessionLine) {
+    if (item.sessionLine.state === "suspended") return "的队伍恢复后接手";
+    if (item.sessionLine.state === "starting") return "确认接手";
+    return "接手";
+  }
   if (item.phase !== "rework") {
     if (item.reader?.kind === "opinion") return "给意见";
     if (item.reader?.kind === "waiting-precondition" || item.phase === "awaiting_acceptance" && dailyParty(item).kind === "publisher")

@@ -443,6 +443,17 @@ test("members say what each actor may do by the service's own checks, and never 
   }
 });
 
+test("member display bindings use only one project-wide signing target", () => {
+  const sessionId = randomUUID();
+  const binding = { projectId: projectA, cliActorId: "reader", sessionActorId: "native", command: "/private/cli", sessionId };
+  const member = (overrides: NonNullable<Integrations["runtime"]>["materialCli"]) =>
+    projectMembers(identities, identities, projectA, overrides).items.find(item => item.actorId === "reader")!;
+  assert.deepEqual(member([binding, { ...binding, projectId: projectB, sessionId: randomUUID() },
+    { ...binding, taskId: randomUUID(), sessionId: randomUUID() }]).displayBinding, { kind: "session", id: sessionId });
+  assert.equal(member([binding, { ...binding, sessionId: randomUUID() }]).displayBinding, undefined);
+  assert.deepEqual(member([{ ...binding, sessionId: undefined, roleId }]).displayBinding, { kind: "role", id: roleId });
+});
+
 test("a changed identity file is marked, with what is in effect now and what a restart changes", async () => {
   const now = authConfigSchema.parse([
     ...identities.filter(entry => entry.actorId !== "reader" && entry.token !== token("d")),

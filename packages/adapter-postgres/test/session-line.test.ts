@@ -8,6 +8,7 @@ import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { SessionLinePump, type SessionLinePumpDeps } from "../../../apps/coordinator/src/session-line/pump.ts";
+import { readLeaderWorkTask } from "../src/work-index.ts";
 import { PgSessionMessages } from "../src/session-messages.ts";
 import { AcceptanceRelayService } from "../../../apps/coordinator/src/acceptance-relay/service.ts";
 
@@ -97,7 +98,13 @@ const settle = async () => { for (let i = 0; i < 4; i++) await pump.tick(); };
 
 test("entries keep their order, move one step, and a queued Task cannot be started, reserved or reassigned another way", async () => {
   const a = await newTask("A"), b = await newTask("B"), c = await newTask("C");
+  const readB = () => readLeaderWorkTask(pool, p, b);
+  assert.equal((await readB())?.sessionLine, null);
   const first = await append(a); await append(b); await append(c);
+  const waiting = await readB();
+  assert.equal(waiting?.phase, "unassigned");
+  assert.equal(waiting.assignment, null);
+  assert.deepEqual(waiting.sessionLine, { sessionId: session, state: "queued" });
   assert.deepEqual((await entries()).map(e => e.taskId), [a, b, c]);
   assert.equal(await reject({ type: "line.append", projectId: p, operationId: randomUUID(), sessionId: session, taskId: a,
     expectedTaskVersion: (await task(a)).version, reason: "again" }), "TASK_ALREADY_QUEUED");
@@ -115,6 +122,7 @@ test("entries keep their order, move one step, and a queued Task cannot be start
   // Removing the entry frees the Task for an ordinary arrangement.
   const removed = await entryOf(b);
   await apply({ type: "line.remove", projectId: p, operationId: randomUUID(), entryId: removed.id, expectedVersion: removed.version, reason: "Leader decided otherwise" });
+  assert.equal((await readB())?.sessionLine, null, "a withdrawn entry no longer identifies the next Session");
   await apply({ type: "task.start", projectId: p, operationId: randomUUID(), taskId: b, expectedVersion: 1, reason: "start directly" });
   assert.equal((await task(b)).state, "in_progress");
   for (const entry of await entries()) await apply({ type: "line.remove", projectId: p, operationId: randomUUID(), entryId: entry.id, expectedVersion: entry.version, reason: "cleanup" });

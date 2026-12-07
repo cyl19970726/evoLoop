@@ -20,6 +20,7 @@ import { phaseStatus } from "../../shared/taskStatus";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { date } from "../../shared/ui/shared";
 import { agentLook } from "../sessions";
+import { BriefText, useBriefFormatter } from "./TaskActor";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
 import { assignmentKey, type ReadState } from "./taskFactsPresentation";
 import { taskPhaseTone } from "./taskListPresentation";
@@ -47,7 +48,7 @@ const checklist = cn("[&>div>:is(ol,ul)>li]:relative [&>div>:is(ol,ul)>li]:my-2 
   "[&>div>:is(ol,ul)>li]:before:rounded-sm [&>div>:is(ol,ul)>li]:before:border-2 [&>div>:is(ol,ul)>li]:before:border-dashed [&>div>:is(ol,ul)>li]:before:border-figure-rest [&>div>:is(ol,ul)>li]:before:content-['']");
 
 /** 完成条件: the conditions as written, as a checklist when they are one list, and what the records say about them as a whole. */
-export function TaskConditions({ id, projectId, detail, note, actorId }: { id: string; projectId: string; detail: TaskDetail; note: string; actorId: string }) {
+export function TaskConditions({ id, projectId, detail, note, actorId }: { id: string; projectId: string; detail: TaskDetail; note: ReactNode; actorId: string }) {
   const standings = completionStandings({
     deliveries: detail.deliveries ?? [], observations: detail.observations ?? [], closures: detail.closures ?? [],
     boundary: completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion),
@@ -55,6 +56,7 @@ export function TaskConditions({ id, projectId, detail, note, actorId }: { id: s
   });
   // Keep structured Markdown intact. Short prose conditions get one list item per statement.
   const acceptance = detail.task.acceptance.trim();
+  const formatText = useBriefFormatter(projectId, acceptance, detail.proposal?.consumer ? [detail.proposal.consumer] : []);
   const plain = !/^(?:\s*[-+*#>|\d]|`{3}|~{3})/m.test(acceptance);
   const list = plain ? acceptance.split(/(?<=[。！？])|\n+/u).map(line => line.trim()).filter(Boolean).map(line => "- " + line).join("\n") : acceptance;
   const count = conditionCount(list);
@@ -62,12 +64,12 @@ export function TaskConditions({ id, projectId, detail, note, actorId }: { id: s
     <div><h2 id={id} className="text-figure font-semibold">完成条件</h2>
       {count !== null && <small className="text-caption text-muted-foreground" data-condition-count={count}>{count} 条</small>}</div>
     <div className="min-w-0">
-    <MarkdownBody readableIds source={list} identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
+    <MarkdownBody readableIds formatText={formatText} source={list} identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
       className={count !== null ? checklist : undefined} />
     <div className="flex min-w-0 flex-col gap-1.5" data-condition-records="">
       <p className="text-caption text-muted-foreground">逐条是否满足没有记录，所以不打勾。已记录的是：</p>
       <div className="flex min-w-0 flex-wrap gap-1.5">{standings.map(item => <Chip key={item.key} tone={item.tone} icon={<Icon name={item.icon} size={16} />}
-        className="max-w-full" data-condition-record={item.key}><span className="min-w-0 [overflow-wrap:anywhere]">{item.text}</span></Chip>)}</div>
+        className="max-w-full" data-condition-record={item.key}><span className="min-w-0 [overflow-wrap:anywhere]"><BriefText projectId={projectId} text={item.text} actors={[...(detail.observations ?? []).map(row => row.observer), ...(detail.closures ?? []).map(row => row.actorId)]} /></span></Chip>)}</div>
       <p className="text-caption text-muted-foreground">{note}</p>
     </div></div>
   </section>;

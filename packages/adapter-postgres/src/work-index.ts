@@ -137,6 +137,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       observation.result AS observation_result,observation.observer AS observation_actor_id,
       observation.observer_kind AS observation_kind,observation.created_at AS observation_created_at,
       pending_impact.pending_impact_count,queue_gate.hold_code AS queue_hold,
+      line_entry.session_id AS line_session_id,line_entry.state AS line_state,
       work_change_latest.work_change_sequence,
       latest_change.sequence AS latest_change_sequence,latest_change.entity_kind AS latest_change_kind,
       latest_change.entity_id AS latest_change_entity_id,latest_change.changed_at AS latest_change_at,
@@ -233,6 +234,8 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
         AND wt.task_id::text=follow_up_wait.waiting_on->>'id') waiting_task ON true
     LEFT JOIN LATERAL (SELECT count(*)::int AS pending_impact_count FROM impact_review i
       WHERE i.project_id=t.project_id AND i.task_id=t.task_id AND i.state='pending') pending_impact ON true
+    LEFT JOIN session_line_entry line_entry ON line_entry.project_id=t.project_id AND line_entry.task_id=t.task_id
+      AND line_entry.state IN ('queued','starting','suspended')
     LEFT JOIN LATERAL (SELECT e.hold_code FROM resident_queue_entry e
       WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.hold_code IS NOT NULL
       ORDER BY e.position,e.entry_id LIMIT 1) queue_gate ON true
@@ -789,7 +792,6 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : reader?.kind === "missing-question" || reader?.kind === "purpose-unspecified" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }
       : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
       : conventionResponsible(row, phase, taskResponsibility(row, phase, timing)), assignment,
-    queuedSessionId: row.queued_session_id ?? null,
     consumerAnswer: phase === "rework" && row.delivery_id && consumerRejected(row) ? row.consumer_conclusion_result as "notUsed" | "failed" : null,
     waitingTask: phase === "awaiting_prerequisite" && (row.follow_up_waiting_on as LeaderWorkWaitingFor | null)?.id
       ? { taskId: String((row.follow_up_waiting_on as LeaderWorkWaitingFor).id), state: String(row.waiting_task_state ?? "unknown") } : null,
@@ -803,6 +805,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       observationActorId: row.observation_actor_id ?? null, observationKind: row.observation_kind ?? null,
     } : null,
     pendingImpactCount: int(row.pending_impact_count),
+    sessionLine: row.line_session_id ? { sessionId: row.line_session_id, state: row.line_state } : null,
     queueHold: row.queue_hold ?? null,
     goal: row.goal_id ? { goalId: row.goal_id, outcome: row.goal_outcome } : null,
     stage: row.stage_id ? { stageId: row.stage_id, deliverable: row.stage_deliverable,
@@ -1030,13 +1033,6 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
     if (offset > total) throw new DomainError("INVALID_CURSOR", "待处理工作分页位置超出当前快照");
     const pageResult = await snapshot.query(`${taskFactsSql(query.includeClosed === true, query.taskId ? 4 : undefined)}
       SELECT facts.*,proposal.consumer,proposal.use_required,
-        CASE WHEN facts.phase='unassigned' THEN (
-          SELECT q.session_id FROM session_line_entry q JOIN runtime_session s
-            ON s.project_id=q.project_id AND s.session_id=q.session_id AND s.state<>'closed'
-          WHERE q.project_id=facts.project_id AND q.task_id=facts.task_id
-            AND q.state IN ('queued','suspended','starting')
-            AND (q.state='queued' OR (q.state='starting' AND q.step='assign'))
-        ) END AS queued_session_id,
         proposal.acceptance_target,proposal.acceptance_precondition,proposal.acceptance_mode,proposal.acceptance_purpose,task_body.body AS content,
         EXISTS(SELECT 1 FROM task_acceptance_precondition_mark pm WHERE pm.project_id=facts.project_id
           AND pm.delivery_id=facts.delivery_id AND NOT EXISTS(SELECT 1 FROM task_acceptance_precondition_mark_void v WHERE v.project_id=pm.project_id AND v.mark_id=pm.mark_id)) AS precondition_marked,

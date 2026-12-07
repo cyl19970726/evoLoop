@@ -284,7 +284,7 @@ const projectIdentities = (credentials: AuthConfig, projectId: string) => JSON.s
  * `pending` is what a restart would change: all three then follow the identity file as it is now.
  * Tokens, anything derived from them, other projects' actors and an actor's other projects stay out.
  */
-export function projectMembers(loaded: AuthConfig, current: AuthConfig | null, projectId: string):
+export function projectMembers(loaded: AuthConfig, current: AuthConfig | null, projectId: string, bindings: NonNullable<Integrations["runtime"]>["materialCli"] = []):
   { identityFile: ProjectIdentityFileState; items: ProjectMember[] } {
   const members = (credentials: AuthConfig | null, actorId: string) => credentials
     ? credentials.filter(entry => entry.actorId === actorId && entry.projectIds.includes(projectId))
@@ -316,7 +316,15 @@ export function projectMembers(loaded: AuthConfig, current: AuthConfig | null, p
     const before = abilities(members(loaded, actorId), !current);
     const after = current ? abilities(members(current, actorId)) : null;
     const changed = after && JSON.stringify(after) !== JSON.stringify(before);
-    return { actorId, ...before, pending: changed ? after : null };
+    const targets = new Map<string, NonNullable<ProjectMember["displayBinding"]>>();
+    for (const entry of bindings) {
+      if (entry.projectId !== projectId || entry.cliActorId !== actorId || entry.taskId) continue;
+      const target = entry.sessionId ? { kind: "session" as const, id: entry.sessionId }
+        : entry.roleId ? { kind: "role" as const, id: entry.roleId } : null;
+      if (target) targets.set(target.kind + ":" + target.id, target);
+    }
+    const displayBinding = targets.size === 1 ? [...targets.values()][0] : undefined;
+    return { actorId, ...before, pending: changed ? after : null, ...(displayBinding && { displayBinding }) };
   });
   return { identityFile: !current ? "unreadable" : projectIdentities(loaded, projectId) === projectIdentities(current, projectId)
     ? "unchanged" : "changed", items };
@@ -342,7 +350,10 @@ export function localProjectConfiguration(options: {
       loaded: { integrations: options.loaded, identities: options.identities },
       current: { integrations: await read(options.current), identities: await read(options.currentIdentities) },
       projectId, caller: principal, nowUtc: options.now?.() ?? new Date().toISOString(), ...options.facts() }),
-    members: { kind: "local_identities", list: async projectId =>
-      projectMembers(options.identities, await read(options.currentIdentities), projectId) },
+    members: { kind: "local_identities", list: async projectId => {
+      const [current, configuration] = await Promise.all([read(options.currentIdentities), read(options.current)]);
+      const runtime = configuration?.runtime;
+      return projectMembers(options.identities, current, projectId, runtime?.enabled ? runtime.materialCli : []);
+    } },
   };
 }

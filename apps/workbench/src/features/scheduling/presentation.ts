@@ -1,12 +1,7 @@
 import { dailyRuleInstant, scheduleWallClock, scheduleZoneFormat, type Occurrence, type ScheduleRule } from "@evoloop/contracts/scheduling";
 import { withReturn } from "../../shared/returnLink";
 import { readerZone, zoneHasName, zoneName } from "../../shared/zonedTime";
-export const utcInstant = (value: string): string => new Date(value).toISOString().replace("T", " ").replace(/\.000Z$/, " UTC").replace(/Z$/, " UTC");
-export function scheduleRuleLabel(rule: ScheduleRule, timezone?: string): string {
-  if (rule.kind === "once") return `仅一次 · ${utcInstant(rule.atUtc)}`;
-  if (rule.kind === "interval") return `从 ${utcInstant(rule.anchorUtc)} 起，每 ${rule.everyMinutes} 分钟`;
-  return `每天 ${rule.localTime}（${timezone ?? "定义时区"} 当地时间）`;
-}
+export { scheduleRuleLabel, utcInstant } from "../../shared/scheduleSource";
 
 // A schedule's times are said in the schedule's own time zone (the revision's IANA `timezone`), named in words where the
 // page knows the zone; a reader in another zone also gets the time on their own clock.

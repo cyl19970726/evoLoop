@@ -63,8 +63,8 @@ export function todayWorkGroups(work: readonly DailyWork[], today: string, now: 
 }
 
 export function dailyParty(item: LeaderWorkTask): Pick<LeaderWorkTask["responsible"], "kind" | "id"> {
-  if (item.phase === "unassigned") return item.queuedSessionId
-    ? { kind: "session", id: item.queuedSessionId }
+  if (item.phase === "unassigned") return item.sessionLine
+    ? { kind: "session", id: item.sessionLine.sessionId }
     : { kind: "leader", id: null };
   const waiting = item.timing?.current.waitingFor;
   if (item.phase === "awaiting_acceptance" && item.responsible.kind === "user") return item.responsible;

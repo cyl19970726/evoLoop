@@ -64,8 +64,9 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const parked = clone(37, { title: "等候分派达两天", taskState: "todo", phase: "unassigned", delivery: null, reader: null,
     timing: { current: { startedAt: "2026-12-04T03:00:00Z", waitingFor: { kind: "leader", id: null } }, rounds: [] } });
   const queued = clone(41, { title: "排入功能开发的任务", taskState: "todo", phase: "unassigned", delivery: null, reader: null,
-    assignment: null, latestRun: null, queuedSessionId: agents.dev.sessionId,
-    timing: { current: { startedAt: "2026-12-06T02:50:00Z", waitingFor: { kind: "leader", id: null } }, rounds: [] } });
+    assignment: null, latestRun: null, sessionLine: { sessionId: agents.dev.sessionId, state: "queued" },
+    timing: { ...candidate.timing, current: { ...candidate.timing.current, stage: "unassigned", elapsedMs: 600_000,
+      startedAt: "2026-12-06T02:50:00Z", waitingFor: { kind: "leader", id: null } }, rounds: [] } });
   const published = clone(39, { title: "真实版本上线", taskState: "done", dates: { completedAt: "2026-12-04T03:00:00Z" },
     timing: { publication: { at: returnedAt, source: "explicit" }, rounds: [] } });
   const completedWork = [
@@ -113,6 +114,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await page.route(`${routeBase}/tasks/*/origin`, route => route.fulfill({ json: null }));
     await page.route(`${routeBase}/tasks/*/timing`, route => route.fulfill({ json: null }));
     await page.route(`${routeBase}/tasks/*/attention`, route => route.fulfill({ json: { followUp: null } }));
+    await page.route(`${routeBase}/work-management/tasks/${queued.taskId}`, route => route.fulfill({ json: queued }));
     await page.route(`${routeBase}/tasks/${scheduled.taskId}/origin`, route => route.fulfill({ json: {
       scheduleId: key(81), scheduleName: "每日发布日程", plannedAtUtc: "2026-12-06T11:00:00+08:00",
     } }));
@@ -122,6 +124,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
       const item = [returned, next, parked, queued, scheduled].find(task => task.taskId === id);
       if (!item) return route.fallback();
       const base = taskDetail(opinionTask);
+      if (item === queued) return route.fulfill({ json: { ...base,
+        task: { ...base.task, id, title: queued.title, state: queued.taskState, version: queued.version, currentRevisionId: queued.currentRevisionId },
+        revision: { ...base.revision, taskId: id, id: queued.currentRevisionId, content: "核对汇总。", title: queued.title },
+        proposal: null, deliveries: [], observations: [],
+      } });
       return route.fulfill({ json: { ...base, task: { ...base.task, id, version: item.version, currentRevisionId: item.currentRevisionId },
         proposal: item === parked ? null : { evidence: "由需求会话在本周回看后登记。第二句不显示。" },
         observations: item === returned ? [{ id: returnedId, result: "failed", reason: "原报告缺少实测计数。" }] : [],
@@ -172,6 +179,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
     const pickup = advance.locator(`[data-daily-task="${queued.taskId}"]`);
     await pickup.getByText(/等前端实现接手，已等 10 分钟。/).waitFor();
     assert.doesNotMatch(await pickup.innerText(), /安排接手|正由|已进行/);
+    await pickup.getByRole("link", { name: queued.title }).click();
+    await page.waitForURL(url => url.pathname.endsWith("/tasks/" + queued.taskId));
+    await page.locator("[data-task-brief]").getByText(/已排队，等前端实现按顺序接手/).waitFor();
+    if (shots) await page.screenshot({ path: `${shots}/task-pickup-${width}.png` });
+    await page.goBack();
     const deferred = report.locator("[data-today-later]");
     assert.equal(await deferred.evaluate(node => (node as HTMLDetailsElement).open), false);
     await deferred.locator("summary").press("Enter");

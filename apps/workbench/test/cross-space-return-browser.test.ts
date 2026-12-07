@@ -168,6 +168,7 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   assert.equal(await here(), taskPath);
 
   // 2. 运行与关联 › 进入对话 → back to the same tab. 自动循环 that is not configured says so.
+  if (!await page.locator(`[data-task-page="${taskA}"] [data-task-diagnostics]`).evaluate(el => (el as HTMLDetailsElement).open)) await page.locator(`[data-task-page="${taskA}"] [data-task-diagnostics] > summary`).click();
   await page.getByRole("tab", { name: "运行与关联" }).click();
   assert.equal(await here(), `${taskPath}?tab=runtime`);
   const runtime = page.locator(`#task-panel-${projectId}-${taskA}-current-runtime`);
@@ -204,7 +205,7 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   assert.equal(await rightPane.getByRole("tab", { name: "主正文" }).count(), 0, "A's opened object is not shown as B's");
   assert.equal(await rightPane.getByText("甲任务的固定正文。").count(), 0);
   const taskBFacts = rightPane.locator(`[data-task-facts="${taskB}"]`);
-  await taskBFacts.getByText("状态与对账阶段").waitFor();
+  await taskBFacts.getByRole("heading", { name: "关联文档" }).waitFor();
   // A's closed tab leaves no other tab open, so the head goes back to its quiet row (信息 as plain text, not a tab) rather than a one-tab strip.
   assert.equal(await rightPane.locator('[role="tablist"]').count(), 0, "no tabs left open once A's object is gone");
   assert.equal(await rightPane.getByText("信息", { exact: true }).isVisible(), true, "B starts at its own information");
@@ -266,6 +267,7 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   await page.getByRole("heading", { level: 1, name: titleA }).waitFor();
   const backToBoard = returnLink("返回统筹安排");
   await backToBoard.waitFor({ timeout: 5000 }).catch(() => fail("task from 统筹安排 has no way back"));
+  if (!await page.locator(`[data-task-page="${taskA}"] [data-task-diagnostics]`).evaluate(el => (el as HTMLDetailsElement).open)) await page.locator(`[data-task-page="${taskA}"] [data-task-diagnostics] > summary`).click();
   await page.getByRole("tab", { name: "历史" }).click();
   await backToBoard.waitFor();
   await shoot("task-from-arrangement-1440");
