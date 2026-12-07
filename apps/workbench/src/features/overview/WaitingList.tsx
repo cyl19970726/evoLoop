@@ -10,7 +10,7 @@ import { AgentAvatar, Button, Chip, Icon, IconButton, IconTile, PersonAvatar, cn
 import type { MutationContext } from "../../shared/ActionForm";
 import { agentNameKey, readAgent } from "../../shared/agentRead";
 import { useDuties } from "../../shared/duties";
-import { onAddressChange } from "../../shared/navigation";
+import { appHistory, onAddressChange } from "../../shared/navigation";
 import { useProjectQuery } from "../../shared/query";
 import { FullIdentifiers, type IdentifierRow } from "../../shared/ui/FullIdentifiers";
 import { SessionName, agentNameRead, useSessionName, useTaskName } from "../../shared/ui/RecordName";
@@ -26,7 +26,7 @@ import { originText, receiptOrigin, useOriginRead, type ReceiptFacts } from "../
 import { agentLook } from "../sessions";
 import type { StalledTask } from "./overviewFirstScreen";
 import {
-  decisionLook, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingRowLimit, waitingPhoneRowLimit as phoneRowLimit, waitingTotal, type WaitingKind,
+  decisionLook, decisionRequestAnchor, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingRowLimit, waitingPhoneRowLimit as phoneRowLimit, waitingTotal, type WaitingKind,
 } from "./todayPresentation";
 
 const muted = "text-caption text-muted-foreground";
@@ -67,6 +67,7 @@ interface RowProps {
   kind: WaitingKind;
   /** The first row of its kind carries the kind's anchor. */
   first: boolean;
+  anchor?: string;
   to?: string | null | undefined;
   icon?: IconName; tone?: Tone;
   /** What it is, in plain text: the row's link when it has a place to open. */
@@ -88,7 +89,7 @@ interface RowProps {
  * One thing that waits: its kind as an icon tile, what it is, who or when, and the arrow to where it is handled. The title is the link and its
  * box covers the whole row (as the 里程碑 table does), so the 详情 button beside it stays a control of its own.
  */
-function Row({ kind, first, to, icon, tone, title, caption, mark, note, meta, children, open: startOpen = false }: RowProps) {
+function Row({ kind, first, anchor, to, icon, tone, title, caption, mark, note, meta, children, open: startOpen = false }: RowProps) {
   const look = waitingKindLook[kind];
   const [open, setOpen] = React.useState(startOpen);
   // A phone cuts the title to one line; its 详情 then says the whole title, and only when it was cut.
@@ -106,7 +107,9 @@ function Row({ kind, first, to, icon, tone, title, caption, mark, note, meta, ch
   // 详情 holds the sentence of what is asked (at every width), who or when (on a phone, where the row has no room for it) and the row's own detail.
   const detail = !!children || !!note;
   const toggle = detail || !!meta;
-  return <li id={first ? waitingKindAnchor(kind) : undefined} data-waiting-row={kind} className="scroll-mt-4 border-t border-border first:border-t-0">
+  return <li id={anchor ?? (first ? waitingKindAnchor(kind) : undefined)} tabIndex={anchor ? -1 : undefined}
+    data-waiting-decision-target={anchor ? "" : undefined} data-waiting-row={kind} className="scroll-mt-4 border-t border-border first:border-t-0">
+    {anchor && first && <span id={waitingKindAnchor(kind)} aria-hidden="true" className="block scroll-mt-4" />}
     {/* As the drawing's .row: 56px high at least, the tile, the title (15px) over the kind (12px), who or when at the end. */}
     <div className={cn("group relative -mx-3 flex min-h-14 items-center gap-3 rounded-row px-3 py-1.5 compact:gap-3.5",
       to && "transition-colors duration-150 hover:bg-selected has-[[data-waiting-link]:focus-visible]:shadow-[var(--focus-ring)] motion-reduce:transition-none")}>
@@ -170,7 +173,8 @@ function DecisionRow({ context, item, first }: { context: MutationContext; item:
   const problem = decisionLinkProblem(item);
   const to = decisionLink(projectId, item, context.principal.actorId);
   // A request with no page of its own is answered right here, and one whose place cannot be opened says why: both start open.
-  return <Row kind="decision" first={first} icon={look.icon} tone={look.tone} to={to} open={item.kind === "decision_request" || !!problem}
+  return <Row kind="decision" first={first} anchor={item.kind === "decision_request" ? decisionRequestAnchor(item.id) : undefined}
+    icon={look.icon} tone={look.tone} to={to} open={item.kind === "decision_request" || !!problem}
     title={item.title} note={decisionKindText[item.kind]}
     meta={<><PersonAvatar name={item.proposedBy} self={item.proposedBy === context.principal.actorId} size={18} /><When label={`${item.proposedBy} 提出`} at={item.at} /></>}>
     {problem && <p className="m-0" role="status" data-decision-link-problem="">{problem}</p>}
@@ -279,7 +283,7 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const [open, setOpen] = React.useState(false);
   // An address that names the list or one of its kinds (`#waiting`, `#waiting-runtime`): once the rows are in, open the whole list and bring the place
   // into view, once for each such address (the bar above every page links here while the reader may already be on 今天).
-  const hash = React.useSyncExternalStore(onAddressChange, () => window.location.hash, () => "");
+  const hash = React.useSyncExternalStore(onAddressChange, () => appHistory().location.hash, () => "");
   const handled = React.useRef("");
   const ready = !total.reading;
   // The page stays mounted after it is left: coming back on the same address is a new visit and goes to the place again.
@@ -293,7 +297,11 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
     let frame = 0, tries = 0;
     const go = () => {
       const node = document.getElementById(id);
-      if (node || ++tries > 20) { (node ?? document.getElementById(waitingAnchor))?.scrollIntoView?.({ block: "start" }); return; }
+      if (node || ++tries > 20) {
+        (node ?? document.getElementById(waitingAnchor))?.scrollIntoView?.({ block: "start" });
+        if (node?.hasAttribute("data-waiting-decision-target")) node.focus({ preventScroll: true });
+        return;
+      }
       frame = requestAnimationFrame(go);
     };
     frame = requestAnimationFrame(go);
