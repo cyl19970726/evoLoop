@@ -1160,9 +1160,13 @@ async function documentRows(db: Database, projectId: string, limit: number, offs
   const uuid = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
   const citation = [
     `(?<![a-z0-9-])${uuid}@${uuid}(?![a-z0-9-])`,
-    `/p/${projectId}/documents/${uuid}(?:[?]revision=${uuid})?(?=$|[[:space:])。，,；;）])`,
+    // A pinned URL ends at its complete revision UUID, even directly before punctuation in prose.
+    `/p/${projectId}/documents/${uuid}(?:[?]revision=${uuid}(?![a-z0-9-])|(?=$|[[:space:])。，,；;）]))`,
     `文档(?:编号|ID)?[[:space:]:：]*${uuid}[[:space:],，;；]+(?:固定)?修订(?:号|编号|ID)?[[:space:]:：]*${uuid}(?![a-z0-9-])`,
   ].join("|");
+  // Some reports put the document ID on its own line and the fixed revision later in the same record.
+  const documentLine = `^[[:blank:]]*(?:报告)?文档(?:编号|ID)?[[:blank:]:：]*${uuid}[[:blank:]]*$`;
+  const fixedRevision = `固定(?:报告)?修订(?:编号|号|ID)?[[:space:]:：]*${uuid}(?![a-z0-9-])`;
   const result = await db.query(`${documentFactsSql(includeClosed)}, notes AS (
       SELECT task_id,'observation' AS relation,created_at,sequence,observation_id AS record_id,
         concat_ws(chr(10),evidence,reason) AS note FROM consumer_observation WHERE project_id=$1
@@ -1174,9 +1178,14 @@ async function documentRows(db: Database, projectId: string, limit: number, offs
       FROM (
         SELECT n.task_id,pd.document_id,n.relation,r.revision_id,n.sequence,n.created_at,n.record_id,false AS artifact
         FROM notes n
-        CROSS JOIN LATERAL regexp_matches(n.note,$4,'gi') AS hit(parts)
-        CROSS JOIN LATERAL (SELECT coalesce(parts[1],parts[3],parts[5])::uuid AS doc_id,
-          coalesce(parts[2],parts[4],parts[6])::uuid AS rev_id) ref
+        CROSS JOIN LATERAL (
+          SELECT coalesce(parts[1],parts[3],parts[5])::uuid AS doc_id,coalesce(parts[2],parts[4],parts[6])::uuid AS rev_id
+          FROM regexp_matches(n.note,$4,'gi') AS hit(parts)
+          UNION ALL
+          SELECT doc.parts[1]::uuid,rev.parts[1]::uuid
+          FROM regexp_matches(n.note,$5,'gin') AS doc(parts)
+          CROSS JOIN regexp_matches(n.note,$6,'gi') AS rev(parts)
+        ) ref
         JOIN process_document pd ON pd.project_id=$1 AND pd.document_id=ref.doc_id
         LEFT JOIN document_revision r ON r.project_id=pd.project_id AND r.document_id=pd.document_id AND r.revision_id=ref.rev_id
         WHERE ref.rev_id IS NULL OR r.revision_id IS NOT NULL
@@ -1230,7 +1239,7 @@ async function documentRows(db: Database, projectId: string, limit: number, offs
     ) refs ON true
     ORDER BY CASE facts.status WHEN 'archived' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,
       facts.title,facts.document_id
-    LIMIT $2 OFFSET $3`, [projectId, limit, offset, citation]);
+    LIMIT $2 OFFSET $3`, [projectId, limit, offset, citation, documentLine, fixedRevision]);
   return result.rows.map(row => ({ ...row, references: row.refs })) as DocumentRow[];
 }
 
