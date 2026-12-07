@@ -55,6 +55,10 @@ async function legacySnapshot(): Promise<Record<string, unknown[]>> {
           assert.equal(row.visual_evidence, null, "122 must leave legacy revisions undeclared");
           delete row.visual_evidence;
         }
+        if ("method" in row) {
+          assert.equal(row.method, null, "125 must leave legacy revisions without a method");
+          delete row.method;
+        }
       }
     }
     result[table] = rows.rows.map(row => row.row).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));

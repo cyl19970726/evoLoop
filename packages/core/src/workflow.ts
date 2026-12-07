@@ -106,7 +106,8 @@ async function askToLookAtResult(tx: Transaction, task: Task, method: string | n
   taskMethods: WorkflowContext["taskMethods"]): Promise<void> {
   const reviewer = method ? taskMethods?.resultReviewer?.(task.projectId) : null;
   if (!method || !reviewer || reviewer === actorId || !tx.decisionRequests) return;
-  const info = method === NEW_TASK_METHOD ? null : await taskMethods!.describe(method);
+  // A method that cannot be read right now is treated as still on trial: closing never fails because of this request.
+  const info = method === NEW_TASK_METHOD ? null : await taskMethods!.describe(method).catch(() => null);
   if (info?.maturity === "approved") return;
   const how = method === NEW_TASK_METHOD ? "这类事以前没做过，没有现成方法" : `按试行中的方法「${info?.title ?? method}」做的`;
   await tx.decisionRequests.insertDecisionRequest({ projectId: task.projectId, id: nextId(), requestedBy: actorId, requestedFrom: reviewer, taskId: task.id,
