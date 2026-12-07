@@ -1,0 +1,207 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "一项任务由哪几样东西组成",
+    "locale": "zh-CN",
+    "output": "docs/assets/task-objects.html",
+    "quality_profile": "showcase",
+    "animation": "none",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "method",
+      "type": "cloud",
+      "label": "方法",
+      "sublabel": "这一类事怎么做、怎么验",
+      "pos": [
+        380,
+        60
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "tag": "未实现"
+    },
+    {
+      "id": "doc",
+      "type": "database",
+      "label": "任务说明",
+      "sublabel": "目的 · 正文 · 完成条件",
+      "pos": [
+        60,
+        250
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "tag": "Document"
+    },
+    {
+      "id": "task",
+      "type": "backend",
+      "label": "任务",
+      "sublabel": "谁负责 · 到哪了 · 怎样算完",
+      "pos": [
+        380,
+        250
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "tag": "Task"
+    },
+    {
+      "id": "delivery",
+      "type": "frontend",
+      "label": "交付",
+      "sublabel": "这一轮固定下来的成果",
+      "pos": [
+        720,
+        250
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "tag": "Delivery"
+    },
+    {
+      "id": "obs",
+      "type": "security",
+      "label": "使用观察",
+      "sublabel": "验收者照做一遍的记录",
+      "pos": [
+        1050,
+        250
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "tag": "Observation"
+    },
+    {
+      "id": "others",
+      "type": "database",
+      "label": "其他过程文档",
+      "sublabel": "问题 · 方案 · 讨论 · 报告",
+      "pos": [
+        380,
+        440
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "tag": "Document"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "现行规则（DEC-031）",
+      "wraps": [
+        "doc",
+        "task",
+        "delivery",
+        "obs",
+        "others"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "security-group",
+      "label": "已定方向，尚未实现",
+      "wraps": [
+        "method"
+      ],
+      "pad": 16
+    }
+  ],
+  "connections": [
+    {
+      "from": "task",
+      "to": "doc",
+      "label": "唯一正文",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "task",
+      "to": "delivery",
+      "label": "交出成果",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "delivery",
+      "to": "obs",
+      "label": "验收者实际使用",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "task",
+      "to": "others",
+      "label": "按需引用",
+      "variant": "dashed",
+      "route": "straight"
+    },
+    {
+      "from": "method",
+      "to": "task",
+      "label": "任务记下方法的名字",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "from": "method",
+      "to": "obs",
+      "label": "执行和验收读同一份",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "top",
+      "via": [
+        [
+          1145,
+          92
+        ]
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "任务只存一份正文",
+      "items": [
+        "任务记责任、状态和完成条件。",
+        "完整正文在任务说明里，只有一份原件。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "三样记录，三个问题",
+      "items": [
+        "交付：这一轮交出了什么。",
+        "使用观察：使用的人做成了没有。",
+        "关闭：有权者核对后记在任务上。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "方法是新增的一样",
+      "items": [
+        "它不是任务的分类（kind），是一份项目 skill。",
+        "分多细、谁替使用者看结果，还没定。"
+      ]
+    }
+  ]
+}

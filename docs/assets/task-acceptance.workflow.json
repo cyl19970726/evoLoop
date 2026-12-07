@@ -1,0 +1,191 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "验收四步：从完成条件到正式通过",
+    "locale": "zh-CN",
+    "output": "docs/assets/task-acceptance.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "作者"
+        },
+        "messagebus": {
+          "label": "Leader 安排"
+        },
+        "security": {
+          "label": "验收者使用"
+        },
+        "database": {
+          "label": "有权者关闭"
+        },
+        "cloud": {
+          "label": "发布"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "author",
+      "label": "作者"
+    },
+    {
+      "id": "leader",
+      "label": "Leader"
+    },
+    {
+      "id": "consumer",
+      "label": "验收者"
+    },
+    {
+      "id": "closer",
+      "label": "有权者 · 发布"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "write",
+      "lane": "author",
+      "col": 0,
+      "type": "backend",
+      "label": "① 写完成条件",
+      "sublabel": "和验收方案、证据约定"
+    },
+    {
+      "id": "self",
+      "lane": "author",
+      "col": 1,
+      "type": "backend",
+      "label": "② 逐条自检",
+      "sublabel": "交出候选"
+    },
+    {
+      "id": "assign",
+      "lane": "leader",
+      "col": 2,
+      "type": "messagebus",
+      "label": "安排验收",
+      "sublabel": "受管验收会话或人"
+    },
+    {
+      "id": "use",
+      "lane": "consumer",
+      "col": 3,
+      "type": "security",
+      "label": "③ 在候选上使用",
+      "sublabel": "按任务声明的方式"
+    },
+    {
+      "id": "close1",
+      "lane": "closer",
+      "col": 4,
+      "type": "database",
+      "label": "合并，关闭开发任务",
+      "sublabel": "候选通过到此为止"
+    },
+    {
+      "id": "release",
+      "lane": "closer",
+      "col": 5,
+      "type": "cloud",
+      "label": "发布",
+      "sublabel": "另建正式核验任务"
+    },
+    {
+      "id": "formal",
+      "lane": "consumer",
+      "col": 5,
+      "type": "security",
+      "label": "④ 正式入口复测",
+      "sublabel": "沿同一路径再用一遍"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "write",
+      "to": "self",
+      "label": "做完",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "self",
+      "to": "assign",
+      "label": "交付",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "assign",
+      "to": "use",
+      "label": "验收接力",
+      "role": "main"
+    },
+    {
+      "id": "e4",
+      "from": "use",
+      "to": "close1",
+      "label": "通过",
+      "role": "main"
+    },
+    {
+      "id": "e5",
+      "from": "close1",
+      "to": "release",
+      "label": "需要验正式时",
+      "role": "main"
+    },
+    {
+      "id": "e6",
+      "from": "release",
+      "to": "formal",
+      "label": "发布后",
+      "role": "main"
+    },
+    {
+      "id": "e7",
+      "from": "use",
+      "to": "self",
+      "label": "失败：原任务返工",
+      "role": "error"
+    }
+  ],
+  "mainPath": [
+    "write",
+    "self",
+    "assign",
+    "use",
+    "close1",
+    "release",
+    "formal"
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "后一步不能拿前一步代替",
+      "items": [
+        "自检是作者的证据，不能代签验收。",
+        "候选通过只说明可以合并。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "一个任务只验一个阶段",
+      "items": [
+        "候选和正式都要验，就分成两个任务。",
+        "正式核验没通过：修复另行安排，修好发布后再核。"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "验收和关闭是两个动作",
+      "items": [
+        "验收者签下使用观察。",
+        "有权者核对全部条件后关闭。"
+      ]
+    }
+  ]
+}
