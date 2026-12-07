@@ -62,18 +62,6 @@ export function todayWorkGroups(work: readonly DailyWork[], today: string, now: 
   return { advance, later };
 }
 
-export function dailyParty(item: LeaderWorkTask): Pick<LeaderWorkTask["responsible"], "kind" | "id"> {
-  if (item.phase === "unassigned") return item.sessionLine
-    ? { kind: "session", id: item.sessionLine.sessionId }
-    : { kind: "leader", id: null };
-  const waiting = item.timing?.current.waitingFor;
-  if (item.phase === "awaiting_acceptance" && item.responsible.kind === "user") return item.responsible;
-  if (item.phase === "rework" && item.assignment?.state === "accepted" && item.assignment.taskRevisionId === item.currentRevisionId)
-    return { kind: "session", id: item.assignment.targetId };
-  if (waiting?.id && waiting.kind !== "unknown" && item.responsible.kind !== "task") return waiting;
-  return item.responsible;
-}
-
 export function returnedObservations(task: LeaderWorkTask) {
   const timing = task.timing;
   const intervals = timing?.rounds.flatMap(round => round.intervals) ?? [];
@@ -101,15 +89,6 @@ export function stalledSince(item: LeaderWorkTask, now: number): number | null {
   const dates = [timing?.current.startedAt, timing?.latestEffectiveProgress?.at, activity, item.dates?.createdAt];
   const last = Math.max(...dates.map(at => Date.parse(at ?? "")).filter(at => Number.isFinite(at) && at <= now));
   return Number.isFinite(last) && now - last > 12 * hour ? last : null;
-}
-
-export function waitLength(since: string | number | null | undefined, now: number): string {
-  const elapsed = now - (typeof since === "number" ? since : Date.parse(since ?? ""));
-  if (!Number.isFinite(elapsed) || elapsed < 0) return "等待时长未登记";
-  const hours = Math.floor(elapsed / hour);
-  if (hours >= 24) return `已等 ${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
-  if (hours > 0) return `已等 ${hours} 小时 ${Math.floor(elapsed % hour / 60_000)} 分钟`;
-  return elapsed < 60_000 ? "刚开始等" : `已等 ${Math.floor(elapsed / 60_000)} 分钟`;
 }
 
 export function todayMilestone(stage: StageProjectionStage, rows: readonly DailyWork[], complete: boolean) {

@@ -106,7 +106,8 @@ export function currentWait(item: LeaderWorkTask, followUp: TaskAttentionFollowU
   return futureAt ? { kind: "time", at: futureAt } : null;
 }
 
-export type DailyWork = { item: LeaderWorkTask; wait: WorkWait | null; verified: boolean; timing?: TaskTimingView | null };
+export type DailyWork = { item: LeaderWorkTask; wait: WorkWait | null; verified: boolean; timing?: TaskTimingView | null;
+  followUp?: TaskAttentionFollowUp | null | undefined };
 
 export function milestoneStatus(stage: StageProjectionStage, rows: readonly DailyWork[], complete: boolean) {
   if (stage.status === "achieved") return "已达成";

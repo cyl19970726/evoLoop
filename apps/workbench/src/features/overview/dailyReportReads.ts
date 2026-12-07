@@ -56,7 +56,7 @@ export async function readDailyWork(projectId: string, signal: AbortSignal) {
   return { items: page.items, counts: page.counts, observedAt: page.observedAt, complete: !page.nextCursor && !page.partial,
     open: open.map(item => {
       const fact = waiting.get(item.taskId);
-      return { item, timing: fact?.timing, verified: fact?.verified === true, wait: currentWait(item, fact?.followUp, fact?.executeAt, now) };
+      return { item, timing: fact?.timing, followUp: fact?.followUp, verified: fact?.verified === true, wait: currentWait(item, fact?.followUp, fact?.executeAt, now) };
     }),
   };
 }

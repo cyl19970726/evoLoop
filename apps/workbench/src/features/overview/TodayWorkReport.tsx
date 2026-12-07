@@ -1,15 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Chip, cardSurface, cn } from "@evoloop/ui";
-import { agentNameKey, readAgent } from "../../shared/agentRead";
-import { useProjectQuery } from "../../shared/query";
-import { agentNameRead, useRoleName } from "../../shared/ui/RecordName";
+import { timingDuration } from "../../shared/taskTiming";
 import { href } from "../../shared/ui/shared";
-import { responsibleSessionKey } from "../../shared/workPresentation";
+import { TaskCurrentResponsibility } from "../workflow/TaskCurrentResponsibility";
+import { currentFollowUpTask } from "../workflow/taskFollowUp";
 import { reviewInitiation, type DailyWork } from "./dailyReport";
 import type { ReportTaskFacts } from "./dailyReportReads";
 import { shortWhen } from "./todayPresentation";
-import { completedInLastDay, dailyParty, firstReportSentence, inLastDay, returnedObservations, stalledSince, todayActor, todayText, waitLength, type todayMilestone } from "./todayWork";
+import { completedInLastDay, firstReportSentence, inLastDay, returnedObservations, stalledSince, todayActor, todayText, type todayMilestone } from "./todayWork";
 
 const link = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
 const muted = "text-caption text-muted-foreground";
@@ -39,41 +38,6 @@ function When({ at, today }: { at: string; today: string }) {
   return <time dateTime={at} className="whitespace-nowrap tabular-nums">{shortWhen(at, today)}</time>;
 }
 
-function Party({ projectId, actorId, item }: { projectId: string; actorId: string; item: LeaderWorkTask }) {
-  const party = dailyParty(item);
-  const sessionKey = responsibleSessionKey(party, item.phase === "unassigned" ? null : item.assignment);
-  const agent = useProjectQuery(projectId, agentNameKey(sessionKey), signal => readAgent(projectId, sessionKey!, signal), { enabled: !!sessionKey, retry: false });
-  const name = agentNameRead(agent);
-  const role = useRoleName(projectId, party.kind === "role" ? party.id : party.kind === "session" ? item.owner : null);
-  if (party.id === actorId) return <>你</>;
-  if (party.kind === "leader") return <>项目负责人</>;
-  if (party.kind === "publisher") return <>{todayActor(party.id) || "发布负责人"}</>;
-  if (party.kind === "consumer") return <>{todayActor(party.id) || "指定验收者"}</>;
-  if (party.kind === "user") return <>{todayActor(party.id) || "指定使用者"}</>;
-  if (party.kind === "session" || party.kind === "role") return <>{(name.state === "named" && todayActor(name.name)) ||
-    (role.state === "named" && todayActor(role.name)) || (party.kind === "session" ? "执行会话（名称未登记）" : "负责职责（名称未登记）")}</>;
-  return <>负责人未登记</>;
-}
-
-const actions: Partial<Record<LeaderWorkTask["phase"], string>> = {
-  unassigned: "安排接手", awaiting_assignment: "确认接手", ready: "开始执行", running: "推进", rework: "重新交付",
-  awaiting_acceptance: "验收", awaiting_delivery: "交付成果", awaiting_close: "关闭任务", awaiting_release: "发布成果", blocked: "处理阻碍",
-};
-
-function actionFor(item: LeaderWorkTask): string {
-  if (item.phase === "unassigned" && item.sessionLine) {
-    if (item.sessionLine.state === "suspended") return "的队伍恢复后接手";
-    if (item.sessionLine.state === "starting") return "确认接手";
-    return "接手";
-  }
-  if (item.phase !== "rework") {
-    if (item.reader?.kind === "opinion") return "给意见";
-    if (item.reader?.kind === "waiting-precondition" || item.phase === "awaiting_acceptance" && dailyParty(item).kind === "publisher")
-      return "准备验收条件";
-  }
-  return actions[item.phase] ?? "推进这项任务";
-}
-
 function Source({ projectId, today, facts }: { projectId: string; today: string; facts: ReportTaskFacts | undefined }) {
   if (facts?.origin) return <>定时 · <a className={link} href={`${href(projectId, "schedules")}?schedule=${encodeURIComponent(facts.origin.scheduleId)}`}>{todayText(facts.origin.scheduleName) || "已登记的日程"}</a> <When at={facts.origin.plannedAtUtc} today={today} /></>;
   if (facts?.timing) return <>定时任务 · {todayText(facts.timing.futureTemplate.title) || "已登记的定时"} <When at={facts.timing.executeAtUtc} today={today} /></>;
@@ -89,17 +53,21 @@ function returnReason(facts: ReportTaskFacts | undefined, observationId: string 
 
 interface ReportContext { projectId: string; actorId: string; today: string; now: number; facts: Facts }
 
+function WorkResponsibility({ projectId, actorId, work, facts }: Pick<ReportContext, "projectId" | "actorId" | "facts"> & { work: DailyWork }) {
+  const { item, followUp } = work;
+  const detail = facts?.get(item.taskId)?.detail;
+  const reader = detail ? currentFollowUpTask(detail, item.reader, followUp) ?? item.reader : item.reader;
+  return <TaskCurrentResponsibility projectId={projectId} leader={item} reader={reader} me={actorId} />;
+}
+
 function NextWork({ projectId, actorId, today, now, facts, work }: ReportContext & { work: DailyWork }) {
   const { item } = work;
-  const start = item.timing?.current.startedAt ?? item.dates?.createdAt;
-  const action = actionFor(item);
   const planned = item.taskState === "todo" && work.timing?.seriesState === "active" ? work.timing.executeAtUtc : null;
   const at = work.wait?.kind === "time" ? work.wait.at : planned;
   const observation = item.phase === "rework" ? returnedObservations(item)[0] : null;
-  const running = item.phase === "running";
-  const elapsed = waitLength(start, now);
-  return <>{at && Date.parse(at) > now && item.phase !== "rework" ? <>约在 <When at={at} today={today} />，由</> : running ? "正由" : "等"}<Party projectId={projectId} actorId={actorId} item={item} />{action}，{running ? elapsed.replace(/^已等/u, "已进行").replace("刚开始等", "刚开始").replace("等待时长", "执行时长") : elapsed}。
-    {item.phase === "rework" && (observation ? <> 上次退回：{returnReason(facts?.get(item.taskId), observation.id)}。</> : " 上次执行或交付未通过，原因见任务。")}</>;
+  return <><WorkResponsibility projectId={projectId} actorId={actorId} work={work} facts={facts} />
+    {at && Date.parse(at) > now && item.phase !== "rework" && <span className="block">约在 <When at={at} today={today} /> 处理。</span>}
+    {item.phase === "rework" && <span className="block">{observation ? <>上次退回：{returnReason(facts?.get(item.taskId), observation.id)}。</> : "上次执行或交付未通过，原因见任务。"}</span>}</>;
 }
 
 function LaterWork({ projectId, today, work }: Pick<ReportContext, "projectId" | "today"> & { work: DailyWork }) {
@@ -153,10 +121,11 @@ export function LastDaySection({ context, items, open, later, milestones, comple
   }).sort((a, b) => Date.parse(b.events[0]!.at) - Date.parse(a.events[0]!.at));
   const overdue = milestones.filter(row => row.stage.status === "overdue_awaiting_review" && !row.stage.latestReview);
   const deferred = new Set(later.map(({ item }) => item.taskId));
-  const stalled = open.flatMap(({ item, wait, verified }) => {
+  const stalled = open.flatMap(work => {
+    const { item, verified } = work;
     const followed = item.reader?.kind === "followed" && item.reader.nextTask.state !== "open";
     const since = verified && !followed && !deferred.has(item.taskId) ? stalledSince(item, now) : null;
-    return since === null ? [] : [{ item, since, wait }];
+    return since === null ? [] : [{ work, since }];
   }).sort((a, b) => a.since - b.since);
   const proposed = items.filter(item => inLastDay(item.timing?.createdAt ?? item.dates?.createdAt, now));
   return <section aria-labelledby="today-last-day" data-today-block="last-day" className={section}>
@@ -167,9 +136,12 @@ export function LastDaySection({ context, items, open, later, milestones, comple
       <HistoryRow label="被打回" kind="returned" complete={complete}>{returned.map(({ item, events }) => <p className="m-0" key={item.taskId}>
         <TaskLink projectId={projectId} item={item} /> · 退回 {events.length} 次，最近一次：{returnReason(facts?.get(item.taskId), events[0]?.id)}</p>)}</HistoryRow>
       <HistoryRow label="停住了" kind="stalled" complete={complete && milestoneComplete}>{[
-        ...stalled.map(({ item, since, wait }) => <p className="m-0" key={item.taskId}><TaskLink projectId={projectId} item={item} /> · 等{wait?.kind === "task"
-          ? <a className={link} href={href(projectId, "task", wait.id)}>{todayText(wait.title) || "前置任务"}</a>
-          : <><Party projectId={projectId} actorId={actorId} item={item} />{actionFor(item)}</>}，{waitLength(since, now)}</p>),
+        ...stalled.map(({ work, since }) => {
+          const { item, wait } = work;
+          return <p className="m-0" key={item.taskId} data-daily-stalled={item.taskId}><TaskLink projectId={projectId} item={item} /> · <WorkResponsibility projectId={projectId} actorId={actorId} work={work} facts={facts} />
+            {wait?.kind === "task" && item.reader?.kind !== "followed" && <> · <a className={link} href={href(projectId, "task", wait.id)}>{todayText(wait.title) || "前置任务"}</a></>}
+            {since !== Date.parse(item.timing?.current.startedAt ?? "") && <> · {timingDuration(now - since)}没有新进展</>}</p>;
+        }),
         ...overdue.map(({ stage }) => <p className="m-0" key={stage.id}><a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.id)}`}>{todayText(stage.shortName) || "里程碑名称未登记"}</a> · 已过期，等回看</p>),
       ]}</HistoryRow>
       <HistoryRow label="新提出" kind="proposed" complete={complete}>{proposed.length ? [

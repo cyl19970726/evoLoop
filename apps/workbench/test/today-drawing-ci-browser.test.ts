@@ -17,7 +17,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
   assert.ok(modulePath);
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
-  const { projectId, token, actorId, agents } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
+  const { projectId, token, actorId, agents, roles } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
   const { opinionTask, projection, stageProjection, taskDetail, workIndex } = await import(pathToFileURL(`${fixtureDir}/work.mjs`).href);
   const fixture = await startFixtureServer(resolve(import.meta.dirname, "../dist"));
   t.after(() => fixture.close());
@@ -61,12 +61,27 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const returned = clone(31, { title: "补交正式样本", phase: "rework", reader: null, responsible: { kind: "consumer", id: "dev-impl" },
     timing: { current: returnedInterval, rounds: [{ intervals: [returnedInterval] }], createdAt: "2026-12-06T00:00:00Z" } });
   const scheduled = clone(34, { title: "每天核对发布", taskState: "todo", phase: "ready", delivery: null, reader: null });
-  const parked = clone(37, { title: "等候分派达两天", taskState: "todo", phase: "unassigned", delivery: null, reader: null,
-    timing: { current: { startedAt: "2026-12-04T03:00:00Z", waitingFor: { kind: "leader", id: null } }, rounds: [] } });
+  const role = { kind: "role", id: roles.dev.id, label: roles.dev.title };
+  const parked = clone(37, { title: "等候分派达两天", taskState: "todo", phase: "unassigned", delivery: null, reader: null, responsible: role,
+    timing: { ...candidate.timing, current: { ...candidate.timing.current, stage: "unassigned", startedAt: "2026-12-04T03:00:00Z",
+      waitingFor: role, elapsedMs: 172_800_000 }, rounds: [] } });
   const queued = clone(41, { title: "排入功能开发的任务", taskState: "todo", phase: "unassigned", delivery: null, reader: null,
     assignment: null, latestRun: null, sessionLine: { sessionId: agents.dev.sessionId, state: "queued" },
     timing: { ...candidate.timing, current: { ...candidate.timing.current, stage: "unassigned", elapsedMs: 600_000,
       startedAt: "2026-12-06T02:50:00Z", waitingFor: { kind: "leader", id: null } }, rounds: [] } });
+  const toAccept = clone(43, { title: "核对本轮交付", responsible: { kind: "consumer", id: "独立验收" }, reader: null });
+  const toClose = clone(45, { title: "验收通过等关闭", phase: "awaiting_close", reader: null, responsible: { kind: "leader", id: null },
+    timing: { ...candidate.timing, current: { ...candidate.timing.current, startedAt: "2026-12-05T03:00:00Z", elapsedMs: 86_400_000 },
+      latestEffectiveProgress: null, rounds: [] }, dates: { ...candidate.dates, createdAt: "2026-12-05T03:00:00Z" } });
+  const unrecorded = clone(47, { title: "没有登记接手方", phase: "unassigned", taskState: "todo", delivery: null, reader: null,
+    responsible: { kind: "unknown", id: null }, assignment: null });
+  const responsibilityCases = [
+    { item: parked, action: "还没人接，等功能开发安排人接手" },
+    { item: queued, action: "已排队，等前端实现按顺序接手" },
+    { item: toAccept, action: "等独立验收验收本次成果" },
+    { item: toClose, action: "等项目负责人关闭任务" },
+    { item: unrecorded, action: "下一责任未登记" },
+  ];
   const published = clone(39, { title: "真实版本上线", taskState: "done", dates: { completedAt: "2026-12-04T03:00:00Z" },
     timing: { publication: { at: returnedAt, source: "explicit" }, rounds: [] } });
   const completedWork = [
@@ -108,29 +123,30 @@ test("daily report shows current decisions, milestones and real waiting parties 
     } }));
     await page.route(`${routeBase}/work-management/index?view=tasks&*`, async route => {
       const value = workIndex();
-      const items = [...(mode === "decision" ? [candidate, returned, scheduled, parked, queued, published] : []), next, taskWait, timeWait, closed, ...completedWork];
+      const items = [...(mode === "decision" ? [candidate, returned, scheduled, published, ...responsibilityCases.map(({ item }) => item)] : []), next, taskWait, timeWait, closed, ...completedWork];
       await route.fulfill({ json: { ...value, items, partial: false, total: items.length, nextCursor: null } });
     });
     await page.route(`${routeBase}/tasks/*/origin`, route => route.fulfill({ json: null }));
     await page.route(`${routeBase}/tasks/*/timing`, route => route.fulfill({ json: null }));
     await page.route(`${routeBase}/tasks/*/attention`, route => route.fulfill({ json: { followUp: null } }));
-    await page.route(`${routeBase}/work-management/tasks/${queued.taskId}`, route => route.fulfill({ json: queued }));
+    for (const { item } of responsibilityCases)
+      await page.route(`${routeBase}/work-management/tasks/${item.taskId}`, route => route.fulfill({ json: item }));
     await page.route(`${routeBase}/tasks/${scheduled.taskId}/origin`, route => route.fulfill({ json: {
       scheduleId: key(81), scheduleName: "每日发布日程", plannedAtUtc: "2026-12-06T11:00:00+08:00",
     } }));
     await page.route(`${routeBase}/tasks/*`, route => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       if (id === opinionTask.id) return route.fulfill({ json: taskDetail(opinionTask) });
-      const item = [returned, next, parked, queued, scheduled].find(task => task.taskId === id);
+      const item = [returned, next, scheduled, ...responsibilityCases.map(testCase => testCase.item)].find(task => task.taskId === id);
       if (!item) return route.fallback();
       const base = taskDetail(opinionTask);
-      if (item === queued) return route.fulfill({ json: { ...base,
-        task: { ...base.task, id, title: queued.title, state: queued.taskState, version: queued.version, currentRevisionId: queued.currentRevisionId },
-        revision: { ...base.revision, taskId: id, id: queued.currentRevisionId, content: "核对汇总。", title: queued.title },
+      if (responsibilityCases.some(testCase => testCase.item === item)) return route.fulfill({ json: { ...base,
+        task: { ...base.task, id, title: item.title, state: item.taskState, version: item.version, currentRevisionId: item.currentRevisionId },
+        revision: { ...base.revision, taskId: id, id: item.currentRevisionId, content: "核对汇总。", title: item.title },
         proposal: null, deliveries: [], observations: [],
       } });
       return route.fulfill({ json: { ...base, task: { ...base.task, id, version: item.version, currentRevisionId: item.currentRevisionId },
-        proposal: item === parked ? null : { evidence: "由需求会话在本周回看后登记。第二句不显示。" },
+        proposal: { evidence: "由需求会话在本周回看后登记。第二句不显示。" },
         observations: item === returned ? [{ id: returnedId, result: "failed", reason: "原报告缺少实测计数。" }] : [],
       } });
     });
@@ -158,8 +174,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.deepEqual(await report.locator(":scope > [data-today-block]").evaluateAll(blocks => blocks.map(block => block.getAttribute("data-today-block"))),
       ["summary", "decisions", "advance", "last-day", "milestones"]);
     const summary = report.locator("[data-today-block=summary]");
-    await report.getByText(/今天要推进 6 项任务/).waitFor();
-    assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 6 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等回看、1 个在做/);
+    await report.getByText(/今天要推进 8 项任务/).waitFor();
+    assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 8 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等回看、1 个在做/);
     const reviewCard = report.locator(`[data-daily-milestone="${needsReview.stageId}"]`);
     assert.match(await reviewCard.innerText(), /做完，等回看/);
     assert.match(await reviewCard.locator("[data-daily-gap]").innerText(), /任务都做完了，等回看结论，等需求会话发起/);
@@ -175,15 +191,28 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.equal(await advance.locator(`[data-daily-task="${taskWait.taskId}"], [data-daily-task="${timeWait.taskId}"]`).count(), 0);
     assert.match(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /需求会话在本周回看后登记[\s\S]*重新交付[\s\S]*原报告缺少实测计数/);
     assert.match(await advance.locator(`[data-daily-task="${scheduled.taskId}"]`).innerText(), /每日发布日程/);
-    assert.match(await advance.locator(`[data-daily-task="${parked.taskId}"]`).innerText(), /登记时没有写来源[\s\S]*项目负责人安排接手/);
-    const pickup = advance.locator(`[data-daily-task="${queued.taskId}"]`);
-    await pickup.getByText(/等前端实现接手，已等 10 分钟。/).waitFor();
-    assert.doesNotMatch(await pickup.innerText(), /安排接手|正由|已进行/);
-    await pickup.getByRole("link", { name: queued.title }).click();
-    await page.waitForURL(url => url.pathname.endsWith("/tasks/" + queued.taskId));
-    await page.locator("[data-task-brief]").getByText(/已排队，等前端实现按顺序接手/).waitFor();
-    if (shots) await page.screenshot({ path: `${shots}/task-pickup-${width}.png` });
-    await page.goBack();
+    assert.match(await advance.locator(`[data-daily-task="${parked.taskId}"]`).innerText(), /登记时没有写来源/);
+    for (const { item, action } of responsibilityCases) {
+      const row = report.locator(`[data-daily-task="${item.taskId}"], [data-daily-stalled="${item.taskId}"]`).first();
+      const todaySentence = row.locator("[data-task-responsibility]");
+      await todaySentence.filter({ hasText: action }).waitFor();
+      const actual = await todaySentence.textContent();
+      if (shots) {
+        await todaySentence.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${shots}/today-responsibility-${item.taskId.slice(-2)}-${width}.png` });
+      }
+      await row.getByRole("link", { name: item.title, exact: true }).click();
+      await page.waitForURL(url => url.pathname.endsWith("/tasks/" + item.taskId));
+      const detailSentence = page.locator("[data-task-brief] [data-task-responsibility]:visible");
+      await detailSentence.filter({ hasText: action }).waitFor();
+      const detail = await detailSentence.textContent();
+      assert.equal(detail, actual, `${width}px ${item.title} (${item.phase})`);
+      if (shots) {
+        t.diagnostic(JSON.stringify({ width, at: now.toISOString(), id: item.taskId, title: item.title, phase: item.phase, today: actual, detail }));
+        await page.screenshot({ path: `${shots}/task-responsibility-${item.taskId.slice(-2)}-${width}.png` });
+      }
+      await page.goBack();
+    }
     const deferred = report.locator("[data-today-later]");
     assert.equal(await deferred.evaluate(node => (node as HTMLDetailsElement).open), false);
     await deferred.locator("summary").press("Enter");
@@ -194,7 +223,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.equal(await last.locator("[data-history]").count(), 4);
     assert.match(await last.locator("[data-history=completed]").innerText(), /真实版本上线[\s\S]*发布[\s\S]*发布准备工作结束[\s\S]*关闭|发布准备工作结束[\s\S]*关闭[\s\S]*真实版本上线[\s\S]*发布/);
     assert.match(await last.locator("[data-history=returned]").innerText(), /退回 1 次，最近一次：原报告缺少实测计数/);
-    assert.match(await last.locator("[data-history=stalled]").innerText(), /等候分派达两天[\s\S]*项目负责人安排接手/);
+    assert.match(await last.locator("[data-history=stalled]").innerText(), /等候分派达两天[\s\S]*功能开发安排人接手/);
     assert.match(await last.locator("[data-history=proposed]").innerText(), /新登记/);
     assert.doesNotMatch(await report.innerText(), /stage_overdue|overdue_awaiting_review|[0-9a-f]{8}-[0-9a-f]{4}-|结果是否有效|检查方法|gpt-|dev-impl|dev-check|requirements|到时再看|后续负责|轮到 未登记/);
     assert.equal(await report.locator("textarea, form").count(), 0);
