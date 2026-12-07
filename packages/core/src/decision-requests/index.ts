@@ -1,6 +1,12 @@
 import type { AppliedResult, Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
-import type { DecisionRequestCommand } from "@evoloop/contracts/decision-requests";
+import type { DecisionReaderBrief, DecisionRequestCommand } from "@evoloop/contracts/decision-requests";
+
+const technicalReference = /https?:\/\/|(?:^|[\s（(：:])(?:\.{0,2}\/|~\/|[A-Za-z]:\\)[^\s）)。]+|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\bHTTP[ \t]*[1-5][0-9]{2}\b/iu;
+function validateReaderBrief(brief: DecisionReaderBrief): void {
+  if ([brief.question, ...brief.facts].some(line => technicalReference.test(line)))
+    throw new DomainError("INVALID_COMMAND", "Reader brief text must not contain internal references");
+}
 
 /**
  * 待我决定 requests. Create and withdraw need review (the Leader, a reviewer); only the identity a request names answers it, and
@@ -14,6 +20,7 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
   if (command.type === "decision.request.create") {
     if (command.taskId && !await tx.getTask(command.taskId)) throw new DomainError("NOT_FOUND", "Task was not found");
     if (command.requestedFrom === principal.actorId) throw new DomainError("DECISION_SELF", "A request is for someone else to decide");
+    if (command.readerBrief) validateReaderBrief(command.readerBrief);
     await store.insertDecisionRequest({ projectId: command.projectId, id: command.requestId, requestedBy: principal.actorId, requestedFrom: command.requestedFrom,
       taskId: command.taskId ?? null, subject: command.subject, question: command.question, options: command.options, readerBrief: command.readerBrief ?? null, state: "open", answer: null, answerReason: null,
       answeredBy: null, answeredAt: null, withdrawnReason: null, version: 1, createdAt: now, updatedAt: now });
@@ -32,6 +39,7 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
   }
   if (command.type === "decision.request.brief.set") {
     if (principal.actorId !== request.requestedBy) throw new DomainError("NOT_THE_ASKER", "Only who asked can write the reader brief");
+    validateReaderBrief(command.readerBrief);
     await store.setDecisionReaderBrief(request.id, command.readerBrief, request.version, now);
     return ok(request.id, request.version + 1);
   }

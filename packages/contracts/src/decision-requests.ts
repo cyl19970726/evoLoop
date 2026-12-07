@@ -5,11 +5,9 @@ const text = z.string().trim().min(1).max(4000);
 const base = { projectId: id, operationId: id };
 
 const lineBreak = /[\r\n\u0085\u2028\u2029]/u;
-const technicalReference = /https?:\/\/|(?:^|[\s（(：:])(?:\.{0,2}\/|~\/|[A-Za-z]:\\)[^\s）)。]+|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\bHTTP[ \t]*[1-5][0-9]{2}\b/iu;
 const readerLine = (limit: number) => z.string()
   .refine(value => !lineBreak.test(value), "Reader brief text must fit on one line")
-  .trim().min(1).max(limit)
-  .refine(value => !technicalReference.test(value), "Reader brief text must not contain internal references");
+  .trim().min(1).max(limit);
 
 export const decisionReaderBriefSchema = z.strictObject({
   question: readerLine(96),

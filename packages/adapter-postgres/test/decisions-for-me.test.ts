@@ -141,6 +141,12 @@ test("reader briefs are authored explicitly, private to the addressee and versio
   await assert.rejects(send({ ...noDecision, actorId: leader.actorId }, set(1)), { code: "FORBIDDEN" });
   await assert.rejects(send({ ...leader, permissions: ["document"] }, set(1)), { code: "FORBIDDEN" });
   assert.equal(resultCode(await send(leader, set(3))), "VERSION_CONFLICT");
+  for (const internal of ["查看 https://example.invalid/a", "查看（/p/test/documents）", "查看 ../report.md", "检查 HTTP 409", "检查 MESSAGE_GRANT_MISSING",
+    "看 awaiting_release", "核验 63e779f1-1036-43ea-8d07-fd79d1597771", "核验 " + "a".repeat(64)]) {
+    assert.equal(resultCode(await send(leader, { ...create(randomUUID()), readerBrief: { ...brief, question: internal } })), "INVALID_COMMAND");
+    assert.equal(resultCode(await send(leader, { ...set(1), readerBrief: { ...brief, facts: [internal] } })), "INVALID_COMMAND");
+  }
+  assert.deepEqual(await read(requestId), before);
   assert.equal((await send(leader, set(1))).status, "applied");
   assert.deepEqual(await read(requestId), { ...before, readerBrief: brief, version: 2 });
   assert.ok(!(await mine(leader.actorId)).items.some(item => item.id === requestId));
