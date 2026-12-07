@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BasisSet, RuntimeRunRecord, TaskRevision } from "@evoloop/contracts";
 import { buildLightweightInput } from "../src/runtime/lightweight-input.js";
-import { parseMethodSkill, taskMethodLines, taskMethodSource } from "../src/task-methods/index.js";
+import { acceptorMethodGuidance, parseMethodSkill, taskMethodLines, taskMethodSource } from "../src/task-methods/index.js";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const methodSkill = (title: string, maturity?: string) =>
@@ -96,4 +96,16 @@ test("the worker handoff carries the Task's method in both protocols and stays u
   assert.equal(packet.taskMethod.method.name, "method-sample");
   assert.match(packet.taskMethod.read, /skills\/method-sample\?commit=/);
   assert.equal("taskMethod" in JSON.parse(buildLightweightInput(legacy, revision, basis, documents, cli, role, null).input.split("\n")[1]!), false);
+});
+
+test("an acceptance handoff names the same commit and hash through the acceptor's own Role, or no read when it has no Role", () => {
+  const projectId = randomUUID(), roleId = randomUUID();
+  const method = { state: "skill" as const, method: { name: "method-sample", title: "照原型改界面", maturity: "approved" as const,
+    path: ".agents/skills/method-sample/SKILL.md", commit: "c".repeat(40), contentHash: "d".repeat(64) } };
+  const text = acceptorMethodGuidance(method, projectId, roleId);
+  assert.match(text, /方法「照原型改界面」（已认可）。照它的“怎么验”验收/);
+  assert.match(text, new RegExp(`get '/api/projects/${projectId}/roles/${roleId}/skills/method-sample\\?commit=c{40}&hash=d{64}'`));
+  assert.doesNotMatch(acceptorMethodGuidance(method, projectId, null), /get '/);
+  assert.doesNotMatch(acceptorMethodGuidance(method, projectId, "system"), /get '/);
+  assert.match(acceptorMethodGuidance({ state: "new" }, projectId, roleId), /按三问验收/);
 });

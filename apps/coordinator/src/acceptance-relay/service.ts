@@ -1,4 +1,4 @@
-import { taskMethodLines, type TaskMethodForHandoff } from "../task-methods/index.js";
+import { acceptorMethodGuidance, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { readLeaderWorkTasks } from "@evoloop/adapter-postgres/work-index";
@@ -70,9 +70,7 @@ export class AcceptanceRelayService {
       [projectId, taskId, taskRevisionId])).rows[0]?.method as string | null | undefined;
     const method = await this.deps.taskMethodForHandoff(name);
     if (!name || !method) return null;
-    const read = method.state === "skill" && roleId && /^[0-9a-f-]{36}$/i.test(roleId)
-      ? `读这份方法的固定版本：get '/api/projects/${projectId}/roles/${roleId}/skills/${method.method.name}?commit=${method.method.commit}&hash=${method.method.contentHash}'` : null;
-    return { name, guidance: taskMethodLines(method, "acceptor", read) };
+    return { name, guidance: acceptorMethodGuidance(method, projectId, roleId) };
   }
 
   async arrange(principal: Principal, input: AcceptanceArrangeInput): Promise<AcceptanceRelayRecord> {

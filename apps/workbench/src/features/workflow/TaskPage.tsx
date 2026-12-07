@@ -22,7 +22,7 @@ import { ResponsibleName, RoleName } from "../../shared/ui/RecordName";
 import type { ReadState } from "./taskFactsPresentation";
 import { PeekBoundary, TaskDocumentPeek } from "./TaskDocumentPeek";
 import { TaskFacts } from "./TaskFacts";
-import { taskGoal, taskType } from "./taskWorkspacePresentation";
+import { taskGoal, taskMethodCaption, taskType } from "./taskWorkspacePresentation";
 import { appLocation, currentPath, onNavigate } from "../../shared/navigation";
 import { taskStateLabel } from "./taskCommands";
 import { useTaskDocuments } from "./taskDocuments";
@@ -292,7 +292,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     <header className="flex min-w-0 flex-col gap-3.5" data-task-header="">
       {!readerView && factChips}
       <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-caption text-muted-foreground">{taskType(detail.task.kind)} · 第 {detail.task.version} 版</p>
+        <p className="text-caption text-muted-foreground">{taskType(detail.task.kind)} · 第 {detail.task.version} 版{taskMethodCaption(detail.revision?.method)}</p>
         <h1 tabIndex={-1} className="text-title font-semibold leading-(--leading-tight) text-foreground outline-none [overflow-wrap:anywhere]">{detail.task.title}</h1>
       </div>
       <TaskIntro projectId={projectId} detail={detail} leader={leaderTask} state={leaderState} reads={documents.reads}

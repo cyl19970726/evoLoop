@@ -72,3 +72,13 @@ export function taskMethodLines(method: TaskMethodForHandoff, audience: "executo
     : "照它的“怎么验”验收：像使用的人那样照做一遍，做成任务目的里的那件事才算通过；数据和测试对不对是作者的自检，不算验收。";
   return `方法「${title}」（${maturity === "approved" ? "已认可" : "试行"}）。${use}` + (read ? `\n${read}` : "");
 }
+
+/**
+ * What an acceptance handoff says about the method. The acceptor reads the same commit and hash the executor was given, through its
+ * own Role's fixed-skill route; the read is a CLI subcommand because an acceptance message does not know the acceptor's CLI path.
+ */
+export function acceptorMethodGuidance(method: TaskMethodForHandoff, projectId: string, roleId: string | null): string {
+  const read = method.state === "skill" && roleId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(roleId)
+    ? `读这份方法的固定版本：get '/api/projects/${projectId}/roles/${roleId}/skills/${method.method.name}?commit=${method.method.commit}&hash=${method.method.contentHash}'` : null;
+  return taskMethodLines(method, "acceptor", read);
+}
