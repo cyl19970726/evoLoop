@@ -1157,27 +1157,37 @@ export function leaderWorkDocumentFromRow(row: DocumentRow, observedAt: string):
 
 async function documentRows(db: Database, projectId: string, limit: number, offset: number,
   includeClosed: boolean): Promise<DocumentRow[]> {
-  // Older acceptance records cite a fixed document as id@revision or as a project document URL.
-  // Resolve both against the actual revision and project before attaching the report.
   const uuid = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-  const citation = `(?<![a-z0-9-])${uuid}@${uuid}(?![a-z0-9-])|/p/${projectId}/documents/${uuid}(?:[?]revision=${uuid})?(?=$|[[:space:])。，,；;])`;
-  const result = await db.query(`${documentFactsSql(includeClosed)}, cited AS MATERIALIZED (
-      SELECT DISTINCT ON (o.task_id,pd.document_id) o.task_id,pd.document_id,r.revision_id
-      FROM consumer_observation o
-      CROSS JOIN LATERAL regexp_matches(concat_ws(chr(10),o.evidence,o.reason),$4,'gi') AS hit(parts)
-      JOIN process_document pd ON pd.project_id=o.project_id AND pd.document_id=coalesce(parts[1],parts[3])::uuid
-      LEFT JOIN document_revision r ON r.project_id=pd.project_id AND r.document_id=pd.document_id
-        AND r.revision_id=coalesce(parts[2],parts[4])::uuid
-      WHERE o.project_id=$1 AND (coalesce(parts[2],parts[4]) IS NULL OR r.revision_id IS NOT NULL)
-      ORDER BY o.task_id,pd.document_id,o.sequence DESC,r.revision_id NULLS LAST
-    ), delivered AS MATERIALIZED (
-      SELECT DISTINCT ON (dl.task_id,r.document_id) dl.task_id,r.document_id,r.revision_id
-      FROM delivery dl JOIN document_revision r
-        ON r.project_id=dl.project_id AND r.revision_id::text=dl.artifact_revision
-      WHERE dl.project_id=$1 AND (dl.artifact_ref='document:' || r.document_id::text || '@' || r.revision_id::text
-        OR regexp_replace(dl.artifact_ref,'^(https?://[^/#?]+)?#?','')=
-          '/p/' || r.project_id::text || '/documents/' || r.document_id::text || '?revision=' || r.revision_id::text)
-      ORDER BY dl.task_id,r.document_id,dl.created_at DESC,dl.delivery_id DESC
+  const citation = [
+    `(?<![a-z0-9-])${uuid}@${uuid}(?![a-z0-9-])`,
+    `/p/${projectId}/documents/${uuid}(?:[?]revision=${uuid})?(?=$|[[:space:])。，,；;）])`,
+    `文档(?:编号|ID)?[[:space:]:：]*${uuid}[[:space:],，;；]+(?:固定)?修订(?:号|编号|ID)?[[:space:]:：]*${uuid}(?![a-z0-9-])`,
+  ].join("|");
+  const result = await db.query(`${documentFactsSql(includeClosed)}, notes AS (
+      SELECT task_id,'observation' AS relation,created_at,sequence,observation_id AS record_id,
+        concat_ws(chr(10),evidence,reason) AS note FROM consumer_observation WHERE project_id=$1
+      UNION ALL
+      SELECT task_id,'delivery',created_at,NULL,delivery_id,concat_ws(chr(10),technical_evidence,reason)
+        FROM delivery WHERE project_id=$1
+    ), report_refs AS MATERIALIZED (
+      SELECT DISTINCT ON (task_id,document_id,relation) task_id,document_id,relation,revision_id
+      FROM (
+        SELECT n.task_id,pd.document_id,n.relation,r.revision_id,n.sequence,n.created_at,n.record_id,false AS artifact
+        FROM notes n
+        CROSS JOIN LATERAL regexp_matches(n.note,$4,'gi') AS hit(parts)
+        CROSS JOIN LATERAL (SELECT coalesce(parts[1],parts[3],parts[5])::uuid AS doc_id,
+          coalesce(parts[2],parts[4],parts[6])::uuid AS rev_id) ref
+        JOIN process_document pd ON pd.project_id=$1 AND pd.document_id=ref.doc_id
+        LEFT JOIN document_revision r ON r.project_id=pd.project_id AND r.document_id=pd.document_id AND r.revision_id=ref.rev_id
+        WHERE ref.rev_id IS NULL OR r.revision_id IS NOT NULL
+        UNION ALL
+        SELECT dl.task_id,r.document_id,'delivery',r.revision_id,NULL,dl.created_at,dl.delivery_id,true
+        FROM delivery dl JOIN document_revision r ON r.project_id=dl.project_id AND r.revision_id::text=dl.artifact_revision
+        WHERE dl.project_id=$1 AND (dl.artifact_ref='document:' || r.document_id::text || '@' || r.revision_id::text
+          OR regexp_replace(dl.artifact_ref,'^(https?://[^/#?]+)?#?','')=
+            '/p/' || r.project_id::text || '/documents/' || r.document_id::text || '?revision=' || r.revision_id::text)
+      ) resolved
+      ORDER BY task_id,document_id,relation,sequence DESC,created_at DESC,record_id DESC,artifact DESC,revision_id NULLS LAST
     )
     SELECT facts.*,COALESCE(refs.items,'[]'::jsonb) AS refs
     FROM facts
@@ -1203,9 +1213,7 @@ async function documentRows(db: Database, projectId: string, limit: number, offs
               AND bm.task_revision_id=bs.task_revision_id AND bm.basis_set_id=bs.basis_set_id
             WHERE t.project_id=facts.project_id AND bm.document_id=facts.document_id
           UNION ALL
-          SELECT d.task_id,'delivery'::text FROM delivered d WHERE d.document_id=facts.document_id
-          UNION ALL
-          SELECT c.task_id,'observation'::text FROM cited c WHERE c.document_id=facts.document_id
+          SELECT r.task_id,r.relation FROM report_refs r WHERE r.document_id=facts.document_id
           UNION ALL
           SELECT t.task_id,'origin'::text AS relation FROM process_document pd
             JOIN task t ON t.project_id=pd.project_id AND t.task_id=pd.origin_task_id
@@ -1214,8 +1222,8 @@ async function documentRows(db: Database, projectId: string, limit: number, offs
         JOIN task t ON t.project_id=facts.project_id AND t.task_id=relations.task_id
         GROUP BY t.task_id,t.title,t.state
       ) x
-      LEFT JOIN cited c ON c.task_id=x.task_id AND c.document_id=facts.document_id
-      LEFT JOIN delivered d ON d.task_id=x.task_id AND d.document_id=facts.document_id
+      LEFT JOIN report_refs c ON c.relation='observation' AND c.task_id=x.task_id AND c.document_id=facts.document_id
+      LEFT JOIN report_refs d ON d.relation='delivery' AND d.task_id=x.task_id AND d.document_id=facts.document_id
       LEFT JOIN task_stage ts ON ts.project_id=facts.project_id AND ts.task_id=x.task_id
       LEFT JOIN project_stage s ON s.project_id=ts.project_id AND s.stage_id=ts.stage_id
       LEFT JOIN stage_milestone m ON m.project_id=s.project_id AND m.stage_id=s.stage_id

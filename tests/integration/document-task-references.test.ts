@@ -138,7 +138,17 @@ test("document reverse Task lookup returns current exact references in UUID page
   await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,
     technical_result,technical_evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'passed','checked','delivery','author',now())`,
     [projectId, deliveryId, contentTaskId, contentTask.task.currentRevisionId, `document:${sourceDocumentId}@${source.revisionId}`, source.revisionId, "a".repeat(64)]);
+  const labeledId = randomUUID(), authorReportId = randomUUID();
+  const labeled = await send({ type: "document.create", documentId: labeledId, kind: "report", title: "Acceptance report", body: "Findings" });
+  const authorReport = await send({ type: "document.create", documentId: authorReportId, kind: "report", title: "Author report", body: "Checks" });
+  // The PR is the delivered artifact. Its supporting document is cited only in the technical evidence.
+  await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,
+    technical_result,technical_evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'passed',$8,'delivery','author',now())`,
+    [projectId, randomUUID(), contentTaskId, contentTask.task.currentRevisionId, "https://example.test/pull/1", "a".repeat(40), "b".repeat(64),
+      `固定报告 http://localhost/p/${projectId}/documents/${authorReportId}?revision=${authorReport.revisionId}，SHA-256 ${"c".repeat(64)}`]);
   const evidence = [`报告文档 ${reportId}@${report.revisionId}`,
+    `报告文档编号：${labeledId}，固定修订 ${labeled.revisionId}`,
+    `报告文档编号：${looseId}，固定修订 ${labeled.revisionId}`,
     `http://localhost/p/${projectId}/documents/${reportId}?revision=${report.revisionId}`,
     `/p/${randomUUID()}/documents/${looseId}?revision=${loose.revisionId}`,
     `document:${looseId}@${report.revisionId}`].join("\n");
@@ -147,6 +157,11 @@ test("document reverse Task lookup returns current exact references in UUID page
     [projectId, randomUUID(), contentTaskId, deliveryId, evidence, `测试见 /p/${projectId}/documents/${linkedId}`]);
   const directory = await readLeaderWorkDocuments(pool, projectId, { view: "documents", limit: 100 });
   const cited = directory.items.find(doc => doc.documentId === reportId)!;
+  for (const [id, revision, relation] of [[labeledId, labeled.revisionId, "observation"], [authorReportId, authorReport.revisionId, "delivery"]]) {
+    const refs = directory.items.find(doc => doc.documentId === id)?.references;
+    assert.deepEqual(refs, [{ taskId: contentTaskId, title: contentTask.task.title, state: "todo",
+      relations: [relation], reportRevisionId: revision, stage: null }], relation);
+  }
   assert.equal(cited.author, owner.actorId);
   assert.deepEqual(cited.references, [{ taskId: contentTaskId, title: contentTask.task.title, state: "todo",
     relations: ["observation"], reportRevisionId: report.revisionId, stage: null }]);
