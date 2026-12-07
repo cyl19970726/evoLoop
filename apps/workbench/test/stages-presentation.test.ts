@@ -3,10 +3,17 @@ import { test } from "node:test";
 import type { StageProjection, StageProjectionStage } from "@evoloop/contracts/stage-projection";
 import { dueCell, groupTasks, isCurrent, isUnowned, stageLabel, overdueNote, stageName, stageRows, unownedLine } from "../src/features/stages/stagesPresentation.ts";
 import { journeyMilestones } from "../src/features/stages/journeyMilestones.ts";
+import { goalDeadlineDate } from "../src/shared/goalDeadline.ts";
 
 const zero = { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
 const stage = (id: string, extra: Partial<StageProjectionStage> = {}) => ({ id, shortName: null, dueOn: null, inMainTable: true, tasks: zero, ...extra }) as unknown as StageProjectionStage;
 const projection = (stages: StageProjectionStage[], currentStageId: string | null) => ({ stages, currentStageId, today: "2026-12-03", timeZone: "Asia/Tashkent" }) as unknown as StageProjection;
+
+test("a goal deadline must be a real date stated at the start of the outcome", () => {
+  assert.equal(goalDeadlineDate("到 2028-02-29，完成试用"), "2028-02-29");
+  assert.equal(goalDeadlineDate("截至 2026-02-29，完成试用"), undefined);
+  assert.equal(goalDeadlineDate("完成试用：开始日期是 2026-02-28。"), undefined);
+});
 
 test("journey groups the real milestones and describes remaining work from the task counts", () => {
   const rows = [
