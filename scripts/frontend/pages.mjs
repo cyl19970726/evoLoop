@@ -33,10 +33,9 @@ const plainThree = [1440, 1024, 390];
 const unconfirmedReceipt = { actorId, projectId, taskId: tasks.t1.id, operationId: id(900), commandType: "task.assignment.set", createdAt: ago(12) };
 /** The pointer stays where the login button was; move it off the page so no row is drawn hovered. */
 const restPointer = page => page.mouse.move(0, 0);
-/** 今日简报 has settled: the outline of today's brief (the screenshots' clock is the day of the fixture's newest brief), or the line that says today has none. */
-const briefSettled = page => page.locator("[data-brief-outline] [data-brief-row], [data-brief-none]").first().waitFor();
-/** The 里程碑 table on 今天 has its rows (its own read, apart from the rest of the page). */
-const milestonesReady = page => page.locator("[data-overview-stages] [data-milestone-row]").first().waitFor();
+/** The report has read the current work and drawn its milestone rows. */
+const milestonesReady = page => page.locator("[data-daily-milestone]").first().waitFor();
+const dailyReportReady = both(milestonesReady, page => page.locator("[data-today-report]").getByText(/工作读于/).waitFor());
 
 export const scenes = [
   ...["light", "dark"].map(theme => ({
@@ -61,18 +60,15 @@ export const scenes = [
   // 仓库规范 is a part of 项目设置 now; the old address redirects there.
   { name: "repository", path: p("settings"), widths: plainThree, prepare: restPointer,
     ready: both(heading("项目设置", 1), text("登记 Git 固定来源"), text("重启后会变为未配置"), text("design-notes")) },
-  // 今天 (step 5): the day, 今日简报, 等你处理的 (the complete list), 结果是否有效, the 里程碑 table. The fixture's newest brief is the day of the clock.
-  { name: "overview", path: p("overview"), widths: [1440, 390, 1024], prepare: restPointer, ready: both(heading("今天"), text(tasks.t2.title), milestonesReady, briefSettled) },
+  // The report at the normal Today entrance.
+  { name: "overview", path: p("overview"), widths: [1440, 390, 1024], prepare: restPointer, ready: both(heading("今天"), dailyReportReady) },
   // One brief read in the center of 今天 (the day before the clock), opened from the inner rail.
   { name: "overview-brief", path: p(`overview?brief=${docs.briefYesterday.id}`), widths: [1440, 390], prepare: restPointer,
     ready: both(heading(docs.briefYesterday.title, 1), text("右栏信息核对开始实现")) },
-  // The 里程碑 table (step 4): the goal line, the time axis, the rows, 没人在推 and the fold; scrolled to the table, the reviewed one opened.
-  { name: "overview-milestones", path: p("overview"), widths: [1440, 390], ready: both(heading("今天"), milestonesReady), prepare: async page => {
-    await page.locator("[data-folded-toggle]").click();
-    await page.locator("[data-folded-stages]").waitFor();
+  // Scroll the section into view at both widths.
+  { name: "overview-milestones", path: p("overview"), widths: [1440, 390], ready: dailyReportReady, prepare: async page => {
     await restPointer(page);
-    // Centred, so the phone's sticky top bar does not cover the table's first line.
-    await page.locator("[data-overview-stages]").evaluate(node => node.scrollIntoView({ block: "center" }));
+    await page.locator("[data-today-block=milestones] h2").evaluate(node => node.scrollIntoView({ block: "start" }));
   } },
   // A milestone's count opens the task list filtered to it.
   { name: "tasks-milestone", path: p(`work?milestone=${stages.s1.id}`), widths: [1440, 390], prepare: restPointer,
@@ -115,7 +111,7 @@ export const scenes = [
       // (WaitingList.tsx's own design: 详情 holds what is asked, open only once the reader asks) — nothing opens
       // them on its own, so this opens both once the rows themselves are on screen, before waiting for either
       // sentence to show (a plain `prepare` step runs too late: `ready` is awaited first).
-      await both(heading("今天"), briefSettled)(page);
+      await both(heading("今天"), dailyReportReady)(page);
       for (const kind of ["delivery", "operation"]) await page.locator(`[data-waiting-row="${kind}"] [data-waiting-detail-toggle]`).first().click();
       await both(present("必须使用才能关闭"), present("结果确认前，这类提交已暂缓"))(page);
     },

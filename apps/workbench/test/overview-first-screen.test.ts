@@ -2,8 +2,11 @@
 // words, and which document is the latest 复盘. The kinds of 等你处理的 and the briefs are in today-presentation.test.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { stageStatusLabel } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { daysSince, feedbackCandidates, latestFeedbackAt, latestReview, longestStall, organisationText, outcomeWho, stalledTasks } from "../src/features/overview/overviewFirstScreen.ts";
+
+import { reportSourceText, reportText } from "../src/features/overview/dailyReport.ts";
 
 const now = Date.parse("2026-11-23T08:00:00Z");
 const ago = (days: number) => new Date(now - days * 86_400_000 - 1000).toISOString();
@@ -60,4 +63,62 @@ test("the latest use feedback is read from the work index's own timeline, newest
   assert.equal(latestFeedbackAt(fresh), "2026-11-20T00:00:00Z", "the latest observation interval, not a run or the record's time");
   assert.equal(latestFeedbackAt(none), null);
   assert.deepEqual(feedbackCandidates([none, old, fresh]).map(task => task.taskId), ["b", "a", "c"]);
+});
+
+
+test("daily report source text retains review wording and line breaks while omitting identifiers", () => {
+  const method = "需求会话是本次回看的发起人。\n已核对 2026-12-10 的纪录。";
+  assert.equal(reportSourceText(method), method);
+  assert.equal(reportSourceText(`${method}\n${"a".repeat(64)} stage_overdue 70000001-0000-4000-8000-000000000001`), method);
+  assert.equal(reportSourceText(null), "");
+});
+
+test("daily report presents each milestone status and existing work status in reader-facing words", () => {
+  for (const [state, label] of Object.entries(stageStatusLabel)) {
+    assert.equal(reportSourceText(`记录状态：${state}。`), `记录状态：${label}。`, state);
+  }
+  assert.equal(reportSourceText("记录阶段：awaiting_prerequisite。\n验收者已签 used。"), "记录阶段：等前置。\n验收者已签 已使用。");
+  assert.equal(reportSourceText("already 标记未动；CheckState 状态待核对。"), "already 标记未动；CheckState 状态待核对。");
+});
+
+test("daily report translates named status and observation fields and keeps names and prose intact", () => {
+  const source = [
+    "本次回看由 release-ready 小组发起；需求会话负责登记。记录状态：overdue_awaiting_review。",
+    "The requirements session used to initiate this review. Leader now starts it, and requirements records the result.",
+    "上轮验收观察：failed。本次回看由需求会话发起。",
+    "任务状态：awaiting_delivery；验收结果：used。",
+    "观察结果：notUsed。Status: ready. Review result: failed.",
+    "记录状态为 in_progress。验收结果：`failed`。",
+    "状态：ready-for-review。验收结果：used to compare the two plans.",
+  ].join("\n");
+  assert.equal(reportSourceText(source), [
+    "本次回看由 release-ready 小组发起；需求会话负责登记。记录状态：已到期待回看。",
+    "The requirements session used to initiate this review. Leader now starts it, and requirements records the result.",
+    "上轮验收观察：使用失败。本次回看由需求会话发起。",
+    "任务状态：待交付；验收结果：已使用。",
+    "观察结果：未使用。Status: 可开始. Review result: 使用失败.",
+    "记录状态为 进行中。验收结果：使用失败。",
+    "状态：ready-for-review。验收结果：used to compare the two plans.",
+  ].join("\n"));
+  assert.equal(reportText("Ready and ready both name release-ready; the team used to review it."), "Ready and ready both name release-ready; the team used to review it.");
+  assert.equal(reportSourceText("发起方为 awaiting_review-team；状态：constructor。"), "发起方为 awaiting_review-team；状态：constructor。");
+});
+
+test("daily report reads explicit results regardless of the subject or time qualifier", () => {
+  const result = "，由 release-ready 小组汇总证据。";
+  const fields = [
+    "本轮验收结果为 ",
+    "本轮的验收结果为 ",
+    "需求会话登记的使用观察结果是 ",
+    "当时记录的验收的结果：",
+    "For the prior review the observation result is ",
+  ];
+  for (const field of fields) {
+    assert.equal(reportSourceText(field + "failed" + result), field + "使用失败" + result);
+  }
+  assert.equal(reportSourceText("任务的当前状态是 awaiting_delivery。上次验收的结果为 used。"),
+    "任务的当前状态是 待交付。上次验收的结果为 已使用。");
+  assert.equal(reportSourceText("核对人记录的验收结果为「failed」。"), "核对人记录的验收结果为「使用失败」。");
+  const prose = "The release-ready team was ready. The requirements session used to do this.\n常用名称 release-验收结果：failed。\n上轮的验收结果是「failed。";
+  assert.equal(reportSourceText(prose), prose);
 });
