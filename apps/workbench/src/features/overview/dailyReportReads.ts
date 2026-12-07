@@ -1,7 +1,8 @@
-import { taskOpinionPrompt, type Goal } from "@evoloop/contracts";
+import { taskOpinionPrompt, type Goal, type TaskDetail, type TaskTimingView } from "@evoloop/contracts";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
 import type { TaskAttentionFollowUp } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
+import type { TaskScheduleOrigin } from "@evoloop/contracts/scheduling";
 import { api } from "../../shared/api";
 import { appendLeaderWorkPage, leaderProjectionMatchesTask } from "../../shared/leaderWorkLoad";
 import { currentWait, isOpenWork } from "./dailyReport";
@@ -38,7 +39,7 @@ export async function readDailyWork(projectId: string, signal: AbortSignal) {
     cursors.add(page.nextCursor);
     try {
       const next = await read(page.nextCursor);
-      if (next.items.some(item => item.kind !== "task")) break;
+      if (next.changeSequence !== page.changeSequence || next.items.some(item => item.kind !== "task")) break;
       page = appendLeaderWorkPage(page, next);
     } catch {
       signal.throwIfAborted();
@@ -55,16 +56,21 @@ export async function readDailyWork(projectId: string, signal: AbortSignal) {
   return { items: page.items, counts: page.counts, observedAt: page.observedAt, complete: !page.nextCursor && !page.partial,
     open: open.map(item => {
       const fact = waiting.get(item.taskId);
-      return { item, verified: fact?.verified === true, wait: currentWait(item, fact?.followUp, fact?.executeAt, now) };
+      return { item, timing: fact?.timing, verified: fact?.verified === true, wait: currentWait(item, fact?.followUp, fact?.executeAt, now) };
     }),
   };
 }
 
-async function readWait(projectId: string, item: LeaderWorkTask) {
+async function readWait(projectId: string, item: LeaderWorkTask): Promise<{
+  verified: boolean; executeAt?: string; timing?: TaskTimingView | null; followUp?: TaskAttentionFollowUp | null;
+}> {
   try {
     if (item.taskState === "todo") {
-      const timing = await api().taskTiming(projectId, item.taskId);
-      return { verified: true, executeAt: timing?.seriesState === "active" ? timing.executeAtUtc : undefined };
+      const client = api();
+      const [timing, response] = await Promise.all([client.taskTiming(projectId, item.taskId), client.taskFollowUp(projectId, item.taskId)]);
+      const followUp = response.followUp;
+      if (followUp && followUp.taskId !== item.taskId) return { verified: false };
+      return { verified: true, timing, followUp, executeAt: timing?.seriesState === "active" ? timing.executeAtUtc : undefined };
     }
     if (item.reader?.kind === "followed") return { verified: true };
     // Only Tasks with an outstanding human action or an explicit current waiting party need another read.
@@ -76,6 +82,34 @@ async function readWait(projectId: string, item: LeaderWorkTask) {
   } catch {
     return { verified: false };
   }
+}
+
+export type ReportTaskFacts = {
+  detail: TaskDetail | undefined;
+  origin: TaskScheduleOrigin | null | undefined;
+  timing: TaskTimingView | null | undefined;
+};
+
+/** Read only the individual records that can appear on the report, with bounded concurrency. */
+export async function readReportTaskFacts(projectId: string, items: readonly LeaderWorkTask[], timing: ReadonlyMap<string, TaskTimingView | null>, signal: AbortSignal) {
+  const client = api();
+  const facts = new Map<string, ReportTaskFacts>();
+  for (let offset = 0; offset < items.length; offset += 6) {
+    signal.throwIfAborted();
+    await Promise.all(items.slice(offset, offset + 6).map(async item => {
+      const id = item.taskId;
+      const [task, schedule, time] = await Promise.all([
+        client.task(projectId, id).catch(() => undefined),
+        client.taskOrigin(projectId, id).catch(() => undefined),
+        timing.has(id) ? timing.get(id) : client.taskTiming(projectId, id).catch(() => undefined),
+      ]);
+      const detail = task?.task.projectId === projectId && leaderProjectionMatchesTask(item, task.task) ? task : undefined;
+      const origin = schedule && (!schedule.scheduleId || !Number.isFinite(Date.parse(schedule.plannedAtUtc))) ? undefined : schedule;
+      facts.set(id, { detail, origin, timing: time });
+    }));
+  }
+  signal.throwIfAborted();
+  return facts;
 }
 
 export async function readOpinion(projectId: string, item: LeaderWorkTask) {

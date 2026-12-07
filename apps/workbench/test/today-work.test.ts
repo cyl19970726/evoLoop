@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import type { DailyWork } from "../src/features/overview/dailyReport.ts";
+import { completedInLastDay, firstReportSentence, inLastDay, returnedObservations, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
+
+const now = Date.parse("2026-12-08T00:01:00+08:00");
+const hour = 3_600_000;
+const iso = (at: number) => new Date(at).toISOString();
+
+test("the rolling window keeps yesterday after midnight and excludes expired and future timestamps", () => {
+  assert.equal(inLastDay("2026-12-07T23:59:00+08:00", now), true);
+  assert.equal(inLastDay(iso(now - 24 * hour), now), false);
+  assert.equal(inLastDay(iso(now + 1), now), false);
+  const closed = { taskState: "done", timing: { publication: { source: "unknown", at: iso(now - 1) } },
+    dates: { completedAt: iso(now - hour) } } as LeaderWorkTask;
+  assert.deepEqual(completedInLastDay(closed, now), { label: "关闭", at: iso(now - hour) });
+  const published = { ...closed, timing: { ...closed.timing, publication: { source: "explicit" as const, at: iso(now - 1) } } };
+  assert.deepEqual(completedInLastDay(published, now), { label: "发布", at: iso(now - 1) });
+});
+
+test("a verified future wait stays out of today unless the current task was returned", () => {
+  const item = (taskId: string, phase: LeaderWorkTask["phase"], taskState: LeaderWorkTask["taskState"] = "in_progress") =>
+    ({ taskId, phase, taskState } as LeaderWorkTask);
+  const future = { kind: "time", at: "2026-12-10T12:00:00+08:00" } as const;
+  const rows: DailyWork[] = [
+    { item: item("waiting", "awaiting_acceptance"), wait: future, verified: true },
+    { item: item("returned", "rework"), wait: future, verified: true },
+    { item: item("ready", "ready", "todo"), wait: null, verified: true },
+    { item: item("working", "running"), wait: null, verified: true },
+    { item: item("followed", "awaiting_acceptance"), wait: { kind: "task", id: "another" }, verified: true },
+    { item: { ...item("reviewed", "awaiting_acceptance"), reader: { kind: "followed", nextTask: { state: "done" } } } as LeaderWorkTask, wait: null, verified: true },
+  ];
+  const planned = new Map([["ready", { origin: { plannedAtUtc: "2026-12-08T12:00:00+08:00" } }]]);
+  const summary = todayWorkGroups(rows, "2026-12-08", now, planned);
+  assert.deepEqual(summary.advance.map(({ item }) => item.taskId), ["returned", "ready", "working"]);
+  assert.deepEqual(summary.later.map(({ item }) => item.taskId), ["waiting"]);
+});
+
+test("returns use actual observations and do not count the same interval twice", () => {
+  const at = iso(now - hour);
+  const acceptedReturn = { stage: "rework", startedAt: at, source: { kind: "observation", id: "o" } };
+  const item = { timing: { current: acceptedReturn, rounds: [{ intervals: [acceptedReturn,
+    { stage: "rework", startedAt: at, source: { kind: "run", id: "r" } }] }] } } as unknown as LeaderWorkTask;
+  assert.deepEqual(returnedObservations(item), [{ id: "o", at }]);
+  assert.equal(firstReportSentence("requirements 登记了这项任务。后一句。"), "需求会话 登记了这项任务。");
+});
+
+test("a task must lack actual progress for more than twelve hours to be marked stalled", () => {
+  const startedAt = iso(now - 13 * hour);
+  const item = { latestRun: { runId: "current" }, timing: { current: { startedAt }, latestEffectiveProgress: null,
+    executionActivity: { runId: "other", at: iso(now - hour) } } } as unknown as LeaderWorkTask;
+  assert.equal(stalledSince(item, now), Date.parse(startedAt));
+  assert.equal(stalledSince({ ...item, timing: { ...item.timing,
+    executionActivity: { ...item.timing.executionActivity!, runId: "current" } } }, now), null);
+});

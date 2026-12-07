@@ -1,6 +1,6 @@
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { stageStatusLabel, type StageProjectionStage } from "@evoloop/contracts/stage-projection";
-import type { TaskAttentionFollowUp } from "@evoloop/contracts";
+import type { TaskAttentionFollowUp, TaskTimingView } from "@evoloop/contracts";
 import { phaseStatus, taskStateStatus } from "../../shared/taskStatus";
 import { observationResultLabel } from "../workflow";
 import { dayNumberOf, plainLine } from "./todayPresentation";
@@ -54,7 +54,7 @@ const reviewDeclarations = [
 const uncertainReviewActor = /上次|上轮|此前|之前|历史|原定|如果|若|可能|可以|暂定|待(?:定|确认|登记|指定)|未(?:登记|确定|指定)|谁|何人|哪[位个]|拟由|建议|计划|或|不由|不负责|无需|[不未]$/u;
 
 /** Quote a standalone current initiation declaration. Other review roles do not appoint an initiator. */
-export function reviewInitiationSentence(checkMethod: string | null): string | null {
+export function reviewInitiation(checkMethod: string | null) {
   const instructions = (checkMethod ?? "")
     .replace(/^[ \t]*>.*$/gmu, "〈引文〉")
     .replace(/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\r\n]*\x60|“[^”]*(?:”|$)|‘[^’]*(?:’|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|"[^"]*(?:"|$)/gu, "〈引文〉");
@@ -67,8 +67,11 @@ export function reviewInitiationSentence(checkMethod: string | null): string | n
     if (!actor || uncertainReviewActor.test(actor) || reportSourceText(sentence) !== sentence) continue;
     if (!declarations.has(actor)) declarations.set(actor, sentence);
   }
-  return declarations.size === 1 ? declarations.values().next().value ?? null : null;
+  const declaration = declarations.size === 1 ? declarations.entries().next().value : undefined;
+  return declaration ? { actor: declaration[0], sentence: declaration[1] } : null;
 }
+
+export const reviewInitiationSentence = (checkMethod: string | null) => reviewInitiation(checkMethod)?.sentence ?? null;
 
 export function goalDigest(outcome: string | undefined, todayKey: string) {
   const goal = reportText(outcome);
@@ -103,7 +106,7 @@ export function currentWait(item: LeaderWorkTask, followUp: TaskAttentionFollowU
   return futureAt ? { kind: "time", at: futureAt } : null;
 }
 
-export type DailyWork = { item: LeaderWorkTask; wait: WorkWait | null; verified: boolean };
+export type DailyWork = { item: LeaderWorkTask; wait: WorkWait | null; verified: boolean; timing?: TaskTimingView | null };
 
 export function milestoneStatus(stage: StageProjectionStage, rows: readonly DailyWork[], complete: boolean) {
   if (stage.status === "achieved") return "已达成";
