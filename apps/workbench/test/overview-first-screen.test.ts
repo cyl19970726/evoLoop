@@ -6,7 +6,24 @@ import { stageStatusLabel } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { daysSince, feedbackCandidates, latestFeedbackAt, latestReview, longestStall, organisationText, outcomeWho, stalledTasks } from "../src/features/overview/overviewFirstScreen.ts";
 
-import { reportSourceText, reportText } from "../src/features/overview/dailyReport.ts";
+import { reportSourceText, reportText, reviewInitiationSentence } from "../src/features/overview/dailyReport.ts";
+
+test("review ownership quotes a unique current initiation declaration from the recorded method", () => {
+  for (const sentence of ["本次回看由需求会话发起。", "需求会话负责发起本次回看。", "需求会话是本次回看的发起人。",
+    "本轮回看由 release-ready 小组牵头启动。", "本次回看由  需求会话 发起。"]) {
+    assert.equal(reviewInitiationSentence(`谁查：需求会话核对证据。${sentence}项目负责人决定，执行会话登记。样本：过去的评估。`), sentence);
+  }
+  assert.equal(reviewInitiationSentence("本次回看由需求会话发起。需求会话负责发起本次回看。"), "本次回看由需求会话发起。");
+  for (const method of [null, "谁查：需求会话。项目负责人判断，由需求会话登记。",
+    "上轮回看由需求会话发起。", "建议需求会话负责发起本次回看。", "本次回看由需求会话发起？",
+    "本次回看由需求会话不发起。", "本次回看由待登记身份发起。", "本次回看由谁发起。",
+    "历史记录：\n本次回看由需求会话发起。",
+    "存档原句：“旧记录。本次回看由需求会话发起。”", "> 本次回看由需求会话发起。",
+    "样本：旧记录。本次回看由需求会话发起。", "本次回看由需求会话发起。本次回看由项目负责人发起。",
+    "本次回看由 12fe8561-5110-4210-8612-88e63d009dac 发起。"]) {
+    assert.equal(reviewInitiationSentence(method), null, method ?? "empty");
+  }
+});
 
 const now = Date.parse("2026-11-23T08:00:00Z");
 const ago = (days: number) => new Date(now - days * 86_400_000 - 1000).toISOString();

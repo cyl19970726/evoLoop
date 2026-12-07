@@ -85,6 +85,7 @@ export const commandPermissionPolicy = {
   "discussion.action.execute": task(true),
 
   "decision.request.create": task(true),
+  "decision.request.brief.set": task(true),
   "decision.request.answer": task(true),
   "decision.request.withdraw": task(true),
   "leader.notice.handle": task(true),

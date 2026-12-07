@@ -1,6 +1,4 @@
-// 目标与里程碑, first screen (docs/frontend/milestones-design.md §4): the same table as 今天 with the full 怎样算到了; a row opens in place (`?stage=<id>`) to its Tasks
-// by state, its latest review, how to tell it is reached and which ladder levels it fills. Below the table: the open Tasks that belong to no stage (each with a
-// select that files it under a stage, `task.stage.set`), how many are explicitly outside any stage, the verification ladder, and the folded 已回看的里程碑.
+// The milestone list on 目标与里程碑, with task assignment under the list and the original check method inside the selected row.
 import * as React from "react";
 import { hasPermission } from "@evoloop/contracts";
 import type { StageProjection, StageProjectionStage } from "@evoloop/contracts/stage-projection";
@@ -10,10 +8,9 @@ import { Select } from "@evoloop/ui";
 import { onNavigate } from "../../shared/navigation";
 import { useCommand, type MutationContext } from "../../shared/command";
 import { date, href } from "../../shared/ui/shared";
-import { LadderRow } from "./LadderView";
-import { useLadder } from "./stagesRead";
 import { StageTable } from "./StageTable";
-import { LADDER_UNREADABLE, NO_REVIEW, nextChoiceLabel, NOT_REGISTERED, NO_STAGES, groupTasks, isUnowned, stageName, stageRows, unownedLine } from "./stagesPresentation";
+import type { JourneyMilestone } from "./journeyMilestones";
+import { NO_REVIEW, nextChoiceLabel, NOT_REGISTERED, NO_STAGES, groupTasks, isUnowned, unownedLine } from "./stagesPresentation";
 
 const muted = "text-caption text-muted-foreground";
 const fold = "group text-small";
@@ -21,11 +18,11 @@ const foldSummary = "flex w-fit cursor-pointer list-none items-center gap-1.5 te
 
 export interface StagesSectionProps {
   context: MutationContext; active: boolean; projection: StageProjection;
-  deliverables: ReadonlyMap<string, string>;
+  rows: readonly JourneyMilestone[];
   work: { items: LeaderWorkTask[]; complete: boolean } | undefined;
   openId: string | null; onToggle(id: string): void;
   /** After a Task is filed under a stage: the page rereads its own project queries. */
-  onApplied(): void; propose: boolean;
+  onApplied(): void;
 }
 
 /** One open Task with no stage: a select that files it under an active stage. The command is `task.stage.set`; the row leaves the area when the reread shows it owned. */
@@ -46,14 +43,19 @@ function AssignRow({ context, task, options, onApplied }: { context: MutationCon
   </li>;
 }
 
-/** What opens under a row: Tasks by state (links), the latest review, the check method in full, the ladder levels it fills. */
+/** What opens under a row: the check method, Tasks by state, and the latest review. */
 function StageDetail({ projectId, stage, tasks, workComplete }: { projectId: string; stage: StageProjectionStage; tasks: LeaderWorkTask[] | null; workComplete: boolean }) {
   const review = stage.latestReview;
+  const total = stage.tasks?.total;
   return <div className="flex flex-col gap-3 pt-1 text-small">
+    <section aria-label="怎样算到了" className="flex flex-col gap-0.5" data-check-method="">
+      <h3 className="text-label font-semibold text-foreground">怎样算到了</h3>
+      <p className="m-0 whitespace-pre-wrap text-text-secondary [overflow-wrap:anywhere]">{stage.checkMethod?.trim() ? stage.checkMethod : NOT_REGISTERED}</p>
+    </section>
     <section aria-label="任务" className="flex flex-col gap-1">
-      <h3 className="text-label font-semibold text-foreground">任务 · {stage.tasks.total}</h3>
+      <h3 className="text-label font-semibold text-foreground">任务{total != null && ` · ${total}`}</h3>
       {tasks === null ? <p className={`m-0 ${muted}`}>任务正在读取，或没有读回。</p>
-        : !tasks.length ? <p className="m-0 text-text-secondary">{stage.tasks.total ? "已读的任务里没有这个里程碑的，任务没有读全。" : "还没有任务。"}</p>
+        : !tasks.length ? <p className="m-0 text-text-secondary">{total === 0 ? "还没有任务。" : "已读的任务里没有这个里程碑的，无法确认全部任务。"}</p>
         : groupTasks(tasks).map(group => <div key={group.bucket} data-task-group={group.bucket}>
           <p className={`m-0 ${muted}`}>{group.label} {group.tasks.length}</p>
           <ul className="m-0 flex list-none flex-col p-0">{group.tasks.map(task => <li key={task.taskId}><a className="text-foreground hover:underline [overflow-wrap:anywhere]" href={href(projectId, "task", task.taskId)}>{task.title}</a></li>)}</ul></div>)}
@@ -68,50 +70,25 @@ function StageDetail({ projectId, stage, tasks, workComplete }: { projectId: str
         <p className="m-0"><span className={muted}>下一步　</span>{nextChoiceLabel[review.nextChoice]} · {date(review.createdAt)} · <a className="text-primary hover:underline" href={`#review-${review.id}`}>回看原文</a></p>
       </> : <p className="m-0 text-text-secondary">{NO_REVIEW}</p>}
     </section>
-    <section aria-label="怎样算到了" className="flex flex-col gap-0.5" data-check-method="">
-      <h3 className="text-label font-semibold text-foreground">怎样算到了</h3>
-      <p className="m-0 whitespace-pre-wrap text-text-secondary [overflow-wrap:anywhere]">{stage.checkMethod?.trim() || NOT_REGISTERED}</p>
-    </section>
-    <StageLadder projectId={projectId} keys={stage.ladderKeys} />
   </div>;
 }
 
-/** The verification ladder levels this milestone fills, each with the roadmap's status sentence; the keys alone when the ladder is not read. */
-function StageLadder({ projectId, keys }: { projectId: string; keys: readonly string[] }) {
-  const ladder = useLadder(projectId);
-  const levels = ladder.data?.available ? ladder.data.levels : [];
-  return <section aria-label="验证阶梯" className="flex flex-col gap-0.5" data-stage-ladder="">
-    <h3 className="text-label font-semibold text-foreground">验证阶梯</h3>
-    {!keys.length ? <p className="m-0 text-text-secondary">补哪一级：{NOT_REGISTERED}</p>
-      : <ul className="m-0 flex list-none flex-col gap-0.5 p-0">{keys.map(key => {
-        const level = levels.find(item => item.key === key);
-        return <li key={key} data-stage-ladder-level={key} className="text-text-secondary [overflow-wrap:anywhere]">
-          <span className="font-semibold text-foreground">{key}</span>{level ? <> {level.name} · {level.status?.trim() || NOT_REGISTERED}</> : ladder.isError ? `（${LADDER_UNREADABLE}）` : ""}</li>;
-      })}</ul>}
-  </section>;
-}
-
-export function StagesSection({ context, active, projection, deliverables, work, openId, onToggle, onApplied, propose }: StagesSectionProps) {
+export function StagesSection({ context, active, projection, rows, work, openId, onToggle, onApplied }: StagesSectionProps) {
   const projectId = context.projectId;
-  const rows = stageRows(projection);
-  const journey = href(projectId, "journey");
-  const hrefFor = (stage: StageProjectionStage) => `${journey}?stage=${stage.id}`;
   const detail = (stage: StageProjectionStage) => <StageDetail projectId={projectId} stage={stage} workComplete={!!work?.complete}
     tasks={work ? work.items.filter(task => task.stage?.stageId === stage.id) : null} />;
-  const expandable = { openId, onToggle, detail };
   const unowned = (work?.items ?? []).filter(isUnowned);
-  const options = projection.stages.filter(stage => stage.state === "active").map(stage => ({ id: stage.id, name: stageName(stage, deliverables.get(stage.id)) }));
+  const options = rows.filter(({ stage }) => stage.state === "active").map(({ stage, name }) => ({ id: stage.id, name }));
   const [unassignedOpen, setUnassignedOpen] = React.useState(() => typeof location !== "undefined" && location.hash === "#unassigned");
   React.useEffect(() => onNavigate(() => { if (location.hash === "#unassigned") setUnassignedOpen(true); }), []);
   // Landing on `?stage=`: the row is brought into view once it is drawn.
-  React.useEffect(() => { if (openId && active) document.querySelector(`[data-stage-row="${CSS.escape(openId)}"]`)?.scrollIntoView?.({ block: "nearest" }); }, [openId, active, rows.main.length]);
-  const foldedOpen = !!openId && rows.folded.some(stage => stage.id === openId);
-  if (propose) return null;
+  React.useEffect(() => { if (openId && active) document.querySelector(`[data-stage-row="${CSS.escape(openId)}"]`)?.scrollIntoView?.({ block: "nearest" }); }, [openId, active, rows.length]);
   return <section aria-label="里程碑" className="flex flex-col gap-4" data-stages="">
     <div className="flex flex-col gap-2">
-      {rows.main.length
-        ? <StageTable projection={projection} stages={rows.main} deliverables={deliverables} hrefFor={hrefFor} expandable={expandable} label="里程碑" />
-        : <p className="m-0 text-small text-text-secondary" data-no-stages="">{NO_STAGES}。可以在下面为目标提出里程碑。</p>}
+      <h2 className="text-heading font-semibold text-foreground">里程碑</h2>
+      {rows.length
+        ? <StageTable rows={rows} openId={openId} onToggle={onToggle} detail={detail} />
+        : <p className="m-0 text-small text-text-secondary" data-no-stages="">{NO_STAGES}。可以在目标全文下面提出里程碑。</p>}
       {projection.tasksNoStage.declared > 0 && <p className={`m-0 ${muted}`} data-declared="">明确不属于里程碑 {projection.tasksNoStage.declared} 项</p>}
     </div>
     <details id="unassigned" className={fold} open={unassignedOpen} onToggle={event => setUnassignedOpen(event.currentTarget.open)} data-unassigned="">
@@ -123,10 +100,5 @@ export function StagesSection({ context, active, projection, deliverables, work,
           : <p className={`m-0 ${muted}`}>任务正在读取，读回后在这里列出。</p>}
       </div>
     </details>
-    <LadderRow projectId={projectId} enabled={active} />
-    {rows.folded.length > 0 && <details className={fold} open={foldedOpen || undefined} data-folded-stages="">
-      <summary className={foldSummary}><ChevronRight aria-hidden="true" className="size-3.5 transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none" />已回看的里程碑 · {rows.folded.length}</summary>
-      <div className="mt-2"><StageTable projection={projection} stages={rows.folded} deliverables={deliverables} hrefFor={hrefFor} expandable={expandable} label="已回看的里程碑" /></div>
-    </details>}
   </section>;
 }

@@ -22,8 +22,7 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const errors: string[] = [];
   const api = `**/api/projects/${projectId}`;
-  type Setup = { projection?: (value: Json) => Json; ladder?: "absent" | "error"; permissions?: string[]; work?: (value: Json) => Json; commands?: Json[]; timeZone?: string[] };
-  const ladderRead = new WeakMap<Page, Promise<unknown>>();
+  type Setup = { projection?: (value: Json) => Json; goalOutcome?: string; permissions?: string[]; work?: (value: Json) => Json; commands?: Json[]; timeZone?: string[] };
   const open = async (path: string, width: number, height: number, setup: Setup = {}, colorScheme: "light" | "dark" = "light"): Promise<Page> => {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme, locale: "zh-CN", timezoneId: "Asia/Tashkent" });
     await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
@@ -33,8 +32,10 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
       const response = await route.fetch(); const value = await response.json();
       await route.fulfill({ response, json: setup.projection ? setup.projection(value) : value });
     });
-    if (setup.ladder === "absent") await page.route(`${api}/ladder`, route => route.fulfill({ json: { available: false, source: null, levels: [] } }));
-    if (setup.ladder === "error") await page.route(`${api}/ladder`, route => route.fulfill({ status: 409, json: { code: "LADDER_UNREADABLE", message: "路线图读不到" } }));
+    if (setup.goalOutcome) await page.route(`${api}/goals?*`, async route => {
+      const response = await route.fetch(); const value = await response.json();
+      await route.fulfill({ response, json: { ...value, items: value.items.map((goal: Json) => ({ ...goal, outcome: setup.goalOutcome })) } });
+    });
     if (setup.work) await page.route(`${api}/work-management/index*`, async route => {
       const response = await route.fetch(); await route.fulfill({ response, json: setup.work!(await response.json()) });
     });
@@ -46,13 +47,12 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
       const command = JSON.parse(route.request().postData() ?? "{}"); setup.commands!.push(command);
       await route.fulfill({ json: { status: "applied", operationId: command.operationId, entityId: command.taskId } });
     });
-    ladderRead.set(page, page.waitForResponse(response => response.url().includes("/ladder"), { timeout: 20000 }).catch(() => null)); // the ladder has its own read; wait for it before asserting on it
     await page.goto(`${fx.base}/p/${projectId}/${path}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     return page;
   };
   const journey = async (query: string, width: number, height: number, setup: Setup = {}, scheme: "light" | "dark" = "light") => {
-    const page = await open(`journey${query}`, width, height, setup, scheme); await page.locator("[data-stages] [data-stage-row]").first().waitFor({ timeout: 15000 }); await ladderRead.get(page); await page.waitForTimeout(150); return page;
+    const page = await open(`journey${query}`, width, height, setup, scheme); await page.locator("[data-stages] [data-stage-row]").first().waitFor({ timeout: 15000 }); return page;
   };
   const clean = async (page: Page) => { await page.context().close(); };
   const overflow = (page: Page) => page.evaluate(`({ over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -85,41 +85,66 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     await clean(page);
   }
 
-  // 目标与里程碑: the same milestones in full, the detail in place kept in the address, 怎样算到了 and the ladder levels it fills.
+  const listed = (value: Json) => {
+    const projected = five(value);
+    const [waiting, unstarted, working, complete, achieved] = projected.stages;
+    return { ...projected, currentStageId: waiting.id, stages: [
+      { ...waiting, dueOn: "2026-11-24", status: "overdue_awaiting_review", statusLabel: "已到期待回看" },
+      unstarted,
+      { ...working, status: "in_progress", statusLabel: "进行中" },
+      { ...complete, status: "in_progress", tasks: { ...complete.tasks, closed: 2, total: 2 } },
+      { ...achieved, state: "reviewed", status: "achieved", statusLabel: "达成", inMainTable: false },
+    ] };
+  };
+  // The page shows the summary, then the ordered milestones. Clicking a row opens the original in place.
+  const goalOutcome = "到 2026-12-10，让试用团队用上 Codex 0.170.0：先验证使用，再登记结果。";
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-    const page = await journey("", width, height, { projection: five });
-    assert.equal(await page.locator("[data-stages] [data-stage-row]").count(), 5);
-    const first = page.locator("[data-stages] [data-stage-row]").first();
-    // The page keeps its table: 怎样算到了 in full, the column header at 1440, the table on the first screen.
-    const clamped = await first.evaluate(node => [...node.querySelectorAll("*")].some(e => /line-clamp/.test(e.className?.toString?.() ?? "")));
-    assert.equal(clamped, false, "怎样算到了 is not truncated on this page");
-    assert.match(await first.innerText(), new RegExp(checks[0]!.slice(0, 20)));
-    if (width >= 1000) assert.equal(await page.locator("[data-stages] [data-stage-table] > [aria-hidden]").evaluate(node => getComputedStyle(node).display), "grid", "the table has its column header at 1440");
+    const page = await journey("", width, height, { projection: listed, goalOutcome });
+    const goal = page.locator("[data-goal]");
+    await goal.getByRole("heading", { name: "让试用团队用上 Codex 0.170.0", exact: true }).waitFor();
+    assert.match(await goal.innerText(), /2026-12-10 到期（还有 12 天）/);
+    assert.deepEqual(await goal.locator("[data-goal-progress] p span").allTextContents(), ["1 个达成", "2 个等回看", "1 个在做", "1 个其他状态"]);
+    assert.equal(await goal.locator("[data-goal-gap]").count(), 4);
+    assert.equal(await goal.locator("[data-goal-outcome]").isVisible(), false);
+    const fullGoal = goal.getByText("目标全文、约束、授权与范围", { exact: true });
+    await fullGoal.press("Enter");
+    assert.equal(await goal.locator("[data-goal-outcome]").innerText(), goalOutcome);
+    await fullGoal.press("Enter");
+    const rows = page.locator("[data-stage-row]");
+    assert.deepEqual(await rows.evaluateAll(items => items.map(item => item.getAttribute("data-stage-row"))), [ids[2], ids[0], ids[3], ids[1], ids[4]]);
+    const first = rows.first();
+    assert.match(await first.locator("[data-stage-gap]").innerText(), /2 项任务未关闭（2 项未开始）/);
+    const overdue = rows.nth(1);
+    assert.match(await overdue.locator("[data-stage-status]").innerText(), /过期 4 天，等你回看/);
+    assert.match(await overdue.locator("[data-stage-task-count]").innerText(), /0 \/ 3/);
+    assert.equal(await page.locator("[data-current-mark]").count(), 0, "the overdue current id is kept off the table");
+    assert.match(await rows.nth(2).locator("[data-stage-gap]").innerText(), /任务都做完了，等回看结论/);
+    assert.match(await rows.nth(3).locator("[data-stage-gap]").innerText(), /还差什么没有登记/);
+    assert.equal(await page.locator("[data-check-method]").count(), 0);
+    if (width >= 1000) assert.equal(await page.locator("[data-stage-table] > [aria-hidden]").evaluate(node => getComputedStyle(node).display), "grid");
     const top = await first.evaluate(node => Math.round(node.getBoundingClientRect().top));
     assert.ok(top < height, `the table starts on the first screen at ${width}x${height} (top ${top})`);
     const everything = await page.locator("main, [aria-label='目标与里程碑的信息']").evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText).join("\n"));
-    assert.doesNotMatch(everything, /推进中|已回看(?!的)/, "the old lifecycle words are not on the page");
+    assert.doesNotMatch(everything, /Asia\/Tashkent|验证阶梯/);
     assert.match(everything, /未归属里程碑的任务[\s\S]*未关闭、未归属[\s\S]*明确不属于里程碑/);
-    assert.doesNotMatch(everything, /阶段(?!计数)/, "里程碑, never 阶段, for the project's milestones");
-    await first.locator("button").click();
-    assert.match(page.url(), new RegExp(`\\?stage=${ids[0]}$`));
+    await overdue.locator("button").press("Enter");
+    assert.equal(new URL(page.url()).searchParams.get("stage"), ids[0]);
     const region = page.getByRole("region", { name: /任务与回看/ });
     await region.waitFor();
+    assert.equal(await region.locator("[data-check-method] p").textContent(), checks[0]);
     const regionText = await region.innerText();
-    for (const part of ["任务", "最新回看", "怎样算到了", checks[0]!, "验证阶梯", "M1 可用工作台"]) assert.ok(regionText.includes(part), part);
-    // The milestones here are made up, so no Task of the work index belongs to them: the detail says the read was partial rather than "none".
-    assert.ok(await region.locator("a[href*='/tasks/']").count() > 0 || /还没有任务|没有读全/.test(regionText), "tasks link to the task page, or the detail says why none is listed");
-    assert.equal(await first.locator("button").getAttribute("aria-expanded"), "true");
+    for (const part of ["任务", "最新回看", "怎样算到了", checks[0]!]) assert.ok(regionText.includes(part), part);
+    assert.ok(await region.locator("a[href*='/tasks/']").count() > 0 || /还没有任务|无法确认全部任务/.test(regionText), "tasks link or the detail says why none is listed");
+    assert.equal(await overdue.locator("button").getAttribute("aria-expanded"), "true");
     const flow = await overflow(page); assert.equal(flow.over <= 0, true); assert.equal(flow.past, 0);
     readings.push({ view: `journey open ${width}x${height}`, scrollOver: flow.over, firstRowTop: top });
     if (shots) await page.screenshot({ path: `${shots}/journey-open-${width}-light.png` });
-    await page.reload(); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); // the token lives in page memory
-    await page.locator("[data-stages] [data-stage-row]").first().waitFor();
-    assert.equal(await page.locator("[data-stages] [data-stage-row] button").first().getAttribute("aria-expanded"), "true", "a reload lands on the same open row");
-    // The page takes no place in the navigation and highlights 今天, from whose table it is opened.
+    await page.reload(); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await region.waitFor();
+    assert.equal(await overdue.locator("button").getAttribute("aria-expanded"), "true", "a reload lands on the same open row");
     if (width >= 1000) {
       const navigation = page.getByRole("complementary", { name: "项目导航" });
-      assert.equal(await navigation.getByRole("link", { name: /目标与/ }).count(), 0, "no navigation entry of its own");
+      assert.equal(await navigation.getByRole("link", { name: /目标与/ }).count(), 0);
       assert.match(await navigation.locator("a[aria-current=page]").first().innerText(), /今天的工作日报/);
     }
     await clean(page);
@@ -127,31 +152,14 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
   // With the fixture's own milestones, an opened row lists its Tasks, each a link to the task page.
   {
     const page = await journey("", 1440, 900);
-    const current = page.locator("[data-stages] [data-stage-row][data-current='true']");
-    await current.locator("button").click();
+    const active = page.locator("[data-stages] [data-stage-row]").filter({ hasText: "首个可用版本" }).first();
+    await active.locator("button").click();
     const region = page.getByRole("region", { name: /任务与回看/ }); await region.waitFor();
     const links = region.locator("a[href*='/tasks/']");
     assert.ok(await links.count() > 0, "the opened milestone lists its Tasks");
     assert.match(await links.first().getAttribute("href") ?? "", new RegExp(`^/p/${projectId}/tasks/[0-9a-f-]+$`));
     await clean(page);
   }
-  // The whole ladder stays on 目标与里程碑: present, absent (nothing drawn) and unreadable (阶梯读不到).
-  const present = await journey("", 1440, 900);
-  assert.equal(await present.locator("[data-ladder]").count(), 1);
-  assert.match(await present.locator('[data-ladder-level="M0.5"]').innerText(), /未登记/, "a level with no status is marked 未登记");
-  await clean(present);
-  const absent = await journey("", 1440, 900, { ladder: "absent" });
-  assert.equal(await absent.locator("[data-ladder], [data-ladder-error]").count(), 0, "no ladder element when the service says it is not available");
-  await clean(absent);
-  const noLadder = await journey("", 1440, 900, { ladder: "error" });
-  assert.equal(await noLadder.locator("[data-ladder-error]").innerText(), "阶梯读不到");
-  await clean(noLadder);
-  // The reviewed ones sit in the folded 已回看的里程碑.
-  const folded = await journey("", 1440, 900);
-  assert.equal(await folded.locator("[data-folded-stages]").count(), 1);
-  assert.equal(await folded.locator("[data-folded-stages]").evaluate(node => (node as HTMLDetailsElement).open), false);
-  await clean(folded);
-
   // Unassigned: one select per row; choosing files the Task with task.stage.set, and the row and the count go once the reread shows it owned.
   const commands: Json[] = []; let filed: string | null = null;
   const withUnassigned = (value: Json) => ({ ...value, items: value.items.filter((item: Json) => item.taskId !== filed) });
