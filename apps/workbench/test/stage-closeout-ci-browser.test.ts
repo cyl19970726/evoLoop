@@ -1,6 +1,6 @@
 // Stage close-out (Task 523938fb). Without a browser: the old milestones block, its address and its API are gone from the code, and no screenshot test writes
-// through an unset path. In the built app (needs EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_CLOSEOUT_SCREENSHOT_DIR keeps the shots): 总览 has no ladder row
-// and no left list of milestones (step 4), 目标与里程碑 has the whole ladder with every sentence, and its left column reads "短名", then "到期日 · 任务 · 状态",
+// through an unset path. In the built app (needs EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_CLOSEOUT_SCREENSHOT_DIR keeps the shots), neither page has a ladder.
+// 目标与里程碑's left column reads "短名", then "到期日 · 任务 · 状态",
 // with a long name cut and the date still inside the column.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -38,7 +38,7 @@ test("no screenshot is written outside its directory variable: every page.screen
   }
 });
 
-test("close-out: the ladder on 目标与里程碑, none on 总览, and the left column", { skip }, async t => {
+test("close-out: no verification ladder on either page, and the milestone rail stays readable", { skip }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { projectId, token } = await import(pathToFileURL(resolve(repo, "scripts/frontend/fixture/common.mjs")).href);
   const { startFixtureServer } = await import(pathToFileURL(resolve(repo, "scripts/frontend/fixture/server.mjs")).href);
@@ -51,16 +51,10 @@ test("close-out: the ladder on 目标与里程碑, none on 总览, and the left 
 
   const name24 = "第二个项目接入试用与对外说明第二轮第三轮第四轮五"; // exactly 24
   assert.equal([...name24].length, 24);
-  const sentence = (key: string) => `${key} 级的状态整句：这一级在路线图状态表里写了足够长的一整句说明，超过三十个字，折叠时一个字也不应该出现。`;
-  // The real roadmap's sentences do not start with a status word: they start with the place, the date or the host.
-  const openings = ["旧机上", "", "10-30 以来", "常驻主机已运行，", "没有人为介入，", "已在生产环境，"];
-  const levels = ["M0", "M0.5", "M1", "M2", "M3", "M4"].map((key, index) => ({ key, name: `级别 ${key}`, status: index === 1 ? null : `${openings[index]}${sentence(key)}`, evidenceStages: [] }));
-
   const open = async (path: string, width: number, height: number, scheme: "light" | "dark") => {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, locale: "zh-CN", timezoneId: "Asia/Tashkent" });
     await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
-    await page.route(`${api}/ladder`, route => route.fulfill({ json: { available: true, source: { commit: "0".repeat(40) }, levels } }));
     // All three stages active; the first has a 24-character short name, the other two are old stages: the second's text starts with "名称：", the third's does not.
     await page.route(`${api}/stages`, async route => {
       const response = await route.fetch(); const value: Json[] = await response.json();
@@ -89,13 +83,9 @@ test("close-out: the ladder on 目标与里程碑, none on 总览, and the left 
     await noOverflow(page);
     if (shots) await page.screenshot({ path: `${shots}/closeout-overview-${width}-${scheme}.png` });
     await page.context().close();
-    // 目标与里程碑: the ladder is a section with every level's full sentence; the level with no status says 未登记.
     const journey = await open("journey", width, height, scheme);
-    const ladder = journey.locator("section[data-ladder]"); await ladder.waitFor({ timeout: 20000 });
-    assert.match(await ladder.locator("h2").innerText(), /^验证阶梯$/);
-    const expanded = await journey.locator("[data-ladder-levels]").innerText();
-    for (const key of ["M0", "M1", "M2", "M3", "M4"]) assert.ok(expanded.includes(sentence(key)), `${key} full sentence`);
-    assert.match(await journey.locator('[data-ladder-level="M0.5"]').innerText(), /未登记/, "the level with no status says 未登记");
+    await journey.locator("[data-stage-row]").first().waitFor({ timeout: 20000 });
+    assert.doesNotMatch(await journey.locator("[data-journey]").innerText(), /验证阶梯|读自路线图/);
     if (width >= 1000) {
       // 目标与里程碑's left column: two lines per milestone, the name alone, then due date, task count and status. The name column is the column.
       const journeyRail = journey.locator('nav[aria-label="目标与里程碑"]'); await journeyRail.locator("[data-stage-label]").first().waitFor({ timeout: 20000 });

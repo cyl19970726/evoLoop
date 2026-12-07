@@ -4,6 +4,7 @@ import type { TaskAttentionFollowUp } from "@evoloop/contracts";
 import { phaseStatus, taskStateStatus } from "../../shared/taskStatus";
 import { observationResultLabel } from "../workflow";
 import { dayNumberOf, plainLine } from "./todayPresentation";
+import { goalDeadlineDate } from "../../shared/goalDeadline";
 
 const reportStatusLabels: Record<string, string> = {
   ...Object.fromEntries(Object.entries({ ...taskStateStatus, ...phaseStatus }).map(([state, presentation]) => [state, presentation.label])),
@@ -72,8 +73,7 @@ export function reviewInitiationSentence(checkMethod: string | null): string | n
 
 export function goalDigest(outcome: string | undefined, todayKey: string) {
   const goal = reportText(outcome);
-  // The Goal record has no due-date field. Accept only an unambiguous date stated as its opening deadline.
-  const due = /^(?:到|截至)\s*(\d{4}-\d{2}-\d{2})(?=[\s，、。])/u.exec(goal)?.[1];
+  const due = goalDeadlineDate(goal);
   const finish = dayNumberOf(due), today = dayNumberOf(todayKey);
   const days = finish !== null && today !== null ? finish - today : null;
   return {

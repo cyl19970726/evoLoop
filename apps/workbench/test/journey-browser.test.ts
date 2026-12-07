@@ -160,7 +160,13 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await main.getByRole("heading", { level: 2, name: "试用反馈" }).waitFor();
   await main.getByText("停止并保留理由 · 当前判断").waitFor();
   assert.match(await main.locator("[data-stage-next]").innerText(), /里程碑已回看/);
-  await main.getByText("修订目标", { exact: true }).click();
+  const openGoal = async () => {
+    for (const name of ["目标全文、约束、授权与范围", "修订目标"]) {
+      const summary = main.getByText(name, { exact: true }).filter({ visible: true }).first();
+      if (!(await summary.evaluate(node => (node.parentElement as HTMLDetailsElement).open))) await summary.click();
+    }
+  };
+  await openGoal();
   const revise = main.getByRole("form", { name: "修订目标" });
   await revise.getByLabel("理由与依据").fill("未提交草稿");
   await rail.getByRole("link", { name: /整理第二季度的对外说明/ }).click();
@@ -168,12 +174,14 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   assert.match(await main.getByRole("region", { name: "这个目标的里程碑" }).innerText(), /对外说明初稿[\s\S]*待接受/);
   await rail.getByRole("link", { name: /试用反馈/ }).click();
   await main.getByRole("heading", { level: 2, name: "试用反馈" }).waitFor();
+  await openGoal();
   assert.equal(await main.getByRole("form", { name: "修订目标" }).getByLabel("理由与依据").inputValue(), "未提交草稿");
   // Leaving for a task and coming back keeps the draft.
   await main.getByRole("link", { name: "汇总试用反馈" }).first().click(); // listed under the milestone and again in its review's evidence
   await page.waitForURL(new RegExp(`/tasks/${taskClosed}`));
   await page.goBack();
   await main.getByRole("heading", { level: 2, name: "试用反馈" }).waitFor();
+  await openGoal();
   assert.equal(await main.getByRole("form", { name: "修订目标" }).getByLabel("理由与依据").inputValue(), "未提交草稿");
 
   // A slow reread keeps the last read on screen and the button busy; meanwhile the latest review is only the one
@@ -200,6 +208,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   assert.match(await tasks.innerText(), /核对首个版本的使用记录/);
   assert.match(await facts.innerText(), /上次读回，当前待核对/);
   await rail.getByRole("link", { name: /试用反馈/ }).click();
+  await openGoal();
   assert.equal(await main.getByRole("form", { name: "修订目标" }).getByLabel("理由与依据").inputValue(), "未提交草稿");
   await main.getByRole("form", { name: "修订目标" }).getByText(/提交暂停/).waitFor();
   assert.equal(await main.getByRole("form", { name: "修订目标" }).getByRole("button", { name: "保存修订" }).isDisabled(), true);
@@ -358,7 +367,8 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await rail.getByRole("link", { name: /整理第二季度的对外说明/ }).click();
   await main.getByRole("heading", { level: 2, name: "整理第二季度的对外说明" }).waitFor();
   const stagesFailed = await main.innerText();
-  assert.match(stagesFailed, /目标 · 第 1 版 · 里程碑无法判断/);
+  assert.match(stagesFailed, /目标 2 项 · 里程碑无法判断/);
+  assert.equal(await main.locator("[data-goal-progress]").count(), 0);
   assert.match(stagesFailed, /里程碑没有读回，无法判断这个目标下有哪些里程碑/);
   assert.doesNotMatch(`${stagesFailed}\n${await rail.innerText()}`, /0 个里程碑|还没有里程碑/);
   assert.match(await facts.innerText(), /里程碑\s*没有读回，无法判断/);

@@ -1,18 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StageProjection, StageProjectionStage } from "@evoloop/contracts/stage-projection";
-import { dueCell, groupTasks, isCurrent, isUnowned, stageLabel, overdueNote, stageName, stageRows, taskCell, unownedLine } from "../src/features/stages/stagesPresentation.ts";
+import { dueCell, groupTasks, isCurrent, isUnowned, stageLabel, overdueNote, stageName, stageRows, unownedLine } from "../src/features/stages/stagesPresentation.ts";
+import { journeyMilestones } from "../src/features/stages/journeyMilestones.ts";
 
 const zero = { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
 const stage = (id: string, extra: Partial<StageProjectionStage> = {}) => ({ id, shortName: null, dueOn: null, inMainTable: true, tasks: zero, ...extra }) as unknown as StageProjectionStage;
 const projection = (stages: StageProjectionStage[], currentStageId: string | null) => ({ stages, currentStageId, today: "2026-12-03", timeZone: "Asia/Tashkent" }) as unknown as StageProjection;
 
-test("the task cell reads in the four forms the service counts allow", () => {
-  assert.equal(taskCell(zero), "还没有任务");
-  assert.equal(taskCell({ ...zero, inProgress: 3, blocked: 1, total: 4 }), "进行 3 · 卡住 1");
-  assert.equal(taskCell({ ...zero, blocked: 2, total: 2 }), "进行 0 · 卡住 2");
-  assert.equal(taskCell({ ...zero, notStarted: 2, closed: 1, total: 3 }), "未开始 2");
-  assert.equal(taskCell({ ...zero, closed: 5, total: 5 }), "已关闭 5");
+test("journey groups the real milestones and describes remaining work from the task counts", () => {
+  const rows = [
+    stage("achieved", { status: "achieved", state: "reviewed", inMainTable: false }),
+    stage("overdue", { status: "overdue_awaiting_review", dueOn: "2026-12-02", tasks: { ...zero, notStarted: 2, closed: 1, total: 3 } }),
+    stage("noWork", { status: "accepted_no_tasks", checkMethod: "可能还需要一份报告" }),
+    stage("completed", { status: "in_progress", dueOn: "2026-12-09", state: "active", latestReview: null, tasks: { ...zero, closed: 5, total: 5 } }),
+    stage("mixed", { status: "in_progress", dueOn: "2026-12-09", tasks: { ...zero, inProgress: 2, blocked: 1, notStarted: 1, total: 4 } }),
+    stage("inconsistent", { status: "review_missing", state: "reviewed", tasks: { ...zero, total: 5 } }),
+  ];
+  const read = (current: string) => journeyMilestones(projection(rows, current), new Map());
+  assert.deepEqual(read("overdue").map(row => [row.stage.id, row.group, row.gap, row.taskCount]), [
+    ["mixed", "working", "4 项任务未关闭（2 项在做、1 项受阻、1 项未开始）", "0 / 4"],
+    ["overdue", "review", "2 项任务未关闭（2 项未开始）", "1 / 3"],
+    ["completed", "review", "任务都做完了，等回看结论", "5 / 5"],
+    ["noWork", "other", "还差什么没有登记", "0 / 0"],
+    ["inconsistent", "other", "还差什么没有登记", "未登记"],
+    ["achieved", "achieved", "—", "0 / 0"],
+  ]);
+  assert.equal(read("overdue")[1]?.status, "过期 1 天，等你回看");
+  assert.equal(read("overdue").some(row => row.current), false);
+  assert.equal(read("completed").some(row => row.current), false);
+  assert.equal(read("mixed")[0]?.current, true);
 });
 test("the due date is MM-DD with the whole date as its title, 未定 when none", () => {
   assert.deepEqual(dueCell("2026-12-02"), { text: "12-02", title: "2026-12-02" });

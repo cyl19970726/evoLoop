@@ -18,11 +18,6 @@ export function useStageProjection(projectId: string, enabled = true) {
     return value;
   }, { enabled });
 }
-/** The verification ladder (M0 …). Its own query, so an unreadable ladder never hides the stages. */
-export function useLadder(projectId: string, enabled = true) {
-  return useProjectQuery(projectId, [key, "ladder"], signal => api().ladder(projectId, signal), { enabled, retry: false });
-}
-
 /**
  * The status word to show for a stage on pages that list stages by their own record (目标与里程碑's side list, the chosen stage's facts): the service's `statusLabel`
  * from the stage projection, so one stage never carries two different words. A stage the projection does not list reads 状态未读到 (never an old lifecycle word).
