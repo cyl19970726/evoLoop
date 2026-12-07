@@ -51,7 +51,7 @@ const reviewDeclarations = [
   new RegExp(String.raw`^${reviewActor}\s*(?:负责|牵头)\s*(?:发起|启动)\s*${currentReview}$`, "u"),
   new RegExp(String.raw`^${reviewActor}\s*是\s*${currentReview}的发起人$`, "u"),
 ];
-const uncertainReviewActor = /上次|上轮|此前|之前|历史|原定|如果|若|可能|可以|暂定|待定|待确认|未登记|拟由|建议|计划|或|不由|不负责|无需|[不未]$/u;
+const uncertainReviewActor = /上次|上轮|此前|之前|历史|原定|如果|若|可能|可以|暂定|待(?:定|确认|登记|指定)|未(?:登记|确定|指定)|谁|何人|哪[位个]|拟由|建议|计划|或|不由|不负责|无需|[不未]$/u;
 
 /** Quote a standalone current initiation declaration. Other review roles do not appoint an initiator. */
 export function reviewInitiationSentence(checkMethod: string | null): string | null {
@@ -64,7 +64,7 @@ export function reviewInitiationSentence(checkMethod: string | null): string | n
     if (/^(?:样本|算到了|算没到|历史记录|上[次轮]回看记录)\s*[:：]/u.test(sentence)) break;
     const clause = sentence.replace(/[。；;.]$/u, "").trimEnd();
     const actor = reviewDeclarations.map(pattern => pattern.exec(clause)?.[1]?.trim()).find(Boolean);
-    if (!actor || uncertainReviewActor.test(actor) || reportText(sentence) !== sentence) continue;
+    if (!actor || uncertainReviewActor.test(actor) || reportSourceText(sentence) !== sentence) continue;
     if (!declarations.has(actor)) declarations.set(actor, sentence);
   }
   return declarations.size === 1 ? declarations.values().next().value ?? null : null;
