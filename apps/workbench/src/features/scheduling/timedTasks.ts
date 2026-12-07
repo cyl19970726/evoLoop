@@ -6,10 +6,8 @@ import { withReturn } from "../../shared/returnLink";
 import { readerZone } from "../../shared/zonedTime";
 import { scheduleTime } from "./presentation";
 
-/** The address of one timed Task on 日程 (`/schedules?timing=<首个 Task>`), which a link back from its task leads to. */
-export function timingHref(projectId: string, rootTaskId: string): string {
-  return `/p/${projectId}/schedules?${new URLSearchParams({ timing: rootTaskId })}`;
-}
+import { timingHref } from "../../shared/scheduleSource";
+export { timingHref } from "../../shared/scheduleSource";
 
 /** The timed Task an address on 日程 names, or null (another page, or none named). */
 export function timingFromPath(path: string, projectId: string): string | null {

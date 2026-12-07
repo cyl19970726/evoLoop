@@ -188,6 +188,7 @@ test("ordinary Task row, right-column facts and the full task use current QA res
   // The full task: open it, unfold 当前工作与安排 and read the 完成边界 line (1440x900), then the same after the PR is merged and when it cannot be read.
   await facts.getByRole("link", { name: "打开任务" }).click();
   await page.getByRole("heading", { level: 1, name: title }).waitFor();
+  await page.locator("[data-task-diagnostics] > summary").click();
   const fold = page.locator(`[data-task-page="${taskId}"] details#task-timing`);
   await fold.locator(":scope > summary").click();
   const boundary = fold.locator("[data-completion-boundary]");
@@ -199,6 +200,7 @@ test("ordinary Task row, right-column facts and the full task use current QA res
   completionState.met = true;
   await page.reload(); await page.getByLabel("访问令牌").fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click();
   await page.getByRole("heading", { level: 1, name: title }).waitFor();
+  await page.locator("[data-task-diagnostics] > summary").click();
   await page.locator(`[data-task-page="${taskId}"] details#task-timing > summary`).click();
   const met = page.locator(`[data-task-page="${taskId}"] [data-completion-boundary]`);
   await met.waitFor();
