@@ -174,7 +174,7 @@ export async function materialHandoff(client: ApiClient, projectId: string, runI
   return { protocol: handoff.protocol, projectId, runId, inputHash: expectedHash,
     taskId: handoff.taskId, taskRevisionId: handoff.taskRevisionId, basisSetId: handoff.basisSetId,
     title: revision.title, introduction: introduction.text, introductionTruncated: introduction.truncated,
-    acceptance: revision.acceptance, boundarySections, boundarySectionsTotal: fullBoundarySections.length,
+    acceptance: revision.acceptance, method: typeof revision.method === "string" ? revision.method : null, boundarySections, boundarySectionsTotal: fullBoundarySections.length,
     boundarySectionsTruncated, contentBytes: Buffer.byteLength(content, "utf8"),
     contentComplete: fullIntroduction === content.trim(),
     fullContentCommand: primary.bodyCommand, change: {kind:handoff.kind,reason:handoff.reason,

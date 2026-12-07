@@ -1,4 +1,4 @@
-import { hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
+import { NEW_TASK_METHOD, hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
 import type {
   AppliedResult,
   BasisSet,
@@ -60,6 +60,8 @@ export interface WorkflowContext {
   nextId(): string;
   /** The repository read behind the `merged` completion boundary; absent: that boundary cannot be verified, so a Task that declares it cannot close. */
   mergeFacts?: MergeFactReader;
+  /** Reads method skills and names who looks at a closed result; absent: closing asks nobody. */
+  taskMethods?: { describe(name: string): Promise<import("@evoloop/contracts").TaskMethodInfo | null>; resultReviewer?(projectId: string): string | null };
 }
 const found = <T>(value: T | null, kind: string): T => {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} not found`);
@@ -95,6 +97,24 @@ const result = (
   },
   effects: [{ kind: "workflow", entityId, version: objectVersion ?? 1 }],
 });
+
+/**
+ * A closed Task whose method is new or still on trial asks the configured identity to look at the result once (待我决定). An approved
+ * method, a Task with no method, and a closer who is that identity ask nobody. The answer is evidence for the next review of the method.
+ */
+async function askToLookAtResult(tx: Transaction, task: Task, method: string | null, actorId: string, now: string, nextId: () => string,
+  taskMethods: WorkflowContext["taskMethods"]): Promise<void> {
+  const reviewer = method ? taskMethods?.resultReviewer?.(task.projectId) : null;
+  if (!method || !reviewer || reviewer === actorId || !tx.decisionRequests) return;
+  const info = method === NEW_TASK_METHOD ? null : await taskMethods!.describe(method);
+  if (info?.maturity === "approved") return;
+  const how = method === NEW_TASK_METHOD ? "这类事以前没做过，没有现成方法" : `按试行中的方法「${info?.title ?? method}」做的`;
+  await tx.decisionRequests.insertDecisionRequest({ projectId: task.projectId, id: nextId(), requestedBy: actorId, requestedFrom: reviewer, taskId: task.id,
+    subject: `看一眼结果：${task.title}`.slice(0, 240),
+    question: `这项任务已验收并关闭。${how}，请你像平时使用那样看一眼结果：它做成了任务目的里的那件事吗？不是的话，在理由里写哪里不对，这会写进这一类事的方法。`,
+    options: ["是我要的", "不是我要的"], state: "open", answer: null, answerReason: null, answeredBy: null, answeredAt: null, withdrawnReason: null,
+    version: 1, createdAt: now, updatedAt: now });
+}
 
 async function newTaskRevision(
   tx: Transaction,
@@ -194,6 +214,7 @@ export async function applyWorkflow({
   now,
   nextId,
   mergeFacts,
+  taskMethods,
 }: WorkflowContext): Promise<WorkflowOutcome> {
   const actorId = principal.actorId;
   switch (c.type) {
@@ -626,6 +647,7 @@ export async function applyWorkflow({
         taskRevisionId: revision.id, ...closureEvidence, acceptanceResult: "met",
         acceptanceEvidence: c.acceptanceEvidence, reason: c.reason, actorId, createdAt: now };
       await tx.insertTaskClosure(closure);
+      await askToLookAtResult(tx, task, revision.method ?? null, actorId, now, nextId, taskMethods);
       return result(c.operationId, task.id, revision.id, revision.version);
     }
   }

@@ -184,6 +184,8 @@ export async function buildServer(options: {
     cwdReady:boolean;materialCli:{actorId:string;command:string;ready:boolean;exact?:boolean;writer?:boolean}|null;roleActorId:string|null;
     roleActorState?:import("@evoloop/contracts/session-preparation").RoleActorState;roleActorConfiguredId?:string|null;
     skills:Array<{path:string;commit:string;contentHash:string;readSubcommand:string}>}>;
+  /** The method skills a Task may name, read at the service's current source commit. */
+  taskMethods?: () => Promise<Array<import("@evoloop/contracts").TaskMethodInfo & { path: string; commit: string; contentHash: string }>>;
   readRoleSkill?: (projectId:string,roleId:string,name:string,commit:string,hash:string) =>
     Promise<{path:string;commit:string;contentHash:string;body:string;
       references:Array<{path:string;commit:string;contentHash:string;readSubcommand:string}>}|null>;
@@ -581,6 +583,14 @@ export async function buildServer(options: {
     const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid()}).parse(request.params);
     if(!options.roleRuntimeView)throw new DomainError("CAPABILITY_UNAVAILABLE","Role runtime view is unavailable");
     return options.roleRuntimeView(who(request.principal),p.projectId,p.roleId.toLowerCase());
+  });
+  app.get("/api/projects/:projectId/task-methods", async request => {
+    const p=z.strictObject({projectId:z.uuid()}).parse(request.params);
+    if(!isProjectMember(who(request.principal),p.projectId))throw new DomainError("FORBIDDEN","Project membership is required");
+    let items;
+    try {items=await options.taskMethods?.()??[];}
+    catch {throw new DomainError("FIXED_SOURCE_UNAVAILABLE","Method skills could not be read from the service source");}
+    return {items};
   });
   app.get("/api/projects/:projectId/roles/:roleId/skills/:name", async request => {
     const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid(),name:z.string().regex(/^[A-Za-z0-9_-]+$/)}).parse(request.params);

@@ -1,3 +1,4 @@
+import { taskMethodLines, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { readLeaderWorkTasks } from "@evoloop/adapter-postgres/work-index";
@@ -58,7 +59,21 @@ export class AcceptanceRelayService {
     capabilities(input: { projectId: string; session: RuntimeSessionRecord; senderActorId: string; receiverActorId: string }): Promise<string[]>;
     /** The business CLI identity this Session signs as: who an arrangement would name as recipient. Null when none is bound. */
     boundRecipient?(projectId: string, session: RuntimeSessionRecord): Promise<string | null>;
+    /** The Task revision's method as a handoff states it; absent: acceptance handoffs say nothing about methods. */
+    taskMethodForHandoff?(name: string | null | undefined): Promise<TaskMethodForHandoff | null>;
   }) {}
+
+  /** What the acceptor is told about the Task's method: the same fixed skill the executor was given, read through the acceptor's own Role. */
+  private async methodGuidance(projectId: string, taskId: string, taskRevisionId: string, roleId: string | null): Promise<{ name: string; guidance: string } | null> {
+    if (!this.deps.taskMethodForHandoff) return null;
+    const name = (await this.deps.pool.query(`SELECT method FROM task_revision WHERE project_id=$1 AND task_id=$2 AND revision_id=$3`,
+      [projectId, taskId, taskRevisionId])).rows[0]?.method as string | null | undefined;
+    const method = await this.deps.taskMethodForHandoff(name);
+    if (!name || !method) return null;
+    const read = method.state === "skill" && roleId && /^[0-9a-f-]{36}$/i.test(roleId)
+      ? `读这份方法的固定版本：get '/api/projects/${projectId}/roles/${roleId}/skills/${method.method.name}?commit=${method.method.commit}&hash=${method.method.contentHash}'` : null;
+    return { name, guidance: taskMethodLines(method, "acceptor", read) };
+  }
 
   async arrange(principal: Principal, input: AcceptanceArrangeInput): Promise<AcceptanceRelayRecord> {
     if (!hasDecisionAuthority(principal, input.projectId, "task"))
@@ -273,10 +288,12 @@ export class AcceptanceRelayService {
         othersObserved = true; last = mine ? "notUsed" : null;
       }
       const convention = task.acceptanceConvention ?? null;
+      const method = await this.methodGuidance(projectId, task.taskId, delivery.taskRevisionId, null).catch(() => null);
       items.push({ projectId, taskId: task.taskId, title: task.title, taskKind: task.taskKind, taskState: task.taskState,
         deliveryId: delivery.deliveryId, taskRevisionId: delivery.taskRevisionId, useRequired: delivery.useRequired,
         acceptanceTarget: convention?.acceptanceTarget ?? null, acceptancePrecondition: convention?.acceptancePrecondition ?? null,
-        readiness: convention?.readiness ?? "ready", last, othersObserved });
+        readiness: convention?.readiness ?? "ready", last, othersObserved,
+        ...(method ? { method: method.name, methodGuidance: method.guidance } : {}) });
     }
     return { items, complete, tasksRead: tasks.length };
   }
@@ -629,7 +646,8 @@ export class AcceptanceRelayService {
     const command = {type:"session.message.post" as const,projectId:item.projectId,operationId:item.messageOperationId,
       messageId:item.messageId,target:{kind:"owned" as const,sessionId:item.sessionId},
       context:{taskId:item.taskId,taskRevisionId:item.taskRevisionId},
-      content:messageContent(item)};
+      content:messageContent(item)+await this.methodGuidance(item.projectId,item.taskId,item.taskRevisionId,item.roleId)
+        .then(value=>value?`\n这一类事的方法：${value.guidance}`:"",()=>"")};
     let operation = await this.deps.workflow.getOperation(sender,item.projectId,item.messageOperationId);
     if (!operation) {
       try { await this.deps.workflow.execute(sender,command); } catch { /* Preserve the original ID until journal readback. */ }
