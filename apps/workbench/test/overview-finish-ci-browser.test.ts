@@ -68,6 +68,7 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
 
   const empty = await open(1440, 900, { briefs: [] });
   await empty.page.locator("[data-today-rail]").getByText("这个项目还没有简报。").waitFor();
+  await empty.page.locator("[data-overview-latest-review]").waitFor({ timeout: 15000 });
   assert.equal(await empty.page.locator("[data-overview-latest-review]").count(), 1);
   await empty.context.close();
 
