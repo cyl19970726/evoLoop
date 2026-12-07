@@ -22,7 +22,7 @@ export function briefWorkBoard(board: WorkBoardSnapshot): Record<string, unknown
       now: s.current ? { kind: s.current.kind, task: s.current.taskId ? short(s.current.taskId) : null, title: cut(s.current.taskTitle, 40), mins: s.current.elapsedSeconds === null ? null : Math.round(s.current.elapsedSeconds / 60) } : null,
       queue: s.queue.slice(0, queueItems).map(q => ({ task: short(q.taskId), title: cut(q.taskTitle, 40), pos: q.position, state: q.state === "queued" ? undefined : q.state, by: cut(q.source, 20), waitMins: Math.round(q.waitedSeconds / 60) })),
       more: s.queue.length > queueItems ? s.queue.length - queueItems : undefined,
-      msgs: s.queuedMessages || undefined,
+      msgs: s.queuedMessages || undefined, overdueMessage: s.overdueMessage,
       gate: s.health.recoveryGate === "open" ? undefined : s.health.recoveryGate, held: s.health.providerHeld || undefined,
       // Not dispatchable: the reasons are the point, so they are kept whole enough to act on.
       unusable: s.usable === false ? (s.unusable ?? []).map(r => ({ code: r.code, reason: cut(r.reason, 90) })) : undefined,

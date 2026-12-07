@@ -57,6 +57,15 @@ const manualStopPreflight = (r: QueryResultRow): SessionMessageManualStopPreflig
   preStopEvidenceJson:r.pre_stop_evidence_json,preStopEvidenceHash:r.pre_stop_evidence_hash,
   captureFileRef:r.capture_file_ref,captureFileHash:r.capture_file_hash,capturedAt:iso(r.captured_at),
 });
+// Use the same line priority for a candidate and for the earlier messages that could hold it back.
+function hasSessionLinePriority(message: "m" | "older"): string {
+  return `(NOT EXISTS (SELECT 1 FROM session_line_entry e
+      WHERE e.project_id=${message}.project_id AND e.session_id=${message}.session_id
+        AND e.state IN ('queued','starting') AND e.appended_at<${message}.created_at)
+    OR EXISTS (SELECT 1 FROM session_line_entry own
+      WHERE own.project_id=${message}.project_id AND own.session_id=${message}.session_id AND own.message_id=${message}.message_id))`;
+}
+
 const SELECT_MESSAGE = `SELECT m.*, rr.actor_id AS receipt_actor_id,rr.evidence AS receipt_evidence,
   rr.recorded_at AS receipt_recorded_at FROM session_message m LEFT JOIN LATERAL (
     SELECT actor_id,evidence,recorded_at FROM session_message_read_receipt
@@ -158,9 +167,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
       -- A message a Run stop superseded waits for its sender (cancel or confirm); it is not delivered and does not hold the line.
       AND (m.superseded_at IS NULL OR m.superseded_confirmed_at IS NOT NULL OR m.state<>'queued')
       -- Fair with the Session line: a line entry appended before this message goes first (its own confirmation request is exempt).
-      AND (m.state<>'queued' OR EXISTS(SELECT 1 FROM session_line_entry own WHERE own.project_id=m.project_id AND own.message_id=m.message_id)
-        OR NOT EXISTS(SELECT 1 FROM session_line_entry e WHERE e.project_id=m.project_id AND e.session_id=m.session_id
-          AND e.state IN ('queued','starting') AND e.appended_at<m.created_at))
+      AND (m.state<>'queued' OR ${hasSessionLinePriority("m")})
       AND (m.state<>'queued' OR (NOT EXISTS(SELECT 1 FROM session_message_processing busy
           WHERE busy.project_id=m.project_id AND busy.session_id=m.session_id AND busy.state IN ('dispatching','running','unknown'))
         AND NOT EXISTS(SELECT 1 FROM session_message older WHERE older.project_id=m.project_id
@@ -171,6 +178,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
           AND (older.blocked_reason IS NULL OR (older.blocked_reason NOT LIKE 'MESSAGE_GRANT_MISSING:%'
             AND older.blocked_reason NOT LIKE 'PUBLICATION_PENDING:%' AND older.blocked_reason NOT LIKE 'ACCEPTANCE_RELAY_BLOCKED:%'))
           AND (older.superseded_at IS NULL OR older.superseded_confirmed_at IS NOT NULL)
+          AND ${hasSessionLinePriority("older")}
           AND (older.created_at,older.message_id)<(m.created_at,m.message_id))))
       ORDER BY CASE WHEN m.state IN ('processing','unknown') THEN 0 ELSE 1 END,
         CASE WHEN m.blocked_reason IS NULL THEN 0 ELSE 1 END,m.created_at,m.message_id LIMIT $2 OFFSET $3`,[this.projectId,limit,offset]);

@@ -75,6 +75,7 @@ export function nodeInfoOf(projectId: string, node: NodeId, board: WorkBoardSnap
     if (!s) return { title: "Session", lines, targets, notes: [`${NODE_UNAVAILABLE}调度板快照里没有这个 Session（它可能已关闭或不在这个项目里），打不开它的对话。`] };
     targets.push({ label: "打开 Session", href: sessionHref(projectId, `owned:${id}`) });
     lines.push(`${s.roleTitle ?? s.roleId}；状态 ${s.state}；排队消息 ${s.queuedMessages} 条`);
+    if (s.overdueMessage) lines.push(`最早的待发消息自 ${new Date(s.overdueMessage.queuedAt).toLocaleString("zh-CN")} 起排队。`);
     if (s.current?.taskId) targets.push({ label: `打开正在做的任务${s.current.taskTitle ? `《${s.current.taskTitle}》` : ""}`, href: href(projectId, "task", s.current.taskId) });
     else if (s.current) notes.push(`${NODE_UNAVAILABLE}正在做的是一条${s.current.kind === "message" ? "消息" : "即时输入"}的一轮，没有对应的任务，打不开任务页；它的内容在这个 Session 的对话里。`);
     else notes.push("现在没有正在做的事，没有可打开的当前任务。");

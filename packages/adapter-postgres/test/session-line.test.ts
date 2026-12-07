@@ -431,6 +431,36 @@ const busyRun = async () => {
   await apply({ type: "runtime.run.reserve", projectId: p, operationId: randomUUID(), runId, taskId: busy, sessionId: session, expectedVersion: (await task(busy)).version, input: "busy" });
   return runId;
 };
+test("the work board identifies the oldest overdue message only while its Session is idle and ready", async () => {
+  await cleanLine();
+  const { readWorkBoard } = await import("../src/work-board.ts");
+  const boardSession = async () => (await readWorkBoard(pool, p)).sessions.find(s => s.sessionId === session)!;
+  const post = async (minutesAgo: number) => {
+    const messageId = randomUUID();
+    const { rows } = await pool.query(`INSERT INTO session_message
+      (project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+      VALUES ($1,$2,$3,'owned',$4,'lead','waiting','queued',1,now()-make_interval(mins => $5),now())
+      RETURNING created_at`, [p, messageId, randomUUID(), session, minutesAgo]);
+    return { messageId, queuedAt: rows[0].created_at.toISOString() };
+  };
+  const runId = await busyRun();
+  await post(29);
+  const oldest = await post(31);
+  assert.deepEqual((await boardSession()).overdueMessage, oldest, "a reserved Run has no active Turn yet");
+  await runtime.beginDispatch(p, runId);
+  const run = (await uow.read(p, r => r.getRuntimeRun(runId)))!;
+  await runtime.bindTurn(p, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: run.operationId });
+  assert.equal((await boardSession()).overdueMessage, undefined, "active work accounts for the wait");
+  await runtime.recordTurn(p, runId, `turn-${runId}`, "completed", "done", { completedAtUtc: deps.clock.now() });
+  const idle = await boardSession();
+  assert.equal(idle.queuedMessages, 2);
+  assert.deepEqual(idle.overdueMessage, oldest);
+  await apply({ type: "session.message.cancel", projectId: p, operationId: randomUUID(), messageId: oldest.messageId,
+    expectedVersion: 1, reason: "withdraw oldest message" });
+  assert.equal((await boardSession()).overdueMessage, undefined, "the remaining message is younger than 30 minutes");
+  await cleanLine();
+});
+
 const runsOf = (taskId: string) => uow.read(p, r => r.listRuntimeRuns(taskId));
 
 test("review 1: a refusal that only meant wait is retried under fresh ids and the entry starts", async () => {

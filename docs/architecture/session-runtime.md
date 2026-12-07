@@ -69,6 +69,8 @@ stateDiagram-v2
 
 每个常驻业务 Session 可有一条**队伍**（`session_line`、`session_line_entry`，迁移 087），按 Leader 派发的先后顺序，做完一个再接下一个。它是新的小机制，现有的批量常驻队列（027）原样不动。
 
+消息和队伍项按到达顺序共用会话。队伍项进入排队或启动阶段后，随后到达的普通消息等它先走。这些等待中的消息不会挡住该项的确认消息。可以派发的消息之间仍按原顺序处理。
+
 - **项的状态**：排队中、挂起、启动中、已开始、已撤下。进行中的三种状态在 `(project_id, task_id)` 上有部分唯一索引，同一个 Task 不能同时排在两处；已开始的项不占索引，返工可以再排。
 - **命令**（都要 `management` 类别）：`line.append` 追加到队尾；`line.move` 只前移或后移一步，不提交整列顺序；`line.remove` 撤下；`line.resume` 把挂起的项放回排队。`line.begin`、`line.advance`、`line.started`、`line.suspend`、`line.withdrawReturned` 记录队伍调度程序的每一步。
 - **控制者不排进自己的 Session**：追加前按队伍确认消息接收者的同一套解析取 Session 的业务身份（Session 自己的 `runtime.materialCli` 精确条目优先，Role 级只在唯一 Session 时使用），与队伍控制者比较；相等时拒绝为 `SELF_SESSION_LINE_FORBIDDEN`，说明“自己的 Task 直接执行，不经队伍”，且不写队伍、分派、确认消息、assignment 或 Run。**不能把 `runtime_session.actor_id`（创建者）当成业务身份**：同一个身份可以创建别人的正常开发 Session，Leader 自己的 Session 也可能由 `target-owner` 创建。定时直派使用同一业务身份判据，遇到这样的候选 Session 不追加，按现有规则退回 Leader，分发记录写 `NOT_AVAILABLE:CONTROLLER_SESSION`。

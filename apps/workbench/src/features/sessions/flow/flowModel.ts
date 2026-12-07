@@ -1,7 +1,7 @@
 // The model of 统筹安排 › 动态 (DEC-045 F1). Pure: scheduling events and the board snapshot in, what the canvas and the list show out.
 // The canvas never invents a state: what the data does not say is "未知" or "读不到", and a count is the count of the data it was
 // given. Colours are tones (a token each, never green); every tone has a glyph and words beside it.
-import type { SchedEvent, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
+import { IDLE_MESSAGE_WAIT_MINUTES, type SchedEvent, type WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 
 export type FlowGroup = "message" | "notice" | "task" | "accept" | "system";
 export type FlowTone = "accent" | "warning" | "danger" | "brand" | "neutral";
@@ -114,10 +114,13 @@ export function stationCounts(board: WorkBoardSnapshot, closedInWindow: number |
 }
 
 /** Where the board is stuck, from the snapshot alone: held line entries, a closed recovery gate, a held provider, blocked packets. */
+export const overdueMessageLabel = `消息已等待超过 ${IDLE_MESSAGE_WAIT_MINUTES} 分钟`;
+
 export function stuckSpots(board: WorkBoardSnapshot): Array<{ node: NodeId; text: string }> {
   const spots: Array<{ node: NodeId; text: string }> = [];
   for (const s of board.sessions) {
     if (s.health.recoveryGate !== "open") spots.push({ node: `session:${s.sessionId}`, text: `${s.roleTitle ?? s.roleId}：恢复门 ${s.health.recoveryGate}` });
+    if (s.overdueMessage) spots.push({ node: `session:${s.sessionId}`, text: `${s.roleTitle ?? s.roleId}：${overdueMessageLabel}` });
     if (s.health.providerHeld) spots.push({ node: `session:${s.sessionId}`, text: `${s.roleTitle ?? s.roleId}：模型服务暂停` });
     for (const q of s.queue) if (q.state === "held") spots.push({ node: `session:${s.sessionId}`, text: `${q.taskTitle ?? q.taskId}：队伍项挂起${q.holdCode ? `（${q.holdCode}）` : ""}` });
   }
