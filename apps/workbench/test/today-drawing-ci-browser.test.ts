@@ -35,7 +35,13 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const needsReview = into(10, "负责人每日评估");
   const noReviewer = into(11, "新模型评估");
   const reviewMethod = "谁查：需求会话核对证据。本次回看由需求会话发起。项目负责人收到证据后判断是否达标。样本：每日评估文档。";
-  const equivalentReviews = ["需求会话负责发起本次回看", "需求会话是本次回看的发起人"];
+  const statusMethod = "本次回看由需求会话发起。记录状态：overdue_awaiting_review。";
+  const statusReview = "本次回看由需求会话发起。记录状态：已到期待回看。";
+  const reviewExamples = ["需求会话负责发起本次回看", "需求会话是本次回看的发起人"].map(sentence => {
+    const method = reviewMethod.replace("本次回看由需求会话发起", sentence);
+    return { method, readable: method };
+  });
+  reviewExamples.unshift({ method: statusMethod, readable: statusReview });
   const historicalMethod = "上次回看，需求会话核对了每日评估样本。\n本次回看的安排尚未登记。";
 
   const dated = "2026-12-10";
@@ -134,7 +140,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.match(await report.locator(`[data-daily-task="${taskWait.taskId}"]`).innerText(), /后续负责[\s\S]*已交付，等 分工组按约回看/);
     assert.match(await report.locator(`[data-daily-task="${timeWait.taskId}"]`).innerText(), /到时再看[\s\S]*已交付，.*再看/);
     assert.match(await report.locator("[data-today-block=fyi]").innerText(), /发布准备工作结束/);
-    assert.doesNotMatch(await report.innerText(), /stage_overdue|[0-9a-f]{8}-[0-9a-f]{4}-|结果是否有效/);
+    assert.doesNotMatch(await report.innerText(), /stage_overdue|overdue_awaiting_review|[0-9a-f]{8}-[0-9a-f]{4}-|结果是否有效/);
     assert.equal(await report.locator("textarea, form").count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
     assert.ok((await decision.boundingBox())!.y < height - 64, "the decision starts on the first screen");
@@ -145,23 +151,22 @@ test("daily report shows current decisions, milestones and real waiting parties 
     }
     await page.context().close();
 
-    for (const [index, sentence] of equivalentReviews.entries()) {
-      const method = reviewMethod.replace("本次回看由需求会话发起", sentence);
+    for (const [index, { method, readable }] of reviewExamples.entries()) {
       const equivalent = await open(width, height, "calm", "overview", method, null);
       const equivalentCard = equivalent.locator(`[data-daily-milestone="${needsReview.stageId}"]`);
       const missingCard = equivalent.locator(`[data-daily-milestone="${noReviewer.stageId}"]`);
       await equivalent.getByText("今天没有要你决定的事。", { exact: true }).waitFor();
-      assert.equal(await equivalentCard.locator("[data-daily-review-notes]").textContent(), method);
-      assert.doesNotMatch(await equivalentCard.innerText(), /轮到|未登记/);
+      assert.equal(await equivalentCard.locator("[data-daily-review-notes]").textContent(), readable);
+      assert.doesNotMatch(await equivalentCard.innerText(), /轮到|未登记|overdue_awaiting_review/);
       assert.match(await missingCard.innerText(), /做完，等回看[\s\S]*回看安排未登记/);
       assert.doesNotMatch(await missingCard.innerText(), /轮到/);
       assert.equal(await equivalent.locator("[data-daily-decision]").count(), 0);
-      if (shots) await equivalent.screenshot({ path: `${shots}/equivalent-${index}-${width}-first.png` });
+      if (shots) await equivalent.screenshot({ path: `${shots}/review-${index}-${width}-first.png` });
       await equivalentCard.getByRole("link", { name: needsReview.shortName }).click();
-      const source = equivalent.getByRole("region", { name: /任务与回看/ }).getByText(new RegExp(sentence));
+      const source = equivalent.getByRole("region", { name: /任务与回看/ }).getByText(method, { exact: true });
       assert.equal(await source.textContent(), method);
       assert.equal(new URL(equivalent.url()).searchParams.get("stage"), needsReview.stageId);
-      if (shots) await equivalent.screenshot({ path: `${shots}/equivalent-${index}-${width}-source.png` });
+      if (shots) await equivalent.screenshot({ path: `${shots}/review-${index}-${width}-source.png` });
       await equivalent.context().close();
     }
   }

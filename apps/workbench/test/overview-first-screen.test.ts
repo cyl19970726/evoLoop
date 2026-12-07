@@ -2,6 +2,7 @@
 // words, and which document is the latest 复盘. The kinds of 等你处理的 and the briefs are in today-presentation.test.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { stageStatusLabel } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { daysSince, feedbackCandidates, latestFeedbackAt, latestReview, longestStall, organisationText, outcomeWho, stalledTasks } from "../src/features/overview/overviewFirstScreen.ts";
 
@@ -70,4 +71,12 @@ test("daily report source text retains review wording and line breaks while omit
   assert.equal(reportSourceText(method), method);
   assert.equal(reportSourceText(`${method}\n${"a".repeat(64)} stage_overdue 70000001-0000-4000-8000-000000000001`), method);
   assert.equal(reportSourceText(null), "");
+});
+
+test("daily report presents each milestone status and existing work status in reader-facing words", () => {
+  for (const [state, label] of Object.entries(stageStatusLabel)) {
+    assert.equal(reportSourceText(`记录状态：${state}。`), `记录状态：${label}。`, state);
+  }
+  assert.equal(reportSourceText("记录阶段：awaiting_prerequisite。\n验收者已签 used。"), "记录阶段：等前置。\n验收者已签 已使用。");
+  assert.equal(reportSourceText("already 标记未动；CheckState 状态待核对。"), "already 标记未动；CheckState 状态待核对。");
 });

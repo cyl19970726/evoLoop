@@ -1,17 +1,28 @@
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import type { StageProjectionStage } from "@evoloop/contracts/stage-projection";
+import { stageStatusLabel, type StageProjectionStage } from "@evoloop/contracts/stage-projection";
 import type { TaskAttentionFollowUp } from "@evoloop/contracts";
+import { phaseStatus, taskStateStatus } from "../../shared/taskStatus";
+import { observationResultLabel } from "../workflow/observationPresentation";
 import { dayNumberOf, plainLine } from "./todayPresentation";
+
+const reportStatusLabels: Record<string, string> = {
+  ...Object.fromEntries(Object.entries({ ...taskStateStatus, ...phaseStatus }).map(([state, presentation]) => [state, presentation.label])),
+  ...stageStatusLabel,
+  used: observationResultLabel.used,
+  notUsed: observationResultLabel.notUsed,
+};
+const reportStatusPattern = new RegExp(`\\b(?:${Object.keys(reportStatusLabels).join("|")})\\b`, "gu");
 
 export const isOpenWork = (item: LeaderWorkTask) => item.taskState === "todo" || item.taskState === "in_progress";
 
-/** Keep source wording and line breaks, omitting internal references from the daily report. */
+/** Keep source wording and line breaks, presenting documented status values in reader-facing words. */
 export function reportSourceText(value: string | null | undefined): string {
   return (value ?? "")
     .replace(/https?:\/\/[^\s。，；）]+/gu, "")
     .replace(/(?:\b(?:task|document|delivery|run):)?\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu, "")
     .replace(/\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|\b\d{40,64}\b/giu, "")
-    .replace(/\b(?:stage_overdue|activity_without_progress|observation_gap|awaiting_[a-z_]+|in_progress|notUsed|used|todo)\b/gu, "")
+    .replace(reportStatusPattern, state => reportStatusLabels[state]!)
+    .replace(/\b(?:stage_overdue|activity_without_progress|observation_gap|awaiting_[a-z_]+)\b/gu, "")
     .trim();
 }
 
