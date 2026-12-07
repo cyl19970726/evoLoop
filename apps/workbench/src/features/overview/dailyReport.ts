@@ -44,6 +44,32 @@ export function reportText(value: string | null | undefined): string {
   return reportSourceText(plainLine(value ?? "")).replace(/\x60/gu, "").replace(/\s+/gu, " ").trim();
 }
 
+const currentReview = "(?:本次|此次|本轮)回看";
+const reviewActor = String.raw`([\p{L}\p{N}][\p{L}\p{N} ·\p{Pd}]{0,39}?)`;
+const reviewDeclarations = [
+  new RegExp(String.raw`^${currentReview}[，,]?\s*由\s*${reviewActor}\s*(?:负责|牵头)?\s*(?:发起|启动)$`, "u"),
+  new RegExp(String.raw`^${reviewActor}\s*(?:负责|牵头)\s*(?:发起|启动)\s*${currentReview}$`, "u"),
+  new RegExp(String.raw`^${reviewActor}\s*是\s*${currentReview}的发起人$`, "u"),
+];
+const uncertainReviewActor = /上次|上轮|此前|之前|历史|原定|如果|若|可能|可以|暂定|待定|待确认|未登记|拟由|建议|计划|或|不由|不负责|无需|[不未]$/u;
+
+/** Quote a standalone current initiation declaration. Other review roles do not appoint an initiator. */
+export function reviewInitiationSentence(checkMethod: string | null): string | null {
+  const instructions = (checkMethod ?? "")
+    .replace(/^[ \t]*>.*$/gmu, "〈引文〉")
+    .replace(/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\r\n]*\x60|“[^”]*(?:”|$)|‘[^’]*(?:’|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|"[^"]*(?:"|$)/gu, "〈引文〉");
+  const declarations = new Map<string, string>();
+  for (const line of instructions.split(/(?<=[。！？!?；;])|[\r\n]+/u)) {
+    const sentence = line.trim();
+    if (/^(?:样本|算到了|算没到|历史记录|上[次轮]回看记录)\s*[:：]/u.test(sentence)) break;
+    const clause = sentence.replace(/[。；;.]$/u, "").trimEnd();
+    const actor = reviewDeclarations.map(pattern => pattern.exec(clause)?.[1]?.trim()).find(Boolean);
+    if (!actor || uncertainReviewActor.test(actor) || reportText(sentence) !== sentence) continue;
+    if (!declarations.has(actor)) declarations.set(actor, sentence);
+  }
+  return declarations.size === 1 ? declarations.values().next().value ?? null : null;
+}
+
 export function goalDigest(outcome: string | undefined, todayKey: string) {
   const goal = reportText(outcome);
   // The Goal record has no due-date field. Accept only an unambiguous date stated as its opening deadline.

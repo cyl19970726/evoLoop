@@ -17,7 +17,7 @@ import type { ReceiptFacts } from "../settings";
 import { useStageProjection } from "../stages";
 import { decisionLink, inboxKeys, readDecisions } from "../workflow";
 import { briefHref, useBriefShelf, useTodayKey } from "./briefReads";
-import { goalDigest, milestoneStatus, reportText, type DailyWork } from "./dailyReport";
+import { goalDigest, milestoneStatus, reportText, reviewInitiationSentence, type DailyWork } from "./dailyReport";
 import { readDailyGoals, readDailyWork, readDiscussionQuestion, readOpinion } from "./dailyReportReads";
 import { dayKeyOf, decisionRequestAnchor, shortWhen } from "./todayPresentation";
 import { StalledList, WaitingList } from "./WaitingList";
@@ -98,6 +98,7 @@ function Milestone({ projectId, actorId, canRespond, stage, rows, complete, byId
   const hasSuccessor = rows.some(({ wait }) => wait?.kind === "task");
   const reviewNotes = waitingForReview && stage.state === "active" && !stage.latestReview && stage.checkMethod?.trim()
     ? stage.checkMethod : null;
+  const initiation = reviewNotes && !hasSuccessor && !people.length ? reviewInitiationSentence(reviewNotes) : null;
   const responsible = people.length
     ? people.map((item, index) => <span key={item.taskId}>{index > 0 && "、"}<WorkPerson projectId={projectId} actorId={actorId} item={item} /></span>)
     : status === "没人接" ? "Leader 分派" : "未登记";
@@ -108,7 +109,7 @@ function Milestone({ projectId, actorId, canRespond, stage, rows, complete, byId
       {!waitingForReview && <span className={muted}>轮到 {responsible}</span>}
     </header>
     {waitingForReview && <div className="flex flex-wrap items-baseline gap-x-3">
-      <span data-daily-review-next="" className={muted}>轮到 {responsible} · {hasSuccessor ? "处理后继任务" : "发起回看"}</span>
+      <span data-daily-review-next="" className={muted}>{initiation ?? <>轮到 {responsible} · {hasSuccessor ? "处理后继任务" : "发起回看"}</>}</span>
       {reviewNotes && <details className="min-w-0 open:w-full">
         <summary className={cn(link, "cursor-pointer py-1 text-caption")}>检查方法</summary>
         <p data-daily-review-notes="" className={cn(secondary, "my-1 whitespace-pre-wrap")}>{reviewNotes}</p>
