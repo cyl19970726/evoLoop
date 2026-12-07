@@ -43,43 +43,55 @@ test("the real repository has unique migration numbers", () => {
   assert.equal(checkMigrationNumbers(readMigrationEntries(root)).ok, true);
 });
 
-test("the CLI rejects duplicate numbers and PR additions below the base maximum", () => {
+function cliFixture(t) {
   const root = mkdtempSync(join(tmpdir(), "evoloop-migno-"));
-  try {
-    for (const dir of ["migrations", "schema"]) mkdirSync(join(root, "packages/adapter-postgres", dir), { recursive: true });
-    mkdirSync(join(root, "scripts/lib"), { recursive: true });
-    const script = join(import.meta.dirname, "check-migration-numbers.mjs");
-    const lib = join(import.meta.dirname, "lib/migration-numbers.mjs");
-    const run = (base = "") => {
-      // The script resolves the repository from its own location, so run a copy placed inside the temporary tree.
-      copyFileSync(script, join(root, "scripts/check-migration-numbers.mjs"));
-      copyFileSync(lib, join(root, "scripts/lib/migration-numbers.mjs"));
-      return spawnSync(process.execPath, [join(root, "scripts/check-migration-numbers.mjs")], { encoding: "utf8", env: { ...process.env, MIGRATION_BASE_SHA: base } });
-    };
-    writeFileSync(join(root, "packages/adapter-postgres/schema/001_first.sql"), "");
-    const clean = run();
-    assert.equal(clean.status, 0, clean.stderr);
-    assert.match(clean.stdout, /unique.*002/);
-    writeFileSync(join(root, "packages/adapter-postgres/schema/001_second.sql"), "");
-    const clash = run();
-    assert.equal(clash.status, 1);
-    assert.match(clash.stderr, /number 001[\s\S]*001_first\.sql[\s\S]*001_second\.sql[\s\S]*next free number: 002/);
-    const schema = join(root, "packages/adapter-postgres/schema");
-    rmSync(join(schema, "001_second.sql"));
-    writeFileSync(join(schema, "124_existing.sql"), "");
-    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-    git("init", "--quiet");
-    git("add", "packages");
-    const base = git("write-tree");
-    writeFileSync(join(schema, "001_first.sql"), "-- edit an existing path");
-    assert.equal(run(base).status, 0, "editing an older migration does not introduce a number");
-    writeFileSync(join(schema, "123_late.sql"), "");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const schema = join(root, "packages/adapter-postgres/schema");
+  mkdirSync(schema, { recursive: true });
+  mkdirSync(join(root, "packages/adapter-postgres/migrations"), { recursive: true });
+  mkdirSync(join(root, "scripts/lib"), { recursive: true });
+  for (const file of ["check-migration-numbers.mjs", "lib/migration-numbers.mjs"]) {
+    copyFileSync(join(import.meta.dirname, file), join(root, "scripts", file));
+  }
+  const run = (base = "") => spawnSync(process.execPath, [join(root, "scripts/check-migration-numbers.mjs")], {
+    encoding: "utf8", env: { ...process.env, MIGRATION_BASE_SHA: base },
+  });
+  return { root, schema, run };
+}
+
+test("the CLI exits non-zero with the conflict in a tree that has one, and zero in one that does not", t => {
+  const { schema, run } = cliFixture(t);
+  writeFileSync(join(schema, "001_first.sql"), "");
+  const clean = run();
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.match(clean.stdout, /unique.*002/);
+  writeFileSync(join(schema, "001_second.sql"), "");
+  const clash = run();
+  assert.equal(clash.status, 1);
+  assert.match(clash.stderr, /number 001[\s\S]*001_first\.sql[\s\S]*001_second\.sql[\s\S]*next free number: 002/);
+});
+
+test("PR additions must exceed the maximum on the base, including when the PR removes that file", t => {
+  const { root, schema, run } = cliFixture(t);
+  writeFileSync(join(schema, "001_first.sql"), "");
+  writeFileSync(join(schema, "124_existing.sql"), "");
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  git("add", "packages");
+  const base = git("write-tree");
+  writeFileSync(join(schema, "001_first.sql"), "-- edit an existing path");
+  assert.equal(run(base).status, 0, "editing an older migration does not introduce a number");
+  writeFileSync(join(schema, "123_late.sql"), "");
+  const checkLate = () => {
     const late = run(base);
-    assert.equal(late.status, 1, "a unique number can still precede the latest applied migration");
+    assert.equal(late.status, 1);
     assert.match(late.stderr, /123_late[\s\S]*124[\s\S]*next free number: 125/);
-    rmSync(join(schema, "123_late.sql"));
-    writeFileSync(join(schema, "125_late.sql"), "");
-    const forward = run(base);
-    assert.equal(forward.status, 0, forward.stderr);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  };
+  checkLate();
+  rmSync(join(schema, "124_existing.sql"));
+  checkLate();
+  rmSync(join(schema, "123_late.sql"));
+  writeFileSync(join(schema, "125_late.sql"), "");
+  const forward = run(base);
+  assert.equal(forward.status, 0, forward.stderr);
 });
