@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -14,11 +14,13 @@ const proposal = { title: "真实功能开发职责", roleClass: "business", tem
   ownerScope: "项目", inputs: ["任务"], writableAssets: [], deliverables: ["交付"], triggers: ["分派"], workflow: "w", handoffBoundary: "b",
   evidence: [], alternatives: [], firstTaskId: roleId, baseline: "旧", expectedEffect: "可用", costLimit: "有限", trialDays: 7, reviewAtUtc: stamp, exitCriteria: "c" };
 
-test("saving runtime settings keeps the Role selected and shows the new revision", { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {
+test("role card shows accepted vs delivered descriptions and keeps the role selected after saving runtime settings", { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
-  let version = 2, revision = 0;
-  const role = () => ({ projectId, id: roleId, version, currentRevisionId: roleId, state: "trial", proposal, proposedBy: "r", createdAtUtc: stamp, trialStartedAtUtc: stamp, reviewAtUtc: stamp, mergeTargetRoleId: null });
+  let version = 2, revision = 0, accepted = 2, delivered = 2;
+  let roleState = "trial";
+  const role = () => ({ projectId, id: roleId, version, currentRevisionId: roleId, state: roleState, proposal, proposedBy: "r", createdAtUtc: stamp, trialStartedAtUtc: stamp, reviewAtUtc: stamp, mergeTargetRoleId: null });
   const runtime = () => ({ projectId, roleId, binding: revision ? { projectId, roleId, revision, provider: "codex", skills: { project: true, personal: true, builtin: true, add: [], remove: [] }, actorId: "a", reason: "x", operationId: null, createdAtUtc: stamp } : null,
+    roleDescriptions: [{sessionId: "sample", name: "执行会话", currentVersion: accepted, deliveredVersion: delivered, deliveredAt: stamp}],
     history: [], provider: "codex", providerSource: "default", availableProviders: ["codex"], providerAvailable: true,
     selection: { project: true, personal: true, builtin: true, add: [], remove: [] }, selectionSource: "default", workDirectory: { cwd: "/w", source: "grant" },
     skillsReportedBy: "files", plugins: [], mcpServers: [], missing: [], notes: [], observedAtUtc: stamp, skills: [] });
@@ -46,14 +48,42 @@ test("saving runtime settings keeps the Role selected and shows the new revision
   const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) }); t.after(() => browser.close());
   const page = await browser.newPage();
   // The old address still opens 职责; the directory selects the Role, whose runtime and skills are in the right column.
-  await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/p/${projectId}/runtime?view=roles`);
-  await page.getByLabel("访问令牌").fill("fixture-token");
-  await page.getByRole("button", { name: "进入", exact: true }).click();
   const directory = page.getByRole("navigation", { name: "职责目录" });
-  await directory.getByRole("link", { name: /真实功能开发职责/ }).click();
-  await page.locator(`#role-${roleId}`).waitFor();
-  if (await page.getByRole("button", { name: "展开右栏" }).count()) await page.getByRole("button", { name: "展开右栏" }).click();
+  async function openRole() {
+    await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/p/${projectId}/runtime?view=roles`);
+    await page.getByLabel("访问令牌").fill("fixture-token");
+    await page.getByRole("button", { name: "进入", exact: true }).click();
+    await directory.getByRole("link", { name: /真实功能开发职责/ }).click();
+    await page.locator(`#role-${roleId}`).waitFor();
+    if (await page.getByRole("button", { name: "展开右栏" }).count()) await page.getByRole("button", { name: "展开右栏" }).click();
+  }
+  await openRole();
   const panel = page.getByRole("region", { name: "运行时与 skill" });
+  const delivery = panel.getByRole("region", {name: "职责说明送达情况"});
+  const capture = async (name: string) => {
+    const dir = process.env.EVOLOOP_ROLE_NOTICE_SCREENSHOT_DIR;
+    if (dir) {
+      await mkdir(dir, {recursive: true});
+      await panel.screenshot({path: join(dir, name + ".png")});
+    }
+  };
+  await delivery.getByText("执行会话").waitFor();
+  assert.equal(await delivery.locator("time").getAttribute("datetime"), stamp);
+  roleState = "candidate"; version = 3;
+  await openRole();
+  await delivery.getByText(/已送达第 2 版/).waitFor();
+  assert.equal(await delivery.getByText(/待送达/).count(), 0);
+  await capture("candidate");
+  roleState = "trial"; version = 4; accepted = 4;
+  await panel.getByRole("button", {name: "重新读取"}).click();
+  await delivery.getByText("待送达第 4 版").waitFor();
+  await delivery.getByText(/已送达第 2 版/).waitFor();
+  await capture("accepted");
+  delivered = 4;
+  await panel.getByRole("button", {name: "重新读取"}).click();
+  await delivery.getByText(/已送达第 4 版/).waitFor();
+  assert.equal(await delivery.getByText(/待送达/).count(), 0);
+  await capture("delivered");
   await panel.getByRole("button", { name: "绑定运行时并选择 skill" }).click();
   await panel.getByLabel(/理由/).fill("首次绑定");
   await panel.getByRole("button", { name: "绑定职责运行时" }).click();

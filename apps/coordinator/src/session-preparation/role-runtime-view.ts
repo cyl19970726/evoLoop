@@ -16,6 +16,7 @@ import { businessSkillDirs, claudePlanContent, codexSkillSource, decideDiscovere
  */
 export interface RoleRuntimeViewDeps {
   service: Pick<WorkflowService, "getRole" | "listRoleRuntimeRevisions" | "runtimeProviderSettings" | "listRuntimeSessions">;
+  deliveries?: (projectId: string, roleId: string) => Promise<NonNullable<RoleRuntimeView["roleDescriptions"]>>;
   /** The coordinator's runtimes; absent when it drives none. */
   runtime?: {
     listCapabilitiesFor(provider: RuntimeProvider, cwd: string): Promise<RuntimeCapabilityListing | null>;
@@ -143,7 +144,7 @@ export async function roleRuntimeView(deps: RoleRuntimeViewDeps, principal: Prin
     } else if (selection.builtin) notes.push("内置 skill 在该角色的首个 Claude Turn 上报后显示。");
   }
 
-  return { projectId, roleId, binding, history, provider, providerSource: binding ? "binding" : "default",
+  return { projectId, roleId, ...(deps.deliveries ? {roleDescriptions: (await deps.deliveries(projectId, roleId)).filter(row => !principal.sessionIds?.length || principal.sessionIds.includes(row.sessionId))} : {}), binding, history, provider, providerSource: binding ? "binding" : "default",
     availableProviders, providerAvailable: availableProviders.includes(provider), selection,
     selectionSource: binding ? "binding" : "default", workDirectory, skills: sorted(skills),
     missing: missingSkillReferences(selection, skills), skillsReportedBy, plugins, mcpServers, notes,
