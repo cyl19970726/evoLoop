@@ -4,7 +4,7 @@ import type * as React from "react";
 import { Icon, cn, railGroupTitle, type IconName } from "@evoloop/ui";
 import { href } from "../../shared/ui/shared";
 import { allBriefsHref, briefHref, useBriefParam, useBriefShelf } from "./briefReads";
-import { railBriefLimit, shortDate } from "./todayPresentation";
+import { railBriefLimit, shortDate, type BriefEntry } from "./todayPresentation";
 import { reportText } from "./dailyReport";
 
 function Entry({ to, icon, label, date, current, onNavigate, count }: { to: string; icon: IconName; label: string; date?: string | undefined; current: boolean; onNavigate(): void; count?: React.ReactNode }) {
@@ -29,6 +29,11 @@ export interface TodayRailProps {
   count?: React.ReactNode;
 }
 
+function briefTitle({ title, dayKey }: BriefEntry): string {
+  const heading = dayKey ? title.replace(`（${dayKey}）`, "").replace(`(${dayKey})`, "").replace(dayKey, "") : title;
+  return reportText(heading) || "日报标题未登记";
+}
+
 /** 今天, the last few briefs by day, and 更早的简报. A list that could not be read says so; it never reads as "no briefs". */
 export function TodayRail({ projectId, onToday, onNavigate, count }: TodayRailProps) {
   const { shelf, more, read, todayKey } = useBriefShelf(projectId);
@@ -43,7 +48,7 @@ export function TodayRail({ projectId, onToday, onNavigate, count }: TodayRailPr
       <li><Entry to={href(projectId, "overview")} icon="today-plain" label="今天的工作日报" date={shortDate(todayKey)} onNavigate={onNavigate} count={count}
         current={onToday && (!shown || shown === todayBrief?.id)} /></li>
       {listed.map(entry => <li key={entry.id} data-rail-brief={entry.id}>
-        <Entry to={briefHref(projectId, entry.id)} icon="document" label={reportText(entry.dayKey ? entry.title.replace(entry.dayKey, "") : entry.title) || "日报标题未登记"} date={entry.dayKey ?? "日期未登记"}
+        <Entry to={briefHref(projectId, entry.id)} icon="document" label={briefTitle(entry)} date={entry.dayKey ?? "日期未登记"}
           current={shown === entry.id} onNavigate={onNavigate} /></li>)}
       {(earlier.length > listed.length || more) && <li><Entry to={allBriefsHref(projectId)} icon="history" label="更早的简报" current={false} onNavigate={onNavigate} /></li>}
     </ul>

@@ -49,6 +49,20 @@ export function currentWait(item: LeaderWorkTask, followUp: TaskAttentionFollowU
 
 export type DailyWork = { item: LeaderWorkTask; wait: WorkWait | null; verified: boolean };
 
+/** The milestone has no separate review-owner field. Use an explicit current handoff in its registered check method. */
+export function milestoneReviewInitiator(stage: StageProjectionStage): string | null {
+  const { closed, total } = stage.tasks;
+  if (stage.state !== "active" || stage.latestReview || total === 0 || closed !== total) return null;
+
+  const instructions = stage.checkMethod?.split(/(?:样本|算到了|算没到)\s*[：:]/u, 1)[0] ?? "";
+  const initiators = new Set<string>();
+  for (const sentence of instructions.split(/[。！？；\n]/u)) {
+    const label = /^本次回看由\s*([\p{L}\p{N} ·]{1,40}?)\s*发起$/u.exec(sentence.trim())?.[1];
+    if (label && reportText(label) === label && !/^(?:待定|未登记)$/.test(label)) initiators.add(label);
+  }
+  return initiators.size === 1 ? initiators.values().next().value ?? null : null;
+}
+
 export function milestoneStatus(stage: StageProjectionStage, rows: readonly DailyWork[], complete: boolean) {
   if (stage.status === "achieved") return "已达成";
   const { closed, total } = stage.tasks;

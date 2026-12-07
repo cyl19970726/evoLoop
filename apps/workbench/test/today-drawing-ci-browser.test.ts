@@ -26,12 +26,17 @@ test("daily report shows current decisions, milestones and real waiting parties 
   t.after(() => browser.close());
 
   const routeBase = `**/api/projects/${projectId}`;
-  const key = (n: number) => `8f000000-0000-4000-8000-00000000000${n}`;
+  const key = (n: number) => `8f000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const into = (n: number, title: string) => ({ stageId: key(n), shortName: title, deliverable: title, dueOn: null });
   const active = into(1, "检查新版日报");
   const review = into(2, "完成首批核对");
   const idle = into(3, "登记后续范围");
   const achieved = into(4, "首次交付");
+  const needsReview = into(10, "负责人每日评估");
+  const noReviewer = into(11, "新模型评估");
+  const reviewMethod = "谁查：需求会话核对证据。本次回看由需求会话发起。项目负责人收到证据后判断是否达标。样本：每日评估文档。";
+  const uncertainMethod = "谁查：使用者阅读报告。样本：旧示例中的安排。本次回看由示例会话发起。";
+
   const dated = "2026-12-10";
   const now = new Date("2026-12-06T11:00:00+08:00");
   const later = "2026-12-07T11:00:00+08:00";
@@ -48,6 +53,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
     reader: { kind: "followed", nextTask: { id: next.taskId, title: next.title, state: "open" }, nextCheckAt: later } });
   const timeWait = clone(7, { title: "阶段数字到时复核", stage: active });
   const closed = clone(8, { title: "发布准备工作结束", stage: achieved, taskState: "done", dates: { completedAt: now.toISOString() } });
+  const completedWork = [
+    clone(12, { title: "早班评估", stage: needsReview, taskState: "done" }),
+    clone(13, { title: "晚班评估", stage: needsReview, taskState: "done" }),
+    clone(14, { title: "汇编模型资料", stage: noReviewer, taskState: "done" }),
+  ];
   const errors: string[] = [];
 
   const open = async (width: number, height: number, mode: "decision" | "calm" | "failure", first = "overview") => {
@@ -58,11 +68,13 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await page.route(`${routeBase}/stages/milestones*`, async route => {
       const value = stageProjection();
       const base = value.stages[0];
-      const stage = (row: typeof active, counts: { total: number; closed: number }, status = "in_progress") => ({
-        ...base, id: row.stageId, shortName: row.shortName, state: "active", status, tasks: counts, goalId: key(9),
+      const stage = (row: typeof active, counts: { total: number; closed: number }, status = "in_progress", checkMethod: string | null = null) => ({
+        ...base, id: row.stageId, shortName: row.shortName, state: "active", status, tasks: counts, goalId: key(9), checkMethod,
       });
-      await route.fulfill({ json: { ...value, stages: [stage(active, { total: 3, closed: 0 }), stage(review, { total: 1, closed: 0 }),
-        stage(idle, { total: 0, closed: 0 }), stage(achieved, { total: 1, closed: 1 }, "achieved")], currentStageId: active.stageId } });
+      await route.fulfill({ json: { ...value, stages: [stage(active, { total: 3, closed: 0 }), stage(review, { total: 1, closed: 0 }, "overdue_awaiting_review", reviewMethod),
+        stage(idle, { total: 0, closed: 0 }), stage(achieved, { total: 1, closed: 1 }, "achieved"),
+        stage(needsReview, { total: 2, closed: 2 }, "overdue_awaiting_review", reviewMethod),
+        stage(noReviewer, { total: 1, closed: 1 }, "overdue_awaiting_review", uncertainMethod)], currentStageId: active.stageId } });
     });
     await page.route(`${routeBase}/goals*`, route => route.fulfill({ json: {
       items: [{ id: key(9), projectId, outcome: `到 ${dated}，${digest}。旧附注。` }], nextCursor: null,
@@ -72,7 +84,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     } }));
     await page.route(`${routeBase}/work-management/index?view=tasks&*`, async route => {
       const value = workIndex();
-      const items = [...(mode === "decision" ? [candidate] : []), next, taskWait, timeWait, closed];
+      const items = [...(mode === "decision" ? [candidate] : []), next, taskWait, timeWait, closed, ...completedWork];
       await route.fulfill({ json: { ...value, items, partial: false, total: items.length, nextCursor: null } });
     });
     await page.route(`${routeBase}/tasks/${opinionTask.id}`, route => route.fulfill({ json: taskDetail(opinionTask) }));
@@ -99,8 +111,19 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.match(await decision.getByRole("link", { name: "打开任务" }).getAttribute("href") ?? "", new RegExp(`/tasks/${opinionTask.id}$`));
     assert.deepEqual(await report.locator(":scope > [data-today-block]").evaluateAll(blocks => blocks.map(block => block.getAttribute("data-today-block"))),
       ["summary", "decisions", "milestones", "fyi"]);
-    assert.match(await report.locator("[data-today-block=summary]").innerText(), /今天有 1 件事要你决定。1 个里程碑做完等回看，1 个没人接。目标 2026-12-10 到期（还有 4 天）/);
-    assert.match(await report.locator(`[data-daily-milestone="${review.stageId}"]`).innerText(), /做完，等回看/);
+    assert.match(await report.locator("[data-today-block=summary]").innerText(), /今天有 1 件事要你决定。3 个里程碑做完等回看，1 个没人接。目标 2026-12-10 到期（还有 4 天）/);
+    const reviewCard = report.locator(`[data-daily-milestone="${needsReview.stageId}"]`);
+    assert.match(await reviewCard.innerText(), /做完，等回看[\s\S]*轮到 需求会话发起回看/);
+    assert.doesNotMatch(await reviewCard.innerText(), /项目负责人|轮到 你|未登记/);
+    assert.equal(await reviewCard.locator("[data-daily-task]").count(), 0);
+    assert.equal(await reviewCard.getByRole("link").getAttribute("href"), `/p/${projectId}/journey?stage=${needsReview.stageId}`);
+    const unknownCard = report.locator(`[data-daily-milestone="${noReviewer.stageId}"]`);
+    assert.match(await unknownCard.innerText(), /做完，等回看[\s\S]*轮到 未登记/);
+    assert.doesNotMatch(await unknownCard.innerText(), /使用者|示例会话/);
+    const waitingCard = report.locator(`[data-daily-milestone="${review.stageId}"]`);
+    await waitingCard.getByText(/前端实现 · gpt/).first().waitFor({ timeout: 15000 });
+    assert.match(await waitingCard.innerText(), /做完，等回看[\s\S]*轮到 前端实现/);
+    assert.doesNotMatch(await waitingCard.innerText(), /需求会话/);
     assert.match(await report.locator(`[data-daily-milestone="${idle.stageId}"]`).innerText(), /没人接/);
     assert.match(await report.locator("[data-daily-achieved]").innerText(), /已达成 · 首次交付/);
     assert.match(await report.locator(`[data-daily-task="${taskWait.taskId}"]`).innerText(), /后续负责[\s\S]*已交付，等 分工组按约回看/);

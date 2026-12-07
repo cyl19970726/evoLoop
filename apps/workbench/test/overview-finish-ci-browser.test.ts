@@ -47,7 +47,7 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
 
   // ---- 今日简报: today's brief is the one whose title carries today's date, whatever order the list comes in and whenever a revision was made ----
   const dayKey = (days: number) => { const d = new Date(Date.now() - days * 86_400_000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-  const briefs = [doc(1, `每日简报 ${dayKey(2)}`, 0), doc(2, `每日简报 ${dayKey(0)}`, 3), doc(3, `每日简报 ${dayKey(1)}`, 1)];
+  const briefs = [doc(1, `每日简报 ${dayKey(2)}`, 0), doc(2, `每日简报 ${dayKey(0)}`, 3), doc(3, `每日简报（${dayKey(1)}）`, 1)];
   const first = await open(1440, 900, { briefs });
   await first.page.locator("[data-overview-latest-review]").waitFor({ timeout: 15000 });
   const link = first.page.getByRole("link", { name: "打开今天的存档简报" });
@@ -57,7 +57,9 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
   assert.ok(await first.page.locator("[data-overview-latest-review]").isVisible(), "最新复盘 stays");
   const rail = first.page.getByRole("navigation", { name: "今天与简报" });
   assert.deepEqual(await rail.locator("[data-rail-brief] a").evaluateAll((links: Element[]) => links.map(item => item.getAttribute("href")?.split("brief=")[1])), [briefs[2]!.id, briefs[0]!.id], "the rail lists the earlier briefs by their day, newest first");
-  assert.match(await rail.locator("[data-rail-brief] a").first().innerText(), new RegExp(dayKey(1)));
+  const yesterday = await rail.locator("[data-rail-brief] a").first().innerText();
+  assert.match(yesterday, new RegExp(dayKey(1)));
+  assert.doesNotMatch(yesterday, /（）/);
   await first.context.close();
   // An older brief given a new revision today does not become today's brief: today has none, and the latest is the newest day before today.
   const second = await open(1440, 900, { briefs: [briefs[0], briefs[2]] });
