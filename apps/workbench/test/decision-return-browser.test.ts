@@ -103,17 +103,18 @@ test("待我决定的职责与里程碑深链带着返回今天，直接打开�
   const shot = async (name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }); };
   const backLink = () => page.getByRole("link", { name: "返回今天", exact: true });
 
-  // 待我决定 is part of 等你处理的 on 今天 (step 5): the rows are there, and each leads back to 今天.
+  // Open the proposals directly from the daily report; each leads back to 今天.
   await open(`/p/${projectId}/overview`);
-  const inbox = page.locator("[data-today-block=waiting]");
-  const decisionList = inbox.getByRole("list", { name: "等你处理的" });
-  await decisionList.locator("[data-waiting-row=decision]").first().waitFor();
+  const decisionsBlock = page.locator("[data-today-block=decisions]");
+  const roleDecision = decisionsBlock.getByRole("link", { name: "打开职责" });
+  const stageDecision = decisionsBlock.getByRole("link", { name: "打开里程碑" });
+  await roleDecision.waitFor();
 
-  const roleHref = new URL((await decisionList.getByRole("link", { name: /新增验收职责/ }).getAttribute("href"))!, "http://x");
+  const roleHref = new URL((await roleDecision.getAttribute("href"))!, "http://x");
   assert.deepEqual([roleHref.pathname, roleHref.searchParams.get("role"), roleHref.searchParams.get("return"), roleHref.searchParams.get("actor"),
     roleHref.searchParams.get("returnTitle")],
   [`/p/${projectId}/roles`, roleId, `/p/${projectId}/overview`, actorId, "今天"]);
-  await decisionList.getByRole("link", { name: /新增验收职责/ }).click();
+  await roleDecision.click();
   await page.locator(`#role-${roleId}`).getByRole("heading", { name: "新增验收职责" }).waitFor();
   const roleBack = backLink();
   await roleBack.waitFor();
@@ -124,15 +125,15 @@ test("待我决定的职责与里程碑深链带着返回今天，直接打开�
   await noSideways(); await shot("decision-role-return-390");
   await roleBack.click();
   await page.waitForURL(`${base}/p/${projectId}/overview`);
-  await decisionList.locator("[data-waiting-row=decision]").first().waitFor();
+  await roleDecision.waitFor();
 
   await open(`/p/${projectId}/overview`);
-  await decisionList.getByRole("link", { name: /下一阶段提案/ }).waitFor();
-  const stageHref = new URL((await decisionList.getByRole("link", { name: /下一阶段提案/ }).getAttribute("href"))!, "http://x");
+  await stageDecision.waitFor();
+  const stageHref = new URL((await stageDecision.getAttribute("href"))!, "http://x");
   assert.deepEqual([stageHref.pathname, stageHref.searchParams.get("stage"), stageHref.searchParams.get("return"), stageHref.searchParams.get("actor"),
     stageHref.searchParams.get("returnTitle")],
   [`/p/${projectId}/journey`, stageId, `/p/${projectId}/overview`, actorId, "今天"]);
-  await decisionList.getByRole("link", { name: /下一阶段提案/ }).click();
+  await stageDecision.click();
   await page.getByRole("heading", { level: 2, name: "对外说明初稿" }).waitFor();
   const stageBack = backLink();
   await stageBack.waitFor();
@@ -144,7 +145,7 @@ test("待我决定的职责与里程碑深链带着返回今天，直接打开�
   await noSideways(); await shot("decision-stage-return-390");
   await stageBack.click();
   await page.waitForURL(`${base}/p/${projectId}/overview`);
-  await decisionList.locator("[data-waiting-row=decision]").first().waitFor();
+  await stageDecision.waitFor();
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(`/p/${projectId}/roles?role=${roleId}`);

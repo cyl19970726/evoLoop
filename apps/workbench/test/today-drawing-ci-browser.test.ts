@@ -109,6 +109,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     });
     await page.route(`${routeBase}/tasks/*/origin`, route => route.fulfill({ json: null }));
     await page.route(`${routeBase}/tasks/*/timing`, route => route.fulfill({ json: null }));
+    await page.route(`${routeBase}/tasks/*/attention`, route => route.fulfill({ json: { followUp: null } }));
     await page.route(`${routeBase}/tasks/${scheduled.taskId}/origin`, route => route.fulfill({ json: {
       scheduleId: key(81), scheduleName: "每日发布日程", plannedAtUtc: "2026-12-06T11:00:00+08:00",
     } }));

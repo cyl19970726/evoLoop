@@ -37,13 +37,19 @@ const isFutureDay = (at: string, today: string, now: number) => Date.parse(at) >
 
 export function todayWorkGroups(work: readonly DailyWork[], today: string, now: number, scheduled?: ReadonlyMap<string, { origin?: { plannedAtUtc: string } | null }>) {
   const advance: DailyWork[] = [], later: DailyWork[] = [];
+  const byId = new Map(work.map(row => [row.item.taskId, row]));
   for (const row of work) {
     const { item, timing, wait } = row;
     if (!isOpenWork(item)) continue;
     // A current return takes precedence over a previously recorded reminder for the old delivery.
     if (item.phase === "rework") { advance.push(row); continue; }
-    const at = wait?.kind === "time" ? wait.at : wait?.nextCheckAt;
-    if (at && isFutureDay(at, today, now)) { later.push(row); continue; }
+    const successor = wait?.kind === "task" ? byId.get(wait.id) : undefined;
+    const successorTime = successor?.timing?.seriesState === "active" ? successor.timing.executeAtUtc : null;
+    const at = wait?.kind === "time" ? wait.at : wait?.nextCheckAt ?? successorTime;
+    if (at && isFutureDay(at, today, now)) {
+      later.push(wait?.kind === "task" ? { ...row, wait: { ...wait, nextCheckAt: at } } : row);
+      continue;
+    }
     if (wait?.kind === "task" || item.reader?.kind === "followed") continue;
     const execute = timing?.seriesState === "active" ? timing.executeAtUtc : scheduled?.get(item.taskId)?.origin?.plannedAtUtc;
     if (item.taskState === "todo" && execute) {
