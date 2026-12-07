@@ -92,9 +92,9 @@ test("a member chosen by name sends the request body the typed identity sent, fi
     documentIds: ["d1"], acceptanceMode: "human_required", useRequired: true, consumer: "zhang-reviewer", reason: "本人验收" });
   assert.deepEqual(scheduleTemplate({ title: "巡检", content: "", acceptance: "a", owner: "r", acceptanceMode: "human_required", consumer: chosen!.value }),
     { title: "巡检", content: "", acceptance: "a", owner: "r", acceptanceMode: "human_required", consumer: "zhang-reviewer" });
-  const draft = { ...emptyTaskDraft("Asia/Shanghai"), title: "整理验收清单", why: "旧清单过时", outcome: "新清单", acceptance: "本人用过", owner: "role-1",
+  const draft = { ...emptyTaskDraft("Asia/Shanghai"), interfaceChoice: "no" as const, title: "整理验收清单", why: "旧清单过时", outcome: "新清单", acceptance: "本人用过", owner: "role-1",
     acceptanceMode: "human_required" as const, consumer: chosen!.value };
-  assert.deepEqual(taskCreateCommand(draft, "task-1"), { type: "task.create", taskId: "task-1", title: "整理验收清单", kind: null,
+  assert.deepEqual(taskCreateCommand(draft, "task-1"), { type: "task.create", taskId: "task-1", affectsInterface: false, title: "整理验收清单", kind: null,
     content: "旧清单过时\n\n期望结果\n新清单", acceptance: "本人用过", owner: "role-1", acceptanceMode: "human_required", completionBoundary: "delivered", useRequired: true,
     consumer: "zhang-reviewer" });
   // Nothing chosen for an optional identity: the field is left out, as when nothing was typed.

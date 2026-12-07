@@ -10,7 +10,7 @@ import { imagePreview } from "../../shared/ui/imagePreview";
 import { blobBytes, bytes, download, staticHtml, type AvailableOriginal } from "../../shared/ui/OriginalDocumentReader";
 import { useOriginal } from "./useOriginal";
 
-function usePrepared(original: AvailableOriginal | null) {
+export function usePreparedHtml(original: AvailableOriginal | null) {
   return useMemo(() => {
     if (!original) return null;
     try { return { ...staticHtml(original), failed: false }; }
@@ -24,7 +24,7 @@ export function HtmlReport({ projectId, documentId, revisionId, foot }: {
   const query = useOriginal(projectId, documentId, revisionId);
   const original = query.data;
   const available = original?.status === "available" ? original : null;
-  const prepared = usePrepared(available);
+  const prepared = usePreparedHtml(available);
   const retry = () => void query.refetch();
   return <div className="flex min-h-0 flex-1 flex-col gap-2">
     {available ? <Report original={available} prepared={prepared} revisionId={revisionId} />
@@ -55,7 +55,7 @@ export function HtmlReport({ projectId, documentId, revisionId, foot }: {
 }
 
 /** The sandboxed static copy, or why it could not be built. */
-function Report({ original, prepared, revisionId }: { original: AvailableOriginal; prepared: ReturnType<typeof usePrepared>; revisionId: string }) {
+function Report({ original, prepared, revisionId }: { original: AvailableOriginal; prepared: ReturnType<typeof usePreparedHtml>; revisionId: string }) {
   if (prepared?.failed) return <ErrorState title="不能安全地构造预览" happened="配套资源没有通过预览前的检查。" next="可以下载原件核对，或在下方查看 HTML 原文。" />;
   if (!prepared) return <p role="status" className="text-label text-muted-foreground">正在准备这一版的隔离预览…</p>;
   return <iframe key={`${revisionId}:${original.revision.contentHash}`} title="HTML 报告（静态隔离预览）" sandbox="" referrerPolicy="no-referrer"

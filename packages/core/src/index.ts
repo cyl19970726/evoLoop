@@ -761,7 +761,7 @@ export class WorkflowService {
         }
         const revisionId = this.deps.ids.next();
         const basisSetId = this.deps.ids.next();
-        const revision: TaskRevision = { ...prior, ...await reselectVisualRevisions(tx, prior, extras), id: revisionId, version: task.version + 1, state: "in_progress",
+        const revision: TaskRevision = { ...prior, ...(command.basis && await reselectVisualRevisions(tx, prior, extras)), id: revisionId, version: task.version + 1, state: "in_progress",
           basisSetId, actorId, reason: command.reason, createdAt: now };
         const basis: BasisSet = { projectId: task.projectId, taskId: task.id, taskRevisionId: revisionId,
           id: basisSetId, sealed: true,
@@ -839,7 +839,7 @@ export class WorkflowService {
         const basisId = this.deps.ids.next();
         const decisionId = this.deps.ids.next();
         const revision: TaskRevision = {
-          ...previousRevision, ...await reselectVisualRevisions(tx, previousRevision, nextMembers),
+          ...previousRevision, ...(command.decision === "adopt" && await reselectVisualRevisions(tx, previousRevision, nextMembers)),
           id: revisionId, version: task.version + 1, state: task.state, basisSetId: basisId,
           acceptance: command.acceptance ?? task.acceptance, actorId, reason: command.reason, createdAt: now,
         };

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { LocalBlobStore } from "@evoloop/adapter-local-blobs";
 import { PostgresUnitOfWork } from "@evoloop/adapter-postgres";
+import { WorkflowService } from "@evoloop/core";
 import { importDocumentPayload } from "@evoloop/core/documents";
 import { opinionFixture } from "./task-opinion-fixture.js";
 import { fixtureRoleId } from "./role-fixture.test.js";
@@ -37,6 +38,12 @@ test("interface defects pin both published sides; ordinary edits preserve fixed 
   }
   const taskId = randomUUID();
   const fields = { title: "修复状态显示", kind: "defect", owner: fixtureRoleId(f.reviewer.actorId), acceptance: "能读到状态", content: "关闭后下一步：无" };
+  const strict = new WorkflowService({ uow, requireInterfaceDeclaration: true,
+    clock: { now: deps.now }, ids: { next: randomUUID }, hasher: { hash } });
+  const undeclared = await strict.execute(f.reviewer, { ...fields, kind: "defect", type: "task.create",
+    projectId: f.projectId, taskId, operationId: randomUUID() });
+  assert.equal(undeclared.status, "rejected");
+  assert.equal(undeclared.code, "TASK_INTERFACE_DECLARATION_REQUIRED");
   const create = { type: "task.create", ...fields, taskId, noStage: true, noStageReason: "隔离样本", affectsInterface: true, documentIds: [documentId] };
   const publish = (revisionId: string, expectedVersion: number) => f.applied({ type: "document.adopt", documentId, revisionId, expectedVersion, reason: "发布固定材料" });
   async function missing(command: typeof create | Record<string, unknown>, pattern: RegExp) {

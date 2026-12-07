@@ -1,18 +1,16 @@
-import { useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { taskVisualPrototype, taskVisualSide, type DocumentRevision, type TaskDetail } from "@evoloop/contracts";
 import { api } from "../../shared/api";
 import { fixedContent, queryKeys } from "../../shared/query";
-import { staticHtml } from "../../shared/ui/OriginalDocumentReader";
 import { imagePreview } from "../../shared/ui/imagePreview";
 import { href } from "../../shared/ui/shared";
-import { useOriginal } from "../documents";
+import { useOriginal, usePreparedHtml } from "../documents";
 import type { DocumentRead } from "./taskDocuments";
 
 function Figures({ projectId, revision }: { projectId: string; revision: DocumentRevision }) {
   const read = useOriginal(projectId, revision.documentId, revision.id);
   const original = read.data?.status === "available" ? read.data : null;
-  const prototype = useMemo(() => original && taskVisualPrototype(revision) ? staticHtml(original) : null, [original, revision]);
+  const prototype = usePreparedHtml(taskVisualPrototype(revision) ? original : null);
   const link = href(projectId, "document", revision.documentId, revision.id);
   if (!original) return <p>{read.isPending ? "正在读取附图…" : "附图原件暂不可读"}</p>;
   return <>{original.assets.filter(asset => asset.mediaType.startsWith("image/")).map(asset => {
@@ -27,7 +25,7 @@ function Figures({ projectId, revision }: { projectId: string; revision: Documen
     </figure>;
   })}{prototype && <figure className="min-w-0 space-y-1">
     <figcaption><a className="text-primary hover:underline" href={link}>目标原型</a></figcaption>
-    <iframe title="目标原型" sandbox="" referrerPolicy="no-referrer" srcDoc={prototype.html} className="h-28 w-full sm:h-44 rounded-sm border border-border" />
+    {prototype.failed ? <span>原型暂无法预览</span> : <iframe title="目标原型" sandbox="" referrerPolicy="no-referrer" srcDoc={prototype.html} className="h-28 w-full sm:h-44 rounded-sm border border-border" />}
   </figure>}</>;
 }
 

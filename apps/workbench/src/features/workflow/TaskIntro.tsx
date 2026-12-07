@@ -1,3 +1,4 @@
+import { taskSectionHref } from "../../shared/taskNavigation";
 import type { ReactNode } from "react";
 import type { TaskDetail, TaskReaderState } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -40,16 +41,20 @@ function Relay({ projectId, detail, leader, actorId, reader, responsible, canRes
   const assignments = useAssignmentHistory(projectId, detail.task.id);
   const author = history.data?.find(row => row.revision.version === 1)?.revision.actorId ?? (detail.revision.version === 1 ? detail.revision.actorId : null);
   const dispatch = assignments.data?.items.filter(row => row.state === "assigned" && row.taskId === detail.task.id && row.projectId === projectId).sort((a,b) => b.version-a.version)[0];
-  const delivery = detail.deliveries?.filter(item => item.taskRevisionId === detail.revision.id).sort((a,b) => b.createdAt.localeCompare(a.createdAt))[0];
-  const use = delivery && detail.observations?.filter(item => item.deliveryId === delivery.id).sort((a,b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const closure = detail.task.state === "done" ? detail.closures?.at(-1) : null;
+  const delivery = closure?.deliveryId ? detail.deliveries?.find(item => item.id === closure.deliveryId)
+    : detail.deliveries?.filter(item => item.taskRevisionId === detail.revision.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const observation = delivery && detail.observations?.filter(item => item.deliveryId === delivery.id).sort((a,b) => b.createdAt.localeCompare(a.createdAt))[0];
   const holder = leader?.assignment;
   const executor = delivery?.submittedByActorId ? actorText(delivery.submittedByActorId, actorId)
     : holder && holder.state !== "released" ? <SessionName projectId={projectId} sessionKey={`${holder.targetKind}:${holder.targetId}`} />
     : "尚无承接记录";
+  const waiting = leader?.phase === "awaiting_prerequisite" && leader.waitingTask
+    ? leader.dependencies.find(item => item.taskId === leader.waitingTask!.taskId) : null;
   const steps: Array<[string, ReactNode]> = [
     ["提出", author ? actorText(author, actorId) : history.isPending ? "读取中…" : history.isError ? "暂不可读" : "未登记"],
     ["分派", dispatch ? actorText(dispatch.actorId, actorId) : assignments.isPending ? "读取中…" : assignments.isError ? "暂不可读" : "未登记"], ["执行", executor],
-    ["验收", actorText(use?.observer ?? detail.proposal?.consumer ?? leader?.delivery?.consumer, actorId)], ["关闭后", reader?.kind === "followed"
+    ["验收", actorText(observation?.observer || detail.proposal?.consumer || leader?.delivery?.consumer, actorId)], ["关闭后", reader?.kind === "followed"
       ? <RoleName projectId={projectId} roleId={reader.nextTask.owner} /> : afterClose(detail.task.content)],
   ];
   const activeStep = reader?.kind === "followed" ? "关闭后" : reader?.kind === "acceptance" ? "验收"
@@ -58,7 +63,7 @@ function Relay({ projectId, detail, leader, actorId, reader, responsible, canRes
     : leader?.phase === "unassigned" || leader?.phase === "awaiting_assignment" ? "分派" : null;
   return <div className="space-y-2">
     <p className="text-label font-semibold">{leader ? phaseStatus[leader.phase].label : taskStateStatus[detail.task.state].label}
-      {" · "}{readerNextText(reader, actorId, canRespond) ?? responsible}</p>
+      {" · "}{readerNextText(reader, actorId, canRespond) ?? responsible}{waiting && <> · 等 <a className="text-primary hover:underline" href={taskSectionHref(projectId, waiting.taskId)}>{prose(waiting.title)}</a></>}</p>
     <ol aria-label="任务接力" className="flex min-w-0 flex-wrap gap-x-1.5 gap-y-2 text-label">
       {steps.map(([label, value], i) => <li key={label} aria-current={label === activeStep ? "step" : undefined}
         className="flex min-w-0 max-w-full items-center gap-1.5">

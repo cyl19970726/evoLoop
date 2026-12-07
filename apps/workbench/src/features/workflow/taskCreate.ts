@@ -159,7 +159,8 @@ export function taskCreateCommand(draft: TaskDraft, taskId: string): Record<stri
   } : null;
   const consumer = decision ? draft.owner : text(draft.consumer);
   return {
-    type: "task.create", taskId, title: draft.title, affectsInterface: draft.interfaceChoice === "yes", kind: draft.kind || null,
+    type: "task.create", taskId, title: draft.title, kind: draft.kind || null,
+    ...(draft.interfaceChoice ? { affectsInterface: draft.interfaceChoice === "yes" } : {}),
     content: taskContent(draft), acceptance: draft.acceptance, owner: draft.owner,
     // A decision-only task names no acceptance mode: the service accepts `useRequired: false` only then.
     ...(decision ? {} : { acceptanceMode: draft.acceptanceMode, completionBoundary: draft.completionBoundary ?? "delivered" }), useRequired: !decision,
