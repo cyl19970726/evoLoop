@@ -127,7 +127,6 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       assignment.state AS assignment_state,assignment.target_kind AS assignment_target_kind,
       assignment.target_id AS assignment_target_id,assignment.recipient_actor_id AS assignment_recipient_actor_id,
       assignment.task_revision_id AS assignment_task_revision_id,
-      queued.session_id AS queued_session_id,
       effective_run.run_id AS latest_run_id,effective_run.state AS latest_run_state,
       effective_run.stop_requested_at AS latest_run_stopped_at,effective_run.stop_reason AS latest_run_stop_reason,
       effective_run.session_id AS latest_run_session_id,effective_run.native_turn_id AS latest_run_native_turn_id,
@@ -202,10 +201,6 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       FROM task_session_assignment a
       WHERE a.project_id=t.project_id AND a.task_id=t.task_id
       ORDER BY a.version DESC LIMIT 1) assignment ON true
-    LEFT JOIN session_line_entry queued ON t.state='todo' AND queued.project_id=t.project_id AND queued.task_id=t.task_id
-      AND queued.state IN ('queued','suspended','starting')
-      AND (queued.state='queued' OR (queued.state='starting' AND queued.step='assign'))
-      AND EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=queued.project_id AND s.session_id=queued.session_id AND s.state<>'closed')
     LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id
       FROM delivery d
       WHERE d.project_id=t.project_id AND d.task_id=t.task_id AND
@@ -794,7 +789,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : reader?.kind === "missing-question" || reader?.kind === "purpose-unspecified" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }
       : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
       : conventionResponsible(row, phase, taskResponsibility(row, phase, timing)), assignment,
-    queuedSessionId: phase === "unassigned" ? row.queued_session_id ?? null : null,
+    queuedSessionId: row.queued_session_id ?? null,
     consumerAnswer: phase === "rework" && row.delivery_id && consumerRejected(row) ? row.consumer_conclusion_result as "notUsed" | "failed" : null,
     waitingTask: phase === "awaiting_prerequisite" && (row.follow_up_waiting_on as LeaderWorkWaitingFor | null)?.id
       ? { taskId: String((row.follow_up_waiting_on as LeaderWorkWaitingFor).id), state: String(row.waiting_task_state ?? "unknown") } : null,
@@ -1035,6 +1030,13 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
     if (offset > total) throw new DomainError("INVALID_CURSOR", "待处理工作分页位置超出当前快照");
     const pageResult = await snapshot.query(`${taskFactsSql(query.includeClosed === true, query.taskId ? 4 : undefined)}
       SELECT facts.*,proposal.consumer,proposal.use_required,
+        CASE WHEN facts.phase='unassigned' THEN (
+          SELECT q.session_id FROM session_line_entry q JOIN runtime_session s
+            ON s.project_id=q.project_id AND s.session_id=q.session_id AND s.state<>'closed'
+          WHERE q.project_id=facts.project_id AND q.task_id=facts.task_id
+            AND q.state IN ('queued','suspended','starting')
+            AND (q.state='queued' OR (q.state='starting' AND q.step='assign'))
+        ) END AS queued_session_id,
         proposal.acceptance_target,proposal.acceptance_precondition,proposal.acceptance_mode,proposal.acceptance_purpose,task_body.body AS content,
         EXISTS(SELECT 1 FROM task_acceptance_precondition_mark pm WHERE pm.project_id=facts.project_id
           AND pm.delivery_id=facts.delivery_id AND NOT EXISTS(SELECT 1 FROM task_acceptance_precondition_mark_void v WHERE v.project_id=pm.project_id AND v.mark_id=pm.mark_id)) AS precondition_marked,
