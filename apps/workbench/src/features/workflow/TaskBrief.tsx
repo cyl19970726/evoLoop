@@ -7,9 +7,7 @@ import { taskSectionHref } from "../../shared/taskNavigation";
 import { timingDuration } from "../../shared/taskTiming";
 import { RoleName, ResponsibleName } from "../../shared/ui/RecordName";
 import { date, href } from "../../shared/ui/shared";
-import { schedulingClient } from "../scheduling/client";
-import { scheduleRuleLabel } from "../scheduling/presentation";
-import { timingHref } from "../scheduling/timedTasks";
+import { scheduleRevisions, scheduleRuleLabel, timingHref } from "../../shared/scheduleSource";
 import { useRevisions } from "./TaskHistoryTab";
 import { useTaskTiming } from "./TaskScheduleSection";
 import type { ReadState } from "./taskFactsPresentation";
@@ -32,7 +30,7 @@ export function TaskSource({ projectId, detail, me, rework }: { projectId: strin
   const origin = useProjectQuery(projectId, ["tasks", "origin", taskId], () => api().taskOrigin(projectId, taskId));
   const schedule = origin.data?.scheduleId ? origin.data : null;
   const rules = useProjectQuery(projectId, ["schedules", schedule?.scheduleId, "revisions"], () =>
-    schedulingClient("", projectId).revisions(schedule!.scheduleId), { enabled: !!schedule });
+    scheduleRevisions("", projectId, schedule!.scheduleId), { enabled: !!schedule });
   const revision = Array.isArray(rules.data) ? rules.data.find(item => item.id === schedule?.scheduleRevisionId) : null;
   const timing = useTaskTiming(projectId, taskId);
   const history = useRevisions(projectId, taskId, detail.task.version);
@@ -61,7 +59,8 @@ function CurrentAction({ projectId, leader, reader, me }: { projectId: string; l
   const action = leader.phase === "rework" ? actions.rework : reader?.kind === "answered" ? "处理已收到的意见" : reader?.kind === "missing-question" ? "补充要决定的问题"
     : reader?.kind === "waiting-precondition" ? "准备验收条件" : reader?.kind === "waiting-delivery" ? "交出本次成果" : actions[leader.phase] ?? "核对进展";
   const held = leader.assignment;
-  const party = leader.phase === "rework" && held && held.state !== "released" ? <SessionLabel projectId={projectId} id={`${held.targetKind}:${held.targetId}`} />
+  const party = leader.phase === "rework" && held && held.state !== "released" && held.taskRevisionId === leader.currentRevisionId ? <SessionLabel projectId={projectId} id={`${held.targetKind}:${held.targetId}`} />
+    : leader.responsible.kind === "role" && leader.responsible.id ? <RoleName projectId={projectId} roleId={leader.responsible.id} />
     : leader.responsible.kind === "consumer" ? <TaskActor projectId={projectId} actor={leader.responsible.id} me={me} fallback="指定验收者" />
     : <ResponsibleName projectId={projectId} item={leader} />;
   return <>{leader.phase === "unassigned" && "还没人接，"}等{party}{action}</>;

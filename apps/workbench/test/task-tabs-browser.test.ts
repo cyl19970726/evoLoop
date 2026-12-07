@@ -200,7 +200,7 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   const page = await open("fixture-token");
   const center = page.locator(`[data-task-page="${taskA}"]`);
   const tab = async (name: string) => {
-    if (["运行与关联", "历史"].includes(name) && !await center.getByRole("tab", {name}).isVisible()) await center.locator("[data-task-diagnostics] > summary").click();
+    if (["运行与关联", "历史"].includes(name) && !await center.getByRole("tab", {name}).isVisible()) await center.locator("[data-task-diagnostics] > summary:visible").click();
     await center.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
     await center.getByRole("tab", { name: new RegExp(`^${name}`), selected: true }).waitFor();
     return center.getByRole("tabpanel").filter({ visible: true });
