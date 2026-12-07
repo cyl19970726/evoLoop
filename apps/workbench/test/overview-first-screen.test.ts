@@ -6,7 +6,7 @@ import { stageStatusLabel } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { daysSince, feedbackCandidates, latestFeedbackAt, latestReview, longestStall, organisationText, outcomeWho, stalledTasks } from "../src/features/overview/overviewFirstScreen.ts";
 
-import { reportSourceText } from "../src/features/overview/dailyReport.ts";
+import { reportSourceText, reportText } from "../src/features/overview/dailyReport.ts";
 
 const now = Date.parse("2026-11-23T08:00:00Z");
 const ago = (days: number) => new Date(now - days * 86_400_000 - 1000).toISOString();
@@ -79,4 +79,27 @@ test("daily report presents each milestone status and existing work status in re
   }
   assert.equal(reportSourceText("记录阶段：awaiting_prerequisite。\n验收者已签 used。"), "记录阶段：等前置。\n验收者已签 已使用。");
   assert.equal(reportSourceText("already 标记未动；CheckState 状态待核对。"), "already 标记未动；CheckState 状态待核对。");
+});
+
+test("daily report translates named status and observation fields and keeps names and prose intact", () => {
+  const source = [
+    "本次回看由 release-ready 小组发起；需求会话负责登记。记录状态：overdue_awaiting_review。",
+    "The requirements session used to initiate this review. Leader now starts it, and requirements records the result.",
+    "上轮验收观察：failed。本次回看由需求会话发起。",
+    "任务状态：awaiting_delivery；验收结果：used。",
+    "观察结果：notUsed。Status: ready. Review result: failed.",
+    "记录状态为 in_progress。验收结果：`failed`。",
+    "状态：ready-for-review。验收结果：used to compare the two plans.",
+  ].join("\n");
+  assert.equal(reportSourceText(source), [
+    "本次回看由 release-ready 小组发起；需求会话负责登记。记录状态：已到期待回看。",
+    "The requirements session used to initiate this review. Leader now starts it, and requirements records the result.",
+    "上轮验收观察：使用失败。本次回看由需求会话发起。",
+    "任务状态：待交付；验收结果：已使用。",
+    "观察结果：未使用。Status: 可开始. Review result: 使用失败.",
+    "记录状态为 进行中。验收结果：使用失败。",
+    "状态：ready-for-review。验收结果：used to compare the two plans.",
+  ].join("\n"));
+  assert.equal(reportText("Ready and ready both name release-ready; the team used to review it."), "Ready and ready both name release-ready; the team used to review it.");
+  assert.equal(reportSourceText("发起方为 awaiting_review-team；状态：constructor。"), "发起方为 awaiting_review-team；状态：constructor。");
 });

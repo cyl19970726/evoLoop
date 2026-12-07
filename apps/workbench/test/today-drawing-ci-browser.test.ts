@@ -41,7 +41,25 @@ test("daily report shows current decisions, milestones and real waiting parties 
     const method = reviewMethod.replace("本次回看由需求会话发起", sentence);
     return { method, readable: method };
   });
-  reviewExamples.unshift({ method: statusMethod, readable: statusReview });
+  reviewExamples.unshift(
+    { method: statusMethod, readable: statusReview },
+    {
+      method: "本次回看由需求会话发起，项目负责人判断。任务状态：awaiting_delivery。记录：c6d2cdc5-de2f-4a5b-92fa-4bb26238c14f abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234。",
+      readable: "本次回看由需求会话发起，项目负责人判断。任务状态：待交付。记录： 。",
+    },
+    {
+      method: "本次回看由 release-ready 小组发起；需求会话负责登记。记录状态：overdue_awaiting_review。",
+      readable: "本次回看由 release-ready 小组发起；需求会话负责登记。记录状态：已到期待回看。",
+    },
+    {
+      method: "The requirements session used to initiate this review. Leader now starts it, and requirements records the result.",
+      readable: "The requirements session used to initiate this review. Leader now starts it, and requirements records the result.",
+    },
+    {
+      method: "上轮验收观察：failed。本次回看由需求会话发起。",
+      readable: "上轮验收观察：使用失败。本次回看由需求会话发起。",
+    },
+  );
   const historicalMethod = "上次回看，需求会话核对了每日评估样本。\n本次回看的安排尚未登记。";
 
   const dated = "2026-12-10";
