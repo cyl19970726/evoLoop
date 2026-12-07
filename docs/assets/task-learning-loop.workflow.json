@@ -1,0 +1,164 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "这一类事怎样越做越好",
+    "locale": "zh-CN",
+    "output": "docs/assets/task-learning-loop.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "external": {
+          "label": "使用者"
+        },
+        "cloud": {
+          "label": "这一类的方法"
+        },
+        "backend": {
+          "label": "Agent 动作"
+        },
+        "security": {
+          "label": "验收"
+        },
+        "database": {
+          "label": "记录"
+        },
+        "messagebus": {
+          "label": "派单"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "work",
+      "label": "任务"
+    },
+    {
+      "id": "user",
+      "label": "使用者"
+    },
+    {
+      "id": "review",
+      "label": "复盘 · Evocation"
+    },
+    {
+      "id": "method",
+      "label": "这一类的方法"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "closed",
+      "lane": "work",
+      "col": 0,
+      "type": "database",
+      "label": "任务关闭",
+      "sublabel": "验收通过"
+    },
+    {
+      "id": "look",
+      "lane": "user",
+      "col": 1,
+      "type": "external",
+      "icon": "person",
+      "label": "看一眼结果",
+      "sublabel": "没做过、试行期才看"
+    },
+    {
+      "id": "sort",
+      "lane": "review",
+      "col": 2,
+      "type": "backend",
+      "icon": "decision",
+      "label": "分清哪种问题",
+      "sublabel": "一项的，还是一类的"
+    },
+    {
+      "id": "update",
+      "lane": "method",
+      "col": 3,
+      "type": "cloud",
+      "label": "写进这一类的方法",
+      "sublabel": "改这一类的 skill"
+    },
+    {
+      "id": "fix",
+      "lane": "work",
+      "col": 3,
+      "type": "database",
+      "label": "另开 Task 修",
+      "sublabel": "不动方法"
+    },
+    {
+      "id": "next",
+      "lane": "work",
+      "col": 4,
+      "type": "backend",
+      "label": "下一项同类任务",
+      "sublabel": "登记时带上新方法"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "closed",
+      "to": "look",
+      "label": "结果",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "look",
+      "to": "sort",
+      "label": "指出的问题",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "sort",
+      "to": "update",
+      "label": "这一类都会犯",
+      "role": "main"
+    },
+    {
+      "id": "e4",
+      "from": "sort",
+      "to": "fix",
+      "label": "只是这一项",
+      "role": "branch"
+    },
+    {
+      "id": "e5",
+      "from": "update",
+      "to": "next",
+      "label": "方法更新，带进下一项",
+      "role": "return"
+    }
+  ],
+  "mainPath": [
+    "closed",
+    "look",
+    "sort",
+    "update",
+    "next"
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "使用者的注意力花一次",
+      "items": [
+        "只看没做过的和试行期的结果。",
+        "指出的问题写进方法后，同类任务都受益。"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "不增加角色",
+      "items": [
+        "这就是组织改进图里“试行方法、复测、判断去留”那条路。",
+        "改的对象明确成：一类任务的方法。"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,488 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "分工核心流程 · 从提出到回看",
+    "subtitle": "实线看谁交给谁，红线标记 2026-12-07 实测断点",
+    "locale": "zh-CN",
+    "output": "docs/assets/division-core-flow.html",
+    "quality_profile": "standard",
+    "views": [
+      {
+        "id": "intake",
+        "label": "提出与排程",
+        "focus": [
+          "owner",
+          "found",
+          "intake",
+          "pool",
+          "leader",
+          "work"
+        ],
+        "note": "四种来源由需求身份登记需跟进的事项，排程交给 Leader。"
+      },
+      {
+        "id": "schedule",
+        "label": "三个日程",
+        "focus": [
+          "timer",
+          "sync",
+          "staffing",
+          "evo"
+        ],
+        "note": "Leader 09:00、Evocation 08:00，分工每天一次且时刻待定，均按北京时间。"
+      },
+      {
+        "id": "delivery",
+        "label": "签用与发布",
+        "focus": [
+          "work",
+          "submit",
+          "verify",
+          "merge",
+          "release",
+          "user"
+        ],
+        "note": "独立签用后由需求身份合并发布，再交正式使用。"
+      },
+      {
+        "id": "review",
+        "label": "到期回看",
+        "focus": [
+          "review",
+          "release",
+          "user",
+          "evo"
+        ],
+        "note": "需求身份发起里程碑回看；Evocation 每日复盘读取实际使用记录。"
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "source",
+      "label": "来源与回看 · 人、工作发现与使用反馈"
+    },
+    {
+      "id": "system",
+      "label": "系统会话 · Leader、分工、Evocation"
+    },
+    {
+      "id": "req",
+      "label": "需求身份 · 登记、答复、合并发布"
+    },
+    {
+      "id": "biz",
+      "label": "业务会话 · 实现、独立验收、User 实际使用"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "owner",
+      "lane": "source",
+      "col": 0,
+      "type": "external",
+      "label": "使用者提出",
+      "sublabel": "方向、反馈与取舍"
+    },
+    {
+      "id": "timer",
+      "lane": "system",
+      "col": 1,
+      "type": "messagebus",
+      "label": "定时任务到点",
+      "sublabel": "三个独立日程",
+      "yOffset": -132
+    },
+    {
+      "id": "found",
+      "lane": "source",
+      "col": 1,
+      "type": "external",
+      "label": "工作中的发现",
+      "sublabel": "会话发现、验收与使用失败"
+    },
+    {
+      "id": "review",
+      "lane": "source",
+      "col": 5,
+      "type": "security",
+      "label": "里程碑到期回看",
+      "sublabel": "需求身份发起，使用者下结论",
+      "tag": "12-07 无登记"
+    },
+    {
+      "id": "intake",
+      "lane": "req",
+      "col": 0,
+      "type": "backend",
+      "label": "登记成任务",
+      "sublabel": "正文、完成条件、附图"
+    },
+    {
+      "id": "pool",
+      "lane": "req",
+      "col": 1,
+      "type": "database",
+      "label": "任务与文档",
+      "sublabel": "里程碑与固定依据"
+    },
+    {
+      "id": "decide",
+      "lane": "req",
+      "col": 3,
+      "type": "security",
+      "label": "答复决定请求",
+      "sublabel": "各段无权决定时上交",
+      "tag": "12-07 断点"
+    },
+    {
+      "id": "merge",
+      "lane": "req",
+      "col": 4,
+      "type": "backend",
+      "label": "过门禁合并",
+      "sublabel": "只合已签用的那个头",
+      "tag": "12-07 待接手"
+    },
+    {
+      "id": "release",
+      "lane": "req",
+      "col": 5,
+      "type": "cloud",
+      "label": "发布并关闭任务",
+      "sublabel": "实例换到新版本"
+    },
+    {
+      "id": "leader",
+      "lane": "system",
+      "col": 2,
+      "type": "backend",
+      "label": "Leader 排程",
+      "sublabel": "派给谁、谁验收"
+    },
+    {
+      "id": "sync",
+      "lane": "system",
+      "col": 0,
+      "type": "backend",
+      "label": "Leader 每日对账",
+      "sublabel": "每天北京时间 09:00"
+    },
+    {
+      "id": "staffing",
+      "lane": "system",
+      "col": 1,
+      "type": "backend",
+      "label": "分工编制检查",
+      "sublabel": "每天一次，时刻待定",
+      "tag": "12-07 缺定时"
+    },
+    {
+      "id": "evo",
+      "lane": "system",
+      "col": 4,
+      "type": "backend",
+      "label": "Evocation 每日复盘",
+      "sublabel": "每天北京时间 08:00"
+    },
+    {
+      "id": "work",
+      "lane": "biz",
+      "col": 2,
+      "type": "backend",
+      "label": "实现会话执行",
+      "sublabel": "普通席与难任务席"
+    },
+    {
+      "id": "submit",
+      "lane": "biz",
+      "col": 3,
+      "type": "database",
+      "label": "交付 PR",
+      "sublabel": "写明 PR 号与头提交"
+    },
+    {
+      "id": "verify",
+      "lane": "biz",
+      "col": 4,
+      "type": "security",
+      "label": "验收会话亲用",
+      "sublabel": "dev-check 等指定验收者"
+    },
+    {
+      "id": "user",
+      "lane": "biz",
+      "col": 5,
+      "type": "frontend",
+      "label": "User 实际使用",
+      "sublabel": "按使用者目标走一遍"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "owner",
+      "to": "intake",
+      "label": "提出",
+      "role": "main",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e1",
+      "from": "intake",
+      "to": "pool",
+      "label": "登记",
+      "role": "main",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e2",
+      "from": "pool",
+      "to": "leader",
+      "label": "自动通知",
+      "role": "main",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "bottom"
+    },
+    {
+      "id": "e3",
+      "from": "leader",
+      "to": "work",
+      "label": "派发",
+      "role": "main",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e4",
+      "from": "work",
+      "to": "submit",
+      "label": "提交",
+      "role": "main",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e5",
+      "from": "submit",
+      "to": "verify",
+      "label": "交付就绪",
+      "role": "main",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e6",
+      "from": "verify",
+      "to": "merge",
+      "label": "签用",
+      "role": "main",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e7",
+      "from": "merge",
+      "to": "release",
+      "label": "合并提交",
+      "role": "main",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e8",
+      "from": "release",
+      "to": "user",
+      "label": "新版本可用",
+      "role": "main",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e9",
+      "from": "user",
+      "to": "evo",
+      "label": "体验记录",
+      "role": "return",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e10",
+      "from": "timer",
+      "to": "evo",
+      "label": "每天 08:00",
+      "role": "async",
+      "variant": "dashed"
+    },
+    {
+      "id": "e11",
+      "from": "timer",
+      "to": "staffing",
+      "label": "每天一次 · 未设",
+      "role": "error",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "security"
+    },
+    {
+      "id": "e12",
+      "from": "found",
+      "to": "pool",
+      "label": "转登记",
+      "role": "return"
+    },
+    {
+      "id": "e13",
+      "from": "sync",
+      "to": "leader",
+      "label": "继续或调整",
+      "role": "return"
+    },
+    {
+      "id": "e14",
+      "from": "sync",
+      "to": "staffing",
+      "label": "排程事实",
+      "role": "branch"
+    },
+    {
+      "id": "e15",
+      "from": "sync",
+      "to": "decide",
+      "label": "决定请求",
+      "role": "branch"
+    },
+    {
+      "id": "e16",
+      "from": "verify",
+      "to": "work",
+      "label": "返工 · 12-07 反复",
+      "role": "error",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "bottom"
+    },
+    {
+      "id": "e17",
+      "from": "decide",
+      "to": "leader",
+      "label": "答复未送达",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "e18",
+      "from": "release",
+      "to": "review",
+      "label": "到期回看 · 未发起",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "e19",
+      "from": "review",
+      "to": "found",
+      "label": "回看结论变成新工作",
+      "role": "return"
+    },
+    {
+      "id": "e20",
+      "label": "每天 09:00",
+      "role": "async",
+      "from": "timer",
+      "to": "sync",
+      "variant": "dashed"
+    }
+  ],
+  "mainPath": [
+    "owner",
+    "intake",
+    "pool",
+    "leader",
+    "work",
+    "submit",
+    "verify",
+    "merge",
+    "release",
+    "user"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "四种工作来源",
+      "items": [
+        "使用者提出、定时任务到点、任何会话在工作中的发现、验收或实际使用失败。",
+        "需跟进的事项交需求身份登记。定时也可按各自日程直接启动指定会话。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "三个独立日程",
+      "items": [
+        "Leader 每天北京时间 09:00 对账，12-04 起已有每日记录。",
+        "Evocation 每天北京时间 08:00 复盘，12-08 首个时点已登记，12-07 尚未验证启动。",
+        "分工每天检查一次编制，时刻待定。12-07 有授权，未登记日程。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "2026-12-07 实测 · 需求身份的两个交接",
+      "items": [
+        "两项抽样任务签用后各等两三小时；五条决定请求最长待答四天。",
+        "已答的样本没有观察到 Leader 恢复推进，另发消息后继续。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "2026-12-07 实测 · 验收、回看和使用者入口",
+      "items": [
+        "一项任务七次交付、六次打回，约三小时。抽样流程没有触发升级复核。",
+        "三个已到期的里程碑尚无回看登记。使用者身份当次待决定为零，五条请求发给了需求身份。"
+      ]
+    }
+  ],
+  "semanticChecks": {
+    "requiredEdges": [
+      {
+        "from": "verify",
+        "to": "merge"
+      },
+      {
+        "from": "release",
+        "to": "user"
+      },
+      {
+        "from": "timer",
+        "to": "evo"
+      },
+      {
+        "from": "timer",
+        "to": "staffing"
+      },
+      {
+        "from": "sync",
+        "to": "leader"
+      },
+      {
+        "from": "sync",
+        "to": "staffing"
+      },
+      {
+        "from": "verify",
+        "to": "work"
+      },
+      {
+        "from": "decide",
+        "to": "leader"
+      },
+      {
+        "from": "release",
+        "to": "review"
+      },
+      {
+        "from": "timer",
+        "to": "sync"
+      }
+    ]
+  }
+}

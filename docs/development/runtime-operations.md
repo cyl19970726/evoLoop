@@ -402,6 +402,8 @@ DeepSeek 额度已用完四次，没有一次事先预警。有一个只读脚�
 
 给一个 Role 新建受管 Session，要同时配好：业务身份（身份文件里对本项目是成员，并至少有一类任务、文档或 Session 写权限）、`runtime.grants`（含工作区 `cwd`）、Role 级 `runtime.materialCli`、**`residentQueue.roleActors`** 与 `residentQueue.enabled`、**成对配置的 `sessionMessages.grants`**，以及 `runtime.enabled`。完整清单、每项的格式和生效时机见 [Agent CLI：编制所需私有配置清单](agent-cli.md#编制所需私有配置清单session-prepare-缺项时)。
 
+为每个接收会话配置本项目结果通知者到该会话的普通消息授权。会话就绪并绑定职责后，系统发送当前职责说明。职责进入试行或正式状态后，就绪会话分别收到更新和理由；暂未就绪的会话恢复后收到当前版。候选修订保留上一版的送达状态。到职责页的“运行时与 skill”查看每个会话已送达的版本、时间和待送达版本。送达时间取自运行时记下原生 Turn 的时刻；要核实对方实际读过，查看原消息上的具名回执。
+
 **双向消息授权是必配。** 不能因为新 Session“暂时不用消息”而省略，也不能只配一个方向。`sessionMessages.enabled` 须为 `true`，并同时有：
 
 - **新业务身份 → Leader Session。** `sessionId` 指 Leader Session，`senderActorId` 是新业务身份，`receiverActorId`、`receiverRoleId` 与 `cwd` 取 Leader 的，`enabled` 为 `true`。

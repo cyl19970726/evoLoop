@@ -8,6 +8,7 @@ import { resolve, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFixedSkill, readRoleSkillSource, roleSkillReferences, roleSkillSourceReferences } from "./session-preparation/skills.js";
 import { businessSkillDirs, claudePlanContent, codexSkillConfig, discoverSkills, materializeSkillPlan } from "./session-preparation/role-skills.js";
+import { postRoleNotices, roleDescriptionDeliveries } from "./session-preparation/role-notices.js";
 import { roleRuntimeView } from "./session-preparation/role-runtime-view.js";
 import { defaultRoleSkillSelection, type RoleSkillSelection } from "@evoloop/contracts/role-skills";
 import { createHash, randomUUID } from "node:crypto";
@@ -778,6 +779,23 @@ const leaderResultNoticePump = new LeaderResultNoticePump({
   onError: () => reconciliationLog("Leader result notice needs reconciliation; inspect its fixed notice and message operation."),
   onDiagnostic: (projectId, noticeId, reason) => console.error(`Leader result notice ${noticeId} in project ${projectId} waits: ${reason}`),
 });
+let postingRoleNotices = false;
+async function deliverRoleDescriptions() {
+  if (postingRoleNotices || !lease.canWrite()) return;
+  postingRoleNotices = true;
+  try {
+    const {leaderResultNotices, sessionMessages} = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    if (!leaderResultNotices?.enabled || !sessionMessages?.enabled) return;
+    const principals = await currentIdentity();
+    for (const {projectId, senderActorId} of leaderResultNotices.targets) {
+      const sender = principals.find(p => p.actorId === senderActorId && hasPermission(p, projectId, "session"));
+      if (sender) await postRoleNotices(pool, service, sender, projectId, sessionMessages, actor => currentProjectWriter(projectId, actor), lease.canWrite);
+    }
+  } catch { reconciliationLog("Role description notification needs reconciliation."); }
+  finally { postingRoleNotices = false; }
+}
+const roleNoticeTimer = setInterval(() => void deliverRoleDescriptions(), integrations.leaderResultNotices?.pollIntervalMs ?? 2000);
+roleNoticeTimer.unref();
 const taskAttentionPump = new TaskAttentionPump({pool,canWrite:lease.canWrite,now:clock.now,
   projects:async()=> (await currentIdentity()).filter(p=>p.projectIds.some(projectId =>
     hasPermission(p, projectId, "management") && hasDecisionAuthority(p, projectId, "management"))).flatMap(p=>p.projectIds),
@@ -1163,7 +1181,7 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
     mayAccessSession(principal,session.projectId,session.id) &&
     await dynamicAdmission?.canStartConversation(session) === true,
   runtimeGrants: (projectId, actorId) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === projectId && g.actorId === actorId) : [],
-  roleRuntimeView: (principal, projectId, roleId) => roleRuntimeView({ service, runtime: runner ?? undefined,
+  roleRuntimeView: (principal, projectId, roleId) => roleRuntimeView({ service, deliveries: (project, role) => roleDescriptionDeliveries(pool, project, role), runtime: runner ?? undefined,
     roleGrants: (project, role) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === project && g.roleId === role)
       .map(g => ({ actorId: g.actorId, cwd: g.cwd })) : [],
     skillRoots: async (project, role) => ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(project, role) }),
@@ -1225,7 +1243,7 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
-  try { await hubConnector.stop(); clearInterval(acceptanceTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop();
+  try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop();
     messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); trialReviewPump.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); sessionTimeline.close(); }
   finally {

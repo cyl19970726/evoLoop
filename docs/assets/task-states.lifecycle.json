@@ -1,0 +1,109 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "任务的四个状态",
+    "locale": "zh-CN",
+    "output": "docs/assets/task-states.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "mainPath": [
+    "todo",
+    "doing",
+    "done"
+  ],
+  "states": [
+    {
+      "id": "todo",
+      "type": "start",
+      "label": "待处理",
+      "sublabel": "已记录，还没开始",
+      "step": "01"
+    },
+    {
+      "id": "doing",
+      "type": "active",
+      "label": "进行中",
+      "sublabel": "执行、检查、验收都在这里",
+      "step": "02"
+    },
+    {
+      "id": "done",
+      "type": "success",
+      "label": "已完成",
+      "sublabel": "完成条件满足，有检查证据",
+      "step": "03"
+    },
+    {
+      "id": "cancelled",
+      "type": "neutral",
+      "label": "已取消",
+      "sublabel": "不再继续，保留原因和历史"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "t1",
+      "from": "todo",
+      "to": "doing",
+      "label": "明确承接"
+    },
+    {
+      "id": "t2",
+      "from": "doing",
+      "to": "done",
+      "label": "完成条件满足"
+    },
+    {
+      "id": "t3",
+      "from": "doing",
+      "to": "todo",
+      "label": "明确重排范围"
+    },
+    {
+      "id": "t4",
+      "from": "done",
+      "to": "todo",
+      "label": "重开并留理由"
+    },
+    {
+      "id": "t5",
+      "from": "todo",
+      "to": "cancelled",
+      "label": "决定不做"
+    },
+    {
+      "id": "t6",
+      "from": "doing",
+      "to": "cancelled",
+      "label": "决定不做"
+    },
+    {
+      "id": "t7",
+      "from": "cancelled",
+      "to": "todo",
+      "label": "重开并留理由"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "没有“待验收”状态",
+      "items": [
+        "等输入、受阻、等验收，都还是进行中。",
+        "记下原因、等谁、下一步。"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "现在在等谁",
+      "items": [
+        "由分派、Run、交付、使用观察这些事实推出。",
+        "推不出就显示未知，不按更新时间猜。"
+      ]
+    }
+  ]
+}

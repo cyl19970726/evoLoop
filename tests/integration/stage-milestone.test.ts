@@ -131,13 +131,11 @@ test("migration 118 over existing data: old tables unchanged, ladder keys and ow
   await f.applied(f.decider, { type: "task.update", taskId: moved, expectedVersion: version, title: "T", content: "Body", acceptance: "Check", owner: f.owner, stageId: b, reason: "move" });
   await f.applied(f.decider, { type: "task.cancel", taskId: cancelled, expectedVersion: 1, reason: "no longer needed" });
   await f.applied(f.decider, { type: "stage.review", stageId: a, expectedVersion: 2, adopted: "a", rejected: "r", gap: "g", nextChoice: "continue", evidence: "e", reason: "review" });
-  // Rebuild the four tables owned by 118 without replaying unrelated later DDL on this schema.
-  const rollback = readFileSync(new URL("../../packages/adapter-postgres/rollback/118_drop_stage_milestone_task_stage.sql", import.meta.url), "utf8");
-  const migration = readFileSync(new URL("../../packages/adapter-postgres/schema/118_stage_milestone_task_stage.sql", import.meta.url), "utf8");
-  await f.pool.query(rollback);
+  // Recreate only the pre-118 milestone tables in this current-schema fixture. Later migrations already ran.
+  await f.pool.query("DROP TABLE task_stage_history; DROP TABLE task_stage; DROP TABLE stage_milestone_history; DROP TABLE stage_milestone");
   const watched = ["project_stage", "stage_revision", "stage_review", "stage_phase_key", "task", "task_revision", "task_proposal", "task_revision"];
   const before = await Promise.all(watched.map(table => f.pool.query(`SELECT md5(string_agg(t::text, '|' ORDER BY t::text)) AS h, count(*) AS n FROM ${table} t`).then(r => `${r.rows[0].n}:${r.rows[0].h}`)));
-  await f.pool.query(migration);
+  await f.pool.query(readFileSync(new URL("../../packages/adapter-postgres/schema/118_stage_milestone_task_stage.sql", import.meta.url), "utf8"));
   const after = await Promise.all(watched.map(table => f.pool.query(`SELECT md5(string_agg(t::text, '|' ORDER BY t::text)) AS h, count(*) AS n FROM ${table} t`).then(r => `${r.rows[0].n}:${r.rows[0].h}`)));
   assert.deepEqual(after, before, "no existing row of the stage, review, phase key, Task, revision or proposal tables changed");
   const ladder = (await f.pool.query("SELECT stage_id, short_name, due_on, check_method, ladder_keys, reason FROM stage_milestone ORDER BY ladder_keys")).rows;
@@ -153,7 +151,7 @@ test("migration 118 over existing data: old tables unchanged, ladder keys and ow
   assert.equal(owned.has(none), false);
   assert.equal(Number((await f.pool.query("SELECT count(*) AS n FROM task_stage_history")).rows[0].n), 4);
   // Forward rollback (docs/development/local-run.md): drop the four tables; the old milestone read and the old tables keep working.
-  await f.pool.query(rollback);
+  await f.pool.query(readFileSync(new URL("../../packages/adapter-postgres/rollback/118_drop_stage_milestone_task_stage.sql", import.meta.url), "utf8"));
   const gone = await f.pool.query("SELECT count(*) AS n FROM information_schema.tables WHERE table_schema=$1 AND table_name IN ('stage_milestone','stage_milestone_history','task_stage','task_stage_history')", [f.schema]);
   assert.equal(Number(gone.rows[0].n), 0);
   const links = await f.pool.query("SELECT phase_key FROM stage_phase_key WHERE project_id=$1 ORDER BY phase_key", [f.projectId]);

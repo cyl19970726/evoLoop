@@ -18,6 +18,11 @@
       "group": "产品与阶段"
     },
     {
+      "path": "docs/product/division-core-flow.md",
+      "title": "分工核心流程",
+      "group": "产品与阶段"
+    },
+    {
       "path": "docs/product/functional-scenarios.md",
       "title": "功能场景与协作闭环",
       "group": "产品与阶段"
