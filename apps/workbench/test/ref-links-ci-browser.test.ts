@@ -45,14 +45,23 @@ test("ids and PR numbers in text become links to the objects they name", { skip 
     if (process.env.REF_DEBUG && await links.count() === 0) console.log("MISSING", text, (await scope.first().innerText()).slice(0, 300));
     return await links.count() === 0 ? null : { href: await links.first().getAttribute("href"), title: await links.first().getAttribute("title"), count: await links.count() };
   };
-  const expectFive = async (scope: any, fenced: boolean) => {
+  const expectFive = async (scope: any, fenced: boolean, readableIds = false) => {
     assert.equal((await hrefOf(scope, ids.task!.slice(0, 8)))?.href, `${base}/tasks/${ids.task}`, "task short id");
     assert.match((await hrefOf(scope, ids.task!.slice(0, 8)))!.title!, /^任务：任务列表与筛选$/, "hover says the object");
-    assert.equal((await hrefOf(scope, ids.document!))?.href, `${base}/documents/${ids.document}`, "document full id");
-    assert.match((await hrefOf(scope, ids.document!))!.title!, /^文档：/);
+    const fullIdLink = async (id: string) => {
+      if (!readableIds) return hrefOf(scope, id);
+      const link = scope.locator(`a[href$="/${id}"], a[href$="=${id}"]`).first();
+      const title = await link.getAttribute("title");
+      assert.ok(title?.endsWith("：" + await link.innerText()), "the summary names the object its link opens");
+      assert.ok(!(await scope.innerText()).includes(id), "the summary hides the full identifier");
+      return { href: await link.getAttribute("href"), title };
+    };
+    const doc = await fullIdLink(ids.document!);
+    assert.equal(doc?.href, `${base}/documents/${ids.document}`, "document full id");
+    assert.match(doc!.title!, /^文档：/);
     assert.equal((await hrefOf(scope, ids.agent!.slice(0, 8)))?.href, `${base}/sessions?session=${encodeURIComponent(`owned:${ids.agent}`)}`, "agent short id");
     assert.match((await hrefOf(scope, ids.agent!.slice(0, 8)))!.title!, /^智能体：/);
-    assert.equal((await hrefOf(scope, ids.stage!))?.href, `${base}/journey?stage=${ids.stage}`, "stage id");
+    assert.equal((await fullIdLink(ids.stage!))?.href, `${base}/journey?stage=${ids.stage}`, "stage id");
     assert.equal((await hrefOf(scope, ids.schedule!.slice(0, 8)))?.href, `${base}/schedules?schedule=${ids.schedule}`, "schedule id");
     assert.equal((await hrefOf(scope, ids.delivery!.slice(0, 8)))?.href, `${base}/tasks/${t1}?tab=delivery`, "delivery id goes to the delivery tab");
     assert.match((await hrefOf(scope, ids.delivery!.slice(0, 8)))!.title!, /^交付：/);
@@ -81,7 +90,7 @@ test("ids and PR numbers in text become links to the objects they name", { skip 
   assert.equal(task.reads.length, 1, "one batch read for the task page");
   assert.equal(new Set(task.reads[0]).size, task.reads[0]!.length, "candidates are deduplicated");
   assert.ok(task.reads[0]!.includes("#12") && task.reads[0]!.includes(ids.missing!) && task.reads[0]!.length <= 50);
-  await expectFive(task.page.locator("[data-task-acceptance]").first(), true);
+  await expectFive(task.page.locator("[data-task-acceptance]").first(), true, true);
   await expectFive(task.page.locator(".markdown-body").filter({ hasText: "行内代码" }).last(), true);
   const inEnglish = await task.page.locator(".markdown-body a", { hasText: "https://example.test/ref/1" }).count();
   assert.ok(inEnglish >= 0);

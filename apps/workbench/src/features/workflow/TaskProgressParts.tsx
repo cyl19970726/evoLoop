@@ -58,14 +58,11 @@ export function TaskConditions({ id, projectId, detail, note, actorId }: { id: s
   const acceptance = detail.task.acceptance.trim();
   const plain = !/^(?:\s*[-+*#>|\d]|`{3}|~{3})/m.test(acceptance);
   const list = plain ? acceptance.split(/(?<=[。！？])|\n+/u).map(line => line.trim()).filter(Boolean).map(line => "- " + line).join("\n") : acceptance;
-  // Preserve Markdown destinations. Identifiers remain available in the fixed original.
-  const reading = list.replace(/(\]\([^\n)]*\))|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi,
-    (_match, destination) => destination || "关联记录");
   return <section aria-labelledby={id} className="grid min-w-0 gap-1 py-2.5 sm:grid-cols-[7em_minmax(0,1fr)] sm:gap-4" data-task-acceptance="">
     <div><h2 id={id} className="text-figure font-semibold">完成条件</h2>
       {count !== null && <small className="text-caption text-muted-foreground" data-condition-count={count}>{count} 条</small>}</div>
     <div className="min-w-0">
-    <MarkdownBody source={reading} identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
+    <MarkdownBody readableIds source={list} identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
       className={count !== null || plain ? checklist : undefined} />
     <div className="flex min-w-0 flex-col gap-1.5" data-condition-records="">
       <p className="text-caption text-muted-foreground">{count !== null ? "逐条是否满足没有记录，所以不打勾。" : "完成条件不是逐条列出的清单，逐条是否满足也没有记录。"}已记录的是：</p>
