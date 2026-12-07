@@ -480,7 +480,7 @@ Task 协作通道把 question/answer/progress/blocker/handoff/result 固定到�
 
 “Leader 请你确认”没有结构化来源，所以新增 `decision_request`（迁移 102）：`decision.request.create`（`task` 类别；`requestedFrom` 是被请求的身份，可带 `taskId` 与至多 10 个选项）、`decision.request.answer`（只有被请求的身份，选项非空时答案必须是其中之一，带版本）、`decision.request.withdraw`（只有提出者，Task 决定权）。已答复或撤回的请求离开列表；答复保留在 `decision_request` 行里。
 
-开放决定请求可另存发起人亲写的 `readerBrief`（迁移 123）。`question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行。旧记录为 null。发起时可附短稿，也可由原发起人持 Task 写权限和决定权执行 `decision.request.brief.set`，带当前 `expectedVersion`，只更新短稿、版本和更新时间。每日卡片从当前身份的开放请求投影读取短稿，缺稿时提示发起人补充。链接定位到保留全文和答复入口的原请求，关联任务状态不决定该请求是否开放。
+开放决定请求可另存发起人亲写的 `readerBrief`（迁移 125）。`question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行。旧记录为 null。发起时可附短稿，也可由原发起人持 Task 写权限和决定权执行 `decision.request.brief.set`，带当前 `expectedVersion`，只更新短稿、版本和更新时间。每日卡片从当前身份的开放请求投影读取短稿，缺稿时提示发起人补充。链接定位到保留全文和答复入口的原请求，关联任务状态不决定该请求是否开放。
 
 ### Leader 通知层
 
