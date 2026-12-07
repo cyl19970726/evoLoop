@@ -18,7 +18,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
   const { projectId, token, actorId, agents } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
-  const { opinionTask, projection, taskDetail } = await import(pathToFileURL(`${fixtureDir}/work.mjs`).href);
+  const { opinionTask, projection, stageProjection, taskDetail, workIndex } = await import(pathToFileURL(`${fixtureDir}/work.mjs`).href);
   const fixture = await startFixtureServer(resolve(import.meta.dirname, "../dist"));
   t.after(() => fixture.close());
   const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE;
@@ -56,7 +56,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     const page = await context.newPage();
     page.on("pageerror", error => errors.push(error.message));
     await page.route(`${routeBase}/stages/milestones*`, async route => {
-      const value = await (await route.fetch()).json();
+      const value = stageProjection();
       const base = value.stages[0];
       const stage = (row: typeof active, counts: { total: number; closed: number }, status = "in_progress") => ({
         ...base, id: row.stageId, shortName: row.shortName, state: "active", status, tasks: counts, goalId: key(9),
@@ -71,7 +71,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
       items: [], observedAt: now.toISOString(),
     } }));
     await page.route(`${routeBase}/work-management/index?view=tasks&*`, async route => {
-      const value = await (await route.fetch()).json();
+      const value = workIndex();
       const items = [...(mode === "decision" ? [candidate] : []), next, taskWait, timeWait, closed];
       await route.fulfill({ json: { ...value, items, partial: false, total: items.length, nextCursor: null } });
     });
@@ -126,6 +126,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const decisions = calm.waitForResponse(response => response.url().endsWith("/decisions-for-me"));
   await calm.getByRole("button", { name: "重新读取" }).click();
   await Promise.all([work, decisions]);
+  await calm.locator("[data-today-reread]:enabled").waitFor();
   assert.ok(!seen.some(url => url.includes("work-management/index?view=documents") ||
     (url.includes("/documents?") && !new URL(url).searchParams.get("kind"))), "refresh leaves the previously visited document list idle");
   await calm.context().close();
