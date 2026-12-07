@@ -54,7 +54,7 @@ test("the now line and the relation bar say the same five things on every sample
       await page.waitForFunction(wanted => document.querySelectorAll('[aria-label="任务接力"] li')[3]?.textContent === "验收" + wanted, agents.verify.title);
       assert.doesNotMatch(await verifier.innerText(), /acceptance-claude-agent|项目成员|指定验收者/);
     }
-    if (key === "d") await brief.getByText(/还没人接/).waitFor();
+    if (key === "d") await brief.getByText(/还没人接，等.*安排人接手，已等 20\s*分钟/).waitFor();
     if (key === "e") await page.locator("[data-task-intro]").getByRole("link", {name: "每日验收巡检"}).waitFor();
     if (key === "f") await page.locator("[data-task-intro]").getByRole("link", {name: "系列的上一份"}).waitFor();
     await page.locator("[data-task-diagnostics] > summary").click();
@@ -149,17 +149,27 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
-  const { projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { projectId, token, agents } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
   const { nowTasks } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", reducedMotion: "reduce" });
     const page = await context.newPage();
+    // The line is already registered while the formal assignment and its timing still say unassigned.
+    await page.route(`**/work-management/tasks/${nowTasks.d.id}`, async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), sessionLine: { sessionId: agents.dev.sessionId, state: "queued" } } });
+    });
     for (const key of ["a", "b", "c", "d"]) {
       await page.goto(`${fixture.base}/p/${projectId}/tasks/${nowTasks[key].id}`);
       await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
       await page.getByRole("heading", { level: 1, name: nowTasks[key].title }).waitFor();
+      if (key === "d") {
+        const brief = page.locator("[data-task-brief]");
+        await brief.getByText(/已排队，等前端实现按顺序接手，已等 20\s*分钟/).waitFor();
+        assert.doesNotMatch(await brief.innerText(), /安排人接手|还没人接/);
+      }
       const intro = page.locator("[data-task-intro]");
       for (const title of ["为什么做", "怎么来的", "在目标中的位置", "现在和目标"]) {
         const row = intro.getByRole("heading", {name: title, exact: true});

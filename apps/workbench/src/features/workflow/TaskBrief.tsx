@@ -58,6 +58,13 @@ function CurrentAction({ projectId, leader, reader, me }: { projectId: string; l
   if (reader?.kind === "followed") return <>后续任务<a className={link} href={taskSectionHref(projectId, reader.nextTask.id)}>{reader.nextTask.title}</a>，{reader.nextTask.state === "done" ? "回看已完成" : reader.nextTask.state === "cancelled" ? "已取消，等负责方跟进" : <>等<RoleName projectId={projectId} roleId={reader.nextTask.owner} />跟进</>}</>;
   const action = leader.phase === "rework" ? actions.rework : reader?.kind === "answered" ? "处理已收到的意见" : reader?.kind === "missing-question" ? "补充要决定的问题"
     : reader?.kind === "waiting-precondition" ? "准备验收条件" : reader?.kind === "waiting-delivery" ? "交出本次成果" : actions[leader.phase] ?? "核对进展";
+  if (leader.phase === "unassigned" && action === actions.unassigned && leader.sessionLine) {
+    const { sessionId, state } = leader.sessionLine;
+    const session = <SessionLabel projectId={projectId} id={`owned:${sessionId}`} />;
+    if (state === "suspended") return <>{session}的队伍已暂停，等恢复后接手</>;
+    if (state === "starting") return <>已轮到{session}，等确认接手</>;
+    return <>已排队，等{session}按顺序接手</>;
+  }
   const held = leader.assignment;
   const party = leader.phase === "rework" && held && held.state !== "released" && held.taskRevisionId === leader.currentRevisionId ? <SessionLabel projectId={projectId} id={`${held.targetKind}:${held.targetId}`} />
     : leader.responsible.kind === "role" && leader.responsible.id ? <RoleName projectId={projectId} roleId={leader.responsible.id} />
