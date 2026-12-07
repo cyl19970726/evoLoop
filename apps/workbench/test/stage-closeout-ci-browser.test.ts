@@ -83,7 +83,7 @@ test("close-out: the ladder on 目标与里程碑, none on 总览, and the left 
   for (const scheme of ["light", "dark"] as const) for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     // 总览 no longer carries the ladder or a left list of milestones (step 4): the 里程碑 table is the one place.
     const page = await open("overview", width, height, scheme);
-    await page.locator("[data-overview-stages] [data-milestone-row]").first().waitFor({ timeout: 20000 });
+    await page.locator("[data-daily-milestone]").first().waitFor({ timeout: 20000 });
     assert.equal(await page.locator("[data-ladder], [data-ladder-error], [data-rail-stage]").count(), 0, "no ladder row and no left list on 总览");
     assert.equal(await page.locator('nav[aria-label="正在推进的阶段"]').count(), 0);
     await noOverflow(page);

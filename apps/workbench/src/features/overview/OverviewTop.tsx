@@ -1,51 +1,11 @@
-// The lower blocks of 今天 (docs/frontend/pages/overview.md): 结果是否有效, the one line 组织自己在处理 and the 最新复盘 link of the header. 今日简报 is
-// TodayBrief.tsx and 等你处理的 is WaitingList.tsx.
+// The optional dispatch summary and latest review link below the daily report.
 import * as React from "react";
 import { type ReactNode } from "react";
-import { Icon, IconTile, type IconName, type Tone } from "@evoloop/ui";
+import { Icon } from "@evoloop/ui";
 import { api } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
-import { date, href } from "../../shared/ui/shared";
-import { latestReview, type OrganisationParts, outcomeWho, priorityLimit, useResultText } from "./overviewFirstScreen";
-import type { ProjectOutcome } from "./contextPresentation";
-
-const muted = "text-caption text-muted-foreground";
-
-/** What each recorded use looks like: used is a green check, a failed use the red warning, not used a grey ring. */
-const resultLook: Record<keyof typeof useResultText, { icon: IconName; tone: Tone }> = {
-  used: { icon: "check", tone: "green" }, failed: { icon: "warning", tone: "blocked" }, notUsed: { icon: "circle", tone: "idle" },
-};
-
-/** 结果是否有效: the latest recorded use of the current deliveries, three at most; each row says whose use it was and what they found. */
-export function OutcomeBlock({ projectId, outcomes, state }: { projectId: string; outcomes: ProjectOutcome[]; state: "reading" | "failed" | "ready" }) {
-  const rows = outcomes.slice(0, priorityLimit);
-  if (!rows.length) return <section aria-labelledby="today-outcome" data-overview-block="outcome" data-today-block="outcome"
-    className="flex min-w-0 items-center gap-3.5 rounded-xl border border-dashed border-line-strong px-4 py-3.5 compact:px-[18px]">
-    <Icon name="tray" size={44} filled={false} className="shrink-0 text-idle" />
-    <div className="min-w-0 flex-1">
-      <h2 id="today-outcome" className="text-figure font-semibold text-foreground">结果是否有效</h2>
-      {state === "reading" ? <p className={`m-0 mt-0.5 ${muted}`} role="status">正在读取…</p>
-        : state === "failed" ? <p className={`m-0 mt-0.5 ${muted}`} role="status">这一栏读不到：使用反馈的来源没有读全，读取失败不代表没有使用。</p>
-          : <p className="m-0 mt-0.5 text-small text-text-secondary">最近没有使用反馈。亲自用过一项交付后，结论会出现在这里。</p>}
-    </div>
-  </section>;
-  return <section aria-labelledby="today-outcome" data-overview-block="outcome" data-today-block="outcome" className="flex min-w-0 flex-col gap-1">
-    <h2 id="today-outcome" className="text-figure font-semibold text-foreground">结果是否有效</h2>
-    <ul aria-label="结果是否有效" className="m-0 flex list-none flex-col p-0">{rows.map(item => {
-      const result = item.observation.result as keyof typeof useResultText;
-      const look = resultLook[result] ?? resultLook.notUsed;
-      return <li key={item.delivery.id} data-outcome-row={result} className="border-t border-border first:border-t-0">
-        <a href={`${href(projectId, "task", item.taskId)}?tab=delivery`} className="group -mx-3 flex min-h-14 items-center gap-3.5 rounded-row px-3 py-2 outline-none transition-colors duration-150 hover:bg-selected focus-visible:shadow-[var(--focus-ring)] motion-reduce:transition-none">
-          <IconTile icon={<Icon name={look.icon} size={20} />} tone={look.tone} size={36} />
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-figure text-foreground [overflow-wrap:anywhere]">{item.title}</span>
-            <span className={`${muted} [overflow-wrap:anywhere]`}>{outcomeWho(item.observation.observerKind, item.observation.observer, item.observation.result)}</span>
-          </span>
-          <span className={`${muted} shrink-0 whitespace-nowrap`}>{date(item.observation.createdAt)}</span>
-        </a></li>;
-    })}</ul>
-  </section>;
-}
+import { href } from "../../shared/ui/shared";
+import { latestReview, type OrganisationParts } from "./overviewFirstScreen";
 
 /**
  * One line about what the organisation handles itself; it opens to the 调度动态 (where it is stuck now, the latest events). Folded by default. Not in

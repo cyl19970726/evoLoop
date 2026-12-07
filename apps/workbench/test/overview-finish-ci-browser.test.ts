@@ -50,26 +50,24 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
   const briefs = [doc(1, `每日简报 ${dayKey(2)}`, 0), doc(2, `每日简报 ${dayKey(0)}`, 3), doc(3, `每日简报 ${dayKey(1)}`, 1)];
   const first = await open(1440, 900, { briefs });
   await first.page.locator("[data-overview-latest-review]").waitFor({ timeout: 15000 });
-  const link = first.page.locator("[data-today-block=brief] [data-brief-full]");
+  const link = first.page.getByRole("link", { name: "打开今天的存档简报" });
   await link.waitFor({ timeout: 15000 });
   assert.equal(await link.getAttribute("href"), `/p/${projectId}/overview?brief=${briefs[1]!.id}`, "today's brief by the date in its title, although its revision is the oldest");
   assert.equal(await first.page.locator("[data-overview-latest-brief]").count(), 0, "the header's 每日简报 link is gone: the brief is on the page");
   assert.ok(await first.page.locator("[data-overview-latest-review]").isVisible(), "最新复盘 stays");
   const rail = first.page.getByRole("navigation", { name: "今天与简报" });
   assert.deepEqual(await rail.locator("[data-rail-brief] a").evaluateAll((links: Element[]) => links.map(item => item.getAttribute("href")?.split("brief=")[1])), [briefs[2]!.id, briefs[0]!.id], "the rail lists the earlier briefs by their day, newest first");
-  assert.match(await rail.locator("[data-rail-brief] a").first().innerText(), /^昨天/);
+  assert.match(await rail.locator("[data-rail-brief] a").first().innerText(), new RegExp(dayKey(1)));
   await first.context.close();
   // An older brief given a new revision today does not become today's brief: today has none, and the latest is the newest day before today.
   const second = await open(1440, 900, { briefs: [briefs[0], briefs[2]] });
-  const none = second.page.locator("[data-today-block=brief] [data-brief-none]");
-  await none.waitFor({ timeout: 15000 });
-  assert.match(await none.innerText(), new RegExp(`最近一份是 ${dayKey(1).slice(5)} 的，昨天。`));
-  assert.equal(await none.locator("[data-brief-latest]").getAttribute("href"), `/p/${projectId}/overview?brief=${briefs[2]!.id}`);
+  await second.page.locator("[data-rail-brief] a").first().waitFor();
+  assert.equal(await second.page.getByRole("link", { name: "打开今天的存档简报" }).count(), 0);
+  assert.equal(await second.page.locator("[data-rail-brief] a").first().getAttribute("href"), `/p/${projectId}/overview?brief=${briefs[2]!.id}`);
   await second.context.close();
-  // No brief in the project: said so, and 最新复盘 is still there.
+
   const empty = await open(1440, 900, { briefs: [] });
-  await empty.page.locator("[data-brief-none]").waitFor({ timeout: 15000 });
-  assert.match(await empty.page.locator("[data-brief-none]").innerText(), /这个项目还没有简报。/);
+  await empty.page.locator("[data-today-rail]").getByText("这个项目还没有简报。").waitFor();
   assert.equal(await empty.page.locator("[data-overview-latest-review]").count(), 1);
   await empty.context.close();
 
@@ -84,7 +82,7 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
   // ---- one hold, one sentence, one count: four agents stopped ----
   const four = ["lead", "dev", "verify", "design"].map(name => agents[name].sessionId as string);
   const sentenceOf = async (page: Json, selector: string) => (await page.locator(selector).first().innerText()).replace(/\s+/g, " ").trim();
-  const many = await open(1440, 900, { briefs, holds: holdFor(four) });
+  const many = await open(1440, 900, { briefs, holds: holdFor(four), path: "/overview#waiting" });
   const row = "[data-today-block=waiting] [data-waiting-row=runtime]";
   await many.page.locator(row).first().waitFor({ timeout: 15000 });
   await many.page.waitForFunction(selector => !/，\s*4 个智能体停着/.test(document.querySelector(selector)?.textContent ?? "x"), `${row} [data-waiting-title]`, { timeout: 15000 }).catch(() => undefined);
@@ -99,7 +97,7 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
   if (shots) await many.page.screenshot({ path: `${shots}/today-hold-four-1440-light.png` });
   await many.context.close();
   // One affected agent: the sentence says its name, in both places alike, and the row opens that agent.
-  const lone = await open(1440, 900, { briefs, holds: holdFor([agents.lead.sessionId]) });
+  const lone = await open(1440, 900, { briefs, holds: holdFor([agents.lead.sessionId]), path: "/overview#waiting" });
   await lone.page.locator(row).first().waitFor({ timeout: 15000 });
   await lone.page.waitForFunction(selector => !/，\s*1 个智能体停着/.test(document.querySelector(selector)?.textContent ?? "x"), `${row} [data-waiting-title]`, { timeout: 15000 }).catch(() => undefined);
   const loneToday = await sentenceOf(lone.page, `${row} [data-waiting-title]`);
@@ -113,8 +111,7 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
   // ---- screenshots and no horizontal overflow, both widths, both schemes ----
   for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const scheme of ["light", "dark"] as const) {
     const view = await open(width, height, { briefs, holds: holdFor(four), scheme });
-    // 读全文 is on the title line, and on a phone (whose card has no title line) the card's last line.
-    await view.page.locator(`[data-today-block=brief] ${width < 760 ? "[data-brief-full-phone]" : "[data-brief-full]"}`).waitFor({ timeout: 15000 });
+    await view.page.getByRole("link", { name: "打开今天的存档简报" }).waitFor({ timeout: 15000 });
     await view.page.waitForFunction(() => /运行中 \d/.test(document.querySelector("[data-overview-block=organisation] summary")?.textContent ?? ""), null, { timeout: 15000 });
     await view.page.waitForTimeout(600);
     const overflow = await view.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

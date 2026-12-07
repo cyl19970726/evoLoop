@@ -1,25 +1,23 @@
 import * as React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight } from "lucide-react";
-import { Button, Icon, Notice, cardSurface, cn } from "@evoloop/ui";
+import { Button, Icon, cn } from "@evoloop/ui";
 import type { Task, TaskDetail } from "@evoloop/contracts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { ResidentQueue } from "@evoloop/contracts/queues";
 import { api, errorText, request, type TaskTimingView } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
-import { currentPath } from "../../shared/navigation";
+import { currentPath, onBeforeNavigate } from "../../shared/navigation";
 import { queueClient } from "../../shared/queueClient";
-import { date, href } from "../../shared/ui/shared";
+import { href } from "../../shared/ui/shared";
 import { ContextPanelContent } from "../../shared/ui/ContextPanel";
 import { isRoleOwnerId, readOwnerRole } from "../../shared/ownerRole";
 import { nameText } from "../../shared/workPresentation";
 import { roleStateText, roleTakesWork } from "../../shared/rolePresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { SessionName } from "../../shared/ui/RecordName";
-import { holdText, scheduledEmptyText, timingWaitText, unsettledRunText } from "./overviewPresentation";
+import { holdText, scheduledEmptyText, timingWaitText } from "./overviewPresentation";
 import { scanProjectTasks, selectSummary, taskMatchesQueue, type SummaryItem } from "./summary";
-import { visibleWorkGroups, type WorkTaskStatus } from "../../shared/workStatusPresentation";
 import { formatScheduled, inboxKeys, nextTimingLabel, repeatLabel } from "../workflow";
 
 import { ProjectContext } from "./ProjectContext";
@@ -37,15 +35,11 @@ const BriefReader = React.lazy(() => import("./BriefReader"));
 interface Snapshot {
   scope: string;
   queues: ResidentQueue[];
-  activeTasks: Task[];
   scheduled: { task: Task; timing: TaskTimingView }[];
   timingReadFailed: number;
   timingScanLimited: boolean;
-  taskScan: { total: number; truncated: boolean; pages: number };
   tasks: Record<string, Task>;
   roles: Record<string, RoleRecord>;
-  statuses: Record<string, WorkTaskStatus>;
-  statusError: string;
   failedNames: number;
   observedAt: string;
 }
@@ -63,7 +57,6 @@ async function readSnapshot(token: string, projectId: string, scope: string, sig
     throw new Error("队列响应与当前项目不符");
   const selection = selectSummary(queues);
   const entries = [...selection.current, ...selection.next, ...selection.held];
-  const activeTasks = scan.items.filter(task => task.state === "in_progress");
   const timingCandidates = scan.items.filter(task => task.state === "todo" || task.state === "in_progress");
   const timingScanLimited = scan.truncated || timingCandidates.length > 60;
   const scheduled: { task: Task; timing: TaskTimingView }[] = [];
@@ -80,28 +73,9 @@ async function readSnapshot(token: string, projectId: string, scope: string, sig
   await Promise.all(Array.from({ length: Math.min(4, timingCandidates.length) }, () => readTiming()));
   if (signal.aborted) throw new Error("读取已取消");
   scheduled.sort((a, b) => Date.parse(a.timing.executeAtUtc) - Date.parse(b.timing.executeAtUtc));
-  let statuses: Record<string, WorkTaskStatus> = {}, statusError = "";
-  if (activeTasks.length) {
-    const chunks: Task[][] = [];
-    for (let at = 0; at < activeTasks.length; at += 50) chunks.push(activeTasks.slice(at, at + 50));
-    let nextChunk = 0, failed = false;
-    await Promise.all(Array.from({ length: Math.min(4, chunks.length) }, async () => {
-      while (!signal.aborted && nextChunk < chunks.length) {
-        const chunk = chunks[nextChunk++]!;
-        try {
-          const result = await api(token).workStatuses(projectId, chunk.map(task => task.id));
-          for (const item of result.items) statuses[item.taskId] = item;
-        } catch { failed = true; }
-      }
-    }));
-    if (signal.aborted) throw new Error("读取已取消");
-    if (failed) statusError = "部分任务的工作分类暂不可读";
-  }
-  const classified = visibleWorkGroups(activeTasks, statuses, !!statusError && !Object.keys(statuses).length);
-  const shownActive = [...classified.primary.slice(0, 12), ...classified.unknown.slice(0, 3), ...classified.cognition.slice(0, 3)];
   const tasks: Record<string, Task> = Object.fromEntries(scan.items.map(task => [task.id, task]));
   const taskIds = [...new Set(entries.map(item => item.entry.taskId))].filter(id => !tasks[id]);
-  const roleIds = [...new Set([...entries.map(item => item.entry.roleId), ...shownActive.map(task => task.owner)])].filter(isRoleOwnerId);
+  const roleIds = [...new Set(entries.map(item => item.entry.roleId))].filter(isRoleOwnerId);
   const base = `/api/projects/${encodeURIComponent(projectId)}`;
   const work = [
     ...taskIds.map(id => ({ kind: "task" as const, id })),
@@ -125,26 +99,11 @@ async function readSnapshot(token: string, projectId: string, scope: string, sig
   }
   await Promise.all(Array.from({ length: Math.min(4, work.length) }, () => worker()));
   if (signal.aborted) throw new Error("读取已取消");
-  return { scope, queues, activeTasks: shownActive, scheduled, timingReadFailed, timingScanLimited,
-    taskScan: { total: activeTasks.length, truncated: scan.truncated, pages: scan.pages },
-    tasks, roles, statuses, statusError, failedNames, observedAt: new Date().toISOString() };
+  return { scope, queues, scheduled, timingReadFailed, timingScanLimited, tasks, roles, failedNames, observedAt: new Date().toISOString() };
 }
 
 const muted = "text-caption text-muted-foreground";
 const link = "text-foreground hover:underline";
-
-function ActiveTaskItem({ task, snapshot, projectId }: { task: Task; snapshot: Snapshot; projectId: string }) {
-  const roleOwner = isRoleOwnerId(task.owner);
-  const role = roleOwner ? snapshot.roles[task.owner] : undefined;
-  const owner = role?.proposal.title?.trim() || (roleOwner ? unreadRole : task.owner || "负责人未登记");
-  const run = unsettledRunText(snapshot.statuses[task.id]?.unsettledRunState);
-  return <li className="flex flex-col gap-0.5 border-t border-border py-2.5 first:border-t-0">
-    <a href={href(projectId, "task", task.id)} className={cn("text-small font-medium", link)}>{task.title?.trim() || unreadTask}</a>
-    <span className={muted}>负责人 {role ? <a href={href(projectId, "roles")} className="hover:underline">{owner}</a> : <span title={roleOwner ? task.owner : undefined}>{owner}</span>}
-      {role && !roleTakesWork(role.state) && ` · 职责当前为${roleStateText(role.state)}，请核对分工`}
-      {run && ` · ${run}`}</span>
-  </li>;
-}
 
 function QueueItem({ item, snapshot, projectId, kind }: { item: SummaryItem; snapshot: Snapshot; projectId: string; kind: "current" | "next" | "held" }) {
   const { entry, queue } = item;
@@ -181,8 +140,7 @@ function PanelSection({ title, children }: { title: string; children: React.Reac
 }
 
 /**
- * 今天 (`/overview`): the day, 今日简报, 等你处理的 (the complete list), 结果是否有效, the 里程碑 table, then what the organisation handles itself and the
- * work in progress. `?brief=<文档>` shows one brief in the center instead; the page behind it stays as it was read.
+ * 今天 (`/overview`): the current daily report. `?brief=<文档>` opens a saved brief without losing the reading position.
  * 重新读取 rereads everything the page shows and nothing else: the page's own two reads, the list 等你处理的, the briefs, the latest review and the
  * milestones (`rereadScopes`, which also light the button), and the 调度动态, the runtime holds, the names in the rows and 团队现在; pages kept behind
  * this one do not read again for it.
@@ -196,7 +154,6 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [reread, setReread] = useState(0);
-  const [contextReading, setContextReading] = useState(false);
   // The reads of the page that 重新读取 starts, other than this component's own: counted by key, so a background poll never lights the button.
   const onPage = React.useCallback((key: readonly unknown[]) => key[0] === "project" && key[1] === projectId && rereadScopes.has(key[2]), [projectId]);
   const fetching = useIsFetching({ predicate: query => onPage(query.queryKey) }) > 0;
@@ -211,7 +168,7 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
       && (key[2] === "flow-glance" || key[2] === "provider-holds" || key[2] === "session-names" || key[2] === "duties"
         || (key[2] === "name" && key[3] === "task") || (key[2] === "role" && key[4] === "title") || (key[2] === "arrangement" && key[3] === "agents"))) });
   };
-  const busy = pending || contextReading || fetching;
+  const busy = pending || fetching;
   const epoch = useRef(0);
   useEffect(() => {
     if (!active) return;
@@ -243,17 +200,16 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
     const remember = () => { place.current = window.scrollY; };
     let frame = 0;
     if (readingBrief.current) { readingBrief.current = false; const to = place.current; frame = requestAnimationFrame(() => window.scrollTo(0, to)); }
+    const stop = onBeforeNavigate(path => {
+      if (/\/overview\/?\?brief=/.test(path)) remember();
+    });
     window.addEventListener("scroll", remember, { passive: true });
-    return () => { window.removeEventListener("scroll", remember); cancelAnimationFrame(frame); };
+    return () => { stop(); window.removeEventListener("scroll", remember); cancelAnimationFrame(frame); };
   }, [brief, active]);
   const current = snapshot?.scope === scope ? snapshot : null;
   const selection = current ? selectSummary(current.queues) : null;
-  const groups = current ? visibleWorkGroups(current.activeTasks, current.statuses, !!current.statusError && !Object.keys(current.statuses).length) : null;
   const stale = !!current && (pending || !!error);
-  const read = current ? `观察于 ${date(current.observedAt)}${stale ? " · 上次读回，当前状态待核对" : ""}` : pending ? "正在读取项目摘要…" : "尚未读回项目摘要";
   const empty = (text: string) => <p className={muted}>{text}</p>;
-  // 当前工作 is not in the drawing; it is a card as the other pages draw theirs (14px corners, the top light).
-  const card = cn(cardSurface, "flex min-w-0 flex-col px-4 py-3 compact:px-5");
   const reload = (phone: boolean) => <Button aria-label="重新读取" title="重新读取" onClick={rereadPage} disabled={busy} {...phone ? { "data-today-reread-phone": "" } : { "data-today-reread": "" }}
     className={phone ? "-ml-3 compact:hidden" : "hidden compact:inline-flex"} variant={phone ? "ghost" : "secondary"}>
     <Icon name="refresh" size={16} spin={busy} /><span>重新读取</span></Button>;
@@ -271,30 +227,16 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
       </div>
       {reload(false)}
     </header>
-    {error && <Notice tone="error">摘要读取失败：{error}。{current ? "以下保留上次读回，不能视为当前状态。" : "请重试或进入原页面核对。"}</Notice>}
-    {current?.failedNames ? <Notice tone="waiting">有 {current.failedNames} 个名称未读回，显示为“名称暂不可读”；完整标识在各项的来源里，原任务与承载入口仍保留。</Notice> : null}
-    <ProjectContext context={context} receipts={receipts} refresh={refresh + reread} active={active && !brief} onReading={setContextReading} flowGlance={flowGlance}
+    <ProjectContext context={context} receipts={receipts} active={active && !brief} flowGlance={flowGlance}
       footer={/* Not in the drawing, kept under what it draws: when this page was read, 最新复盘, and on a phone 重新读取 (its top bar has no room). */
         <p className={cn(muted, "m-0 flex flex-wrap items-center gap-x-3 gap-y-1")} data-today-footer="">
-          <span data-today-observed="">{read}</span><LatestReviewLink projectId={projectId} active={active} />{reload(true)}</p>} />
+          <LatestReviewLink projectId={projectId} active={active} />{reload(true)}</p>} />
 
-    <section className={cn(card, "overview-current-work")} aria-label="当前工作">
-      <div className="flex items-center justify-between gap-2 pb-1"><h2 className="text-figure font-semibold text-foreground">当前工作</h2><a href={href(projectId, "work")} className="flex items-center gap-1 text-caption text-text-secondary hover:text-foreground">全部工作 <ArrowRight size={13} aria-hidden="true" /></a></div>
-      {groups?.primary.length ? <ul>{groups.primary.slice(0, 4).map(task => <ActiveTaskItem key={task.id} task={task} snapshot={current!} projectId={projectId} />)}</ul>
-        : current && !stale && !current.taskScan.truncated ? empty("已读任务中没有可确认的进行中业务任务；判断接续与未分类记录见下方。")
-          : current?.taskScan.truncated ? empty("已读范围内未见进行中的任务；后续任务尚未读到，不能判断项目为空。")
-            : empty("进行中的任务待读回。")}
-      {current?.statusError && empty(`工作分类暂不可读：${current.statusError}；上方保留已读任务，请到原任务核对。`)}
-      {current && empty(`已读 ${current.taskScan.pages} 页，见到 ${current.taskScan.total} 项进行中。${current.taskScan.truncated ? "后续任务尚未读完。" : ""}`)}
-    </section>
-    {!!(groups?.cognition.length || groups?.unknown.length) && <details className={cn(card, "text-small")}>
-      <summary className="cursor-pointer font-medium text-foreground">判断接续与来源待核对 · {(groups?.cognition.length ?? 0) + (groups?.unknown.length ?? 0)} 项</summary>
-      <p className={cn(muted, "mt-1")}>这些任务仍保持原状态与责任；此处按已读结构化来源分组，打开原任务可查看完整依据。</p>
-      <ul>{[...(groups?.cognition ?? []), ...(groups?.unknown ?? [])].map(task => <ActiveTaskItem key={task.id} task={task} snapshot={current!} projectId={projectId} />)}</ul>
-    </details>}
     <ContextPanelContent>
       <div className="overview-panel flex flex-col gap-4">
         <PanelSection title="读取范围">
+          {error && <p role="status" className={muted}>队列和定时任务暂未读回，可重新读取。</p>}
+          {!!current?.failedNames && <p className={muted}>部分名称未读回，请在原对象核对。</p>}
           <p className={muted}>队列摘要读取项目已登记的驻留队列；每轮最多展开并核对 12 个队列条目。{selection?.omitted ? `另有 ${selection.omitted} 个队列条目未展开。` : ""}</p>
         </PanelSection>
         <PanelSection title="定时任务">
