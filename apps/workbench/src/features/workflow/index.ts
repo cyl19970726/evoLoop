@@ -8,3 +8,4 @@ export { decisionKindText, decisionLink, decisionLinkProblem, inboxTaskLink, las
 export { inboxKeys, readDecisions, useInboxReads } from "./inboxReads";
 export { todoTasksHref } from "./taskExperience";
 export type { UsageAlert } from "./inboxUsage";
+export { observationResultLabel } from "./observationPresentation";

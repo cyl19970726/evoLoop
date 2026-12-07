@@ -2,7 +2,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { stageStatusLabel, type StageProjectionStage } from "@evoloop/contracts/stage-projection";
 import type { TaskAttentionFollowUp } from "@evoloop/contracts";
 import { phaseStatus, taskStateStatus } from "../../shared/taskStatus";
-import { observationResultLabel } from "../workflow/observationPresentation";
+import { observationResultLabel } from "../workflow";
 import { dayNumberOf, plainLine } from "./todayPresentation";
 
 const reportStatusLabels: Record<string, string> = {
