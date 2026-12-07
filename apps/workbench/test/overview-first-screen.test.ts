@@ -103,3 +103,22 @@ test("daily report translates named status and observation fields and keeps name
   assert.equal(reportText("Ready and ready both name release-ready; the team used to review it."), "Ready and ready both name release-ready; the team used to review it.");
   assert.equal(reportSourceText("发起方为 awaiting_review-team；状态：constructor。"), "发起方为 awaiting_review-team；状态：constructor。");
 });
+
+test("daily report reads explicit results regardless of the subject or time qualifier", () => {
+  const result = "，由 release-ready 小组汇总证据。";
+  const fields = [
+    "本轮验收结果为 ",
+    "本轮的验收结果为 ",
+    "需求会话登记的使用观察结果是 ",
+    "当时记录的验收的结果：",
+    "For the prior review the observation result is ",
+  ];
+  for (const field of fields) {
+    assert.equal(reportSourceText(field + "failed" + result), field + "使用失败" + result);
+  }
+  assert.equal(reportSourceText("任务的当前状态是 awaiting_delivery。上次验收的结果为 used。"),
+    "任务的当前状态是 待交付。上次验收的结果为 已使用。");
+  assert.equal(reportSourceText("核对人记录的验收结果为「failed」。"), "核对人记录的验收结果为「使用失败」。");
+  const prose = "The release-ready team was ready. The requirements session used to do this.\n常用名称 release-验收结果：failed。\n上轮的验收结果是「failed。";
+  assert.equal(reportSourceText(prose), prose);
+});

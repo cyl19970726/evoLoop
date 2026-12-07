@@ -9,14 +9,16 @@ const reportStatusLabels: Record<string, string> = {
   ...Object.fromEntries(Object.entries({ ...taskStateStatus, ...phaseStatus }).map(([state, presentation]) => [state, presentation.label])),
   ...stageStatusLabel,
 };
-const clauseStart = String.raw`(?:^|[\r\n。！？；;，,]|[.!?][ \t]+)[ \t]*`;
 const fieldSeparator = String.raw`[ \t]*(?:[：:=]|为|是|[ \t]+is\b)[ \t]*`;
-const wholeValue = String.raw`(?<quote>["'\x60]?)([a-zA-Z][a-zA-Z0-9_]*)\k<quote>(?=[ \t]*(?:$|[\r\n。！？；;，,!?]|[.](?=$|[ \t\r\n])))`;
-const statusField = "(?:记录|项目|里程碑|任务|工作)?(?:状态|阶段)|进展|(?:(?:milestone|task|work) )?(?:status|phase)";
-const observationField = "(?:上轮|本轮)?(?:(?:验收|使用)(?:观察(?:结果)?|结果)|观察结果)|(?:review|observation) result";
-// Only a complete scalar value in a labeled clause is a status. A matching word in a name or sentence is prose.
+const wholeValue = String.raw`(["'\x60“‘「『]?)([a-zA-Z][a-zA-Z0-9_]*)(["'\x60”’」』]?)(?=[ \t]*(?:$|[\r\n。！？；;，,!?]|[.](?=$|[ \t\r\n])))`;
+const statusField = String.raw`状态|阶段|进展|status|phase`;
+const observationField = String.raw`(?:验收|使用)[ \t]*的?[ \t]*(?:观察(?:[ \t]*的?[ \t]*结果)?|结果)|观察[ \t]*的?[ \t]*结果|(?:review|observation)[ \t]+result`;
+const quotedValueEnd: Record<string, string> = {
+  "": "", '"': '"', "'": "'", "\x60": "\x60", "“": "”", "‘": "’", "「": "」", "『": "』",
+};
+// Check the field next to the scalar. A name or time qualifier earlier in the sentence carries no status information.
 const reportValue = new RegExp(
-  `(${clauseStart})((?:(${statusField})|${observationField})${fieldSeparator}|验收者已签[ \t]+)${wholeValue}`,
+  String.raw`(?<![\w\p{Pd}])((?:(${statusField})|${observationField})${fieldSeparator}|验收者已签[ \t]+)${wholeValue}`,
   "giu",
 );
 
@@ -28,9 +30,11 @@ export function reportSourceText(value: string | null | undefined): string {
     .replace(/https?:\/\/[^\s。，；）]+/gu, "")
     .replace(/(?:\b(?:task|document|delivery|run):)?\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu, "")
     .replace(/\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|\b\d{40,64}\b/giu, "")
-    .replace(reportValue, (match, start: string, field: string, stateField: string | undefined, _quote: string, value: string) => {
+    .replace(reportValue, (match, field: string, stateField: string | undefined, opening: string, value: string, closing: string) => {
       const labels: Readonly<Record<string, string>> = stateField ? reportStatusLabels : observationResultLabel;
-      return Object.hasOwn(labels, value) ? start + field + labels[value] : match;
+      if (quotedValueEnd[opening] !== closing || !Object.hasOwn(labels, value)) return match;
+      const label = labels[value];
+      return opening === "\x60" ? field + label : field + opening + label + closing;
     })
     .replace(/(?<![\w-])(?:stage_overdue|activity_without_progress|observation_gap)(?![\w-])/gu, "")
     .trim();

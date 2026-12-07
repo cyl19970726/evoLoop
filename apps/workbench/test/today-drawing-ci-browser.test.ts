@@ -59,6 +59,10 @@ test("daily report shows current decisions, milestones and real waiting parties 
       method: "上轮验收观察：failed。本次回看由需求会话发起。",
       readable: "上轮验收观察：使用失败。本次回看由需求会话发起。",
     },
+    ...["本轮验收结果为 ", "本轮的验收结果为 ", "需要复查的上次验收的结果是 "].map(field => ({
+      method: field + "failed，由 release-ready 小组汇总证据。",
+      readable: field + "使用失败，由 release-ready 小组汇总证据。",
+    })),
   );
   const historicalMethod = "上次回看，需求会话核对了每日评估样本。\n本次回看的安排尚未登记。";
 
