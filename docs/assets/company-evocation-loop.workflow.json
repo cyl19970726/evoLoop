@@ -97,6 +97,14 @@
       "type": "database",
       "label": "Evocation 判断去留",
       "sublabel": "有效采用，无效修订或撤回"
+    },
+    {
+      "id": "staffing",
+      "lane": "evidence",
+      "col": 0,
+      "type": "backend",
+      "label": "分工智能体",
+      "sublabel": "编制与技能试行记录"
     }
   ],
   "edges": [
@@ -162,6 +170,13 @@
       "to": "observe",
       "label": "带新结果进入下轮",
       "role": "return"
+    },
+    {
+      "id": "staffing-review",
+      "from": "staffing",
+      "to": "observe",
+      "role": "branch",
+      "label": "编制效果"
     }
   ],
   "cards": [
@@ -180,7 +195,8 @@
       "items": [
         "横向：Leader和其他Session如何交接，哪里反复传话、遗漏或等待。",
         "纵向：单个角色怎样工作，哪些方法可提炼为skill，哪些错误的机制需要修。",
-        "端到端：用户能否使用产品、理解成果并完成目标；项目本身的新需求也进入Task。"
+        "端到端：用户能否使用产品、理解成果并完成目标；项目本身的新需求也进入Task。",
+        "分工的编制和技能配置同样交 Evocation 回看，亲用证据由 User Session 提供。"
       ]
     },
     {
