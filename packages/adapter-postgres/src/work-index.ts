@@ -127,6 +127,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       assignment.state AS assignment_state,assignment.target_kind AS assignment_target_kind,
       assignment.target_id AS assignment_target_id,assignment.recipient_actor_id AS assignment_recipient_actor_id,
       assignment.task_revision_id AS assignment_task_revision_id,
+      queued.session_id AS queued_session_id,
       effective_run.run_id AS latest_run_id,effective_run.state AS latest_run_state,
       effective_run.stop_requested_at AS latest_run_stopped_at,effective_run.stop_reason AS latest_run_stop_reason,
       effective_run.session_id AS latest_run_session_id,effective_run.native_turn_id AS latest_run_native_turn_id,
@@ -201,6 +202,10 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       FROM task_session_assignment a
       WHERE a.project_id=t.project_id AND a.task_id=t.task_id
       ORDER BY a.version DESC LIMIT 1) assignment ON true
+    LEFT JOIN session_line_entry queued ON t.state='todo' AND queued.project_id=t.project_id AND queued.task_id=t.task_id
+      AND queued.state IN ('queued','suspended','starting')
+      AND (queued.state='queued' OR (queued.state='starting' AND queued.step='assign'))
+      AND EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=queued.project_id AND s.session_id=queued.session_id AND s.state<>'closed')
     LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id
       FROM delivery d
       WHERE d.project_id=t.project_id AND d.task_id=t.task_id AND
@@ -789,6 +794,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : reader?.kind === "missing-question" || reader?.kind === "purpose-unspecified" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }
       : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
       : conventionResponsible(row, phase, taskResponsibility(row, phase, timing)), assignment,
+    queuedSessionId: phase === "unassigned" ? row.queued_session_id ?? null : null,
     consumerAnswer: phase === "rework" && row.delivery_id && consumerRejected(row) ? row.consumer_conclusion_result as "notUsed" | "failed" : null,
     waitingTask: phase === "awaiting_prerequisite" && (row.follow_up_waiting_on as LeaderWorkWaitingFor | null)?.id
       ? { taskId: String((row.follow_up_waiting_on as LeaderWorkWaitingFor).id), state: String(row.waiting_task_state ?? "unknown") } : null,

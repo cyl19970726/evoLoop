@@ -61,6 +61,7 @@ const actions: Partial<Record<LeaderWorkTask["phase"], string>> = {
 };
 
 function actionFor(item: LeaderWorkTask): string {
+  if (item.phase === "unassigned" && item.queuedSessionId) return "接手";
   if (item.phase !== "rework") {
     if (item.reader?.kind === "opinion") return "给意见";
     if (item.reader?.kind === "waiting-precondition" || item.phase === "awaiting_acceptance" && dailyParty(item).kind === "publisher")

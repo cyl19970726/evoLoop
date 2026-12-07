@@ -63,6 +63,9 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const scheduled = clone(34, { title: "每天核对发布", taskState: "todo", phase: "ready", delivery: null, reader: null });
   const parked = clone(37, { title: "等候分派达两天", taskState: "todo", phase: "unassigned", delivery: null, reader: null,
     timing: { current: { startedAt: "2026-12-04T03:00:00Z", waitingFor: { kind: "leader", id: null } }, rounds: [] } });
+  const queued = clone(41, { title: "排入功能开发的任务", taskState: "todo", phase: "unassigned", delivery: null, reader: null,
+    assignment: null, latestRun: null, queuedSessionId: agents.dev.sessionId,
+    timing: { current: { startedAt: "2026-12-06T02:50:00Z", waitingFor: { kind: "leader", id: null } }, rounds: [] } });
   const published = clone(39, { title: "真实版本上线", taskState: "done", dates: { completedAt: "2026-12-04T03:00:00Z" },
     timing: { publication: { at: returnedAt, source: "explicit" }, rounds: [] } });
   const completedWork = [
@@ -104,7 +107,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     } }));
     await page.route(`${routeBase}/work-management/index?view=tasks&*`, async route => {
       const value = workIndex();
-      const items = [...(mode === "decision" ? [candidate, returned, scheduled, parked, published] : []), next, taskWait, timeWait, closed, ...completedWork];
+      const items = [...(mode === "decision" ? [candidate, returned, scheduled, parked, queued, published] : []), next, taskWait, timeWait, closed, ...completedWork];
       await route.fulfill({ json: { ...value, items, partial: false, total: items.length, nextCursor: null } });
     });
     await page.route(`${routeBase}/tasks/*/origin`, route => route.fulfill({ json: null }));
@@ -116,7 +119,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await page.route(`${routeBase}/tasks/*`, route => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       if (id === opinionTask.id) return route.fulfill({ json: taskDetail(opinionTask) });
-      const item = [returned, next, parked, scheduled].find(task => task.taskId === id);
+      const item = [returned, next, parked, queued, scheduled].find(task => task.taskId === id);
       if (!item) return route.fallback();
       const base = taskDetail(opinionTask);
       return route.fulfill({ json: { ...base, task: { ...base.task, id, version: item.version, currentRevisionId: item.currentRevisionId },
@@ -148,8 +151,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.deepEqual(await report.locator(":scope > [data-today-block]").evaluateAll(blocks => blocks.map(block => block.getAttribute("data-today-block"))),
       ["summary", "decisions", "advance", "last-day", "milestones"]);
     const summary = report.locator("[data-today-block=summary]");
-    await report.getByText(/今天要推进 5 项任务/).waitFor();
-    assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 5 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等回看、1 个在做/);
+    await report.getByText(/今天要推进 6 项任务/).waitFor();
+    assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 6 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等回看、1 个在做/);
     const reviewCard = report.locator(`[data-daily-milestone="${needsReview.stageId}"]`);
     assert.match(await reviewCard.innerText(), /做完，等回看/);
     assert.match(await reviewCard.locator("[data-daily-gap]").innerText(), /任务都做完了，等回看结论，等需求会话发起/);
@@ -166,6 +169,9 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.match(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /需求会话在本周回看后登记[\s\S]*重新交付[\s\S]*原报告缺少实测计数/);
     assert.match(await advance.locator(`[data-daily-task="${scheduled.taskId}"]`).innerText(), /每日发布日程/);
     assert.match(await advance.locator(`[data-daily-task="${parked.taskId}"]`).innerText(), /登记时没有写来源[\s\S]*项目负责人安排接手/);
+    const pickup = advance.locator(`[data-daily-task="${queued.taskId}"]`);
+    await pickup.getByText(/等前端实现接手，已等 10 分钟。/).waitFor();
+    assert.doesNotMatch(await pickup.innerText(), /安排接手|正由|已进行/);
     const deferred = report.locator("[data-today-later]");
     assert.equal(await deferred.evaluate(node => (node as HTMLDetailsElement).open), false);
     await deferred.locator("summary").press("Enter");

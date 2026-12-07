@@ -160,6 +160,8 @@ export interface LeaderWorkTask {
     label: string;
   };
   assignment: LeaderWorkAssignment | null;
+  /** The owned Session whose line currently holds this unassigned Task for pickup. No assignment or Run is implied. */
+  queuedSessionId?: string | null;
   /** For `awaiting_prerequisite`: the open Task this one waits for and its current state; null in every other phase. */
   waitingTask?: { taskId: string; state: string } | null;
   /** For `rework` that comes from the declared consumer's latest answer for the current Delivery: that answer (`notUsed` or `failed`); null in every other case (defect a29100df). */
