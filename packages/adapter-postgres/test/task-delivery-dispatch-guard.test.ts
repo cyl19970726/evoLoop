@@ -2,9 +2,10 @@
 import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, test, type TestContext } from "node:test";
 import pg from "pg";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
+import { SessionMessageService } from "@evoloop/core/session-messages";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { SessionLinePump } from "../../../apps/coordinator/src/session-line/pump.ts";
@@ -449,7 +450,9 @@ test("failed and interrupted Runs stay retryable, while an active or completed R
   })).code, "TASK_NOT_OPEN");
 });
 
-async function exerciseInternalRework(result: "failed" | "notUsed") {
+async function exerciseInternalRework(t: TestContext, result: "failed" | "notUsed") {
+  let clockMs = Date.now();
+  t.mock.method(deps.clock, "now", () => new Date(clockMs++).toISOString());
   const reworkSession = await newSession();
   const taskId = await createTask("Rework once");
   await lineAppend(taskId, reworkSession);
@@ -524,10 +527,29 @@ async function exerciseInternalRework(result: "failed" | "notUsed") {
     retryBackoffMs: () => 0,
   });
   await pump.tick();
+  const ordinaryId = randomUUID();
+  await apply({ type: "session.message.post", projectId, operationId: randomUUID(), messageId: ordinaryId,
+    target: { kind: "owned", sessionId: reworkSession }, content: "The acceptance report is ready" });
   await pump.tick();
   // Task 586504eb: the confirmation request of a rework entry says so and quotes the observation; it names no Task revision.
   const liveNow = (await workflow.listSessionLineEntries(lead, projectId, reworkSession)).find(entry => entry.taskId === taskId)!;
   const requestMessage = (await workflow.getSessionMessageRecord(lead, projectId, liveNow.messageId!))!;
+  assert.equal(liveNow.state, "starting");
+  const ordinary = (await workflow.getSessionMessageRecord(lead, projectId, ordinaryId))!;
+  assert.ok(liveNow.appendedAt < ordinary.createdAt && ordinary.createdAt < requestMessage.createdAt);
+  const messages = new SessionMessageService({ ...deps, grantFor: async (item, session) => ({
+    projectId, sessionId: session.id, senderActorId: item.senderActorId, receiverRoleId: roleId,
+    receiverActorId: worker.actorId, cwd: session.cwd, maxTurns: 10, enabled: true,
+  }) });
+  const dispatchNext = async (expected: string) => {
+    const pending = (await messages.pending(projectId, 100)).filter(m => m.target.kind === "owned" && m.target.sessionId === reworkSession);
+    assert.deepEqual(pending.map(m => m.id), [expected]);
+    const turn = randomUUID();
+    await messages.beginDispatch(projectId, expected, randomUUID(), randomUUID(), hash("test admission"));
+    await messages.bindTurn(projectId, expected, { id: turn, status: "inProgress" });
+    await messages.settle(projectId, expected, { id: turn, status: "completed", completedAtUtc: deps.clock.now() }, "Received");
+  };
+  await dispatchNext(requestMessage.id);
   assert.match(requestMessage.content, /返工/);
   assert.ok(requestMessage.content.includes(firstDeliveryId) && requestMessage.content.includes(rework[0]!.reworkObservationId!));
   assert.ok(requestMessage.content.includes(`The fixed result was returned as ${result}`) && requestMessage.content.includes("Send the same Task back to its original Session once"));
@@ -562,14 +584,15 @@ async function exerciseInternalRework(result: "failed" | "notUsed") {
   assert.equal((await currentTask(taskId)).state, "in_progress");
   assert.ok(live.id);
   await finishRun(secondRun.id, "completed");
+  await dispatchNext(ordinaryId);
   const secondDeliveryId = await recordDelivery(taskId, secondRun.id);
   assert.notEqual(secondDeliveryId, firstDeliveryId, "the rework ends with a new Delivery");
 }
 
-test("one failed observation creates one internal rework entry; the line starts one Run and the external three entries still refuse", async () => {
-  await exerciseInternalRework("failed");
+test("one failed observation creates one internal rework entry; the line starts one Run and the external three entries still refuse", async t => {
+  await exerciseInternalRework(t, "failed");
 });
 
-test("one notUsed observation creates the same one-time internal rework path", async () => {
-  await exerciseInternalRework("notUsed");
+test("one notUsed observation creates the same one-time internal rework path", async t => {
+  await exerciseInternalRework(t, "notUsed");
 });

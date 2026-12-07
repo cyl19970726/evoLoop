@@ -7,7 +7,7 @@ import { Pause, Play, Radio } from "lucide-react";
 import { Button, cn } from "@evoloop/ui";
 import type { SchedEvent, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 import {
-  GROUPS, PEOPLE, STATIONS, foldPackets, isStuck, routeOf, stationCounts, stuckSpots, styleOf, upTo,
+  GROUPS, PEOPLE, STATIONS, foldPackets, isStuck, overdueMessageLabel, routeOf, stationCounts, stuckSpots, styleOf, upTo,
   type FlowContext, type FlowGroup, type FlowTone, type NodeId, type Packet,
 } from "./flowModel";
 
@@ -155,6 +155,7 @@ export function FlowView({ board, events, context, source, startAt, connection, 
     const s = sessions.find(x => x.sessionId === id);
     if (!s) return { glyph: "?", text: "读不到" };
     if (s.health.recoveryGate !== "open" || s.health.providerHeld) return { glyph: "!", text: "受阻" };
+    if (s.overdueMessage) return { glyph: "!", text: overdueMessageLabel };
     if (s.current) return { glyph: "▶", text: "运行中" };
     if (s.queue.length || s.queuedMessages) return { glyph: "…", text: "排队中" };
     return { glyph: "○", text: "空闲" };
