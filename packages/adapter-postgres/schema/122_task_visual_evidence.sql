@@ -1,1 +1,1 @@
-ALTER TABLE task_revision ADD COLUMN visual_evidence jsonb;
+ALTER TABLE task_revision ADD COLUMN IF NOT EXISTS visual_evidence jsonb;

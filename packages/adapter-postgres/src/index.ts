@@ -867,7 +867,15 @@ class PgTransaction extends PgReader implements Transaction {
   }
   async insertTaskRevision(r: TaskRevision): Promise<void> {
     this.assertScope(r.projectId);
-    await this.client.query("INSERT INTO task_revision(project_id,task_id,revision_id,version,title,acceptance,owner,state,kind,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at,domain_id,visual_evidence) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb)", [this.projectId, r.taskId, r.id, r.version, r.title, r.acceptance, r.owner, r.state, r.kind, r.contentDocumentId, r.contentRevisionId, r.basisSetId, r.actorId, r.reason, r.createdAt, r.domainId ?? null, r.visualEvidence ? JSON.stringify(r.visualEvidence) : null]);
+    const values = [this.projectId, r.taskId, r.id, r.version, r.title, r.acceptance, r.owner, r.state,
+      r.kind, r.contentDocumentId, r.contentRevisionId, r.basisSetId, r.actorId, r.reason, r.createdAt, r.domainId ?? null];
+    // A revision with no declaration can also be written while upgrading a pre-122 database.
+    const withEvidence = r.visualEvidence !== undefined;
+    if (withEvidence) values.push(JSON.stringify(r.visualEvidence));
+    await this.client.query(`INSERT INTO task_revision(project_id,task_id,revision_id,version,title,acceptance,
+      owner,state,kind,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at,
+      domain_id${withEvidence ? ",visual_evidence" : ""})
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16${withEvidence ? ",$17::jsonb" : ""})`, values);
   }
   async insertSealedBasisSet(b: BasisSet): Promise<void> {
     this.assertScope(b.projectId);
