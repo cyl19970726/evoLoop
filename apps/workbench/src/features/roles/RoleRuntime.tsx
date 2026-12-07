@@ -36,6 +36,15 @@ export function RoleRuntime({ context, roleId }: { context: MutationContext; rol
         ["工作目录", shown.workDirectory],
         ["skill 来源", `${shown.reportedBy} · 加载 ${shown.loadedCount} 个 · ${new Date(view.observedAtUtc).toLocaleString("zh-CN", { hour12: false })}`],
       ]} />
+      {view.roleDescriptions && view.roleDescriptions.length > 0 && <section aria-label="职责说明送达情况">
+        <h3 className="text-small font-medium">职责说明送达情况</h3>
+        <ul>{view.roleDescriptions.map(session => <li key={session.sessionId} className="border-b border-border py-2 text-small">
+          <strong>{session.name || `会话 ${session.sessionId.slice(0, 8)}`}</strong>
+          <p>{session.deliveredVersion === null ? "尚无送达记录" : <>已送达第 {session.deliveredVersion} 版
+            {session.deliveredAt && <> · <time dateTime={session.deliveredAt}>{new Date(session.deliveredAt).toLocaleString("zh-CN", {hour12: false})}</time></>}</>}</p>
+          {session.currentVersion !== session.deliveredVersion && <Badge>待送达第 {session.currentVersion} 版</Badge>}
+        </li>)}</ul>
+      </section>}
       {!view.providerAvailable && <Notice tone="error">此协调器当前未驱动 {shown.provider}；这项职责暂不能新建智能体。</Notice>}
       {shown.groups.length === 0 && <p className="text-small text-text-secondary">没有找到 skill。</p>}
       {shown.groups.map(group => <details key={group.source} open={group.source === "evoloop"} className="min-w-0">

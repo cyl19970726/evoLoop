@@ -59,6 +59,8 @@ System／business 是现有 Role 分类；卫星图中的逻辑职责并不保�
 
 现有承载登记区分正式绑定的受管 Session 与外部 Desktop host link。外部链接须核实能力；即使可人工领取，也不获得自动启动或受管运行身份。未登记的 Desktop 聊天不能仅凭会话存在就算作 evoLoop 的 owned Role 承载。领域路由查询只报告当前映射与承载状态，不授予当前运行权限；任务队列和跨 Session 通信仍须按各自实施与实测进度判断。
 
+受管会话就绪并绑定后，系统通过普通消息发送职责说明及读取命令。接受职责修订后，同一职责下的就绪会话各收一次该版说明和修订理由，暂未就绪的会话恢复时接收当前版。建会话的人在职责页核对版本与送达时间，会话每次开工前用自己的 CLI 读当前职责。
+
 Task/Schedule、过程 Document 修订和跨对象关系由 evoLoop/PostgreSQL 管理；Git 持代码和正式产品、架构、规范；外置 Wiki 持各 Session 的有来源认识。各责任者按问题读取相应权威，不以 Wiki 摘要替代必要原件。过程报告可以进入 Document，长期认识进入 Wiki，正式结论经审阅进入 Git；不是要求每项工作都复制三份正文。详细规则分别沿[项目数据](../architecture/project-data.md)和[任务与过程文档](tasks-and-documents.md)维护。
 
 ## 场景 1：从需求到 Leader 安排

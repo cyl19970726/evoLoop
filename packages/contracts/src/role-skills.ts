@@ -97,7 +97,11 @@ export interface RoleRuntimeSkill extends SkillCandidate {
 }
 
 /** Live answer to "what does this Role have now". Computed on every read; nothing here is cached. */
+export interface RoleDescriptionDelivery {
+  sessionId: string; name: string | null; currentVersion: number; deliveredVersion: number | null; deliveredAt: string | null;
+}
 export interface RoleRuntimeView {
+  roleDescriptions?: RoleDescriptionDelivery[];
   projectId: string;
   roleId: string;
   binding: RoleRuntimeRevision | null;
