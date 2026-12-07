@@ -322,19 +322,24 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
   assert.equal(new URL(stale.url()).search, "");
   // Scroll 今天 down as a reader would. Right after coming back to the page it may still be putting itself where it was (a frame or two), which would undo
   // a scroll made in that instant; so the scroll is made again until it holds.
-  const scrollDown = (page: Json) => page.waitForFunction(() => { if (scrollY <= 75) window.scrollTo(0, 420); return scrollY > 75; }, undefined, { polling: 100, timeout: 15000 });
-  // Coming back from a brief, 今天 is where the reader left it; the brief itself opens at its top.
+  const scrollDown = (page: Json) => page.waitForFunction(() => {
+    if (Math.abs(scrollY - 120) >= 2) window.scrollTo(0, 120);
+    return Math.abs(scrollY - 120) < 2;
+  }, undefined, { polling: 100, timeout: 15000 });
+  // Activate the rail links without Playwright scrolling them into view and changing the saved position.
   await scrollDown(stale);
-  const left = await stale.evaluate(() => Math.round(scrollY)); // as far as this page scrolls, 420 at most
-  await rail.locator(`[data-rail-brief="${briefs[2]!.doc.id}"] a`).click();
+  const left = await stale.evaluate(() => Math.round(scrollY));
+  await rail.locator(`[data-rail-brief="${briefs[2]!.doc.id}"] a`).evaluate((link: HTMLAnchorElement) => link.click());
   await reader.getByText("只有一段话。").waitFor({ timeout: 15000 });
   await stale.waitForFunction(() => scrollY < 5);
-  await rail.getByRole("link", { name: /今天的工作日报/ }).click();
+  await rail.getByRole("link", { name: /今天的工作日报/ }).evaluate((link: HTMLAnchorElement) => link.click());
   await report.waitFor();
-  await stale.waitForFunction(at => Math.abs(scrollY - at) < 8, left, { timeout: 5000 });
+  await stale.waitForFunction(at => Math.abs(scrollY - at) < 8, left, { timeout: 5000 }).catch(async () => {
+    assert.fail(`expected report scroll ${left}, got ${await stale.evaluate(() => scrollY)}`);
+  });
   // A brief left for another space is not a brief being read: coming back to 今天 does not scroll to the place remembered for the reader's return from it.
   await scrollDown(stale);
-  await rail.locator(`[data-rail-brief="${briefs[2]!.doc.id}"] a`).click();
+  await rail.locator(`[data-rail-brief="${briefs[2]!.doc.id}"] a`).evaluate((link: HTMLAnchorElement) => link.click());
   await reader.getByText("只有一段话。").waitFor({ timeout: 15000 });
   // The shell also puts the page back where it was, so what shows is only the calls to scrollTo: none may aim at the place kept for a return from a brief.
   await stale.evaluate(() => { const calls: number[] = []; (window as Json).__scrolls = calls; const real = window.scrollTo.bind(window); window.scrollTo = ((...args: Json[]) => { calls.push(Number(typeof args[0] === "object" ? args[0]?.top : args[1])); return real(...args as [Json]); }) as typeof window.scrollTo; });

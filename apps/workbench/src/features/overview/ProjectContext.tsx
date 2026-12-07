@@ -52,9 +52,8 @@ function ReportResponsibleName({ projectId, item }: { projectId: string; item: L
   return <span>{reportText(responsibleText(item.responsible, item.assignment, item.responsible.kind === "role" ? role : task)) || "未登记"}</span>;
 }
 
-function WaitDescription({ projectId, actorId, canRespond, work }: { projectId: string; actorId: string; canRespond: boolean; work: DailyWork }) {
+function WaitDescription({ projectId, actorId, canRespond, todayKey, work }: { projectId: string; actorId: string; canRespond: boolean; todayKey: string; work: DailyWork }) {
   const { wait, item } = work;
-  const todayKey = useTodayKey();
   const target = useTaskName(projectId, wait?.kind === "task" && !wait.title ? wait.id : null);
   const delivered = item.delivery?.taskRevisionId === item.currentRevisionId && item.delivery.technicalResult === "passed";
   const prefix = delivered ? "已交付，" : item.taskState === "todo" ? "待办，" : "";
@@ -71,6 +70,7 @@ function WaitDescription({ projectId, actorId, canRespond, work }: { projectId: 
 type WorkById = ReadonlyMap<string, LeaderWorkTask>;
 
 function WorkRows({ projectId, actorId, canRespond, rows, byId }: { projectId: string; actorId: string; canRespond: boolean; rows: readonly DailyWork[]; byId: WorkById }) {
+  const todayKey = useTodayKey();
   return <ul className="m-0 list-none divide-y divide-border p-0">{rows.map(work => {
     const { item, wait } = work;
     const responsible = wait?.kind === "task" ? byId.get(wait.id) : item;
@@ -79,7 +79,7 @@ function WorkRows({ projectId, actorId, canRespond, rows, byId }: { projectId: s
       className="grid min-w-0 gap-x-3 gap-y-1 py-2.5 [overflow-wrap:anywhere] compact:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.4fr)]">
       <a href={href(projectId, "task", item.taskId)} className={cn(link, "text-small font-medium")}>{reportText(item.title) || "任务名称未登记"}</a>
       <span className={muted}>{wait?.kind === "time" ? "到时再看 · " : wait?.kind === "task" ? "后续负责 · " : "轮到 "}{unassigned ? "Leader" : responsible ? <WorkPerson projectId={projectId} actorId={actorId} item={responsible} /> : "未登记"}</span>
-      <span className={secondary}><WaitDescription projectId={projectId} actorId={actorId} canRespond={canRespond} work={work} /></span>
+      <span className={secondary}><WaitDescription projectId={projectId} actorId={actorId} canRespond={canRespond} todayKey={todayKey} work={work} /></span>
     </li>;
   })}</ul>;
 }

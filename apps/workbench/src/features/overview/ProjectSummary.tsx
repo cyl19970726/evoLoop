@@ -197,14 +197,36 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
     if (!active) { readingBrief.current = false; return; }
     if (brief) { readingBrief.current = true; return; }
     if (!/\/overview\/?$/.test(currentPath().split("?")[0] ?? "")) { readingBrief.current = false; return; }
-    const remember = () => { place.current = window.scrollY; };
-    let frame = 0;
-    if (readingBrief.current) { readingBrief.current = false; const to = place.current; frame = requestAnimationFrame(() => window.scrollTo(0, to)); }
+    let openingBrief = false;
+    const remember = () => { if (!openingBrief) place.current = window.scrollY; };
+    let frame = 0, attempts = 0;
+    const cancel = () => cancelAnimationFrame(frame);
+    if (readingBrief.current) {
+      readingBrief.current = false;
+      const to = place.current;
+      const restore = () => {
+        window.scrollTo(0, to);
+        if (Math.abs(window.scrollY - to) > 2 && ++attempts < 120) frame = requestAnimationFrame(restore);
+      };
+      frame = requestAnimationFrame(restore);
+      window.addEventListener("wheel", cancel, { once: true });
+      window.addEventListener("touchstart", cancel, { once: true });
+    }
     const stop = onBeforeNavigate(path => {
-      if (/\/overview\/?\?brief=/.test(path)) remember();
+      if (/\/overview\/?\?brief=/.test(path)) {
+        // The shorter reader can clamp window scroll before this view's cleanup runs.
+        remember();
+        openingBrief = true;
+      }
     });
     window.addEventListener("scroll", remember, { passive: true });
-    return () => { stop(); window.removeEventListener("scroll", remember); cancelAnimationFrame(frame); };
+    return () => {
+      stop();
+      cancel();
+      window.removeEventListener("wheel", cancel);
+      window.removeEventListener("touchstart", cancel);
+      window.removeEventListener("scroll", remember);
+    };
   }, [brief, active]);
   const current = snapshot?.scope === scope ? snapshot : null;
   const selection = current ? selectSummary(current.queues) : null;
