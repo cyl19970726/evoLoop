@@ -10,13 +10,13 @@
 
 ## 两张产品卫星图：经营交付与组织改进
 
-两张仓库卫星图保留采纳时的职责组成。DEC-059 增设试行中的分工智能体，到 2026-12-10 回看。试行关系和判断步骤见[功能场景的两张图](functional-scenarios.md#分工智能体的试行)。
+先看[分工核心流程](division-core-flow.md)，沿提出、排程、编制、执行、验收、合并发布和回看找当前责任。下方两张卫星图分别展开经营与改进。分工智能体的试行关系和判断步骤见[功能场景](functional-scenarios.md#分工智能体的试行)。
 
 **经营与交付循环**回答“现在值得做什么、谁承接、结果是否有效”。用户反馈或有依据的发现经必要澄清，成为共用的 Task 与过程 Document；Leader 组织依赖、顺序、承接和验收安排，试行中的分工依据 Leader 提供的事实决定同职责编制，业务 Session 在职责内判断并执行。执行者提交结果，原 Run 终态核实后形成固定交付；声明的消费者沿真实路径使用，失败回原 Task 返工，通过后由有权者关闭，Leader 据新事实继续、调整或结束。
 
 [![经营与交付循环：需求、Leader 组织、业务执行和独立使用组成四层，失败返回原任务](../assets/company-delivery-loop.png)](../assets/company-delivery-loop.html)
 
-[打开经营与交付完整交互图](../assets/company-delivery-loop.html)。图的节点和四层位置保留用户确认的原版；正文先给出顺序，细节在[完整场景的双循环总览](functional-scenarios.md#两条循环怎样组成完整场景)与[任务对象](tasks-and-documents.md)下钻。
+[打开经营与交付完整交互图](../assets/company-delivery-loop.html)。四层接力带出单项任务的去向，Leader 对账旁的分工支线说明排程事实如何用于编制检查。需要核对各步的判据时，读[完整场景](functional-scenarios.md#两条循环怎样组成完整场景)与[任务对象](tasks-and-documents.md)。
 
 **组织与方法改进循环**回答“为什么返工、交接慢或方法失效，以及改变后是否更好”。User Session 先按用户目标独立体验产品、对话与成果，留下实际卡点；Evocation 再结合用户方向、Leader 与业务 Session 的 trace、交付、返工和成本，比较产品、交接、方法或职责的原因；同一职责忙不过来时，容量证据交分工判断。复盘用后续结果回看排程、编制和技能配置。在授权内与 Leader 共用 Task 和排期试行最小改进，User Session 用下一次真实经历复测，Evocation 据效果保留、修订或撤回。
 
