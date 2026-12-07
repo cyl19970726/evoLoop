@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import { readLeaderWorkPhaseCounts } from "./work-index.js";
-import { GATE_ATTENTION_MINUTES, type SchedEvent, SchedEventsPage, WorkBoardInFlight, WorkBoardLeaderItem, WorkBoardQueueItem, WorkBoardSession, WorkBoardSnapshot, WorkBoardWaitingTask, WorkBoardWork } from "@evoloop/contracts/work-board";
+import { GATE_ATTENTION_MINUTES, IDLE_MESSAGE_WAIT_MINUTES, type SchedEvent, SchedEventsPage, WorkBoardInFlight, WorkBoardLeaderItem, WorkBoardQueueItem, WorkBoardSession, WorkBoardSnapshot, WorkBoardWaitingTask, WorkBoardWork } from "@evoloop/contracts/work-board";
 
 type Db = Pick<Pool, "query">;
 const iso = (v: Date | string | null): string | null => v === null ? null : v instanceof Date ? v.toISOString() : v;
@@ -87,8 +87,12 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
           WHERE d.project_id=s.project_id AND d.role_id::text=s.role_id::text) AS role_title,
         COALESCE(g.phase,'open') AS gate_phase, g.cause_kind,
         EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=s.project_id AND h.provider=s.runtime_provider AND h.state='held') AS held,
-        (SELECT count(*)::int FROM session_message m WHERE m.project_id=s.project_id AND m.session_id=s.session_id AND m.state='queued') AS queued_messages
+        coalesce(oldest.total,0) AS queued_messages,oldest.message_id,oldest.created_at AS queued_at,
+        oldest.created_at < now() - make_interval(mins => ${IDLE_MESSAGE_WAIT_MINUTES}) AS overdue
       FROM runtime_session s LEFT JOIN session_recovery_gate g ON g.project_id=s.project_id AND g.session_id=s.session_id
+      LEFT JOIN LATERAL (SELECT count(*) OVER ()::int AS total,m.message_id,m.created_at
+        FROM session_message m WHERE m.project_id=s.project_id AND m.session_id=s.session_id AND m.state='queued'
+        ORDER BY m.created_at,m.message_id LIMIT 1) oldest ON true
       WHERE s.project_id=$1 AND s.state<>'closed' ORDER BY s.created_at, s.session_id LIMIT ${LIMITS.sessions}`);
     const runs = await q(`SELECT run_id,session_id,task_id,state,created_at,EXTRACT(EPOCH FROM (now()-created_at))::float AS elapsed,
         (SELECT title FROM task t WHERE t.project_id=r.project_id AND t.task_id=r.task_id) AS title
@@ -119,6 +123,7 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
       const queue: WorkBoardQueueItem[] = entries.filter(e => e.session_id === s.session_id).map(e => ({ entryId: e.entry_id, taskId: e.task_id, taskTitle: e.title ?? null,
         position: e.position, state: e.state, holdCode: e.hold_code, source: e.source ?? null, addedAt: iso(e.created_at)!, waitedSeconds: Math.round(e.waited) }));
       return { sessionId: s.session_id, roleId: s.role_id, roleTitle: s.role_title ?? null, state: s.state, provider: s.runtime_provider ?? null, current, queue, queuedMessages: s.queued_messages,
+        ...(s.state === "ready" && (!run || run.state === "requested") && !turn && s.overdue ? { overdueMessage: { messageId: s.message_id, queuedAt: iso(s.queued_at)! } } : {}),
         health: { recoveryGate: s.gate_phase, gateCause: s.cause_kind ?? null, providerHeld: s.held } };
     });
     const ready = await q(`SELECT t.task_id,t.title,t.state,COALESCE((SELECT max(r.created_at) FROM task_revision r WHERE r.project_id=t.project_id AND r.task_id=t.task_id),now()) AS since
