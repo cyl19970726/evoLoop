@@ -203,3 +203,39 @@ test("the head, the checklist and the right column fit 390 without sideways scro
   await page.getByRole("dialog").locator("[data-task-milestone]").waitFor();
   assert.equal(await page.getByRole("dialog").evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, "the right column fits the sheet");
 });
+
+test("the four opening blocks follow the Task and keep both pictures on its pinned revision", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { tasks } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const doc = "38000000-0000-4000-9000-000000000101", rev = "38000000-0000-4000-9000-000000000102";
+  const asset = { mediaType: "image/png", size: 68, base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf1sAAAAASUVORK5CYII=" };
+  const assets = ["current", "target"].map(side => ({ ...asset, path: side + "/view.png" }));
+  const revision = { projectId, documentId: doc, id: rev, format: "html", entrypoint: "index.html", assetsManifest: assets };
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    await page.route(`**/api/projects/${projectId}/tasks/${tasks.t1.id}`, async route => {
+      const response = await route.fetch(), detail = await response.json();
+      detail.revision.visualEvidence = { affectsInterface: true, documents: [{ documentId: doc, revisionId: rev }] };
+      await route.fulfill({ response, json: detail });
+    });
+    await page.route(`**/documents/${doc}/revisions/${rev}`, route => route.fulfill({ json: revision }));
+    await page.route(`**/documents/${doc}/revisions/${rev}/original`, route => route.fulfill({ json: { status: "available", revision, assets, body: "<p>对照</p>" } }));
+    await page.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t1.id}`);
+    await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    const intro = page.locator("[data-task-intro]");
+    await intro.getByRole("img", { name: "目标图" }).waitFor();
+    assert.deepEqual(await intro.getByRole("heading", { level: 2 }).allTextContents(), ["在目标中的位置", "现在和目标", "谁交给谁", "完成条件"]);
+    await page.waitForFunction(() => Array.from(document.querySelectorAll<HTMLImageElement>("[data-task-intro] figure img")).filter(img => img.complete && img.naturalWidth > 0).length === 2);
+    assert.deepEqual(await intro.locator("figure img").evaluateAll(nodes => nodes.map(node => (node as HTMLImageElement).naturalWidth)), [1, 1]);
+    assert.doesNotMatch(await intro.innerText(), /[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i);
+    assert.ok(await page.locator("[data-task-body]").isVisible());
+    assert.equal(await intro.evaluate(node => !!(node.compareDocumentPosition(document.querySelector("[data-task-body]")!) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+    assert.ok(await intro.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    await page.close();
+  }
+});

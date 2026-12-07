@@ -1,3 +1,4 @@
+import { reselectVisualRevisions, taskVisualEvidence } from "./task-visual-evidence.js";
 import { reviewMetadata, validatePreviousReview } from "./documents/organization-review.js";
 import { deriveStageProjection } from "@evoloop/contracts/stage-projection";
 import { commandSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
@@ -67,6 +68,7 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   mergeFacts?: import("@evoloop/contracts").MergeFactReader;
   /** True once the release that carries the completion boundary is running: a new delivery-type Task must then declare one. Off (the default) only in tests and old hosts. */
   requireCompletionBoundary?: boolean;
+  requireInterfaceDeclaration?: boolean;
   /** True in the running service: `task.create` must choose a stage (`stageId`) or "not part of any stage" (`noStage` + `noStageReason`). Off only in unit fixtures that predate the rule; there is no transition period in a deployment. */
   requireTaskStage?: boolean;
   recoveryAuthority?: RecoveryAuthority;
@@ -481,6 +483,9 @@ export class WorkflowService {
           if (!command.consumer || !command.evidence || !command.stopCondition) throw new DomainError("INCOMPLETE_PROPOSAL", "Stage task needs consumer, evidence and stop condition");
         }
         for (const id of documentIds) required(await tx.getDocument(id), "Linked document");
+        if (this.deps.requireInterfaceDeclaration && command.affectsInterface === undefined)
+          throw new DomainError("TASK_INTERFACE_DECLARATION_REQUIRED", "请声明这项任务是否改变使用者可见的页面、组件或交互");
+        const visualEvidence = await taskVisualEvidence(tx, command.affectsInterface, documentIds);
         const revisionId = this.deps.ids.next();
         const documentId = this.deps.ids.next();
         const contentRevisionId = this.deps.ids.next();
@@ -495,7 +500,7 @@ export class WorkflowService {
           contentDocumentId: documentId, contentRevisionId, kind: command.kind ?? null, domainId: command.domainId ?? null,
           acceptance: command.acceptance, owner: command.owner, state: "todo" };
         const revision: TaskRevision = { projectId: command.projectId, taskId: task.id, id: revisionId,
-          version: 1, title: task.title, content: task.content, contentDocumentId: documentId,
+          version: 1, title: task.title, content: task.content, contentDocumentId: documentId, ...(visualEvidence && { visualEvidence }),
           contentRevisionId, kind: task.kind, domainId: task.domainId ?? null, acceptance: task.acceptance, owner: task.owner,
           state: "todo", basisSetId: null, actorId, reason: "Initial task", createdAt: now };
         await tx.insertDocument(document);
@@ -563,6 +568,12 @@ export class WorkflowService {
         if (linked.some(id => !documentIds.includes(id))) throw new DomainError("LINK_REMOVAL_UNSUPPORTED", "Existing document links cannot be removed by task.update");
         for (const id of documentIds) required(await tx.getDocument(id), "Linked document");
         const prior = required(await tx.getTaskRevision(task.id, task.currentRevisionId), "Task revision");
+        const affectsInterface = command.affectsInterface ?? prior.visualEvidence?.affectsInterface;
+        const replaceVisuals = affectsInterface !== prior.visualEvidence?.affectsInterface ||
+          affectsInterface && (command.documentIds !== undefined || command.basis !== undefined);
+        const visualEvidence = replaceVisuals ? await taskVisualEvidence(tx, affectsInterface, documentIds, command.basis) : prior.visualEvidence;
+        if (task.state !== "todo" && JSON.stringify(visualEvidence) !== JSON.stringify(prior.visualEvidence))
+          throw new DomainError("REOPEN_REQUIRED", "重新打开任务后再更换固定对照图");
         const domainId = command.domainId === undefined ? prior.domainId ?? null : command.domainId;
         if (domainId !== (prior.domainId ?? null) && task.state !== "todo")
           throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its domain");
@@ -670,7 +681,7 @@ export class WorkflowService {
         }
         const basisSetId = (prior.basisSetId || selectedExtras !== undefined) ? this.deps.ids.next() : null;
         const revision: TaskRevision = { ...prior, id: revisionId, version: task.version + 1, state: task.state, title: command.title,
-          content: command.content, contentRevisionId, kind, domainId, acceptance: command.acceptance, owner: command.owner,
+          content: command.content, contentRevisionId, kind, domainId, ...(visualEvidence && { visualEvidence }), acceptance: command.acceptance, owner: command.owner,
           basisSetId, actorId, reason: command.reason, createdAt: now };
         await tx.insertTaskRevision(revision);
         if (basisSetId) {
@@ -750,7 +761,7 @@ export class WorkflowService {
         }
         const revisionId = this.deps.ids.next();
         const basisSetId = this.deps.ids.next();
-        const revision: TaskRevision = { ...prior, id: revisionId, version: task.version + 1, state: "in_progress",
+        const revision: TaskRevision = { ...prior, ...await reselectVisualRevisions(tx, prior, extras), id: revisionId, version: task.version + 1, state: "in_progress",
           basisSetId, actorId, reason: command.reason, createdAt: now };
         const basis: BasisSet = { projectId: task.projectId, taskId: task.id, taskRevisionId: revisionId,
           id: basisSetId, sealed: true,
@@ -828,7 +839,8 @@ export class WorkflowService {
         const basisId = this.deps.ids.next();
         const decisionId = this.deps.ids.next();
         const revision: TaskRevision = {
-          ...previousRevision, id: revisionId, version: task.version + 1, state: task.state, basisSetId: basisId,
+          ...previousRevision, ...await reselectVisualRevisions(tx, previousRevision, nextMembers),
+          id: revisionId, version: task.version + 1, state: task.state, basisSetId: basisId,
           acceptance: command.acceptance ?? task.acceptance, actorId, reason: command.reason, createdAt: now,
         };
         const retentions = await currentRetentions(tx, previousBasis, nextMembers);
