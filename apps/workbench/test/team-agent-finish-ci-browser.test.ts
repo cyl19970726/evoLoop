@@ -42,7 +42,9 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     return { page, context, errors };
   };
   const opacity = (locator: Browserless) => locator.evaluate((el: HTMLElement) => Number(getComputedStyle(el).opacity));
-  const settle = (page: Browserless) => page.waitForTimeout(260);   // the quiet lines fade in 150ms
+  const finishTransitions = (locator: Browserless) => locator.evaluateAll(async (elements: HTMLElement[]) => {
+    await Promise.all(elements.flatMap(el => el.getAnimations()).map(animation => animation.finished));
+  });
 
   await t.test("the agent page", async () => {
     const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
@@ -81,7 +83,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const replyLine = reply.locator("[data-reply-footer=quiet]");
     assert.equal(await replyLine.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the line is laid over the gap, so the rhythm stays");
     assert.equal(await opacity(replyLine), 0, "at rest it is not shown");
-    await reply.hover(); await settle(page);
+    await reply.hover();
+    await finishTransitions(replyLine);
     assert.equal(await opacity(replyLine), 1, "hovering the reply shows it");
     // Shown, it lies in the 18px gap and ends above the next entry: it never takes a press meant for what follows.
     const clear = (line: Browserless) => line.evaluate((el: HTMLElement) => { const entry = el.closest("[data-workspace-entry]")!;
@@ -96,9 +99,11 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.deepEqual(look, { size: "16px", pad: "12px 14px", cut: "3px", round: "16px" });
     assert.equal(await bubble.locator("xpath=..").evaluate((el: HTMLElement) => getComputedStyle(el).maxWidth), "80%", "at most 80% of the column, as the drawing's");
     const messageLine = message.locator("[data-bubble-footer=quiet]");
-    await page.mouse.move(5, 5); await settle(page);
+    await page.mouse.move(5, 5);
+    await finishTransitions(messageLine);
     assert.equal(await opacity(messageLine), 0);
-    await message.locator("[data-bubble-footer]").locator("xpath=preceding-sibling::div[1]").hover(); await settle(page);
+    await message.locator("[data-bubble-footer]").locator("xpath=preceding-sibling::div[1]").hover();
+    await finishTransitions(messageLine);
     assert.equal(await opacity(messageLine), 1);
     const messageClear = await clear(messageLine);
     assert.ok(messageClear !== null && messageClear >= 1, `the message's line ends above the next entry (${messageClear}px)`);
@@ -116,9 +121,11 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const step = card.locator('li.workspace-tool[data-workspace-entry="tool-read-1"]');
     const quiet = step.locator("[data-step-meta=quiet], [data-step-action=quiet]");
     assert.ok(await quiet.count() >= 1, "the step has a quiet part");
-    await page.mouse.move(5, 5); await settle(page);
+    await page.mouse.move(5, 5);
+    await finishTransitions(quiet);
     assert.deepEqual(await quiet.evaluateAll((items: HTMLElement[]) => items.map(item => Number(getComputedStyle(item).opacity))), Array(await quiet.count()).fill(0));
-    await step.hover(); await settle(page);
+    await step.hover();
+    await finishTransitions(quiet);
     assert.deepEqual(await quiet.evaluateAll((items: HTMLElement[]) => items.map(item => Number(getComputedStyle(item).opacity))), Array(await quiet.count()).fill(1));
     assert.equal(await step.locator("[data-step-state]").evaluate((el: HTMLElement) => Number(getComputedStyle(el).opacity)), 1);
 
@@ -144,7 +151,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(await hints.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the hints take no room");
     assert.equal(await opacity(hints), 0);
     const sendAt = await host.locator("[data-composer-tools] button").last().boundingBox();
-    await box.focus(); await settle(page);
+    await box.focus();
+    await finishTransitions(hints);
     assert.equal(await opacity(hints), 1, "the hints show while the composer holds the focus");
     assert.deepEqual(await host.locator("[data-composer-tools] button").last().boundingBox(), sendAt, "showing them moves no button under a click");
     const link = host.getByRole("button", { name: "关联当前任务" });
@@ -214,14 +222,27 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     // Safari keeps no place by itself (no scroll anchoring): with Chrome's turned off, only the page can keep it. The reader scrolls up until the open
     // card of the round before ends just above the view, and reads what follows it.
     // The fixture's conversation is short, so room is added at its end for the reader to be up in it (nothing above the line read changes).
-    await timeline.evaluate((el: HTMLElement) => { el.style.overflowAnchor = "none"; el.style.paddingBottom = `${el.clientHeight}px`; });
-    await timeline.evaluate((el: HTMLElement) => { const tools = [...el.querySelectorAll(".workspace-tools")].find(item => item.querySelector('[data-workspace-entry="tool-3"]'))!;
-      el.scrollTop += tools.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 10; });
-    await page.waitForTimeout(200);
-    const where = () => timeline.evaluate((el: HTMLElement) => { const top = el.getBoundingClientRect().top;
-      const entry = [...el.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.getBoundingClientRect().top >= top)!;
-      return { id: entry.dataset.workspaceEntry!, top: entry.getBoundingClientRect().top - top, below: el.scrollHeight - el.scrollTop - el.clientHeight }; });
-    const before = await where();
+    await timeline.evaluate(async (el: HTMLElement) => {
+      el.style.overflowAnchor = "none";
+      el.style.paddingBottom = `${el.clientHeight}px`;
+      // Let the resize observer process the changed padding before simulating the reader's scroll.
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await timeline.evaluate((el: HTMLElement) => {
+      const tools = el.querySelector('[data-workspace-entry="tool-3"]')!.closest(".workspace-tools")!;
+      el.scrollTop += tools.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 10;
+    });
+    await page.getByRole("button", { name: "回到最新内容", exact: true }).waitFor();
+    const before = await timeline.evaluate((el: HTMLElement) => {
+      const viewport = el.getBoundingClientRect();
+      const entry = [...el.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => {
+        const rect = item.getBoundingClientRect();
+        return rect.top >= viewport.top && rect.bottom <= viewport.bottom && rect.height > 0;
+      });
+      return entry ? { id: entry.dataset.workspaceEntry!, top: entry.getBoundingClientRect().top - viewport.top,
+        below: el.scrollHeight - el.scrollTop - el.clientHeight } : null;
+    });
+    assert.ok(before, "the viewport contains a conversation entry before the next round starts");
     assert.ok(before.below >= 90, `the reader is up in the conversation, not following its end (${before.below}px below)`);
     const at = () => timeline.evaluate((el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-workspace-entry="${id}"]`)!.getBoundingClientRect().top - el.getBoundingClientRect().top, before.id);
     // The round in progress ends and the next one starts, as the live read says it (the same answer as the test above).
@@ -426,7 +447,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const step = timeline.locator('li.workspace-tool[data-workspace-entry="tool-read-1"]');
     const detail = step.locator("[data-step-action=quiet]"), duration = step.locator("[data-step-meta=quiet]");
     assert.equal(await shown(detail), 0);
-    await detail.getByRole("button").first().focus(); await settle(page);
+    await detail.getByRole("button").first().focus();
+    await finishTransitions(step.locator("[data-step-action=quiet], [data-step-meta=quiet]"));
     assert.equal(await shown(detail), 1, "focus on 详情 shows it");
     if (await duration.count()) assert.equal(await shown(duration), 1, "and the step's duration with it");
     assert.deepEqual(errors, []);
@@ -436,12 +458,14 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const row = page.locator("[data-agent-row]").filter({ has: page.getByRole("link", { name: "前端实现", exact: true }) });
     const wrap = row.locator("[data-agent-detail-toggle]").locator("xpath=..");
     await row.getByRole("link", { name: "前端实现", exact: true }).waitFor();
-    await page.mouse.move(5, 5); await settle(page);
+    await page.mouse.move(5, 5);
+    await finishTransitions(wrap);
     assert.equal(await shown(wrap), 0);
-    await row.getByRole("link", { name: "前端实现", exact: true }).focus(); await settle(page);
+    await row.getByRole("link", { name: "前端实现", exact: true }).focus();
+    await finishTransitions(wrap);
     assert.equal(await shown(wrap), 1, "focus on the row's name shows its expand button");
     await page.keyboard.press("Tab");
-    await settle(page);
+    await finishTransitions(wrap);
     assert.equal(await shown(wrap), 1, "and it stays up while the keyboard moves along the row");
   });
 
@@ -657,20 +681,24 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       const line = timeline.locator(kind).first();
       const action = line.locator("button, a").last();
       await line.scrollIntoViewIfNeeded();
-      await page.mouse.move(2, 2); await settle(page);
+      await page.mouse.move(2, 2);
+      await finishTransitions(line);
       const target = (await action.boundingBox())!;
       const at = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
       // Straight into the gap, onto where the line's action sits, from outside the entry.
-      await page.mouse.move(at.x, at.y); await settle(page);
+      await page.mouse.move(at.x, at.y);
+      await finishTransitions(line);
       assert.equal(await opacity(line), 0, `${kind}: a pointer resting in the gap leaves the line faded`);
       assert.equal(await page.evaluate(({ x, y }: { x: number; y: number }) => !!document.elementFromPoint(x, y)?.closest("[data-bubble-footer], [data-reply-footer]"), at), false,
         `${kind}: the faded line lets the pointer through`);
       // The entry hovered (its own box, just above the line), then down onto the action: up, and kept up, and the press lands on it.
       const group = line.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' group/bubble ') or contains(concat(' ', normalize-space(@class), ' '), ' group/entry ')][1]");
       const own = (await group.boundingBox())!;
-      await page.mouse.move(Math.min(Math.max(at.x, own.x + 4), own.x + own.width - 4), own.y + own.height - 4); await settle(page);
+      await page.mouse.move(Math.min(Math.max(at.x, own.x + 4), own.x + own.width - 4), own.y + own.height - 4);
+      await finishTransitions(line);
       assert.equal(await opacity(line), 1, `${kind}: hovering the entry brings it up`);
-      await page.mouse.move(at.x, at.y, { steps: 6 }); await settle(page);
+      await page.mouse.move(at.x, at.y, { steps: 6 });
+      await finishTransitions(line);
       assert.equal(await opacity(line), 1, `${kind}: moving down onto it keeps it up`);
       assert.equal(await action.evaluate((el: HTMLElement, p: { x: number; y: number }) => el.contains(document.elementFromPoint(p.x, p.y)), at), true, `${kind}: the press lands on its action`);
     }
@@ -869,9 +897,11 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const row = rows.filter({ has: page.getByRole("link", { name: "前端实现", exact: true }) });
     const toggle = row.locator("[data-agent-detail-toggle]");
     const wrap = toggle.locator("xpath=..");
-    await page.mouse.move(5, 5); await settle(page);
+    await page.mouse.move(5, 5);
+    await finishTransitions(wrap);
     assert.equal(await opacity(wrap), 0, "at rest the expand button is not shown");
-    await row.hover(); await settle(page);
+    await row.hover();
+    await finishTransitions(wrap);
     assert.equal(await opacity(wrap), 1, "hovering the row shows it");
     // Shown, it is the button a press at any edge reaches: it stays clear of the page's edge, where the right column's resize handle lies.
     assert.equal(await toggle.evaluate((el: HTMLElement) => { const box = el.getBoundingClientRect(), cy = box.top + box.height / 2;
@@ -879,7 +909,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
         .every(([x, y]) => { const hit = document.elementFromPoint(x!, y!); return !!hit && (hit === el || el.contains(hit)); }); }), true, "the expand button is whole under a press");
     await toggle.click();
     await row.locator("[data-work-detail]").waitFor();
-    await page.mouse.move(5, 5); await settle(page);
+    await page.mouse.move(5, 5);
+    await finishTransitions(wrap);
     assert.equal(await opacity(wrap), 1, "an open row keeps it");
     await toggle.click();
 
