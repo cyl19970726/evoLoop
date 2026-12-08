@@ -51,6 +51,7 @@
     "./session-recovery": "./dist/session-recovery.js",
     "./acceptance-convention": "./dist/acceptance-convention.js",
     "./delivery-for-me": "./dist/delivery-for-me.js",
+    "./host-disk-space": "./dist/host-disk-space.js",
     "./provider-hold": "./dist/provider-hold.js",
     "./native-input": "./dist/native-input.js",
     "./native-observation": "./dist/native-observation.js",

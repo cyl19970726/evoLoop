@@ -3,9 +3,12 @@
 // is built from @evoloop/ui inside [data-ui]. Pages render in the centre; the window scrolls the centre.
 import * as React from "react";
 import { Menu } from "lucide-react";
+import { GIB, type HostDiskSpace } from "@evoloop/contracts/host-disk-space";
 import { CountDot, Button, Icon, IconButton, Logo, Notice, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, cn, type NoticeTone } from "@evoloop/ui";
 import { parseRoute, type Route } from "../../shared/routes";
 import { currentPath, onAddressChange } from "../../shared/navigation";
+import { request } from "../../shared/api";
+import { useProjectQuery } from "../../shared/query";
 import { ProviderHoldBar } from "./ProviderHoldBar";
 import { JumpHost, JumpIconButton } from "./JumpHost";
 import { emptySessionNavigationState, type SessionNavigationState } from "../../features/sessions/SessionNavigation";
@@ -195,7 +198,7 @@ export function AppShell(props: AppShellProps) {
         {/* Below 760px the sidebar is the drawer alone: the column is not mounted, so nothing of it is in the page twice. */}
         {!compact && <div data-shell="sidebar" className="sticky top-0 h-dvh"><Sidebar {...railProps} collapsed={railHidden} onToggle={toggleRail} /></div>}
         <div data-shell="panel" className="flex min-w-0 bg-background">
-          <main id="workspace-main" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none max-compact:pb-20 max-compact:[&_h1[data-echo]]:sr-only"><ProviderHoldBar listing={props.providerHolds} projectId={projectId} route={route} />{props.notices?.map(({ key, ...notice }) => <ShellNotice key={key} {...notice} />)}{props.children}</main>
+          <main id="workspace-main" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none max-compact:pb-20 max-compact:[&_h1[data-echo]]:sr-only"><ProviderHoldBar listing={props.providerHolds} projectId={projectId} route={route} /><HostDiskSpaceNotice projectId={projectId} token={props.token} />{props.notices?.map(({ key, ...notice }) => <ShellNotice key={key} {...notice} />)}{props.children}</main>
           <ContextPanelColumn />
         </div>
       </div>
@@ -246,6 +249,15 @@ export interface ShellNoticeItem {
   /** The service's original answer behind `text`, shown folded as 诊断信息. */
   detail?: string | null;
   link?: { href: string; label: string }; button?: { label: string; onClick: () => void; quiet?: boolean };
+}
+
+function HostDiskSpaceNotice({ projectId, token }: { projectId: string; token: string }) {
+  const { data } = useProjectQuery(projectId, ["host-disk-space"], signal =>
+    request<HostDiskSpace>(token, `/api/projects/${encodeURIComponent(projectId)}/runtime/disk-space`, 15_000, { signal }),
+    { refetchInterval: 30_000, retry: false });
+  if (!data || data.availableBytes === null || data.availableBytes >= data.minimumBytes) return null;
+  const free = (data.availableBytes / GIB).toFixed(2);
+  return <ShellNotice tone="error" text={`磁盘空间不足，剩余 ${free} GiB。请清理已合并的干净工作树，或请发布维护者清理过期发布目录。`} />;
 }
 
 /** A notice above every page in the shell: unconfirmed operations, storage problems, project read failures. */

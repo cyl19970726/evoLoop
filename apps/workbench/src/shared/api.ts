@@ -3,7 +3,7 @@ import type {
   Impact, Operation, Page, Principal, Project, Task, TaskDetail, TaskRevision, BasisSet, DocumentTaskReference, Goal, GoalRevision, Stage, StageRevision, StageReview,
   DiscussionRecord, DiscussionEvent,
   EvaluationRevision, EvaluationAttempt, EvaluationAssessment, EvaluationConclusion, EvaluationSourceSignature, EvaluationFixedRef,
-  HostDiskSpace, TaskTimingView,
+  TaskTimingView,
   TaskTimingSeriesPage,
 } from "@evoloop/contracts";
 export type { TaskTimingView, TaskTimingSeriesSummary, TaskTimingSeriesPage } from "@evoloop/contracts";
@@ -169,7 +169,6 @@ export function api(token = "", timeoutMs = 15000) {
     /** Body links: what up to 50 candidates found in a text name in this project (one read per page). */
     jumpRefs: (p: string, candidates: readonly string[], signal?: AbortSignal) => call<JumpBatchResult>(`${projectPath(p)}/jump/refs?q=${key(candidates.join(","))}`, signal ? { signal } : undefined),
     providerHolds: (p: string) => call<ProviderHoldListing>(`${projectPath(p)}/runtime/provider-holds`),
-    hostDiskSpace: (p: string) => call<HostDiskSpace>(`${projectPath(p)}/runtime/disk-space`),
     /** Repositories configured for this project; `unavailable` is not "none". */
     projectRepositories: async (p: string) => checkedProjectView<ProjectRepositoriesView>(await call<unknown>(`${projectPath(p)}/repositories`), p),
     /** Capabilities judged for this project, or marked as one setting for the whole service. */
