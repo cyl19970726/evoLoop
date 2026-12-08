@@ -16,3 +16,5 @@ export const pageStack = "flex min-w-0 flex-col gap-6 compact:gap-9";
 export const pageMuted = "text-caption text-muted-foreground";
 /** A link in running text. */
 export const pageLink = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
+/** One row of a `pagePanel`: a hairline above every row but the first. Give it its own vertical padding and inner layout. */
+export const pageRow = "min-w-0 border-t border-border first:border-t-0";
