@@ -68,6 +68,7 @@ test("the document list reads one more page at a time and keeps what it read whe
     await page.goto(`${base}/p/${projectId}/documents`);
     await page.getByLabel("访问令牌").fill("fixture-token");
     await page.getByRole("button", { name: "进入", exact: true }).click();
+    await page.getByRole("button", { name: "按时间查看" }).click();
     return page;
   };
   const count = (cursor: string) => reads.filter(item => item === cursor).length;

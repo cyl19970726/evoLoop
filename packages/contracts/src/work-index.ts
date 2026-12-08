@@ -221,7 +221,10 @@ export interface LeaderWorkDocumentReference {
   taskId: string;
   title: string;
   state: TaskState;
-  relations: Array<"content" | "link" | "basis" | "delivery" | "origin">;
+  relations: Array<"content" | "link" | "basis" | "delivery" | "origin" | "observation">;
+  stage?: { id: string; title: string } | null;
+  /** Fixed revision cited by the latest observation or delivery for this document and task. */
+  reportRevisionId?: string | null;
 }
 
 /** A process Document's lifecycle projection, never a substitute for adopting a fixed revision. */
@@ -231,6 +234,7 @@ export interface LeaderWorkDocument {
   version: number;
   title: string;
   documentKind: DocumentKind | null;
+  author?: string;
   status: DocumentStatus;
   currentRevisionId: string;
   adoptedRevisionId: string | null;

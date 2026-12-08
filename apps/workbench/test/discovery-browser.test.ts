@@ -165,6 +165,7 @@ test("built workbench discovers later Chinese task and document pages, linked ta
   await page.getByRole("heading",{level:1,name:"中文跨页实施任务"}).waitFor();
   await fetch(`${base}/__fixture/close`,{method:"POST"});
   await go(`/p/${projectId}/documents`);
+  await page.getByRole("button", { name: "按时间查看" }).click();
   await page.getByRole("button",{name:"载入更多"}).waitFor();
   await go(`/p/${projectId}/tasks/${taskId}`);
   // Coming back to the task rereads it: the header shows the new version, the right column the new delivery.
@@ -212,6 +213,7 @@ test("built documents list finds a later page by search, reads Markdown in full 
   await page.goto(`${base}/p/${projectId}/documents`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button",{name:"进入",exact:true}).click();
+  await page.getByRole("button", { name: "按时间查看" }).click();
   // At 390px the inner rail is a closed drawer, so the table carries the search and filters.
   await page.getByRole("button",{name:"载入更多"}).waitFor();
   const search = page.getByRole("searchbox",{name:"搜索文档"});

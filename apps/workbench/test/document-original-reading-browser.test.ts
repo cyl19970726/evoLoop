@@ -249,6 +249,7 @@ test("focus returns to the row opened from the table or the inner rail, and its 
 }, async t => {
   const { open } = await startFixture(t);
   const { page, errors } = await open(`/p/${projectId}/documents`);
+  await page.getByRole("button", { name: "按时间查看" }).click();
   const table = page.getByRole("table");
   await table.getByRole("link", { name: "内联方案" }).waitFor();
   const back = () => page.locator(".document-reading-backlinks").getByRole("link", { name: /^返回/ }).click();

@@ -295,7 +295,7 @@ const taskOrderSql = `CASE facts.phase
 function documentFactsSql(includeClosed: boolean): string {
   return `WITH facts AS (
     SELECT d.project_id,d.document_id,d.version,d.title,d.kind,d.status,d.current_revision_id,d.adopted_revision_id,
-      current.created_at AS current_at,first_revision.created_at,
+      current.created_at AS current_at,current.author,first_revision.created_at,
       adopted.created_at AS adopted_at,changed.changed_at
     FROM process_document d
     JOIN document_revision current ON current.project_id=d.project_id AND current.document_id=d.document_id
@@ -1147,7 +1147,7 @@ interface DocumentRow extends QueryResultRow {
 export function leaderWorkDocumentFromRow(row: DocumentRow, observedAt: string): LeaderWorkDocument {
   return {
     kind: "document", documentId: row.document_id, version: int(row.version), title: row.title,
-    documentKind: row.kind as LeaderWorkDocument["documentKind"], status: row.status,
+    documentKind: row.kind as LeaderWorkDocument["documentKind"], author: row.author, status: row.status,
     currentRevisionId: row.current_revision_id, adoptedRevisionId: row.adopted_revision_id,
     nextAction: row.status === "archived" ? "恢复前先核对历史用途与引用任务"
       : row.status === "published" ? "核对已采纳修订是否仍适用于引用任务"
@@ -1161,12 +1161,53 @@ export function leaderWorkDocumentFromRow(row: DocumentRow, observedAt: string):
 
 async function documentRows(db: Database, projectId: string, limit: number, offset: number,
   includeClosed: boolean): Promise<DocumentRow[]> {
-  const result = await db.query(`${documentFactsSql(includeClosed)}
+  const uuid = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
+  const citation = [
+    `(?<![a-z0-9-])${uuid}@${uuid}(?![a-z0-9-])`,
+    // A pinned URL ends at its complete revision UUID, even directly before punctuation in prose.
+    `/p/${projectId}/documents/${uuid}(?:[?]revision=${uuid}(?![a-z0-9-])|(?=$|[[:space:])。，,；;）]))`,
+    `文档(?:编号|ID)?[[:space:]:：]*${uuid}[[:space:],，;；]+(?:固定)?修订(?:号|编号|ID)?[[:space:]:：]*${uuid}(?![a-z0-9-])`,
+  ].join("|");
+  // Some reports put the document ID on its own line and the fixed revision later in the same record.
+  const documentLine = `^[[:blank:]]*(?:报告)?文档(?:编号|ID)?[[:blank:]:：]*${uuid}[[:blank:]]*$`;
+  const fixedRevision = `固定(?:报告)?修订(?:编号|号|ID)?[[:space:]:：]*${uuid}(?![a-z0-9-])`;
+  const result = await db.query(`${documentFactsSql(includeClosed)}, notes AS (
+      SELECT task_id,'observation' AS relation,created_at,sequence,observation_id AS record_id,
+        concat_ws(chr(10),evidence,reason) AS note FROM consumer_observation WHERE project_id=$1
+      UNION ALL
+      SELECT task_id,'delivery',created_at,NULL,delivery_id,concat_ws(chr(10),technical_evidence,reason)
+        FROM delivery WHERE project_id=$1
+    ), report_refs AS MATERIALIZED (
+      SELECT DISTINCT ON (task_id,document_id,relation) task_id,document_id,relation,revision_id
+      FROM (
+        SELECT n.task_id,pd.document_id,n.relation,r.revision_id,n.sequence,n.created_at,n.record_id,false AS artifact
+        FROM notes n
+        CROSS JOIN LATERAL (
+          SELECT coalesce(parts[1],parts[3],parts[5])::uuid AS doc_id,coalesce(parts[2],parts[4],parts[6])::uuid AS rev_id
+          FROM regexp_matches(n.note,$4,'gi') AS hit(parts)
+          UNION ALL
+          SELECT doc.parts[1]::uuid,rev.parts[1]::uuid
+          FROM regexp_matches(n.note,$5,'gin') AS doc(parts)
+          CROSS JOIN regexp_matches(n.note,$6,'gi') AS rev(parts)
+        ) ref
+        JOIN process_document pd ON pd.project_id=$1 AND pd.document_id=ref.doc_id
+        LEFT JOIN document_revision r ON r.project_id=pd.project_id AND r.document_id=pd.document_id AND r.revision_id=ref.rev_id
+        WHERE ref.rev_id IS NULL OR r.revision_id IS NOT NULL
+        UNION ALL
+        SELECT dl.task_id,r.document_id,'delivery',r.revision_id,NULL,dl.created_at,dl.delivery_id,true
+        FROM delivery dl JOIN document_revision r ON r.project_id=dl.project_id AND r.revision_id::text=dl.artifact_revision
+        WHERE dl.project_id=$1 AND (dl.artifact_ref='document:' || r.document_id::text || '@' || r.revision_id::text
+          OR regexp_replace(dl.artifact_ref,'^(https?://[^/#?]+)?#?','')=
+            '/p/' || r.project_id::text || '/documents/' || r.document_id::text || '?revision=' || r.revision_id::text)
+      ) resolved
+      ORDER BY task_id,document_id,relation,sequence DESC,created_at DESC,record_id DESC,artifact DESC,revision_id NULLS LAST
+    )
     SELECT facts.*,COALESCE(refs.items,'[]'::jsonb) AS refs
     FROM facts
     LEFT JOIN LATERAL (
       SELECT jsonb_agg(jsonb_build_object('taskId',x.task_id,'title',x.title,'state',x.state,
-        'relations',x.relations) ORDER BY x.title,x.task_id) AS items
+        'relations',x.relations,'reportRevisionId',coalesce(c.revision_id,d.revision_id),
+        'stage',CASE WHEN s.stage_id IS NOT NULL THEN jsonb_build_object('id',s.stage_id,'title',coalesce(m.short_name,s.deliverable)) END) ORDER BY x.title,x.task_id) AS items
       FROM (
         SELECT t.task_id,t.title,t.state,array_agg(DISTINCT relation ORDER BY relation) AS relations
         FROM (
@@ -1185,13 +1226,7 @@ async function documentRows(db: Database, projectId: string, limit: number, offs
               AND bm.task_revision_id=bs.task_revision_id AND bm.basis_set_id=bs.basis_set_id
             WHERE t.project_id=facts.project_id AND bm.document_id=facts.document_id
           UNION ALL
-          -- The two relations the Document page also counts (listDocumentTaskReferences): a Task whose Delivery names this
-          -- Document as its artifact, and the Task a report or issue was produced under.
-          SELECT t.task_id,'delivery'::text AS relation FROM delivery dl
-            JOIN task t ON t.project_id=dl.project_id AND t.task_id=dl.task_id
-            WHERE dl.project_id=facts.project_id
-              AND (starts_with(dl.artifact_ref,'document:' || facts.document_id::text || '@')
-                OR starts_with(dl.artifact_ref,'#/p/' || facts.project_id::text || '/documents/' || facts.document_id::text || '?revision='))
+          SELECT r.task_id,r.relation FROM report_refs r WHERE r.document_id=facts.document_id
           UNION ALL
           SELECT t.task_id,'origin'::text AS relation FROM process_document pd
             JOIN task t ON t.project_id=pd.project_id AND t.task_id=pd.origin_task_id
@@ -1200,10 +1235,15 @@ async function documentRows(db: Database, projectId: string, limit: number, offs
         JOIN task t ON t.project_id=facts.project_id AND t.task_id=relations.task_id
         GROUP BY t.task_id,t.title,t.state
       ) x
+      LEFT JOIN report_refs c ON c.relation='observation' AND c.task_id=x.task_id AND c.document_id=facts.document_id
+      LEFT JOIN report_refs d ON d.relation='delivery' AND d.task_id=x.task_id AND d.document_id=facts.document_id
+      LEFT JOIN task_stage ts ON ts.project_id=facts.project_id AND ts.task_id=x.task_id
+      LEFT JOIN project_stage s ON s.project_id=ts.project_id AND s.stage_id=ts.stage_id
+      LEFT JOIN stage_milestone m ON m.project_id=s.project_id AND m.stage_id=s.stage_id
     ) refs ON true
     ORDER BY CASE facts.status WHEN 'archived' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,
       facts.title,facts.document_id
-    LIMIT $2 OFFSET $3`, [projectId, limit, offset]);
+    LIMIT $2 OFFSET $3`, [projectId, limit, offset, citation, documentLine, fixedRevision]);
   return result.rows.map(row => ({ ...row, references: row.refs })) as DocumentRow[];
 }
 
