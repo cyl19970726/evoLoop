@@ -35,7 +35,10 @@ test("the command form on the schedule page: @evoloop/ui markup, required fields
         state.grants = [...state.grants, { projectId, actorId: "reader", scopeId: "scope-ops", roleId: otherRoleId }]; res.end("ok"); return;
       }
       if (url.pathname === "/api/commands" && req.method === "POST") {
-        let raw = ""; for await (const chunk of req) raw += chunk;
+        // Decode the stream across chunk boundaries, including within a multibyte character.
+        req.setEncoding("utf8");
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
         const command = JSON.parse(raw) as Record<string, unknown>;
         state.commands.push(command);
         // The answer is lost on the way back; the operation itself was applied.
@@ -175,7 +178,10 @@ test("a field both the person and someone else changed is never kept silently; l
       const json = (value: unknown, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
       if (url.pathname === "/__fixture/someone-else") { schedule.version += 1; schedule.content = "第一段\n第二段（别人改的）\n第三段（别人新增）"; res.end("ok"); return; }
       if (url.pathname === "/api/commands" && req.method === "POST") {
-        let raw = ""; for await (const chunk of req) raw += chunk;
+        // Decode the stream across chunk boundaries, including within a multibyte character.
+        req.setEncoding("utf8");
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
         const command = JSON.parse(raw) as Record<string, unknown> & { expectedVersion: number; template: { content: string } };
         commands.push(command);
         if (command.expectedVersion !== schedule.version) return json({ operationId: command.operationId, status: "rejected", code: "VERSION_CONFLICT", message: "版本已变化" });
