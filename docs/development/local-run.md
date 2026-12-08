@@ -282,9 +282,13 @@ node scripts/restore.mjs --from /absolute/private-backups/evoloop-20261020 \
 
 **回退用前向迁移**（项目迁移 `down=false`）：先发布上一版代码（它从不读这四张表，`stage.phaseKey.set` 照常），再把 `packages/adapter-postgres/rollback/118_drop_stage_milestone_task_stage.sql` 的四条 `DROP TABLE` 抄进下一个编号的迁移执行。它只删这四张表，原有各表不变；删掉的是迁移后新写的里程碑字段和归属，回填的内容可由迁移重新产生。`tests/integration/stage-milestone.test.ts` 在真实 PostgreSQL 上演练了迁移、回填计数、各表内容哈希不变和这条回退。
 
+### 拉取请求的迁移编号
+
+PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编号大于基线上的最大编号。即使中间有空号，也要往后追加，以便已执行到基线最新版的数据库能升级。失败信息会列出文件和可用编号。
+
 ### 开放 PR 抢同一个迁移号
 
-`npm run check:migrations` 只看一棵合并后的树，看不到两个**都还开着**的 PR 各自占了同一个迁移号（#442 与 #448 都用了 110，合并前验收才发现）。`npm run check:open-pr-migrations -- --pr N`（`scripts/check-open-pr-migrations.mjs`）读开放 PR 的文件列表（`gh pr list --json files`）和基线分支（默认 `origin/main`）上的迁移文件：一个 PR 在某个号上有基线没有的迁移文件就算占了这个号，两个不同的 PR 占同一个号（不管文件名是否相同）就报，**指名两个 PR**（草稿也算并标出），并给一个没人用的号；只有一个 PR 用某个号、或某个 PR 只是改基线上已有的迁移，都不报。给了 `--pr` 只报牵涉该 PR 的冲突，不给则报所有冲突。读不到 PR 列表时退出码为 2（检查没有运行），不当作通过。两个地方运行：CI 的单元切片在 pull request 上运行它（用 `github.token`，工作流已加 `pull-requests: read`）；合并门 `merge-gate.mjs` 在放行一个改了迁移文件的 PR 前再查一次，有冲突就拒绝并指名，读不到开放 PR 也拒绝。限制：`gh` 对每个 PR 只给前 100 个文件，改动极大的 PR 里的迁移文件可能看不到；CI 只在 PR 有新推送时运行，所以后开的冲突 PR 要靠合并门拦。
+`npm run check:migrations` 检查本 PR 的合并候选，看不到两个**都还开着**的 PR 各自占了同一个迁移号（#442 与 #448 都用了 110，合并前验收才发现）。`npm run check:open-pr-migrations -- --pr N`（`scripts/check-open-pr-migrations.mjs`）读开放 PR 的文件列表（`gh pr list --json files`）和基线分支（默认 `origin/main`）上的迁移文件：一个 PR 在某个号上有基线没有的迁移文件就算占了这个号，两个不同的 PR 占同一个号（不管文件名是否相同）就报，**指名两个 PR**（草稿也算并标出），并给一个没人用的号；只有一个 PR 用某个号、或某个 PR 只是改基线上已有的迁移，都不报。给了 `--pr` 只报牵涉该 PR 的冲突，不给则报所有冲突。读不到 PR 列表时退出码为 2（检查没有运行），不当作通过。两个地方运行：CI 的单元切片在 pull request 上运行它（用 `github.token`，工作流已加 `pull-requests: read`）；合并门 `merge-gate.mjs` 在放行一个改了迁移文件的 PR 前再查一次，有冲突就拒绝并指名，读不到开放 PR 也拒绝。限制：`gh` 对每个 PR 只给前 100 个文件，改动极大的 PR 里的迁移文件可能看不到；CI 只在 PR 有新推送时运行，所以后开的冲突 PR 要靠合并门拦。
 
 ### 发布脚本
 

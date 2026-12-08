@@ -13,26 +13,32 @@ const pad = number => String(number).padStart(3, "0");
  * wrapper + `schema/NNN_x.sql`) that shares its number and name; two different names under one number are a conflict.
  * `entries` are `{ dir, name }` for every file of both directories as they exist in the tree being checked.
  */
-export function checkMigrationNumbers(entries) {
+export function checkMigrationNumbers(entries, baseEntries = []) {
+  const basePaths = new Set(baseEntries.map(({ dir, name }) => `${dir}/${name}`));
+  const baseMaximum = Math.max(-1, ...baseEntries.map(({ name }) => parse(name)?.number ?? -1));
+  const outOfOrder = [];
   const byNumber = new Map();
   for (const { dir, name } of entries) {
     const parsed = parse(name);
     if (!parsed) continue;
+    const path = `${dir}/${name}`;
+    if (parsed.number <= baseMaximum && !basePaths.has(path)) outOfOrder.push(path);
     const group = byNumber.get(parsed.number) ?? new Map();
-    group.set(parsed.stem, [...(group.get(parsed.stem) ?? []), `${dir}/${name}`]);
+    group.set(parsed.stem, [...(group.get(parsed.stem) ?? []), path]);
     byNumber.set(parsed.number, group);
   }
   const conflicts = [...byNumber].filter(([, stems]) => stems.size > 1)
     .map(([number, stems]) => ({ number: pad(number), files: [...stems.values()].flat().sort() }))
     .sort((a, b) => a.number.localeCompare(b.number));
-  const highest = Math.max(0, ...byNumber.keys());
-  return { ok: conflicts.length === 0, conflicts, next: pad(highest + 1) };
+  const highest = Math.max(0, baseMaximum, ...byNumber.keys());
+  return { ok: !conflicts.length && !outOfOrder.length, conflicts, outOfOrder, baseMaximum, next: pad(highest + 1) };
 }
 
 /** What a failing check says: each clashing number with its files, and the number a new migration should take. */
-export function describeConflicts({ conflicts, next }) {
+export function describeConflicts({ conflicts, outOfOrder, baseMaximum, next }) {
   return [
     ...conflicts.map(({ number, files }) => `Migration number ${number} is used by different migrations:\n${files.map(file => `  - ${file}`).join("\n")}`),
+    ...outOfOrder.map(path => `New migration ${path} must be numbered above the base maximum ${pad(baseMaximum)}.`),
     `Rename the migration you added (the .mjs wrapper and its .sql file, and any reference to them) to the next free number: ${next}.`,
   ].join("\n");
 }
