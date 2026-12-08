@@ -108,7 +108,7 @@ export function TaskTrail({ projectId, leader, state }: { projectId: string; lea
     <ol className="m-0 flex min-w-0 list-none flex-wrap items-baseline gap-x-1.5 gap-y-0.5 p-0">
       <li className="flex min-w-0 max-w-full"><span className="shrink-0">目标：</span>{goal
         ? <a className={cn(link, "max-w-[28em]")} href={`${href(projectId, "journey")}?goal=${encodeURIComponent(goal.goalId)}`} title={goal.outcome}>{goalName(goal.outcome)}</a>
-        : <span>{unknown}</span>}</li>
+        : state === "ready" ? <a className={link} href={href(projectId, "journey")} data-trail-journey="">没挂到目标 · 看项目的目标与里程碑</a> : <span>{unknown}</span>}</li>
       <li aria-hidden="true">›</li>
       <li className="flex min-w-0 max-w-full">{stage
         ? <a className={link} href={milestoneDetailHref(projectId, stage.stageId)} title={stage.deliverable}>里程碑：{milestoneName(stage, stage.deliverable)}{stage.dueOn ? ` · ${stage.dueOn.slice(5)}` : ""}</a>

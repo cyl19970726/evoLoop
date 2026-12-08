@@ -41,8 +41,8 @@ export function RevisionHistory({ projectId, summary, queryKey, read }: { projec
   const query = useProjectQuery(projectId, [journeyKey, ...queryKey], read, { enabled: open });
   return <Disclosure summary={summary} onToggle={setOpen}>
     <div className="flex flex-col">
-      {query.isPending && open && <p role="status" className={muted}>正在读取修订历史…</p>}
-      {query.error && <p className={muted}>修订历史暂不可读取：{errorText(query.error)}。{query.data ? "下面是上次读回的记录。" : ""}</p>}
+      {query.isPending && open && <p role="status" className={muted}>正在读取改动记录…</p>}
+      {query.error && <p className={muted}>改动记录暂不可读取：{errorText(query.error)}。{query.data ? "下面是上次读回的记录。" : ""}</p>}
       {query.data && !query.data.length && <p className={muted}>还没有修订记录。</p>}
       {query.data && <ol className="m-0 flex list-none flex-col p-0">{[...query.data].reverse().map(item => <li key={item.key} className="flex flex-col gap-0.5 border-t border-border py-2.5 first:border-t-0 first:pt-0">
         <p className="m-0 font-medium text-foreground">{item.title}</p>
