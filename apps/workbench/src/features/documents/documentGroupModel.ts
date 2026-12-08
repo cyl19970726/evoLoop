@@ -10,7 +10,7 @@ import type { JourneyMilestone, ProgressGroup } from "../stages";
 // continuing assessment document as the place where the Leader writes each day's result.
 const dailySeries = [
   { label: "每日复盘", titles: ["每日复盘"] },
-  { label: "Leader 每日排程对账", titles: ["Leader 每日排程对账", "Leader 编制评估（接入后）"] },
+  { label: "项目负责人每日排程对账", titles: ["Leader 每日排程对账", "Leader 编制评估（接入后）"] },
 ];
 
 export async function readDocumentGroups(read: (cursor?: string) => Promise<LeaderWorkPage<LeaderWorkTask | LeaderWorkDocument>>) {

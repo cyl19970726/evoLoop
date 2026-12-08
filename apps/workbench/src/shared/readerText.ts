@@ -2,6 +2,7 @@
 // values in the reader's words, and the team's working identities (dev-check, requirements…) by what they do. One set of rules for 今天,
 // the task list and the task page, so the first sentence of a registration or a return reads the same on all three. Pure.
 import { stageStatusLabel } from "@evoloop/contracts/stage-projection";
+import { plainNames } from "./actorNames";
 import { observationResultLabel, phaseStatus, taskStateStatus } from "./taskStatus";
 
 const reportStatusLabels: Record<string, string> = {
@@ -47,15 +48,9 @@ export function reportText(value: string | null | undefined): string {
   return reportSourceText(plainLine(value ?? "")).replace(/\x60/gu, "").replace(/\s+/gu, " ").trim();
 }
 
-const workingNames: Readonly<Record<string, string>> = {
-  leader: "项目负责人", requirements: "需求会话", "dev-impl": "功能开发会话", "dev-impl-hard": "疑难开发会话",
-  "dev-check": "独立验收会话", staffing: "分工会话", evocation: "复盘会话", user: "使用者",
-};
-
-/** reportText with the team's working identities said by what they do, and model names taken off. */
+/** reportText with the team's working identities said by what they do (shared/actorNames.ts), and model names taken off. */
 export function todayText(value: string | null | undefined): string {
-  return reportText(value)
-    .replace(/(?<![\w-])(?:dev-impl-hard|dev-impl|dev-check|requirements|leader|staffing|evocation|user)(?![\w-])/giu, name => workingNames[name.toLowerCase()] ?? name)
+  return plainNames(reportText(value))
     .replace(/(?<![\w-])(?:gpt|claude)-[a-z0-9.-]+/giu, "")
     .replace(/\s+·\s*(?=$|[，。])/gu, "").trim();
 }

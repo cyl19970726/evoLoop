@@ -49,20 +49,21 @@ export const kindFilters: Array<[Exclude<KindFilter, "all">, string]> = [
 export const isKindFilter = (value: string | null | undefined): value is KindFilter => value === "all" || kindFilters.some(([key]) => key === value);
 export const isStatusFilter = (value: string | null | undefined): value is StatusFilter => !!value && value in statusFilterLabel;
 
-/** The list conditions as an address query (only what differs from the default), so a refresh, back and a shared link keep them. */
-export function listQuery(state: { query: string; kind: KindFilter; status: StatusFilter }): string {
+/** The list conditions and the chosen view (`view=time` for 按时间查看) as an address query (only what differs from the default), so a refresh, back and a shared link keep them. */
+export function listQuery(state: { query: string; kind: KindFilter; status: StatusFilter; byTime?: boolean | undefined }): string {
   const params = new URLSearchParams();
+  if (state.byTime) params.set("view", "time");
   if (state.kind !== "all") params.set("kind", state.kind);
   if (state.status !== "active") params.set("status", state.status);
   if (state.query.trim()) params.set("q", state.query.trim());
   return params.toString();
 }
 /** The conditions an address names; missing or unknown values are the defaults. `named` tells whether it named any at all. */
-export function listConditionsFrom(search: string): { kind: KindFilter; status: StatusFilter; query: string; named: boolean } {
+export function listConditionsFrom(search: string): { kind: KindFilter; status: StatusFilter; query: string; byTime: boolean; named: boolean } {
   const params = new URLSearchParams(search);
   const kind = params.get("kind"), status = params.get("status"), query = params.get("q");
   return { kind: isKindFilter(kind) ? kind : "all", status: isStatusFilter(status) ? status : "active", query: query?.slice(0, 200) ?? "",
-    named: params.has("kind") || params.has("status") || params.has("q") };
+    byTime: params.get("view") === "time", named: params.has("kind") || params.has("status") || params.has("q") || params.has("view") };
 }
 
 export const kindText = (kind: DocumentKind | null | undefined): string => kind ? kindLabel[kind] : "未分类";

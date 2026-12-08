@@ -1,6 +1,8 @@
 // One fact, one rule: 今天, the task list, the task page and the goal page read each of these facts through the same function, so they never
 // say different things about the same Task or milestone. Each test feeds the same input to what every page uses and pins the answer.
 import assert from "node:assert/strict";
+import { dutyName, dutyNames, plainNames } from "../src/shared/actorNames.ts";
+import { todayActor, todayText } from "../src/shared/readerText.ts";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -116,7 +118,7 @@ test("D: 今天's facts read keeps what is on screen across a reread and a chang
 
 test("E: a return's reason reads the same on 今天, the list and the task page", () => {
   const inputs: [string, string][] = [
-    ["dev-check 复核 commit 3fa9c1e2b 未包含迁移。", "独立验收会话 复核 commit 未包含迁移"],
+    ["dev-check 复核 commit 3fa9c1e2b 未包含迁移。", "独立验收会话复核 commit 未包含迁移"],
     ["打回原因：第2条没满足\n截图缺失…", "第2条没满足 截图缺失…"],
   ];
   for (const [text, said] of inputs) {
@@ -159,4 +161,23 @@ test("G: the shared pieces have no copies left in the pages", () => {
       /new Intl\.DateTimeFormat\("zh-CN", \{ month: "2-digit", day: "2-digit", hour: "2-digit"/, /function returnReason\(facts[^)]*\): string \{\n\s*const record/])
       assert.doesNotMatch(text, copy, `${path.slice(root.length)} keeps its own ${copy.source}`);
   }
+});
+
+test("同一身份各页同一个叫法：标题、正文和责任人都读同一张名称表", () => {
+  // 标题里的英文身份名说成人话，今天页（todayText）与任务列表、任务页、里程碑、文档（plainNames）是同一条规则。
+  for (const [written, said] of [
+    ["Leader 每日排程对账", "项目负责人每日排程对账"], ["每日复盘：让 User 实际用一遍当天的成果", "每日复盘：让使用者实际用一遍当天的成果"],
+    ["回看 Leader 两项前端技能的试行效果", "回看项目负责人两项前端技能的试行效果"], ["dev-impl-hard 接手", "疑难开发会话接手"],
+    ["leadership 与 misleader 不动", "leadership 与 misleader 不动"],
+  ] as const) {
+    assert.equal(plainNames(written), said);
+    assert.equal(todayText(written), said);
+  }
+  // 责任人：任务页的 TaskActor 用的也是这张表，不再有“Leader / 需求身份”另一套叫法。
+  assert.equal(dutyName("leader"), "项目负责人");
+  assert.equal(dutyName("requirements"), "需求会话");
+  assert.equal(dutyName("dev-check-claude"), "独立验收会话");
+  assert.equal(dutyName("leader", "leader"), "你");
+  assert.equal(dutyNames.requirements, todayActor("requirements"));
+  assert.equal(todayActor("leader"), dutyName("leader"));
 });

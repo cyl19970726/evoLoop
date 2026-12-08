@@ -6,6 +6,7 @@
 // latest change, and under the sentence how many things the Task has for someone to follow up (a link to them on its page). Another state than
 // 没关的 is one group named by that state. The closed Tasks are one line at the end; the team's capacity is folded under it.
 import React from "react";
+import { plainNames } from "../../shared/actorNames";
 import type { Task } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Button, CollapsibleRow, EmptyState, ErrorState, Input, LoadingState, Meter, Select, StackedBar, cn, toneColor, type Tone } from "@evoloop/ui";
@@ -246,7 +247,7 @@ function Filters({ list, view, onView, listHref, milestones }: { list: TaskListR
     openTotal += 1;
     const id = item.stage?.stageId ?? "none";
     counts.set(id, (counts.get(id) ?? 0) + 1);
-    if (item.stage && !names.has(id)) names.set(id, item.stage.shortName.trim());
+    if (item.stage && !names.has(id)) names.set(id, plainNames(item.stage.shortName.trim()));
   }
   const chosen = view.filter === "open" ? view.milestone : "";
   const listed = [...milestones.options.map(option => option.id), ...names.keys()]
@@ -319,7 +320,7 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
   const closed = isClosedTask(task.state);
   const fact = facts?.get(task.id);
   const status = statuses[task.id];
-  const title = group === "cognition" && status ? cognitionSummary(status).title : task.title;
+  const title = group === "cognition" && status ? cognitionSummary(status).title : plainNames(task.title);
   const key = item ? assignmentSessionKey(item) : null;
   const agent = key ? agents[key] : undefined;
   const change = latestChangePresentation(item, now);
@@ -335,7 +336,7 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
       <a className={cn(pageLink, "text-figure font-medium")} href={linkFor(task.id)} data-row-title="">{title || "任务名称未登记"}</a>
       <span className="flex flex-wrap items-center gap-1.5 text-caption text-muted-foreground" data-row-meta="">
         {stage ? <a className="rounded-sm text-text-secondary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" data-task-milestone="stage"
-          href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.stageId)}`}>{stage.shortName.trim() || "名称未登记"}</a>
+          href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.stageId)}`}>{plainNames(stage.shortName.trim()) || "名称未登记"}</a>
           : item ? <span data-task-milestone="outside">{item.stageOwnership?.state === "none" ? "不属于里程碑" : "未归属里程碑"}</span> : null}
         {item?.phase === "rework" && <OriginChip kind="returned" />}
         {kind && <OriginChip kind={kind} />}

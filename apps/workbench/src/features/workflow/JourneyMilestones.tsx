@@ -2,6 +2,7 @@
 // done, and one line per open Task with whose hands it is in, the closed ones folded), then every other milestone in one panel, a row each with its
 // bar and what it still lacks. A row opens by its link (`?stage=`). Review, acceptance, the milestone's own text and its revisions fold into the card.
 import React from "react";
+import { plainNames } from "../../shared/actorNames";
 import { hasPermission, type Stage, type StageRevision } from "@evoloop/contracts";
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -193,7 +194,7 @@ function StageTaskList({ projectId, me, tasks }: { projectId: string; me: string
     {open.length > 0 ? <ul className="m-0 flex list-none flex-col p-0">{open.map(item =>
       <li key={item.taskId} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border py-2.25" data-stage-task={item.taskId}>
         <span className="flex-[0_0_4.75rem]"><TaskTag item={item} /></span>
-        <a href={href(projectId, "task", item.taskId)} className={cn(link, "min-w-0 flex-[999_1_23.75rem] font-medium text-primary [overflow-wrap:anywhere]")}>{item.title}</a>
+        <a href={href(projectId, "task", item.taskId)} className={cn(link, "min-w-0 flex-[999_1_23.75rem] font-medium text-primary [overflow-wrap:anywhere]")}>{plainNames(item.title)}</a>
         <span className="min-w-0 flex-[1_1_16.25rem] text-label text-text-secondary [overflow-wrap:anywhere]"><TaskCurrentResponsibility projectId={projectId} leader={item} me={me} /></span>
       </li>)}</ul>
       : <p className="m-0 border-t border-border py-2.25 text-small text-text-secondary">没有未关闭的任务。</p>}
@@ -201,7 +202,7 @@ function StageTaskList({ projectId, me, tasks }: { projectId: string; me: string
       <ul className="m-0 flex list-none flex-col p-0">{closed.map(item => <li key={item.taskId} className="flex flex-col gap-1 border-t border-border py-2.5 first:border-t-0 first:pt-0" data-stage-task={item.taskId}>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="flex-[0_0_4.75rem]"><TaskTag item={item} /></span>
-          <a href={href(projectId, "task", item.taskId)} className={cn(link, "min-w-0 flex-1 font-medium text-primary [overflow-wrap:anywhere]")}>{item.title}</a>
+          <a href={href(projectId, "task", item.taskId)} className={cn(link, "min-w-0 flex-1 font-medium text-primary [overflow-wrap:anywhere]")}>{plainNames(item.title)}</a>
         </div>
         <p className={cn(muted, "m-0")}>{workItemNextStep(item)}</p>
         <FullIdentifiers rows={[{ label: "任务", value: item.taskId }, { label: "下一责任", value: item.responsible.id }, { label: "下一动作原文", value: item.nextAction, text: true }]} />
@@ -245,7 +246,7 @@ function AssignRow({ context, task, options, onApplied }: { context: MutationCon
   const choose = (stageId: string) => { if (stageId) void command.submit(() => ({ type: "task.stage.set", taskId: task.taskId, stageId, reason: "在目标与里程碑页归到里程碑" }), reread); };
   const hint = `${task.taskId}-assign-hint`;
   return <li className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border py-2 first:border-t-0" data-unowned-task={task.taskId}>
-    <a href={href(context.projectId, "task", task.taskId)} className="min-w-0 flex-1 text-small text-foreground [overflow-wrap:anywhere] hover:underline">{task.title}</a>
+    <a href={href(context.projectId, "task", task.taskId)} className="min-w-0 flex-1 text-small text-foreground [overflow-wrap:anywhere] hover:underline">{plainNames(task.title)}</a>
     <label className="flex items-center gap-2"><span className={muted}>归到里程碑</span>
       <Select aria-label={`把「${task.title}」归到里程碑`} aria-describedby={allowed ? undefined : hint} className="w-48 max-w-full" value="" disabled={!allowed || command.busy || !options.length} onChange={event => choose(event.target.value)}>
         <option value="">选一个里程碑…</option>{options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</Select></label>

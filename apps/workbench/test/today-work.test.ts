@@ -46,7 +46,7 @@ test("returns use actual observations and do not count the same interval twice",
   const item = { timing: { current: acceptedReturn, rounds: [{ intervals: [acceptedReturn,
     { stage: "rework", startedAt: at, source: { kind: "run", id: "r" } }] }] } } as unknown as LeaderWorkTask;
   assert.deepEqual(returnedObservations(item), [{ id: "o", at }]);
-  assert.equal(firstReportSentence("requirements 登记了这项任务。后一句。"), "需求会话 登记了这项任务。");
+  assert.equal(firstReportSentence("requirements 登记了这项任务。后一句。"), "需求会话登记了这项任务。");
 });
 
 test("a task must lack actual progress for more than twelve hours to be marked stalled", () => {

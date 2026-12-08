@@ -33,14 +33,14 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
   const [synced, setSynced] = useState(false);
   useEffect(() => {
     const named = listConditionsFrom(currentPath().split("?")[1] ?? "");
-    if (named.named) update({ kind: named.kind, status: named.status, query: named.query });
+    if (named.named) update({ kind: named.kind, status: named.status, query: named.query, byTime: named.byTime });
     else { const wanted = listQuery(state); if (wanted) replaceQuietly(`${listPath}?${wanted}`); }
     setSynced(true);
     return onNavigate(() => {
       const [path, query = ""] = currentPath().split("?");
       if (path !== listPath) return;
       const back = listConditionsFrom(query);
-      update({ kind: back.kind, status: back.status, query: back.query });
+      update({ kind: back.kind, status: back.status, query: back.query, byTime: back.byTime });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -76,7 +76,7 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
     });
     return () => { window.clearTimeout(timer); unBefore(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [synced, state.kind, state.status, state.query]);
+  }, [synced, state.kind, state.status, state.query, state.byTime]);
   const list = useDocumentList(projectId, state, update);
   useRereadOnReturn(() => void list.reread());
   const railShown = useContextRailShown();

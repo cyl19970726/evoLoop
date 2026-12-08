@@ -96,9 +96,12 @@ test("another type, status or search starts from the first page again; loading m
 test("the list conditions round-trip through the address: only non-defaults are written, unknown values fall back", () => {
   assert.equal(listQuery({ query: "", kind: "all", status: "active" }), "");
   assert.equal(listQuery({ query: " 每日 ", kind: "brief", status: "draft" }), "kind=brief&status=draft&q=%E6%AF%8F%E6%97%A5");
-  assert.deepEqual(listConditionsFrom("kind=delivery_report&status=all&q=%E6%AF%8F%E6%97%A5"), { kind: "delivery_report", status: "all", query: "每日", named: true });
-  assert.deepEqual(listConditionsFrom("kind=nope&status=nope"), { kind: "all", status: "active", query: "", named: true });
-  assert.deepEqual(listConditionsFrom(""), { kind: "all", status: "active", query: "", named: false });
+  assert.deepEqual(listConditionsFrom("kind=delivery_report&status=all&q=%E6%AF%8F%E6%97%A5"), { kind: "delivery_report", status: "all", query: "每日", byTime: false, named: true });
+  assert.deepEqual(listConditionsFrom("kind=nope&status=nope"), { kind: "all", status: "active", query: "", byTime: false, named: true });
+  assert.deepEqual(listConditionsFrom(""), { kind: "all", status: "active", query: "", byTime: false, named: false });
+  // 按时间查看 is part of the address, so a refresh, back and a shared link keep the chosen view.
+  assert.equal(listQuery({ query: "", kind: "all", status: "active", byTime: true }), "view=time");
+  assert.deepEqual(listConditionsFrom("view=time"), { kind: "all", status: "active", query: "", byTime: true, named: true });
   assert.deepEqual(kindFilters.map(([, label]) => label), ["简报", "复盘", "交付报告", "任务正文", "规范", "讨论", "问题", "其他报告"]);
   assert.equal(kindText("brief"), "简报");
 });

@@ -1,4 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
+import { dutyName, dutyNames } from "../../shared/actorNames";
 import { actorKind, actorText } from "../../shared/actorPresentation";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { agentNameKey, readAgent } from "../../shared/agentRead";
@@ -30,7 +31,9 @@ export function TaskActor({ projectId, actor, me, fallback = "项目成员" }: {
   const binding = member?.displayBinding;
   if (binding?.kind === "session") return <SessionLabel projectId={projectId} id={`owned:${binding.id}`} />;
   if (binding?.kind === "role") return <RoleName projectId={projectId} roleId={binding.id} />;
-  return <>{actor === "leader" ? "Leader" : actor === "requirements" ? "需求身份" : /\p{Script=Han}/u.test(actor!) ? actor : fallback}</>;
+  // The same names every page uses for the working identities (shared/actorNames.ts); an identity it does not know gets the caller's word.
+  const name = dutyName(actor, me);
+  return <>{name && name !== "未登记名称的身份" ? name : fallback}</>;
 }
 
 // Share the directory queries with the agent and role pages. Only identities actually mentioned in this text need names.
@@ -46,7 +49,7 @@ export function useBriefFormatter(projectId: string, source: string, actors: str
   const roleNames = useQueries({ queries: roles.map(({ id }) => ({
     queryKey: queryKeys.project(projectId, "role", id, "title"), queryFn: ({ signal }: { signal: AbortSignal }) => readOwnerRole("", projectId, id, signal),
   })) });
-  const labels = new Map<string, string>([["leader", "Leader"], ["requirements", "需求身份"]]);
+  const labels = new Map<string, string>(Object.entries(dutyNames).filter(([name]) => name !== "lead"));
   for (const actor of [...actors, ...mentioned.map(item => item.actorId)]) if (!labels.has(actor)) labels.set(actor, "项目成员");
   sessions.forEach(({ actor }, i) => { if (sessionNames[i]?.data) labels.set(actor, sessionNames[i]!.data!); });
   roles.forEach(({ actor }, i) => { if (roleNames[i]?.data) labels.set(actor, roleNames[i]!.data!.proposal.title); });

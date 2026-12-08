@@ -1,4 +1,5 @@
 import { BriefText } from "./TaskActor";
+import { plainNames } from "../../shared/actorNames";
 import { TaskBrief } from "./TaskBrief";
 import { TaskReasons, TaskRelay } from "./TaskIntro";
 import { TaskVisuals } from "./TaskVisuals";
@@ -331,7 +332,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     {selectedRevision && <Notice title={<>正在查看固定历史修订</>}>页首是当前任务；页末“历史”里单独列出当时的正文、验收与依据。<a className="ml-1 text-primary hover:underline" href={href(projectId, "task", id)}>返回当前任务</a></Notice>}
     <header className="flex min-w-0 flex-col gap-2.5" data-task-header="">
       <TaskTrail projectId={projectId} leader={leaderTask} state={leaderState} />
-      <h1 tabIndex={-1} className="m-0 text-title font-semibold leading-(--leading-tight) text-foreground outline-none [overflow-wrap:anywhere]">{detail.task.title}</h1>
+      <h1 tabIndex={-1} className="m-0 text-title font-semibold leading-(--leading-tight) text-foreground outline-none [overflow-wrap:anywhere]">{plainNames(detail.task.title)}</h1>
     </header>
     <TaskBrief projectId={projectId} detail={detail} leader={leaderTask} state={leaderState} reader={followUp ?? reader} me={context.principal.actorId} />
     {toFollow.length > 0 && leaderTask && <p className={cn(pageMuted, "-mt-3 flex flex-wrap gap-x-2")} data-task-attention-hint="">

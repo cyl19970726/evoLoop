@@ -1,17 +1,19 @@
 // The project's working identities as a reader says them (需求会话, 独立验收会话 …), and titles with those English names put into words, for
-// pages that write who wrote or did something (文档). The same names 今天 uses (features/overview/todayWork.ts). An identity this map does not
-// know is never written out: the page says it plainly and keeps the raw value in 排查信息.
+// every page that writes who wrote or did something. The one table: 今天 (shared/readerText.ts), 任务, 任务列表, 目标与里程碑 and 文档 all read it.
+// An identity this map does not know is never written out: the page says it plainly and keeps the raw value in 排查信息.
 import { actorKind } from "./actorPresentation";
 
-const dutyNames: Readonly<Record<string, string>> = {
+export const dutyNames: Readonly<Record<string, string>> = {
   leader: "项目负责人", lead: "项目负责人", requirements: "需求会话", "dev-impl": "功能开发会话", "dev-impl-hard": "疑难开发会话",
   "dev-check": "独立验收会话", staffing: "分工会话", evocation: "复盘会话", user: "使用者",
 };
 // Longest first, so dev-impl-hard is not read as dev-impl.
 const known = Object.keys(dutyNames).sort((a, b) => b.length - a.length);
-// In running text Leader stays as written (the product's own word, as in “Leader 每日排程对账”).
-const inText = known.filter(name => name !== "leader" && name !== "lead");
+// In running text `lead` is an English word, so only the full names are put into words there.
+const inText = known.filter(name => name !== "lead");
 const pattern = new RegExp(`(?<![\\w-])(?:${inText.join("|")})(?![\\w-])`, "giu");
+const said = [...new Set(Object.values(dutyNames))].join("|");
+const spaces = new RegExp(`(?<=\\p{Script=Han})\\s+(?=${said})|(?<=${said})\\s+(?=\\p{Script=Han})`, "gu");
 
 /**
  * Who an actor is, in words: 你 for the reader, the duty's name for a working identity (also one written with a suffix, `dev-check-claude`),
@@ -30,8 +32,10 @@ export function dutyName(actorId: string | null | undefined, me?: string): strin
   return kind === "account" && /\p{Script=Han}/u.test(value) ? value : "未登记名称的身份";
 }
 
-/** A title or line with the working identities' English names put into words (“让 User 实际用一遍” → “让使用者实际用一遍”). */
+/**
+ * A title or line with the working identities' names put into words (“让 User 实际用一遍” → “让使用者实际用一遍”, “Leader 每日排程对账” →
+ * “项目负责人每日排程对账”): the one rule every page reads a title by, so the same task is called the same thing everywhere.
+ */
 export function plainNames(text: string | null | undefined): string {
-  return (text ?? "").replace(pattern, name => dutyNames[name.toLowerCase()] ?? name)
-    .replace(/(?<=\p{Script=Han})\s+(?=使用者|需求会话|项目负责人|独立验收会话|功能开发会话|疑难开发会话|分工会话|复盘会话)|(?<=使用者|需求会话|项目负责人|独立验收会话|功能开发会话|疑难开发会话|分工会话|复盘会话)\s+(?=\p{Script=Han})/gu, "");
+  return (text ?? "").replace(pattern, name => dutyNames[name.toLowerCase()] ?? name).replace(spaces, "");
 }
