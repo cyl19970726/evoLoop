@@ -44,7 +44,7 @@ export async function opinionFixture() {
     const taskId = randomUUID();
     await applied({ type: "task.create", taskId, title, content, acceptance,
       owner, consumer: human.actorId, acceptanceTarget: "human", acceptanceMode: "human_required",
-      ...(acceptancePurpose ? { acceptancePurpose } : {}), acceptancePrecondition: precondition, completionBoundary: "delivered", noStage: true, noStageReason: "隔离样本" });
+      ...(acceptancePurpose ? { acceptancePurpose } : {}), acceptancePrecondition: precondition, completionBoundary: "delivered", noStageReason: "隔离样本" });
     await applied({ type: "task.start", taskId, expectedVersion: 1, basis: [], reason: "固定样本材料" });
     return taskId;
   }

@@ -143,7 +143,7 @@ Task `3614a089`。只设计，不含代码和迁移。第二版按需求 Session
 3. `STALE_DELIVERY` 与派发保护（`workflow.ts`、`task-dispatch-guard.ts`）按“最新交付属于当前任务修订”判断；追加“只改阶段”的任务修订会让已交付的任务关不了、还被当成没派过。旁表不新增任务修订，不影响。
 
 **命令。**
-- `task.create`：必须给 `stageId`，或给 `noStage: true` 并写 `noStageReason`（理由必填）；两者都没有被拒，拒绝信息写明两种选法。**不要过渡开关**：强制、表单里的阶段选择、文档、三个 skill 的建任务示例、Leader 每日评估模板在同一项里上线。`stageId` 仍写 `task_proposal.stage_id`，同时写一行 `task_stage`。
+- `task.create`：必须给 `stageId`，或只写 `noStageReason`（理由必填；原先并列的 `noStage: true` 已去掉，理由本身就是选择）；两者都没有被拒，拒绝信息写明两种选法。**不要过渡开关**：强制、表单里的阶段选择、文档、三个 skill 的建任务示例、Leader 每日评估模板在同一项里上线。`stageId` 仍写 `task_proposal.stage_id`，同时写一行 `task_stage`。
 - 日程自动建的任务（`packages/contracts/src/scheduling.ts` 的模板没有阶段字段）：默认记 `noStage`，理由“不属于阶段（日程例行）”，不被拒；给日程模板加阶段不在这一轮。
 - `task.stage.set`（`taskId、stageId | null+noStageReason、reason`，需 Task 写权限；不带任务的 `expectedVersion`，只对旁表行用自己的乐观版本）：写/改旁表一行并追加历史。可用于待办、进行中、已交付待验收的任务；已关闭的任务拒绝（决定文档：已关闭的不补）。不要求消费者、依据、停止条件。
 - 页面入口：里程碑页“未归属”折叠区每行一个“归到阶段”选择；批量归属由 Leader 或需求 Session 用同一命令（Leader 停着时需求 Session 来做）。

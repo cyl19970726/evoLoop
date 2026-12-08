@@ -75,7 +75,7 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
     /** The identity asked to look at the result of a closed Task whose method is new or on trial; null: nobody is asked. */
     resultReviewer?(projectId: string): string | null;
   };
-  /** True in the running service: `task.create` must choose a stage (`stageId`) or "not part of any stage" (`noStage` + `noStageReason`). Off only in unit fixtures that predate the rule; there is no transition period in a deployment. */
+  /** True in the running service: `task.create` must choose a stage (`stageId`) or "not part of any stage" (`noStageReason`, with `stageId` omitted or null). Off only in unit fixtures that predate the rule; there is no transition period in a deployment. */
   requireTaskStage?: boolean;
   recoveryAuthority?: RecoveryAuthority;
   /** The one identity that runs the notice packet's own steps (build, sent, observe) for a project: the configured notice sender. Absent: none may. */
@@ -194,7 +194,7 @@ function pageLimit(limit = 50): number {
   return limit;
 }
 
-const STAGE_CHOICE_MESSAGE = "Choose one: (a) stageId, the id of an active stage (a stage Task also needs consumer, evidence and stopCondition); or (b) noStage: true plus noStageReason, why this Task is not part of any stage.";
+const STAGE_CHOICE_MESSAGE = "Choose one: (a) stageId, the id of an active stage (a stage Task also needs consumer, evidence and stopCondition); or (b) noStageReason, why this Task is not part of any stage (leave stageId out or write null).";
 const STAGE_SET_MESSAGE = "Choose one: stageId (an active stage), or stageId: null plus noStageReason.";
 export class WorkflowService {
   constructor(private readonly deps: WorkflowDependencies) {}
@@ -478,10 +478,10 @@ export class WorkflowService {
         }
         const documentIds = command.documentIds ?? [];
         if (new Set(documentIds).size !== documentIds.length) throw new DomainError("DUPLICATE_DOCUMENT", "Linked documents must be unique");
-        const noStageChosen = command.noStage === true;
-        if (command.noStageReason !== undefined && !noStageChosen) throw new DomainError("STAGE_CHOICE_INVALID", "noStageReason only goes with noStage: true. " + STAGE_CHOICE_MESSAGE);
-        if (noStageChosen && command.stageId) throw new DomainError("STAGE_CHOICE_INVALID", "Give stageId or noStage, not both. " + STAGE_CHOICE_MESSAGE);
-        if (noStageChosen && !command.noStageReason) throw new DomainError("STAGE_CHOICE_INVALID", "noStage: true needs noStageReason, the reason this Task is not part of any stage. " + STAGE_CHOICE_MESSAGE);
+        // The reason is the choice: a Task with no stage says why, and nothing else marks it.
+        const noStageChosen = !command.stageId && command.noStageReason !== undefined;
+        if (command.stageId && command.noStageReason !== undefined) throw new DomainError("STAGE_CHOICE_INVALID", "Give stageId or noStageReason, not both. " + STAGE_CHOICE_MESSAGE);
+        if (command.stageId === null && !noStageChosen) throw new DomainError("STAGE_CHOICE_INVALID", "stageId: null (not part of any stage) needs noStageReason. " + STAGE_CHOICE_MESSAGE);
         if (!noStageChosen && !command.stageId && this.deps.requireTaskStage) throw new DomainError("STAGE_CHOICE_REQUIRED", STAGE_CHOICE_MESSAGE);
         if (command.stageId) {
           const stage = required(await tx.getStage(command.stageId), "Stage");

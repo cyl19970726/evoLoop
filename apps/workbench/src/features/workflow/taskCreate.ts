@@ -166,7 +166,7 @@ export function taskCreateCommand(draft: TaskDraft, taskId: string): Record<stri
     ...(decision ? {} : { acceptanceMode: draft.acceptanceMode, completionBoundary: draft.completionBoundary ?? "delivered" }), useRequired: !decision,
     ...(!decision && draft.acceptanceMode === "human_required" && draft.acceptancePurpose ? { acceptancePurpose: draft.acceptancePurpose } : {}),
     ...(consumer ? { consumer } : {}),
-    ...(inStage(draft) ? { stageId: draft.stageId } : draft.stageId === NO_STAGE ? { noStage: true, noStageReason: text(draft.noStageReason) } : {}),
+    ...(inStage(draft) ? { stageId: draft.stageId } : draft.stageId === NO_STAGE ? { noStageReason: text(draft.noStageReason) } : {}),
     ...(draft.documentIds.length ? { documentIds: [...draft.documentIds] } : {}),
     ...(timing ? { timing } : {}),
     ...(text(draft.evidence) ? { evidence: text(draft.evidence) } : {}),

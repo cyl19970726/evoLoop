@@ -30,7 +30,7 @@ test("the create page's fields: content with 期望结果, acceptance mode, use 
   assert.deepEqual(command, {
     type: "task.create", taskId, affectsInterface: false, title: "整理验收清单", kind: "validation",
     content: "上次验收漏了截图。\n\n期望结果\n一份可复用的验收清单", acceptance: "另一位智能体按清单独立核对", owner: roleId,
-    acceptanceMode: "independent_agent", completionBoundary: "delivered", useRequired: true, consumer: "reviewer-actor", noStage: true, noStageReason: "不属于任何阶段",
+    acceptanceMode: "independent_agent", completionBoundary: "delivered", useRequired: true, consumer: "reviewer-actor", noStageReason: "不属于任何阶段",
     timing: { executeAtUtc: "2026-11-12T01:30:00.000Z", timezone: "Asia/Taipei", repeat: "daily" },
     evidence: "上次验收记录", stopCondition: "清单超过一页",
   });
@@ -42,7 +42,7 @@ test("optional fields are left out when empty, as main's create page did; kind f
   assert.deepEqual(command, {
     type: "task.create", taskId, affectsInterface: false, title: "整理验收清单", kind: null,
     content: "上次验收漏了截图。\n\n期望结果\n一份可复用的验收清单", acceptance: "另一位智能体按清单独立核对", owner: roleId,
-    acceptanceMode: "human_required", completionBoundary: "delivered", useRequired: true, consumer: "owner-actor", noStage: true, noStageReason: "不属于任何阶段",
+    acceptanceMode: "human_required", completionBoundary: "delivered", useRequired: true, consumer: "owner-actor", noStageReason: "不属于任何阶段",
   });
   const once = taskCreateCommand(draft({ executeAt: "2026-11-12T09:30", repeat: "none" }), taskId);
   assert.deepEqual(once.timing, { executeAtUtc: "2026-11-12T01:30:00.000Z", timezone: "Asia/Taipei", repeat: "none" });
@@ -93,7 +93,7 @@ test("the draft names each missing or contradictory field before anything is sen
   assert.match(taskDraftProblems(draft({ stageId: "" }), { canReview: true }).stageId ?? "", /不属于里程碑/);
   assert.ok(taskDraftProblems(draft({ noStageReason: "" }), { canReview: true }).noStageReason);
   const none = taskCreateCommand(draft({}), taskId);
-  assert.equal(none.noStage, true); assert.equal(none.noStageReason, "不属于任何阶段"); assert.equal(none.stageId, undefined);
+  assert.equal(none.noStageReason, "不属于任何阶段"); assert.equal(none.stageId, undefined);
   assert.doesNotThrow(() => parse(none));
   assert.deepEqual(taskDraftProblems(draft({}), { canReview: false }), {});
   assert.deepEqual(Object.keys(taskDraftProblems(draft({ stageId }), { canReview: true })).sort(), ["consumer", "evidence", "stopCondition"]);

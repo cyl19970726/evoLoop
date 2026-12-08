@@ -38,7 +38,7 @@ const setup = async (t: test.TestContext, prefix: string) => {
   };
   const task = async (stageId?: string) => {
     const taskId = randomUUID();
-    await applied(decider, { type: "task.create", taskId, title: "T", content: "Body", acceptance: "Check", owner, ...(stageId ? { stageId, consumer: "decider", evidence: "seen", stopCondition: "reviewed" } : { noStage: true, noStageReason: "测试用" }) });
+    await applied(decider, { type: "task.create", taskId, title: "T", content: "Body", acceptance: "Check", owner, ...(stageId ? { stageId, consumer: "decider", evidence: "seen", stopCondition: "reviewed" } : { noStageReason: "测试用" }) });
     return taskId;
   };
   const rows = async (table: string) => Number((await pool.query(`SELECT count(*) AS n FROM ${table}`)).rows[0].n);
@@ -49,27 +49,29 @@ const setup = async (t: test.TestContext, prefix: string) => {
 const base = (owner: string) => ({ type: "task.create", title: "T", content: "Body", acceptance: "Check", owner });
 const stageRow = async (f: Awaited<ReturnType<typeof setup>>, taskId: string) => (await f.pool.query("SELECT stage_id, no_stage_reason, version, actor_id, reason FROM task_stage WHERE task_id=$1", [taskId])).rows;
 
-test("task.create must choose: a stage (with consumer, evidence, stop condition) or noStage with a reason; the refusal names both choices", async t => {
+test("task.create must choose: a stage (with consumer, evidence, stop condition) or a reason for having none; the refusal names both choices", async t => {
   const f = await setup(t, "ts_create");
   const stageId = await f.stage({}, true);
   const sample = { ...base(f.owner) };
   const staged = randomUUID(), none = randomUUID();
   await f.applied(f.decider, { ...sample, taskId: staged, stageId, consumer: "decider", evidence: "seen", stopCondition: "reviewed" });
   assert.deepEqual((await stageRow(f, staged)).map(r => [r.stage_id, r.no_stage_reason, r.version]), [[stageId, null, 1]], "a stage Task has one row naming its stage");
-  await f.applied(f.decider, { ...sample, taskId: none, noStage: true, noStageReason: "日常杂务" });
-  assert.deepEqual((await stageRow(f, none)).map(r => [r.stage_id, r.no_stage_reason, r.version]), [[null, "日常杂务", 1]], "noStage keeps its reason and no stage");
+  await f.applied(f.decider, { ...sample, taskId: none, noStageReason: "日常杂务" });
+  assert.deepEqual((await stageRow(f, none)).map(r => [r.stage_id, r.no_stage_reason, r.version]), [[null, "日常杂务", 1]], "a Task with no stage keeps its reason");
   const refusal = async (extra: Record<string, unknown>, code: string) => {
     const r = await f.issue(f.decider, { ...sample, taskId: randomUUID(), ...extra });
     assert.equal(r.status, "rejected", JSON.stringify(r)); assert.equal(r.status === "rejected" ? r.code : null, code, JSON.stringify(r));
     return r.status === "rejected" ? r.message : "";
   };
   const neither = await refusal({}, "STAGE_CHOICE_REQUIRED");
-  assert.match(neither, /stageId/); assert.match(neither, /noStage: true/); assert.match(neither, /noStageReason/, "the message tells the caller what each choice needs");
-  await refusal({ stageId, noStage: true, noStageReason: "x", consumer: "decider", evidence: "e", stopCondition: "s" }, "STAGE_CHOICE_INVALID");
-  await refusal({ noStage: true }, "STAGE_CHOICE_INVALID");
-  await refusal({ noStageReason: "x" }, "STAGE_CHOICE_INVALID");
+  assert.match(neither, /stageId/); assert.match(neither, /noStageReason/, "the message tells the caller what each choice needs");
+  await refusal({ stageId, noStageReason: "x", consumer: "decider", evidence: "e", stopCondition: "s" }, "STAGE_CHOICE_INVALID");
+  await refusal({ stageId: null }, "STAGE_CHOICE_INVALID");
+  const nulled = randomUUID();
+  await f.applied(f.decider, { ...sample, taskId: nulled, stageId: null, noStageReason: "写了 null 也一样" });
+  assert.deepEqual((await stageRow(f, nulled)).map(r => [r.stage_id, r.no_stage_reason]), [[null, "写了 null 也一样"]], "stageId: null with a reason is the same choice, as in task.stage.set");
   await refusal({ stageId }, "INCOMPLETE_PROPOSAL");
-  assert.equal(await f.rows("task_stage"), 2, "refused creations wrote nothing");
+  assert.equal(await f.rows("task_stage"), 3, "refused creations wrote nothing");
 });
 
 test("task.stage.set assigns without touching the Task: any open state, no stage requirements, no revision, closed Tasks refused, history appended", async t => {
