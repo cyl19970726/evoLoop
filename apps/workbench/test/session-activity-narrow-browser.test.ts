@@ -156,31 +156,32 @@ test("long Run activity and expanded source stay inside the Session page at mobi
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH
     ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) }); t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
   await page.goto(`${base}/p/${projectId}/runtime?session=${encodeURIComponent(sessionKey)}&tab=activity`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
   await page.getByRole("heading", { name: "窄屏活动测试会话" }).waitFor();
   // At 390px the agent's facts live in the right column, a drawer that opens only when asked (展开右栏). The header's
   // 重新读取 sits under that drawer, so the helpers close it before rereading and open it again to read the facts.
-  const panelToggle = page.getByRole("button", { name: "会话详情" });   // the one switch for the column
+  const panelToggle = page.getByRole("button", { name: "会话详情" });
+  const rightDrawer = page.getByRole("dialog", { name: "右栏", exact: true });
   async function openPanel() {
-    if (!(await page.locator(".session-panel").isVisible())) { await panelToggle.click(); await page.getByRole("button", { name: "关闭右栏" }).waitFor(); }
-    await page.locator(".session-panel").waitFor({ state: "visible" });
+    await page.locator('[data-shell="frame"][data-rail="drawer"]').waitFor();
+    await page.getByRole("complementary", { name: "右栏", exact: true }).waitFor({ state: "hidden" });
+    if (!(await rightDrawer.isVisible())) await panelToggle.and(page.locator('[aria-expanded="false"]')).click();
+    await rightDrawer.locator(".session-panel").waitFor();
   }
   async function closePanel() {
-    const close = page.getByRole("button", { name: "关闭右栏" });
-    if (await close.isVisible()) { await close.click(); await close.waitFor({ state: "hidden" }); }
+    if (await rightDrawer.isVisible()) await rightDrawer.getByRole("button", { name: "关闭右栏" }).click();
+    await rightDrawer.waitFor({ state: "hidden" });
   }
   async function reread() { await closePanel(); await page.getByRole("button", { name: "重新读取", exact: true }).click(); }
   const currentWork = () => page.locator(".session-panel .session-current-work");
   async function openAuditPanel() {
-    // The header sits under the open drawer: close it to read and press 会话详情, which opens the drawer on the details.
-    await closePanel();
-    const detailsButton = page.getByRole("button", { name: "会话详情" });
-    if (await detailsButton.getAttribute("aria-expanded") !== "true") await detailsButton.click();
-    else await openPanel();
-    const audit = page.locator(".session-panel .session-project-activity");
+    await openPanel();
+    const information = rightDrawer.locator(".session-information");
+    if (await information.getAttribute("open") === null) await information.locator("> summary").click();
+    const audit = information.locator(".session-project-activity");
     await audit.waitFor({ state: "visible" });
     if (await audit.getAttribute("open") === null) await audit.locator("> summary").click();
     await page.locator(".session-panel .session-feed").waitFor({ state: "visible" });
@@ -283,13 +284,14 @@ test("long Run activity and expanded source stay inside the Session page at mobi
   assert.ok(paneMetrics.clientHeight > 0 && paneMetrics.scrollHeight > paneMetrics.clientHeight,
     `the narrow audit content scrolls inside Session details: ${JSON.stringify(paneMetrics)}`);
   const informationPane = page.locator("[data-test-pane]");
+  const activityTask = () => rightDrawer.locator(".session-project-activity[open]").getByRole("link", { name: "查看任务", exact: true });
   const auditScrollTop = await informationPane.evaluate(element => {
     element.scrollTop = element.scrollHeight;
     return element.scrollTop;
   });
   assert.ok(auditScrollTop > 0, `the narrow audit scroll position advances inside its pane (scrollTop=${auditScrollTop})`);
   assert.equal(await page.evaluate(() => window.scrollY), 0, "the narrow audit pane scrolls without moving the page");
-  await page.locator(".session-feed:visible").getByRole("link", { name: "查看任务" }).first().click();
+  await activityTask().click();
   await page.getByRole("link", { name: "返回智能体：窄屏活动测试会话", exact: true }).waitFor();
   await page.getByRole("link", { name: "返回智能体：窄屏活动测试会话", exact: true }).click();
   // Back on the agent, the reader opens the right column again; the open source item and its position come back.
@@ -303,7 +305,7 @@ test("long Run activity and expanded source stay inside the Session page at mobi
     `return restores the Session reading position inside its scrollable details pane (scrollTop=${returnedAuditScrollTop})`);
   assert.equal(await page.evaluate(() => window.scrollY), 0, "return keeps the mobile Session page inside its viewport");
   assert.match((url => url.pathname + url.search)(new URL(page.url())), /open=/);
-  await page.getByRole("link", { name: "查看任务" }).first().click();
+  await activityTask().click();
   await page.goBack();
   await openPanel();
   await showTool(1);
