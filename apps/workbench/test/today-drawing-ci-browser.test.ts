@@ -69,7 +69,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assignment: null, latestRun: null, sessionLine: { sessionId: agents.dev.sessionId, state: "queued" },
     timing: { ...candidate.timing, current: { ...candidate.timing.current, stage: "unassigned", elapsedMs: 600_000,
       startedAt: "2026-12-06T02:50:00Z", waitingFor: { kind: "leader", id: null } }, rounds: [] } });
-  const toAccept = clone(43, { title: "核对本轮交付", responsible: { kind: "consumer", id: "独立验收" }, reader: null });
+  const toAccept = clone(43, { title: "核对本轮交付", responsible: { kind: "consumer", id: "dev-check" }, reader: null });
   const toClose = clone(45, { title: "验收通过等关闭", phase: "awaiting_close", reader: null, responsible: { kind: "leader", id: null },
     timing: { ...candidate.timing, current: { ...candidate.timing.current, startedAt: "2026-12-05T03:00:00Z", elapsedMs: 86_400_000 },
       latestEffectiveProgress: null, rounds: [] }, dates: { ...candidate.dates, createdAt: "2026-12-05T03:00:00Z" } });
@@ -78,7 +78,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const responsibilityCases = [
     { item: parked, action: "还没人接，等功能开发安排人接手" },
     { item: queued, action: "已排队，等前端实现按顺序接手" },
-    { item: toAccept, action: "等独立验收验收本次成果" },
+    { item: toAccept, action: "等独立验收会话验收本次成果" },
     { item: toClose, action: "等项目负责人关闭任务" },
     { item: unrecorded, action: "下一责任未登记" },
   ];

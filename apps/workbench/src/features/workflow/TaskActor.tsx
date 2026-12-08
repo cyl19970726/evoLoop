@@ -20,7 +20,7 @@ export function SessionLabel({ projectId, id }: { projectId: string; id: string 
 /** Names come from signing bindings, never from the list of sessions a member may access. */
 export function TaskActor({ projectId, actor, me, fallback = "项目成员" }: { projectId: string; actor?: string | null | undefined; me?: string; fallback?: string }) {
   useProjectMembers(projectId);
-  return <>{dutyName(actor, me) ?? fallback}</>;
+  return <>{actor && actor === me ? "我" : dutyName(actor) ?? fallback}</>;
 }
 
 export function useBriefFormatter(projectId: string, actors: string[] = []) {

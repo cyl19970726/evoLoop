@@ -1,5 +1,5 @@
 import { memberName } from "../../shared/actorNames";
-import { useProjectMembers } from "../../shared/projectConfiguration";
+import type { ProjectMembersView } from "@evoloop/contracts/project-configuration";
 // The workbench frame (docs/frontend/layout.md, canvas boards 外壳): one sidebar for the whole project (app/shell/Sidebar.tsx) and the work panel
 // with the centre column and the right column. Below 760px the sidebar is a drawer and the three spaces (今天, 工作, 团队) are the tab bar. The frame
 // is built from @evoloop/ui inside [data-ui]. Pages render in the centre; the window scrolls the centre.
@@ -31,6 +31,7 @@ export interface AppShellProps {
   route: Route; projectId: string; projectTitle: string; actor: string; permissions: readonly string[];
   receiptCount: number;
   /** What waits for me, or null while it cannot be counted (the dot then shows 待核对 instead of a number). */
+  members: ProjectMembersView | undefined;
   inboxCount: number | null; token: string; logout(): void; children: React.ReactNode;
   /** Notices above every page: unconfirmed operations, storage problems, project read failures. */
   notices?: ShellNoticeItem[];
@@ -80,8 +81,8 @@ export function ProjectEntryShell({ state, retrying, onRetry }: { state: keyof t
 
 export function AppShell(props: AppShellProps) {
   const { route, projectId, actor } = props;
-  const members = useProjectMembers(projectId);
-  const member = members.data?.status === "available" && members.data.items.find(item => item.actorId === actor);
+  const members = props.members;
+  const member = members?.status === "available" && members.items.find(item => item.actorId === actor);
   const actorLabel = member ? memberName(member) : "项目成员（未登记名字）";
   // Keep the last space's frame width on account pages. The two standalone pages supply their own inner list.
   const own = spaceOf(route);
@@ -200,7 +201,7 @@ export function AppShell(props: AppShellProps) {
         {/* Below 760px the sidebar is the drawer alone: the column is not mounted, so nothing of it is in the page twice. */}
         {!compact && <div data-shell="sidebar" className="sticky top-0 h-dvh"><Sidebar {...railProps} collapsed={railHidden} onToggle={toggleRail} /></div>}
         <div data-shell="panel" className="flex min-w-0 bg-background">
-          <main id="workspace-main" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none max-compact:pb-20 max-compact:[&_h1[data-echo]]:sr-only"><ProviderHoldBar listing={props.providerHolds} projectId={projectId} route={route} />{props.notices?.map(({ key, ...notice }) => <ShellNotice key={key} {...notice} />)}{members.isPending ? <p role="status" className="p-4 text-muted-foreground">正在读取项目成员…</p> : props.children}</main>
+          <main id="workspace-main" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none max-compact:pb-20 max-compact:[&_h1[data-echo]]:sr-only"><ProviderHoldBar listing={props.providerHolds} projectId={projectId} route={route} />{props.notices?.map(({ key, ...notice }) => <ShellNotice key={key} {...notice} />)}{props.children}</main>
           <ContextPanelColumn />
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { useProjectMembers } from "../shared/projectConfiguration";
 import { Component, Suspense, useEffect, useMemo, useRef, useState, useLayoutEffect, type ReactNode } from "react";
 import type { Operation } from "@evoloop/contracts";
 import { ApiError, api, errorText, type Session } from "../shared/api";
@@ -168,6 +169,7 @@ export function App() {
   // Where the notice after a confirmed check leads back to (“打开原对象”): the receipt and its card are gone by then.
   const [operationLink, setOperationLink] = useState<{ href: string; label: string } | null>(null);
   const projectId = route.projectId && session?.principal.projectIds.includes(route.projectId) ? route.projectId : null;
+  const members = useProjectMembers(projectId ?? "").data;
   const client = useMemo(() => api(token), [token]);
   const visibleReceipts = session ? forPrincipal(receipts, session.principal.actorId, session.principal.projectIds) : [];
   function replaceReceipts(next: OperationReceipt[]) {
@@ -317,7 +319,7 @@ export function App() {
     ...drain ? [{ key: drain.key, tone: drain.tone, text: drain.text, ...(drain.detail ? { detail: drain.detail } : {}) }] : [],
     ...route.section !== "overview" && inbox.state === "unknown" ? [{ key: "inbox", tone: "waiting" as const, text: inbox.text, link: { href: `${href(projectId, "overview")}#waiting`, label: "去今天核对" } }] : [],
   ];
-  return <>{confirmHost}<Suspense fallback={<p className={opening} role="status">正在打开工作台…</p>}><AppShell route={route} projectId={projectId} projectTitle={projectTitle} actor={principal.actorId} permissions={principal.permissions}
+  return <>{confirmHost}<Suspense fallback={<p className={opening} role="status">正在打开工作台…</p>}><AppShell members={members} route={route} projectId={projectId} projectTitle={projectTitle} actor={principal.actorId} permissions={principal.permissions}
     receiptCount={projectReceipts.length} inboxCount={shellInboxCount(inbox)} token={token} logout={logout} notices={notices} providerHolds={holdsRead.data} presentSections={presentSections}>
     <WorkspacePages key={`${principal.actorId}:${projectId}`} route={route} context={context} refresh={refresh} operations={operationItems} />
   </AppShell></Suspense></>;
