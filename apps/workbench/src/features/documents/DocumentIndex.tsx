@@ -1,17 +1,19 @@
-// 过程文档 with no document open: the inner rail lists the documents, the center shows the document table
-// (docs/frontend/pages/documents.md). Search and filters sit in the rail while it is on screen, otherwise above
-// the table, so the page never shows two search boxes.
+// 文档 with no document open (docs/frontend/pages/documents.md), as the canvas draws it: the title with how many documents
+// there are and where they sit, then 每天读的, 按任务看 and 不属于任何任务的 (DocumentGroups.tsx). 按时间查看 — and any address
+// that names a search or filter — shows the flat table with its search and filters above it. The inner rail lists no
+// documents on this page; it keeps only the section links.
 import { useEffect, useState } from "react";
 import { hasPermission } from "@evoloop/contracts";
-import { Button } from "@evoloop/ui";
+import { Button, cn } from "@evoloop/ui";
 import { ActionForm, option, type MutationContext } from "../../shared/ActionForm";
 import { useContextRailShown } from "../../shared/ui/ContextRail";
 import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import { DocumentFilters } from "./DocumentFilters";
-import { DocumentRail } from "./DocumentRail";
 import { readDocumentNarrowLayout, writeDocumentNarrowLayout, type DocumentNarrowLayout } from "./documentNarrowLayout";
 import { ReadingSpaceSwitch } from "../../shared/ui/ReadingSpaceSwitch";
-import { DocumentGroups } from "./DocumentGroups";
+import { DocumentGroups, useDocumentOverview } from "./DocumentGroups";
+import { countLine, documentCounts } from "./documentGroupModel";
+import { pageMuted, pageStack } from "../../shared/ui/pageBlocks";
 import { DocumentTable } from "./DocumentTable";
 import { kindLabel, listConditionsFrom, listQuery } from "./documentPresentation";
 import { currentPath, navigate, onBeforeNavigate, onNavigate, replaceAddressNow, replaceQuietly } from "../../shared/navigation";
@@ -94,26 +96,28 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
       {value === "list" ? "列表" : "表格"}
     </Button>)}
   </div>;
-  const toolbar = railShown ? null : <div className="flex flex-col gap-2.5">
-    <ReadingSpaceSwitch projectId={projectId} current="documents" className="w-40" />
+  const overview = useDocumentOverview(projectId);
+  const counts = overview.groups.data ? documentCounts(overview.groups.data) : null;
+  const toolbar = <div className="flex flex-col gap-2.5">
+    {!railShown && <ReadingSpaceSwitch projectId={projectId} current="documents" className="w-40" />}
     <div className="flex flex-wrap items-center gap-2">
       <DocumentFilters state={state} update={update} layout="toolbar" />
       {layoutSwitch}
-      <Button variant="ghost" size="compact" onClick={() => void list.reread()}>重新读取</Button>
     </div>
   </div>;
-  return <div data-ui="" className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-4 py-6 compact:px-8 compact:py-8">
-    <DocumentRail projectId={projectId} scope={scope} />
-    <header className="flex flex-wrap items-start justify-between gap-3 pr-12">
-      <h1 tabIndex={-1} className="text-title font-semibold leading-(--leading-tight) outline-none">过程文档</h1>
-      <div className="flex items-center gap-2">
-        {railShown && <Button variant="ghost" size="compact" onClick={() => void list.reread()}>重新读取</Button>}
-        {!list.filtered && <Button variant="secondary" size="compact" onClick={() => update({ byTime: !state.byTime })}>{showTable ? "按任务查看" : "按时间查看"}</Button>}
-        {canWrite && <Button variant="primary" size="compact" aria-expanded={create} onClick={() => setCreate(value => !value)}>保存文档</Button>}
+  return <div data-ui="" className={cn(pageStack, "mx-auto w-full max-w-[1120px] px-4 py-6 compact:px-6 compact:py-10")}>
+    <header className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
+      <h1 tabIndex={-1} className="m-0 text-title font-semibold leading-(--leading-tight) text-foreground outline-none compact:text-display">文档</h1>
+      {counts && <span className={cn(pageMuted, "text-small")} data-document-counts="">{countLine(counts)}</span>}
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        <Button variant="ghost" size="compact" onClick={() => { void list.reread(); overview.reread(); }}>重新读取</Button>
+        {!list.filtered && <Button variant="ghost" size="compact" onClick={() => update({ byTime: !state.byTime })}>{showTable ? "按任务查看" : "按时间查看"}</Button>}
+        {canWrite && <Button variant="secondary" size="compact" aria-expanded={create} onClick={() => setCreate(value => !value)}>保存文档</Button>}
       </div>
     </header>
-    {create && <section aria-label="保存过程文档" className="flex flex-col gap-3 rounded-xl bg-raised p-4 border border-border compact:p-5">
-      <h2 className="text-heading font-semibold text-foreground">保存过程文档</h2>
+    {!railShown && !showTable && <ReadingSpaceSwitch projectId={projectId} current="documents" className="w-40" />}
+    {create && <section aria-label="保存文档" className="flex flex-col gap-3 rounded-xl bg-raised p-4 border border-border compact:p-5">
+      <h2 className="text-heading font-semibold text-foreground">保存文档</h2>
       {/* Both are the shared command form: a Markdown text written here, or an original uploaded as a file. */}
       <div className="flex min-w-0 flex-col gap-3">
         <ActionForm context={context} title="创建 Markdown 文档" requiredPermissions={["document"]} fields={[{ name: "title", label: "文档名称", maxLength: 240 },
@@ -124,7 +128,7 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
         <UploadDocument context={context} />
       </div>
     </section>}
-    {showTable ? <DocumentTable projectId={projectId} list={list} state={state} update={update} toolbar={toolbar} actorId={context.principal.actorId} compact={phone && layout === "list"} /> : <>{toolbar}<DocumentGroups projectId={projectId} /></>}
+    {showTable ? <DocumentTable projectId={projectId} list={list} state={state} update={update} toolbar={toolbar} actorId={context.principal.actorId} compact={phone && layout === "list"} />
+      : <DocumentGroups projectId={projectId} actorId={context.principal.actorId} overview={overview} />}
   </div>;
 }
-

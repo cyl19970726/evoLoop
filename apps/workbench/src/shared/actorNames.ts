@@ -1,0 +1,37 @@
+// The project's working identities as a reader says them (需求会话, 独立验收会话 …), and titles with those English names put into words, for
+// pages that write who wrote or did something (文档). The same names 今天 uses (features/overview/todayWork.ts). An identity this map does not
+// know is never written out: the page says it plainly and keeps the raw value in 排查信息.
+import { actorKind } from "./actorPresentation";
+
+const dutyNames: Readonly<Record<string, string>> = {
+  leader: "项目负责人", lead: "项目负责人", requirements: "需求会话", "dev-impl": "功能开发会话", "dev-impl-hard": "疑难开发会话",
+  "dev-check": "独立验收会话", staffing: "分工会话", evocation: "复盘会话", user: "使用者",
+};
+// Longest first, so dev-impl-hard is not read as dev-impl.
+const known = Object.keys(dutyNames).sort((a, b) => b.length - a.length);
+// In running text Leader stays as written (the product's own word, as in “Leader 每日排程对账”).
+const inText = known.filter(name => name !== "leader" && name !== "lead");
+const pattern = new RegExp(`(?<![\\w-])(?:${inText.join("|")})(?![\\w-])`, "giu");
+
+/**
+ * Who an actor is, in words: 你 for the reader, the duty's name for a working identity (also one written with a suffix, `dev-check-claude`),
+ * 日程 for a schedule, 自动执行方 for a run's credential; anything else 未登记名称的身份 (a Chinese account name stays as written).
+ */
+export function dutyName(actorId: string | null | undefined, me?: string): string | null {
+  const value = actorId?.trim() ?? "";
+  const kind = actorKind(value, me);
+  if (kind === "missing") return null;
+  if (kind === "me") return "你";
+  if (kind === "worker") return "自动执行方";
+  if (kind === "schedule") return "日程";
+  const lower = value.toLowerCase();
+  const name = known.find(key => lower === key || lower.startsWith(`${key}-`) || lower.startsWith(`${key}:`) || lower.startsWith(`${key}_`));
+  if (name) return dutyNames[name]!;
+  return kind === "account" && /\p{Script=Han}/u.test(value) ? value : "未登记名称的身份";
+}
+
+/** A title or line with the working identities' English names put into words (“让 User 实际用一遍” → “让使用者实际用一遍”). */
+export function plainNames(text: string | null | undefined): string {
+  return (text ?? "").replace(pattern, name => dutyNames[name.toLowerCase()] ?? name)
+    .replace(/(?<=\p{Script=Han})\s+(?=使用者|需求会话|项目负责人|独立验收会话|功能开发会话|疑难开发会话|分工会话|复盘会话)|(?<=使用者|需求会话|项目负责人|独立验收会话|功能开发会话|疑难开发会话|分工会话|复盘会话)\s+(?=\p{Script=Han})/gu, "");
+}
