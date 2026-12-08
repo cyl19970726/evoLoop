@@ -135,7 +135,7 @@ export function answer(path, params) {
     if (!d) return missing("没有这份文档");
     const [, , revisionId, original, tasks] = match;
     if (tasks) return ok(page(work.documentReferences(d)));
-    if (!revisionId) return ok({ document: work.documentRecord(d), current: work.revisionRecord(d), adopted: d.status === "published" ? work.revisionRecord(d) : null });
+    if (!revisionId) return ok({ document: work.documentRecord(d), current: work.revisionRecord(d), adopted: d.status === "published" ? work.revisionRecord(d, d.publishedRev ?? d.rev) : null });
     if (revisionId !== d.rev && revisionId !== d.oldRev) return missing("没有这个版本");
     const revision = work.revisionRecord(d, revisionId);
     return ok(original ? { status: "available", revision, body: d.html ?? revision.body, assets: [] } : revision);
