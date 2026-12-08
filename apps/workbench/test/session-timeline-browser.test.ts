@@ -516,26 +516,41 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await inspector.getByRole("button", { name: "读取原始输入与输出" }).click();
   await inspector.getByText("原始工具证据需要复核权限").waitFor();
   assert.equal(await inspector.getByText("秘密", { exact: false }).count(), 0, "a 403 detail response does not expose original tool evidence");
-  await toolGroup.getByRole("button", { name: "收起工具详情：实时命令" }).click();
-  await inspector.waitFor({ state: "detached" });
-  assert.equal(await toolDetailTrigger.evaluate(element => document.activeElement === element), true,
-    "closing inline details restores focus to its exact tool trigger");
-  await page.setViewportSize({ width: 1280, height: 560 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const shortLayout = await page.evaluate(() => ({ historyHeight: document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight,
-    composerBottom: document.querySelector<HTMLElement>(".session-composer-host")!.getBoundingClientRect().bottom }));
-  await t.test("a 560px-high window retains readable history and the composer", {
-    todo: "Task 0e5d2f6b-b9c1-4d71-b7e2-10fb59247438: keep the history and composer in view during short-window resize",
-  }, () => {
-    assert.ok(shortLayout.historyHeight >= 90 && shortLayout.composerBottom <= 560,
-      `short window leaves a readable history viewport and visible composer: ${JSON.stringify(shortLayout)}`);
+  await t.test("a 560px-high window retains readable history and the composer on every resize", async () => {
+    const resizeFrom = { width: 390, height: 844 };
+    for (let i = 0; i < 10; i++) {
+      await page.setViewportSize(resizeFrom);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.setViewportSize({ width: 1280, height: 560 });
+      const shortLayout = await page.evaluate(() => {
+        const header = document.querySelector<HTMLElement>(".session-detail-header")!.getBoundingClientRect();
+        const composer = document.querySelector<HTMLElement>(".session-composer-host")!.getBoundingClientRect();
+        return { historyHeight: document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight,
+          headerTop: header.top, headerBottom: header.bottom, composerTop: composer.top, composerBottom: composer.bottom,
+          viewportHeight: innerHeight, pageHeight: document.scrollingElement!.scrollHeight, pageScroll: scrollY };
+      });
+      if (process.env.EVOLOOP_TIMELINE_CAPTURE_DIR) console.log("short layout", i + 1, JSON.stringify(shortLayout));
+      assert.equal(shortLayout.viewportHeight, 560);
+      assert.equal(shortLayout.pageHeight, 560, JSON.stringify(shortLayout));
+      assert.equal(shortLayout.pageScroll, 0, JSON.stringify(shortLayout));
+      assert.ok(shortLayout.headerTop >= 0 && shortLayout.headerBottom <= 560
+        && shortLayout.historyHeight >= 90 && shortLayout.composerTop >= 0 && shortLayout.composerBottom <= 560,
+        JSON.stringify(shortLayout));
+    }
   });
   assert.ok(Number.parseFloat(await toolGroup.locator(".workspace-tools-toggle > svg:first-child").evaluate(element => getComputedStyle(element).transitionDuration)) < .001,
     "reduced motion disables the tool disclosure transition");
   if (process.env.EVOLOOP_TIMELINE_CAPTURE_DIR) {
     console.log("short viewport", await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, scale: visualViewport?.scale ?? null })));
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await inspector.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(process.env.EVOLOOP_TIMELINE_CAPTURE_DIR, "short.png") });
   }
+  await toolGroup.getByRole("button", { name: "收起工具详情：实时命令" }).click();
+  await inspector.waitFor({ state: "detached" });
+  assert.equal(await toolDetailTrigger.evaluate(element => document.activeElement === element), true,
+    "closing inline details restores focus to its exact tool trigger");
   if (await toolGroup.locator(".workspace-tools-toggle").getAttribute("aria-expanded") !== "true") await toolGroup.locator(".workspace-tools-toggle").click();
   await toolGroup.getByRole("button", { name: "查看工具详情：实时命令" }).click();
   const revokedInspector = toolGroup.locator(".workspace-tool-inline");

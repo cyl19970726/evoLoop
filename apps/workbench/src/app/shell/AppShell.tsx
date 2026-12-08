@@ -99,6 +99,8 @@ export function AppShell(props: AppShellProps) {
   const space = own ?? stayed;
   const navigationSpace = own === null && (route.section === "runtime" || route.section === "collaboration") ? null : space;
   const compact = !useMediaQuery("(min-width: 760px)");
+  // A conversation scrolls inside its timeline and keeps its header and composer in the window.
+  const conversation = route.section === "sessions" ? !!route.session : route.section === "runtime" && !!route.session?.includes(":");
   const store = typeof window === "undefined" ? null : window.sessionStorage;
   // The address including quiet rewrites (a list's filter, search or selected row), so each space is remembered as
   // the reader left it and the space links point there.
@@ -177,7 +179,7 @@ export function AppShell(props: AppShellProps) {
   return <ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space}>
     {/* On a phone there is no shell to see round the work panel: the page is one ground from the top bar to the tab bar, so a page shorter than
         the screen does not end in a band of the shell colour below its content. */}
-    <div className="min-h-dvh bg-sunken text-foreground max-compact:bg-background">
+    <div className={cn("bg-sunken text-foreground max-compact:bg-background", conversation ? "fixed inset-0 flex flex-col overflow-clip" : "min-h-dvh")}>
       <div data-ui=""><a href="#workspace-main" onClick={event => { event.preventDefault(); document.getElementById("workspace-main")?.focus(); }}
         className="sr-only z-50 focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:rounded-md focus:bg-raised focus:px-3 focus:py-2 focus:shadow-md">跳到内容</a></div>
       {import.meta.env.DEV && <div data-ui="" role="status" className="fixed bottom-3 right-3 z-40 rounded-md bg-warning-soft px-3 py-1 text-caption text-warning compact:bottom-3 max-compact:bottom-20">
@@ -186,7 +188,7 @@ export function AppShell(props: AppShellProps) {
           viewport change and never remounts the pages (their state and drafts stay). */}
       {/* The phone's top bar (the drawing MobileE): 56px on the panel colour with a line under it. On 今天 the title is the drawing's one line,
           今天 11.10 周二; elsewhere the page's name. The menu key (the drawer with the sections), the magnifier (跳到) and the right column's key stay. */}
-      <header data-ui="" data-shell="mobile-header" className="sticky top-0 z-30 flex h-[57px] items-center gap-1.5 border-b border-border bg-background/95 pl-1.5 pr-12 backdrop-blur compact:hidden">
+      <header data-ui="" data-shell="mobile-header" className="sticky top-0 z-30 flex h-[57px] shrink-0 items-center gap-1.5 border-b border-border bg-background/95 pl-1.5 pr-12 backdrop-blur compact:hidden">
         <IconButton ref={menuButton} label="打开项目导航" icon={<Menu size={20} strokeWidth={1.7} />} onClick={() => setDrawer(true)} />
         {todayPage ? <MobileTodayTitle title={props.projectTitle ? `${title} · ${props.projectTitle}` : title} />
           : <span className="min-w-0 flex-1 truncate text-heading font-semibold leading-(--leading-tight)" title={props.projectTitle ? `${title} · ${props.projectTitle}` : title}>{title}</span>}
@@ -205,15 +207,22 @@ export function AppShell(props: AppShellProps) {
           panel starts at that line, flush with the top of the window. The window scrolls the centre, and sticky headers inside stick to the window. */}
       <div data-shell="frame" data-rail={compact ? "drawer" : railHidden ? "hidden" : "shown"}
         data-rail-width={compact ? undefined : sidebarWidths[railHidden ? "hidden" : "shown"]}
-        className={cn("block compact:grid compact:min-h-dvh", railHidden ? "compact:grid-cols-[var(--sidebar-width-collapsed)_minmax(0,1fr)]" : "compact:grid-cols-[var(--sidebar-width)_minmax(0,1fr)]")}>
+        className={cn("compact:grid", conversation ? "flex min-h-0 flex-1 compact:grid-rows-[minmax(0,1fr)]" : "block compact:min-h-dvh", railHidden ? "compact:grid-cols-[var(--sidebar-width-collapsed)_minmax(0,1fr)]" : "compact:grid-cols-[var(--sidebar-width)_minmax(0,1fr)]")}>
         {/* Below 760px the sidebar is the drawer alone: the column is not mounted, so nothing of it is in the page twice. */}
-        {!compact && <div data-shell="sidebar" className="sticky top-0 h-dvh"><Sidebar {...railProps} collapsed={railHidden} onToggle={toggleRail} /></div>}
-        <div data-shell="panel" className="flex min-w-0 bg-background">
-          <main id="workspace-main" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none max-compact:pb-20 max-compact:[&_h1[data-echo]]:sr-only"><ProviderHoldBar listing={props.providerHolds} projectId={projectId} route={route} />{props.notices?.map(({ key, ...notice }) => <ShellNotice key={key} {...notice} />)}{inboxNotice}{props.children}</main>
+        {!compact && <div data-shell="sidebar" className={cn("sticky top-0", conversation ? "h-full min-h-0" : "h-dvh")}><Sidebar {...railProps} collapsed={railHidden} onToggle={toggleRail} /></div>}
+        {/* Reserve the center track even in the first frame after resizing, before React mounts the desktop sidebar. */}
+        <div data-shell="panel" className={cn("flex min-w-0 bg-background", conversation && "min-h-0 flex-1 overflow-clip compact:col-start-2")}>
+          <main id="workspace-main" ref={mainRef} tabIndex={-1}
+            className={cn("min-w-0 flex-1 outline-none max-compact:[&_h1[data-echo]]:sr-only",
+              conversation
+                ? "flex min-h-0 flex-col max-compact:pb-3 [&>[data-page-key]:not([hidden])]:flex [&>[data-page-key]:not([hidden])]:min-h-0 [&>[data-page-key]:not([hidden])]:flex-1 [&>[data-page-key]:not([hidden])]:flex-col"
+                : "max-compact:pb-20")}><ProviderHoldBar listing={props.providerHolds} projectId={projectId} route={route} />{props.notices?.map(({ key, ...notice }) => <ShellNotice key={key} {...notice} />)}{inboxNotice}{props.children}</main>
           <ContextPanelColumn />
         </div>
       </div>
-      <nav data-ui="" data-shell="tabs" aria-label="空间" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-sunken pb-[env(safe-area-inset-bottom)] compact:hidden">
+      <nav data-ui="" data-shell="tabs" aria-label="空间"
+        className={cn("z-30 grid grid-cols-4 border-t border-border bg-sunken pb-[env(safe-area-inset-bottom)] compact:hidden",
+          conversation ? "shrink-0" : "fixed inset-x-0 bottom-0")}>
         {spaces.map(target => <TabLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={navigationSpace === target}
           icon={<Icon name={target} size={22} filled={navigationSpace === target} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
         <AccountMenu route={route} projectId={projectId} projectTitle={props.projectTitle} actor={actorLabel} permissions={principal.permissions} logout={props.logout} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="h-17 flex-col gap-[3px] rounded-none text-tab font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"><Icon name="person" size={22} />我的</Button>} />
