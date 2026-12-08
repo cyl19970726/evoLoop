@@ -3,6 +3,7 @@ import type { LeaderWorkPhase, LeaderWorkTask } from "@evoloop/contracts/work-in
 import { isOpenWork, milestoneStatus, reportText, type DailyWork } from "./dailyReport";
 import type { ReportTaskFacts } from "./dailyReportReads";
 import { dayKeyOf } from "./todayPresentation";
+import { originKind as sharedOriginKind, type OriginKind } from "../../shared/taskSource";
 
 const hour = 3_600_000;
 const activePhases = new Set<LeaderWorkPhase>(["running", "rework", "awaiting_delivery", "awaiting_acceptance", "unassigned", "awaiting_assignment"]);
@@ -28,16 +29,11 @@ export function firstReportSentence(text: string | null | undefined): string {
   return todayText(text).split(/(?<=[。！？])\s*|(?<=[.!?])\s+/u, 1)[0] ?? "";
 }
 
-export type OriginKind = "schedule" | "owner" | "session" | "unread";
-export const originLabels: Readonly<Record<OriginKind | "returned", string>> = {
-  schedule: "定时到点", owner: "你提的", session: "会话发现", returned: "验收退回", unread: "来源未读回",
-};
+export { originLabels, type OriginKind } from "../../shared/taskSource";
 
-/** How a Task came about: a schedule produced it, the reader asked for it, or a session registered what it found. */
+/** How a Task came about: the rule in shared/taskSource.ts the task page also uses, reading the registration in this report's words. */
 export function originKind(facts: ReportTaskFacts | undefined, me: string): OriginKind {
-  if (facts?.origin || facts?.timing?.executeAtUtc) return "schedule";
-  if (!facts?.detail) return "unread";
-  return facts.author === me || /^使用者/u.test(firstReportSentence(facts.detail.proposal?.evidence)) ? "owner" : "session";
+  return sharedOriginKind(facts, me, firstReportSentence);
 }
 
 /** A rolling window, independent of the reader's calendar day and time zone. */

@@ -86,7 +86,7 @@ test("the task header offers its fixed question before opening the form for the 
     const artifact = section.getByRole("link", { name: "打开这次的固定成果" });
     assert.equal(new URL(await artifact.getAttribute("href") ?? "", page.url()).searchParams.get("revision"), docs.report.rev);
     const location = await section.evaluate(el => {
-      const h1 = el.closest("header")?.querySelector("h1");
+      const h1 = el.closest("[data-task-page]")?.querySelector("h1");
       const tabs = el.closest("[data-task-page]")?.querySelector('[aria-label="任务详情"]');
       return !!h1 && !!tabs && !!(h1.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) &&
         !!(el.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING) &&
@@ -97,6 +97,7 @@ test("the task header offers its fixed question before opening the form for the 
     await submit.click();
     await section.getByText("请填写给意见。", { exact: true }).waitFor();
     assert.equal(commands, 0);
+    await page.locator("[data-task-more] > summary").click();
     await page.getByRole("tab", { name: "任务操作" }).click();
     await field.waitFor();
     assert.equal(await page.getByText("记录本次交付的使用观察", { exact: true }).count(), 0);
@@ -159,6 +160,7 @@ test("the task header offers its fixed question before opening the form for the 
       assert.equal(await field.count(), 0);
       assert.equal(await submit.count(), 0);
       assert.doesNotMatch(await section.innerText(), /证据里的问句/);
+      await page.locator("[data-task-more] > summary").click();
       await page.getByRole("tab", { name: "任务操作" }).click();
       assert.equal(await page.getByText("记录本次交付的使用观察", { exact: true }).count(), 0);
       await page.unroute(taskRoute);
@@ -176,6 +178,7 @@ test("the task header offers its fixed question before opening the form for the 
     await page.locator('[data-task-now="followed"]').getByText(/回看取消，负责方待跟进.*功能开发/).waitFor();
     assert.equal(await openOpinion.count(), 0);
     assert.equal(await page.locator("[data-progress-event=now]").count(), 0);
+    if (width === 1440) await page.locator("[data-task-more] > summary").click();
     if (width === 1440) await page.locator("[data-task-diagnostics] > summary").click();
     if (width === 1440) await page.locator('[data-task-diagnostics] [aria-label="状态与下一步"]').filter({ hasText: "回看取消，负责方待跟进" }).waitFor();
     await page.unroute(terminal);

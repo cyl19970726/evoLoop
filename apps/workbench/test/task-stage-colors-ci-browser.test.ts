@@ -147,11 +147,13 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
       const facts = page.locator(`[data-task-page="${task.id}"] [data-task-diagnostics] [data-task-phase]`);
       const header = page.locator(`[data-task-page="${task.id}"] [data-task-chip="state"]`);
       const phaseLabel = task.phase === "closed" ? "已关闭" : label;
+      // The state chip and the phase sit in 排查信息, behind the page's last line (the canvas drawing of 任务).
+      await page.locator(`[data-task-page="${task.id}"] [data-task-more] > summary`).click();
+      const diagnostics = page.locator(`[data-task-page="${task.id}"] [data-task-diagnostics] > summary`);
+      await diagnostics.click();
       await header.getByText(label, { exact: true }).waitFor({ timeout: 15000 });
       await assertColour(header.locator("svg"), task.phase === "closed" ? closedChip : colour, `详情: ${task.phase}`);
       if (task.phase === "awaiting_acceptance") await snapshot("detail", header);
-      const diagnostics = page.locator(`[data-task-page="${task.id}"] [data-task-diagnostics] > summary`);
-      await diagnostics.click();
       await facts.getByText(phaseLabel, { exact: true }).waitFor({ timeout: 15000 });
       await assertColour(facts.locator(mark), colour, `排查信息: ${task.phase}`);
       if (task.phase === "awaiting_acceptance") await snapshot("facts", facts);

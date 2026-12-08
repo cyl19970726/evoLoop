@@ -29,6 +29,8 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
     await page.goto(`${fixture.base}/p/${projectId}/tasks/${task.id}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.getByRole("heading", { level: 1, name: task.title }).waitFor();
+    // Everything below the pictures sits behind the page's last line (the canvas drawing of 任务); the diagnostics inside it are folded again.
+    await page.locator("[data-task-more] > summary").click();
     await page.locator("[data-task-diagnostics] > summary").click();
     return page.locator(`[data-task-page="${task.id}"]`);
   };
@@ -56,12 +58,20 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   assert.equal(await steps.getByRole("list").getAttribute("aria-label"), "进度：验收，第 4 步，共 4 步");
   assert.deepEqual(await steps.locator("li").evaluateAll(items => items.map(item => item.getAttribute("data-state"))), ["done", "done", "done", "current"]);
   assert.match(await steps.innerText(), /第 1 份/);
+  // 怎样算做成: the conditions numbered one per line, the last verdict as a sentence above them, and no 过了 / 没过 that no record says.
   const conditions = main.locator("[data-task-acceptance]");
-  assert.equal(await conditions.locator("[data-condition-count]").innerText(), "3 条");
+  assert.equal(await conditions.locator("[data-condition-count]").getAttribute("data-condition-count"), "3");
   assert.equal(await conditions.locator(".markdown-body ol > li").count(), 3);
+  assert.match(await conditions.locator("[data-condition-summary]").innerText(), /^3 条 · /);
   assert.equal(await conditions.locator("input[type=checkbox], [aria-checked]").count(), 0, "no condition is ticked: no record says which one is met");
-  assert.match(await conditions.locator("[data-condition-records]").innerText(), /还没有人逐条核过[\s\S]*第 1 份交付待验收/);
+  assert.doesNotMatch(await conditions.innerText(), /过了|没过/, "no per-condition result is made up");
+  assert.match(await conditions.locator("[data-condition-verdict]").innerText(), /第 1 次交付在等验收/);
   assert.doesNotMatch(await conditions.innerText(), /\d+ \/ \d+/, "no made-up met / total count");
+  // 现在卡在谁手里, the breadcrumb and 谁交给谁 above it
+  assert.match(await main.locator("[data-task-trail]").innerText(), /目标：[\s\S]*里程碑：首个可用版本 · 12-02[\s\S]*本任务/);
+  await main.locator('[data-task-brief="open"] [data-task-responsibility]').waitFor();
+  assert.deepEqual(await main.locator("[data-relay-step]").evaluateAll(items => items.map(item => item.getAttribute("data-relay-mark"))), ["done", "done", "done", "now", "todo"]);
+  assert.match(await main.locator('[data-relay-mark="now"] [data-relay-mark-text]').innerText(), /^现在在这/);
   const timeline = main.locator("[data-task-timeline]");
   await timeline.locator('[data-progress-event="revision"]').first().waitFor();
   const events = await timeline.locator("ol > li").evaluateAll(items => items.map(item => ({ text: item.textContent ?? "", current: item.getAttribute("aria-current") })));
@@ -200,6 +210,10 @@ test("the head, the checklist and the right column fit 390 without sideways scro
   await page.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t1.id}`);
   await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
   await page.getByRole("heading", { level: 1, name: tasks.t1.title }).waitFor();
+  await page.locator('[data-relay-mark="now"]').waitFor();
+  // 谁交给谁 keeps its five cards their width and scrolls inside its own strip; the page itself does not scroll sideways.
+  assert.equal(await page.locator("[data-task-relay] ol").evaluate(node => node.parentElement!.scrollWidth > node.parentElement!.clientWidth), true, "the relay strip scrolls on its own at 390");
+  await page.locator("[data-task-more] > summary").click();
   await page.locator("[data-task-timeline] ol > li").first().waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, "no sideways scroll at 390");
   await page.getByRole("button", { name: "任务信息" }).click();
@@ -207,7 +221,7 @@ test("the head, the checklist and the right column fit 390 without sideways scro
   assert.equal(await page.getByRole("dialog").evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, "the right column fits the sheet");
 });
 
-test("the four opening blocks follow the Task and keep both pictures on its pinned revision", { skip }, async t => {
+test("the reading column follows the Task and keeps both pictures on its pinned revision", { skip }, async t => {
   assert.ok(modulePath);
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
@@ -231,17 +245,24 @@ test("the four opening blocks follow the Task and keep both pictures on its pinn
     await page.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t1.id}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     const intro = page.locator("[data-task-intro]");
-    await intro.getByRole("img", { name: "目标图" }).waitFor();
-    assert.deepEqual(await intro.getByRole("heading", { level: 2 }).allTextContents(), ["为什么做", "怎么来的", "在目标中的位置", "现在和目标", "完成条件", "谁交给谁"]);
-    await page.waitForFunction(() => Array.from(document.querySelectorAll<HTMLImageElement>("[data-task-intro] figure img")).filter(img => img.complete && img.naturalWidth > 0).length === 2);
-    if (width === 1440) {
-      const images = await intro.locator("figure").evaluateAll(figures => figures.map(node => node.getBoundingClientRect().bottom));
-      assert.ok(images.every(bottom => bottom <= height), "both figures and captions fit on first open");
-    }
-    assert.deepEqual(await intro.locator("figure img").evaluateAll(nodes => nodes.map(node => (node as HTMLImageElement).naturalWidth)), [1, 1]);
+    const visuals = page.locator("[data-task-visuals]");
+    await visuals.getByRole("img", { name: "目标图" }).waitFor();
+    assert.deepEqual(await intro.getByRole("heading", { level: 2 }).allTextContents(), ["为什么做", "怎么来的", "怎样算做成"]);
+    // The canvas order: breadcrumb and title, 现在卡在谁手里, 谁交给谁, the three rows, 现在和目标, then the one closing line.
+    const order = await page.evaluate(() => ["[data-task-trail]", "[data-task-brief]", "[data-task-relay]", "[data-task-intro]", "[data-task-visuals]", "[data-task-more]"]
+      .map(selector => document.querySelector(selector)!.getBoundingClientRect().top));
+    assert.deepEqual(order, [...order].sort((a, b) => a - b));
+    await page.waitForFunction(() => Array.from(document.querySelectorAll<HTMLImageElement>("[data-task-visuals] img")).filter(img => img.complete && img.naturalWidth > 0).length === 2);
+    assert.deepEqual(await visuals.locator("[data-visual-side]").evaluateAll(nodes => nodes.map(node => node.getAttribute("data-visual-side"))), ["current", "target"]);
+    assert.deepEqual(await visuals.locator("img").evaluateAll(nodes => nodes.map(node => (node as HTMLImageElement).naturalWidth)), [1, 1]);
+    // Two big cards of one height, side by side on a wide screen.
+    const frames = await visuals.locator("[data-visual-frame]").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()).map(box => ({ top: box.top, height: box.height })));
+    assert.equal(frames[0]!.height, 220); assert.equal(frames[1]!.height, 220);
+    if (width === 1440) assert.equal(frames[0]!.top, frames[1]!.top, "side by side at 1440");
     assert.doesNotMatch(await intro.innerText(), /[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i);
+    assert.equal(await page.locator("[data-task-body]").isVisible(), false, "the full text waits behind the page's last line");
+    await page.locator("[data-task-more] > summary").click();
     assert.ok(await page.locator("[data-task-body]").isVisible());
-    assert.equal(await intro.evaluate(node => !!(node.compareDocumentPosition(document.querySelector("[data-task-body]")!) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
     assert.ok(await intro.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     await page.close();
   }
@@ -278,21 +299,22 @@ test("awaiting delivery stays with the executor and condition notes agree with p
     await page.getByLabel("访问令牌").fill(token);
     await page.getByRole("button", { name: "进入", exact: true }).click();
     const intro = page.locator("[data-task-intro]");
-    await intro.getByText(/^待交付 ·/).waitFor();
-    const current = intro.getByRole("list", { name: "任务接力" }).locator('[aria-current="step"]');
+    const current = page.getByRole("list", { name: "任务接力" }).locator('[aria-current="step"]');
+    await current.waitFor();
     const conditions = intro.locator("[data-task-acceptance]");
-    assert.deepEqual(await conditions.locator(".markdown-body li").allTextContents(), sentences);
     assert.deepEqual({
-      current: await current.locator("small").allTextContents(),
-      hasVisibleMark: await current.locator("span").evaluateAll(nodes => nodes.some(n => parseFloat(getComputedStyle(n).borderLeftWidth) > 0)),
-      count: await conditions.locator("[data-condition-count]").allTextContents(),
-      explainsMissingEvidence: (await conditions.innerText()).includes("还没有人逐条核过"),
-      contradictsList: (await conditions.innerText()).includes("不是逐条列出的清单"),
-      boundary: await conditions.locator('[data-condition-record="boundary"]').innerText(),
+      current: await current.getAttribute("data-relay-step"),
+      washed: await current.evaluate(node => node.classList.contains("tone-wash")),
+      what: await current.innerText(),
+      items: await conditions.locator(".markdown-body li").allTextContents(),
+      count: await conditions.locator("[data-condition-count]").count(),
+      verdict: await conditions.locator("[data-condition-verdict]").innerText(),
+      boundary: await conditions.locator("[data-condition-boundary]").count(),
     }, {
-      current: ["执行"], hasVisibleMark: true, count: width === 1440 ? ["3 条"] : [], explainsMissingEvidence: true,
-      contradictsList: false, boundary: "完成边界：交付并被使用即可关闭",
+      current: "执行", washed: true, what: (await current.innerText()), items: sentences,
+      count: width === 1440 ? 1 : 0, verdict: "还没有交付，也还没有验收。", boundary: 0,
     }, `first open at ${width}px`);
+    assert.match(await current.innerText(), /现在在这[\s\S]*交出成果/);
     await page.close();
   }
 });
