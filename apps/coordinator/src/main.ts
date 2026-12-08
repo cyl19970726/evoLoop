@@ -25,7 +25,7 @@ import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
 import { sessionDenial } from "./scheduling/direct-authorization.js";
 import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-records";
 import { authConfigSchema, hasCurrentStudyReviewer, isProjectWriter, parseAuthConfig } from "./auth.js";
-import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
+import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
@@ -221,6 +221,8 @@ const usage = new UsageService({ uow, clock });
 // The runner is built after the service; the recovery authority asks it, once it exists, how effort reaches the runtime.
 const lateRunner: { current: { effortAppliesNextTurn(session: RuntimeSessionRecord): boolean; allowedReasoningEfforts(session: RuntimeSessionRecord): readonly string[] | null } | null } = { current: null };
 const service = new WorkflowService({
+  memberRegistered: async (projectId, actorId) => (await currentIdentity()).some(entry =>
+    entry.actorId === actorId && entry.projectIds.includes(projectId)),
   uow, clock, ids,
   hasher,
   // A Role's first Session binds it to the default runtime; bound Roles keep theirs.
@@ -1161,7 +1163,18 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
     wiki: !!knowledge?.enabled && knowledge.projectIds.some(projectId => !principal || principal.projectIds.includes(projectId)),
   }),
   // Hub mode (#219) will supply members from Hub accounts; this coordinator answers from its own identity file.
-  projectConfiguration: localProjectConfiguration({ loaded: integrations, identities: credentials,
+  projectConfiguration: localProjectConfiguration({
+    memberNames: (projectId, members) => uow.read(projectId, async reader => {
+      const names = new Map((await reader.listMemberNames!()).map(name => [name.memberId, name]));
+      return Promise.all(members.map(async member => {
+        const binding = member.displayBinding;
+        const roleId = binding?.kind === "role" ? binding.id : binding && idSchema.safeParse(binding.id).success && (await reader.getRuntimeSession(binding.id))?.roleId;
+        const role = roleId && idSchema.safeParse(roleId).success && await reader.getRole(roleId);
+        const name = names.get(member.actorId);
+        return { ...member, displayName: name?.displayName ?? null, nameVersion: name?.version ?? 0,
+          roleTitle: role ? role.proposal.title : null };
+      }));
+    }), loaded: integrations, identities: credentials,
     current: () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), currentIdentities: currentIdentity,
     // `documents` is always passed to this server below.
     facts: () => ({ runtimeAvailable: runner?.status().available === true, documents: true }), now: clock.now }),

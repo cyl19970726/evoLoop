@@ -16,6 +16,7 @@ const management = (decision = false): CommandPermissionPolicy => ({ permission:
  */
 export const commandPermissionPolicy = {
   "project.create": management(),
+  "project.member.name.set": management(),
   "document.create": document(),
   "document.revise": document(),
   "document.adopt": document(true),

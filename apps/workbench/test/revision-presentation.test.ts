@@ -39,7 +39,7 @@ test("a schedule's task is said as the run it was planned for, not as when it wa
 
 test("the first revision, a daily repetition, dispatches and other service reasons are said in Chinese", () => {
   const first = revisionOrigin({ actorId: "test-owner", reason: "Initial task" });
-  assert.equal(first.line, "test-owner · 新建任务");
+  assert.equal(first.line, "项目成员（未登记名字） · 新建任务");
   assert.deepEqual(first.identifiers, [{ label: "原始理由", value: "Initial task", text: true }]);
   const daily = revisionOrigin({ actorId: "lead", reason: `Task timing series ${seriesId} at ${at}` }, { seriesZone: "Asia/Shanghai", reader });
   assert.equal(daily.line, "按每天重复生成，计划时间 2026/11/10 10:28:00 · 上海");
@@ -48,7 +48,7 @@ test("the first revision, a daily repetition, dispatches and other service reaso
   assert.match(revisionOrigin({ actorId: "lead", reason: `Task timing series ${seriesId} at ${at}` }, { reader }).line, /计划时间 2026\/11\/10 10:28:00（按你的时区 上海）$/);
   assert.equal(revisionOrigin({ actorId: "lead", reason: "Task content updated for future occurrences" }).reason, "更新了以后各次的任务要求");
   const reserved = revisionOrigin({ actorId: "lead", reason: "Runtime dispatch reserved" });
-  assert.equal(reserved.line, "lead · 派发执行时开始任务并固定依据");
+  assert.equal(reserved.line, "项目成员（未登记名字） · 派发执行时开始任务并固定依据");
   const managed = revisionOrigin({ actorId: "loop", reason: `Managed dispatch ${dispatchId}` });
   assert.equal(managed.reason, "自动循环派发并开始任务");
   assert.doesNotMatch(managed.line, uuid);
@@ -65,7 +65,7 @@ test("a document revision a schedule wrote names the schedule, not schedule:<id>
 
 test("a reason a person wrote is shown as written, with nothing replaced", () => {
   const own = revisionOrigin({ actorId: "reader", reason: "按评审意见补充验收" });
-  assert.equal(own.line, "reader · 按评审意见补充验收");
+  assert.equal(own.line, "项目成员（未登记名字） · 按评审意见补充验收");
   assert.deepEqual(own.identifiers, []);
   assert.equal(revisionOrigin({ actorId: "reader", reason: "Fix the typo in step 2" }).reason, "Fix the typo in step 2", "an unknown reason a person wrote stays as written");
   assert.equal(revisionOrigin({}).line, "作者未记录 · 理由未记录", "a record without author or reason says so");

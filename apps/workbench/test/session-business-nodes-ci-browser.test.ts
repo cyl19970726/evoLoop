@@ -76,6 +76,12 @@ test("business nodes stand between the rounds by time; work rounds say what they
     const page = await context.newPage();
     const errors: string[] = []; const nodeRequests: URL[] = []; const timelineRequests: URL[] = [];
     page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/members", async route => {
+      const response = await route.fetch(), view = await response.json();
+      view.items.push({ ...view.items[0], actorId: "acceptance-1", displayName: "流程复核员" },
+        { ...view.items[0], actorId: "leader-1", displayName: "项目统筹" });
+      await route.fulfill({ response, json: view });
+    });
     await page.route(/\/session-work\/owned%3A[^/?]+\/timeline(\?.*)?$/, async route => {
       const response = await route.fetch(); const body = await response.json() as Json;
       const url = new URL(route.request().url()); timelineRequests.push(url);
@@ -114,9 +120,9 @@ test("business nodes stand between the rounds by time; work rounds say what they
     t.after(() => context.close());
     let lines = await nodeLines(timeline);
     assert.deepEqual(lines.map(line => line.kind), ["observed", "closed"], "only the nodes inside the loaded range");
-    assert.match(lines[0]!.text, /验收.*已使用.*acceptance-1/);
+    assert.match(lines[0]!.text, /验收.*已使用.*流程复核员/);
     assert.ok(nodeRequests.length >= 1, "the foreign node was handed to the page"); assert.ok(!(await timeline.innerText()).includes(foreignTitle) && !(await page.content()).includes("99999999-9999-4999"), "another agent's Task node is not shown");
-    assert.equal(await timeline.locator("[data-business-node] .step-spin, [data-business-node] .animate-spin").count(), 0, "no node turns like work in progress"); assert.match(lines[1]!.text, /任务已关闭 · acceptance-1/);
+    assert.equal(await timeline.locator("[data-business-node] .step-spin, [data-business-node] .animate-spin").count(), 0, "no node turns like work in progress"); assert.match(lines[1]!.text, /任务已关闭 · 流程复核员/);
     assert.match(lines[0]!.href ?? "", new RegExp(`${taskId}.*tab=delivery.*delivery=d2|tab=delivery.*delivery=d2.*${taskId}|delivery=d2`));
     assert.ok(lines[1]!.href?.includes(taskId) && !lines[1]!.href?.includes("tab=delivery"), "closing lands on the Task");
     assert.ok(nodeRequests.length >= 1); assert.ok(nodeRequests.every(url => decodeURIComponent(url.pathname).includes("/session-work/owned:")), "asked of the opened Session only"); assert.ok(nodeRequests.every(url => url.searchParams.get("business") === "1" && url.searchParams.get("since")), "business read with since");
@@ -143,10 +149,10 @@ test("business nodes stand between the rounds by time; work rounds say what they
     await page.waitForTimeout(2500);
     lines = await nodeLines(timeline);
     assert.deepEqual(lines.map(line => line.kind), ["accepted", "delivered", "observed", "delivered", "observed", "closed"], "older nodes arrive with the older history, in time order");
-    assert.match(lines[0]!.text, /接手了「做表格视图」 · leader-1分派/);
+    assert.match(lines[0]!.text, /接手了「做表格视图」 · 项目统筹分派/);
     assert.equal(await timeline.locator("[data-business-node] .step-spin, [data-business-node] .animate-spin").count(), 0, "接手 is a static mark, also in the history");
     assert.equal(await timeline.locator("[data-business-node=accepted] [data-tone=history]").count(), 1);
-    assert.match(lines[1]!.text, /提交了第 1 份交付 · PR #537/); assert.match(lines[2]!.text, /验收：使用失败（第 1 份） · acceptance-1 · 表头没有对齐。/);
+    assert.match(lines[1]!.text, /提交了第 1 份交付 · PR #537/); assert.match(lines[2]!.text, /验收：使用失败（第 1 份） · 流程复核员 · 表头没有对齐。/);
     assert.match(lines[3]!.text, /提交了第 2 份交付 · 表格视图交付报告/);
     for (const index of [1, 2, 3]) assert.ok(lines[index]!.href?.includes("tab=delivery"), `node ${index} lands on 交付与使用`);
     assert.ok(lines[0]!.href?.includes(taskId) && !lines[0]!.href?.includes("tab=delivery"));

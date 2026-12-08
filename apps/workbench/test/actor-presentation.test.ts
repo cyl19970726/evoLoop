@@ -11,16 +11,16 @@ const uuid = "30000002-0000-4000-8000-000000000002";
 const worker = `worker-${uuid}`;
 const anyId = /[0-9a-f]{8}-[0-9a-f]{4}|[0-9a-f]{8}/i;
 
-test("an account name is shown as written", () => {
-  assert.equal(actorText("zhang-reviewer"), "zhang-reviewer");
-  assert.equal(actorText(" lead "), "lead");
+test("unregistered accounts show the name fallback", () => {
+  assert.equal(actorText("zhang-reviewer"), "项目成员（未登记名字）");
+  assert.equal(actorText(" lead "), "项目成员（未登记名字）");
   assert.equal(actorIdentifier("zhang-reviewer"), null, "nothing more to keep");
   assert.deepEqual(actorRow("登记者", "lead"), { label: "登记者", value: null });
   assert.equal(actorKind("lead"), "account");
 });
 
-test("an identity known only by a UUID is 未登记名称的身份, its value under 完整标识", () => {
-  assert.equal(actorText(uuid), "未登记名称的身份");
+test("an identity known only by a UUID is 项目成员（未登记名字）, its value under 完整标识", () => {
+  assert.equal(actorText(uuid), "项目成员（未登记名字）");
   assert.doesNotMatch(actorText(uuid), anyId);
   assert.equal(actorIdentifier(uuid), uuid);
   assert.deepEqual(actorRow("登记者", uuid), { label: "登记者", value: uuid });
@@ -49,9 +49,9 @@ test("revision authors, assessments and activity sources use the same words", ()
   assert.doesNotMatch(revision.line, anyId);
   assert.ok(revision.identifiers.some(row => row.value === worker), "the worker's value is kept for 完整标识");
   const opaque = revisionOrigin({ actorId: uuid, reason: "人工修订" });
-  assert.equal(opaque.line, "未登记名称的身份 · 人工修订");
+  assert.equal(opaque.line, "项目成员（未登记名字） · 人工修订");
   assert.ok(opaque.identifiers.some(row => row.value === uuid));
-  assert.equal(revisionOrigin({ actorId: "lead", reason: "人工修订" }).line, "lead · 人工修订");
+  assert.equal(revisionOrigin({ actorId: "lead", reason: "人工修订" }).line, "项目成员（未登记名字） · 人工修订");
   assert.deepEqual(revisionOrigin({ actorId: "lead", reason: "人工修订" }).identifiers, []);
   const line = assessmentName({ attemptId: "a", assessorKind: "agent", actorId: worker, createdAt: "2026-11-10T00:00:00.000Z" },
     { definition: { conditions: [] } } as never, [], iso => iso);
