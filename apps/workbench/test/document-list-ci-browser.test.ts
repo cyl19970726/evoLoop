@@ -56,7 +56,7 @@ test("document list: order, server filters, search and the address", { skip }, a
   await kind(page).selectOption("brief");
   await page.waitForFunction(() => document.querySelectorAll("table tbody tr").length === 3);
   assert.deepEqual((await titles(page)).sort(), ["每日简报 2026-11-07", "每日简报 2026-11-09", "每日简报 2026-11-10"]);
-  assert.equal(query(page), "?kind=brief");
+  assert.equal(query(page), "?view=time&kind=brief");
   assert.ok(requests.some(request => request.includes("kind=brief")), "the type reached the server");
   // 交付报告 is a relation (a Delivery names the document); 其他报告 is a report that is not one: the two never overlap.
   await kind(page).selectOption("delivery_report");
@@ -65,33 +65,42 @@ test("document list: order, server filters, search and the address", { skip }, a
   assert.deepEqual([...delivered].sort(), ["试用反馈汇总", "首轮试用报告"].sort());
   await kind(page).selectOption("other_report");
   await page.getByLabel("过程文档").getByText("没有符合条件的文档").waitFor();
-  assert.equal(query(page), "?kind=other_report");
+  assert.equal(query(page), "?view=time&kind=other_report");
 
   // Search: sent to the server (it covers every document), joins the type as an intersection, and is written to the address.
   await kind(page).selectOption("all");
   await search(page).fill("对账");
   await page.waitForFunction(() => document.querySelectorAll("table tbody tr").length === 1);
   assert.deepEqual(await titles(page), ["对账规则"]);
-  await page.waitForFunction(() => location.search === "?q=%E5%AF%B9%E8%B4%A6");
+  await page.waitForFunction(() => location.search === "?view=time&q=%E5%AF%B9%E8%B4%A6");
   assert.ok(requests.some(request => request.includes("search=%E5%AF%B9%E8%B4%A6")), "the search reached the server");
   assert.equal(requests.filter(request => request.includes("search=")).length, 1, "typing is sent once it rests, not per letter");
   await kind(page).selectOption("spec");
-  await page.waitForFunction(() => location.search.startsWith("?kind=spec&q="));
+  await page.waitForFunction(() => location.search.startsWith("?view=time&kind=spec&q="));
   assert.deepEqual(await titles(page), ["对账规则"], "type and search together: the intersection");
   await kind(page).selectOption("brief");
   await page.getByLabel("过程文档").getByText("没有符合条件的文档").waitFor();
 
   // Back undoes one step at a time; a refresh keeps the conditions.
   await page.goBack();
-  await page.waitForFunction(() => location.search === "?kind=spec&q=%E5%AF%B9%E8%B4%A6");
+  await page.waitForFunction(() => location.search === "?view=time&kind=spec&q=%E5%AF%B9%E8%B4%A6");
   assert.equal(await kind(page).inputValue(), "spec");
   await page.goBack();
-  await page.waitForFunction(() => location.search === "?q=%E5%AF%B9%E8%B4%A6");
+  await page.waitForFunction(() => location.search === "?view=time&q=%E5%AF%B9%E8%B4%A6");
   assert.equal(await search(page).inputValue(), "对账");
   assert.equal(await kind(page).inputValue(), "all");
   await page.goBack();
-  await page.waitForFunction(() => location.search === "");
+  // 按时间查看 is itself a step in the address: back from the first condition leaves the time view on, one more back returns to 按任务查看,
+  // and a pasted address with `view=time` opens the table again.
+  await page.waitForFunction(() => location.search === "?view=time");
   assert.equal(await search(page).inputValue(), "");
+  await page.getByRole("button", { name: "按任务查看" }).waitFor();
+  await page.goBack();
+  await page.waitForFunction(() => location.search === "");
+  await page.getByRole("button", { name: "按时间查看" }).waitFor();
+  await load(page, "documents?view=time");
+  await page.getByRole("button", { name: "按任务查看" }).waitFor();
+  await page.locator("table tbody tr").first().waitFor();
   await load(page, "documents?kind=other_report");
   await page.getByLabel("过程文档").getByText("没有符合条件的文档").waitFor();
   await load(page, null);

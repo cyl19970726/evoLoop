@@ -1,4 +1,5 @@
 import { useSyncExternalStore, type ReactNode } from "react";
+import { plainNames } from "../../shared/actorNames";
 import { useQueries } from "@tanstack/react-query";
 import { hasPermission, mayRespondAsHuman, type Principal } from "@evoloop/contracts";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
@@ -152,12 +153,12 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
         return <article key={card.id} data-daily-decision={card.id}
           className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 border-t border-border py-3.5 first:border-t-0 [overflow-wrap:anywhere]">
           <div className="flex min-w-0 flex-[999_1_30rem] flex-col gap-0.5">
-            <h3 className="m-0 text-figure font-medium text-foreground">{card.question}</h3>
+            <h3 className="m-0 text-figure font-medium text-foreground">{plainNames(card.question)}</h3>
             {facts.length > 0 && <div className="text-label text-text-secondary">{facts.map((fact, index) =>
-              <p className="m-0 inline after:mx-1.5 after:text-muted-foreground after:content-['·'] last:after:hidden" key={index}>{fact}</p>)}</div>}
+              <p className="m-0 inline after:mx-1.5 after:text-muted-foreground after:content-['·'] last:after:hidden" key={index}>{plainNames(fact)}</p>)}</div>}
             {card.why && <span className={muted}>{card.why}</span>}
           </div>
-          {advice && <span data-daily-advice="" className="min-w-0 flex-[1_1_12.5rem] text-label" style={{ color: toneColor("waiting") }}>建议：{advice}</span>}
+          {advice && <span data-daily-advice="" className="min-w-0 flex-[1_1_12.5rem] text-label" style={{ color: toneColor("waiting") }}>建议：{plainNames(advice)}</span>}
           <a className={cn(link, "inline-flex min-h-8 items-center gap-1 whitespace-nowrap text-small font-medium")} href={card.to}>{card.linkText}<Icon name="chevron-right" size={14} /></a>
         </article>;
       })}</div>}

@@ -2,7 +2,9 @@ import type { TaskReaderState } from "@evoloop/contracts";
 import type { LeaderWorkPhase, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { taskSectionHref } from "../../shared/taskNavigation";
 import { timingDuration } from "../../shared/taskTiming";
-import { RoleName, ResponsibleName } from "../../shared/ui/RecordName";
+import { plainNames } from "../../shared/actorNames";
+import { nameOnly } from "../../shared/workPresentation";
+import { ResponsibleName, useRoleName } from "../../shared/ui/RecordName";
 import { date } from "../../shared/ui/shared";
 import { SessionLabel, TaskActor } from "./TaskActor";
 
@@ -14,9 +16,14 @@ const actions: Record<LeaderWorkPhase, string> = {
   awaiting_prerequisite: "完成前置任务", blocked: "处理阻碍", unknown: "核对进展", closed: "关闭任务", cancelled: "取消任务",
 };
 
+/** A duty by its name, with a working identity's English name said in words: a duty named Leader reads 项目负责人, as its titles do. */
+function DutyName({ projectId, roleId }: { projectId: string; roleId: string }) {
+  return <>{plainNames(nameOnly("职责", useRoleName(projectId, roleId)))}</>;
+}
+
 function CurrentAction({ projectId, leader, reader, me }: { projectId: string; leader: LeaderWorkTask; reader?: TaskReaderState | null | undefined; me: string }) {
   if (reader?.kind === "opinion" || reader?.kind === "acceptance") return <>等<TaskActor projectId={projectId} actor={reader.consumer} me={me} fallback="指定使用者" />{reader.kind === "opinion" ? "给意见" : "验收这份成果"}</>;
-  if (reader?.kind === "followed") return <>后续任务<a className={link} href={taskSectionHref(projectId, reader.nextTask.id)}>{reader.nextTask.title}</a>，{reader.nextTask.state === "done" ? "回看已完成" : reader.nextTask.state === "cancelled" ? "已取消，等负责方跟进" : <>等<RoleName projectId={projectId} roleId={reader.nextTask.owner} />跟进</>}</>;
+  if (reader?.kind === "followed") return <>后续任务<a className={link} href={taskSectionHref(projectId, reader.nextTask.id)}>{plainNames(reader.nextTask.title)}</a>，{reader.nextTask.state === "done" ? "回看已完成" : reader.nextTask.state === "cancelled" ? "已取消，等负责方跟进" : <>等<DutyName projectId={projectId} roleId={reader.nextTask.owner} />跟进</>}</>;
   const action = leader.phase === "rework" ? actions.rework : reader?.kind === "answered" ? "处理已收到的意见" : reader?.kind === "missing-question" ? "补充要决定的问题"
     : reader?.kind === "waiting-precondition" ? "准备验收条件" : reader?.kind === "waiting-delivery" ? "交出本次成果" : actions[leader.phase] ?? "核对进展";
   if (leader.phase === "unassigned" && action === actions.unassigned && leader.sessionLine) {
@@ -30,7 +37,7 @@ function CurrentAction({ projectId, leader, reader, me }: { projectId: string; l
   const reworkAssignment = leader.phase === "rework" && held && held.state !== "released" && held.taskRevisionId === leader.currentRevisionId ? held : null;
   if (!reworkAssignment && (leader.responsible.kind === "unknown" || !leader.responsible.id && leader.responsible.kind !== "leader")) return <>下一责任未登记</>;
   const party = reworkAssignment ? <SessionLabel projectId={projectId} id={`${reworkAssignment.targetKind}:${reworkAssignment.targetId}`} />
-    : leader.responsible.kind === "role" && leader.responsible.id ? <RoleName projectId={projectId} roleId={leader.responsible.id} />
+    : leader.responsible.kind === "role" && leader.responsible.id ? <DutyName projectId={projectId} roleId={leader.responsible.id} />
     : leader.responsible.kind === "leader" ? "项目负责人"
     : leader.responsible.kind === "consumer" ? <TaskActor projectId={projectId} actor={leader.responsible.id} me={me} fallback="指定验收者" />
     : <ResponsibleName projectId={projectId} item={leader} />;

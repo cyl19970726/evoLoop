@@ -37,5 +37,6 @@ export function dutyName(actorId: string | null | undefined, me?: string): strin
  * “项目负责人每日排程对账”): the one rule every page reads a title by, so the same task is called the same thing everywhere.
  */
 export function plainNames(text: string | null | undefined): string {
-  return (text ?? "").replace(pattern, name => dutyNames[name.toLowerCase()] ?? name).replace(spaces, "");
+  // 需求身份 is what older pages called the requirements identity; texts written then still say it.
+  return (text ?? "").replace(pattern, name => dutyNames[name.toLowerCase()] ?? name).replace(/需求身份/gu, dutyNames.requirements!).replace(spaces, "");
 }

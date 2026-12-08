@@ -169,6 +169,7 @@ test("同一身份各页同一个叫法：标题、正文和责任人都读同�
     ["Leader 每日排程对账", "项目负责人每日排程对账"], ["每日复盘：让 User 实际用一遍当天的成果", "每日复盘：让使用者实际用一遍当天的成果"],
     ["回看 Leader 两项前端技能的试行效果", "回看项目负责人两项前端技能的试行效果"], ["dev-impl-hard 接手", "疑难开发会话接手"],
     ["leadership 与 misleader 不动", "leadership 与 misleader 不动"],
+    ["需求身份用 user 的账号再走一轮", "需求会话用使用者的账号再走一轮"],
   ] as const) {
     assert.equal(plainNames(written), said);
     assert.equal(todayText(written), said);
