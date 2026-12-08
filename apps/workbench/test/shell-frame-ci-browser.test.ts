@@ -1,8 +1,8 @@
-// Built-app regression for the shared frame as the direction-E drawings draw it (TodayE / TeamE / SettingsE / MobileE, docs/frontend/layout.md):
-// the selected space is the inverted tile with its hanging count badge, the work panel is a sheet laid 8px below the rails with an 18px
-// top-left corner and top lines, the inner rail's selected row is the card ground with a strong inner outline, the settings menu has its
-// coloured tiles, its head, the segmented 外观 (keyboard included) and a real reading of the runtime in each of its states, and the phone's
-// tab bar marks its space with the short glowing bar. Over the screenshot fixture, in both palettes where colour is checked.
+// Built-app regression for the shared frame as the canvas draws it (boards 外壳, docs/frontend/layout.md): one sidebar whose entry for the
+// page on screen is filled one step darker, the amber count on 今天, the work panel flush against the sidebar (no offset, no rounded sheet),
+// the settings menu with its coloured tiles, its head, the segmented 外观 (keyboard included) and a real reading of the runtime in each of
+// its states, and the phone's tab bar marking its space with the short glowing bar. Over the screenshot fixture, in both palettes where
+// colour is checked.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -16,18 +16,19 @@ const dist = resolve(import.meta.dirname, "../dist");
 const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
 const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
 
-test("the shared frame follows the drawings: inverted space tile, panel sheet, outlined rail row, settings menu, phone tab bar", { skip }, async t => {
+test("the shared frame follows the drawings: one sidebar with its filled entry, the flush panel, settings menu, phone tab bar", { skip }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
-  const { token, projectId } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
+  const { token, projectId, NOW } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const root = `/p/${projectId}`;
-  const open = async (width: number, height: number, path: string, options: { theme?: "light" | "dark"; runtime?: "ok" | "notice" | "faults" | "down" | "failed" | "slow"; builtAt?: string } = {}) => {
+  const open = async (width: number, height: number, path: string, options: { now?: boolean; theme?: "light" | "dark"; runtime?: "ok" | "notice" | "faults" | "down" | "failed" | "slow"; builtAt?: string } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
     if (options.theme) await context.addInitScript((value: string) => { try { localStorage.setItem("evoloop.theme", value); } catch { /* default */ } }, options.theme);
     const page = await context.newPage();
+    if (options.now) await page.clock.setFixedTime(new Date(NOW)); // the fixture's own day: its brief of that day is 今天, the two before it are 往日日报
     const errors: string[] = []; page.on("pageerror", (e: Error) => errors.push(e.message));
     if (options.runtime) await page.route(/\/api\/projects\/[^/]+\/runtime(\?.*)?$/, async (route: any) => {
       if (options.runtime === "failed") return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "UNAVAILABLE", message: "down" } }) });
@@ -52,55 +53,47 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     const value = getComputedStyle(probe).color; probe.remove(); return value;
   }, name);
 
-  // 1. Wide, both palettes: the selected space, its badge, the panel sheet, the rail's selected row, the switcher and the account row.
+  // 1. Wide, both palettes: the entry of the page on screen, the count on 今天, the flush panel, the project and the account row.
   for (const theme of ["dark", "light"] as const) {
     const { page, context, errors } = await open(1440, 900, `${root}/arrangement`, { theme });
     const label = `1440 ${theme}`;
-    const rail = page.locator("[data-shell=rail]");
-    const selected = rail.locator("a[aria-current=page]");
-    const tile = await selected.evaluate((element: Element) => { const style = getComputedStyle(element); return { bg: style.backgroundColor, color: style.color, weight: style.fontWeight, height: element.getBoundingClientRect().height }; });
-    assert.equal(tile.bg, await tokenColor(page, "--ink"), `${label}: the selected space is a solid tile in the ink colour`);
-    assert.equal(tile.color, await tokenColor(page, "--on-ink"), `${label}: its words and icon are the shell colour`);
-    assert.equal(tile.height, 56, `${label}: the tile is 56px tall as drawn`);
-    const other = rail.locator("a[data-rail-space]:not([aria-current])").first();
-    assert.equal(await other.evaluate((element: Element) => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)", `${label}: the other spaces have no ground`);
-    assert.equal(await rail.locator("[data-space-icon=work] g[fill-opacity]").count(), 1, `${label}: the space icons carry their faint fill`);
-    const badge = await rail.locator("a[data-rail-space]").first().locator("[data-count-variant=badge]").evaluate((element: Element) => {
-      const box = element.getBoundingClientRect(), tileBox = element.closest("a")!.getBoundingClientRect(), style = getComputedStyle(element);
-      return { height: box.height, shadow: style.boxShadow, family: style.fontFamily, right: box.right - tileBox.right, top: box.top - tileBox.top };
+    const side = page.locator("[data-shell=sidebar]");
+    const selected = side.locator("a[data-entry][aria-current=page]");
+    assert.equal(await selected.getAttribute("data-entry"), "arrangement", `${label}: 统筹安排 is the entry of this page`);
+    const tile = await selected.evaluate((element: Element) => { const style = getComputedStyle(element); return { bg: style.backgroundColor, color: style.color, weight: style.fontWeight, shadow: style.boxShadow, height: element.getBoundingClientRect().height }; });
+    assert.equal(tile.bg, await tokenColor(page, "--selected-on-shell"), `${label}: the entry the reader is on is filled one step darker than the shell`);
+    assert.equal(tile.color, await tokenColor(page, "--text"), `${label}: its words are the text colour`);
+    assert.deepEqual([tile.weight, tile.shadow, tile.height], ["600", "none", 36], `${label}: semibold, no outline, 36px tall as drawn`);
+    const other = side.locator("a[data-entry]:not([aria-current])").first();
+    assert.equal(await other.evaluate((element: Element) => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)", `${label}: the other entries have no ground`);
+    const badge = await side.locator("a[data-entry=overview] [data-section-wait]").evaluate((element: Element) => {
+      const box = element.getBoundingClientRect(), row = element.closest("a")!.getBoundingClientRect(), style = getComputedStyle(element);
+      return { height: box.height, family: style.fontFamily, fromEnd: Math.round(row.right - box.right) };
     });
-    assert.equal(badge.height, 19, `${label}: the badge is 19px`);
-    assert.match(badge.shadow, /0px 0px 0px 2px/, `${label}: the badge is ringed in the shell colour (${badge.shadow})`);
-    assert.match(badge.family, /Barlow Semi Condensed/, `${label}: the badge's number is in the narrow numerals`);
-    assert.ok(badge.right >= 0 && badge.top <= 0.5, `${label}: the badge hangs at the tile's top-right corner (right ${badge.right}, top ${badge.top})`);
+    assert.equal(badge.height, 20, `${label}: the count of things waiting on 今天 is a 20px pill`);
+    assert.match(badge.family, /Barlow Semi Condensed/, `${label}: its number is in the narrow numerals`);
+    assert.equal(badge.fromEnd, 10, `${label}: at the end of 今天's row`);
 
     const main = page.locator("#workspace-main");
-    const sheet = await main.evaluate((element: Element) => { const style = getComputedStyle(element); return { radius: style.borderTopLeftRadius, top: style.borderTopWidth, left: style.borderLeftWidth, overflow: style.overflow, y: element.getBoundingClientRect().top }; });
-    assert.deepEqual({ radius: sheet.radius, top: sheet.top, left: sheet.left, y: sheet.y }, { radius: "18px", top: "1px", left: "1px", y: 8 }, `${label}: the centre is a sheet 8px below the rails, with its top and left line and an 18px corner`);
-    assert.equal(sheet.overflow, "clip", `${label}: the corner clips without making the centre a scroll container`);
+    const sheet = await main.evaluate((element: Element) => { const style = getComputedStyle(element), box = element.getBoundingClientRect(); return { radius: style.borderTopLeftRadius, top: style.borderTopWidth, left: style.borderLeftWidth, x: box.left, y: box.top }; });
+    assert.deepEqual(sheet, { radius: "0px", top: "0px", left: "0px", x: 248, y: 0 }, `${label}: the centre is flush against the 248px sidebar: no offset, no rounded sheet`);
+    assert.equal(await page.locator("aside[aria-label=项目导航]").evaluate((element: Element) => getComputedStyle(element).borderRightWidth), "1px", `${label}: the sidebar's own right line divides them`);
     const column = page.getByRole("complementary", { name: "右栏" });
-    assert.equal(await column.evaluate((element: Element) => getComputedStyle(element).borderTopWidth), "1px", `${label}: the right column has its top line`);
+    assert.deepEqual(await column.evaluate((element: Element) => [getComputedStyle(element).borderTopWidth, getComputedStyle(element).borderLeftWidth, Math.round(element.getBoundingClientRect().top)]), ["0px", "1px", 0], `${label}: the right column starts at the top with its left line`);
     assert.equal(await column.locator("[data-panel-head=quiet]").count(), 1, `${label}: with only its own facts the column's head is the quiet row`);
     assert.equal(await column.getByRole("tab").count(), 0, `${label}: no tab pill for 信息 alone`);
     // The window still scrolls the centre.
     await page.evaluate(() => window.scrollTo(0, 400)); await page.waitForTimeout(100);
     assert.ok(await page.evaluate(() => window.scrollY) > 0, `${label}: the window scrolls the centre`);
-    assert.equal(await column.evaluate((element: Element) => Math.round(element.getBoundingClientRect().top)), 8, `${label}: the right column stays in place while the centre scrolls`);
+    assert.equal(await column.evaluate((element: Element) => Math.round(element.getBoundingClientRect().top)), 0, `${label}: the right column stays in place while the centre scrolls`);
     await page.evaluate(() => window.scrollTo(0, 0));
-
-    const row = page.locator("aside[aria-label=项目导航] a[aria-current=page]").first();
-    const outline = await row.evaluate((element: Element) => { const style = getComputedStyle(element); return { bg: style.backgroundColor, shadow: style.boxShadow, weight: style.fontWeight }; });
-    assert.equal(outline.bg, await tokenColor(page, "--surface-raised"), `${label}: the inner rail's selected row is the card ground`);
-    assert.match(outline.shadow, /0px 0px 0px 1px inset$/, `${label}: with a 1px inner outline (${outline.shadow})`);
-    assert.ok(outline.shadow.startsWith(await tokenColor(page, "--border-strong")), `${label}: the outline is the strong line`);
-    assert.equal(outline.weight, "600");
 
     // A segmented track (统筹安排's 安排 / 动态): white on white in the light palette, so there it carries the 1px control line; the dark one has none.
     const track = await page.locator("[data-chosen]").first().evaluate((element: Element) => getComputedStyle(element.parentElement!).boxShadow);
     if (theme === "light") assert.ok(track.includes(`${await tokenColor(page, "--border-strong")} 0px 0px 0px 1px inset`), `${label}: the track has its line (${track})`);
     else assert.ok(track === "none" || track.split(/,(?![^(]*\))/).every(part => part.trim().startsWith("rgba(0, 0, 0, 0)")), `${label}: the dark track has no line, as drawn (${track})`);
     // The state dots on the rail's avatars are their own colours: in the light palette a darker step, never the avatar's own colour.
-    const dots = await rail.page().locator("aside[aria-label=项目导航] [data-mark=dot]").evaluateAll((marks: Element[]) => marks.map(mark => ({
+    const dots = await page.locator("aside[aria-label=项目导航] [data-mark=dot]").evaluateAll((marks: Element[]) => marks.map(mark => ({
       state: mark.getAttribute("data-presence")!, dot: getComputedStyle(mark).backgroundColor, avatar: getComputedStyle(mark.parentElement!).backgroundColor })));
     assert.ok(dots.length >= 3, `${label}: the directory shows its agents' dots`);
     for (const { state, dot, avatar } of dots) {
@@ -108,20 +101,21 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
       if (theme === "light") assert.notEqual(dot, avatar, `${label}: a ${state} dot is not its avatar's colour`);
     }
 
-    const mark = page.locator("[data-project-mark]");
-    const markBox = await mark.evaluate((element: Element) => ({ width: element.getBoundingClientRect().width, radius: getComputedStyle(element).borderTopLeftRadius, tone: element.getAttribute("data-tone") }));
-    assert.deepEqual(markBox, { width: 32, radius: "10px", tone: "blue" }, `${label}: the project's mark is a 32px rounded square in the blue tone`);
+    // The project: the loop at 28px, then its name; the whole row leads to the project list.
+    const switcher = page.locator("[data-project-switch]");
+    assert.equal(await switcher.locator("svg").first().evaluate((element: Element) => `${element.getBoundingClientRect().width}:${element.getAttribute("viewBox")}`), "28:0 0 36 36", `${label}: the logo`);
+    assert.match(await switcher.innerText(), /^工作台改版\s*切换项目$/, `${label}: the project's name, and what the row does for a screen reader`);
+    assert.equal(await switcher.getAttribute("href"), "/", `${label}: it opens the project list`);
     const account = page.locator("[data-account-row]");
     assert.equal(await account.locator("[data-account-role]").innerText(), "项目管理", `${label}: one short line under the name`);
     assert.match(await account.getAttribute("title"), /可写：任务、文档、Session、项目管理/, `${label}: the full permissions stay in the row's title`);
     assert.equal(await account.getByRole("button", { name: "设置与账号" }).locator("[data-icon=sliders]").count(), 1, `${label}: the settings button is the sliders icon`);
-    // The reader is 你 on the text colour (the drawing's 34px avatar), the logo is the drawing's loop at 34px, the inner rail's icons are 20px.
+    // The reader is 你 on the text colour (a 32px avatar); the entries' icons are 18px.
     const reader = account.locator("[data-avatar=person]");
-    assert.deepEqual(await reader.evaluate((element: Element) => ({ text: element.textContent, width: element.getBoundingClientRect().width })), { text: "你", width: 34 }, `${label}: the reader's avatar`);
+    assert.deepEqual(await reader.evaluate((element: Element) => ({ text: element.textContent, width: element.getBoundingClientRect().width })), { text: "你", width: 32 }, `${label}: the reader's avatar`);
     assert.equal(await reader.evaluate((element: Element) => getComputedStyle(element).backgroundColor), await tokenColor(page, "--ink"), `${label}: on the text colour`);
-    assert.equal(await rail.locator("a[aria-label='evoLoop 项目列表'] svg").evaluate((element: Element) => `${element.getBoundingClientRect().width}:${element.getAttribute("viewBox")}`), "34:0 0 36 36", `${label}: the logo`);
     const sectionIcons = await page.locator("aside[aria-label=项目导航] [data-section-icon]").evaluateAll((icons: Element[]) => icons.map(icon => icon.getBoundingClientRect().width));
-    assert.ok(sectionIcons.length > 0 && sectionIcons.every(size => size === 20), `${label}: the inner rail's icons are 20px (${sectionIcons})`);
+    assert.ok(sectionIcons.length > 0 && sectionIcons.every(size => size === 18), `${label}: the entries' icons are 18px (${sectionIcons})`);
     assert.deepEqual(errors, []);
     await context.close();
   }
@@ -130,16 +124,19 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
   {
     const box = (locator: any) => locator.evaluate((element: Element) => { const r = element.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; });
     const team = await open(1440, 900, `${root}/arrangement`);
-    const spaces = team.page.locator("[data-shell=rail] a[data-rail-space]");
-    assert.deepEqual(await spaces.evaluateAll((links: Element[]) => links.map(link => Math.round(link.getBoundingClientRect().y))), [70, 132, 194], "the spaces at 70, 132 and 194 (TeamE)");
-    assert.equal(await spaces.first().evaluate((element: Element) => getComputedStyle(element).fontSize), "11px", "their names are 11px");
-    assert.deepEqual(await box(team.page.locator("[data-project-switch]")), [76, 16, 244, 60], "the switcher at 76,16, 244 × 60");
-    assert.match(await team.page.locator("[data-project-switch]").evaluate((element: Element) => getComputedStyle(element).boxShadow), /rgba\(255, 255, 255, 0.04\) 0px 1px 0px 0px inset$/, "with the 4% top light");
-    assert.equal(await team.page.locator("aside[aria-label=项目导航] [data-jump-button]").count(), 0, "no 跳到 box in 团队's rail (audit 〇-1)");
-    assert.deepEqual(await box(team.page.locator("aside[aria-label=项目导航] a[aria-current=page]").first()), [76, 84, 244, 38], "统筹安排's row right under the switcher, 38px tall (TeamE: y 84)");
+    // The sidebar from the top: the project's row, 跳到, then the entries in three groups (今天 and 目标与里程碑, 工作, 团队), 38px apart,
+    // 工作 and 团队 under their headings. The fixture has a knowledge backend, so 知识空间 is listed: nine entries.
+    const entries = team.page.locator("[data-shell=sidebar] a[data-entry]");
+    assert.deepEqual(await entries.evaluateAll((links: Element[]) => links.map(link => `${link.getAttribute("data-entry")} ${Math.round(link.getBoundingClientRect().y)}`)),
+      ["overview 112", "journey 150", "work 226", "documents 264", "knowledge 302", "schedules 340", "arrangement 416", "roles 454", "reviews 492"], "the entries and where they sit");
+    assert.deepEqual(await team.page.locator("[data-shell=sidebar] nav[data-nav-group]").evaluateAll((groups: Element[]) => groups.map(group => `${group.getAttribute("aria-label")}:${group.querySelector("p")?.textContent ?? ""}`)),
+      ["今天分区:", "工作分区:工作", "团队分区:团队"], "three groups; the first has no heading");
+    assert.deepEqual((await box(team.page.locator("[data-project-switch]"))).filter((_: number, index: number) => index !== 2), [14, 18, 28], "the project's row at 14,18, 28px tall");
+    assert.deepEqual(await box(team.page.locator("aside[aria-label=项目导航] [data-jump-button]")), [8, 62, 231, 36], "跳到 under it on every page, 36px tall");
+    assert.deepEqual(await box(team.page.locator("aside[aria-label=项目导航] a[data-entry][aria-current=page]")), [8, 416, 231, 36], "统筹安排's row, 36px tall");
     const column = team.page.getByRole("complementary", { name: "右栏" });
     const [columnX, , columnWidth] = await box(column);
-    assert.deepEqual(await box(column.getByRole("button", { name: "收起右栏" })), [columnX + columnWidth - 16 - 36, 23, 36, 36], "its collapse button is 36px, 14px down and 16px in from the edge");
+    assert.deepEqual(await box(column.getByRole("button", { name: "收起右栏" })), [columnX + columnWidth - 16 - 36, 14, 36, 36], "its collapse button is 36px, 14px down and 16px in from the edge");
     assert.equal(await column.locator("[data-panel-body]").evaluate((element: Element) => getComputedStyle(element).paddingTop), "12px", "under the 信息 head the facts start 12px down");
     await team.context.close();
     // A page that heads the column with its own row (an agent's 动态 / 资料库) starts it 14px down, where the head row would be (AgentE: y 23).
@@ -156,16 +153,16 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await sampleColumn.locator("[data-panel-sample]").waitFor();
     assert.equal(await sampleColumn.evaluate((element: Element) => Math.round(element.getBoundingClientRect().width)), 300, "the declared default width is used");
     await samples.context().close();
-    const today = await open(1440, 900, `${root}/overview`);
-    assert.deepEqual(await box(today.page.locator("[data-jump-button]")), [76, 84, 244, 38], "跳到 under the switcher in 今天's rail (TodayE)");
-    assert.equal(await today.page.locator("[data-jump-button] kbd").evaluate((element: Element) => Math.round(element.getBoundingClientRect().height)), 23, "the shortcut's frame is 23px tall (TodayE)");
+    const today = await open(1440, 900, `${root}/overview`, { now: true });
+    assert.deepEqual(await box(today.page.locator("[data-jump-button]")), [8, 62, 231, 36], "跳到 under the project's row on 今天");
+    assert.equal(await today.page.locator("[data-jump-button] kbd").evaluate((element: Element) => Math.round(element.getBoundingClientRect().height)), 23, "the shortcut's frame is 23px tall");
     const card = today.page.locator("[data-team-now]");
-    // The shell places 团队现在 across the rail (audit 〇-9); the card's own corners and title belong to TeamNowCard (package 3).
+    // The shell places 团队现在 across the sidebar; the card's own corners and title belong to TeamNowCard.
     const look = await card.evaluate((element: Element) => { const r = element.getBoundingClientRect(); return { x: Math.round(r.x), w: Math.round(r.width) }; });
-    assert.deepEqual(look, { x: 76, w: 244 }, "团队现在 spans the rail as drawn (TodayE: x 76, width 244)");
+    assert.deepEqual(look, { x: 8, w: 231 }, "团队现在 spans the sidebar (x 8, width 231)");
     // The list above 团队现在, as read: where its rows end and where the card begins, whether it is cut by the rail, its fade and end room.
     const railList = (page: any) => page.locator("[data-rail-list]").evaluate((element: Element) => {
-      const r = element.getBoundingClientRect(), style = getComputedStyle(element), card = document.querySelector("[data-team-now]")!.getBoundingClientRect();
+      const r = element.getBoundingClientRect(), style = getComputedStyle(element), card = (document.querySelector("[data-team-now]") ?? document.querySelector("[data-account-row]"))!.getBoundingClientRect();
       const rows = [...element.querySelectorAll("a, button")].map(row => row.getBoundingClientRect()).filter(row => row.height > 0);
       return { bottom: r.bottom, cardTop: card.top, overflows: element.scrollHeight > element.clientHeight, mask: style.maskImage || style.webkitMaskImage, padding: style.paddingBottom,
         lastRow: Math.max(...rows.map(row => row.bottom)), visibleRows: rows.filter(row => row.top < r.bottom).length };
@@ -173,15 +170,17 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     const fits = await railList(today.page);
     assert.ok(!fits.overflows && fits.lastRow <= fits.bottom - 24, `今天: the briefs fit and end above the fade, which shows nothing (last row ${fits.lastRow}, list ends ${fits.bottom})`);
     await today.context.close();
-    // 目标与里程碑 adds the goal tree, longer than the rail: its rows fade out over the last 24px instead of being cut flush against the card,
-    // the card stays 8px (the rail's gap) and more below the list, and scrolled to its end the last row is clear of the fade.
+    // 目标与里程碑 lists the goal tree, longer than its room (no 往日日报 and no 团队现在 there: they belong to 今天's own page): its rows fade
+    // out over the last 24px instead of being cut flush against the account row, which stays 8px and more below the list, and scrolled to its
+    // end the last row is clear of the fade.
     const journey = await open(1440, 900, `${root}/journey`);
     await journey.page.getByRole("heading", { name: "目标与里程碑" }).waitFor();
+    assert.deepEqual([await journey.page.locator("aside[aria-label=项目导航] [data-today-rail]").count(), await journey.page.locator("aside[aria-label=项目导航] [data-team-now]").count()], [0, 0], "目标与里程碑: neither 往日日报 nor 团队现在");
     const cut = await railList(journey.page);
-    assert.ok(cut.overflows, "目标与里程碑: the list is longer than the rail");
+    assert.ok(cut.overflows, "目标与里程碑: the list is longer than its room");
     assert.match(cut.mask, /^linear-gradient\(rgb\(0, 0, 0\) calc\(100% - 24px\), rgba\(0, 0, 0, 0\)\)$/, `the list's last 24px fade out (${cut.mask})`);
     assert.equal(cut.padding, "24px", "with room as tall as the fade at its end");
-    assert.ok(cut.cardTop - cut.bottom >= 8, `团队现在 begins at least the rail's 8px below the list (${cut.cardTop - cut.bottom})`);
+    assert.ok(cut.cardTop - cut.bottom >= 8, `the account row begins at least 8px below the list (${cut.cardTop - cut.bottom})`);
     // The keyboard brings a row in from below: Tab to the list's last row, and it stops above the fade with its focus ring (scroll-padding).
     const lastRow = journey.page.locator("[data-rail-list] a, [data-rail-list] button").last();
     await lastRow.focus();
@@ -215,28 +214,35 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     await phone.context.close();
   }
 
-  // 1b2. The inner rail is 284px in 工作 (WorkE) and 264px in 今天 and 团队 (TodayE, TeamE); collapsed and as a drawer it is unaffected.
+  // 1b2. The sidebar is 248px on every page; collapsed it is 64px of icons with the same entries, each saying its name and its state.
   {
     const width = async (page: any) => page.locator("aside[aria-label=项目导航]").first().evaluate((element: Element) => Math.round(element.getBoundingClientRect().width));
     const { page, context } = await open(1440, 900, `${root}/overview`);
-    const rail = page.locator("[data-shell=rail]");
-    assert.equal(await width(page), 264, "今天: 264");
-    await rail.getByRole("link", { name: /^工作/ }).click(); await page.waitForURL(/\/work/);
-    await page.getByRole("navigation", { name: "工作分区" }).waitFor();
-    assert.equal(await width(page), 284, "工作: 284");
-    // The count at the end of 任务 is the drawing's `.end`: 14px at 500 in the narrow numerals (audit 四-14).
+    const side = page.locator("[data-shell=sidebar]");
+    assert.equal(await width(page), 248, "今天: 248");
+    await side.getByRole("link", { name: /^任务/ }).click(); await page.waitForURL(/\/work/);
+    assert.equal(await width(page), 248, "任务: 248");
+    // The count at the end of 任务: 14px at 500 in the narrow numerals.
     const count = page.locator("[data-section-count=work]");
     await count.waitFor();
     assert.deepEqual(await count.evaluate((element: Element) => { const s = getComputedStyle(element); return [s.fontSize, s.fontWeight, s.fontFamily.split(",")[0]!.replace(/"/g, "")]; }),
       ["14px", "500", "Barlow Semi Condensed"], "任务's count: 14px, 500, narrow numerals");
-    assert.equal(await page.locator("#workspace-main").evaluate((element: Element) => Math.round(element.getBoundingClientRect().x)), 68 + 284, "the panel starts after the wider rail");
-    assert.deepEqual(await page.locator("[data-project-switch]").evaluate((element: Element) => { const r = element.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.width)]; }), [76, 264], "the switcher fills the wider rail");
-    await rail.getByRole("link", { name: /^团队/ }).click(); await page.waitForURL(/\/arrangement/);
-    await page.getByRole("navigation", { name: "团队分区" }).waitFor();
-    assert.equal(await width(page), 264, "团队: 264");
-    await rail.getByRole("button", { name: "收起项目导航" }).click();
+    assert.equal(await page.locator("#workspace-main").evaluate((element: Element) => Math.round(element.getBoundingClientRect().x)), 248, "the panel starts after the sidebar");
+    await side.getByRole("link", { name: /^统筹安排/ }).click(); await page.waitForURL(/\/arrangement/);
+    assert.equal(await width(page), 248, "统筹安排: 248");
+    const names = await side.locator("a[data-entry]").evaluateAll((links: Element[]) => links.map(link => link.getAttribute("data-entry")));
+    await side.getByRole("button", { name: "收起项目导航" }).click();
     assert.equal(await page.locator("[data-shell=frame]").getAttribute("data-rail"), "hidden");
-    assert.equal(await page.locator("#workspace-main").evaluate((element: Element) => Math.round(element.getBoundingClientRect().x)), 68, "collapsed, no rail width is kept");
+    assert.equal(await page.locator("aside[aria-label=项目导航]").getAttribute("data-sidebar"), "icons", "collapsed, the sidebar is its icons");
+    assert.equal(await width(page), 64, "64px wide");
+    assert.equal(await page.locator("#workspace-main").evaluate((element: Element) => Math.round(element.getBoundingClientRect().x)), 64, "and the panel starts after it");
+    const icons = await side.locator("a[data-entry]").evaluateAll((links: Element[]) => links.map(link => ({ entry: link.getAttribute("data-entry"), said: link.getAttribute("aria-label") ?? "", box: `${Math.round(link.getBoundingClientRect().width)}×${Math.round(link.getBoundingClientRect().height)}`, current: link.getAttribute("aria-current") })));
+    assert.deepEqual(icons.map(icon => icon.entry), names, "the same entries");
+    assert.ok(icons.every(icon => icon.box === "40×40"), `each a 40px icon (${icons.map(icon => icon.box)})`);
+    assert.match(icons.find(icon => icon.entry === "overview")!.said, /^今天，\d+ 件等你处理$/, "今天 says its name and how many things wait");
+    assert.equal(icons.find(icon => icon.entry === "arrangement")!.current, "page", "the page on screen stays marked");
+    await side.getByRole("button", { name: "展开项目导航" }).click();
+    assert.equal(await page.locator("[data-shell=frame]").getAttribute("data-rail"), "shown");
     await context.close();
     // On a phone the rail is a drawer of its own width in every space.
     const phone = await open(390, 844, `${root}/work`);

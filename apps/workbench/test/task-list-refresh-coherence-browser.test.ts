@@ -142,11 +142,11 @@ test("returning to Task work reflects newer work changes, and a started Run with
   assert.equal(await firstRow.locator("xpath=ancestor::*[@data-task-group][1]").getAttribute("data-task-group"), "running", "a started run is under 正在做");
 
   await fetch(`${base}/__fixture/append`);
-  const spaces = page.getByRole("navigation", { name: "空间" });
-  await spaces.getByRole("link", { name: "团队", exact: true }).click();
+  const spaces = page.locator("[data-shell=sidebar]");
+  await spaces.getByRole("link", { name: /^统筹安排/ }).click();
   await page.waitForURL(new RegExp(`/p/${projectId}/(arrangement|sessions)`), { waitUntil: "commit", timeout: 5000 })
     .catch(() => assert.fail(`did not leave Task work: ${page.url()}`));
-  await spaces.getByRole("link", { name: "工作", exact: true }).click();
+  await spaces.getByRole("link", { name: /^任务/ }).click();
   await page.waitForURL(new RegExp(`/p/${projectId}/work(?:\\?|$)`), { waitUntil: "commit", timeout: 5000 })
     .catch(() => assert.fail(`did not return to Task work: ${page.url()}`));
 

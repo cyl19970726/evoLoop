@@ -8,8 +8,8 @@ export type Space = "today" | "work" | "team";
 /** The outer rail and the narrow tab bar, in order. */
 export const spaces: readonly Space[] = ["today", "work", "team"];
 export const spaceLabels: Record<Space, string> = { today: "今天", work: "工作", team: "团队" };
-/** The inner rail's width in each space, as drawn: 工作 284 (WorkE), 今天 and 团队 264 (TodayE, TeamE). Tokens --sidebar-width-work and --sidebar-width. */
-export const railWidths: Record<Space, number> = { today: 264, work: 284, team: 264 };
+/** The sidebar's width as drawn on the canvas (boards 外壳): 248 with the names, 64 with the icons alone. Tokens --sidebar-width and --sidebar-width-collapsed. */
+export const sidebarWidths = { shown: 248, hidden: 64 } as const;
 
 export interface NavItem {
   section: Section; label: string;
@@ -20,11 +20,13 @@ export interface NavItem {
 }
 
 /**
- * 今天 is one page (step 5 of the implementation order): 今日简报, 等你处理的 (the complete list, with the operations whose result is unknown),
- * 结果是否有效 and the 里程碑 table. It has no sections: its inner rail lists the briefs by day (features/overview/TodayRail.tsx). 目标与里程碑
- * (`/journey`) and 结果未知的操作 (`/operations`) take no place of their own; each is reached from its row on 今天. `/inbox` opens the list on 今天.
+ * 今天: the day's page and 目标与里程碑 (the canvas board 外壳: the owner's first question, where the project is going, has its own entry).
+ * 结果未知的操作 (`/operations`) takes no place of its own and is reached from its row on 今天. `/inbox` opens the list on 今天.
  */
-export const todayNavigation: readonly NavItem[] = [];
+export const todayNavigation: readonly NavItem[] = [
+  { section: "overview", label: "今天", icon: "today" },
+  { section: "journey", label: "目标与里程碑", icon: "flag" },
+];
 
 /** 工作: 任务, 文档, 日程; 知识空间 joins after 文档 once the project has a knowledge backend. */
 export const workNavigation: readonly NavItem[] = [
@@ -45,6 +47,13 @@ export const teamNavigation: readonly NavItem[] = [
 ];
 
 export const spaceNavigation: Record<Space, readonly NavItem[]> = { today: todayNavigation, work: workNavigation, team: teamNavigation };
+
+/** The sidebar's groups in order: every space's entries are listed at once. 今天's group has no heading (its first entry says it). */
+export const navigationGroups: readonly { space: Space; heading: string | null; items: readonly NavItem[] }[] = [
+  { space: "today", heading: null, items: todayNavigation },
+  { space: "work", heading: spaceLabels.work, items: workNavigation },
+  { space: "team", heading: spaceLabels.team, items: teamNavigation },
+];
 
 /** The pages the account (设置) menu opens, in its order. What the platform maintains takes no place in a space. */
 export const accountMenuNavigation: readonly NavItem[] = [
@@ -95,12 +104,12 @@ export function spaceOf(route: Route): Space | null {
 
 /**
  * The navigation entry a page highlights: a task (and an evaluation opened from one) highlights 任务, a document 文档,
- * 统筹安排 both of its addresses; a milestone's detail (目标与里程碑) and 结果未知的操作 highlight 今天, from whose rows they are
- * opened; 分工讨论 highlights 复盘, which it is part of. An agent's conversation highlights the agent's own row in the directory, so no entry.
+ * 统筹安排 both of its addresses; 结果未知的操作 highlights 今天, from whose row it is opened; 目标与里程碑 highlights its own entry;
+ * 分工讨论 highlights 复盘, which it is part of. An agent's conversation highlights the agent's own row in the directory, so no entry.
  */
 export function entryOf(route: Pick<Route, "section" | "session">): Section | null {
   const { section } = route;
-  if (section === "journey" || section === "operations" || section === "inbox") return "overview";
+  if (section === "operations" || section === "inbox") return "overview";
   if (section === "discussions") return "reviews";
   if (section === "task" || section === "create-task" || section === "evaluations") return "work";
   if (section === "document") return "documents";
@@ -148,7 +157,41 @@ export function spaceHref(store: Store | null, actorId: string, projectId: strin
   return spaceHome(projectId, space);
 }
 
+// The entries whose page is a list the reader shapes (a filter, a search, a selected row). 今天, 目标与里程碑 and 统筹安排 always open as themselves.
+const listEntries: readonly Section[] = ["work", "documents", "knowledge", "schedules", "roles", "reviews"];
+const entryKey = (actorId: string, projectId: string, entry: Section) => `evoloop:entry:${actorId}:${projectId}:${entry}`;
+
+/**
+ * Each list entry of the sidebar keeps its own page's last address, so leaving for another page and coming back by the entry finds the list
+ * as the reader left it (M5). Only the list's own address is kept: an object opened from it (a task, a document) is not where the entry leads.
+ */
+export function rememberEntry(store: Store | null, actorId: string, projectId: string, route: Route, path: string): void {
+  if (!route.projectId || route.projectId !== projectId || !path.startsWith(`/p/${projectId}/`) || !listEntries.includes(route.section)) return;
+  try { store?.setItem(entryKey(actorId, projectId, route.section), path); } catch { /* memory is a convenience */ }
+}
+
+/** Where an entry of the sidebar points: the list as the reader left it, else the page's plain address. */
+export function entryHref(store: Store | null, actorId: string, projectId: string, entry: Section): string {
+  try {
+    const saved = listEntries.includes(entry) ? store?.getItem(entryKey(actorId, projectId, entry)) : null;
+    if (saved?.startsWith(`/p/${projectId}/`) && parseRoute(saved).section === entry) return saved;
+  } catch { /* fall back to the plain address */ }
+  return href(projectId, entry);
+}
+
 /** The first letter or digit of the project name ("【示例】工作台" → "示"), so brackets never become the mark. */
 export function projectInitial(title: string): string {
   return (/[\p{L}\p{N}]/u.exec(title)?.[0] ?? "E").toUpperCase();
+}
+
+/**
+ * What an entry says after its name. `wait`: things waiting for the reader (amber). `total`: a quiet figure. `hint`: a few words in the waiting
+ * colour. `stop`: the team is stopped (red). `label` is the whole sentence, for the hover hint and a screen reader.
+ */
+export type EntryMeta = { kind: "wait" | "total" | "quiet" | "hint" | "stop"; text: string; label: string };
+
+/** What waits on 今天, as the entry writes it: nothing for 0, 待核对 as a question mark. */
+export function waitingMeta(count: number | null): EntryMeta | null {
+  if (count === 0) return null;
+  return count === null ? { kind: "wait", text: "?", label: "等你处理的数目待核对" } : { kind: "wait", text: count > 99 ? "99+" : String(count), label: `${count} 件等你处理` };
 }

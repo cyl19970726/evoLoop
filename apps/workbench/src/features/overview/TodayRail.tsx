@@ -1,58 +1,42 @@
-// The inner rail of 今天 (docs/frontend/core-layout-design.md 每个区域回答什么): 今天 itself, then the briefs by day, then the way to every brief.
-// The live report and dated archives share the brief shelf.
-import type * as React from "react";
-import { Icon, cn, railGroupTitle, type IconName } from "@evoloop/ui";
-import { href } from "../../shared/ui/shared";
+// 往日日报 in the sidebar while the reader is on 今天 (canvas board 外壳 · 今天): the last few reports by day, and on the heading's row the way to every earlier one. The
+// day's own page is the sidebar's 今天 entry, so it is not listed again here. The live report and dated archives share the brief shelf.
 import { allBriefsHref, briefHref, useBriefParam, useBriefShelf } from "./briefReads";
-import { railBriefLimit, shortDate, type BriefEntry } from "./todayPresentation";
+import { railBriefLimit, shortDate, weekdayOf, type BriefEntry } from "./todayPresentation";
 import { reportText } from "./dailyReport";
 
-function Entry({ to, icon, label, date, current, onNavigate, count }: { to: string; icon: IconName; label: string; date?: string | undefined; current: boolean; onNavigate(): void; count?: React.ReactNode }) {
-  return <a href={to} onClick={onNavigate} aria-current={current ? "page" : undefined}
-    className={cn("selected-mark flex min-h-9.5 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-text-secondary outline-none hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)]",
-      current && "bg-accent font-semibold text-foreground hover:bg-accent")}>
-    <Icon name={icon} size={20} filled={current} className="shrink-0" />
-    <span className="flex min-w-0 flex-1 flex-col">
-      {date && <span className="font-numeric text-caption tabular-nums text-muted-foreground">{date}</span>}
-      <span className="truncate">{label}</span>
-    </span>
-    {count}
-  </a>;
-}
+const groupTitle = "m-0 flex h-6 items-center px-2.5 text-caption font-medium tracking-[0.04em] text-muted-foreground";
+const row = "selected-mark flex flex-col gap-px rounded-md px-2.5 py-1.5 leading-(--leading-tight) text-text-secondary outline-none hover:bg-selected hover:text-foreground focus-visible:shadow-[var(--focus-ring)]";
 
-export interface TodayRailProps {
-  projectId: string;
-  /** True on every page of 今天 that is not a brief being read: 今天 itself, a milestone's detail, 结果未知的操作. */
-  onToday: boolean;
-  onNavigate(): void;
-  /** The count 今天 carries, placed on its entry. */
-  count?: React.ReactNode;
-}
+export interface TodayRailProps { projectId: string; onNavigate(): void }
 
 function briefTitle({ title, dayKey }: BriefEntry): string {
   const heading = dayKey ? title.replace(`（${dayKey}）`, "").replace(`(${dayKey})`, "").replace(dayKey, "") : title;
   return reportText(heading) || "日报标题未登记";
 }
+/** 12-04 周五: the day as a list writes it, with its weekday. */
+const dayText = (dayKey: string | null) => dayKey ? `${shortDate(dayKey)} ${weekdayOf(dayKey)}`.trim() : "日期未登记";
 
-/** 今天, the last few briefs by day, and 更早的简报. A list that could not be read says so; it never reads as "no briefs". */
-export function TodayRail({ projectId, onToday, onNavigate, count }: TodayRailProps) {
-  const { shelf, more, read, todayKey } = useBriefShelf(projectId);
+/** The last few reports by day and 更早的日报. A list that could not be read says so; it never reads as "no reports". */
+export function TodayRail({ projectId, onNavigate }: TodayRailProps) {
+  const { shelf, more, read } = useBriefShelf(projectId);
   const shown = useBriefParam();
   const earlier = shelf?.earlier ?? [];
   const listed = earlier.slice(0, railBriefLimit);
-  const todayBrief = shelf?.today ?? null;
-  // As the drawing's rail: 8px between the group title and each row (TodayE: rows at 169, 215, 261).
-  return <div data-today-rail="" className="flex flex-col gap-2">
-    <p className={cn(railGroupTitle, "m-0")}>日报</p>
-    <ul className="m-0 flex list-none flex-col gap-2 p-0">
-      <li><Entry to={href(projectId, "overview")} icon="today-plain" label="今天的工作日报" date={shortDate(todayKey)} onNavigate={onNavigate} count={count}
-        current={onToday && (!shown || shown === todayBrief?.id)} /></li>
+  // Nothing earlier and nothing to say about the read: the group takes no room.
+  if (shelf && !listed.length && !more) return null;
+  return <nav data-ui="" aria-label="往日日报" data-today-rail="" className="flex flex-col gap-0.5">
+    <div className="flex items-center justify-between">
+      <p className={groupTitle}>往日日报</p>
+      {(earlier.length > listed.length || more) && <a href={allBriefsHref(projectId)} onClick={onNavigate} data-rail-earlier=""
+        className="rounded-sm px-2.5 text-caption text-muted-foreground outline-none hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">更早的日报</a>}
+    </div>
+    <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
       {listed.map(entry => <li key={entry.id} data-rail-brief={entry.id}>
-        <Entry to={briefHref(projectId, entry.id)} icon="document" label={briefTitle(entry)} date={entry.dayKey ?? "日期未登记"}
-          current={shown === entry.id} onNavigate={onNavigate} /></li>)}
-      {(earlier.length > listed.length || more) && <li><Entry to={allBriefsHref(projectId)} icon="history" label="更早的简报" current={false} onNavigate={onNavigate} /></li>}
+        <a href={briefHref(projectId, entry.id)} onClick={onNavigate} aria-current={shown === entry.id ? "page" : undefined} className={row}>
+          <span className="font-numeric text-caption tabular-nums text-muted-foreground">{dayText(entry.dayKey)}</span>
+          <span className="truncate text-label">{briefTitle(entry)}</span>
+        </a></li>)}
     </ul>
-    {!shelf && <p className="m-0 px-2.5 py-1 text-caption text-muted-foreground" role="status">{read.isError ? "简报列表这次没有读到。" : "正在读取简报…"}</p>}
-    {shelf && !todayBrief && !earlier.length && <p className="m-0 px-2.5 py-1 text-caption text-muted-foreground">这个项目还没有简报。</p>}
-  </div>;
+    {!shelf && <p className="m-0 px-2.5 py-1 text-caption text-muted-foreground" role="status">{read.isError ? "日报列表这次没有读到。" : "正在读取日报…"}</p>}
+  </nav>;
 }

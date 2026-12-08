@@ -88,16 +88,9 @@
 }
 
 /* The place you are: one neutral fill and heavier text (design language, one signal per state). No edge bar.
-   On the shell (rails) the fill is one step darker (--selected-on-shell, set by .shell-ground); the keyboard focus ring stays on top.
-   The page a row of the inner rail leads to (aria-current, in the wide rail and in the phone's drawer) is the drawings' `.nav.on`
-   instead: the card ground with a 1px strong line drawn inside it, a small framed box. Lists in the centre keep the fill. */
+   On the shell (the sidebar and the phone's drawer) the fill is one step darker (--selected-on-shell, set by .shell-ground), as the canvas
+   draws the entry the reader is on; the keyboard focus ring stays on top. */
 @utility selected-mark {
   &[aria-current="page"], &[aria-current="true"], &[aria-pressed="true"], &[aria-selected="true"], &[data-state="active"] { background-color: var(--selected-fill, var(--accent-soft)); color: var(--text); font-weight: 600; }
-  aside[aria-label="项目导航"] &:is([aria-current="page"], [aria-current="true"]), .mobile-navigation &:is([aria-current="page"], [aria-current="true"]) {
-    background-color: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-strong);
-  }
-  aside[aria-label="项目导航"] &:is([aria-current="page"], [aria-current="true"]):focus-visible, .mobile-navigation &:is([aria-current="page"], [aria-current="true"]):focus-visible {
-    box-shadow: var(--focus-ring);
-  }
 }
 .shell-ground { --selected-fill: var(--selected-on-shell); }

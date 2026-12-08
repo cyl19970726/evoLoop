@@ -13,11 +13,11 @@
 
 | 区域 | 放什么 |
 | --- | --- |
-| 内层栏 | 现在这些内容是项目设置的一个分区（`/settings#settings-repository`），导航无独立入口；旧地址 `/repository` 跳到那里，页面本身仍能渲染；没有对象列表 |
+| 侧栏 | 现在这些内容是项目设置的一个分区（`/settings#settings-repository`），导航无独立入口；旧地址 `/repository` 跳到那里，页面本身仍能渲染；没有对象列表 |
 | 中间（单栏） | 页首和“项目设置”返回；已配置的能力（服务端为本项目判断的九项能力）；本项目的仓库（仓库标识与允许读取的路径）；登记固定 Git 来源与正式采用：两张默认折叠的表单；evoLoop 自身的规范（从这里开始、按问题查阅）；一句说明和“查看过程文档” |
 | 右栏 | 没有 |
 
-外壳与内层栏见[布局](../layout.md)；设置类页面的单栏布局同[项目设置](settings.md)。
+外壳与侧栏见[布局](../layout.md)；设置类页面的单栏布局同[项目设置](settings.md)。
 
 ## 内容与状态
 
@@ -42,7 +42,7 @@
 
 ![仓库规范，1440：已配置的能力，没有右栏](../../assets/frontend-pages/repository-1440.png)
 
-![仓库规范，1024：内层栏收起](../../assets/frontend-pages/repository-1024.png)
+![仓库规范，1024：侧栏收起](../../assets/frontend-pages/repository-1024.png)
 
 ![仓库规范，390](../../assets/frontend-pages/repository-390.png)
 

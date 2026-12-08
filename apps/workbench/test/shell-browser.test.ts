@@ -147,11 +147,11 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
     return page;
   };
 
-  // M5 at 1440: the list's filter and search survive 工作 → 团队 → 工作; the agents' directory search and the
+  // M5 at 1440: the list's filter and search survive 任务 → 统筹安排 → 任务 (the sidebar's list entries keep their own last address); the agents' directory search and the
   // document table's search survive the same round trip.
   const page = await open(1440, 900, `/p/${projectId}/work`);
   const main = page.getByRole("main");
-  const spaces = page.getByRole("navigation", { name: "空间" });
+  const spaces = page.locator("[data-shell=sidebar]");
   await main.locator("li[data-task-row]").first().waitFor();
   // The state select is folded into 更多筛选; the search is on the filter line.
   await main.locator("[data-more-filters] summary").click();
@@ -161,15 +161,15 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   const listAddress = pathOf(page);
   assert.match(listAddress, /state=all/);
   assert.match(listAddress, /q=/);
-  await spaces.getByRole("link", { name: "团队" }).click();
+  await spaces.getByRole("link", { name: /^统筹安排/ }).click();
   await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
   // The directory's search field opens from its magnifier (the tools row of the agent directory).
   await page.getByRole("region", { name: "智能体目录" }).getByRole("button", { name: "搜索智能体" }).click();
   const agentSearch = page.getByLabel("搜索智能体名称或职责");
   await agentSearch.fill("验收");
   await page.getByRole("region", { name: "智能体目录" }).getByRole("link", { name: /验收智能体/ }).waitFor();
-  assert.equal(await spaces.getByRole("link", { name: "工作" }).getAttribute("href"), listAddress, "the work space link points where the list was left");
-  await spaces.getByRole("link", { name: "工作" }).click();
+  assert.equal(await spaces.getByRole("link", { name: /^任务/ }).getAttribute("href"), listAddress, "the 任务 entry points where the list was left");
+  await spaces.getByRole("link", { name: /^任务/ }).click();
   await page.getByRole("heading", { level: 1, name: "任务" }).waitFor({ timeout: 8000 }).catch(async () =>
     assert.fail(`work did not reopen: ${pathOf(page)} main=${(await main.innerText()).slice(0, 400)} pre=${await main.locator("pre").allTextContents()} errors=${errors.join(" | ")}`));
   assert.equal(pathOf(page), listAddress);

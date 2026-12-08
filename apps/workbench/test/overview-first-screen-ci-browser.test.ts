@@ -104,7 +104,7 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
     assert.equal(await waiting.locator("[data-waiting-count]").getAttribute("data-waiting-count"), "6");
     assert.equal(await waiting.locator("[data-waiting-count]").innerText(), "6");
     assert.equal(await waiting.getAttribute("data-waiting-settled"), "true");
-    const spaceLink = page.locator(width < 760 ? "[data-shell=tabs]" : "[data-shell=rail]").locator("a:has([data-space-icon=today])");
+    const spaceLink = page.locator(width < 760 ? "[data-shell=tabs] a:has([data-space-icon=today])" : "[data-shell=sidebar] a[data-entry=overview]");
     assert.match(await spaceLink.innerText(), /^今天\s*6\s*，6 件等你处理$/, "今天 carries the same number");
     assert.match(await waiting.innerText(), /完整清单只在这里/);
     const row = (index: number) => waiting.locator("[data-waiting-row]").nth(index);
@@ -242,7 +242,7 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
   await later.locator("[data-today-reread]").click();
   await later.locator("[data-today-block=waiting] [data-waiting-row=decision]").waitFor({ timeout: 15000 });
   assert.equal(await later.locator("[data-today-block=waiting] [data-waiting-count]").innerText(), "1");
-  await later.locator("[data-shell=rail] a:has([data-space-icon=today])").getByText("1 件等你处理").waitFor({ timeout: 15000 });
+  await later.locator("[data-shell=sidebar] a[data-entry=overview]").getByText("1 件等你处理").waitFor({ timeout: 15000 });
   await later.getByRole("link", { name: "打开今天的存档简报" }).waitFor({ timeout: 15000 });
   // A time at the end of a row is a short figure, with the full time behind it.
   const when = later.locator("[data-today-block=waiting] [data-waiting-row=decision] time").first();
@@ -262,7 +262,7 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
   assert.match(await failingList.locator("[data-waiting-count]").innerText(), /^(至少 \d+|待核对)$/);
   assert.equal(await failingList.locator("[data-waiting-empty]").count(), 0);
   await failingList.getByRole("button", { name: "重试" }).waitFor();
-  assert.match(await failing.locator("[data-shell=rail] a:has([data-space-icon=today])").innerText(), /等你处理的数目待核对/, "今天 does not show a number either");
+  assert.match(await failing.locator("[data-shell=sidebar] a[data-entry=overview]").innerText(), /等你处理的数目待核对/, "今天 does not show a number either");
   await failing.context().close();
 
   // The whole column cannot be read: the list says which kinds, offers a retry, and never says "nothing".
@@ -305,16 +305,18 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
   const stale = await open(1440, 680, "full", "light", "old", "overview");
   const report = stale.locator("[data-today-report]");
   await report.waitFor();
-  const rail = stale.getByRole("navigation", { name: "今天与简报" });
-  assert.equal(await rail.locator("[data-rail-brief]").count(), 2, "the rail lists the earlier briefs by day");
-  assert.equal(await rail.getByRole("link", { name: /今天的工作日报/ }).getAttribute("aria-current"), "page");
+  // The sidebar: the 今天 entry is the day's own page (the one marked), and 往日日报 under the entries lists the earlier briefs by day.
+  const rail = stale.getByRole("navigation", { name: "往日日报" });
+  const todayEntry = stale.locator("[data-shell=sidebar] a[data-entry=overview]");
+  assert.equal(await rail.locator("[data-rail-brief]").count(), 2, "the sidebar lists the earlier briefs by day");
+  assert.equal(await todayEntry.getAttribute("aria-current"), "page");
   await rail.locator("[data-rail-brief] a").first().click();
   const reader = stale.locator("[data-brief-reader]");
   await reader.getByText("三天前的事").waitFor({ timeout: 15000 });
   assert.equal(new URL(stale.url()).search, `?brief=${briefs[1]!.doc.id}`);
   assert.match(await reader.locator("h1").innerText(), new RegExp(`^每日简报 ${dayKey(3)}$`));
   assert.equal(await rail.locator(`[data-rail-brief="${briefs[1]!.doc.id}"] a`).getAttribute("aria-current"), "page", "the rail marks the brief being read");
-  assert.equal(await rail.getByRole("link", { name: /今天的工作日报/ }).getAttribute("aria-current"), null);
+  assert.equal(await todayEntry.getAttribute("aria-current"), null, "and not 今天: one row is marked");
   assert.equal(await reader.locator("[data-brief-older]").getAttribute("href"), `/p/${projectId}/overview?brief=${briefs[2]!.doc.id}`);
   assert.equal(await stale.locator(".project-overview").isVisible(), false, "the page behind the brief is not shown with it");
   await reader.getByRole("link", { name: "回到今天" }).click();
@@ -332,7 +334,7 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
   await rail.locator(`[data-rail-brief="${briefs[2]!.doc.id}"] a`).evaluate((link: HTMLAnchorElement) => link.click());
   await reader.getByText("只有一段话。").waitFor({ timeout: 15000 });
   await stale.waitForFunction(() => scrollY < 5);
-  await rail.getByRole("link", { name: /今天的工作日报/ }).evaluate((link: HTMLAnchorElement) => link.click());
+  await todayEntry.evaluate((link: HTMLAnchorElement) => link.click());
   await report.waitFor();
   await stale.waitForFunction(at => Math.abs(scrollY - at) < 8, left, { timeout: 5000 }).catch(async () => {
     assert.fail(`expected report scroll ${left}, got ${await stale.evaluate(() => scrollY)}`);
@@ -343,8 +345,7 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
   await reader.getByText("只有一段话。").waitFor({ timeout: 15000 });
   // The shell also puts the page back where it was, so what shows is only the calls to scrollTo: none may aim at the place kept for a return from a brief.
   await stale.evaluate(() => { const calls: number[] = []; (window as Json).__scrolls = calls; const real = window.scrollTo.bind(window); window.scrollTo = ((...args: Json[]) => { calls.push(Number(typeof args[0] === "object" ? args[0]?.top : args[1])); return real(...args as [Json]); }) as typeof window.scrollTo; });
-  const spaces = stale.locator("[data-shell=rail] a:has([data-space-icon])");
-  await spaces.nth(1).click();
+  await stale.locator("[data-shell=sidebar] a[data-entry=work]").click();
   await stale.getByRole("heading", { name: "任务", exact: true, level: 1 }).waitFor({ state: "attached" });
   // The space link would bring back the brief that was open; an address of 今天 itself (as a link inside the app gives) shows the page.
   await stale.evaluate(path => { history.pushState({}, "", path); window.dispatchEvent(new PopStateEvent("popstate")); }, `/p/${projectId}/overview`);
@@ -354,7 +355,7 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
   await stale.context().close();
 
   const unread = await open(1440, 900, "empty", "light", "fail", "overview");
-  await unread.locator("[data-today-rail]").getByText(/简报列表这次没有读到/).waitFor({ timeout: 20000 });
+  await unread.locator("[data-today-rail]").getByText(/日报列表这次没有读到/).waitFor({ timeout: 20000 });
   await unread.context().close();
 
   // Under 340px 组织自己在处理's line wraps (it is long and CJK has no word spaces to keep a break away from), and

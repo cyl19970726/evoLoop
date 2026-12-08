@@ -163,7 +163,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await page.getByRole("button", { name: "进入", exact: true }).click();
     if (first !== "overview") {
       await page.locator("[data-page-key]:not([hidden])").first().waitFor({ timeout: 15000 });
-      await page.locator("[data-shell=rail] a:has([data-space-icon=today])").click();
+      await page.locator("[data-shell=sidebar] a[data-entry=overview]").click();
     }
     return page as Page;
   };

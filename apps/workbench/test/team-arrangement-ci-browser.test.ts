@@ -33,10 +33,13 @@ test("统筹安排 (the agents space home) is the only page with the arrangement
       assert.match(await role.innerText(), /统筹安排：谁在做什么、谁空闲、队伍与冲突，是唯一显示安排的页面/);
       assert.equal(await role.locator("a", { hasText: "运行与接入" }).getAttribute("href"), `/p/${projectId}/runtime`);
       assert.equal(await role.locator("a", { hasText: "智能体目录" }).getAttribute("href"), `/p/${projectId}/sessions`);
-      // 统筹安排 lives in 团队 (DEC-057): the work navigation is not shown, and its entry is the marked one among 团队's sections.
-      assert.equal(await page.getByRole("navigation", { name: "工作分区" }).count(), 0, "团队 has no work navigation");
-      assert.equal(await page.locator(width < 760 ? "[data-shell=tabs]" : "[data-shell=rail]").locator("a[aria-current=page]").locator("[data-space-icon]").getAttribute("data-space-icon"), "team", "统筹安排 is in 团队");
-      if (width >= 760) assert.equal(await page.getByRole("navigation", { name: "团队分区" }).locator("a[aria-current=page]").innerText(), "统筹安排");
+      // 统筹安排 lives in 团队 (DEC-057): the 团队 tab is the marked space (the tab bar is in the page at every width), and on a wide screen its
+      // entry is the one marked in the whole sidebar, in the 团队 group.
+      assert.equal(await page.locator("[data-shell=tabs]").locator("a[aria-current=page]").locator("[data-space-icon]").getAttribute("data-space-icon"), "team", "统筹安排 is in 团队");
+      if (width >= 760) {
+        assert.deepEqual(await page.locator("[data-shell=sidebar] a[data-entry][aria-current=page]").evaluateAll((links: Element[]) => links.map(link => link.getAttribute("data-entry"))), ["arrangement"]);
+        assert.equal(await page.getByRole("navigation", { name: "团队分区" }).locator("a[aria-current=page]").getAttribute("data-entry"), "arrangement");
+      }
       if (shots) await page.screenshot({ path: `${shots}/team-arrangement-${width}.png` });
 
       // 2. 运行与接入: the sentence, the link, and none of the arrangement facts.

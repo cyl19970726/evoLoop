@@ -54,7 +54,7 @@ test("a 401 signs out and clears the page; a revoked project returns to the proj
   assert.equal(await page.locator(".auth-card").count(), 0);
 
   revokedA = true;
-  await page.locator('[data-shell=rail] a[href="/"]').click();
+  await page.locator("[data-shell=sidebar] a[data-project-switch]").click();
   await page.getByRole("heading", { name: "你的项目" }).waitFor();
   assert.equal(await page.locator(`a[href="/p/${projectA}/work"]`).count(), 0, "the list rereads each project; A is no longer readable");
   // Task 523a91e9: the readable project's card opens its overview, with the task list one link beside it.

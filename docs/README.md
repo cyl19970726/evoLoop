@@ -75,7 +75,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[两张产�
 | [设计基础](frontend/foundations.md) | 颜色、文字、间距、断点、动效与状态的视觉表达 |
 | [组件清单](frontend/components.md) | 用哪个组件、何时用，以及对话流、状态和布局组件 |
 | [场景与交互](frontend/scenarios.md) | 十个使用场景怎样穿过页面，跳转、返回与筛选规则，现有页面放在哪里 |
-| [布局](frontend/layout.md) | 双左栏导航、中间内容、右侧信息，各页放什么，窄屏怎样变化 |
+| [布局](frontend/layout.md) | 一条侧栏导航、中间内容、右侧信息，各页放什么，窄屏怎样变化 |
 | [六类页面说明](frontend/README.md#页面说明) | 各页回答什么、三栏放什么、各种状态、截图和代码位置 |
 | [前端架构](frontend/architecture.md) | 组件、路由、Query/Command、原件阅读与部署怎样承接页面目标 |
 
