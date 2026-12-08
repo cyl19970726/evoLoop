@@ -1,19 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { originKind, originSentence } from "../src/shared/taskSource.ts";
-import { originKind as todayOriginKind } from "../src/features/overview/todayWork.ts";
 import { boundarySentence, conditionItems, firstSentence, goalName, relayCurrent, relayMarks, returnCount, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
-
-test("the task page and 今天 read a task's source by one rule", () => {
-  const detail = (evidence: string) => ({ proposal: { evidence } });
-  for (const [facts, me] of [
-    [undefined, "owner"], [{ detail: detail("使用者 12-08 要求当晚改掉。") }, "owner"], [{ detail: detail("值守时发布失败。"), author: "owner" }, "owner"],
-    [{ detail: detail("**user** 要求改掉。") }, "owner"], [{ detail: detail("requirements 值守时发布失败。"), author: "requirements" }, "owner"],
-    [{ detail: detail(""), timing: { executeAtUtc: "2026-12-08T00:00:00Z" } }, "owner"], [{ detail: detail("x"), origin: { scheduleId: "s" } }, "owner"],
-  ] as const) assert.equal(originKind(facts as never, me), todayOriginKind(facts as never, me));
-  assert.equal(originKind({ detail: detail("[使用者](x) 提的。") }, "owner"), "owner");
-  assert.equal(originSentence("`user` 说：要快。然后。"), "使用者 说：要快。");
-});
 
 test("谁交给谁 places the task on the step its phase or reader state names", () => {
   assert.equal(relayCurrent({ state: "in_progress", phase: "rework", reader: null }), "执行");
@@ -38,7 +25,7 @@ test("the acceptance conditions come one per line, or as written when they are s
 });
 
 test("sentences, goal names, times and the completion boundary read as words", () => {
-  assert.equal(firstSentence("打回原因：两页不一致\n今天页写的不一样。其余通过。"), "今天页写的不一样");
+  assert.equal(firstSentence("打回原因：两页不一致\n今天页写的不一样。其余通过。"), "两页不一致 今天页写的不一样", "the label goes, the first line stays");
   assert.equal(goalName("到 12-10，用自己把自己开发下去：改版全部在实例上。"), "到 12-10，用自己把自己开发下去");
   const now = new Date(2026, 11, 8, 12, 0);
   assert.equal(shortTime(new Date(2026, 11, 8, 4, 4).toISOString(), now), "今天 04:04");

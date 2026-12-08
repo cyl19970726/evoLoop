@@ -59,7 +59,7 @@ export function GoalCard({ context, active, goal, paused, today, milestones, pro
     {milestones && <div data-goal-progress="" className="flex flex-col gap-2.5">
       {milestones.length > 0 && <Waypoints minPointWidth="8rem" {...milestonePath(milestones)} />}
       <p className="m-0 flex flex-wrap gap-x-3 gap-y-1 text-label text-muted-foreground">
-        <span>{achieved} 个达成</span><span>{awaitingReview} 个等回看</span><span>{working} 个在做</span>{other > 0 && <span>{other} 个其他状态</span>}
+        <span>{achieved} 个达成</span><span>{awaitingReview} 个等你回看</span><span>{working} 个在做</span>{other > 0 && <span>{other} 个其他状态</span>}
       </p>
     </div>}
     <GoalGaps projectId={projectId} active={active} milestones={milestones} projectionError={projectionError} />

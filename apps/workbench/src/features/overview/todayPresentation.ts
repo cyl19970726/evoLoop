@@ -2,24 +2,12 @@
 // step 5 of the implementation order in docs/frontend/core-layout-design.md). Pure, tested without React (today-presentation.test.ts).
 // A brief is a document of the kind `brief` whose title carries its day ("每日简报 2026-11-23"); nothing here writes or invents one.
 import type { IconName, Tone } from "@evoloop/ui";
+import { dayKeyOf, dayNumberOf, shortDate } from "../../shared/dayTime";
+import { plainLine } from "../../shared/readerText";
 
 const dayMs = 86_400_000;
-const pad = (value: number) => String(value).padStart(2, "0");
 
-/** The reader's own calendar day, `YYYY-MM-DD`, in the browser's time zone. */
-export function dayKeyOf(at: Date): string {
-  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
-}
-
-/** A day key as a count of days, so two keys can be compared without any time zone; null when it is not a real date. */
-export function dayNumberOf(key: string | null | undefined): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key ?? "");
-  if (!match) return null;
-  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const at = Date.UTC(year, month - 1, day);
-  const back = new Date(at);
-  return back.getUTCFullYear() === year && back.getUTCMonth() === month - 1 && back.getUTCDate() === day ? Math.round(at / dayMs) : null;
-}
+export { dayKeyOf, dayNumberOf, shortDate, shortWhen } from "../../shared/dayTime";
 
 const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
 /** 周六 for a day key; "" when the key is not a date. */
@@ -30,7 +18,6 @@ export function weekdayOf(key: string): string {
 
 /** `11.28` for the page header and `11-28` for lists; "" when the key is not a date. */
 export const dotDate = (key: string): string => dayNumberOf(key) === null ? "" : `${key.slice(5, 7)}.${key.slice(8, 10)}`;
-export const shortDate = (key: string): string => dayNumberOf(key) === null ? "" : key.slice(5);
 
 /** 今天, 昨天, the weekday within the last week, else the date; a day after today is written as its date. */
 export function dayLabel(key: string, todayKey: string): string {
@@ -45,19 +32,6 @@ export function daysAgoText(key: string, todayKey: string): string {
   const day = dayNumberOf(key), today = dayNumberOf(todayKey);
   if (day === null || today === null || today - day <= 0) return "";
   return today - day === 1 ? "昨天" : `${today - day} 天前`;
-}
-
-/**
- * A time for a row of a list, short enough to read as a figure: 今天 09:30, 昨天 17:30, 11-09 17:30, and the year too once it is not this one. In
- * the reader's own time zone. A time that cannot be read is said as such.
- */
-export function shortWhen(iso: string | null | undefined, todayKey: string): string {
-  const at = iso ? new Date(iso) : null;
-  if (!at || Number.isNaN(at.getTime())) return "时间未读到";
-  const key = dayKeyOf(at), time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
-  const ago = (dayNumberOf(todayKey) ?? NaN) - (dayNumberOf(key) ?? NaN);
-  const day = ago === 0 ? "今天" : ago === 1 ? "昨天" : key.slice(0, 4) === todayKey.slice(0, 4) ? shortDate(key) : key;
-  return `${day} ${time}`;
 }
 
 export interface BriefDocument { id: string; title: string; updatedAt?: string | undefined }
@@ -106,11 +80,7 @@ export interface BriefDigest {
   lead: string[];
 }
 
-/** Markdown marks taken off one line so it reads as a sentence: emphasis, code ticks, links (the words stay), stray escapes. */
-export function plainLine(text: string): string {
-  return text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/(\*\*|__)(.+?)\1/g, "$2")
-    .replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, "$1$2").replace(/`([^`]+)`/g, "$1").replace(/\\([*_`[\]()#>~-])/g, "$1").replace(/\s+/g, " ").trim();
-}
+export { plainLine } from "../../shared/readerText";
 
 /**
  * The outline of a brief for the first screen: its own headings and the first-level points under each. Only what the document says, in its

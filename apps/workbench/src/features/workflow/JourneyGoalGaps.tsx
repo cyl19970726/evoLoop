@@ -3,6 +3,7 @@
 // every page tells, from the same read and in the same sentence; out while nothing is held or the holds are unread.
 import { Fragment } from "react";
 import { cn } from "@evoloop/ui";
+import { shortWhen } from "../../shared/dayTime";
 import { holdSummary, holdTarget } from "../../shared/providerHoldPresentation";
 import { useProviderHolds } from "../../shared/providerHolds";
 import { useHoldSentence } from "../../shared/ui/HoldSentence";
@@ -14,21 +15,13 @@ import { goalGaps } from "./journeyPresentation";
 const card = "flex min-w-0 flex-[1_1_18.75rem] flex-col gap-1 rounded-lg border px-4 py-3.5 text-label [overflow-wrap:anywhere]";
 const title = "m-0 text-caption font-medium";
 
-/** MM-DD HH:mm in the reader's time zone. */
-function since(at: string): string | null {
-  const time = new Date(at);
-  if (Number.isNaN(time.getTime())) return null;
-  const two = (value: number) => String(value).padStart(2, "0");
-  return `${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}:${two(time.getMinutes())}`;
-}
-
 function HoldCard({ projectId, active }: { projectId: string; active: boolean }) {
   const read = useProviderHolds(projectId, active);
   const summary = holdSummary(read.data);
   const sentence = useHoldSentence(projectId, summary);
   if (!summary || !sentence) return null;
   const opened = read.data?.items.filter(hold => hold.state === "held").map(hold => hold.openedAt).sort()[0];
-  const from = opened ? since(opened) : null;
+  const from = opened && !Number.isNaN(Date.parse(opened)) ? shortWhen(opened) : null;
   const who = summary.sessionIds.length ? `${summary.sessionIds.length} 个智能体停着` : "新的运行已暂停";
   return <div data-goal-blocker="" className={cn(card, "border-destructive/40 bg-danger-soft")}>
     <h4 className={cn(title, "text-destructive")}>挡着的事：{who}</h4>

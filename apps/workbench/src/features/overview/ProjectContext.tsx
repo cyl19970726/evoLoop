@@ -13,12 +13,13 @@ import type { ReceiptFacts } from "../settings";
 import { useStageProjection } from "../stages";
 import { decisionLink, inboxKeys, readDecisions } from "../workflow";
 import { briefHref, useBriefShelf } from "./briefReads";
-import { goalDigest, reportText, type DailyWork } from "./dailyReport";
+import { goalDigest, reportText } from "./dailyReport";
 import { readReportTaskFacts } from "../../shared/taskFacts";
 import { readDailyGoals, readDailyWork, readDiscussionQuestion, readOpinion } from "./dailyReportReads";
 import { dayKeyOf, decisionRequestAnchor } from "./todayPresentation";
-import { inLastDay, lastDayFacts, returnedObservations, splitAdvice, todayActor, todayMilestone, todayWorkGroups } from "./todayWork";
-import { AdvanceSection, LastDaySection, MilestoneSection, SummaryTiles, todayHeading, todayPanel, useReportNow } from "./TodayWorkReport";
+import { goalMilestoneSplit, inLastDay, lastDayFacts, returnedObservations, splitAdvice, todayActor, todayFactsKey, todayFactsOptions, todayMilestones, todayWorkGroups } from "./todayWork";
+import { AdvanceSection, LastDaySection, MilestoneSection, SummaryTiles, todayHeading, todayPanel } from "./TodayWorkReport";
+import { useMinuteNow } from "../../shared/useMinuteNow";
 import { StalledList, WaitingList } from "./WaitingList";
 import { OrganisationLine } from "./OverviewTop";
 import { longestStall, organisationParts, organisationText, stalledTasks } from "./overviewFirstScreen";
@@ -45,7 +46,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const { projectId, principal } = context;
   const actorId = principal.actorId;
   const canRespond = mayRespondAsHuman(principal, projectId);
-  const now = useReportNow(active);
+  const now = useMinuteNow(active);
   const todayKey = dayKeyOf(new Date(now));
   const saved = useBriefShelf(projectId, active).shelf?.today;
   const hash = useSyncExternalStore(onAddressChange, () => appHistory().location.hash, () => "");
@@ -107,28 +108,23 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     inLastDay(item.timing?.createdAt ?? item.dates?.createdAt, now) ||
     returnedObservations(item).some(event => inLastDay(event.at, now)));
   const timings = new Map(rows.flatMap(({ item, timing }) => timing === undefined ? [] : [[item.taskId, timing] as const]));
-  const details = useProjectQuery(projectId, ["today", "work-facts", work.data?.observedAt, needed.map(item => item.taskId)],
-    signal => readReportTaskFacts(projectId, needed, timings, signal), { enabled: active && !!work.data, retry: false });
+  // Keyed by the Tasks it reads only: a reread (after a write) or a Task leaving the 24-hour window keeps the facts on screen until the new answer
+  // comes, instead of blanking the figures and every source.
+  const details = useProjectQuery(projectId, todayFactsKey(needed.map(item => item.taskId)),
+    signal => readReportTaskFacts(projectId, needed, timings, signal), { enabled: active && !!work.data, ...todayFactsOptions });
   const { advance, later } = todayWorkGroups(rows, todayKey, now, details.data);
   const reportContext = { projectId, actorId, today: todayKey, now, facts: details.data };
-  const stageRows = new Map<string, DailyWork[]>();
-  for (const row of rows) {
-    const id = row.item.stage?.stageId;
-    if (!id) continue;
-    const linked = stageRows.get(id) ?? [];
-    linked.push(row);
-    stageRows.set(id, linked);
-  }
-  const reportMilestones = stages.map(stage => todayMilestone(stage, stageRows.get(stage.id) ?? [], complete));
+  const reportMilestones = milestones.data ? todayMilestones(milestones.data, rows) : [];
   const currentStage = stages.find(stage => stage.id === milestones.data?.currentStageId);
   const goalsRead = goals.data?.goals ?? [];
   const goal = goalsRead.find(item => item.id === currentStage?.goalId) ??
     (goals.data?.complete && goalsRead.length === 1 ? goalsRead[0] : undefined);
   const digest = goalDigest(goal?.outcome, todayKey);
   const longest = longestStall(observable, now);
-  const goalMilestones = goal ? reportMilestones.filter(({ stage }) => stage.goalId === goal.id) : reportMilestones;
-  const reviewCount = goalMilestones.filter(row => row.awaitingReview).length;
-  const workingCount = goalMilestones.filter(row => row.status === "在做").length;
+  // The opening tile, the sentence and 里程碑走到哪 count one set: the current goal's milestones. The others are one link under the panel.
+  const { current: goalMilestones, others: otherMilestones } = goalMilestoneSplit(reportMilestones, goal?.id);
+  const reviewCount = goalMilestones.filter(row => row.group === "review").length;
+  const workingCount = goalMilestones.filter(row => row.group === "working").length;
   const unreadOpinion = rows.some(({ item, verified }) =>
     !verified && item.reader?.kind === "opinion" && item.reader.consumer === actorId);
   const decisionIncomplete = decisions.isError || work.isError || (!!work.data && !complete) || unreadOpinion ||
@@ -141,13 +137,14 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const tasksComplete = complete && !tasksPending && needed.every(item => details.data?.get(item.taskId)?.origin !== undefined || item.taskState !== "todo");
   const workSummary = tasksPending ? "正在核对今天的任务" : tasksComplete ? `今天要推进 ${advance.length} 项任务` : `已确认 ${advance.length} 项今天要推进的任务`;
   const milestoneSummary = milestones.isError ? "里程碑暂未读回" : milestones.isPending || work.isPending
-    ? "正在核对里程碑" : `还差 ${reviewCount} 个里程碑等回看、${workingCount} 个在做`;
+    ? "正在核对里程碑" : `还差 ${reviewCount} 个里程碑等你回看、${workingCount} 个在做`;
   return <div data-today-report="" className={pageStack}>
     <p data-today-block="summary" className="m-0 max-w-[55rem] text-body leading-(--leading-body) text-foreground compact:text-date [overflow-wrap:anywhere]">
       {!decisionLoading && !decisionIncomplete && !cards.length ? "今天 0 件待决定" : decisionSummary}，{workSummary}，{goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline}，{milestoneSummary}。
     </p>
     <SummaryTiles projectId={projectId} decisions={decisionLoading || decisionIncomplete ? null : cards.length} rows={advance} lastDay={lastDay}
-      deadline={goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline} milestones={goalMilestones} pending={tasksPending} />
+      deadline={goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline} milestones={goalMilestones} pending={tasksPending}
+      milestoneState={milestones.isError ? "里程碑暂未读回" : milestones.isPending ? "正在读取里程碑" : otherMilestones ? "当前目标还没有里程碑" : "还没有里程碑"} />
     <section aria-labelledby="today-decisions" data-today-block="decisions" className="flex min-w-0 flex-col gap-3">
       <h2 id="today-decisions" className={todayHeading}>要你决定{cards.length > 0 && <span className="font-normal" style={{ color: toneColor("waiting") }}> · {cards.length}</span>}</h2>
       {cards.length > 0 && <div className={cn(todayPanel, "py-1")}>{cards.map(card => {
@@ -170,7 +167,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     </section>
     <AdvanceSection context={reportContext} rows={advance} later={later} complete={tasksComplete} pending={tasksPending} />
     <LastDaySection context={reportContext} lastDay={lastDay} complete={complete} milestoneComplete={!!milestones.data && !milestones.isError} />
-    <MilestoneSection projectId={projectId} milestones={reportMilestones} loading={milestones.isPending} failed={milestones.isError} />
+    <MilestoneSection projectId={projectId} milestones={goalMilestones} others={otherMilestones} loading={milestones.isPending} failed={milestones.isError} />
     <div className="flex flex-col gap-2">
       <nav aria-label="今天的其他入口" className={cn(muted, "flex flex-wrap items-center gap-x-3 gap-y-1")}>
         <a href={`${href(projectId, "overview")}#waiting`} className={link}>全部待处理</a>

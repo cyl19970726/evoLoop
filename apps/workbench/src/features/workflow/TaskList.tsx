@@ -7,11 +7,15 @@
 import React from "react";
 import type { Task } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { Button, Chip, CollapsibleRow, EmptyState, ErrorState, Input, LoadingState, Meter, Select, StackedBar, cn, toneColor, type Tone } from "@evoloop/ui";
+import { Button, CollapsibleRow, EmptyState, ErrorState, Input, LoadingState, Meter, Select, StackedBar, cn, toneColor, type Tone } from "@evoloop/ui";
 import { api, errorText } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
-import { groupList, laterWait, listGroupLabels, listGroupTones, returnedObservations, type ListGroup } from "../../shared/taskGroups";
-import { originKind, originLabels, originTones, type OriginKind } from "../../shared/taskSource";
+import { completedInLastDay, groupList, laterWait, listGroupLabels, listGroupTones, plannedStart, returnedObservations, type ListGroup } from "../../shared/taskGroups";
+import { originKind, useHumanCheck, type HumanCheck } from "../../shared/taskSource";
+import { dayKeyOf, shortWhen } from "../../shared/dayTime";
+import { returnReason } from "../../shared/readerText";
+import { useMinuteNow } from "../../shared/useMinuteNow";
+import { OriginChip } from "../../shared/ui/OriginChip";
 import { readReportTaskFacts, type ReportTaskFacts } from "../../shared/taskFacts";
 import { pageLink, pageMuted, pagePanel } from "../../shared/ui/pageBlocks";
 import { href } from "../../shared/ui/shared";
@@ -40,33 +44,13 @@ interface Row { task: Task; item: LeaderWorkTask | undefined; later: ReturnType<
 
 /** Facts are read for the open Tasks only, and at most this many at once (each one is three or four reads). */
 const factLimit = 80;
-const hour = 3_600_000;
 
-function useMinuteNow(active: boolean) {
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    if (!active) return;
-    const tick = () => setNow(Date.now());
-    tick();
-    const timer = window.setInterval(tick, 60_000);
-    return () => window.clearInterval(timer);
-  }, [active]);
-  return now;
-}
-
-/** When a scheduled Task is set to start: its active series' next time, else the plan of the schedule that produced it. */
+/** When a scheduled Task is set to start (shared/taskGroups.plannedStart, as 今天 reads it). */
 function executeAt(facts: ReportTaskFacts | undefined): string | null {
-  return (facts?.timing?.seriesState === "active" ? facts.timing.executeAtUtc : null) ?? facts?.origin?.plannedAtUtc ?? null;
+  return plannedStart(facts?.timing, facts);
 }
 
-const whenFormat = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
-function when(at: string): string {
-  const parts = whenFormat.formatToParts(new Date(at));
-  const part = (type: string) => parts.find(item => item.type === type)?.value ?? "";
-  return `${part("month")}-${part("day")} ${part("hour")}:${part("minute")}`;
-}
-
-/** The closed Tasks for the line at the end: how many, and how many closed in the last 24 hours (read with the closed ones, page by page). */
+/** The closed Tasks for the line at the end: how many, and how many were 完成 in the last 24 hours as 今天 counts them (shared/taskGroups.completedInLastDay). */
 function useClosedSummary(projectId: string, enabled: boolean) {
   return useProjectQuery(projectId, ["tasks", "closed-summary"], async signal => {
     const client = api();
@@ -75,10 +59,7 @@ function useClosedSummary(projectId: string, enabled: boolean) {
     for (let i = 0; i < 10; i += 1) {
       const page = await client.leaderWork(projectId, "tasks", cursor, true, signal) as LeaderWorkPage<LeaderWorkTask>;
       closed ??= (page.counts.closed ?? 0) + (page.counts.cancelled ?? 0);
-      for (const item of page.items) {
-        const at = Date.parse(item.dates?.completedAt ?? "");
-        if (isClosedTask(item.taskState) && at > now - 24 * hour && at <= now) lastDay += 1;
-      }
+      for (const item of page.items) if (completedInLastDay(item, now)) lastDay += 1;
       cursor = page.nextCursor ?? undefined;
       if (!cursor || seen.has(cursor)) break;
       seen.add(cursor);
@@ -155,7 +136,8 @@ export function TaskList({ projectId, list, view, onView, linkFor, listHref, act
     marked.current = view.selected;
     row.scrollIntoView({ block: "center" });
   }, [view.selected, list.loading, shown]);
-  const context = { projectId, actorId, canRespond, facts, linkFor, agents, longest, selected: view.selected, now, statuses: list.statuses };
+  const isHuman = useHumanCheck(projectId, active);
+  const context = { projectId, actorId, canRespond, facts, isHuman, linkFor, agents, longest, selected: view.selected, now, statuses: list.statuses };
   const empty = !list.loading && !list.firstError && !list.searching && !list.awaitingAssignments && !list.searchError && !shown;
 
   return <div data-ui="" data-task-list="" className="mx-auto flex w-full max-w-[1168px] flex-col gap-7 px-6 pb-16 pt-10 max-compact:gap-6 max-compact:px-4 max-compact:pt-6">
@@ -206,7 +188,7 @@ export function TaskList({ projectId, list, view, onView, linkFor, listHref, act
 
     {open && <section aria-label="已关闭的任务" data-closed-line="" className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border bg-muted px-4.5 py-3.5 text-small">
       <span className="flex-[1_1_320px] text-text-secondary">{closedSummary.data
-        ? <>已关闭的 {closedSummary.data.closed} 项不在上面。{closedSummary.data.complete ? `过去 24 小时关了 ${closedSummary.data.lastDay} 项。` : ""}</>
+        ? <>已关闭的 {closedSummary.data.closed} 项不在上面。{closedSummary.data.complete ? `过去 24 小时完成 ${closedSummary.data.lastDay} 项。` : ""}</>
         : closedSummary.error ? "已关闭的任务不在上面；个数暂未读回。" : "已关闭的任务不在上面。"}</span>
       <ViewLink className={pageLink} to={listHref({ filter: "closed", phase: "", milestone: "" })} onGo={() => onView({ filter: "closed", phase: "", milestone: "" }, { push: true })}>看已关闭的任务</ViewLink>
     </section>}
@@ -306,22 +288,11 @@ function Filters({ list, view, onView, listHref, milestones }: { list: TaskListR
 }
 
 interface RowContext {
-  projectId: string; actorId: string; canRespond: boolean; facts: Facts; linkFor(taskId: string): string;
+  projectId: string; actorId: string; canRespond: boolean; facts: Facts; isHuman: HumanCheck; linkFor(taskId: string): string;
   agents: ReturnType<typeof useAgentNames>; longest: number; selected: string; now: number; statuses: TaskListRead["statuses"];
 }
 
-function OriginChip({ kind }: { kind: OriginKind | "returned" }) {
-  return <Chip tone={originTones[kind]} data-origin-kind={kind}>{originLabels[kind]}</Chip>;
-}
-
-/** The first sentence of a return's reason, as written (with its closing mark taken off). */
-function returnReason(facts: ReportTaskFacts | undefined, observationId: string | undefined): string {
-  const record = facts?.detail?.observations?.find(observation => observation.id === observationId && observation.result !== "used");
-  const text = (record?.reason || record?.evidence || "").replace(/\s+/gu, " ").trim();
-  return (text.split(/(?<=[。！？])|(?<=[.!?])\s+/u, 1)[0] ?? "").replace(/[。.！!？?]+$/u, "") || "退回原因暂未读回";
-}
-
-function TaskRow({ row, group, projectId, actorId, canRespond, facts, linkFor, agents, longest, selected, now, statuses }: { row: Row; group: RowGroup } & RowContext) {
+function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, linkFor, agents, longest, selected, now, statuses }: { row: Row; group: RowGroup } & RowContext) {
   const { task, item, later } = row;
   const closed = isClosedTask(task.state);
   const fact = facts?.get(task.id);
@@ -329,11 +300,11 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, linkFor, a
   const title = group === "cognition" && status ? cognitionSummary(status).title : task.title;
   const key = item ? assignmentSessionKey(item) : null;
   const agent = key ? agents[key] : undefined;
-  const change = latestChangePresentation(item);
+  const change = latestChangePresentation(item, now);
   const waited = item?.timing?.current.elapsedMs;
   const reader = item && fact?.detail ? currentFollowUpTask(fact.detail, item.reader, undefined) ?? item.reader : item?.reader;
   const observation = item?.phase === "rework" ? returnedObservations(item)[0] : undefined;
-  const kind = closed || group === "cognition" ? null : originKind(fact, actorId);
+  const kind = closed || group === "cognition" ? null : originKind(fact, isHuman);
   const stage = item?.stage;
   return <li data-task-row={task.id} data-selected={selected === task.id ? "" : undefined}
     className={cn("flex min-w-0 flex-wrap items-start gap-x-6 gap-y-1.5 py-3 text-small [overflow-wrap:anywhere]", selected === task.id && "-mx-2 rounded-md bg-selected px-2")}>
@@ -354,9 +325,9 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, linkFor, a
         : "正在核对当前进展…"}</span>
       {!closed && waited != null && longest > 0 && <Meter thin tone={rowGroupTones[group]} percent={Math.min(100, Math.max(4, waited / longest * 100))} label="等待时长，相对现在该动的任务里等得最久的一项" className="w-30" />}
       {item?.phase === "rework" && <span className="text-caption" style={{ color: toneColor("waiting") }} data-return-reason="">
-        {observation ? `上次退回：${returnReason(fact, observation.id)}` : "上次执行或交付未通过，原因见任务。"}</span>}
+        {observation ? `上次退回：${returnReason(fact?.detail?.observations, observation.id)}` : "上次执行或交付未通过，原因见任务。"}</span>}
       {later && later.at && Date.parse(later.at) > now && <span className="text-caption text-muted-foreground" data-later={later.reason}>
-        约在 <time dateTime={later.at}>{when(later.at)}</time> {later.reason === "start" ? "开始" : "再看"}</span>}
+        约在 <time dateTime={later.at}>{shortWhen(later.at, dayKeyOf(new Date(now)))}</time> {later.reason === "start" ? "开始" : "再看"}</span>}
       {(reader?.kind === "opinion" || reader?.kind === "acceptance") && reader.consumer === actorId && !canRespond &&
         <span className="text-caption text-text-secondary">当前账号只有查看权限</span>}
     </div>

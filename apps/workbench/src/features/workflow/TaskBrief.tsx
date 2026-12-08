@@ -4,11 +4,13 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { TaskDetail, TaskReaderState } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { Chip, cn, toneColor, type Tone } from "@evoloop/ui";
+import { cn, toneColor } from "@evoloop/ui";
 import { api } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { taskSectionHref } from "../../shared/taskNavigation";
-import { originKind, originLabels, type OriginKind } from "../../shared/taskSource";
+import { firstRevisionAuthor } from "../../shared/taskFacts";
+import { originKind, useHumanCheck } from "../../shared/taskSource";
+import { OriginChip } from "../../shared/ui/OriginChip";
 import { pageLink } from "../../shared/ui/pageBlocks";
 import { date, href } from "../../shared/ui/shared";
 import { scheduleRevisions, scheduleRuleLabel, timingHref } from "../../shared/scheduleSource";
@@ -51,12 +53,7 @@ export function observationHref(projectId: string, taskId: string, use: { id: st
   return { href: report ?? taskSectionHref(projectId, taskId, { tab: "delivery" }) + "&observation=" + encodeURIComponent(use.id), words: report ? "看验收报告" : "看验收记录" };
 }
 
-// The same tones as 今天's source chips (features/overview/TodayWorkReport.tsx): the kind reads the same on both pages.
-const originTones: Readonly<Record<OriginKind | "returned", Tone>> = { schedule: "sky", owner: "violet", session: "teal", returned: "waiting", unread: "idle" };
-
-function OriginChip({ kind }: { kind: OriginKind | "returned" }) {
-  return <Chip tone={originTones[kind]} data-origin-kind={kind} className="mr-1.5 align-baseline">{originLabels[kind]}</Chip>;
-}
+const chip = "mr-1.5 align-baseline";
 
 /** 怎么来的: a chip for the kind (the rule 今天 uses, shared/taskSource.ts), then the schedule or the registration it came from. */
 export function TaskSource({ projectId, detail, me, rework }: { projectId: string; detail: TaskDetail; me: string; rework: boolean }) {
@@ -68,13 +65,15 @@ export function TaskSource({ projectId, detail, me, rework }: { projectId: strin
   const revision = Array.isArray(rules.data) ? rules.data.find(item => item.id === schedule?.scheduleRevisionId) : null;
   const timing = useTaskTiming(projectId, taskId);
   const history = useRevisions(projectId, taskId, detail.task.version);
-  const author = history.data?.find(item => item.revision.version === 1)?.revision.actorId ?? (detail.revision.version === 1 ? detail.revision.actorId : null);
+  // Who registered it, as 今天 and the task list read it (shared/taskFacts): not known until the revisions are back, and not known when they fail.
+  const author = firstRevisionAuthor(detail, history.data);
+  const isHuman = useHumanCheck(projectId);
   const { use } = latestDeliveryUse(detail.deliveries ?? [], detail.observations ?? []);
   const returned = rework && (use?.result === "failed" || use?.result === "notUsed") ? use : null;
   // Until the schedule and timing reads answer, the kind is not known: 今天 says the same (来源未读回).
   const settled = origin.data !== undefined || origin.isError;
-  const kind = !settled || timing.isPending ? "unread" : originKind({ detail, origin: schedule, timing: timing.data, author }, me);
-  const chips = <>{returned && <OriginChip kind="returned" />}<OriginChip kind={kind} /></>;
+  const kind = !settled || timing.isPending ? "unread" : originKind({ detail, origin: schedule, timing: timing.data, author }, isHuman);
+  const chips = <>{returned && <OriginChip kind="returned" className={chip} />}<OriginChip kind={kind} className={chip} /></>;
   if (schedule) return <>{chips}<a className={link} href={`${href(projectId, "schedules")}?schedule=${encodeURIComponent(schedule.scheduleId)}`}>{schedule.scheduleName || "查看日程"}</a>
     {revision && <> · {scheduleRuleLabel(revision.rule, revision.timezone)}</>} · 本次 {date(schedule.plannedAtUtc)}</>;
   if (timing.data?.executeAtUtc) return <>{chips}<a className={link} href={timingHref(projectId, timing.data.rootTaskId)}>定时任务</a>

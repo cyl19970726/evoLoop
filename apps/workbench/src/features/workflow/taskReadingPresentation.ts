@@ -2,6 +2,8 @@
 // the acceptance conditions one per line, the last verdict as a sentence, and short times. Pure, so the page and the tests read the same rules.
 import type { LeaderWorkPhase } from "@evoloop/contracts/work-index";
 import type { ConsumerObservation, TaskState } from "@evoloop/contracts";
+import { dayKeyOf, shortWhen } from "../../shared/dayTime";
+import { reasonSentence } from "../../shared/readerText";
 
 export const relaySteps = ["提出", "安排", "执行", "验收", "关闭后"] as const;
 export type RelayStep = typeof relaySteps[number];
@@ -74,9 +76,12 @@ export function conditionItems(text: string): string[] | null {
   return source.split(/(?<=[。！？])|\n+/u).map(line => line.trim()).filter(Boolean);
 }
 
-/** The first sentence of a record's text (a reason, an evidence line); a leading “打回原因：…” line is the heading of the reason, not the reason. */
+/**
+ * The first sentence of a record's text (a reason, an evidence line): shared/readerText.reasonSentence, the rule 今天 and the task list read a
+ * return's reason by, so the three pages say it the same way.
+ */
 export function firstSentence(text?: string | null): string {
-  return text?.replace(/^打回原因[:：][^\n]+\n/, "").trim().split(/(?<=[。！？])|(?<=[.!?])\s+|\r?\n/u, 1)[0]?.replace(/[。.]$/u, "") ?? "";
+  return reasonSentence(text);
 }
 
 /** The part of a goal that names it: its text up to the first colon, semicolon or full stop. The whole goal stays one link away. */
@@ -85,17 +90,9 @@ export function goalName(outcome: string): string {
   return text.split(/[：:；;。\n]/u, 1)[0]!.trim() || text;
 }
 
-const pad = (value: number) => String(value).padStart(2, "0");
-
-/** A recent time the way the page says it: 今天 04:04, 昨天 23:10, 12-06 09:30, or with the year when it is another year. */
+/** A recent time the way the page says it: 今天 04:04, 昨天 23:10, 12-06 09:30, or with the year when it is another year (shared/dayTime). */
 export function shortTime(iso: string | null | undefined, now = new Date()): string {
-  const at = iso ? new Date(iso) : null;
-  if (!at || Number.isNaN(at.getTime())) return "时间未记录";
-  const day = (value: Date) => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate()) / 86_400_000;
-  const ago = day(now) - day(at);
-  const clock = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
-  const date = `${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
-  return `${ago === 0 ? "今天" : ago === 1 ? "昨天" : at.getFullYear() === now.getFullYear() ? date : `${at.getFullYear()}-${date}`} ${clock}`;
+  return shortWhen(iso, dayKeyOf(now), "时间未记录");
 }
 
 /** 完成边界 said as a sentence (acceptanceConventionPresentation.completionBoundaryFact gives the fact); nothing for a task that closes on delivery. */

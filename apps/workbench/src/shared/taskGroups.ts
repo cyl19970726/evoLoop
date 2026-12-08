@@ -2,6 +2,7 @@
 // Task sits under the same heading, in the same colour, on both pages.
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Tone } from "@evoloop/ui";
+import { dayKeyOf, onLaterDay } from "./dayTime";
 
 export type AdvanceGroup = "rework" | "running" | "acceptance" | "assignment" | "unassigned" | "other";
 export const advanceGroupLabels: Readonly<Record<AdvanceGroup, string>> = {
@@ -31,25 +32,36 @@ export function groupAdvance<T extends { item: LeaderWorkTask }>(rows: readonly 
 
 /**
  * The task list has every open Task, so it adds the one group 今天 leaves out of its list (there: 不用今天管的): work agreed to be looked at
- * later — handed to a follow-up Task, or set to start at a time still ahead.
+ * later — handed to a follow-up Task, or with a next check or a start time on a later day than today. Both pages read it from laterWait.
  */
 export type ListGroup = AdvanceGroup | "later";
 export const listGroupLabels: Readonly<Record<ListGroup, string>> = { ...advanceGroupLabels, other: "其他没关的", later: "约好以后再看" };
 export const listGroupTones: Readonly<Record<ListGroup, Tone>> = { ...advanceGroupTones, later: "idle" };
 export const listGroupOrder: readonly ListGroup[] = [...advanceOrder, "later"];
 
+/** When a scheduled Task is set to start: its active series' next time, else the plan of the schedule that produced it. */
+export function plannedStart(timing: { seriesState?: string | null; executeAtUtc?: string | null } | null | undefined,
+  scheduled: { origin?: { plannedAtUtc: string } | null | undefined } | undefined): string | null {
+  return (timing?.seriesState === "active" ? timing.executeAtUtc : null) ?? scheduled?.origin?.plannedAtUtc ?? null;
+}
+
+export interface LaterWait { at: string | null; reason: "follow-up" | "check" | "start" }
+
 /**
- * When a Task waits for something agreed to come later: the follow-up Task it was handed to (with its next check, when one is set), a next
- * check the follow-up record of its current revision set ahead, or a start time still ahead for a Task nobody has begun. A return comes
- * first: returned work is never "later".
+ * When a Task waits for something agreed to come later — the one rule of 今天 (不用今天管的) and the task list (约好以后再看). Later means a later
+ * calendar day than the reader's today: a check or start due later today is still today's work. In order:
+ * - a return comes first: returned work is never later;
+ * - handed to a follow-up Task: later, with its next check when one is set (with or without a time, it is not today's to move);
+ * - a next check (the follow-up record of its current revision, or the follow-up Task's own start) on a later day;
+ * - a start time on a later day for a Task nobody has begun.
  */
-export function laterWait(item: LeaderWorkTask, times: { nextCheckAt?: string | null | undefined; executeAt?: string | null | undefined }, now: number):
-  { at: string | null; reason: "follow-up" | "check" | "start" } | null {
+export function laterWait(item: LeaderWorkTask, times: { nextCheckAt?: string | null | undefined; executeAt?: string | null | undefined },
+  now: number, todayKey: string = dayKeyOf(new Date(now))): LaterWait | null {
   if (item.phase === "rework") return null;
-  if (item.reader?.kind === "followed") return { at: item.reader.nextCheckAt ?? null, reason: "follow-up" };
-  const ahead = (at: string | null | undefined) => !!at && Date.parse(at) > now;
-  if (ahead(times.nextCheckAt)) return { at: times.nextCheckAt!, reason: "check" };
-  if (item.taskState === "todo" && ahead(times.executeAt)) return { at: times.executeAt!, reason: "start" };
+  const check = (item.reader?.kind === "followed" ? item.reader.nextCheckAt : null) ?? times.nextCheckAt ?? null;
+  if (item.reader?.kind === "followed") return { at: check, reason: "follow-up" };
+  if (onLaterDay(check, todayKey, now)) return { at: check, reason: "check" };
+  if (item.taskState === "todo" && onLaterDay(times.executeAt, todayKey, now)) return { at: times.executeAt!, reason: "start" };
   return null;
 }
 
@@ -75,4 +87,24 @@ export function returnedObservations(task: LeaderWorkTask) {
       observations.set(interval.source.id, interval.startedAt);
   }
   return [...observations].map(([id, at]) => ({ id, at })).sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
+}
+
+const hour = 3_600_000;
+
+/** A rolling window, independent of the reader's calendar day and time zone. */
+export function inLastDay(at: string | null | undefined, now: number): boolean {
+  const time = Date.parse(at ?? "");
+  return time > now - 24 * hour && time <= now;
+}
+
+/**
+ * Whether a Task counts as 完成 in the rolling day, and when: published (an explicit publication) or closed as done in the last 24 hours. A
+ * cancelled Task is not 完成. The one rule of 今天 (过去 24 小时 · 完成) and the task list (过去 24 小时完成 N 项).
+ */
+export function completedInLastDay(item: Pick<LeaderWorkTask, "taskState" | "dates" | "timing">, now: number): { at: string; label: "发布" | "关闭" } | null {
+  const publication = item.timing?.publication;
+  const publishedAt = publication?.source === "explicit" ? publication.at : null;
+  const closedAt = item.taskState === "done" ? item.dates?.completedAt : null;
+  if (publishedAt && inLastDay(publishedAt, now)) return { at: publishedAt, label: "发布" };
+  return closedAt && inLastDay(closedAt, now) ? { at: closedAt, label: "关闭" } : null;
 }

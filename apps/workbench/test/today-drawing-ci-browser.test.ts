@@ -150,6 +150,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
         observations: item === returned ? [{ id: returnedId, result: "failed", reason: "原报告缺少实测计数。" }] : [],
       } });
     });
+    // Who registered each Task: a session. Until this is read the source is 来源未读回, never a guess.
+    await page.route(`${routeBase}/tasks/*/revisions`, route => {
+      const taskId = new URL(route.request().url()).pathname.split("/").at(-2);
+      return route.fulfill({ json: [{ revision: { ...taskDetail(opinionTask).revision, taskId, version: 1, actorId: "verify-agent" }, basis: null }] });
+    });
     await page.route(`${routeBase}/tasks/${timeWait.taskId}/attention`, route => route.fulfill({ json: {
       followUp: { decision: "waiting", taskId: timeWait.taskId, taskRevisionId: timeWait.currentRevisionId, nextCheckAt: later, waitingOn: { kind: "time", id: null } },
     } }));
@@ -176,14 +181,15 @@ test("daily report shows current decisions, milestones and real waiting parties 
     const figures = report.locator("[data-today-block=figures]");
     assert.equal(await figures.locator("[data-today-figure]").count(), 4);
     assert.match(await figures.locator("[data-today-figure=decisions]").innerText(), /要你决定\s*1\s*件/);
-    assert.match(await figures.locator("[data-today-figure=milestones]").innerText(), /个里程碑：\d+ 已达成 · \d+ 等回看 · \d+ 在做/);
+    assert.match(await figures.locator("[data-today-figure=milestones]").innerText(), /个里程碑：\d+ 已达成 · \d+ 等你回看 · \d+ 在做/);
     assert.ok(await report.locator("[data-daily-group] [data-daily-task]").count() > 0, "today's tasks are grouped by whose hands they are in");
     assert.equal(await report.locator("[data-today-block=milestones] [data-daily-progress]").count(), await report.locator("[data-daily-milestone]").count());
     const summary = report.locator("[data-today-block=summary]");
     await report.getByText(/今天要推进 8 项任务/).waitFor();
-    assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 8 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等回看、1 个在做/);
+    assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 8 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等你回看、2 个在做/);
     const reviewCard = report.locator(`[data-daily-milestone="${needsReview.stageId}"]`);
-    assert.match(await reviewCard.innerText(), /做完，等回看/);
+    // The goal page's words for the same milestone (stages' journeyMilestones): 等你回看.
+    assert.match(await reviewCard.innerText(), /等你回看/);
     assert.match(await reviewCard.locator("[data-daily-gap]").innerText(), /任务都做完了，等回看结论，等需求会话发起/);
     assert.doesNotMatch(await reviewCard.innerText(), /谁查：|项目负责人收到证据|样本：/);
     assert.equal(await reviewCard.getByRole("link").getAttribute("href"), `/p/${projectId}/journey?stage=${needsReview.stageId}`);
@@ -191,7 +197,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.match(await unknownCard.innerText(), /任务都做完了，等回看结论/);
     const waitingCard = report.locator(`[data-daily-milestone="${review.stageId}"]`);
     assert.match(await waitingCard.locator("[data-daily-gap]").innerText(), /等分工组按约回看/);
-    assert.match(await report.locator(`[data-daily-milestone="${idle.stageId}"]`).innerText(), /没人接/);
+    assert.match(await report.locator(`[data-daily-milestone="${idle.stageId}"]`).innerText(), /在做/, "in progress, as the goal page says, though nobody has taken its Tasks yet");
     assert.match(await report.locator(`[data-daily-milestone="${achieved.stageId}"]`).innerText(), /已达成/);
     const advance = report.locator("[data-today-block=advance]");
     assert.equal(await advance.locator(`[data-daily-task="${taskWait.taskId}"], [data-daily-task="${timeWait.taskId}"]`).count(), 0);
@@ -281,7 +287,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
       await equivalent.getByText("今天没有要你决定的事。", { exact: true }).waitFor();
       const next = equivalentCard.locator("[data-daily-review-next]");
       assert.equal(await next.innerText(), index < 2 ? "，等需求会话发起" : "，等release-ready 小组发起");
-      assert.match(await missingCard.innerText(), /做完，等回看[\s\S]*任务都做完了，等回看结论/);
+      assert.match(await missingCard.innerText(), /等你回看[\s\S]*任务都做完了，等回看结论/);
       assert.equal(await equivalent.locator("[data-daily-review-notes]").count(), 0);
       assert.equal(await equivalent.locator("[data-daily-decision]").count(), 0);
       if (shots) await equivalent.screenshot({ path: `${shots}/review-${index}-${width}-first.png` });
