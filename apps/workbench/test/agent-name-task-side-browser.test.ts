@@ -1,6 +1,6 @@
 // Opt-in built-app regression for one agent's name on both sides (N3, docs/frontend/principles.md 原始标识放在来源层): an
 // external agent whose name is the service's generated title (“<职责> · 外部 a6dfc426”, saved back as its registered
-// name) is “<职责> · 外部接入的智能体” in the task's header, the task table's 承接者 column, the phone's compact list,
+// name) is “<职责> · 外部接入的智能体” in the task's header, the task table's 谁在做 column, the phone's compact list,
 // the right column and the agent's own page, and its short identifier is never in the text (only under 完整标识).
 // When two agents of the table have the same name, the table tells them apart by the short identifier as secondary
 // text, as the agent directory does (agentNameCollisions), and only then.
@@ -137,16 +137,16 @@ test("an external agent is named the same on the task side and the agent side, w
   noShortId(await taskPage.locator("body").innerText(), "task page");
   await taskPage.close();
 
-  // The task table's 承接者 column at 1440, and the phone's compact list at 390: one agent, no identifier.
+  // The task table's 谁在做 column at 1440, and the phone's compact list at 390: one agent, no identifier.
   const table = await open(`/p/${projectId}/work`, 1440);
   const ownerCell = table.locator(`[data-task-row="${first.taskId}"] [data-owner-cell]`);
   await ownerCell.getByRole("link", { name: shownName, exact: true }).waitFor({ timeout: 10000 });
   noShortId(await table.locator("body").innerText(), "task table");
   await table.close();
   const phone = await open(`/p/${projectId}/work`, 390);
-  const row = phone.locator(`[data-task-row="${first.taskId}"]`);
+  const row = phone.locator(`[data-task-row="${first.taskId}"] [data-owner-cell]`);
   await row.getByRole("link", { name: shownName, exact: true }).waitFor({ timeout: 10000 });
-  assert.match(await row.innerText(), new RegExp(`承接 · ${shownName}`));
+  assert.match(await row.innerText(), new RegExp(`谁在做 · ${shownName}`));
   noShortId(await phone.locator("body").innerText(), "compact list");
   await phone.close();
 
@@ -158,26 +158,27 @@ test("an external agent is named the same on the task side and the agent side, w
   assert.deepEqual(errors, []);
 });
 
-test("two agents of the task table with the same name are told apart by their short identifiers, as secondary text", { skip, timeout: 180_000 }, async t => {
+test("two agents of the task table with the same name: no session identifier in the list, each name links to its own agent", { skip, timeout: 180_000 }, async t => {
   const { open, errors } = await start(t, [first, second]);
 
-  // At 1440 each 承接者 cell keeps the shared name as its link and adds “标识 …” on the line below it.
+  // The list says identities by their display names only (no session numbers); the link itself tells the two apart.
   const table = await open(`/p/${projectId}/work`, 1440);
+  const hrefs: string[] = [];
   for (const f of [first, second]) {
     const cell = table.locator(`[data-task-row="${f.taskId}"] [data-owner-cell]`);
-    await cell.getByRole("link", { name: shownName, exact: true }).waitFor({ timeout: 10000 });
-    await cell.getByText(new RegExp(`^标识 ${f.linkId.slice(0, 8)} · `)).waitFor();
-    assert.doesNotMatch(await cell.getByRole("link").innerText(), /[0-9a-f]{8}/, "the name itself carries no identifier");
-    assert.doesNotMatch(await cell.innerText(), new RegExp(f.linkId), "only the short form, never the whole identifier");
+    const link = cell.getByRole("link", { name: shownName, exact: true });
+    await link.waitFor({ timeout: 10000 });
+    assert.doesNotMatch(await table.locator(`[data-task-row="${f.taskId}"]`).innerText(), new RegExp(`${f.linkId.slice(0, 8)}|标识`), "no identifier in the row");
+    hrefs.push((await link.getAttribute("href"))!.split("&return=")[0]!);
   }
+  assert.notEqual(hrefs[0], hrefs[1], "each name opens its own agent");
   await table.close();
 
-  // The phone's compact list says it after the name.
   const phone = await open(`/p/${projectId}/work`, 390);
   for (const f of [first, second]) {
     const row = phone.locator(`[data-task-row="${f.taskId}"]`);
-    await row.getByRole("link", { name: shownName, exact: true }).waitFor({ timeout: 10000 });
-    assert.match(await row.innerText(), new RegExp(`承接 · ${shownName} · 标识 ${f.linkId.slice(0, 8)} · `));
+    await row.locator("[data-owner-cell]").getByRole("link", { name: shownName, exact: true }).waitFor({ timeout: 10000 });
+    assert.doesNotMatch(await row.innerText(), new RegExp(`${f.linkId.slice(0, 8)}|标识`));
   }
   await phone.close();
   assert.deepEqual(errors, []);

@@ -1,4 +1,4 @@
-// Built-app regression for the task table (TaskTable.tsx): the six-column table used to force a 960px minimum
+// Built-app regression for the task table (TaskTable.tsx): the (then) six-column table used to force a 960px minimum
 // width, so whenever the available width fell under that (the facts panel open, or the viewport itself narrower)
 // the table scrolled sideways inside its own region with no visible hint that it could — the last column's text
 // looked clipped mid-character instead. Dropping that minimum outright (an earlier round of this fix) traded one
@@ -6,7 +6,7 @@
 // wrapped its header into two or three lines, and 创建时间/最近进展 overflowed onto the next column, overlapping
 // text (accept-579.md's own measurement: 1100 wide, facts panel open, the table's own region only 387px). The
 // table now reads its own measured width (not the viewport's — the facts panel open eats differently into
-// different pages) and picks one of three tiers: wide (all six columns), medium (创建时间 drops — it's on the task
+// different pages) and picks one of three tiers: wide (all five columns), medium (类型 drops — it's on the task
 // page itself too), narrow (the same one-column compact list a phone gets). Every width below asserts the table
 // needs no scroll of its own, no cell's content overflows past its own box, no column is narrower than the floor
 // this file also checks TaskTable.tsx gives it, and row height stays sane. Needs the built workbench and
@@ -24,7 +24,7 @@ const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
 const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
 
 // The floor this file holds TaskTable.tsx to for each column that can stay in a table tier (narrow/stacked has none).
-const MIN_WIDTH: Record<string, number> = { "工作类型": 72, "当前进展": 100, "承接者": 100, "创建时间": 88, "最近进展": 100 };
+const MIN_WIDTH: Record<string, number> = { "类型": 60, "现在卡在谁手里": 160, "谁在做": 92, "最近一次变化": 92 };
 const MAX_ROW_HEIGHT = 170; // accept-579.md's broken case was 198–218px; every clean case measured 105–160px.
 // accept-579.md's re-measurement: dumping every extra pixel into 任务 held every other column on its own floor and
 // grew 1440-with-facts-closed from ~106px to 124–125px; row height there specifically must come back down.
@@ -81,10 +81,9 @@ test("the task table never overflows a column into its neighbour, never drops un
     }
     const overflowing = await table.locator("tbody td").evaluateAll(tds => tds.filter(td => td.scrollWidth > td.clientWidth + 1).map(td => td.textContent?.slice(0, 40)));
     assert.deepEqual(overflowing, [], `${label}: no cell's content overflows into the next column`);
-    // 最近进展's own text is one of a dozen short fixed phrases (progressKindLabel); wrapped at the wrong width it
-    // used to leave just its last character alone on a second line. text-wrap:balance (TaskTable.tsx) fixes it,
-    // checked here by literally counting how many characters share the last line's own top position.
-    const orphans = await table.locator('[data-progress-cell] > span:first-child').evaluateAll(spans => spans.map(span => {
+    // 最近一次变化's word is one short fixed word; wrapped at the wrong width it would leave just its last character
+    // alone on a second line, checked here by literally counting how many characters share the last line's own top position.
+    const orphans = await table.locator('[data-progress-cell] > span').evaluateAll(spans => spans.map(span => {
       const text = span.textContent ?? ""; const node = span.firstChild; if (!node || text.length < 2) return 0;
       const tops: number[] = [];
       for (let i = 0; i < text.length; i++) {
@@ -96,15 +95,15 @@ test("the task table never overflows a column into its neighbour, never drops un
       let count = 0; for (let i = tops.length - 1; i >= 0 && tops[i] === lastTop; i--) count++;
       return count;
     }));
-    for (const [index, count] of orphans.entries()) assert.ok(count !== 1, `${label}: 最近进展 row ${index} wraps to a single orphan character on its last line`);
+    for (const [index, count] of orphans.entries()) assert.ok(count !== 1, `${label}: 最近一次变化 row ${index} wraps to a single orphan character on its last line`);
     const rowHeights = await table.locator("tbody tr[data-task-row]").evaluateAll(trs => trs.map(tr => tr.getBoundingClientRect().height));
     const rowCap = label === "1440, facts closed" ? MAX_ROW_HEIGHT_1440_CLOSED : MAX_ROW_HEIGHT;
     for (const height of rowHeights) assert.ok(height <= rowCap, `${label}: a row is ${height.toFixed(1)}px, over the ${rowCap}px cap`);
     return { label, mode, headers };
   }
 
-  const wideHeaders = ["任务", "工作类型", "当前进展", "承接者", "创建时间", "最近进展"];
-  const mediumHeaders = ["任务", "工作类型", "当前进展", "承接者", "最近进展"];
+  const wideHeaders = ["任务", "类型", "现在卡在谁手里", "谁在做", "最近一次变化"];
+  const mediumHeaders = ["任务", "现在卡在谁手里", "谁在做", "最近一次变化"];
 
   await setFacts(false);
   assert.deepEqual((await measure("1440, facts closed")).headers, wideHeaders);
@@ -123,7 +122,7 @@ test("the task table never overflows a column into its neighbour, never drops un
 
   await page.setViewportSize({ width: 1024, height: 900 });
   await page.waitForTimeout(150);
-  assert.deepEqual((await measure("1024")).headers, wideHeaders, "1024 never has an inline facts panel (it opens as a drawer), so the table keeps all six columns");
+  assert.deepEqual((await measure("1024")).headers, wideHeaders, "1024 never has an inline facts panel (it opens as a drawer), so the table keeps all five columns");
 
   // 列设置's own added columns do not move the tier itself (checking one must not force medium or wide into
   // narrow mid-interaction, hiding 列设置 under the reader's own click — accept-579.md read this straight from
@@ -155,7 +154,7 @@ test("the task table never overflows a column into its neighbour, never drops un
   assert.equal(await hint.isVisible().catch(() => false), false, "the hint goes once the extra column does");
 
   // 任务视图's own 列表/表格 choice only exists on a phone (<760px). Choosing 表格 there is the reader's own word,
-  // not the container's: even at 390px — nowhere near the six columns' own floors — it must get all six, each at
+  // not the container's: even at 390px — nowhere near the five columns' own floors — it must get all five, each at
   // its floor, with the same overflow-and-slide-hint 列设置's own extra columns can already reach, not silently
   // back to the compact list (accept-579.md's follow-up; moved here from shell-browser.test.ts so CI runs it).
   await page.setViewportSize({ width: 390, height: 844 });
@@ -164,7 +163,7 @@ test("the task table never overflows a column into its neighbour, never drops un
   assert.equal(await table.getAttribute("data-task-table"), "stacked", "a phone defaults to the compact list");
   await views.getByRole("link", { name: "表格" }).click();
   await table.waitFor();
-  assert.equal(await table.getAttribute("data-task-table"), "wide", "表格 chosen on a phone still gets all six columns");
+  assert.equal(await table.getAttribute("data-task-table"), "wide", "表格 chosen on a phone still gets all five columns");
   assert.deepEqual(await table.getByRole("columnheader").allInnerTexts(), wideHeaders);
   const phoneHint = page.getByText("这张表比这时的宽度宽，左右滑动可以看到全部列。");
   await phoneHint.waitFor();
@@ -172,7 +171,7 @@ test("the task table never overflows a column into its neighbour, never drops un
   const phonePageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(phonePageOverflow <= 1, `the overflow stays inside the table's own region, not the page (${phonePageOverflow}px)`);
   await table.evaluate(el => { el.scrollLeft = el.scrollWidth; });
-  const lastPhoneColumn = table.getByRole("columnheader", { name: "最近进展" });
+  const lastPhoneColumn = table.getByRole("columnheader", { name: "最近一次变化" });
   assert.ok(await lastPhoneColumn.evaluate((el, box) => { const r = el.getBoundingClientRect(); return r.right <= box.right + 1 && r.left >= box.left - 1; },
     await table.evaluate(el => el.getBoundingClientRect())), "the last column is reachable by sliding the table, not cut off");
   await views.getByRole("link", { name: "列表" }).click();

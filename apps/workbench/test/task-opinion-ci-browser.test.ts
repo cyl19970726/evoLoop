@@ -47,7 +47,8 @@ test("the task header offers its fixed question before opening the form for the 
     });
     await open(fixture.base + "/p/" + projectId + "/work");
     const listRow = page.locator(`[data-task-row="${opinionTask.id}"]`);
-    await listRow.getByText("轮到你给意见", { exact: true }).waitFor();
+    // The list row says it in the task page's own sentence (TaskCurrentResponsibility).
+    await listRow.locator("[data-task-responsibility]").getByText(/^等我给意见，/).waitFor();
     const section = page.getByRole("region", { name: "这次要你决定什么" });
     const field = section.getByRole("textbox", { name: "给意见" });
     const submit = section.getByRole("button", { name: "提交意见" });

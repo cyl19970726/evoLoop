@@ -132,28 +132,36 @@ test("Task list resolves only displayed Role owners and rejects stale or failed 
   assert.match(await overview.innerText(),/变更序号 4/);
   assert.match(await overview.innerText(),/Leader 已暂缓/);
   await page.setViewportSize({ width: 1280, height: 900 });
+  /** The task's attention section, opened in-page from the row's own task link (as 关注 on the task page is reached). */
+  const openAttention=async(target:ReturnType<typeof page.locator>)=>{
+    const link=target.getByRole("link",{name:/^打开任务：/}).first();
+    await link.waitFor({timeout:5000});
+    const route=(await link.getAttribute("href"))!;
+    await page.evaluate((path:string)=>{history.pushState(null,"",path);dispatchEvent(new PopStateEvent("popstate"));},`${route}${route.includes("?")?"&":"?"}tab=overview&section=attention`);
+  };
   const main=page.getByRole("main");
   const row=main.getByRole("row").filter({hasText:"澄清分工页待办"});
-  for (const name of ["任务","工作类型","当前进展","承接者","创建时间","最近进展"]) {
+  for (const name of ["任务","类型","现在卡在谁手里","谁在做","最近一次变化"]) {
     await main.getByRole("columnheader",{name,exact:true}).waitFor();
   }
   assert.match(await row.innerText(),/实施/);
-  assert.match(await row.innerText(),/2026/);
-  assert.match(await row.innerText(),/交付已登记/);
-  assert.match(await row.locator("[data-stage-time]").innerText(),/本阶段 未知 · 等待发布维护者/);
+  // 现在卡在谁手里 is the task page's own sentence (TaskCurrentResponsibility); none of the old internal phrases.
+  assert.match(await row.locator("[data-task-responsibility]").innerText(),/^等.+，(已等 .+|等待时间未记录)$/);
+  assert.match(await row.locator("[data-progress-cell]").innerText(),/\d{2}-\d{2} \d{2}:\d{2}\s+\S+/);
+  assert.doesNotMatch(await row.innerText(),/交付已登记|等待发布维护者|首次任务修订|项待关注/);
   // The selected row's facts sit in the right column. Below 1440px the shell starts it closed; once opened it stays.
   await page.getByRole("button",{name:"展开右栏"}).click();
   const panel=page.getByRole("complementary",{name:"右栏"});
   const facts=panel.locator("[data-task-facts]");
   await facts.getByText("具备发布条件，等待维护者").waitFor();
   assert.doesNotMatch(await facts.locator('[aria-label="状态与下一步"]').innerText(),/已发布|已历时 0/);
-  await row.getByText(/负责职责 · 开发流程与规范负责人/).waitFor({timeout:5000}).catch(async()=>{
+  await row.getByText(/职责：开发流程与规范负责人/).waitFor({timeout:5000}).catch(async()=>{
     assert.fail(`Task owner label missing: ${await row.innerText()} reads=${JSON.stringify(reads)}`);
   });
   await overview.getByText(/负责 开发流程与规范负责人/).waitFor();
   assert.match(await row.locator("[data-owner-cell]").innerText(),/开发流程与规范负责人/);
-  assert.match(await main.getByRole("row").filter({hasText:"逻辑责任者"}).innerText(),/负责职责待核对/);
-  assert.match(await main.getByRole("row").filter({hasText:"未知职责"}).innerText(),/未找到已登记职责|负责职责待核对/);
+  assert.match(await main.getByRole("row").filter({hasText:"逻辑责任者"}).innerText(),/职责待核对/);
+  assert.match(await main.getByRole("row").filter({hasText:"未知职责"}).innerText(),/未找到已登记职责|职责待核对/);
   const initialReads:string[]=await (await fetch(`${base}/__fixture/reads`)).json();
   assert.equal(initialReads.includes("acceptance-owner"),false);
   // 未关闭 lists every open task from the index, so the off-page task's Role is displayed (and read) from the start.
@@ -162,12 +170,12 @@ test("Task list resolves only displayed Role owners and rejects stale or failed 
   await page.getByRole("button",{name:"搜索",exact:true}).click(); // the search field opens from the rail's tools row
   const search=page.getByRole("searchbox",{name:"搜索任务"});
   await search.fill("跨页任务");
-  await main.getByRole("row").filter({hasText:"跨页任务"}).getByText("跨页职责",{exact:false}).waitFor();
+  await main.getByRole("row").filter({hasText:"跨页任务"}).locator("[data-owner-cell]").getByText("跨页职责",{exact:false}).waitFor();
   assert.equal(await facts.count(),1,"the selected task's facts survive filtering");
   await main.getByRole("button",{name:"跨页任务",exact:true}).click();
   await panel.locator('[data-task-facts="30000009-0000-4000-8000-000000000009"]').waitFor();
   await search.fill("澄清分工页待办");
-  await row.getByText("开发流程与规范负责人",{exact:false}).waitFor();
+  await row.locator("[data-owner-cell]").getByText("开发流程与规范负责人",{exact:false}).waitFor();
   assert.match(await facts.innerText(),/不在当前筛选结果中/);
   await row.getByRole("button",{name:"澄清分工页待办",exact:true}).click();
   await facts.getByText("具备发布条件，等待维护者").waitFor();
@@ -185,17 +193,17 @@ test("Task list resolves only displayed Role owners and rejects stale or failed 
   assert.equal(await (await fetch(`${base}/__fixture/held`)).text(),"1");
   await fetch(`${base}/__fixture/owner?id=${roleB}`);
   await reread.click();
-  await row.getByText("新职责负责人",{exact:false}).waitFor();
+  await row.locator("[data-owner-cell]").getByText("新职责负责人",{exact:false}).waitFor();
   await fetch(`${base}/__fixture/release`);
   await page.waitForTimeout(100);
-  assert.equal(await row.getByText("开发流程与规范负责人",{exact:false}).count(),0);
+  assert.equal(await row.locator("[data-owner-cell]").getByText("开发流程与规范负责人",{exact:false}).count(),0);
   await fetch(`${base}/__fixture/fail?value=1`);
   await reread.click();
-  await row.getByText(/职责暂不可核对/).waitFor();
-  assert.equal(await row.getByText("新职责负责人",{exact:false}).count(),0);
+  await row.locator("[data-owner-cell]").getByText(/职责暂不可核对/).waitFor();
+  assert.equal(await row.locator("[data-owner-cell]").getByText("新职责负责人",{exact:false}).count(),0);
   await fetch(`${base}/__fixture/fail?value=0`);
   await reread.click();
-  await row.getByText("新职责负责人",{exact:false}).waitFor();
+  await row.locator("[data-owner-cell]").getByText("新职责负责人",{exact:false}).waitFor();
   if (process.env.EVOLOOP_TASK_LIST_OWNER_SCREENSHOT) await page.screenshot({path:process.env.EVOLOOP_TASK_LIST_OWNER_SCREENSHOT,fullPage:false});
   await page.setViewportSize({width:1280,height:900});
   // The rails and the right column return through React state after the media query changes; measure after that.
@@ -203,7 +211,7 @@ test("Task list resolves only displayed Role owners and rejects stale or failed 
   await panel.waitFor();
   assert.equal(await row.locator("[data-owner-cell]").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
   assert.equal(await main.locator("[data-task-table]").evaluate(el=>el.scrollWidth<=el.clientWidth),true,
-    "six-column task table fits beside the facts panel without needing its own scroll");
+    "five-column task table fits beside the facts panel without needing its own scroll");
   const mainBox=await main.boundingBox();
   const panelBox=await panel.boundingBox();
   assert.ok(mainBox && panelBox && panelBox.x>=mainBox.x+mainBox.width-1,"desktop facts stay to the right");
@@ -227,9 +235,9 @@ test("Task list resolves only displayed Role owners and rejects stale or failed 
   await page.setViewportSize({width:1280,height:900});
   await row.getByRole("button",{name:"澄清分工页待办",exact:true}).click();
   await facts.getByText("具备发布条件，等待维护者").waitFor();
-  await row.getByRole("link",{name:"1 项待关注"}).click({timeout:5000}).catch(async () => {
-    assert.fail(`attention discovery missing: row=${await row.innerText()} reads=${attentionReads.join(" | ")} errors=${pageErrors.join(" | ")}`);
-  });
+  // The list no longer carries a bare “1 项待关注” link; the task's attention section is reached from the task itself.
+  assert.equal(await row.getByRole("link",{name:/项待关注/}).count(),0);
+  await openAttention(row);
   const detailTiming=page.locator("#task-timing");
   await detailTiming.locator(":scope > summary").click();
   await detailTiming.getByText("发布证据").waitFor({timeout:5000}).catch(async () => {
@@ -280,9 +288,7 @@ test("Task list resolves only displayed Role owners and rejects stale or failed 
   await page.goto(`${base}/p/${projectId}/work?fresh=attention-narrow`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button",{name:"进入",exact:true}).click();
-  await page.getByRole("main").getByRole("row").filter({hasText:"澄清分工页待办"}).getByRole("link",{name:"1 项待关注"}).click({timeout:5000}).catch(async () => {
-    assert.fail(`narrow discovery missing: hash=${await page.evaluate(() => (location.pathname + location.search))} state=${attentionState} reads=${attentionReads.length} link=${JSON.stringify(await row.getByRole("link").evaluateAll(els=>els.map(el=>({html:el.outerHTML,parent:getComputedStyle(el.parentElement!).display}))))} row=${await row.innerText()} body=${(await page.locator("body").innerText()).slice(0,500)} errors=${pageErrors.join(" | ")}`);
-  });
+  await openAttention(page.getByRole("main").getByRole("row").filter({hasText:"澄清分工页待办"}));
   await attention.getByText(/已有的跟进属于任务的旧修订/).waitFor();
   await attention.getByText("填写跟进安排").click();
   await attention.getByLabel("已做什么").fill("窄屏核对当前修订");

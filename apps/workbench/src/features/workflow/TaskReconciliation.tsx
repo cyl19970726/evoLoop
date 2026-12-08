@@ -147,13 +147,25 @@ export function CapacitySummary({ projectId, overview, error, actorId }: {
   </section>;
 }
 
+/** The folded line for 排班: how many agents, how many are still working. */
+export function teamSummary(overview: AcceptanceOverviewView | null | undefined, error: string): string {
+  if (error) return "团队现在：暂未读回；谁还能接工作";
+  if (!overview) return "团队现在：正在读取；谁还能接工作";
+  const capacity = Array.isArray(overview.capacity) ? overview.capacity : [];
+  const working = capacity.filter(item => !item.persistedWorkIdle).length;
+  return `团队现在：${capacity.length} 个智能体，${working ? `${working} 个在跑` : "没有在跑的"}；谁还能接工作`;
+}
+
 export function ReconciliationDetails({ projectId, page, statuses, roleNames, error, actorId }: {
   projectId: string; page: LeaderWorkPage<LeaderWorkTask> | null; statuses: Record<string, WorkTaskStatus>; roleNames: Record<string, string | undefined>; error: string;
   actorId?: string | undefined;
 }) {
   const overview = useProjectQuery(projectId, ["tasks", "acceptance-overview"], () => api().acceptanceOverview(projectId));
+  // 排班用的那一块 (who can take more work) starts folded into one line saying the team as it is now; opened, it is unchanged.
   return <div className="flex flex-col gap-4">
-    <CapacitySummary projectId={projectId} overview={overview.data} error={overview.error ? errorText(overview.error) : ""} actorId={actorId} />
+    <CollapsibleRow summary={<span data-team-summary="">{teamSummary(overview.data, overview.error ? errorText(overview.error) : "")}</span>}>
+      <CapacitySummary projectId={projectId} overview={overview.data} error={overview.error ? errorText(overview.error) : ""} actorId={actorId} />
+    </CollapsibleRow>
     {page ? <CollapsibleRow summary={`查看全项目的 Leader 对账 · ${page.items.length} 项未关闭工作`}>
       <LeaderOverview projectId={projectId} page={page} statuses={statuses} roleNames={roleNames} actorId={actorId} />
     </CollapsibleRow> : error ? <p role="status" className="text-label text-muted-foreground">Leader 对账暂未读回：{error}</p> : null}

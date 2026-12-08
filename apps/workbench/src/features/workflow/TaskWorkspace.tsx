@@ -131,6 +131,9 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
     const route = taskRoute(projectId, id, view);
     return tab ? `${route}${route.includes("?") ? "&" : "?"}tab=${tab}` : route;
   };
+  // 标题旁写没关的有几项: the open list's own count, else the open-work index's total (全部 reads no open list).
+  const openCount = list.openList ? (list.openList.complete ? `没关的 ${list.openList.read} 项` : `没关的至少 ${list.openList.read} 项`)
+    : list.index.first && !list.index.first.partial ? `没关的 ${list.index.first.total} 项` : null;
   const tableHref = taskListRoute(projectId, { ...view, selected: selected ?? "" });
   // The milestone the list is narrowed to, named as the 里程碑 table on 今天 names it: the short name, else the first line of its text (the
   // stage records); before those are read, the name a listed Task carries.
@@ -164,12 +167,12 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
     <div data-ui="" className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-6 pb-12 pt-6 max-compact:px-4">
       <header className="flex flex-wrap items-center gap-3">
         <h1 tabIndex={-1} className="text-title font-semibold text-foreground outline-none">任务</h1>
+        {openCount && <span className="text-body font-semibold text-primary" data-open-count="">{openCount}</span>}
         <ViewSwitch detailHref={detailHref} tableHref={tableHref} current="table" narrow={narrow} layout={layout} />
         <span className="flex-1" />
         {panel && selected && <Button size="compact" className="min-[1100px]:hidden" onClick={() => panel.setOpen(true)}>所选任务信息</Button>}
         <Button asChild variant="primary"><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
       </header>
-      <p className="text-label text-text-secondary">批量核对任务的进展、承接与成果。选中一行，右栏显示它的状态、承接、文档与交付；需要推进或调整时，先与相关智能体沟通，再回到这里读回。</p>
       {/* The one place the filter line is said on this page: the rail has the filter's control, not a second line (one status for a screen reader). */}
       {milestone && <MilestoneFilterLine filter={milestone} />}
       <TaskTable projectId={projectId} list={list} view={view} selectedId={selected || null} onSelect={id => setView({ selected: id })} onPhase={phase => setView({ phase, ...phase ? { filter: "open" } : {} }, { push: true })} linkFor={linkFor} dueOf={milestones.dueOf} stacked={stacked} wideChosen={wideChosen} actorId={principal.actorId} canRespond={canRespond} />

@@ -4,7 +4,7 @@ import { api } from "../../shared/api";
 import { BriefText, TaskActor } from "./TaskActor";
 import { useProjectQuery } from "../../shared/query";
 import { taskSectionHref } from "../../shared/taskNavigation";
-import { TaskCurrentResponsibility } from "./TaskCurrentResponsibility";
+import { closedTaskLine, TaskCurrentResponsibility } from "./TaskCurrentResponsibility";
 import { date, href } from "../../shared/ui/shared";
 import { scheduleRevisions, scheduleRuleLabel, timingHref } from "../../shared/scheduleSource";
 import { useRevisions } from "./TaskHistoryTab";
@@ -60,7 +60,7 @@ export function TaskBrief({ projectId, detail, leader, state, reader, me }: { pr
   const timing = leader?.timing;
   const terminal = detail.task.state === "done" || detail.task.state === "cancelled";
   return <section data-task-brief="" aria-label="当前进展" className="space-y-1 rounded-lg border border-border bg-raised px-4 py-3 [overflow-wrap:anywhere]">
-    <p className="text-body font-semibold">{terminal ? detail.task.state === "cancelled" ? "已取消" : <>已完成，{timing?.publication.source === "explicit" && timing.publication.at ? date(timing.publication.at) + " 上线" : "上线时间未登记"}</>
+    <p className="text-body font-semibold">{terminal ? closedTaskLine(detail.task.state as "done" | "cancelled", timing)
       : state !== "ready" ? state === "failed" ? "当前工作安排暂不可读" : "正在核对当前进展…" : !leader ? "当前工作安排未登记"
       : <TaskCurrentResponsibility projectId={projectId} leader={leader} reader={reader} me={me} />}</p>
     {use && <p className="text-label text-text-secondary">上次验收{use.result === "failed" ? "没通过" : use.result === "used" ? "已采用" : "未采用"}{use.reason && <>，<BriefText projectId={projectId} text={firstSentence(use.reason.replace(/^打回原因[:：][^\n]+\n/, ""))} /></>}
