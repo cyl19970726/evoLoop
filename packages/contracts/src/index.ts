@@ -22,6 +22,7 @@ import { providerHoldCommands } from "./provider-hold.js";
 import { nativeInputReplyCommand } from "./native-input.js";
 import { taskAttentionCommands } from "./task-attention.js";
 export * from "./identity.js";
+export { acceptanceConditions } from "./acceptance-conditions.js";
 export * from "./machine.js";
 export { taskAttentionThresholdsSetSchema, taskAttentionFollowUpSetSchema,
   taskAttentionPublicationRecordSchema, taskAttentionResolveSchema,
@@ -37,7 +38,7 @@ export type { ContextPressureState, ContextBudgetConfig, ContextObservation, Con
 export * from "./stage-projection.js";
 import { acceptancePurposes } from "./task-opinion.js";
 export { type AcceptancePurpose, taskOpinionPrompt, taskOpinionReason, taskOpinionHandoff, type TaskReaderState } from "./task-opinion.js";
-export type { Goal, GoalRevision, Stage, StageMilestone, TaskStageLink, StageRevision, StageReview, TaskProposal, TaskJudgement, Delivery, ConsumerObservation, TaskClosure, AcceptanceMode, CompletionBoundary, MergeFact, MergeFactReader, TaskCompletionView } from "./workflow.js";
+export type { Goal, GoalRevision, Stage, StageMilestone, TaskStageLink, StageRevision, StageReview, TaskProposal, TaskJudgement, Delivery, ConsumerObservation, ConditionResult, ConditionReview, TaskClosure, AcceptanceMode, CompletionBoundary, MergeFact, MergeFactReader, TaskCompletionView } from "./workflow.js";
 export type { DiscussionRecord, DiscussionEvent, DiscussionTarget, DiscussionStatus } from "./discussions.js";
 export type { ResidentQueue, ResidentQueueEntry, QueueClaim, QueueAttempt } from "./queues.js";
 

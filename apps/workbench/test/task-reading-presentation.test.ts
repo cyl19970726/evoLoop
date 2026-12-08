@@ -1,6 +1,7 @@
+import { acceptanceConditions } from "@evoloop/contracts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boundarySentence, conditionItems, firstSentence, goalName, relayCurrent, relayMarks, relayMarkWords, returnCount, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
+import { boundarySentence, firstSentence, goalName, relayCurrent, relayMarks, relayMarkWords, returnCount, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
 
 test("谁交给谁 places the task on the step its phase or reader state names", () => {
   assert.equal(relayCurrent({ state: "in_progress", phase: "rework", reader: null }), "执行");
@@ -19,14 +20,14 @@ test("谁交给谁 places the task on the step its phase or reader state names",
   assert.equal(returnCount([{ result: "failed" }, { result: "used" }, { result: "notUsed" }]), 2);
 });
 
-test("the acceptance conditions come one per line, or as written when they are structured otherwise", () => {
-  assert.deepEqual(conditionItems("1. 打开**今天页**。\n2. 交截图\n   两种宽度\n3. `PR` 合并"), ["打开**今天页**。", "交截图 两种宽度", "`PR` 合并"]);
-  assert.deepEqual(conditionItems("验收方交截图。PR 过门禁合并。"), ["验收方交截图。", "PR 过门禁合并。"]);
-  assert.equal(conditionItems("## 条件\n- 一"), null);
-  assert.equal(conditionItems("- 一\n\n| a | b |"), null);
-  assert.deepEqual(conditionItems(""), []);
-  assert.equal(conditionItems("先核对固定报告。\n\n- 说明现状。\n- 提出建议。"), null, "a preamble before a list is shown as written");
+test("an explicit checklist is numbered and legacy prose is one condition", () => {
+  assert.deepEqual(acceptanceConditions("1. 打开**今天页**。\n2. 交截图\n   两种宽度\n3. `PR` 合并"), ["打开**今天页**。", "交截图 两种宽度", "`PR` 合并"]);
+  assert.deepEqual(acceptanceConditions("- 一\r\n- 二"), ["一", "二"]);
+  assert.deepEqual(acceptanceConditions("验收方交截图。PR 过门禁合并。"), ["验收方交截图。PR 过门禁合并。"]);
+  assert.deepEqual(acceptanceConditions("## 条件\n- 一"), ["## 条件\n- 一"]);
+  assert.deepEqual(acceptanceConditions(""), []);
 });
+
 
 test("sentences, goal names, times and the completion boundary read as words", () => {
   assert.equal(firstSentence("打回原因：两页不一致\n今天页写的不一样。其余通过。"), "两页不一致 今天页写的不一样", "the label goes, the first line stays");
