@@ -1,0 +1,18 @@
+// The blocks every reading page is drawn from (the canvas design of 今天, 目标与里程碑, 任务 and 文档): a 16px section heading with a quiet count, and one
+// raised panel whose rows are split by hairlines. One definition, so the pages read as one product and a change of spacing lands on all of them.
+import { cardSurface, cn } from "@evoloop/ui";
+
+/** A section heading: 16px, semibold. A count or a time range after it takes `pageCount`. */
+export const pageHeading = "m-0 text-body font-semibold text-foreground";
+/** The quiet part of a heading ("· 11", "· 过去 24 小时"). */
+export const pageCount = "font-normal text-muted-foreground";
+/** A raised panel of rows: give each row `border-t border-border first:border-t-0` (or `divide-y divide-border` on the list) and its own vertical padding. */
+export const pagePanel = cn(cardSurface, "min-w-0 px-4 compact:px-4.5");
+/** A section: its heading, then its panels. */
+export const pageSection = "flex min-w-0 flex-col gap-3";
+/** The page body: sections 36px apart on a wide screen. */
+export const pageStack = "flex min-w-0 flex-col gap-6 compact:gap-9";
+/** Small quiet text: a hint beside a heading, a time, a unit. */
+export const pageMuted = "text-caption text-muted-foreground";
+/** A link in running text. */
+export const pageLink = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";

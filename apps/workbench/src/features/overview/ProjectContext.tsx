@@ -7,6 +7,7 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { actorText } from "../../shared/actorPresentation";
 import { appHistory, onAddressChange } from "../../shared/navigation";
 import { projectQueryOptions, useProjectQuery } from "../../shared/query";
+import { pageStack } from "../../shared/ui/pageBlocks";
 import { date, href } from "../../shared/ui/shared";
 import type { ReceiptFacts } from "../settings";
 import { useStageProjection } from "../stages";
@@ -140,7 +141,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const workSummary = tasksPending ? "正在核对今天的任务" : tasksComplete ? `今天要推进 ${advance.length} 项任务` : `已确认 ${advance.length} 项今天要推进的任务`;
   const milestoneSummary = milestones.isError ? "里程碑暂未读回" : milestones.isPending || work.isPending
     ? "正在核对里程碑" : `还差 ${reviewCount} 个里程碑等回看、${workingCount} 个在做`;
-  return <div data-today-report="" className="flex min-w-0 flex-col gap-6 compact:gap-9">
+  return <div data-today-report="" className={pageStack}>
     <p data-today-block="summary" className="m-0 max-w-[55rem] text-body leading-(--leading-body) text-foreground compact:text-date [overflow-wrap:anywhere]">
       {!decisionLoading && !decisionIncomplete && !cards.length ? "今天 0 件待决定" : decisionSummary}，{workSummary}，{goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline}，{milestoneSummary}。
     </p>

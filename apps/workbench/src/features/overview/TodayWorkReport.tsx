@@ -5,6 +5,7 @@ import { holdSummary, holdTarget } from "../../shared/providerHoldPresentation";
 import { useProviderHolds } from "../../shared/providerHolds";
 import { timingDuration } from "../../shared/taskTiming";
 import { useHoldSentence } from "../../shared/ui/HoldSentence";
+import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
 import { href } from "../../shared/ui/shared";
 import { currentFollowUpTask, TaskCurrentResponsibility } from "../workflow";
 import { reviewInitiation, type DailyWork } from "./dailyReport";
@@ -13,14 +14,13 @@ import { shortWhen } from "./todayPresentation";
 import { advanceGroupLabels, firstReportSentence, groupAdvance, originKind, originLabels, returnedObservations, todayActor, todayText,
   type AdvanceGroup, type LastDayFacts, type OriginKind, type todayMilestone } from "./todayWork";
 
-const link = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
-const muted = "text-caption text-muted-foreground";
-// The page is drawn as a few panels of rows (the canvas design 今天): a 16px section heading, then one raised panel whose rows are split by hairlines.
-export const todayHeading = "m-0 text-body font-semibold text-foreground";
-export const todayPanel = cn(cardSurface, "min-w-0 px-4 compact:px-4.5");
-const heading = todayHeading;
-const section = "flex min-w-0 flex-col gap-3";
-const count = "font-normal text-muted-foreground";
+const link = pageLink;
+const muted = pageMuted;
+export const todayHeading = pageHeading;
+export const todayPanel = pagePanel;
+const heading = pageHeading;
+const section = pageSection;
+const count = pageCount;
 type Facts = ReadonlyMap<string, ReportTaskFacts> | undefined;
 type Milestone = ReturnType<typeof todayMilestone>;
 
