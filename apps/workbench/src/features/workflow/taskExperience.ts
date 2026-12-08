@@ -61,7 +61,7 @@ export function currentDelivery(detail: TaskDetail) {
   return (detail.deliveries ?? []).filter(item => item.taskRevisionId === detail.task.currentRevisionId).at(-1);
 }
 
-/** The task list's view: filters, sort and (in the table view) the selected row. Kept in the address bar. */
+/** The task list's view: filters, sort and the row a link came back with (`selected`). Kept in the address bar. */
 export type TaskSort = "default" | "priority" | "due" | "progress" | "created" | "phase";
 export const taskSorts: readonly TaskSort[] = ["default", "priority", "due", "progress", "created", "phase"];
 /**
@@ -94,24 +94,15 @@ export function taskListParams(value: TaskListView): URLSearchParams {
 /** The task table narrowed to 待办: where open to-do Tasks are listed (they are not part of 等你处理的 on 今天). */
 export const todoTasksHref = (projectId: string): string => taskListRoute(projectId, { ...defaultTaskListView, filter: "todo" });
 
-/** The table view (`/work`) with this view. */
+/** The task list (`/work`) with this view. */
 export function taskListRoute(projectId: string, value: TaskListView): string {
   const query = taskListParams(value);
   return `/p/${projectId}/work${query.size ? `?${query}` : ""}`;
 }
-/** A task opened from the list carries the list's filters and sort (never the table's selected row). */
+/** A task opened from the list carries the list's filters and sort (never the marked row). */
 export function taskRoute(projectId: string, taskId: string, value: TaskListView): string {
   const query = taskListParams({ ...value, selected: "" });
   return `/p/${projectId}/tasks/${taskId}${query.size ? `?${query}` : ""}`;
-}
-/**
- * How `/work` shows the list on a phone (below 760px): a compact list by default, where six columns would leave two
- * in sight; the table once the reader chooses it there. A display preference for this browser.
- */
-export type NarrowTaskLayout = "list" | "table";
-export const narrowLayoutKey = "evoloop:task-layout:narrow";
-export function readNarrowLayout(store: Pick<Storage, "getItem"> | null): NarrowTaskLayout {
-  try { return store?.getItem(narrowLayoutKey) === "table" ? "table" : "list"; } catch { return "list"; }
 }
 export function matchingProjection(task: Pick<Task, "id" | "version" | "currentRevisionId">, item?: LeaderWorkTask) {
   return item?.taskId === task.id && item.version === task.version && item.currentRevisionId === task.currentRevisionId ? item : undefined;

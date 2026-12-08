@@ -22,7 +22,7 @@ const agentReady = both(text("已核对：1024 下右栏默认收起"), async pa
   await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).waitFor();
   await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).waitFor();
 });
-const taskReady = both(heading(tasks.t1.title, 1), heading("完成条件"));
+const taskReady = both(heading(tasks.t1.title, 1), heading("怎样算做成"));
 /** The report renders inside an isolated frame; wait for its last section. */
 const reportReady = page => page.frameLocator("iframe").first().getByText("下一步").waitFor();
 const taskTabs = [["basis", "依据与影响"], ["delivery", "交付与使用"], ["runtime", "运行与关联"], ["history", "历史"], ["actions", "任务操作"]];
@@ -72,9 +72,9 @@ export const scenes = [
   } },
   // A milestone's count opens the task list filtered to it.
   { name: "tasks-milestone", path: p(`work?milestone=${stages.s1.id}`), widths: [1440, 390], prepare: restPointer,
-    ready: both(heading("任务", 1), text("里程碑：首个可用版本"), text(tasks.t2.title)) },
+    ready: both(heading("任务", 1), text(tasks.t2.title)) },
 
-  // Tasks: the table view, one task and its five other tabs, a new task.
+  // Tasks: the list page, one task and its five other tabs, a new task.
   { name: "tasks", path: p("work"), widths: [1440, 390, 1024], ready: both(heading("任务", 1), text(tasks.t2.title)) },
   // 1024's own default is 右栏收起 (no page opens it there on its own); task is the one representative page that
   // also keeps a drawer-open 1024 shot (task-drawer below), so a reader can still see what that looks like without

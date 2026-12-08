@@ -21,7 +21,7 @@ import { assignmentKey, type Read, type ReadState } from "./taskFactsPresentatio
 import { assignmentSetCommand } from "./taskCommands";
 import { taskOrigin } from "./taskOrigin";
 import { SessionLabel, TaskActor } from "./TaskActor";
-import { whoNote, whoReason, whoReasonText } from "./taskSidePresentation";
+import { whoNote, whoReason, whoReasonText, type WhoReason } from "./taskSidePresentation";
 
 const directoryPageLimit = 10;
 
@@ -33,10 +33,11 @@ async function bindableAgents(projectId: string, role: string, signal: AbortSign
   return { items: items.filter(item => item.roles?.some(entry => entry.id === role) && item.membership === "current" && item.capabilities?.observe.available), truncated: !!page.nextCursor };
 }
 
-export function TaskAgentBlock({ context, task, work, runtimeHref }: {
-  context: MutationContext; task: Task; work: Read<LeaderWorkTask | null>; runtimeHref: string;
-}) {
-  const projectId = context.projectId;
+/**
+ * Who holds the task and whether it is moving (taskSidePresentation.whoReason), from the assignment, the queue line, the agent and the model
+ * service's holds. One judgment: the right column's 谁在做 and the task page's 现在卡在谁手里 both say it from here.
+ */
+export function useTaskWho(projectId: string, task: Task, work: Read<LeaderWorkTask | null>) {
   const assignmentRead = useProjectQuery(projectId, ["task", task.id, "assignment"], async signal => {
     const value = await sessionClient("", projectId).assignment(task.id, signal);
     if (value && (value.projectId !== projectId || value.taskId !== task.id)) throw new Error("分派响应与当前任务不符");
@@ -51,15 +52,8 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
   const key = live ? assignmentKey(live) : line ? `owned:${line.sessionId}` : null;
   const agentRead = useProjectQuery(projectId, ["session-names", key], signal => readAgent(projectId, key!, signal), { enabled: !!key });
   const agent = agentRead.data;
-  const agentName = agent ? agentDisplayName(agent) : "";
-  const [binding, setBinding] = React.useState(false);
-  // Drawn as the team space draws it: the duty's colour, the layer's shape (features/sessions agentLook).
-  const duties = useDuties(projectId);
   const statusOf = useAgentStatusOf(projectId, !!agent);
   const holds = useProviderHolds(projectId, !!agent);
-  const look = agent ? agentLook(agent, duties.toneOf) : null;
-  // Until the agent itself is read, its task's duty draws it.
-  const drawn = look ?? duties.lookOf(task.owner);
   const status = agent ? statusOf.statusOf(agent) : null;
   const provider = agent?.kind === "owned" ? agent.runtime?.provider : undefined;
   const hold = status?.kind === "held" && provider ? (holds.data?.items ?? []).find(item => item.state === "held" && item.provider === provider) : undefined;
@@ -74,7 +68,28 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
     hold: hold ? { provider: hold.provider, category: hold.category, openedAt: hold.openedAt } : null,
   };
   const reason = whoReason(facts);
-  const note = whoNote(reason, facts, live?.ack ?? null);
+  return { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, facts, reason,
+    note: whoNote(reason, facts, live?.ack ?? null) };
+}
+
+/** The reasons a task stands still that the page says out loud above everything else (a hold, a stale or unconfirmed assignment, no record). */
+export function stillReason(reason: WhoReason): boolean {
+  return reason.kind === "held" || reason.kind === "other-task" || reason.kind === "old-revision" || reason.kind === "not-acknowledged"
+    || reason.kind === "unrecorded" || reason.kind === "queued" && reason.state === "suspended";
+}
+
+export function TaskAgentBlock({ context, task, work, runtimeHref }: {
+  context: MutationContext; task: Task; work: Read<LeaderWorkTask | null>; runtimeHref: string;
+}) {
+  const projectId = context.projectId;
+  const { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, reason, note } = useTaskWho(projectId, task, work);
+  const agentName = agent ? agentDisplayName(agent) : "";
+  const [binding, setBinding] = React.useState(false);
+  // Drawn as the team space draws it: the duty's colour, the layer's shape (features/sessions agentLook).
+  const duties = useDuties(projectId);
+  const look = agent ? agentLook(agent, duties.toneOf) : null;
+  // Until the agent itself is read, its task's duty draws it.
+  const drawn = look ?? duties.lookOf(task.owner);
   const consumer = projection?.responsible.kind === "consumer" ? projection.responsible.id : projection?.delivery?.consumer ?? null;
   const said = reason.kind === "handed-over" && reason.phase === "awaiting_acceptance" && consumer
     ? <>没在动：这一轮已经交付，在等<TaskActor projectId={projectId} actor={consumer} me={context.principal.actorId} fallback="指定验收者" />验收。</>
@@ -94,7 +109,7 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
       </div>
     </div>}
     {(task.state === "in_progress" && !binding || assignmentState === "ready" && live) && <div className="flex flex-wrap items-center gap-2">
-      {assignmentState === "ready" && live && <Button asChild size="compact"><a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))}>进入对话</a></Button>}
+      {assignmentState === "ready" && live && <Button asChild size="compact" variant="primary"><a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))}>进入对话</a></Button>}
       {task.state === "in_progress" && !binding && <Button size="compact" disabled={assignmentState !== "ready"} title={assignmentState === "ready" ? undefined : "先读到现在派给了谁，才能换人"}
         onClick={() => setBinding(true)}>{live ? "换人做" : "派人做"}</Button>}
       {task.state === "in_progress" && <a href={runtimeHref} className="text-label text-primary hover:underline">{live?.state === "assigned" ? "确认接手" : "接手记录"}</a>}

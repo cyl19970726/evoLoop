@@ -22,6 +22,7 @@ test("a field has a 1px strong line on the card, the form card and the shell, in
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
   const { token, projectId } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
+  const { tasks } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href) as Record<string, any>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const root = `/p/${projectId}`;
@@ -131,9 +132,9 @@ test("a field has a 1px strong line on the card, the form card and the shell, in
     assert.deepEqual((await measure(path)).colors, [await tokenColor(page, "--danger")],
       `${theme} 项目设置: the error border stays red while focused`);
 
-    // 3. The task rail on the shell: its search field (a toolbar field, 32px).
+    // 3. The task rail on the shell (a task's own page): its search field (a toolbar field, 32px).
     // The token lives in the page's memory only, so a new address signs in again.
-    await page.goto(`${fixture.base}${root}/work`);
+    await page.goto(`${fixture.base}${root}/tasks/${tasks.t1.id}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.locator("[data-rail-tool=search]").click();
     const search = page.getByRole("searchbox", { name: "搜索任务" });

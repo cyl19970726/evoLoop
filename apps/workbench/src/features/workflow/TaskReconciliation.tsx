@@ -1,25 +1,20 @@
-// 对账摘要 and 阶段与验收容量 under the table view (tasks.md 表格视图): phase counts with the next responsibility,
-// the project-wide list of open work, and which agents can still take acceptance work.
+// 排班 at the end of the task list (tasks.md 列表页): which agents can still take acceptance work, folded into one line saying the team as it
+// is now; and the agent names the list's rows show.
 import type React from "react";
 import { useQueries } from "@tanstack/react-query";
-import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { AcceptanceOverviewView } from "@evoloop/contracts/acceptance-relay";
-import { Badge, Button, CollapsibleRow, StatusTag, cn } from "@evoloop/ui";
-import { api, errorText } from "../../shared/api";
+import { Badge, Button, StatusTag, cn } from "@evoloop/ui";
+import { errorText } from "../../shared/api";
 import { agentDisplayName, agentNameCollisions, agentNameIsGenerated } from "../../shared/agentNamePresentation";
 import { agentNameKey, readAgent } from "../../shared/agentRead";
-import { currentStageText, leaderWorkItemPresentation, loadLeaderWorkStatuses } from "../../shared/leaderWorkLoad";
-import { queryKeys, useProjectQuery } from "../../shared/query";
+import { queryKeys } from "../../shared/query";
 import { capabilityGapText } from "../../shared/capabilityPresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { taskPhaseTone } from "./taskListPresentation";
 import { tableOrigin } from "./taskOrigin";
 import { phaseOrder, phaseStatus } from "../../shared/taskStatus";
-import { timingDate, timingDuration, timingStageLabel } from "../../shared/taskTiming";
-import { href } from "../../shared/ui/shared";
-import type { WorkTaskStatus } from "../../shared/workStatusPresentation";
 import { sessionHref } from "../sessions";
-import { nameOnly, workItemNextStep, type NameRead } from "../../shared/workPresentation";
+import { nameOnly, type NameRead } from "../../shared/workPresentation";
 
 /** Phase counts across the project's open work, in the order that needs a decision first. */
 export function PhaseCounts({ counts, label = "对账阶段计数", selected = "", onSelect }: {
@@ -69,52 +64,6 @@ export function useAgentNames(projectId: string, keys: readonly string[]) {
   })) as Record<string, AgentNameState>;
 }
 
-/** The project-wide reconciliation list: every open task in phase order, with its next action. */
-export function LeaderOverview({ projectId, page, statuses, roleNames, actorId }: {
-  projectId: string; page: LeaderWorkPage<LeaderWorkTask>; statuses: Record<string, WorkTaskStatus>; roleNames: Record<string, string | undefined>;
-  actorId?: string | undefined;
-}) {
-  // Rows the ordinary list has not loaded still need their source status before their title is trusted.
-  const missing = page.items.map(item => item.taskId).filter(id => !statuses[id]);
-  const extra = useProjectQuery(projectId, ["tasks", "leader-row-status", missing.join(",")], () =>
-    loadLeaderWorkStatuses(missing, async ids => (await api().workStatuses(projectId, ids)).items), { enabled: missing.length > 0 });
-  const allStatuses = { ...statuses, ...Object.fromEntries((extra.data?.statuses ?? []).map(status => [status.taskId, status])) };
-  const keys = page.items.map(item => item.responsible.kind === "session" && item.responsible.id
-    ? `${item.assignment?.targetKind === "external" ? "external" : "owned"}:${item.responsible.id}` : null).filter((key): key is string => !!key);
-  const names = useAgentNames(projectId, keys);
-  const visible = [...page.items].sort((a, b) => phaseOrder.indexOf(a.phase) - phaseOrder.indexOf(b.phase));
-  const unnamed = Object.values(names).filter(value => value.problem).length;
-  return <section aria-label="全项目的 Leader 对账" data-leader-overview="" className="flex flex-col gap-3">
-    <p className="text-caption text-muted-foreground">{page.observedAt ? `读于 ${new Date(page.observedAt).toLocaleString("zh-CN")}` : "尚未读回"} · 变更序号 {page.changeSequence}
-      {page.partial ? " · 服务只返回了部分工作，结果不完整" : ""}{page.nextCursor ? ` · 只读到前 ${page.items.length} 项（共 ${page.total} 项）` : ""}</p>
-    {extra.isFetching && <p role="status" className="text-caption text-muted-foreground">正在核对 Leader 行的来源与责任名称…</p>}
-    {extra.error && <p role="status" className="text-caption text-muted-foreground">Leader 行来源状态暂不可读：{errorText(extra.error)}。未读回的行只显示待核对。</p>}
-    {!!extra.data?.missing.length && <p role="status" className="text-caption text-muted-foreground">Leader 行来源状态仅读回 {extra.data.statuses.length}/{missing.length} 项；未读回的行不用原始标题推定来源。</p>}
-    {unnamed > 0 && <p role="status" className="text-caption text-muted-foreground">{unnamed} 个智能体的名称暂不可读；名称待核对，入口仍保留。</p>}
-    {visible.length ? <ol className="flex flex-col divide-y divide-border">{visible.map(item => {
-      const key = item.responsible.kind === "session" && item.responsible.id
-        ? `${item.assignment?.targetKind === "external" ? "external" : "owned"}:${item.responsible.id}` : null;
-      const presentation = leaderWorkItemPresentation(item, allStatuses[item.taskId],
-        item.responsible.kind === "role" ? roleNames[item.responsible.id ?? ""] : undefined,
-        key ? names[key]?.name ?? undefined : undefined, !!(key && names[key]?.describesKind));
-      const status = phaseStatus[item.phase];
-      return <li key={item.taskId} className="flex flex-col gap-1 py-2.5">
-        <div className="flex flex-wrap items-center gap-2"><StatusTag tone={status.tone} indicatorTone={taskPhaseTone(item.phase)} label={status.label} />
-          <a className="font-medium text-foreground hover:underline" href={href(projectId, "task", item.taskId)}>{presentation.title}</a>
-          <span className="ml-auto text-caption text-muted-foreground">第 {item.version} 版</span></div>
-        <p className="text-label text-text-secondary">{workItemNextStep(item)}</p>
-        <p className="text-caption text-muted-foreground">{presentation.responsibility}{key && names[key]?.short ? ` · 标识 ${names[key]!.short}` : ""}
-          {key && <> · <a className="text-primary hover:underline" href={sessionHref(projectId, key, actorId ? tableOrigin(projectId, actorId, undefined, { id: item.taskId, title: presentation.title }) : null)}>打开智能体</a></>}
-          {item.plan?.priority ? ` · P${item.plan.priority}` : ""}{item.dependencies.length ? ` · ${item.dependencies.length} 项依赖` : ""}
-          {item.plan?.dueAt ? ` · 截止 ${new Date(item.plan.dueAt).toLocaleString("zh-CN")}` : " · 截止未设置"}</p>
-        <p className="text-caption text-muted-foreground">创建 {timingDate(item.timing?.createdAt)} · 当前阶段 {item.timing ? currentStageText(item.timing.current.stage, item.phase, timingStageLabel[item.timing.current.stage]) : "未知"} · 已历时 {timingDuration(item.timing?.current.elapsedMs)}</p>
-        {item.review && <p className="text-caption text-muted-foreground">Leader {item.review.decision === "deferred" ? "已暂缓" : "已核对"}：{item.review.reason} · {new Date(item.review.at).toLocaleString("zh-CN")}</p>}
-      </li>;
-    })}</ol> : <p className="text-label text-muted-foreground">当前没有未关闭的工作。</p>}
-    <p className="text-caption text-muted-foreground">按当前任务版本、分派、运行、交付、使用记录、依据复核和依赖得出；运行结束不等于验收。</p>
-  </section>;
-}
-
 /** Which agents can still take acceptance work. Idle is not the same as able to accept. */
 export function CapacitySummary({ projectId, overview, error, actorId }: {
   projectId: string; overview: AcceptanceOverviewView | null | undefined; error: string; actorId?: string | undefined;
@@ -147,27 +96,11 @@ export function CapacitySummary({ projectId, overview, error, actorId }: {
   </section>;
 }
 
-/** The folded line for 排班: how many agents, how many are still working. */
+/** The folded line for 排班: how many agents, how many still hold registered work (which is not the same as running: a held agent holds work and runs nothing). */
 export function teamSummary(overview: AcceptanceOverviewView | null | undefined, error: string): string {
   if (error) return "团队现在：暂未读回；谁还能接工作";
   if (!overview) return "团队现在：正在读取；谁还能接工作";
   const capacity = Array.isArray(overview.capacity) ? overview.capacity : [];
   const working = capacity.filter(item => !item.persistedWorkIdle).length;
-  return `团队现在：${capacity.length} 个智能体，${working ? `${working} 个在跑` : "没有在跑的"}；谁还能接工作`;
-}
-
-export function ReconciliationDetails({ projectId, page, statuses, roleNames, error, actorId }: {
-  projectId: string; page: LeaderWorkPage<LeaderWorkTask> | null; statuses: Record<string, WorkTaskStatus>; roleNames: Record<string, string | undefined>; error: string;
-  actorId?: string | undefined;
-}) {
-  const overview = useProjectQuery(projectId, ["tasks", "acceptance-overview"], () => api().acceptanceOverview(projectId));
-  // 排班用的那一块 (who can take more work) starts folded into one line saying the team as it is now; opened, it is unchanged.
-  return <div className="flex flex-col gap-4">
-    <CollapsibleRow summary={<span data-team-summary="">{teamSummary(overview.data, overview.error ? errorText(overview.error) : "")}</span>}>
-      <CapacitySummary projectId={projectId} overview={overview.data} error={overview.error ? errorText(overview.error) : ""} actorId={actorId} />
-    </CollapsibleRow>
-    {page ? <CollapsibleRow summary={`查看全项目的 Leader 对账 · ${page.items.length} 项未关闭工作`}>
-      <LeaderOverview projectId={projectId} page={page} statuses={statuses} roleNames={roleNames} actorId={actorId} />
-    </CollapsibleRow> : error ? <p role="status" className="text-label text-muted-foreground">Leader 对账暂未读回：{error}</p> : null}
-  </div>;
+  return `团队现在：${capacity.length} 个智能体，${working ? `${working} 个手上有活` : "手上都没活"}；谁还能接工作`;
 }

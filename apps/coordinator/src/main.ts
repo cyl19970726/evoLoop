@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { resolve, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFixedSkill, readRoleSkillSource, roleSkillReferences, roleSkillSourceReferences } from "./session-preparation/skills.js";
+import { taskMethodSource } from "./task-methods/index.js";
 import { businessSkillDirs, claudePlanContent, codexSkillConfig, discoverSkills, materializeSkillPlan } from "./session-preparation/role-skills.js";
 import { postRoleNotices, roleDescriptionDeliveries } from "./session-preparation/role-notices.js";
 import { roleRuntimeView } from "./session-preparation/role-runtime-view.js";
@@ -147,6 +148,8 @@ const port = Number(process.env.EVOLOOP_PORT ?? "4318");
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid EVOLOOP_PORT.");
 const pool = new pg.Pool({ connectionString: databaseUrl, max: 8, connectionTimeoutMillis: 5000, query_timeout: 15000 });
 const skillSourceRoot = fileURLToPath(new URL("../../../", import.meta.url));
+/** Method skills (the per-Task "how this kind of work is done and accepted") are read from the same source checkout as Role skills. */
+const methodSource = taskMethodSource(skillSourceRoot);
 pool.on("error", () => { /* Requests receive explicit unavailable responses; credentials are never logged. */ });
 const lease = await acquireCoordinatorLease(pool);
 // Drain mode: while held, no new Run or message Turn begins (docs/architecture/deployment.md §2).
@@ -224,6 +227,8 @@ const service = new WorkflowService({
   ...(integrations.runtime?.enabled ? { runtimeProvider: integrations.runtime.provider,
     runtimeProviders: drivenRuntimeProviders(integrations.runtime) } : {}),
   // Task b5993311: a Task that declares the `merged` boundary closes only on the repository's own merge fact, and a new delivery Task must declare a boundary.
+  taskMethods: { describe: name => methodSource.describe(name),
+    resultReviewer: projectId => integrations.methodResultReviewers.find(value => value.projectId === projectId)?.actorId ?? null },
   mergeFacts: gitMergeFacts(() => integrations.repositories), requireInterfaceDeclaration: true, requireCompletionBoundary: true, requireTaskStage: true,
   taskTimingAuthority: async (projectId, actorId, roleId, scopeId) => {
     const current = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).scheduling;
@@ -560,6 +565,7 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
         {kind:"task",id:run.taskId,revisionId:run.taskRevisionId});
     return {command: entry.command, actorId: entry.cliActorId};
   },
+  taskMethodForHandoff: name => methodSource.forHandoff(name),
   roleContextForRun: async (session,run) => {
     if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(session.roleId))return null;
     const principal=(await currentIdentity()).find(value=>isProjectMember(value,run.projectId));
@@ -706,6 +712,7 @@ const acceptanceRelay = new AcceptanceRelayService({pool,workflow:service,messag
     .find(x=>x.projectId===projectId)?.sessionId??null,
   qualify:async input => (await acceptanceCapabilityProblems(input))[0]??null,
   capabilities:acceptanceCapabilityProblems,
+  taskMethodForHandoff:name=>methodSource.forHandoff(name),
   boundRecipient:async (projectId,session)=>{
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return (current.runtime?.enabled ? selectMaterialCli(current.runtime.materialCli,projectId,session.id,session.actorId,
@@ -1218,6 +1225,7 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
       roleActorConfiguredId:configuredRoleActor?.actorId??null,
       skills:skills.map(value=>({...value,readSubcommand:`get '/api/projects/${input.projectId}/roles/${input.roleId}/skills/${value.path.split("/")[2]}?commit=${value.commit}&hash=${value.contentHash}'`}))};
   },
+  taskMethods: () => methodSource.list(),
   readRoleSkill: async (projectId,roleId,name,commit,hash) => {
     // A Role may change its current skill list; an earlier fixed handoff remains readable.
     const path=`.agents/skills/${name}/SKILL.md`;

@@ -22,7 +22,7 @@ export class TaskTimingConflict extends DomainError {
 
 interface Template {
   title: string; content: string; acceptance: string; owner: string;
-  kind: string | null; domainId: string | null;
+  kind: string | null; domainId: string | null; method?: string | null;
   sourceTaskId: string; sourceTaskRevisionId: string;
   stageId: string | null; consumer: string; useRequired: boolean;
   acceptanceMode: string | null; evidence: string; stopCondition: string;
@@ -105,7 +105,7 @@ function nextDaily(row: SeriesRow, afterUtc: string): string | null {
 }
 
 async function templateFromTask(client: PoolClient, projectId: string, taskId: string): Promise<Template> {
-  const task = await client.query(`SELECT t.*,d.body,r.visual_evidence FROM task t
+  const task = await client.query(`SELECT t.*,d.body,r.visual_evidence,r.method FROM task t
     JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id
     JOIN document_revision d
     ON d.project_id=t.project_id AND d.document_id=t.content_document_id AND d.revision_id=t.content_revision_id
@@ -123,7 +123,7 @@ async function templateFromTask(client: PoolClient, projectId: string, taskId: s
   const deps = await client.query(`SELECT depends_on_task_id FROM task_dependency WHERE project_id=$1 AND task_id=$2 ORDER BY depends_on_task_id`, [projectId, taskId]);
   const plan = await client.query(`SELECT priority FROM task_work_plan WHERE project_id=$1 AND task_id=$2`,[projectId,taskId]);
   return { title: t.title, content: t.body, acceptance: t.acceptance, owner: t.owner,
-    visualEvidence: t.visual_evidence ?? undefined, kind: t.kind, domainId: t.domain_id, sourceTaskId: taskId, sourceTaskRevisionId: t.current_revision_id,
+    visualEvidence: t.visual_evidence ?? undefined, kind: t.kind, domainId: t.domain_id, method: t.method ?? null, sourceTaskId: taskId, sourceTaskRevisionId: t.current_revision_id,
     stageId: p.stage_id, consumer: p.consumer, useRequired: p.use_required,
     acceptanceMode: p.acceptance_mode, evidence: p.evidence, stopCondition: p.stop_condition,
     acceptanceTarget: p.acceptance_target ?? null, acceptancePurpose: p.acceptance_purpose ?? null, acceptancePrecondition: p.acceptance_precondition ?? null, completionBoundary: p.completion_boundary ?? null,
@@ -195,7 +195,7 @@ async function reviseCurrentTask(client: PoolClient, projectId: string, taskId: 
   expectedVersion: number, change: {title?:string|undefined;content?:string|undefined;acceptance?:string|undefined},
   actorId: string, nowUtc: string, reason: string): Promise<void> {
   if (change.title === undefined && change.content === undefined && change.acceptance === undefined) return;
-  const read = await client.query(`SELECT t.*,dr.body,r.visual_evidence,d.version AS document_version,
+  const read = await client.query(`SELECT t.*,dr.body,r.visual_evidence,r.method,d.version AS document_version,
     d.adopted_revision_id FROM task t JOIN process_document d
     ON d.project_id=t.project_id AND d.document_id=t.content_document_id
     JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id
@@ -227,10 +227,10 @@ async function reviseCurrentTask(client: PoolClient, projectId: string, taskId: 
     FROM task_revision WHERE project_id=$1 AND task_id=$2 AND revision_id=$3`,
     [projectId,taskId,t.current_revision_id]).then(result => result.rows[0]?.basis_set_id ? randomUUID() : null) : null;
   await client.query(`INSERT INTO task_revision(project_id,task_id,revision_id,version,title,acceptance,
-    owner,state,kind,domain_id,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at,visual_evidence)
-    VALUES($1,$2,$3,$4,$5,$6,$7,'todo',$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+    owner,state,kind,domain_id,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at,visual_evidence,method)
+    VALUES($1,$2,$3,$4,$5,$6,$7,'todo',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
     [projectId,taskId,revisionId,t.version+1,title,acceptance,t.owner,t.kind,t.domain_id,
-      t.content_document_id,contentRevisionId,nextBasisId,actorId,reason,nowUtc,t.visual_evidence]);
+      t.content_document_id,contentRevisionId,nextBasisId,actorId,reason,nowUtc,t.visual_evidence,t.method ?? null]);
   if (nextBasisId) {
     const prior = await client.query(`SELECT m.document_id,m.document_revision_id FROM basis_member m
       JOIN task_revision r ON r.project_id=m.project_id AND r.task_id=m.task_id
@@ -550,10 +550,10 @@ export class PgTaskTimingStore {
             VALUES($1,$2,1,$3,$4,$5,$6,'todo',$7,$8,$9,$10)`,
             [projectId,taskId,taskRevisionId,t.title,t.acceptance,t.owner,t.kind,t.domainId,documentId,contentRevisionId]);
           await client.query(`INSERT INTO task_revision(project_id,task_id,revision_id,version,title,acceptance,owner,state,
-            kind,domain_id,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at,visual_evidence)
-            VALUES($1,$2,$3,1,$4,$5,$6,'todo',$7,$8,$9,$10,NULL,$11,$12,$13,$14)`,
+            kind,domain_id,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at,visual_evidence,method)
+            VALUES($1,$2,$3,1,$4,$5,$6,'todo',$7,$8,$9,$10,NULL,$11,$12,$13,$14,$15)`,
             [projectId,taskId,taskRevisionId,t.title,t.acceptance,t.owner,t.kind,t.domainId,documentId,contentRevisionId,
-              actorId,reason,nowUtc,t.visualEvidence ?? null]);
+              actorId,reason,nowUtc,t.visualEvidence ?? null,t.method ?? null]);
           await client.query(`INSERT INTO task_proposal(project_id,task_id,task_revision_id,stage_id,consumer,use_required,
             acceptance_mode,evidence,stop_condition,acceptance_target,acceptance_precondition,created_at,completion_boundary,acceptance_purpose)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,

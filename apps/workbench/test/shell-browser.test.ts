@@ -147,20 +147,17 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
     return page;
   };
 
-  // M5 at 1440: filter, search and selected row survive 工作 → 团队 → 工作; the agents' directory search and the
+  // M5 at 1440: the list's filter and search survive 工作 → 团队 → 工作; the agents' directory search and the
   // document table's search survive the same round trip.
   const page = await open(1440, 900, `/p/${projectId}/work`);
   const main = page.getByRole("main");
   const spaces = page.getByRole("navigation", { name: "空间" });
-  const rail = page.getByRole("region", { name: "任务列表" });
-  await rail.getByRole("link").first().waitFor();
-  // The state select and the search field open from the rail's tools row.
-  await rail.getByRole("button", { name: "筛选与排序", exact: true }).click();
-  await page.getByLabel("任务状态筛选").selectOption("all");
-  await rail.getByRole("button", { name: "搜索", exact: true }).click();
-  await rail.getByRole("searchbox", { name: "搜索任务" }).fill("外壳任务");
-  await main.getByRole("button", { name: tasks[2]!.title, exact: true }).click();
-  await page.waitForFunction(id => location.search.includes(`selected=${id}`), taskC);
+  await main.locator("li[data-task-row]").first().waitFor();
+  // The state select is folded into 更多筛选; the search is on the filter line.
+  await main.locator("[data-more-filters] summary").click();
+  await main.getByLabel("任务状态筛选").selectOption("all");
+  await main.getByRole("searchbox", { name: "搜索任务" }).fill("外壳任务");
+  await page.waitForFunction(() => location.search.includes("q="));
   const listAddress = pathOf(page);
   assert.match(listAddress, /state=all/);
   assert.match(listAddress, /q=/);
@@ -176,13 +173,11 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   await page.getByRole("heading", { level: 1, name: "任务" }).waitFor({ timeout: 8000 }).catch(async () =>
     assert.fail(`work did not reopen: ${pathOf(page)} main=${(await main.innerText()).slice(0, 400)} pre=${await main.locator("pre").allTextContents()} errors=${errors.join(" | ")}`));
   assert.equal(pathOf(page), listAddress);
-  // 全部/未关闭 is shown by the segmented control itself (TaskRail.tsx's own `filterHidden` only forces 筛选与排序
-  // open for a state that segment cannot show, 已完成 and the like) — it does not need 筛选与排序 open to still
-  // be visible, and a remount after the round trip does not reopen that panel on its own.
-  assert.equal(await rail.getByRole("group", { name: "任务范围" }).getByRole("button", { name: "全部" }).getAttribute("aria-pressed"), "true");
-  assert.equal(await rail.getByRole("searchbox", { name: "搜索任务" }).inputValue(), "外壳任务");
-  assert.equal(await main.getByRole("button", { name: tasks[2]!.title, exact: true }).getAttribute("aria-pressed"), "true");
-  await page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${taskC}"]`).waitFor();
+  // A state other than 未关闭 keeps 更多筛选 open, so the filter that is on is in sight.
+  assert.equal(await main.getByLabel("任务状态筛选").inputValue(), "all");
+  assert.equal(await main.getByRole("searchbox", { name: "搜索任务" }).inputValue(), "外壳任务");
+  await main.locator("li[data-task-row]").filter({ hasText: tasks[2]!.title }).waitFor();
+  assert.equal(await page.getByRole("complementary", { name: "右栏" }).count(), 0, "the list has no right column");
   await shot(page, "shell-1440-01-list-kept");
   await spaces.getByRole("link", { name: "团队" }).click();
   assert.equal(await page.getByLabel("搜索智能体名称或职责").inputValue(), "验收", "the agents' directory keeps its search");
@@ -240,9 +235,9 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
   await panel.locator("[data-panel-head=quiet]").waitFor();
   await panel.locator(`[data-task-facts="${taskA}"]`).waitFor();
 
-  // L4: with the right column collapsed (1280 inline, 1024 drawer), 展开右栏 leaves the header's buttons uncovered.
+  // L4: on a task's page with the right column collapsed (1280 inline, 1024 drawer), 展开右栏 leaves the header's buttons uncovered.
   for (const width of [1280, 1024]) {
-    const narrow = await open(width, 800, `/p/${projectId}/work`);
+    const narrow = await open(width, 800, `/p/${projectId}/tasks/${taskA}`);
     const create = narrow.getByRole("main").getByRole("link", { name: "新建任务" });
     await create.waitFor();
     const expand = narrow.getByRole("button", { name: "展开右栏" });
@@ -252,49 +247,26 @@ test("the frame keeps each space's list, turns the right column to 信息, retur
     assert.ok(await narrow.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await shot(narrow, `shell-${width}-04-header`);
     if (width === 1024) {
-      // L3: the drawer opened from 所选任务信息 gives focus back to it when Esc closes it.
-      const opener = narrow.getByRole("main").getByRole("button", { name: "所选任务信息" });
+      // L3: the drawer opened from 任务信息 gives focus back to it when Esc closes it.
+      const opener = narrow.getByRole("main").getByRole("button", { name: "任务信息", exact: true });
       await opener.click();
       await narrow.getByRole("dialog").locator("[data-task-facts]").waitFor();
       await shot(narrow, "shell-1024-05-drawer");
       await narrow.keyboard.press("Escape");
       await narrow.getByRole("dialog").waitFor({ state: "detached" });
-      await narrow.waitForFunction(() => document.activeElement?.textContent === "所选任务信息", null, { timeout: 3000 }).catch(async () =>
+      await narrow.waitForFunction(() => document.activeElement?.textContent === "任务信息", null, { timeout: 3000 }).catch(async () =>
         assert.fail(`focus after Esc: ${await narrow.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))}`));
     }
     await narrow.context().close();
   }
 
-  // L13 and L3 at 390: a compact list by default; the table once chosen, kept across a reload; Esc returns focus.
+  // At 390 the list stacks each row's parts, with no sideways scroll and no table.
   const phone = await open(390, 844, `/p/${projectId}/work`);
   const phoneMain = phone.getByRole("main");
-  const views = phoneMain.getByRole("navigation", { name: "任务视图" });
-  await phoneMain.locator('[data-task-table="stacked"]').waitFor();
-  assert.equal(await views.getByRole("link", { name: "列表" }).getAttribute("aria-current"), "page");
-  assert.equal(await phoneMain.getByRole("columnheader", { name: "工作类型" }).count(), 0, "no six columns on a phone by default");
-  await phoneMain.getByRole("row").filter({ hasText: tasks[0]!.title }).getByText("待验收").waitFor();
+  await phoneMain.locator("li[data-task-row]").first().waitFor();
+  assert.equal(await phoneMain.getByRole("table").count(), 0);
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await shot(phone, "shell-390-06-compact-list");
-  const phoneOpener = phoneMain.getByRole("button", { name: "所选任务信息" });
-  await phoneOpener.click();
-  await phone.getByRole("dialog").locator("[data-task-facts]").waitFor();
-  await phone.keyboard.press("Escape");
-  await phone.getByRole("dialog").waitFor({ state: "detached" });
-  await phone.waitForFunction(() => document.activeElement?.textContent === "所选任务信息", null, { timeout: 3000 }).catch(async () =>
-    assert.fail(`focus after Esc at 390: ${await phone.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))}`));
-  await views.getByRole("link", { name: "表格" }).click();
-  await phoneMain.getByRole("columnheader", { name: "工作类型" }).waitFor();
-  assert.equal(await views.getByRole("link", { name: "表格" }).getAttribute("aria-current"), "page");
-  // Choosing 表格 is the reader's own word, not the container width's — task-table-width-ci-browser.test.ts covers
-  // what it gets at 390px (all six columns, each at its floor, the overflow-and-slide-hint 列设置's own extra
-  // columns can already reach); this file keeps just the choice itself surviving a reload.
-  await phone.reload();
-  await login(phone);
-  await phoneMain.getByRole("columnheader", { name: "工作类型" }).waitFor();
-  assert.equal(await phoneMain.locator('[data-task-table="stacked"]').count(), 0, "the reader's choice of the table is kept");
-  await shot(phone, "shell-390-07-table-chosen");
-  await views.getByRole("link", { name: "列表" }).click();
-  await phoneMain.locator('[data-task-table="stacked"]').waitFor();
+  await shot(phone, "shell-390-06-list");
   assert.deepEqual(errors, []);
 });
 

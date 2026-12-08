@@ -34,6 +34,8 @@ export async function taskInputSignature(tx: Reader, task: Task,
       consumer: proposal.consumer, useRequired: true as const } } : {}),
     // Keep the legacy serialized shape when no domain was selected; persisted evaluations omit this key.
     ...(revision.domainId ? { domainId: revision.domainId } : {}),
+    // Same rule for the method: a Task without one keeps the earlier serialized shape.
+    ...(revision.method ? { method: revision.method } : {}),
     basis: fixedOrder(members, item => item.documentId),
     retentions: fixedOrder(basis.retentions ?? [], item => item.documentId),
     external: fixedOrder(external.map(item => ({ slotId: item.slotId, kind: item.kind,

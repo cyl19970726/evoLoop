@@ -38,7 +38,7 @@ export const sortLabels: Record<TaskSort, string> = {
   default: "默认顺序", priority: "优先级", due: "截止时间", progress: "最近进展", created: "创建时间", phase: "对账阶段",
 };
 export const stateFilterLabels: Record<string, string> = {
-  open: "未关闭", all: "全部状态", todo: "待办", in_progress: "进行中", done: "已完成", cancelled: "已取消",
+  open: "未关闭", all: "全部状态", todo: "待办", in_progress: "进行中", closed: "已关闭", done: "已完成", cancelled: "已取消",
 };
 export const kindFilterLabels: Record<string, string> = { all: "全部类型", ...taskTypeLabel };
 
@@ -64,7 +64,8 @@ export function phaseCountsOf(items: readonly LeaderWorkTask[], milestone: strin
 
 /** Filters except the 我的承接 scope, which needs the assignment projections. */
 export function matchesFilters(task: Task, view: Pick<TaskListView, "query" | "filter" | "kind">, status?: WorkTaskStatus): boolean {
-  const state = view.filter === "all" || (view.filter === "open" ? task.state === "todo" || task.state === "in_progress" : task.state === view.filter);
+  const state = view.filter === "all" || (view.filter === "open" ? task.state === "todo" || task.state === "in_progress"
+    : view.filter === "closed" ? task.state === "done" || task.state === "cancelled" : task.state === view.filter);
   return state && (view.kind === "all" || task.kind === view.kind) && searchText(task, status).includes(view.query.toLowerCase());
 }
 
