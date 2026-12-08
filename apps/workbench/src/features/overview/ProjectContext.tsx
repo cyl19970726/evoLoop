@@ -2,7 +2,7 @@ import { useSyncExternalStore, type ReactNode } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { hasPermission, mayRespondAsHuman, type Principal } from "@evoloop/contracts";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
-import { Chip, Icon, cardSurface, cn } from "@evoloop/ui";
+import { Icon, cn, toneColor } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
 import { actorText } from "../../shared/actorPresentation";
 import { appHistory, onAddressChange } from "../../shared/navigation";
@@ -16,7 +16,7 @@ import { goalDigest, reportText, type DailyWork } from "./dailyReport";
 import { readDailyGoals, readDailyWork, readDiscussionQuestion, readOpinion, readReportTaskFacts } from "./dailyReportReads";
 import { dayKeyOf, decisionRequestAnchor } from "./todayPresentation";
 import { inLastDay, lastDayFacts, returnedObservations, splitAdvice, todayActor, todayMilestone, todayWorkGroups } from "./todayWork";
-import { AdvanceSection, LastDaySection, MilestoneSection, SummaryTiles, useReportNow } from "./TodayWorkReport";
+import { AdvanceSection, LastDaySection, MilestoneSection, SummaryTiles, todayHeading, todayPanel, useReportNow } from "./TodayWorkReport";
 import { StalledList, WaitingList } from "./WaitingList";
 import { OrganisationLine } from "./OverviewTop";
 import { longestStall, organisationParts, organisationText, stalledTasks } from "./overviewFirstScreen";
@@ -24,7 +24,6 @@ import { longestStall, organisationParts, organisationText, stalledTasks } from 
 const link = "w-fit max-w-full rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
 const secondary = "text-small text-text-secondary";
 const muted = "text-caption text-muted-foreground";
-const heading = "m-0 text-figure font-semibold text-foreground";
 function decisionText(item: Exclude<DecisionItem, { kind: "decision_request" }>, question: string | null | undefined) {
   const subject = reportText(item.title) || "事项名称未登记";
   switch (item.kind) {
@@ -141,26 +140,28 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const workSummary = tasksPending ? "正在核对今天的任务" : tasksComplete ? `今天要推进 ${advance.length} 项任务` : `已确认 ${advance.length} 项今天要推进的任务`;
   const milestoneSummary = milestones.isError ? "里程碑暂未读回" : milestones.isPending || work.isPending
     ? "正在核对里程碑" : `还差 ${reviewCount} 个里程碑等回看、${workingCount} 个在做`;
-  return <div data-today-report="" className="flex min-w-0 flex-col gap-5 compact:gap-6.5">
-    <p data-today-block="summary" className="m-0 text-figure font-semibold leading-(--leading-body) text-foreground compact:text-heading [overflow-wrap:anywhere]">
+  return <div data-today-report="" className="flex min-w-0 flex-col gap-6 compact:gap-9">
+    <p data-today-block="summary" className="m-0 max-w-[55rem] text-body leading-(--leading-body) text-foreground compact:text-date [overflow-wrap:anywhere]">
       {!decisionLoading && !decisionIncomplete && !cards.length ? "今天 0 件待决定" : decisionSummary}，{workSummary}，{goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline}，{milestoneSummary}。
     </p>
     <SummaryTiles projectId={projectId} decisions={decisionLoading || decisionIncomplete ? null : cards.length} rows={advance} lastDay={lastDay}
       deadline={goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline} milestones={goalMilestones} pending={tasksPending} />
-    <section aria-labelledby="today-decisions" data-today-block="decisions" className="flex min-w-0 flex-col gap-2">
-      <h2 id="today-decisions" className={heading}>要你决定</h2>
-      {cards.map(card => {
+    <section aria-labelledby="today-decisions" data-today-block="decisions" className="flex min-w-0 flex-col gap-3">
+      <h2 id="today-decisions" className={todayHeading}>要你决定{cards.length > 0 && <span className="font-normal" style={{ color: toneColor("waiting") }}> · {cards.length}</span>}</h2>
+      {cards.length > 0 && <div className={cn(todayPanel, "py-1")}>{cards.map(card => {
         const { facts, advice } = splitAdvice(card.facts);
         return <article key={card.id} data-daily-decision={card.id}
-        className={cn(cardSurface, "flex min-w-0 flex-col gap-1.5 border-l-2 border-l-running px-3.5 py-3 compact:px-4 [overflow-wrap:anywhere]")}>
-        <h3 className="m-0 text-body font-semibold text-foreground">{card.question}</h3>
-        {facts.map((fact, index) => <p className={cn(secondary, "m-0")} key={index}>{fact}</p>)}
-        {advice && <p data-daily-advice="" className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-small text-foreground">
-          <Chip tone="running">建议</Chip><span className="min-w-0 font-medium">{advice}</span></p>}
-        {card.why && <p className={cn(muted, "m-0")}>{card.why}</p>}
-        <a className={cn(link, "inline-flex min-h-8 items-center gap-1.5 text-small font-medium")} href={card.to}>{card.linkText}<Icon name="chevron-right" size={14} /></a>
-      </article>;
-      })}
+          className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 border-t border-border py-3.5 first:border-t-0 [overflow-wrap:anywhere]">
+          <div className="flex min-w-0 flex-[999_1_30rem] flex-col gap-0.5">
+            <h3 className="m-0 text-figure font-medium text-foreground">{card.question}</h3>
+            {facts.length > 0 && <div className="text-label text-text-secondary">{facts.map((fact, index) =>
+              <p className="m-0 inline after:mx-1.5 after:text-muted-foreground after:content-['·'] last:after:hidden" key={index}>{fact}</p>)}</div>}
+            {card.why && <span className={muted}>{card.why}</span>}
+          </div>
+          {advice && <span data-daily-advice="" className="min-w-0 flex-[1_1_12.5rem] text-label" style={{ color: toneColor("waiting") }}>建议：{advice}</span>}
+          <a className={cn(link, "inline-flex min-h-8 items-center gap-1 whitespace-nowrap text-small font-medium")} href={card.to}>{card.linkText}<Icon name="chevron-right" size={14} /></a>
+        </article>;
+      })}</div>}
       {(!cards.length || decisionIncomplete) && <p className={cn(secondary, "m-0")} role={decisionLoading || decisionIncomplete ? "status" : undefined}>
         {cards.length ? "还有来源暂未核对完整。" : `${decisionSummary}。`}
       </p>}

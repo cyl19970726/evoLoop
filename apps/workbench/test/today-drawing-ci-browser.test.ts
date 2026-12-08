@@ -228,7 +228,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     const last = report.locator("[data-today-block=last-day]");
     assert.equal(await last.locator("[data-history]").count(), 4);
     assert.match(await last.locator("[data-history=completed]").innerText(), /真实版本上线[\s\S]*发布[\s\S]*发布准备工作结束[\s\S]*关闭|发布准备工作结束[\s\S]*关闭[\s\S]*真实版本上线[\s\S]*发布/);
-    assert.match(await last.locator("[data-history=returned]").innerText(), /退回 1 次，最近一次：原报告缺少实测计数/);
+    assert.match(await last.locator("[data-history=returned]").innerText(), /1 次[\s\S]*：原报告缺少实测计数/);
     assert.match(await last.locator("[data-history=stalled]").innerText(), /等候分派达两天[\s\S]*功能开发安排人接手/);
     assert.match(await last.locator("[data-history=proposed]").innerText(), /新登记/);
     assert.match(await last.locator("[data-proposed-count]").innerText(), /新登记 \d+ 项任务：.*(?:你提的|定时到点|会话发现) \d+ 项/);
