@@ -550,6 +550,8 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 
 **关闭的恢复门。** 恢复门处于 `blocked`（等人恢复；`retrying`、`reworking`、`message_pending`、`awaiting_acceptance` 是正常等待，不触发）、更新时间已超过 30 分钟（一轮 Leader 安排和一次正常恢复通常都比这短；再短会把刚停下一轮后的正常恢复也算进来），并且有 owned 消息排在它后面时，`work board` 的 `awaitingLeader` 里出现一项 `kind=recovery_gate`：`id` 是 Session，`title` 写职责、阶段和排队条数，`waitingOn` 是最近一次为这个门做过恢复决定的身份（`{kind:"actor", id}`），没有人决定过时是 `{kind:"reviewer", id:null}`（任一有 Session 类别与决定权的身份可以执行 `runtime.session.recovery.resume`）。这一项每次读取时从门和队列算出：门重新打开（或进入正常等待的阶段）、或后面不再有排队消息，它就没有了。**它总排在列表最前**（完整快照和 `--brief` 都是），`--brief` 在各档截断时先保留所有门项再填其它项，所以其它待办项再多也挤不掉它；`--brief` 输出里带 `waitingOn`。Leader 每轮读 `work board --brief`，定时代班读同一份，所以不需要另外的通知。
 
+**普通消息已中断但缺少完成时间。** 打开原消息查看等待原因。消息泵核对绑定的原轮次为 `interrupted` 或 `failed`，再读取同一线程的状态。线程活动或无法读取时继续保留占用。线程空闲（`idle`）或未加载（`notLoaded`）时开始观察，连续 10 分钟没有新事件，再次核对后将原消息记为失败。新事件会推迟结算，协调服务重启后重新观察。处理记录保留缺少完成时间的原因，会话占用和发布排空计数随原消息结算而释放。精确核对和受控中断共用这条检查路径。
+
 **绑定的一轮从未开始（Task a533cb64）。** 消息已记下绑定的原生 Turn，但这一轮没有出现在原生历史里，以前只能一直是 `unknown`（`Bound native Turn is not currently readable`）。这条 processing 占着 Session，所以恢复门 resume 返回 `SESSION_BUSY`；manual stop 也要先读到这一轮，同样走不通。例如 11-18，主机在 `turn/start` 之后、原生记录写入之前停机，Leader 因此停了 12 个多小时。现在泵在读不到绑定 Turn 时多做一次判断，同时满足下面几条就把消息记为 `failed`：
 - 原生轮次列表读得到（两个适配器都按新到旧排）；
 - 第一页里没有这一轮；

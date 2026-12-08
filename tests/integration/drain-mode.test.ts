@@ -5,6 +5,8 @@ import pg from "pg";
 import type { Principal } from "@evoloop/contracts";
 import type { WorkflowService } from "@evoloop/core";
 import { WorkflowService as RealWorkflow } from "@evoloop/core";
+import { SessionMessageService } from "@evoloop/core/session-messages";
+import { SessionMessagePump } from "../../apps/coordinator/src/session-messages/pump.ts";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { buildServer } from "../../apps/coordinator/src/server.ts";
 import { DrainControl, isInstanceMaintainer } from "../../apps/coordinator/src/drain/service.ts";
@@ -50,11 +52,67 @@ async function message(state = "queued", target = sessionId): Promise<string> {
   await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at) VALUES($1,$2,$3,'owned',$4,'sender','hello',$5,1,now(),now())`, [projectId, id, randomUUID(), target, state]);
   return id;
 }
-async function turn(messageId: string, state: string, target: string): Promise<string> {
+async function turn(messageId: string, state: string, target: string, nativeTurnId: string | null = null): Promise<string> {
   const id = randomUUID();
-  await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,read_only_policy_fingerprint,state,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver',$7,$6,1,now(),now())`, [projectId, id, messageId, target, randomUUID(), state, "a".repeat(64)]);
+  await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,read_only_policy_fingerprint,state,version,started_at,updated_at,native_turn_id) VALUES($1,$2,$3,$4,$5,'receiver',$7,$6,1,now(),now(),$8)`, [projectId, id, messageId, target, randomUUID(), state, "a".repeat(64), nativeTurnId]);
   return id;
 }
+
+test("an interrupted Turn without an end time releases its Session and drains only after native activity stops", async () => {
+  const id = await otherSession(), mid = await message("processing", id);
+  const nativeTurnId = randomUUID(), threadId = `thread-${id}`;
+  const pid = await turn(mid, "running", id, nativeTurnId);
+  let now = Date.now(), status = "active", lastEventAt = new Date(now).toISOString();
+  const clock = { now: () => new Date(now).toISOString() };
+  const uow = new PostgresUnitOfWork(pool);
+  const service = new SessionMessageService({ uow, clock, ids: { next: randomUUID }, grantFor: async () => null });
+  const drain = new DrainControl(pool, { cacheMs: 0 });
+  const pump = new SessionMessagePump({
+    service, projects: async () => [projectId], canWrite: () => true, pollIntervalMs: 1000,
+    holdNewStarts: async () => true, canStart: async () => false, now: () => now,
+    nativeTurn: () => ({ threadId, freshness: "live", status: null, currentTurn: null, lastEventAt }),
+    runtime: () => ({
+      isReady: () => true, registerBinding: async () => {},
+      inspect: async () => ({ thread: { id: threadId, status: { type: status } } }),
+      listTurns: async () => ({ data: [{ id: nativeTurnId, status: "interrupted", completedAtUtc: null }], nextCursor: null }),
+      listItems: async () => { throw new Error("Reading a reply from a failed Turn is unnecessary"); }
+    }),
+    onError: error => { throw error; }
+  });
+  const workflow = new RealWorkflow({ uow, clock, ids: { next: randomUUID }, hasher: { hash: id => id } });
+  const exact = { projectId, messageId: mid, sessionId: id, processingId: pid, nativeTurnId,
+    expectedMessageVersion: 1, expectedProcessingVersion: 1, reason: "Inspect the original Turn" };
+  for (const type of ["session.message.reconcile", "session.message.interrupt"] as const) {
+    const result = await workflow.execute(maintainer, { ...exact, type, operationId: randomUUID() });
+    assert.equal(result.status, "applied");
+  }
+  const inFlight = async () => (await drain.status()).inFlight.messageTurns.some(row => row.messageId === mid);
+  const minutes = 60_000;
+  await pump.tick();
+  now += 20 * minutes;
+  await pump.tick();
+  assert.equal(await service.isBusy(projectId, id), true);
+  const activeReason = (await service.get(projectId, mid)).blockedReason;
+  assert.equal((await service.get(projectId, mid)).state, "processing");
+  assert.equal((await service.processing(projectId, mid))?.interruptAttemptedAt, null);
+  status = "idle";
+  await pump.tick();
+  now += 9 * minutes;
+  lastEventAt = clock.now();
+  now += 2 * minutes;
+  await pump.tick();
+  assert.equal(await inFlight(), true, "a recent event restarts the quiet period");
+  const quietReason = (await service.get(projectId, mid)).blockedReason;
+  now += 10 * minutes;
+  await pump.tick();
+  assert.equal((await service.get(projectId, mid)).state, "failed");
+  assert.equal((await service.get(projectId, mid)).blockedReason, null);
+  assert.match((await service.processing(projectId, mid))?.failure ?? "", /原生一侧已中断，没有完成时间/);
+  assert.equal(await service.isBusy(projectId, id), false);
+  assert.equal(await inFlight(), false);
+  assert.match(activeReason ?? "", /活动/);
+  assert.match(quietReason ?? "", /10 分钟/);
+});
 
 test("start and release are kept across restarts with who, when and why; repeating the state in force records nothing", async () => {
   const drain = new DrainControl(pool, { cacheMs: 0 });
