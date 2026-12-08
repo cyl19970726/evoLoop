@@ -255,7 +255,8 @@ function HostDiskSpaceNotice({ projectId, token }: { projectId: string; token: s
   const { data } = useProjectQuery(projectId, ["host-disk-space"], signal =>
     request<HostDiskSpace>(token, `/api/projects/${encodeURIComponent(projectId)}/runtime/disk-space`, 15_000, { signal }),
     { refetchInterval: 30_000, retry: false });
-  if (!data || data.availableBytes === null || data.availableBytes >= data.minimumBytes) return null;
+  if (!data || data.availableBytes === null || !Number.isSafeInteger(data.availableBytes) || data.availableBytes < 0
+    || !Number.isSafeInteger(data.minimumBytes) || data.minimumBytes <= 0 || data.availableBytes >= data.minimumBytes) return null;
   const free = (data.availableBytes / GIB).toFixed(2);
   return <ShellNotice tone="error" text={`磁盘空间不足，剩余 ${free} GiB。请清理已合并的干净工作树，或请发布维护者清理过期发布目录。`} />;
 }

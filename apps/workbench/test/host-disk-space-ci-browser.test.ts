@@ -27,15 +27,15 @@ test("signed-in project members see free space and where to clean in the quota n
     causeSessionId: null, causeMessageId: null, reason: "额度", version: 1, openedAt: stamp, releasedAt: null, releasedBy: null, releaseReason: null,
     releaseSummary: null, impact: [{ sessionId: agents.lead.sessionId, gatePhase: "blocked", blockedByQuotaFailure: true, queuedMessages: 0 }], queuedMessages: 0 }] };
   for (const [width, height] of [[1440, 900], [390, 844]]) {
-    let availableBytes = 256 * 1024 ** 2;
     const minimumBytes = 5 * 1024 ** 3;
+    let diskSpace: { availableBytes: number | null; minimumBytes: number } | Record<string, never> = { availableBytes: 256 * 1024 ** 2, minimumBytes };
     const page = await browser.newPage({ viewport: { width, height }, locale: "zh-CN" });
     try {
       await page.clock.install();
       await page.route(`${api}/provider-holds`, route => route.fulfill({ json: hold }));
       await page.route(`${api}/disk-space`, route => {
         assert.equal(route.request().headers().authorization, `Bearer ${token}`);
-        return route.fulfill({ json: { availableBytes, minimumBytes } });
+        return route.fulfill({ json: diskSpace });
       });
 
       await page.goto(`${fx.base}/p/${projectId}/overview`);
@@ -53,10 +53,17 @@ test("signed-in project members see free space and where to clean in the quota n
       if (screenshots) await page.screenshot({ path: join(screenshots, `disk-warning-${width}.png`) });
       t.diagnostic(`${width}×${height}: ${await warning.innerText()}`);
 
-      availableBytes = 8 * 1024 ** 3;
+      diskSpace = { availableBytes: 8 * 1024 ** 3, minimumBytes };
       await page.clock.fastForward(31_000);
       await warning.waitFor({ state: "hidden", timeout: 10_000 });
       assert.equal(await page.locator("[data-provider-hold-bar]").isVisible(), true, "normal disk space leaves only the quota notice");
+
+      diskSpace = {};
+      const malformedRead = page.waitForResponse(response => response.url().endsWith("/runtime/disk-space") && response.ok(), { timeout: 10_000 });
+      await page.clock.fastForward(31_000);
+      await (await malformedRead).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await warning.count(), 0, "an incomplete response must not show a disk warning");
     } finally { await page.close(); }
   }
 });
