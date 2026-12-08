@@ -59,7 +59,7 @@ test("upgrading the existing project registers its old labels, a second project 
     const existing = "f7ebb738-2025-4609-b9a7-2b4120627c9f";
     await client.query("INSERT INTO project VALUES ($1), ($2)", [existing, other]);
     await client.query("SET LOCAL search_path TO pg_temp");
-    const migration = await readFile(new URL("../schema/130_project_member_name.sql", import.meta.url), "utf8");
+    const migration = await readFile(new URL("../schema/132_project_member_name.sql", import.meta.url), "utf8");
     await client.query(migration);
     const { rows } = await client.query("SELECT project_id, member_id, display_name, version FROM project_member_name_revision");
     assert.equal(rows.length, 8);
