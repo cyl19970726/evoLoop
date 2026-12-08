@@ -279,6 +279,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     }
     const listed = await advance.locator("[data-daily-task], [data-daily-later]").evaluateAll(rows =>
       rows.map(row => row.getAttribute("data-daily-task") ?? row.getAttribute("data-daily-later")).sort());
+    const deferredCount = await deferred.locator("[data-daily-later]").count();
     assert.equal(new Set(listed).size, listed.length, "today lists each open Task once");
     for (const instant of ["2026-12-06T23:59:00+08:00", "2026-12-07T00:01:00+08:00"]) {
       await page.clock.setFixedTime(new Date(instant));
@@ -286,12 +287,16 @@ test("daily report shows current decisions, milestones and real waiting parties 
       await last.locator("[data-history=completed]").getByRole("link", { name: "发布准备工作结束" }).waitFor();
       assert.equal(await last.locator("[data-history=returned]").getByRole("link", { name: "补交正式样本" }).count(), 1);
     }
+    await page.clock.setFixedTime(now);
     await page.goto(`${fixture.base}/p/${projectId}/work`);
     await page.getByLabel("访问令牌").fill(token);
     await page.getByRole("button", { name: "进入", exact: true }).click();
     const list = page.locator("[data-task-list]");
     await list.getByText(`没关的 ${listed.length} 项`, { exact: true }).waitFor();
     await list.locator(`[data-task-group=other] [data-task-row="${toClose.taskId}"]`).waitFor();
+    const listLater = list.locator("[data-task-group=later]");
+    await listLater.locator(`[data-task-row="${timeWait.taskId}"]`).waitFor();
+    assert.equal(await listLater.locator("[data-task-row]").count(), deferredCount);
     assert.equal(await list.locator(`[data-task-group=assignment] [data-task-row="${assigned.taskId}"]`).count(), 1);
     assert.deepEqual(await list.locator("[data-task-row]").evaluateAll(rows => rows.map(row => row.getAttribute("data-task-row")).sort()), listed);
     if (shots) await page.screenshot({ path: `${shots}/tasks-open-${width}.png`, fullPage: true });
