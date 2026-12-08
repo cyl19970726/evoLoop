@@ -5,10 +5,11 @@
 // The seed path comes from --seed or EVOLOOP_DEPS_SEED (a private path, never written into the repository).
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statfsSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { availableDiskBytes, requireDiskSpace } from "../lib/disk-space.mjs";
 
 const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 
@@ -22,10 +23,11 @@ export function planDeps({ platform, seed, seedLock, targetLock, seedHasModules 
   return { mode: "clone", reason: "package-lock.json 一致,按写时复制克隆 seed 的 node_modules" };
 }
 
-export async function addWorktree({ repo, path, branch, base = "origin/main", seed = null, platform = process.platform, exec = execFileSync, log = console.log, free = p => { const s = statfsSync(p); return s.bavail * s.bsize; } }) {
+export async function addWorktree({ repo, path, branch, base = "origin/main", seed = null, platform = process.platform, exec = execFileSync, log = console.log, free = availableDiskBytes, env = process.env }) {
   if (!isAbsolute(path)) throw new Error("--path must be absolute");
   const run = (file, args, cwd) => exec(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   const before = free(dirname(path));
+  requireDiskSpace("新建工作树", before, env.EVOLOOP_MIN_FREE_GIB);
   run("git", ["-C", repo, "worktree", "add", "-b", branch, path, base]);
   const seedLock = seed && existsSync(join(seed, "package-lock.json")) ? sha(join(seed, "package-lock.json")) : null;
   const targetLock = existsSync(join(path, "package-lock.json")) ? sha(join(path, "package-lock.json")) : null;

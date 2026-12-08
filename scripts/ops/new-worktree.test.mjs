@@ -51,3 +51,10 @@ test("a different lock file, a failed clone and a non-macOS host all fall back t
   assert.equal((await addWorktree({ repo: "/r", path: linux.path, branch: "b", seed: linux.seed, platform: "linux", exec: linux.exec, log: () => {}, free: linux.freeFn })).deps, "install");
   await assert.rejects(addWorktree({ repo: "/r", path: "relative", branch: "b" }), /must be absolute/);
 });
+
+test("low space leaves the target and branch untouched", async () => {
+  const f = fake({ free: [2.5] });
+  await assert.rejects(addWorktree({ repo: "/r", path: f.path, branch: "b", exec: f.exec, free: f.freeFn,
+    env: { EVOLOOP_MIN_FREE_GIB: "3" } }), /新建工作树尚未开始。剩余 2\.50 GiB，最低需要 3\.00 GiB/);
+  assert.deepEqual(f.calls, []);
+});

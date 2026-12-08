@@ -73,6 +73,7 @@ export function worktreeSkipReasons(facts, config) {
   }
   if (facts.dirty === null) reasons.push("无法确认有没有未提交内容");
   else if (facts.dirty.length) reasons.push(`有未提交内容(${facts.dirty.length} 项,如 ${facts.dirty.slice(0, 2).join("; ")})`);
+  if (facts.onMain === false) reasons.push("无法确认工作树对应的提交已合入远端主干");
   if (facts.unpushed === null) reasons.push("无法确认提交是否都已在远端");
   else if (facts.unpushed) reasons.push("有尚未进入远端主分支或 PR 头的提交");
   if (facts.processes === null) reasons.push("无法检查有没有进程以它为工作目录");
@@ -170,7 +171,11 @@ export function makeAdapters(config, exec = execFileSync) {
   const git = (cwd, ...args) => run("git", ["-C", cwd, ...args]);
   return {
     git,
-    fetch: repo => { try { git(repo, "fetch", "--quiet", config.remote); return true; } catch { return false; } },
+    fetch: (repo, mainOnly = false) => {
+      const branch = config.baseBranch;
+      const refs = mainOnly ? [`+refs/heads/${branch}:refs/remotes/${config.remote}/${branch}`] : [];
+      try { git(repo, "fetch", "--quiet", config.remote, ...refs); return true; } catch { return false; }
+    },
     worktrees: repo => {
       const entries = [];
       for (const block of git(repo, "worktree", "list", "--porcelain").trim().split("\n\n")) {
@@ -186,7 +191,7 @@ export function makeAdapters(config, exec = execFileSync) {
       return entries.map((entry, index) => ({ ...entry, isMain: index === 0 }));
     },
     prFor: branch => {
-      const args = ["pr", "list", "--head", branch, "--state", "all", "--limit", "20", "--json", "number,state,headRefOid", ...(config.repo ? ["--repo", config.repo] : [])];
+      const args = ["pr", "list", "--head", branch, "--state", "all", "--limit", "20", "--json", "number,state,headRefOid,baseRefName,mergeCommit", ...(config.repo ? ["--repo", config.repo] : [])];
       const list = JSON.parse(run("gh", args));
       if (!list.length) return null;
       const open = list.find(pr => pr.state === "OPEN");
@@ -269,11 +274,11 @@ export function makeAdapters(config, exec = execFileSync) {
 
 // ---- the run ----
 
-export async function survey({ adapter, config, onlyBranch = null, now = Date.now() }) {
+export async function survey({ adapter, config, onlyBranch = null, worktreesOnly = false, now = Date.now() }) {
   const processes = (() => { try { return adapter.cwds(); } catch { return null; } })();
   const worktrees = [];
   for (const repo of config.repos) {
-    adapter.fetch(repo);
+    const fetched = adapter.fetch(repo, worktreesOnly);
     let list = [];
     try { list = adapter.worktrees(repo); } catch (error) { worktrees.push({ path: repo, skipped: [`无法列出工作树: ${error.message.split("\n")[0]}`], bytes: null, kind: "worktree" }); continue; }
     for (const entry of list) {
@@ -283,9 +288,16 @@ export async function survey({ adapter, config, onlyBranch = null, now = Date.no
       if (entry.isMain || !existsSync(entry.path)) { worktrees.push({ ...entry, facts, bytes: existsSync(entry.path) ? adapter.sizeBytes(entry.path) : 0, reasons: worktreeSkipReasons({ ...facts, dirty: [], unpushed: false, processes: [] }, config), kind: "worktree" }); continue; }
       if (entry.branch && !entry.detached) { try { facts.pr = adapter.prFor(entry.branch); } catch { facts.prUnknown = true; } }
       facts.dirty = adapter.status(entry.path);
+      if (worktreesOnly) facts.onMain = false;
       if (entry.head) {
         const remoteMain = `${config.remote}/${config.baseBranch}`;
         let pushed = adapter.isAncestor(entry.path, entry.head, remoteMain);
+        if (worktreesOnly) {
+          const pr = facts.pr;
+          const mergedOnMain = pr?.baseRefName === config.baseBranch && pr?.mergeCommit?.oid
+            && adapter.isAncestor(entry.path, pr.mergeCommit.oid, remoteMain) === true;
+          facts.onMain = fetched && (pushed === true || (mergedOnMain && entry.head === pr.headRefOid));
+        }
         if (pushed === false && facts.pr?.headRefOid && adapter.hasObject(entry.path, facts.pr.headRefOid)) pushed = adapter.isAncestor(entry.path, entry.head, facts.pr.headRefOid);
         facts.unpushed = pushed === null ? null : !pushed;
       }
@@ -294,7 +306,7 @@ export async function survey({ adapter, config, onlyBranch = null, now = Date.no
     }
   }
   const instances = [];
-  for (const proc of adapter.pgProcesses()) {
+  for (const proc of worktreesOnly ? [] : adapter.pgProcesses()) {
     const dataDir = real(proc.dataDir);
     const info = adapter.pgInfo(dataDir);
     const port = proc.port ?? info?.port ?? null;
@@ -344,9 +356,9 @@ export function surveyDeps({ adapter, config, surveyed, wholeRemoved = new Set()
 }
 
 /** Decide, then (only with execute) act. Returns the full report data. */
-export async function reclaim({ adapter, config, execute = false, onlyBranch = null, now = Date.now(), log = () => {} }) {
+export async function reclaim({ adapter, config, execute = false, onlyBranch = null, worktreesOnly = false, now = Date.now(), log = () => {} }) {
   const freeBefore = adapter.freeBytes(config.workspaceRoots[0]);
-  const surveyed = await survey({ adapter, config, onlyBranch, now });
+  const surveyed = await survey({ adapter, config, onlyBranch, worktreesOnly, now });
   const reclaimed = [], skipped = [], failed = [];
   const reclaimedWorktrees = new Set();
   const plan = surveyed.worktrees.filter(w => !w.reasons?.length && w.facts);
@@ -357,7 +369,20 @@ export async function reclaim({ adapter, config, execute = false, onlyBranch = n
   const planned = new Set(plan.map(w => real(w.path)));
   for (const item of plan) {
     if (!execute) { reclaimed.push({ kind: "worktree", path: item.path, branch: item.branch, bytes: item.bytes, dryRun: true }); planned.add(real(item.path)); continue; }
-    try { adapter.removeWorktree(item.repo, item.path); reclaimed.push({ kind: "worktree", path: item.path, branch: item.branch, bytes: item.bytes }); reclaimedWorktrees.add(real(item.path)); log(`removed worktree ${item.path}`); }
+    try {
+      if (worktreesOnly) {
+        const current = adapter.worktrees(item.repo).find(entry => entry.path === item.path);
+        if (!current || current.locked || current.head !== item.head || current.branch !== item.branch ||
+            adapter.status(item.path)?.length !== 0 || adapter.cwds().some(process => within(process.cwd, item.path))) {
+          skipped.push({ kind: "worktree", path: item.path, branch: item.branch, bytes: item.bytes, reasons: ["工作树在删除前的复查中发生变化或已被占用"] });
+          continue;
+        }
+      }
+      adapter.removeWorktree(item.repo, item.path);
+      reclaimed.push({ kind: "worktree", path: item.path, branch: item.branch, bytes: item.bytes });
+      reclaimedWorktrees.add(real(item.path));
+      log(`removed worktree ${item.path}`);
+    }
     catch (error) { failed.push({ kind: "worktree", path: item.path, error: error.message.split("\n")[0] }); }
   }
   for (const item of surveyed.instances) {
@@ -387,7 +412,7 @@ export async function reclaim({ adapter, config, execute = false, onlyBranch = n
       reclaimed.push({ kind: "instance", path: item.dir, port: item.port, bytes: item.bytes }); log(`stopped and removed instance ${item.dir}`);
     } catch (error) { failed.push({ kind: "instance", path: item.dataDir, error: error.message.split("\n")[0] }); }
   }
-  const deps = surveyDeps({ adapter, config, surveyed, wholeRemoved: execute ? reclaimedWorktrees : planned, now });
+  const deps = worktreesOnly ? [] : surveyDeps({ adapter, config, surveyed, wholeRemoved: execute ? reclaimedWorktrees : planned, now });
   for (const item of deps) {
     if (item.reasons.length) { skipped.push({ kind: "deps", class: item.class, path: item.path, bytes: item.bytes, reasons: item.reasons }); continue; }
     if (!execute) { reclaimed.push({ kind: "deps", class: item.class, path: item.path, bytes: item.bytes, dryRun: true }); continue; }
@@ -404,6 +429,7 @@ export async function reclaim({ adapter, config, execute = false, onlyBranch = n
   const linked = surveyed.worktrees.filter(w => !w.isMain && w.facts);
   return {
     generatedAt: new Date(now).toISOString(), execute, onlyBranch,
+    ...(worktreesOnly ? { worktreesOnly } : {}),
     freeBytesBefore: freeBefore, freeBytes: free, deps: byClass, minFreeBytes: config.minFreeGB * GB, lowSpace: free < config.minFreeGB * GB,
     worktrees: { count: linked.length, totalBytes: linked.reduce((sum, w) => sum + (w.bytes ?? 0), 0) },
     instances: { running: surveyed.instances.length, underTestRoots: surveyed.instances.filter(i => i.dir).length, totalBytes: surveyed.instances.reduce((sum, i) => sum + (i.bytes ?? 0), 0) },
@@ -416,16 +442,17 @@ export function formatReport(report) {
   const lines = [];
   if (report.lowSpace) lines.push(`⚠ 剩余空间 ${gb(report.freeBytes)},低于 ${gb(report.minFreeBytes)}:需要 Leader 处理(回收后仍不足时:加盘、清理其他项目缓存或停用不需要的工作区,这些不在本脚本范围内)`, "");
   lines.push(`剩余空间:${gb(report.freeBytes)}(${report.execute ? "已执行" : "预演,未删除任何东西"},${report.generatedAt})`);
-  lines.push(`工作树:${report.worktrees.count} 个,共 ${gb(report.worktrees.totalBytes)};测试实例:运行中 ${report.instances.running} 个(数据目录合计约 ${gb(report.instances.totalBytes)},其中在测试实例根目录下 ${report.instances.underTestRoots} 个)`);
+  const worktreeLine = `工作树:${report.worktrees.count} 个,共 ${gb(report.worktrees.totalBytes)}`;
+  lines.push(report.worktreesOnly ? worktreeLine : `${worktreeLine};测试实例:运行中 ${report.instances.running} 个(数据目录合计约 ${gb(report.instances.totalBytes)},其中在测试实例根目录下 ${report.instances.underTestRoots} 个)`);
   const rec = report.reclaimed;
   lines.push("", `${report.execute ? "本次回收" : "将回收"}(${rec.length}):`);
   const label = item => (item.kind === "worktree" ? "工作树" : item.kind === "deps" ? `${DEPS_CLASSES[item.class] ?? "依赖"}(node_modules)` : "测试实例");
   for (const item of rec) lines.push(`  - ${label(item)} ${item.path}${item.branch ? `(${item.branch})` : ""}${item.port ? ` 端口 ${item.port}` : ""} ${item.bytes == null ? "" : gb(item.bytes)}`);
-  if (report.deps) {
+  if (report.deps && !report.worktreesOnly) {
     lines.push("", `依赖目录回收(按类别;${report.execute ? "已回收" : "可回收"} / 跳过):`);
     for (const [cls, name] of Object.entries(DEPS_CLASSES)) { const d = report.deps[cls]; lines.push(`  - ${name}:${report.execute ? "回收" : "可回收"} ${d.reclaimedCount} 处 ${gb(d.reclaimedBytes)};跳过 ${d.skippedCount} 处 ${gb(d.skippedBytes)}`); }
-    if (report.freeBytesBefore != null) lines.push(`  - 执行前后可用空间(statfs):${gb(report.freeBytesBefore)} → ${gb(report.freeBytes)}(差 ${gb(report.freeBytes - report.freeBytesBefore)};脚本回收合计 ${gb(rec.reduce((sum, item) => sum + (item.bytes ?? 0), 0))},“du 大小”与实际释放可能不同)`);
   }
+  if (report.freeBytesBefore != null) lines.push(`执行前后可用空间(statfs):${gb(report.freeBytesBefore)} → ${gb(report.freeBytes)}(差 ${gb(report.freeBytes - report.freeBytesBefore)};脚本回收合计 ${gb(rec.reduce((sum, item) => sum + (item.bytes ?? 0), 0))},“du 大小”与实际释放可能不同)`);
   lines.push("", `跳过(${report.skipped.length}):`);
   for (const item of report.skipped) lines.push(`  - ${label(item)} ${item.path}${item.branch ? `(${item.branch})` : ""}${item.port ? ` 端口 ${item.port}` : ""}:${item.reasons.join(";")}`);
   if (report.failed.length) { lines.push("", `失败(${report.failed.length}):`); for (const item of report.failed) lines.push(`  - ${item.kind} ${item.path}:${item.error}`); }
@@ -435,17 +462,17 @@ export function formatReport(report) {
 
 const isMain = () => { try { return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); } catch { return false; } };
 if (isMain()) {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { execute: { type: "boolean", default: false }, json: { type: "boolean", default: false }, branch: { type: "string" }, config: { type: "string" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { execute: { type: "boolean", default: false }, json: { type: "boolean", default: false }, branch: { type: "string" }, "worktrees-only": { type: "boolean" }, config: { type: "string" } } });
   const command = positionals[0] ?? "report";
   const path = values.config ?? process.env.EVOLOOP_DISK_CONFIG;
   if (!["report", "run"].includes(command) || !path) {
-    console.error("usage: disk-reclaim.mjs report [--json]            (dry run: what would be reclaimed, free space, counts)\n       disk-reclaim.mjs run [--execute] [--branch NAME] [--json]   (reclaim; --branch limits it to one worktree, e.g. right after merging its PR)\nconfig: --config PATH or EVOLOOP_DISK_CONFIG (outside the repository)");
+    console.error("usage: disk-reclaim.mjs report [--branch NAME] [--worktrees-only] [--json]            (dry run: what would be reclaimed, free space, counts)\n       disk-reclaim.mjs run [--execute] [--branch NAME] [--worktrees-only] [--json]   (reclaim; --branch limits it to one worktree, e.g. right after merging its PR)\nconfig: --config PATH or EVOLOOP_DISK_CONFIG (outside the repository)");
     process.exit(2);
   }
   try {
     const config = loadConfig(readFileSync(path, "utf8"), resolve(path));
     const adapter = makeAdapters(config);
-    const report = await reclaim({ adapter, config, execute: command === "run" && values.execute, onlyBranch: values.branch ?? null, log: line => console.error(line) });
+    const report = await reclaim({ adapter, config, execute: command === "run" && values.execute, onlyBranch: values.branch ?? null, worktreesOnly: values["worktrees-only"], log: line => console.error(line) });
     console.log(values.json ? JSON.stringify(report, null, 2) : formatReport(report));
     if (report.failed.length) process.exit(1);
     if (report.lowSpace) process.exit(3); // a low-space alert must be seen by a scheduler, not only logged
