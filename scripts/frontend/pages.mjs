@@ -22,7 +22,7 @@ const agentReady = both(text("已核对：1024 下右栏默认收起"), async pa
   await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).waitFor();
   await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).waitFor();
 });
-const taskReady = both(heading(tasks.t1.title, 1), heading("完成条件"));
+const taskReady = both(heading(tasks.t1.title, 1), heading("怎样算做成"));
 /** The report renders inside an isolated frame; wait for its last section. */
 const reportReady = page => page.frameLocator("iframe").first().getByText("下一步").waitFor();
 const taskTabs = [["basis", "依据与影响"], ["delivery", "交付与使用"], ["runtime", "运行与关联"], ["history", "历史"], ["actions", "任务操作"]];

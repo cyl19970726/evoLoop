@@ -35,14 +35,14 @@ import { milestoneDetailHref, milestoneName } from "../stages";
 import { milestoneSpan } from "./taskPagePresentation";
 import { useStages } from "./journeyRead";
 
-// The cards of the right column (docs/frontend/visual-language-design.md 表面; the same card as the agent's right column): `cardSurface`
-// (14px corners, the card colour, a 1px line and the dark top highlight), plus a small heading with its icon.
-const card = cn(cardSurface, "flex min-w-0 flex-col gap-2.5 p-3.5");
-const cardHeading = "flex min-w-0 items-center gap-1.5 text-label font-semibold text-text-secondary";
+// The cards of the right column (the canvas drawing of 任务, its <aside>): `cardSurface` (14px corners, the card colour, a 1px line and the dark
+// top highlight), 16px above and below and 18px at the sides, 8px between its lines, under a quiet 13px heading.
+const card = cn(cardSurface, "flex min-w-0 flex-col gap-2 px-4.5 py-4");
+const cardHeading = "flex min-w-0 items-center gap-1.5 text-label font-semibold text-muted-foreground";
 
-function FactsSection({ title, icon, children, label, className }: { title: string; icon: IconName; children: React.ReactNode; label?: string; className?: string }) {
+function FactsSection({ title, children, label, className }: { title: string; children: React.ReactNode; label?: string; className?: string }) {
   return <section aria-label={label ?? title} className={cn(card, className)}>
-    <h3 className={cardHeading}><Icon name={icon} size={16} />{title}</h3>
+    <h3 className={cardHeading}>{title}</h3>
     {children}
   </section>;
 }
@@ -86,11 +86,11 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
       <h2 className="text-body font-semibold leading-(--leading-tight) text-foreground">{detail.task.title}</h2>
       <a href={linkForTab("overview")} className="self-start text-label text-primary hover:underline">打开任务</a>
     </header>}
-    <FactsSection title="谁在做" icon="person"><TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")} /></FactsSection>
-    <FactsSection title="里程碑" icon="flag"><MilestoneFacts projectId={projectId} read={phaseRead} /></FactsSection>
-    {given === undefined && <FactsSection title="状态与对账阶段" icon="gauge"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>}
-    <FactsSection title="文档" icon="paperclip" className="gap-1"><DocumentFacts projectId={projectId} detail={detail} /></FactsSection>
-    <FactsSection title="交付" icon="box"><DeliveryFacts projectId={projectId} detail={detail} phase={phaseRead.state === "ready" ? phaseRead.value?.phase ?? null : null} linkForTab={linkForTab} /></FactsSection>
+    <FactsSection title="谁在做"><TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")} /></FactsSection>
+    <FactsSection title="里程碑"><MilestoneFacts projectId={projectId} read={phaseRead} /></FactsSection>
+    {given === undefined && <FactsSection title="状态与对账阶段"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>}
+    <FactsSection title="文档" className="gap-1"><DocumentFacts projectId={projectId} detail={detail} /></FactsSection>
+    <FactsSection title="交付"><DeliveryFacts projectId={projectId} detail={detail} phase={phaseRead.state === "ready" ? phaseRead.value?.phase ?? null : null} linkForTab={linkForTab} /></FactsSection>
     {/* Collapsed to one line, not boxed (design drawing WorkE): the version card sits below the other cards, not inside one. */}
     <VersionFacts projectId={projectId} detail={detail} linkForTab={linkForTab} />
   </div>;

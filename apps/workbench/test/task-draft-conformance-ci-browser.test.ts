@@ -143,7 +143,7 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
   assert.deepEqual(errors, []);
 });
 
-test("the task page: 完成条件/正文/进展与讨论 are 15px/600, the current revision stays collapsed until opened, a stale related document warns in the row itself, and the page's own padding is 26/40/40", { skip }, async t => {
+test("the task page: 怎样算做成 is 13px/600 and 正文/进展与讨论 15px/600, the current revision stays collapsed until opened, a stale related document warns in the row itself, and the page's own padding is 26/40/40", { skip }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
@@ -158,8 +158,13 @@ test("the task page: 完成条件/正文/进展与讨论 are 15px/600, the curre
   await page.getByRole("heading", { level: 1, name: tasks.t1.title }).waitFor();
   const main = page.locator(`[data-task-page="${tasks.t1.id}"]`);
 
-  // Section headers: the drawing's 15px/600 (text-figure), not the page title's 20px (task 9e45cd20's D3).
-  for (const name of ["完成条件", "正文", "进展与讨论"]) {
+  // The reading column's rows (the canvas drawing of 任务): 13px/600 headings in the muted colour.
+  const why = main.locator("[data-task-intro]").getByRole("heading", { level: 2, name: "怎样算做成" });
+  await why.waitFor();
+  assert.deepEqual(await why.evaluate(node => { const s = getComputedStyle(node); return [s.fontSize, s.fontWeight]; }), ["13px", "600"], "怎样算做成: 13px/600");
+  // Behind the page's last line, the sections of 当前工作 keep the drawing's 15px/600 (text-figure), not the page title's size (task 9e45cd20's D3).
+  await main.locator("[data-task-more] > summary").click();
+  for (const name of ["正文", "进展与讨论"]) {
     const heading = main.getByRole("heading", { level: 2, name });
     await heading.waitFor();
     assert.deepEqual(await heading.evaluate(node => { const s = getComputedStyle(node); return [s.fontSize, s.fontWeight]; }), ["15px", "600"], `${name}: 15px/600`);

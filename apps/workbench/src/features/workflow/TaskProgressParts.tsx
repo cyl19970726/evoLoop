@@ -17,14 +17,11 @@ import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { timingDuration, timingStageLabel, waitingParty } from "../../shared/taskTiming";
 import { taskSectionHref } from "../../shared/taskNavigation";
 import { phaseStatus } from "../../shared/taskStatus";
-import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { date } from "../../shared/ui/shared";
 import { agentLook } from "../sessions";
-import { BriefText, useBriefFormatter } from "./TaskActor";
-import { completionBoundaryFact } from "./acceptanceConventionPresentation";
 import { assignmentKey, type ReadState } from "./taskFactsPresentation";
 import { taskPhaseTone } from "./taskListPresentation";
-import { completionStandings, conditionCount, dependentsOf, progressEvents, statusChip, type ProgressActor } from "./taskPagePresentation";
+import { dependentsOf, progressEvents, statusChip, type ProgressActor } from "./taskPagePresentation";
 import { useRevisions } from "./TaskHistoryTab";
 import { useAssignmentHistory } from "./TaskRuntimeTab";
 
@@ -38,40 +35,6 @@ export function CentreSection({ id, icon, title, meta, children, className, ...d
       {meta}
     </div>
     {children}
-  </section>;
-}
-
-// Each top-level item of a list gets an empty dashed box: dashed because no record says whether that single condition is met (never an empty tick box
-// that reads as "not met"). A numbered list keeps its numbers before the box.
-const checklist = cn("[&>div>:is(ol,ul)>li]:relative [&>div>:is(ol,ul)>li]:my-2 [&>div>:is(ol,ul)>li]:pl-8 [&>div>ul]:list-none [&>div>ul]:pl-0",
-  "[&>div>:is(ol,ul)>li]:before:absolute [&>div>:is(ol,ul)>li]:before:left-0 [&>div>:is(ol,ul)>li]:before:top-[0.3em] [&>div>:is(ol,ul)>li]:before:size-[18px]",
-  "[&>div>:is(ol,ul)>li]:before:rounded-sm [&>div>:is(ol,ul)>li]:before:border-2 [&>div>:is(ol,ul)>li]:before:border-dashed [&>div>:is(ol,ul)>li]:before:border-figure-rest [&>div>:is(ol,ul)>li]:before:content-['']");
-
-/** 完成条件: the conditions as written, as a checklist when they are one list, and what the records say about them as a whole. */
-export function TaskConditions({ id, projectId, detail, note, actorId }: { id: string; projectId: string; detail: TaskDetail; note: ReactNode; actorId: string }) {
-  const standings = completionStandings({
-    deliveries: detail.deliveries ?? [], observations: detail.observations ?? [], closures: detail.closures ?? [],
-    boundary: completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion),
-    who: actor => actorText(actor, actorId), when: at => date(at),
-  });
-  // Keep structured Markdown intact. Short prose conditions get one list item per statement.
-  const acceptance = detail.task.acceptance.trim();
-  const formatText = useBriefFormatter(projectId, acceptance, detail.proposal?.consumer ? [detail.proposal.consumer] : []);
-  const plain = !/^(?:\s*[-+*#>|\d]|`{3}|~{3})/m.test(acceptance);
-  const list = plain ? acceptance.split(/(?<=[。！？])|\n+/u).map(line => line.trim()).filter(Boolean).map(line => "- " + line).join("\n") : acceptance;
-  const count = conditionCount(list);
-  return <section aria-labelledby={id} className="grid min-w-0 gap-1 py-2.5 sm:grid-cols-[7em_minmax(0,1fr)] sm:gap-4" data-task-acceptance="">
-    <div><h2 id={id} className="text-figure font-semibold">完成条件</h2>
-      {count !== null && <small className="text-caption text-muted-foreground" data-condition-count={count}>{count} 条</small>}</div>
-    <div className="min-w-0">
-    <MarkdownBody readableIds formatText={formatText} source={list} identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
-      className={count !== null ? checklist : undefined} />
-    <div className="flex min-w-0 flex-col gap-1.5" data-condition-records="">
-      <p className="text-caption text-muted-foreground">还没有人逐条核过。目前有的记录：</p>
-      <div className="flex min-w-0 flex-wrap gap-1.5">{standings.map(item => <Chip key={item.key} tone={item.tone} icon={<Icon name={item.icon} size={16} />}
-        className="max-w-full" data-condition-record={item.key}><span className="min-w-0 [overflow-wrap:anywhere]"><BriefText projectId={projectId} text={item.text} actors={[...(detail.observations ?? []).map(row => row.observer), ...(detail.closures ?? []).map(row => row.actorId)]} /></span></Chip>)}</div>
-      <p className="text-caption text-muted-foreground">{note}</p>
-    </div></div>
   </section>;
 }
 
@@ -146,7 +109,7 @@ function AgentMark({ projectId, agentKey }: { projectId: string; agentKey: strin
   return <AgentAvatar glyph={look?.glyph} tone={look?.tone} shape={look?.shape} ground="panel" size={24} />;
 }
 
-function AgentNameText({ projectId, agentKey }: { projectId: string; agentKey: string }) {
+export function AgentNameText({ projectId, agentKey }: { projectId: string; agentKey: string }) {
   const read = useProjectQuery(projectId, agentNameKey(agentKey), signal => readAgent(projectId, agentKey, signal));
   return <>{read.data ? agentDisplayName(read.data) : read.isError ? "智能体（名称暂不可读）" : "智能体（读取名称…）"}</>;
 }
