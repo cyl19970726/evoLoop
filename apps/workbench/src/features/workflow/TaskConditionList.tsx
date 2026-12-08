@@ -25,7 +25,7 @@ export function TaskConditionList({ projectId, identity, conditions, results, ac
       const Icon = mark?.icon;
       return <li key={index} className="my-1.5 pl-1" data-condition-number={index + 1} data-condition-result={result?.result}>
         <div className="flex items-start gap-2">
-          {mark && Icon && <span className={cn("mt-0.5 inline-flex size-4.5 shrink-0 items-center justify-center rounded", mark.style)}>
+          {mark && Icon && <span className={cn("mt-0.5 inline-flex size-4.5 shrink-0 items-center justify-center rounded-sm", mark.style)}>
             <Icon size={13} aria-hidden="true" />
           </span>}
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">

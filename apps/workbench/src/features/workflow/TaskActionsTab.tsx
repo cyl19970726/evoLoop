@@ -186,7 +186,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
       const results = [{ value: "used", label: "实际使用并有结果" }, { value: "failed", label: "尝试使用但失败" },
         { value: "notUsed", label: "尚未使用" }];
       const conditions = latest.taskRevisionId === detail.revision.id && detail.proposal?.acceptancePurpose !== "opinion"
-        ? acceptanceConditions(detail.revision.acceptance) : [];
+        ? acceptanceConditions(detail.revision.acceptance ?? "") : [];
       const conditionInputs = conditionFields(conditions, latest.id);
       progress.push({ key: "observation", title: "记录本次交付的使用观察", needs: "write",
         description: "记录实际使用经过和结果。",
