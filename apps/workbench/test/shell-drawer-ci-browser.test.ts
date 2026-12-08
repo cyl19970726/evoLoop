@@ -16,13 +16,14 @@ test("the mobile drawer fits short content and tabs above the fade on long conte
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(join(fixtureDir, "server.mjs")).href);
   const { projectId, token, NOW } = await import(pathToFileURL(join(fixtureDir, "common.mjs")).href);
+  const { tasks } = await import(pathToFileURL(join(fixtureDir, "work.mjs")).href);
   const fixture = await startFixtureServer(resolve(import.meta.dirname, "../dist"));
   t.after(() => fixture.close());
   const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE;
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   t.after(() => browser.close());
 
-  for (const [width, height, route] of [[390, 844, "overview"], [375, 740, "overview"], [390, 844, "work"]] as const) {
+  for (const [width, height, route] of [[390, 844, "overview"], [375, 740, "overview"], [390, 844, `tasks/${tasks.t1.id}`]] as const) {
     const short = route === "overview";
     const sample = `${width}×${height} ${route}`;
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: "dark", reducedMotion: "reduce" });

@@ -88,63 +88,45 @@ async function open(t: { after(fn: () => void): void }, data: ReturnType<typeof 
 
 const skip = !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE";
 const phases = { rework: 3, awaiting_acceptance: 2, awaiting_close: 2, blocked: 1, running: 2, unassigned: 22 };
-const phaseLabel = (page: Awaited<ReturnType<typeof open>>["page"], phase: string) => page.locator(`main [data-phase="${phase}"]`);
+const legendSum = (page: Awaited<ReturnType<typeof open>>["page"]) => page.locator("main [data-overview-group]").evaluateAll(nodes =>
+  nodes.reduce((sum, node) => sum + Number(node.textContent?.match(/(\d+)\s*$/)?.[1]), 0));
+const rowCount = (expected: number) => `document.querySelectorAll("main li[data-task-row]").length === ${expected}`;
 
-test("every open task is listed, the header numbers add up to the rows, and each number filters", { skip }, async t => {
+test("every open task is listed, the bar's legend adds up to the rows in their groups, and an old phase link still filters", { skip }, async t => {
   const data = sample(phases, 130);
   const { page, state, main, errors } = await open(t, data);
-  const rows = main.locator("tr[data-task-row]");
-  await main.getByText("未关闭 32 项，已全部列出", { exact: true }).waitFor({ timeout: 8000 });
-  assert.equal(await rows.count(), 32);
+  const rows = main.locator("li[data-task-row]");
+  await main.locator("[data-open-count]").getByText("没关的 32 项", { exact: true }).waitFor({ timeout: 8000 });
+  await page.waitForFunction(rowCount(32));
   assert.equal(await main.getByRole("button", { name: "加载更多", exact: true }).count(), 0);
   assert.deepEqual(state.taskCursors.filter(cursor => cursor !== "0"), [], "no Task page beyond the first is needed");
-  // Header numbers sum to the rows, and the left rail lists the same tasks.
-  const counts = await main.locator("[data-phase]").evaluateAll(nodes => nodes.map(node => ({ phase: node.getAttribute("data-phase")!, text: node.textContent ?? "" })));
-  assert.deepEqual(counts.map(item => item.phase), ["rework", "blocked", "awaiting_acceptance", "awaiting_close", "running", "unassigned"], "header follows the urgency order");
-  assert.equal(counts.reduce((sum, item) => sum + Number(item.text.match(/(\d+)\s*$/)?.[1]), 0), 32);
-  assert.equal(await page.getByRole("region", { name: "任务列表" }).getByRole("link").count() >= 32, true, "the rail lists the same open tasks");
-  // The first ten rows follow the phase order, the longest-waiting first within a phase.
-  const titles = await rows.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-task-row")));
-  const expected = [...data.open].sort((a, b) => ["rework", "blocked", "awaiting_acceptance", "awaiting_close", "awaiting_assignment", "ready", "running", "unassigned"].indexOf(a.phase!) - ["rework", "blocked", "awaiting_acceptance", "awaiting_close", "awaiting_assignment", "ready", "running", "unassigned"].indexOf(b.phase!)
-    || Date.parse(a.changedAt!) - Date.parse(b.changedAt!)).map(item => item.id);
-  assert.deepEqual(titles.slice(0, 10), expected.slice(0, 10));
-  // Each number filters: rows equal the number, the address carries the phase, a second press clears.
-  for (const [phase, count] of Object.entries(phases)) {
-    const button = phaseLabel(page, phase);
-    assert.equal(await button.getAttribute("aria-pressed"), "false");
-    await button.click();
-    await page.waitForFunction(expected => document.querySelectorAll("main tr[data-task-row]").length === expected, count);
-    assert.equal(await button.getAttribute("aria-pressed"), "true");
-    assert.match(page.url(), new RegExp(`[?&]phase=${phase}`));
-    await button.click();
-    await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 32);
-    assert.doesNotMatch(page.url(), /[?&]phase=/);
-  }
-  // The keyboard works as a click does. Choosing a phase adds a history entry: Back returns to the unfiltered list, Forward to the
-  // phase again; opening a task from the filtered list and going Back returns to the same filter.
-  await phaseLabel(page, "rework").focus(); await page.keyboard.press("Enter");
-  await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 3);
-  await page.goBack();
-  await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 32);
-  assert.equal(await phaseLabel(page, "rework").getAttribute("aria-pressed"), "false");
-  assert.doesNotMatch(page.url(), /[?&]phase=/);
-  await page.goForward();
-  await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 3);
-  assert.equal(await phaseLabel(page, "rework").getAttribute("aria-pressed"), "true");
-  await main.locator("tr[data-task-row]").first().getByRole("link", { name: /打开任务/ }).click();
-  await page.waitForURL(/\/tasks\//);
-  await page.goBack();
-  await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 3);
-  assert.equal(await phaseLabel(page, "rework").getAttribute("aria-pressed"), "true");
-  await page.reload();
+  assert.equal(await legendSum(page), 32, "the legend adds up to the rows");
+  // The groups are 今天's, in its order: returned work first; phases without a group of their own go under 其他没关的.
+  assert.deepEqual(await main.locator("[data-task-group]").evaluateAll(nodes => nodes.map(node => node.getAttribute("data-task-group"))),
+    ["rework", "running", "acceptance", "unassigned", "other"]);
+  assert.deepEqual(await main.locator("[data-overview-group]").evaluateAll(nodes => nodes.map(node => node.getAttribute("data-overview-group"))),
+    ["rework", "running", "acceptance", "unassigned", "other"], "the legend names the same groups");
+  // Within a group the longest-waiting task comes first.
+  const reworkRows = await main.locator("[data-task-group=rework] li[data-task-row]").evaluateAll(nodes => nodes.map(node => node.getAttribute("data-task-row")));
+  assert.deepEqual(reworkRows, data.open.filter(item => item.phase === "rework").sort((a, b) => Date.parse(a.changedAt!) - Date.parse(b.changedAt!)).map(item => item.id));
+  assert.equal(await rows.count(), 32);
+  // The legend jumps to its group.
+  await main.locator("[data-overview-group=unassigned]").click();
+  await page.waitForFunction(() => location.hash === "#work-group-unassigned");
+  // An old link with `phase=` still narrows the list, says so, and the line clears it.
+  await page.goto(page.url().replace(/[?#].*$/, "") + "?phase=rework");
   await page.getByLabel("访问令牌").fill("fixture-token").catch(() => undefined);
   await page.getByRole("button", { name: "进入", exact: true }).click().catch(() => undefined);
-  await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 3);
-  assert.equal(await phaseLabel(page, "rework").getAttribute("aria-pressed"), "true");
-  await phaseLabel(page, "rework").click();
-  await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 32);
-  await phaseLabel(page, "blocked").focus(); await page.keyboard.press("Space");
-  await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 1);
+  await page.waitForFunction(rowCount(3));
+  await main.locator("[data-phase-filter]").waitFor();
+  // Opening a task from the filtered list and going Back returns to the same filter.
+  await rows.first().locator("a[data-row-title]").click();
+  await page.waitForURL(/\/tasks\//);
+  await page.goBack();
+  await page.waitForFunction(rowCount(3));
+  await main.locator("[data-phase-filter]").getByRole("button", { name: "看全部" }).click();
+  await page.waitForFunction(rowCount(32));
+  assert.doesNotMatch(page.url(), /[?&]phase=/);
   assert.equal(await page.locator("body").evaluate(element => element.scrollWidth <= window.innerWidth), true);
   assert.deepEqual(errors, []);
 });
@@ -155,31 +137,30 @@ test("130 open tasks are all listed; a failed index page says how much was read 
   const { page, base, main, errors } = await open(t, data, behaviour);
   await main.getByText(/已读 50 项，未读全/).first().waitFor({ timeout: 8000 });
   assert.equal(await main.getByText(/已全部列出/).count(), 0, "a partial read never says all");
-  assert.equal(await main.locator("tr[data-task-row]").count(), 50);
+  assert.equal(await main.locator("li[data-task-row]").count(), 50);
   await fetch(`${base}/__fixture/recover`);
   await main.getByRole("button", { name: "重试", exact: true }).first().click();
-  await main.getByText("未关闭 130 项，已全部列出", { exact: true }).waitFor({ timeout: 8000 });
-  assert.equal(await main.locator("tr[data-task-row]").count(), 130);
-  const total = await main.locator("[data-phase]").evaluateAll(nodes => nodes.reduce((sum, node) => sum + Number(node.textContent?.match(/(\d+)\s*$/)?.[1]), 0));
-  assert.equal(total, 130);
+  await main.locator("[data-open-count]").getByText("没关的 130 项", { exact: true }).waitFor({ timeout: 8000 });
+  await page.waitForFunction(rowCount(130));
+  assert.equal(await legendSum(page), 130);
   assert.deepEqual(errors, []);
 });
 
 test("the 全部 range pages honestly, search reaches every open task, and closed work stays out of 未关闭", { skip }, async t => {
   const data = sample({ ready: 40, running: 2 }, 130);
   const { page, main, errors } = await open(t, data);
-  await main.getByText("未关闭 42 项，已全部列出", { exact: true }).waitFor({ timeout: 8000 });
+  await main.locator("[data-open-count]").getByText("没关的 42 项", { exact: true }).waitFor({ timeout: 8000 });
+  await page.waitForFunction(rowCount(42));
   assert.equal(await main.getByText(/历史任务/).count(), 0, "closed and cancelled tasks are not in 未关闭");
   // A task found by its title although the Task pages reach it only after the closed ones.
-  await page.getByRole("button", { name: "搜索", exact: true }).click(); // the search field opens from the rail's tools row
   await page.getByRole("searchbox", { name: "搜索任务" }).fill("ready-40");
-  await page.waitForFunction(() => document.querySelectorAll("main tr[data-task-row]").length === 1);
+  await page.waitForFunction(rowCount(1));
   await page.getByRole("searchbox", { name: "搜索任务" }).fill("");
   await page.goto(page.url().replace(/\?.*$/, "") + "?state=all");
   await page.getByLabel("访问令牌").fill("fixture-token").catch(() => undefined);
   await page.getByRole("button", { name: "进入", exact: true }).click().catch(() => undefined);
   await main.getByText(/已载入 50 项，后面还有，按编号顺序/).waitFor({ timeout: 8000 });
   assert.equal(await main.getByRole("button", { name: "加载更多", exact: true }).count() > 0, true);
-  await main.getByText(/它不是下面这张/).first().waitFor();
+  assert.equal(await main.locator("[data-task-overview]").count(), 0, "the bar is the open tasks'; it is not drawn over another state");
   assert.deepEqual(errors, []);
 });

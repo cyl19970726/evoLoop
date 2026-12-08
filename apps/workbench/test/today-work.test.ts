@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { DailyWork } from "../src/features/overview/dailyReport.ts";
-import type { ReportTaskFacts } from "../src/features/overview/dailyReportReads.ts";
-import { advanceGroup, completedInLastDay, firstReportSentence, groupAdvance, inLastDay, originKind, returnedObservations, splitAdvice, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
+import { advanceGroup, groupAdvance } from "../src/shared/taskGroups.ts";
+import { originKind, type ReportTaskFacts } from "../src/shared/taskOrigin.ts";
+import { completedInLastDay, firstReportSentence, inLastDay, returnedObservations, splitAdvice, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
 
 const now = Date.parse("2026-12-08T00:01:00+08:00");
 const hour = 3_600_000;

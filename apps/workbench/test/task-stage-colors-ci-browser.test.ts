@@ -28,7 +28,7 @@ const phases = [
   ["cancelled", "已取消", "--text-muted", "cancelled"],
 ] as const;
 
-test("task rail, header, facts and table use the phase colours of 统筹安排", {
+test("task rail, header and facts use the phase colours of 统筹安排", {
   skip: !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   assert.ok(modulePath);
@@ -85,9 +85,9 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
       await page.getByLabel("访问令牌").fill(token);
       await page.getByRole("button", { name: "进入", exact: true }).click();
     };
-    await open("work?state=all");
-    const table = page.locator("main tr[data-task-row]");
-    await table.first().waitFor();
+    // The task list itself shows no phase marks (it groups by whose hands a task is in); the rail on a task's page and the page itself do.
+    await open(`tasks/${samples[0]!.task.id}?state=all`);
+    await page.locator(`[data-task-page="${samples[0]!.task.id}"]`).first().waitFor({ timeout: 15000 });
     assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
     const values = await page.evaluate((names: string[]) => {
       const probe = document.createElement("span");
@@ -110,25 +110,6 @@ test("task rail, header, facts and table use the phase colours of 统筹安排",
       await locator.waitFor({ state: "visible", timeout: 15000 });
       assert.equal(await locator.evaluate((element: Element) => getComputedStyle(element).color), values[colour], `${width} ${description}`);
     };
-    const assertTable = async (view: string) => {
-      for (const { task, label, colour } of samples) {
-        const tag = page.locator(`main tr[data-task-row="${task.id}"] [data-task-phase]`);
-        assert.equal(await tag.innerText(), label, `${view}: ${task.phase}`);
-        await assertColour(tag.locator(mark), colour, `${view}: ${task.phase}`);
-        if (task.state === "in_progress") {
-          await assertColour(page.locator(`main [data-phase="${task.phase}"] [data-tone]`).locator(mark), colour, `阶段计数: ${task.phase}`);
-        }
-      }
-    };
-    if (width === 390) await page.locator("main [data-task-table=stacked]").waitFor({ timeout: 15000 });
-    await assertTable(width === 390 ? "紧凑列表" : "表格");
-    if (width === 390) {
-      await page.getByRole("navigation", { name: "任务视图" }).getByRole("link", { name: "表格", exact: true }).click();
-      await page.locator("main [data-task-table=wide]").waitFor({ timeout: 15000 });
-      await assertTable("表格");
-    }
-    await snapshot("table");
-
     if (width === 390) await page.getByRole("button", { name: "打开项目导航" }).click();
     for (const { task, label, colour } of samples) {
       const glyph = page.locator(`[data-task-rail] li[data-task-id="${task.id}"] [data-row-glyph] svg`);
