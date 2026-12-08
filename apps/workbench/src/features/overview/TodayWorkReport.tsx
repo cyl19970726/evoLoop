@@ -43,10 +43,11 @@ function Source({ projectId, today, facts, returned = false }: { projectId: stri
   if (facts?.origin) return <>{chips}<a className={link} href={`${href(projectId, "schedules")}?schedule=${encodeURIComponent(facts.origin.scheduleId)}`}>{todayText(facts.origin.scheduleName) || "已登记的日程"}</a> · 本次 <When at={facts.origin.plannedAtUtc} today={today} /></>;
   if (facts?.timing?.executeAtUtc) return <>{chips}{facts.timing.repeat === "daily" ? "每天到点自动生成" : "登记时定了时间"} · 本次 <When at={facts.timing.executeAtUtc} today={today} /></>;
   if (!facts?.detail) return <>{chips}登记来源暂未读回</>;
-  const author = kind === "session" ? todayActor(facts.author) : null;
   const unchecked = facts.origin === undefined || facts.timing === undefined;
-  return <>{chips}{firstReportSentence(facts.detail.proposal?.evidence) || (unchecked ? "登记依据未读到" : "登记时没有写来源")}
-    {author && <span data-origin-author="">（{author}登记）</span>}{unchecked && "（定时来源待核对）"}</>;
+  // A session's registration says who found it and when (the design drawing: “项目负责人登记”). What that session wrote as its basis is its own working
+  // note, often a list of records; it stays on the task page under 怎么来的, where the whole registration is read.
+  if (kind === "session") return <>{chips}<span data-origin-author="">{todayActor(facts.author) ?? "会话"}</span>{facts.registeredAt && <> <When at={facts.registeredAt} today={today} /></>} 登记{unchecked && "（定时来源待核对）"}</>;
+  return <>{chips}{firstReportSentence(facts.detail.proposal?.evidence) || (unchecked ? "登记依据未读到" : "登记时没有写来源")}{unchecked && "（定时来源待核对）"}</>;
 }
 
 function returnReason(facts: ReportTaskFacts | undefined, observationId: string | undefined) {

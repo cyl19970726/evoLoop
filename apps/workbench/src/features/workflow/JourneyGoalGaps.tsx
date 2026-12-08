@@ -22,9 +22,8 @@ function HoldCard({ projectId, active }: { projectId: string; active: boolean })
   if (!summary || !sentence) return null;
   const opened = read.data?.items.filter(hold => hold.state === "held").map(hold => hold.openedAt).sort()[0];
   const from = opened && !Number.isNaN(Date.parse(opened)) ? shortWhen(opened) : null;
-  const who = summary.sessionIds.length ? `${summary.sessionIds.length} 个智能体停着` : "新的运行已暂停";
   return <div data-goal-blocker="" className={cn(card, "border-destructive/40 bg-danger-soft")}>
-    <h4 className={cn(title, "text-destructive")}>挡着的事：{who}</h4>
+    <h4 className={cn(title, "text-destructive")}>挡着的事：模型服务停了，新的运行都起不来</h4>
     <p className="m-0 text-foreground">{sentence}。{from && <>从 <time dateTime={opened}>{from}</time> 起暂停，放行之前不会有新的运行。</>}</p>
     <a className={cn(link, "w-fit font-medium text-destructive")} href={holdTarget(projectId, summary)}>去处理</a>
   </div>;
