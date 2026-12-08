@@ -1,5 +1,5 @@
 import { Component, Suspense, useEffect, useMemo, useRef, useState, useLayoutEffect, type ReactNode } from "react";
-import type { Operation } from "@evoloop/contracts";
+import { GIB, type Operation } from "@evoloop/contracts";
 import { ApiError, api, errorText, type Session } from "../shared/api";
 import { describeFailure } from "../shared/errorPresentation";
 import { authMode, onUnauthorized, scopedPrincipal, signIn, signOut } from "../shared/identity";
@@ -224,6 +224,8 @@ export function App() {
   const drain = drainNotice(drainRead.data, iso => new Date(iso).toLocaleString("zh-CN"));
   const projectTitle = projectRead.data?.title ?? "";
   const holdsRead = useProviderHolds(projectId ?? "", projectReady);
+  const diskRead = useProjectQuery(projectId ?? "", ["host-disk-space"], () => client.hostDiskSpace(projectId!),
+    { enabled: projectReady, refetchInterval: 30_000, retry: false });
   const presentShared = usePresentSections(projectId ?? "", token, projectReady);
   const knowledgeConfigured = useKnowledgeConfigured(projectId ?? "", projectReady);
   const presentSections = useMemo(() => knowledgeConfigured ? new Set([...presentShared, "knowledge" as const]) : presentShared, [presentShared, knowledgeConfigured]);
@@ -306,7 +308,12 @@ export function App() {
   // The page lists the operation ID with the receipt's other identifiers, and hands over the object it found.
   const operationItems: OperationItem[] = projectReceipts.map(receipt => ({ receipt,
     check: origin => <Suspense fallback={null}><OperationCheck receipt={receipt} token={token} identifiers={false} onConfirmed={result => confirmReceipt(receipt, result, origin)} /></Suspense> }));
+  const disk = diskRead.data;
   const notices: ShellNoticeItem[] = [
+    ...disk && disk.availableBytes !== null && disk.availableBytes < disk.minimumBytes ? [{
+      key: "host-disk-space", tone: "error" as const,
+      text: `磁盘空间不足，剩余 ${(disk.availableBytes / GIB).toFixed(2)} GiB。请清理已合并的干净工作树，或请发布维护者清理过期发布目录。`,
+    }] : [],
     ...route.section !== "operations" && projectReceipts.length > 0 ? [{ key: "receipts", tone: "error" as const, text: `${projectReceipts.length} 项操作结果尚未确认，提交已暂缓。`, link: { href: href(projectId, "operations"), label: "按原操作 ID 核对" } }] : [],
     ...!receiptStorageAvailable ? [{ key: "storage", tone: "error" as const, text: "浏览器未能暂存操作回执。请保留原操作 ID，并在“结果未知的操作”中查询。" }] : [],
     ...operationNotice ? [{ key: "operation", tone: "info" as const, text: operationNotice, detail: operationDetail, ...operationLink ? { link: operationLink } : {},

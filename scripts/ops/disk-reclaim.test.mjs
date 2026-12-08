@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -526,4 +526,33 @@ test("D7. builtInProtection reads the markers only: receipts or a database for t
   assert.match(builtInProtection(has(["postgres/PG_VERSION"])).join("|"), /正式实例目录/);
   assert.match(builtInProtection(has(["runtime/cloudflared.stderr.log"])).join("|"), /隧道配置目录/);
   assert.equal(builtInProtection(has(["bootstrap-receipt.json", "runtime/cloudflared.pid"])).length, 2);
+});
+
+test("worktrees-only verifies the live main, preserves dirty and unmerged worktrees and leaves everything else alone", async t => {
+  const w = world();
+  t.after(() => rmSync(w.root, { recursive: true, force: true }));
+  const clean = w.worktree("clean"), dirty = w.worktree("dirty"), unmerged = w.worktree("unmerged", { merged: false });
+  const squashed = w.worktree("squashed", { merged: false });
+  w.git(w.main, "merge", "--squash", "squashed");
+  w.git(w.main, "commit", "-qm", "squash feature");
+  w.git(w.main, "push", "-q", "origin", "main");
+  const squashHead = w.git(squashed, "rev-parse", "HEAD").trim();
+  const mergeOid = w.git(w.main, "rev-parse", "HEAD").trim();
+  writeFileSync(join(dirty, "a.txt"), "未提交内容\n");
+  const scoped = {
+    prFor: prs({ clean: merged(1), dirty: merged(2), unmerged: merged(3),
+      squashed: { ...merged(4), baseRefName: "main", headRefOid: squashHead, mergeCommit: { oid: mergeOid } } }),
+    pgProcesses: () => assert.fail("test databases are outside scope"),
+    findDeps: () => assert.fail("dependency-only cleanup is outside scope"),
+  };
+  const plan = await run(w, scoped, { worktreesOnly: true });
+  assert.deepEqual(plan.reclaimed.map(entry => entry.path).sort(), [clean, squashed].sort());
+  assert.ok(existsSync(clean), "the plan changes nothing");
+  const report = await run(w, scoped, { worktreesOnly: true, execute: true });
+  assert.deepEqual(report.reclaimed.map(entry => entry.path).sort(), [clean, squashed].sort());
+  assert.match(reasonsFor(report, dirty), /有未提交内容/);
+  assert.match(reasonsFor(report, unmerged), /无法确认工作树对应的提交已合入远端主干/);
+  assert.ok(existsSync(dirty) && existsSync(unmerged));
+  assert.ok(!existsSync(clean) && !existsSync(squashed));
+  assert.match(w.git(w.main, "branch", "--list", "clean", "squashed"), /clean[\s\S]*squashed/);
 });

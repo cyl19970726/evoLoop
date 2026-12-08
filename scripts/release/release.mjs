@@ -6,10 +6,13 @@ import { carryAssets, DEFAULT_KEEP, DEFAULT_KEEP_DAYS } from "./carry-assets.mjs
 import { checkSkillSync, skippedWorkspaces, syncSkills, verifySkills } from "./sync-skills.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, stat, symlink, readlink, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, rmdir, stat, symlink, readlink, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { availableDiskBytes, requireDiskSpace } from "../lib/disk-space.mjs";
+import { makeAdapters } from "../ops/disk-reclaim.mjs";
+import { pruneReleases, retainedReleaseCount, validReleaseId } from "./release-retention.mjs";
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const STEPS = ["prepare", "build", "test", "preflight", "wait-idle", "stop", "backup", "migrate", "switch", "repoint-cli", "start", "post-check"];
@@ -26,6 +29,9 @@ const fromRepo = path => resolve(path).startsWith(repoRoot + sep) || resolve(pat
 export function loadConfig(text, path) {
   if (!isAbsolute(path) || fromRepo(path)) throw new Error("Release config must be an absolute path outside the repository");
   const config = JSON.parse(text);
+  retainedReleaseCount(config);
+  if (config.protectedPaths !== undefined && (!Array.isArray(config.protectedPaths)
+    || !config.protectedPaths.every(path => typeof path === "string" && isAbsolute(path)))) throw new Error("config.protectedPaths must list absolute paths");
   for (const key of ["releaseRoot", "currentLink", "stateDir"]) {
     if (!config[key] || !isAbsolute(config[key])) throw new Error(`config.${key} must be an absolute path`);
     if (fromRepo(config[key])) throw new Error(`config.${key} must be outside the repository`);
@@ -216,15 +222,38 @@ async function drainForRollback({ config, cwd, env, runner, log }) {
   }
 }
 
-export async function run({ config, id, ref = "HEAD", execute = false, from = null, only = null, allowNoPrevious = false, allowOffMain = false, acknowledgeManualRecovery = false,
-  env: processEnv = process.env, log = console.log, runner = exec, readManifest = path => readFile(path, "utf8"), fetchVersion = undefined, sleep = undefined, now = () => new Date() }) {
+// One owner at a time for release state, the current link, and the rollback directory.
+async function withReleaseLock(config, operation) {
+  await mkdir(config.stateDir, { recursive: true });
+  const lock = join(config.stateDir, ".release.lock");
+  try { await mkdir(lock); }
+  catch (error) {
+    if (error.code === "EEXIST") throw new Error("Release or rollback already in progress. Check the release lock in stateDir.");
+    throw error;
+  }
+  try { return await operation(); }
+  finally { await rmdir(lock); }
+}
+
+export async function run(options) {
+  const { config, id, execute = false, env = process.env } = options;
+  if (!validReleaseId(id)) throw new Error("Invalid release ID");
+  if (!execute) return runRelease(options);
+  checkDatabaseTarget(config, env);
+  retainedReleaseCount(config);
+  requireDiskSpace("发布", availableDiskBytes(config.releaseRoot), env.EVOLOOP_MIN_FREE_GIB);
+  return withReleaseLock(config, () => runRelease(options));
+}
+
+async function runRelease({ config, id, ref = "HEAD", execute = false, from = null, only = null, allowNoPrevious = false, allowOffMain = false, acknowledgeManualRecovery = false,
+  env: processEnv = process.env, log = console.log, runner = exec, readManifest = path => readFile(path, "utf8"), fetchVersion = undefined, sleep = undefined, now = () => new Date(), listWorkingDirectories = () => makeAdapters(config).cwds().map(process => process.cwd) }) {
   const steps = selectSteps({ from, only });
   const releaseDir = join(config.releaseRoot, id);
   const sourceDir = config.sourceSubdir ? join(releaseDir, config.sourceSubdir) : releaseDir;
   const prior = await readState(config, id);
   // A resumed run keeps the original `previous`: the link may already point at this release. Always absolute.
   const previous = prior ? prior.previous : await currentTarget(config.currentLink);
-  const state = prior ?? { id, ref, previous, releaseDir, startedAt: new Date().toISOString(), steps: [], backupAttempts: 0 };
+  const state = prior ?? { id, ref, previous, releaseDir, sourceDir, startedAt: new Date().toISOString(), steps: [], backupAttempts: 0 };
   state.releaseDir ??= releaseDir;
   // Each backup attempt gets its own target: a retry after a failed or undone attempt must not trip over the earlier directory.
   const attempt = (state.backupAttempts ?? 0) + 1;
@@ -234,7 +263,6 @@ export async function run({ config, id, ref = "HEAD", execute = false, from = nu
   const first = STEPS.indexOf(steps[0]);
   const reachesDisruptive = steps.some(step => STEPS.indexOf(step) >= FIRST_DISRUPTIVE);
   if (execute) {
-    checkDatabaseTarget(config, processEnv);
     if (state.recovery?.result === "failed" && !acknowledgeManualRecovery) throw new Error(`The automatic restore of the old service failed earlier (${state.recovery.error}). Restore it by hand, then run again with --acknowledge-manual-recovery --from ${RESUME_AFTER_RECOVERY}.`);
     // Resuming at a step requires every earlier step to have succeeded (and not been undone) for this same release.
     const missing = STEPS.slice(0, first).filter(step => !done.has(step));
@@ -245,7 +273,6 @@ export async function run({ config, id, ref = "HEAD", execute = false, from = nu
     if (reachesDisruptive && !previous && !allowNoPrevious) throw new Error("No current release link exists, so there is nothing to restore after a failure. Pass --allow-no-previous for a first release.");
     if (reachesDisruptive && previous && !(await exists(previous))) throw new Error(`The previous release directory ${previous} no longer exists, so a failed release could not be restored.`);
     if (steps.includes("test") && !config.skipTests) testDatabaseEnv(processEnv);
-    await mkdir(config.stateDir, { recursive: true });
   }
   state.resumedAt = prior ? new Date().toISOString() : undefined;
   const save = () => execute ? writeFile(stateFileFor(config, id), JSON.stringify(state, null, 2)) : Promise.resolve();
@@ -273,7 +300,16 @@ export async function run({ config, id, ref = "HEAD", execute = false, from = nu
     try {
       if (step === "prepare") {
         await mkdir(config.releaseRoot, { recursive: true });
-        if (await exists(sourceDir)) {
+        let created = false;
+        try { await mkdir(releaseDir); created = true; }
+        catch (error) { if (error.code !== "EEXIST") throw error; }
+        if (created) {
+          const identity = await lstat(releaseDir, { bigint: true });
+          state.releaseDirectoryIdentity = `${identity.dev}:${identity.ino}`;
+          state.sourceDir = sourceDir;
+          await save();
+        }
+        if (!(created && sourceDir === releaseDir) && await exists(sourceDir)) {
           // A rerun without --from: reuse the working tree only when it is exactly the commit asked for.
           const have = String(await runner(["git", "-C", sourceDir, "rev-parse", "HEAD"], { cwd: repoRoot, env, capture: true })).trim();
           const want = String(await runner(["git", "-C", repoRoot, "rev-parse", `${ref}^{commit}`], { cwd: repoRoot, env, capture: true })).trim();
@@ -380,6 +416,15 @@ export async function run({ config, id, ref = "HEAD", execute = false, from = nu
     delete state.failedAt; delete state.recovery; acceptance.postCheck = "passed"; delete acceptance.dataMayBeChanged;
   }
   state.endedAt = new Date().toISOString(); await save();
+  if (execute && steps.includes("post-check") && STEPS.every(step => state.steps.some(entry => entry.step === step && ["ok", "skipped"].includes(entry.result)))) {
+    try {
+      acceptance.retention = await pruneReleases({ config, state, runner, env, repoRoot, currentTarget, listWorkingDirectories, log });
+    } catch (error) {
+      acceptance.retention = { error: error.message };
+      log(`WARN release retention could not complete: ${error.message}`);
+    }
+    await save();
+  }
   return state;
 }
 
@@ -412,7 +457,12 @@ async function recoverOldService({ config, state, execute, env, log, runner, swi
 // Rollback restores CODE only: stop, point the link at the previous release, start, check.
 // Data written under the new schema is never undone here; restore the backup into a new empty
 // database as described in docs/architecture/deployment.md.
-export async function rollback({ config, id, execute = false, log = console.log, runner = exec }) {
+export async function rollback(options) {
+  if (!validReleaseId(options.id)) throw new Error("Invalid release ID");
+  return options.execute ? withReleaseLock(options.config, () => rollbackRelease(options)) : rollbackRelease(options);
+}
+
+async function rollbackRelease({ config, id, execute = false, log = console.log, runner = exec }) {
   const state = await readState(config, id);
   if (!state) throw new Error(`No release record for ${id}`);
   if (!state.previous) throw new Error("No previous release recorded (first release); there is no code to roll back to");
@@ -463,7 +513,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   } });
   const command = positionals[0] ?? "plan";
   const path = values.config ?? process.env.EVOLOOP_RELEASE_CONFIG;
-  if (!["plan", "run", "rollback"].includes(command) || !path || !values.id || !/^[A-Za-z0-9._-]+$/.test(values.id)) {
+  if (!["plan", "run", "rollback"].includes(command) || !path || !validReleaseId(values.id)) {
     console.error("usage: release.mjs [plan|run|rollback] --id RELEASE_ID [--ref GIT_REF] [--from STEP] [--only A,B] [--allow-no-previous] [--allow-off-main] [--acknowledge-manual-recovery] [--execute]\nconfig: --config PATH or EVOLOOP_RELEASE_CONFIG (outside the repository)");
     process.exit(2);
   }
