@@ -15,8 +15,8 @@ import { briefHref, useBriefShelf } from "./briefReads";
 import { goalDigest, reportText, type DailyWork } from "./dailyReport";
 import { readDailyGoals, readDailyWork, readDiscussionQuestion, readOpinion, readReportTaskFacts } from "./dailyReportReads";
 import { dayKeyOf, decisionRequestAnchor } from "./todayPresentation";
-import { inLastDay, returnedObservations, todayActor, todayMilestone, todayWorkGroups } from "./todayWork";
-import { AdvanceSection, LastDaySection, MilestoneSection, useReportNow } from "./TodayWorkReport";
+import { inLastDay, lastDayFacts, returnedObservations, todayActor, todayMilestone, todayWorkGroups } from "./todayWork";
+import { AdvanceSection, LastDaySection, MilestoneSection, SummaryTiles, useReportNow } from "./TodayWorkReport";
 import { StalledList, WaitingList } from "./WaitingList";
 import { OrganisationLine } from "./OverviewTop";
 import { longestStall, organisationParts, organisationText, stalledTasks } from "./overviewFirstScreen";
@@ -135,6 +135,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const decisionLoading = decisions.isPending || work.isPending || prompts.some(prompt => prompt.isPending) || questions.some(question => question.isPending);
   const decisionSummary = decisionLoading ? "正在核对要你决定的事" : decisionIncomplete ? (cards.length ? `已确认 ${cards.length} 件事要你决定` : "今天要你决定的事暂未核对完整")
     : cards.length ? `今天有 ${cards.length} 件事要你决定` : "今天没有要你决定的事";
+  const lastDay = lastDayFacts(observable, rows, later, reportMilestones, now);
   const tasksPending = work.isPending || details.isPending && needed.length > 0;
   const tasksComplete = complete && !tasksPending && needed.every(item => details.data?.get(item.taskId)?.origin !== undefined || item.taskState !== "todo");
   const workSummary = tasksPending ? "正在核对今天的任务" : tasksComplete ? `今天要推进 ${advance.length} 项任务` : `已确认 ${advance.length} 项今天要推进的任务`;
@@ -144,6 +145,8 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     <p data-today-block="summary" className="m-0 text-figure font-semibold leading-(--leading-body) text-foreground compact:text-heading [overflow-wrap:anywhere]">
       {!decisionLoading && !decisionIncomplete && !cards.length ? "今天 0 件待决定" : decisionSummary}，{workSummary}，{goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline}，{milestoneSummary}。
     </p>
+    <SummaryTiles projectId={projectId} decisions={decisionLoading || decisionIncomplete ? null : cards.length} rows={advance} lastDay={lastDay}
+      deadline={goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline} milestones={goalMilestones} pending={tasksPending} />
     <section aria-labelledby="today-decisions" data-today-block="decisions" className="flex min-w-0 flex-col gap-2">
       <h2 id="today-decisions" className={heading}>要你决定</h2>
       {cards.map(card => <article key={card.id} data-daily-decision={card.id}
@@ -158,7 +161,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
       </p>}
     </section>
     <AdvanceSection context={reportContext} rows={advance} later={later} complete={tasksComplete} pending={tasksPending} />
-    <LastDaySection context={reportContext} items={observable} open={rows} later={later} milestones={reportMilestones} complete={complete} milestoneComplete={!!milestones.data && !milestones.isError} />
+    <LastDaySection context={reportContext} lastDay={lastDay} complete={complete} milestoneComplete={!!milestones.data && !milestones.isError} />
     <MilestoneSection projectId={projectId} milestones={reportMilestones} loading={milestones.isPending} failed={milestones.isError} />
     <div className="flex flex-col gap-2">
       <nav aria-label="今天的其他入口" className={cn(muted, "flex flex-wrap items-center gap-x-3 gap-y-1")}>

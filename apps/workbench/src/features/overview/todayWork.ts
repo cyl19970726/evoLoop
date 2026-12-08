@@ -75,6 +75,27 @@ export function todayWorkGroups(work: readonly DailyWork[], today: string, now: 
   return { advance, later };
 }
 
+export type AdvanceGroup = "rework" | "running" | "acceptance" | "assignment" | "unassigned" | "other";
+export const advanceGroupLabels: Readonly<Record<AdvanceGroup, string>> = {
+  rework: "被打回，等重交", running: "正在做", acceptance: "交了，等验收", assignment: "派了，等接手", unassigned: "还没人接", other: "今天该动的其他任务",
+};
+const advanceOrder: readonly AdvanceGroup[] = ["rework", "running", "acceptance", "assignment", "unassigned", "other"];
+
+/** Whose hands today's Task is in, as the reader would group them. */
+export function advanceGroup(item: LeaderWorkTask): AdvanceGroup {
+  if (item.phase === "rework") return "rework";
+  if (item.phase === "running" || item.phase === "awaiting_delivery") return "running";
+  if (item.phase === "awaiting_acceptance") return "acceptance";
+  if (item.phase === "awaiting_assignment" || item.phase === "unassigned" && item.sessionLine) return "assignment";
+  return item.phase === "unassigned" ? "unassigned" : "other";
+}
+
+export function groupAdvance(rows: readonly DailyWork[]) {
+  const groups = new Map<AdvanceGroup, DailyWork[]>();
+  for (const row of rows) { const key = advanceGroup(row.item); groups.set(key, [...groups.get(key) ?? [], row]); }
+  return advanceOrder.flatMap(group => groups.has(group) ? [{ group, rows: groups.get(group)! }] : []);
+}
+
 export function returnedObservations(task: LeaderWorkTask) {
   const timing = task.timing;
   const intervals = timing?.rounds.flatMap(round => round.intervals) ?? [];
@@ -117,3 +138,25 @@ export function todayMilestone(stage: StageProjectionStage, rows: readonly Daily
     ? [[row.wait.id, row.wait] as const] : [])).values()] : [];
   return { stage, status, gap, awaitingReview, successors };
 }
+
+/** What happened in the rolling day, read once for the opening figures and for the section itself. */
+export function lastDayFacts(items: readonly LeaderWorkTask[], open: readonly DailyWork[], later: readonly DailyWork[],
+  milestones: readonly ReturnType<typeof todayMilestone>[], now: number) {
+  const completed = items.flatMap(item => { const event = completedInLastDay(item, now); return event ? [{ item, ...event }] : []; })
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const returned = items.flatMap(item => {
+    const events = returnedObservations(item).filter(event => inLastDay(event.at, now));
+    return events.length ? [{ item, events }] : [];
+  }).sort((a, b) => Date.parse(b.events[0]!.at) - Date.parse(a.events[0]!.at));
+  const overdue = milestones.filter(row => row.stage.status === "overdue_awaiting_review" && !row.stage.latestReview);
+  const deferred = new Set(later.map(({ item }) => item.taskId));
+  const stalled = open.flatMap(work => {
+    const { item, verified } = work;
+    const followed = item.reader?.kind === "followed" && item.reader.nextTask.state !== "open";
+    const since = verified && !followed && !deferred.has(item.taskId) ? stalledSince(item, now) : null;
+    return since === null ? [] : [{ work, since }];
+  }).sort((a, b) => a.since - b.since);
+  const proposed = items.filter(item => inLastDay(item.timing?.createdAt ?? item.dates?.createdAt, now));
+  return { completed, returned, overdue, stalled, proposed };
+}
+export type LastDayFacts = ReturnType<typeof lastDayFacts>;

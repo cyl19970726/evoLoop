@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { DailyWork } from "../src/features/overview/dailyReport.ts";
 import type { ReportTaskFacts } from "../src/features/overview/dailyReportReads.ts";
-import { completedInLastDay, firstReportSentence, inLastDay, originKind, returnedObservations, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
+import { advanceGroup, completedInLastDay, firstReportSentence, groupAdvance, inLastDay, originKind, returnedObservations, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
 
 const now = Date.parse("2026-12-08T00:01:00+08:00");
 const hour = 3_600_000;
@@ -65,4 +65,12 @@ test("a task's origin is a schedule, the reader's own request, or what a session
   assert.equal(originKind(facts("requirements 值守时发布失败，使用者授权登记。", { author: "requirements" }), "owner"), "session");
   assert.equal(originKind(facts("使用者要求每天复盘。", { origin: { scheduleId: "s" } } as Partial<ReportTaskFacts>), "owner"), "schedule");
   assert.equal(originKind(facts("", { timing: { executeAtUtc: iso(now) } } as Partial<ReportTaskFacts>), "owner"), "schedule");
+});
+
+test("today's tasks are grouped by whose hands they are in, returned work first", () => {
+  const work = (taskId: string, phase: string, sessionLine?: object) => ({ item: { taskId, phase, sessionLine } }) as unknown as DailyWork;
+  assert.equal(advanceGroup(work("q", "unassigned", { sessionId: "s", state: "queued" }).item), "assignment");
+  assert.deepEqual(groupAdvance([work("a", "unassigned"), work("b", "awaiting_acceptance"), work("c", "rework"), work("d", "unassigned"), work("e", "ready")])
+    .map(({ group, rows }) => [group, rows.map(row => row.item.taskId)]),
+  [["rework", ["c"]], ["acceptance", ["b"]], ["unassigned", ["a", "d"]], ["other", ["e"]]]);
 });

@@ -172,7 +172,13 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.match(await decision.innerText(), /流程改进由现有开发负责/);
     assert.match(await decision.getByRole("link", { name: "打开任务" }).getAttribute("href") ?? "", new RegExp(`/tasks/${opinionTask.id}$`));
     assert.deepEqual(await report.locator(":scope > [data-today-block]").evaluateAll(blocks => blocks.map(block => block.getAttribute("data-today-block"))),
-      ["summary", "decisions", "advance", "last-day", "milestones"]);
+      ["summary", "figures", "decisions", "advance", "last-day", "milestones"]);
+    const figures = report.locator("[data-today-block=figures]");
+    assert.equal(await figures.locator("[data-today-figure]").count(), 4);
+    assert.match(await figures.locator("[data-today-figure=decisions]").innerText(), /要你决定\s*1\s*件/);
+    assert.match(await figures.locator("[data-today-figure=milestones]").innerText(), /个里程碑：\d+ 已达成 · \d+ 等回看 · \d+ 在做/);
+    assert.ok(await report.locator("[data-daily-group] [data-daily-task]").count() > 0, "today's tasks are grouped by whose hands they are in");
+    assert.equal(await report.locator("[data-today-block=milestones] [data-daily-progress]").count(), await report.locator("[data-daily-milestone]").count());
     const summary = report.locator("[data-today-block=summary]");
     await report.getByText(/今天要推进 8 项任务/).waitFor();
     assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 8 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等回看、1 个在做/);
