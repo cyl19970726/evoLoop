@@ -45,7 +45,7 @@ async function fixture(t: test.TestContext) {
   const createTask = async (extra: Record<string, unknown> = {}) => {
     const taskId = randomUUID();
     await applied(reviewer, { type: "task.create", taskId, title: "Convention sample", content: "# Sample", acceptance: "Consumer uses it",
-      owner, consumer: consumer.actorId, useRequired: true, acceptanceMode: "independent_agent", ...extra });
+      owner, consumer: consumer.actorId, ...extra });
     return taskId;
   };
   const deliver = async (taskId: string) => {
@@ -306,15 +306,12 @@ test("review 3: a direct-acceptance Task is refused as such before any Delivery 
     (error: { code: string }) => error.code === "ACCEPTANCE_NAMED_AGENT");
 });
 
-test("review 5: direct acceptance needs the independent_agent mode, on create and on update", async t => {
+test("review 5: naming direct acceptance on a Task that had no mode stores the independent_agent mode with it", async t => {
   const f = await fixture(t);
   const owner = fixtureRoleId("convention-owner");
-  const created = await f.issue(f.reviewer, { type: "task.create", taskId: randomUUID(), title: "x", content: "# x", acceptance: "y", owner,
-    consumer: f.consumer.actorId, useRequired: true, acceptanceTarget: "named_agent", acceptanceMode: "human_required" });
-  assert.equal(created.status, "rejected", JSON.stringify(created));
-  // An existing Task with no mode cannot be switched to direct acceptance.
+  // The mode is no longer an input, so a target and a mode cannot disagree: an existing Task with no mode gets the target's mode.
   const legacy = randomUUID();
-  await f.applied(f.reviewer, { type: "task.create", taskId: legacy, title: "Legacy", content: "# l", acceptance: "y", owner, consumer: f.consumer.actorId, useRequired: true, acceptanceMode: "independent_agent" });
+  await f.applied(f.reviewer, { type: "task.create", taskId: legacy, title: "Legacy", content: "# l", acceptance: "y", owner, consumer: f.consumer.actorId });
   // Data from before acceptance modes existed has none; the service no longer creates such a Task, so the fixture writes it past the history guard.
   await f.pool.query("ALTER TABLE task_proposal DISABLE TRIGGER USER");
   try { await f.pool.query("UPDATE task_proposal SET acceptance_mode=NULL,use_required=false WHERE project_id=$1 AND task_id=$2", [f.projectId, legacy]); }
@@ -322,7 +319,9 @@ test("review 5: direct acceptance needs the independent_agent mode, on create an
   const version = (await f.workflow.getTask(f.reviewer, f.projectId, legacy)).task.version;
   const update = await f.issue(f.reviewer, { type: "task.update", taskId: legacy, expectedVersion: version, title: "Legacy", content: "# l", acceptance: "y", owner,
     consumer: f.consumer.actorId, acceptanceTarget: "named_agent", reason: "direct" });
-  assert.equal(update.status, "rejected", JSON.stringify(update)); assert.match(JSON.stringify(update), /independent_agent/);
+  assert.equal(update.status, "applied", JSON.stringify(update));
+  const stored = (await f.workflow.getTask(f.reviewer, f.projectId, legacy)).proposal!;
+  assert.equal(stored.acceptanceMode, "independent_agent"); assert.equal(stored.acceptanceTarget, "named_agent"); assert.equal(stored.useRequired, true);
 });
 
 test("review 2: once the declared consumer has signed used or failed, the responsible and next step return to the ordinary rule", async t => {
@@ -419,22 +418,21 @@ test("item 2: who marked the precondition, on what evidence and when is read bac
   assert.equal((await readLeaderWorkTask(f.pool, f.projectId, taskId))!.acceptanceConvention!.preconditionMark, null, "the mark belongs to the delivery it was made for");
 });
 
-test("item 4: omitting acceptanceMode at creation means independent_agent; only an explicitly different mode is refused, with its code", async t => {
+test("item 4: the stored mode follows acceptanceTarget at creation; decision on an ordinary Task is refused, with its code", async t => {
   const f = await fixture(t);
   const owner = fixtureRoleId("convention-owner");
-  const base = { type: "task.create", title: "Direct acceptance", content: "# d", acceptance: "y", owner, consumer: f.consumer.actorId, useRequired: true, acceptanceTarget: "named_agent" };
+  const base = { type: "task.create", title: "Direct acceptance", content: "# d", acceptance: "y", owner, consumer: f.consumer.actorId, acceptanceTarget: "named_agent" };
   const omitted = await f.issue(f.reviewer, { ...base, taskId: randomUUID() });
   assert.equal(omitted.status, "applied", JSON.stringify(omitted));
   const taskId = (omitted as { entityId: string }).entityId;
   assert.equal((await f.workflow.getTask(f.reviewer, f.projectId, taskId)).proposal!.acceptanceMode, "independent_agent", "the default is what was stored");
-  const explicit = await f.issue(f.reviewer, { ...base, taskId: randomUUID(), acceptanceMode: "independent_agent" });
-  assert.equal(explicit.status, "applied", JSON.stringify(explicit));
-  const refused = await f.issue(f.reviewer, { ...base, taskId: randomUUID(), acceptanceMode: "human_required" });
+  // decision is only for a cognition Role's research Task; an ordinary Task still needs its delivery used.
+  const refused = await f.issue(f.reviewer, { ...base, taskId: randomUUID(), acceptanceTarget: "decision" });
   assert.equal(refused.status, "rejected"); assert.equal((refused as { code: string }).code, "ACCEPTANCE_POLICY");
-  assert.match(JSON.stringify(refused), /acceptance target and mode disagree/);
-  // A human target with the mode omitted disagrees with the default and says so (it is not silently accepted).
-  const humanOmitted = await f.issue(f.reviewer, { ...base, taskId: randomUUID(), acceptanceTarget: "human" });
-  assert.equal(humanOmitted.status, "rejected"); assert.equal((humanOmitted as { code: string }).code, "ACCEPTANCE_POLICY");
+  // A human target stores the human_required mode: the two are one field and cannot disagree.
+  const human = await f.issue(f.reviewer, { ...base, taskId: randomUUID(), acceptanceTarget: "human" });
+  assert.equal(human.status, "applied", JSON.stringify(human));
+  assert.equal((await f.workflow.getTask(f.reviewer, f.projectId, (human as { entityId: string }).entityId)).proposal!.acceptanceMode, "human_required");
 });
 
 test("item 6: a delivery whose precondition was never marked but whose declared consumer already signed used: no waiting line, not on the owed list, facts unchanged", async t => {

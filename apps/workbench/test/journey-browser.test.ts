@@ -310,7 +310,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   assert.match(page.url(), new RegExp(`/tasks/${taskId}$`));
   assert.deepEqual(sent, {
     type: "task.create", affectsInterface: false, title: "把验收清单接进日程", kind: null, content: "试用团队每天要手动核对。\n\n期望结果\n日程每天生成核对任务",
-    acceptance: "另一位智能体按清单核对三天记录", owner: roleId, acceptanceMode: "independent_agent", completionBoundary: "delivered", useRequired: true, consumer: "trial-user",
+    acceptance: "另一位智能体按清单核对三天记录", owner: roleId, completionBoundary: "delivered", consumer: "trial-user",
     stageId: stageActive, documentIds: [documentId], timing: { executeAtUtc: "2026-11-12T01:30:00.000Z", timezone: "Asia/Taipei", repeat: "daily" },
     evidence: "试用反馈汇总第 3 条", stopCondition: "试用团队不再需要提醒",
   });

@@ -89,13 +89,13 @@ test("a member chosen by name sends the request body the typed identity sent, fi
     links: [{ documentId: "d1" }], basis: null, proposal: { acceptanceMode: "human_required", consumer: null } } as unknown as Parameters<typeof acceptanceResponsibilityCommand>[0];
   assert.deepEqual(acceptanceResponsibilityCommand(detail, { taskVersion: 3 }, { acceptanceMode: "human_required", consumer: chosen!.value, reason: "本人验收" }), {
     taskId: "t", expectedVersion: 3, type: "task.update", title: "巡检", content: "按清单", acceptance: "留报告", owner: "role-1", kind: null,
-    documentIds: ["d1"], acceptanceMode: "human_required", useRequired: true, consumer: "zhang-reviewer", reason: "本人验收" });
+    documentIds: ["d1"], consumer: "zhang-reviewer", reason: "本人验收" });
   assert.deepEqual(scheduleTemplate({ title: "巡检", content: "", acceptance: "a", owner: "r", acceptanceMode: "human_required", consumer: chosen!.value }),
     { title: "巡检", content: "", acceptance: "a", owner: "r", acceptanceMode: "human_required", consumer: "zhang-reviewer" });
   const draft = { ...emptyTaskDraft("Asia/Shanghai"), interfaceChoice: "no" as const, title: "整理验收清单", why: "旧清单过时", outcome: "新清单", acceptance: "本人用过", owner: "role-1",
     acceptanceMode: "human_required" as const, consumer: chosen!.value };
   assert.deepEqual(taskCreateCommand(draft, "task-1"), { type: "task.create", taskId: "task-1", affectsInterface: false, title: "整理验收清单", kind: null,
-    content: "旧清单过时\n\n期望结果\n新清单", acceptance: "本人用过", owner: "role-1", acceptanceMode: "human_required", completionBoundary: "delivered", useRequired: true,
+    content: "旧清单过时\n\n期望结果\n新清单", acceptance: "本人用过", owner: "role-1", acceptanceTarget: "human", completionBoundary: "delivered",
     consumer: "zhang-reviewer" });
   // Nothing chosen for an optional identity: the field is left out, as when nothing was typed.
   assert.equal("consumer" in taskCreateCommand({ ...draft, acceptanceMode: "independent_agent", consumer: "" }, "task-1"), false);

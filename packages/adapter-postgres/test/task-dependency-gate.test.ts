@@ -81,7 +81,7 @@ test("queue claim reaches the same current-acceptance dependency gate as static 
     await apply({ type: "task.create", projectId, operationId: randomUUID(), taskId,
       title: taskId === prerequisiteTaskId ? "Accepted prerequisite" : "Dependent work",
       content: "# Fixed work", acceptance: "Consumer uses the fixed result", owner: roleId,
-      acceptanceMode: "independent_agent", consumer: consumer.actorId, useRequired: true });
+      consumer: consumer.actorId });
     await apply({ type: "task.start", projectId, operationId: randomUUID(), taskId, expectedVersion: 1,
       reason: "Seal fixed input" });
   }

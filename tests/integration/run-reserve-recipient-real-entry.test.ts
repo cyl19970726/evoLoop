@@ -76,7 +76,7 @@ async function setup(t: import("node:test").TestContext, cliActorId: string | nu
   const newTask = async (title: string, independent: boolean) => {
     const taskId = randomUUID();
     await run({ type: "task.create", projectId, operationId: randomUUID(), taskId, title, content: `# ${title}`, acceptance: "Result", owner: roleId, completionBoundary: "delivered",
-      ...(independent ? { acceptanceMode: "independent_agent", consumer: "verifier", useRequired: true } : {}) } as never);
+      ...(independent ? { consumer: "verifier" } : {}) } as never);
     return taskId;
   };
   const version = async (taskId: string) => (await uow.read(projectId, reader => reader.getTask(taskId)))!.version;

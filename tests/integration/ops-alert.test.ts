@@ -77,7 +77,7 @@ async function harness(t: { after: (fn: () => Promise<void>) => void }) {
   /** A Task that is ready and in nobody's line: work waiting. */
   const readyTask = async (title = "Ready work", owner = role) => { const taskId = randomUUID();
     const result = await workflow.execute(reviewer, { type: "task.create", projectId, operationId: randomUUID(), taskId, title, content: "# Work", acceptance: "Used", owner, consumer: "named-human",
-      useRequired: true, acceptanceMode: "human_required", acceptanceTarget: "human" } as never);
+      acceptanceTarget: "human" } as never);
     assert.equal(result.status, "applied", JSON.stringify(result)); return taskId; };
   /** An ordinary message Turn on a Session (not a Run): the message, and the processing record of the Turn it started at `startedAt`. */
   const messageTurn = async (startedAt: string, turnState: "completed" | "running" = "completed") => {

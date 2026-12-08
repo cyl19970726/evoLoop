@@ -44,14 +44,19 @@ export type { ResidentQueue, ResidentQueueEntry, QueueClaim, QueueAttempt } from
 export const idSchema = z.uuid();
 const text = z.string().trim().min(1).max(4000);
 const declaredConsumer = text.optional().describe("Exact-match declared consumer identifier. For an Agent, use the actual principal.actorId that will personally sign the observation; do not use a roleId, display name, or explanation. Put explanation in evidence or reason.");
-const consumerUseRequired = z.boolean().optional().describe("When true, also declare consumer. Task.close requires the latest observation by the declared consumer for the current Delivery to have result=used. Worker completion, a Delivery alone, or use by another actor does not satisfy this.");
-const acceptanceMode = z.enum(["independent_agent", "human_required"]).optional();
 export const completionBoundarySchema = z.enum(["delivered", "merged"]);
 const completionBoundary = completionBoundarySchema.optional();
 const acceptanceTargetValues = ["human", "leader", "business_session", "named_agent"] as const;
-const acceptanceTarget = z.enum(acceptanceTargetValues).optional();
-/** On update, null clears the declared target. */
-const acceptanceTargetUpdate = z.enum(acceptanceTargetValues).nullable().optional();
+/**
+ * Who accepts, written in one field. `human`: the named human consumer must use the result (stored as mode human_required). `leader`,
+ * `business_session`, `named_agent`, or nothing: an Agent other than the author uses it (stored as independent_agent). `decision`: a
+ * cognition research Task closed by its owner's decision, with no acceptance; it is stored as no mode and no target.
+ */
+const acceptanceTargetInput = ["human", "leader", "business_session", "named_agent", "decision"] as const;
+const acceptanceTargetText = "谁验收：human 指定真人本人使用（须写 consumer）；leader、business_session、named_agent 或不写是不同于作者的智能体使用；decision 只用于认知职责的研究任务，由负责者记录决定后关闭，不经验收";
+const acceptanceTarget = z.enum(acceptanceTargetInput).optional().describe(acceptanceTargetText);
+/** On update, null clears the declared target: like a create that names none, an Agent other than the author accepts. */
+const acceptanceTargetUpdate = z.enum(acceptanceTargetInput).nullable().optional().describe(acceptanceTargetText + "；null 清除声明的对象，等同新建时不写（不同于作者的智能体使用）；省略则不变");
 const acceptancePrecondition = acceptancePreconditionSchema.nullable().optional();
 const title = z.string().trim().min(1).max(240);
 const version = z.number().int().positive();
@@ -79,8 +84,8 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...common, type: z.literal("document.publish"), documentId: idSchema, expectedVersion: version, revisionId: idSchema, reason: text }),
   z.strictObject({ ...common, type: z.literal("document.archive"), documentId: idSchema, expectedVersion: version, reason: text }),
   z.strictObject({ ...common, type: z.literal("document.restore"), documentId: idSchema, expectedVersion: version, reason: text }),
-  z.strictObject({ ...common, type: z.literal("task.create"), taskId: idSchema, title, content: z.string().min(1).max(65536), acceptance: text, owner: text, kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"), method: taskMethodSchema.nullable().optional().describe("这一类事的方法 skill 名；没做过写 new"), domainId: idSchema.nullable().optional(), documentIds: z.array(idSchema).max(20).optional(), stageId: idSchema.nullable().optional().describe("归属的阶段；不属于任何阶段时省略或写 null，并写 noStageReason"), noStageReason: text.optional().describe("不属于任何阶段的原因；与 stageId 二选一"), consumer: declaredConsumer, useRequired: consumerUseRequired, acceptanceMode, acceptanceTarget, acceptancePurpose: z.enum(acceptancePurposes).optional(), acceptancePrecondition, completionBoundary, evidence: text.optional(), stopCondition: text.optional(), timing: taskTimingSchema.optional() }),
-  z.strictObject({ ...common, type: z.literal("task.update"), taskId: idSchema, expectedVersion: version, title, content: z.string().min(1).max(65536), acceptance: text, owner: text, kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"), method: taskMethodSchema.nullable().optional().describe("这一类事的方法 skill 名；没做过写 new"), domainId: idSchema.nullable().optional(), documentIds: z.array(idSchema).max(20).optional(), stageId: idSchema.nullable().optional(), consumer: declaredConsumer.nullable(), useRequired: consumerUseRequired, acceptanceMode, acceptanceTarget: acceptanceTargetUpdate, acceptancePurpose: z.enum(acceptancePurposes).nullable().optional(), acceptancePrecondition, evidence: text.optional(), stopCondition: text.optional(), reason: text, repeatScope: z.enum(["this", "this_and_future"]).optional(), expectedTimingVersion: z.number().int().positive().optional(),
+  z.strictObject({ ...common, type: z.literal("task.create"), taskId: idSchema, title, content: z.string().min(1).max(65536), acceptance: text, owner: text, kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"), method: taskMethodSchema.nullable().optional().describe("这一类事的方法 skill 名；没做过写 new"), domainId: idSchema.nullable().optional(), documentIds: z.array(idSchema).max(20).optional(), stageId: idSchema.nullable().optional().describe("归属的阶段；不属于任何阶段时省略或写 null，并写 noStageReason"), noStageReason: text.optional().describe("不属于任何阶段的原因；与 stageId 二选一"), consumer: declaredConsumer, acceptanceTarget, acceptancePurpose: z.enum(acceptancePurposes).optional(), acceptancePrecondition, completionBoundary, evidence: text.optional(), stopCondition: text.optional(), timing: taskTimingSchema.optional() }),
+  z.strictObject({ ...common, type: z.literal("task.update"), taskId: idSchema, expectedVersion: version, title, content: z.string().min(1).max(65536), acceptance: text, owner: text, kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"), method: taskMethodSchema.nullable().optional().describe("这一类事的方法 skill 名；没做过写 new"), domainId: idSchema.nullable().optional(), documentIds: z.array(idSchema).max(20).optional(), stageId: idSchema.nullable().optional(), consumer: declaredConsumer.nullable(), acceptanceTarget: acceptanceTargetUpdate, acceptancePurpose: z.enum(acceptancePurposes).nullable().optional(), acceptancePrecondition, evidence: text.optional(), stopCondition: text.optional(), reason: text, repeatScope: z.enum(["this", "this_and_future"]).optional(), expectedTimingVersion: z.number().int().positive().optional(),
     basis: z.array(z.strictObject({ documentId: idSchema, revisionId: idSchema })).max(19).optional(),
     retentions: z.array(z.strictObject({ documentId: idSchema, revisionId: idSchema,
       observedAdoptedRevisionId: idSchema, reason: text })).max(19).optional() }),

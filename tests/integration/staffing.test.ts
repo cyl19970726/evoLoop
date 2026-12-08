@@ -187,7 +187,7 @@ test("review proof follows the signing Session, governing closure and exact rewo
   const task = async () => {
     const taskId = randomUUID();
     const created = await apply({ type: "task.create", taskId, title: "Review", content: "验收样本。关闭后下一步：无", acceptance: "Review evidence",
-      owner, consumer: "qa", useRequired: true, acceptanceMode: "independent_agent", acceptanceTarget: "business_session" });
+      owner, consumer: "qa", acceptanceTarget: "business_session" });
     await apply({ type: "task.start", taskId, expectedVersion: created.version, reason: "fixture" });
     const { revision } = await workflow.getTask(lead, projectId, taskId);
     return { taskId, revisionId: revision.id, basis: revision.basisSetId, version: revision.version };

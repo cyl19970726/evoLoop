@@ -316,7 +316,7 @@ test("real wrapper, HTTP guard and PG facts admit fixed context and bounded cogn
   const observationLoopId=randomUUID(),observationTaskId=randomUUID();
   await issue({type:"task.create",taskId:observationTaskId,stageId,title:"Review independent feedback",
     content:"# Consumer feedback\n关闭后下一步：无",acceptance:"Read fixed observation",owner:cognitiveRole,kind:"research",
-    consumer:cognitiveRole,useRequired:false,evidence:"Independent observation",stopCondition:"One check"});
+    consumer:cognitiveRole,acceptanceTarget:"decision",evidence:"Independent observation",stopCondition:"One check"});
   await issue({type:"task.start",taskId:observationTaskId,expectedVersion:1,reason:"Fix observation review"});
   const observationCursor=(await pool.query(`SELECT created_at,event_id FROM outbox_event WHERE project_id=$1
     ORDER BY created_at DESC,event_id DESC LIMIT 1`,[projectId])).rows[0];
@@ -363,7 +363,7 @@ test("real wrapper, HTTP guard and PG facts admit fixed context and bounded cogn
   const observationRecoveryTaskId=randomUUID();
   await issue({type:"task.create",taskId:observationRecoveryTaskId,stageId,title:"Recover observed cognition",
     content:"# Read the fixed gap\n关闭后下一步：无",acceptance:"One bounded recovery",owner:cognitiveRole,kind:"research",
-    consumer:cognitiveRole,useRequired:false,evidence:"Formal terminal gap",stopCondition:"One check"});
+    consumer:cognitiveRole,acceptanceTarget:"decision",evidence:"Formal terminal gap",stopCondition:"One check"});
   await issue({type:"task.start",taskId:observationRecoveryTaskId,expectedVersion:1,reason:"Fix recovery scope"});
   const observationRecoveryInbox=await orchestrate({type:"inbox.accept",loopId:observationLoopId,
     sourceEventId:observationGap.event_id,recipientRoleId:cognitiveRole,purpose:"cognitive_review"});
@@ -376,7 +376,7 @@ test("real wrapper, HTTP guard and PG facts admit fixed context and bounded cogn
   const unrelatedTaskId=randomUUID(),unrelatedObservationOperationId=randomUUID();
   await issue({type:"task.create",taskId:unrelatedTaskId,stageId,title:"Review separate feedback",
     content:"# Separate observation\n关闭后下一步：无",acceptance:"Separate check",owner:cognitiveRole,kind:"research",
-    consumer:cognitiveRole,useRequired:false,evidence:"Different Task",stopCondition:"One check"});
+    consumer:cognitiveRole,acceptanceTarget:"decision",evidence:"Different Task",stopCondition:"One check"});
   await issue({type:"task.start",taskId:unrelatedTaskId,expectedVersion:1,reason:"Fix separate scope"});
   await issue({type:"observation.record",operationId:unrelatedObservationOperationId,taskId:cognitiveTaskId,
     deliveryId:settled.deliveryId,observer:controller,observerKind:"agent",result:"notUsed",
@@ -549,7 +549,7 @@ test("real wrapper, HTTP guard and PG facts admit fixed context and bounded cogn
   const secondLoopId=randomUUID(),secondSessionId=randomUUID(),secondRunId=randomUUID(),secondTaskId=randomUUID();
   await issue({type:"task.create",taskId:secondTaskId,stageId,title:"Independent decision",content:"# Decide whether to wait\n关闭后下一步：无",
     acceptance:"One signed waiting reason",owner:cognitiveRole,kind:"research",consumer:cognitiveRole,
-    useRequired:false,evidence:"Fixture",stopCondition:"One decision"});
+    acceptanceTarget:"decision",evidence:"Fixture",stopCondition:"One decision"});
   await issue({type:"task.start",taskId:secondTaskId,expectedVersion:1,reason:"Freeze second fixture"});
   const gitRefId=randomUUID();
   const observedGit=new Map<string,{revision:string;body:string}>([[gitRefId,{revision:commit,body:gitBody}]]);
@@ -939,7 +939,7 @@ test("real wrapper, HTTP guard and PG facts admit fixed context and bounded cogn
   const unknownLoopId=randomUUID(),unknownTaskId=randomUUID(),unknownSessionId=randomUUID(),unknownRunId=randomUUID();
   await issue({type:"task.create",taskId:unknownTaskId,stageId,title:"Unresolved work",content:"# Unknown\n关闭后下一步：无",
     acceptance:"Do not infer terminal",owner:cognitiveRole,kind:"research",consumer:cognitiveRole,
-    useRequired:false,evidence:"Fixture",stopCondition:"One Run"});
+    acceptanceTarget:"decision",evidence:"Fixture",stopCondition:"One Run"});
   const unknownGitRefId=randomUUID();
   const unknownGitBody="# Gap fixed source\n";
   await writeFile(join(gitRoot,"gap.md"),unknownGitBody);

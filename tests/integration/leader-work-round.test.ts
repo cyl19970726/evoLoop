@@ -149,7 +149,7 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
     const created = await command(workerToken, {
       projectId, operationId: randomUUID(), type: "task.create", taskId, title, content: `# ${title}\n关闭后下一步：无`,
       acceptance: "Acceptance owner uses the fixed result", owner: roleId,
-      acceptanceMode: "independent_agent", consumer: consumer.actorId, useRequired: true,
+      consumer: consumer.actorId,
     });
     assert.equal(created.statusCode, 200, created.body);
     assert.equal(created.json().status, "applied");

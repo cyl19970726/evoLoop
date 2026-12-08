@@ -84,7 +84,7 @@ test("a Session without a business identity or native thread is unusable and say
   const newTask = async (acceptance: boolean) => {
     const taskId = randomUUID();
     await apply({ type: "task.create", taskId, title: acceptance ? "Needs a signer" : "Plain", content: "# T", acceptance: "Done", owner: roleId,
-      ...(acceptance ? { consumer: "named-human", useRequired: true, acceptanceMode: "human_required", acceptanceTarget: "human" } : {}) });
+      ...(acceptance ? { consumer: "named-human", acceptanceTarget: "human" } : {}) });
     await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "start" });
     return taskId;
   };

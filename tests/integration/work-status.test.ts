@@ -56,7 +56,7 @@ test("paged work status uses exact project facts and separates formal cognition 
     evidence:"Formal source",stopCondition:"One decision"});
   await issue({type:"task.start",taskId:cognitionId,expectedVersion:1,reason:"Fix cognition"});
   await issue({type:"task.create",taskId:researchId,stageId,title:"Ordinary research",kind:"research",
-    content:"# Research",acceptance:"One report",owner:researcherRole,consumer:"声明消费者",useRequired:true,
+    content:"# Research",acceptance:"One report",owner:researcherRole,consumer:"声明消费者",
     evidence:"Delivery and use",stopCondition:"One report"});
   await issue({type:"task.start",taskId:researchId,expectedVersion:1,reason:"Fix research"});
   const last=(await pool.query("SELECT created_at,event_id FROM outbox_event WHERE project_id=$1 ORDER BY created_at DESC,event_id DESC LIMIT 1",[projectId])).rows[0];

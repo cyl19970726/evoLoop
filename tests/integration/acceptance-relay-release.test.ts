@@ -35,7 +35,7 @@ test("a left-over or stuck arrangement is released with a reason and closure the
   /** A Task with a Delivery, and helpers to put arrangements and recorded observations on it. */
   const fixture = async () => {
     const taskId = randomUUID(), deliveryId = randomUUID();
-    await issue({ type: "task.create", taskId, title: "Closure", content: "# Closure", acceptance: "Used", owner, consumer: "named-human", useRequired: true, acceptanceMode: "human_required", acceptanceTarget: "human" });
+    await issue({ type: "task.create", taskId, title: "Closure", content: "# Closure", acceptance: "Used", owner, consumer: "named-human", acceptanceTarget: "human" });
     const task = (await workflow.getTask(reviewer, projectId, taskId)).task;
     await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at)
       VALUES($1,$2,$3,$4,'fixture:report','r1',$5,'passed','fixture','delivery','author',now())`, [projectId, deliveryId, taskId, task.currentRevisionId, "a".repeat(64)]);
@@ -137,7 +137,7 @@ test("session-mode: a stuck arrangement whose message was replied or completed i
   const caseFor = async (messageState: string) => {
     const taskId = randomUUID(), deliveryId = randomUUID();
     await workflow.execute(reviewer, { type: "task.create", projectId, operationId: randomUUID(), taskId, title: `Case ${messageState}`, content: "# Case", acceptance: "Used", owner, consumer: "acceptance-agent",
-      useRequired: true, acceptanceMode: "human_required", acceptanceTarget: "human" } as never);
+      acceptanceTarget: "human" } as never);
     const task = (await workflow.getTask(reviewer, projectId, taskId)).task;
     await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at)
       VALUES($1,$2,$3,$4,'fixture:report','r1',$5,'passed','fixture','delivery','author',now())`, [projectId, deliveryId, taskId, task.currentRevisionId, "a".repeat(64)]);
