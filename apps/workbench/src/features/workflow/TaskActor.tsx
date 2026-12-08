@@ -12,10 +12,10 @@ import { nameOnly } from "../../shared/workPresentation";
 const uuid = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
 const detailWords: Record<string, string> = {
   "等待承接确认": "等确认接手", "接手回执未到": "还没有人确认接手", "作者已提交封存意图": "作者已提交成果，正在登记",
-  "首次任务修订": "最初登记", "固定原件": "登记时的原文",
+  "首次任务修订": "最初登记", "固定原件": "登记时的原文", "需求身份": dutyNames.requirements!,
 };
 function readableTerms(text: string) {
-  return text.replace(/等待承接确认|接手回执未到|作者已提交封存意图|首次任务修订|固定原件/g, word => detailWords[word]!);
+  return text.replace(/等待承接确认|接手回执未到|作者已提交封存意图|首次任务修订|固定原件|需求身份/g, word => detailWords[word]!);
 }
 const terms: Record<string, string> = { Run: "运行", Turn: "对话轮次", failed: "未通过", notUsed: "尚未采用", used: "已采用" };
 
