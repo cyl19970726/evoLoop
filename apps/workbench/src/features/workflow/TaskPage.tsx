@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { mayRespondAsHuman, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Plus } from "lucide-react";
-import { Button, ErrorState, LoadingState, Notice, Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
+import { Button, ErrorState, LoadingState, Notice, Tabs, TabsContent, TabsList, TabsTrigger, cn } from "@evoloop/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorText } from "../../shared/api";
 import { queryKeys } from "../../shared/query";
@@ -40,7 +40,9 @@ import { TaskActionsTab } from "./TaskActionsTab";
 import { TaskNowLine, TaskRelationBar } from "./TaskNow";
 import { TaskFactChips, TaskHandoff, TaskStepCard, TaskTrail } from "./TaskHead";
 import { CentreSection, TaskAfterClose, TaskProgressTimeline } from "./TaskProgressParts";
-import { TaskArrangementFacts, TaskAttentionSection, useTaskAttention } from "./TaskArrangement";
+import { signalLabel, TaskArrangementFacts, TaskAttentionSection, useTaskAttention } from "./TaskArrangement";
+import { attentionHref } from "./taskAttentionRead";
+import { pageLink, pageMuted } from "../../shared/ui/pageBlocks";
 import { timingSummary, useTaskTiming } from "./TaskScheduleSection";
 import { readerNextText } from "../../shared/workPresentation";
 import { currentFollowUpTask } from "./taskFollowUp";
@@ -116,6 +118,18 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   }, [projectId, id, selectedRevision]);
   const [error, setError] = useState("");
   const [readVersion, setReadVersion] = useState(0);
+  // A click on “N 项要跟进” under the amber block: open both folds around 当前关注 and bring it into view (as a `section=attention` link does).
+  const [attentionJump, setAttentionJump] = useState(0);
+  useEffect(() => {
+    if (!attentionJump) return;
+    const frame = window.requestAnimationFrame(() => {
+      const section = document.getElementById("task-attention");
+      const diagnostics = section?.closest<HTMLDetailsElement>("details[data-task-diagnostics]");
+      if (diagnostics) diagnostics.open = true;
+      section?.scrollIntoView({ block: "start" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [attentionJump]);
   const wasActive = useRef(active);
   const [observedAt, setObservedAt] = useState<Date | null>(null);
   const [reading, setReading] = useState(false);
@@ -124,6 +138,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   useEffect(() => {
     setTab(selectedRevision ? "history" : taskSectionFromHash(currentPath(), projectId, id) ?? "overview");
     setMore(!!selectedRevision || moreRequested(currentPath(), projectId, id));
+    setAttentionJump(0);
     setDetail(null); setLeaderTask(null); setLeaderTaskError(""); setLeaderState("loading"); setResponsibleName(null);
   }, [id, projectId]);
   useEffect(() => {
@@ -148,7 +163,13 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     if (section === "attention" && !leaderTask) return;
     setMore(true);
     if (section === "task-schedule") setTab("actions");
-    const frame = window.requestAnimationFrame(() => document.getElementById(section === "attention" ? "task-attention" : "task-schedule")?.scrollIntoView({ block: "start" }));
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.getElementById(section === "attention" ? "task-attention" : "task-schedule");
+      // 当前关注 sits in 排查信息, a second fold inside the first: both open for the link.
+      const diagnostics = section === "attention" ? target?.closest<HTMLDetailsElement>("details[data-task-diagnostics]") : null;
+      if (diagnostics) diagnostics.open = true;
+      target?.scrollIntoView({ block: "start" });
+    });
     return () => window.cancelAnimationFrame(frame);
   }, [active, leaderTask, detail, id, projectId, selectedRevision]);
   useEffect(() => {
@@ -219,6 +240,9 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const attention = useTaskAttention(projectId, id, detail?.task.currentRevisionId ?? "",
     active && !selectedRevision && detail?.task.id === id && detail.task.state === "in_progress" &&
     detail.proposal?.acceptanceMode === "human_required");
+  // The open things to follow up on this revision, for the line under the amber block (the same read 当前关注 makes, so one request serves both).
+  const toFollowRead = useTaskAttention(projectId, id, detail?.task.currentRevisionId ?? "", active && !selectedRevision && detail?.task.id === id && !!leaderTask);
+  const toFollow = (toFollowRead.data?.items ?? []).filter(item => item.state === "open" && item.taskId === id && item.taskRevisionId === detail?.task.currentRevisionId);
   const documents = useTaskDocuments(projectId, detail && detail.task.id === id ? detail : { task: { contentDocumentId: "" }, basis: null, links: [], impacts: [] });
   if (error && !detail) return <div data-ui="" className="mx-auto w-full max-w-[880px] px-6 pt-6"><ErrorState title="任务读取失败" happened={error} next="可以重新读取；读取失败不代表任务不存在。"
     action={<Button size="compact" onClick={() => setReadVersion(value => value + 1)}>重新读取</Button>} /></div>;
@@ -310,6 +334,15 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       <h1 tabIndex={-1} className="m-0 text-title font-semibold leading-(--leading-tight) text-foreground outline-none [overflow-wrap:anywhere]">{detail.task.title}</h1>
     </header>
     <TaskBrief projectId={projectId} detail={detail} leader={leaderTask} state={leaderState} reader={followUp ?? reader} me={context.principal.actorId} />
+    {toFollow.length > 0 && leaderTask && <p className={cn(pageMuted, "-mt-3 flex flex-wrap gap-x-2")} data-task-attention-hint="">
+      <a className={pageLink} href={attentionHref(href(projectId, "task", id))} onClick={event => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        setMore(true);
+        setAttentionJump(value => value + 1);
+      }}>{toFollow.length} 项要跟进</a>
+      <span>{[...new Set(toFollow.map(item => signalLabel[item.signal] ?? "其他"))].join("、")}</span>
+    </p>}
     {followUp && currentHandoff && <div className="flex flex-col gap-1.5 [overflow-wrap:anywhere]" data-task-now="followed">
       <p data-task-now-text="" className="m-0 text-body font-medium text-foreground"><BriefText projectId={projectId} text={followUp.summary} /></p>
       <p className="m-0 text-label text-text-secondary" data-task-responsible="">

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { originKind, originSentence } from "../src/shared/taskSource.ts";
 import { originKind as todayOriginKind } from "../src/features/overview/todayWork.ts";
-import { boundarySentence, conditionItems, firstSentence, goalName, relayCurrent, relayMarks, returnCount, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
+import { boundarySentence, conditionItems, firstSentence, goalName, relayCurrent, relayMarks, relayMarkWords, returnCount, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
 
 test("the task page and 今天 read a task's source by one rule", () => {
   const detail = (evidence: string) => ({ proposal: { evidence } });
@@ -25,6 +25,10 @@ test("谁交给谁 places the task on the step its phase or reader state names",
   assert.deepEqual(relayMarks("执行", "in_progress"), ["done", "done", "now", "todo", "todo"]);
   assert.deepEqual(relayMarks(null, "done"), ["done", "done", "done", "done", "todo"]);
   assert.deepEqual(relayMarks(null, "in_progress"), ["done", "unread", "unread", "unread", "unread"]);
+  // A cancelled task's state is known: proposed, then stopped; none of the later steps is "unread".
+  assert.equal(relayCurrent({ state: "cancelled", phase: "closed", reader: null }), null);
+  assert.deepEqual(relayMarks(null, "cancelled"), ["done", "cancelled", "cancelled", "cancelled", "cancelled"]);
+  assert.equal(relayMarkWords.cancelled, "已取消");
   assert.equal(returnCount([{ result: "failed" }, { result: "used" }, { result: "notUsed" }]), 2);
 });
 

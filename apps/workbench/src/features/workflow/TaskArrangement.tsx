@@ -28,7 +28,8 @@ import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 
 type FollowUpKind = NonNullable<TaskAttentionFollowUp["waitingOn"]>["kind"];
 const followUpKinds: FollowUpKind[] = ["session", "consumer", "leader", "publisher", "user", "task", "unknown"];
-const signalLabel: Record<TaskAttentionItem["signal"], string> = {
+/** What each kind of attention item is, in words (the task page's hint under 现在卡在谁手里 lists them too). */
+export const signalLabel: Record<TaskAttentionItem["signal"], string> = {
   stage_overdue: "阶段逾期", activity_without_progress: "有活动但缺少有效进展", observation_gap: "缺少使用观察",
 };
 const decisionLabel: Record<TaskAttentionFollowUp["decision"], string> = { waiting: "等待中", checked: "已核对", acted: "已采取行动" };

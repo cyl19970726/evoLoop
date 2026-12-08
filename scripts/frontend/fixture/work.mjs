@@ -311,6 +311,11 @@ export const runOf = t => t.run ? { projectId, id: runId(t), taskId: t.id, taskR
   state: t.run, version: 3, createdAt: ago(120), updatedAt: ago(t.run === "running" ? 3 : 50) } : null;
 export const runIdOf = runId;
 export const revisionIdOf = revisionId;
+// One open attention item: the reworked task t3 has stayed in its stage too long, so the task list marks its row "1 项要跟进" and the task page
+// says it under the amber block (the forms that follow it up are in 当前关注).
+export const attentionItems = () => [{ id: id(1980), taskId: tasks.t3.id, taskRevisionId: revisionId(tasks.t3), stageId: stages.s1.id, phase: "rework",
+  signal: "stage_overdue", waitingOn: { kind: "session", id: null }, reason: "stage overdue", state: "open", severity: "watch", version: 1,
+  firstDetectedAt: ago(180), lastDetectedAt: ago(20), sourceObservedAt: ago(20), evidence: { elapsedMs: 3 * 3_600_000 }, noticeId: null, resolvedAt: null, resolutionReason: null }];
 export const taskListPage = () => ({ items: taskList.map(taskRecord), nextCursor: null });
 export const allTasks = taskList;
 

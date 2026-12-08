@@ -5,7 +5,7 @@ import type { ConsumerObservation, TaskState } from "@evoloop/contracts";
 
 export const relaySteps = ["提出", "安排", "执行", "验收", "关闭后"] as const;
 export type RelayStep = typeof relaySteps[number];
-export type RelayMark = "done" | "now" | "todo" | "unread";
+export type RelayMark = "done" | "now" | "todo" | "unread" | "cancelled";
 
 /** Which step the task is at: from the reader state when there is one (an acceptance, a follow-up), else from the reconciled phase. */
 export function relayCurrent(input: { state: TaskState; phase: LeaderWorkPhase | null; reader: "followed" | "acceptance" | "other" | null }): RelayStep | null {
@@ -21,17 +21,21 @@ export function relayCurrent(input: { state: TaskState; phase: LeaderWorkPhase |
   }
 }
 
-/** Each step's mark: done before the current one, here at it, not yet after it. A closed task has done all four; an unread phase marks only 提出. */
+/**
+ * Each step's mark: done before the current one, here at it, not yet after it. A closed task has done all four; a cancelled one was proposed and
+ * then stopped, so every later step is 已取消 (its state is known, not unread); an unread phase marks only 提出.
+ */
 export function relayMarks(current: RelayStep | null, state: TaskState): RelayMark[] {
   if (current) {
     const at = relaySteps.indexOf(current);
     return relaySteps.map((_, index) => index < at ? "done" : index === at ? "now" : "todo");
   }
   if (state === "done") return ["done", "done", "done", "done", "todo"];
+  if (state === "cancelled") return relaySteps.map((_, index) => index === 0 ? "done" : "cancelled");
   return relaySteps.map((_, index) => index === 0 ? "done" : "unread");
 }
 
-export const relayMarkWords: Readonly<Record<RelayMark, string>> = { done: "已完成", now: "现在在这", todo: "还没到", unread: "进度未读到" };
+export const relayMarkWords: Readonly<Record<RelayMark, string>> = { done: "已完成", now: "现在在这", todo: "还没到", unread: "进度未读到", cancelled: "已取消" };
 
 /** What the current step asks for, in the words of the phase. */
 export function relayNowWhat(step: RelayStep, phase: LeaderWorkPhase | null): string {
