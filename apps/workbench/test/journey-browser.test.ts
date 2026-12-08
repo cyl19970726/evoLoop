@@ -134,15 +134,17 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await page.goto(`${base}/p/${projectId}/journey`);
   await login();
   await main.getByRole("heading", { level: 1, name: "目标与里程碑" }).waitFor();
-  await main.getByRole("heading", { level: 2, name: "首个可用版本" }).waitFor();
+  await main.getByRole("heading", { level: 3, name: "首个可用版本" }).waitFor();
   await rail.getByRole("link", { name: /试用反馈/ }).waitFor();
   assert.match(await rail.innerText(), /让试用团队每天用上工作台[\s\S]*首个可用版本[\s\S]*2 项任务[\s\S]*推进中[\s\S]*试用反馈[\s\S]*1 项任务[\s\S]*已回看[\s\S]*整理第二季度的对外说明/);
   const tasks = main.getByRole("region", { name: "里程碑下的任务" });
-  await tasks.getByText("下一责任：职责 · 开发职责").first().waitFor();
+  // Each open Task: a tag for whose hands it is in, its name, and the sentence 今天 and the task page say of it (TaskCurrentResponsibility).
+  await tasks.locator("[data-task-responsibility]").first().waitFor();
   const taskText = await tasks.innerText();
-  assert.match(taskText, /核对首个版本的使用记录\s*待验收\s*等验收者核对交付与实际使用/);
-  assert.match(taskText, /接上日程提醒\s*受阻\s*等待前置任务「前置结果」通过验收；处理后再安排承接/);
-  assert.match(await main.locator("[data-stage-next]").innerText(), /核对交付与实际使用/);
+  assert.match(taskText, /等验收\s*核对首个版本的使用记录\s*等[^\n]+，(已等|等待时间未记录)/);
+  assert.match(taskText, /受阻\s*接上日程提醒\s*等[^\n]+/);
+  assert.doesNotMatch(taskText, /来源与完整标识|已关闭，可查看交付与关闭依据/);
+  assert.match((await main.locator("[data-stage-next]").textContent() ?? ""), /核对交付与实际使用/);
   const centerText = await main.innerText();
   for (const raw of [roleId, taskWaiting, stageActive, goalA, "Run the acceptance relay", "role:"]) assert.equal(centerText.includes(raw), false, `${raw} stays in the identifier layer`);
   // 目标与里程碑 is a page of 今天, whose right column starts closed (step 5; overview.md): open it where the facts are read.
@@ -157,11 +159,11 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
 
   // A reviewed stage shows its current judgement; a typed goal revision survives switching goals.
   await rail.getByRole("link", { name: /试用反馈/ }).click();
-  await main.getByRole("heading", { level: 2, name: "试用反馈" }).waitFor();
+  await main.getByRole("heading", { level: 3, name: "试用反馈" }).waitFor();
   await main.getByText("停止并保留理由 · 当前判断").waitFor();
-  assert.match(await main.locator("[data-stage-next]").innerText(), /里程碑已回看/);
+  assert.match((await main.locator("[data-stage-next]").textContent() ?? ""), /里程碑已回看/);
   const openGoal = async () => {
-    for (const name of ["目标全文、约束、授权与范围", "修订目标"]) {
+    for (const name of ["展开目标全文", "修订目标"]) {
       const summary = main.getByText(name, { exact: true }).filter({ visible: true }).first();
       if (!(await summary.evaluate(node => (node.parentElement as HTMLDetailsElement).open))) await summary.click();
     }
@@ -171,16 +173,18 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await revise.getByLabel("理由与依据").fill("未提交草稿");
   await rail.getByRole("link", { name: /整理第二季度的对外说明/ }).click();
   await main.getByRole("heading", { level: 2, name: "整理第二季度的对外说明" }).waitFor();
-  assert.match(await main.getByRole("region", { name: "这个目标的里程碑" }).innerText(), /对外说明初稿[\s\S]*待接受/);
+  // A goal chosen in the rail opens its own first milestone.
+  await main.locator("[data-stage-detail]").getByRole("heading", { level: 3, name: "对外说明初稿" }).waitFor();
   await rail.getByRole("link", { name: /试用反馈/ }).click();
-  await main.getByRole("heading", { level: 2, name: "试用反馈" }).waitFor();
+  await main.getByRole("heading", { level: 3, name: "试用反馈" }).waitFor();
   await openGoal();
   assert.equal(await main.getByRole("form", { name: "修订目标" }).getByLabel("理由与依据").inputValue(), "未提交草稿");
   // Leaving for a task and coming back keeps the draft.
-  await main.getByRole("link", { name: "汇总试用反馈" }).first().click(); // listed under the milestone and again in its review's evidence
+  await main.locator("[data-stage-closed] > details").evaluate(node => { (node as HTMLDetailsElement).open = true; }); // the closed Task is folded under the open ones
+  await main.getByRole("link", { name: "汇总试用反馈" }).filter({ visible: true }).first().click(); // listed under the milestone and again in its review's evidence
   await page.waitForURL(new RegExp(`/tasks/${taskClosed}`));
   await page.goBack();
-  await main.getByRole("heading", { level: 2, name: "试用反馈" }).waitFor();
+  await main.getByRole("heading", { level: 3, name: "试用反馈" }).waitFor();
   await openGoal();
   assert.equal(await main.getByRole("form", { name: "修订目标" }).getByLabel("理由与依据").inputValue(), "未提交草稿");
 
@@ -198,7 +202,8 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await main.getByRole("button", { name: "重新读取" }).waitFor();
   await main.getByText("停止并保留理由 · 当前判断").waitFor();
   await rail.getByRole("link", { name: /首个可用版本/ }).click();
-  await main.locator(`[data-stage-task="${taskWaiting}"]`).getByText("已关闭").waitFor();
+  await main.locator("[data-stage-closed] > details").evaluate(node => { (node as HTMLDetailsElement).open = true; });
+  await main.locator(`[data-stage-task="${taskWaiting}"]`).getByText("已关闭").first().waitFor();
 
   // A failed reread keeps the last read, says it is waiting to be checked, pauses sending and keeps the draft.
   state.failRecords = true; state.failWork = true;
@@ -247,8 +252,8 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   // Accept a proposed stage: the reason is asked for first; the command names the version that was read.
   await page.setViewportSize({ width: 1440, height: 900 });
   await rail.getByRole("link", { name: /对外说明初稿/ }).click();
-  await main.getByRole("heading", { level: 2, name: "对外说明初稿" }).waitFor();
-  assert.match(await main.locator("[data-stage-next]").innerText(), /先判断是否接受/);
+  await main.getByRole("heading", { level: 3, name: "对外说明初稿" }).waitFor();
+  assert.match((await main.locator("[data-stage-next]").textContent() ?? ""), /先判断是否接受/);
   await main.getByText("接受这个里程碑", { exact: true }).click();
   const accept = main.getByRole("form", { name: "接受里程碑" });
   await accept.getByRole("button", { name: "接受里程碑" }).click();
@@ -327,8 +332,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await shot("create-task-390");
   await page.goto(`${base}/p/${projectId}/journey?stage=${stageActive}`);
   await login();
-  await main.getByRole("heading", { level: 2, name: "首个可用版本" }).waitFor();
-  await main.getByLabel("切换目标或里程碑").waitFor();
+  await main.getByRole("heading", { level: 3, name: "首个可用版本" }).waitFor();
   await noOverflow();
   await shot("journey-390");
 
@@ -337,11 +341,11 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
   await login();
-  await main.getByRole("heading", { level: 2, name: "首个可用版本" }).waitFor();
+  await main.getByRole("heading", { level: 3, name: "首个可用版本" }).waitFor();
   await tasks.getByText("里程碑下的任务暂不可读取").waitFor({ timeout: 15000 });
   assert.match(await tasks.innerText(), /这不表示里程碑没有任务/);
   assert.doesNotMatch(await tasks.innerText(), /还没有所属任务/);
-  assert.match(await main.locator("[data-stage-next]").innerText(), /尚未读全，暂不能判断/);
+  assert.match((await main.locator("[data-stage-next]").textContent() ?? ""), /尚未读全，暂不能判断/);
   assert.match(await facts.innerText(), /任务\s*没有读回，无法判断/);
   await shot("journey-read-failed-1440");
 
@@ -349,10 +353,10 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   state.failWork = false; state.failSecondWorkPage = true;
   await page.reload();
   await login();
-  await main.getByRole("heading", { level: 2, name: "首个可用版本" }).waitFor();
+  await main.getByRole("heading", { level: 3, name: "首个可用版本" }).waitFor();
   await main.locator("[data-work-partial]").waitFor({ timeout: 15000 });
   assert.match(await main.locator("[data-work-partial]").innerText(), /任务只读了一部分（工作索引暂不可读）/);
-  assert.match(await tasks.innerText(), /核对首个版本的使用记录/);
+  assert.match(await tasks.textContent() ?? "", /核对首个版本的使用记录/); // closed by now, so in the fold
   assert.match(await facts.innerText(), /任务\s*2 项，只读了一部分/);
   state.failSecondWorkPage = false;
 
@@ -369,7 +373,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   const stagesFailed = await main.innerText();
   assert.match(stagesFailed, /目标 2 项 · 里程碑无法判断/);
   assert.equal(await main.locator("[data-goal-progress]").count(), 0);
-  assert.match(stagesFailed, /里程碑没有读回，无法判断这个目标下有哪些里程碑/);
+  assert.match(stagesFailed, /里程碑没有读回/);
   assert.doesNotMatch(`${stagesFailed}\n${await rail.innerText()}`, /0 个里程碑|还没有里程碑/);
   assert.match(await facts.innerText(), /里程碑\s*没有读回，无法判断/);
   await shot("journey-stages-failed-1440");

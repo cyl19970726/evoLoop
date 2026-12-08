@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { StageReview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import {
-  defaultSelection, goalTree, groupByStage, orderReviews, orderStageTasks, phaseCounts, reviewStanding, stageNextStep, stageStatus,
+  checkSummary, defaultSelection, goalGaps, milestoneGapLine, goalTree, groupByStage, milestonePath, orderReviews, splitStageTasks, stageTaskTag, orderStageTasks, phaseCounts, reviewStanding, stageNextStep, stageStatus,
 } from "../src/features/workflow/journeyPresentation.ts";
 import { leaderPhaseLabel } from "../src/shared/leaderWorkLoad.ts";
 
@@ -61,4 +61,46 @@ test("the page opens on the first stage being worked on, lists stages under thei
   const tree = goalTree(goals, stages);
   assert.deepEqual(tree.items.map(item => [item.goal.id, item.stages.map(stage => stage.id)]), [["g1", ["s1"]], ["g2", ["s2"]]]);
   assert.deepEqual(tree.orphans.map(stage => stage.id), ["s3"]);
+});
+
+test("a Task under the chosen milestone is tagged by whose hands it is in, open ones first and closed ones apart", () => {
+  const tag = (phase: LeaderWorkTask["phase"], taskState: LeaderWorkTask["taskState"] = "todo", sessionLine: LeaderWorkTask["sessionLine"] = null) => stageTaskTag({ phase, taskState, sessionLine });
+  assert.deepEqual(tag("rework"), { label: "被打回", tone: "waiting" });
+  assert.deepEqual(tag("awaiting_acceptance"), { label: "等验收", tone: "sky" });
+  assert.deepEqual(tag("running", "in_progress"), { label: "在做", tone: "running" });
+  assert.deepEqual(tag("unassigned"), { label: "没人接", tone: "idle" });
+  assert.equal(tag("unassigned", "todo", { sessionId: "s", state: "queued" } as never).label, "等接手");
+  assert.equal(tag("blocked").label, "受阻");
+  assert.equal(tag("closed", "done").label, "已关闭");
+  assert.equal(tag("cancelled", "cancelled").label, "已取消");
+  assert.equal(tag("awaiting_close").label, "等关闭", "other open phases keep the task list's word");
+  const { open, closed } = splitStageTasks([row("a", "closed", "s"), row("b", "unassigned", "s"), row("c", "rework", "s"), row("d", "cancelled", "s")]);
+  assert.deepEqual(open.map(item => item.taskId), ["c", "b"]);
+  assert.deepEqual(closed.map(item => item.taskId), ["a", "d"]);
+});
+
+test("the goal's milestones as a path by due date, and its gaps grouped into reviews waiting and milestones in work", () => {
+  const m = (id: string, dueOn: string | null, group: "achieved" | "review" | "working" | "other", allClosed: boolean | null, shortStatus: string) =>
+    ({ name: `里程碑 ${id}`, group, shortStatus, allClosed, stage: { id, dueOn } });
+  const rows = [m("w", "2026-12-10", "working", false, "在做"), m("x", null, "other", null, "待接受"), m("r", "2026-12-04", "review", true, "等你回看"), m("a", "2026-12-03", "achieved", true, "已达成")];
+  const path = milestonePath(rows);
+  assert.deepEqual(path.points.map(point => point.label), ["里程碑 a", "里程碑 r", "里程碑 w", "里程碑 x"], "by due date, none last");
+  assert.deepEqual(path.points.map(point => [point.note, point.tone, point.filled]), [
+    ["12-03 · 已达成", "idle", true], ["12-04 · 等你回看", "waiting", true], ["12-10 · 在做", "running", false], ["未定 · 待接受", "idle", false]]);
+  assert.equal(path.points[3]!.description, "任务数未登记");
+  assert.match(path.label, /^4 个里程碑按到期日排开，1 个已达成、1 个等你回看、1 个在做、1 个其他状态；实心表示名下任务全部关闭$/);
+  const gaps = goalGaps(rows);
+  assert.deepEqual(gaps.review.map(row => row.stage.id), ["r"]);
+  assert.deepEqual(gaps.working.map(row => row.stage.id), ["w", "x"]);
+});
+
+test("the chosen milestone's check method in one line, and a gap that says how long it is past due", () => {
+  assert.equal(checkSummary(null), null);
+  assert.equal(checkSummary("  "), null);
+  assert.deepEqual(checkSummary("谁查：使用者本人；之前由需求会话准备。算到了：六个问题在页面上都答得出；其余不算。"), { short: "六个问题在页面上都答得出", cut: true });
+  assert.deepEqual(checkSummary("由验收者写结论。另附记录。"), { short: "由验收者写结论。", cut: true });
+  assert.deepEqual(checkSummary("一句话"), { short: "一句话", cut: false });
+  assert.equal(checkSummary("长".repeat(120))!.short.length, 91);
+  assert.equal(milestoneGapLine({ group: "review", late: 4, gap: "任务都做完了，等回看结论" }), "过期 4 天；任务都做完了，等回看结论");
+  assert.equal(milestoneGapLine({ group: "working", late: 0, gap: "1 项任务未关闭（1 项未开始）" }), "1 项任务未关闭（1 项未开始）");
 });

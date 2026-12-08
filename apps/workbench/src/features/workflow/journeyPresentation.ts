@@ -3,7 +3,9 @@
 // index, which names each task's stage from its latest proposal (the same fact the old page read task by task).
 import type { Goal, Stage, StageReview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { phaseOrder, type StatusPresentation } from "../../shared/taskStatus";
+import type { Tone, Waypoint } from "@evoloop/ui";
+import { phaseOrder, phaseStatus, type StatusPresentation } from "../../shared/taskStatus";
+import { dueCell, type JourneyMilestone, type ProgressGroup } from "../stages";
 
 export const stageStatus: Record<Stage["state"], StatusPresentation> = {
   proposed: { tone: "waiting", label: "待接受" },
@@ -105,4 +107,67 @@ export function goalTree<G extends Pick<Goal, "id">, S extends Pick<Stage, "goal
     items: goals.map(goal => ({ goal, stages: stages.filter(stage => stage.goalId === goal.id) })),
     orphans: stages.filter(stage => !ids.has(stage.goalId)),
   };
+}
+
+/**
+ * The tag in front of a Task under the chosen milestone: whose hands it is in, in the same words 今天 groups its Tasks by (被打回, 在做, 等验收,
+ * 等接手, 没人接), and the colours of those groups; a closed Task says 已关闭 or 已取消. Other open phases keep the task list's own word.
+ */
+export function stageTaskTag(task: Pick<LeaderWorkTask, "phase" | "taskState" | "sessionLine">): { label: string; tone: Tone } {
+  if (task.taskState === "done") return { label: "已关闭", tone: "idle" };
+  if (task.taskState === "cancelled") return { label: "已取消", tone: "idle" };
+  switch (task.phase) {
+    case "rework": return { label: "被打回", tone: "waiting" };
+    case "running": case "awaiting_delivery": return { label: "在做", tone: "running" };
+    case "awaiting_acceptance": return { label: "等验收", tone: "sky" };
+    case "awaiting_assignment": return { label: "等接手", tone: "violet" };
+    case "unassigned": return task.sessionLine ? { label: "等接手", tone: "violet" } : { label: "没人接", tone: "idle" };
+    case "blocked": return { label: "受阻", tone: "blocked" };
+    default: return { label: phaseStatus[task.phase].label, tone: "idle" };
+  }
+}
+
+/** The Tasks under the chosen milestone: open ones first in the order that needs a decision first, the closed and cancelled ones apart (folded). */
+export function splitStageTasks<T extends Pick<LeaderWorkTask, "phase" | "taskState" | "dates">>(tasks: readonly T[]): { open: T[]; closed: T[] } {
+  const ordered = orderStageTasks(tasks);
+  return { open: ordered.filter(isOpen), closed: ordered.filter(task => !isOpen(task)) };
+}
+
+type PathMilestone = Pick<JourneyMilestone, "name" | "group" | "shortStatus" | "allClosed"> & { stage: Pick<JourneyMilestone["stage"], "id" | "dueOn"> };
+/** A milestone's colour wherever this page draws its state (the path's node, its tag, its bar): grey reached, amber waiting for a review, blue in work. */
+export const milestoneTone: Record<ProgressGroup, Tone> = { achieved: "idle", review: "waiting", working: "running", other: "idle" };
+const pathTone = milestoneTone;
+
+/** The milestones of one goal as the path under it: by due date (none last), each node its state's colour, filled when every Task under it is closed. */
+export function milestonePath(milestones: readonly PathMilestone[]): { points: Waypoint[]; label: string } {
+  const ordered = [...milestones].sort((a, b) => a.stage.dueOn && b.stage.dueOn ? a.stage.dueOn.localeCompare(b.stage.dueOn) : a.stage.dueOn ? -1 : b.stage.dueOn ? 1 : 0);
+  const points = ordered.map((row): Waypoint => ({
+    label: row.name, note: `${dueCell(row.stage.dueOn).text} · ${row.shortStatus}`, tone: pathTone[row.group], filled: row.allClosed === true,
+    description: row.allClosed === null ? "任务数未登记" : row.allClosed ? "名下任务全部关闭" : "名下还有任务没关",
+  }));
+  const count = (group: ProgressGroup) => milestones.filter(row => row.group === group).length;
+  const other = count("other");
+  const label = `${milestones.length} 个里程碑按到期日排开，${count("achieved")} 个已达成、${count("review")} 个等你回看、${count("working")} 个在做${other ? `、${other} 个其他状态` : ""}；实心表示名下任务全部关闭`;
+  return { points, label };
+}
+
+/** 离到期还差什么, as the goal card's groups: the reviews waiting for the reader, and the milestones still being worked on (with any other unfinished one). */
+export function goalGaps<T extends Pick<JourneyMilestone, "group">>(milestones: readonly T[]): { review: T[]; working: T[] } {
+  return { review: milestones.filter(row => row.group === "review"), working: milestones.filter(row => row.group === "working" || row.group === "other") };
+}
+
+/** What a milestone still lacks, as its row says it: past its date first (过期 4 天；…), then the gap. */
+export function milestoneGapLine(row: Pick<JourneyMilestone, "group" | "late" | "gap">): string {
+  return row.group === "review" && row.late > 0 ? `过期 ${row.late} 天；${row.gap}` : row.gap;
+}
+
+/** The check method's first sentence, for the line under the chosen milestone (the whole text opens below it); null when nothing is registered. */
+export function checkSummary(text: string | null | undefined, limit = 90): { short: string; cut: boolean } | null {
+  const whole = text?.trim();
+  if (!whole) return null;
+  // A method that says outright what counts (算到了：…) is summed up by that clause; otherwise by its first sentence.
+  const counts = /算(?:到了|做成|达成|做到)\s*[:：]\s*([^。；;\n]+)/u.exec(whole)?.[1]?.trim();
+  const first = counts || (/^[\s\S]*?[。！!？?\n]/u.exec(whole)?.[0].trim() ?? whole);
+  const short = first.length > limit ? `${first.slice(0, limit)}…` : first;
+  return { short, cut: short !== whole };
 }

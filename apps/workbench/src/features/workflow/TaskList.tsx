@@ -11,7 +11,8 @@ import { Button, Chip, CollapsibleRow, EmptyState, ErrorState, Input, LoadingSta
 import { api, errorText } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { groupList, laterWait, listGroupLabels, listGroupTones, returnedObservations, type ListGroup } from "../../shared/taskGroups";
-import { originKind, originLabels, originTones, readReportTaskFacts, type OriginKind, type ReportTaskFacts } from "../../shared/taskOrigin";
+import { originKind, originLabels, originTones, type OriginKind } from "../../shared/taskSource";
+import { readReportTaskFacts, type ReportTaskFacts } from "../../shared/taskFacts";
 import { pageLink, pageMuted, pagePanel } from "../../shared/ui/pageBlocks";
 import { href } from "../../shared/ui/shared";
 import { phaseStatus } from "../../shared/taskStatus";

@@ -10,9 +10,10 @@ import { href } from "../../shared/ui/shared";
 import { currentFollowUpTask, TaskCurrentResponsibility } from "../workflow";
 import { reviewInitiation, type DailyWork } from "./dailyReport";
 import { advanceGroupLabels, advanceGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
-import { originKind, originLabels, originTones, type OriginKind, type ReportTaskFacts } from "../../shared/taskOrigin";
+import { originTones } from "../../shared/taskSource";
+import type { ReportTaskFacts } from "../../shared/taskFacts";
 import { shortWhen } from "./todayPresentation";
-import { firstReportSentence, returnedObservations, todayActor, todayText, type LastDayFacts, type todayMilestone } from "./todayWork";
+import { firstReportSentence, originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type OriginKind, type todayMilestone } from "./todayWork";
 
 const link = pageLink;
 const muted = pageMuted;

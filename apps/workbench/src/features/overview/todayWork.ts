@@ -2,7 +2,9 @@ import type { StageProjectionStage } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkPhase, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { isOpenWork, milestoneStatus, reportText, type DailyWork } from "./dailyReport";
 import { returnedObservations } from "../../shared/taskGroups";
+import type { ReportTaskFacts } from "../../shared/taskFacts";
 import { dayKeyOf } from "./todayPresentation";
+import { originKind as sharedOriginKind, type OriginKind } from "../../shared/taskSource";
 
 export { returnedObservations };
 
@@ -28,6 +30,13 @@ export function todayActor(account: string | null | undefined): string | null {
 
 export function firstReportSentence(text: string | null | undefined): string {
   return todayText(text).split(/(?<=[。！？])\s*|(?<=[.!?])\s+/u, 1)[0] ?? "";
+}
+
+export { originLabels, type OriginKind } from "../../shared/taskSource";
+
+/** How a Task came about: the rule in shared/taskSource.ts the task page also uses, reading the registration in this report's words. */
+export function originKind(facts: ReportTaskFacts | undefined, me: string): OriginKind {
+  return sharedOriginKind(facts, me, firstReportSentence);
 }
 
 /** A rolling window, independent of the reader's calendar day and time zone. */

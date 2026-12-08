@@ -14,7 +14,7 @@ import { useStageProjection } from "../stages";
 import { decisionLink, inboxKeys, readDecisions } from "../workflow";
 import { briefHref, useBriefShelf } from "./briefReads";
 import { goalDigest, reportText, type DailyWork } from "./dailyReport";
-import { readReportTaskFacts } from "../../shared/taskOrigin";
+import { readReportTaskFacts } from "../../shared/taskFacts";
 import { readDailyGoals, readDailyWork, readDiscussionQuestion, readOpinion } from "./dailyReportReads";
 import { dayKeyOf, decisionRequestAnchor } from "./todayPresentation";
 import { inLastDay, lastDayFacts, returnedObservations, splitAdvice, todayActor, todayMilestone, todayWorkGroups } from "./todayWork";

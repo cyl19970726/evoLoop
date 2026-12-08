@@ -1,9 +1,8 @@
-// How a Task came about (定时到点 / 你提的 / 会话发现), and the registration facts that say it: one rule and one read for 今天 and the task list,
-// so a Task carries the same label on both pages.
+// The registration facts that say how a Task came about (its record, schedule, timing and first author): one read for 今天 and the task
+// list. The rule that turns them into 定时到点 / 你提的 / 会话发现 is shared/taskSource.ts.
 import type { TaskDetail, TaskTimingView } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { TaskScheduleOrigin } from "@evoloop/contracts/scheduling";
-import type { Tone } from "@evoloop/ui";
 import { api } from "./api";
 import { leaderProjectionMatchesTask } from "./leaderWorkLoad";
 
@@ -37,31 +36,4 @@ export async function readReportTaskFacts(projectId: string, items: readonly Lea
   }
   signal.throwIfAborted();
   return facts;
-}
-
-export type OriginKind = "schedule" | "owner" | "session" | "unread";
-export const originLabels: Readonly<Record<OriginKind | "returned", string>> = {
-  schedule: "定时到点", owner: "你提的", session: "会话发现", returned: "验收退回", unread: "来源未读回",
-};
-export const originTones: Readonly<Record<OriginKind | "returned", Tone>> = { schedule: "sky", owner: "violet", session: "teal", returned: "waiting", unread: "idle" };
-
-/**
- * Whether the registration's evidence opens with the reader: 使用者, or the account name `user` the agents write. Read past Markdown marks,
- * links and record identifiers at the start, as the evidence is shown.
- */
-function readerAsked(evidence: string | null | undefined): boolean {
-  const lead = (evidence ?? "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1").replace(/[*_`>#~]+/gu, "")
-    .replace(/https?:\/\/[^\s。，；）]+/gu, "")
-    .replace(/(?:\b(?:task|document|delivery|run):)?\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu, "")
-    .replace(/\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/giu, "")
-    .trimStart();
-  return /^(?:使用者|user(?![\w-]))/iu.test(lead);
-}
-
-/** How a Task came about: a schedule produced it, the reader asked for it, or a session registered what it found. */
-export function originKind(facts: ReportTaskFacts | undefined, me: string): OriginKind {
-  if (facts?.origin || facts?.timing?.executeAtUtc) return "schedule";
-  if (!facts?.detail) return "unread";
-  return facts.author === me || readerAsked(facts.detail.proposal?.evidence) ? "owner" : "session";
 }

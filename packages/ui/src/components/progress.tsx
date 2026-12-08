@@ -63,6 +63,62 @@ export function Steps({ steps, current, label, tone = "blue", compact = false, g
   );
 }
 
+export interface Waypoint {
+  /** The name under the node, for example a milestone's short name. */
+  label: string;
+  /** A second line under the name, in the node's tone, for example 12-04 · 等你回看. */
+  note?: string | undefined;
+  /** The node's colour: a state tone for a state, a role tone for a duty. Ink by default. */
+  tone?: Tone | undefined;
+  /** A filled node; hollow (the surface behind it showing through a ring in the tone) otherwise. What filled means is the caller's to say. */
+  filled?: boolean | undefined;
+  /** Words added to the spoken name after this node's label and note only, for what the fill or the colour says, for example 任务全部关闭. */
+  description?: string | undefined;
+}
+
+export interface WaypointsProps {
+  /** The nodes in order, left to right. */
+  points: readonly Waypoint[];
+  /** What the path is, for example 七个里程碑按到期日排开. Each node's label, note and description are added to it for a screen reader. */
+  label: string;
+  /** The least width of one node (a CSS length). Below that the path scrolls sideways instead of squeezing the names; 6.5rem by default. */
+  minPointWidth?: string | undefined;
+  /** The surface the path sits on, so the hollow nodes take its colour. A card by default. */
+  ground?: Ground | undefined;
+  className?: string | undefined;
+}
+
+/**
+ * Stations on one line, evenly spaced: where a set of things stands, each node in its own tone, filled or hollow, with a name and a second line
+ * under it. Unlike Steps there is no single current position (every node says its own state); unlike TimeAxis nodes are not placed by date, so two
+ * on the same day sit side by side instead of on top of each other. No node glows: nothing here is "now".
+ */
+export function Waypoints({ points, label, minPointWidth = "6.5rem", ground = "card", className }: WaypointsProps) {
+  const spoken = points.map(point => [point.label, point.note, point.description].filter(text => text?.trim()).join("，"));
+  const name = points.length ? `${label}：${spoken.join("；")}` : `${label}：没有节点`;
+  const last = points.length - 1;
+  return (
+    <div role="img" aria-label={name} data-figure="waypoints" data-unread={points.length ? undefined : ""} className={cn("overflow-x-auto", className)} style={groundStyle(ground)}>
+      {points.length ? (
+        <div className="grid pb-1" style={{ gridTemplateColumns: `repeat(${points.length}, minmax(${minPointWidth}, 1fr))` }}>
+          {points.map((point, index) => (
+            <div key={index} data-point="" data-filled={point.filled ? "" : undefined} data-tone={point.tone ?? "ink"} style={toneStyle(point.tone ?? "ink")}
+              className="flex min-w-0 flex-col items-center gap-2 px-1.5 text-center">
+              <span aria-hidden="true" className="flex items-center self-stretch">
+                <span className={cn("h-0.5 flex-1", index > 0 && "bg-line-strong")} />
+                <span className={cn("box-border size-[18px] shrink-0 rounded-full border-2 tone-edge", point.filled ? "tone-fill" : "ground-fill")} />
+                <span className={cn("h-0.5 flex-1", index < last && "bg-line-strong")} />
+              </span>
+              <span className="text-caption font-medium leading-(--leading-tight) text-foreground [overflow-wrap:anywhere]">{point.label}</span>
+              {point.note && <span className={cn("text-caption leading-(--leading-tight)", point.tone === "idle" || !point.tone ? "text-muted-foreground" : "tone-ink")}>{point.note}</span>}
+            </div>
+          ))}
+        </div>
+      ) : <span className="mt-2 block h-0 border-t-2 border-dashed border-figure-rest" />}
+    </div>
+  );
+}
+
 export interface TimeMark {
   /** Where it falls, in the same unit as `start` and `end` (a day number, a timestamp). */
   at: number;

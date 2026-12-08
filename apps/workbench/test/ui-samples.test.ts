@@ -22,7 +22,7 @@ test("the sample page renders all sections inside the data-ui scope", () => {
 test("the sample page shows every graphic component of the visual language, each figure with words for a screen reader", () => {
   const markup = renderToStaticMarkup(createElement(UiSamplesPage));
   for (const title of ["图标", "标签与图标块", "数量", "进度与时间"]) assert.ok(markup.includes(`>${title}<`), title);
-  for (const figure of ["ring", "meter", "day-bars", "stacked-bar", "unit-grid", "steps", "time-axis", "timeline"]) assert.ok(markup.includes(`data-figure="${figure}"`), figure);
+  for (const figure of ["ring", "meter", "day-bars", "stacked-bar", "unit-grid", "steps", "time-axis", "timeline", "waypoints"]) assert.ok(markup.includes(`data-figure="${figure}"`), figure);
   for (const name of iconNames) assert.ok(markup.includes(`data-icon="${name}"`), `icon ${name}`);
   // Identity: square for the system layer, a dashed seat where nothing is configured, a dot for each of the three states.
   assert.match(markup, /data-shape="square"/);

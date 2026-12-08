@@ -47,16 +47,18 @@ test("the now line and the relation bar say the same five things on every sample
     assert.equal(await page.locator("[data-task-diagnostics]").getAttribute("open"), null);
     if (key === "a") {
       await brief.getByText(/重新交付，已等 2\s天/).waitFor();
-      assert.match(await brief.innerText(), /上次验收没通过/);
+      // While it is reworked, 上一步 is the acceptance that sent it back: who, when, why, and its report.
+      assert.match(await brief.innerText(), /上一步：[^\n]*验收没通过。原因：/);
       assert.match(await brief.innerText(), /选中行的字重没有达到约定/);
       assert.equal(await brief.getByRole("link", { name: "看验收报告" }).getAttribute("href"), report);
-      const verifier = page.getByRole("list", { name: "任务接力" }).getByRole("listitem").filter({ has: page.locator("small", { hasText: "验收" }) });
-      await page.waitForFunction(wanted => document.querySelectorAll('[aria-label="任务接力"] li')[3]?.textContent === "验收" + wanted, agents.verify.title);
+      const verifier = page.locator('[data-relay-step="验收"]');
+      await verifier.getByText(agents.verify.title, { exact: true }).waitFor();
       assert.doesNotMatch(await verifier.innerText(), /acceptance-claude-agent|项目成员|指定验收者/);
     }
     if (key === "d") await brief.getByText(/还没人接，等.*安排人接手，已等 20\s*分钟/).waitFor();
     if (key === "e") await page.locator("[data-task-intro]").getByRole("link", {name: "每日验收巡检"}).waitFor();
     if (key === "f") await page.locator("[data-task-intro]").getByRole("link", {name: "系列的上一份"}).waitFor();
+    await page.locator("[data-task-more] > summary").click();
     await page.locator("[data-task-diagnostics] > summary").click();
     await bar.waitFor();
     // the assignment and the schedule origin are separate reads: wait until neither says it is still reading
@@ -170,13 +172,14 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
         await brief.getByText(/已排队，等前端实现按顺序接手，已等 20\s*分钟/).waitFor();
         assert.doesNotMatch(await brief.innerText(), /安排人接手|还没人接/);
       }
-      const intro = page.locator("[data-task-intro]");
-      for (const title of ["为什么做", "怎么来的", "在目标中的位置", "现在和目标"]) {
-        const row = intro.getByRole("heading", {name: title, exact: true});
-        await row.waitFor();
-        const box = await row.boundingBox();
-        if (width === 1440) assert.ok(box && box.y >= 0 && box.y + box.height <= height, title);
+      // The first screen at 1440 (the canvas drawing of 任务): the breadcrumb, 现在卡在谁手里, 谁交给谁 and the start of the three rows.
+      for (const block of [page.locator("[data-task-trail]"), page.locator("[data-task-brief]"), page.locator("[data-task-relay]"),
+        page.locator("[data-task-intro]").getByRole("heading", { name: "为什么做", exact: true })]) {
+        await block.waitFor();
+        const box = await block.boundingBox();
+        if (width === 1440) assert.ok(box && box.y >= 0 && box.y + box.height <= height, await block.innerText());
       }
+      await page.locator("[data-task-more] > summary").click();
       await page.locator("[data-task-diagnostics] > summary").click();
       await page.locator("[data-task-relations]").waitFor();
       await page.waitForFunction(() => !/读取名称…/.test(document.querySelector("[data-task-relations]")?.textContent ?? ""));

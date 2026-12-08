@@ -14,10 +14,10 @@
 | 位置 | 放什么（目标） |
 | --- | --- |
 | 左栏 | `/work` 上内层栏只有“任务 / 文档 / 日程”分区，不再列一遍任务。任务页 `/tasks/{ID}` 上是用来换任务的紧凑任务列表：每行是状态图标、标题（日程产生的例行 Task 用循环箭头代替图标，但只在没有更具体状态可说时——即图标本应是通用的空心圆，如待办、可开始；运行中、待验收、受阻等已有自己形状的状态保留各自图标，不被循环箭头盖掉，“例行”仍在下面一行的标签里说），下面一行是一枚标签（“等你验收”等需要你的状态，“等你验收”和行首的盾牌都是青绿，标签里不放图标；否则所属里程碑的到期日 `MM-DD`；不属于里程碑的用文字说明；归属没登记的不写）和职责名称。按画稿，列表紧接在分区下面：上方只有一行工具（条数、搜索、筛选与排序、重新读取）、范围（未关闭 / 全部，分段控件，按画稿）和里程碑筛选（带可见的小标题）。搜索框和状态、类型、排序（优先级、截止时间、最近进展、创建时间、对账阶段）、我的承接（分段控件之外的一个勾选项，有多少项一直写在名字后面，不等选中才显示）由工具行的两个图标按钮打开；其中任何一项不在默认值时一直显示（从带着搜索词或筛选的地址打开时就是展开的，手动清空或改回默认后控件留在原处，不抢也不丢焦点），收起时按钮写明“清除…并收起”并把它改回默认，不会有看不见的筛选在起作用；从别的状态清回“未关闭”时，地址里留着的阶段和里程碑一并清掉。内层栏“任务”分区后面写未完成任务的个数：没读全写“N+”，没读到不写 |
-| 中间 | 标题下先读当前进展，再看为什么做、怎么来的，以及目标到里程碑再到本任务的位置、固定文档里的当前图与目标图、提出到关闭交接的接力、验收条件清单。明确不属于里程碑时列登记理由。没有图时写“这项任务没有附图”；材料读失败时显示读取状态。接力标出当前责任，意见、验收、已跟进和等待前置分别沿用当前任务的责任记录。正文默认展开。标题上方的“正文 / 列表”回到列表页（带着列表的筛选，并标出这一项）。任务记录本身读回的形状不全（缺关键字段）时按读取失败处理，写“任务读取失败”（首次读）或“当前任务回读失败……不能视为当前状态”（重读），不把它当成一项空任务显示 |
+| 中间 | 按画稿 `Task.dc.html` 自上而下：面包屑（目标 › 里程碑 · 到期日 › 本任务）和标题；琥珀色“现在卡在谁手里”；“谁交给谁”五张接力卡；“为什么做 · 怎么来的 · 怎样算做成”一个面板；“现在和目标”两张图片卡；页末一行“任务正文全文、停止条件和排查信息”，页签都在它后面。标题上方的“正文 / 列表”回到列表页（带着列表的筛选，并标出这一项）。任务记录本身读回的形状不全（缺关键字段）时按读取失败处理，写“任务读取失败”（首次读）或“当前任务回读失败……不能视为当前状态”（重读），不把它当成一项空任务显示 |
 | 右栏 | 一张张卡片（按 12-08 右栏目标图）：谁在做（两句话：谁在做；在动还是没在动、为什么）；里程碑；文档（每行写它是什么：任务正文、当前图和目标图、第几次验收报告及结果，其余写文档自己的标题，每行一个图标块）；交付（这一轮交了没有，以前交过几次、各自结果）；历次修改（不是卡片，收成一行，点开才展开）；可收起 |
 
-任务详情有四个常用页签，运行与历史的入口在页末“排查信息”内。`/work` 是列表页（没有右栏），`/tasks/{ID}` 读一项任务；筛选与排序写在地址里。右栏不出现记录的类型词。1440px 以下右栏默认收起，窄屏用“任务信息”打开。
+任务详情的四个常用页签收在页末“任务正文全文、停止条件和排查信息”后面，点开或从指向某个页签、修订、运行的链接进来时展开；运行与历史的入口在其中的“排查信息”内。`/work` 是列表页（没有右栏），`/tasks/{ID}` 读一项任务；筛选与排序写在地址里。右栏不出现记录的类型词。1440px 以下右栏默认收起，窄屏用“任务信息”打开。
 
 | 页签 | 放什么 |
 | --- | --- |
@@ -28,29 +28,28 @@
 | 历史 | 状态变化、修订时间线、依据复核决定、验收约定；固定修订只读，只给“返回当前任务” |
 | 任务操作 | 当前身份在当前状态下能做的写入；定时任务（与新建任务相同，按任务时区填当地日期和时间；约定时间后的时区写名称，如“（上海）”，与日程页相同）；做不了的只计数。指定验收身份按本项目成员名称选：必须本人验收和独立智能体验收只列此刻能写入、类型符合的成员（必须本人验收不能不指定）；保留旧约定时人的使用由复核者代登记，人列出全部成员，智能体仍要能写入。身份文件改过时写明重启后的变化；成员读取中、列不出或要填服务身份时按完整标识填写 |
 
-## 任务页按画稿（实现顺序第 7 步）
+## 任务页按画稿（`Task.dc.html`）
 
-| 位置（设计图 `tools/design-canvas/project/WorkE.dc.html`） | 画法与来源（每个图形都对应读到的记录，没读到的照实写） |
+| 位置 | 画法与来源（每个图形都对应读到的记录，没读到的照实写） |
 | --- | --- |
-| 标签行 | 状态（未完成的任务写对账阶段，其余写任务状态，各有图标）、负责职责（职责的颜色，`shared/duties.ts`）、里程碑（旗子图标，短名和到期日写成一句“短名，MM-DD”，按画稿，链到里程碑详情；明确不属于写“不属于里程碑”） |
-| 承接 → 验收 | 在页末“排查信息”内：承接的智能体（28px 头像，职责颜色、图形和层的形状，名字，点进去是它的对话；只分派还没确认的写“待确认”），20px 的灰箭头，验收人（任务指定的验收身份；是使用者自己时头像写“你”）。“进行中”一类状态标签里的弧在转。没有承接或没有指定验收人的一侧画虚线位置并照实写，不编人 |
-| 排查信息中的步骤条 | 承接 → 进行 → 交付 → 验收，位置取对账阶段（`shared/taskSteps.ts`，与智能体页同一张对照表），颜色是负责职责的颜色。每步下面一行取自记录：承接写分派（已接受 / 已分派 / 未分派 / 未读到），交付写第几份，验收写最新一份交付的使用结论或“待验收”“等交付”；已关闭的任务不再写“等”：没有交付写“没有交付记录”，没有使用结论写“已关闭”；进行中的一步写“现在”并发光。已关闭四步全完成；已取消不画并写明；工作安排读取中、读取失败、未登记或结果未知时一步也不点亮，下面写原因 |
-| 完成条件 | 标题后写“N 条”（只在条件是一张清单时数）；清单每条前是虚线方框，不打勾：没有记录说哪一条已满足，也不写“0 / N”。下面一行写已记录的：关闭时记录验收已满足、最新一份交付的验收结论（没有就写待验收或还没有交付）、完成边界 |
-| 关闭后下一步 | 前置任务里列了这项任务的未完成任务，取自左栏读过的工作索引（本页不另读）；按索引的顺序列出并写明“先后没有记录”，不编第几步。没有、索引读全、且最近一次没有重读失败时整段才不出现；索引没读全或读取失败时照实说；索引曾读全但最近一次重读失败、沿用的是上次读回时，就算当时没有前置任务也不会悄悄消失，写明“当前待核对” |
-| 进展与讨论 | 纵向时间线（`Timeline`），从旧到新：新建、状态变化（修订历史）、每次分派与接受（分派记录）、每份交付、每次验收结论、关闭（关闭时同时写下的那条“改为已完成”不另列；凭决定关闭、没有交付的照实写），各带头像（人是首字，自动执行方和日程是方形，未登记名称的身份是虚线）；最后一条是现在这一步（阶段 · 等谁 · 已多久）。只列最近 8 条，更早的写条数并链到“历史”。修订或分派读取失败时写明缺哪部分并可重新读取。时间线下方是定时任务、协作和负责职责。当前关注、阶段区间与计划在页末展开 |
+| 面包屑 | “目标：…”取目标正文到第一个冒号或句号为止，全文在悬停提示，链到目标；“里程碑：短名 · MM-DD”链到里程碑详情；明确不属于里程碑写登记理由。状态、职责标签和“类型 · 第 N 版”挪进页末“排查信息” |
+| 现在卡在谁手里 | 琥珀色块。责任句用 `TaskCurrentResponsibility`，与今天页、任务列表一字不差；下一行“上一步”取进展记录最后一条（返工中取把它退回的那次验收，带原因和“看验收报告”）；持有它的智能体没在动、且原因要你知道（模型服务暂停、被别的任务占着、旧版、没确认接手、队伍暂停、没有记录）时再加一行红字，与右栏“谁在做”同一判断（`useTaskWho`）。已关闭的任务换成平静的块，写关闭时间、关闭人和结论 |
+| 谁交给谁 | 提出 → 安排 → 执行 → 验收 → 关闭后五张卡，每张上一行写已完成（带时间）/ 现在在这 / 还没到，中间是谁，下面是做了什么或要做什么；现在这一张琥珀色。窄屏横向滚动，不挤压 |
+| 为什么做 · 怎么来的 · 怎样算做成 | 一个面板三行。为什么做整段显示；怎么来的前面一枚来源标签（你提的 / 定时到点 / 会话发现，返工时再加“验收退回”），规则与今天页同源（`shared/taskSource.ts`）；怎样算做成逐条编号列出，上面一句写最近一次验收的结论和原因并链到报告，再一句写完成边界。验收记录没有逐条结果，所以每条不标“过了 / 没过” |
+| 现在和目标 | 两张 220px 高的图片卡并排（当前截图、目标图或目标原型），下面一行写是哪张、文件名和登记时间，点开是图所在的固定文档；没有图写“这项任务没有附图” |
+| 页末一行 | 停止条件、四个页签（当前工作里有目标、关闭后下一步、正文、进展与讨论）和“排查信息”（类型与版本、状态标签、状态与对账阶段、承接 → 验收、下一责任、“现在”与关系条、步骤条、当前关注、阶段区间、运行与历史）都在这里，功能不变 |
 | 右栏 · 谁在做 | 36px 智能体头像取职责颜色、图形和层的形状，名字（没派人写“还没派人”），下面一句写在动还是没在动及原因，只从现有记录读，按顺序取第一条：正在运行；已交付在等验收；在等前置任务；智能体所用模型服务暂停（额度用完或要重新授权，写暂停时刻，与团队空间同一判断 `useAgentStatusOf`）；正被另一项任务占着；派给它时任务是旧版；派了还没确认接手；还没派人。都读不出写“没在运行，原因没有记录”，不猜（`taskSidePresentation.ts`）。再一句小字补充接手情况。操作：进入对话、换人做（没派人时“派人做”）、确认接手（已接手时“接手记录”，到“运行与关联”） |
 | 右栏 · 里程碑 | 名称单独一行（链到详情），一条从定下那天（里程碑记录的创建时间）到到期日的进度条，填充到今天；下面一行写定下日、还有几天（过期写已过几天）和到期日（窄体数字，排在行尾，按画稿）；没有到期日或定下日没读到时进度条画虚线并写明 |
 | 右栏 · 交付 | 第一句写这一轮交了没有（交了写第几次、时间和验收结果），第二句写以前交过几次、各自通过没有；验收报告从验收记录里写明的报告文档找出，按它验的那次交付编号。下面是这一轮交付的成果、技术检查和验收，按钮“看每一次交付和验收”到“交付与使用”页签 |
-| 不在画稿上、仍然保留的 | 返回链接、正文 / 列表切换、读取时间与重新读取、“任务信息”按钮、“现在”与关系条、下一责任、旧判断与回读失败提示、正文、各页签及其表单、交付与使用。正文在时间线上方，原有的步骤条和状态对账记录在页末展开。版本收成一行“历次修改”，点开才是这张卡的内容（当前版本、固定依据、历史修订与依据与影响等链接、完整标识）；文档每行一行字，文档自己的标题和关系挪进悬停提示 |
 
 ## 标题下先读当前进展
 
 | 你想知道 | 页面怎样回答 |
 | --- | --- |
 | 轮到谁 | 当前责任、下一步和这一步的历时。还未正式分派时，已入队的任务显示等哪个会话按顺序接手；队伍暂停时标明等待恢复。返工时说明上次验收的结论和理由，点链接读同项目的固定报告，未附报告可打开当次验收记录。新交付等待自己的结论。任务关闭后，有发布记录才显示上线日期。 |
-| 为什么做、怎么来的 | 正文开头的缘由最多显示两行，全文在下方。日程产生的任务链接到日程并列出当次触发时间，系列任务可打开上一份。其他来源读登记依据首句和登记者。 |
-| 在目标的哪一段、要改成什么样 | 读任务所在的目标、里程碑和登记的图，随后是完成条件和接力。成员按对应的会话或职责名称显示。 |
-| 怎样还原经过 | 页末展开“排查信息”，可读跟进安排、阶段区间、历次分派、运行与关联、历史修订。指向具体运行或修订的链接直接打开对应内容。 |
+| 为什么做、怎么来的 | 正文里写缘由的一段整段显示，全文在页末。日程产生的任务链接到日程并列出当次触发时间，系列任务可打开上一份。其他来源读登记依据首句和登记者。 |
+| 在目标的哪一段、要改成什么样 | 面包屑写目标和里程碑；接力在三行面板上方，登记的图在它下方。成员按对应的会话或职责名称显示。 |
+| 怎样还原经过 | 页末展开“任务正文全文、停止条件和排查信息”，可读跟进安排、阶段区间、历次分派、运行与关联、历史修订。指向具体运行或修订的链接直接打开对应内容。 |
 
 截图（流程为返工、等智能体两天、最新验收使用失败）：[1440 浅色](../../assets/frontend-pages/task-now-light-1440.png)、[1440 深色](../../assets/frontend-pages/task-now-dark-1440.png)、[390 浅色](../../assets/frontend-pages/task-now-light-390.png)、[390 深色](../../assets/frontend-pages/task-now-dark-390.png)。
 
@@ -95,7 +94,7 @@
 | 文字上限 | 多行字段按合同写上限（正文 65536 字，其余 4000 字，名称 240 字）；超出时在字段下写明现有字数，不截断、不提交 |
 | 修订的作者与理由 | 人写的理由照原样显示，不认识的也照原样。服务端写给智能体的改成中文（`apps/workbench/src/shared/revisionPresentation.ts`，任务修订和文档修订共用）：首个修订写“新建任务”；派发写“派发执行时开始任务并固定依据”“自动循环派发并开始任务”；日程生成的写“按日程「名称」生成，计划时间 …”，每天重复生成的写“按每天重复生成，计划时间 …”。计划时间是那一次运行的计划时刻，不是修订时间（修订时间在“第 N 版”后面）；按日程（或重复）自己的时区写，和日程页一样，时区没读到时按读者时区写并注明。原始作者、原始理由、日程 / 重复序列 / 派发的 ID 和 UTC 计划时间在“完整标识”（右栏“版本”）或“原始记录”（历史页签）；文档修订的作者 `schedule:<ID>` 同样写成“日程「名称」” |
 | 正文里的标题 | 页面只有一个一级标题（任务名）。正文 Markdown 的标题整体排在所在段落之下：“正文”段从三级起，右栏速览、两版对照和历史修订从四级起，各级之间的距离不变 |
-| 下一步与下一责任 | 按阶段用工作台自己的话写下一步；受阻时写出卡住它的事实（几项依据待复核、哪项前置任务未通过验收、队列暂停原因），责任写类型和名称（如“职责 · 开发职责”）；智能体的名称和智能体页一致（`agentDisplayName`）：没登记名称的写“职责 · 外部接入的智能体”，不写服务端生成名称里的短标识，页首、表格“谁在做”列、手机列表和右栏都一样；表格和手机列表不写标识；名称未读回写“（名称待读取）”，服务端写给智能体的文字和原始 ID 只在“完整标识”里 |
+| 下一步与下一责任 | 按阶段用工作台自己的话写下一步；受阻时写出卡住它的事实（几项依据待复核、哪项前置任务未通过验收、队列暂停原因），责任写类型和名称（如“职责 · 开发职责”）；智能体的名称和智能体页一致（`agentDisplayName`）：没登记名称的写“职责 · 外部接入的智能体”，不写服务端生成名称里的短标识，页首、列表页“谁在做”和右栏都一样；列表页不写标识；名称未读回写“（名称待读取）”，服务端写给智能体的文字和原始 ID 只在“完整标识”里 |
 
 **列表**
 
@@ -123,7 +122,7 @@
 | 总览 | 一条分段条按“卡在谁手里”分段（被打回，等重交 · 正在做 · 交了，等验收 · 派了，等接手 · 还没人接 · 其他没关的；约好以后再看是条的空轨），下面一行图例写每组名称和个数，点了跳到下面那一组；各数加起来等于没关的任务数 |
 | 筛选行 | 里程碑小块、“搜任务名”；“更多筛选”（我的承接、状态、类型、排序）默认收起，有一项不在默认值时展开并写“有筛选在用” |
 | 分组 | 分组规则和组名、颜色与今天页同源（`apps/workbench/src/shared/taskGroups.ts`）；列表多一组“约好以后再看”：交给后续任务的、跟进记录约了以后再看的、定了以后开始而没人动过的 |
-| 每行 | 标题（点进任务页）；下面一行里程碑名（点进里程碑）和来源标签（定时到点、你提的、会话发现；被打回时先加“验收退回”；读不到写“来源未读回”，不挡整行），来源规则与今天页同源（`apps/workbench/src/shared/taskOrigin.ts`）。现在卡在谁手里：`TaskCurrentResponsibility` 那一句，和任务页标题下、今天页一字不差；下面一条等待时长条（相对这一页等得最久的一项），被打回时一行琥珀色“上次退回：…”，约了时间的写“约在 MM-DD HH:mm 开始/再看”。谁在做：智能体名称，没人时灰色“还没人”。最近一次变化：时间和一个词（登记、分派、接手、交付、验收通过、验收退回、执行结束、关闭） |
+| 每行 | 标题（点进任务页）；下面一行里程碑名（点进里程碑）和来源标签（定时到点、你提的、会话发现；被打回时先加“验收退回”；读不到写“来源未读回”，不挡整行），来源规则与今天页同源（`apps/workbench/src/shared/taskSource.ts`）。现在卡在谁手里：`TaskCurrentResponsibility` 那一句，和任务页标题下、今天页一字不差；下面一条等待时长条（相对这一页等得最久的一项），被打回时一行琥珀色“上次退回：…”，约了时间的写“约在 MM-DD HH:mm 开始/再看”。谁在做：智能体名称，没人时灰色“还没人”。最近一次变化：时间和一个词（登记、分派、接手、交付、验收通过、验收退回、执行结束、关闭） |
 | 页末 | “已关闭的 N 项不在上面。过去 24 小时关了 M 项。 看已关闭的任务”；其下一行“团队现在：N 个智能体，M 个在跑”默认收起，点开是各 Session 的占用与能力缺项（空闲不等于可接验收） |
 
 - 窄屏（390）每行各块按同一顺序上下排，没有横向滚动的表格；没有右栏预览，点一行直接进任务页。从任务页“列表”或智能体页“返回”回来时，地址里的 `selected=` 标出那一行。
@@ -194,9 +193,9 @@
 | 部分 | 主要源码 | 相关测试 |
 | --- | --- | --- |
 | 页面组合与左栏列表 | `TaskWorkspace.tsx`、`TaskRail.tsx`、`useTaskList.ts`、`taskListModel.ts`、`taskExperience.ts`、`apps/workbench/src/shared/taskStatus.ts` | `task-list-model.test.ts`、`task-experience.test.ts`、`task-workspace-browser.test.ts`、`shell-browser.test.ts`（空间切换后保留筛选、手机上没有表格）、`work-filter-pagination-browser.test.ts`、`work-status-recovery-browser.test.ts`、`work-status-retry-pagination-browser.test.ts`、`task-list-ci-browser.test.ts`（任务页左栏的行、范围切换、里程碑筛选、我的承接的计数不等选中才显示；列表页没有左栏清单和右栏、里程碑小块写进地址、图例加起来等于行数）、`task-stage-colors-ci-browser.test.ts`（1440 与 390 逐阶段读取左栏、详情和右栏的计算颜色）、`task-draft-conformance-ci-browser.test.ts`（未选中行是次要色、例行循环箭头只代替通用圆形图标） |
-| 列表页与排班 | `TaskList.tsx`、`TaskReconciliation.tsx`（排班与智能体名称）、`taskWorkspacePresentation.ts`（最近一次变化）、`apps/workbench/src/shared/taskGroups.ts`、`apps/workbench/src/shared/taskOrigin.ts`（与今天页同源的分组和来源）、`apps/workbench/src/shared/workStatusPresentation.ts` | `task-groups.test.ts`、`today-work.test.ts`、`task-workspace-presentation.test.ts`、`work-status.test.ts`、`task-list-all-open-ci-browser.test.ts`（行数、分组与图例）、`task-used-waits-browser.test.ts`、`task-opinion-ci-browser.test.ts`（列表行和任务页同一句）、`task-list-refresh-coherence-browser.test.ts` |
+| 列表页与排班 | `TaskList.tsx`、`TaskReconciliation.tsx`（排班与智能体名称）、`taskWorkspacePresentation.ts`（最近一次变化）、`apps/workbench/src/shared/taskGroups.ts`、`apps/workbench/src/shared/taskSource.ts`、`apps/workbench/src/shared/taskFacts.ts`（与今天页同源的分组、来源规则和来源读取）、`apps/workbench/src/shared/workStatusPresentation.ts` | `task-groups.test.ts`、`today-work.test.ts`、`task-workspace-presentation.test.ts`、`work-status.test.ts`、`task-list-all-open-ci-browser.test.ts`（行数、分组与图例）、`task-used-waits-browser.test.ts`、`task-opinion-ci-browser.test.ts`（列表行和任务页同一句）、`task-list-refresh-coherence-browser.test.ts` |
 | 右栏 | `TaskFacts.tsx`、`TaskAgentBlock.tsx`、`taskSidePresentation.ts`（谁在做的原因、交付各轮、文档叫法）、`taskFactsPresentation.ts`、`apps/workbench/src/shared/revisionPresentation.ts`、`apps/workbench/src/shared/useRevisionOrigin.ts`（版本行的作者与理由）、`TaskDocumentPeek.tsx`、`apps/workbench/src/shared/workPresentation.ts`（下一步、责任、验收接力用语）、`apps/workbench/src/shared/ui/RecordName.tsx`（智能体名称读 `apps/workbench/src/shared/agentRead.ts`，叫法同 `apps/workbench/src/shared/agentNamePresentation.ts`） | `task-side-presentation.test.ts`、`agent-name-task-side-browser.test.ts`（外部智能体在任务侧和智能体侧同名、正文没有短标识）、`revision-presentation.test.ts`、`task-wording-browser.test.ts`（`EVOLOOP_TASK_WORDING_SCREENSHOT_DIR`）、`task-list-model.test.ts`、`task-work-wording.test.ts`、`task-workspace-browser.test.ts`、`task-preview-current-responsibility-browser.test.ts`、`task-draft-conformance-ci-browser.test.ts`（历次修改默认收起到点开才展开、文档里任务固定的修订已有新版时在行内可见地警示，不止悬停标题） |
-| 跨空间返回 | `taskOrigin.ts`（链接从哪个页签或表格行出发）、`apps/workbench/src/shared/returnLink.ts`（哪些页面可返回、怎样称呼）、`apps/workbench/src/shared/ui/ReturnLink.tsx`、`apps/workbench/src/shared/taskNavigation.ts` | `return-link.test.ts`、`cross-space-return-browser.test.ts`（`EVOLOOP_RETURNS_SCREENSHOT_DIR` 存三个宽度的截图）、`task-session-return-browser.test.ts` |
+| 跨空间返回 | `taskOrigin.ts`（链接从哪个页签或列表行出发）、`apps/workbench/src/shared/returnLink.ts`（哪些页面可返回、怎样称呼）、`apps/workbench/src/shared/ui/ReturnLink.tsx`、`apps/workbench/src/shared/taskNavigation.ts` | `return-link.test.ts`、`cross-space-return-browser.test.ts`（`EVOLOOP_RETURNS_SCREENSHOT_DIR` 存三个宽度的截图）、`task-session-return-browser.test.ts` |
 | 任务正文与进展 | `TaskPage.tsx`、`TaskHead.tsx`（标签行与步骤条）、`TaskProgressParts.tsx`（完成条件、关闭后下一步、进展时间线）、`taskPagePresentation.ts`、`apps/workbench/src/shared/taskSteps.ts`、`TaskNow.tsx`（详细阶段与关系条）、`TaskBrief.tsx`（首屏摘要与来源）、`TaskArrangement.tsx`（当前关注、阶段区间与计划）、`TaskOwner.tsx`、`taskOwnerPresentation.ts`、`apps/workbench/src/features/discussions/TaskCollaborationThread.tsx`、`apps/workbench/src/shared/ui/MarkdownBody.tsx`（标题层级在 `apps/workbench/src/shared/ui/markdownContent.ts`） | `task-page-presentation.test.ts`、`task-page-ci-browser.test.ts`（页头、两种阶段的步骤条、完成条件、时间线、右栏，以及工作安排和修订读取失败时；左栏索引读全、无前置任务时本不出现，但索引重读失败、沿用上次读回时不会悄悄消失，照实说“当前待核对”）、`task-draft-conformance-ci-browser.test.ts`（完成条件/正文/进展与讨论三个标题是 15px/600、页面内容列边距 26/40/40）、`markdown-content.test.ts`、`task-workspace-presentation.test.ts`、`legacy-bits-browser.test.ts`、`task-edit-role-recovery.test.ts`、`task-owner-browser.test.ts`、`task-list-owner-browser.test.ts`、`task-session-return-browser.test.ts`、`discovery-browser.test.ts` |
 | 给意见 | `TaskOpinion.tsx`、`packages/contracts/src/task-opinion.ts` | `task-opinion-ci-browser.test.ts`、`packages/contracts/test/task-opinion.test.ts` |
 | 任务页签 | 记录者的叫法统一用 `apps/workbench/src/shared/actorPresentation.ts`（账号名照写，只有 UUID 的写“未登记名称的身份”，`worker-` 凭据写“自动执行方”，完整值在“完整标识”）；`TaskBasisTab.tsx`（两版对照里的非 Markdown 原件用 `apps/workbench/src/shared/ui/OriginalDocumentReader.tsx`）、`TaskDeliveryTab.tsx`、`TaskRuntimeTab.tsx`、`ResidentQueuePanel.tsx`（团队的运行与接入也用）、`apps/workbench/src/features/orchestration/`（自动循环）、`apps/workbench/src/features/references/`（Git 与外部来源登记，仓库规范也用；写入在 `referenceCommands.ts`）、`TaskHistoryTab.tsx`、`TaskActionsTab.tsx`、`EvidenceText.tsx` | `actor-presentation.test.ts`、`task-tabs-browser.test.ts`、`task-evidence-reading.test.ts`、`reference-commands.test.ts`、`legacy-bits-browser.test.ts`、`task-owner-presentation.test.ts`、`task-loop-browser.test.ts`（审计事件与交付页签的记录者不显示标识）、`schedule-run-session-path-browser.test.ts`、`document-original-reading-browser.test.ts` |

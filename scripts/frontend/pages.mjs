@@ -22,7 +22,7 @@ const agentReady = both(text("已核对：1024 下右栏默认收起"), async pa
   await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).waitFor();
   await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).waitFor();
 });
-const taskReady = both(heading(tasks.t1.title, 1), heading("完成条件"));
+const taskReady = both(heading(tasks.t1.title, 1), heading("怎样算做成"));
 /** The report renders inside an isolated frame; wait for its last section. */
 const reportReady = page => page.frameLocator("iframe").first().getByText("下一步").waitFor();
 const taskTabs = [["basis", "依据与影响"], ["delivery", "交付与使用"], ["runtime", "运行与关联"], ["history", "历史"], ["actions", "任务操作"]];
@@ -126,7 +126,7 @@ export const scenes = [
           intervals: round.intervals.map(interval => ({ ...interval, source: { kind: "delivery", id: item.delivery.deliveryId } })) })) } };
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...index, items: index.items.map(mine) }) });
     }); } },
-  { name: "journey", path: p("journey"), widths: [1440, 390, 1024], ready: both(heading("目标与里程碑"), text("新版任务与文档页")) },
+  { name: "journey", path: p("journey"), widths: [1440, 390, 1024], ready: both(heading("目标与里程碑"), text("首个可用版本")) },
   { name: "evaluations", path: p("evaluations"), ready: both(heading("评价与后果"), text("只给需求总图")) },
   { name: "evaluation", path: p(`evaluations/${evaluations.id}`), widths: [1440, 390, 1024], ready: heading("加入固定知识页后，右栏核对是否一次通过？", 1) },
 

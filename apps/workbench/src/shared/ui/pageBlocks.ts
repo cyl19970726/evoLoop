@@ -4,6 +4,8 @@ import { cardSurface, cn } from "@evoloop/ui";
 
 /** A section heading: 16px, semibold. A count or a time range after it takes `pageCount`. */
 export const pageHeading = "m-0 text-body font-semibold text-foreground";
+/** A smaller heading over a figure inside a page's column (the task page's 谁交给谁, 现在和目标): 14px, semibold, secondary. */
+export const pageSubheading = "m-0 text-small font-semibold text-text-secondary";
 /** The quiet part of a heading ("· 11", "· 过去 24 小时"). */
 export const pageCount = "font-normal text-muted-foreground";
 /** A raised panel of rows: give each row `border-t border-border first:border-t-0` (or `divide-y divide-border` on the list) and its own vertical padding. */
