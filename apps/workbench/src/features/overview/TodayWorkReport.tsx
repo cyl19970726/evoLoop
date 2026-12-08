@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type LiHTMLAttributes, type ReactNode } from "react";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { Chip, Meter, StackedBar, cardSurface, cn, toneColor, type Tone } from "@evoloop/ui";
+import { Chip, Meter, StackedBar, cn, toneColor, type Tone } from "@evoloop/ui";
 import { holdSummary, holdTarget } from "../../shared/providerHoldPresentation";
 import { useProviderHolds } from "../../shared/providerHolds";
 import { timingDuration } from "../../shared/taskTiming";
