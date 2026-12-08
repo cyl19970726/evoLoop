@@ -96,11 +96,11 @@ export function CapacitySummary({ projectId, overview, error, actorId }: {
   </section>;
 }
 
-/** The folded line for 排班: how many agents, how many are still working. */
+/** The folded line for 排班: how many agents, how many still hold registered work (which is not the same as running: a held agent holds work and runs nothing). */
 export function teamSummary(overview: AcceptanceOverviewView | null | undefined, error: string): string {
   if (error) return "团队现在：暂未读回；谁还能接工作";
   if (!overview) return "团队现在：正在读取；谁还能接工作";
   const capacity = Array.isArray(overview.capacity) ? overview.capacity : [];
   const working = capacity.filter(item => !item.persistedWorkIdle).length;
-  return `团队现在：${capacity.length} 个智能体，${working ? `${working} 个在跑` : "没有在跑的"}；谁还能接工作`;
+  return `团队现在：${capacity.length} 个智能体，${working ? `${working} 个手上有活` : "手上都没活"}；谁还能接工作`;
 }

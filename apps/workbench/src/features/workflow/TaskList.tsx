@@ -143,7 +143,8 @@ export function TaskList({ projectId, list, view, onView, linkFor, listHref, act
   const merged = [...groups.reduce((all, entry) => all.set(entry.group, [...all.get(entry.group) ?? [], ...entry.rows]), new Map<RowGroup, Row[]>())]
     .map(([group, rows]) => ({ group, rows }));
   const shown = merged.reduce((all, entry) => all + entry.rows.length, 0);
-  const longest = Math.max(0, ...merged.flatMap(entry => entry.rows.map(row => row.item?.timing?.current.elapsedMs ?? 0)));
+  // The bars compare the work that should move now: a Task parked for days until an agreed time would flatten every other bar, so it is left out of the scale.
+  const longest = Math.max(0, ...merged.filter(entry => entry.group !== "later").flatMap(entry => entry.rows.map(row => row.item?.timing?.current.elapsedMs ?? 0)));
   const agents = useAgentNames(projectId, merged.flatMap(entry => entry.rows.flatMap(row => row.item ? [assignmentSessionKey(row.item)] : [])).filter((key): key is string => !!key));
   // The row a link came back with (an agent page's 返回 names it) is marked and brought into sight once.
   const marked = React.useRef("");
@@ -351,7 +352,7 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, linkFor, a
       <span className="text-foreground">{closed ? closedTaskLine(task.state as "done" | "cancelled", item?.timing)
         : item ? <TaskCurrentResponsibility projectId={projectId} leader={item} reader={reader} me={actorId} />
         : "正在核对当前进展…"}</span>
-      {!closed && waited != null && longest > 0 && <Meter thin tone={rowGroupTones[group]} percent={Math.max(4, waited / longest * 100)} label="等待时长，相对这一页等得最久的一项" className="w-30" />}
+      {!closed && waited != null && longest > 0 && <Meter thin tone={rowGroupTones[group]} percent={Math.min(100, Math.max(4, waited / longest * 100))} label="等待时长，相对现在该动的任务里等得最久的一项" className="w-30" />}
       {item?.phase === "rework" && <span className="text-caption" style={{ color: toneColor("waiting") }} data-return-reason="">
         {observation ? `上次退回：${returnReason(fact, observation.id)}` : "上次执行或交付未通过，原因见任务。"}</span>}
       {later && later.at && Date.parse(later.at) > now && <span className="text-caption text-muted-foreground" data-later={later.reason}>
