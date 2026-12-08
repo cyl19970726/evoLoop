@@ -56,7 +56,7 @@ async function legacySnapshot(): Promise<Record<string, unknown[]>> {
           delete row.visual_evidence;
         }
         if ("method" in row) {
-          assert.equal(row.method, null, "125 must leave legacy revisions without a method");
+          assert.equal(row.method, null, "127 must leave legacy revisions without a method");
           delete row.method;
         }
       }

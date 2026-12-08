@@ -36,6 +36,7 @@ export const schedEventRetentionDays = 30;
 
 export interface WorkBoardWork { kind: "run" | "message" | "input"; id: string; taskId: string | null; taskTitle: string | null; startedAt: string | null; elapsedSeconds: number | null }
 export interface WorkBoardQueueItem { entryId: string; taskId: string; taskTitle: string | null; position: number; state: string; holdCode: string | null; source: string | null; addedAt: string; waitedSeconds: number }
+export const IDLE_MESSAGE_WAIT_MINUTES = 30;
 export interface WorkBoardSession {
   sessionId: string; roleId: string; roleTitle: string | null; state: string; provider: string | null;
   /** Running now: the Run, or the message / direct input whose Turn is running; null when idle. */
@@ -43,6 +44,8 @@ export interface WorkBoardSession {
   queue: WorkBoardQueueItem[];
   /** Queued ordinary messages waiting for this Session. */
   queuedMessages: number;
+  /** Oldest queued message when the Session is ready, has no active Turn and the message has waited over the threshold. */
+  overdueMessage?: { messageId: string; queuedAt: string };
   health: { recoveryGate: string; gateCause: string | null; providerHeld: boolean };
   /**
    * Whether a Run can start on this Session now. Set by the coordinator (it needs the private configuration the database does not hold); absent when it

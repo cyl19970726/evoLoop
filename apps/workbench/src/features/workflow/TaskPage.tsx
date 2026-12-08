@@ -1,3 +1,5 @@
+import { BriefText, TaskActor } from "./TaskActor";
+import { TaskBrief } from "./TaskBrief";
 import { TaskIntro } from "./TaskIntro";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { mayRespondAsHuman, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
@@ -21,7 +23,7 @@ import { leaderProjectionMatchesTask } from "../../shared/leaderWorkLoad";
 import { ResponsibleName, RoleName } from "../../shared/ui/RecordName";
 import type { ReadState } from "./taskFactsPresentation";
 import { PeekBoundary, TaskDocumentPeek } from "./TaskDocumentPeek";
-import { TaskFacts } from "./TaskFacts";
+import { StatusFacts, TaskFacts } from "./TaskFacts";
 import { taskGoal, taskMethodCaption, taskType } from "./taskWorkspacePresentation";
 import { appLocation, currentPath, onNavigate } from "../../shared/navigation";
 import { taskStateLabel } from "./taskCommands";
@@ -39,7 +41,6 @@ import { TaskFactChips, TaskHandoff, TaskStepCard } from "./TaskHead";
 import { CentreSection, TaskAfterClose, TaskConditions, TaskProgressTimeline } from "./TaskProgressParts";
 import { TaskArrangementFacts, TaskAttentionSection, useTaskAttention } from "./TaskArrangement";
 import { timingSummary, useTaskTiming } from "./TaskScheduleSection";
-import { actorText } from "../../shared/actorPresentation";
 import { readerNextText } from "../../shared/workPresentation";
 import { currentFollowUpTask } from "./taskFollowUp";
 type TaskTab = "overview" | "basis" | "delivery" | "runtime" | "history" | "actions";
@@ -263,7 +264,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       actorId={context.principal.actorId} linkForTab={linkForTab} openTab={selectTab} />
     <TaskStepCard projectId={projectId} detail={detail} leader={leaderTask} leaderState={leaderState} />
   </>;
-  const acceptanceNote = `${detail.proposal?.acceptanceMode === "independent_agent" ? "须由不同于实际提交者的智能体使用当前交付" : detail.proposal?.acceptanceMode === "human_required" ? "须由指定的受信用户本人使用当前交付" : "按任务原有验收合同核对"}${detail.proposal?.consumer ? ` · 指定身份 ${actorText(detail.proposal.consumer)}` : detail.proposal?.acceptanceMode ? " · 验收身份待实际签收" : ""}。任务状态、技术检查和实际使用分别记录。`;
+  const acceptanceNote = <>{detail.proposal?.acceptanceMode === "independent_agent" ? "由独立验收者试用当前交付" : detail.proposal?.acceptanceMode === "human_required" ? "由指定使用者本人验收" : "按任务登记的条件验收"}{detail.proposal?.consumer && <> · <TaskActor projectId={projectId} actor={detail.proposal.consumer} me={context.principal.actorId} fallback="指定验收者" /></>}</>;
   const sectionOpen = new URLSearchParams(currentPath().split("?")[1] ?? "").get("section");
   const openContent = () => panel?.openInPanel({
     id: `document:${detail.task.contentDocumentId}@${detail.task.contentRevisionId}`, title: "主正文",
@@ -295,11 +296,12 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         <p className="text-caption text-muted-foreground">{taskType(detail.task.kind)} · 第 {detail.task.version} 版{taskMethodCaption(detail.revision?.method)}</p>
         <h1 tabIndex={-1} className="text-title font-semibold leading-(--leading-tight) text-foreground outline-none [overflow-wrap:anywhere]">{detail.task.title}</h1>
       </div>
+      <TaskBrief projectId={projectId} detail={detail} leader={leaderTask} state={leaderState} reader={followUp ?? reader} me={context.principal.actorId} />
       <TaskIntro projectId={projectId} detail={detail} leader={leaderTask} state={leaderState} reads={documents.reads}
         actorId={context.principal.actorId} reader={followUp ?? reader} responsible={responsibilityLabel}
         canRespond={mayRespondAsHuman(context.principal, projectId)} conditions={<TaskConditions id={`${panelId("overview")}-acceptance`} projectId={projectId} detail={detail} note={acceptanceNote} actorId={context.principal.actorId} />} />
       {followUp && currentHandoff && <div className="flex flex-col gap-1.5 [overflow-wrap:anywhere]" data-task-now="followed">
-        <p data-task-now-text="" className="text-body font-medium text-foreground">{followUp.summary}</p>
+        <p data-task-now-text="" className="text-body font-medium text-foreground"><BriefText projectId={projectId} text={followUp.summary} /></p>
         <p className="text-label text-text-secondary" data-task-responsible="">
           {currentHandoff.state === "done" ? "回看已完成"
             : currentHandoff.state === "cancelled" ? <>回看取消，负责方待跟进 · <RoleName projectId={projectId} roleId={currentHandoff.owner} /></>
@@ -314,7 +316,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
           href={taskSectionHref(projectId, followUp.evidence.taskId, { revisionId: followUp.evidence.revisionId })}>核对固定跟进依据</a>
       </div>}
       {(acceptance || unspecified) && <section aria-label={unspecified ? "当前交付" : "本次验收"} className="flex min-w-0 flex-col gap-1.5 [overflow-wrap:anywhere]">
-        <h2 className="text-body font-semibold">{readerNextText(acceptance ?? unspecified, context.principal.actorId, mayRespondAsHuman(context.principal, projectId))}</h2>
+        <h2 className="text-body font-semibold"><BriefText projectId={projectId} text={readerNextText(acceptance ?? unspecified, context.principal.actorId, mayRespondAsHuman(context.principal, projectId)) ?? ""} /></h2>
         <p className="whitespace-pre-wrap text-label text-text-secondary">{detail.revision.acceptance}</p>
         {unspecified && <p className="text-label text-text-secondary">负责职责 · {responsibilityLabel}</p>}
         <a className="w-fit text-label text-primary hover:underline" href={linkForTab("delivery")}
@@ -322,20 +324,6 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       </section>}
       {(opinion || missingQuestion) && <TaskOpinion key={id + ":" + taskContext.principal.actorId} context={taskContext} detail={detail} prompt={opinion} leader={leaderTask}
         historical={!!selectedRevision} readBlock={writeBlock || opinionStatus} onReread={rereadTask} />}
-      {readerView ? <details className="text-label text-text-secondary">
-        <summary className="w-fit cursor-pointer hover:underline">工作安排与验收记录</summary>
-        <div className="mt-2 flex flex-col gap-2">
-          <TaskNowLine detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />
-          {factChips}
-          {handoff}
-          {linksAndSteps}
-        </div>
-      </details> : <>
-        {handoff}
-        <p className="text-label text-text-secondary" data-task-responsible="">下一责任：{responsibilityLabel}</p>
-        <TaskNowLine detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />
-        {linksAndSteps}
-      </>}
     </header>
     {(leaderState === "loading" || leaderState === "checking") && <p className="text-caption text-muted-foreground" role="status">{leaderState === "checking" ? "任务或工作安排已在读取期间变化，正在重新核对…" : "正在核对本任务当前的进展与具体责任…"}</p>}
     {leaderTaskError && <Notice tone="error">{leaderTaskError}</Notice>}
@@ -343,9 +331,8 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       action={<Button size="compact" onClick={() => selectTab("history")}>查看历史</Button>}>当前状态为“{taskStateLabel[detail.task.state]}”，请先核对旧判断与理由，再决定是否推进。旧判断理由：{detail.task.legacyDecision.reason}</Notice>}
     {error && <Notice tone="error">当前任务回读失败：{error}。页首保留上次读回的内容，不能视为当前状态；编辑草稿仍留在本页。</Notice>}
     <Tabs value={tab} onValueChange={value => selectTab(value as TaskTab)}>
-      {/* TabsList already scrolls sideways without squeezing a segment when the six tabs do not fit (390px, @evoloop/ui). */}
       <TabsList id={tabsId} aria-label="任务详情">
-        {taskTabs.map(item => <TabsTrigger key={item.id} value={item.id} id={tabId(item.id)} aria-controls={panelId(item.id)}>
+        {taskTabs.filter(item => item.id !== "runtime" && item.id !== "history").map(item => <TabsTrigger key={item.id} value={item.id} id={tabId(item.id)} aria-controls={panelId(item.id)}>
           {item.label}{item.id === "basis" && pending.length > 0 && <span className="ml-1 tabular-nums text-warning">{pending.length}</span>}
         </TabsTrigger>)}
       </TabsList>
@@ -360,11 +347,6 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
             historyHref={linkForTab("history")} openHistory={() => selectTab("history")} currentInHeader={readerView} />
           <TimingLine projectId={projectId} taskId={id} onOpen={openSchedule} />
           <TaskCollaborationThread projectId={projectId} taskId={id} refresh={refresh + readVersion} from={taskOrigin(projectId, detail.task, context.principal.actorId)} />
-          {leaderTask && <TaskAttentionSection key={`${projectId}:${id}:${detail.task.currentRevisionId}`} context={taskContext} detail={detail} leader={leaderTask} />}
-          {leaderTask && <details id="task-timing" className="group border-t border-border pt-3" {...(sectionOpen === "timing" ? { open: true } : {})}>
-            <summary className="w-fit cursor-pointer text-label font-medium text-primary hover:underline">阶段区间、计划与来源</summary>
-            <div className="mt-3"><TaskArrangementFacts projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} responsibleName={responsibleName} /></div>
-          </details>}
           <details data-task-owner="" className="border-t border-border pt-3"><summary className="w-fit cursor-pointer text-label font-medium text-primary hover:underline">负责职责与同职责的其他智能体</summary>
             <p className="mt-2 text-caption text-muted-foreground">职责是持续的分工，具体承接看右栏的绑定与接受记录；同职责的其他智能体不代表承接了本任务。</p>
             <div className="mt-2"><TaskOwner projectId={projectId} from={taskOrigin(projectId, detail.task, context.principal.actorId)} owner={detail.task.owner} readKey={`${refresh}:${readVersion}:${detail.revision.id}`} onResolved={setResponsibleName} /></div></details>
@@ -378,17 +360,41 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
           context={taskContext} allowHumanRelay={leaderState === "ready" && !selectedRevision && !followUp && !opinionRequested
             && detail.task.state === "in_progress" && currentDelivery?.taskRevisionId === detail.revision.id && currentDelivery.technicalResult === "passed"} /></SectionBoundary>
       </TabsContent>
-      <TabsContent value="runtime" forceMount hidden={tab !== "runtime"} id={panelId("runtime")} aria-labelledby={tabId("runtime")} className="pt-5 outline-none">
-        <SectionBoundary label="运行与关联"><TaskRuntimeTab context={taskContext} detail={detail} active={active && tab === "runtime"} overviewHref={linkForTab("overview")} /></SectionBoundary>
-      </TabsContent>
-      <TabsContent value="history" forceMount hidden={tab !== "history"} id={panelId("history")} aria-labelledby={tabId("history")} className="pt-5 outline-none">
-        <SectionBoundary label="历史"><TaskHistoryTab projectId={projectId} detail={detail} selectedRevision={selectedRevision} /></SectionBoundary>
-      </TabsContent>
       <TabsContent value="actions" forceMount hidden={tab !== "actions"} id={panelId("actions")} aria-labelledby={tabId("actions")} className="pt-5 outline-none">
         <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState} missingOpinionQuestion={missingQuestion} handledByFollowUp={!!followUp}
           documents={documents.documents} documentsPending={documents.pending} documentsFailed={documents.failed} onRereadDocuments={rereadTask}
           onRereadLeader={() => setReadVersion(value => value + 1)} /></SectionBoundary>
       </TabsContent>
+      <details key={id} data-task-diagnostics="" className="mt-6 border-t border-border pt-3"
+        open={tab === "runtime" || tab === "history" || sectionOpen === "attention" || sectionOpen === "timing" || undefined}>
+        <summary className="w-fit cursor-pointer font-medium text-text-secondary">排查信息</summary>
+        <div className="mt-3 flex min-w-0 flex-col gap-4">
+          <section className="space-y-2">
+            <h3 className="text-label font-semibold">状态与对账阶段</h3>
+            <StatusFacts context={context} detail={detail} read={{ state: leaderState, value: leaderTask }} linkForTab={linkForTab} />
+          </section>
+          {readerView && factChips}
+          {handoff}
+          <p className="text-label text-text-secondary" data-task-responsible={readerView ? undefined : ""}>下一责任：{responsibilityLabel}</p>
+          <TaskNowLine detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />
+          {linksAndSteps}
+          {leaderTask && <TaskAttentionSection key={`${projectId}:${id}:${detail.task.currentRevisionId}`} context={taskContext} detail={detail} leader={leaderTask} />}
+          {leaderTask && <details id="task-timing" className="group border-t border-border pt-3" {...(sectionOpen === "timing" ? { open: true } : {})}>
+            <summary className="w-fit cursor-pointer text-label font-medium text-primary hover:underline">阶段区间、计划与来源</summary>
+            <div className="mt-3"><TaskArrangementFacts projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} responsibleName={responsibleName} /></div>
+          </details>}
+          <TabsList aria-label="运行与历史">
+            {taskTabs.filter(item => item.id === "runtime" || item.id === "history").map(item =>
+              <TabsTrigger key={item.id} value={item.id} id={tabId(item.id)} aria-controls={panelId(item.id)}>{item.label}</TabsTrigger>)}
+          </TabsList>
+          <TabsContent value="runtime" forceMount hidden={tab !== "runtime"} id={panelId("runtime")} aria-labelledby={tabId("runtime")} className="pt-5 outline-none">
+            <SectionBoundary label="运行与关联"><TaskRuntimeTab context={taskContext} detail={detail} active={active && tab === "runtime"} overviewHref={linkForTab("overview")} /></SectionBoundary>
+          </TabsContent>
+          <TabsContent value="history" forceMount hidden={tab !== "history"} id={panelId("history")} aria-labelledby={tabId("history")} className="pt-5 outline-none">
+            <SectionBoundary label="历史"><TaskHistoryTab projectId={projectId} detail={detail} selectedRevision={selectedRevision} /></SectionBoundary>
+          </TabsContent>
+        </div>
+      </details>
     </Tabs>
     <ContextPanelContent><TaskFacts context={context} taskId={id} detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} /></ContextPanelContent>
   </div></TaskWriteBlock.Provider>;

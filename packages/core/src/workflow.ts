@@ -113,7 +113,7 @@ async function askToLookAtResult(tx: Transaction, task: Task, method: string | n
   await tx.decisionRequests.insertDecisionRequest({ projectId: task.projectId, id: nextId(), requestedBy: actorId, requestedFrom: reviewer, taskId: task.id,
     subject: `看一眼结果：${task.title}`.slice(0, 240),
     question: `这项任务已验收并关闭。${how}，请你像平时使用那样看一眼结果：它做成了任务目的里的那件事吗？不是的话，在理由里写哪里不对，这会写进这一类事的方法。`,
-    options: ["是我要的", "不是我要的"], state: "open", answer: null, answerReason: null, answeredBy: null, answeredAt: null, withdrawnReason: null,
+    options: ["是我要的", "不是我要的"], readerBrief: null, state: "open", answer: null, answerReason: null, answeredBy: null, answeredAt: null, withdrawnReason: null,
     version: 1, createdAt: now, updatedAt: now });
 }
 

@@ -8,6 +8,7 @@ import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { SessionLinePump, type SessionLinePumpDeps } from "../../../apps/coordinator/src/session-line/pump.ts";
+import { readLeaderWorkTask } from "../src/work-index.ts";
 import { PgSessionMessages } from "../src/session-messages.ts";
 import { AcceptanceRelayService } from "../../../apps/coordinator/src/acceptance-relay/service.ts";
 
@@ -97,7 +98,13 @@ const settle = async () => { for (let i = 0; i < 4; i++) await pump.tick(); };
 
 test("entries keep their order, move one step, and a queued Task cannot be started, reserved or reassigned another way", async () => {
   const a = await newTask("A"), b = await newTask("B"), c = await newTask("C");
+  const readB = () => readLeaderWorkTask(pool, p, b);
+  assert.equal((await readB())?.sessionLine, null);
   const first = await append(a); await append(b); await append(c);
+  const waiting = await readB();
+  assert.equal(waiting?.phase, "unassigned");
+  assert.equal(waiting.assignment, null);
+  assert.deepEqual(waiting.sessionLine, { sessionId: session, state: "queued" });
   assert.deepEqual((await entries()).map(e => e.taskId), [a, b, c]);
   assert.equal(await reject({ type: "line.append", projectId: p, operationId: randomUUID(), sessionId: session, taskId: a,
     expectedTaskVersion: (await task(a)).version, reason: "again" }), "TASK_ALREADY_QUEUED");
@@ -115,6 +122,7 @@ test("entries keep their order, move one step, and a queued Task cannot be start
   // Removing the entry frees the Task for an ordinary arrangement.
   const removed = await entryOf(b);
   await apply({ type: "line.remove", projectId: p, operationId: randomUUID(), entryId: removed.id, expectedVersion: removed.version, reason: "Leader decided otherwise" });
+  assert.equal((await readB())?.sessionLine, null, "a withdrawn entry no longer identifies the next Session");
   await apply({ type: "task.start", projectId: p, operationId: randomUUID(), taskId: b, expectedVersion: 1, reason: "start directly" });
   assert.equal((await task(b)).state, "in_progress");
   for (const entry of await entries()) await apply({ type: "line.remove", projectId: p, operationId: randomUUID(), entryId: entry.id, expectedVersion: entry.version, reason: "cleanup" });
@@ -423,6 +431,36 @@ const busyRun = async () => {
   await apply({ type: "runtime.run.reserve", projectId: p, operationId: randomUUID(), runId, taskId: busy, sessionId: session, expectedVersion: (await task(busy)).version, input: "busy" });
   return runId;
 };
+test("the work board identifies the oldest overdue message only while its Session is idle and ready", async () => {
+  await cleanLine();
+  const { readWorkBoard } = await import("../src/work-board.ts");
+  const boardSession = async () => (await readWorkBoard(pool, p)).sessions.find(s => s.sessionId === session)!;
+  const post = async (minutesAgo: number) => {
+    const messageId = randomUUID();
+    const { rows } = await pool.query(`INSERT INTO session_message
+      (project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+      VALUES ($1,$2,$3,'owned',$4,'lead','waiting','queued',1,now()-make_interval(mins => $5),now())
+      RETURNING created_at`, [p, messageId, randomUUID(), session, minutesAgo]);
+    return { messageId, queuedAt: rows[0].created_at.toISOString() };
+  };
+  const runId = await busyRun();
+  await post(29);
+  const oldest = await post(31);
+  assert.deepEqual((await boardSession()).overdueMessage, oldest, "a reserved Run has no active Turn yet");
+  await runtime.beginDispatch(p, runId);
+  const run = (await uow.read(p, r => r.getRuntimeRun(runId)))!;
+  await runtime.bindTurn(p, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: run.operationId });
+  assert.equal((await boardSession()).overdueMessage, undefined, "active work accounts for the wait");
+  await runtime.recordTurn(p, runId, `turn-${runId}`, "completed", "done", { completedAtUtc: deps.clock.now() });
+  const idle = await boardSession();
+  assert.equal(idle.queuedMessages, 2);
+  assert.deepEqual(idle.overdueMessage, oldest);
+  await apply({ type: "session.message.cancel", projectId: p, operationId: randomUUID(), messageId: oldest.messageId,
+    expectedVersion: 1, reason: "withdraw oldest message" });
+  assert.equal((await boardSession()).overdueMessage, undefined, "the remaining message is younger than 30 minutes");
+  await cleanLine();
+});
+
 const runsOf = (taskId: string) => uow.read(p, r => r.listRuntimeRuns(taskId));
 
 test("review 1: a refusal that only meant wait is retried under fresh ids and the entry starts", async () => {

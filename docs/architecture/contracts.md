@@ -55,6 +55,7 @@
 | `task.update` | `task` | 否 |
 | `task.stage.set` | `task` | 否 |
 | `decision.request.answer` | `task` | 是 |
+| `decision.request.brief.set` | `task` | 是 |
 | `decision.request.withdraw` | `task` | 是 |
 | `discussion.action.decide` | `task` | 是 |
 | `discussion.action.execute` | `task` | 是 |
@@ -187,7 +188,7 @@
 
 ### 正文、执行与验收责任
 
-`task.create` 接收 title/content/acceptance/owner 和按需元数据，一次创建 Task 与主 DocumentRevision。Task/TaskRevision 的 content 是固定主正文的读取投影，不另存正文。Task.kind 可为空或 implementation/research/validation/defect/documentation/operation（迁移 095 扩到六种，旧数据不变）；所有类型共用 todo/in_progress/done/cancelled。TaskRevision.method 可为空、`new` 或一份方法 skill 的名字（迁移 125，DEC-060）：方法 skill 是 `.agents/skills/<名字>/SKILL.md` 且头部 `metadata.kind` 为 `task-method`，`metadata.maturity` 为 `trial` 或 `approved`。`task.create`、`task.update` 写入时由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`。任务输入签名只在写了方法时包含它。方法为 `new` 或 `trial` 的 Task 关闭时，在同一事务里向私有配置 `methodResultReviewers` 为该项目指定的身份写一条 decision request（关闭者本人是该身份、方法已认可、未写方法或未配置时不写）。项目 Goal 与 Role.goal 不改变含义，Schedule 的新 TaskTemplate 使用 content，旧模板仅在读取时兼容。
+`task.create` 接收 title/content/acceptance/owner 和按需元数据，一次创建 Task 与主 DocumentRevision。Task/TaskRevision 的 content 是固定主正文的读取投影，不另存正文。Task.kind 可为空或 implementation/research/validation/defect/documentation/operation（迁移 095 扩到六种，旧数据不变）；所有类型共用 todo/in_progress/done/cancelled。TaskRevision.method 可为空、`new` 或一份方法 skill 的名字（迁移 127，DEC-060）：方法 skill 是 `.agents/skills/<名字>/SKILL.md` 且头部 `metadata.kind` 为 `task-method`，`metadata.maturity` 为 `trial` 或 `approved`。`task.create`、`task.update` 写入时由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`。任务输入签名只在写了方法时包含它。方法为 `new` 或 `trial` 的 Task 关闭时，在同一事务里向私有配置 `methodResultReviewers` 为该项目指定的身份写一条 decision request（关闭者本人是该身份、方法已认可、未写方法或未配置时不写）。项目 Goal 与 Role.goal 不改变含义，Schedule 的新 TaskTemplate 使用 content，旧模板仅在读取时兼容。
 
 开始时校验当前版本、实际授权和固定原件，原子发布主正文、封存 BasisSet 并进入 in_progress；外部材料可显式加入，主正文会自动加入，无需独立创建/采纳其他 Document。`task.start` 保留明确的 Task 决定权核验；状态简化不把旧提议自动变成已获准运行。Runtime 只从已开始的 in_progress Task 派发。
 
@@ -478,6 +479,8 @@ Task 协作通道把 question/answer/progress/blocker/handoff/result 固定到�
 `GET /api/projects/:projectId/decisions-for-me` 读出等当前身份决定的事项：职责提案（`role_definition` 为 candidate）、阶段提案（`project_stage` 为 proposed）——这两类只对有 `management` 类别与决定权的身份列出——、Task 讨论里 `recipientActorId` 指名当前身份的 `question` 消息（当前身份的回复或“已采纳/已解决”回执前一直在）、以及发给当前身份的未答复决定请求。每项有类型、标题、说明、提出者、时间和决定位置所需的 ID。
 
 “Leader 请你确认”没有结构化来源，所以新增 `decision_request`（迁移 102）：`decision.request.create`（`task` 类别；`requestedFrom` 是被请求的身份，可带 `taskId` 与至多 10 个选项）、`decision.request.answer`（只有被请求的身份，选项非空时答案必须是其中之一，带版本）、`decision.request.withdraw`（只有提出者，Task 决定权）。已答复或撤回的请求离开列表；答复保留在 `decision_request` 行里。
+
+开放决定请求可另存发起人亲写的 `readerBrief`（迁移 126）。`question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行。旧记录为 null。发起时可附短稿，也可由原发起人持 Task 写权限和决定权执行 `decision.request.brief.set`，带当前 `expectedVersion`，只更新短稿、版本和更新时间。每日卡片从当前身份的开放请求投影读取短稿，缺稿时提示发起人补充。链接定位到保留全文和答复入口的原请求，关联任务状态不决定该请求是否开放。
 
 ### Leader 通知层
 

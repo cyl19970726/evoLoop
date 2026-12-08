@@ -1,18 +1,14 @@
-// What the 里程碑 block (今天) and the 目标与里程碑 table say, in the words of docs/frontend/milestones-design.md §4 and §5. Pure: the stage projection and
-// the verification ladder go in, rows and sentences come out. Statuses are the service's `statusLabel`; nothing here derives a status, and a missing
+// Shared labels for the Today milestone block and 目标与里程碑. Statuses are the service's `statusLabel`; nothing here derives a status, and a missing
 // value is said as missing ("未定", "未登记", "还没有任务"), never as 0 or a verdict.
 import type { StatusTone } from "@evoloop/ui";
 import type { StageReview } from "@evoloop/contracts";
-import type { LadderView } from "@evoloop/contracts/milestones";
-import { taskBucket, type StageProjection, type StageProjectionStage, type StageProjectionTasks, type StageStatus } from "@evoloop/contracts/stage-projection";
+import { taskBucket, type StageProjection, type StageProjectionStage, type StageStatus } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 
 export const NOT_SET = "未定";
 export const NOT_REGISTERED = "未登记";
 export const NO_REVIEW = "暂无回看";
-export const NO_TASKS = "还没有任务";
 export const NO_STAGES = "这个项目还没有里程碑";
-export const LADDER_UNREADABLE = "阶梯读不到";
 
 /** The status table's tone for each of the seven words (and the one record-missing case). Reached words only ever come with a review. */
 export const statusTone: Record<StageStatus, StatusTone> = {
@@ -20,21 +16,10 @@ export const statusTone: Record<StageStatus, StatusTone> = {
   partially_achieved: "waiting", not_achieved: "blocked", not_accepted: "history", review_missing: "unknown",
 };
 
-/** 任务格: 进行 a · 卡住 b; 未开始 c; 已关闭 d; 还没有任务. */
-export function taskCell(tasks: StageProjectionTasks): string {
-  if (!tasks.total) return NO_TASKS;
-  if (tasks.inProgress || tasks.blocked) return `进行 ${tasks.inProgress} · 卡住 ${tasks.blocked}`;
-  if (tasks.notStarted) return `未开始 ${tasks.notStarted}`;
-  return `已关闭 ${tasks.closed}`;
-}
-
 /** 到期日格: MM-DD (the full date is the title), 未定 when none. */
 export function dueCell(dueOn: string | null): { text: string; title: string } {
   return dueOn ? { text: dueOn.slice(5), title: dueOn } : { text: NOT_SET, title: "这个里程碑没有登记到期日" };
 }
-
-/** 怎样算到了: the registered text, or 未登记. */
-export const checkCell = (checkMethod: string | null): string => checkMethod?.trim() ? checkMethod.trim() : NOT_REGISTERED;
 
 /** The first non-empty line of a stage's text, without a leading "名称：" label (old stages wrote their name that way). */
 export const firstLine = (text: string): string => (text.split("\n").map(line => line.trim()).find(Boolean) ?? "").replace(/^名称\s*[:：]\s*/, "");
@@ -69,15 +54,10 @@ export function unownedLine(unowned: number, read: { items: number; complete: bo
   return unowned > 0 ? `${unowned} 项未关闭任务未归属里程碑` : "没有未归属里程碑的未关闭任务";
 }
 
-export interface LadderLine { key: string; name: string; status: string }
-/** One line per level for the folded ladder row: the level's name and its status sentence; a level the roadmap has no status for says 未登记. */
-export function ladderLines(ladder: LadderView): LadderLine[] {
-  return ladder.levels.map(level => ({ key: level.key, name: level.name, status: level.status?.trim() || NOT_REGISTERED }));
-}
 export type Bucket = ReturnType<typeof taskBucket>;
 export const bucketLabel: Record<Bucket, string> = { inProgress: "进行", blocked: "卡住", notStarted: "未开始", closed: "已关闭" };
 export const bucketOrder: Bucket[] = ["inProgress", "blocked", "notStarted", "closed"];
-/** A stage's tasks from the work index, grouped as the task cell counts them. */
+/** A stage's tasks from the work index, grouped using the milestone projection's task buckets. */
 export function groupTasks<T extends Pick<LeaderWorkTask, "phase" | "taskState">>(tasks: readonly T[]): Array<{ bucket: Bucket; label: string; tasks: T[] }> {
   return bucketOrder.map(bucket => ({ bucket, label: bucketLabel[bucket], tasks: tasks.filter(task => taskBucket({ phase: task.phase, state: task.taskState }) === bucket) })).filter(group => group.tasks.length);
 }

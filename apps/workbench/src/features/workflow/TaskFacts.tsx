@@ -2,6 +2,7 @@
 // it → its milestone as a span of days → state and reconciliation phase → related documents with a tile per kind →
 // delivery and use → version. The same blocks serve the task page and the table view's
 // selected row. Documents open as tabs beside the center (useContextPanel().openInPanel), never replacing it.
+import { BriefText, TaskActor } from "./TaskActor";
 import { currentStageText, usedWaitResponsibility } from "../../shared/leaderWorkLoad";
 import React from "react";
 import type { TaskDetail } from "@evoloop/contracts";
@@ -90,7 +91,7 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
     </header>}
     <FactsSection title="承接" label="承接智能体" icon="person"><TaskAgentBlock context={context} task={detail.task} run={runRead} runtimeHref={linkForTab("runtime")} /></FactsSection>
     <FactsSection title="里程碑" icon="flag"><MilestoneFacts projectId={projectId} read={phaseRead} /></FactsSection>
-    <FactsSection title="状态与对账阶段" icon="gauge"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>
+    {given === undefined && <FactsSection title="状态与对账阶段" icon="gauge"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>}
     <FactsSection title="关联文档" icon="paperclip" className="gap-1"><DocumentFacts projectId={projectId} detail={detail} /></FactsSection>
     <FactsSection title="交付与使用" icon="box"><DeliveryFacts projectId={projectId} detail={detail} linkForTab={linkForTab} /></FactsSection>
     {/* Collapsed to one line, not boxed (design drawing WorkE): the version card sits below the other cards, not inside one. */}
@@ -98,7 +99,7 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
   </div>;
 }
 
-function StatusFacts({ context, detail, read, linkForTab }: {
+export function StatusFacts({ context, detail, read, linkForTab }: {
   context: MutationContext; detail: TaskDetail; read: Read<LeaderWorkTask | null>; linkForTab(tab: TaskSection): string;
 }) {
   const projection = read.state === "ready" ? read.value ?? undefined : undefined;
@@ -252,7 +253,7 @@ function DeliveryFacts({ projectId, detail, linkForTab }: { projectId: string; d
         <span className="mt-0.5 block text-caption text-muted-foreground">登记于 {date(latest.createdAt)}</span></Fact>
       <Fact label="技术检查"><StatusTag tone={latest.technicalResult === "passed" ? "done" : "blocked"} label={latest.technicalResult === "passed" ? "已通过" : "未通过"} /></Fact>
       <Fact label="使用记录">{observations.length
-        ? <ul className="flex flex-col gap-0.5">{observations.map(item => <li key={item.id}>{observationResultLabel[item.result]} · {item.observer}（{item.observerKind === "human" ? "人" : "智能体"}）</li>)}</ul>
+        ? <ul className="flex flex-col gap-0.5">{observations.map(item => <li key={item.id}>{observationResultLabel[item.result]} · <TaskActor projectId={projectId} actor={item.observer} fallback="验收者" />（{item.observerKind === "human" ? "人" : "智能体"}）</li>)}</ul>
         : <span className="text-text-secondary">尚无本次交付的使用记录；旧记录不沿用。</span>}</Fact>
     </div> : <p className="flex min-w-0 items-center gap-3 rounded-lg border border-dashed border-line-strong p-3 text-label text-text-secondary" data-delivery-empty="">
       <Icon name="tray" size={32} filled={false} className="shrink-0 text-muted-foreground" />
@@ -262,8 +263,8 @@ function DeliveryFacts({ projectId, detail, linkForTab }: { projectId: string; d
       <h4 className="text-caption font-medium text-muted-foreground">验收接力</h4>
       {relays.data.items.map(item => <div key={item.relayId} className="rounded-md bg-muted px-3 py-2 text-caption text-text-secondary">
         <p className="font-medium text-foreground">{relayStageLabel[item.stage] ?? "验收"} · {relayStateLabel[item.state] ?? "状态未识别"}</p>
-        <p>{item.scopeDescription}</p>
-        <p>{relayRecipient(item)}</p>
+        <p><BriefText projectId={projectId} text={item.scopeDescription} /></p>
+        <p><BriefText projectId={projectId} text={relayRecipient(item)} /></p>
         {item.blockedReason && <p className="text-warning">投递受阻，需要处理；原因见完整标识。</p>}
         <p>{relayProgress(item)}</p>
         <FullIdentifiers className="mt-1" rows={[{ label: "验收范围", value: item.scopeKey }, { label: "接收者", value: item.recipientActorId },

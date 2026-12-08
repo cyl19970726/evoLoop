@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { Goal, GoalRevision, Stage, StageReview, StageRevision } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { ChevronRight, Plus, RefreshCw } from "lucide-react";
-import { Button, EmptyState, ErrorState, ListRow, LoadingState, Notice, RefreshingIndicator, Select, StatusTag, cn } from "@evoloop/ui";
+import { Button, EmptyState, ErrorState, ListRow, LoadingState, Notice, RefreshingIndicator, Select, StackedBar, StatusTag, cn } from "@evoloop/ui";
 import { api, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { leaderPhaseLabel } from "../../shared/leaderWorkLoad";
@@ -23,10 +23,10 @@ import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { ResponsibleName, RoleName } from "../../shared/ui/RecordName";
 import { ReturnLink } from "../../shared/ui/ReturnLink";
 import { date, href } from "../../shared/ui/shared";
-import { StageLabel, StagesSection, useStageLabelOf, useStageProjection, useStageStatusOf } from "../stages";
+import { dayNumber, journeyMilestones, StageLabel, StagesSection, useStageLabelOf, useStageProjection, useStageStatusOf, type JourneyMilestone } from "../stages";
 import { CreateTaskView } from "./CreateTaskPage";
 import { DraftsContext, GoalCreateForm, GoalReviseForm, StageAcceptForm, StageCorrectForm, StageProposeForm, StageReviewForm, goalFieldLabels, type Drafts } from "./JourneyForms";
-import { defaultSelection, goalTree, groupByStage, nextChoiceLabel, orderReviews, orderStageTasks, phaseCounts, reviewStanding, stageNextStep } from "./journeyPresentation";
+import { defaultSelection, goalDeadlineDate, goalTree, groupByStage, nextChoiceLabel, orderReviews, orderStageTasks, phaseCounts, reviewStanding, stageNextStep } from "./journeyPresentation";
 import { journeyKey, useGoals, useStageWork, useStages } from "./journeyRead";
 
 const muted = "text-caption text-muted-foreground";
@@ -90,6 +90,9 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   const missingChoice = recordsShown && !!selection && !chosen.stage && !chosen.goal;
   // No default is chosen before the stages are read: the first goal would otherwise stand in for the first stage.
   const { stage, goal } = selection && !missingChoice ? chosen : stagesKnown ? find(defaultSelection(goals, stages)) : { stage: undefined, goal: undefined };
+  const summaryGoal = goal ?? (!selection && goalsRead.data?.complete && goals.length === 1 ? goals[0] : undefined);
+  const projection = projectionRead.data;
+  const milestones = projection ? journeyMilestones(projection, new Map(stages.map(item => [item.id, item.deliverable]))) : null;
   const groups = work && stagesKnown ? groupByStage(work.items, stages) : null;
   const choose = (next: Selection) => {
     setSelection(next);
@@ -139,7 +142,7 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
     <div className="min-w-0">
       {returnTo && <ReturnLink projectId={projectId} href={returnTo.href} place={returnTo.place} label={returnTo.label} className="mb-1" />}
       <h1 tabIndex={-1} className="text-title font-semibold text-foreground outline-none">目标与里程碑</h1>
-      <p className="mt-1 text-small text-text-secondary" data-page-role="">目标与里程碑：里程碑全文、任务与回看，来自本项目的记录，不按工程路线图推算完成比例。差距与下一判断回到<a className="text-primary hover:underline" data-back-overview="" href={href(projectId, "overview")}>今天</a>。</p>
+      <a className="mt-1 inline-block text-small text-primary hover:underline" data-back-overview="" href={href(projectId, "overview")}>查看今日日报</a>
       <p className={cn(muted, "mt-1")} role="status" data-read-scope="">{scopeLine(goalsRead.data, stagesKnown ? stages.length : stagesUnknown, work, goalsKnown, fetching)}</p>
     </div>
     <div className="flex flex-wrap items-center gap-2">
@@ -174,8 +177,10 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
     : <>
       {header}
       {readNotices}
-      {projectionRead.data && <StagesSection context={context} active={active} projection={projectionRead.data} deliverables={new Map(stages.map(item => [item.id, item.deliverable]))}
-        work={work} openId={openId} onToggle={toggleRow} onApplied={reread} propose={propose} />}
+      {summaryGoal && <GoalCard key={summaryGoal.id} context={context} goal={summaryGoal} paused={paused} today={projection?.today}
+        milestones={milestones?.filter(row => row.stage.goalId === summaryGoal.id) ?? null} projectionError={projectionRead.isError} />}
+      {projection && milestones && <StagesSection context={context} active={active} projection={projection} rows={milestones}
+        work={work} openId={openId} onToggle={toggleRow} onApplied={reread} />}
       {projectionRead.isPending && <p role="status" className={muted}>正在读取里程碑表…</p>}
       {projectionRead.isError && !projectionRead.data && <Notice tone="error">里程碑表没有读到：{errorText(projectionRead.error)}。读不到不代表没有里程碑。</Notice>}
       {narrowChooser}
@@ -184,7 +189,6 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
         reason="先写下想达成的结果、谁会使用成果和授权范围，再提出里程碑。这里不会自动创建示例数据。" />}
       {goalsKnown && !stagesKnown && !goal && (states.stages === "failed" ? <p className="text-small text-text-secondary">里程碑没有读回，可以在左栏选一个目标阅读；里程碑读回前不判断目标下有哪些里程碑。</p>
         : <LoadingState lines={4} label="正在读取里程碑" />)}
-      {goal && <GoalCard context={context} goal={goal} paused={paused} stageCount={stagesKnown ? stages.filter(item => item.goalId === goal.id).length : stagesUnknown} />}
       {stage && <StageView context={context} stage={stage} tasks={groups ? groups.byStage.get(stage.id) ?? [] : null} workState={states.work} workError={workRead.error}
         workComplete={!!work?.complete} workProblem={work?.problem} onReread={reread} paused={paused} recordsFresh={recordsFresh} proposeHref={proposeHref} />}
       {!stage && goal && <GoalStages goal={goal} stages={stagesKnown ? stages.filter(item => item.goalId === goal.id) : null} unknown={stagesUnknown} stageHref={stageHref} stageMeta={stageMeta} />}
@@ -224,24 +228,60 @@ function OwnerText({ projectId, owner }: { projectId: string; owner: string }) {
   return isRoleOwnerId(owner) ? <RoleName projectId={projectId} roleId={owner} /> : <>{owner}</>;
 }
 
-function GoalCard({ context, goal, paused, stageCount }: { context: MutationContext; goal: Goal; paused: string | null; stageCount: number | string }) {
+function GoalCard({ context, goal, paused, today, milestones, projectionError }: {
+  context: MutationContext; goal: Goal; paused: string | null; today: string | undefined;
+  milestones: JourneyMilestone[] | null; projectionError: boolean;
+}) {
   const projectId = context.projectId;
+  const outcome = goal.outcome.trim();
+  const deadline = goalDeadlineDate(outcome);
+  const finish = dayNumber(deadline), currentDay = dayNumber(today);
+  const days = finish !== null && currentDay !== null ? finish - currentDay : null;
+  const short = (deadline ? outcome.replace(/^(?:到|截至)\s*\d{4}-\d{2}-\d{2}[，、。\s]*/u, "") : outcome)
+    .split(/[:：。]|\.(?=\s|$)/u, 1)[0]?.trim();
+  const gaps = milestones?.filter(row => row.group !== "achieved");
+  const achieved = milestones?.filter(row => row.group === "achieved").length ?? 0;
+  const awaitingReview = gaps?.filter(row => row.group === "review").length ?? 0;
+  const working = gaps?.filter(row => row.group === "working").length ?? 0;
+  const other = (gaps?.length ?? 0) - awaitingReview - working;
   return <section aria-label="目标" className={card} data-goal={goal.id}>
-    <p className={muted}>目标 · 第 {goal.version} 版 · {typeof stageCount === "number" ? `${stageCount} 个里程碑` : stageCount}</p>
-    <h2 className="text-heading font-semibold text-foreground [overflow-wrap:anywhere]">{goal.outcome}</h2>
-    <p className="text-small text-text-secondary">谁会使用：{goal.consumer} · 承接：<OwnerText projectId={projectId} owner={goal.owner} /></p>
-    <Disclosure summary="约束、授权与范围">
-      <div className="flex flex-col gap-2">{(["constraints", "authority", "scope"] as const).map(key => <div key={key} className="flex flex-col gap-0.5">
-        <p className={muted}>{goalFieldLabels[key]}</p><p className="whitespace-pre-wrap text-small text-foreground [overflow-wrap:anywhere]">{goal[key]}</p></div>)}</div>
+    <p className={muted}>目标 · {finish !== null ? <><time dateTime={deadline}>{deadline}</time> 到期{days !== null && `（${days === 0 ? "今天" : days > 0 ? `还有 ${days} 天` : `已过期 ${-days} 天`}）`}</> : "到期日未登记"}</p>
+    <h2 className="text-heading font-semibold text-foreground [overflow-wrap:anywhere]">{short || "目标尚未登记"}</h2>
+    {projectionError && milestones && <p className={muted}>进度为上次读回的记录，当前待核对。</p>}
+    {milestones && <div data-goal-progress="" className="flex flex-col gap-2">
+      <StackedBar thin total={milestones.length} label="里程碑进度" segments={[
+        { label: "达成", value: achieved, tone: "violet" },
+        { label: "等回看", value: awaitingReview, tone: "waiting" },
+        { label: "在做", value: working, tone: "running" },
+        ...(other ? [{ label: "其他状态", value: other, tone: "idle" as const }] : []),
+      ]} />
+      <p className="flex flex-wrap gap-x-3 gap-y-1 text-small text-text-secondary">
+        <span>{achieved} 个达成</span><span>{awaitingReview} 个等回看</span><span>{working} 个在做</span>{other > 0 && <span>{other} 个其他状态</span>}
+      </p>
+    </div>}
+    <section aria-label="离到期还差什么" className="flex flex-col gap-1.5 text-small">
+      <h3 className="font-semibold text-foreground">离到期还差什么</h3>
+      {gaps?.length ? <ul className="m-0 list-disc space-y-1 pl-5 text-text-secondary">{gaps.map(row =>
+        <li key={row.stage.id} data-goal-gap={row.stage.id} className="[overflow-wrap:anywhere]">{row.name} · {row.gap}</li>)}</ul>
+        : <p className="text-text-secondary">{!milestones ? projectionError ? "里程碑没有读回，暂不能判断。" : "正在读取里程碑。"
+          : milestones.length ? "里程碑均已达成。" : "这个目标还没有登记里程碑。"}</p>}
+    </section>
+    <Disclosure summary="目标全文、约束、授权与范围">
+      <div className="flex flex-col gap-3">
+        <p className="whitespace-pre-wrap text-small text-foreground [overflow-wrap:anywhere]" data-goal-outcome="">{goal.outcome}</p>
+        <p className="text-small text-text-secondary">第 {goal.version} 版 · 谁会使用：{goal.consumer} · 承接：<OwnerText projectId={projectId} owner={goal.owner} /></p>
+        <div className="flex flex-col gap-2">{(["constraints", "authority", "scope"] as const).map(key => <div key={key} className="flex flex-col gap-0.5">
+          <p className={muted}>{goalFieldLabels[key]}</p><p className="whitespace-pre-wrap text-small text-foreground [overflow-wrap:anywhere]">{goal[key]}</p></div>)}</div>
+        <Disclosure summary="修订目标"><GoalReviseForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
+        <Disclosure summary="为这个目标提出里程碑"><StageProposeForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
+        <RevisionHistory projectId={projectId} summary="目标修订历史" queryKey={["goal", goal.id, "revisions", goal.version]}
+          read={async () => (await api().goalRevisions(projectId, goal.id)).map((revision: GoalRevision) => ({
+            key: String(revision.version), title: `第 ${revision.version} 版`, body: [revision.outcome, `谁会使用：${revision.consumer}`, `约束：${revision.constraints}`, `授权：${revision.authority}`, `范围：${revision.scope}`],
+            reason: revision.reason, createdAt: revision.createdAt, actorId: revision.actorId,
+          }))} />
+        <FullIdentifiers rows={[{ label: "目标", value: goal.id }, { label: "记录者", value: goal.actorId }, { label: "承接责任者原文", value: goal.owner, text: true }]} />
+      </div>
     </Disclosure>
-    <Disclosure summary="修订目标"><GoalReviseForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
-    <Disclosure summary="为这个目标提出里程碑"><StageProposeForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
-    <RevisionHistory projectId={projectId} summary="目标修订历史" queryKey={["goal", goal.id, "revisions", goal.version]}
-      read={async () => (await api().goalRevisions(projectId, goal.id)).map((revision: GoalRevision) => ({
-        key: String(revision.version), title: `第 ${revision.version} 版`, body: [revision.outcome, `谁会使用：${revision.consumer}`, `约束：${revision.constraints}`, `授权：${revision.authority}`, `范围：${revision.scope}`],
-        reason: revision.reason, createdAt: revision.createdAt, actorId: revision.actorId,
-      }))} />
-    <FullIdentifiers rows={[{ label: "目标", value: goal.id }, { label: "记录者", value: goal.actorId }, { label: "承接责任者原文", value: goal.owner, text: true }]} />
   </section>;
 }
 

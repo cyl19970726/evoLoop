@@ -33,7 +33,7 @@ export async function readDecisionsForMe(pool: Pool, projectId: string, actorId:
     at: iso(q.created_at), taskId: q.task_id, discussionId: q.discussion_id, eventId: q.event_id });
   const requests = await pool.query(`SELECT * FROM decision_request WHERE project_id=$1 AND requested_from=$2 AND state='open' ORDER BY created_at,request_id`, [projectId, actorId]);
   for (const r of requests.rows) items.push({ kind: "decision_request", id: r.request_id, title: r.subject, detail: r.question, proposedBy: r.requested_by, at: iso(r.created_at),
-    taskId: r.task_id, options: r.options, version: r.version });
+    taskId: r.task_id, options: r.options, version: r.version, readerBrief: r.reader_brief });
   items.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
   return { items, observedAt: new Date().toISOString() };
 }
