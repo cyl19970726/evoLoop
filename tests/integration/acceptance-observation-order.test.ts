@@ -39,7 +39,7 @@ test("an observation earlier than the arrangement is refused at any offset down 
   const owner = fixtureRoleId("obs-order-owner"); await seedFixtureRole(pool, projectId, owner);
   const taskId = randomUUID(), deliveryId = randomUUID();
   await workflow.execute(reviewer, { type: "task.create", projectId, operationId: randomUUID(), taskId, title: "Order", content: "# Order", acceptance: "Used", owner, consumer: "named-human",
-    useRequired: true, acceptanceMode: "human_required", acceptanceTarget: "human" } as never);
+    acceptanceTarget: "human" } as never);
   await workflow.execute(reviewer, { type: "task.start", projectId, operationId: randomUUID(), taskId, expectedVersion: Number((await workflow.getTask(reviewer, projectId, taskId)).task.version), reason: "start" } as never);
   const task = (await workflow.getTask(reviewer, projectId, taskId)).task;
   await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at)

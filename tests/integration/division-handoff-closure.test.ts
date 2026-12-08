@@ -85,7 +85,7 @@ for(const mode of ["current","legacy-later","legacy-equal","legacy-postbound"] a
   await applied(controller,{type:"stage.propose", shortName: "S", checkMethod: "Check",stageId,goalId,deliverable:"One result",learningQuestion:"Useful?",reason:"Fixture"});
   await applied(controller,{type:"stage.accept",stageId,expectedVersion:1,reason:"Start"});
   await applied(controller,{type:"task.create",taskId:parentTaskId,stageId,title:"Decide",content:"# Decide",acceptance:"One signed choice",
-    owner:cognitiveRole,kind:"research",consumer:cognitiveRole,useRequired:false,evidence:"Fixture",stopCondition:"One choice"});
+    owner:cognitiveRole,kind:"research",consumer:cognitiveRole,acceptanceTarget:"decision",evidence:"Fixture",stopCondition:"One choice"});
   await applied(controller,{type:"task.start",taskId:parentTaskId,expectedVersion:1,reason:"Freeze"});
   await applied(controller,{type:"task.create",taskId:firstTaskId,stageId,title:"First work",content:"# First",acceptance:"Result",
     owner:fixtureRoleId("prior-role"),consumer:controller,evidence:"Gap",stopCondition:"One trial"});

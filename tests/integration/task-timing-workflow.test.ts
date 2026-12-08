@@ -38,7 +38,7 @@ test("ordinary Task create and start enforce once and serial daily timing", asyn
   assert.equal(denied.status, "rejected"); assert.equal(denied.code, "TIMING_AUTHORITY_REQUIRED");
   const create = (taskId: string, repeat: "none" | "daily") => act({ type: "task.create", projectId,
     operationId: randomUUID(), taskId, title: "Review architecture", content: "Review current architecture",
-    acceptance: "Record findings", owner, consumer: "independent-reviewer", acceptanceMode: "independent_agent",
+    acceptance: "Record findings", owner, consumer: "independent-reviewer",
     timing: { executeAtUtc: "2026-11-07T00:00:00.000Z", timezone: "Asia/Taipei", repeat } });
   assert.equal((await create(once, "none")).status, "applied");
   assert.equal((await create(daily, "daily")).status, "applied");

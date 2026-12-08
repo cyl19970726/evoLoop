@@ -43,7 +43,7 @@ test("human and agent acceptance preserve exact Delivery, recipient and temporar
   await seedFixtureRole(pool,projectId,owner);
   await issue({type:"task.create",taskId,title:"Check fixed delivery",content:"# Fixed work",
     acceptance:"Named human uses this delivery",owner,consumer:human.actorId,
-    useRequired:true,acceptanceMode:"human_required",acceptanceTarget:"human"});
+    acceptanceTarget:"human"});
   const task=await workflow.getTask(reviewer,projectId,taskId);
   await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,
     artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at)
@@ -119,8 +119,8 @@ test("human and agent acceptance preserve exact Delivery, recipient and temporar
   const qaRole=fixtureRoleId("relay-qa"),agentTaskId=randomUUID();
   await seedFixtureRole(pool,projectId,qaRole);
   await issue({type:"task.create",taskId:agentTaskId,title:"Agent QA",content:"# Current candidate",
-    acceptance:"Independent QA",owner,consumer:"qa-recipient",useRequired:true,
-    acceptanceMode:"independent_agent",acceptanceTarget:"business_session"});
+    acceptance:"Independent QA",owner,consumer:"qa-recipient",
+    acceptanceTarget:"business_session"});
   await issue({type:"task.start",taskId:agentTaskId,expectedVersion:1,basis:[],reason:"Test candidate"});
   const agentTask=await workflow.getTask(reviewer,projectId,agentTaskId);
   const authorSession=randomUUID(),qaSession=randomUUID(),runId=randomUUID(),agentDelivery=randomUUID();
@@ -274,8 +274,8 @@ test("Leader acceptance, capability gaps, blocked handoff notice and verified re
   const createDeliveredTask=async(target:"leader"|"business_session",consumer:string,deliveryId:string)=>{
     const taskId=randomUUID();
     await issue({type:"task.create",taskId,title:`Acceptance ${target}`,content:"# Candidate",
-      acceptance:"Independent acceptance",owner,consumer,useRequired:true,
-      acceptanceMode:"independent_agent",acceptanceTarget:target});
+      acceptance:"Independent acceptance",owner,consumer,
+      acceptanceTarget:target});
     await issue({type:"task.start",taskId,expectedVersion:1,basis:[],reason:"Test candidate"});
     const current=await workflow.getTask(reviewer,projectId,taskId);
     const basis=(await pool.query("SELECT basis_set_id FROM task_revision WHERE project_id=$1 AND task_id=$2 AND revision_id=$3",

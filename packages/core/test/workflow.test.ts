@@ -541,7 +541,7 @@ test("human-required use needs the configured human principal; a reviewer can cl
   await f.service.execute(principal,{type:"project.create",projectId,operationId:f.operation(),title:"Project"});
   const created=await f.service.execute(principal,{type:"task.create",projectId,operationId:f.operation(),taskId:taskA,
     title:"Human check",content:"Deliver",acceptance:"User confirms",owner:ownerRoleId,
-    acceptanceMode:"human_required",consumer:"real-user"});
+    acceptanceTarget:"human",consumer:"real-user"});
   assert.equal(created.status,"applied");
   await f.service.execute(principal,{type:"task.start",projectId,operationId:f.operation(),taskId:taskA,expectedVersion:1,reason:"Start"});
   const saved=await f.service.execute(principal,{type:"delivery.record",projectId,operationId:f.operation(),taskId:taskA,
@@ -567,13 +567,13 @@ test("an agent reviewer cannot downgrade human acceptance or replace its consume
   await f.service.execute(principal,{type:"project.create",projectId,operationId:f.operation(),title:"Project"});
   const created=await f.service.execute(principal,{type:"task.create",projectId,operationId:f.operation(),taskId:taskA,
     title:"Human check",content:"Deliver",acceptance:"User confirms",owner:ownerRoleId,
-    acceptanceMode:"human_required",consumer:"real-user"});
+    acceptanceTarget:"human",consumer:"real-user"});
   assert.equal(created.status,"applied");
-  const update=(changes: {acceptanceMode?: "independent_agent"; consumer?: string}) => f.service.execute(principal,{
+  const update=(changes: {acceptanceTarget?: null; consumer?: string}) => f.service.execute(principal,{
     type:"task.update",projectId,operationId:f.operation(),taskId:taskA,expectedVersion:1,
     title:"Human check",content:"Deliver",acceptance:"User confirms",owner:ownerRoleId,
     reason:"Change acceptance",...changes});
-  const downgraded=await update({acceptanceMode:"independent_agent"});
+  const downgraded=await update({acceptanceTarget:null});
   assert.equal(downgraded.status==="rejected"?downgraded.code:null,"TRUSTED_HUMAN_REQUIRED");
   const replaced=await update({consumer:"another-user"});
   assert.equal(replaced.status==="rejected"?replaced.code:null,"TRUSTED_HUMAN_REQUIRED");
@@ -581,7 +581,7 @@ test("an agent reviewer cannot downgrade human acceptance or replace its consume
   const human:Principal={actorId:"real-user",projectIds:[projectId],permissions:["task","document","session","management"],decisions:true,identityKind:"human"};
   const released=await f.service.execute(human,{type:"task.update",projectId,operationId:f.operation(),taskId:taskA,
     expectedVersion:1,title:"Human check",content:"Deliver",acceptance:"User confirms",owner:ownerRoleId,
-    acceptanceMode:"independent_agent",consumer:null,reason:"Human chose independent Agent review"});
+    acceptanceTarget:null,consumer:null,reason:"Human chose independent Agent review"});
   assert.equal(released.status,"applied");
   const policy=(await f.service.getTask(principal,projectId,taskA)).proposal;
   assert.equal(policy?.acceptanceMode,"independent_agent");
@@ -602,7 +602,7 @@ test("acceptance policy is part of the fixed Task input at each revision", async
     expectedVersion:2,reason:"Change acceptance"});
   const changed=await f.service.execute(principal,{type:"task.update",projectId,operationId:f.operation(),taskId:taskA,
     expectedVersion:3,title:"Review output",content:"Deliver",acceptance:"Use result",owner:ownerRoleId,
-    acceptanceMode:"human_required",consumer:"real-user",reason:"Human acceptance now required"});
+    acceptanceTarget:"human",consumer:"real-user",reason:"Human acceptance now required"});
   assert.equal(changed.status,"applied");
   const current=await f.uow.read(projectId,reader=>taskInputSignature(reader,f.uow.state.tasks[taskA]!));
   assert.deepEqual(current.acceptancePolicy,{mode:"human_required",consumer:"real-user",useRequired:true});

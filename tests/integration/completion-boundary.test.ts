@@ -42,7 +42,7 @@ test("a `merged` Task closes only after its PR is merged into the repository's m
   const roleId = fixtureRoleId("owner"); yes(await run(owner, { type: "project.create", title: "Completion boundary" })); await seedFixtureRole(pool, projectId, roleId);
 
   // A new delivery Task must declare a boundary.
-  const base = { type: "task.create", title: "Ship it", content: "Deliver", acceptance: "Used and merged", owner: roleId, consumer: "consumer", useRequired: true };
+  const base = { type: "task.create", title: "Ship it", content: "Deliver", acceptance: "Used and merged", owner: roleId, consumer: "consumer" };
   const missing = refused(await run(owner, { ...base, taskId: randomUUID() }), "COMPLETION_BOUNDARY_REQUIRED");
   assert.match(missing, /completionBoundary/);
 

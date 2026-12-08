@@ -121,7 +121,7 @@ async function createTask(title: string, consumerActor: string | null = consumer
     content: `Do ${title} and leave a fixed result.`,
     acceptance: "The consumer can read the result and record its use.",
     owner: roleId,
-    ...(consumerActor ? { consumer: consumerActor, useRequired: true } : {}),
+    ...(consumerActor ? { consumer: consumerActor } : {}),
   });
   return taskId;
 }

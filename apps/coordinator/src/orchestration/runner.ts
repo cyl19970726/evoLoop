@@ -282,7 +282,7 @@ export class ManagedLoopRunner {
         title: `Cognition: ${source}`, owner: loop.cognitiveRoleId, kind: "research",
         content: `Review the verified ${source} for Goal ${loop.goalId}, Stage ${loop.stageId}. Read actual project state and decide a bounded next action. Inbox ${inbox.id}.${fixedIssue}${resumedFrom}${scheduledTask}`,
         acceptance: "Record a grounded decision: create and dispatch a scoped business Task, wait, take no action, or stop.",
-        consumer: loop.cognitiveRoleId, useRequired: false,
+        consumer: loop.cognitiveRoleId, acceptanceTarget: "decision",
         evidence: `Source event ${inbox.sourceEventId}`, stopCondition: "A decision is recorded for this source." }));
     }
     if (current.currentStudyDeclarationId && !continuation) {
