@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import {
-  latestProgressPresentation, progressEventName, taskGoal, taskTimestamp, taskMethodCaption, taskType,
+  latestChangePresentation, latestProgressPresentation, progressEventName, taskGoal, taskMethodCaption, taskTimestamp, taskType,
 } from "../src/features/workflow/taskWorkspacePresentation.ts";
+import { scheduledShort } from "../src/features/workflow/taskTimingPresentation.ts";
 
 const stamp = "2026-10-31T08:15:00.000Z";
 const item = {
@@ -60,4 +61,36 @@ test("latest progress never shows an internal event name", () => {
   const raw = latestProgressPresentation({ ...item, latestProgress: { ...item.latestProgress!, eventName: "delivery.recorded" } });
   assert.equal(raw.name, "交付已登记");
   assert.equal(raw.source, "交付已登记");
+});
+
+test("最近一次变化 is a time and one word, read from what started the current stage", () => {
+  const timing = (stage: string, source: { kind: string; id: string } | null = null) => ({
+    createdAt: stamp, publication: { at: null, source: "unknown" as const }, rounds: [], latestEffectiveProgress: null, executionActivity: null, observedAt: stamp,
+    current: { stage, startedAt: "2026-12-07T20:04:00.000Z", endedAt: null, source, waitingFor: { kind: "role" as const, id: "role" }, elapsedMs: 1000 },
+  }) as unknown as LeaderWorkTask["timing"];
+  const local = (iso: string) => { const d = new Date(iso); const pad = (n: number) => String(n).padStart(2, "0"); return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const later = Date.parse("2026-12-20T00:00:00.000Z");
+  assert.deepEqual(latestChangePresentation({ ...item, timing: timing("unassigned") }, later), { time: local("2026-12-07T20:04:00.000Z"), fullTime: "2026-12-07T20:04:00.000Z", word: "登记" });
+  // The same day as the reader's today is said as 今天 says it.
+  const sameDay = new Date("2026-12-07T20:04:00.000Z").getTime() + 60_000;
+  assert.match(latestChangePresentation({ ...item, timing: timing("unassigned") }, sameDay).time, /^今天 \d{2}:\d{2}$/);
+  assert.equal(latestChangePresentation({ ...item, timing: timing("awaiting_acceptance") }).word, "交付");
+  assert.equal(latestChangePresentation({ ...item, timing: timing("rework", { kind: "observation", id: "o" }) }).word, "验收退回");
+  assert.equal(latestChangePresentation({ ...item, timing: timing("rework", { kind: "run", id: "r" }) }).word, "执行结束", "a run that ended without delivering is not a new rejection");
+  assert.equal(latestChangePresentation({ ...item, timing: timing("awaiting_run") }).word, "分派", "not yet taken until the agent confirms");
+  assert.equal(latestChangePresentation({ ...item, timing: timing("running"), assignment: { state: "accepted" } as LeaderWorkTask["assignment"] }).word, "接手");
+  assert.equal(latestChangePresentation({ ...item, timing: timing("closed") }).word, "关闭");
+  // A stage that says nothing: the latest event, in one word.
+  assert.equal(latestChangePresentation({ ...item, timing: timing("unknown") }).word, "交付");
+  assert.equal(latestChangePresentation({ ...item, latestProgress: null }).word, "未记录");
+  assert.equal(latestChangePresentation(null).word, "尚未读回");
+});
+
+test("a scheduled task is said by its clock, without the zone's name", () => {
+  const base = { executeAtUtc: "2026-12-07T17:28:00.000Z", nextAtUtc: "2026-12-08T00:00:00.000Z", timezone: "Asia/Shanghai", repeat: "daily" as const, seriesState: "active" as const };
+  assert.equal(scheduledShort(base), "定时，每天 08:00", "a daily series by its clock as it stands now");
+  assert.equal(scheduledShort({ ...base, nextAtUtc: null }), "定时，每天 01:28");
+  assert.equal(scheduledShort({ ...base, repeat: "none", nextAtUtc: null }), "定时，12-08 01:28");
+  assert.equal(scheduledShort({ ...base, seriesState: "stopped" }), "定时，每天 08:00，已停");
+  assert.doesNotMatch(scheduledShort(base), /上海|Asia/);
 });

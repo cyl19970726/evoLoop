@@ -1,4 +1,4 @@
-import { taskOpinionPrompt, type Goal } from "@evoloop/contracts";
+import { taskOpinionPrompt, type Goal, type TaskTimingView } from "@evoloop/contracts";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
 import type { TaskAttentionFollowUp } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -38,7 +38,7 @@ export async function readDailyWork(projectId: string, signal: AbortSignal) {
     cursors.add(page.nextCursor);
     try {
       const next = await read(page.nextCursor);
-      if (next.items.some(item => item.kind !== "task")) break;
+      if (next.changeSequence !== page.changeSequence || next.items.some(item => item.kind !== "task")) break;
       page = appendLeaderWorkPage(page, next);
     } catch {
       signal.throwIfAborted();
@@ -55,16 +55,21 @@ export async function readDailyWork(projectId: string, signal: AbortSignal) {
   return { items: page.items, counts: page.counts, observedAt: page.observedAt, complete: !page.nextCursor && !page.partial,
     open: open.map(item => {
       const fact = waiting.get(item.taskId);
-      return { item, verified: fact?.verified === true, wait: currentWait(item, fact?.followUp, fact?.executeAt, now) };
+      return { item, timing: fact?.timing, followUp: fact?.followUp, verified: fact?.verified === true, wait: currentWait(item, fact?.followUp, fact?.executeAt, now) };
     }),
   };
 }
 
-async function readWait(projectId: string, item: LeaderWorkTask) {
+async function readWait(projectId: string, item: LeaderWorkTask): Promise<{
+  verified: boolean; executeAt?: string; timing?: TaskTimingView | null; followUp?: TaskAttentionFollowUp | null;
+}> {
   try {
     if (item.taskState === "todo") {
-      const timing = await api().taskTiming(projectId, item.taskId);
-      return { verified: true, executeAt: timing?.seriesState === "active" ? timing.executeAtUtc : undefined };
+      const client = api();
+      const [timing, response] = await Promise.all([client.taskTiming(projectId, item.taskId), client.taskFollowUp(projectId, item.taskId)]);
+      const followUp = response.followUp;
+      if (followUp && followUp.taskId !== item.taskId) return { verified: false };
+      return { verified: true, timing, followUp, executeAt: timing?.seriesState === "active" ? timing.executeAtUtc : undefined };
     }
     if (item.reader?.kind === "followed") return { verified: true };
     // Only Tasks with an outstanding human action or an explicit current waiting party need another read.

@@ -11,7 +11,7 @@ import {
   TooltipProvider, TooltipTrigger, UnknownState, type StatusTone,
   AgentMessage, Composer, LiveStatusLine, Mention, MessageBubble, NestedActivity, QuestionCard, QueuedMessages, TodoList, ToolSummary, TurnSummary,
   type ComposerAgent, type ComposerAttachment, type ComposerCommand, type QueuedMessage,
-  AvatarPlaceholder, Chip, DayBars, Icon, IconTile, Meter, Ring, StackedBar, StatusDot, Steps, TimeAxis, Timeline, UnitGrid, iconNames, roleToneAt, roleToneFor, roleTones,
+  AvatarPlaceholder, Chip, DayBars, Icon, IconTile, Meter, Ring, StackedBar, StatusDot, Steps, TimeAxis, Timeline, UnitGrid, Waypoints, iconNames, roleToneAt, roleToneFor, roleTones,
   type AgentPresence, type IconName, type Tone,
 } from "@evoloop/ui";
 import { dutyGlyph } from "../../shared/dutyGlyph";
@@ -407,6 +407,14 @@ const milestoneMarks = [
   { at: 16, label: "12-14" }, { at: 18, label: "12-16" },
 ];
 
+const milestoneWaypoints = [
+  { label: "实例换到新版本", note: "12-03 · 已达成", tone: "idle" as const, filled: true, description: "任务全部关闭" },
+  { label: "第一批任务做完", note: "12-04 · 等你回看", tone: "waiting" as const, description: "还有任务没关" },
+  { label: "每天出一份编制评估", note: "12-04 · 等你回看", tone: "waiting" as const, filled: true, description: "任务全部关闭" },
+  { label: "两个职责的试行", note: "12-10 · 在做", tone: "running" as const, description: "还有任务没关" },
+  { label: "只看工作台就读懂项目", note: "12-10 · 在做", tone: "running" as const, description: "还有任务没关" },
+];
+
 function ProgressSample() {
   const dev = sampleAgent("agent-dev-1")!;
   const leader = sampleAgent("agent-leader")!;
@@ -429,6 +437,9 @@ function ProgressSample() {
       <div className="overflow-x-auto"><div className="min-w-[560px] pb-1 pt-2">
         <TimeAxis start={0} end={18} today={0} marks={milestoneMarks} label="时间线：今天 11-28，五个里程碑分别在 12-02、12-07、12-09、12-14、12-16 到期，当前是 12-02" />
       </div></div>
+    </Cell>
+    <Cell caption="路径：等距的节点，各说各的状态；实心是名下任务全部关闭，同一天的两个并排不叠；放不下时横向滚动">
+      <Waypoints label="五个里程碑按到期日排开，实心表示名下任务全部关闭" points={milestoneWaypoints} />
     </Cell>
     <div className="grid gap-4 md:grid-cols-2">
       <Cell caption="窄屏款：只留首尾和当前的日期">

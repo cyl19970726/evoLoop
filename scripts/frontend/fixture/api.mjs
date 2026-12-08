@@ -46,7 +46,7 @@ function projectRoutes(params) {
     "/roles": page(team.roleList()),
     "/role-templates": team.roleTemplates(),
     "/domains": [],
-    "/task-attention/items": page([]),
+    "/task-attention/items": page(work.attentionItems()),
     "/work-management/notices": page([]),
     "/acceptance-relay/overview": { work: null, capacity: agents.acceptanceCapacity(), observedAt: ago(1) },
     "/knowledge/capabilities": spaces.knowledge.capabilities,
@@ -95,7 +95,7 @@ export function answer(path, params) {
     if (sub === "timing") return ok(work.timingRecordOf(t));
     if (sub === "origin") return ok(work.originOf(t));
     if (sub === "acceptance-relay") return ok({ items: work.acceptanceRelays(t) });
-    if (sub === "attention") return ok({ followUp: null, followUpHistory: [], items: [], itemsNextCursor: null });
+    if (sub === "attention") return ok({ followUp: null, followUpHistory: [], items: work.attentionItems().filter(item => item.taskId === t.id), itemsNextCursor: null });
     return undefined;
   }
   if ((match = /^\/runtime\/runs\/([^/]+)(\/events)?$/.exec(rest))) {

@@ -1,6 +1,7 @@
 // Shared labels for the Today milestone block and 目标与里程碑. Statuses are the service's `statusLabel`; nothing here derives a status, and a missing
 // value is said as missing ("未定", "未登记", "还没有任务"), never as 0 or a verdict.
 import type { StatusTone } from "@evoloop/ui";
+import { plainNames } from "../../shared/actorNames";
 import type { StageReview } from "@evoloop/contracts";
 import { taskBucket, type StageProjection, type StageProjectionStage, type StageStatus } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -26,7 +27,7 @@ export const firstLine = (text: string): string => (text.split("\n").map(line =>
 
 /** The name in a row: the short name; an old stage without one falls back to the first line of its text, then to its id. */
 export function stageName(stage: Pick<StageProjectionStage, "id" | "shortName">, deliverable?: string): string {
-  return stage.shortName?.trim() || (deliverable ? firstLine(deliverable) : "") || stage.id.slice(0, 8);
+  return plainNames(stage.shortName?.trim() || (deliverable ? firstLine(deliverable) : "")) || stage.id.slice(0, 8);
 }
 
 /** A stage in a left-column list: its name and, always, its due date (the projection's own 未定 when none; nothing before the projection is read). */

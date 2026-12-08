@@ -54,7 +54,9 @@ test("继续读取 on the task list's open-work index raises the count beside �
   assert.equal(await shellCount.innerText(), "500+", "the shell's own count, from the same first read");
 
   await footer.getByRole("button", { name: "继续读取" }).click();
-  await page.locator('[data-list-footer="complete"]').first().getByText("未关闭 520 项，已全部列出").waitFor();
+  // Read whole, the list's footer goes away and the heading's count says them all.
+  await page.locator("[data-open-count]").getByText("没关的 520 项", { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-list-footer="partial"]').count(), 0);
   // The shell's own subscription to the same query key can lag the list's own render by a tick; `.waitFor()` on a
   // text filter missed this update in practice (the element never re-triggered Playwright's own wait), so this polls
   // the live text directly instead.

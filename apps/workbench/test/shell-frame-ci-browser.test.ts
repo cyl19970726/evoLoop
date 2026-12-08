@@ -367,6 +367,8 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     const taskPath = `${root}/tasks/${work.tasks.t1.id}`;
     // A tab strip is as wide as its tabs and scrolls sideways when they do not fit: at 390 no tab's words run out of its box, and no two tabs overlap.
     const phone = await open(390, 844, taskPath);
+    // The tabs sit behind the task page's last line (the canvas drawing of 任务).
+    await phone.page.locator("[data-task-more] > summary").click();
     const tabs = phone.page.getByRole("tablist", { name: "任务详情" });
     await tabs.getByRole("tab").first().waitFor();
     const strip = await tabs.evaluate((list: Element) => {
@@ -383,6 +385,7 @@ test("the shared frame follows the drawings: inverted space tile, panel sheet, o
     assert.equal(strip.height, 40, "so the strip is 40px tall, as when everything fits");
     await phone.context.close();
     const wideTask = await open(1440, 900, taskPath);
+    await wideTask.page.locator("[data-task-more] > summary").click();
     const wideStrip = wideTask.page.getByRole("tablist", { name: "任务详情" });
     await wideStrip.getByRole("tab").first().waitFor();
     const fits = await wideStrip.evaluate((list: Element) => { const tabs = [...list.querySelectorAll("[role=tab]")] as HTMLElement[]; const inner = tabs.reduce((sum, tab) => sum + tab.getBoundingClientRect().width, 0) + (tabs.length - 1) * 4 + 8; return Math.abs(list.getBoundingClientRect().width - inner) <= 2; });

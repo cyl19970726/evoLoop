@@ -1,31 +1,27 @@
-import { taskSectionHref } from "../../shared/taskNavigation";
-import type { ReactNode } from "react";
+// The middle of a task's reading column (the canvas drawing of 任务): 谁交给谁 as five cards (提出 → 安排 → 执行 → 验收 → 关闭后), and one panel of three rows —
+// 为什么做, 怎么来的, 怎样算做成. Who is on each card comes from the records (the first revision, the assignment history, the delivery and its use, the
+// acceptor the task names); the card the task is at comes from its reconciled phase. Nothing is marked that no record says.
+import type { CSSProperties, ReactNode } from "react";
 import type { TaskDetail, TaskReaderState } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { Icon } from "@evoloop/ui";
-import { BriefText, TaskActor } from "./TaskActor";
-import { TaskSource, whyParagraph } from "./TaskBrief";
-import { phaseStatus, taskStateStatus } from "../../shared/taskStatus";
+import { cn, toneColor } from "@evoloop/ui";
+import { pageSubheading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
+import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { RoleName, SessionName } from "../../shared/ui/RecordName";
-import { readerNextText } from "../../shared/workPresentation";
-import { milestoneDetailHref } from "../stages";
-import type { DocumentRead } from "./taskDocuments";
+import { BriefText, TaskActor, useBriefFormatter } from "./TaskActor";
+import { TaskSource, observationHref, whyParagraph } from "./TaskBrief";
 import { useRevisions } from "./TaskHistoryTab";
 import { useAssignmentHistory } from "./TaskRuntimeTab";
-import { noStageText } from "./TaskNow";
-import { TaskVisuals } from "./TaskVisuals";
-import type { ReadState } from "./taskFactsPresentation";
+import { completionBoundaryFact } from "./acceptanceConventionPresentation";
+import { latestDeliveryUse } from "./taskPagePresentation";
+import { boundarySentence, conditionItems, firstSentence, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
+  type RelayMark } from "./taskReadingPresentation";
 
 const uuid = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
 const prose = (text: string) => text.replace(uuid, "关联记录");
 
-function Row({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="grid min-w-0 gap-1 border-b border-border py-2.5 last:border-b-0 sm:grid-cols-[7em_minmax(0,1fr)] sm:gap-4">
-    <h2 className="text-label font-semibold text-text-secondary">{title}</h2><div className="min-w-0">{children}</div>
-  </section>;
-}
-
-function afterClose(content: string) {
+/** 关闭后下一步 as the text writes it: the line after that heading, or 未登记. */
+export function afterClose(content: string) {
   const lines = content.replace(/(?:^`{3}[^\n]*\n)[\s\S]*?^`{3}\s*$/gm, "").split(/\r?\n/);
   for (const [i, line] of lines.entries()) {
     const match = /^\s*(?:#{1,6}\s+|[-*+]\s+)?(?:\*\*|__)?关闭后下一步(?:\*\*|__)?\s*[:：]?\s*(?:\*\*)?(.*)$/.exec(line);
@@ -34,64 +30,126 @@ function afterClose(content: string) {
   return "未登记";
 }
 
-function Relay({ projectId, detail, leader, actorId, reader, responsible, canRespond }: {
-  projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; actorId: string;
-  reader?: TaskReaderState | null; responsible: ReactNode; canRespond: boolean;
+const acceptanceWays: Record<string, string> = { independent_agent: "独立验收者试用这一轮交付", human_required: "指定使用者本人验收" };
+
+// The card the task is at is washed in amber (the 现在卡在谁手里 block above it), done cards sit on the panel colour, the ones not reached on the page's.
+const cardLook: Record<RelayMark, string> = {
+  done: "border-border bg-raised", now: "tone-wash", todo: "border-border bg-background", unread: "border-border bg-background", cancelled: "border-border bg-background",
+};
+const markLook: Record<RelayMark, string> = { done: "text-muted-foreground", now: "tone-ink", todo: "text-muted-foreground", unread: "text-muted-foreground", cancelled: "text-muted-foreground" };
+
+/** 谁交给谁: five cards in a row; on a narrow screen the row scrolls sideways rather than squeezing the cards. */
+export function TaskRelay({ projectId, detail, leader, actorId, reader }: {
+  projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; actorId: string; reader?: TaskReaderState | null;
 }) {
-  const history = useRevisions(projectId, detail.task.id, detail.task.version);
-  const assignments = useAssignmentHistory(projectId, detail.task.id);
-  const author = history.data?.find(row => row.revision.version === 1)?.revision.actorId ?? (detail.revision.version === 1 ? detail.revision.actorId : null);
-  const dispatch = assignments.data?.items.filter(row => row.state === "assigned" && row.taskId === detail.task.id && row.projectId === projectId).sort((a,b) => b.version-a.version)[0];
-  const closure = detail.task.state === "done" ? detail.closures?.at(-1) : null;
+  const task = detail.task;
+  const history = useRevisions(projectId, task.id, task.version);
+  const assignments = useAssignmentHistory(projectId, task.id);
+  const first = history.data?.find(row => row.revision.version === 1)?.revision ?? (detail.revision.version === 1 ? detail.revision : null);
+  const dispatch = assignments.data?.items.filter(row => row.state === "assigned" && row.taskId === task.id && row.projectId === projectId).sort((a, b) => b.version - a.version)[0];
+  const closure = task.state === "done" ? detail.closures?.at(-1) : null;
   const delivery = closure?.deliveryId ? detail.deliveries?.find(item => item.id === closure.deliveryId)
-    : detail.deliveries?.filter(item => item.taskRevisionId === detail.revision.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  const observation = delivery && detail.observations?.filter(item => item.deliveryId === delivery.id).sort((a,b) => b.createdAt.localeCompare(a.createdAt))[0];
+    : [...(detail.deliveries ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const use = delivery && [...(detail.observations ?? [])].filter(item => item.deliveryId === delivery.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const holder = leader?.assignment;
-  const executor = delivery?.submittedByActorId ? <TaskActor projectId={projectId} actor={delivery.submittedByActorId} me={actorId} fallback="提交者" />
-    : holder && holder.state !== "released" ? <SessionName projectId={projectId} sessionKey={`${holder.targetKind}:${holder.targetId}`} />
-    : "尚无承接记录";
-  const waiting = leader?.phase === "awaiting_prerequisite" && leader.waitingTask
-    ? leader.dependencies.find(item => item.taskId === leader.waitingTask!.taskId) : null;
-  const steps: Array<[string, ReactNode]> = [
-    ["提出", author ? <TaskActor projectId={projectId} actor={author} me={actorId} /> : history.isPending ? "读取中…" : history.isError ? "暂不可读" : "未登记"],
-    ["分派", dispatch ? <TaskActor projectId={projectId} actor={dispatch.actorId} me={actorId} /> : assignments.isPending ? "读取中…" : assignments.isError ? "暂不可读" : "未登记"], ["执行", executor],
-    ["验收", <TaskActor projectId={projectId} actor={observation?.observer || detail.proposal?.consumer || leader?.delivery?.consumer} me={actorId} fallback="指定验收者" />], ["关闭后", reader?.kind === "followed"
-      ? <RoleName projectId={projectId} roleId={reader.nextTask.owner} /> : <BriefText projectId={projectId} text={afterClose(detail.task.content)} />],
+  const phase = leader?.phase ?? null;
+  const current = relayCurrent({ state: task.state, phase, reader: reader?.kind === "followed" ? "followed" : reader?.kind === "acceptance" ? "acceptance" : reader ? "other" : null });
+  const marks = relayMarks(current, task.state);
+  const returns = returnCount(detail.observations ?? []);
+  const reading = (pending: boolean, failed: boolean) => pending ? "读取中…" : failed ? "暂不可读" : "未登记";
+  const acceptor = use?.observer || detail.proposal?.consumer || leader?.delivery?.consumer;
+  const who: ReactNode[] = [
+    first ? <TaskActor projectId={projectId} actor={first.actorId} me={actorId} /> : reading(history.isPending, history.isError),
+    dispatch ? <TaskActor projectId={projectId} actor={dispatch.actorId} me={actorId} /> : phase === "unassigned" ? "还没人安排" : reading(assignments.isPending, assignments.isError),
+    // The agent holding it names the executor best; a delivery's signer only when no one holds it now.
+    holder && holder.state !== "released" ? <SessionName projectId={projectId} sessionKey={`${holder.targetKind}:${holder.targetId}`} />
+      : delivery?.submittedByActorId ? <TaskActor projectId={projectId} actor={delivery.submittedByActorId} me={actorId} fallback="提交者" /> : "还没有人承接",
+    acceptor ? <TaskActor projectId={projectId} actor={acceptor} me={actorId} fallback="指定验收者" /> : "没有指定验收者",
+    reader?.kind === "followed" ? <RoleName projectId={projectId} roleId={reader.nextTask.owner} /> : "按正文的安排",
   ];
-  const activeStep = reader?.kind === "followed" ? "关闭后" : reader?.kind === "acceptance" ? "验收"
-    : leader?.phase === "awaiting_acceptance" && !reader ? "验收"
-    : leader?.phase === "running" || leader?.phase === "awaiting_delivery" || leader?.phase === "rework" ? "执行"
-    : leader?.phase === "unassigned" || leader?.phase === "awaiting_assignment" ? "分派" : null;
-  return <div className="space-y-2">
-    <p className="text-label font-semibold">{leader ? phaseStatus[leader.phase].label : taskStateStatus[detail.task.state].label}
-      {" · "}{reader ? <BriefText projectId={projectId} text={readerNextText(reader, actorId, canRespond) ?? ""} /> : responsible}{waiting && <> · 等 <a className="text-primary hover:underline" href={taskSectionHref(projectId, waiting.taskId)}>{prose(waiting.title)}</a></>}</p>
-    <ol aria-label="任务接力" className="flex min-w-0 flex-wrap gap-x-1.5 gap-y-2 text-label">
-      {steps.map(([label, value], i) => <li key={label} aria-current={label === activeStep ? "step" : undefined}
-        className="flex min-w-0 max-w-full items-center gap-1.5">
-        {i > 0 && <Icon name="arrow-right" size={14} className="shrink-0 text-muted-foreground" />}
-        <span className={label === activeStep ? "border-l-2 border-primary pl-1.5" : undefined}>
-          <small className="block text-caption text-muted-foreground">{label}</small>{value}</span>
-      </li>)}
-    </ol>
+  const deliveries = detail.deliveries?.length ?? 0;
+  const what = (index: number): ReactNode => {
+    const step = relaySteps[index]!, mark = marks[index]!;
+    if (mark === "cancelled") return "任务取消后不再进行";
+    if (mark === "now") return reader?.kind === "followed" ? <>跟进<BriefText projectId={projectId} text={prose(reader.nextTask.title)} /></> : relayNowWhat(step, phase);
+    switch (step) {
+      case "提出": return "登记了这项任务";
+      case "安排": return mark === "done" ? dispatch ? "派人承接" : "安排了承接" : "安排人接手";
+      case "执行": return mark === "done" ? deliveries ? `交了 ${deliveries} 次成果` : "没有交付" : "做完并交付";
+      case "验收": return mark === "done" ? use ? use.result === "used" ? "验收通过" : "验收没通过" : closure ? "关闭时记录已满足" : "没有验收记录"
+        : acceptanceWays[detail.proposal?.acceptanceMode ?? ""] ?? "按登记的条件验收";
+      case "关闭后": return <span className="line-clamp-3" title={afterClose(task.content)}><BriefText projectId={projectId} text={afterClose(task.content)} /></span>;
+    }
+  };
+  const when = (index: number): string | null => {
+    if (marks[index] !== "done") return null;
+    const at = [first?.createdAt, dispatch?.updatedAt, delivery?.createdAt, use?.createdAt ?? closure?.createdAt][index];
+    return at ? shortTime(at) : null;
+  };
+  return <section aria-labelledby="task-relay-heading" className={pageSection} data-task-relay={current ?? "none"}>
+    <h2 id="task-relay-heading" className={pageSubheading}>谁交给谁</h2>
+    {/* The row scrolls sideways on a narrow screen: the scrolling box takes the keyboard focus so the arrow keys can move it. */}
+    <div className="min-w-0 overflow-x-auto rounded-md outline-none focus-visible:shadow-[var(--focus-ring)]" tabIndex={0} role="region" aria-labelledby="task-relay-heading" data-relay-scroll="">
+      <ol aria-label="任务接力" className="m-0 flex min-w-160 list-none gap-1.5 p-0" style={{ "--tone": toneColor("waiting") } as CSSProperties}>
+        {relaySteps.map((step, index) => {
+          const mark = marks[index]!;
+          const time = when(index);
+          return <li key={step} title={step} aria-current={mark === "now" ? "step" : undefined} data-relay-step={step} data-relay-mark={mark}
+            className={cn("relative flex min-w-0 flex-1 basis-0 flex-col gap-0.5 rounded-md border px-3 py-2.5 [overflow-wrap:anywhere]", cardLook[mark])}>
+            <span className="sr-only">{step}：</span>
+            <span className={cn("text-caption font-medium", markLook[mark])} data-relay-mark-text="">{relayMarkWords[mark]}{mark === "now" && step === "执行" && phase === "rework" && returns > 0 ? ` · 第 ${returns} 次返工` : ""}{time ? ` · ${time}` : ""}</span>
+            <span className="text-label font-medium text-foreground">{who[index]}</span>
+            <span className="text-caption text-text-secondary">{what(index)}</span>
+          </li>;
+        })}
+      </ol>
+    </div>
+  </section>;
+}
+
+/** One row of the panel: a fixed 92px heading column on a wide screen, the heading above its text on a phone. */
+function Row({ title, children, ...data }: { title: string; children: ReactNode; [key: `data-${string}`]: string }) {
+  return <div className="flex min-w-0 flex-wrap gap-x-5 gap-y-1 border-t border-border py-3.5 first:border-t-0" {...data}>
+    <h2 className="m-0 flex-none basis-23 text-label font-semibold text-muted-foreground">{title}</h2>
+    <div className="min-w-0 flex-1 basis-105 text-small leading-(--leading-body) text-foreground">{children}</div>
   </div>;
 }
 
-export function TaskIntro({ projectId, detail, leader, state, reads, actorId, reader, responsible, canRespond, conditions }: {
-  projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; state: ReadState; reads: Record<string, DocumentRead>;
-  actorId: string; reader?: TaskReaderState | null; responsible: ReactNode; canRespond: boolean; conditions: ReactNode;
-}) {
-  const stage = leader?.stage, ownership = leader?.stageOwnership;
-  const unknown = state === "failed" ? "暂不可读" : state !== "ready" ? "读取中…" : "未登记";
-  return <div data-task-intro="" className="min-w-0 rounded-lg border border-border bg-raised px-3.5 text-label [overflow-wrap:anywhere]">
-    <Row title="为什么做"><p className="line-clamp-2"><BriefText projectId={projectId} text={whyParagraph(detail.task.content)} /></p></Row>
-    <Row title="怎么来的"><TaskSource projectId={projectId} detail={detail} me={actorId} rework={leader?.phase === "rework"} /></Row>
-    <Row title="在目标中的位置"><ol aria-label="目标、里程碑和本任务" className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-      <li>目标 · {leader?.goal?.outcome ? prose(leader.goal.outcome) : unknown}</li>
-      <li>› {ownership?.state === "none" ? prose(noStageText(ownership.reason)) : stage && ownership?.state !== "unassigned"
-        ? <a className="text-primary hover:underline" href={milestoneDetailHref(projectId, stage.stageId)}>{prose(stage.shortName || stage.deliverable)}</a> : `里程碑 · ${unknown}`}</li>
-      <li aria-current="page">› 本任务</li></ol></Row>
-    <Row title="现在和目标"><TaskVisuals projectId={projectId} detail={detail} reads={reads} /></Row>
-    {conditions}
-    <Row title="谁交给谁"><Relay {...{projectId, detail, leader, actorId, reader, responsible, canRespond}} /></Row>
+/** 怎样算做成: the conditions one per numbered line, and above them the last acceptance as a sentence. No condition is marked 过了 or 没过: no record says it. */
+function Conditions({ projectId, detail }: { projectId: string; detail: TaskDetail }) {
+  const acceptance = detail.task.acceptance.trim();
+  const items = conditionItems(acceptance);
+  const formatText = useBriefFormatter(projectId, acceptance, detail.proposal?.consumer ? [detail.proposal.consumer] : []);
+  const { delivery, use, count } = latestDeliveryUse(detail.deliveries ?? [], detail.observations ?? []);
+  const closed = detail.task.state === "done" || detail.task.state === "cancelled";
+  const way = acceptanceWays[detail.proposal?.acceptanceMode ?? ""] ?? "按登记的条件验收";
+  const boundary = boundarySentence(completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion));
+  const read = use ? observationHref(projectId, detail.task.id, use) : null;
+  const reason = use ? firstSentence(use.reason || use.evidence) : "";
+  const verdict = !delivery ? "还没有交付，也还没有验收。"
+    : !use ? closed ? `第 ${count} 次交付没有验收记录。` : `第 ${count} 次交付在等验收。`
+      : use.result === "used" ? <>上次验收通过（<TaskActor projectId={projectId} actor={use.observer} fallback="验收者" /> {shortTime(use.createdAt)}）。</>
+        : <>上次验收没通过{reason ? <>：<BriefText projectId={projectId} text={reason} /></> : ""}。</>;
+  return <div className="flex min-w-0 flex-col gap-2" data-task-acceptance="">
+    <p className={cn(pageMuted, "m-0")} data-condition-summary="">{items?.length ? `${items.length} 条 · ` : ""}{way}</p>
+    <p className="m-0 text-label text-foreground" data-condition-verdict={use?.result ?? (delivery ? "waiting" : "none")}>{verdict}
+      {read && <> <a className={pageLink} href={read.href}>{read.words}</a></>}
+      {boundary && <span className="block text-text-secondary" data-condition-boundary="">{boundary}</span>}</p>
+    {/* One numbered list the page writes from the conditions, read as Markdown so ids and PR numbers stay links; numbers right-aligned in one column. */}
+    {(!items || items.length > 0) && <div data-condition-count={items?.length ?? undefined}>
+      <MarkdownBody readableIds formatText={formatText} source={items ? items.map((item, index) => `${index + 1}. ${item}`).join("\n") : acceptance}
+        identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
+        className="text-small leading-(--leading-body) [&_ol]:my-0 [&_ol]:pl-7 [&_ol>li]:my-1.5 [&_ol>li]:pl-1 [&_ol>li::marker]:tabular-nums [&_ol>li::marker]:text-muted-foreground" />
+    </div>}
   </div>;
 }
+
+/** 为什么做 · 怎么来的 · 怎样算做成, one panel (the canvas drawing's three rows). */
+export function TaskReasons({ projectId, detail, leader, actorId }: { projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; actorId: string }) {
+  return <section aria-label="为什么做、怎么来的、怎样算做成" data-task-intro="" className={cn(pagePanel, "px-5 py-1.5 compact:px-5")}>
+    <Row title="为什么做" data-task-why=""><p className="m-0 whitespace-pre-line [overflow-wrap:anywhere]"><BriefText projectId={projectId} text={whyParagraph(detail.task.content)} /></p></Row>
+    <Row title="怎么来的" data-task-origin=""><p className="m-0 [overflow-wrap:anywhere]"><TaskSource projectId={projectId} detail={detail} me={actorId} rework={leader?.phase === "rework"} /></p></Row>
+    <Row title="怎样算做成"><Conditions projectId={projectId} detail={detail} /></Row>
+  </section>;
+}
+

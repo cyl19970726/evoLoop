@@ -12,6 +12,13 @@ const shots = process.env.EVOLOOP_REF_SCREENSHOT_DIR;
 const repo = resolve(import.meta.dirname, "../../..");
 const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
 
+/** A task page keeps its full text behind its last line (the canvas drawing of 任务): open it, unless a link already did. */
+async function openMore(page: any) {
+  const more = page.locator("[data-task-more]");
+  await more.waitFor({ timeout: 15000 });
+  if (!await more.evaluate((node: HTMLDetailsElement) => node.open)) await more.locator("> summary").click();
+}
+
 test("ids and PR numbers in text become links to the objects they name", { skip }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   process.env.FIXTURE_REF_SAMPLE = "1";
@@ -38,6 +45,7 @@ test("ids and PR numbers in text become links to the objects they name", { skip 
     await page.goto(`${fx.base}${base}/${path}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.locator("#workspace-main").waitFor({ timeout: 15000 });
+    if (path.startsWith("tasks/")) await openMore(page);
     return { page, reads, context };
   };
   const hrefOf = async (scope: any, text: string) => {
@@ -168,6 +176,7 @@ test("text with no candidate asks nothing, and 80 candidates ask for 50", { skip
     await page.goto(`${fx.base}/p/${projectId}/${path}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.locator("#workspace-main").waitFor({ timeout: 15000 });
+    if (path.startsWith("tasks/")) await openMore(page);
     await page.locator(".markdown-body").first().waitFor();
     return { page, reads, opened: Date.now() - started, close: () => fx.close() };
   };

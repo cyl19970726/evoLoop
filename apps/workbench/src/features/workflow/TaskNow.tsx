@@ -3,6 +3,7 @@
 // (currentStageText, workItemNextStep, timingDuration, the delivery and observation records); a fact that is not
 // registered is said as not registered, never left out.
 import { Fragment } from "react";
+import { plainNames } from "../../shared/actorNames";
 import type React from "react";
 import type { TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -91,7 +92,7 @@ export function TaskRelationBar({ projectId, token, detail, leader, actorId, lin
 
   const ownership = leader?.stageOwnership;
   const stage = ownership?.state === "stage" && leader?.stage
-    ? <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(leader.stage.stageId)}`}>{leader.stage.shortName}</a>
+    ? <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(leader.stage.stageId)}`}>{plainNames(leader.stage.shortName)}</a>
     : ownership?.state === "none" ? <span title={ownership.reason ?? undefined}>{noStageText(ownership.reason)}</span>
       : ownership ? "未归属" : unregistered;
 

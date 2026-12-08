@@ -205,7 +205,7 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   assert.equal(await rightPane.getByRole("tab", { name: "主正文" }).count(), 0, "A's opened object is not shown as B's");
   assert.equal(await rightPane.getByText("甲任务的固定正文。").count(), 0);
   const taskBFacts = rightPane.locator(`[data-task-facts="${taskB}"]`);
-  await taskBFacts.getByRole("heading", { name: "关联文档" }).waitFor();
+  await taskBFacts.getByRole("heading", { name: "文档", exact: true }).waitFor();
   // A's closed tab leaves no other tab open, so the head goes back to its quiet row (信息 as plain text, not a tab) rather than a one-tab strip.
   assert.equal(await rightPane.locator('[role="tablist"]').count(), 0, "no tabs left open once A's object is gone");
   assert.equal(await rightPane.getByText("信息", { exact: true }).isVisible(), true, "B starts at its own information");

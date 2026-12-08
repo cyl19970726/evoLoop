@@ -44,6 +44,7 @@ test("opening a document right after searching for it stays on the document and 
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`${fixture.base}/p/${projectId}/documents`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await page.getByRole("button", { name: "按时间查看" }).click();
     const row = page.getByRole("table").getByRole("link", { name: docs.map.title, exact: true });
     await row.waitFor();
     const unfilteredRows = await page.getByRole("table").locator("tbody tr").count();

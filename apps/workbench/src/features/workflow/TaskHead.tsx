@@ -3,7 +3,10 @@
 // the Task's real phase. Each chip and step is a record the page read; one that is not read is said as such.
 import type { TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { AgentAvatar, AvatarPlaceholder, Chip, Icon, PersonAvatar, Steps, toneColor } from "@evoloop/ui";
+import { AgentAvatar, AvatarPlaceholder, Chip, Icon, PersonAvatar, Steps, cn, toneColor } from "@evoloop/ui";
+import { href } from "../../shared/ui/shared";
+import { noStageText } from "./TaskNow";
+import { goalName } from "./taskReadingPresentation";
 import { actorText } from "../../shared/actorPresentation";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { readAgent } from "../../shared/agentRead";
@@ -89,4 +92,29 @@ export function TaskStepCard({ projectId, detail, leader, leaderState }: { proje
     {!bar.hidden && <Steps steps={taskSteps.map((step, index) => ({ label: step.label, note: bar.notes[index] }))} current={bar.current} tone={duties.toneOf(task.owner) ?? "blue"} />}
     {bar.caption && <p className="text-center text-caption text-muted-foreground" data-task-steps-caption="">{bar.caption}</p>}
   </div>;
+}
+
+/**
+ * The line above the title (the canvas drawing of 任务): 目标 › 里程碑 · 到期日 › 本任务, each a link to its own page. A task outside every milestone says
+ * so with its registered reason; a goal is named by its first clause, the whole of it one link away.
+ */
+export function TaskTrail({ projectId, leader, state }: { projectId: string; leader: LeaderWorkTask | null; state: ReadState }) {
+  const unknown = state === "failed" ? "暂不可读" : state !== "ready" ? "读取中…" : "未登记";
+  const goal = leader?.goal;
+  const ownership = leader?.stageOwnership;
+  const stage = leader?.stage && ownership?.state !== "none" && ownership?.state !== "unassigned" ? leader.stage : null;
+  const link = "min-w-0 truncate rounded-sm text-muted-foreground outline-none hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]";
+  return <nav aria-label="在目标里的位置" className="min-w-0 text-caption text-muted-foreground" data-task-trail="">
+    <ol className="m-0 flex min-w-0 list-none flex-wrap items-baseline gap-x-1.5 gap-y-0.5 p-0">
+      <li className="flex min-w-0 max-w-full"><span className="shrink-0">目标：</span>{goal
+        ? <a className={cn(link, "max-w-[28em]")} href={`${href(projectId, "journey")}?goal=${encodeURIComponent(goal.goalId)}`} title={goal.outcome}>{goalName(goal.outcome)}</a>
+        : <span>{unknown}</span>}</li>
+      <li aria-hidden="true">›</li>
+      <li className="flex min-w-0 max-w-full">{stage
+        ? <a className={link} href={milestoneDetailHref(projectId, stage.stageId)} title={stage.deliverable}>里程碑：{milestoneName(stage, stage.deliverable)}{stage.dueOn ? ` · ${stage.dueOn.slice(5)}` : ""}</a>
+        : <span className="min-w-0 [overflow-wrap:anywhere]">{ownership?.state === "none" ? noStageText(ownership.reason) : `里程碑：${unknown}`}</span>}</li>
+      <li aria-hidden="true">›</li>
+      <li aria-current="page" className="text-foreground">本任务</li>
+    </ol>
+  </nav>;
 }

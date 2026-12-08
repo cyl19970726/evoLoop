@@ -22,7 +22,7 @@ const agentReady = both(text("已核对：1024 下右栏默认收起"), async pa
   await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).waitFor();
   await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).waitFor();
 });
-const taskReady = both(heading(tasks.t1.title, 1), heading("完成条件"));
+const taskReady = both(heading(tasks.t1.title, 1), heading("怎样算做成"));
 /** The report renders inside an isolated frame; wait for its last section. */
 const reportReady = page => page.frameLocator("iframe").first().getByText("下一步").waitFor();
 const taskTabs = [["basis", "依据与影响"], ["delivery", "交付与使用"], ["runtime", "运行与关联"], ["history", "历史"], ["actions", "任务操作"]];
@@ -72,9 +72,9 @@ export const scenes = [
   } },
   // A milestone's count opens the task list filtered to it.
   { name: "tasks-milestone", path: p(`work?milestone=${stages.s1.id}`), widths: [1440, 390], prepare: restPointer,
-    ready: both(heading("任务", 1), text("里程碑：首个可用版本"), text(tasks.t2.title)) },
+    ready: both(heading("任务", 1), text(tasks.t2.title)) },
 
-  // Tasks: the table view, one task and its five other tabs, a new task.
+  // Tasks: the list page, one task and its five other tabs, a new task.
   { name: "tasks", path: p("work"), widths: [1440, 390, 1024], ready: both(heading("任务", 1), text(tasks.t2.title)) },
   // 1024's own default is 右栏收起 (no page opens it there on its own); task is the one representative page that
   // also keeps a drawer-open 1024 shot (task-drawer below), so a reader can still see what that looks like without
@@ -126,16 +126,17 @@ export const scenes = [
           intervals: round.intervals.map(interval => ({ ...interval, source: { kind: "delivery", id: item.delivery.deliveryId } })) })) } };
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...index, items: index.items.map(mine) }) });
     }); } },
-  { name: "journey", path: p("journey"), widths: [1440, 390, 1024], ready: both(heading("目标与里程碑"), text("新版任务与文档页")) },
+  { name: "journey", path: p("journey"), widths: [1440, 390, 1024], ready: both(heading("目标与里程碑"), text("首个可用版本")) },
   { name: "evaluations", path: p("evaluations"), ready: both(heading("评价与后果"), text("只给需求总图")) },
   { name: "evaluation", path: p(`evaluations/${evaluations.id}`), widths: [1440, 390, 1024], ready: heading("加入固定知识页后，右栏核对是否一次通过？", 1) },
 
   // Documents and knowledge.
-  { name: "documents", path: p("documents"), ready: both(heading("过程文档"), text(docs.map.title)) },
+  { name: "documents", path: p("documents"), ready: both(heading("每天读的"), text("团队今天开始验收")) },
   // Newest change first (docs/frontend/pages/documents.md), both themes: the app defaults to 深色, so 浅色 also asks
   // for 跟随系统 (document-list-ci-browser.test.ts).
   ...["dark", "light"].map(theme => ({ name: `documents-order-${theme}`, path: p("documents"), widths: [1440, 390],
-    ...(theme === "light" ? { theme } : {}), ready: both(heading("过程文档"), text(docs.map.title)) })),
+    ...(theme === "light" ? { theme } : {}), ready: both(heading("每天读的"), text("团队今天开始验收")),
+    prepare: async page => { await page.getByRole("button", { name: "按时间查看" }).click(); await text(docs.map.title)(page); } })),
   { name: "document", path: p(`documents/${docs.map.id}`), widths: [1440, 390, 1024], ready: both(heading(docs.map.title, 1), text("完成条件")) },
   // An HTML report fills the space below the header; the right column starts closed.
   { name: "document-html", path: p(`documents/${docs.html.id}`), ready: both(heading(docs.html.title, 1), reportReady) },

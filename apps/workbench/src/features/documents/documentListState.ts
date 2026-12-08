@@ -10,6 +10,7 @@ export const searchRestMs = 350;
 
 export interface DocumentListState {
   /** What is typed in the search box; the server searches titles of every document with it. */
+  byTime?: boolean;
   query: string;
   kind: KindFilter;
   status: StatusFilter;

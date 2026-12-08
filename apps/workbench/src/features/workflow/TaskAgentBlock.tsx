@@ -1,23 +1,27 @@
-// 承接智能体 in the task's right column: who concretely took the task, with assigned / accepted / running kept apart,
-// and the binding form. Confirming acceptance and releasing stay in 运行与关联 with the full assignment history.
+// 谁在做 in the task's right column (docs/frontend/pages/tasks.md): two sentences — who is doing the task, and whether it is moving and, if not, the
+// recorded reason (taskSidePresentation.whoReason) — then the actions: enter the conversation, have someone else do it, confirm the acceptance.
+// Confirming acceptance and releasing stay in 运行与关联 with the full assignment history.
 import React from "react";
 import type { Task } from "@evoloop/contracts";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
-import type { LeaderWorkRunFact } from "@evoloop/contracts/work-index";
-import { AgentAvatar, AvatarPlaceholder, Button, Chip, Field, Input, Notice, Select, StatusTag, Textarea } from "@evoloop/ui";
+import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { AgentAvatar, AvatarPlaceholder, Button, Field, Input, Notice, Select, Textarea } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { useProjectQuery } from "../../shared/query";
 import { sessionClient } from "../../shared/sessionClient";
-import { date } from "../../shared/ui/shared";
 import { agentDisplayName, agentNameCollisions, agentNameIsGenerated } from "../../shared/agentNamePresentation";
-import { agentLook, sessionHref, stateChipOf, useAgentStatusOf } from "../sessions";
+import { agentLook, sessionHref, useAgentStatusOf } from "../sessions";
 import { useDuties } from "../../shared/duties";
 import { CommandFrame, overLimitText, useCommand } from "../../shared/command";
 import { readAgent } from "../../shared/agentRead";
-import { agentFacts, assignmentKey, type Read, type ReadState } from "./taskFactsPresentation";
+import { useProviderHolds } from "../../shared/providerHolds";
+import { RoleName } from "../../shared/ui/RecordName";
+import { assignmentKey, type Read, type ReadState } from "./taskFactsPresentation";
 import { assignmentSetCommand } from "./taskCommands";
 import { taskOrigin } from "./taskOrigin";
+import { SessionLabel, TaskActor } from "./TaskActor";
+import { whoNote, whoReason, whoReasonText, type WhoReason } from "./taskSidePresentation";
 
 const directoryPageLimit = 10;
 
@@ -29,66 +33,89 @@ async function bindableAgents(projectId: string, role: string, signal: AbortSign
   return { items: items.filter(item => item.roles?.some(entry => entry.id === role) && item.membership === "current" && item.capabilities?.observe.available), truncated: !!page.nextCursor };
 }
 
-export function TaskAgentBlock({ context, task, run, runtimeHref }: {
-  context: MutationContext; task: Task; run: Read<LeaderWorkRunFact | null>; runtimeHref: string;
-}) {
-  const projectId = context.projectId;
+/**
+ * Who holds the task and whether it is moving (taskSidePresentation.whoReason), from the assignment, the queue line, the agent and the model
+ * service's holds. One judgment: the right column's 谁在做 and the task page's 现在卡在谁手里 both say it from here.
+ */
+export function useTaskWho(projectId: string, task: Task, work: Read<LeaderWorkTask | null>) {
   const assignmentRead = useProjectQuery(projectId, ["task", task.id, "assignment"], async signal => {
     const value = await sessionClient("", projectId).assignment(task.id, signal);
     if (value && (value.projectId !== projectId || value.taskId !== task.id)) throw new Error("分派响应与当前任务不符");
     return value;
   });
-  // A failed reread keeps nothing to conclude from: the facts say 无法判断 and binding waits for a fresh read.
+  // A failed reread keeps nothing to conclude from: the column says it cannot tell, and binding waits for a fresh read.
   const assignmentState: ReadState = assignmentRead.isPending ? "loading" : assignmentRead.isError ? "failed" : "ready";
   const assignment = assignmentState === "ready" ? assignmentRead.data ?? null : null;
-  const key = assignment ? assignmentKey(assignment) : null;
+  const live = assignment && assignment.state !== "released" ? assignment : null;
+  const projection = work.state === "ready" ? work.value : null;
+  const line = !live && projection?.sessionLine ? projection.sessionLine : null;
+  const key = live ? assignmentKey(live) : line ? `owned:${line.sessionId}` : null;
   const agentRead = useProjectQuery(projectId, ["session-names", key], signal => readAgent(projectId, key!, signal), { enabled: !!key });
   const agent = agentRead.data;
+  const statusOf = useAgentStatusOf(projectId, !!agent);
+  const holds = useProviderHolds(projectId, !!agent);
+  const status = agent ? statusOf.statusOf(agent) : null;
+  const provider = agent?.kind === "owned" ? agent.runtime?.provider : undefined;
+  const hold = status?.kind === "held" && provider ? (holds.data?.items ?? []).find(item => item.state === "held" && item.provider === provider) : undefined;
+  const closed = task.state === "done" || task.state === "cancelled";
+  // Without a registered projection there is nothing to tell whether a run is going on.
+  const run = { state: work.state === "ready" && !projection ? "failed" as const : work.state, value: projection?.latestRun ?? null };
+  const facts = {
+    taskId: task.id, closed, phase: projection?.phase ?? null,
+    assignment: live ? { state: live.state as "assigned" | "accepted", current: live.taskRevisionId === task.currentRevisionId } : null,
+    line: line ? { state: line.state } : null, run,
+    agent: agent ? { status: status?.kind ?? null, busy: agent.busy ?? null, currentTask: agent.currentTask ? { id: agent.currentTask.id, title: agent.currentTask.title } : null } : null,
+    hold: hold ? { provider: hold.provider, category: hold.category, openedAt: hold.openedAt } : null,
+  };
+  const reason = whoReason(facts);
+  return { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, facts, reason,
+    note: whoNote(reason, facts, live?.ack ?? null) };
+}
+
+/** The reasons a task stands still that the page says out loud above everything else (a hold, a stale or unconfirmed assignment, no record). */
+export function stillReason(reason: WhoReason): boolean {
+  return reason.kind === "held" || reason.kind === "other-task" || reason.kind === "old-revision" || reason.kind === "not-acknowledged"
+    || reason.kind === "unrecorded" || reason.kind === "queued" && reason.state === "suspended";
+}
+
+export function TaskAgentBlock({ context, task, work, runtimeHref }: {
+  context: MutationContext; task: Task; work: Read<LeaderWorkTask | null>; runtimeHref: string;
+}) {
+  const projectId = context.projectId;
+  const { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, reason, note } = useTaskWho(projectId, task, work);
   const agentName = agent ? agentDisplayName(agent) : "";
   const [binding, setBinding] = React.useState(false);
-  const facts = agentFacts(task, { state: assignmentState, value: assignment }, run);
-  // Drawn as the team space draws it: the duty's colour, the layer's shape, the state's chip (features/sessions agentLook).
+  // Drawn as the team space draws it: the duty's colour, the layer's shape (features/sessions agentLook).
   const duties = useDuties(projectId);
-  const statusOf = useAgentStatusOf(projectId, !!agent);
   const look = agent ? agentLook(agent, duties.toneOf) : null;
   // Until the agent itself is read, its task's duty draws it.
   const drawn = look ?? duties.lookOf(task.owner);
-  const status = agent ? statusOf.statusOf(agent) : null;
-  const chip = status ? stateChipOf(status.kind) : agentRead.isError ? stateChipOf("unread") : null;
-  const closed = task.state === "done" || task.state === "cancelled";
-  return <div className="flex flex-col gap-2.5" data-task-agent="">
-    {assignmentRead.isPending && <p role="status" className="text-label text-muted-foreground">正在核对承接的智能体…</p>}
+  const consumer = projection?.responsible.kind === "consumer" ? projection.responsible.id : projection?.delivery?.consumer ?? null;
+  const said = reason.kind === "handed-over" && reason.phase === "awaiting_acceptance" && consumer
+    ? <>没在动：这一轮已经交付，在等<TaskActor projectId={projectId} actor={consumer} me={context.principal.actorId} fallback="指定验收者" />验收。</>
+    : whoReasonText(reason);
+  const name = key ? agentName || (agentRead.error ? "智能体名称暂不可读" : agentRead.isPending ? <SessionLabel projectId={projectId} id={key} /> : "未登记名称的智能体") : closed ? "没有派过人" : "还没派人";
+  return <div className="flex flex-col gap-2.5" data-task-agent="" data-who-reason={assignmentState === "ready" ? reason.kind : undefined}>
+    {assignmentRead.isPending && <p role="status" className="text-label text-muted-foreground">正在核对谁在做…</p>}
     {assignmentRead.error && <Notice tone="error" action={<Button size="compact" disabled={assignmentRead.isFetching} onClick={() => void assignmentRead.refetch()}>重新读取</Button>}>
-      承接暂不可读取：{errorText(assignmentRead.error)}。这不表示无人承接。</Notice>}
-    {assignmentState === "ready" && (assignment
-      ? <div className="flex min-w-0 items-center gap-2.5">
-        {/* No dot here, as the drawing has none: the chip beside the name says the state in words. */}
-        <AgentAvatar glyph={drawn.glyph} tone={drawn.tone} shape={drawn.shape} ground="card" size={36} />
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold text-foreground">{agentName || (agentRead.error ? "智能体名称暂不可读" : agentRead.isPending ? "正在读取名称…" : "未登记名称的智能体")}</p>
-          <p className="text-caption text-muted-foreground">{closed ? "历史承接" : assignment.target.kind === "owned" ? "项目内智能体" : "外部接入的智能体"} · 更新于 {date(assignment.updatedAt)}</p>
-        </div>
-        {/* The agent's own state as the team space says it; a closed task's agent is history, so its state now says nothing here. */}
-        {!closed && chip && <Chip tone={chip.tone} live={chip.live} data-agent-state={status?.kind}>{chip.label}</Chip>}
+      派给谁暂时没读到：{errorText(assignmentRead.error)}。这不表示没人在做。</Notice>}
+    {assignmentState === "ready" && <div className="flex min-w-0 items-start gap-2.5">
+      {key ? <AgentAvatar glyph={drawn.glyph} tone={drawn.tone} shape={drawn.shape} ground="card" size={36} /> : <AvatarPlaceholder size={36} label="还没派人" />}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <p className="font-semibold leading-(--leading-tight) text-foreground [overflow-wrap:anywhere]" data-who-name="">{name}</p>
+        <p className="text-label text-foreground" data-who-status="">{said}</p>
+        {note && <p className="text-caption text-muted-foreground" data-who-note="">{note}</p>}
+        {!key && !closed && <p className="text-caption text-muted-foreground" data-who-note="">这项归<RoleName projectId={projectId} roleId={task.owner} />负责{task.state === "todo" ? "；任务开始后才能派给具体的智能体" : ""}。</p>}
       </div>
-      : <p className="flex min-w-0 items-center gap-2.5 text-label text-text-secondary"><AvatarPlaceholder size={36} label="未绑定智能体" />
-        <span className="min-w-0">尚未绑定具体的智能体。负责职责仍在任务上，但不能据此推定哪个智能体已接手。</span></p>)}
-    {assignmentState === "ready" && assignment && <a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))} className="self-start text-label text-primary hover:underline">进入对话</a>}
-    <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5">
-      {facts.map(fact => <React.Fragment key={fact.label}>
-        <dt className="text-caption text-muted-foreground">{fact.label}</dt>
-        <dd className="min-w-0"><StatusTag tone={fact.tone} label={fact.value} /></dd>
-      </React.Fragment>)}
-    </dl>
-    {assignment?.ack && !closed && <p className="text-caption text-muted-foreground">{assignment.ack.method === "direct" ? "执行者本人确认" : "负责人观察到接手"} · {date(assignment.ack.at)}</p>}
-    {!closed && task.state === "todo" && <p className="text-caption text-muted-foreground">任务开始后再绑定：开始会产生新的固定修订，之前的绑定和接手不会沿用。</p>}
-    {task.state === "in_progress" && !binding && <div className="flex flex-wrap gap-2">
-      <Button size="compact" disabled={assignmentState !== "ready"} title={assignmentState === "ready" ? undefined : "先读到当前分派，才能绑定或更换"}
-        onClick={() => setBinding(true)}>{assignment && assignment.state !== "released" ? "更换智能体" : "绑定智能体"}</Button>
-      <a href={runtimeHref} className="self-center text-label text-primary hover:underline">确认接手或释放</a>
+    </div>}
+    {(task.state === "in_progress" && !binding || assignmentState === "ready" && live) && <div className="flex flex-wrap items-center gap-2">
+      {assignmentState === "ready" && live && <Button asChild size="compact" variant="primary"><a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))}>进入对话</a></Button>}
+      {task.state === "in_progress" && !binding && <Button size="compact" disabled={assignmentState !== "ready"} title={assignmentState === "ready" ? undefined : "先读到现在派给了谁，才能换人"}
+        onClick={() => setBinding(true)}>{live ? "换人做" : "派人做"}</Button>}
+      {task.state === "in_progress" && <a href={runtimeHref} className="text-label text-primary hover:underline">{live?.state === "assigned" ? "确认接手" : "接手记录"}</a>}
     </div>}
     {task.state === "in_progress" && binding && assignmentState === "ready" && <BindAgentForm context={context} task={task} currentVersion={assignment?.version ?? 0}
-      currentKey={assignment && assignment.state !== "released" ? key : null} onDone={() => setBinding(false)} />}
+      currentKey={live ? key : null} onDone={() => setBinding(false)} />}
   </div>;
 }
 
@@ -127,7 +154,7 @@ export function BindAgentForm({ context, task, currentVersion, currentKey, onDon
     onSubmit={() => void submit()} onCancel={onDone} cancelLabel="取消"
     onRefill={() => { command.rebase(); setTarget(""); setRecipient(""); setReason(""); }}
     onKeep={() => { command.rebase(); if (target === currentKey) setTarget(""); }}
-    keepNote="上面的“承接智能体”已是最新读回；保留我的修改：选择、执行者和依据不变，按最新的分派核对。">
+    keepNote="上面的“谁在做”已是最新读回；保留我的修改：选择、执行者和依据不变，按最新的分派核对。">
     {choicesRead.isPending && <p role="status" className="text-label text-muted-foreground">正在读取同一职责下可以承接的智能体…</p>}
     {choicesRead.error && <Notice tone="error">可选智能体暂不可读取：{errorText(choicesRead.error)}</Notice>}
     {choicesRead.data?.truncated && <Notice tone="waiting">智能体目录超过本次读取范围，下面只列出已读到的部分。</Notice>}

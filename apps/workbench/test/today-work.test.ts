@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import type { DailyWork } from "../src/features/overview/dailyReport.ts";
+import { advanceGroup, groupAdvance } from "../src/shared/taskGroups.ts";
+import type { ReportTaskFacts } from "../src/shared/taskFacts.ts";
+import { completedInLastDay, originKind, firstReportSentence, inLastDay, returnedObservations, splitAdvice, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
+
+const now = Date.parse("2026-12-08T00:01:00+08:00");
+const hour = 3_600_000;
+const iso = (at: number) => new Date(at).toISOString();
+
+test("the rolling window keeps yesterday after midnight and excludes expired and future timestamps", () => {
+  assert.equal(inLastDay("2026-12-07T23:59:00+08:00", now), true);
+  assert.equal(inLastDay(iso(now - 24 * hour), now), false);
+  assert.equal(inLastDay(iso(now + 1), now), false);
+  const closed = { taskState: "done", timing: { publication: { source: "unknown", at: iso(now - 1) } },
+    dates: { completedAt: iso(now - hour) } } as LeaderWorkTask;
+  assert.deepEqual(completedInLastDay(closed, now), { label: "关闭", at: iso(now - hour) });
+  const published = { ...closed, timing: { ...closed.timing, publication: { source: "explicit" as const, at: iso(now - 1) } } };
+  assert.deepEqual(completedInLastDay(published, now), { label: "发布", at: iso(now - 1) });
+});
+
+test("a verified future wait stays out of today unless the current task was returned", () => {
+  const item = (taskId: string, phase: LeaderWorkTask["phase"], taskState: LeaderWorkTask["taskState"] = "in_progress") =>
+    ({ taskId, phase, taskState } as LeaderWorkTask);
+  const future = { kind: "time", at: "2026-12-10T12:00:00+08:00" } as const;
+  const rows: DailyWork[] = [
+    { item: item("waiting", "awaiting_acceptance"), wait: future, verified: true },
+    { item: item("returned", "rework"), wait: future, verified: true },
+    { item: item("ready", "ready", "todo"), wait: null, verified: true },
+    { item: item("working", "running"), wait: null, verified: true },
+    { item: item("followed", "awaiting_acceptance"), wait: { kind: "task", id: "another" }, verified: true },
+    { item: { ...item("reviewed", "awaiting_acceptance"), reader: { kind: "followed", nextTask: { state: "done" } } } as LeaderWorkTask, wait: null, verified: true },
+  ];
+  const planned = new Map([["ready", { origin: { plannedAtUtc: "2026-12-08T12:00:00+08:00" } }]]);
+  const summary = todayWorkGroups(rows, "2026-12-08", now, planned);
+  assert.deepEqual(summary.advance.map(({ item }) => item.taskId), ["returned", "ready", "working"]);
+  // Handed to a follow-up Task with no time agreed: not today's work, and still on the page under 不用今天管的.
+  assert.deepEqual(summary.later.map(({ item }) => item.taskId), ["waiting", "reviewed"]);
+});
+
+test("returns use actual observations and do not count the same interval twice", () => {
+  const at = iso(now - hour);
+  const acceptedReturn = { stage: "rework", startedAt: at, source: { kind: "observation", id: "o" } };
+  const item = { timing: { current: acceptedReturn, rounds: [{ intervals: [acceptedReturn,
+    { stage: "rework", startedAt: at, source: { kind: "run", id: "r" } }] }] } } as unknown as LeaderWorkTask;
+  assert.deepEqual(returnedObservations(item), [{ id: "o", at }]);
+  assert.equal(firstReportSentence("requirements 登记了这项任务。后一句。"), "需求会话登记了这项任务。");
+});
+
+test("a task must lack actual progress for more than twelve hours to be marked stalled", () => {
+  const startedAt = iso(now - 13 * hour);
+  const item = { latestRun: { runId: "current" }, timing: { current: { startedAt }, latestEffectiveProgress: null,
+    executionActivity: { runId: "other", at: iso(now - hour) } } } as unknown as LeaderWorkTask;
+  assert.equal(stalledSince(item, now), Date.parse(startedAt));
+  assert.equal(stalledSince({ ...item, timing: { ...item.timing,
+    executionActivity: { ...item.timing.executionActivity!, runId: "current" } } }, now), null);
+});
+
+test("a task's origin is a schedule, a person's request, or what a session found", () => {
+  const facts = (evidence: string, more: Partial<ReportTaskFacts> = {}) =>
+    ({ detail: { proposal: { evidence } }, origin: null, timing: null, author: null, ...more }) as unknown as ReportTaskFacts;
+  const humans = (actor: string) => actor === "owner" || actor === "zhang";
+  assert.equal(originKind(undefined, humans), "unread");
+  assert.equal(originKind(facts("使用者 12-08 要求当晚改掉。"), humans), "owner");
+  assert.equal(originKind(facts("值守时发布失败。", { author: "owner" }), humans), "owner");
+  assert.equal(originKind(facts("值守时发布失败。", { author: "zhang" }), humans), "owner", "another person's request is still a person's");
+  assert.equal(originKind(facts("requirements 值守时发布失败，使用者授权登记。", { author: "requirements" }), humans), "session");
+  assert.equal(originKind(facts("使用者要求每天复盘。", { origin: { scheduleId: "s" } } as Partial<ReportTaskFacts>), humans), "schedule");
+  assert.equal(originKind(facts("", { timing: { executeAtUtc: iso(now) } } as Partial<ReportTaskFacts>), humans), "schedule");
+});
+
+test("today's tasks are grouped by whose hands they are in, returned work first", () => {
+  const work = (taskId: string, phase: string, sessionLine?: object) => ({ item: { taskId, phase, sessionLine } }) as unknown as DailyWork;
+  assert.equal(advanceGroup(work("q", "unassigned", { sessionId: "s", state: "queued" }).item), "assignment");
+  assert.deepEqual(groupAdvance([work("a", "unassigned"), work("b", "awaiting_acceptance"), work("c", "rework"), work("d", "unassigned"), work("e", "ready")])
+    .map(({ group, rows }) => [group, rows.map(row => row.item.taskId)]),
+  [["rework", ["c"]], ["acceptance", ["b"]], ["unassigned", ["a", "d"]], ["other", ["e"]]]);
+});
+
+test("a decision's advice is taken out of its facts, wherever the proposer wrote it", () => {
+  assert.deepEqual(splitAdvice(["到期日 12-04，已过期 4 天", "评估文档出到第 10 版；建议：算达成"]),
+    { facts: ["到期日 12-04，已过期 4 天", "评估文档出到第 10 版"], advice: "算达成" });
+  assert.deepEqual(splitAdvice(["剩 3 项", "建议：改期到 12-10，和试行回看同一天收尾。"]), { facts: ["剩 3 项"], advice: "改期到 12-10，和试行回看同一天收尾" });
+  assert.deepEqual(splitAdvice(["没有人提过建议书", "只有一份草稿"]), { facts: ["没有人提过建议书", "只有一份草稿"], advice: null });
+});

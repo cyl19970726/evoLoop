@@ -53,6 +53,7 @@ test("载入更多 sends the issued cursor unchanged; a page that answers 400 is
   await page.goto(`${base}/p/${projectId}/documents`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
+  await page.getByRole("button", { name: "按时间查看" }).click();
   const main = page.locator("main");
   const rows = main.locator("tbody tr");
   await main.getByRole("link", { name: "过程文档 050" }).waitFor();
@@ -75,6 +76,7 @@ test("载入更多 sends the issued cursor unchanged; a page that answers 400 is
   await narrow.goto(`${base}/p/${projectId}/documents`);
   await narrow.getByLabel("访问令牌").fill("fixture-token");
   await narrow.getByRole("button", { name: "进入", exact: true }).click();
+  await narrow.getByRole("button", { name: "按时间查看" }).click();
   await narrow.locator("main").getByRole("link", { name: "过程文档 050" }).waitFor();
   await narrow.locator("main").getByRole("button", { name: "载入更多" }).click();
   await narrow.locator("main").getByText("后面一页没有读回").waitFor();

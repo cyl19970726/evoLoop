@@ -4,6 +4,7 @@
 // the axis and sentences come out. Nothing here derives a status (the service's `statusLabel` is the word) and the Task count is never read as progress.
 // Every number handed to a figure is finite: a day that does not parse is "no due date", and a share is only computed when some row has Tasks.
 import type { IconName, TimeMark, Tone } from "@evoloop/ui";
+import { plainNames } from "../../shared/actorNames";
 import type { StageProjection, StageProjectionStage, StageStatus } from "@evoloop/contracts/stage-projection";
 import { NOT_SET, firstLine, isCurrent, stageRows } from "./stagesPresentation";
 
@@ -23,7 +24,7 @@ export function dayNumber(day: string | null | undefined): number | null {
 
 /** The name in a row: the short name; an old milestone without one falls back to the first line of its text, then to a plain word (never its id). */
 export function milestoneName(stage: Pick<StageProjectionStage, "shortName">, deliverable?: string): string {
-  return stage.shortName?.trim() || (deliverable ? firstLine(deliverable) : "") || UNNAMED;
+  return plainNames(stage.shortName?.trim() || (deliverable ? firstLine(deliverable) : "")) || UNNAMED;
 }
 
 /**
@@ -54,7 +55,7 @@ export function statusLook(status: string): { icon: IconName; color: string } {
  */
 export function filterMilestoneName(stage: Pick<StageProjectionStage, "shortName"> | undefined, deliverable: string | undefined, recordsRead: boolean, carried?: string | null): string {
   if (stage && (stage.shortName?.trim() || recordsRead)) return milestoneName(stage, deliverable);
-  return carried?.trim() || "所选里程碑";
+  return plainNames(carried?.trim()) || "所选里程碑";
 }
 
 /** The chip a row's status takes where days left would say nothing (reviewed, not accepted, past due). Neutral for done, as the status table has it. */

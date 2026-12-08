@@ -9,3 +9,5 @@ export { inboxKeys, readDecisions, useInboxReads } from "./inboxReads";
 export { todoTasksHref } from "./taskExperience";
 export type { UsageAlert } from "./inboxUsage";
 export { observationResultLabel } from "./observationPresentation";
+export { TaskCurrentResponsibility } from "./TaskCurrentResponsibility";
+export { currentFollowUpTask } from "./taskFollowUp";

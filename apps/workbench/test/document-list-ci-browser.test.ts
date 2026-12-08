@@ -29,6 +29,7 @@ test("document list: order, server filters, search and the address", { skip }, a
     page.on("request", request => { const url = new URL(request.url()); if (url.pathname.endsWith(`/projects/${projectId}/documents`)) requests.push(url.search); });
     await page.goto(`${fx.base}/p/${projectId}/${path}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    if (path === "documents") await page.getByRole("button", { name: "按时间查看" }).click();
     await page.locator("table tbody tr").first().waitFor({ timeout: 15000 });
     return { page, requests };
   };
@@ -55,7 +56,7 @@ test("document list: order, server filters, search and the address", { skip }, a
   await kind(page).selectOption("brief");
   await page.waitForFunction(() => document.querySelectorAll("table tbody tr").length === 3);
   assert.deepEqual((await titles(page)).sort(), ["每日简报 2026-11-07", "每日简报 2026-11-09", "每日简报 2026-11-10"]);
-  assert.equal(query(page), "?kind=brief");
+  assert.equal(query(page), "?view=time&kind=brief");
   assert.ok(requests.some(request => request.includes("kind=brief")), "the type reached the server");
   // 交付报告 is a relation (a Delivery names the document); 其他报告 is a report that is not one: the two never overlap.
   await kind(page).selectOption("delivery_report");
@@ -64,33 +65,44 @@ test("document list: order, server filters, search and the address", { skip }, a
   assert.deepEqual([...delivered].sort(), ["试用反馈汇总", "首轮试用报告"].sort());
   await kind(page).selectOption("other_report");
   await page.getByLabel("过程文档").getByText("没有符合条件的文档").waitFor();
-  assert.equal(query(page), "?kind=other_report");
+  assert.equal(query(page), "?view=time&kind=other_report");
 
   // Search: sent to the server (it covers every document), joins the type as an intersection, and is written to the address.
   await kind(page).selectOption("all");
   await search(page).fill("对账");
   await page.waitForFunction(() => document.querySelectorAll("table tbody tr").length === 1);
   assert.deepEqual(await titles(page), ["对账规则"]);
-  await page.waitForFunction(() => location.search === "?q=%E5%AF%B9%E8%B4%A6");
+  await page.waitForFunction(() => location.search === "?view=time&q=%E5%AF%B9%E8%B4%A6");
   assert.ok(requests.some(request => request.includes("search=%E5%AF%B9%E8%B4%A6")), "the search reached the server");
   assert.equal(requests.filter(request => request.includes("search=")).length, 1, "typing is sent once it rests, not per letter");
   await kind(page).selectOption("spec");
-  await page.waitForFunction(() => location.search.startsWith("?kind=spec&q="));
+  await page.waitForFunction(() => location.search.startsWith("?view=time&kind=spec&q="));
   assert.deepEqual(await titles(page), ["对账规则"], "type and search together: the intersection");
   await kind(page).selectOption("brief");
   await page.getByLabel("过程文档").getByText("没有符合条件的文档").waitFor();
 
   // Back undoes one step at a time; a refresh keeps the conditions.
   await page.goBack();
-  await page.waitForFunction(() => location.search === "?kind=spec&q=%E5%AF%B9%E8%B4%A6");
+  await page.waitForFunction(() => location.search === "?view=time&kind=spec&q=%E5%AF%B9%E8%B4%A6");
   assert.equal(await kind(page).inputValue(), "spec");
   await page.goBack();
-  await page.waitForFunction(() => location.search === "?q=%E5%AF%B9%E8%B4%A6");
+  await page.waitForFunction(() => location.search === "?view=time&q=%E5%AF%B9%E8%B4%A6");
   assert.equal(await search(page).inputValue(), "对账");
   assert.equal(await kind(page).inputValue(), "all");
   await page.goBack();
-  await page.waitForFunction(() => location.search === "");
+  // 按时间查看 is part of the address: back to no condition keeps the time view, 按任务查看 takes it out of the address and back puts it
+  // in again, and a pasted address with `view=time` opens the table.
+  await page.waitForFunction(() => location.search === "?view=time");
   assert.equal(await search(page).inputValue(), "");
+  await page.getByRole("button", { name: "按任务查看" }).click();
+  await page.waitForFunction(() => location.search === "");
+  await page.getByRole("button", { name: "按时间查看" }).waitFor();
+  await page.goBack();
+  await page.waitForFunction(() => location.search === "?view=time");
+  await page.getByRole("button", { name: "按任务查看" }).waitFor();
+  await load(page, "documents?view=time");
+  await page.getByRole("button", { name: "按任务查看" }).waitFor();
+  await page.locator("table tbody tr").first().waitFor();
   await load(page, "documents?kind=other_report");
   await page.getByLabel("过程文档").getByText("没有符合条件的文档").waitFor();
   await load(page, null);
@@ -105,7 +117,7 @@ test("document list: order, server filters, search and the address", { skip }, a
 
   // The old address of the organisation review still works; 390 wide and both colour schemes have no sideways overflow.
   const legacy = await open(1440, 900, "documents?kind=organization_review");
-  assert.deepEqual(await titles(legacy.page), ["十一月第一周组织复盘"]);
+  assert.deepEqual(await titles(legacy.page), ["十一月第一周组织复盘", "每日复盘", "Leader 编制评估（接入后）"]);
   await legacy.page.context().close();
   for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const scheme of ["light", "dark"] as const) {
     const view = await open(width, height, "documents", scheme);
@@ -113,6 +125,31 @@ test("document list: order, server filters, search and the address", { skip }, a
     assert.ok((overflow as number) <= 0, `no sideways overflow at ${width} ${scheme}: ${overflow}`);
     if (shots) await view.page.screenshot({ path: `${shots}/documents-${width}-${scheme}.png` });
     await view.page.context().close();
+  }
+  for (const width of [1440, 390]) {
+    const reader = await browser.newPage({ viewport: { width, height: 900 }, locale: "zh-CN" });
+    await reader.goto(`${fx.base}/p/${projectId}/documents`);
+    await reader.getByLabel("访问令牌").fill(token);
+    await reader.getByRole("button", { name: "进入", exact: true }).click();
+    const daily = reader.getByRole("region", { name: "每天读的" });
+    await daily.getByText("两项任务已完成。团队今天开始验收。", { exact: true }).waitFor();
+    await daily.getByText("今天有三项任务待接手。先复核新版任务页。", { exact: true }).waitFor();
+    // The two daily documents, and the card for 今天's own daily report.
+    assert.equal(await daily.getByRole("link").count(), 3);
+    const groups = reader.getByRole("region", { name: "按任务看" });
+    // A Task under a folded milestone shows once that milestone is opened; its row then opens into the card of its documents.
+    const folded = groups.locator('ul[aria-label="其余里程碑"] button[aria-expanded="false"]');
+    while (await folded.count()) await folded.first().click();
+    await groups.locator("li[data-document-task]").filter({ hasText: "右栏信息核对" }).getByRole("button").click();
+    const report = groups.getByRole("link", { name: "首轮试用报告" });
+    assert.match(await report.getAttribute("href"), /[?]revision=/);
+    assert.match(await report.locator("..").innerText(), /验收报告/);
+    const loose = reader.getByRole("region", { name: "不属于任何任务的" });
+    assert.equal(await loose.getByText("首轮试用报告").count(), 0);
+    assert.match(await loose.innerText(), /\d{2}:\d{2}/, "each loose document says when it was written");
+    assert.doesNotMatch(await reader.locator("main").innerText(), /固定原件|当前与发布版一致|还没有任务引用/);
+    assert.equal(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await reader.close();
   }
   assert.deepEqual(errors, []);
 });

@@ -7,7 +7,7 @@ import { href } from "../../shared/routes";
 import { date } from "../../shared/ui/shared";
 import { ContextRailContent } from "../../shared/ui/ContextRail";
 import { DocumentFilters } from "./DocumentFilters";
-import { coverageText, emptyListText, kindText, lifecycleLabel } from "./documentPresentation";
+import { coverageText, directoryStatus, emptyListText, kindText, lifecycleLabel } from "./documentPresentation";
 import { useDocumentListState } from "./documentListState";
 import { useDocumentList } from "./useDocumentList";
 
@@ -42,7 +42,7 @@ function DocumentRailList({ projectId, scope, selectedId }: { projectId: string;
         <ListRow href={href(projectId, "document", document.id)} selected={document.id === selectedId}
           onSelect={() => update({ lastOpened: document.id })}
           title={<span title={document.title}>{document.title}</span>}
-          meta={`${kindText(document.kind)} · ${lifecycleLabel[document.status]}${document.updatedAt ? ` · ${date(document.updatedAt)}` : ""}`} />
+          meta={`${kindText(document.kind)} · ${lifecycleLabel[selectedId ? document.status : directoryStatus(document)]}${document.updatedAt ? ` · ${date(document.updatedAt)}` : ""}`} />
       </li>)}
     </ul>}
     <div className="mx-1 flex flex-col gap-1.5 text-caption text-muted-foreground">

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  AgentAvatar, AvatarPlaceholder, Chip, DayBars, Icon, IconTile, Meter, PersonAvatar, Ring, StackedBar, StatusDot, Steps, TimeAxis, Timeline, UnitGrid,
+  AgentAvatar, AvatarPlaceholder, Chip, DayBars, Icon, IconTile, Meter, PersonAvatar, Ring, StackedBar, StatusDot, Steps, TimeAxis, Timeline, UnitGrid, Waypoints,
   iconNames, roleToneAt, roleToneFor, roleTones, toneColor,
 } from "../src/index.ts";
 
@@ -356,6 +356,39 @@ test("Timeline: who did what in order; the event in progress is the one mark tha
   assert.match(list, /<span class="font-semibold text-running"><span class="sr-only">进行中：<\/span>正在改导航表<\/span>/);
   assert.match(list, />09:12</);
   assert.match(html(h(Timeline, { items: [{ current: true, title: "进行" }] })), /--tone:var\(--running\)/, "the running blue when no duty colour is given");
+});
+
+test("Waypoints: evenly spaced nodes, each in its own tone, filled or hollow, every one said in words; narrow screens scroll instead of squeezing", () => {
+  const points = [
+    { label: "实例换到 Codex 0.170.0", note: "12-03 · 已达成", tone: "idle" as const, filled: true, description: "任务全部关闭" },
+    { label: "第一批任务做完", note: "12-04 · 等你回看", tone: "waiting" as const, filled: false, description: "还有任务没关" },
+    { label: "知道哪个模型适合哪类工作", note: "12-04 · 等你回看", tone: "waiting" as const, filled: true },
+    { label: "只看工作台就读懂项目", note: "12-10 · 在做", tone: "running" as const },
+  ];
+  const path = html(h(Waypoints, { points, label: "四个里程碑按到期日排开" }));
+  // Two layers: the box that scrolls sideways is the one the keyboard focuses (with a visible ring); the image inside it is what is named.
+  assert.match(path, /^<div tabindex="0" data-figure-scroll="" class="overflow-x-auto rounded-sm outline-none focus-visible:shadow-\[var\(--focus-ring\)\]" style="--figure-ground:var\(--surface-raised\)"><div role="img" aria-label="四个里程碑按到期日排开：实例换到 Codex 0.170.0，12-03 · 已达成，任务全部关闭；第一批任务做完，12-04 · 等你回看，还有任务没关；知道哪个模型适合哪类工作，12-04 · 等你回看；只看工作台就读懂项目，12-10 · 在做" data-figure="waypoints">/);
+  assert.doesNotMatch(path, /role="img"[^>]*tabindex/, "the image itself is never a focus stop");
+  // Even spacing with a floor: two nodes on the same day sit side by side, and below the floor the row scrolls.
+  assert.match(path, /style="grid-template-columns:repeat\(4, minmax\(6.5rem, 1fr\)\)"/);
+  assert.equal(count(path, /data-point=""/g), 4);
+  assert.equal(count(path, /data-filled=""/g), 2, "filled only where asked");
+  assert.match(path, /data-tone="waiting" style="--tone:var\(--warning\)"/);
+  assert.match(path, /data-tone="running" style="--tone:var\(--running\)"/);
+  assert.equal(count(path, /tone-edge tone-fill/g), 2);
+  assert.equal(count(path, /tone-edge ground-fill/g), 2, "a hollow node shows the surface behind it");
+  // The connector stops at both ends; nothing glows, since no node is "now".
+  assert.equal(count(path, /h-0\.5 flex-1 bg-line-strong/g), 6);
+  assert.doesNotMatch(path, /glow-|live-pulse|step-spin/);
+  // The second line speaks in the tone, except the idle grey, which is never a text colour.
+  assert.match(path, /class="text-caption leading-\(--leading-tight\) text-muted-foreground">12-03 · 已达成</);
+  assert.match(path, /class="text-caption leading-\(--leading-tight\) tone-ink">12-10 · 在做</);
+  assert.match(html(h(Waypoints, { points, label: "窄", minPointWidth: "8rem", ground: "panel" })), /--figure-ground:var\(--background\)[\s\S]*minmax\(8rem, 1fr\)/);
+  // No nodes is no reading: a dashed line, said as such.
+  const empty = html(h(Waypoints, { points: [], label: "里程碑路径" }));
+  assert.match(empty, /aria-label="里程碑路径：没有节点"[^>]*data-unread=""/);
+  assert.match(empty, /border-dashed border-figure-rest/);
+  assert.doesNotMatch(empty, /data-point/);
 });
 
 test("the graphic components write no colour, size or radius of their own", () => {

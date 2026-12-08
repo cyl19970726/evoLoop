@@ -31,6 +31,7 @@ test("the documents table's sideways-scroll hint shows exactly when its own regi
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`${fixture.base}/p/${projectId}/documents`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await page.getByRole("button", { name: "按时间查看" }).click();
     // Below 760 the table itself is now a reader's own choice (documentNarrowLayout.ts), not the default — ask for it,
     // same as a narrow reader choosing 表格 over the compact list this test is not about.
     if (width < 760) await page.getByRole("tablist", { name: "文档视图" }).getByRole("tab", { name: "表格" }).click();

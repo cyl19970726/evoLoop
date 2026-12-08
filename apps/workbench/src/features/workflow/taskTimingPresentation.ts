@@ -87,3 +87,19 @@ const recordId = /\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 export function timingWaitingText(reason: string): string {
   return reason.replace(recordId, "").trim() || "有尚未结算的前一份任务";
 }
+
+/** A scheduled task said short on the task list: “定时，每天 08:00” or “定时，12-08 08:00”, on the task's own clock, without the zone's name. */
+export function scheduledShort(timing: Pick<TaskTimingView, "executeAtUtc" | "nextAtUtc" | "timezone" | "repeat" | "seriesState">): string {
+  // A daily series is said by its clock as it stands now (the next slot's), not by when this one copy happened to be made.
+  const at = timing.repeat === "daily" && timing.nextAtUtc ? timing.nextAtUtc : timing.executeAtUtc;
+  if (!at) return "定时，时间尚未安排";
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return "定时，时间无法识别";
+  try {
+    const parts = new Intl.DateTimeFormat("zh-CN", { timeZone: timing.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(date);
+    const part = (type: string) => parts.find(item => item.type === type)?.value ?? "";
+    const clock = `${part("hour")}:${part("minute")}`;
+    if (timing.repeat === "daily") return `定时，每天 ${clock}${timing.seriesState === "stopped" ? "，已停" : ""}`;
+    return `定时，${part("month")}-${part("day")} ${clock}`;
+  } catch { return "定时，时区无法识别"; }
+}

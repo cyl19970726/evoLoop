@@ -50,6 +50,10 @@ export const docs = {
     body: "# 每日简报 2026-11-09\n\n## 一、只有你能做的事\n- 没有新的事项\n\n## 二、昨天：交付与决定\n- 右栏信息核对开始实现\n- 试用反馈汇总写完" },
   briefEarlier: { id: id(133), rev: id(134), title: "每日简报 2026-11-07", kind: "brief", status: "published",
     body: "# 每日简报 2026-11-07\n\n本周三个职责都按时交付，验收排队偏长。" },
+  dailyReview: { id: id(135), rev: id(136), title: "每日复盘", kind: "organization_review", status: "published",
+    body: "# 每日复盘\n\n两项任务已完成。团队今天开始验收。详细记录在下方。" },
+  dailyPlan: { id: id(137), rev: id(138), title: "Leader 编制评估（接入后）", kind: "organization_review", status: "published",
+    body: "# 每日排程对账\n\n今天有三项任务待接手。先复核新版任务页。下午再看排队情况。" },
   html: { id: id(115), rev: id(116), title: "首轮试用报告", kind: "report", status: "published", html: [
     "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>首轮试用报告</title><style>",
     "body{font-family:system-ui,sans-serif;margin:0;padding:32px 40px;color:#1f2a2e;line-height:1.7}h1{font-size:26px;margin:0 0 8px}",
@@ -120,7 +124,11 @@ export const documentWorkIndex = () => {
     status: d.status, currentRevisionId: d.rev, adoptedRevisionId: d.status === "published" ? d.rev : null,
     nextAction: d.status === "draft" ? "补充后发布" : "", dates: { createdAt: ago(60 * 24 * 4), currentRevisionAt: ago(90 + n * 60),
       adoptedAt: d.status === "published" ? ago(90 + n * 60) : null, changedAt: ago(90 + n * 60), observedAt: ago(1) },
-    references: references(d), actionKey: `document:${d.id}` }));
+    author: revisionRecord(d).author,
+    references: (d === docs.html ? [{ taskId: tasks.t1.id, title: tasks.t1.title, state: tasks.t1.state,
+      relations: ["observation"], reportRevisionId: d.rev }] : references(d))
+      .map(ref => ({ ...ref, stage: { id: stages.s1.id, title: stages.s1.shortName || stages.s1.deliverable } })),
+    actionKey: `document:${d.id}` }));
   return { items, nextCursor: null, total: items.length, counts: {}, changeSequence: 48, observedAt: ago(1), partial: false };
 };
 export const findDocument = documentId => docList.find(d => d.id === documentId) ?? null;
@@ -303,6 +311,11 @@ export const runOf = t => t.run ? { projectId, id: runId(t), taskId: t.id, taskR
   state: t.run, version: 3, createdAt: ago(120), updatedAt: ago(t.run === "running" ? 3 : 50) } : null;
 export const runIdOf = runId;
 export const revisionIdOf = revisionId;
+// One open attention item: the reworked task t3 has stayed in its stage too long, so the task list marks its row "1 项要跟进" and the task page
+// says it under the amber block (the forms that follow it up are in 当前关注).
+export const attentionItems = () => [{ id: id(1980), taskId: tasks.t3.id, taskRevisionId: revisionId(tasks.t3), stageId: stages.s1.id, phase: "rework",
+  signal: "stage_overdue", waitingOn: { kind: "session", id: null }, reason: "stage overdue", state: "open", severity: "watch", version: 1,
+  firstDetectedAt: ago(180), lastDetectedAt: ago(20), sourceObservedAt: ago(20), evidence: { elapsedMs: 3 * 3_600_000 }, noticeId: null, resolvedAt: null, resolutionReason: null }];
 export const taskListPage = () => ({ items: taskList.map(taskRecord), nextCursor: null });
 export const allTasks = taskList;
 

@@ -3,7 +3,9 @@
 // index, which names each task's stage from its latest proposal (the same fact the old page read task by task).
 import type { Goal, Stage, StageReview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import type { Tone, Waypoint } from "@evoloop/ui";
 import { phaseOrder, type StatusPresentation } from "../../shared/taskStatus";
+import { dueCell, type JourneyMilestone, type ProgressGroup } from "../stages";
 
 export const stageStatus: Record<Stage["state"], StatusPresentation> = {
   proposed: { tone: "waiting", label: "待接受" },
@@ -45,11 +47,7 @@ export function stageNextStep(stage: Pick<Stage, "state">, tasks: readonly Stage
   return "所属任务都已结束：核对交付与使用结果，再记录里程碑回看。";
 }
 
-/** Open work first, in the order that needs a decision first; then closed, then cancelled. */
-export function orderStageTasks<T extends Pick<LeaderWorkTask, "phase" | "taskState" | "dates">>(tasks: readonly T[]): T[] {
-  const rank = (task: T) => isOpen(task) ? Math.max(0, phaseOrder.indexOf(task.phase)) : task.taskState === "done" ? 100 : 101;
-  return [...tasks].sort((a, b) => rank(a) - rank(b) || Date.parse(b.dates.businessChangedAt) - Date.parse(a.dates.businessChangedAt));
-}
+export { orderStageTasks } from "../../shared/taskTag";
 
 export interface StageGroups<T> {
   byStage: Map<string, T[]>;
@@ -105,4 +103,46 @@ export function goalTree<G extends Pick<Goal, "id">, S extends Pick<Stage, "goal
     items: goals.map(goal => ({ goal, stages: stages.filter(stage => stage.goalId === goal.id) })),
     orphans: stages.filter(stage => !ids.has(stage.goalId)),
   };
+}
+
+/** The tag in front of a Task row and the split of a milestone's Tasks live in shared, so 文档 draws the same rows (shared/taskTag.ts). */
+export { splitStageTasks, stageTaskTag } from "../../shared/taskTag";
+
+type PathMilestone = Pick<JourneyMilestone, "name" | "group" | "shortStatus" | "allClosed"> & { stage: Pick<JourneyMilestone["stage"], "id" | "dueOn"> };
+/** A milestone's colour wherever this page draws its state (the path's node, its tag, its bar): grey reached, amber waiting for a review, blue in work. */
+export const milestoneTone: Record<ProgressGroup, Tone> = { achieved: "idle", review: "waiting", working: "running", other: "idle" };
+const pathTone = milestoneTone;
+
+/** The milestones of one goal as the path under it: by due date (none last), each node its state's colour, filled when every Task under it is closed. */
+export function milestonePath(milestones: readonly PathMilestone[]): { points: Waypoint[]; label: string } {
+  const ordered = [...milestones].sort((a, b) => a.stage.dueOn && b.stage.dueOn ? a.stage.dueOn.localeCompare(b.stage.dueOn) : a.stage.dueOn ? -1 : b.stage.dueOn ? 1 : 0);
+  const points = ordered.map((row): Waypoint => ({
+    label: row.name, note: `${dueCell(row.stage.dueOn).text} · ${row.shortStatus}`, tone: pathTone[row.group], filled: row.allClosed === true,
+    description: row.allClosed === null ? "任务数未登记" : row.allClosed ? "名下任务全部关闭" : "名下还有任务没关",
+  }));
+  const count = (group: ProgressGroup) => milestones.filter(row => row.group === group).length;
+  const other = count("other");
+  const label = `${milestones.length} 个里程碑按到期日排开，${count("achieved")} 个已达成、${count("review")} 个等你回看、${count("working")} 个在做${other ? `、${other} 个其他状态` : ""}；实心表示名下任务全部关闭`;
+  return { points, label };
+}
+
+/** 离到期还差什么, as the goal card's groups: the reviews waiting for the reader, and the milestones still being worked on (with any other unfinished one). */
+export function goalGaps<T extends Pick<JourneyMilestone, "group">>(milestones: readonly T[]): { review: T[]; working: T[] } {
+  return { review: milestones.filter(row => row.group === "review"), working: milestones.filter(row => row.group === "working" || row.group === "other") };
+}
+
+/** What a milestone still lacks, as its row says it: past its date first (过期 4 天；…), then the gap. */
+export function milestoneGapLine(row: Pick<JourneyMilestone, "group" | "late" | "gap">): string {
+  return row.group === "review" && row.late > 0 ? `过期 ${row.late} 天；${row.gap}` : row.gap;
+}
+
+/** The check method's first sentence, for the line under the chosen milestone (the whole text opens below it); null when nothing is registered. */
+export function checkSummary(text: string | null | undefined, limit = 90): { short: string; cut: boolean } | null {
+  const whole = text?.trim();
+  if (!whole) return null;
+  // A method that says outright what counts (算到了：…) is summed up by that clause; otherwise by its first sentence.
+  const counts = /算(?:到了|做成|达成|做到)\s*[:：]\s*([^。；;\n]+)/u.exec(whole)?.[1]?.trim();
+  const first = counts || (/^[\s\S]*?[。！!？?\n]/u.exec(whole)?.[0].trim() ?? whole);
+  const short = first.length > limit ? `${first.slice(0, limit)}…` : first;
+  return { short, cut: short !== whole };
 }

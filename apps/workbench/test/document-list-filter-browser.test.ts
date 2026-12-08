@@ -81,6 +81,7 @@ test("Report + active filtering happens before pagination", {
   await page.goto(`${base}/p/${projectId}/documents`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
+  await page.getByRole("button", { name: "按时间查看" }).click();
   const main = page.locator("main");
   const rail = page.locator("aside[aria-label=项目导航]");
   await main.getByRole("link", { name: "规范 001" }).waitFor();

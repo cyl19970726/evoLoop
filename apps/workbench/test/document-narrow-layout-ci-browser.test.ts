@@ -29,7 +29,7 @@ test("documents: a phone defaults to the compact list, 表格 is the reader's ow
 
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "zh-CN" });
   const login = async page => { await page.goto(`${fixture.base}/p/${projectId}/documents`);
-    await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); };
+    await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); await page.getByRole("button", { name: "按时间查看" }).click(); };
   let page = await context.newPage();
   page.on("pageerror", error => errors.push(error.message));
   await login(page);

@@ -24,6 +24,12 @@
   color: var(--tone-text, color-mix(in srgb, var(--tone) 82%, var(--tone-lean)));
 }
 
+/* A tile that asks for the reader: a faint wash of the tone with an edge of the same hue (今天's 要你决定 figure). */
+@utility tone-wash {
+  background-color: color-mix(in srgb, var(--tone) 15%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--tone) 36%, var(--surface-raised));
+}
+
 /* Overdue is amber stripes, so the meaning does not rest on the hue: a chip, a stretch of a bar, a counting square. */
 @utility overdue-chip {
   background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warning) 26%, var(--surface-raised)) 0 4px, color-mix(in srgb, var(--warning) 12%, var(--surface-raised)) 4px 8px);

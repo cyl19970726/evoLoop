@@ -1,48 +1,11 @@
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { stageStatusLabel, type StageProjectionStage } from "@evoloop/contracts/stage-projection";
-import type { TaskAttentionFollowUp } from "@evoloop/contracts";
-import { phaseStatus, taskStateStatus } from "../../shared/taskStatus";
-import { observationResultLabel } from "../workflow";
-import { dayNumberOf, plainLine } from "./todayPresentation";
-
-const reportStatusLabels: Record<string, string> = {
-  ...Object.fromEntries(Object.entries({ ...taskStateStatus, ...phaseStatus }).map(([state, presentation]) => [state, presentation.label])),
-  ...stageStatusLabel,
-};
-const fieldSeparator = String.raw`[ \t]*(?:[：:=]|为|是|[ \t]+is\b)[ \t]*`;
-const wholeValue = String.raw`(["'\x60“‘「『]?)([a-zA-Z][a-zA-Z0-9_]*)(["'\x60”’」』]?)(?=[ \t]*(?:$|[\r\n。！？；;，,!?]|[.](?=$|[ \t\r\n])))`;
-const statusField = String.raw`状态|阶段|进展|status|phase`;
-const observationField = String.raw`(?:验收|使用)[ \t]*的?[ \t]*(?:观察(?:[ \t]*的?[ \t]*结果)?|结果)|观察[ \t]*的?[ \t]*结果|(?:review|observation)[ \t]+result`;
-const quotedValueEnd: Record<string, string> = {
-  "": "", '"': '"', "'": "'", "\x60": "\x60", "“": "”", "‘": "’", "「": "」", "『": "』",
-};
-// Check the field next to the scalar. A name or time qualifier earlier in the sentence carries no status information.
-const reportValue = new RegExp(
-  String.raw`(?<![\w\p{Pd}])((?:(${statusField})|${observationField})${fieldSeparator}|验收者已签[ \t]+)${wholeValue}`,
-  "giu",
-);
+import type { TaskAttentionFollowUp, TaskTimingView } from "@evoloop/contracts";
+import { reportSourceText, reportText } from "../../shared/readerText";
+import { dayNumberOf } from "./todayPresentation";
 
 export const isOpenWork = (item: LeaderWorkTask) => item.taskState === "todo" || item.taskState === "in_progress";
 
-/** Keep source wording and line breaks, presenting documented status values in reader-facing words. */
-export function reportSourceText(value: string | null | undefined): string {
-  return (value ?? "")
-    .replace(/https?:\/\/[^\s。，；）]+/gu, "")
-    .replace(/(?:\b(?:task|document|delivery|run):)?\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu, "")
-    .replace(/\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|\b\d{40,64}\b/giu, "")
-    .replace(reportValue, (match, field: string, stateField: string | undefined, opening: string, value: string, closing: string) => {
-      const labels: Readonly<Record<string, string>> = stateField ? reportStatusLabels : observationResultLabel;
-      if (quotedValueEnd[opening] !== closing || !Object.hasOwn(labels, value)) return match;
-      const label = labels[value];
-      return opening === "\x60" ? field + label : field + opening + label + closing;
-    })
-    .replace(/(?<![\w-])(?:stage_overdue|activity_without_progress|observation_gap)(?![\w-])/gu, "")
-    .trim();
-}
-
-export function reportText(value: string | null | undefined): string {
-  return reportSourceText(plainLine(value ?? "")).replace(/\x60/gu, "").replace(/\s+/gu, " ").trim();
-}
+export { reportSourceText, reportText } from "../../shared/readerText";
 
 const currentReview = "(?:本次|此次|本轮)回看";
 const reviewActor = String.raw`([\p{L}\p{N}][\p{L}\p{N} ·\p{Pd}]{0,39}?)`;
@@ -54,7 +17,7 @@ const reviewDeclarations = [
 const uncertainReviewActor = /上次|上轮|此前|之前|历史|原定|如果|若|可能|可以|暂定|待(?:定|确认|登记|指定)|未(?:登记|确定|指定)|谁|何人|哪[位个]|拟由|建议|计划|或|不由|不负责|无需|[不未]$/u;
 
 /** Quote a standalone current initiation declaration. Other review roles do not appoint an initiator. */
-export function reviewInitiationSentence(checkMethod: string | null): string | null {
+export function reviewInitiation(checkMethod: string | null) {
   const instructions = (checkMethod ?? "")
     .replace(/^[ \t]*>.*$/gmu, "〈引文〉")
     .replace(/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\r\n]*\x60|“[^”]*(?:”|$)|‘[^’]*(?:’|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|"[^"]*(?:"|$)/gu, "〈引文〉");
@@ -67,8 +30,11 @@ export function reviewInitiationSentence(checkMethod: string | null): string | n
     if (!actor || uncertainReviewActor.test(actor) || reportSourceText(sentence) !== sentence) continue;
     if (!declarations.has(actor)) declarations.set(actor, sentence);
   }
-  return declarations.size === 1 ? declarations.values().next().value ?? null : null;
+  const declaration = declarations.size === 1 ? declarations.entries().next().value : undefined;
+  return declaration ? { actor: declaration[0], sentence: declaration[1] } : null;
 }
+
+export const reviewInitiationSentence = (checkMethod: string | null) => reviewInitiation(checkMethod)?.sentence ?? null;
 
 export function goalDigest(outcome: string | undefined, todayKey: string) {
   const goal = reportText(outcome);
@@ -103,16 +69,5 @@ export function currentWait(item: LeaderWorkTask, followUp: TaskAttentionFollowU
   return futureAt ? { kind: "time", at: futureAt } : null;
 }
 
-export type DailyWork = { item: LeaderWorkTask; wait: WorkWait | null; verified: boolean };
-
-export function milestoneStatus(stage: StageProjectionStage, rows: readonly DailyWork[], complete: boolean) {
-  if (stage.status === "achieved") return "已达成";
-  const { closed, total } = stage.tasks;
-  if (total > 0 && closed === total || complete && rows.length > 0 &&
-    rows.every(({ item, wait }) => item.delivery?.technicalResult === "passed" && item.reader?.kind === "followed" && wait?.kind === "task"))
-    return "做完，等回看";
-  if (total === 0 || (complete && rows.length > 0 && rows.every(({ item, wait }) => !wait &&
-    (item.phase === "unassigned" || item.phase === "ready") && item.assignment?.state !== "accepted")))
-    return "没人接";
-  return !complete && !rows.length ? "状态未登记" : "在做";
-}
+export type DailyWork = { item: LeaderWorkTask; wait: WorkWait | null; verified: boolean; timing?: TaskTimingView | null;
+  followUp?: TaskAttentionFollowUp | null | undefined };

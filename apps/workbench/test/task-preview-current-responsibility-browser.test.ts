@@ -118,12 +118,13 @@ test("ordinary Task row, right-column facts and the full task use current QA res
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
 
-  // Table view (center): the row's 承接者 is the concrete assignment; its next action is the current projection's.
+  // Table view (center): the row's 谁在做 is the concrete assignment; 现在卡在谁手里 is the task page's own sentence; its next action is the current projection's.
   const row = page.locator('main tbody[data-group="business"]').getByRole("row").filter({ hasText: title });
   await row.getByRole("button", { name: title }).waitFor();
   await row.getByText("待验收", { exact: true }).waitFor();
   await row.locator("[data-owner-cell]").getByText("功能开发").waitFor();
-  assert.match(await row.locator("[data-owner-cell]").innerText(), /已接受/);
+  assert.doesNotMatch(await row.locator("[data-owner-cell]").innerText(), /已接受|回执/);
+  assert.match(await row.locator("[data-task-responsibility]").innerText(), /验收/);
   const columns = page.locator('main summary[aria-label="列设置"]');
   await columns.click();
   await page.getByLabel("下一动作", { exact: true }).check();

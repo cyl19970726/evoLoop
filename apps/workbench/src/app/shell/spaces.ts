@@ -61,7 +61,7 @@ export function listedEntries(items: readonly NavItem[], present: ReadonlySet<Se
 
 /** The page each section shows in the header and the browser title. */
 export const sectionLabels: Record<Section, string> = {
-  overview: "今天", work: "任务", "create-task": "新建任务", inbox: "今天", task: "任务", documents: "过程文档",
+  overview: "今天", work: "任务", "create-task": "新建任务", inbox: "今天", task: "任务", documents: "文档",
   document: "文档", knowledge: "知识空间", sessions: "智能体", journey: "目标与里程碑", discussions: "分工讨论", reviews: "组织复盘",
   collaboration: "协作回执", runtime: "运行与接入", arrangement: "统筹安排", schedules: "日程", roles: "职责", repository: "仓库规范",
   operations: "结果未知的操作", evaluations: "评价与后果", settings: "项目设置", connectors: "微信连接", go: "跳到", "not-found": "找不到页面",
