@@ -186,7 +186,7 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     });
     assert.ok(layout.composerBottom <= layout.tabsTop + 1 && layout.composerTop >= 0, `${viewport.width}: the composer is fully visible ${JSON.stringify(layout)}`);
     await t.test(`${viewport.width}px: the conversation keeps room to read`, {
-      todo: viewport.width === 390 && "Known product defect: the timeline leaves 112px with the mobile composer",
+      todo: viewport.width === 390 && "Task 0e5d2f6b-b9c1-4d71-b7e2-10fb59247438: the timeline leaves 112px with the mobile composer",
     }, () => {
       assert.ok(layout.history >= (viewport.width === 390 ? 120 : 200), `${viewport.width}: the flow keeps room to read ${JSON.stringify(layout)}`);
     });

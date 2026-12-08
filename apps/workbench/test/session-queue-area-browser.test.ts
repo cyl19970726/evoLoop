@@ -117,7 +117,7 @@ for (const viewport of [{ width: 1195, height: 914 }, { width: 390, height: 844 
     const folded = await page.evaluate(measure);
     assert.equal(folded.overflowX, false, "nothing scrolls sideways");
     await t.test("the folded queue leaves at least 150px for the timeline", {
-      todo: viewport.width === 390 && "Known product defect: the folded queue leaves 114px at 390×844",
+      todo: viewport.width === 390 && "Task 0e5d2f6b-b9c1-4d71-b7e2-10fb59247438: the folded queue leaves 114px at 390×844",
     }, () => {
       assert.ok(folded.timeline!.client >= 150, `timeline keeps a readable height: ${JSON.stringify(folded)}`);
     });
@@ -154,7 +154,7 @@ for (const viewport of [{ width: 1195, height: 914 }, { width: 390, height: 844 
     assert.ok(opened.queue!.height <= opened.viewport[1] * 0.4, `opened queue stays bounded: ${JSON.stringify(opened)}`);
     assert.ok(opened.queue!.listScroll > opened.queue!.listClient, "the opened queue scrolls inside itself");
     await t.test("the expanded queue leaves at least 120px for the timeline", {
-      todo: viewport.width === 390 && "Known product defect: the expanded queue leaves 110px at 390×844",
+      todo: viewport.width === 390 && "Task 0e5d2f6b-b9c1-4d71-b7e2-10fb59247438: the expanded queue leaves 110px at 390×844",
     }, () => {
       assert.ok(opened.timeline!.client >= 120, `timeline still has height with the queue open: ${JSON.stringify(opened)}`);
     });

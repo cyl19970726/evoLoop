@@ -525,7 +525,7 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   const shortLayout = await page.evaluate(() => ({ historyHeight: document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight,
     composerBottom: document.querySelector<HTMLElement>(".session-composer-host")!.getBoundingClientRect().bottom }));
   await t.test("a 560px-high window retains readable history and the composer", {
-    todo: "Known short-window layout defect: history shrinks to 48px and the composer extends below the viewport",
+    todo: "Task 0e5d2f6b-b9c1-4d71-b7e2-10fb59247438: keep the history and composer in view during short-window resize",
   }, () => {
     assert.ok(shortLayout.historyHeight >= 90 && shortLayout.composerBottom <= 560,
       `short window leaves a readable history viewport and visible composer: ${JSON.stringify(shortLayout)}`);
