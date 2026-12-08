@@ -7,7 +7,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { cn, toneColor } from "@evoloop/ui";
 import { api } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
-import { taskSectionHref } from "../../shared/taskNavigation";
+import { taskObservationHref, taskSectionHref } from "../../shared/taskNavigation";
 import { firstRevisionAuthor } from "../../shared/taskFacts";
 import { originKind, useHumanCheck } from "../../shared/taskSource";
 import { OriginChip } from "../../shared/ui/OriginChip";
@@ -50,7 +50,7 @@ export function reportHref(projectId: string, evidence: string) {
 /** Where to read a use: its report when it names one, else the use in 交付与使用. */
 export function observationHref(projectId: string, taskId: string, use: { id: string; evidence: string }) {
   const report = reportHref(projectId, use.evidence);
-  return { href: report ?? taskSectionHref(projectId, taskId, { tab: "delivery" }) + "&observation=" + encodeURIComponent(use.id), words: report ? "看验收报告" : "看验收记录" };
+  return { href: report ?? taskObservationHref(taskSectionHref(projectId, taskId), use.id), words: report ? "看验收报告" : "看验收记录" };
 }
 
 const chip = "mr-1.5 align-baseline";

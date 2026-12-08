@@ -14,11 +14,11 @@ import {
   completedInLastDay as todayCompleted, goalMilestoneSplit, originKind as todayOriginKind, todayFactsKey, todayFactsOptions, todayMilestones, todayWorkGroups,
 } from "../src/features/overview/todayWork.ts";
 import { journeyMilestones } from "../src/features/stages/journeyMilestones.ts";
-import { firstSentence, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
+import { shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
 import { latestChangePresentation } from "../src/features/workflow/taskWorkspacePresentation.ts";
 import { dayKeyOf, shortWhen } from "../src/shared/dayTime.ts";
 import { projectQueryOptions } from "../src/shared/query.ts";
-import { firstReportSentence, reasonSentence, returnReason } from "../src/shared/readerText.ts";
+import { firstReportSentence, returnReason, returnReasonSentence } from "../src/shared/readerText.ts";
 import { firstRevisionAuthor } from "../src/shared/taskFacts.ts";
 import { completedInLastDay, laterWait } from "../src/shared/taskGroups.ts";
 import { humanCheck, originKind, type HumanCheck } from "../src/shared/taskSource.ts";
@@ -117,18 +117,20 @@ test("D: 今天's facts read keeps what is on screen across a reread and a chang
   assert.equal((options.placeholderData as (previous: number, query: { queryKey: unknown[] }) => number | undefined)(7, { queryKey: ["project", "p", "today"] }), 7);
 });
 
-test("E: a return's reason reads the same on 今天, the list and the task page", t => {
+test("E: 今天 and the task list show the first sentence of the matched return", t => {
   installNameFixture(t);
   const inputs: [string, string][] = [
     ["dev-check 复核 commit 3fa9c1e2b 未包含迁移。", "独立验收会话复核 commit 未包含迁移"],
-    ["打回原因：第2条没满足\n截图缺失…", "第2条没满足 截图缺失…"],
+    ["打回原因：第2条没满足\n截图缺失…", "第2条没满足"],
+    ["今天页任务清单里有一项写的负责人和任务页上不一样。队列回执须单独核。", "今天页任务清单里有一项写的负责人和任务页上不一样"],
+    ["退回原因：\n任务列表有一行打开了别的任务\r\n技术细节：对照第一次回执。", "任务列表有一行打开了别的任务"],
   ];
   for (const [text, said] of inputs) {
-    assert.equal(reasonSentence(text), said);
-    assert.equal(firstSentence(text), said, "the task page");
+    assert.equal(returnReasonSentence(text), said);
     assert.equal(returnReason([{ id: "o", result: "failed", reason: text, evidence: "" }], "o"), said, "今天 and the list");
   }
   assert.equal(returnReason([{ id: "o", result: "used", reason: "x", evidence: "" }], "o"), "退回原因暂未读回");
+  assert.equal(returnReason([{ id: "o", result: "notUsed", evidence: "任务打不开。\n随后查日志。" }], "o"), "任务打不开");
 });
 
 test("F: 过去 24 小时完成 counts the same Tasks on 今天 and the list", () => {
