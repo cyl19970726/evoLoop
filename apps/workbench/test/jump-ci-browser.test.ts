@@ -55,10 +55,10 @@ test("jump box and short ids in the address", { skip }, async t => {
   const page = wide.page;
   const taskTitle = (taskId: string) => Object.values(work.tasks as Record<string, { id: string; title: string }>).find(task => task.id === taskId)!.title;
   assert.ok(await page.getByRole("button", { name: /^跳到/ }).first().isVisible(), "the rail has the entry");
-  assert.match(await page.getByRole("button", { name: /^跳到/ }).first().innerText(), /跳到任务、文档、智能体\s*(⌘K|Ctrl K)/, "it says what it opens and the shortcut");
-  // As drawn (TodayE's .jump): 38px, no fill, a 1px line, the shortcut in its own frame (audit 〇-1).
+  assert.match(await page.getByRole("button", { name: /^跳到/ }).first().innerText(), /跳到任务、文档、会话\s*(⌘K|Ctrl K)/, "it says what it opens and the shortcut");
+  // As drawn (the canvas shell board): 36px, no fill, a 1px line, the shortcut in its own frame (audit 〇-1).
   const look = await page.locator("[data-jump-button]").evaluate((el: Element) => { const s = getComputedStyle(el); const k = getComputedStyle(el.querySelector("kbd")!); return { h: el.getBoundingClientRect().height, bg: s.backgroundColor, border: s.borderTopWidth, radius: s.borderTopLeftRadius, kbdBorder: k.borderTopWidth }; });
-  assert.deepEqual(look, { h: 38, bg: "rgba(0, 0, 0, 0)", border: "1px", radius: "10px", kbdBorder: "1px" });
+  assert.deepEqual(look, { h: 36, bg: "rgba(0, 0, 0, 0)", border: "1px", radius: "10px", kbdBorder: "1px" });
   const documents = work.documentList({}) as Array<{ id: string }>;
   const stageIds = Object.values(work.stages as Record<string, { id: string }>).map(stage => stage.id);
   const scheduleIds = (spaces.schedules.list() as Array<{ id: string }>).map(schedule => schedule.id);
@@ -130,23 +130,23 @@ test("jump box and short ids in the address", { skip }, async t => {
   await page.keyboard.press("Escape");
   // The box gives focus back a tick after it is gone; moving focus before that lets the return overwrite it (Task 06868d2a).
   await closed(page);
-  await page.getByRole("link", { name: "团队", exact: true }).first().focus();
+  await page.getByRole("link", { name: "文档", exact: true }).first().focus();
   const focusedLabel = await page.evaluate(() => (document.activeElement as HTMLElement).outerHTML.slice(0, 120));
   assert.match(focusedLabel, /^<a /, "a link had focus before the box opened");
   await page.keyboard.press("Control+k"); await box(page).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("role")), "combobox", "focus is in the box");
   await page.keyboard.press("Escape"); await closed(page);
   assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).outerHTML.slice(0, 120)), focusedLabel, "focus is back on the element that had it");
-  // 工作 and 团队 draw no 跳到 box in their rail; ⌘K still opens it there.
-  for (const space of ["工作", "团队"]) {
-    await page.locator("[data-shell=rail]").getByRole("link", { name: new RegExp(`^${space}`) }).click();
+  // Every page's sidebar has the 跳到 box, and ⌘K opens it there too.
+  for (const entry of ["任务", "统筹安排"]) {
+    await page.locator("[data-shell=sidebar]").getByRole("link", { name: new RegExp(`^${entry}`) }).click();
     await page.waitForTimeout(400);
-    assert.equal(await page.locator("aside[aria-label=项目导航] [data-jump-button]").count(), 0, `${space}: no 跳到 box in the rail`);
+    assert.equal(await page.locator("aside[aria-label=项目导航] [data-jump-button]").count(), 1, `${entry}: the 跳到 box is in the sidebar`);
     await page.keyboard.press("Control+k"); await box(page).waitFor();
     await page.keyboard.press("Escape"); await closed(page);
   }
-  // The shell button (in 今天's rail) opens the same box.
-  await page.locator("[data-shell=rail]").getByRole("link", { name: /^今天/ }).click();
+  // The sidebar's button opens the same box.
+  await page.locator("[data-shell=sidebar]").getByRole("link", { name: /^今天/ }).click();
   await page.locator("[data-jump-button]").waitFor();
   await page.getByRole("button", { name: /^跳到/ }).first().click(); await box(page).waitFor();
   await page.keyboard.press("Escape"); await closed(page);

@@ -188,9 +188,8 @@
 
   /* Size */
   --control-height-compact: 30px;
-  --rail-width: 68px;
-  --sidebar-width: 264px;
-  --sidebar-width-work: 284px; /* 工作's inner rail is 20px wider, as WorkE draws it (the task list needs the room) */
+  --sidebar-width: 248px;           /* the sidebar with the names (canvas board 外壳) */
+  --sidebar-width-collapsed: 64px;  /* the sidebar with the icons alone */
   --reading-width: 680px;
 
   /* Radius (DEC-058): containers 14 to 16, controls and rows 10, tags 7; circles are for avatars, status dots and the send button */
@@ -198,7 +197,6 @@
   --radius-control: 10px; /* controls and rows: buttons, list rows, inputs, menu items */
   --radius-card: 14px;    /* containers: cards, popovers, the composer */
   --radius-panel: 16px;   /* the larger containers */
-  --radius-sheet: 18px;   /* the top-left corner of the work panel, the sheet laid on the shell */
   --radius-pill: 7px;     /* tags and chips; not a capsule, the name stays so old references keep working */
   --radius-unit: 2px;     /* the small squares that count, and legend swatches */
   --radius-bar: 3px;      /* the top of a column in a bar series */

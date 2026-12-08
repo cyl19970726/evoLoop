@@ -70,11 +70,11 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     });
     assert.equal(column.gap, "18px");
     assert.ok(column.left <= 1 && column.right <= 721, `the entries stand in the first 720px of the column, from its left (${JSON.stringify(column)})`);
-    // The right column is the drawing's 340, so at 1440 the conversation is the drawing's 365–1068.
+    // The right column is the drawing's 340; after the 248px sidebar and the page's 32px the conversation starts at 280 and is 720 wide.
     assert.equal(Math.round((await page.locator("aside[aria-label=右栏]").boundingBox())?.width ?? 0), 340, "the agent page's right column is 340 wide");
     const span = await timeline.evaluate((el: HTMLElement) => { const boxes = [...el.querySelectorAll<HTMLElement>("[data-workspace-entry]")].map(entry => entry.getBoundingClientRect()).filter(rect => rect.width > 0);
       return [Math.round(Math.min(...boxes.map(rect => rect.left))), Math.round(Math.max(...boxes.map(rect => rect.right)))]; });
-    assert.deepEqual(span, [365, 1068], "the conversation spans the drawing's 365–1068");
+    assert.deepEqual(span, [280, 1000], "the conversation spans 280–1000");
 
     // A reply's quiet line (who, when, 查看来源) takes no room and shows on hover.
     const reply = timeline.locator('[data-workspace-entry="answer-active"]');

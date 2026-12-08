@@ -91,13 +91,15 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
   React.useEffect(() => { if (view.query) setSearchShown(true); }, [view.query]);
   React.useEffect(() => { if (narrowed) setMoreShown(true); }, [narrowed]);
   // Keep the selected row in sight when a task opens from elsewhere (a link, the table, back navigation).
-  // Only the rail's own scroll container moves; the page keeps its reading position (Back restores it).
+  // Only the sidebar's own list (data-rail-list) moves; the page keeps its reading position (Back restores it). In the phone's drawer that list
+  // does not scroll by itself, so nothing moves and the drawer opens at its top, on the entries.
   React.useEffect(() => {
     if (!selectedId) return;
     const row = listRef.current?.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(selectedId)}"]`);
     let box = row?.parentElement ?? null;
-    while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
-    if (!row || !box || box === document.documentElement || box === document.body) return;
+    const scrolls = (element: HTMLElement) => /(auto|scroll)/.test(getComputedStyle(element).overflowY);
+    while (box && !box.hasAttribute("data-rail-list") && !scrolls(box)) box = box.parentElement;
+    if (!row || !box || !scrolls(box) || box === document.documentElement || box === document.body) return;
     const rowRect = row.getBoundingClientRect(), boxRect = box.getBoundingClientRect();
     if (rowRect.top < boxRect.top) box.scrollTop -= boxRect.top - rowRect.top + 8;
     else if (rowRect.bottom > boxRect.bottom) box.scrollTop += rowRect.bottom - boxRect.bottom + 8;

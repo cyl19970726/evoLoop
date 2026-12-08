@@ -27,7 +27,7 @@ test("the runtime and collaboration account pages have their own navigation and 
       const page = await browser.newPage({ viewport: { width, height: mobile ? 844 : 900 }, locale: "zh-CN" });
       page.setDefaultTimeout(12_000);
       const main = page.locator("#workspace-main");
-      const spaceLinks = page.locator(mobile ? "[data-shell=tabs] [data-tab-space]" : "[data-shell=rail] [data-rail-space]");
+      const spaceLinks = page.locator(mobile ? "[data-shell=tabs] [data-tab-space]" : "[data-shell=sidebar] [data-entry]");
       const rail = page.locator(mobile ? ".mobile-navigation aside" : 'aside[aria-label="项目导航"]');
       const recovery = main.getByRole("button", { name: "受控恢复执行连接", exact: true });
       let available = false, recoveries = 0;
@@ -51,12 +51,13 @@ test("the runtime and collaboration account pages have their own navigation and 
           }
         };
         const assertStandalone = async (managed: boolean) => {
-          assert.deepEqual(await spaceLinks.evaluateAll((links: Element[]) => links.map(link => link.getAttribute("aria-current"))),
-            [null, null, null], `${width}: no space is highlighted`);
+          // The phone's tab bar has the three spaces; the sidebar has its entries (eight with 知识空间). None is the page the reader is on.
+          const marks = await spaceLinks.evaluateAll((links: Element[]) => links.map(link => link.getAttribute("aria-current")));
+          assert.ok(marks.length >= (mobile ? 3 : 7) && marks.every(mark => mark === null), `${width}: no space or entry is highlighted (${JSON.stringify(marks)})`);
           if (mobile) await page.getByRole("button", { name: "打开项目导航" }).click();
           else if (await page.locator("[data-shell=frame]").getAttribute("data-rail") !== "shown")
             await page.getByRole("button", { name: "展开项目导航" }).click();
-          await rail.getByRole("navigation", { name: "本页导航" }).waitFor({ state: "attached" });
+          await rail.locator("[data-nav-group]").first().waitFor({ state: "attached" });
           assert.equal(await rail.locator("[data-today-rail]").count(), 0);
           if (managed) await rail.getByRole("link", { name: "运行总览与新建", exact: true }).waitFor();
           else assert.equal(await rail.getByRole("navigation", { name: "受管智能体" }).count(), 0);

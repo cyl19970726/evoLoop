@@ -4,10 +4,11 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseRoute } from "../src/shared/routes.ts";
+import { goalDaysLeft } from "../src/features/overview/goalDaysLeft.ts";
 import { projectPaths } from "../src/app/routePaths.ts";
 import {
-  accountMenuNavigation, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, railWidths, rememberSpace, sectionLabels, spaceHome, spaceHref, spaceLabels, spaceNavigation, spaceOf, spaces,
-  teamNavigation, todayNavigation, workNavigation,
+  accountMenuNavigation, entryHref, entryOf, listedEntries, listsAgents, pageLabel, projectInitial, rememberEntry, rememberSpace, sectionLabels, spaceHome, spaceHref, spaceLabels, navigationGroups, sidebarWidths, spaceNavigation, spaceOf, spaces,
+  teamNavigation, todayNavigation, waitingMeta, workNavigation,
 } from "../src/app/shell/spaces.ts";
 import { addObjectTab, afterCenterMoved, afterTaskChanged, clampWidth, maxObjectTabs, panelPageOf, panelPlace, panelWidth, readPanelState, readPanelWidth, type PanelObject } from "../src/shared/ui/ContextPanel.tsx";
 
@@ -18,7 +19,8 @@ const memory = () => { const map = new Map<string, string>(); return { map, getI
 test("three spaces: 今天, 工作, 团队; every page is in one of them or in the account menu", () => {
   assert.deepEqual(spaces.map(space => spaceLabels[space]), ["今天", "工作", "团队"]);
   const labels = (items: readonly { label: string; optional?: true }[], optional = false) => items.filter(item => !!item.optional === optional).map(item => item.label);
-  assert.deepEqual(labels(todayNavigation), [], "今天 is one page (step 5): no sections; 目标与里程碑 and 结果未知的操作 are opened from its rows, and its rail lists the briefs");
+  assert.deepEqual(labels(todayNavigation), ["今天", "目标与里程碑"], "今天 and 目标与里程碑 (canvas board 外壳: where the project is going has its own entry); 结果未知的操作 is opened from its row on 今天");
+  assert.deepEqual(navigationGroups.map(group => [group.space, group.heading, group.items.length]), [["today", null, 2], ["work", "工作", 4], ["team", "团队", 3]], "one sidebar lists every space's entries; 今天's group has no heading");
   assert.deepEqual(labels(workNavigation), ["任务", "文档", "日程"]);
   assert.deepEqual(labels(teamNavigation), ["统筹安排", "职责", "复盘"]);
   assert.deepEqual([...todayNavigation, ...workNavigation, ...teamNavigation].filter(item => item.optional).map(item => item.section), ["knowledge"], "only this one waits for a configured backend; 分工讨论 is part of 复盘 and takes no entry");
@@ -44,8 +46,6 @@ test("three spaces: 今天, 工作, 团队; every page is in one of them or in t
     // 仓库规范 is a part of 项目设置 (its address redirects there).
     if (!space) { assert.ok(menu.has(route.section) || route.section === "repository", `${path} opens from the account menu`); continue; }
     const entry = entryOf(route);
-    // 今天 is one page with no sections: every page of the space highlights 今天 itself (the first entry of its rail).
-    if (space === "today") { assert.equal(entry, "overview", `${path} highlights 今天`); continue; }
     assert.ok(entry && spaceNavigation[space].some(item => item.section === entry), `${path} highlights an entry of ${spaceLabels[space]}`);
   }
 });
@@ -64,7 +64,7 @@ test("the highlighted entry: a task under 任务, a document under 文档, a mil
   assert.equal(entry(`documents/${id}`), "documents");
   assert.equal(entry("reviews"), "reviews", "复盘 is its own entry in 团队 again");
   assert.equal(entry("schedules"), "schedules");
-  assert.equal(entry("journey"), "overview", "a milestone's detail is opened from the 里程碑 table on 今天, and highlights it");
+  assert.equal(entry("journey"), "journey", "目标与里程碑 has its own entry in the sidebar and highlights it");
   assert.equal(entry("operations"), "overview", "结果未知的操作 is opened from its row of 等你处理的 on 今天");
   assert.equal(sectionLabels.journey, "目标与里程碑", "the page keeps its address and is named 目标与里程碑");
   assert.equal(entry("arrangement"), "arrangement");
@@ -227,11 +227,42 @@ test("optional entries are listed only with records or a configured backend, or 
   assert.deepEqual(labels(listedEntries(workNavigation, new Set(), "knowledge")), ["任务", "文档", "知识空间", "日程"]);
 });
 
-test("each space's inner rail width is the token's value (railWidths and tokens.css say the same)", () => {
-  const tokens = readFileSync(join(import.meta.dirname, "../../../packages/ui/src/tokens.css"), "utf8");
-  const px = (name: string) => Number(new RegExp(`--${name}:\\s*(\\d+)px`).exec(tokens)?.[1]);
-  assert.equal(railWidths.work, px("sidebar-width-work"), "工作: --sidebar-width-work");
-  assert.equal(railWidths.today, px("sidebar-width"), "今天: --sidebar-width");
-  assert.equal(railWidths.team, px("sidebar-width"), "团队: --sidebar-width");
-  assert.deepEqual(railWidths, { today: 264, work: 284, team: 264 }, "as drawn: TodayE 264, WorkE 284, TeamE 264");
+test("the sidebar's two widths are the tokens' values (sidebarWidths and tokens.css say the same)", () => {
+  const css = readFileSync(new URL("../../../packages/ui/src/tokens.css", import.meta.url), "utf8");
+  const px = (name: string) => Number(new RegExp(`--${name}:\\s*(\\d+)px`).exec(css)?.[1]);
+  assert.equal(sidebarWidths.shown, px("sidebar-width"), "with the names: --sidebar-width");
+  assert.equal(sidebarWidths.hidden, px("sidebar-width-collapsed"), "icons alone: --sidebar-width-collapsed");
+  assert.deepEqual(sidebarWidths, { shown: 248, hidden: 64 }, "as drawn on the canvas boards 外壳");
+});
+
+test("今天's entry says how many things wait: nothing for none, a question mark while the count cannot be read, 99+ past two digits", () => {
+  assert.equal(waitingMeta(0), null);
+  assert.deepEqual(waitingMeta(3), { kind: "wait", text: "3", label: "3 件等你处理" });
+  assert.deepEqual(waitingMeta(140), { kind: "wait", text: "99+", label: "140 件等你处理" });
+  assert.deepEqual(waitingMeta(null), { kind: "wait", text: "?", label: "等你处理的数目待核对" });
+});
+
+test("目标与里程碑's entry says how far the goal's due date is, from the goal's own words, and nothing when it states none", () => {
+  assert.deepEqual(goalDaysLeft("到 2026-12-10，你只看工作台就能答出六个问题。", "2026-12-08"), { text: "还有 2 天", label: "目标 2026-12-10 到期（还有 2 天）", late: false });
+  assert.equal(goalDaysLeft("到 2026-12-10，你只看工作台就能答出六个问题。", "2026-12-13")?.late, true);
+  assert.match(goalDaysLeft("到 2026-12-10，你只看工作台就能答出六个问题。", "2026-12-13")!.text, /^已过 3 天$/);
+  assert.equal(goalDaysLeft("让试用团队用上新版本。", "2026-12-08"), null);
+  assert.equal(goalDaysLeft(undefined, "2026-12-08"), null);
+});
+
+test("a list entry of the sidebar leads back to its list as the reader left it; an object opened from it, another project and other entries do not move it", () => {
+  const values = new Map<string, string>();
+  const store = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
+  const p = "11111111-1111-4111-8111-111111111111", id = "22222222-2222-4222-8222-222222222222";
+  const keep = (path: string) => rememberEntry(store, "reader", p, parseRoute(path), path);
+  assert.equal(entryHref(store, "reader", p, "work"), `/p/${p}/work`);
+  const table = `/p/${p}/work?q=${encodeURIComponent("右栏")}&state=all`;
+  keep(table); keep(`/p/${p}/tasks/${id}`); keep(`/p/${p}/documents?q=x`); keep(`/p/${p}/overview?brief=${id}`); keep(`/p/${p}/journey?stage=${id}`);
+  assert.equal(entryHref(store, "reader", p, "work"), table, "the task list with its search and filter; the task opened from it is not kept");
+  assert.equal(entryHref(store, "reader", p, "documents"), `/p/${p}/documents?q=x`);
+  assert.equal(entryHref(store, "reader", p, "overview"), `/p/${p}/overview`, "今天 always opens as itself, not on an earlier report");
+  assert.equal(entryHref(store, "reader", p, "journey"), `/p/${p}/journey`);
+  assert.equal(entryHref(store, "other", p, "work"), `/p/${p}/work`, "another identity starts fresh");
+  rememberEntry(store, "reader", p, parseRoute(`/p/${id}/work?state=all`), `/p/${id}/work?state=all`);
+  assert.equal(entryHref(store, "reader", p, "work"), table, "another project's address is not kept here");
 });

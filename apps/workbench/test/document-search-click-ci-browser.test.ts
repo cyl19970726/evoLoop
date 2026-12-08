@@ -91,11 +91,12 @@ test("opening a document right after searching for it stays on the document and 
   // clicked through on.
   {
     const { page, unfilteredRows } = await openFilteredList();
-    const spaces = page.getByRole("navigation", { name: "空间" });
-    await spaces.getByRole("link", { name: "今天" }).click();
+    // The sidebar's 文档 entry leads back to the list as the reader left it (each list entry keeps its own last address).
+    const side = page.locator("[data-shell=sidebar]");
+    await side.getByRole("link", { name: /^今天/ }).click();
     await page.getByRole("heading", { level: 1, name: "今天" }).waitFor();
-    await spaces.getByRole("link", { name: "工作" }).click();
-    await assertListIsFiltered(page, unfilteredRows, "切到今天再切回工作");
+    await side.getByRole("link", { name: "文档", exact: true }).click();
+    await assertListIsFiltered(page, unfilteredRows, "切到今天再点文档");
     await page.close();
   }
 

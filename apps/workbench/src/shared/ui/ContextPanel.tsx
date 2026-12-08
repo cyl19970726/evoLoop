@@ -298,9 +298,9 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
   // narrow strip in the work panel for 展开右栏, so the button never covers a page's header; on phones the button sits
   // in the top bar, which keeps room for it. The strip stays while the drawer is open, so the page under the drawer
   // keeps its width (the same element, so focus can come back to it).
-  // Wide, it is the drawings' narrow strip: part of the work panel, with its top and left line, and a borderless button.
+  // Wide, it is a 48px margin of the work panel with a borderless button at its top (canvas board 外壳: no line, no ground of its own).
   const strip = hasContent && ownSwitches === 0 && <div data-ui="" data-panel-strip="" className={embedded ? "absolute right-2 top-2"
-    : "fixed right-1.5 top-[10.5px] z-40 compact:sticky compact:right-auto compact:top-2 compact:z-auto compact:flex compact:h-[calc(100dvh-8px)] compact:w-[60px] compact:shrink-0 compact:justify-center compact:border-l compact:border-t compact:border-border compact:bg-background compact:pt-5"}>
+    : "fixed right-1.5 top-[10.5px] z-40 compact:sticky compact:right-auto compact:top-0 compact:z-auto compact:flex compact:h-dvh compact:w-12 compact:shrink-0 compact:justify-center compact:pt-3.5"}>
     <IconButton data-panel-expand="" label="展开右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => update({ ...state, open: true })} />
   </div>;
   if (!hasContent || !state.open) return <><div hidden ref={host} />{strip}{null}</>;
@@ -313,7 +313,7 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
       {body}
     </SheetContent>
   </Sheet></>;
-  return <aside aria-label="右栏" style={{ width: state.width }} className={cn("flex shrink-0 flex-col border-l border-border bg-background", embedded ? "relative h-[440px]" : "sticky top-2 h-[calc(100dvh-8px)] border-t")}>
+  return <aside aria-label="右栏" style={{ width: state.width }} className={cn("flex shrink-0 flex-col border-l border-border bg-background", embedded ? "relative h-[440px]" : "sticky top-0 h-dvh")}>
     <div role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" aria-valuemin={panelWidth.min} aria-valuemax={panelWidth.max} aria-valuenow={state.width} tabIndex={0}
       onPointerDown={startDrag}
       onKeyDown={event => { if (event.key === "ArrowLeft") update({ ...state, width: clampWidth(state.width + 16) }); if (event.key === "ArrowRight") update({ ...state, width: clampWidth(state.width - 16) }); }}

@@ -36,75 +36,74 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
   };
   const here = (page: any) => { const url = new URL(page.url()); return url.pathname + url.search; };
   const root = `/p/${projectId}`;
-  // The spaces: the rail on a wide screen, the tab bar on a phone. Each link reads its label first; 今天 then says the count in words.
-  const spaceBar = (page: any, width: number) => page.locator(width < 760 ? "[data-shell=tabs]" : "[data-shell=rail]");
-  const spaceLinks = (page: any, width: number) => spaceBar(page, width).locator("a:has([data-space-icon])");
-  const spaceNames = (page: any, width: number) => spaceLinks(page, width).evaluateAll((links: Element[]) => links.map(link =>
+  // The three spaces are the phone's tab bar; each tab reads its label first, 今天 then says the count in words. It is in the page at every width
+  // (hidden on a wide screen), so which space a page belongs to is read from it everywhere.
+  const tabBar = (page: any) => page.locator("[data-shell=tabs]");
+  const tabLinks = (page: any) => tabBar(page).locator("a:has([data-space-icon])");
+  const spaceNames = (page: any) => tabLinks(page).evaluateAll((links: Element[]) => links.map(link =>
     `${link.querySelector("[data-space-icon]")?.getAttribute("data-space-icon")}:${link.childNodes[1]?.textContent}${link.getAttribute("aria-current") ? "*" : ""}`));
-  // The sections: in the inner rail on a wide screen, in the drawer on a phone.
-  const sections = async (page: any, width: number, name: string) => {
-    if (width < 760 && !await page.getByRole("dialog").count()) { await page.getByRole("button", { name: "打开项目导航" }).click(); await page.waitForTimeout(300); }
-    return page.getByRole("navigation", { name: `${name}分区` });
-  };
-  // 今天 has no sections: its rail lists 今天 and the briefs by day.
-  const todayRail = async (page: any, width: number) => {
-    if (width < 760 && !await page.getByRole("dialog").count()) { await page.getByRole("button", { name: "打开项目导航" }).click(); await page.waitForTimeout(300); }
-    return page.getByRole("navigation", { name: "今天与简报" });
-  };
-  const entries = (navigation: any) => navigation.locator("> ul > li > a > span:first-of-type").evaluateAll((labels: Element[]) => labels.map(label =>
-    `${label.textContent?.trim()}${label.parentElement?.getAttribute("aria-current") ? "*" : ""}`));
+  // The sidebar (the drawer on a phone) lists every entry in three groups: 今天分区 (no heading), 工作分区, 团队分区.
+  const sidebar = (page: any, width: number) => page.locator(width < 760 ? ".mobile-navigation" : "[data-shell=sidebar]");
+  const openDrawer = async (page: any, width: number) => { if (width < 760 && !await page.getByRole("dialog").count()) { await page.getByRole("button", { name: "打开项目导航" }).click(); await page.waitForTimeout(300); } };
+  const sections = async (page: any, width: number, name: string) => { await openDrawer(page, width); return sidebar(page, width).getByRole("navigation", { name: `${name}分区` }); };
+  const entries = (navigation: any) => navigation.locator("a[data-entry]").evaluateAll((links: Element[]) => links.map(link =>
+    `${link.querySelector("span")?.textContent?.trim()}${link.getAttribute("aria-current") ? "*" : ""}`));
+  const marked = async (page: any, width: number) => { await openDrawer(page, width); return sidebar(page, width).locator("a[data-entry][aria-current=page]").evaluateAll((links: Element[]) => links.map(link => link.getAttribute("data-entry"))); };
   const closeDrawer = async (page: any, width: number) => { if (width < 760 && await page.getByRole("dialog").count()) { await page.keyboard.press("Escape"); await page.waitForTimeout(300); } };
 
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-    // 1. The project opens on 今天; three spaces in order, each with its icon, and the count of what waits for me on 今天.
+    // 1. The project opens on 今天. The sidebar lists every entry in its three groups, with the count of what waits for me on 今天.
     {
       const { page, context, errors } = await open(width, height, root);
       await page.getByRole("heading", { name: "今天", exact: true }).waitFor({ state: "attached" });
-      assert.deepEqual(await spaceNames(page, width), ["today:今天*", "work:工作", "team:团队"], `${width}: the three spaces, 今天 current`);
-      const today = spaceLinks(page, width).first();
-      assert.match(await today.innerText(), /^今天\s*3\s*，3 件等你处理$/, `${width}: 今天 carries the count, said in words`);
-      assert.equal(await spaceBar(page, width).getByRole("link", { name: /待我处理|智能体/ }).count(), 0, `${width}: 待我处理 and 智能体 are no longer spaces`);
-      if (width < 760) await spaceBar(page, width).getByRole("button", { name: "我的：账号与设置" }).waitFor();
-      // 今天 is one page (step 5): its rail lists 今天 itself and the briefs by day; 待我处理 and 结果未知的操作 are no longer entries.
-      const navigation = await todayRail(page, width);
-      const railEntries: string[] = await navigation.locator("[data-today-rail] > ul > li > a").evaluateAll((links: Element[]) => links.map(link =>
-        `${(link as HTMLElement).innerText.replace(/\s+/g, " ")?.trim()}${link.getAttribute("aria-current") ? "*" : ""}`));
-      assert.match(railEntries[0] ?? "", /\d{2}-\d{2}.*今天的工作日报\*$/, `${width}: the rail of 今天 starts with 今天, current (${railEntries.join(" / ")})`);
-      assert.ok(railEntries.every((entry: string) => !/总览|待我处理|结果未知的操作/.test(entry)), `${width}: no sections under 今天 (${railEntries.join(" / ")})`);
-      // As drawn, the 今天 row of the rail ends with its date only; the count is the badge on 今天 in the outer rail (inventory A9).
-      assert.equal(await navigation.getByRole("link", { name: /今天的工作日报/ }).locator("[data-count], .sr-only").count(), 0, `${width}: no count on the 今天 row of the rail`);
-      assert.doesNotMatch(await navigation.getByRole("link", { name: /今天的工作日报/ }).innerText(), /等你处理/);
-      assert.ok(await navigation.locator("[data-rail-brief]").count() >= 1, `${width}: the briefs are listed by day`);
+      assert.deepEqual(await spaceNames(page), ["today:今天*", "work:工作", "team:团队"], `${width}: the three spaces, 今天 current`);
+      if (width < 760) {
+        assert.match(await tabLinks(page).first().innerText(), /^今天\s*3\s*，3 件等你处理$/, `${width}: the 今天 tab carries the count, said in words`);
+        assert.equal(await tabBar(page).getByRole("link", { name: /待我处理|智能体/ }).count(), 0, `${width}: 待我处理 and 智能体 are no longer spaces`);
+        await tabBar(page).getByRole("button", { name: "我的：账号与设置" }).waitFor();
+      }
+      const todayGroup = await sections(page, width, "今天");
+      assert.deepEqual(await entries(todayGroup), ["今天*", "目标与里程碑"], `${width}: 今天 and 目标与里程碑, 今天 current`);
+      assert.match(await todayGroup.locator("a[data-entry=overview]").innerText(), /^今天\s*3\s*，3 件等你处理$/, `${width}: 今天 carries the count, said in words`);
+      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务", "文档", "知识空间", "日程"], `${width}: 工作's entries are listed on 今天 too`);
+      assert.deepEqual(await entries(await sections(page, width, "团队")), ["统筹安排", "职责", "复盘"], `${width}: and 团队's`);
+      const side = sidebar(page, width);
+      assert.equal(await side.getByRole("link", { name: /^(总览|待我处理|结果未知的操作)/ }).count(), 0, `${width}: 待我处理 and 结果未知的操作 are not entries`);
+      // 今天 is one page: its own entry is the day's report, and under the entries the sidebar lists the earlier reports by day.
+      const past = side.getByRole("navigation", { name: "往日日报" });
+      assert.ok(await past.locator("[data-rail-brief]").count() >= 1, `${width}: the earlier reports are listed by day`);
+      assert.equal(await past.getByRole("link", { name: /今天的工作日报/ }).count(), 0, `${width}: the day's own report is the 今天 entry, not listed again`);
       assert.equal(await page.getByRole("button", { name: "运转" }).count(), 0, `${width}: no folded 运转 group`);
-      assert.equal(await page.evaluate(() => document.querySelectorAll("aside[aria-label=项目导航] ul ul").length), 0, `${width}: one level of sections`);
+      assert.equal(await page.evaluate(() => document.querySelectorAll("aside[aria-label=项目导航] ul ul").length), 0, `${width}: one level of entries`);
       if (shots) await page.screenshot({ path: `${shots}/space-today-${width}.png` });
       await closeDrawer(page, width);
 
-      // 2. 工作: 任务, 文档, 知识空间 (the fixture has a knowledge backend), 日程.
-      await spaceLinks(page, width).nth(1).click();
+      // 2. 工作: 任务, 文档, 知识空间 (the fixture has a knowledge backend), 日程. On a phone the 工作 tab opens 任务.
+      if (width < 760) await tabLinks(page).nth(1).click(); else await (await sections(page, width, "工作")).getByRole("link", { name: /^任务/ }).click();
       await page.getByRole("heading", { name: "任务", exact: true, level: 1 }).waitFor({ state: "attached" });
       assert.match(here(page), new RegExp(`^${root}/work`), `${width}: 工作 opens 任务`);
-      assert.deepEqual(await spaceNames(page, width), ["today:今天", "work:工作*", "team:团队"]);
-      assert.match(await spaceLinks(page, width).first().innerText(), /3 件等你处理/, `${width}: the count stays on 今天 in another space`);
-      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务*", "文档", "知识空间", "日程"], `${width}: 工作's sections`);
+      assert.deepEqual(await spaceNames(page), ["today:今天", "work:工作*", "team:团队"]);
+      if (width < 760) assert.match(await tabLinks(page).first().innerText(), /3 件等你处理/, `${width}: the count stays on the 今天 tab in another space`);
+      assert.match(await (await sections(page, width, "今天")).locator("a[data-entry=overview]").innerText(), /3 件等你处理/, `${width}: the count stays on 今天 on another page`);
+      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务*", "文档", "知识空间", "日程"], `${width}: 工作's entries`);
       if (shots) await page.screenshot({ path: `${shots}/space-work-${width}.png` });
       await (await sections(page, width, "工作")).getByRole("link", { name: "日程", exact: true }).click();
       await page.getByRole("heading", { name: "日程", exact: true, level: 1 }).waitFor({ state: "attached" });
-      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务", "文档", "知识空间", "日程*"], `${width}: 日程 is a section of 工作`);
+      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务", "文档", "知识空间", "日程*"], `${width}: 日程 is an entry of 工作`);
       await closeDrawer(page, width);
 
       // 3. 团队: 统筹安排, 职责, 复盘 (分工讨论 is a view of 复盘, not an entry), then the agent directory, the system layer first.
-      await spaceLinks(page, width).nth(2).click();
+      if (width < 760) await tabLinks(page).nth(2).click(); else await (await sections(page, width, "团队")).getByRole("link", { name: /^统筹安排/ }).click();
       await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor({ state: "attached" });
       assert.equal(here(page), `${root}/arrangement`, `${width}: 团队 opens 统筹安排`);
-      assert.deepEqual(await spaceNames(page, width), ["today:今天", "work:工作", "team:团队*"]);
+      assert.deepEqual(await spaceNames(page), ["today:今天", "work:工作", "team:团队*"]);
       const team = await sections(page, width, "团队");
-      assert.deepEqual(await entries(team), ["统筹安排*", "职责", "复盘"], `${width}: 团队's sections`);
+      assert.deepEqual(await entries(team), ["统筹安排*", "职责", "复盘"], `${width}: 团队's entries`);
       const directory = page.locator(width < 760 ? ".mobile-navigation .session-navigation" : "aside[aria-label=项目导航] .session-navigation");
       await directory.locator(".session-nav-class").first().waitFor();
       const groups = await directory.locator(".session-nav-class [data-nav-caption]").evaluateAll((labels: Element[]) => labels.map(label => label.textContent?.replace(/ · \d+$/, "")));
       assert.deepEqual(groups, ["系统层", "业务层"], `${width}: the system layer is listed above the business layer`);
-      assert.equal(await directory.locator("[data-arrangement-entry]").count(), 0, `${width}: 统筹安排 is the section entry, not a second link in the directory`);
+      assert.equal(await directory.locator("[data-arrangement-entry]").count(), 0, `${width}: 统筹安排 is the entry, not a second link in the directory`);
       assert.match(await directory.locator("[data-directory-total]").innerText(), /^共 \d+ 个智能体$/);
       if (shots) await page.screenshot({ path: `${shots}/space-team-${width}.png` });
       // 职责 and 复盘 are team pages: the space stays, the entry is marked.
@@ -116,8 +115,9 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       await page.getByRole("heading", { name: "组织复盘", exact: true }).waitFor({ state: "attached" });
       assert.equal(here(page), `${root}/reviews`, `${width}: 复盘 is the existing 组织复盘 page at its own address`);
       assert.deepEqual(await entries(await sections(page, width, "团队")), ["统筹安排", "职责", "复盘*"]);
+      assert.deepEqual(await marked(page, width), ["reviews"], `${width}: one entry is marked in the whole sidebar`);
       await closeDrawer(page, width);
-      assert.deepEqual(await spaceNames(page, width), ["today:今天", "work:工作", "team:团队*"]);
+      assert.deepEqual(await spaceNames(page), ["today:今天", "work:工作", "team:团队*"]);
 
       // 4. The account menu: 项目设置, 运行与接入, 微信连接, 协作回执, then 线上版本 (step 5); neither 仓库规范 nor 结果未知的操作.
       await page.getByRole("button", { name: width < 760 ? "我的：账号与设置" : "设置与账号" }).click();
@@ -130,33 +130,36 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       assert.match(await menu.locator("[data-menu-version]").textContent() ?? "", /^线上版本\s*00000000 · 构建 /, `${width}: 线上版本 is in the menu, with the commit and build time on the entry`);
       assert.equal(await menu.locator("[aria-current=page]").count(), 0, `${width}: no menu page is marked while the reader is on a page of a space`);
       if (shots) await page.screenshot({ path: `${shots}/account-menu-${width}.png` });
-      // 运行与接入 has its own navigation. 团队 leads back to the page the reader left.
+      // 运行与接入 is a page of the account: no space and no entry is marked, and the sidebar lists the page's own parts under the entries.
       await menu.getByRole("menuitem", { name: "运行与接入" }).click();
       await page.getByRole("heading", { name: "运行与接入", exact: true }).waitFor({ state: "attached" });
       assert.equal(here(page), `${root}/runtime`);
-      assert.deepEqual(await spaceNames(page, width), ["today:今天", "work:工作", "team:团队"], `${width}: 运行与接入 selects no space`);
-      if (width < 760) await page.getByRole("button", { name: "打开项目导航" }).click();
-      await page.getByRole("navigation", { name: "本页导航" }).getByRole("link", { name: "运行总览与新建", exact: true }).waitFor();
-      assert.equal(await page.getByRole("navigation", { name: "团队分区" }).count(), 0);
+      assert.deepEqual(await spaceNames(page), ["today:今天", "work:工作", "team:团队"], `${width}: 运行与接入 selects no space`);
+      assert.deepEqual(await marked(page, width), [], `${width}: and no entry`);
+      await sidebar(page, width).getByRole("link", { name: "运行总览与新建", exact: true }).waitFor();
       await closeDrawer(page, width);
-      assert.equal(await spaceLinks(page, width).nth(2).getAttribute("href"), `${root}/reviews`, `${width}: 团队 leads back to the page the reader left`);
+      assert.equal(await tabLinks(page).nth(2).getAttribute("href"), `${root}/reviews`, `${width}: the 团队 tab leads back to the page the reader left`);
       assert.deepEqual(errors, [], `${width}: no page error`); await context.close();
     }
   }
 
-  // 5. A count that cannot be read is a question mark, never a number: on 今天 (rail and tab bar) and on the 今天 entry of its inner rail.
+  // 5. A count that cannot be read is a question mark, never a number: on the 今天 entry and on the phone's 今天 tab.
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
     const page = await context.newPage();
     await page.route("**/decisions-for-me", (route: any) => route.fulfill({ status: 500, json: { code: "X", message: "boom" } }));
     await page.goto(`${fixture.base}${root}/overview`); await login(page);
-    const today = spaceLinks(page, width).first();
-    await today.locator("[data-count=unknown]").waitFor({ timeout: 30000 }); // the read is tried again before it counts as failed
-    const said = await today.innerText();
+    if (width < 760) {
+      const tab = tabLinks(page).first();
+      await tab.locator("[data-count=unknown]").waitFor({ timeout: 30000 }); // the read is tried again before it counts as failed
+      assert.match(await tab.innerText(), /等你处理的数目待核对/, `${width}: the 今天 tab says the count is to be checked`);
+      assert.doesNotMatch((await tab.innerText()).replace(/数目待核对/g, ""), /\d/, `${width}: no number on the tab while a part cannot be read`);
+    }
+    const entry = (await sections(page, width, "今天")).locator("a[data-entry=overview]");
+    await entry.locator("[data-section-wait]").getByText("?", { exact: true }).waitFor({ timeout: 30000 });
+    const said = await entry.innerText();
     assert.match(said, /等你处理的数目待核对/, `${width}: 今天 says the count is to be checked`);
     assert.doesNotMatch(said.replace(/数目待核对/g, ""), /\d/, `${width}: no number on 今天 while a part cannot be read`);
-    const entry = (await todayRail(page, width)).getByRole("link", { name: /今天的工作日报/ });
-    assert.equal(await entry.locator("[data-count]").count(), 0, `${width}: the 今天 row of the rail carries no count (A9), so no question mark either`);
     await context.close();
   }
 
@@ -176,7 +179,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     assert.match(url.pathname + url.search, landing, `${path || "/"} opens ${landing}`);
     if (hash) assert.equal(url.hash, hash);
     assert.ok(!/找不到这个页面/.test(await page.locator("body").innerText()), `${path || "/"} opens a page`);
-    const current = (await spaceNames(page, 1440)).find((name: string) => name.endsWith("*"))?.split(":")[0] ?? null;
+    const current = (await spaceNames(page)).find((name: string) => name.endsWith("*"))?.split(":")[0] ?? null;
     assert.equal(current, space, `${path || "/"} has the expected space selection`);
     assert.deepEqual(errors, [], `${path || "/"}: no page error`); await context.close();
   }

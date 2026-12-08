@@ -149,8 +149,7 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     await card.waitFor();
     if (width >= 1000) {
       const navigation = page.getByRole("complementary", { name: "项目导航" });
-      assert.equal(await navigation.getByRole("link", { name: /目标与/ }).count(), 0);
-      assert.match(await navigation.locator("a[aria-current=page]").first().innerText(), /今天的工作日报/);
+      assert.deepEqual(await navigation.locator("a[data-entry][aria-current=page]").evaluateAll((links: Element[]) => links.map(link => link.getAttribute("data-entry"))), ["journey"], "目标与里程碑 is its own entry in the sidebar, and the marked one");
     }
     await clean(page);
   }

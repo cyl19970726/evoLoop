@@ -55,10 +55,11 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
   assert.equal(await link.getAttribute("href"), `/p/${projectId}/overview?brief=${briefs[1]!.id}`, "today's brief by the date in its title, although its revision is the oldest");
   assert.equal(await first.page.locator("[data-overview-latest-brief]").count(), 0, "the header's 每日简报 link is gone: the brief is on the page");
   assert.ok(await first.page.locator("[data-overview-latest-review]").isVisible(), "最新复盘 stays");
-  const rail = first.page.getByRole("navigation", { name: "今天与简报" });
+  const rail = first.page.getByRole("navigation", { name: "往日日报" });
   assert.deepEqual(await rail.locator("[data-rail-brief] a").evaluateAll((links: Element[]) => links.map(item => item.getAttribute("href")?.split("brief=")[1])), [briefs[2]!.id, briefs[0]!.id], "the rail lists the earlier briefs by their day, newest first");
   const yesterday = await rail.locator("[data-rail-brief] a").first().innerText();
-  assert.match(yesterday, new RegExp(dayKey(1)));
+  // A row is its day as a list writes it (12-07 周一), then the title without the date it repeats.
+  assert.match(yesterday.replace(/\s+/g, " "), new RegExp(`^${dayKey(1).slice(5)} 周[一二三四五六日] 每日简报$`));
   assert.doesNotMatch(yesterday, /（）/);
   await first.context.close();
   // An older brief given a new revision today does not become today's brief: today has none, and the latest is the newest day before today.
@@ -69,8 +70,8 @@ test("今天 finish: which brief is today's, the fold of the organisation line, 
   await second.context.close();
 
   const empty = await open(1440, 900, { briefs: [] });
-  await empty.page.locator("[data-today-rail]").getByText("这个项目还没有简报。").waitFor();
   await empty.page.locator("[data-overview-latest-review]").waitFor({ timeout: 15000 });
+  assert.equal(await empty.page.locator("[data-today-rail]").count(), 0, "with no earlier report 往日日报 takes no room in the sidebar");
   assert.equal(await empty.page.locator("[data-overview-latest-review]").count(), 1);
   await empty.context.close();
 

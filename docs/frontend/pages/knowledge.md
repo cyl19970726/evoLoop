@@ -13,13 +13,13 @@
 
 | 栏 | 放什么 |
 | --- | --- |
-| 内层栏 | 搜索、页面类型和有效状态筛选；“候选与审阅”入口（带待审数）；专题目录（专题在前，打开的专题下列出成员），其余知识页；载入范围和“载入更多” |
+| 侧栏的对象列表 | 搜索、页面类型和有效状态筛选；“候选与审阅”入口（带待审数）；专题目录（专题在前，打开的专题下列出成员），其余知识页；载入范围和“载入更多” |
 | 中间 | 未选页：服务状态、降级时“此时仍可做什么”和目录。选中页：标题、三组标签、所读版本与当前版、完整正文（排版 / 原文）、“基于此页提出修订候选”。另有“候选与审阅”（带“重新读取”）“提出候选”两个视图。从别处打开时页首写回到哪里（“返回任务：<名称>”“返回文档列表”等，`shared/ui/ReturnLink.tsx`） |
 | 右栏 | 来源 → 挑战与反例 → 相关认识 → 版本（含历史版本）→ 评价 → 关系图（默认收起）→ 完整标识（默认收起）；候选视图是候选的来源、拟议关系和基线 |
 
 外壳见[布局](../layout.md)。页标题和外壳导航都叫“知识空间”。
 
-现状（#229 PR9i）：已按上表实现。1100–1439 宽度右栏默认收起，中间有“来源与反例”按钮（带反例数）；窄屏右栏是抽屉，只在点这个按钮时打开。内层栏不在屏上时，切换和筛选移到中间。切换页面时右栏保留上一页并标“正在读取”，栏宽不变；在右栏点历史版本，焦点留在原链接，点关系后焦点不丢到页面。尚未实现：按适用范围筛选（还没有结构化字段）、最近修订（列表没有时间）、关系图单独展开页。
+现状（#229 PR9i）：已按上表实现。1100–1439 宽度右栏默认收起，中间有“来源与反例”按钮（带反例数）；窄屏右栏是抽屉，只在点这个按钮时打开。侧栏收起或不在屏上时，切换和筛选移到中间。切换页面时右栏保留上一页并标“正在读取”，栏宽不变；在右栏点历史版本，焦点留在原链接，点关系后焦点不丢到页面。尚未实现：按适用范围筛选（还没有结构化字段）、最近修订（列表没有时间）、关系图单独展开页。
 
 ### 知识空间是完整的阅读入口
 
@@ -58,7 +58,7 @@
 | --- | --- | --- |
 | 页面与写操作 | `KnowledgePanel.tsx`、`knowledgeReceipts.ts`、`availability.ts` | `knowledge-browser.test.ts`、`knowledge-availability.test.ts` |
 | 读取 | `knowledgeData.ts`（`useProjectQuery`、逐页读取的 `useProjectList`）、`knowledgeRead.ts`、`apps/workbench/src/shared/knowledgeClient.ts` | `knowledge-read.test.ts`、`query.test.ts` |
-| 内层栏 | `KnowledgeRail.tsx` | `knowledge-presentation.test.ts`、`knowledge-browser.test.ts` |
+| 侧栏的对象列表 | `KnowledgeRail.tsx` | `knowledge-presentation.test.ts`、`knowledge-browser.test.ts` |
 | 阅读与右栏 | `KnowledgeReader.tsx`、`KnowledgeFacts.tsx`、`KnowledgeGraph.tsx`、`apps/workbench/src/shared/ui/MarkdownBody.tsx`（正文，排版取自 `readingProse`）、`apps/workbench/src/shared/ui/readingProse.ts` | `knowledge-browser.test.ts` |
 | 候选、审阅、发布、撤回 | `KnowledgeReview.tsx`、`KnowledgeCompose.tsx` | `knowledge-browser.test.ts` |
 | 用语与路由 | `knowledgePresentation.ts`、`knowledgeRoute.ts` | `knowledge-presentation.test.ts`、`knowledge-route.test.ts` |
