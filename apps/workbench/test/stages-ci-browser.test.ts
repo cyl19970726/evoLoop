@@ -131,9 +131,10 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     assert.match(await rows.nth(3).locator("[data-stage-gap]").innerText(), /还差什么没有登记/);
     const top = await rows.first().evaluate(node => Math.round(node.getBoundingClientRect().top));
     if (width >= 1000) assert.ok(top < height, `the open milestone starts on the first screen at ${width}x${height} (top ${top})`);
-    const everything = await page.locator("main, [aria-label='目标与里程碑的信息']").evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText).join("\n"));
+    const everything = await page.locator("main").evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText).join("\n"));
     assert.doesNotMatch(everything, /Asia\/Tashkent|验证阶梯/);
-    assert.match(everything, /未归属里程碑的任务[\s\S]*未关闭、未归属[\s\S]*明确不属于里程碑/);
+    // Tasks outside every milestone are counted under the milestone table; the page has no right column to repeat them in.
+    assert.match(everything, /未归属的 \d+ 项未关闭任务[\s\S]*明确不属于里程碑 \d+ 项/);
     await overdue.getByRole("link", { name: names[0] }).click();
     const card = page.locator(`[data-stage-detail="${ids[0]}"]`);
     await card.waitFor();

@@ -5,29 +5,23 @@
 import React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Goal, Stage } from "@evoloop/contracts";
-import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Plus, RefreshCw } from "lucide-react";
 import { Button, ErrorState, ListRow, LoadingState, Notice, RefreshingIndicator, StatusTag, cn } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
-import { leaderPhaseLabel } from "../../shared/leaderWorkLoad";
 import { currentPath, onNavigate } from "../../shared/navigation";
-import { isRoleOwnerId } from "../../shared/ownerRole";
 import { queryKeys } from "../../shared/query";
 import { readReturn } from "../../shared/returnLink";
-import { ContextPanelContent, useContextPanel } from "../../shared/ui/ContextPanel";
 import { ContextRailContent } from "../../shared/ui/ContextRail";
-import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
-import { RoleName } from "../../shared/ui/RecordName";
 import { ReturnLink } from "../../shared/ui/ReturnLink";
-import { date, href } from "../../shared/ui/shared";
+import { href } from "../../shared/ui/shared";
 import { journeyMilestones, StageLabel, type JourneyMilestone, useStageLabelOf, useStageProjection, useStageStatusOf } from "../stages";
 import { CreateTaskView } from "./CreateTaskPage";
 import { GoalCard, OtherGoals } from "./JourneyGoal";
 import { DraftsContext, type Drafts } from "./JourneyForms";
 import { MilestonesSection, type ChosenMilestone } from "./JourneyMilestones";
-import { link, muted, readState, type ReadState } from "./journeyParts";
-import { defaultSelection, goalTree, groupByStage, phaseCounts } from "./journeyPresentation";
+import { link, muted, readState } from "./journeyParts";
+import { defaultSelection, goalTree, groupByStage } from "./journeyPresentation";
 import { journeyKey, useGoals, useStageWork, useStages } from "./journeyRead";
 
 type Selection = { stageId: string } | { goalId: string };
@@ -44,7 +38,6 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   const returnTo = readReturn(currentPath(), projectId, context.principal.actorId);
   const drafts = React.useRef<Drafts>(new Map()).current;
   const client = useQueryClient();
-  const panel = useContextPanel();
   const journeyHref = href(projectId, "journey");
   const [selection, setSelection] = React.useState<Selection | null>(() => selectionFrom(currentPath()));
   // Links in the rail, the rows and Back change the address; this page instance follows only addresses of its own kind.
@@ -134,7 +127,6 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
       <h1 tabIndex={-1} className="m-0 text-title font-semibold text-foreground outline-none compact:text-display">目标与里程碑</h1>
       <a className={cn(link, "text-label text-primary")} data-back-overview="" href={href(projectId, "overview")}>回到今天</a>
       <span className="ml-auto flex flex-wrap items-center gap-1">
-        {panel && !propose && <Button size="compact" variant="ghost" className="desktop:hidden" onClick={() => panel.setOpen(true)}>里程碑信息</Button>}
         <Button size="compact" variant="ghost" onClick={reread} disabled={fetching}><RefreshCw aria-hidden="true" className={fetching ? "animate-spin motion-reduce:animate-none" : undefined} />{fetching ? "正在核对…" : "重新读取"}</Button>
         {!propose && <Button asChild size="compact" variant="ghost"><a href={proposeHref}><Plus aria-hidden="true" />新建任务</a></Button>}
       </span>
@@ -176,9 +168,6 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
     <div data-ui="" className="mx-auto flex w-full max-w-[1120px] flex-col gap-8 px-4 py-6 compact:px-6 compact:py-10" data-journey="">
       {center}
     </div>
-    {!propose && <ContextPanelContent><JourneyFacts projectId={projectId} goal={goal} stage={stage} states={states} goalsComplete={!!goalsRead.data?.complete}
-      goalsCount={goals.length} stagesCount={stages.length} work={work} tasks={stage && groups ? groups.byStage.get(stage.id) ?? [] : null}
-      observedAt={Math.max(goalsRead.dataUpdatedAt, stagesRead.dataUpdatedAt)} /></ContextPanelContent>}
   </DraftsContext.Provider>;
 }
 
@@ -186,53 +175,4 @@ function scopeLine(goals: { items: Goal[]; complete: boolean } | undefined, stag
   if (!shown) return fetching ? "正在读取目标、里程碑与里程碑下的任务…" : "目标与里程碑尚未读回。";
   const tasks = work ? `任务 ${work.items.length} 项${work.complete ? "（含已关闭）" : "（只读了一部分）"}` : "任务尚未读回";
   return `目标 ${goals?.items.length ?? 0} 项${goals?.complete ? "" : "（只读了一部分）"} · ${typeof stages === "number" ? `里程碑 ${stages} 项` : stages} · ${tasks}${fetching ? " · 正在核对" : ""}`;
-}
-
-function PanelBlock({ title, children }: { title: string; children: React.ReactNode }) {
-  return <section aria-label={title} className="flex flex-col gap-2 border-t border-border pt-4 first:border-t-0 first:pt-0">
-    <h2 className="text-label font-semibold text-foreground">{title}</h2>{children}
-  </section>;
-}
-
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div role="group" aria-label={label} className="flex flex-col gap-0.5"><p className={muted}>{label}</p><div className="text-label text-foreground [overflow-wrap:anywhere]">{children}</div></div>;
-}
-
-function JourneyFacts({ projectId, goal, stage, states, goalsComplete, goalsCount, stagesCount, work, tasks, observedAt }: {
-  projectId: string; goal: Goal | undefined; stage: Stage | undefined; states: Record<"goals" | "stages" | "work", ReadState>; goalsComplete: boolean;
-  goalsCount: number; stagesCount: number; work: { items: LeaderWorkTask[]; complete: boolean } | undefined;
-  tasks: LeaderWorkTask[] | null; observedAt: number;
-}) {
-  const statusOf = useStageStatusOf(projectId);
-  const projection = useStageProjection(projectId);
-  const noStage = projection.data?.tasksNoStage;
-  const kept = (state: ReadState) => state === "stale" ? "上次读回，当前待核对" : state === "checking" ? "正在核对" : state === "failed" ? "没有读回，无法判断" : state === "loading" ? "正在读取" : "";
-  // Each read says what it holds, or why it holds nothing yet; a kept answer carries its state after the count.
-  const counted = (state: ReadState, count: string) => state === "loading" || state === "failed" ? kept(state) : `${count}${kept(state) ? ` · ${kept(state)}` : ""}`;
-  return <div data-ui="" role="region" aria-label="目标与里程碑的信息" className="flex flex-col gap-4">
-    <PanelBlock title="读取范围">
-      <Fact label="目标">{counted(states.goals, `${goalsCount} 项${goalsComplete ? "" : "（只读了一部分）"}`)}</Fact>
-      <Fact label="里程碑">{counted(states.stages, `${stagesCount} 项`)}</Fact>
-      <Fact label="任务">{work ? `${work.items.length} 项${work.complete ? "，已读全（含已关闭）" : "，只读了一部分"}` : kept(states.work)}{work && kept(states.work) ? ` · ${kept(states.work)}` : ""}</Fact>
-      {observedAt > 0 && <Fact label="读于">{date(new Date(observedAt).toISOString())}</Fact>}
-    </PanelBlock>
-    {stage && <PanelBlock title="所选里程碑">
-      <Fact label="状态"><StatusTag tone={statusOf(stage).tone} label={statusOf(stage).label} /> · 第 {stage.version} 版</Fact>
-      <Fact label="任务进展">{tasks ? tasks.length ? phaseCounts(tasks, phase => leaderPhaseLabel[phase]) : work?.complete ? "没有所属任务" : "已读部分没有所属任务" : kept(states.work) || "无法判断"}</Fact>
-      <Fact label="提出于">{date(stage.createdAt)}</Fact>
-    </PanelBlock>}
-    {goal && <PanelBlock title="目标">
-      <Fact label="谁会使用">{goal.consumer}</Fact>
-      <Fact label="承接">{isRoleOwnerId(goal.owner) ? <RoleName projectId={projectId} roleId={goal.owner} /> : goal.owner}</Fact>
-      <Fact label="版本">第 {goal.version} 版 · 建立于 {date(goal.createdAt)}</Fact>
-    </PanelBlock>}
-    <PanelBlock title="未归属里程碑的任务">
-      {noStage ? <>
-        <Fact label="未关闭、未归属">{noStage.unowned} 项</Fact>
-        <Fact label="明确不属于里程碑">{noStage.declared} 项</Fact>
-        <p className={muted}>与里程碑表下两行同一口径，已关闭的任务不计。<a href="#unassigned" className="text-primary hover:underline">归到里程碑</a></p>
-      </> : <p className="text-label text-foreground">{projection.isError ? "没有读回，无法判断" : "正在读取"}</p>}
-    </PanelBlock>
-    <FullIdentifiers rows={[{ label: "目标", value: goal?.id }, { label: "里程碑", value: stage?.id }, { label: "里程碑提出者", value: stage?.actorId }]} />
-  </div>;
 }

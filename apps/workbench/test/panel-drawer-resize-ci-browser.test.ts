@@ -26,14 +26,17 @@ test("narrowing the window below 1100 never opens the right column's drawer by i
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
   const page = await context.newPage();
   const errors: string[] = []; page.on("pageerror", (e: Error) => errors.push(e.message));
-  await page.goto(`${fixture.base}/p/${projectId}/journey`);
+  // 统筹安排 gives the right column its content (今天 and 目标与里程碑 give it none, so the frame draws no column there).
+  await page.goto(`${fixture.base}/p/${projectId}/arrangement`);
   await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
-  await page.getByRole("heading", { name: "目标与里程碑" }).waitFor({ timeout: 30000 });
+  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor({ timeout: 30000 });
   const drawer = page.getByRole("dialog", { name: "右栏" });
   const column = page.getByRole("complementary", { name: "右栏" });
   const resize = async (width: number) => { await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(500); };
 
-  // 目标与里程碑 is in 今天, whose column starts closed: the reader opens it, and that "open" is kept.
+  // The column starts open here; the reader closes and opens it once, so the "open" that is kept is the reader's own.
+  await column.waitFor();
+  await page.getByRole("button", { name: "收起右栏", exact: true }).click();
   await page.getByRole("button", { name: "展开右栏", exact: true }).click();
   await column.waitFor();
   assert.equal(await drawer.count(), 0, "1440: the right column is a column, not a drawer");

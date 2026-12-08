@@ -163,6 +163,8 @@ test("the list marks what each task has to follow up, the link opens both folds 
     const page = await open("work?state=closed", 1280);
     const heading = page.locator("main [data-task-group] h2").first();
     await heading.waitFor({ timeout: 15000 });
+    // Until the work statuses are read the rows sit under 来源与状态待核对 for a moment; the group is named once they are (seen on CI in #633).
+    await page.waitForFunction(() => /^已关闭 · \d+$/.test((document.querySelector<HTMLElement>("main [data-task-group] h2")?.innerText ?? "").trim()), null, { timeout: 15000 });
     assert.equal(await page.locator("main [data-task-group]").count(), 1);
     assert.match((await heading.innerText()).trim(), /^已关闭 · \d+$/);
     assert.equal(await page.locator("main [data-task-group] [data-figure=meter]").count(), 0, "a closed row has no waiting bar");
