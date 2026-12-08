@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { browserMembers } from "./helpers/browser-members";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const shots = process.env.EVOLOOP_LEGACY_BITS_SCREENSHOT_DIR;
@@ -69,6 +70,9 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
         value = { status: "applied", operationId: payload.operationId, entityId: url.pathname.endsWith("/git") ? gitRef : decisionId };
       }
       else if (url.pathname === "/api/session") value = { principal: { actorId: "lead", identityKind: "human", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
+      else if (url.pathname === p + "/members") value = browserMembers(projectId, [
+        { actorId: "lead", displayName: "项目负责人", identityKind: "human" },
+      ]);
       else if (url.pathname === p) value = { id: projectId, title: "旧组件换新", createdAt: stamp };
       else if (url.pathname === `${p}/tasks/${taskId}` || url.pathname === `${p}/tasks/${otherTaskId}`) {
         const current = url.pathname.endsWith(taskId) ? task : { ...task, id: otherTaskId, currentRevisionId: otherTaskId, title: "补齐来源" };
@@ -152,7 +156,7 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
   assert.equal(await markdown.locator("blockquote").evaluate(element => getComputedStyle(element).borderLeftStyle), "solid");
   const thread = taskPage.locator("[data-task-collaboration]");
   await thread.getByText(/接口说明放哪里 · 1 个问题待答 · 第 4 版/).click();
-  await thread.getByText("提问 · 致 lead · 待答复").waitFor();
+  await thread.getByText("提问 · 致 项目负责人 · 待答复").waitFor();
   await thread.getByText("工程动作请求 · 推送分支 · 已批准，未见执行回执").waitFor();
   assert.equal((await thread.getByRole("link", { name: "文档助手" }).getAttribute("href"))?.split("&return=")[0], `/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${sessionId}`)}`);
   assert.doesNotMatch(await thread.innerText(), /29000\d{3}|Run |Session|git\.push/, "no identifiers or internal words in the reading text");
@@ -160,7 +164,7 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
   await fetch(`${base}/__fixture/fail?what=discussions`);
   await thread.getByRole("button", { name: "重新读取协作" }).click();
   await thread.getByText("上次读回，当前待核对").waitFor({ timeout: 15000 });
-  assert.equal(await thread.getByText("提问 · 致 lead · 待答复").count(), 1, "the last answer stays, marked");
+  assert.equal(await thread.getByText("提问 · 致 项目负责人 · 待答复").count(), 1, "the last answer stays, marked");
   await fetch(`${base}/__fixture/heal?what=discussions`);
 
   await thread.getByRole("button", { name: "重新读取协作" }).click();

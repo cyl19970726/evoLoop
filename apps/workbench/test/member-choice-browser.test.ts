@@ -12,6 +12,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { answer } from "../../../scripts/frontend/fixture/api.mjs";
+import { members } from "../../../scripts/frontend/fixture/configuration.mjs";
 import { actorId, id, projectId, roles, token } from "../../../scripts/frontend/fixture/common.mjs";
 import { tasks } from "../../../scripts/frontend/fixture/work.mjs";
 
@@ -38,6 +39,9 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
     const state = { members: "fixture" as "fixture" | "not_provided" | "fail", membersDelay: 0 };
     const commands: Array<Record<string, unknown>> = [];
+    const chooserIds = new Set([actorId, "chen-pm", "li-observer", "verify-agent", "loop-controller", "gateway-sender"]);
+    const directory = members();
+    directory.items = directory.items.filter(member => chooserIds.has(member.actorId));
     const server = createServer(async (req, res) => {
       const url = new URL(req.url!, "http://127.0.0.1");
       const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
@@ -53,6 +57,7 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
         if (path === `${root}/members` && state.membersDelay) await new Promise(done => setTimeout(done, state.membersDelay));
         if (path === `${root}/members` && state.members === "not_provided") return send(200, { projectId, status: "unavailable", reason: "not_provided" });
         if (path === `${root}/members` && state.members === "fail") return send(503, { message: "成员清单暂不可读" });
+        if (path === `${root}/members`) return send(200, directory);
         const result = answer(path, url.searchParams) as { status: number; value: unknown } | undefined;
         return result ? send(result.status, result.value) : send(200, { items: [], nextCursor: null });
       }
@@ -156,7 +161,8 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     assert.equal(await user.inputValue(), "someone-outside", "typed while the list is read");
     await create.locator("option", { hasText: "verify-agent · 智能体" }).waitFor({ state: "attached" });
     state.membersDelay = 0;
-    assert.equal(await user.locator("option:checked").innerText(), "someone-outside（当前所填；不在本项目的成员清单里）");
+    assert.equal(await user.inputValue(), "someone-outside");
+    assert.equal(await user.locator("option:checked").innerText(), "项目成员（未登记名字）（当前所填；不在本项目的成员清单里）");
     await create.getByLabel("完整标识").fill("");
     assert.deepEqual(await options(user), ["不指定", "verify-agent · 智能体", "loop-controller · 智能体"]);
     await create.getByLabel("验收方式").selectOption("human_required");
