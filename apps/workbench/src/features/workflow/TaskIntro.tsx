@@ -34,9 +34,9 @@ const acceptanceWays: Record<string, string> = { independent_agent: "独立验�
 
 // The card the task is at is washed in amber (the 现在卡在谁手里 block above it), done cards sit on the panel colour, the ones not reached on the page's.
 const cardLook: Record<RelayMark, string> = {
-  done: "border-border bg-raised", now: "tone-wash", todo: "border-border bg-background", unread: "border-border bg-background",
+  done: "border-border bg-raised", now: "tone-wash", todo: "border-border bg-background", unread: "border-border bg-background", cancelled: "border-border bg-background",
 };
-const markLook: Record<RelayMark, string> = { done: "text-muted-foreground", now: "tone-ink", todo: "text-muted-foreground", unread: "text-muted-foreground" };
+const markLook: Record<RelayMark, string> = { done: "text-muted-foreground", now: "tone-ink", todo: "text-muted-foreground", unread: "text-muted-foreground", cancelled: "text-muted-foreground" };
 
 /** 谁交给谁: five cards in a row; on a narrow screen the row scrolls sideways rather than squeezing the cards. */
 export function TaskRelay({ projectId, detail, leader, actorId, reader }: {
@@ -70,6 +70,7 @@ export function TaskRelay({ projectId, detail, leader, actorId, reader }: {
   const deliveries = detail.deliveries?.length ?? 0;
   const what = (index: number): ReactNode => {
     const step = relaySteps[index]!, mark = marks[index]!;
+    if (mark === "cancelled") return "任务取消后不再进行";
     if (mark === "now") return reader?.kind === "followed" ? <>跟进<BriefText projectId={projectId} text={prose(reader.nextTask.title)} /></> : relayNowWhat(step, phase);
     switch (step) {
       case "提出": return "登记了这项任务";
@@ -87,7 +88,8 @@ export function TaskRelay({ projectId, detail, leader, actorId, reader }: {
   };
   return <section aria-labelledby="task-relay-heading" className={pageSection} data-task-relay={current ?? "none"}>
     <h2 id="task-relay-heading" className={pageSubheading}>谁交给谁</h2>
-    <div className="min-w-0 overflow-x-auto">
+    {/* The row scrolls sideways on a narrow screen: the scrolling box takes the keyboard focus so the arrow keys can move it. */}
+    <div className="min-w-0 overflow-x-auto rounded-md outline-none focus-visible:shadow-[var(--focus-ring)]" tabIndex={0} role="region" aria-labelledby="task-relay-heading" data-relay-scroll="">
       <ol aria-label="任务接力" className="m-0 flex min-w-160 list-none gap-1.5 p-0" style={{ "--tone": toneColor("waiting") } as CSSProperties}>
         {relaySteps.map((step, index) => {
           const mark = marks[index]!;

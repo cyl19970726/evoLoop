@@ -9,7 +9,7 @@ import { Button, Chip, ErrorState, LoadingState, Meter, Notice, RefreshingIndica
 import { api, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { useCommand } from "../../shared/command";
-import { onNavigate } from "../../shared/navigation";
+import { currentPath, onNavigate } from "../../shared/navigation";
 import { useProjectQuery } from "../../shared/query";
 import { workItemNextStep } from "../../shared/workPresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
@@ -53,6 +53,25 @@ export function MilestonesSection({ context, projection, rows, chosen, work, pau
   const chosenId = chosen?.stage?.id ?? chosen?.row?.stage.id;
   const rest = (rows ?? []).filter(row => row.stage.id !== chosenId);
   const stageHref = (id: string) => `${href(projectId, "journey")}?stage=${id}`;
+  // Landing on `?stage=` (a link from 今天, a task's milestone, a row below): the chosen card is brought into view, and kept there while the reads
+  // above it (the goal, the other milestones) still change the page's height — until the reader scrolls or presses a key, or for three seconds.
+  React.useEffect(() => {
+    if (!chosenId) return;
+    const [path, query = ""] = currentPath().split("?");
+    if (path !== href(projectId, "journey") || new URLSearchParams(query).get("stage") !== chosenId) return;
+    let done = false;
+    const stop = () => { done = true; };
+    const bring = () => { if (!done) document.querySelector(`[data-stage-detail="${CSS.escape(chosenId)}"]`)?.scrollIntoView?.({ block: "nearest" }); };
+    bring();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(bring);
+    observer?.observe(document.body);
+    const timer = window.setTimeout(stop, 3000);
+    for (const kind of ["wheel", "touchstart", "keydown", "pointerdown"]) window.addEventListener(kind, stop, { passive: true, once: true });
+    return () => {
+      stop(); observer?.disconnect(); window.clearTimeout(timer);
+      for (const kind of ["wheel", "touchstart", "keydown", "pointerdown"]) window.removeEventListener(kind, stop);
+    };
+  }, [chosenId, projectId]);
   return <section aria-labelledby="journey-milestones" className="flex flex-col gap-3" data-stages="">
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
       <h2 id="journey-milestones" className="m-0 text-body font-semibold text-foreground">里程碑{rows ? <span className="text-muted-foreground"> · {rows.length}</span> : null}</h2>

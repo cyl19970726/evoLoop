@@ -98,7 +98,10 @@ export function Waypoints({ points, label, minPointWidth = "6.5rem", ground = "c
   const name = points.length ? `${label}：${spoken.join("；")}` : `${label}：没有节点`;
   const last = points.length - 1;
   return (
-    <div role="img" aria-label={name} data-figure="waypoints" data-unread={points.length ? undefined : ""} className={cn("overflow-x-auto", className)} style={groundStyle(ground)}>
+    // Two layers: the outer box scrolls and takes the keyboard focus (so the arrow keys move a path wider than the screen); the figure inside is the
+    // one image a screen reader names. An element with role="img" is never itself focusable.
+    <div tabIndex={0} data-figure-scroll="" className={cn("overflow-x-auto rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]", className)} style={groundStyle(ground)}>
+    <div role="img" aria-label={name} data-figure="waypoints" data-unread={points.length ? undefined : ""}>
       {points.length ? (
         <div className="grid pb-1" style={{ gridTemplateColumns: `repeat(${points.length}, minmax(${minPointWidth}, 1fr))` }}>
           {points.map((point, index) => (
@@ -115,6 +118,7 @@ export function Waypoints({ points, label, minPointWidth = "6.5rem", ground = "c
           ))}
         </div>
       ) : <span className="mt-2 block h-0 border-t-2 border-dashed border-figure-rest" />}
+    </div>
     </div>
   );
 }

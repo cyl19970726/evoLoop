@@ -366,7 +366,9 @@ test("Waypoints: evenly spaced nodes, each in its own tone, filled or hollow, ev
     { label: "只看工作台就读懂项目", note: "12-10 · 在做", tone: "running" as const },
   ];
   const path = html(h(Waypoints, { points, label: "四个里程碑按到期日排开" }));
-  assert.match(path, /^<div role="img" aria-label="四个里程碑按到期日排开：实例换到 Codex 0.170.0，12-03 · 已达成，任务全部关闭；第一批任务做完，12-04 · 等你回看，还有任务没关；知道哪个模型适合哪类工作，12-04 · 等你回看；只看工作台就读懂项目，12-10 · 在做" data-figure="waypoints" class="overflow-x-auto" style="--figure-ground:var\(--surface-raised\)">/);
+  // Two layers: the box that scrolls sideways is the one the keyboard focuses (with a visible ring); the image inside it is what is named.
+  assert.match(path, /^<div tabindex="0" data-figure-scroll="" class="overflow-x-auto rounded-sm outline-none focus-visible:shadow-\[var\(--focus-ring\)\]" style="--figure-ground:var\(--surface-raised\)"><div role="img" aria-label="四个里程碑按到期日排开：实例换到 Codex 0.170.0，12-03 · 已达成，任务全部关闭；第一批任务做完，12-04 · 等你回看，还有任务没关；知道哪个模型适合哪类工作，12-04 · 等你回看；只看工作台就读懂项目，12-10 · 在做" data-figure="waypoints">/);
+  assert.doesNotMatch(path, /role="img"[^>]*tabindex/, "the image itself is never a focus stop");
   // Even spacing with a floor: two nodes on the same day sit side by side, and below the floor the row scrolls.
   assert.match(path, /style="grid-template-columns:repeat\(4, minmax\(6.5rem, 1fr\)\)"/);
   assert.equal(count(path, /data-point=""/g), 4);
