@@ -560,7 +560,7 @@ export class RuntimeWorkflowService {
   async recordTurn(projectId: string, runId: string, turnId: string,
     status: "running" | "completed" | "failed" | "interrupted", summary: string | null = null,
     checkpoint: { cursor?: string; itemsDigest?: string; completedAtUtc?: string;
-      usage?: RuntimeUsage | null; costUsd?: number | null; failureCategory?: string | null; quotaResetAt?: string | null;
+      usage?: RuntimeUsage | null; costUsd?: number | null; failureCategory?: string | null; quotaResetAt?: string | null; quotaResetText?: string | null;
       /** What the settled Turn reported (Claude learns its model only from the Turn's own messages). Absent when nothing was observed. */
       observedModel?: string | null; subagentModels?: string[];
       /** The effort the Thread reported for this Turn, read after it settled when the start-time readback was missed. Null/absent keeps what is recorded. */
@@ -600,7 +600,7 @@ export class RuntimeWorkflowService {
       if (status === "failed" && holdsProvider(checkpoint.failureCategory)) {
         const session = await tx.getRuntimeSession(current.sessionId);
         await tx.recovery?.openProviderHold({ id: this.deps.ids.next(), provider: session?.runtimeProvider ?? "codex",
-          category: checkpoint.failureCategory!, quotaResetAt: checkpoint.quotaResetAt ?? null, causeSessionId: current.sessionId, causeMessageId: null,
+          category: checkpoint.failureCategory!, quotaResetAt: checkpoint.quotaResetAt ?? null, quotaResetText: checkpoint.quotaResetText ?? null, causeSessionId: current.sessionId, causeMessageId: null,
           reason: (summary ?? "quota or authentication failure").slice(0, 1000) }, this.deps.clock.now());
       }
       if (terminal && checkpoint.usage && tx.usage) {

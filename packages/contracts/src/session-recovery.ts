@@ -81,6 +81,6 @@ export interface SessionRecoveryTransaction extends SessionRecoveryReader {
     actorId:string,reason:string,evidenceRef:string,nowUtc:string):Promise<void>;
   assertStartupAllowed(sessionId:string,kind:'run'|'message',id:string):Promise<void>;
   /** Idempotent per provider: an active hold is kept, never replaced. Returns true when this call opened it. */
-  openProviderHold(hold:Pick<ProviderHold,'id'|'provider'|'category'|'causeSessionId'|'causeMessageId'|'reason'|'quotaResetAt'>,nowUtc:string):Promise<boolean>;
+  openProviderHold(hold:Pick<ProviderHold,'id'|'provider'|'category'|'causeSessionId'|'causeMessageId'|'reason'|'quotaResetAt'|'quotaResetText'>,nowUtc:string):Promise<boolean>;
   releaseProviderHold(holdId:string,expectedVersion:number,actorId:string,reason:string,summary:NonNullable<ProviderHold['releaseSummary']>,nowUtc:string):Promise<void>;
 }

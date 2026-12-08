@@ -284,6 +284,7 @@ export const nativeFailureClass = (category: string | null | undefined): NativeF
 export interface RuntimeTurnFailure {
   /** Absolute reset reported by this quota failure, when available. */
   quotaResetAt?: string | null;
+  quotaResetText?: string | null;
   /** context_window_exceeded: the same Session may be retried; the native runtime compacts before its next Turn. */
   category: "unsupported_model" | "rate_limited" | "provider_rejected" | "provider_unavailable" |
     "context_window_exceeded" | "budget_exceeded" | "authentication_failed" | "quota_exhausted" | "connection_lost" | "native_failure";

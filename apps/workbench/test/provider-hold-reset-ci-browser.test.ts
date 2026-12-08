@@ -21,7 +21,7 @@ test("today and a task name this hold's reset in the reader's zone, including af
 
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     for (const path of ["overview", "tasks/" + tasks.t1.id]) {
-      const page = await browser.newPage({ viewport: { width, height }, timezoneId: "Asia/Shanghai" });
+      const page = await browser.newPage({ viewport: { width, height }, timezoneId: width === 1440 ? "Asia/Shanghai" : "America/Los_Angeles" });
       const now = "2026-12-08T09:59:30Z";
       await page.clock.install({ time: new Date(now) });
       let quotaResetAt: string | null = "2026-12-08T10:00:00Z";
@@ -38,15 +38,23 @@ test("today and a task name this hold's reset in the reader's zone, including af
       };
       const bar = page.locator("[data-provider-hold-line]");
       await openPage();
-      await bar.getByText(/预计 12月8日 18:00 恢复/).waitFor();
+      const clock = width === 1440 ? "18:00" : "02:00";
+      const expected = `预计 ${clock} 左右恢复（模型服务给的时间，只到分钟）`;
+      await bar.getByText(expected, { exact: false }).waitFor();
       const shots = process.env.EVOLOOP_HOLD_SCREENSHOT_DIR;
       if (shots) await page.screenshot({ path: shots + "/quota-reset-" + path.split("/")[0] + "-" + width + ".png" });
-      await page.clock.fastForward(31_000);
-      await bar.getByText(/原定 18:00 恢复，现在还没有恢复/).waitFor();
+      await page.clock.pauseAt(new Date("2026-12-08T10:00:00Z"));
+      await page.clock.fastForward(599_000);
+      assert.ok((await bar.innerText()).includes(expected));
+      await page.clock.fastForward(2_000);
+      await bar.getByText(`已过预计时间 ${clock}，还没恢复`, { exact: false }).waitFor();
+      if (shots) await page.screenshot({ path: shots + "/overdue-" + path.split("/")[0] + "-" + width + ".png" });
+      await page.clock.resume();
       quotaResetAt = null;
       await openPage();
       await bar.getByText(/模型服务没有给出恢复时间，要账号所有者去看额度/).waitFor();
-      assert.doesNotMatch(await bar.innerText(), /18:00/);
+      assert.ok(!(await bar.innerText()).includes(clock));
+      if (shots) await page.screenshot({ path: shots + "/unknown-" + path.split("/")[0] + "-" + width + ".png" });
       await page.close();
     }
   }

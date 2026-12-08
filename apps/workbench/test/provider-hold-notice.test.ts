@@ -5,7 +5,7 @@ import { holdFacts, holdIdentifiers, holdIsHere, holdLine, holdSummary, holdTarg
 import { providerHoldReadFailure } from "../src/app/providerHoldNotice.ts";
 
 const hold = (over: Partial<ProviderHoldView> = {}): ProviderHoldView => ({ projectId: "p", id: "h", provider: "codex", state: "held",
-  category: "quota_exhausted", quotaResetAt: null, causeSessionId: "s1", causeMessageId: "m1", reason: "x", version: 3, openedAt: "2026-11-11T02:03:00.000Z",
+  category: "quota_exhausted", quotaResetAt: null, quotaResetText: null, causeSessionId: "s1", causeMessageId: "m1", reason: "x", version: 3, openedAt: "2026-11-11T02:03:00.000Z",
   releasedAt: null, releasedBy: null, releaseReason: null, releaseSummary: null,
   impact: [{ sessionId: "s1", gatePhase: "blocked", blockedByQuotaFailure: true, queuedMessages: 0 },
     { sessionId: "s2", gatePhase: "open", blockedByQuotaFailure: false, queuedMessages: 3 },

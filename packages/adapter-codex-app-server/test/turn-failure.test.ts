@@ -95,3 +95,15 @@ test("only the bound quota failure supplies its reset, including the native loca
   assert.equal(quota("Try again later.", completed), null);
   assert.equal(quota("Try again at Feb 31st, 2026 4:00 AM."), null);
 });
+
+test("undated quota clocks use the next matching minute from the failed turn and preserve its spelling", () => {
+  const at = new Date(2026, 11, 8, 23, 55);
+  const classifyAt = (message: string) => turnFailure({message, codexErrorInfo: "usageLimitExceeded"}, at);
+  const retry = classifyAt("You’ve hit your usage limit. Try again at 12:05 AM.");
+  assert.equal(retry?.quotaResetText, "12:05 AM");
+  assert.equal(retry?.quotaResetAt, new Date(2026, 11, 9, 0, 5).toISOString());
+  assert.equal(classifyAt("Try again at 23:55.")?.quotaResetAt, at.toISOString());
+  const cap = classifyAt("You hit your spend cap set in your workspace. Increase your spend cap to continue.");
+  assert.equal(cap?.quotaResetText, null);
+  assert.equal(cap?.quotaResetAt, null);
+});

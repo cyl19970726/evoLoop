@@ -1,4 +1,4 @@
-import { quotaResetAt } from "./quota-reset.js";
+import { quotaResetEvidence } from "./quota-reset.js";
 import { execFile, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -156,7 +156,7 @@ export function turnFailure(value: unknown, completedAt?: Date | null): RuntimeT
     : category === "rate_limited" ? "Model provider rate limit" : category === "provider_unavailable" ? "Model provider unavailable"
     : category === "provider_rejected" ? "Model provider rejected the request" : "Native turn failed";
   return { category, providerCode, httpStatus: status, summary,
-    ...(category === "quota_exhausted" ? { quotaResetAt: quotaResetAt(provider?.resets_at, providerMessage || raw, completedAt) } : {}) };
+    ...(category === "quota_exhausted" ? quotaResetEvidence(provider?.resets_at, providerMessage || raw, completedAt) : {}) };
 }
 function runtimeTurn(value: unknown): RuntimeTurn | null {
   const turn = object(value);

@@ -29,14 +29,16 @@ export function holdSummary(listing: ProviderHoldListing | undefined): HoldSumma
   return { holds, sessionIds: [...new Set(holds.flatMap(hold => hold.sessionIds))], queuedMessages: holds.reduce((sum, hold) => sum + hold.queuedMessages, 0) };
 }
 
+const graceMs = 10 * 60_000;
+export const quotaOverdueAt = (resetAt: string | null | undefined) => Date.parse(resetAt ?? "") + graceMs;
+
 export function quotaRecoveryText(resetAt: string | null | undefined, now = Date.now()): string {
   const instant = Date.parse(resetAt ?? "");
   if (!Number.isFinite(instant)) return "模型服务没有给出恢复时间，要账号所有者去看额度";
   const at = new Date(instant);
   const clock = at.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const day = at.toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
-  if (instant > now) return `预计 ${day} ${clock} 恢复`;
-  return `原定 ${at.toDateString() === new Date(now).toDateString() ? clock : day + " " + clock} 恢复，现在还没有恢复`;
+  return now >= quotaOverdueAt(resetAt) ? `已过预计时间 ${clock}，还没恢复`
+    : `预计 ${clock} 左右恢复（模型服务给的时间，只到分钟）`;
 }
 
 const holdAction = (hold: HeldProvider, now: number) => hold.category === "authentication_failed"
