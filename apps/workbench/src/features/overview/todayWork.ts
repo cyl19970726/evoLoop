@@ -1,5 +1,5 @@
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
-import type { LeaderWorkPhase, LeaderWorkTask } from "@evoloop/contracts/work-index";
+import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { isOpenWork, type DailyWork } from "./dailyReport";
 import { completedInLastDay, inLastDay, laterWait, plannedStart, returnedObservations, type LaterWait } from "../../shared/taskGroups";
 import { journeyMilestones, type JourneyMilestone } from "../stages";
@@ -9,13 +9,12 @@ export { firstReportSentence, todayActor, todayText } from "../../shared/readerT
 export { originKind, originLabels, type OriginKind } from "../../shared/taskSource";
 
 const hour = 3_600_000;
-const activePhases = new Set<LeaderWorkPhase>(["running", "rework", "awaiting_delivery", "awaiting_acceptance", "unassigned", "awaiting_assignment"]);
 
 export type LaterWork = DailyWork & { later: LaterWait };
 
 /**
  * 今天要推进 and 不用今天管的. What waits for later is shared/taskGroups.laterWait, the rule the task list's 约好以后再看 uses: a Task handed to a
- * follow-up Task, or with a check or start on a later day. A check or start due later today is today's work.
+ * follow-up Task, or with a check or start on a later day. Every other open Task stays in the list, even when its timing details are unread.
  */
 export function todayWorkGroups(work: readonly DailyWork[], today: string, now: number, scheduled?: ReadonlyMap<string, { origin?: { plannedAtUtc: string } | null | undefined }>) {
   const advance: DailyWork[] = [], later: LaterWork[] = [];
@@ -30,16 +29,9 @@ export function todayWorkGroups(work: readonly DailyWork[], today: string, now: 
     const waits = laterWait(item, { nextCheckAt, executeAt: execute }, now, today);
     if (waits) {
       later.push({ ...(wait?.kind === "task" && waits.at ? { ...row, wait: { ...wait, nextCheckAt: waits.at } } : row), later: waits });
-      continue;
+    } else {
+      advance.push(row);
     }
-    // A current return takes precedence over a previously recorded reminder for the old delivery.
-    if (item.phase === "rework") { advance.push(row); continue; }
-    if (wait?.kind === "task") continue;
-    if (item.taskState === "todo" && execute) {
-      if (Number.isFinite(Date.parse(execute))) advance.push(row);
-      continue;
-    }
-    if (activePhases.has(item.phase) && (row.verified || item.phase === "running")) advance.push(row);
   }
   return { advance, later };
 }

@@ -75,6 +75,12 @@ test("daily report shows current decisions, milestones and real waiting parties 
       latestEffectiveProgress: null, rounds: [] }, dates: { ...candidate.dates, createdAt: "2026-12-05T03:00:00Z" } });
   const unrecorded = clone(47, { title: "没有登记接手方", phase: "unassigned", taskState: "todo", delivery: null, reader: null,
     responsible: { kind: "unknown", id: null }, assignment: null });
+  const assigned = clone(49, { title: "已分派等本人接手", phase: "awaiting_assignment", taskState: "todo", delivery: null, reader: null,
+    responsible: { kind: "session", id: agents.dev.sessionId },
+    assignment: { state: "assigned", targetKind: "owned", targetId: agents.dev.sessionId, taskRevisionId: key(50) },
+    timing: { ...queued.timing, current: { ...queued.timing.current, stage: "awaiting_ack", waitingFor: { kind: "session", id: agents.dev.sessionId } } } });
+  const toRelease = clone(51, { title: "验收通过等发布", phase: "awaiting_release", reader: null,
+    responsible: { kind: "publisher", id: "requirements" } });
   const responsibilityCases = [
     { item: parked, action: "还没人接，等功能开发安排人接手" },
     { item: queued, action: "已排队，等前端实现按顺序接手" },
@@ -121,11 +127,17 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await page.route(`${routeBase}/decisions-for-me`, route => route.fulfill(mode === "failure" ? { status: 503, json: {} } : { json: {
       items: mode === "requests" ? [request, legacyRequest] : [], observedAt: now.toISOString(),
     } }));
-    await page.route(`${routeBase}/work-management/index?view=tasks&*`, async route => {
-      const value = workIndex();
-      const items = [...(mode === "decision" ? [candidate, returned, scheduled, published, ...responsibilityCases.map(({ item }) => item)] : []), next, taskWait, timeWait, closed, ...completedWork];
-      await route.fulfill({ json: { ...value, items, partial: false, total: items.length, nextCursor: null } });
+    const all = [...(mode === "decision" ? [candidate, returned, scheduled, published, assigned, toRelease, ...responsibilityCases.map(({ item }) => item)] : []),
+      next, taskWait, timeWait, closed, ...completedWork];
+    const openTasks = all.filter(item => item.taskState === "todo" || item.taskState === "in_progress");
+    await page.route(`${routeBase}/work-management/index?view=tasks&*`, route => {
+      const items = new URL(route.request().url()).searchParams.get("includeClosed") === "true" ? all : openTasks;
+      return route.fulfill({ json: { ...workIndex(), items, partial: false, total: items.length, nextCursor: null } });
     });
+    await page.route(`${routeBase}/tasks?limit=*`, route => route.fulfill({ json: {
+      items: all.map(item => ({ ...taskDetail(opinionTask).task, id: item.taskId, title: item.title, version: item.version,
+        currentRevisionId: item.currentRevisionId, state: item.taskState })), nextCursor: null,
+    } }));
     await page.route(`${routeBase}/tasks/*/origin`, route => route.fulfill({ json: null }));
     await page.route(`${routeBase}/tasks/*/timing`, route => route.fulfill({ json: null }));
     await page.route(`${routeBase}/tasks/*/attention`, route => route.fulfill({ json: { followUp: null } }));
@@ -137,7 +149,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await page.route(`${routeBase}/tasks/*`, route => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       if (id === opinionTask.id) return route.fulfill({ json: taskDetail(opinionTask) });
-      const item = [returned, next, scheduled, ...responsibilityCases.map(testCase => testCase.item)].find(task => task.taskId === id);
+      const item = [returned, next, scheduled, assigned, toRelease, ...responsibilityCases.map(testCase => testCase.item)].find(task => task.taskId === id);
       if (!item) return route.fallback();
       const base = taskDetail(opinionTask);
       if (responsibilityCases.some(testCase => testCase.item === item)) return route.fulfill({ json: { ...base,
@@ -185,8 +197,9 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.ok(await report.locator("[data-daily-group] [data-daily-task]").count() > 0, "today's tasks are grouped by whose hands they are in");
     assert.equal(await report.locator("[data-today-block=milestones] [data-daily-progress]").count(), await report.locator("[data-daily-milestone]").count());
     const summary = report.locator("[data-today-block=summary]");
-    await report.getByText(/今天要推进 8 项任务/).waitFor();
-    assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 8 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等你回看、2 个在做/);
+    await report.getByText(/今天要推进 11 项任务/).waitFor();
+    assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 11 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等你回看、2 个在做/);
+    if (shots) await page.screenshot({ path: `${shots}/today-${width}-first.png` });
     const reviewCard = report.locator(`[data-daily-milestone="${needsReview.stageId}"]`);
     // The goal page's words for the same milestone (stages' journeyMilestones): 等你回看.
     assert.match(await reviewCard.innerText(), /等你回看/);
@@ -201,13 +214,22 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.match(await report.locator(`[data-daily-milestone="${achieved.stageId}"]`).innerText(), /已达成/);
     const advance = report.locator("[data-today-block=advance]");
     assert.equal(await advance.locator(`[data-daily-task="${taskWait.taskId}"], [data-daily-task="${timeWait.taskId}"]`).count(), 0);
+    const awaitingAck = advance.locator("[data-daily-group=assignment]");
+    assert.match(await awaitingAck.getByRole("heading").innerText(), /派了，等接手/);
+    const assignmentLink = awaitingAck.getByRole("link", { name: assigned.title, exact: true });
+    assert.equal(await assignmentLink.getAttribute("href"), `/p/${projectId}/tasks/${assigned.taskId}`);
+    const closing = advance.locator("[data-daily-group=closing]");
+    assert.match(await closing.getByRole("heading").innerText(), /验收过了，等发布或关闭/);
+    for (const item of [toClose, toRelease]) {
+      assert.equal(await closing.getByRole("link", { name: item.title, exact: true }).getAttribute("href"), `/p/${projectId}/tasks/${item.taskId}`);
+    }
     assert.match(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /会话发现[\s\S]*11-09 11:00 登记[\s\S]*重新交付[\s\S]*原报告缺少实测计数/);
     // A session's own working note (its 依据) is not the row's origin line: the row says who registered it and when; the note stays on the task page.
     assert.doesNotMatch(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /本周回看后登记|第二句不显示/);
     assert.match(await advance.locator(`[data-daily-task="${scheduled.taskId}"]`).innerText(), /每日发布日程/);
     assert.match(await advance.locator(`[data-daily-task="${parked.taskId}"]`).innerText(), /会话发现[\s\S]*登记/);
     for (const { item, action } of responsibilityCases) {
-      const row = report.locator(`[data-daily-task="${item.taskId}"], [data-daily-stalled="${item.taskId}"]`).first();
+      const row = advance.locator(`[data-daily-task="${item.taskId}"]`);
       const todaySentence = row.locator("[data-task-responsibility]");
       await todaySentence.filter({ hasText: action }).waitFor();
       const actual = await todaySentence.textContent();
@@ -249,15 +271,30 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.ok((await decision.boundingBox())!.y < height - 64, "the decision starts on the first screen");
     assert.ok((await report.getByRole("heading", { name: /今天要推进的任务/ }).boundingBox())!.y < height - 64);
     if (shots) {
-      await page.screenshot({ path: `${shots}/today-${width}-first.png` });
       await page.screenshot({ path: `${shots}/today-${width}-full.png`, fullPage: true });
+      await awaitingAck.evaluate(node => node.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: `${shots}/today-assignment-${width}.png` });
+      await closing.evaluate(node => node.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: `${shots}/today-close-or-release-${width}.png` });
     }
+    const listed = await advance.locator("[data-daily-task], [data-daily-later]").evaluateAll(rows =>
+      rows.map(row => row.getAttribute("data-daily-task") ?? row.getAttribute("data-daily-later")).sort());
+    assert.equal(new Set(listed).size, listed.length, "today lists each open Task once");
     for (const instant of ["2026-12-06T23:59:00+08:00", "2026-12-07T00:01:00+08:00"]) {
       await page.clock.setFixedTime(new Date(instant));
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await last.locator("[data-history=completed]").getByRole("link", { name: "发布准备工作结束" }).waitFor();
       assert.equal(await last.locator("[data-history=returned]").getByRole("link", { name: "补交正式样本" }).count(), 1);
     }
+    await page.goto(`${fixture.base}/p/${projectId}/work`);
+    await page.getByLabel("访问令牌").fill(token);
+    await page.getByRole("button", { name: "进入", exact: true }).click();
+    const list = page.locator("[data-task-list]");
+    await list.getByText(`没关的 ${listed.length} 项`, { exact: true }).waitFor();
+    await list.locator(`[data-task-group=other] [data-task-row="${toClose.taskId}"]`).waitFor();
+    assert.equal(await list.locator(`[data-task-group=assignment] [data-task-row="${assigned.taskId}"]`).count(), 1);
+    assert.deepEqual(await list.locator("[data-task-row]").evaluateAll(rows => rows.map(row => row.getAttribute("data-task-row")).sort()), listed);
+    if (shots) await page.screenshot({ path: `${shots}/tasks-open-${width}.png`, fullPage: true });
     await page.context().close();
 
     const requestsPage = await open(width, height, "requests");

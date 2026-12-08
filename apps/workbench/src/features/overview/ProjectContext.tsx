@@ -135,7 +135,8 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     : cards.length ? `今天有 ${cards.length} 件事要你决定` : "今天没有要你决定的事";
   const lastDay = lastDayFacts(observable, rows, later, reportMilestones, now);
   const tasksPending = work.isPending || details.isPending && needed.length > 0;
-  const tasksComplete = complete && !tasksPending && needed.every(item => details.data?.get(item.taskId)?.origin !== undefined || item.taskState !== "todo");
+  const tasksComplete = complete && !tasksPending && rows.every(row => row.verified) &&
+    needed.every(item => details.data?.get(item.taskId)?.origin !== undefined || item.taskState !== "todo");
   const workSummary = tasksPending ? "正在核对今天的任务" : tasksComplete ? `今天要推进 ${advance.length} 项任务` : `已确认 ${advance.length} 项今天要推进的任务`;
   const milestoneSummary = milestones.isError ? "里程碑暂未读回" : milestones.isPending || work.isPending
     ? "正在核对里程碑" : `还差 ${reviewCount} 个里程碑等你回看、${workingCount} 个在做`;
