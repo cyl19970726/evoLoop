@@ -23,7 +23,7 @@ import {
   milestoneSections, readDocumentGroups, withCitedReports, sectionTone, shortTime, taskDocumentSummary, taskDocuments,
   type DocumentGroups as Groups, type Entry, type MilestoneSection, type TaskRow,
 } from "./documentGroupModel";
-import { lifecycleLabel, lifecycleTone } from "./documentPresentation";
+import { revisionPublication } from "./documentPresentation";
 import { documentListOrigin, taskLinkFrom } from "./taskLinks";
 import { useOriginal } from "./useOriginal";
 
@@ -86,7 +86,7 @@ function PublishedRevisionDate({ projectId, documentId, revisionId }: { projectI
     : revision.isPending ? "正在读取已发布版本的日期…" : "暂时读不到已发布版本的日期。"}</span>;
 }
 
-function DailyCard({ projectId, label, doc }: { projectId: string; label: string; doc: LeaderWorkDocument }) {
+function DailyCard({ projectId, doc }: { projectId: string; doc: LeaderWorkDocument }) {
   const revision = useRevision(projectId, doc.documentId, doc.currentRevisionId);
   const rev = revision.data;
   const original = useOriginal(projectId, doc.documentId, doc.currentRevisionId, !!rev && rev.body === null);
@@ -99,10 +99,10 @@ function DailyCard({ projectId, label, doc }: { projectId: string; label: string
   const published = doc.adoptedRevisionId === doc.currentRevisionId;
   const olderPublished = published ? null : doc.adoptedRevisionId;
   const publication = published ? "这一版已发布" : olderPublished ? "这一版是草稿，还没发布" : "草稿，这份文档还没发布过";
-  return <article data-daily-card={label} aria-label={label}
+  return <article data-daily-card={doc.title} aria-label={doc.title}
     className={cn(cardSurface, "relative flex min-w-0 flex-[1_1_18.75rem] flex-col gap-1.5 px-4.5 py-4 hover:border-line-strong")}>
     <span className="flex flex-wrap items-center gap-2">
-      <span className="text-body font-semibold">{label}</span>
+      <span className="text-body font-semibold">{doc.title}</span>
       <Chip tone={fresh ? "green" : "waiting"} data-daily-fresh={fresh ? "" : undefined}><time dateTime={doc.dates.currentRevisionAt}>{fresh ? `今天 ${clock} 的一版` : "今天还没有新的一版"}</time></Chip>
       <Chip tone={published ? "green" : "waiting"}>{publication}</Chip>
     </span>
@@ -124,7 +124,7 @@ function DailySection({ projectId, daily }: { projectId: string; daily: Groups["
   return <section aria-labelledby="documents-daily" className={pageSection} data-documents-block="daily">
     <h2 id="documents-daily" className={pageHeading}>每天读的</h2>
     <div className="flex flex-wrap items-stretch gap-3">
-      {daily.map(({ label, doc }) => doc ? <DailyCard key={label} projectId={projectId} label={label} doc={doc} />
+      {daily.map(({ label, doc }) => doc ? <DailyCard key={label} projectId={projectId} doc={doc} />
         : <div key={label} className={cn(cardSurface, "flex min-w-0 flex-[1_1_18.75rem] flex-col gap-1.5 px-4.5 py-4")}>
           <span className="text-body font-semibold">{label}</span>
           <span className="text-label text-text-secondary">还没有这一份文档。</span>
@@ -200,7 +200,7 @@ function DocumentLine({ ctx, entry, label, result, revision }: {
   const by = ref.relations.includes("content") && edits > 0 ? `${name} · 改过 ${edits} 次` : `${name}${name ? " · " : ""}${shortTime(rev?.createdAt ?? doc.dates.currentRevisionAt, ctx.now)}`;
   return <li data-task-document={doc.documentId} className={cn(pageRow, "flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-label")}>
     <span className="flex-[0_0_6.5rem] text-muted-foreground">{label}</span>
-    <a href={href(ctx.projectId, "document", doc.documentId, ref.reportRevisionId ?? undefined)} className={cn(pageLink, "min-w-0 flex-[999_1_20rem] [overflow-wrap:anywhere]")}>{plainNames(doc.title)}</a>
+    <a href={href(ctx.projectId, "document", doc.documentId, ref.reportRevisionId ?? undefined)} className={cn(pageLink, "min-w-0 flex-[999_1_20rem] [overflow-wrap:anywhere]")}>{doc.title}</a>
     <span className="flex-[0_0_4rem]">{result && <Chip tone={result.tone} data-document-result="">{result.label}</Chip>}</span>
     <span className="min-w-0 flex-[1_1_12.5rem] text-muted-foreground [overflow-wrap:anywhere]">{by}</span>
   </li>;
@@ -340,9 +340,10 @@ function TaskSection({ ctx, sections, attached }: { ctx: Ctx; sections: Mileston
 function LooseLine({ ctx, doc }: { ctx: Ctx; doc: LeaderWorkDocument }) {
   const revision = useRevision(ctx.projectId, doc.documentId, doc.currentRevisionId);
   const name = revision.data ? dutyName(revision.data.author, ctx.actorId) ?? "作者未记录" : "";
+  const publication = revisionPublication(doc);
   return <li data-loose-document={doc.documentId} className={cn(pageRow, "flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-label")}>
-    <a href={href(ctx.projectId, "document", doc.documentId)} className={cn(pageLink, "min-w-0 flex-[999_1_26.25rem] [overflow-wrap:anywhere]")}>{plainNames(doc.title)}</a>
-    <span className="flex-[0_0_4rem]"><Chip tone={lifecycleTone[doc.status] === "done" ? "green" : "idle"}>{lifecycleLabel[doc.status]}</Chip></span>
+    <a href={href(ctx.projectId, "document", doc.documentId)} className={cn(pageLink, "min-w-0 flex-[999_1_26.25rem] [overflow-wrap:anywhere]")}>{doc.title}</a>
+    <span className="flex-[0_0_4rem]"><Chip tone={publication.tone === "done" ? "green" : publication.tone === "waiting" ? "waiting" : "idle"}>{publication.label}</Chip></span>
     <span className="min-w-0 flex-[1_1_12.5rem] text-muted-foreground">{name}{name && " · "}{shortTime(doc.dates.currentRevisionAt, ctx.now)}</span>
   </li>;
 }

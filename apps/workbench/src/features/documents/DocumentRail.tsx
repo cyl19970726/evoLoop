@@ -2,20 +2,23 @@
 // search and filters, the loaded documents with the open one highlighted, and what the list covers. A document opened
 // here is remembered like one opened from the table, so the table puts focus back on that row on return.
 import { useEffect, useRef } from "react";
+import type { DocumentDetail } from "@evoloop/contracts";
 import { Button, ListRow, RefreshingIndicator } from "@evoloop/ui";
 import { href } from "../../shared/routes";
 import { date } from "../../shared/ui/shared";
 import { ContextRailContent } from "../../shared/ui/ContextRail";
 import { DocumentFilters } from "./DocumentFilters";
-import { coverageText, directoryStatus, emptyListText, kindText, lifecycleLabel } from "./documentPresentation";
+import { coverageText, emptyListText, kindText, publishedEditionText, revisionPublication } from "./documentPresentation";
 import { useDocumentListState } from "./documentListState";
 import { useDocumentList } from "./useDocumentList";
 
-export function DocumentRail({ projectId, scope, selectedId }: { projectId: string; scope: string; selectedId?: string }) {
-  return <ContextRailContent><DocumentRailList projectId={projectId} scope={scope} selectedId={selectedId} /></ContextRailContent>;
+type RailProps = { projectId: string; scope: string; selectedId: string; detail?: DocumentDetail | undefined };
+
+export function DocumentRail(props: RailProps) {
+  return <ContextRailContent><DocumentRailList {...props} /></ContextRailContent>;
 }
 
-function DocumentRailList({ projectId, scope, selectedId }: { projectId: string; scope: string; selectedId?: string }) {
+function DocumentRailList({ projectId, scope, selectedId, detail }: RailProps) {
   const [state, update] = useDocumentListState(scope);
   const list = useDocumentList(projectId, state, update);
   const listRef = useRef<HTMLUListElement>(null);
@@ -38,12 +41,24 @@ function DocumentRailList({ projectId, scope, selectedId }: { projectId: string;
     {!list.loading && !shown && !list.error && <div className="mx-1 rounded-md bg-muted px-3 py-2.5 text-caption text-text-secondary">
       <p className="font-medium text-foreground">{empty.title}</p><p className="mt-0.5">{empty.reason}</p></div>}
     {shown > 0 && <ul ref={listRef} className="flex flex-col gap-0.5">
-      {list.visible.map(document => <li key={document.id} data-document-id={document.id}>
-        <ListRow href={href(projectId, "document", document.id)} selected={document.id === selectedId}
-          onSelect={() => update({ lastOpened: document.id })}
-          title={<span title={document.title}>{document.title}</span>}
-          meta={`${kindText(document.kind)} · ${lifecycleLabel[selectedId ? document.status : directoryStatus(document)]}${document.updatedAt ? ` · ${date(document.updatedAt)}` : ""}`} />
-      </li>)}
+      {list.visible.map(row => {
+        const selected = row.id === selectedId;
+        const reading = selected ? detail : undefined;
+        const document = reading?.document ?? row;
+        const at = reading?.current.createdAt ?? row.updatedAt;
+        const publication = revisionPublication(document);
+        const adopted = reading?.adopted;
+        return <li key={row.id} data-document-id={row.id}>
+          <ListRow href={href(projectId, "document", row.id)} selected={selected}
+            onSelect={() => update({ lastOpened: row.id })}
+            title={<span title={document.title}>{document.title}</span>}
+            meta={<>
+              <span className={selected ? "block whitespace-normal" : undefined}>{kindText(document.kind)} · {publication.label}{at && <> · <time dateTime={at}>{date(at)}</time></>}</span>
+              {adopted && adopted.id !== document.currentRevisionId && <span className="block whitespace-normal">
+                {document.status === "archived" ? "归档前发布版" : "最近发布版"} · {publishedEditionText(adopted, date)}</span>}
+            </>} />
+        </li>;
+      })}
     </ul>}
     <div className="mx-1 flex flex-col gap-1.5 text-caption text-muted-foreground">
       <span>{coverageText({ loaded: list.items.length, matched: shown, filtered: false, more: list.more, coverage: list.coverage })}</span>

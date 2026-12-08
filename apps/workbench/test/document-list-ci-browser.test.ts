@@ -136,7 +136,7 @@ test("document list: order, server filters, search and the address", { skip }, a
     await daily.getByText("两项任务已完成。团队今天开始验收。", { exact: true }).waitFor();
     await daily.getByText("今天有三项任务待接手。先复核新版任务页。", { exact: true }).waitFor();
     const review = daily.locator('[data-daily-card="每日复盘"]');
-    const plan = daily.locator('[data-daily-card="Leader 每日排程对账"]');
+    const plan = daily.getByRole("article", { name: docs.dailyPlan.title, exact: true });
     const planDraft = revisionRecord(docs.dailyPlan), publishedPlan = revisionRecord(docs.dailyPlan, docs.dailyPlan.oldRev);
     const currentReview = revisionRecord(docs.dailyReview);
     await plan.getByText("这一版是草稿，还没发布", { exact: true }).waitFor();
@@ -147,17 +147,55 @@ test("document list: order, server filters, search and the address", { skip }, a
     await review.getByText("草稿，这份文档还没发布过", { exact: true }).waitFor();
     if (shots) await reader.screenshot({ path: `${shots}/daily-drafts-${width}.png` });
 
-    const follow = async (label: string, action: string, revision: string, standing: string, excerpt: string) => {
-      await daily.locator(`[data-daily-card="${label}"]`).getByRole("link", { name: action, exact: true }).click();
+    const checkPublication = async (doc: typeof docs.dailyPlan | typeof docs.dailyReview, published: boolean) => {
+      const current = revisionRecord(doc);
+      const reading = reader.locator("[data-document-reading]:visible");
+      const state = published ? "已发布" : "未发布";
+      const stamp = (iso: string) => reader.evaluate(at => new Date(at).toLocaleString("zh-CN"), iso);
+      await reader.getByRole("heading", { name: doc.title, level: 1, exact: true }).waitFor();
+      assert.equal(await reading.locator("strong").textContent(), `当前版 · ${state}`);
+      assert.equal(await reading.locator("time").getAttribute("datetime"), current.createdAt);
+      assert.equal(await reading.locator("[data-tone]").count(), 0, "no document lifecycle badge next to the revision");
+      const older = published ? null : publishedPlan;
+      const edition = older ? `第 ${older.revisionNumber} 版 · ${await stamp(older.createdAt)}` : null;
+      if (edition) {
+        const link = reading.getByRole("link", { name: `最近发布版 · ${edition}`, exact: true });
+        assert.equal(await link.getAttribute("href"), `/p/${projectId}/documents/${doc.id}?revision=${older!.id}`);
+      }
+      if (shots) await reader.screenshot({ path: `${shots}/reader-${state}-${width}.png` });
+      const panel = reader.getByRole("region", { name: "文档版本、来源与关联" });
+      if (!await panel.isVisible()) await reader.getByRole("button", { name: "版本与来源" }).filter({ visible: true }).first().click();
+      await panel.getByText(`当前版 · ${state}`, { exact: false }).first().waitFor();
+      assert.match(await panel.innerText(), new RegExp(`当前版\\s+${state}`));
+      if (edition) assert.ok((await panel.innerText()).includes(edition), "the right panel gives the same edition number and date");
+      if (width === 390) {
+        if (shots) await reader.screenshot({ path: `${shots}/right-${state}-${width}.png` });
+        await reader.getByRole("button", { name: "关闭右栏" }).click();
+        await reader.getByRole("button", { name: "打开项目导航" }).click();
+      }
+      const row = reader.locator(`[data-shell=object-list] [data-document-id="${doc.id}"]:visible`);
+      await row.waitFor();
+      await row.getByText(doc.title, { exact: true }).waitFor();
+      assert.equal(await row.locator("time").getAttribute("datetime"), current.createdAt);
+      assert.match(await row.innerText(), new RegExp(`复盘 · ${state}`));
+      if (edition) assert.ok((await row.innerText()).includes(`最近发布版 · ${edition}`));
+      if (width === 390) {
+        if (shots) await reader.screenshot({ path: `${shots}/left-${state}-${width}.png` });
+        await reader.getByRole("button", { name: "关闭导航" }).click();
+      }
+    };
+    const follow = async (label: string, action: string, revision: string, standing: string, excerpt: string, check?: () => Promise<void>) => {
+      await daily.getByRole("article", { name: label, exact: true }).getByRole("link", { name: action, exact: true }).click();
       await reader.waitForURL(url => url.searchParams.get("revision") === revision);
       await reader.locator("header strong:visible").filter({ hasText: standing }).first().waitFor();
       await reader.getByRole("region", { name: "文档完整正文" }).getByText(excerpt, { exact: false }).first().waitFor();
+      await check?.();
       await reader.goBack();
       await daily.waitFor();
     };
-    await follow("每日复盘", "读这一版草稿", currentReview.id, "当前版 · 尚未发布", "两项任务已完成");
-    await follow("Leader 每日排程对账", "读这一版草稿", planDraft.id, "当前版 · 尚未发布", "今天有三项任务待接手");
-    await follow("Leader 每日排程对账", "读已发布的那一版", publishedPlan.id, "已发布版 · 不是当前版", "上次排程安排了两项验收");
+    await follow(docs.dailyReview.title, "读这一版草稿", currentReview.id, "当前版 · 未发布", "两项任务已完成");
+    await follow(docs.dailyPlan.title, "读这一版草稿", planDraft.id, "当前版 · 未发布", "今天有三项任务待接手", () => checkPublication(docs.dailyPlan, false));
+    await follow(docs.dailyPlan.title, "读已发布的那一版", publishedPlan.id, "已发布版 · 较早版本", "上次排程安排了两项验收");
 
     // A fresh load after this synthetic review is published exercises the third state against the same detail service.
     docs.dailyReview.status = "published";
@@ -167,7 +205,7 @@ test("document list: order, server filters, search and the address", { skip }, a
       await review.getByText("两项任务已完成。团队今天开始验收。", { exact: true }).waitFor();
       assert.equal(await review.locator("time").getAttribute("datetime"), currentReview.createdAt);
       if (shots) await reader.screenshot({ path: `${shots}/daily-published-${width}.png` });
-      await follow("每日复盘", "读全文", currentReview.id, "当前版 · 已发布", "两项任务已完成");
+      await follow(docs.dailyReview.title, "读全文", currentReview.id, "当前版 · 已发布", "两项任务已完成", () => checkPublication(docs.dailyReview, true));
     } finally {
       docs.dailyReview.status = "draft";
     }
