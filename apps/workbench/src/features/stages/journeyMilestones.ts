@@ -3,7 +3,7 @@ import type { StatusTone } from "@evoloop/ui";
 import { dayNumber, milestoneName } from "./milestonePresentation";
 import { isCurrent, statusTone } from "./stagesPresentation";
 
-type ProgressGroup = "achieved" | "review" | "working" | "other";
+export type ProgressGroup = "achieved" | "review" | "working" | "other";
 
 export interface JourneyMilestone {
   stage: StageProjectionStage;
@@ -14,6 +14,14 @@ export interface JourneyMilestone {
   current: boolean;
   gap: string;
   taskCount: string;
+  /** Closed and all Tasks under it, for the bar beside the count; null when the counts are not a consistent record. */
+  tasks: { closed: number; total: number } | null;
+  /** Every Task under it is closed (the path's filled node); null when the counts are not a consistent record. */
+  allClosed: boolean | null;
+  /** Days past its due date (0 when not past or no date). */
+  late: number;
+  /** The status in a word or two, for the path under the goal: 已达成, 等你回看, 在做, or the service's word. */
+  shortStatus: string;
 }
 
 function taskCounts(tasks: StageProjectionTasks | null | undefined) {
@@ -62,6 +70,10 @@ export function journeyMilestones(projection: StageProjection, deliverables: Rea
       current: group === "working" && late <= 0 && isCurrent(projection, stage),
       gap: remainingWork(stage, counts),
       taskCount: counts ? `${stage.tasks.closed} / ${stage.tasks.total}` : "未登记",
+      tasks: counts ? { closed: stage.tasks.closed, total: stage.tasks.total } : null,
+      allClosed: counts ? counts.allClosed : null,
+      late: Math.max(0, late),
+      shortStatus: group === "achieved" ? "已达成" : group === "review" ? "等你回看" : group === "working" ? "在做" : stage.statusLabel,
     } satisfies JourneyMilestone;
   }).sort((a, b) => order[a.group] - order[b.group]);
 }

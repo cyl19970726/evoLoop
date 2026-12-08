@@ -56,7 +56,8 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
   };
   const clean = async (page: Page) => { await page.context().close(); };
   const overflow = (page: Page) => page.evaluate(`({ over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    past: [...document.querySelectorAll("main *")].filter(e => e.offsetParent && e.getBoundingClientRect().right > innerWidth + 0.5).length })`) as Promise<{ over: number; past: number }>;
+    past: [...document.querySelectorAll("main *")].filter(e => e.offsetParent && !e.closest("[data-figure=waypoints]") && e.getBoundingClientRect().right > innerWidth + 0.5).length })`) as Promise<{ over: number; past: number }>;
+  // The milestone path scrolls sideways inside its own box on a narrow screen (Waypoints), so its nodes past the edge are not the page overflowing.
   const readings: unknown[] = [];
 
   // Five milestones due 12-02, 12-07, 12-09, 12-14, 12-16 (today 11-28 in Asia/Tashkent); only the one the service names is current; two have open Tasks.
@@ -80,7 +81,7 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     assert.match(await rows.nth(1).innerText(), /没人接/);
     assert.ok(zones.length > 0 && zones.every(zone => zone === "Asia/Tashkent"));
     await rows.first().getByRole("link", { name: names[0] }).click();
-    await page.getByRole("region", { name: /任务与回看/ }).waitFor();
+    await page.locator(`[data-stage-detail="${ids[0]}"]`).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("stage"), ids[0]);
     await clean(page);
   }
@@ -96,52 +97,56 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
       { ...achieved, state: "reviewed", status: "achieved", statusLabel: "达成", inMainTable: false },
     ] };
   };
-  // The page shows the summary, then the ordered milestones. Clicking a row opens the original in place.
+  // The page as the canvas draws it: the goal card (path, counts, what is missing), the chosen milestone open, the others in one panel.
   const goalOutcome = "到 2026-12-10，让试用团队用上 Codex 0.170.0：先验证使用，再登记结果。";
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const page = await journey("", width, height, { projection: listed, goalOutcome });
     const goal = page.locator("[data-goal]");
     await goal.getByRole("heading", { name: "让试用团队用上 Codex 0.170.0", exact: true }).waitFor();
-    assert.match(await goal.innerText(), /2026-12-10 到期（还有 12 天）/);
+    assert.match(await goal.innerText(), /12-10 到期，还有 12 天/);
     assert.deepEqual(await goal.locator("[data-goal-progress] p span").allTextContents(), ["1 个达成", "2 个等回看", "1 个在做", "1 个其他状态"]);
+    // The path: one node per milestone by due date, filled where every Task is closed.
+    const path = goal.locator("[data-figure=waypoints]");
+    assert.equal(await path.locator("[data-point]").count(), 5);
+    assert.match(await path.getAttribute("aria-label") ?? "", /^5 个里程碑按到期日排开，1 个已达成、2 个等你回看、1 个在做、1 个其他状态；实心表示名下任务全部关闭：/);
+    assert.equal(await path.locator("[data-point][data-filled]").count(), 1, "only the milestone whose Tasks are all closed");
     assert.equal(await goal.locator("[data-goal-gap]").count(), 4);
+    assert.match(await goal.locator("[data-goal-gaps=review]").innerText(), /还差：你的 2 个回看结论/);
+    assert.match(await goal.locator("[data-goal-gaps=working]").innerText(), /2 项任务未关闭（2 项未开始）/);
     assert.equal(await goal.locator("[data-goal-outcome]").isVisible(), false);
-    const fullGoal = goal.getByText("目标全文、约束、授权与范围", { exact: true });
+    const fullGoal = goal.getByText("展开目标全文", { exact: true });
     await fullGoal.press("Enter");
     assert.equal(await goal.locator("[data-goal-outcome]").innerText(), goalOutcome);
     await fullGoal.press("Enter");
     const rows = page.locator("[data-stage-row]");
+    // The chosen one (with no stage in the address: in work first) is the open card, then the rest in the table's order.
     assert.deepEqual(await rows.evaluateAll(items => items.map(item => item.getAttribute("data-stage-row"))), [ids[2], ids[0], ids[3], ids[1], ids[4]]);
-    const first = rows.first();
-    assert.match(await first.locator("[data-stage-gap]").innerText(), /2 项任务未关闭（2 项未开始）/);
+    assert.equal(await page.locator("[data-stage-detail]").getAttribute("data-stage-detail"), ids[2]);
     const overdue = rows.nth(1);
-    assert.match(await overdue.locator("[data-stage-status]").innerText(), /过期 4 天，等你回看/);
-    assert.match(await overdue.locator("[data-stage-task-count]").innerText(), /0 \/ 3/);
+    assert.match(await overdue.locator("[data-stage-status]").innerText(), /等你回看/);
+    assert.match(await overdue.locator("[data-stage-gap]").innerText(), /过期 4 天；/);
+    assert.match(await overdue.locator("[data-stage-task-count]").innerText(), /0\/3/);
     assert.equal(await page.locator("[data-current-mark]").count(), 0, "the overdue current id is kept off the table");
     assert.match(await rows.nth(2).locator("[data-stage-gap]").innerText(), /任务都做完了，等回看结论/);
     assert.match(await rows.nth(3).locator("[data-stage-gap]").innerText(), /还差什么没有登记/);
-    assert.equal(await page.locator("[data-check-method]").count(), 0);
-    if (width >= 1000) assert.equal(await page.locator("[data-stage-table] > [aria-hidden]").evaluate(node => getComputedStyle(node).display), "grid");
-    const top = await first.evaluate(node => Math.round(node.getBoundingClientRect().top));
-    assert.ok(top < height, `the table starts on the first screen at ${width}x${height} (top ${top})`);
+    const top = await rows.first().evaluate(node => Math.round(node.getBoundingClientRect().top));
+    if (width >= 1000) assert.ok(top < height, `the open milestone starts on the first screen at ${width}x${height} (top ${top})`);
     const everything = await page.locator("main, [aria-label='目标与里程碑的信息']").evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText).join("\n"));
     assert.doesNotMatch(everything, /Asia\/Tashkent|验证阶梯/);
     assert.match(everything, /未归属里程碑的任务[\s\S]*未关闭、未归属[\s\S]*明确不属于里程碑/);
-    await overdue.locator("button").press("Enter");
+    await overdue.getByRole("link", { name: names[0] }).click();
+    const card = page.locator(`[data-stage-detail="${ids[0]}"]`);
+    await card.waitFor();
     assert.equal(new URL(page.url()).searchParams.get("stage"), ids[0]);
-    const region = page.getByRole("region", { name: /任务与回看/ });
-    await region.waitFor();
-    assert.equal(await region.locator("[data-check-method] p").textContent(), checks[0]);
-    const regionText = await region.innerText();
-    for (const part of ["任务", "最新回看", "怎样算到了", checks[0]!]) assert.ok(regionText.includes(part), part);
-    assert.ok(await region.locator("a[href*='/tasks/']").count() > 0 || /还没有任务|无法确认全部任务/.test(regionText), "tasks link or the detail says why none is listed");
-    assert.equal(await overdue.locator("button").getAttribute("aria-expanded"), "true");
+    assert.match(await card.locator("[data-check-method] p").first().innerText(), /^算做成：组织里连续 7 天/);
+    assert.equal(await card.locator("[data-check-method-full]").textContent(), checks[0]);
+    const cardText = await card.innerText();
+    assert.ok(await card.locator("a[href*='/tasks/']").count() > 0 || /还没有所属任务|没有所属任务|不能断定/.test(cardText), "tasks link or the card says why none is listed");
     const flow = await overflow(page); assert.equal(flow.over <= 0, true); assert.equal(flow.past, 0);
     readings.push({ view: `journey open ${width}x${height}`, scrollOver: flow.over, firstRowTop: top });
     if (shots) await page.screenshot({ path: `${shots}/journey-open-${width}-light.png` });
     await page.reload(); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
-    await region.waitFor();
-    assert.equal(await overdue.locator("button").getAttribute("aria-expanded"), "true", "a reload lands on the same open row");
+    await card.waitFor();
     if (width >= 1000) {
       const navigation = page.getByRole("complementary", { name: "项目导航" });
       assert.equal(await navigation.getByRole("link", { name: /目标与/ }).count(), 0);
@@ -149,15 +154,17 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     }
     await clean(page);
   }
-  // With the fixture's own milestones, an opened row lists its Tasks, each a link to the task page.
+  // With the fixture's own milestones, the opened one lists its open Tasks, each with a tag, a link to the task page and whose hands it is in.
   {
     const page = await journey("", 1440, 900);
-    const active = page.locator("[data-stages] [data-stage-row]").filter({ hasText: "首个可用版本" }).first();
-    await active.locator("button").click();
-    const region = page.getByRole("region", { name: /任务与回看/ }); await region.waitFor();
-    const links = region.locator("a[href*='/tasks/']");
-    assert.ok(await links.count() > 0, "the opened milestone lists its Tasks");
+    const row = page.locator("[data-stage-row]").filter({ hasText: "首个可用版本" }).first();
+    if (!(await row.getAttribute("data-stage-detail"))) await row.getByRole("link").first().click();
+    const card = page.locator("[data-stage-detail]").filter({ hasText: "首个可用版本" }); await card.waitFor();
+    const links = card.locator("[data-stage-task] a[href*='/tasks/']");
+    await links.first().waitFor();
     assert.match(await links.first().getAttribute("href") ?? "", new RegExp(`^/p/${projectId}/tasks/[0-9a-f-]+$`));
+    assert.ok(await card.locator("[data-stage-task] [data-stage-task-tag]").count() > 0);
+    assert.ok(await card.locator("[data-task-responsibility]").count() > 0);
     await clean(page);
   }
   // Unassigned: one select per row; choosing files the Task with task.stage.set, and the row and the count go once the reread shows it owned.

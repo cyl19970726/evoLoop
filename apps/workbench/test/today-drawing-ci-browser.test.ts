@@ -286,8 +286,10 @@ test("daily report shows current decisions, milestones and real waiting parties 
       assert.equal(await equivalent.locator("[data-daily-decision]").count(), 0);
       if (shots) await equivalent.screenshot({ path: `${shots}/review-${index}-${width}-first.png` });
       await equivalentCard.getByRole("link", { name: needsReview.shortName }).click();
-      const source = equivalent.getByRole("region", { name: /任务与回看/ }).getByText(method, { exact: true });
-      assert.equal(await source.textContent(), method);
+      // 目标与里程碑 opens that milestone as its card; the check method's whole text is in it (its first line shown, the rest one click away).
+      const source = equivalent.locator(`[data-stage-detail="${needsReview.stageId}"] [data-check-method]`);
+      await source.waitFor();
+      assert.ok((await source.textContent() ?? "").includes(method), "the whole check method is in the opened card");
       assert.equal(new URL(equivalent.url()).searchParams.get("stage"), needsReview.stageId);
       if (shots) await equivalent.screenshot({ path: `${shots}/review-${index}-${width}-source.png` });
       await equivalent.context().close();
