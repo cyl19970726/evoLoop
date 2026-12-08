@@ -633,6 +633,7 @@ test("release retention deletes only superseded and safely failed releases, with
       if (argv[0] !== "git") return fake.runner(argv, options);
       if (argv[3] === "fetch") return "";
       if (argv[3] === "rev-parse" && argv[4] === "origin/main") return sha;
+      if (argv[3] === "merge-base") return git([...argv.slice(1, -1), sha], options);
       return git(argv.slice(1), options);
     };
     return run({ config, id, runner, allowNoPrevious: id === "r1", execute: true, env: ENV,
