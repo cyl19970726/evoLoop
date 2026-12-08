@@ -78,6 +78,14 @@ const revisionRead = (projectId: string, documentId: string, revisionId: string)
   });
 const useRevision = (projectId: string, documentId: string, revisionId: string) => useQuery(revisionRead(projectId, documentId, revisionId));
 
+function PublishedRevisionDate({ projectId, documentId, revisionId }: { projectId: string; documentId: string; revisionId: string }) {
+  const revision = useRevision(projectId, documentId, revisionId);
+  const createdAt = revision.data?.createdAt;
+  return <span className="text-label text-text-secondary">{createdAt
+    ? <>正式发布的是 <time dateTime={createdAt}>{shortTime(createdAt, Date.now())}</time> 的一版。</>
+    : revision.isPending ? "正在读取已发布版本的日期…" : "暂时读不到已发布版本的日期。"}</span>;
+}
+
 function DailyCard({ projectId, label, doc }: { projectId: string; label: string; doc: LeaderWorkDocument }) {
   const revision = useRevision(projectId, doc.documentId, doc.currentRevisionId);
   const rev = revision.data;
@@ -88,19 +96,28 @@ function DailyCard({ projectId, label, doc }: { projectId: string; label: string
   const fresh = stamp.toDateString() === new Date().toDateString();
   const day = `${String(stamp.getMonth() + 1).padStart(2, "0")}-${String(stamp.getDate()).padStart(2, "0")}`;
   const clock = `${String(stamp.getHours()).padStart(2, "0")}:${String(stamp.getMinutes()).padStart(2, "0")}`;
-  return <a href={href(projectId, "document", doc.documentId, doc.currentRevisionId)} data-daily-card={label}
-    className={cn(cardSurface, "group flex min-w-0 flex-[1_1_18.75rem] flex-col gap-1.5 px-4.5 py-4 text-foreground outline-none hover:border-line-strong focus-visible:shadow-[var(--focus-ring)]")}>
+  const published = doc.adoptedRevisionId === doc.currentRevisionId;
+  const olderPublished = published ? null : doc.adoptedRevisionId;
+  const publication = published ? "这一版已发布" : olderPublished ? "这一版是草稿，还没发布" : "草稿，这份文档还没发布过";
+  return <article data-daily-card={label} aria-label={label}
+    className={cn(cardSurface, "relative flex min-w-0 flex-[1_1_18.75rem] flex-col gap-1.5 px-4.5 py-4 hover:border-line-strong")}>
     <span className="flex flex-wrap items-center gap-2">
       <span className="text-body font-semibold">{label}</span>
       <Chip tone={fresh ? "green" : "waiting"} data-daily-fresh={fresh ? "" : undefined}><time dateTime={doc.dates.currentRevisionAt}>{fresh ? `今天 ${clock} 的一版` : "今天还没有新的一版"}</time></Chip>
-      <Chip tone={doc.status === "published" ? "green" : "idle"}>{lifecycleLabel[doc.status]}</Chip>
+      <Chip tone={published ? "green" : "waiting"}>{publication}</Chip>
     </span>
     <span className="text-label text-text-secondary [overflow-wrap:anywhere]">
       {!fresh && <span>最新是 {day} {clock} 的一版。</span>}
       <span>{summary || (revision.isFetching || original.isFetching ? "正在读取这一版的开头…" : "暂时读不到这一版的开头。")}</span>
     </span>
-    <span className="mt-auto text-label text-primary group-hover:underline">{fresh ? "读全文" : `读 ${day} 的一版`}</span>
-  </a>;
+    {olderPublished && <PublishedRevisionDate projectId={projectId} documentId={doc.documentId} revisionId={olderPublished} />}
+    <span className="mt-auto flex flex-wrap gap-x-4 gap-y-1 text-label">
+      <a className={cn(pageLink, "after:absolute after:inset-0")} href={href(projectId, "document", doc.documentId, doc.currentRevisionId)}>
+        {published ? "读全文" : "读这一版草稿"}
+      </a>
+      {olderPublished && <a className={cn(pageLink, "relative")} href={href(projectId, "document", doc.documentId, olderPublished)}>读已发布的那一版</a>}
+    </span>
+  </article>;
 }
 
 function DailySection({ projectId, daily }: { projectId: string; daily: Groups["daily"] }) {

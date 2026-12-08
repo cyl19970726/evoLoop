@@ -15,6 +15,7 @@ const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MO
 test("document list: order, server filters, search and the address", { skip }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { projectId, token } = await import(pathToFileURL(resolve(repo, "scripts/frontend/fixture/common.mjs")).href);
+  const { docs, revisionRecord } = await import(pathToFileURL(resolve(repo, "scripts/frontend/fixture/work.mjs")).href);
   const { startFixtureServer } = await import(pathToFileURL(resolve(repo, "scripts/frontend/fixture/server.mjs")).href);
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const fx = await startFixtureServer(resolve(import.meta.dirname, "../dist")); t.after(() => fx.close());
@@ -126,16 +127,50 @@ test("document list: order, server filters, search and the address", { skip }, a
     if (shots) await view.page.screenshot({ path: `${shots}/documents-${width}-${scheme}.png` });
     await view.page.context().close();
   }
-  for (const width of [1440, 390]) {
-    const reader = await browser.newPage({ viewport: { width, height: 900 }, locale: "zh-CN" });
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const reader = await browser.newPage({ viewport: { width, height }, locale: "zh-CN" });
     await reader.goto(`${fx.base}/p/${projectId}/documents`);
     await reader.getByLabel("访问令牌").fill(token);
     await reader.getByRole("button", { name: "进入", exact: true }).click();
     const daily = reader.getByRole("region", { name: "每天读的" });
     await daily.getByText("两项任务已完成。团队今天开始验收。", { exact: true }).waitFor();
     await daily.getByText("今天有三项任务待接手。先复核新版任务页。", { exact: true }).waitFor();
-    // The two daily documents, and the card for 今天's own daily report.
-    assert.equal(await daily.getByRole("link").count(), 3);
+    const review = daily.locator('[data-daily-card="每日复盘"]');
+    const plan = daily.locator('[data-daily-card="Leader 每日排程对账"]');
+    const planDraft = revisionRecord(docs.dailyPlan), publishedPlan = revisionRecord(docs.dailyPlan, docs.dailyPlan.oldRev);
+    const currentReview = revisionRecord(docs.dailyReview);
+    await plan.getByText("这一版是草稿，还没发布", { exact: true }).waitFor();
+    await plan.getByText(/正式发布的是/).waitFor();
+    assert.deepEqual(await plan.locator("time").evaluateAll(times => times.map(time => time.dateTime)),
+      [planDraft.createdAt, publishedPlan.createdAt]);
+    assert.equal(await review.locator("time").getAttribute("datetime"), currentReview.createdAt);
+    await review.getByText("草稿，这份文档还没发布过", { exact: true }).waitFor();
+    if (shots) await reader.screenshot({ path: `${shots}/daily-drafts-${width}.png` });
+
+    const follow = async (label: string, action: string, revision: string, standing: string, excerpt: string) => {
+      await daily.locator(`[data-daily-card="${label}"]`).getByRole("link", { name: action, exact: true }).click();
+      await reader.waitForURL(url => url.searchParams.get("revision") === revision);
+      await reader.locator("header strong:visible").filter({ hasText: standing }).first().waitFor();
+      await reader.getByRole("region", { name: "文档完整正文" }).getByText(excerpt, { exact: false }).first().waitFor();
+      await reader.goBack();
+      await daily.waitFor();
+    };
+    await follow("每日复盘", "读这一版草稿", currentReview.id, "当前版 · 尚未发布", "两项任务已完成");
+    await follow("Leader 每日排程对账", "读这一版草稿", planDraft.id, "当前版 · 尚未发布", "今天有三项任务待接手");
+    await follow("Leader 每日排程对账", "读已发布的那一版", publishedPlan.id, "已发布版 · 不是当前版", "上次排程安排了两项验收");
+
+    // A fresh load after this synthetic review is published exercises the third state against the same detail service.
+    docs.dailyReview.status = "published";
+    try {
+      await load(reader, "documents");
+      await review.getByText("这一版已发布", { exact: true }).waitFor();
+      await review.getByText("两项任务已完成。团队今天开始验收。", { exact: true }).waitFor();
+      assert.equal(await review.locator("time").getAttribute("datetime"), currentReview.createdAt);
+      if (shots) await reader.screenshot({ path: `${shots}/daily-published-${width}.png` });
+      await follow("每日复盘", "读全文", currentReview.id, "当前版 · 已发布", "两项任务已完成");
+    } finally {
+      docs.dailyReview.status = "draft";
+    }
     const groups = reader.getByRole("region", { name: "按任务看" });
     // A Task under a folded milestone shows once that milestone is opened; its row then opens into the card of its documents.
     const folded = groups.locator('ul[aria-label="其余里程碑"] button[aria-expanded="false"]');

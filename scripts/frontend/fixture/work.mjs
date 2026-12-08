@@ -50,9 +50,9 @@ export const docs = {
     body: "# 每日简报 2026-11-09\n\n## 一、只有你能做的事\n- 没有新的事项\n\n## 二、昨天：交付与决定\n- 右栏信息核对开始实现\n- 试用反馈汇总写完" },
   briefEarlier: { id: id(133), rev: id(134), title: "每日简报 2026-11-07", kind: "brief", status: "published",
     body: "# 每日简报 2026-11-07\n\n本周三个职责都按时交付，验收排队偏长。" },
-  dailyReview: { id: id(135), rev: id(136), title: "每日复盘", kind: "organization_review", status: "published",
+  dailyReview: { id: id(135), rev: id(136), title: "每日复盘", kind: "organization_review", status: "draft",
     body: "# 每日复盘\n\n两项任务已完成。团队今天开始验收。详细记录在下方。" },
-  dailyPlan: { id: id(137), rev: id(138), title: "Leader 编制评估（接入后）", kind: "organization_review", status: "published",
+  dailyPlan: { id: id(137), rev: id(138), oldRev: id(139), publishedRev: id(139), oldBody: "# 每日排程对账\n\n上次排程安排了两项验收。", title: "Leader 编制评估（接入后）", kind: "organization_review", status: "published",
     body: "# 每日排程对账\n\n今天有三项任务待接手。先复核新版任务页。下午再看排队情况。" },
   html: { id: id(115), rev: id(116), title: "首轮试用报告", kind: "report", status: "published", html: [
     "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>首轮试用报告</title><style>",
@@ -73,7 +73,7 @@ const docList = Object.values(docs);
 
 export function documentRecord(d) {
   return { projectId, id: d.id, title: d.title, version: d.oldRev ? 2 : 1, currentRevisionId: d.rev,
-    adoptedRevisionId: d.status === "published" ? d.rev : null, kind: d.kind, status: d.status,
+    adoptedRevisionId: d.status === "published" ? d.publishedRev ?? d.rev : null, kind: d.kind, status: d.status,
     primaryTaskId: d === docs.taskBody ? tasks.t1.id : null, createdAt: ago(60 * 24 * 4), updatedAt: ago(90 + docList.indexOf(d) * 60), origin: null };
 }
 export function revisionRecord(d, revisionId = d.rev) {
@@ -82,8 +82,9 @@ export function revisionRecord(d, revisionId = d.rev) {
   const html = d.html ? { body: null, format: "html", mediaType: "text/html", originalName: "report.html", payloadRef: revisionId, entrypoint: "report.html" }
     
     : { body: old ? d.oldBody : d.body + (d === docs.map && refMarkdown() ? `\n\n${refMarkdown()}\n` : ""), format: "markdown", mediaType: "text/markdown", originalName: `${d.title}.md`, payloadRef: null, entrypoint: null };
+  const currentAt = [docs.dailyPlan, docs.dailyReview].includes(d) ? documentRecord(d).updatedAt : ago(90);
   return { projectId, documentId: d.id, id: revisionId, ...html, assetsManifest: [], contentHash: hash(old ? "b" : "a"),
-    author: actorId, createdAt: old ? ago(60 * 24 * 3) : ago(90), previousRevisionId: !old && d.oldRev ? d.oldRev : null,
+    author: actorId, createdAt: old ? ago(60 * 24 * 3) : currentAt, previousRevisionId: !old && d.oldRev ? d.oldRev : null,
     reason: old ? "建立对账规则" : "补充交付与验收的区分", revisionNumber: old || !d.oldRev ? 1 : 2 };
 }
 /**
@@ -121,7 +122,7 @@ const references = d => d === docs.map ? [{ taskId: tasks.t1.id, title: tasks.t1
 /** The documents view of the work index: use and referencing tasks of each document. */
 export const documentWorkIndex = () => {
   const items = docList.map((d, n) => ({ kind: "document", documentId: d.id, version: d.oldRev ? 2 : 1, title: d.title, documentKind: d.kind,
-    status: d.status, currentRevisionId: d.rev, adoptedRevisionId: d.status === "published" ? d.rev : null,
+    status: d.status, currentRevisionId: d.rev, adoptedRevisionId: documentRecord(d).adoptedRevisionId,
     nextAction: d.status === "draft" ? "补充后发布" : "", dates: { createdAt: ago(60 * 24 * 4), currentRevisionAt: ago(90 + n * 60),
       adoptedAt: d.status === "published" ? ago(90 + n * 60) : null, changedAt: ago(90 + n * 60), observedAt: ago(1) },
     author: revisionRecord(d).author,
