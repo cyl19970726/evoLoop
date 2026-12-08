@@ -12,6 +12,7 @@ import { reviewInitiation, type DailyWork } from "./dailyReport";
 import { advanceGroupLabels, advanceGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
 import { originTones, useHumanCheck } from "../../shared/taskSource";
 import { returnReason as sharedReturnReason } from "../../shared/readerText";
+import { taskObservationHref } from "../../shared/taskNavigation";
 import { OriginChip } from "../../shared/ui/OriginChip";
 import type { ReportTaskFacts } from "../../shared/taskFacts";
 import { shortWhen } from "./todayPresentation";
@@ -27,8 +28,9 @@ const count = pageCount;
 type Facts = ReadonlyMap<string, ReportTaskFacts> | undefined;
 type Milestone = TodayMilestone;
 
-function TaskLink({ projectId, item }: { projectId: string; item: Pick<LeaderWorkTask, "taskId" | "title"> }) {
-  return <a className={link} href={href(projectId, "task", item.taskId)}>{todayText(item.title) || "任务名称未登记"}</a>;
+function TaskLink({ projectId, item, observationId }: { projectId: string; item: Pick<LeaderWorkTask, "taskId" | "title">; observationId?: string }) {
+  const target = href(projectId, "task", item.taskId);
+  return <a className={link} href={observationId ? taskObservationHref(target, observationId) : target}>{todayText(item.title) || "任务名称未登记"}</a>;
 }
 
 function When({ at, today }: { at: string; today: string }) {
@@ -170,7 +172,7 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
           <TaskLink projectId={projectId} item={item} /> <span className={muted}>{label}</span></HistoryRow>)} />
       <HistoryCard label="被打回" kind="returned" tone="waiting" count={returned.length} complete={complete} sub={returns > 0 && `共 ${returns} 次`}
         rows={returned.map(({ item, events }) => <HistoryRow key={item.taskId} at={`${events.length} 次`}>
-          <TaskLink projectId={projectId} item={item} />：{returnReason(facts?.get(item.taskId), events[0]?.id)}</HistoryRow>)} />
+          <TaskLink projectId={projectId} item={item} observationId={events[0]?.id} />：{returnReason(facts?.get(item.taskId), events[0]?.id)}</HistoryRow>)} />
       <HistoryCard label="停住了" kind="stalled" tone="blocked" limit={Infinity} count={stalled.length + overdue.length + (held ? 1 : 0)} complete={complete && milestoneComplete}
         sub={stoppedParts.join("，")}
         rows={[

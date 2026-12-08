@@ -272,7 +272,7 @@ export function ObservationRecord({ observation, projectId }: { observation: Obs
     <p className="text-label font-medium text-foreground">{actorText(observation.observer)} · {observerKindLabel[observation.observerKind]} · {observationResultLabel[observation.result]}</p>
     <Fine>观察登记于 {date(observation.createdAt)} · 登记者 {actorText(observation.actorId)}</Fine>
     <EvidenceText label="使用证据" value={observation.evidence} projectId={projectId} />
-    <EvidenceText label="记录理由" value={observation.reason} projectId={projectId} />
+    <EvidenceText label={observation.result === "used" ? "记录理由" : "验收原话"} value={observation.reason} projectId={projectId} />
     <ActorIdentifiers actors={[["使用者", observation.observer], ["登记者", observation.actorId]]} />
   </div>;
 }

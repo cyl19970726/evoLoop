@@ -18,6 +18,7 @@ import { completedInLastDay, groupList, laterWait, listGroupLabels, listGroupTon
 import { originKind, useHumanCheck, type HumanCheck } from "../../shared/taskSource";
 import { dayKeyOf, shortWhen } from "../../shared/dayTime";
 import { returnReason } from "../../shared/readerText";
+import { taskObservationHref } from "../../shared/taskNavigation";
 import { useMinuteNow } from "../../shared/useMinuteNow";
 import { OriginChip } from "../../shared/ui/OriginChip";
 import { readReportTaskFacts, type ReportTaskFacts } from "../../shared/taskFacts";
@@ -370,7 +371,8 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
       {!closed && waited != null && longest > 0 && <Meter thin tone={rowGroupTones[group]} percent={Math.min(100, Math.max(4, waited / longest * 100))} label="等待时长，相对现在该动的任务里等得最久的一项" className="w-30" />}
       {toFollow > 0 && <a className={cn(pageLink, "w-fit text-caption")} href={attentionHref(linkFor(task.id))} data-row-attention={toFollow}>{toFollow} 项要跟进</a>}
       {item?.phase === "rework" && <span className="text-caption" style={{ color: toneColor("waiting") }} data-return-reason="">
-        {observation ? `上次退回：${returnReason(fact?.detail?.observations, observation.id)}` : "上次执行或交付未通过，原因见任务。"}</span>}
+        {observation ? <>上次退回：<a className="underline underline-offset-2" href={taskObservationHref(linkFor(task.id), observation.id)}>
+          {returnReason(fact?.detail?.observations, observation.id)}</a></> : "上次执行或交付未通过，原因见任务。"}</span>}
       {later && later.at && Date.parse(later.at) > now && <span className="text-caption text-muted-foreground" data-later={later.reason}>
         约在 <time dateTime={later.at}>{shortWhen(later.at, dayKeyOf(new Date(now)))}</time> {later.reason === "start" ? "开始" : "再看"}</span>}
       {(reader?.kind === "opinion" || reader?.kind === "acceptance") && reader.consumer === actorId && !canRespond &&

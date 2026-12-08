@@ -74,9 +74,15 @@ export function reasonSentence(text: string | null | undefined): string {
   return firstReportSentence((text ?? "").replace(/^\s*(?:打回|退回)原因\s*[:：]\s*/u, "")).replace(/[。.！!？?]+$/u, "");
 }
 
+/** The first line of a return is for the reader. Details on the following lines belong to the original record. */
+export function returnReasonSentence(text: string | null | undefined): string {
+  const reason = (text ?? "").trim().replace(/^(?:打回|退回)原因\s*[:：]\s*/u, "");
+  return reasonSentence(reason.split(/\r?\n/u, 1)[0]);
+}
+
 /** Why a Task was sent back, from the acceptance observation that did it: its reason, else its evidence. The words the three pages show. */
 export function returnReason(observations: readonly { id: string; result: string; reason?: string | null; evidence?: string | null }[] | null | undefined,
   observationId: string | null | undefined): string {
   const record = observations?.find(observation => observation.id === observationId && observation.result !== "used");
-  return reasonSentence(record?.reason || record?.evidence) || "退回原因暂未读回";
+  return returnReasonSentence(record?.reason?.trim() || record?.evidence) || "退回原因暂未读回";
 }
