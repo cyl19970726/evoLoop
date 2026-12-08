@@ -1,6 +1,6 @@
-# 过程文档：读完整原件，知道工作用了哪一版
+# 文档：读完整原件，知道工作用了哪一版
 
-这一页帮人找到一份过程文档，从头读到尾，并知道读的是哪一版、来自哪里、被哪些任务使用。
+这一页帮人找到一份文档，从头读完，知道读的是哪一版、来自哪里、哪些任务在用。
 
 ## 这一页回答什么
 
@@ -13,15 +13,19 @@
 
 | 位置 | 放什么（目标） |
 | --- | --- |
-| 左栏 | 文档目录与列表，每行一个标题和状态；可按用途、状态筛选和搜索 |
-| 中间 | 所选文档的全文，Markdown 和 HTML 都从首段连续读到末段；未选文档时先列每天读的两份，再按里程碑和任务查阅 |
-| 右栏 | 版本（正在读、当前版、已发布版、第 N 版 / 共 M 版）、全部版本、来源、关联任务；可收起 |
+| 左栏 | 只有“任务 / 文档 / 日程”分区，不再列全部文档；读某一份文档时列出文档列表 |
+| 中间 | 未选文档时照画布自上而下：页头、每天读的、按任务看、不属于任何任务的；选了文档读全文，Markdown 和 HTML 都从首段连续读到末段 |
+| 右栏 | 读文档时：版本（正在读、当前版、已发布版、第 N 版 / 共 M 版）、全部版本、来源、关联任务；可收起 |
 
-“每天读的”展示每日复盘、Leader 每日排程对账的修订时间和开头两句，点卡片读同一版全文。对账结果取持续修订的评估文档，同名日程任务的说明归在任务下。
+页头写总数和三处份数（相加等于总数），右侧是重新读取、按时间查看、保存文档。
 
-“按任务看”按里程碑分段，未关闭任务在前。展开可读正文、依据及报告。交付产物、交付证据和验收记录中明确引用的报告归入对应任务。报告链接或分别写出的文档编号和固定修订指向哪一版，点开就读哪一版。其余文档列在“不属于任何任务的”，注明当前版作者。
+“每天读的”是每日复盘、Leader 每日排程对账两张卡，标出今天这一版的时间或“今天还没有新的一版”和开头两句；第三张虚线卡去今天页。
 
-内层栏收起时，搜索与筛选移到中间。按时间查看或筛选时：
+“按任务看”按里程碑分段，段标题写名称、到期日和状态；在做的段默认展开，其余各占一行。段内一行一项任务：状态标签、任务名、有哪些文档；已关闭的折叠。点一行展开成卡片，每份文档一行：是什么（任务正文、图、第 N 次验收报告、第 N 次交付说明）、标题、验收结果（通过 / 没通过）、谁在什么时候写的。验收与交付记录引用的报告也归到这项任务；展开项写在地址 `?task=`。
+
+“不属于任何任务的”先列四份。
+
+搜索与筛选在“按时间查看”的表格上方。按时间查看或筛选时：
 
 | 条件 | 怎样做 |
 | --- | --- |
@@ -41,7 +45,7 @@
 
 ![文档列表，390，深色](../../assets/frontend-pages/documents-order-dark-390.png)
 
-上传或导入的 Markdown 只存原件，正文从原件读出，页内目录照常。固定修订和原件只读一次，写入后不重读。
+上传的 Markdown 只存原件，正文从原件读出。固定修订和原件只读一次。
 
 ## 内容与状态
 
@@ -50,7 +54,6 @@
 ### 从表格打开完整过程文档
 
 - 过程文档用表格逐行查阅，点标题读完整正文（[DEC-024](../../decisions.md)）；卡片摘要不代替列表和全文。
-- 标题支持键盘打开；行内的任务链接单独跳转。
 - 筛选、搜索和分页计数都是服务端的，条件写在地址里（见下表）。
 - 页首写回到哪里：“返回任务：<名称>”“返回智能体：<名称>”“返回今天”“返回文档列表”。从文档或文档列表打开任务，任务页写“返回文档：<名称>”或“返回文档列表”。
 - 载入更多只读下一页，失败只重试该页；重读失败标“上次读回”。
@@ -76,7 +79,7 @@ HTML 报告直接作为过程文档保存，脚本不执行，默认静态阅读
 
 ### 过程文档和仓库正式文档的关系
 
-三类正文各有入口：过程文档记这次工作的讨论和决定，仓库正式文档（“仓库规范”）存已采纳的规则，知识空间读当前认识。来源可以往返，各自的正文和修订保持独立。权威归属见[对象关系](../../product/workbench.md#对象关系与能力职责)。
+三类正文各有入口：过程文档记讨论和决定，仓库正式文档（“仓库规范”）存已采纳的规则，知识空间读当前认识。来源可以往返，各自的正文和修订保持独立。权威归属见[对象关系](../../product/workbench.md#对象关系与能力职责)。
 
 “整理到仓库文档”尚未实现。目标是：核对来源固定修订、成立与未决部分、目标路径和候选差异；完成后能从来源查到实际 commit，构建、部署、采用分别显示，不改也留理由。流程见[项目数据](../../architecture/project-data.md#6-工作文档怎样沉淀为仓库正式文档)。
 
@@ -106,7 +109,7 @@ HTML 报告的其他宽度：[390](../../assets/frontend-pages/document-html-390
 
 | 部分 | 主要源码 | 相关测试 |
 | --- | --- | --- |
-| 列表与表格 | `DocumentIndex.tsx`、`DocumentRail.tsx`、`DocumentTable.tsx`、`DocumentFilters.tsx`、`useDocumentList.ts`、`documentListState.ts`、`documentListModel.ts`、`apps/workbench/src/shared/leaderWorkLoad.ts`（用途与关联补读） | `document-list-ci-browser.test.ts`、`document-list-model.test.ts`、`document-presentation.test.ts`、`discovery-browser.test.ts`、`leader-work-load.test.ts`、`document-original-reading-browser.test.ts`（从内层栏打开后返回的焦点、行悬停） |
+| 列表与表格 | `DocumentIndex.tsx`、`DocumentGroups.tsx`、`documentGroupModel.ts`、`apps/workbench/src/shared/taskTag.ts`、`apps/workbench/src/shared/actorNames.ts`、`DocumentRail.tsx`（阅读页）、`DocumentTable.tsx`、`DocumentFilters.tsx`、`useDocumentList.ts`、`documentListState.ts`、`documentListModel.ts`、`apps/workbench/src/shared/leaderWorkLoad.ts`（用途与关联补读） | `document-list-ci-browser.test.ts`、`document-list-model.test.ts`、`document-presentation.test.ts`、`discovery-browser.test.ts`、`leader-work-load.test.ts`、`document-original-reading-browser.test.ts`（从内层栏打开后返回的焦点、行悬停） |
 | 阅读页与右栏 | `DocumentPage.tsx`、`DocumentFacts.tsx`（含全部版本）、`apps/workbench/src/shared/documentRevisions.ts`、`apps/workbench/src/shared/useDocumentRevisions.ts`（修订列表逐页读取、按最新文档头重算状态）、`apps/workbench/src/shared/ui/RevisionListStatus.tsx`、`DocumentOutline.tsx`、`TaskPeek.tsx`、`documentPresentation.ts`、`apps/workbench/src/shared/ui/readingProse.ts`、`apps/workbench/src/shared/ui/MarkdownBody.tsx`、`apps/workbench/src/shared/ui/markdownContent.ts`、`apps/workbench/src/shared/revisionPresentation.ts` | `document-presentation.test.ts`、`markdown-content.test.ts`、`document-revisions.test.ts`、`document-original-reading-browser.test.ts`、`document-revisions-browser.test.ts`（第 N 版 / 共 M 版、全部版本，`EVOLOOP_DOCUMENT_REVISIONS_SCREENSHOT_DIR`） |
 | HTML 原件与资源 | `HtmlReport.tsx`、`useOriginal.ts`（HTML 与只存原件的 Markdown 共用）、`apps/workbench/src/shared/ui/OriginalDocumentReader.tsx`（静态副本，任务页也用）、`apps/workbench/src/shared/ui/imagePreview.ts` | `document-full-html-reading-browser.test.ts`、`document-image-preview.test.ts`、`document-original-reading-browser.test.ts` |
 | 读取与重读 | `apps/workbench/src/shared/ui/rereadOnReturn.ts`、`apps/workbench/src/shared/query.ts`（固定内容不随写入重读；列表逐页读取） | `query.test.ts`、`document-original-reading-browser.test.ts` |

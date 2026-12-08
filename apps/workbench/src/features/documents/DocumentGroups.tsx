@@ -96,8 +96,8 @@ function DailyCard({ projectId, label, doc }: { projectId: string; label: string
       <Chip tone={doc.status === "published" ? "green" : "idle"}>{lifecycleLabel[doc.status]}</Chip>
     </span>
     <span className="text-label text-text-secondary [overflow-wrap:anywhere]">
-      {!fresh && <>最新是 {day} {clock} 的一版。</>}
-      {summary || (revision.isFetching || original.isFetching ? "正在读取这一版的开头…" : "暂时读不到这一版的开头。")}
+      {!fresh && <span>最新是 {day} {clock} 的一版。</span>}
+      <span>{summary || (revision.isFetching || original.isFetching ? "正在读取这一版的开头…" : "暂时读不到这一版的开头。")}</span>
     </span>
     <span className="mt-auto text-label text-primary group-hover:underline">{fresh ? "读全文" : `读 ${day} 的一版`}</span>
   </a>;

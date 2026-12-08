@@ -123,15 +123,19 @@ test("document list: order, server filters, search and the address", { skip }, a
     const daily = reader.getByRole("region", { name: "每天读的" });
     await daily.getByText("两项任务已完成。团队今天开始验收。", { exact: true }).waitFor();
     await daily.getByText("今天有三项任务待接手。先复核新版任务页。", { exact: true }).waitFor();
-    assert.equal(await daily.getByRole("link").count(), 2);
+    // The two daily documents, and the card for 今天's own daily report.
+    assert.equal(await daily.getByRole("link").count(), 3);
     const groups = reader.getByRole("region", { name: "按任务看" });
-    await groups.locator("summary").filter({ hasText: "右栏信息核对" }).click();
+    // A Task under a folded milestone shows once that milestone is opened; its row then opens into the card of its documents.
+    const folded = groups.locator('ul[aria-label="其余里程碑"] button[aria-expanded="false"]');
+    while (await folded.count()) await folded.first().click();
+    await groups.locator("li[data-document-task]").filter({ hasText: "右栏信息核对" }).getByRole("button").click();
     const report = groups.getByRole("link", { name: "首轮试用报告" });
     assert.match(await report.getAttribute("href"), /[?]revision=/);
     assert.match(await report.locator("..").innerText(), /验收报告/);
     const loose = reader.getByRole("region", { name: "不属于任何任务的" });
     assert.equal(await loose.getByText("首轮试用报告").count(), 0);
-    assert.match(await loose.innerText(), /作者 · /);
+    assert.match(await loose.innerText(), /\d{2}:\d{2}/, "each loose document says when it was written");
     assert.doesNotMatch(await reader.locator("main").innerText(), /固定原件|当前与发布版一致|还没有任务引用/);
     assert.equal(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await reader.close();

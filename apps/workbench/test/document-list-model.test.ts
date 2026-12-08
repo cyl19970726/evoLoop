@@ -49,3 +49,37 @@ test("directory waits for all pages, selects the current daily result, and lists
   assert.deepEqual(groups.unassigned.map(doc => doc.documentId), ["prior"]);
   await assert.rejects(readDocumentGroups(async cursor => cursor ? { ...page, changeSequence: 3 } : page), /目录已变化/);
 });
+
+test("文档页 counts add up, a Task's reports are numbered with their results' records, and Tasks sit under their milestones", async () => {
+  const { citedDocuments, countLine, documentCounts, milestoneSections, taskDocuments, taskDocumentSummary, withCitedReports } = await import("../src/features/documents/documentGroupModel.ts");
+  const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const doc = (n: number, title: string, at: string, kind: LeaderWorkDocument["documentKind"] = "report"): LeaderWorkDocument => ({ ...lifecycle, documentId: uuid(n), title, documentKind: kind,
+    dates: { ...lifecycle.dates, currentRevisionAt: at } });
+  const ref = { taskId: "t1", title: "今天页", state: "in_progress" as const };
+  const entries = [{ doc: doc(1, "今天页", "2026-12-07T01:00:00Z", "task"), ref: { ...ref, relations: ["content" as const] } },
+    { doc: doc(2, "当前图和目标图", "2026-12-07T01:10:00Z", "spec"), ref: { ...ref, relations: ["link" as const] } }];
+  const all = new Map([doc(3, "第一次验收", "2026-12-07T02:00:00Z"), doc(4, "第二次验收", "2026-12-07T03:00:00Z"), doc(5, "交付说明", "2026-12-07T01:50:00Z")].map(item => [item.documentId, item]));
+  assert.deepEqual(citedDocuments(`报告文档 ${uuid(3)}@${uuid(9)} 又见 /p/x/documents/${uuid(4)}?revision=${uuid(8)}`), [
+    { documentId: uuid(3), revisionId: uuid(9) }, { documentId: uuid(4), revisionId: uuid(8) }]);
+  const merged = withCitedReports(entries, ref, {
+    observations: [{ evidence: `报告文档 ${uuid(3)}@${uuid(9)}`, reason: "", createdAt: "2026-12-07T02:00:00Z" }, { evidence: `${uuid(4)}@${uuid(8)}`, reason: "", createdAt: "2026-12-07T03:00:00Z" }],
+    deliveries: [{ technicalEvidence: `固定报告 /p/x/documents/${uuid(5)}?revision=${uuid(7)}`, reason: "", createdAt: "2026-12-07T01:50:00Z" }],
+  }, all);
+  assert.equal(entries.length, 2, "the read entries are not changed");
+  assert.deepEqual(taskDocuments(merged).map(row => row.label), ["任务正文", "图", "第 2 次验收报告", "第 1 次验收报告", "第 1 次交付说明"]);
+  assert.equal(taskDocumentSummary(merged), "5 份：正文、图、2 份验收报告、1 份交付说明");
+  assert.equal(merged.find(entry => entry.doc.documentId === uuid(3))?.ref.reportRevisionId, uuid(9));
+
+  const counts = documentCounts({ daily: [{ label: "每日复盘", doc: doc(6, "每日复盘", "2026-12-07T01:00:00Z") }, { label: "对账", doc: undefined }], attached: 5, unassigned: [doc(7, "散件", "2026-12-07T01:00:00Z")] });
+  assert.equal(countLine(counts), "7 份：1 份每天读 · 5 份挂在任务下 · 1 份不属于任何任务");
+
+  const task = (taskId: string, stageId: string | null, phase: string, taskState: string) => ({ taskId, title: taskId, phase, taskState, sessionLine: null,
+    stage: stageId ? { stageId, shortName: stageId, deliverable: "", dueOn: "2026-12-10" } : null, dates: { businessChangedAt: "2026-12-07T00:00:00Z" } }) as never;
+  const group = (taskId: string) => ({ task: { ...ref, taskId, relations: [] }, entries: [] });
+  const milestone = (id: string, group: "working" | "achieved") => ({ stage: { id, dueOn: "2026-12-10" }, name: `里程碑${id}`, group, shortStatus: group === "working" ? "在做" : "已达成" }) as never;
+  const work = new Map([task("a", "s2", "rework", "in_progress"), task("b", "s1", "running", "in_progress"), task("c", "s1", "closed", "done"), task("d", null, "unassigned", "todo")]
+    .map(item => [(item as { taskId: string }).taskId, item]));
+  const sections = milestoneSections([group("a"), group("b"), group("c"), group("d")], work, [milestone("s1", "working"), milestone("s2", "achieved")]);
+  assert.deepEqual(sections.map(section => [section.name, section.open.map(row => `${row.tag.label}:${row.taskId}`), section.closed.map(row => row.taskId)]), [
+    ["里程碑s1", ["在做:b"], ["c"]], ["里程碑s2", ["被打回:a"], []], ["不属于里程碑的任务", ["没人接:d"], []]]);
+});

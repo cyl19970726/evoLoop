@@ -131,11 +131,11 @@ export const scenes = [
   { name: "evaluation", path: p(`evaluations/${evaluations.id}`), widths: [1440, 390, 1024], ready: heading("加入固定知识页后，右栏核对是否一次通过？", 1) },
 
   // Documents and knowledge.
-  { name: "documents", path: p("documents"), ready: both(heading("按任务看"), text("团队今天开始验收")) },
+  { name: "documents", path: p("documents"), ready: both(heading("每天读的"), text("团队今天开始验收")) },
   // Newest change first (docs/frontend/pages/documents.md), both themes: the app defaults to 深色, so 浅色 also asks
   // for 跟随系统 (document-list-ci-browser.test.ts).
   ...["dark", "light"].map(theme => ({ name: `documents-order-${theme}`, path: p("documents"), widths: [1440, 390],
-    ...(theme === "light" ? { theme } : {}), ready: both(heading("按任务看"), text("团队今天开始验收")),
+    ...(theme === "light" ? { theme } : {}), ready: both(heading("每天读的"), text("团队今天开始验收")),
     prepare: async page => { await page.getByRole("button", { name: "按时间查看" }).click(); await text(docs.map.title)(page); } })),
   { name: "document", path: p(`documents/${docs.map.id}`), widths: [1440, 390, 1024], ready: both(heading(docs.map.title, 1), text("完成条件")) },
   // An HTML report fills the space below the header; the right column starts closed.
