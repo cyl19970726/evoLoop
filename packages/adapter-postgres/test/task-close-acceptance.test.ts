@@ -33,7 +33,7 @@ after(async () => {
   try { await cleanup.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); } finally { await cleanup.end(); }
 });
 
-async function closingFixture(options: { linked?: boolean; unlinkedCandidate?: boolean; linkedCandidate?: boolean } = {}): Promise<{
+async function closingFixture(options: { linked?: boolean; unlinkedCandidate?: boolean; linkedCandidate?: boolean; acceptance?: string } = {}): Promise<{
   taskId: string; deliveryId: string; observationId: string; relayId: string;
 }> {
   const taskId = randomUUID(), revisionId = randomUUID(), basisId = randomUUID();
@@ -42,6 +42,7 @@ async function closingFixture(options: { linked?: boolean; unlinkedCandidate?: b
   const observationId = randomUUID(), relayId = randomUUID(), messageId = randomUUID();
   const consumer = "acceptance-agent";
   const body = "# Close fixture";
+  const acceptance = options.acceptance ?? "accept";
   const hash = createHash("sha256").update(body).digest("hex");
   const at = "2026-11-11T00:00:00.000Z";
   const client = await pool.connect();
@@ -55,12 +56,12 @@ async function closingFixture(options: { linked?: boolean; unlinkedCandidate?: b
       VALUES($1,$2,$3,$4,'markdown',$5,'author',$6,'fixture','text/markdown','task.md','[]'::jsonb)`,
       [projectId, documentId, documentRevisionId, body, hash, at]);
     await client.query(`INSERT INTO task(project_id,task_id,version,current_revision_id,title,acceptance,owner,state,
-      content_document_id,content_revision_id) VALUES($1,$2,1,$3,'Close fixture','accept','worker','in_progress',$4,$5)`,
-      [projectId, taskId, revisionId, documentId, documentRevisionId]);
+      content_document_id,content_revision_id) VALUES($1,$2,1,$3,'Close fixture',$6,'worker','in_progress',$4,$5)`,
+      [projectId, taskId, revisionId, documentId, documentRevisionId, acceptance]);
     await client.query(`INSERT INTO task_revision(project_id,task_id,revision_id,version,title,acceptance,owner,
       state,content_document_id,content_revision_id,basis_set_id,actor_id,reason,created_at)
-      VALUES($1,$2,$3,1,'Close fixture','accept','worker','in_progress',$4,$5,$6,'worker','started',$7)`,
-      [projectId, taskId, revisionId, documentId, documentRevisionId, basisId, at]);
+      VALUES($1,$2,$3,1,'Close fixture',$8,'worker','in_progress',$4,$5,$6,'worker','started',$7)`,
+      [projectId, taskId, revisionId, documentId, documentRevisionId, basisId, at, acceptance]);
     await client.query(`INSERT INTO basis_set(project_id,task_id,task_revision_id,basis_set_id,sealed)
       VALUES($1,$2,$3,$4,false)`, [projectId, taskId, revisionId, basisId]);
     await client.query(`INSERT INTO basis_member(project_id,task_id,task_revision_id,basis_set_id,document_id,
@@ -179,4 +180,34 @@ test("a linked candidate does not satisfy an unlinked active formal arrangement"
     acceptanceEvidence: "Candidate use cannot replace formal use", reason: "Reject fixture",
   });
   assert.equal(close.status === "rejected" ? close.code : null, "STORAGE_REJECTED");
+});
+
+test("a review saves each fixed condition without changing the overall decision or a historical observation", async () => {
+  const conditions = ["打开主页。", "过滤列表。", "读回交付。", "核对手机。"];
+  const acceptance = conditions.map((condition, i) => `${i + 1}. ${condition}`).join("\n");
+  const { taskId, deliveryId } = await closingFixture({ acceptance });
+  const consumer: Principal = { ...reviewer, actorId: "acceptance-agent", identityKind: "agent" };
+  const record = { type: "observation.record" as const, projectId, operationId: randomUUID(), taskId, deliveryId,
+    observer: consumer.actorId, observerKind: "agent" as const, result: "failed" as const, evidence: "有实际读回", reason: "交付未通过" };
+  const original = await workflow.getTask(reviewer, projectId, taskId);
+  const results = [
+    { number: 1, result: "passed" }, { number: 2, result: "passed" },
+    { number: 3, result: "failed", reason: "交付内容读不回。" }, { number: 4, result: "notChecked" },
+  ] as const;
+  const malformed = await workflow.execute(consumer, { ...record, conditionResults: [results[0], results[0], results[2], results[3]] });
+  assert.equal(malformed.status === "rejected" && malformed.code, "CONDITION_RESULTS_MISMATCH");
+  assert.equal((await workflow.getTask(reviewer, projectId, taskId)).observations?.length, original.observations?.length);
+
+  const accepted = await workflow.execute(consumer, { ...record, operationId: randomUUID(), conditionResults: [...results] });
+  assert.equal(accepted.status, "applied");
+  const detail = await workflow.getTask(reviewer, projectId, taskId);
+  const observation = detail.observations?.at(-1);
+  assert.equal(observation?.result, "failed");
+  assert.equal(detail.task.version, original.task.version);
+  assert.deepEqual(observation?.conditionReview, {
+    taskRevisionId: original.deliveries?.at(-1)?.taskRevisionId,
+    results: results.map((item, index) => ({ ...item, condition: conditions[index] })),
+  });
+  assert.deepEqual(detail.observations?.slice(0, -1), original.observations);
+  assert.equal(detail.observations?.[0]?.conditionReview, undefined);
 });

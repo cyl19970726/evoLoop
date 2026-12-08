@@ -29,6 +29,8 @@ import { actorRow, actorText } from "../../shared/actorPresentation";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
+import { TaskConditionList } from "./TaskConditionList";
+
 type Observation = NonNullable<TaskDetail["observations"]>[number];
 const emptyDeliveries: Delivery[] = [];
 
@@ -274,6 +276,11 @@ export function ObservationRecord({ observation, projectId }: { observation: Obs
     {observation.result !== "used" && <h5 className="m-0 text-label font-medium text-foreground">验收原话</h5>}
     <EvidenceText label="使用证据" value={observation.evidence} projectId={projectId} />
     <EvidenceText label="记录理由" value={observation.reason} projectId={projectId} />
+    {observation.conditionReview && <details className="text-label text-text-secondary">
+      <summary className="w-fit cursor-pointer">逐条验收记录</summary>
+      <TaskConditionList projectId={projectId} identity={`observation-${observation.id}`}
+        conditions={observation.conditionReview.results.map(item => item.condition)} results={observation.conditionReview.results} />
+    </details>}
     <ActorIdentifiers actors={[["使用者", observation.observer], ["登记者", observation.actorId]]} />
   </div>;
 }

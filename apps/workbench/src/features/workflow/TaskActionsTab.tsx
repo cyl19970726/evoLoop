@@ -2,7 +2,7 @@
 // task's current state is shown; what needs another permission is counted in one line, never listed as forms.
 // Each form records the versions it opened on (useCommand); the commands are pinned in task-commands.test.ts.
 import React from "react";
-import { hasDecisionAuthority, hasPermission, type DocumentDetail, type RuntimeRunRecord, type TaskDetail } from "@evoloop/contracts";
+import { acceptanceConditions, hasDecisionAuthority, hasPermission, type ConditionResult, type DocumentDetail, type RuntimeRunRecord, type TaskDetail } from "@evoloop/contracts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import {
   leaderWorkDependenciesCommandSchema, leaderWorkPlanCommandSchema, leaderWorkReviewCommandSchema,
@@ -19,7 +19,7 @@ import { runtimeClient } from "../../shared/runtimeClient";
 import { date, href } from "../../shared/ui/shared";
 import { actorText } from "../../shared/actorPresentation";
 import { preconditionStatus } from "./acceptanceConventionPresentation";
-import { CommandForm, CommandFrame, commandDrafts, draftKeyFor, overLimitText, useCommand } from "../../shared/command";
+import { CommandForm, CommandFrame, commandDrafts, draftKeyFor, overLimitText, useCommand, type FormField } from "../../shared/command";
 import { attributableRuns } from "./deliveryRun";
 import { runStateName } from "./taskExperience";
 import {
@@ -36,6 +36,38 @@ type TaskNeed = "write" | "decision";
 interface Action { key: string; title: string; description?: React.ReactNode; needs: TaskNeed; element: React.ReactNode }
 
 const kindOptions = Object.entries(taskTypeLabel).map(([value, label]) => ({ value, label }));
+
+const conditionChoices = [
+  { value: "passed", label: "过了" },
+  { value: "failed", label: "没过" },
+  { value: "notChecked", label: "这次没核" },
+];
+
+function conditionFields(conditions: readonly string[], deliveryId: string): FormField[] {
+  return conditions.flatMap((condition, index): FormField[] => {
+    const number = index + 1;
+    const key = `condition-${deliveryId}-${number}`;
+    return [
+      { name: key, label: `第 ${number} 条结果`, hint: condition, kind: "select", options: conditionChoices, initial: "notChecked" },
+      { name: `${key}-reason`, label: `第 ${number} 条没过的原因`, maxLength: 400,
+        optional: true, requiredWhen: values => values[key] === "failed" },
+    ];
+  });
+}
+
+function conditionResultFields(conditions: readonly string[], deliveryId: string, values: Record<string, string>) {
+  if (!conditions.length) return {};
+  const conditionResults = conditions.map((_, index): ConditionResult => {
+    const number = index + 1;
+    const key = `condition-${deliveryId}-${number}`;
+    switch (values[key]) {
+      case "passed": return { number, result: "passed" };
+      case "failed": return { number, result: "failed", reason: values[`${key}-reason`] ?? "" };
+      default: return { number, result: "notChecked" };
+    }
+  });
+  return { conditionResults };
+}
 
 /** Every Role of the project, read in pages; a partial list is never offered as complete. */
 async function readRoles(projectId: string): Promise<RoleRecord[]> {
@@ -101,7 +133,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
         { name: "title", label: "任务名称", initial: task.title, maxLength: 240 },
         { name: "kind", label: "类型", kind: "select", optional: true, initial: task.kind ?? "", options: kindOptions },
         { name: "content", label: "任务内容", kind: "textarea", rows: 8, initial: task.content, maxLength: 65536 },
-        { name: "acceptance", label: "独立验收条件", kind: "textarea", rows: 4, initial: task.acceptance, maxLength: 4000 },
+        { name: "acceptance", label: "独立验收条件", kind: "textarea", rows: 4, hint: "用 1.、2. 分行写完成条件。", initial: task.acceptance, maxLength: 4000 },
         { name: "owner", label: "负责职责", kind: "select", initial: task.owner, options: owners },
         reasonField(),
       ]}
@@ -153,6 +185,9 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
     if (latest && !waitingPrecondition && !missingOpinionQuestion && !handledByFollowUp && (!humanRequired || humanCanUse)) {
       const results = [{ value: "used", label: "实际使用并有结果" }, { value: "failed", label: "尝试使用但失败" },
         { value: "notUsed", label: "尚未使用" }];
+      const conditions = latest.taskRevisionId === detail.revision.id && detail.proposal?.acceptancePurpose !== "opinion"
+        ? acceptanceConditions(detail.revision.acceptance ?? "") : [];
+      const conditionInputs = conditionFields(conditions, latest.id);
       progress.push({ key: "observation", title: "记录本次交付的使用观察", needs: "write",
         description: "记录实际使用经过和结果。",
         element: humanRequired
@@ -161,12 +196,13 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
             options={{ onStale: onRereadLeader, draft: { store: commandDrafts, key: draftKeyFor(context, task.id, "task-acceptance") } }}
             baseline={{ taskVersion: task.version, revisionId: detail.revision.id, deliveryId: latest.id }}
             fields={[{ name: "result", label: "使用结果", kind: "select", options: results },
-              { name: "evidence", label: "核对经过与结果", kind: "textarea", maxLength: 4000 }]}
+              { name: "evidence", label: "核对经过与结果", kind: "textarea", maxLength: 4000 }, ...conditionInputs]}
             build={(values, seen) => ({
               type: "observation.record", taskId: task.id, deliveryId: seen.deliveryId,
               acceptanceBaseline: { expectedVersion: seen.taskVersion, taskRevisionId: seen.revisionId },
               observer: context.principal.actorId, observerKind: "human", result: values.result,
-              evidence: values.evidence, reason: "指定使用者本人登记本次固定交付的实际使用情况。"
+              evidence: values.evidence, reason: "指定使用者本人登记本次固定交付的实际使用情况。",
+              ...conditionResultFields(conditions, seen.deliveryId, values)
             })} />
           : <CommandForm context={context} submitLabel="记录使用观察" permission="task"
             baseline={{ deliveryId: latest.id, acceptanceMode: acceptanceMode ?? "legacy" }} fields={[
@@ -175,9 +211,10 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
                 options: acceptanceMode === "independent_agent" ? [{ value: "agent", label: "智能体使用" }]
                   : [{ value: "agent", label: "智能体使用" }, { value: "human", label: "人使用（需要实际证据）" }] },
               { name: "result", label: "使用结果", kind: "select", options: results },
-              { name: "evidence", label: "使用过程、结果与反馈证据", kind: "textarea", maxLength: 4000 }, reasonField()]}
+              { name: "evidence", label: "使用过程、结果与反馈证据", kind: "textarea", maxLength: 4000 }, reasonField(), ...conditionInputs]}
             build={(values, seen) => observationRecordCommand(detail, seen, { observer: values.observer ?? "", observerKind: values.observerKind ?? "",
-              result: values.result ?? "", evidence: values.evidence ?? "", reason: values.reason ?? "" })} /> });
+              result: values.result ?? "", evidence: values.evidence ?? "", reason: values.reason ?? "",
+              ...conditionResultFields(conditions, seen.deliveryId, values) })} /> });
     }
     if (latest && closable && !waitingPrecondition) progress.push({ key: "close", title: "核对验收并关闭任务", needs: "decision", description: "逐项写明验收已满足的证据与限制。",
       element: <CommandForm context={context} submitLabel="关闭任务" permission="task" decision baseline={{ taskVersion: task.version, deliveryId: latest.id }} fields={[
