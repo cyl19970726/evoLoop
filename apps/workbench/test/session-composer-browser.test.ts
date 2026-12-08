@@ -177,21 +177,22 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
       const composer = document.querySelector<HTMLElement>(".session-composer-host")!.getBoundingClientRect();
       const tabs = document.querySelector<HTMLElement>("[data-shell=tabs]");
       const tabsTop = tabs && getComputedStyle(tabs).display !== "none" ? tabs.getBoundingClientRect().top : innerHeight;
-      const history = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight;
+      const timeline = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!;
+      const history = timeline.clientHeight;
       const header = document.querySelector<HTMLElement>(".session-detail-header")!;
       const pill = header.querySelector<HTMLElement>(".session-detail-heading")!.getBoundingClientRect();
       const actions = header.querySelector<HTMLElement>(".session-workspace-actions")!.getBoundingClientRect();
-      return { composerTop: composer.top, composerBottom: composer.bottom, tabsTop, history, scrollWidth: document.documentElement.scrollWidth, width: innerWidth,
+      return { composerTop: composer.top, composerBottom: composer.bottom, tabsTop, history, historyContent: timeline.scrollHeight, scrollWidth: document.documentElement.scrollWidth, width: innerWidth,
         overlap: pill.right > actions.left + 1 && pill.bottom > actions.top && pill.top < actions.bottom };
     });
     assert.ok(layout.composerBottom <= layout.tabsTop + 1 && layout.composerTop >= 0, `${viewport.width}: the composer is fully visible ${JSON.stringify(layout)}`);
-    await t.test(`${viewport.width}px: the conversation keeps room to read`, {
-      todo: viewport.width === 390 && "Task 0e5d2f6b-b9c1-4d71-b7e2-10fb59247438: the timeline leaves 112px with the mobile composer",
-    }, () => {
+    await t.test(`${viewport.width}px: the conversation keeps room to read`, () => {
+      if (viewport.width === 390) assert.ok(layout.historyContent > layout.history, "phone conversation scrolls");
       assert.ok(layout.history >= (viewport.width === 390 ? 120 : 200), `${viewport.width}: the flow keeps room to read ${JSON.stringify(layout)}`);
     });
     assert.ok(layout.scrollWidth <= layout.width, `${viewport.width}: no horizontal scroll ${JSON.stringify(layout)}`);
     assert.equal(layout.overlap, false, `${viewport.width}: the header actions do not cover the agent's name and state`);
+    if (shots && viewport.width === 390) console.log("phone composer layout", JSON.stringify(layout));
     if (shots) await page.screenshot({ path: join(shots, `composer-${viewport.width}.png`) });
     // The right column: inline from 1100px, a drawer that opens only when asked below that.
     if (viewport.width < 1100) {

@@ -4,7 +4,7 @@
 // recovery follows each snapshot. A read that is running or failed is never shown as “none”, “idle” or 0; a failed
 // reread keeps the last answer and says so. The conversation's own long poll stays in useSessionTimeline.
 import { holdCauseLabel } from "../../shared/providerHoldPresentation";
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Info } from "lucide-react";
 import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -115,7 +115,6 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   // A state, not a ref: the right column mounts its content again when it turns into a drawer, and the reveal follows.
   const [activityDetails, setActivityDetails] = useState<HTMLDetailsElement | null>(null);
   const pendingActivityScroll = useRef<string | null>(null);
-  const workspaceRef = useRef<HTMLDivElement | null>(null);
 
   // The agent itself. A project-run agent may show a question or a running turn only in its snapshot, so it polls.
   const snapshotRead = useProjectQuery(projectId, ["session-work", sessionKey], async signal => {
@@ -204,17 +203,6 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     };
     sync(); return onNavigate(sync);
   }, [sessionKey, active]);
-  // The page fills the window below what sits above it, so the composer stays at the bottom and the flow scrolls.
-  useLayoutEffect(() => {
-    const node = workspaceRef.current;
-    if (!node || !active) return;
-    const measure = () => node.style.setProperty("--session-top", `${Math.max(0, Math.round(node.getBoundingClientRect().top + window.scrollY))}px`);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    window.addEventListener("resize", measure);
-    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
-  }, [!!snapshot, active]);
   function viewUrl(nextTab = tab, nextFilter = filter, nextOpen = open, nextInformationOpen = informationOpen) {
     const params = new URLSearchParams({ session: sessionKey, tab: nextTab, filter: nextFilter });
     if (nextOpen.length) params.set("open", nextOpen.slice(-10).join(","));
@@ -334,7 +322,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     duties.reread();
     void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId, "runtime", "usage") });
   };
-  if (!snapshot) return <div ref={workspaceRef} data-ui="" className="flex flex-col gap-3 p-4 compact:p-6">
+  if (!snapshot) return <div data-ui="" className="flex flex-col gap-3 p-4 compact:p-6">
     <h1 className="text-title font-semibold">智能体</h1>
     {snapshotRead.isError ? <Notice tone="error" title="智能体暂不可读取" action={<Button size="compact" onClick={() => void snapshotRead.refetch()}>重试</Button>}>{errorText(snapshotRead.error)}。</Notice>
       : <p role="status" className="text-small text-muted-foreground">正在读取智能体…</p>}
@@ -612,7 +600,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const headerButton = (label: string, icon: ReactNode, onClick: () => void, extra: Record<string, unknown> = {}) =>
     <IconButton label={label} icon={icon} onClick={onClick} {...extra} />;
   const headerTask = now.task;
-  return <div ref={workspaceRef} data-ui="" className="session-workspace mx-auto flex h-[calc(100dvh-var(--session-top,0px)-0.5rem)] min-h-[420px] w-full min-w-0 max-w-[1480px] flex-col px-3 max-compact:h-[calc(100dvh-var(--session-top,48px)-5rem)] max-compact:min-h-[360px] compact:px-8" data-view={panelTab}>
+  return <div data-ui="" className="session-workspace mx-auto flex min-h-0 w-full min-w-0 max-w-[1480px] flex-1 flex-col px-3 compact:px-8 compact:pb-2" data-view={panelTab}>
     {source && <ReturnLink projectId={projectId} href={source.href} place={source.place} label={source.label} className="mb-1 w-fit" />}
     {/* The drawing's header: one band across the whole centre column (its line runs edge to edge, 16px above and below, 32px in), the avatar
         in the duty's colour, the name with its layer under it, then on the same row the state chip, the Task in hand and the actions. The status
