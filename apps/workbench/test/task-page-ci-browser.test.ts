@@ -60,7 +60,7 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   assert.equal(await conditions.locator("[data-condition-count]").innerText(), "3 条");
   assert.equal(await conditions.locator(".markdown-body ol > li").count(), 3);
   assert.equal(await conditions.locator("input[type=checkbox], [aria-checked]").count(), 0, "no condition is ticked: no record says which one is met");
-  assert.match(await conditions.locator("[data-condition-records]").innerText(), /逐条是否满足没有记录[\s\S]*第 1 份交付待验收/);
+  assert.match(await conditions.locator("[data-condition-records]").innerText(), /还没有人逐条核过[\s\S]*第 1 份交付待验收/);
   assert.doesNotMatch(await conditions.innerText(), /\d+ \/ \d+/, "no made-up met / total count");
   const timeline = main.locator("[data-task-timeline]");
   await timeline.locator('[data-progress-event="revision"]').first().waitFor();
@@ -71,17 +71,17 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   assert.match(events.at(-1)!.text, /等待验收[\s\S]*等指定验收者/);
   // the right column: who holds it (avatar, name, state chip), the milestone card, related documents as rows with tiles
   const facts = side(tasks.t1.id);
-  const holder = facts.getByRole("region", { name: "承接智能体" });
-  await holder.locator("[data-task-agent] [data-agent-state]").waitFor();
+  const holder = facts.getByRole("region", { name: "谁在做" });
+  await holder.locator("[data-task-agent] [data-who-status]").waitFor();
   assert.match(await holder.innerText(), /前端实现/);
   assert.equal(await holder.locator("[data-avatar=agent]").evaluate((avatar: HTMLElement) => avatar.getBoundingClientRect().width), 36, "36px on the right column, as drawn");
-  assert.equal(await holder.locator("[data-avatar=agent] [data-presence]").count(), 0, "no state dot: the chip beside the name says the state");
+  assert.equal(await holder.locator("[data-avatar=agent] [data-presence]").count(), 0, "no state dot: the sentence under the name says the state");
   const milestone = facts.locator("[data-task-milestone]");
   // The fixture's milestone has a due date (12-02): the card names it and draws the track; the dated cases with exact days are (c) and (c2) below.
   await milestone.getByText(/定下$/).waitFor(); // the day it was set comes from the stage records, read after the task's own facts
   assert.match(await milestone.innerText(), /首个可用版本[\s\S]*定下[\s\S]*12-02/, "the name alone, then the due date under the track (design drawing WorkE)");
   assert.equal(await milestone.locator('[data-figure="meter"]').getAttribute("class").then(value => /border-dashed/.test(value ?? "")), false, "a due date and a start: a real track");
-  const documents = facts.getByRole("region", { name: "关联文档" });
+  const documents = facts.getByRole("region", { name: "文档", exact: true });
   assert.ok(await documents.locator(".tone-tile").count() >= 3, "each related document has its tile");
 
   // 任务表格中档收起"创建时间"列后 (COLUMN_FLOOR/MEDIUM_HEADERS, TaskTable.tsx) that date is only explicit here, in
@@ -178,8 +178,10 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   const malformedDocument = (route: import("playwright-core").Route) => route.fulfill({ status: 200, json: { items: [], nextCursor: null } });
   await page.route(`**/api/projects/${projectId}/documents/${docs.taskBody.id}`, malformedDocument);
   main = await open(tasks.t1);
-  const contentRow = side(tasks.t1.id).getByRole("group", { name: "主正文" });
-  await contentRow.getByText("文档名称暂不可读").waitFor();
+  const contentRow = side(tasks.t1.id).locator('[data-document-relation="content"]');
+  // The task's own text is named by what it is, so the row stays 任务正文 whether or not its title is read, never 正在读取 forever.
+  await contentRow.getByText("任务正文").waitFor();
+  await page.waitForTimeout(300);
   assert.doesNotMatch(await contentRow.innerText(), /正在读取/);
   await page.unroute(`**/api/projects/${projectId}/documents/${docs.taskBody.id}`, malformedDocument);
 
@@ -284,7 +286,7 @@ test("awaiting delivery stays with the executor and condition notes agree with p
       current: await current.locator("small").allTextContents(),
       hasVisibleMark: await current.locator("span").evaluateAll(nodes => nodes.some(n => parseFloat(getComputedStyle(n).borderLeftWidth) > 0)),
       count: await conditions.locator("[data-condition-count]").allTextContents(),
-      explainsMissingEvidence: (await conditions.innerText()).includes("逐条是否满足没有记录"),
+      explainsMissingEvidence: (await conditions.innerText()).includes("还没有人逐条核过"),
       contradictsList: (await conditions.innerText()).includes("不是逐条列出的清单"),
       boundary: await conditions.locator('[data-condition-record="boundary"]').innerText(),
     }, {

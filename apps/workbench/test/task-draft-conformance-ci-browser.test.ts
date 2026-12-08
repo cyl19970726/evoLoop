@@ -169,7 +169,7 @@ test("the task page: 完成条件/正文/进展与讨论 are 15px/600, the curre
   const facts = page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${tasks.t1.id}"]`);
 
   // The current revision stays one collapsed line until opened (the card it used to be is what opens now).
-  const versionTrigger = facts.getByRole("button", { name: "当前修订，点开看历史" });
+  const versionTrigger = facts.getByRole("button", { name: "历次修改" });
   await versionTrigger.waitFor();
   assert.equal(await versionTrigger.getAttribute("data-state"), "closed", "collapsed by default");
   assert.equal(await facts.getByText("历史修订与决定").count(), 0, "its content is not shown until opened");
@@ -179,7 +179,7 @@ test("the task page: 完成条件/正文/进展与讨论 are 15px/600, the curre
 
   // 关联文档: a document whose task-fixed revision has since moved on warns in the row itself (text + icon, not only
   // the hover title, so it is also part of the row's own accessible name), not merely the row's tooltip.
-  const documents = facts.getByRole("region", { name: "关联文档" });
+  const documents = facts.getByRole("region", { name: "文档", exact: true });
   const ruleRow = documents.locator("li").filter({ hasText: "对账规则" });
   await ruleRow.waitFor();
   assert.match(await ruleRow.innerText(), /有新版/, "visible in the row, not only its hover title");
