@@ -55,8 +55,7 @@ export function returnCount(observations: readonly Pick<ConsumerObservation, "re
 }
 
 /**
- * The first sentence of a record's text (a reason, an evidence line): shared/readerText.reasonSentence, the rule 今天 and the task list read a
- * return's reason by, so the three pages say it the same way.
+ * The first sentence of a record's text in the task detail's compact brief.
  */
 export function firstSentence(text?: string | null): string {
   return reasonSentence(text);
