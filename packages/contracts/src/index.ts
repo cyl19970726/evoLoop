@@ -78,6 +78,8 @@ export const documentOriginSchema = z.strictObject({ taskId: idSchema, runId: id
 // Only the implemented command surface is exported; a missing integration is not a no-op command.
 export const commandSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...common, type: z.literal("project.create"), title }),
+  z.strictObject({ ...common, type: z.literal("project.member.name.set"), memberId: z.string().min(1).max(100),
+    displayName: z.string().trim().min(1).max(120).nullable(), expectedVersion: z.number().int().nonnegative(), reason: z.string().trim().min(1).max(1000) }),
   z.strictObject({ ...common, type: z.literal("document.create"), documentId: idSchema, title, body: z.string().min(1).max(65536), kind: documentKindSchema.nullable().optional(), organizationReview: organizationReviewSchema.optional(), origin: documentOriginSchema.optional() }),
   z.strictObject({ ...common, type: z.literal("document.revise"), documentId: idSchema, expectedVersion: version, body: z.string().min(1).max(65536), reason: text, organizationReview: organizationReviewSchema.optional() }),
   z.strictObject({ ...common, type: z.literal("document.adopt"), documentId: idSchema, expectedVersion: version, revisionId: idSchema, reason: text }),

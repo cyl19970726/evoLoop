@@ -520,6 +520,11 @@ class PgReader implements Reader {
     const x=r.rows[0];return x?{projectId:this.projectId,inboxId:x.inbox_id,loopId:x.loop_id,
       sourceEventId:x.source_event_id,recipientRoleId:x.recipient_role_id,disposition:"waiting",actorId:x.actor_id}:null;
   }
+  async listMemberNames() {
+    const rows = await this.client.query(`SELECT DISTINCT ON (member_id) member_id, display_name, version
+      FROM project_member_name_revision WHERE project_id=$1 ORDER BY member_id, version DESC`, [this.projectId]);
+    return rows.rows.map(row => ({memberId: row.member_id as string, displayName: row.display_name as string | null, version: row.version as number}));
+  }
   async getProject(): Promise<Project | null> {
     const r = await this.client.query("SELECT project_id, title, created_at FROM project WHERE project_id=$1", [this.projectId]);
     return r.rows[0] ? rowProject(r.rows[0]) : null;
@@ -709,6 +714,13 @@ class PgReader implements Reader {
 }
 
 class PgTransaction extends PgReader implements Transaction {
+  async setMemberName(memberId: string, name: string | null, expected: number, actor: string, reason: string, at: string) {
+    const result = await this.client.query(`INSERT INTO project_member_name_revision(project_id,member_id,version,display_name,changed_by,reason,created_at)
+      SELECT $1,$2,$3::integer+1,$4,$5,$6,$7 WHERE $3=COALESCE((SELECT max(version) FROM project_member_name_revision
+      WHERE project_id=$1 AND member_id=$2),0) ON CONFLICT DO NOTHING`, [this.projectId,memberId,expected,name,actor,reason,at]);
+    if (!result.rowCount) throw new DomainError("VERSION_CONFLICT", "Member name was changed; reread the project members");
+  }
+
   insertPreTurnReviewDecision(value:PreTurnReviewDecision){return this.runtime.insertPreTurnReviewDecision(value);}
   async assertCoordinatorLeaseEpoch(nonce:string):Promise<void>{
     const row=await this.client.query<{nonce:string}>(

@@ -119,7 +119,7 @@ function Row({ title, children, ...data }: { title: string; children: ReactNode;
 function Conditions({ projectId, detail }: { projectId: string; detail: TaskDetail }) {
   const acceptance = detail.task.acceptance.trim();
   const items = conditionItems(acceptance);
-  const formatText = useBriefFormatter(projectId, acceptance, detail.proposal?.consumer ? [detail.proposal.consumer] : []);
+  const formatText = useBriefFormatter(projectId, detail.proposal?.consumer ? [detail.proposal.consumer] : []);
   const { delivery, use, count } = latestDeliveryUse(detail.deliveries ?? [], detail.observations ?? []);
   const closed = detail.task.state === "done" || detail.task.state === "cancelled";
   const way = acceptanceWays[detail.proposal?.acceptanceMode ?? ""] ?? "按登记的条件验收";

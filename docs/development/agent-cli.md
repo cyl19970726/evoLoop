@@ -82,6 +82,12 @@ npm run --silent cli -- command schema task.create
 
 创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。
 
+## 登记成员显示名
+
+接入项目时，先登记人或智能体的身份，再由有项目管理权限的成员用 `get /api/projects/PROJECT/members` 读回成员和 `nameVersion`。用 `command schema project.member.name.set` 核对输入，通过 `command run JSON_FILE` 提交 `memberId`、`displayName`、读到的版本（首次为 0）、`reason`、`projectId` 和新的 `operationId`。改名走同一个命令，传 `null` 可清除名字。每次成功写入都会留下操作者、时间、原因和修订版本。
+
+刷新工作台即可读到新名字。未登记的成员显示其职责名和“（未登记名字）”，没有绑定职责时用身份类别。原项目在迁移时一次性登记旧工作台已有的名字。其他项目可独立为同一身份编号取名。
+
 ## 提交与核对
 
 拿到当前版本、真实依据和权限后，用 schema 制作 JSON 文件。通用命令经 `command run JSON_FILE`（旧式 `command JSON_FILE` 兼容）提交；同一 `operationId`、行为者及同一内容可重读原回执，不同内容复用 ID 会被拒绝。修改已有对象时使用刚读到的 `expectedVersion`，遇版本冲突重读并重新判断，不能把旧意图直接改个版本重发。专用操作先看 `request types` 和 `request schema NAME`，再用 `request NAME --project UUID --file JSON_FILE [--id TARGET_UUID] [--receipt LOCAL_UUID]`；目标 ID 和是否另需本地回执 ID 由该类型帮助说明。它只分派已实现的具名 API，不是任意 POST 通道。
