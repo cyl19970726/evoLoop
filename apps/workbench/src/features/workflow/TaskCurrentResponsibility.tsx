@@ -40,5 +40,5 @@ export function TaskCurrentResponsibility({ projectId, leader, reader = leader.r
   projectId: string; leader: LeaderWorkTask; reader?: TaskReaderState | null | undefined; me: string;
 }) {
   const duration = leader.timing?.current.elapsedMs;
-  return <span data-task-responsibility=""><CurrentAction projectId={projectId} leader={leader} reader={reader} me={me} />，{duration == null ? "等待时间未记录" : "已等 " + timingDuration(duration)}</span>;
+  return <span data-task-responsibility="" className="[text-autospace:normal]"><CurrentAction projectId={projectId} leader={leader} reader={reader} me={me} />，{duration == null ? "等待时间未记录" : "已等 " + timingDuration(duration)}</span>;
 }

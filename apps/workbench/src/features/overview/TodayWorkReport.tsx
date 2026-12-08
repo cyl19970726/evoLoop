@@ -1,13 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { Chip, cardSurface, cn } from "@evoloop/ui";
+import { Chip, cardSurface, cn, type Tone } from "@evoloop/ui";
 import { timingDuration } from "../../shared/taskTiming";
 import { href } from "../../shared/ui/shared";
 import { currentFollowUpTask, TaskCurrentResponsibility } from "../workflow";
 import { reviewInitiation, type DailyWork } from "./dailyReport";
 import type { ReportTaskFacts } from "./dailyReportReads";
 import { shortWhen } from "./todayPresentation";
-import { completedInLastDay, firstReportSentence, inLastDay, returnedObservations, stalledSince, todayActor, todayText, type todayMilestone } from "./todayWork";
+import { completedInLastDay, firstReportSentence, inLastDay, originKind, originLabels, returnedObservations, stalledSince, todayActor, todayText, type OriginKind, type todayMilestone } from "./todayWork";
 
 const link = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
 const muted = "text-caption text-muted-foreground";
@@ -37,17 +37,27 @@ function When({ at, today }: { at: string; today: string }) {
   return <time dateTime={at} className="whitespace-nowrap tabular-nums">{shortWhen(at, today)}</time>;
 }
 
-function Source({ projectId, today, facts }: { projectId: string; today: string; facts: ReportTaskFacts | undefined }) {
-  if (facts?.origin) return <>定时 · <a className={link} href={`${href(projectId, "schedules")}?schedule=${encodeURIComponent(facts.origin.scheduleId)}`}>{todayText(facts.origin.scheduleName) || "已登记的日程"}</a> <When at={facts.origin.plannedAtUtc} today={today} /></>;
-  if (facts?.timing) return <>定时任务 · {todayText(facts.timing.futureTemplate.title) || "已登记的定时"} <When at={facts.timing.executeAtUtc} today={today} /></>;
-  if (!facts?.detail) return <>登记来源暂未读回</>;
-  if (facts.origin === undefined || facts.timing === undefined) return <>{firstReportSentence(facts.detail.proposal?.evidence) || "登记依据未读到"}（定时来源待核对）</>;
-  return <>{firstReportSentence(facts.detail.proposal?.evidence) || "登记时没有写来源"}</>;
+const originTones: Readonly<Record<OriginKind | "returned", Tone>> = { schedule: "sky", owner: "violet", session: "teal", returned: "waiting", unread: "idle" };
+
+function OriginChip({ kind }: { kind: OriginKind | "returned" }) {
+  return <Chip tone={originTones[kind]} data-origin-kind={kind} className="mr-1.5 align-baseline">{originLabels[kind]}</Chip>;
+}
+
+function Source({ projectId, actorId, today, facts, returned = false }: { projectId: string; actorId: string; today: string; facts: ReportTaskFacts | undefined; returned?: boolean }) {
+  const kind = originKind(facts, actorId);
+  const chips = <>{returned && <OriginChip kind="returned" />}<OriginChip kind={kind} /></>;
+  if (facts?.origin) return <>{chips}<a className={link} href={`${href(projectId, "schedules")}?schedule=${encodeURIComponent(facts.origin.scheduleId)}`}>{todayText(facts.origin.scheduleName) || "已登记的日程"}</a> · 本次 <When at={facts.origin.plannedAtUtc} today={today} /></>;
+  if (facts?.timing?.executeAtUtc) return <>{chips}{facts.timing.repeat === "daily" ? "每天到点自动生成" : "登记时定了时间"} · 本次 <When at={facts.timing.executeAtUtc} today={today} /></>;
+  if (!facts?.detail) return <>{chips}登记来源暂未读回</>;
+  const author = kind === "session" ? todayActor(facts.author) : null;
+  const unchecked = facts.origin === undefined || facts.timing === undefined;
+  return <>{chips}{firstReportSentence(facts.detail.proposal?.evidence) || (unchecked ? "登记依据未读到" : "登记时没有写来源")}
+    {author && <span data-origin-author="">（{author}登记）</span>}{unchecked && "（定时来源待核对）"}</>;
 }
 
 function returnReason(facts: ReportTaskFacts | undefined, observationId: string | undefined) {
   const record = facts?.detail?.observations?.find(observation => observation.id === observationId && observation.result !== "used");
-  return firstReportSentence(record?.reason || record?.evidence) || "退回原因暂未读回";
+  return firstReportSentence(record?.reason || record?.evidence).replace(/[。.！!？?]+$/u, "") || "退回原因暂未读回";
 }
 
 interface ReportContext { projectId: string; actorId: string; today: string; now: number; facts: Facts }
@@ -88,7 +98,7 @@ export function AdvanceSection({ context, rows, later, complete, pending }: { co
         <div className="flex min-w-0 flex-col gap-1">
           <span className="font-medium"><TaskLink projectId={projectId} item={item} /></span>
           <span className={muted}>里程碑 · {item.stage ? <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(item.stage.stageId)}`}>{todayText(item.stage.shortName) || "名称未登记"}</a> : item.stageOwnership?.state === "none" ? "不属于里程碑" : "未归属里程碑"}</span>
-          <span className={muted}>来源 · <Source projectId={projectId} today={today} facts={facts?.get(item.taskId)} /></span>
+          <span className={muted} data-daily-origin="">来源 · <Source projectId={projectId} actorId={context.actorId} today={today} facts={facts?.get(item.taskId)} returned={item.phase === "rework"} /></span>
         </div>
         <span className="text-text-secondary"><NextWork {...context} work={work} /></span>
       </li>;
@@ -127,6 +137,9 @@ export function LastDaySection({ context, items, open, later, milestones, comple
     return since === null ? [] : [{ work, since }];
   }).sort((a, b) => a.since - b.since);
   const proposed = items.filter(item => inLastDay(item.timing?.createdAt ?? item.dates?.createdAt, now));
+  const kindCounts = new Map<OriginKind, number>();
+  for (const item of proposed) { const kind = originKind(facts?.get(item.taskId), actorId); kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1); }
+  const proposedKinds = (["owner", "schedule", "session", "unread"] as const).flatMap(kind => kindCounts.has(kind) ? [[kind, kindCounts.get(kind)!] as const] : []);
   return <section aria-labelledby="today-last-day" data-today-block="last-day" className={section}>
     <h2 id="today-last-day" className={heading}>昨天到今天 · 过去 24 小时</h2>
     <dl className={cn(cardSurface, "m-0 divide-y divide-border px-3.5 compact:px-4")}>
@@ -144,8 +157,13 @@ export function LastDaySection({ context, items, open, later, milestones, comple
         ...overdue.map(({ stage }) => <p className="m-0" key={stage.id}><a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.id)}`}>{todayText(stage.shortName) || "里程碑名称未登记"}</a> · 已过期，等回看</p>),
       ]}</HistoryRow>
       <HistoryRow label="新提出" kind="proposed" complete={complete}>{proposed.length ? [
-        <p key="count" className="m-0 font-medium">新登记 {proposed.length} 项任务</p>,
-        ...proposed.map(item => <p className="m-0" key={item.taskId}><TaskLink projectId={projectId} item={item} /> · <Source projectId={projectId} today={today} facts={facts?.get(item.taskId)} /></p>),
+        <p key="count" className="m-0 font-medium" data-proposed-count="">新登记 {proposed.length} 项任务{proposedKinds.length > 0 && <>：{proposedKinds.map(([kind, count], index) =>
+          <span key={kind} data-proposed-kind={kind}>{index > 0 && "、"}{originLabels[kind]} {count} 项</span>)}</>}</p>,
+        <details key="list" data-proposed-list="" className="min-w-0 text-text-secondary">
+          <summary className="cursor-pointer py-0.5">逐项看是怎么来的</summary>
+          <ul className="m-0 list-none space-y-1.5 pl-0 pt-1">{proposed.map(item => <li key={item.taskId} data-proposed-task={item.taskId}>
+            <TaskLink projectId={projectId} item={item} /> · <Source projectId={projectId} actorId={actorId} today={today} facts={facts?.get(item.taskId)} /></li>)}</ul>
+        </details>,
       ] : []}</HistoryRow>
     </dl>
   </section>;

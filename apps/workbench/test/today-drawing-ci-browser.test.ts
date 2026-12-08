@@ -225,6 +225,10 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.match(await last.locator("[data-history=returned]").innerText(), /退回 1 次，最近一次：原报告缺少实测计数/);
     assert.match(await last.locator("[data-history=stalled]").innerText(), /等候分派达两天[\s\S]*功能开发安排人接手/);
     assert.match(await last.locator("[data-history=proposed]").innerText(), /新登记/);
+    assert.match(await last.locator("[data-proposed-count]").innerText(), /新登记 \d+ 项任务：.*(?:你提的|定时到点|会话发现) \d+ 项/);
+    assert.equal(await last.locator("[data-proposed-list]").getAttribute("open"), null);
+    assert.equal(await advance.locator(`[data-daily-task="${returned.taskId}"] [data-origin-kind=returned]`).count(), 1);
+    assert.equal(await advance.locator(`[data-daily-task="${scheduled.taskId}"] [data-origin-kind=schedule]`).count(), 1);
     assert.doesNotMatch(await report.innerText(), /stage_overdue|overdue_awaiting_review|[0-9a-f]{8}-[0-9a-f]{4}-|结果是否有效|检查方法|gpt-|dev-impl|dev-check|requirements|到时再看|后续负责|轮到 未登记/);
     assert.equal(await report.locator("textarea, form").count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);

@@ -88,6 +88,8 @@ export type ReportTaskFacts = {
   detail: TaskDetail | undefined;
   origin: TaskScheduleOrigin | null | undefined;
   timing: TaskTimingView | null | undefined;
+  /** Who registered the first revision; read only when no schedule produced the Task. */
+  author?: string | null | undefined;
 };
 
 /** Read only the individual records that can appear on the report, with bounded concurrency. */
@@ -105,7 +107,9 @@ export async function readReportTaskFacts(projectId: string, items: readonly Lea
       ]);
       const detail = task?.task.projectId === projectId && leaderProjectionMatchesTask(item, task.task) ? task : undefined;
       const origin = schedule && (!schedule.scheduleId || !Number.isFinite(Date.parse(schedule.plannedAtUtc))) ? undefined : schedule;
-      facts.set(id, { detail, origin, timing: time });
+      const first = detail && !origin && !time?.executeAtUtc ? detail.revision.version === 1 ? detail.revision
+        : (await client.taskRevisions(projectId, id).catch(() => [])).find(row => row.revision.version === 1 && row.revision.taskId === id)?.revision : null;
+      facts.set(id, { detail, origin, timing: time, author: first?.actorId });
     }));
   }
   signal.throwIfAborted();

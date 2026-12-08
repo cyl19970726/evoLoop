@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { DailyWork } from "../src/features/overview/dailyReport.ts";
-import { completedInLastDay, firstReportSentence, inLastDay, returnedObservations, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
+import type { ReportTaskFacts } from "../src/features/overview/dailyReportReads.ts";
+import { completedInLastDay, firstReportSentence, inLastDay, originKind, returnedObservations, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
 
 const now = Date.parse("2026-12-08T00:01:00+08:00");
 const hour = 3_600_000;
@@ -53,4 +54,15 @@ test("a task must lack actual progress for more than twelve hours to be marked s
   assert.equal(stalledSince(item, now), Date.parse(startedAt));
   assert.equal(stalledSince({ ...item, timing: { ...item.timing,
     executionActivity: { ...item.timing.executionActivity!, runId: "current" } } }, now), null);
+});
+
+test("a task's origin is a schedule, the reader's own request, or what a session found", () => {
+  const facts = (evidence: string, more: Partial<ReportTaskFacts> = {}) =>
+    ({ detail: { proposal: { evidence } }, origin: null, timing: null, ...more }) as unknown as ReportTaskFacts;
+  assert.equal(originKind(undefined, "owner"), "unread");
+  assert.equal(originKind(facts("使用者 12-08 要求当晚改掉。"), "owner"), "owner");
+  assert.equal(originKind(facts("值守时发布失败。", { author: "owner" }), "owner"), "owner");
+  assert.equal(originKind(facts("requirements 值守时发布失败，使用者授权登记。", { author: "requirements" }), "owner"), "session");
+  assert.equal(originKind(facts("使用者要求每天复盘。", { origin: { scheduleId: "s" } } as Partial<ReportTaskFacts>), "owner"), "schedule");
+  assert.equal(originKind(facts("", { timing: { executeAtUtc: iso(now) } } as Partial<ReportTaskFacts>), "owner"), "schedule");
 });
