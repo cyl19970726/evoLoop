@@ -1,5 +1,5 @@
 import type { Task, TaskKind } from "@evoloop/contracts";
-import type { LeaderWorkChange, LeaderWorkTask, LeaderWorkTimingStage } from "@evoloop/contracts/work-index";
+import type { LeaderWorkChange, LeaderWorkTask, LeaderWorkTimingInterval, LeaderWorkTimingStage } from "@evoloop/contracts/work-index";
 import { dayKeyOf, shortWhen } from "../../shared/dayTime";
 import { leaderPhaseLabel } from "../../shared/leaderWorkLoad";
 
@@ -92,48 +92,52 @@ export function latestProgressPresentation(item: LeaderWorkTask | null | undefin
 
 const changeTime = (value: string, now: number) => Number.isNaN(Date.parse(value)) ? "" : shortWhen(value, dayKeyOf(new Date(now)));
 
-/** The step that put a task where it is now, by the stage it is in (the stage's start is when that happened). */
-const stageChangeWord: Partial<Record<LeaderWorkTimingStage, string>> = {
-  unassigned: "登记", awaiting_ack: "分派", awaiting_run: "接手", run_reserved: "接手", running: "接手",
-  awaiting_submission: "接手", awaiting_delivery: "接手", awaiting_acceptance: "交付", awaiting_publication: "验收通过",
-  rework: "验收退回", blocked: "受阻", closed: "关闭", cancelled: "关闭",
+type ChangeWord = "登记" | "分派" | "交付" | "验收通过" | "验收退回" | "关闭";
+
+// When an older projection supplies a stage but no source, only stages with an unambiguous event name qualify.
+const stageChangeWord: Partial<Record<LeaderWorkTimingStage, ChangeWord>> = {
+  unassigned: "登记", awaiting_ack: "分派", awaiting_acceptance: "交付", closed: "关闭", cancelled: "关闭",
 };
 
-/** A recorded event said in one word, when the stage cannot say it. */
-function eventWord(item: LeaderWorkTask, progress: NonNullable<LeaderWorkTask["latestProgress"]>): string {
-  const observed = item.delivery?.observationResult;
-  return ({
-    task: item.version > 1 ? "改了任务" : "登记",
-    document: "文档",
-    assignment: progress.eventName === "承接已接受" ? "接手" : progress.eventName === "承接已释放" ? "放回" : "分派",
-    delivery: "交付",
-    submission: "交付",
-    observation: observed === "used" ? "验收通过" : observed === "failed" || observed === "notUsed" ? "验收退回" : "验收",
-    closure: item.taskState === "cancelled" ? "取消" : "关闭",
-    run: "执行",
-    impact: "依据变了",
-    queue: "排队",
-    plan: "排期",
-    dependency: "前置任务",
-    review: "核对",
-  } satisfies Record<LeaderWorkChange["entityKind"], string>)[progress.entityKind] ?? "更新";
+function intervalWord({ stage, source }: LeaderWorkTimingInterval): ChangeWord | undefined {
+  if (!source) return stageChangeWord[stage];
+  switch (source.kind) {
+    case "assignment": return stage === "awaiting_ack" ? "分派" : undefined;
+    case "delivery": return "交付";
+    case "observation": return stage === "rework" ? "验收退回" : stage === "awaiting_acceptance" ? "验收通过" : undefined;
+    case "closure": return "关闭";
+    default: return stage === "cancelled" ? "关闭" : undefined;
+  }
 }
 
-/**
- * 最近一次变化 on the task list: when, and in one word what moved the task to where it is now (登记、分派、接手、交付、
- * 验收通过、验收退回、关闭), the time said as 今天 says it (今天 04:28, 昨天 23:10, 12-06 09:30). Read from the current stage and its start; a stage that does not say it falls back to the
- * latest recorded event.
- */
+function eventWord(item: LeaderWorkTask, progress: NonNullable<LeaderWorkTask["latestProgress"]>): ChangeWord | undefined {
+  switch (progress.entityKind) {
+    case "task": return item.version === 1 ? "登记" : undefined;
+    case "assignment": return progress.eventName === "承接已分派" ? "分派" : undefined;
+    case "delivery": return "交付";
+    case "observation": {
+      if (progress.entityId === item.timing?.current.source?.id || progress.entityId === item.timing?.latestEffectiveProgress?.sourceId) {
+        const observed = item.delivery?.observationResult;
+        return observed === "used" ? "验收通过" : observed === "failed" || observed === "notUsed" ? "验收退回" : undefined;
+      }
+      return undefined;
+    }
+    case "closure": return "关闭";
+  }
+}
+
+/** The most recent of the six changes the list calls out. A submission or a Run ending does not establish a new delivery or review. */
 export function latestChangePresentation(item: LeaderWorkTask | null | undefined, now = Date.now()): { time: string; fullTime: string; word: string } {
   if (!item) return { time: "", fullTime: "", word: "尚未读回" };
-  const current = item.timing?.current;
-  const word = current && stageChangeWord[current.stage];
-  // Waiting to run is not yet taken: until the agent confirms, the step was the assignment.
-  // Back to rework after a run ended without a delivery is not a new rejection: the step was the run ending.
-  const said = word === "接手" && item.assignment?.state !== "accepted" ? "分派"
-    : current?.stage === "rework" && current.source && !["observation", "delivery"].includes(current.source.kind) ? "执行结束" : word;
-  if (current?.startedAt && said) return { time: changeTime(current.startedAt, now), fullTime: current.startedAt, word: said };
-  const progress = item.latestProgress;
-  if (!progress) return { time: "", fullTime: "", word: "未记录" };
-  return { time: changeTime(progress.changedAt, now), fullTime: progress.changedAt, word: eventWord(item, progress) };
+  const timing = item.timing;
+  const intervals = timing ? [...(timing.rounds ?? []).flatMap(round => round.intervals), timing.current] : [];
+  const recorded: { at: string; word: ChangeWord }[] = [];
+  const add = (at: string | null | undefined, word: ChangeWord | undefined) => {
+    if (at && word && Number.isFinite(Date.parse(at))) recorded.push({ at, word });
+  };
+  add(timing?.createdAt ?? item.dates?.createdAt, "登记");
+  for (const interval of intervals) add(interval.startedAt, intervalWord(interval));
+  if (item.latestProgress) add(item.latestProgress.changedAt, eventWord(item, item.latestProgress));
+  const last = recorded.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  return last ? { time: changeTime(last.at, now), fullTime: last.at, word: last.word } : { time: "", fullTime: "", word: "未记录" };
 }

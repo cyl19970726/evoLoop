@@ -139,6 +139,17 @@ test("the task header offers its fixed question before opening the form for the 
     assert.equal(await now.getByText("最新验收：还没有验收结论").count(), 0);
     assert.equal(new URL(await now.getByRole("link", { name: "核对固定跟进依据" }).getAttribute("href") ?? "", page.url()).searchParams.get("revision"), laterRevision);
     assert.ok((await page.locator("[data-task-responsible]").getByRole("link", { name: "打开后续任务" }).getAttribute("href"))?.endsWith(nextTask));
+    const detailSentence = await page.locator("[data-task-brief] [data-task-responsibility]").textContent();
+    await page.route(index, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, total: body.total + 1, items: [projection(opinionTask), ...body.items] } });
+    });
+    await open(fixture.base + "/p/" + projectId + "/work");
+    const listSentence = listRow.locator("[data-task-responsibility]");
+    await listSentence.getByRole("link", { name: "打开后续任务" }).waitFor();
+    assert.equal(await listSentence.textContent(), detailSentence);
+    await page.unroute(index);
     followUpRevision = laterRevision;
     await open(path);
     await openOpinion.waitFor();

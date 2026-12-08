@@ -3,6 +3,6 @@
 import { Chip } from "@evoloop/ui";
 import { originLabels, originTones, type OriginKind } from "../taskSource";
 
-export function OriginChip({ kind, className }: { kind: OriginKind | "returned"; className?: string | undefined }) {
-  return <Chip tone={originTones[kind]} data-origin-kind={kind} className={className}>{originLabels[kind]}</Chip>;
+export function OriginChip({ kind, className, label }: { kind: OriginKind | "returned"; className?: string | undefined; label?: string | undefined }) {
+  return <Chip tone={originTones[kind]} data-origin-kind={kind} className={className}>{label || originLabels[kind]}</Chip>;
 }
