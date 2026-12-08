@@ -28,8 +28,6 @@ import { PageBoundary } from "./PageBoundary";
 import { lazyChunk } from "./chunkLoad";
 import { PageActive } from "../shared/ui/pageActive";
 import { AuthGate } from "./entry/AuthGate";
-import { useInboxCount } from "../features/workflow/inboxReads";
-import { shellInboxCount } from "../features/workflow/inboxModel";
 import { shortAddress } from "../features/jump/jumpAddress";
 
 // Each page is its own chunk: the first load carries login, the shell and shared code only.
@@ -230,7 +228,6 @@ export function App() {
   const knowledgeConfigured = useKnowledgeConfigured(projectId ?? "", projectReady);
   const presentSections = useMemo(() => knowledgeConfigured ? new Set([...presentShared, "knowledge" as const]) : presentShared, [presentShared, knowledgeConfigured]);
   // 待我处理 counts 验收安排, 依据变化 and 等我使用的交付 under the page's own keys; an unknown part is never counted as 0.
-  const inbox = useInboxCount(projectId ?? "", session ? scopedPrincipal(session.principal, projectId) : undefined, projectReady);
   const projectError = projectRead.error ? errorText(projectRead.error) : "";
   const shownProject = useRef<string | null>(null);
   useEffect(() => {
@@ -317,10 +314,9 @@ export function App() {
     ...hubOfflineNotice((projectRead.data as { machine?: { name: string; online: boolean; state: string } | null } | undefined)?.machine) ? [hubOfflineNotice((projectRead.data as { machine?: { name: string; online: boolean; state: string } | null }).machine)!] : [],
     ...projectError ? [{ key: "project", tone: "error" as const, text: `项目暂不可读取：${projectError}`, button: { label: "重试读取项目", onClick: context.onChanged } }] : [],
     ...drain ? [{ key: drain.key, tone: drain.tone, text: drain.text, ...(drain.detail ? { detail: drain.detail } : {}) }] : [],
-    ...route.section !== "overview" && inbox.state === "unknown" ? [{ key: "inbox", tone: "waiting" as const, text: inbox.text, link: { href: `${href(projectId, "overview")}#waiting`, label: "去今天核对" } }] : [],
   ];
-  return <>{confirmHost}<Suspense fallback={<p className={opening} role="status">正在打开工作台…</p>}><AppShell members={members} route={route} projectId={projectId} projectTitle={projectTitle} actor={principal.actorId} permissions={principal.permissions}
-    receiptCount={projectReceipts.length} inboxCount={shellInboxCount(inbox)} token={token} logout={logout} notices={notices} providerHolds={holdsRead.data} presentSections={presentSections}>
+  return <>{confirmHost}<Suspense fallback={<p className={opening} role="status">正在打开工作台…</p>}><AppShell members={members} route={route} projectId={projectId} projectTitle={projectTitle} principal={principal}
+    receiptCount={projectReceipts.length} token={token} logout={logout} notices={notices} providerHolds={holdsRead.data} presentSections={presentSections}>
     <WorkspacePages key={`${principal.actorId}:${projectId}`} route={route} context={context} refresh={refresh} operations={operationItems} />
   </AppShell></Suspense></>;
 }
