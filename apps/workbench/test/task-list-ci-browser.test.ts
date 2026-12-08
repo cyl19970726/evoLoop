@@ -29,8 +29,11 @@ test("the task list: rail rows on a task page, scope switch, milestone filter, t
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
     if (setup.work) await page.route(`${api}/work-management/index*`, async route => {
       const cursor = new URL(route.request().url()).searchParams.get("cursor");
-      const response = await route.fetch(); const value = setup.work!(await response.json(), cursor);
-      if (value === null) await route.fulfill({ status: 409, json: { code: "UNREADABLE", message: "读不到" } }); else await route.fulfill({ response, json: value });
+      // A request still in flight when the page closes has its response disposed; that is not a failure of the page.
+      try {
+        const response = await route.fetch(); const value = setup.work!(await response.json(), cursor);
+        if (value === null) await route.fulfill({ status: 409, json: { code: "UNREADABLE", message: "读不到" } }); else await route.fulfill({ response, json: value });
+      } catch (error) { if (!page.isClosed() && !/disposed|has been closed/.test(String(error))) throw error; }
     });
     await page.goto(`${fx.base}/p/${projectId}/${path}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
