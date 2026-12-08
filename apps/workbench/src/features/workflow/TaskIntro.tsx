@@ -7,7 +7,6 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { cn, toneColor } from "@evoloop/ui";
 import { pageSubheading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
-import { returnReasonSentence } from "../../shared/readerText";
 import { RoleName, SessionName } from "../../shared/ui/RecordName";
 import { BriefText, TaskActor, useBriefFormatter } from "./TaskActor";
 import { TaskSource, observationHref, whyParagraph } from "./TaskBrief";
@@ -15,7 +14,7 @@ import { useRevisions } from "./TaskHistoryTab";
 import { useAssignmentHistory } from "./TaskRuntimeTab";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
 import { latestDeliveryUse } from "./taskPagePresentation";
-import { boundarySentence, conditionItems, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
+import { boundarySentence, conditionItems, firstSentence, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
   type RelayMark } from "./taskReadingPresentation";
 
 const uuid = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
@@ -126,7 +125,7 @@ function Conditions({ projectId, detail }: { projectId: string; detail: TaskDeta
   const way = acceptanceWays[detail.proposal?.acceptanceMode ?? ""] ?? "按登记的条件验收";
   const boundary = boundarySentence(completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion));
   const read = use ? observationHref(projectId, detail.task.id, use) : null;
-  const reason = use ? returnReasonSentence(use.reason.trim() || use.evidence) : "";
+  const reason = use ? firstSentence(use.reason.trim() || use.evidence, "return") : "";
   const verdict = !delivery ? "还没有交付，也还没有验收。"
     : !use ? closed ? `第 ${count} 次交付没有验收记录。` : `第 ${count} 次交付在等验收。`
       : use.result === "used" ? <>上次验收通过（<TaskActor projectId={projectId} actor={use.observer} fallback="验收者" /> {shortTime(use.createdAt)}）。</>

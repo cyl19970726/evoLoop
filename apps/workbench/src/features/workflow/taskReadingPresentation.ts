@@ -3,7 +3,7 @@
 import type { LeaderWorkPhase } from "@evoloop/contracts/work-index";
 import type { ConsumerObservation, TaskState } from "@evoloop/contracts";
 import { dayKeyOf, shortWhen } from "../../shared/dayTime";
-import { reasonSentence } from "../../shared/readerText";
+import { reasonSentence, returnReasonSentence } from "../../shared/readerText";
 
 export const relaySteps = ["提出", "安排", "执行", "验收", "关闭后"] as const;
 export type RelayStep = typeof relaySteps[number];
@@ -84,8 +84,8 @@ export function conditionItems(text: string): string[] | null {
  * The first sentence of a record's text (a reason, an evidence line): shared/readerText.reasonSentence, the rule 今天 and the task list read a
  * return's reason by, so the three pages say it the same way.
  */
-export function firstSentence(text?: string | null): string {
-  return reasonSentence(text);
+export function firstSentence(text?: string | null, kind?: "return"): string {
+  return kind === "return" ? returnReasonSentence(text) : reasonSentence(text);
 }
 
 /** The part of a goal that names it: its text up to the first colon, semicolon or full stop. The whole goal stays one link away. */
