@@ -67,7 +67,8 @@ test("long Run activity and expanded source stay inside the Session page at mobi
     if (url.pathname === "/__fixture/allow-trace") { denyTrace = false; res.end("ok"); return; }
     if (url.pathname === "/__fixture/idle") { idle = true; res.end("ok"); return; }
     if (url.pathname === "/__fixture/long-trace") { traceMode = "long"; res.end("ok"); return; }
-    if (url.pathname === "/__fixture/complete-trace") { traceMode = "complete"; runCompleted = true; res.end("ok"); return; }
+    if (url.pathname === "/__fixture/complete-trace") { traceMode = "complete"; res.end("ok"); return; }
+    if (url.pathname === "/__fixture/complete-run") { runCompleted = true; res.end("ok"); return; }
     if (url.pathname === "/__fixture/fresh-trace") { traceMode = "fresh"; res.end("ok"); return; }
     if (url.pathname === "/__fixture/include-message") { includeMessage = true; res.end("ok"); return; }
     if (url.pathname === "/__fixture/include-question") { includeQuestion = true; res.end("ok"); return; }
@@ -351,6 +352,10 @@ test("long Run activity and expanded source stay inside the Session page at mobi
   await fetch(`${base}/__fixture/complete-trace`);
   await idleItem.getByRole("button", { name: "重读执行轨迹" }).click();
   await idleItem.getByText("当前已读完整").waitFor();
+  // Load the complete trace against the old source before publishing the new revision.
+  // Otherwise a background Session read can see the new revision before this trace is read.
+  assert.equal(await idleItem.locator(".session-trace-stale").count(), 0);
+  await fetch(`${base}/__fixture/complete-run`);
   await reread();
   await openPanel();
   await idleItem.getByText("历史记录：已结束").waitFor();
