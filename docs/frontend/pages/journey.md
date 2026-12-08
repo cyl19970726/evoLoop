@@ -17,7 +17,7 @@
 | 用语 | 界面叫“里程碑”，文档与代码叫阶段（Stage），是同一个对象（DEC-054）；命令名（`stage.propose` 等）和接口字段不变；任务与里程碑的归属照旧，只是不画成层级；任务的“对账阶段”“阶段时间”是另一回事 |
 | 左栏（对象列表） | 目标，下面缩进列出它的里程碑，每个里程碑两行：第一行只有名称（名称过长才截断；旧里程碑取正文第一行，去掉“名称：”），第二行是到期日、所属任务数和状态，到期日始终完整显示；所属目标没读到的里程碑单列 |
 | 中间（最宽 1120px，居中） | 按画布 Journey.dc.html：页头 → 目标卡片（路径、计数、还差什么）→ 打开的里程碑 → 其余里程碑 → 其他目标的虚线卡片（建立目标收在里面） |
-| 右栏（可收起） | 读取范围（目标、里程碑、任务各读了多少、读于何时）、所选里程碑的状态与任务进展计数、目标的使用者与承接、不属于里程碑的任务数、完整标识 |
+| 右栏 | 没有。这一页不给右栏内容，外壳不画右栏（画布“目标与里程碑”板）；不属于里程碑的任务数在里程碑表下面两行，各项的读取范围在页首一行 |
 
 页头右侧的“重新读取”“新建任务”是次要按钮；“新建任务”打开 `?action=propose`，中间换成[新建任务](tasks.md#新建任务)，所属里程碑默认是正在看的推进中里程碑。窄于 1100px 时右栏用“里程碑信息”打开。
 
@@ -41,9 +41,9 @@
 
 由 `npm run docs:screenshots` 用合成夹具生成，怎样重新生成见[页面截图](../architecture.md#页面截图)。
 
-![目标与里程碑，1440：右栏内嵌](../../assets/frontend-pages/journey-1440.png)
+![目标与里程碑，1440](../../assets/frontend-pages/journey-1440.png)
 
-![目标与里程碑，1024：默认收起右栏](../../assets/frontend-pages/journey-1024.png)
+![目标与里程碑，1024](../../assets/frontend-pages/journey-1024.png)
 
 ![目标与里程碑，390](../../assets/frontend-pages/journey-390.png)
 
@@ -53,7 +53,7 @@
 
 | 部分 | 主要源码 | 相关测试 |
 | --- | --- | --- |
-| 页面、左栏、右栏 | `features/workflow/JourneyPage.tsx`（读入页首的返回入口）；任务的下一步与下一责任在 `apps/workbench/src/shared/workPresentation.ts`，名称在 `apps/workbench/src/shared/ui/RecordName.tsx` | `journey-browser.test.ts`、`decision-return-browser.test.ts` |
+| 页面、左栏 | `features/workflow/JourneyPage.tsx`（读入页首的返回入口）；任务的下一步与下一责任在 `apps/workbench/src/shared/workPresentation.ts`，名称在 `apps/workbench/src/shared/ui/RecordName.tsx` | `journey-browser.test.ts`、`decision-return-browser.test.ts` |
 | 里程碑状态、下一步、任务归属、回看先后 | `features/workflow/journeyPresentation.ts` | `journey-presentation.test.ts` |
 | 目标卡片、里程碑路径、还差什么的卡片 | `features/workflow/JourneyGoal.tsx`、`JourneyGoalGaps.tsx`、`journeyPresentation.ts`；路径图是 `packages/ui/src/components/progress.tsx` 的 Waypoints | `journey-presentation.test.ts`、`packages/ui/test/graphics.test.ts`、`stages-ci-browser.test.ts` |
 | 打开的里程碑、其余里程碑、未归属区 | `features/workflow/JourneyMilestones.tsx`、`journeyParts.tsx`；行的数据 `features/stages/journeyMilestones.ts` | `stages-presentation.test.ts`、`stages-ci-browser.test.ts`、`stage-closeout-ci-browser.test.ts` |

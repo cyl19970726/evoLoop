@@ -1,24 +1,10 @@
 import * as React from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { Button, Icon, cn } from "@evoloop/ui";
-import type { Task, TaskDetail } from "@evoloop/contracts";
-import type { RoleRecord } from "@evoloop/contracts/roles";
-import type { ResidentQueue } from "@evoloop/contracts/queues";
-import { api, errorText, request, type TaskTimingView } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { currentPath, onBeforeNavigate } from "../../shared/navigation";
-import { queueClient } from "../../shared/queueClient";
-import { href } from "../../shared/ui/shared";
-import { ContextPanelContent } from "../../shared/ui/ContextPanel";
-import { isRoleOwnerId, readOwnerRole } from "../../shared/ownerRole";
-import { nameText } from "../../shared/workPresentation";
-import { roleStateText, roleTakesWork } from "../../shared/rolePresentation";
-import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
-import { SessionName } from "../../shared/ui/RecordName";
-import { holdText, scheduledEmptyText, timingWaitText } from "./overviewPresentation";
-import { scanProjectTasks, selectSummary, taskMatchesQueue, type SummaryItem } from "./summary";
-import { formatScheduled, inboxKeys, nextTimingLabel, repeatLabel } from "../workflow";
+import { inboxKeys } from "../workflow";
 
 import { ProjectContext } from "./ProjectContext";
 import { LatestReviewLink } from "./OverviewTop";
@@ -32,163 +18,30 @@ const rereadScopes = new Set<unknown>(["today", "overview", "journey", inboxKeys
 
 const BriefReader = React.lazy(() => import("./BriefReader"));
 
-interface Snapshot {
-  scope: string;
-  queues: ResidentQueue[];
-  scheduled: { task: Task; timing: TaskTimingView }[];
-  timingReadFailed: number;
-  timingScanLimited: boolean;
-  tasks: Record<string, Task>;
-  roles: Record<string, RoleRecord>;
-  failedNames: number;
-  observedAt: string;
-}
-// A name that the summary read could not get back; the identifier stays in the item's source layer.
-const unreadRole = nameText("职责", { state: "failed" });
-const unreadTask = nameText("任务", { state: "failed" });
-
-async function readSnapshot(token: string, projectId: string, scope: string, signal: AbortSignal): Promise<Snapshot> {
-  const [queues, scan] = await Promise.all([
-    queueClient(token, projectId).list(),
-    scanProjectTasks(projectId, cursor => api(token).tasks(projectId, cursor), signal),
-  ]);
-  if (signal.aborted) throw new Error("读取已取消");
-  if (queues.some(queue => queue.projectId !== projectId || queue.entries.some(entry => entry.projectId !== projectId || entry.queueId !== queue.id)))
-    throw new Error("队列响应与当前项目不符");
-  const selection = selectSummary(queues);
-  const entries = [...selection.current, ...selection.next, ...selection.held];
-  const timingCandidates = scan.items.filter(task => task.state === "todo" || task.state === "in_progress");
-  const timingScanLimited = scan.truncated || timingCandidates.length > 60;
-  const scheduled: { task: Task; timing: TaskTimingView }[] = [];
-  let timingReadFailed = 0, timingCursor = 0;
-  async function readTiming() {
-    while (!signal.aborted && timingCursor < Math.min(60, timingCandidates.length)) {
-      const task = timingCandidates[timingCursor++]!;
-      try {
-        const timing = await api(token).taskTiming(projectId, task.id);
-        if (timing) scheduled.push({ task, timing });
-      } catch { if (!signal.aborted) timingReadFailed++; }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(4, timingCandidates.length) }, () => readTiming()));
-  if (signal.aborted) throw new Error("读取已取消");
-  scheduled.sort((a, b) => Date.parse(a.timing.executeAtUtc) - Date.parse(b.timing.executeAtUtc));
-  const tasks: Record<string, Task> = Object.fromEntries(scan.items.map(task => [task.id, task]));
-  const taskIds = [...new Set(entries.map(item => item.entry.taskId))].filter(id => !tasks[id]);
-  const roleIds = [...new Set(entries.map(item => item.entry.roleId))].filter(isRoleOwnerId);
-  const base = `/api/projects/${encodeURIComponent(projectId)}`;
-  const work = [
-    ...taskIds.map(id => ({ kind: "task" as const, id })),
-    ...roleIds.map(id => ({ kind: "role" as const, id })),
-  ];
-  const roles: Record<string, RoleRecord> = {};
-  let cursor = 0, failedNames = 0;
-  async function worker() {
-    while (!signal.aborted && cursor < work.length) {
-      const item = work[cursor++]!;
-      try {
-        if (item.kind === "task") {
-          const result = await request<TaskDetail>(token, `${base}/tasks/${encodeURIComponent(item.id)}`, 15000, { signal });
-          if (result.task.projectId !== projectId || result.task.id !== item.id) throw new Error("任务响应不匹配");
-          tasks[item.id] = result.task;
-        } else {
-          roles[item.id] = await readOwnerRole(token, projectId, item.id, signal);
-        }
-      } catch { if (!signal.aborted) failedNames++; }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(4, work.length) }, () => worker()));
-  if (signal.aborted) throw new Error("读取已取消");
-  return { scope, queues, scheduled, timingReadFailed, timingScanLimited, tasks, roles, failedNames, observedAt: new Date().toISOString() };
-}
-
-const muted = "text-caption text-muted-foreground";
-const link = "text-foreground hover:underline";
-
-function QueueItem({ item, snapshot, projectId, kind }: { item: SummaryItem; snapshot: Snapshot; projectId: string; kind: "current" | "next" | "held" }) {
-  const { entry, queue } = item;
-  const task = snapshot.tasks[entry.taskId];
-  const validTask = taskMatchesQueue(task, entry);
-  const taskName = task?.title?.trim() || unreadTask;
-  const role = snapshot.roles[entry.roleId];
-  const roleName = role?.proposal.title || unreadRole;
-  const taskLink = href(projectId, "task", entry.taskId);
-  const sessionKey = `owned:${entry.sessionId}`;
-  const sessionLink = `${href(projectId, "sessions")}?session=${encodeURIComponent(sessionKey)}`;
-  const note = "rounded-md bg-warning-soft px-2 py-1 text-caption text-text-secondary";
-  return <li className="flex flex-col gap-1 border-t border-border py-2.5 first:border-t-0">
-    <a href={taskLink} className={cn("text-small font-medium", link)}>{taskName}</a>
-    <span className={muted}><a href={href(projectId, "roles")} className="hover:underline">{roleName}</a> · <a href={sessionLink} className="hover:underline"><SessionName projectId={projectId} sessionKey={sessionKey} /></a></span>
-    <span className={muted}>{kind === "current" ? "队列已领取／占用；实际执行状态请进原任务核对" : kind === "next" ? "下一顺位；启动仍须通过依赖、授权和智能体校验" : holdText(entry.holdCode)}</span>
-    {!validTask && <span role="status" className={note}>任务负责人、状态或固定修订未核对一致；请以<a href={taskLink} className="underline">原任务</a>为准。</span>}
-    {role && !roleTakesWork(role.state) && <span role="status" className={note}>承接职责当前为{roleStateText(role.state)}，不能按正常承接理解；请核对<a href={href(projectId, "roles")} className="underline">分工记录</a>。</span>}
-    {kind === "held" && entry.holdCode === "awaiting_acceptance" && <span className={muted}>待指定的消费者使用与验收；领取不代表验收完成。<a href={`${taskLink}?tab=runtime`} className="underline">核对原任务协作与交付</a></span>}
-    {queue.adoptedVersion !== queue.version && <span className={muted}>队列 v{queue.version} 尚未采纳当前顺序。</span>}
-    <FullIdentifiers rows={[
-      { label: "任务", value: entry.taskId }, { label: "职责", value: entry.roleId }, { label: "智能体", value: entry.sessionId },
-      { label: "指定消费者", value: entry.consumerId },
-      ...kind === "held" ? [{ label: "暂停原因原文", value: entry.holdReason, text: true }] : [],
-    ]} />
-  </li>;
-}
-
-function PanelSection({ title, children }: { title: string; children: React.ReactNode }) {
-  return <section aria-label={title} className="flex flex-col gap-2 border-t border-border pt-4 first:border-t-0 first:pt-0">
-    <h2 className="text-figure font-semibold text-foreground">{title}</h2>
-    {children}
-  </section>;
-}
-
 /**
  * 今天 (`/overview`): the current daily report. `?brief=<文档>` opens a saved brief without losing the reading position.
- * 重新读取 rereads everything the page shows and nothing else: the page's own two reads, the list 等你处理的, the briefs, the latest review and the
- * milestones (`rereadScopes`, which also light the button), and the 调度动态, the runtime holds, the names in the rows and 团队现在; pages kept behind
- * this one do not read again for it.
+ * 重新读取 rereads everything the page shows and nothing else: the list 等你处理的, the briefs, the latest review and the milestones (`rereadScopes`,
+ * which also light the button), and the 调度动态, the runtime holds, the names in the rows and 团队现在; pages kept behind this one do not read again
+ * for it. The page gives the right column nothing, so the frame draws none (canvas board 外壳 · 今天页): 定时任务 are on 日程, the queues on 运行与接入.
  */
-export function ProjectSummary({ context, receipts, refresh, active, flowGlance }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; flowGlance?: React.ReactNode }) {
-  const { token, projectId } = context;
+export function ProjectSummary({ context, receipts, active, flowGlance }: { context: MutationContext; receipts: readonly ReceiptFacts[]; refresh: number; active: boolean; flowGlance?: React.ReactNode }) {
+  const { projectId } = context;
   const brief = useBriefParam();
   const todayKey = useTodayKey();
-  const scope = `${projectId}:${token}`;
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const [reread, setReread] = useState(0);
   // The reads of the page that 重新读取 starts, other than this component's own: counted by key, so a background poll never lights the button.
   const onPage = React.useCallback((key: readonly unknown[]) => key[0] === "project" && key[1] === projectId && rereadScopes.has(key[2]), [projectId]);
   const fetching = useIsFetching({ predicate: query => onPage(query.queryKey) }) > 0;
-  // 重新读取 rereads what this page shows (its own two reads and the reads named above), not every read of the project: pages that were visited and
+  // 重新读取 rereads what this page shows (the reads named above), not every read of the project: pages that were visited and
   // are kept behind this one do not read again for it. A write still makes every read stale (context.onChanged).
   const client = useQueryClient();
   const rereadPage = () => {
-    setReread(value => value + 1);
     // Also the rest of what the page shows: the 调度动态 folded in 组织自己在处理 and the runtime holds (both poll on their own, so `fetching` leaves
     // them out), the names in the rows (agents, Tasks, duty titles and colours), and the agent directory of 团队现在 in the inner rail.
     void client.invalidateQueries({ predicate: ({ queryKey: key }) => onPage(key) || (key[0] === "project" && key[1] === projectId
       && (key[2] === "flow-glance" || key[2] === "provider-holds" || key[2] === "session-names" || key[2] === "duties"
         || (key[2] === "name" && key[3] === "task") || (key[2] === "role" && key[4] === "title") || (key[2] === "arrangement" && key[3] === "agents"))) });
   };
-  const busy = pending || fetching;
-  const epoch = useRef(0);
-  useEffect(() => {
-    if (!active) return;
-    const current = ++epoch.current;
-    const controller = new AbortController();
-    setPending(true); setError("");
-    void readSnapshot(token, projectId, scope, controller.signal).then(value => {
-      if (epoch.current === current && !controller.signal.aborted) setSnapshot(value);
-    }).catch(cause => {
-      if (epoch.current === current && !controller.signal.aborted) setError(errorText(cause));
-    }).finally(() => {
-      if (epoch.current === current && !controller.signal.aborted) setPending(false);
-    });
-    return () => { controller.abort(); epoch.current++; };
-  }, [token, projectId, scope, refresh, reread, active]);
-  useEffect(() => {
-    const onFocus = () => { if (active && document.visibilityState === "visible") setReread(value => value + 1); };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [active]);
+  const busy = fetching;
   // Reading a brief starts at its top; coming back, 今天 is where the reader left it (the two share one address path, so the shell keeps one position).
   // A layout effect: the listener is taken off in the same commit that hides the page, before the browser reports the scroll the shorter page causes.
   const place = useRef(0), readingBrief = useRef(false);
@@ -228,10 +81,6 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
       window.removeEventListener("scroll", remember);
     };
   }, [brief, active]);
-  const current = snapshot?.scope === scope ? snapshot : null;
-  const selection = current ? selectSummary(current.queues) : null;
-  const stale = !!current && (pending || !!error);
-  const empty = (text: string) => <p className={muted}>{text}</p>;
   const reload = (phone: boolean) => <Button aria-label="重新读取" title="重新读取" onClick={rereadPage} disabled={busy} {...phone ? { "data-today-reread-phone": "" } : { "data-today-reread": "" }}
     className={phone ? "-ml-3 compact:hidden" : "hidden compact:inline-flex"} variant={phone ? "ghost" : "secondary"}>
     <Icon name="refresh" size={16} spin={busy} /><span>重新读取</span></Button>;
@@ -251,53 +100,8 @@ export function ProjectSummary({ context, receipts, refresh, active, flowGlance 
     </header>
     <ProjectContext context={context} receipts={receipts} active={active && !brief} flowGlance={flowGlance}
       footer={/* Not in the drawing, kept under what it draws: when this page was read, 最新复盘, and on a phone 重新读取 (its top bar has no room). */
-        <p className={cn(muted, "m-0 flex flex-wrap items-center gap-x-3 gap-y-1")} data-today-footer="">
+        <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground" data-today-footer="">
           <LatestReviewLink projectId={projectId} active={active} />{reload(true)}</p>} />
 
-    <ContextPanelContent>
-      <div className="overview-panel flex flex-col gap-4">
-        <PanelSection title="读取范围">
-          {error && <p role="status" className={muted}>队列和定时任务暂未读回，可重新读取。</p>}
-          {!!current?.failedNames && <p className={muted}>部分名称未读回，请在原对象核对。</p>}
-          <p className={muted}>队列摘要读取项目已登记的驻留队列；每轮最多展开并核对 12 个队列条目。{selection?.omitted ? `另有 ${selection.omitted} 个队列条目未展开。` : ""}</p>
-        </PanelSection>
-        <PanelSection title="定时任务">
-          {current?.scheduled.length ? <ul>{current.scheduled.slice(0, 8).map(({ task, timing }) => {
-            const latestDone = timing.occurrences.slice().reverse().find(item => item.state === "done");
-            return <li key={task.id} className="flex flex-col gap-0.5 border-t border-border py-2.5 first:border-t-0">
-              <a href={href(projectId, "task", task.id)} className={cn("text-small font-medium", link)}>{task.title}</a>
-              <span className={muted}>本次 {formatScheduled(timing.executeAtUtc, timing.timezone)} · {repeatLabel(timing.repeat)} · {nextTimingLabel(timing)}</span>
-              <span className={muted}>同系列最近 {timing.occurrences.length} 份
-                {timing.previousTaskId && <> · <a href={href(projectId, "task", timing.previousTaskId)} className="hover:underline">上一份</a></>}
-                {timing.nextTaskId && <> · <a href={href(projectId, "task", timing.nextTaskId)} className="hover:underline">后一份已生成任务</a></>}
-                {latestDone ? <> · <a href={href(projectId, "task", latestDone.taskId)} className="hover:underline">最近已完成任务的结果</a></> : " · 尚无已完成结果"}
-                {timing.waitingReason && ` · ${timingWaitText}`}</span>
-              <FullIdentifiers rows={[{ label: "任务", value: task.id }, { label: "等待原因原文", value: timing.waitingReason, text: true }]} />
-            </li>;
-          })}</ul> : empty(scheduledEmptyText({ hasSnapshot: !!current, stale, timingReadFailed: current?.timingReadFailed ?? 0, timingScanLimited: current?.timingScanLimited ?? false }))}
-          {!!current?.scheduled.length && (current.timingScanLimited || current.timingReadFailed > 0) && empty(`最多核对已载入的前 60 项未结束任务；${current.timingReadFailed} 项执行时间未读回，完整范围请到任务列表核对。`)}
-        </PanelSection>
-        <PanelSection title="队列与承接">
-          <p className={muted}>队列占用不等于任务进度，当前进度以原任务为准。{selection ? ` ${selection.total.held} 条暂停或待核记录。` : ""}</p>
-          <section className="overview-queue flex flex-col">
-            <h3 className="pt-1 text-caption font-semibold text-muted-foreground">待处理</h3>
-            {selection?.held.length ? <ul>{selection.held.map(item => <QueueItem key={item.entry.id} item={item} snapshot={current!} projectId={projectId} kind="held" />)}</ul> : selection?.total.held === 0 && !stale ? empty("已读队列中没有暂停项。") : empty("暂停事项待读回。")}
-            {!!selection?.omittedByKind.held && <p className={muted}>另有 {selection.omittedByKind.held} 项未展开。<a href={href(projectId, "runtime")} className="underline">查看完整队列</a></p>}
-            <p className={muted}>任务讨论中的待答问题尚无项目级精确汇总，请在原任务核对。</p>
-          </section>
-          <section className="overview-queue flex flex-col">
-            <h3 className="pt-1 text-caption font-semibold text-muted-foreground">现在由谁承接</h3>
-            {selection?.current.length ? <ul>{selection.current.map(item => <QueueItem key={item.entry.id} item={item} snapshot={current!} projectId={projectId} kind="current" />)}</ul> : selection?.total.current === 0 && !stale ? empty("已读队列范围内没有确认的领取占用。") : !selection?.omittedByKind.current ? empty("当前占用待读回。") : null}
-            {!!selection?.omittedByKind.current && <p role="status" className={muted}>另有 {selection.omittedByKind.current} 项当前占用未展开；请看<a href={href(projectId, "runtime")} className="underline">完整队列</a>。</p>}
-          </section>
-          <section className="overview-queue flex flex-col">
-            <h3 className="pt-1 text-caption font-semibold text-muted-foreground">下一项</h3>
-            {selection?.next.length ? <ul>{selection.next.map(item => <QueueItem key={item.entry.id} item={item} snapshot={current!} projectId={projectId} kind="next" />)}</ul> : selection?.total.next === 0 && !stale ? empty("已采纳队列中没有读到下一顺位。") : !selection?.omittedByKind.next ? empty("下一顺位待读回。") : null}
-            {!!selection?.omittedByKind.next && <p role="status" className={muted}>另有 {selection.omittedByKind.next} 项下一顺位未展开；请看<a href={href(projectId, "runtime")} className="underline">完整队列</a>。</p>}
-          </section>
-          <div className="flex flex-wrap gap-3 text-small"><a href={href(projectId, "runtime")} className="underline">运行与接入</a></div>
-        </PanelSection>
-      </div>
-    </ContextPanelContent>
   </div></>;
 }
