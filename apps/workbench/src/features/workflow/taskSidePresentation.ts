@@ -1,3 +1,4 @@
+import { quotaRecoveryText } from "../../shared/providerHoldPresentation";
 // The words of the task's right column (docs/frontend/pages/tasks.md 右栏): who is doing the task and why it is not moving, what was delivered in
 // this round and before, and what each related document is. Pure, read only from the records the column already has; where a record does not say,
 // the words say so instead of guessing.
@@ -29,7 +30,7 @@ export type WhoReason =
   | { kind: "starting" }
   | { kind: "handed-over"; phase: "awaiting_acceptance" | "awaiting_close" | "awaiting_release" }
   | { kind: "prerequisite" }
-  | { kind: "held"; provider: "codex" | "claude"; category: string; at: string | null }
+  | { kind: "held"; provider: "codex" | "claude"; category: string; quotaResetAt?: string | null; at: string | null }
   | { kind: "other-task"; title: string }
   | { kind: "old-revision" }
   | { kind: "not-acknowledged" }
@@ -50,7 +51,7 @@ export interface WhoFacts {
   /** The assigned agent as the team space reads it. */
   agent: { status: string | null; busy: boolean | null; currentTask: { id: string; title: string } | null } | null;
   /** The held model service this agent runs on, when one is held. */
-  hold: { provider: "codex" | "claude"; category: string; openedAt: string | null } | null;
+  hold: { provider: "codex" | "claude"; category: string; quotaResetAt?: string | null; openedAt: string | null } | null;
 }
 
 /** The first recorded reason, in the order a reader would act on it. */
@@ -63,7 +64,7 @@ export function whoReason(facts: WhoFacts): WhoReason {
   if (runState === "requested") return { kind: "starting" };
   if (phase === "awaiting_acceptance" || phase === "awaiting_close" || phase === "awaiting_release") return { kind: "handed-over", phase };
   if (phase === "awaiting_prerequisite") return { kind: "prerequisite" };
-  if (facts.hold) return { kind: "held", provider: facts.hold.provider, category: facts.hold.category, at: facts.hold.openedAt };
+  if (facts.hold) return { kind: "held", provider: facts.hold.provider, category: facts.hold.category, at: facts.hold.openedAt, quotaResetAt: facts.hold.quotaResetAt };
   if (agent?.busy && agent.currentTask && agent.currentTask.id !== facts.taskId) return { kind: "other-task", title: agent.currentTask.title };
   if (!assignment.current) return { kind: "old-revision" };
   if (assignment.state === "assigned") return { kind: "not-acknowledged" };
@@ -86,7 +87,7 @@ export function whoReasonText(reason: WhoReason, now = new Date()): string {
       const at = clockText(reason.at, now);
       return reason.category === "authentication_failed"
         ? `现在停着：模型服务 ${providerName[reason.provider]} 的登录授权${at ? ` ${at} ` : ""}失效了，等你重新授权。`
-        : `现在停着：模型服务 ${providerName[reason.provider]} 的额度${at ? ` ${at} ` : ""}用完了，等你充值。`;
+        : `现在停着：模型服务 ${providerName[reason.provider]} 的额度${at ? ` ${at} ` : ""}用完了。${quotaRecoveryText(reason.quotaResetAt, +now)}。`;
     }
     case "other-task": return `没在动：它正被另一项任务「${reason.title}」占着。`;
     case "old-revision": return "没在动：派给它时任务还是旧版，这一版还没重新派。";

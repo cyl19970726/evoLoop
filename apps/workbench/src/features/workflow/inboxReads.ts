@@ -9,7 +9,6 @@ import { useProjectQuery } from "../../shared/query";
 import { inboxBadge, type InboxBadge } from "./inboxModel";
 import type { DeliveriesForMe } from "./inboxDeliveries";
 import { useProviderHolds } from "../../shared/providerHolds";
-import { holdSummary } from "../../shared/providerHoldPresentation";
 
 export type { DeliveriesForMe } from "./inboxDeliveries";
 
@@ -78,6 +77,6 @@ export function useInboxCount(projectId: string, principal: Principal | undefine
     { label: "依据变化", count: impacts.data?.filter(item => item.state === "pending").length, failed: impacts.isError },
     { label: "等我使用的交付", count: deliveries.data?.items.length, failed: deliveries.isError, incomplete: deliveries.data ? !deliveries.data.complete : false },
     { label: "用量与上下文告警", count: alerts.data?.length, failed: alerts.isError },
-    { label: "只有你能办的运行问题", count: holds.data ? holdSummary(holds.data)?.holds.length ?? 0 : undefined, failed: holds.isError },
+    { label: "只有你能办的运行问题", count: holds.data?.items.filter(hold => hold.state === "held").length, failed: holds.isError },
   ]);
 }

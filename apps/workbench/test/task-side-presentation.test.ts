@@ -18,7 +18,7 @@ const facts = (over: Partial<WhoFacts> = {}): WhoFacts => ({
 
 test("谁在做 names the first recorded reason it is not moving, and says so when nothing records one", () => {
   const held = facts({ hold: { provider: "codex", category: "quota_exhausted", openedAt: at(4, 27) } });
-  assert.equal(whoReasonText(whoReason(held), now), "现在停着：模型服务 Codex 的额度 04:27 用完了，等你充值。");
+  assert.equal(whoReasonText(whoReason(held), now), "现在停着：模型服务 Codex 的额度 04:27 用完了。模型服务没有给出恢复时间，要账号所有者去看额度。");
   assert.equal(whoNote(whoReason(held), held, null, now), "这一轮返工派给它了，它还没确认接手。");
   assert.equal(whoReasonText(whoReason(facts({ hold: { provider: "claude", category: "authentication_failed", openedAt: at(9, 5, 7) } })), now),
     "现在停着：模型服务 Claude 的登录授权 12-07 09:05 失效了，等你重新授权。");
