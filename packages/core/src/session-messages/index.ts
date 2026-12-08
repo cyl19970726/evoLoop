@@ -483,7 +483,7 @@ export class SessionMessageService {
       // The first quota/authentication failure pauses the whole provider: every Session of it would fail the same way.
       if(!ok&&holdsProvider(turn.error?.category)){
         await tx.recovery?.openProviderHold({id:this.deps.ids.next(),provider:session?.runtimeProvider??'codex',
-          category:turn.error!.category,causeSessionId:p.sessionId,causeMessageId:messageId,
+          category:turn.error!.category,quotaResetAt:turn.error?.quotaResetAt??null,quotaResetText:turn.error?.quotaResetText??null,causeSessionId:p.sessionId,causeMessageId:messageId,
           reason:(turn.error?.summary??'quota or authentication failure').slice(0,1000)},now);
       }
     });

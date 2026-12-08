@@ -19,7 +19,7 @@ import { DocumentOutline } from "./DocumentOutline";
 import { OwnerName } from "./OwnerName";
 import { TaskPeek } from "./TaskPeek";
 import {
-  lifecycleLabel, lifecycleTone, publicationText, readingStanding, referenceText, relationLabel, taskStateLabel, taskStateTone,
+  publishedEditionText, readingStanding, referenceText, relationLabel, revisionPublication, taskStateLabel, taskStateTone,
 } from "./documentPresentation";
 import { readProblem } from "./useDocumentList";
 
@@ -85,7 +85,8 @@ export function DocumentFacts({ projectId, detail, revision, body, actorId, revi
 }) {
   const { document } = detail;
   const panel = useContextPanel();
-  const standing = readingStanding(revision.id, detail);
+  const standing = readingStanding(revision.id, document);
+  const current = revisionPublication(document);
   const tasks = useReferencingTasks(projectId, document.id);
   const from = actorId ? documentOrigin(projectId, document, actorId) : null;
   const origin = useRevisionOrigin(projectId, { actorId: revision.author, reason: revision.reason });
@@ -103,11 +104,12 @@ export function DocumentFacts({ projectId, detail, revision, body, actorId, revi
       <div className="flex flex-col gap-2.5">
         <Fact label="正在读">{standing.label}<span className="block text-caption text-muted-foreground">
           {[revisionNumberText(revision.revisionNumber, revisions.model?.count), date(revision.createdAt), origin.author].filter(Boolean).join(" · ")}</span></Fact>
-        <Fact label="当前版">{revisionLink(detail.current, date(detail.current.createdAt))}</Fact>
-        <Fact label="已发布版">{detail.adopted ? revisionLink(detail.adopted, date(detail.adopted.createdAt)) : "尚未发布"}</Fact>
+        <Fact label="当前版">{revisionLink(detail.current, `${current.label} · ${date(detail.current.createdAt)}`)}</Fact>
+        <Fact label={document.status === "archived" ? "归档前发布版" : "最近发布版"}>
+          {detail.adopted ? revisionLink(detail.adopted, publishedEditionText(detail.adopted, date)) : "尚无发布版"}
+        </Fact>
         {revision.previousRevisionId && <Fact label="上一版"><a href={href(projectId, "document", document.id, revision.previousRevisionId)} className="text-primary hover:underline">阅读上一版</a></Fact>}
-        <Fact label="状态"><span className="flex flex-wrap items-center gap-2"><StatusTag tone={lifecycleTone[document.status]} label={lifecycleLabel[document.status]} />
-          <span className="text-caption text-muted-foreground">{publicationText(document)}</span></span></Fact>
+        {document.status === "archived" && <Fact label="文档状态">已归档</Fact>}
         <Fact label="这一版的修订理由"><span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{revision.reason ? origin.reason : "未写明"}</span></Fact>
       </div>
       <details className="mt-3 text-caption text-muted-foreground">

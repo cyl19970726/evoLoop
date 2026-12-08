@@ -5,7 +5,7 @@ import { holdFacts, holdIdentifiers, holdIsHere, holdLine, holdSummary, holdTarg
 import { providerHoldReadFailure } from "../src/app/providerHoldNotice.ts";
 
 const hold = (over: Partial<ProviderHoldView> = {}): ProviderHoldView => ({ projectId: "p", id: "h", provider: "codex", state: "held",
-  category: "quota_exhausted", causeSessionId: "s1", causeMessageId: "m1", reason: "x", version: 3, openedAt: "2026-11-11T02:03:00.000Z",
+  category: "quota_exhausted", quotaResetAt: null, quotaResetText: null, causeSessionId: "s1", causeMessageId: "m1", reason: "x", version: 3, openedAt: "2026-11-11T02:03:00.000Z",
   releasedAt: null, releasedBy: null, releaseReason: null, releaseSummary: null,
   impact: [{ sessionId: "s1", gatePhase: "blocked", blockedByQuotaFailure: true, queuedMessages: 0 },
     { sessionId: "s2", gatePhase: "open", blockedByQuotaFailure: false, queuedMessages: 3 },
@@ -15,9 +15,9 @@ const listing = (...items: ProviderHoldView[]): ProviderHoldListing => ({ items,
 test("a held provider is one plain line: who is stopped, what the person does, no command name, hold number or version", () => {
   const summary = holdSummary(listing(hold()))!;
   assert.deepEqual(summary.sessionIds, ["s1", "s2"], "only Sessions the hold touches are counted");
-  assert.equal(holdLine(summary, "统筹"), "模型服务 Codex 额度用完，统筹 等 2 个智能体停着：需要你充值或重新授权");
+  assert.equal(holdLine(summary, "统筹"), "模型服务 Codex 额度用完，统筹 等 2 个智能体停着：模型服务没有给出恢复时间，要账号所有者去看额度");
   assert.doesNotMatch(holdLine(summary, "统筹"), /runtime\.providerHold|暂停编号|版本|\bh\b/);
-  assert.equal(holdLine(holdSummary(listing(hold({ impact: [hold().impact[0]!] })))!, "统筹"), "模型服务 Codex 额度用完，统筹 停着：需要你充值或重新授权");
+  assert.equal(holdLine(holdSummary(listing(hold({ impact: [hold().impact[0]!] })))!, "统筹"), "模型服务 Codex 额度用完，统筹 停着：模型服务没有给出恢复时间，要账号所有者去看额度");
   assert.match(holdLine(summary), /^模型服务 Codex 额度用完，2 个智能体停着/, "without a name the count still says who");
 });
 
@@ -49,7 +49,7 @@ test("the source layer carries hold number, version and the release command; the
   const rows = holdIdentifiers(summary);
   assert.deepEqual(rows.map(row => row.value), ["h", "3", "runtime.providerHold.release"]);
   assert.doesNotMatch(holdFacts(summary.holds[0]!), /Turn|账户使用者/, "the sentence is in the reader's words");
-  assert.match(holdFacts(summary.holds[0]!), /Codex 额度用完.*新的工作先不开始.*2 个智能体受影响.*3 条消息排队.*需要你充值或重新授权.*有复核权限的成员放行一次/);
+  assert.match(holdFacts(summary.holds[0]!), /Codex 额度用完.*新的工作先不开始.*2 个智能体受影响.*3 条消息排队.*模型服务没有给出恢复时间，要账号所有者去看额度.*有复核权限的成员放行一次/);
 });
 
 test("an unreadable hold list says the state is unknown, and tells the service's failure from a lost connection", () => {

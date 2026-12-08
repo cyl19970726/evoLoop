@@ -85,11 +85,14 @@ test('a Run that fails on the account opens the provider hold; other Runs stay r
   const completedAt = new Date().toISOString();
   // 1. The 402 lands on a Task Run: the Run fails with its category, and the hold opens.
   const failed = await runtime.recordTurn(project, failing.runId, `turn-${failing.runId}`, 'failed', 'Native failure; category=quota_exhausted',
-    { completedAtUtc: completedAt, failureCategory: 'quota_exhausted' });
+    { completedAtUtc: completedAt, failureCategory: 'quota_exhausted', quotaResetText: '6:00 PM', quotaResetAt: '2026-12-08T10:00:00.000Z' });
   assert.equal(failed.state, 'failed'); assert.equal(failed.failureCategory, 'quota_exhausted');
   assert.equal((await runState(failing)).failureCategory, 'quota_exhausted', 'the category is kept on the Run');
   const [hold] = await held();
   assert.equal(hold?.category, 'quota_exhausted');
+  const active = await uow.read(project, r => r.recovery!.getActiveProviderHold('codex'));
+  assert.equal(active?.quotaResetAt, '2026-12-08T10:00:00.000Z');
+  assert.equal(active?.quotaResetText, '6:00 PM');
   assert.deepEqual(await gate(failing), { phase: 'blocked', cause_kind: 'run' }, 'the failed Run closes its Session gate as before');
   // 2. The gate view and the impact say why, so the recovery panel and the banner can.
   const view = await uow.read(project, r => r.recovery!.getRecoveryGate(failing.sessionId));

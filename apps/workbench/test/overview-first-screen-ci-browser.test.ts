@@ -282,7 +282,7 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
   const multi = await open(1440, 900, "multi");
   const holdRow = multi.locator("[data-today-block=waiting] [data-waiting-row=runtime]").first();
   await holdRow.waitFor({ timeout: 15000 });
-  assert.match(await holdRow.locator("[data-waiting-title]").innerText(), /^模型服务 Claude 额度用完，.*2 个智能体停着：需要你充值或重新授权$/);
+  assert.match(await holdRow.locator("[data-waiting-title]").innerText(), /^模型服务 Claude 额度用完，.*2 个智能体停着：模型服务没有给出恢复时间，要账号所有者去看额度$/);
   assert.equal((await multi.locator("[data-provider-hold-line] [role=status], [data-provider-hold-line] [role=alert]").first().innerText()).trim(), (await holdRow.locator("[data-waiting-title]").innerText()).trim(), "the row and the bar above every page say the same sentence");
   assert.equal(await holdRow.locator("[data-waiting-link]").count(), 0, "several agents: no single place to open");
   assert.equal(await holdRow.locator("[data-hold-agents] a").count(), 2, "the affected agents are listed, each a link");
