@@ -67,7 +67,7 @@ export function TaskConditions({ id, projectId, detail, note, actorId }: { id: s
     <MarkdownBody readableIds formatText={formatText} source={list} identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
       className={count !== null ? checklist : undefined} />
     <div className="flex min-w-0 flex-col gap-1.5" data-condition-records="">
-      <p className="text-caption text-muted-foreground">逐条是否满足没有记录，所以不打勾。已记录的是：</p>
+      <p className="text-caption text-muted-foreground">还没有人逐条核过。目前有的记录：</p>
       <div className="flex min-w-0 flex-wrap gap-1.5">{standings.map(item => <Chip key={item.key} tone={item.tone} icon={<Icon name={item.icon} size={16} />}
         className="max-w-full" data-condition-record={item.key}><span className="min-w-0 [overflow-wrap:anywhere]"><BriefText projectId={projectId} text={item.text} actors={[...(detail.observations ?? []).map(row => row.observer), ...(detail.closures ?? []).map(row => row.actorId)]} /></span></Chip>)}</div>
       <p className="text-caption text-muted-foreground">{note}</p>

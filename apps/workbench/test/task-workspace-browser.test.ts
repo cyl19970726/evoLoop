@@ -127,14 +127,14 @@ test("task list sort survives opening, Back and reload; documents open beside th
 
   // The assignment cannot be read: the right column says it cannot tell, and binding waits for a fresh read.
   const selectedAgent = page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${taskA}"] [data-task-agent]`);
-  await selectedAgent.getByText(/承接暂不可读取/).waitFor();
-  assert.match(await selectedAgent.innerText(), /已分派\s*无法判断[\s\S]*已接受\s*无法判断/);
-  assert.doesNotMatch(await selectedAgent.innerText(), /未分派|未接受/);
-  assert.equal(await selectedAgent.getByRole("button", { name: "绑定智能体" }).isDisabled(), true);
+  await selectedAgent.getByText(/派给谁暂时没读到/).waitFor();
+  assert.match(await selectedAgent.innerText(), /这不表示没人在做/);
+  assert.doesNotMatch(await selectedAgent.innerText(), /还没派人/);
+  assert.equal(await selectedAgent.getByRole("button", { name: "派人做" }).isDisabled(), true);
   assignmentFails = false;
   await selectedAgent.getByRole("button", { name: "重新读取" }).click();
-  await selectedAgent.getByText("未分派").waitFor();
-  assert.equal(await selectedAgent.getByRole("button", { name: "绑定智能体" }).isDisabled(), false);
+  await selectedAgent.getByText("没在动：还没派人。").waitFor();
+  assert.equal(await selectedAgent.getByRole("button", { name: "派人做" }).isDisabled(), false);
 
   // Sort by priority: written to the address, scoped to all open tasks, and kept across open → Back → reload.
   await rail.getByRole("button", { name: "筛选与排序", exact: true }).click(); // the sort opens from the rail's tools row
@@ -185,14 +185,15 @@ test("task list sort survives opening, Back and reload; documents open beside th
   // Bind an agent from the right column; the three facts are read back from the saved assignment.
   await panel.getByRole("tab", { name: "信息" }).click();
   const agent = facts.locator("[data-task-agent]");
-  assert.match(await agent.innerText(), /已分派\s*未分派[\s\S]*已接受\s*未接受[\s\S]*正在运行\s*没有运行/);
-  await agent.getByRole("button", { name: "绑定智能体" }).click();
+  assert.match(await agent.innerText(), /还没派人[\s\S]*没在动：还没派人。/);
+  await agent.getByRole("button", { name: "派人做" }).click();
   await agent.getByLabel("承接的智能体").selectOption(`owned:${sessionId}`);
   await agent.getByLabel("分派依据").fill("按职责安排开发智能体承接");
   await agent.getByRole("button", { name: "保存绑定" }).click();
   await agent.getByRole("button", { name: "保存绑定" }).waitFor({ state: "detached" });
   await agent.getByText("开发智能体", { exact: true }).waitFor();
-  assert.match(await agent.innerText(), /已分派\s*已分派[\s\S]*已接受\s*待接受/, await agent.innerText());
+  assert.match(await agent.innerText(), /开发智能体[\s\S]*派给它了，它还没确认接手。/, await agent.innerText());
+  await agent.getByRole("link", { name: "确认接手" }).waitFor();
   assert.equal(commands.length, 1);
   assert.deepEqual({ type: commands[0]!.type, taskId: commands[0]!.taskId, target: commands[0]!.target, reason: commands[0]!.reason },
     { type: "task.assignment.set", taskId: taskA, target: { kind: "owned", sessionId }, reason: "按职责安排开发智能体承接" });
