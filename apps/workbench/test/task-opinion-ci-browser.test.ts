@@ -62,7 +62,7 @@ test("the task header offers its fixed question before opening the form for the 
     try {
       await Promise.all([
         page.waitForRequest(request => new URL(request.url()).pathname === responsibilityPath),
-        listRow.getByRole("link", { name: /打开任务/ }).click(),
+        listRow.locator("a[data-row-title]").click(),
       ]);
       await page.unroute(index);
       await page.unroute(list);
@@ -224,7 +224,7 @@ test("the task header offers its fixed question before opening the form for the 
     await open(fixture.base + "/p/" + projectId + "/work");
     await listRow.getByText("当前账号只有查看权限", { exact: true }).waitFor();
     assert.equal(await listRow.getByText("轮到你给意见", { exact: true }).count(), 0);
-    await listRow.getByRole("link", { name: /打开任务/ }).click();
+    await listRow.locator("a[data-row-title]").click();
     await section.getByText("当前账号只有查看权限。", { exact: true }).waitFor();
     assert.equal(await openOpinion.count(), 0);
     assert.equal(await field.count(), 0);

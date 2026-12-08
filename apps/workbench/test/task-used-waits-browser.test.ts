@@ -77,38 +77,22 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.getByLabel("访问令牌").fill("fixture-token");
     await page.getByRole("button", { name: "进入", exact: true }).click();
 
-    // Counts: one tag per class, taken from the same classification as the rows.
-    const tags = page.getByLabel("对账阶段计数");
-    await tags.waitFor();
-    const tagText = await tags.innerText();
-    for (const [label, count] of [["待验收", 1], ["等关闭", 2], ["等发布", 1], ["等前置", 1]] as const)
-      assert.match(tagText.replace(/\s+/g, " "), new RegExp(`${label} · ${count}`), `${label} count in: ${tagText}`);
-
-    // Rows: each Task carries its own class label, and 待验收 is only the Task with no conclusion.
-    const rows = page.locator('main tbody[data-group="business"]').getByRole("row");
-    for (const f of fixtures) {
-      const row = rows.filter({ hasText: f.title });
-      await row.getByRole("button", { name: f.title }).waitFor();
-      const label = ({ awaiting_acceptance: "待验收", awaiting_close: "等关闭", awaiting_release: "等发布", awaiting_prerequisite: "等前置" } as Record<string, string>)[f.phase]!;
-      await row.getByText(label, { exact: true }).first().waitFor();
-      if (f.phase !== "awaiting_acceptance") assert.equal(await row.getByText("待验收", { exact: true }).count(), 0, `${f.title} must not be counted as 待验收`);
+    // Groups: only the Task with no conclusion is under 交了，等验收; the used ones wait for someone else and are not counted there.
+    await page.locator("main li[data-task-row]").first().waitFor();
+    const acceptance = page.locator('main [data-task-group="acceptance"] li[data-task-row]');
+    assert.deepEqual(await acceptance.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-task-row"))), [id(1)]);
+    assert.match((await page.locator('main [data-overview-group="acceptance"]').innerText()).replace(/\s+/g, " "), /交了，等验收 1$/,
+      "the legend's 等验收 is the one row under it");
+    for (const f of fixtures.filter(item => item.phase !== "awaiting_acceptance")) {
+      const row = page.locator(`main li[data-task-row="${id(f.n)}"]`);
+      await row.waitFor();
+      assert.equal(await row.locator("xpath=ancestor::*[@data-task-group][1]").getAttribute("data-task-group"), "other", `${f.title} is not counted as 等验收`);
+      // The row says whose hands it is in, in the task page's own sentence, never as waiting for acceptance.
+      const sentence = await row.locator("[data-task-responsibility]").innerText();
+      assert.doesNotMatch(sentence, /验收本次成果/, `${f.title}: ${sentence}`);
     }
-    const acceptanceRows = await rows.filter({ has: page.getByText("待验收", { exact: true }) }).count();
-    assert.equal(acceptanceRows, counts.awaiting_acceptance, "the 待验收 rows equal the 待验收 count");
-
-    // The reconciliation list names the actual party for each wait.
-    await page.getByText(/查看全项目的 Leader 对账/).click();
-    const overview = page.locator("[data-leader-overview]");
-    await overview.waitFor();
-    const text = (await overview.innerText()).replace(/\s+/g, " ");
-    assert.match(text, /验收者已签 used，不需要再验收；等负责关闭的责任者关闭/);
-    assert.match(text, /Leader · 负责关闭/);
-    assert.match(text, /发布维护者 requirements/);
-    assert.match(text, new RegExp(`前置任务 ${id(9).slice(0, 8)} · 当前进行中`));
-    // The stage clock on a used Task no longer says it waits for acceptance.
-    assert.match(text, /当前阶段 验收已有结论，等关闭/);
-    assert.doesNotMatch(await rows.filter({ hasText: "已签 used 等发布" }).innerText(), /等待验收/);
-    assert.doesNotMatch(text, /server text is never shown/);
+    assert.match(await page.locator(`main li[data-task-row="${id(2)}"] [data-task-responsibility]`).innerText(), /等项目负责人关闭任务/);
+    assert.doesNotMatch(await page.locator("main").innerText(), /server text is never shown/);
     assert.equal(pageErrors.length, 0, pageErrors.join(" | "));
     const horizontal = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(horizontal <= 1, `no horizontal overflow (${horizontal}px)`);

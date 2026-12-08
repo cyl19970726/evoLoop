@@ -33,7 +33,7 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
     await route.fulfill({ response, json: { ...value, items: value.items.map((item: { taskId: string; phase: string }) =>
       item.taskId === tasks.t8.id ? { ...item, phase: "running" } : item) } });
   });
-  await page.goto(`${fixture.base}/p/${projectId}/work`);
+  await page.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t1.id}`);
   await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
   const rail = page.locator("[data-task-rail]");
   const expectedIds = [tasks.t1, tasks.t2, tasks.t3, tasks.t4, tasks.t5, tasks.t6, tasks.t8].map(task => task.id).sort();
@@ -94,7 +94,7 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
         await release.promise;
         await route.fulfill({ response });
       });
-      await delayed.goto(`${fixture.base}/p/${projectId}/work`);
+      await delayed.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t1.id}`);
       await delayed.getByLabel("访问令牌").fill(token);
       await delayed.getByRole("button", { name: "进入", exact: true }).click();
       await delayed.locator("[data-task-rail]").getByRole("heading", {
@@ -121,7 +121,7 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
     await route.fulfill({ response, json: { ...value, items: value.items.map((item: { taskId: string; phase: string }) =>
       item.taskId === tasks.t8.id ? { ...item, phase: "awaiting_assignment" } : item) } });
   });
-  await page3.goto(`${fixture.base}/p/${projectId}/work`);
+  await page3.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t1.id}`);
   await page3.getByLabel("访问令牌").fill(token); await page3.getByRole("button", { name: "进入", exact: true }).click();
   const rail3 = page3.locator("[data-task-rail]");
   const awaitingRow = rail3.locator(`li[data-task-id="${tasks.t8.id}"] [data-row-glyph]`);
@@ -132,7 +132,7 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
 
   // Unpatched: the same task, back to its real phase (可开始，the generic circle) — now 例行 does take over the icon.
   const page2 = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" })).newPage();
-  await page2.goto(`${fixture.base}/p/${projectId}/work`);
+  await page2.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t1.id}`);
   await page2.getByLabel("访问令牌").fill(token); await page2.getByRole("button", { name: "进入", exact: true }).click();
   const rail2 = page2.locator("[data-task-rail]");
   const genericRow = rail2.locator(`li[data-task-id="${tasks.t8.id}"] [data-row-glyph]`);

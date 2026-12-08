@@ -1,9 +1,12 @@
 import type { StageProjectionStage } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkPhase, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { isOpenWork, milestoneStatus, reportText, type DailyWork } from "./dailyReport";
-import type { ReportTaskFacts } from "./dailyReportReads";
+import { returnedObservations } from "../../shared/taskGroups";
+import type { ReportTaskFacts } from "../../shared/taskFacts";
 import { dayKeyOf } from "./todayPresentation";
 import { originKind as sharedOriginKind, type OriginKind } from "../../shared/taskSource";
+
+export { returnedObservations };
 
 const hour = 3_600_000;
 const activePhases = new Set<LeaderWorkPhase>(["running", "rework", "awaiting_delivery", "awaiting_acceptance", "unassigned", "awaiting_assignment"]);
@@ -69,39 +72,6 @@ export function todayWorkGroups(work: readonly DailyWork[], today: string, now: 
     if (activePhases.has(item.phase) && (row.verified || item.phase === "running")) advance.push(row);
   }
   return { advance, later };
-}
-
-export type AdvanceGroup = "rework" | "running" | "acceptance" | "assignment" | "unassigned" | "other";
-export const advanceGroupLabels: Readonly<Record<AdvanceGroup, string>> = {
-  rework: "被打回，等重交", running: "正在做", acceptance: "交了，等验收", assignment: "派了，等接手", unassigned: "还没人接", other: "今天该动的其他任务",
-};
-const advanceOrder: readonly AdvanceGroup[] = ["rework", "running", "acceptance", "assignment", "unassigned", "other"];
-
-/** Whose hands today's Task is in, as the reader would group them. */
-export function advanceGroup(item: LeaderWorkTask): AdvanceGroup {
-  if (item.phase === "rework") return "rework";
-  if (item.phase === "running" || item.phase === "awaiting_delivery") return "running";
-  if (item.phase === "awaiting_acceptance") return "acceptance";
-  if (item.phase === "awaiting_assignment" || item.phase === "unassigned" && item.sessionLine) return "assignment";
-  return item.phase === "unassigned" ? "unassigned" : "other";
-}
-
-export function groupAdvance(rows: readonly DailyWork[]) {
-  const groups = new Map<AdvanceGroup, DailyWork[]>();
-  for (const row of rows) { const key = advanceGroup(row.item); groups.set(key, [...groups.get(key) ?? [], row]); }
-  return advanceOrder.flatMap(group => groups.has(group) ? [{ group, rows: groups.get(group)! }] : []);
-}
-
-export function returnedObservations(task: LeaderWorkTask) {
-  const timing = task.timing;
-  const intervals = timing?.rounds.flatMap(round => round.intervals) ?? [];
-  if (timing?.current) intervals.push(timing.current);
-  const observations = new Map<string, string>();
-  for (const interval of intervals) {
-    if (interval.stage === "rework" && interval.source?.kind === "observation" && interval.startedAt)
-      observations.set(interval.source.id, interval.startedAt);
-  }
-  return [...observations].map(([id, at]) => ({ id, at })).sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
 }
 
 export function completedInLastDay(item: LeaderWorkTask, now: number) {

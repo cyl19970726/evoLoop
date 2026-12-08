@@ -1,10 +1,13 @@
 // How a Task came about, in the reader's words: one rule for 今天 (features/overview) and the task page (features/workflow), so a Task is
 // 你提的, 定时到点 or 会话发现 the same on both. Pure: each page passes the facts it already read.
+import type { Tone } from "@evoloop/ui";
 
 export type OriginKind = "schedule" | "owner" | "session" | "unread";
 export const originLabels: Readonly<Record<OriginKind | "returned", string>> = {
   schedule: "定时到点", owner: "你提的", session: "会话发现", returned: "验收退回", unread: "来源未读回",
 };
+/** The chip colour for each kind, the same on 今天 and the task list. */
+export const originTones: Readonly<Record<OriginKind | "returned", Tone>> = { schedule: "sky", owner: "violet", session: "teal", returned: "waiting", unread: "idle" };
 
 /** What the rule looks at: the schedule that produced the Task, its timing, its registration text and who registered it. */
 export interface OriginFacts {

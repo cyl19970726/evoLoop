@@ -72,9 +72,9 @@ export const scenes = [
   } },
   // A milestone's count opens the task list filtered to it.
   { name: "tasks-milestone", path: p(`work?milestone=${stages.s1.id}`), widths: [1440, 390], prepare: restPointer,
-    ready: both(heading("任务", 1), text("里程碑：首个可用版本"), text(tasks.t2.title)) },
+    ready: both(heading("任务", 1), text(tasks.t2.title)) },
 
-  // Tasks: the table view, one task and its five other tabs, a new task.
+  // Tasks: the list page, one task and its five other tabs, a new task.
   { name: "tasks", path: p("work"), widths: [1440, 390, 1024], ready: both(heading("任务", 1), text(tasks.t2.title)) },
   // 1024's own default is 右栏收起 (no page opens it there on its own); task is the one representative page that
   // also keeps a drawer-open 1024 shot (task-drawer below), so a reader can still see what that looks like without

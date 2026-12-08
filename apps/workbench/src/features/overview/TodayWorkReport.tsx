@@ -9,10 +9,11 @@ import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } f
 import { href } from "../../shared/ui/shared";
 import { currentFollowUpTask, TaskCurrentResponsibility } from "../workflow";
 import { reviewInitiation, type DailyWork } from "./dailyReport";
-import type { ReportTaskFacts } from "./dailyReportReads";
+import { advanceGroupLabels, advanceGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
+import { originTones } from "../../shared/taskSource";
+import type { ReportTaskFacts } from "../../shared/taskFacts";
 import { shortWhen } from "./todayPresentation";
-import { advanceGroupLabels, firstReportSentence, groupAdvance, originKind, originLabels, returnedObservations, todayActor, todayText,
-  type AdvanceGroup, type LastDayFacts, type OriginKind, type todayMilestone } from "./todayWork";
+import { firstReportSentence, originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type OriginKind, type todayMilestone } from "./todayWork";
 
 const link = pageLink;
 const muted = pageMuted;
@@ -44,8 +45,6 @@ function TaskLink({ projectId, item }: { projectId: string; item: Pick<LeaderWor
 function When({ at, today }: { at: string; today: string }) {
   return <time dateTime={at} className="whitespace-nowrap tabular-nums">{shortWhen(at, today)}</time>;
 }
-
-const originTones: Readonly<Record<OriginKind | "returned", Tone>> = { schedule: "sky", owner: "violet", session: "teal", returned: "waiting", unread: "idle" };
 
 function OriginChip({ kind }: { kind: OriginKind | "returned" }) {
   return <Chip tone={originTones[kind]} data-origin-kind={kind} className="mr-1.5 align-baseline">{originLabels[kind]}</Chip>;
@@ -94,8 +93,6 @@ function LaterWork({ projectId, today, work }: Pick<ReportContext, "projectId" |
   return <>{delivered && "已交付，"}{wait?.kind === "task" ? <>等 <a className={link} href={href(projectId, "task", wait.id)}>{todayText(wait.title) || "后续任务"}</a></> : "已约定处理时间"}
     {at && <> · <When at={at} today={today} />{delivered ? " 回看" : " 处理"}</>}</>;
 }
-
-const groupTones: Readonly<Record<AdvanceGroup, Tone>> = { rework: "waiting", running: "running", acceptance: "sky", assignment: "violet", unassigned: "idle", other: "idle" };
 
 export function AdvanceSection({ context, rows, later, complete, pending }: { context: ReportContext; rows: readonly DailyWork[]; later: readonly DailyWork[]; complete: boolean; pending: boolean }) {
   const { projectId, today, facts } = context;
@@ -160,7 +157,7 @@ function HistoryRow({ at, children, ...props }: { at: ReactNode; children: React
   </li>;
 }
 
-const originTone: Readonly<Record<OriginKind, Tone>> = { owner: "violet", schedule: "sky", session: "teal", unread: "idle" };
+const originTone: Readonly<Record<OriginKind, Tone>> = originTones;
 
 export function LastDaySection({ context, lastDay, complete, milestoneComplete }: { context: ReportContext; lastDay: LastDayFacts; complete: boolean; milestoneComplete: boolean }) {
   const { projectId, actorId, today, facts } = context;

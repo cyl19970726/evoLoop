@@ -137,10 +137,9 @@ test("returning to Task work reflects newer work changes, and a started Run with
   await page.getByRole("button", { name: "进入", exact: true }).click();
 
   const main = page.getByRole("main");
-  const firstRow = main.getByRole("row").filter({ hasText: "已开始但回执未到" });
+  const firstRow = main.locator("li[data-task-row]").filter({ hasText: "已开始但回执未到" });
   await firstRow.waitFor();
-  const firstRowText = await firstRow.innerText();
-  assert.match(firstRowText, /运行中/);
+  assert.equal(await firstRow.locator("xpath=ancestor::*[@data-task-group][1]").getAttribute("data-task-group"), "running", "a started run is under 正在做");
 
   await fetch(`${base}/__fixture/append`);
   const spaces = page.getByRole("navigation", { name: "空间" });
@@ -151,18 +150,18 @@ test("returning to Task work reflects newer work changes, and a started Run with
   await page.waitForURL(new RegExp(`/p/${projectId}/work(?:\\?|$)`), { waitUntil: "commit", timeout: 5000 })
     .catch(() => assert.fail(`did not return to Task work: ${page.url()}`));
 
-  const newRow = main.getByRole("row").filter({ hasText: "回到任务页后出现" });
+  const newRow = main.locator("li[data-task-row]").filter({ hasText: "回到任务页后出现" });
   await newRow.waitFor({ timeout: 5000 }).catch(() => undefined);
   const refreshed = await newRow.count() > 0;
-  const counts = await main.getByLabel("对账阶段计数").innerText();
+  const counts = await main.locator("[data-task-overview]").innerText();
   const owner = await firstRow.locator("[data-owner-cell]").innerText();
   assert.equal(changesReads > 0, true, "returning to the page checks the work change stream");
   assert.equal(refreshed, true, `new Task appeared: changesReads=${changesReads} counts=${counts}`);
-  assert.match(counts, /未分派\s*·?\s*1/);
+  assert.match(counts, /还没人接\s*1/);
   // The running agent's name in 谁在做, and the row's 现在卡在谁手里 says the run as the task page says it, without 回执 wording.
   assert.match(owner, /功能开发/);
   assert.match(await firstRow.locator("[data-task-responsibility]").innerText(), /完成本次工作/);
-  assert.doesNotMatch(await firstRow.locator("td").nth(2).innerText(), /仍待接受|回执/);
+  assert.doesNotMatch(await firstRow.locator("[data-current-line]").innerText(), /仍待接受|回执/);
   if (process.env.EVOLOOP_TASK_LIST_REFRESH_SCREENSHOT)
     await page.screenshot({ path: process.env.EVOLOOP_TASK_LIST_REFRESH_SCREENSHOT, fullPage: false });
   assert.deepEqual(pageErrors, []);
