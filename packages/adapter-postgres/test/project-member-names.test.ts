@@ -61,9 +61,9 @@ test("upgrading the existing project registers its old labels, a second project 
     await client.query("SET LOCAL search_path TO pg_temp");
     const migration = await readFile(new URL("../schema/132_project_member_name.sql", import.meta.url), "utf8");
     await client.query(migration);
-    const { rows } = await client.query("SELECT project_id, member_id, display_name, version FROM project_member_name_revision");
+    const { rows } = await client.query("SELECT project_id, member_id, display_name, version, changed_by FROM project_member_name_revision");
     assert.equal(rows.length, 8);
-    assert.ok(rows.every(row => row.project_id === existing && row.version === 1));
+    assert.ok(rows.every(row => row.project_id === existing && row.version === 1 && row.changed_by === "migration:132"));
     assert.equal(rows.find(row => row.member_id === "user-experience")?.display_name, "使用者");
     assert.equal(rows.find(row => row.member_id === "dev-impl-hard")?.display_name, "疑难开发会话");
   } finally {

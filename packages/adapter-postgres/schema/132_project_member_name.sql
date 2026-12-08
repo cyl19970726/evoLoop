@@ -12,7 +12,7 @@ CREATE TABLE project_member_name_revision (
 -- Preserve the existing installation's published labels on upgrade. A new project, including one with
 -- the same account IDs, starts with its own empty directory. Later renames append newer revisions.
 INSERT INTO project_member_name_revision(project_id, member_id, version, display_name, changed_by, reason, created_at)
-SELECT p.project_id, legacy.member_id, 1, legacy.display_name, 'migration:130', '沿用升级前工作台显示的名字', CURRENT_TIMESTAMP
+SELECT p.project_id, legacy.member_id, 1, legacy.display_name, 'migration:132', '沿用升级前工作台显示的名字', CURRENT_TIMESTAMP
 FROM project p CROSS JOIN (VALUES
   ('dev-check', '独立验收会话'),
   ('dev-impl', '功能开发会话'),
