@@ -166,8 +166,9 @@ test("G: the shared pieces have no copies left in the pages", () => {
 test("同一身份各页同一个叫法：标题、正文和责任人都读同一张名称表", () => {
   // 标题里的英文身份名说成人话，今天页（todayText）与任务列表、任务页、里程碑、文档（plainNames）是同一条规则。
   for (const [written, said] of [
-    ["Leader 每日排程对账", "项目负责人每日排程对账"], ["每日复盘：让 User 实际用一遍当天的成果", "每日复盘：让使用者实际用一遍当天的成果"],
-    ["回看 Leader 两项前端技能的试行效果", "回看项目负责人两项前端技能的试行效果"], ["dev-impl-hard 接手", "疑难开发会话接手"],
+    // Leader 是产品自己的词，也是那个智能体和职责的名字：标题里照原样，各页一致，搜页面上看到的字也搜得到。账号 leader 才说成项目负责人。
+    ["Leader 每日排程对账", "Leader 每日排程对账"], ["每日复盘：让 User 实际用一遍当天的成果", "每日复盘：让使用者实际用一遍当天的成果"],
+    ["回看 Leader 两项前端技能的试行效果", "回看 Leader 两项前端技能的试行效果"], ["leader 登记", "项目负责人登记"], ["dev-impl-hard 接手", "疑难开发会话接手"],
     ["leadership 与 misleader 不动", "leadership 与 misleader 不动"],
     ["需求身份用 user 的账号再走一轮", "需求会话用使用者的账号再走一轮"],
   ] as const) {

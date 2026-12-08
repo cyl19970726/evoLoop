@@ -32,11 +32,16 @@ export function dutyName(actorId: string | null | undefined, me?: string): strin
   return kind === "account" && /\p{Script=Han}/u.test(value) ? value : "未登记名称的身份";
 }
 
+// Leader with a capital is the product's own word and the name the agent and its duty carry (“Leader 每日排程对账”, the bar above every page):
+// it stays as written, so a title reads the same on every page and a search for what the page shows finds it. The account `leader` is 项目负责人.
+const keptAsWritten = (name: string) => name.toLowerCase() === "leader" && name !== "leader";
+
 /**
- * A title or line with the working identities' names put into words (“让 User 实际用一遍” → “让使用者实际用一遍”, “Leader 每日排程对账” →
- * “项目负责人每日排程对账”): the one rule every page reads a title by, so the same task is called the same thing everywhere.
+ * A title or line with the working identities' names put into words (“让 User 实际用一遍” → “让使用者实际用一遍”, “leader 登记” →
+ * “项目负责人登记”; “Leader 每日排程对账” stays): the one rule every page reads a title by, so the same task is called the same thing everywhere.
  */
 export function plainNames(text: string | null | undefined): string {
   // 需求身份 is what older pages called the requirements identity; texts written then still say it.
-  return (text ?? "").replace(pattern, name => dutyNames[name.toLowerCase()] ?? name).replace(/需求身份/gu, dutyNames.requirements!).replace(spaces, "");
+  return (text ?? "").replace(pattern, name => keptAsWritten(name) ? name : dutyNames[name.toLowerCase()] ?? name)
+    .replace(/需求身份/gu, dutyNames.requirements!).replace(spaces, "");
 }

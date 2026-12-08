@@ -90,14 +90,16 @@ test("document list: order, server filters, search and the address", { skip }, a
   assert.equal(await search(page).inputValue(), "对账");
   assert.equal(await kind(page).inputValue(), "all");
   await page.goBack();
-  // 按时间查看 is itself a step in the address: back from the first condition leaves the time view on, one more back returns to 按任务查看,
-  // and a pasted address with `view=time` opens the table again.
+  // 按时间查看 is part of the address: back to no condition keeps the time view, 按任务查看 takes it out of the address and back puts it
+  // in again, and a pasted address with `view=time` opens the table.
   await page.waitForFunction(() => location.search === "?view=time");
   assert.equal(await search(page).inputValue(), "");
-  await page.getByRole("button", { name: "按任务查看" }).waitFor();
-  await page.goBack();
+  await page.getByRole("button", { name: "按任务查看" }).click();
   await page.waitForFunction(() => location.search === "");
   await page.getByRole("button", { name: "按时间查看" }).waitFor();
+  await page.goBack();
+  await page.waitForFunction(() => location.search === "?view=time");
+  await page.getByRole("button", { name: "按任务查看" }).waitFor();
   await load(page, "documents?view=time");
   await page.getByRole("button", { name: "按任务查看" }).waitFor();
   await page.locator("table tbody tr").first().waitFor();
