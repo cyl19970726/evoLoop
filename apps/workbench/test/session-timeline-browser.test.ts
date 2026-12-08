@@ -549,6 +549,8 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   for (const viewport of [{ width: 1536, height: 900 }, { width: 1440, height: 900 }, { width: 1171, height: 900 },
     { width: 871, height: 900 }, { width: 390, height: 844 }, { width: 1280, height: 560 }]) {
     await page.setViewportSize(viewport);
+    const rail = viewport.width < 760 ? '[data-rail="drawer"]' : ':not([data-rail="drawer"])';
+    await page.locator(`[data-shell="frame"]${rail}`).waitFor();
     const overflow = await page.evaluate(() => ({ width: document.body.scrollWidth, offenders: [...document.querySelectorAll<HTMLElement>("body *")]
       .filter(element => element.getBoundingClientRect().right > innerWidth + 1)
       .slice(0, 8).map(element => ({ tag: element.tagName, className: element.className, text: element.textContent?.slice(0, 80),
