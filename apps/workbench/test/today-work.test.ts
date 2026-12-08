@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { DailyWork } from "../src/features/overview/dailyReport.ts";
 import type { ReportTaskFacts } from "../src/features/overview/dailyReportReads.ts";
-import { advanceGroup, completedInLastDay, firstReportSentence, groupAdvance, inLastDay, originKind, returnedObservations, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
+import { advanceGroup, completedInLastDay, firstReportSentence, groupAdvance, inLastDay, originKind, returnedObservations, splitAdvice, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
 
 const now = Date.parse("2026-12-08T00:01:00+08:00");
 const hour = 3_600_000;
@@ -73,4 +73,11 @@ test("today's tasks are grouped by whose hands they are in, returned work first"
   assert.deepEqual(groupAdvance([work("a", "unassigned"), work("b", "awaiting_acceptance"), work("c", "rework"), work("d", "unassigned"), work("e", "ready")])
     .map(({ group, rows }) => [group, rows.map(row => row.item.taskId)]),
   [["rework", ["c"]], ["acceptance", ["b"]], ["unassigned", ["a", "d"]], ["other", ["e"]]]);
+});
+
+test("a decision's advice is taken out of its facts, wherever the proposer wrote it", () => {
+  assert.deepEqual(splitAdvice(["到期日 12-04，已过期 4 天", "评估文档出到第 10 版；建议：算达成"]),
+    { facts: ["到期日 12-04，已过期 4 天", "评估文档出到第 10 版"], advice: "算达成" });
+  assert.deepEqual(splitAdvice(["剩 3 项", "建议：改期到 12-10，和试行回看同一天收尾。"]), { facts: ["剩 3 项"], advice: "改期到 12-10，和试行回看同一天收尾" });
+  assert.deepEqual(splitAdvice(["没有人提过建议书", "只有一份草稿"]), { facts: ["没有人提过建议书", "只有一份草稿"], advice: null });
 });

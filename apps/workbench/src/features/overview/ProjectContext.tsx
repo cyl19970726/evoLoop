@@ -2,7 +2,7 @@ import { useSyncExternalStore, type ReactNode } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { hasPermission, mayRespondAsHuman, type Principal } from "@evoloop/contracts";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
-import { Icon, cardSurface, cn } from "@evoloop/ui";
+import { Chip, Icon, cardSurface, cn } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
 import { actorText } from "../../shared/actorPresentation";
 import { appHistory, onAddressChange } from "../../shared/navigation";
@@ -15,7 +15,7 @@ import { briefHref, useBriefShelf } from "./briefReads";
 import { goalDigest, reportText, type DailyWork } from "./dailyReport";
 import { readDailyGoals, readDailyWork, readDiscussionQuestion, readOpinion, readReportTaskFacts } from "./dailyReportReads";
 import { dayKeyOf, decisionRequestAnchor } from "./todayPresentation";
-import { inLastDay, lastDayFacts, returnedObservations, todayActor, todayMilestone, todayWorkGroups } from "./todayWork";
+import { inLastDay, lastDayFacts, returnedObservations, splitAdvice, todayActor, todayMilestone, todayWorkGroups } from "./todayWork";
 import { AdvanceSection, LastDaySection, MilestoneSection, SummaryTiles, useReportNow } from "./TodayWorkReport";
 import { StalledList, WaitingList } from "./WaitingList";
 import { OrganisationLine } from "./OverviewTop";
@@ -149,13 +149,18 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
       deadline={goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline} milestones={goalMilestones} pending={tasksPending} />
     <section aria-labelledby="today-decisions" data-today-block="decisions" className="flex min-w-0 flex-col gap-2">
       <h2 id="today-decisions" className={heading}>要你决定</h2>
-      {cards.map(card => <article key={card.id} data-daily-decision={card.id}
+      {cards.map(card => {
+        const { facts, advice } = splitAdvice(card.facts);
+        return <article key={card.id} data-daily-decision={card.id}
         className={cn(cardSurface, "flex min-w-0 flex-col gap-1.5 border-l-2 border-l-running px-3.5 py-3 compact:px-4 [overflow-wrap:anywhere]")}>
         <h3 className="m-0 text-body font-semibold text-foreground">{card.question}</h3>
-        {card.facts.map((fact, index) => <p className={cn(secondary, "m-0")} key={index}>{fact}</p>)}
+        {facts.map((fact, index) => <p className={cn(secondary, "m-0")} key={index}>{fact}</p>)}
+        {advice && <p data-daily-advice="" className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-small text-foreground">
+          <Chip tone="running">建议</Chip><span className="min-w-0 font-medium">{advice}</span></p>}
         {card.why && <p className={cn(muted, "m-0")}>{card.why}</p>}
         <a className={cn(link, "inline-flex min-h-8 items-center gap-1.5 text-small font-medium")} href={card.to}>{card.linkText}<Icon name="chevron-right" size={14} /></a>
-      </article>)}
+      </article>;
+      })}
       {(!cards.length || decisionIncomplete) && <p className={cn(secondary, "m-0")} role={decisionLoading || decisionIncomplete ? "status" : undefined}>
         {cards.length ? "还有来源暂未核对完整。" : `${decisionSummary}。`}
       </p>}

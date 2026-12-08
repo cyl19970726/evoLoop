@@ -1,7 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Chip, Meter, StackedBar, cardSurface, cn, toneColor, type Tone } from "@evoloop/ui";
+import { holdSummary, holdTarget } from "../../shared/providerHoldPresentation";
+import { useProviderHolds } from "../../shared/providerHolds";
 import { timingDuration } from "../../shared/taskTiming";
+import { useHoldSentence } from "../../shared/ui/HoldSentence";
 import { href } from "../../shared/ui/shared";
 import { currentFollowUpTask, TaskCurrentResponsibility } from "../workflow";
 import { reviewInitiation, type DailyWork } from "./dailyReport";
@@ -124,8 +127,8 @@ export function AdvanceSection({ context, rows, later, complete, pending }: { co
   </section>;
 }
 
-function HistoryCard({ label, kind, count, sub, tone, rows, complete, children, limit = 4 }: { label: string; kind: string; count: number; sub?: ReactNode; tone: Tone;
-  rows?: ReactNode[]; complete: boolean; children?: ReactNode; limit?: number }) {
+function HistoryCard({ label, kind, count, sub, tone, rows, complete, children, limit = 4, lead }: { label: string; kind: string; count: number; sub?: ReactNode; tone: Tone;
+  rows?: ReactNode[]; complete: boolean; children?: ReactNode; limit?: number; lead?: ReactNode }) {
   const shown = rows?.slice(0, limit) ?? [], rest = rows?.slice(limit) ?? [];
   return <div data-history={kind} className={cn(cardSurface, "flex min-w-0 flex-col gap-2 px-3.5 py-3 text-small [overflow-wrap:anywhere] compact:px-4")}>
     <dt className="m-0 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
@@ -133,12 +136,29 @@ function HistoryCard({ label, kind, count, sub, tone, rows, complete, children, 
       <span className="text-body font-semibold text-foreground">{label}</span>
       {sub && <span className={muted}>{sub}</span>}
     </dt>
-    <dd className="m-0 min-w-0 space-y-1">{children ?? (shown.length ? <>{shown}
+    <dd className="m-0 min-w-0 space-y-1">{lead}{children ?? (shown.length ? <>{shown}
       {rest.length > 0 && <details data-history-more="">
         <summary className="cursor-pointer py-0.5 text-text-secondary">还有 {rest.length} 项</summary>
         <div className="space-y-1 pt-1">{rest}</div>
       </details>}</> : <p className={cn(muted, "m-0")}>{complete ? "没有" : "暂未读全"}</p>)}</dd>
   </div>;
+}
+
+/**
+ * The whole team stopped by the model service, in the very sentence of the bar above every page, with since when: the first thing "停住了" has to say,
+ * because every other stalled row follows from it. Nothing is rendered while no provider is held or the list is not read.
+ */
+function TeamStoppage({ projectId, today }: { projectId: string; today: string }) {
+  const holds = useProviderHolds(projectId, true);
+  const summary = holdSummary(holds.data);
+  const sentence = useHoldSentence(projectId, summary);
+  if (!summary || !sentence) return null;
+  const opened = (holds.data?.items ?? []).filter(hold => hold.state === "held").map(hold => hold.openedAt).sort()[0];
+  return <p data-daily-hold="" className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 border-b border-border pb-2 text-foreground">
+    <Chip tone="blocked">全队停工</Chip>
+    <span className="min-w-0">{sentence}{opened && <span className={muted}> · 自 <When at={opened} today={today} /> 起</span>}</span>
+    <a className={link} href={holdTarget(projectId, summary)}>去处理</a>
+  </p>;
 }
 
 const originTone: Readonly<Record<OriginKind, Tone>> = { owner: "violet", schedule: "sky", session: "teal", unread: "idle" };
@@ -160,6 +180,7 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
         rows={returned.map(({ item, events }) => <p className="m-0" key={item.taskId}>
           <TaskLink projectId={projectId} item={item} /> · 退回 {events.length} 次，最近一次：{returnReason(facts?.get(item.taskId), events[0]?.id)}</p>)} />
       <HistoryCard label="停住了" kind="stalled" tone="blocked" limit={Infinity} count={stalled.length + overdue.length} complete={complete && milestoneComplete}
+        lead={<TeamStoppage projectId={projectId} today={today} />}
         sub={stalled.length + overdue.length > 0 && `${stalled.length} 项任务超过 12 小时没人动，${overdue.length} 个里程碑过期没回看`}
         rows={[
           ...stalled.map(({ work, since }) => {

@@ -160,3 +160,17 @@ export function lastDayFacts(items: readonly LeaderWorkTask[], open: readonly Da
   return { completed, returned, overdue, stalled, proposed };
 }
 export type LastDayFacts = ReturnType<typeof lastDayFacts>;
+
+/** A decision's facts with the proposer's own advice taken out ("…；建议：算达成"), so the page can set the advice apart from the facts. */
+export function splitAdvice(facts: readonly string[]): { facts: string[]; advice: string | null } {
+  const kept: string[] = [];
+  let advice: string | null = null;
+  for (const fact of facts) {
+    const match: RegExpExecArray | null = advice === null ? /(?:^|[；;。，,]\s*)建议[:：]\s*(\S.*)$/u.exec(fact) : null;
+    if (!match) { kept.push(fact); continue; }
+    advice = (match[1] ?? "").replace(/[。；;\s]+$/u, "");
+    const before = fact.slice(0, match.index).trim();
+    if (before) kept.push(before);
+  }
+  return { facts: kept, advice };
+}
