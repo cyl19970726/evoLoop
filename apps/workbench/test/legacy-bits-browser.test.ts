@@ -68,7 +68,7 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
         posts.push({ path: url.pathname, body: payload });
         value = { status: "applied", operationId: payload.operationId, entityId: url.pathname.endsWith("/git") ? gitRef : decisionId };
       }
-      else if (url.pathname === "/api/session") value = { principal: { actorId: "lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
+      else if (url.pathname === "/api/session") value = { principal: { actorId: "lead", identityKind: "human", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
       else if (url.pathname === p) value = { id: projectId, title: "旧组件换新", createdAt: stamp };
       else if (url.pathname === `${p}/tasks/${taskId}` || url.pathname === `${p}/tasks/${otherTaskId}`) {
         const current = url.pathname.endsWith(taskId) ? task : { ...task, id: otherTaskId, currentRevisionId: otherTaskId, title: "补齐来源" };
@@ -145,6 +145,7 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
   // 当前工作: the Markdown text on tokens (no old wrapper), the collaboration thread read in words.
   // Scoped to the body section itself (`data-task-body`): 完成条件 now renders its own acceptance text as Markdown
   // too (tasks.md), so an unscoped `.markdown-body` picks up two and `.first()` no longer reaches 正文's.
+  await taskPage.locator("[data-task-more] > summary").click();
   const markdown = taskPage.locator("[data-task-body] .markdown-body").first();
   await markdown.getByRole("heading", { name: "背景" }).waitFor();
   assert.equal(await markdown.evaluate(element => !!element.closest("[data-legacy]")), false, "the task text is not old markup");
@@ -247,10 +248,11 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
   // 等你处理的 on 今天 (the 待我处理 page became this list in step 5; the old address lands on it): the rows in words and no identifiers; a reread that
   // fails keeps the rows it had and says they are the last read; a first read that fails names the kind and never says there is nothing. (That a failed
   // kind is named, the count is a floor and there is a retry is also in overview-first-screen-ci-browser.test.ts; the kept rows are only here.)
-  await go(`/p/${projectId}/inbox`);
+  await go(`/p/${projectId}/overview`);
+  await pageBrowser.getByRole("link", { name: "全部待处理", exact: true }).click();
   const inbox = pageBrowser.locator("[data-today-block=waiting]");
   const acceptance = inbox.locator("[data-waiting-row=acceptance]").first();
-  await acceptance.waitFor({ timeout: 15000 });
+  await acceptance.waitFor({ timeout: 15000 }).catch(async () => assert.fail(`acceptance row at ${pageBrowser.url()}: ${await inbox.innerText({ timeout: 1000 }).catch(() => "(list absent)")}`));
   assert.equal((await acceptance.locator("[data-waiting-caption]").innerText()).trim(), "待我验收");
   await acceptance.locator("[data-waiting-detail-toggle]").click();
   assert.equal((await acceptance.locator("[data-waiting-note]").innerText()).trim(), "候选验收 · 按说明改一处文档", "what is asked is the first line of 详情");
@@ -261,14 +263,17 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
   await pageBrowser.locator("[data-today-reread]").click();
   await inbox.locator("[data-waiting-failed]").filter({ hasText: "依据变化的行是上次读回的，当前待核对" }).waitFor({ timeout: 20000 });
   assert.equal(await inbox.locator("[data-waiting-row=impact]").count(), 1, "the row read before is kept, said as the last read");
-  // A first read that fails (a fresh page, nothing read before).
-  await pageBrowser.goto(`${base}/p/${projectId}/inbox`);
-  await pageBrowser.getByLabel("访问令牌").fill("fixture-token");
-  await pageBrowser.getByRole("button", { name: "进入", exact: true }).click();
-  await inbox.locator("[data-waiting-failed]").waitFor({ timeout: 20000 });   // tried again before it counts as failed
-  assert.match(await inbox.locator("[data-waiting-failed]").innerText(), /有 1 类没读到（依据变化）：读取失败不代表没有事/);
-  assert.doesNotMatch(await inbox.locator("[data-waiting-folded]").innerText().catch(() => ""), /依据变化/, "a failed kind is never among the empty ones");
-  assert.equal(await inbox.locator("[data-waiting-row=impact]").count(), 0);
+  // A new browser page starts without the cached successful read.
+  const fresh = await context.newPage();
+  await fresh.goto(`${base}/p/${projectId}/overview#waiting`);
+  await fresh.getByLabel("访问令牌").fill("fixture-token");
+  await fresh.getByRole("button", { name: "进入", exact: true }).click();
+  const firstInbox = fresh.locator("[data-today-block=waiting]");
+  await firstInbox.locator("[data-waiting-failed]").waitFor({ timeout: 20000 });
+  assert.match(await firstInbox.locator("[data-waiting-failed]").innerText(), /有 1 类没读到（依据变化）：读取失败不代表没有事/);
+  assert.doesNotMatch(await firstInbox.locator("[data-waiting-folded]").innerText({ timeout: 1000 }).catch(() => ""), /依据变化/, "a failed kind is never among the empty ones");
+  assert.equal(await firstInbox.locator("[data-waiting-row=impact]").count(), 0);
+  await fresh.close();
   await fetch(`${base}/__fixture/heal?what=impacts`);
 
   // 日程: the schedule's own zone, with the reader's clock (Asia/Shanghai) added because it reads otherwise.

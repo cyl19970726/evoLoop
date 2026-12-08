@@ -174,6 +174,24 @@ npm run docs:screenshots -- --only task,tasks --skip-build  # 只截几页，复
 
 **浏览器测试**用同样的两个变量：先 `npm run build`，CI 那一组是 `npm run test:browser`（文件名以 `-ci-browser.test.ts` 结尾的，加一张冻结的旧名单），只在本地跑的是其余的 `*-browser.test.ts`，一次跑一个文件：`node --import tsx --test apps/workbench/test/<文件>`。浏览器路径的变量名是 `EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH`；有几份旧测试只认旧名 `EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE`，所以在本机用自己的 Chrome 跑本地测试时两个都设上最稳（`entry-pages`、`settings-pages`、`connectors`、`evaluations`、`document-revisions`、`knowledge`、`member-choice`、`work-status-retry-pagination` 已两个都认）。没设时用 Playwright 自带的浏览器，没装就在启动时失败，这不是页面的问题。
 
+**页面重写合并前。** 构建待合并的提交，再跑覆盖改动页面的本机浏览器测试。外壳、导航或共同布局重写时跑完整的本机清单。下面的 Bash 命令从所有浏览器测试中排除 CI 的完整名单，包括仍在门禁里的旧文件。
+
+```bash
+npm run build
+local_browser_list=$(mktemp)
+comm -23 \
+  <(git ls-files 'apps/workbench/test/*-browser.test.ts' | LC_ALL=C sort) \
+  <(node scripts/lib/browser-tests.mjs | LC_ALL=C sort) > "$local_browser_list"
+failed=0
+while IFS= read -r file; do
+  EVOLOOP_BROWSER_TEST_REQUIRED=1 node --import tsx --test "$file" || failed=1
+done < "$local_browser_list"
+rm "$local_browser_list"
+test "$failed" -eq 0
+```
+
+也可以用 `comm` 单独列出文件，按改动范围逐个运行。检查每个文件的测试汇总，把实际运行的文件、提交、结果和环境跳过原因记进 PR。失败时先用当前页面和原断言核对读者行为，再决定更新断言、保留反例交需求，或在确认已有等价用例后删除重复检查。
+
 **什么时候重跑**：改了页面源码、布局或共用组件的 PR，重跑受影响的页面，提交变化的图，并在 PR 里写明变化了几张。新页面在 `pages.mjs` 加一项、在夹具里补数据，再在页面说明的“截图”一节引用。组件样例页 `/ui` 没有页面说明（组件外观以它为准，见[组件样例页](components.md#组件样例页)），它的截图也在这里：
 
 ![组件样例页](../assets/frontend-pages/ui-samples-1440.png)

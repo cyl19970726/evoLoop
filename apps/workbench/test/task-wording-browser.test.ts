@@ -123,6 +123,7 @@ test("a task's version line says in Chinese who made it and why; identifiers sta
 
   // The body's headings sit below the page title: one h1 on the page.
   assert.equal(await page.locator("h1").count(), 1, "the page has a single h1");
+  await page.locator("[data-task-more] > summary").click();
   await page.getByRole("main").getByRole("heading", { level: 3, name: "巡检要点" }).waitFor();
   await page.getByRole("main").getByRole("heading", { level: 4, name: "第一步" }).waitFor();
   if (shots) await page.screenshot({ path: `${shots}/task-schedule-version-1440.png` });

@@ -63,9 +63,9 @@ test("a delayed retry preserves statuses from a newly loaded Task page", { skip:
   await page.goto(`${base}/p/${projectId}/work?state=all`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
-  // The table view (center) and the inner rail both report it; assertions use the table's copy.
+  // The list stays readable while its progress retry is pending.
   const warning = page.locator("main [data-status-warning]");
-  const business = page.locator('main tbody[data-group="business"]');
+  const business = page.locator('main [data-task-groups]');
   await warning.waitFor({timeout:5000}).catch(async()=>assert.fail(`First status read: ${await page.locator("body").innerText()}`));
   await warning.getByRole("button", { name: "重试读取工作进度" }).click({timeout:5000}).catch(async()=>assert.fail(`Retry button: ${await page.locator("body").innerText()}`));
   let pending = false;

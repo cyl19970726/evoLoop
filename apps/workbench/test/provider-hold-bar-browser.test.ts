@@ -170,7 +170,7 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
 
     // Nothing held: no bar, and 等你处理的 with every kind empty says so once.
     holds = [];
-    await open(page, `/p/${projectId}/overview`);
+    await open(page, `/p/${projectId}/overview#waiting`);
     await page.locator("[data-waiting-empty]").waitFor();
     assert.equal(await page.locator("[data-provider-hold-bar]").count(), 0, "no hold, no bar");
     assert.match(await page.locator("[data-waiting-empty]").innerText(), /现在没有等你处理的事。/);
