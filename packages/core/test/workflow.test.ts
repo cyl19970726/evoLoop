@@ -65,6 +65,7 @@ type State = {
 class MemoryUow implements UnitOfWork {
   runtimeRun: RuntimeRunRecord | null = null;
   signedRunSubmitter: string | null = null;
+  requests: import("@evoloop/contracts/decision-requests").DecisionRequest[] = [];
   state: State = {
     project: null, documents: {}, documentRevisions: {}, documentDecisions: [], tasks: {},
     taskRevisions: {}, bases: {}, links: [], impacts: {}, basisDecisions: [], operations: {}, outbox: [],
@@ -221,6 +222,8 @@ class MemoryUow implements UnitOfWork {
       getSignedRunSubmitter: async () => this.signedRunSubmitter,
       insertObservation: async item => { state.observations.push(item); },
       insertTaskClosure: async item => { state.closures.push(item); },
+      decisionRequests: { insertDecisionRequest: async item => { this.requests.push(item); }, getDecisionRequest: async () => null,
+        updateDecisionRequest: async () => {}, listOpenDecisionRequests: async () => [] },
       savepoint: async (work) => {
         const before = structuredClone(state);
         try { return await work(); } catch (error) { state = before; throw error; }
@@ -1069,4 +1072,63 @@ test("a Task reads back its boundary and whether it is met now, from the reposit
   assert.equal((await delivered.service.getTask(principal, projectId, taskA)).completion?.boundary, "delivered");
   const legacy = fixture(); await deliveredTask(legacy, undefined, "repo/result", "r1");
   assert.equal((await legacy.service.getTask(principal, projectId, taskA)).completion, undefined, "a Task that declared nothing shows nothing");
+});
+
+const methods = (reviewer: string | null = "user") => ({ taskMethods: {
+  describe: async (name: string) => name === "method-trial" ? { name, title: "照原型改界面", maturity: "trial" as const }
+    : name === "method-approved" ? { name, title: "定时工作", maturity: "approved" as const } : null,
+  resultReviewer: () => reviewer } });
+
+test("a Task's method must be a readable method skill or `new`; it rides every later revision and changes only while todo", async () => {
+  const f = fixture(methods());
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  const create = (method: string | null | undefined, taskId = taskA) => f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(), taskId,
+    title: "今天页改成日报", content: "让使用者早上一眼看到昨天做成了什么", acceptance: "读得出来", owner: ownerRoleId, ...(method === undefined ? {} : { method }) });
+  const unknown = await create("method-missing");
+  assert.equal(unknown.status === "rejected" ? unknown.code : null, "TASK_METHOD_UNKNOWN");
+  assert.match(unknown.status === "rejected" ? unknown.message : "", /method-missing.*没做过的一类事写 new/);
+  assert.equal((await create("method-trial")).status, "applied");
+  const revision = async () => (await f.service.getTask(principal, projectId, taskA)).revision!;
+  assert.equal((await revision()).method, "method-trial");
+  const update = (version: number, method?: string | null) => f.service.execute(principal, { type: "task.update", projectId, operationId: f.operation(), taskId: taskA,
+    expectedVersion: version, title: "今天页改成日报", content: "让使用者早上一眼看到昨天做成了什么", acceptance: "读得出来", owner: ownerRoleId,
+    consumer: null, reason: "Edit", ...(method === undefined ? {} : { method }) });
+  assert.equal((await update(1)).status, "applied");
+  assert.equal((await revision()).method, "method-trial", "an update that does not mention the method keeps it");
+  assert.equal((await update(2, "new")).status, "applied");
+  assert.equal((await revision()).method, "new");
+  assert.equal((await f.service.execute(principal, { type: "task.start", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 3, reason: "Start" })).status, "applied");
+  assert.equal((await revision()).method, "new", "starting keeps the method");
+  const late = await update(4, "method-approved");
+  assert.equal(late.status === "rejected" ? late.code : null, "REOPEN_REQUIRED");
+  const plain = fixture();
+  await plain.service.execute(principal, { type: "project.create", projectId, operationId: plain.operation(), title: "Project" });
+  assert.equal((await plain.service.execute(principal, { type: "task.create", projectId, operationId: plain.operation(), taskId: taskA, title: "T", content: "C",
+    acceptance: "A", owner: ownerRoleId })).status, "applied");
+  assert.equal((await plain.service.getTask(principal, projectId, taskA)).revision!.method, undefined, "a Task that names no method stores none");
+});
+
+test("closing a Task whose method is new or on trial asks the configured identity to look once; approved, no method, or the closer being that identity asks nobody", async () => {
+  async function closeWith(method: string | undefined, reviewer: string | null = "user") {
+    const f = fixture(methods(reviewer));
+    const { close } = await deliveredTask(f, "delivered", "repo/result", "r1");
+    if (method) {
+      const id = f.uow.state.tasks[taskA]!.currentRevisionId;
+      f.uow.state.taskRevisions[id] = { ...f.uow.state.taskRevisions[id]!, method };
+    }
+    assert.equal((await close()).status, "applied");
+    return f.uow.requests;
+  }
+  const trial = await closeWith("method-trial");
+  assert.equal(trial.length, 1);
+  assert.equal(trial[0]!.requestedFrom, "user"); assert.equal(trial[0]!.requestedBy, principal.actorId); assert.equal(trial[0]!.taskId, taskA);
+  assert.equal(trial[0]!.subject, "看一眼结果：Boundary");
+  assert.match(trial[0]!.question, /按试行中的方法「照原型改界面」做的/);
+  assert.deepEqual(trial[0]!.options, ["是我要的", "不是我要的"]);
+  const fresh = await closeWith("new");
+  assert.match(fresh[0]!.question, /这类事以前没做过，没有现成方法/);
+  assert.equal((await closeWith("method-approved")).length, 0, "an approved method asks nobody");
+  assert.equal((await closeWith(undefined)).length, 0, "a Task with no method asks nobody");
+  assert.equal((await closeWith("method-trial", null)).length, 0, "no configured identity: nobody is asked");
+  assert.equal((await closeWith("method-trial", principal.actorId)).length, 0, "the closer is not asked to look at their own closure");
 });

@@ -188,7 +188,7 @@
 
 ### 正文、执行与验收责任
 
-`task.create` 接收 title/content/acceptance/owner 和按需元数据，一次创建 Task 与主 DocumentRevision。Task/TaskRevision 的 content 是固定主正文的读取投影，不另存正文。Task.kind 可为空或 implementation/research/validation/defect/documentation/operation（迁移 095 扩到六种，旧数据不变）；所有类型共用 todo/in_progress/done/cancelled。项目 Goal 与 Role.goal 不改变含义，Schedule 的新 TaskTemplate 使用 content，旧模板仅在读取时兼容。
+`task.create` 接收 title/content/acceptance/owner 和按需元数据，一次创建 Task 与主 DocumentRevision。Task/TaskRevision 的 content 是固定主正文的读取投影，不另存正文。Task.kind 可为空或 implementation/research/validation/defect/documentation/operation（迁移 095 扩到六种，旧数据不变）；所有类型共用 todo/in_progress/done/cancelled。TaskRevision.method 可为空、`new` 或一份方法 skill 的名字（迁移 127，DEC-060）：方法 skill 是 `.agents/skills/<名字>/SKILL.md` 且头部 `metadata.kind` 为 `task-method`，`metadata.maturity` 为 `trial` 或 `approved`。`task.create`、`task.update` 写入时由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`。任务输入签名只在写了方法时包含它。方法为 `new` 或 `trial` 的 Task 关闭时，在同一事务里向私有配置 `methodResultReviewers` 为该项目指定的身份写一条 decision request（关闭者本人是该身份、方法已认可、未写方法或未配置时不写）。项目 Goal 与 Role.goal 不改变含义，Schedule 的新 TaskTemplate 使用 content，旧模板仅在读取时兼容。
 
 开始时校验当前版本、实际授权和固定原件，原子发布主正文、封存 BasisSet 并进入 in_progress；外部材料可显式加入，主正文会自动加入，无需独立创建/采纳其他 Document。`task.start` 保留明确的 Task 决定权核验；状态简化不把旧提议自动变成已获准运行。Runtime 只从已开始的 in_progress Task 派发。
 

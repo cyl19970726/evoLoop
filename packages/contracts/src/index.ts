@@ -62,6 +62,11 @@ export const documentBasisSchema = z.strictObject({ documentId: idSchema, revisi
 export type DocumentBasis = z.infer<typeof documentBasisSchema>;
 const basisSchema = z.array(documentBasisSchema).min(1).max(20);
 export const taskKindSchema = z.enum(["implementation", "research", "validation", "defect", "documentation", "operation"]);
+/** A Task's method: the project skill (`.agents/skills/<name>/SKILL.md`) that says how this kind of work is done and accepted. `new` marks a kind not done before. */
+export const taskMethodSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
+export const NEW_TASK_METHOD = "new";
+/** What the service knows about one method skill at the source commit it reads. */
+export interface TaskMethodInfo { name: string; title: string; maturity: "trial" | "approved" }
 export const documentKindSchema = z.enum(["task", "issue", "spec", "discussion", "report", "organization_review", "brief"]);
 export const documentStatusSchema = z.enum(["draft", "published", "archived"]);
 export const documentOriginSchema = z.strictObject({ taskId: idSchema, runId: idSchema.optional() });
@@ -74,8 +79,8 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...common, type: z.literal("document.publish"), documentId: idSchema, expectedVersion: version, revisionId: idSchema, reason: text }),
   z.strictObject({ ...common, type: z.literal("document.archive"), documentId: idSchema, expectedVersion: version, reason: text }),
   z.strictObject({ ...common, type: z.literal("document.restore"), documentId: idSchema, expectedVersion: version, reason: text }),
-  z.strictObject({ ...common, type: z.literal("task.create"), taskId: idSchema, title, content: z.string().min(1).max(65536), acceptance: text, owner: text, kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"), domainId: idSchema.nullable().optional(), documentIds: z.array(idSchema).max(20).optional(), stageId: idSchema.optional(), noStage: z.boolean().optional().describe("不属于任何阶段时填 true，须同时写 noStageReason；与 stageId 二选一"), noStageReason: text.optional().describe("不属于阶段的原因（noStage 为 true 时必填）"), consumer: declaredConsumer, useRequired: consumerUseRequired, acceptanceMode, acceptanceTarget, acceptancePurpose: z.enum(acceptancePurposes).optional(), acceptancePrecondition, completionBoundary, evidence: text.optional(), stopCondition: text.optional(), timing: taskTimingSchema.optional() }),
-  z.strictObject({ ...common, type: z.literal("task.update"), taskId: idSchema, expectedVersion: version, title, content: z.string().min(1).max(65536), acceptance: text, owner: text, kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"), domainId: idSchema.nullable().optional(), documentIds: z.array(idSchema).max(20).optional(), stageId: idSchema.nullable().optional(), consumer: declaredConsumer.nullable(), useRequired: consumerUseRequired, acceptanceMode, acceptanceTarget: acceptanceTargetUpdate, acceptancePurpose: z.enum(acceptancePurposes).nullable().optional(), acceptancePrecondition, evidence: text.optional(), stopCondition: text.optional(), reason: text, repeatScope: z.enum(["this", "this_and_future"]).optional(), expectedTimingVersion: z.number().int().positive().optional(),
+  z.strictObject({ ...common, type: z.literal("task.create"), taskId: idSchema, title, content: z.string().min(1).max(65536), acceptance: text, owner: text, kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"), method: taskMethodSchema.nullable().optional().describe("这一类事的方法 skill 名；没做过写 new"), domainId: idSchema.nullable().optional(), documentIds: z.array(idSchema).max(20).optional(), stageId: idSchema.optional(), noStage: z.boolean().optional().describe("不属于任何阶段时填 true，须同时写 noStageReason；与 stageId 二选一"), noStageReason: text.optional().describe("不属于阶段的原因（noStage 为 true 时必填）"), consumer: declaredConsumer, useRequired: consumerUseRequired, acceptanceMode, acceptanceTarget, acceptancePurpose: z.enum(acceptancePurposes).optional(), acceptancePrecondition, completionBoundary, evidence: text.optional(), stopCondition: text.optional(), timing: taskTimingSchema.optional() }),
+  z.strictObject({ ...common, type: z.literal("task.update"), taskId: idSchema, expectedVersion: version, title, content: z.string().min(1).max(65536), acceptance: text, owner: text, kind: taskKindSchema.nullable().optional(), affectsInterface: z.boolean().optional().describe("是否改变使用者可见的页面、组件或交互"), method: taskMethodSchema.nullable().optional().describe("这一类事的方法 skill 名；没做过写 new"), domainId: idSchema.nullable().optional(), documentIds: z.array(idSchema).max(20).optional(), stageId: idSchema.nullable().optional(), consumer: declaredConsumer.nullable(), useRequired: consumerUseRequired, acceptanceMode, acceptanceTarget: acceptanceTargetUpdate, acceptancePurpose: z.enum(acceptancePurposes).nullable().optional(), acceptancePrecondition, evidence: text.optional(), stopCondition: text.optional(), reason: text, repeatScope: z.enum(["this", "this_and_future"]).optional(), expectedTimingVersion: z.number().int().positive().optional(),
     basis: z.array(z.strictObject({ documentId: idSchema, revisionId: idSchema })).max(19).optional(),
     retentions: z.array(z.strictObject({ documentId: idSchema, revisionId: idSchema,
       observedAdoptedRevisionId: idSchema, reason: text })).max(19).optional() }),
@@ -189,7 +194,7 @@ export function taskVisualPrototype(revision: Pick<DocumentRevision, "format" | 
 export interface TaskRevision {
   visualEvidence?: { affectsInterface: boolean; documents: DocumentBasis[] };
   projectId: string; taskId: string; id: string; version: number;
-  title: string; content: string; contentDocumentId: string; contentRevisionId: string; kind: TaskKind | null; domainId?: string | null;
+  title: string; content: string; contentDocumentId: string; contentRevisionId: string; kind: TaskKind | null; domainId?: string | null; method?: string | null;
   acceptance: string; owner: string; state: TaskRevisionState;
   basisSetId: string | null; actorId: string; reason: string; createdAt: string;
 }

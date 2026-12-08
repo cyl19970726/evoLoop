@@ -26,6 +26,11 @@ export function taskType(kind: TaskKind | null | undefined): string {
   return kind ? taskTypeLabel[kind] : "未分类";
 }
 
+/** The Task's method as the caption shows it: the method skill's name, "没做过" for a kind not done before, nothing when none is declared. */
+export function taskMethodCaption(method: string | null | undefined): string {
+  return !method ? "" : method === "new" ? " · 方法：没做过，按三问验收" : ` · 方法：${method}`;
+}
+
 /**
  * The goal line of a Task: the stage goal when the work index has one (an explicit field), otherwise nothing. The body is shown
  * in full right below, so quoting its first paragraph as a "goal" only said the same thing twice (and lost its code styling).

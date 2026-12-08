@@ -1,7 +1,7 @@
 import { reselectVisualRevisions, taskVisualEvidence } from "./task-visual-evidence.js";
 import { reviewMetadata, validatePreviousReview } from "./documents/organization-review.js";
 import { deriveStageProjection } from "@evoloop/contracts/stage-projection";
-import { commandSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
+import { NEW_TASK_METHOD, commandSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { commandPermissionPolicy, commandPolicy } from "./command-policy.js";
 export { commandPermissionPolicy, commandPolicy } from "./command-policy.js";
 import { applyTaskAttention } from "./task-attention-command.js";
@@ -69,6 +69,12 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   /** True once the release that carries the completion boundary is running: a new delivery-type Task must then declare one. Off (the default) only in tests and old hosts. */
   requireCompletionBoundary?: boolean;
   requireInterfaceDeclaration?: boolean;
+  /** Reads the project's method skills. Absent (unit fixtures): a Task's method is stored unchecked and closing asks nobody to look. */
+  taskMethods?: {
+    describe(name: string): Promise<import("@evoloop/contracts").TaskMethodInfo | null>;
+    /** The identity asked to look at the result of a closed Task whose method is new or on trial; null: nobody is asked. */
+    resultReviewer?(projectId: string): string | null;
+  };
   /** True in the running service: `task.create` must choose a stage (`stageId`) or "not part of any stage" (`noStage` + `noStageReason`). Off only in unit fixtures that predate the rule; there is no transition period in a deployment. */
   requireTaskStage?: boolean;
   recoveryAuthority?: RecoveryAuthority;
@@ -486,6 +492,7 @@ export class WorkflowService {
         if (this.deps.requireInterfaceDeclaration && command.affectsInterface === undefined)
           throw new DomainError("TASK_INTERFACE_DECLARATION_REQUIRED", "请声明这项任务是否改变使用者可见的页面、组件或交互");
         const visualEvidence = await taskVisualEvidence(tx, command.affectsInterface, documentIds);
+        const method = await this.checkedMethod(command.method ?? null);
         const revisionId = this.deps.ids.next();
         const documentId = this.deps.ids.next();
         const contentRevisionId = this.deps.ids.next();
@@ -500,7 +507,7 @@ export class WorkflowService {
           contentDocumentId: documentId, contentRevisionId, kind: command.kind ?? null, domainId: command.domainId ?? null,
           acceptance: command.acceptance, owner: command.owner, state: "todo" };
         const revision: TaskRevision = { projectId: command.projectId, taskId: task.id, id: revisionId,
-          version: 1, title: task.title, content: task.content, contentDocumentId: documentId, ...(visualEvidence && { visualEvidence }),
+          version: 1, title: task.title, content: task.content, contentDocumentId: documentId, ...(visualEvidence && { visualEvidence }), ...(method && { method }),
           contentRevisionId, kind: task.kind, domainId: task.domainId ?? null, acceptance: task.acceptance, owner: task.owner,
           state: "todo", basisSetId: null, actorId, reason: "Initial task", createdAt: now };
         await tx.insertDocument(document);
@@ -640,6 +647,9 @@ export class WorkflowService {
           throw new DomainError("INCOMPLETE_PROPOSAL", "Stage task needs consumer, evidence and stop condition");
         const contentChanged = task.content !== command.content;
         const kind = command.kind === undefined ? task.kind : command.kind;
+        const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(command.method);
+        if (method !== (prior.method ?? null) && task.state !== "todo")
+          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its method");
         if (task.state === "in_progress" && (contentChanged || task.acceptance !== command.acceptance ||
           task.owner !== command.owner || task.kind !== kind || linked.length !== documentIds.length ||
           command.consumer !== undefined && command.consumer !== priorProposal?.consumer ||
@@ -681,7 +691,7 @@ export class WorkflowService {
         }
         const basisSetId = (prior.basisSetId || selectedExtras !== undefined) ? this.deps.ids.next() : null;
         const revision: TaskRevision = { ...prior, id: revisionId, version: task.version + 1, state: task.state, title: command.title,
-          content: command.content, contentRevisionId, kind, domainId, ...(visualEvidence && { visualEvidence }), acceptance: command.acceptance, owner: command.owner,
+          content: command.content, contentRevisionId, kind, domainId, method, ...(visualEvidence && { visualEvidence }), acceptance: command.acceptance, owner: command.owner,
           basisSetId, actorId, reason: command.reason, createdAt: now };
         await tx.insertTaskRevision(revision);
         if (basisSetId) {
@@ -1053,8 +1063,15 @@ export class WorkflowService {
           return reserveRuntime({ tx, command, principal, now, bypassedStaffingChecks, nextId: () => this.deps.ids.next(), hash: value => this.deps.hasher.hash(value),
             ...(this.deps.runtimeProvider ? { runtimeProvider: this.deps.runtimeProvider } : {}), runtimeProviders: this.runtimeProviders() });
         }
-        return applyWorkflow({ tx, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
+        return applyWorkflow({ tx, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}), ...(this.deps.taskMethods ? { taskMethods: this.deps.taskMethods } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
     }
+  }
+
+  /** A named method must be a method skill the service can read; `new` and null need no skill. */
+  private async checkedMethod(method: string | null): Promise<string | null> {
+    if (method && method !== NEW_TASK_METHOD && this.deps.taskMethods && !await this.deps.taskMethods.describe(method))
+      throw new DomainError("TASK_METHOD_UNKNOWN", `没有名为 ${method} 的方法 skill（.agents/skills/${method}/SKILL.md，metadata.kind 须为 task-method）；没做过的一类事写 new`);
+    return method;
   }
 
   private async read<T>(principal: Principal, projectId: string, action: (reader: Reader) => Promise<T>): Promise<T> {

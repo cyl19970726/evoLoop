@@ -157,6 +157,12 @@ const integrationSchema = z.strictObject({
     pollIntervalMs: z.number().int().min(5000).max(3600000).default(300000),
     reviewTasks: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().min(1).max(100), owner: z.uuid(), consumer: z.string().min(1).max(512) })).max(200).default([]),
   }).optional(),
+  /**
+   * Who looks at the result of a closed Task whose method is new or on trial (one identity per project, normally the user).
+   * A project without an entry asks nobody; an approved method never asks.
+   */
+  methodResultReviewers: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().trim().min(1).max(240) })).max(200)
+    .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One method result reviewer per project").default([]),
   leaderResultNotices: z.strictObject({
     enabled: z.boolean(), pollIntervalMs: z.number().int().min(500).max(60000).default(2000),
     /** DEC-045 W1: notices created from now on travel in Leader notice packets. Default off: new notices keep the one-notice-one-message path. */
@@ -397,7 +403,7 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     return { template, hash: delegationTemplateHash(template) };
   };
   return { runtime, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs,
-    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts,
+    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
     scheduling: configuration.scheduling, staffing: configuration.staffing, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
