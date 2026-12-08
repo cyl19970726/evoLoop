@@ -48,7 +48,8 @@ test("the source layer carries hold number, version and the release command; the
   const summary = holdSummary(listing(hold()))!;
   const rows = holdIdentifiers(summary);
   assert.deepEqual(rows.map(row => row.value), ["h", "3", "runtime.providerHold.release"]);
-  assert.match(holdFacts(summary.holds[0]!), /Codex 额度用完.*已暂停它的新 Turn.*2 个智能体受影响.*3 条消息排队.*充值或重新授权.*复核者一次放行/);
+  assert.doesNotMatch(holdFacts(summary.holds[0]!), /Turn|账户使用者/, "the sentence is in the reader's words");
+  assert.match(holdFacts(summary.holds[0]!), /Codex 额度用完.*新的工作先不开始.*2 个智能体受影响.*3 条消息排队.*需要你充值或重新授权.*有复核权限的成员放行一次/);
 });
 
 test("an unreadable hold list says the state is unknown, and tells the service's failure from a lost connection", () => {

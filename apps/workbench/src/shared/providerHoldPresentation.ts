@@ -60,5 +60,5 @@ export function holdIdentifiers(summary: HoldSummary): Array<{ label: string; va
 
 /** Each hold told in full, for the expanded bar and the 待我处理 section. */
 export function holdFacts(hold: HeldProvider): string {
-  return `${providerName[hold.provider]} ${causeText(hold.category)}，已暂停它的新 Turn；${hold.sessionIds.length} 个智能体受影响，${hold.queuedMessages} 条消息排队等待（新消息照常保存）。需账户使用者处理（充值或重新授权），处理后由复核者一次放行。`;
+  return `${providerName[hold.provider]} ${causeText(hold.category)}，新的工作先不开始；${hold.sessionIds.length} 个智能体受影响，${hold.queuedMessages} 条消息排队等待（新消息照常保存）。需要你充值或重新授权；之后由有复核权限的成员放行一次。`;
 }

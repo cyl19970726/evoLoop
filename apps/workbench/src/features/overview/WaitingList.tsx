@@ -16,6 +16,7 @@ import { FullIdentifiers, type IdentifierRow } from "../../shared/ui/FullIdentif
 import { SessionName, agentNameRead, useSessionName, useTaskName } from "../../shared/ui/RecordName";
 import { date, href } from "../../shared/ui/shared";
 import { useTodayKey } from "./briefReads";
+import { dutyName } from "../../shared/actorNames";
 import { holdCauseLabel, holdFacts, holdIdentifiers, holdSummary, type HeldProvider } from "../../shared/providerHoldPresentation";
 import { useHoldSentence } from "../../shared/ui/HoldSentence";
 import { nameOnly } from "../../shared/workPresentation";
@@ -156,7 +157,7 @@ function HoldRow({ projectId, hold, first, openedAt }: { projectId: string; hold
   const summary = React.useMemo(() => ({ holds: [hold], sessionIds: hold.sessionIds, queuedMessages: hold.queuedMessages }), [hold]);
   const sentence = useHoldSentence(projectId, summary) ?? holdCauseLabel(hold);
   return <Row kind="runtime" first={first} to={only ? sessionHref(projectId, only) : null} open title={sentence}
-    note="充值或重新授权后，由复核者一次放行"
+    note="充值或重新授权后，还要放行一次"
     meta={only ? <AgentWho projectId={projectId} sessionId={only} /> : openedAt ? <ClockWhen label="自" at={openedAt} /> : undefined}>
     <p className="m-0" data-hold-facts="">{holdFacts(hold)}</p>
     {/* With one agent the row's end is that agent; since when it has been held is said here (the detail is open from the start), nowhere else. */}
@@ -172,11 +173,13 @@ function DecisionRow({ context, item, first }: { context: MutationContext; item:
   const look = decisionLook(item.kind);
   const problem = decisionLinkProblem(item);
   const to = decisionLink(projectId, item, context.principal.actorId);
+  // Who asked, as the reader says it (需求会话, 项目负责人 …): the identity's own name stays out of the row, as on every other page.
+  const asker = dutyName(item.proposedBy, context.principal.actorId) ?? "未登记名称的身份";
   // A request with no page of its own is answered right here, and one whose place cannot be opened says why: both start open.
   return <Row kind="decision" first={first} anchor={item.kind === "decision_request" ? decisionRequestAnchor(item.id) : undefined}
     icon={look.icon} tone={look.tone} to={to} open={item.kind === "decision_request" || !!problem}
     title={item.title} note={decisionKindText[item.kind]}
-    meta={<><PersonAvatar name={item.proposedBy} self={item.proposedBy === context.principal.actorId} size={18} /><When label={`${item.proposedBy} 提出`} at={item.at} /></>}>
+    meta={<><PersonAvatar name={asker} self={item.proposedBy === context.principal.actorId} size={18} /><span data-decision-asker=""><When label={`${asker}提出`} at={item.at} /></span></>}>
     {problem && <p className="m-0" role="status" data-decision-link-problem="">{problem}</p>}
     {item.detail.trim() && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.detail}</p>}
     {item.kind === "decision_request" && <div data-decision-answer=""><React.Suspense fallback={<p className={cn(muted, "m-0")} role="status">正在打开答复…</p>}>
