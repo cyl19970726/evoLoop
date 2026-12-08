@@ -201,9 +201,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.match(await report.locator(`[data-daily-milestone="${achieved.stageId}"]`).innerText(), /已达成/);
     const advance = report.locator("[data-today-block=advance]");
     assert.equal(await advance.locator(`[data-daily-task="${taskWait.taskId}"], [data-daily-task="${timeWait.taskId}"]`).count(), 0);
-    assert.match(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /需求会话在本周回看后登记[\s\S]*重新交付[\s\S]*原报告缺少实测计数/);
+    assert.match(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /会话发现[\s\S]*11-09 11:00 登记[\s\S]*重新交付[\s\S]*原报告缺少实测计数/);
+    // A session's own working note (its 依据) is not the row's origin line: the row says who registered it and when; the note stays on the task page.
+    assert.doesNotMatch(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /本周回看后登记|第二句不显示/);
     assert.match(await advance.locator(`[data-daily-task="${scheduled.taskId}"]`).innerText(), /每日发布日程/);
-    assert.match(await advance.locator(`[data-daily-task="${parked.taskId}"]`).innerText(), /登记时没有写来源/);
+    assert.match(await advance.locator(`[data-daily-task="${parked.taskId}"]`).innerText(), /会话发现[\s\S]*登记/);
     for (const { item, action } of responsibilityCases) {
       const row = report.locator(`[data-daily-task="${item.taskId}"], [data-daily-stalled="${item.taskId}"]`).first();
       const todaySentence = row.locator("[data-task-responsibility]");

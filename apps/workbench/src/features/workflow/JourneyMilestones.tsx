@@ -147,7 +147,7 @@ function StageReviewArea({ context, stage, tasks, workComplete, paused, recordsF
   const reviewsState = readState(reviewsRead);
   const reviewsFresh = reviewsState === "fresh" && recordsFresh;
   const action = stage.state === "proposed" ? "接受这个里程碑" : stage.state === "active" ? "记录里程碑回看" : "追加回看纠正";
-  const summary = `${action} · 回看记录${reviewsRead.data ? ` ${reviews.length} 条` : ""} · 修订历史`;
+  const summary = `${action} · 回看记录${reviewsRead.data ? ` ${reviews.length} 条` : ""} · 改动记录`;
   const status = statusOf(stage);
   return <Disclosure summary={summary} defaultOpen={stage.state !== "active"}>
     <div className="flex flex-col gap-3" data-stage={stage.id}>
@@ -178,7 +178,7 @@ function StageReviewArea({ context, stage, tasks, workComplete, paused, recordsF
         {reviews.length > 0 && <ol className="m-0 flex list-none flex-col p-0">{[...reviews].reverse().map(review => <ReviewItem key={review.id} review={review}
           standing={reviewStanding(review, latest?.id, reviewsFresh)} />)}</ol>}
       </section>
-      <RevisionHistory projectId={projectId} summary="里程碑修订历史" queryKey={["stage", stage.id, "revisions", stage.version]}
+      <RevisionHistory projectId={projectId} summary="里程碑改动记录" queryKey={["stage", stage.id, "revisions", stage.version]}
         read={async () => (await api().stageRevisions(projectId, stage.id)).map((revision: StageRevision) => ({
           key: revision.id, title: `第 ${revision.version} 版`, body: [`交付：${revision.deliverable}`, `学习问题：${revision.learningQuestion}`],
           reason: revision.reason, createdAt: revision.createdAt, actorId: revision.actorId,

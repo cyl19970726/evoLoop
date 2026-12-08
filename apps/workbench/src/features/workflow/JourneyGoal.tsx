@@ -46,7 +46,7 @@ export function GoalCard({ context, active, goal, paused, today, milestones, pro
             <p className={cn(muted, "m-0")}>{goalFieldLabels[key]}</p><p className="m-0 whitespace-pre-wrap text-small text-foreground [overflow-wrap:anywhere]">{goal[key]}</p></div>)}</div>
           <Disclosure summary="修订目标"><GoalReviseForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
           <Disclosure summary="为这个目标提出里程碑"><StageProposeForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
-          <RevisionHistory projectId={projectId} summary="目标修订历史" queryKey={["goal", goal.id, "revisions", goal.version]}
+          <RevisionHistory projectId={projectId} summary="目标改动记录" queryKey={["goal", goal.id, "revisions", goal.version]}
             read={async () => (await api().goalRevisions(projectId, goal.id)).map((revision: GoalRevision) => ({
               key: String(revision.version), title: `第 ${revision.version} 版`, body: [revision.outcome, `谁会使用：${revision.consumer}`, `约束：${revision.constraints}`, `授权：${revision.authority}`, `范围：${revision.scope}`],
               reason: revision.reason, createdAt: revision.createdAt, actorId: revision.actorId,
