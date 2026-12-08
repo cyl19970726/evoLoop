@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Document, DocumentDetail, DocumentRevision } from "@evoloop/contracts";
+import type { Document, DocumentRevision } from "@evoloop/contracts";
 import {
-  coverageText, documentReturnPlace, emptyListText, kindFilters, kindText, listConditionsFrom, listQuery, markdownSource, originRunSummary, publicationText, readingStanding, referenceText,
+  coverageText, documentReturnPlace, emptyListText, kindFilters, kindText, listConditionsFrom, listQuery, markdownSource, originRunSummary, publishedEditionText, readingStanding, referenceText, revisionPublication,
 } from "../src/features/documents/documentPresentation.ts";
 import { returnText } from "../src/shared/returnLink.ts";
 import type { Original } from "../src/shared/ui/OriginalDocumentReader.tsx";
@@ -14,22 +14,19 @@ const projectId = "11111111-1111-4111-8111-111111111111";
 const revision = (id: string): DocumentRevision => ({ projectId, documentId: "doc", id, body: "正文", format: "markdown",
   mediaType: "text/markdown", originalName: "a.md", payloadRef: null, entrypoint: null, assetsManifest: [], contentHash: "a".repeat(64),
   author: "writer", createdAt: "2026-11-01T00:00:00.000Z", previousRevisionId: null, reason: "修订" });
-const detail = (current: string, adopted: string | null): Pick<DocumentDetail, "current" | "adopted"> =>
-  ({ current: revision(current), adopted: adopted ? revision(adopted) : null });
 const document = (patch: Partial<Document>): Document => ({ projectId, id: "doc-a", title: "方案", version: 1, currentRevisionId: "r2",
   adoptedRevisionId: "r2", kind: "spec", status: "published", ...patch });
 
 test("the reader always knows which version is on screen and whether a newer one exists", () => {
-  assert.deepEqual(readingStanding("r2", detail("r2", "r2")), { label: "当前版 · 已发布", historical: false, note: null });
-  const unpublished = readingStanding("r2", detail("r2", "r1"));
-  assert.equal(unpublished.label, "当前版 · 尚未发布");
+  assert.deepEqual(readingStanding("r2", document({})), { label: "当前版 · 已发布", historical: false, note: null });
+  const head = document({ adoptedRevisionId: "r1" });
+  const unpublished = readingStanding("r2", head);
+  assert.equal(unpublished.label, "当前版 · 未发布");
   assert.equal(unpublished.historical, false);
-  assert.match(unpublished.note ?? "", /已发布的是较早一版/);
-  assert.equal(readingStanding("r2", detail("r2", null)).note, null, "a never published document has nothing older to warn about");
-  const published = readingStanding("r1", detail("r2", "r1"));
-  assert.equal(published.label, "已发布版 · 不是当前版");
+  const published = readingStanding("r1", head);
+  assert.equal(published.label, "已发布版 · 较早版本");
   assert.equal(published.historical, true);
-  const historical = readingStanding("r0", detail("r2", "r1"));
+  const historical = readingStanding("r0", head);
   assert.equal(historical.label, "固定历史版");
   assert.equal(historical.historical, true);
   assert.match(historical.note ?? "", /当前版已更新/);
@@ -37,10 +34,13 @@ test("the reader always knows which version is on screen and whether a newer one
 });
 
 test("list words keep lifecycle, publication and references apart", () => {
-  assert.equal(publicationText(document({ status: "draft" })), "尚未发布");
-  assert.equal(publicationText(document({ adoptedRevisionId: null })), "尚未发布");
-  assert.equal(publicationText(document({})), "当前与发布版一致");
-  assert.equal(publicationText(document({ adoptedRevisionId: "r1" })), "有未发布的修订");
+  assert.equal(revisionPublication(document({ status: "draft" })).label, "未发布");
+  assert.equal(revisionPublication(document({ adoptedRevisionId: "r1" })).label, "未发布");
+  assert.equal(revisionPublication(document({})).label, "已发布");
+  const archived = document({ status: "archived", adoptedRevisionId: "r1" });
+  assert.equal(revisionPublication(archived, "r1").label, "归档前发布");
+  assert.equal(revisionPublication(archived).label, "未发布");
+  assert.equal(publishedEditionText({ ...revision("r1"), revisionNumber: 8 }, at => at.slice(0, 10)), "第 8 版 · 2026-11-01");
   assert.equal(referenceText(["link", "basis"]), "固定依据");
   assert.equal(referenceText(["content"]), "任务正文");
   assert.equal(referenceText(["delivery", "origin"]), "交付物", "the Task that delivered a report shows as its deliverer, not \"no Task references it\"");

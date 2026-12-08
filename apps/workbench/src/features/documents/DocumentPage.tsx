@@ -8,7 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { PanelRight } from "lucide-react";
 import type { DocumentDetail, DocumentRevision } from "@evoloop/contracts";
 import {
-  Button, ErrorState, LoadingState, Notice, RefreshingIndicator, StatusTag, Tabs, TabsContent, TabsList, TabsTrigger, UnknownState, cn,
+  Button, ErrorState, LoadingState, Notice, RefreshingIndicator, Tabs, TabsContent, TabsList, TabsTrigger, UnknownState, cn,
 } from "@evoloop/ui";
 import { api } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
@@ -26,7 +26,7 @@ import { documentOrigin, taskLinkFrom } from "./taskLinks";
 import { DocumentRail } from "./DocumentRail";
 import { DocumentRevise, canRevise } from "./DocumentRevise";
 import { Foot, HtmlReport } from "./HtmlReport";
-import { documentReturnPlace, kindText, lifecycleLabel, lifecycleTone, markdownSource, readingStanding } from "./documentPresentation";
+import { documentReturnPlace, kindText, markdownSource, publishedEditionText, readingStanding } from "./documentPresentation";
 import { ReturnLink } from "../../shared/ui/ReturnLink";
 import { readProblem } from "./useDocumentList";
 import { useOriginal } from "./useOriginal";
@@ -66,7 +66,7 @@ export function DocumentPage({ context, projectId, id, selectedRevision }: {
     <ReturnLink projectId={projectId} href={returnTo.href} place={returnTo.place} />
     {returnTo.href.split("?")[0] !== href(projectId, "documents") && <a href={href(projectId, "documents")} className="text-caption text-muted-foreground hover:text-foreground">全部文档</a>}
   </div>;
-  const rail = <DocumentRail projectId={projectId} scope={scope} selectedId={id} />;
+  const rail = <DocumentRail projectId={projectId} scope={scope} selectedId={id} detail={detail.data} />;
   const failure = detail.error ?? fixed.error;
   if (!detail.data || !revision) return <div data-ui="" className="mx-auto flex w-full max-w-[920px] flex-col gap-4 px-4 py-6 compact:px-8">
     {rail}{back}
@@ -83,8 +83,8 @@ function Reader({ context, projectId, detail, revision, body, rail, back, checki
   rail: React.ReactNode; back: React.ReactNode; checking: boolean; failure: string; observedAt: number; reread(): void;
 }) {
   const panel = useContextPanel();
-  const { document } = detail;
-  const standing = readingStanding(revision.id, detail);
+  const { document, adopted } = detail;
+  const standing = readingStanding(revision.id, document);
   // 共 M 版 is the revision list's count (an older document numbered by time may not end at it); the right column lists them.
   const revisions = useDocumentRevisions(projectId, document.id);
   const numbered = revisionNumberText(revision.revisionNumber, revisions.model?.count);
@@ -108,20 +108,20 @@ function Reader({ context, projectId, detail, revision, body, rail, back, checki
         </div>
       </div>
       <h1 tabIndex={-1} className={cn("font-semibold leading-(--leading-tight) outline-none [overflow-wrap:anywhere]", html ? "text-heading" : "text-title")}>{document.title}</h1>
-      <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-label text-text-secondary">
-        <StatusTag tone={lifecycleTone[document.status]} label={lifecycleLabel[document.status]} />
+      <p data-document-reading="" className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-label text-text-secondary">
         <span>{kindText(document.kind)}</span>
         <span aria-hidden="true">·</span>
         <span>正在读 <strong className="font-medium text-foreground">{standing.label}</strong></span>
         {numbered && <span data-revision-number="">{numbered}</span>}
         <time dateTime={revision.createdAt} className="text-muted-foreground">{date(revision.createdAt)}</time>
+        {adopted && adopted.id !== revision.id && <a href={href(projectId, "document", document.id, adopted.id)} className="text-primary hover:underline">
+          {document.status === "archived" ? "归档前发布版" : "最近发布版"} · {publishedEditionText(adopted, date)}</a>}
         {document.primaryTaskId && <a href={taskLinkFrom(projectId, document.primaryTaskId, from)} className="text-primary hover:underline">所属任务 →</a>}
       </p>
       {review && <p className="text-caption text-muted-foreground">观察期间：{new Date(review.observedFrom).toLocaleString("zh-CN", { timeZone: zone })} 至 {new Date(review.observedTo).toLocaleString("zh-CN", { timeZone: zone })} · {zone}
         {review.previous && <> · <a href={href(projectId, "document", review.previous.documentId, review.previous.revisionId)} className="text-primary hover:underline">上一轮复盘</a></>}</p>}
-      {standing.historical ? <Notice tone="waiting" className={html ? "py-2" : undefined} title={standing.note}
-        action={<Button asChild size="compact"><a href={href(projectId, "document", document.id, detail.current.id)}>查看当前版</a></Button>} />
-        : standing.note && <p className="text-caption text-muted-foreground">{standing.note}</p>}
+      {standing.historical && <Notice tone="waiting" className={html ? "py-2" : undefined} title={standing.note}
+        action={<Button asChild size="compact"><a href={href(projectId, "document", document.id, detail.current.id)}>查看当前版</a></Button>} />}
       {document.kind === "task" && <Notice>这是任务的主文档，这里只读固定修订。要修改正文，请到{document.primaryTaskId
         ? <a href={taskLinkFrom(projectId, document.primaryTaskId, from)} className="text-primary hover:underline">所属任务</a> : "所属任务"}。</Notice>}
       {failure && <Notice tone="error" title="当前文档这次没有读回">{failure}。页面保留上次读到的内容，不能当作当前状态；草稿仍留在本页。</Notice>}
