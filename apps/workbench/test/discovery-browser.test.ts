@@ -108,50 +108,31 @@ test("built workbench discovers later Chinese task and document pages, linked ta
   const main=page.getByRole("main");
   // In-app navigation, as a link click does: the page and its in-memory login stay.
   const go=(path: string) => page.evaluate(target => { const link=Object.assign(document.createElement("a"),{href:target}); document.body.append(link); link.click(); link.remove(); }, path);
-  // At 390px the task list (with its search box) is in the navigation drawer; the table view fills the center.
-  const openNavigation=async () => { await page.getByRole("button",{name:"打开项目导航"}).click(); };
-  const closeNavigation=async () => { await page.keyboard.press("Escape"); await page.getByRole("dialog").waitFor({state:"detached"}); };
-  // 未关闭 (the default range) is read whole from the work index and never pages through raw task reads (task
-  // 849c458e's D3: "全部列出，无'加载更多'"); this test's own pagination/search story is the raw /api/.../tasks
-  // pages, so it needs 全部 — otherwise 加载更多 never appears at all, for any task, ever.
-  await openNavigation();
-  await page.getByRole("dialog").getByRole("button",{name:"全部",exact:true}).click();
-  await closeNavigation();
-  await main.getByRole("button",{name:"加载更多"}).waitFor();
-  await fetch(`${base}/__fixture/hold-task-page`,{method:"POST"});
-  await main.getByRole("button",{name:"加载更多"}).click();
-  await openNavigation();
-  await page.getByRole("button",{name:"搜索",exact:true}).click(); // the search field opens from the rail's tools row
-  const taskSearch=page.getByRole("searchbox",{name:"搜索任务"});
+  const taskSearch = main.getByRole("searchbox", { name: "搜索任务" });
+  await main.locator("[data-more-filters] > summary").click();
+  await main.getByLabel("任务状态筛选").selectOption("all");
+  const more = main.getByRole("button", { name: "加载更多", exact: true });
+  await fetch(`${base}/__fixture/hold-task-page`, { method: "POST" });
+  await more.click();
   await taskSearch.fill("中文跨页实施任务");
   await page.waitForTimeout(250);
-  assert.equal(await (await fetch(`${base}/__fixture/task-page-count`)).text(),"1");
-  await fetch(`${base}/__fixture/release-task-page`,{method:"POST"});
-  await page.getByRole("dialog").getByRole("link",{name:/中文跨页实施任务/}).waitFor();
-  await closeNavigation();
-  await main.getByRole("button",{name:"中文跨页实施任务",exact:true}).waitFor();
-  assert.equal(await main.getByRole("button",{name:"中文跨页实施任务",exact:true}).count(),1);
-  await openNavigation(); await taskSearch.fill(""); await closeNavigation();
+  assert.equal(await (await fetch(`${base}/__fixture/task-page-count`)).text(), "1");
+  await fetch(`${base}/__fixture/release-task-page`, { method: "POST" });
+  const taskLink = main.locator("[data-row-title]").filter({ hasText: "中文跨页实施任务" });
+  await taskLink.waitFor();
+  assert.equal(await taskLink.count(), 1);
+  await taskSearch.fill("");
   await main.getByText(/已载入 51 项/).waitFor();
-  // The drawer (and the search field's own "opened" toggle with it) unmounts on close; with the query now empty,
-  // reopening it needs the same explicit "搜索" click the first open used, or the field stays collapsed and fill()
-  // on it hangs forever.
-  await openNavigation();
-  await page.getByRole("button",{name:"搜索",exact:true}).click();
-  await taskSearch.fill("中文跨页实施任务"); await closeNavigation();
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  // Open the task from the table; Back returns to the same searched list (the search is in the address).
-  await main.getByRole("link",{name:"打开任务：中文跨页实施任务"}).click();
-  await page.getByRole("heading",{level:1,name:"中文跨页实施任务"}).waitFor();
+  await taskSearch.fill("中文跨页实施任务");
+  await taskLink.click();
+  await main.getByRole("heading", { level: 1, name: "中文跨页实施任务" }).waitFor();
   await page.goBack();
-  await main.getByRole("button",{name:"中文跨页实施任务",exact:true}).waitFor();
-  assert.match(page.url(),/[?&]q=/);
-  await openNavigation();
-  assert.equal(await taskSearch.inputValue(),"中文跨页实施任务");
-  await closeNavigation();
-  await main.getByRole("link",{name:"打开任务：中文跨页实施任务"}).click();
-  await page.getByRole("heading",{level:1,name:"中文跨页实施任务"}).waitFor();
-  assert.equal(await main.locator("[data-task-acceptance]").evaluate(el => el.scrollWidth <= el.clientWidth),true);
+  await taskLink.waitFor();
+  assert.match(page.url(), /[?&]q=/);
+  assert.equal(await taskSearch.inputValue(), "中文跨页实施任务");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await taskLink.click();
+  await main.getByRole("heading", { level: 1, name: "中文跨页实施任务" }).waitFor();
   // Related documents are listed in the task's right column (a sheet from the bottom at 390px). The document opens
   // beside the task, and 在中间打开 goes to the document's own page; the sheet closes on the way.
   await main.getByRole("button",{name:"任务信息"}).click();
@@ -169,13 +150,16 @@ test("built workbench discovers later Chinese task and document pages, linked ta
   await page.getByRole("button",{name:"载入更多"}).waitFor();
   await go(`/p/${projectId}/tasks/${taskId}`);
   // Coming back to the task rereads it: the header shows the new version, the right column the new delivery.
-  const header=page.locator(`[data-page-key="task:${taskId}:::"] [data-task-header]`);
-  await header.getByText(/第 2 版/).waitFor({timeout:5000}).catch(async () => {
-    assert.fail(`Task return did not refresh: ${await page.locator('.task-page').innerText()}`);
+  const header=page.locator(`[data-task-page="${taskId}"]`);
+  await header.locator("[data-task-more] > summary").click();
+  await header.locator("[data-task-diagnostics] > summary").click();
+  await header.locator("[data-task-version]").getByText(/第 2 版/).waitFor({timeout:5000}).catch(async () => {
+    assert.fail(`Task return did not refresh: ${await header.innerText()}`);
   });
   // The delivery's technical check, read in the task's 交付与使用 layer.
   const deliveryChecked=async () => {
     const page_=page.locator(`[data-page-key="task:${taskId}:::"]`);
+    if (await page_.locator("[data-task-more]").getAttribute("open") === null) await page_.locator("[data-task-more] > summary").click();
     await page_.getByRole("tab",{name:"交付与使用"}).click();
     await page_.getByText(/技术检查通过/).first().waitFor();
     await page_.getByRole("tab",{name:"当前工作"}).click();
@@ -183,7 +167,7 @@ test("built workbench discovers later Chinese task and document pages, linked ta
   await deliveryChecked();
   await fetch(`${base}/__fixture/fail-task-read`,{method:"POST"});
   await go(`/p/${projectId}/documents`);
-  await page.getByRole("button",{name:"载入更多"}).waitFor();
+  await main.getByRole("heading", { level: 1, name: "文档" }).waitFor();
   await go(`/p/${projectId}/tasks/${taskId}`);
   await page.getByText(/当前任务回读失败.*不能视为当前状态/).waitFor();
   await fetch(`${base}/__fixture/recover-task-read`,{method:"POST"});
@@ -193,16 +177,13 @@ test("built workbench discovers later Chinese task and document pages, linked ta
   await page.getByRole("button",{name:"重新读取当前任务"}).click();
   await page.getByRole("heading",{name:"命令行已更新的实施任务"}).waitFor();
   await fetch(`${base}/__fixture/long-pages`,{method:"POST"});
-  await go(`/p/${projectId}/work`);
-  await page.getByRole("main").getByRole("button",{name:"重新读取列表"}).click();
-  // A bare /work (no ?state=/?q=) reads back as the default view — 未关闭 again, query included — so both the
-  // search field and 全部 (needed for the auto-continue-while-searching read below) have to be set again.
-  await page.getByRole("button",{name:"打开项目导航"}).click();
-  await page.getByRole("dialog").getByRole("button",{name:"全部",exact:true}).click();
-  await page.getByRole("button",{name:"搜索",exact:true}).click();
-  await page.getByRole("searchbox",{name:"搜索任务"}).fill("不存在的中文任务");
-  await page.getByRole("dialog").getByText(/自动搜索已达 10 页或 500 项上限；结果未完整/).waitFor();
-  assert.equal(await page.getByText("没有匹配项").count(),0);
+  // Start at page one after switching to the long fixture, without cache from the previous search.
+  await page.goto(`${base}/p/${projectId}/work?state=all`);
+  await page.getByLabel("访问令牌").fill("fixture-token");
+  await page.getByRole("button", { name: "进入", exact: true }).click();
+  await taskSearch.fill("不存在的中文任务");
+  await main.getByText(/自动搜索已达 10 页或 500 项上限；结果未完整/).waitFor();
+  assert.equal(await main.getByText("没有匹配项", { exact: true }).count(), 0);
 });
 
 test("built documents list finds a later page by search, reads Markdown in full with its referencing tasks, and keeps partial reads partial", { skip: !playwrightModule && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {

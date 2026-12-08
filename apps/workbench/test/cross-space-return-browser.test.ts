@@ -168,6 +168,8 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   assert.equal(await here(), taskPath);
 
   // 2. 运行与关联 › 进入对话 → back to the same tab. 自动循环 that is not configured says so.
+  const taskExtras = page.locator("[data-task-more]:visible");
+  if (await taskExtras.getAttribute("open") === null) await taskExtras.locator(":scope > summary").click();
   if (!await page.locator(`[data-task-page="${taskA}"] [data-task-diagnostics]`).evaluate(el => (el as HTMLDetailsElement).open)) await page.locator(`[data-task-page="${taskA}"] [data-task-diagnostics] > summary`).click();
   await page.getByRole("tab", { name: "运行与关联" }).click();
   assert.equal(await here(), `${taskPath}?tab=runtime`);
@@ -219,22 +221,22 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   await taskBFacts.waitFor();
   assert.equal(await rightPane.locator('[role="tablist"]').count(), 0, "still no tabs: A's object did not come back");
 
-  // 4. The task table's right column → agent → back to the table with the same row.
+  // 4. The task list’s assignment link → agent → the same list filter and row.
   const table = `/p/${projectId}/work?state=all&selected=${taskA}`;
   await page.goto(`${base}${table}`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
-  const tableFacts = page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${taskA}"] [data-task-agent]`);
-  await tableFacts.getByRole("link", { name: "进入对话" }).waitFor({ timeout: 8000 }).catch(() => fail("table right column 进入对话 missing"));
+  const rowAgent = (id: string) => page.locator(`main [data-task-row="${id}"] [data-owner-cell] a`);
+  await rowAgent(taskA).waitFor({ timeout: 8000 });
   const tableAddress = await here();
   assert.match(tableAddress, new RegExp(`selected=${taskA}`));
-  await tableFacts.getByRole("link", { name: "进入对话" }).click();
+  await rowAgent(taskA).click();
   await backToTask.waitFor({ timeout: 8000 }).catch(() => fail("agent page from the table has no way back"));
   await backToTask.click();
   await page.getByRole("heading", { level: 1, name: "任务" }).waitFor();
   assert.equal(await here(), tableAddress, "the table with the same filter and row");
   // Another row's agent, while row A stays selected: named after that row, and back with that row selected.
-  await page.locator("tr", { hasText: titleB }).locator("[data-owner-cell] a").click();
+  await rowAgent(taskB).click();
   const backToRowB = returnLink(`返回任务：${titleB}`);
   await backToRowB.waitFor({ timeout: 8000 }).catch(() => fail("an agent from row B is not named after row B"));
   assert.equal(await page.locator("[data-return-link]:visible").filter({ hasText: `返回任务：${titleA}` }).count(), 0, "never named after the selected row");
@@ -267,6 +269,7 @@ test("跨空间返回: task → agent → task (same tab), table → agent, 统�
   await page.getByRole("heading", { level: 1, name: titleA }).waitFor();
   const backToBoard = returnLink("返回统筹安排");
   await backToBoard.waitFor({ timeout: 5000 }).catch(() => fail("task from 统筹安排 has no way back"));
+  if (await taskExtras.getAttribute("open") === null) await taskExtras.locator(":scope > summary").click();
   if (!await page.locator(`[data-task-page="${taskA}"] [data-task-diagnostics]`).evaluate(el => (el as HTMLDetailsElement).open)) await page.locator(`[data-task-page="${taskA}"] [data-task-diagnostics] > summary`).click();
   await page.getByRole("tab", { name: "历史" }).click();
   await backToBoard.waitFor();
