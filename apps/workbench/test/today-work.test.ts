@@ -1,3 +1,4 @@
+import { installNameFixture } from "./helpers/member-names.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -40,7 +41,8 @@ test("a verified future wait stays out of today unless the current task was retu
   assert.deepEqual(summary.later.map(({ item }) => item.taskId), ["waiting", "reviewed"]);
 });
 
-test("returns use actual observations and do not count the same interval twice", () => {
+test("returns use actual observations and do not count the same interval twice", t => {
+  installNameFixture(t);
   const at = iso(now - hour);
   const acceptedReturn = { stage: "rework", startedAt: at, source: { kind: "observation", id: "o" } };
   const item = { timing: { current: acceptedReturn, rounds: [{ intervals: [acceptedReturn,

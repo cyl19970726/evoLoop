@@ -7,6 +7,8 @@
 // written, when a project-run agent last progressed) and, where the names still collide, by the short identifier as
 // secondary text. Pure, so every page that names an agent can use it.
 
+import { currentNames } from "./actorNames";
+
 export interface AgentNameSource {
   /** `owned:<id>` or `external:<id>`; its identifier gives the short form that tells same-named agents apart. */
   key?: string;
@@ -42,6 +44,8 @@ export function agentNameIsGenerated(source: AgentNameSource): boolean {
 
 /** The name to show: the registered name, the title, or for a generated one its role and kind. */
 export function agentDisplayName(source: AgentNameSource): string {
+  const identity = source.key?.startsWith("owned:") && currentNames().sessionLabels.get(source.key.slice(6));
+  if (identity) return identity;
   const title = source.profile?.displayName?.trim() || source.title?.trim() || "";
   // Nobody registered a name: two agents of one role would both read as the role's title. Say which runtime this one is on,
   // so a Codex and a Claude agent of one role (a developer and a reviewer, say) are told apart at a glance.

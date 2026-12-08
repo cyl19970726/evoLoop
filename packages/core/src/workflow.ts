@@ -1,4 +1,4 @@
-import { NEW_TASK_METHOD, hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
+import { NEW_TASK_METHOD, acceptanceConditions, hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
 import type {
   AppliedResult,
   BasisSet,
@@ -554,9 +554,21 @@ export async function applyWorkflow({
           item.observerKind === "human" && item.observer === actorId && item.actorId === actorId && item.result === "used"))
           throw new DomainError("TASK_OPINION_ALREADY_RECORDED", "The declared human already responded to the current Delivery");
       }
+      let conditionReview: ConsumerObservation["conditionReview"];
+      if (c.conditionResults) {
+        if (opinionRequested || c.opinionBaseline)
+          throw new DomainError("CONDITION_REVIEW_UNAVAILABLE", "A response to an opinion request has no acceptance checklist");
+        const reviewed = found(await tx.getTaskRevision(task.id, delivery.taskRevisionId), "delivery task revision");
+        const conditions = acceptanceConditions(reviewed.acceptance);
+        if (conditions.length !== c.conditionResults.length || c.conditionResults.some((item, i) => item.number !== i + 1))
+          throw new DomainError("CONDITION_RESULTS_MISMATCH", "Record each condition in order from the Delivery's Task revision");
+        conditionReview = { taskRevisionId: reviewed.id,
+          results: c.conditionResults.map((item, i) => ({ ...item, condition: conditions[i]! })) };
+      }
       const observation: ConsumerObservation = { projectId: c.projectId, id: nextId(), taskId: task.id,
         deliveryId: delivery.id, observer: c.observer, observerKind: c.observerKind, result: c.result,
-        evidence: c.evidence, reason: c.opinionBaseline ? taskOpinionReason : c.reason, actorId, createdAt: now };
+        evidence: c.evidence, reason: c.opinionBaseline ? taskOpinionReason : c.reason, actorId, createdAt: now,
+        ...(conditionReview ? { conditionReview } : {}) };
       await tx.insertObservation(observation);
       const rework = await appendObservationRework({ tx, task, delivery, observation, now, nextId });
       const outcome = result(c.operationId, task.id, observation.id, task.version);

@@ -6,6 +6,7 @@
 // for this project's members). When the service has no member list, the form falls back to typing. A member who could
 // write only after a restart is not offered: the service checks the write as it is in effect.
 // Pure, so the chooser and its tests agree.
+import { memberName } from "./actorNames";
 import type { ProjectMember, ProjectMembersView } from "@evoloop/contracts/project-configuration";
 
 /**
@@ -60,7 +61,7 @@ export function memberPendingText(member: ProjectMember): string | null {
   change(member.canRead, after.canRead, "登录读取");
   change(member.canWrite, after.canWrite, "写入");
   change(member.canReview, after.canReview, "决定");
-  return changes.length ? `${member.actorId}：重启后${changes.join("，")}` : null;
+  return changes.length ? `${memberName(member)}：重启后${changes.join("，")}` : null;
 }
 
 /**
@@ -82,8 +83,8 @@ export function memberChoices(view: ProjectMembersView, need: MemberNeed, kind: 
   for (const member of view.items) {
     const can = memberCan(member, need);
     if (kind && member.identityKind !== kind) { left.kind++; continue; }
-    if (can === true) offered.push({ value: member.actorId, label: `${member.actorId} · ${kindText(member.identityKind)}`, disabled: false });
-    else if (can === null) undecided.push({ value: member.actorId, label: `${member.actorId} · 能否${needText[need]}无法判断（身份文件读不了）`, disabled: true });
+    if (can === true) offered.push({ value: member.actorId, label: `${memberName(member)} · ${kindText(member.identityKind)}`, disabled: false });
+    else if (can === null) undecided.push({ value: member.actorId, label: `${memberName(member)} · 能否${needText[need]}无法判断（身份文件读不了）`, disabled: true });
     else left.cannot++;
   }
   // The value held stays as it is (never two options with one value): an undecided member it names is shown as held.
@@ -91,7 +92,7 @@ export function memberChoices(view: ProjectMembersView, need: MemberNeed, kind: 
     const member = view.items.find(item => item.actorId === value);
     const why = !member ? "不在本项目的成员清单里" : kind && member.identityKind !== kind ? `是${kindText(member.identityKind)}，这里要${kindText(kind)}`
       : memberCan(member, need) === null ? `能否${needText[need]}无法判断` : `不能${needText[need]}`;
-    return { value, label: `${value}（当前所填；${why}）`, disabled: false };
+    return { value, label: `${member ? memberName(member) : "项目成员（未登记名字）"}（当前所填；${why}）`, disabled: false };
   })() : null;
   const options = [...held ? [held] : [], ...offered, ...undecided.filter(option => option.value !== held?.value)];
   const reasons = [left.cannot ? `${left.cannot} 位${need === "legacy" ? "智能体" : ""}不能${needText[need]}` : "",

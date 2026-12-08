@@ -59,6 +59,7 @@ import type { SessionRecoveryView } from '@evoloop/contracts/session-recovery';
 export { DomainError } from "@evoloop/contracts/ports";
 
 export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFactory; hasher: ContentHasher;
+  memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   /** Runtime that Roles not yet bound are bound to when their first Session is reserved; absent means codex. */
   runtimeProvider?: import("@evoloop/contracts/runtime").RuntimeProvider;
   /** Runtimes this service drives; absent means only `runtimeProvider`. */
@@ -343,6 +344,12 @@ export class WorkflowService {
       else await requireRealTaskOwner(tx, command.template.owner);
     }
     switch (command.type) {
+      case "project.member.name.set": {
+        if (!tx.setMemberName || !this.deps.memberRegistered) throw new DomainError("UNAVAILABLE", "Member registration is unavailable");
+        if (!await this.deps.memberRegistered(command.projectId, command.memberId)) throw new DomainError("NOT_FOUND", "Project member was not found");
+        await tx.setMemberName(command.memberId, command.displayName, command.expectedVersion, principal.actorId, command.reason, now);
+        return { result: { ...base, entityId: command.projectId, version: command.expectedVersion + 1 }, effects: [] };
+      }
       case "project.create": {
         if (await tx.getProject()) throw new DomainError("ALREADY_EXISTS", "Project already exists");
         const project: Project = { id: command.projectId, title: command.title, createdAt: now };

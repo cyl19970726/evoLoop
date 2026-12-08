@@ -22,6 +22,7 @@ import { providerHoldCommands } from "./provider-hold.js";
 import { nativeInputReplyCommand } from "./native-input.js";
 import { taskAttentionCommands } from "./task-attention.js";
 export * from "./identity.js";
+export { acceptanceConditions } from "./acceptance-conditions.js";
 export * from "./machine.js";
 export { taskAttentionThresholdsSetSchema, taskAttentionFollowUpSetSchema,
   taskAttentionPublicationRecordSchema, taskAttentionResolveSchema,
@@ -37,7 +38,7 @@ export type { ContextPressureState, ContextBudgetConfig, ContextObservation, Con
 export * from "./stage-projection.js";
 import { acceptancePurposes } from "./task-opinion.js";
 export { type AcceptancePurpose, taskOpinionPrompt, taskOpinionReason, taskOpinionHandoff, type TaskReaderState } from "./task-opinion.js";
-export type { Goal, GoalRevision, Stage, StageMilestone, TaskStageLink, StageRevision, StageReview, TaskProposal, TaskJudgement, Delivery, ConsumerObservation, TaskClosure, AcceptanceMode, CompletionBoundary, MergeFact, MergeFactReader, TaskCompletionView } from "./workflow.js";
+export type { Goal, GoalRevision, Stage, StageMilestone, TaskStageLink, StageRevision, StageReview, TaskProposal, TaskJudgement, Delivery, ConsumerObservation, ConditionResult, ConditionReview, TaskClosure, AcceptanceMode, CompletionBoundary, MergeFact, MergeFactReader, TaskCompletionView } from "./workflow.js";
 export type { DiscussionRecord, DiscussionEvent, DiscussionTarget, DiscussionStatus } from "./discussions.js";
 export type { ResidentQueue, ResidentQueueEntry, QueueClaim, QueueAttempt } from "./queues.js";
 
@@ -78,6 +79,8 @@ export const documentOriginSchema = z.strictObject({ taskId: idSchema, runId: id
 // Only the implemented command surface is exported; a missing integration is not a no-op command.
 export const commandSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...common, type: z.literal("project.create"), title }),
+  z.strictObject({ ...common, type: z.literal("project.member.name.set"), memberId: z.string().min(1).max(100),
+    displayName: z.string().trim().min(1).max(120).nullable(), expectedVersion: z.number().int().nonnegative(), reason: z.string().trim().min(1).max(1000) }),
   z.strictObject({ ...common, type: z.literal("document.create"), documentId: idSchema, title, body: z.string().min(1).max(65536), kind: documentKindSchema.nullable().optional(), organizationReview: organizationReviewSchema.optional(), origin: documentOriginSchema.optional() }),
   z.strictObject({ ...common, type: z.literal("document.revise"), documentId: idSchema, expectedVersion: version, body: z.string().min(1).max(65536), reason: text, organizationReview: organizationReviewSchema.optional() }),
   z.strictObject({ ...common, type: z.literal("document.adopt"), documentId: idSchema, expectedVersion: version, revisionId: idSchema, reason: text }),

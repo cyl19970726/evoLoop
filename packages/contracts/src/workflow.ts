@@ -10,6 +10,19 @@ const common = { projectId: id, operationId: id };
 const shortName = z.string().trim().min(1).max(40);
 const dueOn = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value), "dueOn must be a real calendar date");
 const ladderKeys = z.array(z.string().regex(/^M[0-9]+(?:\.[0-9]+)?$/)).max(10).refine(keys => new Set(keys).size === keys.length, "ladderKeys must be unique");
+const conditionNumber = z.number().int().positive();
+const conditionResultSchema = z.discriminatedUnion("result", [
+  z.strictObject({ number: conditionNumber, result: z.literal("passed") }),
+  z.strictObject({ number: conditionNumber, result: z.literal("failed"), reason: z.string().trim().min(1).max(400).regex(/^[^\r\n]+$/) }),
+  z.strictObject({ number: conditionNumber, result: z.literal("notChecked") }),
+]);
+export type ConditionResult = z.infer<typeof conditionResultSchema>;
+
+export interface ConditionReview {
+  taskRevisionId: string;
+  results: (ConditionResult & { condition: string })[];
+}
+
 export const workflowCommands = [
   z.strictObject({
     ...common,
@@ -114,6 +127,7 @@ export const workflowCommands = [
     deliveryId: id,
     acceptanceBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional(),
     opinionBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional(),
+    conditionResults: z.array(conditionResultSchema).min(1).max(1000).optional(),
     observer: text,
     observerKind: z.enum(["human", "agent"]),
     result: z.enum(["used", "failed", "notUsed"]),
@@ -328,6 +342,8 @@ export interface ConsumerObservation {
   evidence: string;
   reason: string;
   actorId: string;
+  /** The wording resolved by the service from the fixed Delivery revision. Older observations omit this field. */
+  conditionReview?: ConditionReview;
   createdAt: string;
 }
 export interface TaskClosure {

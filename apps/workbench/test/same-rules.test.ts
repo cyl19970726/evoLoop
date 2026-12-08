@@ -1,7 +1,8 @@
+import { installNameFixture } from "./helpers/member-names.ts";
 // One fact, one rule: 今天, the task list, the task page and the goal page read each of these facts through the same function, so they never
 // say different things about the same Task or milestone. Each test feeds the same input to what every page uses and pins the answer.
 import assert from "node:assert/strict";
-import { dutyName, dutyNames, plainNames } from "../src/shared/actorNames.ts";
+import { dutyName, plainNames } from "../src/shared/actorNames.ts";
 import { todayActor, todayText } from "../src/shared/readerText.ts";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -13,11 +14,11 @@ import {
   completedInLastDay as todayCompleted, goalMilestoneSplit, originKind as todayOriginKind, todayFactsKey, todayFactsOptions, todayMilestones, todayWorkGroups,
 } from "../src/features/overview/todayWork.ts";
 import { journeyMilestones } from "../src/features/stages/journeyMilestones.ts";
-import { firstSentence, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
+import { shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
 import { latestChangePresentation } from "../src/features/workflow/taskWorkspacePresentation.ts";
 import { dayKeyOf, shortWhen } from "../src/shared/dayTime.ts";
 import { projectQueryOptions } from "../src/shared/query.ts";
-import { firstReportSentence, reasonSentence, returnReason } from "../src/shared/readerText.ts";
+import { firstReportSentence, returnReason, returnReasonSentence } from "../src/shared/readerText.ts";
 import { firstRevisionAuthor } from "../src/shared/taskFacts.ts";
 import { completedInLastDay, laterWait } from "../src/shared/taskGroups.ts";
 import { humanCheck, originKind, type HumanCheck } from "../src/shared/taskSource.ts";
@@ -116,17 +117,20 @@ test("D: 今天's facts read keeps what is on screen across a reread and a chang
   assert.equal((options.placeholderData as (previous: number, query: { queryKey: unknown[] }) => number | undefined)(7, { queryKey: ["project", "p", "today"] }), 7);
 });
 
-test("E: a return's reason reads the same on 今天, the list and the task page", () => {
+test("E: 今天 and the task list show the first sentence of the matched return", t => {
+  installNameFixture(t);
   const inputs: [string, string][] = [
     ["dev-check 复核 commit 3fa9c1e2b 未包含迁移。", "独立验收会话复核 commit 未包含迁移"],
-    ["打回原因：第2条没满足\n截图缺失…", "第2条没满足 截图缺失…"],
+    ["打回原因：第2条没满足\n截图缺失…", "第2条没满足"],
+    ["今天页任务清单里有一项写的负责人和任务页上不一样。队列回执须单独核。", "今天页任务清单里有一项写的负责人和任务页上不一样"],
+    ["退回原因：\n任务列表有一行打开了别的任务\r\n技术细节：对照第一次回执。", "任务列表有一行打开了别的任务"],
   ];
   for (const [text, said] of inputs) {
-    assert.equal(reasonSentence(text), said);
-    assert.equal(firstSentence(text), said, "the task page");
+    assert.equal(returnReasonSentence(text), said);
     assert.equal(returnReason([{ id: "o", result: "failed", reason: text, evidence: "" }], "o"), said, "今天 and the list");
   }
   assert.equal(returnReason([{ id: "o", result: "used", reason: "x", evidence: "" }], "o"), "退回原因暂未读回");
+  assert.equal(returnReason([{ id: "o", result: "notUsed", evidence: "任务打不开。\n随后查日志。" }], "o"), "任务打不开");
 });
 
 test("F: 过去 24 小时完成 counts the same Tasks on 今天 and the list", () => {
@@ -163,7 +167,8 @@ test("G: the shared pieces have no copies left in the pages", () => {
   }
 });
 
-test("同一身份各页同一个叫法：标题、正文和责任人都读同一张名称表", () => {
+test("身份名随当前项目成员登记，标题、正文和责任人读同一份数据", t => {
+  installNameFixture(t);
   // 标题里的英文身份名说成人话，今天页（todayText）与任务列表、任务页、里程碑、文档（plainNames）是同一条规则。
   for (const [written, said] of [
     // Leader 是产品自己的词，也是那个智能体和职责的名字：标题里照原样，各页一致，搜页面上看到的字也搜得到。账号 leader 才说成项目负责人。
@@ -178,8 +183,8 @@ test("同一身份各页同一个叫法：标题、正文和责任人都读同�
   // 责任人：任务页的 TaskActor 用的也是这张表，不再有“Leader / 需求身份”另一套叫法。
   assert.equal(dutyName("leader"), "项目负责人");
   assert.equal(dutyName("requirements"), "需求会话");
-  assert.equal(dutyName("dev-check-claude"), "独立验收会话");
+  assert.equal(dutyName("dev-check-claude"), "项目成员（未登记名字）");
   assert.equal(dutyName("leader", "leader"), "你");
-  assert.equal(dutyNames.requirements, todayActor("requirements"));
+  assert.equal("需求会话", todayActor("requirements"));
   assert.equal(todayActor("leader"), dutyName("leader"));
 });

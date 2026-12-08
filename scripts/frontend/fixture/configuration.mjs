@@ -20,7 +20,7 @@ export const capabilities = () => ({ projectId, status: "available", items: [
   capability("documentOriginals", { state: "configured" }, { scope: "service" }),
 ] });
 
-const member = (id, identityKind, canWrite, canReview, pending = null) => ({ actorId: id, identityKind, canRead: true, canWrite, canReview, pending });
+const member = (id, identityKind, canWrite, canReview, pending = null) => ({ actorId: id, displayName: id, identityKind, canRead: true, canWrite, canReview, pending });
 export const members = () => ({ projectId, status: "available", source: "local_identities", identityFile: "changed", items: [
   member(actorId, "human", true, true),
   member("chen-pm", "human", true, false, { identityKind: "human", canRead: true, canWrite: true, canReview: true }),
@@ -28,4 +28,6 @@ export const members = () => ({ projectId, status: "available", source: "local_i
   member("verify-agent", "agent", true, false),
   member("loop-controller", "agent", true, true),
   member("gateway-sender", "agent", false, false),
+  ...[["requirements", "需求会话"], ["leader", "项目负责人"], ["dev-check", "独立验收会话"], ["dev-impl-hard", "疑难开发会话"], ["user", "使用者"], ["dev-impl","功能开发会话"]].map(
+    ([id, displayName]) => ({ ...member(id, "agent", false, false), displayName })),
 ] });

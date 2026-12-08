@@ -54,35 +54,8 @@ export function returnCount(observations: readonly Pick<ConsumerObservation, "re
   return observations.filter(item => item.result !== "used").length;
 }
 
-const listItem = /^(?:\d{1,9}[.)]|[-*+])\s+(\S.*)$/;
-
 /**
- * The acceptance conditions one per line (each still Markdown, so its links and code read as written), numbered by the page: the top-level items of a plain list (an indented line joins its item), or the
- * statements of plain prose. Null when the text is structured otherwise (headings, tables, code): the page then shows it as written.
- */
-export function conditionItems(text: string): string[] | null {
-  const source = text.trim();
-  if (!source) return [];
-  const lines = source.split(/\r?\n/);
-  if (listItem.test(lines[0]!.trim()) && !/^\s/.test(lines[0]!)) {
-    const items: string[] = [];
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const match = /^\S/.test(line) ? listItem.exec(line.trim()) : null;
-      if (match) { items.push(match[1]!.trim()); continue; }
-      if (items.length && /^\s{2,}\S/.test(line) && !/^\s*(?:```|~~~)/.test(line)) { items[items.length - 1] += " " + line.trim().replace(/^(?:\d{1,9}[.)]|[-*+])\s+/, ""); continue; }
-      return null;
-    }
-    return items;
-  }
-  // Prose around a list (a preamble, then items) is a contract of its own shape: shown as written, never split and counted.
-  if (/^(?:\s*[#>|]|`{3}|~{3})/m.test(source) || /^\s*(?:\d{1,9}[.)]|[-*+])\s+\S/m.test(source)) return null;
-  return source.split(/(?<=[。！？])|\n+/u).map(line => line.trim()).filter(Boolean);
-}
-
-/**
- * The first sentence of a record's text (a reason, an evidence line): shared/readerText.reasonSentence, the rule 今天 and the task list read a
- * return's reason by, so the three pages say it the same way.
+ * The first sentence of a record's text in the task detail's compact brief.
  */
 export function firstSentence(text?: string | null): string {
   return reasonSentence(text);

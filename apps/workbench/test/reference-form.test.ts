@@ -102,16 +102,16 @@ test("the repository list is said for what it is: listed, none, refused for ever
 test("revisions are offered by number, state, when, who and why, as the revision list gives them", () => {
   const listed = [revision(3, { current: true }, "补充接口说明，第二节改写并加例子"), revision(2, { published: true }), revision(1)];
   assert.deepEqual(revisionChoices(listed, "published", when), [
-    { id: id(3), label: "第 3 版 · 当前版 · 2026-11-03 · lead · 补充接口说明，第二节改写并加例子" },
-    { id: id(2), label: "第 2 版 · 已采用 · 2026-11-02 · lead · 第 2 版" },
-    { id: id(1), label: "第 1 版 · 2026-11-01 · lead · 第 1 版" },
+    { id: id(3), label: "第 3 版 · 当前版 · 2026-11-03 · 项目成员（未登记名字） · 补充接口说明，第二节改写并加例子" },
+    { id: id(2), label: "第 2 版 · 已采用 · 2026-11-02 · 项目成员（未登记名字） · 第 2 版" },
+    { id: id(1), label: "第 1 版 · 2026-11-01 · 项目成员（未登记名字） · 第 1 版" },
   ]);
   assert.equal(revisionChoices([revision(3, { current: true, published: true })], "published", when)[0]!.label.startsWith("第 3 版 · 当前版，已采用 · "), true);
   assert.equal(revisionChoices([revision(2, { published: true })], "archived", when)[0]!.label.startsWith("第 2 版 · 归档前发布 · "), true,
     "an archived document keeps its publish pointer; its version is not called adopted");
   assert.match(revisionChoices([revision(4, {}, "很".repeat(30))], "draft", when)[0]!.label, /很{24}…$/);
   // A reason the service wrote for agents is said in Chinese, never with its identifiers.
-  assert.equal(revisionChoices([{ ...revision(1), reason: "Initial draft" }], "draft", when)[0]!.label, "第 1 版 · 2026-11-01 · lead · 初稿");
+  assert.equal(revisionChoices([{ ...revision(1), reason: "Initial draft" }], "draft", when)[0]!.label, "第 1 版 · 2026-11-01 · 项目成员（未登记名字） · 初稿");
   assert.equal(documentChoiceLabel({ title: "接口说明", status: "published" }), "接口说明");
   assert.equal(documentChoiceLabel({ title: "旧方案", status: "archived" }), "旧方案（已归档）");
   assert.equal(documentChoiceLabel({ title: " ", status: "draft" }), "未命名文档（草稿）");

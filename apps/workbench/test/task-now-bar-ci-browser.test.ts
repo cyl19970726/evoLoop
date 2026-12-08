@@ -33,7 +33,7 @@ test("the now line and the relation bar say the same five things on every sample
   await page.route(`**/api/projects/${projectId}/members`, async route => {
     const response = await route.fetch();
     const value = await response.json();
-    value.items.push({ ...value.items[0], actorId: "acceptance-claude-agent", displayBinding: { kind: "session", id: agents.verify.sessionId } });
+    value.items.push({ ...value.items[0], actorId: "acceptance-claude-agent", displayName: "复验成员", displayBinding: { kind: "session", id: agents.verify.sessionId } });
     await route.fulfill({ response, json: value });
   });
   const open = async (key: string) => {
@@ -52,7 +52,7 @@ test("the now line and the relation bar say the same five things on every sample
       assert.match(await brief.innerText(), /选中行的字重没有达到约定/);
       assert.equal(await brief.getByRole("link", { name: "看验收报告" }).getAttribute("href"), report);
       const verifier = page.locator('[data-relay-step="验收"]');
-      await verifier.getByText(agents.verify.title, { exact: true }).waitFor();
+      await verifier.getByText("复验成员", { exact: true }).waitFor();
       assert.doesNotMatch(await verifier.innerText(), /acceptance-claude-agent|项目成员|指定验收者/);
     }
     if (key === "d") await brief.getByText(/还没人接，等.*安排人接手，已等 20\s*分钟/).waitFor();
