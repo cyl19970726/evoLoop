@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import {
-  latestChangePresentation, latestProgressPresentation, previousResultText, progressEventName, taskGoal, taskMethodCaption, taskTimestamp, taskType,
+  latestChangePresentation, latestProgressPresentation, progressEventName, taskGoal, taskMethodCaption, taskTimestamp, taskType,
 } from "../src/features/workflow/taskWorkspacePresentation.ts";
 import { scheduledShort } from "../src/features/workflow/taskTimingPresentation.ts";
 
@@ -69,7 +69,11 @@ test("最近一次变化 is a time and one word, read from what started the curr
     current: { stage, startedAt: "2026-12-07T20:04:00.000Z", endedAt: null, source, waitingFor: { kind: "role" as const, id: "role" }, elapsedMs: 1000 },
   }) as unknown as LeaderWorkTask["timing"];
   const local = (iso: string) => { const d = new Date(iso); const pad = (n: number) => String(n).padStart(2, "0"); return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-  assert.deepEqual(latestChangePresentation({ ...item, timing: timing("unassigned") }), { time: local("2026-12-07T20:04:00.000Z"), fullTime: "2026-12-07T20:04:00.000Z", word: "登记" });
+  const later = Date.parse("2026-12-20T00:00:00.000Z");
+  assert.deepEqual(latestChangePresentation({ ...item, timing: timing("unassigned") }, later), { time: local("2026-12-07T20:04:00.000Z"), fullTime: "2026-12-07T20:04:00.000Z", word: "登记" });
+  // The same day as the reader's today is said as 今天 says it.
+  const sameDay = new Date("2026-12-07T20:04:00.000Z").getTime() + 60_000;
+  assert.match(latestChangePresentation({ ...item, timing: timing("unassigned") }, sameDay).time, /^今天 \d{2}:\d{2}$/);
   assert.equal(latestChangePresentation({ ...item, timing: timing("awaiting_acceptance") }).word, "交付");
   assert.equal(latestChangePresentation({ ...item, timing: timing("rework", { kind: "observation", id: "o" }) }).word, "验收退回");
   assert.equal(latestChangePresentation({ ...item, timing: timing("rework", { kind: "run", id: "r" }) }).word, "执行结束", "a run that ended without delivering is not a new rejection");
@@ -80,17 +84,6 @@ test("最近一次变化 is a time and one word, read from what started the curr
   assert.equal(latestChangePresentation({ ...item, timing: timing("unknown") }).word, "交付");
   assert.equal(latestChangePresentation({ ...item, latestProgress: null }).word, "未记录");
   assert.equal(latestChangePresentation(null).word, "尚未读回");
-});
-
-test("the list adds the previous step's result under the current line only when there is one", () => {
-  const delivery = { deliveryId: "d", taskRevisionId: "revision", technicalResult: "passed" as const, consumer: null, useRequired: true, observationResult: null, observationActorId: null, observationKind: null };
-  assert.equal(previousResultText(item), null);
-  assert.equal(previousResultText({ ...item, phase: "rework" }), "上次交付被退回");
-  assert.equal(previousResultText({ ...item, delivery: { ...delivery, observationResult: "failed" } }), "上次验收没通过");
-  assert.equal(previousResultText({ ...item, phase: "rework", delivery, consumerAnswer: "notUsed" }), "上次验收未采用");
-  assert.equal(previousResultText({ ...item, delivery: { ...delivery, technicalResult: "failed" } }), "上次交付的技术检查没通过");
-  assert.equal(previousResultText({ ...item, delivery }), null, "a delivery waiting for acceptance: the current line already says it");
-  assert.equal(previousResultText({ ...item, taskState: "done", delivery: { ...delivery, observationResult: "used" } }), null);
 });
 
 test("a scheduled task is said by its clock, without the zone's name", () => {

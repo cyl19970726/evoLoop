@@ -36,7 +36,8 @@ test("a verified future wait stays out of today unless the current task was retu
   const planned = new Map([["ready", { origin: { plannedAtUtc: "2026-12-08T12:00:00+08:00" } }]]);
   const summary = todayWorkGroups(rows, "2026-12-08", now, planned);
   assert.deepEqual(summary.advance.map(({ item }) => item.taskId), ["returned", "ready", "working"]);
-  assert.deepEqual(summary.later.map(({ item }) => item.taskId), ["waiting"]);
+  // Handed to a follow-up Task with no time agreed: not today's work, and still on the page under 不用今天管的.
+  assert.deepEqual(summary.later.map(({ item }) => item.taskId), ["waiting", "reviewed"]);
 });
 
 test("returns use actual observations and do not count the same interval twice", () => {
@@ -57,15 +58,17 @@ test("a task must lack actual progress for more than twelve hours to be marked s
     executionActivity: { ...item.timing.executionActivity!, runId: "current" } } }, now), null);
 });
 
-test("a task's origin is a schedule, the reader's own request, or what a session found", () => {
+test("a task's origin is a schedule, a person's request, or what a session found", () => {
   const facts = (evidence: string, more: Partial<ReportTaskFacts> = {}) =>
-    ({ detail: { proposal: { evidence } }, origin: null, timing: null, ...more }) as unknown as ReportTaskFacts;
-  assert.equal(originKind(undefined, "owner"), "unread");
-  assert.equal(originKind(facts("使用者 12-08 要求当晚改掉。"), "owner"), "owner");
-  assert.equal(originKind(facts("值守时发布失败。", { author: "owner" }), "owner"), "owner");
-  assert.equal(originKind(facts("requirements 值守时发布失败，使用者授权登记。", { author: "requirements" }), "owner"), "session");
-  assert.equal(originKind(facts("使用者要求每天复盘。", { origin: { scheduleId: "s" } } as Partial<ReportTaskFacts>), "owner"), "schedule");
-  assert.equal(originKind(facts("", { timing: { executeAtUtc: iso(now) } } as Partial<ReportTaskFacts>), "owner"), "schedule");
+    ({ detail: { proposal: { evidence } }, origin: null, timing: null, author: null, ...more }) as unknown as ReportTaskFacts;
+  const humans = (actor: string) => actor === "owner" || actor === "zhang";
+  assert.equal(originKind(undefined, humans), "unread");
+  assert.equal(originKind(facts("使用者 12-08 要求当晚改掉。"), humans), "owner");
+  assert.equal(originKind(facts("值守时发布失败。", { author: "owner" }), humans), "owner");
+  assert.equal(originKind(facts("值守时发布失败。", { author: "zhang" }), humans), "owner", "another person's request is still a person's");
+  assert.equal(originKind(facts("requirements 值守时发布失败，使用者授权登记。", { author: "requirements" }), humans), "session");
+  assert.equal(originKind(facts("使用者要求每天复盘。", { origin: { scheduleId: "s" } } as Partial<ReportTaskFacts>), humans), "schedule");
+  assert.equal(originKind(facts("", { timing: { executeAtUtc: iso(now) } } as Partial<ReportTaskFacts>), humans), "schedule");
 });
 
 test("today's tasks are grouped by whose hands they are in, returned work first", () => {

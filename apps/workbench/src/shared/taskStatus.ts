@@ -4,6 +4,9 @@ import type { TaskState } from "@evoloop/contracts";
 import type { LeaderWorkPhase } from "@evoloop/contracts/work-index";
 import type { StatusTone } from "@evoloop/ui";
 
+/** A consumer observation's result in words (the task page, 今天 and the report wording read the same). */
+export const observationResultLabel = { used: "已使用", failed: "使用失败", notUsed: "未使用" } as const;
+
 export interface StatusPresentation { tone: StatusTone; label: string }
 
 /**

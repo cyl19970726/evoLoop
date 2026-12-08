@@ -78,7 +78,7 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     const rows = page.locator("[data-daily-milestone]");
     await rows.first().waitFor({ timeout: 15000 });
     assert.deepEqual(await rows.locator("h3").allTextContents(), names);
-    assert.match(await rows.nth(1).innerText(), /没人接/);
+    assert.match(await rows.nth(1).innerText(), /已接受还没有任务/, "the goal page's word for a milestone with no Tasks");
     assert.ok(zones.length > 0 && zones.every(zone => zone === "Asia/Tashkent"));
     await rows.first().getByRole("link", { name: names[0] }).click();
     await page.locator(`[data-stage-detail="${ids[0]}"]`).waitFor();
@@ -104,7 +104,7 @@ test("milestones: the overview table and the 目标与里程碑 detail", { skip 
     const goal = page.locator("[data-goal]");
     await goal.getByRole("heading", { name: "让试用团队用上 Codex 0.170.0", exact: true }).waitFor();
     assert.match(await goal.innerText(), /12-10 到期，还有 12 天/);
-    assert.deepEqual(await goal.locator("[data-goal-progress] p span").allTextContents(), ["1 个达成", "2 个等回看", "1 个在做", "1 个其他状态"]);
+    assert.deepEqual(await goal.locator("[data-goal-progress] p span").allTextContents(), ["1 个达成", "2 个等你回看", "1 个在做", "1 个其他状态"]);
     // The path: one node per milestone by due date, filled where every Task is closed.
     const path = goal.locator("[data-figure=waypoints]");
     assert.equal(await path.locator("[data-point]").count(), 5);

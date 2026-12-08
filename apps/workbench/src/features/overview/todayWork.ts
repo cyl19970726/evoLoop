@@ -1,85 +1,47 @@
-import type { StageProjectionStage } from "@evoloop/contracts/stage-projection";
+import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkPhase, LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { isOpenWork, milestoneStatus, reportText, type DailyWork } from "./dailyReport";
-import { returnedObservations } from "../../shared/taskGroups";
-import type { ReportTaskFacts } from "../../shared/taskFacts";
-import { dayKeyOf } from "./todayPresentation";
-import { originKind as sharedOriginKind, type OriginKind } from "../../shared/taskSource";
+import { isOpenWork, type DailyWork } from "./dailyReport";
+import { completedInLastDay, inLastDay, laterWait, plannedStart, returnedObservations, type LaterWait } from "../../shared/taskGroups";
+import { journeyMilestones, type JourneyMilestone } from "../stages";
 
-export { returnedObservations };
+export { completedInLastDay, inLastDay, returnedObservations };
+export { firstReportSentence, todayActor, todayText } from "../../shared/readerText";
+export { originKind, originLabels, type OriginKind } from "../../shared/taskSource";
 
 const hour = 3_600_000;
 const activePhases = new Set<LeaderWorkPhase>(["running", "rework", "awaiting_delivery", "awaiting_acceptance", "unassigned", "awaiting_assignment"]);
 
-const actorNames: Readonly<Record<string, string>> = {
-  leader: "项目负责人", requirements: "需求会话", "dev-impl": "功能开发会话", "dev-impl-hard": "疑难开发会话",
-  "dev-check": "独立验收会话", staffing: "分工会话", evocation: "复盘会话", user: "使用者",
-};
+export type LaterWork = DailyWork & { later: LaterWait };
 
-export function todayText(value: string | null | undefined): string {
-  return reportText(value)
-    .replace(/(?<![\w-])(?:dev-impl-hard|dev-impl|dev-check|requirements|leader|staffing|evocation|user)(?![\w-])/giu, name => actorNames[name.toLowerCase()] ?? name)
-    .replace(/(?<![\w-])(?:gpt|claude)-[a-z0-9.-]+/giu, "")
-    .replace(/\s+·\s*(?=$|[，。])/gu, "").trim();
-}
-
-export function todayActor(account: string | null | undefined): string | null {
-  const name = todayText(account);
-  return /\p{Script=Han}/u.test(name) ? name : null;
-}
-
-export function firstReportSentence(text: string | null | undefined): string {
-  return todayText(text).split(/(?<=[。！？])\s*|(?<=[.!?])\s+/u, 1)[0] ?? "";
-}
-
-export { originLabels, type OriginKind } from "../../shared/taskSource";
-
-/** How a Task came about: the rule in shared/taskSource.ts the task page also uses, reading the registration in this report's words. */
-export function originKind(facts: ReportTaskFacts | undefined, me: string): OriginKind {
-  return sharedOriginKind(facts, me, firstReportSentence);
-}
-
-/** A rolling window, independent of the reader's calendar day and time zone. */
-export function inLastDay(at: string | null | undefined, now: number): boolean {
-  const time = Date.parse(at ?? "");
-  return time > now - 24 * hour && time <= now;
-}
-
-const isFutureDay = (at: string, today: string, now: number) => Date.parse(at) > now && dayKeyOf(new Date(at)) > today;
-
-export function todayWorkGroups(work: readonly DailyWork[], today: string, now: number, scheduled?: ReadonlyMap<string, { origin?: { plannedAtUtc: string } | null }>) {
-  const advance: DailyWork[] = [], later: DailyWork[] = [];
+/**
+ * 今天要推进 and 不用今天管的. What waits for later is shared/taskGroups.laterWait, the rule the task list's 约好以后再看 uses: a Task handed to a
+ * follow-up Task, or with a check or start on a later day. A check or start due later today is today's work.
+ */
+export function todayWorkGroups(work: readonly DailyWork[], today: string, now: number, scheduled?: ReadonlyMap<string, { origin?: { plannedAtUtc: string } | null | undefined }>) {
+  const advance: DailyWork[] = [], later: LaterWork[] = [];
   const byId = new Map(work.map(row => [row.item.taskId, row]));
   for (const row of work) {
     const { item, timing, wait } = row;
     if (!isOpenWork(item)) continue;
-    // A current return takes precedence over a previously recorded reminder for the old delivery.
-    if (item.phase === "rework") { advance.push(row); continue; }
     const successor = wait?.kind === "task" ? byId.get(wait.id) : undefined;
     const successorTime = successor?.timing?.seriesState === "active" ? successor.timing.executeAtUtc : null;
-    const at = wait?.kind === "time" ? wait.at : wait?.nextCheckAt ?? successorTime;
-    if (at && isFutureDay(at, today, now)) {
-      later.push(wait?.kind === "task" ? { ...row, wait: { ...wait, nextCheckAt: at } } : row);
+    const nextCheckAt = wait?.kind === "time" ? wait.at : wait?.nextCheckAt ?? successorTime;
+    const execute = plannedStart(timing, scheduled?.get(item.taskId));
+    const waits = laterWait(item, { nextCheckAt, executeAt: execute }, now, today);
+    if (waits) {
+      later.push({ ...(wait?.kind === "task" && waits.at ? { ...row, wait: { ...wait, nextCheckAt: waits.at } } : row), later: waits });
       continue;
     }
-    if (wait?.kind === "task" || item.reader?.kind === "followed") continue;
-    const execute = timing?.seriesState === "active" ? timing.executeAtUtc : scheduled?.get(item.taskId)?.origin?.plannedAtUtc;
+    // A current return takes precedence over a previously recorded reminder for the old delivery.
+    if (item.phase === "rework") { advance.push(row); continue; }
+    if (wait?.kind === "task") continue;
     if (item.taskState === "todo" && execute) {
-      if (isFutureDay(execute, today, now)) later.push(row);
-      else if (Number.isFinite(Date.parse(execute))) advance.push(row);
+      if (Number.isFinite(Date.parse(execute))) advance.push(row);
       continue;
     }
     if (activePhases.has(item.phase) && (row.verified || item.phase === "running")) advance.push(row);
   }
   return { advance, later };
-}
-
-export function completedInLastDay(item: LeaderWorkTask, now: number) {
-  const publication = item.timing?.publication;
-  const publishedAt = publication?.source === "explicit" ? publication.at : null;
-  const closedAt = item.taskState === "done" ? item.dates?.completedAt : null;
-  if (publishedAt && inLastDay(publishedAt, now)) return { at: publishedAt, label: "发布" };
-  return closedAt && inLastDay(closedAt, now) ? { at: closedAt, label: "关闭" } : null;
 }
 
 /** Live Run activity counts only for the Run it actually describes. */
@@ -91,23 +53,45 @@ export function stalledSince(item: LeaderWorkTask, now: number): number | null {
   return Number.isFinite(last) && now - last > 12 * hour ? last : null;
 }
 
-export function todayMilestone(stage: StageProjectionStage, rows: readonly DailyWork[], complete: boolean) {
-  const { total, closed, inProgress, blocked, notStarted } = stage.tasks;
-  const open = inProgress + blocked + notStarted;
-  const status = stage.status === "overdue_awaiting_review" && open > 0 ? "等回看"
-    : stage.state === "active" ? milestoneStatus(stage, rows, complete) : stage.status === "achieved" ? "已达成" : stage.statusLabel;
-  const states = [inProgress && `${inProgress} 项在做`, blocked && `${blocked} 项受阻`, notStarted && `${notStarted} 项未开始`].filter(Boolean);
-  const gap = stage.status === "achieved" ? "—" : open > 0 && open + closed === total ? `${open} 项任务未关闭（${states.join("、")}）`
-    : status === "做完，等回看" && total > 0 && total === closed ? "任务都做完了，等回看结论" : "还差什么没有登记";
-  const awaitingReview = status === "等回看" || status === "做完，等回看";
-  const successors = awaitingReview ? [...new Map(rows.flatMap(row => row.item.reader?.kind === "followed" && row.wait?.kind === "task"
-    ? [[row.wait.id, row.wait] as const] : [])).values()] : [];
-  return { stage, status, gap, awaitingReview, successors };
+export type TodayMilestone = JourneyMilestone & {
+  /** Waiting for the reader's review: the goal page's 等你回看 group. */
+  awaitingReview: boolean;
+  /** The follow-up Tasks a milestone waiting for review is handed to. */
+  successors: { id: string; title?: string }[];
+};
+
+/**
+ * The milestones as 今天 says them: the goal page's reading (stages' journeyMilestones: its group, its short status, its 还差什么), kept in the
+ * projection's order, with the follow-up Tasks a milestone waiting for review is handed to.
+ */
+export function todayMilestones(projection: StageProjection, rows: readonly DailyWork[]): TodayMilestone[] {
+  const read = new Map(journeyMilestones(projection, new Map()).map(row => [row.stage.id, row]));
+  return projection.stages.flatMap(stage => {
+    const row = read.get(stage.id);
+    if (!row) return [];
+    const awaitingReview = row.group === "review";
+    const successors = awaitingReview ? [...new Map(rows.flatMap(({ item, wait }) => item.stage?.stageId === stage.id && item.reader?.kind === "followed" && wait?.kind === "task"
+      ? [[wait.id, wait] as const] : [])).values()] : [];
+    return [{ ...row, awaitingReview, successors }];
+  });
 }
+
+/** The current goal's milestones, which the opening tile, the sentence and 里程碑走到哪 all count, and how many belong to other goals. */
+export function goalMilestoneSplit<T extends { stage: { goalId?: string | null } }>(milestones: readonly T[], goalId: string | null | undefined) {
+  const current = goalId ? milestones.filter(({ stage }) => stage.goalId === goalId) : [...milestones];
+  return { current, others: milestones.length - current.length };
+}
+
+/**
+ * The read of the facts 今天 shows (each Task's source, a return's reason, a start time): keyed by the Tasks it reads only, and keeping the last
+ * answer on screen while a changed set or a reread after a write is read (shared/query.ts), so the figures and sources never blank meanwhile.
+ */
+export const todayFactsKey = (taskIds: readonly string[]) => ["today", "work-facts", [...taskIds]] as const;
+export const todayFactsOptions = { retry: false, keepPrevious: true } as const;
 
 /** What happened in the rolling day, read once for the opening figures and for the section itself. */
 export function lastDayFacts(items: readonly LeaderWorkTask[], open: readonly DailyWork[], later: readonly DailyWork[],
-  milestones: readonly ReturnType<typeof todayMilestone>[], now: number) {
+  milestones: readonly TodayMilestone[], now: number) {
   const completed = items.flatMap(item => { const event = completedInLastDay(item, now); return event ? [{ item, ...event }] : []; })
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const returned = items.flatMap(item => {

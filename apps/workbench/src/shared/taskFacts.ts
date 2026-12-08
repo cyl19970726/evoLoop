@@ -10,14 +10,24 @@ export type ReportTaskFacts = {
   detail: TaskDetail | undefined;
   origin: TaskScheduleOrigin | null | undefined;
   timing: TaskTimingView | null | undefined;
-  /** Who registered the first revision; read only when no schedule produced the Task. */
+  /** Who registered the first revision; read only when no schedule produced the Task (null then). Undefined: not read, or the read failed. */
   author?: string | null | undefined;
 };
+
+/** Who registered the first revision: undefined when the revisions could not be read, null when the record names nobody. */
+export function firstRevisionAuthor(detail: { task: { id: string }; revision: { version: number; actorId?: string | null } },
+  revisions: readonly { revision: { version: number; taskId: string; actorId?: string | null } }[] | undefined): string | null | undefined {
+  if (detail.revision.version === 1) return detail.revision.actorId || null;
+  if (!revisions) return undefined;
+  return revisions.find(row => row.revision.version === 1 && row.revision.taskId === detail.task.id)?.revision.actorId || null;
+}
 
 /** Read only the individual records that can appear on the page, with bounded concurrency. */
 export async function readReportTaskFacts(projectId: string, items: readonly LeaderWorkTask[], timing: ReadonlyMap<string, TaskTimingView | null>, signal: AbortSignal) {
   const client = api();
   const facts = new Map<string, ReportTaskFacts>();
+  const firstAuthor = async (detail: TaskDetail) => firstRevisionAuthor(detail,
+    detail.revision.version === 1 ? [] : await client.taskRevisions(projectId, detail.task.id).catch(() => undefined));
   for (let offset = 0; offset < items.length; offset += 6) {
     signal.throwIfAborted();
     await Promise.all(items.slice(offset, offset + 6).map(async item => {
@@ -29,9 +39,7 @@ export async function readReportTaskFacts(projectId: string, items: readonly Lea
       ]);
       const detail = task?.task.projectId === projectId && leaderProjectionMatchesTask(item, task.task) ? task : undefined;
       const origin = schedule && (!schedule.scheduleId || !Number.isFinite(Date.parse(schedule.plannedAtUtc))) ? undefined : schedule;
-      const first = detail && !origin && !time?.executeAtUtc ? detail.revision.version === 1 ? detail.revision
-        : (await client.taskRevisions(projectId, id).catch(() => [])).find(row => row.revision.version === 1 && row.revision.taskId === id)?.revision : null;
-      facts.set(id, { detail, origin, timing: time, author: first?.actorId });
+      facts.set(id, { detail, origin, timing: time, author: detail && !origin && !time?.executeAtUtc ? await firstAuthor(detail) : null });
     }));
   }
   signal.throwIfAborted();

@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type LiHTMLAttributes, type ReactNode } from "react";
+import type { CSSProperties, LiHTMLAttributes, ReactNode } from "react";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Chip, Meter, StackedBar, cn, toneColor, type Tone } from "@evoloop/ui";
 import { holdSummary, holdTarget } from "../../shared/providerHoldPresentation";
@@ -10,10 +10,12 @@ import { href } from "../../shared/ui/shared";
 import { currentFollowUpTask, TaskCurrentResponsibility } from "../workflow";
 import { reviewInitiation, type DailyWork } from "./dailyReport";
 import { advanceGroupLabels, advanceGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
-import { originTones } from "../../shared/taskSource";
+import { originTones, useHumanCheck } from "../../shared/taskSource";
+import { returnReason as sharedReturnReason } from "../../shared/readerText";
+import { OriginChip } from "../../shared/ui/OriginChip";
 import type { ReportTaskFacts } from "../../shared/taskFacts";
 import { shortWhen } from "./todayPresentation";
-import { firstReportSentence, originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type OriginKind, type todayMilestone } from "./todayWork";
+import { firstReportSentence, originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type LaterWork, type OriginKind, type TodayMilestone } from "./todayWork";
 
 const link = pageLink;
 const muted = pageMuted;
@@ -23,20 +25,7 @@ const heading = pageHeading;
 const section = pageSection;
 const count = pageCount;
 type Facts = ReadonlyMap<string, ReportTaskFacts> | undefined;
-type Milestone = ReturnType<typeof todayMilestone>;
-
-export function useReportNow(active: boolean) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const tick = () => setNow(Date.now());
-    tick();
-    const timer = window.setInterval(tick, 60_000);
-    window.addEventListener("focus", tick);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", tick); };
-  }, [active]);
-  return now;
-}
+type Milestone = TodayMilestone;
 
 function TaskLink({ projectId, item }: { projectId: string; item: Pick<LeaderWorkTask, "taskId" | "title"> }) {
   return <a className={link} href={href(projectId, "task", item.taskId)}>{todayText(item.title) || "任务名称未登记"}</a>;
@@ -46,13 +35,11 @@ function When({ at, today }: { at: string; today: string }) {
   return <time dateTime={at} className="whitespace-nowrap tabular-nums">{shortWhen(at, today)}</time>;
 }
 
-function OriginChip({ kind }: { kind: OriginKind | "returned" }) {
-  return <Chip tone={originTones[kind]} data-origin-kind={kind} className="mr-1.5 align-baseline">{originLabels[kind]}</Chip>;
-}
+const chip = "mr-1.5 align-baseline";
 
-function Source({ projectId, actorId, today, facts, returned = false }: { projectId: string; actorId: string; today: string; facts: ReportTaskFacts | undefined; returned?: boolean }) {
-  const kind = originKind(facts, actorId);
-  const chips = <>{returned && <OriginChip kind="returned" />}<OriginChip kind={kind} /></>;
+function Source({ projectId, today, facts, returned = false }: { projectId: string; today: string; facts: ReportTaskFacts | undefined; returned?: boolean }) {
+  const kind = originKind(facts, useHumanCheck(projectId));
+  const chips = <>{returned && <OriginChip kind="returned" className={chip} />}<OriginChip kind={kind} className={chip} /></>;
   if (facts?.origin) return <>{chips}<a className={link} href={`${href(projectId, "schedules")}?schedule=${encodeURIComponent(facts.origin.scheduleId)}`}>{todayText(facts.origin.scheduleName) || "已登记的日程"}</a> · 本次 <When at={facts.origin.plannedAtUtc} today={today} /></>;
   if (facts?.timing?.executeAtUtc) return <>{chips}{facts.timing.repeat === "daily" ? "每天到点自动生成" : "登记时定了时间"} · 本次 <When at={facts.timing.executeAtUtc} today={today} /></>;
   if (!facts?.detail) return <>{chips}登记来源暂未读回</>;
@@ -63,8 +50,7 @@ function Source({ projectId, actorId, today, facts, returned = false }: { projec
 }
 
 function returnReason(facts: ReportTaskFacts | undefined, observationId: string | undefined) {
-  const record = facts?.detail?.observations?.find(observation => observation.id === observationId && observation.result !== "used");
-  return firstReportSentence(record?.reason || record?.evidence).replace(/[。.！!？?]+$/u, "") || "退回原因暂未读回";
+  return sharedReturnReason(facts?.detail?.observations, observationId);
 }
 
 interface ReportContext { projectId: string; actorId: string; today: string; now: number; facts: Facts }
@@ -86,15 +72,16 @@ function NextWork({ projectId, actorId, today, now, facts, work }: ReportContext
     {item.phase === "rework" && <span className="mt-1 block text-caption" style={{ color: toneColor("waiting") }}>{observation ? <>上次退回：{returnReason(facts?.get(item.taskId), observation.id)}。</> : "上次执行或交付未通过，原因见任务。"}</span>}</>;
 }
 
-function LaterWork({ projectId, today, work }: Pick<ReportContext, "projectId" | "today"> & { work: DailyWork }) {
-  const { item, wait, timing } = work;
-  const at = wait?.kind === "time" ? wait.at : wait?.nextCheckAt ?? timing?.executeAtUtc;
+function LaterWork({ projectId, today, work }: Pick<ReportContext, "projectId" | "today"> & { work: LaterWork }) {
+  const { item, wait, later } = work;
+  const at = later.at;
   const delivered = item.delivery?.taskRevisionId === item.currentRevisionId && item.delivery?.technicalResult === "passed";
-  return <>{delivered && "已交付，"}{wait?.kind === "task" ? <>等 <a className={link} href={href(projectId, "task", wait.id)}>{todayText(wait.title) || "后续任务"}</a></> : "已约定处理时间"}
+  return <>{delivered && "已交付，"}{wait?.kind === "task" ? <>等 <a className={link} href={href(projectId, "task", wait.id)}>{todayText(wait.title) || "后续任务"}</a></>
+    : later.reason === "follow-up" ? "已交给后续任务" : later.reason === "start" ? "约好了开始时间" : "已约定处理时间"}
     {at && <> · <When at={at} today={today} />{delivered ? " 回看" : " 处理"}</>}</>;
 }
 
-export function AdvanceSection({ context, rows, later, complete, pending }: { context: ReportContext; rows: readonly DailyWork[]; later: readonly DailyWork[]; complete: boolean; pending: boolean }) {
+export function AdvanceSection({ context, rows, later, complete, pending }: { context: ReportContext; rows: readonly DailyWork[]; later: readonly LaterWork[]; complete: boolean; pending: boolean }) {
   const { projectId, today, facts } = context;
   const longest = Math.max(0, ...rows.map(({ item }) => item.timing?.current.elapsedMs ?? 0));
   return <section aria-labelledby="today-advance" data-today-block="advance" className={section}>
@@ -113,7 +100,7 @@ export function AdvanceSection({ context, rows, later, complete, pending }: { co
             <div className="flex min-w-0 flex-col gap-1">
               <span className="text-figure font-medium"><TaskLink projectId={projectId} item={item} /></span>
               <span className={muted}>里程碑 · {item.stage ? <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(item.stage.stageId)}`}>{todayText(item.stage.shortName) || "名称未登记"}</a> : item.stageOwnership?.state === "none" ? "不属于里程碑" : "未归属里程碑"}</span>
-              <span className={cn(muted, "line-clamp-2 text-text-secondary")} data-daily-origin=""><Source projectId={projectId} actorId={context.actorId} today={today} facts={facts?.get(item.taskId)} returned={item.phase === "rework"} /></span>
+              <span className={cn(muted, "line-clamp-2 text-text-secondary")} data-daily-origin=""><Source projectId={projectId} today={today} facts={facts?.get(item.taskId)} returned={item.phase === "rework"} /></span>
             </div>
             <div className="flex min-w-0 flex-col gap-1.5 text-foreground">
               <span><NextWork {...context} work={work} /></span>
@@ -162,8 +149,9 @@ const originTone: Readonly<Record<OriginKind, Tone>> = originTones;
 export function LastDaySection({ context, lastDay, complete, milestoneComplete }: { context: ReportContext; lastDay: LastDayFacts; complete: boolean; milestoneComplete: boolean }) {
   const { projectId, actorId, today, facts } = context;
   const { completed, returned, overdue, stalled, proposed } = lastDay;
+  const isHuman = useHumanCheck(projectId);
   const kindCounts = new Map<OriginKind, number>();
-  for (const item of proposed) { const kind = originKind(facts?.get(item.taskId), actorId); kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1); }
+  for (const item of proposed) { const kind = originKind(facts?.get(item.taskId), isHuman); kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1); }
   const proposedKinds = (["owner", "schedule", "session", "unread"] as const).flatMap(kind => kindCounts.has(kind) ? [[kind, kindCounts.get(kind)!] as const] : []);
   const returns = returned.reduce((all, { events }) => all + events.length, 0);
   // The whole team stopped by the model service is the first thing "停住了" has to say, in the very sentence of the bar above every page.
@@ -194,7 +182,7 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
               {wait?.kind === "task" && item.reader?.kind !== "followed" && <> · <a className={link} href={href(projectId, "task", wait.id)}>{todayText(wait.title) || "前置任务"}</a></>}</HistoryRow>;
           }),
           ...overdue.map(({ stage }) => <HistoryRow key={stage.id} at={stage.dueOn ? `${stage.dueOn.slice(5)} 到期` : "已过期"}>
-            <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.id)}`}>{todayText(stage.shortName) || "里程碑名称未登记"}</a>：等回看</HistoryRow>),
+            <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.id)}`}>{todayText(stage.shortName) || "里程碑名称未登记"}</a>：等你回看</HistoryRow>),
         ]} />
       <HistoryCard label="新提出" kind="proposed" tone="idle" count={proposed.length} complete={complete} sub={proposed.length > 0 && "按怎么来的分"}>
         {proposed.length ? <>
@@ -205,7 +193,7 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
             <summary className={cn(muted, "cursor-pointer py-0.5")}>逐项看 {proposed.length} 项各是怎么来的</summary>
             <ul className="m-0 flex list-none flex-col gap-2 p-0 pt-1.5">{proposed.map(item => <li key={item.taskId} data-proposed-task={item.taskId} className="flex min-w-0 flex-col gap-0.5">
               <TaskLink projectId={projectId} item={item} />
-              <span className={cn(muted, "text-text-secondary")}><Source projectId={projectId} actorId={actorId} today={today} facts={facts?.get(item.taskId)} /></span></li>)}</ul>
+              <span className={cn(muted, "text-text-secondary")}><Source projectId={projectId} today={today} facts={facts?.get(item.taskId)} /></span></li>)}</ul>
           </details>
         </> : undefined}
       </HistoryCard>
@@ -214,17 +202,19 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
 }
 
 /** The opening figures: what waits on the reader, today's work by whose hands it is in, the rolling day, and the way to the goal. */
-export function SummaryTiles({ projectId, decisions, rows, lastDay, deadline, milestones, pending }: { projectId: string; decisions: number | null;
-  rows: readonly DailyWork[]; lastDay: LastDayFacts; deadline: string; milestones: readonly Milestone[]; pending: boolean }) {
+export function SummaryTiles({ projectId, decisions, rows, lastDay, deadline, milestones, milestoneState, pending }: { projectId: string; decisions: number | null;
+  rows: readonly DailyWork[]; lastDay: LastDayFacts; deadline: string; milestones: readonly Milestone[];
+  /** What the tile says when there is no milestone to count: 还没有里程碑, 正在读取里程碑 or 里程碑暂未读回. */
+  milestoneState: string; pending: boolean }) {
   const tileBase = "rounded-lg border shadow-card flex min-w-0 flex-col gap-0.5 px-4 py-3.5 text-foreground no-underline outline-none transition-colors duration-150 focus-visible:shadow-[var(--focus-ring)] [overflow-wrap:anywhere]";
   const tile = cn(tileBase, "border-border bg-raised hover:border-line-strong");
   const figure = "font-numeric text-display font-semibold leading-(--leading-tight) tabular-nums";
   const unit = "ml-1 text-small font-normal";
   const note = "text-caption text-text-secondary";
   const groups = groupAdvance(rows);
-  const achieved = milestones.filter(({ stage }) => stage.status === "achieved").length;
-  const review = milestones.filter(row => row.awaitingReview).length;
-  const working = milestones.filter(row => row.status === "在做").length;
+  const achieved = milestones.filter(row => row.group === "achieved").length;
+  const review = milestones.filter(row => row.group === "review").length;
+  const working = milestones.filter(row => row.group === "working").length;
   const other = milestones.length - achieved - review - working;
   const asking = !!decisions;
   return <div data-today-block="figures" className="grid min-w-0 grid-cols-2 gap-3 desktop:grid-cols-4">
@@ -246,34 +236,36 @@ export function SummaryTiles({ projectId, decisions, rows, lastDay, deadline, mi
     <a data-today-figure="milestones" href={href(projectId, "journey")} className={tile}>
       <span className={muted}>{deadline}</span>
       <StackedBar className="py-3" label={`${milestones.length} 个里程碑`} segments={[
-        { value: achieved, tone: "idle", label: "已达成" }, { value: review, tone: "waiting", label: "等回看" },
+        { value: achieved, tone: "idle", label: "已达成" }, { value: review, tone: "waiting", label: "等你回看" },
         { value: working, tone: "running", label: "在做" }, ...(other > 0 ? [{ value: other, tone: "violet" as const, label: "其他" }] : [])]} />
-      <span className={note}>{milestones.length ? `${milestones.length} 个里程碑：${achieved} 已达成 · ${review} 等回看 · ${working} 在做` : "里程碑暂未读回"}</span>
+      <span className={note}>{milestones.length ? `${milestones.length} 个里程碑：${achieved} 已达成 · ${review} 等你回看 · ${working} 在做` : milestoneState}</span>
     </a>
   </div>;
 }
 
-export function MilestoneSection({ projectId, milestones, loading, failed }: { projectId: string; milestones: readonly Milestone[]; loading: boolean; failed: boolean }) {
+/** The current goal's milestones (the same set the opening tile counts); the other goals' are one link to the goal page. */
+export function MilestoneSection({ projectId, milestones, others, loading, failed }: { projectId: string; milestones: readonly Milestone[]; others: number; loading: boolean; failed: boolean }) {
   return <section aria-labelledby="today-milestones" data-today-block="milestones" className={section}>
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
       <h2 id="today-milestones" className={heading}>里程碑走到哪</h2>
       <a className={cn(link, "text-label")} href={href(projectId, "journey")}>看目标与里程碑</a>
     </div>
     {(loading || failed) && <p role="status" className={cn(muted, "m-0")}>{failed ? "里程碑暂未读回。" : "正在读取里程碑。"}</p>}
-    {milestones.length > 0 && <ul className={cn(todayPanel, "m-0 list-none divide-y divide-border py-1")}>{milestones.map(({ stage, status, gap, awaitingReview, successors }) => {
+    {milestones.length > 0 && <ul className={cn(todayPanel, "m-0 list-none divide-y divide-border py-1")}>{milestones.map(({ stage, group, shortStatus, gap, awaitingReview, successors }) => {
       const initiator = awaitingReview && !successors.length && !stage.latestReview && stage.tasks.total > 0 && stage.tasks.total === stage.tasks.closed
         ? todayActor(reviewInitiation(stage.checkMethod)?.actor) : null;
       return <li key={stage.id} data-daily-milestone={stage.id} className="grid min-w-0 items-center gap-x-4.5 gap-y-1 py-2.5 text-small [overflow-wrap:anywhere] compact:grid-cols-[minmax(0,1.3fr)_5rem_5.75rem_9.5rem_minmax(0,1.2fr)]">
         <h3 className="m-0 min-w-0 font-medium"><a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.id)}`}>{todayText(stage.shortName) || "里程碑名称未登记"}</a></h3>
         <span className="text-caption tabular-nums text-muted-foreground">{stage.dueOn ? <time dateTime={stage.dueOn}>{stage.dueOn.slice(5)} 到期</time> : "到期日未定"}</span>
-        <span><Chip tone={awaitingReview ? "waiting" : status === "在做" ? "running" : "idle"}>{status}</Chip></span>
+        <span><Chip tone={awaitingReview ? "waiting" : group === "working" ? "running" : "idle"}>{shortStatus}</Chip></span>
         <span data-daily-progress="" className="flex items-center gap-2 text-caption tabular-nums text-muted-foreground">
-          <Meter thin className="min-w-12 flex-1" tone={awaitingReview ? "waiting" : status === "在做" ? "running" : "idle"} percent={stage.tasks.total ? stage.tasks.closed / stage.tasks.total * 100 : null}
+          <Meter thin className="min-w-12 flex-1" tone={awaitingReview ? "waiting" : group === "working" ? "running" : "idle"} percent={stage.tasks.total ? stage.tasks.closed / stage.tasks.total * 100 : null}
             label={`${stage.tasks.total} 项任务已关闭 ${stage.tasks.closed} 项`} />{stage.tasks.closed}/{stage.tasks.total}</span>
         <span className="text-label text-text-secondary" data-daily-gap="">{gap}{initiator && <span data-daily-review-next="">，等{initiator}发起</span>}
           {successors.map(next => <span key={next.id}> · 等<a className={link} href={href(projectId, "task", next.id)}>{todayText(next.title) || "后续任务"}</a></span>)}</span>
       </li>;
     })}</ul>}
-    {!loading && !failed && !milestones.length && <p className="m-0 text-small text-text-secondary">还没有里程碑。</p>}
+    {!loading && !failed && !milestones.length && <p className="m-0 text-small text-text-secondary">{others ? "当前目标还没有里程碑。" : "还没有里程碑。"}</p>}
+    {others > 0 && <a data-daily-other-milestones="" className={cn(link, "text-label")} href={href(projectId, "journey")}>其他目标的 {others} 个里程碑</a>}
   </section>;
 }
