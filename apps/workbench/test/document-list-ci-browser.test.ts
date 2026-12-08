@@ -128,7 +128,7 @@ test("document list: order, server filters, search and the address", { skip }, a
     await view.page.context().close();
   }
   for (const [width, height] of [[1440, 900], [390, 844]]) {
-    const reader = await browser.newPage({ viewport: { width, height }, locale: "zh-CN" });
+    const reader = await browser.newPage({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
     await reader.goto(`${fx.base}/p/${projectId}/documents`);
     await reader.getByLabel("访问令牌").fill(token);
     await reader.getByRole("button", { name: "进入", exact: true }).click();
@@ -169,7 +169,7 @@ test("document list: order, server filters, search and the address", { skip }, a
       assert.match(await panel.innerText(), new RegExp(`当前版\\s+${state}`));
       if (edition) assert.ok((await panel.innerText()).includes(edition), "the right panel gives the same edition number and date");
       if (width === 390) {
-        if (shots) await reader.screenshot({ path: `${shots}/right-${state}-${width}.png` });
+        if (shots) await reader.screenshot({ path: `${shots}/right-${state}-${width}.png`, animations: "disabled" });
         await reader.getByRole("button", { name: "关闭右栏" }).click();
         await reader.getByRole("button", { name: "打开项目导航" }).click();
       }
@@ -180,7 +180,7 @@ test("document list: order, server filters, search and the address", { skip }, a
       assert.match(await row.innerText(), new RegExp(`复盘 · ${state}`));
       if (edition) assert.ok((await row.innerText()).includes(`最近发布版 · ${edition}`));
       if (width === 390) {
-        if (shots) await reader.screenshot({ path: `${shots}/left-${state}-${width}.png` });
+        if (shots) await reader.screenshot({ path: `${shots}/left-${state}-${width}.png`, animations: "disabled" });
         await reader.getByRole("button", { name: "关闭导航" }).click();
       }
     };
