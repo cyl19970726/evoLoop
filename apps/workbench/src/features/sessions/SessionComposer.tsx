@@ -24,6 +24,7 @@ import { roleClient } from "../../shared/roleClient";
 import { sessionClient } from "../../shared/sessionClient";
 import type { SubmissionOutcome } from "../../shared/submissionOutcome";
 import { href } from "../../shared/ui/shared";
+import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import type { NativeProgressView } from "./NativeSessionPanel";
 import { composerPlan, contextUseText, mentionCandidates, mentionedAgents, messageOutlook, messageWithSkill, queueOnlyHint, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
 import { isLeaderSession } from "./arrangementModel";
@@ -67,6 +68,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   progress: NativeProgressView | null; facts: string[]; routing: ComposerRouting; onApplied(): void;
 }) {
   const { session } = snapshot;
+  const compact = !useMediaQuery("(min-width: 760px)");
   const { projectId, principal } = context;
   const owned = session.kind === "owned" && session.target.kind === "owned" ? session.target.sessionId : null;
   const draftKey = `${principal.actorId}:${projectId}:session-composer:${session.key}`;
@@ -271,9 +273,10 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   // At most 720px, as the conversation above it, and 24px above the panel's foot on a wide screen (the drawing's AgentE); on a phone it sits on the
   // tab bar as before, so the conversation keeps its height.
   return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}>
-    {todo && <TodoList items={todo.items} note={todo.note || undefined} />}
+    {todo && <TodoList items={todo.items} note={todo.note || undefined} className="max-compact:py-2" />}
     {queued.length > 0 && <QueuedMessages items={queued.map(entry => queuedItem(projectId, entry))}
-      note={outlook.queueNote}
+      note={outlook.queueNote} visibleCount={compact ? 2 : 3}
+      className="max-compact:py-2 max-compact:[&_[data-queued-list]]:max-h-[min(22dvh,9rem)]"
       onCancel={context.blocked ? undefined : id => void withdraw(id)} />}
     {direct.receipt}
     {command.outcome?.failed && <p role={command.outcome.failed ? "alert" : "status"} className="text-caption text-destructive">{command.outcome.message}

@@ -31,14 +31,33 @@ test("a verified future wait stays out of today unless the current task was retu
     { item: item("returned", "rework"), wait: future, verified: true },
     { item: item("ready", "ready", "todo"), wait: null, verified: true },
     { item: item("working", "running"), wait: null, verified: true },
-    { item: item("followed", "awaiting_acceptance"), wait: { kind: "task", id: "another" }, verified: true },
+    { item: item("waiting-on-task", "blocked"), wait: { kind: "task", id: "another" }, verified: true },
     { item: { ...item("reviewed", "awaiting_acceptance"), reader: { kind: "followed", nextTask: { state: "done" } } } as LeaderWorkTask, wait: null, verified: true },
   ];
   const planned = new Map([["ready", { origin: { plannedAtUtc: "2026-12-08T12:00:00+08:00" } }]]);
   const summary = todayWorkGroups(rows, "2026-12-08", now, planned);
-  assert.deepEqual(summary.advance.map(({ item }) => item.taskId), ["returned", "ready", "working"]);
+  assert.deepEqual(summary.advance.map(({ item }) => item.taskId), ["returned", "ready", "working", "waiting-on-task"]);
   // Handed to a follow-up Task with no time agreed: not today's work, and still on the page under 不用今天管的.
   assert.deepEqual(summary.later.map(({ item }) => item.taskId), ["waiting", "reviewed"]);
+});
+
+test("today places each open task once, including assignments and accepted deliveries", () => {
+  const rows = ([
+    ["assigned", "awaiting_assignment", "todo", false],
+    ["release", "awaiting_release", "in_progress", true],
+    ["close", "awaiting_close", "in_progress", true],
+    ["ready", "ready", "in_progress", true],
+    ["completed", "closed", "done", true],
+    ["cancelled", "cancelled", "cancelled", true],
+  ] as const).map(([taskId, phase, taskState, verified]) => ({
+    item: { taskId, phase, taskState } as LeaderWorkTask, wait: null, verified,
+  }));
+  const { advance, later } = todayWorkGroups(rows, "2026-12-08", now);
+  assert.deepEqual(advance.map(({ item }) => item.taskId), ["assigned", "release", "close", "ready"]);
+  assert.equal(later.length, 0);
+  assert.deepEqual(groupAdvance(advance).map(({ group, rows }) => [group, rows.map(({ item }) => item.taskId)]), [
+    ["assignment", ["assigned"]], ["other", ["ready"]], ["closing", ["release", "close"]],
+  ]);
 });
 
 test("returns use actual observations and do not count the same interval twice", t => {

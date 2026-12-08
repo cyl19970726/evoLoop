@@ -9,7 +9,7 @@ import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } f
 import { href } from "../../shared/ui/shared";
 import { currentFollowUpTask, TaskCurrentResponsibility } from "../workflow";
 import { reviewInitiation, type DailyWork } from "./dailyReport";
-import { advanceGroupLabels, advanceGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
+import { todayGroupLabels, todayGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
 import { originTones, useHumanCheck } from "../../shared/taskSource";
 import { returnReason as sharedReturnReason } from "../../shared/readerText";
 import { taskObservationHref } from "../../shared/taskNavigation";
@@ -95,8 +95,8 @@ export function AdvanceSection({ context, rows, later, complete, pending }: { co
     {!complete && <p role="status" className={cn(muted, "m-0")}>{pending ? "正在核对今天的任务。" : "任务暂未核对完整。"}</p>}
     {rows.length ? <div className={cn(todayPanel, "pb-1.5")}>{groupAdvance(rows).map(({ group, rows: members }) =>
       <div key={group} role="group" aria-labelledby={`today-group-${group}`} data-daily-group={group}>
-        <h3 id={`today-group-${group}`} style={{ color: group === "unassigned" || group === "other" ? undefined : toneColor(groupTones[group]) }}
-          className="m-0 pb-1 pt-4 text-caption font-semibold tracking-wide text-muted-foreground">{advanceGroupLabels[group]} · {members.length}</h3>
+        <h3 id={`today-group-${group}`} style={{ color: groupTones[group] === "idle" ? undefined : toneColor(groupTones[group]) }}
+          className="m-0 pb-1 pt-4 text-caption font-semibold tracking-wide text-muted-foreground">{todayGroupLabels[group]} · {members.length}</h3>
         <ul className="m-0 list-none divide-y divide-border border-t border-border p-0">{members.map(work => {
           const item = work.item, waited = item.timing?.current.elapsedMs;
           return <li key={item.taskId} data-daily-task={item.taskId} className="grid min-w-0 gap-x-6 gap-y-1.5 py-3 text-small [overflow-wrap:anywhere] compact:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
@@ -229,7 +229,7 @@ export function SummaryTiles({ projectId, decisions, rows, lastDay, deadline, mi
     <a data-today-figure="advance" href="#today-advance" className={tile}>
       <span className={muted}>今天要推进</span>
       <span className={figure}>{pending ? "—" : rows.length}<span className={unit}>项</span></span>
-      <span className={note}>{pending ? "正在核对" : groups.length ? groups.map(({ group, rows: members }) => `${members.length} ${advanceGroupLabels[group].replace(/^.*，/u, "")}`).join(" · ") : "今天没有要推进的任务"}</span>
+      <span className={note}>{pending ? "正在核对" : groups.length ? groups.map(({ group, rows: members }) => `${members.length} ${todayGroupLabels[group].replace(/^.*，/u, "")}`).join(" · ") : "今天没有要推进的任务"}</span>
     </a>
     <a data-today-figure="last-day" href="#today-last-day" className={tile}>
       <span className={muted}>过去 24 小时</span>
