@@ -73,7 +73,7 @@ test("the graphic components on the sample page: named, readable in both palette
       return { figures, unnamed, icons: icons.length, looseIcons: icons.filter(svg => svg.getAttribute("aria-hidden") !== "true" && !svg.getAttribute("aria-label")).length };
     })()`);
     assert.deepEqual(names.unnamed, [], `${mode}: every figure has a label`);
-    for (const kind of ["ring", "meter", "day-bars", "stacked-bar", "unit-grid", "steps", "time-axis", "timeline"]) assert.ok((names.figures[kind] ?? 0) > 0, `${mode}: the sample page shows a ${kind}`);
+    for (const kind of ["ring", "meter", "day-bars", "stacked-bar", "unit-grid", "steps", "time-axis", "timeline", "waypoints"]) assert.ok((names.figures[kind] ?? 0) > 0, `${mode}: the sample page shows a ${kind}`);
     assert.ok(names.icons >= 50, `${mode}: the icon set is on the page (${names.icons})`);
     assert.equal(names.looseIcons, 0, `${mode}: an icon is either named or hidden from screen readers`);
 

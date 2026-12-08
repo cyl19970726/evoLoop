@@ -126,7 +126,7 @@ export const scenes = [
           intervals: round.intervals.map(interval => ({ ...interval, source: { kind: "delivery", id: item.delivery.deliveryId } })) })) } };
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...index, items: index.items.map(mine) }) });
     }); } },
-  { name: "journey", path: p("journey"), widths: [1440, 390, 1024], ready: both(heading("目标与里程碑"), text("新版任务与文档页")) },
+  { name: "journey", path: p("journey"), widths: [1440, 390, 1024], ready: both(heading("目标与里程碑"), text("首个可用版本")) },
   { name: "evaluations", path: p("evaluations"), ready: both(heading("评价与后果"), text("只给需求总图")) },
   { name: "evaluation", path: p(`evaluations/${evaluations.id}`), widths: [1440, 390, 1024], ready: heading("加入固定知识页后，右栏核对是否一次通过？", 1) },
 

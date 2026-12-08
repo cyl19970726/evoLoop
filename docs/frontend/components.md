@@ -30,7 +30,7 @@
 
 ## 图形组件
 
-[视觉语言](visual-language-design.md)规定不同类型的信息用不同的表达，这一组组件就是那几种表达。它们在 `packages/ui/src/components/` 的 `icon.tsx`、`avatar.tsx`、`chip.tsx`、`figures.tsx`、`progress.tsx`，形状、尺寸和图标路径取自确认过的设计图；颜色的换算、斜纹、发光和动效在 `packages/ui/src/graphics.css`。现状：组件、样例和测试已有；总览的里程碑表（[实现顺序](core-layout-design.md#实现顺序)第 4 步，`features/stages/MilestoneBoard.tsx`）用上了 TimeAxis、Meter、Chip、Icon，今天页的其余部分、团队页、任务页还没有（第 5 到 7 步）。
+[视觉语言](visual-language-design.md)规定不同类型的信息用不同的表达，这一组组件就是那几种表达。它们在 `packages/ui/src/components/` 的 `icon.tsx`、`avatar.tsx`、`chip.tsx`、`figures.tsx`、`progress.tsx`，形状、尺寸和图标路径取自确认过的设计图；颜色的换算、斜纹、发光和动效在 `packages/ui/src/graphics.css`。现状：组件、样例和测试已有；总览的里程碑表（[实现顺序](core-layout-design.md#实现顺序)第 4 步，`features/stages/MilestoneBoard.tsx`）用上了 TimeAxis、Meter、Chip、Icon，目标与里程碑的目标卡片用 Waypoints 画里程碑路径，今天页的其余部分、团队页、任务页还没有（第 5 到 7 步）。
 
 **颜色怎样给。** 每个组件只说一种颜色，属性叫 `tone`：八个职责颜色 `blue`、`sky`、`violet`、`rose`、`amber`、`orange`、`teal`、`green`，Leader 的 `ink`，以及四个状态色 `running`、`waiting`、`blocked`、`idle`。身份和类别用职责颜色，状态用状态色。列出多个职责的页面用 `roleToneAt(序号)` 按顺序发颜色，八个以内不重复；只有一个职责、没有列表可数的地方用 `roleToneFor(职责 ID)`。组件里不写颜色值。
 
@@ -47,6 +47,7 @@
 | 数量 | StackedBar | 一个总数分给几个对象：智能体按状态分、用量按职责分 | `segments` 每段有 `value`、`tone` 和名字 `label`；条的 `label` 写它是什么，每段的名字和数由组件接在后面。`legend` 在下面列出每段的数字和名字；`total` 大于各段之和时，没用到的部分留空；`thin` 加某一段 `overdue`，画一段时间里过期的那一截。某一段没有读数时不占位置，图例里写“—”，其余的段后面留一个虚线缺口，读屏名称末尾写“N 项没有读数”，免得剩下的段看起来就是全部；每一段都没有读数时整条画成虚线，和全是 0 的空轨道不一样 |
 | 数量 | UnitGrid | 个数少时一格一个：24 项里 6 项在推进 | `total` 和 `filled`；`overdue` 把亮的格子画成斜纹。只用于几十个以内，再多用 Meter：超过 144 个时格子不再一格一个，改按比例画，有一些不会画成没有，还差一点不会画成全亮。`filled` 没有读数时全是虚线框。`tone` 同样不收 `idle` |
 | 进度 | Steps | 一项工作走到哪一步 | `steps` 由调用方给（任务是承接、进行、交付、验收），`current` 是正在进行的那一步的序号，之前的算已完成；等于步数表示全部完成，-1 表示还没开始。`compact` 是右栏卡片里的小款。每一步对读屏写明已完成、进行中或未开始 |
+| 进度 | Waypoints | 几件事各走到哪：一个目标下的里程碑 | 等距排开的节点，不按日期定位（同一天的两个并排，不叠在一起），也没有“当前一步”；每个节点有自己的 `tone`、`filled`（实心或空心，含义由调用方定，写进 `label` 和 `description`）、名字 `label` 和第二行 `note`（用节点的颜色写，空闲灰改用弱化色）。整条对读屏是一张图，每个节点的名字、第二行和 `description` 由组件接在 `label` 后面；节点放不下时（`minPointWidth`，默认 6.5rem）横向滚动，不挤压名字；没有节点画成虚线。不发光 |
 | 时间 | TimeAxis | 横向时间线：几个日期相对今天在哪 | `start`、`end` 和每个标记的 `at` 用同一种数（第几天或时间戳）；`today` 画菱形；`current` 的标记是发光的实心点；`flagged` 写这个日期有什么问题（几个字，例如“没人在推”），标记仍是和别的日期一样的空心圆（画稿如此），配合 `tone` 换颜色，这几个字由组件接在读屏名称后面，里程碑行里也写着；`start` 或 `end` 不是有限的数时，整条画成虚线，不摆今天和任何日期，名称里写“时间范围没有读到”；`compact` 是窄屏款，`hideLabel` 只留圆点。整条线对读屏是一张图，`label` 要把日期和哪个是当前的写出来 |
 | 时间 | Timeline | 纵向时间线：谁做了什么 | `items` 从旧到新，每条有头像、一句话和时间；`current` 的一条是正在进行的，头像位置换成转动的标记，`tone` 传做这件事的职责颜色 |
 | 图标 | Icon | 设计图上的那一套图标 | `name` 取 `iconNames` 里的名字；1.7px 线条，跟着文字的颜色，设计图画了淡填充的图标带同色淡填充（`filled={false}` 去掉）。旁边有字时不给 `label`，图标对读屏隐藏。头像专用的三个：`leader`（Leader 的旗子）、`replay`（复盘空位，不带表针）、`today-plain`（内层栏“今天”，不带光芒）。设计图上没有的图标继续用 lucide-react，但传 `strokeWidth={1.7}`，和设计图的线条一样粗；Icon 里有同一个图形的（搜索、刷新、加号、关闭、箭头等）用 Icon |

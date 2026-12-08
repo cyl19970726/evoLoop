@@ -134,7 +134,7 @@ test("待我决定的职责与里程碑深链带着返回今天，直接打开�
     stageHref.searchParams.get("returnTitle")],
   [`/p/${projectId}/journey`, stageId, `/p/${projectId}/overview`, actorId, "今天"]);
   await stageDecision.click();
-  await page.getByRole("heading", { level: 2, name: "对外说明初稿" }).waitFor();
+  await page.getByRole("heading", { level: 3, name: "对外说明初稿" }).waitFor();
   const stageBack = backLink();
   await stageBack.waitFor();
   assert.equal(await stageBack.getAttribute("href"), `/p/${projectId}/overview`);
@@ -153,7 +153,7 @@ test("待我决定的职责与里程碑深链带着返回今天，直接打开�
   assert.equal(await page.locator("[data-return-link]").count(), 0, "direct Role open has no way back");
   await shot("decision-role-direct-1440");
   await open(`/p/${projectId}/journey?stage=${stageId}`);
-  await page.getByRole("heading", { level: 2, name: "对外说明初稿" }).waitFor();
+  await page.getByRole("heading", { level: 3, name: "对外说明初稿" }).waitFor();
   assert.equal(await page.locator("[data-return-link]").count(), 0, "direct stage open has no way back");
   await shot("decision-stage-direct-1440");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -162,7 +162,7 @@ test("待我决定的职责与里程碑深链带着返回今天，直接打开�
   assert.equal(await page.locator("[data-return-link]").count(), 0, "direct Role open at 390 has no way back");
   await noSideways(); await shot("decision-role-direct-390");
   await open(`/p/${projectId}/journey?stage=${stageId}`);
-  await page.getByRole("heading", { level: 2, name: "对外说明初稿" }).waitFor();
+  await page.getByRole("heading", { level: 3, name: "对外说明初稿" }).waitFor();
   assert.equal(await page.locator("[data-return-link]").count(), 0, "direct stage open at 390 has no way back");
   await noSideways(); await shot("decision-stage-direct-390");
 

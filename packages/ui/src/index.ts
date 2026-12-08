@@ -30,7 +30,7 @@ export {
   Ring, Meter, DayBars, StackedBar, UnitGrid,
   type RingProps, type MeterProps, type DayBarsProps, type StackedBarProps, type StackedSegment, type UnitGridProps, type LitTone,
 } from "./components/figures";
-export { Steps, TimeAxis, Timeline, type Step, type StepsProps, type TimeAxisProps, type TimeMark, type TimelineItem, type TimelineProps } from "./components/progress";
+export { Steps, TimeAxis, Timeline, Waypoints, type Step, type StepsProps, type TimeAxisProps, type TimeMark, type TimelineItem, type TimelineProps, type Waypoint, type WaypointsProps } from "./components/progress";
 export { Logo, type LogoProps } from "./components/logo";
 export {
   Mention, MessageBubble, AgentMessage, ToolSummary, toolStepVisual, NestedActivity, LiveStatusLine, QuestionCard, TodoList, QueuedMessages, TurnSummary,
