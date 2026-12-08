@@ -3,6 +3,7 @@ import type { LeaderWorkPhase, LeaderWorkTask } from "@evoloop/contracts/work-in
 import { taskSectionHref } from "../../shared/taskNavigation";
 import { timingDuration } from "../../shared/taskTiming";
 import { RoleName, ResponsibleName } from "../../shared/ui/RecordName";
+import { date } from "../../shared/ui/shared";
 import { SessionLabel, TaskActor } from "./TaskActor";
 
 const link = "text-primary hover:underline";
@@ -41,4 +42,10 @@ export function TaskCurrentResponsibility({ projectId, leader, reader = leader.r
 }) {
   const duration = leader.timing?.current.elapsedMs;
   return <span data-task-responsibility="" className="[text-autospace:normal]"><CurrentAction projectId={projectId} leader={leader} reader={reader} me={me} />，{duration == null ? "等待时间未记录" : "已等 " + timingDuration(duration)}</span>;
+}
+
+/** The same line for a closed task, as the task page and the task list both say it. */
+export function closedTaskLine(state: "done" | "cancelled", timing: LeaderWorkTask["timing"] | null | undefined): string {
+  if (state === "cancelled") return "已取消";
+  return `已完成，${timing?.publication.source === "explicit" && timing.publication.at ? date(timing.publication.at) + " 上线" : "上线时间未登记"}`;
 }

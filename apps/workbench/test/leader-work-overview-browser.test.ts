@@ -160,6 +160,9 @@ test("reconciliation overview hides empty review counts and maps cognition histo
     await overview.getByText("智能体 · 产品文档").waitFor();
     const agentLink = overview.getByRole("link", { name: "打开智能体" });
     await agentLink.waitFor();
+    // 排班 starts folded into one line saying the team as it is; opened, the capacity block is unchanged.
+    assert.equal(await page.getByRole("heading", { name: "哪些阶段可以并行，谁还能接工作" }).count(), 0);
+    await page.getByRole("button", { name: "团队现在：2 个智能体，1 个在跑；谁还能接工作" }).click();
     await page.getByRole("heading", { name: "哪些阶段可以并行，谁还能接工作" }).waitFor();
     await page.getByText("2 个智能体 · 1 个可接新验收 · 1 个已登记工作已清 · 1 个有能力缺项").waitFor();
     // The gap in words (capabilityGapText); the code itself is kept under 缺项原文.

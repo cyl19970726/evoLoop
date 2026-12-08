@@ -159,8 +159,10 @@ test("returning to Task work reflects newer work changes, and a started Run with
   assert.equal(changesReads > 0, true, "returning to the page checks the work change stream");
   assert.equal(refreshed, true, `new Task appeared: changesReads=${changesReads} counts=${counts}`);
   assert.match(counts, /未分派\s*·?\s*1/);
-  assert.match(owner, /已开始执行，接手回执未到/);
-  assert.doesNotMatch(owner, /仍待接受/);
+  // The running agent's name in 谁在做, and the row's 现在卡在谁手里 says the run as the task page says it, without 回执 wording.
+  assert.match(owner, /功能开发/);
+  assert.match(await firstRow.locator("[data-task-responsibility]").innerText(), /完成本次工作/);
+  assert.doesNotMatch(await firstRow.locator("td").nth(2).innerText(), /仍待接受|回执/);
   if (process.env.EVOLOOP_TASK_LIST_REFRESH_SCREENSHOT)
     await page.screenshot({ path: process.env.EVOLOOP_TASK_LIST_REFRESH_SCREENSHOT, fullPage: false });
   assert.deepEqual(pageErrors, []);
