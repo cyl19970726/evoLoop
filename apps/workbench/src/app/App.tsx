@@ -169,7 +169,6 @@ export function App() {
   // Where the notice after a confirmed check leads back to (“打开原对象”): the receipt and its card are gone by then.
   const [operationLink, setOperationLink] = useState<{ href: string; label: string } | null>(null);
   const projectId = route.projectId && session?.principal.projectIds.includes(route.projectId) ? route.projectId : null;
-  const members = useProjectMembers(projectId ?? "").data;
   const client = useMemo(() => api(token), [token]);
   const visibleReceipts = session ? forPrincipal(receipts, session.principal.actorId, session.principal.projectIds) : [];
   function replaceReceipts(next: OperationReceipt[]) {
@@ -221,6 +220,7 @@ export function App() {
   const projectEntry = projectStatus === 404 ? "missing" : projectStatus === 403 ? "forbidden"
     : projectRead.data ? "ready" : projectRead.isError ? "unavailable" : "reading";
   const projectReady = projectEntry === "ready";
+  const members = useProjectMembers(projectId ?? "", { enabled: projectReady }).data;
   // Drain mode: the instance is being emptied for a release; read often while it is.
   const drainRead = useProjectQuery(projectId ?? "", ["instance", "drain"], signal => client.instanceDrain(signal, projectId ?? undefined), { enabled: projectReady, refetchInterval: 15_000, retry: false });
   const drain = drainNotice(drainRead.data, iso => new Date(iso).toLocaleString("zh-CN"));
