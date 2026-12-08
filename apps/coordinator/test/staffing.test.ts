@@ -192,7 +192,7 @@ test("a due trial becomes one review Task: the same Task id every round, a new o
   assert.equal(command.title, "试行回看：功能开发（2026-11-23 到期）（UTC）");
   assert.equal(command.owner, leaderRole);
   assert.equal(command.consumer, "requirements-agent");
-  assert.equal(command.noStage, true);
+  assert.equal(command.stageId, undefined); assert.ok(command.noStageReason);
   assert.equal(command.completionBoundary, "delivered");
   assert.match(command.content, /role\.review/);
   assert.match(command.content, /^关闭后下一步：/m);

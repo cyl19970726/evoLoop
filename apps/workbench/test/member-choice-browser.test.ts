@@ -182,7 +182,7 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     await create.getByRole("button", { name: "保存任务" }).click();
     assert.deepEqual(fixed(await sentOf(create, "task.create"), ["taskId"]), { type: "task.create", affectsInterface: false, title: "整理验收清单", kind: null,
       content: "旧清单过时\n\n期望结果\n新清单", acceptance: "本人用过新清单", owner: roles.verify.id, acceptanceMode: "human_required", completionBoundary: "delivered", useRequired: true,
-      consumer: "chen-pm", noStage: true, noStageReason: "一次性杂务" });
+      consumer: "chen-pm", noStageReason: "一次性杂务" });
     await create.context().close();
 
     // 创建日程: the same chooser, submitted once.

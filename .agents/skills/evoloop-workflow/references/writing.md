@@ -74,7 +74,7 @@
 
 用日常语言写清目前打算怎样做，以及希望对方回答哪一个问题。交付登记可打开的固定文档修订，或用路径带固定版本的网页链接。工件链接应能让对方核对当次成果。有验收前置时，按上节为当前交付标记。本人的反馈保存在当前交付的使用观察里，后续决定另行记录。通过 CLI 登记这类本人意见时，`observation.record` 还须带 `opinionBaseline`，其中填写 `taskRevisionId` 和 `expectedVersion`，两者与命令的 `deliveryId` 取自同一次当前 Task 回读。已在其他入口答复的问题，继续用原有决定及其证据；区块用于还需要回答的具体问题。
 
-**建任务必须选阶段。** `task.create` 示例（片段）：带阶段写 `"stageId": "<推进中的阶段>", "consumer": "<使用者>", "evidence": "<为什么现在做>", "stopCondition": "<何时停>"`；不属于任何阶段写 `"noStage": true, "noStageReason": "<理由>"`。两者都没有或都有会被拒，拒绝信息里写着两种选法。已有任务补归属或改归属用 `task.stage.set`（`taskId`、`stageId` 或 `stageId: null` 加 `noStageReason`、`reason`），它不新增任务修订，不动交付和验收。
+**建任务必须选阶段。** `task.create` 示例（片段）：带阶段写 `"stageId": "<推进中的阶段>", "consumer": "<使用者>", "evidence": "<为什么现在做>", "stopCondition": "<何时停>"`；不属于任何阶段就不写 `stageId`，只写 `"noStageReason": "<理由>"`。两者都没有或都有会被拒，拒绝信息里写着两种选法。已有任务补归属或改归属用 `task.stage.set`（`taskId`、`stageId` 或 `stageId: null` 加 `noStageReason`、`reason`），它不新增任务修订，不动交付和验收。
 
 缺陷 Task 的正文和公开 issue 使用同一套八项字段，不另造一套分诊模板：
 
