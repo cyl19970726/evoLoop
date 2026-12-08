@@ -4,7 +4,6 @@
 // with), so a refresh, Back and a shared link come back to the same list.
 import React from "react";
 import { hasDecisionAuthority, mayRespondAsHuman } from "@evoloop/contracts";
-import { cn } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
 import { useDuties } from "../../shared/duties";
 import { currentPath, onNavigate, pushQuietly, replaceQuietly } from "../../shared/navigation";
@@ -30,12 +29,11 @@ function detailAddress(path: string, view: TaskListView): string {
   return `${pathname}${params.size ? `?${params}` : ""}`;
 }
 
-/** 正文 / 列表 above a task: this task, or the list it was opened from (with that list's filters). */
+/** The way back above a task: the list it was opened from, with that list's filters. One quiet link, not a pair of tabs: the task page has only this view. */
 export function ViewSwitch({ listHref }: { listHref: string }) {
-  const item = "rounded-md px-3 py-1 text-label text-muted-foreground no-underline outline-none transition-colors hover:text-foreground focus-visible:shadow-[var(--focus-ring)]";
-  return <nav aria-label="任务视图" className="inline-flex items-center gap-0.5 rounded-md">
-    <span aria-current="page" className={cn(item, "selected-mark")}>正文</span>
-    <a href={listHref} className={item}>列表</a>
+  return <nav aria-label="任务视图" className="inline-flex items-center">
+    <a href={listHref} className="inline-flex items-center gap-1 rounded-sm text-label text-muted-foreground no-underline outline-none transition-colors hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">
+      <span aria-hidden="true">‹</span>任务列表</a>
   </nav>;
 }
 

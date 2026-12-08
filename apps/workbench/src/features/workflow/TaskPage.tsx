@@ -302,7 +302,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       <Button size="compact" variant="ghost" onClick={rereadTask}>重新读取当前任务</Button>
       {/* Below 1100px the right column is a drawer: its facts open from here. */}
       {panel && <Button size="compact" className="min-[1100px]:hidden" onClick={() => panel.setOpen(true)}>任务信息</Button>}
-      <Button asChild variant={readerView ? "secondary" : "primary"}><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
+      <Button asChild size="compact" variant="ghost"><a href={href(projectId, "create-task")}><Plus size={15} aria-hidden="true" />新建任务</a></Button>
     </div>
     {selectedRevision && <Notice title={<>正在查看固定历史修订</>}>页首是当前任务；页末“历史”里单独列出当时的正文、验收与依据。<a className="ml-1 text-primary hover:underline" href={href(projectId, "task", id)}>返回当前任务</a></Notice>}
     <header className="flex min-w-0 flex-col gap-2.5" data-task-header="">
