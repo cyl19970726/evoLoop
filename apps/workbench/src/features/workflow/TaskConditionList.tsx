@@ -17,7 +17,7 @@ export function TaskConditionList({ projectId, identity, conditions, results, ac
   results?: ConditionReview["results"] | undefined;
   actors?: string[] | undefined;
 }) {
-  const formatText = useBriefFormatter(projectId, conditions.join("\n"), actors);
+  const formatText = useBriefFormatter(projectId, actors);
   return <ol className="m-0 list-decimal pl-6 marker:tabular-nums marker:text-muted-foreground" data-condition-count={conditions.length}>
     {conditions.map((condition, index) => {
       const result = results?.[index];

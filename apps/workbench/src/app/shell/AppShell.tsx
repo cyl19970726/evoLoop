@@ -1,3 +1,9 @@
+import type { Principal } from "@evoloop/contracts";
+import { useInboxCount } from "../../features/workflow/inboxReads";
+import { shellInboxCount } from "../../features/workflow/inboxModel";
+import { href } from "../../shared/routes";
+import { memberName } from "../../shared/actorNames";
+import type { ProjectMembersView } from "@evoloop/contracts/project-configuration";
 // The workbench frame (docs/frontend/layout.md, canvas boards 外壳): one sidebar for the whole project (app/shell/Sidebar.tsx) and the work panel
 // with the centre column and the right column. Below 760px the sidebar is a drawer and the three spaces (今天, 工作, 团队) are the tab bar. The frame
 // is built from @evoloop/ui inside [data-ui]. Pages render in the centre; the window scrolls the centre.
@@ -26,10 +32,10 @@ export { roleText, runtimeReading } from "./AccountMenu";
 registerErrorCodes(serviceErrorCodes);
 
 export interface AppShellProps {
-  route: Route; projectId: string; projectTitle: string; actor: string; permissions: readonly string[];
+  route: Route; projectId: string; projectTitle: string; principal: Principal;
   receiptCount: number;
-  /** What waits for me, or null while it cannot be counted (the dot then shows 待核对 instead of a number). */
-  inboxCount: number | null; token: string; logout(): void; children: React.ReactNode;
+  members: ProjectMembersView | undefined;
+  token: string; logout(): void; children: React.ReactNode;
   /** Notices above every page: unconfirmed operations, storage problems, project read failures. */
   notices?: ShellNoticeItem[];
   /** The provider holds as read ("运行受阻"): the one-line bar above every page, or nothing while none is held. */
@@ -77,7 +83,15 @@ export function ProjectEntryShell({ state, retrying, onRetry }: { state: keyof t
 }
 
 export function AppShell(props: AppShellProps) {
-  const { route, projectId, actor } = props;
+  const { route, projectId, principal } = props;
+  const actor = principal.actorId;
+  const inbox = useInboxCount(projectId, principal);
+  const inboxCount = shellInboxCount(inbox);
+  const inboxNotice = route.section !== "overview" && inbox.state === "unknown"
+    ? <ShellNotice tone="waiting" text={inbox.text} link={{ href: `${href(projectId, "overview")}#waiting`, label: "去今天核对" }} /> : null;
+  const members = props.members;
+  const member = members?.status === "available" && members.items.find(item => item.actorId === actor);
+  const actorLabel = member ? memberName(member) : "项目成员（未登记名字）";
   // Keep the last space's frame width on account pages. The two standalone pages supply their own inner list.
   const own = spaceOf(route);
   const [stayed, setStayed] = React.useState<Space>(own ?? "today");
@@ -155,9 +169,9 @@ export function AppShell(props: AppShellProps) {
   };
   const spaceLink = (target: Space) => spaceHref(store, actor, projectId, target);
   // The count on 今天 (the outer rail and the 今天 entry of its inner rail): what waits for me plus the unconfirmed operations, or 待核对 when the first cannot be counted.
-  const inboxDot = props.inboxCount === null ? null : props.inboxCount + props.receiptCount;
+  const inboxDot = inboxCount === null ? null : inboxCount + props.receiptCount;
   // One object-list slot at a time: the wide sidebar, or the drawer on narrow screens.
-  const railProps = { route, projectId, projectTitle: props.projectTitle, actor, permissions: props.permissions, token: props.token, logout: props.logout, waiting: inboxDot,
+  const railProps = { route, projectId, projectTitle: props.projectTitle, actor, actorLabel, permissions: principal.permissions, token: props.token, logout: props.logout, waiting: inboxDot,
     providerHolds: props.providerHolds, presentSections: props.presentSections, space: own, sessionState, onSessionState: updateSessionState, onNavigate: afterNavigate, compact };
 
   return <ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space}>
@@ -195,14 +209,14 @@ export function AppShell(props: AppShellProps) {
         {/* Below 760px the sidebar is the drawer alone: the column is not mounted, so nothing of it is in the page twice. */}
         {!compact && <div data-shell="sidebar" className="sticky top-0 h-dvh"><Sidebar {...railProps} collapsed={railHidden} onToggle={toggleRail} /></div>}
         <div data-shell="panel" className="flex min-w-0 bg-background">
-          <main id="workspace-main" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none max-compact:pb-20 max-compact:[&_h1[data-echo]]:sr-only"><ProviderHoldBar listing={props.providerHolds} projectId={projectId} route={route} />{props.notices?.map(({ key, ...notice }) => <ShellNotice key={key} {...notice} />)}{props.children}</main>
+          <main id="workspace-main" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none max-compact:pb-20 max-compact:[&_h1[data-echo]]:sr-only"><ProviderHoldBar listing={props.providerHolds} projectId={projectId} route={route} />{props.notices?.map(({ key, ...notice }) => <ShellNotice key={key} {...notice} />)}{inboxNotice}{props.children}</main>
           <ContextPanelColumn />
         </div>
       </div>
       <nav data-ui="" data-shell="tabs" aria-label="空间" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-sunken pb-[env(safe-area-inset-bottom)] compact:hidden">
         {spaces.map(target => <TabLink key={target} href={spaceLink(target)} label={spaceLabels[target]} selected={navigationSpace === target}
           icon={<Icon name={target} size={22} filled={navigationSpace === target} data-space-icon={target} />} {...target === "today" ? { count: inboxDot, countLabel: waitingLabel(inboxDot) } : {}} />)}
-        <AccountMenu route={route} projectId={projectId} projectTitle={props.projectTitle} actor={actor} permissions={props.permissions} logout={props.logout} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="h-17 flex-col gap-[3px] rounded-none text-tab font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"><Icon name="person" size={22} />我的</Button>} />
+        <AccountMenu route={route} projectId={projectId} projectTitle={props.projectTitle} actor={actorLabel} permissions={principal.permissions} logout={props.logout} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="h-17 flex-col gap-[3px] rounded-none text-tab font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"><Icon name="person" size={22} />我的</Button>} />
       </nav>
     </div>
   </ContextPanelProvider></ContextRailProvider>;

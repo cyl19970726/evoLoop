@@ -198,8 +198,10 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
     return page;
   };
   const page = await open("fixture-token");
-  const center = page.locator(`[data-task-page="${taskA}"]`);
+  const center = page.locator(`[data-task-page="${taskA}"]:visible`);
   const tab = async (name: string) => {
+    const more = center.locator("[data-task-more]");
+    if (await more.getAttribute("open") === null) await more.locator(":scope > summary").click();
     if (["运行与关联", "历史"].includes(name) && !await center.getByRole("tab", {name}).isVisible()) await center.locator("[data-task-diagnostics] > summary:visible").click();
     await center.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
     await center.getByRole("tab", { name: new RegExp(`^${name}`), selected: true }).waitFor();
@@ -306,8 +308,9 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   await fixed.getByRole("heading", { name: "固定历史任务修订" }).waitFor();
   await fixed.getByText("第 1 版正文").waitFor();
   assert.equal(await fixed.getByRole("button", { name: /提交|保存/ }).count(), 0, "a historical revision offers no writes");
-  await fixed.getByRole("link", { name: "返回当前任务" }).click();
+  await fixed.getByRole("link", { name: "返回当前任务" }).first().click();
   await page.waitForFunction(() => !location.search.includes("revision="));
+  await page.locator(`[data-task-page="${taskA}"]:visible`).getByRole("heading", { level: 1, name: "甲：重写任务页签" }).waitFor();
 
   // 任务操作: what this reviewer may do while the task is in progress; the Leader's plan keeps its recorded version.
   panel = await tab("任务操作");
@@ -358,7 +361,8 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   await cancel.getByLabel("理由与依据").fill("范围已变");
   await fixture("bump");
   await center.getByRole("button", { name: "重新读取当前任务" }).click();
-  await center.getByText("第 5 版", { exact: false }).first().waitFor();
+  await center.locator("[data-task-diagnostics] > summary").click();
+  await center.locator("[data-task-version]").getByText("第 5 版", { exact: false }).waitFor();
   await cancel.getByText("打开表单后内容已被更新").waitFor();
   assert.equal(await cancel.getByRole("button", { name: "取消任务" }).isDisabled(), true);
   await cancel.getByRole("button", { name: "取消任务" }).click({ force: true });
@@ -387,7 +391,7 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   await update.getByLabel("任务名称").fill("甲：又改了一次名");
   await fixture("bump"); await fixture("recover?what=task");
   await center.getByRole("button", { name: "重新读取当前任务" }).click();
-  await center.getByText("第 7 版", { exact: false }).first().waitFor();
+  await center.locator("[data-task-version]").getByText("第 7 版", { exact: false }).waitFor();
   await update.getByText("打开表单后内容已被更新").waitFor();
   assert.equal(await update.getByRole("button", { name: "保存任务内容" }).isDisabled(), true, "the edit is not sent on a version it was not written against");
   // Someone else renamed the task too: the name is decided field by field, never kept in one click.
@@ -437,6 +441,7 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   // A reader sees the records and no forms: the actions it may not take are counted, not listed.
   const viewer = await open("readonly-token");
   const viewerCenter = viewer.locator(`[data-task-page="${taskA}"]`);
+  await viewerCenter.locator("[data-task-more] > summary").click();
   await viewerCenter.getByRole("tab", { name: /^任务操作/ }).click();
   const actions = viewerCenter.getByRole("tabpanel").filter({ visible: true });
   await actions.getByText(/另有 \d+ 项操作需要任务写入或任务决定权限/).waitFor();

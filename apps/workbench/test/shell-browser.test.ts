@@ -519,20 +519,27 @@ test("the /ui confirmation sample gives focus back to the button that opened it"
 test("#295 item 6: when the dialog's code failed to load, asking to leave or sign out with a draft loads it again and shows the question, instead of staying cancelled until a refresh", {
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE",
 }, async t => {
-  let failures = 0;
+  let booting = true;
+  let blocked = 0;
+  let retried = 0;
+  let hostFailed: Promise<unknown>;
   const { page } = await signedIn(t, 1440, 900, async page => {
-    // The first request for the dialog's chunk fails, as a dropped connection would.
-    await page.route(/ConfirmHost-[^/]*\.js/, route => { if (failures++ === 0) return route.abort("failed"); return route.continue(); });
+    hostFailed = page.waitForEvent("console", { predicate: message => message.text().includes("确认框没能加载") });
+    await page.route(/ConfirmHost-[^/]*\.js/, route => {
+      if (booting) { blocked++; return route.abort("failed"); }
+      retried++;
+      return route.continue();
+    });
   });
-  // The dialog's code failed to load when the app opened (the first request above); there is a draft. Asking to leave is another chance: the code
-  // is requested again and the question is shown, instead of being cancelled until the page is refreshed.
+  await hostFailed!;
   const title = await draft(page);
-  assert.equal(failures, 1, "the first request failed");
+  assert.ok(blocked > 0, "the confirmation host really failed during startup");
+  booting = false;
   await switchLink(page).focus();
   await page.keyboard.press("Enter");
-  await question(page).getByRole("heading", { name: "离开当前项目？" }).waitFor({ timeout: 20_000 });
-  assert.ok(failures >= 2, `the chunk was requested again (${failures} requests)`);
-  assert.equal(await page.getByText("确认框没能加载").count(), 0, "no 'could not load' notice: the question was shown");
+  await question(page).getByRole("heading", { name: "离开当前项目？" }).waitFor({ timeout: 8_000 });
+  assert.ok(retried > 0, "the dialog request recovered after the network returned");
+  assert.equal(await page.getByText("确认框没能加载").count(), 0);
   await question(page).getByRole("button", { name: "留在当前项目" }).click();
   await stillOnForm(page, title);
 });

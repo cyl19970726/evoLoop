@@ -99,10 +99,17 @@ test("built HTML Document uses the available reading space and keeps fixed revis
   assert.equal(await page.getByRole("link", { name: "查看当前版" }).getAttribute("href"), `/p/${projectId}/documents/${documentId}?revision=${currentId}`);
   assert.equal(await frame.locator("body").getByText("CURRENT-FIRST").count(), 0);
 
+  const resize = async (width: number, height: number) => {
+    await page.setViewportSize({ width, height });
+    // React updates the shell's rail after the media-query change. Measure the reader in the settled shell.
+    const rail = width < 760 ? '[data-rail="drawer"]' : ':not([data-rail="drawer"])';
+    await page.locator(`[data-shell="frame"]${rail}`).waitFor();
+  };
+
   const geometryFailures: string[] = [];
   for (const width of [1201, 1920, 1179, 1181, 390]) {
     const height = width === 1920 ? 1200 : width === 390 ? 844 : 819;
-    await page.setViewportSize({ width, height });
+    await resize(width, height);
     const box = await iframe.evaluate((element: HTMLIFrameElement) => {
       const rect = element.getBoundingClientRect();
       const body = element.closest('section[aria-label="文档完整正文"]')!;
@@ -140,7 +147,7 @@ test("built HTML Document uses the available reading space and keeps fixed revis
   }
 
   // A short phone window must preserve a usable iframe and let the outer page reach content below it.
-  await page.setViewportSize({ width: 390, height: 560 });
+  await resize(390, 560);
   const short = await iframe.evaluate(el => ({ frame: Math.round(el.getBoundingClientRect().height),
     main: Math.round(el.closest('section[aria-label="文档完整正文"]')!.getBoundingClientRect().height),
     outerScroll: document.scrollingElement!.scrollHeight - innerHeight,
@@ -152,8 +159,7 @@ test("built HTML Document uses the available reading space and keeps fixed revis
   await page.evaluate(() => scrollTo(0, 0));
 
   // At 900px version and source open as a drawer over the reader (the report keeps the full width) and scroll on their own.
-  await page.setViewportSize({ width: 900, height: 560 });
-  const frameWidth = await iframe.evaluate(el => Math.round(el.getBoundingClientRect().width));
+  await resize(900, 560);
   await page.getByRole("button", { name: "版本与来源" }).click();
   const drawer = page.getByRole("dialog");
   await drawer.getByRole("region", { name: "文档版本、来源与关联" }).waitFor();
@@ -170,12 +176,13 @@ test("built HTML Document uses the available reading space and keeps fixed revis
   assert.ok(narrowAside.left >= 0 && narrowAside.right <= narrowAside.width && narrowAside.height <= narrowAside.viewport,
     `900px drawer fits the window: ${JSON.stringify(narrowAside)}`);
   assert.ok(narrowAside.scrollable > 0 && narrowAside.scrollTop > 0, `900px drawer scrolls: ${JSON.stringify(narrowAside)}`);
-  assert.equal(await iframe.evaluate(el => Math.round(el.getBoundingClientRect().width)), frameWidth, "the report keeps its width under the drawer");
+  const drawerFrameWidth = await iframe.evaluate(el => Math.round(el.getBoundingClientRect().width));
   await page.getByRole("button", { name: "关闭右栏" }).click();
   await drawer.waitFor({ state: "hidden" });
+  assert.equal(await iframe.evaluate(el => Math.round(el.getBoundingClientRect().width)), drawerFrameWidth, "the report keeps its width under the drawer");
 
   // Reading happens inside the same fixed, isolated frame at the first, middle, image, and last sections.
-  await page.setViewportSize({ width: 1201, height: 819 });
+  await resize(1201, 819);
   const scroll = async (id: string) => {
     await frame.locator(`#${id}`).evaluate(el => el.scrollIntoView({ block: "start" }));
     return frame.locator("body").evaluate(() => ({ y: scrollY, max: document.documentElement.scrollHeight - innerHeight }));

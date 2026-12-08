@@ -11,7 +11,7 @@ import { emptyTaskDraft, taskCreateCommand } from "../src/features/workflow/task
 
 const projectId = "p";
 const member = (actorId: string, overrides: Partial<ProjectMember> = {}): ProjectMember =>
-  ({ actorId, identityKind: "human", canRead: true, canWrite: true, canReview: false, pending: null, ...overrides });
+  ({ actorId, displayName: actorId, identityKind: "human", canRead: true, canWrite: true, canReview: false, pending: null, ...overrides });
 const view = (items: ProjectMember[], identityFile: "unchanged" | "changed" | "unreadable" | null = "unchanged"): ProjectMembersView =>
   ({ projectId, status: "available", source: "local_identities", identityFile, items });
 const team = [
@@ -43,7 +43,7 @@ test("a place that needs a decision offers only members who can decide", () => {
 test("the value already registered stays offered as it is, said for what it is", () => {
   const kept = (value: string, kind: "human" | "agent" | null = "human") => memberChoices(view(team), "write", kind, value).options[0]!;
   assert.deepEqual(kept("li-reader"), { value: "li-reader", label: "li-reader（当前所填；不能写入）", disabled: false });
-  assert.equal(kept("someone-else").label, "someone-else（当前所填；不在本项目的成员清单里）");
+  assert.equal(kept("someone-else").label, "项目成员（未登记名字）（当前所填；不在本项目的成员清单里）");
   assert.equal(kept("verify-agent").label, "verify-agent（当前所填；是智能体，这里要人）");
   assert.equal(kept("wang-unsure").label, "wang-unsure（当前所填；能否写入无法判断）");
   assert.equal(memberChoices(view(team), "write", "human", "zhang-reviewer").options.filter(option => option.value === "zhang-reviewer").length, 1,
@@ -118,7 +118,7 @@ test("an old task's acceptance takes any person, or someone outside the project,
   assert.equal(memberChoices(view(mixed), "legacy", null, "read-only-agent").options[0]!.label, "read-only-agent（当前所填；不能写入）");
   assert.equal(memberChoices(view(team, "unreadable"), "legacy", "human").notice, null, "an unreadable file does not matter where only people are judged");
   assert.equal(memberChoices(view(mixed, "unreadable"), "legacy", null).notice?.title, "身份文件现在读不了", "an agent it leaves undecided is said");
-  assert.equal(memberChoices(view(team), "legacy", null, "outside-person").options[0]!.label, "outside-person（当前所填；不在本项目的成员清单里）");
+  assert.equal(memberChoices(view(team), "legacy", null, "outside-person").options[0]!.label, "项目成员（未登记名字）（当前所填；不在本项目的成员清单里）");
 });
 
 test("the empty choice never says nobody when it cannot tell; a held undecided member is listed once", () => {

@@ -1,3 +1,4 @@
+import { dutyName } from "../../shared/actorNames";
 // 项目设置: the project, the signed-in identity and its permissions, and where each kind of record lives. 重新读取
 // reads the project and the identity again; each says when it was read, and a failed reread keeps what was there.
 import { useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
@@ -63,7 +64,7 @@ export function ProjectSettings({ context, reference }: { context: MutationConte
         {session.data ? `下面是 ${readTime(session.dataUpdatedAt)} 读回的内容。` : "下面是登录时读回的内容。"}</Notice>}
       {changes.length > 0 && <Notice tone="waiting" title="与登录时读回的不同">{changes.join("；")}。工作台其他页面仍按登录时的身份显示入口，提交时服务端按最新权限核验；要让各页按新权限显示，请回项目列表点“刷新项目”。</Notice>}
       <Facts rows={[
-        ["身份", <strong key="a" className="font-semibold">{principal.actorId}</strong>],
+        ["身份", <strong key="a" className="font-semibold">{dutyName(principal.actorId)}</strong>],
         ["身份类型", principal.identityKind ? identityLabel[principal.identityKind] ?? principal.identityKind : "未报告"],
         ["可用权限", principal.permissions.length
           ? <ul key="p" className="flex flex-wrap gap-1.5">{principal.permissions.map(permission => <li key={permission} className="rounded-md bg-field px-2.5 py-0.5 text-caption text-foreground">{permissionLabel[permission] ?? permission}</li>)}</ul>
