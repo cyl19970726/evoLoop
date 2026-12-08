@@ -45,7 +45,9 @@ test("the list marks what each task has to follow up, the link opens both folds 
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
     if (index) await page.route(`${api}/work-management/index*`, async route => {
-      const response = await route.fetch(); await route.fulfill({ response, json: index(await response.json()) });
+      // A request still in flight when the page closes has its response disposed; that is not a failure of the page.
+      try { const response = await route.fetch(); await route.fulfill({ response, json: index(await response.json()) }); }
+      catch (error) { if (!page.isClosed() && !/disposed|has been closed/.test(String(error))) throw error; }
     });
     await page.route(`${api}/task-attention/items*`, route => route.fulfill({ json: { items: state.open ? [item()] : [], nextCursor: null } }));
     await page.route(`${api}/tasks/${task.id}/attention`, route => route.fulfill({ json: {

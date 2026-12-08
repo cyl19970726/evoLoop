@@ -146,7 +146,7 @@ test("returning to Task work reflects newer work changes, and a started Run with
   await spaces.getByRole("link", { name: /^统筹安排/ }).click();
   await page.waitForURL(new RegExp(`/p/${projectId}/(arrangement|sessions)`), { waitUntil: "commit", timeout: 5000 })
     .catch(() => assert.fail(`did not leave Task work: ${page.url()}`));
-  await spaces.getByRole("link", { name: /^任务/ }).click();
+  await spaces.locator("a[data-entry=work]").click();
   await page.waitForURL(new RegExp(`/p/${projectId}/work(?:\\?|$)`), { waitUntil: "commit", timeout: 5000 })
     .catch(() => assert.fail(`did not return to Task work: ${page.url()}`));
 
