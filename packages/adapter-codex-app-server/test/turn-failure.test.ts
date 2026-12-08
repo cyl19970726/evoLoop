@@ -5,12 +5,12 @@ import { turnFailure } from "../src/index.ts";
 
 const classify = (message: string, codexErrorInfo?: unknown) => turnFailure({ message, ...(codexErrorInfo === undefined ? {} : { codexErrorInfo }) });
 
-test("the real 402 text (not a JSON envelope) is a quota failure the account owner must fix", () => {
+test("the real 402 text (not a JSON envelope) is a quota failure without a reset time", () => {
   const failure = classify("402 Payment Required: {\"error\":{\"message\":\"Insufficient Balance\"}}");
   assert.equal(failure?.category, "quota_exhausted");
   assert.equal(failure?.httpStatus, 402);
   assert.equal(nativeFailureClass(failure?.category), "quota_or_auth");
-  assert.match(failure!.summary, /top up/);
+  assert.equal(failure?.quotaResetAt, null);
 });
 
 test("quota is recognized from the JSON envelope, the status alone, and common balance wording", () => {
@@ -79,4 +79,19 @@ test("only an explicit status line counts as text evidence", () => {
   assert.equal(classify("402 Payment Required: Insufficient Balance")?.category, "quota_exhausted");
   assert.equal(classify("401 Unauthorized: bad token")?.category, "authentication_failed");
   assert.equal(classify("The proxy answered with a banner containing 402 somewhere in the middle")?.category, "native_failure");
+});
+
+test("only the bound quota failure supplies its reset, including the native local-time retry suffix", () => {
+  const instant = "2026-12-08T10:00:00.000Z";
+  const failure = classify("429 Too Many Requests: " + JSON.stringify({ error: { type: "usage_limit_reached", resets_at: Date.parse(instant) / 1000 } }));
+  assert.equal(failure?.quotaResetAt, instant);
+  assert.equal(classify("402 Payment Required: insufficient balance")?.quotaResetAt, null);
+  assert.equal(classify("try again at 6:00 PM.", "responseStreamDisconnected")?.quotaResetAt, undefined);
+  const quota = (message: string, at?: Date) => turnFailure({ message, codexErrorInfo: "usageLimitExceeded" }, at)?.quotaResetAt;
+  const completed = new Date(2026, 11, 8, 7, 15);
+  assert.equal(quota("Try again at 6:00 PM.", completed), new Date(2026, 11, 8, 18).toISOString());
+  assert.equal(quota("Try again at Dec 9th, 2026 12:05 AM."), new Date(2026, 11, 9, 0, 5).toISOString());
+  assert.equal(quota("Try again at 6:00 PM."), null, "a clock time alone needs the date of the failed turn");
+  assert.equal(quota("Try again later.", completed), null);
+  assert.equal(quota("Try again at Feb 31st, 2026 4:00 AM."), null);
 });

@@ -1357,7 +1357,7 @@ export class RuntimeRunner {
         ...(turn.usage ? { usage: turn.usage } : {}), ...(turn.costUsd != null ? { costUsd: turn.costUsd } : {}),
         ...(turn.observedModel !== undefined ? { observedModel: turn.observedModel } : late?.model ? { observedModel: late.model } : {}), ...(turn.subagentModels?.length ? { subagentModels: turn.subagentModels } : {}),
         ...(late?.reasoningEffort && !run.actual?.reasoningEffort ? { observedReasoningEffort: late.reasoningEffort } : {}),
-        ...(turn.error?.category ? { failureCategory: turn.error.category } : {}) });
+        ...(turn.error?.category ? { failureCategory: turn.error.category, quotaResetAt: turn.error.quotaResetAt ?? null } : {}) });
     return true;
   }
   private async flushApprovals(target?: typeof this.approvalQueue[number]): Promise<void> {

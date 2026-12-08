@@ -1,3 +1,4 @@
+import { quotaResetAt } from "./quota-reset.js";
 import { execFile, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -53,7 +54,7 @@ const APPROVAL_METHODS = new Set(["item/commandExecution/requestApproval", "item
 // CODEX_HOME (or HOME) carries the existing Codex ChatGPT login; no API key is required.
 const CHILD_ENV_KEYS = [
   "HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "TMP", "TEMP",
-  "LANG", "LC_ALL", "LC_CTYPE", "TERM", "CODEX_HOME",
+  "TZ", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "CODEX_HOME",
   "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
   "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
   "http_proxy", "https_proxy", "all_proxy", "no_proxy",
@@ -115,7 +116,7 @@ function leadingStatus(text: string): number | null {
   const found = /^\s*(?:HTTP\/?\d*(?:\.\d)?\s+)?(402\s+Payment Required|401\s+Unauthorized|403\s+Forbidden|429\s+Too Many Requests)\b/im.exec(text);
   return found ? Number(found[1]!.slice(0, 3)) : null;
 }
-export function turnFailure(value: unknown): RuntimeTurnFailure | undefined {
+export function turnFailure(value: unknown, completedAt?: Date | null): RuntimeTurnFailure | undefined {
   const native = object(value);
   if (!native) return undefined;
   if (contextWindowExceeded(native.codexErrorInfo))
@@ -124,7 +125,7 @@ export function turnFailure(value: unknown): RuntimeTurnFailure | undefined {
   const info = nativeInfo(native.codexErrorInfo);
   const raw = typeof native.message === "string" ? native.message : "";
   let parsed: Record<string, unknown> | null = null;
-  try { parsed = object(JSON.parse(raw)); } catch { /* Native error text is not necessarily JSON. */ }
+  try { parsed = object(JSON.parse(raw.replace(/^\s*(?:402 Payment Required|429 Too Many Requests):\s*/i, ""))); } catch { /* Native error text is not necessarily JSON. */ }
   const provider = object(parsed?.error);
   const providerMessage = typeof provider?.message === "string" ? provider.message : "";
   const envelopeStatus = typeof parsed?.status === "number" && Number.isInteger(parsed.status) && parsed.status >= 100 && parsed.status <= 599 ? parsed.status : null;
@@ -133,7 +134,7 @@ export function turnFailure(value: unknown): RuntimeTurnFailure | undefined {
   const text = `${raw} ${providerMessage}`;
   // Structured evidence first (typed variant, its httpStatusCode, the JSON envelope), then only an explicit status line.
   const status = info.status ?? envelopeStatus ?? leadingStatus(raw);
-  const insufficientQuota = providerCode === "insufficient_quota" || info.kind === "usageLimitExceeded";
+  const insufficientQuota = providerCode === "insufficient_quota" || providerCode === "usage_limit_reached" || info.kind === "usageLimitExceeded";
   const authenticationFacts = info.kind === "unauthorized" || status === 401 ||
     providerCode === "invalid_api_key" || providerCode === "authentication_error" || /invalid[\s_-]?api[\s_-]?key/i.test(providerMessage || raw);
   // A rate limit (429) is never a balance problem unless the provider says so by code: "quota exceeded" in a per-minute limit
@@ -149,12 +150,13 @@ export function turnFailure(value: unknown): RuntimeTurnFailure | undefined {
     : status !== null && status >= 400 ? "provider_rejected"
     : connection ? "connection_lost" : "native_failure";
   const summary = category === "unsupported_model" ? "Configured model is not supported with this Codex ChatGPT account"
-    : category === "quota_exhausted" ? "Model provider quota or balance exhausted; the account owner must top up"
+    : category === "quota_exhausted" ? "Model provider quota or balance exhausted"
     : category === "authentication_failed" ? "Model provider authentication failed; the account owner must re-authorize"
     : category === "connection_lost" ? "Connection to the model provider was lost"
     : category === "rate_limited" ? "Model provider rate limit" : category === "provider_unavailable" ? "Model provider unavailable"
     : category === "provider_rejected" ? "Model provider rejected the request" : "Native turn failed";
-  return { category, providerCode, httpStatus: status, summary };
+  return { category, providerCode, httpStatus: status, summary,
+    ...(category === "quota_exhausted" ? { quotaResetAt: quotaResetAt(provider?.resets_at, providerMessage || raw, completedAt) } : {}) };
 }
 function runtimeTurn(value: unknown): RuntimeTurn | null {
   const turn = object(value);
@@ -165,7 +167,7 @@ function runtimeTurn(value: unknown): RuntimeTurn | null {
   if (completedAt !== null && completedAt !== undefined && (!Number.isSafeInteger(completedAt) || (completedAt as number) <= 0)) return null;
   const timestamp = completedAt == null ? null : new Date((completedAt as number) * 1000);
   if (timestamp && !Number.isFinite(timestamp.valueOf())) return null;
-  const error = turnFailure(turn.error);
+  const error = turnFailure(turn.error, timestamp);
   return { id: turn.id, status: turn.status, completedAtUtc: timestamp?.toISOString() ?? null, ...(error ? { error } : {}) };
 }
 

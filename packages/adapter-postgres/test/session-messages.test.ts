@@ -11,6 +11,7 @@ import { WorkflowService } from '@evoloop/core';
 import { SessionMessageService,applySessionMessage } from '@evoloop/core/session-messages';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
 import { leaseFencedUnitOfWork } from '../../../apps/coordinator/src/lease.ts';
+import { turnFailure } from '@evoloop/adapter-codex-app-server';
 import { PgSessionMessages } from '../src/session-messages.ts';
 import { commandSchema } from '@evoloop/contracts';
 import type { SessionMessageManualStopEvidence,SessionMessageRecord } from '@evoloop/contracts/session-messages';
@@ -978,13 +979,13 @@ async function seedProviderSession(id:string,provider:'codex'|'claude'):Promise<
     VALUES($1,$2,$3,$4,'project','danger-full-access','never','ready',1,$5,$6,$7,'receiver',$8,$8,$9)`,
     [projectId,id,roleId,grant.cwd,`thread-${id}`,'native-'+id,randomUUID(),now,provider]);
 }
-const failTurn=async(svc:SessionMessageService,session:string,category:string|null,turnId:string)=>{
+const failTurn=async(svc:SessionMessageService,session:string,turnId:string,message?:string)=>{
   const m=item();m.target={kind:'owned',sessionId:session};
   await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(m));
   await svc.beginDispatch(projectId,m.id,randomUUID(),randomUUID(),qualified);
   await svc.bindTurn(projectId,m.id,{id:turnId,status:'inProgress'});
   await svc.settle(projectId,m.id,{id:turnId,status:'failed',completedAtUtc:now,
-    ...(category?{error:{category:category as never,providerCode:null,httpStatus:category==='quota_exhausted'?402:null,summary:'native failure'}}:{})},null);
+    ...(message ? {error:turnFailure({message})} : {})},null);
   return m;
 };
 const holds=async(provider:string)=>(await pool.query('SELECT * FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2 ORDER BY opened_at',[projectId,provider])).rows;
@@ -1001,7 +1002,8 @@ test('a quota failure pauses the provider: other Sessions of it stay queued with
   const reviewer={actorId:'lead',projectIds:[projectId],permissions:['task','document','session','management'] as ('task'|'document'|'session'|'management')[],decisions:true};
 
   // 1. The first 402 closes that Session's gate and opens one hold for the provider.
-  const first=await failTurn(svc,a1,'quota_exhausted','quota-1');
+  const deadline='2026-12-08T10:00:00.000Z';
+  const first=await failTurn(svc,a1,'quota-1',JSON.stringify({status:429,error:{type:'usage_limit_reached',resets_at:Date.parse(deadline)/1000}}));
   const hold=(await holds('codex')).find(h=>h.state==='held')!;
   assert.equal(hold.state,'held');assert.equal(hold.category,'quota_exhausted');
   assert.equal(hold.cause_session_id,a1);assert.equal(hold.cause_message_id,first.id);
@@ -1033,6 +1035,7 @@ test('a quota failure pauses the provider: other Sessions of it stay queued with
   const listing=await workflow.listProviderHolds(reviewer,projectId);
   assert.equal(listing.items[0]?.state,'held');assert.equal(listing.items[0]?.impact.filter(i=>[a2,a3].includes(i.sessionId)).reduce((n,i)=>n+i.queuedMessages,0),2);
   assert.ok(listing.items[0]!.queuedMessages>=2);
+  assert.equal(listing.items[0]!.quotaResetAt,deadline);
   // The release names the hold that was read: another hold's ID is refused before anything is released.
   const wrongHold=await workflow.execute(reviewer,{type:'runtime.providerHold.release',projectId,operationId:randomUUID(),provider:'codex',
     holdId:randomUUID(),expectedVersion:1,evidenceRef:'ops://wrong',reason:'wrong hold'});
@@ -1055,6 +1058,10 @@ test('a quota failure pauses the provider: other Sessions of it stay queued with
   const again=await workflow.execute(reviewer,{type:'runtime.providerHold.release',projectId,operationId:randomUUID(),provider:'codex',
     holdId:hold.hold_id,expectedVersion:1,evidenceRef:'ops://again',reason:'again'});
   assert.equal(again.status,'rejected');assert.equal((again as {code:string}).code,'PROVIDER_NOT_HELD','a second release finds nothing held');
+  const next=await failTurn(svc,a1,'quota-2','402 Payment Required: Insufficient Balance');
+  const history=await workflow.listProviderHolds(reviewer,projectId);
+  assert.equal(history.items.find(h=>h.causeMessageId===next.id)?.quotaResetAt,null);
+  assert.equal(history.items.find(h=>h.id===hold.hold_id)?.quotaResetAt,deadline);
 });
 
 test('only quota and authentication failures hold a provider',async()=>{
@@ -1062,10 +1069,10 @@ test('only quota and authentication failures hold a provider',async()=>{
   await seedProviderSession(k1,'claude');await seedProviderSession(k2,'claude');await seedProviderSession(k3,'claude');
   const svc=new SessionMessageService({uow,clock:{now:()=>new Date().toISOString()},ids:{next:randomUUID},
     grantFor:async(_item,session)=>({...grant,sessionId:session.id,maxTurns:1000})});
-  await failTurn(svc,k1,'connection_lost','conn-1');
-  await failTurn(svc,k2,null,'plain-1');
+  await failTurn(svc,k1,'conn-1','connection reset');
+  await failTurn(svc,k2,'plain-1');
   assert.equal((await holds('claude')).length,0,'a lost connection or an unclassified failure holds nothing');
-  await failTurn(svc,k3,'authentication_failed','auth-1');
+  await failTurn(svc,k3,'auth-1','401 Unauthorized');
   const [hold]=await holds('claude');
   assert.equal(hold.category,'authentication_failed');
 });
