@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { browserMembers } from "./helpers/browser-members";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const shots = process.env.EVOLOOP_TASK_TABS_SCREENSHOT_DIR;
@@ -112,6 +113,9 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
     }
     if (path === "/api/session") value = { principal: { actorId: reader ? "viewer" : "reader", projectIds: [projectId],
       permissions: reader ? [] : ["task", "document", "session", "management"], identityKind: "human" }, capabilities: {} };
+    else if (path === root + "/members") value = browserMembers(projectId, [
+      { actorId: "qa-agent", displayName: "验收同事", identityKind: "agent" },
+    ]);
     else if (path === root) value = { id: projectId, title: "页签夹具", createdAt: stamp };
     else if (path === `${root}/tasks`) value = { items: [task(), other, later], nextCursor: null };
     else if (path === `${root}/orchestration/work-status`) value = { items: [taskA, taskC].map(taskId => ({ taskId, cognition: false, hasClosure: false, readyForAcceptance: false })) };
@@ -234,7 +238,7 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   await latest.getByText("技术检查通过").waitFor();
   await latest.getByRole("link", { name: "核对这次运行 →" }).waitFor();
   assert.equal(await latest.getByRole("link", { name: "核对这次运行 →" }).getAttribute("href"), `/p/${projectId}/tasks/${taskA}?tab=runtime&run=${runId}`);
-  assert.match(await latest.innerText(), /qa-agent · 登记为智能体 · 已使用/);
+  assert.match(await latest.innerText(), /验收同事 · 登记为智能体 · 已使用/);
   assert.match(await panel.locator(`[data-delivery="${deliveryOld}"]`).innerText(), /历史交付[\s\S]*技术检查未通过[\s\S]*尚无这次交付的使用观察/);
   await panel.getByText(/候选验收 · 消息已入队 · 交给业务智能体/).waitFor();
   assert.doesNotMatch(await panel.innerText(), /Run|Session/);

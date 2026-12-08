@@ -90,7 +90,8 @@ test("login, project list and settings pages use the new layout and keep their b
       columns: getComputedStyle(el).gridTemplateColumns, gap: getComputedStyle(el).columnGap }));
     assert.ok(factRow.columns.startsWith("160px ") && factRow.gap === "16px", `settings fact row: ${JSON.stringify(factRow)}`);
     const access = page.getByRole("region", { name: "当前登录身份" });
-    assert.match(await access.innerText(), /zhang-reviewer[\s\S]*人[\s\S]*可用权限[\s\S]*任务[\s\S]*文档[\s\S]*Session[\s\S]*项目管理/);
+    assert.doesNotMatch(await access.innerText(), /zhang-reviewer/);
+    assert.match(await access.innerText(), /项目成员（未登记名字）[\s\S]*人[\s\S]*可用权限[\s\S]*任务[\s\S]*文档[\s\S]*Session[\s\S]*项目管理/);
     // 工作记录, 知识空间, 团队与智能体, 结果未知的操作; 仓库规范 is a section of this page now (Task 34f2a392).
     assert.equal(await page.getByRole("list", { name: "各类记录的入口" }).getByRole("link").count(), 4);
     if (shots) await page.screenshot({ path: `${shots}/settings-1440.png` });

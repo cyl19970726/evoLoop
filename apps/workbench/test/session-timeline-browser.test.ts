@@ -684,8 +684,12 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
     assert.ok(followLayout.latestBottom <= followLayout.composerTop + 1,
       `follow-latest keeps the newest reply above the composer after resizing to ${viewport.width}×${viewport.height}: ${JSON.stringify(followLayout)}`);
   }
+  const backToLatest = fillCase.page.getByRole("button", { name: "回到最新内容", exact: true });
+  await backToLatest.waitFor({ state: "hidden" });
   await fillCase.timeline.evaluate(node => { node.scrollTop = 0; });
-  await fillCase.page.waitForTimeout(100);
+  // Resize only after the page has recorded that the reader left follow-latest mode.
+  await backToLatest.waitFor();
+  assert.equal(await fillCase.timeline.evaluate(node => node.scrollTop), 0, "the reader reached the beginning before resizing");
   await fillCase.page.setViewportSize({ width: 2880, height: 2400 });
   await fillCase.page.waitForTimeout(450);
   assert.deepEqual(await (await fetch(`${base}/__fixture/session-b-auto-counts`)).json(), fillCountsBeforeReading,
