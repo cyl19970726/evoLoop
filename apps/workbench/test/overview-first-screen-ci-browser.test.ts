@@ -155,12 +155,14 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
     assert.match(await row(0).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/sessions\?session=owned%3Ac0000001/, "it opens the stopped agent");
     assert.equal(await row(0).getAttribute("id"), "waiting-runtime", "the first row of a kind carries the kind's anchor");
     assert.match(await row(0).locator("[data-hold-facts]").innerText(), /1 个智能体受影响/);
+    assert.doesNotMatch(await row(0).locator("[data-hold-facts]").innerText(), /Turn|账户使用者/, "the hold is told in the reader's words");
     // The row's end is the agent, so since when it has been held is said under the row: the one place a reader can see it.
     assert.match(await row(0).locator("[data-hold-since]").innerText(), /^自 /);
     // A request with a task opens the task and leads back to 今天; its answer form is under the row.
     // The line under the title is the kind alone (the drawing); what is asked is the first line of 详情, which a request to confirm has open.
     assert.equal((await row(1).locator("[data-waiting-caption]").innerText()).trim(), "待我决定");
     assert.match(await row(1).locator("[data-waiting-note]").innerText(), /^请你确认$/);
+    assert.match(await row(1).locator("[data-decision-asker]").first().innerText(), /^项目负责人提出/, "who asked is said in the reader's words, not as the identity's own name");
     assert.match(await row(1).locator("[data-waiting-link]").getAttribute("href") ?? "", new RegExp(`/tasks/70000202-0000-4000-8000-000000000202\\?.*return=%2Fp%2F${projectId}%2Foverview`), "a decision opens its own task and leads back here");
     await row(1).locator("[data-decision-answer]").getByText("你的决定").first().waitFor({ timeout: 15000 });
     // A proposal opens its place; its detail is folded until asked for.
