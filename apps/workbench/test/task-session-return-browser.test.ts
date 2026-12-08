@@ -86,7 +86,14 @@ test("Task tabs and refresh retain the verified Session return; ordinary and wro
   await back.waitFor({timeout:5000}).catch(async () => {
     assert.fail(`Task return missing: url=${page.url()}, body=${(await page.locator("body").innerText()).slice(0,1100)}, errors=${errors.join(" | ")}`);
   });
-  await page.getByRole("tab",{name:"运行与关联"}).click({timeout:5000}).catch(async () => {
+  const openRuntimeTab = async () => {
+    const more = page.locator("[data-task-more]:visible");
+    if (await more.getAttribute("open") === null) await more.locator(":scope > summary").click();
+    const diagnostics = more.locator("[data-task-diagnostics]");
+    if (await diagnostics.getAttribute("open") === null) await diagnostics.locator(":scope > summary").click();
+    await page.getByRole("tab",{name:"运行与关联"}).click();
+  };
+  await openRuntimeTab().catch(async () => {
     assert.fail(`Task tab missing: url=${page.url()}, body=${(await page.locator("body").innerText()).slice(0,1100)}, errors=${errors.join(" | ")}`);
   });
   const query=new URLSearchParams((await page.evaluate(() => (location.pathname + location.search))).split("?")[1]);
@@ -116,10 +123,10 @@ test("Task tabs and refresh retain the verified Session return; ordinary and wro
   await page.goto(`${base}${taskRoute}?fresh=1`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button",{name:"进入",exact:true}).click();
-  await page.getByRole("tab",{name:"运行与关联"}).click();
+  await openRuntimeTab();
   assert.equal(await page.evaluate(() => (location.pathname + location.search)),`${taskRoute}?tab=runtime`);
   await page.evaluate(({taskRoute,returnRoute}) => {location.hash=`${taskRoute}?${new URLSearchParams({return:returnRoute,actor:"other",returnTitle:"冒名 Session"})}`;},
     {taskRoute,returnRoute});
-  await page.getByRole("tab",{name:"运行与关联"}).click();
+  await openRuntimeTab();
   assert.equal(await page.evaluate(() => (location.pathname + location.search)),`${taskRoute}?tab=runtime`);
 });

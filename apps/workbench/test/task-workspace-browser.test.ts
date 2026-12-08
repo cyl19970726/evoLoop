@@ -120,13 +120,44 @@ test("task list sort survives opening, Back and reload; documents open beside th
   };
   await page.goto(`${base}/p/${projectId}/work`);
   await login();
-  const rail = page.getByRole("region", { name: "任务列表" });
-  const railTitles = async () => (await rail.getByRole("listitem").allInnerTexts()).map(text => text.split("\n")[0]);
-  await rail.getByRole("link").first().waitFor();
-  assert.deepEqual(await railTitles(), ["甲：进行中的任务", "乙：待办的任务"], "default: work in progress first, closed work filtered out");
+  const main = page.getByRole("main");
+  const taskLinks = main.locator("[data-task-list] [data-row-title]");
+  const titles = () => taskLinks.allInnerTexts();
+  await taskLinks.first().waitFor();
+  assert.deepEqual(await titles(), ["甲：进行中的任务", "乙：待办的任务"], "default shows open tasks in their groups");
 
-  // The assignment cannot be read: the right column says it cannot tell, and binding waits for a fresh read.
-  const selectedAgent = page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${taskA}"] [data-task-agent]`);
+  // The 全部 range lists tasks in one group. Sort it by priority, then open a task and come back.
+  await main.locator("[data-more-filters] > summary").click();
+  await main.getByLabel("任务状态筛选").selectOption("all");
+  await main.getByLabel("任务排序").selectOption("priority");
+  await taskLinks.filter({ hasText: "丙：已完成的任务" }).waitFor();
+  const sorted = ["乙：待办的任务", "甲：进行中的任务", "丙：已完成的任务"];
+  assert.deepEqual(await titles(), sorted, "tasks without priority are last");
+  assert.match(page.url(), /\/work\?.*sort=priority/);
+  const openTask = () => taskLinks.filter({ hasText: "甲：进行中的任务" }).click();
+  await openTask();
+  await main.getByRole("heading", { level: 1, name: "甲：进行中的任务" }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("sort"), "priority");
+  const taskPage = main.locator(`[data-task-page="${taskA}"]`);
+  await taskPage.locator("[data-task-more] > summary").click();
+  const headings = await taskPage.getByRole("heading", { level: 2 }).allInnerTexts();
+  assert.ok(headings.indexOf("正文") < headings.indexOf("进展与讨论") && headings.includes("正文"), "body precedes progress and discussion");
+  await page.goBack();
+  await main.getByRole("heading", { level: 1, name: "任务" }).waitFor();
+  assert.equal(await main.getByLabel("任务排序").inputValue(), "priority");
+  assert.deepEqual(await titles(), sorted);
+  await page.reload();
+  await login();
+  await taskLinks.first().waitFor();
+  assert.equal(await main.getByLabel("任务排序").inputValue(), "priority");
+  assert.deepEqual(await titles(), sorted, "reload preserves sorting and range");
+
+  await openTask();
+  await main.getByRole("heading", { level: 1, name: "甲：进行中的任务" }).waitFor();
+  const panel = page.getByRole("complementary", { name: "右栏" });
+  const facts = panel.locator(`[data-task-facts="${taskA}"]`);
+  // A failed assignment read cannot be confused with a successful empty assignment.
+  const selectedAgent = facts.locator("[data-task-agent]");
   await selectedAgent.getByText(/派给谁暂时没读到/).waitFor();
   assert.match(await selectedAgent.innerText(), /这不表示没人在做/);
   assert.doesNotMatch(await selectedAgent.innerText(), /还没派人/);
@@ -136,40 +167,7 @@ test("task list sort survives opening, Back and reload; documents open beside th
   await selectedAgent.getByText("没在动：还没派人。").waitFor();
   assert.equal(await selectedAgent.getByRole("button", { name: "派人做" }).isDisabled(), false);
 
-  // Sort by priority: written to the address, scoped to all open tasks, and kept across open → Back → reload.
-  await rail.getByRole("button", { name: "筛选与排序", exact: true }).click(); // the sort opens from the rail's tools row
-  await page.getByLabel("任务排序").selectOption("priority");
-  await rail.getByText(/按优先级排序作用于全部未关闭的 2 项/).waitFor();
-  assert.deepEqual(await railTitles(), ["乙：待办的任务", "甲：进行中的任务"]);
-  assert.match(page.url(), /\/work\?.*sort=priority/);
-  await rail.getByRole("link", { name: /甲：进行中的任务/ }).click();
-  await page.getByRole("heading", { level: 1, name: "甲：进行中的任务" }).waitFor({ timeout: 8000 }).catch(async () =>
-    assert.fail(`task did not open: url=${page.url()} main=${(await page.getByRole("main").innerText()).slice(0, 300)} detail=${await page.locator("main pre").first().textContent().catch(() => "")} errors=${errors.join(" | ")}`));
-  assert.match(page.url(), new RegExp(`/tasks/${taskA}\\?sort=priority$`));
-  await page.getByLabel("任务排序").waitFor({ timeout: 5000 }).catch(async () =>
-    assert.fail(`rail missing on the task: body=${(await page.locator("body").innerText()).slice(0, 700)} pre=${await page.locator("pre").allTextContents()} errors=${errors.join(" | ")}`));
-  assert.equal(await page.getByLabel("任务排序").inputValue(), "priority");
-  assert.equal(await rail.locator('[aria-current="page"]').innerText().then(text => text.split("\n")[0]), "甲：进行中的任务");
-  // Center reading order: completion conditions → body → progress and discussion; 目标 only when the Task has a stage goal (here it has none).
-  const headings = await page.getByRole("main").getByRole("heading", { level: 2 }).allInnerTexts();
-  assert.deepEqual(headings.filter(text => ["目标", "完成条件", "正文", "进展与讨论"].includes(text)), ["完成条件", "正文", "进展与讨论"]);
-  await page.goBack();
-  await page.getByRole("heading", { level: 1, name: "任务" }).waitFor();
-  assert.equal(await page.getByLabel("任务排序").inputValue(), "priority");
-  assert.deepEqual(await railTitles(), ["乙：待办的任务", "甲：进行中的任务"]);
-  await page.reload();
-  await login();
-  await rail.getByRole("link").first().waitFor();
-  assert.equal(await page.getByLabel("任务排序").inputValue(), "priority", "a reload keeps the sort");
-  await page.getByLabel("任务状态筛选").selectOption("all");
-  assert.match(page.url(), /state=all/);
-  assert.deepEqual(await railTitles(), ["乙：待办的任务", "甲：进行中的任务", "丙：已完成的任务"], "tasks without a priority go last");
-
-  // Related documents open as tabs in the right column; the task stays in the center.
-  await rail.getByRole("link", { name: /甲：进行中的任务/ }).click();
-  await page.getByRole("heading", { level: 1, name: "甲：进行中的任务" }).waitFor();
-  const panel = page.getByRole("complementary", { name: "右栏" });
-  const facts = panel.locator(`[data-task-facts="${taskA}"]`);
+  // Related documents open beside the task without leaving it.
   await facts.getByRole("button", { name: /需求总图：本轮切片/ }).click();
   await panel.getByRole("tab", { name: "需求总图：本轮切片" }).waitFor();
   await panel.getByText("总图正文：先做列表，再做右栏。").waitFor();
