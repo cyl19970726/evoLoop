@@ -116,7 +116,7 @@ test("D: 今天's facts read keeps what is on screen across a reread and a chang
   assert.equal((options.placeholderData as (previous: number, query: { queryKey: unknown[] }) => number | undefined)(7, { queryKey: ["project", "p", "today"] }), 7);
 });
 
-test("E: a return's reason reads the same on 今天, the list and the task page", () => {
+test("E: 今天 and the task list show the first sentence of the matched return", () => {
   const inputs: [string, string][] = [
     ["dev-check 复核 commit 3fa9c1e2b 未包含迁移。", "独立验收会话复核 commit 未包含迁移"],
     ["打回原因：第2条没满足\n截图缺失…", "第2条没满足"],
@@ -124,7 +124,7 @@ test("E: a return's reason reads the same on 今天, the list and the task page"
     ["退回原因：\n任务列表有一行打开了别的任务\r\n技术细节：对照第一次回执。", "任务列表有一行打开了别的任务"],
   ];
   for (const [text, said] of inputs) {
-    assert.equal(returnReasonSentence(text), said, "the task page");
+    assert.equal(returnReasonSentence(text), said);
     assert.equal(returnReason([{ id: "o", result: "failed", reason: text, evidence: "" }], "o"), said, "今天 and the list");
   }
   assert.equal(returnReason([{ id: "o", result: "used", reason: "x", evidence: "" }], "o"), "退回原因暂未读回");

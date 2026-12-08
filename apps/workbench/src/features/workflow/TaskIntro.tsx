@@ -125,7 +125,7 @@ function Conditions({ projectId, detail }: { projectId: string; detail: TaskDeta
   const way = acceptanceWays[detail.proposal?.acceptanceMode ?? ""] ?? "按登记的条件验收";
   const boundary = boundarySentence(completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion));
   const read = use ? observationHref(projectId, detail.task.id, use) : null;
-  const reason = use ? firstSentence(use.reason.trim() || use.evidence, "return") : "";
+  const reason = use ? firstSentence(use.reason || use.evidence) : "";
   const verdict = !delivery ? "还没有交付，也还没有验收。"
     : !use ? closed ? `第 ${count} 次交付没有验收记录。` : `第 ${count} 次交付在等验收。`
       : use.result === "used" ? <>上次验收通过（<TaskActor projectId={projectId} actor={use.observer} fallback="验收者" /> {shortTime(use.createdAt)}）。</>

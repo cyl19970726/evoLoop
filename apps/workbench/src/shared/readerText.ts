@@ -80,7 +80,7 @@ export function returnReasonSentence(text: string | null | undefined): string {
   return reasonSentence(reason.split(/\r?\n/u, 1)[0]);
 }
 
-/** Why a Task was sent back, from the acceptance observation that did it: its reason, else its evidence. The words the three pages show. */
+/** Why a Task was sent back, from the acceptance observation that did it: its reason, else its evidence. */
 export function returnReason(observations: readonly { id: string; result: string; reason?: string | null; evidence?: string | null }[] | null | undefined,
   observationId: string | null | undefined): string {
   const record = observations?.find(observation => observation.id === observationId && observation.result !== "used");
