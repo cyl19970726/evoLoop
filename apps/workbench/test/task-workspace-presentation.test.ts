@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import {
-  latestChangePresentation, latestProgressPresentation, previousResultText, progressEventName, taskGoal, taskTimestamp, taskType,
+  latestChangePresentation, latestProgressPresentation, previousResultText, progressEventName, taskGoal, taskMethodCaption, taskTimestamp, taskType,
 } from "../src/features/workflow/taskWorkspacePresentation.ts";
 import { scheduledShort } from "../src/features/workflow/taskTimingPresentation.ts";
 
@@ -26,6 +26,9 @@ test("Task workspace labels use the current work type and explicit fallback", ()
   assert.equal(taskType("implementation"), "实施");
   assert.equal(taskType("validation"), "验证");
   assert.equal(taskType(null), "未分类");
+  assert.equal(taskMethodCaption("method-prototype-ui"), " · 方法：method-prototype-ui");
+  assert.equal(taskMethodCaption("new"), " · 方法：没做过，按三问验收");
+  assert.equal(taskMethodCaption(null), "", "a Task that names no method shows nothing");
 });
 
 test("Task goal is the explicit stage goal only; the body is never quoted back as a goal", () => {

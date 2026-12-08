@@ -29,7 +29,7 @@ import { currentDelivery, matchingProjection, matchingTaskDetail } from "./taskE
 import { acceptanceReports, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText } from "./taskSidePresentation";
 import { taskPhaseTone } from "./taskListPresentation";
 import { phaseFact, type Read, type ReadState } from "./taskFactsPresentation";
-import { taskTimestamp, taskType } from "./taskWorkspacePresentation";
+import { taskMethodCaption, taskTimestamp, taskType } from "./taskWorkspacePresentation";
 import { useRevisionOrigin } from "../../shared/useRevisionOrigin";
 import { milestoneDetailHref, milestoneName } from "../stages";
 import { milestoneSpan } from "./taskPagePresentation";
@@ -82,7 +82,7 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
   return <div data-ui="" className="flex flex-col gap-3" data-task-facts={taskId}>
     {outside}
     {heading && <header className="mb-2 flex flex-col gap-1">
-      <p className="text-caption text-muted-foreground">{taskType(detail.task.kind)} · 第 {detail.task.version} 版</p>
+      <p className="text-caption text-muted-foreground">{taskType(detail.task.kind)} · 第 {detail.task.version} 版{taskMethodCaption(detail.revision?.method)}</p>
       <h2 className="text-body font-semibold leading-(--leading-tight) text-foreground">{detail.task.title}</h2>
       <a href={linkForTab("overview")} className="self-start text-label text-primary hover:underline">打开任务</a>
     </header>}

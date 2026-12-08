@@ -25,7 +25,7 @@ import { ResponsibleName, RoleName } from "../../shared/ui/RecordName";
 import type { ReadState } from "./taskFactsPresentation";
 import { PeekBoundary, TaskDocumentPeek } from "./TaskDocumentPeek";
 import { StatusFacts, TaskFacts } from "./TaskFacts";
-import { taskGoal, taskType } from "./taskWorkspacePresentation";
+import { taskGoal, taskMethodCaption, taskType } from "./taskWorkspacePresentation";
 import { appLocation, currentPath, onNavigate } from "../../shared/navigation";
 import { taskStateLabel } from "./taskCommands";
 import { useTaskDocuments } from "./taskDocuments";
@@ -385,7 +385,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         open={tab === "runtime" || tab === "history" || sectionOpen === "attention" || sectionOpen === "timing" || undefined}>
         <summary className="w-fit cursor-pointer font-medium text-text-secondary">排查信息</summary>
         <div className="mt-3 flex min-w-0 flex-col gap-4">
-          <p className="m-0 text-caption text-muted-foreground" data-task-version="">{taskType(detail.task.kind)} · 第 {detail.task.version} 版</p>
+          <p className="m-0 text-caption text-muted-foreground" data-task-version="">{taskType(detail.task.kind)} · 第 {detail.task.version} 版{taskMethodCaption(detail.revision?.method)}</p>
           {factChips}
           <section className="space-y-2">
             <h3 className="text-label font-semibold">状态与对账阶段</h3>

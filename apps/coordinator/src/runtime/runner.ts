@@ -187,6 +187,8 @@ export class RuntimeRunner {
     /** Trusted, exact Session/actor/Task CLI entry; never inferred from Task or Run prose. */
     cliEntryForRun?(session: RuntimeSessionRecord | null, run: RuntimeRunRecord): Promise<CliBootstrap | null>;
     roleContextForRun?(session: RuntimeSessionRecord, run: RuntimeRunRecord): Promise<RoleContextReference | null>;
+    /** The Task revision's method as a handoff states it; absent: handoffs say nothing about methods. */
+    taskMethodForHandoff?(name: string | null | undefined): Promise<import("../task-methods/index.js").TaskMethodForHandoff | null>;
     readDocumentOriginal?: ReadDocumentOriginal;
     profileForSession?(principal: Principal, session: RuntimeSessionRecord): Promise<SessionProfileRecord | null>;
     readEvaluationMaterial?: ReadEvaluationMaterial;
@@ -1044,8 +1046,9 @@ export class RuntimeRunner {
     }
     const cliEntry = await this.deps.cliEntryForRun?.(session, run) ?? null;
     const roleContext = session && cliEntry ? await this.deps.roleContextForRun?.(session,run) ?? null : null;
+    const taskMethod = await this.deps.taskMethodForHandoff?.(fixed.revision.method) ?? null;
     return buildLightweightInput(run, fixed.revision, fixed.basis, documents, cliEntry, roleContext,
-      current.revision?.id === run.taskRevisionId ? current.proposal ?? null : null);
+      current.revision?.id === run.taskRevisionId ? current.proposal ?? null : null, taskMethod);
   }
 
   private async evaluationSources(principal: Principal, session: RuntimeSessionRecord, run: RuntimeRunRecord,
