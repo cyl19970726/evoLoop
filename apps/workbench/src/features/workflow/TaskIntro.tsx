@@ -2,19 +2,19 @@
 // 为什么做, 怎么来的, 怎样算做成. Who is on each card comes from the records (the first revision, the assignment history, the delivery and its use, the
 // acceptor the task names); the card the task is at comes from its reconciled phase. Nothing is marked that no record says.
 import type { CSSProperties, ReactNode } from "react";
-import type { TaskDetail, TaskReaderState } from "@evoloop/contracts";
+import { acceptanceConditions, type TaskDetail, type TaskReaderState } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { cn, toneColor } from "@evoloop/ui";
 import { pageSubheading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
-import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { RoleName, SessionName } from "../../shared/ui/RecordName";
-import { BriefText, TaskActor, useBriefFormatter } from "./TaskActor";
+import { BriefText, TaskActor } from "./TaskActor";
+import { TaskConditionList } from "./TaskConditionList";
 import { TaskSource, observationHref, whyParagraph } from "./TaskBrief";
 import { useRevisions } from "./TaskHistoryTab";
 import { useAssignmentHistory } from "./TaskRuntimeTab";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
 import { latestDeliveryUse } from "./taskPagePresentation";
-import { boundarySentence, conditionItems, firstSentence, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
+import { boundarySentence, firstSentence, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
   type RelayMark } from "./taskReadingPresentation";
 
 const uuid = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
@@ -115,11 +115,14 @@ function Row({ title, children, ...data }: { title: string; children: ReactNode;
   </div>;
 }
 
-/** 怎样算做成: the conditions one per numbered line, and above them the last acceptance as a sentence. No condition is marked 过了 or 没过: no record says it. */
+/** The overall observation and the per-condition review are separate recorded facts. */
 function Conditions({ projectId, detail }: { projectId: string; detail: TaskDetail }) {
-  const acceptance = detail.task.acceptance.trim();
-  const items = conditionItems(acceptance);
-  const formatText = useBriefFormatter(projectId, acceptance, detail.proposal?.consumer ? [detail.proposal.consumer] : []);
+  const lastObservation = detail.observations?.at(-1);
+  const review = lastObservation?.conditionReview;
+  const currentReview = review?.taskRevisionId === detail.revision.id ? review : undefined;
+  const pastReview = review && !currentReview ? review : undefined;
+  const items = currentReview?.results.map(item => item.condition) ?? acceptanceConditions(detail.task.acceptance);
+  const actors = detail.proposal?.consumer ? [detail.proposal.consumer] : [];
   const { delivery, use, count } = latestDeliveryUse(detail.deliveries ?? [], detail.observations ?? []);
   const closed = detail.task.state === "done" || detail.task.state === "cancelled";
   const way = acceptanceWays[detail.proposal?.acceptanceMode ?? ""] ?? "按登记的条件验收";
@@ -135,12 +138,14 @@ function Conditions({ projectId, detail }: { projectId: string; detail: TaskDeta
     <p className="m-0 text-label text-foreground" data-condition-verdict={use?.result ?? (delivery ? "waiting" : "none")}>{verdict}
       {read && <> <a className={pageLink} href={read.href}>{read.words}</a></>}
       {boundary && <span className="block text-text-secondary" data-condition-boundary="">{boundary}</span>}</p>
-    {/* One numbered list the page writes from the conditions, read as Markdown so ids and PR numbers stay links; numbers right-aligned in one column. */}
-    {(!items || items.length > 0) && <div data-condition-count={items?.length ?? undefined}>
-      <MarkdownBody readableIds formatText={formatText} source={items ? items.map((item, index) => `${index + 1}. ${item}`).join("\n") : acceptance}
-        identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
-        className="text-small leading-(--leading-body) [&_ol]:my-0 [&_ol]:pl-7 [&_ol>li]:my-1.5 [&_ol>li]:pl-1 [&_ol>li::marker]:tabular-nums [&_ol>li::marker]:text-muted-foreground" />
-    </div>}
+    {items.length > 0 && <TaskConditionList projectId={projectId} identity={`task-acceptance-${detail.revision.id}`}
+      conditions={items} results={currentReview?.results} actors={actors} />}
+    {lastObservation && !review && <p className={cn(pageMuted, "m-0")}>这次验收没有逐条记录</p>}
+    {pastReview && <details className="text-label text-text-secondary" data-condition-history="">
+      <summary className="w-fit cursor-pointer font-medium">按上一版核的</summary>
+      <TaskConditionList projectId={projectId} identity={`task-acceptance-history-${pastReview.taskRevisionId}`}
+        conditions={pastReview.results.map(item => item.condition)} results={pastReview.results} actors={actors} />
+    </details>}
   </div>;
 }
 

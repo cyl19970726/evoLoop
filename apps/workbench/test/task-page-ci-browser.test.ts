@@ -61,7 +61,7 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   // 怎样算做成: the conditions numbered one per line, the last verdict as a sentence above them, and no 过了 / 没过 that no record says.
   const conditions = main.locator("[data-task-acceptance]");
   assert.equal(await conditions.locator("[data-condition-count]").getAttribute("data-condition-count"), "3");
-  assert.equal(await conditions.locator(".markdown-body ol > li").count(), 3);
+  assert.equal(await conditions.locator("[data-condition-count] > [data-condition-number]").count(), 3);
   assert.match(await conditions.locator("[data-condition-summary]").innerText(), /^3 条 · /);
   assert.equal(await conditions.locator("input[type=checkbox], [aria-checked]").count(), 0, "no condition is ticked: no record says which one is met");
   assert.doesNotMatch(await conditions.innerText(), /过了|没过/, "no per-condition result is made up");
@@ -279,8 +279,7 @@ test("awaiting delivery stays with the executor and condition notes agree with p
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const sentences = ["说明现状。", "提出建议。", "注明回看时间。"];
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-    // A prose-only contract can be counted after splitting. A preamble can contain further
-    // obligations, so its three bullets must not be labelled as the total for that contract.
+    // Legacy prose and prose followed by a list are both one condition.
     const acceptance = width === 1440 ? sentences.join("") : "先核对固定报告。\n\n" + sentences.map(line => "- " + line).join("\n");
     const page = await browser.newPage({ viewport: { width, height } });
     await page.route(`**/work-management/tasks/${task.id}`, async route => {
@@ -306,15 +305,69 @@ test("awaiting delivery stays with the executor and condition notes agree with p
       current: await current.getAttribute("data-relay-step"),
       washed: await current.evaluate(node => node.classList.contains("tone-wash")),
       what: await current.innerText(),
-      items: await conditions.locator(".markdown-body li").allTextContents(),
+      items: await conditions.locator("[data-condition-count] > [data-condition-number]").count(),
       count: await conditions.locator("[data-condition-count]").count(),
       verdict: await conditions.locator("[data-condition-verdict]").innerText(),
       boundary: await conditions.locator("[data-condition-boundary]").count(),
     }, {
-      current: "执行", washed: true, what: (await current.innerText()), items: sentences,
-      count: width === 1440 ? 1 : 0, verdict: "还没有交付，也还没有验收。", boundary: 0,
+      current: "执行", washed: true, what: (await current.innerText()), items: 1,
+      count: 1, verdict: "还没有交付，也还没有验收。", boundary: 0,
     }, `first open at ${width}px`);
     assert.match(await current.innerText(), /现在在这[\s\S]*交出成果/);
+    await page.close();
+  }
+});
+
+test("the task page marks only the reviewed conditions of the correct revision", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { tasks } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const task = tasks.t1;
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const results = [
+    { number: 1, condition: "打开工作台。", result: "passed" },
+    { number: 2, condition: "核对任务列表。", result: "passed" },
+    { number: 3, condition: "读完交付物。", result: "failed", reason: "交付正文无法读回。" },
+    { number: 4, condition: "核对手机布局。", result: "notChecked" },
+  ];
+  for (const width of [1440, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
+    let view: "current" | "prior" | "legacy" = "current";
+    await page.route(`**/api/projects/${projectId}/tasks/${task.id}`, async route => {
+      const response = await route.fetch(), detail = await response.json();
+      const current = results.map(item => `${item.number}. ${item.condition}`).join("\n");
+      detail.task.acceptance = detail.revision.acceptance = view === "prior" ? current.replace("打开工作台", "打开新版入口") : current;
+      const delivery = detail.deliveries.at(-1);
+      detail.observations = [{ projectId, id: "13000000-0000-4000-8000-000000000001", taskId: task.id,
+        deliveryId: delivery.id, observer: "reviewer", observerKind: "agent", result: "failed", reason: "整体未通过",
+        evidence: "尝试读交付物。", actorId: "reviewer", createdAt: delivery.createdAt,
+        ...(view !== "legacy" ? { conditionReview: {
+          taskRevisionId: view === "current" ? detail.revision.id : "13000000-0000-4000-8000-000000000002", results,
+        } } : {}) }];
+      await route.fulfill({ response, json: detail });
+    });
+    await page.goto(`${fixture.base}/p/${projectId}/tasks/${task.id}`);
+    await page.getByLabel("访问令牌").fill(token);
+    await page.getByRole("button", { name: "进入", exact: true }).click();
+    const intro = page.locator("[data-task-acceptance]");
+    const marks = intro.locator(":scope > [data-condition-count] > [data-condition-result]");
+    await marks.nth(3).waitFor();
+    assert.deepEqual(await marks.evaluateAll(rows => rows.map(row => row.getAttribute("data-condition-result"))), results.map(item => item.result));
+    assert.match(await marks.nth(2).innerText(), /交付正文无法读回/);
+    view = "prior";
+    await page.getByRole("button", { name: "重新读取当前任务", exact: true }).click();
+    await intro.getByText("按上一版核的", { exact: true }).click();
+    assert.equal(await marks.count(), 0);
+    assert.equal(await intro.locator("[data-condition-history] [data-condition-result]").count(), 4);
+    await intro.getByText("打开新版入口。", { exact: true }).waitFor();
+
+    view = "legacy";
+    await page.getByRole("button", { name: "重新读取当前任务", exact: true }).click();
+    await intro.getByText("这次验收没有逐条记录", { exact: true }).waitFor();
+    assert.equal(await intro.locator("[data-condition-result]").count(), 0);
     await page.close();
   }
 });
