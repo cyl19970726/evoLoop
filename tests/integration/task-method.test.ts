@@ -23,9 +23,9 @@ test("a Task's method is stored per revision, survives start, delivery and closu
   };
   const taskId = randomUUID();
   const fields = { taskId, title: "今天页改成日报", content: "让使用者早上一眼看到昨天做成了什么。", acceptance: "打开今天页读得出昨天做成了什么。",
-    owner: fixtureRoleId(f.reviewer.actorId), consumer: f.human.actorId, acceptanceTarget: "human", acceptanceMode: "human_required",
+    owner: fixtureRoleId(f.reviewer.actorId), consumer: f.human.actorId, acceptanceTarget: "human",
     acceptancePurpose: "acceptance", acceptancePrecondition: "none" };
-  const once = { completionBoundary: "delivered", noStage: true, noStageReason: "隔离样本" };
+  const once = { completionBoundary: "delivered", noStageReason: "隔离样本" };
   const unknown = await run({ type: "task.create", ...fields, ...once, method: "method-missing" });
   assert.equal(unknown.status === "rejected" ? unknown.code : null, "TASK_METHOD_UNKNOWN");
   await applied({ type: "task.create", ...fields, ...once, method: "new" });

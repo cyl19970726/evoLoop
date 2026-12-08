@@ -128,7 +128,7 @@ test("real Task lifecycle and scheduled todo events enter the Task projection wi
   await seedFixtureRole(pool,projectId,ownerRoleId);
   const doc=await yes(issue("document.create",{documentId,title:"Report requirement",body:"# Report\nConsumer uses report."}));
   await yes(issue("document.adopt",{documentId,expectedVersion:1,revisionId:doc.revisionId,reason:"Use requirement"}));
-  await yes(issue("task.create",{taskId,title:"Report",content:"# Produce report",acceptance:"Consumer uses report",owner:ownerRoleId,documentIds:[documentId],consumer:"report-consumer",useRequired:true,evidence:"Need report"}));
+  await yes(issue("task.create",{taskId,title:"Report",content:"# Produce report",acceptance:"Consumer uses report",owner:ownerRoleId,documentIds:[documentId],consumer:"report-consumer",evidence:"Need report"}));
   const active=await yes(issue("task.start",{taskId,expectedVersion:1,basis:[{documentId,revisionId:doc.revisionId}],reason:"Begin"}));
   const delivered=await yes(issue("delivery.record",{taskId,expectedVersion:active.version,artifactRef:"repo://report",artifactRevision:"fixed-commit",contentHash:"a".repeat(64),technicalResult:"passed",technicalEvidence:"Tested report",reason:"Deliver"}));
   const consumer={actorId:"report-consumer",projectIds:[projectId],permissions:["task", "document", "session"]};

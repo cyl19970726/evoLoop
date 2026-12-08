@@ -147,7 +147,7 @@ test("declared finite Run study copies exact formal refs, dispatches once and re
   const taskId=loopIntentId(loopId,accepted.entityId,"cognition-task"),createId=loopIntentId(taskId,"create");
   applied(await workflow.execute(controller,{type:"task.create",projectId,operationId:createId,taskId,stageId,
     title:"Cognition: enrolled loop",owner:role,kind:"research",content:"Study actual work",acceptance:"Choose next action",
-    consumer:role,useRequired:false,evidence:"Bootstrap",stopCondition:"Decision"}));
+    consumer:role,acceptanceTarget:"decision",evidence:"Bootstrap",stopCondition:"Decision"}));
   const before=await workflow.getTask(controller,projectId,taskId);
   const provenance={declarationId,loopId,inboxId:accepted.entityId,sourceDecisionId};
   const prefix=[declarationId,accepted.entityId,sourceDecisionId];
@@ -306,7 +306,7 @@ test("declared finite Run study copies exact formal refs, dispatches once and re
   applied(await workflow.execute(controller,{type:"task.create",projectId,
     operationId:loopIntentId(secondTaskId,"create"),taskId:secondTaskId,stageId,
     title:"Second cognition",owner:role,kind:"research",content:"Review",acceptance:"Choose",
-    consumer:role,useRequired:false,evidence:"Current source",stopCondition:"Decision"}));
+    consumer:role,acceptanceTarget:"decision",evidence:"Current source",stopCondition:"Decision"}));
   const secondBefore=await workflow.getTask(controller,projectId,secondTaskId);
   const secondPrefix=[secondDeclarationId,secondAccepted.entityId,replaced.decisionId];
   applied(await applyDeclaredStudyReference(referenceDeps as never,controller,{projectId,
@@ -358,7 +358,7 @@ test("declared finite Run study copies exact formal refs, dispatches once and re
     applied(await workflow.execute(controller,{type:"task.create",projectId,
       operationId:loopIntentId(copyTaskId,"create"),taskId:copyTaskId,stageId,
       title:"Withdrawal cognition",owner:role,kind:"research",content:"Review",
-      acceptance:"Choose",consumer:role,useRequired:false,evidence:"Current source",
+      acceptance:"Choose",consumer:role,acceptanceTarget:"decision",evidence:"Current source",
       stopCondition:"Decision"}));
     const copyBefore=await workflow.getTask(controller,projectId,copyTaskId);
     const copyPrefix=[copyDeclarationId,copyInbox.entityId,replaced.decisionId];

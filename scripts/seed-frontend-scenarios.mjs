@@ -148,7 +148,7 @@ await section("各阶段的任务（场景 2 对账）", async () => {
 });
 
 await section("交付、使用与返工（场景 4）", async () => {
-  const fields = { extra: { consumer, useRequired: true, acceptanceMode: "independent_agent", acceptanceTarget: "business_session" } };
+  const fields = { extra: { consumer, acceptanceTarget: "business_session" } };
   const delivered = [];
   for (const [title, result] of [["待验收：任务页截图说明", null], ["已验收：文档页阅读回归", "used"], ["待返工：Session 返回入口", "failed"]]) {
     const taskId = await createTask(title, fields);

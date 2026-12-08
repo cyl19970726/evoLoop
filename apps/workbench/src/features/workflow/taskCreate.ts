@@ -79,7 +79,7 @@ export const draftFieldLabels: Record<keyof TaskDraft, string> = {
 
 /**
  * Fields the form does not show for this draft. A decision-only task names no acceptance mode, and its consumer is
- * its owner (the service accepts `useRequired: false` only then), so neither is asked for.
+ * its owner (the service accepts `acceptanceTarget: "decision"` only then), so neither is asked for.
  */
 export function hiddenFields(draft: Pick<TaskDraft, "closeRule">): (keyof TaskDraft)[] {
   return draft.closeRule === "decision" ? ["acceptanceMode", "completionBoundary", "consumer"] : [];
@@ -162,11 +162,12 @@ export function taskCreateCommand(draft: TaskDraft, taskId: string): Record<stri
     type: "task.create", taskId, title: draft.title, kind: draft.kind || null,
     ...(draft.interfaceChoice ? { affectsInterface: draft.interfaceChoice === "yes" } : {}),
     content: taskContent(draft), acceptance: draft.acceptance, owner: draft.owner,
-    // A decision-only task names no acceptance mode: the service accepts `useRequired: false` only then.
-    ...(decision ? {} : { acceptanceMode: draft.acceptanceMode, completionBoundary: draft.completionBoundary ?? "delivered" }), useRequired: !decision,
+    // Who accepts is one field: decision for a decision-only task, human when the person must use the result themselves, and nothing
+    // for an independent Agent (what the service takes an unnamed target to mean).
+    ...(decision ? { acceptanceTarget: "decision" as const } : { ...(draft.acceptanceMode === "human_required" ? { acceptanceTarget: "human" as const } : {}), completionBoundary: draft.completionBoundary ?? "delivered" }),
     ...(!decision && draft.acceptanceMode === "human_required" && draft.acceptancePurpose ? { acceptancePurpose: draft.acceptancePurpose } : {}),
     ...(consumer ? { consumer } : {}),
-    ...(inStage(draft) ? { stageId: draft.stageId } : draft.stageId === NO_STAGE ? { noStage: true, noStageReason: text(draft.noStageReason) } : {}),
+    ...(inStage(draft) ? { stageId: draft.stageId } : draft.stageId === NO_STAGE ? { noStageReason: text(draft.noStageReason) } : {}),
     ...(draft.documentIds.length ? { documentIds: [...draft.documentIds] } : {}),
     ...(timing ? { timing } : {}),
     ...(text(draft.evidence) ? { evidence: text(draft.evidence) } : {}),

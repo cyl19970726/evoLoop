@@ -22,15 +22,16 @@ test("the saved purpose is explicit and for a named human only", () => {
   assert.equal(taskCreateCommand({ ...values, acceptanceMode: "independent_agent" }, taskId).acceptancePurpose, undefined);
 });
 
-test("the create page's fields: content with 期望结果, acceptance mode, use required, consumer, timing, evidence and stop condition", () => {
+test("the create page's fields: content with 期望结果, who accepts, consumer, timing, evidence and stop condition", () => {
   // main CreateTaskPage built: { type, taskId, title, kind: v.kind || null, content: `${content}\n\n期望结果\n${outcome}`, acceptance, owner,
-  // acceptanceMode, useRequired: true, consumer?, timing?: { executeAtUtc, timezone, repeat }, evidence?, stopCondition? }.
+  // acceptanceMode, useRequired: true, consumer?, timing?: { executeAtUtc, timezone, repeat }, evidence?, stopCondition? }. Who accepts
+  // is now the one field acceptanceTarget: left out for an independent Agent, "human" for the person, "decision" for a decision-only task.
   const command = taskCreateCommand(draft({ consumer: "  reviewer-actor  ", executeAt: "2026-11-12T09:30", repeat: "daily",
     kind: "validation", evidence: " 上次验收记录 ", stopCondition: " 清单超过一页 " }), taskId);
   assert.deepEqual(command, {
     type: "task.create", taskId, affectsInterface: false, title: "整理验收清单", kind: "validation",
     content: "上次验收漏了截图。\n\n期望结果\n一份可复用的验收清单", acceptance: "另一位智能体按清单独立核对", owner: roleId,
-    acceptanceMode: "independent_agent", completionBoundary: "delivered", useRequired: true, consumer: "reviewer-actor", noStage: true, noStageReason: "不属于任何阶段",
+    completionBoundary: "delivered", consumer: "reviewer-actor", noStageReason: "不属于任何阶段",
     timing: { executeAtUtc: "2026-11-12T01:30:00.000Z", timezone: "Asia/Taipei", repeat: "daily" },
     evidence: "上次验收记录", stopCondition: "清单超过一页",
   });
@@ -42,7 +43,7 @@ test("optional fields are left out when empty, as main's create page did; kind f
   assert.deepEqual(command, {
     type: "task.create", taskId, affectsInterface: false, title: "整理验收清单", kind: null,
     content: "上次验收漏了截图。\n\n期望结果\n一份可复用的验收清单", acceptance: "另一位智能体按清单独立核对", owner: roleId,
-    acceptanceMode: "human_required", completionBoundary: "delivered", useRequired: true, consumer: "owner-actor", noStage: true, noStageReason: "不属于任何阶段",
+    acceptanceTarget: "human", completionBoundary: "delivered", consumer: "owner-actor", noStageReason: "不属于任何阶段",
   });
   const once = taskCreateCommand(draft({ executeAt: "2026-11-12T09:30", repeat: "none" }), taskId);
   assert.deepEqual(once.timing, { executeAtUtc: "2026-11-12T01:30:00.000Z", timezone: "Asia/Taipei", repeat: "none" });
@@ -51,25 +52,25 @@ test("optional fields are left out when empty, as main's create page did; kind f
 
 test("the journey form's fields: stage, linked published documents, consumer, evidence and stop condition", () => {
   // main JourneyBoard built: { type, taskId, title, content, acceptance, owner, kind: v.kind || null, documentIds, stageId?, consumer?,
-  // useRequired, evidence?, stopCondition? }. The new form always names the acceptance mode (the service's default) and sends
-  // documentIds only when some are chosen (the service reads a missing list as empty).
+  // useRequired, evidence?, stopCondition? }. The new form names no acceptance target for an independent Agent (the service's default)
+  // and sends documentIds only when some are chosen (the service reads a missing list as empty).
   const command = taskCreateCommand(draft({ stageId, documentIds: [documentId], consumer: "user-actor", evidence: "用户反馈", stopCondition: "反馈消失", kind: "research" }), taskId);
   assert.deepEqual(command, {
     type: "task.create", taskId, affectsInterface: false, title: "整理验收清单", kind: "research",
     content: "上次验收漏了截图。\n\n期望结果\n一份可复用的验收清单", acceptance: "另一位智能体按清单独立核对", owner: roleId,
-    acceptanceMode: "independent_agent", completionBoundary: "delivered", useRequired: true, consumer: "user-actor", stageId, documentIds: [documentId],
+    completionBoundary: "delivered", consumer: "user-actor", stageId, documentIds: [documentId],
     evidence: "用户反馈", stopCondition: "反馈消失",
   });
   parse(command);
 });
 
-test("a decision-only task can be saved: nothing hidden is asked for, useRequired is false, and the owner is the consumer", () => {
-  // The form hides 验收方式 and 使用成果的身份 here; the service accepts useRequired false only when consumer === owner.
+test("a decision-only task can be saved: nothing hidden is asked for, the acceptance target is decision, and the owner is the consumer", () => {
+  // The form hides 验收方式 and 使用成果的身份 here; the service accepts acceptanceTarget decision only when consumer === owner.
   const decision = draft({ closeRule: "decision", stageId, kind: "research", evidence: "证据", stopCondition: "停止" });
   assert.deepEqual(taskDraftProblems(decision, { canReview: true }), {});
   const command = taskCreateCommand(decision, taskId);
-  assert.equal(command.useRequired, false);
-  assert.equal("acceptanceMode" in command, false);
+  assert.equal(command.acceptanceTarget, "decision");
+  assert.equal("acceptanceMode" in command, false); assert.equal("useRequired" in command, false);
   assert.equal(command.consumer, roleId);
   assert.equal(command.stageId, stageId);
   parse(command);
@@ -93,7 +94,7 @@ test("the draft names each missing or contradictory field before anything is sen
   assert.match(taskDraftProblems(draft({ stageId: "" }), { canReview: true }).stageId ?? "", /不属于里程碑/);
   assert.ok(taskDraftProblems(draft({ noStageReason: "" }), { canReview: true }).noStageReason);
   const none = taskCreateCommand(draft({}), taskId);
-  assert.equal(none.noStage, true); assert.equal(none.noStageReason, "不属于任何阶段"); assert.equal(none.stageId, undefined);
+  assert.equal(none.noStageReason, "不属于任何阶段"); assert.equal(none.stageId, undefined);
   assert.doesNotThrow(() => parse(none));
   assert.deepEqual(taskDraftProblems(draft({}), { canReview: false }), {});
   assert.deepEqual(Object.keys(taskDraftProblems(draft({ stageId }), { canReview: true })).sort(), ["consumer", "evidence", "stopCondition"]);

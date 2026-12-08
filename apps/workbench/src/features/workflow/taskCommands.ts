@@ -23,7 +23,7 @@ export const taskStateLabel: Record<TaskRevisionState, string> = {
 function proposalFields(detail: Detail) {
   const proposal = detail.proposal;
   return proposal ? {
-    ...(proposal.consumer ? { consumer: proposal.consumer } : {}), useRequired: proposal.useRequired,
+    ...(proposal.consumer ? { consumer: proposal.consumer } : {}),
     ...(proposal.evidence ? { evidence: proposal.evidence } : {}),
     ...(proposal.stopCondition ? { stopCondition: proposal.stopCondition } : {}),
   } : {};
@@ -64,7 +64,10 @@ export function acceptanceResponsibilityCommand(detail: Detail, seen: TaskSeen, 
   const task = detail.task;
   return { taskId: task.id, expectedVersion: seen.taskVersion, type: "task.update", title: task.title, content: task.content, acceptance: task.acceptance,
     owner: task.owner, kind: task.kind, ...unchangedLinks(detail),
-    ...(values.acceptanceMode !== "legacy" ? { acceptanceMode: values.acceptanceMode, useRequired: true } : {}),
+    // Who accepts is one field on the service. Sent only when the choice changes it, so a declared leader or session target survives
+    // an edit of the consumer: 必须本人 names the human target; 独立智能体 clears the target, which means an Agent other than the author.
+    ...(values.acceptanceMode === "legacy" || values.acceptanceMode === (detail.proposal?.acceptanceMode ?? "legacy") ? {}
+      : { acceptanceTarget: values.acceptanceMode === "human_required" ? "human" as const : null }),
     ...(values.acceptanceMode === "human_required" && values.acceptancePurpose !== undefined ? { acceptancePurpose: values.acceptancePurpose } : {}),
     consumer: values.consumer.trim() || null, reason: values.reason };
 }

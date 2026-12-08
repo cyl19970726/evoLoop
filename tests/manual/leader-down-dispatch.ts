@@ -119,7 +119,7 @@ const request = async (who: keyof typeof identities, name: string, id: string, v
 };
 const task = (id: string) => uow.read(projectId, r => r.getTask(id)).then(t => t!);
 const runsOf = async (taskId: string) => Number((await pool.query("SELECT count(*)::int n FROM runtime_run WHERE project_id=$1 AND task_id=$2", [projectId, taskId])).rows[0].n);
-const newTask = async (title: string, owner: string, extra: Record<string, unknown> = {}) => { const taskId = randomUUID(); await apply({ type: "task.create", taskId, title, content: `# ${title}`, acceptance: "Used by the acceptor", owner, consumer: identities.acceptor.actorId, useRequired: true, acceptanceMode: "independent_agent", acceptanceTarget: "business_session", ...extra }); return taskId; };
+const newTask = async (title: string, owner: string, extra: Record<string, unknown> = {}) => { const taskId = randomUUID(); await apply({ type: "task.create", taskId, title, content: `# ${title}`, acceptance: "Used by the acceptor", owner, consumer: identities.acceptor.actorId, acceptanceTarget: "business_session", ...extra }); return taskId; };
 async function finishRun(runId: string, state: "completed" | "failed" = "completed", category?: string) {
   await runtime.beginDispatch(projectId, runId);
   const stored = (await uow.read(projectId, r => r.getRuntimeRun(runId)))!;

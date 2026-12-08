@@ -130,7 +130,7 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     assert.deepEqual(fixed(await sentOf(task, "task.update"), []), {
       type: "task.update", taskId: tasks.t5.id, expectedVersion: 2, title: tasks.t5.title, content: `# ${tasks.t5.title}\n\n${tasks.t5.title}的正文：说明要做什么、为什么做。`,
       acceptance: "1. 选中哪一项，右栏就换成这一项。\n2. 1024 以下右栏是抽屉，不会自己弹出。\n3. 读取失败写“无法判断”。", owner: roles.docs.id, kind: "validation",
-      documentIds: [], acceptanceMode: "human_required", acceptancePurpose: null, useRequired: true, consumer: "chen-pm", reason: "由产品本人验收" });
+      documentIds: [], acceptanceTarget: "human", acceptancePurpose: null, consumer: "chen-pm", reason: "由产品本人验收" });
     await task.context().close();
 
     // No member list from the service: the identity is typed, with the reason.
@@ -181,8 +181,8 @@ test("验收身份 by member name: who can be chosen, typed when needed, and eac
     await shoot(create, "members-task-new");
     await create.getByRole("button", { name: "保存任务" }).click();
     assert.deepEqual(fixed(await sentOf(create, "task.create"), ["taskId"]), { type: "task.create", affectsInterface: false, title: "整理验收清单", kind: null,
-      content: "旧清单过时\n\n期望结果\n新清单", acceptance: "本人用过新清单", owner: roles.verify.id, acceptanceMode: "human_required", completionBoundary: "delivered", useRequired: true,
-      consumer: "chen-pm", noStage: true, noStageReason: "一次性杂务" });
+      content: "旧清单过时\n\n期望结果\n新清单", acceptance: "本人用过新清单", owner: roles.verify.id, acceptanceTarget: "human", completionBoundary: "delivered",
+      consumer: "chen-pm", noStageReason: "一次性杂务" });
     await create.context().close();
 
     // 创建日程: the same chooser, submitted once.

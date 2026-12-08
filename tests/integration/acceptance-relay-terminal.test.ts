@@ -53,8 +53,8 @@ test("failed or cancelled acceptance is blocked once, reassignable and removable
       [projectId,randomUUID(),qaRole,sessionId,revision]);
   }
   await issue({type:"task.create",taskId,title:"Terminal acceptance",content:"# Candidate",
-    acceptance:"QA uses the fixed Delivery",owner,consumer:"qa-recipient",useRequired:true,
-    acceptanceMode:"independent_agent",acceptanceTarget:"business_session"});
+    acceptance:"QA uses the fixed Delivery",owner,consumer:"qa-recipient",
+    acceptanceTarget:"business_session"});
   await issue({type:"task.start",taskId,expectedVersion:1,basis:[],reason:"Test candidate"});
   const task=await workflow.getTask(reviewer,projectId,taskId);
   const basis=(await pool.query("SELECT basis_set_id FROM task_revision WHERE project_id=$1 AND task_id=$2 AND revision_id=$3",

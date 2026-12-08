@@ -41,7 +41,7 @@
 
 验收把样本、入口、操作、预期结果、指定的独立验收者、证据和通过后的下一责任连成一条可执行路径；已有旅程就引用并补本次差异，不再复制大模板。样本应能重现原问题，只有合成数据时说明覆盖限制。把执行者自检、当前候选的独立使用、按需发布后的正式入口复测及长期效果分开，实际结果留到交付时记录。研究验能否支持下一决定，文档验读者能否行动，工程验目标行为和约定的发布/复测；按[接力判断](coordination.md)给相称完成点。工程接力遵循[共享主分支与审阅](../../../../docs/development/standards.md#共享主分支与审阅)；失败默认回原 Task，只有确属独立工作才另建 Task。人工使用仅在任务约定时要求；代码、Run 终态或报告存在都不代替验收。
 
-新 Task 的 `consumer` 与 `acceptanceMode` 仍决定真实签署身份。验收者按 DEC-042 与 DEC-046 选：验收交 Leader 指派的独立验收 Session（`acceptanceTarget: business_session`），`consumer` 写受管验收身份；难验收的——要对照使用者目标作产品判断、要跨系统追因、要跨发布走完整用户路径，或要先设计样本与反例才能验——写承担难验收的那个验收身份，并把样本、反例和判据在正文里设计好，不留给验收者临场猜。写这类 Task 时，`consumer` 写那个验收身份，并写 `acceptanceTarget: named_agent`（由声明的业务身份直接验收，不经验收接力）；`acceptanceMode` 可以省略（省略就是 `independent_agent`，直接验收要求的正是这个值），写别的方式（如 `human_required`）会以 `ACCEPTANCE_POLICY` 拒绝；这个值下 `acceptance.assign` 会被明确拒绝，Leader 不安排接力，`work acceptance` 显示“等待某身份验收”。已有的 target 可用 `task.update` 改成这个值，或写 `null` 清空（需 review 权限、Task 在 todo）。需求 Session 不做验收者（DEC-046）：它只照验收结论合并与发布，并事后抽查。使用者要亲用时写人（`human`）。`leader` 只在使用者为该 Task 明确要求 Leader 验收时使用，Leader 不是常规验收选项。`business_session` 仍要在候选和正式环境中排除作者 Session 与安排者 Leader。未声明时保留历史合同，由 Leader 在具体安排中选定可核的接收者，不从共享 actor 名称猜 Session。验收安排、候选使用和正式复验是不同阶段，不能只写“交 QA”。
+新 Task 的 `consumer` 与 `acceptanceTarget` 决定真实签署身份；谁验收只写 `acceptanceTarget` 这一个字段。验收者按 DEC-042 与 DEC-046 选：验收交 Leader 指派的独立验收 Session（`acceptanceTarget: business_session`），`consumer` 写受管验收身份；难验收的——要对照使用者目标作产品判断、要跨系统追因、要跨发布走完整用户路径，或要先设计样本与反例才能验——写承担难验收的那个验收身份，并把样本、反例和判据在正文里设计好，不留给验收者临场猜。写这类 Task 时，`consumer` 写那个验收身份，并写 `acceptanceTarget: named_agent`（由声明的业务身份直接验收，不经验收接力）；这个值下 `acceptance.assign` 会被明确拒绝，Leader 不安排接力，`work acceptance` 显示“等待某身份验收”。已有的 target 可用 `task.update` 改成这个值，或写 `null` 清空（清空后等同不写，由不同于作者的智能体验收；需 review 权限、Task 在 todo）。需求 Session 不做验收者（DEC-046）：它只照验收结论合并与发布，并事后抽查。使用者要亲用时写人（`human`）。`leader` 只在使用者为该 Task 明确要求 Leader 验收时使用，Leader 不是常规验收选项。`business_session` 仍要在候选和正式环境中排除作者 Session 与安排者 Leader。未声明时保留历史合同，由 Leader 在具体安排中选定可核的接收者，不从共享 actor 名称猜 Session。验收安排、候选使用和正式复验是不同阶段，不能只写“交 QA”。
 
 写 Task 时连同验收者写明四项验收约定：**工作类型**（`kind`：`implementation` 实施、`research` 调研、`validation` 验证、`defect` 缺陷、`documentation` 文档、`operation` 运维与配置）、**验收前置**（无、刷新、发布、迁移、改配置并重启）、**阶段**（候选或正式之一；两个都要验时分成两个 Task，写法见本段后文）和**样本**（谁准备、谁清理）。执行者的自检、CI 和 Run 终态写进交付证据，不代替验收；作者与安排者都不验自己的交付。其中**工作类型**选 `kind`：`defect` 缺陷（正文按下一节的八项字段）、`documentation` 文档、`operation` 运维与配置（发布、迁移、改配置并重启），其余按原义用 `implementation`、`research`、`validation`；不再用标题前缀“缺陷：”代替类型，旧 Task 的类型不变，已有的缺陷类 Task 在没有在途 Run 或交付时用 `task.update` 改类。**验收前置**写在 `acceptancePrecondition`（`none`、`refresh`、`release`、`migration`、`config_restart`），`task.create` / `task.update` 都可写，修改规则与验收者相同（review 权限、Task 在 todo）；阶段与样本仍写在正文的验收方案里。`acceptancePrecondition` 是整条 Task 的字段，不分阶段，它表示整份交付要等前置满足后才可验；所以一个 Task 只验一个阶段，候选和正式都要验的工作分成两个 Task（DEC-050）：开发 Task 的完成条件只写到候选验收通过并合并，前置写 `none`；发布后才能验的条件另建一个正式核验 Task，`kind` 写 `validation`，前置写 `release`，并登记它依赖开发 Task（`work.dependencies.set`）。把 `release` 填在两阶段的 Task 上，合并前的候选验收会被挡到发布之后才安排。验收方案还写明：验收者自己做至少一个反例，不只跑作者的测试；改页面的，写“从普通入口打开页面并读回”；功能带开关的，正式阶段写“开关已在正式环境打开并看到效果”，开关由谁打开也写上。前置不是 `none` 时，交付到了也要等有人用 `task.acceptancePrecondition.mark`（review 权限，写明证据，如“已发布到包含该提交的部署版本”）标记该交付的前置已满足：标记前投影显示“等待发布／迁移／重启”，不显示可验收；这时 Task 只是待验，不算失败，安排者也不催验收者，前置满足后再安排或通知验收。每个交付同一时刻只有一个有效标记，新交付要重新标记；标记要写 `satisfiedAt`（所引用的发布发生的时间），早于该交付记录时间的会被拒绝（`PRECONDITION_BEFORE_DELIVERY`）；标错了用 `task.acceptancePrecondition.void` 写原因作废再重标，原标记和原因仍可读（`acceptance.preconditionVoided`）。`work task`、`work acceptance` 和 Task 详情会读回标记人、依据和时间（`acceptance.preconditionMark`），验收者据此核对前置是凭什么被认定满足的。
 
@@ -51,7 +51,6 @@
 
 ~~~json
 {
-  "acceptanceMode": "human_required",
   "acceptanceTarget": "human",
   "consumer": "指定使用者的业务身份",
   "acceptancePurpose": "opinion"
@@ -74,7 +73,7 @@
 
 用日常语言写清目前打算怎样做，以及希望对方回答哪一个问题。交付登记可打开的固定文档修订，或用路径带固定版本的网页链接。工件链接应能让对方核对当次成果。有验收前置时，按上节为当前交付标记。本人的反馈保存在当前交付的使用观察里，后续决定另行记录。通过 CLI 登记这类本人意见时，`observation.record` 还须带 `opinionBaseline`，其中填写 `taskRevisionId` 和 `expectedVersion`，两者与命令的 `deliveryId` 取自同一次当前 Task 回读。已在其他入口答复的问题，继续用原有决定及其证据；区块用于还需要回答的具体问题。
 
-**建任务必须选阶段。** `task.create` 示例（片段）：带阶段写 `"stageId": "<推进中的阶段>", "consumer": "<使用者>", "evidence": "<为什么现在做>", "stopCondition": "<何时停>"`；不属于任何阶段写 `"noStage": true, "noStageReason": "<理由>"`。两者都没有或都有会被拒，拒绝信息里写着两种选法。已有任务补归属或改归属用 `task.stage.set`（`taskId`、`stageId` 或 `stageId: null` 加 `noStageReason`、`reason`），它不新增任务修订，不动交付和验收。
+**建任务必须选阶段。** `task.create` 示例（片段）：带阶段写 `"stageId": "<推进中的阶段>", "consumer": "<使用者>", "evidence": "<为什么现在做>", "stopCondition": "<何时停>"`；不属于任何阶段就不写 `stageId`，只写 `"noStageReason": "<理由>"`。两者都没有或都有会被拒，拒绝信息里写着两种选法。已有任务补归属或改归属用 `task.stage.set`（`taskId`、`stageId` 或 `stageId: null` 加 `noStageReason`、`reason`），它不新增任务修订，不动交付和验收。
 
 缺陷 Task 的正文和公开 issue 使用同一套八项字段，不另造一套分诊模板：
 

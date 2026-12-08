@@ -35,7 +35,7 @@ before(async()=>{
       VALUES($1,$2,$3,1,'trial','{}'::jsonb,'lead','bounded fixture',now(),now()+interval '1 day')`,[projectId,roleId,rev]);await c.query('COMMIT');
   }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   for(const [taskId,title]of [[taskA,'Fixed A'],[taskB,'Dependent B']]){
-    await apply({type:'task.create',taskId,title,content:'Read the fixed source and report a concrete result',acceptance:'Consumer uses the fixed result',owner:roleId,consumer:'lead',useRequired:true});
+    await apply({type:'task.create',taskId,title,content:'Read the fixed source and report a concrete result',acceptance:'Consumer uses the fixed result',owner:roleId,consumer:'lead'});
     await apply({type:'task.start',taskId,expectedVersion:1,reason:'Pin original business input'});
   }
   await apply({type:'runtime.session.reserve',sessionId,roleId,cwd:'/tmp/recovery-command-test',authorizationScope:'project',model:'original-model',sandbox:'danger-full-access',approvalPolicy:'never'},business);
@@ -257,7 +257,7 @@ for(const messageOutcome of ['completed','failed'] as const)test(`bounded releas
 
 test('cancelled failed Task stops its exact claim without accepting work or erasing recovery',async()=>{
   const sid=randomUUID(),taskId=randomUUID(),qid=randomUUID(),eid=randomUUID(),claim=randomUUID(),runId=randomUUID(),op=randomUUID();
-  await apply({type:'task.create',taskId,title:'Stop known failed task',content:'Original failed work',acceptance:'Independent consumer use',owner:roleId,consumer:'lead',useRequired:true});
+  await apply({type:'task.create',taskId,title:'Stop known failed task',content:'Original failed work',acceptance:'Independent consumer use',owner:roleId,consumer:'lead'});
   await apply({type:'task.start',taskId,expectedVersion:1,reason:'Fix original input'});
   await apply({type:'runtime.session.reserve',sessionId:sid,roleId,cwd:'/tmp/recovery-command-test',authorizationScope:'project',model:'original-model',sandbox:'danger-full-access',approvalPolicy:'never'},business);
   const creating=await native.beginSessionCreate(projectId,sid);
@@ -319,7 +319,7 @@ test('cancelled failed Task stops its exact claim without accepting work or eras
   assert.equal((await workflow.getSessionRecovery(lead,projectId,sid)).gate!.phase,'open');
   await uow.transaction(projectId,tx=>tx.queue!.assertQueueSessionVacant(sid));
   const nextTask=randomUUID(),nextQueue=randomUUID(),nextEntry=randomUUID(),nextRun=randomUUID(),nextOperation=randomUUID();
-  await apply({type:'task.create',taskId:nextTask,title:'Independent next work',content:'New fixed work after stop',acceptance:'Independent use',owner:roleId,consumer:'lead',useRequired:true});
+  await apply({type:'task.create',taskId:nextTask,title:'Independent next work',content:'New fixed work after stop',acceptance:'Independent use',owner:roleId,consumer:'lead'});
   await apply({type:'task.start',taskId:nextTask,expectedVersion:1,reason:'Fix next input'});
   const next=(await workflow.getTask(lead,projectId,nextTask)).task;
   await apply({type:'task.assignment.set',taskId:nextTask,expectedTaskVersion:next.version,expectedVersion:0,target:{kind:'owned',sessionId:sid},recipientActorId:'worker',reason:'Assign next work'});

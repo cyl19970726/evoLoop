@@ -50,11 +50,11 @@ test("commands are parsed by the shared schema unless the form validates its own
 test("任务操作 commands keep main's shape and the recorded task version", () => {
   assert.deepEqual(taskUpdateCommand(detail, seen, { title: "新名", kind: "", content: "新正文", acceptance: "新验收", owner, reason: "改" }), {
     taskId, expectedVersion: 5, type: "task.update", title: "新名", kind: null, content: "新正文", acceptance: "新验收", owner, documentIds: [docB],
-    consumer: "qa-agent", useRequired: true, evidence: "来源", stopCondition: "停止", reason: "改" });
+    consumer: "qa-agent", evidence: "来源", stopCondition: "停止", reason: "改" });
   assert.deepEqual(acceptanceResponsibilityCommand(detail, seen, { acceptanceMode: "human_required", consumer: " me ", reason: "r" }), {
     taskId, expectedVersion: 5, type: "task.update", title: "任务", content: "正文", acceptance: "验收", owner, kind: "implementation",
-    documentIds: [docB], acceptanceMode: "human_required", useRequired: true, consumer: "me", reason: "r" });
-  assert.equal("acceptanceMode" in acceptanceResponsibilityCommand(detail, seen, { acceptanceMode: "legacy", consumer: "", reason: "r" }), false);
+    documentIds: [docB], acceptanceTarget: "human", consumer: "me", reason: "r" });
+  assert.equal("acceptanceTarget" in acceptanceResponsibilityCommand(detail, seen, { acceptanceMode: "legacy", consumer: "", reason: "r" }), false);
   assert.equal(acceptanceResponsibilityCommand(detail, seen, { acceptanceMode: "legacy", consumer: "", reason: "r" }).consumer, null);
   assert.deepEqual(deliveryRecordCommand(detail, seen, { runId: "", artifactRef: "a", artifactRevision: "r", contentHash: "f".repeat(64),
     technicalResult: "passed", technicalEvidence: "e", reason: "x" }), { taskId, expectedVersion: 5, type: "delivery.record", artifactRef: "a",

@@ -49,7 +49,7 @@ export async function reviewIncomingChange(deps: { store: DeliveryStore; workflo
     title,content:task.content,acceptance:task.acceptance,owner:task.owner,kind:task.kind,
     documentIds:detail.links.filter(link=>link.documentId!==task.contentDocumentId).map(link=>link.documentId),
     evidence:`Remote candidate ${candidate.sourceEventId}; verified external actor ${candidate.actor.projectActorId}; ${reason}`,
-    consumer:detail.proposal?.consumer ?? task.owner,useRequired:detail.proposal?.useRequired ?? false,
+    consumer:detail.proposal?.consumer ?? task.owner,
     stopCondition:detail.proposal?.stopCondition ?? "Review remote proposal",reason,
   };
   try {

@@ -84,7 +84,7 @@ const sessions = { leader: await makeSession(roles.lead), dev: await makeSession
 // ---- the flow, with real commands ----
 const newTask = async (title: string, owner: string) => {
   const taskId = randomUUID();
-  await apply({ type: "task.create", taskId, title, content: `# ${title}`, acceptance: "Used", owner, consumer: "named-human", useRequired: true, acceptanceMode: "human_required", acceptanceTarget: "human" });
+  await apply({ type: "task.create", taskId, title, content: `# ${title}`, acceptance: "Used", owner, consumer: "named-human", acceptanceTarget: "human" });
   return taskId;
 };
 const task = (id: string) => uow.read(projectId, r => r.getTask(id)).then(t => t!);

@@ -44,7 +44,7 @@ test("interface defects pin both published sides; ordinary edits preserve fixed 
     projectId: f.projectId, taskId, operationId: randomUUID() });
   assert.equal(undeclared.status, "rejected");
   assert.equal(undeclared.code, "TASK_INTERFACE_DECLARATION_REQUIRED");
-  const create = { type: "task.create", ...fields, taskId, noStage: true, noStageReason: "隔离样本", affectsInterface: true, documentIds: [documentId] };
+  const create = { type: "task.create", ...fields, taskId, noStageReason: "隔离样本", affectsInterface: true, documentIds: [documentId] };
   const publish = (revisionId: string, expectedVersion: number) => f.applied({ type: "document.adopt", documentId, revisionId, expectedVersion, reason: "发布固定材料" });
   async function missing(command: typeof create | Record<string, unknown>, pattern: RegExp) {
     const result = await f.issue(f.reviewer, command);
