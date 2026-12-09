@@ -86,6 +86,7 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
 }) {
   const projectId = context.projectId;
   const { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, reason, note } = useTaskWho(projectId, task, work);
+  const olderAssignment = !!live && live.taskRevisionId !== task.currentRevisionId && projection?.phase === "unassigned";
   const agentName = agent ? agentDisplayName(agent) : "";
   const [binding, setBinding] = React.useState(false);
   // Drawn as the team space draws it: the duty's colour, the layer's shape (features/sessions agentLook).
@@ -105,7 +106,7 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
     {assignmentState === "ready" && <div className="flex min-w-0 items-start gap-2.5">
       {key ? <AgentAvatar glyph={drawn.glyph} tone={drawn.tone} shape={drawn.shape} ground="card" size={36} /> : <AvatarPlaceholder size={36} label="还没派人" />}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="font-semibold leading-(--leading-tight) text-foreground [overflow-wrap:anywhere]" data-who-name="">{name}</p>
+        <p className="font-semibold leading-(--leading-tight) text-foreground [overflow-wrap:anywhere]" data-who-name="">{olderAssignment && "上一版派给"}{name}</p>
         <p className="text-label text-foreground" data-who-status="">{said}</p>
         {note && <p className="text-caption text-muted-foreground" data-who-note="">{note}</p>}
         {!key && !closed && <p className="text-caption text-muted-foreground" data-who-note="">这项归<RoleName projectId={projectId} roleId={task.owner} />负责{task.state === "todo" ? "；任务开始后才能派给具体的智能体" : ""}。</p>}
@@ -115,7 +116,7 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
       {assignmentState === "ready" && live && <Button asChild size="compact" variant="primary"><a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))}>进入对话</a></Button>}
       {task.state === "in_progress" && !binding && <Button size="compact" disabled={assignmentState !== "ready"} title={assignmentState === "ready" ? undefined : "先读到现在派给了谁，才能换人"}
         onClick={() => setBinding(true)}>{live ? "换人做" : "派人做"}</Button>}
-      {task.state === "in_progress" && <a href={runtimeHref} className="text-label text-primary hover:underline">{live?.state === "assigned" ? "确认接手" : "接手记录"}</a>}
+      {task.state === "in_progress" && <a href={runtimeHref} className="text-label text-primary hover:underline">{olderAssignment ? "上一版派单" : live?.state === "assigned" ? "确认接手" : "接手记录"}</a>}
     </div>}
     {task.state === "in_progress" && binding && assignmentState === "ready" && <BindAgentForm context={context} task={task} currentVersion={assignment?.version ?? 0}
       currentKey={live ? key : null} onDone={() => setBinding(false)} />}

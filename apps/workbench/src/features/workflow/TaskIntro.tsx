@@ -5,9 +5,11 @@ import type { CSSProperties, ReactNode } from "react";
 import { acceptanceConditions, type TaskDetail, type TaskReaderState } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { cn, toneColor } from "@evoloop/ui";
+import { waitingForReassignment } from "../../shared/taskGroups";
 import { pageSubheading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
 import { RoleName, SessionName } from "../../shared/ui/RecordName";
 import { BriefText, TaskActor } from "./TaskActor";
+import { ReassignmentParty } from "./TaskCurrentResponsibility";
 import { TaskConditionList } from "./TaskConditionList";
 import { TaskSource, observationHref, whyParagraph } from "./TaskBrief";
 import { useRevisions } from "./TaskHistoryTab";
@@ -52,6 +54,7 @@ export function TaskRelay({ projectId, detail, leader, actorId, reader }: {
     : [...(detail.deliveries ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const use = delivery && [...(detail.observations ?? [])].filter(item => item.deliveryId === delivery.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const holder = leader?.assignment;
+  const reassignment = leader && waitingForReassignment(leader) ? leader : null;
   const phase = leader?.phase ?? null;
   const current = relayCurrent({ state: task.state, phase, reader: reader?.kind === "followed" ? "followed" : reader?.kind === "acceptance" ? "acceptance" : reader ? "other" : null });
   const marks = relayMarks(current, task.state);
@@ -60,9 +63,9 @@ export function TaskRelay({ projectId, detail, leader, actorId, reader }: {
   const acceptor = use?.observer || detail.proposal?.consumer || leader?.delivery?.consumer;
   const who: ReactNode[] = [
     first ? <TaskActor projectId={projectId} actor={first.actorId} me={actorId} /> : reading(history.isPending, history.isError),
-    dispatch ? <TaskActor projectId={projectId} actor={dispatch.actorId} me={actorId} /> : phase === "unassigned" ? "还没人安排" : reading(assignments.isPending, assignments.isError),
+    reassignment ? <ReassignmentParty projectId={projectId} leader={reassignment} /> : dispatch ? <TaskActor projectId={projectId} actor={dispatch.actorId} me={actorId} /> : phase === "unassigned" ? "还没人安排" : reading(assignments.isPending, assignments.isError),
     // The agent holding it names the executor best; a delivery's signer only when no one holds it now.
-    holder && holder.state !== "released" ? <SessionName projectId={projectId} sessionKey={`${holder.targetKind}:${holder.targetId}`} />
+    reassignment ? "这一版还没派" : holder && holder.state !== "released" ? <SessionName projectId={projectId} sessionKey={`${holder.targetKind}:${holder.targetId}`} />
       : delivery?.submittedByActorId ? <TaskActor projectId={projectId} actor={delivery.submittedByActorId} me={actorId} fallback="提交者" /> : "还没有人承接",
     acceptor ? <TaskActor projectId={projectId} actor={acceptor} me={actorId} fallback="指定验收者" /> : "没有指定验收者",
     reader?.kind === "followed" ? <RoleName projectId={projectId} roleId={reader.nextTask.owner} /> : "按正文的安排",
@@ -71,6 +74,7 @@ export function TaskRelay({ projectId, detail, leader, actorId, reader }: {
   const what = (index: number): ReactNode => {
     const step = relaySteps[index]!, mark = marks[index]!;
     if (mark === "cancelled") return "任务取消后不再进行";
+    if (mark === "now" && reassignment && step === "安排") return "重新安排人接手";
     if (mark === "now") return reader?.kind === "followed" ? <>跟进<BriefText projectId={projectId} text={prose(reader.nextTask.title)} /></> : relayNowWhat(step, phase);
     switch (step) {
       case "提出": return "登记了这项任务";

@@ -64,6 +64,7 @@ export function whoReason(facts: WhoFacts): WhoReason {
   if (runState === "requested") return { kind: "starting" };
   if (phase === "awaiting_acceptance" || phase === "awaiting_close" || phase === "awaiting_release") return { kind: "handed-over", phase };
   if (phase === "awaiting_prerequisite") return { kind: "prerequisite" };
+  if (phase === "unassigned" && !assignment.current) return { kind: "old-revision" };
   if (facts.hold) return { kind: "held", provider: facts.hold.provider, category: facts.hold.category, at: facts.hold.openedAt, quotaResetAt: facts.hold.quotaResetAt };
   if (agent?.busy && agent.currentTask && agent.currentTask.id !== facts.taskId) return { kind: "other-task", title: agent.currentTask.title };
   if (!assignment.current) return { kind: "old-revision" };

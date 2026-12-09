@@ -14,7 +14,7 @@ import { api, errorText } from "../../shared/api";
 import { leaderProjectionMatchesTask } from "../../shared/leaderWorkLoad";
 import { scheduleRevisions } from "../../shared/scheduleSource";
 import { useProjectQuery } from "../../shared/query";
-import { completedInLastDay, groupList, laterWait, listGroupLabels, listGroupTones, plannedStart, returnedObservations, type ListGroup } from "../../shared/taskGroups";
+import { completedInLastDay, groupList, laterWait, listGroupLabels, listGroupTones, plannedStart, returnedObservations, waitingForReassignment, type ListGroup } from "../../shared/taskGroups";
 import { originKind, useHumanCheck, type HumanCheck } from "../../shared/taskSource";
 import { dayKeyOf, shortWhen } from "../../shared/dayTime";
 import { returnReason } from "../../shared/readerText";
@@ -340,7 +340,7 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
   const fact = facts?.get(task.id);
   const status = statuses[task.id];
   const title = group === "cognition" && status ? cognitionSummary(status).title : plainNames(task.title);
-  const key = item ? assignmentSessionKey(item) : null;
+  const key = item && !waitingForReassignment(item) ? assignmentSessionKey(item) : null;
   const agent = key ? agents[key] : undefined;
   const change = latestChangePresentation(item, now);
   const waited = item?.timing?.current.elapsedMs;

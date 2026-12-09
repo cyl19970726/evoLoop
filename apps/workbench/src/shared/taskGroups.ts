@@ -3,22 +3,29 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Tone } from "@evoloop/ui";
 import { dayKeyOf, onLaterDay } from "./dayTime";
 
-export type AdvanceGroup = "rework" | "running" | "acceptance" | "assignment" | "unassigned" | "other";
+export type AdvanceGroup = "rework" | "running" | "acceptance" | "assignment" | "reassignment" | "unassigned" | "other";
 const advanceGroupLabels: Readonly<Record<AdvanceGroup, string>> = {
-  rework: "被打回，等重交", running: "正在做", acceptance: "交了，等验收", assignment: "派了，等接手", unassigned: "还没人接", other: "今天该动的其他任务",
+  rework: "被打回，等重交", running: "正在做", acceptance: "交了，等验收", assignment: "派了，等接手", reassignment: "改过了，这一版还没派", unassigned: "还没人接", other: "今天该动的其他任务",
 };
-const advanceOrder: readonly AdvanceGroup[] = ["rework", "running", "acceptance", "assignment", "unassigned", "other"];
+const advanceOrder: readonly AdvanceGroup[] = ["rework", "running", "acceptance", "assignment", "reassignment", "unassigned", "other"];
 
 /** The colour of each group's heading, its stretch of a bar and its waiting meters. 还没人接 and the rest stay grey. */
 const advanceGroupTones: Readonly<Record<AdvanceGroup, Tone>> = {
-  rework: "waiting", running: "running", acceptance: "sky", assignment: "violet", unassigned: "idle", other: "idle",
+  rework: "waiting", running: "running", acceptance: "sky", assignment: "violet", reassignment: "waiting", unassigned: "idle", other: "idle",
 };
+
+/** The current work projection is waiting for an assignment and records one for an earlier version. */
+export function waitingForReassignment({ phase, assignment, currentRevisionId }: LeaderWorkTask): boolean {
+  return phase === "unassigned" && !!assignment?.taskRevisionId &&
+    assignment.state !== "released" && assignment.taskRevisionId !== currentRevisionId;
+}
 
 /** Whose hands today's Task is in, as the reader would group them. */
 export function advanceGroup(item: LeaderWorkTask): AdvanceGroup {
   if (item.phase === "rework") return "rework";
   if (item.phase === "running" || item.phase === "awaiting_delivery") return "running";
   if (item.phase === "awaiting_acceptance") return "acceptance";
+  if (waitingForReassignment(item)) return "reassignment";
   if (item.phase === "awaiting_assignment" || item.phase === "unassigned" && item.sessionLine) return "assignment";
   return item.phase === "unassigned" ? "unassigned" : "other";
 }
