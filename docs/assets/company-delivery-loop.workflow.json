@@ -10,7 +10,7 @@
   "lanes": [
     {
       "id": "intent",
-      "label": "需求输入 · 人的方向与业务问题"
+      "label": "需求输入 · 人的方向、业务问题与每天的发现"
     },
     {
       "id": "lead",
@@ -115,6 +115,30 @@
       "type": "backend",
       "label": "分工智能体",
       "sublabel": "读对账，检查编制和技能"
+    },
+    {
+      "id": "found",
+      "lane": "intent",
+      "col": 3,
+      "type": "database",
+      "label": "会话当天的发现",
+      "sublabel": "做事时记一条，带出处"
+    },
+    {
+      "id": "mine",
+      "lane": "intent",
+      "col": 4,
+      "type": "backend",
+      "label": "User Session 挖掘需求",
+      "sublabel": "用一遍，筛成三类，写建议"
+    },
+    {
+      "id": "pick",
+      "lane": "intent",
+      "col": 5,
+      "type": "external",
+      "label": "使用者选定",
+      "sublabel": "日报里勾选或划掉"
     }
   ],
   "edges": [
@@ -201,6 +225,34 @@
       "to": "staffing",
       "role": "branch",
       "label": "排程事实"
+    },
+    {
+      "id": "r0",
+      "from": "work",
+      "to": "found",
+      "label": "做事时发现",
+      "role": "branch"
+    },
+    {
+      "id": "r1",
+      "from": "found",
+      "to": "mine",
+      "label": "每天收一次",
+      "role": "branch"
+    },
+    {
+      "id": "r2",
+      "from": "mine",
+      "to": "pick",
+      "label": "新功能和改方向的",
+      "role": "branch"
+    },
+    {
+      "id": "r3",
+      "from": "pick",
+      "to": "pool",
+      "label": "认可的登记",
+      "role": "return"
     }
   ],
   "mainPath": [
@@ -218,12 +270,20 @@
   "cards": [
     {
       "dot": "cyan",
-      "title": "三种系统职责各有重心",
+      "title": "四种系统职责各有重心",
       "items": [
-        "Leader管任务推进；Evocation看工作方式并推动自我提升；Human Requirement按需与你聊方向和需求。",
-        "User Session是独立体验／评价职责，与Evocation配合；不额外设第四个统筹中心。",
-        "逻辑分工已在本轮明确，实际常驻会话与自动化尚待配置和验证。",
-        "分工按自己的日程读排程事实，检查同职责容量与技能配置。"
+        "Leader 管任务推进；Evocation 看工作方式并推动自我提升；分工调人手和技能；Human Requirement 按需与你聊方向和需求。",
+        "User Session 归入系统层（使用者 2026-12-08 定）：独立体验，并每天把各会话的发现筛成需求候选。",
+        "逻辑分工已明确，实际常驻会话与自动化尚待配置和验证。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "每天的发现筛成三类（提议，未实现）",
+      "items": [
+        "已认可范围内的缺陷：直接登记，不问使用者。",
+        "新功能、人性化改进或改方向的事：每天至多三条进日报，附建议，由使用者定。",
+        "重复或证据不够的：并到已有任务或留理由放下。Leader 只排已登记的工作，不决定做不做。"
       ]
     },
     {

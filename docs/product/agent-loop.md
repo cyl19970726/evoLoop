@@ -1,6 +1,6 @@
 # Agent loop：从认识到下一步
 
-2026-10-29 · 本页说明[双循环卫星图](definition.md#两张产品卫星图经营交付与组织改进)所需的判断、分工、任务与知识能力；它不是第三条完整旅程。部分机制已有本机实现，当前证据见[阶段路线](../roadmap.md#当前基线)，生产运行和持续效果未验。四部分在 J1—J6 各做什么见下表，系统责任见[架构图](../architecture/overview.md#2-四部分如何组成系统)，主数据边界见[项目数据](../architecture/project-data.md)。
+2026-10-29 · 本页说明[双循环卫星图](definition.md#四张产品卫星图)所需的判断、分工、任务与知识能力；它不是第三条完整旅程。部分机制已有本机实现，当前证据见[阶段路线](../roadmap.md#当前基线)，生产运行和持续效果未验。四部分在 J1—J6 各做什么见下表，系统责任见[架构图](../architecture/overview.md#2-四部分如何组成系统)，主数据边界见[项目数据](../architecture/project-data.md)。
 
 Leader、Evocation、按需的 Human Requirement、业务 Session 与 User Session 的跨模块过程见[完整功能场景](functional-scenarios.md)。自动唤醒、提交检查及收束仍按各自实现边界核对。
 
