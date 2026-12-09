@@ -63,7 +63,11 @@ export function todayActor(account: string | null | undefined): string | null {
 
 /** The first sentence of a recorded text (a registration's evidence, a reason), read by todayText: the one rule every page uses. */
 export function firstReportSentence(text: string | null | undefined): string {
-  return todayText(text).split(/(?<=[。！？])\s*|(?<=[.!?])\s+/u, 1)[0] ?? "";
+  return firstVisibleSentence(todayText(text));
+}
+
+export function firstVisibleSentence(text: string): string {
+  return text.split(/(?<=[。！？])\s*|(?<=[.!?])\s+/u, 1)[0] ?? "";
 }
 
 /**
