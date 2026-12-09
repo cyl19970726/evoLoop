@@ -1,6 +1,7 @@
 import type { AppliedResult, Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { SessionLineCommand, SessionLineEntry } from "@evoloop/contracts/session-line";
+import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { assertTaskDispatchAvailable } from "../task-dispatch-guard.js";
 
 type Effect = { kind: string; entityId: string; version: number };
@@ -16,7 +17,8 @@ const ok = (command: SessionLineCommand, entityId: string, version: number): App
  * pump's steps. Starting the Task, assigning it and reserving the Run are ordinary commands guarded by QUEUED_IN_SESSION_LINE.
  */
 export async function applySessionLine(tx: Transaction, principal: Principal, command: SessionLineCommand, now: string,
-  nextId: () => string, businessActorForSession?: (projectId: string, sessionId: string) => Promise<string | null>):
+  nextId: () => string, businessActorForSession?: (projectId: string, sessionId: string) => Promise<string | null>,
+  timingAuthority?: (projectId: string, actorId: string, roleId: string, scopeId: string) => Promise<boolean>):
   Promise<{ result: AppliedResult; effects: Effect[] }> {
   const lines = tx.sessionLines ?? fail("CAPABILITY_UNAVAILABLE", "Session line storage is unavailable");
   const actorId = principal.actorId;
@@ -56,6 +58,12 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
     const businessActorId = await businessActorForSession?.(command.projectId, session.id) ?? null;
     if (businessActorId === (line?.controllerActorId ?? actorId))
       fail("SELF_SESSION_LINE_FORBIDDEN", `不能把 Task 排进控制者自己的 Session 队伍（${session.id}）；自己的 Task 直接执行，不经队伍`);
+    if (command.source === "task_timing") {
+      const root = await tx.taskTiming?.claimDispatch?.(task.id, session.id, actorId, now);
+      if (!root || command.scheduleId) fail("TIMING_DISPATCH_CHANGED", "Daily Task or its registered Session is no longer pending");
+      if (!await timingAuthority?.(command.projectId, actorId, task.owner, taskTimingScopeId(root)))
+        fail("TIMING_AUTHORITY_REQUIRED", "No current scheduling grant covers this daily Task");
+    }
     if (line) await touch(session.id);
     else
       await lines.insertSessionLine({ projectId: command.projectId, sessionId: session.id, controllerActorId: actorId, version: 1, createdAt: now, updatedAt: now });

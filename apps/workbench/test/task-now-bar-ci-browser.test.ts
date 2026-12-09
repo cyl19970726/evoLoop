@@ -161,7 +161,7 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
     // The line is already registered while the formal assignment and its timing still say unassigned.
     await page.route(`**/work-management/tasks/${nowTasks.d.id}`, async route => {
       const response = await route.fetch();
-      await route.fulfill({ response, json: { ...await response.json(), sessionLine: { sessionId: agents.dev.sessionId, state: "queued" } } });
+      await route.fulfill({ response, json: { ...await response.json(), sessionLine: { sessionId: agents.dev.sessionId, state: "queued", position: 2 } } });
     });
     for (const key of ["a", "b", "c", "d"]) {
       await page.goto(`${fixture.base}/p/${projectId}/tasks/${nowTasks[key].id}`);
@@ -169,7 +169,7 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
       await page.getByRole("heading", { level: 1, name: nowTasks[key].title }).waitFor();
       if (key === "d") {
         const brief = page.locator("[data-task-brief]");
-        await brief.getByText(/已排队，等前端实现按顺序接手，已等 20\s*分钟/).waitFor();
+        await brief.getByText(/定时到点，排在前端实现队伍第 2 位，已等 20\s*分钟/).waitFor();
         assert.doesNotMatch(await brief.innerText(), /安排人接手|还没人接/);
       }
       // The first screen at 1440 (the canvas drawing of 任务): the breadcrumb, 现在卡在谁手里, 谁交给谁 and the start of the three rows.
