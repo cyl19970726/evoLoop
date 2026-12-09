@@ -117,6 +117,6 @@
 
 ## 相关
 
-- 产品：[定时工作怎样参与闭环](../../product/daily-loop.md#定时工作怎样参与闭环)
+- 产品：[定时工作怎样参与闭环](../../product/core-scenarios.md#定时工作怎样参与闭环)
 - 合同：[ScheduleStore 与触发实例](../../architecture/contracts.md#7-schedulestore-与触发实例)、[可选的受管目标](../../architecture/contracts.md#可选的受管目标)
 - 运行时：[任务、职责与定时触发](../../architecture/codex-integration.md#任务职责与定时触发)

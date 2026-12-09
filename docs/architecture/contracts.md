@@ -174,7 +174,7 @@
 
 | 状态域 | 判断依据与边界 |
 | --- | --- |
-| Task 业务状态 | 按所接受目标和验收推进；采用[产品状态图](../product/agent-loop.md)的 todo/in_progress/done/cancelled；等待、检查及受阻在原任务中说明原因和下一步，旧八态只作历史。 |
+| Task 业务状态 | 按所接受目标和验收推进；采用[产品状态图](../product/definition.md#两个维度四个组成部分)的 todo/in_progress/done/cancelled；等待、检查及受阻在原任务中说明原因和下一步，旧八态只作历史。 |
 | Document 采纳与 Review 决定 | 候选修订、决定和已采纳指针分别记录；草稿保存不等于采纳，审阅结案不等于正文已发布。 |
 | Run | 运行时实际承接、等待、停止和终态；Turn 结束不代替任务验收。 |
 | 操作结果 | 对应动作及效果范围的 applied/rejected/pending/unknown；不与 Run 终态或 Task 状态合用一列。 |
@@ -355,7 +355,7 @@ HostLink 独立记录 Role、owned Session 或外部 Codex Desktop 引用及历�
 
 **同职责容量（DEC-038、DEC-059）。** 试行中的分工智能体在授权内决定同一 Role 增减 Session。未设置分工智能体的项目由 Leader 的每日评估承担。Leader 读取未完成、未分派、阻塞、待验收和待发布的工作，结合依赖、Session 能力、占用、健康与预算，提供可并行范围、合适的最大并行度及在途事实。分工用这些事实判断是否增减，一次一个。上次增加的实例有被接受的交付、变动有成效证据后，再考虑下一次。增加实例时划清工作树、文件与整合责任，负担下降或任务结束时评估复用、释放或退役。退役由 Leader 核业务责任，引擎核运行状态，见[验收接力与临时 Session 退役](#验收接力与临时-session-退役)。
 
-Evocation 对照任务负荷、结果、User Session 亲用和 Wiki 缺口，提出方法与工具的改进，回看分工对编制和技能配置的决定。分工带证据提出新增长期职责或撤回职责，交使用者决定（DEC-001/003、DEC-059）。提案进入 TaskStore，试行含目标、成本、效果观察和退出条件。任何 Session 都可提供问题和证据。[产品职责](../product/functional-scenarios.md#共同前提谁负责信息在哪里)
+Evocation 对照任务负荷、结果、User Session 亲用和 Wiki 缺口，提出方法与工具的改进，回看分工对编制和技能配置的决定。分工带证据提出新增长期职责或撤回职责，交使用者决定（DEC-001/003、DEC-059）。提案进入 TaskStore，试行含目标、成本、效果观察和退出条件。任何 Session 都可提供问题和证据。[产品职责](../product/division-core-flow.md#共同前提谁负责信息在哪里)
 
 要在后台 runner 已运行时给首次认知固定 trace，`loop.enroll` 可选以 paused 状态登记，再由原有声明命令以 Loop CAS 固定材料，最后通过原有 `loop.state active` 开始。旧 enroll 省略初态仍为 active，历史操作摘要与预算不变；暂停中的 runner 不建立新的 Task/Dispatch/Run。
 
@@ -367,7 +367,7 @@ Evocation 对照任务负荷、结果、User Session 亲用和 Wiki 缺口，提
 
 显式新职责试行许可在 `newRoleAllocation.creation`，缺省无创建权。只有精确模板授权 `allowProposeAndAcceptTrial: true`、限定最多 90 天的 `maxTrialDays` 时，研究者才能随 `division.decide` 提交完整 Role 提案及首 Task 当前 owner；首 Task 须为同 Goal／Stage 下观察版本一致的 todo、无在途或未知执行，固定诊断 Document 原文须由研究者实际有权读回。原 Role 提案与接受规则在同一项目锁和 PostgreSQL 事务内运行，两次正式 Role 操作及 role effect 与一次 binding 名额、策略、分工事件和操作一起提交；失败整体回滚，成功后撤回不返名额。同一操作重试回读，异正文拒绝。研究者的提案署名、控制者按模板接受的署名分别保留；创建许可不代表永久激活、延长期限、增额或扩大运行目录。真正接收、执行、独立使用和成本回看仍分别取证，未知成本保持未知。
 
-每个新 Session 引用当前职责说明或临时任务约定，补充实例目标、输入修订、首项任务、操作范围和交接/退出条件。新 Role 另附缺口证据、替代办法、独立责任与工作流程、试行基线和回看条件；换窗口仅更新实例关联。撤回 Role 时交接未完任务与知识、停止相应触发并核对在途实例，不能仅更改登记状态。流程见[动态多 session](../product/agent-loop.md)。
+每个新 Session 引用当前职责说明或临时任务约定，补充实例目标、输入修订、首项任务、操作范围和交接/退出条件。新 Role 另附缺口证据、替代办法、独立责任与工作流程、试行基线和回看条件；换窗口仅更新实例关联。撤回 Role 时交接未完任务与知识、停止相应触发并核对在途实例，不能仅更改登记状态。流程见[动态多 session](../product/definition.md#两个维度四个组成部分)。
 
 ### 分工检查与加人规则
 
@@ -392,7 +392,7 @@ Evocation 对照任务负荷、结果、User Session 亲用和 Wiki 缺口，提
 
 首期仍用单活协调者串行派发，租约、并发条件和失去独占后的停写行为在 PostgreSQL 上验证；不再把飞书记录字段当独占锁。数据库条件更新能约束内部抢占，却不提供跨 Codex、飞书和 Wiki 的恰好一次副作用。
 
-协调者消费 PostgreSQL 中 TaskStore 当前状态和 RoleRegistry 约定，按已授权规则选责任者，再调用 SessionRuntime；它不作知识真值或产品价值的最终裁决。最小运行记录保留：任务/Role/Session、派发操作 ID、预期动作、请求时间、运行时回执、最近已知状态、检查水位与下一次核对时间。业务 Task、外部同步 Sync、运行 Run 和效果 Review 各有状态，不合并成一个“完成”；各对象显示当前读回的状态、观察时间与下一责任；Run 的终态不能代替任务验收或消费者使用。普通受管执行者的 `ordinary.submit` 先绑定当前 Run、Task 修订和固定结果意图；原 Run 未知或仍在途时不伪造 Delivery，终态封存核对后才生成本轮唯一固定交付。声明消费者对当前交付的 Observation 与有权者的 Task close 各自独立；返工后的旧交付或旧 `used` 不验收新修订。业务操作方法见[Agent CLI](../development/agent-cli.md#普通-run-本人提交与终态封存)，完整用户接力见[功能场景](../product/functional-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)。
+协调者消费 PostgreSQL 中 TaskStore 当前状态和 RoleRegistry 约定，按已授权规则选责任者，再调用 SessionRuntime；它不作知识真值或产品价值的最终裁决。最小运行记录保留：任务/Role/Session、派发操作 ID、预期动作、请求时间、运行时回执、最近已知状态、检查水位与下一次核对时间。业务 Task、外部同步 Sync、运行 Run 和效果 Review 各有状态，不合并成一个“完成”；各对象显示当前读回的状态、观察时间与下一责任；Run 的终态不能代替任务验收或消费者使用。普通受管执行者的 `ordinary.submit` 先绑定当前 Run、Task 修订和固定结果意图；原 Run 未知或仍在途时不伪造 Delivery，终态封存核对后才生成本轮唯一固定交付。声明消费者对当前交付的 Observation 与有权者的 Task close 各自独立；返工后的旧交付或旧 `used` 不验收新修订。业务操作方法见[Agent CLI](../development/agent-cli.md#普通-run-本人提交与终态封存)，完整用户接力见[核心场景](../product/core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)。
 
 `GET /api/projects/:projectId/orchestration/work-status` 为已分页 Task 列表补充最多50项的工作事实，只依赖项目读取权限和已迁移数据库，不依赖自动 Loop、controller 或原生运行时启用。普通启动和受管模式各只注册一次同一读取入口；读取不启动泵、派发或模型。无派发的普通 Task 保持普通工作标签，存储读取失败明确报错，不伪装为没有工作；受管 worker 的读取范围仍由原鉴权限制。
 
@@ -616,7 +616,7 @@ Task 协作通道把 question/answer/progress/blocker/handoff/result 固定到�
 
 日程变更先核对旧修订尚未派发的实例；暂停默认只禁止后续触发，已运行任务按各自合同处理。要停止在途工作需显式产生停止操作并核实际结果。恢复或改时间后重算下一时点；重复事件、时钟回拨和重启不得仅凭触发次数新建工作。创建任务结果未知时先按稳定操作键查 PostgreSQL 事务记录；外部投影不明时再查 connector 绑定并对账，无法排除已有外部副作用就保留 unknown；没有跨系统恰好一次保证。
 
-计划触发和 Codex 桌面产品自动化分别有宿主。首期只有一个自动调度权威，不同时为同一日程注册两套定时器。[定时产品行为](../product/daily-loop.md) · [Codex 映射](codex-integration.md)
+计划触发和 Codex 桌面产品自动化分别有宿主。首期只有一个自动调度权威，不同时为同一日程注册两套定时器。[定时产品行为](../product/core-scenarios.md) · [Codex 映射](codex-integration.md)
 
 ### 普通 Task 的一次与每日复制
 

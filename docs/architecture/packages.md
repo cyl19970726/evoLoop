@@ -1,6 +1,6 @@
 # 包架构：实现边界与运行装配
 
-推荐包架构 v0.6 · 2026-11-09 补记 · **当前源码有 14 个 npm 工作区（11 个 `packages`、3 个 `apps`），包分层已落地；整体首版及外部协作仍未验收。** PostgreSQL 主数据、飞书 connector 方向及首个 Wiki 后端 OpenViking 已由用户选定；独立协议调查见 PR #2。技术选择的依据见[技术选型](technology-selection.md)；本页规定包如何协作。[领域合同](contracts.md)定义状态与失败语义，[日常工作闭环](../product/daily-loop.md)定义产品行为，[架构总览](overview.md)定义权威归属，[Codex 接入](codex-integration.md)说明运行时映射。
+推荐包架构 v0.6 · 2026-11-09 补记 · **当前源码有 14 个 npm 工作区（11 个 `packages`、3 个 `apps`），包分层已落地；整体首版及外部协作仍未验收。** PostgreSQL 主数据、飞书 connector 方向及首个 Wiki 后端 OpenViking 已由用户选定；独立协议调查见 PR #2。技术选择的依据见[技术选型](technology-selection.md)；本页规定包如何协作。[领域合同](contracts.md)定义状态与失败语义，[核心场景](../product/core-scenarios.md)定义产品行为，[架构总览](overview.md)定义权威归属，[Codex 接入](codex-integration.md)说明运行时映射。
 
 本页把[总览](overview.md)的逻辑责任映射到拟议实现。先看核心模块承担什么、它们怎样装配到运行单位，再查源码依赖和完整包表。包是代码边界，进程是部署单位，Role/Session 是职责与承载关系，三者不逐一对应。
 

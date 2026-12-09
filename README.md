@@ -6,7 +6,7 @@
 
 产品沿**认知演进、协作执行**两个维度展开，由四部分共同支撑：**认知循环、动态多 session、任务与状态机、外置 LLM Wiki 与有效性评价**。认知循环产生有依据的下一步，协作机制将它落实，实际使用结果再修订认识。
 
-**人类与 Agent 使用不同入口，接续同一份工作。** 人从工作台观察进展、依据和结果，在既有 Agent 会话中沟通；Agent 按项目业务 skill＋CLI 读取固定依据、执行并核对，人再回看变化。人工直接操作按需保留，权限内工作不要求人逐步确认，也不要求 Agent 点击 GUI。入口与恢复见[日常接力](docs/product/daily-loop.md#人和-agent-怎样在两类入口间接力)及[业务技能与 CLI](docs/development/agent-cli.md)。
+**人类与 Agent 使用不同入口，接续同一份工作。** 人从工作台观察进展、依据和结果，在既有 Agent 会话中沟通；Agent 按项目业务 skill＋CLI 读取固定依据、执行并核对，人再回看变化。人工直接操作按需保留，权限内工作不要求人逐步确认，也不要求 Agent 点击 GUI。入口与恢复见[日常接力](docs/product/core-scenarios.md#人和-agent-怎样在两类入口间接力)及[业务技能与 CLI](docs/development/agent-cli.md)。
 
 当前由一台常驻主机上的实例承接本项目的真实工作：PostgreSQL 保存目标、任务、过程文档、交付、使用观察、职责与日程，协调 API、CLI 和 React 工作台可操作，登记了九个试行 Role，Leader 是系统职责，其余是业务职责；2026-11-26 起各岗位由 GPT 会话承接，11-27 起这台主机进入排空、准备换机，现状见[当前组织](docs/roadmap.md#当前组织)。哪些能力已在新实例上用过、哪些做好了还没用过（例如即时输入、受管压缩、Task 每日复制），以及外置 Wiki 尚未在新实例部署，见[当前基线](docs/roadmap.md#当前基线)；真人整体体验、飞书真实租户与生产级可靠性未验。部署形态见[部署与迁移](docs/architecture/deployment.md)，运行方式见[本机运行](docs/development/local-run.md)。
 
@@ -20,11 +20,11 @@
 | 一个目标怎样成为首次被实际使用的成果 | [完整旅程与对象](docs/product/definition.md#从一个目标走到第一次有效交付) |
 | 现在可以体验什么，这一轮先做多小 | [当前阶段](docs/roadmap.md#当前基线) · [当前阶段的一个小任务](docs/roadmap.md#当前阶段的一个小任务) |
 | 已有具体问题，最少应读哪些章节 | [按眼前任务进入](docs/README.md#按眼前任务进入) |
-| Agent 怎样通过业务 skill＋CLI 取得任务、执行和核对 | [日常接力](docs/product/daily-loop.md#人和-agent-怎样在两类入口间接力) · [业务技能与 CLI](docs/development/agent-cli.md) |
+| Agent 怎样通过业务 skill＋CLI 取得任务、执行和核对 | [日常接力](docs/product/core-scenarios.md#人和-agent-怎样在两类入口间接力) · [业务技能与 CLI](docs/development/agent-cli.md) |
 | 工作台怎样帮助查依据、作决定和看后果 | [项目工作台](docs/product/workbench.md) |
-| 四部分怎样共同推动下一步、何时继续或停止 | [Agent loop](docs/product/agent-loop.md) |
+| 四部分怎样共同推动下一步、何时继续或停止 | [四部分支撑机制](docs/product/definition.md#两个维度四个组成部分) |
 | 认识怎样进入 Wiki、被使用及证明有效 | [Wiki 建设与有效性评价](docs/product/wiki-evaluation.md) |
-| Dogfood、新需求、日常讨论和定时工作如何接续 | [日常工作闭环](docs/product/daily-loop.md) |
+| Dogfood、新需求、日常讨论和定时工作如何接续 | [核心场景](docs/product/core-scenarios.md) |
 | 包怎样分层，怎样集成 Codex | [包架构](docs/architecture/packages.md) · [Codex 接入](docs/architecture/codex-integration.md) |
 | Session 怎样运行与恢复，Codex 与 Claude 有何不同 | [Session 运行时](docs/architecture/session-runtime.md) |
 | 常驻实例怎样部署、发布和迁移 | [部署与迁移](docs/architecture/deployment.md) |

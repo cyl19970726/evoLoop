@@ -14,7 +14,7 @@ Codex App Server 是对话执行边界，不是 evoLoop 任务数据库、知识
 
 已实现的普通受管 Run 以固定 TaskRevision、Basis、收件 actor 和 input hash 形成首包；新协议用带 hash 的 handoff 先核身份与完整验收，再按材料目录读取长正文和所需原件。Session 准备报告当时的 Role 修订与项目 skill 来源；派发 Run 时重新读取当前引用并固定到该 Run 首包，准备本身不派 Task。执行者在有效 Run 内用自己的业务 CLI 身份提交 `ordinary.submit`，保存不可变产物和技术结果意图；终态封存器核原 Run、提交者及原意图后生成对应 Delivery，并记录封存者。Lead 回读 Run、submission、Delivery，声明消费者实际使用并签观察，有权者验收后关闭 Task；队列的 accepted release 才允许受依赖的后项领取。未提交、封存阻断、旧 direct Run 缺固定收件事实或原生结果未知都保留独立缺口和恢复入口。具体命令及例外见[Agent CLI](../development/agent-cli.md#普通-run-本人提交与终态封存)，Task 的验收合同见[任务与过程文档](../product/tasks-and-documents.md#验收留在原任务里)。这条链在本机有限任务中实际使用，不能由代码路径推定所有旧 Run、Desktop 聊天或真人体验均已覆盖。
 
-下面的时序图专门回答：**已接受的 Task 如何进入一个 owned Thread、如何取得固定原件，以及 Run、本人提交、Delivery 和独立使用何时分别成立。** 它是[产品场景 2](../product/functional-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)的运行时下钻，非所有外部宿主的共同保证。飞书仅是拟议 connector，不作为本图的默认起点；其同步方向见[项目数据](project-data.md#5-飞书-connector-的职责)。
+下面的时序图专门回答：**已接受的 Task 如何进入一个 owned Thread、如何取得固定原件，以及 Run、本人提交、Delivery 和独立使用何时分别成立。** 它是[产品场景 2](../product/core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)的运行时下钻，非所有外部宿主的共同保证。飞书仅是拟议 connector，不作为本图的默认起点；其同步方向见[项目数据](project-data.md#5-飞书-connector-的职责)。
 
 ```mermaid
 sequenceDiagram
