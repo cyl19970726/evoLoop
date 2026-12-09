@@ -1,0 +1,4 @@
+interface:
+  display_name: "维护 evoLoop 文档"
+  short_description: "判断内容该进哪一页，按固定步骤新增、合并、改写、移出页面，并完成交付前检查"
+  default_prompt: "使用 $evoloop-docs，先按文档地图定位，再按对应的操作步骤修改 docs/，最后跑完检查并报告改动、矛盾和未核对的部分。"
