@@ -457,6 +457,8 @@ export class AcceptanceRelayService {
         if(prior.observation_id!==observationId||prior.operation_id!==operationId||prior.actor_id!==principal.actorId)
           throw new DomainError("OPERATION_REUSED","Observation link has a different fixed operation");
       }else{
+        if(!hasPermission(principal,projectId,"task"))
+          throw new DomainError("FORBIDDEN","关联使用观察需要当前项目的任务写权限。");
         if(item.version!==expectedVersion||!['pending','linked'].includes(item.state)||
           item.recipient_actor_id!==principal.actorId)
           throw new DomainError("ACCEPTANCE_CHANGED","Current acceptance recipient or version changed",item.version);
