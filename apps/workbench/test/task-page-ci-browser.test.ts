@@ -323,13 +323,14 @@ test("the task page keeps unchanged condition results after closure and folds on
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
   const { projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
-  const { tasks, nowTasks, projection, taskDetail } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const { tasks, nowTasks, projection, taskDetail, docs } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const report = `/p/${projectId}/documents/${docs.report.id}?revision=${docs.report.rev}`;
   const results = [
     { number: 1, condition: "打开工作台。", result: "passed" },
     { number: 2, condition: "核对任务列表。", result: "passed" },
-    { number: 3, condition: "读完交付物。", result: "failed", reason: "交付正文无法读回。" },
+    { number: 3, condition: "读完交付物。", result: "failed", reason: `交付正文无法读回。详见[固定报告](http://127.0.0.1:4318${report})。` },
     { number: 4, condition: "核对手机布局。", result: "notChecked" },
   ];
   for (const width of [1440, 390]) {
@@ -400,6 +401,12 @@ test("the task page keeps unchanged condition results after closure and folds on
         assert.equal(await old.count(), 1);
         assert.equal(await old.getAttribute("value"), "3");
         assert.match(await old.innerText(), /读完交付物。[\s\S]*没过[\s\S]*交付正文无法读回/);
+        const link = old.getByRole("link", { name: "固定报告" });
+        assert.equal(await link.getAttribute("href"), report);
+        const initialDocument = await page.evaluate(() => performance.timeOrigin);
+        await link.click();
+        await page.waitForURL(fixture.base + report);
+        assert.equal(await page.evaluate(() => performance.timeOrigin), initialDocument);
       } else {
         assert.equal(await history.count(), 0);
         if (view === "legacy") {
@@ -408,7 +415,11 @@ test("the task page keeps unchanged condition results after closure and folds on
         } else {
           if (closed) await page.locator('[data-task-brief="closed"]').waitFor();
           assert.deepEqual(marks, recorded.map(item => item.result));
-          if (view !== "long") assert.match(await current.nth(2).innerText(), /交付正文无法读回/);
+          if (view !== "long") {
+            const failed = current.nth(2);
+            assert.match(await failed.innerText(), /交付正文无法读回/);
+            assert.equal(await failed.getByRole("link", { name: "固定报告" }).getAttribute("href"), report);
+          }
         }
       }
       await page.close();

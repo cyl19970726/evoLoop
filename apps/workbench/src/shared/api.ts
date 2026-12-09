@@ -1,3 +1,5 @@
+import { ownWorkbenchAddress } from "./appPath";
+export { ownWorkbenchAddress } from "./appPath";
 import type {
   Command, CommandResult, Document, DocumentDetail, DocumentListKind, DocumentRevision, DocumentRevisionPage, DocumentStatusFilter,
   Impact, Operation, Page, Principal, Project, Task, TaskDetail, TaskRevision, BasisSet, DocumentTaskReference, Goal, GoalRevision, Stage, StageRevision, StageReview,
@@ -284,14 +286,6 @@ export function api(token = "", timeoutMs = 15000) {
     operation: async (p: string, id: string) => checkedOperation(await call<unknown>(`${projectPath(p)}/operations/${key(id)}`), id),
     command: async (command: Command) => checkedCommandResult(await call<unknown>("/api/commands", { method: "POST", body: JSON.stringify(command) }), command.operationId),
   };
-}
-
-/**
- * A link to the workbench itself: this machine's own loopback (a pilot named another local port), or the address the page was opened at now (#219: behind the Hub the
- * workbench has the Hub's address, and a delivery's deep link names it). Compared as a whole origin, so a look-alike host is not the page's own address.
- */
-export function ownWorkbenchAddress(url: URL, currentOrigin: string | undefined = typeof window === "undefined" ? undefined : window.location.origin): boolean {
-  return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || (!!currentOrigin && url.origin === currentOrigin);
 }
 
 /** Only navigate to this project's known routes or ordinary web URLs. */

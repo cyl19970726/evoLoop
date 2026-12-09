@@ -17,7 +17,7 @@ export function fixedWikiHref(value: string, projectId?: string): string | null 
   return knowledgeId && revision && uuid.test(knowledgeId) && uuid.test(revision) &&
     route === `/p/${projectId}/knowledge?knowledgeId=${knowledgeId}&knowledgeRevision=${revision}` ? route : null;
 }
-function markdownFor(projectId?: string, linkify = false) {
+export function markdownFor(projectId?: string, linkify = false) {
   const markdown = new MarkdownIt({ html: false, linkify, breaks: false });
   // Only a complete http(s) address becomes a link: no bare domain, address or e-mail is guessed into one.
   if (linkify) markdown.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });

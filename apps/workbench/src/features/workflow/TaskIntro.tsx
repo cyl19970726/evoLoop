@@ -8,6 +8,7 @@ import { cn, toneColor } from "@evoloop/ui";
 import { waitingForReassignment } from "../../shared/taskGroups";
 import { pageSubheading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
 import { RoleName, SessionName } from "../../shared/ui/RecordName";
+import { TaskProse } from "./TaskProse";
 import { BriefText, TaskActor } from "./TaskActor";
 import { ReassignmentParty } from "./TaskCurrentResponsibility";
 import { TaskConditionList } from "./TaskConditionList";
@@ -135,7 +136,7 @@ function Conditions({ projectId, detail, resultsFirst = false }: { projectId: st
   const verdict = !delivery ? "还没有交付，也还没有验收。"
     : !use ? closed ? `第 ${count} 次交付没有验收记录。` : `第 ${count} 次交付在等验收。`
       : use.result === "used" ? <>上次验收通过（<TaskActor projectId={projectId} actor={use.observer} fallback="验收者" /> {shortTime(use.createdAt)}）。</>
-        : <>上次验收没通过{reason ? <>：<BriefText projectId={projectId} text={reason} /></> : ""}。</>;
+        : <>上次验收没通过{reason ? <>：<TaskProse projectId={projectId} text={use.reason || use.evidence} sentence /></> : ""}。</>;
   const conditions = items.length > 0 && <TaskConditionList projectId={projectId} identity={`task-acceptance-${detail.revision.id}`}
     conditions={items} results={current} actors={actors} statusFirst={resultsFirst} />;
   return <div className="flex min-w-0 flex-col gap-2" data-task-acceptance="">
@@ -165,7 +166,7 @@ export function TaskReasons({ projectId, detail, leader, actorId, includeAccepta
   projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; actorId: string; includeAcceptance: boolean;
 }) {
   return <section aria-label={includeAcceptance ? "为什么做、怎么来的、怎样算做成" : "为什么做、怎么来的"} data-task-intro="" className={cn(pagePanel, "px-5 py-1.5 compact:px-5")}>
-    <Row title="为什么做" data-task-why=""><p className="m-0 whitespace-pre-line [overflow-wrap:anywhere]"><BriefText projectId={projectId} text={whyParagraph(detail.task.content)} /></p></Row>
+    <Row title="为什么做" data-task-why=""><p className="m-0 whitespace-pre-line [overflow-wrap:anywhere]"><TaskProse projectId={projectId} text={whyParagraph(detail.task.content)} /></p></Row>
     <Row title="怎么来的" data-task-origin=""><p className="m-0 [overflow-wrap:anywhere]"><TaskSource projectId={projectId} detail={detail} me={actorId} rework={leader?.phase === "rework"} /></p></Row>
     {includeAcceptance && <Row title="怎样算做成"><Conditions projectId={projectId} detail={detail} /></Row>}
   </section>;

@@ -14,7 +14,8 @@ import { OriginChip } from "../../shared/ui/OriginChip";
 import { pageLink } from "../../shared/ui/pageBlocks";
 import { date, href } from "../../shared/ui/shared";
 import { scheduleRevisions, scheduleRuleLabel, timingHref } from "../../shared/scheduleSource";
-import { BriefText, TaskActor } from "./TaskActor";
+import { TaskProse } from "./TaskProse";
+import { TaskActor } from "./TaskActor";
 import { useTaskWho, stillReason } from "./TaskAgentBlock";
 import { closedTaskLine, TaskCurrentResponsibility } from "./TaskCurrentResponsibility";
 import { useRevisions } from "./TaskHistoryTab";
@@ -37,7 +38,7 @@ export function whyParagraph(content: string) {
   // A paragraph that starts from the person the work is for (使用者…, 你…) says why before one that records a decision or a sample.
   const why = paragraphs.find(item => /^(?:\*\*)?为什么做/.test(item)) ?? paragraphs.find(item => /^(?:使用者|你)/u.test(item))
     ?? paragraphs.find(item => !titleLine(item)) ?? paragraphs[0];
-  return why?.replace(/^(?:\*\*)?为什么做[。:：]?\s*(?:\*\*)?\s*/, "").replace(/\*\*|__/g, "") || "正文没有写明缘由";
+  return why?.replace(/^(?:\*\*)?为什么做[。:：]?\s*(?:\*\*)?\s*/, "") || "正文没有写明缘由";
 }
 
 /** An acceptance report the use names (a fixed document revision of this project), else null. */
@@ -81,7 +82,7 @@ export function TaskSource({ projectId, detail, me, rework }: { projectId: strin
     {timing.data.previousTaskId && <> · <a className={link} href={taskSectionHref(projectId, timing.data.previousTaskId)}>系列的上一份</a></>}</>;
   const evidence = firstSentence(detail.proposal?.evidence);
   return <>{chips}{returned && <>本轮来自<a className={link} href={observationHref(projectId, taskId, returned).href}>{shortTime(returned.createdAt)} 的验收退回</a>。原登记依据：</>}
-    {origin.isError || timing.isError ? "定时来源暂不可读。" : ""}<BriefText projectId={projectId} text={evidence ? evidence + "。" : "登记时没有写来源。"} />
+    {origin.isError || timing.isError ? "定时来源暂不可读。" : ""}{evidence ? <><TaskProse projectId={projectId} text={detail.proposal!.evidence} sentence />。</> : "登记时没有写来源。"}
     {" "}<span className="text-muted-foreground">（{author ? <><TaskActor projectId={projectId} actor={author} me={me} fallback="登记成员（名称未登记）" />登记</> : history.isPending ? "正在读取登记者…" : "登记者未读到"}）</span></>;
 }
 
@@ -106,7 +107,7 @@ function LastStep({ projectId, detail, me, phase }: { projectId: string; detail:
     const reason = firstSentence(use.reason || use.evidence);
     return <p className="m-0 text-label text-foreground [overflow-wrap:anywhere]" data-task-last-step="observation">
       上一步：{who} {when} {use.result === "used" ? "验收通过" : use.result === "failed" ? "验收没通过" : "看过，没有采用"}。
-      {use.result !== "used" && reason && <>原因：<BriefText projectId={projectId} text={reason} />。</>}
+      {use.result !== "used" && reason && <>原因：<TaskProse projectId={projectId} text={use.reason || use.evidence} sentence />。</>}
       <a className="tone-ink font-medium hover:underline" href={read.href}>{read.words}</a></p>;
   }
   return <p className="m-0 text-label text-foreground [overflow-wrap:anywhere]" data-task-last-step={last.key.split(":")[0]}>
@@ -136,7 +137,7 @@ export function TaskBrief({ projectId, detail, leader, state, reader, me, extra 
       <p className="m-0 text-heading font-semibold leading-(--leading-tight)">{closedTaskLine(detail.task.state as "done" | "cancelled", leader?.timing)}</p>
       {closure ? <p className="m-0 text-label text-text-secondary" data-task-closure="">
         <TaskActor projectId={projectId} actor={closure.actorId} me={me} />{shortTime(closure.createdAt)} 关闭：{closure.deliveryId ? "记录验收已满足" : "凭决定关闭，没有交付"}
-        {firstSentence(closure.reason) && <>。结论：<BriefText projectId={projectId} text={firstSentence(closure.reason)} /></>}。</p>
+        {firstSentence(closure.reason) && <>。结论：<TaskProse projectId={projectId} text={closure.reason} sentence /></>}。</p>
         : detail.task.state === "cancelled" ? <p className="m-0 text-label text-text-secondary">任务取消于 {shortTime(detail.revision.createdAt)}。原因见“任务正文全文、停止条件和排查信息”里的历史。</p>
           : <p className="m-0 text-label text-text-secondary">没有读到关闭记录。</p>}
       {extra}
