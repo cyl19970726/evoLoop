@@ -37,7 +37,7 @@ flowchart TD
     E --> R[完整报告：独立QA后经CLI入库]
 ```
 
-图是复盘的观察与改进路径，不证明当前每条接力已运行。完整产品依据见[双循环定义](../../../docs/product/definition.md#四张产品卫星图)、[组织改进总图](../../../docs/assets/company-evocation-loop.html)和[跨Session场景](../../../docs/product/functional-scenarios.md)。改进结论应对照这些依据及实际运行，不能把目标图原样当现状图。
+图是复盘的观察与改进路径，不证明当前每条接力已运行。完整产品依据见[双循环定义](../../../docs/product/definition.md#四张产品卫星图)、[组织改进总图](../../../docs/assets/company-evocation-loop.html)和[跨Session场景](../../../docs/product/core-scenarios.md)。改进结论应对照这些依据及实际运行，不能把目标图原样当现状图。
 
 系统Session是需求、Leader和Evo；执行与验收属于业务Session。Leader负责跨任务取舍、资源冲突和持续编排；Evo负责诊断与改进，需求Session负责需求沟通。User是独立体验职责，可按Task承担指定消费者验收。当前引擎连接Leader与业务Session；需求/Evo在外部用既有Skill＋CLI共享Task/Document，不为复盘另建排程或引擎。
 

@@ -2,7 +2,7 @@
 
 2026-10-30 迁移说明：页面和前端实现细则已归入独立前端目录；下面的旧试用说明和证据保留其原有范围。
 
-2026-10-24 · **产品目标与本机试用并存，前端已重组并完成有限浏览器与独立 Agent QA，真人使用反馈待收集。** 本页定义人如何阅读、判断和反馈，以及 Agent 怎样在同一事实与权限边界下接续工作；它不是已上线界面或前端技术选型。依据[产品定义](definition.md)的两维度、四部分、[日常工作闭环](daily-loop.md)与[项目数据边界](../architecture/project-data.md)。页面可由分阶段的界面与既有协作入口共同承载，页面、交互和实现统一从[前端文档](../frontend/README.md)进入；具体前端架构见[前端边界](../frontend/architecture.md)，知识浏览边界见[Wiki 工作区](../architecture/wiki-workspace.md)。[可点击工作台原型](../assets/workbench-prototype.html)仅含示例数据，未连接 evoLoop、Codex、飞书或 Wiki 服务，不能作为运行证据。
+2026-10-24 · **产品目标与本机试用并存，前端已重组并完成有限浏览器与独立 Agent QA，真人使用反馈待收集。** 本页定义人如何阅读、判断和反馈，以及 Agent 怎样在同一事实与权限边界下接续工作；它不是已上线界面或前端技术选型。依据[产品定义](definition.md)的两维度、四部分、[核心场景](core-scenarios.md)与[项目数据边界](../architecture/project-data.md)。页面可由分阶段的界面与既有协作入口共同承载，页面、交互和实现统一从[前端文档](../frontend/README.md)进入；具体前端架构见[前端边界](../frontend/architecture.md)，知识浏览边界见[Wiki 工作区](../architecture/wiki-workspace.md)。[可点击工作台原型](../assets/workbench-prototype.html)仅含示例数据，未连接 evoLoop、Codex、飞书或 Wiki 服务，不能作为运行证据。
 
 ## 工作台要帮助人完成什么
 
@@ -18,7 +18,7 @@
 
 负责人处理已有项目时，先从当前工作列表找待分派、运行中、待交付、待消费者使用、返工或受阻的 Task；列表的阶段和下一责任由任务、分派、Run、当前交付、使用观察、依赖和队列占用共同推导。进入 Task 详情后，先核完整正文与验收、当前修订、实际承载和依赖，再决定排序、分派或等待；处理决定要固定本次读到的变化位置，后续事实变化须重新审阅。沿同一页打开固定 Document、Run、Delivery 和 Session，再返回当前 Task 核结果。列表摘要、已保存的处理决定和原生 Turn 结束均不能替代作者交付、消费者使用或关闭记录。当前本机已实跑的 Lead 与本人提交路径见[阶段路线](../roadmap.md#当前基线)，具体 CLI 和状态读回见[工作观察](../development/agent-cli.md#观察会话具体接手与普通消息)。
 
-现有双左栏 Session 工作区和 Lead 工作发现已有本机独立 Agent 使用：从项目入口找到实际承接 Session、当前 Task、队列与固定成果，沿“Session → Task → Delivery → 来源 Session”返回；Lead 能发现未入队工作并记录计划、依赖和处理决定。详情应分清当前任务状态、队列占用、Run、技术交付和消费者观察，并给出下一责任；页面显示某个 Role 或会话名称不等于它已被派发。此范围来自[阶段路线](../roadmap.md#当前基线)所列实际任务，不能据此宣称真人已完成整体体验。任务列表/详情的新版设计及 Session 关闭诊断仍在各自任务中验收，不作为本页已运行布局。页面路径与两类使用入口的协作规则分别见[功能场景](functional-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)和[前端架构](../frontend/architecture.md)。
+现有双左栏 Session 工作区和 Lead 工作发现已有本机独立 Agent 使用：从项目入口找到实际承接 Session、当前 Task、队列与固定成果，沿“Session → Task → Delivery → 来源 Session”返回；Lead 能发现未入队工作并记录计划、依赖和处理决定。详情应分清当前任务状态、队列占用、Run、技术交付和消费者观察，并给出下一责任；页面显示某个 Role 或会话名称不等于它已被派发。此范围来自[阶段路线](../roadmap.md#当前基线)所列实际任务，不能据此宣称真人已完成整体体验。任务列表/详情的新版设计及 Session 关闭诊断仍在各自任务中验收，不作为本页已运行布局。页面路径与两类使用入口的协作规则分别见[核心场景](core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)和[前端架构](../frontend/architecture.md)。
 
 [原型覆盖审阅](../research/workbench-prototype-review.md)列出示例原型对完整路径的缺口。下面是产品要求，布局表达可随真实使用证据调整。
 

@@ -29,22 +29,22 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | 走到哪了 | [阶段路线](roadmap.md) | 里程碑的一生、当前基线和带日期的实测 |
 | 参考 | [Wiki 与评价](product/wiki-evaluation.md)、[项目工作台](product/workbench.md)、[决定记录](decisions.md) | 按需查 |
 
-**还没有合并的旧页。** [功能场景](product/functional-scenarios.md)、[Agent loop](product/agent-loop.md)、[日常工作](product/daily-loop.md)三页是 10 月按会话组织的写法，逐步的接力和判据仍以它们为准，被很多页面引用。地图上的“核心场景”目前是一页索引；把这三页并进产品定义和核心场景、把带日期的实测集中到路线页，是下一步，还没有做。下面两节的阅读路径也是旧写法。
+**旧三页已并入（2026-12-09）。** 功能场景、Agent loop、日常工作三页的各节搬到了上表对应的页：场景与接力在核心场景，Leader 的安排和每日评估在 Leader，职责与分工试行在角色与分工，联合改进在复盘，四部分的支撑机制在产品定义、任务页和 Wiki 页，发现到任务在每天的需求。搬过去的各节保留原文和原标题，旧链接已改到新位置。
 
 ## 第一次完整理解产品
 
 先沿下面三步建立问题、完整经历和界面认识；已有具体工作可直接使用下一节的任务入口。每页都保留目标行为与实际证据的边界，当前能做什么另查[阶段路线](roadmap.md#当前基线)。
 
 1. **[产品定义](product/definition.md)**：先看经营交付、组织改进、分工、任务改进四张卫星图，再读价值理由和 J1—J6 短地图。应能讲清谁受益、两个循环怎样共用 Task、哪一步才产生价值；P01—P12 保留验收索引。
-2. **[功能场景与协作闭环](product/functional-scenarios.md)**：完整跨 Session 场景的唯一正文；沿需求到 Leader 安排、业务执行到独立使用、Evocation 与 User Session 联合改进读完整接力。它区分目标责任、局部实跑和未验的长期效果。
+2. **[核心场景](product/core-scenarios.md)**：先读八条场景的索引，再沿[需求到 Leader 安排](product/leader.md#场景-1从需求到-leader-安排)、[业务执行到独立使用](product/core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)、[Evocation 与 User Session 联合改进](product/review.md#场景-3evocation-与-user-session-怎样改进组织与方法)读完整接力。它区分目标责任、局部实跑和未验的长期效果。
 3. **[项目工作台](product/workbench.md)**：从人的当前问题理解产品职责与业务验收，再从[前端文档](frontend/README.md)进入信息架构、页面、交互和实现。应能设计一次“交付已产生、使用仍失败”的回看和接续；不同布局可以成立，不要求把每个实体做成顶级入口。
 
-机制和操作在需要时下钻，不必再顺读一遍全部页面。改变角色、交接或两循环关系时，先核[卫星图与场景](product/functional-scenarios.md#两条循环怎样组成完整场景)；节点内部能力则进入相应专题。每个事实先改其所属正文：产品定义管整体价值和判据，功能场景管完整接力，Agent loop 管支撑机制，日常工作管眼前动作，工作台管人的信息与路径；架构总览管系统责任，专题管对象、端口和失败语义；开发入口管怎么实施、验证和交付。其余页链接并标明范围：
+机制和操作在需要时下钻，不必再顺读一遍全部页面。改变角色、交接或两循环关系时，先核[卫星图与场景](product/core-scenarios.md#这八条怎样连起来)；节点内部能力则进入相应专题。每个事实先改其所属正文：产品定义管整体价值和判据，核心场景管完整接力，产品定义的四部分一节管支撑机制，每天的需求管眼前动作，工作台管人的信息与路径；架构总览管系统责任，专题管对象、端口和失败语义；开发入口管怎么实施、验证和交付。其余页链接并标明范围：
 
 | 此刻还需要弄清什么 | 所属正文 |
 | --- | --- |
-| 两条循环各由谁接力、四部分怎样支撑 | [双循环场景](product/functional-scenarios.md#两条循环怎样组成完整场景) → [Agent loop](product/agent-loop.md) |
-| 眼前工作怎样开始、纠正与接续，Agent 具体怎样操作 | [日常工作](product/daily-loop.md) → [业务 skill＋CLI](development/agent-cli.md) |
+| 两条循环各由谁接力、四部分怎样支撑 | [核心场景](product/core-scenarios.md#这八条怎样连起来) → [四部分支撑机制](product/definition.md#两个维度四个组成部分) |
+| 眼前工作怎样开始、纠正与接续，Agent 具体怎样操作 | [核心场景](product/core-scenarios.md) → [业务 skill＋CLI](development/agent-cli.md) |
 | Task 正文、验收、过程 Document 与固定修订的关系 | [任务与过程文档](product/tasks-and-documents.md) |
 | 何时需要 Wiki，采用的认识是否改变了行动 | [Wiki 与评价](product/wiki-evaluation.md) |
 | 哪些是已定方向、实现、有限运行或未验效果 | [决定记录](decisions.md)与[阶段路线](roadmap.md)；实现合入和使用中的服务版本分别核对 |
@@ -55,12 +55,12 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 
 | 我现在要做什么 | 先读哪里 | 何时继续查 |
 | --- | --- | --- |
-| 判断产品是否适合、现在能体验什么 | [为什么做](product/definition.md#为什么要做) → [当前基线](roadmap.md#当前基线) | 想理解整体行为再读 [Agent loop](product/agent-loop.md#一轮循环应留下什么)；不必先读接口。 |
-| 阶段检查全绿，但使用者仍不会用；需要选下一步 | [当前阶段的一个小任务](roadmap.md#当前阶段的一个小任务) → [阶段回看](product/daily-loop.md#阶段交付后怎样选择下一步) | 具体界面失败查[工作台使用路径](product/workbench.md#六条端到端使用路径)；先区分这一任务、阶段与整套工作台的完成。 |
-| Agent 接手实际项目工作，读取固定依据并受控执行 | [日常接力](product/daily-loop.md#人和-agent-怎样在两类入口间接力) → [业务技能与 CLI](development/agent-cli.md) | 使用项目内 `evoloop-workflow`，按当前状态与服务权限工作；无需通过 GUI。能力/命令以 CLI 帮助和实际回读为准。 |
-| 发现缺陷或提出小功能，准备接受与执行 | [提议怎样成为任务](product/daily-loop.md#一条提议怎样变成可做的任务) → [当前贡献流程](../CONTRIBUTING.md#提出与完成变更) | 跨目标、争议或超出授权再找适当判断者；常规领域修复可直接负责完成。 |
-| 收到需求纠正，或把技术讨论结论纳入正式文档 | [纠正处理步骤](product/daily-loop.md#需求纠正怎样处理) → [P11 的结果与验收](product/definition.md#p11--工作文档驱动任务并把成立结论沉淀为正式文档) | 需要精确版本/旧任务影响查[项目数据 §4](architecture/project-data.md#4-文档表怎样设计)；整理到 Git 查[§6](architecture/project-data.md#6-工作文档怎样沉淀为仓库正式文档)。 |
-| 调整编制或安排验收 | [当前组织](roadmap.md#当前组织) → [决定记录 DEC-038、DEC-046、DEC-059](decisions.md) | 设分工智能体的项目由分工根据 Leader 提供的事实决定同职责容量，一次只增减一个 Session；未设置时由 Leader 的每日评估承担；验收按 Task 约定：常规交 Leader 指派的受管验收 Session，较难的交承担难验收的那个验收身份，消费者写受管验收身份；需求 Session 不做验收者，只照验收结论合并与发布并事后抽查（DEC-046，试行）。使用者亲用时写人，Leader 只在使用者明确要求时验收；作者与安排者除外。要新增长期 Role，才进入[分工诊断与试行](product/agent-loop.md#②-动态多-session先诊断再改变分工)。 |
+| 判断产品是否适合、现在能体验什么 | [为什么做](product/definition.md#为什么要做) → [当前基线](roadmap.md#当前基线) | 想理解整体行为再读[一轮循环应留下什么](product/definition.md#一轮循环应留下什么)；不必先读接口。 |
+| 阶段检查全绿，但使用者仍不会用；需要选下一步 | [当前阶段的一个小任务](roadmap.md#当前阶段的一个小任务) → [阶段回看](product/core-scenarios.md#阶段交付后怎样选择下一步) | 具体界面失败查[工作台使用路径](product/workbench.md#六条端到端使用路径)；先区分这一任务、阶段与整套工作台的完成。 |
+| Agent 接手实际项目工作，读取固定依据并受控执行 | [日常接力](product/core-scenarios.md#人和-agent-怎样在两类入口间接力) → [业务技能与 CLI](development/agent-cli.md) | 使用项目内 `evoloop-workflow`，按当前状态与服务权限工作；无需通过 GUI。能力/命令以 CLI 帮助和实际回读为准。 |
+| 发现缺陷或提出小功能，准备接受与执行 | [提议怎样成为任务](product/daily-requirements.md#一条提议怎样变成可做的任务) → [当前贡献流程](../CONTRIBUTING.md#提出与完成变更) | 跨目标、争议或超出授权再找适当判断者；常规领域修复可直接负责完成。 |
+| 收到需求纠正，或把技术讨论结论纳入正式文档 | [纠正处理步骤](product/core-scenarios.md#需求纠正怎样处理) → [P11 的结果与验收](product/definition.md#p11--工作文档驱动任务并把成立结论沉淀为正式文档) | 需要精确版本/旧任务影响查[项目数据 §4](architecture/project-data.md#4-文档表怎样设计)；整理到 Git 查[§6](architecture/project-data.md#6-工作文档怎样沉淀为仓库正式文档)。 |
+| 调整编制或安排验收 | [当前组织](roadmap.md#当前组织) → [决定记录 DEC-038、DEC-046、DEC-059](decisions.md) | 设分工智能体的项目由分工根据 Leader 提供的事实决定同职责容量，一次只增减一个 Session；未设置时由 Leader 的每日评估承担；验收按 Task 约定：常规交 Leader 指派的受管验收 Session，较难的交承担难验收的那个验收身份，消费者写受管验收身份；需求 Session 不做验收者，只照验收结论合并与发布并事后抽查（DEC-046，试行）。使用者亲用时写人，Leader 只在使用者明确要求时验收；作者与安排者除外。要新增长期 Role，才进入[分工诊断与试行](product/division-core-flow.md#②-动态多-session先诊断再改变分工)。 |
 | 设计页面，或验证 Wiki 是否影响行动 | [工作台](product/workbench.md#工作台要帮助人完成什么) / [Wiki 评价](product/wiki-evaluation.md#evaluator-要回答的问题) | 实现时再查下方架构合同与固定研究；页面模拟、独立 Agent 消费和真人效果分别记录。 |
 
 本机业务服务已能承接部分真实工作，实际范围见[当前基线](roadmap.md#当前基线)。对尚未接入服务的仓库开发或隔离工作，在当前任务或 PR 保留目标、依据、范围、责任和验收，沿[贡献指南](../CONTRIBUTING.md#提出与完成变更)交付；不必为一次修复先建任务平台或外置 Wiki，也不另建需长期同步的任务状态表。
@@ -82,9 +82,9 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | 文档 | 负责回答的问题 | 谁在变更时维护 |
 | --- | --- | --- |
 | [产品定义](product/definition.md) | 用户要去哪里，哪些场景值得做，什么体验算成功 | 负责该产品变化的 session |
-| [功能场景规划](product/functional-scenarios.md) | 跨模块怎样接续、谁接下一棒、如何回到实际效果及原始问题 | 产品责任者与受影响模块责任者 |
-| [Agent loop](product/agent-loop.md) | 认知怎样推动下一步，分工怎样演进，任务怎样可靠接续 | 负责行为及协作变化的 session |
-| [Dogfood 与日常工作](product/daily-loop.md) | 发现如何进入任务、需求谁判断、日常讨论和定时工作怎样接续 | 对应领域与整体协调责任者 |
+| [核心场景](product/core-scenarios.md) | 跨模块怎样接续、谁接下一棒、如何回到实际效果及原始问题 | 产品责任者与受影响模块责任者 |
+| [四部分支撑机制](product/definition.md#两个维度四个组成部分) | 认知怎样推动下一步，分工怎样演进，任务怎样可靠接续 | 负责行为及协作变化的 session |
+| [每天的需求从哪来](product/daily-requirements.md) | 发现如何进入任务、需求谁判断 | 对应领域与整体协调责任者 |
 | [项目工作台](product/workbench.md) | 工作台的产品职责、业务关系与端到端验收 | 产品与前端责任者 |
 | [Wiki 建设与评价](product/wiki-evaluation.md) | 怎样积累、修订和使用认识，怎样判断它是否有效 | 认知维护与相应验证的责任者 |
 | [阶段路线](roadmap.md) | 当前在哪，下一阶段交付什么、需要学到什么 | 当前阶段的整体验收负责人 |

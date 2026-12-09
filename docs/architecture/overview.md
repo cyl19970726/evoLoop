@@ -140,7 +140,7 @@ flowchart TB
 
 [![从观察、任务与运行到交付、使用和认识修订的工作回路](../assets/evoloop-system-loop.svg)](../assets/evoloop-system.html#read=loop)
 
-[交互追踪工作回路及节点依据](../assets/evoloop-system.html#read=loop)。图中“运行与交付”包含不同状态：受管执行者按授权可在活跃 Run 内署名提交，协调器在原生终态确定后封存 Delivery；声明的消费者实际使用、任务关闭和下一项接续再分别核对。具体演员与失败返工见[唯一完整协作场景](../product/functional-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)，原生线程时序见[Codex 接入](codex-integration.md#位置与权威)。本图保持系统责任和回路层级，不复制命令序列。
+[交互追踪工作回路及节点依据](../assets/evoloop-system.html#read=loop)。图中“运行与交付”包含不同状态：受管执行者按授权可在活跃 Run 内署名提交，协调器在原生终态确定后封存 Delivery；声明的消费者实际使用、任务关闭和下一项接续再分别核对。具体演员与失败返工见[核心场景](../product/core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)，原生线程时序见[Codex 接入](codex-integration.md#位置与权威)。本图保持系统责任和回路层级，不复制命令序列。
 
 ### 从观察到有依据的任务
 
@@ -162,7 +162,7 @@ flowchart TB
 
 接受“必须核对成果”的需求新修订后，关联旧任务逐项复核：有的换基线，有的保留旧版并说明理由。领域责任者和 Leader 按任务结果选择继续、补证或停止；缺少有价值动作时可以等待。若交接负担持续暴露方法或职责缺口，Evocation 才结合独立体验提出有试行和退出条件的调整。
 
-这条链的关键是**判断、行动和反馈之间都有可查的连接**：谁选择了什么，任务采用哪版，谁实际承接，交付怎样被使用，哪些认识与后续动作因此改变。完整行为与接受规则见[Agent loop](../product/agent-loop.md)和[日常工作闭环](../product/daily-loop.md)。
+这条链的关键是**判断、行动和反馈之间都有可查的连接**：谁选择了什么，任务采用哪版，谁实际承接，交付怎样被使用，哪些认识与后续动作因此改变。完整行为与接受规则见[四部分支撑机制](../product/definition.md#两个维度四个组成部分)和[核心场景](../product/core-scenarios.md)。
 
 ## 4. 为什么要有这些对象和权威边界
 
