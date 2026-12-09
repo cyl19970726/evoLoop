@@ -303,6 +303,8 @@ node --import tsx tests/manual/session-compaction-e1.ts
 - 前者不能创建或物化旧 Schedule，也不授予新的 Session 或 Run 执行资格。
 - 已经存在的 `task-timing:<首个 Task ID>` 精确授权，仍可继续管理原系列。
 
+Leader 自己的定时仍走原流程。其他职责每天到点会为本次任务登记派发意图。系列的授权身份还需有管理决定权，才能把任务加入会话队伍。已有承接记录时沿用其中的受管会话，并核对负责 Role 和已配置的直派名单。尚未分派时按名单顺序选就绪会话；没有配置名单时使用该 Role 唯一存续且就绪的会话。多个会话共用职责时可通过 `schedule.directList.set` 登记名单。忙碌会话照常入队。排队后按通常的执行确认、运行授权和预算开工。
+
 ### 读时间
 
 读取 `tasks/TASK_ID/timing` 得到下面这些字段：

@@ -292,7 +292,7 @@ export class WorkflowService {
       return applyScheduleDispatch(tx, principal, command as import("@evoloop/contracts/schedule-dispatch").ScheduleDispatchCommand, now, () => this.deps.ids.next());
     if (command.type.startsWith("line."))
       return applySessionLine(tx, principal, command as import("@evoloop/contracts/session-line").SessionLineCommand, now,
-        () => this.deps.ids.next(), this.deps.sessionLineBusinessActor);
+        () => this.deps.ids.next(), this.deps.sessionLineBusinessActor, this.deps.taskTimingAuthority);
     if (command.type.startsWith("decision.request."))
       return applyDecisionRequest(tx, principal, command as import("@evoloop/contracts/decision-requests").DecisionRequestCommand, now);
     if (command.type.startsWith("session.message."))

@@ -4,17 +4,24 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 import pg from "pg";
-import { WorkflowService } from "../../packages/core/src/index.ts";
+import { WorkflowService, RuntimeWorkflowService } from "../../packages/core/src/index.ts";
 import { migrate, PostgresUnitOfWork } from "../../packages/adapter-postgres/src/index.ts";
 import { PgTaskTimingStore } from "../../packages/adapter-postgres/src/task-timing.ts";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { seedFixtureRole } from "./role-fixture.test.ts";
 
+import { PgSchedulingStore } from "@evoloop/adapter-postgres/scheduling";
+import { SchedulingPump } from "../../apps/coordinator/src/scheduling/pump.js";
+import { dispatchDueDailyTasks } from "../../apps/coordinator/src/scheduling/daily-tasks.js";
+import { SessionLinePump } from "../../apps/coordinator/src/session-line/pump.js";
+import { readLeaderWorkTask } from "../../packages/adapter-postgres/src/work-index.ts";
+import type { Principal } from "@evoloop/contracts";
+
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/\/evoloop_[a-z0-9_]*test(?:\?|$)/.test(url))
   throw new Error("Task timing workflow needs a dedicated evoloop_*test database");
 
-test("ordinary Task create and start enforce once and serial daily timing", async t => {
+test("ordinary Task create and start respect the slot independently of yesterday’s closure", async t => {
   await migrate(url);
   const pool = new pg.Pool({ connectionString: url, max: 4 });
   t.after(() => pool.end());
@@ -63,13 +70,100 @@ test("ordinary Task create and start enforce once and serial daily timing", asyn
   const copies = await tick.tick(projectId, now, principal.actorId, owner, taskTimingScopeId(daily));
   assert.equal(copies.filter(item => item.created).length, 1);
   const b = copies.find(item => item.created)!.taskId;
-  const blocked = await start(b, 1);
-  assert.equal(blocked.status, "rejected"); assert.equal(blocked.code, "TASK_SERIES_WAITING");
-  const a = await workflow.getTask({ ...principal, permissions: [...principal.permissions] }, projectId, daily);
-  assert.equal((await act({ type: "task.cancel", projectId, operationId: randomUUID(), taskId: daily,
-    expectedVersion: a.task.version, reason: "Close this fixture occurrence" })).status, "applied");
   assert.equal((await start(b, 1)).status, "applied");
   assert.equal((await tick.tick(projectId, now, principal.actorId, owner, taskTimingScopeId(daily))).length, 0);
   const all = await pool.query("SELECT count(*)::int AS n FROM task_timing_occurrence WHERE project_id=$1", [projectId]);
   assert.equal(all.rows[0].n, 3, "one existing Task per first slot plus one daily successor");
+});
+
+test("the daily clock queues work and the recipient starts both days without a Leader dispatch or a prior closure", async t => {
+  await migrate(url!);
+  const pool = new pg.Pool({ connectionString: url });
+  t.after(() => pool.end());
+  const projectId = randomUUID(), owner = randomUUID(), sessionId = randomUUID(), root = randomUUID();
+  const lead: Principal = { actorId: "lead", projectIds: [projectId], permissions: ["management","session","task","document"], decisions: true };
+  const worker: Principal = { ...lead, actorId: "worker", permissions: ["session","task","document"], decisions: false };
+  const first = "2026-11-07T00:00:00.000Z", second = "2026-11-08T00:00:00.000Z";
+  let now = "2026-11-06T00:00:00.000Z";
+  let grantActive = true;
+  const deps = { uow: new PostgresUnitOfWork(pool), clock: { now: () => now }, ids: { next: randomUUID },
+    hasher: { hash: (value: string) => createHash("sha256").update(value).digest("hex") },
+    taskTimingAuthority: async () => grantActive, sessionLineBusinessActor: async () => worker.actorId };
+  const wf = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
+  const apply = async (who: Principal, cmd: Parameters<typeof wf.execute>[1]) => {
+    const r = await wf.execute(who, cmd); assert.equal(r.status, "applied", JSON.stringify(r));
+  };
+  const common = () => ({ projectId, operationId: randomUUID() });
+  await apply(lead, { ...common(), type: "project.create", title: "Daily duty" });
+  await seedFixtureRole(pool, projectId, owner);
+  await apply(lead, { ...common(), type: "task.create", taskId: root, title: "Daily review", content: "Review the day",
+    acceptance: "Report", consumer: "reader", owner, timing: { executeAtUtc: first, timezone: "Asia/Shanghai", repeat: "daily" } });
+  const store = new PgTaskTimingStore(pool);
+  const leadRole = randomUUID(), leadTask = randomUUID();
+  await seedFixtureRole(pool, projectId, leadRole, { templateKey: "lead" });
+  await apply(lead, { ...common(), type: "task.create", taskId: leadTask, title: "Leader routine", content: "Check progress",
+    acceptance: "Report", consumer: "reader", owner: leadRole, timing: { executeAtUtc: first, timezone: "Asia/Shanghai", repeat: "daily" } });
+  await store.tick(projectId, first, lead.actorId, leadRole, taskTimingScopeId(leadTask));
+  assert.equal((await pool.query("SELECT 1 FROM task_timing_dispatch WHERE project_id=$1 AND task_id=$2", [projectId, leadTask])).rowCount, 0);
+  const clock = () => new SchedulingPump({ store: new PgSchedulingStore(pool), taskTiming: store,
+    canWrite: () => true, enabled: () => true, grants: () => [], now: () => now,
+    taskTimingGrants: () => [{ projectId, actorId: lead.actorId, roleId: owner }],
+    credentials: () => [{ ...lead, token: "fixture".repeat(5) }],
+    dispatchDailyTasks: (...args) => dispatchDueDailyTasks(store, wf, ...args) });
+  const line = new SessionLinePump({ workflow: wf, enabled: async () => true, canWrite: () => true,
+    credentials: async () => [lead], recipientActorId: async () => worker.actorId,
+    now: () => Date.parse(now), pollIntervalMs: 1000, onError: error => { throw error; } });
+  const entries = () => wf.listSessionLineEntries(lead, projectId, sessionId, true);
+  const advance = async () => { for (let step = 0; step < 4; step++) await line.tick(); };
+  // The only simulated participant is the receiving Session, signing its normal confirmation.
+  const confirm = async (taskId: string) => {
+    await advance();
+    const entry = (await entries()).find(item => item.taskId === taskId)!;
+    assert.equal(entry.step, "confirm", JSON.stringify(entry));
+    const request = await wf.getSessionMessageRecord(worker, projectId, entry.messageId!);
+    assert.equal(request?.context?.taskId, taskId);
+    const assignment = (await wf.getTaskAssignment(worker, projectId, taskId))!;
+    const task = (await wf.getTask(worker, projectId, taskId)).task;
+    await apply(worker, { ...common(), type: "task.assignment.acknowledge", taskId, expectedVersion: assignment.version,
+      expectedTaskVersion: task.version, expectedRevisionId: task.currentRevisionId, verdict: "confirm", plan: "Review", evidence: "Read the task" });
+    await advance();
+    const issued = (await entries()).find(item => item.taskId === taskId)!;
+    assert.equal(issued.state, "started", JSON.stringify(issued));
+    const run = (await wf.listRuntimeRuns(lead, projectId, taskId))[0]!;
+    assert.equal(issued.runId, run.id);
+    await runtime.beginDispatch(projectId, run.id);
+    await runtime.bindTurn(projectId, run.id, { id: run.id }, { kind: "startReply", operationId: run.operationId });
+    return run.id;
+  };
+  now = first;
+  await clock().tickOnce(); // The due slot is durable even before its Session is ready.
+  assert.equal((await entries()).length, 0);
+  const cwd = "/tmp/daily-task-test";
+  await apply(lead, { ...common(), type: "runtime.session.reserve", sessionId, roleId: owner,
+    cwd, authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" });
+  await runtime.beginSessionCreate(projectId, sessionId);
+  const reserved = (await deps.uow.read(projectId, r => r.getRuntimeSession(sessionId)))!;
+  await runtime.bindSession(projectId, sessionId, { owner: "evoloop-codex-app-server", projectId, sessionId, roleId: owner, cwd,
+    authorizationScope: "project", nativeThreadId: sessionId, nativeSessionId: sessionId,
+    resumeProfile: { actorId: reserved.actorId, model: reserved.model, sandbox: reserved.sandbox, approvalPolicy: reserved.approvalPolicy,
+      executionProfileRevisionId: reserved.executionProfile!.revision.revisionId } });
+  grantActive = false;
+  await assert.rejects(clock().tickOnce(), /TIMING_AUTHORITY_REQUIRED/);
+  assert.equal((await entries()).length, 0);
+  grantActive = true;
+  await Promise.all([clock().tickOnce(), clock().tickOnce()]);
+  assert.deepEqual((await entries()).map(e => [e.taskId,e.source]), [[root,"task_timing"]]);
+  const firstRun = await confirm(root);
+  now = second;
+  await clock().tickOnce();
+  await advance();
+  const copy = (await entries())[1]!;
+  assert.equal(copy.state, "queued");
+  assert.deepEqual((await readLeaderWorkTask(pool,projectId,copy.taskId))?.sessionLine, { sessionId, state: "queued", position: 1 });
+  assert.equal((await wf.listRuntimeRuns(lead,projectId,copy.taskId)).length, 0);
+  await runtime.recordTurn(projectId, firstRun, firstRun, "completed", "Review written", { completedAtUtc: now });
+  await confirm(copy.taskId);
+  assert.equal((await wf.getTask(lead,projectId,root)).task.state, "in_progress");
+  await clock().tickOnce();
+  assert.equal((await entries()).length, 2);
 });

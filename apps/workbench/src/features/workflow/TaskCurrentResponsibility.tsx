@@ -31,6 +31,7 @@ function CurrentAction({ projectId, leader, reader, me }: { projectId: string; l
     const session = <SessionLabel projectId={projectId} id={`owned:${sessionId}`} />;
     if (state === "suspended") return <>{session}的队伍已暂停，等恢复后接手</>;
     if (state === "starting") return <>已轮到{session}，等确认接手</>;
+    if (leader.sessionLine.position) return <>定时到点，排在{session}队伍第 {leader.sessionLine.position} 位</>;
     return <>已排队，等{session}按顺序接手</>;
   }
   const held = leader.assignment;
