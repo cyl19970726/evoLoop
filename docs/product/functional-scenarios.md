@@ -1,6 +1,6 @@
 # 功能场景规划：把项目判断、协作执行与实际效果串起来
 
-2026-10-29 · 两张[产品卫星图](definition.md#两张产品卫星图经营交付与组织改进)确定目标演员与交接，本页展开经营交付及组织方法改进的完整场景。局部任务时序、日常动作与运行合同仍按各专题维护。**这是目标行为与有限实跑的对照，不是完整运行验收报告；当前证据以[阶段路线](../roadmap.md#当前基线)为准。**
+2026-10-29 · 两张[产品卫星图](definition.md#四张产品卫星图)确定目标演员与交接，本页展开经营交付及组织方法改进的完整场景。局部任务时序、日常动作与运行合同仍按各专题维护。**这是目标行为与有限实跑的对照，不是完整运行验收报告；当前证据以[阶段路线](../roadmap.md#当前基线)为准。**
 
 ## 这篇文档要回答什么
 
@@ -20,7 +20,7 @@ evoLoop 希望帮助一个人与多个 Agent 持续推进项目：减少人反�
 
 ## 两条循环怎样组成完整场景
 
-[经营与交付卫星图](definition.md#两张产品卫星图经营交付与组织改进)沿“发现／澄清 → 同一 Task 与 Document → Leader 组织 → 业务 Session 执行与署名 → 独立使用 → 关闭或原任务返工”阅读；[组织与方法改进卫星图](../assets/company-evocation-loop.html)沿“用户方向、内部事实、User Session 亲用 → Evocation 诊断 → 共用改进 Task 和 Leader 排期 → 方法／分工试行 → User Session 复测 → 保留或撤回”阅读。两图完整交互版分别可[单独打开经营图](../assets/company-delivery-loop.html)和[单独打开改进图](../assets/company-evocation-loop.html)。它们画目标责任，局部时序和已验范围见下文及[当前基线](../roadmap.md#当前基线)。
+[经营与交付卫星图](definition.md#四张产品卫星图)沿“发现／澄清 → 同一 Task 与 Document → Leader 组织 → 业务 Session 执行与署名 → 独立使用 → 关闭或原任务返工”阅读；[组织与方法改进卫星图](../assets/company-evocation-loop.html)沿“用户方向、内部事实、User Session 亲用 → Evocation 诊断 → 共用改进 Task 和 Leader 排期 → 方法／分工试行 → User Session 复测 → 保留或撤回”阅读。两图完整交互版分别可[单独打开经营图](../assets/company-delivery-loop.html)和[单独打开改进图](../assets/company-evocation-loop.html)。它们画目标责任，局部时序和已验范围见下文及[当前基线](../roadmap.md#当前基线)。
 
 | 循环 | 本页完整场景 | 相邻模块的产品责任 |
 | --- | --- | --- |
@@ -37,11 +37,11 @@ System／business 是现有 Role 分类；卫星图中的逻辑职责并不保�
 
 | 类别 | 项目初始职责 | 主要工作 |
 | --- | --- | --- |
-| **System Session** | Leader、分工（试行）、Evocation；Human Requirement 按需承接 | Leader 排程并安排验收。分工判断容量和职责缺口、增减同职责会话并规划技能。Evocation 与 User Session 复盘排程、分工与技能方法。Human Requirement 澄清方向和需求 |
-| **业务及独立体验 Session** | 架构、产品、开发流程与规范、功能开发及 User Session；按任务安排临时实例 | 在各自范围内判断、执行、修复、亲用、验证，并形成有来源的认识；被指派时验收别人的交付，不验收自己的 |
+| **System Session** | Leader、分工（试行）、Evocation、User Session（DEC-064）；Human Requirement 按需承接 | Leader 排程并安排验收。分工判断容量和职责缺口、增减同职责会话并规划技能。Evocation 与 User Session 复盘排程、分工与技能方法。Human Requirement 澄清方向和需求 |
+| **业务 Session** | 架构、产品、开发流程与规范、功能开发；按任务安排临时实例 | 在各自范围内判断、执行、修复、亲用、验证，并形成有来源的认识；被指派时验收别人的交付，不验收自己的 |
 | **平台维护（Root）** | 不属于 Role 分类，也不计为 Leader 职责 | 按分工确认的会话规格接入，负责发布、私有配置、维护窗口和授权。排程与派工归 Leader |
 
-这是目标分工，项目按实际需要逐步设岗。现有 Role 合同支持 `system` / `business` 分类，历史模板中 Lead、认知、分工等名称保留为当时的配置记录。User Session 负责独立体验与评价，可按 Task 被指定为消费者。架构、产品与流程规范仍属于业务职责。
+这是目标分工，项目按实际需要逐步设岗。现有 Role 合同支持 `system` / `business` 分类，历史模板中 Lead、认知、分工等名称保留为当时的配置记录。User Session 归入系统层（使用者 2026-12-08，DEC-064），负责独立体验与评价，并每天把各会话的发现筛成[需求候选](daily-requirements.md)，可按 Task 被指定为消费者。架构、产品与流程规范仍属于业务职责。
 
 **两层 Session，业务层逐个长大（DEC-055、DEC-059）。** 系统层承担项目的统筹工作，包含 Leader、试行中的分工、Evocation 和按需承接的 Human Requirement。分工智能体试行到 2026-12-10 回看，旧卫星图对应采纳时的职责组成。业务及独立体验 Session 是业务层：从少数职责起步，例如产品、架构、开发，之后凭此前的真实工作逐个增加，例如第二个开发或专门的验收。每次只增减一个 Session 或一个职责；上一次的增加有了被接受的交付、看得出效果，才考虑下一次。迁移、换模型或换机器也按同一条，不做整批改组。起步时可以没有专门的验收职责：开发的交付由 Leader 指派另一个不是作者的业务 Session 验收，验收负担持续出现后再单设。这条来自实际经过：2026-11-09 至 11-11 三天内从两个 Role 加到七个，11-26 一次新建十个 Session，已到回看日的七个试行 Role 没有一条回看记录，见[当前组织](../roadmap.md#当前组织)。
 

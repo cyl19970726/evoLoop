@@ -1,6 +1,6 @@
 # evoLoop 产品定义
 
-2026-10-29 · 以用户确认的两张卫星图建立整体模型，再看价值理由、首次经历、支撑机制和验收索引。本文描述目标产品；本机有界使用与未验范围以[阶段路线](../roadmap.md#当前基线)为准，图上的责任箭头不表示全部自动接通。原有双入口、任务和协作决定保留其历史适用范围，变化见[决定记录](../decisions.md)。
+2026-10-29，2026-12-08 增补 · 以四张卫星图建立整体模型，再看价值理由、首次经历、支撑机制和验收索引。本文描述目标产品；本机有界使用与未验范围以[阶段路线](../roadmap.md#当前基线)为准，图上的责任箭头不表示全部自动接通。原有双入口、任务和协作决定保留其历史适用范围，变化见[决定记录](../decisions.md)。
 
 ## 一句话定义
 
@@ -8,23 +8,56 @@
 
 希望减少的是人反复补背景、传话、催促和补救遗漏的负担。人仍负责目标、价值取舍与关键体验反馈；Agent 会话在授权内负责判断、执行、验证和接续。第一阶段聚焦软件产品开发，其他探索型项目是后续适用方向。
 
-## 两张产品卫星图：经营交付与组织改进
+## 四张产品卫星图
 
-先看[分工核心流程](division-core-flow.md)，沿提出、排程、编制、执行、验收、合并发布和回看找当前责任。下方两张卫星图分别展开经营与改进。分工智能体的试行关系和判断步骤见[功能场景](functional-scenarios.md#分工智能体的试行)。
+四张图是同一种画法：四层泳道，侧卡写承诺和边界。其余产品页各从其中一张展开，页面之间的关系见[文档地图](../README.md#产品文档地图)。图上是目标责任，箭头不表示全部自动接通；做到哪了见[阶段路线](../roadmap.md#当前基线)。
 
-**经营与交付循环**回答“现在值得做什么、谁承接、结果是否有效”。用户反馈或有依据的发现经必要澄清，成为共用的 Task 与过程 Document；Leader 组织依赖、顺序、承接和验收安排，试行中的分工依据 Leader 提供的事实决定同职责编制，业务 Session 在职责内判断并执行。执行者提交结果，原 Run 终态核实后形成固定交付；声明的消费者沿真实路径使用，失败回原 Task 返工，通过后由有权者关闭，Leader 据新事实继续、调整或结束。
+| 卫星图 | 回答什么 | 展开页 |
+| --- | --- | --- |
+| 经营交付 | 现在值得做什么、谁承接、结果是否有效 | [任务](tasks-and-documents.md)、[每天的需求](daily-requirements.md)、[决定与授权](decisions-and-authority.md)、[Leader](leader.md) |
+| 组织改进 | 为什么返工或交接慢，改了之后是否更好 | [复盘](review.md) |
+| 分工 | 人手和技能怎样跟着真实工作增减 | [角色与分工](division-core-flow.md) |
+| 任务改进 | 一类任务怎样越做越好 | [方法沉淀](method.md) |
 
-[![经营与交付循环：需求、Leader 组织、业务执行和独立使用组成四层，失败返回原任务](../assets/company-delivery-loop.png)](../assets/company-delivery-loop.html)
+### 经营交付
 
-[打开经营与交付完整交互图](../assets/company-delivery-loop.html)。四层接力带出单项任务的去向，Leader 对账旁的分工支线说明排程事实如何用于编制检查。需要核对各步的判据时，读[完整场景](functional-scenarios.md#两条循环怎样组成完整场景)与[任务对象](tasks-and-documents.md)。
+用户反馈或有依据的发现经必要澄清，成为共用的 Task 与过程 Document；Leader 组织依赖、顺序、承接和验收安排，业务 Session 在职责内判断并执行。执行者提交结果，原 Run 终态核实后形成固定交付；声明的消费者沿真实路径使用，失败回原 Task 返工，通过后由有权者关闭，Leader 据新事实继续、调整或结束。
 
-**组织与方法改进循环**回答“为什么返工、交接慢或方法失效，以及改变后是否更好”。User Session 先按用户目标独立体验产品、对话与成果，留下实际卡点；Evocation 再结合用户方向、Leader 与业务 Session 的 trace、交付、返工和成本，比较产品、交接、方法或职责的原因；同一职责忙不过来时，容量证据交分工判断。复盘用后续结果回看排程、编制和技能配置。在授权内与 Leader 共用 Task 和排期试行最小改进，User Session 用下一次真实经历复测，Evocation 据效果保留、修订或撤回。
+第一层的右半边是每天新的事从哪来：任何会话做事时记下的发现，由 User Session 每天筛成候选，使用者在日报里选定，认可的回到任务。这一段方向已定、尚未实现（DEC-064）。
+
+[![经营与交付循环：需求输入、Leader 任务管理、业务执行和独立验收四层，第一层右侧是会话当天的发现、User Session 挖掘需求和使用者选定](../assets/company-delivery-loop.png)](../assets/company-delivery-loop.html)
+
+[打开交互图](../assets/company-delivery-loop.html) · [Archify 图源](../assets/company-delivery-loop.workflow.json)
+
+### 组织改进
+
+User Session 先按用户目标独立体验产品、对话与成果，留下实际卡点；Evocation 再结合用户方向、Leader 与业务 Session 的 trace、交付、返工和成本，比较产品、交接、方法或职责的原因。在授权内与 Leader 共用 Task 和排期试行最小改进，User Session 用下一次真实经历复测，Evocation 据效果保留、修订或撤回。
 
 [![组织与方法改进循环：用户方向、内部事实和 User Session 体验进入 Evocation 复盘，再试行并复测](../assets/company-evocation-loop.png)](../assets/company-evocation-loop.html)
 
-[打开组织与方法改进完整交互图](../assets/company-evocation-loop.html)。两条循环**共用同一组 Task、Document、Run、Delivery 与使用观察**；改进任务也走经营与交付的授权、执行和验收，不另建一套排程。每个 Agent 保有本职责内的理解与判断能力；Evocation 不是所有业务的先行审批者。User Session 是独立体验／评价职责，也可按 Task 承担指定消费者验收；其代理体验不冒充真人满意。两图是目标责任图，完整双循环与已验边界见[功能场景](functional-scenarios.md)和[阶段路线](../roadmap.md#当前基线)。
+[打开交互图](../assets/company-evocation-loop.html) · [Archify 图源](../assets/company-evocation-loop.workflow.json)
 
-**读两张图时要带上团队怎样长大这一条（DEC-055）。** 两图第二层的“系统职责”是系统层，随项目存在，不随工作量增加；“业务 Session”是业务层，从少数职责起步，凭此前的真实工作逐个增减，一次只动一处，不做整批改组。完整说法和依据见[两层 Session](functional-scenarios.md#职责session-与项目初始安排)。
+### 分工
+
+分工读 Leader 的排程事实，先分清是不是人手的问题：任务、方法、工具的事交回需求或复盘，不加人。是人手的问题，一次只定一处变动并配好技能；超出授权的由使用者定。平台维护接入后 Leader 接手排程，试行到回看日，由回看结果决定保留、修订或撤回。分工智能体按 DEC-059 试行，到 2026-12-10 回看。
+
+[![分工循环：事实输入、分工判断、落实、试行与回看四层，不是人手的问题交回需求或复盘，超出授权的由使用者定](../assets/company-staffing-loop.png)](../assets/company-staffing-loop.html)
+
+[打开交互图](../assets/company-staffing-loop.html) · [Archify 图源](../assets/company-staffing-loop.workflow.json)
+
+### 任务改进
+
+任务登记时写上这一类的方法，执行者和验收者读同一份。方法是没做过的或还在试行时，任务关闭后使用者看一眼结果；复盘分清是这一项的问题还是这一类都会犯的，后者写进方法，下一项同类任务用新方法。按 DEC-060 试行。
+
+[![任务改进循环：一项任务带着方法做完，使用者看结果，复盘分清哪种问题，一类的问题写进方法并带进下一项](../assets/company-task-improvement-loop.png)](../assets/company-task-improvement-loop.html)
+
+[打开交互图](../assets/company-task-improvement-loop.html) · [Archify 图源](../assets/company-task-improvement-loop.workflow.json)
+
+### 四张图共用什么
+
+四条循环**共用同一组 Task、Document、Run、Delivery 与使用观察**；改进任务也走经营与交付的授权、执行和验收，不另建一套排程。每个 Agent 保有本职责内的理解与判断能力；Evocation 不是所有业务的先行审批者。User Session 的代理体验不冒充真人满意。
+
+**系统层和业务层（DEC-055、DEC-059、DEC-064）。** 系统层随项目存在，不随工作量增加：Leader、分工（试行）、Evocation、User Session，以及按需承接的 Human Requirement。User Session 归入系统层是使用者 2026-12-08 定的，它独立体验产品，并每天把各会话的发现筛成需求候选。业务层从少数职责起步，凭此前的真实工作逐个增减，一次只动一处，不做整批改组。完整说法见[两层 Session](functional-scenarios.md#职责session-与项目初始安排)。
 
 ## 为什么要做
 

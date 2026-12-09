@@ -4,13 +4,38 @@
 
 ## 先建立一条完整认识
 
-evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[两张产品卫星图](product/definition.md#两张产品卫星图经营交付与组织改进)给出共同模型：经营与交付循环把需求变成 Task、业务结果和独立使用；Evocation 与 User Session 的改进循环用内部事实和亲用结果试行方法与组织变化。两者共用任务、交付与反馈，Leader 负责跨任务组织，每个 Agent 保留本职责内的判断。希望减少的是反复补背景、传话、遗漏和返工；记录齐全或运行完成本身不能证明价值。
+evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产品卫星图](product/definition.md#四张产品卫星图)给出共同模型（另两张是分工和任务改进，2026-12-08 增补）：经营与交付循环把需求变成 Task、业务结果和独立使用；Evocation 与 User Session 的改进循环用内部事实和亲用结果试行方法与组织变化。两者共用任务、交付与反馈，Leader 负责跨任务组织，每个 Agent 保留本职责内的判断。希望减少的是反复补背景、传话、遗漏和返工；记录齐全或运行完成本身不能证明价值。
+
+## 产品文档地图
+
+产品文档按四张卫星图组织，每页回答一个问题（DEC-063）。四张卫星图都在[产品定义](product/definition.md#四张产品卫星图)里，其余各页从其中一张展开。
+
+[![产品文档地图：入口是产品定义、核心场景和我的一天；经营交付卫星图展开成任务、每天的需求、决定与授权、Leader 四页；组织改进、分工、任务改进三张卫星图各展开成一页；最后是里程碑与路线、实测与基线、参考](assets/product-docs-map.png)](assets/product-docs-map.html)
+
+[打开交互图](assets/product-docs-map.html) · [Archify 图源](assets/product-docs-map.architecture.json)
+
+| 组 | 页 | 回答什么 |
+| --- | --- | --- |
+| 入口 | [产品定义](product/definition.md) | 这是什么，四张卫星图 |
+| 入口 | [核心场景](product/core-scenarios.md) | 八条场景，从使用者的位置看 |
+| 入口 | [我的一天](product/my-day.md) | 使用者每天看什么、做什么 |
+| 经营交付 | [任务与过程文档](product/tasks-and-documents.md) | 一件事怎样交代清楚并做完 |
+| 经营交付 | [每天的需求从哪来](product/daily-requirements.md) | 当天的发现怎样变成明天的需求 |
+| 经营交付 | [决定与授权](product/decisions-and-authority.md) | 什么要使用者定，答完怎样续上 |
+| 经营交付 | [Leader](product/leader.md) | Leader 读什么、定什么、交给谁 |
+| 组织改进 | [复盘](product/review.md) | 为什么返工，改了之后是否更好 |
+| 分工 | [角色与分工](product/division-core-flow.md) | 有哪些角色，各自收什么交什么 |
+| 任务改进 | [方法沉淀](product/method.md) | 一类任务怎样越做越好 |
+| 走到哪了 | [阶段路线](roadmap.md) | 里程碑的一生、当前基线和带日期的实测 |
+| 参考 | [Wiki 与评价](product/wiki-evaluation.md)、[项目工作台](product/workbench.md)、[决定记录](decisions.md) | 按需查 |
+
+**还没有合并的旧页。** [功能场景](product/functional-scenarios.md)、[Agent loop](product/agent-loop.md)、[日常工作](product/daily-loop.md)三页是 10 月按会话组织的写法，逐步的接力和判据仍以它们为准，被很多页面引用。地图上的“核心场景”目前是一页索引；把这三页并进产品定义和核心场景、把带日期的实测集中到路线页，是下一步，还没有做。下面两节的阅读路径也是旧写法。
 
 ## 第一次完整理解产品
 
 先沿下面三步建立问题、完整经历和界面认识；已有具体工作可直接使用下一节的任务入口。每页都保留目标行为与实际证据的边界，当前能做什么另查[阶段路线](roadmap.md#当前基线)。
 
-1. **[产品定义](product/definition.md)**：先看经营交付与组织改进两张卫星图，再读价值理由和 J1—J6 短地图。应能讲清谁受益、两个循环怎样共用 Task、哪一步才产生价值；P01—P12 保留验收索引。
+1. **[产品定义](product/definition.md)**：先看经营交付、组织改进、分工、任务改进四张卫星图，再读价值理由和 J1—J6 短地图。应能讲清谁受益、两个循环怎样共用 Task、哪一步才产生价值；P01—P12 保留验收索引。
 2. **[功能场景与协作闭环](product/functional-scenarios.md)**：完整跨 Session 场景的唯一正文；沿需求到 Leader 安排、业务执行到独立使用、Evocation 与 User Session 联合改进读完整接力。它区分目标责任、局部实跑和未验的长期效果。
 3. **[项目工作台](product/workbench.md)**：从人的当前问题理解产品职责与业务验收，再从[前端文档](frontend/README.md)进入信息架构、页面、交互和实现。应能设计一次“交付已产生、使用仍失败”的回看和接续；不同布局可以成立，不要求把每个实体做成顶级入口。
 
