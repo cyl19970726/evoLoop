@@ -1,7 +1,7 @@
 import { BriefText } from "./TaskActor";
 import { plainNames } from "../../shared/actorNames";
 import { TaskBrief } from "./TaskBrief";
-import { TaskReasons, TaskRelay } from "./TaskIntro";
+import { TaskAcceptance, TaskReasons, TaskRelay } from "./TaskIntro";
 import { TaskVisuals } from "./TaskVisuals";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { mayRespondAsHuman, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
@@ -318,6 +318,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
           <p className="text-caption text-muted-foreground">正文来自任务固定的主文档修订；修改走“任务操作”里的“更新任务内容”，不从文档页绕过任务。</p>
         </CentreSection>;
   const stopCondition = detail.proposal?.stopCondition?.trim();
+  const hasConditionReview = !!detail.observations?.at(-1)?.conditionReview;
   return <TaskWriteBlock.Provider value={writeBlock}><div data-ui="" className="flex w-full max-w-[880px] flex-col gap-6 px-10 pb-10 pt-[26px] max-compact:px-4" data-task-page={id}>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       {sessionReturn && <ReturnLink projectId={projectId} href={sessionReturn.href} place={sessionReturn.place} label={sessionReturn.label} />}
@@ -372,8 +373,9 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     {detail.task.legacyDecision && <Notice tone="waiting" title={legacyDecisionLabel(detail.task.legacyDecision)}
       action={<Button size="compact" onClick={() => selectTab("history")}>查看历史</Button>}>当前状态为“{taskStateLabel[detail.task.state]}”，请先核对旧判断与理由，再决定是否推进。旧判断理由：{detail.task.legacyDecision.reason}</Notice>}
     {error && <Notice tone="error">当前任务回读失败：{error}。页首保留上次读回的内容，不能视为当前状态；编辑草稿仍留在本页。</Notice>}
+    {hasConditionReview && <TaskAcceptance projectId={projectId} detail={detail} />}
     <TaskRelay projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} reader={followUp ?? reader} />
-    <TaskReasons projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} />
+    <TaskReasons projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} includeAcceptance={!hasConditionReview} />
     <TaskVisuals projectId={projectId} detail={detail} reads={documents.reads} />
     <details data-task-more="" open={more} onToggle={event => setMore(event.currentTarget.open)} className="min-w-0">
       <summary className="w-fit cursor-pointer rounded-sm text-label text-muted-foreground outline-none hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">任务正文全文、停止条件和排查信息</summary>

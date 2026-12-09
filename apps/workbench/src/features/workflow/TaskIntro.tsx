@@ -17,7 +17,7 @@ import { useRevisions } from "./TaskHistoryTab";
 import { useAssignmentHistory } from "./TaskRuntimeTab";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
 import { latestDeliveryUse } from "./taskPagePresentation";
-import { boundarySentence, firstSentence, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
+import { boundarySentence, firstSentence, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
   type RelayMark } from "./taskReadingPresentation";
 
 const uuid = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
@@ -121,12 +121,11 @@ function Row({ title, children, ...data }: { title: string; children: ReactNode;
 }
 
 /** The overall observation and the per-condition review are separate recorded facts. */
-function Conditions({ projectId, detail }: { projectId: string; detail: TaskDetail }) {
+function Conditions({ projectId, detail, resultsFirst = false }: { projectId: string; detail: TaskDetail; resultsFirst?: boolean }) {
   const lastObservation = detail.observations?.at(-1);
   const review = lastObservation?.conditionReview;
-  const currentReview = review?.taskRevisionId === detail.revision.id ? review : undefined;
-  const pastReview = review && !currentReview ? review : undefined;
-  const items = currentReview?.results.map(item => item.condition) ?? acceptanceConditions(detail.task.acceptance);
+  const items = acceptanceConditions(detail.task.acceptance);
+  const { current, history } = matchConditionResults(items, review?.results);
   const actors = detail.proposal?.consumer ? [detail.proposal.consumer] : [];
   const { delivery, use, count } = latestDeliveryUse(detail.deliveries ?? [], detail.observations ?? []);
   const closed = detail.task.state === "done" || detail.task.state === "cancelled";
@@ -138,28 +137,38 @@ function Conditions({ projectId, detail }: { projectId: string; detail: TaskDeta
     : !use ? closed ? `第 ${count} 次交付没有验收记录。` : `第 ${count} 次交付在等验收。`
       : use.result === "used" ? <>上次验收通过（<TaskActor projectId={projectId} actor={use.observer} fallback="验收者" /> {shortTime(use.createdAt)}）。</>
         : <>上次验收没通过{reason ? <>：<TaskProse projectId={projectId} text={use.reason || use.evidence} sentence /></> : ""}。</>;
+  const conditions = items.length > 0 && <TaskConditionList projectId={projectId} identity={`task-acceptance-${detail.revision.id}`}
+    conditions={items} results={current} actors={actors} statusFirst={resultsFirst} />;
   return <div className="flex min-w-0 flex-col gap-2" data-task-acceptance="">
+    {resultsFirst && conditions}
     <p className={cn(pageMuted, "m-0")} data-condition-summary="">{items?.length ? `${items.length} 条 · ` : ""}{way}</p>
     <p className="m-0 text-label text-foreground" data-condition-verdict={use?.result ?? (delivery ? "waiting" : "none")}>{verdict}
       {read && <> <a className={pageLink} href={read.href}>{read.words}</a></>}
       {boundary && <span className="block text-text-secondary" data-condition-boundary="">{boundary}</span>}</p>
-    {items.length > 0 && <TaskConditionList projectId={projectId} identity={`task-acceptance-${detail.revision.id}`}
-      conditions={items} results={currentReview?.results} actors={actors} />}
+    {!resultsFirst && conditions}
     {lastObservation && !review && <p className={cn(pageMuted, "m-0")}>这次验收没有逐条记录</p>}
-    {pastReview && <details className="text-label text-text-secondary" data-condition-history="">
+    {history.length > 0 && <details className="text-label text-text-secondary" data-condition-history="">
       <summary className="w-fit cursor-pointer font-medium">按上一版核的</summary>
-      <TaskConditionList projectId={projectId} identity={`task-acceptance-history-${pastReview.taskRevisionId}`}
-        conditions={pastReview.results.map(item => item.condition)} results={pastReview.results} actors={actors} />
+      <TaskConditionList projectId={projectId} identity={`task-acceptance-history-${review?.taskRevisionId}`}
+        conditions={history.map(item => item.condition)} results={history} recordedNumbers actors={actors} />
     </details>}
   </div>;
 }
 
-/** 为什么做 · 怎么来的 · 怎样算做成, one panel (the canvas drawing's three rows). */
-export function TaskReasons({ projectId, detail, leader, actorId }: { projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; actorId: string }) {
-  return <section aria-label="为什么做、怎么来的、怎样算做成" data-task-intro="" className={cn(pagePanel, "px-5 py-1.5 compact:px-5")}>
+/** Show recorded results before the relay and task background, where the reader first opens the task. */
+export function TaskAcceptance({ projectId, detail }: { projectId: string; detail: TaskDetail }) {
+  return <section aria-label="怎样算做成" className={cn(pagePanel, "px-5 py-1.5")}>
+    <Row title="怎样算做成"><Conditions projectId={projectId} detail={detail} resultsFirst /></Row>
+  </section>;
+}
+
+export function TaskReasons({ projectId, detail, leader, actorId, includeAcceptance }: {
+  projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; actorId: string; includeAcceptance: boolean;
+}) {
+  return <section aria-label={includeAcceptance ? "为什么做、怎么来的、怎样算做成" : "为什么做、怎么来的"} data-task-intro="" className={cn(pagePanel, "px-5 py-1.5 compact:px-5")}>
     <Row title="为什么做" data-task-why=""><p className="m-0 whitespace-pre-line [overflow-wrap:anywhere]"><TaskProse projectId={projectId} text={whyParagraph(detail.task.content)} /></p></Row>
     <Row title="怎么来的" data-task-origin=""><p className="m-0 [overflow-wrap:anywhere]"><TaskSource projectId={projectId} detail={detail} me={actorId} rework={leader?.phase === "rework"} /></p></Row>
-    <Row title="怎样算做成"><Conditions projectId={projectId} detail={detail} /></Row>
+    {includeAcceptance && <Row title="怎样算做成"><Conditions projectId={projectId} detail={detail} /></Row>}
   </section>;
 }
 

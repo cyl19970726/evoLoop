@@ -1,7 +1,7 @@
 import { acceptanceConditions } from "@evoloop/contracts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boundarySentence, firstSentence, goalName, relayCurrent, relayMarks, relayMarkWords, returnCount, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
+import { boundarySentence, firstSentence, goalName, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, returnCount, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
 
 test("谁交给谁 places the task on the step its phase or reader state names", () => {
   assert.equal(relayCurrent({ state: "in_progress", phase: "rework", reader: null }), "执行");
@@ -40,4 +40,24 @@ test("sentences, goal names, times and the completion boundary read as words", (
   assert.equal(boundarySentence({ value: "未满足：PR #622 还没有合并进主干", tone: "wait" }), "PR #622 还没有合并进主干，合并后才能关闭。");
   assert.equal(boundarySentence({ value: "交付并被使用即可关闭", tone: "plain" }), null);
   assert.equal(boundarySentence(null), null);
+});
+
+test("condition results follow their text through reorder and changed conditions stay in history", () => {
+  const reviewed = [
+    { number: 1, condition: "打开", result: "passed" },
+    { number: 2, condition: "读记录", result: "failed", reason: "不可读" },
+    { number: 3, condition: "核对", result: "notChecked" },
+  ] as const;
+  assert.deepEqual(matchConditionResults(["核对", "打开", "读新记录"], reviewed), {
+    current: [reviewed[2], reviewed[0], undefined], history: [reviewed[1]],
+  });
+});
+
+test("duplicate text is matched in recorded order only if its count is unchanged", () => {
+  const reviewed = [
+    { number: 1, condition: "打开", result: "passed" },
+    { number: 2, condition: "打开", result: "failed", reason: "第二项失败" },
+  ] as const;
+  assert.deepEqual(matchConditionResults(["打开", "打开"], reviewed), { current: reviewed, history: [] });
+  assert.deepEqual(matchConditionResults(["打开"], reviewed), { current: [undefined], history: reviewed });
 });
