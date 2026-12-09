@@ -12,3 +12,11 @@ export function appPath(href: string): string | null {
   if (!path.startsWith("/") || path.startsWith("//")) return null;
   return isAppPath(path) ? path : null;
 }
+
+/**
+ * A link to the workbench itself: this machine's own loopback (a pilot named another local port), or the address the page was opened at now (#219: behind the Hub the
+ * workbench has the Hub's address, and a delivery's deep link names it). Compared as a whole origin, so a look-alike host is not the page's own address.
+ */
+export function ownWorkbenchAddress(url: URL, currentOrigin: string | undefined = typeof window === "undefined" ? undefined : window.location.origin): boolean {
+  return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || (!!currentOrigin && url.origin === currentOrigin);
+}
