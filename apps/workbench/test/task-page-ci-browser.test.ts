@@ -323,8 +323,7 @@ test("the task page keeps unchanged condition results after closure and folds on
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
   const { projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
-  const { tasks } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
-  const task = tasks.t1;
+  const { tasks, nowTasks, projection, taskDetail } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const results = [
@@ -334,35 +333,63 @@ test("the task page keeps unchanged condition results after closure and folds on
     { number: 4, condition: "核对手机布局。", result: "notChecked" },
   ];
   for (const width of [1440, 390]) {
-    for (const view of ["current", "closed", "changed", "legacy"] as const) {
+    for (const view of ["current", "closed", "changed", "legacy", "long"] as const) {
+      const closed = view === "closed" || view === "long";
+      const task = closed ? tasks.t7 : tasks.t1;
+      const long = { number: 1, condition: "阅读固定报告并逐项核对。".repeat(50), result: "passed" };
+      const recorded = view === "long" ? [long] : results;
+      const currentRevision = "13000000-0000-4000-8000-000000000002";
       const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
       await page.route(`**/api/projects/${projectId}/tasks/${task.id}`, async route => {
         const response = await route.fetch(), detail = await response.json();
-        const current = results.map(item => `${item.number}. ${item.condition}`).join("\n");
+        const current = recorded.map(item => `${item.number}. ${item.condition}`).join("\n");
         const reviewedRevision = detail.revision.id;
         detail.task.acceptance = detail.revision.acceptance = view === "changed" ? current.replace("读完交付物", "核对新版交付物") : current;
-        if (view === "closed" || view === "changed") {
-          const id = "13000000-0000-4000-8000-000000000002";
-          detail.task.currentRevisionId = detail.revision.id = id;
+        if (closed || view === "changed") {
+          detail.task.currentRevisionId = detail.revision.id = currentRevision;
           detail.task.version = ++detail.revision.version;
         }
-        if (view === "closed") detail.task.state = detail.revision.state = "done";
+        if (closed) {
+          detail.task.state = detail.revision.state = "done";
+          detail.deliveries = taskDetail(nowTasks.g).deliveries.map((delivery: { id: string }) => ({ ...delivery, taskId: task.id }));
+        }
         const delivery = detail.deliveries.at(-1);
         detail.observations = [{ projectId, id: "13000000-0000-4000-8000-000000000001", taskId: task.id,
-          deliveryId: delivery.id, observer: "reviewer", observerKind: "agent", result: view === "closed" ? "used" : "failed", reason: view === "closed" ? "可关闭" : "整体未通过",
+          deliveryId: delivery.id, observer: "reviewer", observerKind: "agent", result: closed ? "used" : "failed", reason: closed ? "可关闭" : "整体未通过",
           evidence: "尝试读交付物。", actorId: "reviewer", createdAt: delivery.createdAt,
           ...(view !== "legacy" ? { conditionReview: {
-            taskRevisionId: reviewedRevision, results,
+            taskRevisionId: reviewedRevision, results: recorded,
           } } : {}) }];
         await route.fulfill({ response, json: detail });
       });
-      await page.goto(`${fixture.base}/p/${projectId}/tasks/${task.id}`);
+      if (closed || view === "changed") {
+        const work = projection(task);
+        await page.route(`**/work-management/tasks/${task.id}`, route => route.fulfill({ json: {
+          ...work, version: work.version + 1, currentRevisionId: currentRevision, ...(view === "changed" ? { phase: "ready", delivery: null } : {}),
+        } }));
+      }
+      await page.goto(`${fixture.base}/p/${projectId}/work`);
       await page.getByLabel("访问令牌").fill(token);
       await page.getByRole("button", { name: "进入", exact: true }).click();
+      if (closed) await page.getByRole("link", { name: "看已关闭的任务" }).click();
+      await page.locator(`main [data-task-row="${task.id}"] a[data-row-title]`).click();
+      await page.waitForURL(url => url.pathname.endsWith(`/tasks/${task.id}`));
       const intro = page.locator("[data-task-acceptance]");
       const current = intro.locator(":scope > [data-condition-count] > [data-condition-number]");
       const history = intro.locator("[data-condition-history]");
-      await current.nth(3).waitFor();
+      await current.nth(recorded.length - 1).waitFor();
+      if (closed || view === "changed") {
+        const status = current.locator(":scope > div > div > p");
+        assert.equal(await status.count(), view === "changed" ? 3 : recorded.length);
+        const position = await status.evaluateAll(labels => labels.map(label => {
+          const { left, right, top, bottom } = label.getBoundingClientRect();
+          const visible = top >= 0 && bottom <= innerHeight && label.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+          let scrolled = false;
+          for (let parent = label.parentElement; parent; parent = parent.parentElement) scrolled ||= parent.scrollTop !== 0;
+          return { top, visible, scrolled };
+        }));
+        assert.ok(position.every(row => row.visible && !row.scrolled), `first open at ${width}px (${view}): ${JSON.stringify(position)}`);
+      }
       const marks = await current.evaluateAll(rows => rows.map(row => row.getAttribute("data-condition-result")));
       if (view === "changed") {
         await current.getByText("核对新版交付物。", { exact: true }).waitFor();
@@ -379,9 +406,9 @@ test("the task page keeps unchanged condition results after closure and folds on
           await intro.getByText("这次验收没有逐条记录", { exact: true }).waitFor();
           assert.deepEqual(marks, [null, null, null, null]);
         } else {
-          if (view === "closed") await page.locator('[data-task-brief="closed"]').waitFor();
-          assert.deepEqual(marks, results.map(item => item.result));
-          assert.match(await current.nth(2).innerText(), /交付正文无法读回/);
+          if (closed) await page.locator('[data-task-brief="closed"]').waitFor();
+          assert.deepEqual(marks, recorded.map(item => item.result));
+          if (view !== "long") assert.match(await current.nth(2).innerText(), /交付正文无法读回/);
         }
       }
       await page.close();
