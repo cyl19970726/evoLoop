@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
 const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE;
+const relayShots = process.env.EVOLOOP_RELAY_SCREENSHOT_DIR;
 const skip = !required && !modulePath && "Build the app and set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE";
 const dist = resolve(import.meta.dirname, "../dist");
 const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
@@ -259,6 +260,90 @@ test("the task header offers its fixed question before opening the form for the 
     await page.getByRole("heading", { level: 1, name: tasks.t1.title }).waitFor();
     assert.equal(await section.count(), 0);
     assert.equal(commands, 0, `${width}px: the keyboard and read-only checks must not submit commands`);
+    await page.close();
+  }
+});
+
+test("a human relay recipient without task write can record read in both widths", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(frontend + "/fixture/server.mjs").href);
+  const { actorId, projectId, token } = await import(pathToFileURL(frontend + "/fixture/common.mjs").href);
+  const { formalAcceptanceTask, taskDetail } = await import(pathToFileURL(frontend + "/fixture/work.mjs").href);
+  const fixture = await startFixtureServer(dist);
+  t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, executablePath });
+  t.after(() => browser.close());
+  const detail = taskDetail(formalAcceptanceTask);
+  const taskId = detail.task.id, deliveryId = detail.deliveries[0].id;
+  const relayId = "e1ed9424-33ee-46b3-bfd1-ab5ca6680df2", observationId = "82c686c5-8f5f-4308-aa89-571aa907d227";
+  const createdAt = detail.deliveries[0].createdAt;
+  const observation = { id: observationId, projectId, taskId, deliveryId, createdAt, observer: actorId, actorId,
+    observerKind: "human", result: "used", reason: "核对汇总", evidence: "已核对固定报告的两个数和合计。" };
+  const base = "**/api/projects/" + projectId + "/tasks/" + taskId;
+
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    const page = await browser.newPage({ viewport: { width, height }, locale: "zh-CN" });
+    let mayLink = false, reads = 0, links = 0;
+    let item = { projectId, relayId, taskId, taskRevisionId: detail.revision.id, deliveryId, createdAt,
+      stage: "candidate", state: "pending", mode: "human", version: 1, recipientActorId: actorId,
+      scopeKey: "read-fixed-report", scopeDescription: "使用固定汇总报告", humanReadAt: null as string | null,
+      observationId: null as string | null, observationResult: null as string | null };
+    await page.route("**/api/session", async route => {
+      const response = await route.fetch();
+      const session = await response.json();
+      await route.fulfill({ response, json: { ...session, principal: { ...session.principal,
+        projectPermissions: { [projectId]: [mayLink ? "task" : "document"] } } } });
+    });
+    await page.route(base, route => route.fulfill({ json: { ...detail, observations: [observation] } }));
+    await page.route(base + "/acceptance-relay", route => route.fulfill({ json: { items: [item], canLinkObservation: mayLink } }));
+    await page.route(base + "/acceptance-relay/" + relayId + "/read", route => {
+      const payload = route.request().postDataJSON();
+      assert.equal(payload.expectedVersion, 1);
+      reads += 1;
+      item = { ...item, humanReadAt: createdAt, version: 2 };
+      return route.fulfill({ json: { status: "recorded", operationId: payload.operationId, items: [item] } });
+    });
+    await page.route(base + "/acceptance-relay/" + relayId + "/observation", route => {
+      const payload = route.request().postDataJSON();
+      assert.ok(mayLink);
+      assert.equal(payload.expectedVersion, 2);
+      assert.equal(payload.observationId, observationId);
+      links += 1;
+      item = { ...item, observationId, observationResult: "used", version: 3 };
+      return route.fulfill({ json: { status: "recorded", operationId: payload.operationId, items: [item] } });
+    });
+    const open = async () => {
+      await page.goto(fixture.base + "/p/" + projectId + "/tasks/" + taskId + "?tab=delivery");
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+    };
+    await open();
+    const relay = page.getByRole("list", { name: "验收接力" });
+    const read = relay.getByRole("button", { name: "确认已读验收安排" });
+    await read.press("Enter");
+    const readOnly = relay.getByText("已确认阅读。关联使用观察需要任务写权限。");
+    await readOnly.waitFor();
+    const link = relay.getByRole("button", { name: "关联本次使用观察" });
+    assert.equal(await link.count(), 0);
+    assert.equal(reads, 1);
+    assert.equal(links, 0);
+    if (relayShots) {
+      await readOnly.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${relayShots}/read-only-${width}.png` });
+    }
+
+    mayLink = true;
+    await open();
+    await link.press("Enter");
+    await relay.getByText(/使用已使用/).waitFor();
+    assert.equal(await link.count(), 0);
+    assert.equal(reads, 1);
+    assert.equal(links, 1);
+    if (relayShots) {
+      await relay.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${relayShots}/linked-${width}.png` });
+    }
     await page.close();
   }
 });

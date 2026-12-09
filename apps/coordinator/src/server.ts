@@ -212,6 +212,7 @@ export async function buildServer(options: {
   /** Whether each Session can start work now: shown on `list sessions`, the Session directory and snapshot, and the work board. Without it nothing is judged and nothing claims usable. */
   sessionUsability?: (projectId: string, sessionIds: string[]) => Promise<Map<string, { usable: boolean; reasons: Array<{ code: string; reason: string }> }>>;
   acceptanceRelay?: AcceptanceRelayService;
+  acceptanceRelayCredentials?: () => Promise<AuthConfig>;
   /** The deployed checkout: serves GET /api/version (public) and the project version and ladder reads from its build-info.json. */
   milestones?: { repoRoot: string; startedAt?: string; repositories?: () => ReadonlyArray<{ projectId: string; root: string }> };
   /** Drain mode (docs/architecture/deployment.md §2): the control and who counts as an instance maintainer. */
@@ -983,7 +984,8 @@ export async function buildServer(options: {
   await registerWorkManagementRoutes(app, options.service, options.workIndex, options.staffingRead);
   if (options.workBoard) registerWorkBoardRoutes(app, { service: options.service, ...options.workBoard });
   if (options.drain) registerDrainRoutes(app, { ...options.drain, projectAccess: (principal, projectId) => options.service.getProject(principal, projectId) });
-  if (options.acceptanceRelay) registerAcceptanceRelayRoutes(app, options.service, options.acceptanceRelay, options.workIndex);
+  if (options.acceptanceRelay) registerAcceptanceRelayRoutes(app, options.service, options.acceptanceRelay,
+    options.workIndex, options.acceptanceRelayCredentials);
   if (options.milestones) registerMilestoneRoutes(app, { service: options.service, ...options.milestones });
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);
