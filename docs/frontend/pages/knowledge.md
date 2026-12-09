@@ -65,5 +65,5 @@
 
 ## 相关
 
-- 产品：[对象关系与能力职责](../../product/workbench.md#对象关系与能力职责)、[一页认识最低应表达什么](../../product/wiki-evaluation.md#一页认识最低应表达什么)
+- 产品：[对象关系与能力职责](../../product/workbench.md#对象关系与能力职责)、一页认识最低应表达什么（该页 2026-12-09 已移出，DEC-065）
 - 架构：[Wiki 工作台](../../architecture/wiki-workspace.md)、[命令、发布和纠正](../../architecture/wiki-integration.md#4-命令发布和纠正)、[Wiki 维护机制](../../architecture/wiki-maintenance.md)、[知识关联](../../architecture/knowledge-flow.md)

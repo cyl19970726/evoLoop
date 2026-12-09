@@ -15,72 +15,83 @@
     {
       "path": "docs/product/definition.md",
       "title": "产品定义",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "入口"
     },
     {
       "path": "docs/product/core-scenarios.md",
       "title": "核心场景",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "入口"
     },
     {
       "path": "docs/product/my-day.md",
       "title": "我的一天",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "入口"
     },
     {
       "path": "docs/product/tasks-and-documents.md",
       "title": "任务与过程文档",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "经营交付"
     },
     {
       "path": "docs/product/daily-requirements.md",
       "title": "每天的需求从哪来",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "经营交付"
     },
     {
       "path": "docs/product/decisions-and-authority.md",
       "title": "决定与授权",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "经营交付"
     },
     {
       "path": "docs/product/leader.md",
       "title": "Leader",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "经营交付"
     },
     {
       "path": "docs/product/review.md",
       "title": "复盘",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "组织改进与分工"
     },
     {
       "path": "docs/product/division-core-flow.md",
       "title": "角色与分工",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "组织改进与分工"
     },
     {
       "path": "docs/product/method.md",
       "title": "方法沉淀",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "任务改进"
     },
     {
       "path": "docs/roadmap.md",
       "title": "阶段路线",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "走到哪了"
     },
     {
       "path": "docs/decisions.md",
       "title": "决定与设计状态",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "走到哪了"
     },
     {
       "path": "docs/product/workbench.md",
       "title": "项目工作台设计",
-      "group": "产品与阶段"
-    },
-    {
-      "path": "docs/product/wiki-evaluation.md",
-      "title": "Wiki 建设与有效性评价",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "参考",
+      "headingAliases": {
+        "六条端到端使用路径": "端到端使用路径"
+      }
     },
     {
       "path": "docs/frontend/README.md",

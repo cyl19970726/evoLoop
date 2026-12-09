@@ -144,6 +144,7 @@ export async function check(root) {
   for (const entry of manifest.pages) {
     if (!entry || typeof entry.title !== 'string' || !entry.title.trim() ||
         typeof entry.group !== 'string' || !entry.group.trim()) fail('docs/site.json: each page needs title and group');
+    if (entry.section !== undefined && (typeof entry.section !== 'string' || !entry.section.trim())) fail('docs/site.json: section must be a nonempty string');
     const source = repoPath(entry.path, 'manifest');
     if (!source.endsWith('.md')) fail(`manifest: expected Markdown file: ${source}`);
     if (pagePaths.has(source)) fail(`manifest: duplicate page: ${source}`);
@@ -184,13 +185,34 @@ export async function check(root) {
 }
 
 function pageHtml(manifest, page, pages) {
+  // Sidebar: top group -> optional section -> page -> (current page only) its H2 headings.
+  // A page's section is its "section" field, or the part of "group" after " · ".
+  const split = item => {
+    const [top, ...rest] = item.group.split(' · ');
+    return [top, item.section || rest.join(' · ')];
+  };
   const groups = new Map();
   for (const item of pages) {
-    if (!groups.has(item.group)) groups.set(item.group, []);
-    groups.get(item.group).push(item);
+    const [top, section] = split(item);
+    if (!groups.has(top)) groups.set(top, new Map());
+    const sections = groups.get(top);
+    if (!sections.has(section)) sections.set(section, []);
+    sections.get(section).push(item);
   }
-  const nav = [...groups].map(([group, items]) => `<section class="nav-group"><h2>${escapeHtml(group)}</h2>${items.map(item =>
-    `<a href="${escapeHtml(relUrl(page.output, item.output))}"${item.source === page.source ? ' aria-current="page"' : ''}>${escapeHtml(item.title)}</a>`).join('')}</section>`).join('');
+  const currentTop = split(page)[0];
+  const link = item => {
+    const current = item.source === page.source;
+    const here = current ? page.outline.filter(entry => entry.level === 'h2') : [];
+    const sub = here.length >= 3 ? `<ol class="nav-here">${here.map(({ id, title }) =>
+      `<li><a href="#${escapeHtml(encodeURIComponent(id))}">${escapeHtml(title)}</a></li>`).join('')}</ol>` : '';
+    return `<a class="nav-page" href="${escapeHtml(relUrl(page.output, item.output))}"${current ? ' aria-current="page"' : ''}>${escapeHtml(item.title)}</a>${sub}`;
+  };
+  const nav = [...groups].map(([top, sections], index) => {
+    const count = [...sections.values()].reduce((sum, items) => sum + items.length, 0);
+    const body = [...sections].map(([section, items]) =>
+      `${section ? `<h3>${escapeHtml(section)}</h3>` : ''}${items.map(link).join('')}`).join('');
+    return `<details class="nav-group"${top === currentTop || index === 0 ? ' open' : ''}><summary><span>${escapeHtml(top)}</span><small>${count}</small></summary>${body}</details>`;
+  }).join('');
   const outline = page.outline.length >= 3 ? `<nav class="page-toc" aria-label="本页目录"><details><summary>本页目录</summary><ol>${page.outline.map(({ id, title, level }) =>
     `<li class="toc-${level}"><a href="#${escapeHtml(encodeURIComponent(id))}">${escapeHtml(title)}</a></li>`).join('')}</ol></details></nav>` : '';
   const titleEnd = page.tokens.findIndex(token => token.type === 'heading_close' && token.tag === 'h1');

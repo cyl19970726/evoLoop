@@ -57,6 +57,6 @@
 
 ## 相关
 
-- 产品：[可比验证如何开始](../../product/wiki-evaluation.md#可比验证如何开始)、[评价怎样改变产品](../../product/wiki-evaluation.md#评价怎样改变产品)
+- 产品：可比验证如何开始（该页 2026-12-09 已移出，DEC-065）、评价怎样改变产品（该页 2026-12-09 已移出，DEC-065）
 - 合同：[EvaluationRecord：评价证据与条件](../../architecture/contracts.md#6a-evaluationrecord评价证据与条件)
 - 场景：[十个场景](../scenarios.md#十个场景)（第 9 个：评价改变下一步）

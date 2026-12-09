@@ -4,7 +4,7 @@
 
 - 审阅日期：2026-10-20
 - 对象：[单文件交互原型](../assets/workbench-prototype.html)
-- 范围：对照[产品定义](../product/definition.md)、[工作台产品约定](../product/workbench.md)、[每日循环](../product/core-scenarios.md)、[认知与分工](../product/definition.md#两个维度四个组成部分)、[Wiki 评价](../product/wiki-evaluation.md)及现有架构合同，检查可供讨论的交互路径。
+- 范围：对照[产品定义](../product/definition.md)、[工作台产品约定](../product/workbench.md)、[每日循环](../product/core-scenarios.md)、[认知与分工](../product/definition.md#两个维度四个组成部分)、Wiki 评价（该页 2026-12-09 已移出，DEC-065）及现有架构合同，检查可供讨论的交互路径。
 - 证据边界：原型使用合成对象与浏览器内临时状态，未连接服务；本文是设计审阅和局部逻辑检查，不是用户亲用验收，也不是生产系统验证。
 
 | 场景 | 原型原有缺口 | 本轮修复与交互验收点 | 仍未验证 |
@@ -23,7 +23,7 @@
 
 | 文档组 | 为什么要改 | 已补内容 |
 | --- | --- | --- |
-| [产品定义](../product/definition.md)、[工作台](../product/workbench.md)、[Wiki 评价](../product/wiki-evaluation.md) | 浏览知识还不足以表达项目推进 | 待判断、六条使用路径、日程与在途任务的区别、逐 case 效果和缺项；Review 结案与发布分离 |
+| [产品定义](../product/definition.md)、[工作台](../product/workbench.md)、Wiki 评价（该页 2026-12-09 已移出，DEC-065） | 浏览知识还不足以表达项目推进 | 待判断、六条使用路径、日程与在途任务的区别、逐 case 效果和缺项；Review 结案与发布分离 |
 | [前端](../architecture/frontend.md)、[Wiki 集成](../architecture/wiki-integration.md)、[知识流](../architecture/knowledge-flow.md) | nashsu 桌面组件不能直接对接外部服务 | 技术取舍、组件输入/事件、共同 API、固定来源、OpenViking 原生能力与自建部分、发布/纠正恢复 |
 | [领域合同](../architecture/contracts.md)、[存储](../architecture/storage.md)、[包架构](../architecture/packages.md) | 页面动作和证据需要真实归属 | 不可变候选授权与执行时复核；评价记录和 Task/Run/Review 关联；浏览器、core、adapter 的责任 |
 | [技术选型](../architecture/technology-selection.md)、[开发规范](../development/standards.md)、[阶段路线](../roadmap.md) | 参考源码、设计和实施状态不能混同 | 逐符号复用及依赖/许可核查、移植与场景验证、尚未实现的条件；导航与决定同步登记 |

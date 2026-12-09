@@ -183,3 +183,21 @@ test('bundles Mermaid locally only for diagram pages and escapes source', async 
   assert.doesNotMatch(browserBundle, /import\s*\(/);
   assert.doesNotMatch(chart, /https?:\/\//);
 });
+
+test('sidebar nests sections under a group and opens only the current group', async t => {
+  const root = await fixture(t, [
+    { path: 'README.md', title: 'Home', group: 'Start' },
+    { path: 'docs/a.md', title: 'A', group: 'Guide', section: 'First' },
+    { path: 'docs/b.md', title: 'B', group: 'Guide · Second' },
+    { path: 'docs/c.md', title: 'C', group: 'Other' },
+  ]);
+  await fs.writeFile(path.join(root, 'docs/a.md'), '# A\n\n## One\n\n## Two\n\n## Three\n');
+  await fs.writeFile(path.join(root, 'docs/b.md'), '# B\n');
+  await fs.writeFile(path.join(root, 'docs/c.md'), '# C\n');
+  await build(root);
+  const html = await fs.readFile(path.join(root, 'site/docs/a.html'), 'utf8');
+  const nav = html.slice(html.indexOf('<nav class="desktop-nav">'), html.indexOf('</aside>'));
+  assert.match(nav, /<details class="nav-group" open><summary><span>Guide<\/span><small>2<\/small><\/summary><h3>First<\/h3>.*<h3>Second<\/h3>/s);
+  assert.match(nav, /<details class="nav-group"><summary><span>Other<\/span>/);
+  assert.match(nav, /aria-current="page">A<\/a><ol class="nav-here"><li><a href="#one">One<\/a>/);
+});
