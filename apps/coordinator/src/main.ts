@@ -45,6 +45,7 @@ import { PgOutboxDeliveryStore } from "@evoloop/adapter-postgres/delivery";
 import { CollaborationRunner } from "./collaboration/runner.js";
 import { PgSchedulingStore } from "@evoloop/adapter-postgres/scheduling";
 import { PgTaskTimingStore } from "@evoloop/adapter-postgres/task-timing";
+import { dispatchDueDailyTasks } from "./scheduling/daily-tasks.js";
 import { SchedulingPump } from "./scheduling/pump.js";
 import { readDocumentOriginal } from "./documents/read-original.js";
 import { RuntimeRunner, type ManagedRuntime } from "./runtime/runner.js";
@@ -643,7 +644,10 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
   ownedCwd: async (_projectId,cwd) => { try { return await realpath(cwd) === cwd; } catch { return false; } },
   }) : null;
 lateRunner.current = runner;
-const scheduling = new SchedulingPump({ store: new PgSchedulingStore(pool), taskTiming: new PgTaskTimingStore(pool), canWrite: lease.canWrite,
+const taskTiming = new PgTaskTimingStore(pool);
+const scheduling = new SchedulingPump({ store: new PgSchedulingStore(pool), taskTiming, canWrite: lease.canWrite,
+  dispatchDailyTasks: (projectId, principal, roleId, scopeId, now) =>
+    dispatchDueDailyTasks(taskTiming, service, projectId, principal, roleId, scopeId, now),
   directDispatch: new ScheduleDirectDispatcher({ pool, workflow: { execute: (principal, command) => service.execute(principal, command as never) as never }, sessionDenial: sessionDenial(pool, () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE) as never),
     sessionLineBusinessActor,
     onError: error => console.error(error.message),

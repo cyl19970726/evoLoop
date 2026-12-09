@@ -32,6 +32,7 @@ export function sentStartedText({ sent, started }: SentStarted): string {
  */
 export function dispatchLabel(dispatch: RunDispatch | null | undefined, me: string | null): string {
   if (!dispatch) return "来源待核对";
+  if (dispatch.source === "task_timing") return "定时到点";
   if (dispatch.source === "schedule") return `日程触发 · ${dispatch.scheduleTitle?.trim() || "日程名待核对"}`;
   if (dispatch.source === "rework") return "验收退回后返工";
   if (me !== null && dispatch.actorId === me) return "你派发";
