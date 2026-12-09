@@ -70,7 +70,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 
 从[架构总览](architecture/overview.md)连续读完“问题 → 系统组成 → 一轮工作 → 对象/权威 → 变化/失败 → 实现/状态”，先建立整体模型。总览第 2 节的[结构图](architecture/overview.md#2-四部分如何组成系统)先回答人、session、协调软件与外部权威怎样配合；第 3 节的工作回路再解释一次行动如何走到真实使用和下一步。需要查全部拟议模块、端口与关系时，从[包架构的模块索引](architecture/packages.md#完整模块索引)下钻。
 
-随后按需要深入：[项目数据](architecture/project-data.md)解释对象为何分开，[知识流](architecture/knowledge-flow.md)解释认识如何进入并改变任务，[包架构](architecture/packages.md)把逻辑责任落到拟议运行与源码。查字段、表或具体服务时再进入合同、存储、选型和专题页。不要把所有技术参考当作首读前置条件。
+随后按需要深入：[项目数据](architecture/project-data.md)解释对象为何分开，[包架构](architecture/packages.md)把逻辑责任落到拟议运行与源码。查字段、表或具体服务时再进入合同、存储、选型和专题页。不要把所有技术参考当作首读前置条件。
 
 需要先了解用户目标时读[产品定义](product/definition.md)；需要判断当前能做什么时读[阶段路线](roadmap.md)。理解系统后，贡献者仍按具体任务查所属正文。
 
@@ -110,11 +110,10 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | --- | --- | --- |
 | [架构总览](architecture/overview.md) | 组件和层级怎样支撑场景，数据和责任归谁 | 负责架构或接口变化的 session |
 | [Hub 账号、邀请与项目成员](architecture/hub.md) | 独立 Hub 进程怎样管理账号、邀请、登录、令牌、服务身份与项目成员，数据边界和备份恢复是什么 | 账号、成员与多机器接入责任者 |
-| [项目数据与 Connector](architecture/project-data.md) | 任务、需求文档与 Wiki 如何关联，飞书如何接入 | 产品、架构与集成责任者 |
-| [知识关联](architecture/knowledge-flow.md) | Task、需求、Git 规范如何进入 Wiki，纠正怎样影响后续工作 | 认知与集成责任者 |
-| [包架构](architecture/packages.md) | 四部分如何落到语言、包、接口、依赖与运行边界 | 架构及实现责任者 |
-| [技术选型](architecture/technology-selection.md) | 推荐语言与核心技术、Wiki 基座/版本和有限改造边界 | 架构及选型责任者 |
-| [接口与协作合同](architecture/contracts.md) | 任务、知识、会话如何交换，失败后怎样恢复 | 接口双方与整体验收负责人 |
+| [项目数据与 Connector](architecture/project-data.md) | 任务与需求文档如何关联，飞书如何接入 | 产品、架构与集成责任者 |
+| [包架构](architecture/packages.md) | 三部分如何落到语言、包、接口、依赖与运行边界 | 架构及实现责任者 |
+| [技术选型](architecture/technology-selection.md) | 推荐语言与核心技术 | 架构及选型责任者 |
+| [接口与协作合同](architecture/contracts.md) | 任务、会话如何交换，失败后怎样恢复 | 接口双方与整体验收负责人 |
 | [存储逻辑](architecture/storage.md) | 表、固定版本、外键、事务、外置原件和恢复怎么设计 | 数据与架构责任者 |
 | [Codex 接入](architecture/codex-integration.md) | 线程/轮次如何承接任务、回收和恢复，与桌面入口如何衔接 | 运行时适配责任者 |
 | [Session 运行时](architecture/session-runtime.md) | Session 怎样创建、停止和恢复，执行中收到的消息与压缩怎样处理，Codex 与 Claude 能力有何不同 | 运行时适配责任者 |
@@ -122,9 +121,6 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | [消息 Connector 标准模式](architecture/message-connectors.md) | 微信网关、标准 Session 链路和后置的受限执行路径 | 消息集成与运行时责任者 |
 | [微信 Connector 接入与核验](development/wechat-standard-connector.md) | 精确配置、启停与原操作读回 | 运行维护者与测试者 |
 | [前端架构](frontend/architecture.md) | 工作台技术、路由、查询/命令、会话衔接与部署边界，正文位于前端目录 | 前端与核心接口责任者 |
-| [Wiki 维护机制](architecture/wiki-maintenance.md) | 参考哪些编纂机制，如何形成候选、审阅发布和纠正旧认识 | 认知与知识集成责任者 |
-| [Wiki 工作区架构](architecture/wiki-workspace.md) | 参考 nashsu 怎样做知识点、专题、双链、来源、图谱与 Review 前端 | Wiki 产品与前端责任者 |
-| [Wiki 具体集成](architecture/wiki-integration.md) | 组件接缝、共同 API、OpenViking 能力映射、Task/Document/Git 读写怎样实现 | 前端、知识与核心接口责任者 |
 
 ### 开发与维护
 
@@ -141,13 +137,10 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 
 ## 依据与状态
 
-- [研究与探索](research/README.md)：统一收录候选调查、实验协议、两个 Wiki 的完整计划/结果/机制分析及基座改造建议。原验证目录已合并到这里，后续探索也使用此入口。
+- [研究与探索](research/README.md)：统一收录候选调查、设计审阅与运行时研究。原验证目录已合并到这里，后续探索也使用此入口。
 - [路线图历史](references/roadmap-history.md)：2026-10-20 至 10-29 的按日实施与验收记录，原文保留；当前状态以[阶段路线](roadmap.md)为准。
 - [Task 定时复制：实施前分析](references/task-timing-copy-design.md)：普通 Task 一次与每日复制在实施前的字段、授权与时间分析；现行规则见[接口与协作合同](architecture/contracts.md#普通-task-的一次与每日复制)。
 - [来源与演进](references/lineage.md)：觉察、工作台协作经历与本轮方向之间的关系，以及哪些旧方案被替换。
-- [知识底座验证摘要](references/validation-summary.md)：OpenViking 与 nashsu/llm_wiki 的有限实测、缺口和下一步判据。
-- [Wiki 功能与流程对比](references/wiki-feature-comparison.md)：两个固定版本的功能清单、分色流程图与接入 evoLoop 的边界。
-- [Wiki 机制与有效性验证](references/wiki-effectiveness.md)：从两条原验证会话解释机制、反例和成立条件，提出统一对照、接力与真实使用测试。
 
 **方向已定**表示用户已明确边界；**设计提议**表示当前有理由采用但尚未实现或验收的方案；**已验证**必须同时写出版本、样本与范围。具体能力阶段在阶段路线中汇总，其他文档引用它，避免多个当前状态相互矛盾。
 

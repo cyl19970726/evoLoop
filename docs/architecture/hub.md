@@ -197,7 +197,7 @@ HUB_DATABASE_URL="$HUB_RESTORE_DATABASE_URL" HUB_PUBLIC_ORIGIN=... npm run start
 - PR2 本身没有连接机器、目录确认或请求转发；PR3 的实现与它自己的验证范围见第 12 节。
 - 没有正式主机部署、自动备份、密钥轮换、邮件发送、密码找回或两步验证（H2）。
 - 没有在真实多人、真实浏览器 HTTPS 入口或真实机器上做使用验收；候选阶段只证明自建 Hub 与真实 PostgreSQL 的账户路径。
-- 外部 Wiki、Task、Document 与 Session 原生记录仍不在 Hub 数据库内；PR3 之后也不能把 Hub 当成内容库。
+- Task、Document 与 Session 原生记录仍不在 Hub 数据库内；PR3 之后也不能把 Hub 当成内容库。
 
 ## 12. 机器加入、长连接与按项目转发（H1 PR3，Task 93307c7a）
 
