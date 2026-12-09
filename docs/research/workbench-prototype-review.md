@@ -24,7 +24,7 @@
 | 文档组 | 为什么要改 | 已补内容 |
 | --- | --- | --- |
 | [产品定义](../product/definition.md)、[工作台](../product/workbench.md)、Wiki 评价（该页 2026-12-09 已移出，DEC-065） | 浏览知识还不足以表达项目推进 | 待判断、六条使用路径、日程与在途任务的区别、逐 case 效果和缺项；Review 结案与发布分离 |
-| [前端](../architecture/frontend.md)、[Wiki 集成](../architecture/wiki-integration.md)、[知识流](../architecture/knowledge-flow.md) | nashsu 桌面组件不能直接对接外部服务 | 技术取舍、组件输入/事件、共同 API、固定来源、OpenViking 原生能力与自建部分、发布/纠正恢复 |
+| [前端](../architecture/frontend.md)、Wiki 集成、知识流 | nashsu 桌面组件不能直接对接外部服务 | 技术取舍、组件输入/事件、共同 API、固定来源、OpenViking 原生能力与自建部分、发布/纠正恢复 |
 | [领域合同](../architecture/contracts.md)、[存储](../architecture/storage.md)、[包架构](../architecture/packages.md) | 页面动作和证据需要真实归属 | 不可变候选授权与执行时复核；评价记录和 Task/Run/Review 关联；浏览器、core、adapter 的责任 |
 | [技术选型](../architecture/technology-selection.md)、[开发规范](../development/standards.md)、[阶段路线](../roadmap.md) | 参考源码、设计和实施状态不能混同 | 逐符号复用及依赖/许可核查、移植与场景验证、尚未实现的条件；导航与决定同步登记 |
 

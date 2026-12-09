@@ -169,18 +169,8 @@
       "group": "前端文档"
     },
     {
-      "path": "docs/frontend/pages/knowledge.md",
-      "title": "知识空间",
-      "group": "前端文档"
-    },
-    {
       "path": "docs/frontend/pages/schedules.md",
       "title": "日程",
-      "group": "前端文档"
-    },
-    {
-      "path": "docs/frontend/pages/evaluations.md",
-      "title": "评价与后果",
       "group": "前端文档"
     },
     {
@@ -250,7 +240,7 @@
     },
     {
       "path": "docs/architecture/project-data.md",
-      "title": "任务、文档、Wiki 与 Connector",
+      "title": "任务、文档与 Connector",
       "group": "架构 · 整体与主线",
       "headingAliases": {
         "4-关系与认知读取": "3-关系与认知读取",
@@ -260,22 +250,13 @@
       }
     },
     {
-      "path": "docs/architecture/knowledge-flow.md",
-      "title": "Task、文档与 Wiki 的关联",
-      "group": "架构 · 整体与主线",
-      "headingAliases": {
-        "4-任务执行时怎样读取": "3-任务执行时怎样读取",
-        "3-从材料变化到-wiki-发布": "4-从材料变化到-wiki-发布"
-      }
-    },
-    {
       "path": "docs/architecture/packages.md",
       "title": "包架构与运行分层",
       "group": "架构 · 运行与实现"
     },
     {
       "path": "docs/architecture/technology-selection.md",
-      "title": "技术选型与 Wiki 改造",
+      "title": "技术选型",
       "group": "架构 · 运行与实现",
       "headingAliases": {
         "2-为什么主语言选-typescript": "1-为什么主语言选-typescript",
@@ -324,33 +305,6 @@
         "4-修改刷新与失败如何呈现": "3-修改刷新与失败如何呈现",
         "5-会话与权限边界": "4-会话与权限边界",
         "2-推荐前端技术与取舍": "5-推荐前端技术与取舍"
-      }
-    },
-    {
-      "path": "docs/architecture/wiki-maintenance.md",
-      "title": "Wiki 编纂与审阅机制",
-      "group": "架构 · 界面与知识专题"
-    },
-    {
-      "path": "docs/architecture/wiki-workspace.md",
-      "title": "Wiki 知识工作区前端",
-      "group": "架构 · 界面与知识专题",
-      "headingAliases": {
-        "3-evoloop-前端查询层和知识端": "2-evoloop-前端查询层和知识端",
-        "2-从-nashsu-固定版抽取的前端机制": "3-从-nashsu-固定版抽取的前端机制"
-      }
-    },
-    {
-      "path": "docs/architecture/wiki-integration.md",
-      "title": "Wiki 前端与知识服务集成",
-      "group": "架构 · 界面与知识专题",
-      "headingAliases": {
-        "3-共同-api-的读取协议": "2-共同-api-的读取协议",
-        "4-固定来源怎样进入外置知识空间": "3-固定来源怎样进入外置知识空间",
-        "6-命令发布和纠正": "4-命令发布和纠正",
-        "5-openviking-v051-的原生面与适配面": "6-openviking-v051-的原生面与适配面",
-        "2-nashsu-前端接缝": "7-nashsu-前端接缝",
-        "7-包落点切片和验证": "8-包落点切片和验证"
       }
     },
     {
@@ -449,104 +403,9 @@
       "group": "研究 · 运行时"
     },
     {
-      "path": "docs/research/wiki-base-selection-20261019.md",
-      "title": "Wiki 基座与代码复用",
-      "group": "研究 · 综合判断"
-    },
-    {
       "path": "docs/research/workbench-prototype-review.md",
       "title": "工作台原型覆盖审阅",
       "group": "研究 · 综合判断"
-    },
-    {
-      "path": "docs/references/validation-summary.md",
-      "title": "知识底座验证",
-      "group": "研究 · 综合判断"
-    },
-    {
-      "path": "docs/references/wiki-feature-comparison.md",
-      "title": "Wiki 功能与流程对比",
-      "group": "研究 · 综合判断"
-    },
-    {
-      "path": "docs/references/wiki-effectiveness.md",
-      "title": "Wiki 机制与有效性验证",
-      "group": "研究 · 综合判断"
-    },
-    {
-      "path": "docs/research/wiki-validation-protocol-20261019.md",
-      "title": "共同实验协议",
-      "group": "研究 · 实验方法"
-    },
-    {
-      "path": "docs/research/openviking/plan.md",
-      "title": "计划与执行补记",
-      "group": "研究 · OpenViking"
-    },
-    {
-      "path": "docs/research/openviking/results.md",
-      "title": "实测结果",
-      "group": "研究 · OpenViking"
-    },
-    {
-      "path": "docs/research/openviking/integration.md",
-      "title": "接入分析",
-      "group": "研究 · OpenViking"
-    },
-    {
-      "path": "docs/research/openviking/feature-workflows.md",
-      "title": "完整机制研究",
-      "group": "研究 · OpenViking"
-    },
-    {
-      "path": "docs/research/openviking/architecture.md",
-      "title": "架构、数据与接入图",
-      "group": "研究 · OpenViking"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/plan.md",
-      "title": "计划与执行补记",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/results.md",
-      "title": "实测结果",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/integration.md",
-      "title": "接入分析",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/feature-workflows.md",
-      "title": "完整机制研究",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/architecture.md",
-      "title": "架构、数据与接入图",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/frontend-reuse.md",
-      "title": "前端代码复用边界",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/llm-wiki-candidates-direct-20261019.md",
-      "title": "LLM Wiki 候选调查",
-      "group": "研究 · 候选探索"
-    },
-    {
-      "path": "docs/research/knowledge-backends-20261019.md",
-      "title": "知识后端调查",
-      "group": "研究 · 候选探索"
-    },
-    {
-      "path": "docs/research/tencent-wiki-20261019.md",
-      "title": "腾讯 Wiki 源码核查",
-      "group": "研究 · 候选探索"
     },
     {
       "path": "docs/research/task-backends-20261018.md",

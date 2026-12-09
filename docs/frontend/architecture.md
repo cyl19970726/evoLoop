@@ -45,7 +45,7 @@
   - **服务**：coordinator 对 `/p/*` 和 `/ui` 返回 `index.html`，`/api` 与静态资源不受影响；Vite 开发服务默认同样回退。页面声明 `/favicon.svg`；Safari 还会探测 `/favicon.ico`、`/apple-touch-icon.png` 和 `/apple-touch-icon-precomposed.png`，这三条统一重定向到同一图标，避免每个页面留下三个静默 404。
 - **目标**：页面改为路由组件（布局路由承载外壳），筛选与排序用路由的 search 校验写进地址栏。以后要服务端渲染，可在同一套路由上换 TanStack Start。
 
-**读取。** 列表返回有界游标页，不首次加载全项目 Wiki 或全部 trace。搜索按任务、文档、知识分组，各给来源与修订，不把不同后端的分数合并排名。
+**读取。** 列表返回有界游标页，不首次加载全部 trace。搜索按任务、文档分组，各给来源与修订，不把不同后端的分数合并排名。
 
 - **现状**（PR4b）：读取层是 TanStack Query，在 `shared/query.ts`，缓存实例在 `app/queryClient.ts`。
   - **键**：`queryKeys.project(项目, …)` 与 `queryKeys.identity(身份, …)`，键以所属范围开头。
@@ -57,7 +57,7 @@
   - **迁移情况**：多数页面的读取已改用 `useProjectQuery`。还有少数读取自己管理状态并显式传令牌，例如日程、微信连接、分工讨论的关联读取、智能体对话的时间线；项目列表在项目之外，按身份隔离（`queryKeys.identity`）。
 - **目标**：所有服务端读取经 Query；缓存只加速读取，不裁定当前版本或批准状态。
 
-QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状态和缺项。PG 部分在一个只读事务内取得；Wiki/Git 分别读固定版本，不声称跨系统原子快照。知识服务不可用时任务仍可读，依据标为暂不可核对。服务端只装配已授权对象，前端隐藏按钮不是授权；空项目返回空态，前端不注入示例。
+QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状态和缺项。PG 部分在一个只读事务内取得；Git 读固定版本，不声称跨系统原子快照。服务端只装配已授权对象，前端隐藏按钮不是授权；空项目返回空态，前端不注入示例。
 
 现状 `App.tsx` 的 `WorkspacePages` 按项目保留已挂载页面以保住内存草稿，这不是持久恢复；外壳在 760px 两侧只换样式、不换结构，跨断点也不会卸载页面。
 
@@ -100,7 +100,7 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 
 ### 状态复核与命令边界
 
-接受、交付、使用观察、阶段选择与交接的状态只来自共同 API，按钮、表单或缓存不能自行裁定。同一对象在各入口使用同一 revision；业务、运行、同步、知识和效果状态分列。命令成功后让相关查询一起失效；日程暂停只失效日程查询，不改在途 Run。业务规则见[日常闭环](../product/core-scenarios.md)。
+接受、交付、使用观察、阶段选择与交接的状态只来自共同 API，按钮、表单或缓存不能自行裁定。同一对象在各入口使用同一 revision；业务、运行、同步和效果状态分列。命令成功后让相关查询一起失效；日程暂停只失效日程查询，不改在途 Run。业务规则见[日常闭环](../product/core-scenarios.md)。
 
 ## 4. 会话与权限边界
 
@@ -115,7 +115,7 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
   - **页面出错**：某一页渲染出错只替换这一页（`app/PageBoundary.tsx`），外壳、登录和其他已访问页面保留；路由层兜底的错误页同样是中文。页面上的“错误信息”展开后有错误信息、路由、构建 commit、时间、服务端记录编号和组件栈，可一键复制；同一份内容在显示的同时由页面经 `POST /api/projects/:id/client-errors` 交给服务保存（表 `client_render_error`，迁移 115），`GET` 同一路径读回最近的记录，不用打开控制台。选服务端而不是浏览器本地存储，是因为出错的常是别人的浏览器、截图又会被后面的画面覆盖，验收者需要在自己这边读到；保存前服务端截断并隐去令牌形态的文字，请求体只接受约定的字段（不收会话正文），每个项目只留最近 200 条、同一人 1 分钟内的同一错误只记一条。这只记页面级渲染错误，不是全站错误上报。会话页的读回（快照、实时更新）先过 `shared/sessionShapes.ts` 的形状检查，列表或资源块缺失、为 null 或类型不对时按空处理并写进 `limitations`，不再把整页带进错误边界。
 - **目标**：组件间不再传令牌；剩下的读取迁到 `useProjectQuery` 时一并去掉。
 
-公网访问须先有 HTTPS 与登录。Git、Wiki、飞书和模型凭据只在服务端；附件下载经授权并限定内容类型。
+公网访问须先有 HTTPS 与登录。Git、飞书和模型凭据只在服务端；附件下载经授权并限定内容类型。
 
 ## 5. 推荐前端技术与取舍
 
@@ -127,19 +127,11 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 | 动效 | 无统一做法 | Radix `data-state` + tw-animate-css；列表与布局用 Motion（`motion` 包）；尊重 `prefers-reduced-motion` |
 | 构建 | 已达成（#229 PR4a、PR5）：按路由拆包，每页一个 chunk；首屏只有登录门，外壳登录后加载；Markdown、Mermaid 与组件样例页按需加载。首屏 JS 预算以 `bundle-budget.json` 为准（gzip 170 KB），见上文“拆包” | 保持在预算内；提高预算要在同一改动里写明理由 |
 
-第三方组件来源与许可证记在 `apps/workbench/THIRD_PARTY.md`。知识空间的组件接缝见[知识工作区架构](../architecture/wiki-workspace.md#焦点图的组件接缝与阅读联动)；图渲染器只消费 API 给的授权子图。
+第三方组件来源与许可证记在 `apps/workbench/THIRD_PARTY.md`。
 
 ### nashsu 的技术组合如何取舍
 
-知识阅读参考 nashsu/llm_wiki，[逐文件核查](../research/nashsu-llm-wiki/frontend-reuse.md)记录其锁定版本；上游锁文件不是本项目已验证的依赖，复用按[移植验证约定](../development/standards.md#上游前端复用与工作台验证)。
-
-| 能力 | evoLoop 的做法 |
-| --- | --- |
-| 应用壳 | 去掉 Tauri 入口与文件命令，构建普通 Web 应用 |
-| Markdown | 若改用 `react-markdown` + `remark-gfm`，保持现有安全边界，链接与图片走授权 API |
-| 图关系 | 子图较大时用 Graphology + Sigma + ForceAtlas2 worker；输入由 API 限量提供 |
-| 状态 | 不移植 `useWikiStore`，服务数据交给 TanStack Query |
-| 知识编辑 | 只产生候选；富文本确有需要再评估 Milkdown |
+外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）；代码仍在仓库（`packages/adapter-wiki-openviking`），文档暂不描述。
 
 ## 6. 实现切片与验收
 
@@ -157,7 +149,7 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 
 [页面说明](README.md#页面说明)里的截图由 `npm run docs:screenshots`（`scripts/frontend/screenshots.mjs`）生成，不手工放图：
 
-- **数据**：`scripts/frontend/fixture/` 是一个合成项目（智能体、任务、文档、目标与里程碑、知识、日程、评价、微信连接等），名称、标识和时间都是编的。夹具只应答读取，写入一律拒绝。个别失败状态（如 HTML 原件读不回）由场景自己拦截那一次读取；结果未知的操作的回执由场景在打开页面前写进浏览器会话。截图展示的是夹具数据下的界面，不是使用证据；真实路径的证据按[前端旅程与截图](../development/documentation.md#前端旅程与截图怎样进入仓库)进实景旅程。
+- **数据**：`scripts/frontend/fixture/` 是一个合成项目（智能体、任务、文档、目标与里程碑、日程、微信连接等），名称、标识和时间都是编的。夹具只应答读取，写入一律拒绝。个别失败状态（如 HTML 原件读不回）由场景自己拦截那一次读取；结果未知的操作的回执由场景在打开页面前写进浏览器会话。截图展示的是夹具数据下的界面，不是使用证据；真实路径的证据按[前端旅程与截图](../development/documentation.md#前端旅程与截图怎样进入仓库)进实景旅程。
 - **画面**：先构建工作台，再逐页打开 `scripts/frontend/pages.mjs` 里列的地址。每页截 1440（右栏内嵌）和 390；有右栏的页面再截 1024，拍默认收起右栏的样子（这是 1024 的默认状态，不是场景带出来的）；登录、项目列表和账号菜单里的项目设置、结果未知的操作、仓库规范没有右栏，1024 照原样截。任务页和智能体页各留一张点开“展开右栏”/“会话详情”后的 1024 代表图（`task-drawer-1024.png`、`agent-drawer-1024.png`），其余有右栏的页面不逐一再拍抽屉打开的样子。任务页另外五个页签等补充状态只截一个宽度。输出为 `docs/assets/frontend-pages/<页面>-<宽度>.png`，文件名固定。
 - **主题**：不预存外观偏好，截到的是第一次打开时的样子，也就是默认的深色（DEC-058）。
 - **稳定**：浏览器时钟固定在 2026-11-10 11:00（Asia/Shanghai）、`zh-CN`、DPR 1，减少动态效果并关掉过渡、动画和光标；用软件光栅、单线程栅格化（GPU 栅格化每次抗锯齿边缘略有不同）；等读取停下、字体就绪后才截。PNG 压成 256 色索引图（`scripts/frontend/png.mjs`）。同一构建和夹具得到同样的字节，没变的图不重写。拉丁字母和数字用仓库里的字体（Barlow、Barlow Semi Condensed），中文用本机系统字体，换操作系统重跑会整批变化。

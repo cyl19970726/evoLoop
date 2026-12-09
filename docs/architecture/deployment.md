@@ -24,7 +24,6 @@ flowchart LR
     RT["运行时进程<br/>Codex App Server 子进程<br/>Claude Code 每 Turn 一个进程"]
     GW["消息 Connector 网关<br/>（配置后）"]
   end
-  W["外置 Wiki 服务<br/>新主机未部署"]
   U --> H
   R --> H
   H --> C
@@ -34,7 +33,6 @@ flowchart LR
   RT -->|出站请求| MS
   C --> GW
   GW <--> EP
-  C -.->|未接入| W
 ```
 
 图里每一条边都是“谁能访问谁”。要点：
@@ -43,7 +41,8 @@ flowchart LR
 - **内部服务不开公共端口。** PostgreSQL、存储以及运行时与模型相关的控制端口都不对外开放。运行时进程是协调服务在本机启动的子进程，它们访问模型服务是出站请求，不需要对外监听。
 - **身份沿用应用自己的。** 登录、项目范围和读写审阅权限仍由协调服务的身份配置判断，HTTPS 入口不另设一套业务权限。多人账户与按项目授权的第一期取舍见 [DEC-048](../decisions.md)，按 [issue #219](https://github.com/cyl19970726/evoLoop/issues/219) 实施，尚未实施。
 - **单活写者。** 同一份数据只有一个活动的协调服务在写；协调服务用一条专用数据库连接持有 advisory lock，拿不到或连接丢失就停止写入。这条规则不因换主机而放松，见[技术选型](technology-selection.md#5-数据与部署边界)。
-- **外置 Wiki 未部署。** OpenViking 在旧开发机上做过受限写读，没有部署到新主机；当前实例没有知识服务，知识相关入口按“未接入”处理。
+
+外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）；代码仍在仓库（`packages/adapter-wiki-openviking`），文档暂不描述。
 
 ## 2. 发布新版本
 
@@ -55,7 +54,7 @@ flowchart LR
    - **停服完成的判据是进程与锁真正释放。** 端口先释放，旧协调服务可能还在关闭子进程、仍持有数据库咨询锁，此时备份会被拒绝（“Coordinator is still writing”）。停服后运行 `node scripts/release-drain.mjs wait-stopped`，它查询 `pg_locks` 里协调服务的咨询锁，直到没有任何后端持有才返回；之后才备份。
    - 回退时重新加载原 LaunchAgent 可能因系统还没卸载完旧实例而失败（“Bootstrap failed: 5”）：重试并核对 `/health`，不要把一次失败当作已恢复。
    - 发布完成并核对健康后，用 `node scripts/release-drain.mjs release --reason "<完成>"` 解除排空：排队的消息和 Run 按原顺序继续。排空、解除和各自的操作者、时间、原因都留记录（`drain history`）。
-2. **再备份。** 备份 PostgreSQL 与 Blob（启用了 Wiki 时再加 Wiki 外部快照），得到带逐文件哈希的清单。三者没有共同的原子快照，一致性靠停写保证。脚本与恢复要求见[停写备份与空目标恢复](../development/local-run.md#停写备份与空目标恢复)。
+2. **再备份。** 备份 PostgreSQL 与 Blob，得到带逐文件哈希的清单。两者没有共同的原子快照，一致性靠停写保证。脚本与恢复要求见[停写备份与空目标恢复](../development/local-run.md#停写备份与空目标恢复)。
 3. **迁移数据库。** 由单一步骤按编号顺序执行新增的 schema 迁移；已执行过的迁移不改。
 4. **启动新版本并核对。** 先做只读检查，再恢复写入和运行时。
 
@@ -124,7 +123,6 @@ Blob 存储按内容的 SHA-256 保存对象：同样的字节只存一份，读
 | 事项 | 现状 |
 | --- | --- |
 | 备份周期与保留期限 | 未定（DEC-041）。在定下之前，发布前的停写备份是唯一的固定备份点。 |
-| 外置 Wiki 的去向 | 新主机未部署 OpenViking；是否部署、部署哪个版本另行决定。 |
 | 多人账户与按项目授权 | 第一期取舍见 [DEC-048](../decisions.md)，按 [issue #219](https://github.com/cyl19970726/evoLoop/issues/219) 实施；尚未实施。 |
 | 对象存储 | 当前用本机目录；何时改用对象存储见[存储](storage.md#evoloop-何时接入对象存储)。 |
 

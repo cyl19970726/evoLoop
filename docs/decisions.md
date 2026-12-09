@@ -72,7 +72,7 @@
 | DEC-062 | 工作台外壳改成一条侧栏：三个空间的入口一次列全，每个入口后面写它现在的状态；页面的样子以画布为准，先在画布上画，再照画布重写页面（使用者 2026-12-08） | 修订 DEC-036 的“保留双左栏”和 DEC-057 的“骨架不变”：外层栏和内层栏并成一条 248px 的侧栏（收起是 64px 的图标），“今天、目标与里程碑”“工作”“团队”三组入口都在，入口后面是等你处理的件数、目标还有几天、未关闭任务数、团队是否停着；入口下面是当前页自己的对象列表。工作面板紧贴侧栏，不再错开 8px、不再有 18px 圆角。三个空间的划分、手机的底部标签栏和设置菜单不变。停工提示改成每页顶上一个红色的框。结构与尺寸见[布局](frontend/layout.md)，画稿是画布上的“外壳”三块板。未做：停工记录里没有“预计何时恢复”，提示条写不出这一句。 |
 | DEC-063 | 产品文档按四张卫星图组织，每页回答一个问题，核心图都用 Archify 画（使用者 2026-12-08） | 在经营交付、组织改进两张卫星图之外增补分工和任务改进两张，四张都放在[产品定义](product/definition.md#四张产品卫星图)；其余产品页各从一张卫星图展开，页面关系见[产品文档地图](README.md#产品文档地图)。页内小图只留三张：我的一天、决定请求的往返、里程碑的一生。2026-12-08 新增八页并改了产品定义的卫星图一节；2026-12-09 把功能场景、Agent loop、日常工作三页按节并入新页并删去原页，各节原文和标题未改，旧链接改到新位置 |
 | DEC-064 | User Session 归入系统层，并承担每天的需求挖掘；任何会话做事时都可以记下发现（使用者 2026-12-08；筛选做法是提议，未实施） | 修订 DEC-055、DEC-059 的系统层组成：系统层为 Leader、分工（试行）、Evocation、User Session，Human Requirement 按需。经营交付卫星图侧卡里“不额外设第四个统筹中心”一句随之去掉。每天的需求由新的功能需求加当天发现的问题组成；发现不设专人，User Session 每天筛出候选，使用者在日报里选定，Leader 只排已登记的工作。把发现筛成“直接登记、问使用者、不提”三类和每天至多三条，是[每天的需求从哪来](product/daily-requirements.md)里的提议，使用者尚未确认；服务端的缺口见该页 |
-| DEC-065 | 外置 Wiki（LLM Wiki、知识空间、OpenViking、evaluator 与有效性评价）暂时从产品文档移出 | 使用者 2026-12-09 决定。产品定义的支撑机制现写三部分，P08 与 Wiki 评价页删除，路线 M2 只写目标行为。架构、前端、研究、参考目录里的 Wiki 专页和 `adapter-wiki-openviking` 代码未动，是否一并移出待使用者决定 |
+| DEC-065 | 外置 Wiki（LLM Wiki、知识空间、OpenViking、evaluator 与有效性评价）暂时从产品文档移出 | 使用者 2026-12-09 决定。产品定义的支撑机制现写三部分，P08 与 Wiki 评价页删除，路线 M2 只写目标行为。同日使用者决定架构、前端、研究、参考目录也一并移出：25 个 Wiki 专页移到不发布的 `docs/archive/wiki/`，其余页面里的 Wiki 内容删除。`adapter-wiki-openviking` 与工作台知识、评价页面的代码未动；本表和路线图历史里的旧条目、带日期的研究报告、`AGENTS.md` 与项目 skill 保持原样 |
 
 ## 当前设计提议
 
@@ -87,8 +87,8 @@
 | PROP-007 | 主应用推荐 TS/Node 24 LTS、npm workspaces、Fastify、Zod；主数据及运行存储按 DEC-017/018 使用 PostgreSQL | S1a 已采用并锁定 TS/Node/npm/Fastify/Zod、PG 驱动与迁移，见[技术选型](architecture/technology-selection.md)；协议迁移与生产恢复仍待后续验证 |
 | PROP-008 | OpenViking 接入方向已由 DEC-027 采纳；独立服务、认知维护留在 evoLoop 与有限 fork 仍按能力细化 | v0.5.1 是新候选而非已通过版本；核所有写入入口、来源撤回、修订/恢复及许可安排后再确定补丁 |
 | PROP-009 | **已由 DEC-036 采纳**：同源 React/TS/Vite 工作台，Router + Query 曾作为导航和读取的目标建议；共用协调 API | 见[前端架构](frontend/architecture.md)；当前仍用 hash 路由与直接请求，本轮已授权按需采用 Tailwind/shadcn/ui；Router/Query 未安装，已由 DEC-036 选为目标；远程手机访问需登录/常在线部署 |
-| PROP-010 | 采用固定 Task/Document 修订、类型化关系和来源桥接，连接 PG、Git 与外置 Wiki | 见[存储](architecture/storage.md)与[知识关联](architecture/knowledge-flow.md)；需实测约束、纠正传播、权限变化和跨系统恢复 |
-| PROP-011 | 经共同 API 改造知识阅读/关系/Review，按固定来源接 OpenViking 与 PG/Git；原型覆盖六条产品路径 | [集成方案](architecture/wiki-integration.md)和[原型审阅](research/workbench-prototype-review.md)说明切片；待验证代码移植、许可安排、发布恢复和真实效果 |
+| PROP-010 | 采用固定 Task/Document 修订、类型化关系和来源桥接，连接 PG、Git 与外置 Wiki | 见[存储](architecture/storage.md)与知识关联；需实测约束、纠正传播、权限变化和跨系统恢复 |
+| PROP-011 | 经共同 API 改造知识阅读/关系/Review，按固定来源接 OpenViking 与 PG/Git；原型覆盖六条产品路径 | 集成方案和[原型审阅](research/workbench-prototype-review.md)说明切片；待验证代码移植、许可安排、发布恢复和真实效果 |
 | PROP-012 | 复盘每日 BP：日程每天生成一个任务，负责人是复盘，消费者是使用者本人，产物是简报类过程文档；固定栏目里有分工一栏，数据来自按职责的只读统计（扩展 `scripts/scheduling-metrics.mjs`）。重型复盘降为每周一次或事件触发；试行到期自动生成回看任务（对应 DEC-056） | 受管 Session 能否承担每周深度复盘的并行取证；使用者是否实际阅读并回应每日 BP；分工栏的建议有多少被执行；容量的评价归复盘、执行归 Leader 是否成立。其中分工栏要读的按职责统计已有脚本（[分工账](development/scheduling-metrics.md#分工账按职责)），还没有接到任何日程；“试行到期自动生成回看任务”和 DEC-038 的“上一个有被接受的交付再加下一个”已有代码和自动测试（[分工检查与加人规则](architecture/contracts.md#分工检查与加人规则)），默认关闭，没有在运行的实例上启用过；每日 BP 的日程、复盘的受管 Session 都还没有做 |
 
 ## 仍未选定或未实施

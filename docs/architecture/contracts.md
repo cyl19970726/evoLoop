@@ -6,15 +6,15 @@
 
 一项工作先有观察或要求，再明确有界动作和验收。未决定的问题可保存在 issue/spec 或讨论；TaskStore 管理 Task 的责任、验收、固定主正文和四态进度。历史 TaskProposal/判断保留，不作为新任务的强制流程；创建记录也不扩大实际授权。`ScheduleStore` 可按约定时点提出或创建可追溯的工作，触发本身不授权开始 Task。飞书可以展示和接收受控编辑，任务本体仍由 PostgreSQL 维护。
 
-任务的详细要求与讨论可在过程 `Document` 中修订；仓库正式 `docs/` 由 Git 独立维护；Wiki 在仓库外维护可修订的认识及其来源。Task 与 Document 的普通链接只帮助导航，不能说明任务已经接受哪版内容。主正文从创建时就固定 DocumentRevision；开始执行时同事务形成 TaskRevision 与完整、封存的 BasisSet，固定目标、判据及实际使用的 DocumentRevision、GitSourceRef 或 Knowledge 修订；封存后不改成员，变更依据产生新任务修订与集合。派发只能使用已封存集合；后续来源更新只触发影响复核，不重写旧 Run 的依据。
+任务的详细要求与讨论可在过程 `Document` 中修订；仓库正式 `docs/` 由 Git 独立维护。Task 与 Document 的普通链接只帮助导航，不能说明任务已经接受哪版内容。主正文从创建时就固定 DocumentRevision；开始执行时同事务形成 TaskRevision 与完整、封存的 BasisSet，固定目标、判据及实际使用的 DocumentRevision 或 GitSourceRef；封存后不改成员，变更依据产生新任务修订与集合。派发只能使用已封存集合；后续来源更新只触发影响复核，不重写旧 Run 的依据。
 
-`Coordinator` 依据已开始且获授权的任务和 `RoleRegistry` 选择责任者，再由 `SessionRuntime` 承接。`Delivery` 记录产物和检查，约定的验收者判断任务是否满足判据；`StageReview` 另外观察成果是否被目标消费者实际使用、效果与偏差，并决定继续、补证或提出新工作。发送通知、Run 结束、任务交付、正式文档合入、Wiki 发布及实际使用各有自己的证据，不能互相代替。
+`Coordinator` 依据已开始且获授权的任务和 `RoleRegistry` 选择责任者，再由 `SessionRuntime` 承接。`Delivery` 记录产物和检查，约定的验收者判断任务是否满足判据；`StageReview` 另外观察成果是否被目标消费者实际使用、效果与偏差，并决定继续、补证或提出新工作。发送通知、Run 结束、任务交付、正式文档合入及实际使用各有自己的证据，不能互相代替。
 
 后文先给这些对象的权威和状态边界，再细化来源、权限、版本、结果、端口与恢复。所有跨系统读取都须保留固定引用和当前可达性观察：原件与提取文本、投影视图分开；不可变载荷与可变权限/有效性分开。
 
 ## 1. 通用身份与结果
 
-跨系统引用使用稳定的项目、任务、日程、文档、文档修订、关系、来源、知识、逻辑 Role、Session、操作和成果标识。飞书等外部平台 ID 保留在 `ExternalBinding`，不能把可变化的标题、Wiki 路径或会话窗口名当唯一身份。
+跨系统引用使用稳定的项目、任务、日程、文档、文档修订、关系、来源、逻辑 Role、Session、操作和成果标识。飞书等外部平台 ID 保留在 `ExternalBinding`，不能把可变化的标题或会话窗口名当唯一身份。
 
 每条可追溯变更至少记录行为者/承载 session、发生时间、所读基线、写入意图、操作 ID 与结果依据；可见范围跟随来源权限，不因被摘要引用而自动公开。
 
@@ -31,7 +31,7 @@
 | `senderClass` | `requirements`、`leader` 或 `session`，供需要区分发送类别的既有流程使用；不授予或收窄对象权限。 |
 | `extraCommands` | 只可列出 `document.archive`、`document.restore`。它仅对列出的那一条命令免去决定权，仍须 `document` 类别；每条命令各自生效，归档不免恢复。 |
 
-**逐命令映射。** 下面是 `commandPermissionPolicy` 的完整清单；每个命令恰好出现一次。“决定权”为“是”时，除了对象类别还须 `decisions: true`（或人类身份）。新增命令若没有登记，类型检查和该命令的运行时授权都会失败。
+**逐命令映射。** 下面是 `commandPermissionPolicy` 的完整清单（外置 Wiki 评价的 `evaluation.*` 命令随 DEC-065 不再列出）；每个命令恰好出现一次。“决定权”为“是”时，除了对象类别还须 `decisions: true`（或人类身份）。新增命令若没有登记，类型检查和该命令的运行时授权都会失败。
 
 派发入口按**原命令的实际发起者**检查决定权：`line.*`、`queue.*` 与 `schedule.dispatch.*`、`schedule.directList.*`、`schedule.directEntry.*` 都是决定类。队伍泵、直派分发器或排队泵之后可以用已具决定权的控制器主体执行推进，但不会把该权利借给只有 `management` 的发起者；拒绝发生在前置授权阶段，因而不会先写入队伍条目、确认请求、assignment 或 Run。定时直派仍须具决定权的日程授权与控制器凭据，直派分发到 Session 队伍时再次核验实际分发主体。一次成功 `queue.claim` 在同一事务内打开该 Run 的 Task 协作通道；这个内部步骤沿用已核的 `management` 决定权，不要求控制者另持 `task` 类别，也不改变 `task.start` 自身的决定类门控。
 
@@ -105,9 +105,6 @@
 | `session.profile.set` | `session` | 是 |
 | `domain.create` | `management` | 否 |
 | `domain.update` | `management` | 否 |
-| `evaluation.assessment.record` | `management` | 否 |
-| `evaluation.create` | `management` | 否 |
-| `evaluation.revise` | `management` | 否 |
 | `host.register` | `management` | 否 |
 | `host.verify` | `management` | 否 |
 | `leader.notice.handle` | `task` | 是 |
@@ -154,7 +151,6 @@
 | `task.attention.followUp.set` | `management` | 否 |
 | `task.attention.publication.record` | `management` | 否 |
 | `task.attention.thresholds.set` | `management` | 否 |
-| `evaluation.conclusion.record` | `management` | 是 |
 | `host.revoke` | `management` | 是 |
 | `role.bootstrap` | `management` | 是 |
 | `role.decide` | `management` | 是 |
@@ -166,7 +162,7 @@
 
 结果统一区分：`applied`（已回读证实目标效果生效）、`rejected`（已证实目标效果未发生并拒绝该动作）、`pending`（已接收，仍有异步处理或恢复待完成）、`unknown`（是否生效未明）。
 
-结果须绑定操作和效果范围：PG 主数据提交为 applied 时，飞书投影或 Wiki 发布仍可分别是 pending/unknown。一次多步操作保留各副作用的结果与证据；部分文件写成、索引失败或发布指针未核实，不能汇总为“全部成功”，也不能用一个 rejected 声称外部完全没有变化。
+结果须绑定操作和效果范围：PG 主数据提交为 applied 时，飞书投影仍可是 pending/unknown。一次多步操作保留各副作用的结果与证据；部分文件写成、索引失败或发布指针未核实，不能汇总为“全部成功”，也不能用一个 rejected 声称外部完全没有变化。
 
 已知待恢复记 pending，是否发生仍未明记 unknown。`unknown` 是持久待对账状态，不能映射为失败后盲重试。后端没有强制条件写能力时必须报告“不支持”，不能用“先读后写”冒充原子操作。
 
@@ -179,7 +175,6 @@
 | Run | 运行时实际承接、等待、停止和终态；Turn 结束不代替任务验收。 |
 | 操作结果 | 对应动作及效果范围的 applied/rejected/pending/unknown；不与 Run 终态或 Task 状态合用一列。 |
 | Sync | 外部投影与本体分别核对到哪版；同步失败不抹掉已提交主数据。 |
-| Knowledge 发布与有效性 | 发布修订、索引水位、待复核/撤回和后续采用分别观察；已发布不等于认识已证实。 |
 | 效果 Review | 目标消费者实际使用与预期差距；未观察保持未知，不能由 Task 或 Turn 完成自动填为通过。 |
 
 ## 2. TaskStore：行动状态的唯一权威
@@ -220,13 +215,13 @@ Document 目录列表返回 ID、标题、类型、状态、当前修订和内�
 
 不可变的是原始载荷、资源清单和形成修订时的事实；当前权限、可达性、完整性核验结果和采纳状态另记带时间的观察或决定，不回写旧正文。
 
-历史修订不能沿用过去权限绕过当前授权。补齐缺失资源或修复原件要创建新修订；原件未变而只是恢复访问，则追加核验记录。GitSourceRef 和 KnowledgeRef 固定身份/版本与当前可达、撤回、待复核观察也须分开。
+历史修订不能沿用过去权限绕过当前授权。补齐缺失资源或修复原件要创建新修订；原件未变而只是恢复访问，则追加核验记录。GitSourceRef 固定身份/版本与当前可达、撤回、待复核观察也须分开。
 
 HTML 原件保存为数据，不直接执行。默认阅读策略是静态预览：在隔离 sandbox/独立来源中禁用脚本和同源权限；不得用 `dangerouslySetInnerHTML` 或等价方式把不可信正文注入应用 DOM。交互式预览只有在独立隔离渲染环境中另行通过安全检查后才启用，且不与 evoLoop 应用共享来源或权限。HTML/CSS/图片等本地资源必须由随修订保存并校验的 assets manifest 追溯；自包含 HTML 可单独保存，但依赖资源缺失时不能声称报告完整。外链按外部引用显示，不自动复制未知网站内容、用户私人目录或未授权资源。
 
-原始修订与文本提取结果分开：从 HTML 提取的纯文本只供检索索引或 Wiki 来源，不替代原件，也不能执行报告 JS。提取记录输入源 hash、extractor 版本、状态及缺失资源/内容清单；源 hash 改变时旧提取失效，提取失败或不完整时如实返回缺项。
+原始修订与文本提取结果分开：从 HTML 提取的纯文本只供检索索引，不替代原件，也不能执行报告 JS。提取记录输入源 hash、extractor 版本、状态及缺失资源/内容清单；源 hash 改变时旧提取失效，提取失败或不完整时如实返回缺项。
 
-`RelationStore` 保存有方向、有类型的跨对象关系，例如 Task 与 Document 之间只按稳定 ID 导航的 `links_to`，以及 `justified_by`、`specifies`、`implements`、`validates`、`contradicts`、`supersedes`、`incorporated_into`。关系端点可为 Task、Schedule、过程 Document/DocumentRevision、GitSourceRef、KnowledgeRef、EvidenceRef、Delivery 或 Review；导航关系只固定对象身份，作为依据或有来源主张时才附固定修订/来源绑定。关系至少记录项目、关系作者、依据来源、观察时间、状态、ACL 和撤回／取代链。关系只表达一项**有来源的主张**，标签本身不证明任务已实现、验收已通过、知识为真或权限可继承。创建或撤回关系须校验两端身份与权限；端点、方向或类型需改变时，失效旧关系并以新 relation ID 创建新关系，不原位改掉旧版本绑定的含义。来源撤回、文档改版和 Wiki 修订触发相关关系与任务的影响复核。PG 可为跨 Task／过程文档／GitSourceRef／Wiki 导航保存 KnowledgeRef，但 Wiki 正文、来源与内部知识依赖仍由外置 KnowledgeRepository 持有。
+`RelationStore` 保存有方向、有类型的跨对象关系，例如 Task 与 Document 之间只按稳定 ID 导航的 `links_to`，以及 `justified_by`、`specifies`、`implements`、`validates`、`contradicts`、`supersedes`、`incorporated_into`。关系端点可为 Task、Schedule、过程 Document/DocumentRevision、GitSourceRef、EvidenceRef、Delivery 或 Review；导航关系只固定对象身份，作为依据或有来源主张时才附固定修订/来源绑定。关系至少记录项目、关系作者、依据来源、观察时间、状态、ACL 和撤回／取代链。关系只表达一项**有来源的主张**，标签本身不证明任务已实现、验收已通过或权限可继承。创建或撤回关系须校验两端身份与权限；端点、方向或类型需改变时，失效旧关系并以新 relation ID 创建新关系，不原位改掉旧版本绑定的含义。来源撤回和文档改版触发相关关系与任务的影响复核。
 
 `DocumentIncorporation` 关联多份过程 DocumentRevision/片段与多个 Git 正式文档目标位置；记录整理理由、Task/Delivery/Review 引用、目标 repo/path/章节、base commit、候选差异与 PR、核实的 merge commit，构建/部署结果另列。目标是 GitSourceRef/source metadata，不是 Document 行，目标表无须 FK 到 Document。
 
@@ -234,25 +229,17 @@ HTML 原件保存为数据，不直接执行。默认阅读策略是静态预览
 
 来源过程文档与 Git 目标的 ID、正文和生命周期分别保留，不把纳入当 `supersedes`。原仓库写入由授权任务完成，`DocumentSource` 不因此获得写权限；本库记录不能与远端 PR/merge/build 组成单个事务，未知结果先查既有请求和提交，不能盲建重复变更。详见[工作文档整理流程](project-data.md#6-工作文档怎样沉淀为仓库正式文档)。
 
-## 3. EvidenceStore 与 KnowledgeRepository
+## 3. EvidenceStore
 
 `EvidenceStore` 登记和定位原始材料：`sourceId`、项目、原件位置、片段定位、内容校验、来源类型、观察时间/记录时间、可见范围和撤回状态。原件可以仍在原始归档或受控材料存储；正文页里的引文和搜索索引都不是原件。取不到原件时返回“依据不可访问/已撤回”，不能从旧摘要补造证据。
 
-`KnowledgeRepository` 面向开发仓库外的 Wiki/知识空间，至少表达：提交材料或候选知识变更；按项目/主题查找；读取当前页及指定修订；标明主张是观察、推断、假设、已采纳决定、争议还是已失效；列出来源与被其支持的知识页／主张及内部依赖；提出修订与发布；导出固定修订的只读视图。跨 Wiki 与 Task／Document 的关系在 PostgreSQL `RelationStore`，不由 Wiki 维护第二份任务关系权威。每个受管项目有独立知识命名空间。底座若只能搜索并生成答案，应如实标记未支持这些维护语义。[方向出处](../references/lineage.md)
+外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）。代码仍在仓库（`packages/adapter-wiki-openviking`），文档暂不描述。
 
-贡献与发布分开：业务 session 提交“旧判断、观察与片段、解释/反例、建议范围”，Wiki 维护者负责与现行页综合、保留相反解释、处理过时链接和影响任务。新来源时间更晚不自动成为更正确的结论。来源撤回触发依赖查找及复核；受影响页先标待审，不能仅删除源记录就假定综合正文同步正确。决定的权威来自人类或授权范围内的责任者，不来自模型语气。
-
-Wiki 综合维护由有权维护者承担，领域判断由相应责任者承担；Leader 组织受影响任务，Evocation 结合独立体验研究跨任务方法和组织问题。现有“认知”模板仅是历史配置事实，不自动授予发布或统一审批职责。下一步选择通过任务与阶段约定落实，KnowledgeRepository 不因存储了一个建议而自动批准或执行该建议。Wiki evaluator 的产品验收范围见建设与有效性评价（该页 2026-12-09 已移出，DEC-065）。
-
-页发布须声明读入基线与操作 ID。当前选型未能承诺可靠的页级条件写；在受限试点中采用单维护者串行发布、发布前回读与快照，旁路写入视为必须对账的风险。只有固定版本证明服务器确实拒绝旧基线写入，才可宣称多维护者安全发布。两候选的已观察结果见[验证摘要](../references/validation-summary.md)；按 DEC-027，首个集成后端选择 OpenViking，具体版本及生产能力尚未验收。
-
-`BlobStore` 管理仓库外受控原件的准备、按 hash 核验、发布读取与撤回；PG 只登记 blob 引用。发布顺序和恢复边界见[存储设计](storage.md)，PG 事务不覆盖文件系统或对象存储。知识查询还须提供带权限和固定 revision 的类型/专题分页、正文、来源、出链/反链和有界邻域，详见[Wiki 前端模型](wiki-workspace.md)；这些是适配器需支持或明确报告缺失的合同，不假定 OpenViking 已有对应实体/API。
+`BlobStore` 管理仓库外受控原件的准备、按 hash 核验、发布读取与撤回；PG 只登记 blob 引用。发布顺序和恢复边界见[存储设计](storage.md)，PG 事务不覆盖文件系统或对象存储。
 
 Blob 身份使用稳定 ID，附内容 hash、大小、媒体类型和资源 manifest；本机路径、bucket/key 与短期访问 URL 是适配层定位，不是业务身份。迁移存储实现保留原 ID/hash 与 DocumentRevision，只切换经核验的物理绑定。端口的 prepare/verify/publish 表达完整性及业务可读状态，不要求底层提供多对象原子改名；实现必须验证未完成上传不可读、缺资源拒绝发布、PG 登记失败后对账及旧修订回读。对象存储推荐与上游存储核查见[存储选择](storage.md#evoloop-何时接入对象存储)。
 
 较大 Markdown/HTML 报告和资源 bundle 沿用同一 BlobStore；原始小型 Markdown 或小型自包含 HTML 可内联存 PG。blob 先 prepare、校验 hash 与完整 assets manifest，再由 PG 事务登记不可变 DocumentRevision 及唯一 canonical payloadRef；只有 PG 提交成功后修订才可读。未准备完成的 blob 不可见，资源不全的修订最多标记 incomplete，不能标为完整可读。`body` 与 `payloadRef` 必须互斥且恰有一个；payloadRef 指向该 revision 唯一的不可变载荷，不是另一份可编辑正文。读写都再次核权限、有效性与 hash；撤回或权限收紧时停止新读取，保留历史状态及缺项记录。
-
-发布批准绑定不可变候选修订/hash 与所读知识基线；outbox 实际执行或重新写入前再核批准、权限、来源有效性与独占资格。已发出但结果未知的操作先对账，批准后来撤销不代表先前写入未发生。审阅结案可以是拒绝、归并或无需修改；只有接受并确需改正文的项才要求另有发布回执，结案和发布保持分离。具体时序见[Wiki 集成](wiki-integration.md#4-命令发布和纠正)。
 
 ### 请求停止一个 Run
 
@@ -260,38 +247,21 @@ Blob 身份使用稳定 ID，附内容 hash、大小、媒体类型和资源 man
 
 ### 知识后端可替换合同
 
-`KnowledgeRepository` 是业务需要的端口，不能直接照抄 OpenViking HTTP 方法。下面按使用者分组，仍属于同一知识边界，不增加服务或要求所有能力第一天实现。浏览器只取得共同 API 的公开 DTO，发布和迁移端口不从浏览器出口暴露。
+外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）。
 
-| 能力分组 | 最小合同与不支持时的行为 |
-| --- | --- |
-| 读取与检索 | 按项目列页、读固定修订、来源、出/反链及有界邻域；搜索只返回候选，正文与关系再核固定身份和当前授权。缺少关系或历史读取时返回明确缺项，不能从相似度或最新版补造。 |
-| 候选、发布与回读 | 沿用候选/批准/预期基线/操作 ID；输出本次操作结果、发布修订及索引状态。端口不批准任务、不决定结论为真。 |
-| 能力与健康 | 逐项声明固定修订读取、条件发布、有界关系、迁移导出/导入及恢复范围；区分后端原生能力与适配补齐、受限单发布者或不支持，并附所验证版本与限制。未实测不标 verified；能力不等于当前用户权限。 |
-| 迁移与校验 | 管理端导出带 `formatVersion` 的固定清单，目标端支持保留 ID 的导入和校验报告。普通只读页面导出不等于完整迁移包；缺失历史、附件或来源须明确列出。 |
-
-业务身份使用 `projectId + knowledgeId + revision`，每个修订带 `contentHash`；知识 ID 和历史 revision 不包含供应商名、URI、文件名或向量索引 ID。来源保留稳定身份、原修订/hash 与片段；内部关系保留稳定 `edgeId`、端点和所据修订、方向/类型、主张来源及撤回/取代记录。改名不换 ID，同名不合并，迁移不重编号；找不到历史版返回缺项，不能重定向到当前版。物理 URI/外部 ID 只在适配器绑定中解析；绑定和外置 manifest 必须可恢复。
-
-知识内部关系由外置知识空间维护；跨 Task/过程 Document/Git/Knowledge 的关系仍由 `RelationStore` 维护。查询装配层返回统一图视图，但不把两类关系复制成第二份可编辑图数据库。检索相关性和布局聚类只作为导航提示，不能生成“支持”“证明”边。
-
-图查询须声明焦点、关系范围、页长与深度上限；响应区分完整/截断/部分/不可用，附节点及边的来源修订、分源水位、继续读取依据。无结果和后端不支持是不同状态。权限先于关系拼装和计数；隐藏节点的名称、边和数量不得泄漏。历史页关系和当前反链分开，跨 PG/Wiki 的视图不声称全局历史快照。[图谱交互与读取](wiki-workspace.md)维护具体界面和查询形状。
-
-迁移包必须覆盖当前发布指针、保留范围内的不可变正文/候选/来源、附件清单与字节校验、内部关系和失效历史、权限映射、发布操作引用；外部原件可只保留固定定位与 hash，但必须标记依赖是否可达。PG 的 Task/Review 等记录保持原权威，通过原 ID 校验连接。向量、全文索引、图布局坐标是可重建派生物，不要求原样搬迁；重建后的检索质量另测。切换前后使用同一端口合同测试，运行步骤见[迁移设计](wiki-integration.md#9-以后替换知识后端怎样保留前端与历史)。
-
-## 3a. DocumentSource、SourceBridge 与 ContextQuery
+## 3a. DocumentSource 与 ContextQuery
 
 `DocumentSource` 是 Git 来源读取端口：按仓库稳定身份、白名单路径及固定 commit 读取原始字节，返回独立 `GitSourceRef`、内容校验、权限/可达性与来源状态；观察指定分支变化只产生新的候选来源引用，不自动采纳。Git 路径移动保留旧 GitSourceRef 并登记新 repo/path/commit/hash；无需也不得强制映射到 Document ID。正式 HTML 视图不另作独立来源。Git 端口不代替原仓库的修改与审阅流程。
 
-`SourceBridge` 用例组合 Task/过程 Document 固定修订、GitSourceRef、DocumentSource 和 EvidenceStore 读取，将选定材料交给外置知识空间。最少关联项目、来源类型、原对象/修订或 repo/path/commit/hash、片段、内容 hash、过程文档的采纳/撤回状态或 Git 来源的可达/撤回状态、权限策略版本、转换器版本和目标空间；据此去重并保留外部 sourceRef/处理回执。权限检查覆盖原件、摘要与目标可见范围。PG 保存传递映射，Wiki 保存来源内容及内部依赖；资料已送达、索引可用、知识已维护分别观察。来源变化触发影响复核，不能因入库成功就改 Task 或需求的接受状态。
+`ContextQuery` 为人或 session 装配有限上下文：Task 的过程文档导航链接、TaskBasis 固定的过程 DocumentRevision/GitSourceRef（repo/path/commit/hash）、当前变化/反例、真实使用结果及缺项。返回每项权限、读取时间、修订与校验，区分普通导航和历史依据；不得把未固定的 Document 最新版冒充执行基线，也不得补造无法读取的来源。跨系统没有共同快照事务，精确引用组合不等于全局同时一致。上下文送达只证明传递，使用/采用由后续产物证据判断。
 
-`ContextQuery` 为人或 session 装配有限上下文：Task 的过程文档导航链接、TaskBasis 固定的过程 DocumentRevision/GitSourceRef（repo/path/commit/hash）/Knowledge 修订、当前变化/反例、真实使用结果及缺项。返回每项权限、读取时间、修订与校验，区分普通导航和历史依据；不得把未固定的 Document 最新版冒充执行基线，也不得补造无法读取的来源。跨系统没有共同快照事务，精确引用组合不等于全局同时一致。上下文送达只证明传递，使用/采用由后续产物证据判断。
-
-Task 接受和 Run 派发固定到不可变 TaskRevision 及依据集合；更新当前任务不改旧 Run 的依据。派发前复核权限、业务接受状态和重要来源/知识有效性，已撤回或待复核依据不得因后台扫描尚未完成而继续无条件使用。无法核对外置修订时报告缺项；跨系统检查后仍可能变化，不能宣称跨系统线性一致。具体表与约束见[存储设计](storage.md)，传递、反向影响和例子见[知识关联](knowledge-flow.md)。
+Task 接受和 Run 派发固定到不可变 TaskRevision 及依据集合；更新当前任务不改旧 Run 的依据。派发前复核权限、业务接受状态和重要来源有效性，已撤回或待复核依据不得因后台扫描尚未完成而继续无条件使用。无法核对外置修订时报告缺项；跨系统检查后仍可能变化，不能宣称跨系统线性一致。具体表与约束见[存储设计](storage.md)。
 
 ## 3b. 工作台 Query / Command 合同
 
 工作台、CLI、Agent 工具和 connector 共用领域命令。QueryService 只装配已授权的对象和关系，返回固定修订、当前版本、分源状态与缺项，不把搜索摘要当权威正文。Command 包含 operationId、行为者、项目、预期版本和变更意图；权限、状态和基线由服务端 core 在提交时核验。Journal 保存这些字段的规范化命令摘要；同一 operationId 的摘要不一致则拒绝，一致时重新核当前授权后回读原结果，不以当前较新对象版本重新执行旧命令。
 
-浏览器保存新草稿不自动采纳它；已采纳的版本指针由显式决定和条件更新改变。发生冲突保留输入并返回可复核的当前版本；结果未知按 operationId 查询，而不是换 ID 重发。UI 分别呈现业务、运行、同步、知识和效果状态。刷新提示只要求回读，不能直接推进状态。前端结构与范围见[前端架构](../frontend/architecture.md)。
+浏览器保存新草稿不自动采纳它；已采纳的版本指针由显式决定和条件更新改变。发生冲突保留输入并返回可复核的当前版本；结果未知按 operationId 查询，而不是换 ID 重发。UI 分别呈现业务、运行、同步和效果状态。刷新提示只要求回读，不能直接推进状态。前端结构与范围见[前端架构](../frontend/architecture.md)。
 
 ### Session 工作观察：有界读取同一份事实
 
@@ -317,10 +287,10 @@ PG 在源写入的同一事务追加只含引用、状态与短预览的观察�
 
 - **仓库**：取服务启动时载入的集成配置 `repositories` 里本项目的条目，只给 `repositoryId` 与 `allowedPaths`。Git 来源不接受的条目（允许路径是绝对路径或越出仓库，或同一仓库登记两次）不返回。任一项目有这样的条目时，Git 来源拒绝整份登记，所有项目都读不了：此时返回 `status: "unavailable"`、`reason: "registration_invalid"`，`items` 仍列出本项目的条目，但它们当前读不了；`/api/session` 的 `sourceConfiguration.git` 也按同一规则为 false。服务器检出路径 `root` 不返回；配置里没有仓库网址，也不补造。
 - **能力**：每项为 `{key,scope,readAt,state,reason,pending}`，`state` 是 `configured`、`not_configured` 或 `unknown`，`scope` 标出只看本项目（`project`）还是全服务一项设置（`service`，文档原件与 HTML）。
-  - **按哪处检查**：Git 来源要整份仓库登记被 Git 来源接受，任一条不合法则所有项目都读不了（`repository_registration_invalid`）；知识看 `knowledge.projectIds`；日程看本项目的日程授权，持有者要有 `management` 类别与决定权；任务定时与每日复制只认后缀是 UUID 的 `task-timing:` 授权和每日复制授权，持有者此刻须为项目成员并有 `task` 类别与决定权；自动循环与编排要控制者身份是项目成员、有相应对象类别与决定权、含本项目，并在本项目某个职责下恰有一条运行授权且目录被接受；运行时看本项目的运行授权（目录须被接受），或在编排启用时控制者自己的、未过期的委派模板；飞书要有持该项目授权且能写 `task` 的身份；微信只认已启用的 `standard` 接收授权，`restricted` 不能激活，不计入。
-  - **reason**：写明是哪个开关没开（`knowledge_disabled`、`scheduling_disabled`、`orchestration_disabled`、`runtime_disabled`、`feishu_disabled`、`message_connectors_disabled`、`session_messages_disabled`、`documents_disabled`、启动时没有网关 `gateway_not_configured`），或本项目未配置、授权持有者权限不够、目录不被接受、控制者不含本项目等。
+  - **按哪处检查**：Git 来源要整份仓库登记被 Git 来源接受，任一条不合法则所有项目都读不了（`repository_registration_invalid`）；日程看本项目的日程授权，持有者要有 `management` 类别与决定权；任务定时与每日复制只认后缀是 UUID 的 `task-timing:` 授权和每日复制授权，持有者此刻须为项目成员并有 `task` 类别与决定权；自动循环与编排要控制者身份是项目成员、有相应对象类别与决定权、含本项目，并在本项目某个职责下恰有一条运行授权且目录被接受；运行时看本项目的运行授权（目录须被接受），或在编排启用时控制者自己的、未过期的委派模板；飞书要有持该项目授权且能写 `task` 的身份；微信只认已启用的 `standard` 接收授权，`restricted` 不能激活，不计入。
+  - **reason**：写明是哪个开关没开（`scheduling_disabled`、`orchestration_disabled`、`runtime_disabled`、`feishu_disabled`、`message_connectors_disabled`、`session_messages_disabled`、`documents_disabled`、启动时没有网关 `gateway_not_configured`），或本项目未配置、授权持有者权限不够、目录不被接受、控制者不含本项目等。
   - **调用者**：日程、任务定时、运行时、飞书按身份授权，`state` 说本项目有没有可用授权，`callerGranted` 说当前调用者能不能用。调用者既要持有授权，所用令牌也要有请求需要的对象类别和决定权：新建日程要 `management` 类别与决定权，预留运行会话要 `session` 类别与决定权，每日复制要 `task` 类别与决定权，飞书操作要 `task` 类别与决定权，每日复制还要身份文件此刻认它可写该类对象。不能用时 `callerReason` 说明原因（没有授权、令牌缺对象类别或决定权、此刻不是写者）。任务定时的授权按职责给，`callerGranted` 不区分职责：给某个任务设每日复制，仍要有该任务所属职责的授权。
-  - **何时生效**：`readAt` 标明服务端是启动时读（`start`：仓库、知识、编排、飞书、文档原件）还是部分在启动时读、其余在使用时重读（`start_and_use`：日程、任务定时、运行时、微信）。日程的每次执行都重读集成文件，并在它启用日程时重读身份文件，读不了时整次执行失败，所以文件读不了时日程记 `unknown`。返回的是当前实际生效的结论；磁盘上的集成文件或身份文件重启后会得出另一结论时，`pending` 给出那个结论，否则为 null。文件读不了时，依赖它的部分记 `unknown`（`configuration_unreadable` 或 `identities_unreadable`）。
+  - **何时生效**：`readAt` 标明服务端是启动时读（`start`：仓库、编排、飞书、文档原件）还是部分在启动时读、其余在使用时重读（`start_and_use`：日程、任务定时、运行时、微信）。日程的每次执行都重读集成文件，并在它启用日程时重读身份文件，读不了时整次执行失败，所以文件读不了时日程记 `unknown`。返回的是当前实际生效的结论；磁盘上的集成文件或身份文件重启后会得出另一结论时，`pending` 给出那个结论，否则为 null。文件读不了时，依赖它的部分记 `unknown`（`configuration_unreadable` 或 `identities_unreadable`）。
   - 只报告配置状态，不返回路径、令牌、密钥、网址、其中的凭据或控制者身份。
 - **成员名字**：成员清单的 `displayName`、`nameVersion` 来自本项目的身份名字修订。首次登记前分别是 `null`、0。明确关联职责时带 `roleTitle`。管理者用 `project.member.name.set` 按预期版本登记、改名或清除；每版保留操作者、原因和时间。
 - **成员**：每人给出 `identityKind`、对象类别、决定权、Session 范围与三项结论，各按服务端对应的检查：`canRead` 是 HTTP 认证（启动时的身份快照）接受的某一条凭据是本项目成员；`canWrite` 要两边都成立：写请求用的令牌来自启动时的快照，业务写者检查每次重读身份文件，两边都要有某一条凭据可写某类对象，只在文件里加了类别的人在重启前仍不能写；`canReview` 是 `hasCurrentStudyReviewer`（启动时的快照，该身份在本项目的每条凭据都有 `management` 类别与决定权，几条不完整的授权不拼成完整权限）。`identityFile: "changed"` 表示本项目的身份条目自启动后被改过（只比对身份、类型、类别、决定权与 Session 范围，不比对令牌）；此时 `pending` 给出重启后的登录、写与决定结论。本机 coordinator 用本机身份文件，`source: "local_identities"`；Hub 模式（#219）由 Hub 账户经同一注入接口提供。不返回令牌或其任何派生值，不列别的项目的成员，也不列成员能访问的其他项目。项目成员能看到同项目其他成员的身份与权限，用于选择验收人。
@@ -355,7 +325,7 @@ HostLink 独立记录 Role、owned Session 或外部 Codex Desktop 引用及历�
 
 **同职责容量（DEC-038、DEC-059）。** 试行中的分工智能体在授权内决定同一 Role 增减 Session。未设置分工智能体的项目由 Leader 的每日评估承担。Leader 读取未完成、未分派、阻塞、待验收和待发布的工作，结合依赖、Session 能力、占用、健康与预算，提供可并行范围、合适的最大并行度及在途事实。分工用这些事实判断是否增减，一次一个。上次增加的实例有被接受的交付、变动有成效证据后，再考虑下一次。增加实例时划清工作树、文件与整合责任，负担下降或任务结束时评估复用、释放或退役。退役由 Leader 核业务责任，引擎核运行状态，见[验收接力与临时 Session 退役](#验收接力与临时-session-退役)。
 
-Evocation 对照任务负荷、结果、User Session 亲用和 Wiki 缺口，提出方法与工具的改进，回看分工对编制和技能配置的决定。分工带证据提出新增长期职责或撤回职责，交使用者决定（DEC-001/003、DEC-059）。提案进入 TaskStore，试行含目标、成本、效果观察和退出条件。任何 Session 都可提供问题和证据。[产品职责](../product/division-core-flow.md#共同前提谁负责信息在哪里)
+Evocation 对照任务负荷、结果、User Session 亲用，提出方法与工具的改进，回看分工对编制和技能配置的决定。分工带证据提出新增长期职责或撤回职责，交使用者决定（DEC-001/003、DEC-059）。提案进入 TaskStore，试行含目标、成本、效果观察和退出条件。任何 Session 都可提供问题和证据。[产品职责](../product/division-core-flow.md#共同前提谁负责信息在哪里)
 
 要在后台 runner 已运行时给首次认知固定 trace，`loop.enroll` 可选以 paused 状态登记，再由原有声明命令以 Loop CAS 固定材料，最后通过原有 `loop.state active` 开始。旧 enroll 省略初态仍为 active，历史操作摘要与预算不变；暂停中的 runner 不建立新的 Task/Dispatch/Run。
 
@@ -390,7 +360,7 @@ Evocation 对照任务负荷、结果、User Session 亲用和 Wiki 缺口，提
 
 ## 5. Coordinator：派发、交接与恢复
 
-首期仍用单活协调者串行派发，租约、并发条件和失去独占后的停写行为在 PostgreSQL 上验证；不再把飞书记录字段当独占锁。数据库条件更新能约束内部抢占，却不提供跨 Codex、飞书和 Wiki 的恰好一次副作用。
+首期仍用单活协调者串行派发，租约、并发条件和失去独占后的停写行为在 PostgreSQL 上验证；不再把飞书记录字段当独占锁。数据库条件更新能约束内部抢占，却不提供跨 Codex 和飞书的恰好一次副作用。
 
 协调者消费 PostgreSQL 中 TaskStore 当前状态和 RoleRegistry 约定，按已授权规则选责任者，再调用 SessionRuntime；它不作知识真值或产品价值的最终裁决。最小运行记录保留：任务/Role/Session、派发操作 ID、预期动作、请求时间、运行时回执、最近已知状态、检查水位与下一次核对时间。业务 Task、外部同步 Sync、运行 Run 和效果 Review 各有状态，不合并成一个“完成”；各对象显示当前读回的状态、观察时间与下一责任；Run 的终态不能代替任务验收或消费者使用。普通受管执行者的 `ordinary.submit` 先绑定当前 Run、Task 修订和固定结果意图；原 Run 未知或仍在途时不伪造 Delivery，终态封存核对后才生成本轮唯一固定交付。声明消费者对当前交付的 Observation 与有权者的 Task close 各自独立；返工后的旧交付或旧 `used` 不验收新修订。业务操作方法见[Agent CLI](../development/agent-cli.md#普通-run-本人提交与终态封存)，完整用户接力见[核心场景](../product/core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)。
 
@@ -570,19 +540,11 @@ Task 协作通道把 question/answer/progress/blocker/handoff/result 固定到�
 
 ## 6. StageReview：从交付到下一阶段
 
-每个阶段记录目标、交付判据、预期使用效果、必须弄清的未知、责任者和读入的知识/正式文档修订。阶段结束关联实际交付、真实使用过程、用户反馈、失败/反例、成本、改变或保留的认识、下一阶段任务与 Role 试行建议。若只有产物没有亲用或效果证据，结果是“交付已完成、效果未知”；不填零或成功。
+每个阶段记录目标、交付判据、预期使用效果、必须弄清的未知、责任者和读入的正式文档修订。阶段结束关联实际交付、真实使用过程、用户反馈、失败/反例、成本、改变或保留的认识、下一阶段任务与 Role 试行建议。若只有产物没有亲用或效果证据，结果是“交付已完成、效果未知”；不填零或成功。
 
-下一阶段工作应能追到上一阶段的判断及其来源；相关知识修订若被推翻，未执行任务标待复核。读取端只取与当前任务相关的页和关键反例，再下钻原料，不把整套 Wiki 当作无条件提示词。是否改善要与直接读取原材料等可比基线对照，记录编译、维护、读取和纠错的总成本。
+下一阶段工作应能追到上一阶段的判断及其来源。
 
 回看结果应形成继续、补证、修订、暂缓、结束或请求具体取舍的选择，关联目标、依据修订、预期观察、责任和资源范围。已授权且有明确正文、责任和验收的行动进入 TaskStore；没有新证据或有价值动作时允许等待/结束。阶段回看可由交付、使用反馈、来源变化或约定周期触发，触发成功不等于认知已完成，任务创建也不等于已执行。
-
-## 6a. EvaluationRecord：评价证据与条件
-
-首片以 `EvaluationRevision`、`EvaluationAttempt`、`EvaluationAssessment`、`EvaluationConclusion` 四种追加事实实现固定条件评价，沿用现有 Task、Session、Run、Delivery、ConsumerObservation；不新增评价执行器或状态机。定义修订固定一个进行中 Task 的来源修订及业务签名（正文、验收、封存依据与保留决定、外部来源），协议、共同材料、共同指令、判据和两种条件：直接读固定材料、额外读指定 Wiki 修订。两组声明相同模型与环境；若 Task 已强制采用 Wiki，则不能建立声称“直接”的对照。定义改变时追加新修订，旧尝试及判断仍归旧修订。
-
-每次首次或重试都要以新的受管 Session 预留真实 Run，并在同一事务追加 `EvaluationAttempt`。它分别保存来源 `sourceTaskRevisionId` 与本次派生、实际执行的 `actualTaskRevisionId`；两者不可混写。派生时重新核 Task 签名及外部来源快照，变更则拒绝派发。启动前协调器应从固定协议、共同材料、必需 Task 依据/外部来源及该组 Wiki 修订生成受控 Blob 输入包，记录内容 hash、清单 hash、构建版本和固定来源；Run 绑定包后才可派发，原生执行须读取相同字节。不存在包或来源不可核时不能用摘要代替运行。
-
-评审为每个尝试追加固定 Delivery/Observation、来源忠实、知识采用、交付质量、真人效果、逐项成本与证据；Delivery 必须显式关联该 Attempt 的 Run，Observation 必须属于所选 Delivery，旧无归因交付不能自动匹配。`null` 成本是未知而非零，Agent 使用不等于真人效果。纠正以 `supersedesId` 指向旧判定，不覆盖历史。结论须引用包括失败与重试在内的全部尝试的当前判定，说明可比性、局限、下一步选择及受影响固定引用。首片没有全阶段成本覆盖及技术隔离证明，只能记 `with_limits` 或 `unknown`，即使两组有尝试及局部成本也不能记完全可比。后续行动可固定引用同项目现有 Task 的指定 TaskRevision；核实身份后仍不自动创建、开始或关闭它。PG 保存四种事实及固定身份，原件与输入包由受控 Blob 保存，活 Wiki 正文仍外置。评价结论不自动关闭 Task、发布 Wiki 或代替阶段回看；后续行动仍走既有授权与任务规则。目标方法见产品评价约定（该页 2026-12-09 已移出，DEC-065）。
 
 ## 7. ScheduleStore 与触发实例
 
@@ -653,9 +615,9 @@ Task 协作通道把 question/answer/progress/blocker/handoff/result 固定到�
 
 ## 8. 合同验收与尚未承诺的保证
 
-第一条端到端试点至少贯穿：来源入库 → 两个 session 的相反解释 → Wiki 维护修订 → PostgreSQL 任务引用固定修订并执行 → 飞书投影与入站协作对账 → 交付后的实际亲用 → 依据效果形成下一任务/职责试行。随后演练文档旧基线写、同基线 Wiki 写、任务出站成功但丢响应、飞书入站冲突与投影删除、来源撤回、协调者重启、知识恢复及新 session 独立消费。每项报告要分开记录“原生能力、官方 Skill/模型行为、项目适配、人工操作、尚未观察”。
+第一条端到端试点至少贯穿：来源入库 → 两个 session 的相反解释 → PostgreSQL 任务引用固定修订并执行 → 飞书投影与入站协作对账 → 交付后的实际亲用 → 依据效果形成下一任务/职责试行。随后演练文档旧基线写、任务出站成功但丢响应、飞书入站冲突与投影删除、来源撤回、协调者重启及新 session 独立消费。每项报告要分开记录“原生能力、官方 Skill/模型行为、项目适配、人工操作、尚未观察”。
 
-当前没有证据可承诺飞书事件完整投递、跨平台恰好一次执行、外部投影立即一致、OpenViking 0.5.0 安全多写者发布、源撤回自动修正全部页、可靠通知送达或 Wiki 比直接材料更高效。S1a 已验证 PG 内部事务、同基线竞争与固定依据；范围见[实测报告](../research/design-review-20261020.md)，不能将其外推到未接入的合同。任何实现只能在验证后的边界内向上暴露能力；升级后重新跑相应案例。更细的测试和代码约定见[开发规范](../development/standards.md)。
+当前没有证据可承诺飞书事件完整投递、跨平台恰好一次执行、外部投影立即一致或可靠通知送达。S1a 已验证 PG 内部事务、同基线竞争与固定依据；范围见[实测报告](../research/design-review-20261020.md)，不能将其外推到未接入的合同。任何实现只能在验证后的边界内向上暴露能力；升级后重新跑相应案例。更细的测试和代码约定见[开发规范](../development/standards.md)。
 
 ## 9. 分工讨论的可信关系反查
 
