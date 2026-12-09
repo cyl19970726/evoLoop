@@ -217,7 +217,7 @@ export function api(token = "", timeoutMs = 15000) {
         `${projectPath(p)}/work-management/index?view=${view}&limit=50${cursor ? `&cursor=${key(cursor)}` : ""}${includeClosed ? "&includeClosed=true" : ""}`, { signal }),
     leaderTask: (p: string, id: string) => call<LeaderWorkTask>(
       `${projectPath(p)}/work-management/tasks/${key(id)}`),
-    acceptanceRelay: (p: string, id: string) => call<{ items: import("@evoloop/contracts/acceptance-relay").AcceptanceRelayView[] }>(
+    acceptanceRelay: (p: string, id: string) => call<{ items: import("@evoloop/contracts/acceptance-relay").AcceptanceRelayView[]; canLinkObservation?: boolean }>(
       `${projectPath(p)}/tasks/${key(id)}/acceptance-relay`),
     recordHumanAcceptance: async (p: string, taskId: string, relayId: string, step: "read" | "observation",
       command: { operationId: string; expectedVersion: number; evidence?: string; observationId?: string }) => {
