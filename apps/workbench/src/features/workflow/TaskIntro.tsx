@@ -16,7 +16,7 @@ import { useRevisions } from "./TaskHistoryTab";
 import { useAssignmentHistory } from "./TaskRuntimeTab";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
 import { latestDeliveryUse } from "./taskPagePresentation";
-import { boundarySentence, firstSentence, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
+import { boundarySentence, firstSentence, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
   type RelayMark } from "./taskReadingPresentation";
 
 const uuid = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
@@ -123,9 +123,8 @@ function Row({ title, children, ...data }: { title: string; children: ReactNode;
 function Conditions({ projectId, detail }: { projectId: string; detail: TaskDetail }) {
   const lastObservation = detail.observations?.at(-1);
   const review = lastObservation?.conditionReview;
-  const currentReview = review?.taskRevisionId === detail.revision.id ? review : undefined;
-  const pastReview = review && !currentReview ? review : undefined;
-  const items = currentReview?.results.map(item => item.condition) ?? acceptanceConditions(detail.task.acceptance);
+  const items = acceptanceConditions(detail.task.acceptance);
+  const { current, history } = matchConditionResults(items, review?.results);
   const actors = detail.proposal?.consumer ? [detail.proposal.consumer] : [];
   const { delivery, use, count } = latestDeliveryUse(detail.deliveries ?? [], detail.observations ?? []);
   const closed = detail.task.state === "done" || detail.task.state === "cancelled";
@@ -143,12 +142,12 @@ function Conditions({ projectId, detail }: { projectId: string; detail: TaskDeta
       {read && <> <a className={pageLink} href={read.href}>{read.words}</a></>}
       {boundary && <span className="block text-text-secondary" data-condition-boundary="">{boundary}</span>}</p>
     {items.length > 0 && <TaskConditionList projectId={projectId} identity={`task-acceptance-${detail.revision.id}`}
-      conditions={items} results={currentReview?.results} actors={actors} />}
+      conditions={items} results={current} actors={actors} />}
     {lastObservation && !review && <p className={cn(pageMuted, "m-0")}>这次验收没有逐条记录</p>}
-    {pastReview && <details className="text-label text-text-secondary" data-condition-history="">
+    {history.length > 0 && <details className="text-label text-text-secondary" data-condition-history="">
       <summary className="w-fit cursor-pointer font-medium">按上一版核的</summary>
-      <TaskConditionList projectId={projectId} identity={`task-acceptance-history-${pastReview.taskRevisionId}`}
-        conditions={pastReview.results.map(item => item.condition)} results={pastReview.results} actors={actors} />
+      <TaskConditionList projectId={projectId} identity={`task-acceptance-history-${review?.taskRevisionId}`}
+        conditions={history.map(item => item.condition)} results={history} recordedNumbers actors={actors} />
     </details>}
   </div>;
 }

@@ -1,7 +1,7 @@
 // The words of a task page's reading column (the canvas drawing of 任务, its <main>): the steps of 谁交给谁 and where the task stands on them,
 // the acceptance conditions one per line, the last verdict as a sentence, and short times. Pure, so the page and the tests read the same rules.
 import type { LeaderWorkPhase } from "@evoloop/contracts/work-index";
-import type { ConsumerObservation, TaskState } from "@evoloop/contracts";
+import type { ConditionReview, ConsumerObservation, TaskState } from "@evoloop/contracts";
 import { dayKeyOf, shortWhen } from "../../shared/dayTime";
 import { reasonSentence } from "../../shared/readerText";
 
@@ -79,4 +79,24 @@ export function boundarySentence(fact: { value: string; tone: "ok" | "wait" | "u
   if (fact.tone === "ok") return `${rest}，可以关闭。`;
   if (fact.tone === "wait") return `${rest}，合并后才能关闭。`;
   return fact.value.startsWith("读不到") ? `${rest}读不到，读不到时不能关闭。` : `${fact.value}；现在是否满足还没读回。`;
+}
+
+type ReviewedCondition = ConditionReview["results"][number];
+
+/** Match recorded results by exact condition text. Indistinguishable duplicates with changed counts stay in history. */
+export function matchConditionResults(conditions: readonly string[], recorded: readonly ReviewedCondition[] = []) {
+  const byText = new Map<string, { results: ReviewedCondition[]; next: number }>();
+  for (const item of recorded) {
+    const matches = byText.get(item.condition);
+    if (matches) matches.results.push(item);
+    else byText.set(item.condition, { results: [item], next: 0 });
+  }
+  const counts = new Map<string, number>();
+  for (const condition of conditions) counts.set(condition, (counts.get(condition) ?? 0) + 1);
+  const current = conditions.map(condition => {
+    const matches = byText.get(condition);
+    return matches && matches.results.length === counts.get(condition) ? matches.results[matches.next++] : undefined;
+  });
+  const consumed = new Set(current);
+  return { current, history: recorded.filter(result => !consumed.has(result)) };
 }

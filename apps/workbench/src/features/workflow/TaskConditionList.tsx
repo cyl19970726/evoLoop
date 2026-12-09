@@ -10,11 +10,12 @@ const marks = {
   notChecked: { label: "还没核", icon: Minus, style: "bg-muted text-muted-foreground" },
 };
 
-export function TaskConditionList({ projectId, identity, conditions, results, actors }: {
+export function TaskConditionList({ projectId, identity, conditions, results, actors, recordedNumbers = false }: {
   projectId: string;
   identity: string;
   conditions: readonly string[];
-  results?: ConditionReview["results"] | undefined;
+  results?: readonly (ConditionReview["results"][number] | undefined)[] | undefined;
+  recordedNumbers?: boolean;
   actors?: string[] | undefined;
 }) {
   const formatText = useBriefFormatter(projectId, actors);
@@ -23,7 +24,8 @@ export function TaskConditionList({ projectId, identity, conditions, results, ac
       const result = results?.[index];
       const mark = result ? marks[result.result] : null;
       const Icon = mark?.icon;
-      return <li key={index} className="my-1.5 pl-1" data-condition-number={index + 1} data-condition-result={result?.result}>
+      const number = recordedNumbers ? result?.number ?? index + 1 : index + 1;
+      return <li key={index} value={recordedNumbers ? number : undefined} className="my-1.5 pl-1" data-condition-number={number} data-condition-result={result?.result}>
         <div className="flex items-start gap-2">
           {mark && Icon && <span className={cn("mt-0.5 inline-flex size-4.5 shrink-0 items-center justify-center rounded-sm", mark.style)}>
             <Icon size={13} aria-hidden="true" />

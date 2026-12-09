@@ -318,7 +318,7 @@ test("awaiting delivery stays with the executor and condition notes agree with p
   }
 });
 
-test("the task page marks only the reviewed conditions of the correct revision", { skip }, async t => {
+test("the task page keeps unchanged condition results after closure and folds only changed results", { skip }, async t => {
   assert.ok(modulePath);
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
@@ -334,40 +334,57 @@ test("the task page marks only the reviewed conditions of the correct revision",
     { number: 4, condition: "核对手机布局。", result: "notChecked" },
   ];
   for (const width of [1440, 390]) {
-    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
-    let view: "current" | "prior" | "legacy" = "current";
-    await page.route(`**/api/projects/${projectId}/tasks/${task.id}`, async route => {
-      const response = await route.fetch(), detail = await response.json();
-      const current = results.map(item => `${item.number}. ${item.condition}`).join("\n");
-      detail.task.acceptance = detail.revision.acceptance = view === "prior" ? current.replace("打开工作台", "打开新版入口") : current;
-      const delivery = detail.deliveries.at(-1);
-      detail.observations = [{ projectId, id: "13000000-0000-4000-8000-000000000001", taskId: task.id,
-        deliveryId: delivery.id, observer: "reviewer", observerKind: "agent", result: "failed", reason: "整体未通过",
-        evidence: "尝试读交付物。", actorId: "reviewer", createdAt: delivery.createdAt,
-        ...(view !== "legacy" ? { conditionReview: {
-          taskRevisionId: view === "current" ? detail.revision.id : "13000000-0000-4000-8000-000000000002", results,
-        } } : {}) }];
-      await route.fulfill({ response, json: detail });
-    });
-    await page.goto(`${fixture.base}/p/${projectId}/tasks/${task.id}`);
-    await page.getByLabel("访问令牌").fill(token);
-    await page.getByRole("button", { name: "进入", exact: true }).click();
-    const intro = page.locator("[data-task-acceptance]");
-    const marks = intro.locator(":scope > [data-condition-count] > [data-condition-result]");
-    await marks.nth(3).waitFor();
-    assert.deepEqual(await marks.evaluateAll(rows => rows.map(row => row.getAttribute("data-condition-result"))), results.map(item => item.result));
-    assert.match(await marks.nth(2).innerText(), /交付正文无法读回/);
-    view = "prior";
-    await page.getByRole("button", { name: "重新读取当前任务", exact: true }).click();
-    await intro.getByText("按上一版核的", { exact: true }).click();
-    assert.equal(await marks.count(), 0);
-    assert.equal(await intro.locator("[data-condition-history] [data-condition-result]").count(), 4);
-    await intro.getByText("打开新版入口。", { exact: true }).waitFor();
-
-    view = "legacy";
-    await page.getByRole("button", { name: "重新读取当前任务", exact: true }).click();
-    await intro.getByText("这次验收没有逐条记录", { exact: true }).waitFor();
-    assert.equal(await intro.locator("[data-condition-result]").count(), 0);
-    await page.close();
+    for (const view of ["current", "closed", "changed", "legacy"] as const) {
+      const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
+      await page.route(`**/api/projects/${projectId}/tasks/${task.id}`, async route => {
+        const response = await route.fetch(), detail = await response.json();
+        const current = results.map(item => `${item.number}. ${item.condition}`).join("\n");
+        const reviewedRevision = detail.revision.id;
+        detail.task.acceptance = detail.revision.acceptance = view === "changed" ? current.replace("读完交付物", "核对新版交付物") : current;
+        if (view === "closed" || view === "changed") {
+          const id = "13000000-0000-4000-8000-000000000002";
+          detail.task.currentRevisionId = detail.revision.id = id;
+          detail.task.version = ++detail.revision.version;
+        }
+        if (view === "closed") detail.task.state = detail.revision.state = "done";
+        const delivery = detail.deliveries.at(-1);
+        detail.observations = [{ projectId, id: "13000000-0000-4000-8000-000000000001", taskId: task.id,
+          deliveryId: delivery.id, observer: "reviewer", observerKind: "agent", result: view === "closed" ? "used" : "failed", reason: view === "closed" ? "可关闭" : "整体未通过",
+          evidence: "尝试读交付物。", actorId: "reviewer", createdAt: delivery.createdAt,
+          ...(view !== "legacy" ? { conditionReview: {
+            taskRevisionId: reviewedRevision, results,
+          } } : {}) }];
+        await route.fulfill({ response, json: detail });
+      });
+      await page.goto(`${fixture.base}/p/${projectId}/tasks/${task.id}`);
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+      const intro = page.locator("[data-task-acceptance]");
+      const current = intro.locator(":scope > [data-condition-count] > [data-condition-number]");
+      const history = intro.locator("[data-condition-history]");
+      await current.nth(3).waitFor();
+      const marks = await current.evaluateAll(rows => rows.map(row => row.getAttribute("data-condition-result")));
+      if (view === "changed") {
+        await current.getByText("核对新版交付物。", { exact: true }).waitFor();
+        assert.deepEqual(marks, ["passed", "passed", null, "notChecked"]);
+        assert.equal(await history.getAttribute("open"), null);
+        await history.getByText("按上一版核的", { exact: true }).click();
+        const old = history.locator("[data-condition-result]");
+        assert.equal(await old.count(), 1);
+        assert.equal(await old.getAttribute("value"), "3");
+        assert.match(await old.innerText(), /读完交付物。[\s\S]*没过[\s\S]*交付正文无法读回/);
+      } else {
+        assert.equal(await history.count(), 0);
+        if (view === "legacy") {
+          await intro.getByText("这次验收没有逐条记录", { exact: true }).waitFor();
+          assert.deepEqual(marks, [null, null, null, null]);
+        } else {
+          if (view === "closed") await page.locator('[data-task-brief="closed"]').waitFor();
+          assert.deepEqual(marks, results.map(item => item.result));
+          assert.match(await current.nth(2).innerText(), /交付正文无法读回/);
+        }
+      }
+      await page.close();
+    }
   }
 });
