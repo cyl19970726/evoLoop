@@ -1,5 +1,6 @@
 import type { TaskReaderState } from "@evoloop/contracts";
 import type { LeaderWorkPhase, LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { waitingForReassignment } from "../../shared/taskGroups";
 import { taskSectionHref } from "../../shared/taskNavigation";
 import { timingDuration } from "../../shared/taskTiming";
 import { plainNames } from "../../shared/actorNames";
@@ -24,6 +25,8 @@ function DutyName({ projectId, roleId }: { projectId: string; roleId: string }) 
 function CurrentAction({ projectId, leader, reader, me }: { projectId: string; leader: LeaderWorkTask; reader?: TaskReaderState | null | undefined; me: string }) {
   if (reader?.kind === "opinion" || reader?.kind === "acceptance") return <>等<TaskActor projectId={projectId} actor={reader.consumer} me={me} fallback="指定使用者" />{reader.kind === "opinion" ? "给意见" : "验收这份成果"}</>;
   if (reader?.kind === "followed") return <>后续任务<a className={link} href={taskSectionHref(projectId, reader.nextTask.id)}>{plainNames(reader.nextTask.title)}</a>，{reader.nextTask.state === "done" ? "回看已完成" : reader.nextTask.state === "cancelled" ? "已取消，等负责方跟进" : <>等<DutyName projectId={projectId} roleId={reader.nextTask.owner} />跟进</>}</>;
+  if (waitingForReassignment(leader))
+    return <>这一版还没派，<ReassignmentParty projectId={projectId} leader={leader} waiting /></>;
   const action = leader.phase === "rework" ? actions.rework : reader?.kind === "answered" ? "处理已收到的意见" : reader?.kind === "missing-question" ? "补充要决定的问题"
     : reader?.kind === "waiting-precondition" ? "准备验收条件" : reader?.kind === "waiting-delivery" ? "交出本次成果" : actions[leader.phase] ?? "核对进展";
   if (leader.phase === "unassigned" && action === actions.unassigned && leader.sessionLine) {
@@ -42,6 +45,15 @@ function CurrentAction({ projectId, leader, reader, me }: { projectId: string; l
     : leader.responsible.kind === "consumer" ? <TaskActor projectId={projectId} actor={leader.responsible.id} me={me} fallback="指定验收者" />
     : <ResponsibleName projectId={projectId} item={leader} />;
   return <>{leader.phase === "unassigned" && "还没人接，"}等{party}{action}</>;
+}
+
+export function ReassignmentParty({ projectId, leader, waiting = false }: {
+  projectId: string; leader: LeaderWorkTask; waiting?: boolean;
+}) {
+  const { kind, id } = leader.responsible;
+  const party = kind === "leader" ? "项目负责人" : kind === "role" && id ? <DutyName projectId={projectId} roleId={id} /> : null;
+  if (!party) return "安排人未登记";
+  return waiting ? <>等{party}重新安排</> : party;
 }
 
 export function TaskCurrentResponsibility({ projectId, leader, reader = leader.reader, me }: {

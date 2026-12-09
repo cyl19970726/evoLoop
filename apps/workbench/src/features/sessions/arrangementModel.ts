@@ -87,7 +87,7 @@ function assignmentKey(task: LeaderWorkTask): string | null {
 }
 
 /** Phases whose next step is a dispatch: 待接手, 可开始, 返工. */
-const dispatchPhases = new Set<LeaderWorkTask["phase"]>(["awaiting_assignment", "ready", "rework"]);
+const dispatchPhases = new Set<LeaderWorkTask["phase"]>(["awaiting_assignment", "ready", "rework", "unassigned"]);
 
 /**
  * The assignment has to be made again: the server would refuse what comes next for it. Two of the server's rules, by state.
