@@ -10,7 +10,7 @@ evoLoop 当前包含正式文档、隔离实验和本机试用切片；当前能
 | 从用户目标整理需求和待排 Task | 项目内 `.agents/skills/evoloop-requirements/SKILL.md` 与适用产品目标；登记时按 `evoloop-workflow` 核身份和命令 | 复杂关系才画总图；Leader 排序、业务执行和独立验收沿正式派单接力。 |
 | 把一个新项目接入 evoLoop，或核对已接入项目还缺什么 | 项目内 `.agents/skills/evoloop-onboarding/SKILL.md` | 按它的第 0 步判断情况，再按需读[本机运行](docs/development/local-run.md)、[Agent CLI](docs/development/agent-cli.md#准备或复用受管-session)与[运行接线手册](docs/development/runtime-operations.md)。 |
 | 项目 skill、任务表达或开发流程改进 | `.agents/skills/development-workflow/SKILL.md`、相关规范与真实工作样本 | 用实际消费检验改法；普通功能修复不自动触发整套规范重建。 |
-| 文字、链接、导航或研究报告维护 | 目标正文及[文档维护](docs/development/documentation.md) | 改变含义时读所属正式正文；新增研究时读研究入口；不加载无关后端测试清单。 |
+| 文字、链接、导航或研究报告维护 | 目标正文、[文档维护](docs/development/documentation.md)；新增、合并、改写或移出页面时加读项目内 `.agents/skills/evoloop-docs/SKILL.md` | 改变含义时读所属正式正文；新增研究时读研究入口；不加载无关后端测试清单。 |
 | 产品目标、体验或架构修订 | 受影响的产品/架构正文、[决定记录](docs/decisions.md)及[文档维护](docs/development/documentation.md) | 从引用追到相关研究；改接口时核对双方与对应验收。 |
 | 前端设计、阅读路径或界面实现 | [前端文档](docs/frontend/README.md)、受影响页面说明及真实实现/测试 | 先核产品目标和共同交互；接线时查前端架构与双方合同，按变化核宽窄屏、固定修订与往返。 |
 | 文档构建工具或原型行为修改 | 相关脚本/资产、现有测试、[开发规范的检查分层](docs/development/standards.md#按变更选择检查) | 只读受影响的产品路径；图、布局或交互变化按文档维护做浏览器检查。 |
