@@ -2,7 +2,8 @@ import { Check, CircleAlert, Minus } from "lucide-react";
 import type { ConditionReview } from "@evoloop/contracts";
 import { cn } from "@evoloop/ui";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
-import { BriefText, useBriefFormatter } from "./TaskActor";
+import { TaskProse } from "./TaskProse";
+import { useBriefFormatter } from "./TaskActor";
 
 const marks = {
   passed: { label: "过了", icon: Check, style: "bg-[var(--role-teal)]/15 text-[var(--role-teal)]" },
@@ -32,7 +33,7 @@ export function TaskConditionList({ projectId, identity, conditions, results, ac
             <MarkdownBody readableIds formatText={formatText} source={condition} identity={`${identity}-${index + 1}`}
               projectId={projectId} topHeading={3} refLinks className="max-w-full text-small leading-(--leading-body) [&>div>p]:my-0" />
             {mark && <p className="m-0 min-w-0 text-caption text-text-secondary [overflow-wrap:anywhere]">
-              {mark.label}{result?.result === "failed" && <> · <BriefText projectId={projectId} text={result.reason} /></>}
+              {mark.label}{result?.result === "failed" && <> · <TaskProse projectId={projectId} text={result.reason} /></>}
             </p>}
           </div>
         </div>
