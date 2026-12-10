@@ -140,7 +140,7 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
       {assignmentState === "ready" && live && <Button asChild size="compact" variant="primary"><a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))}>进入对话</a></Button>}
       {task.state === "in_progress" && !binding && <Button size="compact" disabled={assignmentState !== "ready"} title={assignmentState === "ready" ? undefined : "先读到现在派给了谁，才能换人"}
         onClick={() => setBinding(true)}>{live ? "换人做" : "派人做"}</Button>}
-      {task.state === "in_progress" && <a href={runtimeHref} className="text-label text-primary hover:underline">{olderAssignment ? "上一版派单" : awaitingConfirmation ? "确认接手" : "接手记录"}</a>}
+      {(task.state === "in_progress" || awaitingConfirmation) && <a href={runtimeHref} className="text-label text-primary hover:underline">{olderAssignment ? "上一版派单" : awaitingConfirmation ? "确认接手" : "接手记录"}</a>}
     </div>}
     {task.state === "in_progress" && binding && assignmentState === "ready" && <BindAgentForm context={context} task={task} currentVersion={assignment?.version ?? 0}
       currentKey={live ? key : null} onDone={() => setBinding(false)} />}

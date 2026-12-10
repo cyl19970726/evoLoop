@@ -450,7 +450,7 @@ test("from Today the task side names the worker, the recorded reason and the cur
   assert.ok(modulePath);
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
-  const { id, projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { actorId, id, projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
   const { assignmentOf, docs, nowTasks, projection, taskDetail, workIndex } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
@@ -460,6 +460,8 @@ test("from Today the task side names the worker, the recorded reason and the cur
     { key: "acceptance", task: nowTasks.b, reason: "handed-over", words: /这一轮已经交付，在等.+验收。/ },
     { key: "unassigned", task: nowTasks.d, reason: "nobody", words: /还没派人/ },
     { key: "running", task: nowTasks.e, reason: "moving", words: /^正在做。$/ },
+    { key: "todo-confirm", task: { ...nowTasks.c, title: "待办：当前版已派", state: "todo", phase: "awaiting_assignment",
+      agent: "docs", owner: "docs", ack: "assigned", delivery: false, obs: null }, reason: "not-acknowledged", words: /等它确认接手/ },
     { key: "confirm", task: { ...nowTasks.f, state: "in_progress", phase: "awaiting_assignment", ack: "assigned" }, reason: "not-acknowledged", words: /等它确认接手/ },
   ];
   const reportRevision = docs.report.rev;
@@ -478,6 +480,7 @@ test("from Today the task side names the worker, the recorded reason and the cur
       const item = projection(task);
       const detail = taskDetail(task);
       let assignment = assignmentOf(task);
+      if (key === "todo-confirm") assignment = { ...assignment, recipientActorId: actorId };
       if (key === "rework") {
         detail.deliveries[0].taskRevisionId = id(999);
         detail.observations[0].evidence = `报告文档 ${docs.report.id}@${reportRevision}`;
@@ -548,7 +551,7 @@ test("from Today the task side names the worker, the recorded reason and the cur
         await facts.getByRole("link", { name: "看每一次交付和验收" }).click();
         await page.waitForURL(url => url.searchParams.get("tab") === "delivery");
       }
-      if (key === "running" || key === "confirm") {
+      if (key === "running" || key === "confirm" || key === "todo-confirm") {
         await who.getByRole("link", { name: key === "running" ? "接手记录" : "确认接手", exact: true }).click();
         await page.waitForURL(url => url.searchParams.get("tab") === "runtime");
         if (width === 390 && await page.getByRole("dialog").isVisible()) await page.keyboard.press("Escape");
@@ -565,7 +568,12 @@ test("from Today the task side names the worker, the recorded reason and the cur
             ["第 4 版 · 已分派", "第 3 版 · 已分派", "第 2 版 · 已接手", "第 1 版 · 已分派"]);
         } else {
           await record.getByText("已分派，待确认接手", { exact: true }).waitFor();
-          await record.getByText("记录负责人观察到接手", { exact: true }).waitFor();
+          if (key === "todo-confirm") {
+            await record.getByText("本人确认接手", { exact: true }).click();
+            await record.getByLabel("实际接手的证据").waitFor();
+          } else {
+            await record.getByText("记录负责人观察到接手", { exact: true }).waitFor();
+          }
         }
       }
     }
