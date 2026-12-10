@@ -4,7 +4,7 @@
 import { quotaOverdueAt } from "../../shared/providerHoldPresentation";
 import { useResetDeadline } from "../../shared/useResetDeadline";
 import React from "react";
-import type { Task } from "@evoloop/contracts";
+import { hasPermission, type Task } from "@evoloop/contracts";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { AgentAvatar, AvatarPlaceholder, Button, Field, Input, Notice, Select, Textarea } from "@evoloop/ui";
@@ -12,6 +12,10 @@ import { errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { useProjectQuery } from "../../shared/query";
 import { sessionClient } from "../../shared/sessionClient";
+import { runtimeClient } from "../../shared/runtimeClient";
+import { href } from "../../shared/routes";
+import { decisionRequestAnchor } from "../overview/todayPresentation";
+import { inboxKeys, readDecisions } from "./inboxReads";
 import { agentDisplayName, agentNameCollisions, agentNameIsGenerated } from "../../shared/agentNamePresentation";
 import { agentLook, sessionHref, useAgentStatusOf } from "../sessions";
 import { useDuties } from "../../shared/duties";
@@ -24,7 +28,7 @@ import { assignmentSetCommand } from "./taskCommands";
 import { taskOrigin } from "./taskOrigin";
 import { useAssignment, useAssignmentHistory } from "./taskAssignmentRead";
 import { SessionLabel, TaskActor } from "./TaskActor";
-import { assignmentConfirmed, whoReason, whoReasonText, type WhoFacts, type WhoReason } from "./taskSidePresentation";
+import { assignmentAcceptance, stoppedWork, whoReason, whoReasonText, type WhoFacts, type WhoReason } from "./taskSidePresentation";
 
 const directoryPageLimit = 10;
 
@@ -63,33 +67,45 @@ export function useTaskWho(projectId: string, task: Task, work: Read<LeaderWorkT
   const current = live?.taskRevisionId === task.currentRevisionId;
   const needsHistory = live?.state === "assigned" && current && live.version > 1;
   const history = useAssignmentHistory(projectId, task.id, needsHistory);
-  const confirmed = live ? assignmentConfirmed(live, history.isSuccess ? history.data.items : []) : null;
+  const accepted = live ? assignmentAcceptance(live, history.isSuccess ? history.data.items : []) : undefined;
+  const confirmed = accepted === undefined ? null : !!accepted;
+  const latestRun = run.state === "ready" ? run.value : null;
+  const stoppedRunId = !closed && current && live?.target.kind === "owned" && accepted?.ack && projection?.delivery === null &&
+    (latestRun?.state === "failed" || latestRun?.state === "interrupted" || latestRun?.state === "completed") ? latestRun.runId : null;
+  const runEvents = useProjectQuery(projectId, ["runtime", "run", stoppedRunId, "events"],
+    () => runtimeClient("", projectId).events(stoppedRunId!), { enabled: !!stoppedRunId, retry: false });
+  const stopped = stoppedRunId && live && accepted?.ack && runEvents.isSuccess && Array.isArray(runEvents.data)
+    ? stoppedWork(live, accepted.ack.at, stoppedRunId, runEvents.data) : null;
   const facts: WhoFacts = {
     taskId: task.id, closed, phase: projection?.phase ?? null,
     assignment: live ? {
       current,
       state: confirmed === true ? "accepted" : !current || confirmed === false ? "assigned" : history.isPending ? "checking" : "unrecorded",
     } : null,
-    line: line ? { state: line.state } : null, run,
+    line: line ? { state: line.state } : null, run, stopped,
     agent: agent ? { status: status?.kind ?? null, busy: agent.busy ?? null, currentTask: agent.currentTask ? { id: agent.currentTask.id, title: agent.currentTask.title } : null } : null,
     hold: hold ?? null,
   };
   const reason = whoReason(facts);
-  const awaitingConfirmation = current && live?.state === "assigned" && confirmed === false
+  const awaitingConfirmation = !closed && current && live?.state === "assigned" && confirmed === false
     && reason.kind !== "moving" && reason.kind !== "checking";
   return { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, reason, confirmed, awaitingConfirmation };
 }
 
 /** The reasons a task stands still that the page says out loud above everything else (a hold, a stale or unconfirmed assignment, no record). */
 export function stillReason(reason: WhoReason): boolean {
-  return reason.kind === "held" || reason.kind === "other-task" || reason.kind === "old-revision" || reason.kind === "not-acknowledged"
+  return reason.kind === "stopped" || reason.kind === "held" || reason.kind === "other-task" || reason.kind === "old-revision" || reason.kind === "not-acknowledged"
     || reason.kind === "unrecorded" || reason.kind === "queued" && reason.state === "suspended";
 }
 
 export function TaskAgentBlock({ context, task, work, runtimeHref }: {
   context: MutationContext; task: Task; work: Read<LeaderWorkTask | null>; runtimeHref: string;
 }) {
-  const projectId = context.projectId;
+  const { projectId, principal } = context;
+  const decisions = useProjectQuery(projectId, inboxKeys.decisions(principal.actorId), () => readDecisions(projectId),
+    { enabled: hasPermission(principal, projectId, "task"), retry: false });
+  const waitingDecisions = (decisions.isSuccess ? decisions.data.items : [])
+    .filter(item => item.kind === "decision_request").filter(item => item.taskId === task.id);
   const { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, reason, awaitingConfirmation } = useTaskWho(projectId, task, work);
   const olderAssignment = reason.kind !== "moving" && !!live && live.taskRevisionId !== task.currentRevisionId && projection?.phase === "unassigned";
   const agentName = agent ? agentDisplayName(agent) : "";
@@ -115,6 +131,12 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
         <p className="text-label text-foreground" data-who-status="">{said}</p>
       </div>
     </div>}
+    {waitingDecisions.map(item => <div key={item.id} data-task-decision={item.id}
+      className="flex min-w-0 flex-col gap-1 rounded-lg border border-warning/30 bg-warning-soft p-2.5 text-label [overflow-wrap:anywhere]">
+      <p className="m-0 font-medium text-warning">在等你决定</p>
+      <p className="m-0 text-foreground">{item.readerBrief?.question ?? item.title}</p>
+      <a className="w-fit text-primary hover:underline" href={`${href(projectId, "overview")}#${decisionRequestAnchor(item.id)}`}>去决定</a>
+    </div>)}
     {(task.state === "in_progress" && !binding || assignmentState === "ready" && live) && <div className="flex flex-wrap items-center gap-2">
       {assignmentState === "ready" && live && <Button asChild size="compact" variant="primary"><a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))}>进入对话</a></Button>}
       {task.state === "in_progress" && !binding && <Button size="compact" disabled={assignmentState !== "ready"} title={assignmentState === "ready" ? undefined : "先读到现在派给了谁，才能换人"}

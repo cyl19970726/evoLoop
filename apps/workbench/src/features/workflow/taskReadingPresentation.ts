@@ -73,10 +73,10 @@ export function shortTime(iso: string | null | undefined, now = new Date()): str
 }
 
 /** 完成边界 said as a sentence (acceptanceConventionPresentation.completionBoundaryFact gives the fact); nothing for a task that closes on delivery. */
-export function boundarySentence(fact: { value: string; tone: "ok" | "wait" | "unknown" | "plain" } | null): string | null {
+export function boundarySentence(fact: { value: string; tone: "ok" | "wait" | "unknown" | "plain" } | null, canClose = false): string | null {
   if (!fact || fact.tone === "plain") return null;
   const rest = fact.value.replace(/^(?:已满足|未满足|读不到)[:：]/u, "");
-  if (fact.tone === "ok") return `${rest}，可以关闭。`;
+  if (fact.tone === "ok") return `${rest}${canClose ? "，可以关闭" : ""}。`;
   if (fact.tone === "wait") return `${rest}，合并后才能关闭。`;
   return fact.value.startsWith("读不到") ? `${rest}读不到，读不到时不能关闭。` : `${fact.value}；现在是否满足还没读回。`;
 }
