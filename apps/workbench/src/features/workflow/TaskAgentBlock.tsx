@@ -75,7 +75,9 @@ export function useTaskWho(projectId: string, task: Task, work: Read<LeaderWorkT
     hold: hold ?? null,
   };
   const reason = whoReason(facts);
-  return { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, reason, confirmed };
+  const awaitingConfirmation = current && live?.state === "assigned" && confirmed === false
+    && reason.kind !== "moving" && reason.kind !== "checking";
+  return { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, reason, confirmed, awaitingConfirmation };
 }
 
 /** The reasons a task stands still that the page says out loud above everything else (a hold, a stale or unconfirmed assignment, no record). */
@@ -88,7 +90,7 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
   context: MutationContext; task: Task; work: Read<LeaderWorkTask | null>; runtimeHref: string;
 }) {
   const projectId = context.projectId;
-  const { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, reason, confirmed } = useTaskWho(projectId, task, work);
+  const { assignmentRead, assignmentState, assignment, live, key, agentRead, agent, projection, closed, reason, awaitingConfirmation } = useTaskWho(projectId, task, work);
   const olderAssignment = reason.kind !== "moving" && !!live && live.taskRevisionId !== task.currentRevisionId && projection?.phase === "unassigned";
   const agentName = agent ? agentDisplayName(agent) : "";
   const [binding, setBinding] = React.useState(false);
@@ -117,7 +119,7 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
       {assignmentState === "ready" && live && <Button asChild size="compact" variant="primary"><a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))}>进入对话</a></Button>}
       {task.state === "in_progress" && !binding && <Button size="compact" disabled={assignmentState !== "ready"} title={assignmentState === "ready" ? undefined : "先读到现在派给了谁，才能换人"}
         onClick={() => setBinding(true)}>{live ? "换人做" : "派人做"}</Button>}
-      {task.state === "in_progress" && <a href={runtimeHref} className="text-label text-primary hover:underline">{olderAssignment ? "上一版派单" : live?.state === "assigned" && confirmed === false && reason.kind !== "moving" ? "确认接手" : "接手记录"}</a>}
+      {task.state === "in_progress" && <a href={runtimeHref} className="text-label text-primary hover:underline">{olderAssignment ? "上一版派单" : awaitingConfirmation ? "确认接手" : "接手记录"}</a>}
     </div>}
     {task.state === "in_progress" && binding && assignmentState === "ready" && <BindAgentForm context={context} task={task} currentVersion={assignment?.version ?? 0}
       currentKey={live ? key : null} onDone={() => setBinding(false)} />}

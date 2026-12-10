@@ -529,10 +529,25 @@ test("from Today the task side names the worker, the recorded reason and the cur
         await facts.getByRole("link", { name: "看每一次交付和验收" }).click();
         await page.waitForURL(url => url.searchParams.get("tab") === "delivery");
       }
-      if (key === "confirm") {
-        await who.getByRole("link", { name: "确认接手", exact: true }).click();
+      if (key === "running" || key === "confirm") {
+        await who.getByRole("link", { name: key === "running" ? "接手记录" : "确认接手", exact: true }).click();
         await page.waitForURL(url => url.searchParams.get("tab") === "runtime");
-        await page.locator("[data-assignment]").getByText("已分派，待确认接手", { exact: true }).waitFor();
+        if (width === 390 && await page.getByRole("dialog").isVisible()) await page.keyboard.press("Escape");
+        const record = page.locator("[data-assignment]");
+        await record.waitFor();
+        if (key === "running") {
+          await record.getByText("正在做", { exact: true }).waitFor({ timeout: 6000 }).catch(async error => {
+            throw new Error(`The running task at ${width}px reads: ${await record.innerText()}`, { cause: error });
+          });
+          assert.doesNotMatch(await page.locator("body").innerText(), /待确认接手|还没确认接手|等它确认接手/);
+          assert.doesNotMatch(await record.innerText(), /本人确认接手|记录负责人观察到接手/);
+          await record.locator("summary").filter({ hasText: "分派记录（4）" }).click();
+          assert.deepEqual(await record.locator("ol > li").allInnerTexts().then(rows => rows.map((row: string) => row.split(" · ").slice(0, 2).join(" · "))),
+            ["第 4 版 · 已分派", "第 3 版 · 已分派", "第 2 版 · 已接手", "第 1 版 · 已分派"]);
+        } else {
+          await record.getByText("已分派，待确认接手", { exact: true }).waitFor();
+          await record.getByText("记录负责人观察到接手", { exact: true }).waitFor();
+        }
       }
     }
     await page.close();

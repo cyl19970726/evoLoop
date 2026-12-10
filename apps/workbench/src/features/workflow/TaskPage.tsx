@@ -441,7 +441,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
               <TabsTrigger key={item.id} value={item.id} id={tabId(item.id)} aria-controls={panelId(item.id)}>{item.label}</TabsTrigger>)}
           </TabsList>
           <TabsContent value="runtime" forceMount hidden={tab !== "runtime"} id={panelId("runtime")} aria-labelledby={tabId("runtime")} className="pt-5 outline-none">
-            <SectionBoundary label="运行与关联"><TaskRuntimeTab context={taskContext} detail={detail} active={active && tab === "runtime"} overviewHref={linkForTab("overview")} /></SectionBoundary>
+            <SectionBoundary label="运行与关联"><TaskRuntimeTab context={taskContext} detail={detail} active={active && tab === "runtime"} overviewHref={linkForTab("overview")} work={{ state: leaderState, value: leaderTask }} /></SectionBoundary>
           </TabsContent>
           <TabsContent value="history" forceMount hidden={tab !== "history"} id={panelId("history")} aria-labelledby={tabId("history")} className="pt-5 outline-none">
             <SectionBoundary label="历史"><TaskHistoryTab projectId={projectId} detail={detail} selectedRevision={selectedRevision} /></SectionBoundary>

@@ -140,7 +140,10 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
       target: { kind: "owned", sessionId }, recipientActorId: "worker", state: assignmentState,
       ack: assignmentState === "accepted" ? { method: "lead-observed", actorId: null, observerActorId: "reader", evidence: "看到它开始了", sourceRef: null, at: stamp } : null,
       actorId: "lead", reason: "按职责分派", updatedAt: stamp }; }
-    else if (path === `${root}/tasks/${taskA}/assignment/history`) value = { items: [], nextCursor: null };
+    else if (path === `${root}/tasks/${taskA}/assignment/history`) value = { items: [{
+      projectId, taskId: taskA, version: 1, taskRevisionId: taskRev(2), target: { kind: "owned", sessionId },
+      recipientActorId: "worker", state: "assigned", ack: null, actorId: "lead", reason: "上一版按职责分派", updatedAt: stamp,
+    }], nextCursor: null };
     else if (path === `${root}/tasks/${taskA}/attention`) value = { followUp: null, followUpHistory: [], items: [], itemsNextCursor: null };
     else if (path === `${root}/tasks/${taskA}/acceptance-relay`) value = { items: [{ relayId: id("33000110"), version: 1, operationId: "o", supersedesRelayId: null, arrangedBy: "lead",
       taskId: taskA, taskRevisionId: taskRev(3), deliveryId: deliveryNew, stage: "candidate", scopeKey: "tabs", scopeDescription: "五个页签的读写", entrypoint: null,
