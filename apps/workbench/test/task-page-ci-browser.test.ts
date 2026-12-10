@@ -334,16 +334,19 @@ test("the task page keeps unchanged condition results after closure and folds on
     { number: 4, condition: "核对手机布局。", result: "notChecked" },
   ];
   for (const width of [1440, 390]) {
-    for (const view of ["current", "closed", "changed", "legacy", "long"] as const) {
-      const closed = view === "closed" || view === "long";
+    for (const view of ["current", "closed", "changed", "legacy", "long", "mixed", "whole"] as const) {
+      const closed = view === "closed" || view === "long" || view === "mixed" || view === "whole";
       const task = closed ? tasks.t7 : tasks.t1;
       const long = { number: 1, condition: "阅读固定报告并逐项核对。".repeat(50), result: "passed" };
-      const recorded = view === "long" ? [long] : results;
+      const recorded = view === "long" ? [long] : view === "mixed"
+        ? results.map(item => ({ ...item, result: item.number === 4 ? "notChecked" : "passed", reason: undefined }))
+        : results;
       const currentRevision = "13000000-0000-4000-8000-000000000002";
       const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
       await page.route(`**/api/projects/${projectId}/tasks/${task.id}`, async route => {
         const response = await route.fetch(), detail = await response.json();
-        const current = recorded.map(item => `${item.number}. ${item.condition}`).join("\n");
+        const numbered = recorded.map(item => `${item.number}. ${item.condition}`).join("\n");
+        const current = view === "mixed" || view === "whole" ? numbered + "\n\n原图另附。" : numbered;
         const reviewedRevision = detail.revision.id;
         detail.task.acceptance = detail.revision.acceptance = view === "changed" ? current.replace("读完交付物", "核对新版交付物") : current;
         if (closed || view === "changed") {
@@ -359,7 +362,9 @@ test("the task page keeps unchanged condition results after closure and folds on
           deliveryId: delivery.id, observer: "reviewer", observerKind: "agent", result: closed ? "used" : "failed", reason: closed ? "可关闭" : "整体未通过",
           evidence: "尝试读交付物。", actorId: "reviewer", createdAt: delivery.createdAt,
           ...(view !== "legacy" ? { conditionReview: {
-            taskRevisionId: reviewedRevision, results: recorded,
+            taskRevisionId: reviewedRevision,
+            ...(view === "mixed" ? { format: "perCondition" } : {}),
+            results: view === "whole" ? [{ number: 1, condition: current, result: "notChecked" }] : recorded,
           } } : {}) }];
         await route.fulfill({ response, json: detail });
       });
@@ -379,7 +384,7 @@ test("the task page keeps unchanged condition results after closure and folds on
       const current = intro.locator(":scope > [data-condition-count] > [data-condition-number]");
       const history = intro.locator("[data-condition-history]");
       await current.nth(recorded.length - 1).waitFor();
-      if (closed || view === "changed") {
+      if (view === "closed" || view === "long" || view === "changed") {
         const status = current.locator(":scope > div > div > p");
         assert.equal(await status.count(), view === "changed" ? 3 : recorded.length);
         const position = await status.evaluateAll(labels => labels.map(label => {
@@ -409,7 +414,21 @@ test("the task page keeps unchanged condition results after closure and folds on
         assert.equal(await page.evaluate(() => performance.timeOrigin), initialDocument);
       } else {
         assert.equal(await history.count(), 0);
-        if (view === "legacy") {
+        if (view === "mixed" || view === "whole") {
+          assert.equal(await current.count(), 4);
+          assert.equal(await current.getByText("原图另附。", { exact: true }).count(), 0);
+          await intro.getByText("原图另附。", { exact: true }).waitFor();
+          const verdict = await intro.locator('[data-condition-verdict="used"]').innerText();
+          assert.match(verdict, /上次验收通过/);
+          if (view === "mixed") {
+            assert.match(verdict, /4 条里 3 条过了，1 条没核/);
+            assert.deepEqual(marks, ["passed", "passed", "passed", "notChecked"]);
+          } else {
+            await intro.getByText("这一次验收是按整段记的，没有逐条结果", { exact: true }).waitFor();
+            assert.doesNotMatch(await intro.innerText(), /还没核/);
+            assert.deepEqual(marks, [null, null, null, null]);
+          }
+        } else if (view === "legacy") {
           await intro.getByText("这次验收没有逐条记录", { exact: true }).waitFor();
           assert.deepEqual(marks, [null, null, null, null]);
         } else {

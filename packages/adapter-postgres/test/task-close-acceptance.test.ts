@@ -184,7 +184,9 @@ test("a linked candidate does not satisfy an unlinked active formal arrangement"
 
 test("a review saves each fixed condition without changing the overall decision or a historical observation", async () => {
   const conditions = ["打开主页。", "过滤列表。", "读回交付。", "核对手机。"];
-  const acceptance = conditions.map((condition, i) => `${i + 1}. ${condition}`).join("\n");
+  const acceptance = ["验收前先读报告。", "",
+    ...conditions.map((condition, i) => `${i + 1}. ${condition}`), "", "以上原图另附。",
+  ].join("\n");
   const { taskId, deliveryId } = await closingFixture({ acceptance });
   const consumer: Principal = { ...reviewer, actorId: "acceptance-agent", identityKind: "agent" };
   const record = { type: "observation.record" as const, projectId, operationId: randomUUID(), taskId, deliveryId,
@@ -205,6 +207,7 @@ test("a review saves each fixed condition without changing the overall decision 
   assert.equal(observation?.result, "failed");
   assert.equal(detail.task.version, original.task.version);
   assert.deepEqual(observation?.conditionReview, {
+    format: "perCondition",
     taskRevisionId: original.deliveries?.at(-1)?.taskRevisionId,
     results: results.map((item, index) => ({ ...item, condition: conditions[index] })),
   });

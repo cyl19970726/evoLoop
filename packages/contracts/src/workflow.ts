@@ -20,6 +20,8 @@ export type ConditionResult = z.infer<typeof conditionResultSchema>;
 
 export interface ConditionReview {
   taskRevisionId: string;
+  /** New reviews use the shared layout that separates conditions from notes. Older records omit this. */
+  format?: "perCondition";
   results: (ConditionResult & { condition: string })[];
 }
 
