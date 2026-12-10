@@ -2,7 +2,7 @@
 // 为什么做, 怎么来的, 怎样算做成. Who is on each card comes from the records (the first revision, the assignment history, the delivery and its use, the
 // acceptor the task names); the card the task is at comes from its reconciled phase. Nothing is marked that no record says.
 import type { CSSProperties, ReactNode } from "react";
-import { acceptanceConditions, type TaskDetail, type TaskReaderState } from "@evoloop/contracts";
+import { acceptanceLayout, type TaskDetail, type TaskReaderState } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { cn, toneColor } from "@evoloop/ui";
 import { waitingForReassignment } from "../../shared/taskGroups";
@@ -12,12 +12,13 @@ import { TaskProse } from "./TaskProse";
 import { BriefText, TaskActor } from "./TaskActor";
 import { ReassignmentParty } from "./TaskCurrentResponsibility";
 import { TaskConditionList } from "./TaskConditionList";
+import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { TaskSource, observationHref, whyParagraph } from "./TaskBrief";
 import { useRevisions } from "./TaskHistoryTab";
 import { useAssignmentHistory } from "./taskAssignmentRead";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
-import { latestDeliveryUse } from "./taskPagePresentation";
-import { boundarySentence, firstSentence, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
+import { latestDeliveryUse, latestTaskReview } from "./taskPagePresentation";
+import { boundarySentence, conditionReviewSummary, firstSentence, isWholeConditionReview, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime, wholeConditionReviewNote,
   type RelayMark } from "./taskReadingPresentation";
 
 const uuid = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
@@ -122,31 +123,42 @@ function Row({ title, children, ...data }: { title: string; children: ReactNode;
 
 /** The overall observation and the per-condition review are separate recorded facts. */
 function Conditions({ projectId, detail, resultsFirst = false }: { projectId: string; detail: TaskDetail; resultsFirst?: boolean }) {
-  const lastObservation = detail.observations?.at(-1);
-  const review = lastObservation?.conditionReview;
-  const items = acceptanceConditions(detail.task.acceptance);
-  const { current, history } = matchConditionResults(items, review?.results);
+  const observations = detail.observations ?? [];
+  const { delivery, use: currentUse, count } = latestDeliveryUse(detail.deliveries ?? [], observations);
+  const use = latestTaskReview(observations);
+  const review = use?.conditionReview;
+  const whole = !!use && isWholeConditionReview(use);
+  const { items, before, after } = acceptanceLayout(detail.task.acceptance);
+  const { current, history } = matchConditionResults(items, whole ? [] : review?.results);
   const actors = detail.proposal?.consumer ? [detail.proposal.consumer] : [];
-  const { delivery, use, count } = latestDeliveryUse(detail.deliveries ?? [], detail.observations ?? []);
   const closed = detail.task.state === "done" || detail.task.state === "cancelled";
   const way = acceptanceWays[detail.proposal?.acceptanceMode ?? ""] ?? "按登记的条件验收";
   const boundary = boundarySentence(completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion));
   const read = use ? observationHref(projectId, detail.task.id, use) : null;
   const reason = use ? firstSentence(use.reason || use.evidence) : "";
-  const verdict = !delivery ? "还没有交付，也还没有验收。"
-    : !use ? closed ? `第 ${count} 次交付没有验收记录。` : `第 ${count} 次交付在等验收。`
-      : use.result === "used" ? <>上次验收通过（<TaskActor projectId={projectId} actor={use.observer} fallback="验收者" /> {shortTime(use.createdAt)}）。</>
-        : <>上次验收没通过{reason ? <>：<TaskProse projectId={projectId} text={use.reason || use.evidence} sentence /></> : ""}。</>;
-  const conditions = items.length > 0 && <TaskConditionList projectId={projectId} identity={`task-acceptance-${detail.revision.id}`}
-    conditions={items} results={current} actors={actors} statusFirst={resultsFirst} />;
+  const verdict = !use ? !delivery ? "还没有交付，也还没有验收。"
+    : closed ? `第 ${count} 次交付没有验收记录。` : `第 ${count} 次交付在等验收。`
+      : use.result === "used" ? <>上次验收通过（<TaskActor projectId={projectId} actor={use.observer} fallback="验收者" /> {shortTime(use.createdAt)}）</>
+        : <>{use.result === "failed" ? "上次验收没通过" : "上次未使用这份交付"}{reason ? <>：<TaskProse projectId={projectId} text={use.reason || use.evidence} sentence /></> : ""}</>;
+  const summary = review && !whole ? conditionReviewSummary(current) : items.length ? `${items.length} 条` : "";
+  const identity = `task-acceptance-${detail.revision.id}`;
+  const note = (source: string, position: string) => source && <MarkdownBody source={source} identity={`${identity}-${position}`}
+    projectId={projectId} topHeading={3} refLinks readableIds className="border-l border-border pl-2 text-caption text-muted-foreground [&>div>p]:my-0" />;
   return <div className="flex min-w-0 flex-col gap-2" data-task-acceptance="">
-    {resultsFirst && conditions}
-    <p className={cn(pageMuted, "m-0")} data-condition-summary="">{items?.length ? `${items.length} 条 · ` : ""}{way}</p>
+    {!review && <p className={cn(pageMuted, "m-0")} data-condition-summary="">{summary ? `${summary} · ` : ""}{way}</p>}
     <p className="m-0 text-label text-foreground" data-condition-verdict={use?.result ?? (delivery ? "waiting" : "none")}>{verdict}
+      {review && summary && <span className="text-text-secondary" data-condition-summary=""> · {summary}</span>}
       {read && <> <a className={pageLink} href={read.href}>{read.words}</a></>}
+      {delivery && use && !currentUse && <span className="block text-text-secondary">
+        第 {count} 次交付{closed ? "没有验收记录" : "在等验收"}。
+      </span>}
       {boundary && <span className="block text-text-secondary" data-condition-boundary="">{boundary}</span>}</p>
-    {!resultsFirst && conditions}
-    {lastObservation && !review && <p className={cn(pageMuted, "m-0")}>这次验收没有逐条记录</p>}
+    {whole ? <p className={cn(pageMuted, "m-0")}>{wholeConditionReviewNote}</p>
+      : use && !review && <p className={cn(pageMuted, "m-0")}>这次验收没有逐条记录</p>}
+    {note(before, "before")}
+    {items.length > 0 && <TaskConditionList projectId={projectId} identity={identity}
+      conditions={items} results={current} actors={actors} statusFirst={resultsFirst} />}
+    {note(after, "after")}
     {history.length > 0 && <details className="text-label text-text-secondary" data-condition-history="">
       <summary className="w-fit cursor-pointer font-medium">按上一版核的</summary>
       <TaskConditionList projectId={projectId} identity={`task-acceptance-history-${review?.taskRevisionId}`}

@@ -562,7 +562,7 @@ export async function applyWorkflow({
         const conditions = acceptanceConditions(reviewed.acceptance);
         if (conditions.length !== c.conditionResults.length || c.conditionResults.some((item, i) => item.number !== i + 1))
           throw new DomainError("CONDITION_RESULTS_MISMATCH", "Record each condition in order from the Delivery's Task revision");
-        conditionReview = { taskRevisionId: reviewed.id,
+        conditionReview = { taskRevisionId: reviewed.id, format: "perCondition",
           results: c.conditionResults.map((item, i) => ({ ...item, condition: conditions[i]! })) };
       }
       const observation: ConsumerObservation = { projectId: c.projectId, id: nextId(), taskId: task.id,

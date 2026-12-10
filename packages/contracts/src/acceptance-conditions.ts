@@ -1,22 +1,56 @@
-const listItem = /^(?:\d{1,9}[.)]|[-*+])\s+(\S.*)$/;
+const listItem = /^(\d{1,9}[.)]|[-*+])\s+(\S.*)$/;
+const continuation = /^\s{2,}\S/;
+const fenceLine = /^\s*(`{3,}|~{3,})(.*)$/;
 
-/** Number the explicit top-level list. Older prose or mixed Markdown is a single condition. */
-export function acceptanceConditions(text: string): string[] {
+export interface AcceptanceLayout {
+  items: string[];
+  before: string;
+  after: string;
+}
+
+/** Numbered acceptance items can have unnumbered notes. A plain paragraph is one condition. */
+export function acceptanceLayout(text: string): AcceptanceLayout {
   const source = text.trim();
-  if (!source) return [];
-  const lines = source.split(/\r?\n/);
-  if (!listItem.test(lines[0]!)) return [source];
-  const items: string[] = [];
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    const item = listItem.exec(line);
+  const empty = { items: [], before: "", after: "" };
+  if (!source) return empty;
+
+  type Entry = { condition: string; lines: string[]; ordered: boolean };
+  const blocks: (Entry | string)[] = [];
+  let entry: Entry | undefined;
+  let fence: string | undefined;
+  for (const line of source.split(/\r?\n/)) {
+    const delimiter = fenceLine.exec(line);
+    const mark = delimiter?.[1];
+    const item = !fence && !mark ? listItem.exec(line) : null;
     if (item) {
-      items.push(item[1]!.trim());
-    } else if (/^\s{2,}\S/.test(line) && !/^\s*(?:```|~~~)/.test(line)) {
-      items[items.length - 1] += " " + line.trim().replace(listItem, "$1");
+      entry = { condition: item[2]!.trim(), lines: [line], ordered: /^\d/.test(item[1]!) };
+      blocks.push(entry);
+    } else if (!fence && !mark && entry && continuation.test(line)) {
+      const rest = line.trim();
+      entry.condition += " " + (listItem.exec(rest)?.[2] ?? rest);
+      entry.lines.push(line);
     } else {
-      return [source];
+      blocks.push(line);
+      if (line.trim()) entry = undefined;
+      if (mark && !fence) fence = mark;
+      else if (mark && fence && mark.startsWith(fence) && !delimiter?.[2]?.trim()) fence = undefined;
     }
   }
-  return items;
+
+  const entries = blocks.filter((block): block is Entry => typeof block !== "string");
+  // Preserve a bare Markdown list, including the bullets already used in older records.
+  if (entries.length && !blocks.some(block => typeof block === "string" && block.trim()))
+    return { ...empty, items: entries.map(item => item.condition) };
+  if (!entries.some(item => item.ordered)) return { ...empty, items: [source] };
+
+  const items: string[] = [], before: string[] = [], after: string[] = [];
+  for (const block of blocks) {
+    if (typeof block !== "string" && block.ordered) items.push(block.condition);
+    else (items.length ? after : before).push(...(typeof block === "string" ? [block] : block.lines));
+  }
+  return { items, before: before.join("\n").trim(), after: after.join("\n").trim() };
+}
+
+export function acceptanceConditions(text: string): string[] {
+  return acceptanceLayout(text).items;
 }

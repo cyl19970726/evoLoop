@@ -1,7 +1,7 @@
-import { acceptanceConditions } from "@evoloop/contracts";
+import { acceptanceConditions, acceptanceLayout } from "@evoloop/contracts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boundarySentence, firstSentence, goalName, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, returnCount, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
+import { boundarySentence, conditionReviewSummary, firstSentence, goalName, isWholeConditionReview, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, returnCount, shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
 
 test("谁交给谁 places the task on the step its phase or reader state names", () => {
   assert.equal(relayCurrent({ state: "in_progress", phase: "rework", reader: null }), "执行");
@@ -28,6 +28,38 @@ test("an explicit checklist is numbered and legacy prose is one condition", () =
   assert.deepEqual(acceptanceConditions(""), []);
 });
 
+test("numbered conditions keep unnumbered notes and fenced examples out of the count", () => {
+  const before = "先看原图。\n\n```text\n1. 说明里的编号\n```";
+  const after = "原图另附。";
+  const text = `${before}\n\n1. 第一个条件\n   同一条的继续说明\n2. 第二个条件\n\n${after}`;
+  assert.deepEqual(acceptanceLayout(text), {
+    before, items: ["第一个条件 同一条的继续说明", "第二个条件"], after,
+  });
+  assert.deepEqual(acceptanceConditions(text), acceptanceLayout(text).items);
+  assert.deepEqual(acceptanceLayout("1. 附图\n附图\n2. 核对"), {
+    before: "", items: ["附图", "核对"], after: "附图",
+  });
+});
+
+test("whole-text reviews are distinct from a new one-condition review and actual older marks", () => {
+  const observation = {
+    projectId: "project", id: "observation", taskId: "task", deliveryId: "delivery",
+    observer: "reviewer", observerKind: "agent", result: "used", evidence: "已使用",
+    actorId: "reviewer", createdAt: "2026-12-10T00:00:00Z",
+  } as const;
+  const recorded = { number: 1, condition: "整段验收。", result: "notChecked" } as const;
+  const review = { taskRevisionId: "revision", results: [recorded] };
+  assert.equal(isWholeConditionReview({ ...observation, conditionReview: review }), true);
+  assert.equal(isWholeConditionReview({ ...observation, conditionReview: { ...review, format: "perCondition" } }), false);
+  assert.equal(isWholeConditionReview({ ...observation, conditionReview: { ...review,
+    results: [{ ...recorded, result: "passed" }],
+  } }), false);
+  assert.equal(isWholeConditionReview({ ...observation, conditionReview: { ...review,
+    results: [{ ...recorded, condition: "1. 打开。\n2. 检查。\n原图另附。" }],
+  } }), true);
+  assert.equal(conditionReviewSummary([{ ...recorded, result: "passed" }, recorded, undefined]),
+    "3 条里 1 条过了，1 条没核，1 条没有这次的结果");
+});
 
 test("sentences, goal names, times and the completion boundary read as words", () => {
   assert.equal(firstSentence("打回原因：两页不一致\n今天页写的不一样。其余通过。"), "两页不一致 今天页写的不一样", "the label goes, the first line stays");

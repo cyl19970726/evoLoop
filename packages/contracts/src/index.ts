@@ -22,7 +22,7 @@ import { providerHoldCommands } from "./provider-hold.js";
 import { nativeInputReplyCommand } from "./native-input.js";
 import { taskAttentionCommands } from "./task-attention.js";
 export * from "./identity.js";
-export { acceptanceConditions } from "./acceptance-conditions.js";
+export { acceptanceConditions, acceptanceLayout } from "./acceptance-conditions.js";
 export * from "./machine.js";
 export { taskAttentionThresholdsSetSchema, taskAttentionFollowUpSetSchema,
   taskAttentionPublicationRecordSchema, taskAttentionResolveSchema,
