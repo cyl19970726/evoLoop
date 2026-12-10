@@ -2,7 +2,7 @@ import { Fragment } from "react";
 import { CheckSquare, FileText } from "lucide-react";
 import { cn } from "@evoloop/ui";
 import type { JumpTitleMatch } from "@evoloop/contracts/object-jump";
-import { kindText } from "../documents/documentPresentation";
+import { kindText } from "../documents";
 import { dayKeyOf, shortDate } from "../../shared/dayTime";
 import { taskStateStatus } from "../../shared/taskStatus";
 
