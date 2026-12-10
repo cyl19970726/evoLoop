@@ -70,6 +70,9 @@ test("sentences, goal names, times and the completion boundary read as words", (
   assert.equal(shortTime(new Date(2026, 11, 1, 9, 30).toISOString(), now), "12-01 09:30");
   assert.equal(shortTime(null, now), "时间未记录");
   assert.equal(boundarySentence({ value: "未满足：PR #622 还没有合并进主干", tone: "wait" }), "PR #622 还没有合并进主干，合并后才能关闭。");
+  const merged = { value: "已满足：PR #622 已合并进主干", tone: "ok" } as const;
+  assert.equal(boundarySentence(merged, false), "PR #622 已合并进主干。");
+  assert.equal(boundarySentence(merged, true), "PR #622 已合并进主干，可以关闭。");
   assert.equal(boundarySentence({ value: "交付并被使用即可关闭", tone: "plain" }), null);
   assert.equal(boundarySentence(null), null);
 });

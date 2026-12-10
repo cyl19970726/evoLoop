@@ -4,8 +4,10 @@ import { quotaRecoveryText } from "../../shared/providerHoldPresentation";
 // the words say so instead of guessing.
 import type { ConsumerObservation, Delivery } from "@evoloop/contracts";
 import type { LeaderWorkPhase, LeaderWorkRunFact } from "@evoloop/contracts/work-index";
+import type { RuntimeRecordEvent } from "@evoloop/contracts/runtime";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import { assignmentKey } from "./taskFactsPresentation";
+import { timingDuration } from "../../shared/taskTiming";
 
 const numerals = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
 /** 第一次, 第二次 … in words up to ten, then numerals; `amount` counts instead (交过两次, not 交过二次). */
@@ -30,6 +32,7 @@ export type WhoReason =
   | { kind: "checking" }
   | { kind: "moving" }
   | { kind: "starting" }
+  | ({ kind: "stopped" } & StoppedWork)
   | { kind: "handed-over"; phase: "awaiting_acceptance" | "awaiting_close" | "awaiting_release" }
   | { kind: "prerequisite" }
   | { kind: "held"; category: string; quotaResetAt?: string | null; at: string | null }
@@ -50,29 +53,56 @@ export interface WhoFacts {
   /** The Session line holding the task before a formal assignment. */
   line: { state: "queued" | "starting" | "suspended" } | null;
   run: { state: "loading" | "checking" | "failed" | "ready"; value: LeaderWorkRunFact | null };
+  stopped?: StoppedWork | null;
   /** The assigned agent as the team space reads it. */
   agent: { status: string | null; busy: boolean | null; currentTask: { id: string; title: string } | null } | null;
   /** The held model service this agent runs on, when one is held. */
   hold: { provider: "codex" | "claude"; category: string; quotaResetAt?: string | null; openedAt: string | null } | null;
 }
 
-/**
- * Ignore repeated assignments to the same recipient for the same Task revision after they confirmed it.
- * A release, a new revision or a different recipient starts a new turn to confirm.
- */
-export function assignmentConfirmed(assignment: TaskSessionAssignment, history: readonly TaskSessionAssignment[]): boolean | null {
-  if (assignment.state === "accepted") return true;
-  let version = assignment.version - 1;
-  const earlier = history.filter(row => row.projectId === assignment.projectId && row.taskId === assignment.taskId && row.version <= version)
+const assignedOnStart = /^Session line: assigned on the started revision \(entry ([a-f0-9-]{36})\)$/u;
+const dispatchFreeze = "Runtime dispatch reserved with unchanged Task input";
+
+/** The receipt in this continuous assignment, null if pending, and undefined when a version is missing. */
+export function assignmentAcceptance(assignment: TaskSessionAssignment, history: readonly TaskSessionAssignment[]): TaskSessionAssignment | null | undefined {
+  if (assignment.state === "accepted") return assignment;
+  let later = assignment;
+  const rows = history.filter(row => row.projectId === assignment.projectId && row.taskId === assignment.taskId && row.version < assignment.version)
     .sort((a, b) => b.version - a.version);
-  for (const row of earlier) {
-    if (row.version !== version) return null;
-    if (row.state === "released" || row.taskRevisionId !== assignment.taskRevisionId ||
-      assignmentKey(row) !== assignmentKey(assignment) || row.recipientActorId !== assignment.recipientActorId) return false;
-    if (row.state === "accepted") return true;
-    version--;
+  for (const [index, row] of rows.entries()) {
+    if (row.version !== later.version - 1) return undefined;
+    if (row.state === "released" || assignmentKey(row) !== assignmentKey(assignment) ||
+      row.recipientActorId !== assignment.recipientActorId) return null;
+    if (row.taskRevisionId !== later.taskRevisionId) {
+      // The Session line starts the exact revision acknowledged in its own confirmation step.
+      // Its next assignment and the runtime's unchanged-input freeze can change only the recorded revision.
+      const entry = assignedOnStart.exec(later.reason)?.[1];
+      if (entry) {
+        const requested = rows[index + 1];
+        if (!requested || requested.version !== row.version - 1) return undefined;
+        if (row.state !== "accepted" || requested.state !== "assigned" ||
+          requested.taskRevisionId !== row.taskRevisionId || assignmentKey(requested) !== assignmentKey(assignment) ||
+          requested.recipientActorId !== assignment.recipientActorId ||
+          requested.reason !== `Session line: execution confirmation requested (entry ${entry})`) return null;
+      } else if (later.reason !== dispatchFreeze || row.state !== "assigned" || later.actorId !== row.actorId) return null;
+    }
+    if (row.state === "accepted") return row;
+    later = row;
   }
-  return version === 0 ? false : null;
+  return later.version === 1 ? null : undefined;
+}
+
+interface StoppedWork { acceptedAt: string; startedAt: string; stoppedAt: string }
+
+export function stoppedWork(assignment: TaskSessionAssignment, acceptedAt: string, runId: string, events: readonly RuntimeRecordEvent[]): StoppedWork | null {
+  if (assignment.target.kind !== "owned") return null;
+  const sessionId = assignment.target.sessionId;
+  const sameRun = events.filter(event => event.projectId === assignment.projectId && event.runId === runId && event.sessionId === sessionId);
+  const start = sameRun.find(event => event.kind === "run.bound" && !!event.nativeTurnId &&
+    event.createdAt >= assignment.updatedAt && event.createdAt >= acceptedAt);
+  const end = start ? sameRun.filter(event => event.nativeTurnId === start.nativeTurnId && event.createdAt >= start.createdAt &&
+    (event.kind === "run.status" || event.kind === "run.reconciled") && /^(?:completed|failed|interrupted)\b/u.test(event.detail)).at(-1) : undefined;
+  return start && end ? { acceptedAt, startedAt: start.createdAt, stoppedAt: end.createdAt } : null;
 }
 
 /** The first recorded reason, in the order a reader would act on it. */
@@ -84,6 +114,7 @@ export function whoReason(facts: WhoFacts): WhoReason {
   if (runState === "requested") return { kind: "starting" };
   if (phase === "awaiting_acceptance" || phase === "awaiting_close" || phase === "awaiting_release") return { kind: "handed-over", phase };
   if (phase === "awaiting_prerequisite") return { kind: "prerequisite" };
+  if (facts.stopped && assignment?.current && assignment.state === "accepted") return { kind: "stopped", ...facts.stopped };
   if (!assignment) return facts.line ? { kind: "queued", state: facts.line.state } : { kind: "nobody" };
   if (phase === "unassigned" && !assignment.current) return { kind: "old-revision" };
   if (facts.hold) return { kind: "held", category: facts.hold.category, at: facts.hold.openedAt, quotaResetAt: facts.hold.quotaResetAt };
@@ -101,6 +132,13 @@ export function whoReasonText(reason: WhoReason, now = new Date()): string {
     case "checking": return "正在核对它在不在动…";
     case "moving": return "正在做。";
     case "starting": return "刚派出一次运行，等它开始。";
+    case "stopped": {
+      const accepted = clockText(reason.acceptedAt, now);
+      const started = clockText(reason.startedAt, now);
+      const since = timingDuration(Math.max(0, +now - Date.parse(reason.stoppedAt)));
+      const began = accepted === started ? `${accepted} 接手并开了工` : `${accepted} 接手，${started} 开了工`;
+      return `没在动：${began}，之后没有交付。已停 ${since}，现在没在运行。`;
+    }
     case "handed-over": return reason.phase === "awaiting_acceptance" ? "没在动：这一轮已经交付，在等验收。"
       : reason.phase === "awaiting_close" ? "没在动：这一轮已经验收，在等关闭任务。" : "没在动：这一轮已经验收，在等发布。";
     case "prerequisite": return "没在动：在等前置任务做完。";

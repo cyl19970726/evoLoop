@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { ConsumerObservation, Delivery } from "@evoloop/contracts";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import {
-  acceptanceReports, assignmentConfirmed, clockText, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText, reportDocument, whoReason, whoReasonText, type WhoFacts,
+  acceptanceReports, assignmentAcceptance, clockText, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText, reportDocument, whoReason, whoReasonText, type WhoFacts,
 } from "../src/features/workflow/taskSidePresentation.ts";
 
 const project = "f7ebb738-2025-4609-b9a7-2b4120627c9f";
@@ -47,12 +47,22 @@ test("same-revision confirmations survive duplicate assignments, but do not cros
   };
   const duplicate = { ...confirmed, version: 3, state: "assigned" as const };
   const current = { ...duplicate, version: 4 };
-  assert.equal(assignmentConfirmed(current, [confirmed, current, duplicate]), true);
-  assert.equal(assignmentConfirmed(current, [confirmed]), null, "a missing version could have released the assignment");
-  assert.equal(assignmentConfirmed(current, [{ ...duplicate, state: "released" }, confirmed]), false);
-  assert.equal(assignmentConfirmed(current, [duplicate, { ...confirmed, taskRevisionId: "old" }]), false);
-  assert.equal(assignmentConfirmed(current, [duplicate, { ...confirmed, recipientActorId: "another" }]), false);
-  assert.equal(assignmentConfirmed(current, [duplicate, { ...confirmed, target: { kind: "owned", sessionId: "another" } }]), false);
+  assert.equal(assignmentAcceptance(current, [confirmed, current, duplicate]), confirmed);
+  assert.equal(assignmentAcceptance(current, [confirmed]), undefined, "a missing version could have released the assignment");
+  assert.equal(assignmentAcceptance(current, [{ ...duplicate, state: "released" }, confirmed]), null);
+  assert.equal(assignmentAcceptance(current, [duplicate, { ...confirmed, taskRevisionId: "old" }]), null);
+  assert.equal(assignmentAcceptance(current, [duplicate, { ...confirmed, recipientActorId: "another" }]), null);
+  assert.equal(assignmentAcceptance(current, [duplicate, { ...confirmed, target: { kind: "owned", sessionId: "another" } }]), null);
+
+  const entry = "70000001-0000-4000-8000-000000000001";
+  const requested = { ...duplicate, version: 1, reason: `Session line: execution confirmation requested (entry ${entry})` };
+  const started = { ...duplicate, taskRevisionId: "started", reason: `Session line: assigned on the started revision (entry ${entry})` };
+  const reserved = { ...current, taskRevisionId: "reserved", reason: "Runtime dispatch reserved with unchanged Task input" };
+  assert.equal(assignmentAcceptance(reserved, [started, confirmed, requested]), confirmed);
+  assert.equal(assignmentAcceptance(reserved, [started, confirmed]), undefined, "the earlier queue item is missing");
+  assert.equal(assignmentAcceptance(reserved, [started, confirmed, { ...requested, reason: "另一轮" }]), null);
+  assert.equal(assignmentAcceptance(reserved, [{ ...started, recipientActorId: "replacement" }, confirmed, requested]), null);
+  assert.equal(assignmentAcceptance({ ...reserved, reason: "重新派给它" }, [started, confirmed, requested]), null);
 });
 
 const delivery = (id: string, hour: number): Delivery => ({ id, createdAt: at(hour), technicalResult: "passed" }) as Delivery;

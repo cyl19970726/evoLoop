@@ -450,7 +450,7 @@ test("from Today the task side names the worker, the recorded reason and the cur
   assert.ok(modulePath);
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
-  const { id, projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { actorId, id, projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
   const { assignmentOf, docs, nowTasks, projection, taskDetail, workIndex } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
@@ -460,6 +460,8 @@ test("from Today the task side names the worker, the recorded reason and the cur
     { key: "acceptance", task: nowTasks.b, reason: "handed-over", words: /这一轮已经交付，在等.+验收。/ },
     { key: "unassigned", task: nowTasks.d, reason: "nobody", words: /还没派人/ },
     { key: "running", task: nowTasks.e, reason: "moving", words: /^正在做。$/ },
+    { key: "todo-confirm", task: { ...nowTasks.c, title: "待办：当前版已派", state: "todo", phase: "awaiting_assignment",
+      agent: "docs", owner: "docs", ack: "assigned", delivery: false, obs: null }, reason: "not-acknowledged", words: /等它确认接手/ },
     { key: "confirm", task: { ...nowTasks.f, state: "in_progress", phase: "awaiting_assignment", ack: "assigned" }, reason: "not-acknowledged", words: /等它确认接手/ },
   ];
   const reportRevision = docs.report.rev;
@@ -478,6 +480,7 @@ test("from Today the task side names the worker, the recorded reason and the cur
       const item = projection(task);
       const detail = taskDetail(task);
       let assignment = assignmentOf(task);
+      if (key === "todo-confirm") assignment = { ...assignment, recipientActorId: actorId };
       if (key === "rework") {
         detail.deliveries[0].taskRevisionId = id(999);
         detail.observations[0].evidence = `报告文档 ${docs.report.id}@${reportRevision}`;
@@ -548,7 +551,7 @@ test("from Today the task side names the worker, the recorded reason and the cur
         await facts.getByRole("link", { name: "看每一次交付和验收" }).click();
         await page.waitForURL(url => url.searchParams.get("tab") === "delivery");
       }
-      if (key === "running" || key === "confirm") {
+      if (key === "running" || key === "confirm" || key === "todo-confirm") {
         await who.getByRole("link", { name: key === "running" ? "接手记录" : "确认接手", exact: true }).click();
         await page.waitForURL(url => url.searchParams.get("tab") === "runtime");
         if (width === 390 && await page.getByRole("dialog").isVisible()) await page.keyboard.press("Escape");
@@ -565,10 +568,137 @@ test("from Today the task side names the worker, the recorded reason and the cur
             ["第 4 版 · 已分派", "第 3 版 · 已分派", "第 2 版 · 已接手", "第 1 版 · 已分派"]);
         } else {
           await record.getByText("已分派，待确认接手", { exact: true }).waitFor();
-          await record.getByText("记录负责人观察到接手", { exact: true }).waitFor();
+          if (key === "todo-confirm") {
+            await record.getByText("本人确认接手", { exact: true }).click();
+            await record.getByLabel("实际接手的证据").waitFor();
+          } else {
+            await record.getByText("记录负责人观察到接手", { exact: true }).waitFor();
+          }
         }
       }
     }
+    await page.close();
+  }
+});
+
+test("the stopped task keeps its acceptance, states the closure decision and opens only its own decision request", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { id, projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { assignmentOf, nowTasks, projection, taskDetail, workIndex } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const api = `**/api/projects/${projectId}`;
+  const hello = "2026-12-07T20:08:00.488Z";
+  const bound = "2026-12-07T20:08:07.897Z";
+  const stopped = "2026-12-07T20:28:20.661Z";
+  const rework = nowTasks.a;
+  const passing = nowTasks.c;
+  const closed = nowTasks.g;
+  const taskRevisionId = projection(rework).currentRevisionId;
+  const proposal = { completionBoundary: "merged" };
+  const completion = { boundary: "merged", met: true, pullRequest: 622, reason: "合并已确认" };
+  const original = assignmentOf(rework);
+  const entry = id(991);
+  const requested = { ...original, version: 1, state: "assigned", ack: null, taskRevisionId: id(992),
+    reason: `Session line: execution confirmation requested (entry ${entry})` };
+  const confirmed = { ...requested, version: 2, state: "accepted", ack: { ...original.ack, at: hello }, updatedAt: hello, reason: "本人确认" };
+  const started = { ...requested, version: 3, taskRevisionId: id(993), updatedAt: "2026-12-07T20:08:05.652Z",
+    reason: `Session line: assigned on the started revision (entry ${entry})` };
+  const assigned = { ...started, version: 4, taskRevisionId, updatedAt: "2026-12-07T20:08:05.702Z",
+    reason: "Runtime dispatch reserved with unchanged Task input" };
+  const item = projection(rework);
+  const runId = item.latestRun.runId;
+  const events = [
+    { kind: "run.bound", createdAt: bound, detail: "bound" },
+    { kind: "run.status", createdAt: stopped, detail: "failed; completedAtUtc=2026-12-07T20:27:24.000Z" },
+  ].map((event, index) => ({ ...event, projectId, runId, id: id(995 + index), sessionId: original.target.sessionId, nativeTurnId: id(997) }));
+  const request = { kind: "decision_request", id: id(998), title: "怎样收尾？", detail: "本轮对照图已经封存。", proposedBy: "leader",
+    at: bound, taskId: rework.id, options: [], version: 1 };
+  for (const width of [1440, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, timezoneId: "Asia/Shanghai" });
+    await page.clock.setFixedTime(new Date("2026-12-10T16:00:00Z"));
+    page.setDefaultTimeout(10000);
+    let answered = false;
+    await page.route(`${api}/tasks?limit=*`, route => route.fulfill({ json: {
+      items: [rework, passing, closed].map(task => taskDetail(task).task), nextCursor: null,
+    } }));
+    await page.route(`${api}/work-management/index?view=tasks&*`, route => {
+      const items = [rework, passing, closed].map(task => projection(task));
+      return route.fulfill({ json: { ...workIndex(), items, total: items.length } });
+    });
+    await page.route(`${api}/decisions-for-me`, route => route.fulfill({ json: {
+      observedAt: bound, items: [{ ...request, id: id(999), taskId: passing.id, title: "另一项任务的请求" }, ...(answered ? [] : [request])],
+    } }));
+    await page.route("**/api/commands", async route => {
+      const command = route.request().postDataJSON();
+      assert.equal(command.type, "decision.request.answer");
+      assert.equal(command.requestId, request.id);
+      answered = true;
+      await route.fulfill({ json: { status: "applied", operationId: command.operationId, entityId: request.id, version: 2 } });
+    });
+    await page.route(`${api}/runtime/runs/${runId}/events`, route => route.fulfill({ json: events }));
+    await page.route(`${api}/tasks/${rework.id}/assignment`, route => route.fulfill({ json: assigned }));
+    await page.route(`${api}/tasks/${rework.id}/assignment/history?*`, route => route.fulfill({ json: {
+      items: [assigned, started, confirmed, requested], nextCursor: null,
+    } }));
+    await page.route(`${api}/work-management/tasks/${rework.id}`, route => route.fulfill({ json: {
+      ...item, assignment: { ...item.assignment, state: "assigned", taskRevisionId }, delivery: null, latestRun: { runId, state: "failed" },
+    } }));
+    for (const task of [rework, passing, closed]) {
+      const detail = taskDetail(task);
+      if (task === rework) detail.deliveries[0].taskRevisionId = requested.taskRevisionId;
+      await page.route(`${api}/tasks/${task.id}`, route => route.fulfill({ json: { ...detail, completion, proposal } }));
+    }
+    const login = async () => {
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+    };
+    const open = async (task: { id: string; title: string }) => {
+      await page.goto(`${fixture.base}/p/${projectId}/work`);
+      await login();
+      await page.locator(`main [data-task-row="${task.id}"] a[data-row-title]`).click();
+      await page.getByRole("heading", { level: 1, name: task.title, exact: true }).waitFor();
+    };
+    await open(rework);
+    const brief = page.locator('[data-task-still="stopped"]');
+    await brief.waitFor();
+    const signal = await brief.innerText();
+    assert.match(signal, /12-08 04:08 接手并开了工，之后没有交付。已停 .+，现在没在运行。/);
+    const conditions = page.locator("[data-task-acceptance]");
+    assert.match(await conditions.innerText(), /上次验收没通过[\s\S]*等返工后重新交付/);
+    assert.doesNotMatch(await conditions.innerText(), /可以关闭/);
+    if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();
+    const facts = page.locator(`[data-task-facts="${rework.id}"]:visible`);
+    const sidebar = facts.locator('[data-task-agent][data-who-reason="stopped"]');
+    await sidebar.locator("[data-who-status]").waitFor();
+    assert.equal(await sidebar.locator("[data-who-status]").innerText(), signal.replace(/^它现在没在动/u, "没在动"));
+    assert.doesNotMatch(await page.locator("body").innerText(), /等它确认接手|还没确认接手/);
+    assert.equal(await sidebar.getByRole("link", { name: "确认接手", exact: true }).count(), 0);
+    await sidebar.getByRole("link", { name: "接手记录", exact: true }).waitFor();
+    assert.equal(await sidebar.locator("[data-task-decision]").count(), 1);
+    const go = sidebar.getByRole("link", { name: "去决定", exact: true });
+    const anchor = (await go.getAttribute("href"))!.split("#")[1];
+    await go.click();
+    const target = page.locator(`[id="${anchor}"]`);
+    await target.getByText(request.title, { exact: true }).waitFor();
+    await target.getByLabel("你的决定").fill("照这轮结果收尾。");
+    await target.getByLabel("理由").fill("原图已封存。");
+    await target.getByRole("button", { name: "答复", exact: true }).click();
+    await target.waitFor({ state: "detached" });
+    assert.equal(answered, true);
+    await open(rework);
+    if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();
+    await sidebar.locator("[data-who-status]").waitFor();
+    assert.equal(await sidebar.locator("[data-task-decision]").count(), 0);
+
+    await open(passing);
+    await conditions.getByText("PR #622 已合并进主干，可以关闭。", { exact: true }).waitFor();
+    await page.goto(`${fixture.base}/p/${projectId}/tasks/${closed.id}`);
+    await login();
+    await conditions.waitFor();
+    assert.doesNotMatch(await conditions.innerText(), /可以关闭/);
     await page.close();
   }
 });

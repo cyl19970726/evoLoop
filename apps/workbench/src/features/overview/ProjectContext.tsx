@@ -7,6 +7,7 @@ import { Icon, cn, toneColor } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
 import { actorText } from "../../shared/actorPresentation";
 import { appHistory, onAddressChange } from "../../shared/navigation";
+import { decisionRequestHref } from "../../shared/routes";
 import { projectQueryOptions, useProjectQuery } from "../../shared/query";
 import { pageStack } from "../../shared/ui/pageBlocks";
 import { date, href } from "../../shared/ui/shared";
@@ -17,7 +18,7 @@ import { briefHref, useBriefShelf } from "./briefReads";
 import { goalDigest, reportText } from "./dailyReport";
 import { readReportTaskFacts } from "../../shared/taskFacts";
 import { readDailyGoals, readDailyWork, readDiscussionQuestion, readOpinion } from "./dailyReportReads";
-import { dayKeyOf, decisionRequestAnchor } from "./todayPresentation";
+import { dayKeyOf } from "./todayPresentation";
 import { goalMilestoneSplit, inLastDay, lastDayFacts, returnedObservations, splitAdvice, todayActor, todayFactsKey, todayFactsOptions, todayMilestones, todayWorkGroups } from "./todayWork";
 import { AdvanceSection, LastDaySection, MilestoneSection, SummaryTiles, todayHeading, todayPanel } from "./TodayWorkReport";
 import { useMinuteNow } from "../../shared/useMinuteNow";
@@ -85,7 +86,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
         question: item.readerBrief?.question ?? "决定问题待发起人补充",
         facts: item.readerBrief?.facts ?? [],
         why: null,
-        to: `${href(projectId, "overview")}#${decisionRequestAnchor(item.id)}`,
+        to: decisionRequestHref(projectId, item.id),
         linkText: "打开决定请求",
       };
       const data = decisionText(item, questions[questionRequests.findIndex(question => question.id === item.id)]?.data);

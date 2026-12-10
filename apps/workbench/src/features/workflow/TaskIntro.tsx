@@ -133,7 +133,10 @@ function Conditions({ projectId, detail, resultsFirst = false }: { projectId: st
   const actors = detail.proposal?.consumer ? [detail.proposal.consumer] : [];
   const closed = detail.task.state === "done" || detail.task.state === "cancelled";
   const way = acceptanceWays[detail.proposal?.acceptanceMode ?? ""] ?? "按登记的条件验收";
-  const boundary = boundarySentence(completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion));
+  const canClose = detail.task.state === "in_progress" && delivery?.taskRevisionId === detail.task.currentRevisionId &&
+    delivery.technicalResult === "passed" && currentUse?.result === "used" && use?.id === currentUse.id &&
+    (!detail.proposal?.consumer || currentUse.observer === detail.proposal.consumer);
+  const boundary = closed ? null : boundarySentence(completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion), canClose);
   const read = use ? observationHref(projectId, detail.task.id, use) : null;
   const reason = use ? firstSentence(use.reason || use.evidence) : "";
   const verdict = !use ? !delivery ? "还没有交付，也还没有验收。"
@@ -148,6 +151,8 @@ function Conditions({ projectId, detail, resultsFirst = false }: { projectId: st
     {!review && <p className={cn(pageMuted, "m-0")} data-condition-summary="">{summary ? `${summary} · ` : ""}{way}</p>}
     <p className="m-0 text-label text-foreground" data-condition-verdict={use?.result ?? (delivery ? "waiting" : "none")}>{verdict}
       {review && summary && <span className="text-text-secondary" data-condition-summary=""> · {summary}</span>}
+      {!closed && (use?.result === "failed" || use?.result === "notUsed") && (!delivery || use.deliveryId === delivery.id) &&
+        <span className="text-text-secondary">。还不能关闭，等返工后重新交付。</span>}
       {read && <> <a className={pageLink} href={read.href}>{read.words}</a></>}
       {delivery && use && !currentUse && <span className="block text-text-secondary">
         第 {count} 次交付{closed ? "没有验收记录" : "在等验收"}。
