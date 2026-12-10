@@ -13,8 +13,7 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { useProjectQuery } from "../../shared/query";
 import { sessionClient } from "../../shared/sessionClient";
 import { runtimeClient } from "../../shared/runtimeClient";
-import { href } from "../../shared/routes";
-import { decisionRequestAnchor } from "../overview/todayPresentation";
+import { decisionRequestHref } from "../../shared/routes";
 import { inboxKeys, readDecisions } from "./inboxReads";
 import { agentDisplayName, agentNameCollisions, agentNameIsGenerated } from "../../shared/agentNamePresentation";
 import { agentLook, sessionHref, useAgentStatusOf } from "../sessions";
@@ -135,7 +134,7 @@ export function TaskAgentBlock({ context, task, work, runtimeHref }: {
       className="flex min-w-0 flex-col gap-1 rounded-lg border border-warning/30 bg-warning-soft p-2.5 text-label [overflow-wrap:anywhere]">
       <p className="m-0 font-medium text-warning">在等你决定</p>
       <p className="m-0 text-foreground">{item.readerBrief?.question ?? item.title}</p>
-      <a className="w-fit text-primary hover:underline" href={`${href(projectId, "overview")}#${decisionRequestAnchor(item.id)}`}>去决定</a>
+      <a className="w-fit text-primary hover:underline" href={decisionRequestHref(projectId, item.id)}>去决定</a>
     </div>)}
     {(task.state === "in_progress" && !binding || assignmentState === "ready" && live) && <div className="flex flex-wrap items-center gap-2">
       {assignmentState === "ready" && live && <Button asChild size="compact" variant="primary"><a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))}>进入对话</a></Button>}
