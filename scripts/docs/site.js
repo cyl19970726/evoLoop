@@ -15,6 +15,8 @@ markdown.renderer.rules.heading_open = (tokens, index, options, env, self) => {
     `<span id="${escapeHtml(id)}" aria-hidden="true"></span>`).join('');
   return aliases + (defaultHeadingOpen ? defaultHeadingOpen(tokens, index, options, env, self) : self.renderToken(tokens, index, options));
 };
+markdown.renderer.rules.table_open = () => '<div class="table-wrap"><table>\n';
+markdown.renderer.rules.table_close = () => '</table></div>\n';
 markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
   const token = tokens[index];
   if (!/^mermaid(?:\s|$)/i.test(token.info.trim())) return defaultFence(tokens, index, options, env, self);
