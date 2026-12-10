@@ -4,6 +4,10 @@
 
 ## 读什么、交出什么
 
+[![组织与方法改进循环：用户方向、内部事实和 User Session 体验进入 Evocation 复盘，再试行并复测](../assets/company-evocation-loop.png)](../assets/company-evocation-loop.html)
+
+[打开交互图](../assets/company-evocation-loop.html) · [Archify 图源](../assets/company-evocation-loop.workflow.json)
+
 | 读什么 | 判断什么 | 交出什么 |
 | --- | --- | --- |
 | User Session 按使用者目标实际使用留下的卡点 | 用户能不能用、看不看得懂成果 | 每日复盘，至多三项新任务建议 |

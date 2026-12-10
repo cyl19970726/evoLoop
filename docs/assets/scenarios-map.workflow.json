@@ -1,0 +1,209 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "八条核心场景 · 各落在哪个循环",
+    "subtitle": "目标图。一件事从提出到用上是主线，分工、方法和复盘在后面托着",
+    "locale": "zh-CN",
+    "output": "docs/assets/scenarios-map.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "run",
+      "label": "经营交付"
+    },
+    {
+      "id": "staff",
+      "label": "分工"
+    },
+    {
+      "id": "method",
+      "label": "任务改进"
+    },
+    {
+      "id": "evo",
+      "label": "组织改进"
+    },
+    {
+      "id": "gate",
+      "label": "里程碑"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "s8",
+      "lane": "run",
+      "col": 0,
+      "type": "external",
+      "label": "8 每天的需求",
+      "sublabel": "会话记下，使用者在日报里选",
+      "icon": "person"
+    },
+    {
+      "id": "s1",
+      "lane": "run",
+      "col": 1,
+      "type": "backend",
+      "label": "1 提一件事",
+      "sublabel": "登记、排程、执行、验收、发布"
+    },
+    {
+      "id": "s2",
+      "lane": "run",
+      "col": 2,
+      "type": "security",
+      "label": "2 要我决定",
+      "sublabel": "超出权限的取舍，答完自己续上"
+    },
+    {
+      "id": "s4",
+      "lane": "run",
+      "col": 3,
+      "type": "backend",
+      "label": "4 做坏了",
+      "sublabel": "验收打回，原任务返工"
+    },
+    {
+      "id": "s3",
+      "lane": "run",
+      "col": 4,
+      "type": "frontend",
+      "label": "3 每天看懂全局",
+      "sublabel": "日报：谁在等谁，哪些要本人做"
+    },
+    {
+      "id": "s5",
+      "lane": "staff",
+      "col": 2,
+      "type": "backend",
+      "label": "5 人手或职责不对",
+      "sublabel": "一次只动一处，试行后回看"
+    },
+    {
+      "id": "s6",
+      "lane": "method",
+      "col": 3,
+      "type": "database",
+      "label": "6 同类事不再犯同样的错",
+      "sublabel": "一类的问题写进方法"
+    },
+    {
+      "id": "rev",
+      "lane": "evo",
+      "col": 4,
+      "type": "backend",
+      "label": "复盘",
+      "sublabel": "检验分工和方法的改动有没有用"
+    },
+    {
+      "id": "s7",
+      "lane": "gate",
+      "col": 5,
+      "type": "external",
+      "label": "7 里程碑到期",
+      "sublabel": "回看，结论成为下一步",
+      "icon": "person"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "s8",
+      "to": "s1",
+      "label": "选中的登记成任务",
+      "role": "main"
+    },
+    {
+      "id": "e1",
+      "from": "s1",
+      "to": "s2",
+      "label": "遇到取舍",
+      "role": "branch"
+    },
+    {
+      "id": "e2",
+      "from": "s1",
+      "to": "s4",
+      "label": "验收不过",
+      "role": "branch"
+    },
+    {
+      "id": "e3",
+      "from": "s1",
+      "to": "s3",
+      "label": "进展进日报",
+      "role": "main"
+    },
+    {
+      "id": "e4",
+      "from": "s1",
+      "to": "s5",
+      "label": "同类工作一直排队",
+      "role": "branch"
+    },
+    {
+      "id": "e5",
+      "from": "s1",
+      "to": "s6",
+      "label": "结果不是想要的",
+      "role": "branch"
+    },
+    {
+      "id": "e6",
+      "from": "rev",
+      "to": "s5",
+      "label": "回看",
+      "role": "branch"
+    },
+    {
+      "id": "e7",
+      "from": "rev",
+      "to": "s6",
+      "label": "回看",
+      "role": "branch"
+    },
+    {
+      "id": "e8",
+      "from": "s3",
+      "to": "s7",
+      "label": "到期",
+      "role": "main"
+    }
+  ],
+  "mainPath": [
+    "s8",
+    "s1",
+    "s3",
+    "s7"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "经营交付管 1、2、3、4、8",
+      "items": [
+        "一件事从提出到用上。",
+        "每天新的事从哪来。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "分工管 5，任务改进管 6",
+      "items": [
+        "人手和技能跟着真实工作调整。",
+        "一类任务的方法越做越好。",
+        "组织改进（复盘）在后面检验这两处的改动。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "7 按里程碑收一次口",
+      "items": [
+        "到期回看时，前面几条留下的结果一起成为下一步的依据。"
+      ]
+    }
+  ]
+}
