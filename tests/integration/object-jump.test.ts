@@ -24,6 +24,7 @@ const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const workflow = new WorkflowService({ uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash } });
 const p = randomUUID(), other = randomUUID(), role = randomUUID(), roleRev = randomUUID();
 const member: Principal = { actorId: "member", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
+const reader: Principal = { actorId: "reader", projectIds: [p], permissions: [], decisions: false };
 const outsider: Principal = { actorId: "outsider", projectIds: [other], permissions: ["task", "document", "session", "management"], decisions: true };
 // Every object gets an id that starts with its own 8 hex digits, so the samples can name them by prefix.
 const id = (head: string, tail = 1) => `${head}-0000-4000-8000-${String(tail).padStart(12, "0")}`;
@@ -38,7 +39,7 @@ const app = Fastify();
 app.decorateRequest("principal", null);
 app.addHook("onRequest", async (request, reply) => {
   const token = request.headers.authorization;
-  request.principal = token === "Bearer member" ? member : token === "Bearer outsider" ? outsider : null;
+  request.principal = token === "Bearer member" ? member : token === "Bearer outsider" ? outsider : token === "Bearer reader" ? reader : null;
   if (!request.principal) return reply.code(401).send({ code: "UNAUTHENTICATED" });
 });
 app.setErrorHandler((error, _request, reply) => {
@@ -234,4 +235,20 @@ test("the batch read stays inside the project, takes at most 50, and refuses out
   const anonymous = await app.inject({ method: "GET", url: `/api/projects/${p}/jump/refs?q=a1a1a1a1` });
   assert.equal(anonymous.statusCode, 401);
   assert.equal((await app.inject({ method: "GET", url: `/api/projects/${p}/jump/refs?q=`, headers: { authorization: "Bearer member" } })).statusCode, 400);
+});
+
+test("live title lookup for a read-only member groups visible titles and skips the matching task body", async () => {
+  const standalone = randomUUID();
+  await apply(member, p, { type: "document.create", documentId: standalone, title: "第一项任务", body: "正文独有字样" });
+  const read = (q: string, project = p, as = "reader") => app.inject({ method: "GET",
+    url: `/api/projects/${project}/jump/titles?q=${encodeURIComponent(q)}`, headers: { authorization: `Bearer ${as}` } });
+  const response = await read("第一");
+  assert.equal(response.statusCode, 200);
+  const hits = response.json<import("@evoloop/contracts/object-jump").JumpTitleResult>();
+  assert.deepEqual(hits.counts, { task: 1, document: 2 });
+  assert.deepEqual(new Set(hits.matches.map(hit => hit.id)), new Set([ids.taskA, ids.docA, standalone]));
+  assert.equal(hits.matches[0].kind, "task");
+  for (const text of ["正文独有字样", "%_", "别的项目"]) assert.deepEqual((await read(text)).json().matches, []);
+  assert.equal((await read("别的项目", other)).statusCode, 403);
+  assert.equal((await read("第一", p, "anonymous")).statusCode, 401);
 });

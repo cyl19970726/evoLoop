@@ -467,7 +467,9 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 业务 Session 收到“执行确认请求”消息后，只做确认，不开始改文件：读固定 Task 修订，然后提交 `task.assignment.acknowledge`，`verdict=confirm`（`plan` 简短计划、`expectedRevisionId`）或 `verdict=return`（`missing` 列出缺什么）。确认后系统自动开 Run；退回的 Task 退出队伍、保持未开始。需要的私有配置：队伍调度程序随运行时启用而运行，Session 的业务身份取自 `residentQueue.roleActors`（没有则该项挂起为 `RECIPIENT_UNAVAILABLE`）。
 
-## 按编号跳到对象（只读）
+## 按标题或编号跳到对象（只读）
+
+项目成员可以用 `evoloop get '/api/projects/P/jump/titles?q=关键词'` 按标题中的连续文字查找任务和文档。结果包含每组匹配总数和每组最多十个对象，含已关闭任务与草稿文档。任务及其同名正文只返回任务。同名的独立文档仍可找到。
 
 `evoloop get '/api/projects/P/jump?q=<文字>'`（CLI 暂无专门命令，通用 `get` 即可）按完整编号、8 位以上十六进制前缀或 PR 号（`#527` / `527`）在本项目内找任务、文档、智能体（owned 会话）、阶段、日程和交付，最多返回 10 条 `{kind, id, title, href}`，超出时 `truncated: true`。不足 8 位且不是 PR 号、没有匹配、含引号或 `%`、`_`、`;` 的文字都返回空 `matches`，不报错；需要项目成员身份，否则 403/401。前缀按主键范围查（`id BETWEEN 前缀补0 AND 前缀补f ORDER BY id LIMIT 11`，走主键索引）；PR 号按交付地址里的 `/pull/N` 在本项目的交付行里匹配，不走索引，落到所属任务的“交付与使用”。外部（非 owned）智能体不在范围内。
 
