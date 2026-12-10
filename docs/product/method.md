@@ -8,6 +8,10 @@
 
 ## 一轮怎样走
 
+[![这一类事怎样越做越好：任务关闭后使用者看结果，复盘分清只是这一项的问题还是这一类都会犯的问题，后者写进这一类的方法并带进下一项任务](../assets/task-learning-loop.png)](../assets/task-learning-loop.html)
+
+[打开交互图](../assets/task-learning-loop.html) · [Archify 图源](../assets/task-learning-loop.workflow.json)
+
 1. **登记时写方法。** 同类做过的写方法的名字，没做过写 `new`。
 2. **执行和验收读同一份方法。** 验收者从普通入口实际使用。
 3. **任务关闭后使用者看一眼结果**，回答“是我要的”或“不是我要的”并写理由。方法已认可的不用看。
