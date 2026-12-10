@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ConsumerObservation, Delivery } from "@evoloop/contracts";
+import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import {
-  acceptanceReports, clockText, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText, reportDocument, whoNote, whoReason, whoReasonText, type WhoFacts,
+  acceptanceReports, assignmentConfirmed, clockText, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText, reportDocument, whoReason, whoReasonText, type WhoFacts,
 } from "../src/features/workflow/taskSidePresentation.ts";
 
 const project = "f7ebb738-2025-4609-b9a7-2b4120627c9f";
@@ -18,25 +19,40 @@ const facts = (over: Partial<WhoFacts> = {}): WhoFacts => ({
 
 test("谁在做 names the first recorded reason it is not moving, and says so when nothing records one", () => {
   const held = facts({ hold: { provider: "codex", category: "quota_exhausted", openedAt: at(4, 27) } });
-  assert.equal(whoReasonText(whoReason(held), now), "现在停着：模型服务 Codex 的额度 04:27 用完了。模型服务没有给出恢复时间，要账号所有者去看额度。");
-  assert.equal(whoNote(whoReason(held), held, null, now), "这一轮返工派给它了，它还没确认接手。");
+  assert.equal(whoReasonText(whoReason(held), now), "现在停着：模型服务的额度 04:27 用完了，模型服务没有给出恢复时间，要账号所有者去看额度。");
   assert.equal(whoReasonText(whoReason(facts({ hold: { provider: "claude", category: "authentication_failed", openedAt: at(9, 5, 7) } })), now),
-    "现在停着：模型服务 Claude 的登录授权 12-07 09:05 失效了，等你重新授权。");
+    "现在停着：模型服务的登录授权 12-07 09:05 失效了，等你重新授权。");
   assert.equal(whoReasonText(whoReason(facts({ agent: { status: "working", busy: true, currentTask: { id: "other", title: "文档页" } } }))), "没在动：它正被另一项任务「文档页」占着。");
   const waiting = facts({ agent: { status: "idle", busy: false, currentTask: null } });
-  assert.equal(whoReasonText(whoReason(waiting)), "没在动：派给它了，它还没确认接手。");
-  assert.equal(whoNote(whoReason(waiting), waiting, null), null, "the reason is not said twice");
+  assert.equal(whoReasonText(whoReason(waiting)), "没在动：派给它了，等它确认接手。");
   assert.equal(whoReasonText(whoReason(facts({ assignment: null, agent: null }))), "没在动：还没派人。");
   const accepted = facts({ assignment: { state: "accepted", current: true }, agent: { status: "idle", busy: false, currentTask: null } });
   assert.equal(whoReasonText(whoReason(accepted)), "没在运行，原因没有记录。");
-  assert.equal(whoNote(whoReason(accepted), accepted, { method: "direct", at: at(4, 9) }, now), "它 04:09 确认接手了。");
   assert.equal(whoReasonText(whoReason(facts({ run: { state: "ready", value: { runId: "r", state: "running" } } }))), "正在做。");
   assert.equal(whoReason(facts({ agent: { status: "working", busy: true, currentTask: { id: "t", title: "本任务" } } })).kind, "moving");
+  assert.equal(whoReason(facts({ phase: "awaiting_acceptance", assignment: null })).kind, "handed-over", "manual delivery can also be waiting for acceptance");
   assert.equal(whoReason(facts({ phase: "awaiting_acceptance", hold: { provider: "codex", category: "quota_exhausted", openedAt: null } })).kind, "handed-over",
     "a delivered round waits for its acceptor, not for the held agent");
   assert.equal(whoReasonText(whoReason(facts({ assignment: { state: "accepted", current: false } }))), "没在动：派给它时任务还是旧版，这一版还没重新派。");
   assert.equal(whoReasonText(whoReason(facts({ assignment: null, line: { state: "queued" } }))), "没在动：排在它的队里，等轮到。");
   assert.equal(whoReason(facts({ closed: true })).kind, "closed");
+  assert.equal(whoReasonText(whoReason(facts({ assignment: { state: "unrecorded", current: true } }))), "没在运行，原因没有记录。");
+});
+
+test("same-revision confirmations survive duplicate assignments, but do not cross a release, revision or recipient", () => {
+  const confirmed: TaskSessionAssignment = {
+    projectId: project, taskId: "t", version: 2, taskRevisionId: rev,
+    target: { kind: "owned", sessionId: "agent" }, recipientActorId: "executor",
+    state: "accepted", ack: null, actorId: "leader", reason: "确认接手", updatedAt: at(8),
+  };
+  const duplicate = { ...confirmed, version: 3, state: "assigned" as const };
+  const current = { ...duplicate, version: 4 };
+  assert.equal(assignmentConfirmed(current, [confirmed, current, duplicate]), true);
+  assert.equal(assignmentConfirmed(current, [confirmed]), null, "a missing version could have released the assignment");
+  assert.equal(assignmentConfirmed(current, [{ ...duplicate, state: "released" }, confirmed]), false);
+  assert.equal(assignmentConfirmed(current, [duplicate, { ...confirmed, taskRevisionId: "old" }]), false);
+  assert.equal(assignmentConfirmed(current, [duplicate, { ...confirmed, recipientActorId: "another" }]), false);
+  assert.equal(assignmentConfirmed(current, [duplicate, { ...confirmed, target: { kind: "owned", sessionId: "another" } }]), false);
 });
 
 const delivery = (id: string, hour: number): Delivery => ({ id, createdAt: at(hour), technicalResult: "passed" }) as Delivery;
@@ -63,6 +79,7 @@ test("文档 rows say what each document is; reports carry the round and the res
   const reports = acceptanceReports(project, [delivery("a", 2), delivery("b", 3)], [answer("b", "failed", 3, `报告文档 ${doc}@${rev}`), answer("a", "used", 2)]);
   assert.deepEqual(reports.map(item => item.label), ["第二次验收报告：没通过"]);
   assert.equal(documentLabel({ relation: "content" }, { kind: "task", title: "某任务" }), "任务正文");
+  assert.equal(documentLabel({ relation: "visual" }, null), "当前图和目标图");
   assert.equal(documentLabel({ relation: "link" }, { kind: "spec", title: "今天页 · 当前图和目标图（第一轮）" }), "当前图和目标图");
   assert.equal(documentLabel({ relation: "link" }, { kind: "spec", title: "对账规则" }), "对账规则", "any other document by its own title, never 规范");
   assert.equal(documentLabel({ relation: "report", report: "第一次验收报告：通过" }, { kind: "report", title: "#621 验收" }), "第一次验收报告：通过");

@@ -29,7 +29,7 @@ const projection = (item: ReturnType<typeof task>, phase: string, priority: numb
   dates: { createdAt: stamp, businessChangedAt: stamp, startedAt: null, completedAt: null, observedAt: stamp },
   timing: null, actionKey: `task:${item.id}`,
 });
-const indexed = [projection(tasks[0]!, "awaiting_acceptance", 2), projection(tasks[1]!, "unassigned", 1)];
+const indexed = [projection(tasks[0]!, "unassigned", 2), projection(tasks[1]!, "unassigned", 1)];
 const documents: Record<string, { title: string; kind: string; current: string; body: Record<string, string> }> = {
   [docA]: { title: "甲的主正文", kind: "task", current: revA, body: { [revA]: "# 目标\n甲的正文。" } },
   [docMap]: { title: "需求总图：本轮切片", kind: "spec", current: revMap, body: { [revMap]: "## 本轮切片\n总图正文：先做列表，再做右栏。" } },
@@ -54,7 +54,7 @@ test("task list sort survives opening, Back and reload; documents open beside th
       else if (path === `${root}/tasks`) value = { items: tasks, nextCursor: null };
       else if (path === `${root}/orchestration/work-status`) value = { items: (url.searchParams.get("taskIds") ?? "").split(",").filter(Boolean).map(taskId => ({ taskId, cognition: false, hasClosure: false, readyForAcceptance: false })) };
       else if (path === `${root}/work-management/index`) value = { items: indexed, nextCursor: null, total: 2,
-        counts: { awaiting_acceptance: 1, unassigned: 1 }, changeSequence: 3, observedAt: stamp, partial: false };
+        counts: { unassigned: 2 }, changeSequence: 3, observedAt: stamp, partial: false };
       else if (path.startsWith(`${root}/work-management/tasks/`)) {
         // The same projections the index lists; a task the index does not list is not registered.
         const found = indexed.find(item => item.taskId === path.slice(`${root}/work-management/tasks/`.length));
@@ -95,8 +95,11 @@ test("task list sort survives opening, Back and reload; documents open beside th
         const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
         const command = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
         commands.push(command);
-        if (command.type === "task.assignment.set") assignment = { projectId, taskId: taskA, version: 1, taskRevisionId: tasks[0]!.currentRevisionId,
-          target: command.target, recipientActorId: command.recipientActorId, state: "assigned", ack: null, actorId: "reader", reason: command.reason, updatedAt: stamp };
+        if (command.type === "task.assignment.set") {
+          assignment = { projectId, taskId: taskA, version: 1, taskRevisionId: tasks[0]!.currentRevisionId,
+            target: command.target, recipientActorId: command.recipientActorId, state: "assigned", ack: null, actorId: "reader", reason: command.reason, updatedAt: stamp };
+          indexed[0]!.phase = "awaiting_assignment";
+        }
         value = { operationId: command.operationId, status: "applied", entityId: taskA, version: 1 };
       }
       res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); return;
@@ -183,14 +186,14 @@ test("task list sort survives opening, Back and reload; documents open beside th
   // Bind an agent from the right column; the three facts are read back from the saved assignment.
   await panel.getByRole("tab", { name: "信息" }).click();
   const agent = facts.locator("[data-task-agent]");
-  assert.match(await agent.innerText(), /还没派人[\s\S]*没在动：还没派人。/);
+  assert.match(await agent.innerText(), /这项任务归[^\n]*负责[\s\S]*没在动：还没派人。/);
   await agent.getByRole("button", { name: "派人做" }).click();
   await agent.getByLabel("承接的智能体").selectOption(`owned:${sessionId}`);
   await agent.getByLabel("分派依据").fill("按职责安排开发智能体承接");
   await agent.getByRole("button", { name: "保存绑定" }).click();
   await agent.getByRole("button", { name: "保存绑定" }).waitFor({ state: "detached" });
   await agent.getByText("开发智能体", { exact: true }).waitFor();
-  assert.match(await agent.innerText(), /开发智能体[\s\S]*派给它了，它还没确认接手。/, await agent.innerText());
+  assert.match(await agent.innerText(), /开发智能体[\s\S]*派给它了，等它确认接手。/, await agent.innerText());
   await agent.getByRole("link", { name: "确认接手" }).waitFor();
   assert.equal(commands.length, 1);
   assert.deepEqual({ type: commands[0]!.type, taskId: commands[0]!.taskId, target: commands[0]!.target, reason: commands[0]!.reason },

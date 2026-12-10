@@ -158,14 +158,14 @@ function MilestoneFacts({ projectId, read }: { projectId: string; read: Read<Lea
   </div>;
 }
 
-type RelatedDocument = { key: string; relation: "content" | "link" | "basis" | "delivery" | "report"; documentId: string; revisionId: string | null; report?: string };
+type RelatedDocument = { key: string; relation: "content" | "visual" | "link" | "basis" | "delivery" | "report"; documentId: string; revisionId: string | null; report?: string };
 /** Each kind of related document has its own tile (design drawing: the task's text a page, a fixed basis a shield, a report a check). */
 const documentTile: Record<RelatedDocument["relation"], { icon: IconName; tone: Tone }> = {
-  content: { icon: "document", tone: "blue" }, link: { icon: "paperclip", tone: "teal" }, basis: { icon: "shield", tone: "violet" },
+  content: { icon: "document", tone: "blue" }, visual: { icon: "paperclip", tone: "teal" }, link: { icon: "paperclip", tone: "teal" }, basis: { icon: "shield", tone: "violet" },
   delivery: { icon: "box", tone: "sky" }, report: { icon: "search-check", tone: "teal" },
 };
 const relationWord: Record<RelatedDocument["relation"], string> = {
-  content: "任务正文", link: "关联到任务的文档", basis: "开始时固定的依据", delivery: "这一轮交付的文档", report: "验收报告",
+  content: "任务正文", visual: "当前图和目标图", link: "关联到任务的文档", basis: "开始时固定的依据", delivery: "这一轮交付的文档", report: "验收报告",
 };
 
 /**
@@ -178,16 +178,19 @@ function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskD
   const latest = currentDelivery(detail);
   const deliveryDoc = latest ? deliveryTarget(latest, projectId) : null;
   const reports = acceptanceReports(projectId, detail.deliveries ?? [], detail.observations ?? []);
-  const linked = new Set(detail.links.map(link => link.documentId));
+  const visuals = detail.revision.visualEvidence?.documents ?? [];
+  const visualIds = new Set(visuals.map(document => document.documentId));
+  const linked = new Set([...detail.links.map(link => link.documentId), ...visualIds]);
   const reportOf = new Map(reports.map(report => [report.documentId, report]));
   const rows: RelatedDocument[] = [
     { key: "content", relation: "content", documentId: task.contentDocumentId, revisionId: task.contentRevisionId },
-    ...detail.links.filter(link => !reportOf.has(link.documentId)).map(link => ({ key: `link:${link.id}`, relation: "link" as const, documentId: link.documentId, revisionId: null })),
+    ...visuals.map(document => ({ key: `visual:${document.documentId}:${document.revisionId}`, relation: "visual" as const, ...document })),
+    ...detail.links.filter(link => !visualIds.has(link.documentId) && !reportOf.has(link.documentId)).map(link => ({ key: `link:${link.id}`, relation: "link" as const, documentId: link.documentId, revisionId: null })),
     ...(detail.basis?.members ?? []).filter(member => member.documentId !== task.contentDocumentId && !linked.has(member.documentId))
       .map(member => ({ key: `basis:${member.documentId}:${member.revisionId}`, relation: "basis" as const, documentId: member.documentId, revisionId: member.revisionId })),
-    // Reports in the order of the deliveries they judged; one linked to the task opens its current version, one only named in an answer the version named.
+    // Reports open the fixed version named by the reviewer, even when the document is also linked to the task.
     ...reports.map(report => ({ key: `report:${report.documentId}`, relation: "report" as const, documentId: report.documentId,
-      revisionId: linked.has(report.documentId) ? null : report.revisionId, report: report.label })),
+      revisionId: report.revisionId, report: report.label })),
     ...(deliveryDoc?.kind === "document" ? [{ key: "delivery", relation: "delivery" as const, documentId: deliveryDoc.documentId, revisionId: deliveryDoc.revisionId }] : []),
   ];
   const ids = [...new Set(rows.map(row => row.documentId))];
