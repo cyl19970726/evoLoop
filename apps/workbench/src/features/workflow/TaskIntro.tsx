@@ -14,7 +14,7 @@ import { ReassignmentParty } from "./TaskCurrentResponsibility";
 import { TaskConditionList } from "./TaskConditionList";
 import { TaskSource, observationHref, whyParagraph } from "./TaskBrief";
 import { useRevisions } from "./TaskHistoryTab";
-import { useAssignmentHistory } from "./TaskRuntimeTab";
+import { useAssignmentHistory } from "./taskAssignmentRead";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
 import { latestDeliveryUse } from "./taskPagePresentation";
 import { boundarySentence, firstSentence, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,

@@ -23,7 +23,7 @@ import { assignmentKey, type ReadState } from "./taskFactsPresentation";
 import { taskPhaseTone } from "./taskListPresentation";
 import { dependentsOf, progressEvents, statusChip, type ProgressActor } from "./taskPagePresentation";
 import { useRevisions } from "./TaskHistoryTab";
-import { useAssignmentHistory } from "./TaskRuntimeTab";
+import { useAssignmentHistory } from "./taskAssignmentRead";
 
 /** A section of the centre: a heading with its icon in the running colour, and its body. */
 export function CentreSection({ id, icon, title, meta, children, className, ...data }: {

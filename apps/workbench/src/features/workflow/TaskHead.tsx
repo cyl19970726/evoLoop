@@ -20,7 +20,7 @@ import { milestoneDetailHref, milestoneName } from "../stages";
 import { assignmentKey, type ReadState } from "./taskFactsPresentation";
 import { latestDeliveryUse, statusChip, taskStepBar, type AssignmentStanding } from "./taskPagePresentation";
 import { taskPhaseTone } from "./taskListPresentation";
-import { useAssignment } from "./TaskRuntimeTab";
+import { useAssignment } from "./taskAssignmentRead";
 
 /** State, duty, milestone and acceptor as chips. */
 export function TaskFactChips({ projectId, detail, leader, leaderState }: { projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; leaderState: ReadState }) {

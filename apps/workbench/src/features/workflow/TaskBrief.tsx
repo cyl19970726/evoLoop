@@ -20,7 +20,7 @@ import { useTaskWho, stillReason } from "./TaskAgentBlock";
 import { closedTaskLine, TaskCurrentResponsibility } from "./TaskCurrentResponsibility";
 import { useRevisions } from "./TaskHistoryTab";
 import { AgentNameText } from "./TaskProgressParts";
-import { useAssignmentHistory } from "./TaskRuntimeTab";
+import { useAssignmentHistory } from "./taskAssignmentRead";
 import { useTaskTiming } from "./TaskScheduleSection";
 import type { ReadState } from "./taskFactsPresentation";
 import { assignmentKey } from "./taskFactsPresentation";

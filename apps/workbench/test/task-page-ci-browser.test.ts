@@ -426,3 +426,130 @@ test("the task page keeps unchanged condition results after closure and folds on
     }
   }
 });
+
+test("from Today the task side names the worker, the recorded reason and the current delivery", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { id, projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { assignmentOf, docs, nowTasks, projection, taskDetail, workIndex } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const api = `**/api/projects/${projectId}`;
+  const samples = [
+    { key: "rework", task: nowTasks.a, reason: "other-task", words: /另一项任务/ },
+    { key: "acceptance", task: nowTasks.b, reason: "handed-over", words: /这一轮已经交付，在等.+验收。/ },
+    { key: "unassigned", task: nowTasks.d, reason: "nobody", words: /还没派人/ },
+    { key: "running", task: nowTasks.e, reason: "moving", words: /^正在做。$/ },
+    { key: "confirm", task: { ...nowTasks.f, state: "in_progress", phase: "awaiting_assignment", ack: "assigned" }, reason: "not-acknowledged", words: /等它确认接手/ },
+  ];
+  const reportRevision = docs.report.rev;
+  const visualRevision = docs.rule.oldRev;
+  for (const width of [1440, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
+    page.setDefaultTimeout(7500);
+    await page.route(`${api}/tasks?limit=*`, route => route.fulfill({ json: {
+      items: samples.map(({ task }) => taskDetail(task).task), nextCursor: null,
+    } }));
+    await page.route(`${api}/work-management/index?view=tasks&*`, route => {
+      const items = samples.map(({ task }) => projection(task));
+      return route.fulfill({ json: { ...workIndex(false), items, total: items.length } });
+    });
+    for (const { key, task } of samples) {
+      const item = projection(task);
+      const detail = taskDetail(task);
+      let assignment = assignmentOf(task);
+      if (key === "rework") {
+        detail.deliveries[0].taskRevisionId = id(999);
+        detail.observations[0].evidence = `报告文档 ${docs.report.id}@${reportRevision}`;
+        detail.revision.visualEvidence = { affectsInterface: true, documents: [{ documentId: docs.rule.id, revisionId: visualRevision }] };
+        await page.route(`${api}/documents/${docs.report.id}`, async route => {
+          const response = await route.fetch();
+          const document = await response.json();
+          document.document.currentRevisionId = id(998);
+          await route.fulfill({ response, json: document });
+        });
+      }
+      let history = assignment ? [assignment] : [];
+      if (key === "running") {
+        // Automatic start wrote additional assignments after the sign-off. One of them is for an intermediate revision.
+        const confirmed = { ...assignment, version: 2, taskRevisionId: id(991) };
+        assignment = { ...assignment, version: 4, state: "assigned", ack: null };
+        history = [assignment, { ...assignment, version: 3, taskRevisionId: id(992) }, confirmed, { ...confirmed, version: 1, state: "assigned", ack: null }];
+        item.assignment.state = "assigned";
+      }
+      await page.route(`${api}/tasks/${task.id}`, route => route.fulfill({ json: detail }));
+      await page.route(`${api}/work-management/tasks/${task.id}`, route => route.fulfill({ json: item }));
+      await page.route(`${api}/tasks/${task.id}/assignment`, route => route.fulfill({ json: assignment }));
+      await page.route(`${api}/tasks/${task.id}/assignment/history?*`, route => route.fulfill({ json: { items: history, nextCursor: null } }));
+    }
+    for (const { key, task, reason, words } of samples) {
+      await page.goto(`${fixture.base}/p/${projectId}/overview`);
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+      await page.locator(`[data-daily-task="${task.id}"]`).getByRole("link", { name: task.title, exact: true }).click().catch(async error => {
+        throw new Error(`${key}, ${width}px at ${page.url()}: ${await page.locator("[data-daily-task]").allInnerTexts()}`, { cause: error });
+      });
+      await page.getByRole("heading", { level: 1, name: task.title, exact: true }).waitFor();
+      if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();
+      const facts = page.locator(`[data-task-facts="${task.id}"]:visible`);
+      const who = facts.locator(`[data-task-agent][data-who-reason="${reason}"]`);
+      await who.locator("[data-who-status]").waitFor({ timeout: 7500 }).catch(async error => {
+        throw new Error(`${key}, ${width}px: ${await facts.locator("[data-task-agent]").innerText()}`, { cause: error });
+      });
+      assert.equal(await who.locator("p").count(), 2, `${key}, ${width}px`);
+      assert.ok(await who.locator("[data-who-name]").innerText());
+      assert.match(await who.locator("[data-who-status]").innerText(), words);
+      const visible = await page.locator("body").innerText();
+      assert.doesNotMatch(visible, /里程碑只是标签|系统尚未单独标记它们|当前修订尚无交付|历史交付不沿用|逐条是否满足没有记录|当前修订 · 点开看历史|主正文|规范/);
+      if (key === "running") assert.doesNotMatch(visible, /还没确认接手|等它确认接手/);
+      const history = facts.getByRole("button", { name: "历次修改", exact: true });
+      assert.equal(await history.getAttribute("aria-expanded"), "false");
+      if (key === "acceptance") {
+        assert.match(await facts.locator("[data-delivery-current]").innerText(), /已交付（第二次.*等验收/);
+        assert.equal(await facts.locator("[data-delivery-earlier]").innerText(), "之前交过一次，验收通过。");
+      }
+      if (key === "rework") {
+        assert.equal(await facts.locator("[data-delivery-current]").innerText(), "这一轮返工还没有交付。");
+        assert.equal(await facts.locator("[data-delivery-earlier]").innerText(), "之前交过一次，验收没通过。");
+        assert.match(await who.getByRole("link", { name: "进入对话" }).getAttribute("href") ?? "", /\/sessions\?session=/);
+        await who.getByRole("button", { name: "换人做" }).click();
+        await who.getByRole("button", { name: "取消", exact: true }).click();
+        await history.click();
+        await facts.getByRole("link", { name: "历史修订与决定" }).waitFor();
+        await history.click();
+        for (const [label, entry] of [["当前图和目标图", docs.rule], ["第一次验收报告：没通过", docs.report]] as const) {
+          const revision = entry === docs.rule ? visualRevision : reportRevision;
+          await facts.getByRole("button", { name: new RegExp(label) }).click();
+          const open = page.getByRole("link", { name: "在中间打开" });
+          await open.waitFor();
+          assert.equal(await open.getAttribute("href"), `/p/${projectId}/documents/${entry.id}?revision=${revision}`);
+          await page.getByRole("tab", { name: "信息", exact: true }).click();
+        }
+        await facts.getByRole("link", { name: "看每一次交付和验收" }).click();
+        await page.waitForURL(url => url.searchParams.get("tab") === "delivery");
+      }
+      if (key === "running" || key === "confirm") {
+        await who.getByRole("link", { name: key === "running" ? "接手记录" : "确认接手", exact: true }).click();
+        await page.waitForURL(url => url.searchParams.get("tab") === "runtime");
+        if (width === 390 && await page.getByRole("dialog").isVisible()) await page.keyboard.press("Escape");
+        const record = page.locator("[data-assignment]");
+        await record.waitFor();
+        if (key === "running") {
+          await record.getByText("正在做", { exact: true }).waitFor({ timeout: 6000 }).catch(async error => {
+            throw new Error(`The running task at ${width}px reads: ${await record.innerText()}`, { cause: error });
+          });
+          assert.doesNotMatch(await page.locator("body").innerText(), /待确认接手|还没确认接手|等它确认接手/);
+          assert.doesNotMatch(await record.innerText(), /本人确认接手|记录负责人观察到接手/);
+          await record.locator("summary").filter({ hasText: "分派记录（4）" }).click();
+          assert.deepEqual(await record.locator("ol > li").allInnerTexts().then(rows => rows.map((row: string) => row.split(" · ").slice(0, 2).join(" · "))),
+            ["第 4 版 · 已分派", "第 3 版 · 已分派", "第 2 版 · 已接手", "第 1 版 · 已分派"]);
+        } else {
+          await record.getByText("已分派，待确认接手", { exact: true }).waitFor();
+          await record.getByText("记录负责人观察到接手", { exact: true }).waitFor();
+        }
+      }
+    }
+    await page.close();
+  }
+});
