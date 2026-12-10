@@ -2,6 +2,7 @@ import { BriefText } from "./TaskActor";
 import { plainNames } from "../../shared/actorNames";
 import { TaskBrief } from "./TaskBrief";
 import { TaskAcceptance, TaskReasons, TaskRelay } from "./TaskIntro";
+import { latestTaskReview } from "./taskPagePresentation";
 import { TaskVisuals } from "./TaskVisuals";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { mayRespondAsHuman, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
@@ -318,7 +319,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
           <p className="text-caption text-muted-foreground">正文来自任务固定的主文档修订；修改走“任务操作”里的“更新任务内容”，不从文档页绕过任务。</p>
         </CentreSection>;
   const stopCondition = detail.proposal?.stopCondition?.trim();
-  const hasConditionReview = !!detail.observations?.at(-1)?.conditionReview;
+  const hasConditionReview = !!latestTaskReview(detail.observations ?? [])?.conditionReview;
   return <TaskWriteBlock.Provider value={writeBlock}><div data-ui="" className="flex w-full max-w-[880px] flex-col gap-6 px-10 pb-10 pt-[26px] max-compact:px-4" data-task-page={id}>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       {sessionReturn && <ReturnLink projectId={projectId} href={sessionReturn.href} place={sessionReturn.place} label={sessionReturn.label} />}

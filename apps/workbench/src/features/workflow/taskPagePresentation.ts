@@ -29,6 +29,11 @@ export function latestDeliveryUse(deliveries: readonly Delivery[], observations:
   return { delivery, use, count: deliveries.length };
 }
 
+/** The most recent recorded review, including while a newer delivery waits for its own review. */
+export function latestTaskReview(observations: readonly ConsumerObservation[]) {
+  return byTime(observations).at(-1) ?? null;
+}
+
 export interface StepBar {
   /** The step in progress for `Steps` (4: all done); NaN when the phase is not read, which the bar draws unlit and says so. */
   current: number;

@@ -1,7 +1,7 @@
 // The words of a task page's reading column (the canvas drawing of 任务, its <main>): the steps of 谁交给谁 and where the task stands on them,
 // the acceptance conditions one per line, the last verdict as a sentence, and short times. Pure, so the page and the tests read the same rules.
 import type { LeaderWorkPhase } from "@evoloop/contracts/work-index";
-import type { ConditionReview, ConsumerObservation, TaskState } from "@evoloop/contracts";
+import { acceptanceLayout, type ConditionReview, type ConsumerObservation, type TaskState } from "@evoloop/contracts";
 import { dayKeyOf, shortWhen } from "../../shared/dayTime";
 import { reasonSentence } from "../../shared/readerText";
 
@@ -82,6 +82,35 @@ export function boundarySentence(fact: { value: string; tone: "ok" | "wait" | "u
 }
 
 type ReviewedCondition = ConditionReview["results"][number];
+
+export const wholeConditionReviewNote = "这一次验收是按整段记的，没有逐条结果";
+
+export function isWholeConditionReview(observation: ConsumerObservation): boolean {
+  const review = observation.conditionReview;
+  if (!review || review.format || review.results.length !== 1) return false;
+  const [recorded] = review.results;
+  const { before, after, items } = acceptanceLayout(recorded!.condition);
+  // The old parser stored a mixed list as one string. It also stored a whole prose
+  // clause as not checked when the overall use was signed ahead of a later step.
+  return !!(before || after) || (
+    observation.result === "used" && recorded!.result === "notChecked" && items[0] === recorded!.condition
+  );
+}
+
+export function conditionReviewSummary(results: readonly (ReviewedCondition | undefined)[]): string {
+  let passed = 0, failed = 0, notChecked = 0;
+  for (const item of results) {
+    if (item?.result === "passed") passed++;
+    if (item?.result === "failed") failed++;
+    if (item?.result === "notChecked") notChecked++;
+  }
+  const unrecorded = results.length - passed - failed - notChecked;
+  const details = [
+    passed && `${passed} 条过了`, failed && `${failed} 条没过`, notChecked && `${notChecked} 条没核`,
+    unrecorded && `${unrecorded} 条没有这次的结果`,
+  ].filter(Boolean);
+  return details.length ? `${results.length} 条里 ${details.join("，")}` : "";
+}
 
 /** Match recorded results by exact condition text. Indistinguishable duplicates with changed counts stay in history. */
 export function matchConditionResults(conditions: readonly string[], recorded: readonly ReviewedCondition[] = []) {

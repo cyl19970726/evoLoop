@@ -30,6 +30,7 @@ import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
 import { TaskConditionList } from "./TaskConditionList";
+import { isWholeConditionReview, wholeConditionReviewNote } from "./taskReadingPresentation";
 
 type Observation = NonNullable<TaskDetail["observations"]>[number];
 const emptyDeliveries: Delivery[] = [];
@@ -281,7 +282,7 @@ export function ObservationRecord({ observation, projectId }: { observation: Obs
     <EvidenceText label="使用证据" value={observation.evidence} projectId={projectId} />
     <EvidenceText label="记录理由" value={observation.reason} projectId={projectId} />
     {observation.conditionReview && <details className="text-label text-text-secondary">
-      <summary className="w-fit cursor-pointer">逐条验收记录</summary>
+      <summary className="w-fit cursor-pointer">{isWholeConditionReview(observation) ? wholeConditionReviewNote : "逐条验收记录"}</summary>
       <TaskConditionList projectId={projectId} identity={`observation-${observation.id}`}
         conditions={observation.conditionReview.results.map(item => item.condition)} results={observation.conditionReview.results} />
     </details>}
