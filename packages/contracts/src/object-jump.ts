@@ -1,3 +1,5 @@
+import type { DocumentKind, TaskState } from "./index.js";
+
 // “跳到” (Task 5eb93990): what a pasted text means and what the lookup returns. One parser for the server and the
 // workbench, so the box never sends a request the server would refuse and the two never read the same text two ways.
 
@@ -68,4 +70,14 @@ export const jumpBatchLimit = 50;
 export interface JumpBatchResult {
   /** Keyed by the candidate as sent. At most two matches are kept: one links straight to its object, two or more link to the choice page. */
   results: Record<string, { matches: JumpMatch[]; truncated: boolean }>;
+}
+
+/** Counts cover all visible title matches; each group returns at most jumpResultLimit rows. */
+export type JumpTitleMatch = JumpMatch & (
+  { kind: "task"; state: TaskState; closedAt: string | null } |
+  { kind: "document"; documentKind: DocumentKind | null; published: boolean }
+);
+export interface JumpTitleResult {
+  matches: JumpTitleMatch[];
+  counts: { task: number; document: number };
 }

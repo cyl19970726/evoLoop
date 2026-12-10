@@ -29,10 +29,14 @@ test("jump box and short ids in the address", { skip }, async t => {
   const short = (full: string) => full.slice(0, 8);
   const base = `/p/${projectId}`;
 
-  const open = async (width: number, height: number, path = "overview", colorScheme: "light" | "dark" = "light") => {
+  const open = async (width: number, height: number, path = "overview", colorScheme: "light" | "dark" = "light", readOnly = false) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", colorScheme });
     await context.addInitScript(() => { try { localStorage.setItem("evoloop.theme", "system"); } catch { /* no storage on this page */ } });   // The app defaults to 深色 (DEC-058); this test picks the theme through colorScheme, so it asks for 跟随系统.
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
+    if (readOnly) await page.route("**/api/session", route => route.fulfill({ json: {
+      principal: { actorId: "reader", identityKind: "human", permissions: [], decisions: false, projectIds: [projectId] },
+      capabilities: {},
+    } }));
     const jumpRequests: string[] = [];
     page.on("request", request => { const url = new URL(request.url()); if (url.pathname.endsWith("/jump")) jumpRequests.push(url.searchParams.get("q") ?? ""); });
     await page.goto(`${fx.base}${base}/${path}`);
@@ -55,7 +59,7 @@ test("jump box and short ids in the address", { skip }, async t => {
   const page = wide.page;
   const taskTitle = (taskId: string) => Object.values(work.tasks as Record<string, { id: string; title: string }>).find(task => task.id === taskId)!.title;
   assert.ok(await page.getByRole("button", { name: /^跳到/ }).first().isVisible(), "the rail has the entry");
-  assert.match(await page.getByRole("button", { name: /^跳到/ }).first().innerText(), /跳到任务、文档、会话\s*(⌘K|Ctrl K)/, "it says what it opens and the shortcut");
+  assert.match(await page.getByRole("button", { name: /^跳到/ }).first().innerText(), /跳到任务、文档\s*(⌘K|Ctrl K)/, "it says what it opens and the shortcut");
   // As drawn (the canvas shell board): 36px, no fill, a 1px line, the shortcut in its own frame (audit 〇-1).
   const look = await page.locator("[data-jump-button]").evaluate((el: Element) => { const s = getComputedStyle(el); const k = getComputedStyle(el.querySelector("kbd")!); return { h: el.getBoundingClientRect().height, bg: s.backgroundColor, border: s.borderTopWidth, radius: s.borderTopLeftRadius, kbdBorder: k.borderTopWidth }; });
   assert.deepEqual(look, { h: 36, bg: "rgba(0, 0, 0, 0)", border: "1px", radius: "10px", kbdBorder: "1px" });
@@ -121,10 +125,10 @@ test("jump box and short ids in the address", { skip }, async t => {
   await page.getByRole("status").filter({ hasText: "至少要 8 位" }).waitFor();
   assert.equal(wide.jumpRequests.length, 1, "7 digits sent no request");
   await box(page).fill("hello"); await box(page).press("Enter");
-  await page.getByRole("status").filter({ hasText: "不是编号" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "没有找到标题里带“hello”" }).waitFor();
   assert.equal(wide.jumpRequests.length, 1, "text that is no id sent no request");
   assert.equal(where(page), stay);
-  assert.equal(await box(page).getAttribute("aria-label"), "跳到：编号或 PR 号", "the input has a name");
+  assert.equal(await box(page).getAttribute("aria-label"), "跳到任务、文档：标题、编号或 PR 号", "the input has a name");
 
   // ---- Esc closes and focus returns to where it was ----
   await page.keyboard.press("Escape");
@@ -219,6 +223,40 @@ test("jump box and short ids in the address", { skip }, async t => {
     await dark.page.screenshot({ path: `${shots}/jump-wide-dark.png` });
     assert.equal(await dark.page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, "no horizontal overflow, dark");
     await dark.context.close();
+  }
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const sample = await open(width, height, "overview", "light", true);
+    const tab = sample.page;
+    const origin = await tab.evaluate(() => performance.timeOrigin);
+    const show = async () => {
+      await tab.getByRole("button", { name: "跳到任务、文档", exact: true }).filter({ visible: true }).first().click();
+      await box(tab).fill("试用");
+      await tab.getByRole("group", { name: "任务", exact: true }).getByRole("option").first().waitFor();
+    };
+    await show();
+    const task = tab.getByRole("option", { name: /汇总试用反馈/ });
+    const doc = tab.getByRole("option", { name: /试用反馈汇总/ });
+    assert.equal(await task.locator("mark").innerText(), "试用");
+    assert.match(await task.innerText(), /已关闭/);
+    await box(tab).press("ArrowDown");
+    assert.equal(await doc.getAttribute("aria-selected"), "true");
+    await box(tab).press("ArrowUp");
+    if (shots) await tab.screenshot({ path: `${shots}/titles-found-${width}.png` });
+    await box(tab).press("Enter");
+    const hit = work.taskListPage().items.find((row: { title: string }) => row.title === "汇总试用反馈");
+    await tab.waitForURL(`**/tasks/${hit.id}`);
+    await show();
+    await doc.click();
+    const report = work.documentList({}).find((row: { title: string }) => row.title === "试用反馈汇总");
+    await tab.waitForURL(`**/documents/${report.id}`);
+    await tab.keyboard.press("Control+k");
+    await box(tab).fill("没有这样的标题");
+    await tab.getByRole("status").filter({ hasText: "没有找到标题里带“没有这样的标题”" }).waitFor();
+    assert.equal(await tab.getByRole("option").count(), 0);
+    if (shots) await tab.screenshot({ path: `${shots}/titles-empty-${width}.png` });
+    assert.equal(await tab.evaluate(() => performance.timeOrigin), origin);
+    assert.equal(await tab.getByLabel("访问令牌").count(), 0);
+    await sample.context.close();
   }
   assert.deepEqual(errors, []);
 });

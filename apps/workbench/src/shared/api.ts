@@ -20,7 +20,7 @@ import type {
   LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
 } from "@evoloop/contracts/work-index";
 import type { ProviderHoldListing } from "@evoloop/contracts/provider-hold";
-import type { JumpBatchResult, JumpResult } from "@evoloop/contracts/object-jump";
+import type { JumpBatchResult, JumpResult, JumpTitleResult } from "@evoloop/contracts/object-jump";
 import type { ProjectCapabilitiesView, ProjectMembersView, ProjectRepositoriesView } from "@evoloop/contracts/project-configuration";
 export type {
   ProjectCapabilitiesView, ProjectCapability, ProjectMember, ProjectMembersView, ProjectRepositoriesView, ProjectRepository,
@@ -167,6 +167,7 @@ export function api(token = "", timeoutMs = 15000) {
       return hubProjectView(hub);
     },
     /** “跳到”: the objects of this project a pasted id, id prefix or PR number names (at most 10). */
+    jumpTitles: (p: string, text: string, signal: AbortSignal) => call<JumpTitleResult>(`${projectPath(p)}/jump/titles?q=${key(text)}`, { signal }),
     jump: (p: string, text: string, signal?: AbortSignal) => call<JumpResult>(`${projectPath(p)}/jump?q=${key(text)}`, signal ? { signal } : undefined),
     /** Body links: what up to 50 candidates found in a text name in this project (one read per page). */
     jumpRefs: (p: string, candidates: readonly string[], signal?: AbortSignal) => call<JumpBatchResult>(`${projectPath(p)}/jump/refs?q=${key(candidates.join(","))}`, signal ? { signal } : undefined),

@@ -4,7 +4,7 @@
 // against the delivery artifact address inside the project's delivery rows (a per-project scan; the table is small
 // next to documents and the regular expression is only built from digits).
 import type { Pool } from "pg";
-import { jumpBatchLimit, jumpPrefixRange, jumpResultLimit, parseJumpInput, type JumpBatchResult, type JumpMatch, type JumpObjectKind, type JumpResult } from "@evoloop/contracts/object-jump";
+import { jumpBatchLimit, jumpPrefixRange, jumpResultLimit, parseJumpInput, type JumpTitleResult, type JumpTitleMatch, type JumpBatchResult, type JumpMatch, type JumpObjectKind, type JumpResult } from "@evoloop/contracts/object-jump";
 
 type Row = { id: string; title: string | null; task_id?: string };
 const kindOrder: JumpObjectKind[] = ["task", "document", "session", "stage", "schedule", "delivery"];
@@ -75,4 +75,33 @@ export async function findJumpObjectsBatch(pool: Pick<Pool, "query">, projectId:
     }));
   }
   return { results };
+}
+
+/** A literal case-insensitive substring, scoped just like the task and document detail reads. */
+export async function findJumpTitles(pool: Pick<Pool, "query">, projectId: string, query: string): Promise<JumpTitleResult> {
+  const params = [projectId, query, jumpResultLimit];
+  const [tasks, documents] = await Promise.all([
+    pool.query(`SELECT hits.*, (SELECT max(c.created_at) FROM task_closure c
+        WHERE c.project_id=$1 AND c.task_id=hits.id AND hits.state='done') AS closed_at
+      FROM (SELECT task_id AS id, title, state, count(*) OVER ()::int AS total
+        FROM task WHERE project_id=$1 AND position(lower($2) in lower(title))>0
+        ORDER BY (lower(title)=lower($2)) DESC, title, task_id LIMIT $3) hits
+      ORDER BY (lower(title)=lower($2)) DESC, title, id`, params),
+    pool.query(`SELECT document_id AS id, title, kind, adopted_revision_id=current_revision_id AS published,
+        count(*) OVER ()::int AS total
+      FROM process_document d WHERE project_id=$1 AND position(lower($2) in lower(title))>0
+        AND NOT EXISTS (SELECT 1 FROM task t WHERE t.project_id=d.project_id
+          AND t.content_document_id=d.document_id AND t.title=d.title)
+      ORDER BY (lower(title)=lower($2)) DESC, title, document_id LIMIT $3`, params),
+  ]);
+  const taskMatches = tasks.rows.map((row): JumpTitleMatch => ({
+    kind: "task", id: row.id, title: row.title, href: `${base(projectId)}/tasks/${row.id}`,
+    state: row.state, closedAt: row.closed_at?.toISOString() ?? null,
+  }));
+  const documentMatches = documents.rows.map((row): JumpTitleMatch => ({
+    kind: "document", id: row.id, title: row.title, href: `${base(projectId)}/documents/${row.id}`,
+    documentKind: row.kind, published: row.published === true,
+  }));
+  return { matches: [...taskMatches, ...documentMatches],
+    counts: { task: tasks.rows[0]?.total ?? 0, document: documents.rows[0]?.total ?? 0 } };
 }
