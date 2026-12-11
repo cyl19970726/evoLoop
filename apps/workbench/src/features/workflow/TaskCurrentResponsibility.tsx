@@ -17,7 +17,7 @@ const actions: Record<LeaderWorkPhase, string> = {
   awaiting_prerequisite: "完成前置任务", blocked: "处理阻碍", unknown: "核对进展", closed: "关闭任务", cancelled: "取消任务",
 };
 
-/** A duty by its name, with a working identity's English name said in words: a duty named Leader reads 项目负责人, as its titles do. */
+/** A duty by its name, with a working identity's English name said in words: a duty named Leader reads 统筹 (shared/readerNames.ts). */
 function DutyName({ projectId, roleId }: { projectId: string; roleId: string }) {
   return <>{plainNames(nameOnly("职责", useRoleName(projectId, roleId)))}</>;
 }
@@ -42,7 +42,7 @@ function CurrentAction({ projectId, leader, reader, me }: { projectId: string; l
   if (!reworkAssignment && (leader.responsible.kind === "unknown" || !leader.responsible.id && leader.responsible.kind !== "leader")) return <>下一责任未登记</>;
   const party = reworkAssignment ? <SessionLabel projectId={projectId} id={`${reworkAssignment.targetKind}:${reworkAssignment.targetId}`} />
     : leader.responsible.kind === "role" && leader.responsible.id ? <DutyName projectId={projectId} roleId={leader.responsible.id} />
-    : leader.responsible.kind === "leader" ? "项目负责人"
+    : leader.responsible.kind === "leader" ? "统筹"
     : leader.responsible.kind === "consumer" ? <TaskActor projectId={projectId} actor={leader.responsible.id} me={me} fallback="指定验收者" />
     : <ResponsibleName projectId={projectId} item={leader} />;
   return <>{leader.phase === "unassigned" && "还没人接，"}等{party}{action}</>;
@@ -52,7 +52,7 @@ export function ReassignmentParty({ projectId, leader, waiting = false }: {
   projectId: string; leader: LeaderWorkTask; waiting?: boolean;
 }) {
   const { kind, id } = leader.responsible;
-  const party = kind === "leader" ? "项目负责人" : kind === "role" && id ? <DutyName projectId={projectId} roleId={id} /> : null;
+  const party = kind === "leader" ? "统筹" : kind === "role" && id ? <DutyName projectId={projectId} roleId={id} /> : null;
   if (!party) return "安排人未登记";
   return waiting ? <>等{party}重新安排</> : party;
 }

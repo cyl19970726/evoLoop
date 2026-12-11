@@ -108,7 +108,7 @@
 
 | 范围 | 源码（`apps/workbench/src/`） | 测试（`apps/workbench/test/`） |
 | --- | --- | --- |
-| 团队页 | `features/team/TeamPage.tsx`、`features/team/TeamRail.tsx`（侧栏）、`features/team/teamModel.ts`（状态、出了状况、分组、用量与变化的规则）、`features/team/teamReads.ts`（职责历史与复盘的读取）、`shared/readerNames.ts` | `team-page.test.ts`、`shell.test.ts`、`same-rules.test.ts` |
+| 团队页 | `features/team/TeamPage.tsx`、`features/team/TeamRail.tsx`（侧栏）、`features/team/teamModel.ts`（状态、出了状况、分组、用量与变化的规则）、`features/team/teamReads.ts`（职责历史与复盘的读取）、`shared/readerNames.ts` | `team-page.test.ts`、`team-space-ci-browser.test.ts`、`team-reads-ci-browser.test.ts`、`team-leader-seat-ci-browser.test.ts`、`shell.test.ts`、`same-rules.test.ts` |
 | 外壳与组织复盘 | `features/team/TeamWorkspace.tsx`（复盘的两个视图）、`features/team/OrganizationReviewList.tsx`、`shared/routes.ts`、`app/shell/spaces.ts`（分区与图标） | `team-browser.test.ts`、`team-presentation.test.ts`、`team-space-ci-browser.test.ts`、`shell.test.ts` |
 | 职责的颜色与试行状态（团队各页共用） | `shared/duties.ts`、`shared/ui/TrialBar.tsx`（试行时间条）、`features/sessions/agentLook.ts` | `duties.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts` |
 | 职责 | `features/roles/RolesView.tsx`、`features/roles/RoleDetail.tsx`（历史里只有标识的记录者写“未登记名称的身份”，标识在“完整标识”）、`features/roles/RolePresence.tsx`、`features/roles/RoleRuntime.tsx`、`features/roles/RoleTemplates.tsx`、`features/roles/SourceRef.tsx`、`features/roles/rolePresentation.ts` | `role-presentation.test.ts`、`role-runtime-card.test.ts`、`role-template-summary-browser.test.ts`、`role-card-keep-open-browser.test.ts`、`resident-observation-browser.test.ts`、`team-roles-browser.test.ts` |

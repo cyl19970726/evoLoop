@@ -82,7 +82,7 @@ export function TeamPage({ context, refresh }: { context: MutationContext; refre
   const spend = usage.data ? spendWeek(usage.data, duties.roles, todayKeyOf(usage.data.observedAt, usage.data.timeZone)) : null;
   const dutyCount = groups.filter(group => group.role).length;
   const look = (person: Person) => agentLook(person.session, duties.toneOf);
-  const ctx: RowContext = { projectId, duties, look, now, askedTasks };
+  const ctx: RowContext = { projectId, duties, look, now, askedTasks, tasksRead: !!tasks.data };
 
   const sentence = [
     !people.length ? "项目里还没有智能体。" : doing || stopped
@@ -120,7 +120,7 @@ function todayKeyOf(observedAt: string, timeZone: string): string {
   catch { return dayKeyOf(new Date(observedAt)); }
 }
 
-interface RowContext { projectId: string; duties: Duties; look(person: Person): ReturnType<typeof agentLook>; now: number; askedTasks: ReadonlySet<string> }
+interface RowContext { projectId: string; duties: Duties; look(person: Person): ReturnType<typeof agentLook>; now: number; askedTasks: ReadonlySet<string>; tasksRead: boolean }
 
 function Frame({ children, busy, reread, meta, read }: { children: React.ReactNode; busy: boolean; reread(): void; meta?: React.ReactNode; read?: string }) {
   return <div data-ui="" data-team-page="" className="mx-auto flex w-full max-w-[1168px] min-w-0 flex-col gap-6 px-4 py-6 compact:gap-9 compact:px-6 compact:py-10">
@@ -130,7 +130,7 @@ function Frame({ children, busy, reread, meta, read }: { children: React.ReactNo
         {meta}
         <span className="flex-1" />
         {read && <span className={pageMuted}>{read}</span>}
-        <IconButton label="重新读取" onClick={reread} disabled={busy} icon={<Icon name="refresh" size={18} className={busy ? "animate-spin motion-reduce:animate-none" : undefined} />} />
+        <IconButton label="重新读取" onClick={reread} disabled={busy} data-rereading={busy ? "" : undefined} icon={<Icon name="refresh" size={18} className={busy ? "animate-spin motion-reduce:animate-none" : undefined} />} />
       </div>
     </header>
     {children}
@@ -177,7 +177,8 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError }: { c
   const total = asked.length + rows.length;
   return <section aria-labelledby="team-flagged" id="team-flagged-block" className={pageSection}>
     <Heading id="team-flagged" text="出了状况的" count={tasksRead ? String(total) : undefined} warn={total > 0} side="等你的排最前；每行：怎么了 · 谁 · 接下来是谁的事" />
-    {tasksError && <Notice tone="error" title="任务这次没有读到">{tasksError}。谁手上有什么、哪些没人接，现在都说不准。</Notice>}
+    {tasksError && !tasksRead && <Notice tone="error" title="任务这次没有读到">{tasksError}。谁手上有什么、哪些没人接，现在都说不准。</Notice>}
+    {tasksError && tasksRead && <p className="m-0 text-caption text-warning" data-team-tasks-kept="">任务这次重读没成功，下面沿用上次读到的，可能已经变了。</p>}
     {shownAsked.length > 0 && <div className="rounded-lg border border-warning/40 bg-warning-soft px-4 compact:px-4.5" data-team-asked="">
       {shownAsked.map(item => { const named = dutiesNamed(item, groups); const suggestion = suggestionOf(item);
         return <div key={item.id} className={cn(exceptionRow, "border-warning/30")} data-team-ask="">
@@ -313,7 +314,7 @@ function PersonRow({ ctx, person, top }: { ctx: RowContext; person: Person; top:
     </a>
     <div className="flex min-w-0 flex-col gap-1.5">
       {person.tasks.length ? person.tasks.slice(0, 3).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} />)
-        : <span className="text-small text-text-secondary">手上没有任务。</span>}
+        : <span className="text-small text-text-secondary">{ctx.tasksRead ? "手上没有任务。" : "任务没读到，说不准手上有什么。"}</span>}
       {person.tasks.length > 3 && <a href={sessionHref(ctx.projectId, person.key)} className={cn(pageLink, "text-caption")}>另有 {person.tasks.length - 3} 项</a>}
     </div>
     <span className="pt-0.5 text-caption text-muted-foreground tabular-nums">上次动 <span className="text-text-secondary">{movedText(person.moved, ctx.now)}</span></span>
@@ -335,11 +336,12 @@ function ChangesSection({ projectId, histories, failed, reviews, nameOfSession, 
   histories: { histories: Parameters<typeof dutyChanges>[0]; complete: boolean } | null; failed: boolean; reviews: ReviewNote[] | null;
   nameOfSession(id: string): string | null; now: number }) {
   const all = histories ? dutyChanges(histories.histories, nameOfSession, now) : [];
-  const week = all.filter(change => now - Date.parse(change.at) <= 7 * 24 * 3_600_000);
+  // The last seven days counting today, by the reader's calendar: the heading names the first one.
+  const from = new Date(now - 6 * 24 * 3_600_000); from.setHours(0, 0, 0, 0);
+  const week = all.filter(change => Date.parse(change.at) >= from.getTime());
   const older = all.length - week.length;
   const review = reviews?.find(note => note.author === "evocation") ?? reviews?.find(note => note.author !== "leader") ?? null;
   const answer = reviews?.find(note => note.author === "leader") ?? null;
-  const from = new Date(now - 6 * 24 * 3_600_000);
   return <section aria-labelledby="team-changes" className={pageSection}>
     <Heading id="team-changes" text="这周分工改了什么" count={histories ? `${week.length} 处` : undefined} side={`${String(from.getMonth() + 1).padStart(2, "0")}-${String(from.getDate()).padStart(2, "0")} 到今天`} />
     <div className="grid min-w-0 grid-cols-1 gap-3 desktop:grid-cols-[3fr_2fr]">

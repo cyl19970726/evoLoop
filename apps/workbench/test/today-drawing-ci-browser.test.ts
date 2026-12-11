@@ -95,8 +95,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
     { item: running, action: "前端实现完成本次工作", group: "running", screenshot: "running" },
     { item: parked, action: "还没人接，等功能开发安排人接手" },
     { item: queued, action: "已排队，等前端实现按顺序接手" },
-    { item: toAccept, action: "等独立验收会话验收本次成果" },
-    { item: toClose, action: "等项目负责人关闭任务" },
+    { item: toAccept, action: "等功能开发 · 验收验收本次成果" },
+    { item: toClose, action: "等统筹关闭任务" },
     { item: unrecorded, action: "下一责任未登记" },
   ];
   const published = clone(39, { title: "真实版本上线", taskState: "done", dates: { completedAt: "2026-12-04T03:00:00Z" },
