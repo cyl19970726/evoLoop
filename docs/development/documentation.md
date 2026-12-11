@@ -2,6 +2,14 @@
 
 状态：2026-10-20 统一，2026-11-09 改验收人并增加吸收检查。本文是文档归属、修订与站点检查的唯一流程正文；新增、合并、统一改写、整块移出页面和改标题的具体步骤，以及各大组回答什么问题，见项目内 `.agents/skills/evoloop-docs/SKILL.md`；一次变更的入口见[贡献指南](../../CONTRIBUTING.md)，证据分级与交付口径见[开发规范](standards.md#证据与交付)。
 
+## 文档在做什么
+
+文档是把上下文交给下一个读者：使用者、新开的会话或接手的 Agent。每次动文档按顺序回答四问。写好的标准是，一个没有任何历史的新会话只读这一页，就能答对这一页要回答的问题并接着做。四问各自的规则和三类文档的依据，以项目内 `.agents/skills/evoloop-docs/SKILL.md` 为准。
+
+[![读者带着问题来，写的人依次回答四问，读者只读这页就能答对并接着做](../assets/docs-mental-model.png)](../assets/docs-mental-model.html)
+
+[打开交互图](../assets/docs-mental-model.html) · [Archify 图源](../assets/docs-mental-model.workflow.json)
+
 ## 每类事实的权威位置
 
 | 要回答的问题 | 权威正文 | 其他位置如何引用 |
