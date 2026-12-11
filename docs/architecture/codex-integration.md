@@ -6,7 +6,7 @@
 
 Codex App Server 是对话执行边界，不是 evoLoop 任务数据库或调度器。第一切片由 evoLoop 启动并管理一个本地 stdio 子进程，按 `initialize`／`initialized` 握手，与其自己创建的 Thread 通信。每个 Thread 包含多个 Turn；Item 和事件说明过程与运行结果。适配器保存外部 ID 与本地对账检查点，不能用 Codex 的“Turn 已完成”替代 PostgreSQL 任务验收。文档说明的 `thread.sessionId` 是 Codex 会话树根；项目的 `RoleId` 和承载 `SessionId` 另立稳定 ID。持续业务责任由 Role 的正式修订承担，owned RuntimeSession 是它的一次受管承载，Run 是该承载上的一次任务执行；Desktop 聊天不因新建或命名而成为上述任一对象。
 
-人类日常讨论可以继续在 Codex Desktop 中的分工／认知聊天发生。Agent 现可使用项目内 `evoloop-workflow` 业务技能与 CLI 读取固定依据、提交授权内的常规修改；MCP 是按需增加的同类工具入口。CLI 或将来的 MCP 变更操作先进入统一协调服务，由 core 核对身份、授权、状态和基线，再调用 TaskStore；工具不得自行实例化适配器直写。飞书原生人工编辑是 connector 的设计入口，真实租户接入已延后；受支持字段将经回读、身份／基线／状态校验后成为 core command，出站由 outbox 投影并回读确认。自动承接任务的 worker 使用 evoLoop 管理的 App Server Thread。两种宿主以任务 ID 和交接说明显式衔接；同一 Role 可在不同宿主有先后承载实例，却不能靠映射复制桌面聊天历史或推断其运行状态。这样无需先造第二个聊天前端，也不会让 Desktop 成为第二个任务权威。桌面聊天的自动唤醒、sidebar 注册、状态监听与统一控制留给独立的宿主适配验证。
+人类日常讨论可以继续在 Codex Desktop 中的分工／认知聊天发生。Agent 现可使用项目内 `evoloop-workflow` 业务技能与 CLI 读取固定依据、提交授权内的常规修改；MCP 是按需增加的同类工具入口。CLI 或将来的 MCP 变更操作先进入统一协调服务，由 core 核对身份、授权、状态和基线，再调用 TaskStore；工具不得自行实例化适配器直写。自动承接任务的 worker 使用 evoLoop 管理的 App Server Thread。两种宿主以任务 ID 和交接说明显式衔接；同一 Role 可在不同宿主有先后承载实例，却不能靠映射复制桌面聊天历史或推断其运行状态。这样无需先造第二个聊天前端，也不会让 Desktop 成为第二个任务权威。桌面聊天的自动唤醒、sidebar 注册、状态监听与统一控制留给独立的宿主适配验证。
 
 自动认知回看和分工检查沿已登记、可派发的自管 App Server 承载实例运行；桌面宿主桥接作为另一路能力单独登记和验证，不能默认提供给独立 coordinator。Role 的 system/business 分类及七个初始模板只帮助辨认责任，模板不创建实例。BusinessDomain 的稳定 ID 可映射已试行或活跃的正式 Role；Task 的可选领域固定在其修订中，与实施/调研/验证类型独立。Role 的 HostLink 分开登记 owned Session 与 external Codex Desktop 引用：前者须有同项目真实 ready/bound Thread，后者只可核 open/read/manual-claim 及证据、观察者和时间。只读领域路由显示状态，不会自动启动模型；只有 Desktop 实例而无可用自动入口时，任务保留“待承接”及人工领取入口。为同一 Role 增设自动工作实例时，工作说明区分“后台证据准备/已授权回看”和“人类日常讨论/目标取舍”，每个任务有一个当前责任实例；重大结论更新仍走同一任务接受入口。日常讨论产生的新决定有明确修订，受影响的自动任务重新核对，不能两端各自覆盖当前方向。
 
@@ -14,7 +14,7 @@ Codex App Server 是对话执行边界，不是 evoLoop 任务数据库或调度
 
 已实现的普通受管 Run 以固定 TaskRevision、Basis、收件 actor 和 input hash 形成首包；新协议用带 hash 的 handoff 先核身份与完整验收，再按材料目录读取长正文和所需原件。Session 准备报告当时的 Role 修订与项目 skill 来源；派发 Run 时重新读取当前引用并固定到该 Run 首包，准备本身不派 Task。执行者在有效 Run 内用自己的业务 CLI 身份提交 `ordinary.submit`，保存不可变产物和技术结果意图；终态封存器核原 Run、提交者及原意图后生成对应 Delivery，并记录封存者。Lead 回读 Run、submission、Delivery，声明消费者实际使用并签观察，有权者验收后关闭 Task；队列的 accepted release 才允许受依赖的后项领取。未提交、封存阻断、旧 direct Run 缺固定收件事实或原生结果未知都保留独立缺口和恢复入口。具体命令及例外见[Agent CLI](../development/agent-cli.md#普通-run-本人提交与终态封存)，Task 的验收合同见[任务与过程文档](../product/tasks-and-documents.md#验收留在原任务里)。这条链在本机有限任务中实际使用，不能由代码路径推定所有旧 Run、Desktop 聊天或真人体验均已覆盖。
 
-下面的时序图专门回答：**已接受的 Task 如何进入一个 owned Thread、如何取得固定原件，以及 Run、本人提交、Delivery 和独立使用何时分别成立。** 它是[产品场景 2](../product/core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)的运行时下钻，非所有外部宿主的共同保证。飞书仅是拟议 connector，不作为本图的默认起点；其同步方向见[项目数据](project-data.md#5-飞书-connector-的职责)。
+下面的时序图专门回答：**已接受的 Task 如何进入一个 owned Thread、如何取得固定原件，以及 Run、本人提交、Delivery 和独立使用何时分别成立。** 它是[产品场景 2](../product/core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)的运行时下钻，非所有外部宿主的共同保证。
 
 ```mermaid
 sequenceDiagram
@@ -52,7 +52,7 @@ sequenceDiagram
 
 ## 受管 worker 自动接续候选
 
-第一条自动接续的代码使用独立的 Loop/Inbox/Dispatch/Submission 记录，Task 仍只有四态。Loop 明确项目 Goal/Stage、起始来源、认知与可用业务职责、运行与并发预算；独立入站从自己的订阅去重读取，不领取飞书投影的回执，也不自动开始历史 todo。认知评审与下一动作使用同一来源下不同 purpose 的入站，业务子派发显式引用父认知派发；正式 `dispatch.request` 是业务执行承诺。父认知 Run 确认进入 completed、failed 或 interrupted 后，且原封存效果没有未知项，才可在现有授权、Task 版本、Goal/Stage、预算和 Loop 活动状态下启动子工作；父认知无需额外交报告或 Delivery。未知 Run/封存沿原 ID 对账，暂停或停止的 Loop 不启动新工作；已请求子派发若需撤销，仍缺显式取消动作。业务终态结果通过一次来源事件进入下一认知，排除认知自己的完成事件，避免自唤醒。
+第一条自动接续的代码使用独立的 Loop/Inbox/Dispatch/Submission 记录，Task 仍只有四态。Loop 明确项目 Goal/Stage、起始来源、认知与可用业务职责、运行与并发预算；独立入站从自己的订阅去重读取，不自动开始历史 todo。认知评审与下一动作使用同一来源下不同 purpose 的入站，业务子派发显式引用父认知派发；正式 `dispatch.request` 是业务执行承诺。父认知 Run 确认进入 completed、failed 或 interrupted 后，且原封存效果没有未知项，才可在现有授权、Task 版本、Goal/Stage、预算和 Loop 活动状态下启动子工作；父认知无需额外交报告或 Delivery。未知 Run/封存沿原 ID 对账，暂停或停止的 Loop 不启动新工作；已请求子派发若需撤销，仍缺显式取消动作。业务终态结果通过一次来源事件进入下一认知，排除认知自己的完成事件，避免自唤醒。
 
 独立消费者的使用观察也是来源。订阅校验真实 applied operation、签名 actor、Observation 和 Delivery；依 Delivery 固定 Task 修订的 Stage/Goal 路由，排除生产者自报和本 Loop 的认知自反馈，后移 Task 不转移旧交付归属。独立观察证明使用及效果，不是所有下一步的批准条件；技术故障和系统缺口仍可支持有据修复或补证。缺署名意图目前只形成持久缺口，尚不自动建立恢复任务；已确认终态释放并发占用，原生 unknown 继续占用并按原意图核对。
 
@@ -88,9 +88,9 @@ GUI 只读限制由独立浏览器上下文与网络/动作白名单落实；Ses
 
 一条 PostgreSQL Task 可经历多个 Codex Turn、换 Thread 接续，甚至由多个业务 session 分工；一条 Thread 也可处理多个相关 Turn。关系通过 `taskId`、`roleId`、项目 `sessionId`、原生 `threadId`／`turnId`、操作 ID 和有效时间段串联，不能把任一外部 ID 当另一层的主键。新持续 Role 需要缺口证据、试行与回看；`thread/start` 和 `thread/fork` 只创建运行实例／历史分支。当前静态路径先将 Session 持久预留为 `reserved`，runner 从自己的 `thread/start` 回执保存原生 Thread、Session 与实际目录后才标为 `ready`；`role.bindSession` 仅能绑定同项目、同 Role、已有原生 Thread 的 ready owned Session，不接受任意 Desktop chat ID 或原生 session ID。绑定不会替自动 Loop 选用该 Session：当前自动派发按 Dispatch 创建新的受管 Session；普通 `runtime.run.reserve` 可在同一 ready Session 上另开 Turn，但仍须核在途／未知、Task 责任和固定输入与当前授权。实际步骤见[Agent CLI 的首次业务任务路径](../development/agent-cli.md#建立常驻业务职责与首个受管任务)。
 
-需求与 dogfood 缺陷先说明复现、预期、实际结果、影响范围和证据；尚未决定的问题可留在 issue/spec 或讨论，明确的授权工作创建 todo Task。开始时固定主正文和必要材料，再进入 in_progress；验收默认留原任务内。飞书可作为协作入口，但入站编辑先转为受验证的 command。责任 Session 可以自行修复所在领域问题、提交成果；Leader 按 Role 范围组织跨任务承接与验收。Evocation 对照内部 trace 与 User Session 亲用诊断重复出现的方法和组织问题；Human Requirement 按需澄清用户方向。任务的交付状态、派发操作状态和实际使用效果分别记录。
+需求与 dogfood 缺陷先说明复现、预期、实际结果、影响范围和证据；尚未决定的问题可留在 issue/spec 或讨论，明确的授权工作创建 todo Task。开始时固定主正文和必要材料，再进入 in_progress；验收默认留原任务内。责任 Session 可以自行修复所在领域问题、提交成果；Leader 按 Role 范围组织跨任务承接与验收。Evocation 对照内部 trace 与 User Session 亲用诊断重复出现的方法和组织问题；Human Requirement 按需澄清用户方向。任务的交付状态、派发操作状态和实际使用效果分别记录。
 
-定时器属于 evoLoop：日程定义、触发实例、去重与恢复水位存 PostgreSQL，具体归属以 [ScheduleStore 合同](contracts.md#7-schedulestore-与触发实例)为准；每次需要执行的到期工作形成独立 Task。飞书日程视图若需要则经 connector 投影，不成为另一权威。触发先回读 PostgreSQL 当前状态和已登记在途 Turn，再决定是否派发；定时通知或 `turn/start` 回执不证明工作被采用。协调服务由事件加对账触发完成回收与认知下一步，不能等 worker 自己想起发消息。App Server 文档没有提供供此设计依赖的通用 cron 方法；宿主产品自身“计划任务”需要独立接入与验证，不隐式代替此调度器。无人值守任务碰到审批或权限不足时进入待人处理；可安全运行范围与 SDK 批处理选择留给试点决定。
+定时器属于 evoLoop：日程定义、触发实例、去重与恢复水位存 PostgreSQL，具体归属以 [ScheduleStore 合同](contracts.md#7-schedulestore-与触发实例)为准；每次需要执行的到期工作形成独立 Task。触发先回读 PostgreSQL 当前状态和已登记在途 Turn，再决定是否派发；定时通知或 `turn/start` 回执不证明工作被采用。协调服务由事件加对账触发完成回收与认知下一步，不能等 worker 自己想起发消息。App Server 文档没有提供供此设计依赖的通用 cron 方法；宿主产品自身“计划任务”需要独立接入与验证，不隐式代替此调度器。无人值守任务碰到审批或权限不足时进入待人处理；可安全运行范围与 SDK 批处理选择留给试点决定。
 
 ### 原生提问与业务问答
 
@@ -149,9 +149,9 @@ flowchart LR
 
 受管 Session 的展示名由项目侧版本化 `session.profile.set` 拥有。协调器只在 ready 且有精确 owned Thread 绑定时，将最新 profile 名称与原生 `thread/read` 的 `name` 比较；不同才用已固定的现代协议 `thread/name/set` 写到该 Thread，再读回核对。命名不启动 Turn；外部链接和已关闭 Session 不参与。每个 profile 修订在一条原生连接上最多尝试一次，拒绝或结果未知留在 runner 的名称同步故障中；新修订或重连先读回再恢复，不靠空 RPC 回执宣称 Desktop 可见。业务保存成功、原生读回一致、Desktop 实际按名找到同一 Thread 是三个不同证据。
 
-适配器至少区分 `requested`、`accepted`、`running`、`turn_completed`／`turn_failed`／`turn_interrupted`、`unknown`；任务层使用 PostgreSQL TaskStore 的状态机，飞书同步另有 Sync 状态。`turn/completed.status = completed` 只表示 Codex Turn 结束，随后仍需核对 Item 最终状态、文件／检查结果、交付物和使用反馈。`item/completed` 是 Item 的最终观察，增量 delta 不是最终文本。审批请求由客户端按既有授权及服务端策略路由，记录决定依据；需要人的判断时才转交授权人，不能擅自放宽权限或默认接受未知请求。[官方事件与审批说明](https://learn.chatgpt.com/docs/app-server#approvals)
+适配器至少区分 `requested`、`accepted`、`running`、`turn_completed`／`turn_failed`／`turn_interrupted`、`unknown`；任务层使用 PostgreSQL TaskStore 的状态机，外部同步另有 Sync 状态。`turn/completed.status = completed` 只表示 Codex Turn 结束，随后仍需核对 Item 最终状态、文件／检查结果、交付物和使用反馈。`item/completed` 是 Item 的最终观察，增量 delta 不是最终文本。审批请求由客户端按既有授权及服务端策略路由，记录决定依据；需要人的判断时才转交授权人，不能擅自放宽权限或默认接受未知请求。[官方事件与审批说明](https://learn.chatgpt.com/docs/app-server#approvals)
 
-断线或超时后按 `operationId` 回读 PostgreSQL Journal、Task 与 outbox → 对已知 `threadId` 用 `thread/read`／分页历史定位 Turn／Item → 将证据落到操作状态。能证实效果已发生则续跟踪；能证实未发生才考虑重发；没有足够 ID 或证据则保持 `unknown`，不盲重试。App Server 的请求 ID 仅用于连接上的请求／响应匹配；本机 schema 中可选的 `clientUserMessageId` 未经验证为跨重试的去重机制。重启先处理未知派发和待验收成果，再领取新任务。通知无已验证全局重放游标；持久历史分页与 PostgreSQL 本体对账是恢复依据；飞书绑定按需另行对账。
+断线或超时后按 `operationId` 回读 PostgreSQL Journal、Task 与 outbox → 对已知 `threadId` 用 `thread/read`／分页历史定位 Turn／Item → 将证据落到操作状态。能证实效果已发生则续跟踪；能证实未发生才考虑重发；没有足够 ID 或证据则保持 `unknown`，不盲重试。App Server 的请求 ID 仅用于连接上的请求／响应匹配；本机 schema 中可选的 `clientUserMessageId` 未经验证为跨重试的去重机制。重启先处理未知派发和待验收成果，再领取新任务。通知无已验证全局重放游标；持久历史分页与 PostgreSQL 本体对账是恢复依据；外部绑定按需另行对账。
 
 新 Session 一律固定为 `danger-full-access`、`approvalPolicy: never` 并启用正常网络。`thread/start` 与 `thread/resume` 都须显式传入当前完整配置并核对原生回执；Session 持久档案、Thread 历史可读或 `thread/read` 都不能代替执行权限回执。旧 Session、Run 与 profile snapshot 保留其原值，不因新默认值改写。恢复仍核 actor、项目、Role、scope、cwd、绑定和现行授权；授权校验不授予新 Task 或工程动作的对象权限。
 
@@ -238,7 +238,7 @@ owned Thread 由 evoLoop 排他派发；不能同时用其他原生客户端向�
 
 ## 隔离实测与生产能力分开
 
-[独立 PR #2](https://github.com/cyl19970726/evoLoop/pull/2) 的隔离成果经本轮冲突协调后随本提交纳入；证据仍固定到原实验 `9c095fce`，见[实测报告](../research/codex-app-server-proof-20261019.md)。它补充了首次调查仅握手的范围，本轮仅重跑离线协议检查，没有重跑模型实验。实验未连接真实 Task/Document 主数据或飞书 connector。
+[独立 PR #2](https://github.com/cyl19970726/evoLoop/pull/2) 的隔离成果经本轮冲突协调后随本提交纳入；证据仍固定到原实验 `9c095fce`，见[实测报告](../research/codex-app-server-proof-20261019.md)。它补充了首次调查仅握手的范围，本轮仅重跑离线协议检查，没有重跑模型实验。实验未连接真实 Task/Document 主数据。
 
 | 实际观察（CLI 0.154.0／本机隔离夹具） | 可据此采用的设计依据 | 仍未证明 |
 | --- | --- | --- |
@@ -252,7 +252,7 @@ owned Thread 由 evoLoop 排他派发；不能同时用其他原生客户端向�
 ## 进入实现的切片与验收
 
 1. **协议薄适配。** 当时的 PR #2 只证明隔离 Thread、Turn 与恢复；后来 TS 接入已在本机运行受控 owned Turn，完成、重启回读与误判终态后的追加纠错有记录。进程退出、审批等待、断线和升级后的 schema 仍须按实际版本继续核验，不能把本机样本推成生产保证。
-2. **一条主数据任务。** PostgreSQL Task 与 owned Turn 已有本机关联、交付及后续 Agent 消费观察；技术检查、目标消费者使用和 Task 关闭分别核对。向真实飞书测试表投影及受支持的入站编辑仍未实连，不能把 fake HTTP 测试算作租户验收。
+2. **一条主数据任务。** PostgreSQL Task 与 owned Turn 已有本机关联、交付及后续 Agent 消费观察；技术检查、目标消费者使用和 Task 关闭分别核对。
 3. **多 session 与 dogfood。** 继续测同职责续开、新职责试行，以及真实使用缺陷怎样改变下一步。
 4. **调度与失败恢复。** 测重复触发、派发成功但响应丢失、断线漏通知、停止请求、审批无人接手、协调者重启；每项保存任务与运行观察，不能以模拟事件代替真实宿主行为。
 

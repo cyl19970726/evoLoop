@@ -60,7 +60,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | 阶段检查全绿，但使用者仍不会用；需要选下一步 | [当前阶段的一个小任务](roadmap.md#当前阶段的一个小任务) → [阶段回看](product/core-scenarios.md#阶段交付后怎样选择下一步) | 具体界面失败查[工作台使用路径](product/workbench.md#六条端到端使用路径)；先区分这一任务、阶段与整套工作台的完成。 |
 | Agent 接手实际项目工作，读取固定依据并受控执行 | [日常接力](product/core-scenarios.md#人和-agent-怎样在两类入口间接力) → [业务技能与 CLI](development/agent-cli.md) | 使用项目内 `evoloop-workflow`，按当前状态与服务权限工作；无需通过 GUI。能力/命令以 CLI 帮助和实际回读为准。 |
 | 发现缺陷或提出小功能，准备接受与执行 | [提议怎样成为任务](product/daily-requirements.md#一条提议怎样变成可做的任务) → [当前贡献流程](../CONTRIBUTING.md#提出与完成变更) | 跨目标、争议或超出授权再找适当判断者；常规领域修复可直接负责完成。 |
-| 收到需求纠正，或把技术讨论结论纳入正式文档 | [纠正处理步骤](product/core-scenarios.md#需求纠正怎样处理) → [P11 的结果与验收](product/definition.md#p11--工作文档驱动任务并把成立结论沉淀为正式文档) | 需要精确版本/旧任务影响查[项目数据 §4](architecture/project-data.md#4-文档表怎样设计)；整理到 Git 查[§6](architecture/project-data.md#6-工作文档怎样沉淀为仓库正式文档)。 |
+| 收到需求纠正，或把技术讨论结论纳入正式文档 | [纠正处理步骤](product/core-scenarios.md#需求纠正怎样处理) → [P11 的结果与验收](product/definition.md#p11--工作文档驱动任务并把成立结论沉淀为正式文档) | 需要精确版本/旧任务影响查[项目数据 §4](architecture/project-data.md#4-文档表怎样设计)；整理到 Git 查[§6](architecture/project-data.md#5-工作文档怎样沉淀为仓库正式文档)。 |
 | 调整编制或安排验收 | [当前组织](roadmap.md#当前组织) → [决定记录 DEC-038、DEC-046、DEC-059](decisions.md) | 设分工智能体的项目由分工根据 Leader 提供的事实决定同职责容量，一次只增减一个 Session；未设置时由 Leader 的每日评估承担；验收按 Task 约定：常规交 Leader 指派的受管验收 Session，较难的交承担难验收的那个验收身份，消费者写受管验收身份；需求 Session 不做验收者，只照验收结论合并与发布并事后抽查（DEC-046，试行）。使用者亲用时写人，Leader 只在使用者明确要求时验收；作者与安排者除外。要新增长期 Role，才进入[分工诊断与试行](product/division-core-flow.md#②-动态多-session先诊断再改变分工)。 |
 | 设计页面 | [工作台](product/workbench.md#工作台要帮助人完成什么) | 实现时再查下方架构合同与固定研究；页面模拟、独立 Agent 消费和真人效果分别记录。 |
 
@@ -110,7 +110,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | --- | --- | --- |
 | [架构总览](architecture/overview.md) | 组件和层级怎样支撑场景，数据和责任归谁 | 负责架构或接口变化的 session |
 | [Hub 账号、邀请与项目成员](architecture/hub.md) | 独立 Hub 进程怎样管理账号、邀请、登录、令牌、服务身份与项目成员，数据边界和备份恢复是什么 | 账号、成员与多机器接入责任者 |
-| [项目数据与 Connector](architecture/project-data.md) | 任务与需求文档如何关联，飞书如何接入 | 产品、架构与集成责任者 |
+| [项目数据与 Connector](architecture/project-data.md) | 任务与需求文档如何关联 | 产品、架构与集成责任者 |
 | [包架构](architecture/packages.md) | 三部分如何落到语言、包、接口、依赖与运行边界 | 架构及实现责任者 |
 | [技术选型](architecture/technology-selection.md) | 推荐语言与核心技术 | 架构及选型责任者 |
 | [接口与协作合同](architecture/contracts.md) | 任务、会话如何交换，失败后怎样恢复 | 接口双方与整体验收负责人 |

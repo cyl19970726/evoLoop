@@ -34,7 +34,10 @@
       "path": "docs/product/tasks-and-documents.md",
       "title": "任务与过程文档",
       "group": "产品与阶段",
-      "section": "经营交付"
+      "section": "经营交付",
+      "headingAliases": {
+        "外部协作与接续结果": "接续结果"
+      }
     },
     {
       "path": "docs/product/daily-requirements.md",
@@ -245,14 +248,18 @@
       "headingAliases": {
         "4-关系与认知读取": "3-关系与认知读取",
         "3-文档表怎样设计": "4-文档表怎样设计",
-        "3a-工作文档怎样沉淀为仓库正式文档": "6-工作文档怎样沉淀为仓库正式文档",
-        "6-首个切片与实际验收": "7-首个切片与实际验收"
+        "3a-工作文档怎样沉淀为仓库正式文档": "5-工作文档怎样沉淀为仓库正式文档",
+        "6-工作文档怎样沉淀为仓库正式文档": "5-工作文档怎样沉淀为仓库正式文档",
+        "7-首个切片与实际验收": "6-首个切片与实际验收"
       }
     },
     {
       "path": "docs/architecture/packages.md",
       "title": "包架构与运行分层",
-      "group": "架构 · 运行与实现"
+      "group": "架构 · 运行与实现",
+      "headingAliases": {
+        "主数据与协作投影": "主数据"
+      }
     },
     {
       "path": "docs/architecture/technology-selection.md",

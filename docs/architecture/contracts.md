@@ -1,10 +1,10 @@
 # evoLoop 领域合同
 
-> 状态：目标语义合同与受限本机实现并存。C5 将 Task 正文统一归入固定 DocumentRevision、当前任务收敛为四态；实际字段以 `packages/contracts`、`packages/adapter-postgres/schema/` 的迁移和[本机运行](../development/local-run.md)为准，逐项已验范围与限制见[阶段路线](../roadmap.md#当前基线)。PostgreSQL 保存主数据，工作台与项目业务 skill＋CLI 经同一 API 使用；飞书真实租户、完整目标合同、真人效果与生产保证仍待验证。整体位置见[架构总览](overview.md)，数据权威见[项目数据](project-data.md)，用户行为见[产品定义](../product/definition.md)，实现规范见[开发规范](../development/standards.md)。
+> 状态：目标语义合同与受限本机实现并存。C5 将 Task 正文统一归入固定 DocumentRevision、当前任务收敛为四态；实际字段以 `packages/contracts`、`packages/adapter-postgres/schema/` 的迁移和[本机运行](../development/local-run.md)为准，逐项已验范围与限制见[阶段路线](../roadmap.md#当前基线)。PostgreSQL 保存主数据，工作台与项目业务 skill＋CLI 经同一 API 使用；完整目标合同、真人效果与生产保证仍待验证。整体位置见[架构总览](overview.md)，数据权威见[项目数据](project-data.md)，用户行为见[产品定义](../product/definition.md)，实现规范见[开发规范](../development/standards.md)。
 
 ## 对象如何配合
 
-一项工作先有观察或要求，再明确有界动作和验收。未决定的问题可保存在 issue/spec 或讨论；TaskStore 管理 Task 的责任、验收、固定主正文和四态进度。历史 TaskProposal/判断保留，不作为新任务的强制流程；创建记录也不扩大实际授权。`ScheduleStore` 可按约定时点提出或创建可追溯的工作，触发本身不授权开始 Task。飞书可以展示和接收受控编辑，任务本体仍由 PostgreSQL 维护。
+一项工作先有观察或要求，再明确有界动作和验收。未决定的问题可保存在 issue/spec 或讨论；TaskStore 管理 Task 的责任、验收、固定主正文和四态进度。历史 TaskProposal/判断保留，不作为新任务的强制流程；创建记录也不扩大实际授权。`ScheduleStore` 可按约定时点提出或创建可追溯的工作，触发本身不授权开始 Task。任务本体由 PostgreSQL 维护。
 
 任务的详细要求与讨论可在过程 `Document` 中修订；仓库正式 `docs/` 由 Git 独立维护。Task 与 Document 的普通链接只帮助导航，不能说明任务已经接受哪版内容。主正文从创建时就固定 DocumentRevision；开始执行时同事务形成 TaskRevision 与完整、封存的 BasisSet，固定目标、判据及实际使用的 DocumentRevision 或 GitSourceRef；封存后不改成员，变更依据产生新任务修订与集合。派发只能使用已封存集合；后续来源更新只触发影响复核，不重写旧 Run 的依据。
 
@@ -14,7 +14,7 @@
 
 ## 1. 通用身份与结果
 
-跨系统引用使用稳定的项目、任务、日程、文档、文档修订、关系、来源、逻辑 Role、Session、操作和成果标识。飞书等外部平台 ID 保留在 `ExternalBinding`，不能把可变化的标题或会话窗口名当唯一身份。
+跨系统引用使用稳定的项目、任务、日程、文档、文档修订、关系、来源、逻辑 Role、Session、操作和成果标识。外部平台 ID 保留在 `ExternalBinding`，不能把可变化的标题或会话窗口名当唯一身份。
 
 每条可追溯变更至少记录行为者/承载 session、发生时间、所读基线、写入意图、操作 ID 与结果依据；可见范围跟随来源权限，不因被摘要引用而自动公开。
 
@@ -162,7 +162,7 @@
 
 结果统一区分：`applied`（已回读证实目标效果生效）、`rejected`（已证实目标效果未发生并拒绝该动作）、`pending`（已接收，仍有异步处理或恢复待完成）、`unknown`（是否生效未明）。
 
-结果须绑定操作和效果范围：PG 主数据提交为 applied 时，飞书投影仍可是 pending/unknown。一次多步操作保留各副作用的结果与证据；部分文件写成、索引失败或发布指针未核实，不能汇总为“全部成功”，也不能用一个 rejected 声称外部完全没有变化。
+结果须绑定操作和效果范围：PG 主数据提交为 applied 时，外部投影仍可是 pending/unknown。一次多步操作保留各副作用的结果与证据；部分文件写成、索引失败或发布指针未核实，不能汇总为“全部成功”，也不能用一个 rejected 声称外部完全没有变化。
 
 已知待恢复记 pending，是否发生仍未明记 unknown。`unknown` 是持久待对账状态，不能映射为失败后盲重试。后端没有强制条件写能力时必须报告“不支持”，不能用“先读后写”冒充原子操作。
 
@@ -179,7 +179,7 @@
 
 ## 2. TaskStore：行动状态的唯一权威
 
-`TaskStore` 的主数据在 PostgreSQL；飞书多维表格是可读写的协作投影和入口，不拥有任务本体。人可在飞书受支持字段编辑，入站变更须由 core 核对身份、权限、基线和状态转换后成为内部 command，不能直接覆盖主数据。每个受管项目维持独立任务命名空间，evoLoop 不接管业务项目的代码与 Git 正式文档。所有入口经同一合同，飞书同步滞后不使 PostgreSQL 的已提交任务失效。[数据权威](project-data.md)
+`TaskStore` 的主数据在 PostgreSQL。每个受管项目维持独立任务命名空间，evoLoop 不接管业务项目的代码与 Git 正式文档。所有入口经同一合同，外部投影的同步滞后不使 PostgreSQL 的已提交任务失效。[数据权威](project-data.md)
 
 ### 正文、执行与验收责任
 
@@ -227,7 +227,7 @@ HTML 原件保存为数据，不直接执行。默认阅读策略是静态预览
 
 候选期只表示拟纳入，核实合入后才记录 `incorporated_into` 的实际 GitSourceRef/提交；拒绝、无需更新或部分采纳保留理由和范围。
 
-来源过程文档与 Git 目标的 ID、正文和生命周期分别保留，不把纳入当 `supersedes`。原仓库写入由授权任务完成，`DocumentSource` 不因此获得写权限；本库记录不能与远端 PR/merge/build 组成单个事务，未知结果先查既有请求和提交，不能盲建重复变更。详见[工作文档整理流程](project-data.md#6-工作文档怎样沉淀为仓库正式文档)。
+来源过程文档与 Git 目标的 ID、正文和生命周期分别保留，不把纳入当 `supersedes`。原仓库写入由授权任务完成，`DocumentSource` 不因此获得写权限；本库记录不能与远端 PR/merge/build 组成单个事务，未知结果先查既有请求和提交，不能盲建重复变更。详见[工作文档整理流程](project-data.md#5-工作文档怎样沉淀为仓库正式文档)。
 
 ## 3. EvidenceStore
 
@@ -287,10 +287,10 @@ PG 在源写入的同一事务追加只含引用、状态与短预览的观察�
 
 - **仓库**：取服务启动时载入的集成配置 `repositories` 里本项目的条目，只给 `repositoryId` 与 `allowedPaths`。Git 来源不接受的条目（允许路径是绝对路径或越出仓库，或同一仓库登记两次）不返回。任一项目有这样的条目时，Git 来源拒绝整份登记，所有项目都读不了：此时返回 `status: "unavailable"`、`reason: "registration_invalid"`，`items` 仍列出本项目的条目，但它们当前读不了；`/api/session` 的 `sourceConfiguration.git` 也按同一规则为 false。服务器检出路径 `root` 不返回；配置里没有仓库网址，也不补造。
 - **能力**：每项为 `{key,scope,readAt,state,reason,pending}`，`state` 是 `configured`、`not_configured` 或 `unknown`，`scope` 标出只看本项目（`project`）还是全服务一项设置（`service`，文档原件与 HTML）。
-  - **按哪处检查**：Git 来源要整份仓库登记被 Git 来源接受，任一条不合法则所有项目都读不了（`repository_registration_invalid`）；日程看本项目的日程授权，持有者要有 `management` 类别与决定权；任务定时与每日复制只认后缀是 UUID 的 `task-timing:` 授权和每日复制授权，持有者此刻须为项目成员并有 `task` 类别与决定权；自动循环与编排要控制者身份是项目成员、有相应对象类别与决定权、含本项目，并在本项目某个职责下恰有一条运行授权且目录被接受；运行时看本项目的运行授权（目录须被接受），或在编排启用时控制者自己的、未过期的委派模板；飞书要有持该项目授权且能写 `task` 的身份；微信只认已启用的 `standard` 接收授权，`restricted` 不能激活，不计入。
+  - **按哪处检查**：Git 来源要整份仓库登记被 Git 来源接受，任一条不合法则所有项目都读不了（`repository_registration_invalid`）；日程看本项目的日程授权，持有者要有 `management` 类别与决定权；任务定时与每日复制只认后缀是 UUID 的 `task-timing:` 授权和每日复制授权，持有者此刻须为项目成员并有 `task` 类别与决定权；自动循环与编排要控制者身份是项目成员、有相应对象类别与决定权、含本项目，并在本项目某个职责下恰有一条运行授权且目录被接受；运行时看本项目的运行授权（目录须被接受），或在编排启用时控制者自己的、未过期的委派模板；协作 connector（`feishu`）要有持该项目授权且能写 `task` 的身份；微信只认已启用的 `standard` 接收授权，`restricted` 不能激活，不计入。
   - **reason**：写明是哪个开关没开（`scheduling_disabled`、`orchestration_disabled`、`runtime_disabled`、`feishu_disabled`、`message_connectors_disabled`、`session_messages_disabled`、`documents_disabled`、启动时没有网关 `gateway_not_configured`），或本项目未配置、授权持有者权限不够、目录不被接受、控制者不含本项目等。
-  - **调用者**：日程、任务定时、运行时、飞书按身份授权，`state` 说本项目有没有可用授权，`callerGranted` 说当前调用者能不能用。调用者既要持有授权，所用令牌也要有请求需要的对象类别和决定权：新建日程要 `management` 类别与决定权，预留运行会话要 `session` 类别与决定权，每日复制要 `task` 类别与决定权，飞书操作要 `task` 类别与决定权，每日复制还要身份文件此刻认它可写该类对象。不能用时 `callerReason` 说明原因（没有授权、令牌缺对象类别或决定权、此刻不是写者）。任务定时的授权按职责给，`callerGranted` 不区分职责：给某个任务设每日复制，仍要有该任务所属职责的授权。
-  - **何时生效**：`readAt` 标明服务端是启动时读（`start`：仓库、编排、飞书、文档原件）还是部分在启动时读、其余在使用时重读（`start_and_use`：日程、任务定时、运行时、微信）。日程的每次执行都重读集成文件，并在它启用日程时重读身份文件，读不了时整次执行失败，所以文件读不了时日程记 `unknown`。返回的是当前实际生效的结论；磁盘上的集成文件或身份文件重启后会得出另一结论时，`pending` 给出那个结论，否则为 null。文件读不了时，依赖它的部分记 `unknown`（`configuration_unreadable` 或 `identities_unreadable`）。
+  - **调用者**：日程、任务定时、运行时、协作 connector 按身份授权，`state` 说本项目有没有可用授权，`callerGranted` 说当前调用者能不能用。调用者既要持有授权，所用令牌也要有请求需要的对象类别和决定权：新建日程要 `management` 类别与决定权，预留运行会话要 `session` 类别与决定权，每日复制要 `task` 类别与决定权，协作 connector 操作要 `task` 类别与决定权，每日复制还要身份文件此刻认它可写该类对象。不能用时 `callerReason` 说明原因（没有授权、令牌缺对象类别或决定权、此刻不是写者）。任务定时的授权按职责给，`callerGranted` 不区分职责：给某个任务设每日复制，仍要有该任务所属职责的授权。
+  - **何时生效**：`readAt` 标明服务端是启动时读（`start`：仓库、编排、协作 connector、文档原件）还是部分在启动时读、其余在使用时重读（`start_and_use`：日程、任务定时、运行时、微信）。日程的每次执行都重读集成文件，并在它启用日程时重读身份文件，读不了时整次执行失败，所以文件读不了时日程记 `unknown`。返回的是当前实际生效的结论；磁盘上的集成文件或身份文件重启后会得出另一结论时，`pending` 给出那个结论，否则为 null。文件读不了时，依赖它的部分记 `unknown`（`configuration_unreadable` 或 `identities_unreadable`）。
   - 只报告配置状态，不返回路径、令牌、密钥、网址、其中的凭据或控制者身份。
 - **成员名字**：成员清单的 `displayName`、`nameVersion` 来自本项目的身份名字修订。首次登记前分别是 `null`、0。明确关联职责时带 `roleTitle`。管理者用 `project.member.name.set` 按预期版本登记、改名或清除；每版保留操作者、原因和时间。
 - **成员**：每人给出 `identityKind`、对象类别、决定权、Session 范围与三项结论，各按服务端对应的检查：`canRead` 是 HTTP 认证（启动时的身份快照）接受的某一条凭据是本项目成员；`canWrite` 要两边都成立：写请求用的令牌来自启动时的快照，业务写者检查每次重读身份文件，两边都要有某一条凭据可写某类对象，只在文件里加了类别的人在重启前仍不能写；`canReview` 是 `hasCurrentStudyReviewer`（启动时的快照，该身份在本项目的每条凭据都有 `management` 类别与决定权，几条不完整的授权不拼成完整权限）。`identityFile: "changed"` 表示本项目的身份条目自启动后被改过（只比对身份、类型、类别、决定权与 Session 范围，不比对令牌）；此时 `pending` 给出重启后的登录、写与决定结论。本机 coordinator 用本机身份文件，`source: "local_identities"`；Hub 模式（#219）由 Hub 账户经同一注入接口提供。不返回令牌或其任何派生值，不列别的项目的成员，也不列成员能访问的其他项目。项目成员能看到同项目其他成员的身份与权限，用于选择验收人。
@@ -360,7 +360,7 @@ Evocation 对照任务负荷、结果、User Session 亲用，提出方法与工
 
 ## 5. Coordinator：派发、交接与恢复
 
-首期仍用单活协调者串行派发，租约、并发条件和失去独占后的停写行为在 PostgreSQL 上验证；不再把飞书记录字段当独占锁。数据库条件更新能约束内部抢占，却不提供跨 Codex 和飞书的恰好一次副作用。
+首期仍用单活协调者串行派发，租约、并发条件和失去独占后的停写行为在 PostgreSQL 上验证。数据库条件更新能约束内部抢占，却不提供跨 Codex 等外部系统的恰好一次副作用。
 
 协调者消费 PostgreSQL 中 TaskStore 当前状态和 RoleRegistry 约定，按已授权规则选责任者，再调用 SessionRuntime；它不作知识真值或产品价值的最终裁决。最小运行记录保留：任务/Role/Session、派发操作 ID、预期动作、请求时间、运行时回执、最近已知状态、检查水位与下一次核对时间。业务 Task、外部同步 Sync、运行 Run 和效果 Review 各有状态，不合并成一个“完成”；各对象显示当前读回的状态、观察时间与下一责任；Run 的终态不能代替任务验收或消费者使用。普通受管执行者的 `ordinary.submit` 先绑定当前 Run、Task 修订和固定结果意图；原 Run 未知或仍在途时不伪造 Delivery，终态封存核对后才生成本轮唯一固定交付。声明消费者对当前交付的 Observation 与有权者的 Task close 各自独立；返工后的旧交付或旧 `used` 不验收新修订。业务操作方法见[Agent CLI](../development/agent-cli.md#普通-run-本人提交与终态封存)，完整用户接力见[核心场景](../product/core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)。
 
@@ -390,7 +390,7 @@ Task 与 Document 的派生阶段/状态排序和 `LIMIT/OFFSET` 在 PostgreSQL 
 
 Task 协作通道把 question/answer/progress/blocker/handoff/result 固定到同项目 TaskRevision、Run、Session 与 DocumentRevision；事件与 `received`、`read`、`adopted`、`resolved` 回执分开，发出不等于读到或采用。答复若改变范围，应先按 Task 版本规则修订；原 Turn 的输入不静默 steering。原 Run 已知终态后，控制者经显式 `queue.continue` 引用此前同一通道的问答，固定答复正文/hash 进入同一 Session 的新 Run 输入。实际收件者可在新 Run 已绑定原生 Turn、正在运行或已完成时签采用回执；仍须同 Task/Session、完整业务输入一致且包含精确答复，不能以采用代替交付或验收。受限工程动作另有 request、review 决定和实际 executor 执行回执：请求固定原 Run 输入 hash、精确 repo/worktree/路径/commit/PR 范围、授权证据和到期；批准不等于外部动作已发生，执行时再核真实 actor 与现行精确 grant，unknown 沿原外部操作 ID 对账。缺配置或权限即阻断，不借 controller 身份代业务执行。原 Session 的真实问答、固定答复采用、消费者使用及受限动作回执已按[当前基线](../roadmap.md#当前基线)分别取证；答复、采用、请求、批准和实际执行各有独立记录。问题、阻塞等需要 Leader 处理的事实，经下文的 [Leader 通知层](#leader-通知层)送到受管 Leader Session；它不表示 Desktop 自动唤醒已实现。
 
-一次派发超时的恢复顺序是：按操作 ID 回读 PostgreSQL 中的任务、Journal 与 outbox → 查运行时是否有对应 Session/动作 → 需要外部协作投影时另查 connector 绑定和同步结果 → 能证实已派发则继续跟踪，能证实未派发才重发，仍不明则保留 `unknown` 并暂停重复执行。飞书投影同步成功不是默认派发前置条件；只有任务目标明确要求远端可见或远端协作时才按判据等待。重复创建、通知和外部副作用各自需要可查询的去重依据；TaskStore 的幂等键不能替代运行时幂等。重启先对账未结束动作、未复核交付和未决外部同步，之后才派发新任务。
+一次派发超时的恢复顺序是：按操作 ID 回读 PostgreSQL 中的任务、Journal 与 outbox → 查运行时是否有对应 Session/动作 → 需要外部协作投影时另查 connector 绑定和同步结果 → 能证实已派发则继续跟踪，能证实未派发才重发，仍不明则保留 `unknown` 并暂停重复执行。外部投影同步成功不是默认派发前置条件；只有任务目标明确要求远端可见或远端协作时才按判据等待。重复创建、通知和外部副作用各自需要可查询的去重依据；TaskStore 的幂等键不能替代运行时幂等。重启先对账未结束动作、未复核交付和未决外部同步，之后才派发新任务。
 
 受管自动循环候选把已确认终态、却没有 worker 署名提交或决定的运行记为 `dispatch.gap`。它是新的调查来源：在原 Loop 的范围、预算、暂停和来源去重条件内生成一轮新的认知工作；若恢复认知自己又缺提交，则保留新缺口，停止连续自动恢复，待核因后显式处理。旧 Run、失败与缺少交付的事实保留，不由控制者补签。未知 Run、未知封存副作用仍按原身份对账，不能走新运行重试分支。独立消费者观察可证明使用效果，但不是每个认知行动的全局审批门槛。
 
@@ -548,7 +548,7 @@ Task 协作通道把 question/answer/progress/blocker/handoff/result 固定到�
 
 ## 7. ScheduleStore 与触发实例
 
-`ScheduleStore` 的日程定义及触发实例以 PostgreSQL 为权威，飞书日程视图若提供则只是 connector 投影。到期计算、实例去重和普通 todo 创建已有本机实现；可选受管接续使用下述固定目标合同，实际验证范围见[路线图](../references/roadmap-history.md#当前自动接续切片2026-10-23)。日程回答“何时、为何检查或做事”，具体工作仍进入同一 TaskStore，不由定时器另建一套执行权威。
+`ScheduleStore` 的日程定义及触发实例以 PostgreSQL 为权威。到期计算、实例去重和普通 todo 创建已有本机实现；可选受管接续使用下述固定目标合同，实际验证范围见[路线图](../references/roadmap-history.md#当前自动接续切片2026-10-23)。日程回答“何时、为何检查或做事”，具体工作仍进入同一 TaskStore，不由定时器另建一套执行权威。
 
 | 对象 | 身份与语义 |
 | --- | --- |
@@ -609,15 +609,13 @@ Task 协作通道把 question/answer/progress/blocker/handoff/result 固定到�
 
 `Connector` 把内部对象投影到外部协作系统，并把外部允许的编辑转为内部 command；它不改变本体的权威。`ExternalBinding` 至少保存内部对象 ID／修订、外部平台和远端 ID、字段与身份映射、同步方向、最近已确认的双方基线、操作 ID、同步状态、冲突与解除状态。一次外部删除、失联或重建不删除 PostgreSQL 本体；按配置修复投影、暂停或解除绑定，保留历史与人工可核依据。
 
-飞书第一切片仅承诺 Bitable 的**任务投影**。出站：主数据变更与 outbox 意图可在同一 PostgreSQL 事务提交；worker 发出前重验当前对象授权、目标可见范围及绑定状态，失效意图停发并留痕；写远端后回读确认并推进同步状态。首次创建投影前要验证可在远端保存并查询稳定内部对象/操作标记；创建成功却丢回包且尚无 ExternalBinding 时，须用该标记定位已有记录，不能因 binding 为空就重建。若远端无法可靠定位，保留 `unknown` 并暂停自动重试。PG 提交不等于飞书已更新，外部请求超时仍可能已经生效，按绑定与操作证据对账。入站：事件只作提示，回读真实远端记录，将受支持字段的变更连同外部身份、远端基线送入 core；core 校验权限、当前内部修订和合法状态转换，冲突保留待决，不使用“最近写入者赢”。来源标记、操作 ID 与双方基线用于防回环；分页、乱序和漏事件由水位与周期对账补齐。飞书 Docs 正文若要接入，是另一种文档 connector 和 API 验证，不可从 Bitable 任务投影推断已有正文双向同步。
-
-`Sync` 状态与 Task、Run、Review 状态独立；投影失败不回滚已提交的任务本体，也不默认阻断已授权运行。外部协作本身属于验收判据时，任务需明确要求相应远端可见性与回读证据。同步冲突、解除绑定、远端撤回和权限变化都写 Journal 供对账；不得把飞书当第二个可直接修改的任务权威。
+`Sync` 状态与 Task、Run、Review 状态独立；投影失败不回滚已提交的任务本体，也不默认阻断已授权运行。外部协作本身属于验收判据时，任务需明确要求相应远端可见性与回读证据。同步冲突、解除绑定、远端撤回和权限变化都写 Journal 供对账；不得把外部系统当第二个可直接修改的任务权威。
 
 ## 8. 合同验收与尚未承诺的保证
 
-第一条端到端试点至少贯穿：来源入库 → 两个 session 的相反解释 → PostgreSQL 任务引用固定修订并执行 → 飞书投影与入站协作对账 → 交付后的实际亲用 → 依据效果形成下一任务/职责试行。随后演练文档旧基线写、任务出站成功但丢响应、飞书入站冲突与投影删除、来源撤回、协调者重启及新 session 独立消费。每项报告要分开记录“原生能力、官方 Skill/模型行为、项目适配、人工操作、尚未观察”。
+第一条端到端试点至少贯穿：来源入库 → 两个 session 的相反解释 → PostgreSQL 任务引用固定修订并执行 → 交付后的实际亲用 → 依据效果形成下一任务/职责试行。随后演练文档旧基线写、任务出站成功但丢响应、来源撤回、协调者重启及新 session 独立消费。每项报告要分开记录“原生能力、官方 Skill/模型行为、项目适配、人工操作、尚未观察”。
 
-当前没有证据可承诺飞书事件完整投递、跨平台恰好一次执行、外部投影立即一致或可靠通知送达。S1a 已验证 PG 内部事务、同基线竞争与固定依据；范围见[实测报告](../research/design-review-20261020.md)，不能将其外推到未接入的合同。任何实现只能在验证后的边界内向上暴露能力；升级后重新跑相应案例。更细的测试和代码约定见[开发规范](../development/standards.md)。
+当前没有证据可承诺跨平台恰好一次执行、外部投影立即一致或可靠通知送达。S1a 已验证 PG 内部事务、同基线竞争与固定依据；范围见[实测报告](../research/design-review-20261020.md)，不能将其外推到未接入的合同。任何实现只能在验证后的边界内向上暴露能力；升级后重新跑相应案例。更细的测试和代码约定见[开发规范](../development/standards.md)。
 
 ## 9. 分工讨论的可信关系反查
 
