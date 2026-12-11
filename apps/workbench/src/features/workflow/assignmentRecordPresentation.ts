@@ -1,7 +1,8 @@
 import { nativeFailureClass } from "@evoloop/contracts/runtime";
+import type { RuntimeRecordEvent, RuntimeRunRecord } from "@evoloop/contracts/runtime";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import { assignmentKey } from "./taskFactsPresentation";
-import { assignmentCarryover } from "./taskSidePresentation";
+import { assignmentCarryover, assignmentRunEvents } from "./taskSidePresentation";
 
 export interface AssignmentRound {
   rows: TaskSessionAssignment[];
@@ -9,6 +10,33 @@ export interface AssignmentRound {
   receipt?: TaskSessionAssignment;
   release?: TaskSessionAssignment;
 }
+
+export function assignmentRunWindow(round: AssignmentRound, next?: AssignmentRound) {
+  const target = round.rows[0]?.target;
+  const from = round.receipt?.ack?.at ?? round.receipt?.updatedAt;
+  if (target?.kind !== "owned" || !from) return null;
+  const before = [round.release?.updatedAt, next?.dispatch?.updatedAt ?? next?.rows[0]?.updatedAt]
+    .filter((at): at is string => !!at).sort()[0];
+  return { from, before, sessionId: target.sessionId };
+}
+
+/** Reservation timestamps narrow the event reads. The bound Turn supplies the actual start. */
+export function couldStartInAssignment(run: RuntimeRunRecord, window: NonNullable<ReturnType<typeof assignmentRunWindow>>): boolean {
+  return run.sessionId === window.sessionId && !!run.nativeTurnId && run.updatedAt >= window.from &&
+    (!window.before || run.createdAt < window.before);
+}
+
+export function runInAssignment(round: AssignmentRound, next: AssignmentRound | undefined, run: RuntimeRunRecord, events: readonly RuntimeRecordEvent[]) {
+  const window = assignmentRunWindow(round, next);
+  const assignment = round.rows[0];
+  if (!window || !assignment || !couldStartInAssignment(run, window)) return null;
+  const turn = events.filter(event => event.nativeTurnId === run.nativeTurnId);
+  const { start, end } = assignmentRunEvents(assignment, window.from, run.id, turn);
+  if (!start || window.before && start.createdAt >= window.before) return null;
+  return { run, start, end };
+}
+
+export type AssignmentRun = NonNullable<ReturnType<typeof runInAssignment>>;
 
 /** Each actual assignment starts a new round. Start and dispatch bookkeeping stay with the queue entry. */
 export function assignmentRounds(history: readonly TaskSessionAssignment[]): AssignmentRound[] {
