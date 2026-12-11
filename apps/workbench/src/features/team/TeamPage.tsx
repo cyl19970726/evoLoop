@@ -332,6 +332,7 @@ function UnheldRow({ ctx, tasks }: { ctx: RowContext; tasks: LeaderWorkTask[] })
   </div>;
 }
 
+const changeRowsOpen = 30;
 function ChangesSection({ projectId, histories, failed, reviews, nameOfSession, now }: { projectId: string;
   histories: { histories: Parameters<typeof dutyChanges>[0]; complete: boolean } | null; failed: boolean; reviews: ReviewNote[] | null;
   nameOfSession(id: string): string | null; now: number }) {
@@ -340,40 +341,49 @@ function ChangesSection({ projectId, histories, failed, reviews, nameOfSession, 
   const from = new Date(now - 6 * 24 * 3_600_000); from.setHours(0, 0, 0, 0);
   const week = all.filter(change => Date.parse(change.at) >= from.getTime());
   const older = all.length - week.length;
+  // Six rows at first; 展开 adds the rest of the week and the earlier changes, up to 30 rows, after which each duty's own page has its history.
+  const [more, setMore] = React.useState(false);
+  const shown = more ? all.slice(0, changeRowsOpen) : week.slice(0, 6);
+  const hidden = all.length - shown.length;
   const review = reviews?.find(note => note.author === "evocation") ?? reviews?.find(note => note.author !== "leader") ?? null;
   const answer = reviews?.find(note => note.author === "leader") ?? null;
   return <section aria-labelledby="team-changes" className={pageSection}>
     <Heading id="team-changes" text="这周分工改了什么" count={histories ? `${week.length} 处` : undefined} side={`${String(from.getMonth() + 1).padStart(2, "0")}-${String(from.getDate()).padStart(2, "0")} 到今天`} />
-    <div className="grid min-w-0 grid-cols-1 gap-3 desktop:grid-cols-[3fr_2fr]">
+    <div className="grid min-w-0 grid-cols-1 items-start gap-3 desktop:grid-cols-[3fr_2fr]">
       <div className={cn(pagePanel, "py-1")}>
         {failed ? <p className="m-0 py-3 text-small text-text-secondary">职责的修改记录这次没有读到。</p>
           : !histories ? <p className={cn(pageMuted, "m-0 py-3")}>正在读职责的修改记录…</p>
-            : !week.length ? <p className="m-0 py-3 text-small text-text-secondary">这 7 天职责和人手都没有变。</p>
-              : <ul className="m-0 list-none p-0">{week.slice(0, 6).map((change, index) => <li key={`${change.roleId}:${change.at}:${index}`} className="flex min-w-0 gap-3 border-t border-border py-3 first:border-t-0" data-team-change={change.kind}>
+            : !shown.length ? <p className="m-0 py-3 text-small text-text-secondary">这 7 天职责和人手都没有变。</p>
+              : <ul className="m-0 list-none p-0">{shown.map((change, index) => <li key={`${change.roleId}:${change.at}:${index}`} className="flex min-w-0 gap-3 border-t border-border py-3 first:border-t-0" data-team-change={change.kind}>
                 <span aria-hidden="true" className={cn("flex size-6 shrink-0 items-center justify-center rounded-full", change.kind === "changed" ? "bg-running/15 text-running" : change.kind === "closed" ? "bg-danger-soft text-destructive" : "bg-done-soft text-done")}>
                   <Icon name={change.kind === "changed" ? "pencil" : change.kind === "closed" ? "x" : "plus"} size={14} /></span>
                 <span className="w-24 shrink-0 pt-0.5 text-caption text-muted-foreground tabular-nums">{clockText(change.at, now)}</span>
                 <span className="min-w-0 flex-1 text-small [overflow-wrap:anywhere]">{change.text} <a className={cn(pageLink, "whitespace-nowrap")} href={`${href(projectId, "roles")}?role=${encodeURIComponent(change.roleId)}`}>看职责</a></span>
               </li>)}</ul>}
-        {histories && (week.length > 6 || older > 0 || !histories.complete) && <p className={cn(pageMuted, "m-0 pb-3")}>
-          {[week.length > 6 && `这周还有 ${week.length - 6} 处`, older > 0 && `更早的 ${older} 处`, !histories.complete && `只读了前 ${changeDutyLimit} 项职责`].filter(Boolean).join("；")}</p>}
+        {histories && (hidden > 0 || !histories.complete) && <p className={cn(pageMuted, "m-0 flex flex-wrap items-center gap-x-2 pb-3")} data-team-changes-more="">
+          {!more && hidden > 0 && <Button variant="link" size="inline" onClick={() => setMore(true)}>
+            {week.length > 6 && older > 0 ? `展开其余 ${Math.min(hidden, changeRowsOpen - shown.length)} 处（这周 ${week.length - 6} 处，更早 ${older} 处）`
+              : week.length > 6 ? `展开这周其余 ${week.length - 6} 处` : `展开更早的 ${Math.min(older, changeRowsOpen - shown.length)} 处`}</Button>}
+          {more && hidden > 0 && <span>{`还有更早的 ${hidden} 处，在各职责的历次修订里（每行的“看职责”）。`}</span>}
+          {!histories.complete && <span>{`只读了前 ${changeDutyLimit} 项职责。`}</span>}</p>}
       </div>
       <div className={cn(pagePanel, "flex flex-col gap-4 py-4")} data-team-review="">
-        <Note projectId={projectId} title="复盘怎么说" note={review} empty="还没有复盘文档。" now={now} link="读这份复盘" />
+        <Note projectId={projectId} title="复盘怎么说" note={review} empty="还没有复盘文档。" now={now} wrote="复盘写了一份" link="读这份复盘" />
         <span className="h-px bg-border" />
-        <Note projectId={projectId} title="统筹怎么回" note={answer} empty="统筹还没有写回应。" now={now} link="读统筹的回应" />
+        <Note projectId={projectId} title="统筹怎么回" note={answer} empty="统筹还没有写回应。" now={now} wrote="统筹回应了" link="读统筹的回应" />
         {!reviews && <p className={cn(pageMuted, "m-0")}>正在读复盘文档…</p>}
       </div>
     </div>
   </section>;
 }
 
-function Note({ projectId, title, note, empty, now, link }: { projectId: string; title: string; note: ReviewNote | null; empty: string; now: number; link: string }) {
+// A note shows the sentence that says what was decided or concluded; when the text has none, only that it was written and the link (no stand-in sentence).
+function Note({ projectId, title, note, empty, now, wrote, link }: { projectId: string; title: string; note: ReviewNote | null; empty: string; now: number; wrote: string; link: string }) {
   return <div className="flex min-w-0 flex-col gap-1.5">
     <span className="flex items-center gap-2 text-caption text-muted-foreground"><span className="font-medium text-text-secondary">{title}</span>{note && clockText(note.at, now)}</span>
     {note ? <>
-      <p className="m-0 text-body text-foreground [overflow-wrap:anywhere]">{note.sentence || note.document.title}</p>
-      <span className="text-label text-text-secondary">{note.sentence ? note.document.title : ""} <a className={cn(pageLink, "whitespace-nowrap")} href={href(projectId, "document", note.document.id)}>{link}</a></span>
+      {note.sentence && <p className="m-0 text-body text-foreground [overflow-wrap:anywhere]" data-team-note-sentence="">{note.sentence}</p>}
+      <span className="text-label text-text-secondary">{note.sentence ? `${note.document.title} ` : `${wrote}，`}<a className={cn(pageLink, "whitespace-nowrap")} href={href(projectId, "document", note.document.id)}>{link}</a></span>
     </> : <p className="m-0 text-small text-text-secondary">{empty}</p>}
   </div>;
 }

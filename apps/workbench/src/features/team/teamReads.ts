@@ -1,12 +1,12 @@
 // The two reads 团队 makes beyond what 统筹安排 already read: each live duty's revisions and bindings (这周分工改了什么), and the latest review
-// documents with the first sentence of their current text (复盘怎么说 / 统筹怎么回). Both are existing reads of the service; nothing is derived
+// documents with the first sentence of their current text that says a decision or a conclusion (复盘怎么说 / 统筹怎么回). Both are existing reads of the service; nothing is derived
 // from names: who wrote a review is the author of its current revision.
 import type { Document, DocumentRevision } from "@evoloop/contracts";
 import type { RoleRecord, RoleRevision, RoleSessionBinding } from "@evoloop/contracts/roles";
 import { api } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { roleClient } from "../../shared/roleClient";
-import { changeWindowMs, firstSentence } from "./teamModel";
+import { changeWindowMs, conclusionSentence } from "./teamModel";
 
 /** At most this many duties are read for their changes: past it the block says it read only these. */
 export const changeDutyLimit = 12;
@@ -42,7 +42,7 @@ export function useReviewNotes(projectId: string) {
     const notes = await Promise.all(recent.map(async document => {
       try {
         const revision: DocumentRevision = await api().documentRevision(projectId, document.id, document.currentRevisionId);
-        return { document, author: revision.author, at: revision.createdAt, sentence: revision.format === "markdown" ? firstSentence(revision.body ?? "") : "" };
+        return { document, author: revision.author, at: revision.createdAt, sentence: revision.format === "markdown" ? conclusionSentence(revision.body ?? "") : "" };
       } catch {
         return { document, author: "", at: document.updatedAt ?? "", sentence: "" };
       }

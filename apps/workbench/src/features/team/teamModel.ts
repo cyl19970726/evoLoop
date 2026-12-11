@@ -125,6 +125,7 @@ export function taskTail(task: LeaderWorkTask, word: TaskWord): string {
   if (word === "you") return span ? `等你定，已等 ${span}` : "等你定";
   if (word === "back") return span ? `已搁 ${span}` : "被打回";
   if (word === "acceptance") return span ? `交了，已等 ${span}` : "交了，等验收";
+  if (word === "doing") return span ? `已做 ${span}` : "";
   return span ? `已等 ${span}` : "";
 }
 
@@ -444,24 +445,52 @@ export const changeWindowMs = 7 * day;
  * The changes to the duties and who carries them in the last seven days, newest first: a duty added (its first trial), a duty revised (its reason, as
  * written), an agent bound to a duty, a duty closed. `nameOfSession` names a bound agent; null when it is not in the directory read.
  */
+// What a revision of a duty changed, in the reader's words, by the proposal's fields (packages/contracts/src/roles.ts roleProposalFields).
+const proposalParts: readonly [string, readonly string[]][] = [
+  ["名字", ["title"]], ["目标", ["goal"]], ["负责范围", ["independentResponsibility", "ownerScope"]], ["开工时机", ["triggers"]], ["做法", ["workflow"]],
+  ["要读的东西", ["inputs"]], ["能改的东西", ["writableAssets"]], ["要交的东西", ["deliverables"]], ["交接边界", ["handoffBoundary"]],
+  ["用量上限", ["costLimit"]], ["试行期", ["trialDays", "reviewAtUtc"]], ["退出条件", ["exitCriteria"]], ["层级", ["roleClass"]],
+  ["依据", ["evidence", "alternatives", "baseline", "expectedEffect"]],
+];
+/** The parts of a duty's description one revision changed against the one before it: 开工时机、做法. Empty when nothing can be told apart. */
+export function changedParts(before: object, after: object): string[] {
+  const field = (value: object, key: string) => JSON.stringify((value as Record<string, unknown>)[key] ?? null);
+  return proposalParts.filter(([, keys]) => keys.some(key => field(before, key) !== field(after, key))).map(([name]) => name);
+}
+/** 开工时机和做法 / 开工时机、做法和依据 / 开工时机、做法等 5 处: what changed, said first. */
+function partsText(parts: readonly string[]): string {
+  if (parts.length > 3) return `${parts.slice(0, 2).join("、")}等 ${parts.length} 处`;
+  return parts.length > 1 ? `${parts.slice(0, -1).join("、")}和${parts.at(-1)}` : parts[0] ?? "";
+}
+
 export function dutyChanges(reads: readonly { role: RoleRecord; revisions: readonly RoleRevision[]; bindings: readonly RoleSessionBinding[] }[],
   nameOfSession: (sessionId: string) => string | null, now: number): DutyChange[] {
   const changes: DutyChange[] = [];
   for (const { role, revisions, bindings } of reads) {
     const duty = readerName(role.proposal.title);
     const ordered = [...revisions].sort((a, b) => a.version - b.version);
-    let tried = false;
-    for (const [index, revision] of ordered.entries()) {
-      const previous = index ? ordered[index - 1]! : null;
-      // A reason the service wrote for itself (no Chinese in it) says nothing to the reader; the change is still counted, in words of the page.
+    // A change is proposed as a candidate revision and takes effect in the next one, which carries the same text: so each revision in force is
+    // compared with the one in force before it, and candidates (not yet in force) are not changes of their own.
+    let inForce: RoleRevision | null = null;
+    for (const revision of ordered) {
+      // A reason the service wrote for itself (no Chinese in it) says nothing to the reader.
       const reason = /\p{Script=Han}/u.test(revision.reason) ? firstSentence(revision.reason) : "";
-      if (revision.state === "trial" && previous?.state !== "trial" && !tried)
-        changes.push({ at: revision.createdAtUtc, kind: "added", duty, roleId: role.id, text: `加了${duty}这项职责，试行到 ${monthDay(revision.reviewAtUtc)}。` });
-      else if (revision.state === "retired")
-        changes.push({ at: revision.createdAtUtc, kind: "closed", duty, roleId: role.id, text: `撤掉了${duty}这项职责。` });
-      else if (previous && (revision.state === previous.state || revision.state === "trial"))
-        changes.push({ at: revision.createdAtUtc, kind: "changed", duty, roleId: role.id, text: reason ? `${duty}改了：${reason}` : `${duty}的职责说明改了一版。` });
-      if (revision.state === "trial") tried = true;
+      const why = reason ? `理由：${reason}` : "";
+      const at = revision.createdAtUtc, roleId = role.id;
+      if (revision.state === "retired") changes.push({ at, kind: "closed", duty, roleId, text: `撤掉了${duty}这项职责。${why}` });
+      else if (revision.state === "trial" || revision.state === "active") {
+        if (!inForce) changes.push({ at, kind: "added", duty, roleId, text: revision.state === "trial" ? `加了${duty}这项职责，试行到 ${monthDay(revision.reviewAtUtc)}。` : `加了${duty}这项职责。` });
+        else {
+          const parts = changedParts(inForce.proposal, revision.proposal);
+          // What changed first, then why, as the agent wrote it.
+          if (parts.length) changes.push({ at, kind: "changed", duty, roleId, text: `${duty}改了${partsText(parts)}。${why}` });
+          else if (inForce.state === "trial" && revision.state === "active") changes.push({ at, kind: "changed", duty, roleId, text: `${duty}转正了。${why}` });
+          else if (reason && inForce.reviewAtUtc !== revision.reviewAtUtc) changes.push({ at, kind: "changed", duty, roleId, text: `${duty}的试行改到 ${monthDay(revision.reviewAtUtc)}。${why}` });
+          else if (reason) changes.push({ at, kind: "changed", duty, roleId, text: `${duty}重新确认了一次，说明没改。${why}` });
+          // The same text with only the service's own note (a session bound): the binding has its own row.
+        }
+        inForce = revision;
+      }
     }
     for (const binding of bindings) {
       const who = nameOfSession(binding.sessionId);
@@ -471,16 +500,30 @@ export function dutyChanges(reads: readonly { role: RoleRecord; revisions: reado
   return changes.filter(change => Date.parse(change.at) <= now).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
-/** The first sentence of something an agent wrote, as written (页面只取第一句上首屏). Markdown headings and list marks are dropped. */
+const sentenceEnd = /(?<=[。！？!?](?![”’」』]))/u;
+/** Lines of an agent's text as readable sentences: headings, table rows and link-only lines dropped, list marks, emphasis and link targets removed. */
+function readableSentences(text: string): string[] {
+  return text.split(/\r?\n/u).filter(part => !/^\s*#/u.test(part))
+    .map(part => part.replace(/\[([^\]]*)\]\([^)]*\)/gu, "$1").replace(/^\s*(?:[-*>]|\d+[.)])\s+/u, "").replace(/\*\*|__|`|^[*_]+|[*_]+$/gu, "").trim())
+    .filter(part => part && !/^(?:[-=|:]+|观察|时间|范围)/u.test(part))
+    .flatMap(line => line.split(sentenceEnd).map(part => part.trim()).filter(Boolean));
+}
+// A sentence that carries a raw identifier (a hash, an id) is the record's detail, not what happened.
+const rawId = /[0-9a-f]{12,}|SHA-?\d|[0-9a-f]{8}-[0-9a-f]{4}-/iu;
+const clip = (sentence: string) => sentence.length > 120 ? `${sentence.slice(0, 118)}…` : sentence;
+
+/** The first sentence of something an agent wrote, as written (页面只取第一句上首屏). */
 export function firstSentence(text: string): string {
-  const lines = text.split(/\r?\n/u).filter(part => !/^\s*#/u.test(part))
-    .map(part => part.replace(/^\s*(?:[-*>]|\d+[.)])\s+/u, "").replace(/\*\*|__|`|^[*_]+|[*_]+$/gu, "").trim())
-    .filter(part => part && !/^(?:[-=|:]+|观察|时间|范围)/u.test(part));
-  // A sentence that carries a raw identifier (a hash, an id) is the record's detail, not what happened: the next one is taken instead.
-  const raw = /[0-9a-f]{12,}|SHA-?\d|[0-9a-f]{8}-[0-9a-f]{4}-/iu;
-  for (const line of lines) for (const sentence of line.split(/(?<=[。！？!?](?![”’」』]))/u).map(part => part.trim()).filter(Boolean)) {
-    if (raw.test(sentence)) continue;
-    return sentence.length > 120 ? `${sentence.slice(0, 118)}…` : sentence;
-  }
-  return "";
+  return clip(readableSentences(text).find(sentence => !rawId.test(sentence)) ?? "");
+}
+
+// The bookkeeping an agent puts before what it decided: when it read something back, a cutoff, a checksum, a version.
+const bookkeeping = /SHA|校验|哈希|截止|读回|署名|版本号|原件|revision/iu;
+/**
+ * The first sentence of a review or a response that says a decision or a conclusion (复盘怎么说 / 统筹怎么回): sentences that only give a time, a
+ * cutoff, a checksum or a version are passed over, and so is one with little left once its times and numbers are taken out. Empty when there is none.
+ */
+export function conclusionSentence(text: string): string {
+  return clip(readableSentences(text).find(sentence => !rawId.test(sentence) && !bookkeeping.test(sentence)
+    && sentence.replace(/\d+[:：.\-]?\d*|北京时间|左右|[年月日时分秒点约前后，。、：；（）()\s]/gu, "").length >= 6) ?? "");
 }
