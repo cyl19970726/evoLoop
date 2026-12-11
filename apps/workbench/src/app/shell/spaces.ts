@@ -83,8 +83,8 @@ export function pageLabel(route: Pick<Route, "section" | "session">): string {
 }
 
 const todaySections: readonly Section[] = ["overview", "journey", "inbox", "operations"];
-const workSections: readonly Section[] = ["work", "task", "create-task", "evaluations", "documents", "document", "knowledge", "schedules"];
-const teamSections: readonly Section[] = ["team", "sessions", "arrangement", "roles", "reviews", "discussions"];
+const workSections: readonly Section[] = ["work", "task", "create-task", "evaluations", "documents", "document", "knowledge", "schedules", "reviews"];
+const teamSections: readonly Section[] = ["team", "sessions", "arrangement", "roles", "discussions"];
 
 /**
  * The space a page belongs to. Null for the pages of the account menu (项目设置, 运行与接入, 微信连接, 协作回执, and 仓库规范,
