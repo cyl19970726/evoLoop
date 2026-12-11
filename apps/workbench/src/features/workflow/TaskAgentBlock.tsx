@@ -22,6 +22,7 @@ import { CommandFrame, overLimitText, useCommand } from "../../shared/command";
 import { readAgent } from "../../shared/agentRead";
 import { useProviderHolds } from "../../shared/providerHolds";
 import { RoleName } from "../../shared/ui/RecordName";
+import { currentPath } from "../../shared/navigation";
 import { assignmentKey, type Read, type ReadState } from "./taskFactsPresentation";
 import { assignmentSetCommand } from "./taskCommands";
 import { taskOrigin } from "./taskOrigin";
@@ -97,8 +98,9 @@ export function stillReason(reason: WhoReason): boolean {
     || reason.kind === "unrecorded" || reason.kind === "queued" && reason.state === "suspended";
 }
 
-export function TaskAgentBlock({ context, task, work, runtimeHref, recordHref }: {
+export function TaskAgentBlock({ context, task, work, runtimeHref, recordHref, reopenAssignmentRecord }: {
   context: MutationContext; task: Task; work: Read<LeaderWorkTask | null>; runtimeHref: string; recordHref: string;
+  reopenAssignmentRecord?: (() => void) | undefined;
 }) {
   const { projectId, principal } = context;
   const decisions = useProjectQuery(projectId, inboxKeys.decisions(principal.actorId), () => readDecisions(projectId),
@@ -140,7 +142,14 @@ export function TaskAgentBlock({ context, task, work, runtimeHref, recordHref }:
       {assignmentState === "ready" && live && <Button asChild size="compact" variant="primary"><a href={sessionHref(projectId, key!, taskOrigin(projectId, task, context.principal.actorId))}>进入对话</a></Button>}
       {task.state === "in_progress" && !binding && <Button size="compact" disabled={assignmentState !== "ready"} title={assignmentState === "ready" ? undefined : "先读到现在派给了谁，才能换人"}
         onClick={() => setBinding(true)}>{live ? "换人做" : "派人做"}</Button>}
-      {(task.state === "in_progress" || awaitingConfirmation) && <a href={olderAssignment || awaitingConfirmation ? runtimeHref : recordHref} className="text-label text-primary hover:underline">{olderAssignment ? "上一版派单" : awaitingConfirmation ? "确认接手" : "接手记录"}</a>}
+      {(task.state === "in_progress" || awaitingConfirmation) && (olderAssignment || awaitingConfirmation
+        ? <a href={runtimeHref} className="text-label text-primary hover:underline">{olderAssignment ? "上一版派单" : "确认接手"}</a>
+        : <a href={recordHref} className="text-label text-primary hover:underline" onClick={event => {
+          if (!reopenAssignmentRecord || currentPath() !== recordHref || event.button !== 0 ||
+            event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          reopenAssignmentRecord();
+        }}>接手记录</a>)}
     </div>}
     {task.state === "in_progress" && binding && assignmentState === "ready" && <BindAgentForm context={context} task={task} currentVersion={assignment?.version ?? 0}
       currentKey={live ? key : null} onDone={() => setBinding(false)} />}

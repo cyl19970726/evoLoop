@@ -183,6 +183,10 @@ export function deliveryResult(delivery: Pick<Delivery, "id" | "technicalResult"
   return delivery.technicalResult === "failed" ? "check-failed" : "waiting";
 }
 
+export function usedDespiteFailedCheck(delivery: Delivery | null | undefined, observations: readonly ConsumerObservation[]): boolean {
+  return delivery?.technicalResult === "failed" && deliveryResult(delivery, observations) === "passed";
+}
+
 export interface DeliveryRound { id: string; number: number; at: string; result: DeliveryResult }
 /** Every delivery numbered by when it came (第一次, 第二次 …), split into this round's (`current`) and the earlier ones. */
 export function deliveryRounds(deliveries: readonly Delivery[], observations: readonly ConsumerObservation[], currentId: string | null): { current: DeliveryRound | null; earlier: DeliveryRound[] } {
@@ -192,10 +196,11 @@ export function deliveryRounds(deliveries: readonly Delivery[], observations: re
 }
 
 /** This round's sentence: delivered or not, and if so when and with what result. */
-export function currentRoundText(current: DeliveryRound | null, options: { closed: boolean; rework: boolean }, now = new Date()): string {
+export function currentRoundText(current: DeliveryRound | null, options: { closed: boolean; rework: boolean; usedDespiteFailedCheck?: boolean }, now = new Date()): string {
   if (!current) return options.closed ? "这一轮没有交付。" : options.rework ? "这一轮返工还没有交付。" : "这一轮还没有交付。";
   const at = clockText(current.at, now);
-  const result = current.result === "waiting" ? "还在等验收" : current.result === "check-failed" ? "技术检查没通过" : `验收${deliveryResultText[current.result]}`;
+  const result = options.usedDespiteFailedCheck ? "成果已使用，交付检查没通过"
+    : current.result === "waiting" ? "还在等验收" : current.result === "check-failed" ? "技术检查没通过" : `验收${deliveryResultText[current.result]}`;
   return `这一轮已交付（第${countWord(current.number)}次${at ? `，${at}` : ""}），${result}。`;
 }
 
