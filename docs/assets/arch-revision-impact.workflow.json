@@ -1,0 +1,137 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "需求改版怎样影响任务",
+    "subtitle": "新修订不改写历史；受影响的任务逐项复核后再决定用哪一版",
+    "locale": "zh-CN",
+    "output": "docs/assets/arch-revision-impact.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "doc",
+      "label": "过程文档"
+    },
+    {
+      "id": "coord",
+      "label": "协调软件"
+    },
+    {
+      "id": "own",
+      "label": "责任者"
+    },
+    {
+      "id": "hist",
+      "label": "历史"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "a",
+      "lane": "doc",
+      "col": 0,
+      "type": "database",
+      "label": "产生新修订",
+      "sublabel": "保留旧版和变化理由"
+    },
+    {
+      "id": "b",
+      "lane": "coord",
+      "col": 1,
+      "type": "backend",
+      "label": "找出引用旧版的任务",
+      "sublabel": "形成待复核项"
+    },
+    {
+      "id": "c",
+      "lane": "own",
+      "col": 2,
+      "type": "security",
+      "label": "逐项决定基线",
+      "sublabel": "换新版、保留旧版并说明，或补救"
+    },
+    {
+      "id": "d",
+      "lane": "coord",
+      "col": 3,
+      "type": "backend",
+      "label": "按决定继续",
+      "sublabel": "关键依据待复核时暂停新派发"
+    },
+    {
+      "id": "e",
+      "lane": "hist",
+      "col": 3,
+      "type": "database",
+      "label": "旧 Run 仍指向当时的依据",
+      "sublabel": "已完成任务保留原验收"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "a",
+      "to": "b",
+      "label": "影响范围",
+      "role": "main"
+    },
+    {
+      "id": "e1",
+      "from": "b",
+      "to": "c",
+      "label": "待复核",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "c",
+      "to": "d",
+      "label": "选定的基线",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "a",
+      "to": "e",
+      "label": "不改写",
+      "role": "branch"
+    }
+  ],
+  "mainPath": [
+    "a",
+    "b",
+    "c",
+    "d"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "链接和依据不同",
+      "items": [
+        "普通链接只帮人找到相关文档，跟着最新版走。",
+        "固定依据说明这次任务按哪一版执行，不随新版变化。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "按任务所处阶段",
+      "items": [
+        "未执行：复核基线。",
+        "执行中：责任者判断是否停止。",
+        "已完成：保留原验收，必要时另建补救任务。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "通知不等于采用",
+      "items": [
+        "影响扫描只补齐待办。",
+        "通知送达不证明已处理。"
+      ]
+    }
+  ]
+}

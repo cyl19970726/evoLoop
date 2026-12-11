@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "正文在哪里改，什么只是引用",
+    "subtitle": "实线是“归它管”，虚线是“只记引用”",
+    "locale": "zh-CN",
+    "output": "docs/assets/arch-authority.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    },
+    "animation": "none"
+  },
+  "components": [
+    {
+      "id": "task",
+      "type": "backend",
+      "label": "Task",
+      "sublabel": "责任 · 进度 · 验收",
+      "pos": [
+        80,
+        90
+      ],
+      "size": [
+        190,
+        68
+      ]
+    },
+    {
+      "id": "doc",
+      "type": "database",
+      "label": "过程 Document",
+      "sublabel": "需求 · 详述 · 讨论，每版固定",
+      "pos": [
+        380,
+        90
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "basis",
+      "type": "backend",
+      "label": "固定依据",
+      "sublabel": "这次任务按哪一版执行",
+      "pos": [
+        380,
+        250
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "run",
+      "type": "backend",
+      "label": "Role · Session · Run",
+      "sublabel": "职责、实例和每次运行的记录",
+      "pos": [
+        380,
+        410
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "op",
+      "type": "backend",
+      "label": "操作记录",
+      "sublabel": "每次请求的结果，含未知",
+      "pos": [
+        80,
+        410
+      ],
+      "size": [
+        190,
+        68
+      ]
+    },
+    {
+      "id": "git",
+      "type": "external",
+      "label": "项目 Git 仓库",
+      "sublabel": "正式的产品、架构、开发文档",
+      "pos": [
+        760,
+        250
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "rt",
+      "type": "external",
+      "label": "运行时",
+      "sublabel": "真实的聊天和运行历史",
+      "pos": [
+        760,
+        410
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "blob",
+      "type": "external",
+      "label": "文件存储",
+      "sublabel": "较大的原件，按内容寻址",
+      "pos": [
+        760,
+        90
+      ],
+      "size": [
+        220,
+        68
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "evoLoop 的 PostgreSQL",
+      "wraps": [
+        "task",
+        "doc",
+        "basis",
+        "run",
+        "op"
+      ],
+      "pad": 26
+    }
+  ],
+  "connections": [
+    {
+      "from": "task",
+      "to": "doc",
+      "label": "正文",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "basis",
+      "to": "doc",
+      "label": "固定某一版",
+      "route": "straight"
+    },
+    {
+      "from": "basis",
+      "to": "git",
+      "label": "路径 + commit",
+      "variant": "dashed",
+      "route": "straight"
+    },
+    {
+      "from": "doc",
+      "to": "blob",
+      "label": "原件引用",
+      "variant": "dashed",
+      "route": "straight"
+    },
+    {
+      "from": "run",
+      "to": "rt",
+      "label": "原生会话的绑定",
+      "variant": "dashed",
+      "route": "straight"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "链接和固定依据",
+      "items": [
+        "任务链接一份文档，只表示“相关”。",
+        "任务固定某一版，才表示“这次按它执行”。",
+        "文档出了新版，旧 Run 的依据不变。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Git 正式文档不进文档表",
+      "items": [
+        "仍按仓库自己的审阅流程修改。",
+        "任务用路径和固定 commit 引用它。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "过程结论怎样成为正式文档",
+      "items": [
+        "成立的结论经审阅整理进 Git。",
+        "原来的过程文档保留为历史。"
+      ]
+    }
+  ]
+}

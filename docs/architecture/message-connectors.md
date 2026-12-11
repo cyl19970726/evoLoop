@@ -4,7 +4,7 @@
 
 外部消息平台经统一的消息 Connector 接入，微信是第一个；通道合同不绑定具体平台，以后可接其他平台（DEC-040）。外部消息按外部来源处理，不冒充用户或内部 Agent 获得权限；订阅不等于任意发送授权。Agent 仍可直接用 skill 加平台 CLI 查询或发送，不必先注册路由。
 
-- 在系统里的位置：[架构总览](overview.md#2-四部分如何组成系统)的结构图；代码分在 `packages/connector-wechat`（网关命令封装）与 `apps/coordinator/src/message-connectors/`（路由、资格与泵），见[包架构](packages.md#当前工作区与目标责任)。
+- 在系统里的位置：[架构总览](overview.md#2-系统由什么组成)的结构图；代码分在 `packages/connector-wechat`（网关命令封装）与 `apps/coordinator/src/message-connectors/`（路由、资格与泵），见[包架构](packages.md#当前工作区与目标责任)。
 - 网关作为本机进程运行，平台凭据与原始事件留在网关；部署形态见[部署与迁移](deployment.md)。
 - 表结构见[存储](storage.md#迁移-054-到-087-新增的表和列)（schema 063–066），实现合入于 PR #221。
 
