@@ -1,16 +1,16 @@
 # 存储逻辑：主数据、固定依据与外部引用
 
-状态：2026-10-20 **目标逻辑设计，S1a 的任务/过程 Markdown/依据/影响/操作日志/outbox 已建表、迁移并通过真实 PG 检查，其余表按切片实施。** 2026-11-09 补记迁移 054–068 新增的表，2026-11-10 补记 069 给过程文档修订加的序号列，2026-11-11 补记 070 的验收阶段收口规则、078 的 Run 停止标记与 081 的 Session 日用量账本，见[下文](#迁移-054-到-087-新增的表和列)；部署与迁移范围见[部署与迁移](deployment.md)。 用户已选定 PostgreSQL 保存 evoLoop 主数据、飞书作为 connector；本页细化逻辑约束，不宣称字段名或 SQL 已成为合同。语义以[领域合同](contracts.md)为准，权威位置见[项目数据](project-data.md)，包和运行边界见[包架构](packages.md)与[技术选型](technology-selection.md)。
+状态：2026-10-20 **目标逻辑设计，S1a 的任务/过程 Markdown/依据/影响/操作日志/outbox 已建表、迁移并通过真实 PG 检查，其余表按切片实施。** 2026-11-09 补记迁移 054–068 新增的表，2026-11-10 补记 069 给过程文档修订加的序号列，2026-11-11 补记 070 的验收阶段收口规则、078 的 Run 停止标记与 081 的 Session 日用量账本，见[下文](#迁移-054-到-087-新增的表和列)；部署与迁移范围见[部署与迁移](deployment.md)。 用户已选定 PostgreSQL 保存 evoLoop 主数据；本页细化逻辑约束，不宣称字段名或 SQL 已成为合同。语义以[领域合同](contracts.md)为准，权威位置见[项目数据](project-data.md)，包和运行边界见[包架构](packages.md)与[技术选型](technology-selection.md)。
 
 C5 的 Task 正文不再双存：头表和 TaskRevision 都固定引用主 DocumentRevision，读取联结产生 content。迁移保留旧 TaskRevision ID/状态/验收及 Run/Basis/operation；将原 goal 原字节存为对应的主正文修订，当前状态才映射为四态。不得向既有 sealed BasisSet 补写成员或改旧操作摘要。Document 追加用途 kind（可空）与 draft/published/archived；Schedule 历史 task_template JSON 保留原样，只读兼容旧 goal，新模板写 content。具体 DDL 以新增迁移 012 及非空迁移测试为准。
 
 ## 对象与固定依据模型
 
-PostgreSQL 中的当前对象用于工作入口：Task 说明当前目标和状态，过程 Document 提供要求与讨论，Schedule 说明何时触发，Relation 帮人导航。飞书任务记录是协作投影，Git 正式 `docs/` 是独立来源；它们不会因为被 PG 登记而变成 Document 行或第二份可编辑正文。
+PostgreSQL 中的当前对象用于工作入口：Task 说明当前目标和状态，过程 Document 提供要求与讨论，Schedule 说明何时触发，Relation 帮人导航。Git 正式 `docs/` 是独立来源；它不会因为被 PG 登记而变成 Document 行或第二份可编辑正文。
 
 接受任务时，系统保存不可变 TaskRevision 和一整套 BasisSet。TaskBasis 的成员指向当时实际采用的过程 DocumentRevision、固定 repo/path/commit/hash 的 GitSourceRef。普通 Task↔Document 链接只指对象身份，供查找；固定依据才回答“这次决定和 Run 到底按哪一版执行”。旧 Run 同时绑定 TaskRevision 与 BasisSet，所以当前任务或文档后来改版，不会改变旧运行的目标与依据。来源撤回或不可达产生待复核，派发前还须重新核查有效性。
 
-保存时形成的修订载荷、hash 和资源清单是历史事实；当前权限、可达性、完整性复核、采纳和同步进度是随时间变化的观察或决定。新内容形成新修订，原件重新可访问则追加核验记录。原始 HTML、图片和 Markdown 与供检索的提取文本分开；HTML 构建视图和飞书投影不能冒充权威原件。下面先列逻辑键与约束，再说明事务、恢复和建议技术。
+保存时形成的修订载荷、hash 和资源清单是历史事实；当前权限、可达性、完整性复核、采纳和同步进度是随时间变化的观察或决定。新内容形成新修订，原件重新可访问则追加核验记录。原始 HTML、图片和 Markdown 与供检索的提取文本分开；HTML 构建视图和外部投影不能冒充权威原件。下面先列逻辑键与约束，再说明事务、恢复和建议技术。
 
 ## 权威与共同键
 
@@ -20,7 +20,7 @@ PostgreSQL 保存 Task、Schedule、任务关联过程 Document/Revision、跨�
 
 租户对象以不可重用的稳定 ID 标识，主键采用 `(project_id, object_id)`；外键也带 `project_id`。即使 ID 采用全局唯一 UUID/ULID，也用复合键防止错项目关系成立。
 
-对象 ID 不等于飞书 record ID、Git 路径或标题。固定修订有独立 revision ID 与内容/来源校验；当前指针可变，历史修订不可原位覆盖。跨项目关系需另有明确授权对象；首版 Relation 限定同一项目。PostgreSQL 支持多列唯一约束和引用唯一列组的外键，实际 DDL 与删除行为仍须在选定版本测试。[PostgreSQL 约束文档](https://www.postgresql.org/docs/current/ddl-constraints.html)
+对象 ID 不等于外部记录 ID、Git 路径或标题。固定修订有独立 revision ID 与内容/来源校验；当前指针可变，历史修订不可原位覆盖。跨项目关系需另有明确授权对象；首版 Relation 限定同一项目。PostgreSQL 支持多列唯一约束和引用唯一列组的外键，实际 DDL 与删除行为仍须在选定版本测试。[PostgreSQL 约束文档](https://www.postgresql.org/docs/current/ddl-constraints.html)
 
 | 表或表组 | 主键、核心字段和唯一约束 | 外键与职责 |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ GitSourceRef 不可达或过程文档被取代时，影响任务标待复核；*
 
 ### 外部绑定的约束
 
-ExternalBinding 也使用类型化对象列、恰好一项非空 CHECK 和复合 FK。首期只开放 Task→飞书 Bitable 记录；Document→飞书云文档须按另一套 API 单独验证。唯一约束覆盖 connector、外部租户/空间、外部 ID；另约束同一内部对象在同一目标视图至多一个有效绑定。首次创建投影前须验证远端可保存并按稳定内部对象/操作标记查询；回包丢失而尚无 binding 时用该标记对账，不能仅凭空 binding 判定未创建。无法可靠定位就保留 unknown，暂停自动重建。远端删除记绑定异常，不默认删除内部对象。入站变化缺行为者、读入基线或字段归属时留待处理差异，不按最后写入时间覆盖。
+ExternalBinding 也使用类型化对象列、恰好一项非空 CHECK 和复合 FK。首期只开放 Task 绑定。唯一约束覆盖 connector、外部租户/空间、外部 ID；另约束同一内部对象在同一目标视图至多一个有效绑定。首次创建投影前须验证远端可保存并按稳定内部对象/操作标记查询；回包丢失而尚无 binding 时用该标记对账，不能仅凭空 binding 判定未创建。无法可靠定位就保留 unknown，暂停自动重建。远端删除记绑定异常，不默认删除内部对象。入站变化缺行为者、读入基线或字段归属时留待处理差异，不按最后写入时间覆盖。
 
 | 关系与运行表 | 最小键和字段 | 约束与边界 |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ ExternalBinding 也使用类型化对象列、恰好一项非空 CHECK 和复合
 | `task_effect_review` | `(project_id, review_id)`；task ID/版本、目标消费者、亲用证据、结论/时间 | 复合 FK 到固定 TaskRevision；结果未知可保留，不用空值伪装成功 |
 | `blob_ref` | `(project_id, id)` PK；外置 URI/hash/可见范围 | 登记与发布见[原件登记与发布](#原件登记与发布) |
 
-第二幅 ER 图只核**导航关系端点、固定版本绑定和外部投影绑定**，避免把 Relation、TaskBasis 或飞书记录混为一类关系。完整列约束仍以上表和正文为准。
+第二幅 ER 图只核**导航关系端点、固定版本绑定和外部投影绑定**，避免把 Relation、TaskBasis 或外部记录混为一类关系。完整列约束仍以上表和正文为准。
 
 ```mermaid
 erDiagram
@@ -182,13 +182,13 @@ erDiagram
 
 `operation_journal` 用 `(project_id, operation_id)` 唯一记录请求身份、目标、读入基线、规范化命令摘要、预期副作用及 `pending/applied/rejected/unknown`。同一 ID 与摘要一致时，经当前授权核验后返回原结果或待对账状态；摘要不同则拒绝，不能把旧结果当作新命令成功。`outbox` 用 `(project_id, event_id)` PK，`(project_id, operation_id, effect_key, target_connector, event_kind)` 去重。`effect_key` 是命令内稳定的对象/项目项键：一次操作变更多个 Task、关系或投影时各项不同，同一项重试时不变。载荷只保存目标对象 ID/版本、最少投影内容、可见范围、尝试与回读回执，不把 outbox 当长期第二正文。唯一键字段均应非空；不能假设普通 UNIQUE 将多个 NULL 视为冲突。[PostgreSQL 约束文档](https://www.postgresql.org/docs/current/ddl-constraints.html)
 
-一次主数据变更在 `UnitOfWork` 里用同一数据库事务/连接：校验身份/项目及命令结构 → 查询或占用 operation ID 并核摘要 → 重验当前授权/读入版本 → 条件更新 Task/Document/Relation → 写 Journal/outbox → 提交。旧版本或领域规则冲突不产生投影。若要持久记录合法命令的领域拒绝，可在同一外层事务用 savepoint 包住业务写入，回滚该 savepoint 后只提交 `rejected` 与摘要，不留下对象变更或 outbox；身份或结构校验失败可直接拒绝而不建 Journal。savepoint 内由数据库完整性/数据约束拒绝的写入（SQLSTATE 22/23）也属于已知回滚，记作 `STORAGE_REJECTED`，不能伪装成未知提交或 503；连接、事务状态或提交回执不明时不得伪造 `rejected`，先按 operation ID 回读。提交后才向飞书或 Codex 发网络请求。PG 能原子提交本库对象和 outbox，不能跨服务保证恰好一次；外部回执丢失时记 `unknown` 并按 operation/binding/远端回读对账。首期只有一个活动协调者，失去独占资格停止新写入与 outbox 重试。
+一次主数据变更在 `UnitOfWork` 里用同一数据库事务/连接：校验身份/项目及命令结构 → 查询或占用 operation ID 并核摘要 → 重验当前授权/读入版本 → 条件更新 Task/Document/Relation → 写 Journal/outbox → 提交。旧版本或领域规则冲突不产生投影。若要持久记录合法命令的领域拒绝，可在同一外层事务用 savepoint 包住业务写入，回滚该 savepoint 后只提交 `rejected` 与摘要，不留下对象变更或 outbox；身份或结构校验失败可直接拒绝而不建 Journal。savepoint 内由数据库完整性/数据约束拒绝的写入（SQLSTATE 22/23）也属于已知回滚，记作 `STORAGE_REJECTED`，不能伪装成未知提交或 503；连接、事务状态或提交回执不明时不得伪造 `rejected`，先按 operation ID 回读。提交后才向外部系统或 Codex 发网络请求。PG 能原子提交本库对象和 outbox，不能跨服务保证恰好一次；外部回执丢失时记 `unknown` 并按 operation/binding/远端回读对账。首期只有一个活动协调者，失去独占资格停止新写入与 outbox 重试。
 
 下面的时序图放大**本库事务与外部副作用之间的断点**。它解释操作记录为何需要 `pending/unknown` 和回读，通用恢复选择见[总览](overview.md#派发结果未知先对账再决定)。
 
 ```mermaid
 sequenceDiagram
-  participant E as CLI／受控飞书 command
+  participant E as CLI
   participant C as core
   participant P as PostgreSQL UnitOfWork
   participant X as connector／外部运行时
@@ -206,7 +206,7 @@ sequenceDiagram
   end
 ```
 
-普通读取从 PG 当前主数据和固定修订装配视图；飞书是可滞后的协作投影。认知上下文再按授权解析 Git 固定 commit/path 和原件，附读取时间、外部可达性与差异/缺项。检索索引只加速定位，不能把缓存摘要当正文。Task、文档审核、Run、Sync、实际使用效果各自独立；跨项目查询逐项授权，关系遍历、搜索和导出沿用源对象可见范围。
+普通读取从 PG 当前主数据和固定修订装配视图。认知上下文再按授权解析 Git 固定 commit/path 和原件，附读取时间、外部可达性与差异/缺项。检索索引只加速定位，不能把缓存摘要当正文。Task、文档审核、Run、Sync、实际使用效果各自独立；跨项目查询逐项授权，关系遍历、搜索和导出沿用源对象可见范围。
 
 ## 原件、权限、删除和恢复
 
@@ -224,7 +224,7 @@ BlobStore 的**本机适配器**发布顺序为临时写入 → 核字节 hash �
 
 业务删除默认归档/标失效，保留已执行任务和旧修订引用；真正删除遵守另定保留政策，先查关系、投影、索引、blob、备份及外部副本。权限收紧先阻断新读取/投影；outbox worker 发出前须重验当前源对象授权、目标可见范围与绑定状态，过期意图暂停并记录原因，再按 connector 能力撤销既有可见副本。不能承诺收回已下载内容。索引、outbox、日志、备份和导出不得扩大源对象权限；备份加密、恢复权限及保留周期需在部署前确定。
 
-恢复分别检验 PG 主数据+outbox、受控 blob、Git 固定 commit 和飞书投影。PG 恢复点若早于已发生的外部副作用，不能只恢复数据库就重新派发；先冻结写入，按 operation/binding 与外部实际状态对账。Git 修订不可达时标依据缺失并安排复核，不能从旧摘要补造正文。跨系统一致恢复是验收用例，不由单一 PG 备份保证。
+恢复分别检验 PG 主数据+outbox、受控 blob、Git 固定 commit 和外部投影。PG 恢复点若早于已发生的外部副作用，不能只恢复数据库就重新派发；先冻结写入，按 operation/binding 与外部实际状态对账。Git 修订不可达时标依据缺失并安排复核，不能从旧摘要补造正文。跨系统一致恢复是验收用例，不由单一 PG 备份保证。
 
 ## 技术选择是否合理
 
@@ -255,6 +255,6 @@ BlobStore 的**本机适配器**发布顺序为临时写入 → 核字节 hash �
 
 存储随[包架构 S1—S4](packages.md#切片与验证)接入，下面只列各片的持久化检查，不另定义一套实施顺序。
 
-**S1 主数据与出站投影**落 project、Task/不可变 TaskRevision、过程 Document/Revision、Task↔Document 多对多链接、独立 DocumentReviewDecision、GitSourceRef 登记、固定 BasisSet、OperationJournal/outbox、飞书 Task 出站 Binding 和最小 CLI。当前可先交付受限 **S1a**：PG 18 上的内联 Markdown 过程文档及已批准修订、ready Task、封存 BasisSet、导航 Relation、ImpactReview 与 Journal/outbox；不接飞书、Git 或 Blob，也不把这一子片称作完整 S1。用真实 PostgreSQL 验证复合 FK、跨项目/权限拒绝、旧版本拒绝、已封存成员不可改、旧 TaskRevision/BasisSet 回读、并发批准与接受、文档批准不修改正文、同操作两个对象产生两条 outbox、事务最后一步回滚、同 ID 同/异摘要、合法领域拒绝不留对象或 outbox，以及提交结果未知按 ID 回读。完成 S1 时再验证 TaskBasis 固定 GitSourceRef、飞书首次创建成功却丢回执后用稳定标记定位、重复发送与远端回读、权限收紧使排队投影停发；GitSourceRef 验证固定 commit/path/hash。飞书入站编辑等字段、身份和基线能力验证后开放。
+**S1 主数据与出站投影**落 project、Task/不可变 TaskRevision、过程 Document/Revision、Task↔Document 多对多链接、独立 DocumentReviewDecision、GitSourceRef 登记、固定 BasisSet、OperationJournal/outbox、Task 出站 Binding 和最小 CLI。当前可先交付受限 **S1a**：PG 18 上的内联 Markdown 过程文档及已批准修订、ready Task、封存 BasisSet、导航 Relation、ImpactReview 与 Journal/outbox；不接外部投影、Git 或 Blob，也不把这一子片称作完整 S1。用真实 PostgreSQL 验证复合 FK、跨项目/权限拒绝、旧版本拒绝、已封存成员不可改、旧 TaskRevision/BasisSet 回读、并发批准与接受、文档批准不修改正文、同操作两个对象产生两条 outbox、事务最后一步回滚、同 ID 同/异摘要、合法领域拒绝不留对象或 outbox，以及提交结果未知按 ID 回读。完成 S1 时再验证 TaskBasis 固定 GitSourceRef、外部投影首次创建成功却丢回执后用稳定标记定位、重复发送与远端回读、权限收紧使排队投影停发；GitSourceRef 验证固定 commit/path/hash。
 
-**后续持久化**：S2 加真实 Run/Session 映射，验证旧 Run 仍读旧 TaskRevision/BasisSet 及未知派发恢复；S3 加 Schedule/ScheduleRevision/Occurrence；S4（外置知识，暂缓）此处不列。blob 在首次较大 Markdown/HTML 报告或资源包切片接入，同时验证发布中断、资源缺失、核 hash 和恢复；它不是收真实原件后的补救项。DocumentIncorporation、职责试行记录、更多关系类型和云文档 connector 随相应用例接入；权限与跨系统恢复逐片验证。不要为未接入的 connector 预造可编辑副本。自动检查通过后仍由真实消费者核对依据能否找到、冲突能否处理、旧版本能否复现；这些效果尚无运行证据。
+**后续持久化**：S2 加真实 Run/Session 映射，验证旧 Run 仍读旧 TaskRevision/BasisSet 及未知派发恢复；S3 加 Schedule/ScheduleRevision/Occurrence；S4（外置知识，暂缓）此处不列。blob 在首次较大 Markdown/HTML 报告或资源包切片接入，同时验证发布中断、资源缺失、核 hash 和恢复；它不是收真实原件后的补救项。DocumentIncorporation、职责试行记录、更多关系类型随相应用例接入；权限与跨系统恢复逐片验证。不要为未接入的 connector 预造可编辑副本。自动检查通过后仍由真实消费者核对依据能否找到、冲突能否处理、旧版本能否复现；这些效果尚无运行证据。
