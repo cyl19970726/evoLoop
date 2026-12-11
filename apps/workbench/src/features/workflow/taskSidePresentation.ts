@@ -63,6 +63,24 @@ export interface WhoFacts {
 const assignedOnStart = /^Session line: assigned on the started revision \(entry ([a-f0-9-]{36})\)$/u;
 const dispatchFreeze = "Runtime dispatch reserved with unchanged Task input";
 
+function sameRecipient(left: TaskSessionAssignment, right: TaskSessionAssignment): boolean {
+  return left.projectId === right.projectId && left.taskId === right.taskId &&
+    assignmentKey(left) === assignmentKey(right) && left.recipientActorId === right.recipientActorId;
+}
+
+/** System records created when an acknowledged queue entry starts and freezes unchanged input. */
+export function assignmentCarryover(earlier: TaskSessionAssignment, later: TaskSessionAssignment, requested?: TaskSessionAssignment): boolean | undefined {
+  if (later.version !== earlier.version + 1 || later.state !== "assigned" || !sameRecipient(earlier, later)) return false;
+  const entry = assignedOnStart.exec(later.reason)?.[1];
+  if (entry) {
+    if (!requested || requested.version !== earlier.version - 1) return undefined;
+    return earlier.state === "accepted" && requested.state === "assigned" &&
+      requested.taskRevisionId === earlier.taskRevisionId && sameRecipient(requested, earlier) &&
+      requested.reason === `Session line: execution confirmation requested (entry ${entry})`;
+  }
+  return later.reason === dispatchFreeze && earlier.state === "assigned" && later.actorId === earlier.actorId;
+}
+
 /** The receipt in this continuous assignment, null if pending, and undefined when a version is missing. */
 export function assignmentAcceptance(assignment: TaskSessionAssignment, history: readonly TaskSessionAssignment[]): TaskSessionAssignment | null | undefined {
   if (assignment.state === "accepted") return assignment;
@@ -71,20 +89,11 @@ export function assignmentAcceptance(assignment: TaskSessionAssignment, history:
     .sort((a, b) => b.version - a.version);
   for (const [index, row] of rows.entries()) {
     if (row.version !== later.version - 1) return undefined;
-    if (row.state === "released" || assignmentKey(row) !== assignmentKey(assignment) ||
-      row.recipientActorId !== assignment.recipientActorId) return null;
+    if (row.state === "released" || !sameRecipient(row, assignment)) return null;
+    // A new task revision breaks continuity unless it was made by the same queue run.
     if (row.taskRevisionId !== later.taskRevisionId) {
-      // The Session line starts the exact revision acknowledged in its own confirmation step.
-      // Its next assignment and the runtime's unchanged-input freeze can change only the recorded revision.
-      const entry = assignedOnStart.exec(later.reason)?.[1];
-      if (entry) {
-        const requested = rows[index + 1];
-        if (!requested || requested.version !== row.version - 1) return undefined;
-        if (row.state !== "accepted" || requested.state !== "assigned" ||
-          requested.taskRevisionId !== row.taskRevisionId || assignmentKey(requested) !== assignmentKey(assignment) ||
-          requested.recipientActorId !== assignment.recipientActorId ||
-          requested.reason !== `Session line: execution confirmation requested (entry ${entry})`) return null;
-      } else if (later.reason !== dispatchFreeze || row.state !== "assigned" || later.actorId !== row.actorId) return null;
+      const carried = assignmentCarryover(row, later, rows[index + 1]);
+      if (!carried) return carried === undefined ? undefined : null;
     }
     if (row.state === "accepted") return row;
     later = row;
@@ -94,14 +103,18 @@ export function assignmentAcceptance(assignment: TaskSessionAssignment, history:
 
 interface StoppedWork { acceptedAt: string; startedAt: string; stoppedAt: string }
 
-export function stoppedWork(assignment: TaskSessionAssignment, acceptedAt: string, runId: string, events: readonly RuntimeRecordEvent[]): StoppedWork | null {
-  if (assignment.target.kind !== "owned") return null;
+export function assignmentRunEvents(assignment: TaskSessionAssignment, earliest: string, runId: string, events: readonly RuntimeRecordEvent[]) {
+  if (assignment.target.kind !== "owned") return { start: undefined, end: undefined };
   const sessionId = assignment.target.sessionId;
   const sameRun = events.filter(event => event.projectId === assignment.projectId && event.runId === runId && event.sessionId === sessionId);
-  const start = sameRun.find(event => event.kind === "run.bound" && !!event.nativeTurnId &&
-    event.createdAt >= assignment.updatedAt && event.createdAt >= acceptedAt);
+  const start = sameRun.find(event => event.kind === "run.bound" && !!event.nativeTurnId && event.createdAt >= earliest);
   const end = start ? sameRun.filter(event => event.nativeTurnId === start.nativeTurnId && event.createdAt >= start.createdAt &&
     (event.kind === "run.status" || event.kind === "run.reconciled") && /^(?:completed|failed|interrupted)\b/u.test(event.detail)).at(-1) : undefined;
+  return { start, end };
+}
+
+export function stoppedWork(assignment: TaskSessionAssignment, acceptedAt: string, runId: string, events: readonly RuntimeRecordEvent[]): StoppedWork | null {
+  const { start, end } = assignmentRunEvents(assignment, acceptedAt > assignment.updatedAt ? acceptedAt : assignment.updatedAt, runId, events);
   return start && end ? { acceptedAt, startedAt: start.createdAt, stoppedAt: end.createdAt } : null;
 }
 

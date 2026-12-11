@@ -21,7 +21,7 @@ import { ContextPanelContent, useContextPanel } from "../../shared/ui/ContextPan
 import { ReturnLink } from "../../shared/ui/ReturnLink";
 import { taskOrigin } from "./taskOrigin";
 import { legacyDecisionLabel } from "./taskListPresentation";
-import { navigateTaskTab, scrollToTaskSection, taskSectionHref, taskRunFromHash, taskSectionFromHash, taskSessionReturn, type TaskSection } from "../../shared/taskNavigation";
+import { assignmentRecordSection, navigateTaskTab, scrollToTaskSection, taskSectionHref, taskRunFromHash, taskSectionFromHash, taskSessionReturn, type TaskSection } from "../../shared/taskNavigation";
 import { leaderProjectionMatchesTask } from "../../shared/leaderWorkLoad";
 import { ResponsibleName, RoleName } from "../../shared/ui/RecordName";
 import type { ReadState } from "./taskFactsPresentation";
@@ -37,6 +37,7 @@ import { TaskBasisTab } from "./TaskBasisTab";
 import { TaskOpinion } from "./TaskOpinion";
 import { TaskDeliveryTab } from "./TaskDeliveryTab";
 import { TaskRuntimeTab } from "./TaskRuntimeTab";
+import { TaskAssignmentRecord } from "./TaskAssignmentRecord";
 import { TaskHistoryTab } from "./TaskHistoryTab";
 import { TaskActionsTab } from "./TaskActionsTab";
 import { TaskNowLine, TaskRelationBar } from "./TaskNow";
@@ -68,7 +69,13 @@ function moreRequested(path: string, projectId: string, taskId: string): boolean
   const [pathname, query = ""] = path.split("?");
   if (pathname !== taskSectionHref(projectId, taskId)) return false;
   const params = new URLSearchParams(query);
-  return ["tab", "revision", "run", "section", "observation"].some(key => params.has(key));
+  return params.get("section") !== assignmentRecordSection && ["tab", "revision", "run", "section", "observation"].some(key => params.has(key));
+}
+
+function assignmentRecordRequested(path: string, projectId: string, taskId: string): boolean {
+  const [pathname, query = ""] = path.split("?");
+  const params = new URLSearchParams(query);
+  return pathname === taskSectionHref(projectId, taskId) && !params.has("revision") && params.get("section") === assignmentRecordSection;
 }
 
 /** The one line the task's text gives its timing; changing it is in 任务操作. */
@@ -89,6 +96,11 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
 }) {
   const sessionReturn = active ? taskSessionReturn(currentPath(), projectId, id, context.principal.actorId) : null;
   const panel = useContextPanel();
+  const setPanelOpen = panel?.setOpen;
+  const assignmentId = `task-assignment-record-${id}`;
+  const [assignmentOpen, setAssignmentOpen] = useState(() => assignmentRecordRequested(currentPath(), projectId, id));
+  const assignmentLanding = useRef(false);
+  const [assignmentJump, setAssignmentJump] = useState(0);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [leaderTask, setLeaderTask] = useState<LeaderWorkTask | null>(null);
   const [leaderTaskError, setLeaderTaskError] = useState("");
@@ -103,7 +115,18 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const [more, setMore] = useState(() => !!selectedRevision || moreRequested(currentPath(), projectId, id));
   useEffect(() => {
     const onHash = (navigated: boolean) => {
-      const requested = taskSectionFromHash(currentPath(), projectId, id);
+      const path = currentPath();
+      if (!selectedRevision && assignmentRecordRequested(path, projectId, id)) {
+        landingRef.current = null;
+        assignmentLanding.current = true;
+        setAssignmentOpen(true);
+        setAssignmentJump(value => value + 1);
+        setMore(false);
+        setTab("overview");
+        return;
+      }
+      assignmentLanding.current = false;
+      const requested = taskSectionFromHash(path, projectId, id);
       if (requested) {
         if (moreRequested(currentPath(), projectId, id)) setMore(true);
         if (navigated || requested !== "overview") {
@@ -141,8 +164,21 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     setTab(selectedRevision ? "history" : taskSectionFromHash(currentPath(), projectId, id) ?? "overview");
     setMore(!!selectedRevision || moreRequested(currentPath(), projectId, id));
     setAttentionJump(0);
+    setAssignmentOpen(assignmentRecordRequested(currentPath(), projectId, id));
     setDetail(null); setLeaderTask(null); setLeaderTaskError(""); setLeaderState("loading"); setResponsibleName(null);
   }, [id, projectId]);
+  useEffect(() => {
+    if (!active || !detail || detail.task.id !== id || !assignmentOpen || !assignmentLanding.current) return;
+    if (window.matchMedia("(max-width: 1099px)").matches) setPanelOpen?.(false);
+    const frame = window.requestAnimationFrame(() => {
+      const record = document.getElementById(assignmentId);
+      if (!record) return;
+      assignmentLanding.current = false;
+      record.scrollIntoView({ block: "start" });
+      record.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [active, detail, id, assignmentOpen, assignmentJump, assignmentId, setPanelOpen]);
   useEffect(() => {
     if (!detail || detail.task.id !== id || landingRef.current !== tab) return;
     const targetRun = tab === "runtime" ? taskRunFromHash(currentPath(), projectId, id) : null;
@@ -299,7 +335,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         : <ResponsibleName projectId={projectId} item={leaderTask} />;
   const factChips = <TaskFactChips projectId={projectId} detail={detail} leader={leaderTask} leaderState={leaderState} />;
   const handoff = <TaskHandoff projectId={projectId} detail={detail}
-    from={taskOrigin(projectId, detail.task, context.principal.actorId)} me={context.principal.actorId} />;
+    from={taskOrigin(projectId, detail.task, context.principal.actorId)} me={context.principal.actorId} work={{ state: leaderState, value: leaderTask }} />;
   const linksAndSteps = <>
     <TaskRelationBar projectId={projectId} token={token} detail={detail} leader={leaderTask} leaderState={leaderState}
       actorId={context.principal.actorId} linkForTab={linkForTab} openTab={selectTab} />
@@ -378,6 +414,14 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     <TaskRelay projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} reader={followUp ?? reader} />
     <TaskReasons projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} includeAcceptance={!hasConditionReview} />
     <TaskVisuals projectId={projectId} detail={detail} reads={documents.reads} />
+    {!selectedRevision && <details key={assignmentId} id={assignmentId} data-task-assignment-record="" tabIndex={-1}
+      open={assignmentOpen} onToggle={event => setAssignmentOpen(event.currentTarget.open)}
+      className="min-w-0 scroll-mt-16 rounded-lg border border-border bg-panel px-4 py-3 outline-none sm:px-5">
+      <summary className="w-fit cursor-pointer rounded-sm text-label font-semibold text-foreground outline-none focus-visible:shadow-[var(--focus-ring)]">
+        <h2 className="inline text-label font-semibold">接手记录</h2>
+      </summary>
+      {assignmentOpen && <TaskAssignmentRecord context={taskContext} detail={detail} work={{ state: leaderState, value: leaderTask }} runtimeHref={linkForTab("runtime")} />}
+    </details>}
     <details data-task-more="" open={more} onToggle={event => setMore(event.currentTarget.open)} className="min-w-0">
       <summary className="w-fit cursor-pointer rounded-sm text-label text-muted-foreground outline-none hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">任务正文全文、停止条件和排查信息</summary>
       <div className="mt-4 flex min-w-0 flex-col gap-4">

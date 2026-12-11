@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ConsumerObservation, Delivery } from "@evoloop/contracts";
+import { assignmentRecordMeaning, assignmentRounds, assignmentTime, stoppedReason } from "../src/features/workflow/assignmentRecordPresentation.ts";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import {
   acceptanceReports, assignmentAcceptance, clockText, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText, reportDocument, whoReason, whoReasonText, type WhoFacts,
@@ -58,6 +59,14 @@ test("same-revision confirmations survive duplicate assignments, but do not cros
   const requested = { ...duplicate, version: 1, reason: `Session line: execution confirmation requested (entry ${entry})` };
   const started = { ...duplicate, taskRevisionId: "started", reason: `Session line: assigned on the started revision (entry ${entry})` };
   const reserved = { ...current, taskRevisionId: "reserved", reason: "Runtime dispatch reserved with unchanged Task input" };
+  const previous = { ...requested, version: 1, reason: "先派给别人", recipientActorId: "someone-else" };
+  const old = [previous, ...[requested, confirmed, started, reserved].map(row => ({ ...row, version: row.version + 1 }))];
+  assert.deepEqual(assignmentRounds(old).map(round => round.rows.map(row => row.version)), [[2, 3, 4, 5], [1]]);
+  assert.match(assignmentRecordMeaning(reserved), /同|内容和执行者没有变/);
+  assert.equal(assignmentTime("2026-12-07T20:28:20.661Z"), "12-08 04:28");
+  assert.equal(stoppedReason("quota_exhausted"), "模型服务的额度或余额用完了");
+  assert.equal(stoppedReason(null, "failed; completedAtUtc=2026-12-07T20:27:24.000Z"), "没有记下原因");
+  assert.equal(stoppedReason(null, "failed; completedAtUtc=2026-12-07T20:27:24.000Z: explanation"), "具体原因见排查信息");
   assert.equal(assignmentAcceptance(reserved, [started, confirmed, requested]), confirmed);
   assert.equal(assignmentAcceptance(reserved, [started, confirmed]), undefined, "the earlier queue item is missing");
   assert.equal(assignmentAcceptance(reserved, [started, confirmed, { ...requested, reason: "另一轮" }]), null);
