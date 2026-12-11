@@ -494,10 +494,24 @@ test("from Today the task side names the worker, the recorded reason and the cur
       }
       let history = assignment ? [assignment] : [];
       if (key === "running") {
-        // Automatic start wrote additional assignments after the sign-off. One of them is for an intermediate revision.
-        const confirmed = { ...assignment, version: 2, taskRevisionId: id(991) };
-        assignment = { ...assignment, version: 4, state: "assigned", ack: null };
-        history = [assignment, { ...assignment, version: 3, taskRevisionId: id(992) }, confirmed, { ...confirmed, version: 1, state: "assigned", ack: null }];
+        const entry = id(990);
+        const at = "2026-12-11T00:01:09.446Z";
+        const run = item.latestRun;
+        const requested = { ...assignment, version: 1, state: "assigned", ack: null, taskRevisionId: id(991),
+          reason: `Session line: execution confirmation requested (entry ${entry})`, updatedAt: "2026-12-11T00:00:17.360Z" };
+        const confirmed = { ...requested, version: 2, state: "accepted", ack: { ...assignment.ack, at }, updatedAt: at, reason: "本人确认" };
+        const started = { ...requested, version: 3, taskRevisionId: id(992), updatedAt: "2026-12-11T00:01:31.440Z",
+          reason: `Session line: assigned on the started revision (entry ${entry})` };
+        assignment = { ...started, version: 4, taskRevisionId: detail.revision.id, updatedAt: "2026-12-11T00:01:31.453Z",
+          reason: "Runtime dispatch reserved with unchanged Task input" };
+        history = [assignment, started, confirmed, requested];
+        await page.route(`${api}/runtime/runs/${run.runId}`, route => route.fulfill({json:{
+          id: run.runId, projectId, taskId: task.id, taskRevisionId: detail.revision.id, sessionId: assignment.target.sessionId, state: "running",
+        }}));
+        await page.route(`${api}/runtime/runs/${run.runId}/events`, route => route.fulfill({json:[{
+          projectId, runId: run.runId, sessionId: assignment.target.sessionId, nativeTurnId: id(993), kind: "run.bound",
+          createdAt: "2026-12-11T00:01:33.945Z",
+        }]}));
         item.assignment.state = "assigned";
       }
       await page.route(`${api}/tasks/${task.id}`, route => route.fulfill({ json: detail }));
@@ -551,29 +565,46 @@ test("from Today the task side names the worker, the recorded reason and the cur
         await facts.getByRole("link", { name: "看每一次交付和验收" }).click();
         await page.waitForURL(url => url.searchParams.get("tab") === "delivery");
       }
-      if (key === "running" || key === "confirm" || key === "todo-confirm") {
-        await who.getByRole("link", { name: key === "running" ? "接手记录" : "确认接手", exact: true }).click();
+      if (key === "running") {
+        await who.getByRole("link", { name: "接手记录", exact: true }).click();
+        await page.waitForURL(url => url.searchParams.get("section") === "assignment-record");
+        const record = page.locator("[data-task-assignment-record]");
+        await record.getByText("正在做", { exact: true }).waitFor();
+        await record.getByText("开始运行", { exact: true }).waitFor();
+        assert.match(await record.innerText(), /12-11 08:01[\s\S]*本人确认/);
+        assert.doesNotMatch(await record.innerText(), /待确认|Runtime dispatch|队伍事件/);
+        assert.equal(await page.locator("[data-task-more]").evaluate(node => node.open), false);
+        assert.equal(await record.locator("[data-assignment-diagnostics]").evaluate(node => node.open), false);
+        await page.waitForFunction(() => {
+          const record = document.querySelector("[data-task-assignment-record]");
+          const heading = record?.querySelector("summary")?.getBoundingClientRect();
+          return heading && heading.top >= 0 && heading.bottom <= innerHeight && document.activeElement === record && !document.querySelector('[role="dialog"][aria-modal="true"]');
+        }).catch(async error => {
+          const landing = await record.evaluate(node => ({
+            top: node.getBoundingClientRect().top,
+            viewport: innerHeight,
+            focused: document.activeElement === node,
+            drawer: !!document.querySelector('[role="dialog"][aria-modal="true"]'),
+          }));
+          throw new Error(`${width}px record landing: ${JSON.stringify(landing)}`, { cause: error });
+        });
+      }
+
+      if (key === "confirm" || key === "todo-confirm") {
+        await who.getByRole("link", { name: "确认接手", exact: true }).click();
         await page.waitForURL(url => url.searchParams.get("tab") === "runtime");
         if (width === 390 && await page.getByRole("dialog").isVisible()) await page.keyboard.press("Escape");
         const record = page.locator("[data-assignment]");
-        await record.waitFor();
-        if (key === "running") {
-          await record.getByText("正在做", { exact: true }).waitFor({ timeout: 6000 }).catch(async error => {
-            throw new Error(`The running task at ${width}px reads: ${await record.innerText()}`, { cause: error });
-          });
-          assert.doesNotMatch(await page.locator("body").innerText(), /待确认接手|还没确认接手|等它确认接手/);
-          assert.doesNotMatch(await record.innerText(), /本人确认接手|记录负责人观察到接手/);
-          await record.locator("summary").filter({ hasText: "分派记录（4）" }).click();
-          assert.deepEqual(await record.locator("ol > li").allInnerTexts().then(rows => rows.map((row: string) => row.split(" · ").slice(0, 2).join(" · "))),
-            ["第 4 版 · 已分派", "第 3 版 · 已分派", "第 2 版 · 已接手", "第 1 版 · 已分派"]);
+        await record.getByText("已分派，待确认接手", { exact: true }).waitFor();
+        if (key === "todo-confirm") {
+          await record.getByText("本人确认接手", { exact: true }).click();
+          await record.getByLabel("实际接手的证据").waitFor();
+          await page.locator("[data-task-assignment-record] summary").first().click();
+          const reader = page.locator("[data-task-assignment-record]");
+          await reader.getByRole("link", { name: "确认接手", exact: true }).waitFor();
+          assert.match(await reader.locator("[data-assignment-now]").innerText(), /等它确认接手/);
         } else {
-          await record.getByText("已分派，待确认接手", { exact: true }).waitFor();
-          if (key === "todo-confirm") {
-            await record.getByText("本人确认接手", { exact: true }).click();
-            await record.getByLabel("实际接手的证据").waitFor();
-          } else {
-            await record.getByText("记录负责人观察到接手", { exact: true }).waitFor();
-          }
+          await record.getByText("记录负责人观察到接手", { exact: true }).waitFor();
         }
       }
     }
@@ -601,13 +632,15 @@ test("the stopped task keeps its acceptance, states the closure decision and ope
   const completion = { boundary: "merged", met: true, pullRequest: 622, reason: "合并已确认" };
   const original = assignmentOf(rework);
   const entry = id(991);
-  const requested = { ...original, version: 1, state: "assigned", ack: null, taskRevisionId: id(992),
+  const requested = { ...original, version: 3, state: "assigned", ack: null, taskRevisionId: id(992),
     reason: `Session line: execution confirmation requested (entry ${entry})` };
-  const confirmed = { ...requested, version: 2, state: "accepted", ack: { ...original.ack, at: hello }, updatedAt: hello, reason: "本人确认" };
-  const started = { ...requested, version: 3, taskRevisionId: id(993), updatedAt: "2026-12-07T20:08:05.652Z",
+  const confirmed = { ...requested, version: 4, state: "accepted", ack: { ...original.ack, at: hello }, updatedAt: hello, reason: "本人确认" };
+  const started = { ...requested, version: 5, taskRevisionId: id(993), updatedAt: "2026-12-07T20:08:05.652Z",
     reason: `Session line: assigned on the started revision (entry ${entry})` };
-  const assigned = { ...started, version: 4, taskRevisionId, updatedAt: "2026-12-07T20:08:05.702Z",
+  const assigned = { ...started, version: 6, taskRevisionId, updatedAt: "2026-12-07T20:08:05.702Z",
     reason: "Runtime dispatch reserved with unchanged Task input" };
+  const earlier = { ...requested, version: 1, taskRevisionId: id(989), reason: "最初派出", updatedAt: "2026-12-07T18:00:00.000Z" };
+  const released = { ...earlier, version: 2, state: "released", reason: "暂缓", updatedAt: "2026-12-07T18:01:00.000Z" };
   const item = projection(rework);
   const runId = item.latestRun.runId;
   const events = [
@@ -638,10 +671,13 @@ test("the stopped task keeps its acceptance, states the closure decision and ope
       answered = true;
       await route.fulfill({ json: { status: "applied", operationId: command.operationId, entityId: request.id, version: 2 } });
     });
+    await page.route(`${api}/runtime/runs/${runId}`, route => route.fulfill({ json: {
+      id: runId, projectId, taskId: rework.id, taskRevisionId, sessionId: original.target.sessionId, state: "failed", failureCategory: "quota_exhausted",
+    } }));
     await page.route(`${api}/runtime/runs/${runId}/events`, route => route.fulfill({ json: events }));
     await page.route(`${api}/tasks/${rework.id}/assignment`, route => route.fulfill({ json: assigned }));
     await page.route(`${api}/tasks/${rework.id}/assignment/history?*`, route => route.fulfill({ json: {
-      items: [assigned, started, confirmed, requested], nextCursor: null,
+      items: [assigned, started, confirmed, requested, released, earlier], nextCursor: null,
     } }));
     await page.route(`${api}/work-management/tasks/${rework.id}`, route => route.fulfill({ json: {
       ...item, assignment: { ...item.assignment, state: "assigned", taskRevisionId }, delivery: null, latestRun: { runId, state: "failed" },
@@ -692,6 +728,22 @@ test("the stopped task keeps its acceptance, states the closure decision and ope
     if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();
     await sidebar.locator("[data-who-status]").waitFor();
     assert.equal(await sidebar.locator("[data-task-decision]").count(), 0);
+    await sidebar.getByRole("link", { name: "接手记录", exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get("section") === "assignment-record");
+    const reader = page.locator("[data-task-assignment-record]");
+    await reader.getByText("12-08 04:28 停下。模型服务的额度或余额用完了。", { exact: true }).waitFor();
+    assert.match(await reader.innerText(), /一共 2 次[\s\S]*本人确认/);
+    assert.match(await reader.innerText(), /下一步由.+返工并重新交付/);
+    assert.doesNotMatch(await reader.innerText(), /待确认|Runtime dispatch|task_timing|对账|队伍事件|使用失败/);
+    assert.equal(await reader.locator("[data-assignment-round]:visible").count(), 1);
+    await reader.getByText("更早的 1 次分派", { exact: true }).click();
+    assert.equal(await reader.locator("[data-assignment-round]:visible").count(), 2);
+    const diagnostics = reader.locator("[data-assignment-diagnostics]");
+    assert.equal(await diagnostics.evaluate(node => node.open), false);
+    await diagnostics.locator("summary").click();
+    assert.match(await diagnostics.innerText(), /已为本轮安排运行，任务内容和执行者没有变[\s\S]*Runtime dispatch reserved/);
+    assert.equal(await page.locator("[data-task-more]").evaluate(node => node.open), false);
+
 
     await open(passing);
     await conditions.getByText("PR #622 已合并进主干，可以关闭。", { exact: true }).waitFor();

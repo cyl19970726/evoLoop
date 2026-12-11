@@ -249,6 +249,9 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
     const target = opener.current;
     opener.current = null;
     const shown = (element: HTMLElement | null) => !!element?.isConnected && element.getClientRects().length > 0;
+    // A link can move focus into the reading pane while the drawer closes.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused !== document.body && shown(focused)) return;
     // 展开右栏 is replaced while the drawer is open; its successor takes the focus.
     const expand = document.querySelector<HTMLElement>("[data-panel-expand]");
     (shown(target) ? target : shown(expand) ? expand : document.getElementById("workspace-main"))?.focus({ preventScroll: true });

@@ -14,7 +14,7 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { deliveryTarget } from "../../shared/deliveryPresentation";
 import { queryKeys, useProjectQuery } from "../../shared/query";
 import { timingDuration, timingStageLabel } from "../../shared/taskTiming";
-import type { TaskSection } from "../../shared/taskNavigation";
+import { taskAssignmentRecordHref, type TaskSection } from "../../shared/taskNavigation";
 import { taskStateStatus } from "../../shared/taskStatus";
 import { mayRespondAsHuman } from "@evoloop/contracts";
 import { readerNextText, relayProgress, relayRecipient, relayStageLabel, relayStateLabel, waitingText } from "../../shared/workPresentation";
@@ -86,7 +86,7 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
       <h2 className="text-body font-semibold leading-(--leading-tight) text-foreground">{detail.task.title}</h2>
       <a href={linkForTab("overview")} className="self-start text-label text-primary hover:underline">打开任务</a>
     </header>}
-    <FactsSection title="谁在做"><TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")} /></FactsSection>
+    <FactsSection title="谁在做"><TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")} recordHref={taskAssignmentRecordHref(linkForTab("overview"))} /></FactsSection>
     <FactsSection title="里程碑"><MilestoneFacts projectId={projectId} read={phaseRead} /></FactsSection>
     {given === undefined && <FactsSection title="状态与对账阶段"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>}
     <FactsSection title="文档" className="gap-1"><DocumentFacts projectId={projectId} detail={detail} /></FactsSection>
