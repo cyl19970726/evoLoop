@@ -4,7 +4,7 @@ import { TaskBrief } from "./TaskBrief";
 import { TaskAcceptance, TaskReasons, TaskRelay } from "./TaskIntro";
 import { latestTaskReview } from "./taskPagePresentation";
 import { TaskVisuals } from "./TaskVisuals";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { mayRespondAsHuman, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Plus } from "lucide-react";
@@ -97,6 +97,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const sessionReturn = active ? taskSessionReturn(currentPath(), projectId, id, context.principal.actorId) : null;
   const panel = useContextPanel();
   const setPanelOpen = panel?.setOpen;
+  const panelOpen = panel?.open;
   const assignmentId = `task-assignment-record-${id}`;
   const [assignmentOpen, setAssignmentOpen] = useState(() => assignmentRecordRequested(currentPath(), projectId, id));
   const assignmentLanding = useRef(false);
@@ -113,16 +114,19 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     taskSectionFromHash(currentPath(), projectId, id) ?? "overview");
   // The page ends in one line, 任务正文全文、停止条件和排查信息, with the tabs behind it. A link that names a tab, a revision or a section opens it.
   const [more, setMore] = useState(() => !!selectedRevision || moreRequested(currentPath(), projectId, id));
+  const openAssignmentRecord = useCallback(() => {
+    landingRef.current = null;
+    assignmentLanding.current = true;
+    setAssignmentOpen(true);
+    setAssignmentJump(value => value + 1);
+    setMore(false);
+    setTab("overview");
+  }, []);
   useEffect(() => {
     const onHash = (navigated: boolean) => {
       const path = currentPath();
       if (!selectedRevision && assignmentRecordRequested(path, projectId, id)) {
-        landingRef.current = null;
-        assignmentLanding.current = true;
-        setAssignmentOpen(true);
-        setAssignmentJump(value => value + 1);
-        setMore(false);
-        setTab("overview");
+        openAssignmentRecord();
         return;
       }
       assignmentLanding.current = false;
@@ -140,7 +144,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     const stopNavigate = onNavigate(onHashChange);
     onHash(false);
     return () => stopNavigate();
-  }, [projectId, id, selectedRevision]);
+  }, [projectId, id, selectedRevision, openAssignmentRecord]);
   const [error, setError] = useState("");
   const [readVersion, setReadVersion] = useState(0);
   // A click on “N 项要跟进” under the amber block: open both folds around 当前关注 and bring it into view (as a `section=attention` link does).
@@ -169,7 +173,10 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   }, [id, projectId]);
   useEffect(() => {
     if (!active || !detail || detail.task.id !== id || !assignmentOpen || !assignmentLanding.current) return;
-    if (window.matchMedia("(max-width: 1099px)").matches) setPanelOpen?.(false);
+    if (panelOpen && window.matchMedia("(max-width: 1099px)").matches) {
+      setPanelOpen?.(false);
+      return;
+    }
     const frame = window.requestAnimationFrame(() => {
       const record = document.getElementById(assignmentId);
       if (!record) return;
@@ -178,7 +185,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       record.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [active, detail, id, assignmentOpen, assignmentJump, assignmentId, setPanelOpen]);
+  }, [active, detail, id, assignmentOpen, assignmentJump, assignmentId, panelOpen, setPanelOpen]);
   useEffect(() => {
     if (!detail || detail.task.id !== id || landingRef.current !== tab) return;
     const targetRun = tab === "runtime" ? taskRunFromHash(currentPath(), projectId, id) : null;
@@ -496,6 +503,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     </Tabs>
       </div>
     </details>
-    <ContextPanelContent><TaskFacts context={context} taskId={id} detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} /></ContextPanelContent>
+    <ContextPanelContent><TaskFacts context={context} taskId={id} detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab}
+      reopenAssignmentRecord={openAssignmentRecord} /></ContextPanelContent>
   </div></TaskWriteBlock.Provider>;
 }

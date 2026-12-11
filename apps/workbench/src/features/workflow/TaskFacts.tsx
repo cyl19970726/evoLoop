@@ -26,7 +26,7 @@ import { TaskAgentBlock } from "./TaskAgentBlock";
 import { PeekBoundary, TaskDocumentPeek } from "./TaskDocumentPeek";
 import { observationResultLabel, observationsForDelivery } from "./observationPresentation";
 import { currentDelivery, matchingProjection, matchingTaskDetail } from "./taskExperience";
-import { acceptanceReports, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText } from "./taskSidePresentation";
+import { acceptanceReports, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText, usedDespiteFailedCheck } from "./taskSidePresentation";
 import { taskPhaseTone } from "./taskListPresentation";
 import { phaseFact, type Read, type ReadState } from "./taskFactsPresentation";
 import { taskMethodCaption, taskTimestamp, taskType } from "./taskWorkspacePresentation";
@@ -53,9 +53,9 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /** The right column for one task. `detail` and `leader` are passed when the page already read them. */
-export function TaskFacts({ context, taskId, detail: given, leader: givenLeader, leaderState: givenState, linkForTab, heading = false, outsideFilter = false }: {
+export function TaskFacts({ context, taskId, detail: given, leader: givenLeader, leaderState: givenState, linkForTab, reopenAssignmentRecord, heading = false, outsideFilter = false }: {
   context: MutationContext; taskId: string; detail?: TaskDetail | null; leader?: LeaderWorkTask | null; leaderState?: ReadState;
-  linkForTab(tab: TaskSection): string; heading?: boolean; outsideFilter?: boolean;
+  linkForTab(tab: TaskSection): string; reopenAssignmentRecord?: (() => void) | undefined; heading?: boolean; outsideFilter?: boolean;
 }) {
   const projectId = context.projectId;
   const detailRead = useProjectQuery(projectId, ["task", taskId, "detail"], async () => {
@@ -86,7 +86,8 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
       <h2 className="text-body font-semibold leading-(--leading-tight) text-foreground">{detail.task.title}</h2>
       <a href={linkForTab("overview")} className="self-start text-label text-primary hover:underline">打开任务</a>
     </header>}
-    <FactsSection title="谁在做"><TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")} recordHref={taskAssignmentRecordHref(linkForTab("overview"))} /></FactsSection>
+    <FactsSection title="谁在做"><TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")}
+      recordHref={taskAssignmentRecordHref(linkForTab("overview"))} reopenAssignmentRecord={reopenAssignmentRecord} /></FactsSection>
     <FactsSection title="里程碑"><MilestoneFacts projectId={projectId} read={phaseRead} /></FactsSection>
     {given === undefined && <FactsSection title="状态与对账阶段"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>}
     <FactsSection title="文档" className="gap-1"><DocumentFacts projectId={projectId} detail={detail} /></FactsSection>
@@ -241,7 +242,9 @@ function DeliveryFacts({ projectId, detail, phase, linkForTab }: { projectId: st
   const closed = detail.task.state === "done" || detail.task.state === "cancelled";
   return <div className="flex flex-col gap-2.5">
     <div className="flex flex-col gap-1" data-delivery-rounds="">
-      <p className="text-label text-foreground" data-delivery-current="">{currentRoundText(rounds.current, { closed, rework: phase === "rework" })}</p>
+      <p className="text-label text-foreground" data-delivery-current="">{currentRoundText(rounds.current, {
+        closed, rework: phase === "rework", usedDespiteFailedCheck: usedDespiteFailedCheck(latest, observations),
+      })}</p>
       <p className="text-caption text-muted-foreground" data-delivery-earlier="">{earlierRoundsText(rounds.earlier)}</p>
     </div>
     {latest && target && <div className="flex flex-col gap-2.5">

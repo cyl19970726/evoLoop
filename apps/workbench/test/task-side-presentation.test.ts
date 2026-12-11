@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ConsumerObservation, Delivery } from "@evoloop/contracts";
-import { assignmentRecordMeaning, assignmentRounds, assignmentTime, stoppedReason } from "../src/features/workflow/assignmentRecordPresentation.ts";
+import { assignmentRecordMeaning, assignmentRounds, assignmentTime, runInAssignment, stoppedReason } from "../src/features/workflow/assignmentRecordPresentation.ts";
+import type { RuntimeRecordEvent, RuntimeRunRecord } from "@evoloop/contracts/runtime";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import {
-  acceptanceReports, assignmentAcceptance, clockText, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText, reportDocument, whoReason, whoReasonText, type WhoFacts,
+  acceptanceReports, assignmentAcceptance, clockText, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText, reportDocument, usedDespiteFailedCheck, whoReason, whoReasonText, type WhoFacts,
 } from "../src/features/workflow/taskSidePresentation.ts";
 
 const project = "f7ebb738-2025-4609-b9a7-2b4120627c9f";
@@ -74,6 +75,27 @@ test("same-revision confirmations survive duplicate assignments, but do not cros
   assert.equal(assignmentAcceptance({ ...reserved, reason: "重新派给它" }, [started, confirmed, requested]), null);
 });
 
+test("assignment runs follow the same Session between confirmation and the next dispatch", () => {
+  const row = {
+    projectId: project, taskId: "t", version: 1, taskRevisionId: "accepted-revision",
+    target: { kind: "owned", sessionId: "agent" }, recipientActorId: "executor",
+    state: "assigned", ack: null, actorId: "leader", reason: "派出", updatedAt: at(2, 50),
+  } satisfies TaskSessionAssignment;
+  const receipt = { ...row, version: 2, state: "accepted", updatedAt: at(2, 52) } satisfies TaskSessionAssignment;
+  const next = { ...row, version: 3, updatedAt: at(3, 30) };
+  const before = { rows: [row, receipt], dispatch: row, receipt }, after = { rows: [next], dispatch: next };
+  const run = { projectId: project, taskId: "t", id: "r", taskRevisionId: "new-revision", sessionId: "agent",
+    nativeTurnId: "turn", createdAt: at(2, 52), updatedAt: at(3, 9) } as RuntimeRunRecord;
+  const start = { projectId: project, runId: run.id, sessionId: run.sessionId, nativeTurnId: "turn", kind: "run.bound", createdAt: at(2, 53) } as RuntimeRecordEvent;
+  const end = { ...start, kind: "run.status", detail: "completed", createdAt: run.updatedAt } satisfies RuntimeRecordEvent;
+  assert.deepEqual(runInAssignment(before, after, run, [start, end]), { run, start, end });
+  assert.equal(runInAssignment(before, after, run, [{ ...start, createdAt: at(2, 51) }]), null);
+  assert.equal(runInAssignment(before, after, run, [{ ...start, createdAt: next.updatedAt }]), null);
+  assert.equal(runInAssignment(before, after, { ...run, sessionId: "other" }, [start]), null);
+  assert.equal(runInAssignment(before, after, run, [{ ...start, nativeTurnId: "other" }]), null);
+  assert.equal(runInAssignment({ rows: [row], dispatch: row }, after, run, [start]), null);
+});
+
 const delivery = (id: string, hour: number): Delivery => ({ id, createdAt: at(hour), technicalResult: "passed" }) as Delivery;
 const answer = (deliveryId: string, result: ConsumerObservation["result"], hour: number, evidence = ""): ConsumerObservation =>
   ({ id: `o-${deliveryId}`, deliveryId, result, createdAt: at(hour, 30), evidence }) as ConsumerObservation;
@@ -86,6 +108,11 @@ test("交付 says whether this round delivered, how many times before, and each 
   assert.equal(earlierRoundsText(none.earlier), "之前交过三次：第一次没通过，第二次通过，第三次没通过。");
   const waiting = deliveryRounds(deliveries, answers.slice(0, 2), "c");
   assert.equal(currentRoundText(waiting.current, { closed: false, rework: false }, now), "这一轮已交付（第三次，04:00），还在等验收。");
+  const failedCheck = { ...delivery("b", 3), technicalResult: "failed" as const };
+  const used = usedDespiteFailedCheck(failedCheck, answers);
+  assert.equal(used, true);
+  assert.match(currentRoundText(deliveryRounds([failedCheck], answers, "b").current,
+    { closed: false, rework: true, usedDespiteFailedCheck: used }, now), /成果已使用，交付检查没通过。$/);
   assert.equal(earlierRoundsText(deliveryRounds(deliveries, [answers[0]!, answer("b", "failed", 3)], "c").earlier), "之前交过两次，验收都没通过。");
   assert.equal(earlierRoundsText([]), "以前没有交过。");
   assert.equal(currentRoundText(null, { closed: false, rework: false }), "这一轮还没有交付。");

@@ -505,9 +505,12 @@ test("from Today the task side names the worker, the recorded reason and the cur
         assignment = { ...started, version: 4, taskRevisionId: detail.revision.id, updatedAt: "2026-12-11T00:01:31.453Z",
           reason: "Runtime dispatch reserved with unchanged Task input" };
         history = [assignment, started, confirmed, requested];
-        await page.route(`${api}/runtime/runs/${run.runId}`, route => route.fulfill({json:{
+        const runRecord = {
           id: run.runId, projectId, taskId: task.id, taskRevisionId: detail.revision.id, sessionId: assignment.target.sessionId, state: "running",
-        }}));
+          version: 2, nativeTurnId: id(993), createdAt: assignment.updatedAt, updatedAt: "2026-12-11T00:01:33.945Z",
+        };
+        await page.route(`${api}/runtime/runs?taskId=${task.id}`, route => route.fulfill({ json: [runRecord] }));
+        await page.route(`${api}/runtime/runs/${run.runId}`, route => route.fulfill({ json: runRecord }));
         await page.route(`${api}/runtime/runs/${run.runId}/events`, route => route.fulfill({json:[{
           projectId, runId: run.runId, sessionId: assignment.target.sessionId, nativeTurnId: id(993), kind: "run.bound",
           createdAt: "2026-12-11T00:01:33.945Z",
@@ -588,6 +591,15 @@ test("from Today the task side names the worker, the recorded reason and the cur
           }));
           throw new Error(`${width}px record landing: ${JSON.stringify(landing)}`, { cause: error });
         });
+        if (width === 390) {
+          const recordAddress = page.url();
+          await page.getByRole("button", { name: "任务信息", exact: true }).click();
+          await who.getByRole("link", { name: "接手记录", exact: true }).click();
+          await page.getByRole("dialog").waitFor({ state: "hidden" });
+          await page.waitForFunction(() => document.activeElement?.hasAttribute("data-task-assignment-record"));
+          assert.equal(page.url(), recordAddress);
+          assert.equal(await record.evaluate(node => node.open), true);
+        }
       }
 
       if (key === "confirm" || key === "todo-confirm") {
@@ -632,21 +644,32 @@ test("the stopped task keeps its acceptance, states the closure decision and ope
   const completion = { boundary: "merged", met: true, pullRequest: 622, reason: "合并已确认" };
   const original = assignmentOf(rework);
   const entry = id(991);
-  const requested = { ...original, version: 3, state: "assigned", ack: null, taskRevisionId: id(992),
+  const requested = { ...original, version: 5, state: "assigned", ack: null, taskRevisionId: id(992),
     reason: `Session line: execution confirmation requested (entry ${entry})` };
-  const confirmed = { ...requested, version: 4, state: "accepted", ack: { ...original.ack, at: hello }, updatedAt: hello, reason: "本人确认" };
-  const started = { ...requested, version: 5, taskRevisionId: id(993), updatedAt: "2026-12-07T20:08:05.652Z",
+  const confirmed = { ...requested, version: 6, state: "accepted", ack: { ...original.ack, at: hello }, updatedAt: hello, reason: "本人确认" };
+  const started = { ...requested, version: 7, taskRevisionId: id(993), updatedAt: "2026-12-07T20:08:05.652Z",
     reason: `Session line: assigned on the started revision (entry ${entry})` };
-  const assigned = { ...started, version: 6, taskRevisionId, updatedAt: "2026-12-07T20:08:05.702Z",
+  const assigned = { ...started, version: 8, taskRevisionId, updatedAt: "2026-12-07T20:08:05.702Z",
     reason: "Runtime dispatch reserved with unchanged Task input" };
-  const earlier = { ...requested, version: 1, taskRevisionId: id(989), reason: "最初派出", updatedAt: "2026-12-07T18:00:00.000Z" };
-  const released = { ...earlier, version: 2, state: "released", reason: "暂缓", updatedAt: "2026-12-07T18:01:00.000Z" };
+  const earlier = { ...requested, version: 3, taskRevisionId: id(989), reason: "重新派出", updatedAt: "2026-12-07T20:04:13.000Z" };
+  const released = { ...earlier, version: 4, state: "released", reason: "Returned by the Session: 已说明缘由", updatedAt: "2026-12-07T20:04:58.000Z" };
+  const first = { ...earlier, version: 1, reason: "最初派出", updatedAt: "2026-12-07T18:52:01.000Z" };
+  const firstAcceptedAt = "2026-12-07T18:52:43.000Z";
+  const firstAccepted = { ...first, version: 2, state: "accepted", ack: { ...original.ack, at: firstAcceptedAt }, updatedAt: firstAcceptedAt };
   const item = projection(rework);
   const runId = item.latestRun.runId;
   const events = [
     { kind: "run.bound", createdAt: bound, detail: "bound" },
     { kind: "run.status", createdAt: stopped, detail: "failed; completedAtUtc=2026-12-07T20:27:24.000Z" },
   ].map((event, index) => ({ ...event, projectId, runId, id: id(995 + index), sessionId: original.target.sessionId, nativeTurnId: id(997) }));
+  const runRecord = { id: runId, projectId, taskId: rework.id, taskRevisionId, sessionId: original.target.sessionId,
+    state: "failed", failureCategory: "quota_exhausted", version: 3, nativeTurnId: id(997), createdAt: assigned.updatedAt, updatedAt: stopped };
+  const firstRun = { ...runRecord, id: id(988), taskRevisionId: id(987), nativeTurnId: id(986),
+    state: "completed", failureCategory: null, createdAt: "2026-12-07T18:52:49.000Z", updatedAt: "2026-12-07T19:09:39.000Z" };
+  const firstEvents = [
+    { ...events[0], runId: firstRun.id, nativeTurnId: firstRun.nativeTurnId, createdAt: "2026-12-07T18:52:51.000Z" },
+    { ...events[1], runId: firstRun.id, nativeTurnId: firstRun.nativeTurnId, createdAt: firstRun.updatedAt, detail: "completed" },
+  ];
   const request = { kind: "decision_request", id: id(998), title: "怎样收尾？", detail: "本轮对照图已经封存。", proposedBy: "leader",
     at: bound, taskId: rework.id, options: [], version: 1 };
   for (const width of [1440, 390]) {
@@ -671,13 +694,15 @@ test("the stopped task keeps its acceptance, states the closure decision and ope
       answered = true;
       await route.fulfill({ json: { status: "applied", operationId: command.operationId, entityId: request.id, version: 2 } });
     });
-    await page.route(`${api}/runtime/runs/${runId}`, route => route.fulfill({ json: {
-      id: runId, projectId, taskId: rework.id, taskRevisionId, sessionId: original.target.sessionId, state: "failed", failureCategory: "quota_exhausted",
-    } }));
+    await page.route(`${api}/runtime/runs/${runId}`, route => route.fulfill({ json: runRecord }));
+    await page.route(`${api}/runtime/runs?taskId=${rework.id}`, route => route.fulfill({ json: [firstRun, runRecord] }));
+    await page.route(`${api}/runtime/runs/${firstRun.id}/events`, route => width === 390
+      ? route.fulfill({ status: 503, json: { message: "运行事件暂时读不到" } })
+      : route.fulfill({ json: firstEvents }));
     await page.route(`${api}/runtime/runs/${runId}/events`, route => route.fulfill({ json: events }));
     await page.route(`${api}/tasks/${rework.id}/assignment`, route => route.fulfill({ json: assigned }));
     await page.route(`${api}/tasks/${rework.id}/assignment/history?*`, route => route.fulfill({ json: {
-      items: [assigned, started, confirmed, requested, released, earlier], nextCursor: null,
+      items: [assigned, started, confirmed, requested, released, earlier, firstAccepted, first], nextCursor: null,
     } }));
     await page.route(`${api}/work-management/tasks/${rework.id}`, route => route.fulfill({ json: {
       ...item, assignment: { ...item.assignment, state: "assigned", taskRevisionId }, delivery: null, latestRun: { runId, state: "failed" },
@@ -732,12 +757,21 @@ test("the stopped task keeps its acceptance, states the closure decision and ope
     await page.waitForURL(url => url.searchParams.get("section") === "assignment-record");
     const reader = page.locator("[data-task-assignment-record]");
     await reader.getByText("12-08 04:28 停下。模型服务的额度或余额用完了。", { exact: true }).waitFor();
-    assert.match(await reader.innerText(), /一共 2 次[\s\S]*本人确认/);
+    assert.match(await reader.innerText(), /一共 3 次[\s\S]*本人确认/);
     assert.match(await reader.innerText(), /下一步由.+返工并重新交付/);
+    assert.doesNotMatch(await reader.innerText(), /下一步由职责 · /);
     assert.doesNotMatch(await reader.innerText(), /待确认|Runtime dispatch|task_timing|对账|队伍事件|使用失败/);
     assert.equal(await reader.locator("[data-assignment-round]:visible").count(), 1);
-    await reader.getByText("更早的 1 次分派", { exact: true }).click();
-    assert.equal(await reader.locator("[data-assignment-round]:visible").count(), 2);
+    const oldEventRead = page.waitForResponse(response => response.url().endsWith(`/runtime/runs/${firstRun.id}/events`));
+    await reader.getByText("更早的 2 次分派", { exact: true }).click();
+    assert.equal((await oldEventRead).status(), width === 390 ? 503 : 200);
+    const older = reader.locator("[data-assignment-earlier] [data-assignment-round]");
+    assert.equal(await older.count(), 2);
+    assert.doesNotMatch(await older.first().innerText(), /开工/);
+    if (width === 390) {
+      await older.last().getByText("开工记录暂时没读到", { exact: true }).waitFor();
+      assert.doesNotMatch(await older.last().innerText(), /没有开工记录/);
+    } else await older.last().getByText("12-08 03:09", { exact: true }).waitFor();
     const diagnostics = reader.locator("[data-assignment-diagnostics]");
     assert.equal(await diagnostics.evaluate(node => node.open), false);
     await diagnostics.locator("summary").click();
