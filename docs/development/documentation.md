@@ -108,7 +108,7 @@ git diff --check
 
 触发：架构机制、包职责、端口、跨模块关系或阅读交互变化。先明确读者在该段遇到什么困难、图要呈现什么关系、看完应能解释或判断什么；先核现有图是否已经回答，再决定复用、合并或补图。图紧接提出问题的正文，直接提供简约预览，需要下钻时再打开交互。不能以节点齐全、工具检查通过代替读者理解。
 
-总览第 2 节的结构图解释责任、进程内装配与外部权威；第 3 节的工作回路解释连续行动；第 4 节辨认正文权威；第 5 节分别解释 unknown 恢复与依据改版。完整模块索引放在包架构，供实现定位。专题中的来源链、ER、事务、源码依赖与接口时序保留各自的细化问题，不再重复一张概念回路。图用白底、细线和少量强调色，详细说明和来源按需展开。
+架构总览的六张图由 Archify 图源生成（2026-12-11 起）：第 2 节的[系统组成](../assets/arch-system.architecture.json)和[调度流转](../assets/arch-scheduling.workflow.json)，第 3 节的[一轮工作](../assets/arch-work-loop.workflow.json)，第 4 节的[权威边界](../assets/arch-authority.architecture.json)，第 5 节的[未知结果恢复](../assets/arch-unknown-recovery.workflow.json)和[改版影响](../assets/arch-revision-impact.workflow.json)。下面两段说的结构规范、模块模型和 `npm run architecture:build` 是此前的一套生成图，总览不再嵌用，包架构页仍链接它生成的模块索引。专题中的来源链、ER、事务、源码依赖与接口时序保留各自的细化问题，不再重复一张概念回路。
 
 [结构规范](../assets/evoloop-system-structure.architecture.json)由 Archify 3.2.0 authoring/finalize 验证拓扑、边界与固定来源，原生 HTML 和回执仅在本地忽略目录保留。`scripts/architecture-map/structure.js` 基于同一规范生成简约结构预览和节点下钻；这是项目阅读层，独立检查其布局、标签与交互，不以原生回执代替。旧的四部分、模块树、回路原生 HTML 入口合并到同一阅读页，兼容文件仅转向对应视图。
 
