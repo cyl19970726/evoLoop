@@ -12,10 +12,10 @@ import { Icon, type IconName } from "./icon";
  */
 
 /** Where an agent stands right now, shown as a dot at the avatar's lower right. */
-export type AgentPresence = "running" | "waiting" | "idle";
+export type AgentPresence = "running" | "waiting" | "idle" | "stopped";
 // The dot's own colours: the state colours in the dark palette, a darker step of each in the light one, so a dot is not its avatar's colour.
-const presenceColors: Record<AgentPresence, string> = { running: "var(--presence-running)", waiting: "var(--presence-waiting)", idle: "var(--presence-idle)" };
-const presenceNames: Record<AgentPresence, string> = { running: "运行中", waiting: "等你", idle: "空闲" };
+const presenceColors: Record<AgentPresence, string> = { running: "var(--presence-running)", waiting: "var(--presence-waiting)", idle: "var(--presence-idle)", stopped: "var(--presence-stopped)" };
+const presenceNames: Record<AgentPresence, string> = { running: "运行中", waiting: "等你", idle: "空闲", stopped: "停住了" };
 
 /** System-layer agents sit on a rounded square, business-layer agents on a circle. */
 export type AvatarShape = "circle" | "square";
@@ -37,7 +37,7 @@ export interface AgentAvatarProps {
   tone?: RoleTone | "ink" | undefined;
   /** `square` for a system-layer agent, `circle` (the default) for a business-layer one. */
   shape?: AvatarShape | undefined;
-  /** A dot at the lower right: 运行中 (blue), 等你 (amber) or 空闲 (grey). It is read out with the name, or on its own when there is no label. */
+  /** A dot at the lower right: 运行中 (blue), 等你 (amber), 空闲 (grey) or 停住了 (red). It is read out with the name, or on its own when there is no label. */
   presence?: AgentPresence | undefined;
   /** The words for the dot when 运行中, 等你 or 空闲 do not fit. */
   presenceLabel?: string | undefined;

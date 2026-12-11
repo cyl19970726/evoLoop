@@ -152,6 +152,7 @@
   --presence-running: #173782;
   --presence-waiting: #5a3c00;
   --presence-idle: #3f4550;
+  --presence-stopped: #7a1028;
   --tone-lean: #000000; /* chip text is its tone leaned towards this, so it reads on the tone's own tint */
 
   /* Type */
@@ -310,6 +311,7 @@
   --presence-running: var(--running);
   --presence-waiting: var(--warning);
   --presence-idle: var(--idle);
+  --presence-stopped: var(--danger);
   --figure-rest: #606b82;
   --avatar-ink: #eceff4;
   --tone-lean: #ffffff;

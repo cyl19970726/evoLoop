@@ -28,31 +28,27 @@ export const todayNavigation: readonly NavItem[] = [
   { section: "journey", label: "目标与里程碑", icon: "flag" },
 ];
 
-/** 工作: 任务, 文档, 日程; 知识空间 joins after 文档 once the project has a knowledge backend. */
+/** 工作: 任务, 文档, 团队, 日程 (the canvas board ShellTeam); 知识空间 joins after 文档 once the project has a knowledge backend. */
 export const workNavigation: readonly NavItem[] = [
   { section: "work", label: "任务", icon: "work" },
   { section: "documents", label: "文档", icon: "document" },
   { section: "knowledge", label: "知识空间", icon: "library", optional: true },
+  { section: "team", label: "团队", icon: "team" },
   { section: "schedules", label: "日程", icon: "calendar" },
 ];
 
 /**
- * 团队: 统筹安排, 职责, 复盘 (step 6 of the implementation order). 分工讨论 is part of 复盘 now: it takes no entry of its own, its page (`/discussions`) is
- * opened from 复盘 and highlights 复盘. The agent directory is the object list under 统筹安排.
+ * 团队 is one page (`/team`) since the team-page drawing of 2026-12-11: 统筹安排, 职责 and 复盘 are no entries of their own. A duty's trial page
+ * (`/roles?role=`), an agent's conversation and 分工讨论 are opened from it and highlight it; 复盘 is a kind of document, under 文档.
  */
-export const teamNavigation: readonly NavItem[] = [
-  { section: "arrangement", label: "统筹安排", icon: "grid" },
-  { section: "roles", label: "职责", icon: "id-card" },
-  { section: "reviews", label: "复盘", icon: "history" },
-];
+export const teamNavigation: readonly NavItem[] = [workNavigation.find(item => item.section === "team")!];
 
 export const spaceNavigation: Record<Space, readonly NavItem[]> = { today: todayNavigation, work: workNavigation, team: teamNavigation };
 
-/** The sidebar's groups in order: every space's entries are listed at once. 今天's group has no heading (its first entry says it). */
+/** The sidebar's groups in order: six entries in two groups, a hairline between them and no heading (ShellTeam). */
 export const navigationGroups: readonly { space: Space; heading: string | null; items: readonly NavItem[] }[] = [
   { space: "today", heading: null, items: todayNavigation },
-  { space: "work", heading: spaceLabels.work, items: workNavigation },
-  { space: "team", heading: spaceLabels.team, items: teamNavigation },
+  { space: "work", heading: null, items: workNavigation },
 ];
 
 /** The pages the account (设置) menu opens, in its order. What the platform maintains takes no place in a space. */
@@ -70,25 +66,25 @@ export function listedEntries(items: readonly NavItem[], present: ReadonlySet<Se
 
 /** The page each section shows in the header and the browser title. */
 export const sectionLabels: Record<Section, string> = {
-  overview: "今天", work: "任务", "create-task": "新建任务", inbox: "今天", task: "任务", documents: "文档",
+  overview: "今天", work: "任务", team: "团队", "create-task": "新建任务", inbox: "今天", task: "任务", documents: "文档",
   document: "文档", knowledge: "知识空间", sessions: "智能体", journey: "目标与里程碑", discussions: "分工讨论", reviews: "组织复盘",
   collaboration: "协作回执", runtime: "运行与接入", arrangement: "统筹安排", schedules: "日程", roles: "职责", repository: "仓库规范",
   operations: "结果未知的操作", evaluations: "评价与后果", settings: "项目设置", connectors: "微信连接", go: "跳到", "not-found": "找不到页面",
 };
 
-/** `/sessions` with no agent selected shows 统筹安排, the same page as `/arrangement`. */
+/** `/sessions` with no agent selected, and `/arrangement`, open 团队 (shared/routes.ts redirects them before a page opens). */
 const isArrangement = (route: Pick<Route, "section" | "session">) => route.section === "arrangement" || route.section === "sessions" && !route.session;
 /** `/runtime?session=owned:…` is an old conversation link (redirected to /sessions); `?session={uuid}` is 运行与接入. */
 const isOldConversation = (route: Pick<Route, "section" | "session">) => route.section === "runtime" && !!route.session?.includes(":");
 
 /** What the narrow top bar and the browser title call the page. */
 export function pageLabel(route: Pick<Route, "section" | "session">): string {
-  return isArrangement(route) ? sectionLabels.arrangement : isOldConversation(route) ? sectionLabels.sessions : sectionLabels[route.section];
+  return isArrangement(route) ? sectionLabels.team : isOldConversation(route) ? sectionLabels.sessions : sectionLabels[route.section];
 }
 
 const todaySections: readonly Section[] = ["overview", "journey", "inbox", "operations"];
 const workSections: readonly Section[] = ["work", "task", "create-task", "evaluations", "documents", "document", "knowledge", "schedules"];
-const teamSections: readonly Section[] = ["sessions", "arrangement", "roles", "reviews", "discussions"];
+const teamSections: readonly Section[] = ["team", "sessions", "arrangement", "roles", "reviews", "discussions"];
 
 /**
  * The space a page belongs to. Null for the pages of the account menu (项目设置, 运行与接入, 微信连接, 协作回执, and 仓库规范,
@@ -104,28 +100,29 @@ export function spaceOf(route: Route): Space | null {
 
 /**
  * The navigation entry a page highlights: a task (and an evaluation opened from one) highlights 任务, a document 文档,
- * 统筹安排 both of its addresses; 结果未知的操作 highlights 今天, from whose row it is opened; 目标与里程碑 highlights its own entry;
- * 分工讨论 highlights 复盘, which it is part of. An agent's conversation highlights the agent's own row in the directory, so no entry.
+ * 团队 its old addresses and a duty's page; 复盘's old address highlights 文档; 结果未知的操作 highlights 今天, from whose row it is opened; 目标与里程碑 highlights its own entry;
+ * 分工讨论 highlights 团队. An agent's conversation highlights the agent's own row in the directory, so no entry.
  */
 export function entryOf(route: Pick<Route, "section" | "session">): Section | null {
   const { section } = route;
   if (section === "operations" || section === "inbox") return "overview";
-  if (section === "discussions") return "reviews";
+  if (section === "discussions" || section === "roles" || section === "arrangement") return "team";
+  if (section === "reviews") return "documents";
   if (section === "task" || section === "create-task" || section === "evaluations") return "work";
   if (section === "document") return "documents";
   if (isOldConversation(route)) return null;
-  if (section === "sessions") return route.session ? null : "arrangement";
+  if (section === "sessions") return route.session ? null : "team";
   return section;
 }
 
-/** Whether the inner rail lists the agent directory: on 统筹安排 and on an agent's conversation. The other team pages list their own objects. */
+/** Whether the inner rail lists the agent directory: on an agent's conversation. 团队 lists its people by duty (TeamRail). */
 export function listsAgents(route: Pick<Route, "section" | "session">): boolean {
-  return route.section === "sessions" || route.section === "arrangement" || isOldConversation(route);
+  return route.section === "sessions" && !!route.session || isOldConversation(route);
 }
 
 /** The address a space opens by default: the project lands on 今天; 工作 opens 任务, 团队 统筹安排. */
 export function spaceHome(projectId: string, space: Space): string {
-  return href(projectId, space === "today" ? "overview" : space === "team" ? "arrangement" : "work");
+  return href(projectId, space === "today" ? "overview" : space === "team" ? "team" : "work");
 }
 
 type Store = Pick<Storage, "getItem" | "setItem">;
@@ -157,8 +154,8 @@ export function spaceHref(store: Store | null, actorId: string, projectId: strin
   return spaceHome(projectId, space);
 }
 
-// The entries whose page is a list the reader shapes (a filter, a search, a selected row). 今天, 目标与里程碑 and 统筹安排 always open as themselves.
-const listEntries: readonly Section[] = ["work", "documents", "knowledge", "schedules", "roles", "reviews"];
+// The entries whose page is a list the reader shapes (a filter, a search, a selected row). 今天, 目标与里程碑 and 团队 always open as themselves.
+const listEntries: readonly Section[] = ["work", "documents", "knowledge", "schedules"];
 const entryKey = (actorId: string, projectId: string, entry: Section) => `evoloop:entry:${actorId}:${projectId}:${entry}`;
 
 /**

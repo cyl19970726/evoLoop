@@ -51,4 +51,4 @@ export const stateChipOf = (kind: AgentStatusKind): StateChip => chips[kind];
 
 /** The three groups of 现在的状态: what runs, what waits for the reader, what is free; everything else is counted apart and named, never as free. */
 export type PresenceGroup = "running" | "waiting" | "idle" | "other";
-export const presenceGroupOf = (kind: AgentStatusKind): PresenceGroup => presenceOf(kind) ?? "other";
+export const presenceGroupOf = (kind: AgentStatusKind): PresenceGroup => { const mark = presenceOf(kind); return mark && mark !== "stopped" ? mark : "other"; };

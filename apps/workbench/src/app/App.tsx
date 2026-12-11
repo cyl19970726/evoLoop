@@ -53,6 +53,7 @@ const SessionWorkspace = named(() => import("../features/sessions/SessionWorkspa
 const FlowPage = named(() => import("../features/sessions/flow/FlowPage"), "FlowPage");
 const FlowGlance = named(() => import("../features/sessions/flow/FlowGlance"), "FlowGlance");
 const ArrangementPage = named(() => import("../features/sessions/ArrangementPage"), "ArrangementPage");
+const TeamPage = named(() => import("../features/team/TeamPage"), "TeamPage");
 const ArrangementOperations = named(() => import("../features/team/ArrangementOperations"), "ArrangementOperations");
 // The execution queue (features/workflow) shown in an agent's right column; passed in so the two features do not import each other.
 const ResidentQueuePanel = named(() => import("../features/workflow"), "ResidentQueuePanel");
@@ -411,6 +412,7 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
       ? <SessionWorkspace context={context} refresh={refresh} sessionKey={r.session} active={active} queue={queue => <ResidentQueuePanel context={context} titled={false} {...queue} />} />
       : arrangementPage();
     if (r.section === "arrangement") return arrangementPage();
+    if (r.section === "team") return <TeamPage context={context} refresh={refresh} />;
     if (r.section === "schedules") return <SchedulingPanel context={context} refresh={refresh} />;
     if (r.section === "overview") return <ProjectSummary context={context} receipts={operations.map(item => item.receipt)} refresh={refresh} active={active}
       flowGlance={<Suspense fallback={null}><FlowGlance token={token} projectId={projectId} active={active} /></Suspense>} />;

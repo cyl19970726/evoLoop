@@ -459,7 +459,7 @@ function ProgressSample() {
   </>;
 }
 
-const presenceWords: Record<AgentPresence, string> = { running: "运行中", waiting: "等你", idle: "空闲" };
+const presenceWords: Record<AgentPresence, string> = { running: "运行中", waiting: "等你", idle: "空闲", stopped: "停住了" };
 // The duties the drawing shows, each with the figure dutyGlyph reads from its title; two duties of one kind share the figure and differ in colour.
 const businessAgents: { id: string; name: string; presence: AgentPresence }[] = [
   { id: "agent-dev-1", name: "功能开发", presence: "running" }, { id: "agent-dev-2", name: "功能开发（Codex）", presence: "idle" },
