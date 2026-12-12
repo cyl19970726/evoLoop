@@ -7,6 +7,7 @@ import { plainNames } from "../../shared/actorNames";
 import { nameOnly } from "../../shared/workPresentation";
 import { ResponsibleName, useRoleName } from "../../shared/ui/RecordName";
 import { date } from "../../shared/ui/shared";
+import { personalWork } from "./taskExperience";
 import { SessionLabel, TaskActor } from "./TaskActor";
 
 const link = "text-primary hover:underline";
@@ -23,6 +24,12 @@ function DutyName({ projectId, roleId }: { projectId: string; roleId: string }) 
 }
 
 function CurrentAction({ projectId, leader, reader, me }: { projectId: string; leader: LeaderWorkTask; reader?: TaskReaderState | null | undefined; me: string }) {
+  const reply = leader.personalHandoff;
+  if (reply?.reviewBy) return <>等<TaskActor projectId={projectId} actor={reply.reviewBy} me={me} />{reply.state === "submitted" ? "核对提交的证据" : "核对退回原因并重新安排"}</>;
+  const person = personalWork(leader);
+  if (person?.stale) return <>任务已改版，先退回或撤销原交接</>;
+  if (person && (leader.phase === "awaiting_assignment" || leader.phase === "ready"))
+    return <>等<TaskActor projectId={projectId} actor={person.recipientActorId} me={me} />{person.state === "assigned" ? "确认接手" : "提交证据"}</>;
   if (reader?.kind === "opinion" || reader?.kind === "acceptance") return <>等<TaskActor projectId={projectId} actor={reader.consumer} me={me} fallback="指定使用者" />{reader.kind === "opinion" ? "给意见" : "验收这份成果"}</>;
   if (reader?.kind === "followed") return <>后续任务<a className={link} href={taskSectionHref(projectId, reader.nextTask.id)}>{plainNames(reader.nextTask.title)}</a>，{reader.nextTask.state === "done" ? "回看已完成" : reader.nextTask.state === "cancelled" ? "已取消，等负责方跟进" : <>等<DutyName projectId={projectId} roleId={reader.nextTask.owner} />跟进</>}</>;
   if (waitingForReassignment(leader))

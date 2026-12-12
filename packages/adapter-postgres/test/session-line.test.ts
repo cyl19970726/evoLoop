@@ -963,6 +963,13 @@ test("named dispatch isolates one member, preserves the Task, and lets only the 
   assert.equal(await reject(reply(personal, "submit", 1), person), "VERSION_CONFLICT");
   await apply(reply(personal, "submit", 2), person);
   assert.equal((await workflow.getTask(lead, p, personal)).personalHandoff?.state, "submitted");
+  const responded = await readLeaderWorkTask(pool, p, personal);
+  assert.equal(responded?.personalHandoff?.reviewBy, lead.actorId);
+  assert.equal(responded?.responsible.id, lead.actorId);
+  assert.equal(responded?.timing.current.waitingFor.id, lead.actorId);
+  const reviewBoard = await readWorkBoard(pool, p);
+  assert.ok(!reviewBoard.readyNotQueued.some(t => t.taskId === personal));
+  assert.ok(reviewBoard.awaitingLeader.some(t => t.kind === "personal_handoff" && t.taskId === personal && t.waitingOn?.id === lead.actorId));
   assert.equal((await task(personal)).state, "todo");
   assert.equal((await task(personal)).owner, role);
   assert.deepEqual((await workflow.getHandoffHistory(lead, p, personal, null, 5)).items.map(h => h.state), ["submitted", "accepted", "assigned"]);
@@ -973,6 +980,13 @@ test("named dispatch isolates one member, preserves the Task, and lets only the 
   assert.equal((await workflow.listPersonalHandoffs(person, p, null, 5)).items[0]!.stale, true);
   assert.equal(await reject(reply(stale, "accept", 1), person), "BASELINE_CHANGED");
   await apply(reply(stale, "return", 1), person);
+  assert.equal((await readLeaderWorkTask(pool, p, stale))?.personalHandoff?.reviewBy, undefined);
+  const back = await newTask("Clarify terms");
+  await apply(dispatch(back, "review"));
+  await apply(reply(back, "return", 1), person);
+  assert.equal((await readLeaderWorkTask(pool, p, back))?.personalHandoff?.reviewBy, lead.actorId);
+  await apply(dispatch(back, "review"));
+  assert.ok(!(await readWorkBoard(pool, p)).awaitingLeader.some(t => t.taskId === back));
   const managed = await newTask("Reproduce the agent view");
   const chat = () => ({ type: "session.message.post" as const, projectId: p, messageId: randomUUID(), operationId: randomUUID(),
     target: { kind: "owned" as const, sessionId: session }, content: "ordinary text" });

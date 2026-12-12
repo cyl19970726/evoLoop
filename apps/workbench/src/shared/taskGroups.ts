@@ -22,6 +22,8 @@ export function waitingForReassignment({ phase, assignment, currentRevisionId }:
 
 /** Whose hands today's Task is in, as the reader would group them. */
 export function advanceGroup(item: LeaderWorkTask): AdvanceGroup {
+  if (item.personalHandoff?.reviewBy) return "other";
+  if (item.personalHandoff?.state === "accepted" && item.phase === "ready") return "running";
   if (item.phase === "rework") return "rework";
   if (item.phase === "running" || item.phase === "awaiting_delivery") return "running";
   if (item.phase === "awaiting_acceptance") return "acceptance";

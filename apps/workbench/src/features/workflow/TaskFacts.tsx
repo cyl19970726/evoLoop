@@ -2,6 +2,7 @@
 // 谁在做 (who, and why it is not moving) → its milestone as a span of days → state and reconciliation phase → 文档, each saying what it is →
 // 交付 (this round and the ones before) → 历次修改. The same blocks serve the task page and the table view's
 // selected row. Documents open as tabs beside the center (useContextPanel().openInPanel), never replacing it.
+import { personalStatus, personalWork } from "./taskExperience";
 import { BriefText, TaskActor } from "./TaskActor";
 import { currentStageText, usedWaitResponsibility } from "../../shared/leaderWorkLoad";
 import React from "react";
@@ -79,6 +80,8 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
   // A projection of another task version is being confirmed again; it is never shown as the current one.
   const phaseRead: Read<LeaderWorkTask | null> = leaderState === "ready" && leader && !projection ? { state: "checking", value: null }
     : { state: leaderState, value: leaderState === "ready" ? projection ?? null : null };
+  const person = personalWork(phaseRead.value);
+  const reviewBy = phaseRead.value?.personalHandoff?.reviewBy;
   return <div data-ui="" className="flex flex-col gap-3" data-task-facts={taskId}>
     {outside}
     {heading && <header className="mb-2 flex flex-col gap-1">
@@ -86,8 +89,11 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
       <h2 className="text-body font-semibold leading-(--leading-tight) text-foreground">{detail.task.title}</h2>
       <a href={linkForTab("overview")} className="self-start text-label text-primary hover:underline">打开任务</a>
     </header>}
-    <FactsSection title="谁在做"><TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")}
-      recordHref={taskAssignmentRecordHref(linkForTab("overview"))} reopenAssignmentRecord={reopenAssignmentRecord} /></FactsSection>
+    <FactsSection title="谁在做">{reviewBy ? <p>等<TaskActor projectId={projectId} actor={reviewBy} me={context.principal.actorId} />核对交回的结果</p> : person ? <div data-personal-holder="">
+      <p className="font-semibold"><TaskActor projectId={projectId} actor={person.recipientActorId} me={context.principal.actorId} /></p>
+      <p className="text-label text-text-secondary">{person.stale ? "仅承接了旧版" : personalStatus(person.state)}</p>
+    </div> : detail.personalHandoff && phaseRead.state !== "ready" ? "待核对个人交接" : <TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")}
+      recordHref={taskAssignmentRecordHref(linkForTab("overview"))} reopenAssignmentRecord={reopenAssignmentRecord} />}</FactsSection>
     <FactsSection title="里程碑"><MilestoneFacts projectId={projectId} read={phaseRead} /></FactsSection>
     {given === undefined && <FactsSection title="状态与对账阶段"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>}
     <FactsSection title="文档" className="gap-1"><DocumentFacts projectId={projectId} detail={detail} /></FactsSection>

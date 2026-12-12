@@ -176,8 +176,15 @@ export const formalAcceptanceTask = task(19, "验收两个月的汇总报告", "
   content: "## 核对报告\n\n打开固定报告，核对十月和十一月的总数，再登记验收。",
   acceptance: "核对十月和十一月各自的总数及合计，登记使用观察。",
 });
+export const personalTask = task(20, "核对代理端的申请进度", "todo", "verify", {
+  phase: "ready", personal: true, stage: "s1", elapsedMin: 25, due: 1,
+  content: "代理看不到已提交申请的进展。请用测试身份走一次原路径，记录哪里看不到下一步。",
+  acceptance: "1. 说明代理能否找到当前状态和下一步。\n2. 附上脱敏的复现步骤和测试版本。",
+});
+const personalRecord = t => ({ projectId, taskId: t.id, taskRevisionId: revisionId(t), version: 2, teamVersion: 1,
+  recipientActorId: actorId, assignedBy: "leader", actorId, at: ago(25), note: "已拿到测试样本，正在核对代理端。", state: "accepted" });
 export const findTask = taskId => taskList.find(t => t.id === taskId) ?? Object.values(nowTasks).find(t => t.id === taskId)
-  ?? (taskId === opinionTask.id ? opinionTask : taskId === formalAcceptanceTask.id ? formalAcceptanceTask : null);
+  ?? (taskId === personalTask.id ? personalTask : taskId === opinionTask.id ? opinionTask : taskId === formalAcceptanceTask.id ? formalAcceptanceTask : null);
 /** The schedule occurrence that made a task (null when none), as GET …/tasks/{id}/origin answers. */
 export const originOf = t => t.scheduleOrigin ? { scheduleId: id(1400), scheduleName: "每日验收巡检", scheduleRevisionId: id(1400),
   plannedAtUtc: ago(60 * 2), observedAtUtc: ago(60 * 2) } : null;
@@ -224,6 +231,7 @@ export function projection(t) {
   return {
     kind: "task", taskId: t.id, version: 2, currentRevisionId: revisionId(t), workChangeSequence: 40 + t.n, title: t.title,
     taskKind: t.kind, taskState: t.state, phase: t.phase, nextAction, responsible,
+    ...(t.personal ? { personalHandoff: personalRecord(t), responsible: { kind: "user", id: actorId, label: "指定成员" }, nextAction: "等待指定成员提交证据" } : {}),
     ...(t.formalAcceptance ? { reader: { kind: "acceptance", consumer: actorId } } : {}),
     assignment: agent ? { state: t.ack, targetKind: "owned", targetId: agent.sessionId, recipientActorId: `agent-${t.agent}` } : null,
     latestRun: t.run ? { runId: runId(t), state: t.run } : null,
@@ -250,8 +258,8 @@ const waitingFor = { awaiting_close: "leader", awaiting_acceptance: "consumer", 
 function timingOf(t) {
   const minutes = t.elapsedMin ?? 15 * t.n + 30;
   const started = ago(minutes);
-  const current = { stage: timingStage[t.phase], startedAt: started, endedAt: null, source: { kind: "task", id: t.id },
-    waitingFor: { kind: waitingFor[t.phase], id: null }, elapsedMs: minutes * 60000 };
+  const current = { stage: t.personal ? "awaiting_submission" : timingStage[t.phase], startedAt: started, endedAt: null, source: { kind: "task", id: t.id },
+    waitingFor: t.personal ? { kind: "user", id: actorId } : { kind: waitingFor[t.phase], id: null }, elapsedMs: minutes * 60000 };
   return { createdAt: ago(60 * 24 * (9 - t.n)), publication: { at: null, source: "unknown" }, current,
     rounds: [{ number: 1, startedAt: ago(60 * 24 * (9 - t.n)), endedAt: null, elapsedMs: null, intervals: [current] }],
     latestEffectiveProgress: { kind: "task.revised", sourceId: t.id, at: ago(15 * t.n) }, executionActivity: null, observedAt: ago(1) };
@@ -268,6 +276,7 @@ export function taskDetail(t) {
   const featured = t === tasks.t1 || !!t.basis;
   return {
     task: record,
+    ...(t.personal ? { personalHandoff: personalRecord(t) } : {}),
     revision: { ...record, taskId: t.id, id: revisionId(t), basisSetId: featured ? id(800) : null, actorId: "leader-actor",
       reason: "按本轮需求总图补充完成条件", createdAt: ago(60 * 24) },
     basis: featured ? { projectId, taskId: t.id, taskRevisionId: revisionId(t), id: id(800), sealed: true,
