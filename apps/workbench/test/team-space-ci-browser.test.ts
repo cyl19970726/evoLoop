@@ -58,8 +58,20 @@ test("团队: the sentence, four figures, 出了状况的, people by duty and th
     assert.ok(await flags.count() <= 5, `${width}: at most five rows`);
     for (const row of await flags.all()) {
       assert.match(await row.innerText(), /接下来是.+的事|等你/, `${width}: a row says whose move is next`);
-      assert.ok(await row.locator("a").count() >= 1, `${width}: a row links to its evidence`);
+      // A row about one thing links to it; a row that counts several tasks opens exactly those under it, each with its own link.
+      const opener = row.locator("[data-team-flag-open]");
+      if (await opener.count()) {
+        const named = Number(/\d+/.exec(await opener.innerText())![0]);
+        await opener.click();
+        assert.equal(await opener.getAttribute("aria-expanded"), "true");
+        assert.equal(await row.locator("[data-team-flag-tasks] li").count(), named, `${width}: 看这 N 项 opens N tasks`);
+        assert.equal(await row.locator("[data-team-flag-tasks] li a").count(), named, `${width}: each listed task links to itself`);
+        await opener.click();
+        assert.equal(await row.locator("[data-team-flag-tasks]").count(), 0, `${width}: and closes again`);
+      } else assert.ok(await row.locator("a").count() >= 1, `${width}: a row links to its evidence`);
     }
+    // Every agent is drawn as itself (its own colour and mark), never two agents of one duty alike by default.
+    assert.equal(await main.locator("[data-team-person] [data-avatar=identity]").count(), await main.locator("[data-team-person]").count(), `${width}: one identity avatar per person row`);
 
     // 3. 职责和人: eight people or fewer, so every duty is open and every agent has a row under its duty; a 正在做 row carries the running mark.
     const agentCount = await people.count();

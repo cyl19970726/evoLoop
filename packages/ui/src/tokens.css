@@ -145,6 +145,16 @@
   /* The ground of Leader's avatar. In the dark palette it is the text colour, as drawn; on the light shell that near-white would not show
      the square at all, so here it is a mid slate the figure still reads on. */
   --avatar-ink: #7a8393;
+  /* An agent's own colour (its saved identity: one of eight), as the team drawing gives every agent its own tinted square. Dark enough here to be
+     read as a line figure on its own 15% tint; the dark palette's are the drawing's. */
+  --identity-violet: #5b3fb5;
+  --identity-copper: #9d4b18;
+  --identity-blue: #325ea8;
+  --identity-teal: #2b6488;
+  --identity-magenta: #a32967;
+  --identity-olive: #8a6514;
+  --identity-coral: #a83b32;
+  --identity-plum: #6b4a99;
   /* The state dot at an avatar's corner. The light duty colours and the running blue are about as dark as each other, so a running dot on a blue
      agent or an idle dot on Leader's grey was the avatar's own colour (1.00 and 1.27:1) and only its 2px ring told them apart: in the light
      palette the dot takes a darker step of its own hue (palette.test.ts). The dark palette's dots are the state colours themselves, bright on
@@ -314,6 +324,14 @@
   --presence-stopped: var(--danger);
   --figure-rest: #606b82;
   --avatar-ink: #eceff4;
+  --identity-violet: #a18bff;
+  --identity-copper: #e0915a;
+  --identity-blue: #5aa2ff;
+  --identity-teal: #3fd4c2;
+  --identity-magenta: #e879c6;
+  --identity-olive: #b5c15a;
+  --identity-coral: #ff8a73;
+  --identity-plum: #c9a2f2;
   --tone-lean: #ffffff;
 
   --shadow-panel: 0 0 #0000;

@@ -3,7 +3,7 @@
 // The rules of the page (states, rows, limits, words) live in teamModel.ts.
 import * as React from "react";
 import { useIsFetching } from "@tanstack/react-query";
-import { AgentAvatar, Button, DayBars, ErrorState, Icon, IconButton, LoadingState, Meter, Notice, StackedBar, StatusDot, cn, type AgentPresence, type Tone } from "@evoloop/ui";
+import { AgentAvatar, Button, DayBars, ErrorState, Icon, IconButton, IdentityAvatar, LoadingState, Meter, Notice, StackedBar, StatusDot, cn, type AgentPresence, type Ground, type Tone } from "@evoloop/ui";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { MutationContext } from "../../shared/ActionForm";
@@ -17,14 +17,14 @@ import { queueClient } from "../../shared/queueClient";
 import { decisionRequestHref, href } from "../../shared/routes";
 import { sessionClient } from "../../shared/sessionClient";
 import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
-import { agentLook, buildArrangement, isLeaderSession, readSessionDirectoryPages, sessionHref, usageTodayBySession, useAgentStatusOf, useUsageRead } from "../sessions";
+import { buildArrangement, identityLook, isLeaderSession, readSessionDirectoryPages, sessionHref, usageTodayBySession, useAgentStatusOf, useUsageRead, type IdentityLook } from "../sessions";
 import { inboxKeys, readDecisions } from "../workflow";
 import {
   amountText, clockText, movedText, usedUntil, dayStartsAt, dutiesNamed, dutyChanges, flagRowLimit, flagSummary, flags, groupPeople, openAllUpTo, peopleLine, personStateTone,
-  personStateWord, shortQuestion, spanText, spendWeek, suggestionOf, taskTail, taskWord, taskWordText, taskWordTone, teamDecisions, trialText, yiFigure,
+  personStateWord, shortQuestion, spanText, spendWeek, suggestionOf, taskTail, taskWord, taskWordText, taskWordTone, tasksToAskLater, teamDecisions, trialText, yiFigure,
   type DutyGroup, type Flag, type FlagTarget, type Person, type PersonState,
 } from "./teamModel";
-import { changeDutyLimit, useDutyHistories, useReviewNotes, type ReviewNote } from "./teamReads";
+import { changeDutyLimit, useDutyHistories, useLaterLooks, useReviewNotes, type ReviewNote } from "./teamReads";
 
 const maxTaskPages = 20;
 async function readOpenTasks(projectId: string, signal: AbortSignal) {
@@ -57,12 +57,9 @@ export function TeamPage({ context, refresh }: { context: MutationContext; refre
   const busy = useIsFetching({ queryKey: queryKeys.project(projectId) }) > 0;
   const now = Date.now();
 
-  if (sessions.isError && !sessions.data) return <Frame busy={busy} reread={reread}><ErrorState title="智能体名单这次没有读到" happened={errorText(sessions.error)} next="稍后重试；一直读不到时，看服务是否在运行。" action={<Button onClick={reread}>重试</Button>} /></Frame>;
-  if (!sessions.data) return <Frame busy={busy} reread={reread}><LoadingState label="正在读取团队" lines={4} /></Frame>;
-
-  const agents = sessions.data.items;
+  const agents = sessions.data?.items ?? [];
   const board = buildArrangement(agents, tasks.data?.items ?? [], queues.data ?? [], now, {
-    tasksComplete: !!tasks.data?.complete, queuesRead: !!queues.data, directoryComplete: !sessions.data.page.nextCursor,
+    tasksComplete: !!tasks.data?.complete, queuesRead: !!queues.data, directoryComplete: !!sessions.data && !sessions.data.page.nextCursor,
   });
   const rowOf = new Map(board.rows.map(row => [row.session.key, row]));
   const today = usageTodayBySession(usage.data);
@@ -71,24 +68,34 @@ export function TeamPage({ context, refresh }: { context: MutationContext; refre
     tasksOf: session => { const row = rowOf.get(session.key); return row ? [...row.running, ...row.assigned] : []; },
     unassigned: board.unassigned, nameOf: session => agentDisplayName(session), usedUntil: usage.data ? usedUntil(usage.data) : undefined,
   });
+  // The next look agreed for the tasks the exceptions speak of (nobody holds them, or their one holder has been free for a day): said where they are named.
+  const later = useLaterLooks(projectId, tasks.data ? tasksToAskLater(groups, board.unassigned) : []);
+
+  if (sessions.isError && !sessions.data) return <Frame busy={busy} reread={reread}><ErrorState title="智能体名单这次没有读到" happened={errorText(sessions.error)} next="稍后重试；一直读不到时，看服务是否在运行。" action={<Button onClick={reread}>重试</Button>} /></Frame>;
+  if (!sessions.data) return <Frame busy={busy} reread={reread}><LoadingState label="正在读取团队" lines={4} /></Frame>;
+
+  const laterAt = later.data ?? new Map<string, string>();
   const people = groups.flatMap(group => group.people);
   const asked = teamDecisions(decisions.data?.items ?? []);
   const askedTasks = new Set((decisions.data?.items ?? []).flatMap(item => item.kind === "decision_request" && item.taskId ? [item.taskId] : []));
-  const flagRows = tasks.data ? flags(groups, board.unassigned, [...board.stale.keys()], now, asked.some(item => /试行/u.test(item.title))) : [];
+  const flagRows = tasks.data ? flags(groups, board.unassigned, [...board.stale.keys()], now, asked.some(item => /试行/u.test(item.title)), laterAt) : [];
   const doing = people.filter(person => person.state === "doing").length;
   const idle = people.filter(person => person.state === "idle").length;
   const stopped = people.filter(person => person.state === "stopped").length;
   const holding = people.filter(person => person.tasks.length).length;
   const spend = usage.data ? spendWeek(usage.data, duties.roles, todayKeyOf(usage.data.observedAt, usage.data.timeZone)) : null;
   const dutyCount = groups.filter(group => group.role).length;
-  const look = (person: Person) => agentLook(person.session, duties.toneOf);
-  const ctx: RowContext = { projectId, duties, look, now, askedTasks, tasksRead: !!tasks.data };
+  const notes = reviews.data?.notes ?? null;
+  const leader = people.find(person => isLeaderSession(person.session)) ?? null;
+  const ctx: RowContext = { projectId, duties, now, askedTasks, tasksRead: !!tasks.data, laterAt, usageRead: !!usage.data,
+    leaderKey: leader?.key ?? null, leaderNote: notes?.find(note => note.author === "leader") ?? null, unheldIds: new Set(board.unassigned.map(task => task.taskId)) };
 
   const sentence = [
     !people.length ? "项目里还没有智能体。" : doing || stopped
       ? `${people.length} 个智能体里 ${[doing && `${doing} 个正在做`, idle && `${idle} 个闲着`, stopped && `${stopped} 个停住了`].filter(Boolean).join("，")}${tasks.data ? `，${holding} 个手上有活` : ""}。`
       : `${people.length} 个智能体现在${idle === people.length ? "都闲着" : `${idle} 个闲着`}${tasks.data ? `，${holding} 个手上有活` : ""}。`,
-    decisions.data ? asked.length ? `团队有 ${asked.length} 件事等你定。` : "团队现在没有事等你定。" : "",
+    // What waits is named in the sentence itself, as the drawing does: the first clause of each question, two at most.
+    decisions.data ? asked.length ? `团队有 ${asked.length} 件事等你定：${asked.slice(0, 2).map(item => shortQuestion(item.title)).join("，")}${asked.length > 2 ? " 等" : ""}。` : "团队现在没有事等你定。" : "",
     spend?.today != null ? `今天用了 ${amountText(spend.today)}。` : "",
   ].join("");
 
@@ -108,7 +115,8 @@ export function TeamPage({ context, refresh }: { context: MutationContext; refre
     </div>
     <FlaggedSection ctx={ctx} asked={asked} groups={groups} rows={flagRows} tasksRead={!!tasks.data} tasksError={tasks.isError ? errorText(tasks.error) : null} />
     <PeopleSection ctx={ctx} groups={groups} people={people} tasksRead={!!tasks.data} />
-    <ChangesSection projectId={projectId} histories={histories.data ?? null} failed={histories.isError && !histories.data} reviews={reviews.data?.notes ?? null}
+    <ChangesSection projectId={projectId} histories={histories.data ?? null} failed={histories.isError && !histories.data} reviews={notes}
+      reviewer={groups.find(group => /复盘/u.test(group.name))?.people[0] ?? null} leader={leader}
       nameOfSession={id => { const person = people.find(item => item.key === `owned:${id}`); return person?.name ?? null; }} now={now} />
     <SpendSection spend={spend} failed={usage.isError && !usage.data} timeZone={usage.data?.timeZone ?? null} now={now} groups={groups} duties={duties} />
   </Frame>;
@@ -120,7 +128,25 @@ function todayKeyOf(observedAt: string, timeZone: string): string {
   catch { return dayKeyOf(new Date(observedAt)); }
 }
 
-interface RowContext { projectId: string; duties: Duties; look(person: Person): ReturnType<typeof agentLook>; now: number; askedTasks: ReadonlySet<string>; tasksRead: boolean }
+interface RowContext { projectId: string; duties: Duties; now: number; askedTasks: ReadonlySet<string>; tasksRead: boolean;
+  /** The next look agreed for a task on a later day, by task id (only the tasks the exceptions name are asked). */
+  laterAt: ReadonlyMap<string, string>; usageRead: boolean; leaderKey: string | null; leaderNote: ReviewNote | null;
+  /** The open tasks nobody holds. */
+  unheldIds: ReadonlySet<string> }
+
+/** One agent as itself: its own colour and mark (the team drawing gives every agent its own), with the state dot. */
+function PersonAvatar({ person, size = 28, ground = "card", dot = true, className }: { person: Person; size?: number; ground?: Ground; dot?: boolean; className?: string }) {
+  const look = identityLook(person.session);
+  return <IdentityAvatar color={look.color} mark={look.mark} presence={dot ? presenceOf[person.state] : undefined} ground={ground} size={size} className={className} />;
+}
+/** A duty is drawn as the first agent that carries it; a duty nobody carries keeps the duty's own figure. */
+const dutyIdentity = (group: DutyGroup | undefined): IdentityLook | null => group?.people[0] ? identityLook(group.people[0].session) : null;
+function DutyAvatar({ group, duties, size = 28, ground = "card", className }: { group: DutyGroup; duties: Duties; size?: number; ground?: Ground; className?: string }) {
+  const own = dutyIdentity(group);
+  if (own) return <IdentityAvatar color={own.color} mark={own.mark} ground={ground} size={size} className={className} />;
+  const look = duties.lookOf(group.id);
+  return <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground={ground} size={size} className={className} />;
+}
 
 function Frame({ children, busy, reread, meta, read }: { children: React.ReactNode; busy: boolean; reread(): void; meta?: React.ReactNode; read?: string }) {
   return <div data-ui="" data-team-page="" className="mx-auto flex w-full max-w-[1168px] min-w-0 flex-col gap-6 px-4 py-6 compact:gap-9 compact:px-6 compact:py-10">
@@ -155,25 +181,28 @@ function Heading({ id, text, count, side, warn = false }: { id: string; text: st
 }
 
 function Who({ ctx, people, duties, label, ground }: { ctx: RowContext; people: Person[]; duties: DutyGroup[]; label: string; ground: "card" | "shell" }) {
-  const avatars = people.length ? people.slice(0, 5).map(person => { const look = ctx.look(person); return <AgentAvatar key={person.key} glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf[person.state]} ground={ground} size={28} className="ground-ring -ml-2 first:ml-0" />; })
-    : duties.slice(0, 5).map(group => { const look = ctx.duties.lookOf(group.id); return <AgentAvatar key={group.id ?? group.name} glyph={look.glyph} tone={look.tone} shape={look.shape} ground={ground} size={28} className="ground-ring -ml-2 first:ml-0" />; });
+  // One agent keeps its state dot; a row of several is drawn overlapped without dots, as the drawing does.
+  const avatars = people.length ? people.slice(0, 5).map(person => <PersonAvatar key={person.key} person={person} ground={ground} dot={people.length === 1} className="ground-ring -ml-2 first:ml-0" />)
+    : duties.slice(0, 5).map(group => <DutyAvatar key={group.id ?? group.name} group={group} duties={ctx.duties} ground={ground} className="ground-ring -ml-2 first:ml-0" />);
   return <span className="flex min-w-0 items-center gap-2.5 font-medium text-foreground"><span className="flex shrink-0 items-center pl-0.5" aria-hidden="true">{avatars}</span><span className="min-w-0">{label}</span></span>;
 }
 
 function flagHref(projectId: string, to: FlagTarget): string {
   if (to.kind === "task") return href(projectId, "task", to.taskId);
   if (to.kind === "agent") return sessionHref(projectId, to.key);
-  if (to.kind === "phase") return `${href(projectId, "work")}?phase=${to.phase}`;
   if (to.kind === "duty") return `${href(projectId, "roles")}?role=${encodeURIComponent(to.roleId)}`;
   return "#team-people";
 }
 
-const exceptionRow = "grid min-w-0 grid-cols-1 items-center gap-x-5 gap-y-2 border-t py-3.5 first:border-t-0 compact:grid-cols-[132px_200px_minmax(0,1fr)_auto]";
+const exceptionGrid = "grid min-w-0 grid-cols-1 items-center gap-x-5 gap-y-2 py-3.5 compact:grid-cols-[132px_200px_minmax(0,1fr)_auto]";
+const exceptionRow = `${exceptionGrid} border-t first:border-t-0`;
 
 function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError }: { ctx: RowContext; asked: DecisionItem[]; groups: DutyGroup[]; rows: Flag[]; tasksRead: boolean; tasksError: string | null }) {
   const shownAsked = asked.slice(0, flagRowLimit);
-  const shown = rows.slice(0, Math.max(0, flagRowLimit - Math.min(shownAsked.length, 2)));
+  const shown = rows.slice(0, flagRowLimit);
   const hidden = rows.slice(shown.length);
+  // 看这 N 项 opens the row's own tasks under it: the number in the row and the list it opens are the same tasks.
+  const [openRows, setOpenRows] = React.useState<Record<string, boolean>>({});
   const total = asked.length + rows.length;
   return <section aria-labelledby="team-flagged" id="team-flagged-block" className={pageSection}>
     <Heading id="team-flagged" text="出了状况的" count={tasksRead ? String(total) : undefined} warn={total > 0} side="等你的排最前；每行：怎么了 · 谁 · 接下来是谁的事" />
@@ -190,12 +219,20 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError }: { c
       {asked.length > shownAsked.length && <p className={cn(pageMuted, "m-0 pb-3")}>还有 {asked.length - shownAsked.length} 件在今天页。</p>}
     </div>}
     {shown.length > 0 && <div className={pagePanel} data-team-flags="">
-      {shown.map(row => <div key={row.kind} className={cn(exceptionRow, "border-border")} data-team-flag={row.kind}>
-        <span className={cn("inline-flex items-center gap-1.5 text-caption", stateText[row.wordTone])}><StatusDot tone={row.wordTone} />{row.word}</span>
-        <Who ctx={ctx} people={row.people} duties={row.duties} label={row.who} ground="card" />
-        <span className="min-w-0 text-small text-text-secondary [overflow-wrap:anywhere]"><span className="text-foreground">{row.lead}</span>{row.rest}</span>
-        <a className={cn(pageLink, "whitespace-nowrap font-medium")} href={flagHref(ctx.projectId, row.link.to)}>{row.link.label}</a>
-      </div>)}
+      {shown.map(row => { const listed = row.link.to.kind === "tasks" ? row.tasks ?? [] : []; const open = !!openRows[row.kind]; const listId = `team-flag-tasks-${row.kind}`;
+        return <div key={row.kind} className="border-t border-border first:border-t-0" data-team-flag={row.kind}>
+          <div className={exceptionGrid}>
+            <span className={cn("inline-flex items-center gap-1.5 text-caption", stateText[row.wordTone])}><StatusDot tone={row.wordTone} />{row.word}</span>
+            <Who ctx={ctx} people={row.people} duties={row.duties} label={row.who} ground="card" />
+            <span className="min-w-0 text-small text-text-secondary [overflow-wrap:anywhere]"><span className="text-foreground">{row.lead}</span>{row.rest}</span>
+            {listed.length ? <Button variant="link" size="inline" className="justify-self-start whitespace-nowrap font-medium compact:justify-self-end" aria-expanded={open} aria-controls={listId}
+              onClick={() => setOpenRows(state => ({ ...state, [row.kind]: !open }))} data-team-flag-open="">{open ? "收起" : row.link.label}</Button>
+              : <a className={cn(pageLink, "whitespace-nowrap font-medium")} href={flagHref(ctx.projectId, row.link.to)}>{row.link.label}</a>}
+          </div>
+          {open && listed.length > 0 && <ul id={listId} className="m-0 flex list-none flex-col gap-2.5 p-0 pb-4 compact:pl-[152px]" data-team-flag-tasks={listed.length}>
+            {listed.map(task => <li key={task.taskId} className="min-w-0"><TaskLine ctx={ctx} task={task} unheld={ctx.unheldIds.has(task.taskId)} as={row.kind === "back" || row.kind === "none" ? row.kind : undefined} /></li>)}
+          </ul>}
+        </div>; })}
     </div>}
     {hidden.length > 0 && <a href="#team-people" className={cn(pageLink, "text-label")}>还有 {hidden.length} 条（{flagSummary(hidden)}）</a>}
     {tasksRead && !total && <p className={cn(pageMuted, "m-0")}>没有停住的、闲了一天多的、搁着的或没人接的事。每个人在做什么，看下面按职责排的名单。</p>}
@@ -257,8 +294,9 @@ function PeopleSection({ ctx, groups, people, tasksRead }: { ctx: RowContext; gr
   </section>;
 }
 
-function UsageCell({ used, top, empty = "今天没用" }: { used: number | null; top: number; empty?: string }) {
-  if (!used) return <span className="text-caption text-muted-foreground">{used === null ? "今天没有记录" : empty}</span>;
+// No entry for today in a ledger that was read is 今天没用 (the ledger writes a row for every use); a ledger that was not read says so.
+function UsageCell({ used, top, read }: { used: number | null; top: number; read: boolean }) {
+  if (!used) return <span className="text-caption text-muted-foreground">{read ? "今天没用" : "用量没读到"}</span>;
   return <span className="flex min-w-0 items-center gap-2 text-caption text-text-secondary tabular-nums">
     <Meter thin percent={Math.max(3, used / top * 100)} label={`今天用了 ${amountText(used)}`} className="w-16 shrink-0" /><span className="whitespace-nowrap">今天 {amountText(used)}</span></span>;
 }
@@ -276,15 +314,18 @@ function DutyRow({ ctx, group, expanded, toggle, top, tasksRead }: { ctx: RowCon
       <span className="flex gap-1" aria-hidden="true">{group.people.slice(0, 12).map(person => <StatusDot key={person.key} size={8} tone={personStateTone[person.state]} />)}</span>
       {peopleLine(group.people)}</span>
     <a href={href(ctx.projectId, "work")} className={cn(pageLink, "text-label tabular-nums compact:w-24")}>{tasksRead ? `手上 ${held} 项` : "任务没读到"}</a>
-    <span className="compact:w-40"><UsageCell used={group.usedToday} top={top} /></span>
+    <span className="compact:w-40"><UsageCell used={group.usedToday} top={top} read={ctx.usageRead} /></span>
     {trial && <span className={cn("flex items-center gap-1.5 text-caption compact:w-44 compact:justify-end", trial.late ? "text-text-secondary" : "text-muted-foreground")}>
       {trial.late && <StatusDot tone="waiting" size={6} />}{trial.text}</span>}
   </div>;
 }
 
-function TaskLine({ ctx, task }: { ctx: RowContext; task: LeaderWorkTask }) {
-  const word = taskWord(task, ctx.askedTasks.has(task.taskId));
-  const tail = taskTail(task, word);
+// `as` is the word of the exception row a task is listed under (被打回, 没人接): the row counted it as that, so the list says that, and a question
+// that also waits for the reader is added to the quiet words instead of replacing the word.
+function TaskLine({ ctx, task, unheld = false, as }: { ctx: RowContext; task: LeaderWorkTask; unheld?: boolean; as?: "back" | "none" | undefined }) {
+  const asked = ctx.askedTasks.has(task.taskId);
+  const word = as ? as === "none" && task.phase === "rework" ? "back" : as : taskWord(task, asked);
+  const tail = [taskTail(task, word, { unheld, laterAt: ctx.laterAt.get(task.taskId), now: ctx.now }), as && asked ? "有一件事等你定" : ""].filter(Boolean).join("，");
   return <span className="block min-w-0" data-team-task={word}>
     <span className="block text-small [overflow-wrap:anywhere]">
       {word === "you" ? <span className="mr-2 inline-flex rounded-full bg-warning/20 px-2 align-[1px] text-caption font-semibold text-warning">等你</span>
@@ -301,12 +342,13 @@ const stateTextFor = (tone: Tone) => tone === "running" ? "text-running" : tone 
 const personRow = "grid min-w-0 grid-cols-1 items-start gap-x-5 gap-y-2 border-t border-border px-4 py-3 compact:grid-cols-[230px_minmax(0,1fr)_118px_150px] compact:pl-14";
 
 function PersonRow({ ctx, person, top }: { ctx: RowContext; person: Person; top: number }) {
-  const look = ctx.look(person);
   const idleLong = person.idleMs !== null && person.idleMs > 24 * 3_600_000;
+  // 统筹 with nothing in hand: when it last wrote its response, with the way to it (the drawing: 手上没有任务。…今天 09:14 写完。读今天的对账).
+  const note = person.key === ctx.leaderKey ? ctx.leaderNote : null;
   const word = idleLong ? `闲了 ${spanText(person.idleMs!)}` : personStateWord[person.state];
   return <div className={personRow} data-team-person={person.name} data-state={person.state}>
     <a href={sessionHref(ctx.projectId, person.key)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline hover:underline">
-      <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf[person.state]} ground="card" size={28} />
+      <PersonAvatar person={person} />
       <span className="flex min-w-0 flex-col">
         <span className="truncate font-medium">{person.name}</span>
         <span className={cn("text-caption", idleLong ? "text-warning" : stateText[personStateTone[person.state]])}>{word}</span>
@@ -314,28 +356,29 @@ function PersonRow({ ctx, person, top }: { ctx: RowContext; person: Person; top:
     </a>
     <div className="flex min-w-0 flex-col gap-1.5">
       {person.tasks.length ? person.tasks.slice(0, 3).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} />)
-        : <span className="text-small text-text-secondary">{ctx.tasksRead ? "手上没有任务。" : "任务没读到，说不准手上有什么。"}</span>}
+        : <span className="text-small text-text-secondary">{ctx.tasksRead ? "手上没有任务。" : "任务没读到，说不准手上有什么。"}
+          {ctx.tasksRead && note && <>最近一份回应{clockText(note.at, ctx.now)} 写完。<a className={cn(pageLink, "whitespace-nowrap")} href={href(ctx.projectId, "document", note.document.id)} data-team-leader-note="">读这份回应</a></>}</span>}
       {person.tasks.length > 3 && <a href={sessionHref(ctx.projectId, person.key)} className={cn(pageLink, "text-caption")}>另有 {person.tasks.length - 3} 项</a>}
     </div>
     <span className="pt-0.5 text-caption text-muted-foreground tabular-nums">上次动 <span className="text-text-secondary">{movedText(person.moved, ctx.now)}</span></span>
-    <span className="pt-0.5"><UsageCell used={person.usedToday} top={top} /></span>
+    <span className="pt-0.5"><UsageCell used={person.usedToday} top={top} read={ctx.usageRead} /></span>
   </div>;
 }
 
 function UnheldRow({ ctx, tasks }: { ctx: RowContext; tasks: LeaderWorkTask[] }) {
   return <div className={personRow} data-team-unheld="">
     <span className="flex items-center gap-2.5 text-muted-foreground"><span aria-hidden="true" className="size-7 shrink-0 rounded-md border-[1.5px] border-dashed border-line-strong" />还没人接</span>
-    <div className="flex min-w-0 flex-col gap-1.5">{tasks.slice(0, 5).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} />)}
-      {tasks.length > 5 && <a href={`${href(ctx.projectId, "work")}?phase=unassigned`} className={cn(pageLink, "text-caption")}>还有 {tasks.length - 5} 项</a>}</div>
+    <div className="flex min-w-0 flex-col gap-1.5">{tasks.slice(0, 5).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} unheld />)}
+      {tasks.length > 5 && <a href={href(ctx.projectId, "work")} className={cn(pageLink, "text-caption")}>另有 {tasks.length - 5} 项，在任务列表里</a>}</div>
     <span />
     <span className="pt-0.5 text-caption text-muted-foreground">等统筹指定人</span>
   </div>;
 }
 
 const changeRowsOpen = 30;
-function ChangesSection({ projectId, histories, failed, reviews, nameOfSession, now }: { projectId: string;
+function ChangesSection({ projectId, histories, failed, reviews, reviewer, leader, nameOfSession, now }: { projectId: string;
   histories: { histories: Parameters<typeof dutyChanges>[0]; complete: boolean } | null; failed: boolean; reviews: ReviewNote[] | null;
-  nameOfSession(id: string): string | null; now: number }) {
+  reviewer: Person | null; leader: Person | null; nameOfSession(id: string): string | null; now: number }) {
   const all = histories ? dutyChanges(histories.histories, nameOfSession, now) : [];
   // The last seven days counting today, by the reader's calendar: the heading names the first one.
   const from = new Date(now - 6 * 24 * 3_600_000); from.setHours(0, 0, 0, 0);
@@ -368,9 +411,9 @@ function ChangesSection({ projectId, histories, failed, reviews, nameOfSession, 
           {!histories.complete && <span>{`只读了前 ${changeDutyLimit} 项职责。`}</span>}</p>}
       </div>
       <div className={cn(pagePanel, "flex flex-col gap-4 py-4")} data-team-review="">
-        <Note projectId={projectId} title="复盘怎么说" note={review} empty="还没有复盘文档。" now={now} wrote="复盘写了一份" link="读这份复盘" />
+        <Note projectId={projectId} title="复盘怎么说" note={review} empty="还没有复盘文档。" now={now} wrote="复盘写了一份" link="读这份复盘" who={reviewer} quote />
         <span className="h-px bg-border" />
-        <Note projectId={projectId} title="统筹怎么回" note={answer} empty="统筹还没有写回应。" now={now} wrote="统筹回应了" link="读统筹的回应" />
+        <Note projectId={projectId} title="统筹怎么回" note={answer} empty="统筹还没有写回应。" now={now} wrote="统筹回应了" link="读统筹的回应" who={leader} />
         {!reviews && <p className={cn(pageMuted, "m-0")}>正在读复盘文档…</p>}
       </div>
     </div>
@@ -378,11 +421,14 @@ function ChangesSection({ projectId, histories, failed, reviews, nameOfSession, 
 }
 
 // A note shows the sentence that says what was decided or concluded; when the text has none, only that it was written and the link (no stand-in sentence).
-function Note({ projectId, title, note, empty, now, wrote, link }: { projectId: string; title: string; note: ReviewNote | null; empty: string; now: number; wrote: string; link: string }) {
+// `who` is the agent that wrote it, drawn before the title as the drawing does; `quote` puts what a review said in quotation marks, since it is its own words.
+function Note({ projectId, title, note, empty, now, wrote, link, who, quote = false }: { projectId: string; title: string; note: ReviewNote | null; empty: string; now: number; wrote: string; link: string;
+  who: Person | null; quote?: boolean }) {
+  const said = note?.sentence ? quote && !/^[“"「]/u.test(note.sentence) ? `“${note.sentence}”` : note.sentence : "";
   return <div className="flex min-w-0 flex-col gap-1.5">
-    <span className="flex items-center gap-2 text-caption text-muted-foreground"><span className="font-medium text-text-secondary">{title}</span>{note && clockText(note.at, now)}</span>
+    <span className="flex items-center gap-2 text-caption text-muted-foreground">{who && <PersonAvatar person={who} size={22} dot={false} />}<span className="font-medium text-text-secondary">{title}</span>{note && clockText(note.at, now)}</span>
     {note ? <>
-      {note.sentence && <p className="m-0 text-body text-foreground [overflow-wrap:anywhere]" data-team-note-sentence="">{note.sentence}</p>}
+      {said && <p className="m-0 text-body text-foreground [overflow-wrap:anywhere]" data-team-note-sentence="">{said}</p>}
       <span className="text-label text-text-secondary">{note.sentence ? `${note.document.title} ` : `${wrote}，`}<a className={cn(pageLink, "whitespace-nowrap")} href={href(projectId, "document", note.document.id)}>{link}</a></span>
     </> : <p className="m-0 text-small text-text-secondary">{empty}</p>}
   </div>;
@@ -410,11 +456,14 @@ function SpendSection({ spend, failed, timeZone, now, groups, duties }: { spend:
         </div>
         <div className={cn(pagePanel, "flex flex-col gap-3 py-4")}>
           <span className="text-label text-text-secondary">花在哪项职责上</span>
-          {spend.byDuty.length ? spend.byDuty.slice(0, 8).map(row => { const look = duties.lookOf(row.id); const group = groups.find(item => item.id === row.id);
+          {spend.byDuty.length ? spend.byDuty.slice(0, 8).map(row => { const look = duties.lookOf(row.id); const group = groups.find(item => item.id === row.id); const own = dutyIdentity(group);
+            const said = `${row.name}：近 7 天 ${amountText(row.units)}，占 ${Math.round(row.share * 100)}%`;
             return <div key={row.id ?? row.name} className="flex min-w-0 items-center gap-2.5" data-team-spend-duty={row.name}>
-              <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="card" size={22} />
+              {group ? <DutyAvatar group={group} duties={duties} size={22} /> : <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="card" size={22} />}
               <span className="w-20 shrink-0 truncate text-small">{group?.name ?? row.name}</span>
-              <Meter percent={row.share * 100} tone={look.tone === "ink" || !look.tone ? "violet" : look.tone} label={`${row.name}：近 7 天 ${amountText(row.units)}，占 ${Math.round(row.share * 100)}%`} className="min-w-0 flex-1" />
+              {own ? <span role="img" aria-label={said} className="flex h-2 min-w-0 flex-1 rounded-full bg-border" data-team-spend-bar={own.color}>
+                <span className="rounded-full" style={{ width: `${Math.max(1, row.share * 100)}%`, backgroundColor: `var(--identity-${own.color})` }} /></span>
+                : <Meter percent={row.share * 100} tone={look.tone === "ink" || !look.tone ? "violet" : look.tone} label={said} className="min-w-0 flex-1" />}
               <span className="w-28 shrink-0 text-right text-label text-text-secondary tabular-nums">{amountText(row.units)} · {Math.round(row.share * 100)}%</span>
             </div>; }) : <p className="m-0 text-small text-text-secondary">这 7 天还没有按职责记下的用量。</p>}
         </div>

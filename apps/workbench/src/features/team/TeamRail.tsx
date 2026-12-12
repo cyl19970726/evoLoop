@@ -1,13 +1,13 @@
 // The sidebar's list on 团队 (canvas board ShellTeam): the people by duty, business duties first, each with its state dot and, when something is wrong,
 // a few words in the waiting colour (闲了 2 天, 停住了). Past eight people it lists the duties only (人多了: 侧栏不列全部的人), each with how many people
 // it has. It reads the same agent directory, duties and usage keys as the page, so the two never disagree.
-import { AgentAvatar, cn, type AgentPresence } from "@evoloop/ui";
+import { AgentAvatar, IdentityAvatar, cn, type AgentPresence } from "@evoloop/ui";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { useDuties } from "../../shared/duties";
 import { useProjectQuery } from "../../shared/query";
 import { sessionClient } from "../../shared/sessionClient";
 import { href } from "../../shared/routes";
-import { agentLook, isLeaderSession, readSessionDirectoryPages, sessionHref, useAgentStatusOf, useUsageRead } from "../sessions";
+import { identityLook, isLeaderSession, readSessionDirectoryPages, sessionHref, useAgentStatusOf, useUsageRead } from "../sessions";
 import { groupPeople, idleFlagMs, openAllUpTo, personState, spanText, usedUntil, type PersonState } from "./teamModel";
 
 const presence: Record<PersonState, AgentPresence | undefined> = { doing: "running", idle: "idle", stopped: "stopped", waiting: "waiting", unknown: undefined };
@@ -33,16 +33,16 @@ export function TeamRail({ projectId, token, onNavigate }: { projectId: string; 
     {(["business", "system"] as const).map(layer => { const inLayer = groups.filter(group => group.layer === layer); if (!inLayer.length) return null;
       return <div key={layer} className="flex flex-col gap-0.5">
         <p className={groupTitle}>{layer === "business" ? "业务职责" : "系统职责"}</p>
-        {dutiesOnly ? inLayer.map(group => { const look = duties.lookOf(group.id); const wrong = group.people.filter(person => person.flagged).length;
+        {dutiesOnly ? inLayer.map(group => { const look = duties.lookOf(group.id); const wrong = group.people.filter(person => person.flagged).length; const own = group.people[0] ? identityLook(group.people[0].session) : null;
           return <a key={group.id ?? group.name} href={group.id ? `${href(projectId, "roles")}?role=${encodeURIComponent(group.id)}` : href(projectId, "team")} onClick={onNavigate} className={row}>
-            <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} size={22} />
+            {own ? <IdentityAvatar color={own.color} mark={own.mark} ground="shell" size={22} /> : <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} size={22} />}
             <span className="min-w-0 flex-1 truncate">{group.name}</span>
             <span className={cn("shrink-0 text-caption", wrong ? "text-warning" : "text-muted-foreground")}>{wrong ? `${wrong} 个出状况` : `${group.people.length} 人`}</span>
           </a>; })
-          : inLayer.flatMap(group => group.people).map(person => { const look = agentLook(person.session, duties.toneOf); const state = personState(status.statusOf(person.session).kind);
+          : inLayer.flatMap(group => group.people).map(person => { const look = identityLook(person.session); const state = personState(status.statusOf(person.session).kind);
             const note = state === "stopped" ? "停住了" : person.idleMs !== null && person.idleMs > idleFlagMs ? idleNote(person.idleMs) : null;
             return <a key={person.key} href={sessionHref(projectId, person.key)} onClick={onNavigate} className={row} data-team-rail-person={person.name}>
-              <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presence[state]} size={22} />
+              <IdentityAvatar color={look.color} mark={look.mark} presence={presence[state]} ground="shell" size={22} />
               <span className="min-w-0 flex-1 truncate">{person.name}</span>
               {note && <span className={cn("shrink-0 text-caption", state === "stopped" ? "text-destructive" : "text-warning")}>{note}</span>}
             </a>; })}

@@ -3,9 +3,11 @@
 // from names: who wrote a review is the author of its current revision.
 import type { Document, DocumentRevision } from "@evoloop/contracts";
 import type { RoleRecord, RoleRevision, RoleSessionBinding } from "@evoloop/contracts/roles";
+import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { api } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { roleClient } from "../../shared/roleClient";
+import { laterWait } from "../../shared/taskGroups";
 import { changeWindowMs, conclusionSentence } from "./teamModel";
 
 /** At most this many duties are read for their changes: past it the block says it read only these. */
@@ -49,4 +51,25 @@ export function useReviewNotes(projectId: string) {
     }));
     return { notes, within: notes.filter(note => Date.now() - Date.parse(note.at) <= changeWindowMs) };
   });
+}
+
+/**
+ * The next look agreed for each of a few tasks, when it falls on a later day than today (the rule of the task list's 约好以后再看: shared/taskGroups
+ * laterWait). A task whose record was not read is simply absent: the page then says nothing about a later look, it does not say there is none.
+ */
+export function useLaterLooks(projectId: string, tasks: readonly LeaderWorkTask[]) {
+  const key = tasks.map(task => `${task.taskId}:${task.currentRevisionId}`).join(",");
+  return useProjectQuery(projectId, ["team", "later-looks", key], async signal => {
+    const now = Date.now(), looks = new Map<string, string>();
+    for (let offset = 0; offset < tasks.length; offset += 8) {
+      signal.throwIfAborted();
+      await Promise.all(tasks.slice(offset, offset + 8).map(async task => {
+        const followUp = (await api().taskFollowUp(projectId, task.taskId).catch(() => null))?.followUp;
+        const nextCheckAt = followUp?.taskId === task.taskId && followUp.taskRevisionId === task.currentRevisionId ? followUp.nextCheckAt : null;
+        const wait = laterWait(task, { nextCheckAt }, now);
+        if (wait?.at) looks.set(task.taskId, wait.at);
+      }));
+    }
+    return looks;
+  }, { enabled: tasks.length > 0, retry: false, keepPrevious: true });
 }

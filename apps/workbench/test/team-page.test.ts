@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readerName } from "../src/shared/readerNames.ts";
 import { legacyTeamAddress } from "../src/shared/routes.ts";
-import { amountText, changedParts, conclusionSentence, dutyChanges, firstSentence, taskTail, peopleLine, personState, shortQuestion, spanText, suggestionOf, teamDecisions, trialText, yiFigure } from "../src/features/team/teamModel.ts";
+import { amountText, changedParts, conclusionSentence, dutyChanges, firstSentence, flagRowLimit, flags, taskTail, tasksToAskLater, peopleLine, personState, shortQuestion, spanText, suggestionOf, teamDecisions, trialText, yiFigure,
+  type DutyGroup, type Person } from "../src/features/team/teamModel.ts";
+import { identityLook } from "../src/features/sessions/identityLook.ts";
 
 test("团队页: one plain name per identity and duty, exact names only", () => {
   assert.equal(readerName("Leader"), "统筹");
@@ -113,4 +115,77 @@ test("团队页: a duty change says what changed first, then why", () => {
     revision(4, "2026-12-08T00:01:00Z", { triggers: ["每天 07:30"] }, "使用者要求每天自己复盘。后面一句。"),
   ] as never }], () => null, Date.parse("2026-12-11T00:00:00Z"));
   assert.deepEqual(changes.map(change => change.text), ["复盘改了开工时机。理由：使用者要求每天自己复盘。", "加了复盘这项职责，试行到 12-10。"]);
+});
+
+// The exceptions of 2026-12-12 on the instance: four tasks sent back (one of them nobody took back), and two tasks nobody holds (one of them that
+// same return, the other with a look agreed for the next morning). The task list says 被打回 4 and files the other under 约好以后再看.
+const hourMs = 3_600_000, dayMs = 24 * hourMs;
+const openTask = (taskId: string, phase: string, waitedMs: number, owner: string, more: object = {}) =>
+  ({ taskId, title: `任务 ${taskId}`, phase, taskState: "in_progress", owner, responsible: { kind: "role", id: owner }, sessionLine: null, assignment: null,
+    currentRevisionId: `${taskId}-r1`, timing: { current: { elapsedMs: waitedMs } }, ...more }) as never;
+const teamPerson = (name: string, tasks: unknown[], more: Partial<Person> = {}): Person =>
+  ({ key: `owned:${name}`, session: { key: `owned:${name}` } as never, name, state: "idle", idleMs: null, moved: null, tasks: tasks as never, usedToday: null, flagged: false, ...more });
+const duty = (id: string, name: string, people: Person[], unheld: unknown[] = []): DutyGroup =>
+  ({ id, name, layer: "business", role: null, people, unheld: unheld as never, usedToday: null, flagged: false });
+
+test("团队页: 被打回 counts a return nobody took back too, and 看这 N 项 opens exactly the tasks the row counts", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const a = openTask("a", "rework", 4 * dayMs + 16 * hourMs, "dev"), b = openTask("b", "rework", dayMs + 12 * hourMs, "use"), c = openTask("c", "rework", dayMs + 11 * hourMs, "review");
+  const loose = openTask("d", "rework", 2 * dayMs, "staff"), fresh = openTask("e", "rework", 2 * hourMs, "dev");
+  const waiting = openTask("f", "unassigned", 2 * dayMs, "use");
+  const groups = [duty("dev", "功能开发", [teamPerson("功能开发 · 实现", [a, fresh])]), duty("use", "独立体验", [teamPerson("独立体验", [b])], [waiting]),
+    duty("review", "复盘", [teamPerson("复盘", [c])]), duty("staff", "分工", [teamPerson("分工", [])], [loose])];
+  const rows = flags(groups, [loose, waiting], [], now, true, new Map([["f", "2026-12-13T01:00:00Z"]]));
+  const back = rows.find(row => row.kind === "back")!;
+  assert.deepEqual(back.tasks?.map(task => task.taskId), ["a", "d", "b", "c"], "longest first; the return of two hours ago is not one left for a day");
+  assert.equal(back.link.label, "看这 4 项");
+  assert.deepEqual(back.link.to, { kind: "tasks" });
+  assert.equal(back.who, "3 个智能体");
+  assert.match(back.lead, /^4 项任务被打回后搁了一天以上，最久的 4 天 16 小时，其中 1 项还没人接。$/u);
+  assert.equal(back.rest, "没人接的等统筹指定人，其余是各自的事。");
+  const none = rows.find(row => row.kind === "none")!;
+  assert.deepEqual(none.tasks?.map(task => task.taskId).sort(), ["d", "f"]);
+  assert.equal(none.link.label, "看这 2 项");
+  assert.equal(none.who, "独立体验、分工");
+  assert.match(none.lead, /^名下各有 1 项任务还没人接，都等了 2 天。其中 1 项是被打回的，1 项约好 .+ 再看。$/u);
+  assert.equal(rows.every(row => row.link.to.kind !== "tasks" || row.tasks!.length === Number(/\d+/u.exec(row.link.label)![0])), true, "a row never names a number its list does not have");
+});
+
+test("团队页: one return, one unheld task, and the cap of five rows", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const only = openTask("a", "rework", 3 * dayMs + 9 * hourMs, "dev");
+  const one = flags([duty("dev", "功能开发", [teamPerson("功能开发 · 实现", [only])])], [], [], now, true);
+  assert.equal(one[0]!.lead, "“任务 a”被打回后搁了 3 天 9 小时。");
+  assert.deepEqual(one[0]!.link, { label: "看这项任务", to: { kind: "task", taskId: "a" } });
+  assert.equal(one[0]!.tasks, undefined);
+  const waiting = openTask("f", "unassigned", 18 * hourMs, "use");
+  const unheld = flags([duty("use", "独立体验", [], [waiting])], [waiting], [], now, true, new Map([["f", "2026-12-13T01:00:00Z"]]));
+  assert.match(unheld[0]!.lead, /^名下有 1 项任务还没人接，等了 18 小时。约好 .+ 再看。$/u);
+  assert.equal(unheld[0]!.rest, "接下来是统筹的事：照约定到时指定人。");
+  assert.equal(flagRowLimit, 5);
+});
+
+test("团队页: an agent free for a day with one task says the look agreed for it; only those tasks and the unheld ones are asked", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const held = openTask("a", "awaiting_acceptance", 4 * dayMs + 16 * hourMs, "dev"), loose = openTask("b", "unassigned", dayMs, "dev"), busy = openTask("c", "running", hourMs, "dev");
+  const groups = [duty("dev", "功能开发", [teamPerson("功能开发 · 疑难", [held], { idleMs: dayMs + 13 * hourMs }), teamPerson("功能开发 · 实现", [busy], { state: "doing" })], [loose])];
+  assert.deepEqual(tasksToAskLater(groups, [loose]).map(task => task.taskId).sort(), ["a", "b"]);
+  const idle = flags(groups, [loose], [], now, true, new Map([["a", "2026-12-13T01:00:00Z"]])).find(row => row.kind === "idle")!;
+  assert.equal(idle.lead, "手上有 1 项任务，已等 4 天 16 小时，");
+  assert.match(idle.rest, /^约好 .+ 再看。接下来是统筹的事：现在派它去做，或者照约定等。$/u);
+  const plain = flags(groups, [loose], [], now, true).find(row => row.kind === "idle")!;
+  assert.equal(plain.rest, "它一直没有动。接下来是统筹的事：现在派它去做，或者换人。");
+});
+
+test("团队页: a return nobody took back and a look agreed for later are said after the task", () => {
+  const task = (elapsedMs: number) => ({ timing: { current: { elapsedMs } } }) as never;
+  assert.equal(taskTail(task(18 * hourMs), "back", { unheld: true }), "被打回后还没人接，已等 18 小时");
+  assert.equal(taskTail(task(18 * hourMs), "back"), "已搁 18 小时");
+  assert.match(taskTail(task(2 * dayMs), "none", { laterAt: "2026-12-13T01:00:00Z", now: Date.parse("2026-12-12T12:00:00Z") }), /^已等 2 天，约好 .+ 再看$/u);
+});
+
+test("团队页: every agent is drawn as itself: its saved colour and mark, or the service's stable fallback", () => {
+  assert.deepEqual(identityLook({ key: "owned:11111111-1111-4111-8111-111111111111", identity: { color: "copper", mark: "dot" } as never }), { color: "copper", mark: "dot" });
+  const first = identityLook({ key: "owned:11111111-1111-4111-8111-111111111111", identity: null });
+  assert.deepEqual(identityLook({ key: "owned:11111111-1111-4111-8111-111111111111", identity: null }), first, "the same agent keeps the same look");
 });

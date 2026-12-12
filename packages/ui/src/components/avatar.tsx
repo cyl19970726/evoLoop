@@ -70,6 +70,56 @@ export function AgentAvatar({ glyph = "person", tone, shape = "circle", presence
   );
 }
 
+/** The eight marks an agent can keep as its own (contracts: identityMarks). */
+export type IdentityMarkName = "diamond" | "dot" | "layers" | "brackets" | "spark" | "grid" | "check" | "code";
+// The marks as the team drawing draws them: a 16 grid, a 1.6 line, the dot filled.
+const identityMarkPaths: Record<IdentityMarkName, React.ReactNode> = {
+  diamond: <path d="M8 2.5 13.5 8 8 13.5 2.5 8Z" />,
+  dot: <circle cx="8" cy="8" r="3" fill="currentColor" />,
+  layers: <path d="M8 2.5l5.5 3-5.5 3-5.5-3zM2.5 9.2l5.5 3 5.5-3" />,
+  brackets: <path d="M6 3H3.5v10H6M10 3h2.5v10H10" />,
+  spark: <path d="M8 2.2l1.6 4.2 4.2 1.6-4.2 1.6L8 13.8 6.4 9.6 2.2 8l4.2-1.6z" />,
+  grid: <path d="M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z" />,
+  check: <path d="M3.5 8.5l3 3 6-6.5" />,
+  code: <path d="M5.5 4.5 2.5 8l3 3.5M10.5 4.5l3 3.5-3 3.5" />,
+};
+
+export interface IdentityAvatarProps {
+  /** The agent's own colour and mark (its saved identity). */
+  color: AgentMarkColor;
+  mark: IdentityMarkName;
+  presence?: AgentPresence | undefined;
+  presenceLabel?: string | undefined;
+  /** The surface the avatar sits on: its tint is mixed with it, so avatars that overlap in a row do not show through each other. */
+  ground?: Ground | undefined;
+  size?: number | undefined;
+  label?: string | undefined;
+  className?: string | undefined;
+}
+
+/**
+ * One agent as the team drawing draws it (canvas board Team, 2026-12-11): a rounded square tinted in the agent's own colour with its own mark as a
+ * line figure in that colour, so two agents of one duty are told apart at a glance; the state dot sits at the lower right as on AgentAvatar.
+ */
+export function IdentityAvatar({ color, mark, presence, presenceLabel, ground = "card", size = 28, label, className }: IdentityAvatarProps) {
+  const state = presence ? presenceLabel ?? presenceNames[presence] : undefined;
+  const name = label ? (state ? `${label}，${state}` : label) : undefined;
+  const dot = markSize(size);
+  const figure = Math.round(size * 0.57);
+  return (
+    <span data-avatar="identity" data-identity-color={color} data-identity-mark={mark}
+      {...(name ? { role: "img", "aria-label": name } : state ? {} : { "aria-hidden": true })}
+      className={cn("relative inline-flex shrink-0 items-center justify-center", className)}
+      style={groundStyle(ground, { width: size, height: size, borderRadius: Math.round(size * 0.29), color: `var(--identity-${color})`,
+        backgroundColor: `color-mix(in srgb, var(--identity-${color}) 15%, var(--figure-ground))` })}>
+      <svg width={figure} height={figure} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{identityMarkPaths[mark]}</svg>
+      {presence && <span aria-hidden="true" data-presence={presence} data-mark="dot" className="ground-ring absolute box-border rounded-full"
+        style={{ width: dot, height: dot, right: -3, bottom: -3, backgroundColor: presenceColors[presence] }} />}
+      {state && !label && <span className="sr-only">{state}</span>}
+    </span>
+  );
+}
+
 export interface AvatarPlaceholderProps {
   /** What the empty seat is, for example 复盘，未配置. */
   label: string;

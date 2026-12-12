@@ -118,15 +118,20 @@ export function taskWord(task: Pick<LeaderWorkTask, "phase" | "taskState" | "res
 /** How long the task has been where it is now, from the task's own timing; null when the record has none. */
 export const waitedMs = (task: Pick<LeaderWorkTask, "timing">): number | null => task.timing?.current?.elapsedMs ?? null;
 
-/** The quiet words after a task's title: how long it has waited where it is, and for 等你 what it waits for. */
-export function taskTail(task: LeaderWorkTask, word: TaskWord): string {
+/**
+ * The quiet words after a task's title: how long it has waited where it is, and for 等你 what it waits for. `unheld` is a task nobody holds (a return
+ * nobody took back says so); `laterAt` is a next look agreed for a later day, which the words end with.
+ */
+export function taskTail(task: LeaderWorkTask, word: TaskWord, more: { unheld?: boolean; laterAt?: string | null | undefined; now?: number } = {}): string {
   const waited = waitedMs(task);
   const span = waited === null ? null : spanText(waited);
-  if (word === "you") return span ? `等你定，已等 ${span}` : "等你定";
-  if (word === "back") return span ? `已搁 ${span}` : "被打回";
-  if (word === "acceptance") return span ? `交了，已等 ${span}` : "交了，等验收";
-  if (word === "doing") return span ? `已做 ${span}` : "";
-  return span ? `已等 ${span}` : "";
+  const said = word === "you" ? span ? `等你定，已等 ${span}` : "等你定"
+    : word === "back" ? more.unheld ? span ? `被打回后还没人接，已等 ${span}` : "被打回后还没人接" : span ? `已搁 ${span}` : "被打回"
+    : word === "acceptance" ? span ? `交了，已等 ${span}` : "交了，等验收"
+    : word === "doing" ? span ? `已做 ${span}` : ""
+    : span ? `已等 ${span}` : "";
+  const later = more.laterAt ? `约好 ${clockText(more.laterAt, more.now ?? Date.now())} 再看` : "";
+  return [said, later].filter(Boolean).join("，");
 }
 
 const openTask = (task: LeaderWorkTask) => task.taskState === "todo" || task.taskState === "in_progress";
@@ -312,8 +317,10 @@ export interface Flag {
   lead: string;
   rest: string;
   link: { label: string; to: FlagTarget };
+  /** The tasks the row counts, when it counts more than one: 看这 N 项 opens exactly these in place, so the number and the list cannot differ. */
+  tasks?: LeaderWorkTask[];
 }
-export type FlagTarget = { kind: "task"; taskId: string } | { kind: "agent"; key: string } | { kind: "phase"; phase: string } | { kind: "duty"; roleId: string } | { kind: "people" };
+export type FlagTarget = { kind: "task"; taskId: string } | { kind: "agent"; key: string } | { kind: "tasks" } | { kind: "duty"; roleId: string } | { kind: "people" };
 
 const quoted = (title: string) => `“${title}”`;
 
@@ -322,9 +329,11 @@ const quoted = (title: string) => `“${title}”`;
  * back and left for more than a day, work nobody holds, assignments made on an older version of their task, and duties past their review date
  * (only when no decision for the owner already asks about the trials).
  */
-export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderWorkTask[], staleIds: readonly string[], now: number, trialAsked: boolean): Flag[] {
+export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderWorkTask[], staleIds: readonly string[], now: number, trialAsked: boolean,
+  laterAt: ReadonlyMap<string, string> = new Map()): Flag[] {
   const stale = staleIds.length;
   const people = groups.flatMap(group => group.people);
+  const agreed = (task: LeaderWorkTask) => laterAt.get(task.taskId) ?? null;
   const rows: Flag[] = [];
   const stopped = people.filter(person => person.state === "stopped");
   if (stopped.length) rows.push({
@@ -338,24 +347,37 @@ export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderW
   if (idle.length) {
     const first = idle[0]!;
     const held = first.tasks.length;
+    const only = held === 1 ? first.tasks[0]! : null;
+    const onlyLater = only ? agreed(only) : null;
+    const longestHeld = held ? spanText(Math.max(...first.tasks.map(task => waitedMs(task) ?? 0))) : "";
     rows.push({
       kind: "idle", word: `闲了 ${spanText(first.idleMs!)}`, wordTone: "waiting", people: idle, duties: [],
       who: idle.length === 1 ? first.name : `${first.name}等 ${idle.length} 个`,
-      lead: held ? `手上有 ${held} 项任务，最久的已等 ${spanText(Math.max(...first.tasks.map(task => waitedMs(task) ?? 0)))}，` : "手上没有任务，",
-      rest: held ? "它一直没有动。接下来是统筹的事：现在派它去做，或者换人。" : "接下来是统筹的事：派活，或者交给分工评估要不要撤。",
+      lead: !held ? "手上没有任务，" : only ? `手上有 1 项任务，已等 ${longestHeld}，` : `手上有 ${held} 项任务，最久的已等 ${longestHeld}，`,
+      rest: !held ? "接下来是统筹的事：派活，或者交给分工评估要不要撤。"
+        : onlyLater ? `约好 ${clockText(onlyLater, now)} 再看。接下来是统筹的事：现在派它去做，或者照约定等。` : "它一直没有动。接下来是统筹的事：现在派它去做，或者换人。",
       link: held === 1 ? { label: "看这项任务", to: { kind: "task", taskId: first.tasks[0]!.taskId } } : { label: "看它", to: { kind: "agent", key: first.key } },
     });
   }
-  const back = people.flatMap(person => person.tasks.filter(task => task.phase === "rework" && (waitedMs(task) ?? 0) > day).map(task => ({ person, task })))
+  // Work sent back and left for more than a day: what somebody holds, and what nobody took back (the task list counts both under 被打回).
+  const back = people.flatMap(person => person.tasks.filter(task => task.phase === "rework" && (waitedMs(task) ?? 0) > day).map(task => ({ person: person as Person | null, task })))
+    .concat(unassigned.filter(task => openTask(task) && task.phase === "rework" && (waitedMs(task) ?? 0) > day).map(task => ({ person: null, task })))
     .sort((a, b) => (waitedMs(b.task) ?? 0) - (waitedMs(a.task) ?? 0));
   if (back.length) {
     const { person, task } = back[0]!;
+    const holders = [...new Set(back.flatMap(item => item.person ? [item.person] : []))];
+    const loose = back.filter(item => !item.person);
+    const owners = groups.filter(group => loose.some(item => item.task.owner === group.id));
+    const one = back.length === 1;
     rows.push({
-      kind: "back", word: "被打回", wordTone: "waiting", people: [...new Set(back.map(item => item.person))], duties: [],
-      who: back.length === 1 ? person.name : `${person.name}等 ${new Set(back.map(item => item.person)).size} 个`,
-      lead: back.length === 1 ? `${quoted(task.title)}被打回后搁了 ${spanText(waitedMs(task)!)}。` : `${back.length} 项任务被打回后搁了一天以上，最久的 ${spanText(waitedMs(task)!)}。`,
-      rest: back.length === 1 ? `之后没有再交付。接下来是${person.name}的事。` : "接下来是各自的事。",
-      link: back.length === 1 ? { label: "看这项任务", to: { kind: "task", taskId: task.taskId } } : { label: `看这 ${back.length} 项`, to: { kind: "phase", phase: "rework" } },
+      kind: "back", word: "被打回", wordTone: "waiting", people: holders, duties: holders.length ? [] : owners,
+      who: holders.length ? holders.length === 1 ? holders[0]!.name : `${holders.length} 个智能体` : owners.map(group => group.name).join("、") || "职责未写",
+      lead: one ? `${quoted(task.title)}被打回后搁了 ${spanText(waitedMs(task)!)}。`
+        : `${back.length} 项任务被打回后搁了一天以上，最久的 ${spanText(waitedMs(task)!)}${loose.length ? `，其中 ${loose.length} 项还没人接` : ""}。`,
+      rest: one ? person ? `之后没有再交付。接下来是${person.name}的事。` : "之后还没人接。接下来是统筹的事：指定人。"
+        : loose.length === back.length ? "接下来是统筹的事：指定人。" : loose.length ? "没人接的等统筹指定人，其余是各自的事。" : "接下来是各自的事。",
+      link: one ? { label: "看这项任务", to: { kind: "task", taskId: task.taskId } } : { label: `看这 ${back.length} 项`, to: { kind: "tasks" } },
+      ...(one ? {} : { tasks: back.map(item => item.task) }),
     });
   }
   const none = unassigned.filter(task => openTask(task) && !task.sessionLine && task.phase !== "awaiting_assignment");
@@ -363,19 +385,34 @@ export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderW
     const owners = groups.filter(group => none.some(task => task.owner === group.id));
     const longest = Math.max(...none.map(task => waitedMs(task) ?? 0));
     const each = owners.length > 1 && owners.every(group => none.filter(task => task.owner === group.id).length === 1);
+    const one = none.length === 1;
+    // What the task list says of the same tasks is said here too: one sent back sits under 被打回 there, one with a later look under 约好以后再看.
+    const returned = none.filter(task => task.phase === "rework").length;
+    const later = none.filter(task => agreed(task));
+    const laterWhen = later.length ? clockText(agreed(later[0]!)!, now) : "";
+    const also = one ? [returned ? "它是被打回后没人接的" : "", later.length ? `约好 ${laterWhen} 再看` : ""].filter(Boolean).join("，")
+      : [returned ? `${returned} 项是被打回的` : "", later.length ? `${later.length} 项约好 ${laterWhen}${later.length > 1 ? "起" : ""} 再看` : ""].filter(Boolean).join("，");
     rows.push({
       kind: "none", word: "没人接", wordTone: "idle", people: [], duties: owners,
       who: owners.length ? owners.map(group => group.name).join("、") : "职责未写",
-      lead: `名下${each ? "各有 1 项" : `有 ${none.length} 项`}任务还没人接，${longest ? `${each && none.every(task => Math.abs((waitedMs(task) ?? 0) - longest) < hour) ? "都" : "最久的"}等了 ${spanText(longest)}。` : ""}`,
-      rest: "接下来是统筹的事：指定人。",
-      link: none.length === 1 ? { label: "看这项任务", to: { kind: "task", taskId: none[0]!.taskId } } : { label: `看这 ${none.length} 项`, to: { kind: "phase", phase: "unassigned" } },
+      lead: `名下${each ? "各有 1 项" : `有 ${none.length} 项`}任务还没人接，${longest ? `${each && none.every(task => Math.abs((waitedMs(task) ?? 0) - longest) < hour) ? "都" : one ? "" : "最久的"}等了 ${spanText(longest)}。` : ""}${also ? `${one ? "" : "其中 "}${also}。` : ""}`,
+      rest: later.length === none.length ? "接下来是统筹的事：照约定到时指定人。" : "接下来是统筹的事：指定人。",
+      link: one ? { label: "看这项任务", to: { kind: "task", taskId: none[0]!.taskId } } : { label: `看这 ${none.length} 项`, to: { kind: "tasks" } },
+      ...(one ? {} : { tasks: [...none].sort((a, b) => (waitedMs(b) ?? 0) - (waitedMs(a) ?? 0)) }),
     });
   }
-  if (stale) rows.push({
-    kind: "stale", word: "要重新确认", wordTone: "idle", people: [], duties: groups.filter(group => group.layer === "system" && leaderTemplate(group.role)),
-    who: "统筹", lead: `${stale} 项任务派出去以后改过内容，`, rest: "原来派的人要重新确认才算数。接下来是统筹的事：重新指定。",
-    link: { label: stale === 1 ? "看这项任务" : "看第一项", to: { kind: "task", taskId: staleIds[0]! } },
-  });
+  if (stale) {
+    // The tasks themselves, when every one of them is among the open tasks read: then 看这 N 项 opens exactly them.
+    const known = new Map([...people.flatMap(person => person.tasks), ...unassigned].map(task => [task.taskId, task]));
+    const staleTasks = staleIds.flatMap(id => known.has(id) ? [known.get(id)!] : []);
+    const all = stale > 1 && staleTasks.length === stale;
+    rows.push({
+      kind: "stale", word: "要重新确认", wordTone: "idle", people: [], duties: groups.filter(group => group.layer === "system" && leaderTemplate(group.role)),
+      who: "统筹", lead: `${stale} 项任务派出去以后改过内容，`, rest: "原来派的人要重新确认才算数。接下来是统筹的事：重新指定。",
+      link: stale === 1 ? { label: "看这项任务", to: { kind: "task", taskId: staleIds[0]! } } : all ? { label: `看这 ${stale} 项`, to: { kind: "tasks" } } : { label: "看第一项", to: { kind: "task", taskId: staleIds[0]! } },
+      ...(all ? { tasks: staleTasks } : {}),
+    });
+  }
   const due = groups.filter(group => group.role && trialText(group.role, now)?.late);
   if (due.length && !trialAsked) rows.push({
     kind: "trial", word: "该回看了", wordTone: "waiting", people: [], duties: due,
@@ -385,8 +422,14 @@ export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderW
   return rows;
 }
 
-/** At most five rows open; the rest are said in one line (每一张列表都有上限). */
+/** At most five rows open under the ones that wait for the reader; the rest are said in one line (每一张列表都有上限). */
 export const flagRowLimit = 5;
+
+/** The tasks whose agreed next look the flags speak of: what nobody holds, and the one task of an agent free for more than a day. */
+export function tasksToAskLater(groups: readonly DutyGroup[], unassigned: readonly LeaderWorkTask[], limit = 16): LeaderWorkTask[] {
+  const idle = groups.flatMap(group => group.people).filter(person => person.idleMs !== null && person.idleMs > idleFlagMs && person.tasks.length === 1).map(person => person.tasks[0]!);
+  return [...new Map([...unassigned.filter(openTask), ...idle].map(task => [task.taskId, task])).values()].slice(0, limit);
+}
 export function flagSummary(rows: readonly Flag[]): string {
   return rows.map(row => row.kind === "stopped" ? `${row.people.length} 个停住了` : row.kind === "idle" ? `${row.people.length} 个闲了一天多`
     : row.kind === "back" ? "被打回后搁着" : row.kind === "none" ? "有任务没人接" : row.kind === "stale" ? "要重新确认" : "试行该回看").join(" · ");
