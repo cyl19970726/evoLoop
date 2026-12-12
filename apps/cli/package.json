@@ -1,4 +1,10 @@
 {
-  "name": "@evoloop/cli", "version": "0.1.0", "private": true, "type": "module",
-  "dependencies": { "@evoloop/contracts": "0.1.0" }
+  "name": "@evoloop/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@evoloop/contracts": "0.1.0",
+    "yaml": "2.9.1"
+  }
 }

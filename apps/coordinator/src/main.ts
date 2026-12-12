@@ -222,6 +222,8 @@ const usage = new UsageService({ uow, clock });
 // The runner is built after the service; the recovery authority asks it, once it exists, how effort reaches the runtime.
 const lateRunner: { current: { effortAppliesNextTurn(session: RuntimeSessionRecord): boolean; allowedReasoningEfforts(session: RuntimeSessionRecord): readonly string[] | null } | null } = { current: null };
 const service = new WorkflowService({
+  canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
+    entry.actorId === actorId && hasPermission(entry, projectId, "task")),
   memberRegistered: async (projectId, actorId) => (await currentIdentity()).some(entry =>
     entry.actorId === actorId && entry.projectIds.includes(projectId)),
   uow, clock, ids,

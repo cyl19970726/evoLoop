@@ -12,6 +12,7 @@ import { PgSessionMessages } from "./session-messages.js";
 import { PgNativeInputs } from "./native-input.js";
 import { PgNativeObservation } from "./native-observation.js";
 import { PgUsage } from "./usage.js";
+import { PgTeam } from "./team.js";
 import { PgSessionAssignments } from "./session-assignments.js";
 import { PgLeaderNoticePackets } from "./leader-notice-packets.js";
 import { PgScheduleDispatch } from "./schedule-dispatch.js";
@@ -178,6 +179,7 @@ class PgReader implements Reader {
   readonly nativeObservation: PgNativeObservation;
   readonly usage: PgUsage;
   readonly recovery: PgSessionRecovery;
+  readonly team: PgTeam;
   readonly sessionAssignments: PgSessionAssignments;
   readonly leaderNoticePackets: PgLeaderNoticePackets;
   readonly sessionLines: PgSessionLine;
@@ -203,6 +205,7 @@ class PgReader implements Reader {
     this.nativeInputs = new PgNativeInputs(client, projectId);
     this.nativeObservation = new PgNativeObservation(client, projectId);
     this.usage = new PgUsage(client, projectId);
+    this.team = new PgTeam(client, projectId);
     this.sessionAssignments = new PgSessionAssignments(client, projectId);
     this.leaderNoticePackets = new PgLeaderNoticePackets(client, projectId);
     this.sessionLines = new PgSessionLine(client, projectId);

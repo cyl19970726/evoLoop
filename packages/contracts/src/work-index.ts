@@ -160,6 +160,7 @@ export interface LeaderWorkTask {
     label: string;
   };
   assignment: LeaderWorkAssignment | null;
+  personalHandoff?: Pick<import("./team.js").Handoff, "state" | "recipientActorId" | "version" | "taskRevisionId">;
   /** Current entry in a managed Session's line, including the wait before formal assignment. */
   sessionLine?: { sessionId: string; position?: number; state: "queued" | "starting" | "suspended" } | null;
   /** For `awaiting_prerequisite`: the open Task this one waits for and its current state; null in every other phase. */

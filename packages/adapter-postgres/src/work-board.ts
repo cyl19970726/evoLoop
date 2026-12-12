@@ -130,6 +130,8 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
       FROM task t WHERE t.project_id=$1 AND t.state='todo'
         AND NOT EXISTS(SELECT 1 FROM resident_queue_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.state IN ('queued','held','claimed'))
         AND NOT EXISTS(SELECT 1 FROM session_line_entry l WHERE l.project_id=t.project_id AND l.task_id=t.task_id AND l.state IN ('queued','suspended','starting'))
+        AND COALESCE((SELECT h.state FROM task_handoff_revision h WHERE h.project_id=t.project_id AND h.task_id=t.task_id
+          ORDER BY h.version DESC LIMIT 1), '') NOT IN ('assigned','accepted')
         AND NOT EXISTS(SELECT 1 FROM task_session_assignment a WHERE a.project_id=t.project_id AND a.task_id=t.task_id AND a.state IN ('assigned','accepted'))
       ORDER BY since LIMIT ${LIMITS.ready}`);
     const readyNotQueued: WorkBoardWaitingTask[] = ready.map(r => ({ taskId: r.task_id, title: r.title, state: r.state, since: iso(r.since)! }));

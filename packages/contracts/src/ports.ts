@@ -41,6 +41,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   nativeInputs?: NativeInputReader;
   nativeObservation?: NativeObservationReader;
   usage?: UsageReader;
+  team?: import("./team.js").TeamReader;
   sessionAssignments?: SessionAssignmentReader;
   leaderNoticePackets?: LeaderNoticePacketReader;
   sessionLines?: SessionLineReader;
@@ -176,6 +177,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   nativeInputs?: NativeInputTransaction;
   nativeObservation?: NativeObservationTransaction;
   usage?: UsageTransaction;
+  team?: import("./team.js").TeamTransaction;
   sessionAssignments?: SessionAssignmentTransaction;
   leaderNoticePackets?: LeaderNoticePacketTransaction;
   sessionLines?: SessionLineTransaction;

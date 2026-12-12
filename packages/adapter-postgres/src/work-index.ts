@@ -130,6 +130,8 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       first_revision.first_at AS created_at,
       first_run.started_at,
       closure.closed_at AS completed_at,
+      personal.state AS personal_state, personal.version AS personal_version, personal.at AS personal_at,
+      personal.recipient_actor_id AS personal_actor, personal.task_revision_id AS personal_revision,
       assignment.state AS assignment_state,assignment.target_kind AS assignment_target_kind,
       assignment.target_id AS assignment_target_id,assignment.recipient_actor_id AS assignment_recipient_actor_id,
       assignment.task_revision_id AS assignment_task_revision_id,
@@ -192,6 +194,9 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
                WHEN follow_up_wait.waiting_on->>'kind'='task' AND waiting_task.open IS NOT FALSE THEN 'awaiting_prerequisite'
                ELSE 'awaiting_close' END
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL THEN 'awaiting_acceptance'
+        WHEN personal.state IN ('assigned','accepted') AND personal.task_revision_id<>t.current_revision_id THEN 'blocked'
+        WHEN personal.state='assigned' THEN 'awaiting_assignment'
+        WHEN personal.state='accepted' THEN 'ready'
         WHEN assignment.state IN ('assigned','accepted') AND assignment.task_revision_id<>t.current_revision_id THEN 'unassigned'
         WHEN assignment.state='assigned' THEN 'awaiting_assignment'
         WHEN t.state='todo' AND (assignment.state IS NULL OR assignment.state='released') THEN 'unassigned'
@@ -209,6 +214,9 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       WHERE c.project_id=t.project_id AND c.task_id=t.task_id
         AND c.task_revision_id=t.current_revision_id
       ORDER BY c.created_at DESC,c.closure_id DESC LIMIT 1) closure ON true
+    LEFT JOIN LATERAL (SELECT h.state,h.version,h.recipient_actor_id,h.task_revision_id,h.at
+      FROM task_handoff_revision h WHERE h.project_id=t.project_id AND h.task_id=t.task_id
+      ORDER BY h.version DESC LIMIT 1) personal ON true
     LEFT JOIN LATERAL (SELECT a.state,a.target_kind,a.target_id,a.recipient_actor_id,a.task_revision_id
       FROM task_session_assignment a
       WHERE a.project_id=t.project_id AND a.task_id=t.task_id
@@ -743,6 +751,11 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
     } else current = { stage: "unknown", startedAt: at, endedAt: null, source,
       waitingFor: { kind: "unknown", id: null } };
   }
+  if (["assigned", "accepted"].includes(row.personal_state) && ["awaiting_assignment", "ready"].includes(phase)) {
+    current = { stage: row.personal_state === "assigned" ? "awaiting_ack" : "awaiting_submission",
+      startedAt: validTime(row.personal_at), endedAt: null, source: { kind: "personal_handoff", id: String(row.personal_version) },
+      waitingFor: { kind: "user", id: row.personal_actor } };
+  }
   const published = [...uniqueEvents].reverse().find(event => event.kind === "publication_published" &&
     (!getRound()?.startedAt || Date.parse(event.at) >= Date.parse(getRound()!.startedAt!)));
   for (const item of rounds) item.elapsedMs = duration(item.startedAt, item.endedAt ?? observed);
@@ -797,6 +810,9 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
   const phase = taskPhase(row);
   const timing = taskTiming(row, observedAt);
   const reader = taskReaderState(row, phase);
+  const personal = ["assigned", "accepted"].includes(row.personal_state);
+  const waitingOnPerson = personal && ["awaiting_assignment", "ready"].includes(phase);
+  const staleHandoff = personal && phase === "blocked" && row.personal_revision !== row.current_revision_id;
   const assignment = row.assignment_state ? {
     state: row.assignment_state as "assigned" | "accepted" | "released",
     targetKind: row.assignment_target_kind as "owned" | "external",
@@ -808,9 +824,14 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
     kind: "task", taskId: row.task_id, version: int(row.version),
     currentRevisionId: row.current_revision_id, workChangeSequence: int(row.work_change_sequence ?? 0),
     title: row.title, taskKind: row.kind, taskState: row.state, owner: row.owner ?? null,
-    phase, nextAction: stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),
+    ...(row.personal_state ? { personalHandoff: { state: row.personal_state, recipientActorId: row.personal_actor,
+      version: row.personal_version, taskRevisionId: row.personal_revision } } : {}),
+    phase, nextAction: staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
+      : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
+      : stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),
     reader,
-    responsible: reader?.kind === "followed" ? reader.nextTask.state === "cancelled"
+    responsible: waitingOnPerson ? { kind: "user", id: row.personal_actor, label: "指定成员" }
+      : reader?.kind === "followed" ? reader.nextTask.state === "cancelled"
       ? { kind: "role", id: reader.nextTask.owner, label: "负责职责" }
       : { kind: "task", id: reader.nextTask.id, label: reader.nextTask.title }
       : reader?.kind === "missing-question" || reader?.kind === "purpose-unspecified" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }

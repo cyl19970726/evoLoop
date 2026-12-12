@@ -1,9 +1,11 @@
+import { requireNoHumanHandoff } from "../team.js";
 import type { Task } from "@evoloop/contracts";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 
 /** Explicit concrete assignment wins over a same-Role guess; legacy work remains compatible. */
 export async function requireAssignedSession(reader: Reader, task: Task, sessionId: string,
   establishedQueueClaim = false, beforeRevisionMismatch?: () => Promise<void>): Promise<void> {
+  await requireNoHumanHandoff(reader, task.id);
   const assignment = await reader.sessionAssignments?.getTaskSessionAssignment(task.id);
   if (!assignment || assignment.state === "released") return;
   if (assignment.target.kind !== "owned" || assignment.target.sessionId !== sessionId)

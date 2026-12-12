@@ -27,6 +27,8 @@ import { applySessionMessage } from "./session-messages/index.js";
 import { applyNativeInputReply } from "./native-input/index.js";
 export { NativeInputService } from "./native-input/index.js";
 import type { SessionMessageCommand } from "@evoloop/contracts/session-messages";
+import { applyTeam, guardTeamCommand } from "./team.js";
+export { requireTeamRoute } from "./team.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
 import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
 import { applySessionLine } from "./session-line/index.js";
@@ -60,6 +62,7 @@ export { DomainError } from "@evoloop/contracts/ports";
 
 export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFactory; hasher: ContentHasher;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
+  canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
   /** Runtime that Roles not yet bound are bound to when their first Session is reserved; absent means codex. */
   runtimeProvider?: import("@evoloop/contracts/runtime").RuntimeProvider;
   /** Runtimes this service drives; absent means only `runtimeProvider`. */
@@ -206,7 +209,7 @@ export class WorkflowService {
     await this.deps.uow.read(command.projectId, reader => assertRequiredLines(() => reader, command));
   }
 
-  async execute(principal: Principal, input: CommandInput, bypassedStaffingChecks: readonly StaffingBypassCode[] = []): Promise<CommandResult> {
+  async execute(principal: Principal, input: CommandInput, bypassedStaffingChecks: readonly StaffingBypassCode[] = [], confirmationEntry?: string): Promise<CommandResult> {
     const parsed = commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
@@ -228,7 +231,7 @@ export class WorkflowService {
       let result: CommandResult;
       let effects: Effect[] = [];
       try {
-        const outcome = await tx.savepoint(() => this.apply(tx, principal, command, createdAt, bypassedStaffingChecks));
+        const outcome = await tx.savepoint(() => this.apply(tx, principal, command, createdAt, bypassedStaffingChecks, confirmationEntry));
         result = outcome.result;
         effects = outcome.effects;
       } catch (error) {
@@ -273,7 +276,11 @@ export class WorkflowService {
     if (!latest || latest.id !== delivery.id) throw new DomainError("DELIVERY_NOT_CURRENT", "Only the Task's current delivery can be marked");
     return { task, delivery };
   }
-  private async apply(tx: Transaction, principal: Principal, command: Command, now: string, bypassedStaffingChecks: readonly StaffingBypassCode[]): Promise<Outcome> {
+  private async apply(tx: Transaction, principal: Principal, command: Command, now: string, bypassedStaffingChecks: readonly StaffingBypassCode[], confirmationEntry?: string): Promise<Outcome> {
+    if (command.type === "team.configure" || command.type === "team.dispatch" ||
+        command.type === "task.handoff.respond" || command.type === "task.handoff.release")
+      return applyTeam(tx, principal, command, now, this.deps);
+    await guardTeamCommand(tx, principal, command, confirmationEntry);
     if (command.type.startsWith("task.attention."))
       return applyTaskAttention(tx, command as import("@evoloop/contracts").TaskAttentionCommand,
         principal.actorId, now);
@@ -1178,7 +1185,7 @@ export class WorkflowService {
       const task = required(await reader.getTask(taskId), "Task");
       const revision = required(await reader.getTaskRevision(taskId, task.currentRevisionId), "Task revision");
       const basis = revision.basisSetId ? required(await reader.getBasisSet(taskId, revision.id, revision.basisSetId), "Basis set") : null;
-      return { task, revision, basis, links: await reader.listLinks(taskId), impacts: await reader.listImpacts(taskId), decisions: await reader.listBasisDecisions(taskId), proposal: await reader.getTaskProposal(taskId), judgements: await reader.listTaskJudgements(taskId), deliveries: await reader.listDeliveries(taskId), observations: await reader.listObservations(taskId), closures: await reader.listTaskClosures(taskId) };
+      return { task, revision, basis, personalHandoff: await reader.team?.handoff(taskId) ?? null, links: await reader.listLinks(taskId), impacts: await reader.listImpacts(taskId), decisions: await reader.listBasisDecisions(taskId), proposal: await reader.getTaskProposal(taskId), judgements: await reader.listTaskJudgements(taskId), deliveries: await reader.listDeliveries(taskId), observations: await reader.listObservations(taskId), closures: await reader.listTaskClosures(taskId) };
     });
   }
   /** Which schedule occurrence created the Task (null when none); read from the occurrence row, not from revision text. */
@@ -1392,6 +1399,22 @@ export class WorkflowService {
   }
   getSessionMessageRecord(principal: Principal, projectId: string, messageId: string) {
     return this.read(principal, projectId, reader => reader.sessionMessages?.getSessionMessage(messageId) ?? Promise.resolve(null));
+  }
+  getTeam(principal: Principal, projectId: string) {
+    return this.read(principal, projectId, reader => reader.team?.current() ?? Promise.resolve(null));
+  }
+  listPersonalHandoffs(principal: Principal, projectId: string, after: string | null, limit: number) {
+    return this.read(principal, projectId, async reader => {
+      const rows = await reader.team?.inbox(principal.actorId, after, limit + 1) ?? [];
+      return { items: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1]!.taskId : null };
+    });
+  }
+  getHandoffHistory(principal: Principal, projectId: string, taskId: string, before: number | null, limit: number) {
+    return this.read(principal, projectId, async reader => {
+      required(await reader.getTask(taskId), "Task");
+      const rows = await reader.team?.history(taskId, before, limit + 1) ?? [];
+      return { items: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1]!.version : null };
+    });
   }
   getTaskAssignment(principal: Principal, projectId: string, taskId: string) {
     return this.read(principal, projectId, reader => reader.sessionAssignments?.getTaskSessionAssignment(taskId) ?? Promise.resolve(null));

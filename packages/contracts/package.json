@@ -21,6 +21,7 @@
     "./staffing": "./dist/staffing.js",
     "./task-timing": "./dist/task-timing.js",
     "./process-documents": "./dist/process-documents.js",
+    "./team": "./dist/team.js",
     "./roles": "./dist/roles.js",
     "./role-skills": "./dist/role-skills.js",
     "./resident-hosts": "./dist/resident-hosts.js",
