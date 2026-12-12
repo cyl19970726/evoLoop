@@ -20,7 +20,7 @@
 | [普通 Task 的每日复制](#4-普通-task-的每日复制) | `scheduling.taskTimingGrants` | 空 | 每次创建、改时和物化时重读 | [一次与每日复制](../architecture/contracts.md#普通-task-的一次与每日复制) |
 | [受管 Session 编制](#6-受管-session-编制所需配置) | `residentQueue.roleActors`、`runtime.materialCli`、`runtime.grants` 等 | 无（逐项见该节） | `session prepare` 每次重读；`runtime.enabled`、新增 HTTP 令牌、`runtime.grants` 新增的工作目录或模型要重启 | [准备或复用受管 Session](agent-cli.md#准备或复用受管-session) |
 | [加人规则与试行回看任务](#8-加人规则与试行回看任务) | `staffing` | 不拦、不建任务（未配置或 `enabled:false`） | 每次新建 Session 和每轮回看都重读；`pollIntervalMs` 只在启动时读 | [分工检查与加人规则](../architecture/contracts.md#分工检查与加人规则) |
-| [任务方法的结果回看](../product/tasks-and-documents.md#这一类事怎样越做越好) | `methodResultReviewers`（每个项目一项：`projectId`、`actorId`） | 空：任务关闭时不请任何人看 | 启动时读，改后重启 | [正文、执行与验收责任](../architecture/contracts.md#正文执行与验收责任) |
+| [任务方法的结果回看](../product/tasks-and-documents.md#这一类事怎样越做越好) | `methodResultReviewers`（每个项目一项：`projectId`、`actorId`） | 空：任务关闭时不请任何人看 | 启动时读，改后重启 | [验收：声明、接力与关闭条件](../architecture/contracts.md#验收声明接力与关闭条件) |
 | [阶段关注](#5-阶段关注) | 没有开关，门槛用命令修订 | 服务运行就评估，每 30 秒一次 | 不适用 | [阶段等待由事实推导](../architecture/contracts.md#阶段等待由事实推导) |
 | [用量上限与上下文交接](#7-用量上限与上下文交接) | `runtime.dailyBudget`、`runtime.contextBudget` | 都不限 | 上限与开关在每个普通结果通知前重读；账本时区在启动时读 | [长会话的上下文交接](../architecture/session-runtime.md#长会话的上下文交接与每日用量上限) |
 

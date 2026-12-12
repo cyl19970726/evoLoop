@@ -135,7 +135,7 @@ npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 
 专用上传和引用仍用 request schema；命令只证明服务回执，不证明长期效果。当前能力见[阶段路线的当前基线](../roadmap.md#当前基线)；Task 与 Document 模型简化当时的实测见[路线图历史 C5](../references/roadmap-history.md#c5-taskdocument-模型简化)。
 
-负责人讨论的决定使用 `discussion.decision.record`，由核心同事务追加讨论事件和所属 Document 正文；通用 `document.revise` 不会同步讨论指针。若另行编辑后返回 `DOCUMENT_CHANGED`，先核对原操作的确定拒绝，再完整回读讨论登记版与文档当前版、哈希及最新决定。经实际判断后，以新意图/新操作 ID、当前 Discussion `expectedVersion`、真实当前 `documentRevisionId` 及最新决定的 supersede 引用提交，并显式增加 `documentRecovery: { expectedDocumentVersion, reason }`。核心仅在确有失配、版本匹配且原件可核时，从当前正文追加恢复依据和本次决定；旧修订、拒绝记录及冻结输入不变。不失配时不提供恢复字段，不能直接改数据库指针。操作未知仍先按原 ID 对账，讨论及文档权威见[项目数据](../architecture/project-data.md#3-关系与认知读取)；实际操作也应读取项目内业务技能的讨论指引。
+负责人讨论的决定使用 `discussion.decision.record`，由核心同事务追加讨论事件和所属 Document 正文；通用 `document.revise` 不会同步讨论指针。若另行编辑后返回 `DOCUMENT_CHANGED`，先核对原操作的确定拒绝，再完整回读讨论登记版与文档当前版、哈希及最新决定。经实际判断后，以新意图/新操作 ID、当前 Discussion `expectedVersion`、真实当前 `documentRevisionId` 及最新决定的 supersede 引用提交，并显式增加 `documentRecovery: { expectedDocumentVersion, reason }`。核心仅在确有失配、版本匹配且原件可核时，从当前正文追加恢复依据和本次决定；旧修订、拒绝记录及冻结输入不变。不失配时不提供恢复字段，不能直接改数据库指针。操作未知仍先按原 ID 对账，讨论及文档权威见[项目数据](../architecture/project-data.md#7-负责人讨论)；实际操作也应读取项目内业务技能的讨论指引。
 
 外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）。
 
@@ -332,7 +332,7 @@ npm run --silent cli -- receipts retry "$RECEIPT_ID"
 6. **派发并核启动。** 预留前顺序为 `task.start` → `task.assignment.set`（接收者写该 Session 实际签署交付的业务 CLI 身份，不是 `target-owner` 这类预约者身份）→ 接手确认；`task.start` 会使既有分派过期，须在其后重新分派。要求独立验收的 Task 缺分派、分派过期或接收者未固定时，`runtime.run.reserve` 当场拒绝并指出缺项，不新建 Run。这条检查的前置与边界：①新建的业务 Task 默认由独立智能体验收（`task.create` 不写 `acceptanceTarget`，或写 `human` 以外的对象），所以都受这条规则；只有没有记录验收方式的旧数据不受；做验收样本时先设验收方式，再分派，再接手。②先过授权再过接收者检查：没有该职责与范围的运行授权（或不是复核身份）的调用者先得到 `FORBIDDEN`（403），到不了这条检查，所以 403 不能证明接收者规则被走过。③检查在 HTTP 命令入口（`/api/commands`）；队列和 Session 队伍的自动派发走内部命令，不经这条检查（队伍先分派并等接手确认，见 [Session 运行时](../architecture/session-runtime.md)）。④动态（brokered）Session 的业务 CLI 身份到 Run 启动时才确定，预留时没有配置值可比，只要求分派已固定接收者；接收者与身份是否一致由启动预检把关。按 `command schema runtime.run.reserve` 提供当前 **Task** 版本（`expectedVersion` 不是 Session 版本）、ready Session 与固定工作输入，回读预留与启动状态；执行者须在 Run 仍有效时先完成第 7 步的本人提交，负责人随后核终态。Task 须 in_progress 且 owner 与 Session Role 一致，Task 和 Session 均无在途或 unknown Run；普通后续 Turn 可复用空闲 ready Session。结果不明时按[原操作恢复](#未知结果与本地回执)核对。
 7. **核产物与交付。** 当前普通 Run 的固定收件人在 Run 有效时按[本人提交](#普通-run-本人提交与终态封存)以业务 CLI 身份签 `ordinary.submit`，固定真实产物引用、修订/hash 与检查证据；终态封存器核原 Run 后生成 Delivery。负责人亲验 submission、Run 终态、Delivery 与固定输入一致性；约定了验收时先由指定消费者对当前交付真实签 `used` 观察，再由有权者按原 Task 判据关闭。历史 direct Run 缺固定收件事实时，本人提交明确拒绝，有权者核旧产物后才按旧合同以 `delivery.record` 和 `runId` 登记。
 
-普通 Run 不发 broker worker 身份，控制者不能代签 `ordinary.submit`、`worker.submit` 或冒充 Agent 消费者亲用；外部真人消费仍按既有 reviewer attestation 合同记录。worker 自助报告须走[受管 Dispatch/broker 路径](#受管执行与自动接续)。自动 Loop 逐 Dispatch 新建 Session，绑定不触发复用；Desktop 自动桥接和侧栏注册没有已验证保证，普通业务长期自动巡检仍未实现。Role 与承载实例的合同见[RoleRegistry 与 SessionRuntime](../architecture/contracts.md#4-roleregistry-与-sessionruntime)。
+普通 Run 不发 broker worker 身份，控制者不能代签 `ordinary.submit`、`worker.submit` 或冒充 Agent 消费者亲用；外部真人消费仍按既有 reviewer attestation 合同记录。worker 自助报告须走[受管 Dispatch/broker 路径](#受管执行与自动接续)。自动 Loop 逐 Dispatch 新建 Session，绑定不触发复用；Desktop 自动桥接和侧栏注册没有已验证保证，普通业务长期自动巡检仍未实现。Role 与承载实例的合同见[职责与 Session](../architecture/contracts.md#职责与-session)。
 
 ## Lead 分派、返工与再次承接
 

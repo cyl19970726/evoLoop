@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "diagram_type": "erd",
+  "meta": {
+    "title": "运行侧：Session、Run、交付证据、调度与通知",
+    "subtitle": "只画关键表和关键外键；所有键都以 project_id 开头，图中省略同项目约束",
+    "locale": "zh-CN",
+    "output": "docs/assets/storage-runtime.html",
+    "quality_profile": "showcase"
+  },
+  "layout": {
+    "mode": "grid",
+    "gapY": 56,
+    "gapX": 72
+  },
+  "entities": [
+    {
+      "id": "schedule_revision", "label": "schedule_revision", "tag": "日程", "row": 0, "col": 0, "width": 300,
+      "attributes": [
+        { "name": "revision_id", "type": "uuid", "key": "pk" },
+        { "name": "schedule_id", "type": "uuid", "key": "pk" },
+        { "name": "timezone", "type": "text" },
+        { "name": "task_template", "type": "jsonb" }
+      ]
+    },
+    {
+      "id": "schedule_occurrence", "label": "schedule_occurrence", "tag": "日程", "row": 1, "col": 0, "width": 300,
+      "attributes": [
+        { "name": "planned_at_utc", "type": "timestamptz", "key": "pk" },
+        { "name": "schedule_revision_id", "type": "uuid", "key": "fk", "references": "schedule_revision.revision_id" },
+        { "name": "task_id", "type": "uuid", "key": ["fk", "uk"], "references": "task.task_id" }
+      ]
+    },
+    {
+      "id": "session_line_entry", "label": "session_line_entry", "tag": "Session 队伍", "row": 2, "col": 0, "width": 300,
+      "attributes": [
+        { "name": "entry_id", "type": "uuid", "key": "pk" },
+        { "name": "session_id", "type": "uuid", "key": "fk", "references": "session_line.session_id" },
+        { "name": "task_id", "type": "uuid｜排队中唯一", "key": "fk", "references": "task.task_id" },
+        { "name": "state", "type": "text" },
+        { "name": "run_id", "type": "uuid" }
+      ]
+    },
+    {
+      "id": "session_line", "label": "session_line", "tag": "Session 队伍", "row": 3, "col": 0, "width": 300,
+      "attributes": [
+        { "name": "session_id", "type": "uuid", "key": ["pk", "fk"], "references": "runtime_session.session_id" },
+        { "name": "controller_actor_id", "type": "text" },
+        { "name": "version", "type": "int" }
+      ]
+    },
+    {
+      "id": "task", "label": "task", "tag": "主数据", "row": 1, "col": 1, "width": 300,
+      "attributes": [
+        { "name": "task_id", "type": "uuid", "key": "pk" },
+        { "name": "current_revision_id", "type": "uuid" },
+        { "name": "state", "type": "text" }
+      ]
+    },
+    {
+      "id": "task_revision", "label": "task_revision", "tag": "主数据", "row": 2, "col": 1, "width": 300,
+      "attributes": [
+        { "name": "revision_id", "type": "uuid", "key": "pk" },
+        { "name": "task_id", "type": "uuid", "key": ["pk", "fk"], "references": "task.task_id" },
+        { "name": "basis_set_id", "type": "uuid" }
+      ]
+    },
+    {
+      "id": "basis_set", "label": "basis_set", "tag": "主数据", "row": 3, "col": 1, "width": 300,
+      "attributes": [
+        { "name": "basis_set_id", "type": "uuid", "key": "pk" },
+        { "name": "task_revision_id", "type": "uuid", "key": ["pk", "fk"], "references": "task_revision.revision_id" },
+        { "name": "sealed", "type": "boolean" }
+      ]
+    },
+    {
+      "id": "runtime_session", "label": "runtime_session", "tag": "Session", "row": 4, "col": 1, "width": 300,
+      "attributes": [
+        { "name": "session_id", "type": "uuid", "key": "pk" },
+        { "name": "role_id", "type": "text" },
+        { "name": "runtime_provider", "type": "codex/claude" },
+        { "name": "native_thread_id", "type": "text", "key": "uk" },
+        { "name": "state", "type": "text" }
+      ]
+    },
+    {
+      "id": "session_message", "label": "session_message", "tag": "Session", "row": 4, "col": 2, "width": 300,
+      "attributes": [
+        { "name": "message_id", "type": "uuid", "key": "pk" },
+        { "name": "session_id", "type": "uuid", "key": "fk", "references": "runtime_session.session_id" },
+        { "name": "operation_id", "type": "uuid", "key": "uk" },
+        { "name": "state", "type": "text" },
+        { "name": "sender_origin", "type": "text" }
+      ]
+    },
+    {
+      "id": "session_message_processing", "label": "session_message_processing", "tag": "Session", "row": 4, "col": 3, "width": 320,
+      "attributes": [
+        { "name": "processing_id", "type": "uuid", "key": "pk" },
+        { "name": "message_id", "type": "uuid", "key": ["fk", "uk"], "references": "session_message.message_id" },
+        { "name": "native_turn_id", "type": "text" },
+        { "name": "state", "type": "text" },
+        { "name": "failure_category", "type": "text" }
+      ]
+    },
+    {
+      "id": "task_closure", "label": "task_closure", "tag": "Run 与交付", "row": 1, "col": 2, "width": 300,
+      "attributes": [
+        { "name": "closure_id", "type": "uuid", "key": "pk" },
+        { "name": "task_revision_id", "type": "uuid", "key": "fk", "references": "task_revision.revision_id" },
+        { "name": "delivery_id", "type": "uuid", "key": "fk", "references": "delivery.delivery_id" }
+      ]
+    },
+    {
+      "id": "delivery", "label": "delivery", "tag": "Run 与交付", "row": 2, "col": 2, "width": 300,
+      "attributes": [
+        { "name": "delivery_id", "type": "uuid", "key": "pk" },
+        { "name": "task_revision_id", "type": "uuid", "key": "fk", "references": "task_revision.revision_id" },
+        { "name": "run_id", "type": "uuid｜同 Task", "key": "fk", "references": "runtime_run.run_id" }
+      ]
+    },
+    {
+      "id": "runtime_run", "label": "runtime_run", "tag": "Run 与交付", "row": 3, "col": 2, "width": 300,
+      "attributes": [
+        { "name": "run_id", "type": "uuid", "key": "pk" },
+        { "name": "basis_set_id", "type": "uuid｜连同修订", "key": "fk", "references": "basis_set.basis_set_id" },
+        { "name": "session_id", "type": "uuid", "key": "fk", "references": "runtime_session.session_id" },
+        { "name": "operation_id", "type": "uuid", "key": "uk" },
+        { "name": "state", "type": "text" }
+      ]
+    },
+    {
+      "id": "consumer_observation", "label": "consumer_observation", "tag": "使用观察", "row": 2, "col": 3, "width": 320,
+      "attributes": [
+        { "name": "observation_id", "type": "uuid", "key": "pk" },
+        { "name": "delivery_id", "type": "uuid", "key": "fk", "references": "delivery.delivery_id" },
+        { "name": "result", "type": "text" }
+      ]
+    },
+    {
+      "id": "leader_result_notice", "label": "leader_result_notice", "tag": "Leader 通知", "row": 3, "col": 3, "width": 320,
+      "attributes": [
+        { "name": "notice_id", "type": "uuid", "key": "pk" },
+        { "name": "kind", "type": "text", "key": "uk" },
+        { "name": "source_event_id", "type": "uuid", "key": "uk" },
+        { "name": "recipient_session_id", "type": "uuid", "key": "fk", "references": "runtime_session.session_id" },
+        { "name": "level", "type": "生成列" }
+      ]
+    }
+  ],
+  "relationships": [
+    { "id": "occ_rev", "from": "schedule_occurrence", "to": "schedule_revision", "label": "按哪版计算", "fromCardinality": "many", "toCardinality": "one" },
+    { "id": "occ_task", "from": "schedule_occurrence", "to": "task", "label": "生成", "fromCardinality": "one", "fromOptional": true, "toCardinality": "one", "toOptional": true },
+    { "id": "entry_line", "from": "session_line_entry", "to": "session_line", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one" },
+    { "id": "entry_task", "from": "session_line_entry", "to": "task", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one" },
+    { "id": "line_session", "from": "session_line", "to": "runtime_session", "fromCardinality": "one", "fromOptional": true, "toCardinality": "one" },
+    { "id": "rev_task", "from": "task_revision", "to": "task", "fromCardinality": "many", "toCardinality": "one" },
+    { "id": "basis_rev", "from": "basis_set", "to": "task_revision", "fromCardinality": "one", "fromOptional": true, "toCardinality": "one" },
+    { "id": "run_basis", "from": "runtime_run", "to": "basis_set", "label": "固定修订+依据", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one" },
+    { "id": "run_session", "from": "runtime_run", "to": "runtime_session", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one" },
+    { "id": "delivery_rev", "from": "delivery", "to": "task_revision", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one" },
+    { "id": "delivery_run", "from": "delivery", "to": "runtime_run", "label": "来自哪次 Run", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one", "toOptional": true, "identifying": false },
+    { "id": "closure_rev", "from": "task_closure", "to": "task_revision", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one" },
+    { "id": "closure_delivery", "from": "task_closure", "to": "delivery", "label": "据此关闭", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one", "toOptional": true, "identifying": false },
+    { "id": "obs_delivery", "from": "consumer_observation", "to": "delivery", "label": "实际使用", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one" },
+    { "id": "msg_session", "from": "session_message", "to": "runtime_session", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one" },
+    { "id": "proc_msg", "from": "session_message_processing", "to": "session_message", "fromCardinality": "one", "fromOptional": true, "toCardinality": "one" },
+    { "id": "notice_session", "from": "leader_result_notice", "to": "runtime_session", "label": "投给 Leader", "fromCardinality": "many", "fromOptional": true, "toCardinality": "one", "toOptional": true, "identifying": false }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Run 固定当时的依据",
+      "items": [
+        "runtime_run 的复合外键指向 basis_set，同时固定 TaskRevision 和依据集合。",
+        "同一 Task、同一 Session 各自至多一个未结束的 Run（部分唯一索引）。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "运行结束不等于通过验收",
+      "items": [
+        "delivery、consumer_observation、task_closure 各自追加，不改写 Run。",
+        "关闭要有交付，验收要求实际使用时还要有关联的使用观察。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "调度只排队，不开始",
+      "items": [
+        "日程到点生成 Task；队伍项再在轮到时开 Run。",
+        "同一 Task 在 queued/suspended/starting 中只能排一处。"
+      ]
+    }
+  ]
+}
