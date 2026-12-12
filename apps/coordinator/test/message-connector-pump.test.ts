@@ -160,7 +160,10 @@ test("an incoming sender outside the reviewed allowlist is recorded and denied",
 });
 
 type ConnectorReplyKind='native'|'bounded_unread';
-function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok'){
+function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok', kinds=['message_observed']){
+  const end=kinds.length+1;
+  const pendingReview=new Map<number,ConnectorUnhandledEvent>();
+  let admissions=0;
   const standard={...route,mode:'standard' as const,sessionRef:'standard-session',
     sendTargets:[conversationId],capabilities:{...route.capabilities,sendText:true}};
   let currentRoute=standard,claimed=false,turnState:string|null=null,decisionStatus:string|null=null;
@@ -178,14 +181,14 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok'){
     if(method==='binding')return result(method,{conversation_id:conversationId,control:'active',owner:'owner',epoch:7,
       owner_session_ref:standard.sessionRef,thread_id:standard.targetThreadId});
     if(method==='inbox_status')return result(method,{conversation_id:conversationId,owner:'owner',epoch:7,
-      deliveries:[{delivery_id:12,owner:'owner',epoch:7,cursor_start:2,cursor_end:2,
+      deliveries:[{delivery_id:12,owner:'owner',epoch:7,cursor_start:2,cursor_end:end,
         session_ref:'standard-session',status:decisionStatus??(claimed?'claimed':'pending')}]});
     if(method==='inbox_claim'){assert.equal(claimAttempt?.routeVersion,3);
       assert.equal(claimAttempt?.observed,false);claimed=true;return result(method,{conversation_id:conversationId,
-      status:'claimed',delivery_id:12,owner:'owner',epoch:7,token:'claim-token',cursor_start:2,cursor_end:2});}
+      status:'claimed',delivery_id:12,owner:'owner',epoch:7,token:'claim-token',cursor_start:2,cursor_end:end});}
     if(method==='inbox_show')return result(method,{conversation_id:conversationId,delivery_id:12,
       owner:'owner',epoch:7,status:'claimed',session_ref:'standard-session',
-      cursor_start:2,cursor_end:2,token:'claim-token',turn_state:turnState});
+      cursor_start:2,cursor_end:end,token:'claim-token',turn_state:turnState});
     if(method==='transport_status')return result(method,{conversation_id:conversationId,
       deliveries:turnState==='reserved'||turnState==='recorded'?[{delivery_id:12,
         conversation_id:conversationId,owner:'owner',epoch:7,status:'claimed',turn_state:turnState,
@@ -194,11 +197,12 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok'){
     if(method==='reserve_turn'){turnState='reserved';return result(method,{delivery_id:12,turn_state:'reserved',
       session_ref:'standard-session',already_reserved:false});}
     if(method==='events')return result(method,{conversation_id:conversationId,delivery_id:12,
-      events:[{cursor:2,kind:'message_observed',direction:'incoming',message:{sender:'peer',content:{Text:'hello'}}}],
-      next_cursor:2,has_more:false});
+      events:kinds.map((kind,index)=>({cursor:index+2,kind:kind==='image'?'message_observed':kind,
+        direction:'incoming',message:{sender:'peer',content:kind==='image'?{Image:{}}:{Text:'hello'}}})),
+      next_cursor:end,has_more:false});
     if(method==='record_turn'){assert.equal(params.turn_id,'native-turn');turnState='recorded';
       return result(method,{delivery_id:12,turn_state:'recorded',thread_id:'thread',turn_id:'native-turn'});}
-    if(method==='finish_turn'){turnState='completed';return result(method,{delivery_id:12,turn_state:'completed'});}
+    if(method==='finish_turn'){turnState=String(params.status);return result(method,{delivery_id:12,turn_state:turnState});}
     if(method==='send_text'){
       sentText=String(params.text);
       if(sendOutcome==='unknown')return{state:'unknown' as const,method,businessRequestId:params.request_id,
@@ -213,7 +217,7 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok'){
       return result(method,{delivery_id:12,status:decisionStatus});}
     throw new Error(`unexpected ${method}`);
   }};
-  const decisions={messages:async()=>[{eventCursor:2,messageId:id(9),messageState,processingState,
+  const decisions={unhandled:async()=>[...pendingReview.values()],messages:async()=>admitted.size===0?[]:[{eventCursor:2,messageId:id(9),messageState,processingState,
     nativeTurnId,response,responseKind}],
     claim:async()=>claimAttempt,
     markClaimAttempted:async(_project:string,_binding:string,_delivery:number,routeVersion:number)=>{
@@ -242,24 +246,122 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok'){
         savedDecision?.cursorStart!==terminal.cursorStart||savedDecision?.cursorEnd!==terminal.cursorEnd)
         return false;
       savedDecision={...savedDecision,state:'completed'};return true;}};
-  const pump=new ConnectorIngressPump({gateway:gateway as unknown as ConnectorIngressPumpDeps['gateway'],
+  const createPump=()=>new ConnectorIngressPump({gateway:gateway as unknown as ConnectorIngressPumpDeps['gateway'],
     projects:async()=>[route.projectId],routes:{list:async()=>({items:[currentRoute],nextCursor:null}),
       get:async()=>currentRoute},
     links:{getBySource:async(_project:string,source:ConnectorSource)=>admitted.get(source.eventCursor)??null,
       admitTrusted:async input=>{const link=input as unknown as ConnectorMessageLink;
+        admissions++;
         admitted.set(input.source.eventCursor,link);return link;},
-      getUnhandledBySource:async()=>false},
+      recordUnhandled:async input=>{
+        const prior=pendingReview.get(input.source.eventCursor);
+        if(prior)assert.deepEqual(input,prior);
+        pendingReview.set(input.source.eventCursor,input);
+      },
+      getUnhandledBySource:async(_project,source)=>pendingReview.has(source.eventCursor)},
     decisions:decisions as unknown as NonNullable<ConnectorIngressPumpDeps['decisions']>,
     canWrite:()=>true,enabled:async()=>true,qualifyReceiver:async()=>true,pollIntervalMs:1000,
     onError:error=>errors.push(error)});
-  return {pump,calls,errors,
+  return {pump:createPump(),createPump,calls,errors,pendingReview,admitted,admissions:()=>admissions,
     finishReply:(text:string|null,kind:ConnectorReplyKind)=>{
       currentRoute={...standard,state:'paused',version:4};
       messageState='replied';processingState='completed';nativeTurnId='native-turn';
       response=text;responseKind=kind;},
+    seedDecision:(decision:string)=>{savedDecision={decision,routeVersion:standard.version,state:'prepared'};},
     response:()=>response,savedDecision:()=>savedDecision,sentText:()=>sentText,
     sends:()=>calls.filter(value=>value==='send_text').length,completeParams:()=>completeParams};
 }
+
+test('incoming update alone remains reviewable after restart without a new message',async()=>{
+  const fixture=standardDeliveryFixture('ok',['message_updated']);
+  await fixture.pump.tick();
+  const restarted=fixture.createPump();
+  for(let tick=0;tick<4;tick++)await restarted.tick();
+  assert.deepEqual(fixture.errors,[]);
+  assert.equal(fixture.admitted.size,0);
+  assert.equal(fixture.pendingReview.size,1);
+  const review=fixture.pendingReview.get(2)!;
+  assert.equal(review.eventKind,'message_updated');
+  assert.equal(review.reason,'unsupported_content');
+  assert.equal(review.source.replyToEventCursor,null);
+  assert.equal(JSON.stringify(review).includes('hello'),false);
+  assert.equal(fixture.completeParams()?.decision,'defer');
+  assert.equal(fixture.sends(),0);
+  assert.equal(fixture.calls.filter(method=>method==='inbox_claim').length,1);
+});
+
+for (const kind of ['image','message_updated']) {
+  test(`text mixed with ${kind} retains review across replay and suppresses automatic reply`,async()=>{
+    const fixture=standardDeliveryFixture('ok',['message_observed',kind]);
+    await fixture.pump.tick();
+    const restarted=fixture.createPump();
+    await restarted.tick();
+    fixture.finishReply('not for sending','native');
+    for(let tick=0;tick<5;tick++)await restarted.tick();
+    assert.deepEqual(fixture.errors,[]);
+    assert.deepEqual([...fixture.admitted.keys()],[2]);
+    assert.equal(fixture.admissions(),1);
+    assert.deepEqual([...fixture.pendingReview.keys()],[3]);
+    assert.equal(fixture.completeParams()?.decision,'defer');
+    assert.equal(fixture.sends(),0);
+    assert.equal(fixture.calls.filter(method=>method==='inbox_claim').length,1);
+  });
+}
+
+test('an update without a restart cannot be silently skipped or converted to a reply',async()=>{
+  const fixture=standardDeliveryFixture('ok',['message_updated']);
+  for(let tick=0;tick<4;tick++)await fixture.pump.tick();
+  assert.deepEqual(fixture.errors,[]);
+  assert.deepEqual([...fixture.pendingReview.keys()],[2]);
+  assert.equal(fixture.admissions(),0);
+  assert.equal(fixture.completeParams()?.decision,'defer');
+  assert.equal(fixture.sends(),0);
+});
+
+test('a terminal batch must retain a disposition for every update',async()=>{
+  const fixture=standardDeliveryFixture('ok',['message_updated','message_updated']);
+  await fixture.pump.tick();
+  fixture.pendingReview.delete(3);
+  await fixture.createPump().tick();
+  assert.match(String(fixture.errors[0]),/no saved disposition/);
+  assert.equal(fixture.completeParams(),null);
+  assert.equal(fixture.sends(),0);
+  assert.equal(fixture.calls.filter(method=>method==='reserve_turn').length,1);
+});
+
+test('partial text replay cannot erase an image or complete the frozen batch',async()=>{
+  const kinds=['message_observed','image'];
+  const fixture=standardDeliveryFixture('ok',kinds);
+  await fixture.pump.tick();
+  kinds.pop();
+  await fixture.createPump().tick();
+  assert.match(String(fixture.errors[0]),/page end differs/);
+  assert.deepEqual([...fixture.pendingReview.keys()],[3]);
+  assert.equal(fixture.admissions(),1);
+  assert.equal(fixture.completeParams(),null);
+  assert.equal(fixture.sends(),0);
+});
+
+test('a prior skip decision cannot override a pending update',async()=>{
+  const fixture=standardDeliveryFixture('ok',['message_updated']);
+  await fixture.pump.tick();
+  fixture.seedDecision('skip');
+  await fixture.createPump().tick();
+  assert.match(String(fixture.errors[0]),/conflicts with pending review/);
+  assert.equal(fixture.completeParams(),null);
+  assert.equal(fixture.sends(),0);
+});
+
+test('terminal recovery cannot complete an update without its saved review',async()=>{
+  const fixture=standardDeliveryFixture('ok',['message_updated']);
+  await fixture.pump.tick();
+  fixture.pendingReview.clear();
+  await fixture.createPump().tick();
+  assert.match(String(fixture.errors[0]),/no saved disposition/);
+  assert.equal(fixture.completeParams(),null);
+  assert.equal(fixture.admissions(),0);
+  assert.equal(fixture.sends(),0);
+});
 
 test("standard delivery reserves one Turn, sends one saved reply, and post-finish readback never replays it", async()=>{
   const f=standardDeliveryFixture('unknown');
@@ -358,6 +460,22 @@ test("an unknown event read or admission stalls the binding without replaying th
     assert.equal(f.calls.filter(method => method === "inbox_claim").length, 1);
     assert.deepEqual(f.admissions, originalAdmissions);
   }
+});
+
+test("a decided delivery stays pinned until recovery has checked every frozen page",async()=>{
+  const f=fixture(301);
+  f.failEvents();
+  await f.pump.tick();
+  f.restoreEvents();
+  f.setDecision("skipped");
+  f.seedLinks();
+  f.setNextPending();
+  await f.pump.tick();
+  await f.pump.tick();
+  assert.equal(f.calls.filter(method=>method==="inbox_claim").length,1);
+  await f.pump.tick();
+  assert.equal(f.calls.filter(method=>method==="inbox_claim").length,2);
+  assert.deepEqual(f.admissions.map(value=>value.source.deliveryId),[13]);
 });
 
 test("an explicit decision on the original unknown delivery releases only a later delivery", async () => {

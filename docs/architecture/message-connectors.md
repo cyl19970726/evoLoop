@@ -40,7 +40,7 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | 核对绑定 | `binding` 返回的会话、`owner`、`epoch`、`control=active`、`owner_session_ref`、`thread_id` 必须与路由的 `owner/epoch/sessionRef/targetThreadId` 逐项相等 | — |
 | 认领 | `inbox_status` 里有 `pending` 的 delivery 时，先保存首次认领尝试，再调 `inbox_claim`；返回的 delivery ID 和游标范围必须与 `pending` 行一致。同一会话同时有多于一个 `claimed` 的 delivery 时报错 | `connector_claim_attempt` |
 | 预留 Turn | `inbox_show` 核对原 delivery 身份；查 `transport_status` 后、调用 `reserve_turn` 前先保存首次尝试 | `connector_transport_attempt` |
-| 读事件、入队 | `events` 分页读，每页至多 30 条、一次至多 10 页；游标必须逐条连续且不越出冻结的范围。只处理 `message_observed` 且 `incoming` 的事件 | 平台消息＋`connector_message_link`，或 `connector_unhandled_event` |
+| 读事件、入队 | `events` 分页读，每页至多 30 条、一次至多 10 页。游标必须逐条连续且不越出冻结的范围。入站 `message_observed` 按正文和发言人筛选，`message_updated` 留待人工核对 | 平台消息＋`connector_message_link`，或 `connector_unhandled_event` |
 | Session 处理 | 平台消息进入目标 Session 的普通消息队列，平台队列串行处理；消息泵按普通消息的原生准入开 Turn | `session_message`、`session_message_processing`（含 `response_kind`） |
 | 结算 Turn | 该 delivery 的全部消息到达 `replied`、`completed_without_reply`、`failed` 或 `cancelled` 后，`record_turn` 记录其中首个已绑定的代表 Turn，再 `finish_turn`：有失败或取消记 `failed`，否则 `completed`；没有任何 Turn 时直接 `finish_turn failed` | `connector_transport_attempt` 的 `record_turn_id`、`finish_status` |
 | 回复 | 冻结回复决定，`reply` 时用原请求 ID 调 `send_text`；最后先存 `complete_attempted` 再调 `complete` | `connector_delivery_decision` |
@@ -54,7 +54,7 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | 原因码 | 条件 |
 | --- | --- |
 | `sender_not_allowed` | 发言人不在路由的 `senderIds` 里，或网关没给出可识别的发言人 |
-| `unsupported_content` | 不是文本 |
+| `unsupported_content` | 非文本，或原事件类型为 `message_updated` 的更新。保留类型和来源游标，不猜测原文或引用，不另起消息 |
 | `empty_text` | 文本为空或只有空白 |
 | `text_too_large` | 文本超过 16000 字符 |
 
@@ -169,6 +169,7 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | --- | --- |
 | 认领、预留、记录 Turn 或结束 Turn 的回执不明 | 该路由在本进程里标为不确定；之后只读原 delivery 的网关状态（`inbox_status`、`inbox_show`、`transport_status`）和本库记录，不重新认领、不换 Turn。已保存了尝试但网关里查不到预留时报错，等人核对 |
 | 认领之后进程重启 | 从网关里 `claimed` 的 delivery 和本库保存的决定、传输尝试恢复，沿用原来的路由版本继续 |
+| 待查批次重启时原 Turn 已结束 | 先核对原路由版本、结束尝试和网关终态，再逐条回读原批次的消息或待查记录。只有记录完整且决定未冲突时才按 `defer` 结算。缺记录或决定冲突时保留原认领，交人工核查 |
 | 入队结果不明 | 逐条事件核对：合规文本必须有 ID 匹配的平台消息，其余必须有未处理记录；缺了就保持原认领未结 |
 | `send_text` 回执不明 | 只调 `result` 查原请求 ID；`result` 也查不清就留到下一轮，不生成新请求 ID、不改正文重发 |
 | `complete` 回执不明 | 已保存 `complete_attempted`；之后只从原 `inbox_status` 读回 delivery、owner、epoch、session 和游标范围完全一致的终态行，才记为 `completed` |
