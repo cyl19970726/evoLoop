@@ -63,6 +63,7 @@ export interface TeamReader {
   inbox(actorId: string, after: string | null, limit: number): Promise<Array<Handoff & { title: string; stale: boolean }>>;
 }
 export interface TeamTransaction extends TeamReader {
+  hasResidentEntry(taskId: string): Promise<boolean>;
   configure(revision: TeamRevision): Promise<void>;
   append(handoff: Handoff): Promise<void>;
 }

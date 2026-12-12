@@ -1,3 +1,4 @@
+import { pendingPersonalReviewSql } from "./team.js";
 import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import { readLeaderWorkPhaseCounts } from "./work-index.js";
@@ -128,24 +129,19 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
     });
     // One latest handoff per Task. Keep replies visible to their sender, off the unclaimed list.
     const personal = `LEFT JOIN LATERAL (SELECT h.* FROM task_handoff_revision h
-      WHERE h.project_id=t.project_id AND h.task_id=t.task_id ORDER BY h.version DESC LIMIT 1) h ON true`;
-    const returned = `h.state IN ('submitted','returned') AND h.task_revision_id=t.current_revision_id
-      AND NOT EXISTS (SELECT 1 FROM task_session_assignment a WHERE a.project_id=t.project_id AND a.task_id=t.task_id
-        AND (a.state<>'released' OR a.updated_at>=h.at))`;
+      WHERE h.project_id=t.project_id AND h.task_id=t.task_id ORDER BY h.version DESC LIMIT 1) personal ON true`;
     const ready = await q(`SELECT t.task_id,t.title,t.state,COALESCE((SELECT max(r.created_at) FROM task_revision r WHERE r.project_id=t.project_id AND r.task_id=t.task_id),now()) AS since
       FROM task t ${personal} WHERE t.project_id=$1 AND t.state='todo'
         AND NOT EXISTS(SELECT 1 FROM resident_queue_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.state IN ('queued','held','claimed'))
         AND NOT EXISTS(SELECT 1 FROM session_line_entry l WHERE l.project_id=t.project_id AND l.task_id=t.task_id AND l.state IN ('queued','suspended','starting'))
-        AND COALESCE(h.state,'') NOT IN ('assigned','accepted') AND NOT COALESCE((${returned}),false)
+        AND COALESCE(personal.state,'') NOT IN ('assigned','accepted') AND NOT COALESCE((${pendingPersonalReviewSql}),false)
         AND NOT EXISTS(SELECT 1 FROM task_session_assignment a WHERE a.project_id=t.project_id AND a.task_id=t.task_id AND a.state IN ('assigned','accepted'))
       ORDER BY since LIMIT ${LIMITS.ready}`);
     const readyNotQueued: WorkBoardWaitingTask[] = ready.map(r => ({ taskId: r.task_id, title: r.title, state: r.state, since: iso(r.since)! }));
     const awaiting: WorkBoardLeaderItem[] = [];
-    for (const r of await q(`SELECT t.task_id,t.title,h.state,h.at,h.assigned_by FROM task t ${personal}
-      WHERE t.project_id=$1 AND t.state IN ('todo','in_progress') AND ${returned}
-        AND NOT EXISTS(SELECT 1 FROM session_line_entry l WHERE l.project_id=t.project_id AND l.task_id=t.task_id AND l.state IN ('queued','suspended','starting'))
-        AND NOT EXISTS(SELECT 1 FROM resident_queue_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.state IN ('queued','held','claimed'))
-      ORDER BY h.at,t.task_id LIMIT ${LIMITS.leader}`))
+    for (const r of await q(`SELECT t.task_id,t.title,personal.state,personal.at,personal.assigned_by FROM task t ${personal}
+      WHERE t.project_id=$1 AND t.state IN ('todo','in_progress') AND ${pendingPersonalReviewSql}
+      ORDER BY personal.at,t.task_id LIMIT ${LIMITS.leader}`))
       awaiting.push({ kind: "personal_handoff", id: r.task_id, taskId: r.task_id, title: r.title, state: r.state,
         since: iso(r.at)!, waitingOn: { kind: "actor", id: r.assigned_by } });
     for (const r of await q(`SELECT i.notice_id,i.state,i.created_at,n.task_id,(SELECT title FROM task t WHERE t.project_id=n.project_id AND t.task_id=n.task_id) AS title

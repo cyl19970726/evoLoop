@@ -65,11 +65,24 @@ export async function guardTeamCommand(tx: Transaction, principal: Principal, c:
   }
   if (c.type === "line.append" || c.type === "runtime.run.reserve")
     await requireTeamRoute(tx, sender, c.sessionId, "task");
+  if (c.type === "line.append" && (await tx.team?.current())?.spec && await tx.team?.hasResidentEntry(c.taskId))
+    fail("TASK_ALREADY_QUEUED", "Release the resident queue entry before adding this Task to a Session line");
   if (c.type === "task.assignment.set") {
     if (c.target.kind === "owned") await requireTeamRoute(tx, sender, c.target.sessionId, "task", c.recipientActorId);
     else if ((await tx.team?.current())?.spec) denied();
   }
-  if (c.type === "queue.claim" || c.type === "queue.continue" || c.type === "queue.retryFailed") {
+  if (c.type === "queue.create" && (await tx.team?.current())?.spec) {
+    for (const sessionId of new Set(c.entries.map(e => e.sessionId)))
+      await requireTeamRoute(tx, sender, sessionId, "task");
+    for (const entry of c.entries) await tx.sessionLines?.assertNotQueuedInLine(entry.taskId, c.operationId);
+  }
+  if (c.type === "queue.adopt" && (await tx.team?.current())?.spec) {
+    const entries = (await tx.queue?.getResidentQueue(c.queueId))?.entries ?? [];
+    for (const sessionId of new Set(entries.filter(e => e.state !== "released").map(e => e.sessionId)))
+      await requireTeamRoute(tx, sender, sessionId, "task");
+  }
+  if (c.type === "queue.claim" || c.type === "queue.continue" || c.type === "queue.retryFailed" ||
+      c.type === "queue.amend" || c.type === "queue.unhold") {
     const entry = (await tx.queue?.getResidentQueue(c.queueId))?.entries.find(e => e.id === c.entryId);
     if (entry) await requireTeamRoute(tx, sender, entry.sessionId, "task");
   }
@@ -123,6 +136,7 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: TeamCo
     const assignment = await assignments.getTaskSessionAssignment(task.id);
     if (assignment && assignment.state !== "released") fail("TASK_ASSIGNED_ELSEWHERE", "Release the Session assignment first");
     await assignments.assertTaskAssignmentMovable(task.id);
+    if (await store.hasResidentEntry(task.id)) fail("TASK_ALREADY_QUEUED", "Release the resident queue entry before dispatching again");
     if (to.sessionId) {
       if (!mayAccessSession(principal, projectId, to.sessionId)) fail("FORBIDDEN", "Session scope required");
       return applySessionLine(tx, principal, { type: "line.append", projectId, operationId, sessionId: to.sessionId,

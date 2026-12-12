@@ -1,3 +1,4 @@
+import { pendingPersonalReviewSql } from "./team.js";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
@@ -126,14 +127,6 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
   return "ready";
 }
 
-// A response is work for the dispatcher until the original Task changes or moves on.
-// It does not create a Delivery or turn the dispatcher into its consumer.
-function personalReview(row: QueryResultRow, phase: LeaderWorkPhase) {
-  return ["submitted", "returned"].includes(row.personal_state) && row.personal_revision === row.current_revision_id &&
-    ["ready", "unassigned"].includes(phase) && !row.line_session_id &&
-    (!row.assignment_state || row.assignment_state === "released" && iso(row.assigned_at) < iso(row.personal_at));
-}
-
 function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
   return `WITH facts AS (
     SELECT t.project_id,t.task_id,t.version,t.current_revision_id,t.title,t.kind,t.owner,t.state,
@@ -143,7 +136,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       first_run.started_at,
       closure.closed_at AS completed_at,
       personal.state AS personal_state, personal.version AS personal_version, personal.at AS personal_at,
-      personal.assigned_by AS personal_dispatcher, assignment.updated_at AS assigned_at,
+      personal.assigned_by AS personal_dispatcher, (${pendingPersonalReviewSql}) AS personal_review,
       personal.recipient_actor_id AS personal_actor, personal.task_revision_id AS personal_revision,
       assignment.state AS assignment_state,assignment.target_kind AS assignment_target_kind,
       assignment.target_id AS assignment_target_id,assignment.recipient_actor_id AS assignment_recipient_actor_id,
@@ -769,8 +762,8 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
       startedAt: validTime(row.personal_at), endedAt: null, source: { kind: "personal_handoff", id: String(row.personal_version) },
       waitingFor: { kind: "user", id: row.personal_actor } };
   }
-  if (personalReview(row, phase)) {
-    current = { stage: "unassigned", startedAt: validTime(row.personal_at), endedAt: null,
+  if (row.personal_review) {
+    current = { stage: phase === "blocked" ? "blocked" : "unassigned", startedAt: validTime(row.personal_at), endedAt: null,
       source: { kind: "personal_response", id: String(row.personal_version) }, waitingFor: { kind: "user", id: row.personal_dispatcher } };
   }
   const published = [...uniqueEvents].reverse().find(event => event.kind === "publication_published" &&
@@ -828,7 +821,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
   const timing = taskTiming(row, observedAt);
   const reader = taskReaderState(row, phase);
   const personal = ["assigned", "accepted"].includes(row.personal_state);
-  const review = personalReview(row, phase);
+  const review = row.personal_review;
   const waitingOnPerson = personal && ["awaiting_assignment", "ready"].includes(phase);
   const staleHandoff = personal && phase === "blocked" && row.personal_revision !== row.current_revision_id;
   const assignment = row.assignment_state ? {
@@ -844,7 +837,8 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
     title: row.title, taskKind: row.kind, taskState: row.state, owner: row.owner ?? null,
     ...(row.personal_state ? { personalHandoff: { state: row.personal_state, recipientActorId: row.personal_actor,
       version: row.personal_version, taskRevisionId: row.personal_revision, ...(review ? { reviewBy: row.personal_dispatcher } : {}) } } : {}),
-    phase, nextAction: review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
+    phase, nextAction: review && phase === "blocked" ? "由派单人核对个人回应，处理阻断后再继续"
+      : review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
       : staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
       : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
       : stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),

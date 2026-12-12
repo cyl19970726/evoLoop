@@ -1,6 +1,21 @@
 import type { PoolClient, QueryResultRow } from "pg";
 import { teamSchema, type TeamTransaction, type TeamRevision, type Handoff } from "@evoloop/contracts/team";
 
+// Both leader reads use t for the Task and personal for its latest handoff.
+// An outstanding response survives a dependency block, but never a fresh dispatch or Delivery.
+export const pendingPersonalReviewSql = `personal.state IN ('submitted','returned')
+  AND t.state IN ('todo','in_progress') AND personal.task_revision_id=t.current_revision_id
+  AND NOT EXISTS (SELECT 1 FROM task_session_assignment a WHERE a.project_id=t.project_id AND a.task_id=t.task_id
+    AND (a.state<>'released' OR a.updated_at>=personal.at))
+  AND NOT EXISTS (SELECT 1 FROM session_line_entry l WHERE l.project_id=t.project_id AND l.task_id=t.task_id
+    AND l.state IN ('queued','suspended','starting'))
+  AND NOT EXISTS (SELECT 1 FROM resident_queue_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id
+    AND e.state IN ('queued','held','claimed'))
+  AND NOT EXISTS (SELECT 1 FROM delivery d WHERE d.project_id=t.project_id AND d.task_id=t.task_id
+    AND d.task_revision_id=t.current_revision_id)
+  AND NOT EXISTS (SELECT 1 FROM runtime_run r WHERE r.project_id=t.project_id AND r.task_id=t.task_id
+    AND r.task_revision_id=t.current_revision_id AND r.created_at>=personal.at)`;
+
 function handoff(r: QueryResultRow): Handoff {
   return { projectId: r.project_id, taskId: r.task_id, taskRevisionId: r.task_revision_id, version: r.version,
     teamVersion: r.team_version, recipientActorId: r.recipient_actor_id, assignedBy: r.assigned_by,
@@ -23,6 +38,11 @@ export class PgTeam implements TeamTransaction {
       recipient_actor_id,assigned_by,actor_id,state,note,at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [this.projectId, r.taskId, r.taskRevisionId, r.version, r.teamVersion, r.recipientActorId,
         r.assignedBy, r.actorId, r.state, r.note, r.at]);
+  }
+  async hasResidentEntry(taskId: string): Promise<boolean> {
+    const result = await this.client.query(`SELECT 1 FROM resident_queue_entry
+      WHERE project_id=$1 AND task_id=$2 AND state IN ('queued','held','claimed') LIMIT 1`, [this.projectId, taskId]);
+    return result.rows.length > 0;
   }
   async handoff(taskId: string) { return (await this.history(taskId, null, 1))[0] ?? null; }
   async history(taskId: string, before: number | null, limit: number) {

@@ -76,7 +76,8 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
     ? <ErrorState title="任务信息读取失败" happened={errorText(detailRead.error)} next="可以重新读取，或打开任务查看。"
       action={<span className="flex gap-2"><Button size="compact" onClick={() => void detailRead.refetch()}>重新读取</Button><Button asChild size="compact" variant="ghost"><a href={linkForTab("overview")}>打开任务</a></Button></span>} />
     : <LoadingState lines={6} label="正在读取任务信息" />}</div>;
-  const projection = matchingProjection(detail.task, leader ?? undefined);
+  const matched = matchingProjection(detail.task, leader ?? undefined);
+  const projection = matched?.personalHandoff?.version === detail.personalHandoff?.version ? matched : undefined;
   // A projection of another task version is being confirmed again; it is never shown as the current one.
   const phaseRead: Read<LeaderWorkTask | null> = leaderState === "ready" && leader && !projection ? { state: "checking", value: null }
     : { state: leaderState, value: leaderState === "ready" ? projection ?? null : null };
@@ -92,7 +93,7 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
     <FactsSection title="谁在做">{reviewBy ? <p>等<TaskActor projectId={projectId} actor={reviewBy} me={context.principal.actorId} />核对交回的结果</p> : person ? <div data-personal-holder="">
       <p className="font-semibold"><TaskActor projectId={projectId} actor={person.recipientActorId} me={context.principal.actorId} /></p>
       <p className="text-label text-text-secondary">{person.stale ? "仅承接了旧版" : personalStatus(person.state)}</p>
-    </div> : detail.personalHandoff && phaseRead.state !== "ready" ? "待核对个人交接" : <TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")}
+    </div> : (detail.personalHandoff || leader?.personalHandoff) && phaseRead.state !== "ready" ? "待核对个人交接" : <TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")}
       recordHref={taskAssignmentRecordHref(linkForTab("overview"))} reopenAssignmentRecord={reopenAssignmentRecord} />}</FactsSection>
     <FactsSection title="里程碑"><MilestoneFacts projectId={projectId} read={phaseRead} /></FactsSection>
     {given === undefined && <FactsSection title="状态与对账阶段"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>}
