@@ -82,6 +82,65 @@ npm run --silent cli -- command schema task.create
 
 创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。
 
+## 用 YAML 定义职责并点名派单
+
+把分工放进版本控制时，先区分两份文件。Role 写清谁长期负责什么，Team 把已获批的职责落实到具体账号、会话和有方向的通信规则。两个群可以共享一个职责，各用自己的签署账号与 Session。
+
+[![职责文件先经过离线校验和试行决定，再把已核实的成员编入团队，最后按固定版本派单](../assets/team-manifests.png)](../assets/team-manifests.html)
+
+[打开交互图](../assets/team-manifests.html) · [Archify 图源](../assets/team-manifests.workflow.json)
+
+### 先预览，再提交
+
+在仓库根目录构建后可以直接试前两条，无需登录。示例里的标识、证据和日期都是演练数据。真实文件放在私有位置，换成自己的项目、首个未结束的 Task、已核实的证据及试行期内的未来回看日。
+
+```sh
+node apps/cli/dist/main.js role plan examples/agency/role.yml
+node apps/cli/dist/main.js team plan examples/agency/team.yml
+```
+
+两条都返回 `intent` 和原文件字节的 `hash`。只接受一个不超过 256 KiB 的普通 YAML 文档，拒绝重名键、锚点、别名、标签、未知字段和重复的成员身份。预览只做本地校验，不查询当前角色、日期、版本或权限。文件内容会进入预览和写入回执，不能放口令或群聊原文。
+
+1. 用 `role plan "$ROLE_FILE"` 阅读实际意图。新职责填 `expectedVersion: 0`，对应 `role.propose`。改版填当前正整数版本和 `reason`，对应 `role.revise`，仍须重新决定。完整字段见 `command schema role.propose`。
+2. 核对项目和摘要后用下列第一条提交。有决定权的人另用 `role.decide` 决定试行。已有可用职责只需复用。准备受管会话见[准备或复用受管 Session](#准备或复用受管-session)。
+3. 用 `team show` 读现行版本，无记录时从 0 开始。编写完整成员表和有向规则，核对每个会话的实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换整份规则，遗漏的方向会被拒绝。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
+
+```sh
+evoloop role apply "$ROLE_FILE" --project "$PROJECT" --hash "$ROLE_HASH"
+evoloop team apply "$TEAM_FILE" --project "$PROJECT" --hash "$TEAM_HASH"
+evoloop team show --project "$PROJECT"
+```
+
+### 交给某个人或某个会话
+
+以下命令使用已配置的 `EVOLOOP_PROJECT`。调度人先从 `team show` 取当前版本和确切名称，从 `task "$TASK"` 取 Task 版本。交给另一职责时，先为对方登记范围清晰的 Task，在正文中写回原案引用、允许使用的材料、交付证据和验收人。原案仍由原负责人跟进。
+
+```sh
+evoloop work assign "$TASK" --to "$NAME" --task-version "$TASK_VERSION" --team-version "$TEAM_VERSION" --reason "按授权范围复核，回填结果和依据"
+evoloop work task "$TASK" --brief
+```
+
+- 有 Session 的成员进入该会话队伍。用 `work assignment "$TASK"` 和 `work board --brief` 核对排队、确认与运行。签署身份变化会挂起，先核对身份再安排。
+- 没有 Session 的成员可在工作台“我的承接”打开任务，或用本人身份读待办，先看原 Task，再按下列路径回应。版本取最新交接的 `version`，每次动作后重读。无法执行时用 `return` 并写清缺项。调度人撤回用 `release`，需要 Task 决定权。
+
+```sh
+evoloop work inbox
+evoloop task "$TASK"
+evoloop work handoff accept "$TASK" --version "$HANDOFF_VERSION" --reason "已核对范围和期限"
+evoloop work handoffs "$TASK"
+evoloop work handoff submit "$TASK" --version "$ACCEPTED_VERSION" --reason "$EVIDENCE"
+```
+
+`work inbox` 只列当前身份未处理完的交接。历史按新到旧返回，两个列表都可用 `--limit` 和 `--cursor` 继续读。提交证据不会自动签署 Delivery 或关闭 Task。失败后按[未知结果与本地回执](#未知结果与本地回执)回查。写操作可给 `--operation UUID`，未知时保留原 ID，不能换 ID 重发。
+
+### 示例场景中谁来跟到底
+
+[![群助手先办当前请求并保留回告责任，调度人分出双端体验任务，常见障碍每日归并交开发，复测失败继续返工](../assets/agency-service.png)](../assets/agency-service.html)
+
+[打开交互图](../assets/agency-service.html) · [Archify 图源](../assets/agency-service.workflow.json)
+
+仓库 `examples/agency/README.md` 给出了从群内协助到开发复测的操作方案。图中群接入、平台读写、每日运行和对外发送需要项目另行接线与授权。导入职责和团队文件只改变职责候选及通信、交接规则。
+
 ## 登记成员显示名
 
 接入项目时，先登记人或智能体的身份，再由有项目管理权限的成员用 `get /api/projects/PROJECT/members` 读回成员和 `nameVersion`。用 `command schema project.member.name.set` 核对输入，通过 `command run JSON_FILE` 提交 `memberId`、`displayName`、读到的版本（首次为 0）、`reason`、`projectId` 和新的 `operationId`。改名走同一个命令，传 `null` 可清除名字。每次成功写入都会留下操作者、时间、原因和修订版本。

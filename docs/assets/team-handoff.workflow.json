@@ -1,0 +1,326 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "点名交接时，哪些话可以直接说",
+    "locale": "zh-CN",
+    "output": "docs/assets/team-handoff.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/cyl19970726/evoLoop.git",
+      "revision": "a6c6aa5d5e5fc69fda963aea5a4a87f937bc52e1"
+    },
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "处理动作"
+        },
+        "security": {
+          "label": "条件与边界"
+        },
+        "database": {
+          "label": "记录与证据"
+        },
+        "messagebus": {
+          "label": "交接"
+        },
+        "external": {
+          "label": "参与者"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "chat",
+      "label": "普通消息 · 单独授权"
+    },
+    {
+      "id": "gate",
+      "label": "调度人 · 指明对象和范围"
+    },
+    {
+      "id": "human",
+      "label": "指定成员 · 本人回应"
+    },
+    {
+      "id": "agent",
+      "label": "受管会话 · 系统要求确认"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "start",
+      "lane": "gate",
+      "col": 0,
+      "type": "external",
+      "label": "明确接收人",
+      "sublabel": "精确名称和项目身份",
+      "sources": [
+        {
+          "path": "apps/cli/src/application.ts"
+        }
+      ]
+    },
+    {
+      "id": "policy",
+      "lane": "gate",
+      "col": 1,
+      "type": "security",
+      "label": "核对有向规则",
+      "sublabel": "角色和成员取更严者",
+      "sources": [
+        {
+          "path": "packages/core/src/team.ts"
+        }
+      ]
+    },
+    {
+      "id": "block",
+      "lane": "gate",
+      "col": 2,
+      "type": "security",
+      "label": "停止联系",
+      "sublabel": "未配置方向或明确禁止",
+      "sources": [
+        {
+          "path": "packages/core/src/team.ts"
+        }
+      ]
+    },
+    {
+      "id": "grant",
+      "lane": "chat",
+      "col": 1,
+      "type": "security",
+      "label": "再查发送授权",
+      "sublabel": "不能用任务编号解禁",
+      "sources": [
+        {
+          "path": "packages/core/src/session-messages/index.ts"
+        }
+      ]
+    },
+    {
+      "id": "send",
+      "lane": "chat",
+      "col": 2,
+      "type": "messagebus",
+      "label": "保存普通消息",
+      "sublabel": "派发时再次校验",
+      "sources": [
+        {
+          "path": "packages/core/src/session-messages/index.ts"
+        }
+      ]
+    },
+    {
+      "id": "work",
+      "lane": "human",
+      "col": 1,
+      "type": "backend",
+      "label": "按任务派单",
+      "sublabel": "核责任角色和版本",
+      "sources": [
+        {
+          "path": "packages/core/src/team.ts"
+        }
+      ]
+    },
+    {
+      "id": "inbox",
+      "lane": "human",
+      "col": 2,
+      "type": "messagebus",
+      "label": "进入本人待办",
+      "sublabel": "不创建会话或运行",
+      "sources": [
+        {
+          "path": "packages/adapter-postgres/src/team.ts"
+        }
+      ]
+    },
+    {
+      "id": "accept",
+      "lane": "human",
+      "col": 3,
+      "type": "backend",
+      "label": "本人接手或退回",
+      "sublabel": "改版后须重新交接",
+      "sources": [
+        {
+          "path": "packages/core/src/team.ts"
+        }
+      ]
+    },
+    {
+      "id": "proof",
+      "lane": "human",
+      "col": 4,
+      "type": "database",
+      "label": "提交结果证据",
+      "sublabel": "由原负责人跟进验收",
+      "sources": [
+        {
+          "path": "packages/core/src/team.ts"
+        }
+      ]
+    },
+    {
+      "id": "queue",
+      "lane": "agent",
+      "col": 1,
+      "type": "messagebus",
+      "label": "进入指定队伍",
+      "sublabel": "固定签署人",
+      "sources": [
+        {
+          "path": "packages/core/src/session-line/index.ts"
+        }
+      ]
+    },
+    {
+      "id": "confirm",
+      "lane": "agent",
+      "col": 2,
+      "type": "security",
+      "label": "系统请求确认",
+      "sublabel": "核队伍项与接收人",
+      "sources": [
+        {
+          "path": "apps/coordinator/src/session-line/pump.ts"
+        }
+      ]
+    },
+    {
+      "id": "run",
+      "lane": "agent",
+      "col": 3,
+      "type": "backend",
+      "label": "确认后运行",
+      "sublabel": "退回则列出缺项",
+      "sources": [
+        {
+          "path": "apps/coordinator/src/session-line/pump.ts"
+        }
+      ]
+    },
+    {
+      "id": "check",
+      "lane": "agent",
+      "col": 4,
+      "type": "database",
+      "label": "交付后再验收",
+      "sublabel": "以实际使用结果为准",
+      "sources": [
+        {
+          "path": "docs/product/tasks-and-documents.md"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "start",
+      "to": "policy"
+    },
+    {
+      "id": "e1",
+      "from": "policy",
+      "to": "grant",
+      "label": "直聊"
+    },
+    {
+      "id": "e2",
+      "from": "grant",
+      "to": "send"
+    },
+    {
+      "id": "e3",
+      "from": "policy",
+      "to": "block",
+      "label": "禁止",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "e4",
+      "from": "policy",
+      "to": "work",
+      "label": "派单"
+    },
+    {
+      "id": "e5",
+      "from": "work",
+      "to": "inbox",
+      "label": "真人"
+    },
+    {
+      "id": "e6",
+      "from": "inbox",
+      "to": "accept"
+    },
+    {
+      "id": "e7",
+      "from": "accept",
+      "to": "proof"
+    },
+    {
+      "id": "e8",
+      "from": "work",
+      "to": "queue",
+      "label": "会话"
+    },
+    {
+      "id": "e9",
+      "from": "queue",
+      "to": "confirm"
+    },
+    {
+      "id": "e10",
+      "from": "confirm",
+      "to": "run"
+    },
+    {
+      "id": "e11",
+      "from": "run",
+      "to": "check"
+    }
+  ],
+  "mainPath": [
+    "start",
+    "policy",
+    "work",
+    "queue",
+    "confirm",
+    "run",
+    "check"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "方向逐条声明",
+      "items": [
+        "允许甲联系乙，不代表乙能反向联系。",
+        "同一角色下的两个群也可彼此隔离。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "仅任务通道",
+      "items": [
+        "普通消息带任务编号仍被拒绝。",
+        "系统接手通知需匹配真实的队伍项。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "回执分开看",
+      "items": [
+        "已排队、已接手和已解决是不同状态。",
+        "身份漂移时挂起，不能换个人继续。"
+      ]
+    }
+  ]
+}

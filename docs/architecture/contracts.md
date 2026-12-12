@@ -565,6 +565,36 @@
 
 **代码位置。** `packages/contracts/src/roles.ts`（`RoleState`）；迁移 006。
 
+### 团队通信和点名交接
+
+一个项目可以在现有授权之上增加团队规则。未配置的项目沿用原有授权。启用后，协调服务从已认证身份确定发起人，以项目内唯一的名字定位成员，受管会话还要匹配角色与业务签署人。相同职责的多个会话可以独立限制。每个成员使用独立的账号，不能用一个共享密钥冒充多个角色。
+
+[![有向规则分别限制普通消息和任务交接，真人凭本人身份回应，受管会话凭队伍项确认](../assets/team-handoff.png)](../assets/team-handoff.html)
+
+[打开交互图](../assets/team-handoff.html) · [Archify 图源](../assets/team-handoff.workflow.json) · [YAML 和派单命令](../development/agent-cli.md#用-yaml-定义职责并点名派单)
+
+| 当前方向 | 可以做什么 | 边界 |
+| --- | --- | --- |
+| `direct` | 可按已有授权发送消息或交任务 | 普通消息、即时输入、Session 范围、决定权与运行授权继续分别检查 |
+| `task` | 可派有责任角色和版本的 Task | 普通消息即使附上 Task ID 仍被拒绝，不能即时插入或另发决定请求 |
+| `deny` 或未声明 | 停止此方向的消息和派单 | 不推导反向关系，不通过其他成员自动转发 |
+
+`roleRoutes` 按 `fromRoleId → toRoleId` 匹配，`routes` 按 `from → to` 的成员名匹配。同时命中取更严的一项。未登记、本人指向自己、在团队外的手工 HostLink 不能用这些入口派单或直聊。普通消息在写入和派发时都核规则。队伍引擎有专用的接手通知路径，核验真实队伍项、控制人、目标、消息和 Task。客户端不能用正文或上下文申请这个例外。
+
+| 命令或查询 | 合同 |
+| --- | --- |
+| `team.configure` | 管理决定权。整份替换并追加版本。只绑定试行或启用中的职责。会话须 ready 且签署身份匹配。显式以当前版本、理由和 `spec: null` 提交核心命令可停用规则，恢复原授权范围 |
+| `team.dispatch` | 管理决定权。核团队和 Task 版本、责任角色、现有分派和在途占用。有 Session 时还核 Session 范围，进入原有队伍并固定接收人。个人交接另需 Task 决定权，收件人须有 Task 权限 |
+| `task.handoff.respond` | 指定身份按交接版本接手、退回或提交。仅已接手者能提交。原 Task 改版或关闭后只能退回，不能沿用旧范围提交 |
+| `task.handoff.release` | 有 Task 决定权者撤销未结束的个人交接。进行中的个人交接挡住重复指派、排队、启动与预留运行 |
+| 项目下的 `GET /team`、`GET /handoffs/inbox`、`GET /tasks/:id/handoffs` | 分别返回当前规则、本人待办、项目内该任务的交接历史。注明接手、退回或提交的证据，业务验收另按原合同 |
+
+个人交接有独立版本。工作台同时核 Task 与交接版本，当前个人接手只计入接收人的“我的承接”。本人提交或退回后，工作安排以 `personalHandoff.reviewBy` 标识待核对的派单人，工作板在 `awaitingLeader` 列出 `personal_handoff`，不把这条回应当作无人接手或已验收。重新安排、改版或关闭后查看历史。
+
+这是一组通信和派单约束。项目成员的读权限、讨论区、独立的外部连接授权和已在运行的工作分别由原合同管理。需要租户间保密时应分项目隔离数据与凭据。启用前要把运行中的控制者、通知发送者、验收服务和目标会话纳入核对。普通内部通知若走受限方向也会被拒绝。
+
+合同见 `packages/contracts/src/team.ts`，执行见 `packages/core/src/team.ts` 和 `apps/coordinator/src/direct-input/integration.ts`，派发复查见 `packages/core/src/session-messages/index.ts` 与 `apps/coordinator/src/session-line/pump.ts`。个人交接不伪造 Session、Run、交付或验收。
+
 ### 同职责容量与职责增减
 
 **负责什么。** 决定同一 Role 增减 Session，以及新增或撤回长期职责（DEC-038、DEC-059）。

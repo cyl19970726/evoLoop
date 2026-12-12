@@ -1,0 +1,258 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "一群一会话，一案一负责人",
+    "locale": "zh-CN",
+    "output": "docs/assets/agency-model.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "处理动作"
+        },
+        "security": {
+          "label": "条件与边界"
+        },
+        "database": {
+          "label": "记录与证据"
+        },
+        "messagebus": {
+          "label": "交接"
+        },
+        "external": {
+          "label": "参与者"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "client",
+      "label": "代理与群"
+    },
+    {
+      "id": "desk",
+      "label": "案件归属"
+    },
+    {
+      "id": "work",
+      "label": "内部协作"
+    },
+    {
+      "id": "proof",
+      "label": "结果核对"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "agency",
+      "lane": "client",
+      "col": 0,
+      "type": "external",
+      "label": "一家代理",
+      "sublabel": "可以有多个获准服务群"
+    },
+    {
+      "id": "group",
+      "lane": "client",
+      "col": 1,
+      "type": "security",
+      "label": "来源群",
+      "sublabel": "只认已核对的群与身份"
+    },
+    {
+      "id": "message",
+      "lane": "client",
+      "col": 2,
+      "type": "messagebus",
+      "label": "收到新消息",
+      "sublabel": "按来源事件去重"
+    },
+    {
+      "id": "answer",
+      "lane": "client",
+      "col": 4,
+      "type": "messagebus",
+      "label": "在原群回告",
+      "sublabel": "核对目标、权限和回执"
+    },
+    {
+      "id": "seat",
+      "lane": "desk",
+      "col": 1,
+      "type": "backend",
+      "label": "本群固定会话",
+      "sublabel": "一个群同时一个助手"
+    },
+    {
+      "id": "case",
+      "lane": "desk",
+      "col": 2,
+      "type": "database",
+      "label": "关联或新建案件",
+      "sublabel": "按诉求跟进，保留回查时间"
+    },
+    {
+      "id": "result",
+      "lane": "desk",
+      "col": 4,
+      "type": "security",
+      "label": "原案负责人核实",
+      "sublabel": "业务结果与交接分开判断"
+    },
+    {
+      "id": "role",
+      "lane": "work",
+      "col": 0,
+      "type": "external",
+      "label": "职责与团队成员",
+      "sublabel": "定义谁有资格接手"
+    },
+    {
+      "id": "task",
+      "lane": "work",
+      "col": 2,
+      "type": "database",
+      "label": "按需拆出任务",
+      "sublabel": "只有独立交付才派单"
+    },
+    {
+      "id": "recipient",
+      "lane": "work",
+      "col": 3,
+      "type": "backend",
+      "label": "一个当期接手人",
+      "sublabel": "真人或指定的执行会话"
+    },
+    {
+      "id": "evidence",
+      "lane": "proof",
+      "col": 3,
+      "type": "database",
+      "label": "交回结果和证据",
+      "sublabel": "运行或个人提交各有记录"
+    },
+    {
+      "id": "check",
+      "lane": "proof",
+      "col": 4,
+      "type": "security",
+      "label": "独立验收",
+      "sublabel": "不通过则原单返工"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "agency",
+      "to": "group",
+      "label": "一对多"
+    },
+    {
+      "id": "e1",
+      "from": "group",
+      "to": "message"
+    },
+    {
+      "id": "e2",
+      "from": "group",
+      "to": "seat",
+      "label": "一对一"
+    },
+    {
+      "id": "e3",
+      "from": "seat",
+      "to": "case",
+      "label": "一对多"
+    },
+    {
+      "id": "e4",
+      "from": "message",
+      "to": "case"
+    },
+    {
+      "id": "e5",
+      "from": "case",
+      "to": "result",
+      "label": "本群可办"
+    },
+    {
+      "id": "e6",
+      "from": "case",
+      "to": "task",
+      "label": "需要协作"
+    },
+    {
+      "id": "e7",
+      "from": "role",
+      "to": "task",
+      "label": "限定资格"
+    },
+    {
+      "id": "e8",
+      "from": "task",
+      "to": "recipient",
+      "label": "确认接手"
+    },
+    {
+      "id": "e9",
+      "from": "recipient",
+      "to": "evidence"
+    },
+    {
+      "id": "e10",
+      "from": "evidence",
+      "to": "check"
+    },
+    {
+      "id": "e11",
+      "from": "check",
+      "to": "result",
+      "label": "提交结论"
+    },
+    {
+      "id": "e12",
+      "from": "result",
+      "to": "answer"
+    }
+  ],
+  "mainPath": [
+    "agency",
+    "group",
+    "message",
+    "case",
+    "task",
+    "recipient",
+    "evidence",
+    "check",
+    "result",
+    "answer"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "谁对代理负责",
+      "items": [
+        "一群一会话，一个会话可跟多案。",
+        "改派内部任务不转移原群回告责任。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "哪些事需要任务",
+      "items": [
+        "澄清事实走获准直聊，跨职责交付走任务。",
+        "同一问题可以关联多案，各案分别核实。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "哪些记录可以折叠",
+      "items": [
+        "首屏保留当前接手人、下一步和回查时间。",
+        "原始消息、版本、运行与回执按权限展开。"
+      ]
+    }
+  ]
+}
