@@ -2,6 +2,14 @@
 
 状态：2026-10-20 统一，2026-11-09 改验收人并增加吸收检查。本文是文档归属、修订与站点检查的唯一流程正文；新增、合并、统一改写、整块移出页面和改标题的具体步骤，以及各大组回答什么问题，见项目内 `.agents/skills/evoloop-docs/SKILL.md`；一次变更的入口见[贡献指南](../../CONTRIBUTING.md)，证据分级与交付口径见[开发规范](standards.md#证据与交付)。
 
+## 文档在做什么
+
+文档是把上下文交给下一个读者：使用者、新开的会话或接手的 Agent。每次动文档按顺序回答四问。写好的标准是，一个没有任何历史的新会话只读这一页，就能答对这一页要回答的问题并接着做。四问各自的规则和三类文档的依据，以项目内 `.agents/skills/evoloop-docs/SKILL.md` 为准。
+
+[![读者带着问题来，写的人依次回答四问，读者只读这页就能答对并接着做](../assets/docs-mental-model.png)](../assets/docs-mental-model.html)
+
+[打开交互图](../assets/docs-mental-model.html) · [Archify 图源](../assets/docs-mental-model.workflow.json)
+
 ## 每类事实的权威位置
 
 | 要回答的问题 | 权威正文 | 其他位置如何引用 |
@@ -10,11 +18,11 @@
 | 层级、组成、数据权威、接口与状态语义 | [架构总览](../architecture/overview.md)及所属架构/合同页 | 实现引用对应合同/版本；执行规范只写如何验证，不复制字段表。 |
 | 哪些已确认、哪些待采纳，阶段到了哪里 | [决定记录](../decisions.md)、[阶段路线](../roadmap.md) | 其他页引用决定及阶段，不把研究建议改写成已实施能力。 |
 | 一次变更怎样开始、怎样验证 | [贡献指南](../../CONTRIBUTING.md)、[开发规范](standards.md) | 入口列最短流程；具体规则只在所属章节维护。 |
-| Task/Schedule 与过程文档的运行数据 | evoLoop/PostgreSQL；DocumentStore 仅含任务关联的需求、详述、讨论等过程文档 | 飞书是 connector；过程文档直接关联 Task，保留不可变修订，可保存 Markdown/HTML 与资源包。新实例已按此运行，见[阶段路线](../roadmap.md#当前基线)。 |
+| Task/Schedule 与过程文档的运行数据 | evoLoop/PostgreSQL；DocumentStore 仅含任务关联的需求、详述、讨论等过程文档 | 过程文档直接关联 Task，保留不可变修订，可保存 Markdown/HTML 与资源包。新实例已按此运行，见[阶段路线](../roadmap.md#当前基线)。 |
 | 正式产品、架构、规范与配置正文 | 各 repository 的 `docs/` | 不登记为 Document Table 的另一类行；用独立 Git 来源的 repo/path/commit 连接任务。 |
 | 调查、实验方法、观察、限制与建议 | [研究与探索](../research/README.md) | 新报告登记研究入口与站点清单；正式采纳后链接决定和目标正文，保留原结果。 |
 
-Document Table 与 Git 正式文档的连接按[项目数据](../architecture/project-data.md#6-工作文档怎样沉淀为仓库正式文档)执行：从一份或多份过程文档中择要整理采纳结论，形成仓库变更，保留来源修订与原件历史。纳入候选写清目标路径/章节、目标基线、成立/未决结论和差异；完成审阅、合入后登记实际 commit。**预览构建在交付审阅前运行**，合入后发布则核对实际合入源；不把“合入后才能预览”变成阻塞。
+Document Table 与 Git 正式文档的连接按[项目数据](../architecture/project-data.md#5-工作文档怎样沉淀为仓库正式文档)执行：从一份或多份过程文档中择要整理采纳结论，形成仓库变更，保留来源修订与原件历史。纳入候选写清目标路径/章节、目标基线、成立/未决结论和差异；完成审阅、合入后登记实际 commit。**预览构建在交付审阅前运行**，合入后发布则核对实际合入源；不把“合入后才能预览”变成阻塞。
 
 同一事实只维护一个可改写正文，其余用相对链接与固定修订引用。目标、接口和执行方法都受影响时，在同一次可审阅变更中同步，或明确关联未完成的跨域工作；小型文字修正不触发全部角色审批。原型可随设计发布，但须标示例/未接服务，不能作为真实运行证明。早期 `docs/design/` 和原始实验保留本地历史，不代替当前正式正文。
 
@@ -100,7 +108,7 @@ git diff --check
 
 触发：架构机制、包职责、端口、跨模块关系或阅读交互变化。先明确读者在该段遇到什么困难、图要呈现什么关系、看完应能解释或判断什么；先核现有图是否已经回答，再决定复用、合并或补图。图紧接提出问题的正文，直接提供简约预览，需要下钻时再打开交互。不能以节点齐全、工具检查通过代替读者理解。
 
-总览第 2 节的结构图解释责任、进程内装配与外部权威；第 3 节的工作回路解释连续行动；第 4 节辨认正文权威；第 5 节分别解释 unknown 恢复与依据改版。完整模块索引放在包架构，供实现定位。专题中的来源链、ER、事务、源码依赖与接口时序保留各自的细化问题，不再重复一张概念回路。图用白底、细线和少量强调色，详细说明和来源按需展开。
+架构总览的六张图由 Archify 图源生成（2026-12-11 起）：第 2 节的[系统组成](../assets/arch-system.architecture.json)和[调度流转](../assets/arch-scheduling.workflow.json)，第 3 节的[一轮工作](../assets/arch-work-loop.workflow.json)，第 4 节的[权威边界](../assets/arch-authority.architecture.json)，第 5 节的[未知结果恢复](../assets/arch-unknown-recovery.workflow.json)和[改版影响](../assets/arch-revision-impact.workflow.json)。下面两段说的结构规范、模块模型和 `npm run architecture:build` 是此前的一套生成图，总览不再嵌用，包架构页仍链接它生成的模块索引。专题中的来源链、ER、事务、源码依赖与接口时序保留各自的细化问题，不再重复一张概念回路。
 
 [结构规范](../assets/evoloop-system-structure.architecture.json)由 Archify 3.2.0 authoring/finalize 验证拓扑、边界与固定来源，原生 HTML 和回执仅在本地忽略目录保留。`scripts/architecture-map/structure.js` 基于同一规范生成简约结构预览和节点下钻；这是项目阅读层，独立检查其布局、标签与交互，不以原生回执代替。旧的四部分、模块树、回路原生 HTML 入口合并到同一阅读页，兼容文件仅转向对应视图。
 

@@ -9,6 +9,16 @@ export function taskSectionHref(projectId: string, taskId: string, target: {revi
     target.tab ? `${base}?tab=${target.tab}` : base;
 }
 
+export const assignmentRecordSection = "assignment-record";
+
+export function taskAssignmentRecordHref(overviewHref: string): string {
+  const [path, query] = overviewHref.split("?");
+  const params = new URLSearchParams(query);
+  params.delete("tab");
+  params.set("section", assignmentRecordSection);
+  return `${path}?${params}`;
+}
+
 /** Open the original observation on its Task, keeping the task-list return and filters if the link carries them. */
 export function taskObservationHref(taskHref: string, observationId: string): string {
   const [path, query] = taskHref.split("?");

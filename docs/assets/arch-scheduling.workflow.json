@@ -1,0 +1,184 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "消息和工作在协调服务里怎样流转",
+    "subtitle": "三类输入先到 Leader，Leader 把工作排进各 Session 的队伍；结果打包成通知回到 Leader",
+    "locale": "zh-CN",
+    "output": "docs/assets/arch-scheduling.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "in",
+      "label": "输入"
+    },
+    {
+      "id": "leader",
+      "label": "Leader"
+    },
+    {
+      "id": "sess",
+      "label": "业务 Session"
+    },
+    {
+      "id": "out",
+      "label": "结果"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "h",
+      "lane": "in",
+      "col": 0,
+      "type": "external",
+      "label": "人的消息",
+      "sublabel": "插入当前一轮，或排队",
+      "icon": "person"
+    },
+    {
+      "id": "t",
+      "lane": "in",
+      "col": 1,
+      "type": "backend",
+      "label": "新 Task 和到点的日程",
+      "sublabel": "默认交 Leader 安排"
+    },
+    {
+      "id": "l",
+      "lane": "leader",
+      "col": 2,
+      "type": "security",
+      "label": "Leader 排程",
+      "sublabel": "看调度板，追加、重排、撤下"
+    },
+    {
+      "id": "q",
+      "lane": "sess",
+      "col": 3,
+      "type": "backend",
+      "label": "Session 队伍",
+      "sublabel": "每个常驻业务 Session 一条"
+    },
+    {
+      "id": "r",
+      "lane": "sess",
+      "col": 4,
+      "type": "backend",
+      "label": "Run",
+      "sublabel": "消息泵按该 Session 的运行时开一轮"
+    },
+    {
+      "id": "d",
+      "lane": "out",
+      "col": 5,
+      "type": "database",
+      "label": "交付、验收、关闭",
+      "sublabel": "各自留记录"
+    },
+    {
+      "id": "n",
+      "lane": "out",
+      "col": 3,
+      "type": "backend",
+      "label": "通知包",
+      "sublabel": "立即级或汇总级"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "h",
+      "to": "l",
+      "label": "消息",
+      "role": "main"
+    },
+    {
+      "id": "e1",
+      "from": "t",
+      "to": "l",
+      "label": "待安排",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "l",
+      "to": "q",
+      "label": "排进队伍",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "q",
+      "to": "r",
+      "label": "轮到",
+      "role": "main"
+    },
+    {
+      "id": "e4",
+      "from": "r",
+      "to": "d",
+      "label": "结果",
+      "role": "main"
+    },
+    {
+      "id": "e5",
+      "from": "d",
+      "to": "n",
+      "label": "登记通知",
+      "role": "branch"
+    },
+    {
+      "id": "e6",
+      "from": "n",
+      "to": "l",
+      "label": "回到 Leader",
+      "role": "branch"
+    },
+    {
+      "id": "e7",
+      "from": "t",
+      "to": "q",
+      "label": "直派名单",
+      "role": "branch"
+    }
+  ],
+  "mainPath": [
+    "h",
+    "l",
+    "q",
+    "r",
+    "d"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "队伍",
+      "items": [
+        "新工作追加到队尾，做完一项接下一项。",
+        "依据待复核、依赖未满足或授权缺失时挂起，后面的项照常往前走。",
+        "日程可按 Leader 的直派名单直接进队伍，只分发，不立即开始。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "通知",
+      "items": [
+        "交付、问题、阻塞在写入的同一事务里登记为通知。",
+        "服务端把通知打包投给 Leader，不依赖插件或 Stop Hook。",
+        "Leader 空闲时开一轮处理。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "外部消息",
+      "items": [
+        "消息 Connector 把平台消息写成目标 Session 的普通消息。",
+        "外部来源不因此获得用户或内部 Agent 的权限。"
+      ]
+    }
+  ]
+}

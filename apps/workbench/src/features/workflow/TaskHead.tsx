@@ -7,6 +7,7 @@ import { AgentAvatar, AvatarPlaceholder, Chip, Icon, PersonAvatar, Steps, cn, to
 import { href } from "../../shared/ui/shared";
 import { noStageText } from "./TaskNow";
 import { goalName } from "./taskReadingPresentation";
+import { useTaskWho } from "./TaskAgentBlock";
 import { actorText } from "../../shared/actorPresentation";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { readAgent } from "../../shared/agentRead";
@@ -48,11 +49,10 @@ export function TaskFactChips({ projectId, detail, leader, leaderState }: { proj
  * 承接 → 验收 under the title (design drawing WorkE): who holds the Task, as an agent's avatar in the duty's colour with its name, and who accepts it. Each
  * side is a record: the current assignment, and the acceptor the Task names. A side with no record is an empty seat that says so, never a made-up person.
  */
-export function TaskHandoff({ projectId, detail, from, me }: { projectId: string; detail: TaskDetail; from?: Parameters<typeof sessionHref>[2]; me?: string }) {
+export function TaskHandoff({ projectId, detail, from, me, work }: { projectId: string; detail: TaskDetail; from?: Parameters<typeof sessionHref>[2]; me?: string; work: { state: ReadState; value: LeaderWorkTask | null } }) {
   const task = detail.task;
   const duties = useDuties(projectId);
-  const assignment = useAssignment(projectId, task.id);
-  const held = assignment.data && assignment.data.state !== "released" ? assignment.data : null;
+  const { assignmentRead: assignment, live: held, awaitingConfirmation } = useTaskWho(projectId, task, work);
   const key = held ? assignmentKey(held) : null;
   // The same read (and cache entry) as the relation line above: the agent's own record gives its name.
   const agent = useProjectQuery(projectId, ["session-names", key], signal => readAgent(projectId, key!, signal), { enabled: !!key });
@@ -65,7 +65,7 @@ export function TaskHandoff({ projectId, detail, from, me }: { projectId: string
   return <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2" data-task-handoff="">
     {key ? <a href={sessionHref(projectId, key, from)} className={`${side} rounded-md outline-none hover:text-primary focus-visible:shadow-[var(--focus-ring)]`} data-handoff-side="holder">
       <AgentAvatar glyph={drawn.glyph} tone={drawn.tone} shape={drawn.shape} ground="panel" size={28} />
-      <span className={words}><span className={cap}>承接{held?.state === "assigned" ? " · 待确认" : ""}</span>
+      <span className={words}><span className={cap}>承接{awaitingConfirmation ? " · 待确认" : ""}</span>
         <span className="truncate font-semibold">{agent.data ? agentDisplayName(agent.data) : agent.isError ? "智能体（名称暂不可读）" : "智能体（读取名称…）"}</span></span>
     </a> : <span className={side} data-handoff-side="holder">
       <AvatarPlaceholder size={28} label="承接，还没有" glyph="person" />
