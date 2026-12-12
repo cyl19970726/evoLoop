@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "一条外部消息怎样进来、怎样回复",
+    "subtitle": "每次外部写入前先存首次尝试；按原 delivery、原请求 ID 对账，不换 ID 重发",
+    "locale": "zh-CN",
+    "output": "docs/assets/connector-message-roundtrip.html",
+    "column_fit": "spread",
+    "quality_profile": "showcase",
+    "legend": { "mode": "hidden" }
+  },
+  "participants": [
+    { "id": "gw", "type": "external", "label": "消息平台网关", "sublabel": "wx-cli：inbox · outbox" },
+    { "id": "pump", "type": "backend", "label": "Connector 入站泵", "sublabel": "协调服务内，按路由轮询" },
+    { "id": "pg", "type": "database", "label": "协调服务 · PostgreSQL", "sublabel": "路由 · 平台消息 · 决定" },
+    { "id": "sess", "type": "backend", "label": "目标 Session", "sublabel": "固定的原生 Thread" }
+  ],
+  "segments": [
+    { "from": 150, "to": 262, "label": "认领" },
+    { "from": 274, "to": 418, "label": "入队与去重" },
+    { "from": 430, "to": 530, "label": "Session 处理" },
+    { "from": 542, "to": 720, "label": "回复与结算" }
+  ],
+  "messages": [
+    { "id": "m1", "from": "pump", "to": "gw", "y": 168, "label": "binding · inbox_status：核对 owner/epoch/sessionRef/Thread", "variant": "default" },
+    { "id": "m2", "from": "pump", "to": "pg", "y": 202, "label": "先存首次认领尝试 connector_claim_attempt", "variant": "default" },
+    { "id": "m3", "from": "pump", "to": "gw", "y": 234, "label": "inbox_claim → 一个 delivery 和游标范围", "variant": "emphasis" },
+    { "id": "m4", "from": "pump", "to": "gw", "y": 292, "label": "transport_status 后 reserve_turn（先存尝试）", "variant": "default" },
+    { "id": "m5", "from": "gw", "to": "pump", "y": 326, "label": "events 分页，每页至多 30 条", "variant": "return" },
+    { "id": "m6", "from": "pump", "to": "pg", "y": 362, "label": "按来源查关联：已有则跳过（去重）", "variant": "default" },
+    { "id": "m7", "from": "pump", "to": "pg", "y": 396, "label": "合规文本写平台消息＋来源关联；其余写不含正文的未处理事件", "variant": "emphasis" },
+    { "id": "m8", "from": "pg", "to": "sess", "y": 450, "label": "消息泵按普通消息准入开 Turn", "variant": "emphasis" },
+    { "id": "m9", "from": "sess", "to": "pg", "y": 486, "label": "回复存进 processing（native 或 bounded_unread）", "variant": "return" },
+    { "id": "m10", "from": "pump", "to": "gw", "y": 518, "label": "全部消息结束：record_turn 代表 Turn → finish_turn", "variant": "default" },
+    { "id": "m11", "from": "pump", "to": "pg", "y": 562, "label": "冻结决定：reply · draft · skip · defer＋请求 ID＋内容", "variant": "emphasis" },
+    { "id": "m12", "from": "pump", "to": "gw", "y": 598, "label": "send_text（原请求 ID，仅 reply）", "variant": "emphasis" },
+    { "id": "m13", "from": "gw", "to": "pump", "y": 632, "label": "pending · ui_observed；未知只调 result 查原请求", "variant": "return" },
+    { "id": "m14", "from": "pump", "to": "pg", "y": 666, "label": "先存 complete_attempted", "variant": "default" },
+    { "id": "m15", "from": "pump", "to": "gw", "y": 700, "label": "complete；终态从原 inbox_status 读回", "variant": "dashed" }
+  ],
+  "activations": [
+    { "participant": "pump", "from": 162, "to": 708, "type": "backend" },
+    { "participant": "gw", "from": 162, "to": 708, "type": "external" },
+    { "participant": "sess", "from": 444, "to": 492, "type": "backend" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "去重", "items": ["平台消息 ID 由来源（delivery＋事件游标）算出，重启后不变。", "同一来源已有关联就不再入队；关联写入后不可改。"] },
+    { "dot": "amber", "title": "结果未知时", "items": ["保持原 delivery 未结，下一轮只读原网关状态和本库记录。", "不换认领、不换 Turn、不换请求 ID 重发。"] },
+    { "dot": "emerald", "title": "不进回复的情况", "items": ["发送者不在名单、非文本、空或超长：只留拒绝记录，整批 defer。", "处理失败、超过有界读取：defer；超出发送限制或无发送资格：draft。"] }
+  ]
+}

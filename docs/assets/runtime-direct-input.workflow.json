@@ -1,0 +1,174 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "即时输入 · 执行中收到的消息怎样处理",
+    "subtitle": "先查能力，再预占；没送进运行时的输入同一事务转为排队消息",
+    "locale": "zh-CN",
+    "output": "docs/assets/runtime-direct-input.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "in",
+      "label": "人或需求 Session"
+    },
+    {
+      "id": "coord",
+      "label": "协调服务"
+    },
+    {
+      "id": "db",
+      "label": "PostgreSQL"
+    },
+    {
+      "id": "rt",
+      "label": "运行时"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "a",
+      "lane": "in",
+      "col": 0,
+      "type": "external",
+      "label": "发出输入",
+      "sublabel": "插入或排队",
+      "icon": "person"
+    },
+    {
+      "id": "b",
+      "lane": "coord",
+      "col": 1,
+      "type": "security",
+      "label": "能力查询",
+      "sublabel": "授权、槽位、能力"
+    },
+    {
+      "id": "c",
+      "lane": "db",
+      "col": 2,
+      "type": "database",
+      "label": "预占并保存意图",
+      "sublabel": "一个 ID 一个意图"
+    },
+    {
+      "id": "d",
+      "lane": "rt",
+      "col": 3,
+      "type": "backend",
+      "label": "补入当前 Turn",
+      "sublabel": "steer · 不计 Turn"
+    },
+    {
+      "id": "e",
+      "lane": "rt",
+      "col": 4,
+      "type": "backend",
+      "label": "原会话开新 Turn",
+      "sublabel": "start · 计一次 Turn"
+    },
+    {
+      "id": "f",
+      "lane": "db",
+      "col": 3,
+      "type": "database",
+      "label": "存成普通排队消息",
+      "sublabel": "同一 ID，当前 Turn 结束后处理"
+    },
+    {
+      "id": "g",
+      "lane": "coord",
+      "col": 5,
+      "type": "backend",
+      "label": "回执",
+      "sublabel": "已插入、已开始、已排队或未知"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "a",
+      "to": "b",
+      "label": "输入",
+      "role": "main"
+    },
+    {
+      "id": "e1",
+      "from": "b",
+      "to": "c",
+      "label": "答 steer 或 start",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "c",
+      "to": "d",
+      "label": "Turn 在跑",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "c",
+      "to": "e",
+      "label": "空闲",
+      "role": "branch"
+    },
+    {
+      "id": "e4",
+      "from": "c",
+      "to": "f",
+      "label": "Turn 已换或未绑定",
+      "role": "branch"
+    },
+    {
+      "id": "e5",
+      "from": "d",
+      "to": "f",
+      "label": "不可补入的回合",
+      "role": "branch"
+    },
+    {
+      "id": "e6",
+      "from": "d",
+      "to": "g",
+      "label": "入队回执",
+      "role": "main"
+    },
+    {
+      "id": "e7",
+      "from": "b",
+      "to": "f",
+      "label": "不能即时或选排队",
+      "role": "branch"
+    }
+  ],
+  "mainPath": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "g"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "补入只证明入队",
+      "items": [
+        "不说明 Agent 已读、采用或回复。",
+        "读到要等原生条目编号写回。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "结果未知不重发",
+      "items": [
+        "回执丢失记 unknown 并保留槽位。",
+        "只按原输入 ID 只读核对，不转排队。"
+      ]
+    }
+  ]
+}
