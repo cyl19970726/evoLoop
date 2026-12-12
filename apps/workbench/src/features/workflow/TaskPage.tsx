@@ -47,7 +47,7 @@ import { TaskFactChips, TaskHandoff, TaskStepCard, TaskTrail } from "./TaskHead"
 import { CentreSection, TaskAfterClose, TaskProgressTimeline } from "./TaskProgressParts";
 import { signalLabel, TaskArrangementFacts, TaskAttentionSection, useTaskAttention } from "./TaskArrangement";
 import { TaskFollowUpSummary } from "./TaskFollowUpSummary";
-import { attentionHref } from "./taskAttentionRead";
+import { attentionHref, taskAttentionKey } from "./taskAttentionRead";
 import { pageLink, pageMuted } from "../../shared/ui/pageBlocks";
 import { timingSummary, useTaskTiming } from "./TaskScheduleSection";
 import { readerNextText } from "../../shared/workPresentation";
@@ -273,18 +273,35 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     });
     return () => { active = false; };
   }, [token, projectId, id, refresh, readVersion, detail?.task.version, detail?.task.currentRevisionId, detail?.personalHandoff?.version]);
+  const queryClient = useQueryClient();
+  const revisionId = detail?.task.currentRevisionId;
   useEffect(() => {
-    const reread = () => { if (document.visibilityState === "visible") setReadVersion(value => value + 1); };
+    if (!active) return;
+    // Follow-ups can advance without a Task revision. Stop even an unfinished first read before refreshing.
+    // Mark the exact key stale on departure so re-enabling its observer rereads once, even inside staleTime.
+    const refreshAttention = (refetchType: "active" | "none") => {
+      if (!revisionId) return;
+      const match = { queryKey: queryKeys.project(projectId, ...taskAttentionKey(id, revisionId)), exact: true };
+      void queryClient.cancelQueries(match);
+      void queryClient.invalidateQueries({ ...match, refetchType });
+    };
+    const reread = () => {
+      if (document.visibilityState !== "visible") return;
+      setReadVersion(value => value + 1);
+      refreshAttention("active");
+    };
     window.addEventListener("focus", reread);
-    return () => window.removeEventListener("focus", reread);
-  }, [id, projectId]);
+    return () => {
+      window.removeEventListener("focus", reread);
+      refreshAttention("none");
+    };
+  }, [active, id, projectId, queryClient, revisionId]);
   useEffect(() => {
     if (active && !wasActive.current) setReadVersion(value => value + 1);
     wasActive.current = active;
   }, [active]);
   // “重新读取当前任务” reads the task again and everything the tabs read about it (assignment, revisions, timing,
   // attention, runs, queues); each read keeps its last answer marked until the new one arrives.
-  const queryClient = useQueryClient();
   const rereadTask = () => {
     setReadVersion(value => value + 1);
     for (const key of [["task", id], ["tasks", "timing", id], ["runtime"], ["resident-queues"], ["document-detail"]])
@@ -305,12 +322,14 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const reader = leaderTask?.reader;
   const currentAttention = !selectedRevision && !error && leaderState === "ready" && leaderTask &&
     leaderProjectionMatchesTask(leaderTask, detail.task) && detail.revision.id === detail.task.currentRevisionId;
-  const attentionData = currentAttention && !attention.isError ? attention.data : undefined;
+  // A denied follow-up is not an empty one. Only an explicit reader can settle responsibility without it.
+  const attentionUnavailable = attention.isError || attention.data === null;
+  const attentionData = currentAttention && !attentionUnavailable ? attention.data : undefined;
   const toFollow = (attentionData?.items ?? []).filter(item => item.state === "open" && item.taskId === id && item.taskRevisionId === detail.task.currentRevisionId);
   const openTask = detail.task.state === "todo" || detail.task.state === "in_progress";
   const arrangement = openTask && attentionData?.followUp?.taskRevisionId === detail.task.currentRevisionId ? attentionData.followUp : null;
   const followUp = !selectedRevision && leaderState !== "failed"
-    ? currentFollowUpTask(detail, reader, attention.isError ? null : attention.data?.followUp) : null;
+    ? currentFollowUpTask(detail, reader, attentionUnavailable ? null : attention.data?.followUp) : null;
   const opinionRequested = detail.proposal?.acceptancePurpose === "opinion";
   const opinion = !followUp && opinionRequested ? taskOpinionPrompt(detail.task.content) : null;
   const currentDelivery = detail.deliveries?.at(-1);
@@ -318,11 +337,11 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     ? detail.proposal.consumer : null;
   const missingQuestion = !followUp && !opinion && !selectedRevision && leaderState === "ready" &&
     (reader?.kind === "missing-question" || (reader === undefined && !!namedHuman && opinionRequested && detail.task.state === "in_progress" &&
-      !attention.isPending && !attention.isError && currentDelivery?.taskRevisionId === detail.revision.id &&
+      !attention.isPending && !attentionUnavailable && currentDelivery?.taskRevisionId === detail.revision.id &&
       !detail.observations?.some(item => item.deliveryId === currentDelivery.id && item.result === "used" &&
         item.observerKind === "human" && item.actorId === namedHuman && item.observer === namedHuman)));
   const opinionStatus = !selectedRevision && detail.task.state === "in_progress" && detail.proposal?.acceptanceMode === "human_required"
-    ? leaderState === "failed" || !leaderTask && leaderState === "ready" || reader === undefined && attention.isError
+    ? leaderState === "failed" || !leaderTask && leaderState === "ready" || reader === undefined && attentionUnavailable
       ? "当前责任暂无法确认，请重新读取任务。"
       : leaderState !== "ready" || reader === undefined && attention.isPending ? "正在核对谁负责下一步…" : ""
     : "";
@@ -434,8 +453,8 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       historical={!!selectedRevision} readBlock={writeBlock || opinionStatus} onReread={rereadTask} />}
     {arrangement && <TaskFollowUpSummary followUp={arrangement} href={attentionHref(href(projectId, "task", id))}
       checking={reading || attention.checking} onOpen={() => openAttention("task-follow-up")} />}
-    {currentAttention && openTask && attention.isError && <p className={cn(pageMuted, "-mt-3")} role="status" data-task-follow-up-error="">
-      {attention.error instanceof ApiError && attention.error.status === 403
+    {currentAttention && openTask && attentionUnavailable && <p className={cn(pageMuted, "-mt-3")} role="status" data-task-follow-up-error="">
+      {!attention.isError && attention.data === null
         ? "当前身份无权查看跟进安排。" : "跟进安排暂时读不到，请重新读取当前任务。"}
     </p>}
     {(leaderState === "loading" || leaderState === "checking") && <p className="m-0 text-caption text-muted-foreground" role="status">{leaderState === "checking" ? "任务或工作安排已在读取期间变化，正在重新核对…" : "正在核对本任务当前的进展与具体责任…"}</p>}
@@ -488,11 +507,11 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       </TabsContent>
       <TabsContent value="delivery" forceMount hidden={tab !== "delivery"} id={panelId("delivery")} aria-labelledby={tabId("delivery")} className="pt-5 outline-none">
         <SectionBoundary label="交付与使用"><TaskDeliveryTab projectId={projectId} actorId={context.principal.actorId} detail={detail} active={active && tab === "delivery"} actionsHref={linkForTab("actions")} convention={leaderTask?.acceptanceConvention ?? null}
-          context={taskContext} allowHumanRelay={leaderState === "ready" && !selectedRevision && !followUp && !opinionRequested
+          context={taskContext} allowHumanRelay={leaderState === "ready" && !selectedRevision && !opinionStatus && !followUp && !opinionRequested
             && detail.task.state === "in_progress" && currentDelivery?.taskRevisionId === detail.revision.id && currentDelivery.technicalResult === "passed"} /></SectionBoundary>
       </TabsContent>
       <TabsContent value="actions" forceMount hidden={tab !== "actions"} id={panelId("actions")} aria-labelledby={tabId("actions")} className="pt-5 outline-none">
-        <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState} missingOpinionQuestion={missingQuestion} handledByFollowUp={!!followUp}
+        <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState} missingOpinionQuestion={missingQuestion} handledByFollowUp={!!followUp} humanReviewBlock={opinionStatus}
           documents={documents.documents} documentsPending={documents.pending} documentsFailed={documents.failed} onRereadDocuments={rereadTask}
           onRereadLeader={() => setReadVersion(value => value + 1)} /></SectionBoundary>
       </TabsContent>

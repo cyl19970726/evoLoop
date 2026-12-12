@@ -1,4 +1,4 @@
-// Built workbench, synthetic fixture only. The project reader has no write or management permissions.
+// Built workbench, synthetic fixtures only. The first reader has no write or management permissions.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolve } from "node:path";
@@ -157,4 +157,153 @@ test("a reader can see and open the current Task's follow-up, never a cached nei
   }
   assert.equal(commands, 0);
   assert.deepEqual(errors, []);
+});
+
+test("window focus and quick Task returns reread just that follow-up and keep unsaved input", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const fixture = resolve(import.meta.dirname, "../../../scripts/frontend/fixture");
+  const { startFixtureServer } = await import(pathToFileURL(fixture + "/server.mjs").href);
+  const { actorId, projectId, token } = await import(pathToFileURL(fixture + "/common.mjs").href);
+  const { tasks: { t2, t3 }, revisionIdOf, attentionItems } = await import(pathToFileURL(fixture + "/work.mjs").href);
+  const fx = await startFixtureServer(resolve(import.meta.dirname, "../dist"));
+  t.after(() => fx.close());
+  const browser = await chromium.launch({ headless: true, executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(8000);
+  // Query's ten-second cache never expires here. The Task revision does not change either.
+  await page.clock.setFixedTime(new Date("2026-11-10T04:00:00.000Z"));
+  const reads: string[] = [];
+  let version = 1, commands = 0;
+  let mode: "ok" | "split" | "forbidden" | "missing" = "ok";
+  const updated = (v: number) => new Date(Date.UTC(2026, 10, 10, 3, v)).toISOString();
+  const slow = Promise.withResolvers<void>(), finished = Promise.withResolvers<void>();
+  await page.route("**/api/commands", route => { commands++; return route.abort(); });
+  await page.route("**/api/projects/" + projectId + "/tasks/*/attention", async route => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-2);
+    const task = id === t2.id ? t2 : t3;
+    assert.equal(id, task.id);
+    assert.equal(route.request().method(), "GET");
+    reads.push(id);
+    if (task === t2 && (mode === "forbidden" || mode === "missing")) {
+      return route.fulfill({ status: mode === "forbidden" ? 403 : 404, json: { message: "不可读取" } });
+    }
+    const v = task === t2 ? version : 1;
+    const followUp: TaskAttentionFollowUp = {
+      taskId: task.id, taskRevisionId: revisionIdOf(task), version: v, decision: "waiting",
+      actionTaken: task === t2 ? "复核进度 " + v : "相邻任务", waitingOn: { kind: "leader", id: null },
+      evidenceRef: null, nextCheckAt: null, actorId, reason: "记录进度", updatedAt: updated(v),
+      releaseHandoff: null, publication: null,
+    };
+    const latest = mode === "split" ? { ...followUp, version: v + 1, updatedAt: updated(v + 1) } : followUp;
+    if (v === 4) await slow.promise;
+    try {
+      await route.fulfill({ json: { followUp, followUpHistory: [latest], items: [], itemsNextCursor: v >= 5 ? "first" : null } });
+    } finally {
+      if (v === 4) finished.resolve();
+    }
+  });
+  const latePage = Promise.withResolvers<void>(), pageDone = Promise.withResolvers<void>();
+  await page.route("**/task-attention/items?taskId=**", async route => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    if (version === 6) return route.fulfill({ status: 403, json: { message: "不可读取" } });
+    const item = { ...attentionItems()[0], taskId: t2.id, taskRevisionId: revisionIdOf(t2), id: "extra-" + cursor };
+    if (cursor === "last") await latePage.promise;
+    try {
+      await route.fulfill({ json: { items: [item], nextCursor: cursor === "first" ? "last" : null } });
+    } finally {
+      if (cursor === "last") pageDone.resolve();
+    }
+  });
+  const root = (task: typeof t2) => page.locator('[data-task-page="' + task.id + '"]');
+  const choose = (task: typeof t2) => page.locator('[data-task-rail]:visible [data-task-id="' + task.id + '"] a').click();
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const summary = root(t2).locator("[data-task-follow-up-summary]");
+  const see = async (v: number) => {
+    await summary.getByText(new RegExp("复核进度 " + v)).waitFor();
+    assert.equal(await summary.locator("[data-follow-up-action] time").getAttribute("datetime"), updated(v));
+  };
+  await page.goto(fx.base + "/p/" + projectId + "/tasks/" + t2.id);
+  await page.getByLabel("访问令牌").fill(token);
+  await page.getByRole("button", { name: "进入", exact: true }).click();
+  await see(1);
+  await summary.getByRole("link", { name: "查看跟进安排" }).click();
+  const source = root(t2).locator("#task-attention");
+  await source.getByText("填写跟进安排").click();
+  const draft = source.getByLabel("已做什么", { exact: true });
+  await draft.fill("还在编辑");
+  version = 2;
+  await focus();
+  await see(2);
+  assert.equal(await draft.inputValue(), "还在编辑");
+  assert.deepEqual(reads, [t2.id, t2.id]);
+  await choose(t3);
+  await root(t3).locator("[data-task-follow-up-summary]").getByText("相邻任务").waitFor();
+  version = 3;
+  await choose(t2);
+  await see(3);
+  assert.deepEqual(reads, [t2.id, t2.id, t3.id, t2.id]);
+  assert.equal(await draft.inputValue(), "还在编辑");
+
+  version = 4;
+  const pending = page.waitForRequest("**/tasks/" + t2.id + "/attention");
+  await focus();
+  await pending;
+  version = 5;
+  await focus();
+  await see(5);
+  slow.resolve();
+  await finished.promise;
+  await see(5);
+  assert.deepEqual(reads.slice(4), [t2.id, t2.id], "the cached neighbour made no focus request");
+  mode = "split";
+  await focus();
+  await root(t2).locator("[data-task-follow-up-error]").waitFor();
+  assert.equal(await summary.count(), 0);
+  assert.equal(await source.getByRole("button", { name: "保存跟进安排" }).isDisabled(), true);
+  mode = "ok";
+  await focus();
+  await see(5);
+  assert.equal(await draft.inputValue(), "还在编辑");
+  // One page is visible and a second is still on the wire when the first-page access is revoked.
+  const more = source.getByRole("button", { name: "读取更多关注项" });
+  const denied = root(t2).locator("[data-task-follow-up-error]").getByText(/无权/);
+  const assertHidden = async () => {
+    assert.equal(await summary.count(), 0);
+    assert.equal(await source.locator("#task-follow-up, [data-attention-item], form").count(), 0);
+    assert.equal(await more.count(), 0);
+  };
+  await more.click();
+  await source.locator('[data-attention-item="extra-first"]').waitFor();
+  const loadingPage = page.waitForRequest("**/task-attention/items?**cursor=last");
+  await more.click();
+  await loadingPage;
+  mode = "forbidden";
+  await focus();
+  await denied.waitFor();
+  await assertHidden();
+  mode = "missing";
+  await source.getByRole("button", { name: "重新读取", exact: true }).click();
+  await root(t2).locator("[data-task-follow-up-error]").getByText(/暂时读不到/).waitFor();
+  await assertHidden();
+  await choose(t3);
+  await root(t3).locator("[data-task-follow-up-summary]").getByText("相邻任务").waitFor();
+  const failedReturn = page.waitForResponse(response => response.url().endsWith("/" + t2.id + "/attention") && response.status() === 404);
+  await choose(t2);
+  await failedReturn;
+  await root(t2).locator("[data-task-follow-up-error]").waitFor();
+  await assertHidden();
+  mode = "ok";
+  version = 6;
+  await focus();
+  await see(6);
+  latePage.resolve();
+  await pageDone.promise;
+  await more.waitFor();
+  assert.equal(await source.locator("[data-attention-item]").count(), 0, "old pages cannot rejoin a new authorized read");
+  await more.click();
+  await denied.waitFor();
+  await assertHidden();
+  assert.equal(commands, 0);
 });

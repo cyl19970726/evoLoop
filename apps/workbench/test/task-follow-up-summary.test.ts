@@ -4,6 +4,10 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskAttentionFollowUp } from "@evoloop/contracts";
 import { TaskFollowUpSummary } from "../src/features/workflow/TaskFollowUpSummary.tsx";
+import { QueryObserver } from "@tanstack/react-query";
+import { ApiError } from "../src/shared/api.ts";
+import { createQueryClient, projectQueryOptions } from "../src/shared/query.ts";
+import { attentionAccess, followUpHeadMatches, taskAttentionKey } from "../src/features/workflow/taskAttentionRead.ts";
 import { installNameFixture } from "./helpers/member-names.ts";
 
 Object.assign(globalThis, { React });
@@ -75,4 +79,55 @@ test("a bounded action stops between graphemes and marks only a clipped preview"
   const redacted = render({ actionTaken: "https://example.test/record" });
   assert.match(redacted, /详见跟进安排/);
   assert.doesNotMatch(redacted, /example.test/);
+});
+
+test("a partial history can confirm the current record but cannot substitute a different head", () => {
+  const current = { ...followUp, version: 137 };
+  const history = Array.from({ length: 100 }, (_, i) => ({ ...current, version: current.version - i }));
+  assert.ok(followUpHeadMatches(current, history));
+  assert.ok(followUpHeadMatches(current, [current, { ...followUp, taskRevisionId: "earlier-revision" }]));
+  assert.equal(followUpHeadMatches(current, [current, { ...followUp, taskId: "another-task" }]), false);
+  assert.ok(followUpHeadMatches(current, []));
+  assert.ok(followUpHeadMatches(null, []));
+  assert.equal(followUpHeadMatches(null, history), false);
+  for (const patch of [
+    { taskId: "another-task" }, { taskRevisionId: "another-revision" }, { version: 138 }, { version: 136 },
+    { updatedAt: "2026-11-10T03:03:00.000Z" },
+  ]) {
+    assert.equal(followUpHeadMatches(current, [{ ...current, ...patch }, current]), false);
+  }
+});
+
+test("a denied attention key forgets its old answer across subsequent failures until an authorized reread", async () => {
+  for (const denial of [401, 403]) {
+    const client = createQueryClient();
+    const key = taskAttentionKey(followUp.taskId, followUp.taskRevisionId);
+    let status = 200, version = 1;
+    const read = async () => {
+      if (status !== 200) throw new ApiError(status, "fixture");
+      return { ...followUp, version };
+    };
+    const options = projectQueryOptions("project", key, () => attentionAccess(read()), { retry: false });
+    const first = new QueryObserver(client, options);
+    assert.equal((await first.refetch()).data?.version, 1);
+    status = denial;
+    assert.equal((await first.refetch()).data, null);
+    first.destroy();
+    const next = new QueryObserver(client, options);
+    for (status of [500, 404]) {
+      const failed = await next.refetch();
+      assert.ok(failed.isError);
+      assert.equal(failed.data, null);
+      assert.equal(client.getQueryData(options.queryKey), null);
+    }
+    status = 200;
+    version = 2;
+    assert.equal((await next.refetch()).data?.version, 2);
+    status = 500;
+    const failed = await next.refetch();
+    assert.ok(failed.isError);
+    assert.equal(failed.data?.version, 2, "only the newly authorized answer may be shown as stale");
+    next.destroy();
+    client.clear();
+  }
 });

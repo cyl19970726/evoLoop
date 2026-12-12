@@ -11,7 +11,8 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Button, Checkbox, Field, Input, Notice, Select, StatusTag, Textarea } from "@evoloop/ui";
 import { api, errorText, request } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
-import { useProjectPages, useProjectQuery } from "../../shared/query";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys, useProjectPages, useProjectQuery } from "../../shared/query";
 import { timingDuration, timingStageLabel, waitingKindLabel, waitingParty } from "../../shared/taskTiming";
 import { personalPhaseLabel } from "../../shared/taskStatus";
 import { responsibleText } from "../../shared/workPresentation";
@@ -22,6 +23,7 @@ import { CommandForm, CommandFrame, conflictingFields, followLatest, formDirty, 
 import { attentionResolveCommand, followUpCommand, localInput, publicationCommand } from "./taskCommands";
 import { runStateName } from "./taskExperience";
 import { ActionRow, Fact, Fine, ReadNote, readCurrent, reasonField } from "./TaskForms";
+import { attentionAccess, followUpHeadMatches, taskAttentionKey } from "./taskAttentionRead";
 import { followUpParty } from "./TaskFollowUpSummary";
 import { withReturn } from "../../shared/returnLink";
 import { taskOrigin } from "./taskOrigin";
@@ -42,12 +44,13 @@ const noticeLabel: Record<LeaderNotice["kind"], string> = {
 
 type AttentionRead = { followUp: TaskAttentionFollowUp | null; followUpHistory: TaskAttentionFollowUp[]; items: TaskAttentionItem[]; itemsNextCursor: string | null };
 
-async function readAttention(projectId: string, taskId: string): Promise<AttentionRead> {
-  const value = await request<AttentionRead>("", `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/attention`, 15000);
+async function readAttention(projectId: string, taskId: string, signal: AbortSignal): Promise<AttentionRead> {
+  const value = await request<AttentionRead>("", `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/attention`, 15000, { signal });
   const follow = value?.followUp;
   if (!value || !Array.isArray(value.items) || !Array.isArray(value.followUpHistory) ||
     value.items.some(item => item.taskId !== taskId || !item.id || !item.taskRevisionId) ||
-    follow != null && (follow.taskId !== taskId || !follow.taskRevisionId || typeof follow.actionTaken !== "string" ||
+    !followUpHeadMatches(follow, value.followUpHistory) ||
+    follow != null && (!Number.isSafeInteger(follow.version) || follow.version < 1 || follow.taskId !== taskId || !follow.taskRevisionId || typeof follow.actionTaken !== "string" ||
       typeof follow.updatedAt !== "string" || !Number.isFinite(Date.parse(follow.updatedAt)) ||
       follow.waitingOn != null && (!followUpKinds.includes(follow.waitingOn.kind) || follow.waitingOn.id != null && typeof follow.waitingOn.id !== "string") ||
       follow.nextCheckAt != null && (typeof follow.nextCheckAt !== "string" || !Number.isFinite(Date.parse(follow.nextCheckAt)))))
@@ -56,7 +59,7 @@ async function readAttention(projectId: string, taskId: string): Promise<Attenti
 }
 
 export function useTaskAttention(projectId: string, taskId: string, revisionId: string, enabled = true) {
-  return useProjectQuery(projectId, ["task", taskId, "attention", revisionId], () => readAttention(projectId, taskId), { enabled });
+  return useProjectQuery(projectId, taskAttentionKey(taskId, revisionId), signal => attentionAccess(readAttention(projectId, taskId, signal)), { enabled });
 }
 
 /** Who an attention item waits on: a kind, and an actor's name (a record's raw ID stays in 完整标识). */
@@ -72,10 +75,18 @@ export function TaskAttentionSection({ context, detail, leader, read }: {
 }) {
   const projectId = context.projectId;
   const taskId = detail.task.id, revisionId = detail.task.currentRevisionId;
-  const [more, setMore] = React.useState<{ items: TaskAttentionItem[]; cursor: string | null; error: string } | null>(null);
+  const client = useQueryClient();
+  const [continuation, setMore] = React.useState<{ source: AttentionRead; items: TaskAttentionItem[]; cursor: string | null; error: string } | null>(null);
+  const pending = React.useRef<AbortController | null>(null);
   const value = read.data;
+  // A continuation belongs to the authorized first page that issued its cursor, including after a rapid return.
+  const more = continuation?.source === value ? continuation : null;
+  React.useEffect(() => {
+    if (!value) setMore(null);
+    return () => { pending.current?.abort(); pending.current = null; };
+  }, [value, read.isFetching, read.isEnabled]);
   const items = value ? [...value.items, ...(more?.items ?? []).filter(item => !value.items.some(old => old.id === item.id))] : [];
-  const cursor = more ? more.cursor : value?.itemsNextCursor ?? null;
+  const cursor = !value ? null : more ? more.cursor : value.itemsNextCursor;
   const followUp = value?.followUp?.taskRevisionId === revisionId ? value.followUp : null;
   // A publication counts for this revision only when the follow-up that first recorded it was on this revision.
   const ordered = [...value?.followUpHistory ?? []].sort((a, b) => a.version - b.version);
@@ -84,16 +95,31 @@ export function TaskAttentionSection({ context, detail, leader, read }: {
   const proven = !!origin && (origin.version === 1 || firstPublication > 0 && !ordered[firstPublication - 1]!.publication);
   const publicationCurrent = !!followUp?.publication && proven && origin?.taskRevisionId === revisionId;
   const staleFollowUp = !!value?.followUp && !followUp;
-  // Writes go out only from a current read: after a failed reread the last answer is shown, marked, and not written from.
-  const canWrite = hasPermission(context.principal, projectId, "management") && leader.currentRevisionId === revisionId && readCurrent(read);
+  // Keep drafts mounted during a reread or transient failure. A denied read hides the saved data and controls.
+  const canManage = hasPermission(context.principal, projectId, "management") && leader.currentRevisionId === revisionId;
+  const editContext = read.isFetching || !readCurrent(read) ? { ...context, blocked: true } : context;
   const open = items.filter(item => item.state === "open");
   async function readMore() {
-    if (!cursor) return;
+    if (!cursor || !value || !read.isEnabled || read.isFetching || pending.current) return;
+    const controller = pending.current = new AbortController();
+    const queryKey = queryKeys.project(projectId, ...taskAttentionKey(taskId, revisionId));
+    const current = () => !controller.signal.aborted && client.getQueryData(queryKey) === value;
     try {
-      const page = await request<{ items: TaskAttentionItem[]; nextCursor: string | null }>("", `/api/projects/${encodeURIComponent(projectId)}/task-attention/items?taskId=${encodeURIComponent(taskId)}&state=open&limit=100&cursor=${encodeURIComponent(cursor)}`, 15000);
+      const path = `/api/projects/${encodeURIComponent(projectId)}/task-attention/items?taskId=${encodeURIComponent(taskId)}&state=open&limit=100&cursor=${encodeURIComponent(cursor)}`;
+      const page = await attentionAccess(request<{ items: TaskAttentionItem[]; nextCursor: string | null }>("", path, 15000, { signal: controller.signal }));
+      if (!current()) return;
+      if (page === null) {
+        void client.cancelQueries({ queryKey, exact: true });
+        client.setQueryData(queryKey, null);
+        return;
+      }
       if (!Array.isArray(page.items) || page.items.some(item => item.taskId !== taskId || item.state !== "open")) throw new Error("关注项续页与当前任务不符");
-      setMore(current => ({ items: [...current?.items ?? [], ...page.items], cursor: page.nextCursor, error: "" }));
-    } catch (cause) { setMore(current => ({ items: current?.items ?? [], cursor, error: `续页读取失败：${errorText(cause)}` })); }
+      setMore({ source: value, items: [...more?.items ?? [], ...page.items], cursor: page.nextCursor, error: "" });
+    } catch (cause) {
+      if (current()) setMore({ source: value, items: more?.items ?? [], cursor, error: `续页读取失败：${errorText(cause)}` });
+    } finally {
+      if (pending.current === controller) pending.current = null;
+    }
   }
   return <section id="task-attention" aria-label="任务当前关注" className="flex min-w-0 scroll-mt-20 flex-col gap-3">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -101,7 +127,7 @@ export function TaskAttentionSection({ context, detail, leader, read }: {
       {value && <span className="text-caption text-muted-foreground">{open.length ? `${open.length} 项已关注` : "已读范围内没有待处理的关注项"}{cursor ? "；还有未读的续页" : ""}</span>}
       <Button size="compact" variant="ghost" className="ml-auto" disabled={read.isFetching} onClick={() => { setMore(null); void read.refetch(); }}>重新读取</Button>
     </div>
-    <ReadNote read={read} what="关注项" />
+    {value === null ? <Fine>当前身份无权查看跟进安排。</Fine> : <ReadNote read={read} what="关注项" />}
     {items.length > 0 && <ul className="flex flex-col gap-2">{items.map(item => <li key={item.id} className="flex flex-col gap-1 border-t border-border px-0 py-3" data-attention-item={item.id}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-label font-medium text-foreground">{signalLabel[item.signal] ?? "关注项"}</span>
@@ -110,15 +136,15 @@ export function TaskAttentionSection({ context, detail, leader, read }: {
       <Fine>首次发现 {date(item.firstDetectedAt)} · 最近核对 {date(item.lastDetectedAt)} · {attentionWaiting(item, revisionId, leader)}</Fine>
       {item.taskRevisionId !== revisionId && <Fine>属于任务的旧修订，不能按当前版本解决。</Fine>}
       <Fine>依据：{Object.keys(item.evidence ?? {}).length ? `${Object.keys(item.evidence).length} 项观察记录` : "没有附带的观察记录"} · 来源观察于 {date(item.sourceObservedAt)}；原文见完整标识。</Fine>
-      {item.state === "open" && item.taskRevisionId === revisionId && canWrite && <ActionRow title="解决这一项">
-        <CommandForm context={context} submitLabel="记录已解决" baseline={{ itemId: item.id, itemVersion: item.version }} fields={[reasonField("解决依据")]}
+      {item.state === "open" && item.taskRevisionId === revisionId && canManage && <ActionRow title="解决这一项">
+        <CommandForm context={editContext} submitLabel="记录已解决" baseline={{ itemId: item.id, itemVersion: item.version }} fields={[reasonField("解决依据")]}
           permission="management" decision
           build={(values, seen) => attentionResolveCommand(item, seen, { reason: values.reason ?? "" })} /></ActionRow>}
       <FullIdentifiers rows={[{ label: "关注项", value: item.id }, { label: "通知", value: item.noticeId }, { label: "原因原文", value: item.reason, text: true },
         { label: "等待对象", value: item.waitingOn?.id }, { label: "依据原文", value: Object.keys(item.evidence ?? {}).length ? JSON.stringify(item.evidence) : null, text: true }]} />
     </li>)}</ul>}
-    {cursor && <div><Button size="compact" variant="ghost" onClick={() => void readMore()}>读取更多关注项</Button></div>}
-    {more?.error && <Notice tone="error">{more.error}</Notice>}
+    {cursor && <div><Button size="compact" variant="ghost" disabled={read.isFetching} onClick={() => void readMore()}>读取更多关注项</Button></div>}
+    {value && more?.error && <Notice tone="error">{more.error}</Notice>}
     {value && <div id="task-follow-up" tabIndex={-1} className="flex min-w-0 scroll-mt-20 flex-col gap-2 rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]">
       <h4 className="text-label font-semibold text-foreground">跟进安排</h4>
       {staleFollowUp && <Fine>已有的跟进属于任务的旧修订；核对当前任务后，按已有跟进的第 {value.followUp!.version} 版保存新的安排。</Fine>}
@@ -129,14 +155,14 @@ export function TaskAttentionSection({ context, detail, leader, read }: {
       {followUp?.releaseHandoff && (detail.task.state === "todo" || detail.task.state === "in_progress") && !publicationCurrent && <ActorIdentifiers actors={[["发布维护者", followUp.releaseHandoff.recipient]]} />}
       <Fine>{publicationCurrent ? `已发布且有固定证据 · ${date(followUp!.publication!.publishedAt)}`
         : followUp?.publication ? "有发布记录；当前修订的发布来源还要核对" : "当前修订的发布证据未知"}</Fine>
-      {canWrite && <ActionRow title="填写跟进安排" description="跟进判断、已做的事、等待谁和下一检查时间。">
-        <FollowUpForm context={context} detail={detail} value={value} followUp={followUp} onReread={() => read.refetch()} /></ActionRow>}
-      {canWrite && followUp?.releaseHandoff && !followUp.publication && <ActionRow title="登记实际发布" description="只在维护者已发布、且有可以核对的固定证据时登记。">
-        <CommandForm context={context} submitLabel="记录已发布" baseline={{ taskVersion: detail.task.version, revisionId, followUpVersion: followUp.version }} fields={[
+      {canManage && <ActionRow title="填写跟进安排" description="跟进判断、已做的事、等待谁和下一检查时间。">
+        <FollowUpForm context={editContext} detail={detail} value={value} followUp={followUp} onReread={() => read.refetch()} /></ActionRow>}
+      {canManage && followUp?.releaseHandoff && !followUp.publication && <ActionRow title="登记实际发布" description="只在维护者已发布、且有可以核对的固定证据时登记。">
+        <CommandForm context={editContext} submitLabel="记录已发布" baseline={{ taskVersion: detail.task.version, revisionId, followUpVersion: followUp.version }} fields={[
           { name: "publishedAt", label: "实际发布时间", kind: "datetime" }, { name: "publicationRef", label: "发布证据引用", maxLength: 500 }, reasonField("记录理由")]}
           permission="management"
           build={(values, seen) => publicationCommand(detail.task.id, seen, { publishedAt: values.publishedAt ?? "", publicationRef: values.publicationRef ?? "", reason: values.reason ?? "" })} /></ActionRow>}
-      {!canWrite && <Fine>{read.error ? "关注项没有重新读回，暂不能按旧内容写入；先重新读取。" : "当前身份没有审阅与写入权限，或工作安排不是当前修订；可以阅读关注依据。"}</Fine>}
+      {(!canManage || read.error) && <Fine>{read.error ? "关注项没有重新读回，暂不能按旧内容写入；先重新读取。" : "当前身份没有审阅与写入权限，或工作安排不是当前修订；可以阅读关注依据。"}</Fine>}
       {value.followUpHistory.length > 0 && <details><summary className="w-fit cursor-pointer text-caption text-primary hover:underline">跟进历史（{value.followUpHistory.length}）</summary>
         <ol className="mt-1 flex flex-col gap-0.5">{value.followUpHistory.map(item => <li key={item.version} className="text-caption text-text-secondary">第 {item.version} 版 · {date(item.updatedAt)} · {item.reason}</li>)}</ol></details>}
       <FullIdentifiers rows={[{ label: "等待对象", value: followUp?.waitingOn?.id }, { label: "依据引用", value: followUp?.evidenceRef },
@@ -159,7 +185,7 @@ const followUpLabels: Record<string, string> = {
 
 /** 填写跟进安排. Untouched fields follow a newer follow-up (someone else's hand-off is never sent back as cleared). */
 function FollowUpForm({ context, detail, value, followUp, onReread }: {
-  context: MutationContext; detail: TaskDetail; value: AttentionRead; followUp: TaskAttentionFollowUp | null; onReread(): Promise<{ data?: AttentionRead | undefined }>;
+  context: MutationContext; detail: TaskDetail; value: AttentionRead; followUp: TaskAttentionFollowUp | null; onReread(): Promise<{ data?: AttentionRead | null | undefined }>;
 }) {
   const revisionId = detail.task.currentRevisionId;
   const reread = () => { void onReread(); };
