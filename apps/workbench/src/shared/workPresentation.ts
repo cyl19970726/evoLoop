@@ -145,7 +145,14 @@ export function readerNextText(reader: TaskReaderState | null | undefined, actor
   }
 }
 
-export function workItemNextStep(item: BlockFacts & Pick<LeaderWorkTask, "phase" | "consumerAnswer">): string {
+export function workItemNextStep(item: BlockFacts & Pick<LeaderWorkTask, "phase" | "consumerAnswer" | "personalHandoff">): string {
+  const handoff = item.personalHandoff;
+  if (handoff?.reviewBy) {
+    if (item.phase === "blocked") return "由派单人核对个人回应，处理阻断后再继续";
+    return handoff.state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排";
+  }
+  if (handoff?.state === "assigned" && item.phase === "awaiting_assignment") return "等待指定成员接手";
+  if (handoff?.state === "accepted" && item.phase === "ready") return "等待指定成员提交证据";
   // Rework that follows the declared consumer's answer is not "check a failed result": the delivery was judged, nobody is owed an acceptance (defect a29100df).
   if (item.phase === "rework" && item.consumerAnswer) return `验收者已判 ${item.consumerAnswer}，不需要再验收；先在原任务安排返工并重新交付，新交付登记后才回到待验收`;
   const reasons = item.phase === "blocked" ? blockedReasons(item) : [];

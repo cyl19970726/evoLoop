@@ -1,5 +1,7 @@
 import { BriefText } from "./TaskActor";
 import { plainNames } from "../../shared/actorNames";
+import { PersonalHandoff } from "./PersonalHandoff";
+import { personalWork } from "./taskExperience";
 import { TaskBrief } from "./TaskBrief";
 import { TaskAcceptance, TaskReasons, TaskRelay } from "./TaskIntro";
 import { latestTaskReview } from "./taskPagePresentation";
@@ -233,15 +235,15 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     let active = true;
     setLeaderTask(previous => previous && leaderProjectionMatchesTask(previous, {
       id, version: detail.task.version, currentRevisionId: detail.task.currentRevisionId,
-    }) ? previous : null);
+    }) && previous.personalHandoff?.version === detail.personalHandoff?.version ? previous : null);
     setLeaderTaskError(""); setLeaderState(current => current === "checking" ? "checking" : "loading");
     api(token).leaderTask(projectId, id).then(value => {
       if (!active || request !== leaderRequestRef.current) return;
       if (!leaderProjectionMatchesTask(value, {
         id, version: detail.task.version, currentRevisionId: detail.task.currentRevisionId,
-      })) {
+      }) || value.personalHandoff?.version !== detail.personalHandoff?.version) {
         // One automatic recheck per task version; a projection that still lags is reported, not polled forever.
-        const seen = `${id}:${detail.task.version}:${detail.task.currentRevisionId}`;
+        const seen = `${id}:${detail.task.version}:${detail.task.currentRevisionId}:${detail.personalHandoff?.version ?? 0}`;
         if (mismatchRef.current !== seen) {
           mismatchRef.current = seen;
           setLeaderState("checking");
@@ -262,7 +264,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       }
     });
     return () => { active = false; };
-  }, [token, projectId, id, refresh, readVersion, detail?.task.version, detail?.task.currentRevisionId]);
+  }, [token, projectId, id, refresh, readVersion, detail?.task.version, detail?.task.currentRevisionId, detail?.personalHandoff?.version]);
   useEffect(() => {
     const reread = () => { if (document.visibilityState === "visible") setReadVersion(value => value + 1); };
     window.addEventListener("focus", reread);
@@ -335,6 +337,10 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       setTab(value);
     }
   }
+  const personal = leaderTask?.personalHandoff?.reviewBy ||
+    personalWork({ personalHandoff: detail.personalHandoff ?? undefined, taskState: detail.task.state, currentRevisionId: detail.task.currentRevisionId });
+  const personalRecord = <PersonalHandoff key={id} detail={detail} context={taskContext}
+    block={writeBlock || (leaderState !== "ready" || !leaderTask || leaderTask.personalHandoff?.version !== detail.personalHandoff?.version ? "请重新核对当前交接。" : "")} />;
   const goal = taskGoal(leaderTask);
   const responsibilityLabel = leaderState === "loading" || leaderState === "checking" ? "正在核对责任…"
     : leaderState === "failed" ? "责任暂无法判断"
@@ -418,15 +424,16 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       action={<Button size="compact" onClick={() => selectTab("history")}>查看历史</Button>}>当前状态为“{taskStateLabel[detail.task.state]}”，请先核对旧判断与理由，再决定是否推进。旧判断理由：{detail.task.legacyDecision.reason}</Notice>}
     {error && <Notice tone="error">当前任务回读失败：{error}。页首保留上次读回的内容，不能视为当前状态；编辑草稿仍留在本页。</Notice>}
     {hasConditionReview && <TaskAcceptance projectId={projectId} detail={detail} />}
-    <TaskRelay projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} reader={followUp ?? reader} />
+    {personal ? personalRecord : <TaskRelay projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} reader={followUp ?? reader} />}
     <TaskReasons projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} includeAcceptance={!hasConditionReview} />
     <TaskVisuals projectId={projectId} detail={detail} reads={documents.reads} />
-    {!selectedRevision && <details key={assignmentId} id={assignmentId} data-task-assignment-record="" tabIndex={-1}
+    {!selectedRevision && !personal && <details key={assignmentId} id={assignmentId} data-task-assignment-record="" tabIndex={-1}
       open={assignmentOpen} onToggle={event => setAssignmentOpen(event.currentTarget.open)}
       className="min-w-0 scroll-mt-16 rounded-lg border border-border bg-panel px-4 py-3 outline-none sm:px-5">
       <summary className="w-fit cursor-pointer rounded-sm text-label font-semibold text-foreground outline-none focus-visible:shadow-[var(--focus-ring)]">
         <h2 className="inline text-label font-semibold">接手记录</h2>
       </summary>
+      {assignmentOpen && personalRecord}
       {assignmentOpen && <TaskAssignmentRecord context={taskContext} detail={detail} work={{ state: leaderState, value: leaderTask }} runtimeHref={linkForTab("runtime")} />}
     </details>}
     <details data-task-more="" open={more} onToggle={event => setMore(event.currentTarget.open)} className="min-w-0">
@@ -474,15 +481,15 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         <summary className="w-fit cursor-pointer font-medium text-text-secondary">排查信息</summary>
         <div className="mt-3 flex min-w-0 flex-col gap-4">
           <p className="m-0 text-caption text-muted-foreground" data-task-version="">{taskType(detail.task.kind)} · 第 {detail.task.version} 版{taskMethodCaption(detail.revision?.method)}</p>
-          {factChips}
+          {!personal && factChips}
           <section className="space-y-2">
             <h3 className="text-label font-semibold">状态与对账阶段</h3>
             <StatusFacts context={context} detail={detail} read={{ state: leaderState, value: leaderTask }} linkForTab={linkForTab} />
           </section>
-          {handoff}
+          {!personal && handoff}
           <p className="text-label text-text-secondary" data-task-responsible={readerView ? undefined : ""}>下一责任：{responsibilityLabel}</p>
-          <TaskNowLine detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />
-          {linksAndSteps}
+          {!personal && <TaskNowLine detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />}
+          {!personal && linksAndSteps}
           {leaderTask && <TaskAttentionSection key={`${projectId}:${id}:${detail.task.currentRevisionId}`} context={taskContext} detail={detail} leader={leaderTask} />}
           {leaderTask && <details id="task-timing" className="group border-t border-border pt-3" {...(sectionOpen === "timing" ? { open: true } : {})}>
             <summary className="w-fit cursor-pointer text-label font-medium text-primary hover:underline">阶段区间、计划与来源</summary>

@@ -16,7 +16,7 @@ import { readAgent, agentNameKey } from "../../shared/agentRead";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { timingDuration, timingStageLabel, waitingParty } from "../../shared/taskTiming";
 import { taskSectionHref } from "../../shared/taskNavigation";
-import { phaseStatus } from "../../shared/taskStatus";
+import { personalPhaseLabel, phaseStatus } from "../../shared/taskStatus";
 import { date } from "../../shared/ui/shared";
 import { agentLook } from "../sessions";
 import { assignmentKey, type ReadState } from "./taskFactsPresentation";
@@ -76,7 +76,7 @@ export function TaskAfterClose({ id, projectId, taskId, closed }: { id: string; 
       : <>
         <p className="text-caption text-muted-foreground">按前置记录，下面的任务在等这项任务{closed ? "（它已关闭）" : "关闭"}；先后没有记录，按列表的顺序列出。{index.stale && <span className="text-warning" data-after-stale=""> 列表重新读取失败，这是上次读回的，当前待核对。</span>}</p>
         <ul className="flex min-w-0 flex-col gap-1.5">{dependents.map(item => {
-          const status = phaseStatus[item.phase];
+          const status = { ...phaseStatus[item.phase], label: personalPhaseLabel(item) ?? phaseStatus[item.phase].label };
           const look = statusChip[status.tone];
           const tint = taskPhaseTone(item.phase);
           return <li key={item.taskId}><a href={taskSectionHref(projectId, item.taskId)} data-dependent={item.taskId}
@@ -141,7 +141,7 @@ export function TaskProgressTimeline({ projectId, detail, leader, leaderState, a
     const tone = waiting.kind === "session" ? duties.toneOf(task.owner) ?? "running" : waiting.kind === "unknown" ? "idle" : "waiting";
     items.push({
       current: true, tone,
-      title: <span data-progress-event="now">{currentStageText(timing.current.stage, leader.phase, timingStageLabel[timing.current.stage] ?? "阶段未知")} · 等{waitingParty(waiting)}</span>,
+      title: <span data-progress-event="now">{personalPhaseLabel(leader) ?? currentStageText(timing.current.stage, leader.phase, timingStageLabel[timing.current.stage] ?? "阶段未知")} · 等{waitingParty(waiting)}</span>,
       meta: <>现在 · 已 {timingDuration(timing.current.elapsedMs)}</>,
     });
   }

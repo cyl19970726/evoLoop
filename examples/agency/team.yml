@@ -1,0 +1,63 @@
+# Synthetic names and IDs. Replace these with approved roles and actual project signers.
+apiVersion: evoloop/v1
+kind: Team
+projectId: 10000000-0000-4000-8000-000000000001
+expectedVersion: 0
+reason: Separate group desks, technical work and personal decisions
+spec:
+  members:
+    - name: lead
+      actorId: demo-lead
+      roleId: 20000000-0000-4000-8000-000000000001
+      sessionId: 30000000-0000-4000-8000-000000000001
+    - name: desk-a
+      actorId: demo-desk-a
+      roleId: 20000000-0000-4000-8000-000000000002
+      sessionId: 30000000-0000-4000-8000-000000000002
+    - name: desk-b
+      actorId: demo-desk-b
+      roleId: 20000000-0000-4000-8000-000000000002
+      sessionId: 30000000-0000-4000-8000-000000000003
+    - name: agency-qa
+      actorId: demo-agency-qa
+      roleId: 20000000-0000-4000-8000-000000000003
+      sessionId: 30000000-0000-4000-8000-000000000004
+    - name: admin-qa
+      actorId: demo-admin-qa
+      roleId: 20000000-0000-4000-8000-000000000004
+      sessionId: 30000000-0000-4000-8000-000000000005
+    - name: dev
+      actorId: demo-dev
+      roleId: 20000000-0000-4000-8000-000000000005
+      sessionId: 30000000-0000-4000-8000-000000000006
+    - name: verify
+      actorId: demo-verify
+      roleId: 20000000-0000-4000-8000-000000000006
+      sessionId: 30000000-0000-4000-8000-000000000007
+    - name: rules
+      actorId: demo-rules
+      roleId: 20000000-0000-4000-8000-000000000007
+      sessionId: 30000000-0000-4000-8000-000000000008
+    - name: approver
+      actorId: demo-approver
+      roleId: 20000000-0000-4000-8000-000000000008
+    - name: finance
+      actorId: demo-finance
+      roleId: 20000000-0000-4000-8000-000000000009
+  roleRoutes:
+    # Both desk instances share one Role. Even an accidental named direct rule cannot widen this.
+    - { fromRoleId: 20000000-0000-4000-8000-000000000002, toRoleId: 20000000-0000-4000-8000-000000000002, via: deny }
+    - { fromRoleId: 20000000-0000-4000-8000-000000000002, toRoleId: 20000000-0000-4000-8000-000000000005, via: deny }
+    - { fromRoleId: 20000000-0000-4000-8000-000000000001, toRoleId: 20000000-0000-4000-8000-000000000005, via: task }
+  routes:
+    # No desk-to-desk or desk-to-developer message route.
+    - { from: desk-a, to: lead, via: direct }
+    - { from: desk-b, to: lead, via: direct }
+    - { from: lead, to: desk-a, via: direct }
+    - { from: lead, to: desk-b, via: direct }
+    - { from: lead, to: agency-qa, via: task }
+    - { from: lead, to: admin-qa, via: task }
+    - { from: lead, to: verify, via: task }
+    - { from: lead, to: rules, via: task }
+    - { from: lead, to: approver, via: task }
+    - { from: lead, to: finance, via: task }

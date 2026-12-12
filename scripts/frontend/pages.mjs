@@ -3,7 +3,7 @@
 // (true = 1024) opens the right column as a drawer first, with the button `drawerButton` (default 展开右栏). `before` runs before the page loads (e.g. a failing read),
 // `prepare` after it is ready. Names are the file names under docs/assets/frontend-pages/ and stay fixed.
 import { actorId, agentKey, ago, id, projectId, roles } from "./fixture/common.mjs";
-import { docs, formalAcceptanceTask, nowTasks, opinionTask, stages, tasks, workIndex } from "./fixture/work.mjs";
+import { docs, formalAcceptanceTask, nowTasks, opinionTask, personalTask, stages, tasks, workIndex } from "./fixture/work.mjs";
 import { evaluations, knowledge, schedules, timedFocus } from "./fixture/spaces.mjs";
 
 const p = path => `/p/${projectId}/${path}`;
@@ -42,6 +42,8 @@ export const scenes = [
     name: `task-opinion-${theme}`, theme, path: p(`tasks/${opinionTask.id}`), prepare: restPointer,
     ready: both(heading("你希望哪一项改为专人负责，为什么？", 2), text("轮到你给意见")),
   })),
+  { name: "task-personal", path: p(`tasks/${personalTask.id}`), prepare: restPointer,
+    ready: both(heading(personalTask.title, 1), text("等我提交证据"), text("提交回应")) },
   { name: "task-human-acceptance", path: p(`tasks/${formalAcceptanceTask.id}`), prepare: restPointer,
     ready: both(heading(formalAcceptanceTask.title, 1), heading("轮到你验收", 2)) },
   // Entry: login and the project list; the pages behind the account menu: 项目设置, 结果未知的操作, 仓库规范.

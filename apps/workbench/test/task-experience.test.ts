@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Task, TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { assignmentSessionKey, currentDelivery, executionSummary, isMyCurrentWork, matchingProjection, taskListRoute, taskListView, taskRoute } from "../src/features/workflow/taskExperience.ts";
+import { assignmentSessionKey, currentDelivery, executionSummary, isMyCurrentWork, personalWork, matchingProjection, taskListRoute, taskListView, taskRoute } from "../src/features/workflow/taskExperience.ts";
 
 const work = (overrides: Partial<LeaderWorkTask> = {}) => ({ taskId: "task", version: 2, currentRevisionId: "rev2", taskState: "in_progress",
   assignment: { state: "accepted", targetKind: "external", targetId: "session", recipientActorId: "me" }, latestRun: null,
@@ -14,6 +14,17 @@ test("my current work uses the verified recipient, never a Role, consumer or rel
   assert.equal(isMyCurrentWork(work({ taskState: "done" }), "me"), false);
   assert.equal(isMyCurrentWork(work({ assignment: { ...work().assignment!, state: "released" } }), "me"), false);
   assert.equal(isMyCurrentWork(work({ assignment: { ...work().assignment!, state: "assigned" } }), "me"), true);
+});
+test("personal work survives a revision only for return, and ends on any response or closure", () => {
+  const item = work({ assignment: null, personalHandoff: { recipientActorId: "me", taskRevisionId: "rev2", state: "assigned", version: 1 } });
+  assert.equal(isMyCurrentWork(item, "me"), true);
+  assert.equal(isMyCurrentWork(item, "other"), false);
+  assert.equal(assignmentSessionKey(item), null);
+  assert.equal(personalWork(item)?.stale, false);
+  assert.equal(personalWork({ ...item, currentRevisionId: "rev3" })?.stale, true);
+  assert.equal(isMyCurrentWork({ ...item, taskState: "cancelled" }, "me"), false);
+  for (const state of ["returned", "submitted", "released"] as const)
+    assert.equal(isMyCurrentWork({ ...item, personalHandoff: { ...item.personalHandoff!, state } }, "me"), false);
 });
 test("assignment remains the concrete Session when next responsibility moves to the consumer", () => {
   assert.equal(assignmentSessionKey(work({ responsible: { kind: "consumer", id: "consumer", label: "consumer" } })), "external:session");

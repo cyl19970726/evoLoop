@@ -29,7 +29,8 @@ import { cognitionSummary } from "../../shared/workStatusPresentation";
 import { sessionHref } from "../sessions";
 import { CapacitySummary, teamSummary, useAgentNames } from "./TaskReconciliation";
 import { emptyListText, ListFooter, TaskListNotices } from "./TaskRail";
-import { assignmentSessionKey, defaultTaskListView, isClosedTask, matchingProjection, taskSorts, type TaskListView } from "./taskExperience";
+import { TaskActor } from "./TaskActor";
+import { personalWork, assignmentSessionKey, defaultTaskListView, isClosedTask, matchingProjection, taskSorts, type TaskListView } from "./taskExperience";
 import { kindFilterLabels, sortLabels, stateFilterLabels } from "./taskListModel";
 import type { TaskMilestones } from "./taskMilestones";
 import { tableOrigin } from "./taskOrigin";
@@ -340,6 +341,7 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
   const fact = facts?.get(task.id);
   const status = statuses[task.id];
   const title = group === "cognition" && status ? cognitionSummary(status).title : plainNames(task.title);
+  const person = personalWork(item);
   const key = item && !waitingForReassignment(item) ? assignmentSessionKey(item) : null;
   const agent = key ? agents[key] : undefined;
   const change = latestChangePresentation(item, now);
@@ -379,7 +381,9 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
         <span className="text-caption text-text-secondary">当前账号只有查看权限</span>}
     </div>
     <span className="min-w-0 flex-[0_0_140px] text-label" data-owner-cell="">
-      {key ? <a className={pageLink} href={sessionHref(projectId, key, tableOrigin(projectId, actorId, undefined, { id: task.id, title: task.title }))}>
+      {item?.personalHandoff?.reviewBy ? <TaskActor projectId={projectId} actor={item.personalHandoff.reviewBy} me={actorId} />
+        : person ? person.stale ? "原交接已过期" : <TaskActor projectId={projectId} actor={person.recipientActorId} me={actorId} />
+        : key ? <a className={pageLink} href={sessionHref(projectId, key, tableOrigin(projectId, actorId, undefined, { id: task.id, title: task.title }))}>
         {agent?.name ? plainNames(agent.name === "Leader" ? "leader" : agent.name) : agent?.problem ? "智能体（名称暂不可读）" : "正在读取名称…"}</a>
         : <span className="text-muted-foreground">{closed ? "—" : item ? "还没人" : "暂未读回"}</span>}
     </span>

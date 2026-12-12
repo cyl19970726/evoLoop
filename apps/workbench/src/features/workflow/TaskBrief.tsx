@@ -14,6 +14,7 @@ import { OriginChip } from "../../shared/ui/OriginChip";
 import { pageLink } from "../../shared/ui/pageBlocks";
 import { date, href } from "../../shared/ui/shared";
 import { scheduleRevisions, scheduleRuleLabel, timingHref } from "../../shared/scheduleSource";
+import { personalWork } from "./taskExperience";
 import { TaskProse } from "./TaskProse";
 import { TaskActor } from "./TaskActor";
 import { useTaskWho, stillReason } from "./TaskAgentBlock";
@@ -149,8 +150,10 @@ export function TaskBrief({ projectId, detail, leader, state, reader, me, extra 
     <p className={cn("m-0 text-heading font-semibold leading-(--leading-tight)", state !== "ready" && "text-text-secondary")}>
       {state !== "ready" ? state === "failed" ? "当前工作安排暂不可读" : "正在核对当前进展…" : !leader ? "当前工作安排未登记"
         : <TaskCurrentResponsibility projectId={projectId} leader={leader} reader={reader} me={me} />}</p>
-    <LastStep projectId={projectId} detail={detail} me={me} phase={leader?.phase ?? null} />
-    <StillLine projectId={projectId} detail={detail} leader={leader} state={state} />
+    {personalWork(leader) || leader?.personalHandoff?.reviewBy ? <p className="m-0 text-label text-text-secondary" data-task-last-step="personal">
+      {leader?.plan?.dueAt ? <>任务截止于 {date(leader.plan.dueAt)}</> : "未约定任务截止时间"}
+    </p> : <><LastStep projectId={projectId} detail={detail} me={me} phase={leader?.phase ?? null} />
+    <StillLine projectId={projectId} detail={detail} leader={leader} state={state} /></>}
     {extra}
   </section>;
 }

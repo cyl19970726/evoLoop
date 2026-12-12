@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { Task } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { isMine, matchesFilters, matchesMilestone, matchesPhase, rowMeta, sortTasks, sortValue, taskOfProjection } from "../src/features/workflow/taskListModel.ts";
+import { stageTaskTag } from "../src/shared/taskTag.ts";
 import { rowStatus } from "../src/shared/taskStatus.ts";
 import { agentFacts, phaseFact } from "../src/features/workflow/taskFactsPresentation.ts";
 import { submissionRefusal } from "../src/shared/command/index.ts";
@@ -17,6 +18,25 @@ const projection = (item: Task, overrides: Partial<LeaderWorkTask> = {}): Leader
   dependencies: [], dependencyVersion: 0, review: null,
   dates: { createdAt: "2026-11-01T00:00:00Z", businessChangedAt: "2026-11-01T00:00:00Z", startedAt: null, completedAt: null, observedAt: "2026-11-09T00:00:00Z" },
   timing: null as never, actionKey: "k", ...overrides,
+});
+
+test("milestones, documents and task facts distinguish a personal reply from unclaimed work", () => {
+  const item = task("a");
+  for (const [state, phase, label, next] of [
+    ["assigned", "awaiting_assignment", "等接手", "等待指定成员接手"],
+    ["accepted", "ready", "待交证据", "等待指定成员提交证据"],
+    ["returned", "unassigned", "待派单人核对", "由派单人核对退回原因并重新安排"],
+    ["submitted", "blocked", "受阻，待核对", "由派单人核对个人回应，处理阻断后再继续"],
+  ] as const) {
+    const reply = state === "submitted" || state === "returned";
+    const value = projection(item, { phase, nextAction: "核对当前交接", personalHandoff: {
+      state, version: 1, taskRevisionId: item.currentRevisionId, recipientActorId: "person", ...(reply ? { reviewBy: "lead" } : {}) } });
+    assert.equal(stageTaskTag(value).label, label);
+    const fact = phaseFact({ state: "ready", value });
+    assert.equal(fact.label, label);
+    assert.equal(fact.next, next);
+    assert.equal(stageTaskTag({ ...value, taskState: "done" }).label, "已关闭");
+  }
 });
 
 test("filters: open means todo or in progress; kind and search narrow further", () => {

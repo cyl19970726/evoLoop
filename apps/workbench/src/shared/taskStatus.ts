@@ -1,7 +1,7 @@
 // Task states and reconciliation phases mapped onto the status tones of docs/frontend/foundations.md (状态的视觉表达).
 // One mapping for every page: the task list, the task facts in the right column and the table view.
 import type { TaskState } from "@evoloop/contracts";
-import type { LeaderWorkPhase } from "@evoloop/contracts/work-index";
+import type { LeaderWorkPhase, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { StatusTone } from "@evoloop/ui";
 
 /** A consumer observation's result in words (the task page, 今天 and the report wording read the same). */
@@ -16,6 +16,15 @@ export interface StatusPresentation { tone: StatusTone; label: string }
 export function withUnrecognised<K extends string>(known: Record<K, StatusPresentation>, what: string): Record<K, StatusPresentation> {
   const fallback: StatusPresentation = { tone: "unknown", label: `${what}未识别` };
   return new Proxy(known, { get: (target, key) => typeof key === "string" && Object.hasOwn(target, key) ? target[key as K] : key === "then" || typeof key === "symbol" ? undefined : fallback });
+}
+
+/** A personal reply may be waiting for the dispatcher even when execution is blocked. */
+export function personalPhaseLabel(task: Pick<LeaderWorkTask, "personalHandoff" | "phase" | "taskState">) {
+  if (task.taskState === "done" || task.taskState === "cancelled") return null;
+  if (task.personalHandoff?.reviewBy) return task.phase === "blocked" ? "受阻，待核对" : "待派单人核对";
+  if (task.personalHandoff?.state === "assigned" && task.phase === "awaiting_assignment") return "等接手";
+  if (task.personalHandoff?.state === "accepted" && task.phase === "ready") return "待交证据";
+  return null;
 }
 
 /** The four task states. */

@@ -23,6 +23,7 @@ export function briefTask(item: Obj): Obj {
     taskKind: item.taskKind ?? null, kind: item.taskKind ?? null, state: item.taskState, phase: item.phase, nextAction: item.nextAction,
     ...(item.actionKey ? { actionKey: item.actionKey } : {}),
     responsible: pick(obj(item.responsible), ["kind", "id", "label"]),
+    ...(item.personalHandoff ? { personalHandoff: item.personalHandoff } : {}),
     ...(item.assignment ? { assignment: pick(obj(item.assignment), ["state", "targetKind", "targetId", "recipientActorId", "taskRevisionId"]) } : {}),
     ...(item.latestRun ? { run: pick(obj(item.latestRun), ["runId", "state"]) } : {}),
     ...(item.delivery ? { delivery: { ...pick(obj(item.delivery), ["deliveryId", "taskRevisionId", "technicalResult", "consumer", "useRequired"]),

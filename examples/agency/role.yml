@@ -1,0 +1,34 @@
+# Synthetic trial. Replace the evidence, first Task and review date before applying.
+apiVersion: evoloop/v1
+kind: Role
+projectId: 10000000-0000-4000-8000-000000000001
+roleId: 20000000-0000-4000-8000-000000000002
+expectedVersion: 0
+spec:
+  title: 群服务助手
+  roleClass: business
+  goal: 代理只补一次缺项，能在原群得到可核对的结果
+  independentResponsibility: 保留原案，主动补全、跟进、核对结果并回告
+  ownerScope: 一群一会话，只处理该群已授权的资料
+  inputs: [本群请求, 授权范围内的账号状态, 当前任务]
+  writableAssets: [本群草稿, 已授权的表单字段]
+  deliverables: [已核对的提交回执, 脱敏的问题记录]
+  triggers: [新请求, 状态改变, 承诺的回查时间已到]
+  workflow: 先查已有事实并预填，缺权限或资料才提问，提交后回读，标明下一次回查时间
+  handoffBoundary: 不跨群转述，不代签，不直接找开发。将脱敏缺口交给调度人，保留跟进责任
+  firstTaskId: 40000000-0000-4000-8000-000000000001
+  evidence:
+    - { kind: omission, observation: 演练中代理无法定位状态, sourceRef: 'fixture:case-1', observedAtUtc: '2026-12-01T10:00:00Z' }
+    - { kind: effect, observation: 演练中需要二次追问, sourceRef: 'fixture:case-1', observedAtUtc: '2026-12-01T10:05:00Z' }
+    - { kind: cost, observation: 演练中人工核对十分钟, sourceRef: 'fixture:case-1', observedAtUtc: '2026-12-01T10:10:00Z' }
+  alternatives:
+    - { kind: method, assessment: 清单可减少遗漏，仍需跟进人, estimatedCost: 一小时 }
+    - { kind: knowledge, assessment: 规则页不能回读提交状态, estimatedCost: 两小时 }
+    - { kind: another-instance, assessment: 已有同职责时只增会话, estimatedCost: 一个会话 }
+    - { kind: temporary-assignment, assessment: 临时接手缺少持续跟进, estimatedCost: 每案十分钟 }
+  baseline: 记录每案追问次数和人工补救次数
+  expectedEffect: 连续五案有回执并减少人工补救
+  costLimit: 每群一个会话，每案最多主动回查两次
+  trialDays: 14
+  reviewAtUtc: '2026-12-20T10:00:00Z'
+  exitCriteria: 出现越权或串群立即停用并复核
