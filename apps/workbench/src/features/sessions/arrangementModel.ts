@@ -6,6 +6,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import type { ResidentQueue, QueueHoldCode } from "@evoloop/contracts/queues";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
+import { queuePosition } from "./queuePresentation";
 
 /** `unusable`: the coordinator judged the Session unable to start a Run (no identity, no thread …); it is never spare capacity. */
 export type AgentLoad = "overloaded" | "busy" | "idle" | "unusable" | "unknown";
@@ -16,6 +17,9 @@ export interface ArrangementEvidence {
   tasksComplete: boolean;
   /** The resident queues were read. */
   queuesRead: boolean;
+  /** A failed reread kept a previous answer. It cannot rule out a new placement. */
+  queuesStale?: boolean;
+  tasksStale?: boolean;
   /** The whole current agent directory was read (no page left). */
   directoryComplete: boolean;
 }
@@ -23,9 +27,12 @@ export interface ArrangementEvidence {
 export interface QueuedWork {
   taskId: string;
   title: string;
-  /** Only timed tasks normally carry a position in a Session line. */
+  /** One-based for display. Only timed tasks normally carry a position in a Session line. */
   position: number | null;
   line?: NonNullable<LeaderWorkTask["sessionLine"]>["state"];
+  queueId?: string;
+  phase?: LeaderWorkTask["phase"] | undefined;
+  multiple?: boolean;
   held: boolean;
   holdCode: QueueHoldCode | null;
 }
@@ -72,7 +79,7 @@ export interface Arrangement {
   elsewhere: ElsewhereGroup[];
   personal: ReadonlyMap<string, PersonalArrangement>;
   waiting: ReadonlyMap<string, QueuedWork>;
-  /** A resident entry was seen, but not adopted for this revision. Check before assigning again. */
+  /** Apparently ready or unassigned, but the current queue placement still needs checking. */
   checkQueue: ReadonlySet<string>;
   unassigned: LeaderWorkTask[];
   risks: ArrangementRisk[];
@@ -145,12 +152,12 @@ export function isLeaderSession(session: Pick<ObservedSession, "roles">): boolea
 }
 
 export function agentLoad(session: ObservedSession, running: number,
-  evidence: Pick<ArrangementEvidence, "tasksComplete" | "queuesRead">): AgentLoad {
+  evidence: Pick<ArrangementEvidence, "tasksComplete" | "queuesRead" | "tasksStale" | "queuesStale">): AgentLoad {
   if (running > 1) return "overloaded";
   if (running === 1 || session.busy === true) return "busy";
   if (session.kind === "owned" && session.dispatch?.usable === false) return "unusable";
   // Without every open Task and the queues, "nothing found" is not "nothing there".
-  if (!evidence.tasksComplete || !evidence.queuesRead) return "unknown";
+  if (!evidence.tasksComplete || !evidence.queuesRead || evidence.tasksStale || evidence.queuesStale) return "unknown";
   // Closing, reserved or a lifecycle still to be checked is not spare capacity.
   if (session.kind === "owned" && session.runtimeState !== "ready") return "unknown";
   if (session.busy === false) return "idle";
@@ -174,47 +181,70 @@ export function buildArrangement(sessions: readonly ObservedSession[], tasks: re
   const open = tasks.filter(isOpen);
   const byId = new Map(tasks.map(task => [task.taskId, task]));
   const claimedBy = new Map<string, string>();
-  const waiting = new Map<string, QueuedWork & { target: string }>();
-  const checkQueue = new Set<string>();
+  // Only claims are unique across resident queues. Keep every placement until the Task has a concrete owner.
+  const placements = new Map<string, (QueuedWork & { target: string })[]>();
+  const unconfirmed = new Set<string>();
   for (const queue of queues) for (const entry of queue.entries) {
     const target = `owned:${entry.sessionId}`;
-    if (entry.state === "claimed") claimedBy.set(entry.taskId, target);
-    if (entry.state !== "queued" && entry.state !== "held") continue;
     const task = byId.get(entry.taskId);
     if (task && !isOpen(task)) continue;
+    // A kept queue snapshot must not override a current personal review or a new Session line.
+    if (evidence.queuesStale && !evidence.tasksStale && task && (task.sessionLine || personalArrangement(task))) continue;
+    if (entry.state === "claimed") claimedBy.set(entry.taskId, target);
+    if (entry.state !== "queued" && entry.state !== "held") continue;
     if (!queueAdopted(queue) || (task && entry.taskRevisionId !== task.currentRevisionId)) {
-      checkQueue.add(entry.taskId);
+      unconfirmed.add(entry.taskId);
       continue;
     }
-    waiting.set(entry.taskId, { target, taskId: entry.taskId, title: task?.title ?? "任务名称待核对",
-      position: entry.position, held: entry.state === "held", holdCode: entry.holdCode });
+    const items = placements.get(entry.taskId) ?? [];
+    items.push({ target, queueId: queue.id, taskId: entry.taskId, title: task?.title ?? "任务名称待核对", phase: task?.phase,
+      position: queuePosition(entry.position), held: entry.state === "held", holdCode: entry.holdCode });
+    placements.set(entry.taskId, items);
   }
   const byTarget = new Map<string, LeaderWorkTask[]>();
   const personal = new Map<string, PersonalArrangement>();
   const unassigned: LeaderWorkTask[] = [];
+  const checkQueue = new Set<string>();
   const claimed = new Set<string>();
   for (const task of open) {
     let key = assignmentKey(task);
     if (!key && claimedBy.has(task.taskId)) { key = claimedBy.get(task.taskId)!; claimed.add(task.taskId); }
     // A concrete assignment or claim wins. A Session line can exist before either, even after a personal reply.
-    if (key) waiting.delete(task.taskId);
-    else {
-      const line = task.sessionLine;
-      if (line) waiting.set(task.taskId, { taskId: task.taskId, title: task.title, target: `owned:${line.sessionId}`,
-        position: line.position ?? null, line: line.state, held: line.state === "suspended", holdCode: null });
-      key = waiting.get(task.taskId)?.target ?? null;
-    }
-    if (!key) {
-      const person = personalArrangement(task);
-      if (person) personal.set(task.taskId, person);
-      else unassigned.push(task);
+    if (key) {
+      placements.delete(task.taskId);
+      byTarget.set(key, [...byTarget.get(key) ?? [], task]);
       continue;
     }
-    byTarget.set(key, [...byTarget.get(key) ?? [], task]);
+    const line = task.sessionLine;
+    if (line && !(evidence.tasksStale && !evidence.queuesStale && placements.has(task.taskId)))
+      placements.set(task.taskId, [{ taskId: task.taskId, title: task.title, phase: task.phase, target: `owned:${line.sessionId}`,
+        position: line.position ?? null, line: line.state, held: line.state === "suspended", holdCode: null }]);
+    if (!placements.has(task.taskId)) {
+      const person = personalArrangement(task);
+      if (person) personal.set(task.taskId, person);
+      else {
+        unassigned.push(task);
+        if ((task.phase === "ready" || task.phase === "unassigned") &&
+            (!evidence.queuesRead || evidence.queuesStale || evidence.tasksStale || unconfirmed.has(task.taskId))) checkQueue.add(task.taskId);
+      }
+    }
   }
   const queuedBySession = new Map<string, QueuedWork[]>();
-  for (const item of waiting.values())
-    queuedBySession.set(item.target, [...queuedBySession.get(item.target) ?? [], item]);
+  const waiting = new Map<string, QueuedWork>();
+  for (const [taskId, entries] of placements) {
+    const task = byId.get(taskId);
+    const multiple = entries.length > 1;
+    // Deadlines are per Task. A conflict has no single rank, while each agent still shows its own queue position.
+    waiting.set(taskId, multiple ? { taskId, title: entries[0]!.title, phase: task?.phase,
+      multiple, position: null, held: false, holdCode: null } : entries[0]!);
+    for (const entry of entries) {
+      const items = queuedBySession.get(entry.target) ?? [];
+      items.push({ ...entry, multiple });
+      queuedBySession.set(entry.target, items);
+    }
+    if (task) for (const target of new Set(entries.map(entry => entry.target)))
+      byTarget.set(target, [...byTarget.get(target) ?? [], task]);
+  }
   const known = new Set<string>();
   const rows = sessions.map(session => {
     // Work may be recorded against any attachment of the same agent.
@@ -224,7 +254,7 @@ export function buildArrangement(sessions: readonly ObservedSession[], tasks: re
       .filter(task => !waiting.has(task.taskId));
     const running = mine.filter(task => task.phase === "running");
     const assigned = mine.filter(task => task.phase !== "running");
-    const queued = [...new Map(keys.flatMap(key => queuedBySession.get(key) ?? []).map(item => [item.taskId, item])).values()]
+    const queued = keys.flatMap(key => queuedBySession.get(key) ?? [])
       .sort((a, b) => (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER));
     return { session, running, assigned, queued, load: agentLoad(session, running.length, evidence) };
   });
@@ -311,10 +341,10 @@ export interface FreeCapacity {
 }
 
 export function freeCapacity(arrangement: Arrangement): FreeCapacity {
-  const { tasksComplete, queuesRead } = arrangement.evidence;
+  const { tasksComplete, queuesRead, tasksStale, queuesStale } = arrangement.evidence;
   const others = arrangement.rows.filter(row => !isLeaderSession(row.session));
   return {
-    judged: tasksComplete && queuesRead, free: freeAgents(arrangement), others: others.length,
+    judged: tasksComplete && queuesRead && !tasksStale && !queuesStale, free: freeAgents(arrangement), others: others.length,
     unknown: others.filter(row => row.load === "unknown").length,
     unusable: others.filter(row => row.load === "unusable").length,
   };

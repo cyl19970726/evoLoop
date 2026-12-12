@@ -129,7 +129,9 @@ export function ArrangementPanel({ projectId, board, reads, from, directoryCompl
         {capacity.unusable > 0 && text(`另有 ${capacity.unusable} 个智能体不可用（没有绑定业务身份、没有原生线程等），没有列入，见各自的状态行。`)}
       </Box>
       <Box title="截止临近" icon="calendar" count={tasksShown ? board.dueSoon.length : undefined}>
-        {tasksShown && board.dueSoon.length ? <ul className="m-0 flex list-none flex-col gap-2 p-0">{board.dueSoon.map(task => <TaskLine key={task.taskId} projectId={projectId} task={task} personal={board.personal.get(task.taskId)} waiting={board.waiting.get(task.taskId)} from={from} stale={board.stale} />)}</ul>
+        {tasksShown && board.dueSoon.length ? <ul className="m-0 flex list-none flex-col gap-2 p-0">{board.dueSoon.map(task =>
+          <TaskLine key={task.taskId} projectId={projectId} task={task} personal={board.personal.get(task.taskId)}
+            waiting={board.waiting.get(task.taskId)} checkQueue={board.checkQueue.has(task.taskId)} from={from} stale={board.stale} />)}</ul>
           : text(reads.tasks === "loading" ? "正在读取任务。" : reads.tasks === "failed" ? "任务暂不可读取。"
             : reads.tasksComplete ? "三天内没有到期的任务。" : "已读取的任务里三天内没有到期的。")}
       </Box>

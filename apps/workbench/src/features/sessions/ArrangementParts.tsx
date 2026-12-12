@@ -23,18 +23,18 @@ export const shortDate = (value: string) => {
 /** Links out of 统筹安排 come back to it (“返回统筹安排”). */
 export const taskHref = (projectId: string, taskId: string, from: ReturnFrom) => withReturn(href(projectId, "task", taskId), from);
 
-export function TaskLine({ projectId, task, personal, waiting, extra, from, stale }: {
-  personal?: PersonalArrangement | undefined; waiting?: QueuedWork | undefined;
+export function TaskLine({ projectId, task, personal, waiting, checkQueue, extra, from, stale }: {
+  personal?: PersonalArrangement | undefined; waiting?: QueuedWork | undefined; checkQueue?: boolean;
   projectId: string; task: LeaderWorkTask; extra?: string | undefined; from: ReturnFrom; stale: Arrangement["stale"];
 }) {
   const due = task.plan?.dueAt;
   const staleKind = stale.get(task.taskId) ?? null;
   const phase = personal ? personalPhaseText(personal, dutyName(personal.actorId, from.actorId) ?? "项目成员")
-    : waiting ? queuePhaseText(waiting) : boardPhaseText(task, staleKind);
+    : waiting ? queuePhaseText(waiting) : checkQueue ? "先核对排队记录和任务版本" : boardPhaseText(task, staleKind);
   return <li className="min-w-0" data-stale-assignment={staleKind ? "" : undefined}>
     <a href={taskHref(projectId, task.taskId, from)} className={cn(link, "block truncate text-small text-foreground")} title={task.title}>{task.title}</a>
     <span className={cn("block text-caption", staleKind || personal?.state === "stale" ? "text-warning" : "text-muted-foreground")}>
-      {phase}{task.plan?.priority ? ` · P${task.plan.priority}` : ""}{due ? ` · 截止 ${shortDate(due)}` : ""}{extra ? ` · ${extra}` : ""}
+      {phase}{task.plan?.priority ? ` · P${task.plan.priority}` : ""}{due ? ` · 截止 ${shortDate(due)}` : ""}{extra && !checkQueue ? ` · ${extra}` : ""}
     </span>
   </li>;
 }
@@ -73,7 +73,7 @@ export function WorkDetail({ projectId, row, claimed, stale, tasks, queues, from
         <span className="block text-caption text-muted-foreground">{directoryWorkCaption(fallback.relation)}</span>
       </li>] : row.assigned.map(line)}
     </Group>
-    <Group label="排队" empty={unreadText(queues, "队列")}>{row.queued.map(item => <QueuedLine key={item.taskId} projectId={projectId} item={item} from={from} />)}</Group>
+    <Group label="排队" empty={unreadText(queues, "队列")}>{row.queued.map(item => <QueuedLine key={`${item.queueId ?? "line"}:${item.taskId}`} projectId={projectId} item={item} from={from} />)}</Group>
   </div>;
 }
 

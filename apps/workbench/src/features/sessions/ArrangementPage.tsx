@@ -93,7 +93,8 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
   const queuesError = queues.error ? errorText(queues.error) : "";
   const agents = sessions.data?.items ?? [];
   const board = sessions.data ? buildArrangement(agents, tasks.data?.items ?? [], queues.data ?? [], Date.now(), {
-    tasksComplete: reads.tasksComplete, queuesRead: !!queues.data, directoryComplete: !sessions.data.page.nextCursor,
+    tasksComplete: reads.tasksComplete, tasksStale: reads.tasks === "stale", directoryComplete: !sessions.data.page.nextCursor,
+    queuesRead: !!queues.data, queuesStale: reads.queues === "stale",
   }) : null;
   useProjectMembers(projectId, { enabled: !!board?.personal.size });
   const moreAgents = !!sessions.data?.page.nextCursor;
@@ -167,8 +168,7 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
             </div>
             {board.unassigned.length ? <ul className={cn(cardSurface, "m-0 flex list-none flex-col gap-2 px-4 py-3")}>{board.unassigned.map(task =>
               <TaskLine key={task.taskId} projectId={projectId} task={task} from={from} stale={board.stale}
-                extra={task.phase === "unassigned" && (reads.queues !== "ready" || board.checkQueue.has(task.taskId))
-                  ? "先核对排队记录和任务版本" : workNextStep(task.phase)} />)}</ul>
+                checkQueue={board.checkQueue.has(task.taskId)} extra={workNextStep(task.phase)} />)}</ul>
               : <p className={cn(muted, "m-0")}>{reads.tasksComplete ? "没有另待分派的任务。" : "已读取的任务里没有另待分派的。"}</p>}
             {(reads.queues === "failed" || reads.queues === "loading") && <p className={cn(muted, "m-0")}>队列还没读到：从排队中领取的任务也可能列在这里。</p>}
           </section>}

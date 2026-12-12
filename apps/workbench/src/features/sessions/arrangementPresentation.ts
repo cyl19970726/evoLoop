@@ -6,6 +6,7 @@ import type { ObservedTask, SessionDirectory } from "@evoloop/contracts/session-
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Duties } from "../../shared/duties";
 import { leaderPhaseLabel } from "../../shared/leaderWorkLoad";
+import { workNextStep } from "../../shared/workPresentation";
 import type { FreeCapacity, PersonalArrangement, QueuedWork } from "./arrangementModel";
 
 /** A task's phase on the board. An assignment that would stop the next dispatch (`Arrangement.stale`) is not “待接手”. */
@@ -28,10 +29,14 @@ export function personalPhaseText({ task, state }: PersonalArrangement, name: st
 
 /** A line can be waiting for acknowledgement before there is an assignment. Starting is not a running Task. */
 export function queuePhaseText(item: QueuedWork): string {
-  if (item.line === "suspended") return "队伍已暂停，等恢复后接手";
-  if (item.line === "starting") return "已轮到，等确认接手";
-  if (item.position === null) return "已排队，等按顺序接手";
-  return `排队第 ${item.position} 位${item.held ? " · 暂停中" : ""}`;
+  const phase = item.phase;
+  const status = phase === "unknown" ? workNextStep(phase)
+    : phase && phase !== "ready" && phase !== "unassigned" ? `任务${leaderPhaseLabel[phase]}` : null;
+  const position = item.line === "suspended" ? "队伍已暂停，等恢复后接手"
+    : item.line === "starting" ? "已轮到，等确认接手"
+    : item.position !== null ? `排队第 ${item.position} 位${item.held ? " · 暂停中" : ""}`
+    : item.multiple ? null : "已排队，等按顺序接手";
+  return [status, position, item.multiple ? "多个队列，先核对承接安排" : null].filter(Boolean).join(" · ");
 }
 
 const directoryRelations: Record<ObservedTask["relation"], string> = {

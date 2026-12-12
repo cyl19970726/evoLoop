@@ -4,6 +4,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { TaskLine } from "../src/features/sessions/ArrangementParts.tsx";
+import { workNextStep } from "../src/shared/workPresentation.ts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import {
   capacityUnknownReason, directoryWorkCaption, leaderSeat, noConflictText, noFreeAgentText, readStateOf,
@@ -95,4 +96,17 @@ test("a suspended line in the due list is never called unassigned or running", (
     waiting: { taskId: task.taskId, title: task.title, line: "suspended", position: null, held: true, holdCode: null } }));
   assert.match(html, /队伍已暂停，等恢复后接手/);
   assert.doesNotMatch(html, /未分派|等 Leader 指定|运行中|第 .* 位/);
+});
+
+test("the main list and deadline both replace unsafe ready or unassigned advice with a queue check", () => {
+  Object.assign(globalThis, { React });
+  for (const phase of ["ready", "unassigned"] as const) {
+    const task = { taskId: "00000000-0000-4000-8000-000000000003", phase, title: "核对队列" } as LeaderWorkTask;
+    for (const extra of [undefined, workNextStep(phase)]) {
+      const html = renderToStaticMarkup(React.createElement(TaskLine, { projectId: "project", task, extra, checkQueue: true,
+        from: { actorId: "reader", href: "/p/project/arrangement" }, stale: new Map() }));
+      assert.match(html, /先核对排队记录和任务版本/);
+      assert.doesNotMatch(html, /可开始|可以开始|等 Leader 指定/);
+    }
+  }
 });

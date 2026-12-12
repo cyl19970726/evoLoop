@@ -59,7 +59,7 @@ test("the board puts each open Task under its assigned agent and keeps unassigne
     task(4, { to: 1, phase: "closed", taskState: "done" }),
     task(5, { to: 9, phase: "running" }),
     task(6, { assignment: { state: "released", targetKind: "owned", targetId: id(2), recipientActorId: null }, phase: "awaiting_assignment" }),
-  ], [queue([{ session: 2, task: 7, position: 2 }, { session: 2, task: 3, position: 1, state: "held" }, { session: 1, task: 1, position: 1 },
+  ], [queue([{ session: 2, task: 7, position: 1 }, { session: 2, task: 3, position: 0, state: "held" }, { session: 1, task: 1, position: 2 },
     { session: 2, task: 8, position: 3, state: "claimed" }])], now, complete);
   const [first, ...others] = board.rows;
   assert.equal(first!.session.title, "智能体1");
@@ -105,7 +105,7 @@ test("risks are only what the records prove", () => {
 test("free agents exclude the Leader and anyone with assigned or queued work", () => {
   const leader = agent(1, false, [role("lead")]);
   const board = buildArrangement([leader, agent(2, false), agent(3, false), agent(4, false)],
-    [task(1, { to: 3, phase: "awaiting_delivery" })], [queue([{ session: 4, task: 2, position: 1 }])], now, complete);
+    [task(1, { to: 3, phase: "awaiting_delivery" })], [queue([{ session: 4, task: 2, position: 0 }])], now, complete);
   assert.equal(board.leader?.title, "智能体1");
   assert.deepEqual(freeAgents(board).map(row => row.session.title), ["智能体2"]);
 });
@@ -147,14 +147,14 @@ test("a managed agent that is closing or whose lifecycle is unchecked is not fre
 });
 
 test("entries of a queue that is not adopted are not queued work", () => {
-  const board = buildArrangement([agent(1, false)], [], [queue([{ session: 1, task: 1, position: 1 }], null)], now, complete);
+  const board = buildArrangement([agent(1, false)], [], [queue([{ session: 1, task: 1, position: 0 }], null)], now, complete);
   assert.deepEqual(board.rows[0]!.queued, []);
   assert.deepEqual(freeAgents(board).map(row => row.session.title), ["智能体1"]);
 });
 
 test("a queue claim places its Task under the claiming agent instead of 没有承接者", () => {
   const board = buildArrangement([agent(1, true)], [task(1, { phase: "running" }), task(2, { phase: "unassigned" })],
-    [queue([{ session: 1, task: 1, position: 1, state: "claimed" }], null)], now, complete);
+    [queue([{ session: 1, task: 1, position: 0, state: "claimed" }], null)], now, complete);
   assert.deepEqual(board.rows[0]!.running.map(item => item.title), ["任务1"]);
   assert.deepEqual(board.unassigned.map(item => item.title), ["任务2"]);
   assert.deepEqual([...board.claimed], [id(101)]);
@@ -227,7 +227,7 @@ test("an assignment the server would refuse next is a risk to reassign; the norm
   ]);
   assert.deepEqual([...board.stale.keys()], [waiting.taskId, ready.taskId, rework.taskId]);
   assert.ok(board.rows[0]!.assigned.some(item => item.title === "任务1"), "the stale work stays on the agent's row");
-  assert.deepEqual(buildArrangement([agent(1, false)], tasks, [queue([{ session: 1, task: 2, position: 1, state: "claimed" }])], now, complete)
+  assert.deepEqual(buildArrangement([agent(1, false)], tasks, [queue([{ session: 1, task: 2, position: 0, state: "claimed" }])], now, complete)
     .risks.map(risk => risk.taskIds[0]), [waiting.taskId, rework.taskId], "a claimed queue entry dispatches without the stale check");
   assert.deepEqual(buildArrangement([agent(1, false)], tasks, [], now, { ...complete, queuesRead: false }).risks
     .filter(risk => risk.kind === "stale_assignment"), [], "without the queues nothing owned is concluded");
@@ -287,7 +287,7 @@ test("history never reopens review, and a concrete assignment or claim keeps its
     task(7, { taskState: "done", personalHandoff: { ...reply, taskRevisionId: id(107) } }),
     task(8, { taskState: "cancelled", personalHandoff: { ...handoff, state: "assigned", taskRevisionId: id(108) } }),
     task(9, { to: 2, personalHandoff: { ...reply, taskRevisionId: id(109) } }),
-  ], [queue([{ session: 1, task: 6, position: 1, state: "claimed" }])], now, complete);
+  ], [queue([{ session: 1, task: 6, position: 0, state: "claimed" }])], now, complete);
   assert.equal(board.personal.size, 0);
   assert.deepEqual(board.unassigned.map(item => item.title), ["任务1", "任务2", "任务3", "任务4"]);
   assert.deepEqual(board.rows[0]!.assigned.map(item => item.title), ["任务5"]);
@@ -309,7 +309,7 @@ test("a Session line after a personal reply is queued once, not unassigned or al
 
 test("an adopted resident queue holding this revision does not ask for a second assignment", () => {
   const board = buildArrangement([agent(1, false)], [task(1, { phase: "unassigned" })],
-    [queue([{ session: 1, task: 1, position: 1, state: "held" }])], now, complete);
+    [queue([{ session: 1, task: 1, position: 0, state: "held" }])], now, complete);
   assert.deepEqual(board.unassigned.map(item => item.title), []);
   assert.deepEqual(board.rows[0]!.queued.map(item => item.title), ["任务1"]);
 });
@@ -341,7 +341,7 @@ test("a concrete assignment or claim beats a line, and a line beats an overlappi
     task(1, { to: 1, sessionLine: line }), task(2, { sessionLine: line, phase: "running" }),
     task(3, { sessionLine: line, phase: "unassigned" }), task(4, { sessionLine: { ...line, sessionId: id(9) } }),
     task(5, { taskState: "done", sessionLine: line }),
-  ], [queue([{ session: 1, task: 2, position: 1, state: "claimed" }, { session: 1, task: 3, position: 2 }])], now, complete);
+  ], [queue([{ session: 1, task: 2, position: 0, state: "claimed" }, { session: 1, task: 3, position: 1 }])], now, complete);
   assert.deepEqual(board.rows.map(row => [row.assigned.length, row.running.length, row.queued.length]), [[1, 1, 0], [0, 0, 1]]);
   assert.equal(queuePhaseText(board.rows[1]!.queued[0]!), "排队第 4 位");
   assert.deepEqual(board.elsewhere[0]!.tasks.map(item => item.title), ["任务4"]);
@@ -353,9 +353,81 @@ test("a stale resident entry or an unadopted queue is not evidence of current pl
   const board = buildArrangement([agent(1, false)], [
     task(1, { phase: "unassigned", currentRevisionId: id(999) }), task(2, { phase: "unassigned" }),
     task(3, { phase: "unassigned" }),
-  ], [queue([{ session: 1, task: 1, position: 1 }, { session: 1, task: 3, position: 2 }]),
-    queue([{ session: 1, task: 2, position: 1 }], null)], now, complete);
+  ], [queue([{ session: 1, task: 1, position: 0 }, { session: 1, task: 3, position: 1 }]),
+    queue([{ session: 1, task: 2, position: 0 }], null)], now, complete);
   assert.deepEqual(board.unassigned.map(item => item.title), ["任务1", "任务2"]);
   assert.deepEqual([...board.checkQueue], [id(101), id(102)]);
   assert.deepEqual(board.rows[0]!.queued.map(item => item.title), ["任务3"]);
+});
+
+test("only resident queue positions need converting to a one-based rank", () => {
+  const board = buildArrangement([agent(1, false)], [
+    task(1, {}), task(2, {}), task(3, { sessionLine: { sessionId: id(1), state: "queued", position: 1 } }),
+  ], [queue([{ session: 1, task: 1, position: 0 }, { session: 1, task: 2, position: 1, state: "held" }])], now, complete);
+  const labels = [1, 2, 3].map(n => queuePhaseText(board.waiting.get(id(100 + n))!));
+  assert.deepEqual(labels, ["排队第 1 位", "排队第 2 位 · 暂停中", "排队第 1 位"]);
+});
+
+test("check the queue before suggesting work on unplaced ready Tasks, without overriding other facts", () => {
+  const plan = { plannedStartAt: null, dueAt: new Date(now + 1000).toISOString(), priority: 1 };
+  const tasks = [task(1, { phase: "ready", plan }), task(2, { phase: "unassigned", plan }),
+    task(3, { phase: "unknown", plan }), task(4, { phase: "blocked", plan }), task(5, { to: 1, plan }),
+    task(6, { plan, personalHandoff: { state: "accepted", recipientActorId: "member", version: 2, taskRevisionId: id(106) } })];
+  for (const evidence of [{ ...complete, queuesRead: false }, { ...complete, queuesStale: true }]) {
+    const board = buildArrangement([agent(1, false)], tasks, [], now, evidence);
+    for (const list of [board.unassigned, board.dueSoon])
+      assert.deepEqual(list.filter(item => board.checkQueue.has(item.taskId)).map(item => item.title), ["任务1", "任务2"]);
+  }
+  const entries = tasks.map((_, i) => ({ session: 1, task: i + 1, position: i }));
+  for (const resident of [queue(entries, null), queue(entries)]) {
+    for (const entry of resident.entries) if (resident.adoptedVersion) entry.taskRevisionId = id(99);
+    const board = buildArrangement([agent(1, false)], tasks, [resident], now, complete);
+    assert.deepEqual([...board.checkQueue], [id(101), id(102)]);
+  }
+  assert.equal(buildArrangement([], tasks, [], now, complete).checkQueue.size, 0);
+});
+
+test("two adopted queues retain both placements and neither target is counted as free", () => {
+  const item = task(1, { phase: "unassigned", plan: { plannedStartAt: null, dueAt: new Date(now + 1000).toISOString(), priority: 1 } });
+  const first = queue([{ session: 1, task: 1, position: 0 }]);
+  const second = queue([{ session: 2, task: 1, position: 2, state: "held" }]);
+  second.id = "another";
+  second.entries[0]!.queueId = second.id;
+  for (const queues of [[first, second], [second, first]]) {
+    const board = buildArrangement([agent(1, false), agent(2, false)], [item], queues, now, complete);
+    assert.deepEqual(freeAgents(board).map(row => row.session.title), []);
+    assert.deepEqual(board.rows.map(row => row.queued.map(entry => entry.position)), [[1], [3]]);
+    assert.deepEqual(board.unassigned, []);
+    assert.deepEqual(board.dueSoon, [item]);
+    for (const row of board.rows) assert.match(queuePhaseText(row.queued[0]!), /多个队列.*核对/);
+    assert.match(queuePhaseText(board.waiting.get(item.taskId)!), /多个队列.*核对/);
+    assert.doesNotMatch(queuePhaseText(board.waiting.get(item.taskId)!), /第 .* 位/);
+  }
+});
+
+test("a queue placement keeps the Task phase without claiming that its target is running it", () => {
+  for (const [phase, label] of [["unknown", /结果未知.*不要重复派发/], ["running", /任务运行中/], ["awaiting_acceptance", /待验收/]] as const) {
+    const item = task(1, { phase, plan: { plannedStartAt: null, dueAt: new Date(now + 1000).toISOString(), priority: 1 } });
+    const board = buildArrangement([agent(1, false)], [item], [queue([{ session: 1, task: 1, position: 0, state: "held" }])], now, complete);
+    assert.deepEqual(board.rows[0]!.running, []);
+    for (const queued of [board.rows[0]!.queued[0]!, board.waiting.get(board.dueSoon[0]!.taskId)!]) {
+      assert.match(queuePhaseText(queued), label);
+      assert.match(queuePhaseText(queued), /第 1 位.*暂停/);
+    }
+  }
+});
+
+test("a kept claim cannot displace a fresh reply, and a fresh claim beats a kept reply", () => {
+  const reply = task(1, { phase: "unassigned",
+    personalHandoff: { state: "submitted", recipientActorId: "member", version: 3, taskRevisionId: id(101), reviewBy: "dispatcher" } });
+  const claim = queue([{ session: 1, task: 1, position: 0, state: "claimed" }]);
+  const fresh = buildArrangement([agent(1, false)], [reply], [claim], now, { ...complete, queuesStale: true });
+  assert.equal(fresh.personal.get(reply.taskId)?.state, "submitted");
+  assert.equal(fresh.claimed.size, 0);
+  assert.equal(freeAgents(fresh).length, 0, "discarding an obsolete claim does not prove spare capacity");
+  assert.deepEqual(fresh.rows[0]!.assigned, []);
+  const kept = buildArrangement([agent(1, false)], [reply, task(2, { phase: "ready" })], [claim], now, { ...complete, tasksStale: true });
+  assert.equal(kept.personal.size, 0);
+  assert.ok(kept.claimed.has(reply.taskId));
+  assert.ok(kept.checkQueue.has(id(102)));
 });
