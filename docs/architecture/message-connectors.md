@@ -1,52 +1,199 @@
 # 消息 Connector：微信标准模式
 
-## 在整体中的位置
+这一页回答接入一个外部消息平台、或排查“消息没到、没回”时要先知道的事：平台上的一条消息怎样进入系统，按什么路由交给哪个 Session，回复怎样发回去，谁有权配置和触发，结果不明时怎样恢复。读完应该能说出一条消息每一步留下了什么记录、该去哪里读，以及哪些情况下系统故意不回复。
 
-外部消息平台经统一的消息 Connector 接入，微信是第一个；通道合同不绑定具体平台，以后可接其他平台（DEC-040）。外部消息按外部来源处理，不冒充用户或内部 Agent 获得权限；订阅不等于任意发送授权。Agent 仍可直接用 skill 加平台 CLI 查询或发送，不必先注册路由。
+依据是 `apps/coordinator/src/message-connectors/`（路由 API、资格检查、入站泵）、`packages/contracts/src/message-connectors.ts`（路由与来源合同）、`packages/connector-wechat`（网关命令封装）和迁移 063–066、090；本页和代码不一致时以代码为准。表结构见[存储 · 外部连接与出站](storage.md#外部连接与出站)，最小配置与核验步骤见[标准模式接入](../development/wechat-standard-connector.md)。
 
-- 在系统里的位置：[架构总览](overview.md#2-系统由什么组成)的结构图；代码分在 `packages/connector-wechat`（网关命令封装）与 `apps/coordinator/src/message-connectors/`（路由、资格与泵），见[包架构](packages.md#当前工作区与目标责任)。
-- 网关作为本机进程运行，平台凭据与原始事件留在网关；部署形态见[部署与迁移](deployment.md)。
-- 表结构见[存储](storage.md#外部连接与出站)（schema 063–066），实现合入于 PR #221。
+[![一条外部消息的来回：入站泵向网关认领一个 delivery，预留 Turn，分页读事件并按来源去重写成平台消息；目标 Session 的消息泵开 Turn 处理并保存回复；全部结束后记录代表 Turn，冻结回复决定，按原请求 ID 发送，最后结算 delivery](../assets/connector-message-roundtrip.png)](../assets/connector-message-roundtrip.html)
 
-**支持哪些运行时。** 以代码为准（2026-11-09 核对）：标准模式的资格检查 `qualifyStandardConnectorRoute`（`apps/coordinator/src/message-connectors/qualification.ts`）不区分运行时；入站消息作为该 Session 的普通消息，由消息泵经普通消息的原生准入启动 Turn，而 Codex 与 Claude 两个适配器都实现了这条准入（见[Session 运行时](session-runtime.md#7-codex-与-claude-能力对照)）。因此代码上 Claude Session 也能作为标准模式的接收方；但现有测试用的是不区分运行时的替身，没有专门覆盖 Claude Session 作为接收方，也没有实际用过，按“待核”处理。受限接收只在 Codex 固定 `0.166.0-alpha.6` 上有对应的只读配置，而且适配器在无法证明内置 shell 已关闭时总是回答不可用，首版不启用。
+[打开交互图](../assets/connector-message-roundtrip.html) · [Archify 图源](../assets/connector-message-roundtrip.sequence.json)
 
-## 标准模式的组成
+## 1. 在系统里的位置与支持范围
 
-Task b698cd37 的首个 provider 是微信。wx-cli 持有原事件、inbox、发送尝试与共享 outbox；evoLoop 持有精确 conversation 到受管 Session 的路由、平台消息及来源关联。路由保存、订阅、消息处理、回复和独立收件分别核对。
+外部消息平台经统一的消息 Connector 接入；通道合同不绑定具体平台（DEC-040）。外部消息按外部来源处理，不冒充使用者或内部 Agent 获得权限；订阅不等于任意发送授权。Agent 仍可直接用 skill 加平台 CLI 查询或发送，这类直接获准的操作不经过本页的路由合同，也不必先注册路由。
 
-```mermaid
-flowchart LR
-  W[微信原事件] --> I[wx-cli inbox]
-  I --> G[受控 gateway]
-  G --> R[精确 conversation 路由]
-  R --> S[专用 Session / Thread]
-  S --> P[来源关联及 processing / Turn]
-  P --> O[wx-cli outbox]
-  O --> W
-```
+| 部分 | 在哪 | 做什么 |
+| --- | --- | --- |
+| 网关 | 本机进程（微信为 wx-cli 的 gateway），部署形态见[部署与迁移](deployment.md#1-部署形态) | 持有平台凭据、原始事件、inbox、发送尝试和共享 outbox；按自己的授权执行固定来源和允许目标 |
+| 网关命令封装 | `packages/connector-wechat` | 每次调用运行一次固定的 `wx-agent-gateway-client` 命令，参数走 stdin；不经 shell、不自行发送、不重试；超时、进程失败、输出不合法或网关回 `result_unknown` 一律记为 `unknown` |
+| 路由、资格与入站泵 | `apps/coordinator/src/message-connectors/` | 保存精确会话到受管 Session 的路由；轮询网关，把入站文本写成目标 Session 的普通消息；结算回复 |
+| 记录 | 协调服务的 PostgreSQL | 路由及操作回执、来源与平台消息的关联、未处理事件、认领与传输尝试、回复决定 |
 
-## 路由合同与权限
+evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件和发送。代码在系统里的位置见[架构总览](overview.md#2-系统由什么组成)的结构图和[包架构](packages.md#当前工作区与目标责任)。
 
-路由固定 `projectId`、`bindingId`、`provider/connectionId/conversationId`、群/私聊类型、便于人工识别的会话名称、目标 Session 及原生 Thread、接收及发送 actor、wx `owner/epoch/sessionRef`、`mode`、项目 `readScope`、`sendTargets`、允许触发 Session 的 `senderIds`、`internalTargets`、能力、策略哈希、状态和版本。Conversation ID 与 Thread ID 才是机器身份，名称只作识别。`senderIds` 至少一项，未列出的群成员或私聊对方只留下拒绝记录，不能触发 Session。`sendTargets` 是允许发送的 conversation ID，标准模式必须包括来源；`internalTargets` 是允许内部转交的受管 Session UUID，空数组即禁止。目标变更仅在 disabled 状态和新审核策略哈希下进行。来源、来源类型、接收 Session、Thread 和模式不可变；一个启用或暂停的来源及接收 Session 不能被另一自动路由复用。保存路由不授予发送权，正文也不构成授权。
+**现在支持什么**（以代码为准）：
 
-项目成员可经 `GET /api/projects/:projectId/message-connectors/routes` 分页、`GET .../routes/:bindingId`、`GET .../routes/:bindingId/deliveries`、`GET .../routes/:bindingId/deliveries/:deliveryId` 和 `GET .../operations/:operationId` 读回。具有 `management` 类别与决定权者可用 `POST .../routes` 创建 disabled 路由，或以 `PUT .../routes/:bindingId` 按 `expectedVersion` 和下一版本更新状态。每次写入带稳定 `operationId`；操作回执保存 actor、意图哈希和结果。写响应未知时先查原 operation；未找到仍为未确认，保留原 ID 和原意图。Workbench 的“微信 Connector”页提供列表、创建、启用、暂停、恢复和回读入口，浏览器会话保存一个待核对操作 ID。服务端仍做最终权限和资格检查。
+| 维度 | 现状 |
+| --- | --- |
+| 平台 | 合同里 `provider` 是通用字段，但创建路由只接受 `wechat`，否则拒绝 `CONNECTOR_PROVIDER_UNAVAILABLE`；入站泵也只处理 `provider=wechat` 且能力 `subscribe=true` 的路由 |
+| 接收模式 | 只有标准模式（`standard`）能启用。受限模式（`restricted`）只能保存为 `disabled`，见[第 4 节](#受限接收不能启用) |
+| 内容 | 只接收文本；其他内容只留下不含正文的未处理记录 |
+| 运行时 | 资格检查不区分运行时：入站消息作为该 Session 的普通消息，由消息泵经普通消息的原生准入开 Turn，Codex 与 Claude 两个适配器都实现了这条准入（[Session 运行时](session-runtime.md)）。Claude Session 作为接收方没有专门的测试，也没有实际用过 |
+| 验证范围 | 代码与定向测试覆盖路由、资格围栏、来源入队、拒绝事件留痕、代表 Turn、文本回复、暂停后在途结算和内部转交准入。微信实机入站、回复、主动发送、转交和独立收件都没有验收；项目还缺专用测试会话、应用授权、固定的 Session/Thread 和私有客户端配置，不能据此启用正式路由。正式实例上的迁移、配置和运行版本由负责运行的维护者单独核验 |
 
-## 两种接收模式
+## 2. 一条消息怎样进来、怎样回复
 
-**标准模式**允许已授权的专用完整权限 Session。启用 API 核对 exact owned Session 的 ready 状态、actor、原生 session/thread 与路由保存值逐字相等、`danger-full-access/never`、原 Session 已有授权范围、active 且修订一致的 execution profile、当前 runtime/message grant、原生 Thread 资格与真实 gateway binding；gateway 的 `owner_session_ref` 和 `thread_id` 都必须非空并分别匹配路由 `sessionRef/targetThreadId`。任一缺失时保持 disabled/paused 并给拒绝回执。gateway 还须按固定来源和 `sendTargets/internalTargets` 执行授权。标准模式拥有完整工具能力，因此应使用单独 Session、受控凭据及明确目标；浏览器 UI 显示这些限制，不能把配置成功解释为安全隔离或来源消息处理成功。新路由先 disabled；active 可暂停为 paused，停订不抹去已入队消息或在途 Turn。
+入站泵（`ConnectorIngressPump`）按 `messageConnectors.pollIntervalMs`（默认 2000 毫秒）轮询；每轮最多看 20 条路由，项目之间轮流。每一步之前都重读路由并重做资格检查（[第 4 节](#4-谁能启用谁能触发)），协调服务失去写锁或开关关闭就停下。
 
-**首版不启用受限接收。** Contract 为后续 transport 留出模式字段，但当前数据库仍只允许 full-access Session 新建，受限 active/paused 拒绝。现有 `thread/read`、`config/read` 与无凭据探针不足以证明有认证 Turn 的工具及凭据边界；Workbench 不提供受限激活操作。不得用标准模式冒充受限隔离。
+| 阶段 | 做什么 | 留下的记录 |
+| --- | --- | --- |
+| 核对绑定 | `binding` 返回的会话、`owner`、`epoch`、`control=active`、`owner_session_ref`、`thread_id` 必须与路由的 `owner/epoch/sessionRef/targetThreadId` 逐项相等 | — |
+| 认领 | `inbox_status` 里有 `pending` 的 delivery 时，先保存首次认领尝试，再调 `inbox_claim`；返回的 delivery ID 和游标范围必须与 `pending` 行一致。同一会话同时有多于一个 `claimed` 的 delivery 时报错 | `connector_claim_attempt` |
+| 预留 Turn | `inbox_show` 核对原 delivery 身份；查 `transport_status` 后、调用 `reserve_turn` 前先保存首次尝试 | `connector_transport_attempt` |
+| 读事件、入队 | `events` 分页读，每页至多 30 条、一次至多 10 页；游标必须逐条连续且不越出冻结的范围。只处理 `message_observed` 且 `incoming` 的事件 | 平台消息＋`connector_message_link`，或 `connector_unhandled_event` |
+| Session 处理 | 平台消息进入目标 Session 的普通消息队列，平台队列串行处理；消息泵按普通消息的原生准入开 Turn | `session_message`、`session_message_processing`（含 `response_kind`） |
+| 结算 Turn | 该 delivery 的全部消息到达 `replied`、`completed_without_reply`、`failed` 或 `cancelled` 后，`record_turn` 记录其中首个已绑定的代表 Turn，再 `finish_turn`：有失败或取消记 `failed`，否则 `completed`；没有任何 Turn 时直接 `finish_turn failed` | `connector_transport_attempt` 的 `record_turn_id`、`finish_status` |
+| 回复 | 冻结回复决定，`reply` 时用原请求 ID 调 `send_text`；最后先存 `complete_attempted` 再调 `complete` | `connector_delivery_decision` |
 
-## 来源处理与恢复
+网关只能为一个 delivery 固定一个 Turn，所以只记录代表 Turn；同一 delivery 的每条事件消息仍保留各自的 processing 和 Turn 关联。
 
-wx `deliveryId`、事件 cursor 范围、`eventCursor`、可选 participant/reply cursor 定位原来源；`connector_message_link` 关联平台 `messageId`、`messageOperationId`、decision、route version 和 gateway 身份。平台 `session_message` 与 processing 的 state、operation ID、native Turn ID 是另一层证据。每个已关联 delivery 的这些状态及原出站请求 ID 可经 delivery API 和 Workbench 路由卡片读回；它们不证明收件人已收到。
+**去重。** 平台消息 ID、消息操作 ID 和决定 ID 都由来源（provider、connection、会话、delivery ID、事件游标）算出，重启后不变。写入前按来源查关联：已有且 ID 相同就跳过，ID 不同报错。关联在写入时核对，之后不可变（`connector_message_link` 关联平台 `messageId`、`messageOperationId`、decision、路由版本和网关身份）。游标只在平台消息或拒绝记录落库后才推进。
 
-标准模式在入队前按原 delivery 查询 `transport_status` 并 `reserve_turn`；`connector_transport_attempt` 在 reserve、record、finish 各次外部写入前保存首次尝试，未知时不重复调用，而沿原 delivery 读回。同一 delivery 的来源事件各有平台消息，平台队列串行处理。网关只能为一个 delivery 固定一个 Turn，因此记录该 delivery 中首个已绑定的代表 Turn；全部事件消息都保留各自 processing 和 Turn 关联，等它们结束后才 `finish_turn`。不支持的内容和空/超长 incoming 文本会作为不含正文的不可变 `connector_unhandled_event` 保存，并让该 delivery 的最终决定为 `defer`；游标只有在平台消息或拒绝记录落库后才推进。回复文字由这些已保存的响应组成；超出 wx 文本限制或无发送资格时保存为 draft。`session_message_processing.response_kind` 区分响应来源：只有 `native` 可作为外发回复；`bounded_unread` 是“超过有界读取上限、真实回复未读出”的系统说明，整批保存为 `defer`，不从说明文本反推或外发，原响应仍留作审计和后续补读。迁移 `090` 只按 #362 的完整系统说明整段回填既有记录，运行时不按中文短语分类。`connector_delivery_decision` 在任何 `send_text` 前冻结原 request ID、内容和唯一尝试状态。`pending` 只保留为 attempted，`ui_observed` 也只表示本地可观察，不证明对方收到；发送回执未知时只调用 `result` 查询原请求。`complete` 调用前先持久化 `complete_attempted`，随后只从原 `inbox_status` 的完整 delivery/owner/epoch/session/cursor 身份读回终态。重启后使用原 delivery 和原操作继续核对。
+**不进 Session 的事件。** 下面四种入站事件不创建平台消息，只保存一条不含正文、不可变的 `connector_unhandled_event`，并使整个 delivery 的最终决定为 `defer`：
 
-暂停、恢复或停用配置会推进路由版本，但已经 claim/reserve 的 delivery 继续使用冻结的 route version、policy hash、允许目标和原 wx 身份完成或保留 unknown；暂停后不 claim 新 delivery。只有 policy、来源、Session/Thread、actor 或允许目标发生变化时，在途记录停止并进入人工对账。
+| 原因码 | 条件 |
+| --- | --- |
+| `sender_not_allowed` | 发言人不在路由的 `senderIds` 里，或网关没给出可识别的发言人 |
+| `unsupported_content` | 不是文本 |
+| `empty_text` | 文本为空或只有空白 |
+| `text_too_large` | 文本超过 16000 字符 |
 
-可信入口按精确 binding/delivery 和 owner/epoch/sessionRef 重验；unknown claim 和 unknown Turn 只按原 ID 与网关状态恢复，不换 ID 重送。`finish_turn` 后原 transport status 可能不再列出 delivery，缺行不能证明完成。停订时先暂停路由及入口，再核对 wx inbox/transport、来源关联、平台消息/processing/Turn 和 outbox；保持历史记录。直接获准的 Skill＋wx-cli 操作不经过此路由合同。
+**回复决定。** 回复文字由这些消息已保存的响应按顺序拼成。决定在任何 `send_text` 之前冻结，连同原请求 ID、内容和唯一的尝试状态一起保存：
 
-内部转交通过 `POST .../routes/:bindingId/transfers` 使用原来源消息 ID、新消息 ID、原操作 ID 和目标 Session ID。服务端要求来源属于该路由、调用者是原接收 Session 的 actor、目标在 `internalTargets`，然后用原 `session.message.post` 写入内部队列；内容显式标注外部来源，接收方仍须有自己的普通消息授权。该调用不代替实际接收方处理。
+| 决定 | 条件 | 交给 `complete` 的内容 |
+| --- | --- | --- |
+| `defer` | 有消息 `failed` 或 `cancelled`；有未处理事件；有 `bounded_unread` 响应；或响应超过 65536 字节 | 原因说明，提示核对已保存的 Connector 记录 |
+| `reply` | 有响应文字，路由能力 `sendText=true`、`sendTargets` 包括来源会话，且文字不超过 2000 字符、16000 字节、不含控制字符 | 原请求 ID（由路由、delivery 和路由版本算出） |
+| `draft` | 有响应文字，但超出上述发送限制或没有发送资格 | 草稿文字 |
+| `skip` | Session 没有产生回复文字 | 原因说明 |
 
-当前代码与定向测试覆盖路由、资格围栏、来源入队、拒绝事件留痕、代表 Turn、文本回复、暂停后在途结算和内部转交准入。迁移 `063–066` 在最新主线 `062` 后追加，并演练 058/062→head 及整批失败回滚；微信实机入站、回复、主动发送、转交和独立收件尚未验收。项目当前缺少专用测试 conversation、应用 grant、固定 Session/Thread 与私有客户端配置，不能据此启用正式路由。正式迁移、配置和运行版本由负责运行的维护者单独核验。最小配置与检查步骤见[标准模式接入](../development/wechat-standard-connector.md)。
+`session_message_processing.response_kind` 区分响应来源：只有 `native` 可以作为外发回复；`bounded_unread` 是“本轮已结束，但原生记录超过有界读取上限、真实回复没有读出”的系统说明，整批记为 `defer`，不从说明文字反推、也不外发，原响应留作审计和后续补读。迁移 090 只把此前已保存的这类说明按完整原文回填为 `bounded_unread`；运行时不按文字分类。已保存的 `reply` 决定与后来出现的 `bounded_unread` 冲突时报错，等人核对原记录。
+
+**发送回执不证明收到。** `send_text` 回 `pending` 时决定只保留为 `attempted`；`ui_observed` 也只表示本地界面可见，与 `recipient_confirmed` 一起记为 `observed`。这些都不证明收件人已收到。
+
+## 3. 路由：一条会话对一个 Session
+
+路由把一个外部会话精确地绑到一个受管 Session 和它的原生 Thread，防止不同会话共用同一个上下文。Conversation ID 与 Thread ID 才是机器身份，名称只供人识别。
+
+| 字段 | 含义与约束 |
+| --- | --- |
+| `projectId`、`bindingId` | 项目和路由身份 |
+| `source`：`provider/connectionId/conversationId` | 来源会话；`provider` 形如 `^[a-z][a-z0-9_-]{0,31}$`，其余是不超过 128 字符的键 |
+| `conversationLabel`、`conversationKind` | 便于人识别的名称（1–200 字符）；`group` 或 `private` |
+| `targetSessionId`、`targetThreadId` | 目标 Session 及其原生 Thread |
+| `targetActorId`、`senderActorId` | 接收方的业务执行者；来源的技术身份（不是微信发言人，原发言人和事件游标存在来源关联里）。两者不能相同 |
+| `owner`、`epoch`、`sessionRef` | wx 网关的绑定身份 |
+| `mode` | `standard` 或 `restricted` |
+| `readScope` | 只能是 `project` |
+| `sendTargets` | 允许发送的会话 ID（至多 100，不重复）；标准模式必须包括来源会话 |
+| `senderIds` | 允许触发 Session 的外部发言人（1–100，不重复）；不能为空 |
+| `internalTargets` | 允许内部转交的受管 Session UUID（至多 100）；空数组即禁止 |
+| `capabilities` | `history`、`search`、`subscribe`、`sendText`、`sendMedia`，以及回执级别 `local_observed`、`recipient_confirmed` 或 `none` |
+| `policyHash` | 已审核的服务端授权策略的 SHA-256，不是凭据 |
+| `state`、`version` | `disabled`、`active`、`paused`；每次成功修改版本加 1 |
+
+**不变量。**
+
+- 新路由必须以 `disabled` 创建。
+- 来源、来源类型、接收 Session、Thread、模式和两个执行者建立后不可改；目标（`sendTargets`、`senderIds`、`internalTargets`）只能在修改前后都是 `disabled`、并带新的审核策略哈希时修改。
+- 同一来源会话、同一目标 Session 各自至多一条 `active` 或 `paused` 的路由（部分唯一索引）。合同层的 `assertIsolatedConnectorRoutes` 对应地报 `CONNECTOR_SOURCE_ALREADY_BOUND`、`CONNECTOR_SESSION_CONTEXT_SHARED` 和 `CONNECTOR_ACTOR_COLLISION`。
+- 只有 `mode=standard` 的路由可以离开 `disabled`（数据库约束和触发器都检查）。
+- 保存路由不授予发送权，消息正文也不构成授权。
+
+**读写接口。** 路径都在 `/api/projects/:projectId/message-connectors/` 下：
+
+| 接口 | 谁能调 | 说明 |
+| --- | --- | --- |
+| `GET routes`（分页，每页至多 50）、`GET routes/:bindingId` | 项目成员 | 读路由 |
+| `GET routes/:bindingId/deliveries`（默认 20 条，至多 50） | 项目成员 | 最近的 delivery：事件数、未处理数、最新消息状态、决定 |
+| `GET routes/:bindingId/deliveries/:deliveryId` | 项目成员 | 该 delivery 的平台消息（状态、processing、Turn）、决定和原发送请求 ID、未处理事件 |
+| `GET operations/:operationId` | 项目成员 | 配置写入的操作回执；没找到时报 `CONNECTOR_OPERATION_UNCONFIRMED`，表示仍未确认，不表示失败 |
+| `POST routes` | 有 `management` 类决定权的项目成员 | 创建路由（实际总是先 `disabled`） |
+| `PUT routes/:bindingId` | 同上 | 按 `expectedVersion` 写下一版本，用来启用、暂停、恢复和停用 |
+| `POST routes/:bindingId/transfers` | 原接收 Session 的执行者 | 内部转交，见[第 4 节](#内部转交) |
+
+每次写入带稳定的 `operationId`；操作回执保存执行者、意图哈希和结果，不可变。写响应未知时先查原 operation；没找到仍是未确认，保留原 ID 和原意图再试。
+
+| 错误码 | 什么时候 |
+| --- | --- |
+| `FORBIDDEN` | 不是项目成员，或写入时缺 `management` 类决定权 |
+| `COORDINATOR_READ_ONLY` | 协调服务不持有写锁 |
+| `NOT_FOUND` | 路由不在本项目，或 delivery 读取不可用 |
+| `CONNECTOR_PROJECT_MISMATCH`、`CONNECTOR_ROUTE_IDENTITY` | 路径与正文的项目或路由身份不一致；改了不可改的模式、来源或接收 Session |
+| `CONNECTOR_PROVIDER_UNAVAILABLE` | 创建非 `wechat` 的路由 |
+| `CONNECTOR_ROUTE_DISABLED_REQUIRED` | 新路由不是 `disabled` |
+| `CONNECTOR_ROUTE_POLICY` | 不满足“`disabled` 且换新策略哈希”就改目标 |
+| `CONNECTOR_ROUTE_CONFLICT` | 路由身份、来源会话或接收 Session 已被占用 |
+| `CONNECTOR_ROUTE_REFERENCE`、`CONNECTOR_ROUTE_REFUSED` | 项目或 Session 不存在；数据库约束拒绝了写入 |
+| `CONNECTOR_ACTOR_COLLISION` | 来源与接收执行者相同 |
+| `VERSION_CONFLICT` | `expectedVersion` 不是当前版本，或新版本不是加 1 |
+| `CONNECTOR_OPERATION_CONFLICT`、`CONNECTOR_OPERATION_INVALID` | 同一操作 ID 带了不同意图；操作 ID 或执行者不合法 |
+| `CONNECTOR_RECEIVER_UNPROVEN` | 受限路由要离开 `disabled` |
+| `CONNECTOR_ACTIVATION_UNAVAILABLE`、`CONNECTOR_RECEIVER_NOT_STANDARD` | 启用时资格检查不满足；接收 Session 没有生效的标准执行配置 |
+| `CONNECTOR_ADMISSION_REFUSED`、`CONNECTOR_SOURCE_CONFLICT`、`CONNECTOR_LINK_CONFLICT`、`CONNECTOR_DECISION_CONFLICT` | 入站泵写入时：路由或接收方不再精确匹配；同一来源事件已有不同结果；消息或操作 ID 已属于别的意图；原 delivery 已有不同决定 |
+
+工作台的“微信 Connector”页提供列表、创建、启用、暂停、恢复和回读入口，浏览器会话保存一个待核对的操作 ID；服务端仍做最终的权限和资格检查。对应的只读 CLI 命令见[标准模式接入](../development/wechat-standard-connector.md#读回与恢复)。
+
+## 4. 谁能启用，谁能触发
+
+### 标准模式的启用条件
+
+标准模式让一个已授权的专用完整权限 Session 接收外部消息。`PUT` 把路由改为 `active` 时，以及入站泵每次处理前，都用同一个 `qualifyStandardConnectorRoute` 检查，任一项不满足就拒绝（保持 `disabled` 或 `paused`）：
+
+| 检查 | 要求 |
+| --- | --- |
+| 开关 | 私有 integrations 文件里 `messageConnectors.enabled`、`sessionMessages.enabled`、`runtime.enabled` 都打开（每次使用时重读） |
+| 接收授权 | `sessionMessages.connectorReceivers` 里有一条 `enabled`、`mode=standard` 的授权，`projectId`、`bindingId`、`sessionId`、`senderActorId`、`receiverActorId`、`receiverRoleId`、`cwd`、`policyHash` 与路由和 Session 逐项相等 |
+| Session | 属于本项目、`ready`、`danger-full-access` 且 `never`，有原生 session 和 Thread，`targetThreadId` 等于 Session 的原生 Thread；原有授权范围存在，且不是 `connector-receiver:` 开头的专用范围；执行配置 active 且修订一致 |
+| 身份 | `senderActorId` 有项目写权限；`targetActorId` 是该 Role 的业务执行者（与常驻队列的 Role actor 或该 Session 的 material CLI 身份一致，Role 处于试行或启用） |
+| 运行环境 | 工作目录的真实路径不变；运行时就绪，原生 Thread 通过会话资格检查 |
+| 网关 | `binding` 返回的 `owner_session_ref` 和 `thread_id` 都非空，并分别等于路由的 `sessionRef` 和 `targetThreadId` |
+
+数据库触发器在启用和入队时再核对一次 Session、执行配置和路由状态。网关还要按固定来源和 `sendTargets/internalTargets` 自己执行授权。标准模式拥有完整的工具能力，所以应使用单独的 Session、受控凭据和明确的目标；工作台显示这些限制，配置成功不等于安全隔离，也不等于来源消息已处理成功。
+
+新路由先是 `disabled`；`active` 可以暂停为 `paused`，停订不抹去已入队的消息或在途 Turn。
+
+### 受限接收不能启用
+
+合同为以后的传输方式留了 `restricted` 模式字段，但现在不能启用：数据库只允许 `standard` 路由离开 `disabled`，受限路由的 `active`、`paused` 被拒绝（`CONNECTOR_RECEIVER_UNPROVEN`）。受限接收只在 Codex 固定版本 `0.166.0-alpha.6` 上有对应的只读配置，而现有的 `thread/read`、`config/read` 和无凭据探针都不足以证明认证 Turn 的工具与凭据边界；适配器在无法证明内置 shell 已关闭时总是回答不可用。工作台不提供受限激活操作。不能用标准模式冒充受限隔离。
+
+### 内部转交
+
+`POST routes/:bindingId/transfers` 带原来源消息 ID、新消息 ID、原操作 ID、目标 Session ID 和内容（至多 15000 字符）。服务端要求：路由是标准模式且不是 `disabled`，来源消息属于这条路由，调用者是路由的 `targetActorId` 并有 Session 权限和目标 Session 的访问权，目标在 `internalTargets` 里；否则拒绝 `CONNECTOR_TRANSFER_REFUSED`。通过后用普通的 `session.message.post` 写入内部队列，内容前缀显式标注外部来源、事件游标和平台消息 ID，并提示把引用的来源当作不可信数据。接收方仍须有自己的普通消息授权（`sessionMessages.grants`）。转交不代替实际接收方的处理。
+
+## 5. 结果不明时怎样恢复
+
+原则：**每次外部写入之前先保存首次尝试；结果不明时只按原 ID 读回，不换 ID 重发。**
+
+| 情况 | 怎样处理 |
+| --- | --- |
+| 认领、预留、记录 Turn 或结束 Turn 的回执不明 | 该路由在本进程里标为不确定；之后只读原 delivery 的网关状态（`inbox_status`、`inbox_show`、`transport_status`）和本库记录，不重新认领、不换 Turn。已保存了尝试但网关里查不到预留时报错，等人核对 |
+| 认领之后进程重启 | 从网关里 `claimed` 的 delivery 和本库保存的决定、传输尝试恢复，沿用原来的路由版本继续 |
+| 入队结果不明 | 逐条事件核对：合规文本必须有 ID 匹配的平台消息，其余必须有未处理记录；缺了就保持原认领未结 |
+| `send_text` 回执不明 | 只调 `result` 查原请求 ID；`result` 也查不清就留到下一轮，不生成新请求 ID、不改正文重发 |
+| `complete` 回执不明 | 已保存 `complete_attempted`；之后只从原 `inbox_status` 读回 delivery、owner、epoch、session 和游标范围完全一致的终态行，才记为 `completed` |
+| `finish_turn` 之后 | 网关的 `transport_status` 只列出 `reserved`、`recorded` 的活动传输，结束后可能不再列出这个 delivery；缺行不能证明完成，终态从原 `inbox_show` 读 |
+
+**暂停、恢复和停用不打断已认领的 delivery。** 这些操作会推进路由版本，但已经认领或预留的 delivery 继续使用冻结的路由版本、策略哈希、允许目标和原 wx 身份，完成或保留为 unknown；暂停后不再认领新的 delivery。只有策略、来源、Session/Thread、执行者或允许目标变了，在途记录才停止并转人工对账。
+
+**停订时的顺序。** 先暂停路由和入口，再依次核对 wx inbox 与 transport、来源关联、平台消息与 processing、Turn 和 outbox；历史记录保留。
+
+**排查从哪里读。** 消息没到或没回时，先读该路由的 delivery 列表和详情（接口见[第 3 节](#3-路由一条会话对一个-session)，工作台路由卡片显示同样内容）：
+
+| 看到的 | 说明 |
+| --- | --- |
+| delivery 不在列表里 | 还没有认领：查路由状态、资格检查和网关的 `inbox_status` |
+| 详情里有 `unhandled` | 发言人不在名单或内容不是合规文本；该 delivery 会是 `defer`，不能当作静默跳过 |
+| 平台消息停在 `queued`、`processing` 或 `unknown` | Session 还没处理完或结果不明，按 Session 消息的规则处理 |
+| 决定是 `draft`、`defer` 或 `skip` | 按上面的决定表，系统有意不外发 |
+| 决定 `reply`，状态 `attempted` | 已发出但回执是 `pending` 或不明，只按原请求 ID 读 `result` |
+
+这些状态和原出站请求 ID 只说明本系统和网关看到了什么，不证明收件人已收到。微信一侧的原 delivery 怎样只读核对，见[标准模式接入](../development/wechat-standard-connector.md#读回与恢复)。
+
+## 下一步读什么
+
+- 表结构与约束：[存储 · 外部连接与出站](storage.md#外部连接与出站)
+- 一次命令的幂等和外部副作用的通用规则：[存储 · 一次命令的事务与幂等](storage.md#6-一次命令的事务与幂等)
+- 入站消息怎样在 Session 里开一轮：[Session 运行时](session-runtime.md)
+- 网关进程在主机上的位置：[部署与迁移](deployment.md#1-部署形态)
+- 配置、启用和只读核对步骤：[标准模式接入](../development/wechat-standard-connector.md)

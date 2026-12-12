@@ -758,7 +758,7 @@
 
 ### Session 队伍
 
-**负责什么。** 每个常驻业务 Session 一条队伍，新工作追加到队尾，Leader 可以重排、插队、撤下；队伍泵推进队首一项，轮到时做执行确认。行为见 [Session 运行时](session-runtime.md#session-队伍dec-045-q1)。
+**负责什么。** 每个常驻业务 Session 一条队伍，新工作追加到队尾，Leader 可以重排、插队、撤下；队伍泵推进队首一项，轮到时做执行确认。行为见 [Session 运行时](session-runtime.md#session-队伍)。
 
 **对象与状态。**
 

@@ -56,7 +56,7 @@ evoLoop 要把真实工作中的认识持续带进下一次行动。一个 Sessi
 - **外部消息。** 消息 Connector 按精确的会话路由，把平台消息写成目标 Session 的普通消息；外部来源不因此获得使用者或内部 Agent 的权限（DEC-040）。合同见[消息 Connector](message-connectors.md)。
 - **两种运行时。** 每个 Role 只绑定 Codex 或 Claude 之一，Session 创建时固定，之后不换（DEC-035）。
 
-逐项的合入、配置和使用状态见 [Session 运行时 · 调度架构的落地状态](session-runtime.md#调度架构的落地状态dec-045)。
+还没做的部分见 [Session 运行时 · 已决定、还没做](session-runtime.md#已决定还没做)。
 
 ## 3. 沿一轮工作理解系统
 

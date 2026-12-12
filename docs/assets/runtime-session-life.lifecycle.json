@@ -1,0 +1,185 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "一个 Session 的一生 · 在哪里记状态，在哪里停下等人",
+    "locale": "zh-CN",
+    "output": "docs/assets/runtime-session-life.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "mainPath": [
+    "reserved",
+    "creating",
+    "ready",
+    "closing",
+    "closed"
+  ],
+  "states": [
+    {
+      "id": "reserved",
+      "type": "start",
+      "label": "已预留",
+      "sublabel": "reserved",
+      "step": "01"
+    },
+    {
+      "id": "creating",
+      "type": "active",
+      "label": "创建原生会话",
+      "sublabel": "creating",
+      "step": "02"
+    },
+    {
+      "id": "ready",
+      "type": "active",
+      "label": "就绪，恢复门开",
+      "sublabel": "ready · 门开",
+      "step": "03"
+    },
+    {
+      "id": "closing",
+      "type": "active",
+      "label": "关闭中",
+      "sublabel": "closing",
+      "step": "04"
+    },
+    {
+      "id": "closed",
+      "type": "neutral",
+      "label": "已关闭",
+      "sublabel": "closed",
+      "step": "05"
+    },
+    {
+      "id": "unknown",
+      "type": "waiting",
+      "label": "创建结果未知",
+      "sublabel": "unknown · 只按原 ID 对账"
+    },
+    {
+      "id": "blocked",
+      "type": "decision",
+      "label": "恢复门关闭",
+      "sublabel": "blocked · 等有权者决定"
+    },
+    {
+      "id": "retrying",
+      "type": "active",
+      "label": "重试一次",
+      "sublabel": "retrying · 只放行重试 Run"
+    },
+    {
+      "id": "message_pending",
+      "type": "active",
+      "label": "放行原排队消息",
+      "sublabel": "message_pending"
+    },
+    {
+      "id": "awaiting_acceptance",
+      "type": "waiting",
+      "label": "等原任务验收",
+      "sublabel": "awaiting_acceptance"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "t1",
+      "from": "reserved",
+      "to": "creating",
+      "label": "创建"
+    },
+    {
+      "id": "t2",
+      "from": "creating",
+      "to": "ready",
+      "label": "拿到回执"
+    },
+    {
+      "id": "t3",
+      "from": "ready",
+      "to": "closing",
+      "label": "空闲时关闭"
+    },
+    {
+      "id": "t4",
+      "from": "closing",
+      "to": "closed",
+      "label": "核实"
+    },
+    {
+      "id": "t5",
+      "from": "creating",
+      "to": "unknown",
+      "label": "回执丢失"
+    },
+    {
+      "id": "t6",
+      "from": "unknown",
+      "to": "ready",
+      "label": "对账确认"
+    },
+    {
+      "id": "t7",
+      "from": "ready",
+      "to": "ready",
+      "label": "一个 Turn 开始并结束"
+    },
+    {
+      "id": "t8",
+      "from": "ready",
+      "to": "blocked",
+      "label": "Turn 失败、中断或未知"
+    },
+    {
+      "id": "t9",
+      "from": "blocked",
+      "to": "ready",
+      "label": "显式 resume"
+    },
+    {
+      "id": "t10",
+      "from": "blocked",
+      "to": "retrying",
+      "label": "队列控制者重试"
+    },
+    {
+      "id": "t11",
+      "from": "retrying",
+      "to": "message_pending",
+      "label": "重试完成"
+    },
+    {
+      "id": "t12",
+      "from": "message_pending",
+      "to": "awaiting_acceptance",
+      "label": "原消息处理完"
+    },
+    {
+      "id": "t13",
+      "from": "awaiting_acceptance",
+      "to": "ready",
+      "label": "验收通过并释放"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "两个字段",
+      "items": [
+        "Session 状态在 runtime_session.state。",
+        "恢复门在 session_recovery_gate.phase，每个 Session 一道。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "门不会自己打开",
+      "items": [
+        "能读到历史也不自动开门。",
+        "预检失败、按请求停止的 Run 不关门。"
+      ]
+    }
+  ]
+}
