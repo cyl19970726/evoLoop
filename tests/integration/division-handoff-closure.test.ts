@@ -10,6 +10,7 @@ import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 import { runner } from "node-pg-migrate";
 import { WorkflowService, RuntimeWorkflowService } from "@evoloop/core";
 import { OrchestrationService } from "@evoloop/core/orchestration";
+import { withoutTeamReadsBeforeMigration } from "./legacy-task-timing.js";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { PgOrchestrationStore } from "@evoloop/adapter-postgres/orchestration";
 import type { DelegationTemplate } from "@evoloop/contracts/division";
@@ -42,11 +43,12 @@ for(const mode of ["current","legacy-later","legacy-equal","legacy-postbound"] a
   let frozenNow:string|null=null;
   const uow=new PostgresUnitOfWork(pool),clock={now:()=>frozenNow??new Date().toISOString()},ids={next:randomUUID};
   let migrated=false;
+  withoutTeamReadsBeforeMigration(uow, () => !migrated);
   const transaction=uow.transaction.bind(uow);
   // Seed the pre-023 database through its historical ports. The new optional
   // Session ports only become available after their real 030..032 migrations.
   uow.transaction=<T>(projectId:string,work:(tx:Transaction)=>Promise<T>)=>transaction(projectId,tx=>{
-    if(!migrated)Object.defineProperties(tx,{sessionAssignments:{value:undefined},sessionMessages:{value:undefined},taskTiming:{value:undefined},putStageMilestone:{value:undefined},putTaskStage:{value:undefined},clearTaskStage:{value:undefined},getTaskStage:{value:undefined}});
+    if(!migrated)Object.defineProperties(tx,{team:{value:undefined},sessionAssignments:{value:undefined},sessionMessages:{value:undefined},taskTiming:{value:undefined},putStageMilestone:{value:undefined},putTaskStage:{value:undefined},clearTaskStage:{value:undefined},getTaskStage:{value:undefined}});
     return work(tx);
   });
   const workflow=new WorkflowService({uow,clock,ids,hasher:{hash}}),runtime=new RuntimeWorkflowService({uow,clock,ids});

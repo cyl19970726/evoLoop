@@ -7,6 +7,7 @@ import { ApiClient, CliApiError } from "./client.js";
 import { exportOriginal, readOriginal, readTaskContext, MaterialError } from "./materials.js";
 import { ReceiptError, ReceiptStore, dispatchMutation, reconcileReceipt, retryReceipt, record, type VerifiedActor } from "./receipts.js";
 import { prepareRequest, requestTypes, requestSchema, RequestInputError } from "./requests.js";
+import { readManifest } from "./team-manifest.js";
 import { sessionWorkPath } from "./session-work.js";
 import { briefAcceptanceOverview, briefIndex, briefRelays, briefTaskWithRelays } from "./brief.js";
 import { sessionStatus } from "./session-status.js";
@@ -25,7 +26,7 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category"]);
+const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version"]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
 const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management"];
 function uuid(value: string | undefined, label: string): string {
@@ -125,6 +126,12 @@ const help = {
     "session identity show owned:UUID|external:UUID --project UUID",
     "session identity set owned:UUID|external:UUID --project UUID --color TOKEN --mark TOKEN --reason TEXT [--operation UUID] (read current version, save and read back)",
     "models --project UUID (read authorized, currently available App Server models before session prepare)",
+    "role|team plan FILE.yml (offline validation, proposed command and SHA-256, no writes)",
+    "role|team apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (Role proposal/revision or directed Team rules)",
+    "team show --project UUID (current revision and exact names)",
+    "work assign TASK_UUID --to NAME --task-version N --team-version N --reason TEXT [--operation UUID] --project UUID",
+    "work inbox | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID",
+    "work handoff accept|return|submit|release TASK_UUID --version N --reason TEXT [--operation UUID] --project UUID",
     "role runtime show ROLE_UUID --project UUID (bound runtime and the skills the Role has now, read live)",
     "role runtime set ROLE_UUID --project UUID [--provider codex|claude] [--project-skills on|off] [--personal on|off] [--builtin on|off] [--add NAMES|none] [--remove NAMES|none] --reason TEXT [--operation UUID] (binds the runtime once; afterwards only skills change; reads back)",
     "work message MESSAGE_UUID --project UUID; work profile KEY|assignment TASK_UUID --project UUID [--history --limit 1..50 --cursor VERSION]",
@@ -194,6 +201,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if (args.words[1] === "show") { check(args, 3); return store.get(uuid(args.words[2], "Receipt")); }
     throw new UsageError("Use receipts list, show UUID, reconcile UUID, or retry UUID.");
   }
+  if ((action === "team" || action === "role") && args.words[1] === "plan") {
+    check(args, 3);
+    const { hash, intent } = await readManifest(args.words[2]!, action);
+    return { status: "preview", hash, intent };
+  }
   if (!env.EVOLOOP_TOKEN) throw new UsageError("Set EVOLOOP_TOKEN using a private environment; do not pass it as a command argument.");
   const timeoutMs = Number(env.EVOLOOP_TIMEOUT_MS ?? 15000);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new UsageError("EVOLOOP_TIMEOUT_MS must be 1..300000.");
@@ -208,6 +220,42 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       throw new ReceiptError("INVALID_SESSION", "Cannot bind intent to a server-verified identity.");
     return { actorId: principal.actorId, projectIds: principal.projectIds as string[] };
   };
+  const issue = async (command: ReturnType<typeof commandSchema.parse>) => {
+    const { operationId, projectId } = command;
+    return dispatchMutation(client, store, origin, token, { id: operationId, operationId, projectId,
+      kind: command.type, path: "/api/commands", body: command, confirmation: "command",
+      recovery: { kind: "core", path: `/api/projects/${projectId}/operations/${operationId}` } },
+      value => io.stderr(JSON.stringify(value) + "\n"), await verifiedActor());
+  };
+  const operation = () => uuid(option(args, "operation") ?? randomUUID(), "Operation");
+  if ((action === "team" || action === "role") && args.words[1] === "apply") {
+    check(args, 3, ["project", "operation", "hash"]);
+    const manifest = await readManifest(args.words[2]!, action);
+    if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
+      throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
+    return issue(manifest.command(operation()));
+  }
+  if (action === "team" && args.words[1] === "show") {
+    check(args, 2, ["project"]);
+    return client.get(`/api/projects/${project()}/team`);
+  }
+  if (action === "work" && (args.words[1] === "assign" || args.words[1] === "handoff")) {
+    const assign = args.words[1] === "assign";
+    check(args, assign ? 3 : 4, ["project", "operation", "reason", ...(assign ? ["to", "team-version", "task-version"] : ["version"])]);
+    const n = (key: string) => {
+      const value = option(args, key);
+      if (!value || !/^[1-9]\d*$/.test(value)) throw new UsageError(`--${key} must be a positive integer.`);
+      return Number(value);
+    };
+    const base = { projectId: project(), operationId: operation(), taskId: uuid(args.words[assign ? 2 : 3], "Task") };
+    const reason = option(args, "reason");
+    if (!reason?.trim()) throw new UsageError("Give the scope, evidence or missing information with --reason.");
+    if (assign) return issue(commandSchema.parse({ ...base, type: "team.dispatch", to: option(args, "to"),
+      expectedTaskVersion: n("task-version"), expectedTeamVersion: n("team-version"), reason }));
+    const action = args.words[2], expectedVersion = n("version");
+    return issue(commandSchema.parse(action === "release" ? { ...base, type: "task.handoff.release", expectedVersion, reason }
+      : { ...base, type: "task.handoff.respond", expectedVersion, action, evidence: reason }));
+  }
   if (action === "drain") {
     // Instance drain (docs/architecture/deployment.md §2): maintainers only for start and release; not project scoped.
     const mode = args.words[1];

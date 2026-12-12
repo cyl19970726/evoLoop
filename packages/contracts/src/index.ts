@@ -3,6 +3,7 @@ export { organizationReviewSchema, type OrganizationReview } from "./organizatio
 import { z } from "zod";
 import { workflowCommands } from "./workflow.js";
 import { runtimeCommands } from "./runtime.js";
+import { teamCommands } from "./team.js";
 import { roleCommands } from "./roles.js";
 import { scheduleCommands } from "./scheduling.js";
 import { discussionCommands } from "./discussions.js";
@@ -97,6 +98,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...workflowCommands,
   ...runtimeCommands,
   ...roleCommands,
+  ...teamCommands,
   ...residentCommands,
   ...sessionMessageCommands,
   ...sessionAssignmentCommands,
@@ -252,6 +254,6 @@ export interface DocumentTaskReference extends Pick<Task, "projectId" | "id" | "
   /** content/link/basis: the Task's own text, a link, a fixed basis. delivery: a Delivery of the Task names this Document as its artifact. origin: the Document was created by this Task's Run. */
   relations: Array<"content" | "link" | "basis" | "delivery" | "origin">;
 }
-export interface TaskDetail { task: Task; revision: TaskRevision; basis: BasisSet | null; links: TaskDocumentLink[]; impacts: Impact[]; decisions: BasisDecision[]; proposal?: import("./workflow.js").TaskProposal | null; judgements?: import("./workflow.js").TaskJudgement[]; deliveries?: import("./workflow.js").Delivery[]; observations?: import("./workflow.js").ConsumerObservation[]; closures?: import("./workflow.js").TaskClosure[]; completion?: import("./workflow.js").TaskCompletionView }
+export interface TaskDetail { personalHandoff?: import("./team.js").Handoff | null; task: Task; revision: TaskRevision; basis: BasisSet | null; links: TaskDocumentLink[]; impacts: Impact[]; decisions: BasisDecision[]; proposal?: import("./workflow.js").TaskProposal | null; judgements?: import("./workflow.js").TaskJudgement[]; deliveries?: import("./workflow.js").Delivery[]; observations?: import("./workflow.js").ConsumerObservation[]; closures?: import("./workflow.js").TaskClosure[]; completion?: import("./workflow.js").TaskCompletionView }
 export interface DocumentDetail { document: Document; current: DocumentRevision; adopted: DocumentRevision | null }
 export const capabilities = { processMarkdown: true, basisReview: true, git: false, html: false, feishu: false, wiki: false, runtime: false } as const;

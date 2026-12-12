@@ -1,0 +1,30 @@
+{
+  "day": "2026-12-12",
+  "items": [
+    {
+      "caseTaskId": "40000000-0000-4000-8000-000000000001",
+      "surface": "agency",
+      "step": "status",
+      "gap": "unclear",
+      "impact": "workaround",
+      "state": "confirmed"
+    },
+    {
+      "caseTaskId": "40000000-0000-4000-8000-000000000002",
+      "surface": "agency",
+      "step": "status",
+      "gap": "unclear",
+      "impact": "friction",
+      "state": "suspected"
+    },
+    {
+      "caseTaskId": "40000000-0000-4000-8000-000000000003",
+      "devTaskId": "50000000-0000-4000-8000-000000000001",
+      "surface": "mail",
+      "step": "delivery",
+      "gap": "unavailable",
+      "impact": "blocked",
+      "state": "retest"
+    }
+  ]
+}

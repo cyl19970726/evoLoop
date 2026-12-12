@@ -7,9 +7,24 @@ export function assignmentSessionKey(item: Pick<LeaderWorkTask, "assignment">): 
     ? `${assignment.targetKind}:${assignment.targetId}` : null;
 }
 
+/** An active handoff reserves this Task until the recipient responds or the dispatcher releases it.
+ * Stale work is still visible to the recipient for return, never for acceptance or submission. */
+export function personalWork(item: Pick<LeaderWorkTask, "personalHandoff" | "taskState" | "currentRevisionId"> | null | undefined) {
+  const handoff = item?.personalHandoff;
+  if (!item || isClosedTask(item.taskState) || !handoff || !["assigned", "accepted"].includes(handoff.state)) return null;
+  return { ...handoff, stale: handoff.taskRevisionId !== item.currentRevisionId };
+}
+
+export function personalStatus(state: NonNullable<LeaderWorkTask["personalHandoff"]>["state"]) {
+  return { assigned: "待确认接手", accepted: "已接手，待提交证据", submitted: "已提交证据，仍需核对结果",
+    returned: "已退回，需重新安排", released: "已撤销交接" }[state];
+}
+
 /** Responsibility is not assignment: a Role or an old/released assignment is never "mine". */
 export function isMyCurrentWork(item: LeaderWorkTask, actorId: string): boolean {
-  return !["done", "cancelled"].includes(item.taskState) && !!assignmentSessionKey(item) &&
+  const person = personalWork(item);
+  if (person) return person.recipientActorId === actorId;
+  return !isClosedTask(item.taskState) && !!assignmentSessionKey(item) &&
     item.assignment!.recipientActorId === actorId;
 }
 export function isClosedTask(state: Task["state"]): boolean {

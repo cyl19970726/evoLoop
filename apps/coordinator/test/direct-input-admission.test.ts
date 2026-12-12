@@ -35,17 +35,28 @@ function configuration(receiverActorId:string){
   };
 }
 
-async function admissionFor(value:ReturnType<typeof configuration>){
+async function admissionFor(value:ReturnType<typeof configuration>, taskOnly = false){
   const root=await mkdtemp(join(tmpdir(),"direct-input-admission-")),file=join(root,"integrations.json");
   await writeFile(file,JSON.stringify(value));
   const uow={read:async(_projectId:string,run:(reader:{getRuntimeSession(id:string):Promise<RuntimeSessionRecord|null>})=>unknown)=>
-    run({getRuntimeSession:async id=>id===sessionId?session:null})} as unknown as UnitOfWork;
+    run({getRuntimeSession:async (id:string)=>id===sessionId?session:null,
+      ...(taskOnly ? {team:{current:async()=>({spec:{
+        members:[{name:"sender",actorId:senderActor,roleId},{name:"receiver",actorId:businessActor,roleId,sessionId}],
+        routes:[{from:"sender",to:"receiver",via:"task"}]}})}} : {})})} as unknown as UnitOfWork;
   const pool={query:async()=>({rows:[{binding:1}],rowCount:1})};
   const result=createDirectInputAdmission({uow,pool,configuration:()=>loadIntegrations(file),
     currentProjectWriter:async(_project,actor)=>actor===businessActor||actor===senderActor,
     currentSessionExecutionAuthority:async()=>true,allowedCwd:async(_project,value)=>value===cwd});
   return {result,cleanup:()=>rm(root,{recursive:true,force:true})};
 }
+
+test("a task-only team edge blocks insertion even with a matching direct grant", async()=>{
+  const {result,cleanup}=await admissionFor(configuration(businessActor),true);
+  try {
+    await assert.rejects(result.admission(principal,projectId,sessionId),(e:unknown)=>
+      e instanceof DomainError && e.code==="TEAM_TASK_REQUIRED");
+  } finally {await cleanup();}
+});
 
 test("a grant written with the Session business identity is admitted although another actor booked it", async()=>{
   const {result,cleanup}=await admissionFor(configuration(businessActor));

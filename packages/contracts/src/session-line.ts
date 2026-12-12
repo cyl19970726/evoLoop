@@ -34,6 +34,7 @@ export type SessionLineEntryState = "queued" | "suspended" | "starting" | "start
 export type SessionLineStep = "assign" | "confirm" | "start";
 export interface SessionLine { projectId: string; sessionId: string; controllerActorId: string; version: number; createdAt: string; updatedAt: string }
 export interface SessionLineEntry {
+  pinnedActorId?: string | null;
   projectId: string; id: string; sessionId: string; taskId: string; position: number; state: SessionLineEntryState;
   step: SessionLineStep | null; attempt: number; stepTry: number;
   assignOperationId: string | null; startOperationId: string | null; reassignOperationId: string | null; reserveOperationId: string | null; messageId: string | null;
