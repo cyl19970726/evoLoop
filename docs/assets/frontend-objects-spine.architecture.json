@@ -1,0 +1,239 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "工作台里的八样东西 · 全部挂在一条主线上",
+    "subtitle": "从任何一样出发，往左到目标，往右到用过的结果",
+    "locale": "zh-CN",
+    "output": "docs/assets/frontend-objects-spine.html",
+    "quality_profile": "showcase",
+    "animation": "none",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "goal",
+      "type": "frontend",
+      "label": "目标",
+      "sublabel": "要去哪 · 一句话加到期日",
+      "pos": [
+        50,
+        90
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "ms",
+      "type": "frontend",
+      "label": "里程碑",
+      "sublabel": "路上的一段 · 怎样算到了",
+      "pos": [
+        295,
+        90
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "task",
+      "type": "frontend",
+      "label": "任务",
+      "sublabel": "有人负责 · 写明怎样算完",
+      "pos": [
+        540,
+        90
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "dlv",
+      "type": "frontend",
+      "label": "交付",
+      "sublabel": "做出来的东西",
+      "pos": [
+        785,
+        90
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "used",
+      "type": "frontend",
+      "label": "用过的结果",
+      "sublabel": "用过之后行不行",
+      "pos": [
+        1030,
+        90
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "doc",
+      "type": "backend",
+      "label": "文档",
+      "sublabel": "说明 · 图 · 报告 · 简报 · 复盘",
+      "pos": [
+        170,
+        320
+      ],
+      "size": [
+        200,
+        64
+      ]
+    },
+    {
+      "id": "who",
+      "type": "backend",
+      "label": "职责和智能体",
+      "sublabel": "长期负责什么 · 现在谁担着",
+      "pos": [
+        430,
+        320
+      ],
+      "size": [
+        200,
+        64
+      ]
+    },
+    {
+      "id": "dec",
+      "type": "security",
+      "label": "决定",
+      "sublabel": "有人问你一个问题，带着建议",
+      "pos": [
+        690,
+        320
+      ],
+      "size": [
+        200,
+        64
+      ]
+    },
+    {
+      "id": "sch",
+      "type": "backend",
+      "label": "日程",
+      "sublabel": "到点自己发生的事",
+      "pos": [
+        950,
+        320
+      ],
+      "size": [
+        200,
+        64
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "主线",
+      "wraps": [
+        "goal",
+        "ms",
+        "task",
+        "dlv",
+        "used"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "region",
+      "label": "挂在任务上",
+      "wraps": [
+        "doc",
+        "who",
+        "dec",
+        "sch"
+      ],
+      "pad": 26
+    }
+  ],
+  "connections": [
+    {
+      "from": "goal",
+      "to": "ms",
+      "variant": "emphasis",
+      "label": "分成"
+    },
+    {
+      "from": "ms",
+      "to": "task",
+      "variant": "emphasis",
+      "label": "包含"
+    },
+    {
+      "from": "task",
+      "to": "dlv",
+      "variant": "emphasis",
+      "label": "做出"
+    },
+    {
+      "from": "dlv",
+      "to": "used",
+      "variant": "emphasis",
+      "label": "用过"
+    },
+    {
+      "from": "doc",
+      "to": "task",
+      "variant": "default"
+    },
+    {
+      "from": "who",
+      "to": "task",
+      "variant": "default"
+    },
+    {
+      "from": "dec",
+      "to": "task",
+      "variant": "default"
+    },
+    {
+      "from": "sch",
+      "to": "task",
+      "variant": "default"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "一样东西只有一个家",
+      "items": [
+        "别处只放它的短样子和一个链接，不再讲一遍。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "任何一处都能沿主线走",
+      "items": [
+        "往左一次点击到里程碑，再一次到目标。",
+        "往右一次点击到交付和用过的结果。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "决定是唯一要所有者动手的",
+      "items": [
+        "它的家在今天页的“等你的事”。",
+        "挂不上主线的任务写“不属于里程碑”，不留空。"
+      ]
+    }
+  ]
+}
