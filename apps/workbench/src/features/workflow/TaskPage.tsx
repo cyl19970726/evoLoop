@@ -376,6 +376,9 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const body = <CentreSection id={`${panelId("overview")}-body`} icon="document" title="正文" data-task-body=""
           meta={panel ? <Button variant="link" className="text-label" onClick={openContent}>在右栏核对固定原件</Button>
             : <a className="text-label text-primary hover:underline" href={href(projectId, "document", detail.task.contentDocumentId, detail.task.contentRevisionId)}>阅读固定原件</a>}>
+          {arrangement && Number.isFinite(Date.parse(detail.revision.createdAt)) && <p className={pageMuted} data-task-body-revision="">
+            本版任务修订于 <time dateTime={detail.revision.createdAt}>{date(detail.revision.createdAt)}</time>。跟进记录单独更新。
+          </p>}
           <MarkdownBody source={detail.task.content} identity={`task-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks />
           <p className="text-caption text-muted-foreground">正文来自任务固定的主文档修订；修改走“任务操作”里的“更新任务内容”，不从文档页绕过任务。</p>
         </CentreSection>;

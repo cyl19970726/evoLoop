@@ -16,16 +16,18 @@ test("a reader can see and open the current Task's follow-up, never a cached nei
   const fixture = resolve(import.meta.dirname, "../../../scripts/frontend/fixture");
   const { startFixtureServer } = await import(pathToFileURL(fixture + "/server.mjs").href);
   const { actorId, projectId, token } = await import(pathToFileURL(fixture + "/common.mjs").href);
-  const { tasks, taskRevisions, revisionIdOf, attentionItems } = await import(pathToFileURL(fixture + "/work.mjs").href);
+  const { tasks, taskDetail, taskRevisions, revisionIdOf, attentionItems } = await import(pathToFileURL(fixture + "/work.mjs").href);
   const fx = await startFixtureServer(resolve(import.meta.dirname, "../dist"));
   t.after(() => fx.close());
   const browser = await chromium.launch({ headless: true, executablePath });
   t.after(() => browser.close());
   const { t2, t3, t7 } = tasks;
   const url = fx.base + "/p/" + projectId;
+  const updated = "2026-11-10T03:00:00.000Z";
   const check = "2026-11-10T05:45:00.000Z";
   const summary = "[data-task-follow-up-summary]";
-  const action = (id: string) => (id === t2.id ? "已复查选中项" : "已复核排版") + " / " + "W".repeat(260) + " · 原文末尾";
+  const action = (id: string) => "已做例行检查。\n" + (id === t2.id ? "已复查选中项" : "已复核排版") +
+    "。还剩两处间距需要调整。 " + "W".repeat(260) + " · 原文末尾";
   const errors: string[] = [];
   let commands = 0;
   for (const width of [1440, 390]) {
@@ -36,18 +38,20 @@ test("a reader can see and open the current Task's follow-up, never a cached nei
       principal: { actorId: "li-observer", identityKind: "human", permissions: [], decisions: false, projectIds: [projectId] }, capabilities: {},
     } }));
     await page.route("**/api/commands", route => { commands++; return route.abort(); });
-    let mode: "current" | "failed" | "old" | "empty" = "current";
+    let mode: "current" | "failed" | "old" | "invalid" | "empty" = "current";
     await page.route("**/api/projects/" + projectId + "/tasks/*/attention", route => {
       if (mode === "failed") return route.fulfill({ status: 403, json: { code: "FORBIDDEN", message: "跟进读取被拒绝" } });
       const task = [t2, t3, t7].find(item => item.id === new URL(route.request().url()).pathname.split("/").at(-2));
       if (!task) return route.continue();
       const followUp: TaskAttentionFollowUp | null = mode === "empty" ? null : {
         taskId: task.id, taskRevisionId: mode === "old" ? taskRevisions(task)[0].revision.id : revisionIdOf(task),
-        version: 1, decision: "waiting", actionTaken: action(task.id), waitingOn: { kind: "leader", id: null },
+        version: 2, decision: "waiting", actionTaken: action(task.id), waitingOn: { kind: "leader", id: null },
         evidenceRef: "artifact:full-reference", nextCheckAt: check, actorId, reason: "核实后复查",
-        updatedAt: "2026-11-10T03:00:00.000Z", releaseHandoff: null, publication: null,
+        updatedAt: mode === "invalid" ? "not-a-time" : updated, releaseHandoff: null, publication: null,
       };
-      return route.fulfill({ json: { followUp, followUpHistory: followUp ? [followUp] : [],
+      return route.fulfill({ json: { followUp, followUpHistory: followUp ? [followUp, {
+        ...followUp, version: 1, updatedAt: "2026-11-10T01:00:00.000Z", actionTaken: "仍有六处间距待调整。",
+      }] : [],
         items: task === t3 ? attentionItems() : [], itemsNextCursor: null } });
     });
     async function open(path: string) {
@@ -82,11 +86,16 @@ test("a reader can see and open the current Task's follow-up, never a cached nei
     }), "the summary sits with the current responsibility, before the relay and outside both folds");
     assert.match(await header.innerText(), /等待方\s*统筹/);
     assert.match(await header.innerText(), /下次复查/);
-    assert.equal(await header.locator("time").getAttribute("datetime"), check);
-    assert.match(await header.locator("time").innerText(), /13:45/);
-    const preview = await header.locator("[data-follow-up-action]").innerText();
+    const next = header.locator("span").filter({ hasText: "下次复查" }).locator("time");
+    assert.equal(await next.getAttribute("datetime"), check);
+    assert.match(await next.innerText(), /13:45/);
+    const latest = header.locator("[data-follow-up-action]");
+    assert.equal(await latest.locator("time").getAttribute("datetime"), updated);
+    const preview = await latest.innerText();
+    assert.match(preview, /最新跟进.*11:00/);
     assert.match(preview, width === 1440 ? /已复核排版/ : /已复查选中项/);
-    assert.doesNotMatch(preview, /原文末尾/);
+    assert.match(preview, /还剩两处间距需要调整。.*…$/);
+    assert.doesNotMatch(preview, /六处间距|原文末尾/);
     assert.equal(await detail.locator("[data-task-more][open], [data-task-diagnostics][open]").count(), 0);
     assert.equal(await target.isVisible(), false);
     assert.ok(await header.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth));
@@ -99,7 +108,11 @@ test("a reader can see and open the current Task's follow-up, never a cached nei
     }, current.id);
     assert.equal(await detail.locator("[data-task-more][open] [data-task-diagnostics][open]").count(), 1);
     assert.ok(await target.evaluate(el => document.activeElement === el), "focus follows the reader into the active Task");
-    assert.ok((await source.innerText()).includes(action(current.id)), "the original action remains available in full");
+    assert.ok((await target.textContent()).includes(action(current.id)), "the original action remains available in full");
+    assert.equal(await target.locator("time[datetime='" + updated + "']").count(), 1);
+    const bodyTime = detail.locator("[data-task-body-revision] time");
+    assert.equal(await bodyTime.getAttribute("datetime"), taskDetail(current).revision.createdAt,
+      "the Task revision and the follow-up keep their own times");
     assert.equal(await source.getByText("填写跟进安排").count(), 0);
     if (width === 1440) assert.equal(await first.locator("[data-task-diagnostics][open]").count(), 0);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -112,11 +125,16 @@ test("a reader can see and open the current Task's follow-up, never a cached nei
     await reread.click();
     await detail.locator("[data-task-follow-up-error]").waitFor();
     assert.equal(await header.count(), 0);
+    assert.equal(await detail.locator("[data-task-body-revision]").count(), 0);
     mode = "old";
     await reread.click();
     await source.getByText(/已有的跟进属于任务的旧修订/).waitFor();
     assert.equal(await header.count(), 0);
     assert.equal(await detail.locator("[data-task-follow-up-error]").count(), 0);
+    mode = "invalid";
+    await reread.click();
+    await detail.locator("[data-task-follow-up-error]").waitFor();
+    assert.equal(await header.count(), 0, "an invalid recorded time must not be replaced with the appointment time");
     mode = "empty";
     await reread.click();
     await source.getByText("还没有跟进安排。").waitFor();

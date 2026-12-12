@@ -48,6 +48,7 @@ async function readAttention(projectId: string, taskId: string): Promise<Attenti
   if (!value || !Array.isArray(value.items) || !Array.isArray(value.followUpHistory) ||
     value.items.some(item => item.taskId !== taskId || !item.id || !item.taskRevisionId) ||
     follow != null && (follow.taskId !== taskId || !follow.taskRevisionId || typeof follow.actionTaken !== "string" ||
+      typeof follow.updatedAt !== "string" || !Number.isFinite(Date.parse(follow.updatedAt)) ||
       follow.waitingOn != null && (!followUpKinds.includes(follow.waitingOn.kind) || follow.waitingOn.id != null && typeof follow.waitingOn.id !== "string") ||
       follow.nextCheckAt != null && (typeof follow.nextCheckAt !== "string" || !Number.isFinite(Date.parse(follow.nextCheckAt)))))
     throw new Error("关注项响应与所选任务不符；请重新读取。");
@@ -122,6 +123,7 @@ export function TaskAttentionSection({ context, detail, leader, read }: {
       <h4 className="text-label font-semibold text-foreground">跟进安排</h4>
       {staleFollowUp && <Fine>已有的跟进属于任务的旧修订；核对当前任务后，按已有跟进的第 {value.followUp!.version} 版保存新的安排。</Fine>}
       {followUp ? <p className="text-label text-text-secondary [overflow-wrap:anywhere]">{decisionLabel[followUp.decision]} · {followUp.actionTaken}</p> : !staleFollowUp && <p className="text-label text-text-secondary">还没有跟进安排。</p>}
+      {followUp && <Fine>跟进更新于 <time dateTime={followUp.updatedAt}>{date(followUp.updatedAt)}</time></Fine>}
       <Fine>等待方 {followUp ? followUpParty(followUp.waitingOn) : "责任未知"} · 下一检查点 {followUp?.nextCheckAt ? date(followUp.nextCheckAt) : "未定"}</Fine>
       {followUp?.releaseHandoff && (detail.task.state === "todo" || detail.task.state === "in_progress") && !publicationCurrent && <Fine>具备发布条件，等待维护者 · {date(followUp.releaseHandoff.readyForPublicationAt)} · {actorText(followUp.releaseHandoff.recipient)}</Fine>}
       {followUp?.releaseHandoff && (detail.task.state === "todo" || detail.task.state === "in_progress") && !publicationCurrent && <ActorIdentifiers actors={[["发布维护者", followUp.releaseHandoff.recipient]]} />}

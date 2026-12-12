@@ -1,6 +1,6 @@
 import type { TaskAttentionFollowUp } from "@evoloop/contracts";
 import { currentNames } from "../../shared/actorNames";
-import { firstReportSentence } from "../../shared/readerText";
+import { todayText } from "../../shared/readerText";
 import { waitingKindLabel } from "../../shared/taskTiming";
 import { pageLink, pageMuted } from "../../shared/ui/pageBlocks";
 import { shortTime } from "./taskReadingPresentation";
@@ -16,15 +16,28 @@ export function followUpParty(waiting: TaskAttentionFollowUp["waitingOn"]): stri
   return name && name !== id ? `${label} · ${name}` : label;
 }
 
-/** Only the first sentence belongs here. The explicit link opens the complete record and its history. */
+const graphemes = new Intl.Segmenter("zh-CN", { granularity: "grapheme" });
+
+/** Progress may come after an introductory sentence or line. Clean the whole record before clipping IDs and links. */
+function actionExcerpt(action: string): string {
+  const text = todayText(action);
+  let length = 0;
+  for (const { index } of graphemes.segment(text)) {
+    if (++length > 120) return text.slice(0, index).trimEnd() + "…";
+  }
+  return text;
+}
+
 export function TaskFollowUpSummary({ followUp, href, onOpen, checking }: {
   followUp: TaskAttentionFollowUp; href: string; onOpen(): void; checking?: boolean;
 }) {
-  const sentence = firstReportSentence(followUp.actionTaken.trim().split(/\r?\n/u, 1)[0]);
-  const letters = Array.from(sentence);
-  const action = letters.length > 80 ? letters.slice(0, 80).join("") + "…" : sentence;
-  const next = followUp.nextCheckAt;
+  const { updatedAt, nextCheckAt: next } = followUp;
   return <section data-task-follow-up-summary="" aria-label="本次跟进" className="-mt-3 flex min-w-0 flex-col gap-1 text-label text-text-secondary [overflow-wrap:anywhere]">
+    <p className="m-0" data-follow-up-action="">
+      <span className="font-medium text-foreground">最新跟进</span>{" "}
+      <time className={pageMuted} dateTime={updatedAt}>{shortTime(updatedAt)}</time>
+      {" · "}{actionExcerpt(followUp.actionTaken) || "详见跟进安排"}
+    </p>
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
       <span><span className={pageMuted}>等待方</span> {followUpParty(followUp.waitingOn)}</span>
       <span><span className={pageMuted}>下次复查</span> {next ? <time dateTime={next}>{shortTime(next)}</time> : "未定"}</span>
@@ -35,6 +48,5 @@ export function TaskFollowUpSummary({ followUp, href, onOpen, checking }: {
       }}>查看跟进安排</a>
       {checking && <span role="status" className={pageMuted}>正在核对跟进安排…</span>}
     </div>
-    <p className="m-0" data-follow-up-action=""><span className={pageMuted}>最近动作</span> {action || "详见跟进安排"}</p>
   </section>;
 }

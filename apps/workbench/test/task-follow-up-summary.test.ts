@@ -32,7 +32,10 @@ test("a checked action with no wait or appointment does not derive either from i
   const html = render({ decision: "checked", waitingOn: null, nextCheckAt: null });
   assert.match(html, /未指定/);
   assert.match(html, /未定/);
-  assert.doesNotMatch(html, /<time|author|2026-11-10/);
+  assert.match(html, /最新跟进/);
+  assert.match(html, /<time [^>]*datetime="2026-11-10T03:00:00.000Z"/i);
+  assert.equal(html.match(/<time /g)?.length, 1);
+  assert.doesNotMatch(html, /author|2026-11-10T05:45/);
 });
 
 test("a predecessor is a task, not a member, and an unknown session never exposes its identifier", () => {
@@ -53,11 +56,23 @@ test("the recorded leader is named only when this project's directory resolves t
   assert.doesNotMatch(unknown, /absent-leader-id|项目负责人/);
 });
 
-test("the short action keeps only the first sentence, without splitting an astral code point at the limit", () => {
-  const sentence = render({ actionTaken: "已核对第一版。后续记录只留在原文。\n另一条说明。" });
-  assert.match(sentence, /已核对第一版/);
-  assert.doesNotMatch(sentence, /后续记录|另一条说明/);
-  const long = render({ actionTaken: "甲".repeat(79) + "🟦乙" });
-  assert.match(long, /🟦…/);
-  assert.doesNotMatch(long, /乙|�/);
+test("a dated follow-up shows progress after the opening line, using the reader's text rules throughout", t => {
+  installNameFixture(t);
+  const html = render({ actionTaken: "已做例行检查。\n**第二轮**仍有两处排版待改。由 dev-check 核对。" +
+    " [报告](https://example.test/record) task:" + followUp.taskId + " 9b832abd" });
+  assert.match(html, /已做例行检查。 第二轮仍有两处排版待改。由独立验收会话核对。 报告/);
+  assert.doesNotMatch(html, /example.test|dev-check|71000001|9b832abd|\*\*/);
+  assert.equal(html.match(/<time /g)?.length, 2);
+});
+
+test("a bounded action stops between graphemes and marks only a clipped preview", () => {
+  const exact = "甲".repeat(119) + "👩🏽‍💻";
+  assert.ok(render({ actionTaken: exact }).includes(exact));
+  assert.doesNotMatch(render({ actionTaken: exact }), /…/);
+  const long = render({ actionTaken: exact + "余下说明" });
+  assert.match(long, /👩🏽‍💻…/);
+  assert.doesNotMatch(long, /余下说明|�/);
+  const redacted = render({ actionTaken: "https://example.test/record" });
+  assert.match(redacted, /详见跟进安排/);
+  assert.doesNotMatch(redacted, /example.test/);
 });
