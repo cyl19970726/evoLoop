@@ -3,6 +3,7 @@
 import { ArrowUpRight, BookOpen, MessageSquare, Share2 } from "lucide-react";
 import { Button, EmptyState } from "@evoloop/ui";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
+import { useCollaborationSwitch } from "../../shared/collaborationSwitch";
 import { href } from "../../shared/ui/shared";
 import { LinkList, SettingsPage, SettingsSection } from "../../shared/ui/SettingsParts";
 import { checkedOrigin, operationsTitle, originLink, originText, receiptOrigin, type OperationItem } from "./operationsPresentation";
@@ -36,6 +37,8 @@ function ReceiptItem({ projectId, item }: { projectId: string; item: OperationIt
 
 /** `items`: the receipts saved for this project with their check cards, as app/App.tsx keeps them. */
 export function OperationsPage({ projectId, items }: { projectId: string; items: readonly OperationItem[] }) {
+  // 协作回执 is one of the other places only where the deployment has the external sync switched on.
+  const collaborationOn = useCollaborationSwitch(projectId, true).state === "on";
   return <SettingsPage title={operationsTitle} description="查看当前身份保存的操作回执，按原操作核对结果，再回到原操作所在的对象。" className="operations-page">
     {items.length ? <div className="flex flex-col gap-5">{items.map(item => <ReceiptItem key={item.receipt.operationId} projectId={projectId} item={item} />)}</div>
       : <EmptyState title="没有结果未知的操作" reason="这里只列当前身份在这个浏览器会话里保存的回执，不代表项目里没有结果未知的事；其他业务记录仍在各自的页面。"
@@ -43,7 +46,7 @@ export function OperationsPage({ projectId, items }: { projectId: string; items:
     <SettingsSection title="其他操作回执">
       <LinkList label="其他操作回执" items={[
         { href: href(projectId, "sessions"), title: "发给智能体的消息", detail: "送达、待人工转交和回复写在各智能体的对话里：打开智能体列表，选中发过消息的那一个核对。", icon: <MessageSquare /> },
-        { href: href(projectId, "collaboration"), title: "协作回执", detail: "任务同步到飞书的写入回执在设置菜单的“协作回执”，按原标识读回。", icon: <Share2 /> },
+        ...collaborationOn ? [{ href: href(projectId, "collaboration"), title: "协作回执", detail: "任务同步到飞书的写入回执在设置菜单的“协作回执”，按原标识读回。", icon: <Share2 /> }] : [],
         { href: href(projectId, "knowledge"), title: "知识发布与撤回", detail: "专用回执在知识空间，按原操作查回。", icon: <BookOpen /> },
       ]} />
     </SettingsSection>
