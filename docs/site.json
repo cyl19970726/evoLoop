@@ -102,13 +102,18 @@
       "group": "前端文档"
     },
     {
+      "path": "docs/frontend/design.md",
+      "title": "工作台是怎么设计出来的",
+      "group": "前端文档"
+    },
+    {
       "path": "docs/frontend/principles.md",
       "title": "设计原则",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/scenarios.md",
-      "title": "场景与交互",
+      "title": "交互规则",
       "group": "前端文档"
     },
     {
@@ -118,22 +123,22 @@
     },
     {
       "path": "docs/frontend/core-layout-design.md",
-      "title": "核心布局：今天、工作、团队（已定，实现了导航分区和里程碑平表）",
+      "title": "历史依据 · 核心布局：今天、工作、团队",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/visual-language-design.md",
-      "title": "视觉语言：深色仪表（已定，实现了取值与图形组件）",
+      "title": "历史依据 · 视觉语言：深色仪表",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/overview-top-design.md",
-      "title": "总览顶部重做设计（已被取代）",
+      "title": "历史依据 · 总览顶部重做设计",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/milestones-design.md",
-      "title": "阶段设计：里程碑改读本项目的阶段",
+      "title": "历史依据 · 里程碑改读本项目的阶段",
       "group": "前端文档"
     },
     {
