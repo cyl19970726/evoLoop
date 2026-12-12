@@ -11,7 +11,8 @@ import { navigate } from "../../shared/navigation";
 import { useVersion, versionAnchor, versionParts } from "../../features/settings/VersionSection";
 import { useProjectQuery } from "../../shared/query";
 import { runtimeClient } from "../../shared/runtimeClient";
-import { accountMenuNavigation } from "./spaces";
+import { useCollaborationSwitch } from "../../shared/collaborationSwitch";
+import { accountMenuNavigation, listedEntries } from "./spaces";
 
 export interface AccountMenuProps { route: Route; projectId: string; projectTitle: string; actor: string; permissions: readonly string[]; logout(): void; trigger: React.ReactElement }
 
@@ -95,6 +96,9 @@ function VersionItem({ projectId }: { projectId: string }) {
  * space), 线上版本, then 外观, 切换项目 and 退出. The page the reader is on is marked (`aria-current`), since no space entry is lit while it is open.
  */
 export function AccountMenu({ route, projectId, projectTitle, actor, permissions, logout, trigger }: AccountMenuProps) {
+  // 协作回执 takes a row only where the deployment has the external sync switched on, even while the reader is on its address.
+  const collaborationOn = useCollaborationSwitch(projectId, true).state === "on";
+  const listed: ReadonlySet<Section> = new Set<Section>(collaborationOn ? ["collaboration"] : []);
   const go = (section: Section) => navigate(href(projectId, section));
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
@@ -110,7 +114,7 @@ export function AccountMenu({ route, projectId, projectTitle, actor, permissions
           <span className="sr-only" data-menu-permissions="">{permissionText(permissions)}</span>
         </span>
       </DropdownMenuLabel>
-      {accountMenuNavigation.map(item => { const current = route.section === item.section || item.section === "settings" && route.section === "repository";
+      {listedEntries(accountMenuNavigation, listed, null).map(item => { const current = route.section === item.section || item.section === "settings" && route.section === "repository";
         const tile = accountMenuTiles[item.section];
         return <DropdownMenuItem key={item.section} aria-current={current ? "page" : undefined} className={cn("selected-mark", menuRow)} onSelect={() => go(item.section)}>
           {tile && menuTile(tile.icon, tile.tone)}<span className="shrink-0" data-menu-label="">{item.label}</span>

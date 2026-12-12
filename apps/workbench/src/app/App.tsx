@@ -36,6 +36,7 @@ import { shortAddress } from "../features/jump/jumpAddress";
 const named = lazyChunk;
 const ReferencePanel = named(() => import("../features/references/ReferencePanel"), "ReferencePanel");
 const CollaborationPanel = named(() => import("../features/collaboration/CollaborationPanel"), "CollaborationPanel");
+const CollaborationGate = named(() => import("../features/collaboration/CollaborationGate"), "CollaborationGate");
 const KnowledgePanel = named(() => import("../features/knowledge/KnowledgePanel"), "KnowledgePanel");
 const EvaluationPage = named(() => import("../features/evaluation/EvaluationPage"), "EvaluationPage");
 const TeamWorkspace = named(() => import("../features/team/TeamWorkspace"), "TeamWorkspace");
@@ -416,7 +417,7 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
       flowGlance={<Suspense fallback={null}><FlowGlance token={token} projectId={projectId} active={active} /></Suspense>} />;
     if (r.section === "settings") return <ProjectSettings context={context} refresh={refresh} reference={<ReferencePanel context={context} />} />;
     if (r.section === "connectors") return <ConnectorPage context={context} />;
-    if (r.section === "collaboration") return <CollaborationPanel context={context} refresh={refresh} />;
+    if (r.section === "collaboration") return <CollaborationGate projectId={projectId}><CollaborationPanel context={context} refresh={refresh} /></CollaborationGate>;
     const components = { reviews: <TeamWorkspace context={context} refresh={refresh} section="reviews" />, discussions: <TeamWorkspace context={context} refresh={refresh} section="discussions" />, runtime: r.session?.includes(":") ? <SessionWorkspace context={context} refresh={refresh} sessionKey={r.session} active={active} queue={queue => <ResidentQueuePanel context={context} titled={false} {...queue} />} /> : <TeamWorkspace context={context} refresh={refresh} section="runtime" sessionId={r.session} />, roles: <TeamWorkspace context={context} refresh={refresh} section="roles" />, collaboration: <CollaborationPanel context={context} refresh={refresh} /> };
     if (r.section === "runtime" || r.section === "discussions" || r.section === "reviews" || r.section === "roles") return components[r.section];
     return <div data-ui="" className="mx-auto flex w-full max-w-[980px] flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7">

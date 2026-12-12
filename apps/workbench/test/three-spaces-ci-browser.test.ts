@@ -1,6 +1,7 @@
 // Built-app regression (DEC-057, step 2 of docs/frontend/core-layout-design.md; replaces the navigation cleanup test of task 34f2a392): the outer rail has
 // three spaces, 今天, 工作, 团队, with the icons of the design canvas and the count of what waits for me on 今天 on every page; each space lists its own
-// sections and nothing is folded (运转 is gone); 运行与接入 and 协作回执 open from the account menu with no space selected; every old
+// sections and nothing is folded (运转 is gone); 运行与接入 opens from the account menu with no space selected (协作回执 too, where the deployment has it:
+// collaboration-switch-ci-browser.test.ts); every old
 // address opens its page or its new place. Over the screenshot fixture at 1440×900 and 390×844.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_NAV_SCREENSHOT_DIR keeps screenshots; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
@@ -119,13 +120,14 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       await closeDrawer(page, width);
       assert.deepEqual(await spaceNames(page), ["today:今天", "work:工作", "team:团队*"]);
 
-      // 4. The account menu: 项目设置, 运行与接入, 微信连接, 协作回执, then 线上版本 (step 5); neither 仓库规范 nor 结果未知的操作.
+      // 4. The account menu: 项目设置, 运行与接入, 微信连接, then 线上版本 (step 5); neither 仓库规范 nor 结果未知的操作. The fixture's service has the external
+      // sync off, so 协作回执 is not listed (collaboration-switch-ci-browser.test.ts covers both sides).
       await page.getByRole("button", { name: width < 760 ? "我的：账号与设置" : "设置与账号" }).click();
       const menu = page.getByRole("menu");
       await menu.getByRole("menuitem", { name: "项目设置" }).waitFor();
       // Each entry is its name after a coloured tile; some end with a reading (项目设置: 含仓库规范, 运行与接入: the runtime's state), so the name is read from its own span.
-      assert.deepEqual(await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => (item.querySelector("[data-menu-label]") ?? item).textContent?.trim()).slice(0, 4)), ["项目设置", "运行与接入", "微信连接", "协作回执"], `${width}: the account menu's pages`);
-      assert.equal(await menu.getByRole("menuitem", { name: /^(仓库规范|结果未知的操作)/ }).count(), 0);
+      assert.deepEqual(await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => (item.querySelector("[data-menu-label]") ?? item).textContent?.trim()).slice(0, 4)), ["项目设置", "运行与接入", "微信连接", "线上版本"], `${width}: the account menu's pages`);
+      assert.equal(await menu.getByRole("menuitem", { name: /^(仓库规范|结果未知的操作|协作回执)/ }).count(), 0);
       await menu.locator("[data-menu-version]").getByText(/构建/).waitFor(); // read when the menu opens
       assert.match(await menu.locator("[data-menu-version]").textContent() ?? "", /^线上版本\s*00000000 · 构建 /, `${width}: 线上版本 is in the menu, with the commit and build time on the entry`);
       assert.equal(await menu.locator("[aria-current=page]").count(), 0, `${width}: no menu page is marked while the reader is on a page of a space`);
