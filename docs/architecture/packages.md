@@ -1,165 +1,141 @@
 # 包架构：实现边界与运行装配
 
-推荐包架构 v0.6 · 2026-11-09 补记 · **当前源码有 14 个 npm 工作区（11 个 `packages`、3 个 `apps`），包分层已落地；整体首版仍未验收。** PostgreSQL 主数据方向已由用户选定；独立协议调查见 PR #2。技术选择的依据见[技术选型](technology-selection.md)；本页规定包如何协作。[领域合同](contracts.md)定义状态与失败语义，[核心场景](../product/core-scenarios.md)定义产品行为，[架构总览](overview.md)定义权威归属，[Codex 接入](codex-integration.md)说明运行时映射。
+这一页回答要加代码的人先要知道的事：仓库里有哪些工作区，每个负责什么、不负责什么；哪些工作区会成为进程，每个进程持有哪份数据；源码之间允许怎样依赖。读完应该能判断一段新逻辑该放进哪个包，以及它能导入谁、不能导入谁。
 
-本页把[总览](overview.md)的逻辑责任映射到拟议实现。先看核心模块承担什么、它们怎样装配到运行单位，再查源码依赖和完整包表。包是代码边界，进程是部署单位，Role/Session 是职责与承载关系，三者不逐一对应。
+依据是根 `package.json` 的工作区声明、各工作区的 `package.json` 和 `src/` 目录；本页和代码不一致时以代码为准。系统由什么组成、责任怎样划分见[架构总览](overview.md)，状态与失败语义见[领域合同](contracts.md)，表和迁移见[存储设计](storage.md)，部署在哪台主机见[部署与迁移](deployment.md)，为什么选这些技术见[技术选型](technology-selection.md)。
 
-TypeScript/Node 核心、共同协调 API、PostgreSQL 主数据、八个边界适配与连接包和一个界面设计包已有代码；它们的运行证据各不相同。Git 固定来源、本机 Blob 与 Codex App Server 已有受限实跑；Claude Agent SDK 运行时与微信消息 Connector 已合入，实际配置与使用见[当前基线](../roadmap.md#当前基线)。默认由人通过工作台观察、与现有 Agent 会话沟通；Agent 带固定依据经业务 skill+CLI 完成大多数常规写入；人再在工作台核对结果。工作台与 CLI 共用 API/core，人工直接操作可按需存在，不是每次 Agent 写入的前置审批。skill 是过程约定，不是 npm 包，也不是前端开发技能；CLI 已提供具名命令与未知结果恢复，具体用法和未验边界见[业务技能与 CLI](../development/agent-cli.md)。CLI 已覆盖共同命令 schema，但具名专项请求以帮助清单为准。未知写入须保留原操作；只有可核验的服务端回执才能确认，部分请求仍需人工对账。各包落地不等于跨系统首版或真人使用通过；其余技术范围见[技术选型](technology-selection.md)。
+包是代码边界，进程是部署单位，Role 与 Session 是职责与承载关系，三者不逐一对应。下图是代码包怎样装配成进程、每个进程持有哪份数据。
 
-## 三部分映射到一个 `core`
+[![代码包装配成进程：工作台在浏览器里运行，CLI 每条命令一个进程，两者都向协调服务发查询与命令；协调服务一个进程里装配 core 和边界包，经 adapter-postgres 读写项目 PostgreSQL，经 adapter-local-blobs 读写 Blob 目录，按固定 commit 只读项目 Git，启动并驱动运行时进程，调用消息平台网关；Hub 是另一个进程，有自己的 PostgreSQL，协调服务主动连上 Hub 接收转发的请求](../assets/packages-processes.png)](../assets/packages-processes.html)
 
-| 产品部分 | 目标 `core` 模块（非当前目录清单） | 主要责任 |
-| --- | --- | --- |
-| ① 认知循环 | `cognition/`、`reviews/` | 装配目标、来源和反例，形成有依据的回看任务；记录责任 session 的选择及下一动作，检查是否被后续工作实际采用。 |
-| ② 动态多 session | `roles/`、`sessions/` | 逻辑 Role 与承载 Session 分离，职责试行、交接、回看与撤回；新聊天窗口不自动生新 Role。 |
-| ③ Task 与状态机 | `tasks/`、`documents/`、`relations/`、`connectors/`、`coordination/`、`scheduling/` | Task 与原生 Document 的提议/审核/交付，跨对象关系、派发与 `unknown` 恢复、到期实例和周期对账；主状态在 PostgreSQL。 |
+[打开交互图](../assets/packages-processes.html) · [Archify 图源](../assets/packages-processes.architecture.json)
 
-三部分是**产品能力**，不是三个进程或三个固定 Role。项目和架构 session 是责任承载者，软件模块只是使其工作可追溯。模块间经包内清晰接口协作；只有实际独立发布、团队边界或依赖冲突出现后再考虑拆 `core`。
+## 1. 有哪些工作区
 
-## 完整模块索引
+根 `package.json` 声明 `packages/*` 和 `apps/*` 两组工作区，实有 **15 个**：`packages/` 下 11 个，`apps/` 下 4 个。项目本地的业务 skill（`.agents/skills/`）是工作约定，不是 npm 包；`scripts/` 下的文档、发布和运维脚本也不是工作区。
 
-[打开可折叠的完整模块索引](../assets/evoloop-system.html#view=modules)，按责任查 12 个目标包、`core` 子模块、端口与外部权威。可逐层展开、搜索，再切换运行协作、源码依赖与权威归属；折叠后的汇总连线仍可追到原端点和固定来源。索引表示**目标职责与关系**，尚未补入后来新增的 Claude 运行时、微信 Connector 与界面设计包；当前有 14 个工作区（见[下文](#当前工作区与目标责任)），`packages/agent-tools` 是可选 MCP 目标、尚未建立，也无需为凑齐目标图而造空包；图中的 `core` 子模块不是当前目录结构。下面的运行装配图和源码依赖图分别解释两种不同的边。
-
-## 进程与权威边界
-
-这里分两幅目标装配图：先看**受控写入如何到 PG 主数据**，再看**同一进程怎样接入运行时和外部正文**。箭头表示运行调用或回读，和后文源码依赖箭头的含义不同。两幅图中的协调服务是**同一个单活进程**。当前 PG/API、运行时、Git、Blob 路径已有不同范围的本机证据。图细化目标边界，不能代替[总览的责任结构图](overview.md#2-系统由什么组成)或后文的现状表。
-
-### 主数据
-
-```mermaid
-%%{init: {"flowchart":{"wrappingWidth":180,"nodeSpacing":24,"rankSpacing":34}}}%%
-flowchart TB
-  H["人类工作台<br/>观察、阅读与反馈"]:::entry -->|查询／按需人工操作| A
-  E["Agent 业务 skill → CLI<br/>固定依据、执行与回读"]:::entry -->|受控命令／查询| A
-  subgraph coordinator["拟议单活协调进程"]
-    A["共同 API<br/>输入与身份核验"]:::core --> C["core 用例<br/>权限、状态与基线"]:::core
-    C --> L["PG 适配器"]:::adapter
-  end
-  L --> DB["PostgreSQL 主数据<br/>任务、过程文档、关系<br/>运行与同步记录"]:::authority
-  classDef entry fill:#FFF1D6,stroke:#A86412,color:#402700
-  classDef core fill:#EFE7FA,stroke:#8056A8,color:#40275D
-  classDef adapter fill:#E5F0FF,stroke:#4270A8,color:#172F4B
-  classDef authority fill:#E2F4F2,stroke:#297A73,color:#154B47
-```
-
-业务 skill 是项目内工作约定，不是图中的第三个服务；CLI 是其使用的客户端。可选 MCP 仍未实现，后续若接入也经共同 API。黄＝人/工具入口；紫＝协调进程内规则；蓝＝边界包；青＝本体持久化。PostgreSQL 适配器按同库事务保存对象、操作与出站意图。
-
-### 执行与外部正文
-
-```mermaid
-%%{init: {"flowchart":{"wrappingWidth":180,"nodeSpacing":24,"rankSpacing":34}}}%%
-flowchart TB
-  C["同一协调进程<br/>经 core 与端口装配"]:::core
-  C --> R["App Server 适配器"]:::adapter
-  C --> CL["Claude Agent SDK 适配器"]:::adapter
-  C --> X["微信 Connector"]:::adapter
-  C --> G["Git 文档适配器"]:::adapter
-  R <-->|stdio 请求与运行事件| AS["自管 Codex App Server<br/>Thread／Turn"]:::runtime
-  CL <-->|每 Turn 一个进程| CC["Claude Code<br/>session／Turn"]:::runtime
-  X <-->|本机网关调用| WX["消息平台网关<br/>收件、发件与回执"]:::runtime
-  G -->|固定 commit 只读| GR["受管项目 Git<br/>正式文档正文"]:::authority
-  classDef core fill:#EFE7FA,stroke:#8056A8,color:#40275D
-  classDef adapter fill:#E5F0FF,stroke:#4270A8,color:#172F4B
-  classDef authority fill:#E2F4F2,stroke:#297A73,color:#154B47
-  classDef runtime fill:#E7F2E9,stroke:#3C7654,color:#183C28
-```
-
-紫＝同一协调进程；蓝＝其中的边界适配包；绿＝独立执行的运行时或网关进程；青＝外部正文权威。一个协调进程可同时驱动 Codex 与 Claude 两种运行时，每个 Session 由创建它的运行时驱动，见[Session 运行时](session-runtime.md)；消息 Connector 的路由与恢复见[消息 Connector](message-connectors.md)。Git 正式正文不迁入 PG；PG 只记录固定引用和跨对象关系。完整包名与依赖范围在后文表中查阅。
-
-**统一写路径。** 人在工作台观察进展、变化和依据，与现有 Agent 会话沟通目标或取舍；Agent 经业务 skill+CLI 承担大多数常规写入，必要时可用同类 MCP 工具，人工直接写入按需保留。它们经同一 API 提交操作 ID、行为者/Session、对象 ID、读入基线与证据 → 协调 API 校验输入与身份 → `core` 读取 PG 当前版本并检查授权、接受/文档审核状态与冲突 → PG 同一事务提交 Task/Document/Relation 变更及出站 outbox → 人再从共同查询核对后果。业务 skill 不提供旁路写入、另一个状态机或额外授权；CLI 负责机器调用和未知回执恢复，不要求 Agent 模拟人在 GUI 点击。Task、文档审核、运行、实际效果状态分别维护。
-
-首期认知执行由已登记的 Codex App Server Session 承载。外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）；代码仍在仓库（`packages/adapter-wiki-openviking`），文档暂不描述。
-
-调度采用确定性状态表：从 PostgreSQL 当前 `ScheduleStore` 计算到期 UTC 实例，以稳定触发键记意图，按错过/重叠策略创建或关联独立 Task；重启先对账 `unknown`、outbox 和水位，周期对账补外部事件遗漏。PG 事务可原子提交本库 Task 与 outbox，不能把 App Server 等外部副作用变成跨系统原子操作。定时器响起本身不接受新需求，也不证明任务完成。首期保持一个活动协调者，不额外引入 Redis 或 Temporal；工作台是该协调服务的客户端；多协调者仍需独立验证资格和副作用恢复。
-
-受管日程接续复用 `ScheduleStore` 与现有 Loop：日程新修订可选固定 Loop/Stage，物化时保存同一业务 Task 的 Stage；PG 来源查询与 core 共同核验 occurrence、原操作和固定修订，再交认知选择现有 child 派发。旧无目标日程维持只产 todo；不向所有同范围 Loop 广播，也不新增调度服务。暂停、未知和旧排队边界见[日程合同](contracts.md#可选的受管目标)。
-
-前端组件与 Query/Command 读写分工见[前端架构](../frontend/architecture.md)。目标中的 `core/queries` 将装配有限上下文与页面读取模型；目前这个目录尚未建立，现有读取由协调 API 授权后装配来源端口。数据库内部约束见[存储设计](storage.md)。
-
-工作文档结论整理到正式文档的 `DocumentIncorporation` 归 `core/documents`，跨对象来源关系归 `core/relations`，页面进度由 `core/queries` 组合；不为此新增独立服务。PostgreSQL 只记过程文档来源、仓库目标基线、差异/PR 和核实的合入结果；目标是独立 Git 来源而非 Document 行，`adapter-git-documents` 继续只读。正式正文写入及审阅交给获授权的仓库任务，构建与部署独立记录。详见[整理流程](project-data.md#5-工作文档怎样沉淀为仓库正式文档)。
-
-## 源码依赖
-
-箭头 `A --> B` 仅表示 **A 可在源码中依赖 B**；不表示运行请求、数据复制或权威转移。`contracts` 持有跨包语义和端口；平台生成类型、鉴权和协议细节留在适配器。应用负责装配端口实现，`core` 不导入适配器。
-
-```mermaid
-%%{init: {"flowchart":{"wrappingWidth":320,"nodeSpacing":30,"rankSpacing":42}}}%%
-flowchart TB
-  D["应用装配<br/>apps/coordinator"]:::app
-  C["调用入口<br/>apps/workbench · apps/cli<br/>可选 packages/agent-tools"]:::app
-  U["界面设计包<br/>packages/ui"]:::app
-  K["业务规则<br/>packages/core"]:::core
-  A["边界包 · 随切片建立<br/>connector-feishu · adapter-postgres<br/>adapter-wiki-openviking<br/>adapter-codex-app-server<br/>adapter-claude-agent-sdk<br/>adapter-git-documents · adapter-local-blobs"]:::adapter
-  WX["connector-wechat<br/>网关调用与输入校验"]:::adapter
-  P["共同合同与端口<br/>packages/contracts<br/>Zod schema · JSON Schema"]:::port
-  D --> K
-  D --> A
-  D --> WX
-  D --> P
-  C --> P
-  C -->|仅 workbench| U
-  K --> P
-  A --> P
-  A -.->|仅 adapter-postgres| K
-  classDef app fill:#FFF1D6,stroke:#A86412,color:#402700
-  classDef core fill:#EFE7FA,stroke:#8056A8,color:#40275D
-  classDef port fill:#E2F4F2,stroke:#297A73,color:#154B47
-  classDef adapter fill:#E5F0FF,stroke:#4270A8,color:#172F4B
-```
-
-图例：黄＝装配/调用入口与界面设计包；紫＝核心规则；青＝中立合同与端口；蓝＝边界适配器/连接器。边界包合框展示共同依赖，每包独立实现自己的端口；`adapter-postgres` 另依赖 `core`（虚线），`connector-wechat` 只依赖 Zod、不依赖 `contracts`，由协调应用把它接到消息合同上；`packages/ui` 不依赖 `contracts`，也不发请求。`cli` 只依赖协调 API 的公开合同，不导入 `apps/coordinator`；图中的 Agent 工具包仍是目标。平台包由应用装配；端口的完整领域字段只在[合同](contracts.md)维护。
-
-## 当前工作区与目标责任
-
-根 `package.json` 采用 `packages/*`、`apps/*` 工作区；各目录的 `package.json` 实有 **15 个**：11 个 `packages`（`contracts`、`core`、`ui`、`adapter-postgres`、`adapter-codex-app-server`、`adapter-claude-agent-sdk`、`adapter-git-documents`、`adapter-local-blobs`、`adapter-wiki-openviking`、`connector-feishu`、`connector-wechat`）和 4 个 `apps`（`coordinator`、`workbench`、`cli`、`hub`）。第一张表是[完整模块索引](#完整模块索引)对应的 12 个目标责任，含其中 11 个已建工作区和可选目标 `packages/agent-tools`（MCP 扩展，尚未建立）；后来新增的 4 个工作区见[第二张表](#后来新增的四个工作区)，模块索引尚未补入它们。项目本地业务 skill 不属于 npm 工作区。已建包不表示整行目标均已完成。
-
-实际 package 依赖：`core`→`contracts`；七个边界包→`contracts`，其中 `adapter-postgres` 另依赖 `core`；`connector-wechat` 只依赖 Zod；`ui` 只依赖界面组件库；`cli`→`contracts`，`workbench`→`contracts`、`ui`，`hub` 只依赖 Fastify 与 `pg`；coordinator 装配 core、contracts 与全部边界包。平台依赖留在适配器：PG 的 `pg`/迁移工具、Claude 的 Agent SDK、coordinator 的 Fastify、浏览器的 React；core 不导入平台包。
-
-当前 `packages/core/src/` 的实际边界是根 `index.ts`/`workflow.ts`/`discussions.ts` 与 Task 关注、定时、协作、输入等单文件用例，以及 `documents/`、`roles/`、`runtime/`、`scheduling/`、`delivery/`、`references/`、`evaluation/`、`orchestration/`、`queues/`、`session-*`、`native-*` 与 `allocation-relations/` 目录。`queries/`、`cognition/` 等仍是目标责任名称，不能把目标图读成这些目录已实现。运行装配分布在 coordinator 的 `runtime/`（含双运行时路由）、`scheduling/`、`session-messages/`、`direct-input/`、`leader-results/`、`acceptance-relay/`、`task-attention/`、`message-connectors/`、`knowledge/`、`documents/` 与 `references/` 等路由/泵。
-
-| 工作区／包 | 对外接口与责任 | 可依赖 | 禁止承担 |
+| 工作区 | 负责什么 | 不负责什么 | 主要依赖 |
 | --- | --- | --- | --- |
-| `packages/contracts` | 当前 Zod 命令 schema、中立对象/结果类型与 `UnitOfWork`、`ScheduleStore`、`RoleReader/Transaction`、`RuntimePort`、`CollaborationConnector`、`DocumentSource`、`BlobStore` 等端口；更多独立存储端口与 JSON Schema 仍属目标范围 | Zod | Codex 生成类型、数据库 schema 或运行时业务判断（例外见表下） |
-| `packages/core` | 当前 `WorkflowService` 和上述实际目录处理任务/文档、职责、执行预留、调度、投影入站审核与来源引用；认知编纂、ContextQuery 等仍是目标用例 | `contracts`；纯业务规则 | 平台 SDK、HTTP/PostgreSQL 的直接调用、把模型回答视作已批准决定 |
-| `packages/connector-feishu` | `CollaborationConnector` 的一个实现，默认不启用 | `contracts`、HTTP | 持有 Task/Schedule 主数据、绕过 core 写库 |
-| `packages/adapter-wiki-openviking` | 代码仍在仓库，文档暂不描述（DEC-065） | — | — |
-| `packages/adapter-codex-app-server` | `RuntimePort` 实现；所有 Session 共用一个自管 stdio 子进程，负责握手、Thread/Turn 请求与事件、断线回读、协议版本与 schema 指纹锁定，以及按版本开启的可选能力（[协议特性表](codex-integration.md#协议版本与可选能力)） | `contracts`、局部协议类型 | 任务验收、调度权威、推断 Desktop 聊天已受控 |
-| `packages/adapter-postgres` | 实现 `UnitOfWork`、日程存储和投影/引用读取；保存 Task、过程文档修订、负责人讨论、职责历史、运行、触发、外部绑定、journal/outbox 与水位；包内维护全部 SQL 迁移（见[迁移文件](storage.md#10-迁移文件)） | `contracts`、`core`、`pg`（node-postgres）、迁移工具 | 复制 Git 正式文档正文 |
-| `packages/adapter-git-documents` | `DocumentSource` 实现：按项目登记仓库、白名单路径和固定 commit 读取原文/hash，报告不可达；引用登记与审核由协调 API/PG 承担 | `contracts`、受控 Git 子进程 | 自动采纳 PR、读取未授权目录、把 HTML 当第二份正式正文、擅自修改源仓库 |
-| `packages/adapter-local-blobs` | 首个本机切片的 `BlobStore`：受控目录、临时写入/hash核验、发布及孤儿对账；后续远程存储另做适配 | `contracts`、受限文件 I/O | 绕过权限暴露路径、假定文件与PG同事务 |
-| `apps/workbench` | 已有任务/过程文档/职责/运行/日程/协作与复核页面，按权限调用共同 API；更完整的导航和独立消费仍待验 | 浏览器安全的 `contracts` 出口、`ui`、React、Vite；路由与查询按 DEC-036 由 [issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 迁移 | 导入 core/平台 SDK、持有服务凭据、直接写库、嵌入或假定控制 Desktop 会话 |
-| `packages/agent-tools`（未建） | 可选目标：若确需 MCP，提供窄工具调用协调 API；不为与工作台平行而强制建包 | `contracts`、API 客户端、MCP SDK | 常驻自动协调进程、直接写适配器、假定独立 daemon 能调用当前桌面宿主工具或自动唤醒/监听 Desktop |
-| `apps/coordinator` | 单活进程；同源工作台静态资源、Fastify Query/Command API、身份/凭据与数据库连接装配、入站 command、到期计算循环、outbox 与周期对账、健康状态；按运行配置同时驱动一种或两种运行时，并运行 Leader 通知、普通消息与消息 Connector 的泵，以及即时输入、验收接力等入口 | `core`、`contracts`、所需边界包 | 绕过 `core` 的快速写入路径 |
-| `apps/cli` | Agent 的机器操作入口：按权限读固定依据、查询命令 schema、提交已支持请求与恢复未知回执，经同一 API 调用用例；已实现具名读写与恢复，以[实际帮助](../development/agent-cli.md)核可用范围 | `contracts`、API 客户端 | 再启动一个写入协调者、独立实现业务状态机，或让技能绕过服务端授权和版本规则 |
+| `packages/contracts` | 跨包共用的语义：Zod 命令 schema、中立的对象与结果类型、端口接口（`UnitOfWork`、`ScheduleStore`、`RoleReader`/`RoleTransaction`、`RuntimePort`、`CollaborationConnector`、`DocumentSource`、`BlobStore`，以及各领域的 `*Reader`/`*Transaction`）；按子路径导出（`./ports`、`./runtime`、`./scheduling` 等），浏览器和服务端都能导入 | Codex 生成类型、数据库 schema、运行时业务判断（唯一例外见表下） | `zod` |
+| `packages/core` | 业务规则：`WorkflowService` 与各领域用例，处理任务与过程文档、职责、执行预留、调度、Session 队伍与消息、投影入站审核、来源引用；目录见[第 4 节](#core-里的目录)。经 contracts 的端口读写，不知道端口背后是什么 | 平台 SDK；直接调用 HTTP 或 PostgreSQL；把模型的回答当作已批准的决定 | `contracts`、`zod` |
+| `packages/ui` | 工作台设计体系：设计 token 的唯一来源、Tailwind 主题、Logo、字体与共享组件（DEC-036、DEC-037）；组件只显示调用方传来的文字，不认识业务对象 | 依赖 `contracts`；发请求；持有业务状态 | Radix 组件、`lucide-react`、`class-variance-authority` 等；React 为同伴依赖 |
+| `packages/adapter-postgres` | `UnitOfWork`、日程存储与各领域读写的 PostgreSQL 实现；保存 Task、过程文档修订、负责人讨论、职责历史、运行、触发、外部绑定、操作 journal、outbox 与水位，一次命令的变更与出站意图在同一个事务里提交；包内维护全部迁移（见[迁移文件](storage.md#10-迁移文件)） | 复制 Git 正式文档正文 | `contracts`、`core`、`pg`、`node-pg-migrate` |
+| `packages/adapter-codex-app-server` | `RuntimePort` 的 Codex 实现：所有 Session 共用一个自管的 App Server stdio 子进程，负责握手、Thread/Turn 请求与事件、断线回读、协议版本与 schema 指纹锁定，以及按版本开启的可选能力（[协议特性表](codex-integration.md#协议版本与可选能力)） | 任务验收；调度权威；推断 Codex Desktop 里已有的聊天受 evoLoop 控制 | `contracts`；协议类型留在包内 |
+| `packages/adapter-claude-agent-sdk` | `RuntimePort` 的 Claude 实现：每个 Turn 启动一个 Claude Code 进程；适配器自管 Turn 账本、专用配置目录、子进程环境白名单、禁用工具与 Role skill 插件。和 Codex 的差别见[能力对照](session-runtime.md#7-codex-与-claude-能力对照) | 读取使用者个人的 Claude 设置、记忆或账号连接器；跨 Session 的原生消息；任务验收 | `contracts`、`@anthropic-ai/claude-agent-sdk` |
+| `packages/adapter-git-documents` | `DocumentSource` 实现：按项目登记的仓库、白名单路径和固定 commit 读取原文与 hash，报告不可达；引用的登记与审核由协调服务和 PostgreSQL 承担 | 自动采纳 PR；读取未授权的目录；把 HTML 当作第二份正式正文；修改源仓库 | `contracts`；受控的 Git 子进程 |
+| `packages/adapter-local-blobs` | `BlobStore` 的本机目录实现：受控目录、临时写入与 hash 核验、发布、孤儿对账（见[原件文件](storage.md#8-原件文件)） | 绕过权限暴露文件路径；假定文件写入和 PostgreSQL 在同一个事务里 | `contracts`；受限的文件 I/O |
+| `packages/connector-wechat` | 消息平台网关的命令封装：只允许固定的一组网关命令，逐项校验会话 ID、投递 ID、文本长度和请求 ID 后调用本机网关；路由合同由协调服务按[消息 Connector](message-connectors.md)执行 | 决定路由或授权；持有平台凭据；直接写库 | 只有 `zod`，不依赖 `contracts` |
+| `packages/connector-feishu` | `CollaborationConnector` 的一个实现，配置打开才启用（DEC-066） | 持有 Task 或日程主数据；绕过 core 写库 | `contracts` |
+| `packages/adapter-wiki-openviking` | 外置知识后端的适配包，配置了知识后端才启用；功能不在文档里描述（DEC-065） | — | `contracts` |
+| `apps/coordinator` | 协调服务进程：Fastify 查询与命令 API，同源提供工作台静态资源；装配身份、凭据、数据库连接与全部边界包；入站命令、到期计算、outbox 与周期对账、健康状态；按运行配置同时驱动一种或两种运行时；运行 Leader 通知、普通消息和消息 Connector 的泵，以及即时输入、验收接力等入口；向 Hub 发起机器长连接并接收转发；`npm run db:migrate` 的入口 | 绕过 core 的快速写入路径 | `core`、`contracts`、全部 8 个边界包、`fastify`、`@fastify/static`、`pg` |
+| `apps/workbench` | 工作台前端：任务、过程文档、职责、运行、日程、协作与复核等页面，按权限调用共同 API；构建产物由协调服务或 Hub 提供（见[前端架构](../frontend/architecture.md)） | 导入 core 或平台 SDK；持有服务凭据；直接写库；嵌入或假定控制桌面客户端里的会话 | `contracts`（浏览器安全的子路径）、`ui`、React、TanStack Router 与 Query、Tailwind、Vite |
+| `apps/cli` | Agent 的机器操作入口：按权限读固定依据，查询命令 schema（由 Zod 生成 JSON Schema），提交请求、恢复结果未知的写入，经同一 API 调用用例；`machine join`/`status`/`leave` 让一台机器加入 Hub。可用范围以[实际帮助](../development/agent-cli.md)为准 | 另起一个写入的协调者；自己实现业务状态机；让 skill 绕过服务端的授权和版本规则 | `contracts`；不导入 `apps/coordinator` |
+| `apps/hub` | Hub 进程：独立的 PostgreSQL 数据库与迁移目录；人类账号、邀请、登录会话、个人令牌哈希、服务身份、项目元数据、成员权限与审计；机器加入、长连接、按项目转发与 Hub 签名身份（见 [Hub 第 6 节](hub.md#6-一台机器怎样加入并经-hub-转发请求)）；可托管工作台的构建产物 | 保存 Task、Document 正文或 Session 的原生记录；和协调服务共用数据库；因为是 Hub 管理员就自动获得项目权限 | `fastify`、`pg`；不依赖任何工作区包 |
 
-`contracts` 不做运行时业务判断，只有一种例外：服务端和浏览器必须得出同一结果、又不依赖任何平台的纯计算，放在合同里由两边共用，免得各写一份后结论不一致。这类函数只读入参，不读时钟、存储或网络；新加的要在 `packages/contracts/test/` 里配单测。现有的有：`role-skills.ts` 的 `decideSkill`（技能是否被选中及理由）、`task-attention.ts` 的 `taskAttentionSource`（任务关注的来源），以及 `scheduling.ts` 的每日规则推算（`scheduleZoneFormat`、`scheduleWallClock`、`dailyRuleInstant`，`core` 的到期计算和工作台的“下次时间”预览共用）。新增这类函数前，先确认它确实需要两边一致，否则仍放在 `core`。
+**contracts 里唯一允许的计算。** 服务端和浏览器必须得出同一个结果、又不依赖任何平台的纯计算，放在 contracts 里由两边共用，免得各写一份后结论不一致。这类函数只读入参，不读时钟、存储或网络，新加的要在 `packages/contracts/test/` 里配单测。现有的是：`role-skills.ts` 的 `decideSkill`（技能是否被选中及理由）、`task-attention.ts` 的 `taskAttentionSource`（任务关注的来源），以及 `scheduling.ts` 的每日规则推算 `scheduleZoneFormat`、`scheduleWallClock`、`dailyRuleInstant`（core 的到期计算和工作台的“下次时间”预览共用）。新增前先确认它确实需要两边一致，否则放在 core。
 
-### 后来新增的四个工作区
+**平台依赖留在边界上。** `pg` 和迁移工具在 `adapter-postgres`，Claude Agent SDK 在它的适配包，Fastify 在两个服务进程，React 在浏览器一侧；core 不导入任何平台包。
 
-下面四个工作区在模块索引之后加入，按同样的列说明责任与边界。
+## 2. 进程与权威边界
 
-| 责任 | 工作区 | 对外接口与责任 | 可依赖 | 禁止承担 |
-| --- | --- | --- | --- | --- |
-| 第二种会话运行时 | `packages/adapter-claude-agent-sdk` | `RuntimePort` 实现（PR #224）；每个 Turn 启动一个 Claude Code 进程，适配器自管 Turn 账本、专用配置目录、子进程环境白名单、禁用工具与 Role skill 插件；能力差别见[Session 运行时](session-runtime.md#7-codex-与-claude-能力对照) | `contracts`、Claude Agent SDK | 读取用户个人的 Claude 设置、记忆或账号连接器；跨 Session 原生消息；任务验收 |
-| 外部消息平台网关 | `packages/connector-wechat` | 消息平台网关的命令封装：只允许固定的一组网关命令，逐项校验会话 ID、投递 ID、文本长度与请求 ID 后调用本机网关（PR #221） | Zod、受控子进程 | 自行决定路由或授权、持有平台凭据、直接写库；路由合同由协调层按[消息 Connector](message-connectors.md)执行 |
-| 工作台设计体系 | `packages/ui` | 工作台设计体系：设计 token 单一来源、Tailwind 主题、Logo 与共享组件（DEC-036、DEC-037）；组件只接收调用方给的文字，不认识业务对象 | 界面组件库 | 依赖 `contracts`、发请求或持有业务状态 |
-| Hub 账号与成员 | `apps/hub` | 独立进程、独立 PostgreSQL 数据库与迁移目录；人类账号、邀请、登录会话、个人令牌哈希、服务身份、项目元数据、成员权限与审计；机器加入、长连接、按项目转发与 Hub 签名身份见 [Hub 第 6 节](hub.md#6-一台机器怎样加入并经-hub-转发请求) | Fastify、`pg` | 保存 Task/Document 正文或 Session 原生记录；共享 coordinator 数据库；从 Hub 管理员身份自动获得项目权限 |
+| 进程 | 由谁启动 | 装配哪些工作区 | 持有什么 |
+| --- | --- | --- | --- |
+| 协调服务 | `apps/coordinator` | core、contracts、全部边界包 | 项目 PostgreSQL 的唯一写者（用一条专用连接持有咨询锁，拿不到或断开就停止写入）；Blob 目录 |
+| Hub | `apps/hub` | 不装配工作区包 | Hub 自己的 PostgreSQL；和项目数据库不共享 |
+| 工作台 | 浏览器加载 `apps/workbench` 的构建产物 | contracts、ui | 不持有数据；每次读写都经共同 API |
+| CLI | `apps/cli`，每条命令一个进程 | contracts | 不持有项目数据；`machine join` 在本机保存机器凭据；协调服务只在设置了 `EVOLOOP_MACHINE_DIR` 时从那个目录读取，没有默认位置 |
+| Codex App Server | 协调服务经 Codex 适配包启动，所有 Session 共用一个 | — | Thread 与 Turn 的原生历史 |
+| Claude Code | 协调服务经 Claude 适配包启动，每个 Turn 一个 | — | 原生会话；适配器在协调服务一侧另记 Turn 账本 |
+| 消息平台网关 | 配置后才有的本机进程，不在本仓库 | — | 平台凭据和原始事件 |
 
-`packages/testkit` 仅在出现跨适配器故障测试的重复夹具时新增，可提供可控时钟、故障注入和合同测试；它不属于生产依赖。现有 `scripts/docs/` 保持文档工具，不因 npm workspaces 自动成为业务包。
+一个协调进程可以同时驱动 Codex 与 Claude 两种运行时；每个 Role 绑定一种运行时，Session 由创建它的运行时驱动（见[一个 Role 只绑定一种运行时](session-runtime.md#6-一个-role-只绑定一种运行时)）。Git 正式正文不迁入 PostgreSQL，PostgreSQL 只记录固定引用和跨对象关系。这些进程部署在哪、谁能访问谁，见[部署形态](deployment.md#1-部署形态)。
 
-对象存储接入时，可新增实现同一 `BlobStore` 的适配包（拟名 `adapter-object-storage`），由协调应用装配；SDK、上传方式、物理 key 与访问 URL 只留该包，不渗入 `core`、前端或业务 ID。当前不创建空包。部署时机、源文件归属及迁移条件见[存储设计](storage.md#已决定还没做)。
+### 一次写入怎样到达主数据
 
-## 切片与验证
+人在工作台观察进展、变化和依据，与现有的 Agent 会话沟通目标或取舍；Agent 按业务 skill 经 CLI 承担大多数常规写入；人工直接写入按需保留。三条路都走同一个 API：
 
-下表描述当前源码与受限验证（前四行截至 2026-10-20，后两行补记于 2026-11-09），不把目标图、合成测试、部署和实际消费混为一项。S1—S4 的目标实施顺序仍由[阶段路线](../roadmap.md)维护；对应模块可以先落地而尚未完成该阶段的产品验收。
+1. 调用方提交操作 ID、行为者与 Session、对象 ID、读入时的基线和证据。
+2. 协调服务的 API 校验输入与身份。
+3. core 读取 PostgreSQL 里的当前版本，检查授权、接受与文档审核状态和冲突。
+4. `adapter-postgres` 在同一个事务里提交 Task、Document、Relation 的变更和出站 outbox。
+5. 调用方从共同查询回读后果。
 
-| 能力边界 | 当前代码与已观察证据 | 尚不能据此声称 |
-| --- | --- | --- |
-| 主数据与工作流 | PG 迁移当时至 011（现至 068）；目标→阶段→提案判断→接受 Task→交付→使用观察→阶段复核及负责人讨论由 API/工作台与真实 PG 集成测试覆盖，操作 journal、固定依据和出站意图可回读 | 声明式使用观察等于真实消费者使用；完整首版由真人验收 |
-| 文档、Git 与原件 | 固定 Git commit/hash 只读，过程 Markdown/HTML 元数据和本机 Blob 原件由各边界包处理；HTML/Blob 上传、静态阅读和下载仍在独立消费者核验 | 任意 HTML 脚本安全、外部资源长期可用或整理结果已经合入正式文档 |
-| Codex 运行 | 自管 App Server 0.154.0 的 owned Thread/Turn 已用可见模型 `gpt-6-astra` 实际完成，重启后回读完整答复；运行记录与交付、消费分开 | 默认 `gpt-6.1-sol` 可用（当前账号返回 400）；Turn 完成等于 Task 验收；Desktop 既有聊天受控。结果展示的 CSS 重写缺陷仍在修复 |
-| 日程与职责 | PG 到期实例、单活 pump、职责试行/交接/退役约束已有本机和集成测试；未配置受管目标时到期只产生 todo Task；显式目标的自动接续另按固定来源验收 | 自动接受、执行或人的长期分工效果 |
-| Claude 运行 | PR #224、#226、#230 合入：同一协调进程可同时驱动 Codex 与 Claude，Role 绑定一种运行时（schema 067、068）；一致性脚本用真实 CLI 对本机模拟 API 核过参数、隔离、续接、中断与错误分类 | 新实例上的配置、长期真实使用与验收（见[当前基线](../roadmap.md#当前基线)）；Claude 的执行中补入、托管压缩与模型修订尚未实现 |
-| 消息 Connector | PR #221 合入微信标准模式 v1（schema 063–066），缺配置或资格时保持关闭；路由、资格围栏、来源入队、代表 Turn、文本回复与内部转交有定向测试 | 实机入站、回复、主动发送与独立收件；新实例配置见[当前基线](../roadmap.md#当前基线) |
+业务 skill 不提供旁路写入、另一个状态机或额外授权；CLI 负责机器调用和结果未知时的恢复，不要求 Agent 模拟人在界面上点击。Task、文档审核、运行和实际效果的状态分别维护。事务与幂等的细节见[一次命令的事务与幂等](storage.md#6-一次命令的事务与幂等)。
 
-包边界验证基于各 `package.json` 与当前源码目录；本轮不修改目标图。局部检查、真实外置服务试验和人类亲用应分别记录。具体失败语义见[领域合同](contracts.md)，启动、测试及停写恢复见[本机运行](../development/local-run.md)。
+PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server 等外部系统的副作用变成跨系统的原子操作；外部副作用靠 outbox、对账和结果未知时的恢复来接续（见[合同的调度与恢复](contracts.md#调度与恢复)）。
+
+### 调度为什么不需要另一个服务
+
+调度在协调服务里按确定性的状态表进行：从 PostgreSQL 当前的 `ScheduleStore` 计算到期的 UTC 实例，用稳定的触发键记录意图，按错过与重叠策略创建或关联独立的 Task；重启时先对账 `unknown`、outbox 和水位，周期对账补外部事件的遗漏。定时器响起本身不接受新需求，也不证明任务完成。没有配置受管目标的日程，到期只产生一条待处理的 Task。
+
+受管日程的接续复用 `ScheduleStore` 和现有的 Loop：日程的新修订可以选定固定的 Loop 与 Stage，物化时保存同一业务 Task 的 Stage；PostgreSQL 的来源查询与 core 共同核验触发实例、原操作和固定修订，再交认知选择现有的子任务派发。不向同范围的所有 Loop 广播，也不新增调度服务。暂停、结果未知和旧排队的边界见[可选的受管目标](contracts.md#可选的受管目标)。
+
+同一时间只有一个活动的协调者，不额外引入 Redis 或 Temporal；工作台是这个协调服务的客户端。
+
+## 3. 源码依赖规则
+
+箭头 A → B 只表示 A 的 `package.json` 声明了 B、源码里可以导入 B；不表示运行时的请求、数据复制或权威转移。
+
+[![源码依赖分三层：最上是四个应用，coordinator 依赖 core、adapter-postgres、其他六个边界包和 connector-wechat，workbench 依赖 ui 和 contracts，cli 只依赖 contracts，hub 不依赖任何工作区包；中间是 core 和边界包，adapter-postgres 另依赖 core；最下是 contracts，core 和边界包都依赖它；ui 和 connector-wechat 不依赖 contracts](../assets/packages-dependencies.png)](../assets/packages-dependencies.html)
+
+[打开交互图](../assets/packages-dependencies.html) · [Archify 图源](../assets/packages-dependencies.architecture.json)
+
+| 规则 | 说明 |
+| --- | --- |
+| contracts 在最底层 | 只依赖 `zod`，不导入任何工作区包 |
+| core 只朝下看 | 只依赖 contracts；端口的实现由应用装配进来，core 不导入边界包或平台包 |
+| 边界包各管一个外部系统 | 依赖 contracts 和自己的平台 SDK；只有 `adapter-postgres` 另依赖 core（复用到期计算、任务关注评估和规范 JSON 等纯函数）。边界包之间不互相依赖 |
+| 两个包不依赖 contracts | `ui` 只认调用方传来的文字；`connector-wechat` 只依赖 `zod`，由协调服务把它接到消息合同上 |
+| 只有 coordinator 装配 | 它是唯一依赖 core 和边界包的应用；`workbench` 只依赖 contracts 与 ui，`cli` 只依赖 contracts，`hub` 不依赖任何工作区包 |
+
+这些规则没有 lint 或脚本检查，靠各工作区 `package.json` 的声明和评审维持。npm 工作区会把依赖提升到根目录，所以没声明的包也能被导入，声明之外的导入要在评审里拦下。
+
+**现在不符合规则的地方：**
+
+- **协调服务直接写库。** `apps/coordinator` 依赖 `pg`，除了持有咨询锁的专用连接（`lease.ts`），还有几个模块直接执行 SQL 写表，没有经过 `adapter-postgres`：`acceptance-relay/service.ts`（`task_acceptance_relay` 及相关表、`session_message`、`session_retirement_decision`）、`client-errors/`（`client_render_error`）、`drain/service.ts`（`instance_drain`）、`ops-alerts/pump.ts`（`ops_alert`）、`runtime/compaction.ts`（`session_compaction`）；另有十几个模块直接执行只读查询。
+- **CLI 导入了没有声明的 `zod`。** `apps/cli/src/session-work.ts`、`session-preparation.ts` 导入 `zod`，`apps/cli/package.json` 没有声明它，靠根目录的提升才能运行。
+- **测试反向导入应用源码。** `packages/adapter-postgres/test/` 里有测试用相对路径导入 `apps/coordinator/src` 和 `apps/cli/src`，方向和包依赖相反；只发生在测试里，不进生产依赖。
+
+## 4. 一段逻辑该放在哪
+
+| 要加的是 | 放在 |
+| --- | --- |
+| 新命令或新对象的 schema、端口接口、跨包共用的类型 | `packages/contracts` |
+| 服务端和浏览器必须一致的纯计算 | `packages/contracts`，条件见[第 1 节](#1-有哪些工作区)表下 |
+| 状态转换、权限与版本判断、业务用例 | `packages/core` |
+| SQL、迁移、事务里的读写 | `packages/adapter-postgres` |
+| 接一个新的运行时、存储或外部平台 | 新的边界包，实现 contracts 里的端口，由协调服务装配 |
+| HTTP 路由、泵、运行配置、把端口实现接到 core 上 | `apps/coordinator` |
+| 页面和页面的数据读取 | `apps/workbench`；共享组件和 token 放 `packages/ui` |
+| Agent 用的命令 | `apps/cli` |
+| 账号、邀请、成员、机器加入 | `apps/hub` |
+
+### core 里的目录
+
+core 是一个包。产品的三部分（见[总览](overview.md#2-系统由什么组成)）在 core 里没有各自的包或进程，按目录分：
+
+| 产品部分 | `packages/core/src/` 里的目录和文件 |
+| --- | --- |
+| ① 认知循环 | `evaluation/`、`decision-requests/` |
+| ② 动态多 Session | `roles/`、`staffing/`、`runtime/`、`session-assignments/`、`session-line/`、`session-messages/`、`session-observation/`、`session-recovery.ts`、`native-input/`、`native-observation/`、`resident-hosts.ts`、`provider-hold.ts`、`usage.ts`、`context-budget.ts` |
+| ③ Task 与状态机 | 根目录的 `index.ts`、`workflow.ts`、`discussions.ts` 与 `task-*.ts`、`task-input.ts`、`command-policy.ts`、`required-lines.ts`、`resubmission-guard.ts`、`ordinary-run-submission.ts` 等单文件用例；`documents/`、`references/`、`delivery/`、`scheduling/`、`orchestration/`、`queues/`、`allocation-relations/`、`leader-notice-packets/` |
+
+模块之间经包内清晰的接口协作。只有出现实际的独立发布、团队边界或依赖冲突时，才考虑把 core 拆成多个包。
+
+### coordinator 里的装配目录
+
+`apps/coordinator/src/` 按入口和泵分目录：`main.ts` 装配全部端口实现，`server.ts` 是 Fastify 服务，`lease.ts` 持有咨询锁，`migrate.ts` 执行迁移。其余目录各管一类路由或后台循环，例如 `runtime/`（含双运行时路由与托管压缩）、`scheduling/`、`session-messages/`、`session-preparation/`、`direct-input/`、`leader-results/`、`acceptance-relay/`、`task-attention/`、`message-connectors/`、`orchestration/`、`documents/`、`references/`、`knowledge/`、`hub/`（机器长连接与转发）、`drain/`（发布排空）、`ops-alerts/`。
+
+### 什么时候新建一个包
+
+- 不为凑齐目标图而建空包；有了第一个实际实现再建。
+- 接一个新的外部系统时新建边界包，SDK、鉴权和协议细节只留在这个包里，不渗进 core、前端或业务 ID。
+- 跨适配器的故障测试出现重复夹具时，才新增 `packages/testkit`（可控时钟、故障注入、合同测试）；它不进生产依赖。
+
+## 已决定、还没做
+
+- **MCP 工具包 `packages/agent-tools`。** 可选扩展：确实需要 MCP 时，提供调用协调 API 的窄工具，依赖 contracts、API 客户端和 MCP SDK，经共同 API 写入。它不做常驻的自动协调进程，不直接写适配器，不假定独立的守护进程能调用桌面宿主的工具，也不自动唤醒或监听桌面客户端。Agent 的日常工作不依赖它，不为与工作台平行而强制建包。
+- **core 的 `queries/` 与 `cognition/`。** `queries/` 装配有限上下文和页面读取模型（ContextQuery），`cognition/` 承担认知编纂；两个目录都还没建。现在的读取由协调服务授权后各自装配来源端口，独立端口的合同见[领域合同的已决定事项](contracts.md#已决定还没做)。
+- **文档沉淀记录归 core。** 工作文档结论整理进仓库正式文档的 `DocumentIncorporation` 归 `core/documents`，跨对象来源关系归 core 的关系模块，页面进度由 `queries/` 组合，不新增独立服务。PostgreSQL 只记过程文档来源、仓库目标基线、差异或 PR、核实过的合入结果；目标是独立的 Git 来源而不是 Document 行，`adapter-git-documents` 继续只读；正式正文的写入和审阅交给获授权的仓库任务。表结构还没建，见[存储设计的已决定事项](storage.md#已决定还没做)，流程见[整理流程](project-data.md#5-工作文档怎样沉淀为仓库正式文档)。
+- **对象存储适配包。** 接入对象存储时新增实现同一 `BlobStore` 的包（拟名 `adapter-object-storage`），由协调服务装配；SDK、上传方式、物理 key 和访问 URL 只留在这个包里。时机和迁移条件见[存储设计的已决定事项](storage.md#已决定还没做)。
+- **多个协调进程。** 现在只有一个活动协调者；多个协调者同时写需要另外验证资格和副作用恢复。

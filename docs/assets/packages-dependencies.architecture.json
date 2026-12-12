@@ -1,0 +1,244 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "源码可以依赖谁",
+    "subtitle": "箭头 A → B 表示 A 的 package.json 声明了 B；越往下越中立，core 不依赖任何边界包",
+    "locale": "zh-CN",
+    "output": "docs/assets/packages-dependencies.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    },
+    "animation": "none"
+  },
+  "components": [
+    {
+      "id": "ui",
+      "type": "frontend",
+      "label": "packages/ui",
+      "sublabel": "只依赖 Radix 等界面库",
+      "pos": [
+        40,
+        40
+      ],
+      "size": [
+        200,
+        68
+      ]
+    },
+    {
+      "id": "wb",
+      "type": "frontend",
+      "label": "apps/workbench",
+      "sublabel": "React · TanStack",
+      "pos": [
+        270,
+        40
+      ],
+      "size": [
+        200,
+        68
+      ]
+    },
+    {
+      "id": "cli",
+      "type": "frontend",
+      "label": "apps/cli",
+      "sublabel": "不导入 coordinator",
+      "pos": [
+        500,
+        40
+      ],
+      "size": [
+        200,
+        68
+      ]
+    },
+    {
+      "id": "coord",
+      "type": "backend",
+      "label": "apps/coordinator",
+      "sublabel": "装配全部包 · 另直接依赖 contracts、Fastify、pg",
+      "pos": [
+        730,
+        40
+      ],
+      "size": [
+        890,
+        68
+      ]
+    },
+    {
+      "id": "hub",
+      "type": "backend",
+      "label": "apps/hub",
+      "sublabel": "只依赖 Fastify、pg",
+      "pos": [
+        40,
+        220
+      ],
+      "size": [
+        200,
+        68
+      ]
+    },
+    {
+      "id": "core",
+      "type": "backend",
+      "label": "packages/core",
+      "sublabel": "业务规则 · 不导入平台包",
+      "pos": [
+        730,
+        220
+      ],
+      "size": [
+        200,
+        68
+      ]
+    },
+    {
+      "id": "pgad",
+      "type": "backend",
+      "label": "adapter-postgres",
+      "sublabel": "另依赖 core · pg",
+      "pos": [
+        960,
+        220
+      ],
+      "size": [
+        200,
+        68
+      ]
+    },
+    {
+      "id": "others",
+      "type": "backend",
+      "label": "其他六个边界包",
+      "sublabel": "contracts + 各自平台 SDK",
+      "pos": [
+        1190,
+        220
+      ],
+      "size": [
+        200,
+        68
+      ]
+    },
+    {
+      "id": "wx",
+      "type": "backend",
+      "label": "connector-wechat",
+      "sublabel": "只依赖 zod",
+      "pos": [
+        1420,
+        220
+      ],
+      "size": [
+        200,
+        68
+      ]
+    },
+    {
+      "id": "contracts",
+      "type": "database",
+      "label": "packages/contracts",
+      "sublabel": "命令 schema · 中立类型 · 端口 · 只依赖 zod",
+      "pos": [
+        270,
+        400
+      ],
+      "size": [
+        1120,
+        68
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "实现 contracts 端口",
+      "wraps": [
+        "pgad",
+        "others"
+      ],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    {
+      "from": "wb",
+      "to": "ui"
+    },
+    {
+      "from": "wb",
+      "to": "contracts",
+      "label": "浏览器安全的出口",
+      "variant": "emphasis"
+    },
+    {
+      "from": "cli",
+      "to": "contracts",
+      "label": "公开合同",
+      "variant": "emphasis"
+    },
+    {
+      "from": "coord",
+      "to": "core"
+    },
+    {
+      "from": "coord",
+      "to": "pgad"
+    },
+    {
+      "from": "coord",
+      "to": "others"
+    },
+    {
+      "from": "coord",
+      "to": "wx"
+    },
+    {
+      "from": "pgad",
+      "to": "core"
+    },
+    {
+      "from": "core",
+      "to": "contracts"
+    },
+    {
+      "from": "pgad",
+      "to": "contracts"
+    },
+    {
+      "from": "others",
+      "to": "contracts"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "方向只朝下",
+      "items": [
+        "core 只依赖 contracts 和 zod，由 coordinator 把端口实现装配进来。",
+        "边界包只依赖 contracts 和各自的平台 SDK；只有 adapter-postgres 另依赖 core。"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "两个不碰 contracts 的包",
+      "items": [
+        "ui 只认调用方传来的文字，不认识业务对象。",
+        "connector-wechat 由 coordinator 接到消息合同上。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "图里没画的边",
+      "items": [
+        "其他六个边界包：adapter-codex-app-server、adapter-claude-agent-sdk、adapter-git-documents、adapter-local-blobs、adapter-wiki-openviking、connector-feishu。",
+        "coordinator 也直接依赖 contracts；hub 不依赖任何工作区包。"
+      ]
+    }
+  ]
+}

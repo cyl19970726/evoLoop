@@ -68,9 +68,9 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 
 ## 第一次理解整个架构
 
-从[架构总览](architecture/overview.md)连续读完“问题 → 系统组成 → 一轮工作 → 对象/权威 → 变化/失败 → 实现/状态”，先建立整体模型。总览第 2 节的[结构图](architecture/overview.md#2-系统由什么组成)先回答人、session、协调软件与外部权威怎样配合；第 3 节的工作回路再解释一次行动如何走到真实使用和下一步。需要查全部拟议模块、端口与关系时，从[包架构的模块索引](architecture/packages.md#完整模块索引)下钻。
+从[架构总览](architecture/overview.md)连续读完“问题 → 系统组成 → 一轮工作 → 对象/权威 → 变化/失败 → 实现/状态”，先建立整体模型。总览第 2 节的[结构图](architecture/overview.md#2-系统由什么组成)先回答人、session、协调软件与外部权威怎样配合；第 3 节的工作回路再解释一次行动如何走到真实使用和下一步。
 
-随后按需要深入：[项目数据](architecture/project-data.md)解释对象为何分开，[包架构](architecture/packages.md)把逻辑责任落到拟议运行与源码。查字段、表或具体服务时再进入合同、存储、选型和专题页。不要把所有技术参考当作首读前置条件。
+随后按问题深入，架构页分四组：**整体**（总览）、**对象与数据**（项目数据、接口合同、存储）、**运行**（Session 运行时、Codex 接入、消息 Connector、Hub、部署与迁移）、**实现**（包架构、技术选型）。每页开头都写明它回答什么问题；不要把所有技术参考当作首读前置条件。
 
 需要先了解用户目标时读[产品定义](product/definition.md)；需要判断当前能做什么时读[阶段路线](roadmap.md)。理解系统后，贡献者仍按具体任务查所属正文。
 
@@ -108,18 +108,22 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 
 | 文档 | 负责回答的问题 | 谁在变更时维护 |
 | --- | --- | --- |
-| [架构总览](architecture/overview.md) | 组件和层级怎样支撑场景，数据和责任归谁 | 负责架构或接口变化的 session |
-| [Hub 账号、邀请与项目成员](architecture/hub.md) | 独立 Hub 进程怎样管理账号、邀请、登录、令牌、服务身份与项目成员，数据边界和备份恢复是什么 | 账号、成员与多机器接入责任者 |
-| [项目数据](architecture/project-data.md) | 任务与需求文档如何关联 | 产品、架构与集成责任者 |
-| [包架构](architecture/packages.md) | 三部分如何落到语言、包、接口、依赖与运行边界 | 架构及实现责任者 |
-| [技术选型](architecture/technology-selection.md) | 推荐语言与核心技术 | 架构及选型责任者 |
-| [接口与协作合同](architecture/contracts.md) | 任务、会话如何交换，失败后怎样恢复 | 接口双方与整体验收负责人 |
-| [存储逻辑](architecture/storage.md) | 表、固定版本、外键、事务、外置原件和恢复怎么设计 | 数据与架构责任者 |
-| [Codex 接入](architecture/codex-integration.md) | 线程/轮次如何承接任务、回收和恢复，与桌面入口如何衔接 | 运行时适配责任者 |
+| **整体** | | |
+| [架构总览](architecture/overview.md) | 系统由什么组成，一轮工作怎样走，数据和责任归谁，变化和失败怎样处理 | 负责架构或接口变化的 session |
+| **对象与数据** | | |
+| [项目数据](architecture/project-data.md) | 有哪些核心对象，怎样形成闭环，正文和关系存在哪、谁是权威 | 产品、架构与集成责任者 |
+| [接口与协作合同](architecture/contracts.md) | 各合同有哪些对象和状态，谁能改什么，命令返回什么，失败时保证什么 | 接口双方与整体验收负责人 |
+| [存储逻辑](architecture/storage.md) | 数据在哪些表里，共同键、事务与幂等、原件文件、删除和恢复的边界 | 数据与架构责任者 |
+| **运行** | | |
 | [Session 运行时](architecture/session-runtime.md) | Session 怎样创建、停止和恢复，执行中收到的消息与压缩怎样处理，Codex 与 Claude 能力有何不同 | 运行时适配责任者 |
-| [部署与迁移](architecture/deployment.md) | 常驻实例怎样部署、发布新版本，迁移主机时搬什么、不搬什么 | 平台维护者 |
-| [消息 Connector 标准模式](architecture/message-connectors.md) | 微信网关、标准 Session 链路和后置的受限执行路径 | 消息集成与运行时责任者 |
+| [Codex 接入](architecture/codex-integration.md) | 一次派发怎样经 Codex App Server 启动、回读和对账，协议版本与历史读取 | 运行时适配责任者 |
+| [消息 Connector](architecture/message-connectors.md) | 外部平台的一条消息怎样进来、路由到哪个 Session、怎样回复和恢复 | 消息集成与运行时责任者 |
 | [微信 Connector 接入与核验](development/wechat-standard-connector.md) | 精确配置、启停与原操作读回 | 运行维护者与测试者 |
+| [Hub 账号、邀请与项目成员](architecture/hub.md) | Hub 怎样管理账号、登录、令牌与成员，机器怎样加入并经 Hub 转发，工作台怎样经 Hub 登录 | 账号、成员与多机器接入责任者 |
+| [部署与迁移](architecture/deployment.md) | 常驻实例由什么组成，怎样发布新版本，迁移主机时搬什么、不搬什么 | 平台维护者 |
+| **实现** | | |
+| [包架构](architecture/packages.md) | 仓库里有哪些工作区，各负责什么，进程怎样装配，源码允许怎样依赖 | 架构及实现责任者 |
+| [技术选型](architecture/technology-selection.md) | 现在用哪些技术、为什么、明确不用什么、什么条件下更换 | 架构及选型责任者 |
 | [前端架构](frontend/architecture.md) | 工作台技术、路由、查询/命令、会话衔接与部署边界，正文位于前端目录 | 前端与核心接口责任者 |
 
 ### 开发与维护

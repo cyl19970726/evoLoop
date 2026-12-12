@@ -15,10 +15,10 @@ export const MANUAL_ONLY = {
   "scripts/backup.test.mjs": "needs a dedicated evoloop_backup_test database and PostgreSQL 18 client tools (pg_dump, pg_restore), which the CI job does not have; run by hand as described in docs/development/local-run.md",
 };
 
-// Directories under scripts/ whose tests belong to another group: `.js` suites of test:docs (docs, architecture-map) and research code.
+// Directories under scripts/ whose tests belong to another group: `.js` suites of test:docs (docs) and research code.
 // ONLY test:unit's discovery skips these. The coverage check's universe (allScriptTests) does not: a `.test.mjs` dropped in one
 // of them is run by nobody, so the check must see it and fail unless a group matches it or MANUAL_ONLY registers it.
-export const OTHER_GROUPS = new Set(["node_modules", "research", "docs", "architecture-map"]);
+export const OTHER_GROUPS = new Set(["node_modules", "research", "docs"]);
 
 function walk(dir, out, skip, pattern) {
   for (const name of readdirSync(dir).sort()) {
