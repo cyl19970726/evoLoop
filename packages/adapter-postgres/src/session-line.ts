@@ -8,7 +8,7 @@ const iso = (value: Date | string): string => value instanceof Date ? value.toIS
 const lineOf = (r: Row): SessionLine => ({ projectId: r.project_id, sessionId: r.session_id, controllerActorId: r.controller_actor_id,
   version: r.version, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) });
 const entryOf = (r: Row): SessionLineEntry => ({ projectId: r.project_id, id: r.entry_id, sessionId: r.session_id, taskId: r.task_id,
-  position: Number(r.position), state: r.state, step: r.step, attempt: r.attempt, stepTry: r.step_try, assignOperationId: r.assign_operation_id,
+  pinnedActorId: r.pinned_actor_id ?? null, position: Number(r.position), state: r.state, step: r.step, attempt: r.attempt, stepTry: r.step_try, assignOperationId: r.assign_operation_id,
   startOperationId: r.start_operation_id, reassignOperationId: r.reassign_operation_id, reserveOperationId: r.reserve_operation_id, messageId: r.message_id,
   suspendReason: r.suspend_reason, withdrawnReason: r.withdrawn_reason, source: r.source, sourceActorId: r.source_actor_id,
   reworkObservationId: r.rework_observation_id ?? null, reworkDeliveryId: r.rework_delivery_id ?? null,
@@ -93,13 +93,13 @@ export class PgSessionLine implements SessionLineTransaction {
   }
   async insertSessionLineEntry(value: Omit<SessionLineEntry, "position">): Promise<SessionLineEntry> {
     const r = await this.client.query(`INSERT INTO session_line_entry(project_id,entry_id,session_id,task_id,position,state,step,attempt,
-      suspend_reason,withdrawn_reason,source,source_actor_id,rework_observation_id,rework_delivery_id,schedule_id,release_rule,run_id,version,appended_at,updated_at)
+      suspend_reason,withdrawn_reason,source,source_actor_id,rework_observation_id,rework_delivery_id,schedule_id,release_rule,run_id,version,appended_at,updated_at,pinned_actor_id)
       VALUES($1,$2,$3,$4,(SELECT COALESCE(max(position),0)+1 FROM session_line_entry WHERE project_id=$1 AND session_id=$3),
-      $5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
+      $5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
     [this.projectId, value.id, value.sessionId, value.taskId, value.state, value.step, value.attempt, value.suspendReason,
       value.withdrawnReason, value.source, value.sourceActorId, value.reworkObservationId, value.reworkDeliveryId,
       value.scheduleId, value.releaseRule, value.runId, value.version,
-      value.appendedAt, value.updatedAt]).catch((error: { code?: string; constraint?: string }) => {
+      value.appendedAt, value.updatedAt, value.pinnedActorId ?? null]).catch((error: { code?: string; constraint?: string }) => {
       if (error.code === "23505" && error.constraint === "session_line_entry_rework_delivery")
         throw new DomainError("TASK_REWORK_ALREADY_CREATED", "This Delivery already has its one internal rework entry");
       if (error.code === "23505" && error.constraint === "session_line_entry_task_live")

@@ -2,7 +2,7 @@
 // page in one feature can draw the same row as a page in another without the features importing each other.
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Tone } from "@evoloop/ui";
-import { phaseOrder, phaseStatus } from "./taskStatus";
+import { personalPhaseLabel, phaseOrder, phaseStatus } from "./taskStatus";
 
 const isOpen = (task: Pick<LeaderWorkTask, "taskState">) => task.taskState === "todo" || task.taskState === "in_progress";
 
@@ -10,9 +10,11 @@ const isOpen = (task: Pick<LeaderWorkTask, "taskState">) => task.taskState === "
  * Whose hands a Task is in, in the same words 今天 groups its Tasks by (被打回, 在做, 等验收, 等接手, 没人接), and the colours of those groups; a closed
  * Task says 已关闭 or 已取消. Other open phases keep the task list's own word.
  */
-export function stageTaskTag(task: Pick<LeaderWorkTask, "phase" | "taskState" | "sessionLine">): { label: string; tone: Tone } {
+export function stageTaskTag(task: Pick<LeaderWorkTask, "phase" | "taskState" | "sessionLine" | "personalHandoff">): { label: string; tone: Tone } {
   if (task.taskState === "done") return { label: "已关闭", tone: "idle" };
   if (task.taskState === "cancelled") return { label: "已取消", tone: "idle" };
+  const personal = personalPhaseLabel(task);
+  if (personal) return { label: personal, tone: task.phase === "blocked" ? "blocked" : "waiting" };
   switch (task.phase) {
     case "rework": return { label: "被打回", tone: "waiting" };
     case "running": case "awaiting_delivery": return { label: "在做", tone: "running" };

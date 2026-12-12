@@ -1,0 +1,264 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "工作台一共几页 · 导航六项，分三层",
+    "subtitle": "每天只看今天；看全貌去第二层；看一样东西到它自己的页",
+    "locale": "zh-CN",
+    "output": "docs/assets/frontend-page-map.html",
+    "quality_profile": "showcase",
+    "animation": "none",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "today",
+      "type": "security",
+      "label": "今天",
+      "sublabel": "现在要我做什么 · 发生了什么",
+      "pos": [
+        525,
+        80
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
+      "id": "journey",
+      "type": "frontend",
+      "label": "目标与里程碑",
+      "sublabel": "要去哪 · 走到哪 · 还差什么",
+      "pos": [
+        45,
+        290
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
+      "id": "tasks",
+      "type": "frontend",
+      "label": "任务",
+      "sublabel": "没做完的事卡在谁手里",
+      "pos": [
+        285,
+        290
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
+      "id": "docs",
+      "type": "frontend",
+      "label": "文档",
+      "sublabel": "每天读的 · 任务的说明和报告",
+      "pos": [
+        525,
+        290
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
+      "id": "team",
+      "type": "frontend",
+      "label": "团队",
+      "sublabel": "谁在做 · 谁闲谁忙 · 花了多少",
+      "pos": [
+        765,
+        290
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
+      "id": "sched",
+      "type": "frontend",
+      "label": "日程",
+      "sublabel": "哪些事自己发生 · 上次结果",
+      "pos": [
+        1005,
+        290
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
+      "id": "task",
+      "type": "backend",
+      "label": "一项任务",
+      "sublabel": "为什么做 · 怎样算完 · 卡在谁",
+      "pos": [
+        285,
+        500
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
+      "id": "doc",
+      "type": "backend",
+      "label": "一份文档",
+      "sublabel": "完整原文 · 哪一版",
+      "pos": [
+        525,
+        500
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "一个智能体",
+      "sublabel": "它在干什么 · 跟它说句话",
+      "pos": [
+        765,
+        500
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
+      "id": "duty",
+      "type": "backend",
+      "label": "一项职责",
+      "sublabel": "负责什么 · 试行到哪天",
+      "pos": [
+        1005,
+        500
+      ],
+      "size": [
+        190,
+        64
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "第一层 · 每天只看这一页",
+      "wraps": [
+        "today"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "region",
+      "label": "第二层 · 看全貌，和今天一起是导航上的六项",
+      "wraps": [
+        "journey",
+        "tasks",
+        "docs",
+        "team",
+        "sched"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "region",
+      "label": "第三层 · 看一样东西，从上面两层点进去，不占导航",
+      "wraps": [
+        "task",
+        "doc",
+        "agent",
+        "duty"
+      ],
+      "pad": 26
+    }
+  ],
+  "connections": [
+    {
+      "from": "today",
+      "to": "journey",
+      "variant": "default"
+    },
+    {
+      "from": "today",
+      "to": "tasks",
+      "variant": "default"
+    },
+    {
+      "from": "today",
+      "to": "docs",
+      "variant": "emphasis",
+      "label": "点一次"
+    },
+    {
+      "from": "today",
+      "to": "team",
+      "variant": "default"
+    },
+    {
+      "from": "today",
+      "to": "sched",
+      "variant": "default"
+    },
+    {
+      "from": "tasks",
+      "to": "task",
+      "variant": "default"
+    },
+    {
+      "from": "docs",
+      "to": "doc",
+      "variant": "default"
+    },
+    {
+      "from": "team",
+      "to": "agent",
+      "variant": "default"
+    },
+    {
+      "from": "team",
+      "to": "duty",
+      "variant": "default"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "今天页上的每一句话、每个数字都是链接",
+      "items": [
+        "点一次到第二层或第三层。",
+        "从任何一页回到依据不超过三次点击。"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "导航只放前两层",
+      "items": [
+        "今天、目标与里程碑、任务、文档、团队、日程。",
+        "一样东西自己的页不占导航位置。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "不在这三层里的",
+      "items": [
+        "项目设置、运行与接入、微信连接在账号菜单。",
+        "它们回答项目怎样接入、怎样运行，很少来。"
+      ]
+    }
+  ]
+}

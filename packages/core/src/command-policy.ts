@@ -15,6 +15,10 @@ const management = (decision = false): CommandPermissionPolicy => ({ permission:
  * without classifying it makes `satisfies` fail and leaves the runtime lookup rejected.
  */
 export const commandPermissionPolicy = {
+  "team.configure": management(true),
+  "team.dispatch": management(true),
+  "task.handoff.respond": task(),
+  "task.handoff.release": task(true),
   "project.create": management(),
   "project.member.name.set": management(),
   "document.create": document(),

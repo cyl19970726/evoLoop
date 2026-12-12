@@ -1,0 +1,271 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Agency 协作示例 · 今天帮人办成，明天减少障碍",
+    "locale": "zh-CN",
+    "output": "docs/assets/agency-service.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "处理动作"
+        },
+        "security": {
+          "label": "条件与边界"
+        },
+        "database": {
+          "label": "记录与证据"
+        },
+        "messagebus": {
+          "label": "交接"
+        },
+        "external": {
+          "label": "参与者"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "case",
+      "label": "群助手 · 一群一个会话，原案始终有人跟"
+    },
+    {
+      "id": "ops",
+      "label": "调度人 · 保留原案，只交出有边界的工作"
+    },
+    {
+      "id": "verify",
+      "label": "体验与验收 · 分身份复现，独立复测"
+    },
+    {
+      "id": "dev",
+      "label": "规则与开发 · 每日归并，紧急问题立即处理"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "request",
+      "lane": "case",
+      "col": 0,
+      "type": "external",
+      "label": "代理提出问题",
+      "sublabel": "状态难找或流程卡住"
+    },
+    {
+      "id": "help",
+      "lane": "case",
+      "col": 1,
+      "type": "backend",
+      "label": "先查并代办",
+      "sublabel": "预填、提交、回读回执"
+    },
+    {
+      "id": "track",
+      "lane": "case",
+      "col": 2,
+      "type": "database",
+      "label": "保留下一步",
+      "sublabel": "只追问必要缺项"
+    },
+    {
+      "id": "reply",
+      "lane": "case",
+      "col": 4,
+      "type": "messagebus",
+      "label": "原群回告",
+      "sublabel": "只说此案已核实的结果"
+    },
+    {
+      "id": "triage",
+      "lane": "ops",
+      "col": 1,
+      "type": "security",
+      "label": "识别额外工作",
+      "sublabel": "脱敏后登记影响和期限"
+    },
+    {
+      "id": "assign",
+      "lane": "ops",
+      "col": 2,
+      "type": "messagebus",
+      "label": "派出独立任务",
+      "sublabel": "对准角色和具体成员"
+    },
+    {
+      "id": "human",
+      "lane": "ops",
+      "col": 0,
+      "type": "external",
+      "label": "授权人或财务",
+      "sublabel": "明确决定或核对款项"
+    },
+    {
+      "id": "views",
+      "lane": "verify",
+      "col": 2,
+      "type": "backend",
+      "label": "分别走两端",
+      "sublabel": "代理视角和管理员视角"
+    },
+    {
+      "id": "retest",
+      "lane": "verify",
+      "col": 4,
+      "type": "security",
+      "label": "独立复测",
+      "sublabel": "按原步骤验证能否办成"
+    },
+    {
+      "id": "daily",
+      "lane": "dev",
+      "col": 2,
+      "type": "database",
+      "label": "每日整理证据",
+      "sublabel": "常规去重，紧急直派"
+    },
+    {
+      "id": "fix",
+      "lane": "dev",
+      "col": 3,
+      "type": "backend",
+      "label": "修复或补能力",
+      "sublabel": "附改动、版本和验法"
+    },
+    {
+      "id": "delivery",
+      "lane": "dev",
+      "col": 4,
+      "type": "messagebus",
+      "label": "提交可验版本",
+      "sublabel": "关联原任务和复现条件"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "request",
+      "to": "help"
+    },
+    {
+      "id": "e1",
+      "from": "help",
+      "to": "track"
+    },
+    {
+      "id": "e2",
+      "from": "help",
+      "to": "triage",
+      "label": "发现阻碍",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "e3",
+      "from": "triage",
+      "to": "human",
+      "label": "需人决定",
+      "role": "branch",
+      "variant": "security"
+    },
+    {
+      "id": "e4",
+      "from": "triage",
+      "to": "assign"
+    },
+    {
+      "id": "e5",
+      "from": "assign",
+      "to": "views"
+    },
+    {
+      "id": "e6",
+      "from": "views",
+      "to": "daily"
+    },
+    {
+      "id": "e7",
+      "from": "daily",
+      "to": "fix"
+    },
+    {
+      "id": "e8",
+      "from": "fix",
+      "to": "delivery"
+    },
+    {
+      "id": "e9",
+      "from": "delivery",
+      "to": "retest"
+    },
+    {
+      "id": "e10",
+      "from": "retest",
+      "to": "reply",
+      "label": "通过"
+    },
+    {
+      "id": "e11",
+      "from": "track",
+      "to": "reply",
+      "label": "当下可办"
+    },
+    {
+      "id": "return-fix",
+      "from": "retest",
+      "to": "fix",
+      "role": "return",
+      "label": "返工",
+      "fromSide": "left",
+      "toSide": "top",
+      "variant": "dashed"
+    }
+  ],
+  "mainPath": [
+    "request",
+    "help",
+    "triage",
+    "assign",
+    "views",
+    "daily",
+    "fix",
+    "delivery",
+    "retest",
+    "reply"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "群内只留一个出口",
+      "items": [
+        "群助手负责首答、进度与最终回告。",
+        "禁止把整段群聊转给其他群或开发。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "两条时钟",
+      "items": [
+        "当前请求能办的先办，不等版本发布。",
+        "紧急阻塞立即升级，不等每日汇总。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "失败回原任务",
+      "items": [
+        "复测失败带证据退回开发。",
+        "规则候选经复核后再进入正式手册。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "示例的落地边界",
+      "items": [
+        "图示是团队操作方案。",
+        "群接入、业务写入和日程须另行授权。"
+      ]
+    }
+  ]
+}

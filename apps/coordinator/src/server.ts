@@ -472,6 +472,18 @@ export async function buildServer(options: {
     return reply.code(result.status === "applied" ? 200 : errorStatus(result.code)).send(result);
   });
   app.get("/api/projects/:projectId", async request => options.service.getProject(who(request.principal), params(request.params).projectId!));
+  app.get("/api/projects/:projectId/team", request =>
+    options.service.getTeam(who(request.principal), params(request.params).projectId!));
+  const handoffLimit = z.coerce.number().int().min(1).max(100).default(50);
+  app.get("/api/projects/:projectId/handoffs/inbox", request => {
+    const { cursor, limit } = z.strictObject({ cursor: idSchema.optional(), limit: handoffLimit }).parse(request.query);
+    return options.service.listPersonalHandoffs(who(request.principal), params(request.params).projectId!, cursor ?? null, limit);
+  });
+  app.get("/api/projects/:projectId/tasks/:id/handoffs", request => {
+    const { projectId, id } = z.strictObject({ projectId: idSchema, id: idSchema }).parse(request.params);
+    const { cursor, limit } = z.strictObject({ cursor: z.coerce.number().int().positive().optional(), limit: handoffLimit }).parse(request.query);
+    return options.service.getHandoffHistory(who(request.principal), projectId, id, cursor ?? null, limit);
+  });
   // Session lines (DEC-045 Q1): each line with its waiting entries, and the ordered line events for the scheduling board.
   app.get("/api/projects/:projectId/session-lines", async request => {
     const p = z.strictObject({ projectId: idSchema }).parse(request.params);

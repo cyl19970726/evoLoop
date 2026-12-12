@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { describeTurnEffort } from "@evoloop/core";
+import { describeTurnEffort, requireTeamRoute } from "@evoloop/core";
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import type { RuntimeBinding, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { DirectInputGrant } from "@evoloop/contracts/direct-input";
@@ -52,6 +52,7 @@ export function createDirectInputAdmission(deps:DirectInputAdmissionDeps){
     const ordinary=configured.sessionMessages?.enabled?configured.sessionMessages.grants.find(g=>g.enabled&&
       g.projectId===projectId&&g.sessionId===sessionId&&g.senderActorId===principal.actorId&&
       g.receiverRoleId===owner.roleId&&g.cwd===owner.cwd):null;
+    await deps.uow.read(projectId, r => requireTeamRoute(r, principal.actorId, sessionId, "direct", ordinary?.receiverActorId));
     // Name what is missing, so a refused sender knows which authorization to ask for (no grant values are echoed).
     const missing:string[]=[];
     if(!directGrant)missing.push("direct input grant (steer or start) for this sender and Session");

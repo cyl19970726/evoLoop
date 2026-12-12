@@ -29,7 +29,7 @@
 | `packages/adapter-wiki-openviking` | 外置知识后端的适配包，配置了知识后端才启用；功能不在文档里描述（DEC-065） | — | `contracts` |
 | `apps/coordinator` | 协调服务进程：Fastify 查询与命令 API，同源提供工作台静态资源；装配身份、凭据、数据库连接与全部边界包；入站命令、到期计算、outbox 与周期对账、健康状态；按运行配置同时驱动一种或两种运行时；运行 Leader 通知、普通消息和消息 Connector 的泵，以及即时输入、验收接力等入口；向 Hub 发起机器长连接并接收转发；`npm run db:migrate` 的入口 | 绕过 core 的快速写入路径 | `core`、`contracts`、全部 8 个边界包、`fastify`、`@fastify/static`、`pg` |
 | `apps/workbench` | 工作台前端：任务、过程文档、职责、运行、日程、协作与复核等页面，按权限调用共同 API；构建产物由协调服务或 Hub 提供（见[前端架构](../frontend/architecture.md)） | 导入 core 或平台 SDK；持有服务凭据；直接写库；嵌入或假定控制桌面客户端里的会话 | `contracts`（浏览器安全的子路径）、`ui`、React、TanStack Router 与 Query、Tailwind、Vite |
-| `apps/cli` | Agent 的机器操作入口：按权限读固定依据，查询命令 schema（由 Zod 生成 JSON Schema），提交请求、恢复结果未知的写入，经同一 API 调用用例；`machine join`/`status`/`leave` 让一台机器加入 Hub。可用范围以[实际帮助](../development/agent-cli.md)为准 | 另起一个写入的协调者；自己实现业务状态机；让 skill 绕过服务端的授权和版本规则 | `contracts`；不导入 `apps/coordinator` |
+| `apps/cli` | Agent 的机器操作入口：按权限读固定依据，查询命令 schema（由 Zod 生成 JSON Schema），提交请求、恢复结果未知的写入，经同一 API 调用用例；`machine join`/`status`/`leave` 让一台机器加入 Hub。可用范围以[实际帮助](../development/agent-cli.md)为准 | 另起一个写入的协调者；自己实现业务状态机；让 skill 绕过服务端的授权和版本规则 | `contracts`、`yaml`（本地清单）；不导入 `apps/coordinator` |
 | `apps/hub` | Hub 进程：独立的 PostgreSQL 数据库与迁移目录；人类账号、邀请、登录会话、个人令牌哈希、服务身份、项目元数据、成员权限与审计；机器加入、长连接、按项目转发与 Hub 签名身份（见 [Hub 第 6 节](hub.md#6-一台机器怎样加入并经-hub-转发请求)）；可托管工作台的构建产物 | 保存 Task、Document 正文或 Session 的原生记录；和协调服务共用数据库；因为是 Hub 管理员就自动获得项目权限 | `fastify`、`pg`；不依赖任何工作区包 |
 
 **contracts 里唯一允许的计算。** 服务端和浏览器必须得出同一个结果、又不依赖任何平台的纯计算，放在 contracts 里由两边共用，免得各写一份后结论不一致。这类函数只读入参，不读时钟、存储或网络，新加的要在 `packages/contracts/test/` 里配单测。现有的是：`role-skills.ts` 的 `decideSkill`（技能是否被选中及理由）、`task-attention.ts` 的 `taskAttentionSource`（任务关注的来源），以及 `scheduling.ts` 的每日规则推算 `scheduleZoneFormat`、`scheduleWallClock`、`dailyRuleInstant`（core 的到期计算和工作台的“下次时间”预览共用）。新增前先确认它确实需要两边一致，否则放在 core。
@@ -88,13 +88,31 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 | 两个包不依赖 contracts | `ui` 只认调用方传来的文字；`connector-wechat` 只依赖 `zod`，由协调服务把它接到消息合同上 |
 | 只有 coordinator 装配 | 它是唯一依赖 core 和边界包的应用；`workbench` 只依赖 contracts 与 ui，`cli` 只依赖 contracts，`hub` 不依赖任何工作区包 |
 
-这些规则没有 lint 或脚本检查，靠各工作区 `package.json` 的声明和评审维持。npm 工作区会把依赖提升到根目录，所以没声明的包也能被导入，声明之外的导入要在评审里拦下。
+这些规则由 `scripts/dependency-boundaries.test.mjs` 检查，随 `npm run test:unit` 和 CI 运行。npm 工作区会把依赖提升到根目录，没声明的包也能被导入，所以要靠这项检查拦住。它读每个工作区 `src/` 下的生产源码，四种情况会失败：
 
-**现在不符合规则的地方：**
+| 检查 | 失败时怎么办 |
+| --- | --- |
+| 导入了本工作区 `package.json` 没有声明的包 | 在本工作区声明这个依赖 |
+| 用相对路径导入了工作区目录以外的文件 | 改用对方的包名导入 |
+| 工作区之间出现了上表以外的依赖 | 这是架构变化：改脚本里的 `ALLOWED_WORKSPACE_DEPENDENCIES`，同时改本节的规则表和依赖图 |
+| 协调服务里出现了新的直接写库的文件 | 把写入放进 `adapter-postgres`，经端口调用 |
 
-- **协调服务直接写库。** `apps/coordinator` 依赖 `pg`，除了持有咨询锁的专用连接（`lease.ts`），还有几个模块直接执行 SQL 写表，没有经过 `adapter-postgres`：`acceptance-relay/service.ts`（`task_acceptance_relay` 及相关表、`session_message`、`session_retirement_decision`）、`client-errors/`（`client_render_error`）、`drain/service.ts`（`instance_drain`）、`ops-alerts/pump.ts`（`ops_alert`）、`runtime/compaction.ts`（`session_compaction`）；另有十几个模块直接执行只读查询。
-- **CLI 导入了没有声明的 `zod`。** `apps/cli/src/session-work.ts`、`session-preparation.ts` 导入 `zod`，`apps/cli/package.json` 没有声明它，靠根目录的提升才能运行。
-- **测试反向导入应用源码。** `packages/adapter-postgres/test/` 里有测试用相对路径导入 `apps/coordinator/src` 和 `apps/cli/src`，方向和包依赖相反；只发生在测试里，不进生产依赖。
+**已登记的例外。** 写入应当经 core 和 `adapter-postgres`，但 `apps/coordinator` 现在有八个文件自己执行 INSERT、UPDATE 或 DELETE，登记在脚本的 `COORDINATOR_DIRECT_WRITES` 里，新增会被拦下，收回一个就从名单里删一个：
+
+| 文件 | 写的表 |
+| --- | --- |
+| `lease.ts` | `coordinator_lease_epoch`；单活写者的咨询锁在自己的专用连接上，按设计留在这里 |
+| `acceptance-relay/service.ts` | `task_acceptance_relay` 及相关表、`session_message`、`session_retirement_decision` |
+| `client-errors/index.ts` | `client_render_error` |
+| `drain/service.ts` | `instance_drain` |
+| `ops-alerts/pump.ts` | `ops_alert` |
+| `runtime/compaction.ts` | `session_compaction` |
+| `scheduling/direct-dispatch.ts` | `schedule_dispatch_log`、`session_line_event` |
+| `session-attention/pump.ts` | `session_attention_delivery`、`session_attention_skip` |
+
+协调服务另有十几个模块直接执行只读查询，这项检查不管。
+
+**测试不在检查范围内。** 测试目录不受上面的规则约束：`packages/adapter-postgres/test/` 和 `apps/workbench/test/` 里有一些测试用相对路径启动协调服务或 CLI，方向和包依赖相反，只发生在测试里，不进生产依赖。
 
 ## 4. 一段逻辑该放在哪
 
@@ -135,7 +153,5 @@ core 是一个包。产品的三部分（见[总览](overview.md#2-系统由什�
 ## 已决定、还没做
 
 - **MCP 工具包 `packages/agent-tools`。** 可选扩展：确实需要 MCP 时，提供调用协调 API 的窄工具，依赖 contracts、API 客户端和 MCP SDK，经共同 API 写入。它不做常驻的自动协调进程，不直接写适配器，不假定独立的守护进程能调用桌面宿主的工具，也不自动唤醒或监听桌面客户端。Agent 的日常工作不依赖它，不为与工作台平行而强制建包。
-- **core 的 `queries/` 与 `cognition/`。** `queries/` 装配有限上下文和页面读取模型（ContextQuery），`cognition/` 承担认知编纂；两个目录都还没建。现在的读取由协调服务授权后各自装配来源端口，独立端口的合同见[领域合同的已决定事项](contracts.md#已决定还没做)。
-- **文档沉淀记录归 core。** 工作文档结论整理进仓库正式文档的 `DocumentIncorporation` 归 `core/documents`，跨对象来源关系归 core 的关系模块，页面进度由 `queries/` 组合，不新增独立服务。PostgreSQL 只记过程文档来源、仓库目标基线、差异或 PR、核实过的合入结果；目标是独立的 Git 来源而不是 Document 行，`adapter-git-documents` 继续只读；正式正文的写入和审阅交给获授权的仓库任务。表结构还没建，见[存储设计的已决定事项](storage.md#已决定还没做)，流程见[整理流程](project-data.md#5-工作文档怎样沉淀为仓库正式文档)。
 - **对象存储适配包。** 接入对象存储时新增实现同一 `BlobStore` 的包（拟名 `adapter-object-storage`），由协调服务装配；SDK、上传方式、物理 key 和访问 URL 只留在这个包里。时机和迁移条件见[存储设计的已决定事项](storage.md#已决定还没做)。
 - **多个协调进程。** 现在只有一个活动协调者；多个协调者同时写需要另外验证资格和副作用恢复。

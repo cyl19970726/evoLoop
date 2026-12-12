@@ -9,6 +9,8 @@ export function sessionWorkPath(words: string[], options: Map<string, string | b
   const key = () => encodeURIComponent(z.string().regex(/^(owned|external):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).parse(words[1]));
   const id = () => z.uuid().parse(words[1]);
   switch (kind) {
+    case "inbox": path = "/handoffs/inbox"; allowed = ["limit", "cursor"]; break;
+    case "handoffs": path = `/tasks/${id()}/handoffs`; allowed = ["limit", "cursor"]; break;
     case "list": path = "/session-work"; allowed = ["limit", "cursor", "search", "membership"]; break;
     case "snapshot": path = `/session-work/${key()}`; allowed = []; break;
     case "changes": path = "/session-work/changes"; allowed = ["limit", "cursor"]; if (words[1]) query.set("key", decodeURIComponent(key())); break;
@@ -70,7 +72,7 @@ export function sessionWorkPath(words: string[], options: Map<string, string | b
     default: throw new Error("Use work list|snapshot KEY|changes [KEY]|leader [changes|notices]|task UUID|connectors|connector UUID|connector-deliveries UUID|connector-delivery UUID DELIVERY_ID|connector-operation UUID|attention [task UUID|item UUID|thresholds]|history KEY|timeline KEY|item KEY ITEM_ID|updates KEY|messages KEY|message UUID|profile KEY|assignment UUID.");
   }
   const count = kind === "attention" ? (!words[1] ? 1 : words[1] === "thresholds" ? 2 : 3) :
-    kind === "list" || kind === "connectors" ? 1 : kind === "connector-deliveries" ? 2 :
+    kind === "inbox" || kind === "list" || kind === "connectors" ? 1 : kind === "connector-deliveries" ? 2 :
     kind === "connector-delivery" ? 3 : kind === "changes" && !words[1] ? 1 :
     kind === "leader" ? (words[1] === "changes" || words[1] === "notices" ? 2 : 1) : kind === "item" ? 3 : 2;
   if (words.length !== count) throw new Error("Unexpected Session work arguments.");

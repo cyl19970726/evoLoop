@@ -102,13 +102,18 @@
       "group": "前端文档"
     },
     {
+      "path": "docs/frontend/design.md",
+      "title": "工作台是怎么设计出来的",
+      "group": "前端文档"
+    },
+    {
       "path": "docs/frontend/principles.md",
       "title": "设计原则",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/scenarios.md",
-      "title": "场景与交互",
+      "title": "交互规则",
       "group": "前端文档"
     },
     {
@@ -118,22 +123,22 @@
     },
     {
       "path": "docs/frontend/core-layout-design.md",
-      "title": "核心布局：今天、工作、团队（已定，实现了导航分区和里程碑平表）",
+      "title": "历史依据 · 核心布局：今天、工作、团队",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/visual-language-design.md",
-      "title": "视觉语言：深色仪表（已定，实现了取值与图形组件）",
+      "title": "历史依据 · 视觉语言：深色仪表",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/overview-top-design.md",
-      "title": "总览顶部重做设计（已被取代）",
+      "title": "历史依据 · 总览顶部重做设计",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/milestones-design.md",
-      "title": "阶段设计：里程碑改读本项目的阶段",
+      "title": "历史依据 · 里程碑改读本项目的阶段",
       "group": "前端文档"
     },
     {
@@ -277,9 +282,12 @@
         "验收接力与临时-session-退役": "验收声明接力与关闭条件",
         "6-stagereview从交付到下一阶段": "stagereview从交付到下一阶段",
         "7-schedulestore-与触发实例": "schedulestore-与触发实例",
-        "7a-connector-与-externalbinding": "connector-与-externalbinding",
+        "7a-connector-与-externalbinding": "外部-connector",
         "8-合同验收与尚未承诺的保证": "已决定还没做",
-        "9-分工讨论的可信关系反查": "分工讨论的可信关系反查"
+        "9-分工讨论的可信关系反查": "分工讨论的可信关系反查",
+        "connector-与-externalbinding": "外部-connector",
+        "relationstore-与文档沉淀": "关系与文档沉淀",
+        "阶段回看与外部投影": "阶段回看与外部-connector"
       }
     },
     {
@@ -531,7 +539,10 @@
     {
       "path": "docs/development/local-run.md",
       "title": "运行本机首片",
-      "group": "开发与维护"
+      "group": "开发与维护",
+      "headingAliases": {
+        "hub-骨架与机器加入h1-pr2pr3": "hub-与机器加入"
+      }
     },
     {
       "path": "docs/development/organization-review-period-repair.md",

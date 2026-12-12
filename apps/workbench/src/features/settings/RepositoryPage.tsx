@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { ArrowLeft, BookOpen, FileText, FolderOpen, RefreshCw } from "lucide-react";
 import { Button, ErrorState, LoadingState, Notice, RefreshingIndicator, StatusTag } from "@evoloop/ui";
 import { errorDetail, errorText } from "../../shared/api";
+import { listedCapabilities } from "../../shared/collaborationSwitch";
 import { useProjectCapabilities, useProjectRepositories } from "../../shared/projectConfiguration";
 import { allowedPathsText, repositoryStanding } from "../../shared/repositoryPresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
@@ -43,7 +44,8 @@ function Capabilities({ projectId }: { projectId: string }) {
     return <>{stale}<Notice tone="waiting" title="无法判断">{said.text}</Notice>
       <FullIdentifiers rows={[{ label: "原因代码", value: said.code }]} /><ReadLine what="能力结论" read={read} /></>;
   }
-  const rows = capabilityRows(view.items);
+  // The external sync's row is left out where the whole service has it switched off: there is nothing for this project to configure.
+  const rows = capabilityRows(listedCapabilities(view.items));
   return <>
     {stale}
     {capabilityNotices(view.items).map(text => <Notice key={text} tone="waiting">{text}</Notice>)}

@@ -13,6 +13,7 @@ import { api, errorText, request } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
 import { useProjectPages, useProjectQuery } from "../../shared/query";
 import { timingDuration, timingStageLabel, waitingKindLabel, waitingParty } from "../../shared/taskTiming";
+import { personalPhaseLabel } from "../../shared/taskStatus";
 import { responsibleText } from "../../shared/workPresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { ResponsibleName } from "../../shared/ui/RecordName";
@@ -239,6 +240,7 @@ export function TaskArrangementFacts({ projectId, detail, leader, responsibleNam
   const noticeItems = (notices.data?.pages ?? []).flatMap(page => page.items);
   const plan = leader.plan;
   const timing = leader.timing;
+  const personal = personalPhaseLabel(leader);
   const consumer = detail.proposal?.consumer ?? leader.delivery?.consumer ?? null;
   const responsibility = leader.responsible.kind === "role" && leader.responsible.id === detail.task.owner && responsibleName?.trim()
     ? responsibleText(leader.responsible, leader.assignment, { state: "named", name: responsibleName.trim() })
@@ -252,7 +254,9 @@ export function TaskArrangementFacts({ projectId, detail, leader, responsibleNam
       {timing.rounds.length > 0 && <details><summary className="w-fit cursor-pointer text-caption text-primary hover:underline">查看 {timing.rounds.length} 轮阶段区间</summary>
         <ol className="mt-1 flex flex-col gap-1">{timing.rounds.map(round => <li key={round.number} className="text-caption text-text-secondary">
           第 {round.number} 轮 · {date(round.startedAt ?? undefined)} 至 {round.endedAt ? date(round.endedAt) : "进行中"} · {timingDuration(round.elapsedMs)}
-          <ul className="pl-4">{round.intervals.map((interval, index) => <li key={index}>{timingStageLabel[interval.stage] ?? "阶段未知"} · {date(interval.startedAt ?? undefined)} 至 {interval.endedAt ? date(interval.endedAt) : "进行中"}</li>)}</ul>
+          <ul className="pl-4">{round.intervals.map((interval, index) => <li key={index}>{!interval.endedAt && personal && round === timing.rounds.at(-1) && interval === round.intervals.at(-1)
+            ? <>{personal} · {date(timing.current.startedAt ?? undefined)} 起（个人交接单独计时）</>
+            : <>{timingStageLabel[interval.stage] ?? "阶段未知"} · {date(interval.startedAt ?? undefined)} 至 {interval.endedAt ? date(interval.endedAt) : "进行中"}</>}</li>)}</ul>
         </li>)}</ol></details>}
       <Fine>阶段来源{timing.current.source ? "见完整标识" : "未知"} · 观察于 {date(timing.observedAt)}；未知的时间不计为零。</Fine>
     </div> : <Fine>阶段时间还没有读回。</Fine>}
