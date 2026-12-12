@@ -108,7 +108,7 @@ evoloop machine join --hub https://hub.example --code <加入码> --workspace-ro
 
 核对机器没有新增对外监听：`lsof -nP -iTCP -sTCP:LISTEN` 里应只有原来的 `127.0.0.1` coordinator（连接器只向外连）。浏览器与 CLI 经 Hub 使用项目：`EVOLOOP_API_URL` 指向 Hub，`EVOLOOP_TOKEN` 用个人令牌或服务身份令牌（见[CLI 指南](agent-cli.md)）。
 
-**工作台经 Hub 登录（PR4，本 PR 合入后才算已合入）。** 构建工作台（`npm --workspace apps/workbench run build`）后，Hub 默认托管检出里的 `apps/workbench/dist`（`HUB_WEB_ROOT` 可指向别处；没有 `index.html` 就不托管，只有 API 与纯页面）。Hub 正这样托管检出里的 `dist` 时不要原地重新构建；原因和发布脚本怎么避开见[下面·发布脚本](#发布脚本)。`HUB_PUBLIC_ORIGIN` 必须是浏览器实际打开的地址（写请求的 `Origin` 与它比较）；cookie 是 `Secure`，浏览器只在 HTTPS 或回环地址上保存它。打开 Hub 地址，用 Hub 账号邮箱与密码登录，列出的是自己的项目与各自的机器状态。本地令牌模式不变：直接打开 coordinator 的地址仍是粘贴令牌。Hub 账号要经工作台给 Session 发消息，需要在私有配置的 `sessionMessages.grants` 加一项 `"senderKind":"hub"` 的授权（可再写 `"senderClass":"user"` 表示这是使用者本人的账号，或 `"service"` 表示不是人的服务身份，不写则接收方只知道“经 Hub 的身份”），见 [Hub 第 13 节](../architecture/hub.md#13-工作台经-hub-登录h1-pr4task-9ea06625)。
+**工作台经 Hub 登录（PR4，本 PR 合入后才算已合入）。** 构建工作台（`npm --workspace apps/workbench run build`）后，Hub 默认托管检出里的 `apps/workbench/dist`（`HUB_WEB_ROOT` 可指向别处；没有 `index.html` 就不托管，只有 API 与纯页面）。Hub 正这样托管检出里的 `dist` 时不要原地重新构建；原因和发布脚本怎么避开见[下面·发布脚本](#发布脚本)。`HUB_PUBLIC_ORIGIN` 必须是浏览器实际打开的地址（写请求的 `Origin` 与它比较）；cookie 是 `Secure`，浏览器只在 HTTPS 或回环地址上保存它。打开 Hub 地址，用 Hub 账号邮箱与密码登录，列出的是自己的项目与各自的机器状态。本地令牌模式不变：直接打开 coordinator 的地址仍是粘贴令牌。Hub 账号要经工作台给 Session 发消息，需要在私有配置的 `sessionMessages.grants` 加一项 `"senderKind":"hub"` 的授权（可再写 `"senderClass":"user"` 表示这是使用者本人的账号，或 `"service"` 表示不是人的服务身份，不写则接收方只知道“经 Hub 的身份”），见 [Hub 第 13 节](../architecture/hub.md#7-工作台经-hub-登录)。
 
 自建一个 Hub 加一台机器做候选核对的最小步骤：用一次性 PostgreSQL 建 Hub 库，`hub:init` 建管理员，起 Hub（`HUB_HOST=127.0.0.1`，同机试用即可，`HUB_PUBLIC_ORIGIN` 填访问用的地址），管理员登录后创建账号、项目（`projectId` 填机器上 coordinator 里已有的项目 ID，`machineId` 填刚登记的机器）、个人令牌与服务身份，再按上面加入机器。不要使用正式实例的端口 `55432`，不要把真实令牌、主机名或路径写进仓库。测试或演练不要连接正式实例的 `55432`；用 `npm run test-pg` 约定的一次性实例，并在演练后停止、删除。
 
@@ -348,7 +348,7 @@ git diff --check
 
 **发现失败会让 `test:unit` 失败。** 发现脚本在找不到任何测试、输出不是 `scripts/…test.mjs` 路径、有重复项或崩溃时，先不输出任何东西并以非零退出；命令里的 `files=$(…) && [ -n "$files" ] &&` 让整条命令随之停止（发现脚本被改坏而“退出 0 却什么也不输出”时，`[ -n "$files" ]` 也会拦住），而不是少跑脚本测试还显示通过。
 
-**排除与分组。** 发现脚本只跳过另有归属的目录：`scripts/docs`、`scripts/architecture-map`（它们的 `.js` 套件属 `test:docs`）和 `scripts/research`（研究代码）。但**覆盖检查的全集不套用这份跳过表**，只排除 `node_modules`：在这些目录里放一个 `.test.mjs`，既没有 `test:unit` 发现它，`test:docs` 也只匹配 `*.test.js`，覆盖检查会失败——把它移出这些目录、改成 `.test.js` 让 `test:docs` 跑，或登记到 `MANUAL_ONLY` 并写明理由。确实无法在 CI 运行的测试登记在 `scripts/lib/script-tests.mjs` 的 `MANUAL_ONLY` 里，这是唯一的排除办法，发现脚本据此跳过（目前只有 `scripts/backup.test.mjs`：它需要专用的 `evoloop_backup_test` 库和 PostgreSQL 18 客户端工具，CI 里没有，按本页的备份章节手动运行）。`scripts/ci-test-coverage.test.mjs` 沿工作流里的 `npm run` 逐层展开，找出没人运行、也不在 `MANUAL_ONLY` 里的测试并失败；`MANUAL_ONLY` 里的条目失效（文件不在了，或 CI 开始运行它）时也失败，免得清单悄悄过期。
+**排除与分组。** 发现脚本只跳过另有归属的目录：`scripts/docs`（它的 `.js` 套件属 `test:docs`）和 `scripts/research`（研究代码）。但**覆盖检查的全集不套用这份跳过表**，只排除 `node_modules`：在这些目录里放一个 `.test.mjs`，既没有 `test:unit` 发现它，`test:docs` 也只匹配 `*.test.js`，覆盖检查会失败——把它移出这些目录、改成 `.test.js` 让 `test:docs` 跑，或登记到 `MANUAL_ONLY` 并写明理由。确实无法在 CI 运行的测试登记在 `scripts/lib/script-tests.mjs` 的 `MANUAL_ONLY` 里，这是唯一的排除办法，发现脚本据此跳过（目前只有 `scripts/backup.test.mjs`：它需要专用的 `evoloop_backup_test` 库和 PostgreSQL 18 客户端工具，CI 里没有，按本页的备份章节手动运行）。`scripts/ci-test-coverage.test.mjs` 沿工作流里的 `npm run` 逐层展开，找出没人运行、也不在 `MANUAL_ONLY` 里的测试并失败；`MANUAL_ONLY` 里的条目失效（文件不在了，或 CI 开始运行它）时也失败，免得清单悄悄过期。
 
 ### 浏览器测试要接进 CI 的 `browser` 作业
 

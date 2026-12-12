@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "发布新版本怎样走",
+    "subtitle": "scripts/release/release.mjs 的十二步；停服是分界：之前失败什么都不改，之后失败自动切回旧版本",
+    "locale": "zh-CN",
+    "output": "docs/assets/deploy-release.html",
+    "quality_profile": "showcase",
+    "legend": { "mode": "hidden" }
+  },
+  "lanes": [
+    { "id": "up", "label": "服务照常运行" },
+    { "id": "down", "label": "停服窗口" },
+    { "id": "back", "label": "切换与核对" },
+    { "id": "fail", "label": "失败分流" }
+  ],
+  "nodes": [
+    { "id": "prep", "lane": "up", "col": 0, "type": "backend", "label": "准备 · 构建 · 测试 · 预检", "sublabel": "新版本目录；提交须在远端主分支" },
+    { "id": "drain", "lane": "up", "col": 1, "type": "backend", "label": "排空并等空闲", "sublabel": "wait-idle：没有在途 Run 和消息 Turn" },
+    { "id": "stop", "lane": "down", "col": 2, "type": "security", "label": "停服", "sublabel": "端口和数据库咨询锁都已释放" },
+    { "id": "backup", "lane": "down", "col": 3, "type": "database", "label": "备份", "sublabel": "PostgreSQL＋Blob，逐文件哈希清单" },
+    { "id": "migrate", "lane": "down", "col": 4, "type": "database", "label": "迁移", "sublabel": "按编号执行；可选 post-migrate 核对" },
+    { "id": "switch", "lane": "back", "col": 4, "type": "backend", "label": "切换 · 重指 CLI · 启动", "sublabel": "原子换当前链接，拿到租约才算启动" },
+    { "id": "check", "lane": "back", "col": 5, "type": "backend", "label": "发布后检查", "sublabel": "/api/version 提交一致；之后解除排空", "tag": "完成" },
+    { "id": "failA", "lane": "fail", "col": 1, "type": "external", "label": "停服前失败", "sublabel": "什么都没改；修好后 --from 续跑" },
+    { "id": "failB", "lane": "fail", "col": 5, "type": "security", "label": "停服后失败", "sublabel": "自动切回旧版；从 wait-idle 重来", "tag": "dataMayBeChanged" }
+  ],
+  "edges": [
+    { "id": "e1", "from": "prep", "to": "drain", "role": "main" },
+    { "id": "e2", "from": "drain", "to": "stop", "label": "已排空", "role": "main" },
+    { "id": "e3", "from": "stop", "to": "backup", "label": "锁已释放", "role": "main" },
+    { "id": "e4", "from": "backup", "to": "migrate", "role": "main" },
+    { "id": "e5", "from": "migrate", "to": "switch", "role": "main" },
+    { "id": "e6", "from": "switch", "to": "check", "role": "main" },
+    { "id": "e7", "from": "drain", "to": "failA", "label": "任一步失败", "role": "branch" },
+    { "id": "e8", "from": "migrate", "to": "failB", "label": "任一步失败", "role": "branch" }
+  ],
+  "mainPath": ["prep", "drain", "stop", "backup", "migrate", "switch", "check"],
+  "cards": [
+    { "dot": "cyan", "title": "默认只打印计划", "items": ["plan 只打印；run 加 --execute 才执行，每步写入仓库外的发布记录。", "主机、路径、钩子只在仓库外的私有配置里。"] },
+    { "dot": "amber", "title": "回滚只切代码", "items": ["rollback 把当前链接切回上一版本目录。", "已写入新 schema 的数据要靠备份恢复到新的空库。"] }
+  ]
+}

@@ -28,7 +28,7 @@
 | Session 怎样运行与恢复，Codex 与 Claude 有何不同 | [Session 运行时](docs/architecture/session-runtime.md) |
 | 常驻实例怎样部署、发布和迁移 | [部署与迁移](docs/architecture/deployment.md) |
 | 选择什么语言与核心技术 | [技术选型](docs/architecture/technology-selection.md) |
-| 任务、需求文档和外部平台怎样连起来 | [项目数据与 Connector](docs/architecture/project-data.md) |
+| 任务、文档和关系存在哪、谁是权威 | [项目数据](docs/architecture/project-data.md) |
 | 层级、组件、数据归属和失败恢复 | [架构总览](docs/architecture/overview.md) |
 | 任务、会话和交接的最小接口语义 | [接口与协作合同](docs/architecture/contracts.md) |
 | 如何开展开发、验证和文档维护 | [开发规范](docs/development/standards.md) · [文档维护](docs/development/documentation.md) |

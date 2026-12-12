@@ -232,7 +232,7 @@ W1/W2/W3/W5 上线前，现有实例仍按原路径逐条投递。不论哪种�
 - 每个新派发仍消耗原剩余额度。返工与独立反馈需要更多运行时，先作明确的范围与成本决定，不重置历史计数。经明确批准的有限增额也必须在原 Loop 内记录旧上限、新上限、理由与责任者，保持已用计数；它不是失败后的默认动作。
 - 这条恢复入口的实现与隔离检查不代替原失败路径上的实际使用复测。
 
-具体命令见[业务 CLI](../development/agent-cli.md)，因果与恢复围栏见[协调合同](../architecture/contracts.md#5-coordinator派发交接与恢复)。
+具体命令见[业务 CLI](../development/agent-cli.md)，因果与恢复围栏见[协调合同](../architecture/contracts.md#coordinator派发对账与恢复)。
 
 ### 完整例子：一次性产品体验带回 issue
 
