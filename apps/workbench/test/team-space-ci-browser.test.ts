@@ -98,7 +98,8 @@ test("团队: 统筹安排 in cards, layers and rows; the rail's icons, hint and
     await detail.waitFor();
     assert.match(await detail.getByRole("group", { name: "正在做" }).innerText(), /任务列表与筛选/);
     assert.match(await detail.getByRole("group", { name: "已分派" }).innerText(), /右栏信息核对[\s\S]*待验收[\s\S]*智能体返回入口/);
-    assert.match(await detail.getByRole("group", { name: "排队" }).innerText(), /日程提醒接入[\s\S]*第 1 位 · 暂停中/);
+    // Resident queue positions are zero-based. The claimed task at position 0 still precedes this held task at position 1.
+    assert.match(await detail.getByRole("group", { name: "排队" }).innerText(), /日程提醒接入[\s\S]*第 2 位 · 暂停中/);
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
     // 全部展开 opens every agent that holds something at once (what the old board showed without a click), and folds them again.
     const expandAll = main.locator("[data-expand-all]");
