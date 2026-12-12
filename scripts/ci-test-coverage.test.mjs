@@ -38,7 +38,7 @@ const globToRegExp = glob => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\
 /**
  * Which script tests no CI-reachable script runs, and which MANUAL_ONLY entries no longer apply.
  * The universe is every `.test.mjs`/`.test.js` under scripts/ except in node_modules, NOT the directories test:unit's discovery
- * skips: a test in scripts/docs, scripts/research or scripts/architecture-map that no group matches must be reported, not hidden.
+ * skips: a test in scripts/docs or scripts/research that no group matches must be reported, not hidden.
  * `discoverySkip` and `manualOnly` exist so tests can simulate a wrong skip list or a registered exception.
  */
 export function coverage(root = realRoot, { discoverySkip = OTHER_GROUPS, manualOnly = MANUAL_ONLY } = {}) {
@@ -56,7 +56,7 @@ export function coverage(root = realRoot, { discoverySkip = OTHER_GROUPS, manual
 
 test("every scripts/**/*.test.* file is run by a script a CI workflow runs, or is listed in MANUAL_ONLY with a reason", () => {
   const { unreached, stale } = coverage();
-  assert.deepEqual(unreached, [], `tests no CI workflow runs (.test.mjs files are found by ${DISCOVERY} automatically, except under scripts/docs, scripts/research and scripts/architecture-map: move such a test out, make it a .test.js for test:docs, or list it in MANUAL_ONLY with a reason): ${unreached.join(", ")}`);
+  assert.deepEqual(unreached, [], `tests no CI workflow runs (.test.mjs files are found by ${DISCOVERY} automatically, except under scripts/docs and scripts/research: move such a test out, make it a .test.js for test:docs, or list it in MANUAL_ONLY with a reason): ${unreached.join(", ")}`);
   assert.deepEqual(stale, [], `MANUAL_ONLY entries that no longer apply: ${stale.join(", ")}`);
   for (const [path, reason] of Object.entries(MANUAL_ONLY)) assert.ok(reason.length > 20, `${path} needs a real reason`);
 });
@@ -121,8 +121,8 @@ test("MANUAL_ONLY tests are never discovered but are accounted for; a docs-group
   assert.deepEqual(coverage(root).stale, []);
 });
 
-test("a stray .test.mjs in scripts/docs, scripts/research or scripts/architecture-map is reported, because test:unit skips those directories and no other group matches it", () => {
-  for (const dir of ["docs", "research", "architecture-map"]) {
+test("a stray .test.mjs in scripts/docs or scripts/research is reported, because test:unit skips those directories and no other group matches it", () => {
+  for (const dir of ["docs", "research"]) {
     const root = scratch({ [`scripts/${dir}/zz-stray.test.mjs`]: passing("stray"), "scripts/ok.test.mjs": passing("ok") });
     assert.deepEqual(listScriptTests(root), ["scripts/ok.test.mjs"], `${dir}: test:unit does not discover it`);
     assert.deepEqual(coverage(root).unreached, [`scripts/${dir}/zz-stray.test.mjs`], `${dir}: the coverage check must fail`);

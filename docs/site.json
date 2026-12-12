@@ -224,7 +224,7 @@
     {
       "path": "docs/architecture/overview.md",
       "title": "架构总览",
-      "group": "架构 · 整体与主线",
+      "group": "架构 · 整体",
       "headingAliases": {
         "1-目标决定与当前事实": "1-架构要接住什么",
         "2-分层与依赖": "2-系统由什么组成",
@@ -240,9 +240,110 @@
       }
     },
     {
+      "path": "docs/architecture/project-data.md",
+      "title": "项目数据",
+      "group": "架构 · 对象与数据",
+      "headingAliases": {
+        "4-关系与认知读取": "3-关系与认知读取",
+        "3-文档表怎样设计": "4-文档表怎样设计",
+        "3a-工作文档怎样沉淀为仓库正式文档": "5-工作文档怎样沉淀为仓库正式文档",
+        "6-工作文档怎样沉淀为仓库正式文档": "5-工作文档怎样沉淀为仓库正式文档",
+        "7-首个切片与实际验收": "已决定还没做",
+        "6-首个切片与实际验收": "已决定还没做",
+        "1-为什么需要一起管理": "1-有哪些核心对象",
+        "2-三类对象怎样形成闭环": "2-对象怎样形成闭环",
+        "分工讨论与实际承接者的关系来源": "7-负责人讨论"
+      }
+    },
+    {
+      "path": "docs/architecture/contracts.md",
+      "title": "接口合同",
+      "group": "架构 · 对象与数据",
+      "headingAliases": {
+        "对象如何配合": "合同怎样配合",
+        "1-通用身份与结果": "身份与对象权限",
+        "项目身份与对象权限": "身份与对象权限",
+        "状态分别回答什么": "操作结果与状态",
+        "2-taskstore行动状态的唯一权威": "taskstore行动状态的唯一权威",
+        "正文执行与验收责任": "taskstore行动状态的唯一权威",
+        "2a-documentstore-与-relationstore": "documentstore过程文档与修订",
+        "3-evidencestore": "原件与来源blobstoredocumentsource-与-evidencestore",
+        "知识后端可替换合同": "原件与来源blobstoredocumentsource-与-evidencestore",
+        "3a-documentsource-与-contextquery": "contextquery为人和-session-装配上下文",
+        "3b-工作台-query--command-合同": "命令查询与同库事务",
+        "unitofwork同库原子命令": "命令查询与同库事务",
+        "4-roleregistry-与-sessionruntime": "roleregistry职责分类与修订",
+        "5-coordinator派发交接与恢复": "coordinator派发对账与恢复",
+        "验收接力与临时-session-退役": "验收声明接力与关闭条件",
+        "6-stagereview从交付到下一阶段": "stagereview从交付到下一阶段",
+        "7-schedulestore-与触发实例": "schedulestore-与触发实例",
+        "7a-connector-与-externalbinding": "connector-与-externalbinding",
+        "8-合同验收与尚未承诺的保证": "已决定还没做",
+        "9-分工讨论的可信关系反查": "分工讨论的可信关系反查"
+      }
+    },
+    {
+      "path": "docs/architecture/storage.md",
+      "title": "存储",
+      "group": "架构 · 对象与数据",
+      "headingAliases": {
+        "对象与固定依据模型": "1-数据放在哪里",
+        "权威与共同键": "2-共同键和约束写法",
+        "关系与执行基线": "关系导航链接和固定依据分开",
+        "导航关系与版本绑定": "关系导航链接和固定依据分开",
+        "执行依据集合与旧运行": "任务和固定依据",
+        "外部绑定的约束": "外部连接与出站",
+        "迁移-054-到-087-新增的表和列": "4-运行侧sessionrun证据调度与通知",
+        "事务幂等和读取": "6-一次命令的事务与幂等",
+        "原件权限删除和恢复": "9-删除权限与恢复的边界",
+        "原件登记与发布": "8-原件文件",
+        "文件与数据库的恢复边界": "9-删除权限与恢复的边界",
+        "权限删除与跨系统恢复": "9-删除权限与恢复的边界",
+        "技术选择是否合理": "已决定还没做",
+        "evoloop-何时接入对象存储": "已决定还没做",
+        "切片与验收": "10-迁移文件"
+      }
+    },
+    {
+      "path": "docs/architecture/session-runtime.md",
+      "title": "Session 运行时",
+      "group": "架构 · 运行",
+      "headingAliases": {
+        "session-队伍dec-045-q1": "session-队伍",
+        "宿主失联的三种情况": "宿主失联",
+        "调度架构的落地状态dec-045": "已决定还没做",
+        "9-实现配置与使用": "9-配置开关与默认值"
+      }
+    },
+    {
+      "path": "docs/architecture/codex-integration.md",
+      "title": "Codex 接入",
+      "group": "架构 · 运行",
+      "headingAliases": {
+        "端口合同拟议": "端口合同",
+        "受管-worker-自动接续候选": "受管自动循环的-worker",
+        "关闭与轨迹读取": "命名关闭与-run-轨迹",
+        "在原工作台升级": "状态与恢复规则",
+        "隔离实测与生产能力分开": "与-codex-desktop-的分工",
+        "进入实现的切片与验收": "状态与恢复规则"
+      }
+    },
+    {
+      "path": "docs/architecture/message-connectors.md",
+      "title": "消息 Connector",
+      "group": "架构 · 运行",
+      "headingAliases": {
+        "在整体中的位置": "1-在系统里的位置与支持范围",
+        "标准模式的组成": "1-在系统里的位置与支持范围",
+        "路由合同与权限": "3-路由一条会话对一个-session",
+        "两种接收模式": "4-谁能启用谁能触发",
+        "来源处理与恢复": "5-结果不明时怎样恢复"
+      }
+    },
+    {
       "path": "docs/architecture/hub.md",
-      "title": "Hub 账号、邀请与项目成员",
-      "group": "架构 · 整体与主线",
+      "title": "Hub",
+      "group": "架构 · 运行",
       "headingAliases": {
         "1-为什么单独做-hub": "1-hub-是什么为什么单独做",
         "2-进程数据库与代码边界": "进程数据库与配置",
@@ -272,132 +373,43 @@
       }
     },
     {
-      "path": "docs/architecture/project-data.md",
-      "title": "任务、文档与关系",
-      "group": "架构 · 整体与主线",
+      "path": "docs/architecture/deployment.md",
+      "title": "部署与迁移",
+      "group": "架构 · 运行",
       "headingAliases": {
-        "4-关系与认知读取": "3-关系与认知读取",
-        "3-文档表怎样设计": "4-文档表怎样设计",
-        "3a-工作文档怎样沉淀为仓库正式文档": "5-工作文档怎样沉淀为仓库正式文档",
-        "6-工作文档怎样沉淀为仓库正式文档": "5-工作文档怎样沉淀为仓库正式文档",
-        "7-首个切片与实际验收": "已决定还没做",
-        "6-首个切片与实际验收": "已决定还没做",
-        "1-为什么需要一起管理": "1-有哪些核心对象",
-        "2-三类对象怎样形成闭环": "2-对象怎样形成闭环",
-        "分工讨论与实际承接者的关系来源": "7-负责人讨论"
+        "6-尚未决定的事": "还没决定"
       }
     },
     {
       "path": "docs/architecture/packages.md",
-      "title": "包架构与运行分层",
-      "group": "架构 · 运行与实现",
+      "title": "包架构",
+      "group": "架构 · 实现",
       "headingAliases": {
-        "主数据与协作投影": "主数据"
+        "主数据与协作投影": "一次写入怎样到达主数据",
+        "三部分映射到一个-core": "core-里的目录",
+        "完整模块索引": "1-有哪些工作区",
+        "进程与权威边界": "2-进程与权威边界",
+        "主数据": "一次写入怎样到达主数据",
+        "执行与外部正文": "2-进程与权威边界",
+        "源码依赖": "3-源码依赖规则",
+        "当前工作区与目标责任": "1-有哪些工作区",
+        "后来新增的四个工作区": "1-有哪些工作区",
+        "切片与验证": "1-有哪些工作区"
       }
     },
     {
       "path": "docs/architecture/technology-selection.md",
       "title": "技术选型",
-      "group": "架构 · 运行与实现",
+      "group": "架构 · 实现",
       "headingAliases": {
-        "2-为什么主语言选-typescript": "1-为什么主语言选-typescript",
-        "4-wiki-到底选哪个复用什么": "2-wiki-到底选哪个复用什么",
-        "5-正式采用与-fork-的门槛": "3-正式采用与-fork-的门槛",
-        "1-推荐决定": "4-推荐决定",
-        "3-数据与部署边界": "5-数据与部署边界"
-      }
-    },
-    {
-      "path": "docs/architecture/contracts.md",
-      "title": "接口与协作合同",
-      "group": "架构 · 合同与存储",
-      "headingAliases": {
-        "对象如何配合": "合同怎样配合",
-        "1-通用身份与结果": "身份与对象权限",
-        "项目身份与对象权限": "身份与对象权限",
-        "状态分别回答什么": "操作结果与状态",
-        "2-taskstore行动状态的唯一权威": "taskstore行动状态的唯一权威",
-        "正文执行与验收责任": "taskstore行动状态的唯一权威",
-        "2a-documentstore-与-relationstore": "documentstore过程文档与修订",
-        "3-evidencestore": "原件与来源blobstoredocumentsource-与-evidencestore",
-        "知识后端可替换合同": "原件与来源blobstoredocumentsource-与-evidencestore",
-        "3a-documentsource-与-contextquery": "contextquery为人和-session-装配上下文",
-        "3b-工作台-query--command-合同": "命令查询与同库事务",
-        "unitofwork同库原子命令": "命令查询与同库事务",
-        "4-roleregistry-与-sessionruntime": "roleregistry职责分类与修订",
-        "5-coordinator派发交接与恢复": "coordinator派发对账与恢复",
-        "验收接力与临时-session-退役": "验收声明接力与关闭条件",
-        "6-stagereview从交付到下一阶段": "stagereview从交付到下一阶段",
-        "7-schedulestore-与触发实例": "schedulestore-与触发实例",
-        "7a-connector-与-externalbinding": "connector-与-externalbinding",
-        "8-合同验收与尚未承诺的保证": "已决定还没做",
-        "9-分工讨论的可信关系反查": "分工讨论的可信关系反查"
-      }
-    },
-    {
-      "path": "docs/architecture/storage.md",
-      "title": "存储逻辑与固定依据",
-      "group": "架构 · 合同与存储",
-      "headingAliases": {
-        "对象与固定依据模型": "1-数据放在哪里",
-        "权威与共同键": "2-共同键和约束写法",
-        "关系与执行基线": "关系导航链接和固定依据分开",
-        "导航关系与版本绑定": "关系导航链接和固定依据分开",
-        "执行依据集合与旧运行": "任务和固定依据",
-        "外部绑定的约束": "外部连接与出站",
-        "迁移-054-到-087-新增的表和列": "4-运行侧sessionrun证据调度与通知",
-        "事务幂等和读取": "6-一次命令的事务与幂等",
-        "原件权限删除和恢复": "9-删除权限与恢复的边界",
-        "原件登记与发布": "8-原件文件",
-        "文件与数据库的恢复边界": "9-删除权限与恢复的边界",
-        "权限删除与跨系统恢复": "9-删除权限与恢复的边界",
-        "技术选择是否合理": "附建议移到技术选型页的原文",
-        "evoloop-何时接入对象存储": "已决定还没做",
-        "切片与验收": "10-迁移文件"
-      }
-    },
-    {
-      "path": "docs/architecture/session-runtime.md",
-      "title": "Session 运行时",
-      "group": "架构 · 运行与实现",
-      "headingAliases": {
-        "session-队伍dec-045-q1": "session-队伍",
-        "宿主失联的三种情况": "宿主失联",
-        "调度架构的落地状态dec-045": "已决定还没做",
-        "9-实现配置与使用": "9-配置开关与默认值"
-      }
-    },
-    {
-      "path": "docs/architecture/codex-integration.md",
-      "title": "Codex 运行时接入",
-      "group": "架构 · 运行与实现",
-      "headingAliases": {
-        "端口合同拟议": "端口合同",
-        "受管-worker-自动接续候选": "受管自动循环的-worker",
-        "关闭与轨迹读取": "命名关闭与-run-轨迹",
-        "在原工作台升级": "状态与恢复规则",
-        "隔离实测与生产能力分开": "与-codex-desktop-的分工",
-        "进入实现的切片与验收": "状态与恢复规则"
-      }
-    },
-    {
-      "path": "docs/architecture/message-connectors.md",
-      "title": "消息 Connector",
-      "group": "架构 · 运行与实现",
-      "headingAliases": {
-        "在整体中的位置": "1-在系统里的位置与支持范围",
-        "标准模式的组成": "1-在系统里的位置与支持范围",
-        "路由合同与权限": "3-路由一条会话对一个-session",
-        "两种接收模式": "4-谁能启用谁能触发",
-        "来源处理与恢复": "5-结果不明时怎样恢复"
-      }
-    },
-    {
-      "path": "docs/architecture/deployment.md",
-      "title": "部署与迁移",
-      "group": "架构 · 运行与实现",
-      "headingAliases": {
-        "6-尚未决定的事": "还没决定"
+        "1-为什么主语言选-typescript": "2-为什么主语言选-typescript",
+        "4-推荐决定": "1-现在用什么",
+        "1-推荐决定": "1-现在用什么",
+        "3-数据与部署边界": "5-数据与部署边界",
+        "6-什么时候升级技术而不是一开始堆齐": "6-什么时候升级或更换",
+        "7-确认后怎样进入实现": "已决定还没做",
+        "2-wiki-到底选哪个复用什么": "1-现在用什么",
+        "3-正式采用与-fork-的门槛": "6-什么时候升级或更换"
       }
     },
     {

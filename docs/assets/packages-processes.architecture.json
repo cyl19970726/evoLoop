@@ -1,0 +1,346 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "代码包怎样装配成进程",
+    "subtitle": "协调服务装配 core 与边界包，独占项目数据；Hub 单独一个进程和一个库；工作台和 CLI 只是客户端",
+    "locale": "zh-CN",
+    "output": "docs/assets/packages-processes.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    },
+    "animation": "none"
+  },
+  "components": [
+    {
+      "id": "wb",
+      "type": "frontend",
+      "label": "apps/workbench",
+      "sublabel": "在浏览器里运行 · contracts + ui",
+      "pos": [
+        280,
+        40
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "cli",
+      "type": "frontend",
+      "label": "apps/cli",
+      "sublabel": "每条命令一个进程 · contracts",
+      "pos": [
+        520,
+        40
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "hub",
+      "type": "backend",
+      "label": "apps/hub",
+      "sublabel": "账号 · 成员 · 机器转发",
+      "pos": [
+        760,
+        40
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "hubpg",
+      "type": "database",
+      "label": "Hub PostgreSQL",
+      "sublabel": "独立库，不存项目内容",
+      "pos": [
+        1000,
+        40
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "apps/coordinator：共同 API 与 core 用例",
+      "sublabel": "Fastify 路由 · 调度与消息泵 · 权限、版本与状态规则在 core",
+      "pos": [
+        40,
+        230
+      ],
+      "size": [
+        1170,
+        68
+      ]
+    },
+    {
+      "id": "pgad",
+      "type": "backend",
+      "label": "adapter-postgres",
+      "sublabel": "UnitOfWork · 迁移",
+      "pos": [
+        40,
+        390
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "blobad",
+      "type": "backend",
+      "label": "adapter-local-blobs",
+      "sublabel": "BlobStore",
+      "pos": [
+        280,
+        390
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "gitad",
+      "type": "backend",
+      "label": "adapter-git-documents",
+      "sublabel": "DocumentSource",
+      "pos": [
+        520,
+        390
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "rtad",
+      "type": "backend",
+      "label": "两个运行时适配包",
+      "sublabel": "codex-app-server · claude-agent-sdk",
+      "pos": [
+        760,
+        390
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "wxad",
+      "type": "backend",
+      "label": "connector-wechat",
+      "sublabel": "网关命令白名单",
+      "pos": [
+        1000,
+        390
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "项目 PostgreSQL",
+      "sublabel": "任务 · 文档 · 运行记录",
+      "pos": [
+        40,
+        580
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "blob",
+      "type": "database",
+      "label": "Blob 目录",
+      "sublabel": "较大原件，按 hash 存",
+      "pos": [
+        280,
+        580
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "git",
+      "type": "external",
+      "label": "受管项目 Git",
+      "sublabel": "正式文档正文",
+      "pos": [
+        520,
+        580
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "rt",
+      "type": "external",
+      "label": "运行时进程",
+      "sublabel": "Codex 共用一个 · Claude 每轮一个",
+      "pos": [
+        760,
+        580
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "gw",
+      "type": "external",
+      "label": "消息平台网关",
+      "sublabel": "本机进程，持平台凭据",
+      "pos": [
+        1000,
+        580
+      ],
+      "size": [
+        210,
+        68
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "apps/coordinator 进程 · 单活写者",
+      "wraps": [
+        "api",
+        "pgad",
+        "blobad",
+        "gitad",
+        "rtad",
+        "wxad"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "region",
+      "label": "apps/hub 进程",
+      "wraps": [
+        "hub"
+      ],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    {
+      "from": "wb",
+      "to": "api",
+      "label": "查询与命令",
+      "variant": "emphasis"
+    },
+    {
+      "from": "cli",
+      "to": "api",
+      "label": "查询与命令",
+      "variant": "emphasis"
+    },
+    {
+      "from": "hub",
+      "to": "api",
+      "label": "转发请求 · 长连接由协调服务发起",
+      "variant": "dashed"
+    },
+    {
+      "from": "hub",
+      "to": "hubpg"
+    },
+    {
+      "from": "api",
+      "to": "pgad"
+    },
+    {
+      "from": "api",
+      "to": "blobad"
+    },
+    {
+      "from": "api",
+      "to": "gitad"
+    },
+    {
+      "from": "api",
+      "to": "rtad"
+    },
+    {
+      "from": "api",
+      "to": "wxad"
+    },
+    {
+      "from": "pgad",
+      "to": "pg",
+      "label": "同库事务读写"
+    },
+    {
+      "from": "blobad",
+      "to": "blob",
+      "label": "临时写 · 核验 · 发布"
+    },
+    {
+      "from": "gitad",
+      "to": "git",
+      "label": "固定 commit 只读",
+      "variant": "dashed"
+    },
+    {
+      "from": "rtad",
+      "to": "rt",
+      "label": "启动并驱动"
+    },
+    {
+      "from": "wxad",
+      "to": "gw",
+      "label": "调用固定命令"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "谁持有哪份数据",
+      "items": [
+        "项目 PostgreSQL 只有协调服务写，同一时间只有一个协调服务在写。",
+        "Hub PostgreSQL 只有 apps/hub 写，两个库不共享。",
+        "Git 正文只读；原生会话历史留在运行时。"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "不单独成进程的工作区",
+      "items": [
+        "contracts、core、ui 是库，只被装配进别的工作区。",
+        "connector-feishu、adapter-wiki-openviking 也装在协调服务里，配置打开才启用。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "工作台从哪里加载",
+      "items": [
+        "静态资源由协调服务同源提供，也可以由 Hub 托管。"
+      ]
+    }
+  ]
+}
