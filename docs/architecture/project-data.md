@@ -29,7 +29,7 @@
 | Discussion / DiscussionEvent | 负责人带什么固定依据讨论分工或方向，承接、决定和后续对象怎样追证 | `discussion`、`discussion_event`；交接和人工登记的正文只存在过程 DocumentRevision 里 |
 | Evidence | 观察到什么，在哪里核对 | 原件在受控位置或成果位置；evoLoop 登记定位、修订和关联 |
 | 关系 | 哪个任务依据哪份文档，什么结果触发了修订 | 按关系种类分表，见[第 3 节](#3-关系与认知读取) |
-| ExternalBinding | 哪个外部记录对应哪个内部对象，同步到哪个版本 | 任务投影用 `collaboration_binding`，外部消息用 Connector 的链接表；平台 ID 不代替内部业务 ID |
+| 外部记录的对应 | 哪个外部记录对应哪个内部对象 | 任务投影用 `collaboration_binding`，外部消息用 `connector_message_link`；平台 ID 不代替内部业务 ID |
 
 所有对象和不可变历史经同一个 PostgreSQL 主数据入口维护。观察日志只是源对象的可重建引用和状态摘要，Task、Document、Discussion、交付和使用记录各有权威，观察表不复制一套可编辑正文。
 
@@ -222,8 +222,6 @@ Role 的 `system` / `business` 分类和七种初始职责模板（lead、cognit
 
 ## 已决定、还没做
 
-- **带类型的通用关系。** 关系至少带项目、两端稳定 ID 和类型、相关修订、关系类型、建立者、依据、时间和当前有效性；`specifies`、`implements`、`justified_by`、`validates`、`contradicts`、`supersedes` 等类型要有定义，“implements”只表达实现目标，符合要求还需验收证据。现在只有第 3 节表里那几种按用途分开的关系表。
-- **完整的整理记录（`DocumentIncorporation`）。** 记录一次整理：来源过程文档及片段或固定修订、关联的 Task 与交付或决定、目标 repo / path / 章节和预期 base commit、纳入或不纳入的理由、责任者、候选变更或 PR，以及核实后的 merge commit。合入后用 `incorporated_into` 把来源修订关联到目标 GitSourceRef，由整理记录保留具体采纳范围。现在只实现了回链（`git_source_ref` 加 `incorporated` 决定）。
 - **自动化整理。** 工作台的“整理到仓库文档”入口和自动生成候选变更都还没有。
 - **无 Task 的直接 Session 关系**仍后置。
 - **过程文档的完整富文本协作编辑**后置。
