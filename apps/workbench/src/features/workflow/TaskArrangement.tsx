@@ -22,6 +22,7 @@ import { CommandForm, CommandFrame, conflictingFields, followLatest, formDirty, 
 import { attentionResolveCommand, followUpCommand, localInput, publicationCommand } from "./taskCommands";
 import { runStateName } from "./taskExperience";
 import { ActionRow, Fact, Fine, ReadNote, readCurrent, reasonField } from "./TaskForms";
+import { followUpParty } from "./TaskFollowUpSummary";
 import { withReturn } from "../../shared/returnLink";
 import { taskOrigin } from "./taskOrigin";
 import { actorRow, actorText } from "../../shared/actorPresentation";
@@ -43,9 +44,13 @@ type AttentionRead = { followUp: TaskAttentionFollowUp | null; followUpHistory: 
 
 async function readAttention(projectId: string, taskId: string): Promise<AttentionRead> {
   const value = await request<AttentionRead>("", `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/attention`, 15000);
+  const follow = value?.followUp;
   if (!value || !Array.isArray(value.items) || !Array.isArray(value.followUpHistory) ||
     value.items.some(item => item.taskId !== taskId || !item.id || !item.taskRevisionId) ||
-    value.followUp?.taskId !== undefined && value.followUp.taskId !== taskId) throw new Error("关注项响应与所选任务不符；请重新读取。");
+    follow != null && (follow.taskId !== taskId || !follow.taskRevisionId || typeof follow.actionTaken !== "string" ||
+      follow.waitingOn != null && (!followUpKinds.includes(follow.waitingOn.kind) || follow.waitingOn.id != null && typeof follow.waitingOn.id !== "string") ||
+      follow.nextCheckAt != null && (typeof follow.nextCheckAt !== "string" || !Number.isFinite(Date.parse(follow.nextCheckAt)))))
+    throw new Error("关注项响应与所选任务不符；请重新读取。");
   return value;
 }
 
@@ -61,10 +66,11 @@ function attentionWaiting(item: TaskAttentionItem, revisionId: string, leader: L
 }
 
 /** 当前关注: the open attention items of this task, each resolvable on the current revision, and the follow-up. */
-export function TaskAttentionSection({ context, detail, leader }: { context: MutationContext; detail: TaskDetail; leader: LeaderWorkTask }) {
+export function TaskAttentionSection({ context, detail, leader, read }: {
+  context: MutationContext; detail: TaskDetail; leader: LeaderWorkTask; read: ReturnType<typeof useTaskAttention>;
+}) {
   const projectId = context.projectId;
   const taskId = detail.task.id, revisionId = detail.task.currentRevisionId;
-  const read = useTaskAttention(projectId, taskId, revisionId);
   const [more, setMore] = React.useState<{ items: TaskAttentionItem[]; cursor: string | null; error: string } | null>(null);
   const value = read.data;
   const items = value ? [...value.items, ...(more?.items ?? []).filter(item => !value.items.some(old => old.id === item.id))] : [];
@@ -112,11 +118,11 @@ export function TaskAttentionSection({ context, detail, leader }: { context: Mut
     </li>)}</ul>}
     {cursor && <div><Button size="compact" variant="ghost" onClick={() => void readMore()}>读取更多关注项</Button></div>}
     {more?.error && <Notice tone="error">{more.error}</Notice>}
-    {value && <div className="flex flex-col gap-2">
+    {value && <div id="task-follow-up" tabIndex={-1} className="flex min-w-0 scroll-mt-20 flex-col gap-2 rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]">
       <h4 className="text-label font-semibold text-foreground">跟进安排</h4>
       {staleFollowUp && <Fine>已有的跟进属于任务的旧修订；核对当前任务后，按已有跟进的第 {value.followUp!.version} 版保存新的安排。</Fine>}
       {followUp ? <p className="text-label text-text-secondary [overflow-wrap:anywhere]">{decisionLabel[followUp.decision]} · {followUp.actionTaken}</p> : !staleFollowUp && <p className="text-label text-text-secondary">还没有跟进安排。</p>}
-      <Fine>等待 {followUp?.waitingOn ? waitingParty(followUp.waitingOn) : "责任未知"} · 下一检查点 {followUp?.nextCheckAt ? date(followUp.nextCheckAt) : "未定"}</Fine>
+      <Fine>等待方 {followUp ? followUpParty(followUp.waitingOn) : "责任未知"} · 下一检查点 {followUp?.nextCheckAt ? date(followUp.nextCheckAt) : "未定"}</Fine>
       {followUp?.releaseHandoff && (detail.task.state === "todo" || detail.task.state === "in_progress") && !publicationCurrent && <Fine>具备发布条件，等待维护者 · {date(followUp.releaseHandoff.readyForPublicationAt)} · {actorText(followUp.releaseHandoff.recipient)}</Fine>}
       {followUp?.releaseHandoff && (detail.task.state === "todo" || detail.task.state === "in_progress") && !publicationCurrent && <ActorIdentifiers actors={[["发布维护者", followUp.releaseHandoff.recipient]]} />}
       <Fine>{publicationCurrent ? `已发布且有固定证据 · ${date(followUp!.publication!.publishedAt)}`
