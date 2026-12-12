@@ -48,7 +48,7 @@ export function leaderSeat(duties: Pick<Duties, "roles" | "failed" | "stale">, d
   if (!duties.roles) return { label: "待核对", note: "正在读取 Leader 职责" };
   const established = duties.roles.some(role => role.proposal.templateKey === "lead"
     && (role.state === "trial" || role.state === "active" || role.state === "retirement-pending"));
-  return established ? { label: "还没有智能体", note: "Leader 职责已建立，可以连接或建立智能体" }
+  return established ? { label: "还没有智能体", note: "统筹职责已建立，可以连接或建立智能体" }
     : { label: "未配置", note: "还没有已建立的 Leader 职责" };
 }
 

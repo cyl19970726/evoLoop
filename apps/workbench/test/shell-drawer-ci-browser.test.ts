@@ -23,10 +23,10 @@ test("the mobile drawer fits short content and tabs above the fade on long conte
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   t.after(() => browser.close());
 
-  // The drawer is the whole sidebar: its eight entries fit a phone on a page with no list of its own (项目设置); 今天 (earlier briefs and 团队现在)
-  // and a task (the task list) are longer than the screen and scroll.
-  for (const [width, height, route] of [[390, 844, "settings"], [375, 740, "settings"], [390, 844, "overview"], [390, 844, `tasks/${tasks.t1.id}`]] as const) {
-    const short = route === "settings";
+  // The drawer is the whole sidebar: its entries fit a phone on a page with no list of its own (项目设置); 团队 (its people by duty, five
+  // here) fits too; a task (the task list) is longer than the screen and scrolls.
+  for (const [width, height, route] of [[390, 844, "settings"], [375, 740, "settings"], [390, 844, "team"], [390, 844, `tasks/${tasks.t1.id}`]] as const) {
+    const short = route === "settings" || route === "team";
     const sample = `${width}×${height} ${route}`;
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: "dark", reducedMotion: "reduce" });
     try {
@@ -37,7 +37,7 @@ test("the mobile drawer fits short content and tabs above the fade on long conte
       await page.getByRole("button", { name: "进入", exact: true }).click();
       await page.getByRole("button", { name: "打开项目导航" }).click();
       const drawer = page.getByRole("dialog", { name: "项目导航" });
-      const loaded = short ? drawer.locator("[data-account-row]") : route === "overview" ? drawer.locator("[data-team-now] [data-avatar=agent]").nth(4) : drawer.locator("[data-task-rail] [data-task-id]").first();
+      const loaded = route === "team" ? drawer.locator("[data-team-rail-person]").nth(4) : short ? drawer.locator("[data-account-row]") : drawer.locator("[data-task-rail] [data-task-id]").first();
       await loaded.waitFor({ timeout: 30000 });
       await page.evaluate(() => document.fonts.ready);
 

@@ -21,15 +21,16 @@ test("narrowing the window below 1100 never opens the right column's drawer by i
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
   const { token, projectId } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
+  const { tasks } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href) as Record<string, any>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
   const page = await context.newPage();
   const errors: string[] = []; page.on("pageerror", (e: Error) => errors.push(e.message));
-  // 统筹安排 gives the right column its content (今天 and 目标与里程碑 give it none, so the frame draws no column there).
-  await page.goto(`${fixture.base}/p/${projectId}/arrangement`);
+  // A task page gives the right column its content (今天, 目标与里程碑 and 团队 give it none, so the frame draws no column there).
+  await page.goto(`${fixture.base}/p/${projectId}/tasks/${tasks.t1.id}`);
   await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
-  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole("complementary", { name: "右栏" }).waitFor({ timeout: 30000 });
   const drawer = page.getByRole("dialog", { name: "右栏" });
   const column = page.getByRole("complementary", { name: "右栏" });
   const resize = async (width: number) => { await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(500); };

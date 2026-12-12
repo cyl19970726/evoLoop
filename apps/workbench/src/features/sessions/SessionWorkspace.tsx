@@ -396,7 +396,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     .sort((a, b) => BigInt(a.sequence) === BigInt(b.sequence) ? 0 : BigInt(a.sequence) > BigInt(b.sequence) ? -1 : 1).slice(0, 300);
   const exactTiming = timing.data && !timing.isError ? timing.data.timing : null;
   // The queue is arrangement (统筹安排); recovery facts are 运行与接入.
-  const queueHref = href(projectId, "arrangement"), recoveryHref = href(projectId, "runtime");
+  const queueHref = href(projectId, "team"), recoveryHref = href(projectId, "runtime");
 
   const now = nowWork({ session, work, assignments: current.assignments, relationLabel, messageRunning, replyingPhrase: replyingPhrase(replyingTo), idleResult, titleOf,
     questionCount: discussionQuestionCount + nativeQuestionCount,

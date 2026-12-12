@@ -304,7 +304,7 @@ function Filters({ list, view, onView, listHref, milestones }: { list: TaskListR
           {taskSorts.map(sort => <option key={sort} value={sort}>排序：{sortLabels[sort]}</option>)}
         </Select>
         {view.phase && view.filter === "open" && <span className="flex items-center gap-1.5 text-caption text-text-secondary" data-phase-filter="">
-          只看{view.phase === "review_acknowledged" ? "项目负责人核对过" : view.phase === "review_deferred" ? "项目负责人暂缓"
+          只看{view.phase === "review_acknowledged" ? "统筹核对过" : view.phase === "review_deferred" ? "统筹暂缓"
             : Object.hasOwn(phaseStatus, view.phase) ? phaseStatus[view.phase as keyof typeof phaseStatus].label : "所选阶段"}的任务
           <Button variant="link" onClick={() => onView({ phase: "" })}>看全部</Button></span>}
       </div>

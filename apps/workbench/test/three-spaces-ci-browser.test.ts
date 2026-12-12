@@ -1,6 +1,7 @@
 // Built-app regression (DEC-057, step 2 of docs/frontend/core-layout-design.md; replaces the navigation cleanup test of task 34f2a392): the outer rail has
-// three spaces, 今天, 工作, 团队, with the icons of the design canvas and the count of what waits for me on 今天 on every page; each space lists its own
-// sections and nothing is folded (运转 is gone); 运行与接入 and 协作回执 open from the account menu with no space selected; every old
+// three spaces, 今天, 工作, 团队 (the tab bar), with the icons of the design canvas and the count of what waits for me on 今天 on every page; the sidebar
+// lists six entries in two groups (今天, 目标与里程碑 / 任务, 文档, 知识空间, 团队, 日程): 团队 is one page, /team, an entry of the work group, and
+// nothing is folded (运转 is gone); 运行与接入 and 协作回执 open from the account menu with no space selected; every old
 // address opens its page or its new place. Over the screenshot fixture at 1440×900 and 390×844.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_NAV_SCREENSHOT_DIR keeps screenshots; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
@@ -42,7 +43,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
   const tabLinks = (page: any) => tabBar(page).locator("a:has([data-space-icon])");
   const spaceNames = (page: any) => tabLinks(page).evaluateAll((links: Element[]) => links.map(link =>
     `${link.querySelector("[data-space-icon]")?.getAttribute("data-space-icon")}:${link.childNodes[1]?.textContent}${link.getAttribute("aria-current") ? "*" : ""}`));
-  // The sidebar (the drawer on a phone) lists every entry in three groups: 今天分区 (no heading), 工作分区, 团队分区.
+  // The sidebar (the drawer on a phone) lists every entry in two groups without headings: 今天分区 and 工作分区 (团队 is an entry of 工作分区; there is no 团队分区).
   const sidebar = (page: any, width: number) => page.locator(width < 760 ? ".mobile-navigation" : "[data-shell=sidebar]");
   const openDrawer = async (page: any, width: number) => { if (width < 760 && !await page.getByRole("dialog").count()) { await page.getByRole("button", { name: "打开项目导航" }).click(); await page.waitForTimeout(300); } };
   const sections = async (page: any, width: number, name: string) => { await openDrawer(page, width); return sidebar(page, width).getByRole("navigation", { name: `${name}分区` }); };
@@ -65,8 +66,9 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       const todayGroup = await sections(page, width, "今天");
       assert.deepEqual(await entries(todayGroup), ["今天*", "目标与里程碑"], `${width}: 今天 and 目标与里程碑, 今天 current`);
       assert.match(await todayGroup.locator("a[data-entry=overview]").innerText(), /^今天\s*3\s*，3 件等你处理$/, `${width}: 今天 carries the count, said in words`);
-      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务", "文档", "知识空间", "日程"], `${width}: 工作's entries are listed on 今天 too`);
-      assert.deepEqual(await entries(await sections(page, width, "团队")), ["统筹安排", "职责", "复盘"], `${width}: and 团队's`);
+      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务", "文档", "知识空间", "团队", "日程"], `${width}: 工作's entries, 团队 among them, are listed on 今天 too`);
+      assert.equal(await sidebar(page, width).getByRole("navigation", { name: "团队分区" }).count(), 0, `${width}: there is no 团队 section of its own`);
+      assert.equal(await sidebar(page, width).getByRole("link", { name: /^(统筹安排|职责|复盘)/ }).count(), 0, `${width}: 统筹安排, 职责 and 复盘 are not entries`);
       const side = sidebar(page, width);
       assert.equal(await side.getByRole("link", { name: /^(总览|待我处理|结果未知的操作)/ }).count(), 0, `${width}: 待我处理 and 结果未知的操作 are not entries`);
       // 今天 is one page: its own entry is the day's report, and under the entries the sidebar lists the earlier reports by day.
@@ -78,46 +80,38 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       if (shots) await page.screenshot({ path: `${shots}/space-today-${width}.png` });
       await closeDrawer(page, width);
 
-      // 2. 工作: 任务, 文档, 知识空间 (the fixture has a knowledge backend), 日程. On a phone the 工作 tab opens 任务.
+      // 2. 工作: 任务, 文档, 知识空间 (the fixture has a knowledge backend), 团队, 日程. On a phone the 工作 tab opens 任务.
       if (width < 760) await tabLinks(page).nth(1).click(); else await (await sections(page, width, "工作")).getByRole("link", { name: /^任务/ }).click();
       await page.getByRole("heading", { name: "任务", exact: true, level: 1 }).waitFor({ state: "attached" });
       assert.match(here(page), new RegExp(`^${root}/work`), `${width}: 工作 opens 任务`);
       assert.deepEqual(await spaceNames(page), ["today:今天", "work:工作*", "team:团队"]);
       if (width < 760) assert.match(await tabLinks(page).first().innerText(), /3 件等你处理/, `${width}: the count stays on the 今天 tab in another space`);
       assert.match(await (await sections(page, width, "今天")).locator("a[data-entry=overview]").innerText(), /3 件等你处理/, `${width}: the count stays on 今天 on another page`);
-      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务*", "文档", "知识空间", "日程"], `${width}: 工作's entries`);
+      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务*", "文档", "知识空间", "团队", "日程"], `${width}: 工作's entries`);
       if (shots) await page.screenshot({ path: `${shots}/space-work-${width}.png` });
       await (await sections(page, width, "工作")).getByRole("link", { name: "日程", exact: true }).click();
       await page.getByRole("heading", { name: "日程", exact: true, level: 1 }).waitFor({ state: "attached" });
-      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务", "文档", "知识空间", "日程*"], `${width}: 日程 is an entry of 工作`);
+      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务", "文档", "知识空间", "团队", "日程*"], `${width}: 日程 is an entry of 工作`);
       await closeDrawer(page, width);
 
-      // 3. 团队: 统筹安排, 职责, 复盘 (分工讨论 is a view of 复盘, not an entry), then the agent directory, the system layer first.
-      if (width < 760) await tabLinks(page).nth(2).click(); else await (await sections(page, width, "团队")).getByRole("link", { name: /^统筹安排/ }).click();
-      await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor({ state: "attached" });
-      assert.equal(here(page), `${root}/arrangement`, `${width}: 团队 opens 统筹安排`);
+      // 3. 团队: one page at /team, an entry of the work group (the 团队 tab of the phone opens it too). On it the sidebar lists the people by duty (TeamRail).
+      if (width < 760) await tabLinks(page).nth(2).click(); else await (await sections(page, width, "工作")).getByRole("link", { name: /^团队/ }).click();
+      await page.getByRole("heading", { name: "团队", exact: true, level: 1 }).waitFor({ state: "attached" });
+      assert.equal(here(page), `${root}/team`, `${width}: 团队 opens the team page`);
       assert.deepEqual(await spaceNames(page), ["today:今天", "work:工作", "team:团队*"]);
-      const team = await sections(page, width, "团队");
-      assert.deepEqual(await entries(team), ["统筹安排*", "职责", "复盘"], `${width}: 团队's entries`);
-      const directory = page.locator(width < 760 ? ".mobile-navigation .session-navigation" : "aside[aria-label=项目导航] .session-navigation");
-      await directory.locator(".session-nav-class").first().waitFor();
-      const groups = await directory.locator(".session-nav-class [data-nav-caption]").evaluateAll((labels: Element[]) => labels.map(label => label.textContent?.replace(/ · \d+$/, "")));
-      assert.deepEqual(groups, ["系统层", "业务层"], `${width}: the system layer is listed above the business layer`);
-      assert.equal(await directory.locator("[data-arrangement-entry]").count(), 0, `${width}: 统筹安排 is the entry, not a second link in the directory`);
-      assert.match(await directory.locator("[data-directory-total]").innerText(), /^共 \d+ 个智能体$/);
+      assert.deepEqual(await entries(await sections(page, width, "工作")), ["任务", "文档", "知识空间", "团队*", "日程"], `${width}: 团队 is the marked entry of 工作`);
+      assert.deepEqual(await marked(page, width), ["team"], `${width}: one entry is marked in the whole sidebar`);
+      await sidebar(page, width).getByRole("navigation", { name: "团队里的人" }).waitFor({ timeout: 30000 });
+      assert.equal(await sidebar(page, width).locator(".session-navigation").count(), 0, `${width}: the agent directory is not the rail of 团队`);
       if (shots) await page.screenshot({ path: `${shots}/space-team-${width}.png` });
-      // 职责 and 复盘 are team pages: the space stays, the entry is marked.
-      // 职责 may carry how many trials wait for a review after its name (step 6), so the link is found by how its name begins.
-      await team.getByRole("link", { name: /^职责/ }).click();
-      await page.getByRole("heading", { name: "职责", exact: true, level: 1 }).waitFor({ state: "attached" });
-      assert.deepEqual(await entries(await sections(page, width, "团队")), ["统筹安排", "职责*", "复盘"]);
-      await (await sections(page, width, "团队")).getByRole("link", { name: "复盘", exact: true }).click();
-      await page.getByRole("heading", { name: "组织复盘", exact: true }).waitFor({ state: "attached" });
-      assert.equal(here(page), `${root}/reviews`, `${width}: 复盘 is the existing 组织复盘 page at its own address`);
-      assert.deepEqual(await entries(await sections(page, width, "团队")), ["统筹安排", "职责", "复盘*"]);
-      assert.deepEqual(await marked(page, width), ["reviews"], `${width}: one entry is marked in the whole sidebar`);
       await closeDrawer(page, width);
-      assert.deepEqual(await spaceNames(page), ["today:今天", "work:工作", "team:团队*"]);
+      // 复盘 is a kind of document: its old address opens the 文档 list filtered to it, in 工作, with 文档 marked.
+      { const old = await open(width, height, `${root}/reviews`);
+        assert.equal(here(old.page), `${root}/documents?kind=organization_review`, `${width}: 复盘's old address leads to the 文档 filter`);
+        assert.deepEqual(await marked(old.page, width), ["documents"], `${width}: 文档 is the marked entry`);
+        await closeDrawer(old.page, width);
+        assert.deepEqual(await spaceNames(old.page), ["today:今天", "work:工作*", "team:团队"]);
+        await old.context.close(); }
 
       // 4. The account menu: 项目设置, 运行与接入, 微信连接, 协作回执, then 线上版本 (step 5); neither 仓库规范 nor 结果未知的操作.
       await page.getByRole("button", { name: width < 760 ? "我的：账号与设置" : "设置与账号" }).click();
@@ -138,7 +132,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
       assert.deepEqual(await marked(page, width), [], `${width}: and no entry`);
       await sidebar(page, width).getByRole("link", { name: "运行总览与新建", exact: true }).waitFor();
       await closeDrawer(page, width);
-      assert.equal(await tabLinks(page).nth(2).getAttribute("href"), `${root}/reviews`, `${width}: the 团队 tab leads back to the page the reader left`);
+      assert.equal(await tabLinks(page).nth(2).getAttribute("href"), `${root}/team`, `${width}: the 团队 tab leads back to the page the reader left in that space`);
       assert.deepEqual(errors, [], `${width}: no page error`); await context.close();
     }
   }
@@ -168,7 +162,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     ["", /\/p\/[^/]+$/, "today"], ["/overview", /\/overview$/, "today"], ["/journey", /\/journey$/, "today"], ["/inbox", /\/overview$/, "today", "#waiting"], ["/operations", /\/operations$/, "today"],
     ["/work", /\/work(\?|$)/, "work"], ["/documents", /\/documents$/, "work"], ["/documents?kind=organization_review", /\/documents\?kind=organization_review$/, "work"],
     ["/knowledge", /\/knowledge(\?|$)/, "work"], ["/schedules", /\/schedules$/, "work"], ["/evaluations", /\/evaluations$/, "work"],
-    ["/arrangement", /\/arrangement$/, "team"], ["/sessions", /\/sessions$/, "team"], ["/roles", /\/roles(\?|$)/, "team"], ["/reviews", /\/reviews$/, "team"], ["/discussions", /\/discussions$/, "team"],
+    ["/arrangement", /\/team$/, "team"], ["/sessions", /\/team$/, "team"], ["/roles", /\/team$/, "team"], ["/reviews", /\/documents\?kind=organization_review$/, "work"], ["/team", /\/team$/, "team"], ["/discussions", /\/discussions$/, "team"],
     ["/runtime?view=roles", /\/roles$/, "team"], ["/runtime?view=discussions", /\/discussions$/, "team"],
     ["/runtime", /\/runtime$/, null], ["/collaboration", /\/collaboration$/, null], ["/settings", /\/settings$/, "today"], ["/connectors", /\/connectors$/, "today"],
     ["/repository", /\/settings$/, "today", "#settings-repository"],
@@ -183,7 +177,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     assert.equal(current, space, `${path || "/"} has the expected space selection`);
     assert.deepEqual(errors, [], `${path || "/"}: no page error`); await context.close();
   }
-  // 7. 仓库规范 reads inside 项目设置; 复盘 is still a filter of 文档 as well; /sessions with no agent shows 统筹安排 and marks its entry.
+  // 7. 仓库规范 reads inside 项目设置; 复盘 is a filter of 文档; /sessions with no agent shows 团队 and marks its entry.
   {
     const settings = await open(1440, 900, `${root}/settings`);
     await settings.page.getByRole("heading", { name: "仓库规范", exact: true }).waitFor();
@@ -206,8 +200,8 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     assert.equal(await filter.locator("option:checked").innerText(), "复盘");
     await docs.context.close();
     const agents = await open(1440, 900, `${root}/sessions`);
-    await agents.page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
-    assert.deepEqual(await entries(await sections(agents.page, 1440, "团队")), ["统筹安排*", "职责", "复盘"]);
+    await agents.page.getByRole("heading", { name: "团队", exact: true, level: 1 }).waitFor();
+    assert.deepEqual(await entries(await sections(agents.page, 1440, "工作")), ["任务", "文档", "知识空间", "团队*", "日程"]);
     await agents.context.close();
   }
 });

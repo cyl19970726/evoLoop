@@ -270,7 +270,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
         opacity: Number(getComputedStyle(part).opacity), position: getComputedStyle(part).position }; }));
 
   await t.test("on a touch screen the quiet parts are always shown and take their place", async () => {
-    for (const path of [`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, `/p/${projectId}/arrangement`]) {
+    // (统筹安排's expand buttons went with that page; 团队's are always shown.)
+    for (const path of [`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`]) {
       const { page, context, errors } = await open(path, 1180, 820, true);
       assert.deepEqual(await page.evaluate(() => [matchMedia("(pointer: coarse)").matches, matchMedia("(hover: hover)").matches]), [true, false], "the page sees a touch screen without hover");
       if (path.includes("sessions")) await page.locator('[data-workspace-entry="tool-change"]').waitFor(); else await page.locator("[data-agent-detail-toggle]").first().waitFor();
@@ -452,21 +453,6 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(await shown(detail), 1, "focus on 详情 shows it");
     if (await duration.count()) assert.equal(await shown(duration), 1, "and the step's duration with it");
     assert.deepEqual(errors, []);
-    // 统筹安排: reaching a business row's name brings up its expand button, and the button itself can be reached.
-    await page.goto(`${fixture.base}/p/${projectId}/arrangement`);
-    if (await page.getByLabel("访问令牌").count()) { await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); }
-    const row = page.locator("[data-agent-row]").filter({ has: page.getByRole("link", { name: "前端实现", exact: true }) });
-    const wrap = row.locator("[data-agent-detail-toggle]").locator("xpath=..");
-    await row.getByRole("link", { name: "前端实现", exact: true }).waitFor();
-    await page.mouse.move(5, 5);
-    await finishTransitions(wrap);
-    assert.equal(await shown(wrap), 0);
-    await row.getByRole("link", { name: "前端实现", exact: true }).focus();
-    await finishTransitions(wrap);
-    assert.equal(await shown(wrap), 1, "focus on the row's name shows its expand button");
-    await page.keyboard.press("Tab");
-    await finishTransitions(wrap);
-    assert.equal(await shown(wrap), 1, "and it stays up while the keyboard moves along the row");
   });
 
   // What the composer says will happen to a message, row by row of the table in docs/frontend/pages/sessions.md (发消息前的说明): the service's
@@ -604,7 +590,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     }
   });
 
-  await t.test("the team directory's search and 复盘's search are drawn as a field: a 1px line-strong edge, 10px corners, 36px tall, one box (the input inside draws none), one ring on focus; in both themes", async () => {
+  await t.test("the agent directory's search is drawn as a field: a 1px line-strong edge, 10px corners, 36px tall, one box (the input inside draws none), one ring on focus; in both themes", async () => {
     // The box is the hand-drawn label round a bare input; `colour` is whether its edge is the --border-strong token as this theme resolves it.
     const field = (input: Browserless) => input.evaluate((el: HTMLInputElement) => {
       const box = el.closest("label") as HTMLElement; const probe = document.createElement("span"); probe.style.color = "var(--border-strong)"; box.append(probe);
@@ -626,21 +612,13 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       await context.clock.setFixedTime(NOW);
       const page = await context.newPage();
       const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
-      await page.goto(`${fixture.base}/p/${projectId}/arrangement`);
+      await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
       await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
       assert.equal(await page.evaluate(() => document.documentElement.style.colorScheme), theme);
       await page.locator(".session-navigation").getByRole("button", { name: "搜索智能体" }).click();
       const directory = page.getByRole("textbox", { name: "搜索智能体名称或职责" });
       assert.deepEqual(await field(directory), want, `${theme}: the directory's search`);
       await directory.focus(); assert.deepEqual(await ringed(directory), oneRing, `${theme}: the directory's search shows focus as one ring`);
-      await page.goto(`${fixture.base}/p/${projectId}/reviews`);
-      const reviews = page.getByRole("textbox", { name: "搜索复盘文档" });
-      const signIn = page.getByLabel("访问令牌");
-      await signIn.or(reviews).first().waitFor();
-      if (await signIn.isVisible()) { await signIn.fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); }
-      await reviews.waitFor();
-      assert.deepEqual(await field(reviews), want, `${theme}: 复盘's search`);
-      await reviews.focus(); assert.deepEqual(await ringed(reviews), oneRing, `${theme}: 复盘's search shows focus as one ring`);
       assert.deepEqual(errors, []);
       await context.close();
     }
@@ -659,7 +637,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       if (url.searchParams.get("membership") === "current") { json.items = []; json.totals = { ...json.totals, current: 0 }; }
       await route.fulfill({ response, json });
     });
-    await page.goto(`${fixture.base}/p/${projectId}/arrangement`);
+    await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     const directory = page.locator(".session-navigation");
     await directory.getByText("还没有当前的智能体，可以用“+”连接或建立一个。", { exact: true }).waitFor();
@@ -855,85 +833,28 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await context.close();
   });
 
-  await t.test("统筹安排", async () => {
+  await t.test("团队: 重新读取 keeps turning until every read is back, and the page has no sideways scroll", async () => {
     let held = null as (() => void) | null, holding = false;
-    const { page, context, errors } = await open(`/p/${projectId}/arrangement`);
+    const { page, context, errors } = await open(`/p/${projectId}/team`);
     t.after(() => context.close());
     // Once 重新读取 is pressed, the usage read waits until the test lets it go: the button has to keep turning for it.
     await page.route(/\/usage\?from=/, async (route: Browserless) => {
       if (holding) { holding = false; await new Promise<void>(go => { held = go; }); }
       await route.continue();
     });
-    const main = page.locator(".arrangement-page");
-    const rows = main.locator("[data-agent-row]");
-    await rows.first().waitFor();
-    await main.locator("[data-team-card=usage] [data-usage-figure]").waitFor();
-    // Each card and row says its state once, in its state chip: the avatar's dot is drawn and not read a second time (no “空闲 统筹 空闲”).
-    const avatars = main.locator("[data-system-slot=held] [data-avatar=agent], [data-agent-row] [data-avatar=agent]");
-    assert.ok(await avatars.count() >= 2);
-    assert.deepEqual(await avatars.evaluateAll((items: HTMLElement[]) => items.filter(item => !item.closest("[aria-hidden=true]")).map(item => item.dataset.glyph)), [],
-      "no avatar beside a state chip is read");
-
-    // The shared frame pieces as the drawing draws them: a 300px right column, the cards' 14px corners, the 12px track with its 9px chosen segment,
-    // the 26px figure of today's use and the 18px dates of the milestones.
-    assert.equal(Math.round((await page.locator("aside[aria-label=右栏]").boundingBox())?.width ?? 0), 300, "统筹安排's right column is 300 wide");
-    assert.deepEqual(await main.locator("[data-team-card]").evaluateAll((cards: HTMLElement[]) => cards.map(card => getComputedStyle(card).borderTopLeftRadius)), ["14px", "14px"]);
-    const track = page.getByRole("tablist", { name: "统筹安排的视图" });
-    assert.equal(await track.evaluate((el: HTMLElement) => getComputedStyle(el).borderTopLeftRadius), "12px");
-    assert.equal(await track.getByRole("tab", { selected: true }).evaluate((el: HTMLElement) => `${getComputedStyle(el).borderTopLeftRadius} ${getComputedStyle(el).fontWeight} ${Math.round(el.getBoundingClientRect().width)}`), "9px 600 84");
-    assert.equal(await main.locator("[data-usage-figure]").evaluate((el: HTMLElement) => getComputedStyle(el).fontSize), "26px");
-    assert.deepEqual(await page.locator("[data-near-milestone] a > span:first-child").evaluateAll((dates: HTMLElement[]) => [...new Set(dates.map(date => getComputedStyle(date).fontSize))]), ["18px"]);
-
-    // The business table's columns are the drawing's: 196, the rest, 150, 80 and 84.
-    const head = main.locator("[data-business-head]");
-    const widths = await head.locator(":scope > span").evaluateAll((cells: HTMLElement[]) => cells.map(cell => Math.round(cell.getBoundingClientRect().width)));
-    assert.equal(widths.length, 5);
-    assert.deepEqual([widths[0], widths[2], widths[3], widths[4]], [196, 150, 80, 84], `the fixed columns (${widths})`);
-    assert.ok(widths[1]! > 100, "正在做 takes the rest");
-    // The drawing's sizes that ride on text-figure (15px): the numbers in the table and the system cards' names.
-    assert.deepEqual(await main.locator("[data-usage-cell] > span[aria-hidden=true]").evaluateAll((cells: HTMLElement[]) => [...new Set(cells.map(cell => getComputedStyle(cell).fontSize))]), ["15px"]);
-    assert.deepEqual(await main.locator("[data-system-slot] .font-semibold").evaluateAll((names: HTMLElement[]) => [...new Set(names.map(name => getComputedStyle(name).fontSize))]), ["15px"]);
-    // A row's expand button shows while the row is hovered or holds the focus; an open row keeps it.
-    const row = rows.filter({ has: page.getByRole("link", { name: "前端实现", exact: true }) });
-    const toggle = row.locator("[data-agent-detail-toggle]");
-    const wrap = toggle.locator("xpath=..");
-    await page.mouse.move(5, 5);
-    await finishTransitions(wrap);
-    assert.equal(await opacity(wrap), 0, "at rest the expand button is not shown");
-    await row.hover();
-    await finishTransitions(wrap);
-    assert.equal(await opacity(wrap), 1, "hovering the row shows it");
-    // Shown, it is the button a press at any edge reaches: it stays clear of the page's edge, where the right column's resize handle lies.
-    assert.equal(await toggle.evaluate((el: HTMLElement) => { const box = el.getBoundingClientRect(), cy = box.top + box.height / 2;
-      return [[box.left + 1.5, cy], [box.right - 1.5, cy], [box.left + box.width / 2, box.top + 1.5], [box.left + box.width / 2, box.bottom - 1.5]]
-        .every(([x, y]) => { const hit = document.elementFromPoint(x!, y!); return !!hit && (hit === el || el.contains(hit)); }); }), true, "the expand button is whole under a press");
-    await toggle.click();
-    await row.locator("[data-work-detail]").waitFor();
-    await page.mouse.move(5, 5);
-    await finishTransitions(wrap);
-    assert.equal(await opacity(wrap), 1, "an open row keeps it");
-    await toggle.click();
-
-    // The risks in the right column are one line each, and the evidence hidden past a cut line does not widen the page.
-    const risks = page.locator("[data-risk]");
-    assert.ok(await risks.count() > 0);
-    assert.ok((await risks.evaluateAll((items: HTMLElement[]) => items.map(item => item.getBoundingClientRect().height))).every((h: number) => h <= 46), "every risk is one line");
+    const main = page.locator("[data-team-page]");
+    await main.locator("[data-team-person]").first().waitFor();
+    await page.waitForFunction(() => document.querySelector("[data-rereading]") === null);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, "no sideways scroll");
 
-    // 今天的用量: the limit beside the heading is the way to 项目用量 (近 7 天和每日上限).
-    const limit = main.locator("[data-team-card=usage] [data-usage-limit-link]");
-    assert.match(await limit.innerText(), /上限/);
-    assert.equal(new URL(await limit.getAttribute("href"), fixture.base).hash, "#project-usage");
-    assert.equal(await main.locator("[data-team-card=usage]").getByText("近 7 天和每日上限", { exact: true }).count(), 0, "no separate line for it");
-
     // 重新读取 turns until every read it asked for is back, the usage included.
-    const reread = page.getByRole("button", { name: "重新读取" }).first();
+    const reread = main.locator("header").getByRole("button", { name: "重新读取" });
     holding = true;
     await reread.click();
     await page.waitForFunction(() => document.querySelector("[data-rereading]") !== null);
     await page.waitForTimeout(800);
     assert.ok(held, "the usage is read again");
-    assert.notEqual(await reread.getAttribute("data-rereading"), null, "still turning while the usage is out");
+    assert.notEqual(await page.locator("[data-rereading]").count(), 0, "still turning while the usage is out");
     held!();
     await page.waitForFunction(() => document.querySelector("[data-rereading]") === null);
     assert.deepEqual(errors, []);

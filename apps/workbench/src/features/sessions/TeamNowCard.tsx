@@ -38,7 +38,7 @@ export function TeamNowCard({ projectId, token, onNavigate, heldSessionIds }: { 
   const stale = read.isError && !!read.data;
   const said = teamNowLine(!agents ? (read.isError ? { state: "failed", error: errorText(read.error) } : { state: "loading" })
     : { state: "ready", counts: counts!, waiting: waiting.map(agentDisplayName), more, stale }, staleLabel);
-  return <a href={href(projectId, "arrangement")} onClick={onNavigate} data-team-now="" aria-label={`团队现在：${said} 去统筹安排`} data-stale={stale ? "" : undefined}
+  return <a href={href(projectId, "team")} onClick={onNavigate} data-team-now="" aria-label={`团队现在：${said} 去团队`} data-stale={stale ? "" : undefined}
     className={cn(cardSurface, "flex flex-col gap-2 p-3 outline-none hover:border-line-strong focus-visible:shadow-[var(--focus-ring)]")}>
     <span className="flex items-center justify-between gap-2">
       <span className="text-label font-semibold text-foreground">团队现在</span>

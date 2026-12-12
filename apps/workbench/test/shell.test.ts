@@ -20,19 +20,19 @@ test("three spaces: 今天, 工作, 团队; every page is in one of them or in t
   assert.deepEqual(spaces.map(space => spaceLabels[space]), ["今天", "工作", "团队"]);
   const labels = (items: readonly { label: string; optional?: true }[], optional = false) => items.filter(item => !!item.optional === optional).map(item => item.label);
   assert.deepEqual(labels(todayNavigation), ["今天", "目标与里程碑"], "今天 and 目标与里程碑 (canvas board 外壳: where the project is going has its own entry); 结果未知的操作 is opened from its row on 今天");
-  assert.deepEqual(navigationGroups.map(group => [group.space, group.heading, group.items.length]), [["today", null, 2], ["work", "工作", 4], ["team", "团队", 3]], "one sidebar lists every space's entries; 今天's group has no heading");
-  assert.deepEqual(labels(workNavigation), ["任务", "文档", "日程"]);
-  assert.deepEqual(labels(teamNavigation), ["统筹安排", "职责", "复盘"]);
-  assert.deepEqual([...todayNavigation, ...workNavigation, ...teamNavigation].filter(item => item.optional).map(item => item.section), ["knowledge"], "only this one waits for a configured backend; 分工讨论 is part of 复盘 and takes no entry");
+  assert.deepEqual(navigationGroups.map(group => [group.space, group.heading, group.items.length]), [["today", null, 2], ["work", null, 5]], "six entries in two groups with no heading (ShellTeam); 团队 sits between 文档 and 日程");
+  assert.deepEqual(labels(workNavigation), ["任务", "文档", "团队", "日程"]);
+  assert.deepEqual(labels(teamNavigation), ["团队"], "统筹安排, 职责 and 复盘 are one page now");
+  assert.deepEqual([...todayNavigation, ...workNavigation].filter(item => item.optional).map(item => item.section), ["knowledge"], "only this one waits for a configured backend; 分工讨论 is part of 复盘 and takes no entry");
   assert.deepEqual(accountMenuNavigation.map(item => item.label), ["项目设置", "运行与接入", "微信连接", "协作回执"], "运行与接入 and 协作回执 moved to the account menu");
   // 今天
   for (const path of ["overview", "journey", "inbox", "operations"]) assert.equal(spaceOf(parseRoute(`/p/${p}/${path}`)), "today", path);
   assert.equal(spaceOf(parseRoute(`/p/${p}`)), "today", "the project opens on 今天");
   // 工作
-  for (const path of ["work", `tasks/${id}`, "tasks/new", "documents", `documents/${id}`, "knowledge", "schedules", "evaluations", `evaluations/${id}`])
+  for (const path of ["work", `tasks/${id}`, "tasks/new", "documents", `documents/${id}`, "knowledge", "schedules", "evaluations", `evaluations/${id}`, "reviews"])
     assert.equal(spaceOf(parseRoute(`/p/${p}/${path}`)), "work", path);
   // 团队
-  for (const path of ["arrangement", "sessions", `sessions?session=owned:${id}`, "roles", "reviews", "discussions"]) assert.equal(spaceOf(parseRoute(`/p/${p}/${path}`)), "team", path);
+  for (const path of ["team", "arrangement", "sessions", `sessions?session=owned:${id}`, "roles", `roles?role=${id}`, "discussions"]) assert.equal(spaceOf(parseRoute(`/p/${p}/${path}`)), "team", path);
   assert.equal(spaceOf(parseRoute(`/p/${p}/runtime?session=owned:${id}`)), "team", "an old runtime Session link is an agent's conversation");
   // The account menu's pages, and an address that names no page, belong to no space: the frame stays where the reader was.
   for (const path of ["settings", "runtime", `runtime?session=${id}`, "connectors", "collaboration", "repository", `task/${id}`, "go/abc12345"])
@@ -56,32 +56,36 @@ test("a tab that saved the old 待我处理 address under 今天 reopens 今天 
   assert.equal(spaceHref(store, "reader", p, "today"), `/p/${p}/overview`);
 });
 
-test("the highlighted entry: a task under 任务, a document under 文档, a milestone and 结果未知的操作 under 今天, 统筹安排 at both of its addresses, an agent none", () => {
+test("the highlighted entry: a task under 任务, a document under 文档, a milestone and 结果未知的操作 under 今天, 团队 at its old addresses, an agent none", () => {
   const entry = (path: string) => entryOf(parseRoute(`/p/${p}/${path}`));
   assert.equal(entry(`tasks/${id}`), "work");
   assert.equal(entry("tasks/new"), "work");
   assert.equal(entry(`evaluations/${id}`), "work", "an evaluation opened from a task belongs to 任务");
   assert.equal(entry(`documents/${id}`), "documents");
-  assert.equal(entry("reviews"), "reviews", "复盘 is its own entry in 团队 again");
+  assert.equal(entry("reviews"), "documents", "复盘 is a kind of document; its old address opens 文档");
   assert.equal(entry("schedules"), "schedules");
   assert.equal(entry("journey"), "journey", "目标与里程碑 has its own entry in the sidebar and highlights it");
   assert.equal(entry("operations"), "overview", "结果未知的操作 is opened from its row of 等你处理的 on 今天");
   assert.equal(sectionLabels.journey, "目标与里程碑", "the page keeps its address and is named 目标与里程碑");
-  assert.equal(entry("arrangement"), "arrangement");
-  assert.equal(entry("sessions"), "arrangement", "/sessions with no agent shows 统筹安排");
+  assert.equal(entry("arrangement"), "team");
+  assert.equal(entry("sessions"), "team");
+  assert.equal(entry(`roles?role=${id}`), "team", "a duty's trial page is the third level under 团队");
+  assert.equal(entry("team"), "team");
   assert.equal(entry(`sessions?session=owned:${id}`), null, "an agent's conversation highlights its row in the directory");
   assert.equal(entry(`runtime?session=owned:${id}`), null);
-  // The agent directory is the object list of 统筹安排 and of a conversation; 职责 and 复盘 list their own objects.
+  // The agent directory is the object list of a conversation; 团队 lists its people by duty (TeamRail).
   const directory = (path: string) => listsAgents(parseRoute(`/p/${p}/${path}`));
-  assert.equal(directory("arrangement"), true);
-  assert.equal(directory("sessions"), true);
+  assert.equal(directory("team"), false);
+  assert.equal(directory("arrangement"), false);
+  assert.equal(directory("sessions"), false);
   assert.equal(directory(`sessions?session=owned:${id}`), true);
   assert.equal(directory("roles"), false);
   assert.equal(directory("reviews"), false);
   // The narrow top bar and the browser title.
   const label = (path: string) => pageLabel(parseRoute(`/p/${p}/${path}`));
-  assert.equal(label("sessions"), "统筹安排");
-  assert.equal(label("arrangement"), "统筹安排");
+  assert.equal(label("sessions"), "团队");
+  assert.equal(label("arrangement"), "团队");
+  assert.equal(label("team"), "团队");
   assert.equal(label(`sessions?session=owned:${id}`), "智能体");
   assert.equal(label("overview"), "今天");
   assert.equal(label("runtime"), "运行与接入");
@@ -92,7 +96,7 @@ test("each space reopens where the reader left it, only inside the same project"
   assert.equal(spaceHome(p, "today"), `/p/${p}/overview`);
   assert.equal(spaceHref(store, "reader", p, "today"), `/p/${p}/overview`);
   assert.equal(spaceHref(store, "reader", p, "work"), `/p/${p}/work`);
-  assert.equal(spaceHref(store, "reader", p, "team"), `/p/${p}/arrangement`);
+  assert.equal(spaceHref(store, "reader", p, "team"), `/p/${p}/team`);
   rememberSpace(store, "reader", p, parseRoute(`/p/${p}/tasks/${id}?tab=runtime`), `/p/${p}/tasks/${id}?tab=runtime`);
   rememberSpace(store, "reader", p, parseRoute(`/p/${p}/sessions?session=owned:${id}`), `/p/${p}/sessions?session=owned:${id}`);
   rememberSpace(store, "reader", p, parseRoute(`/p/${p}/operations`), `/p/${p}/operations`);
@@ -127,7 +131,7 @@ test("an address the two-space shell kept under 工作 is not where a space reop
   store.setItem(`evoloop:space:reader:${p}:today`, `/p/${p}/tasks/${id}`);
   store.setItem(`evoloop:space:reader:${p}:team`, `/p/${p}/runtime`);
   assert.equal(spaceHref(store, "reader", p, "today"), `/p/${p}/overview`, "a saved address of another space falls back to the space's home");
-  assert.equal(spaceHref(store, "reader", p, "team"), `/p/${p}/arrangement`);
+  assert.equal(spaceHref(store, "reader", p, "team"), `/p/${p}/team`);
 });
 
 test("在中间打开 closes the tab of the object the center now reads, and the column shows 信息", () => {
@@ -214,17 +218,14 @@ test("the project mark skips brackets and punctuation", () => {
 test("optional entries are listed only with records or a configured backend, or while the reader is on that page", () => {
   const labels = (items: readonly { label: string }[]) => items.map(item => item.label);
   // An empty project: 知识空间 is not listed (its address still opens). 分工讨论 never takes an entry: it is a view of 复盘.
-  assert.deepEqual(labels(listedEntries(workNavigation, new Set(), "work")), ["任务", "文档", "日程"]);
-  assert.deepEqual(labels(listedEntries(teamNavigation, new Set(), "arrangement")), ["统筹安排", "职责", "复盘"]);
-  assert.deepEqual(labels(listedEntries(teamNavigation, undefined, null)), ["统筹安排", "职责", "复盘"], "a read that has not finished lists nothing extra");
+  assert.deepEqual(labels(listedEntries(workNavigation, new Set(), "work")), ["任务", "文档", "团队", "日程"]);
+  assert.deepEqual(labels(listedEntries(workNavigation, undefined, null)), ["任务", "文档", "团队", "日程"], "a read that has not finished lists nothing extra");
   // A configured knowledge backend joins 工作 after 文档; 分工讨论 records add nothing to 团队's entries.
-  assert.deepEqual(labels(listedEntries(workNavigation, new Set(["knowledge"]), "work")), ["任务", "文档", "知识空间", "日程"]);
-  assert.deepEqual(labels(listedEntries(teamNavigation, new Set(["discussions"]), "arrangement")), ["统筹安排", "职责", "复盘"]);
-  assert.deepEqual(labels(listedEntries(teamNavigation, new Set(), "discussions")), ["统筹安排", "职责", "复盘"]);
-  assert.equal(entryOf(parseRoute("/p/x/discussions")), "reviews", "分工讨论 highlights 复盘, which it is part of");
+  assert.deepEqual(labels(listedEntries(workNavigation, new Set(["knowledge"]), "work")), ["任务", "文档", "知识空间", "团队", "日程"]);
+  assert.equal(entryOf(parseRoute("/p/x/discussions")), "team", "分工讨论 highlights 团队");
   // Every listed entry of 工作 and 团队 has its icon from the drawing's set.
-  assert.deepEqual([...workNavigation, ...teamNavigation].map(item => item.icon), ["work", "document", "library", "calendar", "grid", "id-card", "history"]);
-  assert.deepEqual(labels(listedEntries(workNavigation, new Set(), "knowledge")), ["任务", "文档", "知识空间", "日程"]);
+  assert.deepEqual(workNavigation.map(item => item.icon), ["work", "document", "library", "team", "calendar"]);
+  assert.deepEqual(labels(listedEntries(workNavigation, new Set(), "knowledge")), ["任务", "文档", "知识空间", "团队", "日程"]);
 });
 
 test("the sidebar's two widths are the tokens' values (sidebarWidths and tokens.css say the same)", () => {

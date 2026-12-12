@@ -142,7 +142,7 @@ test("jump box and short ids in the address", { skip }, async t => {
   await page.keyboard.press("Escape"); await closed(page);
   assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).outerHTML.slice(0, 120)), focusedLabel, "focus is back on the element that had it");
   // Every page's sidebar has the 跳到 box, and ⌘K opens it there too.
-  for (const entry of ["任务", "统筹安排"]) {
+  for (const entry of ["任务", "团队"]) {
     await page.locator("[data-shell=sidebar]").getByRole("link", { name: new RegExp(`^${entry}`) }).click();
     await page.waitForTimeout(400);
     assert.equal(await page.locator("aside[aria-label=项目导航] [data-jump-button]").count(), 1, `${entry}: the 跳到 box is in the sidebar`);

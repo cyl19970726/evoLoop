@@ -2,6 +2,7 @@
 // its own (cached per project), so a list never waits on them; until a name is back the text says "名称待读取", and
 // the identifier itself belongs in the full-identifier layer, not here. An agent is named as the agent pages name it
 // (agentDisplayName), from its directory record (the same read as the task's right column and return links).
+import { readerName } from "../readerNames";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import { agentDisplayName, agentNameIsGenerated } from "../agentNamePresentation";
 import { agentNameKey, readAgent } from "../agentRead";
@@ -27,7 +28,7 @@ export function useRoleName(projectId: string, roleId: string | null | undefined
   // Same key and value as the documents page's owner names, so the two share one read.
   const query = useProjectQuery(projectId, ["role", roleId, "title"], signal => readOwnerRole("", projectId, roleId!, signal), { enabled });
   if (roleId === MIGRATION_PLACEHOLDER_OWNER) return { state: "unassigned" };
-  return enabled ? readOf(query, role => role.proposal.title) : { state: "failed" };
+  return enabled ? readOf(query, role => readerName(role.proposal.title)) : { state: "failed" };
 }
 
 /** An agent's name as read from its directory record: agentDisplayName, marked when it already says the agent's kind. */

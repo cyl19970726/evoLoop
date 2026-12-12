@@ -120,7 +120,7 @@ test("D: 今天's facts read keeps what is on screen across a reread and a chang
 test("E: 今天 and the task list show the first sentence of the matched return", t => {
   installNameFixture(t);
   const inputs: [string, string][] = [
-    ["dev-check 复核 commit 3fa9c1e2b 未包含迁移。", "独立验收会话复核 commit 未包含迁移"],
+    ["dev-check 复核 commit 3fa9c1e2b 未包含迁移。", "功能开发 · 验收复核 commit 未包含迁移"],
     ["打回原因：第2条没满足\n截图缺失…", "第2条没满足"],
     ["今天页任务清单里有一项写的负责人和任务页上不一样。队列回执须单独核。", "今天页任务清单里有一项写的负责人和任务页上不一样"],
     ["退回原因：\n任务列表有一行打开了别的任务\r\n技术细节：对照第一次回执。", "任务列表有一行打开了别的任务"],
@@ -171,20 +171,20 @@ test("身份名随当前项目成员登记，标题、正文和责任人读同�
   installNameFixture(t);
   // 标题里的英文身份名说成人话，今天页（todayText）与任务列表、任务页、里程碑、文档（plainNames）是同一条规则。
   for (const [written, said] of [
-    // Leader 是产品自己的词，也是那个智能体和职责的名字：标题里照原样，各页一致，搜页面上看到的字也搜得到。账号 leader 才说成项目负责人。
-    ["Leader 每日排程对账", "Leader 每日排程对账"], ["每日复盘：让 User 实际用一遍当天的成果", "每日复盘：让使用者实际用一遍当天的成果"],
-    ["回看 Leader 两项前端技能的试行效果", "回看 Leader 两项前端技能的试行效果"], ["leader 登记", "项目负责人登记"], ["dev-impl-hard 接手", "疑难开发会话接手"],
+    // Leader 是产品自己的词，也是那个智能体和职责的名字：标题里照原样，各页一致，搜页面上看到的字也搜得到。账号 leader 说成统筹。
+    ["Leader 每日排程对账", "Leader 每日排程对账"], ["每日复盘：让 User 实际用一遍当天的成果", "每日复盘：让独立体验实际用一遍当天的成果"],
+    ["回看 Leader 两项前端技能的试行效果", "回看 Leader 两项前端技能的试行效果"], ["leader 登记", "统筹登记"], ["dev-impl-hard 接手", "功能开发 · 疑难接手"],
     ["leadership 与 misleader 不动", "leadership 与 misleader 不动"],
-    ["需求身份用 user 的账号再走一轮", "需求会话用使用者的账号再走一轮"],
+    ["需求身份用 user 的账号再走一轮", "需求用独立体验的账号再走一轮"],
   ] as const) {
     assert.equal(plainNames(written), said);
     assert.equal(todayText(written), said);
   }
   // 责任人：任务页的 TaskActor 用的也是这张表，不再有“Leader / 需求身份”另一套叫法。
-  assert.equal(dutyName("leader"), "项目负责人");
-  assert.equal(dutyName("requirements"), "需求会话");
+  assert.equal(dutyName("leader"), "统筹");
+  assert.equal(dutyName("requirements"), "需求");
   assert.equal(dutyName("dev-check-claude"), "项目成员（未登记名字）");
   assert.equal(dutyName("leader", "leader"), "你");
-  assert.equal("需求会话", todayActor("requirements"));
+  assert.equal("需求", todayActor("requirements"));
   assert.equal(todayActor("leader"), dutyName("leader"));
 });

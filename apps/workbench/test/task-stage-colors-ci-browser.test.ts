@@ -28,7 +28,7 @@ const phases = [
   ["cancelled", "已取消", "--text-muted", "cancelled"],
 ] as const;
 
-test("task rail, header and facts use the phase colours of 统筹安排", {
+test("task rail, header and facts use the phase colours of the task pages", {
   skip: !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   assert.ok(modulePath);
@@ -142,14 +142,6 @@ test("task rail, header and facts use the phase colours of 统筹安排", {
       await facts.waitFor({ state: "hidden" });
     }
 
-    // Start a fresh document for the regular arrangement fixture after removing the synthetic task responses.
-    await page.unrouteAll({ behavior: "wait" });
-    await open("arrangement");
-    const delivery = page.locator("[data-agent-doing]").filter({ hasText: "验收新版外壳" });
-    const markInArrangement = delivery.getByRole("img");
-    await assertColour(markInArrangement, idle, "统筹安排 待交付");
-    assert.equal(await markInArrangement.getAttribute("aria-label"), "待交付", `${width} 统筹安排阶段名称`);
-    await snapshot("arrangement", delivery);
     assert.deepEqual(errors, []);
     await page.context().close();
   }

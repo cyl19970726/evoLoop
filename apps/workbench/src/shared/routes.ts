@@ -2,7 +2,7 @@
 import { appHistory, currentPath, onNavigate } from "./navigation";
 
 /** `not-found` is an address inside a project that names no page (a mistyped or outdated link); it is never linked to. */
-export type Section = "overview" | "work" | "create-task" | "knowledge" | "sessions" | "task" | "document" | "documents" | "inbox" | "journey" | "discussions" | "reviews" | "collaboration" | "runtime" | "arrangement" | "schedules" | "roles" | "repository" | "operations" | "evaluations" | "settings" | "connectors" | "go" | "not-found";
+export type Section = "overview" | "work" | "team" | "create-task" | "knowledge" | "sessions" | "task" | "document" | "documents" | "inbox" | "journey" | "discussions" | "reviews" | "collaboration" | "runtime" | "arrangement" | "schedules" | "roles" | "repository" | "operations" | "evaluations" | "settings" | "connectors" | "go" | "not-found";
 export type Route = { projectId: string | null; section: Section; id?: string; revision?: string; action?: string; session?: string };
 
 
@@ -14,7 +14,7 @@ export const decisionRequestHref = (projectId: string, id: string) => `${href(pr
 export function readRoute(): Route { return parseRoute(currentPath()); }
 
 /** Sections whose address is one segment, `/p/{project}/{section}`. */
-const singleSections = ["overview", "work", "knowledge", "sessions", "documents", "inbox", "journey", "discussions", "reviews", "collaboration", "runtime", "arrangement", "schedules", "roles", "repository", "operations", "settings", "connectors"];
+const singleSections = ["overview", "work", "team", "knowledge", "sessions", "documents", "inbox", "journey", "discussions", "reviews", "collaboration", "runtime", "arrangement", "schedules", "roles", "repository", "operations", "settings", "connectors"];
 
 /**
  * `/p/{project}/{section}/…?…` → section route; anything outside a project is the project list, and `/p/{project}`
@@ -41,7 +41,7 @@ export function parseRoute(path: string): Route {
   if (section === "tasks" && parts[3]) return { projectId: parts[1], section: "task", id: parts[3], revision };
   if (section === "documents" && parts[3]) return { projectId: parts[1], section: "document", id: parts[3], revision };
   if (section === "evaluations") return { projectId: parts[1], section: "evaluations", id: parts[3], revision };
-  if (["work", "knowledge", "sessions", "documents", "inbox", "journey", "discussions", "reviews", "collaboration", "runtime", "arrangement", "schedules", "roles", "repository", "operations", "settings", "connectors"].includes(section ?? "")) return { projectId: parts[1], section: section as Section, action, ...(["sessions", "runtime"].includes(section ?? "") ? { session } : {}) };
+  if (["work", "team", "knowledge", "sessions", "documents", "inbox", "journey", "discussions", "reviews", "collaboration", "runtime", "arrangement", "schedules", "roles", "repository", "operations", "settings", "connectors"].includes(section ?? "")) return { projectId: parts[1], section: section as Section, action, ...(["sessions", "runtime"].includes(section ?? "") ? { session } : {}) };
   return { projectId: parts[1], section: "overview" };
 }
 
@@ -53,16 +53,19 @@ export function parseRoute(path: string): Route {
 export function legacyTeamAddress(path: string): string | null {
   const [pathname = "", query = ""] = path.split("?");
   const parts = pathname.split("/");
-  // 仓库规范 is a part of 项目设置 (Task 34f2a392): its old address goes there. `/reviews` is its own page again, 团队 › 复盘
-  // (DEC-057); the 复盘 filter of 文档 (`/documents?kind=organization_review`) stays as a filter.
+  // 仓库规范 is a part of 项目设置 (Task 34f2a392): its old address goes there.
   if ((parts.length === 4 || parts.length === 5 && parts[4] === "") && parts[1] === "p" && parts[2] && parts[3] === "repository")
     return `/p/${parts[2]}/settings#settings-repository`;
-  // `/p/{project}/runtime` or `/p/{project}/sessions`, or the same with a trailing slash.
-  if (!(parts.length === 4 || parts.length === 5 && parts[4] === "") || parts[1] !== "p" || !parts[2] || parts[3] !== "runtime" && parts[3] !== "sessions") return null;
+  const single = (parts.length === 4 || parts.length === 5 && parts[4] === "") && parts[1] === "p" && !!parts[2];
   const params = new URLSearchParams(query);
+  // 团队 is one page since the team-page drawing (2026-12-11): 统筹安排 (`/arrangement`, and `/sessions` with no agent), the list of 职责 (`/roles` with no
+  // duty chosen) open it; `/roles?role=` stays, the duty's own trial page. 复盘 lives in 文档 as its kind filter.
+  if (single && (parts[3] === "arrangement" || parts[3] === "sessions" && !params.get("session") || parts[3] === "roles" && !params.get("role")))
+    return `/p/${parts[2]}/team`;
+  if (single && parts[3] === "reviews") return `/p/${parts[2]}/documents?kind=organization_review`;
+  // `/p/{project}/runtime`, or the same with a trailing slash.
+  if (!single || parts[3] !== "runtime") return null;
   const rest = (section: string) => { const text = params.toString(); return `/p/${parts[2]}/${section}${text ? `?${text}` : ""}`; };
-  // `/sessions` (also with `?view=flow`) is where 统筹安排 now opens while no agent is selected; `?session=` opens that agent. Nothing to rewrite.
-  if (parts[3] === "sessions") return null;
   if (params.get("session")?.includes(":")) { params.delete("view"); return rest("sessions"); }
   const view = params.get("view");
   if (!params.has("view")) return null;
