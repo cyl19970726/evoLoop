@@ -6,11 +6,32 @@ import type { ObservedTask, SessionDirectory } from "@evoloop/contracts/session-
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Duties } from "../../shared/duties";
 import { leaderPhaseLabel } from "../../shared/leaderWorkLoad";
-import type { FreeCapacity } from "./arrangementModel";
+import type { FreeCapacity, PersonalArrangement, QueuedWork } from "./arrangementModel";
 
 /** A task's phase on the board. An assignment that would stop the next dispatch (`Arrangement.stale`) is not “待接手”. */
 export function boardPhaseText(task: Pick<LeaderWorkTask, "phase">, stale?: "assigned" | "accepted" | null): string {
   return stale ? `${stale === "accepted" ? "接手" : "分派"}是按旧版任务做的 · 要重新指定` : leaderPhaseLabel[task.phase];
+}
+
+/** The same personal next step on the board and under 截止临近. The actor is a display name, never a raw ID. */
+export function personalPhaseText({ task, state }: PersonalArrangement, name: string): string {
+  if (state === "stale") return `任务已改版 · 先退回或撤销与${name}的原交接`;
+  const other = !["unassigned", "awaiting_assignment", "ready"].includes(task.phase);
+  const prefix = other ? `${leaderPhaseLabel[task.phase]} · ` : "";
+  switch (state) {
+    case "assigned": return other ? `${prefix}已指定${name}，尚未接手` : `等${name}确认接手`;
+    case "accepted": return other ? `${prefix}${name}已接手` : `${name}已接手，待提交证据`;
+    case "submitted": return `${prefix}已提交证据，待派单人核对 · ${name}`;
+    case "returned": return `${prefix}已退回，待派单人核对原因并重新安排 · ${name}`;
+  }
+}
+
+/** A line can be waiting for acknowledgement before there is an assignment. Starting is not a running Task. */
+export function queuePhaseText(item: QueuedWork): string {
+  if (item.line === "suspended") return "队伍已暂停，等恢复后接手";
+  if (item.line === "starting") return "已轮到，等确认接手";
+  if (item.position === null) return "已排队，等按顺序接手";
+  return `排队第 ${item.position} 位${item.held ? " · 暂停中" : ""}`;
 }
 
 const directoryRelations: Record<ObservedTask["relation"], string> = {

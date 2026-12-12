@@ -23,7 +23,9 @@ export interface ArrangementEvidence {
 export interface QueuedWork {
   taskId: string;
   title: string;
-  position: number;
+  /** Only timed tasks normally carry a position in a Session line. */
+  position: number | null;
+  line?: NonNullable<LeaderWorkTask["sessionLine"]>["state"];
   held: boolean;
   holdCode: QueueHoldCode | null;
 }
@@ -34,7 +36,7 @@ export interface ArrangementRow {
   running: LeaderWorkTask[];
   /** Other open Tasks assigned to this Session (waiting to start, delivery, acceptance …). */
   assigned: LeaderWorkTask[];
-  /** Entries of adopted resident queues not yet claimed, excluding Tasks already listed above. */
+  /** Waiting in a Session line or an adopted resident queue, never also assigned or running. */
   queued: QueuedWork[];
   load: AgentLoad;
 }
@@ -46,7 +48,7 @@ export interface ElsewhereGroup {
   tasks: LeaderWorkTask[];
 }
 
-export type RiskKind = "parallel" | "dependency" | "overdue" | "no_acceptor" | "stale_assignment";
+export type RiskKind = "parallel" | "dependency" | "overdue" | "no_acceptor" | "stale_assignment" | "stale_handoff";
 
 export interface ArrangementRisk {
   kind: RiskKind;
@@ -58,9 +60,20 @@ export interface ArrangementRisk {
   at?: string;
 }
 
+/** Personal work reserves a Task, never a Session. For a reply, the dispatcher has the next step. */
+export interface PersonalArrangement {
+  task: LeaderWorkTask;
+  state: "assigned" | "accepted" | "submitted" | "returned" | "stale";
+  actorId: string;
+}
+
 export interface Arrangement {
   rows: ArrangementRow[];
   elsewhere: ElsewhereGroup[];
+  personal: ReadonlyMap<string, PersonalArrangement>;
+  waiting: ReadonlyMap<string, QueuedWork>;
+  /** A resident entry was seen, but not adopted for this revision. Check before assigning again. */
+  checkQueue: ReadonlySet<string>;
   unassigned: LeaderWorkTask[];
   risks: ArrangementRisk[];
   /** Open Tasks due within `dueSoonMs`, earliest first; overdue ones are risks instead. */
@@ -144,46 +157,75 @@ export function agentLoad(session: ObservedSession, running: number,
   return "unknown";
 }
 
+function personalArrangement(task: LeaderWorkTask): PersonalArrangement | null {
+  const handoff = task.personalHandoff;
+  if (!handoff) return null;
+  const current = handoff.taskRevisionId === task.currentRevisionId;
+  if (handoff.state === "assigned" || handoff.state === "accepted")
+    return { task, state: current ? handoff.state : "stale", actorId: handoff.recipientActorId };
+  // Only the server can say a reply still needs review. Older replies remain on the Task as history.
+  if (current && handoff.reviewBy && (handoff.state === "submitted" || handoff.state === "returned"))
+    return { task, state: handoff.state, actorId: handoff.reviewBy };
+  return null;
+}
+
 export function buildArrangement(sessions: readonly ObservedSession[], tasks: readonly LeaderWorkTask[],
   queues: readonly ResidentQueue[], now: number, evidence: ArrangementEvidence): Arrangement {
   const open = tasks.filter(isOpen);
-  // A claimed queue entry occupies its agent even without an assignment record.
+  const byId = new Map(tasks.map(task => [task.taskId, task]));
   const claimedBy = new Map<string, string>();
-  for (const queue of queues) for (const entry of queue.entries)
-    if (entry.state === "claimed") claimedBy.set(entry.taskId, `owned:${entry.sessionId}`);
+  const waiting = new Map<string, QueuedWork & { target: string }>();
+  const checkQueue = new Set<string>();
+  for (const queue of queues) for (const entry of queue.entries) {
+    const target = `owned:${entry.sessionId}`;
+    if (entry.state === "claimed") claimedBy.set(entry.taskId, target);
+    if (entry.state !== "queued" && entry.state !== "held") continue;
+    const task = byId.get(entry.taskId);
+    if (task && !isOpen(task)) continue;
+    if (!queueAdopted(queue) || (task && entry.taskRevisionId !== task.currentRevisionId)) {
+      checkQueue.add(entry.taskId);
+      continue;
+    }
+    waiting.set(entry.taskId, { target, taskId: entry.taskId, title: task?.title ?? "任务名称待核对",
+      position: entry.position, held: entry.state === "held", holdCode: entry.holdCode });
+  }
   const byTarget = new Map<string, LeaderWorkTask[]>();
+  const personal = new Map<string, PersonalArrangement>();
   const unassigned: LeaderWorkTask[] = [];
   const claimed = new Set<string>();
   for (const task of open) {
     let key = assignmentKey(task);
     if (!key && claimedBy.has(task.taskId)) { key = claimedBy.get(task.taskId)!; claimed.add(task.taskId); }
-    if (!key) { unassigned.push(task); continue; }
+    // A concrete assignment or claim wins. A Session line can exist before either, even after a personal reply.
+    if (key) waiting.delete(task.taskId);
+    else {
+      const line = task.sessionLine;
+      if (line) waiting.set(task.taskId, { taskId: task.taskId, title: task.title, target: `owned:${line.sessionId}`,
+        position: line.position ?? null, line: line.state, held: line.state === "suspended", holdCode: null });
+      key = waiting.get(task.taskId)?.target ?? null;
+    }
+    if (!key) {
+      const person = personalArrangement(task);
+      if (person) personal.set(task.taskId, person);
+      else unassigned.push(task);
+      continue;
+    }
     byTarget.set(key, [...byTarget.get(key) ?? [], task]);
   }
-  const titles = new Map(tasks.map(task => [task.taskId, task.title]));
   const queuedBySession = new Map<string, QueuedWork[]>();
-  for (const queue of queues) {
-    if (!queueAdopted(queue)) continue;
-    for (const entry of queue.entries) {
-      if (entry.state !== "queued" && entry.state !== "held") continue;
-      const key = `owned:${entry.sessionId}`;
-      queuedBySession.set(key, [...queuedBySession.get(key) ?? [], {
-        taskId: entry.taskId, title: titles.get(entry.taskId) ?? "任务名称待核对", position: entry.position,
-        held: entry.state === "held", holdCode: entry.holdCode,
-      }]);
-    }
-  }
+  for (const item of waiting.values())
+    queuedBySession.set(item.target, [...queuedBySession.get(item.target) ?? [], item]);
   const known = new Set<string>();
   const rows = sessions.map(session => {
     // Work may be recorded against any attachment of the same agent.
     const keys = [...new Set([session.target, ...session.aliases].map(targetKeyOf))];
     for (const key of keys) known.add(key);
-    const mine = [...new Map(keys.flatMap(key => byTarget.get(key) ?? []).map(task => [task.taskId, task])).values()];
+    const mine = [...new Map(keys.flatMap(key => byTarget.get(key) ?? []).map(task => [task.taskId, task])).values()]
+      .filter(task => !waiting.has(task.taskId));
     const running = mine.filter(task => task.phase === "running");
     const assigned = mine.filter(task => task.phase !== "running");
-    const listed = new Set(mine.map(task => task.taskId));
     const queued = [...new Map(keys.flatMap(key => queuedBySession.get(key) ?? []).map(item => [item.taskId, item])).values()]
-      .filter(item => !listed.has(item.taskId)).sort((a, b) => a.position - b.position);
+      .sort((a, b) => (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER));
     return { session, running, assigned, queued, load: agentLoad(session, running.length, evidence) };
   });
   const where = evidence.directoryComplete ? "不在当前目录" : "未读到";
@@ -198,7 +240,7 @@ export function buildArrangement(sessions: readonly ObservedSession[], tasks: re
     detail: row.running.map(task => quoted(task.title)).join("、"),
   });
   for (const group of elsewhere) {
-    const running = group.tasks.filter(task => task.phase === "running");
+    const running = group.tasks.filter(task => task.phase === "running" && !waiting.has(task.taskId));
     if (running.length > 1) risks.push({
       kind: "parallel", sessionKey: null, taskIds: running.map(task => task.taskId),
       title: `${group.label}的承接者同时有 ${running.length} 项进行中的任务`,
@@ -211,6 +253,10 @@ export function buildArrangement(sessions: readonly ObservedSession[], tasks: re
     if (kind) stale.set(task.taskId, kind);
   }
   for (const task of open) {
+    if (personal.get(task.taskId)?.state === "stale") risks.push({
+      kind: "stale_handoff", sessionKey: null, taskIds: [task.taskId],
+      title: `${quoted(task.title)}的旧版个人交接要先退回或撤销`, detail: "任务已改版，原交接不能再接手或提交证据",
+    });
     const kind = stale.get(task.taskId);
     if (kind) risks.push({
       kind: "stale_assignment", sessionKey: null, taskIds: [task.taskId],
@@ -244,7 +290,7 @@ export function buildArrangement(sessions: readonly ObservedSession[], tasks: re
   const ordered = rows.map((row, index) => ({ row, index }))
     .sort((a, b) => withWork(a.row) - withWork(b.row) || rank[a.row.load] - rank[b.row.load] || a.index - b.index)
     .map(item => item.row);
-  return { rows: ordered, elsewhere, unassigned, risks, dueSoon, leader: sessions.find(isLeaderSession) ?? null, claimed, stale, evidence };
+  return { rows: ordered, elsewhere, personal, waiting, checkQueue, unassigned, risks, dueSoon, leader: sessions.find(isLeaderSession) ?? null, claimed, stale, evidence };
 }
 
 /** Free capacity: no work in flight and nothing assigned or queued. Unknown occupation is never free. */

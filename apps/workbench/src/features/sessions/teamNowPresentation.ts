@@ -7,6 +7,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { IconName, StackedSegment, Tone } from "@evoloop/ui";
 import { leaderPhaseLabel } from "../../shared/leaderWorkLoad";
 import type { ArrangementRow } from "./arrangementModel";
+import { queuePhaseText } from "./arrangementPresentation";
 import { presenceGroupOf, type PresenceGroup } from "./agentLook";
 import type { AgentStatusKind } from "./sessionStatusPresentation";
 import { projectBudgetGauge, projectToday, tokenFullText } from "./usagePresentation";
@@ -192,7 +193,7 @@ export function doingLine(row: Pick<ArrangementRow, "running" | "assigned" | "qu
     return { ...look, phase: leaderPhaseLabel[next.phase], text: next.title, taskId: next.taskId, more: held - 1 };
   }
   const queued = tasksRead ? row.queued[0] ?? null : null;
-  if (queued) return { icon: "clock", tone: "idle", phase: `排队第 ${queued.position} 位`, text: queued.title, taskId: queued.taskId, more: held - 1 };
+  if (queued) return { icon: "clock", tone: "idle", phase: queuePhaseText(queued), text: queued.title, taskId: queued.taskId, more: held - 1 };
   return null;
 }
 
