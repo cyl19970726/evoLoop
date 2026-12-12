@@ -22,6 +22,7 @@ export function withUnrecognised<K extends string>(known: Record<K, StatusPresen
 export function personalPhaseLabel(task: Pick<LeaderWorkTask, "personalHandoff" | "phase" | "taskState">) {
   if (task.taskState === "done" || task.taskState === "cancelled") return null;
   if (task.personalHandoff?.reviewBy) return task.phase === "blocked" ? "受阻，待核对" : "待派单人核对";
+  if (task.personalHandoff?.state === "assigned" && task.phase === "awaiting_assignment") return "等接手";
   if (task.personalHandoff?.state === "accepted" && task.phase === "ready") return "待交证据";
   return null;
 }

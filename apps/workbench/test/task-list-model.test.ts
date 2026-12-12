@@ -22,19 +22,19 @@ const projection = (item: Task, overrides: Partial<LeaderWorkTask> = {}): Leader
 
 test("milestones, documents and task facts distinguish a personal reply from unclaimed work", () => {
   const item = task("a");
-  for (const [state, phase, label] of [
-    ["assigned", "awaiting_assignment", "等接手"], ["accepted", "ready", "待交证据"],
-    ["returned", "unassigned", "待派单人核对"], ["submitted", "blocked", "受阻，待核对"],
+  for (const [state, phase, label, next] of [
+    ["assigned", "awaiting_assignment", "等接手", "等待指定成员接手"],
+    ["accepted", "ready", "待交证据", "等待指定成员提交证据"],
+    ["returned", "unassigned", "待派单人核对", "由派单人核对退回原因并重新安排"],
+    ["submitted", "blocked", "受阻，待核对", "由派单人核对个人回应，处理阻断后再继续"],
   ] as const) {
     const reply = state === "submitted" || state === "returned";
     const value = projection(item, { phase, nextAction: "核对当前交接", personalHandoff: {
       state, version: 1, taskRevisionId: item.currentRevisionId, recipientActorId: "person", ...(reply ? { reviewBy: "lead" } : {}) } });
     assert.equal(stageTaskTag(value).label, label);
     const fact = phaseFact({ state: "ready", value });
-    if (state !== "assigned") {
-      assert.equal(fact.label, label);
-      assert.equal(fact.next, value.nextAction);
-    }
+    assert.equal(fact.label, label);
+    assert.equal(fact.next, next);
     assert.equal(stageTaskTag({ ...value, taskState: "done" }).label, "已关闭");
   }
 });

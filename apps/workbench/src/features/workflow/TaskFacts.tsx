@@ -16,7 +16,7 @@ import { deliveryTarget } from "../../shared/deliveryPresentation";
 import { queryKeys, useProjectQuery } from "../../shared/query";
 import { timingDuration, timingStageLabel } from "../../shared/taskTiming";
 import { taskAssignmentRecordHref, type TaskSection } from "../../shared/taskNavigation";
-import { taskStateStatus } from "../../shared/taskStatus";
+import { personalPhaseLabel, taskStateStatus } from "../../shared/taskStatus";
 import { mayRespondAsHuman } from "@evoloop/contracts";
 import { readerNextText, relayProgress, relayRecipient, relayStageLabel, relayStateLabel, waitingText } from "../../shared/workPresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
@@ -125,7 +125,7 @@ export function StatusFacts({ context, detail, read, linkForTab }: {
       {projection && projection.reader?.kind !== "acceptance" && projection.reader?.kind !== "opinion" &&
         !(projection.reader?.kind === "followed" && projection.reader.nextTask.state === "done") &&
         <span className="mt-0.5 block text-caption text-muted-foreground"><ResponsibleName projectId={projectId} item={projection} /></span>}</Fact> : null}
-    {timing && <Fact label="阶段时间">{currentStageText(timing.current.stage, projection?.phase, timingStageLabel[timing.current.stage] ?? "阶段未知")}
+    {timing && <Fact label="阶段时间">{(projection && personalPhaseLabel(projection)) ?? currentStageText(timing.current.stage, projection?.phase, timingStageLabel[timing.current.stage] ?? "阶段未知")}
       <span className="mt-0.5 block text-caption text-muted-foreground">已历时 {timingDuration(timing.current.elapsedMs)}
         {!readerNext && <> · {(projection && usedWaitResponsibility(projection)) ?? waitingText(timing.current.waitingFor, projection?.assignment ?? null)}</>}</span></Fact>}
     {projection?.plan && (projection.plan.priority || projection.plan.dueAt || projection.plan.plannedStartAt) && <Fact label="优先级与截止">

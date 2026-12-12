@@ -67,7 +67,7 @@ export function phaseFact(read: Read<LeaderWorkTask | null>): { tone: StatusTone
     case "ready": {
       if (!read.value) return { tone: "idle", label: "未登记", next: "当前工作安排未登记；与 Leader 沟通后回读。" };
       const personal = personalPhaseLabel(read.value);
-      if (personal) return { tone: read.value.phase === "blocked" ? "blocked" : "waiting", label: personal, next: read.value.nextAction };
+      if (personal) return { tone: read.value.phase === "blocked" ? "blocked" : "waiting", label: personal, next: workItemNextStep(read.value) };
       return { ...phaseStatus[read.value.phase], next: workItemNextStep(read.value) };
     }
   }

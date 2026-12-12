@@ -75,6 +75,9 @@ test("a personal handoff follows its recipient from the list to the task and bac
     item.phase = "awaiting_assignment";
     await open("/tasks/" + id);
     await brief.getByText(/^等我确认接手/).waitFor();
+    const facts = page.locator('[aria-label="状态与下一步"]').first();
+    await facts.getByText("等待指定成员接手", { exact: false }).first().waitFor({ state: "attached" });
+    assert.doesNotMatch(await facts.textContent() ?? "", /等承接的智能体确认接手/);
     await respond("accept", 3);
     change("assigned", 4, { taskRevisionId: "superseded" });
     item.phase = "blocked";
@@ -87,6 +90,8 @@ test("a personal handoff follows its recipient from the list to the task and bac
     item.phase = "unassigned";
     await open("/tasks/" + id);
     await brief.getByText(/^等我核对提交的证据/).waitFor();
+    await facts.getByText("待派单人核对").first().waitFor({ state: "attached" });
+    assert.doesNotMatch(await facts.textContent() ?? "", /未分派|待分派/);
     await card.getByText("查看提交的证据").click();
     assert.equal(await card.getByRole("textbox").count(), 0);
     assert.doesNotMatch(await brief.innerText(), /验收通过|还没人/);
