@@ -28,7 +28,7 @@ import { phaseStatus } from "../../shared/taskStatus";
 import { cognitionSummary } from "../../shared/workStatusPresentation";
 import { sessionHref } from "../sessions";
 import { CapacitySummary, teamSummary, useAgentNames } from "./TaskReconciliation";
-import { emptyListText, ListFooter, TaskListNotices } from "./TaskRail";
+import { emptyListText, ListFooter, ReviewFilter, TaskListNotices } from "./TaskRail";
 import { TaskActor } from "./TaskActor";
 import { personalWork, assignmentSessionKey, defaultTaskListView, isClosedTask, matchingProjection, taskSorts, type TaskListView } from "./taskExperience";
 import { kindFilterLabels, sortLabels, stateFilterLabels } from "./taskListModel";
@@ -241,7 +241,7 @@ function Overview({ groups, loading }: { groups: { group: RowGroup; rows: Row[] 
 /** The milestone chips and the search; the other filters and the sort are folded into 更多筛选 (open whenever one is on). */
 function Filters({ list, view, onView, listHref, milestones }: { list: TaskListRead; view: TaskListView; onView(patch: Partial<TaskListView>, options?: { push?: boolean }): void;
   listHref(patch: Partial<TaskListView>): string; milestones: TaskMilestones }) {
-  const narrowed = view.kind !== defaultTaskListView.kind || view.sort !== defaultTaskListView.sort || view.scope !== defaultTaskListView.scope ||
+  const narrowed = view.kind !== defaultTaskListView.kind || view.sort !== defaultTaskListView.sort || view.scope === "mine" ||
     (view.filter !== "open" && view.filter !== "closed") || !!view.phase;
   const [moreOpen, setMoreOpen] = React.useState(narrowed);
   React.useEffect(() => { if (narrowed) setMoreOpen(true); }, [narrowed]);
@@ -284,6 +284,7 @@ function Filters({ list, view, onView, listHref, milestones }: { list: TaskListR
       {/* The chips show which milestone is chosen by their look; a screen reader hears it once, here (visually hidden). */}
       <p className="sr-only" role="status" data-milestone-filter="">{!chosen ? "" : chosen === "none" ? "只列不属于任何里程碑的未关闭任务" : `只列里程碑“${nameOf(chosen)}”名下的未关闭任务`}</p>
       <span className="flex-auto" />
+      <ReviewFilter list={list} view={view} onView={patch => onView(patch, { push: true })} />
       <Input type="search" aria-label="搜索任务" placeholder="搜任务名" value={view.query} onChange={event => onView({ query: event.target.value })}
         className="h-8 w-48 text-label max-compact:w-full max-compact:text-body" />
     </div>

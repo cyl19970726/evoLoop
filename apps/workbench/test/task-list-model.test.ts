@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Task } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { isMine, matchesFilters, matchesMilestone, matchesPhase, rowMeta, sortTasks, sortValue, taskOfProjection } from "../src/features/workflow/taskListModel.ts";
+import { isMine, isMyHandoffReview, matchesFilters, matchesMilestone, matchesPhase, rowMeta, sortTasks, sortValue, taskOfProjection } from "../src/features/workflow/taskListModel.ts";
 import { stageTaskTag } from "../src/shared/taskTag.ts";
 import { rowStatus } from "../src/shared/taskStatus.ts";
 import { agentFacts, phaseFact } from "../src/features/workflow/taskFactsPresentation.ts";
@@ -55,6 +55,24 @@ test("我的承接 is only the current recipient of a live assignment on the sam
   assert.equal(isMine(item, mine, "someone"), false);
   assert.equal(isMine({ ...item, version: 2 }, mine, "me"), false, "a projection of another version is not current");
   assert.equal(isMine(item, { ...mine, assignment: { ...mine.assignment!, state: "released" } }, "me"), false);
+});
+
+test("待我核对 uses the live reviewer, even while blocked, and excludes stale, superseded and closed replies", () => {
+  const item = task("a");
+  for (const state of ["submitted", "returned"] as const) {
+    const reply = { state, version: 3, taskRevisionId: item.currentRevisionId, recipientActorId: "author" };
+    const review = projection(item, { phase: "blocked", personalHandoff: { ...reply, reviewBy: "dispatcher" } });
+    assert.equal(isMyHandoffReview(item, review, "dispatcher"), true);
+    assert.equal(isMyHandoffReview(item, review, "author"), false);
+    assert.equal(isMine(item, review, "dispatcher"), false);
+    assert.equal(isMyHandoffReview(item, { ...review, personalHandoff: reply }, "dispatcher"), false, "the server cleared reviewBy");
+    assert.equal(isMyHandoffReview({ ...item, version: 2 }, review, "dispatcher"), false);
+    assert.equal(isMyHandoffReview(item, { ...review, taskState: "cancelled" }, "dispatcher"), false);
+    assert.equal(isMyHandoffReview(item, { ...review, personalHandoff: { ...review.personalHandoff!, taskRevisionId: "old" } }, "dispatcher"), false);
+    assert.equal(isMyHandoffReview(item, { ...review, personalHandoff: { ...review.personalHandoff!, state: "accepted" } }, "dispatcher"), false);
+  }
+  assert.equal(isMyHandoffReview(item, projection(item, { phase: "awaiting_acceptance" }), "dispatcher"), false);
+  assert.equal(isMyHandoffReview(item, undefined, "dispatcher"), false);
 });
 
 test("sorts order by projection facts; tasks without the fact keep list order at the end", () => {

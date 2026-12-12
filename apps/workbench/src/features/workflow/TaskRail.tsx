@@ -19,6 +19,19 @@ import type { TaskMilestones } from "./taskMilestones";
 import type { TaskListRead } from "./useTaskList";
 import type { MilestoneFilter } from "./MilestoneFilterLine";
 
+export function ReviewFilter({ list, view, onView, compact }: {
+  list: TaskListRead; view: TaskListView; onView(patch: Partial<TaskListView>): void; compact?: boolean;
+}) {
+  if (view.filter !== "open") return null;
+  const pressed = view.scope === "review";
+  return <Button size="compact" variant="ghost" aria-pressed={pressed} title="核对个人交回的证据或退回原因"
+    className={cn("gap-1.5 rounded-md font-normal text-text-secondary", compact && "col-span-2 h-8 justify-start",
+      pressed && "bg-accent font-semibold text-foreground hover:bg-accent")}
+    onClick={() => onView({ scope: pressed ? "all" : "review", selected: "" })}>
+    待我核对<span className="tabular-nums">{list.reviewCount ?? "待查"}</span>
+  </Button>;
+}
+
 export function TaskListNotices({ list, query = "", compact = false }: { list: TaskListRead; query?: string; compact?: boolean }) {
   const line = compact ? "text-caption" : "text-label";
   return <>
@@ -27,7 +40,11 @@ export function TaskListNotices({ list, query = "", compact = false }: { list: T
       action={<Button size="compact" disabled={list.statusRetrying} onClick={() => void list.retryStatuses()}>{list.statusRetrying ? "正在重试…" : "重试读取工作进度"}</Button>}>
       <details className="text-caption"><summary className="cursor-pointer">查看诊断信息</summary><code className="break-all">{list.statusProblem.diagnostic}</code></details>
     </Notice>}
-    {list.awaitingAssignments && <p role="status" className={cn(line, "text-muted-foreground")}>我的承接信息尚未读全，当前结果不完整。</p>}
+    {list.awaitingAssignments && <p role="status" className={cn(line, "text-muted-foreground")}>
+      {list.awaitingReview ? "个人交回信息尚未读全，当前结果不完整。" : "我的承接信息尚未读全，当前结果不完整。"}
+      {list.awaitingReview && !list.index.reading && !list.index.truncated &&
+        <Button size="compact" variant="ghost" onClick={list.reread}>重新读取交接</Button>}
+    </p>}
     {list.awaitingAssignments && list.index.truncated && <p className={line}>
       <Button size="compact" variant="ghost" disabled={list.index.reading} onClick={list.index.readMore}>{list.index.reading ? "正在读取…" : "继续读取承接信息"}</Button></p>}
     {list.searching && !list.searchError && <p role="status" className={cn(line, "text-muted-foreground")}>{query ? "正在搜索后续页面；结果尚未完整。" : "正在读取后续页面中的匹配任务…"}</p>}
@@ -186,6 +203,7 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
         view.scope === "mine" && "bg-accent font-semibold text-foreground hover:bg-accent")} onClick={() => onView({ scope: view.scope === "mine" ? "all" : "mine" })}>
         我的承接{list.mineCount > 0 && <span className="tabular-nums text-muted-foreground">{list.mineCount}</span>}
       </Button>
+      <ReviewFilter list={list} view={view} onView={onView} compact />
       <Select compact aria-label="任务状态筛选" value={view.filter} onChange={event => onView({ filter: event.target.value, phase: "", milestone: "" })}>
         {Object.entries(stateFilterLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </Select>

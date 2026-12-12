@@ -27,6 +27,7 @@ test("a personal handoff follows its recipient from the list to the task and bac
     page.setDefaultTimeout(7000);
     const detail = taskDetail(personalTask);
     const item = projection(personalTask);
+    let partial = false;
     await page.route(base + "/tasks?limit=50", async route => {
       const response = await route.fetch();
       const body = await response.json();
@@ -35,7 +36,7 @@ test("a personal handoff follows its recipient from the list to the task and bac
     await page.route(base + "/work-management/index?view=tasks&*", async route => {
       const response = await route.fetch();
       const body = await response.json();
-      await route.fulfill({ response, json: { ...body, total: body.total + 1, items: [item, ...body.items] } });
+      await route.fulfill({ response, json: { ...body, partial, total: body.total + 1, items: [item, ...body.items] } });
     });
     await page.route(base + "/tasks/" + id, route => route.fulfill({ json: detail }));
     await page.route(base + "/work-management/tasks/" + id, route => route.fulfill({ json: item }));
@@ -88,13 +89,41 @@ test("a personal handoff follows its recipient from the list to the task and bac
     change("submitted", 5, { taskRevisionId: detail.task.currentRevisionId, recipientActorId: "chen-pm", assignedBy: actorId });
     item.personalHandoff.reviewBy = actorId;
     item.phase = "unassigned";
-    await open("/tasks/" + id);
+    await open("/work");
+    const list = page.locator("[data-task-list]");
+    const review = list.getByRole("button", { name: /待我核对\s*1/ });
+    await review.click();
+    await page.waitForFunction(() => location.search.includes("scope=review"));
+    assert.equal(await review.getAttribute("aria-pressed"), "true");
+    assert.equal(await list.locator("[data-task-row]").count(), 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await row.locator("a[data-row-title]").click();
     await brief.getByText(/^等我核对提交的证据/).waitFor();
+    assert.match(page.url(), /[?&]scope=review/);
     await facts.getByText("待派单人核对").first().waitFor({ state: "attached" });
     assert.doesNotMatch(await facts.textContent() ?? "", /未分派|待分派/);
     await card.getByText("查看提交的证据").click();
     assert.equal(await card.getByRole("textbox").count(), 0);
     assert.doesNotMatch(await brief.innerText(), /验收通过|还没人/);
+    await page.getByRole("navigation", { name: "任务视图" }).getByRole("link", { name: "任务列表" }).click();
+    await row.waitFor();
+    assert.equal(await review.getAttribute("aria-pressed"), "true");
+    assert.equal(await list.locator("[data-task-row]").count(), 1);
+    await review.click();
+    await page.waitForFunction(() => !location.search.includes("scope="));
+    assert.ok(await list.locator("[data-task-row]").count() > 1);
+
+    // Unread rows are not a zero. A subsequent complete read can clear the pending review.
+    delete item.personalHandoff.reviewBy;
+    partial = true;
+    await open("/work?scope=review");
+    await list.getByRole("button", { name: /待我核对\s*待查/ }).waitFor();
+    await list.getByText(/个人交回信息尚未读全/).waitFor();
+    assert.equal(await list.getByText("没有匹配项").count(), 0);
+    partial = false;
+    await list.getByRole("button", { name: "重新读取交接" }).click();
+    await list.getByRole("button", { name: /待我核对\s*0/ }).waitFor();
+    await list.getByText("没有匹配项").waitFor();
     await page.close();
   }
 });
