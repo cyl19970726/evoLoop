@@ -174,7 +174,7 @@ PostgreSQL 事务能约束本库的变更与待发意图，无法与 Codex 等�
 | Session 怎样运行：[Session 运行时](session-runtime.md) → [Codex 接入](codex-integration.md) | 一个 Session 从创建到关闭系统各做什么；执行中来的消息怎样处理；Codex 与 Claude 有什么不同 | [接口合同](contracts.md#sessionruntime运行时端口)、[存储](storage.md#4-运行侧sessionrun证据调度与通知) |
 | 实际跑在哪：[部署与迁移](deployment.md) | 服务部署成什么样；发布怎样保护数据；换主机搬什么、不搬什么 | [存储](storage.md)、[本机运行](../development/local-run.md) |
 | 账号和成员：[Hub](hub.md) | 谁是账号，谁能看哪些项目和 Session，机器怎样接入 | [接口合同](contracts.md#身份与对象权限) |
-| 外部消息怎样进来：[消息 Connector](message-connectors.md) | 平台消息怎样路由到 Session、怎样回复与恢复 | [接口合同](contracts.md#connector-与-externalbinding) |
+| 外部消息怎样进来：[消息 Connector](message-connectors.md) | 平台消息怎样路由到 Session、怎样回复与恢复 | [接口合同](contracts.md#外部-connector) |
 | 人怎样阅读与决定：[前端架构](../frontend/architecture.md) | 使用者从哪里找依据、作取舍、核对后果，哪些只是界面视图 | [工作台产品](../product/workbench.md) |
 
 检验自己是否理解：解释上面的通知例子，画出主要责任与数据归属，再推演“需求改版且协调进程重启”会改变哪些记录、保留哪些历史、阻止哪些动作。找不到答案时，应该能定位到具体的专题和缺项。

@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import type { ResidentQueue,ResidentQueueEntry,QueueClaim,QueueAttempt,QueueHoldCode,QueueStopDecision } from '../../contracts/src/queues.js';
+import type { ResidentQueue,ResidentQueueEntry,QueueClaim,QueueAttempt,QueueHoldCode,QueueStopDecision } from '@evoloop/contracts/queues';
 import { DomainError } from '@evoloop/contracts/ports';
 
 /** Use the caller's transaction; existing reserve and Loop must call assertQueueVacant under the same task/Session locks. */

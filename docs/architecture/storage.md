@@ -218,13 +218,12 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | --- | --- | --- |
 | `operation_journal` / `outbox_event` | 001 | 见[第 6 节](#6-一次命令的事务与幂等) |
 | `outbox_delivery` / `_attempt` | 007 | 每个出站事件对每个消费者一行：`pending`、`claimed`、`dispatching`、`applied`、`unknown`、`conflict`、`failed`，带 fence、租约和下次重试时间；每次尝试一条记录 |
-| `collaboration_binding` | 007 | Task 与外部协作记录的绑定（只开放 Task）：每个消费者每个 Task 一行，`(consumer_id, remote_record_id)` 唯一；记双方最后确认的版本 |
+| `collaboration_binding` | 007 | 飞书 connector 的 Task 与远端记录的对应：主键 `(project_id, consumer_id, task_id)`，`(project_id, consumer_id, remote_record_id)` 唯一 |
 | `collaboration_incoming` / `_decision` | 007 | 外部来的变更：`pending`、`review-only`、`applied`、`rejected`、`conflict`、`unknown`，按来源事件和操作 ID 去重，再由人决定 |
 | `connector_route` / `connector_route_operation` | 063、065 | 消息连接器的路由：路由身份字段不可改；同一来源会话、同一目标 Session 各至多一条启用或暂停的路由；`mode`、`send_targets`、`sender_ids`、`internal_targets`，只有标准模式的路由可以离开 `disabled`；操作回执不可变 |
 | `connector_unhandled_event` / `connector_message_link` | 064 | 未处理事件只存不含正文的记录；来源与平台消息的关联写入前核对，之后不可变 |
 | `connector_claim_attempt` / `connector_delivery_decision` / `connector_transport_attempt` | 066 | 每次外部写入前先保存首次尝试；发送前冻结请求 ID、内容和唯一尝试状态，结果未知时只按原请求查询。语义见[消息 Connector](message-connectors.md) |
 
-外部绑定的规则：首次在外部创建投影前，要确认远端可保存，并能按稳定的内部对象或操作标记查到；回包丢失而还没有绑定时用这个标记对账，不能凭“没有绑定”判定未创建；无法可靠定位就保持 `unknown`，暂停自动重建。远端删除记为绑定异常，不默认删除内部对象。外部来的变化缺行为者、读入基线或字段归属时留作待处理差异，不按最后写入时间覆盖。
 
 ### 实例运行状态
 
@@ -336,11 +335,3 @@ Hub 是独立进程，用自己的 PostgreSQL（`HUB_DATABASE_URL`），迁移�
 - **孤儿载荷清理和保留策略。** 失败留下的孤儿、未完成的上传和多余对象要按保留策略对账清理；现在只能列出（`inspectOrphans`），没有自动清理，保留策略没定。
 - **真正删除的保留政策。** 删除前要查关系、投影、索引、Blob、备份和外部副本；政策没定。
 - **备份周期、保留期限和恢复目标、容量。** 未定（DEC-041），发布前的停写备份是现在唯一固定的备份点；备份加密和恢复权限也要在部署前确定。
-- **存储设计里定下、还没建表的结构。** 下面这些是原存储设计的目标结构，迁移里没有对应的表：
-  - 通用的类型化关系表 `relation` 与固定版本绑定 `relation_revision_binding`：两端用类型化的可空列（`task_id`、`document_id`、`git_source_ref_id`、`delivery_id`、`review_id`、`evidence_ref_id` 等），每端恰好一个非空（`num_nonnulls(...)=1`），各列用 `(project_id, typed_id)` 复合外键；关系有 `(project_id, relation_id)` 主键、类型、建立者、依据、创建与失效时间和版本；首版限同一项目，跨项目要另有授权对象；两端身份、方向和类型建立后不改，改向或改类型就失效旧关系、新建关系；绑定行每端恰好一种目标，与导航行的一致性由同事务写入和约束触发器核验，不能靠跨表 CHECK；固定修订关系没有可解析的版本或来源就不能建；新对象类型要经迁移、合同和查询变更，JSON 泛型 ID 不能当外键；允许的类型组合由约束或受控类型表限制。
-  - `review`、`evidence_ref` 作为可被关系端点引用的独立表，以及 `task_effect_review`（目标消费者、亲用证据、结论；结果未知可以保留，不用空值伪装成功）。
-  - `document_text_derivative`：按修订、源 hash、提取器与版本存派生纯文本和缺失清单，只供索引，源 hash 改变时不能复用。
-  - `document_incorporation` / `incorporation_source` / `incorporation_target`：把过程文档整理进 Git 正式文档的多来源、多目标记录（来源固定到 DocumentRevision 和 Task/复核，目标是 repo/path/章节、base commit、差异或 PR、merge commit，构建和部署状态分列），不复制正式正文、不覆盖源文档。现在只有 `formal_source_decision` 的 `incorporated` 决定。
-  - `basis_member` 直接固定 Git 来源：现在依据集合只收过程 DocumentRevision，Git 来源经 `task_external_ref_*` 固定。
-  - 更多讨论页锚点：`session_instance`（稳定 Session ID 与宿主 ID 映射），`stage_review` 与 `review_decision` 读入固定版本并记录消费者实际使用和被取代的决定，`impact_review` 覆盖来源撤回和 Git 来源不可达。这些记录只作查询和交接锚点，不把聊天文本或通知送达当作判断已被消费的证据；关联外部 Git 的字段只保存经权限检查的固定引用，没有可核验的外部修订时显示缺项，不伪造本库外键。
-  - 外部绑定扩到 Task 以外的对象：启用前要加对应的有外键的列和测试；不为未接入的连接器预造可编辑副本。

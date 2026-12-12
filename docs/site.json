@@ -277,9 +277,12 @@
         "验收接力与临时-session-退役": "验收声明接力与关闭条件",
         "6-stagereview从交付到下一阶段": "stagereview从交付到下一阶段",
         "7-schedulestore-与触发实例": "schedulestore-与触发实例",
-        "7a-connector-与-externalbinding": "connector-与-externalbinding",
+        "7a-connector-与-externalbinding": "外部-connector",
         "8-合同验收与尚未承诺的保证": "已决定还没做",
-        "9-分工讨论的可信关系反查": "分工讨论的可信关系反查"
+        "9-分工讨论的可信关系反查": "分工讨论的可信关系反查",
+        "connector-与-externalbinding": "外部-connector",
+        "relationstore-与文档沉淀": "关系与文档沉淀",
+        "阶段回看与外部投影": "阶段回看与外部-connector"
       }
     },
     {
@@ -531,7 +534,10 @@
     {
       "path": "docs/development/local-run.md",
       "title": "运行本机首片",
-      "group": "开发与维护"
+      "group": "开发与维护",
+      "headingAliases": {
+        "hub-骨架与机器加入h1-pr2pr3": "hub-与机器加入"
+      }
     },
     {
       "path": "docs/development/organization-review-period-repair.md",

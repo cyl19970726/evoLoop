@@ -16,13 +16,13 @@
 | --- | --- | --- |
 | 身份、命令与事务 | 谁能读写什么；命令怎样去重、在一个事务里提交；结果怎样表达 | [共同规则](#共同规则) |
 | TaskStore | Task 的责任、验收、固定主正文和四态进度 | [TaskStore](#taskstore行动状态的唯一权威) |
-| DocumentStore、RelationStore | 过程文档及修订；对象之间有来源的关系 | [文档与来源](#文档与来源) |
-| BlobStore、DocumentSource、EvidenceStore、ContextQuery | 原件、Git 来源、证据和执行上下文 | [文档与来源](#文档与来源) |
+| DocumentStore、关系表 | 过程文档及修订；按种类分表的任务、文档与来源关系，过程文档到 Git 正式文档的回链 | [文档与来源](#文档与来源) |
+| BlobStore、DocumentSource；证据与上下文装配 | 原件、Git 来源、证据和执行上下文 | [文档与来源](#文档与来源) |
 | RoleRegistry、SessionRuntime | 逻辑职责；Session 怎样被创建、驱动、停止和承接任务 | [职责与 Session](#职责与-session) |
 | Coordinator | 派发、Session 队伍、调度板、Leader 通知、对账与恢复 | [调度与恢复](#调度与恢复) |
 | ScheduleStore 与 Task 定时 | 何时触发工作；到点怎样生成 Task 并分发 | [日程](#日程) |
 | 受管循环与分工 | 自动循环的来源、恢复与预算；分工智能体的意图与交接 | [受管循环与分工](#受管循环与分工) |
-| StageReview、Connector | 阶段回看；外部协作系统的投影 | [阶段回看与外部投影](#阶段回看与外部投影) |
+| StageReview、外部 Connector | 阶段回看；外部来源的权限边界 | [阶段回看与外部 Connector](#阶段回看与外部-connector) |
 
 发送通知、Run 结束、任务交付、正式文档合入和实际使用各有自己的证据，不能互相代替。所有跨系统读取都保留固定引用和当前可达性观察：原件与提取文本、投影视图分开，不可变载荷与可变的权限、有效性分开。
 
@@ -49,7 +49,7 @@
 
 **不变量与失败保证。**
 
-- 跨系统引用使用稳定的项目、任务、日程、文档、文档修订、关系、来源、逻辑 Role、Session、操作和成果标识。外部平台 ID 保留在 `ExternalBinding`，不能把可变化的标题或会话窗口名当唯一身份。
+- 跨系统引用使用稳定的项目、任务、日程、文档、文档修订、关系、来源、逻辑 Role、Session、操作和成果标识。外部平台 ID 保留在各自的链接表（任务投影的 `collaboration_binding`、消息 Connector 的 `connector_message_link`），不能把可变化的标题或会话窗口名当唯一身份。
 - 每条可追溯变更至少记录行为者与承载 Session、发生时间、所读基线、写入意图、操作 ID 与结果依据；可见范围跟随来源权限，不因被摘要引用而自动公开。
 - 身份文件在服务启动时读取，改了要重启服务才生效。
 - 服务启动时只接受新格式；含 `read`/`write`/`review` 的旧文件被明确拒绝并给出迁移提示，不会静默解释。`evoloop identity migrate` 先输出逐身份的转换前后表，再写新的 0600 文件：`read` 变为项目成员读取（不再出现在 `permissions`），`write` 变为 `task`、`document`、`session`，`review` 只有在显式 `--confirm-review-as-management` 后才变为 `management` 加决定权。因此旧的 `review` 不会静默扩大成项目管理，旧 `read` + `write` 的身份也不会自动获得开工、关闭或阶段决定。逐条规则和私有配置步骤见[本机运行](../development/local-run.md#环境与启动)。
@@ -475,39 +475,44 @@
 
 **代码位置。** `packages/contracts/src/index.ts`（`documentStatusSchema`）、`packages/contracts/src/process-documents.ts`；迁移 069（`revisionNumber`）。
 
-### RelationStore 与文档沉淀
+### 关系与文档沉淀
 
-**负责什么。** RelationStore 保存有方向、有类型的跨对象关系；DocumentIncorporation 记录过程文档怎样整理进 Git 正式文档。关系怎样连、文档怎样沉淀的整体说明见[项目数据](project-data.md)，这里只写合同条款。
+**负责什么。** 记下对象之间有来源的关系，以及过程文档整理进 Git 正式文档后的回链。没有一张通用关系表，每种关系有自己的表和命令；关系怎样连、文档怎样沉淀的整体说明见[项目数据](project-data.md#3-关系与认知读取)，这里只写合同条款。
 
 **对象与状态。**
 
-| 对象 | 字段与语义 |
-| --- | --- |
-| Task–Document 链接 | 多对多的普通导航链接，只指向稳定 `documentId`（`links_to`）。任务引用某需求不意味着其他关联任务自动采用它。 |
-| 关系 | 类型包括 `links_to`、`justified_by`、`specifies`、`implements`、`validates`、`contradicts`、`supersedes`、`incorporated_into`；端点可为 Task、Schedule、过程 Document/DocumentRevision、GitSourceRef、EvidenceRef、Delivery 或 Review。至少记录项目、关系作者、依据来源、观察时间、状态、ACL 和撤回、取代链。 |
-| DocumentIncorporation | 关联多份过程 DocumentRevision 或片段与多个 Git 正式文档目标位置；记录整理理由、Task/Delivery/Review 引用、目标 repo/path/章节、base commit、候选差异与 PR、核实的 merge commit，构建与部署结果另列。目标是 GitSourceRef 或来源元数据，不是 Document 行，目标表无须外键到 Document。 |
+| 关系 | 表 | 字段与语义 |
+| --- | --- | --- |
+| Task–Document 导航链接 | `task_document_link` | 多对多，只指向稳定 `documentId`，跟着最新版走；`(task_id, document_id)` 唯一，建立后不能删除，身份和建立者不可改。任务引用某需求不意味着其他关联任务自动采用它。 |
+| 本轮固定依据 | `basis_set`、`basis_member` | 某个 TaskRevision 按哪几份过程 DocumentRevision 执行；封存后不能补写成员。 |
+| 外部固定来源 | `task_external_ref_decision`、`_head`、`_snapshot` | 按槽记 Git、Wiki、Run 来源的 `adopt`、`retain`、`replace` 决定；每个 TaskRevision 快照当时用到的槽版本。 |
+| 依据改版的复核 | `impact_review`、`basis_decision` | 上游出了新修订，引用旧修订的任务记一条待复核；决定是 `adopt` 或 `retain`，每条复核至多一个，不可变。 |
+| issue / report 的来源任务 | `process_document` 的 `origin_*` 列 | 固定的 Task、TaskRevision 和可空的 Run，创建后不改。 |
+| 过程文档与 Git 正式文档 | `git_source_ref`、`formal_source_decision` | 先登记目标的固定提交（仓库、路径、commit、内容 hash），再在来源 DocumentRevision 上记 `adopted`、`rejected` 或 `incorporated` 决定；登记和决定都不可变。 |
+
+**命令与查询。** Git 来源用请求 `reference.git-register` 登记，回链决定用 `reference.formal-decide` 记录（[CLI 用法](../development/agent-cli.md#回链过程文档纳入了哪一页)）；外部固定来源的槽决定、依据的重选和复核决定分别走各自的 Task 命令。
 
 **不变量与失败保证。**
 
-- 导航关系只固定对象身份，作为依据或有来源主张时才附固定修订或来源绑定。任务开始或执行时，由 BasisSet 固定实际采用的 DocumentRevision。
-- 关系只表达一项**有来源的主张**，标签本身不证明任务已实现、验收已通过或权限可继承。
-- 创建或撤回关系须校验两端身份与权限；端点、方向或类型需改变时，失效旧关系并以新 relation ID 创建新关系，不原位改掉旧版本绑定的含义。来源撤回和文档改版触发相关关系与任务的影响复核。
-- 候选期只表示拟纳入，核实合入后才记录 `incorporated_into` 的实际 GitSourceRef 与提交；拒绝、无需更新或部分采纳保留理由和范围。
-- 来源过程文档与 Git 目标的 ID、正文和生命周期分别保留，不把纳入当 `supersedes`。原仓库写入由授权任务完成，DocumentSource 不因此获得写权限；本库记录不能与远端 PR、merge、build 组成单个事务，未知结果先查既有请求和提交，不能盲建重复变更。
+- 导航链接只固定对象身份；任务开始或执行时，由 BasisSet 固定实际采用的 DocumentRevision。
+- 关系只表达一项有来源的事实，不证明任务已实现、验收已通过或权限可继承。建立关系要核两端同项目、身份和权限。
+- 依据改版先生成复核，不自动改写已采纳的需求或关闭任务；复核项从 `pending` 只能离开一次。
+- 记 `incorporated` 时读一次固定原件，读不到拒绝 `BASIS_UNAVAILABLE`；只有文档当前已采纳的修订能记，否则拒绝 `BASIS_CHANGED`。回链说明内容被整理纳入，不证明来源里的所有主张都成立。
+- 来源过程文档与 Git 目标的身份、正文和生命周期分别保留，Git 目标不成为 Document 行。原仓库写入由授权任务完成，DocumentSource 不因此获得写权限；本库记录不能与远端 PR、merge、build 组成单个事务。
 
-**代码位置。** Task–Document 链接是 `task_document_link`（迁移 001，身份与出处不可改、不可删）。带类型的通用关系和 DocumentIncorporation 还没有对应的表，见[已决定、还没做](#已决定还没做)。
+**代码位置。** `packages/contracts/src/references.ts`（`formalSourceDecisionSchema`、`taskExternalReferenceSchema`）、`packages/core/src/references/`、`packages/adapter-postgres/src/references.ts`；依据与复核在 `packages/core/src/workflow.ts`、`packages/core/src/runtime/basis.ts`；迁移 001（`task_document_link`、`basis_set`、`basis_member`、`impact_review`、`basis_decision`）、005（`git_source_ref`）、008（`formal_source_decision`、`task_external_ref_*`）、017（`origin_*`）。
 
 ### 原件与来源：BlobStore、DocumentSource 与 EvidenceStore
 
-**负责什么。** 三个端口分别管仓库外的受控原件、Git 正式文档的固定读取，以及证据原件的登记与定位。正文页里的引文和搜索索引都不是原件。
+**负责什么。** BlobStore 管仓库外的受控原件，DocumentSource 管 Git 正式文档的固定读取，这两个是代码里的端口。EvidenceStore 是证据登记与定位这一职责的逻辑名，代码里没有同名端口：证据随交付、使用观察等各自的记录保存，原件走 BlobStore 或留在成果位置。正文页里的引文和搜索索引都不是原件。
 
 **对象与状态。**
 
-| 端口 | 对象与字段 |
+| 端口或职责 | 对象与字段 |
 | --- | --- |
 | BlobStore | Blob 身份使用稳定 ID，附内容 hash、大小、媒体类型和资源 manifest；本机路径、bucket/key 与短期访问 URL 是适配层定位，不是业务身份。读取结果 `available` 或 `unavailable`（原因 `permission`、`unregistered`、`missing`、`hash_mismatch`、`too_large`）。 |
 | DocumentSource | Git 来源读取端口。`GitSourceRef` 保存项目、稳定仓库身份、path、commit 和原始字节 hash；读取结果 `available` 或 `unavailable`（原因 `repository`、`commit`、`path`、`permission`、`hash_mismatch`），带观察时间。 |
-| EvidenceStore | `sourceId`、项目、原件位置、片段定位、内容校验、来源类型、观察时间与记录时间、可见范围和撤回状态。 |
+| 证据（EvidenceStore，逻辑名） | 交付 `delivery` 记成果地址与修订、内容 hash、技术检查结果和证据；使用观察 `consumer_observation` 记观察者、结果和证据；界面类任务的对照图固定在 TaskRevision 的 `visualEvidence`。 |
 
 **命令与查询。**
 
@@ -521,11 +526,11 @@
 - Git 文档不创建 Document 行；Git 正文及 commit 仍由对应仓库维护，发布的 HTML 是只读派生视图，不另作独立来源。Git 路径移动保留旧 GitSourceRef 并登记新的 repo/path/commit/hash；无需也不得强制映射到 Document ID。GitSourceRef 的固定身份与版本，和当前可达、撤回、待复核的观察分开保存。Git 端口不代替原仓库的修改与审阅流程。
 - 证据原件可以仍在原始归档或受控材料存储。取不到原件时返回“依据不可访问/已撤回”，不能从旧摘要补造证据。
 
-**代码位置。** `packages/contracts/src/sources.ts`（`BlobStore`、`DocumentSource`、`GitSourceRef`）；`packages/adapter-local-blobs`、`packages/adapter-git-documents`；表 `document_blob_ref`（迁移 005）、`git_source_ref`（迁移 008）。EvidenceStore 还没有独立端口，见[已决定、还没做](#已决定还没做)。
+**代码位置。** `packages/contracts/src/sources.ts`（`BlobStore`、`DocumentSource`、`GitSourceRef`）；`packages/adapter-local-blobs`、`packages/adapter-git-documents`；表 `document_blob_ref`、`git_source_ref`（迁移 005）。证据：`packages/contracts/src/delivery.ts`、`packages/core/src/delivery/`、`packages/core/src/task-visual-evidence.ts`；表 `delivery`、`consumer_observation`（见[存储设计](storage.md#run交付与验收证据)）。
 
 ### ContextQuery：为人和 Session 装配上下文
 
-**负责什么。** 为人或 Session 装配有限的上下文：Task 的过程文档导航链接、BasisSet 固定的过程 DocumentRevision 与 GitSourceRef（repo/path/commit/hash）、当前变化与反例、真实使用结果及缺项。
+**负责什么。** 为人或 Session 装配有限的上下文：Task 的过程文档导航链接、BasisSet 固定的过程 DocumentRevision 与外部固定来源、当前变化与反例、真实使用结果及缺项。ContextQuery 是这一职责的逻辑名，代码里没有同名端口：派给 Session 的首包、Run 指令的分页读取和受管 worker 的守卫各自装配，人看到的上下文由工作台各页的读取接口组合。
 
 **不变量与失败保证。**
 
@@ -533,7 +538,7 @@
 - 跨系统没有共同快照事务，精确引用的组合不等于全局同时一致。
 - 上下文送达只证明传递，使用或采用由后续产物证据判断。
 
-**代码位置。** 还没有名为 ContextQuery 的单一端口；派单首包和受管 worker 的读取在 `apps/coordinator` 里各自装配。
+**代码位置。** 首包 `apps/coordinator/src/runtime/lightweight-input.ts`（`buildLightweightInput`，按 Run 固定的 TaskRevision 与 BasisSet 列材料目录，不内嵌原件）；固定修订的材料核验 `apps/coordinator/src/runtime/materials.ts`；Run 指令按 `inputHash` 分页读取 `apps/coordinator/src/runtime/input-read.ts`；受管 worker 只读固定修订的守卫 `apps/coordinator/src/workers/guard.ts`。
 
 ## 职责与 Session
 
@@ -1219,7 +1224,7 @@
 
 **代码位置。** `packages/contracts/src/allocation-relations.ts`、`packages/contracts/src/discussions.ts`。
 
-## 阶段回看与外部投影
+## 阶段回看与外部 Connector
 
 ### StageReview：从交付到下一阶段
 
@@ -1237,25 +1242,14 @@
 
 **代码位置。** `packages/contracts/src/workflow.ts`（`StageReview`）、`packages/contracts/src/stage-projection.ts`。
 
-### Connector 与 ExternalBinding
+### 外部 Connector
 
-**负责什么。** Connector 把内部对象投影到外部协作系统，并把外部允许的编辑转为内部 command；它不改变本体的权威。消息平台的路由与回复见[消息 Connector](message-connectors.md)。
+消息平台怎样路由到 Session、怎样回复与恢复，见[消息 Connector](message-connectors.md)。各类 Connector 共同遵守一条规则：外部来源不因投影或路由获得使用者或内部 Agent 的权限（DEC-040）。
 
-**对象与状态。** ExternalBinding 至少保存内部对象 ID 与修订、外部平台和远端 ID、字段与身份映射、同步方向、最近已确认的双方基线、操作 ID、同步状态、冲突与解除状态。Sync 状态与 Task、Run、Review 状态独立。
-
-**不变量与失败保证。**
-
-- 一次外部删除、失联或重建不删除 PostgreSQL 本体；按配置修复投影、暂停或解除绑定，保留历史与人工可核依据。
-- 投影失败不回滚已提交的任务本体，也不默认阻断已授权运行。外部协作本身属于验收判据时，任务需明确要求相应远端可见性与回读证据。
-- 同步冲突、解除绑定、远端撤回和权限变化都写 Journal 供对账；不得把外部系统当第二个可直接修改的任务权威。
-- 外部来源不因投影或路由获得使用者或内部 Agent 的权限（DEC-040）。
-
-**代码位置。** `packages/contracts/src/collaboration.ts`（`CollaborationBinding`、`ProjectionIntent`）、`packages/contracts/src/message-connectors.ts`；表 `collaboration_binding`、`outbox_delivery`（迁移 007）。能力开关的原因码 `feishu_disabled`、`message_connectors_disabled` 见[项目配置只读](#项目配置只读仓库能力与成员)。
+**代码位置。** `packages/contracts/src/collaboration.ts`（`CollaborationBinding`、`ProjectionIntent`）、`packages/contracts/src/message-connectors.ts`；表 `collaboration_binding`、`outbox_delivery`（迁移 007）；原因码 `feishu_disabled`、`message_connectors_disabled` 见[项目配置只读](#项目配置只读仓库能力与成员)。
 
 ## 已决定、还没做
 
 - **端到端合同验收。** 第一条端到端试点至少贯穿：来源入库 → 两个 Session 的相反解释 → PostgreSQL 任务引用固定修订并执行 → 交付后的实际亲用 → 依据效果形成下一任务或职责试行。随后演练文档旧基线写、任务出站成功但丢响应、来源撤回、协调者重启及新 Session 独立消费。每项报告分开记录“原生能力、官方 Skill/模型行为、项目适配、人工操作、尚未观察”。任何实现只能在验证后的边界内向上暴露能力；升级后重新跑相应案例。已验证的是 PostgreSQL 内部事务、同基线竞争与固定依据（[实测报告](../research/design-review-20261020.md)），不能外推到未接入的合同。测试与代码约定见[开发规范](../development/standards.md)。
 - **尚未承诺的保证。** 跨平台恰好一次执行、外部投影立即一致、可靠的通知送达、多个协调进程同时写与自动接管，现在都没有证据可承诺。
 - **通知包送入 Leader 正在进行的一轮。** 现在通知包只在 Leader 空闲时开新的一轮（DEC-045）。
-- **带类型的通用 RelationStore 与 DocumentIncorporation。** 合同见 [RelationStore 与文档沉淀](#relationstore-与文档沉淀)；代码里现在只有 Task–Document 导航链接 `task_document_link`，没有 `justified_by`、`specifies` 等类型的关系表，也没有文档纳入记录。
-- **EvidenceStore 与 ContextQuery 的独立端口。** 合同见[原件与来源](#原件与来源blobstoredocumentsource-与-evidencestore)和 [ContextQuery](#contextquery为人和-session-装配上下文)；现在没有同名端口，相关读取分散在引用与派单装配里。
