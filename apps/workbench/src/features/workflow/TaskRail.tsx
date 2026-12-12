@@ -25,10 +25,11 @@ export function ReviewFilter({ list, view, onView, compact }: {
   if (view.filter !== "open") return null;
   const pressed = view.scope === "review";
   return <Button size="compact" variant="ghost" aria-pressed={pressed} title="核对个人交回的证据或退回原因"
+    aria-label={list.reviewCount === null ? "待我核对 待查" : `待我核对 ${list.reviewCount} 项`}
     className={cn("gap-1.5 rounded-md font-normal text-text-secondary", compact && "col-span-2 h-8 justify-start",
       pressed && "bg-accent font-semibold text-foreground hover:bg-accent")}
     onClick={() => onView({ scope: pressed ? "all" : "review", selected: "" })}>
-    待我核对<span className="tabular-nums">{list.reviewCount ?? "待查"}</span>
+    {pressed && <Icon name="check" size={15} />}待我核对<span className="tabular-nums">{list.reviewCount ?? "待查"}</span>
   </Button>;
 }
 

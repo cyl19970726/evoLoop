@@ -46,9 +46,11 @@ type Facts = ReadonlyMap<string, ReportTaskFacts> | undefined;
  * The groups the rows fall in: whose hands (shared with 今天), two the list alone has for records it cannot place yet, and `state` — the one group
  * of a list of another state than 没关的 (已关闭, 全部…), named by that state.
  */
-type RowGroup = ListGroup | "unknown" | "cognition" | "state";
-const rowGroupLabels: Readonly<Record<RowGroup, string>> = { ...listGroupLabels, unknown: "来源与状态待核对", cognition: "判断与接续记录", state: "所选状态" };
-const rowGroupTones: Readonly<Record<RowGroup, Tone>> = { ...listGroupTones, unknown: "idle", cognition: "idle", state: "idle" };
+type RowGroup = ListGroup | "unknown" | "cognition" | "state" | "submitted" | "returned";
+const rowGroupLabels: Readonly<Record<RowGroup, string>> = { ...listGroupLabels,
+  submitted: "等我核对提交的证据", returned: "等我核对退回原因并重新安排", unknown: "来源与状态待核对", cognition: "判断与接续记录", state: "所选状态" };
+const rowGroupTones: Readonly<Record<RowGroup, Tone>> = { ...listGroupTones,
+  submitted: "sky", returned: "waiting", unknown: "idle", cognition: "idle", state: "idle" };
 /** The grey groups keep the heading's quiet colour; the rest are said in their tone. */
 const quietGroups = new Set<RowGroup>(["unassigned", "other", "later", "unknown", "cognition", "state"]);
 /** The heading of the one group of another state: the state's own name (全部 for all of them). */
@@ -135,8 +137,15 @@ export function TaskList({ projectId, list, view, onView, linkFor, listHref, act
   };
   const primary = list.groups.primary.map(rowOf);
   const placed = primary.filter((row): row is Row & { item: LeaderWorkTask } => !!row.item && !isClosedTask(row.item.taskState));
+  // In the review queue, say which decision is next. Preserve the separate group for work agreed for later.
+  const byResponsibility = groupList(placed).flatMap<{ group: RowGroup; rows: Row[] }>(entry => {
+    if (view.scope !== "review" || entry.group !== "other") return [entry];
+    return (["submitted", "returned"] as const).map(group => ({
+      group, rows: entry.rows.filter(row => row.item.personalHandoff?.state === group),
+    })).filter(group => group.rows.length);
+  });
   const groups: { group: RowGroup; rows: Row[] }[] = open
-    ? [...groupList(placed), ...primary.length > placed.length ? [{ group: "unknown" as const, rows: primary.filter(row => !placed.some(other => other.task.id === row.task.id)) }] : []]
+    ? [...byResponsibility, ...primary.length > placed.length ? [{ group: "unknown" as const, rows: primary.filter(row => !placed.some(other => other.task.id === row.task.id)) }] : []]
     : primary.length ? [{ group: "state" as const, rows: primary }] : [];
   if (list.groups.unknown.length) groups.push({ group: "unknown", rows: list.groups.unknown.map(rowOf) });
   if (list.groups.cognition.length) groups.push({ group: "cognition", rows: list.groups.cognition.map(rowOf) });

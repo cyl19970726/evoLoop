@@ -95,6 +95,7 @@ test("a personal handoff follows its recipient from the list to the task and bac
     await review.click();
     await page.waitForFunction(() => location.search.includes("scope=review"));
     assert.equal(await review.getAttribute("aria-pressed"), "true");
+    await list.getByRole("heading", { name: /等我核对提交的证据/ }).waitFor();
     assert.equal(await list.locator("[data-task-row]").count(), 1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await row.locator("a[data-row-title]").click();
