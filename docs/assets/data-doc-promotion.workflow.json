@@ -1,0 +1,167 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "工作文档怎样沉淀为仓库正式文档",
+    "subtitle": "先择要整理成仓库变更，经审阅合入，再构建；每一步的结果分开记录",
+    "locale": "zh-CN",
+    "output": "docs/assets/data-doc-promotion.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "src",
+      "label": "过程文档与依据"
+    },
+    {
+      "id": "own",
+      "label": "领域责任者"
+    },
+    {
+      "id": "git",
+      "label": "Git 仓库"
+    },
+    {
+      "id": "evo",
+      "label": "evoLoop 记录"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "a",
+      "lane": "src",
+      "col": 0,
+      "type": "database",
+      "label": "固定修订与采纳决定",
+      "sublabel": "需求 · 详述 · 讨论 · 交付"
+    },
+    {
+      "id": "b",
+      "lane": "own",
+      "col": 1,
+      "type": "security",
+      "label": "整理候选变更",
+      "sublabel": "目标路径、基线、差异和不纳入的理由"
+    },
+    {
+      "id": "c",
+      "lane": "git",
+      "col": 2,
+      "type": "backend",
+      "label": "仓库审阅",
+      "sublabel": "接受、修改或拒绝"
+    },
+    {
+      "id": "d",
+      "lane": "git",
+      "col": 3,
+      "type": "database",
+      "label": "合入后的正式正文",
+      "sublabel": "固定 commit"
+    },
+    {
+      "id": "e",
+      "lane": "evo",
+      "col": 4,
+      "type": "database",
+      "label": "登记回链",
+      "sublabel": "git_source_ref + incorporated 决定"
+    },
+    {
+      "id": "f",
+      "lane": "git",
+      "col": 4,
+      "type": "backend",
+      "label": "文档构建与发布",
+      "sublabel": "结果单独记录"
+    },
+    {
+      "id": "g",
+      "lane": "src",
+      "col": 4,
+      "type": "database",
+      "label": "原工作文档保留",
+      "sublabel": "旧任务仍读当时修订"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "a",
+      "to": "b",
+      "label": "择要提取",
+      "role": "main"
+    },
+    {
+      "id": "e1",
+      "from": "b",
+      "to": "c",
+      "label": "候选 PR",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "c",
+      "to": "d",
+      "label": "采纳并合入",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "d",
+      "to": "e",
+      "label": "核实的提交",
+      "role": "main"
+    },
+    {
+      "id": "e4",
+      "from": "d",
+      "to": "f",
+      "label": "构建",
+      "role": "branch"
+    },
+    {
+      "id": "e5",
+      "from": "a",
+      "to": "g",
+      "label": "不改写",
+      "role": "branch"
+    }
+  ],
+  "mainPath": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "不是复制流水线",
+      "items": [
+        "整理要选择、合并和解释内容，模型可以提议，不能用“文件已生成”代替审阅。",
+        "废弃方案留在工作文档，未决项保持未决。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "结果分开记",
+      "items": [
+        "工作文档完成、任务验收、PR 合入、构建、部署各有状态。",
+        "PR 已建不等于已合入；构建失败不回写成“Git 未修改”。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "没有双向同步",
+      "items": [
+        "原件是历史依据，正式正文是现行约定，两者不互相覆盖。",
+        "回链说明内容被纳入，不证明来源里的主张都成立。"
+      ]
+    }
+  ]
+}

@@ -115,7 +115,7 @@ Task 回答“谁要完成什么工作、现在到哪、怎样算完成”；Doc
 - Role 的 system/business 分类和初始职责模板帮助辨认责任，模板本身不创建 Role。
 - 领域路由可显示“尚未分配、职责不可用、未链接、owned 就绪、外部人工承接或承载未核实”；只读查询不启动会话。
 
-正式登记与当前能力边界见[职责与承载合同](../architecture/contracts.md#4-roleregistry-与-sessionruntime)。
+正式登记与当前能力边界见[职责与承载合同](../architecture/contracts.md#roleregistry职责分类与修订)。
 
 ## 找方法：这类事做过吗
 
@@ -126,7 +126,7 @@ Task 回答“谁要完成什么工作、现在到哪、怎样算完成”；Doc
 - **方法是什么。** `.agents/skills/` 下的一份项目 skill，头部写 `metadata.kind: task-method`、读得懂的 `title` 和阶段 `maturity`（`trial` 试行、`approved` 已认可）。`get /api/projects/PROJECT/task-methods` 列出现有的。
 - **规则。** 写了读不到的名字会被拒绝；方法只在待处理时能改；没写方法的旧任务一切照旧。重复任务的每一份带着同一个方法。
 
-字段和接口见[接口合同](../architecture/contracts.md#正文执行与验收责任)，写法见项目 skill `evoloop-workflow` 的任务写法。第一份方法和它的来历见[这一类事怎样越做越好](#这一类事怎样越做越好)。
+字段和接口见[接口合同](../architecture/contracts.md#taskstore行动状态的唯一权威)，写法见项目 skill `evoloop-workflow` 的任务写法。第一份方法和它的来历见[这一类事怎样越做越好](#这一类事怎样越做越好)。
 
 ## 执行：四个状态，现在在等谁
 

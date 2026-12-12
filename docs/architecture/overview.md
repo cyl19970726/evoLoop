@@ -124,7 +124,7 @@ Task 的正文只存一份：从固定的主 DocumentRevision 读取，Task 自�
 
 [打开交互图](../assets/arch-unknown-recovery.html) · [Archify 图源](../assets/arch-unknown-recovery.workflow.json)
 
-本库的去重不能代替运行时的去重。回执与事务约束见[领域合同](contracts.md#5-coordinator派发交接与恢复)和[存储](storage.md#事务幂等和读取)。
+本库的去重不能代替运行时的去重。回执与事务约束见[领域合同](contracts.md#coordinator派发对账与恢复)和[存储](storage.md#6-一次命令的事务与幂等)。
 
 ### 依据改版：保留旧基线并复核后续
 
@@ -171,10 +171,10 @@ PostgreSQL 事务能约束本库的变更与待发意图，无法与 Codex 等�
 | --- | --- | --- |
 | 对象与权威：[项目数据](project-data.md) | 一条工作关系应连谁，正文在哪里，何时固定修订 | [领域合同](contracts.md)、[存储设计](storage.md) |
 | 实现怎样装配：[包架构](packages.md) → [技术选型](technology-selection.md) | 一项能力属于哪个模块或进程，为什么选它、采用前缺什么 | [Codex 接入](codex-integration.md)与具体适配合同 |
-| Session 怎样运行：[Session 运行时](session-runtime.md) → [Codex 接入](codex-integration.md) | 一个 Session 从创建到关闭系统各做什么；执行中来的消息怎样处理；Codex 与 Claude 有什么不同 | [接口合同](contracts.md#4-roleregistry-与-sessionruntime)、[存储](storage.md#迁移-054-到-087-新增的表和列) |
+| Session 怎样运行：[Session 运行时](session-runtime.md) → [Codex 接入](codex-integration.md) | 一个 Session 从创建到关闭系统各做什么；执行中来的消息怎样处理；Codex 与 Claude 有什么不同 | [接口合同](contracts.md#sessionruntime运行时端口)、[存储](storage.md#4-运行侧sessionrun证据调度与通知) |
 | 实际跑在哪：[部署与迁移](deployment.md) | 服务部署成什么样；发布怎样保护数据；换主机搬什么、不搬什么 | [存储](storage.md)、[本机运行](../development/local-run.md) |
-| 账号和成员：[Hub](hub.md) | 谁是账号，谁能看哪些项目和 Session，机器怎样接入 | [接口合同](contracts.md#1-通用身份与结果) |
-| 外部消息怎样进来：[消息 Connector](message-connectors.md) | 平台消息怎样路由到 Session、怎样回复与恢复 | [接口合同](contracts.md#7a-connector-与-externalbinding) |
+| 账号和成员：[Hub](hub.md) | 谁是账号，谁能看哪些项目和 Session，机器怎样接入 | [接口合同](contracts.md#身份与对象权限) |
+| 外部消息怎样进来：[消息 Connector](message-connectors.md) | 平台消息怎样路由到 Session、怎样回复与恢复 | [接口合同](contracts.md#connector-与-externalbinding) |
 | 人怎样阅读与决定：[前端架构](../frontend/architecture.md) | 使用者从哪里找依据、作取舍、核对后果，哪些只是界面视图 | [工作台产品](../product/workbench.md) |
 
 检验自己是否理解：解释上面的通知例子，画出主要责任与数据归属，再推演“需求改版且协调进程重启”会改变哪些记录、保留哪些历史、阻止哪些动作。找不到答案时，应该能定位到具体的专题和缺项。

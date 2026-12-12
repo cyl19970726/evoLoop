@@ -1,260 +1,361 @@
 # 存储逻辑：主数据、固定依据与外部引用
 
-状态：2026-10-20 **目标逻辑设计，S1a 的任务/过程 Markdown/依据/影响/操作日志/outbox 已建表、迁移并通过真实 PG 检查，其余表按切片实施。** 2026-11-09 补记迁移 054–068 新增的表，2026-11-10 补记 069 给过程文档修订加的序号列，2026-11-11 补记 070 的验收阶段收口规则、078 的 Run 停止标记与 081 的 Session 日用量账本，见[下文](#迁移-054-到-087-新增的表和列)；部署与迁移范围见[部署与迁移](deployment.md)。 用户已选定 PostgreSQL 保存 evoLoop 主数据；本页细化逻辑约束，不宣称字段名或 SQL 已成为合同。语义以[领域合同](contracts.md)为准，权威位置见[项目数据](project-data.md)，包和运行边界见[包架构](packages.md)与[技术选型](technology-selection.md)。
+这一页回答写迁移、查库或排查数据问题时要先知道的事：数据实际存在哪些表里，表之间怎样关联，哪些键是所有表共用的，一次命令怎样在一个事务里保持一致并且可以安全重试，较大的原件文件放在哪里，删除和恢复的边界在哪。读完应该能找到任何一类记录所在的表和它所属的迁移，判断一次写入会改动哪些行，并知道哪些问题不能只靠恢复数据库解决。
 
-C5 的 Task 正文不再双存：头表和 TaskRevision 都固定引用主 DocumentRevision，读取联结产生 content。迁移保留旧 TaskRevision ID/状态/验收及 Run/Basis/operation；将原 goal 原字节存为对应的主正文修订，当前状态才映射为四态。不得向既有 sealed BasisSet 补写成员或改旧操作摘要。Document 追加用途 kind（可空）与 draft/published/archived；Schedule 历史 task_template JSON 保留原样，只读兼容旧 goal，新模板写 content。具体 DDL 以新增迁移 012 及非空迁移测试为准。
+依据是 `packages/adapter-postgres/schema/` 下的迁移文件和 `packages/adapter-postgres/src/` 里的读写代码；本页和代码不一致时以代码为准。对象的语义和状态合同见[领域合同](contracts.md)，对象关系的概念模型和文档怎样沉淀见[项目数据](project-data.md)，部署、发布前备份和换主机见[部署与迁移](deployment.md)。
 
-## 对象与固定依据模型
+下图是项目主数据的骨架：任务、过程文档、固定依据和职责。运行侧的表见[第 4 节](#4-运行侧sessionrun证据调度与通知)。
 
-PostgreSQL 中的当前对象用于工作入口：Task 说明当前目标和状态，过程 Document 提供要求与讨论，Schedule 说明何时触发，Relation 帮人导航。Git 正式 `docs/` 是独立来源；它不会因为被 PG 登记而变成 Document 行或第二份可编辑正文。
+[![项目主数据的表关系：task 与不可变的 task_revision、每个修订一套 basis_set 及其成员；过程文档头、不可变修订、批准决定和原件登记；导航链接和改版复核；职责与职责修订](../assets/storage-core.png)](../assets/storage-core.html)
 
-接受任务时，系统保存不可变 TaskRevision 和一整套 BasisSet。TaskBasis 的成员指向当时实际采用的过程 DocumentRevision、固定 repo/path/commit/hash 的 GitSourceRef。普通 Task↔Document 链接只指对象身份，供查找；固定依据才回答“这次决定和 Run 到底按哪一版执行”。旧 Run 同时绑定 TaskRevision 与 BasisSet，所以当前任务或文档后来改版，不会改变旧运行的目标与依据。来源撤回或不可达产生待复核，派发前还须重新核查有效性。
+[打开交互图](../assets/storage-core.html) · [Archify 图源](../assets/storage-core.erd.json)
 
-保存时形成的修订载荷、hash 和资源清单是历史事实；当前权限、可达性、完整性复核、采纳和同步进度是随时间变化的观察或决定。新内容形成新修订，原件重新可访问则追加核验记录。原始 HTML、图片和 Markdown 与供检索的提取文本分开；HTML 构建视图和外部投影不能冒充权威原件。下面先列逻辑键与约束，再说明事务、恢复和建议技术。
+## 1. 数据放在哪里
 
-## 权威与共同键
-
-PostgreSQL 保存 Task、Schedule、任务关联过程 Document/Revision、跨对象 Relation、ExternalBinding/同步状态、OperationJournal/outbox、运行/触发关联、水位及必要的 Git 固定引用。已有正式产品、架构、开发规范的**正文仍在 Git**；可用独立 GitSourceRef 元数据固定来源，不创建 Document 行。外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）；代码仍在仓库（`packages/adapter-wiki-openviking`），文档暂不描述。
-
-项目权限在服务端由已验证身份和项目成员/受委派操作范围判断；首片单用户也不信任模型自报 Role。复合外键防误关联，不等于访问授权；查询、命令及关系遍历都须检查当前权限。未来多用户或数据库 RLS 的隔离加固需独立验证，不能仅凭 project_id 字段宣称安全多租户。
-
-租户对象以不可重用的稳定 ID 标识，主键采用 `(project_id, object_id)`；外键也带 `project_id`。即使 ID 采用全局唯一 UUID/ULID，也用复合键防止错项目关系成立。
-
-对象 ID 不等于外部记录 ID、Git 路径或标题。固定修订有独立 revision ID 与内容/来源校验；当前指针可变，历史修订不可原位覆盖。跨项目关系需另有明确授权对象；首版 Relation 限定同一项目。PostgreSQL 支持多列唯一约束和引用唯一列组的外键，实际 DDL 与删除行为仍须在选定版本测试。[PostgreSQL 约束文档](https://www.postgresql.org/docs/current/ddl-constraints.html)
-
-| 表或表组 | 主键、核心字段和唯一约束 | 外键与职责 |
+| 存放位置 | 保存什么 | 不保存什么 |
 | --- | --- | --- |
-| `project` | `project_id` PK、状态、可见范围；外部 slug 可变 | 项目归档不级联清空证据 |
-| `task` / `task_revision` | 头表 `(project_id, task_id)` PK，含当前版本和当前修订/依据集合指针；快照表 `(project_id, task_id, task_revision_id)` PK，含目标、责任、验收判据、接受决定、时间及内容 hash | 头表按旧版本条件更新；每次接受或影响执行的变更插入不可变快照。当前指针须成对指向同一 TaskRevision 的已封存 BasisSet；旧 Run 只读其固定快照 |
-| `schedule` / `schedule_revision` / `occurrence` | 定义头键 `(project_id, schedule_id)`；不可变定义快照键 `(project_id, schedule_id, schedule_revision_id)`；触发键 `(project_id, schedule_id, planned_at_utc)` 唯一 | 快照固定时区、规则、启停及错过/重叠策略；Occurrence 复合 FK 指向实际计算所用 ScheduleRevision，并关联创建/复用的 Task。定义改版不改写旧触发 |
-| `document` | Document 仅用于过程文档；头键 `(project_id, document_id)`、版本/类型/权限及已采纳修订指针 | 仓库 `docs/` 正式文档不建此行；Task 与 Document 通过稳定 ID 多对多导航 |
-| `document_revision` | `(project_id, document_id, revision_id)` PK；`format`、`media_type`、`original_name`、源 `content_hash`、`body` 或 `payload_ref`、`entrypoint`、`assets_manifest`、保存时资源完整性、作者/时间/基线/变更理由 | FK 到过程 Document；不可变；`body` 与 `payload_ref` 必须 XOR；每个 payload_ref 唯一归属一个 revision。内联正文限小型 Markdown/自包含 HTML；较大报告和 bundle 以 canonical BlobStore 引用读取 |
-| `document_review_decision` | `(project_id, decision_id)` PK；document/revision、决定者、决定、依据、时间 | 复合 FK 到被审修订；批准/拒绝另追加决定，不原位改 revision；批准后才在同事务条件移动已采纳指针 |
-| `document_text_derivative` | 过程 DocumentRevision、`source_hash`、extractor/version、提取状态、派生纯文本、缺失资源/内容清单、生成时间 | 复合 FK 到源 revision；每个 extractor 版本单独留痕。仅供索引；源 hash 改变时不得复用为新源正文 |
-| `git_source_ref` | `(project_id, git_source_ref_id)` PK；repo 身份、path、commit、原始字节 hash、验证/权限/可达状态 | 独立来源记录，不依附 Document 行；Git 文件移动或版本变化新增引用，旧引用保留 |
-| `document_incorporation` / `incorporation_source` / `incorporation_target` | 整理 ID、理由、责任与关联任务；来源 DocumentRevision/片段；目标 repo/path/章节、base commit、差异/PR、merge commit；构建/部署状态分列 | 多来源到多 Git 目标；来源 FK 指向固定过程 DocumentRevision 和 Task/Review，目标位置不 FK 到 Document。核实合入后可关联实际 GitSourceRef；不复制正式正文，不覆盖源文档 |
-| `external_binding` | `(project_id, binding_id)` PK；connector、外部 scope/ID、双方最后确认版本、方向、同步状态 | `(connector, external_scope, external_id)` 唯一；内部对象用类型化 FK，不能把投影版本当主版本 |
+| 协调服务的 PostgreSQL | 项目、Task 及修订、过程 Document 及修订、固定依据、导航链接、日程、职责、Session 与 Run 记录、交付与验收证据、队伍、通知、操作记录和 outbox、外部绑定 | Git 正式文档正文；运行时里的原生聊天历史 |
+| Hub 的 PostgreSQL | 账号、邀请、登录会话、项目成员与权限、个人令牌、服务身份、机器接入和审计（[第 5 节](#5-hub-的数据库)） | 项目内容 |
+| BlobStore（仓库外的受控目录） | 较大过程文档的主文件和资源文件，按内容 hash 存放（[第 8 节](#8-原件文件)） | 业务身份和权限：这些都在 PostgreSQL 登记 |
+| 各项目的 Git 仓库 | 正式产品、架构、开发文档和配置约定 | 不进 `process_document` 表；需要引用时登记 `git_source_ref`，固定 repo、path、commit 和内容 hash |
+| 运行时（Codex、Claude） | 真实的聊天和运行历史 | evoLoop 只保存 Thread、Turn 等标识和有界的观察投影 |
 
-Document 可在同一事务里先建目录、再建首个过程文档修订、再记录审核决定并设已采纳指针；复合 FK 保证修订及指针属于该 Document。
+过程文档修订的载荷、内容 hash 和保存时的资源清单是历史事实，写入后不改；当前权限、原件能否读到、资源核验结果、是否采纳和同步进度是随时间变化的观察或决定，另行记录。原始 HTML、图片和 Markdown 与供检索的提取文本分开；HTML 构建视图和外部投影不能冒充权威原件。
 
-现行已采纳指针必须对应已批准的审核决定；此规则跨行，须由受控写入路径及必要的约束触发器保证，不能声称单行 CHECK 已验证。每个 revision 的 `format`/`media_type` 描述内容，`original_name` 保留上传名，`content_hash` 校验精确源载荷；`body` 与 `payload_ref` 以 CHECK 保证恰有一者非空。
+## 2. 共同键和约束写法
 
-BlobStore payload_ref 是唯一 canonical 载荷位置，`entrypoint` 指向 bundle 内 HTML 入口，`assets_manifest` 逐项记录相对路径、媒体类型和字节 hash；资源未齐或核验不通过时标记 incomplete/unavailable，不得报告完整可读。Markdown 和小型自包含 HTML 可内联；较大报告/资源包走 BlobStore。GitSourceRef 仍是独立来源，不进入 Document 表。
+**所有项目内的表都以 `project_id` 开头。** 主键是 `(project_id, 对象 ID)` 或以它开头的复合键，外键也带 `project_id`，所以即使 ID 是全局唯一的 UUID，错项目的关联也建不起来。复合外键只防误关联，不是访问授权：查询、命令和关系遍历都要在服务端按已验证的身份和项目成员范围检查权限，不信任模型自报的 Role。现在不能凭 `project_id` 字段宣称多租户隔离；数据库 RLS 等加固需要单独验证。
 
-GitSourceRef 激活前须读取指定 commit 的指定路径、计算原始内容 hash 并记录验证结果；仓库 HEAD、同名路径或相同 hash 都不替代固定 commit。路径移动建立新的 GitSourceRef，旧 TaskBasis 仍保留旧 repo/path/commit；原仓库删除或权限丢失标不可达并复核。
+不以 `project_id` 开头的只有实例级的几张表：`native_execution_environment`、`coordinator_lease_epoch`、`instance_drain`（单行，主键 `singleton`）、`instance_drain_event`，以及用全局自增序号做主键的 `leader_work_change`、`sched_event`（它们仍有 `project_id` 列）。
 
-修订载荷、源 hash 和保存时的资源清单不可变；当前权限、blob 可达性、资源核验是带观察时间/依据的状态记录，不能在不可变 revision 行内覆盖过去事实。已采纳指针及审核决定单独维护。缺失资源后补或原件修改须形成新 DocumentRevision；相同原件重新可达只追加观察，不能借此变更正文/hash。历史下载也受当前权限约束。具体语义以[修订合同](contracts.md#2a-documentstore-与-relationstore)为准。
+对象 ID 不等于外部记录 ID、Git 路径或标题。外键都不带级联删除。
 
-Schedule 头表只提供当前可编辑入口；每次规则、时区、错过或重叠策略改变都插入不可变 `schedule_revision`。到期计算读取某一修订，`occurrence` 保存 `schedule_revision_id` 并以 `(project_id, schedule_id, schedule_revision_id)` 复合 FK 约束，同时保存原计划 UTC 时点。触发去重仍按稳定 `(project_id, schedule_id, planned_at_utc)`，修订号是被观察基线，不作为同一时点重复创建任务的理由；若改版改变该时点是否应触发，先对账旧实例并记录重算决定。
+全库反复使用下面几种写法，读一张新表时先认出它属于哪一种：
 
-第一幅 ER 图只核**执行快照能否从旧 Run 回到当时的 TaskRevision 与 BasisSet**；它不是全库表图。Document 的独立修订和审核决定也画在此处，以防把候选正文或导航链接误当执行依据。
-
-```mermaid
-erDiagram
-  PROJECT ||--o{ TASK : owns
-  TASK ||--o{ TASK_REVISION : immutable_snapshots
-  TASK_REVISION ||--o{ BASIS_SET : accepted_basis
-  BASIS_SET ||--o{ TASK_BASIS : members
-  TASK_REVISION ||--o{ RUN : execution_snapshot
-  BASIS_SET ||--o{ RUN : execution_basis
-  TASK ||--o{ RELATION : linked_work
-  DOCUMENT ||--o{ RELATION : linked_work
-  DOCUMENT ||--o{ DOCUMENT_REVISION : process_history
-  DOCUMENT_REVISION ||--o{ DOCUMENT_REVIEW_DECISION : decisions
-  classDef scope fill:#E2F4F2,stroke:#297A73,color:#154B47
-  classDef action fill:#FFF1D6,stroke:#A86412,color:#402700
-  classDef fixed fill:#E5F0FF,stroke:#4270A8,color:#172F4B
-  class PROJECT scope
-  class TASK,RUN action
-  class TASK_REVISION,BASIS_SET,TASK_BASIS,DOCUMENT,DOCUMENT_REVISION,DOCUMENT_REVIEW_DECISION fixed
-```
-
-图例：青＝项目范围；黄＝当前行动/运行；蓝＝固定快照与审核记录。图只画执行快照域；`TASK_BASIS` 可固定过程 DocumentRevision 或独立 GitSourceRef；普通 Task↔Document 链接仅用于导航。Schedule 是定义，Task 是实际工作，两者状态和 ID 不合并。Mermaid ER 的 `classDef`/`class` 语法见[官方文档](https://mermaid.js.org/syntax/entityRelationshipDiagram.html#classes)。
-
-## 关系与执行基线
-
-`relation(from_type, from_id, to_type, to_id)` 若没有 FK，会让已删除、跨项目或拼错的 ID 悄悄进入关系图。首版把**导航关系**与**固定修订绑定**分开。
-
-### 导航关系与版本绑定
-
-`relation` 的 source/target 各有 `task_id`、`document_id`、`git_source_ref_id`、`delivery_id`、`review_id`、`evidence_ref_id` 等受支持的类型化 nullable 列，每端 `num_nonnulls(...)=1`，每列用 `(project_id, typed_id)` 复合 FK 指向具体实体。Task↔Document 普通多对多链接作为仅指稳定 documentId 的导航关系保存，不要求固定修订，也不隐含采用；需要作为任务依据时，再在 TaskBasis 固定 DocumentRevision。
-
-`relation_revision_binding` 以 `(project_id, relation_id)` 复合 FK 接导航关系，再以各端类型化 revision/source 列引用 TaskRevision、DocumentRevision、GitSourceRef，或固定的 Delivery/Review/EvidenceRef 版本；本行 `CHECK` 约束每端恰好一种目标；对应目标的复合 FK 保证版本/引用属于同一对象和项目；绑定与导航行的对象类型/ID 一致性由同事务写入及约束触发器核验，不能靠跨表 CHECK。关系两端身份、方向和类型建立后不可原位改变；改向或改类型要失效旧关系并创建新 relation ID，保留旧绑定的原义。
-
-固定修订关系没有可解析版本/来源就不得创建。新对象类型须经迁移、合同和查询变更；JSON 泛型 ID 不能充当外键。Relation 自身有 `(project_id, relation_id)` PK、类型、建立者、依据、创建/失效时间与版本。允许的类型组合由约束或受控类型表限制；关系存在不证明任务符合依据。
-
-### 执行依据集合与旧运行
-
-固定执行版本也不能靠“当前 Task/文档”动态解析。`task_revision` 在接受或改变目标/判据/责任等执行语义时插入完整不可变快照；`task` 头仅供当前查询与乐观竞争。`basis_set` 以 `(project_id, task_id, task_revision_id, basis_set_id)` 标识一次已接受的完整依据集合，`task_basis` 的每行 FK 到该集合，并 FK 到过程 DocumentRevision 或 GitSourceRef 之一，针对每种非空目标建立部分唯一索引。接受时在同一事务写齐成员、封存集合并条件推进 Task 当前修订/集合指针；Run 只能引用已封存集合。封存后成员不得增删改，改依据要创建新的 TaskRevision 与 BasisSet；仅 FK 和成员去重不足以保护旧 Run 的依据。
-
-Run 同时持 `(project_id, task_id, task_revision_id, basis_set_id)` 复合 FK 到 `basis_set`，因此旧 Run 的目标、判据和依据均可重放；仅 FK 到可变 Task 头不够。Task 头更新或接受新依据要产生新快照/集合并复核，旧 Run 不跟随当前指针变化。
-
-GitSourceRef 不可达或过程文档被取代时，影响任务标待复核；**派发前还须实时向来源端核固定引用的有效性**，不能只依赖后台影响扫描已完成。无法确认时暂停派发。
-
-`basis_set/task_basis` 是接受和派发依据的唯一写入入口。用于导航的相同“任务依据”关系由该集合派生；若物化关系，必须同事务生成并只读，禁止另从 Relation 编辑出第二份不同基线。其他解释性关系仍可独立提出，但不能据此隐式改变执行依据。
-
-### 外部绑定的约束
-
-ExternalBinding 也使用类型化对象列、恰好一项非空 CHECK 和复合 FK。首期只开放 Task 绑定。唯一约束覆盖 connector、外部租户/空间、外部 ID；另约束同一内部对象在同一目标视图至多一个有效绑定。首次创建投影前须验证远端可保存并按稳定内部对象/操作标记查询；回包丢失而尚无 binding 时用该标记对账，不能仅凭空 binding 判定未创建。无法可靠定位就保留 unknown，暂停自动重建。远端删除记绑定异常，不默认删除内部对象。入站变化缺行为者、读入基线或字段归属时留待处理差异，不按最后写入时间覆盖。
-
-| 关系与运行表 | 最小键和字段 | 约束与边界 |
+| 写法 | 怎样实现 | 例子 |
 | --- | --- | --- |
-| `relation` / `relation_revision_binding` | 导航键 `(project_id, relation_id)`；两端类型化对象列、关系类型；绑定键含 relation ID 与两端固定 revision | 导航和版本目标均以同 project 复合 FK 校验；Review/Delivery/EvidenceRef 须有具体表与固定版本，跨表一致性用受控事务/约束触发器；不级联抹历史 |
-| `basis_set` / `task_basis` | 集合键 `(project_id, task_id, task_revision_id, basis_set_id)`；成员含固定 DocumentRevision 或 GitSourceRef、判据校验、记录时间 | 集合 FK 到不可变 TaskRevision；成员 FK 到集合及唯一一种固定来源；同一集合内依据去重；封存后拒绝成员变更，Task 当前指针与 Run 只引用封存集合 |
-| `run` / `occurrence` | `(project_id, run_id)`、`(project_id, schedule_id, planned_at_utc)`；承载 Session、操作、观察状态、相关 Task | Run 复合 FK 到 TaskRevision+BasisSet；Occurrence 复合 FK 到固定 ScheduleRevision 及 Task；运行完成不能改写 Task 验收或实际效果 |
-| `delivery` / `review` / `evidence_ref` | 各自 `(project_id, id)` 与固定 revision 或不可变决定 ID；成果地址/内容 hash、亲用证据、判断者/时间 | 明确对象和版本，供 `validates` 等 Relation 的类型化端点 FK；正文或原件仍按授权定位 |
-| `task_effect_review` | `(project_id, review_id)`；task ID/版本、目标消费者、亲用证据、结论/时间 | 复合 FK 到固定 TaskRevision；结果未知可保留，不用空值伪装成功 |
-| `blob_ref` | `(project_id, id)` PK；外置 URI/hash/可见范围 | 登记与发布见[原件登记与发布](#原件登记与发布) |
+| **头表＋不可变修订** | 头表存当前指针和 `version`；每次更新 `version` 恰好加 1（触发器 `advance_head_version`）。修订表 `(…, version)` 唯一，写入后拒绝更新和删除 | `task`/`task_revision`、`process_document`/`document_revision`、`schedule_definition`/`schedule_revision`、`role_definition`/`role_revision` |
+| **只追加** | 触发器 `deny_immutable_change()` 拒绝 UPDATE 和 DELETE，报 `23514` | 各类决定、回执、事件、`operation_journal`、`outbox_event` |
+| **身份不可改** | 状态列可以推进，身份和来源列由触发器保护 | `runtime_session`、`runtime_run`、`task_document_link`、`impact_review` |
+| **延迟约束** | 头表与修订互相引用的外键和跨行检查是 `DEFERRABLE INITIALLY DEFERRED`，在提交时才核对 | 先建 Document 头、再写首个修订、再记批准决定并设采纳指针，可以在同一事务里完成 |
+| **部分唯一索引** | 用 `WHERE state IN (…)` 限定“同时只有一个进行中” | 同一 Task、同一 Session 各至多一个未结束的 Run；同一 Task 在队伍里只排一处 |
+| **事务级咨询锁** | `pg_advisory_xact_lock`：每个命令事务按项目加锁；需要提交有序的日志用固定前缀的锁 | 命令事务；`leader_work_change` 与 `sched_event` 共用 `leader-work:<project>` 锁，项目内后取号的不会先提交 |
 
-第二幅 ER 图只核**导航关系端点、固定版本绑定和外部投影绑定**，避免把 Relation、TaskBasis 或外部记录混为一类关系。完整列约束仍以上表和正文为准。
+唯一键的列都应非空：普通 UNIQUE 不把多个 NULL 当冲突，确需把 NULL 当同值时用 `NULLS NOT DISTINCT`（例如 `task_attention_threshold_revision`）。
 
-```mermaid
-erDiagram
-  TASK ||--o{ RELATION : typed_endpoint
-  DOCUMENT ||--o{ RELATION : typed_endpoint
-  DELIVERY ||--o{ RELATION : typed_endpoint
-  REVIEW ||--o{ RELATION : typed_endpoint
-  RELATION ||--o| RELATION_REVISION_BINDING : fixed_versions
-  TASK ||--o{ EXTERNAL_BINDING : projected_as
-  classDef object fill:#FFF1D6,stroke:#A86412,color:#402700
-  classDef link fill:#E2F4F2,stroke:#297A73,color:#154B47
-  class TASK,DOCUMENT,DELIVERY,REVIEW object
-  class RELATION,RELATION_REVISION_BINDING,EXTERNAL_BINDING link
-```
+## 3. 项目主数据：任务、文档与依据
 
-图例：黄＝PG 业务对象；青＝跨对象关系及平台绑定。关系图省略两端同样受约束的复合 FK；每条关系两端均须存在且同 project。固定版本绑定不修改导航对象身份。ExternalBinding 首期只接 Task，其他类型启用前加对应有外键的列及测试。
+### 任务和固定依据
 
-015 新增可空 `delivery.run_id`，同项目、同 Task FK 固定显式 Run 归因；旧行保留 null。
+Task 头说明当前目标和状态；接受任务或改变执行语义（目标、判据、责任）时，插入一条不可变的 `task_revision` 和一整套 `basis_set`。**Run 的复合外键指向 `basis_set(project_id, task_id, task_revision_id, basis_set_id)`**，所以旧 Run 的目标、判据和依据都能回放，不随当前任务或文档改版而变。
 
-分工与认知讨论页的其他结果也需要稳定定位，但可在后续切片落地，不先做通用聊天数据库：
+- **正文只有一份。** Task 不存正文：头表和每个 TaskRevision 都固定引用一个主 DocumentRevision（`content_document_id`、`content_revision_id`），读取时联结得到正文。主正文文档的身份写定后不可改，每个 Task 一个。
+- **依据集合封存后不能改。** `basis_set` 每个 TaskRevision 至多一套，`sealed` 只能从 false 改成 true 一次，空集合不能封存，集合不能删除；封存后 `basis_member` 不能增删改。改依据要新的 TaskRevision 和新的集合。
+- **状态与依据。** 新 TaskRevision 只能是四态 `todo`、`in_progress`、`done`、`cancelled`；`in_progress`、`done` 必须带已封存的依据集合。旧修订保留迁移前的状态值（`proposed`、`ready`、`active`、`review`、`blocked`、`deferred`），只读。
+- **旧数据怎样迁过来。** 迁移 012 把每个旧 Task 的 `goal` 原字节存成主文档的修订（每个历史 TaskRevision 一条），保留旧 TaskRevision 的 ID、状态、验收和 Run、依据、操作记录；只有当前状态映射到四态。已封存的依据集合没有补写成员，旧操作摘要没有改动。日程修订里历史的 `task_template` JSON 保留原样，读取时把旧的 `goal` 投影成正文，新模板写 `content`（`scheduling-rows.ts`）。
+- **依据的唯一写入入口是 `basis_set`/`basis_member`。** 导航用的“任务依据”关系若要物化，必须由集合在同一事务里派生并且只读，不能从导航链接另编辑出第二份基线。
 
-| 后续表组 | 记录什么 | 固定引用与权威边界 |
+`basis_member` 只能指向过程 DocumentRevision。Git 正式文档等外部来源用 Task 的外部引用槽固定（`task_external_ref_*`，见下文）。
+
+来源被撤回、过程文档被取代或 Git 来源不可达时，受影响的任务标为待复核；派发前还要再核一次固定引用是否仍有效，不能只靠后台影响扫描已经完成，无法确认时暂停派发。
+
+### 过程文档和原件登记
+
+`process_document` 只用于过程文档。头表有当前修订和已采纳修订两个指针；**已采纳指针必须对应一条批准决定**（`document_decision`），由提交时的约束触发器核对，不是单行 CHECK。批准另追加决定，不原位改修订。
+
+`document_revision` 不可变，要点：
+
+- `body` 与 `payload_ref` 恰有一个非空。Markdown 和小型自包含 HTML 内联在 `body`；较大的报告和资源包放进 BlobStore，`payload_ref` 指向 `document_blob_ref` 里该修订的主文件，每个 `payload_ref` 只属于一个修订。
+- `format` 是 `markdown` 或 `html`，`media_type` 与之对应；`original_name` 保留上传名（不超过 240 字符、不含路径分隔符）；`entrypoint` 只用于外置的 HTML；`assets_manifest` 逐项记录资源的相对路径、媒体类型、大小和字节 hash。
+- 提交时触发器核对：主文件已登记且 hash、媒体类型一致；清单中的每个资源都已登记并且一致，登记数与清单数相等。资源不齐就提交不了，不会出现“登记成完整可读但缺资源”的修订。
+- `revision_number` 在每份文档内从 1 连续编号，`(project_id, document_id, revision_number)` 唯一，也是修订列表分页的索引。插入前触发器锁住文档行、取已有最大值加 1；调用方显式给出序号会被拒绝（`23514`），所以逐行导入历史时不会悄悄换掉源主机的序号，导入方式须另定。完整的 `pg_dump`/`pg_restore` 不受影响：触发器在 post-data 段、表数据载入之后才创建（已用 `pg_restore --list` 核对顺序）。迁移 069 沿 `previous_revision_id` 链回填，不是单链（分叉、多个根或断链）的文档按 `created_at, revision_id` 编号。发布前的检查与发布后的 `VACUUM` 见[发布新版本](deployment.md#2-发布新版本)。
+- 缺失资源后补或原件修改要形成新修订；相同原件重新可达只追加观察，不改正文和 hash。历史下载也受当前权限约束。
+
+文档的用途 `kind` 可空，取值 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`；状态 `status` 是 `draft`、`published`、`archived`。`issue`、`report`、`organization_review`、`brief` 可以记下产生它的 Task 修订和 Run（`origin_*`，Task 两列要么都有要么都空）。迁移 119 只把标题恰为“每日简报 ＋日期”的 `report` 改成 `brief`，版本不变。
+
+### 关系：导航链接和固定依据分开
+
+两种关系分开存：
+
+| 关系 | 表 | 回答什么 |
 | --- | --- | --- |
-| `role` / `role_revision` / `session_instance` / `session_binding` | 逻辑职责头及不可变职责说明；稳定 Session ID 与宿主 ID 映射；绑定起止时间、所承担的 RoleRevision、交接 Task/Run | `role_revision` 复合 FK 到 Role；binding 复合 FK 到 RoleRevision 和本项目 SessionInstance，关联 Run 时再用复合 FK；聊天换窗不新建 Role，职责正式配置若在 Git 仍只登记 ref+commit |
-| `stage_review` / `review_decision` | 阶段目标、读入 Task/过程 Document/GitSourceRef 固定版本、消费者实际使用观察、下一步选择、决定者、时间、被取代决定 | 每次决定是不可变记录，复合 FK 到本项目固定 TaskRevision/DocumentRevision/GitSourceRef；新判断追加而非改旧结论 |
-| `impact_review` | 来源撤回、过程文档改版、GitSourceRef 不可达触发的影响对象/基线、责任者、待复核/已处理及决定 | 复合 FK 到本地 Task、过程 Document、GitSourceRef、Relation 的固定来源 |
+| 导航链接 | `task_document_link` | “这里有相关文档”。只指文档身份，`(task_id, document_id)` 唯一；不能删除，身份和建立者不可改；不隐含采用哪一版 |
+| 固定依据 | `basis_set`/`basis_member` | “这次按哪一版执行” |
+| 外部固定引用 | `task_external_ref_decision`/`_head`/`_snapshot` | 某个 TaskRevision 固定采用了哪个外部来源的哪一版 |
+| 改版影响 | `impact_review`/`basis_decision` | 文档出了新修订，引用旧修订的任务由谁决定采用新版（`adopt`）还是保留旧版（`retain`） |
 
-这些记录为讨论页提供查询与交接锚点，不把聊天文本或通知送达当作判断已被消费的证据。关联到外部 Git 的字段只能保存经权限检查的固定引用；没有外部修订可核验时显示缺项，而不是伪造本库 FK。
+例如任务链接 `DOC-1` 只表示相关；依据固定为 `DOC-1 r2` 才表示这次按 r2 执行。出现 r3 后，`impact_review` 记一条 r2→r3 的待复核，责任者的决定写进 `basis_decision` 并产生新的 TaskRevision；旧 Run 仍指向 r2。其余关联（交付属于哪次 Run、观察针对哪个交付、通知来自哪个事实）都是各表里带 `project_id` 的类型化外键，没有通用的关系表。
 
-## 迁移 054 到 087 新增的表和列
+### 外部来源
 
-下表按 `packages/adapter-postgres/schema/` 的实际文件逐个列出 054–087 新增的表和列。编号 053、060、061 没有使用（分支上曾占用，合入时改号），迁移仍按编号顺序执行。各表都带 `project_id` 并以同项目复合外键关联既有对象；“不可变”指有触发器拒绝更新或删除。语义以右列的合同为准。更早的 046、047（Leader 通知）见[接口合同](contracts.md#leader-通知层)。
+Git 正式文档用 `git_source_ref` 登记：repo 身份、不以 `/` 开头且不含 `..` 的路径、40 或 64 位 commit、内容的 SHA-256、状态 `reachable`/`unavailable`/`withdrawn` 和观察时间；`(repository_id, source_path, commit_hash, content_hash)` 唯一，登记后不可改。仓库 HEAD、同名路径或相同 hash 都不能代替固定 commit；路径移动要新登记一条，旧引用保留。
 
-| 迁移 | 新增的表或列 | 归属与关键约束 | 语义见 |
-| --- | --- | --- | --- |
-| 054 `task_attention` | `task_attention_threshold`／`_revision`、`task_attention_follow_up`／`_revision`、`task_attention_item`、`task_attention_item_event` | 项目或阶段门槛、单 Task 检查点都以修订留历史，修订不可变；同一 Task 的同一信号同时只有一条打开的关注项，变化逐条追加为不可变事件。Leader 通知增加 `task_attention` 类型。 | [阶段等待](contracts.md#阶段等待由事实推导) |
-| 055 `pre_turn_continuation` | `runtime_run.pre_turn_proof`、`session_message_processing.pre_turn_proof` | 原 Run 或消息处理上带来源的写者冲突凭证和一次性续接许可，由触发器保护；更早的未知操作没有凭证，不能被重放。 | [宿主失联](session-runtime.md#宿主失联的三种情况) |
-| 056 `pre_turn_review_decision` | `pre_turn_review_decision` | 把复核操作 ID 绑定到原始意图与结果；同一 ID 只读回首次结果。为已执行 055 的候选库单独成文件。 | 同上 |
-| 057 `task_timing` | `task_timing_series`／`_revision`、`task_timing_occurrence`／`_revision`、`task_timing` | 系列以首个 Task 为根且唯一；每个时点 `(project, series, planned_at_utc)` 唯一并关联生成的 Task；系列修订与时点记录不可变，未生成时点改期另记修订。 | [一次与每日复制](contracts.md#普通-task-的一次与每日复制) |
-| 058 `session_compaction` | `session_compaction` | 每个原生请求一条持久意图；同一 Session 同时至多一条 `unknown` 或 `accepted`，同一恢复门版本至多一次；触发器保证压缩不打开恢复门。 | [托管压缩](session-runtime.md#4-托管压缩) |
-| 059 `session_direct_input` | `session_direct_input` | 不可删除、身份不可改写的输入证据；`start` 必须对应一条消息处理，`steer` 必须有期望 Turn，`accepted` 必须有实际 Turn；原处理终态后只释放对应的恢复门。 | [即时输入](session-runtime.md#3-即时输入执行中收到的消息怎样处理) |
-| 062 `acceptance_relay` | `task_proposal.acceptance_target`、`session_message_processing.role_context`、`task_acceptance_relay`、`task_acceptance_human_read`、`task_acceptance_observation_link`、`session_retirement_decision` | 同一 Delivery、阶段与范围只有一条现行安排；验收消息开始前、Task 关闭前和临时 Session 进入 `closing` 前各有触发器核对；`role_context` 派发后不可改；退役决定不可变。Leader 通知增加 `acceptance_blocked` 类型。 | [验收接力与退役](contracts.md#验收接力与临时-session-退役) |
-| 063 `message_connectors` | `connector_route`、`connector_route_operation` | 路由身份字段不可改；同一来源会话、同一目标 Session 各至多一条启用或暂停的路由；操作回执不可变。 | [消息 Connector](message-connectors.md) |
-| 064 `message_connector_links` | `connector_unhandled_event`、`connector_message_link` | 未处理事件只存不含正文的记录；来源与平台消息的关联写入前核对，之后不可变。 | 同上 |
-| 065 `message_connector_standard` | `connector_route` 增 `mode`、`send_targets`、`sender_ids`、`internal_targets` | 只有标准模式的路由可以离开 `disabled`，受限模式首版不启用。 | 同上 |
-| 066 `connector_delivery_decision` | `connector_claim_attempt`、`connector_delivery_decision`、`connector_transport_attempt` | 每次外部写入前先保存首次尝试；发送前冻结请求 ID、内容和唯一尝试状态，结果未知时只按原请求查询。 | 同上 |
-| 067 `runtime_provider` | `runtime_session.runtime_provider`、`runtime_run.usage`、`runtime_run.cost_usd` | Session 的运行时只能是 `codex` 或 `claude`，写定后不可改，已有行记为 `codex`；用量与费用为空表示运行时没有报告。 | [Session 运行时](session-runtime.md#6-一个-role-只绑定一种运行时) |
-| 068 `role_runtime_profile` | `role_runtime_revision` | 只追加；第 1 个修订固定 Role 的运行时，之后只改 skill 选择，选择内容由校验函数约束；新 Session 插入时触发器拒绝与 Role 绑定不一致的运行时。迁移按已有 Session 回填首个绑定。 | 同上 |
-| 069 `document_revision_history` | `document_revision.revision_number` | 每份文档内从 1 连续编号，`(project_id, document_id, revision_number)` 唯一，同时是修订列表分页的索引；插入前触发器锁住文档行，取已有最大值加 1；调用方显式给出序号会被拒绝（`23514`），逐行导入历史（DEC-041）时不会悄悄换掉源主机的序号，导入方式须另定。完整的 `pg_dump`/`pg_restore` 不受影响：触发器在 post-data 段、表数据载入之后才创建（已用 `pg_restore --list` 核对顺序）。写入后随修订不可改。迁移沿 `previous_revision_id` 链回填（临时索引，迁移内删除）；不是单链（分叉、多个根或断链）的文档改按 `created_at, revision_id` 编号。发布前的检查与发布后的 `VACUUM` 见[发布新版本](deployment.md#2-发布新版本)。 | [DocumentStore](contracts.md#2a-documentstore-与-relationstore) |
-| 070 `acceptance_relay_stage_closure` | 无新增表或列；替换 `guard_acceptance_relay_closure()` | 同一 Delivery 有现行正式安排时，关闭只要求每条现行正式安排有指定收件人对该 Delivery 的已关联 `used` 观察；候选安排保留历史，不阻塞正式收口。没有正式安排时仍逐条核对现行候选安排，不能用一条已关联观察掩盖另一条未满足的安排。 | [验收接力与退役](contracts.md#验收接力与临时-session-退役) |
-| 081 `session_usage_daily` | `session_usage_daily` | 每个 `(project_id, session_id, day)` 一行，只累加运行时报告的输入、输出、缓存输入与成本；`cost_reported=false` 表示至少有一笔记账未报告费用，读取时不能把该日成本显示为 0。`day` 是项目配置时区下的日历日；行随新观察增量更新，不存原生正文。 | [上下文交接与每日用量上限](session-runtime.md#长会话的上下文交接与每日用量上限) |
-| 078 `run_stop_request` | `runtime_run.stop_requested_at`、`stop_reason`、`stop_requested_by`（三者要么全空要么全有，写入后不可改） | 请求停止一个 Run 的标记，不新增 Run 状态。同一事务里把 Run 已签但未封存的提交意图（`submitted`、`blocked`）改为 `rejected: RUN_STOPPED`，并把该 Session 里同一 Task 的排队消息阻塞原因标为被取代；触发器拒绝引用已停止 Run 的新提交与交付，以及 Task 上有未结束的已停止 Run 时不带 Run 的交付。就地补丁恢复门触发器（已停止 Run 的失败或中断不关开着的门）和两个 Leader 通知触发器（不为已停止 Run 发通知）。 | [Session 运行时](session-runtime.md) |
-| 087 `session_line` | 新表 `session_line`（每个常驻 Session 一条，控制者与版本）、`session_line_entry`（Task、位置、状态 queued/suspended/starting/started/withdrawn、步骤、尝试次数、重试次数 `step_try`、四个登记的操作 ID、挂起/撤下原因、来源与来源身份、日程 ID、Run ID、`run_ended_at`）、`session_line_event`（有序、不可变的队伍事件）、`task_assignment_confirmation`（按分派版本记录执行确认的 verdict/plan/missing/expectedRevisionId，不可变） | `(project_id, task_id)` 在 queued/suspended/starting 上部分唯一，同一 Task 不能同时排两处；确认 `confirm` 必须有 plan，`return` 必须有 missing。语义见 [Session 运行时](session-runtime.md#session-队伍dec-045-q1)。迁移号 087：main 已执行到 083，不能插入更小的号。 |
-| 089 `leader_notice_packet` | `leader_result_notice.via_packet`（默认 false；开关打开后由插入触发器按 `leader_notice_packet_mode` 给新通知置 true）；新表 `leader_notice_packet`（每包不超过 8192 字节）、`leader_notice_packet_attempt`、`leader_notice_packet_item`、`leader_notice_packet_mode` | 一个包合并多条通知；每项有独立状态与版本，同一通知同时只在一个未结束的包里（部分唯一索引）；每次送达尝试一行，消息 ID 与输入 ID 恰有其一。语义见[接口合同](contracts.md#leader-通知层)。 |
-| 107 `sched_event_line` | `sched_event.subject_kind` 增加 `line_entry`；`session_line_entry` 上的 AFTER 触发器；`sched_event_message()` 改为只在消息真的排队时记 `message.queued` | 缺陷 52eb5ecf：105 的队伍触发器挂在旧的批量队伍 `resident_queue_entry` 上，Leader 和日程实际使用的 Session 队伍（087）没有任何调度事件。现在追加（`task.queued`，来源是追加者）、恢复（`task.resumed`）、轮到开始（`task.turn`）、挂起（`task.held`）、撤下（`task.removed`）、移动（`task.reordered`）、Run 结束放行（`task.released`）都写事件。空闲时的即时输入开一轮，其消息插入时已是 `processing`，只由即时输入触发器记 `message.started`，不再同时记成 `message.queued`。 | [接口合同](contracts.md)、[Agent CLI 指南](../development/agent-cli.md#调度板与调度事件流) |
-| 105 `sched_event` | `sched_event`（每条调度事件一行）、`sched_event_floor`、函数 `sched_event_emit`、`purge_sched_event`，以及挂在通知、通知包、Task、队伍项、Run、交付、消息、即时输入、验收安排、观察、关闭、复核表上的 AFTER 触发器 | 事件与引起它的状态变化在同一个事务里写一小行（序号取自与 `leader_work_change` 相同的项目锁，同项目内后取号的不会先提交）；只有元数据：种类、从谁到谁、Session、Task、主体种类与编号、前后状态，没有任何正文列；标题和链接读取时从主体自己的表取。`sched_event_floor` 记每个项目被保留期清理过的最高序号，游标低于它即 `resetRequired`。`purge_sched_event(days, batch)` 删除早于 30 天的行，由协调器每 6 小时调用。 | [Session 运行时](session-runtime.md)、[接口合同](contracts.md) |
-| 097 `instance_drain` | `instance_drain`（单行）、`instance_drain_event` | 整个实例一行：`active` 或 `draining`，记录开启者、原因和时间，重启后仍有效；每次开启和解除另存一条不可变事件。“已排空”不存储，由在途 Run 与消息 Turn 的数量推出。 | [部署](deployment.md#2-发布新版本) |
-| 094 `run_failure_category` | `runtime_run.failure_category`（可空文本） | Task Run 失败时适配器报告的类别（额度、鉴权、上下文超长等）；额度/鉴权类失败据此开提供方暂停，并让该 Run 关闭的恢复门随放行一起恢复 |
-| 095 `acceptance_convention` | `task_proposal.acceptance_precondition`；`task_acceptance_precondition_mark`；`task` / `task_revision` 的 `kind` 检查 | 可选列 `acceptance_precondition` 写明验收前要满足什么；`kind` 的检查加 `defect`、`documentation`、`operation`（原有三种和旧数据不变）；`acceptance_target` 增加 `named_agent`（由声明的业务身份直接验收，不经接力）。标记表每个交付至多一条、不可变：复核者显式声明该交付的前置（发布、迁移、重启等）已满足，没有标记时投影显示等待而非可验收。 | [验收接力](contracts.md#验收接力与临时-session-退役) |
-| 096 `direct_input_queued_start` | 无新表；放宽 `session_direct_input` 的检查约束 | 允许一行 `mode=start`、`rejected`、没有处理槽位、来源是同 ID 的排队消息：直启在预占时被可证明未送入的原因拒绝（主回合未绑定、已有运行中的 Turn），文字存成一条排队消息 |
-| 112 `usage_cost_scope` | `session_usage_daily.cost_scope`（`runs_only` 或 `all_turns`） | 已有的每一行标 `runs_only`（费用只含 Run，token 含全部轮次），迁移之后新建的行默认 `all_turns`；历史不重写，因为过去消息 Turn 的费用没有存在库里；无回退（`down` 为空），该列可单独忽略 |
-| 117 `task_completion_boundary` | `task_proposal.completion_boundary`（`delivered` 或 `merged`，可空；空表示发布前的 Task，按 `delivered` 关闭） | 可空新列，已有行不变；新 Task 必须声明，由 coordinator 的 `requireCompletionBoundary` 强制，不在数据库里强制 |
-| 113 `task_delivery_dispatch_guard` | `session_line_entry.rework_observation_id`、`rework_delivery_id`；来源检查增加 `rework`；两项回查引用同项目 Observation/Delivery；每个 Delivery 至多一条返工来源 | 当前 Task 修订已有未取代 Delivery 或完成/进行中 Run 时，外部三派发入口统一拒绝 `TASK_ALREADY_DELIVERED`；只有声明消费者对最新 Delivery 的 `failed`/`notUsed` Observation 可建一条内部返工队伍项。迁移只扩队伍存储，不改正文、交付或历史数据，语义见 [Session 运行时](session-runtime.md#session-队伍dec-045-q1)。 |
-| 111 `session_repeated_failure` | 新表 `session_start_event`（一个 Session 的启动结果按序：预检失败的 Run、被拒的预留、完成的 Run；不可改）、`session_attention`（同因连续三次的关注项，不可改）、`session_attention_delivery`（给需求 Session 的投递：pending / posted / blocked 与原因）、`session_attention_skip`（没有需求 Session 可投时记下原因，不是静默丢弃；有了需求 Session 并投递后清除）；`leader_result_notice` 的 kind 约束增加 `session_repeated_failure`（立即），生成列 `level` 重建；函数 `run_preflight_code`、`record_session_start_refusal`、各触发器 | 同一 Session 连续三个启动结果以同一原因失败（预检失败的 Run 与被拒的预留算同一序列，`RECIPIENT_UNBOUND` 与 `BUSINESS_IDENTITY_UNBOUND` 同因），第三个时产生一条关注项，给 Leader 一条立即级通知，并由协调服务给需求 Session 各发一条消息；其间有完成的 Run 或别的原因就重新计，第四个及以后不重复。 |
-| 110 `ops_alert` | 新表 `ops_alert`（工作台之外的告警：一行一次事件，提供方暂停按暂停编号、停摆按开始时刻；开始消息与恢复消息各记尝试次数、送达时间和最后错误） | 只由告警泵读写，不被任何业务流程等待；无回退（`down` 为空），表可单独丢弃而不影响其他数据；见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110) |
-| 109 `acceptance_relay_release` | 新表 `task_acceptance_relay_release`（谁、为何、从哪个状态释放一条验收接力；不可改） | 让不可能再被满足的有效接力能退出关闭闸门（迁移 070）。语义见[接口合同](contracts.md)的验收接力一节与运行文档。 |
-| 108 `schedule_direct_dispatch` | 新表 `schedule_dispatch_policy`（日程的分发策略：模式、状态、等待上限、每日预算、批准时的模板与 Role 修订、连续失败/跳过数）、`direct_dispatch_list`（Role 的直派名单）、`schedule_dispatch_log`（每次到点的派发决定）；kind 约束增加 `direct_dispatch_blocked`、`direct_circuit_open`、`schedule_skips_escalated`，生成列 `level` 重建；待分诊触发器在直派意图下对这一次插入静默；函数 `schedule_direct_intent`、`schedule_direct_note_skip`、`schedule_direct_fall_back`；队伍事件上的熔断触发器、日程修订上的模板守卫；`leader_event_record` 视图增加直派记录 | 定时直派（DEC-045 S1）。Task、派发意图和“不发待分诊”在 occurrence 的同一事务里；派发主体在事务外追加队伍并可重启恢复。语义见[接口合同](contracts.md#leader-通知层)。 |
-| 106 `session_line_notices` | 无新表；`leader_result_notice` 的 kind 约束增加 `line_entry_suspended`、`line_confirmation_returned`，生成列 `level` 重建（挂起为立即）；`session_line_event` 上的触发器；`leader_event_record` 视图增加队伍追加、开始、结束 | Session 队伍事件接上通知级别（DEC-045 W5 后续）。语义见[接口合同](contracts.md#leader-通知层)。 |
-| 104 `notice_levels` | 无新表；`leader_result_notice` 的 kind 约束增加 `observation_used`、`observation_failed`，新增生成列 `level`（立即/汇总）；观察触发器按结论分种类；新增只读视图 `leader_event_record`（Run 已按请求停止、关注项已解决、通知撤回） | Leader 通知分级（DEC-045 W5）。级别由种类决定，不另存；只记录事件不是通知，从视图读。语义见[接口合同](contracts.md#leader-通知层)。 |
-| 102 `decision_request` | 新表 `decision_request`（请求人、被请求身份、可选 Task、主题、问题、选项、状态 open/answered/withdrawn、答复与理由、版本） | 待我决定里“请你确认”的结构化来源；只有被请求的身份能答复。语义见[接口合同](contracts.md#待我决定与决定请求)。 |
+`formal_source_decision` 记录一个过程文档修订与一条 Git 来源之间的决定（`adopted`、`rejected`、`incorporated`），不可变。
 
-## 事务、幂等和读取
+Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决定（`adopt`、`retain`、`replace`）记下来源种类、引用 ID、来源修订、内容 hash 和当时观察到的现行版本，`(task, slot, slot_version)` 唯一且不可变；`_head` 指向每个槽的当前决定；`_snapshot` 把某个 TaskRevision 用到的槽版本固定下来。
 
-`operation_journal` 用 `(project_id, operation_id)` 唯一记录请求身份、目标、读入基线、规范化命令摘要、预期副作用及 `pending/applied/rejected/unknown`。同一 ID 与摘要一致时，经当前授权核验后返回原结果或待对账状态；摘要不同则拒绝，不能把旧结果当作新命令成功。`outbox` 用 `(project_id, event_id)` PK，`(project_id, operation_id, effect_key, target_connector, event_kind)` 去重。`effect_key` 是命令内稳定的对象/项目项键：一次操作变更多个 Task、关系或投影时各项不同，同一项重试时不变。载荷只保存目标对象 ID/版本、最少投影内容、可见范围、尝试与回读回执，不把 outbox 当长期第二正文。唯一键字段均应非空；不能假设普通 UNIQUE 将多个 NULL 视为冲突。[PostgreSQL 约束文档](https://www.postgresql.org/docs/current/ddl-constraints.html)
+### 主数据表清单
 
-一次主数据变更在 `UnitOfWork` 里用同一数据库事务/连接：校验身份/项目及命令结构 → 查询或占用 operation ID 并核摘要 → 重验当前授权/读入版本 → 条件更新 Task/Document/Relation → 写 Journal/outbox → 提交。旧版本或领域规则冲突不产生投影。若要持久记录合法命令的领域拒绝，可在同一外层事务用 savepoint 包住业务写入，回滚该 savepoint 后只提交 `rejected` 与摘要，不留下对象变更或 outbox；身份或结构校验失败可直接拒绝而不建 Journal。savepoint 内由数据库完整性/数据约束拒绝的写入（SQLSTATE 22/23）也属于已知回滚，记作 `STORAGE_REJECTED`，不能伪装成未知提交或 503；连接、事务状态或提交回执不明时不得伪造 `rejected`，先按 operation ID 回读。提交后才向外部系统或 Codex 发网络请求。PG 能原子提交本库对象和 outbox，不能跨服务保证恰好一次；外部回执丢失时记 `unknown` 并按 operation/binding/远端回读对账。首期只有一个活动协调者，失去独占资格停止新写入与 outbox 重试。
+目标、阶段、计划和关注项这些表围绕 Task 记录方向和计划，不替代 Task 的状态。
 
-下面的时序图放大**本库事务与外部副作用之间的断点**。它解释操作记录为何需要 `pending/unknown` 和回读，通用恢复选择见[总览](overview.md#派发结果未知先对账再决定)。
-
-```mermaid
-sequenceDiagram
-  participant E as CLI
-  participant C as core
-  participant P as PostgreSQL UnitOfWork
-  participant X as connector／外部运行时
-  E->>C: 操作 ID＋身份＋对象版本
-  C->>P: 同事务检查基线并写主数据、Journal、outbox
-  alt 旧基线或领域规则冲突
-    P-->>C: 业务写入回滚；可提交合法命令的拒绝记录
-    C-->>E: 当前基线与原因
-  else 提交成功
-    P-->>C: 新版本＋待投影事件
-    C-->>E: 主数据已提交，外部同步待确认
-    C->>X: 事务外发送事件
-    X-->>C: 回执或结果未知
-    C->>P: 记录回执／unknown，按需回读对账
-  end
-```
-
-普通读取从 PG 当前主数据和固定修订装配视图。认知上下文再按授权解析 Git 固定 commit/path 和原件，附读取时间、外部可达性与差异/缺项。检索索引只加速定位，不能把缓存摘要当正文。Task、文档审核、Run、Sync、实际使用效果各自独立；跨项目查询逐项授权，关系遍历、搜索和导出沿用源对象可见范围。
-
-## 原件、权限、删除和恢复
-
-### 原件登记与发布
-
-附件、原始会话、Evidence 原件、大型成果和较大过程报告/资源 bundle 在仓库外受控 blob/原权威位置；PG 的 `blob_ref` 仅登记 project、稳定 ID、存储 URI、字节 hash、大小、媒体类型、权限范围、生命周期状态及唯一所属 revision/payload。路径不能作为永久身份，读取前再授权并核 hash。
-
-过程报告载荷先 prepare、核验主文件和 manifest 中全部资源的字节 hash、形成不可覆盖的完整载荷；随后在 PG 单一事务登记 BlobRef、DocumentRevision、canonical payloadRef 与当前指针。**对使用者的发布点是 PG 登记成功，不能把多文件上传描述成存储层原子事务。** PG 事务失败时载荷尚未成为可读文档，由对账清理未引用 blob；缺资源只可记录 incomplete，不得登记成完整可读报告。PG 内联正文直接在 revision 事务提交，且与 payloadRef 互斥。
-
-### 文件与数据库的恢复边界
-
-BlobStore 的**本机适配器**发布顺序为临时写入 → 核字节 hash → 同文件系统原子移入受控位置 → PG 登记可读引用。未来对象存储适配器则使用不可覆盖的对象键、完整 manifest 与独立内容校验，全部准备好后再登记；不能假设具有文件系统式原子改名，也不能把任意 ETag 当作本合同的内容 hash。两者都不暴露未登记载荷，失败孤儿、未完成上传和多余对象按保留策略对账清理。PG 与 blob 后端没有共同事务；备份清单固定已登记 blob 的 ID/hash 与 PG 恢复点，恢复时核缺失和多余项。对象存储的搬移语义须按具体后端核验，例如 [S3 的复制、移动与改名](https://docs.aws.amazon.com/AmazonS3/latest/userguide/copy-object.html)不能据本机 rename 行为推定。
-
-### 权限、删除与跨系统恢复
-
-业务删除默认归档/标失效，保留已执行任务和旧修订引用；真正删除遵守另定保留政策，先查关系、投影、索引、blob、备份及外部副本。权限收紧先阻断新读取/投影；outbox worker 发出前须重验当前源对象授权、目标可见范围与绑定状态，过期意图暂停并记录原因，再按 connector 能力撤销既有可见副本。不能承诺收回已下载内容。索引、outbox、日志、备份和导出不得扩大源对象权限；备份加密、恢复权限及保留周期需在部署前确定。
-
-恢复分别检验 PG 主数据+outbox、受控 blob、Git 固定 commit 和外部投影。PG 恢复点若早于已发生的外部副作用，不能只恢复数据库就重新派发；先冻结写入，按 operation/binding 与外部实际状态对账。Git 修订不可达时标依据缺失并安排复核，不能从旧摘要补造正文。跨系统一致恢复是验收用例，不由单一 PG 备份保证。
-
-## 技术选择是否合理
-
-**当前推荐是“一套业务数据库 + 各自权威的文档存储 + 可重建索引”。** PostgreSQL 已由用户选定，具体版本、部署方式及其余实现选择仍待首片确认。表多不等于每片都要建立所有表；下面先确定边界，按实际功能建立必需结构。
-
-| 层 | 首期具体建议 | 选择理由与避免的重复 |
+| 表 | 迁移 | 记录什么，关键约束 |
 | --- | --- | --- |
-| 业务持久化 | PostgreSQL 18.x；`pg` 驱动、参数化 SQL、同连接 UnitOfWork | Task、Doc、关系、基线和 outbox 可同库事务；不另建 SQLite 过渡库或单独业务图数据库 |
-| 字段与正文 | 身份/状态/版本/权限/关系用有类型的列；小型过程文档正文可内联 PG，Markdown/HTML 均保存源字节；较大报告/资源 bundle 走 BlobStore | JSONB 只放经 schema 校验的资源 manifest 等元数据；不把外置载荷当第二份可改正文 |
-| 数据迁移 | 推荐 `node-pg-migrate` 执行版本化、可审阅的 SQL；单一部署步骤，固定稳定版本 | 用已有 runner 管迁移记录与互斥，避免另写迁移框架；不启用启动时自动改生产 schema。当前未安装，不能用文档工具的最新预发布版代替已锁定依赖 |
-| Git 正式文档 | 保留仓库正文和固定 commit；PG 可登记独立 GitSourceRef 来源元数据，由白名单适配器读取 | 工作台显示同一正式版本；不建立“从网页再抓一次”的第二份规范，也不创建 Document 行 |
-| 附件与不可重建原件 | 首个本机切片使用仓库外受控目录，通过 BlobStore 端口访问；PG 保存 blob 元数据 | 大型原件不塞业务表，不装第二套文件管理产品；迁到常在线主机时再选择受控持久卷或对象存储，并演练搬迁和恢复 |
-| 检索与关系展示 | PG 先按 ID、标题和结构化过滤检索；前端图谱是有权限的有界关系视图 | 首期不新增 Elasticsearch、Neo4j、Redis 或第二向量库；关系可视化不要求图数据库。中文全文效果和跨源排序单独验证 |
+| `project` | 001 | 项目：只有 `project_id`、`title`、`created_at` |
+| `project_member_name_revision` | 132 | 项目内成员的显示名修订；升级时保留已有标签，新项目从空目录开始，改名追加新修订 |
+| `task` | 001、012、026 | Task 头：当前修订、`version`、标题、验收、负责人、四态 `state`、`kind`、主正文两列、`domain_id`；头必须与当前修订一致 |
+| `task_revision` | 001、012、026、095、122、127 | 不可变快照，`(task, version)` 唯一；`kind` 取 `implementation`、`research`、`validation`、`defect`、`documentation`、`operation`；`visual_evidence`（jsonb）；`method` 是说明这类工作怎样做和验收的项目 skill 名，或 `new`，空表示没声明 |
+| `basis_set` / `basis_member` | 001、013 | 见上；`basis_set.retentions`（jsonb 数组）记复核检查点，封存后不变 |
+| `task_document_link` | 001 | 导航链接，见上 |
+| `impact_review` / `basis_decision` | 001 | 改版复核：from 与 to 修订不同；`pending` 只能离开一次，变成 `resolved`（必须有决定）或 `superseded`；不能删除；每条复核至多一个决定，决定不可变 |
+| `task_proposal` | 002、040、062、095、117、121 | 每个 TaskRevision 的提议：阶段、消费者、是否要求实际使用、证据、停止条件；`acceptance_mode`；`acceptance_target`（含由声明的业务身份直接验收的 `named_agent`）；`acceptance_precondition` 写明验收前要满足什么；`completion_boundary` 是 `delivered` 或 `merged`，空表示这一列出现前的 Task、按 `delivered` 关闭，新 Task 必须声明，由 coordinator 的 `requireCompletionBoundary` 强制、不在数据库里强制；`acceptance_purpose` 是 `opinion` 或 `acceptance`，只在 `human_required` 时可填，旧行未知 |
+| `task_judgement` | 002 | 对 TaskRevision 的判断：`approve`、`needsEvidence`、`defer`、`reject`，带理由、证据和复看条件 |
+| `project_goal` / `goal_revision` | 002 | 项目目标及修订：结果、消费者、授权、范围、负责人 |
+| `project_stage` / `stage_revision` / `stage_review` | 002、010 | 阶段（`proposed`、`active`、`reviewed`）、修订与阶段复核；更正复核时新复核用 `supersedes_review_id` 指向旧复核，旧复核保留 |
+| `stage_phase_key` | 101 | 阶段与路线阶段号（M0、M0.5、M1…）的链接，每个阶段至多一行；没有行就是未登记 |
+| `stage_milestone` / `_history` | 118 | 阶段作为里程碑的四个字段：简称、截止日、怎样核对、为哪些验证层级提供证据 |
+| `task_stage` / `_history` | 118 | Task 归属哪个阶段，或不归属的理由；与 Task 修订链分开存 |
+| `task_work_plan` | 042 | 可选的计划开始、截止和优先级，不替代 Task 状态 |
+| `task_dependency` / `task_dependency_head` | 042 | Task 之间的依赖，可跨队伍；应用层校验依赖图，派发前要求前置任务的当前修订已关闭或已放行 |
+| `task_attention_threshold` / `_revision` | 054 | 项目或阶段的关注门槛，以修订留历史，修订不可变 |
+| `task_attention_follow_up` / `_revision` | 054 | 单个 Task 的检查点：在等谁、决定、已采取的动作、下次检查时间，以修订留历史 |
+| `task_attention_item` / `_event` | 054 | 同一 Task 的同一信号同时只有一条打开的关注项；变化逐条追加为不可变事件。语义见[阶段等待](contracts.md#阶段等待由事实推导) |
+| `decision_request` | 102、126 | “请你确认”的结构化来源：请求人、被请求身份、可选 Task、主题、问题、选项、状态 `open`/`answered`/`withdrawn`、答复与理由、版本；只有被请求的身份能答复；`reader_brief` 是请求人给读者“今天”卡片写的可选说明。语义见[待我决定与决定请求](contracts.md#待我决定与决定请求) |
+| `business_domain` / `_revision` | 026 | 业务领域及负责的 Role、路由理由和授权证据；`task.domain_id` 指向它，旧 Task 为空 |
+| `discussion` / `discussion_event` | 011、028 | 讨论（`allocation`、`direction`）及其事件（`prepared`、`handoff`、`decision`、`action`）；任务协作沿用这套日志并加 `collaboration_*` 列，正文仍在 DocumentRevision |
+| `process_document` | 001、012、017、119 | 见上 |
+| `document_revision` | 001、005、045、069 | 见上；`organization_review`（jsonb）是组织复核文档的结构化内容 |
+| `document_decision` | 001 | 文档修订的批准决定，不可变 |
+| `document_blob_ref` | 005 | 修订的主文件（`main`）或资源（`asset`，带相对路径）登记：内容 SHA-256、大小（不超过 16 MiB）、媒体类型；每个修订一个主文件，资源路径在修订内唯一；不可变 |
+| `git_source_ref` | 005 | 见上 |
+| `formal_source_decision` | 008 | 见上 |
+| `task_external_ref_decision` / `_head` / `_snapshot` | 008、009、024、025 | 见上；`study_provenance` 记研究来源 |
 
-依据：[PostgreSQL JSON 类型](https://www.postgresql.org/docs/18/datatype-json.html)说明 JSONB 的存储与查询能力；[pg 事务](https://node-postgres.com/features/transactions)要求同一 client；[node-pg-migrate](https://salsita.github.io/node-pg-migrate/migrations/)提供迁移记录、锁和事务执行机制。项目选择不等于这些库已经通过本项目验证。迁移只用已锁版本支持的 SQL 路径；已经执行的迁移不可编辑，变更追加新文件。需要非事务 DDL 的迁移单独设计恢复，数据不可逆时采用向前修复/备份恢复，不假定自动 down 无损。
+## 4. 运行侧：Session、Run、证据、调度与通知
 
-### evoLoop 何时接入对象存储
+[![运行侧的表关系：日程修订和触发生成 Task；Session 队伍项排 Task；Run 固定修订和依据集合并属于一个 Session；交付指向 TaskRevision 和来源 Run，使用观察和关闭指向交付；Session 的消息和处理；Leader 通知投给 Session](../assets/storage-runtime.png)](../assets/storage-runtime.html)
 
-**建议把 BlobStore 作为必需边界；对象存储作为正式托管时优先评估的实现，当前尚未选定供应商或部署。** 本机验证可以使用仓库外受控目录；正式托管并保存真实 HTML 资源包、图片、PDF 或其他成果时，应在接收第一份不可重建原件前确定持久存储、备份和恢复方案。多端访问通过统一 API 即可实现，本身不强制要求对象存储；单机持久卷也可行，但需承担该主机的容量、备份和搬迁。
+[打开交互图](../assets/storage-runtime.html) · [Archify 图源](../assets/storage-runtime.erd.json)
 
-数据归属保持清楚：PG 保存任务、过程文档元数据/小型正文及 blob 引用；BlobStore 保存较大过程文档的唯一载荷与原件；Git 保存正式文档。HTML 的隔离展示与资源授权仍由[前端读取边界](../frontend/architecture.md)处理，不能把公开 bucket 当作报告阅读器。
+Run 结束、Task 通过验收、成果被实际使用是三条不同的记录：运行完成不改写 Task 的验收或实际效果，交付、使用观察和关闭各自追加。行为合同见 [Session 运行时](session-runtime.md)和[领域合同](contracts.md)。
 
-从本机目录迁到对象存储时保留 blob 稳定 ID、字节 hash、资源 manifest 和旧 DocumentRevision，只在适配绑定里调整物理位置。先复制、核验并试读，再切换绑定、按保留策略处理旧副本；Task 的来源引用无需跟着本机路径变化。端口归[领域合同](contracts.md)，供应商 SDK 和迁移实现归[包架构](packages.md)，不为当前未部署的服务预建空包。
+### 职责与 Session
 
-**部署形态已定**：单台常驻主机、单一 HTTPS 入口，PostgreSQL 与存储不开公共端口，发布前停写备份，Blob 按内容寻址（DEC-041，见[部署与迁移](deployment.md)）。**仍需明确的部署项**是容量/保留、备份频率与恢复目标。开发和 CI 用同主版本真实 PG 验约束，部署步骤先验空库建立、旧版升级和中断恢复。没有测量依据时不增加新的存储引擎。
+| 表 | 迁移 | 记录什么，关键约束 |
+| --- | --- | --- |
+| `role_definition` / `role_revision` | 006、022 | 职责头（`candidate`、`trial`、`active`、`retirement-pending`、`retired`、`rejected`、`deferred`）与修订；新修订必须写明有界的创建授权，旧授权原样保留 |
+| `role_decision` / `role_trial_review` | 006 | 对职责修订的决定（`accept-trial`、`reject`、`defer`）；试行复核（`continue-trial`、`activate`、`merge`、`retire`）带效果和成本证据及基线对比 |
+| `role_handoff` / `role_handoff_event` | 006 | 职责交接（`task`、`knowledge`、`session`），`prepared` → `acknowledged` |
+| `role_session_binding` | 006 | Session 承担哪个 RoleRevision，每个 Session 一行；换窗口不新建 Role |
+| `role_runtime_revision` | 068 | 只追加；第 1 个修订固定 Role 的运行时，之后只改 skill 选择，选择内容由校验函数约束；新 Session 插入时触发器拒绝与 Role 绑定不一致的运行时。迁移按已有 Session 回填首个绑定 |
+| `role_host_link` / `_revision` | 026 | Role 与外部宿主的链接，声明的和核实过的能力分列 |
+| `role_session_notice` | 124 | 给 Session 发职责说明时预留的普通消息 ID，每个 Session 每个修订一行；预留不是送达回执；绑定固定首次说明，后来的候选不替换最后一次被接受的说明 |
+| `runtime_session` | 004、018、035、036、043、067 | Session：Role、工作目录、授权范围、模型、沙箱和审批策略、状态（`reserved`、`creating`、`ready`、`unknown`、`closed`）、原生 Thread（全库唯一）；身份不可改、不能删除；关闭的操作与核实时间；原生环境 epoch；运行时确认的模型和提供方；`runtime_provider` 只能是 `codex` 或 `claude`，写定后不可改，已有行记为 `codex` |
+| `runtime_session_actual_model` | 099 | Session 任一 Turn 最近回报的确切模型 |
+| `session_profile` / `_revision` | 032、052 | Session 或宿主链接的显示名、用途、成员关系、任期，以及身份颜色和标记；不用原生聊天标题 |
+| `session_execution_profile` / `_revision` | 034、036、051 | 启动配置（模型、沙箱、审批、目录、授权范围、推理强度）的版本和生效状态（`active`、`pending`、`attempting`、`unknown`、`rejected`）；保存的目标不等于已在原生侧生效 |
+| `task_session_assignment` / `_revision` | 032 | Task 指派到哪个 Session：`assigned`、`accepted`、`released`，带确认方式和证据 |
+| `task_assignment_confirmation` | 087 | 按分派版本记录执行确认：`verdict`、`plan`、`missing`、`expectedRevisionId`，不可变；`confirm` 必须有 plan，`return` 必须有 missing |
+| `session_recovery_gate` / `session_recovery_decision` | 034、039、083 | 每个 Session 一道恢复门；决定是 `retry_failed` 或 `resume`，每个门版本至多一个。预检失败（`requested` → `failed`，没有原生 Turn、没有队伍占用）不再关门；派发后的原生拒绝、未知或中断结果和真实失败仍然关门 |
+| `session_message` / `_processing` / `_read_receipt` / `_schedule` | 031、048、079、084、090、114、128 | 发给 Session 的消息、每条消息至多一条处理、读取回执和业务让行标记。处理记中断请求、原生错误类别 `failure_category`、回复来源 `response_kind`（外部连接器只能发原生回复正文）；消息记被停止的 Run 取代的标记（只有发送者能撤销或确认）和 Hub 签名发送者的来源 `sender_origin`（空表示本机身份）；已绑定 Turn 仍在核对完成时，只在消息上记等待原因 |
+| `session_message_manual_stop_evidence` / `_preflight` | 049、050 | 外部核实停止原消息 Turn 的证据，只追加；新停止必须指向停止前抓取的身份锚点 |
+| `session_native_input_request` | 037 | 原生运行时向人请求输入的记录 |
+| `session_native_observation` | 038 | 每个 Session 一行有界的当前投影；原生历史不进这张表 |
+| `session_observation_head` / `_change` | 030 | 每个项目一个计数器和按提交顺序的变化日志，只存元数据，可重建，不是正文的第二份权威 |
+| `pre_turn_review_decision` | 056 | 把复核操作 ID 绑定到原始意图与结果，同一 ID 只读回首次结果。配套的 `runtime_run.pre_turn_proof`、`session_message_processing.pre_turn_proof`（055）是带来源的写者冲突凭证和一次性续接许可，由触发器保护；更早的未知操作没有凭证，不能重放 |
+| `session_compaction` | 058 | 每个原生压缩请求一条持久意图；同一 Session 同时至多一条 `unknown` 或 `accepted`，同一恢复门版本至多一次；触发器保证压缩不打开恢复门 |
+| `session_direct_input` | 059、096 | 不可删除、身份不可改的即时输入证据；`start` 必须对应一条消息处理，`steer` 必须有期望 Turn，`accepted` 必须有实际 Turn；原处理终态后只释放对应的恢复门。允许 `mode=start`、`rejected`、没有处理槽位、来源是同 ID 排队消息的一行：直启在预占时因可证明未送入的原因（主回合未绑定、已有运行中的 Turn）被拒，文字存成一条排队消息 |
+| `session_retirement_decision` | 062 | 临时 Session 退役决定，不可变；`closing` 前由触发器核对 |
+| `session_usage_daily` | 081、112 | 每个 `(project_id, session_id, day)` 一行，只累加运行时报告的输入、输出、缓存输入与成本；`cost_reported=false` 表示至少有一笔没报费用，读取时不能把该日成本显示为 0；`day` 是项目配置时区的日历日，不存原生正文。`cost_scope`：迁移 112 之前的行标 `runs_only`（费用只含 Run，token 含全部轮次），之后默认 `all_turns`；历史不重写，因为过去消息 Turn 的费用没有存进库里；这一列可以单独忽略 |
+| `session_start_event` / `session_attention` / `_delivery` / `_skip` | 111 | Session 启动结果序列（预检失败的 Run、被拒的预留、完成的 Run），不可改。连续三个结果同一原因失败（`RECIPIENT_UNBOUND` 与 `BUSINESS_IDENTITY_UNBOUND` 算同因）时产生一条关注项，给 Leader 一条立即级通知，并给需求 Session 各发一条消息；中间有完成的 Run 或别的原因就重新计数，第四个起不重复。没有需求 Session 可投时记下原因，有了并投递后清除 |
 
-## 切片与验收
+### Run、交付与验收证据
 
-存储随[包架构 S1—S4](packages.md#切片与验证)接入，下面只列各片的持久化检查，不另定义一套实施顺序。
+| 表 | 迁移 | 记录什么，关键约束 |
+| --- | --- | --- |
+| `runtime_run` | 004、014、015、034、035、055、067、078、094、099 | 一次运行：复合外键到 `basis_set` 和 `runtime_session`；`operation_id` 唯一；输入和输入 hash；状态 `requested`、`dispatching`、`running`、`completed`、`failed`、`interrupted`、`unknown`；同一 Task、同一 Session 各至多一个未结束的 Run；原生 Turn 在项目内唯一；来源不可改、不能删除。另有评估归属列、执行配置快照、`usage` 与 `cost_usd`（空表示运行时没报）、`failure_category`（额度、鉴权、上下文超长等，额度和鉴权类失败据此开提供方暂停，并让该 Run 关闭的恢复门随暂停解除一起恢复）、`actual`（运行时实际回报的模型、推理强度和子代理模型，没观察到的字段留空，不从配置填） |
+| `runtime_run` 停止标记 | 078、079 | `stop_requested_at`、`stop_reason`、`stop_requested_by` 要么全空要么全有，写入后不可改；不新增 Run 状态。同一事务把该 Run 已签未封存的提交（`submitted`、`blocked`）改为 `rejected: RUN_STOPPED`，并标记同一 Session 里同一 Task 的排队消息被取代；触发器拒绝引用已停止 Run 的新提交和交付，以及 Task 上有未结束的已停止 Run 时不带 Run 的交付；已停止 Run 的失败或中断不关开着的恢复门，也不发 Leader 通知 |
+| `runtime_record_event` | 004 | Run 或 Session 的事件，不可变 |
+| `ordinary_run_submission` | 041 | 受管执行者在 Run 里本人署名的首个提交意图，每个 Run 一条：`submitted`、`blocked`、`sealing`、`unknown`、`sealed`、`rejected`；原命令和 Run 绑定不变，预留未来 Delivery 的操作 ID |
+| `delivery` | 002、015、040 | 交付：TaskRevision、成果地址与修订、内容 hash、技术结果与证据；`run_id` 以同项目同 Task 的外键固定来源 Run（旧行为空）；提交者和来源 Run 版本 |
+| `consumer_observation` | 002、131 | 消费者实际使用的观察：观察者、结果、证据；`condition_review`（jsonb）是对条件的复核 |
+| `task_closure` | 002、019、029 | 关闭：依据交付或已定的认知决定，两者互斥；重开的 Task 可以关闭更晚的修订，每条关闭不可变 |
+| `task_acceptance_relay` / `_human_read` / `_observation_link` | 062、070 | 验收接力：同一 Delivery、阶段与范围只有一条现行安排；验收消息开始前、Task 关闭前各有触发器核对；`session_message_processing.role_context` 派发后不可改。关闭规则：有现行正式安排时，只要求每条正式安排的指定收件人对该 Delivery 有已关联的 `used` 观察，候选安排保留历史、不阻塞；没有正式安排时逐条核对现行候选安排，不能用一条观察掩盖另一条未满足的安排。语义见[验收接力与退役](contracts.md#验收声明接力与关闭条件) |
+| `task_acceptance_relay_release` | 109 | 谁、为何、从哪个状态释放一条不可能再满足的接力，让它退出关闭闸门；不可改 |
+| `task_acceptance_precondition_mark` / `_void` | 095、103、116 | 复核者声明某交付的前置（发布、迁移、重启等）已满足，没有标记时显示等待而不是可验收；`satisfied_at` 记前置发生时间，服务拒绝早于交付的时间，旧标记为空。标记写入后不可改，撤回另记一行（谁、何时、为何），再标记是下一代 `generation`。标记也在 `leader_work_change` 里取号，读工作索引的人会看到 |
+| `evaluation_head` / `_revision` / `_attempt` / `_assessment` / `_conclusion` | 014 | 评估定义按版本存；尝试、评估和结论只追加，用 `supersedes_id` 更正；尝试指向 Run，评估指向交付和观察 |
 
-**S1 主数据与出站投影**落 project、Task/不可变 TaskRevision、过程 Document/Revision、Task↔Document 多对多链接、独立 DocumentReviewDecision、GitSourceRef 登记、固定 BasisSet、OperationJournal/outbox、Task 出站 Binding 和最小 CLI。当前可先交付受限 **S1a**：PG 18 上的内联 Markdown 过程文档及已批准修订、ready Task、封存 BasisSet、导航 Relation、ImpactReview 与 Journal/outbox；不接外部投影、Git 或 Blob，也不把这一子片称作完整 S1。用真实 PostgreSQL 验证复合 FK、跨项目/权限拒绝、旧版本拒绝、已封存成员不可改、旧 TaskRevision/BasisSet 回读、并发批准与接受、文档批准不修改正文、同操作两个对象产生两条 outbox、事务最后一步回滚、同 ID 同/异摘要、合法领域拒绝不留对象或 outbox，以及提交结果未知按 ID 回读。完成 S1 时再验证 TaskBasis 固定 GitSourceRef、外部投影首次创建成功却丢回执后用稳定标记定位、重复发送与远端回读、权限收紧使排队投影停发；GitSourceRef 验证固定 commit/path/hash。
+### 调度：日程、队伍与派发
 
-**后续持久化**：S2 加真实 Run/Session 映射，验证旧 Run 仍读旧 TaskRevision/BasisSet 及未知派发恢复；S3 加 Schedule/ScheduleRevision/Occurrence；S4（外置知识，暂缓）此处不列。blob 在首次较大 Markdown/HTML 报告或资源包切片接入，同时验证发布中断、资源缺失、核 hash 和恢复；它不是收真实原件后的补救项。DocumentIncorporation、职责试行记录、更多关系类型随相应用例接入；权限与跨系统恢复逐片验证。不要为未接入的 connector 预造可编辑副本。自动检查通过后仍由真实消费者核对依据能否找到、冲突能否处理、旧版本能否复现；这些效果尚无运行证据。
+日程到点生成 Task 后只分发，不立即开始，也不新建 Session；队伍轮到时才开 Run。Schedule 是定义，Task 是实际工作，两者的状态和 ID 不合并。
+
+`schedule_occurrence` 以 `(project_id, schedule_id, planned_at_utc)` 为主键去重：修订号只是被观察的基线，不是同一时点再建一个 Task 的理由；改版改变某时点该不该触发时，先对账旧实例并记录重算决定。触发记录指向计算时实际用的 ScheduleRevision，定义改版不改写旧触发。
+
+| 表 | 迁移 | 记录什么，关键约束 |
+| --- | --- | --- |
+| `schedule_definition` / `schedule_revision` / `schedule_decision` / `schedule_occurrence` | 003 | 日程头（`active`、`paused`、`stopped`，水位）；不可变修订固定时区、规则、错过和重叠策略、Task 模板与授权范围；决定（`create`、`revise`、`watermark`）；触发（`created`、`queued`、`skipped`），`operation_id` 和 `task_id` 各自唯一 |
+| `schedule_dispatch_policy` / `direct_dispatch_list` / `schedule_dispatch_log` | 108 | 定时直派：日程的分发模式、状态、等待上限、每日预算、批准时的模板与 Role 修订、连续失败和跳过数；Role 的直派名单；每次到点的派发决定。Task、派发意图和“不发待分诊”在触发的同一事务里，派发在事务外追加队伍，可重启恢复；待分诊触发器在直派意图下对这一次插入静默；函数 `schedule_direct_intent`、`schedule_direct_note_skip`、`schedule_direct_fall_back`；队伍事件上有熔断触发器，日程修订上有模板守卫 |
+| `task_timing_series` / `_revision` / `task_timing_occurrence` / `_revision` / `task_timing` | 057 | 普通 Task 的一次与每日复制：系列以首个 Task 为根且唯一；每个时点 `(series, planned_at_utc)` 唯一并关联生成的 Task；系列修订和时点记录不可变，未生成的时点改期另记修订。语义见[一次与每日复制](contracts.md#普通-task-的一次与每日复制) |
+| `task_timing_dispatch` | 134 | 新观察到的每日时点请求派发，升级不重放历史；视图 `task_timing_dispatch_target` 选目标 Session：有直派名单就以名单为准（空名单也算），没有名单时 Role 恰有一个活的受管 Session 才确定；Session 忙不改变目的地 |
+| `session_line` / `session_line_entry` / `session_line_event` | 087、113、134 | Session 队伍：每个常驻 Session 一条（控制者与版本）；队伍项记 Task、位置、状态（`queued`、`suspended`、`starting`、`started`、`withdrawn`）、步骤、尝试次数与 `step_try`、四个登记的操作 ID、挂起或撤下原因、来源（`leader`、`schedule`、`rework`、`task_timing`）与来源身份、日程 ID、Run ID、`run_ended_at`；队伍事件有序、不可变。`(project_id, task_id)` 在 `queued`、`suspended`、`starting` 上部分唯一。返工项带 `rework_observation_id`、`rework_delivery_id`，每个 Delivery 至多一条；当前 Task 修订已有未取代的 Delivery 或完成或进行中的 Run 时，外部三个派发入口统一拒绝 `TASK_ALREADY_DELIVERED`，只有声明的消费者对最新 Delivery 的 `failed`/`notUsed` 观察可以建一条内部返工项；返工两列只扩队伍存储，不改正文、交付或历史数据。语义见 [Session 队伍](session-runtime.md#session-队伍dec-045-q1) |
+| `resident_queue` 及 `_revision`、`_entry`、`_unhold_decision`、`_entry_amendment`、`_claim`、`_attempt`、`_release_decision`、`_stop_decision`、`_budget_revision` | 027、034、044 | Session 队伍之前的批量常驻队伍：队伍项、占用、尝试、放行和停止决定、Run 数预算；Leader 和日程派发用的是 Session 队伍 |
+| `orchestration_loop` / `_inbox` / `_dispatch` / `_operation` / `_submission` / `_decision` / `_event` | 016、021 | 编排循环及其收件箱、派发、操作回执、提交和决定；`data` JSON 必须与带索引的列描述同一事实 |
+| `loop_policy_revision` / `runtime_role_binding` | 021 | 分工策略的修订（允许的业务 Role、按 Role 的绑定）和按 Role 的运行绑定（模板、首个 Task、文档修订） |
+| `leader_work_change` / `leader_work_review` | 042、053、103、116 | Leader 工作索引的变化日志（全局自增序号，`leader-work` 锁保证提交顺序）和 Leader 的复核；种类覆盖 Task、文档、指派、交付、观察、关闭、Run、提交、影响、队伍、计划、依赖、复核和验收前置标记 |
+
+### Leader 通知与调度事件
+
+| 表 | 迁移 | 记录什么，关键约束 |
+| --- | --- | --- |
+| `leader_result_notice` | 046、047、054、062、089、104、106、108、111 | 需要 Leader 处理的事实，在来源事务里登记；`(kind, source_event_id)` 去重；`pending`、`linked`、`blocked`。被拒的投递是历史事实，人的处置另建一条新的通知意图（`recovery_*`）。`level`（立即或汇总）是由 `kind` 决定的生成列，不另存；观察触发器按结论分成 `observation_used`、`observation_failed`，`session_line_event` 上的触发器把队伍挂起和确认退回接成通知。种类包括 `task_attention`、`acceptance_blocked`、`observation_used`、`observation_failed`、`line_entry_suspended`（立即）、`line_confirmation_returned`、`direct_dispatch_blocked`、`direct_circuit_open`、`schedule_skips_escalated`、`session_repeated_failure`（立即）等。`via_packet` 默认 false，开关打开后由插入触发器按 `leader_notice_packet_mode` 置 true。语义见 [Leader 通知层](contracts.md#leader-通知层) |
+| `leader_notice_packet` / `_attempt` / `_item` / `_mode` | 089 | 一个包合并多条通知，每包不超过 8192 字节；每项有独立状态与版本，同一通知同时只在一个未结束的包里；每次送达尝试一行，消息 ID 与即时输入 ID 恰有其一 |
+| 视图 `leader_event_record` | 104、106、108 | 只记录、不是通知的事件：Run 已按请求停止、关注项已解决、通知撤回、队伍追加、开始、结束、直派记录 |
+| `sched_event` / `sched_event_floor` | 105、107 | 调度事件：与引起它的状态变化在同一事务里写一小行，序号与 `leader_work_change` 共用项目锁；只有元数据（种类、从谁到谁、Session、Task、主体种类与编号、前后状态），没有正文列，标题和链接读取时从主体表取。触发器挂在通知、通知包、Task、队伍项（Session 队伍和旧的批量队伍 `resident_queue_entry`）、Run、交付、消息、即时输入、验收安排、观察、关闭、复核表上。Session 队伍项的追加（`task.queued`）、恢复（`task.resumed`）、轮到开始（`task.turn`）、挂起（`task.held`）、撤下（`task.removed`）、移动（`task.reordered`）、Run 结束放行（`task.released`）都写事件；空闲时的即时输入开一轮，只记 `message.started`，不再同时记 `message.queued`。`sched_event_floor` 记每个项目被清理过的最高序号，游标低于它即 `resetRequired`。保留 30 天：协调服务在持有写锁时，启动后 1 分钟和之后每 6 小时调用 `purge_sched_event(days, batch)` |
+
+### 外部连接与出站
+
+| 表 | 迁移 | 记录什么，关键约束 |
+| --- | --- | --- |
+| `operation_journal` / `outbox_event` | 001 | 见[第 6 节](#6-一次命令的事务与幂等) |
+| `outbox_delivery` / `_attempt` | 007 | 每个出站事件对每个消费者一行：`pending`、`claimed`、`dispatching`、`applied`、`unknown`、`conflict`、`failed`，带 fence、租约和下次重试时间；每次尝试一条记录 |
+| `collaboration_binding` | 007 | Task 与外部协作记录的绑定（只开放 Task）：每个消费者每个 Task 一行，`(consumer_id, remote_record_id)` 唯一；记双方最后确认的版本 |
+| `collaboration_incoming` / `_decision` | 007 | 外部来的变更：`pending`、`review-only`、`applied`、`rejected`、`conflict`、`unknown`，按来源事件和操作 ID 去重，再由人决定 |
+| `connector_route` / `connector_route_operation` | 063、065 | 消息连接器的路由：路由身份字段不可改；同一来源会话、同一目标 Session 各至多一条启用或暂停的路由；`mode`、`send_targets`、`sender_ids`、`internal_targets`，只有标准模式的路由可以离开 `disabled`；操作回执不可变 |
+| `connector_unhandled_event` / `connector_message_link` | 064 | 未处理事件只存不含正文的记录；来源与平台消息的关联写入前核对，之后不可变 |
+| `connector_claim_attempt` / `connector_delivery_decision` / `connector_transport_attempt` | 066 | 每次外部写入前先保存首次尝试；发送前冻结请求 ID、内容和唯一尝试状态，结果未知时只按原请求查询。语义见[消息 Connector](message-connectors.md) |
+
+外部绑定的规则：首次在外部创建投影前，要确认远端可保存，并能按稳定的内部对象或操作标记查到；回包丢失而还没有绑定时用这个标记对账，不能凭“没有绑定”判定未创建；无法可靠定位就保持 `unknown`，暂停自动重建。远端删除记为绑定异常，不默认删除内部对象。外部来的变化缺行为者、读入基线或字段归属时留作待处理差异，不按最后写入时间覆盖。
+
+### 实例运行状态
+
+| 表 | 迁移 | 记录什么，关键约束 |
+| --- | --- | --- |
+| `coordinator_lease_epoch` | 049 | 单行：当前协调进程租约的 nonce 和取得时间。独占写入资格本身是协调进程用一条专用连接持有的会话级咨询锁（`apps/coordinator/src/lease.ts`），连接断开就失去资格 |
+| `native_execution_environment` | 035、036 | 单行：显式采用的 App Server 环境；036 起不再用于新启动，行和原操作 epoch 作为历史保留 |
+| `instance_drain` / `instance_drain_event` | 097 | 整个实例一行：`active` 或 `draining`，开启者、原因和时间，重启后仍有效；每次开启和解除另存一条不可变事件。“已排空”不存储，由在途 Run 与消息 Turn 数量推出。见[发布新版本](deployment.md#2-发布新版本) |
+| `runtime_provider_hold` | 085、133 | 某个运行时提供方的暂停：由第一次额度或鉴权失败打开，期间该提供方所有 Session 都不开新的原生 Turn，一次决定解除；每个提供方至多一条生效的暂停，解除后保留谁解除和解除做了什么；`quota_reset_at`、`quota_reset_text` 按额度回复的原文记恢复时间 |
+| `ops_alert` | 110、120 | 工作台之外的告警，一行一次事件：提供方暂停按暂停编号、停摆按开始时刻、调度停滞（`state=error` 或调度器最近一次 tick 太久）每个项目至多一条打开的；开始与恢复消息各记尝试次数、送达时间和最后错误。只由告警泵读写，不被业务流程等待；表可单独丢弃。见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110) |
+| `client_render_error` | 115 | 工作台页面停止渲染时浏览器报上来的诊断：消息、组件名、路由、构建 commit、时间；服务端先脱敏、限长；每个项目保留最新 200 行，同一操作者一分钟内的同一错误只存一次 |
+
+## 5. Hub 的数据库
+
+Hub 是独立进程，用自己的 PostgreSQL（`HUB_DATABASE_URL`），迁移在 `apps/hub/migrations/`，用 `npm run hub:migrate` 执行。它不存项目内容。职责和接口见 [Hub](hub.md)。
+
+| 表 | 迁移 | 记录什么 |
+| --- | --- | --- |
+| `hub_account` | 001 | 账号：actor、邮箱、显示名、密码 hash、是否 Hub 管理员 |
+| `hub_invite` | 001 | 邀请：邮箱、令牌 hash、过期与接受 |
+| `hub_login_session` | 001 | 登录会话：令牌 hash、最近使用、过期与撤销 |
+| `hub_login_throttle` | 001 | 按邮箱的登录失败计数和封禁时间 |
+| `hub_project` | 001 | 项目登记：名称、所在机器 |
+| `hub_project_member` | 001 | 项目成员与权限：能否操作 Task、Document、Session，可见的 Session 列表，是否项目管理员 |
+| `hub_project_actor` | 001 | 项目内的 actor 及其种类 |
+| `hub_personal_token` | 001 | 个人令牌：hash、可选限定项目、过期与撤销 |
+| `hub_service_identity` / `hub_service_identity_project` | 001 | 服务身份及其可访问的项目 |
+| `hub_audit` | 001 | 审计记录 |
+| `hub_machine` / `hub_machine_join_code` | 002 | 接入的机器（公钥、状态、允许的根目录）和一次性接入码 |
+| `hub_signing_key` | 002 | Hub 的签名密钥 |
+
+## 6. 一次命令的事务与幂等
+
+[![调用方带 operation_id 发命令；协调服务开事务并按项目加锁，先查操作记录，已有则比对后重放或拒绝；否则在 savepoint 里写对象，再写操作记录和 outbox 后提交；外部请求在提交后另行发出，回执或未知再用新事务记录](../assets/storage-transaction.png)](../assets/storage-transaction.html)
+
+[打开交互图](../assets/storage-transaction.html) · [Archify 图源](../assets/storage-transaction.sequence.json)
+
+一次主数据命令（`WorkflowService.execute`，`packages/core/src/index.ts`）的步骤：
+
+1. **事务外。** 校验命令结构和调用者的授权；身份或结构不合格直接拒绝，不写操作记录。算出命令 hash（actor 与命令的规范化 JSON）。
+2. **开事务。** `PostgresUnitOfWork.transaction` 借出一个连接，`BEGIN` 后按项目取事务级咨询锁，同一项目的命令依次执行。一次事务只用这一个连接，不能用独立的 `pool.query` 拼事务。
+3. **幂等键检查。** 按 `(project_id, operation_id)` 读 `operation_journal`。已有记录时：命令 hash 和 actor 都一致就原样返回首次结果；不一致就拒绝 `OPERATION_REUSED`，不能把旧结果当作新命令的成功。
+4. **在 savepoint 里执行。** 重新核对当前授权和读入版本，条件更新对象（版本冲突报 `VERSION_CONFLICT`）。领域规则拒绝时回滚到 savepoint，结果记为 `rejected` 和错误码；数据库数据或完整性约束拒绝（SQLSTATE 22、23 类）也是已知的回滚，记作 `STORAGE_REJECTED`，不当成未知提交或 503。提供方暂停（`PROVIDER_HELD`）是例外：不写操作记录，同一 ID 在暂停解除后重新判断。
+5. **记账并提交。** 写一条 `operation_journal`（结果是成功结果或拒绝），成功时为每个效果写一条 `outbox_event`，然后 `COMMIT`。拒绝的命令不留对象变更，也不产生 outbox。
+6. **提交回执丢失。** 连接、事务状态或 `COMMIT` 回执不明时，是未知结果，不伪造 `rejected`；按 operation ID 回读。
+7. **事务外的副作用。** 提交之后才向运行时或外部系统发请求。回执丢失时记 `unknown`，按操作 ID、外部绑定和远端回读对账，不盲目重发。
+
+`operation_journal` 和 `outbox_event` 写入后都不可改：
+
+| 表 | 键 | 内容 |
+| --- | --- | --- |
+| `operation_journal` | `(project_id, operation_id)` | actor、命令 hash、命令类型、结果（jsonb）、时间 |
+| `outbox_event` | `(project_id, event_id)`；`(project_id, operation_id, effect_key, kind)` 唯一 | 目标对象 ID 和版本。`effect_key` 是命令内稳定的对象键（`项目:效果种类:对象 ID`）：一次操作改多个对象时各不相同，同一项重试时不变。outbox 不是长期的第二份正文 |
+
+各消费者的投递状态在 `outbox_delivery`。worker 发出前要重验当前源对象的授权、目标可见范围和绑定状态，过期的意图暂停并记原因。
+
+运行时、连接器、队伍等自己的写入也用同样的思路，各自有幂等键：`runtime_session`、`runtime_run`、`session_message` 等表的 `operation_id` 唯一，`session_line_entry` 登记四个操作 ID，`connector_delivery_decision` 发送前冻结请求 ID。PostgreSQL 能把本库对象、操作记录和待发意图原子提交，**不能和 Codex 等外部系统组成一个事务，也不保证外部恰好执行一次**；本库的去重不能代替运行时的去重。通用的恢复选择见[架构总览](overview.md#派发结果未知先对账再决定)和[领域合同](contracts.md)。
+
+同一时间只有一个协调进程在写：它用一条专用数据库连接持有会话级咨询锁，拿不到锁或连接断开就停止新写入、派发和 outbox 重试。
+
+## 7. 读取
+
+读取用只读的 `REPEATABLE READ` 事务（`PostgresUnitOfWork.read`），从当前主数据和固定修订装配视图。认知上下文再按授权解析 Git 固定 commit/path 和原件，附读取时间、外部可达性与差异或缺项。检索索引只加速定位，不能把缓存摘要当正文。Task、文档审核、Run、同步、实际使用效果各自独立；跨项目查询逐项授权，关系遍历、搜索和导出沿用源对象的可见范围。
+
+## 8. 原件文件
+
+较大过程文档的主文件和资源、Evidence 原件等放在仓库外的受控目录，由 `BlobStore` 端口访问；现有实现是 `packages/adapter-local-blobs`。PostgreSQL 的 `document_blob_ref` 只登记稳定 ID、所属修订、角色、相对路径、字节 hash、大小和媒体类型。路径不是永久身份；读取前再授权并核 hash。
+
+本机实现的目录和发布顺序：
+
+| 步骤 | 做什么 |
+| --- | --- |
+| 准备 | 核对字节数和 SHA-256 与声明一致，写入 `temp/<随机 ID>` 并 fsync；单个文件不超过 16 MiB |
+| 核验 | 重读临时文件，再核一次大小和 hash |
+| 发布 | 硬链接到 `objects/<内容 hash>`（同样的字节只存一份），再把 ID→hash 的元数据硬链接到 `refs/<blob ID>`；同一 ID 只能发布一次同样的内容；同步目录后删临时文件 |
+| 登记 | 在 PostgreSQL 的一个事务里写 `document_blob_ref`、`document_revision`（`payload_ref` 和资源清单）和文档指针 |
+| 读取 | 检查权限和是否已登记，按 `refs` 找到对象，重算 hash；不一致、缺失或超限时返回不可读和原因 |
+
+**对使用者的发布点是 PostgreSQL 登记成功**；多文件上传不是存储层的原子事务。PG 事务失败时载荷还不是可读文档；没登记的载荷不暴露给读取方。`inspectOrphans` 能列出未登记的 ID、残留的临时文件和没有被引用的对象，供对账使用。资源不齐时登记不了完整修订（[第 3 节](#过程文档和原件登记)的提交时检查）。
+
+## 9. 删除、权限与恢复的边界
+
+**删除。** 数据库里没有级联删除，大多数历史表拒绝 DELETE。业务上的“删除”是归档或标失效（例如文档 `status=archived`），已执行任务和旧修订的引用都保留。代码里真正删行的只有几类可重建或当前态的小表：调度事件的保留期清理（`purge_sched_event`）、`client_render_error` 只留最新 200 行、`task_dependency`、`stage_phase_key`、`task_stage` 的当前行（`task_stage` 的历史在 `_history` 里）、处理完的 `task_timing_dispatch` 和 `session_attention_skip`。
+
+**权限收紧。** 先阻断新的读取和投影；outbox worker 发出前重验授权，过期意图暂停并记原因，再按连接器的能力撤销已有的可见副本。不能承诺收回已下载的内容。索引、outbox、日志、备份和导出都不能扩大源对象的权限。
+
+**恢复要分别检验四样东西**：PostgreSQL 主数据和 outbox、受控 Blob、Git 固定 commit、外部投影。
+
+- PostgreSQL 与 Blob 没有共同的事务或快照，一致性靠发布前停写再备份；备份清单固定已登记 Blob 的 ID 和 hash 与 PG 恢复点，恢复时核缺失和多余项。步骤见[部署与迁移](deployment.md#2-发布新版本)和[停写备份与空目标恢复](../development/local-run.md#停写备份与空目标恢复)。
+- 数据库恢复点早于已经发生的外部副作用时，不能只恢复数据库就重新派发：先冻结写入，按操作记录、外部绑定和外部实际状态对账。
+- Git 修订不可达时标依据缺失并安排复核，不能从旧摘要补造正文。
+- 跨系统一致的恢复是验收用例，单一 PG 备份保证不了。
+
+## 10. 迁移文件
+
+| 事实 | 说明 |
+| --- | --- |
+| 位置 | `packages/adapter-postgres/schema/NNN_*.sql` 是 SQL；`packages/adapter-postgres/migrations/NNN_*.mjs` 是 node-pg-migrate 的包装，读入同号 SQL。`053_ordinary_submission_work_change` 只有 `.mjs`，SQL 写在包装里 |
+| 执行 | `npm run db:migrate`（`apps/coordinator/src/migrate.ts`），所有待执行迁移在一个事务里按编号顺序执行，记录在 `pgmigrations` 表；发布脚本在停写备份之后执行这一步，协调服务启动时不自动改 schema |
+| 编号 | 当前最大是 134。没有使用的编号：060、061、071–077、080、082、086、088、091–093、098、100、123、125、129、130。分支上占用过的号合入时会改号；新迁移只能取已执行的最大号之后的号，不能插到更小的号 |
+| 不回退 | 迁移不提供自动回退（`down = false` 或不定义 `down`）。要撤销就写一个新的向前迁移；`packages/adapter-postgres/rollback/` 放事先写好的撤销语句（例如 118），用时复制到下一个编号 |
+| 已执行的不改 | 已经执行过的迁移文件不编辑，变更追加新文件；数据不可逆时用向前修复或备份恢复 |
+| 就地打补丁的函数 | 部分触发器函数由后来的迁移读出现行定义、替换片段再执行（例如 078、079、083、128 改恢复门和消息保护函数）。要知道现在实际运行的是什么，用 `pg_get_functiondef` 读库里的定义，不要只读最初那个文件 |
+| 验证 | 约束和迁移用真实 PostgreSQL 测试（CI 的 `.github/actions/test-postgres`），不用 SQLite 等替身；空库建立、旧版升级都要能跑通 |
+
+## 附：建议移到技术选型页的原文
+
+下面是原“技术选择是否合理”“evoLoop 何时接入对象存储”两节里技术选型页还没有覆盖的部分，先原样留在这里，等技术选型页收进去后删除。和技术选型页重复的内容（PostgreSQL 18.x、`pg` 驱动与同连接事务、`node-pg-migrate`、不用 SQLite 过渡库、Git 正式文档不建 Document 行、单一活动协调者）已删。
+
+> **当前推荐是“一套业务数据库 + 各自权威的文档存储 + 可重建索引”。** 表多不等于每片都要建立所有表；下面先确定边界，按实际功能建立必需结构。
+>
+> | 层 | 首期具体建议 | 选择理由与避免的重复 |
+> | --- | --- | --- |
+> | 字段与正文 | 身份/状态/版本/权限/关系用有类型的列；小型过程文档正文可内联 PG，Markdown/HTML 均保存源字节；较大报告/资源 bundle 走 BlobStore | JSONB 只放经 schema 校验的资源 manifest 等元数据；不把外置载荷当第二份可改正文 |
+> | 附件与不可重建原件 | 首个本机切片使用仓库外受控目录，通过 BlobStore 端口访问；PG 保存 blob 元数据 | 大型原件不塞业务表，不装第二套文件管理产品；迁到常在线主机时再选择受控持久卷或对象存储，并演练搬迁和恢复 |
+> | 检索与关系展示 | PG 先按 ID、标题和结构化过滤检索；前端图谱是有权限的有界关系视图 | 首期不新增 Elasticsearch、Neo4j、Redis 或第二向量库；关系可视化不要求图数据库。中文全文效果和跨源排序单独验证 |
+>
+> 依据：[PostgreSQL JSON 类型](https://www.postgresql.org/docs/18/datatype-json.html)说明 JSONB 的存储与查询能力；[PostgreSQL 约束文档](https://www.postgresql.org/docs/current/ddl-constraints.html)说明多列唯一约束和引用唯一列组的外键。项目选择不等于这些库已经通过本项目验证。需要非事务 DDL 的迁移单独设计恢复。
+>
+> **建议把 BlobStore 作为必需边界；对象存储作为正式托管时优先评估的实现。** 多端访问通过统一 API 即可实现，本身不强制要求对象存储；单机持久卷也可行，但需承担该主机的容量、备份和搬迁。数据归属保持清楚：PG 保存任务、过程文档元数据/小型正文及 blob 引用；BlobStore 保存较大过程文档的唯一载荷与原件；Git 保存正式文档。端口归[领域合同](contracts.md)，供应商 SDK 和迁移实现归[包架构](packages.md)，不为当前未部署的服务预建空包。开发和 CI 用同主版本真实 PG 验约束，部署步骤先验空库建立、旧版升级和中断恢复。没有测量依据时不增加新的存储引擎。
+
+## 已决定、还没做
+
+- **对象存储。** BlobStore 是必需的边界，现在用本机目录；正式托管、保存真实 HTML 资源包、图片、PDF 等不可重建原件时，要在接收第一份之前定下持久存储、备份和恢复方案，对象存储是优先评估的实现，供应商和部署都没选。接入时新增实现同一端口的适配包，由协调应用装配；SDK、上传方式、物理 key 和访问 URL 只留在这个包里。对象存储使用不可覆盖的对象键、完整清单和独立的内容校验，全部准备好再登记；不能假设它有文件系统式的原子改名，也不能把任意 ETag 当作本合同的内容 hash，搬移语义要按具体后端核验（例如 [S3 的复制、移动与改名](https://docs.aws.amazon.com/AmazonS3/latest/userguide/copy-object.html)）。从本机目录迁过去时保留 Blob 稳定 ID、字节 hash、资源清单和旧 DocumentRevision，只调整物理位置：先复制、核验、试读，再切换绑定，按保留策略处理旧副本；Task 的来源引用不跟着变。HTML 的隔离展示与资源授权仍由[前端读取边界](../frontend/architecture.md)处理，不能把公开 bucket 当作报告阅读器。
+- **孤儿载荷清理和保留策略。** 失败留下的孤儿、未完成的上传和多余对象要按保留策略对账清理；现在只能列出（`inspectOrphans`），没有自动清理，保留策略没定。
+- **真正删除的保留政策。** 删除前要查关系、投影、索引、Blob、备份和外部副本；政策没定。
+- **备份周期、保留期限和恢复目标、容量。** 未定（DEC-041），发布前的停写备份是现在唯一固定的备份点；备份加密和恢复权限也要在部署前确定。
+- **存储设计里定下、还没建表的结构。** 下面这些是原存储设计的目标结构，迁移里没有对应的表：
+  - 通用的类型化关系表 `relation` 与固定版本绑定 `relation_revision_binding`：两端用类型化的可空列（`task_id`、`document_id`、`git_source_ref_id`、`delivery_id`、`review_id`、`evidence_ref_id` 等），每端恰好一个非空（`num_nonnulls(...)=1`），各列用 `(project_id, typed_id)` 复合外键；关系有 `(project_id, relation_id)` 主键、类型、建立者、依据、创建与失效时间和版本；首版限同一项目，跨项目要另有授权对象；两端身份、方向和类型建立后不改，改向或改类型就失效旧关系、新建关系；绑定行每端恰好一种目标，与导航行的一致性由同事务写入和约束触发器核验，不能靠跨表 CHECK；固定修订关系没有可解析的版本或来源就不能建；新对象类型要经迁移、合同和查询变更，JSON 泛型 ID 不能当外键；允许的类型组合由约束或受控类型表限制。
+  - `review`、`evidence_ref` 作为可被关系端点引用的独立表，以及 `task_effect_review`（目标消费者、亲用证据、结论；结果未知可以保留，不用空值伪装成功）。
+  - `document_text_derivative`：按修订、源 hash、提取器与版本存派生纯文本和缺失清单，只供索引，源 hash 改变时不能复用。
+  - `document_incorporation` / `incorporation_source` / `incorporation_target`：把过程文档整理进 Git 正式文档的多来源、多目标记录（来源固定到 DocumentRevision 和 Task/复核，目标是 repo/path/章节、base commit、差异或 PR、merge commit，构建和部署状态分列），不复制正式正文、不覆盖源文档。现在只有 `formal_source_decision` 的 `incorporated` 决定。
+  - `basis_member` 直接固定 Git 来源：现在依据集合只收过程 DocumentRevision，Git 来源经 `task_external_ref_*` 固定。
+  - 更多讨论页锚点：`session_instance`（稳定 Session ID 与宿主 ID 映射），`stage_review` 与 `review_decision` 读入固定版本并记录消费者实际使用和被取代的决定，`impact_review` 覆盖来源撤回和 Git 来源不可达。这些记录只作查询和交接锚点，不把聊天文本或通知送达当作判断已被消费的证据；关联外部 Git 的字段只保存经权限检查的固定引用，没有可核验的外部修订时显示缺项，不伪造本库外键。
+  - 外部绑定扩到 Task 以外的对象：启用前要加对应的有外键的列和测试；不为未接入的连接器预造可编辑副本。

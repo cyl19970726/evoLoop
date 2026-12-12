@@ -1,0 +1,262 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "各合同怎样配合",
+    "subtitle": "入口只经命令与查询；派发只认已开始的 Task；虚线是只记引用",
+    "locale": "zh-CN",
+    "output": "docs/assets/contracts-objects.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    },
+    "animation": "none"
+  },
+  "components": [
+    {
+      "id": "entry",
+      "type": "frontend",
+      "label": "工作台 · CLI · Connector",
+      "sublabel": "人、Agent 和外部平台的入口",
+      "pos": [
+        40,
+        210
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "cmd",
+      "type": "backend",
+      "label": "命令与查询",
+      "sublabel": "权限 · 操作去重 · 同库事务",
+      "pos": [
+        40,
+        390
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "task",
+      "type": "backend",
+      "label": "TaskStore",
+      "sublabel": "责任 · 验收 · 四态 · 交付",
+      "pos": [
+        340,
+        210
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "doc",
+      "type": "database",
+      "label": "DocumentStore",
+      "sublabel": "过程文档的不可变修订",
+      "pos": [
+        640,
+        210
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "sched",
+      "type": "backend",
+      "label": "ScheduleStore",
+      "sublabel": "日程 · 触发实例 · 定时",
+      "pos": [
+        340,
+        390
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "coord",
+      "type": "backend",
+      "label": "Coordinator",
+      "sublabel": "队伍 · 通知 · 对账与恢复",
+      "pos": [
+        640,
+        390
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "role",
+      "type": "backend",
+      "label": "RoleRegistry",
+      "sublabel": "职责 · 分派 · Session 登记",
+      "pos": [
+        940,
+        390
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "rt",
+      "type": "backend",
+      "label": "SessionRuntime",
+      "sublabel": "RuntimePort · Run 与停止",
+      "pos": [
+        640,
+        570
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "src",
+      "type": "external",
+      "label": "文件存储 · Git",
+      "sublabel": "BlobStore · DocumentSource",
+      "pos": [
+        640,
+        20
+      ],
+      "size": [
+        220,
+        68
+      ]
+    },
+    {
+      "id": "native",
+      "type": "external",
+      "label": "Codex · Claude",
+      "sublabel": "真实的聊天与运行历史",
+      "pos": [
+        940,
+        570
+      ],
+      "size": [
+        220,
+        68
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "PostgreSQL 里的权威",
+      "wraps": [
+        "task",
+        "doc",
+        "sched",
+        "coord",
+        "role"
+      ],
+      "pad": 26
+    }
+  ],
+  "connections": [
+    {
+      "from": "entry",
+      "to": "cmd",
+      "label": "带 operationId 和预期版本",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "cmd",
+      "to": "task",
+      "label": "任务命令"
+    },
+    {
+      "from": "cmd",
+      "to": "sched",
+      "label": "日程命令",
+      "route": "straight"
+    },
+    {
+      "from": "sched",
+      "to": "task",
+      "label": "到点建 todo",
+      "route": "straight"
+    },
+    {
+      "from": "task",
+      "to": "doc",
+      "label": "固定主正文修订",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "doc",
+      "to": "src",
+      "label": "原件 · 固定 commit",
+      "variant": "dashed",
+      "route": "straight"
+    },
+    {
+      "from": "task",
+      "to": "coord",
+      "label": "已开始的 Task"
+    },
+    {
+      "from": "role",
+      "to": "coord",
+      "label": "谁能承接",
+      "route": "straight"
+    },
+    {
+      "from": "coord",
+      "to": "rt",
+      "label": "预留 Run · 派发",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "rt",
+      "to": "native",
+      "label": "原生会话的绑定",
+      "variant": "dashed",
+      "route": "straight"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "各管各的",
+      "items": [
+        "每个 Store 只改自己的对象。",
+        "命令在一个事务里核权限、版本和基线。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "派发只认已开始的 Task",
+      "items": [
+        "开始时封存依据集合。",
+        "Coordinator 再读职责和分派选 Session。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "结果未知先对账",
+      "items": [
+        "按原操作 ID 回读本库、运行时和外部绑定。",
+        "查不清就保持 unknown，不换 ID 重发。"
+      ]
+    }
+  ]
+}

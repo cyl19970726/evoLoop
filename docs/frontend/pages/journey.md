@@ -64,5 +64,5 @@
 ## 相关
 
 - 产品：[从一个目标走到第一次有效交付](../../product/definition.md#从一个目标走到第一次有效交付)、[提议怎样变成任务](../../product/daily-requirements.md#一条提议怎样变成可做的任务)
-- 合同：[阶段回看](../../architecture/contracts.md#6-stagereview从交付到下一阶段)
+- 合同：[阶段回看](../../architecture/contracts.md#stagereview从交付到下一阶段)
 - 前端：[布局](../layout.md)、[今天](overview.md)、[任务](tasks.md)

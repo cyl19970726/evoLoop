@@ -124,7 +124,7 @@ flowchart TB
 | `packages/connector-feishu` | `CollaborationConnector` 的一个实现，默认不启用 | `contracts`、HTTP | 持有 Task/Schedule 主数据、绕过 core 写库 |
 | `packages/adapter-wiki-openviking` | 代码仍在仓库，文档暂不描述（DEC-065） | — | — |
 | `packages/adapter-codex-app-server` | `RuntimePort` 实现；所有 Session 共用一个自管 stdio 子进程，负责握手、Thread/Turn 请求与事件、断线回读、协议版本与 schema 指纹锁定，以及按版本开启的可选能力（[协议特性表](codex-integration.md#协议版本与可选能力)） | `contracts`、局部协议类型 | 任务验收、调度权威、推断 Desktop 聊天已受控 |
-| `packages/adapter-postgres` | 实现 `UnitOfWork`、日程存储和投影/引用读取；保存 Task、过程文档修订、负责人讨论、职责历史、运行、触发、外部绑定、journal/outbox 与水位；包内维护至 087 的 SQL 迁移（[054–087 新增的表和列](storage.md#迁移-054-到-087-新增的表和列)） | `contracts`、`core`、`pg`（node-postgres）、迁移工具 | 复制 Git 正式文档正文 |
+| `packages/adapter-postgres` | 实现 `UnitOfWork`、日程存储和投影/引用读取；保存 Task、过程文档修订、负责人讨论、职责历史、运行、触发、外部绑定、journal/outbox 与水位；包内维护全部 SQL 迁移（见[迁移文件](storage.md#10-迁移文件)） | `contracts`、`core`、`pg`（node-postgres）、迁移工具 | 复制 Git 正式文档正文 |
 | `packages/adapter-git-documents` | `DocumentSource` 实现：按项目登记仓库、白名单路径和固定 commit 读取原文/hash，报告不可达；引用登记与审核由协调 API/PG 承担 | `contracts`、受控 Git 子进程 | 自动采纳 PR、读取未授权目录、把 HTML 当第二份正式正文、擅自修改源仓库 |
 | `packages/adapter-local-blobs` | 首个本机切片的 `BlobStore`：受控目录、临时写入/hash核验、发布及孤儿对账；后续远程存储另做适配 | `contracts`、受限文件 I/O | 绕过权限暴露路径、假定文件与PG同事务 |
 | `apps/workbench` | 已有任务/过程文档/职责/运行/日程/协作与复核页面，按权限调用共同 API；更完整的导航和独立消费仍待验 | 浏览器安全的 `contracts` 出口、`ui`、React、Vite；路由与查询按 DEC-036 由 [issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 迁移 | 导入 core/平台 SDK、持有服务凭据、直接写库、嵌入或假定控制 Desktop 会话 |
@@ -147,7 +147,7 @@ flowchart TB
 
 `packages/testkit` 仅在出现跨适配器故障测试的重复夹具时新增，可提供可控时钟、故障注入和合同测试；它不属于生产依赖。现有 `scripts/docs/` 保持文档工具，不因 npm workspaces 自动成为业务包。
 
-对象存储接入时，可新增实现同一 `BlobStore` 的适配包（拟名 `adapter-object-storage`），由协调应用装配；SDK、上传方式、物理 key 与访问 URL 只留该包，不渗入 `core`、前端或业务 ID。当前不创建空包。部署时机、源文件归属及迁移条件见[存储设计](storage.md#evoloop-何时接入对象存储)。
+对象存储接入时，可新增实现同一 `BlobStore` 的适配包（拟名 `adapter-object-storage`），由协调应用装配；SDK、上传方式、物理 key 与访问 URL 只留该包，不渗入 `core`、前端或业务 ID。当前不创建空包。部署时机、源文件归属及迁移条件见[存储设计](storage.md#已决定还没做)。
 
 ## 切片与验证
 

@@ -55,6 +55,6 @@
 
 ## 相关
 
-- 合同：[项目配置只读](../../architecture/contracts.md#项目配置只读仓库能力与成员)、[DocumentStore 与 RelationStore](../../architecture/contracts.md#2a-documentstore-与-relationstore)（`GitSourceRef`）
+- 合同：[项目配置只读](../../architecture/contracts.md#项目配置只读仓库能力与成员)、[DocumentStore 与 RelationStore](../../architecture/contracts.md#documentstore过程文档与修订)（`GitSourceRef`）
 - 本机配置：[本机运行与恢复](../../development/local-run.md#环境与启动)（`.local/integrations.json` 的 `repositories`）
 - 前端：[过程文档](documents.md)、[任务](tasks.md)

@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "一次命令的事务与幂等",
+    "subtitle": "同一 operation_id 只执行一次；外部副作用在提交之后、事务之外",
+    "locale": "zh-CN",
+    "output": "docs/assets/storage-transaction.html",
+    "column_fit": "spread",
+    "quality_profile": "showcase",
+    "legend": { "mode": "hidden" }
+  },
+  "participants": [
+    { "id": "caller", "type": "external", "label": "调用方", "sublabel": "CLI 或工作台" },
+    { "id": "core", "type": "backend", "label": "协调服务 core", "sublabel": "WorkflowService" },
+    { "id": "pg", "type": "database", "label": "PostgreSQL", "sublabel": "同一连接、同一事务" },
+    { "id": "ext", "type": "cloud", "label": "外部系统", "sublabel": "运行时或连接器" }
+  ],
+  "segments": [
+    { "from": 150, "to": 214, "label": "进入" },
+    { "from": 226, "to": 330, "label": "幂等键检查" },
+    { "from": 342, "to": 486, "label": "同库事务" },
+    { "from": 498, "to": 640, "label": "提交后、事务外" }
+  ],
+  "messages": [
+    { "id": "m1", "from": "caller", "to": "core", "y": 168, "label": "命令＋operation_id＋预期版本", "variant": "emphasis" },
+    { "id": "m2", "from": "core", "to": "pg", "y": 200, "label": "BEGIN，按项目取事务级咨询锁", "variant": "default" },
+    { "id": "m3", "from": "core", "to": "pg", "y": 244, "label": "查 operation_journal(project_id, operation_id)", "variant": "default" },
+    { "id": "m4", "from": "pg", "to": "core", "y": 278, "label": "已有记录：比对命令 hash 和 actor", "variant": "return" },
+    { "id": "m5", "from": "core", "to": "caller", "y": 316, "label": "一致则重放原结果；不一致 OPERATION_REUSED", "variant": "return" },
+    { "id": "m6", "from": "core", "to": "pg", "y": 360, "label": "SAVEPOINT 内校验规则并条件更新对象", "variant": "emphasis" },
+    { "id": "m7", "from": "pg", "to": "core", "y": 394, "label": "领域拒绝或 22/23 约束拒绝：回滚到 savepoint", "variant": "return" },
+    { "id": "m8", "from": "core", "to": "pg", "y": 432, "label": "写 operation_journal 结果＋outbox_event", "variant": "emphasis" },
+    { "id": "m9", "from": "core", "to": "pg", "y": 470, "label": "COMMIT", "variant": "default" },
+    { "id": "m10", "from": "core", "to": "caller", "y": 514, "label": "已提交或已拒绝；COMMIT 回执丢失按 ID 回读", "variant": "return" },
+    { "id": "m11", "from": "core", "to": "ext", "y": 552, "label": "按已提交的意图发请求", "variant": "dashed" },
+    { "id": "m12", "from": "ext", "to": "core", "y": 588, "label": "回执、拒绝或超时", "variant": "return" },
+    { "id": "m13", "from": "core", "to": "pg", "y": 624, "label": "新事务记回执或 unknown，再回读对账", "variant": "default" }
+  ],
+  "activations": [
+    { "participant": "core", "from": 162, "to": 632, "type": "backend" },
+    { "participant": "pg", "from": 194, "to": 478, "type": "database" },
+    { "participant": "ext", "from": 546, "to": 594, "type": "cloud" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "幂等键", "items": ["operation_journal 主键是 (project_id, operation_id)，写入后不可改。", "同 ID 不同命令拒绝，不把旧结果当新命令的成功。"] },
+    { "dot": "amber", "title": "拒绝也留记录", "items": ["savepoint 回滚业务写入，只提交 rejected 结果，不留对象变更和 outbox。", "额度暂停 PROVIDER_HELD 不记账，同一 ID 解除后重新判断。"] },
+    { "dot": "emerald", "title": "跨系统不是一个事务", "items": ["PG 能原子提交对象、记录和 outbox，不能保证外部恰好一次。", "外部结果不明时保持 unknown，按 operation 与外部记录对账，不盲重发。"] }
+  ]
+}

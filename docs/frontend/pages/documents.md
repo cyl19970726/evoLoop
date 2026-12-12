@@ -120,5 +120,5 @@ HTML 报告的其他宽度：[390](../../assets/frontend-pages/document-html-390
 ## 相关
 
 - 产品：[Document 的用途、格式和状态](../../product/tasks-and-documents.md#document-的用途格式和状态)、[链接和改版](../../product/tasks-and-documents.md#链接和改版)
-- 合同：[DocumentStore 与 RelationStore](../../architecture/contracts.md#2a-documentstore-与-relationstore)、[项目数据](../../architecture/project-data.md)、[存储设计](../../architecture/storage.md)
+- 合同：[DocumentStore 与 RelationStore](../../architecture/contracts.md#documentstore过程文档与修订)、[项目数据](../../architecture/project-data.md)、[存储设计](../../architecture/storage.md)
 - 前端：[布局](../layout.md)、[设计原则](../principles.md)、[实景旅程：读固定成果并回到工作](../journeys/current-work.md#4-读固定成果并回到工作)

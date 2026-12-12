@@ -59,5 +59,5 @@
 
 - 布局：[侧栏的入口](../layout.md#侧栏的入口)（账号菜单）
 - 架构：[会话与权限边界](../architecture.md#4-会话与权限边界)
-- 合同：[通用身份与结果](../../architecture/contracts.md#1-通用身份与结果)
+- 合同：[通用身份与结果](../../architecture/contracts.md#身份与对象权限)
 - 前端：[登录与项目列表](entry.md)

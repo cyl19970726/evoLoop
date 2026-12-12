@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "验收接力与临时 Session 退役",
+    "subtitle": "Leader 核业务责任，服务核运行状态；每一步都留记录",
+    "locale": "zh-CN",
+    "output": "docs/assets/contracts-acceptance-relay.html",
+    "column_fit": "spread",
+    "quality_profile": "showcase",
+    "legend": { "mode": "hidden" }
+  },
+  "participants": [
+    { "id": "author", "type": "backend", "label": "临时作者 Session", "sublabel": "完成并交付" },
+    { "id": "leader", "type": "backend", "label": "Leader", "sublabel": "安排、关闭、退役" },
+    { "id": "svc", "type": "database", "label": "协调服务", "sublabel": "PostgreSQL 里的事实" },
+    { "id": "reviewer", "type": "backend", "label": "验收 Session", "sublabel": "声明的独立验收者" }
+  ],
+  "segments": [
+    { "from": 150, "to": 226, "label": "交付与安排" },
+    { "from": 246, "to": 350, "label": "验收" },
+    { "from": 370, "to": 530, "label": "关闭与退役" }
+  ],
+  "messages": [
+    { "id": "m1", "from": "author", "to": "svc", "y": 166, "label": "登记交付 Delivery", "variant": "default" },
+    { "id": "m2", "from": "leader", "to": "svc", "y": 206, "label": "安排接力：固定修订、交付、阶段、收件人", "variant": "emphasis" },
+    { "id": "m3", "from": "svc", "to": "reviewer", "y": 266, "label": "开始前再核修订与交付，送验收消息", "variant": "security" },
+    { "id": "m4", "from": "reviewer", "to": "svc", "y": 302, "label": "记观察并关联到接力（used、notUsed、failed）", "variant": "emphasis" },
+    { "id": "m5", "from": "svc", "to": "leader", "y": 334, "label": "通知 observation_used 或 observation_failed", "variant": "return" },
+    { "id": "m6", "from": "leader", "to": "svc", "y": 390, "label": "task.close：每条有效接力都有关联的 used", "variant": "security" },
+    { "id": "m7", "from": "leader", "to": "svc", "y": 430, "label": "退役决定：理由、交接证据、所见版本", "variant": "emphasis" },
+    { "id": "m8", "from": "svc", "to": "leader", "y": 470, "label": "仍有未释放分派或未结束安排：拒绝关闭", "variant": "return" },
+    { "id": "m9", "from": "svc", "to": "author", "y": 510, "label": "都已释放：Session 进入 closing", "variant": "default" }
+  ],
+  "activations": [
+    { "participant": "svc", "from": 166, "to": 510, "type": "database" },
+    { "participant": "reviewer", "from": 266, "to": 302, "type": "backend" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "linked 不是已回复", "items": ["linked 只说明验收消息已保存并绑定。", "回复是另一条观察关联，不改接力状态。"] },
+    { "dot": "amber", "title": "关闭 Task 不结束接力", "items": ["已关闭 Task 的接力停在 linked。", "“待验收”按工作索引计，不按接力计。"] },
+    { "dot": "rose", "title": "两边各核一半", "items": ["Leader 核业务责任，写退役决定。", "数据库核分派和验收安排，未释放就拒绝。"] }
+  ]
+}
