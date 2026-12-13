@@ -1,0 +1,149 @@
+import {test} from "node:test";
+import {writeFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {loadIntegrations} from "../src/configuration.ts";
+import assert from "node:assert/strict";
+import {createHash,randomUUID} from "node:crypto";
+import {ConnectorIngressPump,type ConnectorIngressPumpDeps,type DeliveryDecision} from "../src/message-connectors/pump.ts";
+import {observedPolicy} from "../src/message-connectors/observed-config.ts";
+import type {ConnectorRouteRecord,ConnectorTrustedAdmission} from "@evoloop/contracts/message-connectors";
+
+const cid="a".repeat(32),token="b".repeat(48),applicationId="synthetic";
+const route:ConnectorRouteRecord={projectId:randomUUID(),bindingId:randomUUID(),version:3,state:"active",
+  source:{provider:"wechat",connectionId:"synthetic",conversationId:cid},conversationKind:"group",conversationLabel:"test",
+  targetThreadId:"thread",targetSessionId:randomUUID(),sessionRef:"session",owner:"owner",epoch:3,
+  targetActorId:"member",senderActorId:"gateway",senderIds:["peer"],sendTargets:[cid],internalTargets:[],
+  mode:"standard",readScope:"project",policyHash:"a".repeat(64),createdAt:"",updatedAt:"",
+  capabilities:{sendText:true,sendMedia:false,history:true,search:false,subscribe:true,receipt:"none"}};
+
+test("enrollment pins the exact application and route across reloads",()=>{
+  const item={protocol:"observed-v1" as const,projectId:route.projectId,bindingId:route.bindingId,applicationId,
+    enabled:true,connectionId:route.source.connectionId,conversationId:cid};
+  const config={gateway:{executable:"/synthetic",configPath:"/private"},enabled:true,pollIntervalMs:500,observedReplies:[item]};
+  assert.equal(observedPolicy(undefined,undefined,route),null);
+  assert.deepEqual(observedPolicy(config,config,route),{applicationId,enabled:true});
+  assert.equal(observedPolicy(config,{...config,observedReplies:[{...item,enabled:false}]},route)?.enabled,false);
+  assert.throws(()=>observedPolicy(config,undefined,route));
+  assert.throws(()=>observedPolicy(config,{...config,observedReplies:[{...item,applicationId:"other"}]},route));
+  assert.throws(()=>observedPolicy(config,config,{...route,bindingId:randomUUID()}));
+});
+
+test("private configuration defaults to legacy and rejects ambiguous enrollments",async()=>{
+  const file=join(tmpdir(),"observed-"+randomUUID()+".json");
+  const entry={protocol:"observed-v1",projectId:route.projectId,bindingId:route.bindingId,
+    connectionId:route.source.connectionId,conversationId:cid,applicationId,enabled:false};
+  const read=async(rows?:unknown[])=>{
+    await writeFile(file,JSON.stringify({messageConnectors:{enabled:true,observedReplies:rows,
+      gateway:{executable:"/synthetic",configPath:"/private"}}}),{mode:0o600});
+    return (await loadIntegrations(file,{allowedRoots:null})).messageConnectors;
+  };
+  try {
+    assert.equal((await read())?.observedReplies,undefined);
+    assert.deepEqual((await read([entry]))?.observedReplies,[entry]);
+    for(const rows of [[entry,entry],[{...entry,protocol:"unspecified"}],[{...entry,applicationId:"bad.id"}],
+      [entry,{...entry,bindingId:randomUUID()}],[{...entry,enabled:undefined}]])
+      await assert.rejects(read(rows),/Invalid integration configuration/);
+  }finally{await rm(file,{force:true});}
+});
+
+type Row=Record<string,unknown>;
+function fixture(fault=""){
+  const writes:string[]=[],errors:unknown[]=[], history:string[]=[];
+  let status="pending",turn:string|null=null;
+  let link:ConnectorTrustedAdmission|undefined,claim:Row|undefined,attempt:Row|undefined;
+  let decision:DeliveryDecision|null=null;
+  let enabled=true,authorized=true;
+  const call=async(method:string,p:Row)=>{
+    history.push(method);
+    const row={owner:route.owner,epoch:route.epoch,session_ref:route.sessionRef,delivery_id:8,cursor_start:2,cursor_end:2,
+      status,thread_id:turn==="recorded"||turn==="completed"?"thread":null,turn_id:turn==="recorded"||turn==="completed"?"turn":null,
+      turn_state:turn,request_id:status==="replied"?applicationId+"."+decision?.requestId:null};
+    const ok=(result:Row)=>({state:"ok",result});
+    const unknown={state:"unknown",reason:"timeout"};
+    if(method==="binding")return ok({conversation_id:cid,owner:"owner",epoch:3,control:"active",owner_session_ref:"session",
+      thread_id:"thread",observed_reply:authorized,reply_policy:"authorized",application_id:applicationId});
+    if(method==="inbox_status")return ok({conversation_id:cid,owner:"owner",epoch:3,deliveries:[row]});
+    if(method==="inbox_show")return ok({...row,conversation_id:cid,token,transport_token:token});
+    if(method==="events")return ok({conversation_id:cid,delivery_id:8,events:[{kind:"message_observed",cursor:2,
+      direction:"incoming",message:{sender:"peer",content:{Text:fault==="changed-text"&&turn==="recorded"?"different":"hello"}}}],
+      next_cursor:2,has_more:false});
+    if(method==="transport_status")return ok({conversation_id:cid,deliveries:turn==="reserved"||turn==="recorded"
+      ?[{...row,conversation_id:cid,transport_token:token}]:[]});
+    if(method==="reply_result"){
+      const r={conversation_id:cid,application_id:applicationId,creation_id:decision?.observed?.creationId,
+        request_id:applicationId+"."+decision?.requestId,attempt_number:1,status:"ui_observed",
+        text_sha256:createHash("sha256").update("合成回复").digest("hex")};
+      if(fault==="wrong-origin")r.creation_id="e".repeat(32);
+      if(fault==="waiting")return ok({...r,status:"managed_queued",attempt_number:0});
+      if(fault==="missing-result")return unknown;
+      return ok(r);
+    }
+    writes.push(method);
+    if(method==="inbox_claim"){status="claimed";return ok({...row,status,conversation_id:cid,token});}
+    if(method==="reserve_turn"){turn="reserved";return ok({delivery_id:8});}
+    if(method==="record_turn"){turn="recorded";return ok({delivery_id:8,turn_id:"turn"});}
+    if(method==="create_reply_once"){
+      assert.equal(decision?.state,"attempted");
+      assert.equal(p.request_id,"reply-"+cid+"-8");assert.equal(p.text,"合成回复");
+      if(fault==="off-after-create")enabled=false;
+      if(fault==="revoke")authorized=false;
+      return unknown;
+    }
+    if(method==="complete_observed_reply"){
+      assert.equal(decision?.state,"complete_attempted");
+      assert.equal(p.creation_id,decision?.observed?.creationId);
+      if(fault!=="missing-reply")status="replied";
+      return unknown;
+    }
+    if(method==="finish_turn"){
+      assert.equal(status,"replied");assert.equal(attempt?.finishStatus,"completed");
+      if(fault!=="missing-finish")turn="completed";
+      return unknown;
+    }
+    throw new Error("Unexpected operation");
+  };
+  const store={
+    pendingObservedClaims:async()=>claim&&decision?.state!=="completed"?[8]:[],
+    unresolved:async()=>decision&&decision.state!=="completed"?[decision]:[],
+    get:async()=>decision,claim:async()=>claim,
+    markClaimAttempted:async(_p:string,_b:string,_d:number,routeVersion:number,pin:Row)=>{
+      claim={routeVersion,pin,observed:false};return true;},
+    markClaimObserved:async(_p:string,_b:string,_d:number,_v:number,value:Row)=>{claim={...claim,...value,observed:true};return true;},
+    transport:async()=>attempt,
+    markReserve:async()=>{attempt={routeVersion:3,recordTurnId:null,finishStatus:null};return true;},
+    markRecord:async()=>{attempt!.recordTurnId="turn";return true;},
+    unhandled:async()=>[],
+    messages:async()=>link?[{eventCursor:2,messageId:link.messageId,messageState:"replied",processingState:"completed",
+      nativeTurnId:"turn",responseKind:"native",response:"合成回复"}]:[],
+    prepareObserved:async(input:DeliveryDecision)=>{decision={...input,state:"prepared"};return fault!=="lost-prepare";},
+    advanceObserved:async(input:DeliveryDecision,action:string)=>{
+      assert.equal(input.state,decision?.state);
+      if(fault==="cas-"+action)return false;
+      if(action==="finish")attempt!.finishStatus="completed";
+      else decision={...decision!,state:action as DeliveryDecision["state"]};
+      return true;
+    }
+  };
+  const deps={gateway:{call},projects:async()=>[route.projectId],routes:{list:async()=>({items:[route],nextCursor:null}),get:async()=>route},
+    decisions:store,links:{getBySource:async(_project:string,_source:unknown,expected?:string)=>
+      link&&(expected===undefined||link.content===expected)?{...link,routeOwner:"owner",routeEpoch:3,
+      routeSessionRef:"session",routePolicyHash:route.policyHash}:null,getUnhandledBySource:async()=>false,
+      admitTrusted:async(input:ConnectorTrustedAdmission)=>{link=input;return input;}},
+    canWrite:()=>true,enabled:async()=>true,qualifyReceiver:async()=>true,pollIntervalMs:500,onError:(e:unknown)=>errors.push(e),
+    observedReply:async()=>({applicationId,enabled})} as unknown as ConnectorIngressPumpDeps;
+  return {tick:()=>new ConnectorIngressPump(deps).tick(),writes,history,errors,state:()=>decision?.state};
+}
+const sequence=["inbox_claim","reserve_turn","record_turn","create_reply_once","complete_observed_reply","finish_turn"];
+for(const [fault,count] of Object.entries({"":6,"off-after-create":6,"lost-prepare":3,"cas-attempted":3,
+  "cas-observed":4,"cas-complete_attempted":4,"cas-finish":5,"cas-completed":6,"wrong-origin":4,
+  "changed-text":3,waiting:4,"missing-result":4,"missing-reply":5,"missing-finish":6,revoke:4})){
+  test("restarting at every observed reply checkpoint: "+(fault||"lost write responses"),async()=>{
+    const f=fixture(fault);
+    for(let tick=0;tick<12;tick++)await f.tick();
+    assert.deepEqual(f.writes,sequence.slice(0,count),String(f.errors[0]));
+    const complete=!fault||fault==="off-after-create";
+    assert.equal(f.state()==="completed",complete);
+    if(complete){assert.deepEqual(f.errors,[]);assert.ok(f.history.filter(x=>x==="reply_result").length>=4);}
+  });
+}

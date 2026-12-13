@@ -102,6 +102,8 @@ test("standard active route admits once, joins unknown Turn, and rejects stale s
   assert.equal(first.processingId,null);
   assert.deepEqual(await links.getByMessageId(projectId,intent.messageId),first);
   assert.deepEqual(await links.getBySource(projectId,intent.source),first);
+  assert.deepEqual(await links.getBySource(projectId,intent.source,intent.content),first);
+  assert.equal(await links.getBySource(projectId,intent.source,"changed"),null);
   assert.equal(await links.getBySource(randomUUID(),intent.source),null);
   await assert.rejects(pool.query(`INSERT INTO connector_message_link(project_id,binding_id,route_version,
     route_owner,route_epoch,route_session_ref,route_policy_hash,provider,connection_id,conversation_id,

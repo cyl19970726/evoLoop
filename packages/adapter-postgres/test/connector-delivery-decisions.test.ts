@@ -113,3 +113,50 @@ test('a matching skip cannot complete a batch with a saved update, while defer c
   }
   assert.deepEqual((await store.unresolved(projectId,bindingId)).map(row=>row.deliveryId),[8]);
 });
+
+test('observed claims and original replies survive restart and elect a single writer per checkpoint',async()=>{
+  const route=await pool.query(`UPDATE connector_route SET state='active',version=version+1
+    WHERE project_id=$1 AND binding_id=$2 RETURNING version`,[projectId,bindingId]);
+  const version=route.rows[0].version;
+  const stores=[new PgConnectorDeliveryDecisions(pool),new PgConnectorDeliveryDecisions(pool)] as const;
+  const [store]=stores;
+  const pin={applicationId:'synthetic',connectionId:'test',conversationId:'a'.repeat(32),threadId:'thread',policyHash:'a'.repeat(64)};
+  const args=[projectId,bindingId,13] as const;
+  const one=async(fn:(s:PgConnectorDeliveryDecisions)=>Promise<boolean>)=>
+    assert.deepEqual((await Promise.all(stores.map(fn))).sort(),[false,true]);
+  assert.equal(await store.markClaimAttempted(projectId,bindingId,7,version,pin),false,'prior legacy delivery');
+  assert.equal(await store.markClaimAttempted(...args,version,{...pin,policyHash:'b'.repeat(64)}),false);
+  await one(s=>s.markClaimAttempted(...args,version,pin));
+  assert.deepEqual(await store.pendingObservedClaims(projectId,bindingId),[13]);
+  await one(s=>s.markClaimObserved(...args,version,{owner:'owner',epoch:1,cursorStart:31,cursorEnd:31,tokenHash:'b'.repeat(64)}));
+  assert.equal((await store.claim(...args))?.pin?.applicationId,pin.applicationId);
+  assert.equal((await store.claim(...args))?.tokenHash,'b'.repeat(64));
+  assert.equal(await store.markReserve(...args,version),true);
+  assert.equal(await store.markRecord(...args,version,'turn'),true);
+  const observed={applicationId:pin.applicationId,creationId:'e'.repeat(32),turnId:'turn',threadId:pin.threadId,
+    policyHash:pin.policyHash,claimTokenHash:'b'.repeat(64),transportTokenHash:'c'.repeat(64),sourcesHash:'d'.repeat(64)};
+  const input={projectId,bindingId,deliveryId:13,routeVersion:version,routeOwner:'owner',routeEpoch:1,
+    routeSessionRef:'session',conversationId:pin.conversationId,cursorStart:31,cursorEnd:31,decision:'reply' as const,
+    content:'original',requestId:`reply-${pin.conversationId}-13`,observed};
+  for(const patch of [{applicationId:'other'},{turnId:'different'},{claimTokenHash:'e'.repeat(64)}])
+    assert.equal(await store.prepareObserved({...input,observed:{...observed,...patch}}),false);
+  await one(s=>s.prepareObserved(input));
+  assert.equal(await store.prepareObserved(input),false);
+  await assert.rejects(pool.query(`UPDATE connector_delivery_decision SET content='changed'
+    WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3`,args.slice()),/identity or transition/);
+  await assert.rejects(pool.query(`UPDATE connector_claim_attempt SET observed_pin=NULL,claim_token_hash=NULL
+    WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3`,args.slice()),/claim identity/);
+  const original=(await store.get(...args))!;
+  assert.equal(await store.markAttempted(original),false);
+  assert.equal(await store.markFinish(...args,version,'completed'),false);
+  assert.equal(await store.advanceObserved({...original,content:'different'},'attempted'),false);
+  for(const action of ['attempted','observed','complete_attempted','finish','completed'] as const){
+    const saved=(await store.get(...args))!;
+    assert.equal(saved.observed?.creationId,observed.creationId);
+    if(action==='finish')assert.equal(await store.advanceObserved(saved,'completed'),false);
+    await one(s=>s.advanceObserved(saved,action));
+    assert.equal(await store.advanceObserved(saved,action),false);
+  }
+  assert.equal((await store.get(...args))?.state,'completed');
+  assert.deepEqual(await store.pendingObservedClaims(projectId,bindingId),[]);
+});

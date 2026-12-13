@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Synthetic one-shot gateway-client command. It never contacts wx-cli.
+import {createHash} from "node:crypto";
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const params = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -24,6 +25,27 @@ else if (mode === "empty_claim" && method === "inbox_claim") {
 } else {
   const result = { application_id: "fixture_app", conversation_id: params.conversation_id, ...(params.delivery_id ? { delivery_id: params.delivery_id } : {}),
     ...(params.request_id ? { request_id: `fixture_app.${mode === "wrong_id" ? "other" : params.request_id}` } : {}), status: "pending" };
+  if (["create_reply_once","reply_result","complete_observed_reply"].includes(method)) {
+    const done=method==="complete_observed_reply";
+    const request_id=`fixture_app.${params.request_id}`;
+    Object.keys(result).forEach(key=>delete result[key]);
+    if(done)Object.assign(result,{delivery_id:params.delivery_id,decision:"reply",status:"replied",request_id});
+    else Object.assign(result,{application_id:"fixture_app",conversation_id:params.conversation_id,request_id,
+      creation_id:params.creation_id,status:method==="create_reply_once"?"managed_queued":"ui_observed",
+      attempt_number:method==="create_reply_once"?0:1,
+      text_sha256:createHash("sha256").update(params.text??"original").digest("hex")});
+    if(mode==="wrong_id")result.request_id="other."+params.request_id;
+    if(mode==="wrong_attempt")result.attempt_number=2;
+    if(mode==="wrong_creation")result.creation_id="f".repeat(32);
+    if(mode==="wrong_digest")result.text_sha256="b".repeat(64);
+    if(mode==="wrong_decision")result.decision="skip";
+    if(mode==="unexpected")result.extra="unexpected";
+    if(mode==="duplicate"){
+      const wire=JSON.stringify({protocol_version:1,id:"synthetic",ok:true,result});
+      process.stdout.write(wire.replace('"request_id":','"request_\\u0069d":"other","request_id":'));
+      process.exit(0);
+    }
+  }
   if (method === "binding") {
     Object.keys(result).forEach(key => delete result[key]);
     Object.assign(result, { conversation_id: params.conversation_id, owner: "fixture-owner", epoch: 1,
