@@ -183,6 +183,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   sessionLines?: SessionLineTransaction;
   scheduleDispatch?: import("./schedule-dispatch.js").ScheduleDispatchTransaction;
   decisionRequests?: DecisionRequestTransaction;
+  messageGroups?: import("./message-groups.js").MessageGroupTransaction;
   setMemberName?(memberId: string, name: string | null, expectedVersion: number, actorId: string, reason: string, at: string): Promise<void>;
   insertDiscussion(value: DiscussionRecord, event: DiscussionEvent): Promise<void>;
   updateDiscussion(value: DiscussionRecord, expectedVersion: number, event: DiscussionEvent): Promise<void>;

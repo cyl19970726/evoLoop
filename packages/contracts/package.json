@@ -44,6 +44,7 @@
     "./session-line": "./dist/session-line.js",
     "./schedule-dispatch": "./dist/schedule-dispatch.js",
     "./decision-requests": "./dist/decision-requests.js",
+    "./message-groups": "./dist/message-groups.js",
     "./session-identity": "./dist/session-identity.js",
     "./session-messages": "./dist/session-messages.js",
     "./direct-input": "./dist/direct-input.js",

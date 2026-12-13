@@ -8,7 +8,7 @@ import { parseRoute, type Section } from "./routes";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const agentKey = /^(owned|external):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The plain pages a link may come back to: the project's sections, without an object of their own. */
-const pages = new Set<Section>(["overview", "work", "inbox", "documents", "knowledge", "journey", "discussions", "reviews", "collaboration",
+const pages = new Set<Section>(["overview", "work", "groups", "inbox", "documents", "knowledge", "journey", "discussions", "reviews", "collaboration",
   "runtime", "schedules", "roles", "repository", "operations", "evaluations", "settings", "connectors"]);
 /** The parameters that carry the way back; a page that rewrites its own address keeps them. */
 export const returnKeys = ["return", "actor", "returnTitle"] as const;
@@ -55,7 +55,7 @@ export function returnPlaceOf(target: string | null | undefined, projectId: stri
 }
 
 const pageNames: Partial<Record<Section, string>> = {
-  overview: "今天", work: "任务列表", inbox: "今天", documents: "文档列表", knowledge: "知识空间", journey: "目标与里程碑",
+  overview: "今天", work: "任务列表", groups: "群名册", inbox: "今天", documents: "文档列表", knowledge: "知识空间", journey: "目标与里程碑",
   discussions: "分工讨论", reviews: "组织复盘", collaboration: "协作回执", runtime: "运行与接入", arrangement: "统筹安排", sessions: "智能体目录", schedules: "日程", roles: "职责",
   repository: "仓库规范", operations: "结果未知的操作", evaluations: "评价与后果", settings: "项目设置", connectors: "微信连接",
 };

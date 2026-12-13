@@ -58,6 +58,7 @@ const ArrangementOperations = named(() => import("../features/team/ArrangementOp
 // The execution queue (features/workflow) shown in an agent's right column; passed in so the two features do not import each other.
 const ResidentQueuePanel = named(() => import("../features/workflow"), "ResidentQueuePanel");
 const ConnectorPage = named(() => import("../features/connectors/ConnectorPage"), "ConnectorPage");
+const GroupRosterPage = named(() => import("../features/groups/GroupRosterPage"), "GroupRosterPage");
 const ResolveAddress = named(() => import("../features/jump/ResolveAddress"), "ResolveAddress");
 const GoPage = named(() => import("../features/jump/ResolveAddress"), "GoPage");
 const NotFoundPage = named(() => import("./NotFoundPage"), "NotFoundPage");
@@ -419,6 +420,7 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
       : arrangementPage();
     if (r.section === "arrangement") return arrangementPage();
     if (r.section === "team") return <TeamPage context={context} refresh={refresh} />;
+    if (r.section === "groups") return <GroupRosterPage context={context} />;
     if (r.section === "schedules") return <SchedulingPanel context={context} refresh={refresh} />;
     if (r.section === "overview") return <ProjectSummary context={context} receipts={operations.map(item => item.receipt)} refresh={refresh} active={active}
       flowGlance={<Suspense fallback={null}><FlowGlance token={token} projectId={projectId} active={active} /></Suspense>} />;
