@@ -74,7 +74,8 @@ export interface ConnectorIngressPumpDeps {
     markCompleteUnknown(input:DeliveryDecision):Promise<void>;
     markCompleted(input:DeliveryDecision,terminal:{owner:string;epoch:number;sessionRef:string;
       conversationId:string;cursorStart:number;cursorEnd:number;
-      status:typeof deliveryStatus[DeliveryDecision['decision']];requestId:string|null}):Promise<boolean>};
+      status:typeof deliveryStatus[DeliveryDecision['decision']];requestId:string|null;
+      authorization:{route:ConnectorRouteRecord;turnStatus:string|null;turnId:string|null}}):Promise<boolean>};
   /** Both the coordinator lease and the explicit connector activation switch. */
   canWrite(): boolean;
   enabled(): Promise<boolean>;
@@ -359,18 +360,24 @@ export class ConnectorIngressPump {
       if (!saved.requestId || !matchesWechatRequest(row.request_id, saved.requestId, row.application_id))
         throw new Error("wx reply has no matching request");
       requestId = await this.observedRequest(saved);
-      if (!requestId) return true;
+      if (!requestId) throw new ConnectorIngressError("reply_unconfirmed","Original wx reply result could not be confirmed");
       if (requestId !== row.request_id) throw new Error("wx terminal reply belongs to another request");
     } else if (row.request_id != null || saved.requestId !== null) {
       throw new Error("wx non-reply decision has an unexpected request");
     }
-    if (!await this.continuing(route) || !await this.deps.qualifyReceiver(route) || !await this.live()) return true;
-    if (route.state==="paused"&&!await store.matchesClaimPolicy?.(route.projectId,route.bindingId,saved.deliveryId,route.version))
-      throw new ConnectorIngressError("completion_unconfirmed","Paused wx delivery has no matching frozen route policy");
+    if (row.turn_id!=null&&!key(row.turn_id))
+      throw new ConnectorIngressError("completion_unconfirmed","Original wx terminal Turn identity is invalid");
+    if (!await this.deps.qualifyReceiver(route))
+      throw new ConnectorIngressError("binding_unavailable","Cannot verify the receiver of the original wx terminal delivery");
+    const current=await this.deps.routes.get(route.projectId,route.bindingId);
+    if (!current||!this.sameDeliveryPolicy(route,current)||!await this.live())
+      throw new ConnectorIngressError("binding_unavailable","Cannot verify the route of the original wx terminal delivery");
     const written = await store.markCompleted(saved, {owner:saved.routeOwner, epoch:saved.routeEpoch,
       sessionRef:saved.routeSessionRef, conversationId:saved.conversationId, cursorStart:saved.cursorStart,
-      cursorEnd:saved.cursorEnd, status:expected, requestId});
-    if (!written) throw new Error("wx original decision completion was not persisted");
+      cursorEnd:saved.cursorEnd, status:expected, requestId, authorization:{route:current,
+        turnStatus:typeof row.turn_state==="string"?row.turn_state:null,turnId:key(row.turn_id)?row.turn_id:null}});
+    if (!written)
+      throw new ConnectorIngressError("completion_unconfirmed","Original wx terminal result or route evidence was not persisted");
     context.unresolvedDecision=false;
     this.deliveries.delete(route.bindingId);
     this.recovery.delete(route.bindingId);

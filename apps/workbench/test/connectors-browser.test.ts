@@ -161,6 +161,17 @@ test("微信连接 shows the unsettled batch at both widths and clears it after 
       assert.equal(await page.evaluate(noOverflow), true);
       if (shots) await page.screenshot({ path: `${shots}/connectors-receiver-unavailable-${width}.png`, fullPage: true });
     }
+    reason = "reply_unconfirmed";
+    await page.getByRole("button", { name: "重新读取", exact: true }).click();
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await card.getByText("未确认原回复或它的处理结果", { exact: true }).waitFor();
+      assert.match(await card.innerText(), /前端改版群\s*暂停/);
+      assert.match(await card.innerText(), /投递卡住\s*投递 12\s*未确认原回复或它的处理结果/);
+      assert.equal(await card.getByText("微信网关未确认会话绑定", { exact: true }).count(), 0);
+      assert.equal(await page.evaluate(noOverflow), true);
+      if (shots) await page.screenshot({ path: `${shots}/connectors-reply-unconfirmed-${width}.png`, fullPage: true });
+    }
     settled = true;
     await page.getByRole("button", { name: "重新读取", exact: true }).click();
     await card.getByText("投递卡住", { exact: true }).waitFor({ state: "hidden" });

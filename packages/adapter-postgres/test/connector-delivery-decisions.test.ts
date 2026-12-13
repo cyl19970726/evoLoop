@@ -7,6 +7,7 @@ import {after,before,test} from 'node:test';
 import pg from 'pg';
 import {runner} from 'node-pg-migrate';
 import {migrate,PgConnectorRoutes,PgConnectorDeliveryDecisions} from '../src/index.ts';
+import {ConnectorIngressPump,type ConnectorIngressPumpDeps} from '../../../apps/coordinator/src/message-connectors/pump.ts';
 
 const url=process.env.TEST_DATABASE_URL;
 if(!url||!/^evoloop(?:_[a-z0-9]+)*_test$/.test(decodeURIComponent(new URL(url).pathname.slice(1))))
@@ -299,4 +300,80 @@ test('140 upgrades to 141 without reopening old unknown or observed claims',asyn
   assert.equal(await store.markClaimAttempted(projectId,bindingId,31,route.version),false);
   assert.equal(await store.markClaimNotAcquired(projectId,bindingId,32,route.version),false);
   assert.deepEqual(await migrateTo(141),[]);
+});
+
+test('a paused defer from 140 records its host terminal only with matching archived route receipts',async t=>{
+  for(const evidence of ['matching','missing pause receipt','changed policy','different terminal Turn'] as const){
+    await t.test(evidence,async t=>{
+      const legacy=`el_paused_${randomUUID().replaceAll('-','').slice(0,12)}`;
+      const historical=new pg.Pool({connectionString:url,options:`-c search_path=${legacy}`});
+      t.after(async()=>{
+        await historical.end();
+        await pool.query(`DROP SCHEMA IF EXISTS "${legacy}" CASCADE`);
+      });
+      const dir=fileURLToPath(new URL('../migrations/',import.meta.url));
+      const migrateTo=(count:number)=>runner({databaseUrl:url!,dir,schema:legacy,migrationsTable:'pgmigrations',
+        createSchema:true,createMigrationsSchema:true,direction:'up',singleTransaction:true,timestamp:true,count,log:()=>{}});
+      await migrateTo(140);
+      for(const table of ['project','runtime_session'])
+        await historical.query(`INSERT INTO ${table} SELECT * FROM "${schema}".${table} WHERE project_id=$1`,[projectId]);
+      const routes=new PgConnectorRoutes(historical),store=new PgConnectorDeliveryDecisions(historical);
+      const {version:_version,createdAt:_created,updatedAt:_updated,...base}=(await new PgConnectorRoutes(pool).get(projectId,bindingId))!;
+      const oldBinding=randomUUID(),deliveryId=601,conversationId=base.source.conversationId;
+      const args=[projectId,oldBinding,deliveryId] as const;
+      const disabled=await routes.create({...base,bindingId:oldBinding,state:'disabled'},randomUUID(),'lead');
+      const active=await routes.update({...disabled,state:'active',version:2},1,randomUUID(),'lead');
+      await historical.query(`INSERT INTO connector_claim_attempt
+        (project_id,binding_id,delivery_id,route_version,observed_at,owner,epoch,cursor_start,cursor_end)
+        VALUES($1,$2,$3,2,now(),$4,$5,10,10)`,[...args,active.owner,active.epoch]);
+      assert.equal(await store.markReserve(...args,2),true);
+      assert.equal(await store.markFinish(...args,2,'failed'),true);
+      const frozen=await store.prepare({projectId,bindingId:oldBinding,deliveryId,routeVersion:2,
+        routeOwner:active.owner,routeEpoch:active.epoch,routeSessionRef:active.sessionRef,conversationId,cursorStart:10,cursorEnd:10,
+        decision:'defer',requestId:null,content:null});
+      // Migration 140's writer advanced this checkpoint without a stored claim token or policy snapshot.
+      await historical.query(`UPDATE connector_delivery_decision SET state='complete_attempted'
+        WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3`,args);
+      if(evidence==='missing pause receipt')await historical.query(`UPDATE connector_route SET state='paused',version=3
+        WHERE project_id=$1 AND binding_id=$2`,[projectId,oldBinding]);
+      else await routes.update({...active,state:'paused',version:3,
+        policyHash:evidence==='changed policy'?'d'.repeat(64):active.policyHash},2,randomUUID(),'lead');
+      assert.equal((await migrateTo(141)).at(-1)?.name,'141_connector_claim_retry');
+      assert.deepEqual(await migrateTo(141),[]);
+      assert.equal(await store.matchesClaimPolicy(...args,3),false,'the upgraded claim has no frozen policy snapshot');
+      const binding={conversation_id:conversationId,control:'active',owner:active.owner,epoch:active.epoch,
+        owner_session_ref:active.sessionRef,thread_id:active.targetThreadId};
+      const terminal={delivery_id:deliveryId,owner:active.owner,epoch:active.epoch,session_ref:active.sessionRef,
+        conversation_id:conversationId,cursor_start:10,cursor_end:10,request_id:null,status:'deferred',
+        turn_state:'failed',turn_id:evidence==='different terminal Turn'?'different-turn':null};
+      const calls:string[]=[];
+      let terminalWrites=0;
+      const recordTerminal=store.markCompleted.bind(store);
+      const decisions=Object.assign(store,{markCompleted:async(...params:Parameters<typeof recordTerminal>)=>{
+        const recorded=await recordTerminal(...params);
+        if(recorded)terminalWrites++;
+        return recorded;
+      }});
+      const pump=new ConnectorIngressPump({routes,decisions,
+        links:{} as ConnectorIngressPumpDeps['links'],projects:async()=>[projectId],qualifyReceiver:async()=>true,
+        canWrite:()=>true,enabled:async()=>true,pollIntervalMs:1000,onError:()=>{},
+        gateway:{call:async(method:string)=>{
+          calls.push(method);
+          if(method==='binding')return {state:'ok',result:binding};
+          if(method==='inbox_status')return {state:'ok',result:{conversation_id:conversationId,owner:active.owner,epoch:active.epoch,
+            deliveries:[terminal,{...terminal,delivery_id:602,status:'pending',cursor_start:11,cursor_end:11}]}};
+          throw new Error(`unexpected gateway call ${method}`);
+        }} as unknown as ConnectorIngressPumpDeps['gateway']});
+      await pump.tick();
+      await pump.tick();
+      assert.equal((await store.get(...args))?.state,evidence==='matching'?'completed':'complete_attempted');
+      assert.equal(terminalWrites,evidence==='matching'?1:0);
+      assert.deepEqual(pump.blockage(projectId,oldBinding,3),evidence==='matching'?undefined:
+        {deliveryId,reason:'completion_unconfirmed'});
+      assert.equal((await routes.get(projectId,oldBinding))?.state,'paused');
+      assert.equal(await store.claim(projectId,oldBinding,602),null);
+      assert.equal(await store.markCompleteAttempted(frozen),false,'legacy evidence never permits a host completion');
+      assert.ok(calls.every(method=>method==='binding'||method==='inbox_status'));
+    });
+  }
 });

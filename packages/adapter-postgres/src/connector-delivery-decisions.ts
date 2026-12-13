@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import { claimObservedRoute, pendingClaims, prepareObserved, advanceObserved,
   type ReplyPin, type ReplyOrigin, type ReplyAction } from './connector-observed-replies.js';
 import { DomainError } from '@evoloop/contracts/ports';
+import type { ConnectorRouteRecord } from '@evoloop/contracts/message-connectors';
 import { claimRoutePolicy, noPriorSource, retryClaimUpdate } from './connector-claim-policy.js';
 
 export type DeliveryMessage = {
@@ -22,7 +23,8 @@ export type ClaimAttempt={pin?:ReplyPin;tokenHash?:string;routeVersion:number;ob
   cursorStart:number|null;cursorEnd:number|null;retryAllowed:boolean};
 export type TerminalDeliveryObservation={owner:string;epoch:number;sessionRef:string;
   conversationId:string;cursorStart:number;cursorEnd:number;
-  status:'replied'|'skipped'|'deferred'|'draft';requestId:string|null};
+  status:'replied'|'skipped'|'deferred'|'draft';requestId:string|null;
+  authorization?:{route:ConnectorRouteRecord;turnStatus:string|null;turnId:string|null}};
 export type UnhandledDeliveryEvent={eventCursor:number;eventKind:string;direction:string;
   reason:'unsupported_content'|'empty_text'|'text_too_large'|'sender_not_allowed';contentLength:number;
   routeVersion:number;createdAt:string};
@@ -36,6 +38,28 @@ const of=(row:Record<string,unknown>):DeliveryDecision=>({
   state:row.state as DeliveryDecision['state'],
   ...(row.observed_reply ? {observed:row.observed_reply as ReplyOrigin}:{}),
 });
+
+// A pre-141 ordinary claim has no policy or token snapshot. Archived versions can authorize
+// recording a host's existing defer receipt. They are never used to authorize a host write.
+const legacyPausedDeferEvidence=`c.claim_route_policy IS NULL AND c.observed_pin IS NULL
+  AND c.claim_token_hash IS NULL AND c.standard_claim_token_hash IS NULL AND c.retry_route_version IS NULL
+  AND d.decision='defer' AND $14='deferred'
+  AND EXISTS (
+    SELECT 1 FROM connector_transport_attempt t
+    WHERE t.project_id=d.project_id AND t.binding_id=d.binding_id AND t.delivery_id=d.delivery_id
+      AND t.route_version=$11 AND t.finish_status=$20 AND t.record_turn_id IS NOT DISTINCT FROM $21)
+  AND (
+    SELECT count(*)=2 AND count(DISTINCT o.result->'version')=2 AND bool_and(
+      o.kind='update' AND (o.result-ARRAY['state','version','conversationLabel','createdAt','updatedAt'])=$19::jsonb
+      AND o.result->>'state'=CASE WHEN o.result->'version'=to_jsonb($11::integer) THEN 'active' ELSE 'paused' END)
+    FROM connector_route_operation o
+    WHERE o.project_id=d.project_id AND o.binding_id=d.binding_id
+      AND o.result->'version' IN (to_jsonb($11::integer),to_jsonb($17::integer)))`;
+
+function routeReceiptPolicy(route:ConnectorRouteRecord):string{
+  const {state:_state,version:_version,conversationLabel:_label,createdAt:_created,updatedAt:_updated,...policy}=route;
+  return JSON.stringify(policy);
+}
 
 /** Durable original intent, separate from the immutable event to message links. */
 export class PgConnectorDeliveryDecisions {
@@ -273,6 +297,9 @@ export class PgConnectorDeliveryDecisions {
     if(input.routeOwner!==terminal.owner || input.routeEpoch!==terminal.epoch ||
       input.routeSessionRef!==terminal.sessionRef || input.conversationId!==terminal.conversationId ||
       input.cursorStart!==terminal.cursorStart || input.cursorEnd!==terminal.cursorEnd) return false;
+    const authority=terminal.authorization;
+    const route=authority?.route;
+    if(route&&(route.projectId!==input.projectId||route.bindingId!==input.bindingId))return false;
     const result=await this.db.query(`UPDATE connector_delivery_decision d SET state='completed',updated_at=now()
       WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND observed_reply IS NULL
         AND state IN ('complete_attempted','complete_unknown') AND state=$4
@@ -290,10 +317,23 @@ export class PgConnectorDeliveryDecisions {
             AND u.binding_id=d.binding_id AND u.delivery_id=d.delivery_id
             AND (u.event_kind<>'message_updated' OR NOT EXISTS (
               SELECT 1 FROM connector_message_link l WHERE l.project_id=d.project_id
-                AND l.binding_id=d.binding_id AND l.delivery_id=d.delivery_id))))`,
+                AND l.binding_id=d.binding_id AND l.delivery_id=d.delivery_id))))
+        AND ($17::integer IS NULL OR EXISTS (
+          SELECT 1 FROM connector_route r
+          WHERE r.project_id=d.project_id AND r.binding_id=d.binding_id AND r.version=$17 AND r.state=$18
+            AND (r.state<>'paused' OR EXISTS (
+              SELECT 1 FROM connector_claim_attempt c
+              WHERE c.project_id=d.project_id AND c.binding_id=d.binding_id AND c.delivery_id=d.delivery_id
+                AND c.observed_at IS NOT NULL AND NOT c.retry_allowed
+                AND COALESCE(c.retry_route_version,c.route_version)=$11 AND c.owner=$5 AND c.epoch=$6
+                AND c.cursor_start=$9 AND c.cursor_end=$10
+                AND (c.claim_route_policy=${claimRoutePolicy} OR (${legacyPausedDeferEvidence}))
+              FOR SHARE OF c))
+          FOR SHARE OF r))`,
       [input.projectId,input.bindingId,input.deliveryId,input.state,terminal.owner,terminal.epoch,
         terminal.sessionRef,terminal.conversationId,terminal.cursorStart,terminal.cursorEnd,
-        input.routeVersion,input.decision,input.requestId,terminal.status,terminal.requestId,input.content]);
+        input.routeVersion,input.decision,input.requestId,terminal.status,terminal.requestId,input.content,
+        route?.version??null,route?.state??null,route?routeReceiptPolicy(route):null,authority?.turnStatus??null,authority?.turnId??null]);
     return result.rowCount===1;
   }
 }

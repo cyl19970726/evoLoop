@@ -170,6 +170,7 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
   let terminalRows:Record<string,unknown>[]|null=null;
   let completeUnknown=false,completeLostBeforeWrite=false,cas=true,casAttempts=0,ambiguous=false;
   let qualified=true,claimToken='claim-token',tokenEvidence=true,claimPolicyMatches=true;
+  let qualificationChecksLeft=Infinity;
   let notAcquiredOnce=false;
   let resultApp='app',resultStatus:string|undefined,shownTurnId='native-turn',eventCursor=2;
   const resultKeys:unknown[]=[];
@@ -291,11 +292,12 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
       },
       getUnhandledBySource:async(_project,source)=>pendingReview.has(source.eventCursor)},
     decisions:decisions as unknown as NonNullable<ConnectorIngressPumpDeps['decisions']>,
-    canWrite:()=>true,enabled:async()=>true,qualifyReceiver:async()=>qualified,pollIntervalMs:1000,
+    canWrite:()=>true,enabled:async()=>true,qualifyReceiver:async()=>qualified&&qualificationChecksLeft-- > 0,pollIntervalMs:1000,
     onError:(error,incident)=>{errors.push(error);incidents.push(incident);}});
   return {pump:createPump(),createPump,calls,errors,incidents,pendingReview,admitted,admissions:()=>admissions,
     currentRoute:()=>currentRoute,loseCompleteBeforeWrite:()=>{completeLostBeforeWrite=true;},
     restoreComplete:()=>{completeLostBeforeWrite=false;},qualify:(value:boolean)=>{qualified=value;},
+    limitQualificationChecks:(count:number)=>{qualificationChecksLeft=count;},
     changeClaimToken:()=>{claimToken='another-claim-token';},omitTokenEvidence:()=>{tokenEvidence=false;},changeClaimPolicy:()=>{claimPolicyMatches=false;},
     refuseFirstClaim:()=>{notAcquiredOnce=true;},pause:()=>{currentRoute={...standard,state:'paused',version:4};},
     finishReply:(text:string|null,kind:ConnectorReplyKind)=>{
@@ -486,6 +488,65 @@ test('a paused route reads back the original terminal batch after restart withou
   assert.equal(f.casAttempts(),1);
   assert.equal(f.calls.filter(method=>method==='inbox_claim').length,1);
   assert.equal(f.calls.filter(method=>method==='complete').length,1);
+  assert.equal(f.sends(),0);
+});
+
+for(const resultStatus of ['unknown','managed_queued','pending']){
+  test('paused restart reports the original reply while its result is '+resultStatus,async()=>{
+    const f=standardDeliveryFixture();
+    await f.pump.tick();
+    f.finishReply('answer','native');
+    f.loseComplete();
+    for(let i=0;i<8&&!f.completeParams();i++)await f.pump.tick();
+    assert.equal(f.savedDecision()?.state,'complete_attempted');
+    const original=f.savedDecision()?.requestId;
+    assert.ok(original);
+    const restarted=f.createPump();
+    const {projectId,bindingId,version}=f.currentRoute();
+    f.setResult(resultStatus);
+    await restarted.tick();
+    assert.deepEqual(restarted.blockage(projectId,bindingId,version),{deliveryId:12,reason:'reply_unconfirmed'});
+    assert.deepEqual(f.incidents.at(-1),{projectId,bindingId,deliveryId:12,reason:'reply_unconfirmed'});
+    f.qualify(false);
+    await restarted.tick();
+    assert.deepEqual(restarted.blockage(projectId,bindingId,version),{deliveryId:12,reason:'binding_unavailable'});
+    f.qualify(true);
+    await restarted.tick();
+    assert.deepEqual(restarted.blockage(projectId,bindingId,version),{deliveryId:12,reason:'reply_unconfirmed'});
+    assert.deepEqual(f.incidents.at(-1),{projectId,bindingId,deliveryId:12,reason:'reply_unconfirmed'});
+    assert.equal(f.savedDecision()?.state,'complete_attempted');
+    assert.equal(f.casAttempts(),0);
+    f.setResult('ui_observed');
+    await restarted.tick();
+    assert.equal(f.savedDecision()?.state,'completed');
+    assert.equal(restarted.blockage(projectId,bindingId,version),undefined);
+    assert.deepEqual(new Set(f.resultKeys),new Set([original]));
+    assert.equal(f.casAttempts(),1);
+    assert.equal(f.calls.filter(method=>method==='inbox_claim').length,1);
+    assert.equal(f.calls.filter(method=>method==='complete').length,1);
+    assert.equal(f.sends(),1);
+  });
+}
+
+test('failed final qualification leaves the paused terminal batch visible until it can be recorded',async()=>{
+  const f=standardDeliveryFixture('ok',['message_updated']);
+  f.loseComplete();
+  await f.pump.tick();
+  await f.pump.tick();
+  f.pause();
+  const {projectId,bindingId,version}=f.currentRoute();
+  const restarted=f.createPump();
+  f.limitQualificationChecks(2);
+  await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'complete_attempted');
+  assert.equal(f.casAttempts(),0);
+  assert.deepEqual(restarted.blockage(projectId,bindingId,version),{deliveryId:12,reason:'binding_unavailable'});
+  assert.deepEqual(f.incidents.at(-1),{projectId,bindingId,deliveryId:12,reason:'binding_unavailable'});
+  f.limitQualificationChecks(Infinity);
+  await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal(restarted.blockage(projectId,bindingId,version),undefined);
+  assert.equal(f.casAttempts(),1);
   assert.equal(f.sends(),0);
 });
 
