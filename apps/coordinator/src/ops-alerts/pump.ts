@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { openProviderHoldAlert, openSchedulingStallAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert, resolveProviderHoldAlert } from "@evoloop/adapter-postgres/ops-alerts";
 import { buildAlert, type AlertDetails, type PendingWork } from "./message.js";
 import { redact } from "../session-messages/error-line.js";
 import { sendAlert, type AlertOutletConfig, type AlertMessage, type OutletResult } from "./outlet.js";
@@ -116,16 +117,14 @@ export class OpsAlertPump {
     for (const hold of held) {
       const key = `hold:${hold.hold_id}`;
       if ((await pool.query("SELECT 1 FROM ops_alert WHERE project_id=$1 AND alert_key=$2", [projectId, key])).rows[0]) continue;
-      await pool.query(`INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,details) VALUES($1,$2,'provider_hold',$3,'open',$4,$5::jsonb) ON CONFLICT DO NOTHING`,
-        [projectId, key, hold.provider, iso(hold.opened_at), JSON.stringify(await this.holdDetails(projectId, hold))]);
+      await openProviderHoldAlert(pool, { projectId, alertKey: key, provider: hold.provider, openedAt: iso(hold.opened_at), details: await this.holdDetails(projectId, hold) });
     }
     for (const alert of (await pool.query("SELECT alert_key,details FROM ops_alert WHERE project_id=$1 AND kind='provider_hold' AND state='open'", [projectId])).rows) {
       const holdId = String(alert.alert_key).slice("hold:".length);
       const hold = (await pool.query("SELECT state,released_at,released_by,release_reason FROM runtime_provider_hold WHERE project_id=$1 AND hold_id=$2", [projectId, holdId])).rows[0];
       if (hold && hold.state === "held") continue;
       const details = { ...alert.details, ...(hold?.released_by ? { releasedBy: hold.released_by } : {}), ...(hold?.release_reason ? { releaseReason: hold.release_reason } : {}) };
-      await pool.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,details=$4::jsonb,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND state='open'",
-        [projectId, alert.alert_key, iso(hold?.released_at) ?? this.now().toISOString(), JSON.stringify(details)]);
+      await resolveProviderHoldAlert(pool, { projectId, alertKey: alert.alert_key, resolvedAt: iso(hold?.released_at) ?? this.now().toISOString(), details });
     }
   }
 
@@ -153,8 +152,7 @@ export class OpsAlertPump {
       if (pending.ready + pending.queued + pending.awaitingAcceptance === 0) return;
       const pausedSessions = await this.pausedSessions(projectId);
       const details: AlertDetails = { pending, lastRunAt: iso(facts.last_run), stallMinutes: settings.stallMinutes, ...(pausedSessions.length ? { pausedSessions } : {}) };
-      await pool.query(`INSERT INTO ops_alert(project_id,alert_key,kind,state,opened_at,details) VALUES($1,$2,'stall','open',$3,$4::jsonb) ON CONFLICT DO NOTHING`,
-        [projectId, `stall:${this.now().toISOString()}`, this.now().toISOString(), JSON.stringify(details)]);
+      await openStallAlert(pool, { projectId, alertKey: `stall:${this.now().toISOString()}`, openedAt: this.now().toISOString(), details });
       return;
     }
     // Over when a Run was created after the stall began, or when nothing waits any more. A pause that opens meanwhile does not end it.
@@ -164,7 +162,7 @@ export class OpsAlertPump {
       const pending = await this.pending(projectId);
       if (pending.ready + pending.queued + pending.awaitingAcceptance > 0) return;
     }
-    await pool.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND state='open'", [projectId, open.alert_key, this.now().toISOString()]);
+    await resolveOpsAlert(pool, projectId, open.alert_key, this.now().toISOString());
   }
 
   /**
@@ -191,10 +189,9 @@ export class OpsAlertPump {
     const open = (await pool.query("SELECT alert_key FROM ops_alert WHERE project_id=$1 AND kind='scheduling_stall' AND state='open'", [projectId])).rows[0];
     if (stalled && !open) {
       const details: AlertDetails = { schedulingState: status.state, lastError: status.lastError ? redact(status.lastError).slice(0, 200) : null, lastTickAt: status.lastTickAt, thresholdMinutes: Math.round(thresholdMs / 60_000) };
-      await pool.query(`INSERT INTO ops_alert(project_id,alert_key,kind,state,opened_at,details) VALUES($1,$2,'scheduling_stall','open',$3,$4::jsonb) ON CONFLICT DO NOTHING`,
-        [projectId, `scheduling:${now.toISOString()}`, now.toISOString(), JSON.stringify(details)]);
+      await openSchedulingStallAlert(pool, { projectId, alertKey: `scheduling:${now.toISOString()}`, openedAt: now.toISOString(), details });
     } else if (!stalled && open && !unknownRunning) {
-      await pool.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND state='open'", [projectId, open.alert_key, now.toISOString()]);
+      await resolveOpsAlert(pool, projectId, open.alert_key, now.toISOString());
     }
   }
 
@@ -215,8 +212,7 @@ export class OpsAlertPump {
         const result = await send(settings.outlet, message).catch((error): OutletResult => ({ ok: false, error: `send failed: ${(error as { name?: string })?.name ?? "Error"}` }));
         const column = event === "opened" ? "open" : "resolved";
         const at = this.now().toISOString();
-        await pool.query(`UPDATE ops_alert SET ${column}_attempts=${column}_attempts+1, ${column}_delivered_at=CASE WHEN $3 THEN $5::timestamptz ELSE ${column}_delivered_at END,
-          last_attempt_at=$5::timestamptz, last_error=$4, updated_at=$5::timestamptz WHERE project_id=$1 AND alert_key=$2`, [projectId, row.alert_key, result.ok, result.ok ? null : (result.error ?? "failed").slice(0, 200), at]);
+        await recordOpsAlertDeliveryAttempt(pool, { projectId, alertKey: row.alert_key, column, ok: result.ok, error: result.ok ? null : (result.error ?? "failed").slice(0, 200), at });
         if (!result.ok) {
           if (attempts + 1 >= MAX_DELIVERY_ATTEMPTS) this.deps.onGiveUp?.(`Alert ${row.alert_key} (${event}) was not delivered after ${MAX_DELIVERY_ATTEMPTS} tries: ${result.error ?? "failed"}`);
           break; // keep order: the recovery never overtakes an opening message that has not got through
