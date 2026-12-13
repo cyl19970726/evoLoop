@@ -1,3 +1,4 @@
+import type { DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
 import { registerReferenceRoutes, type ReferenceRouteOptions } from "./references/routes.js";
@@ -219,8 +220,9 @@ export async function buildServer(options: {
   /** Drain mode (docs/architecture/deployment.md §2): the control and who counts as an instance maintainer. */
   drain?: { control: DrainControl; isMaintainer(principal: Principal): Promise<boolean> };
   leaderNotices?: LeaderNoticeReader;
+  ownerSessionAttention?: (projectId: string, sessionIds?: readonly string[]) => Promise<SessionStallAttention[]>;
   /** 待我决定: what waits for the caller to decide (Role and stage proposals, named questions, decision requests addressed to them). */
-  decisionsForMe?: (projectId: string, actorId: string, canDecide: boolean) => Promise<unknown>;
+  decisionsForMe?: (projectId: string, actorId: string, canDecide: boolean) => Promise<DecisionsForMe>;
   taskAttentionPool?: Pool;
   /** Enables `GET /api/projects/:projectId/jump` (Task 5eb93990). */
   objectJumpPool?: Pool;
@@ -505,7 +507,11 @@ export async function buildServer(options: {
     const p = z.strictObject({ projectId: idSchema }).parse(request.params);
     const principal = who(request.principal);
     await options.service.getProject(principal, p.projectId);
-    return options.decisionsForMe!(p.projectId, principal.actorId, hasAnyDecisionAuthority(principal, p.projectId));
+    const decisions = await options.decisionsForMe!(p.projectId, principal.actorId, hasAnyDecisionAuthority(principal, p.projectId));
+    if (options.ownerSessionAttention && principal.identityKind === "human" && hasPermission(principal, p.projectId, "management") && hasPermission(principal, p.projectId, "session")) {
+      return { ...decisions, sessionAttention: await options.ownerSessionAttention(p.projectId, principal.sessionIds) };
+    }
+    return decisions;
   });
   app.get("/api/projects/:projectId/session-preparation/:sessionId", async request => {
     const p=z.strictObject({projectId:z.uuid(),sessionId:z.uuid()}).parse(request.params);

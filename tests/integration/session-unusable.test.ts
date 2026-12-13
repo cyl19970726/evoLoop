@@ -6,6 +6,8 @@ import test from "node:test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
+import { refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { loadIntegrations } from "../../apps/coordinator/src/configuration.js";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { headSeq, readSchedEvents, readWorkBoard } from "@evoloop/adapter-postgres/work-board";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
@@ -16,7 +18,7 @@ import { SchedEventHub } from "../../apps/coordinator/src/work-board/hub.js";
 import { createReserveRecipientCheck } from "../../apps/coordinator/src/runtime/recipient-preflight.js";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { createSessionUsability } from "../../apps/coordinator/src/runtime/session-usability.js";
-import { SessionAttentionPump, pgSessionAttentionStore, postAttentionMessage, listSessionAttention } from "../../apps/coordinator/src/session-attention/pump.js";
+import { SessionAttentionPump, pgSessionAttentionStore, postAttentionMessage, listSessionAttention, openOwnerSessionAttention } from "../../apps/coordinator/src/session-attention/pump.js";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
 import { acceptanceCapabilityProblemsFor } from "../../apps/coordinator/src/acceptance-relay/capability.js";
 import { PreflightError, safePreflightReport } from "../../apps/coordinator/src/runtime/preflight-report.js";
@@ -73,7 +75,11 @@ test("a Session without a business identity or native thread is unusable and say
   // Opt-in (EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE + the built workbench): the same real server also serves the workbench, and step 13 reads the page back.
   const playwrightModule = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
   const webRoot = playwrightModule ? (process.env.EVOLOOP_BROWSER_TEST_DIST ?? resolve(import.meta.dirname, "../../apps/workbench/dist")) : undefined;
-  const app = await buildServer({ ...(webRoot ? { webRoot } : {}), service: workflow, credentials: [{ token, actorId: "lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }],
+  const ownerToken = randomUUID() + randomUUID();
+  const app = await buildServer({ ...(webRoot ? { webRoot } : {}), service: workflow, credentials: [{ token, actorId: "lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true },
+      { token: ownerToken, actorId: "owner", projectIds: [projectId], identityKind: "human", permissions: ["session","management","task"] }],
+    decisionsForMe: async () => ({ items: [], observedAt: new Date().toISOString() }),
+    ownerSessionAttention: (project: string, ids?: string[]) => openOwnerSessionAttention(pool, project, ids),
     runtime: { status: () => ({ available: true, error: null, faults: [] }) } as never, listRuntimeModels: async () => ({ status: "available", models: [], error: null, observedAtUtc: new Date().toISOString() }),
     hasRuntimeGrant: () => true, workBoard: { reads, hub, usability: judge }, sessionWork: new SessionObservationService({ uow }), sessionUsability: judge, sessionAttention: (project: string) => listSessionAttention(pool as never, project),
     requireRunRecipient: createReserveRecipientCheck({ uow, loadIntegrations: async () => ({ runtime: { enabled: true, materialCli: config.materialCli as never } }), usability: judge,
@@ -303,6 +309,83 @@ test("a Session without a business identity or native thread is unusable and say
   const refusedRows = (await pool.query("SELECT state, reason FROM session_attention_delivery WHERE project_id=$1 AND recipient_session_id=$2 AND state<>'posted'", [projectId, requirementsC])).rows;
   assert.equal(refusedRows.length, 1); assert.equal(refusedRows[0].state, "blocked"); assert.match(refusedRows[0].reason, /MESSAGE_POST_REJECTED|POST_FAILED.*session is required/);
 
+  let browserAlertSession: string;
+  await t.test("03:52Z lost start receipt, overdue queue, unknown message and disconnected native Session", async () => {
+    const threshold = (await loadIntegrations(undefined, { allowedRoots: null })).sessionStallMinutes;
+    assert.equal(threshold, 10);
+    const blocked = await makeSession(), unknown = await makeSession(), queued = await makeSession(), offline = await makeSession();
+    browserAlertSession = offline;
+    const started = new Date("2026-12-13T03:52:35.227Z");
+    const time = (offset: number) => new Date(started.getTime() + offset);
+    const scan = (offset: number, minutes = threshold) => refreshSessionStalls(pool, minutes, null, time(offset));
+    async function message(sessionId: string, state: string, stamp = started) {
+      const messageId = randomUUID();
+      await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+        VALUES($1,$2,$3,'owned',$4,'sender','fixture',$5,1,$6,$6)`, [projectId,messageId,randomUUID(),sessionId,state,stamp]);
+      return messageId;
+    }
+    // Shape of the incident: the processing attempt started 33 seconds earlier, lost its start reply and has no native turn.
+    // The following message was queued behind it. Use isolated identifiers and the time of the original gate transition.
+    const original = await message(blocked,"unknown");
+    await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
+      read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver','unknown',$6,1,$7,$8)`,
+      [projectId,randomUUID(),original,blocked,randomUUID(),"a".repeat(64),time(-33000),started]);
+    const follower = await message(blocked,"queued",time(1000));
+    await pool.query("UPDATE session_recovery_gate SET phase='open',version=version+1 WHERE project_id=$1 AND session_id=$2", [projectId,blocked]);
+    await pool.query("UPDATE session_recovery_gate SET phase='blocked',updated_at=$3,version=version+1 WHERE project_id=$1 AND session_id=$2", [projectId,blocked,started]);
+    const unknownId = await message(unknown,"unknown");
+    const queuedId = await message(queued,"queued");
+    await message(queued,"queued",time(1));
+    const offlineId = await message(offline,"queued");
+    await pool.query(`INSERT INTO session_native_observation(project_id,session_id,thread_id,connection_id,version,observed_at,last_event_at,freshness,projection)
+      VALUES($1,$2,$3,$4,1,$5,$5,'live','{}')`, [projectId,offline,`thread-${offline}`,randomUUID(),started]);
+    const inbox = async () => {
+      const response = await app.inject({url:`/api/projects/${projectId}/decisions-for-me`,headers:{authorization:`Bearer ${ownerToken}`}});
+      assert.equal(response.statusCode,200,response.body);
+      return response.json().sessionAttention as Awaited<ReturnType<typeof openOwnerSessionAttention>>;
+    };
+    const sessions = [blocked,unknown,queued,offline];
+    await scan(600000);
+    assert.deepEqual((await inbox()).filter(a => sessions.includes(a.sessionId)), []);
+    await scan(600001);
+    await scan(600002);
+    const alerts = (await inbox()).filter(a => sessions.includes(a.sessionId));
+    assert.equal(alerts.length, 4);
+    for (const [session, id, reason] of [[blocked,original,"恢复闸门被挡住"],[unknown,unknownId,"消息的处理结果待核对"],
+      [queued,queuedId,"最早的消息仍在排队"],[offline,offlineId,"消息仍在排队，当前原生连接不可用"]]) {
+      const alert = alerts.find(a => a.sessionId === session)!;
+      assert.deepEqual([alert.reason,alert.causeMessageId,alert.startedAt],[reason,id,started.toISOString()]);
+      assert.ok(alert.nextStep.includes(id!));
+    }
+    assert.equal((await get("/decisions-for-me")).sessionAttention, undefined, "a non-owner does not receive the owner's attention list");
+    const attempts: string[] = [];
+    const unreliable = new SessionAttentionPump({store:pgSessionAttentionStore(pool),canWrite:()=>true,requirementsSessions:async()=>[requirementsC],
+      post: async (...args) => {
+        const result = await realPost(...args);
+        if (args[2].includes(original)) {
+          attempts.push(args[4]);
+          if (attempts.length === 1) throw new Error("lost message acknowledgement");
+        }
+        return result;
+      } });
+    await unreliable.tick(); await unreliable.tick(); await realPump.tick();
+    const received = (await messagesOf(requirementsC)).filter(m => m.content.includes(original));
+    assert.equal(received.length, 1);
+    for (const part of [blocked,"恢复闸门被挡住",started.toISOString(),original,"work message"]) assert.ok(received[0].content.includes(part));
+    assert.equal(attempts.length, 2); assert.equal(attempts[0], attempts[1]);
+    await pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2",[projectId,original,time(602000)]);
+    await pool.query("UPDATE session_message SET state='cancelled',version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2",[projectId,follower,time(602000)]);
+    await pool.query("UPDATE session_recovery_gate SET phase='open',version=version+1,updated_at=$3 WHERE project_id=$1 AND session_id=$2",[projectId,blocked,time(602000)]);
+    await scan(602001);
+    assert.ok(!(await inbox()).some(a => a.sessionId === blocked));
+    assert.ok((await get("/session-attention")).items.find((a: { sessionId: string }) => a.sessionId === blocked)?.resolvedAt);
+    const recurrence = await message(blocked,"queued",time(603000));
+    await scan(663001,1);
+    const next = (await inbox()).find(a => a.sessionId === blocked)!;
+    assert.equal(next.causeMessageId,recurrence);
+    assert.notEqual(next.id,alerts.find(a => a.sessionId === blocked)!.id);
+  });
+
   // 12. The capacity view (`work acceptance`), run for real: an unbound Session carries the reasons and is not ready for acceptance, a bound one is.
   const relay = new AcceptanceRelayService({ pool, workflow, messages: {} as never, principals: async () => [], canWrite: () => false, leaderSession: async () => null, qualify: async () => null,
     boundRecipient: async () => "worker", capabilities: acceptanceCapabilityProblemsFor({ usability: judge, executionAuthority: async () => true, projectWriter: async () => true,
@@ -345,6 +428,10 @@ test("a Session without a business identity or native thread is unusable and say
     assert.ok(!/不可用/.test(await page.locator("section[aria-label=正在做]").innerText()), "the bound Session's page is unchanged");
     if (process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR}/real-bound-session-page.png`, fullPage: true });
 
+    await page.goto(`${base}/p/${projectId}/overview#waiting-runtime`);
+    await page.getByLabel("访问令牌").fill(ownerToken); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await page.getByText("消息仍在排队，当前原生连接不可用", { exact: true }).waitFor();
+    assert.ok(await page.locator(`a[href*="${browserAlertSession!}"]`).count() > 0, "the owner's reminder links to its Session");
     assert.deepEqual(errors, []);
     await context.close();
   }

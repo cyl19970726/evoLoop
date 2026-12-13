@@ -48,4 +48,8 @@ export type DecisionItem =
   | { kind: "stage_proposal"; id: string; title: string; detail: string; proposedBy: string; at: string; stageId: string; version: number }
   | { kind: "task_question"; id: string; title: string; detail: string; proposedBy: string; at: string; taskId: string; discussionId: string; eventId: string }
   | { kind: "decision_request"; id: string; title: string; detail: string; proposedBy: string; at: string; taskId: string | null; options: string[]; version: number; readerBrief?: DecisionReaderBrief | null };
-export interface DecisionsForMe { items: DecisionItem[]; observedAt: string }
+/** Runtime attention displayed alongside the owner's other pending work; it is never counted as a decision. */
+export interface SessionStallAttention {
+  id: string; sessionId: string; reason: string; startedAt: string; causeMessageId: string | null; nextStep: string;
+}
+export interface DecisionsForMe { items: DecisionItem[]; observedAt: string; sessionAttention?: SessionStallAttention[] }

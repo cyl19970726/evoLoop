@@ -117,6 +117,7 @@ export class NativeObservationBridge {
     });
     await this.drain();
   }
+  currentConnectionId(): string | null { return this.runtime?.nativeInputConnectionId?.() ?? null; }
   async get(projectId: string, sessionId: string): Promise<NativeObservationView | null> {
     const value = await this.deps.service.get(projectId, sessionId);
     if (!value) return null;
@@ -124,7 +125,7 @@ export class NativeObservationBridge {
     const session = await this.deps.session(projectId, sessionId);
     if (!session || session.state !== "ready" || session.nativeThreadId !== value.threadId)
       return { ...view, freshness: "stale", staleReason: "session_unavailable" };
-    if (connectionId !== this.runtime?.nativeInputConnectionId?.() || !this.deps.canWrite())
+    if (connectionId !== this.currentConnectionId() || !this.deps.canWrite())
       return { ...view, freshness: "stale", staleReason: "connection_unavailable" };
     if (this.errors.has(keyOf(projectId, sessionId)))
       return { ...view, freshness: "stale", staleReason: "projection_unavailable" };
