@@ -99,41 +99,41 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
     assert.equal(await page.locator("main h1").filter({ hasText: /^今天$/ }).count(), 1, "the page is 今天");
     assert.equal(await page.locator("[data-today-date]").getAttribute("data-today-date"), dayKey(0));
     assert.equal(await page.locator("[data-today-date]").innerText(), `${dayKey(0).slice(5, 7)}.${dayKey(0).slice(8)}`);
-    // 等你处理的: 1 运行问题 + 2 待决定 + 1 待验收 + 2 交付 = 6 rows, in that order; the number beside the title and the number on 今天 are the rows.
-    assert.deepEqual(await kinds(page), ["runtime", "decision", "decision", "acceptance", "delivery", "delivery"]);
-    assert.equal(await waiting.locator("[data-waiting-count]").getAttribute("data-waiting-count"), "6");
-    assert.equal(await waiting.locator("[data-waiting-count]").innerText(), "6");
+    // The waiting list has five rows. The today badge also counts the decision request handled at the top.
+    assert.deepEqual(await kinds(page), ["runtime", "decision", "acceptance", "delivery", "delivery"]);
+    assert.equal(await waiting.locator("[data-waiting-count]").getAttribute("data-waiting-count"), "5");
+    assert.equal(await waiting.locator("[data-waiting-count]").innerText(), "5");
     assert.equal(await waiting.getAttribute("data-waiting-settled"), "true");
     const spaceLink = page.locator(width < 760 ? "[data-shell=tabs] a:has([data-space-icon=today])" : "[data-shell=sidebar] a[data-entry=overview]");
     assert.match(await spaceLink.innerText(), /^今天\s*6\s*，6 件等你处理$/, "今天 carries the same number");
-    assert.match(await waiting.innerText(), /完整清单只在这里/);
+    assert.match(await waiting.innerText(), /决定请求在上方作答/);
     const row = (index: number) => waiting.locator("[data-waiting-row]").nth(index);
     // The title of the first row is the heavier one; the others are regular.
-    assert.deepEqual(await waiting.locator("[data-waiting-title]").evaluateAll(nodes => nodes.map(node => Number(getComputedStyle(node).fontWeight) >= 600)), [true, false, false, false, false, false]);
+    assert.deepEqual(await waiting.locator("[data-waiting-title]").evaluateAll(nodes => nodes.map(node => Number(getComputedStyle(node).fontWeight) >= 600)), [true, false, false, false, false]);
     if (width < 760) {
       // A phone: three short rows (tile, title, kind), then 还有 N 件 which opens the rest in place; no arrow, time or long description in the row.
       assert.equal(await waiting.locator("[data-waiting-row]:visible").count(), 3);
-      assert.equal(await waiting.locator("[data-waiting-more-phone]").innerText(), "还有 3 件");
+      assert.equal(await waiting.locator("[data-waiting-more-phone]").innerText(), "还有 2 件");
       assert.equal(await waiting.locator("[data-waiting-more]:visible").count(), 0, "the wide list's own button is not on a phone");
       assert.equal((await row(0).locator("[data-waiting-caption]").innerText()).trim(), "只有你能办的运行问题", "the line under the title is the kind alone");
       assert.equal(await row(0).locator("[data-waiting-meta]:visible, [data-waiting-go]:visible").count(), 0, "who and when, and the arrow, are not in the row");
       await waiting.locator("[data-waiting-more-phone]").click();
-      assert.equal(await waiting.locator("[data-waiting-row]:visible").count(), 6);
+      assert.equal(await waiting.locator("[data-waiting-row]:visible").count(), 5);
       assert.equal(await waiting.locator("[data-waiting-more-phone]").innerText(), "收起");
       // What the row left out is in its 详情.
-      await row(3).locator("[data-waiting-detail-toggle]").click();
-      assert.match(await row(3).locator("[data-waiting-phone-extra]").innerText(), /安排于/);
-      assert.match(await row(3).locator("[data-waiting-note]").innerText(), /候选验收 · 候选验收范围/);
-      await row(3).locator("[data-waiting-detail-toggle]").click();
+      await row(2).locator("[data-waiting-detail-toggle]").click();
+      assert.match(await row(2).locator("[data-waiting-phone-extra]").innerText(), /安排于/);
+      assert.match(await row(2).locator("[data-waiting-note]").innerText(), /候选验收 · 候选验收范围/);
+      await row(2).locator("[data-waiting-detail-toggle]").click();
     } else {
       // Wide: who sits at the right end. A row that names an agent shows its avatar and name; a row with only a time shows the clock and the short time.
       await row(0).locator("[data-waiting-meta] [data-waiting-who=agent]").waitFor({ timeout: 15000 });
       assert.equal(await row(0).locator("[data-waiting-meta] [data-waiting-who=agent]").innerText(), "功能开发");
       assert.equal(await row(0).locator("[data-waiting-meta] [data-avatar=agent]").count(), 1, "the agent's avatar");
       assert.equal(await row(0).locator("[data-waiting-meta] [data-avatar=agent]").evaluate((avatar: HTMLElement) => avatar.getBoundingClientRect().width), 18, "18px at the row's end, as drawn");
-      assert.equal(await row(3).locator("[data-waiting-meta] [data-avatar=agent]").count(), 0, "an acceptance names nobody: no avatar");
-      assert.equal(await row(3).locator("[data-waiting-meta] svg").count(), 1, "the clock");
-      assert.match(await row(3).locator("[data-waiting-meta]").innerText(), /^安排于 (今天|昨天|\d\d-\d\d) \d\d:\d\d$/);
+      assert.equal(await row(2).locator("[data-waiting-meta] [data-avatar=agent]").count(), 0, "an acceptance names nobody: no avatar");
+      assert.equal(await row(2).locator("[data-waiting-meta] svg").count(), 1, "the clock");
+      assert.match(await row(2).locator("[data-waiting-meta]").innerText(), /^安排于 (今天|昨天|\d\d-\d\d) \d\d:\d\d$/);
       // The arrow appears on hover and on keyboard focus only.
       const go = row(0).locator("[data-waiting-go]");
       await page.mouse.move(0, 0); await page.waitForTimeout(300);
@@ -158,29 +158,27 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
     assert.doesNotMatch(await row(0).locator("[data-hold-facts]").innerText(), /Turn|账户使用者/, "the hold is told in the reader's words");
     // The row's end is the agent, so since when it has been held is said under the row: the one place a reader can see it.
     assert.match(await row(0).locator("[data-hold-since]").innerText(), /^自 /);
-    // A request with a task opens the task and leads back to 今天; its answer form is under the row.
-    // The line under the title is the kind alone (the drawing); what is asked is the first line of 详情, which a request to confirm has open.
-    assert.equal((await row(1).locator("[data-waiting-caption]").innerText()).trim(), "待我决定");
-    assert.match(await row(1).locator("[data-waiting-note]").innerText(), /^请你确认$/);
-    assert.match(await row(1).locator("[data-decision-asker]").first().innerText(), /^项目负责人提出/, "who asked is said in the reader's words, not as the identity's own name");
-    assert.match(await row(1).locator("[data-waiting-link]").getAttribute("href") ?? "", new RegExp(`/tasks/70000202-0000-4000-8000-000000000202\\?.*return=%2Fp%2F${projectId}%2Foverview`), "a decision opens its own task and leads back here");
-    await row(1).locator("[data-decision-answer]").getByText("你的决定").first().waitFor({ timeout: 15000 });
+    const request = page.locator(`[data-daily-decision="${decisions[0]!.id}"]`);
+    assert.equal(await waiting.getByText(decisions[0]!.title, { exact: true }).count(), 0);
+    await request.getByRole("button", { name: "决定问题待发起人补充" }).click();
+    await request.locator("[data-decision-answer]").getByText("你的决定").first().waitFor();
+    assert.equal(await request.getByRole("link", { name: "关联任务" }).getAttribute("href"), `/p/${projectId}/tasks/${decisions[0]!.taskId}`);
     // A proposal opens its place; its detail is folded until asked for.
-    assert.match(await row(2).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/roles\?role=d0000003/);
-    assert.equal(await row(2).locator("[data-waiting-detail]").count(), 0, "a row's detail starts folded");
-    const toggle = row(2).locator("[data-waiting-detail-toggle]");
+    assert.match(await row(1).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/roles\?role=d0000003/);
+    assert.equal(await row(1).locator("[data-waiting-detail]").count(), 0, "a row's detail starts folded");
+    const toggle = row(1).locator("[data-waiting-detail-toggle]");
     assert.equal(await toggle.getAttribute("aria-expanded"), "false");
     assert.match(await toggle.getAttribute("aria-label") ?? "", /^展开详情：新增文档职责$/);
     await toggle.click();
-    assert.match(await row(2).locator("[data-waiting-detail]").innerText(), /提案[\s\S]*来源与完整标识/);
+    assert.match(await row(1).locator("[data-waiting-detail]").innerText(), /提案[\s\S]*来源与完整标识/);
     assert.equal(new URL(page.url()).pathname, `/p/${projectId}/overview`, "the detail button is not the row's link");
-    assert.equal((await row(3).locator("[data-waiting-caption]").innerText()).trim(), "待我验收");
-    if (width >= 760) { await row(3).locator("[data-waiting-detail-toggle]").click(); assert.match(await row(3).locator("[data-waiting-note]").innerText(), /^候选验收 · 候选验收范围$/); }
-    assert.match(await row(3).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/tasks\/70000206[^?]*\?tab=delivery/);
-    assert.equal((await row(4).locator("[data-waiting-caption]").innerText()).trim(), "等我使用的交付");
-    await row(4).locator("[data-waiting-detail-toggle]").click();
-    assert.match(await row(4).locator("[data-waiting-note]").innerText(), /^(必须使用才能关闭|只是声明的使用者) · 尚未记录使用$/);
-    assert.match(await row(4).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/tasks\/[^?]+\?tab=delivery/, "a delivery opens the task's 交付与使用");
+    assert.equal((await row(2).locator("[data-waiting-caption]").innerText()).trim(), "待我验收");
+    if (width >= 760) { await row(2).locator("[data-waiting-detail-toggle]").click(); assert.match(await row(2).locator("[data-waiting-note]").innerText(), /^候选验收 · 候选验收范围$/); }
+    assert.match(await row(2).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/tasks\/70000206[^?]*\?tab=delivery/);
+    assert.equal((await row(3).locator("[data-waiting-caption]").innerText()).trim(), "等我使用的交付");
+    await row(3).locator("[data-waiting-detail-toggle]").click();
+    assert.match(await row(3).locator("[data-waiting-note]").innerText(), /^(必须使用才能关闭|只是声明的使用者) · 尚未记录使用$/);
+    assert.match(await row(3).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/tasks\/[^?]+\?tab=delivery/, "a delivery opens the task's 交付与使用");
     assert.equal(await waiting.locator("[data-waiting-folded]").innerText(), "这些类别当前没有事项：依据变化、用量与上下文告警、结果未知的操作。");
     // No two kinds on the page share an icon tile's colour and shape by accident: every row has a tile.
     assert.equal(await waiting.locator("[data-waiting-row] [data-tone]").first().count(), 1);

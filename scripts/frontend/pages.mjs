@@ -64,6 +64,27 @@ export const scenes = [
     ready: both(heading("项目设置", 1), text("登记 Git 固定来源"), text("重启后会变为未配置"), text("design-notes")) },
   // The report at the normal Today entrance.
   { name: "overview", path: p("overview"), widths: [1440, 390, 1024], prepare: restPointer, ready: both(heading("今天"), dailyReportReady) },
+  { name: "overview-decisions", path: p("overview"), widths: [1440, 390], ready: dailyReportReady,
+    before: page => page.route(`**/api/projects/${projectId}/decisions-for-me`, route => route.fulfill({ json: {
+      observedAt: ago(0), items: [
+        { kind: "decision_request", id: id(950), title: "首轮检查", proposedBy: "leader", at: ago(90), taskId: tasks.t1.id,
+          detail: `第一轮样本已经齐备，说明文档已固定。
+
+[里程碑](${p(`journey?stage=${stages.s1.id}`)}) · [检查说明](${p(`documents/${docs.rule.id}?revision=${docs.rule.rev}`)})`,
+          options: ["开始核对", "先补样本", "改到下一轮"], version: 1,
+          readerBrief: { question: "首轮样本齐了，现在开始核对吗？", facts: ["首轮样本已齐。", "检查说明已固定。", "建议：开始核对。"] } },
+        { kind: "decision_request", id: id(951), title: "回看时间", proposedBy: "leader", at: ago(60), taskId: null,
+          detail: "请选择下一次回看的时间。", options: ["明天上午", "明天下午"], version: 1,
+          readerBrief: { question: "下一次回看安排在什么时候？", facts: ["建议：明天上午。"] } },
+      ],
+    } })),
+    prepare: async page => {
+      await page.getByRole("button", { name: /首轮样本齐了，现在开始核对吗/ }).click();
+      await page.getByText("看完整说明", { exact: true }).click();
+      await page.locator("[data-today-block=decisions] h2").evaluate(node => node.scrollIntoView({ block: "start" }));
+      await restPointer(page);
+    },
+  },
   // One brief read in the center of 今天 (the day before the clock), opened from the inner rail.
   { name: "overview-brief", path: p(`overview?brief=${docs.briefYesterday.id}`), widths: [1440, 390], prepare: restPointer,
     ready: both(heading(docs.briefYesterday.title, 1), text("右栏信息核对开始实现")) },

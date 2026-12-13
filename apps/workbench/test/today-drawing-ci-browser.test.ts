@@ -109,12 +109,17 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const errors: string[] = [];
   const request = {
     kind: "decision_request", id: key(16), taskId: closed.taskId, title: "旧技术标题 HTTP 409",
-    detail: "完整请求：HTTP 409 的具体证据和需要确认的选项。", options: ["继续核对", "本轮结束"],
+    detail: `完整请求：HTTP 409 的具体证据和需要确认的选项。
+
+[里程碑](/p/${projectId}/journey?stage=${active.stageId}) · [文档第 2 版](/p/${projectId}/documents/${key(73)}?revision=${key(74)}) · [PR #42](https://github.com/example/sample/pull/42)`,
+    options: ["继续核对", "本轮结束"],
     proposedBy: "leader", at: now.toISOString(), version: 2,
-    readerBrief: { question: "是否再核对一次发布准备？", facts: ["准备工作已经完成。", "本轮仍可安排一次复核。"] },
+    readerBrief: { question: "是否再核对一次发布准备？", facts: ["准备工作已经完成。", "本轮仍可安排一次复核。", "建议：继续核对。"] },
   };
   const legacyRequest = { ...request, id: key(17), taskId: null, detail: "没有关联任务的完整原请求。", readerBrief: null };
 
+  const freeRequest = { ...legacyRequest, id: key(18), options: [], readerBrief: { question: "下一次检查什么？", facts: [] } };
+  const requestCommands: Array<{ requestId: string; answer: string; reason: string; expectedVersion: number }> = [];
   const open = async (width: number, height: number, mode: "decision" | "requests" | "calm" | "failure", first = "overview", reviewCheckMethod = reviewMethod, comparisonMethod: string | null = historicalMethod) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
     await context.clock.setFixedTime(now);
@@ -135,9 +140,25 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await page.route(`${routeBase}/goals*`, route => route.fulfill({ json: {
       items: [{ id: key(9), projectId, outcome: `到 ${dated}，${digest}。旧附注。` }], nextCursor: null,
     } }));
+    const openRequests = new Map([request, legacyRequest, freeRequest].map(item => [item.id, item]));
     await page.route(`${routeBase}/decisions-for-me`, route => route.fulfill(mode === "failure" ? { status: 503, json: {} } : { json: {
-      items: mode === "requests" ? [request, legacyRequest] : [], observedAt: now.toISOString(),
+      items: mode === "requests" ? [...openRequests.values()] : [], observedAt: now.toISOString(),
     } }));
+    if (mode === "requests") await page.route("**/api/commands", route => {
+      const command = route.request().postDataJSON();
+      const item = openRequests.get(command.requestId);
+      assert.equal(command.type, "decision.request.answer");
+      assert.ok(item);
+      assert.ok(!item.options.length || item.options.includes(command.answer));
+      requestCommands.push(command);
+      if (item.id === legacyRequest.id && item.version === legacyRequest.version) {
+        openRequests.set(item.id, { ...item, version: item.version + 1 });
+        return route.fulfill({ status: 409, json: { code: "VERSION_CONFLICT", message: "The request changed" } });
+      }
+      assert.equal(command.expectedVersion, item.version);
+      openRequests.delete(item.id);
+      return route.fulfill({ json: { status: "applied", operationId: command.operationId, entityId: item.id, version: item.version + 1 } });
+    });
     const all = [...(mode === "decision" ? [candidate, returned, scheduled, published, toRelease, ...responsibilityCases.map(({ item }) => item)] : []),
       next, taskWait, timeWait, closed, ...completedWork];
     const openTasks = all.filter(item => item.taskState === "todo" || item.taskState === "in_progress");
@@ -334,24 +355,61 @@ test("daily report shows current decisions, milestones and real waiting parties 
 
     const requestsPage = await open(width, height, "requests");
     const requestsReport = requestsPage.locator("[data-today-report]");
-    await requestsReport.getByText(/今天有 2 件事要你决定/).waitFor();
+    requestCommands.length = 0;
+    await requestsReport.getByText(/今天有 3 件事要你决定/).waitFor();
     const brief = requestsReport.locator(`[data-daily-decision="${request.id}"]`);
-    await brief.getByRole("heading", { name: request.readerBrief.question, exact: true }).waitFor();
-    assert.deepEqual(await brief.locator("p").allTextContents(), request.readerBrief.facts);
-    assert.doesNotMatch(await brief.innerText(), /HTTP 409/);
+    const expand = brief.getByRole("button", { name: new RegExp(request.readerBrief.question.replace("？", "")) });
+    await expand.waitFor();
+    assert.doesNotMatch(await brief.innerText(), /HTTP 409|准备工作已经完成/);
     assert.ok((await brief.boundingBox())!.y < height - 64);
+    await expand.press("Enter");
+    assert.deepEqual(await brief.locator("ul").first().locator("li").allTextContents(), request.readerBrief.facts.slice(0, 2));
+    await brief.getByText("看完整说明").click();
+    await brief.getByText(/完整请求：HTTP 409/).waitFor();
+    await brief.getByText(/项目负责人于.*提出/).waitFor();
+    for (const [label, target] of [
+      ["里程碑", `/p/${projectId}/journey?stage=${active.stageId}`],
+      ["文档第 2 版", `/p/${projectId}/documents/${key(73)}?revision=${key(74)}`],
+      ["关联任务", `/p/${projectId}/tasks/${closed.taskId}`],
+      ["PR #42", "https://github.com/example/sample/pull/42"],
+    ] as const) assert.equal(await brief.locator("[data-decision-evidence]").getByRole("link", { name: label, exact: true }).getAttribute("href"), target);
+    assert.equal(await brief.getByRole("combobox").count(), 0);
+    await brief.getByRole("button", { name: "继续核对 建议" }).waitFor();
+    assert.equal(await requestsPage.evaluate(() => document.documentElement.scrollWidth), width);
+    await brief.getByRole("button", { name: "按建议", exact: true }).click();
+    await brief.getByText("已答复：继续核对").waitFor();
+    await requestsReport.getByText(/今天有 2 件事要你决定/).waitFor();
+    assert.deepEqual(requestCommands.map(({ answer, reason }) => [answer, reason]), [["继续核对", "未填写理由"]]);
+
     const missing = requestsReport.locator(`[data-daily-decision="${legacyRequest.id}"]`);
     assert.equal(await missing.getByRole("heading").textContent(), "决定问题待发起人补充");
-    assert.equal(await missing.locator("p").count(), 0);
-    for (const [item, card] of [[request, brief], [legacyRequest, missing]] as const) {
-      await card.getByRole("link", { name: "打开决定请求" }).press("Enter");
-      const target = `waiting-decision-${item.id}`;
-      const row = requestsPage.locator(`#${target}`);
-      await row.getByText(item.detail, { exact: true }).waitFor();
-      await row.locator("[data-decision-answer]").waitFor();
-      await requestsPage.waitForFunction(id => document.activeElement?.id === id, target);
-      await requestsPage.goBack();
-    }
+    assert.equal(await missing.getByRole("button", { name: "按建议" }).count(), 0);
+    await missing.getByRole("button", { name: "决定问题待发起人补充" }).click();
+    const submit = missing.getByRole("button", { name: "答复", exact: true });
+    await submit.click();
+    await missing.getByText("先选一个").waitFor();
+    assert.equal(requestCommands.length, 1);
+    const choice = missing.getByRole("button", { name: "本轮结束", exact: true });
+    await choice.click();
+    await missing.getByLabel("理由（选填）").fill("本轮先收尾");
+    await submit.click();
+    await missing.getByRole("alert").waitFor();
+    assert.equal(await missing.getByLabel("理由（选填）").inputValue(), "本轮先收尾");
+    assert.equal(await choice.getAttribute("aria-pressed"), "true");
+    await missing.getByRole("button", { name: "查看新版并继续答复" }).click();
+    await submit.click();
+    await missing.getByText("已答复：本轮结束").waitFor();
+    assert.deepEqual(requestCommands.slice(1).map(({ answer, reason, expectedVersion }) => [answer, reason, expectedVersion]), [
+      ["本轮结束", "本轮先收尾", 2], ["本轮结束", "本轮先收尾", 3],
+    ]);
+    const free = requestsReport.locator(`[data-daily-decision="${freeRequest.id}"]`);
+    await free.getByRole("button", { name: freeRequest.readerBrief.question }).click();
+    await free.getByRole("textbox", { name: "你的决定" }).fill("先查覆盖率");
+    await free.getByRole("button", { name: "答复", exact: true }).click();
+    await free.getByText("已答复：先查覆盖率").waitFor();
+    await requestsReport.getByText(/今天 0 件待决定/).waitFor();
+    assert.deepEqual(await requestsReport.locator("[data-daily-decision]").evaluateAll(rows => rows.map(row => row.getAttribute("data-daily-decision"))),
+      [request.id, legacyRequest.id, freeRequest.id]);
     await requestsPage.context().close();
 
     for (const [index, method] of reviewExamples.entries()) {

@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useState, useSyncExternalStore, type ReactNode } from "react";
 import { plainNames } from "../../shared/actorNames";
 import { useQueries } from "@tanstack/react-query";
 import { hasPermission, mayRespondAsHuman, type Principal } from "@evoloop/contracts";
@@ -7,7 +7,7 @@ import { Icon, cn, toneColor } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
 import { actorText } from "../../shared/actorPresentation";
 import { appHistory, onAddressChange } from "../../shared/navigation";
-import { decisionRequestHref } from "../../shared/routes";
+import { decisionRequestAnchor } from "../../shared/routes";
 import { projectQueryOptions, useProjectQuery } from "../../shared/query";
 import { pageStack } from "../../shared/ui/pageBlocks";
 import { date, href } from "../../shared/ui/shared";
@@ -25,7 +25,9 @@ import { useMinuteNow } from "../../shared/useMinuteNow";
 import { StalledList, WaitingList } from "./WaitingList";
 import { OrganisationLine } from "./OverviewTop";
 import { longestStall, organisationParts, organisationText, stalledTasks } from "./overviewFirstScreen";
+import type { InlineDecision } from "./DecisionAnswer";
 
+const DecisionAnswer = lazy(() => import("./DecisionAnswer"));
 const link = "w-fit max-w-full rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";
 const secondary = "text-small text-text-secondary";
 const muted = "text-caption text-muted-foreground";
@@ -52,7 +54,8 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const todayKey = dayKeyOf(new Date(now));
   const saved = useBriefShelf(projectId, active).shelf?.today;
   const hash = useSyncExternalStore(onAddressChange, () => appHistory().location.hash, () => "");
-  const inbox = /^#waiting(?:-|$)/.test(hash);
+  const inbox = /^#waiting(?:-|$)/.test(hash) && !hash.startsWith("#waiting-decision-");
+  const [answeredRequests, setAnsweredRequests] = useState<Array<{ item: InlineDecision; answer: string }>>([]);
   const work = useProjectQuery(projectId, ["today", "daily-work"], signal => readDailyWork(projectId, signal), { enabled: active, retry: false });
   const goals = useProjectQuery(projectId, ["today", "daily-goals"], () => readDailyGoals(projectId), { enabled: active, retry: false });
   const milestones = useStageProjection(projectId, active);
@@ -79,16 +82,13 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     () => readOpinion(projectId, item), { enabled: active, retry: false })) });
   const questions = useQueries({ queries: questionRequests.map(item => projectQueryOptions(projectId,
     ["today", "discussion-question", item.eventId], () => readDiscussionQuestion(projectId, actorId, item), { enabled: active, retry: false })) });
+  const answeredById = new Map(answeredRequests.map(({ item, answer }) => [item.id, answer]));
+  const openRequestIds = new Set(requests.map(item => item.id));
+  const displayedRequests = [...requests, ...answeredRequests.filter(({ item }) => !openRequestIds.has(item.id)).map(({ item }) => item)]
+    .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
   const cards = [
-    ...requests.map(item => {
-      if (item.kind === "decision_request") return {
-        id: item.id,
-        question: item.readerBrief?.question ?? "决定问题待发起人补充",
-        facts: item.readerBrief?.facts ?? [],
-        why: null,
-        to: decisionRequestHref(projectId, item.id),
-        linkText: "打开决定请求",
-      };
+    ...displayedRequests.map(item => {
+      if (item.kind === "decision_request") return { request: item, id: item.id };
       const data = decisionText(item, questions[questionRequests.findIndex(question => question.id === item.id)]?.data);
       return { id: item.id, question: data.question || "具体问题未读回", facts: data.context ? [data.context] : [],
         why: todayActor(actorText(item.proposedBy)) ? `${todayActor(actorText(item.proposedBy))} 请你决定。` : "这项决定指向你的账号。",
@@ -98,7 +98,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     ...opinions.map(({ item }, index) => {
       const prompt = prompts[index]?.data;
       const fact = reportText(prompt?.context);
-      return { id: item.taskId, question: reportText(prompt?.question) || "具体问题未读回",
+      return { request: undefined, id: item.taskId, question: reportText(prompt?.question) || "具体问题未读回",
         facts: fact ? [fact] : [], why: "这份交付已通过检查，任务请你本人给意见。",
         to: href(projectId, "task", item.taskId), linkText: "打开任务" };
     }),
@@ -132,8 +132,9 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const decisionIncomplete = decisions.isError || work.isError || (!!work.data && !complete) || unreadOpinion ||
     prompts.some(prompt => prompt.isError) || questions.some(question => question.isError);
   const decisionLoading = decisions.isPending || work.isPending || prompts.some(prompt => prompt.isPending) || questions.some(question => question.isPending);
-  const decisionSummary = decisionLoading ? "正在核对要你决定的事" : decisionIncomplete ? (cards.length ? `已确认 ${cards.length} 件事要你决定` : "今天要你决定的事暂未核对完整")
-    : cards.length ? `今天有 ${cards.length} 件事要你决定` : "今天没有要你决定的事";
+  const pendingDecisions = cards.filter(card => !card.request || !answeredById.has(card.id)).length;
+  const decisionSummary = decisionLoading ? "正在核对要你决定的事" : decisionIncomplete ? (pendingDecisions ? `已确认 ${pendingDecisions} 件事要你决定` : "今天要你决定的事暂未核对完整")
+    : pendingDecisions ? `今天有 ${pendingDecisions} 件事要你决定` : "今天没有要你决定的事";
   const lastDay = lastDayFacts(observable, rows, later, reportMilestones, now);
   const tasksPending = work.isPending || details.isPending && needed.length > 0;
   const tasksComplete = complete && !tasksPending && rows.every(row => row.verified) &&
@@ -143,14 +144,22 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     ? "正在核对里程碑" : `还差 ${reviewCount} 个里程碑等你回看、${workingCount} 个在做`;
   return <div data-today-report="" className={pageStack}>
     <p data-today-block="summary" className="m-0 max-w-[55rem] text-body leading-(--leading-body) text-foreground compact:text-date [overflow-wrap:anywhere]">
-      {!decisionLoading && !decisionIncomplete && !cards.length ? "今天 0 件待决定" : decisionSummary}，{workSummary}，{goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline}，{milestoneSummary}。
+      {!decisionLoading && !decisionIncomplete && !pendingDecisions ? "今天 0 件待决定" : decisionSummary}，{workSummary}，{goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline}，{milestoneSummary}。
     </p>
-    <SummaryTiles projectId={projectId} decisions={decisionLoading || decisionIncomplete ? null : cards.length} rows={advance} lastDay={lastDay}
+    <SummaryTiles projectId={projectId} decisions={decisionLoading || decisionIncomplete ? null : pendingDecisions} rows={advance} lastDay={lastDay}
       deadline={goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline} milestones={goalMilestones} pending={tasksPending}
       milestoneState={milestones.isError ? "里程碑暂未读回" : milestones.isPending ? "正在读取里程碑" : otherMilestones ? "当前目标还没有里程碑" : "还没有里程碑"} />
     <section aria-labelledby="today-decisions" data-today-block="decisions" className="flex min-w-0 flex-col gap-3">
-      <h2 id="today-decisions" className={todayHeading}>要你决定{cards.length > 0 && <span className="font-normal" style={{ color: toneColor("waiting") }}> · {cards.length}</span>}</h2>
+      <h2 id="today-decisions" className={cn(todayHeading, "scroll-mt-16")}>要你决定{cards.length > 0 && <span className="font-normal" style={{ color: toneColor("waiting") }}> · {pendingDecisions}</span>}</h2>
       {cards.length > 0 && <div className={cn(todayPanel, "py-1")}>{cards.map(card => {
+        if (card.request) {
+          const item = card.request;
+          return <Suspense key={item.id} fallback={<p className={cn(muted, "my-2")} role="status">正在打开决定请求…</p>}>
+            <DecisionAnswer context={context} item={item} targeted={hash === `#${decisionRequestAnchor(item.id)}`}
+              answered={answeredById.get(item.id)} onStale={() => void decisions.refetch()}
+              onAnswered={answer => setAnsweredRequests(previous => [...previous, { item, answer }])} />
+          </Suspense>;
+        }
         const { facts, advice } = splitAdvice(card.facts);
         return <article key={card.id} data-daily-decision={card.id}
           className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 border-t border-border py-3.5 first:border-t-0 [overflow-wrap:anywhere]">
