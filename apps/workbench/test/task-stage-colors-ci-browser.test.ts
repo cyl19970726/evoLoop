@@ -112,11 +112,9 @@ test("task rail, header and facts use the phase colours of the task pages", {
     };
     if (width === 390) await page.getByRole("button", { name: "打开项目导航" }).click();
     // Work status moves the same task between lists, detaching its first SVG. Measure the settled rail.
-    const rail = page.locator("[data-task-rail]");
-    await rail.getByRole("list", { name: "业务工作", exact: true }).waitFor();
-    await rail.getByRole("heading", { name: /^来源与状态待核对 · / }).waitFor({ state: "hidden" });
+    const business = page.locator("[data-task-rail]").getByRole("list", { name: "业务工作", exact: true });
     for (const { task, label, colour } of samples) {
-      const glyph = page.locator(`[data-task-rail] li[data-task-id="${task.id}"] [data-row-glyph] svg`);
+      const glyph = business.locator(`li[data-task-id="${task.id}"] [data-row-glyph] svg`);
       await assertColour(glyph, colour, `左栏图形: ${task.phase}`);
       assert.equal(await glyph.getAttribute("aria-label"), label);
       if (task.phase === "awaiting_acceptance") await snapshot("rail", glyph);

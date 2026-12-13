@@ -24,10 +24,38 @@ test("日程：landing on a timed Task keeps it in view while 例行健康 above
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
-  const { projectId, token } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
+  const { projectId, token, actorId } = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
   const { timedFocus, timedTasks } = await import(pathToFileURL(`${fixtureDir}/spaces.mjs`).href);
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+
+  await t.test("restores the saved schedules position after a partial layout shifts upward", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      const saved = 12000;
+      await page.addInitScript(({ key, saved }) => {
+        sessionStorage.setItem(key, String(saved));
+        document.addEventListener("DOMContentLoaded", () => {
+          // Give the first render some scroll range, but less than the saved position.
+          document.body.style.minHeight = "1800px";
+          addEventListener("scroll", () => {
+            if (document.body.dataset.partialRestore || scrollY < 400 || scrollY >= saved) return;
+            // Model another chunk arriving and the viewport moving up during layout.
+            document.body.style.minHeight = `${saved + innerHeight + 200}px`;
+            window.scrollBy(0, -12);
+            document.body.dataset.partialRestore = String(scrollY);
+          });
+        });
+      }, { key: `evoloop:scroll:${actorId}:${projectId}:schedules::::`, saved });
+      await page.goto(`${fixture.base}/p/${projectId}/schedules`);
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+      await page.waitForFunction(() => document.body.dataset.partialRestore !== undefined, null, { timeout: 5000 });
+      await page.waitForFunction(target => Math.abs(scrollY - target) <= 2, saved, { timeout: 5000 });
+    } finally {
+      await page.close();
+    }
+  });
 
   const open = async (height = 900) => {
     const page = await browser.newPage({ viewport: { width: 1440, height } }); t.after(() => page.close());
