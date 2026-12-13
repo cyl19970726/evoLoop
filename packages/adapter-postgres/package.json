@@ -17,6 +17,7 @@
     "./leader-notice-packets": "./dist/leader-notice-packets.js",
     "./work-board": "./dist/work-board.js",
     "./decisions-for-me": "./dist/decisions-for-me.js",
+    "./message-groups": "./dist/message-groups.js",
     "./ordinary-run-submission": "./dist/ordinary-run-submission.js",
     "./direct-input": "./dist/direct-input.js",
     "./leader-result-notices": "./dist/leader-result-notices.js",

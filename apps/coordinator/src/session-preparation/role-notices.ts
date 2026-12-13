@@ -21,7 +21,8 @@ export function roleNoticeText(n: Pick<PendingNotice, "project_id" | "role_id" |
   const fields: [string, string][] = [
     ["职责", n.proposal.title], ["目标", n.proposal.goal], ["负责范围", n.proposal.ownerScope],
     ["什么时候做", list(n.proposal.triggers)], ["用到的输入", list(n.proposal.inputs)],
-    ...(n.proposal.writableAssets.length ? [["可以改的", list(n.proposal.writableAssets)] as [string, string]] : []),
+    // Always said: an empty list is a real answer (change nothing), not a field to leave out.
+    ["可以改的", n.proposal.writableAssets.length ? list(n.proposal.writableAssets) : "无"],
     ["做法", n.proposal.workflow], ["交付", list(n.proposal.deliverables)], ["交接边界", n.proposal.handoffBoundary],
     ["回看日", n.review_at_utc.toISOString()],
   ];
@@ -98,7 +99,10 @@ export async function effectiveRoleRevisionId(pool: Pick<Pool, "query">, project
 
 /**
  * Per bound Session: the version in force, the last delivered notice and the last work done.
- * A message Turn records its exact Role pointer; a Run is matched to the version accepted when it was created.
+ * A message Turn records its exact Role pointer. A Run counts as work only once it started (its `run.bound` event, with a native
+ * Turn): a Run that is only reserved, or was withdrawn or refused before starting, has done no work. Its version is the one in
+ * force for this Session when it was dispatched (`run.dispatching`, when its first packet and Role pointer are built), so a
+ * version accepted between reserving and starting is the one it worked by.
  */
 export async function roleDescriptionDeliveries(pool: Pool, projectId: string, roleId: string): Promise<RoleDescriptionDelivery[]> {
   const {rows} = await pool.query(`WITH role_text AS (${roleInForceSql})
@@ -117,9 +121,15 @@ export async function roleDescriptionDeliveries(pool: Pool, projectId: string, r
         substring(m.role_context from '@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})')::uuid
       WHERE m.project_id=e.project_id AND m.session_id=e.session_id AND m.role_context IS NOT NULL
       ORDER BY m.started_at DESC LIMIT 1) msg ON true
-    LEFT JOIN LATERAL (SELECT u.created_at at,(SELECT a.version FROM role_revision a WHERE a.project_id=e.project_id AND a.role_id=e.role_id
-        AND a.created_at_utc<=u.created_at AND ${inForceRevision("a", "a.revision_id=b.role_revision_id")} ORDER BY a.version DESC LIMIT 1) version
-      FROM runtime_run u WHERE u.project_id=e.project_id AND u.session_id=e.session_id ORDER BY u.created_at DESC LIMIT 1) run ON true
+    LEFT JOIN LATERAL (SELECT bound.created_at at,(SELECT a.version FROM role_revision a WHERE a.project_id=e.project_id AND a.role_id=e.role_id
+        AND a.created_at_utc<=COALESCE(sent.created_at,bound.created_at) AND ${inForceRevision("a", "a.revision_id=b.role_revision_id")}
+        ORDER BY a.version DESC LIMIT 1) version
+      FROM runtime_run u
+      JOIN LATERAL (SELECT x.created_at FROM runtime_record_event x WHERE x.project_id=u.project_id AND x.run_id=u.run_id
+        AND x.kind='run.bound' AND x.native_turn_id IS NOT NULL ORDER BY x.sequence LIMIT 1) bound ON true
+      LEFT JOIN LATERAL (SELECT x.created_at FROM runtime_record_event x WHERE x.project_id=u.project_id AND x.run_id=u.run_id
+        AND x.kind='run.dispatching' AND x.created_at<=bound.created_at ORDER BY x.sequence DESC LIMIT 1) sent ON true
+      WHERE u.project_id=e.project_id AND u.session_id=e.session_id ORDER BY bound.created_at DESC LIMIT 1) run ON true
     WHERE e.project_id=$1 AND e.role_id=$2 ORDER BY p.display_name,e.session_id`, [projectId, roleId]);
   return rows.map(row => {
     const runLater = row.run_at && (!row.message_at || row.run_at > row.message_at);

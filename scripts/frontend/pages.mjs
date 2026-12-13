@@ -180,6 +180,13 @@ export const scenes = [
   // 团队 (the team page of 2026-12-11): what is wrong first, then duties and their people, this week's changes and the spend.
   // 统筹安排, the agent directory and 项目用量 are no longer pages of their own (/arrangement and /sessions open 团队).
   { name: "team", path: p("team"), widths: [1440, 390, 1024], ready: both(heading("团队"), text("职责和人"), text("花了多少")) },
+  // 群助手 (canvas boards TeamGroups, GroupRoster, GroupAgent): the groups fixture is off by default (fixture/groups.mjs), so these three are shot
+  // with FIXTURE_GROUPS=1, one at a time after the others (screenshots.mjs `env`). 客户群 04 waits on its owner; its page shows the three choices.
+  { name: "team-groups", path: p("team"), widths: [1440, 390], env: { FIXTURE_GROUPS: "1" }, ready: both(heading("团队"), text("按服务对象")) },
+  { name: "team-groups-duty", path: p("team"), widths: [1440, 390], env: { FIXTURE_GROUPS: "1" }, ready: both(heading("团队"), text("按服务对象")),
+    prepare: page => page.locator("[data-team-groups]").evaluate(node => node.closest("section, li, [data-duty]")?.scrollIntoView({ block: "start" }) ?? node.scrollIntoView({ block: "start" })) },
+  { name: "groups", path: p("groups"), widths: [1440, 390, 1024], env: { FIXTURE_GROUPS: "1" }, ready: both(heading("群名册"), text("全部的群"), text("接群")) },
+  { name: "agent-group", path: p(`sessions?session=${encodeURIComponent(`owned:${id(1202)}`)}`), widths: [1440, 390], env: { FIXTURE_GROUPS: "1" }, ready: text("我来回：接管这个群") },
   // The other representative drawer-open 1024 shot (see task-drawer above); 已核对：1024 下右栏默认收起 is the fixture's
   // own confirmation that the default (no drawer) is what a fresh open shows, true for both shots below.
   { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [1440, 390, 1024], ready: agentReady },

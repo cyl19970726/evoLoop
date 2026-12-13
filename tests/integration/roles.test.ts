@@ -299,12 +299,21 @@ test("role standing names who accepted the text in force, keeps it through a pen
   const shipId = work.status === "applied" ? work.entityId : "";
   await workflow.execute(principal, {type: "task.start", projectId, operationId: randomUUID(), taskId: shipId, expectedVersion: 1, reason: "fixture"} as never);
   const {revision} = await workflow.getTask(principal, projectId, shipId);
+  // A started Run has its dispatch (first packet and Role pointer built) and its bound native Turn; a reserved one has neither.
+  const event = (runId: string, kind: string, nativeTurnId: string | null, at: string) => pool.query(`INSERT INTO runtime_record_event(project_id,event_id,
+    run_id,session_id,kind,detail,native_turn_id,actor_id,created_at) VALUES($1,$2,$3,$4,$5,'fixture',$6,'runtime',$7)`,
+    [projectId, randomUUID(), runId, sessionId, kind, nativeTurnId, at]);
+  const start = async (runId: string, dispatchedAt: string, boundAt: string) => {
+    await event(runId, "run.dispatching", null, dispatchedAt);
+    await event(runId, "run.bound", randomUUID(), boundAt);
+  };
   const makeRun = async (createdAt: string, state: string) => {
-    const runId = randomUUID();
+    const runId = randomUUID(), started = state !== "requested";
     await pool.query(`INSERT INTO runtime_run(project_id,run_id,task_id,task_revision_id,basis_set_id,session_id,operation_id,input,input_hash,
       state,version,native_turn_id,actor_id,created_at,updated_at,execution_profile_snapshot)
       VALUES($1,$2,$3,$4,$5,$6,$7,'go',$8,$9,1,$10,'lead',$11,$11,NULL)`,
-      [projectId, runId, shipId, revision.id, revision.basisSetId, sessionId, randomUUID(), "b".repeat(64), state, randomUUID(), createdAt]);
+      [projectId, runId, shipId, revision.id, revision.basisSetId, sessionId, randomUUID(), "b".repeat(64), state, started ? randomUUID() : null, createdAt]);
+    if (started) await start(runId, createdAt, createdAt);
     return runId;
   };
   const deliver = async (runId: string, createdAt: string) => {
@@ -316,15 +325,34 @@ test("role standing names who accepted the text in force, keeps it through a pen
   };
   await makeRun("2026-10-01T09:00:00.000Z", "completed");
   const first = await deliver(await makeRun("2026-10-20T10:00:00.000Z", "completed"), "2026-10-20T11:00:00.000Z");
+  // Reserved at 15:00 and not started (written before the failed Run, which closes the Session's start gate as a real failure does).
+  const reserved = await makeRun("2026-10-20T15:00:00.000Z", "requested");
   await deliver(await makeRun("2026-10-20T12:00:00.000Z", "failed"), "2026-10-20T13:00:00.000Z");
   await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
     VALUES($1,$2,$3,$4,'qa','agent','used','used it','fixture','qa','2026-10-20T14:00:00.000Z')`, [projectId, randomUUID(), shipId, first]);
   view = await standing();
-  assert.deepEqual([view.evidence.runs, view.evidence.deliveries], [{completed: 1, failed: 1}, {count: 2, tasks: 1, reworkedTasks: 1, used: 1}]);
+  assert.deepEqual([view.evidence.runs, view.evidence.deliveries], [{completed: 1, failed: 1, requested: 1}, {count: 2, tasks: 1, reworkedTasks: 1, used: 1}]);
   assert.deepEqual(view.evidence.tasks, {todo: 1, in_progress: 1});
   const row = view.sessions.find(s => s.sessionId === sessionId)!;
-  assert.deepEqual([row.lastWorkedKind, row.lastWorkedAt, row.lastWorkedVersion], ["run", "2026-10-20T12:00:00.000Z", 3]);
+  assert.deepEqual([row.lastWorkedKind, row.lastWorkedAt, row.lastWorkedVersion], ["run", "2026-10-20T12:00:00.000Z", 3],
+    "the Run reserved at 15:00 has not started: it has done no work and does not hide the last real work");
   // A Session-scoped reader sees only its own Sessions and their work.
   const scoped = await standing({...principal, sessionIds: [otherSession]});
   assert.deepEqual([scoped.sessions, scoped.evidence.runs, scoped.evidence.deliveries.count], [[], {}, 0]);
+
+  const lastWork = async () => {
+    const own = (await standing()).sessions.find(s => s.sessionId === sessionId)!;
+    return [own.lastWorkedKind, own.lastWorkedAt, own.lastWorkedVersion];
+  };
+  // A version accepted after the Run was reserved and before it was dispatched is the one its first packet named.
+  const later = new WorkflowService({uow: new PostgresUnitOfWork(pool), clock: {now: () => "2026-10-20T16:00:00.000Z"}, ids: {next: randomUUID},
+    hasher: {hash: (s: string) => createHash("sha256").update(s).digest("hex")}});
+  for (const command of [cmd("role.revise", roleId, {proposal: {...spec, ownerScope: "every release"}, expectedVersion: 6, reason: "wider scope again"}),
+    cmd("role.decide", roleId, {decision: "accept-trial", expectedVersion: 7, reason: "now agreed"})]) {
+    const result = await later.execute(principal, command);
+    assert.equal(result.status, "applied", JSON.stringify(result));
+  }
+  assert.equal((await standing()).effective?.version, 8);
+  await start(reserved, "2026-10-20T16:30:00.000Z", "2026-10-20T16:31:00.000Z");
+  assert.deepEqual(await lastWork(), ["run", "2026-10-20T16:31:00.000Z", 8], "the Run worked by the version in force when it was dispatched");
 });

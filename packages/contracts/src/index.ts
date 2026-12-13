@@ -17,6 +17,7 @@ import { leaderNoticePacketCommands } from "./leader-notice-packets.js";
 import { sessionLineCommands } from "./session-line.js";
 import { scheduleDispatchCommands } from "./schedule-dispatch.js";
 import { decisionRequestCommands } from "./decision-requests.js";
+import { messageGroupCommands } from "./message-groups.js";
 import { sessionRecoveryCommands } from "./session-recovery.js";
 import { acceptanceConventionCommands, acceptancePreconditionSchema } from "./acceptance-convention.js";
 import { providerHoldCommands } from "./provider-hold.js";
@@ -106,6 +107,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...sessionLineCommands,
   ...scheduleDispatchCommands,
   ...decisionRequestCommands,
+  ...messageGroupCommands,
   ...sessionRecoveryCommands,
   ...acceptanceConventionCommands,
   ...providerHoldCommands,
