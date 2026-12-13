@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import test from "node:test";
 import { FeishuBitableConnector, type FeishuConfig } from "../src/index.js";
-import type { ProjectionIntent } from "../../contracts/src/collaboration.js";
+import type { ProjectionIntent } from "@evoloop/contracts/collaboration";
 
 const fields = { entityId: "Evo ID", localVersion: "Evo Version", operationId: "Evo Op", title: "Title", status: "Status" };
 const intent: ProjectionIntent = { entityId: "task-1", localVersion: 1, operationId: "op-1", title: "First task", status: "ready", deliveryState: "not-sent" };

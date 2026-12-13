@@ -5,7 +5,8 @@
 //   2. a relative import that leaves the workspace directory,
 //   3. a workspace dependency that the layering does not allow (ALLOWED_WORKSPACE_DEPENDENCIES),
 //   4. a coordinator source file that writes to PostgreSQL directly and is not in the recorded list.
-// Tests (test/) are not checked: several suites deliberately start the coordinator or the CLI from another workspace.
+// Tests (test/) follow the same two import rules, except for the pairs recorded in TEST_EXCEPTIONS: several suites
+// deliberately start the coordinator or the CLI from another workspace. The record can shrink but not grow unnoticed.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
@@ -40,19 +41,20 @@ export const ALLOWED_WORKSPACE_DEPENDENCIES = {
 };
 
 // Coordinator modules that run INSERT/UPDATE/DELETE themselves instead of going through adapter-postgres.
-// The rule is that writes go through core and adapter-postgres; these exist today and are recorded so the list cannot
-// grow unnoticed. Remove a path when its writes move into adapter-postgres; a path that no longer writes fails the test.
-// lease.ts is the single-writer lease on its own dedicated connection and stays here by design.
+// Only lease.ts does: the single-writer lease lives on its own dedicated connection, by design. Everything else writes
+// through functions exported by packages/adapter-postgres.
 export const COORDINATOR_DIRECT_WRITES = [
-  "apps/coordinator/src/acceptance-relay/service.ts",
-  "apps/coordinator/src/client-errors/index.ts",
-  "apps/coordinator/src/drain/service.ts",
   "apps/coordinator/src/lease.ts",
-  "apps/coordinator/src/ops-alerts/pump.ts",
-  "apps/coordinator/src/runtime/compaction.ts",
-  "apps/coordinator/src/scheduling/direct-dispatch.ts",
-  "apps/coordinator/src/session-attention/pump.ts",
 ];
+
+// What test/ directories do today against rules 1 and 2. `undeclared` lists packages a workspace's tests import without
+// declaring them (they resolve through the root); `reaches` lists the other directories its tests import by relative path.
+// An entry that no longer occurs fails the test, so the record stays exact.
+export const TEST_EXCEPTIONS = {
+  "packages/adapter-postgres": { undeclared: ["@evoloop/adapter-codex-app-server", "fastify"], reaches: ["apps/cli", "apps/coordinator", "packages/core", "scripts"] },
+  "apps/coordinator": { undeclared: [], reaches: ["apps/cli", "packages/adapter-codex-app-server", "scripts"] },
+  "apps/workbench": { undeclared: ["@evoloop/core", "@playwright/test", "fastify", "playwright", "playwright-core"], reaches: ["apps/coordinator", "scripts"] },
+};
 
 const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const IMPORTS = [
@@ -86,6 +88,26 @@ export function workspaces(base = root) {
   return ["packages", "apps"].flatMap(group => readdirSync(join(base, group)).sort().map(name => join(group, name)))
     .filter(dir => existsSync(join(base, dir, "package.json")))
     .map(dir => ({ dir, manifest: JSON.parse(readFileSync(join(base, dir, "package.json"), "utf8")) }));
+}
+
+/** The directory a path outside a workspace belongs to: its workspace ("apps/cli") or its top-level folder ("scripts"). */
+const ownerOf = path => (/^(apps|packages)\//.test(path) ? path.split("/").slice(0, 2).join("/") : path.split("/")[0]);
+
+/** What one workspace's test/ imports against rules 1 and 2: undeclared packages and directories reached by path. */
+export function testImports({ dir, manifest }, base = root) {
+  const rootManifest = JSON.parse(readFileSync(join(base, "package.json"), "utf8"));
+  const declared = new Set([manifest.name, ...Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies,
+    ...manifest.devDependencies, ...rootManifest.dependencies, ...rootManifest.devDependencies })]);
+  const undeclared = new Set(), reaches = new Set();
+  for (const file of walk(join(base, dir, "test"))) {
+    for (const specifier of importsOf(readFileSync(file, "utf8"))) {
+      if (specifier.startsWith(".")) {
+        const target = relative(base, normalize(join(dirname(file), specifier)));
+        if (target !== dir && !target.startsWith(`${dir}/`)) reaches.add(ownerOf(target));
+      } else if (!isBuiltin(specifier) && !declared.has(packageName(specifier))) undeclared.add(packageName(specifier));
+    }
+  }
+  return { undeclared: [...undeclared].sort(), reaches: [...reaches].sort() };
 }
 
 /** Violations of rules 1 and 2 in one workspace's src/, as readable lines. */
@@ -123,6 +145,16 @@ test("a workspace declares only the workspace packages its layer may depend on",
 test("production sources import only declared packages and never reach into another workspace by path", () => {
   const problems = workspaces().flatMap(workspace => sourceViolations(workspace));
   assert.deepEqual(problems, [], "declare the dependency in the workspace's own package.json, or import the other workspace by its package name");
+});
+
+test("tests import undeclared packages or other directories only where TEST_EXCEPTIONS records it", () => {
+  const actual = {};
+  for (const workspace of workspaces()) {
+    const found = testImports(workspace);
+    if (found.undeclared.length || found.reaches.length) actual[workspace.dir] = found;
+  }
+  assert.deepEqual(actual, TEST_EXCEPTIONS,
+    "a new entry means a test imports something its workspace does not declare or reaches into another directory: declare it as a devDependency or import by package name; a missing entry means the exception is gone, so delete it from TEST_EXCEPTIONS");
 });
 
 test("only the recorded coordinator modules write to PostgreSQL directly", () => {

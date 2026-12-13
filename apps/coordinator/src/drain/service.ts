@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { hasDecisionAuthority, isProjectMember, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
+import { recordInstanceDrainChange } from "@evoloop/adapter-postgres/instance-drain";
 
 import type { DrainInFlight, DrainState, DrainStatus } from "@evoloop/contracts/instance-drain";
 export type { DrainInFlight, DrainState, DrainStatus };
@@ -65,8 +66,7 @@ export class DrainControl {
       const target = action === "start" ? "draining" : "active";
       if (row.state !== target) {
         const version = Number(row.version) + 1;
-        await client.query("UPDATE instance_drain SET state=$1,version=$2,actor_id=$3,reason=$4,changed_at=now() WHERE singleton", [target, version, principal.actorId, text]);
-        await client.query("INSERT INTO instance_drain_event(event_id,action,version,actor_id,reason,at) VALUES($1,$2,$3,$4,$5,now())", [randomUUID(), action, version, principal.actorId, text]);
+        await recordInstanceDrainChange(client, { state: target, version, action, actorId: principal.actorId, reason: text, eventId: randomUUID() });
         changed = true;
       }
       await client.query("COMMIT");
