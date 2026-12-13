@@ -201,6 +201,15 @@ export class PgConnectorDeliveryDecisions {
       ORDER BY delivery_id LIMIT 2`,[projectId,bindingId]);
     return result.rows.map(of);
   }
+  /** A confirmed claim may predate its decision; do not depend on the pump's memory or the remote inbox page. */
+  async pendingClaimedDeliveries(projectId:string,bindingId:string):Promise<number[]>{
+    const result=await this.db.query(`SELECT c.delivery_id FROM connector_claim_attempt c
+      LEFT JOIN connector_delivery_decision d USING (project_id,binding_id,delivery_id)
+      WHERE c.project_id=$1 AND c.binding_id=$2 AND c.observed_at IS NOT NULL
+        AND NOT c.retry_allowed AND d.state IS DISTINCT FROM 'completed'
+      ORDER BY c.delivery_id LIMIT 2`,[projectId,bindingId]);
+    return result.rows.map(row=>Number(row.delivery_id));
+  }
   async prepare(input:Omit<DeliveryDecision,'state'>):Promise<DeliveryDecision>{
     if(input.observed)throw new Error("Observed replies require exclusive preparation");
     const result=await this.db.query(`INSERT INTO connector_delivery_decision
@@ -244,7 +253,12 @@ export class PgConnectorDeliveryDecisions {
     const result=await this.db.query(`UPDATE connector_delivery_decision SET state='complete_attempted',updated_at=now()
       WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND observed_reply IS NULL
         AND (state='observed' OR (decision<>'reply' AND state='prepared'))
-      RETURNING delivery_id`,[input.projectId,input.bindingId,input.deliveryId]);
+        AND state=$4 AND route_version=$5 AND route_owner=$6 AND route_epoch=$7 AND route_session_ref=$8
+        AND conversation_id=$9 AND cursor_start=$10 AND cursor_end=$11
+        AND decision=$12 AND request_id IS NOT DISTINCT FROM $13 AND content IS NOT DISTINCT FROM $14
+      RETURNING delivery_id`,[input.projectId,input.bindingId,input.deliveryId,input.state,input.routeVersion,
+        input.routeOwner,input.routeEpoch,input.routeSessionRef,input.conversationId,input.cursorStart,input.cursorEnd,
+        input.decision,input.requestId,input.content]);
     return result.rowCount===1;
   }
   async markCompleted(input:DeliveryDecision,terminal:TerminalDeliveryObservation):Promise<boolean>{

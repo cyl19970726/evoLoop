@@ -136,11 +136,12 @@ test("微信连接 lists routes with their deliveries and keeps the create form 
 test("微信连接 shows the unsettled batch at both widths and clears it after readback",
   { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {
     let settled = false;
+    let state: "active" | "paused" = "active";
     let reason = "completion_unconfirmed";
     const path = `/api/projects/${projectId}/message-connectors/routes`;
     const { page, errors } = await open(t, requested => requested === path
-      ? { value: { items: [settled ? route : {
-        ...route, blockage: { deliveryId: 12, reason },
+      ? { value: { items: [settled ? { ...route, state } : {
+        ...route, state, blockage: { deliveryId: 12, reason },
       }], nextCursor: null } } : null);
     const card = page.locator(".connector-card").filter({ hasText: "前端改版群" });
     for (const [width, height] of [[1440, 900], [390, 844]]) {
@@ -150,6 +151,7 @@ test("微信连接 shows the unsettled batch at both widths and clears it after 
       assert.equal(await page.evaluate(noOverflow), true);
       if (shots) await page.screenshot({ path: `${shots}/connectors-unsettled-${width}.png`, fullPage: true });
     }
+    state = "paused";
     reason = "binding_unavailable";
     await page.getByRole("button", { name: "重新读取", exact: true }).click();
     for (const [width, height] of [[1440, 900], [390, 844]]) {
@@ -162,7 +164,7 @@ test("微信连接 shows the unsettled batch at both widths and clears it after 
     settled = true;
     await page.getByRole("button", { name: "重新读取", exact: true }).click();
     await card.getByText("投递卡住", { exact: true }).waitFor({ state: "hidden" });
-    assert.match(await card.innerText(), /前端改版群\s*启用/);
+    assert.match(await card.innerText(), /前端改版群\s*暂停/);
     assert.deepEqual(errors, []);
   });
 
