@@ -134,3 +134,30 @@ test("role.revise refuses a closed Role and invalid first Task or review date; r
   const role = await uow.read(projectId, r => r.getRole(another));
   assert.deepEqual([role?.version, role?.state, role?.proposal.title], [1, "candidate", "Another role"]);
 });
+
+test("rejecting a revision of an accepted Role returns it to its last accepted text; deferring keeps the revision pending", async () => {
+  const first = await task("first accepted task", "manager"), second = await task("second revision task", "manager");
+  const roleId = randomUUID();
+  const run = (command: Record<string, unknown>) => workflow.execute(reviewer, { projectId, operationId: randomUUID(), roleId, ...command } as Parameters<typeof workflow.execute>[1]);
+  await workflow.execute(manager, { type: "role.propose", projectId, operationId: randomUUID(), roleId, proposal: proposal(first) });
+  assert.equal((await run({ type: "role.decide", expectedVersion: 1, decision: "accept-trial", reason: "reviewed" })).status, "applied");
+  const accepted = await uow.read(projectId, r => r.getRole(roleId));
+  assert.equal((await run({ type: "role.revise", expectedVersion: 2, proposal: proposal(second, { title: "Rejected wording", reviewAtUtc: "2026-11-20T00:00:00.000Z" }), reason: "try a wider scope" })).status, "applied");
+  // Deferring keeps the revision pending: the Role is not live again until the revision is decided.
+  assert.equal((await run({ type: "role.decide", expectedVersion: 3, decision: "defer", reason: "not this week" })).status, "applied");
+  assert.deepEqual(await uow.read(projectId, r => r.getRole(roleId)).then(role => [role?.state, role?.proposal.title]), ["deferred", "Rejected wording"]);
+
+  const rejected = await run({ type: "role.decide", expectedVersion: 4, decision: "reject", reason: "keep the accepted scope" });
+  assert.equal(rejected.status, "applied", JSON.stringify(rejected));
+  const role = await uow.read(projectId, r => r.getRole(roleId));
+  assert.deepEqual([role?.version, role?.state, role?.proposal, role?.reviewAtUtc, role?.trialStartedAtUtc],
+    [5, "trial", accepted?.proposal, accepted?.reviewAtUtc, accepted?.trialStartedAtUtc], "the Role is live again on the accepted text");
+  const history = await uow.read(projectId, r => r.listRevisions(roleId));
+  assert.deepEqual(history.map(item => [item.version, item.state]), [[1, "candidate"], [2, "trial"], [3, "candidate"], [4, "deferred"], [5, "trial"]]);
+  assert.equal(history[4]!.reason, "keep the accepted scope");
+  const decisions = await rows<{ decision: string; revision_id: string }>(`SELECT decision,revision_id FROM role_decision WHERE project_id=$1 AND role_id=$2 ORDER BY created_at_utc,decision`, [projectId, roleId]);
+  assert.deepEqual(decisions.map(item => item.decision).sort(), ["accept-trial", "defer", "reject"]);
+  assert.equal(decisions.find(item => item.decision === "reject")!.revision_id, history[4]!.id, "the reject decision is recorded on the restored revision");
+  // The Role can be revised again; a first proposal that was rejected stays closed (previous test).
+  assert.equal((await run({ type: "role.revise", expectedVersion: 5, proposal: proposal(second, { title: "Second try" }), reason: "narrower" })).status, "applied");
+});

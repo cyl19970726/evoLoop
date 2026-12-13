@@ -12,25 +12,29 @@ interface PendingNotice {
   review_at_utc: Date; cwd: string; authorization_scope: string;
 }
 
-function roleNoticeText(n: PendingNotice): string {
+/** The working part of a Role revision, in the order an agent uses it. Evidence, alternatives and trial terms are for the
+ * decider and stay in the revision, which the read entry fixes to this exact accepted version. */
+export function roleNoticeText(n: Pick<PendingNotice, "project_id" | "role_id" | "revision_id" | "version" | "initial" | "proposal" |
+  "reason" | "revision_reason" | "review_at_utc">): string {
   const heading = n.initial ? `职责说明 · 第 ${n.version} 版` : `职责说明更新到第 ${n.version} 版`;
+  const list = (items: string[]) => items.join("；");
   const fields: [string, string][] = [
-    ["职责", n.proposal.title],
-
-    ["负责范围", n.proposal.ownerScope], ["做法", n.proposal.workflow],
-    ["交付", n.proposal.deliverables.join("\n")], ["交接边界", n.proposal.handoffBoundary],
+    ["职责", n.proposal.title], ["目标", n.proposal.goal], ["负责范围", n.proposal.ownerScope],
+    ["什么时候做", list(n.proposal.triggers)], ["用到的输入", list(n.proposal.inputs)],
+    ...(n.proposal.writableAssets.length ? [["可以改的", list(n.proposal.writableAssets)] as [string, string]] : []),
+    ["做法", n.proposal.workflow], ["交付", list(n.proposal.deliverables)], ["交接边界", n.proposal.handoffBoundary],
     ["回看日", n.review_at_utc.toISOString()],
   ];
   if (!n.initial) {
     fields.splice(1, 0, ["修订理由", n.revision_reason ?? n.reason]);
     if (n.revision_reason && n.revision_reason !== n.reason) fields.splice(2, 0, ["接受理由", n.reason]);
   }
-  const read = `开工前读取当前职责：evoloop read role ${n.role_id} --project ${n.project_id}`;
+  // A fixed revision, not the Role's current text: a later candidate is not in force until it is accepted.
+  const read = `本版完整原文：evoloop get /api/projects/${n.project_id}/roles/${n.role_id}/revisions/${n.revision_id}`;
   const body = (limit: number) => [heading, ...fields.map(([label, value]) =>
     `${label}：${value.length <= limit ? value : value.slice(0, limit) + "…（节选）"}`), read].join("\n");
   const full = body(Infinity);
-  if (full.length <= 16000) return full;
-  return body(1650) + `\n本版完整原文：evoloop get /api/projects/${n.project_id}/roles/${n.role_id}/revisions/${n.revision_id}`;
+  return full.length <= 16000 ? full : body(1200);
 }
 
 type MessageSettings = {enabled: boolean; grants: Array<OrdinaryMessageGrant & {senderKind?: "local" | "hub" | undefined}>};
@@ -62,14 +66,67 @@ export async function postRoleNotices(pool: Pool, workflow: Pick<WorkflowService
   }
 }
 
+/**
+ * A revision is in force when it is trial/active and was accepted, kept by a review, or pinned by a Session binding
+ * (`pinned`: the binding to count, e.g. one Session's, or every binding of the Role). A binding revision repeats the
+ * accepted text under a new version number.
+ */
+export const inForceRevision = (alias: string, pinned: string) => `${alias}.state IN ('active','trial') AND (${pinned}
+  OR EXISTS (SELECT 1 FROM role_decision d WHERE d.project_id=${alias}.project_id AND d.role_id=${alias}.role_id
+    AND d.revision_id=${alias}.revision_id AND d.decision='accept-trial')
+  OR EXISTS (SELECT 1 FROM role_trial_review v WHERE v.project_id=${alias}.project_id AND v.role_id=${alias}.role_id
+    AND v.revision_id=${alias}.revision_id AND v.decision IN ('activate','continue-trial')))`;
+const anyBinding = (alias: string) => `EXISTS (SELECT 1 FROM role_session_binding x WHERE x.project_id=${alias}.project_id
+  AND x.role_id=${alias}.role_id AND x.role_revision_id=${alias}.revision_id)`;
+/** The Role's text in force: its latest in-force revision across all bindings. */
+export const roleInForceSql = `SELECT r.* FROM role_revision r WHERE r.project_id=$1 AND r.role_id=$2 AND ${inForceRevision("r", anyBinding("r"))}
+  ORDER BY r.version DESC LIMIT 1`;
+/** Working text only: classification is not part of what a Session is told. */
+const text = (alias: string) => `(${alias}.proposal - 'roleClass' - 'templateKey')`;
+
+/**
+ * The Role revision a Session works by. A pending revision (candidate or deferred) is not in force until it is accepted,
+ * so a Run's first packet and each message's Role context point here, not at the Role's current revision.
+ * Null when the Role has never been accepted.
+ */
+export async function effectiveRoleRevisionId(pool: Pick<Pool, "query">, projectId: string, roleId: string, sessionId: string): Promise<string | null> {
+  const {rows} = await pool.query<{revision_id: string | null}>(`SELECT COALESCE(
+    (SELECT e.revision_id FROM session_effective_role_description e WHERE e.project_id=$1 AND e.role_id=$2 AND e.session_id=$3),
+    (SELECT revision_id FROM (${roleInForceSql}) r)) revision_id`, [projectId, roleId, sessionId]);
+  return rows[0]?.revision_id ?? null;
+}
+
+/**
+ * Per bound Session: the version in force, the last delivered notice and the last work done.
+ * A message Turn records its exact Role pointer; a Run is matched to the version accepted when it was created.
+ */
 export async function roleDescriptionDeliveries(pool: Pool, projectId: string, roleId: string): Promise<RoleDescriptionDelivery[]> {
-  const {rows} = await pool.query(`SELECT e.session_id,p.display_name,e.version current_version,last.version,last.delivered_at
-    FROM session_effective_role_description e LEFT JOIN session_profile p ON p.project_id=e.project_id
-      AND p.target_kind='owned' AND p.target_id=e.session_id
+  const {rows} = await pool.query(`WITH role_text AS (${roleInForceSql})
+    SELECT e.session_id,p.display_name,e.version current_version,last.version,last.delivered_at,
+      msg.at message_at,msg.version message_version,run.at run_at,run.version run_version,
+      ${text("own")} IS NOT DISTINCT FROM (SELECT ${text("t")} FROM role_text t) same_text
+    FROM session_effective_role_description e
+    JOIN role_session_binding b ON b.project_id=e.project_id AND b.session_id=e.session_id
+    JOIN role_revision own ON own.project_id=e.project_id AND own.role_id=e.role_id AND own.revision_id=e.revision_id
+    LEFT JOIN session_profile p ON p.project_id=e.project_id AND p.target_kind='owned' AND p.target_id=e.session_id
     LEFT JOIN LATERAL (SELECT r.version,n.delivered_at FROM role_session_notice n JOIN role_revision r USING(project_id,role_id,revision_id)
       WHERE n.project_id=e.project_id AND n.session_id=e.session_id AND n.delivered_at IS NOT NULL
       ORDER BY n.delivered_at DESC,r.version DESC LIMIT 1) last ON true
+    LEFT JOIN LATERAL (SELECT m.started_at at,r.version FROM session_message_processing m
+      LEFT JOIN role_revision r ON r.project_id=m.project_id AND r.role_id=e.role_id AND r.revision_id=
+        substring(m.role_context from '@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})')::uuid
+      WHERE m.project_id=e.project_id AND m.session_id=e.session_id AND m.role_context IS NOT NULL
+      ORDER BY m.started_at DESC LIMIT 1) msg ON true
+    LEFT JOIN LATERAL (SELECT u.created_at at,(SELECT a.version FROM role_revision a WHERE a.project_id=e.project_id AND a.role_id=e.role_id
+        AND a.created_at_utc<=u.created_at AND ${inForceRevision("a", "a.revision_id=b.role_revision_id")} ORDER BY a.version DESC LIMIT 1) version
+      FROM runtime_run u WHERE u.project_id=e.project_id AND u.session_id=e.session_id ORDER BY u.created_at DESC LIMIT 1) run ON true
     WHERE e.project_id=$1 AND e.role_id=$2 ORDER BY p.display_name,e.session_id`, [projectId, roleId]);
-  return rows.map(row => ({ sessionId: row.session_id, name: row.display_name, currentVersion: row.current_version,
-    deliveredVersion: row.version, deliveredAt: row.delivered_at?.toISOString() ?? null }));
+  return rows.map(row => {
+    const runLater = row.run_at && (!row.message_at || row.run_at > row.message_at);
+    const at: Date | null = runLater ? row.run_at : row.message_at ?? null;
+    return { sessionId: row.session_id, name: row.display_name, currentVersion: row.current_version,
+      deliveredVersion: row.version, deliveredAt: row.delivered_at?.toISOString() ?? null, sameTextAsRole: row.same_text,
+      lastWorkedAt: at?.toISOString() ?? null, lastWorkedKind: at ? (runLater ? "run" : "message") : null,
+      lastWorkedVersion: at ? (runLater ? row.run_version : row.message_version) ?? null : null };
+  });
 }

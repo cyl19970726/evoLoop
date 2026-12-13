@@ -19,7 +19,7 @@
 - **`runtime.session.reserve` + `role.bindSession`。** 也可以。目录按**职责绑定**归类：Session 一旦绑定到某个职责，就归入该职责的类别（业务或系统），**不会**因为没有显示资料而落进“待归类”；没有绑定的 ready Session 仍不被猜测，留在“待归类”。区别只在名字：没人命名时，目录显示“<职责> · Claude/Codex”，同名的再加“标识 <8 位>”，并在第二行写运行时和模型（例如“Claude · sonnet”“Codex · 默认模型”）。想要“功能开发 · 验收”这样的名字，用 `session profile set`（显示名）补上；这是命名，不是归类的前提。
 - 归类规则在服务端的目录读取里（`packages/adapter-postgres/src/session-observation.ts`），不是给某个 Session 补显示资料；有测试：`session-directory-binding.test.ts`。
 
-配置中的 `runtime.materialCli` 可按原 `sessionId` 精确绑定，或为同一项目、Role 和 Session 发起者设置 `roleId` 备用绑定；精确 Task/Session 绑定优先。`runtime.roleSkills` 按项目和 Role 列出 `.agents/skills/<name>/SKILL.md`，未列时默认项目业务 skill。受管首包给出职责修订和 skill 的服务源码 commit/hash 固定读取入口；首次承接、版本变化或上下文不可用时读取，普通接续只核引用，不重复加载全文。准备状态会报告当前服务是否有对应 grant、可信 CLI、Role actor、项目工作目录及 skill。新增 grant 或 CLI 绑定仍须按[本机运行](local-run.md)部署配置，旧的 Session 专用绑定继续有效。原生联系 Lead 的能力须在实际宿主验证；Task discussion 可留问题，保存消息不证明 Lead 已收到。
+配置中的 `runtime.materialCli` 可按原 `sessionId` 精确绑定，或为同一项目、Role 和 Session 发起者设置 `roleId` 备用绑定；精确 Task/Session 绑定优先。`runtime.roleSkills` 按项目和 Role 列出 `.agents/skills/<name>/SKILL.md`，未列时默认项目业务 skill。受管首包给出职责修订和 skill 的服务源码 commit/hash 固定读取入口；首次承接、版本变化或上下文不可用时读取，普通接续只核引用，不重复加载全文。首包和每个消息 Turn 的职责修订都是该 Session 生效的版本：修订待定（candidate、deferred）期间仍指向此前接受的那一版。职责说明通知（“职责说明 · 第 N 版”）带职责、目标、负责范围、什么时候做、用到的输入、可以改的、做法、交付、交接边界和回看日，末行给出本版固定原文的读取命令；依据、备选、基线与退出条件留在修订里，供决定和回看用。准备状态会报告当前服务是否有对应 grant、可信 CLI、Role actor、项目工作目录及 skill。新增 grant 或 CLI 绑定仍须按[本机运行](local-run.md)部署配置，旧的 Session 专用绑定继续有效。原生联系 Lead 的能力须在实际宿主验证；Task discussion 可留问题，保存消息不证明 Lead 已收到。
 
 #### 编制所需私有配置清单（`session prepare` 缺项时）
 

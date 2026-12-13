@@ -76,6 +76,8 @@ export interface RoleTaskSnapshot { id: string; owner: string; version: number; 
 export interface RoleRuntimeSessionSnapshot { id: string; roleId: string; state: string; nativeThreadId: string | null; runtimeProvider?: RuntimeProvider }
 export interface RoleTransaction {
   getRole(roleId: string): Promise<RoleRecord | null>;
+  /** Oldest first. Read only when a rejected revision returns a once-accepted Role to its last accepted state. */
+  listRevisions(roleId: string): Promise<RoleRevision[]>;
   createRole(record: RoleRecord, revision: RoleRevision): Promise<void>;
   advanceRole(record: RoleRecord, expectedVersion: number, revision: RoleRevision): Promise<void>;
   addDecision(value: RoleDecision): Promise<void>;
