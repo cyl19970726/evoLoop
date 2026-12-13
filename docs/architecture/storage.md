@@ -173,7 +173,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | 表 | 迁移 | 记录什么，关键约束 |
 | --- | --- | --- |
 | `runtime_run` | 004、014、015、034、035、055、067、078、094、099 | 一次运行：复合外键到 `basis_set` 和 `runtime_session`；`operation_id` 唯一；输入和输入 hash；状态 `requested`、`dispatching`、`running`、`completed`、`failed`、`interrupted`、`unknown`；同一 Task、同一 Session 各至多一个未结束的 Run；原生 Turn 在项目内唯一；来源不可改、不能删除。另有评估归属列、执行配置快照、`usage` 与 `cost_usd`（空表示运行时没报）、`failure_category`（额度、鉴权、上下文超长等，额度和鉴权类失败据此开提供方暂停，并让该 Run 关闭的恢复门随暂停解除一起恢复）、`actual`（运行时实际回报的模型、推理强度和子代理模型，没观察到的字段留空，不从配置填） |
-| `runtime_run` 停止标记 | 078、079 | `stop_requested_at`、`stop_reason`、`stop_requested_by` 要么全空要么全有，写入后不可改；不新增 Run 状态。同一事务把该 Run 已签未封存的提交（`submitted`、`blocked`）改为 `rejected: RUN_STOPPED`，并标记同一 Session 里同一 Task 的排队消息被取代；触发器拒绝引用已停止 Run 的新提交和交付，以及 Task 上有未结束的已停止 Run 时不带 Run 的交付；已停止 Run 的失败或中断不关开着的恢复门，也不发 Leader 通知 |
+| `runtime_run` 停止标记 | 078、079、136 | `stop_requested_at`、`stop_reason`、`stop_requested_by` 要么全空要么全有，写入后不可改；不新增 Run 状态。同一事务把该 Run 已签未封存的提交（`submitted`、`blocked`）改为 `rejected: RUN_STOPPED`，并标记同一 Session 里同一 Task 的排队消息被取代。停止和消息被取代都记录原请求时刻。提交与消息各自的更新时间取原更新时间和请求时刻中较晚者，避免毫秒级请求覆盖同一毫秒内更晚的微秒级记录。触发器拒绝引用已停止 Run 的新提交和交付，以及 Task 上有未结束的已停止 Run 时不带 Run 的交付；已停止 Run 的失败或中断不关开着的恢复门，也不发 Leader 通知 |
 | `runtime_record_event` | 004 | Run 或 Session 的事件，不可变 |
 | `ordinary_run_submission` | 041 | 受管执行者在 Run 里本人署名的首个提交意图，每个 Run 一条：`submitted`、`blocked`、`sealing`、`unknown`、`sealed`、`rejected`；原命令和 Run 绑定不变，预留未来 Delivery 的操作 ID |
 | `delivery` | 002、015、040 | 交付：TaskRevision、成果地址与修订、内容 hash、技术结果与证据；`run_id` 以同项目同 Task 的外键固定来源 Run（旧行为空）；提交者和来源 Run 版本 |

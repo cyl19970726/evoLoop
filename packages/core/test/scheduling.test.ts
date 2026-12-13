@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { computeDue, ScheduleRuleError } from "../src/scheduling/index.js";
-import type { ScheduleRevision } from "../../contracts/src/scheduling.js";
+import type { ScheduleRevision } from "@evoloop/contracts/scheduling";
 
 const revision = (rule: ScheduleRevision["rule"], timezone = "UTC", misfire: ScheduleRevision["misfire"] = { kind: "latest" }): ScheduleRevision => ({
   projectId: randomUUID(), scheduleId: randomUUID(), id: randomUUID(), version: 1, timezone, rule, misfire, overlap: "skip",
