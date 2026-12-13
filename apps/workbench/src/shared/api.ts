@@ -1,3 +1,5 @@
+import { ownWorkbenchAddress } from "./appPath";
+export { ownWorkbenchAddress } from "./appPath";
 import type {
   Command, CommandResult, Document, DocumentDetail, DocumentListKind, DocumentRevision, DocumentRevisionPage, DocumentStatusFilter,
   Impact, Operation, Page, Principal, Project, Task, TaskDetail, TaskRevision, BasisSet, DocumentTaskReference, Goal, GoalRevision, Stage, StageRevision, StageReview,
@@ -18,7 +20,7 @@ import type {
   LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
 } from "@evoloop/contracts/work-index";
 import type { ProviderHoldListing } from "@evoloop/contracts/provider-hold";
-import type { JumpBatchResult, JumpResult } from "@evoloop/contracts/object-jump";
+import type { JumpBatchResult, JumpResult, JumpTitleResult } from "@evoloop/contracts/object-jump";
 import type { ProjectCapabilitiesView, ProjectMembersView, ProjectRepositoriesView } from "@evoloop/contracts/project-configuration";
 export type {
   ProjectCapabilitiesView, ProjectCapability, ProjectMember, ProjectMembersView, ProjectRepositoriesView, ProjectRepository,
@@ -165,6 +167,7 @@ export function api(token = "", timeoutMs = 15000) {
       return hubProjectView(hub);
     },
     /** “跳到”: the objects of this project a pasted id, id prefix or PR number names (at most 10). */
+    jumpTitles: (p: string, text: string, signal: AbortSignal) => call<JumpTitleResult>(`${projectPath(p)}/jump/titles?q=${key(text)}`, { signal }),
     jump: (p: string, text: string, signal?: AbortSignal) => call<JumpResult>(`${projectPath(p)}/jump?q=${key(text)}`, signal ? { signal } : undefined),
     /** Body links: what up to 50 candidates found in a text name in this project (one read per page). */
     jumpRefs: (p: string, candidates: readonly string[], signal?: AbortSignal) => call<JumpBatchResult>(`${projectPath(p)}/jump/refs?q=${key(candidates.join(","))}`, signal ? { signal } : undefined),
@@ -217,7 +220,7 @@ export function api(token = "", timeoutMs = 15000) {
         `${projectPath(p)}/work-management/index?view=${view}&limit=50${cursor ? `&cursor=${key(cursor)}` : ""}${includeClosed ? "&includeClosed=true" : ""}`, { signal }),
     leaderTask: (p: string, id: string) => call<LeaderWorkTask>(
       `${projectPath(p)}/work-management/tasks/${key(id)}`),
-    acceptanceRelay: (p: string, id: string) => call<{ items: import("@evoloop/contracts/acceptance-relay").AcceptanceRelayView[] }>(
+    acceptanceRelay: (p: string, id: string) => call<{ items: import("@evoloop/contracts/acceptance-relay").AcceptanceRelayView[]; canLinkObservation?: boolean }>(
       `${projectPath(p)}/tasks/${key(id)}/acceptance-relay`),
     recordHumanAcceptance: async (p: string, taskId: string, relayId: string, step: "read" | "observation",
       command: { operationId: string; expectedVersion: number; evidence?: string; observationId?: string }) => {
@@ -284,14 +287,6 @@ export function api(token = "", timeoutMs = 15000) {
     operation: async (p: string, id: string) => checkedOperation(await call<unknown>(`${projectPath(p)}/operations/${key(id)}`), id),
     command: async (command: Command) => checkedCommandResult(await call<unknown>("/api/commands", { method: "POST", body: JSON.stringify(command) }), command.operationId),
   };
-}
-
-/**
- * A link to the workbench itself: this machine's own loopback (a pilot named another local port), or the address the page was opened at now (#219: behind the Hub the
- * workbench has the Hub's address, and a delivery's deep link names it). Compared as a whole origin, so a look-alike host is not the page's own address.
- */
-export function ownWorkbenchAddress(url: URL, currentOrigin: string | undefined = typeof window === "undefined" ? undefined : window.location.origin): boolean {
-  return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || (!!currentOrigin && url.origin === currentOrigin);
 }
 
 /** Only navigate to this project's known routes or ordinary web URLs. */

@@ -1,3 +1,4 @@
+import { requireTeamRoute } from "../team.js";
 import { holdsProvider, providerHeldMessage } from '@evoloop/contracts/provider-hold';
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
 import type { SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from "@evoloop/contracts/session-messages";
@@ -15,6 +16,13 @@ const applied = (op:string,id:string,version:number):AppliedResult => ({status:'
 
 /** How long a dispatch must have been under way before a missing bound Turn may be judged never started (Task a533cb64). */
 export const NEVER_STARTED_GRACE_MS=10*60_000;
+export const QUIET_FAILURE_GRACE_MS=10*60_000;
+interface QuietFailureEvidence {
+  threadId:string;
+  messageVersion:number;
+  processingVersion:number;
+  quietSince:number;
+}
 /** What proves that a bound native Turn never started: the newest native Turn had already ended before this dispatch began. */
 export interface NeverStartedProof { nativeTurnId:string; newestTurnId:string; newestCompletedAtUtc:string; processingStartedAt:string }
 const TERMINAL_TURN=['completed','failed','interrupted'];
@@ -170,6 +178,17 @@ export interface SessionMessageServiceDeps {uow:UnitOfWork;clock:Clock;ids:IdFac
   /** Local day for a Turn ledger owned by a runtime without cumulative native observations. */
   usageDay?(at:string):string;
 }
+/** A Task reference alone is not a confirmation. Recover the registered line request and controller. */
+async function checkRoute(reader: Reader, item: SessionMessageRecord, sessionId: string, receiver: string) {
+  if (!reader.team) return;
+  const entry = item.context ? await reader.sessionLines?.getLiveSessionLineEntryForTask(item.context.taskId) : null;
+  const confirmation = entry?.messageId === item.id && entry.sessionId === sessionId &&
+    (await reader.sessionLines?.getSessionLine(sessionId))?.controllerActorId === item.senderActorId;
+  if (confirmation && entry.pinnedActorId && entry.pinnedActorId !== receiver)
+    throw new DomainError("TEAM_BINDING_CHANGED", "The confirmation receiver has changed");
+  await requireTeamRoute(reader, item.senderActorId, sessionId, confirmation ? "task" : "direct", receiver);
+}
+
 /** Trusted coordinator path. No public command can claim a native turn or change processing evidence. */
 export class SessionMessageService {
   async manualStopPreflight(projectId:string,messageId:string):Promise<SessionMessageManualStopPreflight|null>{
@@ -196,6 +215,7 @@ export class SessionMessageService {
       !grant.receiverActorId?.trim()||grant.receiverActorId===item.senderActorId||
       (grant.maxTurns!==undefined&&(!Number.isSafeInteger(grant.maxTurns)||grant.maxTurns<1)))
       throw new DomainError('MESSAGE_GRANT_MISSING','exact ordinary conversation grant is unavailable');
+    if (!grant.connector) await checkRoute(reader, item, session.id, grant.receiverActorId);
     const full=session.sandbox==='danger-full-access'&&session.approvalPolicy==='never'&&!grant.connector;
     const standard=grant.connector?.mode==='standard'&&session.sandbox==='danger-full-access'&&
       session.approvalPolicy==='never'&&!!session.authorizationScope&&
@@ -258,6 +278,16 @@ export class SessionMessageService {
   async isBusy(projectId:string,sessionId:string){return this.deps.uow.read(projectId,async r=>await r.sessionMessages?.hasActiveSessionMessage(sessionId)??false);}
   async noteBlocked(projectId:string,messageId:string,reason:string|null){await this.deps.uow.transaction(projectId,async tx=>{
     await tx.sessionMessages?.setSessionMessageBlockedReason(messageId,reason);});}
+  async noteTurnWait(message:SessionMessageRecord,turnId:string,reason:string|null):Promise<void>{
+    if(message.blockedReason===reason)return;
+    await this.deps.uow.transaction(message.projectId,async tx=>{
+      const store=tx.sessionMessages!;
+      const p=await store.getSessionMessageProcessing(message.id);
+      if(!p||p.nativeTurnId!==turnId||!['unknown','running'].includes(p.state))return;
+      await store.updateSessionMessage({...message,blockedReason:reason,updatedAt:this.deps.clock.now(),
+        version:message.version+1},message.version);
+    });
+  }
   async beginDispatch(projectId:string,messageId:string,processingId:string,operationId:string,readOnlyPolicyFingerprint:string,
     roleContext:string|null=null):Promise<SessionMessageProcessing>{
     return this.deps.uow.transaction(projectId,async tx=>{
@@ -335,6 +365,7 @@ export class SessionMessageService {
       const gate=required(await tx.recovery?.lockRecoveryGate(session.id)??null,'recovery gate');
       const proof=processing.preTurnProof;
       const grant=await this.deps.grantFor(message,session);
+      if (grant && !grant.connector) await checkRoute(tx, message, session.id, grant.receiverActorId);
       if(message.version!==command.expectedMessageVersion||processing.version!==command.expectedVersion||
         message.state!=='unknown'||processing.state!=='unknown'||processing.nativeTurnId||
         processing.sessionId!==command.sessionId||processing.operationId!==command.originalOperationId||
@@ -379,6 +410,7 @@ export class SessionMessageService {
       const session=required(await tx.getRuntimeSession(p.sessionId),'Session');
       const gate=required(await tx.recovery?.lockRecoveryGate(session.id)??null,'recovery gate');
       const grant=await this.deps.grantFor(message,session);
+      if (grant && !grant.connector) await checkRoute(tx, message, session.id, grant.receiverActorId);
       if(message.state!=='unknown'||gate.phase!=='blocked'||gate.causeKind!=='message'||gate.causeId!==message.id||
         gate.version!==p.preTurnProof.gateVersionAtApproval||
         session.state!=='ready'||session.nativeThreadId!==p.preTurnProof.threadId||
@@ -428,23 +460,34 @@ export class SessionMessageService {
     });
   }
   async settle(projectId:string,messageId:string,turn:RuntimeTurn,response:string|null,
-    responseKind:SessionMessageResponseKind='native'):Promise<void>{
+    responseKind:SessionMessageResponseKind='native',quietFailure?:QuietFailureEvidence):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
-      if(!turn.completedAtUtc||!['completed','failed','interrupted'].includes(turn.status)||p.nativeTurnId!==turn.id)
+      const m=required(await store.getSessionMessage(messageId),'message');
+      const now=this.deps.clock.now();
+      const session=await tx.getRuntimeSession(p.sessionId);
+      let failure=turn.error?.summary??`Native Turn ${turn.status}`;
+      if(quietFailure){
+        const quietSince=Math.max(Date.parse(m.updatedAt),quietFailure.quietSince);
+        if(turn.completedAtUtc||!['interrupted','failed'].includes(turn.status)||turn.id!==p.nativeTurnId||
+          !['unknown','running'].includes(p.state)||p.version!==quietFailure.processingVersion||m.version!==quietFailure.messageVersion||
+          session?.nativeThreadId!==quietFailure.threadId||
+          !(Date.parse(now)-quietSince>=QUIET_FAILURE_GRACE_MS))
+          throw new DomainError('TURN_NOT_SETTLED','quiet failure evidence changed');
+        failure=turn.status==='interrupted'?'原生一侧已中断，没有完成时间':'原生一侧已失败，没有完成时间';
+        if(turn.error?.summary)failure+=`。${turn.error.summary}`;
+      }else if(!turn.completedAtUtc||!['completed','failed','interrupted'].includes(turn.status)||p.nativeTurnId!==turn.id)
         throw new DomainError('TURN_NOT_SETTLED','exact native Turn completion is required');
       if(['completed','failed'].includes(p.state))return;
-      const now=this.deps.clock.now();const ok=turn.status==='completed';const visible=!!response?.trim();
+      const ok=turn.status==='completed';const visible=!!response?.trim();
       await store.updateSessionMessageProcessing({...p,state:ok?'completed':'failed',response:ok&&visible?response!.slice(0,65536):null,
         responseKind:ok&&visible?responseKind:'native',
-        failure:ok?null:(turn.error?.summary??`Native Turn ${turn.status}`).slice(0,4000),
+        failure:ok?null:failure.slice(0,4000),
         failureCategory:ok?null:turn.error?.category??null,version:p.version+1,updatedAt:now},p.version);
-      const m=required(await store.getSessionMessage(messageId),'message');
-      await store.updateSessionMessage({...m,state:ok?(visible?'replied':'completed_without_reply'):'failed',version:m.version+1,updatedAt:now},m.version);
+      await store.updateSessionMessage({...m,blockedReason:null,state:ok?(visible?'replied':'completed_without_reply'):'failed',version:m.version+1,updatedAt:now},m.version);
       await store.markSessionMessageSettled(p.sessionId,messageId,now);
       // Codex's cumulative native observation already counts this Turn; only a runtime without that
       // source writes the bound Turn's provider accounting here.
-      const session=await tx.getRuntimeSession(p.sessionId);
       // Claude learns the exact model only from the settled Turn's own messages.
       if(turn.observedModel)await tx.recordSessionActualModel?.(p.sessionId,turn.observedModel,now);
       if(turn.usage&&tx.usage&&(session?.runtimeProvider??'codex')!=='codex')
@@ -455,7 +498,7 @@ export class SessionMessageService {
       // The first quota/authentication failure pauses the whole provider: every Session of it would fail the same way.
       if(!ok&&holdsProvider(turn.error?.category)){
         await tx.recovery?.openProviderHold({id:this.deps.ids.next(),provider:session?.runtimeProvider??'codex',
-          category:turn.error!.category,causeSessionId:p.sessionId,causeMessageId:messageId,
+          category:turn.error!.category,quotaResetAt:turn.error?.quotaResetAt??null,quotaResetText:turn.error?.quotaResetText??null,causeSessionId:p.sessionId,causeMessageId:messageId,
           reason:(turn.error?.summary??'quota or authentication failure').slice(0,1000)},now);
       }
     });

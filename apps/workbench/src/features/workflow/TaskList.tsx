@@ -7,15 +7,18 @@
 // 没关的 is one group named by that state. The closed Tasks are one line at the end; the team's capacity is folded under it.
 import React from "react";
 import { plainNames } from "../../shared/actorNames";
-import type { Task } from "@evoloop/contracts";
+import type { Task, TaskAttentionFollowUp } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Button, CollapsibleRow, EmptyState, ErrorState, Input, LoadingState, Meter, Select, StackedBar, cn, toneColor, type Tone } from "@evoloop/ui";
 import { api, errorText } from "../../shared/api";
+import { leaderProjectionMatchesTask } from "../../shared/leaderWorkLoad";
+import { scheduleRevisions } from "../../shared/scheduleSource";
 import { useProjectQuery } from "../../shared/query";
-import { completedInLastDay, groupList, laterWait, listGroupLabels, listGroupTones, plannedStart, returnedObservations, type ListGroup } from "../../shared/taskGroups";
+import { completedInLastDay, groupList, laterWait, listGroupLabels, listGroupTones, plannedStart, returnedObservations, waitingForReassignment, type ListGroup } from "../../shared/taskGroups";
 import { originKind, useHumanCheck, type HumanCheck } from "../../shared/taskSource";
 import { dayKeyOf, shortWhen } from "../../shared/dayTime";
 import { returnReason } from "../../shared/readerText";
+import { taskObservationHref } from "../../shared/taskNavigation";
 import { useMinuteNow } from "../../shared/useMinuteNow";
 import { OriginChip } from "../../shared/ui/OriginChip";
 import { readReportTaskFacts, type ReportTaskFacts } from "../../shared/taskFacts";
@@ -25,12 +28,14 @@ import { phaseStatus } from "../../shared/taskStatus";
 import { cognitionSummary } from "../../shared/workStatusPresentation";
 import { sessionHref } from "../sessions";
 import { CapacitySummary, teamSummary, useAgentNames } from "./TaskReconciliation";
-import { emptyListText, ListFooter, TaskListNotices } from "./TaskRail";
-import { assignmentSessionKey, defaultTaskListView, isClosedTask, matchingProjection, taskSorts, type TaskListView } from "./taskExperience";
+import { emptyListText, ListFooter, ReviewFilter, TaskListNotices } from "./TaskRail";
+import { TaskActor } from "./TaskActor";
+import { personalWork, assignmentSessionKey, defaultTaskListView, isClosedTask, matchingProjection, taskSorts, type TaskListView } from "./taskExperience";
 import { kindFilterLabels, sortLabels, stateFilterLabels } from "./taskListModel";
 import type { TaskMilestones } from "./taskMilestones";
 import { tableOrigin } from "./taskOrigin";
 import { latestChangePresentation } from "./taskWorkspacePresentation";
+import { scheduledShort } from "./taskTimingPresentation";
 import { closedTaskLine, TaskCurrentResponsibility } from "./TaskCurrentResponsibility";
 import { currentFollowUpTask } from "./taskFollowUp";
 import { attentionHref, attentionPageLimit, openAttentionCounts, readOpenAttention } from "./taskAttentionRead";
@@ -41,14 +46,16 @@ type Facts = ReadonlyMap<string, ReportTaskFacts> | undefined;
  * The groups the rows fall in: whose hands (shared with 今天), two the list alone has for records it cannot place yet, and `state` — the one group
  * of a list of another state than 没关的 (已关闭, 全部…), named by that state.
  */
-type RowGroup = ListGroup | "unknown" | "cognition" | "state";
-const rowGroupLabels: Readonly<Record<RowGroup, string>> = { ...listGroupLabels, unknown: "来源与状态待核对", cognition: "判断与接续记录", state: "所选状态" };
-const rowGroupTones: Readonly<Record<RowGroup, Tone>> = { ...listGroupTones, unknown: "idle", cognition: "idle", state: "idle" };
+type RowGroup = ListGroup | "unknown" | "cognition" | "state" | "submitted" | "returned";
+const rowGroupLabels: Readonly<Record<RowGroup, string>> = { ...listGroupLabels,
+  submitted: "等我核对提交的证据", returned: "等我核对退回原因并重新安排", unknown: "来源与状态待核对", cognition: "判断与接续记录", state: "所选状态" };
+const rowGroupTones: Readonly<Record<RowGroup, Tone>> = { ...listGroupTones,
+  submitted: "sky", returned: "waiting", unknown: "idle", cognition: "idle", state: "idle" };
 /** The grey groups keep the heading's quiet colour; the rest are said in their tone. */
 const quietGroups = new Set<RowGroup>(["unassigned", "other", "later", "unknown", "cognition", "state"]);
 /** The heading of the one group of another state: the state's own name (全部 for all of them). */
 const stateGroupLabel = (filter: string) => filter === "all" ? "全部" : stateFilterLabels[filter] ?? "所选状态";
-interface Row { task: Task; item: LeaderWorkTask | undefined; later: ReturnType<typeof laterWait> }
+interface Row { task: Task; item: LeaderWorkTask | undefined; followUp: TaskAttentionFollowUp | null; later: ReturnType<typeof laterWait> }
 
 /** Facts are read for the open Tasks only, and at most this many at once (each one is three or four reads). */
 const factLimit = 80;
@@ -101,18 +108,18 @@ export function TaskList({ projectId, list, view, onView, linkFor, listHref, act
     return item && !isClosedTask(item.taskState) ? [item] : [];
   });
   const openItems = allOpenItems.slice(0, factLimit);
-  const factKey = openItems.map(item => `${item.taskId}:${item.version}`).join(",");
+  const factKey = openItems.map(item => `${item.taskId}:${item.currentRevisionId}:${item.workChangeSequence}`).join(",");
   const factRead = useProjectQuery(projectId, ["tasks", "list-facts", factKey], signal => readReportTaskFacts(projectId, openItems, new Map(), signal),
     { enabled: active && openItems.length > 0, retry: false, keepPrevious: true });
   const facts: Facts = factRead.data;
   // The follow-up record of each open Task: a next check set ahead puts the Task under 约好以后再看, as 今天 leaves it out of today's work.
   const followUps = useProjectQuery(projectId, ["tasks", "list-follow-ups", factKey], async signal => {
-    const client = api(), checks = new Map<string, string | null>();
+    const client = api(), checks = new Map<string, TaskAttentionFollowUp>();
     for (let offset = 0; offset < openItems.length; offset += 8) {
       signal.throwIfAborted();
       await Promise.all(openItems.slice(offset, offset + 8).map(async item => {
         const followUp = (await client.taskFollowUp(projectId, item.taskId).catch(() => null))?.followUp;
-        checks.set(item.taskId, followUp?.taskId === item.taskId && followUp.taskRevisionId === item.currentRevisionId ? followUp.nextCheckAt : null);
+        if (followUp?.taskId === item.taskId && followUp.taskRevisionId === item.currentRevisionId) checks.set(item.taskId, followUp);
       }));
     }
     return checks;
@@ -123,13 +130,22 @@ export function TaskList({ projectId, list, view, onView, linkFor, listHref, act
   const followCounts = attention.data ? openAttentionCounts(attention.data.items, list.tasks) : null;
   const rowOf = (task: Task): Row => {
     const item = matchingProjection(task, list.projections[task.id]);
-    return { task, item, later: item && !isClosedTask(item.taskState)
-      ? laterWait(item, { nextCheckAt: followUps.data?.get(task.id), executeAt: executeAt(facts?.get(task.id)) }, now) : null };
+    const recorded = followUps.data?.get(task.id);
+    const followUp = recorded?.taskRevisionId === item?.currentRevisionId ? recorded ?? null : null;
+    return { task, item, followUp, later: item && !isClosedTask(item.taskState)
+      ? laterWait(item, { nextCheckAt: followUp?.nextCheckAt, executeAt: executeAt(facts?.get(task.id)) }, now) : null };
   };
   const primary = list.groups.primary.map(rowOf);
   const placed = primary.filter((row): row is Row & { item: LeaderWorkTask } => !!row.item && !isClosedTask(row.item.taskState));
+  // In the review queue, say which decision is next. Preserve the separate group for work agreed for later.
+  const byResponsibility = groupList(placed).flatMap<{ group: RowGroup; rows: Row[] }>(entry => {
+    if (view.scope !== "review" || entry.group !== "other") return [entry];
+    return (["submitted", "returned"] as const).map(group => ({
+      group, rows: entry.rows.filter(row => row.item.personalHandoff?.state === group),
+    })).filter(group => group.rows.length);
+  });
   const groups: { group: RowGroup; rows: Row[] }[] = open
-    ? [...groupList(placed), ...primary.length > placed.length ? [{ group: "unknown" as const, rows: primary.filter(row => !placed.some(other => other.task.id === row.task.id)) }] : []]
+    ? [...byResponsibility, ...primary.length > placed.length ? [{ group: "unknown" as const, rows: primary.filter(row => !placed.some(other => other.task.id === row.task.id)) }] : []]
     : primary.length ? [{ group: "state" as const, rows: primary }] : [];
   if (list.groups.unknown.length) groups.push({ group: "unknown", rows: list.groups.unknown.map(rowOf) });
   if (list.groups.cognition.length) groups.push({ group: "cognition", rows: list.groups.cognition.map(rowOf) });
@@ -234,7 +250,7 @@ function Overview({ groups, loading }: { groups: { group: RowGroup; rows: Row[] 
 /** The milestone chips and the search; the other filters and the sort are folded into 更多筛选 (open whenever one is on). */
 function Filters({ list, view, onView, listHref, milestones }: { list: TaskListRead; view: TaskListView; onView(patch: Partial<TaskListView>, options?: { push?: boolean }): void;
   listHref(patch: Partial<TaskListView>): string; milestones: TaskMilestones }) {
-  const narrowed = view.kind !== defaultTaskListView.kind || view.sort !== defaultTaskListView.sort || view.scope !== defaultTaskListView.scope ||
+  const narrowed = view.kind !== defaultTaskListView.kind || view.sort !== defaultTaskListView.sort || view.scope === "mine" ||
     (view.filter !== "open" && view.filter !== "closed") || !!view.phase;
   const [moreOpen, setMoreOpen] = React.useState(narrowed);
   React.useEffect(() => { if (narrowed) setMoreOpen(true); }, [narrowed]);
@@ -277,6 +293,7 @@ function Filters({ list, view, onView, listHref, milestones }: { list: TaskListR
       {/* The chips show which milestone is chosen by their look; a screen reader hears it once, here (visually hidden). */}
       <p className="sr-only" role="status" data-milestone-filter="">{!chosen ? "" : chosen === "none" ? "只列不属于任何里程碑的未关闭任务" : `只列里程碑“${nameOf(chosen)}”名下的未关闭任务`}</p>
       <span className="flex-auto" />
+      <ReviewFilter list={list} view={view} onView={patch => onView(patch, { push: true })} />
       <Input type="search" aria-label="搜索任务" placeholder="搜任务名" value={view.query} onChange={event => onView({ query: event.target.value })}
         className="h-8 w-48 text-label max-compact:w-full max-compact:text-body" />
     </div>
@@ -315,17 +332,33 @@ interface RowContext {
   followCounts: ReadonlyMap<string, number> | null;
 }
 
+function ScheduledOrigin({ projectId, facts }: { projectId: string; facts?: ReportTaskFacts | undefined }) {
+  const origin = facts?.origin;
+  const scheduleId = origin?.scheduleId;
+  const revisions = useProjectQuery(projectId, ["schedules", scheduleId, "revisions"], () =>
+    scheduleRevisions("", projectId, scheduleId!), { enabled: !!scheduleId });
+  const rule = Array.isArray(revisions.data) ? revisions.data.find(item =>
+    item.id === origin?.scheduleRevisionId && item.projectId === projectId && item.scheduleId === scheduleId)?.rule : null;
+  const label = origin ? rule?.kind === "daily" ? `定时，每天 ${rule.localTime}`
+    : rule?.kind === "interval" ? `定时，每 ${rule.everyMinutes} 分钟` : undefined
+    : facts?.timing ? scheduledShort(facts.timing) : undefined;
+  return <OriginChip kind="schedule" label={label} />;
+}
+
 function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, linkFor, agents, longest, selected, now, statuses, followCounts }: { row: Row; group: RowGroup } & RowContext) {
-  const { task, item, later } = row;
+  const { task, item, followUp, later } = row;
   const closed = isClosedTask(task.state);
   const fact = facts?.get(task.id);
   const status = statuses[task.id];
   const title = group === "cognition" && status ? cognitionSummary(status).title : plainNames(task.title);
-  const key = item ? assignmentSessionKey(item) : null;
+  const person = personalWork(item);
+  const key = item && !waitingForReassignment(item) ? assignmentSessionKey(item) : null;
   const agent = key ? agents[key] : undefined;
   const change = latestChangePresentation(item, now);
   const waited = item?.timing?.current.elapsedMs;
-  const reader = item && fact?.detail ? currentFollowUpTask(fact.detail, item.reader, undefined) ?? item.reader : item?.reader;
+  const detail = fact?.detail;
+  const reader = item && detail && leaderProjectionMatchesTask(item, detail.task)
+    ? currentFollowUpTask(detail, item.reader, followUp) ?? item.reader : item?.reader;
   const observation = item?.phase === "rework" ? returnedObservations(item)[0] : undefined;
   const kind = closed || group === "cognition" ? null : originKind(fact, isHuman);
   const stage = item?.stage;
@@ -339,26 +372,29 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
           href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.stageId)}`}>{plainNames(stage.shortName.trim()) || "名称未登记"}</a>
           : item ? <span data-task-milestone="outside">{item.stageOwnership?.state === "none" ? "不属于里程碑" : "未归属里程碑"}</span> : null}
         {item?.phase === "rework" && <OriginChip kind="returned" />}
-        {kind && <OriginChip kind={kind} />}
+        {kind === "schedule" ? <ScheduledOrigin projectId={projectId} facts={fact} /> : kind && <OriginChip kind={kind} />}
         {group === "cognition" && <span>判断与接续记录</span>}
       </span>
     </div>
-    <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5" data-current-line="">
+    <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5" data-current-line="" role="group" aria-label="现在卡在谁手里">
       <span className="text-foreground">{closed ? closedTaskLine(task.state as "done" | "cancelled", item?.timing)
         : item ? <TaskCurrentResponsibility projectId={projectId} leader={item} reader={reader} me={actorId} />
         : "正在核对当前进展…"}</span>
       {!closed && waited != null && longest > 0 && <Meter thin tone={rowGroupTones[group]} percent={Math.min(100, Math.max(4, waited / longest * 100))} label="等待时长，相对现在该动的任务里等得最久的一项" className="w-30" />}
       {toFollow > 0 && <a className={cn(pageLink, "w-fit text-caption")} href={attentionHref(linkFor(task.id))} data-row-attention={toFollow}>{toFollow} 项要跟进</a>}
       {item?.phase === "rework" && <span className="text-caption" style={{ color: toneColor("waiting") }} data-return-reason="">
-        {observation ? `上次退回：${returnReason(fact?.detail?.observations, observation.id)}` : "上次执行或交付未通过，原因见任务。"}</span>}
+        {observation ? <>上次退回：<a className="underline underline-offset-2" href={taskObservationHref(linkFor(task.id), observation.id)}>
+          {returnReason(fact?.detail?.observations, observation.id)}</a></> : "上次执行或交付未通过，原因见任务。"}</span>}
       {later && later.at && Date.parse(later.at) > now && <span className="text-caption text-muted-foreground" data-later={later.reason}>
         约在 <time dateTime={later.at}>{shortWhen(later.at, dayKeyOf(new Date(now)))}</time> {later.reason === "start" ? "开始" : "再看"}</span>}
       {(reader?.kind === "opinion" || reader?.kind === "acceptance") && reader.consumer === actorId && !canRespond &&
         <span className="text-caption text-text-secondary">当前账号只有查看权限</span>}
     </div>
     <span className="min-w-0 flex-[0_0_140px] text-label" data-owner-cell="">
-      {key ? <a className={pageLink} href={sessionHref(projectId, key, tableOrigin(projectId, actorId, undefined, { id: task.id, title: task.title }))}>
-        {agent?.name ?? (agent?.problem ? "智能体（名称暂不可读）" : "正在读取名称…")}</a>
+      {item?.personalHandoff?.reviewBy ? <TaskActor projectId={projectId} actor={item.personalHandoff.reviewBy} me={actorId} />
+        : person ? person.stale ? "原交接已过期" : <TaskActor projectId={projectId} actor={person.recipientActorId} me={actorId} />
+        : key ? <a className={pageLink} href={sessionHref(projectId, key, tableOrigin(projectId, actorId, undefined, { id: task.id, title: task.title }))}>
+        {agent?.name ? plainNames(agent.name === "Leader" ? "leader" : agent.name) : agent?.problem ? "智能体（名称暂不可读）" : "正在读取名称…"}</a>
         : <span className="text-muted-foreground">{closed ? "—" : item ? "还没人" : "暂未读回"}</span>}
     </span>
     <span className="flex flex-[0_0_100px] flex-col text-caption tabular-nums text-muted-foreground compact:text-right" data-progress-cell="">

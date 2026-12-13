@@ -1188,10 +1188,12 @@ test("the SQL timing query keeps four reserved Runs through their automatic assi
   assert.equal(value?.timing.latestEffectiveProgress?.sourceId, rounds.at(-1)?.deliveryId);
 });
 
-test("the assignment fact keeps the Task revision it was fixed to after the Task moves to a new revision", async () => {
+test("only a current assignment gives the executor responsibility, and waiting restarts when the Task changes", async () => {
   const fixture = await seedProject();
   const projectId = fixture.project.id, taskId = fixture.prerequisite.head.id, assignedRevision = fixture.prerequisite.revision.id;
   const sessionId = randomUUID();
+  const revisedAt = "2026-10-28T01:00:00.000Z";
+  const observedAt = "2026-10-28T01:20:00.000Z";
   await uow.transaction(projectId, async tx => {
     await tx.insertRuntimeSession({ projectId, id: sessionId, roleId: actor,
       cwd: "/tmp/leader-work", authorizationScope: "project", model: null, sandbox: "danger-full-access",
@@ -1204,6 +1206,9 @@ test("the assignment fact keeps the Task revision it was fixed to after the Task
   const before = await readLeaderWorkTask(pool, projectId, taskId);
   assert.equal(before?.assignment?.taskRevisionId, assignedRevision);
   assert.equal(before?.currentRevisionId, assignedRevision);
+  assert.equal(before?.phase, "awaiting_assignment");
+  assert.equal(before?.responsible.id, sessionId);
+  assert.equal(before?.timing.current.startedAt, now);
 
   // A new Task revision without a new assignment.
   const nextRevision = randomUUID(), nextBasis = randomUUID();
@@ -1211,18 +1216,49 @@ test("the assignment fact keeps the Task revision it was fixed to after the Task
     const head = (await tx.getTask(taskId))!;
     const previous = (await tx.getTaskRevision(taskId, head.currentRevisionId))!;
     await tx.insertTaskRevision({ ...previous, id: nextRevision, version: 2, basisSetId: nextBasis, reason: "revised",
-      createdAt: "2026-10-28T01:00:00.000Z" });
+      createdAt: revisedAt });
     await tx.insertSealedBasisSet({ ...fixture.prerequisite.basis, taskRevisionId: nextRevision, id: nextBasis });
     await tx.updateTask({ ...head, version: 2, currentRevisionId: nextRevision }, 1);
   });
-  const after = await readLeaderWorkTask(pool, projectId, taskId);
+  const after = await readLeaderWorkTask(pool, projectId, taskId, observedAt);
   assert.equal(after?.currentRevisionId, nextRevision);
   assert.equal(after?.assignment?.state, "assigned");
   assert.equal(after?.assignment?.taskRevisionId, assignedRevision, "the assignment's own fixed revision, not the Task's");
   assert.notEqual(after?.assignment?.taskRevisionId, after?.currentRevisionId);
-  const page = await readLeaderWorkTasks(pool, projectId, { view: "tasks", limit: 50 });
-  assert.equal(page.items.find(item => item.taskId === taskId)?.assignment?.taskRevisionId, assignedRevision,
-    "the paged index carries the same fact");
+  assert.equal(after?.phase, "unassigned");
+  assert.deepEqual(after?.responsible, { kind: "role", id: actor, label: `负责 Role ${actor}` });
+  assert.deepEqual(after?.timing.current, { stage: "unassigned", startedAt: revisedAt, endedAt: null,
+    source: { kind: "task_revision", id: nextRevision }, waitingFor: { kind: "role", id: actor }, elapsedMs: 20 * 60_000 });
+  assert.ok(after?.timing.rounds[0]?.intervals.some(interval =>
+    interval.stage === "awaiting_ack" && interval.startedAt === now && interval.endedAt === revisedAt),
+  "the previous wait stays in history and ends with the revision");
+  const page = await readLeaderWorkTasks(pool, projectId, { view: "tasks", limit: 50, taskId }, observedAt);
+  assert.deepEqual(page.items[0], after, "the list and detail share the same phase, responsibility and clock");
+  assert.equal(page.counts.unassigned, 1);
+  assert.equal(page.counts.awaiting_assignment, 0);
+
+  await uow.transaction(projectId, async tx => tx.sessionAssignments!.saveTaskSessionAssignment({
+    projectId, taskId, version: 2, taskRevisionId: nextRevision,
+    target: { kind: "owned", sessionId }, recipientActorId: actor, state: "assigned", ack: null, actorId: actor,
+    reason: "Assign the current version", updatedAt: "2026-10-28T01:15:00.000Z",
+  }, 1));
+  const assigned = await readLeaderWorkTask(pool, projectId, taskId, observedAt);
+  assert.equal(assigned?.phase, "awaiting_assignment");
+  assert.equal(assigned?.responsible.id, sessionId);
+  assert.equal(assigned?.timing.current.elapsedMs, 5 * 60_000);
+  assert.equal(assigned?.assignment?.taskRevisionId, nextRevision);
+
+  const acknowledgedAt = "2026-10-28T01:18:00.000Z";
+  await uow.transaction(projectId, async tx => tx.sessionAssignments!.saveTaskSessionAssignment({
+    projectId, taskId, version: 3, taskRevisionId: nextRevision,
+    target: { kind: "owned", sessionId }, recipientActorId: actor, state: "accepted", actorId: actor,
+    ack: { method: "direct", actorId: actor, observerActorId: actor, evidence: "Accepted", sourceRef: null, at: acknowledgedAt },
+    reason: "Accepted this version", updatedAt: acknowledgedAt,
+  }, 2));
+  const accepted = await readLeaderWorkTask(pool, projectId, taskId, observedAt);
+  assert.equal(accepted?.phase, "ready");
+  assert.equal(accepted?.responsible.id, sessionId);
+  assert.equal(accepted?.timing.current.elapsedMs, 2 * 60_000);
 });
 
 test("the Leader index can page beyond the former 5000-row ceiling", async () => {

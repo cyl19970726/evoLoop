@@ -1,7 +1,7 @@
 // The words of a task page's reading column (the canvas drawing of 任务, its <main>): the steps of 谁交给谁 and where the task stands on them,
 // the acceptance conditions one per line, the last verdict as a sentence, and short times. Pure, so the page and the tests read the same rules.
 import type { LeaderWorkPhase } from "@evoloop/contracts/work-index";
-import type { ConsumerObservation, TaskState } from "@evoloop/contracts";
+import { acceptanceLayout, type ConditionReview, type ConsumerObservation, type TaskState } from "@evoloop/contracts";
 import { dayKeyOf, shortWhen } from "../../shared/dayTime";
 import { reasonSentence } from "../../shared/readerText";
 
@@ -54,35 +54,8 @@ export function returnCount(observations: readonly Pick<ConsumerObservation, "re
   return observations.filter(item => item.result !== "used").length;
 }
 
-const listItem = /^(?:\d{1,9}[.)]|[-*+])\s+(\S.*)$/;
-
 /**
- * The acceptance conditions one per line (each still Markdown, so its links and code read as written), numbered by the page: the top-level items of a plain list (an indented line joins its item), or the
- * statements of plain prose. Null when the text is structured otherwise (headings, tables, code): the page then shows it as written.
- */
-export function conditionItems(text: string): string[] | null {
-  const source = text.trim();
-  if (!source) return [];
-  const lines = source.split(/\r?\n/);
-  if (listItem.test(lines[0]!.trim()) && !/^\s/.test(lines[0]!)) {
-    const items: string[] = [];
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const match = /^\S/.test(line) ? listItem.exec(line.trim()) : null;
-      if (match) { items.push(match[1]!.trim()); continue; }
-      if (items.length && /^\s{2,}\S/.test(line) && !/^\s*(?:```|~~~)/.test(line)) { items[items.length - 1] += " " + line.trim().replace(/^(?:\d{1,9}[.)]|[-*+])\s+/, ""); continue; }
-      return null;
-    }
-    return items;
-  }
-  // Prose around a list (a preamble, then items) is a contract of its own shape: shown as written, never split and counted.
-  if (/^(?:\s*[#>|]|`{3}|~{3})/m.test(source) || /^\s*(?:\d{1,9}[.)]|[-*+])\s+\S/m.test(source)) return null;
-  return source.split(/(?<=[。！？])|\n+/u).map(line => line.trim()).filter(Boolean);
-}
-
-/**
- * The first sentence of a record's text (a reason, an evidence line): shared/readerText.reasonSentence, the rule 今天 and the task list read a
- * return's reason by, so the three pages say it the same way.
+ * The first sentence of a record's text in the task detail's compact brief.
  */
 export function firstSentence(text?: string | null): string {
   return reasonSentence(text);
@@ -100,10 +73,59 @@ export function shortTime(iso: string | null | undefined, now = new Date()): str
 }
 
 /** 完成边界 said as a sentence (acceptanceConventionPresentation.completionBoundaryFact gives the fact); nothing for a task that closes on delivery. */
-export function boundarySentence(fact: { value: string; tone: "ok" | "wait" | "unknown" | "plain" } | null): string | null {
+export function boundarySentence(fact: { value: string; tone: "ok" | "wait" | "unknown" | "plain" } | null, canClose = false): string | null {
   if (!fact || fact.tone === "plain") return null;
   const rest = fact.value.replace(/^(?:已满足|未满足|读不到)[:：]/u, "");
-  if (fact.tone === "ok") return `${rest}，可以关闭。`;
+  if (fact.tone === "ok") return `${rest}${canClose ? "，可以关闭" : ""}。`;
   if (fact.tone === "wait") return `${rest}，合并后才能关闭。`;
   return fact.value.startsWith("读不到") ? `${rest}读不到，读不到时不能关闭。` : `${fact.value}；现在是否满足还没读回。`;
+}
+
+type ReviewedCondition = ConditionReview["results"][number];
+
+export const wholeConditionReviewNote = "这一次验收是按整段记的，没有逐条结果";
+
+export function isWholeConditionReview(observation: ConsumerObservation): boolean {
+  const review = observation.conditionReview;
+  if (!review || review.format || review.results.length !== 1) return false;
+  const [recorded] = review.results;
+  const { before, after, items } = acceptanceLayout(recorded!.condition);
+  // The old parser stored a mixed list as one string. It also stored a whole prose
+  // clause as not checked when the overall use was signed ahead of a later step.
+  return !!(before || after) || (
+    observation.result === "used" && recorded!.result === "notChecked" && items[0] === recorded!.condition
+  );
+}
+
+export function conditionReviewSummary(results: readonly (ReviewedCondition | undefined)[]): string {
+  let passed = 0, failed = 0, notChecked = 0;
+  for (const item of results) {
+    if (item?.result === "passed") passed++;
+    if (item?.result === "failed") failed++;
+    if (item?.result === "notChecked") notChecked++;
+  }
+  const unrecorded = results.length - passed - failed - notChecked;
+  const details = [
+    passed && `${passed} 条过了`, failed && `${failed} 条没过`, notChecked && `${notChecked} 条没核`,
+    unrecorded && `${unrecorded} 条没有这次的结果`,
+  ].filter(Boolean);
+  return details.length ? `${results.length} 条里 ${details.join("，")}` : "";
+}
+
+/** Match recorded results by exact condition text. Indistinguishable duplicates with changed counts stay in history. */
+export function matchConditionResults(conditions: readonly string[], recorded: readonly ReviewedCondition[] = []) {
+  const byText = new Map<string, { results: ReviewedCondition[]; next: number }>();
+  for (const item of recorded) {
+    const matches = byText.get(item.condition);
+    if (matches) matches.results.push(item);
+    else byText.set(item.condition, { results: [item], next: 0 });
+  }
+  const counts = new Map<string, number>();
+  for (const condition of conditions) counts.set(condition, (counts.get(condition) ?? 0) + 1);
+  const current = conditions.map(condition => {
+    const matches = byText.get(condition);
+    return matches && matches.results.length === counts.get(condition) ? matches.results[matches.next++] : undefined;
+  });
+  const consumed = new Set(current);
+  return { current, history: recorded.filter(result => !consumed.has(result)) };
 }

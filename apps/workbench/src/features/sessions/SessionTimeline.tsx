@@ -536,6 +536,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   };
   const [nearBottom, setNearBottom] = useState(true);
   const scroll = useRef<HTMLDivElement | null>(null);
+  const viewportSize = useRef({ width: 0, height: 0 });
   const follow = useRef(true);
   const anchor = useRef<ReadingPosition | null>(null);
   const restore = useRef<ReadingPosition | null>(null);
@@ -559,13 +560,15 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   useEffect(() => {
     const node = scroll.current;
     if (!node) return;
-    let previousWidth = node.clientWidth, previousHeight = node.clientHeight;
+    viewportSize.current = { width: node.clientWidth, height: node.clientHeight };
     let hidden = node.clientHeight === 0;
     const observer = new ResizeObserver(() => {
       if (node.clientHeight === 0) { hidden = true; return; }
       const position = readingPositions.get(scope);
-      if ((hidden || (previousWidth !== node.clientWidth || previousHeight !== node.clientHeight) && !follow.current) && position) restorePosition(node, position);
-      previousWidth = node.clientWidth; previousHeight = node.clientHeight; hidden = false;
+      const changed = viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight;
+      if ((hidden || changed && !follow.current) && position) restorePosition(node, position);
+      viewportSize.current = { width: node.clientWidth, height: node.clientHeight };
+      hidden = false;
       // Reflow changes scrollHeight; retain the reader's prior follow intention.
       if (follow.current && !anchor.current) { node.scrollTop = node.scrollHeight; setNearBottom(true); }
     });
@@ -703,6 +706,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     <div ref={scroll} className="session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto" role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded} onScroll={event => {
       const node = event.currentTarget;
       if (!node.clientHeight || timeline.denied || cacheGeneration.current !== viewCacheGeneration) return;
+      // A resize may scroll the viewport before ResizeObserver restores its prior reading position.
+      if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) return;
       const near = node.scrollHeight - node.scrollTop - node.clientHeight < 90;
       follow.current = near; setNearBottom(near);
       readingPositions.delete(scope); readingPositions.set(scope, readingPosition(node, near));

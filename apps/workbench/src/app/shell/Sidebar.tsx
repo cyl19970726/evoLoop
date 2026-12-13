@@ -22,7 +22,7 @@ import { JumpButton, JumpRailButton } from "./JumpHost";
 import { entryHref, entryOf, listedEntries, listsAgents, navigationGroups, spaceLabels, waitingMeta, type EntryMeta, type NavItem, type Space } from "./spaces";
 
 export interface SidebarProps {
-  route: Route; projectId: string; projectTitle: string; actor: string; permissions: readonly string[]; token: string; logout(): void;
+  route: Route; projectId: string; projectTitle: string; actor: string; actorLabel: string; permissions: readonly string[]; token: string; logout(): void;
   /** What waits for the reader plus the operations whose result is unknown; null while the first cannot be counted. */
   waiting: number | null;
   providerHolds?: ProviderHoldListing | undefined;
@@ -104,8 +104,8 @@ export function Sidebar(props: SidebarProps) {
           to={entry === item.section ? href(projectId, item.section) : entryHref(store, props.actor, projectId, item.section)} /></li>)}
     </ul>
   </nav>);
-  const account = <AccountMenu route={route} projectId={projectId} projectTitle={props.projectTitle} actor={props.actor} permissions={props.permissions} logout={props.logout}
-    trigger={collapsed ? <Button variant="ghost" size="inline" aria-label="设置与账号" title={`${props.actor}，${permissionText(props.permissions)}`} className="mt-1.5 size-8 rounded-full p-0 hover:bg-transparent"><PersonAvatar name={props.actor} self size={32} /></Button>
+  const account = <AccountMenu route={route} projectId={projectId} projectTitle={props.projectTitle} actor={props.actorLabel} permissions={props.permissions} logout={props.logout}
+    trigger={collapsed ? <Button variant="ghost" size="inline" aria-label="设置与账号" title={`${props.actorLabel}，${permissionText(props.permissions)}`} className="mt-1.5 size-8 rounded-full p-0 hover:bg-transparent"><PersonAvatar name={props.actorLabel} self size={32} /></Button>
       : <IconButton label="设置与账号" icon={<Icon name="sliders" size={20} />} />} />;
 
   if (collapsed) return <aside aria-label="项目导航" data-sidebar="icons" className="shell-ground flex h-full flex-col items-center gap-0.5 border-r border-border pb-3 pt-3.5">
@@ -153,10 +153,10 @@ export function Sidebar(props: SidebarProps) {
     </div>
     {/* 今天 (the page itself, not 目标与里程碑, whose list is the goal tree) ends with 团队现在 (left out on a window under 820px tall, where the reports above it need the room): who runs and whether anyone waits for the reader, leading to 统筹安排. */}
     {onToday && <div data-ui="" className="[@media(max-height:820px)]:hidden"><TeamNowCard projectId={projectId} token={props.token} onNavigate={onNavigate} heldSessionIds={held?.sessionIds} /></div>}
-    <div data-ui="" data-account-row="" className="flex items-center gap-2.5 border-t border-border pl-1.5 pt-3" title={`${props.actor}，${permissionText(props.permissions)}`}>
-      <PersonAvatar name={props.actor} self size={32} />
+    <div data-ui="" data-account-row="" className="flex items-center gap-2.5 border-t border-border pl-1.5 pt-3" title={`${props.actorLabel}，${permissionText(props.permissions)}`}>
+      <PersonAvatar name={props.actorLabel} self size={32} />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate font-semibold leading-(--leading-tight)">{props.actor}</span>
+        <span className="truncate font-semibold leading-(--leading-tight)">{props.actorLabel}</span>
         <span className="truncate text-caption text-muted-foreground" data-account-role="">{roleText(props.permissions)}</span>
       </span>
       {account}

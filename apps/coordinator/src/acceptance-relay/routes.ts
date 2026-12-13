@@ -1,4 +1,5 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { hasPermission, type AuthConfig } from "@evoloop/contracts";
 import type { WorkflowService } from "@evoloop/core";
 import { DomainError } from "@evoloop/contracts/ports";
 import { z } from "zod";
@@ -6,11 +7,21 @@ import { acceptanceArrangeSchema, acceptanceReleaseSchema, acceptanceObserveSche
   retirementApprovalSchema } from "@evoloop/contracts/acceptance-relay";
 import type { AcceptanceRelayService } from "./service.js";
 import type { LeaderWorkIndexReader } from "../work-management/work-index.js";
+import { authenticate } from "../auth.js";
 
 export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: WorkflowService,
-  relay: AcceptanceRelayService, workIndex?: LeaderWorkIndexReader): void {
+  relay: AcceptanceRelayService, workIndex?: LeaderWorkIndexReader, readCredentials?: () => Promise<AuthConfig>): void {
   const params = z.strictObject({projectId:z.uuid(),taskId:z.uuid()});
   const relayParams = z.strictObject({projectId:z.uuid(),taskId:z.uuid(),relayId:z.uuid()});
+  const currentLinkPrincipal = async (request: FastifyRequest) => {
+    const caller = request.principal;
+    // Hub permissions are verified per request. A local recheck can narrow the authenticated credential.
+    if (!caller || caller.origin === "hub" || !readCredentials) return caller;
+    const current = authenticate(request.headers.authorization, await readCredentials());
+    if (!current || current.actorId !== caller.actorId || current.identityKind !== caller.identityKind) return null;
+    return { ...caller, projectIds: caller.projectIds.filter(projectId => current.projectIds.includes(projectId)),
+      permissions: caller.permissions.filter(permission => current.permissions.includes(permission)) };
+  };
   app.get("/api/projects/:projectId/acceptance-relay/overview", async request => {
     const p=z.strictObject({projectId:z.uuid()}).parse(request.params);
     const q=z.strictObject({limit:z.coerce.number().int().min(1).max(100).default(50),
@@ -48,7 +59,11 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
     const p = params.parse(request.params);
     if (!request.principal) throw new DomainError("FORBIDDEN","Authentication required");
     await workflow.getProject(request.principal,p.projectId);
-    return {items:await relay.list(p.projectId,p.taskId)};
+    const [items, current] = await Promise.all([
+      relay.list(p.projectId,p.taskId),
+      currentLinkPrincipal(request).catch(() => null),
+    ]);
+    return {items, canLinkObservation: !!current && hasPermission(current,p.projectId,"task")};
   });
   app.post("/api/projects/:projectId/tasks/:taskId/acceptance-relay", async request => {
     const p = params.parse(request.params);
@@ -80,7 +95,9 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
       throw new DomainError("TARGET_MISMATCH","Route and observation target differ");
     if(!request.principal)throw new DomainError("FORBIDDEN","Authentication required");
     await workflow.getProject(request.principal,p.projectId);
-    await relay.linkObservation(request.principal,p.projectId,p.taskId,p.relayId,body.observationId,
+    const current = await currentLinkPrincipal(request);
+    if (!current) throw new DomainError("FORBIDDEN","当前身份的验收接力授权不可用。");
+    await relay.linkObservation(current,p.projectId,p.taskId,p.relayId,body.observationId,
       body.operationId,body.expectedVersion);
     return {status:"recorded",operationId:body.operationId,relayId:p.relayId,observationId:body.observationId,
       items:await relay.list(p.projectId,p.taskId)};

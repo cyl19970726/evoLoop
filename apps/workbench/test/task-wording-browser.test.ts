@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { browserMembers } from "./helpers/browser-members";
 import { plannedTime } from "../src/shared/revisionPresentation";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
@@ -53,6 +54,9 @@ test("a task's version line says in Chinese who made it and why; identifiers sta
       const path = decodeURIComponent(url.pathname);
       let value: unknown = { items: [], nextCursor: null }, status = 200;
       if (path === "/api/session") value = { principal: { actorId: "reader", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
+      else if (path === root + "/members") value = browserMembers(projectId, [
+        { actorId: "test-owner", displayName: "任务作者", identityKind: "human" },
+      ]);
       else if (path === root) value = { id: projectId, title: "任务用语夹具", createdAt: stamp };
       else if (path === `${root}/tasks`) value = { items: tasks, nextCursor: null };
       else if (path === `${root}/schedules`) value = [schedule];
@@ -123,6 +127,7 @@ test("a task's version line says in Chinese who made it and why; identifiers sta
 
   // The body's headings sit below the page title: one h1 on the page.
   assert.equal(await page.locator("h1").count(), 1, "the page has a single h1");
+  await page.locator("[data-task-more] > summary").click();
   await page.getByRole("main").getByRole("heading", { level: 3, name: "巡检要点" }).waitFor();
   await page.getByRole("main").getByRole("heading", { level: 4, name: "第一步" }).waitFor();
   if (shots) await page.screenshot({ path: `${shots}/task-schedule-version-1440.png` });
@@ -140,7 +145,7 @@ test("a task's version line says in Chinese who made it and why; identifiers sta
   await page.getByRole("heading", { level: 1, name: "种子任务：初始版本" }).waitFor();
   const seededFacts = page.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${seeded}"]`);
   await seededFacts.getByRole("button", { name: "历次修改" }).click();
-  await seededFacts.locator("[data-revision-origin]").getByText("test-owner · 新建任务", { exact: true }).waitFor();
+  await seededFacts.locator("[data-revision-origin]").getByText("任务作者 · 新建任务", { exact: true }).waitFor();
   assert.ok(!(await seededFacts.innerText()).includes("Initial task"));
 
   // 1024: the facts are a drawer the reader opens; 390: no sideways scroll.

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "正式实例由什么组成",
+    "subtitle": "一台常驻主机、一个 HTTPS 入口；内部服务只听本机回环，运行时只向外发请求",
+    "locale": "zh-CN",
+    "output": "docs/assets/deploy-topology.html",
+    "quality_profile": "showcase",
+    "legend": { "mode": "hidden" },
+    "animation": "none"
+  },
+  "components": [
+    { "id": "browser", "type": "external", "label": "浏览器中的工作台", "sublabel": "人", "pos": [150, 40], "size": [200, 68] },
+    { "id": "cli", "type": "external", "label": "CLI 与授权 API 调用", "sublabel": "Agent 或远程脚本", "pos": [420, 40], "size": [210, 68] },
+    { "id": "ext", "type": "external", "label": "外部消息平台", "sublabel": "配置后才接入", "pos": [940, 40], "size": [200, 68] },
+    { "id": "https", "type": "security", "label": "HTTPS 入口", "sublabel": "唯一对外端点", "pos": [290, 200], "size": [200, 68] },
+    { "id": "hub", "type": "backend", "label": "Hub", "sublabel": "账号 · 成员 · 托管工作台", "pos": [40, 360], "size": [210, 68] },
+    { "id": "coord", "type": "backend", "label": "协调服务", "sublabel": "只听回环 · 单活写者", "pos": [420, 360], "size": [210, 68] },
+    { "id": "gw", "type": "backend", "label": "消息 Connector 网关", "sublabel": "本机进程，持平台凭据", "pos": [940, 360], "size": [200, 68] },
+    { "id": "hubpg", "type": "database", "label": "Hub PostgreSQL", "sublabel": "独立库，不存项目内容", "pos": [40, 540], "size": [210, 68] },
+    { "id": "pg", "type": "database", "label": "项目 PostgreSQL", "sublabel": "主数据 · 运行记录", "pos": [300, 540], "size": [200, 68] },
+    { "id": "blob", "type": "database", "label": "Blob 目录", "sublabel": "按内容 SHA-256 寻址", "pos": [540, 540], "size": [200, 68] },
+    { "id": "rt", "type": "backend", "label": "运行时进程", "sublabel": "Codex App Server · Claude Code", "pos": [780, 540], "size": [230, 68] },
+    { "id": "model", "type": "cloud", "label": "模型服务", "sublabel": "主机外", "pos": [790, 720], "size": [210, 68] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "常驻主机 · 对外只开 HTTPS 入口", "wraps": ["https", "hub", "coord", "gw", "hubpg", "pg", "blob", "rt"], "pad": 26 }
+  ],
+  "connections": [
+    { "from": "browser", "to": "https", "label": "页面与 API", "variant": "emphasis" },
+    { "from": "cli", "to": "https", "label": "API", "variant": "emphasis" },
+    { "from": "https", "to": "hub", "label": "Hub 账号登录" },
+    { "from": "https", "to": "coord", "label": "令牌直连" },
+    { "from": "coord", "to": "hub", "label": "主动外连的机器长连接", "variant": "dashed" },
+    { "from": "hub", "to": "hubpg" },
+    { "from": "coord", "to": "pg", "label": "咨询锁＋读写" },
+    { "from": "coord", "to": "blob" },
+    { "from": "coord", "to": "rt", "label": "启动子进程" },
+    { "from": "rt", "to": "model", "label": "出站请求", "variant": "dashed" },
+    { "from": "coord", "to": "gw", "label": "按方法白名单调用" },
+    { "from": "gw", "to": "ext", "label": "收发" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "发布目录之外", "items": ["每个版本单独构建、单独存放，当前链接指向运行的版本。", "数据库、Blob、备份、私有身份与 integrations 文件都在发布目录外，换版本不动它们。"] },
+    { "dot": "amber", "title": "属于这台主机", "items": ["运行时登录（Codex 登录目录、Claude configRoot）、令牌、锁和队列。", "换主机时不搬，在新主机上重新建立。"] },
+    { "dot": "emerald", "title": "单活写者", "items": ["协调服务用一条专用连接持有咨询锁；拿不到或断开就停止写入。"] }
+  ]
+}

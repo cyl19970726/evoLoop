@@ -1,0 +1,229 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "目标蓝图 · 一类任务怎样越做越好",
+    "locale": "zh-CN",
+    "output": "docs/assets/company-task-improvement-loop.html",
+    "quality_profile": "showcase"
+  },
+  "lanes": [
+    {
+      "id": "task",
+      "label": "一项任务 · 带着方法做完"
+    },
+    {
+      "id": "user",
+      "label": "使用者 · 只看没做过的和试行期的"
+    },
+    {
+      "id": "review",
+      "label": "系统职责 · 复盘分清哪种问题"
+    },
+    {
+      "id": "method",
+      "label": "这一类的方法 · 一份项目 skill"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "m",
+      "lane": "method",
+      "col": 0,
+      "type": "cloud",
+      "label": "这一类的方法",
+      "sublabel": "怎么做、怎么验"
+    },
+    {
+      "id": "stage",
+      "lane": "method",
+      "col": 2,
+      "type": "database",
+      "label": "方法的三个阶段",
+      "sublabel": "没做过、试行、已认可"
+    },
+    {
+      "id": "write",
+      "lane": "method",
+      "col": 5,
+      "type": "cloud",
+      "label": "写进这一类的方法",
+      "sublabel": "改 skill，走 PR"
+    },
+    {
+      "id": "reg",
+      "lane": "task",
+      "col": 0,
+      "type": "backend",
+      "label": "登记时写方法",
+      "sublabel": "做过的写名字，没做过写 new"
+    },
+    {
+      "id": "do",
+      "lane": "task",
+      "col": 1,
+      "type": "backend",
+      "label": "执行",
+      "sublabel": "照方法做，每轮自检"
+    },
+    {
+      "id": "check",
+      "lane": "task",
+      "col": 2,
+      "type": "security",
+      "label": "验收",
+      "sublabel": "读同一份方法，实际使用"
+    },
+    {
+      "id": "closed",
+      "lane": "task",
+      "col": 3,
+      "type": "database",
+      "label": "任务关闭",
+      "sublabel": "验收通过"
+    },
+    {
+      "id": "fix",
+      "lane": "task",
+      "col": 5,
+      "type": "backend",
+      "label": "另开任务修",
+      "sublabel": "只是这一项的问题"
+    },
+    {
+      "id": "look",
+      "lane": "user",
+      "col": 3,
+      "type": "external",
+      "label": "看一眼结果",
+      "sublabel": "是我要的，或不是",
+      "icon": "person"
+    },
+    {
+      "id": "sort",
+      "lane": "review",
+      "col": 4,
+      "type": "backend",
+      "label": "分清哪种问题",
+      "sublabel": "一项的，还是一类的",
+      "icon": "decision"
+    }
+  ],
+  "edges": [
+    {
+      "id": "t0",
+      "from": "m",
+      "to": "reg",
+      "label": "带上方法",
+      "role": "branch"
+    },
+    {
+      "id": "t1",
+      "from": "reg",
+      "to": "do",
+      "label": "派发",
+      "role": "main"
+    },
+    {
+      "id": "t2",
+      "from": "do",
+      "to": "check",
+      "label": "交付",
+      "role": "main"
+    },
+    {
+      "id": "t3",
+      "from": "check",
+      "to": "closed",
+      "label": "通过",
+      "role": "main"
+    },
+    {
+      "id": "t4",
+      "from": "closed",
+      "to": "look",
+      "label": "结果",
+      "role": "main"
+    },
+    {
+      "id": "t5",
+      "from": "look",
+      "to": "sort",
+      "label": "指出的问题",
+      "role": "main"
+    },
+    {
+      "id": "t6",
+      "from": "sort",
+      "to": "write",
+      "label": "这一类都会犯",
+      "role": "main"
+    },
+    {
+      "id": "t7",
+      "from": "sort",
+      "to": "fix",
+      "label": "只是这一项",
+      "role": "branch"
+    },
+    {
+      "id": "t8",
+      "from": "write",
+      "to": "m",
+      "label": "下一项同类任务用新方法",
+      "role": "return"
+    },
+    {
+      "id": "t9",
+      "from": "check",
+      "to": "do",
+      "label": "打回返工",
+      "role": "error"
+    }
+  ],
+  "mainPath": [
+    "reg",
+    "do",
+    "check",
+    "closed",
+    "look",
+    "sort",
+    "write"
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "使用者的注意力花一次",
+      "items": [
+        "只看方法是没做过的或还在试行的任务结果。",
+        "指出的问题写进方法后，同类任务都受益；方法已认可就只收日报。"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "按目的验收，方法跟着任务走",
+      "items": [
+        "验什么从任务目的来。同一类事留一份方法，执行者和验收者读同一份。",
+        "方法是一份项目 skill，和工作类型、业务领域分开。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "方法自己也分阶段",
+      "items": [
+        "没做过：验收靠现推，使用者看结果。",
+        "试行：靠这一类的方法，使用者仍看结果。",
+        "已认可：使用者不用看；验收没拦住问题时退回试行。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "不增加角色",
+      "items": [
+        "这就是组织改进图里“试行方法、复测、判断去留”那条路，改的对象是一类任务的方法。",
+        "按 DEC-060 试行。方法分多细、谁替使用者看结果，还没有定。",
+        "改方法由人按复盘方法做，服务不自动改。"
+      ]
+    }
+  ]
+}

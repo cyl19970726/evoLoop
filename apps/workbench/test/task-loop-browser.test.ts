@@ -128,11 +128,7 @@ test("built Task page selects the current Loop, preserves manual history and fit
   await baselinePage.getByLabel("访问令牌").fill("fixture-token");
   await baselinePage.getByRole("button",{name:"进入",exact:true}).click();
   await baselinePage.getByRole("heading",{name:"固定历史任务修订"}).waitFor();
-  const taskShellBaseline = await baselinePage.locator("[data-shell=frame]").evaluate(element => ({
-    rail: element.getAttribute("data-rail"),
-    columns: getComputedStyle(element).gridTemplateColumns.split(" ").slice(0, 2),
-  }));
-  assert.deepEqual(taskShellBaseline, { rail: "shown", columns: ["68px", "284px"] }, "a fresh Task page uses 工作's own 284px rail (f33ab839), not the 264px every other space gets");
+  await baselinePage.getByRole("navigation", { name: "工作分区" }).getByRole("link", { name: /^任务/ }).waitFor();
   const pageBrowser = await browser.newPage({viewport:{width:1280,height:720}});
   const pageErrors: string[] = [];
   pageBrowser.on("pageerror", error => pageErrors.push(error.stack ?? error.message));
@@ -147,9 +143,7 @@ test("built Task page selects the current Loop, preserves manual history and fit
     rail: element.getAttribute("data-rail"),
     columns: getComputedStyle(element).gridTemplateColumns.split(" ").slice(0, 2),
   }));
-  const sessionShell = await readShell();
-  assert.deepEqual(sessionShell, { rail: "shown", columns: ["68px", "264px"] },
-    "a selected Session uses the same shape of frame as a Task, but 智能体 keeps the 264px every space but 工作 gets (f33ab839), not 工作's own 284px");
+  await pageBrowser.getByRole("navigation", { name: "团队分区" }).waitFor();
   const assertDefaultTaskShell = async () => {
     const viewport = pageBrowser.viewportSize();
     if (viewport) {
@@ -160,7 +154,7 @@ test("built Task page selects the current Loop, preserves manual history and fit
     const baseline = await readShell(baselinePage);
     const shell = await readShell();
     assert.deepEqual(shell, baseline,
-      `Task routes restore the fresh Task shell after a Session visit (initial=${JSON.stringify(taskShellBaseline)}, viewportBaseline=${JSON.stringify(baseline)}, current=${JSON.stringify(shell)})`);
+      `Task routes restore the fresh Task shell after a Session visit (viewportBaseline=${JSON.stringify(baseline)}, current=${JSON.stringify(shell)})`);
   };
   await pageBrowser.evaluate(({projectId,taskId}) => { location.hash = `/p/${projectId}/tasks/${taskId}?revision=${taskId}`; },{projectId,taskId});
   const historicalPage = pageBrowser.locator(`[data-page-key="task:${taskId}:${taskId}::"]`);

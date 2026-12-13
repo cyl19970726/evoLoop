@@ -23,6 +23,8 @@ test("a scheduled Task waits for its calendar slot, predecessor and unknown Run"
     listRuntimeRuns: async () => unknownRun ? [{ state: "unknown" }] : [],
   } as unknown as Transaction;
   await assert.rejects(requireTaskTimingReady(tx, "B", first), /scheduled for/);
+  await requireTaskTimingReady(tx, "B", second);
+  current = { ...current, waitForPreviousClosure: true };
   await assert.rejects(requireTaskTimingReady(tx, "B", second), /Previous Task A is in_progress/);
   priorState = "done";
   unknownRun = true;

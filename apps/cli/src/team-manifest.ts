@@ -1,0 +1,60 @@
+import { createHash } from "node:crypto";
+import { open } from "node:fs/promises";
+import { isAlias, isNode, parseDocument, visit } from "yaml";
+import { z } from "zod";
+import { commandSchema } from "@evoloop/contracts";
+import { roleProposalSchema } from "@evoloop/contracts/roles";
+import { teamSchema } from "@evoloop/contracts/team";
+import { RequestInputError } from "./requests.js";
+
+const base = { apiVersion: z.literal("evoloop/v1"), projectId: z.uuid(), expectedVersion: z.number().int().nonnegative() };
+const reason = z.string().trim().min(1).max(4000);
+const manifestSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ ...base, kind: z.literal("Role"), roleId: z.uuid(), spec: roleProposalSchema, reason: reason.optional() }),
+  z.strictObject({ ...base, kind: z.literal("Team"), spec: teamSchema, reason }),
+]);
+const maxSize = 256 * 1024;
+
+export async function readManifest(path: string, kind: "role" | "team") {
+  const file = await open(path, "r");
+  let bytes: Buffer;
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > maxSize) throw new RequestInputError("Use one YAML file of at most 256 KiB.");
+    bytes = Buffer.alloc(maxSize + 1);
+    const count = (await file.read(bytes)).bytesRead;
+    if (count !== stat.size) throw new RequestInputError("Manifest changed during read. Preview it again.");
+    bytes = bytes.subarray(0, count);
+  } finally { await file.close(); }
+
+  let value: unknown;
+  try {
+    const doc = parseDocument(new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      { version: "1.2", schema: "core", uniqueKeys: true, stringKeys: true, prettyErrors: false });
+    if (doc.errors.length || doc.warnings.length || doc.directives.yaml.explicit) throw new Error();
+    visit(doc, (_, node, path) => {
+      if (path.length > 32 || isAlias(node) || isNode(node) && (node.tag || "anchor" in node && node.anchor)) throw new Error();
+    });
+    value = doc.toJS({ maxAliasCount: 0 });
+  } catch {
+    throw new RequestInputError("Use one plain YAML 1.2 document without duplicate keys, directives, anchors, aliases or tags.");
+  }
+  const parsed = manifestSchema.safeParse(value);
+  if (!parsed.success) {
+    const fields = parsed.error.issues.slice(0, 4).map(i => i.path.join(".") || "(root)");
+    throw new RequestInputError("Invalid manifest fields: " + fields.join(", ") + ". Check the matching command schema.");
+  }
+  const m = parsed.data;
+  if (m.kind.toLowerCase() !== kind) throw new RequestInputError("Manifest kind does not match this command.");
+  const { projectId, expectedVersion } = m;
+  if (m.kind === "Role" && !expectedVersion && m.reason) throw new RequestInputError("reason applies to a revision only.");
+  if (m.kind === "Role" && expectedVersion && !m.reason) throw new RequestInputError("A Role revision needs a reason.");
+  const intent = m.kind === "Team"
+    ? { type: "team.configure", projectId, expectedVersion, spec: m.spec, reason: m.reason }
+    : { type: expectedVersion ? "role.revise" : "role.propose", projectId, roleId: m.roleId, proposal: m.spec,
+        ...(expectedVersion ? { expectedVersion, reason: m.reason } : {}) };
+  // The digest covers the exact input, including review edits. An operation ID is issued only at explicit apply.
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const command = (operationId: string) => commandSchema.parse({ ...intent, operationId });
+  return { projectId, hash, intent, command };
+}

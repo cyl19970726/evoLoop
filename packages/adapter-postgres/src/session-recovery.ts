@@ -23,7 +23,7 @@ const decisionOf=(r:QueryResultRow):SessionRecoveryDecision=>({projectId:r.proje
   createdAt:iso(r.created_at)});
 const holdOf=(r:QueryResultRow):ProviderHold=>({projectId:r.project_id,id:r.hold_id,provider:r.provider,state:r.state,
   category:r.category,causeSessionId:r.cause_session_id,causeMessageId:r.cause_message_id,reason:r.reason,version:r.version,
-  openedAt:iso(r.opened_at),releasedAt:r.released_at?iso(r.released_at):null,releasedBy:r.released_by,releaseReason:r.release_reason,
+  quotaResetText:r.quota_reset_text??null,quotaResetAt:r.quota_reset_at?iso(r.quota_reset_at):null,openedAt:iso(r.opened_at),releasedAt:r.released_at?iso(r.released_at):null,releasedBy:r.released_by,releaseReason:r.release_reason,
   releaseSummary:r.release_summary??null});
 const conflict=(message:string,current?:number)=>new DomainError('VERSION_CONFLICT',message,current);
 const dynamicSessionId=(dispatchId:string):string=>{
@@ -346,11 +346,11 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
     return r.rows.map(row=>({sessionId:row.session_id,gatePhase:row.phase??null,blockedByQuotaFailure:!!row.blocked_by_quota,
       queuedMessages:row.queued}));
   }
-  async openProviderHold(hold:Pick<ProviderHold,'id'|'provider'|'category'|'causeSessionId'|'causeMessageId'|'reason'>,nowUtc:string):Promise<boolean>{
+  async openProviderHold(hold:Pick<ProviderHold,'id'|'provider'|'category'|'causeSessionId'|'causeMessageId'|'reason'|'quotaResetAt'|'quotaResetText'>,nowUtc:string):Promise<boolean>{
     const r=await this.client.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,cause_session_id,
-      cause_message_id,reason,version,opened_at) VALUES($1,$2,$3,'held',$4,$5,$6,$7,1,$8)
+      cause_message_id,reason,version,opened_at,quota_reset_at,quota_reset_text) VALUES($1,$2,$3,'held',$4,$5,$6,$7,1,$8,$9,$10)
       ON CONFLICT (project_id,provider) WHERE state='held' DO NOTHING`,
-      [this.projectId,hold.id,hold.provider,hold.category,hold.causeSessionId,hold.causeMessageId,hold.reason,nowUtc]);
+      [this.projectId,hold.id,hold.provider,hold.category,hold.causeSessionId,hold.causeMessageId,hold.reason,nowUtc,hold.quotaResetAt,hold.quotaResetText]);
     return (r.rowCount??0)>0;
   }
   async releaseProviderHold(holdId:string,expectedVersion:number,actorId:string,reason:string,

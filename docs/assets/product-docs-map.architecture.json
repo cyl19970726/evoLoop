@@ -1,0 +1,327 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "产品文档怎样组织 · 四张卫星图，各自展开成页",
+    "subtitle": "每页回答一个问题。卫星图和小图都用 Archify",
+    "locale": "zh-CN",
+    "output": "docs/assets/product-docs-map.html",
+    "quality_profile": "showcase",
+    "animation": "none",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "def",
+      "type": "frontend",
+      "label": "产品定义",
+      "sublabel": "四张卫星图都在这页",
+      "pos": [
+        60,
+        70
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "scn",
+      "type": "frontend",
+      "label": "核心场景",
+      "sublabel": "八条，使用者视角",
+      "pos": [
+        380,
+        70
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "day",
+      "type": "frontend",
+      "label": "我的一天",
+      "sublabel": "每天看什么做什么 · 小图",
+      "pos": [
+        700,
+        70
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "task",
+      "type": "backend",
+      "label": "任务",
+      "sublabel": "一件事怎样做完 · 已有 4 图",
+      "pos": [
+        60,
+        270
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "req",
+      "type": "backend",
+      "label": "每天的需求从哪来",
+      "sublabel": "发现、筛选、选定",
+      "pos": [
+        380,
+        270
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "dec",
+      "type": "security",
+      "label": "决定与授权",
+      "sublabel": "什么要我定 · 小图",
+      "pos": [
+        700,
+        270
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "lead",
+      "type": "backend",
+      "label": "Leader",
+      "sublabel": "读什么定什么交给谁",
+      "pos": [
+        1020,
+        270
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "evo",
+      "type": "cloud",
+      "label": "复盘",
+      "sublabel": "为什么返工，改了是否更好",
+      "pos": [
+        60,
+        470
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "role",
+      "type": "cloud",
+      "label": "角色与分工",
+      "sublabel": "各自收什么交什么",
+      "pos": [
+        380,
+        470
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "meth",
+      "type": "cloud",
+      "label": "方法沉淀",
+      "sublabel": "一类事越做越好",
+      "pos": [
+        700,
+        470
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "ms",
+      "type": "database",
+      "label": "里程碑与路线",
+      "sublabel": "到期怎么办 · 小图",
+      "pos": [
+        60,
+        670
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "meas",
+      "type": "database",
+      "label": "实测与基线",
+      "sublabel": "带日期的抽样",
+      "pos": [
+        380,
+        670
+      ],
+      "size": [
+        210,
+        64
+      ]
+    },
+    {
+      "id": "ref",
+      "type": "database",
+      "label": "参考",
+      "sublabel": "Wiki、工作台、决定",
+      "pos": [
+        700,
+        670
+      ],
+      "size": [
+        210,
+        64
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "入口 · 先读这三页",
+      "wraps": [
+        "def",
+        "scn",
+        "day"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "region",
+      "label": "经营交付卫星图 · 展开成四页",
+      "wraps": [
+        "task",
+        "req",
+        "dec",
+        "lead"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "region",
+      "label": "组织改进卫星图",
+      "wraps": [
+        "evo"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "region",
+      "label": "分工卫星图",
+      "wraps": [
+        "role"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "region",
+      "label": "任务改进卫星图",
+      "wraps": [
+        "meth"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "region",
+      "label": "走到哪了 · 阶段与依据",
+      "wraps": [
+        "ms",
+        "meas",
+        "ref"
+      ],
+      "pad": 26
+    }
+  ],
+  "connections": [
+    {
+      "from": "def",
+      "to": "scn",
+      "label": "展开成场景",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "scn",
+      "to": "day",
+      "label": "使用者这一侧",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "def",
+      "to": "task",
+      "label": "每张图各有展开页",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "req",
+      "to": "task",
+      "label": "认可的登记成任务",
+      "variant": "dashed",
+      "route": "straight"
+    },
+    {
+      "from": "lead",
+      "to": "dec",
+      "label": "超出权限时上交",
+      "variant": "dashed",
+      "route": "straight"
+    },
+    {
+      "from": "ms",
+      "to": "meas",
+      "label": "当前状态以此为准",
+      "variant": "dashed",
+      "route": "straight"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "四张卫星图是核心",
+      "items": [
+        "经营交付、组织改进、分工、任务改进，同一种画法，都放在产品定义里。",
+        "其余各页从其中一张展开，开头先指回那张图。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "三张页内小图",
+      "items": [
+        "我的一天、决定请求的往返、里程碑的一生。",
+        "任务页原有的四张图和方法成熟度图照旧。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "旧页去向",
+      "items": [
+        "Agent loop 并进产品定义。",
+        "日常闭环、功能场景合成核心场景。",
+        "带日期的实测全部移到实测与基线。"
+      ]
+    }
+  ]
+}

@@ -559,3 +559,41 @@ test('a bound Turn absent from history stays unknown while any never-started pro
     assert.equal(name==='list failure'?errors.length:unknown,1,name);
   }
 });
+
+test('undated native failure on a notLoaded Thread starts a new grace period after unreadable inspection or pump restart',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'processing');
+  const nativeThreadId=`thread-${target}`;
+  let now=Date.now(),readable=true,failures=0;
+  const turn={id:'original',status:'failed',completedAtUtc:null};
+  const service={
+    pending:async()=>[m],session:async()=>session(target),
+    processing:async()=>({sessionId:target,nativeTurnId:turn.id,state:'running',version:2}),
+    noteTurnWait:async(_m:SessionMessageRecord,_turnId:string,reason:string)=>{m.blockedReason=reason;},
+    settle:async(_project:string,_message:string,settled:typeof turn)=>{
+      assert.deepEqual(settled,turn);failures++;
+    }
+  } as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},
+    inspect:async()=>{if(!readable)throw new Error('disconnected');return {thread:{id:nativeThreadId,status:{type:'notLoaded'}}};},
+    listTurns:async()=>({data:[turn],nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+  const createPump=()=>new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],now:()=>now,
+    canStart:async()=>false,canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;}});
+  let pump=createPump();
+  await pump.tick();
+  now+=10*60_000;
+  readable=false;
+  await pump.tick();
+  const unreadableReason=m.blockedReason;
+  readable=true;
+  await pump.tick();
+  now+=9*60_000;
+  pump=createPump();
+  await pump.tick();
+  now+=10*60_000-1;
+  await pump.tick();
+  assert.equal(failures,0);
+  now++;
+  await pump.tick();
+  assert.equal(failures,1);
+  assert.match(unreadableReason??'',/无法确认/);
+});

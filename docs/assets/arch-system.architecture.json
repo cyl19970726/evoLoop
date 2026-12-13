@@ -1,0 +1,321 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "系统由什么组成",
+    "subtitle": "人和 Session 作判断；协调服务管权限、顺序和记录；数据库、Git 和运行时各守自己的内容",
+    "locale": "zh-CN",
+    "output": "docs/assets/arch-system.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    },
+    "animation": "none"
+  },
+  "components": [
+    {
+      "id": "owner",
+      "type": "external",
+      "label": "人类负责人",
+      "sublabel": "目标 · 授权 · 关键取舍",
+      "pos": [
+        260,
+        60
+      ],
+      "size": [
+        190,
+        68
+      ]
+    },
+    {
+      "id": "agents",
+      "type": "external",
+      "label": "承接工作的 Session",
+      "sublabel": "在职责内判断和执行",
+      "pos": [
+        540,
+        60
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "ext",
+      "type": "external",
+      "label": "外部消息平台",
+      "sublabel": "微信为第一个",
+      "pos": [
+        800,
+        60
+      ],
+      "size": [
+        190,
+        68
+      ]
+    },
+    {
+      "id": "wb",
+      "type": "frontend",
+      "label": "工作台",
+      "sublabel": "观察 · 阅读 · 反馈",
+      "pos": [
+        260,
+        210
+      ],
+      "size": [
+        190,
+        68
+      ]
+    },
+    {
+      "id": "cli",
+      "type": "frontend",
+      "label": "业务 skill → CLI",
+      "sublabel": "读固定依据，执行业务命令",
+      "pos": [
+        540,
+        210
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "共同 API 与 core",
+      "sublabel": "权限 · 版本 · 状态规则",
+      "pos": [
+        250,
+        400
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "sched",
+      "type": "backend",
+      "label": "调度",
+      "sublabel": "Session 队伍 · 调度板 · 日程",
+      "pos": [
+        540,
+        400
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "mc",
+      "type": "backend",
+      "label": "消息 Connector",
+      "sublabel": "路由 · 资格 · 回复",
+      "pos": [
+        800,
+        400
+      ],
+      "size": [
+        190,
+        68
+      ]
+    },
+    {
+      "id": "notify",
+      "type": "backend",
+      "label": "Leader 通知",
+      "sublabel": "结果打包投给 Leader",
+      "pos": [
+        250,
+        540
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "pump",
+      "type": "backend",
+      "label": "Session 消息泵",
+      "sublabel": "按运行时开一轮",
+      "pos": [
+        540,
+        540
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "任务 · 文档 · 运行记录",
+      "pos": [
+        0,
+        400
+      ],
+      "size": [
+        190,
+        68
+      ]
+    },
+    {
+      "id": "git",
+      "type": "external",
+      "label": "项目 Git 仓库",
+      "sublabel": "正式文档和代码",
+      "pos": [
+        0,
+        540
+      ],
+      "size": [
+        190,
+        68
+      ]
+    },
+    {
+      "id": "codex",
+      "type": "external",
+      "label": "Codex App Server",
+      "sublabel": "所有 Session 共用一个进程",
+      "pos": [
+        420,
+        740
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "claude",
+      "type": "external",
+      "label": "Claude Code",
+      "sublabel": "每一轮一个进程",
+      "pos": [
+        690,
+        740
+      ],
+      "size": [
+        190,
+        68
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "协调服务 · 同一时间只有一个在写",
+      "wraps": [
+        "api",
+        "sched",
+        "mc",
+        "notify",
+        "pump"
+      ],
+      "pad": 26
+    }
+  ],
+  "connections": [
+    {
+      "from": "owner",
+      "to": "wb",
+      "label": "观察与决定",
+      "variant": "emphasis"
+    },
+    {
+      "from": "agents",
+      "to": "cli",
+      "label": "执行",
+      "variant": "emphasis"
+    },
+    {
+      "from": "wb",
+      "to": "api",
+      "label": "查询与命令"
+    },
+    {
+      "from": "cli",
+      "to": "api",
+      "label": "查询与命令"
+    },
+    {
+      "from": "ext",
+      "to": "mc",
+      "label": "收发消息"
+    },
+    {
+      "from": "api",
+      "to": "sched"
+    },
+    {
+      "from": "sched",
+      "to": "pump",
+      "label": "轮到"
+    },
+    {
+      "from": "mc",
+      "to": "pump",
+      "label": "入站成为普通消息"
+    },
+    {
+      "from": "notify",
+      "to": "pump",
+      "label": "通知包"
+    },
+    {
+      "from": "api",
+      "to": "pg",
+      "label": "主数据"
+    },
+    {
+      "from": "api",
+      "to": "git",
+      "label": "按 commit 读取",
+      "variant": "dashed"
+    },
+    {
+      "from": "pump",
+      "to": "codex"
+    },
+    {
+      "from": "pump",
+      "to": "claude"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "两个入口，同一套规则",
+      "items": [
+        "人主要用工作台观察和反馈。",
+        "Agent 按业务 skill 经 CLI 执行大多数修改。",
+        "两边都经共同 API，权限、版本和状态规则只有一份。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "谁守什么",
+      "items": [
+        "PostgreSQL：任务、过程文档、日程和运行记录。",
+        "Git：仓库里的正式文档和代码。",
+        "运行时：真实的聊天和运行历史。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "一个 Session 固定一种运行时",
+      "items": [
+        "职责第一次建 Session 时选定 Codex 或 Claude，之后不换。"
+      ]
+    }
+  ]
+}

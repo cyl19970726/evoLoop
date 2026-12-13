@@ -5,7 +5,7 @@ import type { Task } from "@evoloop/contracts";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import type { LeaderWorkRunFact, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { StatusTone } from "@evoloop/ui";
-import { phaseStatus } from "../../shared/taskStatus";
+import { personalPhaseLabel, phaseStatus } from "../../shared/taskStatus";
 import { workItemNextStep } from "../../shared/workPresentation";
 
 /** loading: no answer yet; checking: an answer is being confirmed again; failed: no usable answer; ready: answered. */
@@ -64,9 +64,12 @@ export function phaseFact(read: Read<LeaderWorkTask | null>): { tone: StatusTone
     case "loading": return { tone: "unknown", label: "正在读取", next: "正在读取当前工作安排…" };
     case "checking": return { tone: "unknown", label: "正在核对", next: "当前工作安排正在重新核对…" };
     case "failed": return { tone: "unknown", label: "无法判断", next: "当前工作安排暂不可读取，无法判断下一步；可重新读取。" };
-    case "ready": return read.value
-      ? { ...phaseStatus[read.value.phase], next: workItemNextStep(read.value) }
-      : { tone: "idle", label: "未登记", next: "当前工作安排未登记；与 Leader 沟通后回读。" };
+    case "ready": {
+      if (!read.value) return { tone: "idle", label: "未登记", next: "当前工作安排未登记；与 Leader 沟通后回读。" };
+      const personal = personalPhaseLabel(read.value);
+      if (personal) return { tone: read.value.phase === "blocked" ? "blocked" : "waiting", label: personal, next: workItemNextStep(read.value) };
+      return { ...phaseStatus[read.value.phase], next: workItemNextStep(read.value) };
+    }
   }
 }
 

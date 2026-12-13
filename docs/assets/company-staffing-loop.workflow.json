@@ -1,0 +1,273 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "目标蓝图 · 分工跟着真实工作调整人手和技能",
+    "locale": "zh-CN",
+    "output": "docs/assets/company-staffing-loop.html",
+    "quality_profile": "showcase"
+  },
+  "lanes": [
+    {
+      "id": "facts",
+      "label": "事实输入 · 使用者的话、排程事实与到期事件"
+    },
+    {
+      "id": "judge",
+      "label": "系统职责 · 分工判断下一处变动"
+    },
+    {
+      "id": "apply",
+      "label": "落实 · 使用者定范围，平台维护接入"
+    },
+    {
+      "id": "trial",
+      "label": "试行与回看 · 复盘检验配法有没有用"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "ask",
+      "lane": "facts",
+      "col": 0,
+      "type": "external",
+      "label": "使用者的一句话",
+      "sublabel": "直接说，或经需求转来"
+    },
+    {
+      "id": "sched",
+      "lane": "facts",
+      "col": 1,
+      "type": "database",
+      "label": "Leader 排程事实",
+      "sublabel": "在途、排队、每人在做什么"
+    },
+    {
+      "id": "event",
+      "lane": "facts",
+      "col": 2,
+      "type": "messagebus",
+      "label": "定时与事件",
+      "sublabel": "积压、首个交付、试行到期"
+    },
+    {
+      "id": "sort",
+      "lane": "judge",
+      "col": 1,
+      "type": "backend",
+      "label": "先分清是不是人手",
+      "sublabel": "读任务流和排队"
+    },
+    {
+      "id": "change",
+      "lane": "judge",
+      "col": 2,
+      "type": "backend",
+      "label": "定一处变动",
+      "sublabel": "加一个、分出职责、减或合并"
+    },
+    {
+      "id": "skill",
+      "lane": "judge",
+      "col": 3,
+      "type": "backend",
+      "label": "配好技能",
+      "sublabel": "带哪些、拆哪些、还缺哪些"
+    },
+    {
+      "id": "back",
+      "lane": "apply",
+      "col": 1,
+      "type": "database",
+      "label": "交回需求或复盘",
+      "sublabel": "任务、方法、工具的事不加人"
+    },
+    {
+      "id": "owner",
+      "lane": "apply",
+      "col": 2,
+      "type": "external",
+      "label": "使用者定",
+      "sublabel": "新职责、提上限、撤回"
+    },
+    {
+      "id": "join",
+      "lane": "apply",
+      "col": 3,
+      "type": "backend",
+      "label": "平台维护接入",
+      "sublabel": "建身份和会话"
+    },
+    {
+      "id": "lead",
+      "lane": "apply",
+      "col": 4,
+      "type": "backend",
+      "label": "Leader 接手排程",
+      "sublabel": "新会话就绪后派活"
+    },
+    {
+      "id": "run",
+      "lane": "trial",
+      "col": 4,
+      "type": "security",
+      "label": "试行",
+      "sublabel": "有被接受的交付才算数"
+    },
+    {
+      "id": "review",
+      "lane": "trial",
+      "col": 5,
+      "type": "database",
+      "label": "到期回看",
+      "sublabel": "保留、修订或撤回"
+    }
+  ],
+  "edges": [
+    {
+      "id": "f0",
+      "from": "sched",
+      "to": "sort",
+      "label": "每日一份事实",
+      "role": "main",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "f1",
+      "from": "ask",
+      "to": "sort",
+      "label": "直接提出",
+      "role": "branch",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "f2",
+      "from": "event",
+      "to": "change",
+      "label": "触发检查",
+      "role": "branch"
+    },
+    {
+      "id": "f3",
+      "from": "sort",
+      "to": "change",
+      "label": "是人手的问题",
+      "role": "main"
+    },
+    {
+      "id": "f4",
+      "from": "change",
+      "to": "skill",
+      "label": "写依据和回看日",
+      "role": "main"
+    },
+    {
+      "id": "f5",
+      "from": "skill",
+      "to": "join",
+      "label": "新会话的规格",
+      "role": "main"
+    },
+    {
+      "id": "f6",
+      "from": "join",
+      "to": "lead",
+      "label": "会话就绪",
+      "role": "main"
+    },
+    {
+      "id": "f7",
+      "from": "lead",
+      "to": "run",
+      "label": "真实任务",
+      "role": "main"
+    },
+    {
+      "id": "f8",
+      "from": "run",
+      "to": "review",
+      "label": "到回看日",
+      "role": "main"
+    },
+    {
+      "id": "f9",
+      "from": "sort",
+      "to": "back",
+      "label": "不是人手",
+      "role": "branch",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "f10",
+      "from": "change",
+      "to": "owner",
+      "label": "超出授权",
+      "role": "branch"
+    },
+    {
+      "id": "f11",
+      "from": "owner",
+      "to": "join",
+      "label": "认可",
+      "role": "branch"
+    },
+    {
+      "id": "f12",
+      "from": "review",
+      "to": "sched",
+      "label": "回看结果成为新的事实",
+      "role": "return"
+    }
+  ],
+  "mainPath": [
+    "sched",
+    "sort",
+    "change",
+    "skill",
+    "join",
+    "lead",
+    "run",
+    "review"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "系统层有哪些角色",
+      "items": [
+        "Leader 排程和安排验收；分工调人手和技能；复盘检验做法；User Session 独立体验并挖掘每天的需求。",
+        "User Session 归入系统层是使用者 2026-12-08 定的。Human Requirement 按需承接方向和取舍。",
+        "业务层是实现、验收等会话，从少数职责起步。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "一次只动一处",
+      "items": [
+        "每次变动写依据、成本、预期效果和回看日。",
+        "上一处变动有被接受的交付、回看有成效证据，才考虑下一处。",
+        "不做整批改组。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "谁决定什么",
+      "items": [
+        "同职责加减一个会话：分工，在使用者认可的上限内。",
+        "新的长期职责、提高上限、撤回或合并掉长期职责：使用者。",
+        "打回多、任务写法或方法有问题：不是人手的事，交需求或复盘。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "试行中",
+      "items": [
+        "分工智能体按 DEC-059 试行，到 2026-12-10 回看。",
+        "2026-12-07 抽样：有定时授权，尚未登记每日编制检查的日程。",
+        "复盘独立检验 Leader 和分工的效果，亲用证据由 User Session 提供。"
+      ]
+    }
+  ]
+}

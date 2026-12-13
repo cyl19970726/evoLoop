@@ -8,10 +8,12 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
-import type { Principal } from "@evoloop/contracts";
-import { migrate } from "../src/index.ts";
+import type { AuthConfig, Principal } from "@evoloop/contracts";
+import { WorkflowService } from "@evoloop/core";
+import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { PgLeaderWorkWriter } from "../src/work-index.ts";
 import { AcceptanceRelayService } from "../../../apps/coordinator/src/acceptance-relay/service.ts";
+import { buildServer } from "../../../apps/coordinator/src/server.ts";
 import { gatedPool, interleave } from "./lock-order-fixture.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -104,6 +106,78 @@ test("acceptance arrangement does not deadlock a Leader plan update on the same 
       senderActorId: null, messageId: null, messageOperationId: null, reason: "Task policy" }) });
   assert.equal(planned.status, "applied");
   assert.equal(arranged.state, "pending");
+});
+
+test("revoking task write leaves human read and the original link receipt available", async t => {
+  const { taskId, deliveryId } = await deliveredTask();
+  const actorId = "named-human";
+  const relayId = randomUUID();
+  await relay.arrange(reviewer, { projectId, taskId, deliveryId, expectedTaskVersion: 1, operationId: randomUUID(), relayId,
+    stage: "candidate", scopeKey: "human-use", scopeDescription: "Use the fixed report", entrypoint: null, publicationRef: null,
+    mode: "human", recipientActorId: actorId, sessionId: null, senderActorId: null, messageId: null, messageOperationId: null,
+    reason: "Task policy" });
+  const observationId = randomUUID();
+  await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,
+    result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,$5,'human','used','Used the fixed report','fixture',$5,now())`,
+    [projectId, observationId, taskId, deliveryId, actorId]);
+  const writer = { token: randomUUID(), actorId, projectIds: [projectId], permissions: ["task" as const], identityKind: "human" as const };
+  const reader = { ...writer, permissions: ["document" as const] };
+  const otherToken = { ...writer, token: randomUUID() };
+  const startupReader = { ...reader, token: randomUUID() };
+  const newlyGranted = { ...writer, token: startupReader.token };
+  let currentCredentials: AuthConfig = [writer, otherToken, startupReader];
+  const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => at }, ids: { next: randomUUID }, hasher: { hash } });
+  const server = await buildServer({ service: workflow, credentials: [writer, otherToken, startupReader], acceptanceRelay: relay,
+    acceptanceRelayCredentials: async () => currentCredentials });
+  t.after(() => server.close());
+  const path = `/api/projects/${projectId}/tasks/${taskId}/acceptance-relay`;
+  const headers = { authorization: `Bearer ${writer.token}` };
+  const get = async () => {
+    const response = await server.inject({ method: "GET", url: path, headers });
+    assert.equal(response.statusCode, 200);
+    return response.json();
+  };
+  const post = (step: "read" | "observation", payload: object) =>
+    server.inject({ method: "POST", url: `${path}/${relayId}/${step}`, headers, payload: { projectId, taskId, relayId, ...payload } });
+
+  currentCredentials = [reader, otherToken, newlyGranted];
+  const read = { operationId: randomUUID(), expectedVersion: 1, evidence: "I read this fixed arrangement" };
+  const receipt = await post("read", read);
+  assert.equal(receipt.statusCode, 200);
+  assert.equal(receipt.json().operationId, read.operationId);
+  const beforeLink = (await get()).items[0];
+  assert.ok(beforeLink.humanReadAt);
+  assert.equal(beforeLink.version, 2);
+  assert.equal(beforeLink.observationId, null);
+
+  const denied = await post("observation", { operationId: randomUUID(), expectedVersion: 2, observationId });
+  assert.equal(denied.statusCode, 403, "a second token of the same actor cannot supply the revoked token's task grant");
+  assert.equal(denied.json().code, "FORBIDDEN");
+  assert.deepEqual((await get()).items[0], beforeLink);
+  assert.equal((await get()).canLinkObservation, false);
+  const pendingGrant = await server.inject({ method: "GET", url: path,
+    headers: { authorization: `Bearer ${startupReader.token}` } });
+  assert.equal(pendingGrant.statusCode, 200);
+  assert.equal(pendingGrant.json().canLinkObservation, false, "a file change does not enlarge the authenticated permissions");
+
+  currentCredentials = [writer, otherToken, newlyGranted];
+  assert.equal((await get()).canLinkObservation, true);
+  const link = { operationId: randomUUID(), expectedVersion: 2, observationId };
+  const linked = await post("observation", link);
+  assert.equal(linked.statusCode, 200);
+  assert.equal(linked.json().operationId, link.operationId);
+  const recorded = (await get()).items[0];
+  assert.equal(recorded.observationId, observationId);
+  assert.equal(recorded.version, 3);
+
+  currentCredentials = [reader, otherToken, newlyGranted];
+  const replay = await post("observation", link);
+  assert.equal(replay.statusCode, 200, "exact receipt remains available to the original member");
+  assert.deepEqual(replay.json(), linked.json());
+  const replacement = await post("observation", { ...link, operationId: randomUUID(), expectedVersion: 3 });
+  assert.equal(replacement.json().code, "OPERATION_REUSED");
+  assert.deepEqual((await get()).items[0], recorded);
+  assert.equal((await post("read", read)).json().operationId, read.operationId);
 });
 
 // A reassignment holds the project lock and the Task row and then locks the earlier relay row. A tick

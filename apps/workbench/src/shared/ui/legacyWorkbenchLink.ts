@@ -1,3 +1,4 @@
+import { ownWorkbenchAddress } from "../appPath";
 import { isProjectRoute } from "./returnRoute";
 
 /** Only links written for the former local workbench may move with this project. */
@@ -38,9 +39,14 @@ function validRoute(hash: string, projectId: string): boolean {
 }
 
 export function legacyWorkbenchRoute(raw: string, projectId?: string): string | null {
-  if (!projectId || !uuid.test(projectId) || !raw.startsWith(`${legacyOrigin}/#`)) return null;
+  if (!projectId || !uuid.test(projectId)) return null;
+  if (!/^https?:\/\//i.test(raw)) return null;
   let url: URL;
   try { url = new URL(raw); } catch { return null; }
+  if (url.username || url.password) return null;
+  const pathRoute = url.pathname + url.search;
+  if (!url.hash && ownWorkbenchAddress(url) && validRoute("#" + pathRoute, projectId)) return pathRoute;
+  if (!raw.startsWith(`${legacyOrigin}/#`)) return null;
   if (url.origin !== legacyOrigin || url.username || url.password || url.pathname !== "/" || url.search ||
     !validRoute(url.hash, projectId)) return null;
   // Open as a path; nested return and list addresses written as `#/p/…` become paths too.

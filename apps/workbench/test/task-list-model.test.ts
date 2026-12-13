@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Task } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { isMine, matchesFilters, matchesMilestone, matchesPhase, rowMeta, sortTasks, sortValue, taskOfProjection } from "../src/features/workflow/taskListModel.ts";
+import { isMine, isMyHandoffReview, matchesFilters, matchesMilestone, matchesPhase, rowMeta, sortTasks, sortValue, taskOfProjection } from "../src/features/workflow/taskListModel.ts";
+import { stageTaskTag } from "../src/shared/taskTag.ts";
 import { rowStatus } from "../src/shared/taskStatus.ts";
 import { agentFacts, phaseFact } from "../src/features/workflow/taskFactsPresentation.ts";
 import { submissionRefusal } from "../src/shared/command/index.ts";
@@ -17,6 +18,25 @@ const projection = (item: Task, overrides: Partial<LeaderWorkTask> = {}): Leader
   dependencies: [], dependencyVersion: 0, review: null,
   dates: { createdAt: "2026-11-01T00:00:00Z", businessChangedAt: "2026-11-01T00:00:00Z", startedAt: null, completedAt: null, observedAt: "2026-11-09T00:00:00Z" },
   timing: null as never, actionKey: "k", ...overrides,
+});
+
+test("milestones, documents and task facts distinguish a personal reply from unclaimed work", () => {
+  const item = task("a");
+  for (const [state, phase, label, next] of [
+    ["assigned", "awaiting_assignment", "等接手", "等待指定成员接手"],
+    ["accepted", "ready", "待交证据", "等待指定成员提交证据"],
+    ["returned", "unassigned", "待派单人核对", "由派单人核对退回原因并重新安排"],
+    ["submitted", "blocked", "受阻，待核对", "由派单人核对个人回应，处理阻断后再继续"],
+  ] as const) {
+    const reply = state === "submitted" || state === "returned";
+    const value = projection(item, { phase, nextAction: "核对当前交接", personalHandoff: {
+      state, version: 1, taskRevisionId: item.currentRevisionId, recipientActorId: "person", ...(reply ? { reviewBy: "lead" } : {}) } });
+    assert.equal(stageTaskTag(value).label, label);
+    const fact = phaseFact({ state: "ready", value });
+    assert.equal(fact.label, label);
+    assert.equal(fact.next, next);
+    assert.equal(stageTaskTag({ ...value, taskState: "done" }).label, "已关闭");
+  }
 });
 
 test("filters: open means todo or in progress; kind and search narrow further", () => {
@@ -35,6 +55,24 @@ test("我的承接 is only the current recipient of a live assignment on the sam
   assert.equal(isMine(item, mine, "someone"), false);
   assert.equal(isMine({ ...item, version: 2 }, mine, "me"), false, "a projection of another version is not current");
   assert.equal(isMine(item, { ...mine, assignment: { ...mine.assignment!, state: "released" } }, "me"), false);
+});
+
+test("待我核对 uses the live reviewer, even while blocked, and excludes stale, superseded and closed replies", () => {
+  const item = task("a");
+  for (const state of ["submitted", "returned"] as const) {
+    const reply = { state, version: 3, taskRevisionId: item.currentRevisionId, recipientActorId: "author" };
+    const review = projection(item, { phase: "blocked", personalHandoff: { ...reply, reviewBy: "dispatcher" } });
+    assert.equal(isMyHandoffReview(item, review, "dispatcher"), true);
+    assert.equal(isMyHandoffReview(item, review, "author"), false);
+    assert.equal(isMine(item, review, "dispatcher"), false);
+    assert.equal(isMyHandoffReview(item, { ...review, personalHandoff: reply }, "dispatcher"), false, "the server cleared reviewBy");
+    assert.equal(isMyHandoffReview({ ...item, version: 2 }, review, "dispatcher"), false);
+    assert.equal(isMyHandoffReview(item, { ...review, taskState: "cancelled" }, "dispatcher"), false);
+    assert.equal(isMyHandoffReview(item, { ...review, personalHandoff: { ...review.personalHandoff!, taskRevisionId: "old" } }, "dispatcher"), false);
+    assert.equal(isMyHandoffReview(item, { ...review, personalHandoff: { ...review.personalHandoff!, state: "accepted" } }, "dispatcher"), false);
+  }
+  assert.equal(isMyHandoffReview(item, projection(item, { phase: "awaiting_acceptance" }), "dispatcher"), false);
+  assert.equal(isMyHandoffReview(item, undefined, "dispatcher"), false);
 });
 
 test("sorts order by projection facts; tasks without the fact keep list order at the end", () => {

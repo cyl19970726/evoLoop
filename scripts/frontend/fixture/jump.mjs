@@ -43,3 +43,19 @@ export function jumpRefs(q) {
   for (const candidate of candidates) { const r = jump(candidate); results[candidate] = { matches: r.matches.slice(0, 2), truncated: r.matches.length > 2 }; }
   return { results };
 }
+
+export function jumpTitles(query) {
+  const keyword = query.trim().toLowerCase();
+  const tasks = work.taskListPage().items;
+  const matchesTitle = row => keyword && row.title.toLowerCase().includes(keyword);
+  const taskHits = tasks.filter(matchesTitle).map(t => ({
+    kind: "task", id: t.id, title: t.title, state: t.state, closedAt: null, href: `${base}/tasks/${t.id}`,
+  }));
+  const documentHits = work.documentList({}).filter(matchesTitle)
+    .filter(d => !tasks.some(t => t.contentDocumentId === d.id && t.title === d.title)).map(d => ({
+      kind: "document", id: d.id, title: d.title, documentKind: d.kind, published: d.currentRevisionId === d.adoptedRevisionId,
+      href: `${base}/documents/${d.id}`,
+    }));
+  return { matches: [...taskHits.slice(0, jumpResultLimit), ...documentHits.slice(0, jumpResultLimit)],
+    counts: { task: taskHits.length, document: documentHits.length } };
+}

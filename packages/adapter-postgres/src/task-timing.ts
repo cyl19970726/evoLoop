@@ -38,6 +38,7 @@ interface SeriesRow {
   first_at_utc: Date; watermark_utc: Date | null; skipped_count: string;
   timezone: string; repeat: "none" | "daily"; execute_at_utc: Date;
   template: Template;
+  leader_role: boolean;
 }
 
 /** A malformed timing is a bad request, not a conflict with existing state; every message carries the accepted form. */
@@ -165,9 +166,13 @@ async function validateTemplate(client: PoolClient, projectId: string, template:
   }
 }
 async function loadSeries(client: PoolClient, projectId: string, seriesId: string, lock = false): Promise<SeriesRow | null> {
-  const result = await client.query(`SELECT s.*,r.timezone,r.repeat,r.execute_at_utc,r.template
+  const result = await client.query(`SELECT s.*,r.timezone,r.repeat,r.execute_at_utc,r.template,
+      COALESCE(role_rev.proposal->>'templateKey'='lead',false) AS leader_role
     FROM task_timing_series s JOIN task_timing_series_revision r
       ON r.project_id=s.project_id AND r.series_id=s.series_id AND r.revision_id=s.current_revision_id
+    JOIN role_definition role ON role.project_id=s.project_id AND role.role_id=s.authorized_role_id
+    JOIN role_revision role_rev ON role_rev.project_id=role.project_id AND role_rev.role_id=role.role_id
+      AND role_rev.revision_id=role.current_revision_id
     WHERE s.project_id=$1 AND s.series_id=$2 ${lock ? "FOR UPDATE OF s" : ""}`, [projectId, seriesId]);
   return result.rows[0] ?? null;
 }
@@ -267,6 +272,14 @@ async function reviseCurrentTask(client: PoolClient, projectId: string, taskId: 
 export class PgTaskTimingQueries implements TaskTimingQueries {
   constructor(private readonly client: PoolClient, private readonly projectId: string) {}
 
+  async claimDispatch(taskId: string, sessionId: string, actorId: string, now: string): Promise<string | null> {
+    const result = await this.client.query(`DELETE FROM task_timing_dispatch d USING task_timing_dispatch_target target
+      WHERE d.project_id=$1 AND d.task_id=$2 AND target.project_id=d.project_id AND target.task_id=d.task_id
+        AND target.session_id=$3 AND target.actor_id=$4 AND target.planned_at_utc<=$5 RETURNING target.root_task_id`,
+      [this.projectId, taskId, sessionId, actorId, now]);
+    return result.rows[0]?.root_task_id ?? null;
+  }
+
   async get(taskId: string): Promise<TaskTimingView | null> {
     const row = await seriesForTask(this.client, this.projectId, taskId);
     if (!row) return null;
@@ -282,11 +295,13 @@ export class PgTaskTimingQueries implements TaskTimingQueries {
     const latest = await this.client.query(`SELECT planned_at_utc FROM task_timing_occurrence
       WHERE project_id=$1 AND series_id=$2 ORDER BY planned_at_utc DESC LIMIT 1`,[this.projectId,row.series_id]);
     const nextAt = nextDaily(row,iso(latest.rows[0].planned_at_utc));
-    const previous = current.previous_task_id ? await this.client.query(`SELECT state FROM task
-      WHERE project_id=$1 AND task_id=$2`,[this.projectId,current.previous_task_id]) : null;
-    let waitingReason = previous?.rows[0] && !["done", "cancelled"].includes(previous.rows[0].state)
-      ? `上一份任务 ${current.previous_task_id} 仍为${previous.rows[0].state === "todo" ? "待办" : "进行中"}` : null;
-    if (!waitingReason && current.previous_task_id) {
+    const waitForPreviousClosure = row.leader_role || row.repeat !== "daily";
+    let waitingReason: string | null = null;
+    if (current.previous_task_id && waitForPreviousClosure) {
+      const previous = await this.client.query("SELECT state FROM task WHERE project_id=$1 AND task_id=$2", [this.projectId,current.previous_task_id]);
+      if (previous.rows[0] && !["done","cancelled"].includes(previous.rows[0].state)) waitingReason = "上一份任务尚未结束";
+    }
+    if (current.previous_task_id) {
       const unsettled = await this.client.query(`SELECT 1 FROM runtime_run WHERE project_id=$1
         AND task_id=$2 AND state IN ('requested','dispatching','running','unknown') LIMIT 1`,
         [this.projectId,current.previous_task_id]);
@@ -303,7 +318,7 @@ export class PgTaskTimingQueries implements TaskTimingQueries {
       // The next calendar slot belongs to the series, never to that existing Task.
       nextTaskId: next?.task_id ?? null,
       nextAtUtc: row.state === "active" && row.repeat === "daily" ? nextAt : null,
-      waitingReason, futureTemplate: {title:row.template.title,content:row.template.content,
+      waitForPreviousClosure, waitingReason, futureTemplate: {title:row.template.title,content:row.template.content,
         acceptance:row.template.acceptance},
       occurrences: recent.rows.reverse().map(r => ({taskId:r.task_id,executeAtUtc:iso(r.planned_at_utc),state:r.state})) };
   }
@@ -475,8 +490,11 @@ export class TaskTimingTickPartialError extends Error {
   }
 }
 
-async function emitDue(client: PoolClient, projectId: string, seriesId: string,
+async function emitDue(client: PoolClient, projectId: string, row: SeriesRow,
   plannedAtUtc: string, taskId: string, actorId: string, nowUtc: string): Promise<void> {
+  const seriesId = row.series_id;
+  if (row.repeat === "daily" && !row.leader_role)
+    await client.query("INSERT INTO task_timing_dispatch(project_id,task_id,actor_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [projectId,taskId,actorId]);
   const key = `${projectId}:${seriesId}:${plannedAtUtc}`;
   const operationId = stableId(`task-timing-operation:${key}`);
   const eventId = stableId(`task-timing-outbox:${key}`);
@@ -492,6 +510,13 @@ async function emitDue(client: PoolClient, projectId: string, seriesId: string,
 /** Coordinator must pass its currently granted actor and Role; each series is filtered again in SQL. */
 export class PgTaskTimingStore {
   constructor(private readonly pool: Pool) {}
+  async pendingDispatches(projectId: string, actorId: string, roleId: string, scopeId: string, now: string) {
+    return (await this.pool.query<{ taskId: string; version: number; sessionId: string }>(`SELECT task_id AS "taskId",
+      task_version AS version, session_id AS "sessionId" FROM task_timing_dispatch_target
+      WHERE project_id=$1 AND actor_id=$2 AND role_id=$3 AND ($4='task-timing:*' OR $4='task-timing:'||root_task_id::text)
+        AND planned_at_utc<=$5 ORDER BY planned_at_utc,task_id`, [projectId,actorId,roleId,scopeId,now])).rows;
+  }
+
   async readSeries(projectId: string, seriesId: string): Promise<SeriesRow | null> {
     const client = await this.pool.connect();
     try { return await loadSeries(client,projectId,seriesId); } finally { client.release(); }
@@ -527,7 +552,7 @@ export class PgTaskTimingStore {
           WHERE project_id=$1 AND series_id=$2 ORDER BY planned_at_utc DESC LIMIT 1`,[projectId,row.series_id]);
         for (const plannedAtUtc of selected.plannedAtUtc) {
           if (plannedAtUtc === iso(row.first_at_utc)) {
-            await emitDue(client,projectId,row.series_id,plannedAtUtc,row.root_task_id,actorId,nowUtc);
+            await emitDue(client,projectId,row,plannedAtUtc,row.root_task_id,actorId,nowUtc);
             created.push({seriesId:row.series_id,taskId:row.root_task_id,plannedAtUtc,created:false});
             continue;
           }
@@ -581,7 +606,7 @@ export class PgTaskTimingStore {
             [projectId,row.series_id,plannedAtUtc,taskId,row.current_revision_id,previous.rows[0]?.task_id ?? row.root_task_id,nowUtc]);
           await client.query(`INSERT INTO task_timing(project_id,task_id,series_id,planned_at_utc)
             VALUES($1,$2,$3,$4)`,[projectId,taskId,row.series_id,plannedAtUtc]);
-          await emitDue(client,projectId,row.series_id,plannedAtUtc,taskId,actorId,nowUtc);
+          await emitDue(client,projectId,row,plannedAtUtc,taskId,actorId,nowUtc);
           previous = {rows:[{task_id:taskId}]} as typeof previous;
           created.push({seriesId:row.series_id,taskId,plannedAtUtc,created:true});
         }

@@ -1,3 +1,4 @@
+import { actorText } from "../../shared/actorPresentation";
 // 候选与审阅 (docs/frontend/pages/knowledge.md): the candidate list, one candidate in full with its decision, the
 // separate publish step, and retracting a fixed source. Review, publish and actual use are separate facts; a decision
 // is not a published body. Publish and retract change the outside knowledge space and ask for a second confirmation.
@@ -181,7 +182,7 @@ function CandidateDetail({ projectId, read, actions }: { projectId: string; read
           <p>知识页 <code className="font-mono">{candidate.knowledgeId}</code></p>
           <p>固定基线 <code className="font-mono">{candidate.expectedRevision ?? "新页"}</code></p>
           <p>正文 SHA-256 <code className="font-mono">{candidate.contentHash}</code></p>
-          <p>提出操作 <code className="font-mono">{candidate.operationId}</code> · 提出人 <code className="font-mono">{candidate.actorId}</code></p>
+          <p>提出操作 <code className="font-mono">{candidate.operationId}</code> · 提出人 {actorText(candidate.actorId)}</p>
           {candidate.decision && <p>审阅人 <code className="font-mono">{candidate.decision.reviewerId}</code></p>}
           {candidate.sources.map((source, index) => <p key={`id:${source.sourceKey}`}>来源 {index + 1} <code className="font-mono">{source.sourceKey}</code> · 版本 <code className="font-mono">{source.originRevision}</code></p>)}
           {candidate.relations.map(item => <p key={`id:${item.edgeId}`}>关系目标 <code className="font-mono">{item.toKnowledgeId}</code> · 版本 <code className="font-mono">{item.toRevision}</code></p>)}

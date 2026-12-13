@@ -2,7 +2,6 @@
 // list metadata only, a real <table>, focusable title links, task links that open on their own, and on return the
 // same conditions, range and row with focus back on the document last opened.
 import React, { useContext, useEffect } from "react";
-import { plainNames } from "../../shared/actorNames";
 import type { Document } from "@evoloop/contracts";
 import type { LeaderWorkDocument } from "@evoloop/contracts/work-index";
 import { Button, EmptyState, ErrorState, LoadingState, Notice, RefreshingIndicator, StatusTag, cn } from "@evoloop/ui";
@@ -16,7 +15,7 @@ import { documentListOrigin, taskLinkFrom } from "./taskLinks";
 import { PageActive } from "../../shared/ui/pageActive";
 import { documentLifecycleMatches } from "./documentListModel";
 import {
-  coverageText, directoryStatus, emptyListText, kindText, lifecycleLabel, lifecycleTone, publicationText, referenceText,
+  coverageText, emptyListText, kindText, referenceText, revisionPublication,
 } from "./documentPresentation";
 import { initialListState, type DocumentListState } from "./documentListState";
 import { readProblem, type useDocumentList } from "./useDocumentList";
@@ -28,9 +27,6 @@ type List = ReturnType<typeof useDocumentList>;
  * own answer counts (another set of rows is another key, read from nothing); a failed reread of this set keeps its
  * answer as 上次读回 and never counts as complete, so no row concludes from it.
  */
-/** The one publication fact the status tag does not say: a published document whose newest revision is not the published one. */
-const unpublished = (document: Document): string | null => publicationText(document) === "有未发布的修订" ? "有未发布的修订" : null;
-
 function useDocumentUsage(projectId: string, documents: readonly Document[], status: DocumentListState["status"]) {
   const ids = documents.map(document => document.id).sort();
   const includeClosed = status === "all" || status === "archived";
@@ -92,11 +88,10 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
             className={cn("border-t border-border align-top first:border-t-0", state.lastOpened === document.id && "bg-accent font-semibold")}>
             <td className="px-4 py-3">
               <a href={href(projectId, "document", document.id)} data-document-title={document.id} onClick={() => open(document.id)}
-                className="font-medium text-foreground outline-none [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]">{plainNames(document.title)}</a>
+                className="font-medium text-foreground outline-none [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]">{document.title}</a>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
                 <span>{kindText(document.kind)}</span>
-                <StatusTag tone={lifecycleTone[directoryStatus(document)]} label={lifecycleLabel[directoryStatus(document)]} />
-                {unpublished(document) && <span data-document-unpublished="">{unpublished(document)}</span>}
+                <StatusTag {...revisionPublication(document)} />
               </div>
               <p className="mt-0.5 text-caption text-muted-foreground">最近变化 · {document.updatedAt ? date(document.updatedAt) : "待核对"}</p>
             </td>
@@ -124,7 +119,7 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
             return <tr key={document.id} className={cn("border-t border-border align-top", state.lastOpened === document.id && "bg-accent font-semibold")}>
               <td className="px-4 py-3">
                 <a href={href(projectId, "document", document.id)} data-document-title={document.id} onClick={() => open(document.id)}
-                  className="font-medium text-foreground outline-none [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]">{plainNames(document.title)}</a>
+                  className="font-medium text-foreground outline-none [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]">{document.title}</a>
                 <span className="mt-0.5 block text-caption text-muted-foreground">{kindText(document.kind)}</span>
               </td>
               <td className="px-4 py-3 text-text-secondary">
@@ -137,9 +132,7 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
                   : <span className="text-muted-foreground">{usage.checking ? "正在核对…" : "待核对"}</span>}
                 {owner && <span className="mt-1 block">{owner}</span>}
               </td>
-              <td className="px-4 py-3"><StatusTag tone={lifecycleTone[directoryStatus(document)]} label={lifecycleLabel[directoryStatus(document)]} />
-                {unpublished(document) && <span data-document-unpublished="" className="mt-1 block whitespace-nowrap text-caption text-muted-foreground">{unpublished(document)}</span>}
-              </td>
+              <td className="px-4 py-3"><StatusTag {...revisionPublication(document)} /></td>
               <td className="whitespace-nowrap px-4 py-3 text-caption text-muted-foreground">{document.updatedAt ? date(document.updatedAt) : "待核对"}</td>
             </tr>;
           })}</tbody>

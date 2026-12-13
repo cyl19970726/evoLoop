@@ -13,7 +13,7 @@ export interface WorkspaceAuthor {
  * entry names the Run (older data): the reader then says the source is waiting to be checked, never a guess.
  */
 export interface RunDispatch {
-  source: 'leader' | 'schedule' | 'rework';
+  source: 'leader' | 'schedule' | 'rework' | 'task_timing';
   actorId: string;
   viaController: boolean;
   scheduleId: string | null;

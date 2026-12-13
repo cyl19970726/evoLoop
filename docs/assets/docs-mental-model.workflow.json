@@ -1,0 +1,171 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "文档在做什么：把上下文交给下一个读者",
+    "subtitle": "每次动文档按顺序回答四问；产品、架构、前端文档只在第三问的依据上不同",
+    "locale": "zh-CN",
+    "output": "docs/assets/docs-mental-model.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "reader",
+      "label": "读者：人或新会话"
+    },
+    {
+      "id": "writer",
+      "label": "写文档的人"
+    },
+    {
+      "id": "source",
+      "label": "依据"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "r0",
+      "lane": "reader",
+      "col": 0,
+      "type": "external",
+      "label": "带着一个问题来",
+      "sublabel": "没有我们的对话历史",
+      "icon": "person"
+    },
+    {
+      "id": "q1",
+      "lane": "writer",
+      "col": 1,
+      "type": "backend",
+      "label": "① 谁带着什么问题来",
+      "sublabel": "有没有这页、放哪组、叫什么"
+    },
+    {
+      "id": "q2",
+      "lane": "writer",
+      "col": 2,
+      "type": "backend",
+      "label": "② 他先要有什么整体模型",
+      "sublabel": "开头给哪张图，细节的顺序"
+    },
+    {
+      "id": "q3",
+      "lane": "writer",
+      "col": 3,
+      "type": "backend",
+      "label": "③ 什么是真的",
+      "sublabel": "只写当前成立的事实"
+    },
+    {
+      "id": "s",
+      "lane": "source",
+      "col": 3,
+      "type": "database",
+      "label": "各类文档的依据",
+      "sublabel": "决定 · 代码和实例 · 画布和界面"
+    },
+    {
+      "id": "q4",
+      "lane": "writer",
+      "col": 4,
+      "type": "backend",
+      "label": "④ 他从哪里继续",
+      "sublabel": "一件事一处讲，其余链接过去"
+    },
+    {
+      "id": "r1",
+      "lane": "reader",
+      "col": 5,
+      "type": "external",
+      "label": "只读这页就能答对并接着做",
+      "sublabel": "答不对是文档的问题",
+      "icon": "person",
+      "tag": "检验标准"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "r0",
+      "to": "q1",
+      "label": "问题",
+      "role": "main"
+    },
+    {
+      "id": "e1",
+      "from": "q1",
+      "to": "q2",
+      "label": "这页的位置",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "q2",
+      "to": "q3",
+      "label": "图和顺序",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "q3",
+      "to": "q4",
+      "label": "核对过的事实",
+      "role": "main"
+    },
+    {
+      "id": "e4",
+      "from": "q4",
+      "to": "r1",
+      "label": "成稿",
+      "role": "main"
+    },
+    {
+      "id": "e5",
+      "from": "s",
+      "to": "q3",
+      "label": "核对",
+      "role": "branch"
+    }
+  ],
+  "mainPath": [
+    "r0",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "r1"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "四问对应的规则",
+      "items": [
+        "①按读者问题组织，分级清楚。",
+        "②先整体再细节，核心用图。",
+        "③只写已确认的方向，全页一个口吻。",
+        "④一件事只在一处讲。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "三类文档各以什么为准",
+      "items": [
+        "产品：使用者确认的决定。",
+        "架构：代码、数据库结构和运行中的实例。",
+        "前端：画布设计和线上界面。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "怎样算写好",
+      "items": [
+        "没有任何历史的新会话只读这一页。",
+        "能答对这页要回答的问题。",
+        "能接着做下一步。"
+      ]
+    }
+  ]
+}

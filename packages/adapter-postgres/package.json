@@ -21,7 +21,13 @@
     "./direct-input": "./dist/direct-input.js",
     "./leader-result-notices": "./dist/leader-result-notices.js",
     "./leader-event-records": "./dist/leader-event-records.js",
-    "./schedule-dispatch": "./dist/schedule-dispatch.js"
+    "./schedule-dispatch": "./dist/schedule-dispatch.js",
+    "./acceptance-relay": "./dist/acceptance-relay.js",
+    "./client-errors": "./dist/client-errors.js",
+    "./instance-drain": "./dist/instance-drain.js",
+    "./ops-alerts": "./dist/ops-alerts.js",
+    "./session-compaction": "./dist/session-compaction.js",
+    "./session-attention": "./dist/session-attention.js"
   },
   "dependencies": {
     "@evoloop/contracts": "0.1.0",

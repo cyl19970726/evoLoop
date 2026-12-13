@@ -1,47 +1,54 @@
-// The project's working identities as a reader says them (需求会话, 独立验收会话 …), and titles with those English names put into words, for
-// every page that writes who wrote or did something. The one table: 今天 (shared/readerText.ts), 任务, 任务列表, 目标与里程碑 and 文档 all read it.
-// An identity this map does not know is never written out: the page says it plainly and keeps the raw value in 排查信息.
-import { actorKind } from "./actorPresentation";
+// Identity labels are scoped to the member directory of the project currently open in this workbench.
+import type { ProjectMember, ProjectMembersView } from "@evoloop/contracts/project-configuration";
+import { queryClient } from "./queryClient";
+import { configurationKeys } from "./projectConfiguration";
+import { queryKeys } from "./query";
+import { actorKind } from "./actorKind";
 
-export const dutyNames: Readonly<Record<string, string>> = {
-  leader: "项目负责人", lead: "项目负责人", requirements: "需求会话", "dev-impl": "功能开发会话", "dev-impl-hard": "疑难开发会话",
-  "dev-check": "独立验收会话", staffing: "分工会话", evocation: "复盘会话", user: "使用者",
-};
-// Longest first, so dev-impl-hard is not read as dev-impl.
-const known = Object.keys(dutyNames).sort((a, b) => b.length - a.length);
-// In running text `lead` is an English word, so only the full names are put into words there.
-const inText = known.filter(name => name !== "lead");
-const pattern = new RegExp(`(?<![\\w-])(?:${inText.join("|")})(?![\\w-])`, "giu");
-const said = [...new Set(Object.values(dutyNames))].join("|");
-const spaces = new RegExp(`(?<=\\p{Script=Han})\\s+(?=${said})|(?<=${said})\\s+(?=\\p{Script=Han})`, "gu");
-
-/**
- * Who an actor is, in words: 你 for the reader, the duty's name for a working identity (also one written with a suffix, `dev-check-claude`),
- * 日程 for a schedule, 自动执行方 for a run's credential; anything else 未登记名称的身份 (a Chinese account name stays as written).
- */
-export function dutyName(actorId: string | null | undefined, me?: string): string | null {
-  const value = actorId?.trim() ?? "";
-  const kind = actorKind(value, me);
-  if (kind === "missing") return null;
-  if (kind === "me") return "你";
-  if (kind === "worker") return "自动执行方";
-  if (kind === "schedule") return "日程";
-  const lower = value.toLowerCase();
-  const name = known.find(key => lower === key || lower.startsWith(`${key}-`) || lower.startsWith(`${key}:`) || lower.startsWith(`${key}_`));
-  if (name) return dutyNames[name]!;
-  return kind === "account" && /\p{Script=Han}/u.test(value) ? value : "未登记名称的身份";
+type NameFields = Pick<ProjectMember, "actorId" | "displayName" | "roleTitle" | "identityKind" | "displayBinding">;
+export function memberName(member: NameFields): string {
+  return member.displayName || (member.roleTitle || (member.identityKind === "human" ? "项目成员" : "智能体")) + "（未登记名字）";
 }
 
-// Leader with a capital is the product's own word and the name the agent and its duty carry (“Leader 每日排程对账”, the bar above every page):
-// it stays as written, so a title reads the same on every page and a search for what the page shows finds it. The account `leader` is 项目负责人.
-const keptAsWritten = (name: string) => name.toLowerCase() === "leader" && name !== "leader";
-
-/**
- * A title or line with the working identities' names put into words (“让 User 实际用一遍” → “让使用者实际用一遍”, “leader 登记” →
- * “项目负责人登记”; “Leader 每日排程对账” stays): the one rule every page reads a title by, so the same task is called the same thing everywhere.
- */
-export function plainNames(text: string | null | undefined): string {
-  // 需求身份 is what older pages called the requirements identity; texts written then still say it.
-  return (text ?? "").replace(pattern, name => keptAsWritten(name) ? name : dutyNames[name.toLowerCase()] ?? name)
-    .replace(/需求身份/gu, dutyNames.requirements!).replace(spaces, "");
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export function nameDirectory(members: readonly NameFields[]) {
+  const labels = new Map(members.map(member => [member.actorId, memberName(member)]));
+  const sessionLabels = new Map<string, string | null>();
+  for (const member of members) {
+    const binding = member.displayBinding;
+    if (binding?.kind === "session") sessionLabels.set(binding.id, sessionLabels.has(binding.id) ? null : memberName(member));
+  }
+  const keys = [...labels.keys()].filter(id => id !== "lead").sort((a, b) => b.length - a.length);
+  const words = keys.length ? new RegExp(`(?<![\\w-])(?:${keys.map(escape).join("|")})(?![\\w-])`, "giu") : null;
+  const names = [...new Set(labels.values())].map(escape).join("|");
+  const spaces = names ? new RegExp(`(?<=\\p{Script=Han})\\s+(?=${names})|(?<=${names})\\s+(?=\\p{Script=Han})`, "gu") : null;
+  return { labels, sessionLabels, text(value: string) {
+    if (!words || !spaces) return value;
+    const text = value.replace(words, word => word === "Leader" ? word : labels.get(word) ?? labels.get(word.toLowerCase()) ?? word);
+    return text.replace(/需求身份/gu, () => labels.get("requirements") ?? "需求身份").replace(spaces, "");
+  }};
+}
+const empty = nameDirectory([]);
+const directories = new WeakMap<ProjectMembersView, ReturnType<typeof nameDirectory>>();
+export function currentNames() {
+  const project = typeof location === "undefined" ? undefined : /^\/p\/([^/]+)/.exec(location.pathname)?.[1];
+  const view = project && queryClient.getQueryData<ProjectMembersView>(queryKeys.project(project, ...configurationKeys.members));
+  if (!view || view.status !== "available") return empty;
+  let names = directories.get(view);
+  if (!names) { names = nameDirectory(view.items); directories.set(view, names); }
+  return names;
+}
+export function dutyName(actorId: string | null | undefined, me?: string, directory = currentNames()): string | null {
+  const value = actorId?.trim() ?? "";
+  if (!value) return null;
+  if (value === me) return "你";
+  const name = directory.labels.get(value);
+  if (name) return name;
+  const kind = actorKind(value);
+  if (kind === "worker") return "自动执行方";
+  if (kind === "schedule") return "日程";
+  return "项目成员（未登记名字）";
+}
+export function plainNames(text: string | null | undefined, directory = currentNames()): string {
+  return directory.text(text ?? "");
 }

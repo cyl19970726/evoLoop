@@ -1,0 +1,101 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "里程碑的一生 · 现在在哪一段，到期怎么办",
+    "locale": "zh-CN",
+    "output": "docs/assets/milestone-life.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "mainPath": [
+    "proposed",
+    "active",
+    "due",
+    "reviewed"
+  ],
+  "states": [
+    {
+      "id": "proposed",
+      "type": "start",
+      "label": "提议",
+      "sublabel": "写成使用者看得见的结果",
+      "step": "01"
+    },
+    {
+      "id": "active",
+      "type": "active",
+      "label": "已接受",
+      "sublabel": "短名、到期日、怎样算到了",
+      "step": "02"
+    },
+    {
+      "id": "due",
+      "type": "waiting",
+      "label": "已到期待回看",
+      "sublabel": "需求身份发起回看",
+      "step": "03"
+    },
+    {
+      "id": "reviewed",
+      "type": "success",
+      "label": "已回看",
+      "sublabel": "使用者给结论和下一步",
+      "step": "04"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "t1",
+      "from": "proposed",
+      "to": "active",
+      "label": "有权者接受"
+    },
+    {
+      "id": "t2",
+      "from": "active",
+      "to": "due",
+      "label": "到期日到了"
+    },
+    {
+      "id": "t3",
+      "from": "due",
+      "to": "reviewed",
+      "label": "使用者给结论"
+    },
+    {
+      "id": "t4",
+      "from": "reviewed",
+      "to": "proposed",
+      "label": "结论变成下一个里程碑"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "里程碑写的是结果",
+      "items": [
+        "写使用者或消费者看得见的结果，不写要做哪些任务。",
+        "到期做回看，不按任务数量算进度（DEC-054）。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "任务和里程碑的关系",
+      "items": [
+        "任务只带里程碑标签，里程碑下面不挂任务层级（DEC-057）。",
+        "不属于任何里程碑的任务写明理由。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "2026-12-07 实测",
+      "items": [
+        "三个已到期的里程碑没有回看登记。",
+        "到期后由谁发起、多久内给结论，现在没有检查。"
+      ]
+    }
+  ]
+}

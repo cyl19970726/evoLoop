@@ -340,6 +340,7 @@ export function localProjectConfiguration(options: {
   identities: AuthConfig;
   /** The identity file read again now; it rejects when the file cannot be read or is invalid. */
   currentIdentities(): Promise<AuthConfig>;
+  memberNames?(projectId: string, members: ProjectMember[]): Promise<ProjectMember[]>;
   facts(): { runtimeAvailable: boolean; documents: boolean };
   now?(): string;
 }): ProjectConfigurationSource {
@@ -353,7 +354,17 @@ export function localProjectConfiguration(options: {
     members: { kind: "local_identities", list: async projectId => {
       const [current, configuration] = await Promise.all([read(options.currentIdentities), read(options.current)]);
       const runtime = configuration?.runtime;
-      return projectMembers(options.identities, current, projectId, runtime?.enabled ? runtime.materialCli : []);
+      const directory = projectMembers(options.identities, current, projectId, runtime?.enabled ? runtime.materialCli : []);
+      if (configuration?.residentQueue?.enabled) {
+        const roles = configuration.residentQueue.roleActors.filter(entry => entry.projectId === projectId);
+        for (const item of directory.items) {
+          if (item.displayBinding) continue;
+          const ids = new Set(roles.filter(entry => entry.actorId === item.actorId).map(entry => entry.roleId));
+          if (ids.size === 1) item.displayBinding = {kind: "role", id: [...ids][0]!};
+        }
+      }
+      if (options.memberNames) directory.items = await options.memberNames(projectId, directory.items);
+      return directory;
     } },
   };
 }

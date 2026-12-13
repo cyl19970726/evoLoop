@@ -1,0 +1,243 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "我的一天 · 使用者每天看什么、做什么",
+    "subtitle": "目标图。固定动作只有三个：读日报、答决定、定明天的需求",
+    "locale": "zh-CN",
+    "output": "docs/assets/my-day.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "page",
+      "label": "今天页 · 我读的东西"
+    },
+    {
+      "id": "me",
+      "label": "使用者 · 我做的事"
+    },
+    {
+      "id": "sys",
+      "label": "系统角色 · 自己跑，不用我叫"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "night",
+      "lane": "sys",
+      "col": 0,
+      "type": "messagebus",
+      "label": "到点自己开始",
+      "sublabel": "复盘、Leader、分工、User Session"
+    },
+    {
+      "id": "resume",
+      "lane": "sys",
+      "col": 2,
+      "type": "backend",
+      "label": "原工作续上",
+      "sublabel": "答复记回原事项"
+    },
+    {
+      "id": "reg",
+      "lane": "sys",
+      "col": 3,
+      "type": "backend",
+      "label": "登记成任务",
+      "sublabel": "Leader 排程"
+    },
+    {
+      "id": "method",
+      "lane": "sys",
+      "col": 4,
+      "type": "cloud",
+      "label": "问题写进方法",
+      "sublabel": "同类任务都受益"
+    },
+    {
+      "id": "report",
+      "lane": "page",
+      "col": 1,
+      "type": "database",
+      "label": "今天的工作日报",
+      "sublabel": "进展、卡点、现在等谁"
+    },
+    {
+      "id": "inbox",
+      "lane": "page",
+      "col": 2,
+      "type": "security",
+      "label": "待我决定",
+      "sublabel": "一句问题和可选做法"
+    },
+    {
+      "id": "list",
+      "lane": "page",
+      "col": 3,
+      "type": "database",
+      "label": "明天的需求清单",
+      "sublabel": "待建 · User Session 筛出"
+    },
+    {
+      "id": "result",
+      "lane": "page",
+      "col": 4,
+      "type": "frontend",
+      "label": "关闭任务的结果",
+      "sublabel": "没做过或试行期才给我看"
+    },
+    {
+      "id": "read",
+      "lane": "me",
+      "col": 1,
+      "type": "external",
+      "label": "读日报",
+      "sublabel": "看懂全局",
+      "icon": "person"
+    },
+    {
+      "id": "answer",
+      "lane": "me",
+      "col": 2,
+      "type": "external",
+      "label": "答决定",
+      "sublabel": "选一项，写理由",
+      "icon": "person"
+    },
+    {
+      "id": "pick",
+      "lane": "me",
+      "col": 3,
+      "type": "external",
+      "label": "定明天的需求",
+      "sublabel": "勾选或划掉",
+      "icon": "person"
+    },
+    {
+      "id": "look",
+      "lane": "me",
+      "col": 4,
+      "type": "external",
+      "label": "看一眼结果",
+      "sublabel": "是我要的，或不是",
+      "icon": "person"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "night",
+      "to": "report",
+      "label": "写成日报",
+      "role": "main"
+    },
+    {
+      "id": "e1",
+      "from": "report",
+      "to": "read",
+      "label": "先读",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "read",
+      "to": "answer",
+      "label": "接着",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "answer",
+      "to": "pick",
+      "label": "接着",
+      "role": "main"
+    },
+    {
+      "id": "e4",
+      "from": "pick",
+      "to": "look",
+      "label": "有才看",
+      "role": "main"
+    },
+    {
+      "id": "e5",
+      "from": "inbox",
+      "to": "answer",
+      "label": "等我的",
+      "role": "branch"
+    },
+    {
+      "id": "e6",
+      "from": "answer",
+      "to": "resume",
+      "label": "答复",
+      "role": "return"
+    },
+    {
+      "id": "e7",
+      "from": "list",
+      "to": "pick",
+      "label": "候选条目",
+      "role": "branch"
+    },
+    {
+      "id": "e8",
+      "from": "pick",
+      "to": "reg",
+      "label": "认可的",
+      "role": "return"
+    },
+    {
+      "id": "e9",
+      "from": "result",
+      "to": "look",
+      "label": "结果",
+      "role": "branch"
+    },
+    {
+      "id": "e10",
+      "from": "look",
+      "to": "method",
+      "label": "指出的问题",
+      "role": "return"
+    }
+  ],
+  "mainPath": [
+    "night",
+    "report",
+    "read",
+    "answer",
+    "pick",
+    "look"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "承诺：每天约一小时看懂全局",
+      "items": [
+        "日报先说进展、卡点和现在等谁。",
+        "不需要我做的事不出现在待我决定里。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "我的三个固定动作",
+      "items": [
+        "读日报、答决定、定明天的需求。",
+        "看结果只在没做过的或试行期的任务关闭时出现。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "还没有的部分",
+      "items": [
+        "明天的需求清单是提议：任何会话发现，User Session 每天筛出候选。",
+        "其余三样今天页已有，方法沉淀在试行。"
+      ]
+    }
+  ]
+}

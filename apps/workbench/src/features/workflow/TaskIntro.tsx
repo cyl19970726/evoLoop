@@ -2,19 +2,23 @@
 // 为什么做, 怎么来的, 怎样算做成. Who is on each card comes from the records (the first revision, the assignment history, the delivery and its use, the
 // acceptor the task names); the card the task is at comes from its reconciled phase. Nothing is marked that no record says.
 import type { CSSProperties, ReactNode } from "react";
-import type { TaskDetail, TaskReaderState } from "@evoloop/contracts";
+import { acceptanceLayout, type TaskDetail, type TaskReaderState } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { cn, toneColor } from "@evoloop/ui";
+import { waitingForReassignment } from "../../shared/taskGroups";
 import { pageSubheading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
-import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { RoleName, SessionName } from "../../shared/ui/RecordName";
-import { BriefText, TaskActor, useBriefFormatter } from "./TaskActor";
+import { TaskProse } from "./TaskProse";
+import { BriefText, TaskActor } from "./TaskActor";
+import { ReassignmentParty } from "./TaskCurrentResponsibility";
+import { TaskConditionList } from "./TaskConditionList";
+import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { TaskSource, observationHref, whyParagraph } from "./TaskBrief";
 import { useRevisions } from "./TaskHistoryTab";
-import { useAssignmentHistory } from "./TaskRuntimeTab";
+import { useAssignmentHistory } from "./taskAssignmentRead";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
-import { latestDeliveryUse } from "./taskPagePresentation";
-import { boundarySentence, conditionItems, firstSentence, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime,
+import { latestDeliveryUse, latestTaskReview } from "./taskPagePresentation";
+import { boundarySentence, conditionReviewSummary, firstSentence, isWholeConditionReview, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime, wholeConditionReviewNote,
   type RelayMark } from "./taskReadingPresentation";
 
 const uuid = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
@@ -52,6 +56,7 @@ export function TaskRelay({ projectId, detail, leader, actorId, reader }: {
     : [...(detail.deliveries ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const use = delivery && [...(detail.observations ?? [])].filter(item => item.deliveryId === delivery.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const holder = leader?.assignment;
+  const reassignment = leader && waitingForReassignment(leader) ? leader : null;
   const phase = leader?.phase ?? null;
   const current = relayCurrent({ state: task.state, phase, reader: reader?.kind === "followed" ? "followed" : reader?.kind === "acceptance" ? "acceptance" : reader ? "other" : null });
   const marks = relayMarks(current, task.state);
@@ -60,9 +65,9 @@ export function TaskRelay({ projectId, detail, leader, actorId, reader }: {
   const acceptor = use?.observer || detail.proposal?.consumer || leader?.delivery?.consumer;
   const who: ReactNode[] = [
     first ? <TaskActor projectId={projectId} actor={first.actorId} me={actorId} /> : reading(history.isPending, history.isError),
-    dispatch ? <TaskActor projectId={projectId} actor={dispatch.actorId} me={actorId} /> : phase === "unassigned" ? "还没人安排" : reading(assignments.isPending, assignments.isError),
+    reassignment ? <ReassignmentParty projectId={projectId} leader={reassignment} /> : dispatch ? <TaskActor projectId={projectId} actor={dispatch.actorId} me={actorId} /> : phase === "unassigned" ? "还没人安排" : reading(assignments.isPending, assignments.isError),
     // The agent holding it names the executor best; a delivery's signer only when no one holds it now.
-    holder && holder.state !== "released" ? <SessionName projectId={projectId} sessionKey={`${holder.targetKind}:${holder.targetId}`} />
+    reassignment ? "这一版还没派" : holder && holder.state !== "released" ? <SessionName projectId={projectId} sessionKey={`${holder.targetKind}:${holder.targetId}`} />
       : delivery?.submittedByActorId ? <TaskActor projectId={projectId} actor={delivery.submittedByActorId} me={actorId} fallback="提交者" /> : "还没有人承接",
     acceptor ? <TaskActor projectId={projectId} actor={acceptor} me={actorId} fallback="指定验收者" /> : "没有指定验收者",
     reader?.kind === "followed" ? <RoleName projectId={projectId} roleId={reader.nextTask.owner} /> : "按正文的安排",
@@ -71,6 +76,7 @@ export function TaskRelay({ projectId, detail, leader, actorId, reader }: {
   const what = (index: number): ReactNode => {
     const step = relaySteps[index]!, mark = marks[index]!;
     if (mark === "cancelled") return "任务取消后不再进行";
+    if (mark === "now" && reassignment && step === "安排") return "重新安排人接手";
     if (mark === "now") return reader?.kind === "followed" ? <>跟进<BriefText projectId={projectId} text={prose(reader.nextTask.title)} /></> : relayNowWhat(step, phase);
     switch (step) {
       case "提出": return "登记了这项任务";
@@ -115,41 +121,71 @@ function Row({ title, children, ...data }: { title: string; children: ReactNode;
   </div>;
 }
 
-/** 怎样算做成: the conditions one per numbered line, and above them the last acceptance as a sentence. No condition is marked 过了 or 没过: no record says it. */
-function Conditions({ projectId, detail }: { projectId: string; detail: TaskDetail }) {
-  const acceptance = detail.task.acceptance.trim();
-  const items = conditionItems(acceptance);
-  const formatText = useBriefFormatter(projectId, acceptance, detail.proposal?.consumer ? [detail.proposal.consumer] : []);
-  const { delivery, use, count } = latestDeliveryUse(detail.deliveries ?? [], detail.observations ?? []);
+/** The overall observation and the per-condition review are separate recorded facts. */
+function Conditions({ projectId, detail, resultsFirst = false }: { projectId: string; detail: TaskDetail; resultsFirst?: boolean }) {
+  const observations = detail.observations ?? [];
+  const { delivery, use: currentUse, count } = latestDeliveryUse(detail.deliveries ?? [], observations);
+  const use = latestTaskReview(observations);
+  const review = use?.conditionReview;
+  const whole = !!use && isWholeConditionReview(use);
+  const { items, before, after } = acceptanceLayout(detail.task.acceptance);
+  const { current, history } = matchConditionResults(items, whole ? [] : review?.results);
+  const actors = detail.proposal?.consumer ? [detail.proposal.consumer] : [];
   const closed = detail.task.state === "done" || detail.task.state === "cancelled";
   const way = acceptanceWays[detail.proposal?.acceptanceMode ?? ""] ?? "按登记的条件验收";
-  const boundary = boundarySentence(completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion));
+  const canClose = detail.task.state === "in_progress" && delivery?.taskRevisionId === detail.task.currentRevisionId &&
+    delivery.technicalResult === "passed" && currentUse?.result === "used" && use?.id === currentUse.id &&
+    (!detail.proposal?.consumer || currentUse.observer === detail.proposal.consumer);
+  const boundary = closed ? null : boundarySentence(completionBoundaryFact(detail.proposal?.completionBoundary, detail.completion), canClose);
   const read = use ? observationHref(projectId, detail.task.id, use) : null;
   const reason = use ? firstSentence(use.reason || use.evidence) : "";
-  const verdict = !delivery ? "还没有交付，也还没有验收。"
-    : !use ? closed ? `第 ${count} 次交付没有验收记录。` : `第 ${count} 次交付在等验收。`
-      : use.result === "used" ? <>上次验收通过（<TaskActor projectId={projectId} actor={use.observer} fallback="验收者" /> {shortTime(use.createdAt)}）。</>
-        : <>上次验收没通过{reason ? <>：<BriefText projectId={projectId} text={reason} /></> : ""}。</>;
+  const verdict = !use ? !delivery ? "还没有交付，也还没有验收。"
+    : closed ? `第 ${count} 次交付没有验收记录。` : `第 ${count} 次交付在等验收。`
+      : use.result === "used" ? <>上次验收通过（<TaskActor projectId={projectId} actor={use.observer} fallback="验收者" /> {shortTime(use.createdAt)}）</>
+        : <>{use.result === "failed" ? "上次验收没通过" : "上次未使用这份交付"}{reason ? <>：<TaskProse projectId={projectId} text={use.reason || use.evidence} sentence /></> : ""}</>;
+  const summary = review && !whole ? conditionReviewSummary(current) : items.length ? `${items.length} 条` : "";
+  const identity = `task-acceptance-${detail.revision.id}`;
+  const note = (source: string, position: string) => source && <MarkdownBody source={source} identity={`${identity}-${position}`}
+    projectId={projectId} topHeading={3} refLinks readableIds className="border-l border-border pl-2 text-caption text-muted-foreground [&>div>p]:my-0" />;
   return <div className="flex min-w-0 flex-col gap-2" data-task-acceptance="">
-    <p className={cn(pageMuted, "m-0")} data-condition-summary="">{items?.length ? `${items.length} 条 · ` : ""}{way}</p>
+    {!review && <p className={cn(pageMuted, "m-0")} data-condition-summary="">{summary ? `${summary} · ` : ""}{way}</p>}
     <p className="m-0 text-label text-foreground" data-condition-verdict={use?.result ?? (delivery ? "waiting" : "none")}>{verdict}
+      {review && summary && <span className="text-text-secondary" data-condition-summary=""> · {summary}</span>}
+      {!closed && (use?.result === "failed" || use?.result === "notUsed") && (!delivery || use.deliveryId === delivery.id) &&
+        <span className="text-text-secondary">。还不能关闭，等返工后重新交付。</span>}
       {read && <> <a className={pageLink} href={read.href}>{read.words}</a></>}
+      {delivery && use && !currentUse && <span className="block text-text-secondary">
+        第 {count} 次交付{closed ? "没有验收记录" : "在等验收"}。
+      </span>}
       {boundary && <span className="block text-text-secondary" data-condition-boundary="">{boundary}</span>}</p>
-    {/* One numbered list the page writes from the conditions, read as Markdown so ids and PR numbers stay links; numbers right-aligned in one column. */}
-    {(!items || items.length > 0) && <div data-condition-count={items?.length ?? undefined}>
-      <MarkdownBody readableIds formatText={formatText} source={items ? items.map((item, index) => `${index + 1}. ${item}`).join("\n") : acceptance}
-        identity={`task-acceptance-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks
-        className="text-small leading-(--leading-body) [&_ol]:my-0 [&_ol]:pl-7 [&_ol>li]:my-1.5 [&_ol>li]:pl-1 [&_ol>li::marker]:tabular-nums [&_ol>li::marker]:text-muted-foreground" />
-    </div>}
+    {whole ? <p className={cn(pageMuted, "m-0")}>{wholeConditionReviewNote}</p>
+      : use && !review && <p className={cn(pageMuted, "m-0")}>这次验收没有逐条记录</p>}
+    {note(before, "before")}
+    {items.length > 0 && <TaskConditionList projectId={projectId} identity={identity}
+      conditions={items} results={current} actors={actors} statusFirst={resultsFirst} />}
+    {note(after, "after")}
+    {history.length > 0 && <details className="text-label text-text-secondary" data-condition-history="">
+      <summary className="w-fit cursor-pointer font-medium">按上一版核的</summary>
+      <TaskConditionList projectId={projectId} identity={`task-acceptance-history-${review?.taskRevisionId}`}
+        conditions={history.map(item => item.condition)} results={history} recordedNumbers actors={actors} />
+    </details>}
   </div>;
 }
 
-/** 为什么做 · 怎么来的 · 怎样算做成, one panel (the canvas drawing's three rows). */
-export function TaskReasons({ projectId, detail, leader, actorId }: { projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; actorId: string }) {
-  return <section aria-label="为什么做、怎么来的、怎样算做成" data-task-intro="" className={cn(pagePanel, "px-5 py-1.5 compact:px-5")}>
-    <Row title="为什么做" data-task-why=""><p className="m-0 whitespace-pre-line [overflow-wrap:anywhere]"><BriefText projectId={projectId} text={whyParagraph(detail.task.content)} /></p></Row>
+/** Show recorded results before the relay and task background, where the reader first opens the task. */
+export function TaskAcceptance({ projectId, detail }: { projectId: string; detail: TaskDetail }) {
+  return <section aria-label="怎样算做成" className={cn(pagePanel, "px-5 py-1.5")}>
+    <Row title="怎样算做成"><Conditions projectId={projectId} detail={detail} resultsFirst /></Row>
+  </section>;
+}
+
+export function TaskReasons({ projectId, detail, leader, actorId, includeAcceptance }: {
+  projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null; actorId: string; includeAcceptance: boolean;
+}) {
+  return <section aria-label={includeAcceptance ? "为什么做、怎么来的、怎样算做成" : "为什么做、怎么来的"} data-task-intro="" className={cn(pagePanel, "px-5 py-1.5 compact:px-5")}>
+    <Row title="为什么做" data-task-why=""><p className="m-0 whitespace-pre-line [overflow-wrap:anywhere]"><TaskProse projectId={projectId} text={whyParagraph(detail.task.content)} /></p></Row>
     <Row title="怎么来的" data-task-origin=""><p className="m-0 [overflow-wrap:anywhere]"><TaskSource projectId={projectId} detail={detail} me={actorId} rework={leader?.phase === "rework"} /></p></Row>
-    <Row title="怎样算做成"><Conditions projectId={projectId} detail={detail} /></Row>
+    {includeAcceptance && <Row title="怎样算做成"><Conditions projectId={projectId} detail={detail} /></Row>}
   </section>;
 }
 

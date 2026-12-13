@@ -139,7 +139,7 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
     </section>
     <section aria-label="怎样算完成" className={section}>
       <h2 className="text-label font-semibold text-foreground">怎样算完成</h2>
-      <Field label="怎样独立验收" hint="写明验收的人要看哪些证据。" {...field("acceptance")}>
+      <Field label="怎样独立验收" hint="用 1.、2. 分行写，每条写明验收的人要看哪些证据。" {...field("acceptance")}>
         {control => <Textarea {...control} rows={3} value={draft.acceptance} onChange={event => edit({ acceptance: event.target.value })} />}</Field>
       {draft.closeRule === "use" && <Field label="验收方式">{control => <Select {...control} className="w-full" value={draft.acceptanceMode}
         onChange={event => edit({ acceptanceMode: event.target.value as TaskDraft["acceptanceMode"] })}>

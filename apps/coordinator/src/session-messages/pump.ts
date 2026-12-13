@@ -2,8 +2,8 @@ import { legacyPreamble, senderPreamble, type SenderClass } from './sender.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { RuntimeBinding, RuntimePage, RuntimeTurn } from '@evoloop/contracts/runtime';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
-import type { SessionMessageRecord, SessionMessageResponseKind } from '@evoloop/contracts/session-messages';
-import { SessionMessageService, neverStartedProof } from '@evoloop/core/session-messages';
+import type { SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from '@evoloop/contracts/session-messages';
+import { SessionMessageService, QUIET_FAILURE_GRACE_MS, neverStartedProof } from '@evoloop/core/session-messages';
 import { DomainError } from '@evoloop/contracts/ports';
 import { RuntimeLocalBusyError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from '@evoloop/adapter-codex-app-server';
 import { bindingOf, finalMessages } from '../runtime/runner.js';
@@ -21,6 +21,7 @@ type MessageRuntime={isReady():boolean;registerBinding(binding:RuntimeBinding):P
   interruptTurn?(binding:RuntimeBinding,turnId:string):Promise<void>};
 const marker=(operationId:string)=>`[evoloop-message-operation:${operationId}]`;
 const TERMINAL_HISTORY_GRACE_MS=30_000;
+const WAIT_FOR_UNDATED_TURN='等待原生终态核对';
 const object=(v:unknown):Record<string,unknown>|null=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
 const textOf=(v:unknown):string=>{const x=object(v);if(typeof x?.text==='string')return x.text;
   return Array.isArray(x?.content)?x.content.map(p=>object(p)?.text).filter(p=>typeof p==='string').join('\n'):'';};
@@ -67,7 +68,7 @@ const RESUME_RETRY='RESUME_REJECTED_RETRY';
 export interface SessionMessagePumpDeps {
   service:SessionMessageService;runtime():MessageRuntime;projects():Promise<string[]>;
   /** Current in-process native notification state for one exact Session, if available. */
-  nativeTurn?(projectId:string,sessionId:string):Pick<NativeObservationRecord,'threadId'|'freshness'|'status'|'currentTurn'>|null;
+  nativeTurn?(projectId:string,sessionId:string):(Pick<NativeObservationRecord,'threadId'|'freshness'|'status'|'currentTurn'>&Partial<Pick<NativeObservationRecord,'lastEventAt'>>)|null;
   now?():number;
   /** Retire a known obsolete queued source before a revoked grant can pin it at the head. */
   beforePreflight?(message:SessionMessageRecord):Promise<boolean>;
@@ -97,12 +98,21 @@ export class SessionMessagePump {
   private nextProjectIndex=0;
   /** In memory by design: a coordinator restart gives a message that is still being retried a fresh count. */
   private resumeRetries=new Map<string,{attempts:number;nextAtMs:number;remedied:boolean}>();
+  // Time with no observer (including downtime) cannot prove the Thread stayed quiet.
+  private readonly quietTurns=new Map<string,{threadId:string;turnId:string;status:string;since:number;lastRead:number}>();
   constructor(private readonly deps:SessionMessagePumpDeps){}
   start(){if(this.timer)return;this.timer=setInterval(()=>{void this.tick();},this.deps.pollIntervalMs);this.timer.unref();void this.tick();}
-  stop(){if(this.timer)clearInterval(this.timer);this.timer=null;}
+  stop(){if(this.timer)clearInterval(this.timer);this.timer=null;this.quietTurns.clear();}
   tick():Promise<void>{if(this.busy)return this.busy;this.busy=this.cycle().catch(this.deps.onError).finally(()=>{this.busy=null;});return this.busy;}
   private async cycle():Promise<void>{
-    if(!this.deps.canWrite()||!this.deps.runtime().isReady())return;
+    if(!this.deps.canWrite()||!this.deps.runtime().isReady()){
+      this.quietTurns.clear();
+      return;
+    }
+    // Also forget messages resolved by another path, or not seen across a long polling gap.
+    const now=this.deps.now?.()??Date.now();
+    for(const [id,quiet] of this.quietTurns)
+      if(now-quiet.lastRead>2*QUIET_FAILURE_GRACE_MS)this.quietTurns.delete(id);
     let processed=0;
     const projects=await this.deps.projects();
     if(!projects.length)return;
@@ -118,14 +128,17 @@ export class SessionMessagePump {
       this.nextOffset.set(projectId,page.length<pageLimit||!Number.isSafeInteger(nextOffset)?0:nextOffset);
       for(const message of page){
         processed++;
-        try{await this.process(message);}catch(error){this.deps.onError(error,message);}
+        try{await this.process(message);}catch(error){this.quietTurns.delete(message.id);this.deps.onError(error,message);}
       }
     }
   }
   private async process(message:SessionMessageRecord):Promise<void>{
     if(message.target.kind!=='owned')return;
     const session=await this.deps.service.session(message.projectId,message.target.sessionId);
-    if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)return;
+    if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId){
+      this.quietTurns.delete(message.id);
+      return;
+    }
     const binding=bindingOf(session);
     const runtime=this.deps.runtime();
     let record=await this.deps.service.processing(message.projectId,message.id);
@@ -259,6 +272,8 @@ export class SessionMessagePump {
     let turn=first.data.find(t=>t.id===nativeTurnId);
     if(!turn&&first.nextCursor)turn=(await runtime.listTurns(binding,first.nextCursor)).data.find(t=>t.id===nativeTurnId);
     if(!turn){
+      this.quietTurns.delete(message.id);
+      if(message.blockedReason?.startsWith(WAIT_FOR_UNDATED_TURN))await this.deps.service.noteTurnWait(message,nativeTurnId!,null);
       if(nativeTurnId&&await this.mayDeferMissingBoundTurn(message.projectId,session.id,binding,nativeTurnId))return;
       // Task a533cb64: the newest native Turn ended before this dispatch began and the grace has passed, so the bound Turn never
       // started (host down between turn/start and the native record). Fail it instead of holding the Session unknown forever.
@@ -266,7 +281,14 @@ export class SessionMessagePump {
       if(proof){await this.deps.service.failNeverStarted(message.projectId,message.id,proof);return;}
       await this.deps.service.markUnknown(message.projectId,message.id,'Bound native Turn is not currently readable');return;
     }
+    if(!turn.completedAtUtc&&(turn.status==='interrupted'||turn.status==='failed')){
+      await this.reconcileUndatedFailure(message,record,binding,turn);
+      return;
+    }
+    this.quietTurns.delete(message.id);
     if(!turn.completedAtUtc||!['completed','failed','interrupted'].includes(turn.status)){
+      if(message.blockedReason?.startsWith(WAIT_FOR_UNDATED_TURN))
+        await this.deps.service.noteTurnWait(message,turn.id,'等待原生终态核对：原轮次尚未确认结束');
       if(record.interruptOperationId&&!record.interruptAttemptedAt&&turn.status==='inProgress'){
         if(!runtime.interruptTurn)throw new DomainError('INTERRUPT_UNAVAILABLE','owned native interrupt is unavailable');
         // A Turn may finish after the first page was read. Recheck the exact ID
@@ -298,6 +320,34 @@ export class SessionMessagePump {
     }
     const reply=await settledReply(cursor=>runtime.listItems(binding,turn.id,cursor));
     await this.deps.service.settle(message.projectId,message.id,turn,reply.text,reply.kind);
+  }
+  private async reconcileUndatedFailure(message:SessionMessageRecord,record:SessionMessageProcessing,binding:RuntimeBinding,turn:RuntimeTurn){
+    const read=await this.deps.runtime().inspect?.(binding).catch(()=>null);
+    const thread=object(object(read)?.thread);
+    const status=thread?.id===binding.nativeThreadId?object(thread.status)?.type:null;
+    if(status!=='idle'&&status!=='notLoaded'){
+      this.quietTurns.delete(message.id);
+      const reason=status==='active'?'原生线程仍在活动':'无法确认原生线程空闲或未加载';
+      await this.deps.service.noteTurnWait(message,turn.id,`${WAIT_FOR_UNDATED_TURN}：${reason}`);
+      return;
+    }
+    const wait=`${WAIT_FOR_UNDATED_TURN}：原轮次已${turn.status==='failed'?'失败':'中断'}，没有完成时间；等待线程连续 10 分钟没有新事件`;
+    const observed=this.deps.nativeTurn?.(message.projectId,record.sessionId);
+    const lastEvent=observed?.threadId===binding.nativeThreadId&&observed.lastEventAt?Date.parse(observed.lastEventAt):0;
+    // thread/read also carries the native modification time (Unix seconds), including changes between polls.
+    const modified=typeof thread?.updatedAt==='number'?thread.updatedAt*1000:0;
+    const now=this.deps.now?.()??Date.now();
+    const previous=this.quietTurns.get(message.id);
+    const sameTurn=previous?.threadId===binding.nativeThreadId&&previous.turnId===turn.id&&previous.status===turn.status;
+    const quietSince=Math.max(sameTurn?previous.since:now,lastEvent,modified);
+    this.quietTurns.set(message.id,{threadId:binding.nativeThreadId,turnId:turn.id,status:turn.status,since:quietSince,lastRead:now});
+    if(message.blockedReason!==wait||!(now-quietSince>=QUIET_FAILURE_GRACE_MS)){
+      await this.deps.service.noteTurnWait(message,turn.id,wait);
+      return;
+    }
+    await this.deps.service.settle(message.projectId,message.id,turn,null,'native',{
+      threadId:binding.nativeThreadId,messageVersion:message.version,processingVersion:record.version,quietSince});
+    this.quietTurns.delete(message.id);
   }
   /**
    * `thread/resume` was refused before any Turn start: the method itself proves nothing was sent, and the adapter has not consumed the operation, so the same reserved

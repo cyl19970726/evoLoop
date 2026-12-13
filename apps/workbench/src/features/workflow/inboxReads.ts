@@ -1,6 +1,6 @@
-// The three reads of 待我处理, shared by the page (InboxIndex.tsx) and the count in the shell (app/App.tsx): one key and
+// The three reads of 待我处理, shared by the page (InboxIndex.tsx) and the count in the shell (app/shell/AppShell.tsx): one key and
 // one answer each, so the page and the count never disagree. Kept small and free of components: the shell loads it
-// with the first screen, and the work-index reading (inboxDeliveries.ts) loads on demand after sign-in.
+// after the project opens, and the work-index reading (inboxDeliveries.ts) loads on demand after sign-in.
 import type { AcceptanceHumanItem } from "@evoloop/contracts/acceptance-relay";
 import { hasPermission, mayRespondAsHuman, type Impact, type Principal } from "@evoloop/contracts";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
@@ -9,7 +9,6 @@ import { useProjectQuery } from "../../shared/query";
 import { inboxBadge, type InboxBadge } from "./inboxModel";
 import type { DeliveriesForMe } from "./inboxDeliveries";
 import { useProviderHolds } from "../../shared/providerHolds";
-import { holdSummary } from "../../shared/providerHoldPresentation";
 
 export type { DeliveriesForMe } from "./inboxDeliveries";
 
@@ -78,6 +77,6 @@ export function useInboxCount(projectId: string, principal: Principal | undefine
     { label: "依据变化", count: impacts.data?.filter(item => item.state === "pending").length, failed: impacts.isError },
     { label: "等我使用的交付", count: deliveries.data?.items.length, failed: deliveries.isError, incomplete: deliveries.data ? !deliveries.data.complete : false },
     { label: "用量与上下文告警", count: alerts.data?.length, failed: alerts.isError },
-    { label: "只有你能办的运行问题", count: holds.data ? holdSummary(holds.data)?.holds.length ?? 0 : undefined, failed: holds.isError },
+    { label: "只有你能办的运行问题", count: holds.data?.items.filter(hold => hold.state === "held").length, failed: holds.isError },
   ]);
 }

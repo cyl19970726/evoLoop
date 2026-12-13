@@ -1,33 +1,52 @@
-// Whose hands an open Task is in, as the reader groups them: one rule for 今天's 今天要推进的任务 and the task list (工作 › 任务), so the same
-// Task sits under the same heading, in the same colour, on both pages.
+// Both pages group open Tasks by the current responsibility. 今天 also calls out accepted Tasks awaiting release or closure.
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Tone } from "@evoloop/ui";
 import { dayKeyOf, onLaterDay } from "./dayTime";
 
-export type AdvanceGroup = "rework" | "running" | "acceptance" | "assignment" | "unassigned" | "other";
-export const advanceGroupLabels: Readonly<Record<AdvanceGroup, string>> = {
-  rework: "被打回，等重交", running: "正在做", acceptance: "交了，等验收", assignment: "派了，等接手", unassigned: "还没人接", other: "今天该动的其他任务",
+export type AdvanceGroup = "rework" | "running" | "acceptance" | "assignment" | "reassignment" | "unassigned" | "other";
+const advanceGroupLabels: Readonly<Record<AdvanceGroup, string>> = {
+  rework: "被打回，等重交", running: "正在做", acceptance: "交了，等验收", assignment: "派了，等接手", reassignment: "改过了，这一版还没派", unassigned: "还没人接", other: "今天该动的其他任务",
 };
-const advanceOrder: readonly AdvanceGroup[] = ["rework", "running", "acceptance", "assignment", "unassigned", "other"];
+const advanceOrder: readonly AdvanceGroup[] = ["rework", "running", "acceptance", "assignment", "reassignment", "unassigned", "other"];
 
 /** The colour of each group's heading, its stretch of a bar and its waiting meters. 还没人接 and the rest stay grey. */
-export const advanceGroupTones: Readonly<Record<AdvanceGroup, Tone>> = {
-  rework: "waiting", running: "running", acceptance: "sky", assignment: "violet", unassigned: "idle", other: "idle",
+const advanceGroupTones: Readonly<Record<AdvanceGroup, Tone>> = {
+  rework: "waiting", running: "running", acceptance: "sky", assignment: "violet", reassignment: "waiting", unassigned: "idle", other: "idle",
 };
+
+/** The current work projection is waiting for an assignment and records one for an earlier version. */
+export function waitingForReassignment({ phase, assignment, currentRevisionId }: LeaderWorkTask): boolean {
+  return phase === "unassigned" && !!assignment?.taskRevisionId &&
+    assignment.state !== "released" && assignment.taskRevisionId !== currentRevisionId;
+}
 
 /** Whose hands today's Task is in, as the reader would group them. */
 export function advanceGroup(item: LeaderWorkTask): AdvanceGroup {
+  if (item.personalHandoff?.reviewBy) return "other";
+  if (item.personalHandoff?.state === "accepted" && item.phase === "ready") return "running";
   if (item.phase === "rework") return "rework";
   if (item.phase === "running" || item.phase === "awaiting_delivery") return "running";
   if (item.phase === "awaiting_acceptance") return "acceptance";
+  if (waitingForReassignment(item)) return "reassignment";
   if (item.phase === "awaiting_assignment" || item.phase === "unassigned" && item.sessionLine) return "assignment";
   return item.phase === "unassigned" ? "unassigned" : "other";
 }
 
+type TodayAdvanceGroup = AdvanceGroup | "closing";
+export const todayGroupLabels = { ...advanceGroupLabels, other: "其他没关的", closing: "验收过了，等发布或关闭" };
+export const todayGroupTones = { ...advanceGroupTones, closing: "idle" as const };
+const todayGroupOrder: readonly TodayAdvanceGroup[] = [...advanceOrder, "closing"];
+
 export function groupAdvance<T extends { item: LeaderWorkTask }>(rows: readonly T[]) {
-  const groups = new Map<AdvanceGroup, T[]>();
-  for (const row of rows) { const key = advanceGroup(row.item); groups.set(key, [...groups.get(key) ?? [], row]); }
-  return advanceOrder.flatMap(group => groups.has(group) ? [{ group, rows: groups.get(group)! }] : []);
+  const groups = new Map<TodayAdvanceGroup, T[]>();
+  for (const row of rows) {
+    const { phase } = row.item;
+    const group = phase === "awaiting_release" || phase === "awaiting_close" ? "closing" : advanceGroup(row.item);
+    const members = groups.get(group);
+    if (members) members.push(row);
+    else groups.set(group, [row]);
+  }
+  return todayGroupOrder.flatMap(group => groups.has(group) ? [{ group, rows: groups.get(group)! }] : []);
 }
 
 /**

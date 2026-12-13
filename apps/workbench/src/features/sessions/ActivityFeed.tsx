@@ -6,6 +6,7 @@ import type { SessionActivity } from "@evoloop/contracts/session-observation";
 import type { RuntimeWorkTrace } from "@evoloop/contracts/runtime";
 import type { SessionMessageState } from "@evoloop/contracts/session-messages";
 import { Button, Select } from "@evoloop/ui";
+import { actorText } from "../../shared/actorPresentation";
 import { errorText } from "../../shared/api";
 import { mutedText } from "../../shared/ui/PageParts";
 import { date } from "../../shared/ui/shared";
@@ -182,7 +183,7 @@ export function ActivityFeed({ items, filter, onFilter, open, onOpen, projectId,
               : <p className="text-caption">已到达本页 5 次读取上限；可在原运行记录继续核对。</p>)}
           </>}
           {item.source.kind !== "run" && item.source.kind !== "message" && <p className="text-caption">此来源当前没有可读取的执行正文；可查看原始来源和关联任务。</p>}
-          <details className={sourceLayer}><summary>原始事件与来源</summary><ol className="mt-1 flex flex-col gap-1">{group.items.map(event => <li key={event.id} className="[overflow-wrap:anywhere]">{date(event.recordedAt)} · {event.summary} · {event.actorId || "登记者未记录"} · <code className="font-mono select-all [overflow-wrap:anywhere]">{event.source.kind}:{event.source.id}</code>{event.source.revision && <> · 修订 <code className="font-mono select-all [overflow-wrap:anywhere]">{event.source.revision}</code></>}</li>)}</ol></details>
+          <details className={sourceLayer}><summary>原始事件与来源</summary><ol className="mt-1 flex flex-col gap-1">{group.items.map(event => <li key={event.id} className="[overflow-wrap:anywhere]">{date(event.recordedAt)} · {event.summary} · {event.actorId ? actorText(event.actorId) : "登记者未记录"} · <code className="font-mono select-all [overflow-wrap:anywhere]">{event.source.kind}:{event.source.id}</code>{event.source.revision && <> · 修订 <code className="font-mono select-all [overflow-wrap:anywhere]">{event.source.revision}</code></>}</li>)}</ol></details>
         </div>}
         {(linkedTaskId || presented.discussionHref) && <span className="flex flex-wrap gap-x-3 gap-y-1 text-caption">{linkedTaskId && <a className="text-primary hover:underline" href={taskHref(linkedTaskId)}>查看任务</a>}{presented.discussionHref && <a className="text-primary hover:underline" href={presented.discussionHref}>原讨论</a>}</span>}
       </li>;

@@ -105,6 +105,7 @@ test("Task owner resolves one real Role and only verified bound agent links at 3
   await pageBrowser.getByLabel("访问令牌").fill("fixture-token");
   await pageBrowser.getByRole("button",{name:"进入",exact:true}).click();
   // 负责职责与同职责的其他智能体 sits at the end of 进展与讨论 on the task's overview.
+  await pageBrowser.locator("[data-task-more]:visible > summary").click();
   await pageBrowser.locator(`[data-page-key="task:${taskId}:::"] [data-task-owner] > summary`).click();
   const owner=pageBrowser.locator(`[data-page-key="task:${taskId}:::"] [data-task-owner-facts]`);
   await owner.getByRole("link",{name:"开发流程职责"}).waitFor({timeout:5000}).catch(async () => {
@@ -117,13 +118,20 @@ test("Task owner resolves one real Role and only verified bound agent links at 3
   assert.equal(await owner.evaluate(element=>element.scrollWidth<=element.clientWidth),true);
   const header=pageBrowser.locator(`[data-page-key="task:${taskId}:::"] [data-task-header]`);
   assert.equal(await header.evaluate(element=>element.scrollWidth<=element.clientWidth),true);
-  // At 1440 the task body keeps a full reading width and the facts sit in the right column at its default width.
-  await pageBrowser.setViewportSize({width:1440,height:1024});
-  const narrativeWidth=(await pageBrowser.locator(`[data-page-key="task:${taskId}:::"] [data-task-acceptance]`).boundingBox())?.width ?? 0;
-  const factsWidth=(await pageBrowser.getByRole("complementary",{name:"右栏"}).boundingBox())?.width ?? 0;
-  assert.ok(narrativeWidth>=640,`1440 Task narrative is too narrow: ${narrativeWidth}px`);
-  assert.ok(factsWidth>=280 && factsWidth<=560.5,`1440 right column outside 280–560px: ${factsWidth}px`);
-  await pageBrowser.setViewportSize({width:390,height:844});
+  // Check the wide reading column on its own first visit so the mobile shell state cannot affect the measurement.
+  const desktop = await browser.newPage({ viewport: { width: 1440, height: 1024 } });
+  await desktop.goto(`${base}/p/${projectId}/tasks/${taskId}`);
+  await desktop.getByLabel("访问令牌").fill("fixture-token");
+  await desktop.getByRole("button", { name: "进入", exact: true }).click();
+  const desktopHeader = desktop.locator(`[data-task-page="${taskId}"] [data-task-header]`);
+  const desktopFacts = desktop.getByRole("complementary", { name: "右栏" });
+  await desktopHeader.waitFor();
+  await desktopFacts.waitFor();
+  const narrativeWidth = (await desktopHeader.boundingBox())?.width ?? 0;
+  const factsWidth = (await desktopFacts.boundingBox())?.width ?? 0;
+  assert.ok(narrativeWidth >= 640, `1440 Task narrative is too narrow: ${narrativeWidth}px`);
+  assert.ok(factsWidth >= 280 && factsWidth <= 560.5, `1440 right column outside 280–560px: ${factsWidth}px`);
+  await desktop.close();
   if (process.env.EVOLOOP_TASK_OWNER_SCREENSHOT)
     await header.screenshot({path:process.env.EVOLOOP_TASK_OWNER_SCREENSHOT});
   assert.ok((await (await fetch(`${base}/__fixture/reads`)).json()).roleReads >= 1,"Task owner must verify the exact Role record");
@@ -144,7 +152,9 @@ test("Task owner resolves one real Role and only verified bound agent links at 3
   assert.equal(await owner.getByRole("link").count(),0,"failed exact Role read must not fall back to a stale list entry or its Session links");
   assert.doesNotMatch(await owner.innerText(),/过期列表职责/);
   await pageBrowser.evaluate(({projectId,otherTaskId})=>{location.hash=`/p/${projectId}/tasks/${otherTaskId}`;},{projectId,otherTaskId});
-  await pageBrowser.locator(`[data-page-key="task:${otherTaskId}:::"] [data-task-owner] > summary`).click();
+  const otherPage = pageBrowser.locator(`[data-page-key="task:${otherTaskId}:::"]`);
+  await otherPage.locator("[data-task-more] > summary").click();
+  await otherPage.locator("[data-task-owner] > summary").click();
   const unknown=pageBrowser.locator(`[data-page-key="task:${otherTaskId}:::"] [data-task-owner-facts]`);
   await unknown.getByText(/未找到已登记职责/).waitFor();
   // The raw identifier stays in the full-identifier layer, not in the reading text.

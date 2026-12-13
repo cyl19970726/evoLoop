@@ -63,7 +63,7 @@ export interface WorkBoardWaitingTask { taskId: string; title: string | null; st
  */
 export const GATE_ATTENTION_MINUTES = 30;
 export interface WorkBoardLeaderItem {
-  kind: "notice" | "decision" | "blocked_packet" | "recovery_gate"; id: string; taskId: string | null; title: string | null; state: string; since: string;
+  kind: "notice" | "decision" | "blocked_packet" | "recovery_gate" | "personal_handoff"; id: string; taskId: string | null; title: string | null; state: string; since: string;
   waitingOn?: { kind: "actor" | "reviewer"; id: string | null } | null;
 }
 export interface WorkBoardNode { id: string; kind: "session" | "leader" | "packets"; label: string }

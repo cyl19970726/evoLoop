@@ -1,3 +1,4 @@
+import { dutyName } from "../../shared/actorNames";
 // Words for the time and the source of a round (Task f2d82dfe). The send time is what a message shows; when processing began is
 // marked beside it and never replaces it.
 import { date } from "../../shared/ui/shared";
@@ -31,10 +32,11 @@ export function sentStartedText({ sent, started }: SentStarted): string {
  */
 export function dispatchLabel(dispatch: RunDispatch | null | undefined, me: string | null): string {
   if (!dispatch) return "来源待核对";
+  if (dispatch.source === "task_timing") return "定时到点";
   if (dispatch.source === "schedule") return `日程触发 · ${dispatch.scheduleTitle?.trim() || "日程名待核对"}`;
   if (dispatch.source === "rework") return "验收退回后返工";
   if (me !== null && dispatch.actorId === me) return "你派发";
-  return dispatch.viaController ? "Leader 派发" : `${dispatch.actorId} 代派`;
+  return dispatch.viaController ? "Leader 派发" : `${dutyName(dispatch.actorId)} 代派`;
 }
 
 /** The one-line label of a Run's round: how it was dispatched and for which Task. */

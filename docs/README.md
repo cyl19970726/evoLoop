@@ -4,24 +4,50 @@
 
 ## 先建立一条完整认识
 
-evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[两张产品卫星图](product/definition.md#两张产品卫星图经营交付与组织改进)给出共同模型：经营与交付循环把需求变成 Task、业务结果和独立使用；Evocation 与 User Session 的改进循环用内部事实和亲用结果试行方法与组织变化。两者共用任务、交付与反馈，Leader 负责跨任务组织，每个 Agent 保留本职责内的判断。希望减少的是反复补背景、传话、遗漏和返工；记录齐全或运行完成本身不能证明价值。
+evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产品卫星图](product/definition.md#四张产品卫星图)给出共同模型（另两张是分工和任务改进，2026-12-08 增补）：经营与交付循环把需求变成 Task、业务结果和独立使用；Evocation 与 User Session 的改进循环用内部事实和亲用结果试行方法与组织变化。两者共用任务、交付与反馈，Leader 负责跨任务组织，每个 Agent 保留本职责内的判断。希望减少的是反复补背景、传话、遗漏和返工；记录齐全或运行完成本身不能证明价值。
+
+## 产品文档地图
+
+产品文档按四张卫星图组织，每页回答一个问题（DEC-063）。四张卫星图都在[产品定义](product/definition.md#四张产品卫星图)里，其余各页从其中一张展开。
+
+[![产品文档地图：入口是产品定义、核心场景和我的一天；经营交付卫星图展开成任务、每天的需求、决定与授权、Leader 四页；组织改进、分工、任务改进三张卫星图各展开成一页；最后是里程碑与路线、实测与基线、参考](assets/product-docs-map.png)](assets/product-docs-map.html)
+
+[打开交互图](assets/product-docs-map.html) · [Archify 图源](assets/product-docs-map.architecture.json)
+
+| 组 | 页 | 回答什么 |
+| --- | --- | --- |
+| 入口 | [产品定义](product/definition.md) | 这是什么，四张卫星图 |
+| 入口 | [核心场景](product/core-scenarios.md) | 八条场景，从使用者的位置看 |
+| 入口 | [我的一天](product/my-day.md) | 使用者每天看什么、做什么 |
+| 经营交付 | [任务与过程文档](product/tasks-and-documents.md) | 一件事怎样交代清楚并做完 |
+| 经营交付 | [每天的需求从哪来](product/daily-requirements.md) | 当天的发现怎样变成明天的需求 |
+| 经营交付 | [决定与授权](product/decisions-and-authority.md) | 什么要使用者定，答完怎样续上 |
+| 经营交付 | [Leader](product/leader.md) | Leader 读什么、定什么、交给谁 |
+| 组织改进 | [复盘](product/review.md) | 为什么返工，改了之后是否更好 |
+| 分工 | [角色与分工](product/division-core-flow.md) | 有哪些角色，各自收什么交什么 |
+| 任务改进 | [方法沉淀](product/method.md) | 一类任务怎样越做越好 |
+| 走到哪了 | [阶段路线](roadmap.md) | 里程碑的一生、当前基线和带日期的实测 |
+| 参考 | [项目工作台](product/workbench.md)、[决定记录](decisions.md) | 按需查 |
+
+外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）。
+
+**旧三页已并入（2026-12-09）。** 功能场景、Agent loop、日常工作三页的各节搬到了上表对应的页：场景与接力在核心场景，Leader 的安排和每日评估在 Leader，职责与分工试行在角色与分工，联合改进在复盘，支撑机制在产品定义和任务页，发现到任务在每天的需求。搬过去的各节保留原文和原标题，旧链接已改到新位置。
 
 ## 第一次完整理解产品
 
 先沿下面三步建立问题、完整经历和界面认识；已有具体工作可直接使用下一节的任务入口。每页都保留目标行为与实际证据的边界，当前能做什么另查[阶段路线](roadmap.md#当前基线)。
 
-1. **[产品定义](product/definition.md)**：先看经营交付与组织改进两张卫星图，再读价值理由和 J1—J6 短地图。应能讲清谁受益、两个循环怎样共用 Task、哪一步才产生价值；P01—P12 保留验收索引。
-2. **[功能场景与协作闭环](product/functional-scenarios.md)**：完整跨 Session 场景的唯一正文；沿需求到 Leader 安排、业务执行到独立使用、Evocation 与 User Session 联合改进读完整接力。它区分目标责任、局部实跑和未验的长期效果。
+1. **[产品定义](product/definition.md)**：先看经营交付、组织改进、分工、任务改进四张卫星图，再读价值理由和 J1—J6 短地图。应能讲清谁受益、两个循环怎样共用 Task、哪一步才产生价值；P01—P12 保留验收索引。
+2. **[核心场景](product/core-scenarios.md)**：先读八条场景的索引，再沿[需求到 Leader 安排](product/leader.md#场景-1从需求到-leader-安排)、[业务执行到独立使用](product/core-scenarios.md#场景-2业务-session-怎样接任务提交结果并带回问题)、[Evocation 与 User Session 联合改进](product/review.md#场景-3evocation-与-user-session-怎样改进组织与方法)读完整接力。它区分目标责任、局部实跑和未验的长期效果。
 3. **[项目工作台](product/workbench.md)**：从人的当前问题理解产品职责与业务验收，再从[前端文档](frontend/README.md)进入信息架构、页面、交互和实现。应能设计一次“交付已产生、使用仍失败”的回看和接续；不同布局可以成立，不要求把每个实体做成顶级入口。
 
-机制和操作在需要时下钻，不必再顺读一遍全部页面。改变角色、交接或两循环关系时，先核[卫星图与场景](product/functional-scenarios.md#两条循环怎样组成完整场景)；节点内部能力则进入相应专题。每个事实先改其所属正文：产品定义管整体价值和判据，功能场景管完整接力，Agent loop 管支撑机制，日常工作管眼前动作，工作台管人的信息与路径；架构总览管系统责任，专题管对象、端口和失败语义；开发入口管怎么实施、验证和交付。其余页链接并标明范围：
+机制和操作在需要时下钻，不必再顺读一遍全部页面。改变角色、交接或两循环关系时，先核[卫星图与场景](product/core-scenarios.md#这八条怎样连起来)；节点内部能力则进入相应专题。每个事实先改其所属正文：产品定义管整体价值和判据，核心场景管完整接力，产品定义的三部分一节管支撑机制，每天的需求管眼前动作，工作台管人的信息与路径；架构总览管系统责任，专题管对象、端口和失败语义；开发入口管怎么实施、验证和交付。其余页链接并标明范围：
 
 | 此刻还需要弄清什么 | 所属正文 |
 | --- | --- |
-| 两条循环各由谁接力、四部分怎样支撑 | [双循环场景](product/functional-scenarios.md#两条循环怎样组成完整场景) → [Agent loop](product/agent-loop.md) |
-| 眼前工作怎样开始、纠正与接续，Agent 具体怎样操作 | [日常工作](product/daily-loop.md) → [业务 skill＋CLI](development/agent-cli.md) |
+| 两条循环各由谁接力、三部分怎样支撑 | [核心场景](product/core-scenarios.md#这八条怎样连起来) → [三部分支撑机制](product/definition.md#两个维度四个组成部分) |
+| 眼前工作怎样开始、纠正与接续，Agent 具体怎样操作 | [核心场景](product/core-scenarios.md) → [业务 skill＋CLI](development/agent-cli.md) |
 | Task 正文、验收、过程 Document 与固定修订的关系 | [任务与过程文档](product/tasks-and-documents.md) |
-| 何时需要 Wiki，采用的认识是否改变了行动 | [Wiki 与评价](product/wiki-evaluation.md) |
 | 哪些是已定方向、实现、有限运行或未验效果 | [决定记录](decisions.md)与[阶段路线](roadmap.md)；实现合入和使用中的服务版本分别核对 |
 
 读者可用自己的项目解释一轮工作，画出当前最需要处理的问题及下一入口，再说明什么观察会改变选择。若必须靠猜测补上责任、授权或接续方式，应标出具体缺口；配色、列宽或组件不同通常是设计空间。首次理解无需先读数据库或运行时细节。
@@ -30,21 +56,21 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[两张产�
 
 | 我现在要做什么 | 先读哪里 | 何时继续查 |
 | --- | --- | --- |
-| 判断产品是否适合、现在能体验什么 | [为什么做](product/definition.md#为什么要做) → [当前基线](roadmap.md#当前基线) | 想理解整体行为再读 [Agent loop](product/agent-loop.md#一轮循环应留下什么)；不必先读接口。 |
-| 阶段检查全绿，但使用者仍不会用；需要选下一步 | [当前阶段的一个小任务](roadmap.md#当前阶段的一个小任务) → [阶段回看](product/daily-loop.md#阶段交付后怎样选择下一步) | 具体界面失败查[工作台使用路径](product/workbench.md#六条端到端使用路径)；先区分这一任务、阶段与整套工作台的完成。 |
-| Agent 接手实际项目工作，读取固定依据并受控执行 | [日常接力](product/daily-loop.md#人和-agent-怎样在两类入口间接力) → [业务技能与 CLI](development/agent-cli.md) | 使用项目内 `evoloop-workflow`，按当前状态与服务权限工作；无需通过 GUI。能力/命令以 CLI 帮助和实际回读为准。 |
-| 发现缺陷或提出小功能，准备接受与执行 | [提议怎样成为任务](product/daily-loop.md#一条提议怎样变成可做的任务) → [当前贡献流程](../CONTRIBUTING.md#提出与完成变更) | 跨目标、争议或超出授权再找适当判断者；常规领域修复可直接负责完成。 |
-| 收到需求纠正，或把技术讨论结论纳入正式文档 | [纠正处理步骤](product/daily-loop.md#需求纠正怎样处理) → [P11 的结果与验收](product/definition.md#p11--工作文档驱动任务并把成立结论沉淀为正式文档) | 需要精确版本/旧任务影响查[项目数据 §4](architecture/project-data.md#4-文档表怎样设计)；整理到 Git 查[§6](architecture/project-data.md#6-工作文档怎样沉淀为仓库正式文档)。 |
-| 调整编制或安排验收 | [当前组织](roadmap.md#当前组织) → [决定记录 DEC-038、DEC-046、DEC-059](decisions.md) | 设分工智能体的项目由分工根据 Leader 提供的事实决定同职责容量，一次只增减一个 Session；未设置时由 Leader 的每日评估承担；验收按 Task 约定：常规交 Leader 指派的受管验收 Session，较难的交承担难验收的那个验收身份，消费者写受管验收身份；需求 Session 不做验收者，只照验收结论合并与发布并事后抽查（DEC-046，试行）。使用者亲用时写人，Leader 只在使用者明确要求时验收；作者与安排者除外。要新增长期 Role，才进入[分工诊断与试行](product/agent-loop.md#②-动态多-session先诊断再改变分工)。 |
-| 设计页面，或验证 Wiki 是否影响行动 | [工作台](product/workbench.md#工作台要帮助人完成什么) / [Wiki 评价](product/wiki-evaluation.md#evaluator-要回答的问题) | 实现时再查下方架构合同与固定研究；页面模拟、独立 Agent 消费和真人效果分别记录。 |
+| 判断产品是否适合、现在能体验什么 | [为什么做](product/definition.md#为什么要做) → [当前基线](roadmap.md#当前基线) | 想理解整体行为再读[一轮循环应留下什么](product/definition.md#一轮循环应留下什么)；不必先读接口。 |
+| 阶段检查全绿，但使用者仍不会用；需要选下一步 | [当前阶段的一个小任务](roadmap.md#当前阶段的一个小任务) → [阶段回看](product/core-scenarios.md#阶段交付后怎样选择下一步) | 具体界面失败查[工作台使用路径](product/workbench.md#六条端到端使用路径)；先区分这一任务、阶段与整套工作台的完成。 |
+| Agent 接手实际项目工作，读取固定依据并受控执行 | [日常接力](product/core-scenarios.md#人和-agent-怎样在两类入口间接力) → [业务技能与 CLI](development/agent-cli.md) | 使用项目内 `evoloop-workflow`，按当前状态与服务权限工作；无需通过 GUI。能力/命令以 CLI 帮助和实际回读为准。 |
+| 发现缺陷或提出小功能，准备接受与执行 | [提议怎样成为任务](product/daily-requirements.md#一条提议怎样变成可做的任务) → [当前贡献流程](../CONTRIBUTING.md#提出与完成变更) | 跨目标、争议或超出授权再找适当判断者；常规领域修复可直接负责完成。 |
+| 收到需求纠正，或把技术讨论结论纳入正式文档 | [纠正处理步骤](product/core-scenarios.md#需求纠正怎样处理) → [P11 的结果与验收](product/definition.md#p11--工作文档驱动任务并把成立结论沉淀为正式文档) | 需要精确版本/旧任务影响查[项目数据 §4](architecture/project-data.md#4-文档表怎样设计)；整理到 Git 查[§5](architecture/project-data.md#5-工作文档怎样沉淀为仓库正式文档)。 |
+| 调整编制或安排验收 | [当前组织](roadmap.md#当前组织) → [决定记录 DEC-038、DEC-046、DEC-059](decisions.md) | 设分工智能体的项目由分工根据 Leader 提供的事实决定同职责容量，一次只增减一个 Session；未设置时由 Leader 的每日评估承担；验收按 Task 约定：常规交 Leader 指派的受管验收 Session，较难的交承担难验收的那个验收身份，消费者写受管验收身份；需求 Session 不做验收者，只照验收结论合并与发布并事后抽查（DEC-046，试行）。使用者亲用时写人，Leader 只在使用者明确要求时验收；作者与安排者除外。要新增长期 Role，才进入[分工诊断与试行](product/division-core-flow.md#②-动态多-session先诊断再改变分工)。 |
+| 设计页面 | [工作台](product/workbench.md#工作台要帮助人完成什么) | 实现时再查下方架构合同与固定研究；页面模拟、独立 Agent 消费和真人效果分别记录。 |
 
-本机业务服务已能承接部分真实工作，实际范围见[当前基线](roadmap.md#当前基线)。对尚未接入服务的仓库开发或隔离工作，在当前任务或 PR 保留目标、依据、范围、责任和验收，沿[贡献指南](../CONTRIBUTING.md#提出与完成变更)交付；不必为一次修复先建任务平台或外置 Wiki，也不另建需长期同步的任务状态表。
+本机业务服务已能承接部分真实工作，实际范围见[当前基线](roadmap.md#当前基线)。对尚未接入服务的仓库开发或隔离工作，在当前任务或 PR 保留目标、依据、范围、责任和验收，沿[贡献指南](../CONTRIBUTING.md#提出与完成变更)交付；不必为一次修复先建任务平台，也不另建需长期同步的任务状态表。
 
 ## 第一次理解整个架构
 
-从[架构总览](architecture/overview.md)连续读完“问题 → 系统组成 → 一轮工作 → 对象/权威 → 变化/失败 → 实现/状态”，先建立整体模型。总览第 2 节的[结构图](architecture/overview.md#2-四部分如何组成系统)先回答人、session、协调软件与外部权威怎样配合；第 3 节的工作回路再解释一次行动如何走到真实使用和下一步。需要查全部拟议模块、端口与关系时，从[包架构的模块索引](architecture/packages.md#完整模块索引)下钻。
+从[架构总览](architecture/overview.md)连续读完“问题 → 系统组成 → 一轮工作 → 对象/权威 → 变化/失败 → 实现/状态”，先建立整体模型。总览第 2 节的[结构图](architecture/overview.md#2-系统由什么组成)先回答人、session、协调软件与外部权威怎样配合；第 3 节的工作回路再解释一次行动如何走到真实使用和下一步。
 
-随后按需要深入：[项目数据](architecture/project-data.md)解释对象为何分开，[知识流](architecture/knowledge-flow.md)解释认识如何进入并改变任务，[包架构](architecture/packages.md)把逻辑责任落到拟议运行与源码。查字段、表或具体服务时再进入合同、存储、选型和专题页。不要把所有技术参考当作首读前置条件。
+随后按问题深入，架构页分四组：**整体**（总览）、**对象与数据**（项目数据、接口合同、存储）、**运行**（Session 运行时、Codex 接入、消息 Connector、Hub、部署与迁移）、**实现**（包架构、技术选型）。每页开头都写明它回答什么问题；不要把所有技术参考当作首读前置条件。
 
 需要先了解用户目标时读[产品定义](product/definition.md)；需要判断当前能做什么时读[阶段路线](roadmap.md)。理解系统后，贡献者仍按具体任务查所属正文。
 
@@ -57,24 +83,24 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[两张产�
 | 文档 | 负责回答的问题 | 谁在变更时维护 |
 | --- | --- | --- |
 | [产品定义](product/definition.md) | 用户要去哪里，哪些场景值得做，什么体验算成功 | 负责该产品变化的 session |
-| [功能场景规划](product/functional-scenarios.md) | 跨模块怎样接续、谁接下一棒、如何回到实际效果及原始问题 | 产品责任者与受影响模块责任者 |
-| [Agent loop](product/agent-loop.md) | 认知怎样推动下一步，分工怎样演进，任务怎样可靠接续 | 负责行为及协作变化的 session |
-| [Dogfood 与日常工作](product/daily-loop.md) | 发现如何进入任务、需求谁判断、日常讨论和定时工作怎样接续 | 对应领域与整体协调责任者 |
+| [核心场景](product/core-scenarios.md) | 跨模块怎样接续、谁接下一棒、如何回到实际效果及原始问题 | 产品责任者与受影响模块责任者 |
+| [三部分支撑机制](product/definition.md#两个维度四个组成部分) | 认知怎样推动下一步，分工怎样演进，任务怎样可靠接续 | 负责行为及协作变化的 session |
+| [每天的需求从哪来](product/daily-requirements.md) | 发现如何进入任务、需求谁判断 | 对应领域与整体协调责任者 |
 | [项目工作台](product/workbench.md) | 工作台的产品职责、业务关系与端到端验收 | 产品与前端责任者 |
-| [Wiki 建设与评价](product/wiki-evaluation.md) | 怎样积累、修订和使用认识，怎样判断它是否有效 | 认知维护与相应验证的责任者 |
 | [阶段路线](roadmap.md) | 当前在哪，下一阶段交付什么、需要学到什么 | 当前阶段的整体验收负责人 |
 | [决定记录](decisions.md) | 哪些是已确定方向，哪些是设计提议与待验证选择 | 作出或接收决定的责任者 |
 
 ### 前端文档
 
-设计与实现工作台从[统一入口](frontend/README.md)开始：先读设计原则和布局，再读对应页面；颜色、字号与状态查设计基础，组件查组件清单，接线查前端架构。产品目标、完整业务场景与跨系统合同仍各有唯一正文。
+设计与实现工作台从[统一入口](frontend/README.md)开始：先读工作台是怎么设计出来的，再读设计原则和布局，然后读对应页面；颜色、字号与状态查设计基础，组件查组件清单，接线查前端架构。产品目标、完整业务场景与跨系统合同仍各有唯一正文。
 
 | 文档 | 负责回答的问题 |
 | --- | --- |
+| [工作台是怎么设计出来的](frontend/design.md) | 所有者在哪八种时候打开工作台，所以是哪几页，每类信息用什么样子，人多了怎么办，页面上的话怎么写，改一页按什么顺序 |
 | [设计原则](frontend/principles.md) | 界面怎样做到简约、阅读优先，各类事实与空、错、未知怎样分开表达 |
 | [设计基础](frontend/foundations.md) | 颜色、文字、间距、断点、动效与状态的视觉表达 |
 | [组件清单](frontend/components.md) | 用哪个组件、何时用，以及对话流、状态和布局组件 |
-| [场景与交互](frontend/scenarios.md) | 十个使用场景怎样穿过页面，跳转、返回与筛选规则，现有页面放在哪里 |
+| [交互规则](frontend/scenarios.md) | 在一样东西里怎样看另一样，跳转、返回、筛选的规则，写操作放在哪 |
 | [布局](frontend/layout.md) | 一条侧栏导航、中间内容、右侧信息，各页放什么，窄屏怎样变化 |
 | [六类页面说明](frontend/README.md#页面说明) | 各页回答什么、三栏放什么、各种状态、截图和代码位置 |
 | [前端架构](frontend/architecture.md) | 组件、路由、Query/Command、原件阅读与部署怎样承接页面目标 |
@@ -83,23 +109,23 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[两张产�
 
 | 文档 | 负责回答的问题 | 谁在变更时维护 |
 | --- | --- | --- |
-| [架构总览](architecture/overview.md) | 组件和层级怎样支撑场景，数据和责任归谁 | 负责架构或接口变化的 session |
-| [Hub 账号、邀请与项目成员](architecture/hub.md) | 独立 Hub 进程怎样管理账号、邀请、登录、令牌、服务身份与项目成员，数据边界和备份恢复是什么 | 账号、成员与多机器接入责任者 |
-| [项目数据与 Connector](architecture/project-data.md) | 任务、需求文档与 Wiki 如何关联，飞书如何接入 | 产品、架构与集成责任者 |
-| [知识关联](architecture/knowledge-flow.md) | Task、需求、Git 规范如何进入 Wiki，纠正怎样影响后续工作 | 认知与集成责任者 |
-| [包架构](architecture/packages.md) | 四部分如何落到语言、包、接口、依赖与运行边界 | 架构及实现责任者 |
-| [技术选型](architecture/technology-selection.md) | 推荐语言与核心技术、Wiki 基座/版本和有限改造边界 | 架构及选型责任者 |
-| [接口与协作合同](architecture/contracts.md) | 任务、知识、会话如何交换，失败后怎样恢复 | 接口双方与整体验收负责人 |
-| [存储逻辑](architecture/storage.md) | 表、固定版本、外键、事务、外置原件和恢复怎么设计 | 数据与架构责任者 |
-| [Codex 接入](architecture/codex-integration.md) | 线程/轮次如何承接任务、回收和恢复，与桌面入口如何衔接 | 运行时适配责任者 |
+| **整体** | | |
+| [架构总览](architecture/overview.md) | 系统由什么组成，一轮工作怎样走，数据和责任归谁，变化和失败怎样处理 | 负责架构或接口变化的 session |
+| **对象与数据** | | |
+| [项目数据](architecture/project-data.md) | 有哪些核心对象，怎样形成闭环，正文和关系存在哪、谁是权威 | 产品、架构与集成责任者 |
+| [接口与协作合同](architecture/contracts.md) | 各合同有哪些对象和状态，谁能改什么，命令返回什么，失败时保证什么 | 接口双方与整体验收负责人 |
+| [存储逻辑](architecture/storage.md) | 数据在哪些表里，共同键、事务与幂等、原件文件、删除和恢复的边界 | 数据与架构责任者 |
+| **运行** | | |
 | [Session 运行时](architecture/session-runtime.md) | Session 怎样创建、停止和恢复，执行中收到的消息与压缩怎样处理，Codex 与 Claude 能力有何不同 | 运行时适配责任者 |
-| [部署与迁移](architecture/deployment.md) | 常驻实例怎样部署、发布新版本，迁移主机时搬什么、不搬什么 | 平台维护者 |
-| [消息 Connector 标准模式](architecture/message-connectors.md) | 微信网关、标准 Session 链路和后置的受限执行路径 | 消息集成与运行时责任者 |
+| [Codex 接入](architecture/codex-integration.md) | 一次派发怎样经 Codex App Server 启动、回读和对账，协议版本与历史读取 | 运行时适配责任者 |
+| [消息 Connector](architecture/message-connectors.md) | 外部平台的一条消息怎样进来、路由到哪个 Session、怎样回复和恢复 | 消息集成与运行时责任者 |
 | [微信 Connector 接入与核验](development/wechat-standard-connector.md) | 精确配置、启停与原操作读回 | 运行维护者与测试者 |
+| [Hub 账号、邀请与项目成员](architecture/hub.md) | Hub 怎样管理账号、登录、令牌与成员，机器怎样加入并经 Hub 转发，工作台怎样经 Hub 登录 | 账号、成员与多机器接入责任者 |
+| [部署与迁移](architecture/deployment.md) | 常驻实例由什么组成，怎样发布新版本，迁移主机时搬什么、不搬什么 | 平台维护者 |
+| **实现** | | |
+| [包架构](architecture/packages.md) | 仓库里有哪些工作区，各负责什么，进程怎样装配，源码允许怎样依赖 | 架构及实现责任者 |
+| [技术选型](architecture/technology-selection.md) | 现在用哪些技术、为什么、明确不用什么、什么条件下更换 | 架构及选型责任者 |
 | [前端架构](frontend/architecture.md) | 工作台技术、路由、查询/命令、会话衔接与部署边界，正文位于前端目录 | 前端与核心接口责任者 |
-| [Wiki 维护机制](architecture/wiki-maintenance.md) | 参考哪些编纂机制，如何形成候选、审阅发布和纠正旧认识 | 认知与知识集成责任者 |
-| [Wiki 工作区架构](architecture/wiki-workspace.md) | 参考 nashsu 怎样做知识点、专题、双链、来源、图谱与 Review 前端 | Wiki 产品与前端责任者 |
-| [Wiki 具体集成](architecture/wiki-integration.md) | 组件接缝、共同 API、OpenViking 能力映射、Task/Document/Git 读写怎样实现 | 前端、知识与核心接口责任者 |
 
 ### 开发与维护
 
@@ -116,13 +142,10 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[两张产�
 
 ## 依据与状态
 
-- [研究与探索](research/README.md)：统一收录候选调查、实验协议、两个 Wiki 的完整计划/结果/机制分析及基座改造建议。原验证目录已合并到这里，后续探索也使用此入口。
+- [研究与探索](research/README.md)：统一收录候选调查、设计审阅与运行时研究。原验证目录已合并到这里，后续探索也使用此入口。
 - [路线图历史](references/roadmap-history.md)：2026-10-20 至 10-29 的按日实施与验收记录，原文保留；当前状态以[阶段路线](roadmap.md)为准。
 - [Task 定时复制：实施前分析](references/task-timing-copy-design.md)：普通 Task 一次与每日复制在实施前的字段、授权与时间分析；现行规则见[接口与协作合同](architecture/contracts.md#普通-task-的一次与每日复制)。
 - [来源与演进](references/lineage.md)：觉察、工作台协作经历与本轮方向之间的关系，以及哪些旧方案被替换。
-- [知识底座验证摘要](references/validation-summary.md)：OpenViking 与 nashsu/llm_wiki 的有限实测、缺口和下一步判据。
-- [Wiki 功能与流程对比](references/wiki-feature-comparison.md)：两个固定版本的功能清单、分色流程图与接入 evoLoop 的边界。
-- [Wiki 机制与有效性验证](references/wiki-effectiveness.md)：从两条原验证会话解释机制、反例和成立条件，提出统一对照、接力与真实使用测试。
 
 **方向已定**表示用户已明确边界；**设计提议**表示当前有理由采用但尚未实现或验收的方案；**已验证**必须同时写出版本、样本与范围。具体能力阶段在阶段路线中汇总，其他文档引用它，避免多个当前状态相互矛盾。
 
@@ -132,4 +155,4 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[两张产�
 
 Markdown 正文在 Git 中维护，`docs/site.json` 选择公开页面，`npm run docs:build` 生成同一份内容的 HTML。修改一个事实时先修改它的所属文档，再检查依赖它的内容。具体方法见[文档维护](development/documentation.md)。
 
-认知 Wiki、原始 session 历史和运行数据位于独立知识空间或本地资料区。公开摘要标明证据边界；读者无需拥有本机私有文件才能理解当前产品与架构。
+原始 session 历史和运行数据位于本地资料区。公开摘要标明证据边界；读者无需拥有本机私有文件才能理解当前产品与架构。

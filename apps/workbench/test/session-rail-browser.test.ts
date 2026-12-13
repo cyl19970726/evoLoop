@@ -42,16 +42,8 @@ test("the agent's right column shows what it does now and next on its first scre
       await sw.click(); await panel.waitFor({ state: "visible" });
     }
     await panel.locator("section[aria-label=正在做]").waitFor();
-    // The sheet slides in: measure once it has stopped moving.
-    let last = -1;
-    for (let tries = 0; tries < 40; tries++) {
-      const top = (await panel.boundingBox())?.y ?? -1;
-      if (top === last) break;
-      last = top; await page.waitForTimeout(100);
-    }
     return { page, panel, errors };
   }
-  const bottom = async (locator: Browserless) => { const box = (await locator.boundingBox())!; return box.y + box.height; };
   const sideways = (page: Browserless) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
   const cases = [
@@ -65,7 +57,15 @@ test("the agent's right column shows what it does now and next on its first scre
     await next.getByText(item.name === "design" ? "没有排队的任务。" : /队伍|执行队列/).first().waitFor();
     for (const pattern of item.now) assert.match(await now.innerText(), pattern, `${item.name} ${width}: 正在做`);
     for (const pattern of item.next) assert.match(await next.innerText(), pattern, `${item.name} ${width}: 接下来`);
-    assert.ok(await bottom(now) <= height && await bottom(next) <= height, `${item.name} ${width}: 正在做 and 接下来 are on the first screen`);
+    const cardBottom = await panel.evaluate(async (root: HTMLElement) => {
+      // The phone sheet can report unchanged positions on consecutive samples before its CSS animation starts moving.
+      const sheet = root.closest('[role="dialog"]');
+      await Promise.allSettled((sheet?.getAnimations() ?? []).map(animation => animation.finished));
+      const current = root.querySelector('section[aria-label="正在做"]')!;
+      const upcoming = root.querySelector(".session-next-work")!;
+      return Math.max(current.getBoundingClientRect().bottom, upcoming.getBoundingClientRect().bottom);
+    });
+    assert.ok(cardBottom <= height, `${item.name} ${width}: 正在做 and 接下来 are on the first screen (bottom ${cardBottom}px)`);
     if (width === 1440) {
       const config = panel.locator("section[aria-label=运行环境]");
       // Below the drawing's cards, not left out: it comes right after 最近的成果.

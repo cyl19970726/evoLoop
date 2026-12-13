@@ -100,7 +100,7 @@ export function deliveryRecordCommand(detail: Detail, seen: TaskSeen, values: { 
   return { taskId: detail.task.id, expectedVersion: seen.taskVersion, type: "delivery.record", ...fields, ...(runId ? { runId } : {}) };
 }
 
-export function observationRecordCommand(detail: Detail, seen: { deliveryId: string }, values: { observer: string; observerKind: string; result: string; evidence: string; reason: string }) {
+export function observationRecordCommand(detail: Detail, seen: { deliveryId: string }, values: { observer: string; observerKind: string; result: string; evidence: string; reason: string; conditionResults?: import("@evoloop/contracts").ConditionResult[] }) {
   return { type: "observation.record", taskId: detail.task.id, deliveryId: seen.deliveryId, ...values };
 }
 

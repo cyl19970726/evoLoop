@@ -9,6 +9,25 @@ export function taskSectionHref(projectId: string, taskId: string, target: {revi
     target.tab ? `${base}?tab=${target.tab}` : base;
 }
 
+export const assignmentRecordSection = "assignment-record";
+
+export function taskAssignmentRecordHref(overviewHref: string): string {
+  const [path, query] = overviewHref.split("?");
+  const params = new URLSearchParams(query);
+  params.delete("tab");
+  params.set("section", assignmentRecordSection);
+  return `${path}?${params}`;
+}
+
+/** Open the original observation on its Task, keeping the task-list return and filters if the link carries them. */
+export function taskObservationHref(taskHref: string, observationId: string): string {
+  const [path, query] = taskHref.split("?");
+  const params = new URLSearchParams(query);
+  params.set("tab", "delivery");
+  params.set("observation", observationId);
+  return `${path}?${params}`;
+}
+
 /** The way back on an exact Task route: a page of this project the link was made from, for this reader — an agent,
  * 统筹安排, a document or a work section (shared/returnLink.ts) — never this same task. */
 export function taskSessionReturn(hash: string, projectId: string, taskId: string, actorId: string): ReturnLink | null {

@@ -1,7 +1,7 @@
 // Words and small decisions for the document list and the reader (docs/frontend/pages/documents.md). Pure, so the
 // inner rail, the table, the reader and the right column say the same thing, and tests read them without a browser.
 // Interface words follow docs/frontend/principles.md (界面用语): no implementation words, raw IDs only in the source layer.
-import type { Document, DocumentDetail, DocumentKind, DocumentListKind, DocumentStatus, DocumentTaskReference, TaskState } from "@evoloop/contracts";
+import type { Document, DocumentKind, DocumentListKind, DocumentRevision, DocumentStatus, DocumentTaskReference, TaskState } from "@evoloop/contracts";
 import type { StatusTone } from "@evoloop/ui";
 import { returnPlaceOf, type ReturnPlace } from "../../shared/returnLink";
 import type { Original } from "../../shared/ui/OriginalDocumentReader";
@@ -9,12 +9,6 @@ import type { Original } from "../../shared/ui/OriginalDocumentReader";
 export const kindLabel: Record<DocumentKind, string> = {
   issue: "问题", spec: "规范", discussion: "讨论", report: "报告", organization_review: "复盘", task: "任务正文", brief: "简报",
 };
-export const lifecycleLabel: Record<DocumentStatus, string> = { draft: "草稿", published: "已发布", archived: "已归档" };
-/** The directory gives publication standing, including when browsing the archive filter. */
-export function directoryStatus(doc: Pick<Document, "status" | "adoptedRevisionId">): "draft" | "published" {
-  return doc.status === "archived" ? (doc.adoptedRevisionId ? "published" : "draft") : doc.status;
-}
-export const lifecycleTone: Record<DocumentStatus, StatusTone> = { draft: "idle", published: "done", archived: "history" };
 export const relationLabel: Record<DocumentTaskReference["relations"][number], string> = {
   content: "任务正文", link: "已关联", basis: "固定依据", delivery: "交付物", origin: "产出的文档",
 };
@@ -68,10 +62,18 @@ export function listConditionsFrom(search: string): { kind: KindFilter; status: 
 
 export const kindText = (kind: DocumentKind | null | undefined): string => kind ? kindLabel[kind] : "未分类";
 
-/** How the current revision relates to the published one, for a list row or the version block. */
-export function publicationText(document: Pick<Document, "status" | "currentRevisionId" | "adoptedRevisionId">): string {
-  if (document.status === "draft" || !document.adoptedRevisionId) return "尚未发布";
-  return document.currentRevisionId === document.adoptedRevisionId ? "当前与发布版一致" : "有未发布的修订";
+type PublicationHead = Pick<Document, "status" | "currentRevisionId" | "adoptedRevisionId">;
+
+/** A date or body belongs to this revision. The document's lifecycle alone cannot say it was published. */
+export function revisionPublication(document: PublicationHead, revisionId = document.currentRevisionId): { label: string; tone: StatusTone } {
+  if (document.adoptedRevisionId === revisionId && document.status !== "draft") {
+    return document.status === "archived" ? { label: "归档前发布", tone: "history" } : { label: "已发布", tone: "done" };
+  }
+  return revisionId === document.currentRevisionId ? { label: "未发布", tone: "waiting" } : { label: "历史版", tone: "history" };
+}
+
+export function publishedEditionText(revision: Pick<DocumentRevision, "revisionNumber" | "createdAt">, time: (iso: string) => string): string {
+  return `${revision.revisionNumber ? `第 ${revision.revisionNumber} 版` : "版次未读回"} · ${time(revision.createdAt)}`;
 }
 
 /** The strongest reference a task holds on this document, said as a short label. */
@@ -91,15 +93,14 @@ export interface ReadingStanding {
 }
 
 /** Which version the reader is on: the fixed revision opened, compared with the current and the published one. */
-export function readingStanding(revisionId: string, detail: Pick<DocumentDetail, "current" | "adopted">): ReadingStanding {
-  const current = detail.current.id, adopted = detail.adopted?.id ?? null;
+export function readingStanding(revisionId: string, document: PublicationHead): ReadingStanding {
+  const { currentRevisionId: current, adoptedRevisionId: adopted } = document;
+  const publication = revisionPublication(document, revisionId);
   if (revisionId === current) {
-    if (adopted === current) return { label: "当前版 · 已发布", historical: false, note: null };
-    return { label: "当前版 · 尚未发布", historical: false,
-      note: adopted ? "这一版还没有发布，已发布的是较早一版；引用前请核对任务固定的依据。" : null };
+    return { label: `当前版 · ${publication.label}`, historical: false, note: null };
   }
-  if (revisionId === adopted) return { label: "已发布版 · 不是当前版", historical: true,
-    note: "你在读已发布的那一版。当前版已更新但还没有发布，请核对任务实际采用的版本。" };
+  if (revisionId === adopted && document.status !== "draft") return { label: `${publication.label}版 · 较早版本`, historical: true,
+    note: "你在读较早的发布版。引用前请核对任务实际采用的版本。" };
   return { label: "固定历史版", historical: true, note: "你在读固定的历史版本，当前版已更新。请核对任务实际采用的版本。" };
 }
 

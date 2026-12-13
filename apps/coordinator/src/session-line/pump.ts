@@ -171,7 +171,7 @@ export class SessionLinePump {
     const step = async (command: Parameters<WorkflowService["execute"]>[1]): Promise<Outcome> => {
       let code: string, message: string;
       try {
-        const result = await wf.execute(lead, command);
+        const result = await wf.execute(lead, command, [], command.type === "session.message.post" ? entry.id : undefined);
         if (result.status !== "rejected") return { kind: "ok" };
         code = result.code; message = result.message ?? result.code;
       } catch (error) {
@@ -192,7 +192,15 @@ export class SessionLinePump {
     // A rework entry carries the delivery and observation that sent the Task back; the texts to the Session quote them.
     const rework = (d: typeof detail): ReworkSource | null => entry.source !== "rework" || !entry.reworkDeliveryId || !entry.reworkObservationId ? null
       : { deliveryId: entry.reworkDeliveryId, observationId: entry.reworkObservationId, observation: d.observations?.find(o => o.id === entry.reworkObservationId) ?? null };
-    const recipient = async () => this.deps.recipientActorId(projectId, entry.sessionId);
+    const recipient = async () => {
+      const actor = await this.deps.recipientActorId(projectId, entry.sessionId);
+      return entry.pinnedActorId && actor !== entry.pinnedActorId
+        ? { unresolved: "The named recipient changed. Review this Task before redispatch." } : actor;
+    };
+    if (entry.pinnedActorId && await recipient() !== entry.pinnedActorId) {
+      await this.suspend(projectId, entry, lead, "TEAM_BINDING_CHANGED", "The named recipient no longer signs for this Session");
+      return;
+    }
     const noRecipient = (reason = `Session ${entry.sessionId} has no configured business identity`) =>
       this.suspend(projectId, entry, lead, "RECIPIENT_UNAVAILABLE", reason);
     const set = async (opId: string, reason: string, current: typeof task): Promise<Outcome> => {

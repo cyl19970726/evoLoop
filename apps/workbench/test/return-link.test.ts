@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReturnLink } from "../src/shared/ui/ReturnLink.tsx";
 import { originHref } from "../src/features/settings/operationsPresentation.ts";
 import { hereOrigin, readReturn, returnPlaceOf, returnSource, returnText, withReturn } from "../src/shared/returnLink.ts";
-import { taskSessionReturn, taskTabHref } from "../src/shared/taskNavigation.ts";
+import { taskObservationHref, taskSessionReturn, taskTabHref } from "../src/shared/taskNavigation.ts";
 import { sessionTaskReturn } from "../src/features/sessions/sessionReturn.ts";
 import { documentReturnPlace } from "../src/features/documents/documentPresentation.ts";
 import { tableOrigin, taskOrigin } from "../src/features/workflow/taskOrigin.ts";
@@ -18,6 +18,14 @@ const task = "96000002-0000-4000-8000-000000000002";
 const other = "96000003-0000-4000-8000-000000000003";
 const agent = "owned:96000004-0000-4000-8000-000000000004";
 const p = `/p/${project}`;
+
+test("an exact observation opens its delivery tab with the task-list filters intact", () => {
+  const path = `${p}/tasks/${task}`;
+  const target = taskObservationHref(`${path}?q=日报&tab=overview`, other);
+  const url = new URL(target, "https://evoloop.example");
+  assert.equal(url.pathname, path);
+  assert.deepEqual([...url.searchParams], [["q", "日报"], ["tab", "delivery"], ["observation", other]]);
+});
 
 test("only pages of this project are places to come back to", () => {
   assert.deepEqual(returnPlaceOf(`${p}/tasks/${task}?tab=runtime`, project), { kind: "task", taskId: task });

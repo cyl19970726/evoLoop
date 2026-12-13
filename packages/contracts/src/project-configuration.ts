@@ -132,6 +132,9 @@ export interface ProjectMemberAbilities {
   canReview: boolean;
 }
 export interface ProjectMember extends ProjectMemberAbilities {
+  displayName?: string | null;
+  nameVersion?: number;
+  roleTitle?: string | null;
   /** Unambiguous project-wide business signing identity. Session access scopes do not establish a name. */
   displayBinding?: { kind: "session" | "role"; id: string };
   actorId: string;

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { evaluateQueueEntry, evaluateQueueRelease, queueAcceptanceMatches } from "../src/queues/index.ts";
-import type { ResidentQueueEntry, QueueSourceFacts, QueueReleaseEvidence } from "../../contracts/src/queues.ts";
-import type { TaskProposal } from "../../contracts/src/workflow.ts";
+import type { ResidentQueueEntry, QueueSourceFacts, QueueReleaseEvidence } from "@evoloop/contracts/queues";
+import type { TaskProposal } from "@evoloop/contracts/workflow";
 const entry:ResidentQueueEntry={projectId:'p',queueId:'q',id:'e',taskId:'t',taskRevisionId:'r',sourceInputJson:'same',sessionId:'s',roleId:'role',position:0,dependsOn:[],consumerId:'consumer',useRequired:true,releaseRule:'accepted',state:'queued',holdCode:null,holdReason:null,claimId:null,version:1};
 const facts:QueueSourceFacts={currentTaskRevisionId:'r',taskState:'in_progress',sessionReady:true,nativeThreadId:'thread',bindingCurrent:true,grantCurrent:true,conflictingRun:false,currentInputJson:'same'};
 const evidence:QueueReleaseEvidence={currentTaskRevisionId:'done-revision',currentInputJson:'same',taskState:'done',deliveryId:'d',deliveryCurrent:true,deliveryPassed:true,observationId:'o',observationConsumerId:'consumer',observationUsed:true,closureId:'c',closureCurrent:true,boundedDecisionId:null,boundedDecisionActorId:null,boundedDecisionReason:null,nextResponsibility:null};

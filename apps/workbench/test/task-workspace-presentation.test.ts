@@ -63,26 +63,39 @@ test("latest progress never shows an internal event name", () => {
   assert.equal(raw.source, "交付已登记");
 });
 
-test("最近一次变化 is a time and one word, read from what started the current stage", () => {
+test("最近一次变化 uses the latest registered milestone and hides internal activity", () => {
   const timing = (stage: string, source: { kind: string; id: string } | null = null) => ({
     createdAt: stamp, publication: { at: null, source: "unknown" as const }, rounds: [], latestEffectiveProgress: null, executionActivity: null, observedAt: stamp,
     current: { stage, startedAt: "2026-12-07T20:04:00.000Z", endedAt: null, source, waitingFor: { kind: "role" as const, id: "role" }, elapsedMs: 1000 },
   }) as unknown as LeaderWorkTask["timing"];
   const local = (iso: string) => { const d = new Date(iso); const pad = (n: number) => String(n).padStart(2, "0"); return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const later = Date.parse("2026-12-20T00:00:00.000Z");
-  assert.deepEqual(latestChangePresentation({ ...item, timing: timing("unassigned") }, later), { time: local("2026-12-07T20:04:00.000Z"), fullTime: "2026-12-07T20:04:00.000Z", word: "登记" });
+  const registered = { ...item, latestProgress: null };
+  assert.deepEqual(latestChangePresentation({ ...registered, timing: timing("unassigned") }, later), { time: local("2026-12-07T20:04:00.000Z"), fullTime: "2026-12-07T20:04:00.000Z", word: "登记" });
   // The same day as the reader's today is said as 今天 says it.
   const sameDay = new Date("2026-12-07T20:04:00.000Z").getTime() + 60_000;
-  assert.match(latestChangePresentation({ ...item, timing: timing("unassigned") }, sameDay).time, /^今天 \d{2}:\d{2}$/);
-  assert.equal(latestChangePresentation({ ...item, timing: timing("awaiting_acceptance") }).word, "交付");
-  assert.equal(latestChangePresentation({ ...item, timing: timing("rework", { kind: "observation", id: "o" }) }).word, "验收退回");
-  assert.equal(latestChangePresentation({ ...item, timing: timing("rework", { kind: "run", id: "r" }) }).word, "执行结束", "a run that ended without delivering is not a new rejection");
-  assert.equal(latestChangePresentation({ ...item, timing: timing("awaiting_run") }).word, "分派", "not yet taken until the agent confirms");
-  assert.equal(latestChangePresentation({ ...item, timing: timing("running"), assignment: { state: "accepted" } as LeaderWorkTask["assignment"] }).word, "接手");
-  assert.equal(latestChangePresentation({ ...item, timing: timing("closed") }).word, "关闭");
-  // A stage that says nothing: the latest event, in one word.
-  assert.equal(latestChangePresentation({ ...item, timing: timing("unknown") }).word, "交付");
-  assert.equal(latestChangePresentation({ ...item, latestProgress: null }).word, "未记录");
+  assert.match(latestChangePresentation({ ...registered, timing: timing("unassigned") }, sameDay).time, /^今天 \d{2}:\d{2}$/);
+  assert.equal(latestChangePresentation({ ...registered, timing: timing("awaiting_acceptance") }).word, "交付");
+  assert.equal(latestChangePresentation({ ...registered, timing: timing("rework", { kind: "observation", id: "o" }) }).word, "验收退回");
+  assert.equal(latestChangePresentation({ ...registered, timing: timing("rework", { kind: "run", id: "r" }) }).word, "登记", "a run that ended without delivering is not a new rejection");
+  const recorded = timing("awaiting_acceptance", { kind: "observation", id: "o" })!;
+  assert.equal(latestChangePresentation({ ...registered, timing: recorded }).word, "验收通过");
+  assert.equal(latestChangePresentation({ ...registered, timing: timing("rework", { kind: "delivery", id: "d" }) }).word, "交付", "technical failure is a delivery, not a consumer return");
+  assert.equal(latestChangePresentation({ ...registered, timing: timing("awaiting_delivery", { kind: "submission", id: "s" }) }).word, "登记");
+  assert.equal(latestChangePresentation({ ...registered, timing: timing("awaiting_ack", { kind: "assignment", id: "a" }) }).word, "分派");
+  assert.equal(latestChangePresentation({ ...registered, timing: timing("running"), assignment: { state: "accepted" } as LeaderWorkTask["assignment"] }).word, "登记");
+  assert.equal(latestChangePresentation({ ...registered, timing: timing("closed") }).word, "关闭");
+  const returned = timing("rework", { kind: "observation", id: "o" })!.current;
+  const afterRun = timing("rework", { kind: "run", id: "r" })!;
+  afterRun.current.startedAt = "2026-12-08T04:00:00.000Z";
+  afterRun.rounds = [{ number: 1, startedAt: returned.startedAt, endedAt: null, elapsedMs: null, intervals: [returned] }];
+  assert.deepEqual(latestChangePresentation({ ...registered, timing: afterRun }, later), {
+    time: local(returned.startedAt!), fullTime: returned.startedAt, word: "验收退回",
+  });
+  // A stage that says nothing: use the latest recorded milestone.
+  assert.equal(latestChangePresentation({ ...item, timing: timing("unknown"), dates: { ...item.dates, createdAt: "2026-10-30T00:00:00Z" } }).word, "交付");
+  assert.equal(latestChangePresentation({ ...item, latestProgress: { ...item.latestProgress!, changedAt: "2026-12-09T09:00:00Z" } }).word, "交付");
+  assert.equal(latestChangePresentation({ ...item, dates: { ...item.dates, createdAt: "" }, latestProgress: null }).word, "未记录");
   assert.equal(latestChangePresentation(null).word, "尚未读回");
 });
 

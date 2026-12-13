@@ -2,6 +2,7 @@
 // 谁在做 (who, and why it is not moving) → its milestone as a span of days → state and reconciliation phase → 文档, each saying what it is →
 // 交付 (this round and the ones before) → 历次修改. The same blocks serve the task page and the table view's
 // selected row. Documents open as tabs beside the center (useContextPanel().openInPanel), never replacing it.
+import { personalStatus, personalWork } from "./taskExperience";
 import { BriefText, TaskActor } from "./TaskActor";
 import { currentStageText, usedWaitResponsibility } from "../../shared/leaderWorkLoad";
 import React from "react";
@@ -14,8 +15,8 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { deliveryTarget } from "../../shared/deliveryPresentation";
 import { queryKeys, useProjectQuery } from "../../shared/query";
 import { timingDuration, timingStageLabel } from "../../shared/taskTiming";
-import type { TaskSection } from "../../shared/taskNavigation";
-import { taskStateStatus } from "../../shared/taskStatus";
+import { taskAssignmentRecordHref, type TaskSection } from "../../shared/taskNavigation";
+import { personalPhaseLabel, taskStateStatus } from "../../shared/taskStatus";
 import { mayRespondAsHuman } from "@evoloop/contracts";
 import { readerNextText, relayProgress, relayRecipient, relayStageLabel, relayStateLabel, waitingText } from "../../shared/workPresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
@@ -26,7 +27,7 @@ import { TaskAgentBlock } from "./TaskAgentBlock";
 import { PeekBoundary, TaskDocumentPeek } from "./TaskDocumentPeek";
 import { observationResultLabel, observationsForDelivery } from "./observationPresentation";
 import { currentDelivery, matchingProjection, matchingTaskDetail } from "./taskExperience";
-import { acceptanceReports, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText } from "./taskSidePresentation";
+import { acceptanceReports, currentRoundText, deliveryRounds, documentLabel, earlierRoundsText, usedDespiteFailedCheck } from "./taskSidePresentation";
 import { taskPhaseTone } from "./taskListPresentation";
 import { phaseFact, type Read, type ReadState } from "./taskFactsPresentation";
 import { taskMethodCaption, taskTimestamp, taskType } from "./taskWorkspacePresentation";
@@ -53,9 +54,9 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /** The right column for one task. `detail` and `leader` are passed when the page already read them. */
-export function TaskFacts({ context, taskId, detail: given, leader: givenLeader, leaderState: givenState, linkForTab, heading = false, outsideFilter = false }: {
+export function TaskFacts({ context, taskId, detail: given, leader: givenLeader, leaderState: givenState, linkForTab, reopenAssignmentRecord, heading = false, outsideFilter = false }: {
   context: MutationContext; taskId: string; detail?: TaskDetail | null; leader?: LeaderWorkTask | null; leaderState?: ReadState;
-  linkForTab(tab: TaskSection): string; heading?: boolean; outsideFilter?: boolean;
+  linkForTab(tab: TaskSection): string; reopenAssignmentRecord?: (() => void) | undefined; heading?: boolean; outsideFilter?: boolean;
 }) {
   const projectId = context.projectId;
   const detailRead = useProjectQuery(projectId, ["task", taskId, "detail"], async () => {
@@ -75,10 +76,13 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
     ? <ErrorState title="任务信息读取失败" happened={errorText(detailRead.error)} next="可以重新读取，或打开任务查看。"
       action={<span className="flex gap-2"><Button size="compact" onClick={() => void detailRead.refetch()}>重新读取</Button><Button asChild size="compact" variant="ghost"><a href={linkForTab("overview")}>打开任务</a></Button></span>} />
     : <LoadingState lines={6} label="正在读取任务信息" />}</div>;
-  const projection = matchingProjection(detail.task, leader ?? undefined);
+  const matched = matchingProjection(detail.task, leader ?? undefined);
+  const projection = matched?.personalHandoff?.version === detail.personalHandoff?.version ? matched : undefined;
   // A projection of another task version is being confirmed again; it is never shown as the current one.
   const phaseRead: Read<LeaderWorkTask | null> = leaderState === "ready" && leader && !projection ? { state: "checking", value: null }
     : { state: leaderState, value: leaderState === "ready" ? projection ?? null : null };
+  const person = personalWork(phaseRead.value);
+  const reviewBy = phaseRead.value?.personalHandoff?.reviewBy;
   return <div data-ui="" className="flex flex-col gap-3" data-task-facts={taskId}>
     {outside}
     {heading && <header className="mb-2 flex flex-col gap-1">
@@ -86,7 +90,11 @@ export function TaskFacts({ context, taskId, detail: given, leader: givenLeader,
       <h2 className="text-body font-semibold leading-(--leading-tight) text-foreground">{detail.task.title}</h2>
       <a href={linkForTab("overview")} className="self-start text-label text-primary hover:underline">打开任务</a>
     </header>}
-    <FactsSection title="谁在做"><TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")} /></FactsSection>
+    <FactsSection title="谁在做">{reviewBy ? <p>等<TaskActor projectId={projectId} actor={reviewBy} me={context.principal.actorId} />核对交回的结果</p> : person ? <div data-personal-holder="">
+      <p className="font-semibold"><TaskActor projectId={projectId} actor={person.recipientActorId} me={context.principal.actorId} /></p>
+      <p className="text-label text-text-secondary">{person.stale ? "仅承接了旧版" : personalStatus(person.state)}</p>
+    </div> : (detail.personalHandoff || leader?.personalHandoff) && phaseRead.state !== "ready" ? "待核对个人交接" : <TaskAgentBlock context={context} task={detail.task} work={phaseRead} runtimeHref={linkForTab("runtime")}
+      recordHref={taskAssignmentRecordHref(linkForTab("overview"))} reopenAssignmentRecord={reopenAssignmentRecord} />}</FactsSection>
     <FactsSection title="里程碑"><MilestoneFacts projectId={projectId} read={phaseRead} /></FactsSection>
     {given === undefined && <FactsSection title="状态与对账阶段"><StatusFacts context={context} detail={detail} read={phaseRead} linkForTab={linkForTab} /></FactsSection>}
     <FactsSection title="文档" className="gap-1"><DocumentFacts projectId={projectId} detail={detail} /></FactsSection>
@@ -117,7 +125,7 @@ export function StatusFacts({ context, detail, read, linkForTab }: {
       {projection && projection.reader?.kind !== "acceptance" && projection.reader?.kind !== "opinion" &&
         !(projection.reader?.kind === "followed" && projection.reader.nextTask.state === "done") &&
         <span className="mt-0.5 block text-caption text-muted-foreground"><ResponsibleName projectId={projectId} item={projection} /></span>}</Fact> : null}
-    {timing && <Fact label="阶段时间">{currentStageText(timing.current.stage, projection?.phase, timingStageLabel[timing.current.stage] ?? "阶段未知")}
+    {timing && <Fact label="阶段时间">{(projection && personalPhaseLabel(projection)) ?? currentStageText(timing.current.stage, projection?.phase, timingStageLabel[timing.current.stage] ?? "阶段未知")}
       <span className="mt-0.5 block text-caption text-muted-foreground">已历时 {timingDuration(timing.current.elapsedMs)}
         {!readerNext && <> · {(projection && usedWaitResponsibility(projection)) ?? waitingText(timing.current.waitingFor, projection?.assignment ?? null)}</>}</span></Fact>}
     {projection?.plan && (projection.plan.priority || projection.plan.dueAt || projection.plan.plannedStartAt) && <Fact label="优先级与截止">
@@ -158,14 +166,14 @@ function MilestoneFacts({ projectId, read }: { projectId: string; read: Read<Lea
   </div>;
 }
 
-type RelatedDocument = { key: string; relation: "content" | "link" | "basis" | "delivery" | "report"; documentId: string; revisionId: string | null; report?: string };
+type RelatedDocument = { key: string; relation: "content" | "visual" | "link" | "basis" | "delivery" | "report"; documentId: string; revisionId: string | null; report?: string };
 /** Each kind of related document has its own tile (design drawing: the task's text a page, a fixed basis a shield, a report a check). */
 const documentTile: Record<RelatedDocument["relation"], { icon: IconName; tone: Tone }> = {
-  content: { icon: "document", tone: "blue" }, link: { icon: "paperclip", tone: "teal" }, basis: { icon: "shield", tone: "violet" },
+  content: { icon: "document", tone: "blue" }, visual: { icon: "paperclip", tone: "teal" }, link: { icon: "paperclip", tone: "teal" }, basis: { icon: "shield", tone: "violet" },
   delivery: { icon: "box", tone: "sky" }, report: { icon: "search-check", tone: "teal" },
 };
 const relationWord: Record<RelatedDocument["relation"], string> = {
-  content: "任务正文", link: "关联到任务的文档", basis: "开始时固定的依据", delivery: "这一轮交付的文档", report: "验收报告",
+  content: "任务正文", visual: "当前图和目标图", link: "关联到任务的文档", basis: "开始时固定的依据", delivery: "这一轮交付的文档", report: "验收报告",
 };
 
 /**
@@ -178,16 +186,19 @@ function DocumentFacts({ projectId, detail }: { projectId: string; detail: TaskD
   const latest = currentDelivery(detail);
   const deliveryDoc = latest ? deliveryTarget(latest, projectId) : null;
   const reports = acceptanceReports(projectId, detail.deliveries ?? [], detail.observations ?? []);
-  const linked = new Set(detail.links.map(link => link.documentId));
+  const visuals = detail.revision.visualEvidence?.documents ?? [];
+  const visualIds = new Set(visuals.map(document => document.documentId));
+  const linked = new Set([...detail.links.map(link => link.documentId), ...visualIds]);
   const reportOf = new Map(reports.map(report => [report.documentId, report]));
   const rows: RelatedDocument[] = [
     { key: "content", relation: "content", documentId: task.contentDocumentId, revisionId: task.contentRevisionId },
-    ...detail.links.filter(link => !reportOf.has(link.documentId)).map(link => ({ key: `link:${link.id}`, relation: "link" as const, documentId: link.documentId, revisionId: null })),
+    ...visuals.map(document => ({ key: `visual:${document.documentId}:${document.revisionId}`, relation: "visual" as const, ...document })),
+    ...detail.links.filter(link => !visualIds.has(link.documentId) && !reportOf.has(link.documentId)).map(link => ({ key: `link:${link.id}`, relation: "link" as const, documentId: link.documentId, revisionId: null })),
     ...(detail.basis?.members ?? []).filter(member => member.documentId !== task.contentDocumentId && !linked.has(member.documentId))
       .map(member => ({ key: `basis:${member.documentId}:${member.revisionId}`, relation: "basis" as const, documentId: member.documentId, revisionId: member.revisionId })),
-    // Reports in the order of the deliveries they judged; one linked to the task opens its current version, one only named in an answer the version named.
+    // Reports open the fixed version named by the reviewer, even when the document is also linked to the task.
     ...reports.map(report => ({ key: `report:${report.documentId}`, relation: "report" as const, documentId: report.documentId,
-      revisionId: linked.has(report.documentId) ? null : report.revisionId, report: report.label })),
+      revisionId: report.revisionId, report: report.label })),
     ...(deliveryDoc?.kind === "document" ? [{ key: "delivery", relation: "delivery" as const, documentId: deliveryDoc.documentId, revisionId: deliveryDoc.revisionId }] : []),
   ];
   const ids = [...new Set(rows.map(row => row.documentId))];
@@ -238,7 +249,9 @@ function DeliveryFacts({ projectId, detail, phase, linkForTab }: { projectId: st
   const closed = detail.task.state === "done" || detail.task.state === "cancelled";
   return <div className="flex flex-col gap-2.5">
     <div className="flex flex-col gap-1" data-delivery-rounds="">
-      <p className="text-label text-foreground" data-delivery-current="">{currentRoundText(rounds.current, { closed, rework: phase === "rework" })}</p>
+      <p className="text-label text-foreground" data-delivery-current="">{currentRoundText(rounds.current, {
+        closed, rework: phase === "rework", usedDespiteFailedCheck: usedDespiteFailedCheck(latest, observations),
+      })}</p>
       <p className="text-caption text-muted-foreground" data-delivery-earlier="">{earlierRoundsText(rounds.earlier)}</p>
     </div>
     {latest && target && <div className="flex flex-col gap-2.5">

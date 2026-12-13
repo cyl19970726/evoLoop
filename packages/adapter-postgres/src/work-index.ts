@@ -1,3 +1,4 @@
+import { pendingPersonalReviewSql } from "./team.js";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
@@ -86,6 +87,11 @@ function usedWait(row: QueryResultRow): LeaderWorkPhase {
   return "awaiting_close";
 }
 
+function hasOlderAssignment(row: QueryResultRow): boolean {
+  return (row.assignment_state === "assigned" || row.assignment_state === "accepted") &&
+    row.assignment_task_revision_id != null && row.assignment_task_revision_id !== row.current_revision_id;
+}
+
 function taskPhase(row: QueryResultRow): LeaderWorkPhase {
   if (row.phase) return row.phase as LeaderWorkPhase;
   if (row.state === "cancelled") return "cancelled";
@@ -111,6 +117,11 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
   if (row.state === "in_progress" && row.delivery_id && (row.consumer_conclusion_result === "notUsed" || row.consumer_conclusion_result === "failed")) return "rework";
   if (row.state === "in_progress" && row.delivery_id && row.consumer_conclusion_result === "used") return usedWait(row);
   if (row.state === "in_progress" && row.delivery_id) return "awaiting_acceptance";
+  if (["assigned", "accepted"].includes(row.personal_state)) {
+    if (row.personal_revision !== row.current_revision_id) return "blocked";
+    return row.personal_state === "assigned" ? "awaiting_assignment" : "ready";
+  }
+  if (hasOlderAssignment(row)) return "unassigned";
   if (row.assignment_state === "assigned") return "awaiting_assignment";
   if (row.state === "todo" && (!row.assignment_state || row.assignment_state === "released")) return "unassigned";
   return "ready";
@@ -124,6 +135,9 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       first_revision.first_at AS created_at,
       first_run.started_at,
       closure.closed_at AS completed_at,
+      personal.state AS personal_state, personal.version AS personal_version, personal.at AS personal_at,
+      personal.assigned_by AS personal_dispatcher, (${pendingPersonalReviewSql}) AS personal_review,
+      personal.recipient_actor_id AS personal_actor, personal.task_revision_id AS personal_revision,
       assignment.state AS assignment_state,assignment.target_kind AS assignment_target_kind,
       assignment.target_id AS assignment_target_id,assignment.recipient_actor_id AS assignment_recipient_actor_id,
       assignment.task_revision_id AS assignment_task_revision_id,
@@ -138,6 +152,10 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       observation.observer_kind AS observation_kind,observation.created_at AS observation_created_at,
       pending_impact.pending_impact_count,queue_gate.hold_code AS queue_hold,
       line_entry.session_id AS line_session_id,line_entry.state AS line_state,
+      CASE WHEN line_entry.source='task_timing' AND line_entry.state='queued' THEN
+        (SELECT count(*)::int FROM session_line_entry ahead WHERE ahead.project_id=t.project_id
+          AND ahead.session_id=line_entry.session_id AND ahead.state IN ('queued','starting')
+          AND ahead.position<=line_entry.position) END AS daily_line_position,
       work_change_latest.work_change_sequence,
       latest_change.sequence AS latest_change_sequence,latest_change.entity_kind AS latest_change_kind,
       latest_change.entity_id AS latest_change_entity_id,latest_change.changed_at AS latest_change_at,
@@ -182,6 +200,10 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
                WHEN follow_up_wait.waiting_on->>'kind'='task' AND waiting_task.open IS NOT FALSE THEN 'awaiting_prerequisite'
                ELSE 'awaiting_close' END
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL THEN 'awaiting_acceptance'
+        WHEN personal.state IN ('assigned','accepted') AND personal.task_revision_id<>t.current_revision_id THEN 'blocked'
+        WHEN personal.state='assigned' THEN 'awaiting_assignment'
+        WHEN personal.state='accepted' THEN 'ready'
+        WHEN assignment.state IN ('assigned','accepted') AND assignment.task_revision_id<>t.current_revision_id THEN 'unassigned'
         WHEN assignment.state='assigned' THEN 'awaiting_assignment'
         WHEN t.state='todo' AND (assignment.state IS NULL OR assignment.state='released') THEN 'unassigned'
         ELSE 'ready'
@@ -198,7 +220,10 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       WHERE c.project_id=t.project_id AND c.task_id=t.task_id
         AND c.task_revision_id=t.current_revision_id
       ORDER BY c.created_at DESC,c.closure_id DESC LIMIT 1) closure ON true
-    LEFT JOIN LATERAL (SELECT a.state,a.target_kind,a.target_id,a.recipient_actor_id,a.task_revision_id
+    LEFT JOIN LATERAL (SELECT h.state,h.version,h.recipient_actor_id,h.task_revision_id,h.at,h.assigned_by
+      FROM task_handoff_revision h WHERE h.project_id=t.project_id AND h.task_id=t.task_id
+      ORDER BY h.version DESC LIMIT 1) personal ON true
+    LEFT JOIN LATERAL (SELECT a.state,a.target_kind,a.target_id,a.recipient_actor_id,a.task_revision_id,a.updated_at
       FROM task_session_assignment a
       WHERE a.project_id=t.project_id AND a.task_id=t.task_id
       ORDER BY a.version DESC LIMIT 1) assignment ON true
@@ -414,7 +439,13 @@ function taskResponsibility(row: QueryResultRow, phase: LeaderWorkPhase,
       return { kind: "task", id: waiting.id, label: `前置任务 ${waiting.id}` };
     return { kind: "unknown", id: null, label: "下一责任未登记" };
   }
-  if (["running", "awaiting_delivery", "awaiting_assignment"].includes(phase) && row.assignment_target_id)
+  if (phase === "unassigned" && hasOlderAssignment(row)) {
+    const { kind, id } = timing.current.waitingFor;
+    if (kind === "leader") return { kind, id, label: "负责重新安排的项目负责人" };
+    if (kind === "role" && id) return { kind, id, label: `负责 Role ${id}` };
+  }
+  const acceptedCurrent = phase === "ready" && row.assignment_state === "accepted" && row.assignment_task_revision_id === row.current_revision_id;
+  if ((acceptedCurrent || ["running", "awaiting_delivery", "awaiting_assignment"].includes(phase)) && row.assignment_target_id)
     return { kind: "session", id: row.assignment_target_id,
       label: `${row.assignment_target_kind === "owned" ? "受管 Session" : "外部 HostLink"} ${row.assignment_target_id}` };
   if (row.owner) return { kind: "role", id: row.owner, label: `负责 Role ${row.owner}` };
@@ -660,10 +691,19 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
     begin("awaiting_submission", start,
       row.latest_run_id ? { kind: "run", id: row.latest_run_id } : null);
   }
+  const needsReassignment = phase === "unassigned" && hasOlderAssignment(row);
+  if (needsReassignment)
+    begin("unassigned", validTime(row.business_changed_at),
+      { kind: "task_revision", id: String(row.current_revision_id) });
   let current = getActive()!;
+  const followUpWaiting = row.follow_up_task_revision_id === row.current_revision_id
+    ? row.follow_up_waiting_on as LeaderWorkWaitingFor | null : null;
+  if (needsReassignment && followUpWaiting &&
+    (followUpWaiting.kind === "leader" || followUpWaiting.kind === "role" && followUpWaiting.id))
+    current.waitingFor = followUpWaiting;
   // A Task that waits to be dispatched is "ready" from the moment it could be dispatched. One that was blocked on a dependency is not ready until the last
   // dependency is accepted: its creation and the blocked hours are not time spent ready and undispatched, so the interval starts again at that moment.
-  if (["unassigned", "awaiting_ack", "awaiting_run", "rework"].includes(current.stage) && current.startedAt) {
+  if (!needsReassignment && ["unassigned", "awaiting_ack", "awaiting_run", "rework"].includes(current.stage) && current.startedAt) {
     const dependencies = (row.dependency_facts ?? []) as Array<{ acceptanceSatisfied?: boolean; satisfiedAt?: string | null }>;
     if (dependencies.length && dependencies.every(dependency => dependency.acceptanceSatisfied)) {
       const readyAt = dependencies.map(dependency => validTime(dependency.satisfiedAt)).filter((value): value is string => !!value).sort().at(-1);
@@ -699,8 +739,6 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
       source: { kind: "release_handoff", id: currentArtifactRef },
       waitingFor: { kind: "publisher", id: currentHandoff.recipient ?? null } };
   }
-  const followUpWaiting = row.follow_up_task_revision_id === row.current_revision_id
-    ? row.follow_up_waiting_on as LeaderWorkWaitingFor | null : null;
   if (current.stage === "awaiting_acceptance" && followUpWaiting?.kind &&
     (typeof followUpWaiting.id === "string" || followUpWaiting.id === null))
     current.waitingFor = followUpWaiting.id === null || followUpWaiting.kind === "unknown"
@@ -718,6 +756,15 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
       current = getActive()!;
     } else current = { stage: "unknown", startedAt: at, endedAt: null, source,
       waitingFor: { kind: "unknown", id: null } };
+  }
+  if (["assigned", "accepted"].includes(row.personal_state) && ["awaiting_assignment", "ready"].includes(phase)) {
+    current = { stage: row.personal_state === "assigned" ? "awaiting_ack" : "awaiting_submission",
+      startedAt: validTime(row.personal_at), endedAt: null, source: { kind: "personal_handoff", id: String(row.personal_version) },
+      waitingFor: { kind: "user", id: row.personal_actor } };
+  }
+  if (row.personal_review) {
+    current = { stage: phase === "blocked" ? "blocked" : "unassigned", startedAt: validTime(row.personal_at), endedAt: null,
+      source: { kind: "personal_response", id: String(row.personal_version) }, waitingFor: { kind: "user", id: row.personal_dispatcher } };
   }
   const published = [...uniqueEvents].reverse().find(event => event.kind === "publication_published" &&
     (!getRound()?.startedAt || Date.parse(event.at) >= Date.parse(getRound()!.startedAt!)));
@@ -773,6 +820,10 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
   const phase = taskPhase(row);
   const timing = taskTiming(row, observedAt);
   const reader = taskReaderState(row, phase);
+  const personal = ["assigned", "accepted"].includes(row.personal_state);
+  const review = row.personal_review;
+  const waitingOnPerson = personal && ["awaiting_assignment", "ready"].includes(phase);
+  const staleHandoff = personal && phase === "blocked" && row.personal_revision !== row.current_revision_id;
   const assignment = row.assignment_state ? {
     state: row.assignment_state as "assigned" | "accepted" | "released",
     targetKind: row.assignment_target_kind as "owned" | "external",
@@ -784,9 +835,17 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
     kind: "task", taskId: row.task_id, version: int(row.version),
     currentRevisionId: row.current_revision_id, workChangeSequence: int(row.work_change_sequence ?? 0),
     title: row.title, taskKind: row.kind, taskState: row.state, owner: row.owner ?? null,
-    phase, nextAction: stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),
+    ...(row.personal_state ? { personalHandoff: { state: row.personal_state, recipientActorId: row.personal_actor,
+      version: row.personal_version, taskRevisionId: row.personal_revision, ...(review ? { reviewBy: row.personal_dispatcher } : {}) } } : {}),
+    phase, nextAction: review && phase === "blocked" ? "由派单人核对个人回应，处理阻断后再继续"
+      : review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
+      : staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
+      : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
+      : stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),
     reader,
-    responsible: reader?.kind === "followed" ? reader.nextTask.state === "cancelled"
+    responsible: review ? { kind: "user", id: row.personal_dispatcher, label: "派单人" }
+      : waitingOnPerson ? { kind: "user", id: row.personal_actor, label: "指定成员" }
+      : reader?.kind === "followed" ? reader.nextTask.state === "cancelled"
       ? { kind: "role", id: reader.nextTask.owner, label: "负责职责" }
       : { kind: "task", id: reader.nextTask.id, label: reader.nextTask.title }
       : reader?.kind === "missing-question" || reader?.kind === "purpose-unspecified" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }
@@ -805,7 +864,8 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       observationActorId: row.observation_actor_id ?? null, observationKind: row.observation_kind ?? null,
     } : null,
     pendingImpactCount: int(row.pending_impact_count),
-    sessionLine: row.line_session_id ? { sessionId: row.line_session_id, state: row.line_state } : null,
+    sessionLine: row.line_session_id ? { sessionId: row.line_session_id, state: row.line_state,
+      ...(row.daily_line_position ? { position: row.daily_line_position } : {}) } : null,
     queueHold: row.queue_hold ?? null,
     goal: row.goal_id ? { goalId: row.goal_id, outcome: row.goal_outcome } : null,
     stage: row.stage_id ? { stageId: row.stage_id, deliverable: row.stage_deliverable,

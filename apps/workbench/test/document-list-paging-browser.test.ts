@@ -120,15 +120,12 @@ test("the document list reads one more page at a time and keeps what it read whe
   await main.getByRole("button", { name: "重试", exact: true }).click();
   await main.getByRole("link", { name: "过程文档 100" }).waitFor();
   fail["spec:first"] = 1;
-  // At 1440 the filters sit in the inner rail.
-  await page.locator("aside[aria-label=项目导航]").getByLabel("文档类型筛选").selectOption("spec");
+  await main.getByLabel("文档类型筛选").selectOption("spec");
   await main.getByText("列表本次没有读回").waitFor();
   const switched = await main.innerText();
   assert.equal(await rows.count(), 0, "the last kind's rows are not shown for this kind");
   assert.doesNotMatch(switched, /过程文档 0|上次读回|上次读到的内容|只供核对|已读完/);
   assert.match(switched, /没有读回之前不能判断有哪些文档/);
-  const rail = page.locator("aside[aria-label=项目导航]");
-  assert.doesNotMatch(await rail.innerText(), /过程文档 0|上次读回|已读完/, "the inner rail says the same");
   if (shots) await page.screenshot({ path: `${shots}/document-list-kind-failed-1440.png` });
   await main.getByRole("button", { name: "重试", exact: true }).click();
   await main.getByRole("link", { name: "规范文档 901" }).waitFor();

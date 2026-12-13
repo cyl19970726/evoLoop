@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import type { Principal } from "@evoloop/contracts";
+import { escalateWaitingScheduleDispatches, markScheduleDispatched, recordScheduleCleanupFailure } from "@evoloop/adapter-postgres/schedule-dispatch";
 
 /**
  * The service process's dispatcher for scheduled direct dispatch (DEC-045 S1). The occurrence made the Task and a pending log row in one transaction;
@@ -58,8 +59,7 @@ export class ScheduleDirectDispatcher {
         expectedTaskVersion: task.rows[0].version, source: "schedule", scheduleId: row.schedule_id, reason: `Scheduled direct dispatch for ${plannedAt}` } as never)
         .catch((error: { code?: string; message?: string }): { status: string; entityId?: string; code?: string; message?: string } => ({ status: "rejected", code: error.code ?? "ERROR", message: error.message ?? "" }));
       if (result.status !== "applied") { await fallBack(`APPEND_${result.code ?? "REJECTED"}`, true); continue; }
-      await this.deps.pool.query(`UPDATE schedule_dispatch_log SET state='dispatched',task_id=$4,session_id=$5,entry_id=$6,dispatched_at=$7::timestamptz
-        WHERE project_id=$1 AND schedule_id=$2 AND planned_at_utc=$3::timestamptz AND state='pending'`, [projectId, row.schedule_id, plannedAt, row.task_id, chosen, result.entityId, now]);
+      await markScheduleDispatched(this.deps.pool, { projectId, scheduleId: row.schedule_id, plannedAt, taskId: row.task_id, sessionId: chosen, entryId: result.entityId, now });
       counts.dispatched++;
     }
     await this.escalateWaiting(projectId, now);
@@ -68,16 +68,7 @@ export class ScheduleDirectDispatcher {
 
   /** A dispatched Task still waiting in its line past the schedule's limit is told to the Leader once, at once. */
   private async escalateWaiting(projectId: string, now: string): Promise<void> {
-    await this.deps.pool.query(`WITH late AS (
-        UPDATE schedule_dispatch_log l SET escalated_at=$2::timestamptz
-        FROM schedule_dispatch_policy p, session_line_entry e
-        WHERE l.project_id=$1 AND l.state='dispatched' AND l.escalated_at IS NULL AND p.project_id=l.project_id AND p.schedule_id=l.schedule_id
-          AND e.project_id=l.project_id AND e.entry_id=l.entry_id AND e.state IN ('queued','suspended','starting')
-          AND $2::timestamptz >= l.dispatched_at + make_interval(mins => p.wait_limit_minutes)
-        RETURNING l.schedule_id, l.planned_at_utc, l.task_id)
-      SELECT enqueue_leader_result_notice($1,'direct_dispatch_blocked',schedule_dispatch_uuid(late.schedule_id,late.planned_at_utc,'wait'),late.task_id,t.current_revision_id,NULL,
-        'dispatcher:schedule','schedule:'||late.schedule_id||':wait-limit@'||late.planned_at_utc,$2::timestamptz)
-      FROM late JOIN task t ON t.project_id=$1 AND t.task_id=late.task_id`, [projectId, now]);
+    await escalateWaitingScheduleDispatches(this.deps.pool, projectId, now);
   }
 
   /**
@@ -112,8 +103,7 @@ export class ScheduleDirectDispatcher {
     const known = await this.deps.pool.query(`SELECT 1 FROM session_line_event WHERE project_id=$1 AND entry_id=$2 AND kind='entry.cleanupFailed' AND detail->>'code'=$3 AND detail->>'message'=$4 LIMIT 1`,
       [projectId, row.entry_id, code, detail.message]);
     if (known.rowCount) return;
-    await this.deps.pool.query(`INSERT INTO session_line_event(project_id,session_id,entry_id,task_id,kind,detail,actor_id,at) VALUES($1,$2,$3,$4,'entry.cleanupFailed',$5::jsonb,'dispatcher:schedule',now())`,
-      [projectId, row.session_id, row.entry_id, row.task_id, JSON.stringify(detail)]);
+    await recordScheduleCleanupFailure(this.deps.pool, { projectId, sessionId: row.session_id, entryId: row.entry_id, taskId: row.task_id, detail });
     this.deps.onError?.(new Error(`Direct dispatch could not clear stale line entry ${row.entry_id} (${detail.operation}): ${code} ${detail.message}`));
   }
 

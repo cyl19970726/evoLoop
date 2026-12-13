@@ -244,7 +244,7 @@ test("a write rereads the current versions once and never a visited fixed revisi
   assert.deepEqual(errors, []);
 });
 
-test("focus returns to the row opened from the table or the inner rail, and its highlight survives hover", {
+test("focus returns to the document row, and its highlight survives hover", {
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE",
 }, async t => {
   const { open } = await startFixture(t);
@@ -257,8 +257,7 @@ test("focus returns to the row opened from the table or the inner rail, and its 
   await page.getByRole("heading", { name: "内联方案", level: 1 }).waitFor();
   await back();
   await page.waitForFunction("document.activeElement?.textContent === '内联方案'");
-  const rail = page.getByRole("region", { name: "文档列表" }).first();
-  await rail.getByRole("link", { name: /上传的 Markdown 方案/ }).click();
+  await table.getByRole("link", { name: "上传的 Markdown 方案", exact: true }).click();
   await page.getByRole("heading", { name: "上传的 Markdown 方案", level: 1 }).waitFor();
   await back();
   await page.waitForFunction("document.activeElement?.textContent === '上传的 Markdown 方案'", undefined, { timeout: 5000 }).catch(async () =>

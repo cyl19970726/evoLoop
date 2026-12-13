@@ -1,6 +1,7 @@
 import type { AppliedResult, Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { SessionLineCommand, SessionLineEntry } from "@evoloop/contracts/session-line";
+import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { assertTaskDispatchAvailable } from "../task-dispatch-guard.js";
 
 type Effect = { kind: string; entityId: string; version: number };
@@ -16,7 +17,8 @@ const ok = (command: SessionLineCommand, entityId: string, version: number): App
  * pump's steps. Starting the Task, assigning it and reserving the Run are ordinary commands guarded by QUEUED_IN_SESSION_LINE.
  */
 export async function applySessionLine(tx: Transaction, principal: Principal, command: SessionLineCommand, now: string,
-  nextId: () => string, businessActorForSession?: (projectId: string, sessionId: string) => Promise<string | null>):
+  nextId: () => string, businessActorForSession?: (projectId: string, sessionId: string) => Promise<string | null>,
+  timingAuthority?: (projectId: string, actorId: string, roleId: string, scopeId: string) => Promise<boolean>, pinnedActorId?: string):
   Promise<{ result: AppliedResult; effects: Effect[] }> {
   const lines = tx.sessionLines ?? fail("CAPABILITY_UNAVAILABLE", "Session line storage is unavailable");
   const actorId = principal.actorId;
@@ -54,13 +56,21 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
     if (await lines.getLiveSessionLineEntryForTask(task.id)) fail("TASK_ALREADY_QUEUED", "This Task is already waiting in a Session line");
     const line = await lines.getSessionLine(session.id);
     const businessActorId = await businessActorForSession?.(command.projectId, session.id) ?? null;
+    if (pinnedActorId && pinnedActorId !== businessActorId)
+      fail("TEAM_BINDING_CHANGED", "The named member no longer signs for this Session");
     if (businessActorId === (line?.controllerActorId ?? actorId))
       fail("SELF_SESSION_LINE_FORBIDDEN", `不能把 Task 排进控制者自己的 Session 队伍（${session.id}）；自己的 Task 直接执行，不经队伍`);
+    if (command.source === "task_timing") {
+      const root = await tx.taskTiming?.claimDispatch?.(task.id, session.id, actorId, now);
+      if (!root || command.scheduleId) fail("TIMING_DISPATCH_CHANGED", "Daily Task or its registered Session is no longer pending");
+      if (!await timingAuthority?.(command.projectId, actorId, task.owner, taskTimingScopeId(root)))
+        fail("TIMING_AUTHORITY_REQUIRED", "No current scheduling grant covers this daily Task");
+    }
     if (line) await touch(session.id);
     else
       await lines.insertSessionLine({ projectId: command.projectId, sessionId: session.id, controllerActorId: actorId, version: 1, createdAt: now, updatedAt: now });
     const entry = await lines.insertSessionLineEntry({ projectId: command.projectId, id: nextId(), sessionId: session.id, taskId: task.id,
-      state: "queued", step: null, attempt: 0, stepTry: 0, assignOperationId: null, startOperationId: null, reassignOperationId: null,
+      state: "queued", pinnedActorId: pinnedActorId ?? null, step: null, attempt: 0, stepTry: 0, assignOperationId: null, startOperationId: null, reassignOperationId: null,
       reserveOperationId: null, messageId: null, suspendReason: null, withdrawnReason: null, source: command.source, sourceActorId: actorId,
       reworkObservationId: null, reworkDeliveryId: null, scheduleId: command.scheduleId ?? null, releaseRule: "run_end",
       runId: null, runEndedAt: null, version: 1, appendedAt: now, updatedAt: now });

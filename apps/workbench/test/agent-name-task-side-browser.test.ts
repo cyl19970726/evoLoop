@@ -126,14 +126,10 @@ test("an external agent is named the same on the task side and the agent side, w
 
   // The task's header and its right column, at 1440.
   const taskPage = await open(`/p/${projectId}/tasks/${first.taskId}`, 1440);
-  const header = taskPage.locator(`[data-task-page="${first.taskId}"] [data-task-header]`);
-  // The header names it twice: as the responsible agent and as 承接 in the relation bar.
-  await header.getByText(shownName, { exact: true }).first().waitFor({ timeout: 10000 });
-  await header.locator('[data-relation="agent"]').getByText(shownName, { exact: true }).waitFor({ timeout: 10000 });
+  const responsibility = taskPage.locator(`[data-task-page="${first.taskId}"] [data-task-responsibility]`);
+  await responsibility.getByText(shownName, { exact: false }).waitFor({ timeout: 10000 });
   const facts = taskPage.getByRole("complementary", { name: "右栏" }).locator(`[data-task-facts="${first.taskId}"]`);
-  await facts.locator("[data-task-agent]").getByText(shownName, { exact: true }).waitFor({ timeout: 10000 });
-  await facts.getByText(shownName, { exact: true }).first().waitFor();
-  assert.ok(await facts.getByText(shownName, { exact: true }).count() >= 2, "下一步 and 承接智能体 say the same name");
+  await facts.getByText(shownName, { exact: false }).first().waitFor();
   noShortId(await taskPage.locator("body").innerText(), "task page");
   await taskPage.close();
 
@@ -146,7 +142,7 @@ test("an external agent is named the same on the task side and the agent side, w
   const phone = await open(`/p/${projectId}/work`, 390);
   const row = phone.locator(`[data-task-row="${first.taskId}"] [data-owner-cell]`);
   await row.getByRole("link", { name: shownName, exact: true }).waitFor({ timeout: 10000 });
-  assert.match(await row.innerText(), new RegExp(`谁在做 · ${shownName}`));
+  assert.match(await row.innerText(), new RegExp(shownName));
   noShortId(await phone.locator("body").innerText(), "compact list");
   await phone.close();
 

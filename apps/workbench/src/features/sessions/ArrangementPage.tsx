@@ -1,6 +1,6 @@
 // 统筹安排 (`/arrangement`, 团队 › 统筹安排; Task 0f8c7a15, redrawn in step 6 of the redesign after the drawing TeamE): the one Leader home — the only page that shows
 // who is free, the queues and the conflicts. The centre shows 现在的状态 and 今天的用量 as two cards, the system layer as three fixed positions, the business layer as
-// one row per agent (what it does now, today's use, its duty's trial, its state; a row opens to everything it holds), then the tasks nobody holds; the right
+// one row per agent, then personal handoffs and tasks nobody holds; the right
 // column the conflicts the records prove, the milestones ahead and who is free. The Leader's own overview document has no marker yet, so the page says so
 // instead of guessing one. A read that is still running or failed is never shown as "free", "no conflict" or 0; a failed reread that keeps the previous
 // answer says it is the previous answer.
@@ -15,6 +15,7 @@ import { sessionClient } from "../../shared/sessionClient";
 import { queueClient } from "../../shared/queueClient";
 import { appendLeaderWorkPage } from "../../shared/leaderWorkLoad";
 import type { ReturnFrom } from "../../shared/returnLink";
+import { useProjectMembers } from "../../shared/projectConfiguration";
 import { queryKeys, useProjectQuery } from "../../shared/query";
 import { useContextPanel } from "../../shared/ui/ContextPanel";
 import { date, href } from "../../shared/ui/shared";
@@ -92,8 +93,10 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
   const queuesError = queues.error ? errorText(queues.error) : "";
   const agents = sessions.data?.items ?? [];
   const board = sessions.data ? buildArrangement(agents, tasks.data?.items ?? [], queues.data ?? [], Date.now(), {
-    tasksComplete: reads.tasksComplete, queuesRead: !!queues.data, directoryComplete: !sessions.data.page.nextCursor,
+    tasksComplete: reads.tasksComplete, tasksStale: reads.tasks === "stale", directoryComplete: !sessions.data.page.nextCursor,
+    queuesRead: !!queues.data, queuesStale: reads.queues === "stale",
   }) : null;
+  useProjectMembers(projectId, { enabled: !!board?.personal.size });
   const moreAgents = !!sessions.data?.page.nextCursor;
   const leaderKey = board?.leader?.key ?? null;
   const leaderSessionId = leaderKey ? leaderKey.replace(/^owned:/, "") : null;
@@ -151,15 +154,22 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
           <BusinessLayer {...layer} board={board} rows={businessRows} usage={usage} more={moreAgents} total={agents.length} />
           {board.elsewhere.map(group => <section key={group.target} aria-label={group.label} className="flex flex-col gap-2">
             <h2 className={sectionHeading}>{group.label}<span className="ml-1.5 font-numeric font-normal tabular-nums text-muted-foreground">{group.tasks.length}</span></h2>
-            <ul className={cn(cardSurface, "m-0 flex list-none flex-col gap-2 px-4 py-3")}>{group.tasks.map(task => <TaskLine key={task.taskId} projectId={projectId} task={task} from={from} stale={board.stale} />)}</ul>
+            <ul className={cn(cardSurface, "m-0 flex list-none flex-col gap-2 px-4 py-3")}>{group.tasks.map(task => <TaskLine key={task.taskId} projectId={projectId} task={task} waiting={board.waiting.get(task.taskId)} from={from} stale={board.stale} />)}</ul>
           </section>)}
+          {tasksShown && board.personal.size > 0 && <section aria-labelledby="arrangement-personal" className="flex flex-col gap-2">
+            <h2 id="arrangement-personal" className={sectionHeading}>个人交接<span className="ml-1.5 font-numeric font-normal tabular-nums text-muted-foreground">{board.personal.size}</span></h2>
+            <ul className={cn(cardSurface, "m-0 flex list-none flex-col gap-2 px-4 py-3")}>{[...board.personal.values()].map(item =>
+              <TaskLine key={item.task.taskId} projectId={projectId} task={item.task} personal={item} from={from} stale={board.stale} />)}</ul>
+          </section>}
           {tasksShown && <section aria-labelledby="arrangement-unassigned" className="flex flex-col gap-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 id="arrangement-unassigned" className={sectionHeading}>没有承接者的任务<span className="ml-1.5 font-numeric font-normal tabular-nums text-muted-foreground">{board.unassigned.length}</span></h2>
               <span className={muted}>{tasks.data ? `任务${reads.tasks === "stale" ? "上次" : ""}读于 ${date(tasks.data.observedAt)}` : ""}</span>
             </div>
-            {board.unassigned.length ? <ul className={cn(cardSurface, "m-0 flex list-none flex-col gap-2 px-4 py-3")}>{board.unassigned.map(task => <TaskLine key={task.taskId} projectId={projectId} task={task} extra={workNextStep(task.phase)} from={from} stale={board.stale} />)}</ul>
-              : <p className={cn(muted, "m-0")}>{reads.tasksComplete ? "每项未关闭的任务都有承接者。" : "已读取的任务都有承接者。"}</p>}
+            {board.unassigned.length ? <ul className={cn(cardSurface, "m-0 flex list-none flex-col gap-2 px-4 py-3")}>{board.unassigned.map(task =>
+              <TaskLine key={task.taskId} projectId={projectId} task={task} from={from} stale={board.stale}
+                checkQueue={board.checkQueue.has(task.taskId)} extra={workNextStep(task.phase)} />)}</ul>
+              : <p className={cn(muted, "m-0")}>{reads.tasksComplete ? "没有另待分派的任务。" : "已读取的任务里没有另待分派的。"}</p>}
             {(reads.queues === "failed" || reads.queues === "loading") && <p className={cn(muted, "m-0")}>队列还没读到：从排队中领取的任务也可能列在这里。</p>}
           </section>}
           {/* The project's daily limit and recent days; an agent's card links here when the project is near its limit. */}

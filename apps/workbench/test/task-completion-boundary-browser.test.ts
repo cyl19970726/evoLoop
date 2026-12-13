@@ -43,7 +43,7 @@ const completionState = { met: false as boolean | null };
 const completionNow = () => ({ boundary: "merged", met: completionState.met, pullRequest: 12, head: "a".repeat(40), fact: null,
   reason: completionState.met === true ? "边界是 merged：PR #12 已合并进主干（头提交已在主干上）" : completionState.met === false ? "边界是 merged：PR #12 还没有合并进主干（头提交不在主干上）" : "边界是 merged：PR #12 的合并状态读不到，不能判断（仓库里没有头提交）" });
 
-test("ordinary Task row, right-column facts and the full task use current QA responsibility", {
+test("the list and task agree on the current QA responsibility and show the verified completion boundary", {
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
@@ -157,39 +157,22 @@ test("ordinary Task row, right-column facts and the full task use current QA res
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
 
-  // Table view (center): the row's 谁在做 is the concrete assignment; 现在卡在谁手里 is the task page's own sentence; its next action is the current projection's.
-  const row = page.locator('main tbody[data-group="business"]').getByRole("row").filter({ hasText: title });
-  await row.getByRole("button", { name: title }).waitFor();
-  await row.getByText("待验收", { exact: true }).waitFor();
-  await row.locator("[data-owner-cell]").getByText("功能开发").waitFor();
-  assert.doesNotMatch(await row.locator("[data-owner-cell]").innerText(), /已接受|回执/);
-  assert.match(await row.locator("[data-task-responsibility]").innerText(), /验收/);
-  const columns = page.locator('main summary[aria-label="列设置"]');
-  await columns.click();
-  await page.getByLabel("下一动作", { exact: true }).check();
-  // The next step is the workbench's own words for the phase, never the server's text for agents.
-  assert.match(await row.locator("[data-next-cell]").innerText(), /等验收者核对交付与实际使用/);
-  assert.doesNotMatch(await row.locator("[data-next-cell]").innerText(), new RegExp(nextAction));
-  await columns.click();
-
-  // Selecting the row shows its facts in the right column, which names the current QA responsibility.
-  await row.getByRole("button", { name: title }).click();
-  const panel = page.getByRole("complementary", { name: "右栏" });
-  const facts = panel.locator(`[data-task-facts="${taskId}"]`);
-  const next = facts.locator('[aria-label="状态与下一步"]');
-  await next.getByText("智能体 · 当前验收负责人").waitFor();
-  assert.match(await next.innerText(), /待验收[\s\S]*等验收者核对交付与实际使用[\s\S]*智能体 · 当前验收负责人/);
-  assert.doesNotMatch(await next.innerText(), new RegExp(`${nextAction}|${qaSessionId}|QA Session`));
-  assert.doesNotMatch(await next.innerText(), /功能开发|开发 Session/);
-  const mainBox = await page.getByRole("main").boundingBox();
-  const panelBox = await panel.boundingBox();
-  assert.ok(mainBox && panelBox && panelBox.x >= mainBox.x + mainBox.width - 1, "the facts are to the right of the table");
-  assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight]), [1440, 900]);
-
-  // The full task: open it, unfold 当前工作与安排 and read the 完成边界 line (1440x900), then the same after the PR is merged and when it cannot be read.
-  await facts.getByRole("link", { name: "打开任务" }).click();
+  // The list names the assigned implementer separately from the person whose QA is now due.
+  const row = page.locator(`main [data-task-row="${taskId}"]`);
+  await row.locator("[data-owner-cell]").getByRole("link", { name: "功能开发", exact: true }).waitFor();
+  const current = row.locator("[data-task-responsibility]");
+  await current.getByText("当前验收负责人", { exact: false }).waitFor();
+  const sentence = await current.innerText();
+  assert.match(sentence, /当前验收负责人.*验收/);
+  assert.doesNotMatch(sentence, new RegExp(`${nextAction}|${qaSessionId}|QA Session|功能开发`));
+  await row.getByRole("link", { name: title, exact: true }).click();
   await page.getByRole("heading", { level: 1, name: title }).waitFor();
-  await page.locator("[data-task-diagnostics] > summary").click();
+  const taskPage = page.locator(`[data-task-page="${taskId}"]:visible`);
+  const responsibility = taskPage.locator("[data-task-responsibility]");
+  await responsibility.getByText("当前验收负责人", { exact: false }).waitFor();
+  assert.equal(await responsibility.innerText(), sentence);
+  await taskPage.locator("[data-task-more] > summary").click();
+  await taskPage.locator("[data-task-diagnostics] > summary").click();
   const fold = page.locator(`[data-task-page="${taskId}"] details#task-timing`);
   await fold.locator(":scope > summary").click();
   const boundary = fold.locator("[data-completion-boundary]");
@@ -201,7 +184,8 @@ test("ordinary Task row, right-column facts and the full task use current QA res
   completionState.met = true;
   await page.reload(); await page.getByLabel("访问令牌").fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click();
   await page.getByRole("heading", { level: 1, name: title }).waitFor();
-  await page.locator("[data-task-diagnostics] > summary").click();
+  await page.locator("[data-task-more] > summary:visible").click();
+  await page.locator("[data-task-diagnostics] > summary:visible").click();
   await page.locator(`[data-task-page="${taskId}"] details#task-timing > summary`).click();
   const met = page.locator(`[data-task-page="${taskId}"] [data-completion-boundary]`);
   await met.waitFor();

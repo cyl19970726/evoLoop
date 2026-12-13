@@ -170,8 +170,8 @@ test("conclusions, assessments and corrections are named in Chinese without IDs"
   assert.equal(conclusionGlance([{ comparability: "unknown", nextChoice: "stop" }, { comparability: "with_limits", nextChoice: "adopt_with_limits" }]), "有限比较 · 带限制采用");
   const defined = { evaluationId: id, id, definition: { case: { id }, conditions: [{ id: "direct", kind: "direct" }, { id: "wiki", kind: "wiki" }] } } as unknown as EvaluationRevision;
   const attempts = [{ id: "a1", conditionId: "wiki", ordinal: 3 }];
-  assert.equal(assessmentName({ attemptId: "a1", assessorKind: "human", actorId: "reviewer", createdAt: "t" }, defined, attempts, () => "11/9"), "加入固定 Wiki · 尝试 3 · 真人 reviewer · 11/9");
-  assert.equal(assessmentName({ attemptId: "gone", assessorKind: "agent", actorId: "bot", createdAt: "t" }, defined, attempts, () => "11/9"), "所属尝试未读到 · 智能体 bot · 11/9");
+  assert.equal(assessmentName({ attemptId: "a1", assessorKind: "human", actorId: "reviewer", createdAt: "t" }, defined, attempts, () => "11/9"), "加入固定 Wiki · 尝试 3 · 真人 项目成员（未登记名字） · 11/9");
+  assert.equal(assessmentName({ attemptId: "gone", assessorKind: "agent", actorId: "bot", createdAt: "t" }, defined, attempts, () => "11/9"), "所属尝试未读到 · 智能体 项目成员（未登记名字） · 11/9");
   assert.equal(correctedPosition({ supersedesId: "b" }, [{ id: "a" }, { id: "b" }, { id: "c" }]), 2);
   assert.equal(correctedPosition({ supersedesId: "x" }, [{ id: "a" }]), null);
   assert.equal(correctedPosition({ supersedesId: null }, [{ id: "a" }]), null);

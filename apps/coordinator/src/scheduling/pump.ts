@@ -1,4 +1,4 @@
-import { hasDecisionAuthority, type Permission, type Principal } from "@evoloop/contracts";
+import { hasDecisionAuthority, principalFromAuthEntry, type Permission, type Principal } from "@evoloop/contracts";
 import type { Occurrence, ScheduleDefinition, ScheduleStore } from "@evoloop/contracts/scheduling";
 import { SchedulingService } from "@evoloop/core/scheduling";
 import type { AuthConfig } from "../auth.js";
@@ -21,6 +21,7 @@ export const scheduleGrantCredential = (credentials: AuthConfig, grant: Pick<Sch
 export interface SchedulingPumpOptions {
   store: ScheduleStore;
   taskTiming?: { tick(projectId: string, nowUtc: string, actorId: string, roleId: string, scopeId: string): Promise<{ created: boolean }[]> };
+  dispatchDailyTasks?(projectId: string, principal: Principal, roleId: string, scopeId: string, now: string): Promise<void>;
   canWrite(): boolean;
   credentials(): AuthConfig;
   grants(): readonly ScheduleGrant[];
@@ -116,9 +117,7 @@ export class SchedulingPump {
 
   private principal(grant: ScheduleGrant): Principal | null {
     const credential = scheduleGrantCredential(this.options.credentials(), grant);
-    return credential ? { actorId: credential.actorId, projectIds: [...credential.projectIds], permissions: [...credential.permissions],
-      ...(credential.decisions === undefined ? {} : {decisions: credential.decisions}),
-      identityKind: credential.identityKind ?? "agent" } : null;
+    return credential ? principalFromAuthEntry(credential) : null;
   }
 
   private taskTimingPermitted(grant: TaskTimingGrant): boolean {
@@ -162,6 +161,19 @@ export class SchedulingPump {
     };
   }
 
+  private async tickTasks(grant: ScheduleGrant, now: string): Promise<number> {
+    if (!this.options.taskTiming) return 0;
+    try {
+      const slots = await this.options.taskTiming.tick(grant.projectId, now, grant.actorId, grant.roleId, grant.scopeId);
+      return slots.filter(item => item.created).length;
+    } finally {
+      // One series can fail after others have committed. Those due slots must still reach their lines.
+      const principal = this.principal(grant);
+      if (principal && !this.stopped && this.options.canWrite() && this.options.enabled())
+        await this.options.dispatchDailyTasks?.(grant.projectId, principal, grant.roleId, grant.scopeId, now);
+    }
+  }
+
   private async runTick(): Promise<PumpTickResult> {
     const empty = (state: PumpTickResult["state"]): PumpTickResult => ({ state, occurrences: [] });
     if (!this.options.enabled()) { this.current = { ...this.current, state: "disabled" }; return empty("disabled"); }
@@ -182,6 +194,11 @@ export class SchedulingPump {
       }
       const occurrences: Occurrence[] = [];
       let taskCopies = 0;
+      const timingErrors: unknown[] = [];
+      const processTiming = async (grant: ScheduleGrant) => {
+        try { taskCopies += await this.tickTasks(grant, now); }
+        catch (error) { timingErrors.push(error); }
+      };
       for (const grant of valid) {
         if (!this.permitted(grant)) continue;
         const principal = this.principal(grant);
@@ -190,17 +207,16 @@ export class SchedulingPump {
         occurrences.push(...await service.tick(principal, grant.projectId, now, [grant.scopeId]));
         if (this.options.directDispatch && this.permitted(grant)) await this.options.directDispatch.process(grant.projectId, principal, now);
         if (this.options.taskTiming && this.permitted(grant))
-          taskCopies += (await this.options.taskTiming.tick(grant.projectId, now, grant.actorId, grant.roleId, grant.scopeId))
-            .filter(item => item.created).length;
+          await processTiming(grant);
       }
       for (const grant of validTiming) {
         if (!this.options.taskTiming || !this.taskTimingPermitted(grant)) continue;
         const current = await this.options.taskTimingGrants?.() ?? [];
         if (!current.some(item => item.projectId === grant.projectId &&
           item.actorId === grant.actorId && item.roleId === grant.roleId)) continue;
-        taskCopies += (await this.options.taskTiming.tick(grant.projectId, now,
-          grant.actorId, grant.roleId, "task-timing:*")).filter(item => item.created).length;
+        await processTiming({ ...grant, scopeId: "task-timing:*" });
       }
+      if (timingErrors.length) throw timingErrors[0];
       this.current = { state: "idle", lastTickAt: now, lastError: null,
         lastCreated: occurrences.filter(item => item.state === "created").length + taskCopies };
       return { state: "completed", occurrences };

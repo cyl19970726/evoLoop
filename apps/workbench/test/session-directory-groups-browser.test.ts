@@ -239,7 +239,10 @@ test("Session navigation retains order, pages and filters across selection, back
   await fetch(`${base}/__fixture/restore`);
   await sidebar.locator(".session-nav-error button").click();
   await sidebar.locator(".session-nav-error").waitFor({ state: "detached" });
-  assert.equal(await sidebar.locator(".session-nav-group").nth(1).locator(".session-nav-item").count(), 51);
+  const history = sidebar.locator(".session-nav-group").nth(1);
+  // Starting a retry hides the error before the recovered category has loaded.
+  await history.getByText("待归类会话 14", { exact: true }).waitFor();
+  assert.equal(await history.locator(".session-nav-item").count(), 51);
   const requests = await (await fetch(`${base}/__fixture/reads`)).json() as typeof reads;
   assert.equal(requests[0]?.membership, "current");
   assert.ok(requests.some(request => request.membership === "historical" && request.cursor === "historical:20"));

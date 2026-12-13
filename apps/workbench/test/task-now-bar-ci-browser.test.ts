@@ -33,7 +33,7 @@ test("the now line and the relation bar say the same five things on every sample
   await page.route(`**/api/projects/${projectId}/members`, async route => {
     const response = await route.fetch();
     const value = await response.json();
-    value.items.push({ ...value.items[0], actorId: "acceptance-claude-agent", displayBinding: { kind: "session", id: agents.verify.sessionId } });
+    value.items.push({ ...value.items[0], actorId: "acceptance-claude-agent", displayName: "复验成员", displayBinding: { kind: "session", id: agents.verify.sessionId } });
     await route.fulfill({ response, json: value });
   });
   const open = async (key: string) => {
@@ -52,7 +52,7 @@ test("the now line and the relation bar say the same five things on every sample
       assert.match(await brief.innerText(), /选中行的字重没有达到约定/);
       assert.equal(await brief.getByRole("link", { name: "看验收报告" }).getAttribute("href"), report);
       const verifier = page.locator('[data-relay-step="验收"]');
-      await verifier.getByText(agents.verify.title, { exact: true }).waitFor();
+      await verifier.getByText("复验成员", { exact: true }).waitFor();
       assert.doesNotMatch(await verifier.innerText(), /acceptance-claude-agent|项目成员|指定验收者/);
     }
     if (key === "d") await brief.getByText(/还没人接，等.*安排人接手，已等 20\s*分钟/).waitFor();
@@ -161,7 +161,7 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
     // The line is already registered while the formal assignment and its timing still say unassigned.
     await page.route(`**/work-management/tasks/${nowTasks.d.id}`, async route => {
       const response = await route.fetch();
-      await route.fulfill({ response, json: { ...await response.json(), sessionLine: { sessionId: agents.dev.sessionId, state: "queued" } } });
+      await route.fulfill({ response, json: { ...await response.json(), sessionLine: { sessionId: agents.dev.sessionId, state: "queued", position: 2 } } });
     });
     for (const key of ["a", "b", "c", "d"]) {
       await page.goto(`${fixture.base}/p/${projectId}/tasks/${nowTasks[key].id}`);
@@ -169,7 +169,7 @@ test("the now line stays within two lines at 1440 and the bar wraps without side
       await page.getByRole("heading", { level: 1, name: nowTasks[key].title }).waitFor();
       if (key === "d") {
         const brief = page.locator("[data-task-brief]");
-        await brief.getByText(/已排队，等前端实现按顺序接手，已等 20\s*分钟/).waitFor();
+        await brief.getByText(/定时到点，排在前端实现队伍第 2 位，已等 20\s*分钟/).waitFor();
         assert.doesNotMatch(await brief.innerText(), /安排人接手|还没人接/);
       }
       // The first screen at 1440 (the canvas drawing of 任务): the breadcrumb, 现在卡在谁手里, 谁交给谁 and the start of the three rows.

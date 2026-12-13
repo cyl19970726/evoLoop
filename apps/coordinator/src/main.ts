@@ -1,3 +1,4 @@
+import { observedPolicy } from "./message-connectors/observed-config.js";
 import { withObservedSources } from "./knowledge/observed-repository.js";
 import { readExternalMaterials } from "./references/materials.js";
 import { createReferenceDependencies } from "./references/routes.js";
@@ -25,7 +26,7 @@ import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
 import { sessionDenial } from "./scheduling/direct-authorization.js";
 import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-records";
 import { authConfigSchema, hasCurrentStudyReviewer, isProjectWriter, parseAuthConfig } from "./auth.js";
-import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
+import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
@@ -45,6 +46,7 @@ import { PgOutboxDeliveryStore } from "@evoloop/adapter-postgres/delivery";
 import { CollaborationRunner } from "./collaboration/runner.js";
 import { PgSchedulingStore } from "@evoloop/adapter-postgres/scheduling";
 import { PgTaskTimingStore } from "@evoloop/adapter-postgres/task-timing";
+import { dispatchDueDailyTasks } from "./scheduling/daily-tasks.js";
 import { SchedulingPump } from "./scheduling/pump.js";
 import { readDocumentOriginal } from "./documents/read-original.js";
 import { RuntimeRunner, type ManagedRuntime } from "./runtime/runner.js";
@@ -221,6 +223,10 @@ const usage = new UsageService({ uow, clock });
 // The runner is built after the service; the recovery authority asks it, once it exists, how effort reaches the runtime.
 const lateRunner: { current: { effortAppliesNextTurn(session: RuntimeSessionRecord): boolean; allowedReasoningEfforts(session: RuntimeSessionRecord): readonly string[] | null } | null } = { current: null };
 const service = new WorkflowService({
+  canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
+    entry.actorId === actorId && hasPermission(entry, projectId, "task")),
+  memberRegistered: async (projectId, actorId) => (await currentIdentity()).some(entry =>
+    entry.actorId === actorId && entry.projectIds.includes(projectId)),
   uow, clock, ids,
   hasher,
   // A Role's first Session binds it to the default runtime; bound Roles keep theirs.
@@ -641,7 +647,10 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
   ownedCwd: async (_projectId,cwd) => { try { return await realpath(cwd) === cwd; } catch { return false; } },
   }) : null;
 lateRunner.current = runner;
-const scheduling = new SchedulingPump({ store: new PgSchedulingStore(pool), taskTiming: new PgTaskTimingStore(pool), canWrite: lease.canWrite,
+const taskTiming = new PgTaskTimingStore(pool);
+const scheduling = new SchedulingPump({ store: new PgSchedulingStore(pool), taskTiming, canWrite: lease.canWrite,
+  dispatchDailyTasks: (projectId, principal, roleId, scopeId, now) =>
+    dispatchDueDailyTasks(taskTiming, service, projectId, principal, roleId, scopeId, now),
   directDispatch: new ScheduleDirectDispatcher({ pool, workflow: { execute: (principal, command) => service.execute(principal, command as never) as never }, sessionDenial: sessionDenial(pool, () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE) as never),
     sessionLineBusinessActor,
     onError: error => console.error(error.message),
@@ -900,11 +909,15 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
     const entry = messageErrorEntry(error, message);
     if (entry) messageErrorLog(entry.key, entry.line);
   } }) : null;
+const observedReplies = integrations.messageConnectors?.observedReplies ?? [];
 const connectorGateway = integrations.messageConnectors ? new WechatGatewayClient({
     executable: integrations.messageConnectors.gateway.executable,
     configPath: integrations.messageConnectors.gateway.configPath,
+    observedApplications: Object.fromEntries(observedReplies.map(row=>[row.conversationId,row.applicationId])),
     allowedMethods: ["binding", "inbox_status", "inbox_claim", "inbox_show", "events",
-      "transport_status", "reserve_turn", "record_turn", "finish_turn", "complete", "send_text", "result"],
+      "transport_status", "reserve_turn", "record_turn", "finish_turn", "complete", "send_text", "result",
+      ...(observedReplies.length ? ["reply_result","complete_observed_reply"] as const : []),
+      ...(observedReplies.some(row=>row.enabled) ? ["create_reply_once"] as const : [])],
   }) : null;
 const qualifyConnectorRoute = async (route:VersionedConnectorRoute):Promise<boolean> => {
     if(route.mode!=='standard'||!runner||!connectorGateway||!runner.nativeStartsAvailable())return false;
@@ -935,6 +948,8 @@ const connectorIngress = runner && connectorGateway && integrations.messageConne
   canWrite: () => lease.canWrite() && runner.nativeStartsAvailable(),
   enabled: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).messageConnectors?.enabled === true,
   qualifyReceiver: qualifyConnectorRoute,
+  observedReply: async route => observedPolicy(integrations.messageConnectors,
+    (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).messageConnectors,route),
   pollIntervalMs: integrations.messageConnectors.pollIntervalMs,
   onError: () => reconciliationLog("Connector ingress needs reconciliation; inspect the original wx delivery and saved source link."),
 }) : null;
@@ -1086,7 +1101,7 @@ const hubConnector = new HubConnector({ credentials: machineCredentials, coordin
 // left credentials at the default location: a second coordinator (a test, an isolated instance) reading them would fight the real one for the machine's connection.
 if (unusedDefaultCredentials()) console.warn("Hub: machine credentials exist at the default location (~/.evoloop/machine) but EVOLOOP_MACHINE_DIR is not set, so this coordinator is NOT using them and does not connect to the Hub. The machine's own coordinator must be started with EVOLOOP_MACHINE_DIR naming that directory.");
 const app = await buildServer({ service, credentials, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
-  acceptanceRelay, milestones: { repoRoot: resolve(fileURLToPath(new URL("../../..", import.meta.url))), startedAt: new Date().toISOString(), repositories: () => integrations.repositories },
+  acceptanceRelay, acceptanceRelayCredentials: currentIdentity, milestones: { repoRoot: resolve(fileURLToPath(new URL("../../..", import.meta.url))), startedAt: new Date().toISOString(), repositories: () => integrations.repositories },
   drain: { control: drain, isMaintainer: principal => isInstanceMaintainer(pool, principal) },
   ...(runner ? {compaction:new CompactionMaintenance(pool,runner,{owned:()=>runtimeConfig?.compaction.owned!==false})} : {}),
   connectorRoutes, connectorDeliveries: connectorDecisions, connectorSources: connectorLinks,
@@ -1161,7 +1176,18 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
     wiki: !!knowledge?.enabled && knowledge.projectIds.some(projectId => !principal || principal.projectIds.includes(projectId)),
   }),
   // Hub mode (#219) will supply members from Hub accounts; this coordinator answers from its own identity file.
-  projectConfiguration: localProjectConfiguration({ loaded: integrations, identities: credentials,
+  projectConfiguration: localProjectConfiguration({
+    memberNames: (projectId, members) => uow.read(projectId, async reader => {
+      const names = new Map((await reader.listMemberNames!()).map(name => [name.memberId, name]));
+      return Promise.all(members.map(async member => {
+        const binding = member.displayBinding;
+        const roleId = binding?.kind === "role" ? binding.id : binding && idSchema.safeParse(binding.id).success && (await reader.getRuntimeSession(binding.id))?.roleId;
+        const role = roleId && idSchema.safeParse(roleId).success && await reader.getRole(roleId);
+        const name = names.get(member.actorId);
+        return { ...member, displayName: name?.displayName ?? null, nameVersion: name?.version ?? 0,
+          roleTitle: role ? role.proposal.title : null };
+      }));
+    }), loaded: integrations, identities: credentials,
     current: () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), currentIdentities: currentIdentity,
     // `documents` is always passed to this server below.
     facts: () => ({ runtimeAvailable: runner?.status().available === true, documents: true }), now: clock.now }),

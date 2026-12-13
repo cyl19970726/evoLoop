@@ -49,6 +49,8 @@ test("the conversation shows the saved sender and body with a check marker only 
     const json = (value: unknown, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     if (url.pathname.startsWith("/api/")) {
       if (url.pathname === "/api/session") return json({ principal: { actorId: "reader", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} });
+      if (url.pathname === root + "/members") return json({ projectId, status: "available", source: "local_identities",
+        identityFile: "unchanged", items: [{ actorId: "acceptance-sender", identityKind: "agent", displayName: "样本发送者" }] });
       if (url.pathname === root) return json({ id: projectId, title: "核对测试项目", createdAt: stamp });
       if (url.pathname === `${root}/sessions/${sessionId}/direct-input-capability`) return json({ available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_DISABLED", observedAt: stamp });
       if (url.pathname === `${root}/session-work`) return json({ items: [agent], nextCursor: null, observationCursor: "1", metadata,
@@ -90,14 +92,14 @@ test("the conversation shows the saved sender and body with a check marker only 
       await input.getByText(checked.body, { exact: true }).waitFor();
       assert.equal(await marker.getByText("原生对应待核对", { exact: true }).count(), 1);
       assert.equal(await input.getByText(checked.body, { exact: true }).isVisible(), true);
-      assert.equal(await input.getByText("acceptance-sender", { exact: true }).isVisible(), true);
+      assert.equal(await input.getByText("样本发送者", { exact: true }).isVisible(), true);
       assert.equal(await input.getByText(/这条输入的来源还在核对/).count(), 0);
 
       for (const notice of [multiple, conflict]) {
         const entry = timeline.locator('[data-workspace-entry="' + notice.id + '"]');
         await entry.getByText(notice.body, { exact: true }).waitFor();
         assert.equal(await timeline.locator('[data-round-source][data-turn-id="' + notice.turnId + '"]').count(), 0);
-        assert.equal(await entry.getByText(/acceptance-sender|单独保存的正文/).count(), 0);
+        assert.equal(await entry.getByText(/acceptance-sender|样本发送者|单独保存的正文/).count(), 0);
         if (shots) await entry.screenshot({ path: join(shots, notice.turnId + "-" + width + ".png") });
       }
       if (shots) await input.screenshot({ path: join(shots, "unchecked-" + width + ".png") });

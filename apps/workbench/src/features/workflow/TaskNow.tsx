@@ -22,7 +22,7 @@ import type { ReadState } from "./taskFactsPresentation";
 import { assignmentKey } from "./taskFactsPresentation";
 import { observationResultLabel } from "./observationPresentation";
 import { taskOrigin } from "./taskOrigin";
-import { useAssignment } from "./TaskRuntimeTab";
+import { useAssignment } from "./taskAssignmentRead";
 import { useTaskTiming } from "./TaskScheduleSection";
 
 const link = "text-primary hover:underline";

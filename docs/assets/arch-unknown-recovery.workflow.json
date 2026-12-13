@@ -1,0 +1,125 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "派发结果未知时怎样恢复",
+    "subtitle": "保留原操作，按层回读，凭证据决定跟踪、重发或保持未知",
+    "locale": "zh-CN",
+    "output": "docs/assets/arch-unknown-recovery.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "coord",
+      "label": "协调软件"
+    },
+    {
+      "id": "ev",
+      "label": "证据"
+    },
+    {
+      "id": "own",
+      "label": "责任者"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "a",
+      "lane": "coord",
+      "col": 0,
+      "type": "backend",
+      "label": "派发超时",
+      "sublabel": "保留原操作 ID"
+    },
+    {
+      "id": "b",
+      "lane": "coord",
+      "col": 1,
+      "type": "backend",
+      "label": "按层回读",
+      "sublabel": "操作记录、待发意图、运行时"
+    },
+    {
+      "id": "c",
+      "lane": "ev",
+      "col": 2,
+      "type": "database",
+      "label": "证实已启动",
+      "sublabel": "跟踪原 Run"
+    },
+    {
+      "id": "d",
+      "lane": "ev",
+      "col": 3,
+      "type": "database",
+      "label": "证实未启动",
+      "sublabel": "用原操作 ID 重发"
+    },
+    {
+      "id": "e",
+      "lane": "own",
+      "col": 4,
+      "type": "security",
+      "label": "仍不能排除已执行",
+      "sublabel": "保持 unknown，暂停重复派发",
+      "tag": "交责任者处理"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "a",
+      "to": "b",
+      "label": "原操作",
+      "role": "main"
+    },
+    {
+      "id": "e1",
+      "from": "b",
+      "to": "c",
+      "label": "查到 Run",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "b",
+      "to": "d",
+      "label": "确认没有",
+      "role": "branch"
+    },
+    {
+      "id": "e3",
+      "from": "b",
+      "to": "e",
+      "label": "查不清",
+      "role": "branch"
+    }
+  ],
+  "mainPath": [
+    "a",
+    "b",
+    "c"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "为什么不能直接重发",
+      "items": [
+        "数据库事务只能保证本库的变更。",
+        "运行时可能已经执行，只是回执丢了。",
+        "本库的去重不能代替运行时的去重。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "分开的状态",
+      "items": [
+        "Task 状态不代表 Run 状态。",
+        "新请求不能用来掩盖旧请求的未知结果。"
+      ]
+    }
+  ]
+}

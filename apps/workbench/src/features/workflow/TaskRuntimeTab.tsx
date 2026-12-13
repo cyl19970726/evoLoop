@@ -6,6 +6,7 @@ import React from "react";
 import { useQueries } from "@tanstack/react-query";
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Task, type TaskDetail } from "@evoloop/contracts";
 import type { RuntimeReconcilePartial, RuntimeRunRecord, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
+import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import { AgentAvatar, Button, Notice, StatusTag, Textarea, Field } from "@evoloop/ui";
 import { ApiError, errorText } from "../../shared/api";
@@ -13,7 +14,6 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { activeFullExecution } from "../../shared/fullExecution";
 import { queryKeys, useProjectQuery } from "../../shared/query";
 import { runtimeClient, runtimeUnconfigured, type NativeResult } from "../../shared/runtimeClient";
-import { sessionClient } from "../../shared/sessionClient";
 import { currentPath, onNavigate } from "../../shared/navigation";
 import { taskRunFromHash, taskSectionHref } from "../../shared/taskNavigation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
@@ -26,11 +26,12 @@ import { CommandForm, overLimitText } from "../../shared/command";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { readAgent } from "../../shared/agentRead";
 import { useDuties } from "../../shared/duties";
-import { BindAgentForm } from "./TaskAgentBlock";
+import { BindAgentForm, useTaskWho } from "./TaskAgentBlock";
+import { useAssignmentHistory } from "./taskAssignmentRead";
 import { assignmentAcknowledgeCommand, assignmentObserveCommand, assignmentReleaseCommand, handoffRecordCommand, queueCreateCommand,
   runAbandonCommand, runInterruptCommand, runReserveCommand } from "./taskCommands";
 import { runStateName } from "./taskExperience";
-import { assignmentKey } from "./taskFactsPresentation";
+import { assignmentKey, type Read as WorkRead } from "./taskFactsPresentation";
 import { ActionRow, Fine, ReadNote, TabSection, readCurrent, reasonField } from "./TaskForms";
 import { ResidentQueuePanel } from "./ResidentQueuePanel";
 import { taskOrigin } from "./taskOrigin";
@@ -41,28 +42,13 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const inFlight = ["requested", "dispatching", "running", "unknown"];
 const terminal = ["completed", "failed", "interrupted"];
 
-/** The task's current assignment (same key as the right column). */
-export function useAssignment(projectId: string, taskId: string) {
-  return useProjectQuery(projectId, ["task", taskId, "assignment"], async signal => {
-    const value = await sessionClient("", projectId).assignment(taskId, signal);
-    if (value && (value.projectId !== projectId || value.taskId !== taskId)) throw new Error("分派响应与当前任务不符");
-    return value;
-  });
-}
-
-/** Every version of the Task's assignment (assigned, accepted, released); 当前工作 builds its timeline from the same read. */
-export function useAssignmentHistory(projectId: string, taskId: string) {
-  return useProjectQuery(projectId, ["task", taskId, "assignment-history"], async signal => {
-    const value = await sessionClient("", projectId).assignmentHistory(taskId, undefined, signal);
-    if (!Array.isArray(value?.items)) throw new Error("分派记录响应格式不符");
-    return value;
-  });
-}
-
-export function TaskRuntimeTab({ context, detail, active, overviewHref }: { context: MutationContext; detail: TaskDetail; active: boolean; overviewHref: string }) {
+export function TaskRuntimeTab({ context, detail, active, overviewHref, work }: {
+  context: MutationContext; detail: TaskDetail; active: boolean; overviewHref: string; work: WorkRead<LeaderWorkTask | null>;
+}) {
   const projectId = context.projectId;
   const task = detail.task;
-  const assignment = useAssignment(projectId, task.id);
+  const who = useTaskWho(projectId, task, work);
+  const assignment = who.assignmentRead;
   // Runs and agents are read again every five seconds while this tab is on screen.
   const poll = active ? 5000 : false;
   const sessionsRead = useProjectQuery(projectId, ["runtime", "sessions"], async () => (await runtimeClient("", projectId).sessions()).filter(session => session.projectId === projectId), { refetchInterval: poll, enabled: active });
@@ -87,7 +73,7 @@ export function TaskRuntimeTab({ context, detail, active, overviewHref }: { cont
   const targetProblem = targetRunId ? !uuid.test(targetRunId) ? "链接中的运行编号无效" : targetRead.error ? errorText(targetRead.error) : null : null;
   return <div className="flex flex-col gap-8">
     <TabSection title="分派与确认">
-      <AssignmentSection context={context} task={task} read={assignment} />
+      <AssignmentSection context={context} task={task} who={who} />
     </TabSection>
     <TabSection title="执行队列">
       <ResidentQueuePanel context={context} task={task} runs={runs} sessions={sessions} titled={false} />
@@ -114,7 +100,8 @@ export function TaskRuntimeTab({ context, detail, active, overviewHref }: { cont
 
 type AssignmentRead = { data: TaskSessionAssignment | null | undefined; error: unknown; isPending: boolean; isFetching: boolean; refetch(): unknown };
 
-function AssignmentSection({ context, task, read }: { context: MutationContext; task: Task; read: AssignmentRead }) {
+function AssignmentSection({ context, task, who }: { context: MutationContext; task: Task; who: ReturnType<typeof useTaskWho> }) {
+  const { assignmentRead: read, reason, confirmed, awaitingConfirmation } = who;
   const projectId = context.projectId;
   const assignment = read.data ?? null;
   const key = assignment ? assignmentKey(assignment) : null;
@@ -135,8 +122,11 @@ function AssignmentSection({ context, task, read }: { context: MutationContext; 
   const seen = { taskVersion: task.version, assignmentVersion: assignment?.version ?? 0 };
   const state = !assignment ? null : assignment.state === "released" ? { tone: "history" as const, label: "分派已释放" }
     : closed ? { tone: "history" as const, label: assignment.state === "accepted" ? "历史承接 · 当时已接手" : "历史分派" }
-      : assignment.state === "accepted" ? valid ? { tone: "done" as const, label: "已接手" } : { tone: "waiting" as const, label: "接手属于旧修订" }
-        : valid ? { tone: "waiting" as const, label: "已分派，待确认接手" } : { tone: "waiting" as const, label: "分派时的任务已改版，要重新分派" };
+    : !valid ? { tone: "waiting" as const, label: assignment.state === "accepted" ? "接手属于旧修订" : "分派时的任务已改版，要重新分派" }
+    : reason.kind === "moving" ? { tone: "progress" as const, label: "正在做" }
+    : confirmed ? { tone: "done" as const, label: "已接手" }
+    : awaitingConfirmation ? { tone: "waiting" as const, label: "已分派，待确认接手" }
+    : { tone: "unknown" as const, label: reason.kind === "checking" ? "正在核对接手记录…" : "已分派，接手情况暂未读到" };
   return <div className="flex flex-col gap-3" data-assignment="">
     <ReadNote read={read} what="分派" />
     {read.error !== null && read.error !== undefined && read.data === undefined && <Fine>读到分派之前，不能说这项任务没有人承接。</Fine>}
@@ -160,12 +150,12 @@ function AssignmentSection({ context, task, read }: { context: MutationContext; 
       ? <BindAgentForm context={context} task={task} currentVersion={assignment?.version ?? 0} currentKey={assignment && assignment.state !== "released" ? key : null} onDone={() => setBinding(false)} />
       : <div><Button size="compact" onClick={() => setBinding(true)}>{assignment && assignment.state !== "released" ? "更换智能体" : assignment ? "重新指定智能体" : "指定智能体"}</Button></div>)}
     {ready && assignment && <div className="flex flex-col">
-      {assignment.state === "assigned" && valid && assignment.recipientActorId === context.principal.actorId && canTaskWrite &&
+      {awaitingConfirmation && assignment.recipientActorId === context.principal.actorId && canTaskWrite &&
         <ActionRow title="本人确认接手" description="你是这次分派指定的执行者。">
           <CommandForm context={context} submitLabel="确认接手" permission="task" baseline={seen} fields={[{ name: "evidence", label: "实际接手的证据", kind: "textarea", maxLength: 4000 },
             { name: "sourceRef", label: "来源引用", optional: true, maxLength: 4000 }]}
             build={(values, recorded) => assignmentAcknowledgeCommand(task.id, recorded, { evidence: values.evidence ?? "", sourceRef: values.sourceRef ?? "" })} /></ActionRow>}
-      {assignment.state === "assigned" && valid && canTaskDecide &&
+      {awaitingConfirmation && canTaskDecide &&
         <ActionRow title="记录负责人观察到接手" description="由负责人写明实际看到的接手证据。">
           <CommandForm context={context} submitLabel="记录观察" permission="task" decision baseline={seen} fields={[{ name: "evidence", label: "实际观察与证据", kind: "textarea", maxLength: 4000 },
             { name: "sourceRef", label: "来源引用", optional: true, maxLength: 4000 }]}

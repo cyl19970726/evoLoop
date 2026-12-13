@@ -5,7 +5,7 @@ description: 将用户目标或新发现的问题整理成可执行、可验收�
 
 # 从需求到可接手的工作
 
-从用户要完成的事出发。先读当前对话、相关 Task 的固定正文与结果，再按问题选择[产品定义](../../../docs/product/definition.md)和[功能场景](../../../docs/product/functional-scenarios.md)中的必要部分。用户原话、已采纳决定、执行观察和自己的推断要分开；已有 Task 可承接时沿原 Task 修订，不另造同题工作。
+从用户要完成的事出发。先读当前对话、相关 Task 的固定正文与结果，再按问题选择[产品定义](../../../docs/product/definition.md)和[核心场景](../../../docs/product/core-scenarios.md)中的必要部分。用户原话、已采纳决定、执行观察和自己的推断要分开；已有 Task 可承接时沿原 Task 修订，不另造同题工作。
 
 ## 定义本轮
 

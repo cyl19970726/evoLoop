@@ -77,7 +77,7 @@ test("Task timing names the actual waiting party and does not present the owner 
   const consumerHtml = renderToStaticMarkup(createElement(TaskTiming, { timing: {
     ...timing, current: { ...timing.current, waitingFor: { kind: "consumer", id: "qa-actor" } },
   } as never }));
-  assert.match(consumerHtml, /等待 指定验收者 · qa-actor/);
+  assert.match(consumerHtml, /等待 指定验收者 · 项目成员（未登记名字）/);
   for (const [kind, words] of [["session", "智能体"], ["leader", "Leader"], ["publisher", "发布维护者"], ["user", "指定的人"]] as const) {
     const html = renderToStaticMarkup(createElement(TaskTiming, { timing: { ...timing, current: { ...timing.current, waitingFor: { kind, id: null } } } as never }));
     assert.match(html, new RegExp(`等待 ${words}`), kind);
@@ -124,7 +124,7 @@ test("Task detail exposes current plan, responsibility, consumer, source and nex
   assert.match(html, /P2 · 计划开始/);
   assert.match(html, /责任<\/p><div[^>]*>职责 · 验收与流程负责人/);
   assert.doesNotMatch(html, new RegExp(`负责 Role ${owner}`));
-  assert.match(html, /acceptance-agent/);
+  assert.match(html, /项目成员（未登记名字）/);
   assert.match(html, /来自需求会话的固定依据/);
   assert.match(html, /仍在等待真实验收/);
 });

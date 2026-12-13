@@ -30,7 +30,7 @@ const review = (n: number, title: string) => ({ projectId, id: id(100 + n), vers
   status: "published", createdAt: stamp, updatedAt: stamp,
   organizationReview: { observedFrom: "2026-11-01T00:00:00.000Z", observedTo: "2026-11-08T00:00:00.000Z", timeZone: "Asia/Shanghai" } });
 
-test("团队 switches views in the inner rail, lists roles there and opens organization reviews",
+test("团队 opens its duty directory and organization reviews from project navigation",
   { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {
     const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
     const server = createServer(async (req, res) => {
@@ -96,7 +96,8 @@ test("团队 switches views in the inner rail, lists roles there and opens organ
 
     // The section's name may carry its hint (N 个待回看) after it.
     await views.getByRole("link", { name: /^职责/ }).first().click();
-    await page.getByRole("heading", { name: "职责", exact: true }).waitFor();
+    await page.waitForURL(url => url.pathname.endsWith("/roles"));
+    await directory.getByRole("link", { name: /测试验收/ }).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), true, "no horizontal overflow at 390px");
     if (shots) await page.screenshot({ path: `${shots}/team-roles-390.png` });

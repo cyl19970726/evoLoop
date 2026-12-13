@@ -9,7 +9,7 @@ const me = "zuhriddin";
 
 test("the five sources each get their own label", () => {
   assert.equal(dispatchLabel(base, me), "Leader 派发");
-  assert.equal(dispatchLabel({ ...base, actorId: "requirements-claude-agent", viaController: false }, me), "requirements-claude-agent 代派");
+  assert.equal(dispatchLabel({ ...base, actorId: "requirements-claude-agent", viaController: false }, me), "项目成员（未登记名字） 代派");
   assert.equal(dispatchLabel({ ...base, source: "schedule", actorId: "scheduler-actor", viaController: false, scheduleId: "s1", scheduleTitle: "每日评估" }, me), "日程触发 · 每日评估");
   assert.equal(dispatchLabel({ ...base, source: "rework", reworkObservationId: "o1", reworkDeliveryId: "d1" }, me), "验收退回后返工");
   assert.equal(dispatchLabel({ ...base, actorId: me, viaController: false }, me), "你派发");

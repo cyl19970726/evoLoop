@@ -30,7 +30,7 @@
 | `task_document_link` / `documentIds` | 复制关系；校验/阻断 | 以新 link ID 关联同项目仍可读的原过程文档；链接只是导航，不代表固定采用。源 Task 主文档只可作明确来源引用，不能充当新 Task 主文档。 |
 | 额外 `basis` 的 DocumentRevision | 校验/阻断后新建固定集合 | 依据选择必须指向新 Task 已链接、仍 published 且原件/hash 可核的修订；新 Task 开工时由有权者显式选择并封存。旧 `basisSetId`/`basis_member` 不原样复制。 |
 | `retentions`、basis 决策及 `impact_review` | 省略；必要时重审 | 旧保留理由和待复核影响属于旧 Task。若仍要采用被新修订取代的旧来源，应对新 Task 重新作显式保留决定并核当前采纳版，不能借 A 的签名。 |
-| `task_external_ref_head/snapshot/decision`、Git/Wiki/Run 引用 | 校验/阻断 | 保留来源身份、修订/hash 的候选意图，但为新 Task 重新作有权决定及快照；旧 Task 的 decision ID、slot head 和观察有效性不复制。Run 类引用尤其不能变成 B 的已执行 Run。 |
+| `task_external_ref_head/snapshot/decision`、Git/Run 引用 | 校验/阻断 | 保留来源身份、修订/hash 的候选意图，但为新 Task 重新作有权决定及快照；旧 Task 的 decision ID、slot head 和观察有效性不复制。Run 类引用尤其不能变成 B 的已执行 Run。 |
 | `task_work_plan.plannedStartAt` | 重建 | 写 B 本次应发生点；与系列规则、实际承接/开工时间分别显示。既有 plan version/actor/updatedAt 不继承。 |
 | `task_work_plan.dueAt`、`priority` | 校验/阻断 / 复制 | `priority` 可复制为本次排序提示；旧绝对 `dueAt` 不复制。若需求有相对截止偏移，须明确规则后算出本次截止并核不早于开始；没有规则时保持空。 |
 | `task_dependency`、`dependency_head` | 校验/阻断 | 不盲继承 A 的绝对前置 Task ID。明确声明为系列前一份或仍有效的固定前置才为 B 建新边；核同项目、存在、无自依赖/环，派发时仍须前置当前修订已关闭或 accepted release。系列串行守卫不靠旧依赖边偷换。 |

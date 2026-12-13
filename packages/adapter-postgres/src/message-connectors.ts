@@ -480,12 +480,13 @@ export class PgConnectorMessageLinks {
     return result.rows[0] ? linkOf(result.rows[0]) : null;
   }
 
-  async getBySource(projectId: string, source: ConnectorSource): Promise<ConnectorMessageLink | null> {
+  async getBySource(projectId: string, source: ConnectorSource, expectedContent?:string): Promise<ConnectorMessageLink | null> {
     connectorSourceKey(source);
     const s = source.source;
     const result = await this.db.query(`${linkQuery} WHERE l.project_id=$1 AND l.provider=$2 AND l.connection_id=$3
-      AND l.conversation_id=$4 AND l.delivery_id=$5 AND l.event_cursor=$6`,
-      [projectId,s.provider,s.connectionId,s.conversationId,source.deliveryId,source.eventCursor]);
+      AND l.conversation_id=$4 AND l.delivery_id=$5 AND l.event_cursor=$6
+      AND ($7::text IS NULL OR m.content=$7)`,
+      [projectId,s.provider,s.connectionId,s.conversationId,source.deliveryId,source.eventCursor,expectedContent??null]);
     return result.rows[0] ? linkOf(result.rows[0]) : null;
   }
 }

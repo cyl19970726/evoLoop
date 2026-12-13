@@ -83,10 +83,9 @@ test("Report + active filtering happens before pagination", {
   await page.getByRole("button", { name: "进入", exact: true }).click();
   await page.getByRole("button", { name: "按时间查看" }).click();
   const main = page.locator("main");
-  const rail = page.locator("aside[aria-label=项目导航]");
   await main.getByRole("link", { name: "规范 001" }).waitFor();
 
-  await rail.getByLabel("文档类型筛选").selectOption("other_report");
+  await main.getByLabel("文档类型筛选").selectOption("other_report");
   await main.getByRole("link", { name: "报告 050" }).waitFor();
   let text = await main.innerText();
   assert.match(text, /已载入 50 项 · 匹配 50 项 · 后续页面未读/);
@@ -100,7 +99,7 @@ test("Report + active filtering happens before pagination", {
   assert.match(text, /已载入 60 项 · 匹配 60 项 · 已读完/);
   assert.doesNotMatch(text, /已归档报告|规范 \d/);
 
-  await rail.getByLabel("文档状态筛选").selectOption("archived");
+  await main.getByLabel("文档状态筛选").selectOption("archived");
   await main.getByRole("link", { name: "已归档报告 001" }).waitFor();
   text = await main.innerText();
   assert.match(text, /已载入 20 项 · 匹配 20 项 · 已读完/);

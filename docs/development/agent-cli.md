@@ -1,6 +1,6 @@
 # Agent CLI：按固定依据工作与恢复
 
-默认路径是：人先在工作台看进展、变化和依据，在现有 Agent 会话中沟通目标、授权范围或需要自己的取舍；Agent 通过项目内的 `evoloop-workflow` 业务技能和 CLI 读取固定证据、执行大多数常规修改；人再从同一项目查询看结果，必要时亲用并反馈。工作台主要给人观察、阅读、追溯和反馈，直接人工操作可按需保留，不要求人替 Agent 点击或批准每个常规步骤。CLI 使用与工作台相同的 coordinator API、权限及领域规则；沟通中的意图不能让技能自行增权。CLI 不接管现有 Codex Desktop 聊天，也不创建新的永久职责。开始前需有已授权的项目身份、可访问的服务和 Node.js 24；本机服务准备见[本机运行](local-run.md)。业务对象、固定修订及消费者反馈的含义见[项目数据](../architecture/project-data.md)和[日常闭环](../product/daily-loop.md)。
+默认路径是：人先在工作台看进展、变化和依据，在现有 Agent 会话中沟通目标、授权范围或需要自己的取舍；Agent 通过项目内的 `evoloop-workflow` 业务技能和 CLI 读取固定证据、执行大多数常规修改；人再从同一项目查询看结果，必要时亲用并反馈。工作台主要给人观察、阅读、追溯和反馈，直接人工操作可按需保留，不要求人替 Agent 点击或批准每个常规步骤。CLI 使用与工作台相同的 coordinator API、权限及领域规则；沟通中的意图不能让技能自行增权。CLI 不接管现有 Codex Desktop 聊天，也不创建新的永久职责。开始前需有已授权的项目身份、可访问的服务和 Node.js 24；本机服务准备见[本机运行](local-run.md)。业务对象、固定修订及消费者反馈的含义见[项目数据](../architecture/project-data.md)和[日常闭环](../product/core-scenarios.md)。
 
 ## 先发现能力，再读任务
 
@@ -54,7 +54,7 @@ Role 的运行时与 skill 用 `role runtime show ROLE_UUID --project UUID` 实�
 
 准备状态须同时核实际 Session 的 full/never 配置、执行配置激活、恢复门及业务 CLI actor 与队列 Role actor 一致；仅有新 grant 不代表旧 Session 已可接任务。状态响应列出缺项和原恢复状态，不会静默修订旧执行配置。固定版 skill 的响应也列出它直接引用的 `references/*.md` 和仓库 `docs/**/*.md` 的同提交 hash 与按需读取命令；读取其中一份时再返回它的直接子引用。需要这些方法时沿返回的命令逐层读取，避免从 Session 的旧工作区取得另一版本。路径必须从该 skill 出发逐层链接，深度和单层数量有界，循环引用不继续展开。项目业务 skill 的 `references/writing.md`、`ordinary-handoff.md`、`results.md` 分别供 Lead 写任务、普通 Session 接手和成果写作；这些方法入口不替代本节的身份、固定版本和恢复合同。
 
-从仓库运行 `npm run --silent cli -- help` 查看**当前构建实际支持**的语法；`command types`、`command schema TYPE` 列出通用命令及其校验结构；`request types`、`request schema NAME` 列出专用请求、嵌套必填字段和枚举。不要按文档中的例子猜一个服务器不存在的命令。`--help`、`id`、schema/type 查询无需凭据；业务读取与写入需要 `EVOLOOP_API_URL`、`EVOLOOP_TOKEN`，可用 `EVOLOOP_PROJECT` 指定默认项目。**经 Hub 使用项目（H1 PR3，本 PR 合入后才算已合入）：** 把 `EVOLOOP_API_URL` 指向 Hub，`EVOLOOP_TOKEN` 换成该账号的个人令牌或服务身份令牌，其余用法不变——CLI 读 `/api/session`（Hub 自己回答，带可到达的 `projectIds`）绑定意图，其余请求由 Hub 按项目转发到项目所在的机器；结果与直连一致，权限由 Hub 的成员权限（三类、Session 列表）与机器上的 coordinator 共同决定，操作记录的 `actor` 是该账号或服务身份。Hub 不转发流式事件接口。机器自己的 Agent 团队仍用本机令牌走 `127.0.0.1`，不经 Hub。`evoloop machine join|status|leave` 是这台机器与 Hub 之间的命令，不需要 coordinator 令牌，见[本机运行](local-run.md#hub-骨架与机器加入h1-pr2pr3)。令牌通过私有环境变量提供，不写入命令行参数、JSON 请求文件或公开日志；承载配置的本机文件应在仓库外或明确被 Git 忽略。
+从仓库运行 `npm run --silent cli -- help` 查看**当前构建实际支持**的语法；`command types`、`command schema TYPE` 列出通用命令及其校验结构；`request types`、`request schema NAME` 列出专用请求、嵌套必填字段和枚举。不要按文档中的例子猜一个服务器不存在的命令。`--help`、`id`、schema/type 查询无需凭据；业务读取与写入需要 `EVOLOOP_API_URL`、`EVOLOOP_TOKEN`，可用 `EVOLOOP_PROJECT` 指定默认项目。**经 Hub 使用项目（H1 PR3，本 PR 合入后才算已合入）：** 把 `EVOLOOP_API_URL` 指向 Hub，`EVOLOOP_TOKEN` 换成该账号的个人令牌或服务身份令牌，其余用法不变——CLI 读 `/api/session`（Hub 自己回答，带可到达的 `projectIds`）绑定意图，其余请求由 Hub 按项目转发到项目所在的机器；结果与直连一致，权限由 Hub 的成员权限（三类、Session 列表）与机器上的 coordinator 共同决定，操作记录的 `actor` 是该账号或服务身份。Hub 不转发流式事件接口。机器自己的 Agent 团队仍用本机令牌走 `127.0.0.1`，不经 Hub。`evoloop machine join|status|leave` 是这台机器与 Hub 之间的命令，不需要 coordinator 令牌，见[本机运行](local-run.md#hub-与机器加入)。令牌通过私有环境变量提供，不写入命令行参数、JSON 请求文件或公开日志；承载配置的本机文件应在仓库外或明确被 Git 忽略。
 
 ```sh
 npm run --silent cli -- help
@@ -68,7 +68,7 @@ npm run --silent cli -- command schema task.create
 
 `list documents` 按当前修订时间倒序返回（每行带 `updatedAt`），翻页用返回的不透明 `nextCursor`（不是文档编号，原样传回 `--cursor`）。`--kind` 取 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`（简报），或两个关系筛选：`delivery_report`（被某项任务的交付当作产物）、`other_report`（类型为 report 且不是交付产物）；`--status` 取 `draft`、`published`、`archived`、`active`（未归档）；`--search` 是标题包含的文字，覆盖全部文档。用新类型保存：`document.create` 的 `kind` 填 `brief`；不存在的类型在本地和服务端都被拒绝。
 
-`task UUID --history` 展示已保存的真实修订及当时状态；`document UUID --revision UUID`、`original DOCUMENT_UUID --revision UUID [--out NEW_DIRECTORY]` 指向固定原件。`context` 应带回 Task 的封存依据及可读来源，并明确 `complete` 或逐项 `partial`；总读取预算为 16 MiB，超限时列出未读固定 ID，可按其修订逐项调用 `original`。来源失败时不可把最近版本猜作任务依据。HTML 与资源包导出只进入调用者指定的私有**新目录**，其父目录须已存在；可放在仓库外，或明确被 Git 忽略的本机目录，不公开原件。对于知识页、候选、运行、负责人讨论、日程等，按 `list`/`read` 的实际帮助读取；固定来源、未采纳候选和已发布认识不得混同。普通 `get /api/...` 保留为同源只读兼容入口。
+`task UUID --history` 展示已保存的真实修订及当时状态；`document UUID --revision UUID`、`original DOCUMENT_UUID --revision UUID [--out NEW_DIRECTORY]` 指向固定原件。`context` 应带回 Task 的封存依据及可读来源，并明确 `complete` 或逐项 `partial`；总读取预算为 16 MiB，超限时列出未读固定 ID，可按其修订逐项调用 `original`。来源失败时不可把最近版本猜作任务依据。HTML 与资源包导出只进入调用者指定的私有**新目录**，其父目录须已存在；可放在仓库外，或明确被 Git 忽略的本机目录，不公开原件。对于运行、负责人讨论、日程等，按 `list`/`read` 的实际帮助读取。普通 `get /api/...` 保留为同源只读兼容入口。
 
 新队列 Run 使用 `evoloop-run-v2` 固定 input：只记录 Task/Basis 修订、当前 Task 通道、续接回答的 Document 修订及旧 Run 的 ID/hash。实际原生首包是 `evoloop-markdown-v2` Markdown，含标题、Lead 正文开头的短目的、唯一带 hash 的 `handoff RUN_UUID --project UUID --hash SHA256` 命令、本轮变化与 Task 通道。先用同一配置的 CLI 核 `session` 身份，再执行该命令；它核完整 Run input hash、收件 actor、固定 Task/Basis，返回有界正文开头、完整验收、范围/边界摘录和材料目录。较长 Task 正文仍以目录中的固定主 Document 按 UTF-8 页读取，回答正文、HTML、图片按固定修订和 hash 单独取用。首读若标 `contentComplete:false`、`introductionTruncated:true` 或 `boundarySectionsTruncated:true`，按 `fullContentCommand` 读取尚未覆盖的原文，不能把摘录或目录冒称已读完整 Task。目录里示意性的 `evoloop` 前缀须替换成首包中绑定的 CLI 命令。`run-input` 仍可精确读取 v2 原始结构用于恢复与核账，不必作为新 Run 的第二次强制全文读取。
 
@@ -82,6 +82,71 @@ npm run --silent cli -- command schema task.create
 
 创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。
 
+## 用 YAML 定义职责并点名派单
+
+把分工放进版本控制时，先区分两份文件。Role 写清谁长期负责什么，Team 把已获批的职责落实到具体账号、会话和有方向的通信规则。两个群可以共享一个职责，各用自己的签署账号与 Session。
+
+[![职责文件先经过离线校验和试行决定，再把已核实的成员编入团队，最后按固定版本派单](../assets/team-manifests.png)](../assets/team-manifests.html)
+
+[打开交互图](../assets/team-manifests.html) · [Archify 图源](../assets/team-manifests.workflow.json)
+
+### 先预览，再提交
+
+在仓库根目录构建后可以直接试前两条，无需登录。示例里的标识、证据和日期都是演练数据。真实文件放在私有位置，换成自己的项目、首个未结束的 Task、已核实的证据及试行期内的未来回看日。
+
+```sh
+node apps/cli/dist/main.js role plan examples/agency/role.yml
+node apps/cli/dist/main.js team plan examples/agency/team.yml
+```
+
+两条都返回 `intent` 和原文件字节的 `hash`。只接受一个不超过 256 KiB 的普通 YAML 文档，拒绝重名键、锚点、别名、标签、未知字段和重复的成员身份。预览只做本地校验，不查询当前角色、日期、版本或权限。文件内容会进入预览和写入回执，不能放口令或群聊原文。
+
+1. 用 `role plan "$ROLE_FILE"` 阅读实际意图。新职责填 `expectedVersion: 0`，对应 `role.propose`。改版填当前正整数版本和 `reason`，对应 `role.revise`，仍须重新决定。完整字段见 `command schema role.propose`。
+2. 核对项目和摘要后用下列第一条提交。有决定权的人另用 `role.decide` 决定试行。已有可用职责只需复用。准备受管会话见[准备或复用受管 Session](#准备或复用受管-session)。
+3. 用 `team show` 读现行版本，无记录时从 0 开始。编写完整成员表和有向规则，核对每个会话的实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换整份规则，遗漏的方向会被拒绝。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
+
+```sh
+evoloop role apply "$ROLE_FILE" --project "$PROJECT" --hash "$ROLE_HASH"
+evoloop team apply "$TEAM_FILE" --project "$PROJECT" --hash "$TEAM_HASH"
+evoloop team show --project "$PROJECT"
+```
+
+### 交给某个人或某个会话
+
+以下命令使用已配置的 `EVOLOOP_PROJECT`。调度人先从 `team show` 取当前版本和确切名称，从 `task "$TASK"` 取 Task 版本。交给另一职责时，先为对方登记范围清晰的 Task，在正文中写回原案引用、允许使用的材料、交付证据和验收人。原案仍由原负责人跟进。
+
+```sh
+evoloop work assign "$TASK" --to "$NAME" --task-version "$TASK_VERSION" --team-version "$TEAM_VERSION" --reason "按授权范围复核，回填结果和依据"
+evoloop work task "$TASK" --brief
+```
+
+- 有 Session 的成员进入该会话队伍。用 `work assignment "$TASK"` 和 `work board --brief` 核对排队、确认与运行。签署身份变化会挂起，先核对身份再安排。
+- 没有 Session 的成员可在工作台“我的承接”打开任务，或用本人身份读待办，先看原 Task，再按下列路径回应。版本取最新交接的 `version`，每次动作后重读。无法执行时用 `return` 并写清缺项。调度人撤回用 `release`，需要 Task 决定权。
+
+```sh
+evoloop work inbox
+evoloop task "$TASK"
+evoloop work handoff accept "$TASK" --version "$HANDOFF_VERSION" --reason "已核对范围和期限"
+evoloop work handoffs "$TASK"
+evoloop work handoff submit "$TASK" --version "$ACCEPTED_VERSION" --reason "$EVIDENCE"
+```
+
+`work inbox` 只列当前身份未处理完的交接。历史按新到旧返回，两个列表都可用 `--limit` 和 `--cursor` 继续读。提交证据不会自动签署 Delivery 或关闭 Task。失败后按[未知结果与本地回执](#未知结果与本地回执)回查。写操作可给 `--operation UUID`，未知时保留原 ID，不能换 ID 重发。
+
+### 示例场景中谁来跟到底
+
+[![群助手先办当前请求并保留回告责任，调度人分出双端体验任务，常见障碍每日归并交开发，复测失败继续返工](../assets/agency-service.png)](../assets/agency-service.html)
+
+[打开交互图](../assets/agency-service.html) · [Archify 图源](../assets/agency-service.workflow.json)
+
+仓库 `examples/agency/README.md` 给出了从群内协助到开发复测的操作方案。图中群接入、平台读写、每日运行和对外发送需要项目另行接线与授权。导入职责和团队文件只改变职责候选及通信、交接规则。
+
+## 登记成员显示名
+
+接入项目时，先登记人或智能体的身份，再由有项目管理权限的成员用 `get /api/projects/PROJECT/members` 读回成员和 `nameVersion`。用 `command schema project.member.name.set` 核对输入，通过 `command run JSON_FILE` 提交 `memberId`、`displayName`、读到的版本（首次为 0）、`reason`、`projectId` 和新的 `operationId`。改名走同一个命令，传 `null` 可清除名字。每次成功写入都会留下操作者、时间、原因和修订版本。
+
+刷新工作台即可读到新名字。未登记的成员显示其职责名和“（未登记名字）”，没有绑定职责时用身份类别。原项目在迁移时一次性登记旧工作台已有的名字。其他项目可独立为同一身份编号取名。
+
 ## 提交与核对
 
 拿到当前版本、真实依据和权限后，用 schema 制作 JSON 文件。通用命令经 `command run JSON_FILE`（旧式 `command JSON_FILE` 兼容）提交；同一 `operationId`、行为者及同一内容可重读原回执，不同内容复用 ID 会被拒绝。修改已有对象时使用刚读到的 `expectedVersion`，遇版本冲突重读并重新判断，不能把旧意图直接改个版本重发。专用操作先看 `request types` 和 `request schema NAME`，再用 `request NAME --project UUID --file JSON_FILE [--id TARGET_UUID] [--receipt LOCAL_UUID]`；目标 ID 和是否另需本地回执 ID 由该类型帮助说明。它只分派已实现的具名 API，不是任意 POST 通道。
@@ -89,12 +154,11 @@ npm run --silent cli -- command schema task.create
 ```sh
 npm run --silent cli -- command types
 npm run --silent cli -- command schema task.create
-npm run --silent cli -- request schema knowledge.propose
 npm run --silent cli -- command run "$PRIVATE_REQUEST_FILE"
 npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 ```
 
-工作起点可以是目标、Task、过程文档或现有材料，不要求先创建 Wiki、Role 或讨论。用 `task.create` 提供清楚的 title/content/acceptance/owner，系统一次保存 Task 与主正文；`context` 即使在 todo 时也读取固定主正文。
+工作起点可以是目标、Task、过程文档或现有材料，不要求先创建 Role 或讨论。用 `task.create` 提供清楚的 title/content/acceptance/owner，系统一次保存 Task 与主正文；`context` 即使在 todo 时也读取固定主正文。
 
 **建任务必须选阶段。** `task.create` 要写 `stageId`，或不写 `stageId` 只写 `noStageReason`（不属于任何阶段的理由）；两样都缺或都写会被拒，信息同时写明两种选法。带阶段的 Task 仍要 `consumer`、`evidence`、`stopCondition`（缺则 `INCOMPLETE_PROPOSAL`）。日程与系列自动建的 Task 不被拒，记为“不属于阶段（日程例行）”。已有 Task 改归属用 `task.stage.set`（`taskId`、`stageId` 或 `null` 加 `noStageReason`、`reason`）：要 Task 写权限，不带 Task 版本，不增 Task 修订，待办、进行中、已交付可改，已关闭拒绝；`command schema task.stage.set` 可看字段。
 
@@ -128,13 +192,11 @@ npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 
 若经明确的范围与成本决定仍需增加额度，由原登记控制者先读 Loop 和 `command schema loop.extendBudget`，以当前 `expectedLoopVersion`、`expectedMaxRuns`、只比原值多 1 的 `maxRuns`、批准依据 `evidenceRef` 和理由提交。该命令要求项目 `management` 权限和决定权、Loop paused 且无未结派发或在途/未知 Run；旧上限或版本不符、跨控制者、一次加多次、减额、active/stopped 都拒绝。成功追加预算变更事件并更新 Loop 版本，原 `dispatchCount`、策略、全部失败与其他 Loop 不变，也不会激活 Loop。原 operationId 同正文回读，不自动反复增额；worker 不能自行申请或通过新 Loop 重置计数。
 
-专用上传、知识和引用仍用 request schema；命令只证明服务回执，不证明长期效果。当前能力见[阶段路线的当前基线](../roadmap.md#当前基线)；Task 与 Document 模型简化当时的实测见[路线图历史 C5](../references/roadmap-history.md#c5-taskdocument-模型简化)。
+专用上传和引用仍用 request schema；命令只证明服务回执，不证明长期效果。当前能力见[阶段路线的当前基线](../roadmap.md#当前基线)；Task 与 Document 模型简化当时的实测见[路线图历史 C5](../references/roadmap-history.md#c5-taskdocument-模型简化)。
 
-负责人讨论的决定使用 `discussion.decision.record`，由核心同事务追加讨论事件和所属 Document 正文；通用 `document.revise` 不会同步讨论指针。若另行编辑后返回 `DOCUMENT_CHANGED`，先核对原操作的确定拒绝，再完整回读讨论登记版与文档当前版、哈希及最新决定。经实际判断后，以新意图/新操作 ID、当前 Discussion `expectedVersion`、真实当前 `documentRevisionId` 及最新决定的 supersede 引用提交，并显式增加 `documentRecovery: { expectedDocumentVersion, reason }`。核心仅在确有失配、版本匹配且原件可核时，从当前正文追加恢复依据和本次决定；旧修订、拒绝记录及冻结输入不变。不失配时不提供恢复字段，不能直接改数据库指针。操作未知仍先按原 ID 对账，讨论及文档权威见[项目数据](../architecture/project-data.md#3-关系与认知读取)；实际操作也应读取项目内业务技能的讨论指引。
+负责人讨论的决定使用 `discussion.decision.record`，由核心同事务追加讨论事件和所属 Document 正文；通用 `document.revise` 不会同步讨论指针。若另行编辑后返回 `DOCUMENT_CHANGED`，先核对原操作的确定拒绝，再完整回读讨论登记版与文档当前版、哈希及最新决定。经实际判断后，以新意图/新操作 ID、当前 Discussion `expectedVersion`、真实当前 `documentRevisionId` 及最新决定的 supersede 引用提交，并显式增加 `documentRecovery: { expectedDocumentVersion, reason }`。核心仅在确有失配、版本匹配且原件可核时，从当前正文追加恢复依据和本次决定；旧修订、拒绝记录及冻结输入不变。不失配时不提供恢复字段，不能直接改数据库指针。操作未知仍先按原 ID 对账，讨论及文档权威见[项目数据](../architecture/project-data.md#7-负责人讨论)；实际操作也应读取项目内业务技能的讨论指引。
 
-评价入口的首片针对**一个固定 Task、两组条件**。先读取 `evaluation-source TASK_UUID --project UUID`，取得进行中 Task 当前来源修订及服务端推导的签名；再查看 `command schema evaluation.create`，以固定协议/共同材料、同一指令与判据建立直接组和额外 Wiki 组。直接组要求 Task 本身没有必需 Wiki；两组声明相同模型和运行环境。修订定义用 `evaluation.revise` 追加新版本，既有尝试不搬到新版。`list evaluations --project UUID [--task UUID | --knowledge UUID]` 与 `evaluation EVALUATION_UUID --project UUID [--revision UUID]` 读取定义、全部真实尝试、判定、更正与结论。普通 `runtime.run.reserve` 不要求评价；只有声明为评价尝试的 Run 才须固定 `evaluation` 绑定，每次尝试使用新的受管 Session。成功预留才有真实 Attempt，派发前还须完成受控输入包绑定。用 `evaluation-packet EVALUATION_UUID --project UUID --revision UUID --attempt UUID` 回读实际包及固定来源，不能把定义中的材料清单当作已送达证明。
-
-本节已记录的历史评价尝试在 Run 确认终态后，以 `delivery.record` 和 `runId` 显式登记产物；新普通受管 Run 应由执行者在本轮按[本人提交](#普通-run-本人提交与终态封存)签意图，再核终态封存的 Delivery。两条路径均须先核任务业务输入仍与执行时一致；交付登记修订不等于 Run 的执行修订。每个尝试用 `evaluation.assessment.record` 记录显式关联该 Run 的 Delivery/Observation、失败、采用、真人效果、证据与成本；旧无 Run 归因的交付不能推测为评价成果。没有成本回执填 `null`，不填零。更正指定 `supersedesId`；`evaluation.conclusion.record` 必须选取所有首次及重试尝试的当前判定，并明确比较限制和下一步选择。首片只允许 `with_limits` 或 `unknown`，不能把两组记录与局部成本标成完全可比。`nextActionRef` 可固定引用已有 Task 的 `{kind:"task",taskId,taskRevisionId}`，服务端校验同项目及修订归属，不自动创建或开始它。命令结构以 `command schema TYPE` 为准，读回包、Run、交付及观察后再下结论。评价不会自动关闭原 Task 或发布 Wiki。本轮已由授权的负责人 Agent 完成两组真实运行、完整输入包与产物回读，并登记有限评价；具体范围与阶段决定见[完整旅程接续试用](../references/roadmap-history.md#完整旅程接续试用)。Wiki 采用正确不代表增量收益，Agent 使用不代表真人效果。
+外置 Wiki 相关内容 2026-12-09 暂时移出文档（DEC-065）。
 
 ## 仓库工程任务与动作交接
 
@@ -150,7 +212,7 @@ npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 
 ### 回链：过程文档纳入了哪一页
 
-过程 Document 的结论合入仓库正文后，在来源修订上记下它进了哪一页、哪个提交。规则见[项目数据 §6](../architecture/project-data.md#6-工作文档怎样沉淀为仓库正式文档)；文档维护中的吸收检查见[文档维护](documentation.md#吸收检查)。
+过程 Document 的结论合入仓库正文后，在来源修订上记下它进了哪一页、哪个提交。规则见[项目数据 §5](../architecture/project-data.md#5-工作文档怎样沉淀为仓库正式文档)；文档维护中的吸收检查见[文档维护](documentation.md#吸收检查)。
 
 1. **登记目标正文。** 用 `request reference.git-register --project PROJECT_UUID --file BODY.json`，正文含 `operationId`、`referenceId`、`repositoryId`、`path`、完整的 `commit` 和正文的 SHA-256 `contentHash`。仓库与路径须在私有配置 `repositories` 登记的只读范围内，这份登记只在服务启动时读，新增后要重启。服务从登记的根目录读出该提交的正文并核哈希，读不到就拒绝；根目录里的克隆不会自己更新，登记较新的提交前先在其中 `git fetch`。需要项目 `write`。
 2. **记录决定。** 用 `request reference.formal-decide --project PROJECT_UUID --file BODY.json`，正文含 `operationId`、`decisionId`、`gitReferenceId`、来源的 `documentId` 与 `documentRevisionId`、`decision` 和 `reason`。`gitReferenceId` 填第一步的 `referenceId`。回链用 `decision: "incorporated"`，表示该修订的结论已纳入这份正文；服务要求 `documentRevisionId` 是该 Document 当前采纳的修订，否则拒绝。另两个取值 `adopted`、`rejected` 记录审阅者对这份正文的其他判断，服务只核来源与正文都存在，不判断判断本身。需要项目 `review`。
@@ -308,9 +370,9 @@ CLI 写入前保存私有本机意图回执；`receipts list`、`receipts show I
 
 `read run RUN_UUID --trace` 的 `--cursor` 是 Item 分页游标，`--turn-cursor` 是独立的 Turn 元数据游标；返回的 `nextCursor` 与 `turnMetadata.nextTurnCursor` 分别续读。已绑定 Turn 的 Item 可在元数据仍为 `partial` 时读取，`turn: null` 不代表 Run 的原生终态。`request runtime.reconcile` 正文可加 `turnCursor`，未读到旧 Turn 且目录仍有后页时返回 `status: partial`、`changed: false`、`nextTurnCursor` 和原 Run／版本身份；这是确认无写入的回执，CLI 退出码为 4。以原版本和新游标准备下一次显式核对；原请求回包丢失时先核其本机回执，不推断它已写入，也不重启 Turn。
 
-若回包丢失或状态未知，保留原操作 ID、请求正文和读入基线。先按同一 ID 查询 `operation ID --project PROJECT`；若操作涉及外部知识发布、来源或 Runtime，按对应具名恢复/复核接口核对外部原件及本地记录，不能把普通操作查询当成外部发布证明。404 仅表示该次未查到，不能证明未执行；不能换 ID 盲重派。外部动作的状态仍不明时停止该动作并报告未知和需要的人工核对。
+若回包丢失或状态未知，保留原操作 ID、请求正文和读入基线。先按同一 ID 查询 `operation ID --project PROJECT`；若操作涉及来源或 Runtime，按对应具名恢复/复核接口核对外部原件及本地记录，不能把普通操作查询当成外部发布证明。404 仅表示该次未查到，不能证明未执行；不能换 ID 盲重派。外部动作的状态仍不明时停止该动作并报告未知和需要的人工核对。
 
-纯事务核心命令有显式恢复入口：`receipts retry RECEIPT_UUID`。它只接收保留的 `/api/commands` 意图，并要求回执记录的原 actor 与当前服务端核实的 actor 一致；缺少 actor 的旧回执只允许核对。先按原 ID 读回；找到结果就返回，不再次提交。若核心明确返回 OPERATION_NOT_FOUND，可按原 actor、项目、操作 ID、正文和 expectedVersion 原样回放一次，依赖服务端项目锁、命令摘要和同事务日志去重；404 仍不证明前次未执行。它不能改变正文、换 ID、自动提高版本或重放上传/知识发布等外部操作，也不删除本机回执。已拒绝的原操作先重读拒绝原因和对象，不强套通过。恢复中的网络错误、权限变化或摘要不符继续保留 pending，不据此宣布原操作失败。
+纯事务核心命令有显式恢复入口：`receipts retry RECEIPT_UUID`。它只接收保留的 `/api/commands` 意图，并要求回执记录的原 actor 与当前服务端核实的 actor 一致；缺少 actor 的旧回执只允许核对。先按原 ID 读回；找到结果就返回，不再次提交。若核心明确返回 OPERATION_NOT_FOUND，可按原 actor、项目、操作 ID、正文和 expectedVersion 原样回放一次，依赖服务端项目锁、命令摘要和同事务日志去重；404 仍不证明前次未执行。它不能改变正文、换 ID、自动提高版本或重放上传等外部操作，也不删除本机回执。已拒绝的原操作先重读拒绝原因和对象，不强套通过。恢复中的网络错误、权限变化或摘要不符继续保留 pending，不据此宣布原操作失败。
 
 ```sh
 npm run --silent cli -- receipts reconcile "$RECEIPT_ID"
@@ -326,10 +388,10 @@ npm run --silent cli -- receipts retry "$RECEIPT_ID"
 3. **接受试行并交接。** 按 `command schema role.propose` 引用未完成的首 Task 提案；有项目管理决定权的身份按 `command schema role.decide` 作 `accept-trial` 决定。回读 Role 修订；修订既有 Role 用 `command schema role.revise`（有项目管理写权限，`expectedVersion` 取自刚读回的版本；追加的修订是 candidate，须再由 `role.decide` 决定，决定前该 Role 不能被指为新建 Task 的 owner）；若首任 owner 不同，在 todo 状态按正式 Task 更新与交接规则转给新 Role，并回读新版本。交接记录不代替 Task owner 变更。
 4. **固定任务依据和授权。** 负责人读取 Task 正文与关联原件，按 `task.start` 封存本轮依据并进入 in_progress。另落实项目、Role、actor、scope 的当前精确 runtime grant，核目录、模型和业务对象访问范围；新 Session 的 OS 执行配置固定为 `danger-full-access`、`approvalPolicy: never`、正常网络。Role 文本和其他 Role 的 grant 不授业务对象访问权。
 5. **建立并绑定承载。** 按 `command schema runtime.session.reserve` 预留 Session；schema 的新 Session 默认是 full/never，正常调用无需覆写该策略。runner 创建 owned Thread 后，只有收到 full/never 的原生权限确认并回读身份和实际目录，才将执行态标为 `active`；无确认或回执不完整保留 unknown。再按 `command schema role.bindSession` 绑定同项目、同 Role 的项目 `sessionId`；不能填 Desktop chat ID 或原生 session ID。
-6. **派发并核启动。** 预留前顺序为 `task.start` → `task.assignment.set`（接收者写该 Session 实际签署交付的业务 CLI 身份，不是 `target-owner` 这类预约者身份）→ 接手确认；`task.start` 会使既有分派过期，须在其后重新分派。要求独立验收的 Task 缺分派、分派过期或接收者未固定时，`runtime.run.reserve` 当场拒绝并指出缺项，不新建 Run。这条检查的前置与边界：①新建的业务 Task 默认由独立智能体验收（`task.create` 不写 `acceptanceTarget`，或写 `human` 以外的对象），所以都受这条规则；只有没有记录验收方式的旧数据不受；做验收样本时先设验收方式，再分派，再接手。②先过授权再过接收者检查：没有该职责与范围的运行授权（或不是复核身份）的调用者先得到 `FORBIDDEN`（403），到不了这条检查，所以 403 不能证明接收者规则被走过。③检查在 HTTP 命令入口（`/api/commands`）；队列和 Session 队伍的自动派发走内部命令，不经这条检查（队伍先分派并等接手确认，见 [Session 运行时](../architecture/session-runtime.md)）。④动态（brokered）Session 的业务 CLI 身份到 Run 启动时才确定，预留时没有配置值可比，只要求分派已固定接收者；接收者与身份是否一致由启动预检把关。按 `command schema runtime.run.reserve` 提供当前 **Task** 版本（`expectedVersion` 不是 Session 版本）、ready Session 与固定工作输入，回读预留与启动状态；执行者须在 Run 仍有效时先完成第 7 步的本人提交，负责人随后核终态。Task 须 in_progress 且 owner 与 Session Role 一致，Task 和 Session 均无在途或 unknown Run；普通后续 Turn 可复用空闲 ready Session，评价尝试须另建 Session。结果不明时按[原操作恢复](#未知结果与本地回执)核对。
+6. **派发并核启动。** 预留前顺序为 `task.start` → `task.assignment.set`（接收者写该 Session 实际签署交付的业务 CLI 身份，不是 `target-owner` 这类预约者身份）→ 接手确认；`task.start` 会使既有分派过期，须在其后重新分派。要求独立验收的 Task 缺分派、分派过期或接收者未固定时，`runtime.run.reserve` 当场拒绝并指出缺项，不新建 Run。这条检查的前置与边界：①新建的业务 Task 默认由独立智能体验收（`task.create` 不写 `acceptanceTarget`，或写 `human` 以外的对象），所以都受这条规则；只有没有记录验收方式的旧数据不受；做验收样本时先设验收方式，再分派，再接手。②先过授权再过接收者检查：没有该职责与范围的运行授权（或不是复核身份）的调用者先得到 `FORBIDDEN`（403），到不了这条检查，所以 403 不能证明接收者规则被走过。③检查在 HTTP 命令入口（`/api/commands`）；队列和 Session 队伍的自动派发走内部命令，不经这条检查（队伍先分派并等接手确认，见 [Session 运行时](../architecture/session-runtime.md)）。④动态（brokered）Session 的业务 CLI 身份到 Run 启动时才确定，预留时没有配置值可比，只要求分派已固定接收者；接收者与身份是否一致由启动预检把关。按 `command schema runtime.run.reserve` 提供当前 **Task** 版本（`expectedVersion` 不是 Session 版本）、ready Session 与固定工作输入，回读预留与启动状态；执行者须在 Run 仍有效时先完成第 7 步的本人提交，负责人随后核终态。Task 须 in_progress 且 owner 与 Session Role 一致，Task 和 Session 均无在途或 unknown Run；普通后续 Turn 可复用空闲 ready Session。结果不明时按[原操作恢复](#未知结果与本地回执)核对。
 7. **核产物与交付。** 当前普通 Run 的固定收件人在 Run 有效时按[本人提交](#普通-run-本人提交与终态封存)以业务 CLI 身份签 `ordinary.submit`，固定真实产物引用、修订/hash 与检查证据；终态封存器核原 Run 后生成 Delivery。负责人亲验 submission、Run 终态、Delivery 与固定输入一致性；约定了验收时先由指定消费者对当前交付真实签 `used` 观察，再由有权者按原 Task 判据关闭。历史 direct Run 缺固定收件事实时，本人提交明确拒绝，有权者核旧产物后才按旧合同以 `delivery.record` 和 `runId` 登记。
 
-普通 Run 不发 broker worker 身份，控制者不能代签 `ordinary.submit`、`worker.submit` 或冒充 Agent 消费者亲用；外部真人消费仍按既有 reviewer attestation 合同记录。worker 自助报告须走[受管 Dispatch/broker 路径](#受管执行与自动接续)。自动 Loop 逐 Dispatch 新建 Session，绑定不触发复用；Desktop 自动桥接和侧栏注册没有已验证保证，普通业务长期自动巡检仍未实现。Role 与承载实例的合同见[RoleRegistry 与 SessionRuntime](../architecture/contracts.md#4-roleregistry-与-sessionruntime)。
+普通 Run 不发 broker worker 身份，控制者不能代签 `ordinary.submit`、`worker.submit` 或冒充 Agent 消费者亲用；外部真人消费仍按既有 reviewer attestation 合同记录。worker 自助报告须走[受管 Dispatch/broker 路径](#受管执行与自动接续)。自动 Loop 逐 Dispatch 新建 Session，绑定不触发复用；Desktop 自动桥接和侧栏注册没有已验证保证，普通业务长期自动巡检仍未实现。Role 与承载实例的合同见[职责与 Session](../architecture/contracts.md#职责与-session)。
 
 ## Lead 分派、返工与再次承接
 
@@ -408,7 +470,7 @@ Session 的视觉身份作为现有 `session_profile` 的属性按精确 `owned:
 
 动态职责的首包可用 `command schema division.decide` / `division.revoke` / `worker.decision` 查看受限命令，以 `read policy UUID`、`read binding UUID`、`read loop UUID --events` 和原 operation 回读固定选择、授权及历史。`division.decide` 只能在认知父 Dispatch 已接受、其 Run 仍活跃且尚未签最终 worker Decision 时记录一个持久意图；它固定来源事件、父 Dispatch、Document 修订/hash、首 Task/version 与现有或试行 Role。非方法分支必须命中外置 `runtime.delegationTemplates` 的精确 project/Goal/Loop/首 Task、资源、期限及版本/hash。模板可通过 `decisionActorIds` 明示控制者，或通过默认空的 `cognitionRoleIds` 明示本 Loop 认知 Role；后者还要由服务端核真实 broker 的 parent/Run/Task/Loop 身份，不能仅凭角色文字。`waiting` 的 `worker.decision` 须引用同一父 Run 之前记录的唯一 `divisionDecisionId`；`no_action`、`stop`、`failed` 不消费意图。新增 Role 必须经原有 `role.propose` / `role.decide accept-trial` 正式规则，既可使用此前已接受的试行 Role，也可在明确创建许可下与分工决定原子提交；模板至多允许一次新职责分配，撤回不归还名额。旧单 Role runtime grant 不代表可委托。要在同一次 `division.decide` 内新提出并接受试行 Role，模板另须显式设置 `newRoleAllocation.creation: {allowProposeAndAcceptTrial: true, maxTrialDays: 1..90}` 并更新 revision/hash；命令携完整 `proposedRole` 与 `expectedFirstTaskOwner`。首 Task 必须仍为精确版本的 todo、同 Goal／Stage 且无在途或未知执行；试行回看不越模板到期。研究者需有权读回固定诊断 Document 原文，服务端按其身份核读；控制者以自身 reviewer 身份在同一项目事务内依正式 Role 规则接受试行，留下两条 Role 操作/效果记录并累计占用名额。原 operation 可回查和原样重放，异载荷拒绝。创建决定先固定 Role、binding 与不可变 Loop policy，不直接转移 Task 或启动 Session/Run。父 Run 已知完成且最终决定为 waiting 后，controller 才能在原预算内预留 child，经普通 Task 更新和 `division.confirmTransfer` 确认交接；目标 worker 之后需按自己的 Run 与固定原件签 `division.ackHandoff`。隔离测试覆盖该接续路径，真实 native 试行和实际收益尚未验证。既有静态 Loop 的预算、来源与历史派发保持原值，历史 child 按派发时 policy 核验，当前新启动仍需现行授权。
 
-管理员一次配置项目职责、目录、scope 与预算，再 `loop.enroll` 固定 Goal/Stage、起始事件基线、认知职责及允许的业务职责。循环不扫描并启动历史 todo。认知先读取真实依据，核对可复用的 Stage 待办；合适且无在途或 unknown Run 的 todo Task 可按观察到的版本申请子派发，不同工作才新建 Task。`cognitive_review` 与 `next_action` 分别承载同一来源的认知与后续动作，正式子派发在父最终决定前提出，引用父认知 Dispatch；父 Run 已知终态且封存副作用已知后即可执行，无需父报告或 Delivery。每项 Task 不需要人重新开始或预留。业务结果经独立来源订阅去重回到认知，不消费飞书投影的回执。
+管理员一次配置项目职责、目录、scope 与预算，再 `loop.enroll` 固定 Goal/Stage、起始事件基线、认知职责及允许的业务职责。循环不扫描并启动历史 todo。认知先读取真实依据，核对可复用的 Stage 待办；合适且无在途或 unknown Run 的 todo Task 可按观察到的版本申请子派发，不同工作才新建 Task。`cognitive_review` 与 `next_action` 分别承载同一来源的认知与后续动作，正式子派发在父最终决定前提出，引用父认知 Dispatch；父 Run 已知终态且封存副作用已知后即可执行，无需父报告或 Delivery。每项 Task 不需要人重新开始或预留。业务结果经独立来源订阅去重回到认知。
 
 后台 runner 已运行时，需研究首轮认知的正规顺序是 `loop.enroll` 指定可选 `initialState: "paused"` → 在该 Loop 当前 version 上 `loop.studyMaterial.declare` → 回读后以 `loop.state active` 启动。暂停期间后台轮询不会创建认知 Task、Dispatch 或 Run；声明只固定材料，不刷新预算。省略 `initialState` 仍按旧合同立即 active，原 operation 摘要和回执可原样重放。不能先 active enroll 再赶在下一轮扫描前抢声明。
 
@@ -432,7 +494,7 @@ worker 凭据的有限有效期由外部配置 `orchestration.credentialTtlMs` �
 
 ## 当前边界
 
-具名读取、固定 context/原件、专用请求 schema、持久回执与服务端核对已实现；当前能力以 `help`、`command types`、`request types`、对应 schema 与实际读回为准。新上下文 Agent 已仅经业务 skill＋CLI 完成一项隔离静态归档任务：上游改版显式保留旧依据，交接引用错误产生的两次失败保留，修正版经另一 Agent 实际读取和字节核验后关闭；普通工作台独立只读 QA 可见相同固定原件、交付、观察和旧历史。整合检查与 C1—C4 状态统一见[阶段路线](../references/roadmap-history.md#agent-业务入口-c1c4实施里程碑)。这核验了机器入口与人的观察面能够接续，不能替代真人亲用或证明整体产品效果。外置 Wiki 已有受限写读与候选复核证据，语义索引未验；飞书真实租户延后；生产可靠性与长期效果仍需独立验收。
+具名读取、固定 context/原件、专用请求 schema、持久回执与服务端核对已实现；当前能力以 `help`、`command types`、`request types`、对应 schema 与实际读回为准。新上下文 Agent 已仅经业务 skill＋CLI 完成一项隔离静态归档任务：上游改版显式保留旧依据，交接引用错误产生的两次失败保留，修正版经另一 Agent 实际读取和字节核验后关闭；普通工作台独立只读 QA 可见相同固定原件、交付、观察和旧历史。整合检查与 C1—C4 状态统一见[阶段路线](../references/roadmap-history.md#agent-业务入口-c1c4实施里程碑)。这核验了机器入口与人的观察面能够接续，不能替代真人亲用或证明整体产品效果。生产可靠性与长期效果仍需独立验收。
 
 C5 补充验证了新模型：一项 Task 无需预建主文档，经 CLI 一次创建后直接读取正文、开始并交付；首版错误深链的失败观察保留，修订时实际走 reopen→update→start，省略 basis 仍继承原归档修订。修正版经另一 Agent 重读固定 context、导出并核验 355 字节 HTML/CSS/SVG 后关闭，普通 GUI 独立回读相同正文、交付和历史。图在 390px 下保持可读字号并内部横向滚动；这些仍是隔离样本与 Agent 使用，未升级既有预览或证明真人体验。
 
@@ -464,7 +526,9 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 业务 Session 收到“执行确认请求”消息后，只做确认，不开始改文件：读固定 Task 修订，然后提交 `task.assignment.acknowledge`，`verdict=confirm`（`plan` 简短计划、`expectedRevisionId`）或 `verdict=return`（`missing` 列出缺什么）。确认后系统自动开 Run；退回的 Task 退出队伍、保持未开始。需要的私有配置：队伍调度程序随运行时启用而运行，Session 的业务身份取自 `residentQueue.roleActors`（没有则该项挂起为 `RECIPIENT_UNAVAILABLE`）。
 
-## 按编号跳到对象（只读）
+## 按标题或编号跳到对象（只读）
+
+项目成员可以用 `evoloop get '/api/projects/P/jump/titles?q=关键词'` 按标题中的连续文字查找任务和文档。结果包含每组匹配总数和每组最多十个对象，含已关闭任务与草稿文档。任务及其同名正文只返回任务。同名的独立文档仍可找到。
 
 `evoloop get '/api/projects/P/jump?q=<文字>'`（CLI 暂无专门命令，通用 `get` 即可）按完整编号、8 位以上十六进制前缀或 PR 号（`#527` / `527`）在本项目内找任务、文档、智能体（owned 会话）、阶段、日程和交付，最多返回 10 条 `{kind, id, title, href}`，超出时 `truncated: true`。不足 8 位且不是 PR 号、没有匹配、含引号或 `%`、`_`、`;` 的文字都返回空 `matches`，不报错；需要项目成员身份，否则 403/401。前缀按主键范围查（`id BETWEEN 前缀补0 AND 前缀补f ORDER BY id LIMIT 11`，走主键索引）；PR 号按交付地址里的 `/pull/N` 在本项目的交付行里匹配，不走索引，落到所属任务的“交付与使用”。外部（非 owned）智能体不在范围内。
 

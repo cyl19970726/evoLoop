@@ -11,7 +11,7 @@ const base = { projectId: id, operationId: id };
  */
 export const sessionLineCommands = [
   z.strictObject({ ...base, type: z.literal("line.append"), sessionId: id, taskId: id, expectedTaskVersion: version,
-    source: z.enum(["leader", "schedule"]).default("leader"), scheduleId: id.optional(), reason: note }),
+    source: z.enum(["leader", "schedule", "task_timing"]).default("leader"), scheduleId: id.optional(), reason: note }),
   z.strictObject({ ...base, type: z.literal("line.move"), entryId: id, expectedVersion: version, direction: z.enum(["forward", "back"]) }),
   z.strictObject({ ...base, type: z.literal("line.remove"), entryId: id, expectedVersion: version, reason: note }),
   z.strictObject({ ...base, type: z.literal("line.resume"), entryId: id, expectedVersion: version, reason: note }),
@@ -34,11 +34,12 @@ export type SessionLineEntryState = "queued" | "suspended" | "starting" | "start
 export type SessionLineStep = "assign" | "confirm" | "start";
 export interface SessionLine { projectId: string; sessionId: string; controllerActorId: string; version: number; createdAt: string; updatedAt: string }
 export interface SessionLineEntry {
+  pinnedActorId?: string | null;
   projectId: string; id: string; sessionId: string; taskId: string; position: number; state: SessionLineEntryState;
   step: SessionLineStep | null; attempt: number; stepTry: number;
   assignOperationId: string | null; startOperationId: string | null; reassignOperationId: string | null; reserveOperationId: string | null; messageId: string | null;
   suspendReason: string | null; withdrawnReason: string | null;
-  source: "leader" | "schedule" | "rework"; sourceActorId: string; scheduleId: string | null;
+  source: "leader" | "schedule" | "rework" | "task_timing"; sourceActorId: string; scheduleId: string | null;
   /** Internal rework entries cite the exact failed/unused observation and Delivery that created them. */
   reworkObservationId: string | null; reworkDeliveryId: string | null; releaseRule: "run_end";
   runId: string | null; runEndedAt: string | null; version: number; appendedAt: string; updatedAt: string;

@@ -9,6 +9,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { browserMembers } from "./helpers/browser-members";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const shots = process.env.EVOLOOP_EVALUATIONS_SCREENSHOT_DIR;
@@ -75,6 +76,10 @@ async function start(t: TestContext, handle: Handler) {
       if (!answer) {
         if (url.pathname === "/api/session") answer = { value: { principal: { actorId: "reviewer", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} } };
         else if (url.pathname === root) answer = { value: { id: projectId, title: "评价回归项目", createdAt: stamp } };
+        else if (url.pathname === root + "/members") answer = { value: browserMembers(projectId, [
+          { actorId: "reviewer", displayName: "评审员", identityKind: "human" },
+          { actorId: "consumer", displayName: "使用者", identityKind: "human" },
+        ]) };
         else if (url.pathname.endsWith("/impacts")) answer = { value: [] };
         else answer = { value: { items: [], nextCursor: null } };
       }
@@ -192,9 +197,9 @@ test("评价详情 shows attempts, evidence and the conclusion, dispatches a run
     const directText = await direct.innerText();
     assert.match(directText, /冻结执行配置\s*模型 gpt-6-sol · 完整本机权限 · 无需逐次审批/);
     assert.match(directText, /尝试 1[\s\S]*已完成[\s\S]*服务商报告费用 0.42 美元[\s\S]*实际发送包已封存/);
-    assert.match(directText, /本次交付的使用记录\s*真人 consumer · 已使用 · 回归不再出现/);
-    assert.match(directText, /署名判定 · 真人 reviewer[\s\S]*来源：符合固定来源 · 知识：不适用 · 交付：交付合格 · 真人后果：已观察到真人后果[\s\S]*运行 · 12 min · 来源：计时器/);
-    assert.match(await main.getByRole("region", { name: "结论与下一步" }).innerText(), /结论 · 有限比较[\s\S]*带限制采用（尚无实际后续动作引用）[\s\S]*直接材料 · 尝试 1 · 真人 reviewer/);
+    assert.match(directText, /本次交付的使用记录\s*真人 使用者 · 已使用 · 回归不再出现/);
+    assert.match(directText, /署名判定 · 真人 评审员[\s\S]*来源：符合固定来源 · 知识：不适用 · 交付：交付合格 · 真人后果：已观察到真人后果[\s\S]*运行 · 12 min · 来源：计时器/);
+    assert.match(await main.getByRole("region", { name: "结论与下一步" }).innerText(), /结论 · 有限比较[\s\S]*带限制采用（尚无实际后续动作引用）[\s\S]*直接材料 · 尝试 1 · 真人 评审员/);
     await page.getByRole("complementary", { name: "右栏" }).getByText("《评价协议 v2》 · 固定版 ↗").waitFor();
     if (shots) await page.screenshot({ path: `${shots}/evaluation-detail-1440-top.png` });
     await direct.getByRole("button", { name: "读取固定输入包" }).click();
@@ -350,7 +355,7 @@ test("评价写入保护: revision and conclusion commands carry their versions;
     const conclusions = main.getByRole("region", { name: "结论与下一步" });
     await conclusions.locator("summary", { hasText: "追加更正结论" }).click();
     const conclude = conclusions.getByRole("form", { name: "追加更正结论" });
-    await conclude.getByRole("checkbox", { name: /直接材料 · 尝试 1 · 真人 reviewer/ }).check();
+    await conclude.getByRole("checkbox", { name: /直接材料 · 尝试 1 · 真人 评审员/ }).check();
     await conclude.getByLabel("实际发现").fill("两条件各只有一次尝试");
     await conclude.getByLabel("限制与未测事项").fill("没有重复尝试");
     await conclude.getByLabel("可比较性", { exact: true }).selectOption("with_limits");
@@ -517,7 +522,7 @@ test("建立冻结评价: the common task, the owner task, documents, a Wiki pag
     await form.getByRole("searchbox", { name: "固定评价协议" }).fill("协议");
     await protocolGroup.getByRole("button", { name: /评价协议 v2/ }).click();
     // The versions come from the revision list, numbered, by when, who and why; the next page on request.
-    await protocolGroup.getByRole("button", { name: /^第 2 版 · 当前版本 · .*reviewer · 补充判定口径/ }).waitFor();
+    await protocolGroup.getByRole("button", { name: /^第 2 版 · 当前版本 · .*评审员 · 补充判定口径/ }).waitFor();
     await protocolGroup.getByText("共 2 版，已列出 1 版。").waitFor();
     protocolVersion = 3;
     await protocolGroup.getByRole("button", { name: "列出更早的版本" }).click();

@@ -1,0 +1,163 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "一轮工作怎样闭合",
+    "subtitle": "从有依据的判断出发，经任务、运行、交付和实际使用，回到下一次判断",
+    "locale": "zh-CN",
+    "output": "docs/assets/arch-work-loop.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "judge",
+      "label": "判断与责任"
+    },
+    {
+      "id": "coord",
+      "label": "协调软件"
+    },
+    {
+      "id": "rt",
+      "label": "运行时"
+    },
+    {
+      "id": "use",
+      "label": "目标消费者"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "a",
+      "lane": "judge",
+      "col": 0,
+      "type": "external",
+      "label": "提出有依据的判断",
+      "sublabel": "对照目标、来源和反例",
+      "icon": "person"
+    },
+    {
+      "id": "b",
+      "lane": "coord",
+      "col": 1,
+      "type": "backend",
+      "label": "接受任务并固定依据",
+      "sublabel": "所用的文档修订和 Git 来源"
+    },
+    {
+      "id": "c",
+      "lane": "rt",
+      "col": 2,
+      "type": "backend",
+      "label": "运行",
+      "sublabel": "一个 Task 可有多次 Run"
+    },
+    {
+      "id": "d",
+      "lane": "coord",
+      "col": 3,
+      "type": "database",
+      "label": "封存交付",
+      "sublabel": "运行终态确定后固定"
+    },
+    {
+      "id": "e",
+      "lane": "use",
+      "col": 4,
+      "type": "external",
+      "label": "实际使用",
+      "sublabel": "沿原路径使用，记录采用或失败",
+      "icon": "person"
+    },
+    {
+      "id": "f",
+      "lane": "judge",
+      "col": 5,
+      "type": "security",
+      "label": "复核并决定下一步",
+      "sublabel": "继续、补证、修订或停止"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "a",
+      "to": "b",
+      "label": "有界工作",
+      "role": "main"
+    },
+    {
+      "id": "e1",
+      "from": "b",
+      "to": "c",
+      "label": "派发",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "c",
+      "to": "d",
+      "label": "成果和检查",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "d",
+      "to": "e",
+      "label": "固定的交付",
+      "role": "main"
+    },
+    {
+      "id": "e4",
+      "from": "e",
+      "to": "f",
+      "label": "使用结果",
+      "role": "main"
+    },
+    {
+      "id": "e5",
+      "from": "f",
+      "to": "a",
+      "label": "下一轮",
+      "role": "branch"
+    }
+  ],
+  "mainPath": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "三件事分开记",
+      "items": [
+        "Run 结束不等于任务通过验收。",
+        "任务通过验收不等于成果被实际使用。",
+        "消息送达不等于对方已读或已采用。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "开始的门槛",
+      "items": [
+        "任务已授权、已接受。",
+        "关键依据有效。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "没有使用就是未知",
+      "items": [
+        "消费者没有实际使用时，效果记为未知。",
+        "自动评分不替人关闭任务或目标。"
+      ]
+    }
+  ]
+}

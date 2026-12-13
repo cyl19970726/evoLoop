@@ -7,19 +7,21 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { cn, toneColor } from "@evoloop/ui";
 import { api } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
-import { taskSectionHref } from "../../shared/taskNavigation";
+import { taskObservationHref, taskSectionHref } from "../../shared/taskNavigation";
 import { firstRevisionAuthor } from "../../shared/taskFacts";
 import { originKind, useHumanCheck } from "../../shared/taskSource";
 import { OriginChip } from "../../shared/ui/OriginChip";
 import { pageLink } from "../../shared/ui/pageBlocks";
 import { date, href } from "../../shared/ui/shared";
 import { scheduleRevisions, scheduleRuleLabel, timingHref } from "../../shared/scheduleSource";
-import { BriefText, TaskActor } from "./TaskActor";
+import { personalWork } from "./taskExperience";
+import { TaskProse } from "./TaskProse";
+import { TaskActor } from "./TaskActor";
 import { useTaskWho, stillReason } from "./TaskAgentBlock";
 import { closedTaskLine, TaskCurrentResponsibility } from "./TaskCurrentResponsibility";
 import { useRevisions } from "./TaskHistoryTab";
 import { AgentNameText } from "./TaskProgressParts";
-import { useAssignmentHistory } from "./TaskRuntimeTab";
+import { useAssignmentHistory } from "./taskAssignmentRead";
 import { useTaskTiming } from "./TaskScheduleSection";
 import type { ReadState } from "./taskFactsPresentation";
 import { assignmentKey } from "./taskFactsPresentation";
@@ -37,7 +39,7 @@ export function whyParagraph(content: string) {
   // A paragraph that starts from the person the work is for (使用者…, 你…) says why before one that records a decision or a sample.
   const why = paragraphs.find(item => /^(?:\*\*)?为什么做/.test(item)) ?? paragraphs.find(item => /^(?:使用者|你)/u.test(item))
     ?? paragraphs.find(item => !titleLine(item)) ?? paragraphs[0];
-  return why?.replace(/^(?:\*\*)?为什么做[。:：]?\s*(?:\*\*)?\s*/, "").replace(/\*\*|__/g, "") || "正文没有写明缘由";
+  return why?.replace(/^(?:\*\*)?为什么做[。:：]?\s*(?:\*\*)?\s*/, "") || "正文没有写明缘由";
 }
 
 /** An acceptance report the use names (a fixed document revision of this project), else null. */
@@ -50,7 +52,7 @@ export function reportHref(projectId: string, evidence: string) {
 /** Where to read a use: its report when it names one, else the use in 交付与使用. */
 export function observationHref(projectId: string, taskId: string, use: { id: string; evidence: string }) {
   const report = reportHref(projectId, use.evidence);
-  return { href: report ?? taskSectionHref(projectId, taskId, { tab: "delivery" }) + "&observation=" + encodeURIComponent(use.id), words: report ? "看验收报告" : "看验收记录" };
+  return { href: report ?? taskObservationHref(taskSectionHref(projectId, taskId), use.id), words: report ? "看验收报告" : "看验收记录" };
 }
 
 const chip = "mr-1.5 align-baseline";
@@ -81,7 +83,7 @@ export function TaskSource({ projectId, detail, me, rework }: { projectId: strin
     {timing.data.previousTaskId && <> · <a className={link} href={taskSectionHref(projectId, timing.data.previousTaskId)}>系列的上一份</a></>}</>;
   const evidence = firstSentence(detail.proposal?.evidence);
   return <>{chips}{returned && <>本轮来自<a className={link} href={observationHref(projectId, taskId, returned).href}>{shortTime(returned.createdAt)} 的验收退回</a>。原登记依据：</>}
-    {origin.isError || timing.isError ? "定时来源暂不可读。" : ""}<BriefText projectId={projectId} text={evidence ? evidence + "。" : "登记时没有写来源。"} />
+    {origin.isError || timing.isError ? "定时来源暂不可读。" : ""}{evidence ? <><TaskProse projectId={projectId} text={detail.proposal!.evidence} sentence />。</> : "登记时没有写来源。"}
     {" "}<span className="text-muted-foreground">（{author ? <><TaskActor projectId={projectId} actor={author} me={me} fallback="登记成员（名称未登记）" />登记</> : history.isPending ? "正在读取登记者…" : "登记者未读到"}）</span></>;
 }
 
@@ -106,7 +108,7 @@ function LastStep({ projectId, detail, me, phase }: { projectId: string; detail:
     const reason = firstSentence(use.reason || use.evidence);
     return <p className="m-0 text-label text-foreground [overflow-wrap:anywhere]" data-task-last-step="observation">
       上一步：{who} {when} {use.result === "used" ? "验收通过" : use.result === "failed" ? "验收没通过" : "看过，没有采用"}。
-      {use.result !== "used" && reason && <>原因：<BriefText projectId={projectId} text={reason} />。</>}
+      {use.result !== "used" && reason && <>原因：<TaskProse projectId={projectId} text={use.reason || use.evidence} sentence />。</>}
       <a className="tone-ink font-medium hover:underline" href={read.href}>{read.words}</a></p>;
   }
   return <p className="m-0 text-label text-foreground [overflow-wrap:anywhere]" data-task-last-step={last.key.split(":")[0]}>
@@ -128,6 +130,10 @@ function StillLine({ projectId, detail, leader, state }: { projectId: string; de
  */
 export function TaskBrief({ projectId, detail, leader, state, reader, me, extra }: { projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null;
   state: ReadState; reader?: TaskReaderState | null | undefined; me: string; extra?: ReactNode }) {
+  // A separate loading row below the opinion collapses the bottom scroll range as the read settles.
+  const pending = (state === "loading" || state === "checking") && <span role="status">
+    {state === "checking" ? "任务或工作安排已在读取期间变化，正在重新核对…" : "正在核对本任务当前的进展与具体责任…"}
+  </span>;
   const terminal = detail.task.state === "done" || detail.task.state === "cancelled";
   if (terminal) {
     const closure = detail.task.state === "done" ? [...(detail.closures ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1) : undefined;
@@ -136,9 +142,10 @@ export function TaskBrief({ projectId, detail, leader, state, reader, me, extra 
       <p className="m-0 text-heading font-semibold leading-(--leading-tight)">{closedTaskLine(detail.task.state as "done" | "cancelled", leader?.timing)}</p>
       {closure ? <p className="m-0 text-label text-text-secondary" data-task-closure="">
         <TaskActor projectId={projectId} actor={closure.actorId} me={me} />{shortTime(closure.createdAt)} 关闭：{closure.deliveryId ? "记录验收已满足" : "凭决定关闭，没有交付"}
-        {firstSentence(closure.reason) && <>。结论：<BriefText projectId={projectId} text={firstSentence(closure.reason)} /></>}。</p>
+        {firstSentence(closure.reason) && <>。结论：<TaskProse projectId={projectId} text={closure.reason} sentence /></>}。</p>
         : detail.task.state === "cancelled" ? <p className="m-0 text-label text-text-secondary">任务取消于 {shortTime(detail.revision.createdAt)}。原因见“任务正文全文、停止条件和排查信息”里的历史。</p>
           : <p className="m-0 text-label text-text-secondary">没有读到关闭记录。</p>}
+      {pending && <span className="text-caption text-muted-foreground">{pending}</span>}
       {extra}
     </section>;
   }
@@ -146,10 +153,12 @@ export function TaskBrief({ projectId, detail, leader, state, reader, me, extra 
     className="tone-wash flex min-w-0 flex-col gap-1.5 rounded-lg border px-5 py-4 [overflow-wrap:anywhere]">
     <span className="tone-ink text-caption font-medium">现在卡在谁手里</span>
     <p className={cn("m-0 text-heading font-semibold leading-(--leading-tight)", state !== "ready" && "text-text-secondary")}>
-      {state !== "ready" ? state === "failed" ? "当前工作安排暂不可读" : "正在核对当前进展…" : !leader ? "当前工作安排未登记"
+      {state !== "ready" ? state === "failed" ? "当前工作安排暂不可读" : pending : !leader ? "当前工作安排未登记"
         : <TaskCurrentResponsibility projectId={projectId} leader={leader} reader={reader} me={me} />}</p>
-    <LastStep projectId={projectId} detail={detail} me={me} phase={leader?.phase ?? null} />
-    <StillLine projectId={projectId} detail={detail} leader={leader} state={state} />
+    {personalWork(leader) || leader?.personalHandoff?.reviewBy ? <p className="m-0 text-label text-text-secondary" data-task-last-step="personal">
+      {leader?.plan?.dueAt ? <>任务截止于 {date(leader.plan.dueAt)}</> : "未约定任务截止时间"}
+    </p> : <><LastStep projectId={projectId} detail={detail} me={me} phase={leader?.phase ?? null} />
+    <StillLine projectId={projectId} detail={detail} leader={leader} state={state} /></>}
     {extra}
   </section>;
 }

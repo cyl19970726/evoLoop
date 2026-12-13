@@ -50,9 +50,9 @@ export const docs = {
     body: "# 每日简报 2026-11-09\n\n## 一、只有你能做的事\n- 没有新的事项\n\n## 二、昨天：交付与决定\n- 右栏信息核对开始实现\n- 试用反馈汇总写完" },
   briefEarlier: { id: id(133), rev: id(134), title: "每日简报 2026-11-07", kind: "brief", status: "published",
     body: "# 每日简报 2026-11-07\n\n本周三个职责都按时交付，验收排队偏长。" },
-  dailyReview: { id: id(135), rev: id(136), title: "每日复盘", kind: "organization_review", status: "published",
+  dailyReview: { id: id(135), rev: id(136), title: "每日复盘", kind: "organization_review", status: "draft",
     body: "# 每日复盘\n\n两项任务已完成。团队今天开始验收。详细记录在下方。" },
-  dailyPlan: { id: id(137), rev: id(138), title: "Leader 编制评估（接入后）", kind: "organization_review", status: "published",
+  dailyPlan: { id: id(137), rev: id(138), oldRev: id(139), publishedRev: id(139), oldBody: "# 每日排程对账\n\n上次排程安排了两项验收。", title: "Leader 编制评估（接入后）", kind: "organization_review", status: "published",
     body: "# 每日排程对账\n\n今天有三项任务待接手。先复核新版任务页。下午再看排队情况。" },
   html: { id: id(115), rev: id(116), title: "首轮试用报告", kind: "report", status: "published", html: [
     "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>首轮试用报告</title><style>",
@@ -73,7 +73,7 @@ const docList = Object.values(docs);
 
 export function documentRecord(d) {
   return { projectId, id: d.id, title: d.title, version: d.oldRev ? 2 : 1, currentRevisionId: d.rev,
-    adoptedRevisionId: d.status === "published" ? d.rev : null, kind: d.kind, status: d.status,
+    adoptedRevisionId: d.status === "published" ? d.publishedRev ?? d.rev : null, kind: d.kind, status: d.status,
     primaryTaskId: d === docs.taskBody ? tasks.t1.id : null, createdAt: ago(60 * 24 * 4), updatedAt: ago(90 + docList.indexOf(d) * 60), origin: null };
 }
 export function revisionRecord(d, revisionId = d.rev) {
@@ -82,8 +82,9 @@ export function revisionRecord(d, revisionId = d.rev) {
   const html = d.html ? { body: null, format: "html", mediaType: "text/html", originalName: "report.html", payloadRef: revisionId, entrypoint: "report.html" }
     
     : { body: old ? d.oldBody : d.body + (d === docs.map && refMarkdown() ? `\n\n${refMarkdown()}\n` : ""), format: "markdown", mediaType: "text/markdown", originalName: `${d.title}.md`, payloadRef: null, entrypoint: null };
+  const currentAt = [docs.dailyPlan, docs.dailyReview].includes(d) ? documentRecord(d).updatedAt : ago(90);
   return { projectId, documentId: d.id, id: revisionId, ...html, assetsManifest: [], contentHash: hash(old ? "b" : "a"),
-    author: actorId, createdAt: old ? ago(60 * 24 * 3) : ago(90), previousRevisionId: !old && d.oldRev ? d.oldRev : null,
+    author: actorId, createdAt: old ? ago(60 * 24 * 3) : currentAt, previousRevisionId: !old && d.oldRev ? d.oldRev : null,
     reason: old ? "建立对账规则" : "补充交付与验收的区分", revisionNumber: old || !d.oldRev ? 1 : 2 };
 }
 /**
@@ -121,7 +122,7 @@ const references = d => d === docs.map ? [{ taskId: tasks.t1.id, title: tasks.t1
 /** The documents view of the work index: use and referencing tasks of each document. */
 export const documentWorkIndex = () => {
   const items = docList.map((d, n) => ({ kind: "document", documentId: d.id, version: d.oldRev ? 2 : 1, title: d.title, documentKind: d.kind,
-    status: d.status, currentRevisionId: d.rev, adoptedRevisionId: d.status === "published" ? d.rev : null,
+    status: d.status, currentRevisionId: d.rev, adoptedRevisionId: documentRecord(d).adoptedRevisionId,
     nextAction: d.status === "draft" ? "补充后发布" : "", dates: { createdAt: ago(60 * 24 * 4), currentRevisionAt: ago(90 + n * 60),
       adoptedAt: d.status === "published" ? ago(90 + n * 60) : null, changedAt: ago(90 + n * 60), observedAt: ago(1) },
     author: revisionRecord(d).author,
@@ -175,8 +176,15 @@ export const formalAcceptanceTask = task(19, "验收两个月的汇总报告", "
   content: "## 核对报告\n\n打开固定报告，核对十月和十一月的总数，再登记验收。",
   acceptance: "核对十月和十一月各自的总数及合计，登记使用观察。",
 });
+export const personalTask = task(20, "核对代理端的申请进度", "todo", "verify", {
+  phase: "ready", personal: true, stage: "s1", elapsedMin: 25, due: 1,
+  content: "代理看不到已提交申请的进展。请用测试身份走一次原路径，记录哪里看不到下一步。",
+  acceptance: "1. 说明代理能否找到当前状态和下一步。\n2. 附上脱敏的复现步骤和测试版本。",
+});
+const personalRecord = t => ({ projectId, taskId: t.id, taskRevisionId: revisionId(t), version: 2, teamVersion: 1,
+  recipientActorId: actorId, assignedBy: "leader", actorId, at: ago(25), note: "已拿到测试样本，正在核对代理端。", state: "accepted" });
 export const findTask = taskId => taskList.find(t => t.id === taskId) ?? Object.values(nowTasks).find(t => t.id === taskId)
-  ?? (taskId === opinionTask.id ? opinionTask : taskId === formalAcceptanceTask.id ? formalAcceptanceTask : null);
+  ?? (taskId === personalTask.id ? personalTask : taskId === opinionTask.id ? opinionTask : taskId === formalAcceptanceTask.id ? formalAcceptanceTask : null);
 /** The schedule occurrence that made a task (null when none), as GET …/tasks/{id}/origin answers. */
 export const originOf = t => t.scheduleOrigin ? { scheduleId: id(1400), scheduleName: "每日验收巡检", scheduleRevisionId: id(1400),
   plannedAtUtc: ago(60 * 2), observedAtUtc: ago(60 * 2) } : null;
@@ -223,6 +231,7 @@ export function projection(t) {
   return {
     kind: "task", taskId: t.id, version: 2, currentRevisionId: revisionId(t), workChangeSequence: 40 + t.n, title: t.title,
     taskKind: t.kind, taskState: t.state, phase: t.phase, nextAction, responsible,
+    ...(t.personal ? { personalHandoff: personalRecord(t), responsible: { kind: "user", id: actorId, label: "指定成员" }, nextAction: "等待指定成员提交证据" } : {}),
     ...(t.formalAcceptance ? { reader: { kind: "acceptance", consumer: actorId } } : {}),
     assignment: agent ? { state: t.ack, targetKind: "owned", targetId: agent.sessionId, recipientActorId: `agent-${t.agent}` } : null,
     latestRun: t.run ? { runId: runId(t), state: t.run } : null,
@@ -249,8 +258,8 @@ const waitingFor = { awaiting_close: "leader", awaiting_acceptance: "consumer", 
 function timingOf(t) {
   const minutes = t.elapsedMin ?? 15 * t.n + 30;
   const started = ago(minutes);
-  const current = { stage: timingStage[t.phase], startedAt: started, endedAt: null, source: { kind: "task", id: t.id },
-    waitingFor: { kind: waitingFor[t.phase], id: null }, elapsedMs: minutes * 60000 };
+  const current = { stage: t.personal ? "awaiting_submission" : timingStage[t.phase], startedAt: started, endedAt: null, source: { kind: "task", id: t.id },
+    waitingFor: t.personal ? { kind: "user", id: actorId } : { kind: waitingFor[t.phase], id: null }, elapsedMs: minutes * 60000 };
   return { createdAt: ago(60 * 24 * (9 - t.n)), publication: { at: null, source: "unknown" }, current,
     rounds: [{ number: 1, startedAt: ago(60 * 24 * (9 - t.n)), endedAt: null, elapsedMs: null, intervals: [current] }],
     latestEffectiveProgress: { kind: "task.revised", sourceId: t.id, at: ago(15 * t.n) }, executionActivity: null, observedAt: ago(1) };
@@ -267,6 +276,7 @@ export function taskDetail(t) {
   const featured = t === tasks.t1 || !!t.basis;
   return {
     task: record,
+    ...(t.personal ? { personalHandoff: personalRecord(t) } : {}),
     revision: { ...record, taskId: t.id, id: revisionId(t), basisSetId: featured ? id(800) : null, actorId: "leader-actor",
       reason: "按本轮需求总图补充完成条件", createdAt: ago(60 * 24) },
     basis: featured ? { projectId, taskId: t.id, taskRevisionId: revisionId(t), id: id(800), sealed: true,

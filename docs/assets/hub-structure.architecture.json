@@ -1,0 +1,239 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Hub 和机器怎样连在一起",
+    "subtitle": "Hub 管人、令牌和成员；项目内容和运行留在各机器的协调服务里",
+    "locale": "zh-CN",
+    "output": "docs/assets/hub-structure.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    },
+    "animation": "none"
+  },
+  "components": [
+    {
+      "id": "browser",
+      "type": "external",
+      "label": "浏览器",
+      "sublabel": "工作台 · Hub 管理页",
+      "pos": [
+        40,
+        60
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "cli",
+      "type": "external",
+      "label": "CLI 与远程 Agent",
+      "sublabel": "个人令牌 · 服务身份令牌",
+      "pos": [
+        40,
+        240
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "ingress",
+      "type": "security",
+      "label": "同站 HTTPS 入口",
+      "sublabel": "反向代理到本机回环",
+      "pos": [
+        330,
+        150
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "hub",
+      "type": "backend",
+      "label": "Hub 进程",
+      "sublabel": "认证 · 成员权限 · 签发身份 · 转发",
+      "pos": [
+        620,
+        150
+      ],
+      "size": [
+        230,
+        68
+      ]
+    },
+    {
+      "id": "hubdb",
+      "type": "database",
+      "label": "Hub 数据库",
+      "sublabel": "账号 · 令牌哈希 · 成员 · 机器 · 审计",
+      "pos": [
+        620,
+        300
+      ],
+      "size": [
+        230,
+        68
+      ]
+    },
+    {
+      "id": "connector",
+      "type": "backend",
+      "label": "连接器",
+      "sublabel": "在协调服务进程里，只向外连",
+      "pos": [
+        330,
+        470
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "coord",
+      "type": "backend",
+      "label": "协调服务",
+      "sublabel": "只听 127.0.0.1 · 验签后执行",
+      "pos": [
+        330,
+        620
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
+    {
+      "id": "projdb",
+      "type": "database",
+      "label": "项目 PostgreSQL",
+      "sublabel": "任务 · 文档 · Session · 运行",
+      "pos": [
+        620,
+        620
+      ],
+      "size": [
+        230,
+        68
+      ]
+    },
+    {
+      "id": "agents",
+      "type": "external",
+      "label": "机器上的 Agent 团队",
+      "sublabel": "本机令牌文件里的身份",
+      "pos": [
+        40,
+        620
+      ],
+      "size": [
+        210,
+        68
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Hub 所在的常驻主机",
+      "wraps": [
+        "ingress",
+        "hub",
+        "hubdb"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "security-group",
+      "label": "一台加入的机器 · 凭据只在本机",
+      "wraps": [
+        "agents",
+        "connector",
+        "coord",
+        "projdb"
+      ],
+      "pad": 26
+    }
+  ],
+  "connections": [
+    {
+      "from": "browser",
+      "to": "ingress",
+      "label": "cookie + CSRF",
+      "variant": "emphasis"
+    },
+    {
+      "from": "cli",
+      "to": "ingress",
+      "label": "Bearer 令牌",
+      "variant": "emphasis"
+    },
+    {
+      "from": "ingress",
+      "to": "hub",
+      "label": "127.0.0.1:4319"
+    },
+    {
+      "from": "hub",
+      "to": "hubdb",
+      "label": "账号与成员事实"
+    },
+    {
+      "from": "connector",
+      "to": "ingress",
+      "label": "连出的长连接 · 机器签名",
+      "variant": "security"
+    },
+    {
+      "from": "connector",
+      "to": "coord",
+      "label": "回环 · 60 秒签名身份",
+      "variant": "security"
+    },
+    {
+      "from": "coord",
+      "to": "projdb",
+      "label": "项目内容"
+    },
+    {
+      "from": "agents",
+      "to": "coord",
+      "label": "本机令牌 · 不经 Hub",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Hub 只管人和成员",
+      "items": [
+        "账号、邀请、登录、令牌、服务身份、项目成员和审计在 Hub 库。",
+        "任务、文档、Session 和运行记录只在机器上的项目库。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "机器不开端口",
+      "items": [
+        "连接器主动连到 Hub，请求从这条连接回来。",
+        "协调服务仍只听本机回环。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "每个请求一个身份",
+      "items": [
+        "Hub 按成员权限签发，只对这台机器、这个请求、60 秒内有效。",
+        "协调服务验签后按原始请求者记账。"
+      ]
+    }
+  ]
+}

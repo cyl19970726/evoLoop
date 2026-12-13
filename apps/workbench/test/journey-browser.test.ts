@@ -147,13 +147,8 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   assert.match((await main.locator("[data-stage-next]").textContent() ?? ""), /核对交付与实际使用/);
   const centerText = await main.innerText();
   for (const raw of [roleId, taskWaiting, stageActive, goalA, "Run the acceptance relay", "role:"]) assert.equal(centerText.includes(raw), false, `${raw} stays in the identifier layer`);
-  // 目标与里程碑 is a page of 今天, whose right column starts closed (step 5; overview.md): open it where the facts are read.
-  const openPanel = async () => { if (!(await page.getByRole("complementary", { name: "右栏" }).isVisible().catch(() => false))) await page.getByRole("button", { name: "展开右栏" }).click(); };
-  await openPanel();
-  const facts = page.getByRole("complementary", { name: "右栏" }).getByRole("region", { name: "目标与里程碑的信息" });
-  await facts.getByText("3 项", { exact: true }).waitFor();
-  // The count of Tasks outside every milestone left these facts for the 里程碑 table on 今天 (step 4; stages-ci-browser.test.ts checks it there).
-  assert.match(await facts.innerText(), /目标\s*2 项\s*里程碑\s*3 项\s*任务\s*4 项，已读全（含已关闭）[\s\S]*任务进展\s*受阻 1 · 待验收 1/);
+  const readScope = main.locator("[data-read-scope]");
+  assert.match(await readScope.textContent() ?? "", /目标 2 项.*里程碑 3 项.*任务 4 项.*含已关闭/);
   assert.ok(closedRead, "closed tasks are read too");
   await shot("journey-1440");
 
@@ -211,7 +206,6 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await main.getByText("重新读取失败，下面是上次读回的内容，当前待核对").waitFor({ timeout: 15000 });
   await tasks.getByText(/任务没有重新读回：工作索引暂不可读/).waitFor({ timeout: 15000 });
   assert.match(await tasks.innerText(), /核对首个版本的使用记录/);
-  assert.match(await facts.innerText(), /上次读回，当前待核对/);
   await rail.getByRole("link", { name: /试用反馈/ }).click();
   await openGoal();
   assert.equal(await main.getByRole("form", { name: "修订目标" }).getByLabel("理由与依据").inputValue(), "未提交草稿");
@@ -237,17 +231,11 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await revising.getByText(/已保存/).first().waitFor();
   assert.deepEqual(commands.filter(item => item.type === "goal.revise").map(item => [item.expectedVersion, item.reason]), [[1, "未提交草稿"], [2, "未提交草稿"]]);
 
-  // 1024: the right column is a drawer the page never opens by itself.
+  // At 1024 the same review and task information stays in the page.
   await page.setViewportSize({ width: 1024, height: 800 });
-  await main.getByRole("button", { name: "里程碑信息" }).waitFor();
-  await page.getByRole("complementary", { name: "右栏" }).waitFor({ state: "detached" });
-  assert.equal(await page.getByRole("region", { name: "目标与里程碑的信息" }).isVisible().catch(() => false), false, "the drawer stays closed");
+  await main.locator("[data-stage-detail]").waitFor();
+  assert.equal(await page.locator("body").evaluate(element => element.scrollWidth <= innerWidth), true);
   await shot("journey-1024");
-  await main.getByRole("button", { name: "里程碑信息" }).click();
-  await page.getByRole("dialog").getByRole("region", { name: "目标与里程碑的信息" }).waitFor();
-  await page.waitForTimeout(400);
-  await shot("journey-1024-drawer");
-  await page.keyboard.press("Escape");
 
   // Accept a proposed stage: the reason is asked for first; the command names the version that was read.
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -277,8 +265,6 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await main.getByRole("heading", { level: 1, name: "新建任务" }).waitFor();
   const form = main.getByRole("form", { name: "新建任务" });
   assert.equal(await form.getByLabel("所属里程碑").inputValue(), stageActive);
-  await openPanel();
-  await page.getByRole("complementary", { name: "右栏" }).getByText("首个可用版本能否被真实使用？", { exact: false }).waitFor();
   await form.getByLabel("负责职责").selectOption(roleId);
   await form.getByRole("button", { name: "保存任务" }).click();
   await form.getByText(/还有 \d+ 处需要补充/).waitFor();
@@ -316,15 +302,9 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   });
   assert.deepEqual(errors, []);
 
-  // The task list has one 新建任务, the primary in its header; a task's own page offers it in its own header too, not the rail (task 4f6c948f, design drawing WorkE). The create page fits 390 without sideways scrolling.
-  await page.goto(`${base}/p/${projectId}/work`);
+  // CI's entry-dedupe test covers the list and detail header links. Here the create page must fit the phone.
+  await page.goto(`${base}/p/${projectId}/tasks/new`);
   await login();
-  await main.getByRole("link", { name: "新建任务" }).waitFor();
-  assert.equal(await page.getByRole("link", { name: "新建任务" }).count(), 1, "one 新建任务 on the task list");
-  assert.equal(await page.locator("[data-shell='object-list']").getByRole("link", { name: "新建任务" }).count(), 0, "not repeated in the rail");
-  await shot("tasks-rail-entry-1440");
-  await main.getByRole("link", { name: "新建任务" }).click();
-  await page.waitForURL(/\/tasks\/new$/);
   await main.getByRole("heading", { level: 1, name: "新建任务" }).waitFor();
   assert.match(await main.getByRole("link", { name: "返回任务列表" }).getAttribute("href") ?? "", new RegExp(`^/p/${projectId}/work`));
   await page.setViewportSize({ width: 390, height: 844 });
@@ -346,7 +326,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   assert.match(await tasks.innerText(), /这不表示里程碑没有任务/);
   assert.doesNotMatch(await tasks.innerText(), /还没有所属任务/);
   assert.match((await main.locator("[data-stage-next]").textContent() ?? ""), /尚未读全，暂不能判断/);
-  assert.match(await facts.innerText(), /任务\s*没有读回，无法判断/);
+  assert.match(await readScope.textContent() ?? "", /任务尚未读回/);
   await shot("journey-read-failed-1440");
 
   // A later index page that cannot be read keeps the first page and says the tasks are only partly read.
@@ -357,7 +337,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await main.locator("[data-work-partial]").waitFor({ timeout: 15000 });
   assert.match(await main.locator("[data-work-partial]").innerText(), /任务只读了一部分（工作索引暂不可读）/);
   assert.match(await tasks.textContent() ?? "", /核对首个版本的使用记录/); // closed by now, so in the fold
-  assert.match(await facts.innerText(), /任务\s*2 项，只读了一部分/);
+  assert.match(await readScope.textContent() ?? "", /任务 2 项（只读了一部分）/);
   state.failSecondWorkPage = false;
 
   // Stages that cannot be read leave the goals readable but conclude nothing about stages.
@@ -375,7 +355,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   assert.equal(await main.locator("[data-goal-progress]").count(), 0);
   assert.match(stagesFailed, /里程碑没有读回/);
   assert.doesNotMatch(`${stagesFailed}\n${await rail.innerText()}`, /0 个里程碑|还没有里程碑/);
-  assert.match(await facts.innerText(), /里程碑\s*没有读回，无法判断/);
+  assert.match(await readScope.textContent() ?? "", /里程碑无法判断/);
   await shot("journey-stages-failed-1440");
   assert.deepEqual(errors, []);
 });

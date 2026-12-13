@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { browserMembers } from "./helpers/browser-members";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const shots = process.env.EVOLOOP_TASK_TABS_SCREENSHOT_DIR;
@@ -112,6 +113,9 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
     }
     if (path === "/api/session") value = { principal: { actorId: reader ? "viewer" : "reader", projectIds: [projectId],
       permissions: reader ? [] : ["task", "document", "session", "management"], identityKind: "human" }, capabilities: {} };
+    else if (path === root + "/members") value = browserMembers(projectId, [
+      { actorId: "qa-agent", displayName: "验收同事", identityKind: "agent" },
+    ]);
     else if (path === root) value = { id: projectId, title: "页签夹具", createdAt: stamp };
     else if (path === `${root}/tasks`) value = { items: [task(), other, later], nextCursor: null };
     else if (path === `${root}/orchestration/work-status`) value = { items: [taskA, taskC].map(taskId => ({ taskId, cognition: false, hasClosure: false, readyForAcceptance: false })) };
@@ -136,7 +140,10 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
       target: { kind: "owned", sessionId }, recipientActorId: "worker", state: assignmentState,
       ack: assignmentState === "accepted" ? { method: "lead-observed", actorId: null, observerActorId: "reader", evidence: "看到它开始了", sourceRef: null, at: stamp } : null,
       actorId: "lead", reason: "按职责分派", updatedAt: stamp }; }
-    else if (path === `${root}/tasks/${taskA}/assignment/history`) value = { items: [], nextCursor: null };
+    else if (path === `${root}/tasks/${taskA}/assignment/history`) value = { items: [{
+      projectId, taskId: taskA, version: 1, taskRevisionId: taskRev(2), target: { kind: "owned", sessionId },
+      recipientActorId: "worker", state: "assigned", ack: null, actorId: "lead", reason: "上一版按职责分派", updatedAt: stamp,
+    }], nextCursor: null };
     else if (path === `${root}/tasks/${taskA}/attention`) value = { followUp: null, followUpHistory: [], items: [], itemsNextCursor: null };
     else if (path === `${root}/tasks/${taskA}/acceptance-relay`) value = { items: [{ relayId: id("33000110"), version: 1, operationId: "o", supersedesRelayId: null, arrangedBy: "lead",
       taskId: taskA, taskRevisionId: taskRev(3), deliveryId: deliveryNew, stage: "candidate", scopeKey: "tabs", scopeDescription: "五个页签的读写", entrypoint: null,
@@ -198,8 +205,10 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
     return page;
   };
   const page = await open("fixture-token");
-  const center = page.locator(`[data-task-page="${taskA}"]`);
+  const center = page.locator(`[data-task-page="${taskA}"]:visible`);
   const tab = async (name: string) => {
+    const more = center.locator("[data-task-more]");
+    if (await more.getAttribute("open") === null) await more.locator(":scope > summary").click();
     if (["运行与关联", "历史"].includes(name) && !await center.getByRole("tab", {name}).isVisible()) await center.locator("[data-task-diagnostics] > summary:visible").click();
     await center.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
     await center.getByRole("tab", { name: new RegExp(`^${name}`), selected: true }).waitFor();
@@ -232,7 +241,7 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   await latest.getByText("技术检查通过").waitFor();
   await latest.getByRole("link", { name: "核对这次运行 →" }).waitFor();
   assert.equal(await latest.getByRole("link", { name: "核对这次运行 →" }).getAttribute("href"), `/p/${projectId}/tasks/${taskA}?tab=runtime&run=${runId}`);
-  assert.match(await latest.innerText(), /qa-agent · 登记为智能体 · 已使用/);
+  assert.match(await latest.innerText(), /验收同事 · 登记为智能体 · 已使用/);
   assert.match(await panel.locator(`[data-delivery="${deliveryOld}"]`).innerText(), /历史交付[\s\S]*技术检查未通过[\s\S]*尚无这次交付的使用观察/);
   await panel.getByText(/候选验收 · 消息已入队 · 交给业务智能体/).waitFor();
   assert.doesNotMatch(await panel.innerText(), /Run|Session/);
@@ -306,8 +315,9 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   await fixed.getByRole("heading", { name: "固定历史任务修订" }).waitFor();
   await fixed.getByText("第 1 版正文").waitFor();
   assert.equal(await fixed.getByRole("button", { name: /提交|保存/ }).count(), 0, "a historical revision offers no writes");
-  await fixed.getByRole("link", { name: "返回当前任务" }).click();
+  await fixed.getByRole("link", { name: "返回当前任务" }).first().click();
   await page.waitForFunction(() => !location.search.includes("revision="));
+  await page.locator(`[data-task-page="${taskA}"]:visible`).getByRole("heading", { level: 1, name: "甲：重写任务页签" }).waitFor();
 
   // 任务操作: what this reviewer may do while the task is in progress; the Leader's plan keeps its recorded version.
   panel = await tab("任务操作");
@@ -358,7 +368,8 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   await cancel.getByLabel("理由与依据").fill("范围已变");
   await fixture("bump");
   await center.getByRole("button", { name: "重新读取当前任务" }).click();
-  await center.getByText("第 5 版", { exact: false }).first().waitFor();
+  await center.locator("[data-task-diagnostics] > summary").click();
+  await center.locator("[data-task-version]").getByText("第 5 版", { exact: false }).waitFor();
   await cancel.getByText("打开表单后内容已被更新").waitFor();
   assert.equal(await cancel.getByRole("button", { name: "取消任务" }).isDisabled(), true);
   await cancel.getByRole("button", { name: "取消任务" }).click({ force: true });
@@ -387,7 +398,7 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   await update.getByLabel("任务名称").fill("甲：又改了一次名");
   await fixture("bump"); await fixture("recover?what=task");
   await center.getByRole("button", { name: "重新读取当前任务" }).click();
-  await center.getByText("第 7 版", { exact: false }).first().waitFor();
+  await center.locator("[data-task-version]").getByText("第 7 版", { exact: false }).waitFor();
   await update.getByText("打开表单后内容已被更新").waitFor();
   assert.equal(await update.getByRole("button", { name: "保存任务内容" }).isDisabled(), true, "the edit is not sent on a version it was not written against");
   // Someone else renamed the task too: the name is decided field by field, never kept in one click.
@@ -437,6 +448,7 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   // A reader sees the records and no forms: the actions it may not take are counted, not listed.
   const viewer = await open("readonly-token");
   const viewerCenter = viewer.locator(`[data-task-page="${taskA}"]`);
+  await viewerCenter.locator("[data-task-more] > summary").click();
   await viewerCenter.getByRole("tab", { name: /^任务操作/ }).click();
   const actions = viewerCenter.getByRole("tabpanel").filter({ visible: true });
   await actions.getByText(/另有 \d+ 项操作需要任务写入或任务决定权限/).waitFor();

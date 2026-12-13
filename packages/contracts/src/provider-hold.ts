@@ -16,6 +16,7 @@ export type ProviderHoldCommand=z.infer<typeof providerHoldCommands[number]>;
 
 export interface ProviderHold {
   projectId:string;id:string;provider:'codex'|'claude';state:'held'|'released';category:string;
+  quotaResetAt:string|null;quotaResetText:string|null;
   causeSessionId:string|null;causeMessageId:string|null;reason:string;version:number;openedAt:string;
   releasedAt:string|null;releasedBy:string|null;releaseReason:string|null;
   /** Sessions resumed by the release and those it could not resume, with the refusal code. */

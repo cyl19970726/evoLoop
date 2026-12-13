@@ -93,23 +93,20 @@ for (const scenario of ["visible", "failure", "closed", "mine"] as const) test({
   await page.goto(`${base}/p/${projectId}/work${mine ? "?scope=mine" : ""}`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
-  // At 390px the list's filters sit in the navigation drawer; the table view fills the center.
+  // The list keeps its filters above the rows at phone width.
   const main = page.getByRole("main");
   const filterState = async (value: string) => {
-    await page.getByRole("button", { name: "打开项目导航" }).click();
-    // The state select opens from the rail's tools row (it is already in sight while a state other than the default is chosen).
-    const more = page.getByRole("button", { name: "筛选与排序", exact: true });
-    if (await more.count()) await more.click();
-    await page.getByLabel("任务状态筛选").selectOption(value);
-    await page.keyboard.press("Escape");
-    await page.getByRole("dialog").waitFor({ state: "detached" });
+    const more = main.locator("[data-more-filters]");
+    if (await more.getAttribute("open") === null) await more.locator(":scope > summary").click();
+    await main.getByLabel("任务状态筛选").selectOption(value);
   };
+  const row = (title: string) => main.locator("[data-task-row]").filter({ hasText: title });
   if (mine) {
     await main.getByText("我的承接信息尚未读全，当前结果不完整。", { exact: true }).waitFor();
     await page.waitForTimeout(300);
     assert.deepEqual(cursors, ["first"], "an unread assignment is not evidence to fetch more Tasks");
     await fetch(`${base}/__fixture/restore`);
-    await main.getByRole("row").filter({ hasText: current.title }).waitFor();
+    await row(current.title).waitFor();
     await page.waitForTimeout(300);
     assert.deepEqual(cursors, ["first"], "a matching current assignment stops continuation");
     assert.deepEqual(errors, []); return;
@@ -119,7 +116,7 @@ for (const scenario of ["visible", "failure", "closed", "mine"] as const) test({
     assert.deepEqual(cursors, ["first"], "the open list is read from the index, not by paging closed Tasks");
     assert.equal(await main.getByText("还没有任务", { exact: true }).count(), 0);
     await filterState("all");
-    await main.getByRole("row").filter({ hasText: "历史任务 1" }).first().waitFor();
+    await row("历史任务 1").first().waitFor();
     assert.deepEqual(errors, []); return;
   }
   if (failingPage) {
@@ -128,20 +125,20 @@ for (const scenario of ["visible", "failure", "closed", "mine"] as const) test({
     await fetch(`${base}/__fixture/restore`);
     await main.getByRole("button", { name: "加载更多", exact: true }).click();
   }
-  await main.getByRole("row").filter({ hasText: current.title }).waitFor({ timeout: 5000 });
+  await row(current.title).waitFor({ timeout: 5000 });
   await page.waitForTimeout(300);
   if (visibleScenario) {
     // The old assertion (“stop automatic continuation once a match is visible”) guarded a list that had to page through
     // closed Tasks to find open ones. The 未关闭 list is now read whole from the open-work index, so it never continues
-    // through Task pages at all: the replacement asserts exactly that, and that the footer says the list is complete.
+    // through Task pages at all. The overview count identifies the complete list without a pagination footer.
     assert.deepEqual(cursors, ["first"], "the open list needs no Task page beyond the first");
-    await main.getByRole("row").filter({ hasText: future.title }).waitFor();
-    await main.getByText("未关闭 2 项，已全部列出", { exact: true }).waitFor();
+    await row(future.title).waitFor();
+    await main.getByRole("img", { name: /^2 项没关的任务/ }).waitFor();
     assert.equal(await main.getByRole("button", { name: "加载更多", exact: true }).count(), 0);
     await filterState("todo");
     assert.match(page.url(), /[?&]state=todo/, "the filter is written into the address");
     await filterState("all");
-    await main.getByRole("row").filter({ hasText: "历史任务 1" }).first().waitFor();
+    await row("历史任务 1").first().waitFor();
     await main.getByText(/已载入 \d+ 项，后面还有，按编号顺序/).waitFor();
     assert.equal(await page.locator("body").evaluate(element => element.scrollWidth <= window.innerWidth), true);
     assert.deepEqual(errors, []); return;
@@ -149,11 +146,11 @@ for (const scenario of ["visible", "failure", "closed", "mine"] as const) test({
   assert.equal(cursors.filter(cursor => cursor === "second").length, failingPage ? 2 : 1);
   assert.equal(cursors.includes("third"), false, "stop automatic continuation once matching work is visible");
   await filterState("todo");
-  await main.getByRole("row").filter({ hasText: future.title }).waitFor({ timeout: 5000 });
+  await row(future.title).waitFor({ timeout: 5000 });
   assert.equal(cursors.filter(cursor => cursor === "third").length, 1);
   assert.match(page.url(), /[?&]state=todo/, "the filter is written into the address");
   await filterState("all");
-  await main.getByRole("row").filter({ hasText: "历史任务 1" }).first().waitFor();
+  await row("历史任务 1").first().waitFor();
   assert.equal(await page.locator("body").evaluate(element => element.scrollWidth <= window.innerWidth), true);
   assert.deepEqual(errors, []);
 });

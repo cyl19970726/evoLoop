@@ -1,0 +1,570 @@
+{
+  "schema_version": 1,
+  "diagram_type": "erd",
+  "meta": {
+    "title": "项目数据的核心对象",
+    "subtitle": "任务、过程文档和 Git 正式文档各有身份；固定依据把“这次按哪一版做”记下来",
+    "locale": "zh-CN",
+    "output": "docs/assets/data-objects.html",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "body",
+        "label": "正文在哪",
+        "focus": [
+          "task",
+          "task_revision",
+          "document_revision",
+          "process_document"
+        ],
+        "note": "Task 不存正文：每个任务修订指向一个固定的主正文修订。"
+      },
+      {
+        "id": "basis",
+        "label": "固定依据",
+        "focus": [
+          "task_revision",
+          "basis_set",
+          "basis_member",
+          "document_revision",
+          "runtime_run"
+        ],
+        "note": "开始执行时封存依据集合，Run 按这组依据运行；之后不能补写成员。"
+      },
+      {
+        "id": "git",
+        "label": "沉淀到 Git",
+        "focus": [
+          "document_revision",
+          "formal_source_decision",
+          "git_source_ref"
+        ],
+        "note": "Git 正式文档不进文档表，只登记仓库、路径、提交和哈希。"
+      },
+      {
+        "id": "result",
+        "label": "交付与使用",
+        "focus": [
+          "runtime_run",
+          "delivery",
+          "consumer_observation",
+          "task_revision"
+        ],
+        "note": "运行结束、交付、实际使用分开记录，验收另记 task_closure。"
+      }
+    ]
+  },
+  "layout": {
+    "mode": "grid",
+    "gapX": 72,
+    "gapY": 40
+  },
+  "entities": [
+    {
+      "id": "consumer_observation",
+      "label": "consumer_observation",
+      "tag": "执行与交付",
+      "row": 0,
+      "col": 0,
+      "attributes": [
+        {
+          "name": "observation_id",
+          "type": "uuid｜使用观察",
+          "key": "pk"
+        },
+        {
+          "name": "delivery_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "delivery.delivery_id"
+        },
+        {
+          "name": "observer_kind",
+          "type": "text｜human / agent"
+        },
+        {
+          "name": "result",
+          "type": "text｜used / failed / notUsed"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "delivery",
+      "label": "delivery",
+      "tag": "执行与交付",
+      "row": 1,
+      "col": 0,
+      "attributes": [
+        {
+          "name": "delivery_id",
+          "type": "uuid｜署名交付",
+          "key": "pk"
+        },
+        {
+          "name": "task_revision_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "task_revision.revision_id"
+        },
+        {
+          "name": "artifact_ref",
+          "type": "text｜产物位置"
+        },
+        {
+          "name": "content_hash",
+          "type": "text｜产物哈希"
+        },
+        {
+          "name": "technical_result",
+          "type": "text｜passed / failed"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "runtime_run",
+      "label": "runtime_run",
+      "tag": "执行与交付",
+      "row": 2,
+      "col": 0,
+      "attributes": [
+        {
+          "name": "run_id",
+          "type": "uuid｜一次运行",
+          "key": "pk"
+        },
+        {
+          "name": "basis_set_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "basis_set.basis_set_id"
+        },
+        {
+          "name": "session_id",
+          "type": "uuid｜承载的 Session"
+        },
+        {
+          "name": "state",
+          "type": "text｜requested … unknown"
+        },
+        {
+          "name": "native_turn_id",
+          "type": "text｜运行时的 Turn"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "task",
+      "label": "task",
+      "tag": "任务",
+      "row": 0,
+      "col": 1,
+      "attributes": [
+        {
+          "name": "task_id",
+          "type": "uuid｜稳定身份",
+          "key": "pk"
+        },
+        {
+          "name": "current_revision_id",
+          "type": "uuid｜当前修订"
+        },
+        {
+          "name": "content_revision_id",
+          "type": "uuid｜主正文修订"
+        },
+        {
+          "name": "state",
+          "type": "text｜四态，todo 起"
+        },
+        {
+          "name": "owner",
+          "type": "text｜负责职责"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "task_revision",
+      "label": "task_revision",
+      "tag": "任务",
+      "row": 1,
+      "col": 1,
+      "attributes": [
+        {
+          "name": "revision_id",
+          "type": "uuid｜不可变修订",
+          "key": "pk"
+        },
+        {
+          "name": "task_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "task.task_id"
+        },
+        {
+          "name": "content_revision_id",
+          "type": "uuid｜固定主正文",
+          "key": "fk",
+          "references": "document_revision.revision_id"
+        },
+        {
+          "name": "basis_set_id",
+          "type": "uuid｜本轮依据"
+        },
+        {
+          "name": "acceptance",
+          "type": "text｜验收"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "basis_set",
+      "label": "basis_set",
+      "tag": "任务",
+      "row": 2,
+      "col": 1,
+      "attributes": [
+        {
+          "name": "basis_set_id",
+          "type": "uuid｜依据集合",
+          "key": "pk"
+        },
+        {
+          "name": "task_revision_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "task_revision.revision_id"
+        },
+        {
+          "name": "sealed",
+          "type": "boolean｜封存后不可改"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "task_document_link",
+      "label": "task_document_link",
+      "tag": "导航链接",
+      "row": 0,
+      "col": 2,
+      "attributes": [
+        {
+          "name": "link_id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "task_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "task.task_id"
+        },
+        {
+          "name": "document_id",
+          "type": "uuid｜跟着最新版",
+          "key": "fk",
+          "references": "process_document.document_id"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "basis_member",
+      "label": "basis_member",
+      "tag": "依据成员",
+      "row": 2,
+      "col": 2,
+      "attributes": [
+        {
+          "name": "basis_set_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "basis_set.basis_set_id"
+        },
+        {
+          "name": "document_revision_id",
+          "type": "uuid｜固定修订",
+          "key": "fk",
+          "references": "document_revision.revision_id"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "process_document",
+      "label": "process_document",
+      "tag": "过程文档",
+      "row": 0,
+      "col": 3,
+      "attributes": [
+        {
+          "name": "document_id",
+          "type": "uuid｜稳定身份",
+          "key": "pk"
+        },
+        {
+          "name": "kind",
+          "type": "text｜task / issue / spec …"
+        },
+        {
+          "name": "status",
+          "type": "text｜draft…archived"
+        },
+        {
+          "name": "current_revision_id",
+          "type": "uuid｜当前修订"
+        },
+        {
+          "name": "adopted_revision_id",
+          "type": "uuid｜已采纳修订"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "document_revision",
+      "label": "document_revision",
+      "tag": "过程文档",
+      "row": 1,
+      "col": 3,
+      "attributes": [
+        {
+          "name": "revision_id",
+          "type": "uuid｜不可变修订",
+          "key": "pk"
+        },
+        {
+          "name": "document_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "process_document.document_id"
+        },
+        {
+          "name": "body",
+          "type": "text｜内联正文"
+        },
+        {
+          "name": "payload_ref",
+          "type": "uuid｜或受控原件"
+        },
+        {
+          "name": "format",
+          "type": "text｜markdown / html"
+        },
+        {
+          "name": "content_hash",
+          "type": "text｜内容哈希"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "git_source_ref",
+      "label": "git_source_ref",
+      "tag": "Git 正式文档",
+      "row": 0,
+      "col": 4,
+      "attributes": [
+        {
+          "name": "git_source_ref_id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "repository_id",
+          "type": "text｜仓库"
+        },
+        {
+          "name": "source_path",
+          "type": "text｜路径"
+        },
+        {
+          "name": "commit_hash",
+          "type": "text｜固定提交"
+        },
+        {
+          "name": "content_hash",
+          "type": "text｜内容哈希"
+        }
+      ],
+      "width": 300
+    },
+    {
+      "id": "formal_source_decision",
+      "label": "formal_source_decision",
+      "tag": "Git 正式文档",
+      "row": 1,
+      "col": 4,
+      "attributes": [
+        {
+          "name": "decision_id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "git_source_ref_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "git_source_ref.git_source_ref_id"
+        },
+        {
+          "name": "document_revision_id",
+          "type": "uuid｜来源修订",
+          "key": "fk",
+          "references": "document_revision.revision_id"
+        },
+        {
+          "name": "decision",
+          "type": "text｜含 incorporated"
+        }
+      ],
+      "width": 300
+    }
+  ],
+  "relationships": [
+    {
+      "id": "obs_delivery",
+      "from": "consumer_observation",
+      "to": "delivery",
+      "label": "使用了",
+      "fromCardinality": "many",
+      "toCardinality": "one",
+      "fromOptional": true
+    },
+    {
+      "id": "delivery_rev",
+      "from": "delivery",
+      "to": "task_revision",
+      "label": "交付哪一版",
+      "fromCardinality": "many",
+      "toCardinality": "one",
+      "fromOptional": true
+    },
+    {
+      "id": "run_basis",
+      "from": "runtime_run",
+      "to": "basis_set",
+      "label": "按这组依据运行",
+      "fromCardinality": "many",
+      "toCardinality": "one",
+      "fromOptional": true
+    },
+    {
+      "id": "rev_task",
+      "from": "task_revision",
+      "to": "task",
+      "label": "修订链",
+      "fromCardinality": "many",
+      "toCardinality": "one"
+    },
+    {
+      "id": "basis_rev",
+      "from": "basis_set",
+      "to": "task_revision",
+      "label": "每版一组",
+      "fromCardinality": "one",
+      "toCardinality": "one",
+      "fromOptional": true
+    },
+    {
+      "id": "link_task",
+      "from": "task_document_link",
+      "to": "task",
+      "label": "",
+      "fromCardinality": "many",
+      "toCardinality": "one",
+      "fromOptional": true
+    },
+    {
+      "id": "link_doc",
+      "from": "task_document_link",
+      "to": "process_document",
+      "label": "",
+      "fromCardinality": "many",
+      "toCardinality": "one",
+      "fromOptional": true
+    },
+    {
+      "id": "rev_body",
+      "from": "task_revision",
+      "to": "document_revision",
+      "label": "主正文",
+      "fromCardinality": "many",
+      "toCardinality": "one"
+    },
+    {
+      "id": "member_set",
+      "from": "basis_member",
+      "to": "basis_set",
+      "label": "成员",
+      "fromCardinality": "many",
+      "toCardinality": "one"
+    },
+    {
+      "id": "member_rev",
+      "from": "basis_member",
+      "to": "document_revision",
+      "label": "固定修订",
+      "fromCardinality": "many",
+      "toCardinality": "one",
+      "fromOptional": true
+    },
+    {
+      "id": "docrev_doc",
+      "from": "document_revision",
+      "to": "process_document",
+      "label": "修订链",
+      "fromCardinality": "many",
+      "toCardinality": "one"
+    },
+    {
+      "id": "fsd_docrev",
+      "from": "formal_source_decision",
+      "to": "document_revision",
+      "label": "来源",
+      "fromCardinality": "many",
+      "toCardinality": "one",
+      "fromOptional": true
+    },
+    {
+      "id": "fsd_git",
+      "from": "formal_source_decision",
+      "to": "git_source_ref",
+      "label": "目标",
+      "fromCardinality": "many",
+      "toCardinality": "one",
+      "fromOptional": true
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "链接和依据不同",
+      "items": [
+        "task_document_link 只指向文档，跟着最新版走。",
+        "basis_member 指向固定修订，说明这次按哪一版执行。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "只追加、不改写",
+      "items": [
+        "task_revision、document_revision、封存后的 basis_set 都不可修改或删除。",
+        "task 和 process_document 是当前指针，每次变化版本号恰好加一。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "图里省掉的",
+      "items": [
+        "task_closure（验收关闭）、impact_review（改版复核）、Role 与 Session 等表见正文和存储页。",
+        "每张表只列和关系有关的列。"
+      ]
+    }
+  ]
+}

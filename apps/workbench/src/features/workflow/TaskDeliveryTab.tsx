@@ -4,7 +4,7 @@
 // their own records and are never carried over to a newer revision.
 import React from "react";
 import { useQueries } from "@tanstack/react-query";
-import { hasPermission, type DocumentDetail, DocumentRevision, RuntimeRunRecord, TaskDetail } from "@evoloop/contracts";
+import { hasPermission, isProjectMember, type DocumentDetail, DocumentRevision, RuntimeRunRecord, TaskDetail } from "@evoloop/contracts";
 import { Button, StatusTag, cn } from "@evoloop/ui";
 import { api, ApiError, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/command";
@@ -29,6 +29,9 @@ import { actorRow, actorText } from "../../shared/actorPresentation";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
+import { TaskConditionList } from "./TaskConditionList";
+import { isWholeConditionReview, wholeConditionReviewNote } from "./taskReadingPresentation";
+
 type Observation = NonNullable<TaskDetail["observations"]>[number];
 const emptyDeliveries: Delivery[] = [];
 
@@ -52,8 +55,8 @@ function useDeliveryTitles(projectId: string, deliveries: Delivery[]) {
 }
 
 /** The same recorded read and observation link used by the CLI. Each remains a separate act by the named reader. */
-function HumanRelayAction({ context, item, observation, onChanged }: {
-  context: MutationContext; item: AcceptanceRelayView; observation?: Observation | undefined; onChanged(): void;
+function HumanRelayAction({ context, item, observation, mayLink, onChanged }: {
+  context: MutationContext; item: AcceptanceRelayView; observation?: Observation | undefined; mayLink: boolean; onChanged(): void;
 }) {
   const [pending, setPending] = React.useState<{
     step: "read" | "observation";
@@ -65,7 +68,7 @@ function HumanRelayAction({ context, item, observation, onChanged }: {
   async function record() {
     if (busy.current) return;
     const step = item.humanReadAt ? "observation" : "read";
-    if (step === "observation" && !observation) return;
+    if (step === "observation" && !pending && (!mayLink || !observation)) return;
     const fixed = pending ?? { step, command: { operationId: crypto.randomUUID(), expectedVersion: item.version,
       ...(step === "read" ? { evidence: "指定使用者本人确认已查阅这份固定验收安排。" } : { observationId: observation!.id }) } };
     busy.current = true;
@@ -80,6 +83,7 @@ function HumanRelayAction({ context, item, observation, onChanged }: {
       if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) {
         setPending(undefined);
         setStatus(errorText(cause));
+        if (cause.status === 403 && fixed.step === "observation") onChanged();
       } else {
         setPending(fixed);
         setStatus("这次接力操作的结果未确认。重试会核对原操作。");
@@ -90,10 +94,12 @@ function HumanRelayAction({ context, item, observation, onChanged }: {
     }
   }
   if (item.observationId) return null;
-  if (item.humanReadAt && !observation) return <Fine>已确认阅读。核对固定成果并登记使用观察后，可在这里关联该条记录。</Fine>;
+  if (item.humanReadAt && !mayLink && pending?.step !== "observation")
+    return <Fine>已确认阅读。关联使用观察需要任务写权限。</Fine>;
+  if (item.humanReadAt && !observation && !pending) return <Fine>已确认阅读。核对固定成果并登记使用观察后，可在这里关联该条记录。</Fine>;
   return <div className="flex flex-col items-start gap-1">
     <Button variant="secondary" size="compact" disabled={context.blocked || sending} onClick={() => void record()}>
-      {item.humanReadAt ? "关联本次使用观察" : "确认已读验收安排"}
+      {item.humanReadAt ? (mayLink ? "关联本次使用观察" : "核对原观察关联") : "确认已读验收安排"}
     </Button>
     {status && <p className="text-caption text-text-secondary" role="status">{status}</p>}
   </div>;
@@ -154,7 +160,8 @@ export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorI
   const open = detail.task.state === "in_progress";
   const precondition = preconditionStatus(convention, date, actorText);
   const mayReadRelay = allowHumanRelay && !!context && context.principal.identityKind === "human" &&
-    hasPermission(context.principal, projectId, "task") && !precondition?.waiting;
+    isProjectMember(context.principal, projectId) && !precondition?.waiting;
+  const mayLinkObservation = relays.data?.canLinkObservation ?? (!!context && hasPermission(context.principal, projectId, "task"));
   return <div className="flex flex-col gap-8">
     <TabSection title="交付记录" meta={deliveries.length ? `${deliveries.length} 次交付` : undefined}
       action={open ? <a href={actionsHref} className="text-label text-primary hover:underline">{precondition?.waiting ? "登记交付" : "登记交付或使用观察"}</a> : undefined}>
@@ -178,7 +185,7 @@ export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorI
           <Fine>{relayProgress(item)}</Fine>
           {context && mayReadRelay && item.mode === "human" && item.recipientActorId === actorId &&
             item.state === "pending" && item.deliveryId === latestId && item.taskRevisionId === detail.revision.id &&
-            <HumanRelayAction key={item.version} context={context} item={item}
+            <HumanRelayAction key={item.version} context={context} item={item} mayLink={mayLinkObservation}
               observation={(detail.observations ?? []).filter(result =>
                 result.deliveryId === item.deliveryId && result.observerKind === "human" && result.observer === actorId &&
                 result.actorId === actorId && Date.parse(result.createdAt) >= Date.parse(item.createdAt)).at(-1)}
@@ -271,8 +278,14 @@ export function ObservationRecord({ observation, projectId }: { observation: Obs
   return <div className={cn("flex flex-col gap-1.5 border-t border-border py-3", located ? "-mx-2 rounded-sm bg-selected px-2" : "px-0")} data-observation={observation.id} data-observation-located={located ? "" : undefined} {...(located ? { "aria-current": "true" } : {})}>
     <p className="text-label font-medium text-foreground">{actorText(observation.observer)} · {observerKindLabel[observation.observerKind]} · {observationResultLabel[observation.result]}</p>
     <Fine>观察登记于 {date(observation.createdAt)} · 登记者 {actorText(observation.actorId)}</Fine>
+    {observation.result !== "used" && <h5 className="m-0 text-label font-medium text-foreground">验收原话</h5>}
     <EvidenceText label="使用证据" value={observation.evidence} projectId={projectId} />
     <EvidenceText label="记录理由" value={observation.reason} projectId={projectId} />
+    {observation.conditionReview && <details className="text-label text-text-secondary">
+      <summary className="w-fit cursor-pointer">{isWholeConditionReview(observation) ? wholeConditionReviewNote : "逐条验收记录"}</summary>
+      <TaskConditionList projectId={projectId} identity={`observation-${observation.id}`}
+        conditions={observation.conditionReview.results.map(item => item.condition)} results={observation.conditionReview.results} />
+    </details>}
     <ActorIdentifiers actors={[["使用者", observation.observer], ["登记者", observation.actorId]]} />
   </div>;
 }

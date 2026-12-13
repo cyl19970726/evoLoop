@@ -61,7 +61,7 @@ test("the task page draws its head, step bar, checklist, timeline and right colu
   // 怎样算做成: the conditions numbered one per line, the last verdict as a sentence above them, and no 过了 / 没过 that no record says.
   const conditions = main.locator("[data-task-acceptance]");
   assert.equal(await conditions.locator("[data-condition-count]").getAttribute("data-condition-count"), "3");
-  assert.equal(await conditions.locator(".markdown-body ol > li").count(), 3);
+  assert.equal(await conditions.locator("[data-condition-count] > [data-condition-number]").count(), 3);
   assert.match(await conditions.locator("[data-condition-summary]").innerText(), /^3 条 · /);
   assert.equal(await conditions.locator("input[type=checkbox], [aria-checked]").count(), 0, "no condition is ticked: no record says which one is met");
   assert.doesNotMatch(await conditions.innerText(), /过了|没过/, "no per-condition result is made up");
@@ -279,8 +279,7 @@ test("awaiting delivery stays with the executor and condition notes agree with p
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const sentences = ["说明现状。", "提出建议。", "注明回看时间。"];
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-    // A prose-only contract can be counted after splitting. A preamble can contain further
-    // obligations, so its three bullets must not be labelled as the total for that contract.
+    // Legacy prose and prose followed by a list are both one condition.
     const acceptance = width === 1440 ? sentences.join("") : "先核对固定报告。\n\n" + sentences.map(line => "- " + line).join("\n");
     const page = await browser.newPage({ viewport: { width, height } });
     await page.route(`**/work-management/tasks/${task.id}`, async route => {
@@ -306,15 +305,486 @@ test("awaiting delivery stays with the executor and condition notes agree with p
       current: await current.getAttribute("data-relay-step"),
       washed: await current.evaluate(node => node.classList.contains("tone-wash")),
       what: await current.innerText(),
-      items: await conditions.locator(".markdown-body li").allTextContents(),
+      items: await conditions.locator("[data-condition-count] > [data-condition-number]").count(),
       count: await conditions.locator("[data-condition-count]").count(),
       verdict: await conditions.locator("[data-condition-verdict]").innerText(),
       boundary: await conditions.locator("[data-condition-boundary]").count(),
     }, {
-      current: "执行", washed: true, what: (await current.innerText()), items: sentences,
-      count: width === 1440 ? 1 : 0, verdict: "还没有交付，也还没有验收。", boundary: 0,
+      current: "执行", washed: true, what: (await current.innerText()), items: 1,
+      count: 1, verdict: "还没有交付，也还没有验收。", boundary: 0,
     }, `first open at ${width}px`);
     assert.match(await current.innerText(), /现在在这[\s\S]*交出成果/);
+    await page.close();
+  }
+});
+
+test("the task page keeps unchanged condition results after closure and folds only changed results", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { tasks, nowTasks, projection, taskDetail, docs } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const report = `/p/${projectId}/documents/${docs.report.id}?revision=${docs.report.rev}`;
+  const results = [
+    { number: 1, condition: "打开工作台。", result: "passed" },
+    { number: 2, condition: "核对任务列表。", result: "passed" },
+    { number: 3, condition: "读完交付物。", result: "failed", reason: `交付正文无法读回。详见[固定报告](http://127.0.0.1:4318${report})。` },
+    { number: 4, condition: "核对手机布局。", result: "notChecked" },
+  ];
+  for (const width of [1440, 390]) {
+    for (const view of ["current", "closed", "changed", "legacy", "long", "mixed", "whole"] as const) {
+      const closed = view === "closed" || view === "long" || view === "mixed" || view === "whole";
+      const task = closed ? tasks.t7 : tasks.t1;
+      const long = { number: 1, condition: "阅读固定报告并逐项核对。".repeat(50), result: "passed" };
+      const recorded = view === "long" ? [long] : view === "mixed"
+        ? results.map(item => ({ ...item, result: item.number === 4 ? "notChecked" : "passed", reason: undefined }))
+        : results;
+      const currentRevision = "13000000-0000-4000-8000-000000000002";
+      const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
+      await page.route(`**/api/projects/${projectId}/tasks/${task.id}`, async route => {
+        const response = await route.fetch(), detail = await response.json();
+        const numbered = recorded.map(item => `${item.number}. ${item.condition}`).join("\n");
+        const current = view === "mixed" || view === "whole" ? numbered + "\n\n原图另附。" : numbered;
+        const reviewedRevision = detail.revision.id;
+        detail.task.acceptance = detail.revision.acceptance = view === "changed" ? current.replace("读完交付物", "核对新版交付物") : current;
+        if (closed || view === "changed") {
+          detail.task.currentRevisionId = detail.revision.id = currentRevision;
+          detail.task.version = ++detail.revision.version;
+        }
+        if (closed) {
+          detail.task.state = detail.revision.state = "done";
+          detail.deliveries = taskDetail(nowTasks.g).deliveries.map((delivery: { id: string }) => ({ ...delivery, taskId: task.id }));
+        }
+        const delivery = detail.deliveries.at(-1);
+        detail.observations = [{ projectId, id: "13000000-0000-4000-8000-000000000001", taskId: task.id,
+          deliveryId: delivery.id, observer: "reviewer", observerKind: "agent", result: closed ? "used" : "failed", reason: closed ? "可关闭" : "整体未通过",
+          evidence: "尝试读交付物。", actorId: "reviewer", createdAt: delivery.createdAt,
+          ...(view !== "legacy" ? { conditionReview: {
+            taskRevisionId: reviewedRevision,
+            ...(view === "mixed" ? { format: "perCondition" } : {}),
+            results: view === "whole" ? [{ number: 1, condition: current, result: "notChecked" }] : recorded,
+          } } : {}) }];
+        await route.fulfill({ response, json: detail });
+      });
+      if (closed || view === "changed") {
+        const work = projection(task);
+        await page.route(`**/work-management/tasks/${task.id}`, route => route.fulfill({ json: {
+          ...work, version: work.version + 1, currentRevisionId: currentRevision, ...(view === "changed" ? { phase: "ready", delivery: null } : {}),
+        } }));
+      }
+      await page.goto(`${fixture.base}/p/${projectId}/work`);
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+      if (closed) await page.getByRole("link", { name: "看已关闭的任务" }).click();
+      await page.locator(`main [data-task-row="${task.id}"] a[data-row-title]`).click();
+      await page.waitForURL(url => url.pathname.endsWith(`/tasks/${task.id}`));
+      const intro = page.locator("[data-task-acceptance]");
+      const current = intro.locator(":scope > [data-condition-count] > [data-condition-number]");
+      const history = intro.locator("[data-condition-history]");
+      await current.nth(recorded.length - 1).waitFor();
+      if (view === "closed" || view === "long" || view === "changed") {
+        const status = current.locator(":scope > div > div > p");
+        assert.equal(await status.count(), view === "changed" ? 3 : recorded.length);
+        const position = await status.evaluateAll(labels => labels.map(label => {
+          const { left, right, top, bottom } = label.getBoundingClientRect();
+          const visible = top >= 0 && bottom <= innerHeight && label.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+          let scrolled = false;
+          for (let parent = label.parentElement; parent; parent = parent.parentElement) scrolled ||= parent.scrollTop !== 0;
+          return { top, visible, scrolled };
+        }));
+        assert.ok(position.every(row => row.visible && !row.scrolled), `first open at ${width}px (${view}): ${JSON.stringify(position)}`);
+      }
+      const marks = await current.evaluateAll(rows => rows.map(row => row.getAttribute("data-condition-result")));
+      if (view === "changed") {
+        await current.getByText("核对新版交付物。", { exact: true }).waitFor();
+        assert.deepEqual(marks, ["passed", "passed", null, "notChecked"]);
+        assert.equal(await history.getAttribute("open"), null);
+        await history.getByText("按上一版核的", { exact: true }).click();
+        const old = history.locator("[data-condition-result]");
+        assert.equal(await old.count(), 1);
+        assert.equal(await old.getAttribute("value"), "3");
+        assert.match(await old.innerText(), /读完交付物。[\s\S]*没过[\s\S]*交付正文无法读回/);
+        const link = old.getByRole("link", { name: "固定报告" });
+        assert.equal(await link.getAttribute("href"), report);
+        const initialDocument = await page.evaluate(() => performance.timeOrigin);
+        await link.click();
+        await page.waitForURL(fixture.base + report);
+        assert.equal(await page.evaluate(() => performance.timeOrigin), initialDocument);
+      } else {
+        assert.equal(await history.count(), 0);
+        if (view === "mixed" || view === "whole") {
+          assert.equal(await current.count(), 4);
+          assert.equal(await current.getByText("原图另附。", { exact: true }).count(), 0);
+          await intro.getByText("原图另附。", { exact: true }).waitFor();
+          const verdict = await intro.locator('[data-condition-verdict="used"]').innerText();
+          assert.match(verdict, /上次验收通过/);
+          if (view === "mixed") {
+            assert.match(verdict, /4 条里 3 条过了，1 条没核/);
+            assert.deepEqual(marks, ["passed", "passed", "passed", "notChecked"]);
+          } else {
+            await intro.getByText("这一次验收是按整段记的，没有逐条结果", { exact: true }).waitFor();
+            assert.doesNotMatch(await intro.innerText(), /还没核/);
+            assert.deepEqual(marks, [null, null, null, null]);
+          }
+        } else if (view === "legacy") {
+          await intro.getByText("这次验收没有逐条记录", { exact: true }).waitFor();
+          assert.deepEqual(marks, [null, null, null, null]);
+        } else {
+          if (closed) await page.locator('[data-task-brief="closed"]').waitFor();
+          assert.deepEqual(marks, recorded.map(item => item.result));
+          if (view !== "long") {
+            const failed = current.nth(2);
+            assert.match(await failed.innerText(), /交付正文无法读回/);
+            assert.equal(await failed.getByRole("link", { name: "固定报告" }).getAttribute("href"), report);
+          }
+        }
+      }
+      await page.close();
+    }
+  }
+});
+
+test("from Today the task side names the worker, the recorded reason and the current delivery", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { actorId, id, projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { assignmentOf, docs, nowTasks, projection, taskDetail, workIndex } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const api = `**/api/projects/${projectId}`;
+  const samples = [
+    { key: "rework", task: nowTasks.a, reason: "other-task", words: /另一项任务/ },
+    { key: "acceptance", task: nowTasks.b, reason: "handed-over", words: /这一轮已经交付，在等.+验收。/ },
+    { key: "unassigned", task: nowTasks.d, reason: "nobody", words: /还没派人/ },
+    { key: "running", task: nowTasks.e, reason: "moving", words: /^正在做。$/ },
+    { key: "todo-confirm", task: { ...nowTasks.c, title: "待办：当前版已派", state: "todo", phase: "awaiting_assignment",
+      agent: "docs", owner: "docs", ack: "assigned", delivery: false, obs: null }, reason: "not-acknowledged", words: /等它确认接手/ },
+    { key: "confirm", task: { ...nowTasks.f, state: "in_progress", phase: "awaiting_assignment", ack: "assigned" }, reason: "not-acknowledged", words: /等它确认接手/ },
+  ];
+  const reportRevision = docs.report.rev;
+  const visualRevision = docs.rule.oldRev;
+  for (const width of [1440, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
+    page.setDefaultTimeout(7500);
+    await page.route(`${api}/tasks?limit=*`, route => route.fulfill({ json: {
+      items: samples.map(({ task }) => taskDetail(task).task), nextCursor: null,
+    } }));
+    await page.route(`${api}/work-management/index?view=tasks&*`, route => {
+      const items = samples.map(({ task }) => projection(task));
+      return route.fulfill({ json: { ...workIndex(false), items, total: items.length } });
+    });
+    for (const { key, task } of samples) {
+      const item = projection(task);
+      const detail = taskDetail(task);
+      let assignment = assignmentOf(task);
+      if (key === "todo-confirm") assignment = { ...assignment, recipientActorId: actorId };
+      if (key === "rework") {
+        detail.deliveries[0].taskRevisionId = id(999);
+        detail.observations[0].evidence = `报告文档 ${docs.report.id}@${reportRevision}`;
+        detail.revision.visualEvidence = { affectsInterface: true, documents: [{ documentId: docs.rule.id, revisionId: visualRevision }] };
+        await page.route(`${api}/documents/${docs.report.id}`, async route => {
+          const response = await route.fetch();
+          const document = await response.json();
+          document.document.currentRevisionId = id(998);
+          await route.fulfill({ response, json: document });
+        });
+      }
+      let history = assignment ? [assignment] : [];
+      if (key === "running") {
+        const entry = id(990);
+        const at = "2026-12-11T00:01:09.446Z";
+        const run = item.latestRun;
+        const requested = { ...assignment, version: 1, state: "assigned", ack: null, taskRevisionId: id(991),
+          reason: `Session line: execution confirmation requested (entry ${entry})`, updatedAt: "2026-12-11T00:00:17.360Z" };
+        const confirmed = { ...requested, version: 2, state: "accepted", ack: { ...assignment.ack, at }, updatedAt: at, reason: "本人确认" };
+        const started = { ...requested, version: 3, taskRevisionId: id(992), updatedAt: "2026-12-11T00:01:31.440Z",
+          reason: `Session line: assigned on the started revision (entry ${entry})` };
+        assignment = { ...started, version: 4, taskRevisionId: detail.revision.id, updatedAt: "2026-12-11T00:01:31.453Z",
+          reason: "Runtime dispatch reserved with unchanged Task input" };
+        history = [assignment, started, confirmed, requested];
+        const runRecord = {
+          id: run.runId, projectId, taskId: task.id, taskRevisionId: detail.revision.id, sessionId: assignment.target.sessionId, state: "running",
+          version: 2, nativeTurnId: id(993), createdAt: assignment.updatedAt, updatedAt: "2026-12-11T00:01:33.945Z",
+        };
+        await page.route(`${api}/runtime/runs?taskId=${task.id}`, route => route.fulfill({ json: [runRecord] }));
+        await page.route(`${api}/runtime/runs/${run.runId}`, route => route.fulfill({ json: runRecord }));
+        await page.route(`${api}/runtime/runs/${run.runId}/events`, route => route.fulfill({json:[{
+          projectId, runId: run.runId, sessionId: assignment.target.sessionId, nativeTurnId: id(993), kind: "run.bound",
+          createdAt: "2026-12-11T00:01:33.945Z",
+        }]}));
+        item.assignment.state = "assigned";
+      }
+      await page.route(`${api}/tasks/${task.id}`, route => route.fulfill({ json: detail }));
+      await page.route(`${api}/work-management/tasks/${task.id}`, route => route.fulfill({ json: item }));
+      await page.route(`${api}/tasks/${task.id}/assignment`, route => route.fulfill({ json: assignment }));
+      await page.route(`${api}/tasks/${task.id}/assignment/history?*`, route => route.fulfill({ json: { items: history, nextCursor: null } }));
+    }
+    for (const { key, task, reason, words } of samples) {
+      await page.goto(`${fixture.base}/p/${projectId}/overview`);
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+      await page.locator(`[data-daily-task="${task.id}"]`).getByRole("link", { name: task.title, exact: true }).click().catch(async error => {
+        throw new Error(`${key}, ${width}px at ${page.url()}: ${await page.locator("[data-daily-task]").allInnerTexts()}`, { cause: error });
+      });
+      await page.getByRole("heading", { level: 1, name: task.title, exact: true }).waitFor();
+      if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();
+      const facts = page.locator(`[data-task-facts="${task.id}"]:visible`);
+      const who = facts.locator(`[data-task-agent][data-who-reason="${reason}"]`);
+      await who.locator("[data-who-status]").waitFor({ timeout: 7500 }).catch(async error => {
+        throw new Error(`${key}, ${width}px: ${await facts.locator("[data-task-agent]").innerText()}`, { cause: error });
+      });
+      assert.equal(await who.locator("p").count(), 2, `${key}, ${width}px`);
+      assert.ok(await who.locator("[data-who-name]").innerText());
+      assert.match(await who.locator("[data-who-status]").innerText(), words);
+      const visible = await page.locator("body").innerText();
+      assert.doesNotMatch(visible, /里程碑只是标签|系统尚未单独标记它们|当前修订尚无交付|历史交付不沿用|逐条是否满足没有记录|当前修订 · 点开看历史|主正文|规范/);
+      if (key === "running") assert.doesNotMatch(visible, /还没确认接手|等它确认接手/);
+      const history = facts.getByRole("button", { name: "历次修改", exact: true });
+      assert.equal(await history.getAttribute("aria-expanded"), "false");
+      if (key === "acceptance") {
+        assert.match(await facts.locator("[data-delivery-current]").innerText(), /已交付（第二次.*等验收/);
+        assert.equal(await facts.locator("[data-delivery-earlier]").innerText(), "之前交过一次，验收通过。");
+      }
+      if (key === "rework") {
+        assert.equal(await facts.locator("[data-delivery-current]").innerText(), "这一轮返工还没有交付。");
+        assert.equal(await facts.locator("[data-delivery-earlier]").innerText(), "之前交过一次，验收没通过。");
+        assert.match(await who.getByRole("link", { name: "进入对话" }).getAttribute("href") ?? "", /\/sessions\?session=/);
+        await who.getByRole("button", { name: "换人做" }).click();
+        await who.getByRole("button", { name: "取消", exact: true }).click();
+        await history.click();
+        await facts.getByRole("link", { name: "历史修订与决定" }).waitFor();
+        await history.click();
+        for (const [label, entry] of [["当前图和目标图", docs.rule], ["第一次验收报告：没通过", docs.report]] as const) {
+          const revision = entry === docs.rule ? visualRevision : reportRevision;
+          await facts.getByRole("button", { name: new RegExp(label) }).click();
+          const open = page.getByRole("link", { name: "在中间打开" });
+          await open.waitFor();
+          assert.equal(await open.getAttribute("href"), `/p/${projectId}/documents/${entry.id}?revision=${revision}`);
+          await page.getByRole("tab", { name: "信息", exact: true }).click();
+        }
+        await facts.getByRole("link", { name: "看每一次交付和验收" }).click();
+        await page.waitForURL(url => url.searchParams.get("tab") === "delivery");
+      }
+      if (key === "running") {
+        await who.getByRole("link", { name: "接手记录", exact: true }).click();
+        await page.waitForURL(url => url.searchParams.get("section") === "assignment-record");
+        const record = page.locator("[data-task-assignment-record]");
+        await record.getByText("正在做", { exact: true }).waitFor();
+        await record.getByText("开始运行", { exact: true }).waitFor();
+        assert.match(await record.innerText(), /12-11 08:01[\s\S]*本人确认/);
+        assert.doesNotMatch(await record.innerText(), /待确认|Runtime dispatch|队伍事件/);
+        assert.equal(await page.locator("[data-task-more]").evaluate(node => node.open), false);
+        assert.equal(await record.locator("[data-assignment-diagnostics]").evaluate(node => node.open), false);
+        await page.waitForFunction(() => {
+          const record = document.querySelector("[data-task-assignment-record]");
+          const heading = record?.querySelector("summary")?.getBoundingClientRect();
+          return heading && heading.top >= 0 && heading.bottom <= innerHeight && document.activeElement === record && !document.querySelector('[role="dialog"][aria-modal="true"]');
+        }).catch(async error => {
+          const landing = await record.evaluate(node => ({
+            top: node.getBoundingClientRect().top,
+            viewport: innerHeight,
+            focused: document.activeElement === node,
+            drawer: !!document.querySelector('[role="dialog"][aria-modal="true"]'),
+          }));
+          throw new Error(`${width}px record landing: ${JSON.stringify(landing)}`, { cause: error });
+        });
+        if (width === 390) {
+          const recordAddress = page.url();
+          await page.getByRole("button", { name: "任务信息", exact: true }).click();
+          await who.getByRole("link", { name: "接手记录", exact: true }).click();
+          await page.getByRole("dialog").waitFor({ state: "hidden" });
+          await page.waitForFunction(() => document.activeElement?.hasAttribute("data-task-assignment-record"));
+          assert.equal(page.url(), recordAddress);
+          assert.equal(await record.evaluate(node => node.open), true);
+        }
+      }
+
+      if (key === "confirm" || key === "todo-confirm") {
+        await who.getByRole("link", { name: "确认接手", exact: true }).click();
+        await page.waitForURL(url => url.searchParams.get("tab") === "runtime");
+        if (width === 390 && await page.getByRole("dialog").isVisible()) await page.keyboard.press("Escape");
+        const record = page.locator("[data-assignment]");
+        await record.getByText("已分派，待确认接手", { exact: true }).waitFor();
+        if (key === "todo-confirm") {
+          await record.getByText("本人确认接手", { exact: true }).click();
+          await record.getByLabel("实际接手的证据").waitFor();
+          await page.locator("[data-task-assignment-record] summary").first().click();
+          const reader = page.locator("[data-task-assignment-record]");
+          await reader.getByRole("link", { name: "确认接手", exact: true }).waitFor();
+          assert.match(await reader.locator("[data-assignment-now]").innerText(), /等它确认接手/);
+        } else {
+          await record.getByText("记录负责人观察到接手", { exact: true }).waitFor();
+        }
+      }
+    }
+    await page.close();
+  }
+});
+
+test("the stopped task keeps its acceptance, states the closure decision and opens only its own decision request", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
+  const { id, projectId, token } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href);
+  const { assignmentOf, nowTasks, projection, taskDetail, workIndex } = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href);
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const api = `**/api/projects/${projectId}`;
+  const hello = "2026-12-07T20:08:00.488Z";
+  const bound = "2026-12-07T20:08:07.897Z";
+  const stopped = "2026-12-07T20:28:20.661Z";
+  const rework = nowTasks.a;
+  const passing = nowTasks.c;
+  const closed = nowTasks.g;
+  const taskRevisionId = projection(rework).currentRevisionId;
+  const proposal = { completionBoundary: "merged" };
+  const completion = { boundary: "merged", met: true, pullRequest: 622, reason: "合并已确认" };
+  const original = assignmentOf(rework);
+  const entry = id(991);
+  const requested = { ...original, version: 5, state: "assigned", ack: null, taskRevisionId: id(992),
+    reason: `Session line: execution confirmation requested (entry ${entry})` };
+  const confirmed = { ...requested, version: 6, state: "accepted", ack: { ...original.ack, at: hello }, updatedAt: hello, reason: "本人确认" };
+  const started = { ...requested, version: 7, taskRevisionId: id(993), updatedAt: "2026-12-07T20:08:05.652Z",
+    reason: `Session line: assigned on the started revision (entry ${entry})` };
+  const assigned = { ...started, version: 8, taskRevisionId, updatedAt: "2026-12-07T20:08:05.702Z",
+    reason: "Runtime dispatch reserved with unchanged Task input" };
+  const earlier = { ...requested, version: 3, taskRevisionId: id(989), reason: "重新派出", updatedAt: "2026-12-07T20:04:13.000Z" };
+  const released = { ...earlier, version: 4, state: "released", reason: "Returned by the Session: 已说明缘由", updatedAt: "2026-12-07T20:04:58.000Z" };
+  const first = { ...earlier, version: 1, reason: "最初派出", updatedAt: "2026-12-07T18:52:01.000Z" };
+  const firstAcceptedAt = "2026-12-07T18:52:43.000Z";
+  const firstAccepted = { ...first, version: 2, state: "accepted", ack: { ...original.ack, at: firstAcceptedAt }, updatedAt: firstAcceptedAt };
+  const item = projection(rework);
+  const runId = item.latestRun.runId;
+  const events = [
+    { kind: "run.bound", createdAt: bound, detail: "bound" },
+    { kind: "run.status", createdAt: stopped, detail: "failed; completedAtUtc=2026-12-07T20:27:24.000Z" },
+  ].map((event, index) => ({ ...event, projectId, runId, id: id(995 + index), sessionId: original.target.sessionId, nativeTurnId: id(997) }));
+  const runRecord = { id: runId, projectId, taskId: rework.id, taskRevisionId, sessionId: original.target.sessionId,
+    state: "failed", failureCategory: "quota_exhausted", version: 3, nativeTurnId: id(997), createdAt: assigned.updatedAt, updatedAt: stopped };
+  const firstRun = { ...runRecord, id: id(988), taskRevisionId: id(987), nativeTurnId: id(986),
+    state: "completed", failureCategory: null, createdAt: "2026-12-07T18:52:49.000Z", updatedAt: "2026-12-07T19:09:39.000Z" };
+  const firstEvents = [
+    { ...events[0], runId: firstRun.id, nativeTurnId: firstRun.nativeTurnId, createdAt: "2026-12-07T18:52:51.000Z" },
+    { ...events[1], runId: firstRun.id, nativeTurnId: firstRun.nativeTurnId, createdAt: firstRun.updatedAt, detail: "completed" },
+  ];
+  const request = { kind: "decision_request", id: id(998), title: "怎样收尾？", detail: "本轮对照图已经封存。", proposedBy: "leader",
+    at: bound, taskId: rework.id, options: [], version: 1 };
+  for (const width of [1440, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, timezoneId: "Asia/Shanghai" });
+    await page.clock.setFixedTime(new Date("2026-12-10T16:00:00Z"));
+    page.setDefaultTimeout(10000);
+    let answered = false;
+    await page.route(`${api}/tasks?limit=*`, route => route.fulfill({ json: {
+      items: [rework, passing, closed].map(task => taskDetail(task).task), nextCursor: null,
+    } }));
+    await page.route(`${api}/work-management/index?view=tasks&*`, route => {
+      const items = [rework, passing, closed].map(task => projection(task));
+      return route.fulfill({ json: { ...workIndex(), items, total: items.length } });
+    });
+    await page.route(`${api}/decisions-for-me`, route => route.fulfill({ json: {
+      observedAt: bound, items: [{ ...request, id: id(999), taskId: passing.id, title: "另一项任务的请求" }, ...(answered ? [] : [request])],
+    } }));
+    await page.route("**/api/commands", async route => {
+      const command = route.request().postDataJSON();
+      assert.equal(command.type, "decision.request.answer");
+      assert.equal(command.requestId, request.id);
+      answered = true;
+      await route.fulfill({ json: { status: "applied", operationId: command.operationId, entityId: request.id, version: 2 } });
+    });
+    await page.route(`${api}/runtime/runs/${runId}`, route => route.fulfill({ json: runRecord }));
+    await page.route(`${api}/runtime/runs?taskId=${rework.id}`, route => route.fulfill({ json: [firstRun, runRecord] }));
+    await page.route(`${api}/runtime/runs/${firstRun.id}/events`, route => width === 390
+      ? route.fulfill({ status: 503, json: { message: "运行事件暂时读不到" } })
+      : route.fulfill({ json: firstEvents }));
+    await page.route(`${api}/runtime/runs/${runId}/events`, route => route.fulfill({ json: events }));
+    await page.route(`${api}/tasks/${rework.id}/assignment`, route => route.fulfill({ json: assigned }));
+    await page.route(`${api}/tasks/${rework.id}/assignment/history?*`, route => route.fulfill({ json: {
+      items: [assigned, started, confirmed, requested, released, earlier, firstAccepted, first], nextCursor: null,
+    } }));
+    await page.route(`${api}/work-management/tasks/${rework.id}`, route => route.fulfill({ json: {
+      ...item, assignment: { ...item.assignment, state: "assigned", taskRevisionId }, delivery: null, latestRun: { runId, state: "failed" },
+    } }));
+    for (const task of [rework, passing, closed]) {
+      const detail = taskDetail(task);
+      if (task === rework) detail.deliveries[0].taskRevisionId = requested.taskRevisionId;
+      await page.route(`${api}/tasks/${task.id}`, route => route.fulfill({ json: { ...detail, completion, proposal } }));
+    }
+    const login = async () => {
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+    };
+    const open = async (task: { id: string; title: string }) => {
+      await page.goto(`${fixture.base}/p/${projectId}/work`);
+      await login();
+      await page.locator(`main [data-task-row="${task.id}"] a[data-row-title]`).click();
+      await page.getByRole("heading", { level: 1, name: task.title, exact: true }).waitFor();
+    };
+    await open(rework);
+    const brief = page.locator('[data-task-still="stopped"]');
+    await brief.waitFor();
+    const signal = await brief.innerText();
+    assert.match(signal, /12-08 04:08 接手并开了工，之后没有交付。已停 .+，现在没在运行。/);
+    const conditions = page.locator("[data-task-acceptance]");
+    assert.match(await conditions.innerText(), /上次验收没通过[\s\S]*等返工后重新交付/);
+    assert.doesNotMatch(await conditions.innerText(), /可以关闭/);
+    if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();
+    const facts = page.locator(`[data-task-facts="${rework.id}"]:visible`);
+    const sidebar = facts.locator('[data-task-agent][data-who-reason="stopped"]');
+    await sidebar.locator("[data-who-status]").waitFor();
+    assert.equal(await sidebar.locator("[data-who-status]").innerText(), signal.replace(/^它现在没在动/u, "没在动"));
+    assert.doesNotMatch(await page.locator("body").innerText(), /等它确认接手|还没确认接手/);
+    assert.equal(await sidebar.getByRole("link", { name: "确认接手", exact: true }).count(), 0);
+    await sidebar.getByRole("link", { name: "接手记录", exact: true }).waitFor();
+    assert.equal(await sidebar.locator("[data-task-decision]").count(), 1);
+    const go = sidebar.getByRole("link", { name: "去决定", exact: true });
+    const anchor = (await go.getAttribute("href"))!.split("#")[1];
+    await go.click();
+    const target = page.locator(`[id="${anchor}"]`);
+    await target.getByText(request.title, { exact: true }).waitFor();
+    await target.getByLabel("你的决定").fill("照这轮结果收尾。");
+    await target.getByLabel("理由").fill("原图已封存。");
+    await target.getByRole("button", { name: "答复", exact: true }).click();
+    await target.waitFor({ state: "detached" });
+    assert.equal(answered, true);
+    await open(rework);
+    if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();
+    await sidebar.locator("[data-who-status]").waitFor();
+    assert.equal(await sidebar.locator("[data-task-decision]").count(), 0);
+    await sidebar.getByRole("link", { name: "接手记录", exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get("section") === "assignment-record");
+    const reader = page.locator("[data-task-assignment-record]");
+    await reader.getByText("12-08 04:28 停下。模型服务的额度或余额用完了。", { exact: true }).waitFor();
+    assert.match(await reader.innerText(), /一共 3 次[\s\S]*本人确认/);
+    assert.match(await reader.innerText(), /下一步由.+返工并重新交付/);
+    assert.doesNotMatch(await reader.innerText(), /下一步由职责 · /);
+    assert.doesNotMatch(await reader.innerText(), /待确认|Runtime dispatch|task_timing|对账|队伍事件|使用失败/);
+    assert.equal(await reader.locator("[data-assignment-round]:visible").count(), 1);
+    const oldEventRead = page.waitForResponse(response => response.url().endsWith(`/runtime/runs/${firstRun.id}/events`));
+    await reader.getByText("更早的 2 次分派", { exact: true }).click();
+    assert.equal((await oldEventRead).status(), width === 390 ? 503 : 200);
+    const older = reader.locator("[data-assignment-earlier] [data-assignment-round]");
+    assert.equal(await older.count(), 2);
+    assert.doesNotMatch(await older.first().innerText(), /开工/);
+    if (width === 390) {
+      await older.last().getByText("开工记录暂时没读到", { exact: true }).waitFor();
+      assert.doesNotMatch(await older.last().innerText(), /没有开工记录/);
+    } else await older.last().getByText("12-08 03:09", { exact: true }).waitFor();
+    const diagnostics = reader.locator("[data-assignment-diagnostics]");
+    assert.equal(await diagnostics.evaluate(node => node.open), false);
+    await diagnostics.locator("summary").click();
+    assert.match(await diagnostics.innerText(), /已为本轮安排运行，任务内容和执行者没有变[\s\S]*Runtime dispatch reserved/);
+    assert.equal(await page.locator("[data-task-more]").evaluate(node => node.open), false);
+
+
+    await open(passing);
+    await conditions.getByText("PR #622 已合并进主干，可以关闭。", { exact: true }).waitFor();
+    await page.goto(`${fixture.base}/p/${projectId}/tasks/${closed.id}`);
+    await login();
+    await conditions.waitFor();
+    assert.doesNotMatch(await conditions.innerText(), /可以关闭/);
     await page.close();
   }
 });

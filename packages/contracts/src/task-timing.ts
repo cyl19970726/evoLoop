@@ -40,6 +40,7 @@ export interface TaskTimingView extends TaskTimingInput {
   nextTaskId: string | null;
   /** Next unmaterialized calendar slot, only while daily repetition is active. */
   nextAtUtc: string | null;
+  waitForPreviousClosure?: boolean;
   waitingReason: string | null;
   futureTemplate: { title: string; content: string; acceptance: string };
   occurrences: { taskId: string; executeAtUtc: string; state: "todo" | "in_progress" | "done" | "cancelled" }[];
@@ -64,6 +65,8 @@ export interface TaskTimingSeriesSummary extends TaskTimingInput {
 export interface TaskTimingSeriesPage { items: TaskTimingSeriesSummary[]; nextCursor: string | null }
 
 export interface TaskTimingQueries {
+  /** Consume this due daily slot only when its registered destination still matches, in the line append transaction. */
+  claimDispatch?(taskId: string, sessionId: string, actorId: string, now: string): Promise<string | null>;
   get(taskId: string): Promise<TaskTimingView | null>;
   /** Series of this project, most recently changed first; a Task without timing is never listed. */
   list(limit: number, cursor?: string): Promise<TaskTimingSeriesPage>;

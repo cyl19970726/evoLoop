@@ -56,6 +56,8 @@ test("协作回执 reconciles, reads attempts, polls, applies a remote edit and 
           }
         } else if (path === "/api/session") value = { principal: { actorId: "owner", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
         else if (path === root) value = { id: projectId, title: "协作回执回归项目", createdAt: stamp };
+        // The deployment has the external sync switched on: the page is drawn (shared/collaborationSwitch.ts).
+        else if (path === `${root}/capabilities`) value = { projectId, status: "available", items: [{ key: "feishu", scope: "project", readAt: "start", state: "configured", reason: null, pending: null, callerGranted: true, callerReason: null }] };
         else if (path.startsWith(`${root}/tasks/`)) value = { task: tasks.find(item => path.endsWith(item.id)) };
         else if (path === base) value = { configured: true, verifiedAtUtc, error: null, deliveries: { items: deliveries, nextCursor: null }, incoming: { items: incomings, nextCursor: null },
           incomingPending: incomings.filter(item => ["pending", "review-only", "unknown"].includes(item.state)).length };
@@ -172,7 +174,10 @@ test("协作回执 says it cannot judge when the collaboration state cannot be r
       if (url.pathname.startsWith("/api/")) {
         if (url.pathname === `${root}/collaboration`) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ message: "协作服务暂时不可用" })); return; }
         const value = url.pathname === "/api/session" ? { principal: { actorId: "owner", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} }
-          : url.pathname === root ? { id: projectId, title: "协作回执回归项目", createdAt: stamp } : { items: [], nextCursor: null };
+          : url.pathname === root ? { id: projectId, title: "协作回执回归项目", createdAt: stamp }
+          // The deployment has the external sync switched on: the page is drawn, and says its own state cannot be read.
+          : url.pathname === `${root}/capabilities` ? { projectId, status: "available", items: [{ key: "feishu", scope: "project", readAt: "start", state: "configured", reason: null, pending: null, callerGranted: true, callerReason: null }] }
+          : { items: [], nextCursor: null };
         res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(value)); return;
       }
       try {

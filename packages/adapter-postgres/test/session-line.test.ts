@@ -16,10 +16,11 @@ const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
 const schema = `el_line_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
-const uow = new PostgresUnitOfWork(pool);
+const uow = new PostgresUnitOfWork(pool, { lead: async (_client, projectId, actor) => projectId === p && actor === "lead" });
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const businessActors = new Map<string, string>();
-const deps = { uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
+const deps = { uow, canReceiveHandoff: async (_project: string, actor: string) => actor === "human",
+  memberRegistered: async (_project: string, actor: string) => ["lead", "worker", "agent", "human"].includes(actor), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
   sessionLineBusinessActor: async (_projectId: string, sessionId: string) => businessActors.get(sessionId) ?? null };
 const workflow = new WorkflowService(deps);
 const runtime = new RuntimeWorkflowService(deps);
@@ -913,4 +914,191 @@ test("Q2 defect 52eb5ecf (re-work): a hold made by the line's own pump — not b
   assert.deepEqual(kinds, ["task.queued", "task.turn", "task.held", "task.resumed"]);
   const left = await entryOf(t);
   await apply({ type: "line.remove", projectId: p, operationId: randomUUID(), entryId: left.id, expectedVersion: left.version, reason: "hold readback cleanup" });
+});
+
+test("named dispatch isolates one member, preserves the Task, and lets only the line pump send a task-only confirmation", async () => {
+  await cleanLine();
+  const person = { ...worker, actorId: "human", decisions: false };
+  const members = [
+    { name: "lead", actorId: lead.actorId, roleId: role },
+    { name: "fix", actorId: worker.actorId, roleId: role, sessionId: session },
+    { name: "review", actorId: person.actorId, roleId: role },
+  ];
+  const configure = { type: "team.configure" as const, projectId: p, operationId: randomUUID(), expectedVersion: 0,
+    spec: { members, routes: [{ from: "lead", to: "fix", via: "task" as const }, { from: "lead", to: "review", via: "task" as const }] },
+    reason: "two named routes" };
+  assert.equal(await reject(configure, managementOnly), "FORBIDDEN");
+  assert.equal(await reject({ ...configure, operationId: randomUUID(), spec: { ...configure.spec,
+    members: members.map(m => m.name === "fix" ? { ...m, actorId: "agent" } : m) } }), "TEAM_BINDING_CHANGED");
+  await apply(configure);
+  assert.equal(await reject({ ...configure, operationId: randomUUID() }), "VERSION_CONFLICT");
+  assert.equal((await workflow.getTeam(lead, p))!.version, 1);
+
+  const dispatch = (taskId: string, to: string) => ({ type: "team.dispatch" as const, projectId: p, operationId: randomUUID(),
+    taskId, expectedTaskVersion: 1, expectedTeamVersion: 1, to, reason: "Check the scoped case and record the result" });
+  const personal = await newTask("Check the missing approval");
+  const ask = dispatch(personal, "review");
+  assert.equal(await reject({ ...ask, expectedTeamVersion: 2, operationId: randomUUID() }), "VERSION_CONFLICT");
+  assert.equal(await reject({ ...ask, expectedTaskVersion: 2, operationId: randomUUID() }), "VERSION_CONFLICT");
+  assert.equal(await reject(dispatch(personal, "unknown")), "TEAM_ROUTE_DENIED");
+  const [a, b] = await Promise.all([apply(ask), apply(ask)]);
+  assert.deepEqual(a, b);
+  const waiting = await readLeaderWorkTask(pool, p, personal);
+  assert.equal(waiting?.responsible.id, person.actorId);
+  assert.equal(waiting?.phase, "awaiting_assignment");
+  assert.equal(waiting?.timing.current.waitingFor.kind, "user");
+  assert.equal(waiting?.personalHandoff?.state, "assigned");
+  const { readWorkBoard } = await import("../src/work-board.ts");
+  assert.ok(!(await readWorkBoard(pool, p)).readyNotQueued.some(t => t.taskId === personal));
+  assert.equal(await reject(dispatch(personal, "fix")), "TASK_HANDED_OFF");
+  assert.equal((await workflow.listPersonalHandoffs(lead, p, null, 5)).items.length, 0);
+  assert.deepEqual((await workflow.listPersonalHandoffs(person, p, null, 5)).items.map(h => h.taskId), [personal]);
+  assert.equal(await reject({ type: "line.append", projectId: p, operationId: randomUUID(), taskId: personal,
+    sessionId: session, expectedTaskVersion: 1, reason: "another route" }), "TASK_HANDED_OFF");
+  const reply = (taskId: string, action: "accept" | "return" | "submit", expectedVersion: number) => ({
+    type: "task.handoff.respond" as const, projectId: p, operationId: randomUUID(), taskId, action, expectedVersion, evidence: "scoped evidence" });
+  assert.equal(await reject(reply(personal, "accept", 1), worker), "RECIPIENT_MISMATCH");
+  assert.equal(await reject(reply(personal, "submit", 1), person), "INVALID_STATE");
+  await apply(reply(personal, "accept", 1), person);
+  assert.equal(await reject(reply(personal, "submit", 1), person), "VERSION_CONFLICT");
+  await apply(reply(personal, "submit", 2), person);
+  assert.equal((await workflow.getTask(lead, p, personal)).personalHandoff?.state, "submitted");
+  const responded = await readLeaderWorkTask(pool, p, personal);
+  assert.equal(responded?.personalHandoff?.reviewBy, lead.actorId);
+  assert.equal(responded?.responsible.id, lead.actorId);
+  assert.equal(responded?.timing.current.waitingFor.id, lead.actorId);
+  const reviewBoard = await readWorkBoard(pool, p);
+  assert.ok(!reviewBoard.readyNotQueued.some(t => t.taskId === personal));
+  assert.ok(reviewBoard.awaitingLeader.some(t => t.kind === "personal_handoff" && t.taskId === personal && t.waitingOn?.id === lead.actorId));
+  assert.equal((await task(personal)).state, "todo");
+  assert.equal((await task(personal)).owner, role);
+  assert.deepEqual((await workflow.getHandoffHistory(lead, p, personal, null, 5)).items.map(h => h.state), ["submitted", "accepted", "assigned"]);
+  assert.equal((await workflow.listPersonalHandoffs(person, p, null, 5)).items.length, 0);
+  const stale = await newTask("Revised scope");
+  await apply(dispatch(stale, "review"));
+  await edit(stale);
+  assert.equal((await workflow.listPersonalHandoffs(person, p, null, 5)).items[0]!.stale, true);
+  assert.equal(await reject(reply(stale, "accept", 1), person), "BASELINE_CHANGED");
+  await apply(reply(stale, "return", 1), person);
+  assert.equal((await readLeaderWorkTask(pool, p, stale))?.personalHandoff?.reviewBy, undefined);
+  const back = await newTask("Clarify terms");
+  await apply(dispatch(back, "review"));
+  await apply(reply(back, "return", 1), person);
+  assert.equal((await readLeaderWorkTask(pool, p, back))?.personalHandoff?.reviewBy, lead.actorId);
+  await apply(dispatch(back, "review"));
+  assert.ok(!(await readWorkBoard(pool, p)).awaitingLeader.some(t => t.taskId === back));
+  const managed = await newTask("Reproduce the agent view");
+  const chat = () => ({ type: "session.message.post" as const, projectId: p, messageId: randomUUID(), operationId: randomUUID(),
+    target: { kind: "owned" as const, sessionId: session }, content: "ordinary text" });
+  const context = { taskId: managed, taskRevisionId: (await task(managed)).currentRevisionId };
+  assert.equal(await reject({ ...chat(), context }), "TEAM_TASK_REQUIRED");
+  assert.equal(await reject(chat(), person), "TEAM_ROUTE_DENIED");
+  await apply(dispatch(managed, "fix"));
+  await settle();
+  const entry = await entryOf(managed);
+  assert.equal(entry.pinnedActorId, worker.actorId);
+  assert.equal(entry.step, "confirm", JSON.stringify(entry));
+  assert.equal((await workflow.getSessionMessageRecord(lead, p, entry.messageId!))!.context?.taskId, managed);
+  await confirmTask(managed);
+  await settle();
+  const started = await entryOf(managed);
+  assert.equal(started.state, "started", JSON.stringify(started));
+  await finishRun(started.runId!);
+  await settle();
+  await cleanLine();
+  const drift = await newTask("Identity changed");
+  await apply(dispatch(drift, "fix"));
+  await ticks(makePump({ recipientActorId: async () => "agent" }), 3);
+  assert.equal((await entryOf(drift)).state, "suspended");
+  assert.equal(await workflow.getTaskAssignment(lead, p, drift), null);
+  await cleanLine();
+  await apply({ ...configure, expectedVersion: 1, operationId: randomUUID(),
+    spec: { members, routes: [{ from: "lead", to: "fix", via: "direct" }] } });
+  await apply(chat());
+  const memberAllow = { from: "lead", to: "fix", via: "direct" as const };
+  for (const [expectedVersion, via, code] of [[2, "task", "TEAM_TASK_REQUIRED"], [3, "deny", "TEAM_ROUTE_DENIED"]] as const) {
+    await apply({ ...configure, expectedVersion, operationId: randomUUID(), spec: { members, routes: [memberAllow],
+      roleRoutes: [{ fromRoleId: role, toRoleId: role, via }] } });
+    assert.equal(await reject(chat()), code);
+  }
+  await apply({ ...configure, expectedVersion: 4, operationId: randomUUID(), spec: null });
+  await cleanLine();
+});
+
+test("resident queues respect team routes and exclude concurrent personal or Session dispatch", async () => {
+  const { readWorkBoard } = await import("../src/work-board.ts");
+  const person = { ...worker, actorId: "human", decisions: false };
+  const members = [
+    { name: "lead", actorId: lead.actorId, roleId: role },
+    { name: "fix", actorId: worker.actorId, roleId: role, sessionId: session },
+    { name: "review", actorId: person.actorId, roleId: role },
+  ];
+  let version = (await workflow.getTeam(lead, p))?.version ?? 0;
+  const configure = async (via: "task" | "deny") => {
+    await apply({ type: "team.configure", operationId: randomUUID(), projectId: p, expectedVersion: version,
+      spec: { members, routes: [{ from: "lead", to: "fix", via }, { from: "lead", to: "review", via: "task" }] },
+      reason: "review queue permissions" });
+    version++;
+  };
+  const dispatch = (taskId: string, to = "review") => ({ type: "team.dispatch" as const, taskId, to,
+    projectId: p, operationId: randomUUID(), expectedTeamVersion: version, expectedTaskVersion: 2, reason: "inspect" });
+  const queue = async (taskId: string) => ({ type: "queue.create" as const, projectId: p, operationId: randomUUID(),
+    queueId: randomUUID(), maxRuns: 1, reason: "inspect", entries: [{ id: randomUUID(), taskId,
+      taskRevisionId: (await task(taskId)).currentRevisionId, sessionId: session, roleId: role,
+      dependsOn: [], consumerId: "lead", useRequired: true, releaseRule: "accepted" as const }] });
+  const reply = (taskId: string, action: "accept" | "return" | "submit", expectedVersion: number) => apply({
+    type: "task.handoff.respond", projectId: p, operationId: randomUUID(), taskId, action, expectedVersion, evidence: "sample" }, person);
+  const readQueue = (queueId: string) => uow.read(p, r => r.queue!.getResidentQueue(queueId));
+  await configure("task");
+  const held = await newTask("resident first", true);
+  const create = await queue(held);
+  const { queueId } = create, entryId = create.entries[0]!.id;
+  await apply(create);
+  for (const state of ["queued", "held"]) {
+    if (state === "held") await apply({ type: "queue.hold", projectId: p, operationId: randomUUID(), queueId, entryId, reason: "pause" });
+    for (const name of ["review", "fix"]) assert.equal(await reject(dispatch(held, name)), "TASK_ALREADY_QUEUED");
+    assert.equal(await reject({ type: "line.append", operationId: randomUUID(), projectId: p, taskId: held,
+      sessionId: session, expectedTaskVersion: 2, reason: "old client" }), "TASK_ALREADY_QUEUED");
+    assert.equal((await readQueue(queueId))?.entries[0]?.state, state);
+    assert.ok(!(await workflow.getTask(lead, p, held)).personalHandoff);
+    assert.ok(!(await entries()).some(e => e.taskId === held));
+  }
+  const personal = await newTask("member first", true);
+  await apply(dispatch(personal));
+  assert.equal(await reject(await queue(personal)), "TASK_HANDED_OFF");
+  await reply(personal, "return", 1);
+  await apply(await queue(personal));
+  assert.ok(!(await readLeaderWorkTask(pool, p, personal))?.personalHandoff?.reviewBy);
+  assert.ok(!(await readWorkBoard(pool, p)).awaitingLeader.some(t => t.taskId === personal));
+  const managed = await newTask("line first", true);
+  await apply(dispatch(managed, "fix"));
+  assert.equal(await reject(await queue(managed)), "QUEUED_IN_SESSION_LINE");
+  await cleanLine();
+  await configure("deny");
+  const rejected = await queue(await newTask("no route", true));
+  assert.equal(await reject(rejected), "TEAM_ROUTE_DENIED");
+  assert.equal(await readQueue(rejected.queueId), null);
+  const base = { projectId: p, queueId, entryId };
+  assert.equal(await reject({ projectId: p, queueId, type: "queue.adopt", operationId: randomUUID(), expectedVersion: 1 }), "TEAM_ROUTE_DENIED");
+  assert.equal(await reject({ ...base, type: "queue.unhold", operationId: randomUUID(), expectedEntryVersion: 2, reason: "resume" }), "TEAM_ROUTE_DENIED");
+  assert.equal(await reject({ ...base, type: "queue.amend", operationId: randomUUID(), expectedVersion: 1,
+    taskRevisionId: create.entries[0]!.taskRevisionId, reason: "amend" }), "TEAM_ROUTE_DENIED");
+  assert.equal((await readQueue(queueId))?.entries[0]?.state, "held");
+  for (const action of ["return", "submit"] as const) {
+    const id = await newTask("blocked " + action, true);
+    const dependency = await newTask("prerequisite");
+    await pool.query(`INSERT INTO task_dependency(project_id,task_id,depends_on_task_id,actor_id,reason,created_at)
+      VALUES($1,$2,$3,$4,$5,now())`, [p, id, dependency, lead.actorId, "await prerequisite"]);
+    await apply(dispatch(id));
+    if (action === "submit") await reply(id, "accept", 1);
+    await reply(id, action, action === "submit" ? 2 : 1);
+    const current = await readLeaderWorkTask(pool, p, id);
+    assert.equal(current?.phase, "blocked");
+    assert.equal(current?.personalHandoff?.reviewBy, lead.actorId);
+    assert.equal(current?.responsible.id, lead.actorId);
+    assert.equal(current?.timing.current.stage, "blocked");
+    assert.equal(current?.timing.current.waitingFor.id, lead.actorId);
+    assert.ok((await readWorkBoard(pool, p)).awaitingLeader.some(t => t.taskId === id && t.waitingOn?.id === lead.actorId));
+  }
+  await apply({ type: "team.configure", projectId: p, operationId: randomUUID(), expectedVersion: version, spec: null, reason: "cleanup" });
 });

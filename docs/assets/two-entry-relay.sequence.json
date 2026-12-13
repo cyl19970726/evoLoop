@@ -1,0 +1,224 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "人和 Agent 怎样在两类入口间接力",
+    "subtitle": "目标图。例子：交付已完成，消费者仍卡住",
+    "locale": "zh-CN",
+    "output": "docs/assets/two-entry-relay.html",
+    "viewBox": [
+      1080,
+      620
+    ],
+    "column_fit": "spread",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "participants": [
+    {
+      "id": "human",
+      "type": "external",
+      "label": "负责人",
+      "sublabel": "看见差距"
+    },
+    {
+      "id": "wb",
+      "type": "frontend",
+      "label": "工作台",
+      "sublabel": "人的入口"
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "Agent 会话",
+      "sublabel": "既有会话"
+    },
+    {
+      "id": "cli",
+      "type": "backend",
+      "label": "skill＋CLI",
+      "sublabel": "Agent 的入口"
+    },
+    {
+      "id": "svc",
+      "type": "database",
+      "label": "evoLoop 服务",
+      "sublabel": "共同的项目事实"
+    },
+    {
+      "id": "user",
+      "type": "external",
+      "label": "消费者",
+      "sublabel": "实际使用成果"
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 200,
+      "label": "人看见差距"
+    },
+    {
+      "from": 220,
+      "to": 296,
+      "label": "取得上下文"
+    },
+    {
+      "from": 316,
+      "to": 420,
+      "label": "执行并回读"
+    },
+    {
+      "from": 440,
+      "to": 516,
+      "label": "核结果"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "from": "human",
+      "to": "wb",
+      "y": 160,
+      "label": "读交付、使用观察和责任",
+      "variant": "default"
+    },
+    {
+      "id": "m2",
+      "from": "human",
+      "to": "agent",
+      "y": 190,
+      "label": "带对象链接说明问题和授权",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m3",
+      "from": "agent",
+      "to": "cli",
+      "y": 230,
+      "label": "发现可用能力",
+      "variant": "default"
+    },
+    {
+      "id": "m4",
+      "from": "cli",
+      "to": "svc",
+      "y": 258,
+      "label": "读身份、任务状态和固定依据",
+      "variant": "default"
+    },
+    {
+      "id": "m5",
+      "from": "svc",
+      "to": "agent",
+      "y": 286,
+      "label": "固定的正文和依据",
+      "variant": "return"
+    },
+    {
+      "id": "m6",
+      "from": "agent",
+      "to": "cli",
+      "y": 326,
+      "label": "提交有基线的变更",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m7",
+      "from": "cli",
+      "to": "svc",
+      "y": 354,
+      "label": "校验权限和状态",
+      "variant": "security"
+    },
+    {
+      "id": "m8",
+      "from": "svc",
+      "to": "cli",
+      "y": 382,
+      "label": "回执",
+      "variant": "return"
+    },
+    {
+      "id": "m9",
+      "from": "agent",
+      "to": "svc",
+      "y": 410,
+      "label": "回读对象结果",
+      "variant": "dashed"
+    },
+    {
+      "id": "m10",
+      "from": "agent",
+      "to": "human",
+      "y": 450,
+      "label": "已确认、冲突或仍未知的部分",
+      "variant": "return"
+    },
+    {
+      "id": "m11",
+      "from": "human",
+      "to": "wb",
+      "y": 478,
+      "label": "追同一任务的修订、交付和失败",
+      "variant": "default"
+    },
+    {
+      "id": "m12",
+      "from": "user",
+      "to": "svc",
+      "y": 506,
+      "label": "实际使用的观察，由责任者记录",
+      "variant": "dashed"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "agent",
+      "from": 190,
+      "to": 450,
+      "type": "backend"
+    },
+    {
+      "participant": "cli",
+      "from": 230,
+      "to": 382,
+      "type": "backend"
+    },
+    {
+      "participant": "svc",
+      "from": 258,
+      "to": 410,
+      "type": "database"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "两类入口，一套事实",
+      "items": [
+        "人用工作台，Agent 用 skill＋CLI。",
+        "不维护两套任务、权限或完成标准。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "权限和状态由服务校验",
+      "items": [
+        "skill 指导判断，CLI 承载调用。",
+        "回包丢失先按原操作核对，不换 ID 重发。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "三件事分开",
+      "items": [
+        "技术通过。",
+        "Agent 的查询和写入成功。",
+        "真人实际用过。"
+      ]
+    }
+  ]
+}

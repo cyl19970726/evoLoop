@@ -2,3 +2,4 @@
 export { UploadDocument } from "./UploadDocument";
 export { useOriginal } from "./useOriginal";
 export { usePreparedHtml } from "./HtmlReport";
+export { kindText } from "./documentPresentation";

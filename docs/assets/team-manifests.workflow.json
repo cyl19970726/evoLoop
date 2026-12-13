@@ -1,0 +1,245 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "一份职责怎样变成可派单的成员",
+    "locale": "zh-CN",
+    "output": "docs/assets/team-manifests.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/cyl19970726/evoLoop.git",
+      "revision": "a6c6aa5d5e5fc69fda963aea5a4a87f937bc52e1"
+    },
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "处理动作"
+        },
+        "security": {
+          "label": "条件与边界"
+        },
+        "database": {
+          "label": "记录与证据"
+        },
+        "messagebus": {
+          "label": "交接"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "role",
+      "label": "职责作者 · 定义工作"
+    },
+    {
+      "id": "lead",
+      "label": "管理者 · 独立决定"
+    },
+    {
+      "id": "team",
+      "label": "项目 · 绑定身份与通信范围"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "scope",
+      "lane": "role",
+      "col": 0,
+      "type": "backend",
+      "label": "写职责文件",
+      "sublabel": "范围、证据、首个任务",
+      "sources": [
+        {
+          "path": "examples/agency/role.yml"
+        }
+      ]
+    },
+    {
+      "id": "preview",
+      "lane": "role",
+      "col": 1,
+      "type": "security",
+      "label": "离线预览",
+      "sublabel": "严格校验并生成摘要",
+      "sources": [
+        {
+          "path": "apps/cli/src/team-manifest.ts"
+        }
+      ]
+    },
+    {
+      "id": "candidate",
+      "lane": "role",
+      "col": 2,
+      "type": "database",
+      "label": "提交候选修订",
+      "sublabel": "核项目、版本和摘要",
+      "sources": [
+        {
+          "path": "apps/cli/src/application.ts"
+        }
+      ]
+    },
+    {
+      "id": "decide",
+      "lane": "lead",
+      "col": 2,
+      "type": "security",
+      "label": "决定是否试行",
+      "sublabel": "核证据、成本和回看日",
+      "sources": [
+        {
+          "path": "packages/core/src/roles/index.ts"
+        }
+      ]
+    },
+    {
+      "id": "stop",
+      "lane": "lead",
+      "col": 1,
+      "type": "security",
+      "label": "退回或暂缓",
+      "sublabel": "保留已有决定记录",
+      "sources": [
+        {
+          "path": "packages/core/src/roles/index.ts"
+        }
+      ]
+    },
+    {
+      "id": "bind",
+      "lane": "lead",
+      "col": 3,
+      "type": "backend",
+      "label": "核对实际身份",
+      "sublabel": "成员账号或会话签署人",
+      "sources": [
+        {
+          "path": "packages/core/src/team.ts"
+        }
+      ]
+    },
+    {
+      "id": "rules",
+      "lane": "team",
+      "col": 3,
+      "type": "messagebus",
+      "label": "声明有向规则",
+      "sublabel": "职责边界和成员限制",
+      "sources": [
+        {
+          "path": "packages/contracts/src/team.ts"
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "lane": "team",
+      "col": 4,
+      "type": "database",
+      "label": "提交团队版本",
+      "sublabel": "核权限与当前版本",
+      "sources": [
+        {
+          "path": "packages/core/src/team.ts"
+        }
+      ]
+    },
+    {
+      "id": "assign",
+      "lane": "lead",
+      "col": 4,
+      "type": "messagebus",
+      "label": "按名字派单",
+      "sublabel": "固定团队和任务版本",
+      "sources": [
+        {
+          "path": "packages/core/src/team.ts"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "scope",
+      "to": "preview"
+    },
+    {
+      "id": "e1",
+      "from": "preview",
+      "to": "candidate"
+    },
+    {
+      "id": "e2",
+      "from": "candidate",
+      "to": "decide"
+    },
+    {
+      "id": "e3",
+      "from": "decide",
+      "to": "stop",
+      "label": "未通过",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "e4",
+      "from": "decide",
+      "to": "bind",
+      "label": "试行"
+    },
+    {
+      "id": "e5",
+      "from": "bind",
+      "to": "rules"
+    },
+    {
+      "id": "e6",
+      "from": "rules",
+      "to": "publish"
+    },
+    {
+      "id": "e7",
+      "from": "publish",
+      "to": "assign"
+    }
+  ],
+  "mainPath": [
+    "scope",
+    "preview",
+    "candidate",
+    "decide",
+    "bind",
+    "rules",
+    "publish",
+    "assign"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "一份职责可有多个实例",
+      "items": [
+        "两个群可以复用一个职责。",
+        "每个群分别登记账号与会话。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "两次独立提交",
+      "items": [
+        "职责获批后再登记团队。",
+        "文件不会自动开放权限或启动会话。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "更新时保留依据",
+      "items": [
+        "职责改版重新进入候选。",
+        "过期团队版本必须重新核对。"
+      ]
+    }
+  ]
+}

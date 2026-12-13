@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { browserMembers } from "./helpers/browser-members";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const dist = resolve(import.meta.dirname, "../dist");
@@ -21,7 +22,7 @@ const observedTask={id:taskId,title:task.title,state:task.state,revisionId:taskI
   relation:"accepted",source:{kind:"assignment",id:taskId,revision:null,evidence:"fixture",href:""}};
 const timing={createdAt:stamp,publication:{at:null,source:"unknown"},
   current:{stage:"awaiting_publication",startedAt:stamp,endedAt:null,elapsedMs:null,source:null,
-    waitingFor:{kind:"publisher",id:"发布维护者"}},rounds:[],latestEffectiveProgress:null,executionActivity:null,observedAt:stamp};
+    waitingFor:{kind:"publisher",id:"release-person"}},rounds:[],latestEffectiveProgress:null,executionActivity:null,observedAt:stamp};
 const session = {key:sessionKey,target:{kind:"owned",sessionId},aliases:[],title:"临时开发 Session",profile:null,
   kind:"owned",roles:[],membership:"current",membershipReason:"fixture",runtimeState:"ready",busy:false,
   currentTask:null,latestBusinessRun:null,lastProgressAt:null,
@@ -57,6 +58,9 @@ test("Task tabs and refresh retain the verified Session return; ordinary and wro
     const root = `/api/projects/${projectId}`;
     let status=200, value:unknown={items:[],nextCursor:null,metadata};
     if (url.pathname === "/api/session") value={principal:{actorId:"reader",projectIds:[projectId],permissions:[]},capabilities:{}};
+    else if (url.pathname === root + "/members") value=browserMembers(projectId, [
+      { actorId: "release-person", displayName: "负责发布的同事", identityKind: "human" },
+    ]);
     else if (url.pathname === root) value={id:projectId,title:"夹具项目",createdAt:stamp};
     else if (url.pathname === `${root}/tasks/${taskId}`) value={task,revision:{...task,taskId,id:taskId,actorId:"reader",reason:"fixture",createdAt:stamp},
       basis:null,links:[],impacts:[],decisions:[],proposal:null,judgements:[],deliveries:[],observations:[],closures:[]};
@@ -86,7 +90,14 @@ test("Task tabs and refresh retain the verified Session return; ordinary and wro
   await back.waitFor({timeout:5000}).catch(async () => {
     assert.fail(`Task return missing: url=${page.url()}, body=${(await page.locator("body").innerText()).slice(0,1100)}, errors=${errors.join(" | ")}`);
   });
-  await page.getByRole("tab",{name:"运行与关联"}).click({timeout:5000}).catch(async () => {
+  const openRuntimeTab = async () => {
+    const more = page.locator("[data-task-more]:visible");
+    if (await more.getAttribute("open") === null) await more.locator(":scope > summary").click();
+    const diagnostics = more.locator("[data-task-diagnostics]");
+    if (await diagnostics.getAttribute("open") === null) await diagnostics.locator(":scope > summary").click();
+    await page.getByRole("tab",{name:"运行与关联"}).click();
+  };
+  await openRuntimeTab().catch(async () => {
     assert.fail(`Task tab missing: url=${page.url()}, body=${(await page.locator("body").innerText()).slice(0,1100)}, errors=${errors.join(" | ")}`);
   });
   const query=new URLSearchParams((await page.evaluate(() => (location.pathname + location.search))).split("?")[1]);
@@ -109,17 +120,17 @@ test("Task tabs and refresh retain the verified Session return; ordinary and wro
   assert.doesNotMatch(await page.locator(".session-current-task-timing").innerText(),/发布维护者/);
   leaderTaskMatches=true;
   await page.getByRole("button",{name:"重新读取",exact:true}).click();
-  await page.locator(".session-current-task-timing").getByText(/等待 发布维护者 · 发布维护者/).waitFor({timeout:5000}).catch(async()=>{
+  await page.locator(".session-current-task-timing").getByText(/等待 发布维护者 · 负责发布的同事/).waitFor({timeout:5000}).catch(async()=>{
     assert.fail(`exact Task timing missing: ${await page.locator(".session-current-task-timing").innerText()} reads=${leaderReads.length} errors=${errors.join(" | ")}`);
   });
   assert.ok(leaderReads.length>=2 && leaderReads.every(path=>path.endsWith(taskId)));
   await page.goto(`${base}${taskRoute}?fresh=1`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button",{name:"进入",exact:true}).click();
-  await page.getByRole("tab",{name:"运行与关联"}).click();
+  await openRuntimeTab();
   assert.equal(await page.evaluate(() => (location.pathname + location.search)),`${taskRoute}?tab=runtime`);
   await page.evaluate(({taskRoute,returnRoute}) => {location.hash=`${taskRoute}?${new URLSearchParams({return:returnRoute,actor:"other",returnTitle:"冒名 Session"})}`;},
     {taskRoute,returnRoute});
-  await page.getByRole("tab",{name:"运行与关联"}).click();
+  await openRuntimeTab();
   assert.equal(await page.evaluate(() => (location.pathname + location.search)),`${taskRoute}?tab=runtime`);
 });

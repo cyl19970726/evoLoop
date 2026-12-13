@@ -15,7 +15,7 @@ const event = {
 
 test("related discussion identifies the recorder and opens the original discussion", () => {
   const presented = activityPresentation(event, projectId);
-  assert.equal(presented.sourceLabel, "讨论记录 · 登记者 integration-owner");
+  assert.equal(presented.sourceLabel, "讨论记录 · 登记者 项目成员（未登记名字）");
   assert.equal(presented.discussionHref, `/p/${projectId}/discussions?discussion=${discussionId}`);
 });
 
@@ -26,6 +26,6 @@ test("unverified discussion identity cannot become a navigation target", () => {
 
 test("related task record is labeled as context rather than Session action", () => {
   const presented = activityPresentation({ ...event, source: { ...event.source, kind: "task" } }, projectId);
-  assert.equal(presented.sourceLabel, "关联任务记录 · 登记者 integration-owner");
+  assert.equal(presented.sourceLabel, "关联任务记录 · 登记者 项目成员（未登记名字）");
   assert.equal(presented.discussionHref, null);
 });

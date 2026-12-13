@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Synthetic one-shot gateway-client command. It never contacts wx-cli.
+import {createHash} from "node:crypto";
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const params = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -24,6 +25,27 @@ else if (mode === "empty_claim" && method === "inbox_claim") {
 } else {
   const result = { application_id: "fixture_app", conversation_id: params.conversation_id, ...(params.delivery_id ? { delivery_id: params.delivery_id } : {}),
     ...(params.request_id ? { request_id: `fixture_app.${mode === "wrong_id" ? "other" : params.request_id}` } : {}), status: "pending" };
+  if (["create_reply_once","reply_result","complete_observed_reply"].includes(method)) {
+    const done=method==="complete_observed_reply";
+    const request_id=`fixture_app.${params.request_id}`;
+    Object.keys(result).forEach(key=>delete result[key]);
+    if(done)Object.assign(result,{delivery_id:params.delivery_id,decision:"reply",status:"replied",request_id});
+    else Object.assign(result,{application_id:"fixture_app",conversation_id:params.conversation_id,request_id,
+      creation_id:params.creation_id,status:method==="create_reply_once"?"managed_queued":"ui_observed",
+      attempt_number:method==="create_reply_once"?0:1,
+      text_sha256:createHash("sha256").update(params.text??"original").digest("hex")});
+    if(mode==="wrong_id")result.request_id="other."+params.request_id;
+    if(mode==="wrong_attempt")result.attempt_number=2;
+    if(mode==="wrong_creation")result.creation_id="f".repeat(32);
+    if(mode==="wrong_digest")result.text_sha256="b".repeat(64);
+    if(mode==="wrong_decision")result.decision="skip";
+    if(mode==="unexpected")result.extra="unexpected";
+    if(mode==="duplicate"){
+      const wire=JSON.stringify({protocol_version:1,id:"synthetic",ok:true,result});
+      process.stdout.write(wire.replace('"request_id":','"request_\\u0069d":"other","request_id":'));
+      process.exit(0);
+    }
+  }
   if (method === "binding") {
     Object.keys(result).forEach(key => delete result[key]);
     Object.assign(result, { conversation_id: params.conversation_id, owner: "fixture-owner", epoch: 1,
@@ -85,6 +107,22 @@ else if (mode === "empty_claim" && method === "inbox_claim") {
     cursor_start: 2, cursor_end: mode === "bad_range" ? 1 : 3 });
   if (method === "events") Object.assign(result, { events: [{ cursor: mode === "bad_cursor" ? 3 : 1 }],
     next_cursor: mode === "missing_cursor" ? undefined : 1, has_more: false });
+  if (method === "inbox_status" && ["long_history", "bad_history_tail"].includes(mode)) {
+    result.deliveries = Array.from({length: 40}, (_, i) => ({ ...result.deliveries[0], delivery_id: i + 1,
+      cursor_start: i + 1, cursor_end: i + 1, status: i === 39 ? "pending" : "skipped",
+      session_ref: i === 39 ? "fixture-session" : null }));
+    if (mode === "bad_history_tail") result.deliveries[39].cursor_end = 0;
+  }
+  if (method === "transport_status" && mode === "long_history")
+    result.deliveries = Array.from({length: 17}, (_, i) => ({ ...result.deliveries[0], delivery_id: i + 1 }));
+  if (method === "inbox_status" && mode === "null_session") result.deliveries[0].session_ref = null;
+  if (method === "complete") {
+    result.decision = mode === "wrong_decision" ? "draft" : params.decision;
+    if (mode === "wrong_app") result.application_id = "other_app";
+    if (mode === "no_app") delete result.application_id;
+    if (mode === "missing_request") delete result.request_id;
+    if (mode === "extra_request") result.request_id = "fixture_app.extra";
+  }
   if (method === "complete") Object.assign(result, {
     status: { skip: "skipped", defer: "deferred", draft: "draft", reply: "replied" }[params.decision] });
   if (method === "complete" && mode === "wrong_delivery") result.delivery_id += 1;

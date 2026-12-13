@@ -41,6 +41,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   nativeInputs?: NativeInputReader;
   nativeObservation?: NativeObservationReader;
   usage?: UsageReader;
+  team?: import("./team.js").TeamReader;
   sessionAssignments?: SessionAssignmentReader;
   leaderNoticePackets?: LeaderNoticePacketReader;
   sessionLines?: SessionLineReader;
@@ -99,6 +100,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   latestPreconditionMark(deliveryId: string): Promise<{ markId: string; generation: number; voided: boolean } | null>;
   listObservations(taskId: string): Promise<ConsumerObservation[]>;
   listTaskClosures(taskId: string): Promise<TaskClosure[]>;
+  listMemberNames?(): Promise<{ memberId: string; displayName: string | null; version: number }[]>;
   getProject(): Promise<Project | null>;
   getDocument(id: string): Promise<Document | null>;
   getDocumentRevision(documentId: string, revisionId: string): Promise<DocumentRevision | null>;
@@ -175,11 +177,13 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   nativeInputs?: NativeInputTransaction;
   nativeObservation?: NativeObservationTransaction;
   usage?: UsageTransaction;
+  team?: import("./team.js").TeamTransaction;
   sessionAssignments?: SessionAssignmentTransaction;
   leaderNoticePackets?: LeaderNoticePacketTransaction;
   sessionLines?: SessionLineTransaction;
   scheduleDispatch?: import("./schedule-dispatch.js").ScheduleDispatchTransaction;
   decisionRequests?: DecisionRequestTransaction;
+  setMemberName?(memberId: string, name: string | null, expectedVersion: number, actorId: string, reason: string, at: string): Promise<void>;
   insertDiscussion(value: DiscussionRecord, event: DiscussionEvent): Promise<void>;
   updateDiscussion(value: DiscussionRecord, expectedVersion: number, event: DiscussionEvent): Promise<void>;
   insertRuntimeSession(session: RuntimeSessionRecord): Promise<void>;

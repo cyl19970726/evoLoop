@@ -25,7 +25,7 @@
     "boundary:check": "node scripts/ops/boundary-check.mjs",
     "worktree:new": "node scripts/ops/new-worktree.mjs",
     "test-pg": "node scripts/ops/test-pg.mjs",
-    "test:docs": "node --test scripts/docs/*.test.js scripts/architecture-map/*.test.js",
+    "test:docs": "node --test scripts/docs/*.test.js",
     "test:unit": "npm run build:packages && files=$(node scripts/lib/script-tests.mjs) && [ -n \"$files\" ] && node --import tsx --test packages/contracts/test/*.test.ts packages/core/test/*.test.ts apps/coordinator/test/*.test.ts apps/workbench/test/*.test.ts apps/hub/test/*.test.ts packages/ui/test/*.test.ts apps/cli/test/*.test.ts packages/adapter-codex-app-server/test/*.test.ts packages/adapter-claude-agent-sdk/test/*.test.ts packages/adapter-git-documents/test/*.test.ts packages/adapter-local-blobs/test/*.test.ts packages/connector-feishu/test/*.test.ts packages/connector-wechat/test/*.test.ts packages/adapter-wiki-openviking/test/*.test.ts $files .agents/skills/evoloop-evocation/scripts/*.test.mjs",
     "test:integration": "node scripts/test-integration.mjs",
     "lint:hooks": "oxlint -c .oxlintrc.json apps/workbench/src packages/ui/src",
@@ -46,7 +46,6 @@
     "metrics:ci": "node scripts/ci-metrics.mjs",
     "release": "node scripts/release/release.mjs",
     "merge:gate": "node scripts/release/merge-gate.mjs",
-    "architecture:build": "node scripts/architecture-map/build.mjs",
     "codex:conformance": "node scripts/codex-conformance.mjs",
     "test:db": "node --import ./scripts/test-database-guard.mjs --import tsx --test"
   },

@@ -6,7 +6,7 @@ import * as agents from "./agents.mjs";
 import * as team from "./team.mjs";
 import * as spaces from "./spaces.mjs";
 import * as configuration from "./configuration.mjs";
-import { jump, jumpRefs } from "./jump.mjs";
+import { jump, jumpRefs, jumpTitles } from "./jump.mjs";
 
 const ok = value => ({ status: 200, value });
 const missing = message => ({ status: 404, value: { message } });
@@ -21,6 +21,7 @@ function projectRoutes(params) {
     "/acceptance-relay/mine": { items: [] },
     "/tasks": work.taskListPage(),
     "/work-management/index": params.get("view") === "documents" ? work.documentWorkIndex() : work.workIndex(includeClosed),
+    "/jump/titles": jumpTitles(params.get("q") ?? ""),
     "/jump": jump(params.get("q") ?? ""),
     "/jump/refs": jumpRefs(params.get("q") ?? ""),
     "/documents": page(work.documentList({ kind: params.get("kind"), status: params.get("status"), search: params.get("search") ?? "" })),
@@ -135,7 +136,7 @@ export function answer(path, params) {
     if (!d) return missing("没有这份文档");
     const [, , revisionId, original, tasks] = match;
     if (tasks) return ok(page(work.documentReferences(d)));
-    if (!revisionId) return ok({ document: work.documentRecord(d), current: work.revisionRecord(d), adopted: d.status === "published" ? work.revisionRecord(d) : null });
+    if (!revisionId) return ok({ document: work.documentRecord(d), current: work.revisionRecord(d), adopted: d.status === "published" ? work.revisionRecord(d, d.publishedRev ?? d.rev) : null });
     if (revisionId !== d.rev && revisionId !== d.oldRev) return missing("没有这个版本");
     const revision = work.revisionRecord(d, revisionId);
     return ok(original ? { status: "available", revision, body: d.html ?? revision.body, assets: [] } : revision);

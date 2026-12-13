@@ -15,26 +15,95 @@
     {
       "path": "docs/product/definition.md",
       "title": "产品定义",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "入口"
+    },
+    {
+      "path": "docs/product/core-scenarios.md",
+      "title": "核心场景",
+      "group": "产品与阶段",
+      "section": "入口"
+    },
+    {
+      "path": "docs/product/my-day.md",
+      "title": "我的一天",
+      "group": "产品与阶段",
+      "section": "入口"
+    },
+    {
+      "path": "docs/product/tasks-and-documents.md",
+      "title": "任务与过程文档",
+      "group": "产品与阶段",
+      "section": "经营交付",
+      "headingAliases": {
+        "外部协作与接续结果": "接续结果"
+      }
+    },
+    {
+      "path": "docs/product/daily-requirements.md",
+      "title": "每天的需求从哪来",
+      "group": "产品与阶段",
+      "section": "经营交付"
+    },
+    {
+      "path": "docs/product/decisions-and-authority.md",
+      "title": "决定与授权",
+      "group": "产品与阶段",
+      "section": "经营交付"
+    },
+    {
+      "path": "docs/product/leader.md",
+      "title": "Leader",
+      "group": "产品与阶段",
+      "section": "经营交付"
+    },
+    {
+      "path": "docs/product/review.md",
+      "title": "复盘",
+      "group": "产品与阶段",
+      "section": "组织改进与分工"
     },
     {
       "path": "docs/product/division-core-flow.md",
-      "title": "分工核心流程",
-      "group": "产品与阶段"
+      "title": "角色与分工",
+      "group": "产品与阶段",
+      "section": "组织改进与分工"
     },
     {
-      "path": "docs/product/functional-scenarios.md",
-      "title": "功能场景与协作闭环",
-      "group": "产品与阶段"
+      "path": "docs/product/method.md",
+      "title": "方法沉淀",
+      "group": "产品与阶段",
+      "section": "任务改进"
+    },
+    {
+      "path": "docs/roadmap.md",
+      "title": "阶段路线",
+      "group": "产品与阶段",
+      "section": "走到哪了"
+    },
+    {
+      "path": "docs/decisions.md",
+      "title": "决定与设计状态",
+      "group": "产品与阶段",
+      "section": "走到哪了"
     },
     {
       "path": "docs/product/workbench.md",
       "title": "项目工作台设计",
-      "group": "产品与阶段"
+      "group": "产品与阶段",
+      "section": "参考",
+      "headingAliases": {
+        "六条端到端使用路径": "端到端使用路径"
+      }
     },
     {
       "path": "docs/frontend/README.md",
       "title": "前端文档",
+      "group": "前端文档"
+    },
+    {
+      "path": "docs/frontend/design.md",
+      "title": "工作台是怎么设计出来的",
       "group": "前端文档"
     },
     {
@@ -44,7 +113,7 @@
     },
     {
       "path": "docs/frontend/scenarios.md",
-      "title": "场景与交互",
+      "title": "交互规则",
       "group": "前端文档"
     },
     {
@@ -54,22 +123,22 @@
     },
     {
       "path": "docs/frontend/core-layout-design.md",
-      "title": "核心布局：今天、工作、团队（已定，实现了导航分区和里程碑平表）",
+      "title": "历史依据 · 核心布局：今天、工作、团队",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/visual-language-design.md",
-      "title": "视觉语言：深色仪表（已定，实现了取值与图形组件）",
+      "title": "历史依据 · 视觉语言：深色仪表",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/overview-top-design.md",
-      "title": "总览顶部重做设计（已被取代）",
+      "title": "历史依据 · 总览顶部重做设计",
       "group": "前端文档"
     },
     {
       "path": "docs/frontend/milestones-design.md",
-      "title": "阶段设计：里程碑改读本项目的阶段",
+      "title": "历史依据 · 里程碑改读本项目的阶段",
       "group": "前端文档"
     },
     {
@@ -108,18 +177,8 @@
       "group": "前端文档"
     },
     {
-      "path": "docs/frontend/pages/knowledge.md",
-      "title": "知识空间",
-      "group": "前端文档"
-    },
-    {
       "path": "docs/frontend/pages/schedules.md",
       "title": "日程",
-      "group": "前端文档"
-    },
-    {
-      "path": "docs/frontend/pages/evaluations.md",
-      "title": "评价与后果",
       "group": "前端文档"
     },
     {
@@ -168,121 +227,198 @@
       "group": "前端文档"
     },
     {
-      "path": "docs/product/agent-loop.md",
-      "title": "Agent loop：四部分协作",
-      "group": "产品与阶段"
-    },
-    {
-      "path": "docs/product/daily-loop.md",
-      "title": "Dogfood 与日常工作",
-      "group": "产品与阶段"
-    },
-    {
-      "path": "docs/product/tasks-and-documents.md",
-      "title": "任务与过程文档",
-      "group": "产品与阶段"
-    },
-    {
-      "path": "docs/product/wiki-evaluation.md",
-      "title": "Wiki 建设与有效性评价",
-      "group": "产品与阶段"
-    },
-    {
-      "path": "docs/roadmap.md",
-      "title": "阶段路线",
-      "group": "产品与阶段"
-    },
-    {
-      "path": "docs/decisions.md",
-      "title": "决定与设计状态",
-      "group": "产品与阶段"
-    },
-    {
       "path": "docs/architecture/overview.md",
       "title": "架构总览",
-      "group": "架构 · 整体与主线",
+      "group": "架构 · 整体",
       "headingAliases": {
         "1-目标决定与当前事实": "1-架构要接住什么",
-        "2-分层与依赖": "2-四部分如何组成系统",
+        "2-分层与依赖": "2-系统由什么组成",
         "3-数据归属和引用": "4-为什么要有这些对象和权威边界",
         "4-工作与知识闭环": "3-沿一轮工作理解系统",
-        "5-角色与-session-的关系": "2-四部分如何组成系统",
+        "5-角色与-session-的关系": "2-系统由什么组成",
         "6-可靠运行是待实现的能力": "5-变化和失败如何处理",
         "7-待验证取舍与实施切片": "7-当前做到哪里怎样继续实现",
-        "架构页各自维护什么": "8-按问题深入专题"
+        "架构页各自维护什么": "8-按问题深入专题",
+        "2-四部分如何组成系统": "2-系统由什么组成",
+        "消息从哪里进来结果怎样回到-leader": "消息和工作在协调服务里怎样流转",
+        "调度现在与目标dec-045未实施": "消息和工作在协调服务里怎样流转"
       }
-    },
-    {
-      "path": "docs/architecture/hub.md",
-      "title": "Hub 账号、邀请与项目成员",
-      "group": "架构 · 整体与主线"
     },
     {
       "path": "docs/architecture/project-data.md",
-      "title": "任务、文档、Wiki 与 Connector",
-      "group": "架构 · 整体与主线",
+      "title": "项目数据",
+      "group": "架构 · 对象与数据",
       "headingAliases": {
         "4-关系与认知读取": "3-关系与认知读取",
         "3-文档表怎样设计": "4-文档表怎样设计",
-        "3a-工作文档怎样沉淀为仓库正式文档": "6-工作文档怎样沉淀为仓库正式文档",
-        "6-首个切片与实际验收": "7-首个切片与实际验收"
-      }
-    },
-    {
-      "path": "docs/architecture/knowledge-flow.md",
-      "title": "Task、文档与 Wiki 的关联",
-      "group": "架构 · 整体与主线",
-      "headingAliases": {
-        "4-任务执行时怎样读取": "3-任务执行时怎样读取",
-        "3-从材料变化到-wiki-发布": "4-从材料变化到-wiki-发布"
-      }
-    },
-    {
-      "path": "docs/architecture/packages.md",
-      "title": "包架构与运行分层",
-      "group": "架构 · 运行与实现"
-    },
-    {
-      "path": "docs/architecture/technology-selection.md",
-      "title": "技术选型与 Wiki 改造",
-      "group": "架构 · 运行与实现",
-      "headingAliases": {
-        "2-为什么主语言选-typescript": "1-为什么主语言选-typescript",
-        "4-wiki-到底选哪个复用什么": "2-wiki-到底选哪个复用什么",
-        "5-正式采用与-fork-的门槛": "3-正式采用与-fork-的门槛",
-        "1-推荐决定": "4-推荐决定",
-        "3-数据与部署边界": "5-数据与部署边界"
+        "3a-工作文档怎样沉淀为仓库正式文档": "5-工作文档怎样沉淀为仓库正式文档",
+        "6-工作文档怎样沉淀为仓库正式文档": "5-工作文档怎样沉淀为仓库正式文档",
+        "7-首个切片与实际验收": "已决定还没做",
+        "6-首个切片与实际验收": "已决定还没做",
+        "1-为什么需要一起管理": "1-有哪些核心对象",
+        "2-三类对象怎样形成闭环": "2-对象怎样形成闭环",
+        "分工讨论与实际承接者的关系来源": "7-负责人讨论"
       }
     },
     {
       "path": "docs/architecture/contracts.md",
-      "title": "接口与协作合同",
-      "group": "架构 · 合同与存储"
+      "title": "接口合同",
+      "group": "架构 · 对象与数据",
+      "headingAliases": {
+        "对象如何配合": "合同怎样配合",
+        "1-通用身份与结果": "身份与对象权限",
+        "项目身份与对象权限": "身份与对象权限",
+        "状态分别回答什么": "操作结果与状态",
+        "2-taskstore行动状态的唯一权威": "taskstore行动状态的唯一权威",
+        "正文执行与验收责任": "taskstore行动状态的唯一权威",
+        "2a-documentstore-与-relationstore": "documentstore过程文档与修订",
+        "3-evidencestore": "原件与来源blobstoredocumentsource-与-evidencestore",
+        "知识后端可替换合同": "原件与来源blobstoredocumentsource-与-evidencestore",
+        "3a-documentsource-与-contextquery": "contextquery为人和-session-装配上下文",
+        "3b-工作台-query--command-合同": "命令查询与同库事务",
+        "unitofwork同库原子命令": "命令查询与同库事务",
+        "4-roleregistry-与-sessionruntime": "roleregistry职责分类与修订",
+        "5-coordinator派发交接与恢复": "coordinator派发对账与恢复",
+        "验收接力与临时-session-退役": "验收声明接力与关闭条件",
+        "6-stagereview从交付到下一阶段": "stagereview从交付到下一阶段",
+        "7-schedulestore-与触发实例": "schedulestore-与触发实例",
+        "7a-connector-与-externalbinding": "外部-connector",
+        "8-合同验收与尚未承诺的保证": "已决定还没做",
+        "9-分工讨论的可信关系反查": "分工讨论的可信关系反查",
+        "connector-与-externalbinding": "外部-connector",
+        "relationstore-与文档沉淀": "关系与文档沉淀",
+        "阶段回看与外部投影": "阶段回看与外部-connector"
+      }
     },
     {
       "path": "docs/architecture/storage.md",
-      "title": "存储逻辑与固定依据",
-      "group": "架构 · 合同与存储"
+      "title": "存储",
+      "group": "架构 · 对象与数据",
+      "headingAliases": {
+        "对象与固定依据模型": "1-数据放在哪里",
+        "权威与共同键": "2-共同键和约束写法",
+        "关系与执行基线": "关系导航链接和固定依据分开",
+        "导航关系与版本绑定": "关系导航链接和固定依据分开",
+        "执行依据集合与旧运行": "任务和固定依据",
+        "外部绑定的约束": "外部连接与出站",
+        "迁移-054-到-087-新增的表和列": "4-运行侧sessionrun证据调度与通知",
+        "事务幂等和读取": "6-一次命令的事务与幂等",
+        "原件权限删除和恢复": "9-删除权限与恢复的边界",
+        "原件登记与发布": "8-原件文件",
+        "文件与数据库的恢复边界": "9-删除权限与恢复的边界",
+        "权限删除与跨系统恢复": "9-删除权限与恢复的边界",
+        "技术选择是否合理": "已决定还没做",
+        "evoloop-何时接入对象存储": "已决定还没做",
+        "切片与验收": "10-迁移文件"
+      }
     },
     {
       "path": "docs/architecture/session-runtime.md",
       "title": "Session 运行时",
-      "group": "架构 · 运行与实现"
+      "group": "架构 · 运行",
+      "headingAliases": {
+        "session-队伍dec-045-q1": "session-队伍",
+        "宿主失联的三种情况": "宿主失联",
+        "调度架构的落地状态dec-045": "已决定还没做",
+        "9-实现配置与使用": "9-配置开关与默认值"
+      }
     },
     {
       "path": "docs/architecture/codex-integration.md",
-      "title": "Codex 运行时接入",
-      "group": "架构 · 运行与实现"
+      "title": "Codex 接入",
+      "group": "架构 · 运行",
+      "headingAliases": {
+        "端口合同拟议": "端口合同",
+        "受管-worker-自动接续候选": "受管自动循环的-worker",
+        "关闭与轨迹读取": "命名关闭与-run-轨迹",
+        "在原工作台升级": "状态与恢复规则",
+        "隔离实测与生产能力分开": "与-codex-desktop-的分工",
+        "进入实现的切片与验收": "状态与恢复规则"
+      }
     },
     {
       "path": "docs/architecture/message-connectors.md",
-      "title": "消息 Connector 候选边界",
-      "group": "架构 · 运行与实现"
+      "title": "消息 Connector",
+      "group": "架构 · 运行",
+      "headingAliases": {
+        "在整体中的位置": "1-在系统里的位置与支持范围",
+        "标准模式的组成": "1-在系统里的位置与支持范围",
+        "路由合同与权限": "3-路由一条会话对一个-session",
+        "两种接收模式": "4-谁能启用谁能触发",
+        "来源处理与恢复": "5-结果不明时怎样恢复"
+      }
+    },
+    {
+      "path": "docs/architecture/hub.md",
+      "title": "Hub",
+      "group": "架构 · 运行",
+      "headingAliases": {
+        "1-为什么单独做-hub": "1-hub-是什么为什么单独做",
+        "2-进程数据库与代码边界": "进程数据库与配置",
+        "3-数据模型与权威边界": "2-数据模型与权威边界",
+        "4-身份登录与浏览器会话": "3-账号登录与浏览器会话",
+        "41-第一位-hub-管理员": "第一位-hub-管理员",
+        "42-邀请注册": "邀请注册",
+        "43-密码与登录": "密码与登录",
+        "44-cookieorigin-与-csrf": "cookieorigin-与-csrf",
+        "5-个人令牌与服务身份": "4-个人令牌与服务身份",
+        "51-个人令牌": "个人令牌",
+        "52-服务身份": "服务身份",
+        "6-两层管理与成员权限": "5-两层管理与成员权限",
+        "7-最小-api-合同": "8-api-合同",
+        "8-最小页面": "9-hub-自己的页面",
+        "9-审计与日志": "10-审计与日志",
+        "10-备份与恢复": "11-备份与恢复",
+        "11-验证与未验证范围": "12-现状的限制",
+        "12-机器加入长连接与按项目转发h1-pr3task-93307c7a": "6-一台机器怎样加入并经-hub-转发请求",
+        "121-机器命令与保存的凭据": "机器命令与保存的凭据",
+        "122-连接器与在线状态": "连接器与在线状态",
+        "123-转发": "转发",
+        "124-签名身份与-coordinator-验签": "签名身份与协调服务验签",
+        "125-机器上的-agent-团队与目录": "机器上的-agent-团队与目录",
+        "126-本-pr-的已知限制": "12-现状的限制",
+        "13-工作台经-hub-登录h1-pr4task-9ea06625": "7-工作台经-hub-登录"
+      }
     },
     {
       "path": "docs/architecture/deployment.md",
       "title": "部署与迁移",
-      "group": "架构 · 运行与实现"
+      "group": "架构 · 运行",
+      "headingAliases": {
+        "6-尚未决定的事": "还没决定"
+      }
+    },
+    {
+      "path": "docs/architecture/packages.md",
+      "title": "包架构",
+      "group": "架构 · 实现",
+      "headingAliases": {
+        "主数据与协作投影": "一次写入怎样到达主数据",
+        "三部分映射到一个-core": "core-里的目录",
+        "完整模块索引": "1-有哪些工作区",
+        "进程与权威边界": "2-进程与权威边界",
+        "主数据": "一次写入怎样到达主数据",
+        "执行与外部正文": "2-进程与权威边界",
+        "源码依赖": "3-源码依赖规则",
+        "当前工作区与目标责任": "1-有哪些工作区",
+        "后来新增的四个工作区": "1-有哪些工作区",
+        "切片与验证": "1-有哪些工作区"
+      }
+    },
+    {
+      "path": "docs/architecture/technology-selection.md",
+      "title": "技术选型",
+      "group": "架构 · 实现",
+      "headingAliases": {
+        "1-为什么主语言选-typescript": "2-为什么主语言选-typescript",
+        "4-推荐决定": "1-现在用什么",
+        "1-推荐决定": "1-现在用什么",
+        "3-数据与部署边界": "5-数据与部署边界",
+        "6-什么时候升级技术而不是一开始堆齐": "6-什么时候升级或更换",
+        "7-确认后怎样进入实现": "已决定还没做",
+        "2-wiki-到底选哪个复用什么": "1-现在用什么",
+        "3-正式采用与-fork-的门槛": "6-什么时候升级或更换"
+      }
     },
     {
       "path": "docs/architecture/frontend.md",
@@ -293,33 +429,6 @@
         "4-修改刷新与失败如何呈现": "3-修改刷新与失败如何呈现",
         "5-会话与权限边界": "4-会话与权限边界",
         "2-推荐前端技术与取舍": "5-推荐前端技术与取舍"
-      }
-    },
-    {
-      "path": "docs/architecture/wiki-maintenance.md",
-      "title": "Wiki 编纂与审阅机制",
-      "group": "架构 · 界面与知识专题"
-    },
-    {
-      "path": "docs/architecture/wiki-workspace.md",
-      "title": "Wiki 知识工作区前端",
-      "group": "架构 · 界面与知识专题",
-      "headingAliases": {
-        "3-evoloop-前端查询层和知识端": "2-evoloop-前端查询层和知识端",
-        "2-从-nashsu-固定版抽取的前端机制": "3-从-nashsu-固定版抽取的前端机制"
-      }
-    },
-    {
-      "path": "docs/architecture/wiki-integration.md",
-      "title": "Wiki 前端与知识服务集成",
-      "group": "架构 · 界面与知识专题",
-      "headingAliases": {
-        "3-共同-api-的读取协议": "2-共同-api-的读取协议",
-        "4-固定来源怎样进入外置知识空间": "3-固定来源怎样进入外置知识空间",
-        "6-命令发布和纠正": "4-命令发布和纠正",
-        "5-openviking-v051-的原生面与适配面": "6-openviking-v051-的原生面与适配面",
-        "2-nashsu-前端接缝": "7-nashsu-前端接缝",
-        "7-包落点切片和验证": "8-包落点切片和验证"
       }
     },
     {
@@ -418,104 +527,9 @@
       "group": "研究 · 运行时"
     },
     {
-      "path": "docs/research/wiki-base-selection-20261019.md",
-      "title": "Wiki 基座与代码复用",
-      "group": "研究 · 综合判断"
-    },
-    {
       "path": "docs/research/workbench-prototype-review.md",
       "title": "工作台原型覆盖审阅",
       "group": "研究 · 综合判断"
-    },
-    {
-      "path": "docs/references/validation-summary.md",
-      "title": "知识底座验证",
-      "group": "研究 · 综合判断"
-    },
-    {
-      "path": "docs/references/wiki-feature-comparison.md",
-      "title": "Wiki 功能与流程对比",
-      "group": "研究 · 综合判断"
-    },
-    {
-      "path": "docs/references/wiki-effectiveness.md",
-      "title": "Wiki 机制与有效性验证",
-      "group": "研究 · 综合判断"
-    },
-    {
-      "path": "docs/research/wiki-validation-protocol-20261019.md",
-      "title": "共同实验协议",
-      "group": "研究 · 实验方法"
-    },
-    {
-      "path": "docs/research/openviking/plan.md",
-      "title": "计划与执行补记",
-      "group": "研究 · OpenViking"
-    },
-    {
-      "path": "docs/research/openviking/results.md",
-      "title": "实测结果",
-      "group": "研究 · OpenViking"
-    },
-    {
-      "path": "docs/research/openviking/integration.md",
-      "title": "接入分析",
-      "group": "研究 · OpenViking"
-    },
-    {
-      "path": "docs/research/openviking/feature-workflows.md",
-      "title": "完整机制研究",
-      "group": "研究 · OpenViking"
-    },
-    {
-      "path": "docs/research/openviking/architecture.md",
-      "title": "架构、数据与接入图",
-      "group": "研究 · OpenViking"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/plan.md",
-      "title": "计划与执行补记",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/results.md",
-      "title": "实测结果",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/integration.md",
-      "title": "接入分析",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/feature-workflows.md",
-      "title": "完整机制研究",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/architecture.md",
-      "title": "架构、数据与接入图",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/nashsu-llm-wiki/frontend-reuse.md",
-      "title": "前端代码复用边界",
-      "group": "研究 · nashsu Wiki"
-    },
-    {
-      "path": "docs/research/llm-wiki-candidates-direct-20261019.md",
-      "title": "LLM Wiki 候选调查",
-      "group": "研究 · 候选探索"
-    },
-    {
-      "path": "docs/research/knowledge-backends-20261019.md",
-      "title": "知识后端调查",
-      "group": "研究 · 候选探索"
-    },
-    {
-      "path": "docs/research/tencent-wiki-20261019.md",
-      "title": "腾讯 Wiki 源码核查",
-      "group": "研究 · 候选探索"
     },
     {
       "path": "docs/research/task-backends-20261018.md",
@@ -525,7 +539,10 @@
     {
       "path": "docs/development/local-run.md",
       "title": "运行本机首片",
-      "group": "开发与维护"
+      "group": "开发与维护",
+      "headingAliases": {
+        "hub-骨架与机器加入h1-pr2pr3": "hub-与机器加入"
+      }
     },
     {
       "path": "docs/development/organization-review-period-repair.md",

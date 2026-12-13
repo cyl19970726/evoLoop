@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
 const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE;
+const relayShots = process.env.EVOLOOP_RELAY_SCREENSHOT_DIR;
 const skip = !required && !modulePath && "Build the app and set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE";
 const dist = resolve(import.meta.dirname, "../dist");
 const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
@@ -139,11 +140,41 @@ test("the task header offers its fixed question before opening the form for the 
     assert.equal(await now.getByText("最新验收：还没有验收结论").count(), 0);
     assert.equal(new URL(await now.getByRole("link", { name: "核对固定跟进依据" }).getAttribute("href") ?? "", page.url()).searchParams.get("revision"), laterRevision);
     assert.ok((await page.locator("[data-task-responsible]").getByRole("link", { name: "打开后续任务" }).getAttribute("href"))?.endsWith(nextTask));
+    const detailSentence = await page.locator("[data-task-brief] [data-task-responsibility]").textContent();
+    await page.route(index, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, total: body.total + 1, items: [projection(opinionTask), ...body.items] } });
+    });
+    await open(fixture.base + "/p/" + projectId + "/work");
+    const listSentence = listRow.locator("[data-task-responsibility]");
+    await listSentence.getByRole("link", { name: "打开后续任务" }).waitFor();
+    assert.equal(await listSentence.textContent(), detailSentence);
+    await page.unroute(index);
     followUpRevision = laterRevision;
     await open(path);
     await openOpinion.waitFor();
     assert.equal(await now.getByText(/使用者已在需求对话同意/).count(), 0);
     await page.unroute("**/api/projects/" + projectId + "/tasks/" + opinionTask.id + "/attention");
+
+    // If the work projection omits reader, a denied follow-up cannot prove the named human is next.
+    const denied = page.locator("[data-task-follow-up-error]").getByText(/无权/);
+    const attentionRoute = base + "/tasks/" + opinionTask.id + "/attention";
+    await page.route(attentionRoute, route => route.fulfill({ status: 403, json: { message: "不可读取" } }));
+    await open(path);
+    await denied.waitFor();
+    assert.equal(await openOpinion.isDisabled(), true);
+    await openOpinion.press("Enter");
+    assert.equal(await field.count(), 0);
+    const incomplete = base + "/tasks/" + opinionTask.id;
+    await page.route(incomplete, route => route.fulfill({ json: {
+      ...answer, task: { ...answer.task, content: "尚无问题" }, revision: { ...answer.revision, content: "尚无问题" },
+    } }));
+    await open(path);
+    await denied.waitFor();
+    assert.equal(await section.count(), 0, "no unsupported request to supply a missing question");
+    await page.unroute(incomplete);
+    await page.unroute(attentionRoute);
 
     for (const content of [
       "## 请你给意见\n\n决定：暂时沿用目前安排。\n\n## 技术检查\n\n证据里的问句不能成任务问题？",
@@ -183,6 +214,20 @@ test("the task header offers its fixed question before opening the form for the 
     if (width === 1440) await page.locator('[data-task-diagnostics] [aria-label="状态与下一步"]').filter({ hasText: "回看取消，负责方待跟进" }).waitFor();
     await page.unroute(terminal);
 
+    const acceptanceRoute = base + "/tasks/" + formalAcceptanceTask.id + "/attention";
+    const acceptanceLeader = base + "/work-management/tasks/" + formalAcceptanceTask.id;
+    await page.route(acceptanceRoute, route => route.fulfill({ status: 403, json: { message: "不可读取" } }));
+    await page.route(acceptanceLeader, route => route.fulfill({ json: { ...projection(formalAcceptanceTask), reader: undefined } }));
+    await open(fixture.base + "/p/" + projectId + "/tasks/" + formalAcceptanceTask.id);
+    await denied.waitFor();
+    await page.locator("[data-task-more] > summary").click();
+    await page.getByRole("tab", { name: "任务操作" }).click();
+    await page.getByText("记录本次交付的使用观察", { exact: true }).click();
+    const recordUse = page.getByRole("button", { name: "记录使用观察", exact: true });
+    assert.equal(await recordUse.isDisabled(), true);
+    await page.unroute(acceptanceLeader);
+
+    // The current projection explicitly names this reader. It does not depend on the legacy fallback.
     await open(fixture.base + "/p/" + projectId + "/tasks/" + formalAcceptanceTask.id);
     await page.getByRole("heading", { name: "轮到你验收" }).waitFor();
     assert.equal(await section.count(), 0);
@@ -191,6 +236,9 @@ test("the task header offers its fixed question before opening the form for the 
     await page.getByRole("link", { name: "登记交付或使用观察" }).click();
     await page.getByText("记录本次交付的使用观察", { exact: true }).click();
     await page.getByRole("textbox", { name: "核对经过与结果", exact: true }).waitFor();
+    await denied.waitFor();
+    assert.equal(await recordUse.isEnabled(), true);
+    await page.unroute(acceptanceRoute);
 
     await open(path + "?revision=" + answer.revision.id);
     await section.getByText("这里是当前任务的问题。要给意见，请先返回当前任务。").waitFor();
@@ -251,3 +299,181 @@ test("the task header offers its fixed question before opening the form for the 
     await page.close();
   }
 });
+
+test("a human relay recipient without task write can record read in both widths", { skip }, async t => {
+  assert.ok(modulePath);
+  const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(frontend + "/fixture/server.mjs").href);
+  const { actorId, projectId, token } = await import(pathToFileURL(frontend + "/fixture/common.mjs").href);
+  const { formalAcceptanceTask, taskDetail } = await import(pathToFileURL(frontend + "/fixture/work.mjs").href);
+  const fixture = await startFixtureServer(dist);
+  t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, executablePath });
+  t.after(() => browser.close());
+  const detail = taskDetail(formalAcceptanceTask);
+  const taskId = detail.task.id, deliveryId = detail.deliveries[0].id;
+  const relayId = "e1ed9424-33ee-46b3-bfd1-ab5ca6680df2", observationId = "82c686c5-8f5f-4308-aa89-571aa907d227";
+  const createdAt = detail.deliveries[0].createdAt;
+  const observation = { id: observationId, projectId, taskId, deliveryId, createdAt, observer: actorId, actorId,
+    observerKind: "human", result: "used", reason: "核对汇总", evidence: "已核对固定报告的两个数和合计。" };
+  const base = "**/api/projects/" + projectId + "/tasks/" + taskId;
+
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    const page = await browser.newPage({ viewport: { width, height }, locale: "zh-CN" });
+    let mayLink = false, reads = 0, links = 0;
+    let item = { projectId, relayId, taskId, taskRevisionId: detail.revision.id, deliveryId, createdAt,
+      stage: "candidate", state: "pending", mode: "human", version: 1, recipientActorId: actorId,
+      scopeKey: "read-fixed-report", scopeDescription: "使用固定汇总报告", humanReadAt: null as string | null,
+      observationId: null as string | null, observationResult: null as string | null };
+    await page.route("**/api/session", async route => {
+      const response = await route.fetch();
+      const session = await response.json();
+      await route.fulfill({ response, json: { ...session, principal: { ...session.principal,
+        projectPermissions: { [projectId]: [mayLink ? "task" : "document"] } } } });
+    });
+    await page.route(base, route => route.fulfill({ json: { ...detail, observations: [observation] } }));
+    await page.route(base + "/acceptance-relay", route => route.fulfill({ json: { items: [item], canLinkObservation: mayLink } }));
+    await page.route(base + "/acceptance-relay/" + relayId + "/read", route => {
+      const payload = route.request().postDataJSON();
+      assert.equal(payload.expectedVersion, 1);
+      reads += 1;
+      item = { ...item, humanReadAt: createdAt, version: 2 };
+      return route.fulfill({ json: { status: "recorded", operationId: payload.operationId, items: [item] } });
+    });
+    await page.route(base + "/acceptance-relay/" + relayId + "/observation", route => {
+      const payload = route.request().postDataJSON();
+      assert.ok(mayLink);
+      assert.equal(payload.expectedVersion, 2);
+      assert.equal(payload.observationId, observationId);
+      links += 1;
+      item = { ...item, observationId, observationResult: "used", version: 3 };
+      return route.fulfill({ json: { status: "recorded", operationId: payload.operationId, items: [item] } });
+    });
+    const open = async () => {
+      await page.goto(fixture.base + "/p/" + projectId + "/tasks/" + taskId + "?tab=delivery");
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+    };
+    await open();
+    const relay = page.getByRole("list", { name: "验收接力" });
+    const read = relay.getByRole("button", { name: "确认已读验收安排" });
+    await read.press("Enter");
+    const readOnly = relay.getByText("已确认阅读。关联使用观察需要任务写权限。");
+    await readOnly.waitFor();
+    const link = relay.getByRole("button", { name: "关联本次使用观察" });
+    assert.equal(await link.count(), 0);
+    assert.equal(reads, 1);
+    assert.equal(links, 0);
+    if (relayShots) {
+      await readOnly.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${relayShots}/read-only-${width}.png` });
+    }
+
+    mayLink = true;
+    await open();
+    await link.press("Enter");
+    await relay.getByText(/使用已使用/).waitFor();
+    assert.equal(await link.count(), 0);
+    assert.equal(reads, 1);
+    assert.equal(links, 1);
+    if (relayShots) {
+      await relay.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${relayShots}/linked-${width}.png` });
+    }
+    await page.close();
+  }
+});
+
+// A late responsibility read must not move a link out from under a pressed pointer.
+// Keep the ordinary list, keyboard, and single-click paths above as separate checks.
+for (const [width, height, returning] of [[1440, 900, false], [390, 844, false], [390, 844, true]] as const) {
+  test(`an opinion record stays under a pressed pointer while responsibility arrives at ${width}px${returning ? " after returning" : ""}`, { skip }, async t => {
+    assert.ok(modulePath);
+    const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
+    const { startFixtureServer } = await import(pathToFileURL(frontend + "/fixture/server.mjs").href);
+    const { actorId, projectId, token } = await import(pathToFileURL(frontend + "/fixture/common.mjs").href);
+    const { opinionTask, taskDetail } = await import(pathToFileURL(frontend + "/fixture/work.mjs").href);
+    const fixture = await startFixtureServer(dist);
+    t.after(() => fixture.close());
+    const browser = await chromium.launch({ headless: true, executablePath });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width, height }, locale: "zh-CN" });
+    const answer = taskDetail(opinionTask);
+    const observationId = "70001050-0000-4000-8000-000000001050";
+    const api = "**/api/projects/" + projectId;
+    await page.route(api + "/tasks/" + opinionTask.id, route => route.fulfill({ json: {
+      ...answer, observations: [{ projectId, taskId: opinionTask.id, id: observationId, deliveryId: answer.deliveries[0].id,
+        observer: actorId, actorId, observerKind: "human", result: "used", evidence: "采纳与实施另行决定。",
+        reason: "读后给意见", createdAt: answer.deliveries[0].createdAt }],
+    } }));
+    const path = fixture.base + "/p/" + projectId + "/tasks/" + opinionTask.id;
+    if (returning) {
+      // Save a real reading position below the fold. After navigation the fold is closed again.
+      await page.goto(path);
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+      await page.locator("[data-task-brief] [data-task-responsibility]").waitFor();
+      await page.locator("[data-task-more] > summary").click();
+      await page.evaluate(() => new Promise<void>(resolve => {
+        window.addEventListener("scroll", () => resolve(), { once: true });
+        window.scrollTo(0, document.documentElement.scrollHeight);
+      }));
+    }
+    const release = Promise.withResolvers<void>();
+    const responsibility = api + "/work-management/tasks/" + opinionTask.id;
+    await page.route(responsibility, async route => {
+      await release.promise;
+      await route.continue();
+    });
+    const link = page.getByRole("link", { name: /查看本人意见记录/ });
+    const pending = page.locator("[data-task-page]").getByRole("status").filter({ hasText: "正在核对本任务当前的进展与具体责任" });
+    try {
+      await page.goto(path);
+      await page.getByLabel("访问令牌").fill(token);
+      await Promise.all([
+        page.waitForRequest(responsibility),
+        page.getByRole("button", { name: "进入", exact: true }).click(),
+      ]);
+      await link.waitFor();
+      await pending.waitFor();
+      if (returning) {
+        await page.waitForFunction(() => scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 1);
+        await link.scrollIntoViewIfNeeded();
+      } else await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      if (width === 390 && !returning) {
+        // The link is above the viewport on a phone. The reader scrolls it into view.
+        await page.mouse.move(width / 2, height / 2);
+        await page.mouse.wheel(0, -620);
+        await page.waitForFunction(() => {
+          const link = document.querySelector("[data-task-opinion] a[href*=observation]");
+          const rect = link?.getBoundingClientRect();
+          return rect && rect.top >= 0 && rect.bottom <= innerHeight;
+        });
+      }
+      const box = await link.boundingBox();
+      assert.ok(box && box.y >= 0 && box.y + box.height <= height);
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const hit = () => link.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), point);
+      await page.mouse.move(point.x, point.y);
+      assert.equal(await hit(), true, "the initial press lands on the record link");
+      await page.mouse.down();
+      release.resolve();
+      await pending.waitFor({ state: "hidden" });
+      await page.locator("[data-task-brief] [data-task-responsibility]").waitFor();
+      const onLink = await hit();
+      await page.mouse.up();
+      assert.equal(onLink, true, "the same release position still lands on the record link");
+      const current = page.locator('[data-observation="' + observationId + '"][aria-current="true"]');
+      await current.waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("observation"), observationId);
+      assert.match(await current.innerText(), /采纳与实施另行决定/);
+      await page.waitForFunction(id => {
+        const rect = document.querySelector('[data-observation="' + id + '"]')?.getBoundingClientRect();
+        return !!rect && rect.top >= 0 && rect.top < innerHeight / 2 + 60;
+      }, observationId);
+    } finally {
+      release.resolve();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+  });
+}

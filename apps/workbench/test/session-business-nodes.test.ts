@@ -21,10 +21,10 @@ test("each node says what happened in the Task's words and lands on the right ta
   const closed: BusinessNode = { ...base, kind: "closed", cancelled: false, by: "acc" };
   assert.match(nodeText(accepted), /^接手了「做表格视图」 · .*分派$/);
   assert.equal(nodeText(delivered), "提交了第 2 份交付 · PR #537");
-  assert.equal(nodeText(failed), "验收：使用失败（第 1 份） · acc · 表头没有对齐。");
-  assert.equal(nodeText(used), "验收：已使用（第 2 份） · acc");
-  assert.equal(nodeText(closed), "任务已关闭 · acc");
-  assert.equal(nodeText({ ...closed, cancelled: true }), "任务已取消 · acc");
+  assert.equal(nodeText(failed), "验收：使用失败（第 1 份） · 项目成员（未登记名字） · 表头没有对齐。");
+  assert.equal(nodeText(used), "验收：已使用（第 2 份） · 项目成员（未登记名字）");
+  assert.equal(nodeText(closed), "任务已关闭 · 项目成员（未登记名字）");
+  assert.equal(nodeText({ ...closed, cancelled: true }), "任务已取消 · 项目成员（未登记名字）");
   assert.deepEqual([accepted, delivered, failed, used, closed].map(node => nodeMark(node).label), ["接手", "交付", "验收", "验收", "已关闭"]);
   assert.notEqual(nodeMark(accepted).tone, "progress", "a past event never turns like work in progress");
   assert.notEqual(nodeMark(failed).tone, nodeMark(used).tone, "the result shows in the mark");

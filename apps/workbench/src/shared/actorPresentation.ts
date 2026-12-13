@@ -1,37 +1,17 @@
-// Who recorded something, as every page says it (docs/frontend/principles.md 原始标识放在来源层). An account name from
-// the identity file (lead, zhang-reviewer) is a name people read and stays as written. An identity known only by an
-// identifier is never written into the text, whole or shortened: a UUID is “未登记名称的身份”, a coordinator worker
-// credential (`worker-<UUID>`, issued per automatic run) is “自动执行方”, a schedule (`schedule:<role>`) is “日程”;
-// their full value goes to 完整标识 (`actorIdentifier`, `actorRow`). Pure, so every page and its tests agree.
+import { currentNames, dutyName } from "./actorNames";
 
-const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+import { actorKind } from "./actorKind";
+export { actorKind, type ActorKind } from "./actorKind";
 
-export type ActorKind = "missing" | "me" | "account" | "worker" | "schedule" | "opaque";
-
-/** What kind of identity an actor ID is. `me` is the reader, when the page says “我” for them. */
-export function actorKind(actorId: string | null | undefined, me?: string): ActorKind {
-  const value = actorId?.trim() ?? "";
-  if (!value) return "missing";
-  if (me && value === me) return "me";
-  if (/^worker-/i.test(value)) return "worker";
-  if (/^schedule:/i.test(value)) return "schedule";
-  return uuid.test(value) ? "opaque" : "account";
-}
-
-/** The actor in the text: 我, the account name, 自动执行方, 日程 or 未登记名称的身份 (未记录 when there is none). */
+/** A registered identity takes precedence over names that resemble runtime credentials. */
 export function actorText(actorId: string | null | undefined, me?: string): string {
-  switch (actorKind(actorId, me)) {
-    case "missing": return "未记录";
-    case "me": return "我";
-    case "worker": return "自动执行方";
-    case "schedule": return "日程";
-    case "opaque": return "未登记名称的身份";
-    case "account": return actorId!.trim();
-  }
+  if (actorId?.trim() && actorId.trim() === me) return "我";
+  return dutyName(actorId) ?? "未记录";
 }
 
 /** The full value to keep under 完整标识 when `actorText` does not write it, or null. */
 export function actorIdentifier(actorId: string | null | undefined, me?: string): string | null {
+  if (currentNames().labels.has(actorId?.trim() ?? "")) return null;
   const kind = actorKind(actorId, me);
   return kind === "worker" || kind === "schedule" || kind === "opaque" ? actorId!.trim() : null;
 }

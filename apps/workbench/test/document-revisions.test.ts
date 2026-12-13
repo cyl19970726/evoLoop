@@ -73,7 +73,7 @@ test("第 N 版 / 共 M 版 takes M from the list, and says only what is known",
 
 test("who and why are said in the page's words, never with the service's identifiers", () => {
   const when = (iso: string) => iso.slice(0, 10);
-  assert.equal(revisionLine({ createdAt: "2026-11-03T01:00:00.000Z", author: "lead", reason: "补充\n接口说明" }, when), "2026-11-03 · lead · 补充 接口说明");
-  assert.equal(revisionLine({ createdAt: "2026-11-03T01:00:00.000Z", author: "lead", reason: "Initial draft" }), "lead · 初稿");
+  assert.equal(revisionLine({ createdAt: "2026-11-03T01:00:00.000Z", author: "lead", reason: "补充\n接口说明" }, when), "2026-11-03 · 项目成员（未登记名字） · 补充 接口说明");
+  assert.equal(revisionLine({ createdAt: "2026-11-03T01:00:00.000Z", author: "lead", reason: "Initial draft" }), "项目成员（未登记名字） · 初稿");
   assert.match(revisionLine({ createdAt: "2026-11-03T01:00:00.000Z", author: "lead", reason: "很".repeat(60) }), /很{40}…$/);
 });

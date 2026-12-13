@@ -1,0 +1,174 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "决定请求的往返 · 什么要我定，答完怎样续上",
+    "subtitle": "目标图。问得清楚、送到对的人、答完原工作自己继续",
+    "locale": "zh-CN",
+    "output": "docs/assets/decision-round-trip.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "src",
+      "label": "发起的会话"
+    },
+    {
+      "id": "box",
+      "label": "待我决定"
+    },
+    {
+      "id": "who",
+      "label": "有权决定的人"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "stuck",
+      "lane": "src",
+      "col": 0,
+      "type": "backend",
+      "label": "遇到超出权限的取舍",
+      "sublabel": "授权内的自己定，不上交"
+    },
+    {
+      "id": "write",
+      "lane": "src",
+      "col": 1,
+      "type": "backend",
+      "label": "写决定请求",
+      "sublabel": "一句问题，至多三条事实"
+    },
+    {
+      "id": "resume",
+      "lane": "src",
+      "col": 5,
+      "type": "backend",
+      "label": "原工作续上",
+      "sublabel": "按答复继续，不另开任务",
+      "tag": "12-07 未续行"
+    },
+    {
+      "id": "inbox",
+      "lane": "box",
+      "col": 2,
+      "type": "security",
+      "label": "送到指定收件人",
+      "sublabel": "挂在原任务上",
+      "tag": "12-07 最长等四天"
+    },
+    {
+      "id": "record",
+      "lane": "box",
+      "col": 4,
+      "type": "database",
+      "label": "答复和理由",
+      "sublabel": "记回原事项"
+    },
+    {
+      "id": "req",
+      "lane": "who",
+      "col": 3,
+      "type": "backend",
+      "label": "需求身份",
+      "sublabel": "授权内的拍板，一天内定"
+    },
+    {
+      "id": "owner",
+      "lane": "who",
+      "col": 4,
+      "type": "external",
+      "label": "使用者本人",
+      "sublabel": "亲自看、付款、对外发言",
+      "icon": "person"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "stuck",
+      "to": "write",
+      "label": "要问",
+      "role": "main"
+    },
+    {
+      "id": "e1",
+      "from": "write",
+      "to": "inbox",
+      "label": "发出",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "inbox",
+      "to": "req",
+      "label": "多数",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "req",
+      "to": "record",
+      "label": "答复",
+      "role": "main"
+    },
+    {
+      "id": "e4",
+      "from": "record",
+      "to": "resume",
+      "label": "通知发起者",
+      "role": "main"
+    },
+    {
+      "id": "e5",
+      "from": "inbox",
+      "to": "owner",
+      "label": "留给本人的",
+      "role": "branch"
+    },
+    {
+      "id": "e6",
+      "from": "owner",
+      "to": "record",
+      "label": "答复",
+      "role": "branch"
+    }
+  ],
+  "mainPath": [
+    "stuck",
+    "write",
+    "inbox",
+    "req",
+    "record",
+    "resume"
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "请求怎么写",
+      "items": [
+        "一句单行问题，最多三条事实说明影响和可选做法。",
+        "写给读日报的人看，不贴过程。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "谁来答（DEC-052）",
+      "items": [
+        "要拍板的由需求身份一天内定。",
+        "使用者明确留给本人的除外：亲自看过再选、付款、以其名义对外发言。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "2026-12-07 实测",
+      "items": [
+        "五条请求最长待答四天，全部发给了需求身份，使用者入口为零。",
+        "已答的样本没有观察到原工作自己续上。"
+      ]
+    }
+  ]
+}
