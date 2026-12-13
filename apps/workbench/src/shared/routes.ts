@@ -7,8 +7,6 @@ export type Route = { projectId: string | null; section: Section; id?: string; r
 
 
 export const waitingAnchor = "waiting";
-export const decisionRequestAnchor = (id: string) => `${waitingAnchor}-decision-${id}`;
-export const decisionRequestHref = (projectId: string, id: string) => `${href(projectId, "overview")}#${decisionRequestAnchor(id)}`;
 
 /** The current address as a section route. */
 export function readRoute(): Route { return parseRoute(currentPath()); }

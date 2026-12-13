@@ -13,7 +13,7 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { useProjectQuery } from "../../shared/query";
 import { sessionClient } from "../../shared/sessionClient";
 import { runtimeClient } from "../../shared/runtimeClient";
-import { decisionRequestHref } from "../../shared/routes";
+import { decisionRequestHref } from "../../shared/decisionRequestLink";
 import { inboxKeys, readDecisions } from "./inboxReads";
 import { agentDisplayName, agentNameCollisions, agentNameIsGenerated } from "../../shared/agentNamePresentation";
 import { agentLook, sessionHref, useAgentStatusOf } from "../sessions";
