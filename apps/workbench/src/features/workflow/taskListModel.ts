@@ -7,7 +7,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { phaseOrder, phaseStatus, taskStateStatus } from "../../shared/taskStatus";
 import { milestoneName } from "../stages";
 import { cognitionSummary, type WorkTaskStatus } from "../../shared/workStatusPresentation";
-import { isMyCurrentWork, matchingProjection, type TaskListView, type TaskSort } from "./taskExperience";
+import { isClosedTask, isMyCurrentWork, matchingProjection, type TaskListView, type TaskSort } from "./taskExperience";
 
 /** A listed Task built from the work index row, for open work the paged Task list has not reached; it carries what rows show. */
 export function taskOfProjection(projectId: string, item: LeaderWorkTask): Task {
@@ -73,6 +73,14 @@ export function matchesFilters(task: Task, view: Pick<TaskListView, "query" | "f
 export function isMine(task: Task, projection: LeaderWorkTask | undefined, actorId: string): boolean {
   const current = matchingProjection(task, projection);
   return !!current && isMyCurrentWork(current, actorId);
+}
+
+/** Only the server can say that a reply still needs review. A later dispatch or delivery can supersede it. */
+export function isMyHandoffReview(task: Task, projection: LeaderWorkTask | undefined, actorId: string): boolean {
+  const current = matchingProjection(task, projection);
+  const reply = current?.personalHandoff;
+  return !!current && !isClosedTask(current.taskState) && !!reply && reply.reviewBy === actorId &&
+    reply.taskRevisionId === current.currentRevisionId && (reply.state === "submitted" || reply.state === "returned");
 }
 
 const stateOrder: Record<Task["state"], number> = { in_progress: 0, todo: 1, done: 2, cancelled: 3 };
