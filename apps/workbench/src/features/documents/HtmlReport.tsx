@@ -36,12 +36,17 @@ function FullPageFrame({ html, channel }: { html: string; channel: string }) {
   const [height, setHeight] = useState<number>();
   useLayoutEffect(() => {
     const receive = (event: MessageEvent) => {
-      if (event.source !== frame.current?.contentWindow || event.origin !== "null") return;
+      const element = frame.current;
+      if (!element || event.source !== element.contentWindow || event.origin !== "null") return;
       const data = event.data;
-      if (data?.type !== "evoloop-report-height" || data.channel !== channel
-        || !Number.isFinite(data.height) || data.height < 0) return;
-      // Stay within the browser's maximum layout dimension.
-      setHeight(Math.min(data.height, 16_000_000));
+      if (data?.channel !== channel) return;
+      if (data.type === "evoloop-report-height" && Number.isFinite(data.height) && data.height >= 0) {
+        // Stay within the browser's maximum layout dimension.
+        setHeight(Math.min(data.height, 16_000_000));
+      }
+      if (data.type === "evoloop-report-anchor" && Number.isFinite(data.offset) && data.offset >= 0 && data.offset <= element.clientHeight) {
+        window.scrollBy(0, element.getBoundingClientRect().top + data.offset - window.innerHeight / 4);
+      }
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);

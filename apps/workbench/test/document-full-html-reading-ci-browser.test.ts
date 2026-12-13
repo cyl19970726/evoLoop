@@ -27,7 +27,7 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwM
 const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><style>
   body{margin:0;padding:28px;font:17px/1.7 sans-serif;color:#172b53} section{min-height:1060px} @media(max-width:400px){section{min-height:1140px}}
   h2{margin:0 0 20px} img{display:block;width:240px;height:140px;object-fit:cover}
-  </style></head><body><section id="first"><h2>FIXED-FIRST</h2><p>完整 HTML 阅读起点</p><img src="assets/chart.png" alt="第一张图">
+  </style></head><body><section id="first"><h2>FIXED-FIRST</h2><p>完整 HTML 阅读起点</p><a href="#end">跳到末段</a><img src="assets/chart.png" alt="第一张图">
   <script>document.body.dataset.authorScript = "ran"</script></section>
   <section id="middle"><h2>FIXED-MIDDLE</h2><img id="report-image" src="assets/chart.png" alt="报告图表"></section>
   <section id="last"><h2>FIXED-LAST</h2><img src="assets/chart.png" alt="第三张图"></section>
@@ -168,6 +168,13 @@ test("a long fixed HTML document follows page scrolling and keeps its original a
     await facts.getByText("当前版已经发布；要更新，先保存新的修订。").waitFor();
     await revise.click();
     if (width === 390) await page.getByRole("button", { name: "关闭右栏" }).click();
+    const fragment = frame.getByRole("link", { name: "跳到末段" });
+    await fragment.click();
+    await page.waitForFunction(() => scrollY > 1000);
+    const landing = await frame.locator("#end").boundingBox();
+    assert.ok(landing && landing.y < (width === 390 ? height - 70 : height) && landing.y + landing.height > 0, "a report anchor scrolls the outer page");
+    assert.equal(await frame.locator("body").evaluate(() => scrollY), 0);
+    assert.equal(await frame.locator("#end").evaluate(el => el === document.activeElement), true);
   }
   assert.ok(reads.includes(fixedId) && reads.includes(`${fixedId}:original`) && !reads.includes(`${currentId}:original`), `fixed revision reads: ${reads.join(", ")}`);
   assert.deepEqual(errors, []);

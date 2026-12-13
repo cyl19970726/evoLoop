@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import reportHeightScript from "./report-frame-height.js?url&no-inline";
+import reportFrameScript from "./report-frame.js?url&no-inline";
 import type { DocumentPayloadRevision } from "@evoloop/contracts/process-documents";
 import { Button, Notice } from "@evoloop/ui";
 import { errorText, request } from "../api";
@@ -54,7 +54,7 @@ export interface InternalLink { href: string; label: string }
  * The static copy shown in a sandboxed iframe: scripts, forms, embedded pages, redirects and outside resources are
  * removed, registered asset paths become data URLs, and a restrictive CSP is added. The original is never changed.
  */
-export function staticHtml(original: AvailableOriginal, heightChannel?: string): { html: string; urls: string[]; internalLinks: InternalLink[] } {
+export function staticHtml(original: AvailableOriginal, reportChannel?: string): { html: string; urls: string[]; internalLinks: InternalLink[] } {
   const urls: string[] = [];
   const registered = new Map<string, string>();
   const assets = new Map(original.assets.map(asset=>[asset.path,asset]));
@@ -107,15 +107,15 @@ export function staticHtml(original: AvailableOriginal, heightChannel?: string):
     }
     if (element.tagName.toLowerCase() === "style") element.textContent = css(element.textContent ?? "", cssBases.get(element) ?? original.revision.entrypoint);
   });
-  const scriptSource = heightChannel ? `'nonce-${heightChannel}'` : "'none'";
+  const scriptSource = reportChannel ? `'nonce-${reportChannel}'` : "'none'";
   const csp = `default-src 'none'; script-src ${scriptSource}; script-src-attr 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; font-src data:; media-src data:`;
-  // The opaque frame can run only this nonce-authorized measuring script. No author markup is given the nonce.
-  const sizing = heightChannel ? `
+  // The opaque frame can run only this nonce-authorized workbench script. No author markup is given the nonce.
+  const sizing = reportChannel ? `
     <style>
       html { overflow: clip !important; height: auto !important; min-height: 0 !important; }
       img, video { max-inline-size: 100% !important; }
     </style>
-    <script defer nonce="${heightChannel}" src="${new URL(reportHeightScript, window.location.href).href}"></script>` : "";
+    <script defer nonce="${reportChannel}" src="${new URL(reportFrameScript, window.location.href).href}"></script>` : "";
   return { html: `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer">${sizing}</head><body>${template.innerHTML}</body></html>`, urls, internalLinks };
 }
 
