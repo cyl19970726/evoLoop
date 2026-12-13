@@ -58,6 +58,8 @@ export function TaskWorkspace({ context, refresh, active, taskId, selectedRevisi
   /** `push`: the change adds a history entry, so Back returns to the list as it was (a milestone chosen, the closed list). */
   const setView = (patch: Partial<TaskListView>, options: { push?: boolean } = {}) => {
     const next = { ...view, ...patch };
+    // Review is a slice of the open-work index. Never carry it invisibly into history or another state.
+    if (next.scope === "review" && next.filter !== "open") next.scope = "all";
     setViewState(next);
     if (!active) return;
     if (table) {
