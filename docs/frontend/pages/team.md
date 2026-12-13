@@ -35,6 +35,19 @@
 | User · 独立体验 | 独立体验 |
 | 功能开发会话、疑难开发会话、独立验收会话 | 功能开发 · 实现、功能开发 · 疑难、功能开发 · 验收 |
 
+## 群助手与群名册（2026-12-13 画稿）
+
+| 块 | 写什么 | 读哪份数据 |
+| --- | --- | --- |
+| 团队页的出了状况的 | 等你的群（客户消息超过本群响应时限没回）进琥珀块，写“你来回、让它再试一次，还是先停这个群？”，链到这个群的智能体页；真人接管、停住了（发不出、门铃超过 15 分钟没报）和其他状况排在一起；本群负责人是读者时，页首一句和“团队的事等你”这一格也算上它 | 群名册 `GET /message-groups` |
+| 团队页的群助手职责 | 职责一行写“N 个群 · 几个在岗、等你、真人接管、停住了、试运行”；展开后先画三根条（按状态、按服务对象、按渠道），再一群一行：头像（渠道颜色加状态点）、名字和状态词、渠道与服务对象、一句话、上次回复、今天用量；8 个群以内全列，多了只列出状况的并链到群名册；群的会话不再当作单独的人列出来 | 群名册、智能体目录（群助手职责下的会话） |
+| 群名册 `/groups` | 面包屑“团队 / 群名册”，页首一句（几个在岗、今天回了多少、出状况的群各一句），四格：等你、今天、真人接管、停住了；筛选：渠道、服务对象、状态（全部 / 出了状况）、按群名或负责人搜索；表格出状况的一组排最前，其余按服务对象分组，每组先列 5 个可展开；右边“接群”写试运行中的群和“提一个要接的群”（去新建任务） | 群名册 |
+| 群的智能体页 | 页首下面一行：渠道、服务对象、本群负责人、群名；等你时琥珀块写哪条消息等了多久和三个按钮：我来回（改成真人接管并通知会话）、让它再试一次（只通知会话）、先停这个群（改成暂停并通知会话）；真人接管或暂停时写谁、什么时候、为什么，并有“交还给群助手”；右栏三张卡：今天的健康、消息从哪来、它能动什么 | 群名册、`message.group.update`、`session.message.post` |
+| 状态词 | 在岗、等你、真人接管、停住了、试运行、暂停；存的只有试运行、在岗、真人接管、暂停、退役，等你和停住了由健康读出来 | — |
+| 截图 | 用 `FIXTURE_GROUPS=1` 的夹具（六个微信群，名字是编的）：团队页首屏 [1440](../../assets/frontend-pages/team-groups-1440.png)、[390](../../assets/frontend-pages/team-groups-390.png)，群助手职责 [390](../../assets/frontend-pages/team-groups-duty-390.png)，群名册 [1024](../../assets/frontend-pages/groups-1024.png)、[390](../../assets/frontend-pages/groups-390.png)，群的会话 [390](../../assets/frontend-pages/agent-group-390.png)；1440 的三张在下面“截图”里 | — |
+| 没有群名册的服务 | 读到 404 时这些块都不出现，页面照旧 | — |
+| 还没画的 | 群里消息的列表（门铃只交游标，消息留在微信里）、近 7 天的条、排队待接的群 | — |
+
 ## 这一页回答什么
 
 - 谁在做什么，谁闲着，谁停住了，接下来是谁的事？
@@ -105,11 +118,18 @@
 
 协作回执的其他宽度：[390](../../assets/frontend-pages/team-collaboration-390.png)。
 
+![群助手，1440](../../assets/frontend-pages/team-groups-duty-1440.png)
+
+![群名册，1440](../../assets/frontend-pages/groups-1440.png)
+
+![群的会话，1440](../../assets/frontend-pages/agent-group-1440.png)
+
 ## 代码与测试
 
 | 范围 | 源码（`apps/workbench/src/`） | 测试（`apps/workbench/test/`） |
 | --- | --- | --- |
 | 团队页 | `features/team/TeamPage.tsx`、`features/team/TeamRail.tsx`（侧栏）、`features/team/teamModel.ts`（状态、出了状况、分组、用量与变化的规则）、`features/team/teamReads.ts`（职责历史与复盘的读取）、`shared/readerNames.ts` | `team-page.test.ts`、`team-space-ci-browser.test.ts`、`team-reads-ci-browser.test.ts`、`team-leader-seat-ci-browser.test.ts`、`shell.test.ts`、`same-rules.test.ts` |
+| 群助手与群名册 | `features/groups/groupModel.ts`（状态词、排序、一句话）、`features/groups/groupReads.ts`（读群名册）、`features/groups/TeamGroups.tsx`（团队页的两块）、`features/groups/GroupRosterPage.tsx`、`features/groups/GroupSession.tsx`（智能体页的页首块和右栏卡）、`features/groups/GroupParts.tsx` | `group-model.test.ts`；数据层 `packages/adapter-postgres/test/message-groups.test.ts` |
 | 外壳与组织复盘 | `features/team/TeamWorkspace.tsx`（复盘的两个视图）、`features/team/OrganizationReviewList.tsx`、`shared/routes.ts`、`app/shell/spaces.ts`（分区与图标） | `team-browser.test.ts`、`team-presentation.test.ts`、`team-space-ci-browser.test.ts`、`shell.test.ts` |
 | 职责的颜色与试行状态（团队各页共用） | `shared/duties.ts`、`shared/ui/TrialBar.tsx`（试行时间条）、`features/sessions/agentLook.ts` | `duties.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts` |
 | 职责 | `features/roles/RolesView.tsx`、`features/roles/RoleDetail.tsx`（历史里只有标识的记录者写“未登记名称的身份”，标识在“完整标识”）、`features/roles/RolePresence.tsx`、`features/roles/RoleRuntime.tsx`、`features/roles/RoleTemplates.tsx`、`features/roles/SourceRef.tsx`、`features/roles/rolePresentation.ts` | `role-presentation.test.ts`、`role-runtime-card.test.ts`、`role-template-summary-browser.test.ts`、`role-card-keep-open-browser.test.ts`、`resident-observation-browser.test.ts`、`team-roles-browser.test.ts` |
@@ -120,4 +140,5 @@
 ## 相关
 
 - 产品：[对象关系与能力职责](../../product/workbench.md#对象关系与能力职责)、[分工专题](../../product/review.md#分工专题从实际负担选择方法容量或职责)
+- 合同：[群名册](../../architecture/contracts.md#群名册message-group)
 - 合同：[RoleRegistry 与 SessionRuntime](../../architecture/contracts.md#roleregistry职责分类与修订)、[具体承接与职责分开](../../architecture/contracts.md#具体承接与职责分开)
