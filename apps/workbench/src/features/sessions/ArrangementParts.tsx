@@ -2,10 +2,11 @@
 import type { ReactNode } from "react";
 import { cardSurface, cn } from "@evoloop/ui";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { dutyName } from "../../shared/actorNames";
 import { withReturn, type ReturnFrom } from "../../shared/returnLink";
 import { href } from "../../shared/ui/shared";
-import type { Arrangement, ArrangementRow, QueuedWork } from "./arrangementModel";
-import { boardPhaseText, directoryWorkCaption, type ReadState } from "./arrangementPresentation";
+import type { Arrangement, ArrangementRow, PersonalArrangement, QueuedWork } from "./arrangementModel";
+import { boardPhaseText, directoryWorkCaption, personalPhaseText, queuePhaseText, type ReadState } from "./arrangementPresentation";
 
 /** A card of the team pages (the drawing's .box): the shared card surface (14px corners, one line, a faint light along the top in dark). */
 export const box = cn(cardSurface, "flex min-w-0 flex-col gap-2.5 p-3.5");
@@ -22,15 +23,18 @@ export const shortDate = (value: string) => {
 /** Links out of 统筹安排 come back to it (“返回统筹安排”). */
 export const taskHref = (projectId: string, taskId: string, from: ReturnFrom) => withReturn(href(projectId, "task", taskId), from);
 
-export function TaskLine({ projectId, task, extra, from, stale }: {
+export function TaskLine({ projectId, task, personal, waiting, checkQueue, extra, from, stale }: {
+  personal?: PersonalArrangement | undefined; waiting?: QueuedWork | undefined; checkQueue?: boolean;
   projectId: string; task: LeaderWorkTask; extra?: string | undefined; from: ReturnFrom; stale: Arrangement["stale"];
 }) {
   const due = task.plan?.dueAt;
   const staleKind = stale.get(task.taskId) ?? null;
+  const phase = personal ? personalPhaseText(personal, dutyName(personal.actorId, from.actorId) ?? "项目成员")
+    : waiting ? queuePhaseText(waiting) : checkQueue ? "先核对排队记录和任务版本" : boardPhaseText(task, staleKind);
   return <li className="min-w-0" data-stale-assignment={staleKind ? "" : undefined}>
     <a href={taskHref(projectId, task.taskId, from)} className={cn(link, "block truncate text-small text-foreground")} title={task.title}>{task.title}</a>
-    <span className={cn("block text-caption", staleKind ? "text-warning" : "text-muted-foreground")}>
-      {boardPhaseText(task, staleKind)}{task.plan?.priority ? ` · P${task.plan.priority}` : ""}{due ? ` · 截止 ${shortDate(due)}` : ""}{extra ? ` · ${extra}` : ""}
+    <span className={cn("block text-caption", staleKind || personal?.state === "stale" ? "text-warning" : "text-muted-foreground")}>
+      {phase}{task.plan?.priority ? ` · P${task.plan.priority}` : ""}{due ? ` · 截止 ${shortDate(due)}` : ""}{extra && !checkQueue ? ` · ${extra}` : ""}
     </span>
   </li>;
 }
@@ -38,7 +42,7 @@ export function TaskLine({ projectId, task, extra, from, stale }: {
 export function QueuedLine({ projectId, item, from }: { projectId: string; item: QueuedWork; from: ReturnFrom }) {
   return <li className="min-w-0">
     <a href={taskHref(projectId, item.taskId, from)} className={cn(link, "block truncate text-small text-foreground")} title={item.title}>{item.title}</a>
-    <span className="block text-caption text-muted-foreground">第 {item.position} 位{item.held ? " · 暂停中" : ""}</span>
+    <span className="block text-caption text-muted-foreground">{queuePhaseText(item)}</span>
   </li>;
 }
 
@@ -69,7 +73,7 @@ export function WorkDetail({ projectId, row, claimed, stale, tasks, queues, from
         <span className="block text-caption text-muted-foreground">{directoryWorkCaption(fallback.relation)}</span>
       </li>] : row.assigned.map(line)}
     </Group>
-    <Group label="排队" empty={unreadText(queues, "队列")}>{row.queued.map(item => <QueuedLine key={item.taskId} projectId={projectId} item={item} from={from} />)}</Group>
+    <Group label="排队" empty={unreadText(queues, "队列")}>{row.queued.map(item => <QueuedLine key={`${item.queueId ?? "line"}:${item.taskId}`} projectId={projectId} item={item} from={from} />)}</Group>
   </div>;
 }
 

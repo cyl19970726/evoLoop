@@ -66,12 +66,12 @@ export const tasks = [
 export const internalWords = /Role|Session|Run|operation|assignment|queue/i;
 const queues = [{ projectId, id: "q", version: 1, adoptedVersion: 1, maxRuns: 5, reason: "", actorId: "lead",
   entries: [{ projectId, queueId: "q", id: "e1", taskId: id(106), taskRevisionId: id(106), sourceInputJson: "{}", sessionId: id(4),
-    roleId: "r", position: 1, dependsOn: [], consumerId: "c", useRequired: false, releaseRule: "accepted", state: "held",
+    roleId: "r", position: 0, dependsOn: [], consumerId: "c", useRequired: false, releaseRule: "accepted", state: "held",
     holdCode: "dependency", holdReason: null, claimId: null, version: 1 }] },
   // A reordered queue waiting for adoption: its entries are not queued work yet.
   { projectId, id: "q2", version: 2, adoptedVersion: null, maxRuns: 5, reason: "", actorId: "lead",
     entries: [{ projectId, queueId: "q2", id: "e2", taskId: id(102), taskRevisionId: id(102), sourceInputJson: "{}", sessionId: id(5),
-      roleId: "r", position: 1, dependsOn: [], consumerId: "c", useRequired: false, releaseRule: "accepted", state: "queued",
+      roleId: "r", position: 0, dependsOn: [], consumerId: "c", useRequired: false, releaseRule: "accepted", state: "queued",
       holdCode: null, holdReason: null, claimId: null, version: 1 }] }];
 
 /** Serves the built workbench and a fixture API; while `fail.tasks` or `fail.queues` is set, that read answers 503. */
