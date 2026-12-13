@@ -2,8 +2,10 @@
 import "../../../scripts/test-database-guard.mjs";
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
 import {after,before,test} from 'node:test';
 import pg from 'pg';
+import {runner} from 'node-pg-migrate';
 import {migrate,PgConnectorRoutes,PgConnectorDeliveryDecisions} from '../src/index.ts';
 
 const url=process.env.TEST_DATABASE_URL;
@@ -36,23 +38,25 @@ after(async()=>{
 
 test('one saved send attempt survives a new store instance and refuses changed text',async()=>{
   const store=new PgConnectorDeliveryDecisions(pool);
-  assert.equal(await store.markClaimAttempted(projectId,bindingId,7,1),true);
-  assert.deepEqual(await store.claim(projectId,bindingId,7),{routeVersion:1,observed:false,retryAllowed:false,
+  const {rows:[{version}]}=await pool.query(`UPDATE connector_route SET state='active',version=version+1
+    WHERE project_id=$1 AND binding_id=$2 RETURNING version`,[projectId,bindingId]);
+  assert.equal(await store.markClaimAttempted(projectId,bindingId,7,version),true);
+  assert.deepEqual(await store.claim(projectId,bindingId,7),{routeVersion:version,observed:false,retryAllowed:false,
     owner:null,epoch:null,cursorStart:null,cursorEnd:null});
-  assert.equal(await store.markClaimAttempted(projectId,bindingId,7,1),false);
-  assert.equal(await store.markClaimObserved(projectId,bindingId,7,1,{owner:'owner',epoch:1,
+  assert.equal(await store.markClaimAttempted(projectId,bindingId,7,version),false);
+  assert.equal(await store.markClaimObserved(projectId,bindingId,7,version,{owner:'owner',epoch:1,
     cursorStart:2,cursorEnd:2}),true);
-  assert.deepEqual(await store.claim(projectId,bindingId,7),{routeVersion:1,observed:true,retryAllowed:false,
+  assert.deepEqual(await store.claim(projectId,bindingId,7),{routeVersion:version,observed:true,retryAllowed:false,
     owner:'owner',epoch:1,cursorStart:2,cursorEnd:2});
-  assert.equal(await store.markReserve(projectId,bindingId,7,1),true);
-  assert.equal(await new PgConnectorDeliveryDecisions(pool).markReserve(projectId,bindingId,7,1),false);
-  assert.equal(await store.markRecord(projectId,bindingId,7,1,'native-turn'),true);
-  assert.equal(await store.markRecord(projectId,bindingId,7,1,'native-turn'),false);
-  assert.equal(await store.markFinish(projectId,bindingId,7,1,'completed'),true);
-  assert.equal(await store.markFinish(projectId,bindingId,7,1,'completed'),false);
-  assert.deepEqual(await store.transport(projectId,bindingId,7),{routeVersion:1,recordTurnId:'native-turn',
+  assert.equal(await store.markReserve(projectId,bindingId,7,version),true);
+  assert.equal(await new PgConnectorDeliveryDecisions(pool).markReserve(projectId,bindingId,7,version),false);
+  assert.equal(await store.markRecord(projectId,bindingId,7,version,'native-turn'),true);
+  assert.equal(await store.markRecord(projectId,bindingId,7,version,'native-turn'),false);
+  assert.equal(await store.markFinish(projectId,bindingId,7,version,'completed'),true);
+  assert.equal(await store.markFinish(projectId,bindingId,7,version,'completed'),false);
+  assert.deepEqual(await store.transport(projectId,bindingId,7),{routeVersion:version,recordTurnId:'native-turn',
     finishStatus:'completed'});
-  const intent={projectId,bindingId,deliveryId:7,routeVersion:1,
+  const intent={projectId,bindingId,deliveryId:7,routeVersion:version,
     routeOwner:'owner',routeEpoch:1,routeSessionRef:'session',conversationId:'a'.repeat(32),
     cursorStart:2,cursorEnd:2,
     decision:'reply' as const,requestId:'original-request',content:'response'};
@@ -74,7 +78,7 @@ test('one saved send attempt survives a new store instance and refuses changed t
     assert.equal(await store.markCompleted(saved,{...terminal,...patch}),false);
   assert.equal(await store.markCompleted({...saved,decision:'skip'},terminal),false);
   assert.equal(await store.markCompleted({...saved,requestId:'wrong'},terminal),false);
-  assert.equal(await store.markCompleted({...saved,routeVersion:2},terminal),false);
+  assert.equal(await store.markCompleted({...saved,routeVersion:version+1},terminal),false);
   assert.equal(await store.markCompleted({...saved,content:'changed'},terminal),false);
   await store.markCompleteUnknown(saved);
   assert.equal(await store.markCompleted(saved,terminal),false);
@@ -189,4 +193,91 @@ test('observed claims and original replies survive restart and elect a single wr
   }
   assert.equal((await store.get(...args))?.state,'completed');
   assert.deepEqual(await store.pendingObservedClaims(projectId,bindingId),[]);
+});
+
+test('only a no-claim receipt can cross pause and resume under the same ordinary or observed route policy',async()=>{
+  const store=new PgConnectorDeliveryDecisions(pool);
+  const otherStore=new PgConnectorDeliveryDecisions(pool);
+  const routes=new PgConnectorRoutes(pool);
+  const initial=(await routes.get(projectId,bindingId))!;
+  const pin={applicationId:'synthetic',connectionId:'test',conversationId:'a'.repeat(32),threadId:'thread',policyHash:'a'.repeat(64),
+    routePolicy:{targetSessionId:sessionId,senderActorId:'gateway',targetActorId:'receiver',sendTargets:['a'.repeat(32)],
+      senderIds:['participant-a'],internalTargets:[],sendText:true,subscribe:true}};
+  const changeRoute=async(state:string,policyHash=initial.policyHash)=>{
+    const {rows:[row]}=await pool.query(`UPDATE connector_route SET state=$3,policy_hash=$4,version=version+1
+      WHERE project_id=$1 AND binding_id=$2 RETURNING version`,[projectId,bindingId,state,policyHash]);
+    return Number(row.version);
+  };
+  const original=initial.version;
+  const cases=[{id:21,pin:undefined},{id:22,pin}];
+  for(const example of cases){
+    const args=[projectId,bindingId,example.id] as const;
+    assert.equal(await store.markClaimAttempted(...args,original,example.pin),true);
+    assert.equal(await store.markClaimNotAcquired(...args,original),true);
+  }
+  // A lost receipt and a proved acquisition remain fenced across the same transition.
+  assert.equal(await store.markClaimAttempted(projectId,bindingId,23,original),true);
+  assert.equal(await store.markClaimAttempted(projectId,bindingId,24,original,pin),true);
+  const claimed={owner:'owner',epoch:1,cursorStart:2,cursorEnd:2,tokenHash:'b'.repeat(64)};
+  assert.equal(await store.markClaimObserved(projectId,bindingId,24,original,claimed),true);
+  const paused=await changeRoute('paused');
+  for(const example of cases)
+    assert.equal(await store.markClaimAttempted(projectId,bindingId,example.id,paused,example.pin),false);
+  const resumed=await changeRoute('active');
+  for(const example of cases){
+    const args=[projectId,bindingId,example.id] as const;
+    assert.equal(await store.markClaimAttempted(...args,original,example.pin),false);
+    const contenders=await Promise.all([store,otherStore].map(s=>s.markClaimAttempted(...args,resumed,example.pin)));
+    assert.deepEqual(contenders.sort(),[false,true]);
+    const {rows:[saved]}=await pool.query(`SELECT route_version,retry_route_version
+      FROM connector_claim_attempt WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3`,args.slice());
+    assert.deepEqual(saved,{route_version:original,retry_route_version:resumed});
+    assert.equal(await store.markClaimObserved(...args,original,claimed),false);
+    assert.equal(await store.markClaimObserved(...args,resumed,claimed),true);
+    assert.equal((await store.claim(...args))?.tokenHash,claimed.tokenHash);
+    assert.equal(await store.matchesClaimPolicy(...args,resumed),true);
+  }
+  assert.equal(await store.markClaimAttempted(projectId,bindingId,23,resumed),false);
+  assert.equal(await store.markClaimAttempted(projectId,bindingId,24,resumed,pin),false);
+
+  assert.equal(await store.markClaimAttempted(projectId,bindingId,25,resumed),true);
+  assert.equal(await store.markClaimNotAcquired(projectId,bindingId,25,resumed),true);
+  const changed=await changeRoute('active','c'.repeat(64));
+  assert.equal(await store.markClaimAttempted(projectId,bindingId,25,changed),false);
+  assert.equal(await store.matchesClaimPolicy(projectId,bindingId,21,changed),false);
+  assert.equal((await store.claim(projectId,bindingId,25))?.retryAllowed,true);
+});
+
+test('140 upgrades to 141 without reopening old unknown or observed claims',async t=>{
+  const legacy=`el_claim_140_${randomUUID().replaceAll('-','').slice(0,12)}`;
+  const historical=new pg.Pool({connectionString:url,options:`-c search_path=${legacy}`});
+  t.after(async()=>{
+    await historical.end();
+    await pool.query(`DROP SCHEMA IF EXISTS "${legacy}" CASCADE`);
+  });
+  const dir=fileURLToPath(new URL('../migrations/',import.meta.url));
+  const migrateTo=(count:number)=>runner({databaseUrl:url!,dir,schema:legacy,migrationsTable:'pgmigrations',
+    createSchema:true,createMigrationsSchema:true,direction:'up',singleTransaction:true,timestamp:true,count,log:()=>{}});
+  await migrateTo(140);
+  assert.match((await historical.query('SELECT name FROM pgmigrations ORDER BY id DESC LIMIT 1')).rows[0].name,/^140_/);
+  for(const table of ['project','runtime_session','connector_route'])
+    await historical.query(`INSERT INTO ${table} SELECT * FROM "${schema}".${table} WHERE project_id=$1`,[projectId]);
+  const route=(await new PgConnectorRoutes(historical).get(projectId,bindingId))!;
+  await historical.query(`INSERT INTO connector_claim_attempt(project_id,binding_id,delivery_id,route_version)
+    VALUES($1,$2,31,$3)`,[projectId,bindingId,route.version]);
+  const observedPin={protocol:'observed-v1',applicationId:'synthetic',connectionId:'test',conversationId:'a'.repeat(32),
+    threadId:'thread',policyHash:route.policyHash};
+  await historical.query(`INSERT INTO connector_claim_attempt
+    (project_id,binding_id,delivery_id,route_version,observed_at,owner,epoch,cursor_start,cursor_end,observed_pin,claim_token_hash)
+    VALUES($1,$2,32,$3,now(),'owner',1,2,2,$4,$5)`,
+    [projectId,bindingId,route.version,JSON.stringify(observedPin),'b'.repeat(64)]);
+  assert.equal((await migrateTo(141)).at(-1)?.name,'141_connector_claim_retry');
+  const store=new PgConnectorDeliveryDecisions(historical);
+  assert.equal((await store.claim(projectId,bindingId,31))?.retryAllowed,false);
+  assert.equal((await store.claim(projectId,bindingId,32))?.retryAllowed,false);
+  assert.equal((await store.claim(projectId,bindingId,32))?.tokenHash,'b'.repeat(64));
+  assert.equal(await store.matchesClaimPolicy(projectId,bindingId,32,route.version),false,'historic claims have no frozen policy');
+  assert.equal(await store.markClaimAttempted(projectId,bindingId,31,route.version),false);
+  assert.equal(await store.markClaimNotAcquired(projectId,bindingId,32,route.version),false);
+  assert.deepEqual(await migrateTo(141),[]);
 });

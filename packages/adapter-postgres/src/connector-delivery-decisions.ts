@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import { claimObservedRoute, pendingClaims, prepareObserved, advanceObserved,
   type ReplyPin, type ReplyOrigin, type ReplyAction } from './connector-observed-replies.js';
 import { DomainError } from '@evoloop/contracts/ports';
+import { claimRoutePolicy, noPriorSource, retryClaimUpdate } from './connector-claim-policy.js';
 
 export type DeliveryMessage = {
   eventCursor:number; messageId:string; messageState:string; processingState:string|null;
@@ -43,12 +44,15 @@ export class PgConnectorDeliveryDecisions {
   prepareObserved(input:Omit<DeliveryDecision,'state'>){return prepareObserved(this.db,input);}
   advanceObserved(input:DeliveryDecision,action:ReplyAction){return advanceObserved(this.db,input,action);}
   async claim(projectId:string,bindingId:string,deliveryId:number):Promise<ClaimAttempt|null>{
-    const result=await this.db.query(`SELECT route_version,observed_at,owner,epoch,cursor_start,cursor_end,observed_pin,claim_token_hash,retry_allowed
+    const result=await this.db.query(`SELECT COALESCE(retry_route_version,route_version) AS route_version,
+      observed_at,owner,epoch,cursor_start,cursor_end,observed_pin,
+      COALESCE(claim_token_hash,standard_claim_token_hash) AS token_hash,retry_allowed
       FROM connector_claim_attempt WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3`,
       [projectId,bindingId,deliveryId]);
     const row=result.rows[0];return row?{routeVersion:Number(row.route_version),observed:!!row.observed_at,
       retryAllowed:row.retry_allowed,
-      ...(row.observed_pin?{pin:row.observed_pin,tokenHash:row.claim_token_hash}:{}),
+      ...(row.observed_pin?{pin:row.observed_pin}:{}),
+      ...(row.token_hash?{tokenHash:row.token_hash}:{}),
       owner:row.owner??null,epoch:row.epoch===null?null:Number(row.epoch),
       cursorStart:row.cursor_start===null?null:Number(row.cursor_start),
       cursorEnd:row.cursor_end===null?null:Number(row.cursor_end)}:null;
@@ -56,26 +60,38 @@ export class PgConnectorDeliveryDecisions {
   async markClaimAttempted(projectId:string,bindingId:string,deliveryId:number,routeVersion:number,pin?:ReplyPin):Promise<boolean>{
     if(pin)return claimObservedRoute(this.db,projectId,bindingId,deliveryId,routeVersion,pin);
     const result=await this.db.query(`INSERT INTO connector_claim_attempt
-      (project_id,binding_id,delivery_id,route_version) VALUES($1,$2,$3,$4)
-      ON CONFLICT (project_id,binding_id,delivery_id) DO UPDATE SET retry_allowed=false
-      WHERE connector_claim_attempt.retry_allowed AND connector_claim_attempt.observed_pin IS NULL
-        AND connector_claim_attempt.route_version=excluded.route_version
+      (project_id,binding_id,delivery_id,route_version,claim_route_policy)
+      SELECT r.project_id,r.binding_id,$3,r.version,${claimRoutePolicy} FROM connector_route r
+      WHERE r.project_id=$1 AND r.binding_id=$2 AND r.version=$4 AND r.state='active' AND r.mode='standard'
+        AND ${noPriorSource}
+      FOR SHARE OF r
+      ON CONFLICT (project_id,binding_id,delivery_id) ${retryClaimUpdate}
       RETURNING delivery_id`,[projectId,bindingId,deliveryId,routeVersion]);
     return result.rowCount===1;
   }
   async markClaimNotAcquired(projectId:string,bindingId:string,deliveryId:number,routeVersion:number):Promise<boolean>{
     const result=await this.db.query(`UPDATE connector_claim_attempt SET retry_allowed=true
-      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND route_version=$4
+      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND COALESCE(retry_route_version,route_version)=$4
         AND observed_at IS NULL AND NOT retry_allowed RETURNING delivery_id`,[projectId,bindingId,deliveryId,routeVersion]);
     return result.rowCount===1;
   }
   async markClaimObserved(projectId:string,bindingId:string,deliveryId:number,routeVersion:number,
     value:{owner:string;epoch:number;cursorStart:number;cursorEnd:number;tokenHash?:string}):Promise<boolean>{
     const result=await this.db.query(`UPDATE connector_claim_attempt SET observed_at=now(),
-      owner=$5,epoch=$6,cursor_start=$7,cursor_end=$8,claim_token_hash=$9
-      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND route_version=$4
+      owner=$5,epoch=$6,cursor_start=$7,cursor_end=$8,
+      claim_token_hash=CASE WHEN observed_pin IS NOT NULL THEN $9::text END,
+      standard_claim_token_hash=CASE WHEN observed_pin IS NULL THEN $9::text END
+      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND COALESCE(retry_route_version,route_version)=$4
         AND observed_at IS NULL AND NOT retry_allowed RETURNING delivery_id`,
       [projectId,bindingId,deliveryId,routeVersion,value.owner,value.epoch,value.cursorStart,value.cursorEnd,value.tokenHash??null]);
+    return result.rowCount===1;
+  }
+  async matchesClaimPolicy(projectId:string,bindingId:string,deliveryId:number,routeVersion:number):Promise<boolean>{
+    const result=await this.db.query(`SELECT 1 FROM connector_route r JOIN connector_claim_attempt c
+      ON c.project_id=r.project_id AND c.binding_id=r.binding_id
+      WHERE r.project_id=$1 AND r.binding_id=$2 AND c.delivery_id=$3 AND r.version=$4
+        AND c.observed_at IS NOT NULL AND NOT c.retry_allowed AND c.claim_route_policy=${claimRoutePolicy}`,
+      [projectId,bindingId,deliveryId,routeVersion]);
     return result.rowCount===1;
   }
   async transport(projectId:string,bindingId:string,deliveryId:number):Promise<TransportAttempt|null>{

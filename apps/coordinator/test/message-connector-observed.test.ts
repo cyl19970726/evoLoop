@@ -138,7 +138,8 @@ function fixture(fault=""){
     markClaimObserved:async(_p:string,_b:string,_d:number,_v:number,value:Row)=>{claim={...claim,...value,observed:true};return true;},
     markClaimNotAcquired:async()=>{claim={...claim,retryAllowed:true};return true;},
     transport:async()=>attempt,
-    markReserve:async()=>{attempt={routeVersion:3,recordTurnId:null,finishStatus:null};return true;},
+    markReserve:async(_p:string,_b:string,_d:number,routeVersion:number)=>{
+      attempt={routeVersion,recordTurnId:null,finishStatus:null};return true;},
     markRecord:async()=>{attempt!.recordTurnId="turn";return true;},
     unhandled:async()=>[],
     messages:async()=>link?[{eventCursor:2,messageId:link.messageId,messageState:"replied",processingState:"completed",
@@ -288,6 +289,21 @@ for(const restart of [false,true]){
     assert.equal(f.version(),3);
   });
 }
+
+test("an observed no-claim receipt can restart after pause without replacing the reply identity",async()=>{
+  const f=fixture("claim-empty");
+  await f.live();
+  assert.deepEqual(f.writes,["inbox_claim"]);
+  f.route({state:"paused",version:4});
+  await f.tick();
+  assert.deepEqual(f.writes,["inbox_claim"]);
+  f.route({state:"active",version:5});
+  for(let i=0;i<9;i++)await f.tick();
+  assert.deepEqual(f.writes,["inbox_claim",...sequence]);
+  assert.equal(f.state(),"completed");
+  assert.equal(f.version(),5);
+  assert.equal(f.creationIds.length,1);
+});
 
 test("changed authority cannot create an original reply after a route revision",async()=>{
   for(const change of [{policyHash:"b".repeat(64)},{sendTargets:[cid,"other"]},{owner:"other"},

@@ -136,10 +136,11 @@ test("微信连接 lists routes with their deliveries and keeps the create form 
 test("微信连接 shows the unsettled batch at both widths and clears it after readback",
   { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {
     let settled = false;
+    let reason = "completion_unconfirmed";
     const path = `/api/projects/${projectId}/message-connectors/routes`;
     const { page, errors } = await open(t, requested => requested === path
       ? { value: { items: [settled ? route : {
-        ...route, blockage: { deliveryId: 12, reason: "completion_unconfirmed" },
+        ...route, blockage: { deliveryId: 12, reason },
       }], nextCursor: null } } : null);
     const card = page.locator(".connector-card").filter({ hasText: "前端改版群" });
     for (const [width, height] of [[1440, 900], [390, 844]]) {
@@ -148,6 +149,15 @@ test("微信连接 shows the unsettled batch at both widths and clears it after 
       assert.match(await card.innerText(), /投递卡住\s*投递 12\s*未确认原投递是否已结算/);
       assert.equal(await page.evaluate(noOverflow), true);
       if (shots) await page.screenshot({ path: `${shots}/connectors-unsettled-${width}.png`, fullPage: true });
+    }
+    reason = "binding_unavailable";
+    await page.getByRole("button", { name: "重新读取", exact: true }).click();
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await card.getByText("微信网关未确认会话绑定", { exact: true }).waitFor();
+      assert.match(await card.innerText(), /投递卡住\s*投递 12\s*微信网关未确认会话绑定/);
+      assert.equal(await page.evaluate(noOverflow), true);
+      if (shots) await page.screenshot({ path: `${shots}/connectors-receiver-unavailable-${width}.png`, fullPage: true });
     }
     settled = true;
     await page.getByRole("button", { name: "重新读取", exact: true }).click();
