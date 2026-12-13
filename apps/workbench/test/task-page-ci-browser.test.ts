@@ -671,7 +671,7 @@ test("the stopped task keeps its acceptance, states the closure decision and ope
     { ...events[1], runId: firstRun.id, nativeTurnId: firstRun.nativeTurnId, createdAt: firstRun.updatedAt, detail: "completed" },
   ];
   const request = { kind: "decision_request", id: id(998), title: "怎样收尾？", detail: "本轮对照图已经封存。", proposedBy: "leader",
-    at: bound, taskId: rework.id, options: [], version: 1 };
+    at: bound, taskId: rework.id, options: [], version: 1, readerBrief: { question: "怎样收尾？", facts: ["本轮对照图已经封存。"] } };
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, timezoneId: "Asia/Shanghai" });
     await page.clock.setFixedTime(new Date("2026-12-10T16:00:00Z"));
@@ -744,10 +744,10 @@ test("the stopped task keeps its acceptance, states the closure decision and ope
     await go.click();
     const target = page.locator(`[id="${anchor}"]`);
     await target.getByText(request.title, { exact: true }).waitFor();
-    await target.getByLabel("你的决定").fill("照这轮结果收尾。");
+    await target.getByRole("textbox", { name: "你的决定", exact: true }).fill("照这轮结果收尾。");
     await target.getByLabel("理由").fill("原图已封存。");
     await target.getByRole("button", { name: "答复", exact: true }).click();
-    await target.waitFor({ state: "detached" });
+    await target.getByText("已答复：照这轮结果收尾。").waitFor();
     assert.equal(answered, true);
     await open(rework);
     if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();

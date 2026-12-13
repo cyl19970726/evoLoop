@@ -5,7 +5,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { DailyWork } from "../src/features/overview/dailyReport.ts";
 import { advanceGroup, groupAdvance } from "../src/shared/taskGroups.ts";
 import type { ReportTaskFacts } from "../src/shared/taskFacts.ts";
-import { completedInLastDay, originKind, firstReportSentence, inLastDay, returnedObservations, splitAdvice, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
+import { completedInLastDay, originKind, firstReportSentence, inLastDay, returnedObservations, splitAdvice, suggestedAnswer, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
 
 const now = Date.parse("2026-12-08T00:01:00+08:00");
 const hour = 3_600_000;
@@ -105,4 +105,13 @@ test("a decision's advice is taken out of its facts, wherever the proposer wrote
     { facts: ["到期日 12-04，已过期 4 天", "评估文档出到第 10 版"], advice: "算达成" });
   assert.deepEqual(splitAdvice(["剩 3 项", "建议：改期到 12-10，和试行回看同一天收尾。"]), { facts: ["剩 3 项"], advice: "改期到 12-10，和试行回看同一天收尾" });
   assert.deepEqual(splitAdvice(["没有人提过建议书", "只有一份草稿"]), { facts: ["没有人提过建议书", "只有一份草稿"], advice: null });
+});
+
+
+test("quick answers send the original option; unclear suggestions leave the choice to the reader", () => {
+  assert.equal(suggestedAnswer("改期到 12–10，和试行回看同一天收尾", ["按现状收尾", "改期到 12-10"]), "改期到 12-10");
+  assert.equal(suggestedAnswer("考虑是否继续", ["继续", "结束"]), null);
+  assert.equal(suggestedAnswer("等一会", []), "等一会");
+  assert.equal(suggestedAnswer(null, ["同意"]), null);
+  assert.equal(suggestedAnswer("A–B", ["A-B", "A—B"]), null);
 });
