@@ -65,13 +65,51 @@ test('one saved send attempt survives a new store instance and refuses changed t
   assert.equal((await store.get(projectId,bindingId,7))?.state,'observed');
   assert.equal(await store.markCompleteAttempted({...intent,state:'observed'}),true);
   assert.equal((await store.get(projectId,bindingId,7))?.state,'complete_attempted');
-  assert.equal(await store.markCompleted({...intent,state:'complete_attempted'},{owner:'owner',epoch:1,
-    sessionRef:'session',conversationId:'a'.repeat(32),cursorStart:2,cursorEnd:3}),false);
-  assert.equal(await store.markCompleted({...intent,state:'complete_unknown'},{owner:'owner',epoch:1,
-    sessionRef:'session',conversationId:'a'.repeat(32),cursorStart:2,cursorEnd:2}),true);
+  const saved={...intent,state:'complete_attempted' as const};
+  const terminal={owner:'owner',epoch:1,sessionRef:'session',conversationId:'a'.repeat(32),
+    cursorStart:2,cursorEnd:2,status:'replied' as const,requestId:'app.original-request'};
+  assert.deepEqual(await store.unresolved(projectId,bindingId),[saved]);
+  for(const patch of [{cursorEnd:3},{status:'skipped' as const},{requestId:'app.wrong'},
+    {requestId:'original-request'},{requestId:'app.other.original-request'},{requestId:null}])
+    assert.equal(await store.markCompleted(saved,{...terminal,...patch}),false);
+  assert.equal(await store.markCompleted({...saved,decision:'skip'},terminal),false);
+  assert.equal(await store.markCompleted({...saved,requestId:'wrong'},terminal),false);
+  assert.equal(await store.markCompleted({...saved,routeVersion:2},terminal),false);
+  assert.equal(await store.markCompleted({...saved,content:'changed'},terminal),false);
+  await store.markCompleteUnknown(saved);
+  assert.equal(await store.markCompleted(saved,terminal),false);
+  assert.equal(await store.markCompleted({...saved,state:'complete_unknown'},terminal),true);
+  assert.deepEqual(await store.unresolved(projectId,bindingId),[]);
   assert.equal((await store.get(projectId,bindingId,7))?.state,'completed');
   const [recent]=await store.listRecent(projectId,bindingId,10);
   assert.equal(recent?.deliveryId,7);
   assert.equal(recent?.latestMessageState,'completed');
   assert.equal(recent?.decision?.state,'completed');
+});
+
+test('a matching skip cannot complete a batch with a saved update, while defer can',async()=>{
+  const store=new PgConnectorDeliveryDecisions(pool);
+  for(const decision of ['skip','defer'] as const){
+    const deliveryId=decision==='skip'?8:9;
+    const intent={projectId,bindingId,deliveryId,routeVersion:1,
+      routeOwner:'owner',routeEpoch:1,routeSessionRef:'session',conversationId:'a'.repeat(32),
+      cursorStart:deliveryId,cursorEnd:deliveryId,decision,requestId:null,content:null};
+    const saved=await store.prepare(intent);
+    assert.equal(await store.markCompleteAttempted(saved),true);
+    await pool.query(`INSERT INTO connector_unhandled_event
+      (project_id,binding_id,route_version,route_owner,route_epoch,route_session_ref,route_target_thread_id,
+       route_policy_hash,provider,connection_id,conversation_id,delivery_id,cursor_start,cursor_end,event_cursor,
+       event_kind,direction,reason,content_length)
+      VALUES($1,$2,1,'owner',1,'session','thread',$3,'wechat','test',$4,$5,$5,$5,$5,
+        'message_updated','incoming','unsupported_content',0)`,
+      [projectId,bindingId,'a'.repeat(64),intent.conversationId,deliveryId]);
+    const terminal={owner:'owner',epoch:1,sessionRef:'session',conversationId:intent.conversationId,
+      cursorStart:deliveryId,cursorEnd:deliveryId,requestId:null,
+      status:decision==='skip'?'skipped' as const:'deferred' as const};
+    const attempt={...saved,state:'complete_attempted' as const};
+    assert.equal(await store.markCompleted(attempt,{...terminal,requestId:'app.extra'}),false);
+    assert.equal(await store.markCompleted(attempt,{...terminal,status:'draft'}),false);
+    assert.equal(await store.markCompleted(attempt,terminal),decision==='defer');
+  }
+  assert.deepEqual((await store.unresolved(projectId,bindingId)).map(row=>row.deliveryId),[8]);
 });

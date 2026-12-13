@@ -64,12 +64,12 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | --- | --- | --- |
 | `defer` | 有消息 `failed` 或 `cancelled`；有未处理事件；有 `bounded_unread` 响应；或响应超过 65536 字节 | 原因说明，提示核对已保存的 Connector 记录 |
 | `reply` | 有响应文字，路由能力 `sendText=true`、`sendTargets` 包括来源会话，且文字不超过 2000 字符、16000 字节、不含控制字符 | 原请求 ID（由路由、delivery 和路由版本算出） |
-| `draft` | 有响应文字，但超出上述发送限制或没有发送资格 | 草稿文字 |
+| `draft` | 有响应文字，但超出上述发送限制或没有发送资格 | 草稿文字和固定的待审原因，原因不含原文 |
 | `skip` | Session 没有产生回复文字 | 原因说明 |
 
 `session_message_processing.response_kind` 区分响应来源：只有 `native` 可以作为外发回复；`bounded_unread` 是“本轮已结束，但原生记录超过有界读取上限、真实回复没有读出”的系统说明，整批记为 `defer`，不从说明文字反推、也不外发，原响应留作审计和后续补读。迁移 090 只把此前已保存的这类说明按完整原文回填为 `bounded_unread`；运行时不按文字分类。已保存的 `reply` 决定与后来出现的 `bounded_unread` 冲突时报错，等人核对原记录。
 
-**发送回执不证明收到。** `send_text` 回 `pending` 时决定只保留为 `attempted`；`ui_observed` 也只表示本地界面可见，与 `recipient_confirmed` 一起记为 `observed`。这些都不证明收件人已收到。
+**发送回执不证明收到。** `send_text` 或原键查询回 `pending`、`managed_queued` 时继续等待，不重发、不结批；`ui_observed` 也只表示本地界面可见，与 `recipient_confirmed` 一起记为 `observed`。这些都不证明收件人已收到。
 
 ## 3. 路由：一条会话对一个 Session
 
@@ -172,8 +172,13 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | 待查批次重启时原 Turn 已结束 | 先核对原路由版本、结束尝试和网关终态，再逐条回读原批次的消息或待查记录。只有记录完整且决定未冲突时才按 `defer` 结算。缺记录或决定冲突时保留原认领，交人工核查 |
 | 入队结果不明 | 逐条事件核对：合规文本必须有 ID 匹配的平台消息，其余必须有未处理记录；缺了就保持原认领未结 |
 | `send_text` 回执不明 | 只调 `result` 查原请求 ID；`result` 也查不清就留到下一轮，不生成新请求 ID、不改正文重发 |
-| `complete` 回执不明 | 已保存 `complete_attempted`；之后只从原 `inbox_status` 读回 delivery、owner、epoch、session 和游标范围完全一致的终态行，才记为 `completed` |
+| 已尝试发送，进程在 `complete` 前重启 | 只在原 Turn 已完成、原代表 Turn 与逐条来源和消息相符、正文及原请求 ID 未变时，恢复 `attempted` 或 `observed` 的回复查询。只查原键，不重发。`prepared`、缺记录或身份冲突均停下核对 |
+| `complete` 已尝试或回执不明 | 先按项目和路由找本库未结决定，再与原会话的 `inbox_status` 核对。必须只有一条未结决定、一个匹配的 delivery，且 owner、epoch、Session、游标范围及网关提供的 Thread 都一致。通过下方终态核验后，按原决定和尝试状态条件更新，成功后下一轮才可认领新批次 |
 | `finish_turn` 之后 | 网关的 `transport_status` 只列出 `reserved`、`recorded` 的活动传输，结束后可能不再列出这个 delivery；缺行不能证明完成，终态从原 `inbox_show` 读 |
+
+**终态核验。** `reply`、`draft`、`skip`、`defer` 分别只接受 `replied`、`draft`、`skipped`、`deferred`。待核事件只允许 `defer`。只有回复可以携带请求 ID，必须与原 `result` 查到的应用前缀和本地键完全相同，并查到已观察状态、一次尝试及与原回复 UTF-8 正文相符的 SHA-256 摘要。查不到本批、出现重复或其他已认领批次、结果冲突、条件更新失败时，保留原记录并停止下一批。其他历史批次不参与判定。收件箱历史按响应字节上限完整校验，不套用活动传输的 16 条上限。
+
+**兼容边界。** 部分网关在观察到发送结果后不接受普通 `complete`，即使发送已可见，也必须等原投递有匹配的终态记录。不能换键、重发或把已观察当作结批成功。
 
 **暂停、恢复和停用不打断已认领的 delivery。** 这些操作会推进路由版本，但已经认领或预留的 delivery 继续使用冻结的路由版本、策略哈希、允许目标和原 wx 身份，完成或保留为 unknown；暂停后不再认领新的 delivery。只有策略、来源、Session/Thread、执行者或允许目标变了，在途记录才停止并转人工对账。
 
@@ -187,7 +192,7 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | 详情里有 `unhandled` | 发言人不在名单或内容不是合规文本；该 delivery 会是 `defer`，不能当作静默跳过 |
 | 平台消息停在 `queued`、`processing` 或 `unknown` | Session 还没处理完或结果不明，按 Session 消息的规则处理 |
 | 决定是 `draft`、`defer` 或 `skip` | 按上面的决定表，系统有意不外发 |
-| 决定 `reply`，状态 `attempted` | 已发出但回执是 `pending` 或不明，只按原请求 ID 读 `result` |
+| 决定 `reply`，状态 `attempted` | 发送已尝试，回执是 `pending`、`managed_queued` 或不明，只按原请求 ID 读 `result` |
 
 这些状态和原出站请求 ID 只说明本系统和网关看到了什么，不证明收件人已收到。微信一侧的原 delivery 怎样只读核对，见[标准模式接入](../development/wechat-standard-connector.md#读回与恢复)。
 

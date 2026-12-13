@@ -160,10 +160,15 @@ test("an incoming sender outside the reviewed allowlist is recorded and denied",
 });
 
 type ConnectorReplyKind='native'|'bounded_unread';
-function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok', kinds=['message_observed']){
+function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok', kinds=['message_observed']){
   const end=kinds.length+1;
   const pendingReview=new Map<number,ConnectorUnhandledEvent>();
   let admissions=0;
+  let terminalRows:Record<string,unknown>[]|null=null;
+  let completeUnknown=false,cas=true,casAttempts=0,ambiguous=false;
+  let resultApp='app',resultStatus:string|undefined,shownTurnId='native-turn',eventCursor=2;
+  const resultKeys:unknown[]=[];
+  let resultPatch:Record<string,unknown>={};
   const standard={...route,mode:'standard' as const,sessionRef:'standard-session',
     sendTargets:[conversationId],capabilities:{...route.capabilities,sendText:true}};
   let currentRoute=standard,claimed=false,turnState:string|null=null,decisionStatus:string|null=null;
@@ -181,14 +186,16 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok', kinds=['messag
     if(method==='binding')return result(method,{conversation_id:conversationId,control:'active',owner:'owner',epoch:7,
       owner_session_ref:standard.sessionRef,thread_id:standard.targetThreadId});
     if(method==='inbox_status')return result(method,{conversation_id:conversationId,owner:'owner',epoch:7,
-      deliveries:[{delivery_id:12,owner:'owner',epoch:7,cursor_start:2,cursor_end:end,
+      deliveries:terminalRows??[{delivery_id:12,owner:'owner',epoch:7,cursor_start:2,cursor_end:end,
+        request_id:decisionStatus==='replied'?'app.'+savedDecision?.requestId:null,
         session_ref:'standard-session',status:decisionStatus??(claimed?'claimed':'pending')}]});
     if(method==='inbox_claim'){assert.equal(claimAttempt?.routeVersion,3);
       assert.equal(claimAttempt?.observed,false);claimed=true;return result(method,{conversation_id:conversationId,
       status:'claimed',delivery_id:12,owner:'owner',epoch:7,token:'claim-token',cursor_start:2,cursor_end:end});}
     if(method==='inbox_show')return result(method,{conversation_id:conversationId,delivery_id:12,
       owner:'owner',epoch:7,status:'claimed',session_ref:'standard-session',
-      cursor_start:2,cursor_end:end,token:'claim-token',turn_state:turnState});
+      cursor_start:2,cursor_end:end,token:'claim-token',turn_state:turnState,
+      ...(turnState==='completed'?{turn_id:shownTurnId,thread_id:standard.targetThreadId}:{})});
     if(method==='transport_status')return result(method,{conversation_id:conversationId,
       deliveries:turnState==='reserved'||turnState==='recorded'?[{delivery_id:12,
         conversation_id:conversationId,owner:'owner',epoch:7,status:'claimed',turn_state:turnState,
@@ -207,17 +214,22 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok', kinds=['messag
       sentText=String(params.text);
       if(sendOutcome==='unknown')return{state:'unknown' as const,method,businessRequestId:params.request_id,
         correlationId:null,reason:'response_unknown' as const};
-      return result(method,{status:'ui_observed'});
+      return result(method,{status:sendOutcome==='managed_queued'?'managed_queued':'ui_observed'});
     }
-    if(method==='result')return result(method,{application_id:'app',conversation_id:conversationId,
-      request_id:`app.${params.request_id}`,status:resultCalls++===0?'pending':'ui_observed',attempt_number:1});
+    if(method==='result')resultKeys.push(params.request_id);
+    if(method==='result'&&resultStatus==='unknown')return {state:'unknown',method,reason:'response_unknown'};
+    if(method==='result')return result(method,{application_id:resultApp,conversation_id:conversationId,
+      request_id:resultApp+'.'+params.request_id,status:resultStatus??(resultCalls++===0?'pending':'ui_observed'),
+      text_sha256:createHash('sha256').update(sentText??'','utf8').digest('hex'),attempt_number:1,...resultPatch});
     if(method==='complete'){assert.equal(savedDecision?.state,'complete_attempted');
       completeParams=params;
-      decisionStatus=params.decision==='reply'?'replied':params.decision==='defer'?'deferred':'skipped';
+      decisionStatus=params.decision==='reply'?'replied':params.decision==='defer'?'deferred':
+        params.decision==='draft'?'draft':'skipped';
+      if(completeUnknown)return {state:'unknown',method,reason:'response_unknown'};
       return result(method,{delivery_id:12,status:decisionStatus});}
     throw new Error(`unexpected ${method}`);
   }};
-  const decisions={unhandled:async()=>[...pendingReview.values()],messages:async()=>admitted.size===0?[]:[{eventCursor:2,messageId:id(9),messageState,processingState,
+  const decisions={unhandled:async()=>[...pendingReview.values()],messages:async()=>admitted.size===0?[]:[{eventCursor,messageId:admitted.get(2)?.messageId,messageState,processingState,
     nativeTurnId,response,responseKind}],
     claim:async()=>claimAttempt,
     markClaimAttempted:async(_project:string,_binding:string,_delivery:number,routeVersion:number)=>{
@@ -233,13 +245,17 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok', kinds=['messag
     markFinish:async(_project:string,_binding:string,_delivery:number,_version:number,status:string)=>{
       if(!transportAttempt||transportAttempt.finishStatus)return false;
       transportAttempt.finishStatus=status;return true;},
-    get:async()=>savedDecision,prepare:async(input:Record<string,unknown>)=>{
+    unresolved:async()=>!savedDecision||savedDecision.state==='completed'?[]:
+      ambiguous?[savedDecision,{...savedDecision,deliveryId:99}]:[savedDecision],
+    get:async(_project:string,_binding:string,delivery:number)=>delivery===12?savedDecision:null,prepare:async(input:Record<string,unknown>)=>{
       savedDecision={...input,state:'prepared'};return savedDecision;},
     markAttempted:async()=>{savedDecision={...savedDecision,state:'attempted'};return true;},
     markObserved:async()=>{savedDecision={...savedDecision,state:'observed'};},
     markCompleteAttempted:async()=>{savedDecision={...savedDecision,state:'complete_attempted'};return true;},
     markCompleteUnknown:async()=>{savedDecision={...savedDecision,state:'complete_unknown'};},
     markCompleted:async(_input:unknown,terminal:Record<string,unknown>)=>{
+      casAttempts++;
+      if(!cas)return false;
       if(savedDecision?.routeOwner!==terminal.owner||savedDecision?.routeEpoch!==terminal.epoch||
         savedDecision?.routeSessionRef!==terminal.sessionRef||
         savedDecision?.conversationId!==terminal.conversationId||
@@ -267,10 +283,183 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'='ok', kinds=['messag
       currentRoute={...standard,state:'paused',version:4};
       messageState='replied';processingState='completed';nativeTurnId='native-turn';
       response=text;responseKind=kind;},
-    seedDecision:(decision:string)=>{savedDecision={decision,routeVersion:standard.version,state:'prepared'};},
+    seedDecision:(decision:string)=>{savedDecision={projectId:standard.projectId,bindingId:standard.bindingId,
+      deliveryId:12,routeVersion:standard.version,routeOwner:standard.owner,routeEpoch:standard.epoch,
+      routeSessionRef:standard.sessionRef,conversationId,cursorStart:2,cursorEnd:end,
+      decision,state:'prepared',requestId:null,content:null};},
+    setTerminal:(rows:Record<string,unknown>[])=>{terminalRows=rows;},
+    loseComplete:()=>{completeUnknown=true;},rejectCas:()=>{cas=false;},casAttempts:()=>casAttempts,
+    setResult:(status:string)=>{resultStatus=status;},resultKeys,
+    patchResult:(patch:Record<string,unknown>)=>{resultPatch=patch;},
+    driftTurn:()=>{shownTurnId='different-turn';},
+    rollBackTurn:()=>{turnState='reserved';transportAttempt=null;},
+    dropTurn:()=>{if(transportAttempt)transportAttempt.recordTurnId=null;},
+    moveMessage:()=>{eventCursor=3;},unfinish:()=>{processingState='running';},
+    makeAmbiguous:()=>{ambiguous=true;},originalApp:(app:string)=>{resultApp=app;},
+    resume:()=>{currentRoute={...standard,version:5};},
     response:()=>response,savedDecision:()=>savedDecision,sentText:()=>sentText,
     sends:()=>calls.filter(value=>value==='send_text').length,completeParams:()=>completeParams};
 }
+
+const terminalRow={delivery_id:12,owner:'owner',epoch:7,session_ref:'standard-session',
+  cursor_start:2,cursor_end:2,status:'deferred',request_id:null};
+const nextRow={...terminalRow,delivery_id:13,cursor_start:3,cursor_end:3,status:'pending'};
+for(const recovery of ['live','restart','unknown','unknown-restart']){
+  test('terminal conflicts block both completion and the next claim: '+recovery,async()=>{
+    for(const fault of ['skipped','replied','draft','duplicate','missing','session','epoch','cursor','conversation',
+      'request','thread','stale-skip','cas','two-open','other-claim']){
+      const f=standardDeliveryFixture('ok',['message_updated']);
+      if(recovery.startsWith('unknown'))f.loseComplete();
+      await f.pump.tick();await f.pump.tick();
+      assert.equal(f.savedDecision()?.state,'complete_attempted');
+      const row:Record<string,unknown>={...terminalRow};
+      if(['skipped','replied','draft'].includes(fault))row.status=fault;
+      if(fault==='session')row.session_ref=null;
+      if(fault==='epoch')row.epoch=8;
+      if(fault==='thread')row.thread_id='different-thread';
+      if(fault==='cursor')row.cursor_end=3;
+      if(fault==='conversation')row.conversation_id='b'.repeat(32);
+      if(fault==='request')row.request_id='app.extra';
+      if(fault==='stale-skip'){f.savedDecision()!.decision='skip';row.status='skipped';}
+      if(fault==='cas')f.rejectCas();
+      if(fault==='two-open')f.makeAmbiguous();
+      f.setTerminal([...(fault==='missing'?[]:[row]),...(fault==='duplicate'?[{...row}]:[]),
+        {...nextRow,status:fault==='other-claim'?'claimed':'pending'}]);
+      const pump=recovery.endsWith('restart')?f.createPump():f.pump;
+      for(let tick=0;tick<3;tick++)await pump.tick();
+      assert.equal(f.savedDecision()?.state,'complete_attempted',fault);
+      assert.equal(f.calls.filter(x=>x==='inbox_claim').length,1,fault);
+      assert.equal(f.calls.filter(x=>x==='complete').length,1,fault);
+      assert.equal(f.sends(),0,fault);
+      if(fault!=='cas')assert.equal(f.casAttempts(),0,fault);
+      else assert.ok(f.casAttempts()>0);
+    }
+  });
+  test('a unique deferred observation releases only the original update: '+recovery,async()=>{
+    const f=standardDeliveryFixture('ok',['message_updated']);
+    if(recovery.startsWith('unknown'))f.loseComplete();
+    await f.pump.tick();await f.pump.tick();
+    f.savedDecision()!.state='complete_unknown';
+    f.setTerminal([{...terminalRow,delivery_id:8,session_ref:null,status:'skipped'},terminalRow,nextRow]);
+    const pump=recovery.endsWith('restart')?f.createPump():f.pump;
+    await pump.tick();
+    assert.equal(f.savedDecision()?.state,'completed');
+    assert.equal(f.casAttempts(),1);
+    assert.equal(f.calls.filter(x=>x==='inbox_claim').length,1);
+    assert.equal(f.sends(),0);
+  });
+}
+test('reply terminal recovery reconciles the full request against the original result',async()=>{
+  for(const fault of ['wrong-app','wrong-key','missing','bounded','queued','none']){
+    const f=standardDeliveryFixture();
+    await f.pump.tick();f.finishReply('answer','native');
+    for(let i=0;i<8&&!f.completeParams();i++)await f.pump.tick();
+    assert.equal(f.savedDecision()?.state,'complete_attempted');
+    const key=f.savedDecision()?.requestId;
+    f.resume();
+    f.setTerminal([{...terminalRow,status:'replied',request_id:fault==='missing'?null:
+      fault==='wrong-key'?'app.other':'app.'+key},nextRow]);
+    if(fault==='wrong-app')f.originalApp('other_app');
+    if(fault==='bounded'){f.finishReply('unread response','bounded_unread');f.resume();}
+    if(fault==='queued')f.setResult('managed_queued');
+    const pump=f.createPump();await pump.tick();
+    assert.equal(f.savedDecision()?.state,fault==='none'?'completed':'complete_attempted',fault);
+    assert.equal(f.sends(),1);
+    assert.equal(f.calls.filter(x=>x==='complete').length,1);
+    assert.equal(f.calls.filter(x=>x==='inbox_claim').length,1);
+  }
+});
+
+for(const sent of ['ok','unknown'] as const){
+  test('restart after '+sent+' send reads only its saved key and never replays a write',async()=>{
+    for(const fault of ['none','unknown','managed_queued','prepared','missing-source','turn','missing-turn','regressed','content','key','cursor','running']){
+      const f=standardDeliveryFixture(sent);
+      await f.pump.tick();f.finishReply('answer','native');f.resume();
+      for(let i=0;i<5&&!f.sends();i++)await f.pump.tick();
+      assert.equal(f.sends(),1);
+      const original=f.savedDecision()!;
+      assert.equal(original.state,sent==='ok'?'observed':'attempted');
+      if(fault==='unknown'||fault==='managed_queued')f.setResult(fault);
+      if(fault==='prepared')original.state='prepared';
+      if(fault==='missing-source')f.admitted.clear();
+      if(fault==='turn')f.driftTurn();
+      if(fault==='regressed')f.rollBackTurn();
+      if(fault==='missing-turn')f.dropTurn();
+      if(fault==='content')original.content='changed';
+      if(fault==='key')original.requestId='other';
+      if(fault==='cursor')f.moveMessage();
+      if(fault==='running')f.unfinish();
+      const restarted=f.createPump();
+      for(let i=0;i<7;i++)await restarted.tick();
+      assert.equal(f.sends(),1,fault);
+      for(const method of ['inbox_claim','record_turn','finish_turn','reserve_turn'])
+        assert.equal(f.calls.filter(x=>x===method).length,1,method);
+      assert.equal(f.calls.filter(x=>x==='complete').length,fault==='none'?1:0,fault);
+      assert.equal(f.savedDecision()?.state==='completed',fault==='none',fault);
+      assert.equal(f.resultKeys.length>0,['none','unknown','managed_queued'].includes(fault),fault);
+      assert.ok(f.resultKeys.every(value=>value===original.requestId),fault);
+    }
+  });
+}
+
+for(const afterComplete of [false,true]){
+  test('original result requires the exact text digest and one observed attempt, after complete: '+afterComplete,async()=>{
+    for(const patch of [{text_sha256:undefined},{text_sha256:'0'.repeat(64)},
+      {attempt_number:undefined},{attempt_number:0},{attempt_number:2},{attempt_number:'1'},
+      {status:'recipient_confirmed'}]){
+      const f=standardDeliveryFixture();
+      await f.pump.tick();f.finishReply('是原回复 🌿','native');f.resume();
+      for(let i=0;i<8&&!(afterComplete?f.completeParams():f.sends());i++)await f.pump.tick();
+      f.patchResult(patch);
+      const pump=f.createPump();
+      for(let i=0;i<5;i++)await pump.tick();
+      const valid=patch.status==='recipient_confirmed';
+      assert.equal(f.savedDecision()?.state==='completed',valid);
+      assert.equal(f.calls.filter(x=>x==='complete').length,afterComplete||valid?1:0);
+      assert.equal(f.sends(),1);
+    }
+  });
+}
+
+test('skip can close an ordinary empty response with no pending review',async()=>{
+  const f=standardDeliveryFixture();
+  await f.pump.tick();f.finishReply(null,'native');
+  for(let i=0;i<6;i++)await f.pump.tick();
+  assert.deepEqual(f.errors,[]);
+  assert.equal(f.completeParams()?.decision,'skip');
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal(f.sends(),0);
+});
+
+test('an unsendable response completes only as a draft with a fixed reason',async()=>{
+  const f=standardDeliveryFixture();
+  await f.pump.tick();
+  const draft='synthetic private response'.repeat(100);
+  f.finishReply(draft,'native');
+  for(let i=0;i<6;i++)await f.pump.tick();
+  assert.deepEqual(f.errors,[]);
+  assert.equal(f.completeParams()?.decision,'draft');
+  assert.equal(f.completeParams()?.text,draft);
+  assert.equal(f.completeParams()?.reason,'Reply requires review before sending');
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal(f.sends(),0);
+});
+
+test('queued result stays on the original request without completing or resending',async()=>{
+  const f=standardDeliveryFixture('managed_queued');
+  f.setResult('managed_queued');
+  await f.pump.tick();f.finishReply('answer','native');
+  for(let i=0;i<8;i++)await f.pump.tick();
+  assert.deepEqual(f.errors,[]);
+  assert.equal(f.sends(),1);
+  assert.equal(f.completeParams(),null);
+  assert.equal(f.savedDecision()?.state,'attempted');
+  assert.ok(f.calls.filter(x=>x==='result').length>=2);
+  f.setResult('ui_observed');
+  for(let i=0;i<3;i++)await f.pump.tick();
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal(f.sends(),1);
+});
 
 test('incoming update alone remains reviewable after restart without a new message',async()=>{
   const fixture=standardDeliveryFixture('ok',['message_updated']);

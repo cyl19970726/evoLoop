@@ -81,16 +81,30 @@ const deliveryStatusRow = z.object({
   cursor_start:z.number().int().nonnegative().safe(),
   cursor_end:z.number().int().nonnegative().safe(),
   status:z.enum(["pending","claimed","replied","skipped","deferred","draft"]),
-  session_ref:identifier.optional(),
+  session_ref:identifier.nullish(),
 }).passthrough().refine(row=>row.cursor_end>=row.cursor_start,"Invalid delivery cursor range");
+// Unlike active transports, inbox_status includes historical decisions. Validate every
+// row within the existing response byte limit; never truncate an unresolved delivery.
 const inboxStatusView = z.object({conversation_id:conversationId,
-  deliveries:z.array(deliveryStatusRow).max(16)}).passthrough();
+  deliveries:z.array(deliveryStatusRow)}).passthrough();
 const inboxShowView = z.object({
   conversation_id:conversationId,delivery_id:positive,owner:identifier,epoch:positive,
   status:z.literal("claimed"),session_ref:identifier,
   cursor_start:z.number().int().nonnegative().safe(),
   cursor_end:z.number().int().nonnegative().safe(),
 }).passthrough().refine(row=>row.cursor_end>=row.cursor_start,"Invalid delivery cursor range");
+export const deliveryStatus = {
+  reply: "replied", skip: "skipped", defer: "deferred", draft: "draft"
+} as const;
+
+/** The gateway returns application.localKey. The local key itself may contain dots. */
+export function matchesWechatRequest(full: unknown, local: unknown, app?: unknown): boolean {
+  if (typeof full !== "string" || !localRequestId.safeParse(local).success) return false;
+  const namespace = full.slice(0, full.indexOf("."));
+  return applicationId.test(namespace) && (app === undefined || app === namespace)
+    && full === namespace + "." + local;
+}
+
 const completeReceipt = z.object({
   delivery_id:positive,status:z.enum(["replied","skipped","deferred","draft"]),
 }).passthrough();
@@ -172,10 +186,13 @@ function validInboxResult(method: GatewayMethod, params: Record<string, unknown>
   }
   if(method==="complete"){
     const parsed=completeReceipt.safeParse(result);
-    const expected = params.decision === "skip" ? "skipped"
-      : params.decision === "defer" ? "deferred" : params.decision;
-    return parsed.success&&parsed.data.delivery_id===params.delivery_id&&
-      parsed.data.status===expected;
+    const decision = params.decision as keyof typeof deliveryStatus;
+    return parsed.success && parsed.data.delivery_id === params.delivery_id
+      && parsed.data.status === deliveryStatus[decision]
+      && (result.decision === undefined || result.decision === decision)
+      && (decision === "reply"
+        ? matchesWechatRequest(result.request_id, params.request_id, result.application_id)
+        : result.request_id == null);
   }
   return true;
 }

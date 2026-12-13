@@ -85,6 +85,22 @@ else if (mode === "empty_claim" && method === "inbox_claim") {
     cursor_start: 2, cursor_end: mode === "bad_range" ? 1 : 3 });
   if (method === "events") Object.assign(result, { events: [{ cursor: mode === "bad_cursor" ? 3 : 1 }],
     next_cursor: mode === "missing_cursor" ? undefined : 1, has_more: false });
+  if (method === "inbox_status" && ["long_history", "bad_history_tail"].includes(mode)) {
+    result.deliveries = Array.from({length: 40}, (_, i) => ({ ...result.deliveries[0], delivery_id: i + 1,
+      cursor_start: i + 1, cursor_end: i + 1, status: i === 39 ? "pending" : "skipped",
+      session_ref: i === 39 ? "fixture-session" : null }));
+    if (mode === "bad_history_tail") result.deliveries[39].cursor_end = 0;
+  }
+  if (method === "transport_status" && mode === "long_history")
+    result.deliveries = Array.from({length: 17}, (_, i) => ({ ...result.deliveries[0], delivery_id: i + 1 }));
+  if (method === "inbox_status" && mode === "null_session") result.deliveries[0].session_ref = null;
+  if (method === "complete") {
+    result.decision = mode === "wrong_decision" ? "draft" : params.decision;
+    if (mode === "wrong_app") result.application_id = "other_app";
+    if (mode === "no_app") delete result.application_id;
+    if (mode === "missing_request") delete result.request_id;
+    if (mode === "extra_request") result.request_id = "fixture_app.extra";
+  }
   if (method === "complete") Object.assign(result, {
     status: { skip: "skipped", defer: "deferred", draft: "draft", reply: "replied" }[params.decision] });
   if (method === "complete" && mode === "wrong_delivery") result.delivery_id += 1;

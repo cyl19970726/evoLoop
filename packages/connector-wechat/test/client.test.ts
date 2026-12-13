@@ -69,6 +69,32 @@ test("binding, inbox detail, and completion require exact saved identities",asyn
   }
 });
 
+test("all four completion receipts must match the original decision and reply key",async()=>{
+  const common={conversation_id:cid,delivery_id:4,token:'lease-token'};
+  const reply={...common,decision:'reply' as const,request_id:'key.with.parts'};
+  for(const input of [reply,{...common,decision:'skip' as const},
+    {...common,decision:'defer' as const},{...common,decision:'draft' as const,text:'draft',reason:'Review before sending'}]){
+    assert.equal((await client(['complete']).call('complete',input)).state,'ok',input.decision);
+  }
+  for(const mode of ['wrong_id','wrong_app','missing_request','wrong_decision','wrong_status','wrong_delivery']){
+    assert.equal((await client(['complete'],1000,mode).call('complete',reply)).state,'unknown',mode);
+  }
+  assert.equal((await client(['complete'],1000,'no_app').call('complete',reply)).state,'ok');
+  assert.equal((await client(['complete'],1000,'extra_request').call('complete',{...common,decision:'skip'})).state,'unknown');
+  assert.equal((await client(['inbox_status'],1000,'null_session').call('inbox_status',{conversation_id:cid})).state,'ok');
+});
+
+test("inbox status validates the full history without applying the active transport limit",async()=>{
+  const input={conversation_id:cid};
+  const history=await client(['inbox_status'],1000,'long_history').call('inbox_status',input);
+  assert.equal(history.state,'ok');
+  assert.ok(Array.isArray(history.result.deliveries));
+  assert.equal(history.result.deliveries.length,40);
+  assert.equal(history.result.deliveries.at(-1).delivery_id,40);
+  assert.equal((await client(['inbox_status'],1000,'bad_history_tail').call('inbox_status',input)).state,'unknown');
+  assert.equal((await client(['transport_status'],1000,'long_history').call('transport_status',input)).state,'unknown');
+});
+
 test("incomplete claimed leases and event pages cannot be consumed", async () => {
   const empty = await client(["inbox_claim"], 1000, "empty_claim").call("inbox_claim", { conversation_id: cid });
   assert.equal(empty.state, "ok");
