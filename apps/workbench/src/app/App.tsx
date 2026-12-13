@@ -53,10 +53,12 @@ const SessionWorkspace = named(() => import("../features/sessions/SessionWorkspa
 const FlowPage = named(() => import("../features/sessions/flow/FlowPage"), "FlowPage");
 const FlowGlance = named(() => import("../features/sessions/flow/FlowGlance"), "FlowGlance");
 const ArrangementPage = named(() => import("../features/sessions/ArrangementPage"), "ArrangementPage");
+const TeamPage = named(() => import("../features/team/TeamPage"), "TeamPage");
 const ArrangementOperations = named(() => import("../features/team/ArrangementOperations"), "ArrangementOperations");
 // The execution queue (features/workflow) shown in an agent's right column; passed in so the two features do not import each other.
 const ResidentQueuePanel = named(() => import("../features/workflow"), "ResidentQueuePanel");
 const ConnectorPage = named(() => import("../features/connectors/ConnectorPage"), "ConnectorPage");
+const GroupRosterPage = named(() => import("../features/groups/GroupRosterPage"), "GroupRosterPage");
 const ResolveAddress = named(() => import("../features/jump/ResolveAddress"), "ResolveAddress");
 const GoPage = named(() => import("../features/jump/ResolveAddress"), "GoPage");
 const NotFoundPage = named(() => import("./NotFoundPage"), "NotFoundPage");
@@ -347,9 +349,9 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
     const stop = () => { cancelled = true; cancelAnimationFrame(handle); };
     const restore = () => {
       if (cancelled) return;
-      // A shorter page can clamp a restore to its end. Retry as content arrives, but never
-      // pull a newly revealed link (keyboard focus or scrollIntoView) back out of view.
-      if (restoredY !== undefined && window.scrollY < restoredY - 2 &&
+      // The task detail may reveal an opinion link while loading. Leave that link in view.
+      // Other pages can shift upward during loading and still need the saved position.
+      if (route.section === "task" && restoredY !== undefined && window.scrollY < restoredY - 2 &&
         window.scrollY + window.innerHeight < document.documentElement.scrollHeight - 2) return;
       window.scrollTo(0, position);
       restoredY = window.scrollY;
@@ -369,7 +371,7 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
     window.addEventListener("wheel", stop, { once: true });
     window.addEventListener("touchstart", stop, { once: true });
     return () => { stop(); window.removeEventListener("wheel", stop); window.removeEventListener("touchstart", stop); };
-  }, [key, positionKey]);
+  }, [key, positionKey, route.section]);
   useEffect(() => {
     const remember = () => {
       positions.current.set(key, window.scrollY);
@@ -417,6 +419,8 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
       ? <SessionWorkspace context={context} refresh={refresh} sessionKey={r.session} active={active} queue={queue => <ResidentQueuePanel context={context} titled={false} {...queue} />} />
       : arrangementPage();
     if (r.section === "arrangement") return arrangementPage();
+    if (r.section === "team") return <TeamPage context={context} refresh={refresh} />;
+    if (r.section === "groups") return <GroupRosterPage context={context} />;
     if (r.section === "schedules") return <SchedulingPanel context={context} refresh={refresh} />;
     if (r.section === "overview") return <ProjectSummary context={context} receipts={operations.map(item => item.receipt)} refresh={refresh} active={active}
       flowGlance={<Suspense fallback={null}><FlowGlance token={token} projectId={projectId} active={active} /></Suspense>} />;

@@ -160,7 +160,7 @@ test("the list marks what each task has to follow up, the link opens both folds 
   }
 
   // 3. A list of another state is one group named by it; a closed row has no waiting bar. `?phase=` still narrows the open list and is cleared from
-  //    更多筛选. A chosen milestone is said once to a screen reader. 更多筛选 says 项目负责人, not Leader.
+  //    更多筛选. A chosen milestone is said once to a screen reader. 更多筛选 says 统筹, not Leader.
   {
     const page = await open("work?state=closed", 1280);
     const heading = page.locator("main [data-task-group] h2").first();
@@ -194,7 +194,7 @@ test("the list marks what each task has to follow up, the link opens both folds 
   {
     const page = await open("work?phase=review_acknowledged", 1280);
     await page.locator("[data-phase-filter]").waitFor({ timeout: 15000 });
-    assert.match(await page.locator("[data-phase-filter]").innerText(), /只看项目负责人核对过的任务/);
+    assert.match(await page.locator("[data-phase-filter]").innerText(), /只看统筹核对过的任务/);
     await page.context().close();
   }
 

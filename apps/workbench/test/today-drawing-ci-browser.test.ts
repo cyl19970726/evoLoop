@@ -95,8 +95,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
     { item: running, action: "前端实现完成本次工作", group: "running", screenshot: "running" },
     { item: parked, action: "还没人接，等功能开发安排人接手" },
     { item: queued, action: "已排队，等前端实现按顺序接手" },
-    { item: toAccept, action: "等独立验收会话验收本次成果" },
-    { item: toClose, action: "等项目负责人关闭任务" },
+    { item: toAccept, action: "等功能开发 · 验收验收本次成果" },
+    { item: toClose, action: "等统筹关闭任务" },
     { item: unrecorded, action: "下一责任未登记" },
   ];
   const published = clone(39, { title: "真实版本上线", taskState: "done", dates: { completedAt: "2026-12-04T03:00:00Z" },
@@ -368,7 +368,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.deepEqual(await brief.locator("ul").first().locator("li").allTextContents(), request.readerBrief.facts.slice(0, 2));
     await brief.getByText("看完整说明").click();
     await brief.getByText(/完整请求：HTTP 409/).waitFor();
-    await brief.getByText(/项目负责人于.*提出/).waitFor();
+    // Who asked, in the reader's name for the duty (shared/readerNames.ts, DEC-068): the stored 项目负责人 reads 统筹.
+    await brief.getByText(/统筹于.*提出/).waitFor();
     for (const [label, target] of [
       ["里程碑", `/p/${projectId}/journey?stage=${active.stageId}`],
       ["文档第 2 版", `/p/${projectId}/documents/${key(73)}?revision=${key(74)}`],

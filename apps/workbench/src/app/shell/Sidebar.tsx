@@ -13,6 +13,7 @@ import { holdLine, holdSummary } from "../../shared/providerHoldPresentation";
 import { ContextRailSlot } from "../../shared/ui/ContextRail";
 import { SessionNavigation, type SessionNavigationState } from "../../features/sessions/SessionNavigation";
 import { TeamNowCard } from "../../features/sessions/TeamNowCard";
+import { TeamRail, useTeamEntryWord } from "../../features/team/TeamRail";
 import { TodayRail } from "../../features/overview/TodayRail";
 import { useBriefParam } from "../../features/overview/briefReads";
 import { useGoalDaysLeft } from "../../features/overview/goalDaysLeft";
@@ -88,16 +89,18 @@ export function Sidebar(props: SidebarProps) {
   const duties = useDuties(projectId);
   const due = duties.roles ? reviewDueCount(duties.roles, Date.now()) : 0;
   const goal = useGoalDaysLeft(projectId);
+  const teamWord = useTeamEntryWord(projectId, props.token);
   const held = holdSummary(props.providerHolds);
   const metas: Partial<Record<Section, EntryMeta | null>> = {
     overview: waitingMeta(props.waiting),
     journey: goal ? { kind: goal.late ? "hint" : "quiet", text: goal.text, label: goal.label } : null,
     work: open ? { kind: "total", text: openTaskCountText(open), label: openTaskCountLabel(open) } : null,
-    arrangement: held ? { kind: "stop", text: "停着", label: holdLine(held) } : null,
-    roles: due ? { kind: "hint", text: `${due} 个待回看`, label: `${due} 项职责的试行已过回看日${duties.stale ? "（上次读回，当前待核对）" : ""}` } : null,
+    team: held ? { kind: "stop", text: "停着", label: holdLine(held) } : teamWord ? { kind: "quiet", text: teamWord, label: `团队：${teamWord}` }
+      : due ? { kind: "hint", text: `${due} 项该回看`, label: `${due} 项职责的试行已过回看日${duties.stale ? "（上次读回，当前待核对）" : ""}` } : null,
   };
-  const groups = navigationGroups.map(group => <nav key={group.space} data-ui="" aria-label={`${spaceLabels[group.space]}分区`} data-nav-group={group.space} className={cn("flex flex-col gap-0.5", collapsed && "items-center")}>
-    {group.heading && (collapsed ? <span aria-hidden="true" className="my-1.5 h-px w-6 bg-border" /> : <p className={groupTitle}>{group.heading}</p>)}
+  const groups = navigationGroups.map((group, index) => <nav key={group.space} data-ui="" aria-label={`${spaceLabels[group.space]}分区`} data-nav-group={group.space} className={cn("flex flex-col gap-0.5", collapsed && "items-center")}>
+    {group.heading ? (collapsed ? <span aria-hidden="true" className="my-1.5 h-px w-6 bg-border" /> : <p className={groupTitle}>{group.heading}</p>)
+      : index > 0 && <span aria-hidden="true" className={cn("my-1.5 h-px bg-border", collapsed ? "w-6" : "mx-2.5")} />}
     <ul className={cn("m-0 flex list-none flex-col gap-0.5 p-0", collapsed && "items-center")}>
       {listedEntries(group.items, props.presentSections, entry).map(item => <li key={item.section}>
         <Entry item={item} current={entry === item.section && !(item.section === "overview" && onToday && !!brief)} onNavigate={onNavigate} meta={metas[item.section] ?? null} collapsed={collapsed}
@@ -143,7 +146,8 @@ export function Sidebar(props: SidebarProps) {
     </div>
     <div data-ui="" className="flex shrink-0 flex-col gap-3.5">{groups}</div>
     <div className={scrolls} data-rail-list="">
-      {space === "team" && listsAgents(route)
+      {route.section === "team" ? <TeamRail projectId={projectId} token={props.token} onNavigate={onNavigate} />
+        : space === "team" && listsAgents(route)
         ? <SessionNavigation key={`${props.actor}:${projectId}`} token={props.token} projectId={projectId} selectedId={selectedSession}
           onNavigate={onNavigate} state={props.sessionState} onState={props.onSessionState} />
         : <>

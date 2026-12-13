@@ -149,11 +149,17 @@ async function shoot(scene, shot) {
 }
 
 // A few pages at a time; every shot has its own browser context, so the order does not change any picture.
-const queue = chosen.flatMap(scene => shotsOf(scene).map(shot => [scene, shot]));
+const queue = chosen.filter(scene => !scene.env).flatMap(scene => shotsOf(scene).map(shot => [scene, shot]));
 try {
   await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, async () => {
     while (queue.length) { const [scene, shot] = queue.shift(); await shoot(scene, shot); }
   }));
+  // A scene that switches a fixture variant on (`env`, e.g. FIXTURE_GROUPS=1) is shot alone: the fixture reads the variant from the environment.
+  for (const scene of chosen.filter(scene => scene.env)) {
+    Object.assign(process.env, scene.env);
+    try { for (const shot of shotsOf(scene)) await shoot(scene, shot); }
+    finally { for (const key of Object.keys(scene.env)) delete process.env[key]; }
+  }
 } finally {
   await browser.close();
   await fixture.close();

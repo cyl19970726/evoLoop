@@ -91,7 +91,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const sentence = await row.locator("[data-task-responsibility]").innerText();
       assert.doesNotMatch(sentence, /验收本次成果/, `${f.title}: ${sentence}`);
     }
-    assert.match(await page.locator(`main li[data-task-row="${id(2)}"] [data-task-responsibility]`).innerText(), /等项目负责人关闭任务/);
+    assert.match(await page.locator(`main li[data-task-row="${id(2)}"] [data-task-responsibility]`).innerText(), /等统筹关闭任务/);
     assert.doesNotMatch(await page.locator("main").innerText(), /server text is never shown/);
     assert.equal(pageErrors.length, 0, pageErrors.join(" | "));
     const horizontal = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

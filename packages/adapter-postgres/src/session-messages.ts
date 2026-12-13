@@ -244,7 +244,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
       [v.projectId,v.id,v.operationId,v.target.kind,v.target.kind==='owned'?v.target.sessionId:null,v.target.kind==='external'?v.target.linkId:null,v.senderActorId,v.content,v.context?.taskId??null,v.context?.taskRevisionId??null,v.replyToMessageId,v.state,v.version,v.createdAt,v.updatedAt,v.senderOrigin==='hub'?'hub':null]);
   }
   async updateSessionMessage(v:SessionMessageRecord,expectedVersion:number):Promise<void>{
-    this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message SET state=$3,version=$4,updated_at=$5,blocked_reason=$7
+    this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message SET state=$3,version=$4,updated_at=GREATEST(updated_at,$5),blocked_reason=$7
       WHERE project_id=$1 AND message_id=$2 AND version=$6`,[v.projectId,v.id,v.state,v.version,v.updatedAt,expectedVersion,v.blockedReason]);
     if(!r.rowCount)throw new DomainError('VERSION_CONFLICT','message changed',(await this.getSessionMessage(v.id))?.version);
   }
@@ -299,7 +299,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
     await this.client.query("UPDATE session_message SET blocked_reason=$3,version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2 AND state='queued' AND blocked_reason IS DISTINCT FROM $3 AND (superseded_at IS NULL OR superseded_confirmed_at IS NOT NULL)",[this.projectId,messageId,reason?.slice(0,4000)??null]);
   }
   async confirmSessionMessageSuperseded(messageId:string,actorId:string,at:string):Promise<void>{
-    const r=await this.client.query("UPDATE session_message SET superseded_confirmed_at=$3,superseded_confirmed_by=$4,blocked_reason=NULL,version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2 AND state='queued' AND superseded_at IS NOT NULL AND superseded_confirmed_at IS NULL",[this.projectId,messageId,at,actorId]);
+    const r=await this.client.query("UPDATE session_message SET superseded_confirmed_at=$3,superseded_confirmed_by=$4,blocked_reason=NULL,version=version+1,updated_at=GREATEST(updated_at,$3) WHERE project_id=$1 AND message_id=$2 AND state='queued' AND superseded_at IS NOT NULL AND superseded_confirmed_at IS NULL",[this.projectId,messageId,at,actorId]);
     if(!r.rowCount)throw new DomainError('NOT_SUPERSEDED','the message is not a queued, unconfirmed superseded message');
   }
   async markSessionMessageSettled(sessionId:string,messageId:string,at:string):Promise<void>{

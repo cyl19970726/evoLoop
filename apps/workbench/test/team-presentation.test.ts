@@ -26,14 +26,18 @@ test("old team links open their current place; a managed agent stays in 运行�
   assert.equal(legacyTeamAddress(`/p/a/runtime?session=${id}`), null, "a managed agent link is already the 运行与接入 address");
   assert.equal(legacyTeamAddress("/p/a/runtime"), null);
   assert.equal(legacyTeamAddress("/p/a/runtime/?view=roles"), "/p/a/roles", "a trailing slash is the same address");
-  assert.equal(legacyTeamAddress("/p/a/roles?view=roles"), null);
-  // Task 0f8c7a15: 统筹安排 has its own address; the directory's old 动态 link moves, every other /sessions address stays.
-  assert.equal(legacyTeamAddress("/p/a/sessions?view=flow"), null, "统筹安排 now opens at /sessions while no agent is selected, 动态 view included");
-  assert.equal(legacyTeamAddress("/p/a/sessions"), null, "the agents home stays at /sessions");
-  // 仓库规范 is a part of 项目设置. 组织复盘 is 团队 › 复盘 again (DEC-057): its address opens the page and is not rewritten.
-  assert.equal(legacyTeamAddress("/p/a/reviews"), null);
-  assert.equal(legacyTeamAddress("/p/a/reviews/"), null);
-  assert.equal(parseRoute("/p/a/reviews").section, "reviews");
+  // 团队 is one page (the team-page drawing, 2026-12-11): 统筹安排, the list of 职责 and /sessions with no agent open it; a duty's own page stays.
+  assert.equal(legacyTeamAddress("/p/a/roles?view=roles"), "/p/a/team");
+  assert.equal(legacyTeamAddress("/p/a/roles"), "/p/a/team");
+  assert.equal(legacyTeamAddress(`/p/a/roles?role=${id}`), null, "a duty's trial page keeps its address");
+  assert.equal(legacyTeamAddress("/p/a/arrangement"), "/p/a/team");
+  assert.equal(legacyTeamAddress("/p/a/arrangement?view=flow"), "/p/a/team");
+  assert.equal(legacyTeamAddress("/p/a/sessions?view=flow"), "/p/a/team");
+  assert.equal(legacyTeamAddress("/p/a/sessions"), "/p/a/team");
+  assert.equal(parseRoute("/p/a/team").section, "team");
+  // 仓库规范 is a part of 项目设置. 复盘 is a kind of document: its old address opens 文档 filtered to it.
+  assert.equal(legacyTeamAddress("/p/a/reviews"), "/p/a/documents?kind=organization_review");
+  assert.equal(legacyTeamAddress("/p/a/reviews/"), "/p/a/documents?kind=organization_review");
   assert.equal(legacyTeamAddress("/p/a/repository"), "/p/a/settings#settings-repository");
   assert.equal(legacyTeamAddress(`/p/a/sessions?session=owned%3A${id}&view=flow`), null, "an agent link keeps its address");
   assert.equal(parseRoute("/p/a/arrangement").section, "arrangement");
@@ -41,7 +45,7 @@ test("old team links open their current place; a managed agent stays in 运行�
   assert.equal(spaceOf(parseRoute("/p/a/arrangement")), "team", "统筹安排 belongs to 团队");
   assert.equal(spaceOf(parseRoute("/p/a/sessions")), "team", "the directory belongs to 团队");
   assert.equal(spaceOf(parseRoute("/p/a/roles")), "team", "职责 belongs to 团队");
-  assert.equal(spaceOf(parseRoute("/p/a/reviews")), "team", "复盘 belongs to 团队");
+  assert.equal(spaceOf(parseRoute("/p/a/reviews")), "work", "复盘 opens in 文档");
   assert.equal(spaceOf(parseRoute(`/p/a/runtime?session=${id}`)), null, "运行与接入 opens from the account menu and belongs to no space");
   assert.equal(spaceOf(parseRoute(`/p/a/runtime?session=owned:${id}`)), "team");
 });
