@@ -9,7 +9,7 @@ import { RuntimeLocalBusyError, RuntimeProtocolError, RuntimeServerError, Runtim
 import { bindingOf, finalMessages } from '../runtime/runner.js';
 import type { SessionSteerLock } from '../runtime/session-steer-lock.js';
 
-type MessageRuntime={isReady():boolean;registerBinding(binding:RuntimeBinding):Promise<void>;
+type MessageRuntime={isReady():boolean;nativeInputConnectionId?():string|null;registerBinding(binding:RuntimeBinding):Promise<void>;
   inspect?(binding:RuntimeBinding):Promise<unknown>;
   qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
   qualifyConnectorReceiver?(binding:RuntimeBinding,connectorBindingId:string):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
@@ -151,6 +151,13 @@ function hasUncheckedNativeTurn(record:SessionMessageProcessing,checkedTurns:Rea
   if(checkedTurns.has(turn.id))return false;
   const terminalAt=Date.parse(turn.terminalObservedAt??'');
   return turn.status==='inProgress'||!Number.isFinite(terminalAt)||terminalAt>=Date.parse(record.startedAt);
+}
+function invalidatesIdleRead(observed:CurrentNativeObservation|null,inspectionStartedAt:number):boolean{
+  if(observed?.status==='active')return true;
+  if(observed?.status!=='notLoaded'&&observed?.status!=='systemError')return false;
+  const observedAt=Date.parse(observed.lastEventAt??'');
+  // The idle snapshot was taken during the request. Same-tick evidence has no reliable ordering.
+  return !Number.isFinite(observedAt)||observedAt>=inspectionStartedAt;
 }
 /** One message at a time per owned thread; only the original operation marker can heal an unknown start. */
 export class SessionMessagePump {
@@ -324,12 +331,15 @@ export class SessionMessagePump {
       const provider=sessionProvider(session);
       const now=()=>this.deps.now?.()??Date.now();
       if(neverStartedProof(record,first.data,now(),provider)){
-        if(!await this.isOriginalThreadIdle(binding))return;
+        const inspectionStartedAt=now();
+        const connectionId=runtime.nativeInputConnectionId?.();
+        if(!await this.isOriginalThreadIdle(runtime,binding))return;
         // Read the head again after inspection, in case a Turn materialized during the status read.
         const latest=await runtime.listTurns(binding);
         const proof=neverStartedProof(record,latest.data,now(),provider);
         const observed=this.liveNativeObservation(message.projectId,session.id,binding);
-        if(!proof||observed?.status==='active'||
+        if(!proof||!runtime.isReady()||this.deps.runtime()!==runtime||runtime.nativeInputConnectionId?.()!==connectionId||
+          invalidatesIdleRead(observed,inspectionStartedAt)||
           hasUncheckedNativeTurn(record,new Set(latest.data.map(candidate=>candidate.id)),observed))return;
         await this.deps.service.failNeverStarted(message.projectId,message.id,proof);
         return;
@@ -461,9 +471,9 @@ export class SessionMessagePump {
     const observed=this.deps.nativeTurn?.(projectId,sessionId);
     return observed?.freshness==='live'&&observed.threadId===binding.nativeThreadId?observed:null;
   }
-  private async isOriginalThreadIdle(binding:RuntimeBinding):Promise<boolean>{
+  private async isOriginalThreadIdle(runtime:MessageRuntime,binding:RuntimeBinding):Promise<boolean>{
     try{
-      const inspected=object(await this.deps.runtime().inspect?.(binding));
+      const inspected=object(await runtime.inspect?.(binding));
       const thread=object(inspected?.thread);
       return thread?.id===binding.nativeThreadId&&object(thread.status)?.type==='idle';
     }catch{return false;}

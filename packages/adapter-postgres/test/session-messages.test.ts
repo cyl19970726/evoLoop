@@ -741,6 +741,87 @@ test('a strictly earlier Codex completion lets an ordinary unknown start settle 
   assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)))?.phase,'blocked');
 });
 
+test('a fresh unavailable observation or a replaced connection cancels idle evidence during the second history read',async t=>{
+  for(const status of ['notLoaded','systemError','idle','replaced connection'] as const){
+    await t.test(status,async t=>{
+      const targetSessionId=randomUUID(),threadId=randomUUID();
+      await seedFullSession(targetSessionId,threadId);
+      const message={...item(),target:{kind:'owned' as const,sessionId:targetSessionId}};
+      await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(message));
+      let nowMs=Date.parse('2026-12-13T03:52:02.229Z');
+      const now=()=>new Date(nowMs).toISOString();
+      const local=new SessionMessageService({uow,clock:{now},ids:{next:randomUUID},
+        grantFor:async()=>({...grant,sessionId:targetSessionId})});
+      const operationId=randomUUID();
+      await local.beginDispatch(projectId,message.id,randomUUID(),operationId,qualified);
+      await local.markUnknown(projectId,message.id,'lost native acknowledgement');
+      nowMs+=11*60_000;
+      const pending=local.pending.bind(local);
+      t.mock.method(local,'pending',async()=> (await pending(projectId)).filter(record=>record.id===message.id));
+      const before=await local.detail(projectId,message.id);
+      const gateBefore=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId));
+      const previous={id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:51:59.000Z'};
+      const original={id:randomUUID(),status:'completed',completedAtUtc:'2026-12-13T03:52:04.000Z'};
+      let nativeStatus:'idle'|'notLoaded'|'systemError'='idle';
+      let lastEventAt=now(),connectionId='original connection';
+      let reads=0,inspections=0,starts=0;
+      let originalVisible=false;
+      const errors:unknown[]=[];
+      const runtime={isReady:()=>true,nativeInputConnectionId:()=>connectionId,registerBinding:async()=>{},
+        inspect:async()=>{
+          inspections++;
+          return {thread:{id:threadId,status:{type:'idle'}}};
+        },
+        startConversationTurn:async()=>{starts++;throw new Error('must not resend');},
+        listTurns:async()=>{
+          reads++;
+          if(reads===2){
+            assert.equal(inspections,1,'status notification occurs during the history read after the idle check');
+            nowMs++;
+            if(status==='replaced connection')connectionId='new connection';
+            else nativeStatus=status;
+            lastEventAt=now();
+          }
+          return {data:originalVisible?[original,previous]:[previous],nextCursor:null};
+        },
+        listItems:async(_binding:unknown,turnId:string)=>{
+          assert.equal(turnId,original.id);
+          return {data:[
+            {type:'userMessage',text:`[evoloop-message-operation:${operationId}] original`},
+            {type:'agentMessage',phase:'final_answer',text:'Recovered after the native status changed'},
+          ],nextCursor:null};
+        }};
+      const pump=new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],
+        canStart:async()=>true,canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>nowMs,
+        nativeTurn:()=>({freshness:'live',threadId,status:nativeStatus,currentTurn:null,lastEventAt})});
+      await pump.tick();
+      assert.equal(reads,2);
+      if(status!=='idle'){
+        assert.equal((await local.get(projectId,message.id)).state,'unknown');
+        assert.deepEqual(await local.detail(projectId,message.id),before);
+        assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),gateBefore);
+        nowMs+=5000;
+        if(status==='systemError'){
+          originalVisible=true;
+          nativeStatus='idle';
+          lastEventAt=now();
+        }
+        await pump.tick();
+      }
+      const result=await local.detail(projectId,message.id);
+      assert.equal(result.message.state,originalVisible?'replied':'failed');
+      assert.equal(result.processing?.state,originalVisible?'completed':'failed');
+      assert.equal(result.processing?.operationId,operationId);
+      assert.equal(result.processing?.nativeTurnId,originalVisible?original.id:null);
+      assert.equal(inspections,status==='notLoaded'||status==='replaced connection'?2:1);
+      assert.equal(starts,0);
+      assert.ok(!(await pending(projectId)).some(record=>record.id===message.id));
+      assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)))?.phase,'blocked');
+      assert.deepEqual(errors,[]);
+    });
+  }
+});
+
 test('direct ordinary processing INSERT cannot cross an active Task Run',async()=>{
   const c=await pool.connect();
   const isolatedSessionId=randomUUID();
