@@ -37,7 +37,9 @@ export function importsOf(path: string, text: string): { specifiers: string[]; u
 }
 
 function resolveRelative(files: Files, from: string, specifier: string): string | null {
-  const base = posix.normalize(posix.join(posix.dirname(from), specifier));
+  // Vite asset imports carry a query (for example ?url&no-inline). Check the resolved file's layer.
+  const [file] = specifier.split("?", 1);
+  const base = posix.normalize(posix.join(posix.dirname(from), file));
   const stem = base.replace(/\.js$/, "");
   for (const candidate of [base, `${stem}.ts`, `${stem}.tsx`, `${stem}/index.ts`, `${stem}/index.tsx`]) if (files.has(candidate)) return candidate;
   return null;
@@ -63,7 +65,7 @@ export function checkWorkbench(files: Files): { problems: string[]; features: Ma
     const from = layerOf(path);
     if (from.kind === "feature" && !features.has(from.name)) features.set(from.name, new Set());
     if (from.kind === "outside") { problems.push(`${path}: put it under app/, features/<name>/ or shared/`); continue; }
-    if (!/\.(tsx?|css)$/.test(path)) continue;
+    if (!/\.(tsx?|js|css)$/.test(path)) continue;
     const { specifiers, unreadable } = importsOf(path, files.get(path) ?? "");
     for (const line of unreadable) problems.push(`${path}: import statement not understood by the layer check: ${line}`);
     for (const specifier of specifiers) {
@@ -129,7 +131,7 @@ function read(dir: string): Files {
     for (const name of readdirSync(absolute)) {
       const child = join(absolute, name);
       if (statSync(child).isDirectory()) walk(child);
-      else files.set(relative(repo, child).split("\\").join("/"), /\.(tsx?|css)$/.test(name) ? readFileSync(child, "utf8") : "");
+      else files.set(relative(repo, child).split("\\").join("/"), /\.(tsx?|js|css)$/.test(name) ? readFileSync(child, "utf8") : "");
     }
   };
   walk(join(repo, dir));
@@ -154,7 +156,9 @@ test("the layer check reports each kind of violation", () => {
   const { problems } = checkWorkbench(workbench({
     "main.tsx": `import { App } from "./app/App";`,
     "app/App.tsx": `import { Page } from "../features/a/Page";`,
-    "shared/api.ts": `import type { Status } from "../features/a/status";`,
+    "shared/api.ts": `import type { Status } from "../features/a/status";
+import scriptUrl from "../features/a/asset.js?url&no-inline";`,
+    "features/a/asset.js": "",
     "shared/ok.ts": `export const ok = 1;`,
     "features/a/Page.tsx": `import { ok } from "../../shared/ok";\nimport { B } from "../b";\nexport const Page = 1;`,
     "features/a/status.ts": `export type Status = string;`,
@@ -170,6 +174,7 @@ test("the layer check reports each kind of violation", () => {
   has("features/b/B.tsx: import features/a through its index.ts, not features/a/Page.tsx");
   has("features/b/B.tsx: a feature must not import app");
   has("stray/thing.ts: put it under app/");
+  assert.ok(problems.some(line => line.includes("shared must not import features") && line.includes("asset.js")));
   assert.ok(!problems.some(problem => problem.startsWith(W("app/App.tsx"))), "app is the composition root and may import page modules");
   assert.ok(!problems.some(problem => problem.startsWith(W("features/c/"))), "dynamic and side-effect imports through index.ts are allowed");
   const cycle = checkWorkbench(workbench({
