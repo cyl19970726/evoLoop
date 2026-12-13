@@ -101,7 +101,7 @@ node apps/cli/dist/main.js team plan examples/agency/team.yml
 
 两条都返回 `intent` 和原文件字节的 `hash`。只接受一个不超过 256 KiB 的普通 YAML 文档，拒绝重名键、锚点、别名、标签、未知字段和重复的成员身份。预览只做本地校验，不查询当前角色、日期、版本或权限。文件内容会进入预览和写入回执，不能放口令或群聊原文。
 
-1. 用 `role plan "$ROLE_FILE"` 阅读实际意图。新职责填 `expectedVersion: 0`，对应 `role.propose`。改版填当前正整数版本和 `reason`，对应 `role.revise`，仍须重新决定。完整字段见 `command schema role.propose`。
+1. 用 `role plan "$ROLE_FILE"` 阅读实际意图。新职责填 `expectedVersion: 0`，对应 `role.propose`。改版填当前正整数版本和 `reason`，对应 `role.revise`，仍须重新决定。完整字段见 `command schema role.propose`。工作台职责页“原文 → YAML”导出的就是这种文件：内容是现在生效的一版，`expectedVersion` 是职责的当前版本，`reason` 留空待填。页里“用 YAML 提修订”按同样的规则读文件，再核对版本、修订理由、首项任务未关、回看日在试行期内，然后发 `role.revise`；接受仍是另一次 `role.decide`，页面不执行 `team apply`。
 2. 核对项目和摘要后用下列第一条提交。有决定权的人另用 `role.decide` 决定试行。已有可用职责只需复用。准备受管会话见[准备或复用受管 Session](#准备或复用受管-session)。
 3. 用 `team show` 读现行版本，无记录时从 0 开始。编写完整成员表和有向规则，核对每个会话的实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换整份规则，遗漏的方向会被拒绝。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
 

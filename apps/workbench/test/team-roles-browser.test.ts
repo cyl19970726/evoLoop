@@ -87,6 +87,17 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
       else if (url.pathname === `${root}/roles/${id(1)}/runtime`) value = runtimeView;
       else if (url.pathname === `${root}/roles/${id(1)}/revisions`) value = [{ projectId, roleId: id(1), id: id(31), version: 3, state: "trial", proposal: roles[0]!.proposal, actorId: "lead", reason: "接受有限试行", createdAtUtc: stamp, reviewAtUtc: stamp, mergeTargetRoleId: null }];
       else if (url.pathname === `${root}/roles/${id(1)}/reviews`) value = [];
+      // The live standing: who accepted the text in force, which version each agent has and last worked with, the work of the window.
+      else if (url.pathname === `${root}/roles/${id(1)}/standing`) value = { projectId, roleId: id(1), windowDays: 7, sinceUtc: stamp,
+        effective: { revisionId: id(31), version: 3, state: "trial", decision: "accept-trial", actorId: "lead", reason: "证据充分，先试两周", atUtc: stamp }, pending: null,
+        sessions: [{ sessionId: id(11), name: "前端甲", currentVersion: 3, deliveredVersion: 3, deliveredAt: stamp, lastWorkedAt: stamp, lastWorkedKind: "message", lastWorkedVersion: 3, sameTextAsRole: true },
+          { sessionId: id(12), name: "前端乙", currentVersion: 3, deliveredVersion: null, deliveredAt: null, lastWorkedAt: null, lastWorkedKind: null, lastWorkedVersion: null, sameTextAsRole: true }],
+        evidence: { firstTask: { id: id(90), title: "首项任务", state: "in_progress" }, tasks: { in_progress: 1, todo: 1 }, runs: { completed: 2, failed: 1 },
+          deliveries: { count: 2, tasks: 2, reworkedTasks: 0, used: 1 } } };
+      else if (url.pathname === `${root}/roles/${id(2)}/standing`) value = { projectId, roleId: id(2), windowDays: 7, sinceUtc: stamp, effective: null,
+        pending: { revisionId: id(41), version: 3, state: "candidate", proposedBy: "lead", proposedAtUtc: stamp, reason: "proposed", deferred: null }, sessions: [],
+        evidence: { firstTask: null, tasks: {}, runs: {}, deliveries: { count: 0, tasks: 0, reworkedTasks: 0, used: 0 } } };
+      else if (url.pathname === `${root}/roles/${id(2)}/revisions`) value = [{ projectId, roleId: id(2), id: id(41), version: 3, state: "candidate", proposal: roles[1]!.proposal, actorId: "lead", reason: "proposed", createdAtUtc: stamp, reviewAtUtc: stamp, mergeTargetRoleId: null }];
       else if (url.pathname === `${root}/roles/${id(1)}/handoffs`) value = [{ projectId, id: id(32), roleId: id(1), kind: "task", sourceRef: id(90), targetRoleId: id(3), observedTaskVersion: 2, state: "prepared", preparedAtUtc: stamp, acknowledgedAtUtc: null }];
       else if (url.pathname === `${root}/roles/${id(1)}/bindings`) value = [{ projectId, id: id(33), roleId: id(1), sessionId: id(11), roleRevisionId: id(31), actorId: "lead", note: "主承载", createdAtUtc: stamp }];
       else if (url.pathname.startsWith(`${root}/roles/`)) value = roles.find(item => url.pathname.endsWith(item.id)) ?? [];
@@ -122,20 +133,39 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, `/p/${projectId}/roles?role=${id(1)}`);
   const directory = page.getByRole("navigation", { name: "职责目录" });
   assert.equal(await directory.getByRole("link", { name: /前端实现/ }).getAttribute("aria-current"), "page");
-  assert.match(await detail.innerText(), /试行中.*业务职责/s);
-  assert.match(await detail.getByRole("region", { name: "提出依据与比较" }).innerText(), /反复返工.*三次返工.*备选：同职责增实例/s);
+  assert.match(await detail.locator("header").innerText(), /前端实现.*业务职责.*试行中/s);
+  // The three questions, at the head: who confirmed it, whether it took effect, whether it stays in effect.
+  assert.deepEqual(await detail.locator("[data-tile]").evaluateAll((tiles: HTMLElement[]) => tiles.map(tile => tile.dataset.tile)), ["谁确认的", "有没有生效", "一直生效吗", "回看"]);
+  assert.match(await detail.locator("[data-tile=有没有生效]").innerText(), /1 \/ 2[\s\S]*个按第 3 版在做[\s\S]*1 个还没跟上/);
+  const took = detail.getByRole("region", { name: "现在谁按哪一版在做" });
+  assert.deepEqual(await took.locator("[data-session-line]").evaluateAll((rows: HTMLElement[]) => rows.map(row => row.dataset.sessionLine)), ["undelivered", "current"],
+    "the agent that has not received the text comes first");
+  await took.getByText("前端甲").waitFor();
+  const confirmed = detail.getByRole("region", { name: "这份职责书怎么定下来的" });
+  assert.match(await confirmed.locator("[data-confirm-decision]").innerText(), /接受试行[\s\S]*证据充分，先试两周/);
+  await confirmed.locator("summary", { hasText: "当初为什么要这项职责" }).click();
+  assert.match(await confirmed.innerText(), /反复返工.*三次返工.*同职责增实例/s);
   assert.doesNotMatch(await detail.innerText(), /\brework\b|another-instance/, "service values never reach the screen raw");
-  // Right column: trial facts and review time, runtime and skills.
+  const effect = detail.getByRole("region", { name: "在这项职责下做了什么" });
+  assert.match(await effect.locator("[data-effect=执行]").innerText(), /3\s*次/);
+  // The text as a Role file: read only until 用 YAML 提修订.
+  const text = detail.getByRole("region", { name: "职责书" });
+  await text.getByRole("tab", { name: "YAML" }).click();
+  assert.match(await text.locator("pre").innerText(), /^# 前端实现 · 第 3 版[\s\S]*kind: Role[\s\S]*expectedVersion: 3/);
+  // Right column: the trial and what its review compares.
   const side = page.getByRole("complementary", { name: "右栏" });
   await side.getByRole("region", { name: "试行与回看" }).getByText("每周不超过一次").waitFor();
-  await side.getByRole("region", { name: "运行时与 skill" }).getByText(/Codex · 未绑定/).waitFor();
+  // 可以查的: runtime and skills, presence, history, folded.
+  await detail.locator("summary", { hasText: "运行时与 skill" }).click();
+  const runtime = detail.getByRole("region", { name: "运行时与 skill" });
+  await runtime.getByText(/Codex · 未绑定/).waitFor();
   // A skill says in Chinese what it is for; its SKILL.md description (English here) is folded under 原文与位置.
-  const runtime = side.getByRole("region", { name: "运行时与 skill" });
   await runtime.getByText(/用 evoLoop 业务命令行承接已授权的工作/).waitFor();
   assert.doesNotMatch(await runtime.innerText(), /Use the evoLoop business CLI/);
   await runtime.locator("summary", { hasText: "原文与位置" }).first().click();
   await runtime.getByText(/^Use the evoLoop business CLI/).waitFor();
   // History on request, with the prepared handoff's confirmation form and the binding's agent link.
+  await detail.locator("summary", { hasText: "历次修订" }).click();
   const history = detail.getByRole("region", { name: "修订与交接历史" });
   await history.getByRole("button", { name: "阅读修订与交接历史" }).click();
   await history.getByText("第 3 版 · 试行中").waitFor();
@@ -143,6 +173,7 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   assert.equal(await history.getByRole("link", { name: "受管智能体 · 前端甲" }).getAttribute("href"), `/p/${projectId}/runtime?session=${id(11)}`);
   assert.doesNotMatch(await history.innerText(), /受管智能体 35000000/, "the binding names the agent, not its identifier");
   // Register an external chat (a live Role only).
+  await detail.locator("summary", { hasText: "承载与业务领域" }).click();
   const presence = detail.getByRole("region", { name: "承载与业务领域" });
   await presence.getByText("尚无已登记的承载或业务领域。").waitFor();
   await presence.getByText("登记已有 Codex 聊天").click();
@@ -153,22 +184,20 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   const host = commands.find(item => item.type === "host.register")!;
   assert.deepEqual([host.roleId, host.expectedRoleVersion, (host.host as { ref: string }).ref], [id(1), 3, "codex://threads/01a158d7-f842-7ca3-9899-ce1efc33c030"]);
   if (shots) await page.screenshot({ path: `${shots}/team-role-1440.png`, fullPage: true });
-  // The discussion links are new markup inside the role's old region; this shot shows how they look there.
-  if (shots) await page.getByRole("region", { name: "相关讨论与决定" }).screenshot({ path: `${shots}/team-role-backlinks-1440.png` });
 
-  // A candidate Role offers only the decision; the decision is sent with the Role's version.
+  // A proposal waiting for a decision is the first thing on its page; the decision is sent with the Role's version and a reason.
   await directory.getByRole("link", { name: /测试验收/ }).click();
   const candidate = page.locator(`#role-${id(2)}`);
-  await candidate.getByRole("heading", { name: "测试验收" }).waitFor();
-  const next = candidate.getByRole("region", { name: "下一步" });
-  assert.deepEqual(await next.locator("summary").allTextContents(), ["决定是否试行"]);
-  await next.locator("summary", { hasText: "决定是否试行" }).click();
-  await next.getByLabel("决定", { exact: true }).selectOption("accept-trial");
-  await next.getByLabel("理由与依据").fill("证据充分，接受两周试行");
-  await next.getByRole("button", { name: "决定是否试行" }).click();
+  await candidate.getByRole("heading", { name: "测试验收", level: 1 }).waitFor();
+  const pending = candidate.getByRole("region", { name: "等你定的修订" });
+  await pending.getByRole("heading", { name: /提出的新职责/ }).waitFor();
+  assert.equal(await candidate.locator("summary", { hasText: "决定是否试行" }).count(), 0, "one place decides");
+  await pending.getByRole("radio", { name: "接受" }).click();
+  await pending.getByLabel("你的理由（会写进这一版）").fill("证据充分，接受两周试行");
+  await pending.getByRole("button", { name: "接受这一版" }).click();
   for (let i = 0; i < 50 && !commands.some(item => item.type === "role.decide"); i++) await page.waitForTimeout(50);
   const decide = commands.find(item => item.type === "role.decide")!;
-  assert.deepEqual([decide.roleId, decide.expectedVersion, decide.decision], [id(2), 3, "accept-trial"]);
+  assert.deepEqual([decide.roleId, decide.expectedVersion, decide.decision, decide.reason], [id(2), 3, "accept-trial", "证据充分，接受两周试行"]);
 
   // The overview: base templates, every Role, and the proposal form.
   await page.getByRole("link", { name: "全部职责", exact: true }).click();
@@ -190,7 +219,7 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   assert.equal(await page.getByRole("dialog").count(), 0, "the drawer does not open by itself");
   if (shots) await page.screenshot({ path: `${shots}/team-role-1024.png` });
   await page.getByRole("button", { name: "展开右栏" }).click();
-  await page.getByRole("dialog").getByRole("region", { name: "运行时与 skill" }).waitFor();
+  await page.getByRole("dialog").getByRole("region", { name: "试行与回看" }).waitFor();
   await page.waitForTimeout(400);
   if (shots) await page.screenshot({ path: `${shots}/team-role-1024-drawer.png` });
   await page.keyboard.press("Escape");
@@ -272,9 +301,8 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   assert.equal(await proposalForm.getByRole("button", { name: "提出职责试行" }).isEnabled(), true, "the management class is enough to propose");
   assert.equal(await proposalForm.getByText("当前身份没有这些对象类别的决定权限。").count(), 0);
   await writer.getByRole("navigation", { name: "职责目录" }).getByRole("link", { name: /测试验收/ }).click();
-  const decision = writer.locator(`#role-${id(2)}`).getByRole("region", { name: "下一步" });
-  await decision.locator("summary", { hasText: "决定是否试行" }).click();
+  const decision = writer.locator(`#role-${id(2)}`).getByRole("region", { name: "等你定的修订" });
   await decision.getByText("当前身份没有这些对象类别的决定权限。").waitFor();
-  assert.equal(await decision.getByRole("button", { name: "决定是否试行" }).isDisabled(), true, "deciding still needs decision authority");
+  assert.equal(await decision.getByRole("button", { name: "接受这一版" }).isDisabled(), true, "deciding still needs decision authority");
   assert.deepEqual(errors, []);
 });

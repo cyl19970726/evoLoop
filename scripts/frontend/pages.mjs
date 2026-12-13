@@ -205,7 +205,7 @@ export const scenes = [
 
   // 团队 › 职责, 复盘 and 分工讨论; 运行与接入 and 协作回执 open from the account menu.
   // 独立验收 is the duty whose trial is past its review date: the page shows the trial as a span of time with the overdue part striped.
-  { name: "team-roles", path: p(`roles?role=${roles.verify.id}`), widths: [1440, 390, 1024], ready: both(heading("独立验收", 1), text("提出依据")) },
+  { name: "team-roles", path: p(`roles?role=${roles.verify.id}`), widths: [1440, 390, 1024], ready: both(heading("独立验收", 1), text("这份职责书怎么定下来的")) },
   { name: "team-runtime", path: p("runtime"), widths: [1440, 390, 1024], ready: both(heading("运行与接入"), text("受管智能体")) },
   { name: "team-discussions", path: p("discussions"), widths: [1440, 390, 1024], ready: heading("分工讨论") },
   { name: "team-reviews", path: p("reviews"), ready: both(heading("组织复盘"), text(docs.review.title)) },

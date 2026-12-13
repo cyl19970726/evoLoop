@@ -1,23 +1,22 @@
-// 职责 (docs/frontend/pages/team.md): the inner rail lists the Role directory; the center shows the selected Role
-// (or, with none selected, the base templates, every Role and the proposal form); the right column holds the selected
-// Role's trial facts and its runtime and skills. The selection lives in the address (`/roles?role=`).
+// 职责 (docs/frontend/pages/team.md): with no duty chosen, the inner rail lists the duty directory and the center the base
+// templates, every duty and the proposal form; with one chosen (`/roles?role=`), the center is that duty's page
+// (RoleDutyPage, its own strip of duties at the top) and the right column its trial and review. `?propose=1` opens the
+// proposal form.
 import { useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import { Button, Chip, EmptyState, Icon, IconTile, LoadingState, Notice, cn } from "@evoloop/ui";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
-import { trialElapsed, trialSpan, trialStanding, trialStandingText, useDuties } from "../../shared/duties";
+import { trialStanding, trialStandingText, useDuties } from "../../shared/duties";
 import { currentPath, onNavigate } from "../../shared/navigation";
 import { readReturn } from "../../shared/returnLink";
 import { ContextPanelContent } from "../../shared/ui/ContextPanel";
 import { ContextRailContent } from "../../shared/ui/ContextRail";
 import { FactList, PageSection, PanelSection, mutedText } from "../../shared/ui/PageParts";
 import { ReturnLink } from "../../shared/ui/ReturnLink";
-import { TrialBar } from "../../shared/ui/TrialBar";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
 import { href } from "../../shared/ui/shared";
-import { RoleDetail, RoleTrialFacts } from "./RoleDetail";
-import { RoleRuntime } from "./RoleRuntime";
+import { RoleDutyPage, RoleTrialRail, type DutyAction } from "./RoleDutyPage";
 import { RoleTemplates } from "./RoleTemplates";
 import { buildProposal, proposalFields } from "./roleForms";
 import { roleClassText, roleGroups, roleStateText, roleTarget, targetNotice, targetState } from "./rolePresentation";
@@ -28,10 +27,11 @@ const stamp = (value: Date) => value.toLocaleString("zh-CN", { hour12: false });
 /** The `?role=` of the 职责 address. Other addresses never change it, so a page mounted late or kept hidden stays put. */
 function useRoleSelection(projectId: string) {
   const rolesPath = href(projectId, "roles");
-  const [selection, setSelection] = useState(() => ({ value: roleTarget(currentPath(), rolesPath), tick: 0 }));
+  const propose = () => new URLSearchParams(currentPath().split("?")[1] ?? "").get("propose") === "1";
+  const [selection, setSelection] = useState(() => ({ value: roleTarget(currentPath(), rolesPath), propose: propose(), tick: 0 }));
   useEffect(() => onNavigate(() => {
       if (currentPath().split("?")[0] !== rolesPath) return;
-      setSelection(previous => ({ value: roleTarget(currentPath(), rolesPath), tick: previous.tick + 1 }));
+      setSelection(previous => ({ value: roleTarget(currentPath(), rolesPath), propose: propose(), tick: previous.tick + 1 }));
   }), [rolesPath]);
   return selection;
 }
@@ -39,9 +39,13 @@ function useRoleSelection(projectId: string) {
 export function RolesView({ context, refresh }: { context: MutationContext; refresh: number }) {
   const { projectId } = context;
   const list = useRoleList(projectId);
-  const { value: target, tick } = useRoleSelection(projectId);
+  const { value: target, propose, tick } = useRoleSelection(projectId);
   const returnTo = readReturn(currentPath(), projectId, context.principal.actorId);
-  const [proposing, setProposing] = useState(false);
+  const [proposing, setProposing] = useState(propose);
+  useEffect(() => { if (propose) setProposing(true); }, [propose, tick]);
+  // What the trial column asks the duty page to open (记下回看, 提修订); cleared when another duty is chosen.
+  const [action, setAction] = useState<DutyAction>(null);
+  useEffect(() => setAction(null), [target]);
   const roles = list.items;
   const selected = target ? roles.find(role => role.id === target && role.projectId === projectId) : undefined;
   const state = targetState(target, !!selected, { loading: list.loading || list.checking, error: list.error, more: list.more, pages: list.pages,
@@ -73,11 +77,10 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
       : standing === "other" ? <Chip tone="idle" data-role-trial="other">{roleStateText[role.state]}</Chip>
         : <Chip tone={standing === "active" ? "ink" : "idle"} data-role-trial={standing}>{trialStandingText[standing]}</Chip>;
   };
-  const selectedSpan = selected ? trialSpan(selected, now) : null;
   const showProposal = proposing || !list.loading && !list.error && roles.length === 0;
   return <div data-ui="" className="team-roles mx-auto flex w-full max-w-[980px] flex-col gap-6 px-4 py-5 compact:px-8 compact:py-7" ref={detailRef}>
     {returnTo && <div className="flex flex-wrap items-center gap-2"><ReturnLink projectId={projectId} href={returnTo.href} place={returnTo.place} label={returnTo.label} /></div>}
-    <ContextRailContent>
+    {!selected && <ContextRailContent>
       <nav aria-label="职责目录" className="flex flex-col gap-0.5 pt-1">
         <a href={href(projectId, "roles")} aria-current={!target ? "page" : undefined}
           className={cn("selected-mark rounded-lg px-3 py-1.5 text-small outline-none focus-visible:shadow-[var(--focus-ring)]", !target ? "bg-accent font-semibold text-foreground hover:bg-accent" : "text-text-secondary hover:bg-selected")}>全部职责与基础职责</a>
@@ -94,13 +97,14 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
         </div>)}
         {list.more && <span className="px-3 py-2 text-caption text-muted-foreground">已列出 {roles.length} 项；更多职责在“全部职责”页底继续加载。</span>}
       </nav>
-    </ContextRailContent>
+    </ContextRailContent>}
     {notice && target !== null && <Notice tone={notice.tone} title={notice.title} data-role-target="">{notice.text}
       {target && <details className="mt-1 text-caption text-muted-foreground"><summary className="cursor-pointer">完整标识</summary><code className="break-all font-mono">{target}</code></details>}</Notice>}
     {list.error && <Notice tone="error" title="职责未读完整">{list.error}{roles.length ? "。下面是上次读回的职责，当前待核对。" : "。请重新读取。"}</Notice>}
     {list.moreError && <Notice tone="error" title="下一页职责未读回">{list.moreError}。已显示的职责保留；可再次加载下一页。</Notice>}
     {selected
-      ? <SectionBoundary label="职责详情"><RoleDetail key={selected.id} context={context} role={selected} refresh={refresh} checking={list.checking} roleTitle={roleTitle} /></SectionBoundary>
+      ? <SectionBoundary label="职责详情"><RoleDutyPage key={selected.id} context={context} role={selected} roles={roles} refresh={refresh} checking={list.checking}
+        action={action} onAction={setAction} roleTitle={roleTitle} /></SectionBoundary>
       : <>
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -139,19 +143,13 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
       </>}
     <ContextPanelContent>
       <div className="flex flex-col gap-4">
-        {selected ? <>
-          <PanelSection title="试行与回看">
-            {selectedSpan && <TrialBar span={selectedSpan} elapsed={selectedSpan.overdueDays ? null : trialElapsed(selected, now)} className="pb-1" />}
-            {selectedSpan && selectedSpan.overdueDays > 0 && <p className="m-0 flex items-center gap-1.5 text-small font-semibold text-warning" data-role-overdue=""><Icon name="warning" size={16} />回看日已过 {selectedSpan.overdueDays} 天，还没有回看记录</p>}
-            <RoleTrialFacts projectId={context.projectId} role={selected} roleTitle={roleTitle} />
-          </PanelSection>
-          <SectionBoundary label="运行时与 skill"><RoleRuntime key={selected.id} context={context} roleId={selected.id} /></SectionBoundary>
-        </> : <PanelSection title="职责概况">
+        {selected ? <SectionBoundary label="试行与回看"><RoleTrialRail key={selected.id} projectId={projectId} role={selected} refresh={refresh} onAction={setAction} /></SectionBoundary>
+          : <PanelSection title="职责概况">
           {list.observedAt ? <FactList rows={[
             ...groups.map(group => [group.label, `${group.items.length} 项`] as [string, string]),
             ["读取范围", `${list.more ? `已读 ${roles.length} 项，还有更多未读` : `已读完 ${roles.length} 项`}${list.loadingMore ? "；正在读取下一页" : ""}`],
           ]} /> : <p className={mutedText}>{list.loading ? "正在读取职责…" : "职责尚未读回，无法判断数量。"}</p>}
-          <p className={mutedText}>选中一项职责后，这里显示它的试行指标、回看时间、运行时与 skill。</p>
+          <p className={mutedText}>选中一项职责后，这里显示它的试行、回看日和回看那天要对照的约定。</p>
         </PanelSection>}
       </div>
     </ContextPanelContent>
