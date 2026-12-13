@@ -431,3 +431,33 @@ test("a kept claim cannot displace a fresh reply, and a fresh claim beats a kept
   assert.ok(kept.claimed.has(reply.taskId));
   assert.ok(kept.checkQueue.has(id(102)));
 });
+
+// The board's grouping that arrangement-personal-ci-browser.test.ts used to check on the 统筹安排 page. That page now opens 团队 (PR #668), which does
+// not show personal handoffs yet, so the same cases are checked on the model the page was built from.
+test("personal replies, a new Session line and genuinely unassigned work stay apart on the board", () => {
+  const reply = (n: number, state: "submitted" | "returned") => task(n, { phase: "unassigned",
+    plan: { plannedStartAt: null, dueAt: new Date(now + 86400000).toISOString(), priority: 2 },
+    responsible: { kind: "user", id: "reader", label: "派单人" },
+    personalHandoff: { state, version: state === "submitted" ? 3 : 2, recipientActorId: "fixture-member", taskRevisionId: id(100 + n), reviewBy: "reader" },
+  } as Partial<LeaderWorkTask>);
+  const submitted = reply(31, "submitted");
+  const returned = reply(32, "returned");
+  // Dispatched again into a Session line: the old reply is history, the line is where it is now.
+  const next = task(33, { phase: "unassigned", sessionLine: { sessionId: id(2), state: "queued" },
+    personalHandoff: { state: "returned", version: 2, recipientActorId: "fixture-member", taskRevisionId: id(133) } } as Partial<LeaderWorkTask>);
+  // Accepted by a member, then the task was revised: the handoff is stale and a risk.
+  const stale = task(34, { phase: "blocked", version: 2, currentRevisionId: id(234),
+    personalHandoff: { state: "accepted", version: 2, recipientActorId: "fixture-member", taskRevisionId: id(134) } } as Partial<LeaderWorkTask>);
+  const nobody = task(35, { phase: "unassigned" });
+  const board = buildArrangement([agent(1, true), agent(2, false)], [submitted, returned, next, stale, nobody], [], now, complete);
+  assert.equal(board.personal.get(submitted.taskId)?.state, "submitted");
+  assert.equal(board.personal.get(submitted.taskId)?.actorId, "reader", "a reply waits for the dispatcher, not the member");
+  assert.equal(board.personal.get(returned.taskId)?.state, "returned");
+  assert.equal(board.personal.get(stale.taskId)?.state, "stale");
+  assert.equal(board.personal.has(next.taskId), false, "redispatch supersedes a historical reply");
+  assert.deepEqual(board.unassigned.map(item => item.taskId), [nobody.taskId], "only the task nobody holds is unassigned");
+  assert.equal(board.risks.filter(risk => risk.taskIds.includes(stale.taskId)).length, 1, "the stale handoff is a risk");
+  for (const item of [submitted, returned, next]) assert.equal(board.risks.filter(risk => risk.taskIds.includes(item.taskId)).length, 0, item.title);
+  assert.match(personalPhaseText(board.personal.get(submitted.taskId)!, "你"), /提交[\s\S]*核对/);
+  assert.match(personalPhaseText(board.personal.get(returned.taskId)!, "你"), /退回[\s\S]*核对/);
+});

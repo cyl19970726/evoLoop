@@ -55,11 +55,11 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
 
   // 1. Wide, both palettes: the entry of the page on screen, the count on 今天, the flush panel, the project and the account row.
   for (const theme of ["dark", "light"] as const) {
-    const { page, context, errors } = await open(1440, 900, `${root}/arrangement`, { theme });
+    const { page, context, errors } = await open(1440, 900, `${root}/team`, { theme });
     const label = `1440 ${theme}`;
     const side = page.locator("[data-shell=sidebar]");
     const selected = side.locator("a[data-entry][aria-current=page]");
-    assert.equal(await selected.getAttribute("data-entry"), "arrangement", `${label}: 统筹安排 is the entry of this page`);
+    assert.equal(await selected.getAttribute("data-entry"), "team", `${label}: 团队 is the entry of this page`);
     const tile = await selected.evaluate((element: Element) => { const style = getComputedStyle(element); return { bg: style.backgroundColor, color: style.color, weight: style.fontWeight, shadow: style.boxShadow, height: element.getBoundingClientRect().height }; });
     assert.equal(tile.bg, await tokenColor(page, "--selected-on-shell"), `${label}: the entry the reader is on is filled one step darker than the shell`);
     assert.equal(tile.color, await tokenColor(page, "--text"), `${label}: its words are the text colour`);
@@ -78,24 +78,28 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
     const sheet = await main.evaluate((element: Element) => { const style = getComputedStyle(element), box = element.getBoundingClientRect(); return { radius: style.borderTopLeftRadius, top: style.borderTopWidth, left: style.borderLeftWidth, x: box.left, y: box.top }; });
     assert.deepEqual(sheet, { radius: "0px", top: "0px", left: "0px", x: 248, y: 0 }, `${label}: the centre is flush against the 248px sidebar: no offset, no rounded sheet`);
     assert.equal(await page.locator("aside[aria-label=项目导航]").evaluate((element: Element) => getComputedStyle(element).borderRightWidth), "1px", `${label}: the sidebar's own right line divides them`);
-    const column = page.getByRole("complementary", { name: "右栏" });
-    assert.deepEqual(await column.evaluate((element: Element) => [getComputedStyle(element).borderTopWidth, getComputedStyle(element).borderLeftWidth, Math.round(element.getBoundingClientRect().top)]), ["0px", "1px", 0], `${label}: the right column starts at the top with its left line`);
-    assert.equal(await column.locator("[data-panel-head=quiet]").count(), 1, `${label}: with only its own facts the column's head is the quiet row`);
-    assert.equal(await column.getByRole("tab").count(), 0, `${label}: no tab pill for 信息 alone`);
-    // The window still scrolls the centre.
-    await page.evaluate(() => window.scrollTo(0, 400)); await page.waitForTimeout(100);
-    assert.ok(await page.evaluate(() => window.scrollY) > 0, `${label}: the window scrolls the centre`);
-    assert.equal(await column.evaluate((element: Element) => Math.round(element.getBoundingClientRect().top)), 0, `${label}: the right column stays in place while the centre scrolls`);
-    await page.evaluate(() => window.scrollTo(0, 0));
+    // The team page is one wide page with no right column; a page that has one with only its own facts (a task's page) shows the column's frame in this palette.
+    assert.equal(await page.getByRole("complementary", { name: "右栏" }).count(), 0, `${label}: the team page has no right column`);
+    {
+      const work = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href) as Record<string, any>;
+      const task = await open(1440, 900, `${root}/tasks/${work.tasks.t1.id}`, { theme });
+      const page = task.page;
+      const column = page.getByRole("complementary", { name: "右栏" });
+      assert.deepEqual(await column.evaluate((element: Element) => [getComputedStyle(element).borderTopWidth, getComputedStyle(element).borderLeftWidth, Math.round(element.getBoundingClientRect().top)]), ["0px", "1px", 0], `${label}: the right column starts at the top with its left line`);
+      assert.equal(await column.locator("[data-panel-head=quiet]").count(), 1, `${label}: with only its own facts the column's head is the quiet row`);
+      assert.equal(await column.getByRole("tab").count(), 0, `${label}: no tab pill for 信息 alone`);
+      // The window still scrolls the centre.
+      await page.evaluate(() => window.scrollTo(0, 400)); await page.waitForTimeout(100);
+      assert.ok(await page.evaluate(() => window.scrollY) > 0, `${label}: the window scrolls the centre`);
+      assert.equal(await column.evaluate((element: Element) => Math.round(element.getBoundingClientRect().top)), 0, `${label}: the right column stays in place while the centre scrolls`);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await task.context.close();
+    }
 
-    // A segmented track (统筹安排's 安排 / 动态): white on white in the light palette, so there it carries the 1px control line; the dark one has none.
-    const track = await page.locator("[data-chosen]").first().evaluate((element: Element) => getComputedStyle(element.parentElement!).boxShadow);
-    if (theme === "light") assert.ok(track.includes(`${await tokenColor(page, "--border-strong")} 0px 0px 0px 1px inset`), `${label}: the track has its line (${track})`);
-    else assert.ok(track === "none" || track.split(/,(?![^(]*\))/).every(part => part.trim().startsWith("rgba(0, 0, 0, 0)")), `${label}: the dark track has no line, as drawn (${track})`);
     // The state dots on the rail's avatars are their own colours: in the light palette a darker step, never the avatar's own colour.
     const dots = await page.locator("aside[aria-label=项目导航] [data-mark=dot]").evaluateAll((marks: Element[]) => marks.map(mark => ({
       state: mark.getAttribute("data-presence")!, dot: getComputedStyle(mark).backgroundColor, avatar: getComputedStyle(mark.parentElement!).backgroundColor })));
-    assert.ok(dots.length >= 3, `${label}: the directory shows its agents' dots`);
+    assert.ok(dots.length >= 3, `${label}: the team rail shows its people's dots`);
     for (const { state, dot, avatar } of dots) {
       assert.equal(dot, await tokenColor(page, `--presence-${state}`), `${label}: a ${state} dot is the ${state} dot colour`);
       if (theme === "light") assert.notEqual(dot, avatar, `${label}: a ${state} dot is not its avatar's colour`);
@@ -123,22 +127,29 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
   // 1b. The frame's measures against the drawings (audit 〇-1, 〇-2, 〇-5, 〇-7, 〇-9, 〇-11; 六-1, 六-6), as the audit's probe reads them.
   {
     const box = (locator: any) => locator.evaluate((element: Element) => { const r = element.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; });
-    const team = await open(1440, 900, `${root}/arrangement`);
-    // The sidebar from the top: the project's row, 跳到, then the entries in three groups (今天 and 目标与里程碑, 工作, 团队), 38px apart,
-    // 工作 and 团队 under their headings. The fixture has a knowledge backend, so 知识空间 is listed: nine entries.
+    const team = await open(1440, 900, `${root}/team`);
+    // The sidebar from the top: the project's row, 跳到, then the entries in two groups without headings (今天 and 目标与里程碑; 任务, 文档, 知识空间, 团队, 日程), 38px apart.
+    // The fixture has a knowledge backend, so 知识空间 is listed: seven entries.
     const entries = team.page.locator("[data-shell=sidebar] a[data-entry]");
     assert.deepEqual(await entries.evaluateAll((links: Element[]) => links.map(link => `${link.getAttribute("data-entry")} ${Math.round(link.getBoundingClientRect().y)}`)),
-      ["overview 112", "journey 150", "work 226", "documents 264", "knowledge 302", "schedules 340", "arrangement 416", "roles 454", "reviews 492"], "the entries and where they sit");
+      ["overview 112", "journey 150", "work 215", "documents 253", "knowledge 291", "team 329", "schedules 367"], "the entries and where they sit");
     assert.deepEqual(await team.page.locator("[data-shell=sidebar] nav[data-nav-group]").evaluateAll((groups: Element[]) => groups.map(group => `${group.getAttribute("aria-label")}:${group.querySelector("p")?.textContent ?? ""}`)),
-      ["今天分区:", "工作分区:工作", "团队分区:团队"], "three groups; the first has no heading");
+      ["今天分区:", "工作分区:"], "two groups, neither with a heading");
     assert.deepEqual((await box(team.page.locator("[data-project-switch]"))).filter((_: number, index: number) => index !== 2), [14, 18, 28], "the project's row at 14,18, 28px tall");
     assert.deepEqual(await box(team.page.locator("aside[aria-label=项目导航] [data-jump-button]")), [8, 62, 231, 36], "跳到 under it on every page, 36px tall");
-    assert.deepEqual(await box(team.page.locator("aside[aria-label=项目导航] a[data-entry][aria-current=page]")), [8, 416, 231, 36], "统筹安排's row, 36px tall");
-    const column = team.page.getByRole("complementary", { name: "右栏" });
-    const [columnX, , columnWidth] = await box(column);
-    assert.deepEqual(await box(column.getByRole("button", { name: "收起右栏" })), [columnX + columnWidth - 16 - 36, 14, 36, 36], "its collapse button is 36px, 14px down and 16px in from the edge");
-    assert.equal(await column.locator("[data-panel-body]").evaluate((element: Element) => getComputedStyle(element).paddingTop), "12px", "under the 信息 head the facts start 12px down");
+    assert.deepEqual(await box(team.page.locator("aside[aria-label=项目导航] a[data-entry][aria-current=page]")), [8, 329, 231, 36], "团队's row, 36px tall");
+    assert.equal(await team.page.getByRole("complementary", { name: "右栏" }).count(), 0, "the team page is one wide page: no right column");
     await team.context.close();
+    // A page with the 信息 column (a task's page): its collapse button and where the facts start.
+    {
+      const work = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href) as Record<string, any>;
+      const task = await open(1440, 900, `${root}/tasks/${work.tasks.t1.id}`);
+      const column = task.page.getByRole("complementary", { name: "右栏" });
+      const [columnX, , columnWidth] = await box(column);
+      assert.deepEqual(await box(column.getByRole("button", { name: "收起右栏" })), [columnX + columnWidth - 16 - 36, 14, 36, 36], "its collapse button is 36px, 14px down and 16px in from the edge");
+      assert.equal(await column.locator("[data-panel-body]").evaluate((element: Element) => getComputedStyle(element).paddingTop), "12px", "under the 信息 head the facts start 12px down");
+      await task.context.close();
+    }
     // A page that heads the column with its own row (an agent's 动态 / 资料库) starts it 14px down, where the head row would be (AgentE: y 23).
     const agentPage = await open(1440, 900, `${root}/sessions?session=${encodeURIComponent((await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href)).agentKey("dev"))}`);
     const agentColumn = agentPage.page.getByRole("complementary", { name: "右栏" });
@@ -228,8 +239,8 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
     assert.deepEqual(await count.evaluate((element: Element) => { const s = getComputedStyle(element); return [s.fontSize, s.fontWeight, s.fontFamily.split(",")[0]!.replace(/"/g, "")]; }),
       ["14px", "500", "Barlow Semi Condensed"], "任务's count: 14px, 500, narrow numerals");
     assert.equal(await page.locator("#workspace-main").evaluate((element: Element) => Math.round(element.getBoundingClientRect().x)), 248, "the panel starts after the sidebar");
-    await side.getByRole("link", { name: /^统筹安排/ }).click(); await page.waitForURL(/\/arrangement/);
-    assert.equal(await width(page), 248, "统筹安排: 248");
+    await side.getByRole("link", { name: /^团队/ }).click(); await page.waitForURL(/\/team/);
+    assert.equal(await width(page), 248, "团队: 248");
     const names = await side.locator("a[data-entry]").evaluateAll((links: Element[]) => links.map(link => link.getAttribute("data-entry")));
     await side.getByRole("button", { name: "收起项目导航" }).click();
     assert.equal(await page.locator("[data-shell=frame]").getAttribute("data-rail"), "hidden");
@@ -240,7 +251,7 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
     assert.deepEqual(icons.map(icon => icon.entry), names, "the same entries");
     assert.ok(icons.every(icon => icon.box === "40×40"), `each a 40px icon (${icons.map(icon => icon.box)})`);
     assert.match(icons.find(icon => icon.entry === "overview")!.said, /^今天，\d+ 件等你处理$/, "今天 says its name and how many things wait");
-    assert.equal(icons.find(icon => icon.entry === "arrangement")!.current, "page", "the page on screen stays marked");
+    assert.equal(icons.find(icon => icon.entry === "team")!.current, "page", "the page on screen stays marked");
     await side.getByRole("button", { name: "展开项目导航" }).click();
     assert.equal(await page.locator("[data-shell=frame]").getAttribute("data-rail"), "shown");
     await context.close();
@@ -303,31 +314,35 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
     }
   }
 
-  // 1b3. A dragged width belongs to its page: dragging 统筹安排's column does not move an agent page's, and 统筹安排 keeps what was dragged.
+  // 1b3. A dragged width belongs to its page: dragging a task page's column does not move an agent page's, and the task page keeps what was dragged.
+  // (The team page is one wide page with no column, so 团队 takes no part here.)
   {
     const common = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
+    const work = await import(pathToFileURL(`${frontend}/fixture/work.mjs`).href) as Record<string, any>;
     const agentPath = `${root}/sessions?session=${encodeURIComponent(common.agentKey("dev"))}`;
+    const taskPath = `${root}/tasks/${work.tasks.t1.id}`;
     const { page, context } = await open(1440, 900, agentPath);
     const column = () => page.getByRole("complementary", { name: "右栏" });
     const columnWidth = () => column().evaluate((element: Element) => Math.round(element.getBoundingClientRect().width));
     await column().waitFor();
     const agentDefault = await columnWidth();
     assert.equal(agentDefault, 340, "an agent's page declares 340 (AgentE)");
-    await page.getByRole("navigation", { name: "团队分区" }).getByRole("link", { name: "统筹安排", exact: true }).click();
-    await page.waitForURL(/\/arrangement$/); await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor(); await column().waitFor();
+    await page.getByRole("navigation", { name: "工作分区" }).getByRole("link", { name: /^任务/ }).click();
+    await page.waitForURL(/\/work/);
+    await page.goto(`${fixture.base}${taskPath}`); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click(); await column().waitFor();
     const before = await columnWidth();
-    assert.equal(before, 300, "统筹安排 declares 300 (TeamE)");
+    assert.notEqual(before, agentDefault, "a task's page declares its own width");
     const handle = await page.getByRole("separator", { name: "调整右栏宽度" }).boundingBox();
     await page.mouse.move(handle.x + 4, handle.y + 200); await page.mouse.down();
     await page.mouse.move(handle.x - 76, handle.y + 200, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(200);
     const dragged = await columnWidth();
-    assert.ok(dragged >= before + 70, `the drag widened 统筹安排's column (${before} → ${dragged})`);
+    assert.ok(dragged >= before + 70, `the drag widened the task page's column (${before} → ${dragged})`);
     await page.goto(`${fixture.base}${agentPath}`); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     await column().waitFor(); await page.waitForTimeout(300);
     assert.equal(await columnWidth(), agentDefault, "the agent's page keeps its own width");
-    await page.getByRole("navigation", { name: "团队分区" }).getByRole("link", { name: "统筹安排", exact: true }).click();
-    await page.waitForURL(/\/arrangement$/); await column().waitFor(); await page.waitForTimeout(300);
-    assert.equal(await columnWidth(), dragged, "统筹安排 comes back at the dragged width");
+    await page.goto(`${fixture.base}${taskPath}`); await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await column().waitFor(); await page.waitForTimeout(300);
+    assert.equal(await columnWidth(), dragged, "the task page comes back at the dragged width");
     await context.close();
   }
 
@@ -399,7 +414,7 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
     await wideTask.context.close();
     // On a touch screen every icon button's drawn square is its own: no point of it reaches a neighbour (an invisible 44px extension once did).
     const agentPath = `${root}/sessions?session=${encodeURIComponent(common.agentKey("dev"))}`;
-    for (const [width, height, mobile] of [[1440, 900, true], [390, 844, true]] as const) for (const path of [`${root}/overview`, `${root}/arrangement`, agentPath, taskPath]) {
+    for (const [width, height, mobile] of [[1440, 900, true], [390, 844, true]] as const) for (const path of [`${root}/overview`, `${root}/team`, agentPath, taskPath]) {
       const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", hasTouch: true, isMobile: mobile });
       const page = await context.newPage();
       await page.goto(`${fixture.base}${path}`);
@@ -433,7 +448,7 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
 
   // 线上版本 for a build from another year: the menu writes its day with the zone and is not cut; the hint has the whole line with 构建, the year and the minute.
   {
-    const { page, context, errors } = await open(1440, 900, `${root}/arrangement`, { runtime: "ok", builtAt: "2025-12-31T15:50:00.000Z" });
+    const { page, context, errors } = await open(1440, 900, `${root}/team`, { runtime: "ok", builtAt: "2025-12-31T15:50:00.000Z" });
     await page.getByRole("button", { name: "设置与账号" }).click();
     const line = page.getByRole("menu").locator("[data-menu-version-line]");
     await line.locator("[data-menu-version-built]").waitFor();
@@ -447,7 +462,7 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
 
   // 2. The settings menu: 300px, the head, a coloured tile on every entry, the trailing readings, and 外观 as one segmented control.
   {
-    const { page, context, errors } = await open(1440, 900, `${root}/arrangement`, { runtime: "ok" });
+    const { page, context, errors } = await open(1440, 900, `${root}/team`, { runtime: "ok" });
     await page.getByRole("button", { name: "设置与账号" }).click();
     const menu = page.getByRole("menu");
     await menu.getByRole("menuitem", { name: /^项目设置/ }).waitFor();
@@ -513,7 +528,7 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
   //    notice or faults (reachable is not healthy); never 运行正常 by default.
   for (const [runtime, state, words] of [["down", "down", /未接通/], ["failed", "failed", /状态读取失败/], ["slow", "reading", /正在读取/],
     ["notice", "notice", /已接通，有提示/], ["faults", "faults", /1 条故障/]] as const) {
-    const { page, context } = await open(1440, 900, `${root}/arrangement`, { runtime });
+    const { page, context } = await open(1440, 900, `${root}/team`, { runtime });
     await page.getByRole("button", { name: "设置与账号" }).click();
     const reading = page.getByRole("menu").locator(`[data-runtime-reading=${state}]`);
     await reading.waitFor({ timeout: 10000 });
