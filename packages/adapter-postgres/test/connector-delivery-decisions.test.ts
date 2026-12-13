@@ -120,12 +120,16 @@ test('observed claims and original replies survive restart and elect a single wr
   const version=route.rows[0].version;
   const stores=[new PgConnectorDeliveryDecisions(pool),new PgConnectorDeliveryDecisions(pool)] as const;
   const [store]=stores;
-  const pin={applicationId:'synthetic',connectionId:'test',conversationId:'a'.repeat(32),threadId:'thread',policyHash:'a'.repeat(64)};
+  const pin={applicationId:'synthetic',connectionId:'test',conversationId:'a'.repeat(32),threadId:'thread',policyHash:'a'.repeat(64),
+    routePolicy:{targetSessionId:sessionId,senderActorId:'gateway',targetActorId:'receiver',sendTargets:['a'.repeat(32)],
+      senderIds:['participant-a'],internalTargets:[],sendText:true,subscribe:true}};
   const args=[projectId,bindingId,13] as const;
   const one=async(fn:(s:PgConnectorDeliveryDecisions)=>Promise<boolean>)=>
     assert.deepEqual((await Promise.all(stores.map(fn))).sort(),[false,true]);
   assert.equal(await store.markClaimAttempted(projectId,bindingId,7,version,pin),false,'prior legacy delivery');
   assert.equal(await store.markClaimAttempted(...args,version,{...pin,policyHash:'b'.repeat(64)}),false);
+  assert.equal(await store.markClaimAttempted(...args,version,{...pin,
+    routePolicy:{...pin.routePolicy,senderIds:['different']}}),false);
   await one(s=>s.markClaimAttempted(...args,version,pin));
   assert.deepEqual(await store.pendingObservedClaims(projectId,bindingId),[13]);
   await one(s=>s.markClaimObserved(...args,version,{owner:'owner',epoch:1,cursorStart:31,cursorEnd:31,tokenHash:'b'.repeat(64)}));
@@ -140,6 +144,17 @@ test('observed claims and original replies survive restart and elect a single wr
     content:'original',requestId:`reply-${pin.conversationId}-13`,observed};
   for(const patch of [{applicationId:'other'},{turnId:'different'},{claimTokenHash:'e'.repeat(64)}])
     assert.equal(await store.prepareObserved({...input,observed:{...observed,...patch}}),false);
+  const changeState=async(state:string)=>pool.query(`UPDATE connector_route SET state=$3,version=version+1
+    WHERE project_id=$1 AND binding_id=$2`,[projectId,bindingId,state]);
+  await changeState('paused');
+  assert.equal(await store.prepareObserved(input),false);
+  await changeState('active');
+  const changePolicy=async(hash:string,sendText:boolean)=>pool.query(`UPDATE connector_route
+    SET policy_hash=$3,capabilities=jsonb_set(capabilities,'{sendText}',to_jsonb($4::boolean)),version=version+1
+    WHERE project_id=$1 AND binding_id=$2`,[projectId,bindingId,hash,sendText]);
+  await changePolicy('b'.repeat(64),true);
+  assert.equal(await store.prepareObserved(input),false,'different policy after resume');
+  await changePolicy(pin.policyHash,true);
   await one(s=>s.prepareObserved(input));
   assert.equal(await store.prepareObserved(input),false);
   await assert.rejects(pool.query(`UPDATE connector_delivery_decision SET content='changed'
@@ -147,6 +162,13 @@ test('observed claims and original replies survive restart and elect a single wr
   await assert.rejects(pool.query(`UPDATE connector_claim_attempt SET observed_pin=NULL,claim_token_hash=NULL
     WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3`,args.slice()),/claim identity/);
   const original=(await store.get(...args))!;
+  assert.equal(original.routeVersion,version);
+  await changeState('paused');
+  assert.equal(await store.advanceObserved(original,'attempted'),false);
+  await changeState('active');
+  await changePolicy(pin.policyHash,false);
+  assert.equal(await store.advanceObserved(original,'attempted'),false,'send authority revoked');
+  await changePolicy(pin.policyHash,true);
   assert.equal(await store.markAttempted(original),false);
   assert.equal(await store.markFinish(...args,version,'completed'),false);
   assert.equal(await store.advanceObserved({...original,content:'different'},'attempted'),false);

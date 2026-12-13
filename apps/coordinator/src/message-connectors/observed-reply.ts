@@ -1,11 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { ConnectorRouteRecord } from "@evoloop/contracts/message-connectors";
 import type { ConnectorIngressPumpDeps, DeliveryDecision, DeliveryMessage } from "./pump.js";
 import type { ObservedPolicy } from "./observed-config.js";
 
 type Row=Record<string,unknown>;
 type Route=ConnectorRouteRecord;
-export type Pin={applicationId:string;connectionId:string;conversationId:string;threadId:string;policyHash:string};
+export type Pin={applicationId:string;connectionId:string;conversationId:string;threadId:string;policyHash:string;
+  routePolicy:Pick<Route,"targetSessionId"|"senderActorId"|"targetActorId"|"sendTargets"|"senderIds"|"internalTargets">
+    & {sendText:boolean;subscribe:boolean}};
 export type Claim={routeVersion:number;observed:boolean;owner?:string|null;epoch?:number|null;
   cursorStart?:number|null;cursorEnd?:number|null;pin?:Pin;tokenHash?:string};
 export type Origin={applicationId:string;creationId:string;turnId:string;threadId:string;policyHash:string;
@@ -27,7 +30,10 @@ function token(value:unknown):string{
 }
 export function replyPin(route:Route,policy:ObservedPolicy):Pin{
   return {applicationId:policy.applicationId,connectionId:route.source.connectionId,conversationId:route.source.conversationId,
-    threadId:route.targetThreadId,policyHash:route.policyHash};
+    threadId:route.targetThreadId,policyHash:route.policyHash,
+    routePolicy:{targetSessionId:route.targetSessionId,senderActorId:route.senderActorId,targetActorId:route.targetActorId,
+      sendTargets:[...route.sendTargets],senderIds:[...route.senderIds],internalTargets:[...route.internalTargets],
+      sendText:route.capabilities.sendText,subscribe:route.capabilities.subscribe}};
 }
 export function verifyBinding(binding:Row,route:Route,policy:ObservedPolicy){
   requireMatch(binding.observed_reply===true&&binding.application_id===policy.applicationId&&
@@ -40,7 +46,7 @@ export function verifyClaim(claim:Claim|null|undefined,route:Route,delivery:Cand
   requireMatch(claim?.observed&&claim.pin&&claim.routeVersion===delivery.routeVersion&&claim.owner===route.owner&&
     claim.epoch===route.epoch&&claim.cursorStart===delivery.start&&claim.cursorEnd===delivery.end&&
     claim.tokenHash&&/^[0-9a-f]{64}$/.test(claim.tokenHash)&&
-    (Object.keys(pin) as Array<keyof Pin>).every(k=>claim.pin![k]===pin[k]));
+    (Object.keys(pin) as Array<keyof Pin>).every(k=>isDeepStrictEqual(claim.pin![k],pin[k])));
   return claim.tokenHash;
 }
 

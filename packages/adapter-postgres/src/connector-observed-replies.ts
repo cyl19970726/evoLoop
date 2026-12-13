@@ -1,12 +1,20 @@
 import type { Pool } from "pg";
 import type { DeliveryDecision } from "./connector-delivery-decisions.js";
 
-export type ReplyPin={applicationId:string;connectionId:string;conversationId:string;threadId:string;policyHash:string};
+export type ReplyPin={applicationId:string;connectionId:string;conversationId:string;threadId:string;policyHash:string;
+  routePolicy:{targetSessionId:string;senderActorId:string;targetActorId:string;sendTargets:string[];
+    senderIds:string[];internalTargets:string[];sendText:boolean;subscribe:boolean}};
 export type ReplyOrigin={applicationId:string;creationId:string;turnId:string;threadId:string;policyHash:string;
   claimTokenHash:string;transportTokenHash:string;sourcesHash:string};
 export type ReplyAction="attempted"|"observed"|"complete_attempted"|"finish"|"completed";
 type Intent=Omit<DeliveryDecision,"state">;
 const json=(value:ReplyPin|ReplyOrigin)=>JSON.stringify({...value,protocol:"observed-v1"});
+
+// Version may advance on pause/resume. Never reconstruct former authority from
+// the current route: compare it with the immutable snapshot taken before the claim.
+const routePolicy=`jsonb_build_object('targetSessionId',r.target_session_id,'senderActorId',r.sender_actor_id,
+  'targetActorId',r.target_actor_id,'sendTargets',r.send_targets,'senderIds',r.sender_ids,
+  'internalTargets',r.internal_targets,'sendText',r.capabilities->'sendText','subscribe',r.capabilities->'subscribe')`;
 
 /** Do not acquire the same original source via a replacement or disabled binding. */
 const noPriorSource=`NOT EXISTS (
@@ -26,6 +34,7 @@ export async function claimObservedRoute(db:Pool,project:string,binding:string,d
       AND r.mode='standard' AND r.provider='wechat' AND r.conversation_kind='group'
       AND r.connection_id=$5::jsonb->>'connectionId' AND r.conversation_id=$5::jsonb->>'conversationId'
       AND r.target_thread_id=$5::jsonb->>'threadId' AND r.policy_hash=$5::jsonb->>'policyHash'
+      AND $5::jsonb->'routePolicy'=${routePolicy}
       AND ${noPriorSource}
     ON CONFLICT DO NOTHING`,[project,binding,delivery,version,json(pin)]);
   return result.rowCount===1;
@@ -50,7 +59,8 @@ const evidence=`FROM connector_route r
   WHERE r.project_id=$1 AND r.binding_id=$2 AND c.delivery_id=$3 AND c.route_version=$4 AND t.route_version=$4
     AND r.version >= $4 AND r.mode='standard' AND r.provider='wechat' AND r.conversation_kind='group'
     AND r.owner=$5 AND r.epoch=$6 AND r.session_ref=$7 AND r.conversation_id=$8
-    AND r.capabilities->>'sendText'='true' AND r.conversation_id=ANY(r.send_targets)
+    AND r.capabilities->>'sendText'='true' AND r.capabilities->>'subscribe'='true' AND r.conversation_id=ANY(r.send_targets)
+    AND c.observed_pin->'routePolicy'=${routePolicy}
     AND c.owner=$5 AND c.epoch=$6 AND c.cursor_start=$9 AND c.cursor_end=$10 AND c.observed_at IS NOT NULL
     AND c.observed_pin->>'applicationId'=$13::jsonb->>'applicationId'
     AND c.observed_pin->>'connectionId'=r.connection_id AND c.observed_pin->>'conversationId'=r.conversation_id
@@ -67,7 +77,7 @@ export async function prepareObserved(db:Pool,d:Intent):Promise<boolean>{
     (project_id,binding_id,delivery_id,route_version,route_owner,route_epoch,route_session_ref,
       conversation_id,cursor_start,cursor_end,decision,request_id,content,observed_reply)
     SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'reply',$11,$12,$13::jsonb ${evidence}
-      AND r.state='active' AND r.version=$4 AND t.finish_status IS NULL
+      AND r.state='active' AND t.finish_status IS NULL
     ON CONFLICT DO NOTHING`,args(d));
   return result.rowCount===1;
 }
@@ -84,7 +94,7 @@ export async function advanceObserved(db:Pool,d:DeliveryDecision,action:ReplyAct
       AND d.cursor_start=$9 AND d.cursor_end=$10 AND d.decision='reply' AND d.request_id=$11
       AND d.content=$12 AND d.observed_reply=$13::jsonb AND d.state=$14
       AND EXISTS (SELECT 1 ${evidence}
-        ${action==="attempted"?"AND r.state='active' AND r.version=$4":""}
+        ${action==="attempted"?"AND r.state='active'":""}
         AND t.finish_status ${action==="completed"?"='completed'":"IS NULL"})`;
   const finish=action==="finish";
   const target=finish?"connector_transport_attempt":"connector_delivery_decision";

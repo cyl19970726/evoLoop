@@ -53,7 +53,7 @@ function fixture(fault=""){
   let status="pending",turn:string|null=null;
   let link:ConnectorTrustedAdmission|undefined,claim:Row|undefined,attempt:Row|undefined;
   let decision:DeliveryDecision|null=null;
-  let enabled=true,authorized=true;
+  let enabled=true,authorized=true,current=route,lease=true;
   const call=async(method:string,p:Row)=>{
     history.push(method);
     const row={owner:route.owner,epoch:route.epoch,session_ref:route.sessionRef,delivery_id:8,cursor_start:2,cursor_end:2,
@@ -61,6 +61,8 @@ function fixture(fault=""){
       turn_state:turn,request_id:status==="replied"?applicationId+"."+decision?.requestId:null};
     const ok=(result:Row)=>({state:"ok",result});
     const unknown={state:"unknown",reason:"timeout"};
+    if(method==="binding" && history.filter(x=>x==="binding").length===(fault==="early-read"?1:2)
+        && (fault==="early-read"||fault==="late-read"))return unknown;
     if(method==="binding")return ok({conversation_id:cid,owner:"owner",epoch:3,control:"active",owner_session_ref:"session",
       thread_id:"thread",observed_reply:authorized,reply_policy:"authorized",application_id:applicationId});
     if(method==="inbox_status")return ok({conversation_id:cid,owner:"owner",epoch:3,deliveries:[row]});
@@ -80,6 +82,7 @@ function fixture(fault=""){
       return ok(r);
     }
     writes.push(method);
+    if(method==="inbox_claim"&&fault==="lost-claim")return unknown;
     if(method==="inbox_claim"){status="claimed";return ok({...row,status,conversation_id:cid,token});}
     if(method==="reserve_turn"){turn="reserved";return ok({delivery_id:8});}
     if(method==="record_turn"){turn="recorded";return ok({delivery_id:8,turn_id:"turn"});}
@@ -108,6 +111,8 @@ function fixture(fault=""){
     unresolved:async()=>decision&&decision.state!=="completed"?[decision]:[],
     get:async()=>decision,claim:async()=>claim,
     markClaimAttempted:async(_p:string,_b:string,_d:number,routeVersion:number,pin:Row)=>{
+      history.push("markClaimAttempted");
+      if(fault==="lease-after-mark")lease=false;
       claim={routeVersion,pin,observed:false};return true;},
     markClaimObserved:async(_p:string,_b:string,_d:number,_v:number,value:Row)=>{claim={...claim,...value,observed:true};return true;},
     transport:async()=>attempt,
@@ -125,14 +130,18 @@ function fixture(fault=""){
       return true;
     }
   };
-  const deps={gateway:{call},projects:async()=>[route.projectId],routes:{list:async()=>({items:[route],nextCursor:null}),get:async()=>route},
+  const deps={gateway:{call},projects:async()=>[route.projectId],routes:{list:async()=>({items:[current],nextCursor:null}),get:async()=>current},
     decisions:store,links:{getBySource:async(_project:string,_source:unknown,expected?:string)=>
       link&&(expected===undefined||link.content===expected)?{...link,routeOwner:"owner",routeEpoch:3,
       routeSessionRef:"session",routePolicyHash:route.policyHash}:null,getUnhandledBySource:async()=>false,
       admitTrusted:async(input:ConnectorTrustedAdmission)=>{link=input;return input;}},
-    canWrite:()=>true,enabled:async()=>true,qualifyReceiver:async()=>true,pollIntervalMs:500,onError:(e:unknown)=>errors.push(e),
+    canWrite:()=>lease,enabled:async()=>true,qualifyReceiver:async()=>true,pollIntervalMs:500,onError:(e:unknown)=>errors.push(e),
     observedReply:async()=>({applicationId,enabled})} as unknown as ConnectorIngressPumpDeps;
-  return {tick:()=>new ConnectorIngressPump(deps).tick(),writes,history,errors,state:()=>decision?.state};
+  const live=new ConnectorIngressPump(deps);
+  return {tick:()=>new ConnectorIngressPump(deps).tick(),live:()=>live.tick(),writes,history,errors,state:()=>decision?.state,
+    version:()=>decision?.routeVersion,restoreLease:()=>{lease=true;},disable:()=>{enabled=false;},
+    route:(patch:Partial<ConnectorRouteRecord>)=>{current={...route,...patch};}};
+
 }
 const sequence=["inbox_claim","reserve_turn","record_turn","create_reply_once","complete_observed_reply","finish_turn"];
 for(const [fault,count] of Object.entries({"":6,"off-after-create":6,"lost-prepare":3,"cas-attempted":3,
@@ -147,3 +156,51 @@ for(const [fault,count] of Object.entries({"":6,"off-after-create":6,"lost-prepa
     if(complete){assert.deepEqual(f.errors,[]);assert.ok(f.history.filter(x=>x==="reply_result").length>=4);}
   });
 }
+
+for(const fault of ["early-read","late-read"]){
+  test("read failure before claim is recoverable without an attempt: "+fault,async()=>{
+    const f=fixture(fault);
+    await f.live();
+    assert.deepEqual(f.writes,[]);
+    assert.equal(f.history.includes("markClaimAttempted"),false);
+    for(let i=0;i<9;i++)await f.live();
+    assert.deepEqual(f.writes,sequence);
+    assert.equal(f.history[f.history.indexOf("markClaimAttempted")+1],"inbox_claim");
+  });
+}
+
+for(const fault of ["lost-claim","lease-after-mark"]){
+  test("a committed claim attempt is never replayed: "+fault,async()=>{
+    const f=fixture(fault);await f.live();f.restoreLease();
+    await f.live();await f.tick();await f.tick();
+    assert.equal(f.history.filter(x=>x==="markClaimAttempted").length,1);
+    assert.deepEqual(f.writes,fault==="lost-claim"?["inbox_claim"]:[]);
+  });
+}
+
+for(const restart of [false,true]){
+  test("resume a recorded Turn against its original version only when reactivated: "+restart,async()=>{
+    const f=fixture();
+    await f.live();assert.deepEqual(f.writes,sequence.slice(0,3));
+    f.route({state:"paused",version:4});
+    await f.live();await f.live();assert.deepEqual(f.writes,sequence.slice(0,3));
+    f.route({state:"active",version:5});
+    for(let i=0;i<9;i++)await (restart?f.tick():f.live());
+    assert.deepEqual(f.writes,sequence);
+    assert.equal(f.state(),"completed");
+    assert.equal(f.version(),3);
+  });
+}
+
+test("changed authority cannot create an original reply after a route revision",async()=>{
+  for(const change of [{policyHash:"b".repeat(64)},{sendTargets:[cid,"other"]},{owner:"other"},
+    {senderIds:["peer","other"]},{targetSessionId:randomUUID()},{targetActorId:"other"},
+    {targetThreadId:"other"},{sessionRef:"other"},{epoch:4},{state:"disabled" as const},{}]){
+    const f=fixture();
+    await f.live();f.route({version:5,...change});
+    if(!Object.keys(change).length)f.disable();
+    await f.tick();await f.tick();
+    assert.equal(f.writes.includes("create_reply_once"),false,JSON.stringify(change));
+    assert.equal(f.writes.includes("send_text"),false);
+  }
+});

@@ -174,8 +174,10 @@ export class ConnectorIngressPump {
           !route.capabilities.subscribe) continue;
         try { await this.ingest(route); }
         catch (error) {
-          // The next tick only reads original wx/PG evidence; it cannot claim again.
-          this.uncertain.add(route.bindingId);
+          // A read failure on an idle route predates any write. Once a claim is
+          // attempted, either the durable marker or the in-memory fence prevents replay.
+          if(route.mode!=="standard"||this.deliveries.has(route.bindingId)||this.recovery.has(route.bindingId))
+            this.uncertain.add(route.bindingId);
           this.deps.onError(error);
         }
       }
@@ -206,12 +208,19 @@ export class ConnectorIngressPump {
       throw new Error("wx original reply result is unconfirmed");
     return result.request_id;
   }
-  private async authorized(route:ConnectorRouteRecord,policy:ObservedPolicy,create:boolean):Promise<boolean>{
+  private async activeDelivery(route:ConnectorRouteRecord):Promise<boolean>{
+    if(!await this.live())return false;
+    const current=await this.deps.routes.get(route.projectId,route.bindingId);
+    return await this.live() && !!current && current.state==="active" && current.version>=route.version
+      && this.sameDeliveryPolicy(route,current);
+  }
+  private async authorized(route:ConnectorRouteRecord,policy:ObservedPolicy,create:boolean,claim=false):Promise<boolean>{
     const current=await this.deps.observedReply?.(route);
     if(!current||current.applicationId!==policy.applicationId||(create&&(!current.enabled||!policy.enabled)))return false;
     if(!await this.deps.qualifyReceiver(route)||!await this.live())return false;
     verifyBinding(await this.read("binding",{conversation_id:route.source.conversationId}),route,policy);
-    return create?this.exact(route):this.continuing(route);
+    if(claim)return this.exact(route);
+    return create?this.activeDelivery(route):this.continuing(route);
   }
 
   private async observedStep(route:ConnectorRouteRecord,delivery:Delivery,policy:ObservedPolicy,saved:DeliveryDecision|null){
@@ -420,13 +429,18 @@ export class ConnectorIngressPump {
         this.uncertain.add(route.bindingId);
         return;
       }
+      // Complete every retryable remote qualification before committing the exclusive attempt.
+      if(policy&&!await this.authorized(route,policy,true,true))return;
       if(!await store.markClaimAttempted(route.projectId,route.bindingId,
         pending.delivery_id as number,route.version,policy?replyPin(route,policy):undefined)){
         this.uncertain.add(route.bindingId);
         return;
       }
     }
-    if(policy&&!await this.authorized(route,policy,true))throw new Error("wx observed claim authority changed");
+    // A crash or lease loss after the commit cannot be distinguished from a lost RPC response.
+    // Do not put another asynchronous check between the marker and inbox_claim.
+    this.uncertain.add(route.bindingId);
+    if(this.stopped||!this.deps.canWrite())return;
     const claim = await this.read("inbox_claim", {conversation_id});
     if(policy && (typeof claim.token!=="string"||!/^[0-9a-f]{48}$/.test(claim.token)))
       throw new Error("wx original claim token is invalid");
@@ -440,6 +454,7 @@ export class ConnectorIngressPump {
         cursorStart:Number(claim.cursor_start),cursorEnd:Number(claim.cursor_end),
         ...(policy?{tokenHash:sha(String(claim.token))}:{})}))
       throw new Error("wx durable claim observation could not be read back");
+    this.uncertain.delete(route.bindingId);
     const delivery: Delivery = {id: claim.delivery_id, start: claim.cursor_start, end: claim.cursor_end,
       cursor: claim.cursor_start - 1, routeVersion: route.version, finished: false};
     this.deliveries.set(route.bindingId, delivery);
@@ -583,6 +598,7 @@ export class ConnectorIngressPump {
     const planned=responseFor(route,messages,unhandled.length>0);
     if(shown.turn_state==='recorded'&&row?.turn_state==='recorded'){
       if(policy&&planned.action==="reply"){
+        if(!policy.enabled||!await this.activeDelivery(route))return;
         if(await store.get(route.projectId,route.bindingId,delivery.id))
           throw new Error("wx existing reply must be recovered by its original decision");
         await this.observedStep(route,delivery,policy,null);
