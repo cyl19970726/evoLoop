@@ -190,3 +190,29 @@ test("turn methods reject invalid local fields and preserve unknown mutations", 
     }
   }
 });
+
+test("observed reply methods require enrollment, an exact local key and creation, and strict receipts",async()=>{
+  const methods=["create_reply_once","reply_result","complete_observed_reply"] as const;
+  const enrolled=(mode="ok")=>new WechatGatewayClient({executable,configPath:`/synthetic/client-${mode}.json`,
+    allowedMethods:methods,observedApplications:{[cid]:"fixture_app"}});
+  const common={conversation_id:cid,delivery_id:8,request_id:`reply-${cid}-8`,
+    creation_id:"e".repeat(32),turn_id:"original-turn"};
+  const create={...common,token:"a".repeat(48),text:"合成回复 🧪"};
+  const complete={...common,token:create.token,reason:"核".repeat(170)+"ab"};
+  const args={create_reply_once:create,reply_result:common,complete_observed_reply:complete};
+  for(const method of methods){
+    await assert.rejects(client([method]).call(method,args[method]),GatewayInputError);
+    assert.equal((await enrolled().call(method,args[method])).state,"ok",method);
+    for(const mode of ["duplicate","wrong_id","unexpected","malformed","oversize"]){
+      assert.equal((await enrolled(mode).call(method,args[method])).state,"unknown",method+"/"+mode);
+    }
+    for(const patch of [{request_id:"evold"},{delivery_id:9},{creation_id:"other"},{publisher:"caller"}])
+      await assert.rejects(enrolled().call(method,{...args[method],...patch} as never),GatewayInputError);
+  }
+  for(const reason of ["", "a\x00b",complete.reason+"x"])
+    await assert.rejects(enrolled().call("complete_observed_reply",{...complete,reason}),GatewayInputError);
+  for(const mode of ["wrong_digest","wrong_attempt","wrong_creation"])
+    assert.equal((await enrolled(mode).call("create_reply_once",create)).state,"unknown",mode);
+  assert.equal((await enrolled("wrong_decision").call("complete_observed_reply",complete)).state,"unknown");
+  await assert.rejects(enrolled().call("complete_observed_reply",{...complete,text:"not allowed"} as never),GatewayInputError);
+});

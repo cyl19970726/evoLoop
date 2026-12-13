@@ -222,7 +222,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `collaboration_incoming` / `_decision` | 007 | 外部来的变更：`pending`、`review-only`、`applied`、`rejected`、`conflict`、`unknown`，按来源事件和操作 ID 去重，再由人决定 |
 | `connector_route` / `connector_route_operation` | 063、065 | 消息连接器的路由：路由身份字段不可改；同一来源会话、同一目标 Session 各至多一条启用或暂停的路由；`mode`、`send_targets`、`sender_ids`、`internal_targets`，只有标准模式的路由可以离开 `disabled`；操作回执不可变 |
 | `connector_unhandled_event` / `connector_message_link` | 064 | 未处理事件只存不含正文的记录；来源与平台消息的关联写入前核对，之后不可变 |
-| `connector_claim_attempt` / `connector_delivery_decision` / `connector_transport_attempt` | 066 | 每次外部写入前先保存首次尝试；发送前冻结请求 ID、内容和唯一尝试状态，结果未知时只按原请求查询。语义见[消息 Connector](message-connectors.md) |
+| `connector_claim_attempt` / `connector_delivery_decision` / `connector_transport_attempt` | 066、137 | 每次外部写入前先保存首次尝试；发送前冻结请求 ID、内容和唯一尝试状态，结果未知时只按原请求查询。语义见[消息 Connector](message-connectors.md) |
 
 
 ### 实例运行状态

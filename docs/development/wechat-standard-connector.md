@@ -28,6 +28,30 @@
 
 这是所需字段片段，实际文件还要保留已有的 coordinator、runtime、`residentQueue.roleActors` 或当前 Session 的 `runtime.materialCli` 身份绑定及项目配置。`connectorReceivers` 的 `receiverActorId` 和路由 `targetActorId` 应为 `RECEIVER_ACTOR`，不能填写预留者。原 runtime grant 应授权 `SESSION_REQUESTER_ACTOR` 的现有 scope，不应为 Connector 改动已准备 Session 的 scope 或 Thread。内部转交目标另需普通 `sessionMessages.grants`，明确 `senderActorId=RECEIVER_ACTOR`、目标 Session/Role/actor/cwd 与额度；路由 `internalTargets` 只提供第二层目标限制。先用项目现有准备流程合法 prepare/activate 接收 Session 和 profile，再通过 Workbench“微信 Connector”创建 disabled 标准路由，核对来源、目标、actor、owner/epoch/sessionRef、哈希及版本，最后使用原操作 ID 更新为 active。停订将路由更新为 paused；原消息、原 wx delivery 和在途 Turn 仍须按 ID 核对。
 
+## 启用已观察回复
+
+这是可选的逐群协议。先应用迁移 137，并在测试环境确认网关支持 `create_reply_once`、`reply_result`、`complete_observed_reply` 和带应用身份的 `binding`。启用的应用须有明确的会话、Session 和 Thread 限定、`authorized` 回复策略及对应权限。停止或隔离旧发送入口，核清同一来源的未结认领、出站队列、转运和既有发送。无法确认切换边界时保持原路由暂停，不能靠安装新版本获得发送授权。
+
+在私有配置的 `messageConnectors` 下添加 `observedReplies`。以下为合成占位配置，初始关闭。逐项填入同一条已审路由的值，授权生效后将对应项设为 `enabled: true` 并重启服务。
+
+```json
+{
+  "observedReplies": [{
+    "protocol": "observed-v1", "enabled": false,
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "bindingId": "00000000-0000-4000-8000-000000000002",
+    "connectionId": "synthetic", "conversationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "applicationId": "synthetic_app"
+  }]
+}
+```
+
+同一会话或绑定不能重复登记。应用、网关配置路径和路由身份须与启动配置一致。缺少 `observed_reply: true` 或应用、策略、Thread 不匹配时不得认领。未登记路由沿用默认协议。回退时先将该项 `enabled` 改为 `false`，保留应用和绑定，停止新的认领和发送。仍有授权时只核原记录、关联和结束已在途的发送。原批次未清前不要删除登记或切回旧执行者。暂停、关闭总开关或撤销授权后，未结事项可能需恢复原授权才可核清。
+
+排查停滞时先看原投递的认领尝试。还未写入尝试时，恢复网关读取即可等下一轮核对。已有尝试却仍显示 `pending` 时，保留原记录并人工核对，不要清标记或重新认领。若暂停时原 Turn 已 `recorded` 但尚未保存发送决定，可在确认原权限、身份、策略和目标范围未变后恢复原路由。保持启用原登记，按原版本继续。已经写入 `prepared` 的决定不能借暂停恢复重新发送。
+
+按[协议阶段](../architecture/message-connectors.md#按绑定启用已观察回复)检查原投递。出站可见不代表客户已收到，合成链路通过也不代表已开放实际收发。
+
 ## 读回与恢复
 
 - `GET /api/projects/PROJECT_ID/message-connectors/routes/BINDING_ID` 核路由和版本；`GET .../operations/OPERATION_ID` 核未知配置写入。

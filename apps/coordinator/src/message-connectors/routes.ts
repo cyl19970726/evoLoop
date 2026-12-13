@@ -29,6 +29,13 @@ export interface ConnectorSourceReader {
     source:{conversationId:string}}}|null>;
 }
 
+// The creation nonce and token digests are private protocol evidence, not delivery details.
+function publicDecision(decision:unknown){
+  if(!decision||typeof decision!=="object"||!("observed" in decision))return decision;
+  const {observed,...fields}=decision;
+  return {...fields,replyProtocol:"observed-v1"};
+}
+
 /** Reads the saved route and its actual receiver. No route is enabled by this API. */
 export function registerConnectorRouteReads(app: FastifyInstance, workflow: WorkflowService,
   routes: ConnectorRouteReader, canWrite: () => boolean, deliveries?:ConnectorDeliveryReader,
@@ -61,7 +68,7 @@ export function registerConnectorRouteReads(app: FastifyInstance, workflow: Work
     if(!deliveries||!await routes.get(projectId,bindingId))
       throw new DomainError('NOT_FOUND','Connector delivery reader or route is unavailable');
     const {limit}=z.strictObject({limit:z.coerce.number().int().min(1).max(50).default(20)}).parse(request.query);
-    return{items:await deliveries.listRecent(projectId,bindingId,limit)};
+    return{items:(await deliveries.listRecent(projectId,bindingId,limit)).map(row=>({...row,decision:publicDecision(row.decision)}))};
   });
   app.get("/api/projects/:projectId/message-connectors/routes/:bindingId/deliveries/:deliveryId", async request=>{
     const {projectId,bindingId,deliveryId}=z.strictObject({projectId:z.uuid(),bindingId:z.uuid(),
@@ -70,7 +77,7 @@ export function registerConnectorRouteReads(app: FastifyInstance, workflow: Work
     if(!deliveries||!await routes.get(projectId,bindingId))
       throw new DomainError('NOT_FOUND','Connector delivery reader or route is unavailable');
     return{deliveryId,messages:await deliveries.messages(projectId,bindingId,deliveryId),
-      decision:await deliveries.get(projectId,bindingId,deliveryId),
+      decision:publicDecision(await deliveries.get(projectId,bindingId,deliveryId)),
       unhandled:deliveries.unhandled?await deliveries.unhandled(projectId,bindingId,deliveryId):[]};
   });
   app.post("/api/projects/:projectId/message-connectors/routes/:bindingId/transfers",async request=>{
