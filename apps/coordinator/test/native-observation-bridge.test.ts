@@ -135,6 +135,26 @@ test("disconnect flushes the last bounded facts then exposes them as stale", asy
   await f.bridge.pump(f.projectId, [f.session]); assert.equal(f.writes, count);
 });
 
+test("the live observation retains the last non-idle thread status across an idle notification", async () => {
+  const f = ledgerSetup();
+  await f.connect();
+  f.emit("thread/status/changed", { status: { type: "notLoaded" } });
+  const unavailableAt = f.bridge.current(f.projectId, f.sessionId)?.lastEventAt;
+  assert.ok(unavailableAt);
+  f.emit("thread/status/changed", { status: { type: "idle" } });
+  const recovered = f.bridge.current(f.projectId, f.sessionId);
+  assert.equal(recovered?.status, "idle");
+  assert.equal(recovered?.lastNonIdleStatusAt, unavailableAt);
+  assert.notEqual(recovered?.lastEventAt, unavailableAt);
+  await f.pump();
+  const persisted = await f.bridge.get(f.projectId, f.sessionId);
+  assert.ok(persisted);
+  assert.equal("lastNonIdleStatusAt" in persisted, false);
+  await f.connect();
+  f.emit("thread/status/changed", { status: { type: "idle" } });
+  assert.equal(f.bridge.current(f.projectId, f.sessionId)?.lastNonIdleStatusAt, null);
+});
+
 test("an old Turn cannot replace current work items or terminal status", async () => {
   const f = setup(); await f.bridge.opened();
   f.emit("turn/started", { turn: { id: "A", status: "inProgress", startedAt: 100 } });

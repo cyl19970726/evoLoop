@@ -742,7 +742,7 @@ test('a strictly earlier Codex completion lets an ordinary unknown start settle 
 });
 
 test('a fresh unavailable observation or a replaced connection cancels idle evidence during the second history read',async t=>{
-  for(const status of ['notLoaded','systemError','idle','replaced connection'] as const){
+  for(const status of ['notLoaded','systemError','idle','replaced connection','unavailable then idle'] as const){
     await t.test(status,async t=>{
       const targetSessionId=randomUUID(),threadId=randomUUID();
       await seedFullSession(targetSessionId,threadId);
@@ -764,6 +764,7 @@ test('a fresh unavailable observation or a replaced connection cancels idle evid
       const original={id:randomUUID(),status:'completed',completedAtUtc:'2026-12-13T03:52:04.000Z'};
       let nativeStatus:'idle'|'notLoaded'|'systemError'='idle';
       let lastEventAt=now(),connectionId='original connection';
+      let lastNonIdleStatusAt:string|null=null;
       let reads=0,inspections=0,starts=0;
       let originalVisible=false;
       const errors:unknown[]=[];
@@ -779,7 +780,10 @@ test('a fresh unavailable observation or a replaced connection cancels idle evid
             assert.equal(inspections,1,'status notification occurs during the history read after the idle check');
             nowMs++;
             if(status==='replaced connection')connectionId='new connection';
-            else nativeStatus=status;
+            else if(status==='unavailable then idle'){
+              lastNonIdleStatusAt=now();
+              nowMs++;
+            }else nativeStatus=status;
             lastEventAt=now();
           }
           return {data:originalVisible?[original,previous]:[previous],nextCursor:null};
@@ -793,7 +797,7 @@ test('a fresh unavailable observation or a replaced connection cancels idle evid
         }};
       const pump=new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],
         canStart:async()=>true,canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>nowMs,
-        nativeTurn:()=>({freshness:'live',threadId,status:nativeStatus,currentTurn:null,lastEventAt})});
+        nativeTurn:()=>({freshness:'live',threadId,status:nativeStatus,currentTurn:null,lastEventAt,lastNonIdleStatusAt})});
       await pump.tick();
       assert.equal(reads,2);
       if(status!=='idle'){
@@ -813,7 +817,7 @@ test('a fresh unavailable observation or a replaced connection cancels idle evid
       assert.equal(result.processing?.state,originalVisible?'completed':'failed');
       assert.equal(result.processing?.operationId,operationId);
       assert.equal(result.processing?.nativeTurnId,originalVisible?original.id:null);
-      assert.equal(inspections,status==='notLoaded'||status==='replaced connection'?2:1);
+      assert.equal(inspections,status==='systemError'||status==='idle'?1:2);
       assert.equal(starts,0);
       assert.ok(!(await pending(projectId)).some(record=>record.id===message.id));
       assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)))?.phase,'blocked');

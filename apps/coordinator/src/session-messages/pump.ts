@@ -116,7 +116,7 @@ export interface ResumeRefusalPolicy {
 export const defaultResumeRefusalPolicy:ResumeRefusalPolicy={delaysMs:[5_000,30_000,120_000]};
 const RESUME_RETRY='RESUME_REJECTED_RETRY';
 type CurrentNativeObservation=Pick<NativeObservationRecord,'threadId'|'freshness'|'status'|'currentTurn'>
-  &Partial<Pick<NativeObservationRecord,'lastEventAt'>>;
+  &Partial<Pick<NativeObservationRecord,'lastEventAt'>>&{lastNonIdleStatusAt?:string|null};
 
 export interface SessionMessagePumpDeps {
   service:SessionMessageService;runtime():MessageRuntime;projects():Promise<string[]>;
@@ -154,10 +154,11 @@ function hasUncheckedNativeTurn(record:SessionMessageProcessing,checkedTurns:Rea
 }
 function invalidatesIdleRead(observed:CurrentNativeObservation|null,inspectionStartedAt:number):boolean{
   if(observed?.status==='active')return true;
-  if(observed?.status!=='notLoaded'&&observed?.status!=='systemError')return false;
-  const observedAt=Date.parse(observed.lastEventAt??'');
+  const unavailable=observed?.status==='notLoaded'||observed?.status==='systemError';
+  const nonIdleAt=observed?.lastNonIdleStatusAt??(unavailable?observed?.lastEventAt:undefined);
+  const observedAt=Date.parse(nonIdleAt??'');
   // The idle snapshot was taken during the request. Same-tick evidence has no reliable ordering.
-  return !Number.isFinite(observedAt)||observedAt>=inspectionStartedAt;
+  return (unavailable&&!Number.isFinite(observedAt))||observedAt>=inspectionStartedAt;
 }
 /** One message at a time per owned thread; only the original operation marker can heal an unknown start. */
 export class SessionMessagePump {
