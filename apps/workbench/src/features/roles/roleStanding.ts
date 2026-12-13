@@ -296,7 +296,7 @@ export function headSentence(role: RoleRecord, force: InForce, standing: RoleSta
 export interface EvidenceFigures {
   firstTask: { title: string; id: string; done: boolean; stateText: string } | null;
   tasks: { total: number; doing: number; todo: number; done: number };
-  runs: { total: number; completed: number; interrupted: number; failed: number; other: number };
+  runs: { total: number; completed: number; interrupted: number; failed: number; running: number; queued: number; other: number };
   deliveries: { count: number; tasks: number; reworked: number; used: number };
 }
 const taskStateText: Record<string, string> = { todo: "没开始", in_progress: "在做", blocked: "受阻", done: "做完了", cancelled: "取消了" };
@@ -304,11 +304,13 @@ export function evidenceFigures(standing: RoleStanding): EvidenceFigures {
   const { firstTask, tasks, runs, deliveries } = standing.evidence;
   const count = (record: Record<string, number>, ...keys: string[]) => keys.reduce((sum, key) => sum + (record[key] ?? 0), 0);
   const total = (record: Record<string, number>) => Object.values(record).reduce((sum, value) => sum + value, 0);
-  const runTotal = total(runs), completed = count(runs, "completed"), interrupted = count(runs, "interrupted", "stopped", "cancelled"), failed = count(runs, "failed");
+  // A Run only reserved (requested) has not started yet; one dispatching or running has started and not ended.
+  const runTotal = total(runs), completed = count(runs, "completed"), interrupted = count(runs, "interrupted", "stopped", "cancelled"), failed = count(runs, "failed"),
+    running = count(runs, "dispatching", "running"), queued = count(runs, "requested");
   return {
     firstTask: firstTask ? { title: firstTask.title, id: firstTask.id, done: firstTask.state === "done", stateText: taskStateText[firstTask.state] ?? firstTask.state } : null,
     tasks: { total: total(tasks), doing: count(tasks, "in_progress", "blocked"), todo: count(tasks, "todo"), done: count(tasks, "done") },
-    runs: { total: runTotal, completed, interrupted, failed, other: runTotal - completed - interrupted - failed },
+    runs: { total: runTotal, completed, interrupted, failed, running, queued, other: runTotal - completed - interrupted - failed - running - queued },
     deliveries: { count: deliveries.count, tasks: deliveries.tasks, reworked: deliveries.reworkedTasks, used: deliveries.used },
   };
 }

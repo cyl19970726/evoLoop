@@ -166,7 +166,10 @@ test("效果: tasks, runs and deliveries of the window as figures", () => {
   const figures = evidenceFigures(standing());
   assert.deepEqual(figures.firstTask, { title: "验收登录改版", id: taskId, done: true, stateText: "做完了" });
   assert.deepEqual(figures.tasks, { total: 6, doing: 1, todo: 2, done: 3 });
-  assert.deepEqual(figures.runs, { total: 6, completed: 4, interrupted: 1, failed: 1, other: 0 });
+  assert.deepEqual(figures.runs, { total: 6, completed: 4, interrupted: 1, failed: 1, running: 0, queued: 0, other: 0 });
+  // A Run only reserved has not started; one dispatching or running has not ended. Each is said for what it is, not as "other".
+  const live = evidenceFigures({ ...standing(), evidence: { ...standing().evidence, runs: { completed: 1, running: 1, dispatching: 1, requested: 2, unknown: 1 } } });
+  assert.deepEqual(live.runs, { total: 6, completed: 1, interrupted: 0, failed: 0, running: 2, queued: 2, other: 1 });
   assert.deepEqual(figures.deliveries, { count: 5, tasks: 4, reworked: 1, used: 3 });
 });
 

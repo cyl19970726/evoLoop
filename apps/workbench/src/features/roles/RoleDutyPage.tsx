@@ -366,7 +366,9 @@ function EffectBlock({ projectId, standing, onReview, live }: { projectId: strin
       </>)}
       {figure("执行", runs.total, "次", <StackedBar thin legend label={`近 ${standing.windowDays} 天的执行`} segments={[
         { value: runs.completed, tone: "running", label: "完成" }, { value: runs.interrupted, tone: "waiting", label: "中断" }, { value: runs.failed, tone: "blocked", label: "失败" },
-        ...(runs.other ? [{ value: runs.other, tone: "idle" as const, label: "其他" }] : [])]} />)}
+        ...(runs.running ? [{ value: runs.running, tone: "running" as const, label: "在跑" }] : []),
+        ...(runs.queued ? [{ value: runs.queued, tone: "idle" as const, label: "排着还没开始" }] : []),
+        ...(runs.other ? [{ value: runs.other, tone: "idle" as const, label: "状态不明" }] : [])]} />)}
       {figure("交付", deliveries.count, "份", <>
         <StackedBar thin label="交付" segments={[{ value: deliveries.count - deliveries.reworked, tone: "running", label: "交一次" }, { value: deliveries.reworked, tone: "waiting", label: "返工" }]} />
         <span className="text-caption text-text-secondary">{deliveries.tasks} 项任务 · <span className={deliveries.reworked ? "text-warning" : undefined}>{deliveries.reworked} 项返工</span>（交了不止一次）· {deliveries.used} 份确认被用上</span>
