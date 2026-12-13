@@ -35,7 +35,7 @@ import { shortAddress } from "../features/jump/jumpAddress";
 // A chunk that cannot be fetched (an old tab after a release) is tried again after a retry: see chunkLoad.tsx.
 const named = lazyChunk;
 const ReferencePanel = named(() => import("../features/references/ReferencePanel"), "ReferencePanel");
-const CollaborationPanel = named(() => import("../features/collaboration/CollaborationPanel"), "CollaborationPanel");
+const CollaborationPanel = named(() => import("../features/collaboration/CollaborationGate"), "CollaborationRoute");
 const KnowledgePanel = named(() => import("../features/knowledge/KnowledgePanel"), "KnowledgePanel");
 const EvaluationPage = named(() => import("../features/evaluation/EvaluationPage"), "EvaluationPage");
 const TeamWorkspace = named(() => import("../features/team/TeamWorkspace"), "TeamWorkspace");

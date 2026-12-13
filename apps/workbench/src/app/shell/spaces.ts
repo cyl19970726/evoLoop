@@ -55,12 +55,15 @@ export const navigationGroups: readonly { space: Space; heading: string | null; 
   { space: "team", heading: spaceLabels.team, items: teamNavigation },
 ];
 
-/** The pages the account (设置) menu opens, in its order. What the platform maintains takes no place in a space. */
+/**
+ * The pages the account (设置) menu opens, in its order. What the platform maintains takes no place in a space.
+ * 协作回执 is listed only where the deployment has the external sync switched on (shared/collaborationSwitch.ts).
+ */
 export const accountMenuNavigation: readonly NavItem[] = [
   { section: "settings", label: "项目设置" },
   { section: "runtime", label: "运行与接入" },
   { section: "connectors", label: "微信连接" },
-  { section: "collaboration", label: "协作回执" },
+  { section: "collaboration", label: "协作回执", optional: true },
 ];
 
 /** The entries to list: optional ones only when the project has records or a configured backend there, or the reader is on that page. */

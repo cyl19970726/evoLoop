@@ -480,7 +480,7 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
       const tile = item.querySelector("[data-tone]");
       return `${(item.querySelector("[data-menu-label]") ?? item).textContent?.trim()}:${tile?.getAttribute("data-tone")}:${tile?.querySelector("svg")?.getAttribute("data-icon")}:${tile ? Math.round(tile.getBoundingClientRect().width) : 0}`;
     }));
-    assert.deepEqual(tiles, ["项目设置:blue:sliders:28", "运行与接入:teal:plug:28", "微信连接:green:chats:28", "协作回执:violet:receipt:28", "线上版本:amber:tag:28", "切换项目:idle:swap:28", "退出:rose:sign-out:28"], "every entry has its coloured tile");
+    assert.deepEqual(tiles, ["项目设置:blue:sliders:28", "运行与接入:teal:plug:28", "微信连接:green:chats:28", "线上版本:amber:tag:28", "切换项目:idle:swap:28", "退出:rose:sign-out:28"], "every entry has its coloured tile");
     const heights = await menu.getByRole("menuitem").evaluateAll((items: Element[]) => items.map(item => Math.round(item.getBoundingClientRect().height)));
     assert.ok(heights.every((height: number) => height >= 44), `rows are about 44px (${heights.join(", ")})`);
     assert.match(await menu.getByRole("menuitem", { name: /^项目设置/ }).innerText(), /含仓库规范/);

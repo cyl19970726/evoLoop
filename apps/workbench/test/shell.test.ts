@@ -25,6 +25,7 @@ test("three spaces: 今天, 工作, 团队; every page is in one of them or in t
   assert.deepEqual(labels(teamNavigation), ["统筹安排", "职责", "复盘"]);
   assert.deepEqual([...todayNavigation, ...workNavigation, ...teamNavigation].filter(item => item.optional).map(item => item.section), ["knowledge"], "only this one waits for a configured backend; 分工讨论 is part of 复盘 and takes no entry");
   assert.deepEqual(accountMenuNavigation.map(item => item.label), ["项目设置", "运行与接入", "微信连接", "协作回执"], "运行与接入 and 协作回执 moved to the account menu");
+  assert.deepEqual(accountMenuNavigation.filter(item => item.optional).map(item => item.section), ["collaboration"], "协作回执 is listed only where the deployment has the external sync switched on");
   // 今天
   for (const path of ["overview", "journey", "inbox", "operations"]) assert.equal(spaceOf(parseRoute(`/p/${p}/${path}`)), "today", path);
   assert.equal(spaceOf(parseRoute(`/p/${p}`)), "today", "the project opens on 今天");

@@ -39,6 +39,8 @@ test("协作回执 reads later rows one page at a time and holds their writes wh
       const root = `/api/projects/${projectId}`, base = `${root}/collaboration`, path = url.pathname;
       if (path === "/api/session") return send({ principal: { actorId: "owner", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} });
       if (path === root) return send({ id: projectId, title: "协作分页项目", createdAt: stamp });
+      // The deployment has the external sync switched on: the page is drawn (shared/collaborationSwitch.ts).
+      if (path === `${root}/capabilities`) return send({ projectId, status: "available", items: [{ key: "feishu", scope: "project", readAt: "start", state: "configured", reason: null, pending: null, callerGranted: true, callerReason: null }] });
       if (path.startsWith(`${root}/tasks/`)) {
         const taskId = path.slice(`${root}/tasks/`.length);
         return send({ task: { projectId, id: taskId, version: 3, currentRevisionId: id(90), title: titles[taskId] ?? "其他任务" } });
