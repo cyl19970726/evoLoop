@@ -1,6 +1,6 @@
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL.
 // Task 5a47dcb8: a person browses a project through the Hub (10 Sessions: overview, team pages, one Session page, left open) and the Hub is asked, per status code, what the page's own requests got.
-// Opt-in: needs a browser (EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE) and the built workbench (apps/workbench/dist). EVOLOOP_HUB_SCREENSHOT_DIR=<dir> also writes the screenshots.
+// Opt-in: build the coordinator and workbench, set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE and use a temporary directory outside the checkout.
 import "../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { createHash, createPrivateKey, generateKeyPairSync, randomUUID, sign } from "node:crypto";
@@ -71,18 +71,35 @@ test("browsing through the Hub: the page's own requests get no 429 and no 404, a
   await writeFile(authFile, JSON.stringify([{ token: localToken, actorId: "local-agent", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true, identityKind: "agent" }]));
   const databaseUrl = `${database}${database!.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-c search_path=${coordinatorSchema}`)}`;
   const { spawn } = await import("node:child_process");
-  const coordinatorProcess = spawn(process.execPath, [resolve("apps/coordinator/dist/main.js")], { cwd: resolve("."), stdio: ["ignore", "pipe", "pipe"],
+  const coordinatorProcess = spawn(process.execPath, [resolve("apps/coordinator/dist/main.js")], { cwd: resolve("."), stdio: "ignore",
     env: { ...process.env, EVOLOOP_DATABASE_URL: databaseUrl, EVOLOOP_AUTH_FILE: authFile, EVOLOOP_PORT: String(coordinatorPort), EVOLOOP_BLOB_ROOT: join(directory, "blobs"), EVOLOOP_MACHINE_DIR: machineDir } });
-  const coordinatorLog: string[] = []; coordinatorProcess.stdout.on("data", chunk => coordinatorLog.push(String(chunk))); coordinatorProcess.stderr.on("data", chunk => coordinatorLog.push(String(chunk)));
-  for (let i = 0; i < 100; i++) { try { if ((await fetch(new URL("/health", coordinatorUrl))).ok) break; } catch { /* not up yet */ } await wait(200); }
-  const coordinator = { close: async () => { coordinatorProcess.kill("SIGTERM"); await wait(300); } };
-  const connector = { stop: async () => undefined };
-  const startConnector = () => undefined;
-  const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
+  let spawnFailed = false;
+  coordinatorProcess.once("error", () => { spawnFailed = true; });
+  const closed = new Promise<void>(done => coordinatorProcess.once("close", () => done()));
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   t.after(async () => {
-    await browser.close(); await connector?.stop(); await hub.close().catch(() => undefined); await coordinator.close(); await hubPool.end(); await pool.end();
+    if (coordinatorProcess.pid && coordinatorProcess.exitCode === null && coordinatorProcess.signalCode === null) {
+      coordinatorProcess.kill("SIGTERM");
+      const force = setTimeout(() => coordinatorProcess.kill("SIGKILL"), 3000);
+      try { await closed; } finally { clearTimeout(force); }
+    }
+    await browser?.close(); await hub.close().catch(() => undefined); await hubPool.end(); await pool.end();
     await admin.query(`DROP SCHEMA "${hubSchema}" CASCADE`); await admin.query(`DROP SCHEMA "${coordinatorSchema}" CASCADE`); await admin.end(); await rm(directory, { recursive: true, force: true });
   });
+  // A 200 response can still mean the coordinator has no write lease. Never print child output or credentials.
+  const deadline = Date.now() + 20_000;
+  let ready = false;
+  while (Date.now() < deadline) {
+    if (spawnFailed || coordinatorProcess.exitCode !== null || coordinatorProcess.signalCode !== null)
+      assert.fail("Hub test coordinator exited before readiness. Check the build and use a temporary directory outside the checkout.");
+    try {
+      const response = await fetch(new URL("/health", coordinatorUrl), { signal: AbortSignal.timeout(1000) });
+      if (response.ok && (await response.json() as { status?: string }).status === "ok") { ready = true; break; }
+    } catch { /* The coordinator may still be starting. */ }
+    await wait(200);
+  }
+  assert.ok(ready, "Hub test coordinator did not become ready within 20 seconds");
+  browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
 
   // The project and one document live on the machine; the Hub knows the project, its members and the machine.
   const local = (body: unknown) => fetch(new URL("/api/commands", coordinatorUrl), { method: "POST", headers: { authorization: `Bearer ${localToken}`, "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -110,7 +127,6 @@ test("browsing through the Hub: the page's own requests get no 429 and no 404, a
   void createPrivateKey; void sign; void machineRequestMessage;
   assert.equal((await inject(adminCookie, adminCsrf, "POST", "/api/admin/projects", { projectId, name: "Alice project", machineId: answer.machineId, projectAdminAccountId: aliceId })).statusCode, 201);
   assert.equal((await inject(adminCookie, adminCsrf, "POST", "/api/admin/projects", { name: "Bob's project", projectAdminAccountId: bobId })).statusCode, 201);
-  startConnector();
   const machineState = async () => (await inject(adminCookie, adminCsrf, "GET", "/api/admin/machines")).json<{ machines: Array<{ online: boolean }> }>().machines[0]!.online;
   for (let i = 0; i < 80 && !await machineState(); i++) await wait(100);
   assert.equal(await machineState(), true, "the machine is online before the walk starts");
@@ -142,11 +158,11 @@ test("browsing through the Hub: the page's own requests get no 429 and no 404, a
   await page.goto(`${origin}/`);
   await page.getByLabel("邮箱").fill("alice@example.test");
   await page.getByLabel("密码").fill(password("alice"));
+  hubLog.length = 0; // Include the automatic project entry immediately after login.
   await page.getByRole("button", { name: "登录" }).click();
-  await page.getByRole("heading", { name: "你的项目" }).waitFor();
-  hubLog.length = 0;                                   // only what the page does from here on
-  await page.getByRole("link", { name: /Alice project/ }).first().click();
-  await page.waitForURL(new RegExp(`/p/${projectId}`));
+  await page.waitForURL(`${origin}/p/${projectId}/overview`);
+  assert.equal(await page.getByText("Bob's project").count(), 0);
+  assert.ok((await context.cookies()).some(cookie => cookie.name === "__Host-hub_session" && cookie.httpOnly));
   for (const path of ["overview", "arrangement", "sessions", `sessions?session=${encodeURIComponent(`owned:${sessionIds[0]}`)}`]) {
     await page.evaluate(target => { history.pushState({}, "", target); window.dispatchEvent(new PopStateEvent("popstate")); }, `/p/${projectId}/${path}`);
     await page.waitForTimeout(3000);

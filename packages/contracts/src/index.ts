@@ -257,3 +257,5 @@ export interface DocumentTaskReference extends Pick<Task, "projectId" | "id" | "
 export interface TaskDetail { personalHandoff?: import("./team.js").Handoff | null; task: Task; revision: TaskRevision; basis: BasisSet | null; links: TaskDocumentLink[]; impacts: Impact[]; decisions: BasisDecision[]; proposal?: import("./workflow.js").TaskProposal | null; judgements?: import("./workflow.js").TaskJudgement[]; deliveries?: import("./workflow.js").Delivery[]; observations?: import("./workflow.js").ConsumerObservation[]; closures?: import("./workflow.js").TaskClosure[]; completion?: import("./workflow.js").TaskCompletionView }
 export interface DocumentDetail { document: Document; current: DocumentRevision; adopted: DocumentRevision | null }
 export const capabilities = { processMarkdown: true, basisReview: true, git: false, html: false, feishu: false, wiki: false, runtime: false } as const;
+
+export * from "./host-disk-space.js";

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { TaskLine } from "../src/features/sessions/ArrangementParts.tsx";
+import { workNextStep } from "../src/shared/workPresentation.ts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import {
   capacityUnknownReason, directoryWorkCaption, leaderSeat, noConflictText, noFreeAgentText, readStateOf,
@@ -68,4 +73,40 @@ test("rows listed above the task risks do not make the box say that nothing is w
   assert.equal(noConflictText("ready", true, "", true), "任务之间没有看出冲突（重复承接、依赖、截止、验收责任）。");
   assert.match(noConflictText("ready", true, ""), /记录里没有看出冲突/);
   assert.match(noConflictText("failed", true, "超时", true), /无法判断冲突：超时/, "an unread list is said first, whatever is listed above");
+});
+
+test("a personal Task line links back to the board and never exposes an actor key as a name", () => {
+  Object.assign(globalThis, { React });
+  const task = { taskId: "00000000-0000-4000-8000-000000000001", phase: "unassigned", title: "核对交接" } as LeaderWorkTask;
+  const from = { actorId: "reader", href: "/p/project/arrangement" };
+  const line = (actorId: string) => renderToStaticMarkup(React.createElement(TaskLine, { projectId: "project", task, from,
+    personal: { task, state: "submitted", actorId }, stale: new Map() }));
+  assert.match(line("reader"), /已提交证据，待派单人核对 · 你/);
+  const html = line("private-actor");
+  assert.match(html, /return=.*arrangement/);
+  assert.match(html, /已提交证据，待派单人核对 · 项目成员/);
+  assert.doesNotMatch(html, /未分派|等 Leader 指定|private-actor/);
+});
+
+test("a suspended line in the due list is never called unassigned or running", () => {
+  Object.assign(globalThis, { React });
+  const task = { taskId: "00000000-0000-4000-8000-000000000002", phase: "unassigned", title: "核对记录" } as LeaderWorkTask;
+  const html = renderToStaticMarkup(React.createElement(TaskLine, { projectId: "project", task,
+    from: { actorId: "reader", href: "/p/project/arrangement" }, stale: new Map(),
+    waiting: { taskId: task.taskId, title: task.title, line: "suspended", position: null, held: true, holdCode: null } }));
+  assert.match(html, /队伍已暂停，等恢复后接手/);
+  assert.doesNotMatch(html, /未分派|等 Leader 指定|运行中|第 .* 位/);
+});
+
+test("the main list and deadline both replace unsafe ready or unassigned advice with a queue check", () => {
+  Object.assign(globalThis, { React });
+  for (const phase of ["ready", "unassigned"] as const) {
+    const task = { taskId: "00000000-0000-4000-8000-000000000003", phase, title: "核对队列" } as LeaderWorkTask;
+    for (const extra of [undefined, workNextStep(phase)]) {
+      const html = renderToStaticMarkup(React.createElement(TaskLine, { projectId: "project", task, extra, checkQueue: true,
+        from: { actorId: "reader", href: "/p/project/arrangement" }, stale: new Map() }));
+      assert.match(html, /先核对排队记录和任务版本/);
+      assert.doesNotMatch(html, /可开始|可以开始|等 Leader 指定/);
+    }
+  }
 });
