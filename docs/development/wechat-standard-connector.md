@@ -33,10 +33,10 @@
 - `GET /api/projects/PROJECT_ID/message-connectors/routes/BINDING_ID` 核路由和版本；`GET .../operations/OPERATION_ID` 核未知配置写入。
 - `GET .../routes/BINDING_ID/deliveries` 与 `GET .../deliveries/DELIVERY_ID` 核来源事件、平台消息、processing、Turn、决定和原发送 request ID；Workbench 路由卡片可读最近 delivery。
 - 对应只读 CLI 为 `work connectors`、`work connector BINDING_ID`、`work connector-deliveries BINDING_ID`、`work connector-delivery BINDING_ID DELIVERY_ID` 和 `work connector-operation OPERATION_ID`；均需要 `--project PROJECT_ID`。
-- 普通文本以外的 incoming 内容会进入 delivery 详情的 `unhandled` 列表，不创建平台消息；该 delivery 不可被静默当作 skip。
+- 入站 `message_updated` 即使带文本也进入 delivery 详情的 `unhandled` 列表，与图片等不支持的内容一样保留待查。它们不创建新平台消息，所在批次须暂缓，不能自动回复或跳过。
 - 微信侧用 `wx-agent inbox --config /ABS/private/conversations.json status --id CONVERSATION_ID`、`show --delivery-id DELIVERY_ID --owner OWNER` 与 `events --delivery-id DELIVERY_ID --owner OWNER --after CURSOR --limit 50` 核原 delivery。`reconcile` 会收集待处理事件，是运营动作，不能当只读探针。
 - `send_text` 未知时仅用原本地 request key 调用 gateway `result`；不要生成新 key 或改正文重发。`ui_observed` 只证明本地界面/来源可见，不证明收件人已收到。`complete` 未知时查原 inbox status；缺少 terminal row 仍保持未知。
-- `pending` 只会让决定保持 attempted。`complete` 在调用前保存为 `complete_attempted`；后续只按原 delivery 的 owner/epoch/session/cursor 全身份从 inbox status 转 completed。
+- `pending`、`managed_queued` 均须等待。核对原决定与网关终态时，按[结果不明时的恢复规则](../architecture/message-connectors.md#5-结果不明时怎样恢复)逐项检查。旧决定与待核事件冲突、缺少原发送结果或网关拒绝结批时，保留原批次，不重发、不继续认领。
 
 原接收 Session 如需将某一来源转给已审核内部目标，以本人授权调用 `POST /api/projects/PROJECT_ID/message-connectors/routes/BINDING_ID/transfers`，正文含 `operationId`、`sourceMessageId`、`newMessageId`、`targetSessionId`、`content`。调用者须为路由的接收 actor，目标必须在 `internalTargets`；写入后还需目标 Session 的普通消息 grant 和实际处理读回。原操作未知时查普通 `/api/projects/PROJECT_ID/operations/OPERATION_ID`，保留原消息 ID 和正文。
 

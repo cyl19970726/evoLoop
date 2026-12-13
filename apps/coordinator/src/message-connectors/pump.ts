@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ConnectorMessageLink, ConnectorRouteRecord, ConnectorSource,
   ConnectorTrustedAdmission, ConnectorUnhandledEvent } from "@evoloop/contracts/message-connectors";
-import type { WechatGatewayClient } from "@evoloop/connector-wechat";
+import { deliveryStatus, matchesWechatRequest, type WechatGatewayClient } from "@evoloop/connector-wechat";
 
 type Gateway = Pick<WechatGatewayClient, "call">;
 type Row = Record<string, unknown>;
@@ -16,6 +16,9 @@ const object = (value: unknown): Row | null =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Row : null;
 const positive = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const key = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/.test(value);
+const waitingForSend = (status: unknown) => status === "pending" || status === "managed_queued";
+const incomingMessage = (event: Row) => event.direction === 'incoming' &&
+  (event.kind === 'message_observed' || event.kind === 'message_updated');
 
 /** Stable across process restarts and independent of the gateway's private claim token. */
 function sourceId(source: ConnectorSource, purpose: string): string {
@@ -41,7 +44,7 @@ export interface ConnectorIngressPumpDeps {
     markClaimAttempted?(projectId:string,bindingId:string,deliveryId:number,routeVersion:number):Promise<boolean>;
     markClaimObserved?(projectId:string,bindingId:string,deliveryId:number,routeVersion:number,
       value:{owner:string;epoch:number;cursorStart:number;cursorEnd:number}):Promise<boolean>;
-    unhandled?(projectId:string,bindingId:string,deliveryId:number):Promise<Array<{
+    unhandled(projectId:string,bindingId:string,deliveryId:number):Promise<Array<{
       reason:'unsupported_content'|'empty_text'|'text_too_large'|'sender_not_allowed'}>>;
     transport(projectId:string,bindingId:string,deliveryId:number):Promise<{routeVersion:number;
       recordTurnId:string|null;finishStatus:'completed'|'interrupted'|'failed'|null}|null>;
@@ -50,12 +53,14 @@ export interface ConnectorIngressPumpDeps {
     markFinish(projectId:string,bindingId:string,deliveryId:number,routeVersion:number,
       status:'completed'|'interrupted'|'failed'):Promise<boolean>;
     get(projectId:string,bindingId:string,deliveryId:number):Promise<DeliveryDecision|null>;
+    unresolved(projectId:string,bindingId:string):Promise<DeliveryDecision[]>;
     prepare(input:Omit<DeliveryDecision,'state'>):Promise<DeliveryDecision>;
     markAttempted(input:DeliveryDecision):Promise<boolean>;markObserved(input:DeliveryDecision):Promise<void>;
     markCompleteAttempted(input:DeliveryDecision):Promise<boolean>;
     markCompleteUnknown(input:DeliveryDecision):Promise<void>;
     markCompleted(input:DeliveryDecision,terminal:{owner:string;epoch:number;sessionRef:string;
-      conversationId:string;cursorStart:number;cursorEnd:number}):Promise<boolean>};
+      conversationId:string;cursorStart:number;cursorEnd:number;
+      status:typeof deliveryStatus[DeliveryDecision['decision']];requestId:string|null}):Promise<boolean>};
   /** Both the coordinator lease and the explicit connector activation switch. */
   canWrite(): boolean;
   enabled(): Promise<boolean>;
@@ -65,7 +70,11 @@ export interface ConnectorIngressPumpDeps {
   onError(error: unknown): void;
 }
 
-type Delivery = { id: number; start: number; end: number; cursor: number; routeVersion: number; finished: boolean };
+type Delivery = { id: number; start: number; end: number; cursor: number; routeVersion: number; finished: boolean;
+  restoredDecision?: boolean;
+  recoveredReply?: {requestId:string;turnId:string;sourceIds:Map<number,string>} };
+const replyKey = (bindingId:string, deliveryId:number, routeVersion:number) =>
+  `ev${createHash('sha256').update(JSON.stringify([bindingId,deliveryId,routeVersion])).digest('hex').slice(0,48)}`;
 const decidedFor = (rows: Array<Row | null>, delivery: Delivery, route: ConnectorRouteRecord): boolean => {
   const matches = rows.filter(row => row?.delivery_id === delivery.id);
   if (matches.length !== 1) return false;
@@ -167,6 +176,84 @@ export class ConnectorIngressPump {
     if (outcome.state !== "ok") throw new Error(`wx ingress ${method} ${outcome.state}`);
     return outcome.result;
   }
+  /** A local key alone does not identify the application or the text that was sent. */
+  private async observedRequest(saved: DeliveryDecision): Promise<string | null> {
+    if (!saved.requestId || !saved.content) throw new Error("wx original send intent is incomplete");
+    const outcome = await this.deps.gateway.call("result", {
+      conversation_id:saved.conversationId, request_id:saved.requestId
+    });
+    if (outcome.state !== "ok") return null;
+    const result = outcome.result;
+    if (result.conversation_id !== saved.conversationId || typeof result.application_id !== "string"
+        || typeof result.request_id !== "string"
+        || !matchesWechatRequest(result.request_id, saved.requestId, result.application_id))
+      throw new Error("wx original result identity changed");
+    if (waitingForSend(result.status)) return null;
+    if ((result.status !== "ui_observed" && result.status !== "recipient_confirmed")
+        || result.attempt_number !== 1
+        || result.text_sha256 !== createHash("sha256").update(saved.content, "utf8").digest("hex"))
+      throw new Error("wx original reply result is unconfirmed");
+    return result.request_id;
+  }
+  /** The inbox can omit the original delivery. Read durable decisions independently. */
+  private async observeDecision(route: ConnectorRouteRecord, rows: Array<Row | null>, prior?: Delivery): Promise<boolean> {
+    const store = this.deps.decisions;
+    if (!store) throw new Error("Durable Connector decisions are unavailable");
+    const open = await store.unresolved(route.projectId, route.bindingId);
+    if (open.length > 1) throw new Error("wx has multiple unresolved decisions");
+    const saved = open[0];
+    if (!saved) {
+      if (prior && !rows.some(row => row?.delivery_id === prior.id && row.status === "claimed"))
+        throw new Error("wx original delivery has no unresolved decision");
+      return false;
+    }
+
+    const matches = rows.filter(row => row?.delivery_id === saved.deliveryId);
+    const row = matches[0];
+    if (matches.length !== 1 || !row || rows.some(r => r?.status === "claimed" && r !== row)
+        || saved.projectId !== route.projectId || saved.bindingId !== route.bindingId
+        || saved.routeOwner !== route.owner || saved.routeEpoch !== route.epoch
+        || saved.routeSessionRef !== route.sessionRef || saved.conversationId !== route.source.conversationId
+        || !positive(saved.routeVersion) || saved.routeVersion > route.version
+        || (prior && (saved.deliveryId !== prior.id || saved.cursorStart !== prior.start
+          || saved.cursorEnd !== prior.end || saved.routeVersion !== prior.routeVersion))
+        || row.owner !== saved.routeOwner || row.epoch !== saved.routeEpoch || row.session_ref !== saved.routeSessionRef
+        || (row.conversation_id !== undefined && row.conversation_id !== saved.conversationId)
+        || (row.thread_id != null && row.thread_id !== route.targetThreadId)
+        || row.cursor_start !== saved.cursorStart || row.cursor_end !== saved.cursorEnd)
+      throw new Error("wx original decision has no unique matching delivery");
+
+    const completing = saved.state === "complete_attempted" || saved.state === "complete_unknown";
+    if (row.status === "claimed") return completing; // Never replay an attempted complete.
+    const expected = deliveryStatus[saved.decision];
+    if (!completing || row.status !== expected || (row.decision !== undefined && row.decision !== saved.decision))
+      throw new Error("wx terminal status conflicts with the original decision");
+    if (saved.decision !== "defer" && (await store.unhandled(route.projectId, route.bindingId, saved.deliveryId)).length)
+      throw new Error("saved wx decision conflicts with pending review");
+
+    let requestId: string | null = null;
+    if (saved.decision === "reply") {
+      const messages = await store.messages(route.projectId, route.bindingId, saved.deliveryId);
+      if (messages.some(message => message.responseKind === "bounded_unread"))
+        throw new Error("saved wx reply conflicts with a bounded-unread native response");
+      if (!saved.requestId || !matchesWechatRequest(row.request_id, saved.requestId, row.application_id))
+        throw new Error("wx reply has no matching request");
+      requestId = await this.observedRequest(saved);
+      if (!requestId) return true;
+      if (requestId !== row.request_id) throw new Error("wx terminal reply belongs to another request");
+    } else if (row.request_id != null || saved.requestId !== null) {
+      throw new Error("wx non-reply decision has an unexpected request");
+    }
+    if (!await this.continuing(route)) return true;
+    const written = await store.markCompleted(saved, {owner:saved.routeOwner, epoch:saved.routeEpoch,
+      sessionRef:saved.routeSessionRef, conversationId:saved.conversationId, cursorStart:saved.cursorStart,
+      cursorEnd:saved.cursorEnd, status:expected, requestId});
+    if (!written) throw new Error("wx original decision completion was not persisted");
+    this.deliveries.delete(route.bindingId);
+    this.recovery.delete(route.bindingId);
+    this.uncertain.delete(route.bindingId);
+    return true; // Allow a new claim only after reading the inbox again on a later tick.
+  }
   private async ingest(route: ConnectorRouteRecord): Promise<void> {
     if (!await this.exact(route)&&!await this.continuing(route)) return;
     if (!await this.deps.qualifyReceiver(route) || !await this.live()) return;
@@ -183,24 +270,10 @@ export class ConnectorIngressPump {
       throw new Error("wx ingress status identity is unconfirmed");
     const rows = status.deliveries.map(object);
     if (rows.some(row => !row)) throw new Error("wx ingress status contains an invalid delivery");
-    if(route.mode==='standard'&&this.deps.decisions){
-      for(const row of rows){
-        if(!positive(row?.delivery_id)||!['replied','skipped','deferred','draft'].includes(String(row.status))||
-          row.owner!==route.owner||row.epoch!==route.epoch)continue;
-        const saved=await this.deps.decisions.get(route.projectId,route.bindingId,row.delivery_id);
-        if(saved&&['complete_attempted','complete_unknown'].includes(saved.state)&&
-          row.owner===saved.routeOwner&&row.epoch===saved.routeEpoch&&
-          row.session_ref===saved.routeSessionRef&&
-          (row.conversation_id??conversation_id)===saved.conversationId&&
-          row.cursor_start===saved.cursorStart&&row.cursor_end===saved.cursorEnd)
-          await this.deps.decisions.markCompleted(saved,{owner:String(row.owner),epoch:Number(row.epoch),
-            sessionRef:String(row.session_ref),conversationId:String(row.conversation_id??conversation_id),
-            cursorStart:Number(row.cursor_start),cursorEnd:Number(row.cursor_end)});
-      }
-    }
     const claimed = rows.filter(row => row?.status === "claimed");
     if (claimed.length > 1) throw new Error("wx ingress has multiple unresolved claimed deliveries");
     const prior = this.deliveries.get(route.bindingId);
+    if (route.mode === "standard" && await this.observeDecision(route, rows, prior)) return;
     const claimedRow = claimed[0];
     if (this.uncertain.has(route.bindingId)) {
       if (claimedRow) {
@@ -210,7 +283,8 @@ export class ConnectorIngressPump {
       }
       else if (prior) {
         if (decidedFor(rows, prior, route)) {
-          await this.verifyDeliverySources(route,prior);
+          await this.verifyDeliverySources(this.routeForDelivery(route,prior),prior);
+          if (!prior.finished) return; // More frozen pages must be reconciled on the next tick.
           // The original wx decision, rather than a timeout or absent row,
           // releases this in-process uncertainty for a later tick.
           this.deliveries.delete(route.bindingId);
@@ -227,7 +301,7 @@ export class ConnectorIngressPump {
           const savedDecision=await this.deps.decisions?.get(route.projectId,route.bindingId,claimedRow.delivery_id);
           const savedTransport=await this.deps.decisions?.transport(route.projectId,route.bindingId,claimedRow.delivery_id);
           const restored:Delivery={id:claimedRow.delivery_id,start:claimedRow.cursor_start,
-            end:claimedRow.cursor_end,cursor:claimedRow.cursor_start-1,
+            end:claimedRow.cursor_end,cursor:claimedRow.cursor_start-1,restoredDecision:!!savedDecision,
             routeVersion:savedDecision?.routeVersion??savedTransport?.routeVersion??route.version,finished:false};
           this.deliveries.set(route.bindingId,restored);
           await this.processDelivery(route,restored);
@@ -253,17 +327,6 @@ export class ConnectorIngressPump {
         return;
       }
       this.deliveries.delete(route.bindingId);
-      const decision=await this.deps.decisions?.get(route.projectId,route.bindingId,prior.id);
-      const terminal=rows.find(row=>row?.delivery_id===prior.id) as Row|undefined;
-      if(decision&&terminal&&['complete_attempted','complete_unknown'].includes(decision.state)&&
-        terminal.owner===decision.routeOwner&&terminal.epoch===decision.routeEpoch&&
-        terminal.session_ref===decision.routeSessionRef&&
-        (terminal.conversation_id??route.source.conversationId)===decision.conversationId&&
-        terminal.cursor_start===decision.cursorStart&&terminal.cursor_end===decision.cursorEnd)
-        await this.deps.decisions!.markCompleted(decision,{owner:decision.routeOwner,
-          epoch:decision.routeEpoch,sessionRef:decision.routeSessionRef,
-          conversationId:decision.conversationId,cursorStart:decision.cursorStart,
-          cursorEnd:decision.cursorEnd});
       return; // Observe the decision before a later tick can consider another claim.
     }
     const pending = rows.find(row => row?.status === "pending");
@@ -312,6 +375,26 @@ export class ConnectorIngressPump {
   private async processDelivery(route: ConnectorRouteRecord, delivery: Delivery): Promise<void> {
     const deliveryRoute=this.routeForDelivery(route,delivery);
     const shown = await this.shown(deliveryRoute, delivery);
+    if (deliveryRoute.mode === 'standard' && ['failed','completed','interrupted'].includes(String(shown.turn_state))) {
+      const attempt = await this.deps.decisions?.transport(route.projectId,route.bindingId,delivery.id);
+      if (!attempt || attempt.routeVersion !== delivery.routeVersion || attempt.finishStatus !== shown.turn_state)
+        throw new Error('wx terminal Turn has no matching finish attempt');
+      // A terminal Turn no longer has an active reservation. Recover only a saved
+      // review or a previously attempted reply, never a new send from a prepared intent.
+      const reviews = await this.deps.decisions?.unhandled(route.projectId,route.bindingId,delivery.id);
+      if (!reviews?.length) {
+        const saved = await this.deps.decisions?.get(route.projectId,route.bindingId,delivery.id);
+        if (shown.turn_state !== 'completed' || !attempt.recordTurnId || saved?.decision !== 'reply'
+            || (saved.state !== 'attempted' && saved.state !== 'observed')
+            || saved.requestId !== replyKey(route.bindingId,delivery.id,delivery.routeVersion)
+            || (shown.turn_id != null && shown.turn_id !== attempt.recordTurnId)
+            || (shown.thread_id != null && shown.thread_id !== route.targetThreadId))
+          throw new Error('wx terminal recovery has no saved disposition for review or matching reply attempt');
+        delivery.recoveredReply ??= {requestId:saved.requestId,turnId:attempt.recordTurnId,sourceIds:new Map()};
+      }
+      return this.verifyDeliverySources(deliveryRoute,delivery);
+    }
+    if (delivery.restoredDecision) throw new Error("wx saved decision lost its original terminal Turn");
     if (deliveryRoute.mode === "standard") await this.reserve(deliveryRoute, delivery, shown);
     for (let pageNumber = 0; pageNumber < 10 && !delivery.finished; pageNumber++) {
       if (!await this.continuing(route) || !await this.deps.qualifyReceiver(route) || !await this.live()) return;
@@ -325,7 +408,7 @@ export class ConnectorIngressPump {
         const event = object(value);
         if (!event || !positive(event.cursor) || event.cursor !== delivery.cursor + 1 || event.cursor > delivery.end)
           throw new Error("wx ingress event cursor escaped the frozen delivery");
-        if (event.kind === "message_observed" && event.direction === "incoming"
+        if (incomingMessage(event)
             && !await this.admitEvent(deliveryRoute, delivery, event)) return;
         delivery.cursor = event.cursor;
       }
@@ -367,7 +450,7 @@ export class ConnectorIngressPump {
     if(!store||!await this.continuing(route)||!await this.live())return;
     const messages=await store.messages(route.projectId,route.bindingId,delivery.id);
     if(messages.some(message=>!['replied','completed_without_reply','failed','cancelled'].includes(message.messageState)))return;
-    const unhandled=await store.unhandled?.(route.projectId,route.bindingId,delivery.id)??[];
+    const unhandled=await store.unhandled(route.projectId,route.bindingId,delivery.id);
     const shown=await this.shown(route,delivery);
     const conversation_id=route.source.conversationId;
     const transport=await this.read("transport_status",{conversation_id});
@@ -379,6 +462,11 @@ export class ConnectorIngressPump {
     const attempt=await store.transport(route.projectId,route.bindingId,delivery.id);
     if(!attempt||attempt.routeVersion!==route.version)
       throw new Error("wx original transport attempt is unavailable");
+    const recovered = delivery.recoveredReply;
+    if (recovered && (attempt.finishStatus !== 'completed' || attempt.recordTurnId !== recovered.turnId
+        || shown.turn_state !== 'completed' || (shown.turn_id != null && shown.turn_id !== recovered.turnId)
+        || (shown.thread_id != null && shown.thread_id !== route.targetThreadId) || row))
+      throw new Error("wx recovered reply conflicts with its original Turn");
     if(shown.turn_state==='reserved'&&row?.turn_state==='reserved'){
       const representative=messages.find(value=>value.nativeTurnId);
       if(representative?.nativeTurnId){
@@ -415,6 +503,20 @@ export class ConnectorIngressPump {
     }
     if(!['completed','interrupted','failed'].includes(String(shown.turn_state)))return;
     let decision=await store.get(route.projectId,route.bindingId,delivery.id);
+    if (recovered) {
+      const response = messages.map(value=>value.response?.trim()).filter(Boolean).join("\n\n");
+      if (decision?.decision !== 'reply' || decision.requestId !== recovered.requestId
+          || (decision.state !== 'attempted' && decision.state !== 'observed')
+          || !response || decision.content !== response || messages.length !== recovered.sourceIds.size
+          || messages.some((value,index) => recovered.sourceIds.get(value.eventCursor) !== value.messageId
+            || (index > 0 && messages[index-1]!.eventCursor >= value.eventCursor)
+            || value.processingState !== 'completed' || value.responseKind !== 'native')
+          || messages.find(value=>value.nativeTurnId)?.nativeTurnId !== recovered.turnId
+          || messages.some(value => value.messageState === 'failed' || value.messageState === 'cancelled'))
+        throw new Error("wx recovered reply does not match the saved messages");
+    }
+    if (unhandled.length && decision && decision.decision !== 'defer')
+      throw new Error('saved wx decision conflicts with pending review');
     const boundedUnread=messages.some(value=>value.responseKind==='bounded_unread');
     if(boundedUnread&&decision?.decision==='reply')
       throw new Error("saved wx reply conflicts with a bounded-unread native response; inspect original records");
@@ -427,8 +529,7 @@ export class ConnectorIngressPump {
         !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(response);
       const action=failed||bytes>65536||unhandled.length||boundedUnread?'defer':
         response?(canSend&&sendable?'reply':'draft'):'skip';
-      const requestId=action==='reply'?`ev${createHash('sha256').update(JSON.stringify([
-        route.bindingId,delivery.id,route.version])).digest('hex').slice(0,48)}`:null;
+      const requestId=action==='reply'?replyKey(route.bindingId,delivery.id,route.version):null;
       decision=await store.prepare({projectId:route.projectId,bindingId:route.bindingId,
         deliveryId:delivery.id,routeVersion:route.version,routeOwner:route.owner,routeEpoch:route.epoch,
         routeSessionRef:route.sessionRef,conversationId:conversation_id,cursorStart:delivery.start,
@@ -443,15 +544,11 @@ export class ConnectorIngressPump {
           text:decision.content});
         if(sent.state==='ok'&&['ui_observed','recipient_confirmed'].includes(String(sent.result.status)))
           await store.markObserved(decision);
-        else if(!(sent.state==='ok'&&sent.result.status==='pending'))
+        else if(!(sent.state==='ok'&&waitingForSend(sent.result.status)))
           throw new Error(`wx send ${sent.state}; inspect original request ${decision.requestId}`);
         return;
       }
-      const result=await this.deps.gateway.call("result",{conversation_id,request_id:decision.requestId});
-      if(result.state!=="ok")return; // No new request ID or send attempt after an unknown result.
-      if(!['pending','ui_observed','recipient_confirmed'].includes(String(result.result.status)))
-        throw new Error(`wx original request ${decision.requestId} has no sendable result`);
-      if(result.result.status==='pending')return;
+      if (!await this.observedRequest(decision)) return;
       await store.markObserved(decision);
       decision={...decision,state:'observed'};
     }
@@ -459,7 +556,8 @@ export class ConnectorIngressPump {
     const params=decision.decision==='reply'
       ? {conversation_id,delivery_id:delivery.id,token:shown.token,decision:'reply' as const,request_id:decision.requestId!}
       : decision.decision==='draft'
-        ? {conversation_id,delivery_id:delivery.id,token:shown.token,decision:'draft' as const,text:decision.content!}
+        ? {conversation_id,delivery_id:delivery.id,token:shown.token,decision:'draft' as const,text:decision.content!,
+          reason:'Reply requires review before sending'}
         : decision.decision==='defer'
           ? {conversation_id,delivery_id:delivery.id,token:shown.token,decision:'defer' as const,
             reason:boundedUnread
@@ -479,11 +577,12 @@ export class ConnectorIngressPump {
       cursorEnd: delivery.end, eventCursor: event.cursor as number,
       participantId: key(message?.sender) ? message.sender : null, replyToEventCursor: null};
     const senderAllowed=!!source.participantId&&route.senderIds.includes(source.participantId);
-    if (!senderAllowed||typeof body !== "string" || !body.trim() || body.length > 16000) {
+    const unsupported = event.kind === "message_updated" || typeof body !== "string";
+    if (!senderAllowed || unsupported || !body.trim() || body.length > 16000) {
       const recordUnhandled=this.deps.links.recordUnhandled;
       if(!recordUnhandled)
         throw new Error("wx ingress cannot persist an unsupported incoming event");
-      const reason=!senderAllowed?"sender_not_allowed":typeof body!=="string"?"unsupported_content":
+      const reason=!senderAllowed?"sender_not_allowed":unsupported?"unsupported_content":
         !body.trim()?"empty_text":"text_too_large";
       if (!await this.continuing(route) || !await this.deps.qualifyReceiver(route) || !await this.live())
         return false;
@@ -530,11 +629,13 @@ export class ConnectorIngressPump {
     for (let pageNumber = 0; pageNumber < 10 && !delivery.finished; pageNumber++) {
       const page = await this.read("events", {conversation_id: route.source.conversationId,
         delivery_id: delivery.id, after: delivery.cursor, limit: 30});
-      if (!Array.isArray(page.events) || !page.events.length || page.delivery_id !== delivery.id) return;
+      if (!Array.isArray(page.events) || !page.events.length || page.events.length > 30 || page.delivery_id !== delivery.id ||
+          page.conversation_id !== route.source.conversationId) throw new Error('wx recovery page identity is unconfirmed');
       for (const value of page.events) {
         const event = object(value);
-        if (!event || !positive(event.cursor) || event.cursor !== delivery.cursor + 1 || event.cursor > delivery.end) return;
-        if (event.kind === "message_observed" && event.direction === "incoming") {
+        if (!event || !positive(event.cursor) || event.cursor !== delivery.cursor + 1 || event.cursor > delivery.end)
+          throw new Error('wx recovery cursor escaped the frozen delivery');
+        if (incomingMessage(event)) {
           const message = object(event.message);
           const content=object(message?.content),body=content?.Text;
           const source: ConnectorSource = {source: route.source, deliveryId: delivery.id,
@@ -542,14 +643,15 @@ export class ConnectorIngressPump {
             participantId: key(message?.sender) ? message.sender : null, replyToEventCursor: null};
           const admitted=await this.deps.links.getBySource(route.projectId, source);
           const unhandled=await this.deps.links.getUnhandledBySource?.(route.projectId,source)??false;
-          const expectedText=typeof body==="string"&&body.trim().length>0&&body.length<=16000;
+          const expectedText=event.kind==='message_observed'&&!!source.participantId&&route.senderIds.includes(source.participantId)&&
+            typeof body==="string"&&body.trim().length>0&&body.length<=16000;
+          if(admitted&&unhandled)throw new Error("wx source has conflicting admitted and unhandled outcomes");
           if(expectedText){
             if(!admitted||admitted.messageId!==sourceId(source,"message")||
               admitted.messageOperationId!==sourceId(source,"operation"))
               throw new Error("wx unknown ingress has no matching platform message; keep original claim unresolved");
-          }else if(admitted&&unhandled)
-            throw new Error("wx source has conflicting admitted and unhandled outcomes");
-          else if(!unhandled)
+            delivery.recoveredReply?.sourceIds.set(source.eventCursor,admitted.messageId);
+          }else if(!unhandled)
             throw new Error("wx unsupported ingress has no saved disposition; keep original claim unresolved");
         }
         delivery.cursor = event.cursor;

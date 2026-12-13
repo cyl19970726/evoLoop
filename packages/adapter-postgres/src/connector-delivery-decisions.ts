@@ -17,7 +17,8 @@ export type TransportAttempt={routeVersion:number;recordTurnId:string|null;
 export type ClaimAttempt={routeVersion:number;observed:boolean;owner:string|null;epoch:number|null;
   cursorStart:number|null;cursorEnd:number|null};
 export type TerminalDeliveryObservation={owner:string;epoch:number;sessionRef:string;
-  conversationId:string;cursorStart:number;cursorEnd:number};
+  conversationId:string;cursorStart:number;cursorEnd:number;
+  status:'replied'|'skipped'|'deferred'|'draft';requestId:string|null};
 export type UnhandledDeliveryEvent={eventCursor:number;eventKind:string;direction:string;
   reason:'unsupported_content'|'empty_text'|'text_too_large'|'sender_not_allowed';contentLength:number;
   routeVersion:number;createdAt:string};
@@ -156,6 +157,13 @@ export class PgConnectorDeliveryDecisions {
       WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3`,[projectId,bindingId,deliveryId]);
     return result.rows[0]?of(result.rows[0]):null;
   }
+  /** Read independently of the bounded remote inbox. Two rows already prove ambiguity. */
+  async unresolved(projectId:string,bindingId:string):Promise<DeliveryDecision[]>{
+    const result=await this.db.query(`SELECT * FROM connector_delivery_decision
+      WHERE project_id=$1 AND binding_id=$2 AND state<>'completed'
+      ORDER BY delivery_id LIMIT 2`,[projectId,bindingId]);
+    return result.rows.map(of);
+  }
   async prepare(input:Omit<DeliveryDecision,'state'>):Promise<DeliveryDecision>{
     const result=await this.db.query(`INSERT INTO connector_delivery_decision
       (project_id,binding_id,delivery_id,route_version,route_owner,route_epoch,route_session_ref,
@@ -200,13 +208,27 @@ export class PgConnectorDeliveryDecisions {
     return result.rowCount===1;
   }
   async markCompleted(input:DeliveryDecision,terminal:TerminalDeliveryObservation):Promise<boolean>{
-    const result=await this.db.query(`UPDATE connector_delivery_decision SET state='completed',updated_at=now()
+    if(input.routeOwner!==terminal.owner || input.routeEpoch!==terminal.epoch ||
+      input.routeSessionRef!==terminal.sessionRef || input.conversationId!==terminal.conversationId ||
+      input.cursorStart!==terminal.cursorStart || input.cursorEnd!==terminal.cursorEnd) return false;
+    const result=await this.db.query(`UPDATE connector_delivery_decision d SET state='completed',updated_at=now()
       WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3
-        AND state IN ('complete_attempted','complete_unknown')
-        AND route_owner=$4 AND route_epoch=$5 AND route_session_ref=$6 AND conversation_id=$7
-        AND cursor_start=$8 AND cursor_end=$9`,
-      [input.projectId,input.bindingId,input.deliveryId,terminal.owner,terminal.epoch,
-        terminal.sessionRef,terminal.conversationId,terminal.cursorStart,terminal.cursorEnd]);
+        AND state IN ('complete_attempted','complete_unknown') AND state=$4
+        AND route_owner=$5 AND route_epoch=$6 AND route_session_ref=$7 AND conversation_id=$8
+        AND cursor_start=$9 AND cursor_end=$10 AND route_version=$11
+        AND decision=$12 AND request_id IS NOT DISTINCT FROM $13 AND content IS NOT DISTINCT FROM $16
+        AND CASE decision WHEN 'reply' THEN 'replied' WHEN 'draft' THEN 'draft'
+          WHEN 'defer' THEN 'deferred' WHEN 'skip' THEN 'skipped' END=$14
+        AND (CASE WHEN decision='reply' THEN
+          split_part($15::text,'.',1) ~ '^[A-Za-z][A-Za-z0-9_-]{0,39}$'
+          AND $15=split_part($15,'.',1)||'.'||request_id
+          ELSE request_id IS NULL AND $15 IS NULL END)
+        AND (decision='defer' OR NOT EXISTS (
+          SELECT 1 FROM connector_unhandled_event u WHERE u.project_id=d.project_id
+            AND u.binding_id=d.binding_id AND u.delivery_id=d.delivery_id))`,
+      [input.projectId,input.bindingId,input.deliveryId,input.state,terminal.owner,terminal.epoch,
+        terminal.sessionRef,terminal.conversationId,terminal.cursorStart,terminal.cursorEnd,
+        input.routeVersion,input.decision,input.requestId,terminal.status,terminal.requestId,input.content]);
     return result.rowCount===1;
   }
 }
