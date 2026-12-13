@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, type Principal } from "@evoloop/contracts";
 import { connectorRouteSchema, versionedConnectorRouteSchema,
-  type ConnectorRoute, type ConnectorRoutePage, type ConnectorRouteRecord,
+  type ConnectorBlockage, type ConnectorRoute, type ConnectorRoutePage, type ConnectorRouteRecord,
   type VersionedConnectorRoute } from "@evoloop/contracts/message-connectors";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
@@ -39,7 +39,8 @@ function publicDecision(decision:unknown){
 /** Reads the saved route and its actual receiver. No route is enabled by this API. */
 export function registerConnectorRouteReads(app: FastifyInstance, workflow: WorkflowService,
   routes: ConnectorRouteReader, canWrite: () => boolean, deliveries?:ConnectorDeliveryReader,
-  sources?:ConnectorSourceReader, canActivate?:(route:VersionedConnectorRoute)=>Promise<boolean>): void {
+  sources?:ConnectorSourceReader, canActivate?:(route:VersionedConnectorRoute)=>Promise<boolean>,
+  blockage?:(projectId:string,bindingId:string,version:number)=>ConnectorBlockage|undefined): void {
   const identity = async (principal: Principal | null, projectId: string, write = false) => {
     if (!principal || !isProjectMember(principal, projectId))
       throw new DomainError("FORBIDDEN", "Connector routes require project read permission");
@@ -53,7 +54,12 @@ export function registerConnectorRouteReads(app: FastifyInstance, workflow: Work
     await identity(request.principal, projectId);
     const query = z.strictObject({ limit: z.coerce.number().int().min(1).max(50).default(50),
       cursor: z.uuid().optional() }).parse(request.query);
-    return routes.list(projectId, query.limit, query.cursor);
+    const page = await routes.list(projectId, query.limit, query.cursor);
+    if (!blockage) return page;
+    return { ...page, items: page.items.map(route => {
+      const current = blockage(projectId, route.bindingId, route.version);
+      return current ? { ...route, blockage: current } : route;
+    }) };
   });
   app.get("/api/projects/:projectId/message-connectors/routes/:bindingId", async request => {
     const { projectId, bindingId } = z.strictObject({ projectId: z.uuid(), bindingId: z.uuid() }).parse(request.params);

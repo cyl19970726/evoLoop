@@ -130,6 +130,7 @@ import { TaskAttentionPump } from "./task-attention/pump.js";
 import { AcceptanceRelayService } from "./acceptance-relay/service.js";
 import { ordinaryRoleContext } from "./session-messages/role-context.js";
 import { ConnectorIngressPump } from "./message-connectors/pump.js";
+import { ConnectorIngressError } from "./message-connectors/blockage.js";
 import { currentConnectorBusinessActor } from "./message-connectors/business-actor.js";
 import { qualifyStandardConnectorRoute } from "./message-connectors/qualification.js";
 import { bindingOf } from "./runtime/runner.js";
@@ -952,7 +953,14 @@ const connectorIngress = runner && connectorGateway && integrations.messageConne
   observedReply: async route => observedPolicy(integrations.messageConnectors,
     (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).messageConnectors,route),
   pollIntervalMs: integrations.messageConnectors.pollIntervalMs,
-  onError: () => reconciliationLog("Connector ingress needs reconciliation; inspect the original wx delivery and saved source link."),
+  onError: (error, incident) => {
+    if (incident) {
+      const detail = error instanceof ConnectorIngressError ? ` (${error.message})` : "";
+      reconciliationLog(`Connector ingress blocked: project=${incident.projectId} binding=${incident.bindingId} delivery=${incident.deliveryId ?? "unknown"} reason=${incident.reason}${detail}`);
+      return;
+    }
+    reconciliationLog("Connector ingress cycle could not read its projects or routes.");
+  },
 }) : null;
 const residentQueue = new ResidentQueuePump({workflow:service,canWrite:lease.canWrite,
   messageBusy: (projectId, sessionId) => messageService.isBusy(projectId, sessionId),
@@ -1106,6 +1114,7 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
   drain: { control: drain, isMaintainer: principal => isInstanceMaintainer(pool, principal) },
   ...(runner ? {compaction:new CompactionMaintenance(pool,runner,{owned:()=>runtimeConfig?.compaction.owned!==false})} : {}),
   connectorRoutes, connectorDeliveries: connectorDecisions, connectorSources: connectorLinks,
+  ...(connectorIngress ? { connectorBlockage: connectorIngress.blockage.bind(connectorIngress) } : {}),
   canActivateConnectorRoute: qualifyConnectorRoute,
   taskAttentionPool: pool,
   objectJumpPool: pool,

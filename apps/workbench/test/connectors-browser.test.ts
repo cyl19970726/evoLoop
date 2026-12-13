@@ -73,7 +73,9 @@ test("微信连接 lists routes with their deliveries and keeps the create form 
   { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {
     const c = `/api/projects/${projectId}/message-connectors`;
     const { page, errors } = await open(t, path => {
-      if (path === `${c}/routes`) return { value: { items: [route, longRoute], nextCursor: null } };
+      if (path === `${c}/routes`) return { value: { items: [
+        { ...route, blockage: { deliveryId: 27, reason: "reply_conflict" } }, longRoute,
+      ], nextCursor: null } };
       if (path === `/api/projects/${projectId}/session-work/owned:${route.targetSessionId}`) return { value: agent(route.targetSessionId, "前端助手", "前端实现助手") };
       if (path.includes("/session-work/")) return { status: 404, value: { message: "not found" } };
       if (path === `${c}/routes/${route.bindingId}/deliveries`)
@@ -89,6 +91,8 @@ test("微信连接 lists routes with their deliveries and keeps the create form 
     const text = await card.innerText();
     assert.match(text, /启用\s*标准模式 · 第 3 版[\s\S]*微信 · 群聊 · 连接 wx-1[\s\S]*转给 前端实现助手/);
     assert.doesNotMatch(text, /active|wechat|v3|36000003/, "raw state, provider, version and agent ID stay out of the card body");
+    assert.match(text, /投递卡住\s*投递 27\s*原回复标识已被其他请求占用/);
+    assert.equal(await page.getByText("投递卡住", { exact: true }).count(), 1);
     const agentLink = new URLSearchParams((await card.getByRole("link", { name: "前端实现助手" }).getAttribute("href"))!.split("?")[1]);
     assert.equal(agentLink.get("session"), route.targetSessionId);
     assert.equal(agentLink.get("return"), `/p/${projectId}/connectors`, "the agent page offers 返回微信连接");

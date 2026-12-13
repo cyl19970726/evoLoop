@@ -37,12 +37,12 @@ after(async()=>{
 test('one saved send attempt survives a new store instance and refuses changed text',async()=>{
   const store=new PgConnectorDeliveryDecisions(pool);
   assert.equal(await store.markClaimAttempted(projectId,bindingId,7,1),true);
-  assert.deepEqual(await store.claim(projectId,bindingId,7),{routeVersion:1,observed:false,
+  assert.deepEqual(await store.claim(projectId,bindingId,7),{routeVersion:1,observed:false,retryAllowed:false,
     owner:null,epoch:null,cursorStart:null,cursorEnd:null});
   assert.equal(await store.markClaimAttempted(projectId,bindingId,7,1),false);
   assert.equal(await store.markClaimObserved(projectId,bindingId,7,1,{owner:'owner',epoch:1,
     cursorStart:2,cursorEnd:2}),true);
-  assert.deepEqual(await store.claim(projectId,bindingId,7),{routeVersion:1,observed:true,
+  assert.deepEqual(await store.claim(projectId,bindingId,7),{routeVersion:1,observed:true,retryAllowed:false,
     owner:'owner',epoch:1,cursorStart:2,cursorEnd:2});
   assert.equal(await store.markReserve(projectId,bindingId,7,1),true);
   assert.equal(await new PgConnectorDeliveryDecisions(pool).markReserve(projectId,bindingId,7,1),false);
@@ -132,7 +132,15 @@ test('observed claims and original replies survive restart and elect a single wr
     routePolicy:{...pin.routePolicy,senderIds:['different']}}),false);
   await one(s=>s.markClaimAttempted(...args,version,pin));
   assert.deepEqual(await store.pendingObservedClaims(projectId,bindingId),[13]);
+  assert.equal(await store.markClaimNotAcquired(...args,version+1),false);
+  await one(s=>s.markClaimNotAcquired(...args,version));
+  assert.deepEqual(await store.pendingObservedClaims(projectId,bindingId),[]);
+  assert.equal(await store.markClaimAttempted(...args,version,{...pin,applicationId:'other'}),false);
+  assert.equal(await store.markClaimObserved(...args,version,{owner:'owner',epoch:1,cursorStart:31,cursorEnd:31,
+    tokenHash:'b'.repeat(64)}),false);
+  await one(s=>s.markClaimAttempted(...args,version,pin));
   await one(s=>s.markClaimObserved(...args,version,{owner:'owner',epoch:1,cursorStart:31,cursorEnd:31,tokenHash:'b'.repeat(64)}));
+  assert.equal(await store.markClaimNotAcquired(...args,version),false);
   assert.equal((await store.claim(...args))?.pin?.applicationId,pin.applicationId);
   assert.equal((await store.claim(...args))?.tokenHash,'b'.repeat(64));
   assert.equal(await store.markReserve(...args,version),true);

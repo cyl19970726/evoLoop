@@ -160,7 +160,7 @@ test("an incoming sender outside the reviewed allowlist is recorded and denied",
 });
 
 type ConnectorReplyKind='native'|'bounded_unread';
-function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok', kinds=['message_observed']){
+function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok', kinds=['message_observed'], missingEditSender=false){
   const end=kinds.length+1;
   const pendingReview=new Map<number,ConnectorUnhandledEvent>();
   let admissions=0;
@@ -205,7 +205,8 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
       session_ref:'standard-session',already_reserved:false});}
     if(method==='events')return result(method,{conversation_id:conversationId,delivery_id:12,
       events:kinds.map((kind,index)=>({cursor:index+2,kind:kind==='image'?'message_observed':kind,
-        direction:'incoming',message:{sender:'peer',content:kind==='image'?{Image:{}}:{Text:'hello'}}})),
+        direction:'incoming',message:{sender:missingEditSender&&kind==='message_updated'?null:'peer',
+          content:kind==='image'?{Image:{}}:{Text:'hello'}}})),
       next_cursor:end,has_more:false});
     if(method==='record_turn'){assert.equal(params.turn_id,'native-turn');turnState='recorded';
       return result(method,{delivery_id:12,turn_state:'recorded',thread_id:'thread',turn_id:'native-turn'});}
@@ -479,7 +480,7 @@ test('incoming update alone remains reviewable after restart without a new messa
   assert.equal(fixture.calls.filter(method=>method==='inbox_claim').length,1);
 });
 
-for (const kind of ['image','message_updated']) {
+for (const kind of ['image']) {
   test(`text mixed with ${kind} retains review across replay and suppresses automatic reply`,async()=>{
     const fixture=standardDeliveryFixture('ok',['message_observed',kind]);
     await fixture.pump.tick();
@@ -496,6 +497,53 @@ for (const kind of ['image','message_updated']) {
     assert.equal(fixture.calls.filter(method=>method==='inbox_claim').length,1);
   });
 }
+
+test('a mixed edit stays inspectable while the reply to a fresh message can finish',async()=>{
+  const f=standardDeliveryFixture('ok',['message_observed','message_updated'],true);
+  await f.pump.tick();
+  f.finishReply('answer to the fresh message','native');
+  for(let tick=0;tick<8;tick++)await f.pump.tick();
+  assert.deepEqual([...f.admitted.keys()],[2]);
+  assert.equal(f.pendingReview.get(3)?.eventKind,'message_updated');
+  assert.equal(f.sends(),1);
+  assert.equal(f.completeParams()?.decision,'reply');
+  assert.deepEqual(f.errors,[]);
+});
+
+test('restart after finishing the transport and before saving its decision recovers once',async()=>{
+  const f=standardDeliveryFixture('ok',['message_observed']);
+  await f.pump.tick();
+  f.finishReply('answer','native');
+  for(let tick=0;tick<4&&!f.calls.includes('finish_turn');tick++)await f.pump.tick();
+  assert.ok(f.calls.includes('finish_turn'));
+  assert.equal(f.savedDecision(),null);
+  f.resume();
+  const restarted=f.createPump();
+  for(let tick=0;tick<8;tick++)await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal(f.sends(),1);
+  assert.equal(f.admissions(),1);
+  assert.equal(f.calls.filter(method=>method==='finish_turn').length,1);
+  assert.deepEqual(f.errors,[]);
+});
+
+test('restart after preparing a skip completes the original finished batch',async()=>{
+  const f=standardDeliveryFixture();
+  await f.pump.tick();
+  f.finishReply(null,'native');
+  for(let tick=0;tick<4&&!f.calls.includes('finish_turn');tick++)await f.pump.tick();
+  assert.ok(f.calls.includes('finish_turn'));
+  f.seedDecision('skip');
+  f.resume();
+  const restarted=f.createPump();
+  for(let tick=0;tick<6;tick++)await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal(f.completeParams()?.decision,'skip');
+  assert.equal(f.sends(),0);
+  assert.equal(f.admissions(),1);
+  assert.equal(f.calls.filter(method=>method==='finish_turn').length,1);
+  assert.deepEqual(f.errors,[]);
+});
 
 test('an update without a restart cannot be silently skipped or converted to a reply',async()=>{
   const fixture=standardDeliveryFixture('ok',['message_updated']);

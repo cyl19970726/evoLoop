@@ -18,7 +18,7 @@ export type DeliveryDecision = {
 export type TransportAttempt={routeVersion:number;recordTurnId:string|null;
   finishStatus:'completed'|'interrupted'|'failed'|null};
 export type ClaimAttempt={pin?:ReplyPin;tokenHash?:string;routeVersion:number;observed:boolean;owner:string|null;epoch:number|null;
-  cursorStart:number|null;cursorEnd:number|null};
+  cursorStart:number|null;cursorEnd:number|null;retryAllowed:boolean};
 export type TerminalDeliveryObservation={owner:string;epoch:number;sessionRef:string;
   conversationId:string;cursorStart:number;cursorEnd:number;
   status:'replied'|'skipped'|'deferred'|'draft';requestId:string|null};
@@ -43,10 +43,11 @@ export class PgConnectorDeliveryDecisions {
   prepareObserved(input:Omit<DeliveryDecision,'state'>){return prepareObserved(this.db,input);}
   advanceObserved(input:DeliveryDecision,action:ReplyAction){return advanceObserved(this.db,input,action);}
   async claim(projectId:string,bindingId:string,deliveryId:number):Promise<ClaimAttempt|null>{
-    const result=await this.db.query(`SELECT route_version,observed_at,owner,epoch,cursor_start,cursor_end,observed_pin,claim_token_hash
+    const result=await this.db.query(`SELECT route_version,observed_at,owner,epoch,cursor_start,cursor_end,observed_pin,claim_token_hash,retry_allowed
       FROM connector_claim_attempt WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3`,
       [projectId,bindingId,deliveryId]);
     const row=result.rows[0];return row?{routeVersion:Number(row.route_version),observed:!!row.observed_at,
+      retryAllowed:row.retry_allowed,
       ...(row.observed_pin?{pin:row.observed_pin,tokenHash:row.claim_token_hash}:{}),
       owner:row.owner??null,epoch:row.epoch===null?null:Number(row.epoch),
       cursorStart:row.cursor_start===null?null:Number(row.cursor_start),
@@ -56,7 +57,16 @@ export class PgConnectorDeliveryDecisions {
     if(pin)return claimObservedRoute(this.db,projectId,bindingId,deliveryId,routeVersion,pin);
     const result=await this.db.query(`INSERT INTO connector_claim_attempt
       (project_id,binding_id,delivery_id,route_version) VALUES($1,$2,$3,$4)
-      ON CONFLICT DO NOTHING RETURNING delivery_id`,[projectId,bindingId,deliveryId,routeVersion]);
+      ON CONFLICT (project_id,binding_id,delivery_id) DO UPDATE SET retry_allowed=false
+      WHERE connector_claim_attempt.retry_allowed AND connector_claim_attempt.observed_pin IS NULL
+        AND connector_claim_attempt.route_version=excluded.route_version
+      RETURNING delivery_id`,[projectId,bindingId,deliveryId,routeVersion]);
+    return result.rowCount===1;
+  }
+  async markClaimNotAcquired(projectId:string,bindingId:string,deliveryId:number,routeVersion:number):Promise<boolean>{
+    const result=await this.db.query(`UPDATE connector_claim_attempt SET retry_allowed=true
+      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND route_version=$4
+        AND observed_at IS NULL AND NOT retry_allowed RETURNING delivery_id`,[projectId,bindingId,deliveryId,routeVersion]);
     return result.rowCount===1;
   }
   async markClaimObserved(projectId:string,bindingId:string,deliveryId:number,routeVersion:number,
@@ -64,7 +74,7 @@ export class PgConnectorDeliveryDecisions {
     const result=await this.db.query(`UPDATE connector_claim_attempt SET observed_at=now(),
       owner=$5,epoch=$6,cursor_start=$7,cursor_end=$8,claim_token_hash=$9
       WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND route_version=$4
-        AND observed_at IS NULL RETURNING delivery_id`,
+        AND observed_at IS NULL AND NOT retry_allowed RETURNING delivery_id`,
       [projectId,bindingId,deliveryId,routeVersion,value.owner,value.epoch,value.cursorStart,value.cursorEnd,value.tokenHash??null]);
     return result.rowCount===1;
   }
@@ -239,7 +249,10 @@ export class PgConnectorDeliveryDecisions {
           ELSE request_id IS NULL AND $15 IS NULL END)
         AND (decision='defer' OR NOT EXISTS (
           SELECT 1 FROM connector_unhandled_event u WHERE u.project_id=d.project_id
-            AND u.binding_id=d.binding_id AND u.delivery_id=d.delivery_id))`,
+            AND u.binding_id=d.binding_id AND u.delivery_id=d.delivery_id
+            AND (u.event_kind<>'message_updated' OR NOT EXISTS (
+              SELECT 1 FROM connector_message_link l WHERE l.project_id=d.project_id
+                AND l.binding_id=d.binding_id AND l.delivery_id=d.delivery_id))))`,
       [input.projectId,input.bindingId,input.deliveryId,input.state,terminal.owner,terminal.epoch,
         terminal.sessionRef,terminal.conversationId,terminal.cursorStart,terminal.cursorEnd,
         input.routeVersion,input.decision,input.requestId,terminal.status,terminal.requestId,input.content]);

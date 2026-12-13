@@ -2,7 +2,7 @@
 
 这一页回答接入一个外部消息平台、或排查“消息没到、没回”时要先知道的事：平台上的一条消息怎样进入系统，按什么路由交给哪个 Session，回复怎样发回去，谁有权配置和触发，结果不明时怎样恢复。读完应该能说出一条消息每一步留下了什么记录、该去哪里读，以及哪些情况下系统故意不回复。
 
-依据是 `apps/coordinator/src/message-connectors/`（路由 API、资格检查、入站泵）、`packages/contracts/src/message-connectors.ts`（路由与来源合同）、`packages/connector-wechat`（网关命令封装）和迁移 063–066、090、137；本页和代码不一致时以代码为准。表结构见[存储 · 外部连接与出站](storage.md#外部连接与出站)，最小配置与核验步骤见[标准模式接入](../development/wechat-standard-connector.md)。
+依据是 `apps/coordinator/src/message-connectors/`（路由 API、资格检查、入站泵）、`packages/contracts/src/message-connectors.ts`（路由与来源合同）、`packages/connector-wechat`（网关命令封装）和迁移 063–066、090、137、141；本页和代码不一致时以代码为准。表结构见[存储 · 外部连接与出站](storage.md#外部连接与出站)，最小配置与核验步骤见[标准模式接入](../development/wechat-standard-connector.md)。
 
 [![一条外部消息的来回：入站泵向网关认领一个 delivery，预留 Turn，分页读事件并按来源去重写成平台消息；目标 Session 的消息泵开 Turn 处理并保存回复；全部结束后记录代表 Turn，冻结回复决定，按原请求 ID 发送，最后结算 delivery](../assets/connector-message-roundtrip.png)](../assets/connector-message-roundtrip.html)
 
@@ -38,7 +38,7 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | 阶段 | 做什么 | 留下的记录 |
 | --- | --- | --- |
 | 核对绑定 | `binding` 返回的会话、`owner`、`epoch`、`control=active`、`owner_session_ref`、`thread_id` 必须与路由的 `owner/epoch/sessionRef/targetThreadId` 逐项相等 | — |
-| 认领 | `inbox_status` 里有 `pending` 的 delivery 时，先保存首次认领尝试，再调 `inbox_claim`；返回的 delivery ID 和游标范围必须与 `pending` 行一致。同一会话同时有多于一个 `claimed` 的 delivery 时报错 | `connector_claim_attempt` |
+| 认领 | `inbox_status` 里有 `pending` 的 delivery 时，先保存首次认领尝试，再调 `inbox_claim`；返回的 delivery ID 和游标范围必须与 `pending` 行一致。逐页核完 `inbox_status` 才检查是否还有其他已领批次 | `connector_claim_attempt` |
 | 预留 Turn | `inbox_show` 核对原 delivery 身份；查 `transport_status` 后、调用 `reserve_turn` 前先保存首次尝试 | `connector_transport_attempt` |
 | 读事件、入队 | `events` 分页读，每页至多 30 条、一次至多 10 页。游标必须逐条连续且不越出冻结的范围。入站 `message_observed` 按正文和发言人筛选，`message_updated` 留待人工核对 | 平台消息＋`connector_message_link`，或 `connector_unhandled_event` |
 | Session 处理 | 平台消息进入目标 Session 的普通消息队列，平台队列串行处理；消息泵按普通消息的原生准入开 Turn | `session_message`、`session_message_processing`（含 `response_kind`） |
@@ -58,11 +58,13 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | `empty_text` | 文本为空或只有空白 |
 | `text_too_large` | 文本超过 16000 字符 |
 
+已有合规新消息的批次可以回复新消息。批次中的 `message_updated` 仍逐条留在明细中供核对，其正文不进入智能体，也不触发新一轮。只有编辑记录或仍有其他待查事件的批次保留 `defer`。
+
 **回复决定。** 回复文字由这些消息已保存的响应按顺序拼成。决定在任何 `send_text` 之前冻结，连同原请求 ID、内容和唯一的尝试状态一起保存：
 
 | 决定 | 条件 | 交给 `complete` 的内容 |
 | --- | --- | --- |
-| `defer` | 有消息 `failed` 或 `cancelled`；有未处理事件；有 `bounded_unread` 响应；或响应超过 65536 字节 | 原因说明，提示核对已保存的 Connector 记录 |
+| `defer` | 有 `failed` 或 `cancelled` 消息、有待核事件、有 `bounded_unread` 响应，或响应超过 65536 字节 | 原因说明，提示核对已保存的 Connector 记录 |
 | `reply` | 有响应文字，路由能力 `sendText=true`、`sendTargets` 包括来源会话，且文字不超过 2000 字符、16000 字节、不含控制字符 | 原请求 ID（由路由、delivery 和路由版本算出） |
 | `draft` | 有响应文字，但超出上述发送限制或没有发送资格 | 草稿文字和固定的待审原因，原因不含原文 |
 | `skip` | Session 没有产生回复文字 | 原因说明 |
@@ -78,14 +80,14 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | 阶段 | 允许的动作 | 必须留在原批次的情况 |
 | --- | --- | --- |
 | 首次认领 | 在认领前固定项目、绑定、版本、应用、来源、策略和 Thread。成功后记录原认领令牌的摘要。 | 原来源或应用已有同批次记录、已有认领缺凭据、切换前留下的旧发送决定。旧键只读，不为旧意图分配新键。 |
-| 原 Turn 为 `recorded` | 核对所有来源、消息和处理结果，冻结原回复、代表 Turn、应用及随机创建标识。只有本次插入决定并成功记录首次尝试的执行者可调用一次 `create_reply_once`。 | 新建冲突、重启时已是 `prepared`、授权撤回、消息不全、待核事件或来源漂移。禁止复用现有同文意图或转用普通发送。 |
-| 回读原发送 | `reply_result` 必须匹配创建标识、应用、会话、完整请求键、原文 UTF-8 摘要。只认首尝试的 `ui_observed` 或 `recipient_confirmed`。 | `managed_queued` 零次或 `attempt_recorded` 首次在途时等待。查不到、未知、失败或关联冲突均不改键、不补发。 |
-| 关联原回复 | 再核当前资格和原认领、Thread、Turn、发送范围。先保存完成尝试，再调用一次 `complete_observed_reply`。 | 回执不明时只回读。`claimed` 不能放行，`replied` 也不能单独证明 Turn 已结束。 |
-| 结束原 Turn | 唯一的 `replied` 行和原键结果一致，且原传输仍为 `recorded`，才保存结束尝试并调用一次 `finish_turn`。 | 只有原投递为 `replied`、原 Turn 为 `completed`、本库有结束尝试且活动传输列表为空，条件更新成功后才能在后续轮次认领下一批。 |
+| 原 Turn 为 `recorded` | 核对所有来源、消息和处理结果，冻结原回复、代表 Turn、应用及随机创建标识。重新核权限后用条件更新保存首次尝试，随即用原参数调用 `create_reply_once`。 | 新建冲突、授权撤回、候选消息与冻结证据不符或仍有待查事件。禁止复用现有同文意图或转用普通发送。 |
+| 回读原发送 | `reply_result` 必须匹配创建标识、应用、会话、完整请求键、原文 UTF-8 摘要。只认首尝试的 `ui_observed` 或 `recipient_confirmed`。 | `managed_queued` 零次或 `attempt_recorded` 首次在途时等待。只有原 `reply_result` 明确回 `not_found`，且现行外发资格仍成立，才用完全相同的创建参数再调用。结果不明、发送失败或创建冲突均保留原批次。 |
+| 关联原回复 | 再核当前资格和原认领、Thread、Turn、发送范围。先保存完成尝试，再调用 `complete_observed_reply`。 | 先读原批次。仍为 `claimed`、原令牌及已观察回复都匹配时，可以用原参数重试关联。`replied` 还需核原 Turn。 |
+| 结束原 Turn | 唯一的 `replied` 行和原键结果一致，且原传输仍为 `recorded`，才保存结束尝试并调用 `finish_turn`。重试前仍须读到原传输为 `recorded`，并核对原令牌与终态意图。 | 只有原投递为 `replied`、原 Turn 为 `completed`、本库有结束尝试且活动传输列表为空，条件更新成功后才能在后续轮次认领下一批。 |
 
-首次认领前，先读完网关绑定并复核权限，再写入独占的认领尝试。写入前的读取失败不会占用批次，下一轮可重新核对。写入后只在本地检查进程是否停止及写入租约是否仍有效，随即调用 `inbox_claim`。从写入起，进程中断、租约丢失或回包丢失都可能导致结果不明。即使收件箱仍显示 `pending`，也只能核对原认领，不能自动再领。
+首次认领前，先读完网关绑定并复核权限，再写入独占的认领尝试。写入前的读取失败不会占用批次，下一轮可重新核对。写入后只在本地检查进程是否停止及写入租约是否仍有效，随即调用 `inbox_claim`。从写入起，进程中断、租约丢失或回包丢失都可能导致结果不明。收件箱仍显示 `pending` 不能证明未领取。只有收到明确的 `session_busy` 或 `empty` 并保存未领取结果，才允许后续在同一绑定与版本重新尝试。
 
-原 Turn 已 `recorded` 且还没有保存发送决定时，暂停期间禁止新建回复。恢复为 `active` 后，只有原绑定、应用、会话、参与者与目标范围、权限和策略摘要均与首次认领时一致，才可沿用原版本继续。当前路由版本可增加，认领和传输的版本必须仍与原记录相同。缺少原策略快照时停下核对，不能从当前配置补造。已落库的 `prepared` 决定仍不能重放。
+原 Turn 已 `recorded` 且还没有保存发送决定时，暂停期间禁止新建回复。恢复为 `active` 后，只有原绑定、应用、会话、参与者与目标范围、权限和策略摘要均与首次认领时一致，才可沿用原版本继续。当前路由版本可增加，认领和传输的版本必须仍与原记录相同。缺少原策略快照时停下核对，不能从当前配置补造。已落库的 `prepared` 决定尚未写过网关，需核对冻结证据并成功保存首次尝试后才能继续。
 
 应用请求键固定为 `reply-{conversation_id}-{delivery_id}`，由网关添加一次应用前缀。相同键和相同正文不足以认领另一笔发送，创建标识必须匹配原记录。创建标识、令牌和校验摘要不进入工作台详情。协议核实的是发送记录和投递处理过程，真实收件仍需独立证据。
 
@@ -181,20 +183,20 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 
 ## 5. 结果不明时怎样恢复
 
-原则：**每次外部写入之前先保存首次尝试；结果不明时只按原 ID 读回，不换 ID 重发。**
+**每一步外部写入前先保存首次尝试。** 回执不明时先按原 ID 读回。只有上文列出的读回结果允许重试原意图。
 
 | 情况 | 怎样处理 |
 | --- | --- |
-| 认领、预留、记录 Turn 或结束 Turn 的回执不明 | 该路由在本进程里标为不确定；之后只读原 delivery 的网关状态（`inbox_status`、`inbox_show`、`transport_status`）和本库记录，不重新认领、不换 Turn。已保存了尝试但网关里查不到预留时报错，等人核对 |
+| 认领、预留或记录 Turn 的回执不明 | 该路由在本进程里标为不确定；之后只读原 delivery 的网关状态（`inbox_status`、`inbox_show`、`transport_status`）和本库记录，不重新认领、不换 Turn。已保存了尝试但网关里查不到预留时报错，等人核对 |
 | 认领之后进程重启 | 从网关里 `claimed` 的 delivery 和本库保存的决定、传输尝试恢复，沿用原来的路由版本继续 |
-| 待查批次重启时原 Turn 已结束 | 先核对原路由版本、结束尝试和网关终态，再逐条回读原批次的消息或待查记录。只有记录完整且决定未冲突时才按 `defer` 结算。缺记录或决定冲突时保留原认领，交人工核查 |
+| 批次重启时原 Turn 已结束 | 核对原版本、结束尝试和原 `inbox_show` 终态，确认没有活动传输，再逐条回读冻结批次。当原决定还未保存或已保存非回复决定时，按已核对的终态和原记录结算。记录缺失或冲突时保留原认领 |
 | 入队结果不明 | 逐条事件核对：合规文本必须有 ID 匹配的平台消息，其余必须有未处理记录；缺了就保持原认领未结 |
 | `send_text` 回执不明 | 只调 `result` 查原请求 ID；`result` 也查不清就留到下一轮，不生成新请求 ID、不改正文重发 |
 | 已尝试发送，进程在 `complete` 前重启 | 只在原 Turn 已完成、原代表 Turn 与逐条来源和消息相符、正文及原请求 ID 未变时，恢复 `attempted` 或 `observed` 的回复查询。只查原键，不重发。`prepared`、缺记录或身份冲突均停下核对 |
 | `complete` 已尝试或回执不明 | 先按项目和路由找本库未结决定，再与原会话的 `inbox_status` 核对。必须只有一条未结决定、一个匹配的 delivery，且 owner、epoch、Session、游标范围及网关提供的 Thread 都一致。通过下方终态核验后，按原决定和尝试状态条件更新，成功后下一轮才可认领新批次 |
 | `finish_turn` 之后 | 网关的 `transport_status` 只列出 `reserved`、`recorded` 的活动传输，结束后可能不再列出这个 delivery；缺行不能证明完成，终态从原 `inbox_show` 读 |
 
-**终态核验。** `reply`、`draft`、`skip`、`defer` 分别只接受 `replied`、`draft`、`skipped`、`deferred`。待核事件只允许 `defer`。只有回复可以携带请求 ID，必须与原 `result` 查到的应用前缀和本地键完全相同，并查到已观察状态、一次尝试及与原回复 UTF-8 正文相符的 SHA-256 摘要。查不到本批、出现重复或其他已认领批次、结果冲突、条件更新失败时，保留原记录并停止下一批。其他历史批次不参与判定。收件箱历史按响应字节上限完整校验，不套用活动传输的 16 条上限。
+**终态核验。** `reply`、`draft`、`skip`、`defer` 分别只接受 `replied`、`draft`、`skipped`、`deferred`。需要人工核对的事件只允许 `defer`。仅随新消息留存的编辑记录按上方的回复规则处理。只有回复可以携带请求 ID，必须与原 `result` 查到的应用前缀和本地键完全相同，并查到已观察状态、一次尝试及与原回复 UTF-8 正文相符的 SHA-256 摘要。查不到本批、出现重复或其他已认领批次、结果冲突、条件更新失败时，保留原记录并停止下一批。其他历史批次不参与判定。收件箱用 `after_delivery_id`、`limit` 分页，按 `has_more` 和 `next_after_delivery_id` 读到最后一页。活动传输单独从 `transport_status` 读。
 
 **默认协议的兼容边界。** 部分网关在观察到发送结果后不接受普通 `complete`，即使发送已可见，也必须等原投递有匹配的终态记录。不能换键、重发或把已观察当作结批成功。
 
@@ -207,7 +209,7 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | 看到的 | 说明 |
 | --- | --- |
 | delivery 不在列表里 | 还没有认领：查路由状态、资格检查和网关的 `inbox_status` |
-| 详情里有 `unhandled` | 发言人不在名单或内容不是合规文本；该 delivery 会是 `defer`，不能当作静默跳过 |
+| 详情里有 `unhandled` | 先看事件类型和原因。编辑随合规新消息入批时仅留痕。只有编辑、或有其他待查事件的批次会暂缓 |
 | 平台消息停在 `queued`、`processing` 或 `unknown` | Session 还没处理完或结果不明，按 Session 消息的规则处理 |
 | 决定是 `draft`、`defer` 或 `skip` | 按上面的决定表，系统有意不外发 |
 | 决定 `reply`，状态 `attempted` | 发送已尝试，回执是 `pending`、`managed_queued` 或不明，只按原请求 ID 读 `result` |
