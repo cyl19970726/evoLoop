@@ -119,6 +119,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const legacyRequest = { ...request, id: key(17), taskId: null, detail: "没有关联任务的完整原请求。", readerBrief: null };
 
   const freeRequest = { ...legacyRequest, id: key(18), options: [], readerBrief: { question: "下一次检查什么？", facts: [] } };
+  let allowDecisionReread = true;
   const requestCommands: Array<{ requestId: string; answer: string; reason: string; expectedVersion: number }> = [];
   const open = async (width: number, height: number, mode: "decision" | "requests" | "calm" | "failure", first = "overview", reviewCheckMethod = reviewMethod, comparisonMethod: string | null = historicalMethod) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
@@ -141,7 +142,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
       items: [{ id: key(9), projectId, outcome: `到 ${dated}，${digest}。旧附注。` }], nextCursor: null,
     } }));
     const openRequests = new Map([request, legacyRequest, freeRequest].map(item => [item.id, item]));
-    await page.route(`${routeBase}/decisions-for-me`, route => route.fulfill(mode === "failure" ? { status: 503, json: {} } : { json: {
+    await page.route(`${routeBase}/decisions-for-me`, route => route.fulfill(mode === "failure" || mode === "requests" && !allowDecisionReread ? { status: 503, json: {} } : { json: {
       items: mode === "requests" ? [...openRequests.values()] : [], observedAt: now.toISOString(),
     } }));
     if (mode === "requests") await page.route("**/api/commands", route => {
@@ -153,6 +154,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
       requestCommands.push(command);
       if (item.id === legacyRequest.id && item.version === legacyRequest.version) {
         openRequests.set(item.id, { ...item, version: item.version + 1 });
+        allowDecisionReread = false;
         return route.fulfill({ status: 409, json: { code: "VERSION_CONFLICT", message: "The request changed" } });
       }
       assert.equal(command.expectedVersion, item.version);
@@ -394,8 +396,12 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await missing.getByLabel("理由（选填）").fill("本轮先收尾");
     await submit.click();
     await missing.getByRole("alert").waitFor();
+    const reread = missing.getByRole("button", { name: "重试读取请求" });
+    await reread.waitFor();
     assert.equal(await missing.getByLabel("理由（选填）").inputValue(), "本轮先收尾");
     assert.equal(await choice.getAttribute("aria-pressed"), "true");
+    allowDecisionReread = true;
+    await reread.click();
     await missing.getByRole("button", { name: "查看新版并继续答复" }).click();
     await submit.click();
     await missing.getByText("已答复：本轮结束").waitFor();

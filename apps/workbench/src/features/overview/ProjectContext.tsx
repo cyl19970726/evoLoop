@@ -5,9 +5,10 @@ import { hasPermission, mayRespondAsHuman, type Principal } from "@evoloop/contr
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
 import { Icon, cn, toneColor } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
+import { ApiError } from "../../shared/api";
 import { actorText } from "../../shared/actorPresentation";
 import { appHistory, onAddressChange } from "../../shared/navigation";
-import { decisionRequestAnchor } from "../../shared/routes";
+import { decisionRequestAnchor } from "../../shared/decisionRequestLink";
 import { projectQueryOptions, useProjectQuery } from "../../shared/query";
 import { pageStack } from "../../shared/ui/pageBlocks";
 import { date, href } from "../../shared/ui/shared";
@@ -65,10 +66,12 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const workReadable = !!work.data && !work.isError;
   const waiting = new Set(rows.filter(row => !row.verified || row.wait || row.item.reader?.kind === "followed").map(row => row.item.taskId));
   const closed = new Set(work.data?.items.filter(item => item.taskState === "done" || item.taskState === "cancelled").map(item => item.taskId));
-  const requests = (decisions.isError ? [] : decisions.data?.items ?? []).filter(item => {
+  const decisionReadDenied = decisions.error instanceof ApiError && [401, 403].includes(decisions.error.status);
+  const requests = (decisionReadDenied ? [] : decisions.data?.items ?? []).filter(item => {
     if (!canDecide(item, principal, projectId)) return false;
     // An open request addressed to this reader has its own lifecycle, even when a linked Task is waiting or closed.
     if (item.kind === "decision_request") return true;
+    if (decisions.isError) return false;
     const task = linkedTask(item);
     return !task || workReadable && !waiting.has(task) && !closed.has(task);
   });
@@ -133,7 +136,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     prompts.some(prompt => prompt.isError) || questions.some(question => question.isError);
   const decisionLoading = decisions.isPending || work.isPending || prompts.some(prompt => prompt.isPending) || questions.some(question => question.isPending);
   const pendingDecisions = cards.filter(card => !card.request || !answeredById.has(card.id)).length;
-  const decisionSummary = decisionLoading ? "正在核对要你决定的事" : decisionIncomplete ? (pendingDecisions ? `已确认 ${pendingDecisions} 件事要你决定` : "今天要你决定的事暂未核对完整")
+  const decisionSummary = decisionLoading ? "正在核对要你决定的事" : decisionIncomplete ? (pendingDecisions && !decisions.isError ? `已确认 ${pendingDecisions} 件事要你决定` : "今天要你决定的事暂未核对完整")
     : pendingDecisions ? `今天有 ${pendingDecisions} 件事要你决定` : "今天没有要你决定的事";
   const lastDay = lastDayFacts(observable, rows, later, reportMilestones, now);
   const tasksPending = work.isPending || details.isPending && needed.length > 0;
@@ -150,13 +153,14 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
       deadline={goals.isPending ? "正在读取目标" : goals.isError ? "目标暂未读回" : digest.deadline} milestones={goalMilestones} pending={tasksPending}
       milestoneState={milestones.isError ? "里程碑暂未读回" : milestones.isPending ? "正在读取里程碑" : otherMilestones ? "当前目标还没有里程碑" : "还没有里程碑"} />
     <section aria-labelledby="today-decisions" data-today-block="decisions" className="flex min-w-0 flex-col gap-3">
-      <h2 id="today-decisions" className={cn(todayHeading, "scroll-mt-16")}>要你决定{cards.length > 0 && <span className="font-normal" style={{ color: toneColor("waiting") }}> · {pendingDecisions}</span>}</h2>
+      <h2 id="today-decisions" className={cn(todayHeading, "scroll-mt-16")}>要你决定{cards.length > 0 && !decisions.isError && <span className="font-normal" style={{ color: toneColor("waiting") }}> · {pendingDecisions}</span>}</h2>
       {cards.length > 0 && <div className={cn(todayPanel, "py-1")}>{cards.map(card => {
         if (card.request) {
           const item = card.request;
           return <Suspense key={item.id} fallback={<p className={cn(muted, "my-2")} role="status">正在打开决定请求…</p>}>
             <DecisionAnswer context={context} item={item} targeted={hash === `#${decisionRequestAnchor(item.id)}`}
-              answered={answeredById.get(item.id)} onStale={() => void decisions.refetch()}
+              answered={answeredById.get(item.id)} readFailed={decisions.isError}
+              busyReading={decisions.isFetching} onReread={() => void decisions.refetch()}
               onAnswered={answer => setAnsweredRequests(previous => [...previous, { item, answer }])} />
           </Suspense>;
         }

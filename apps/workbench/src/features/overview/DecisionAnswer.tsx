@@ -4,7 +4,7 @@ import type { DecisionItem } from "@evoloop/contracts/decision-requests";
 import { Button, Icon, cn, toneColor } from "@evoloop/ui";
 import { dutyName, plainNames } from "../../shared/actorNames";
 import { useCommand, type MutationContext } from "../../shared/command";
-import { decisionRequestAnchor } from "../../shared/routes";
+import { decisionRequestAnchor } from "../../shared/decisionRequestLink";
 import { date } from "../../shared/ui/shared";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { DecisionEvidence } from "./decisionEvidence";
@@ -15,13 +15,15 @@ export type InlineDecision = Extract<DecisionItem, { kind: "decision_request" }>
 const label = "text-label text-muted-foreground";
 const field = "min-w-0 rounded-md border border-border bg-field px-2.5 py-2 text-label text-foreground outline-none focus-visible:shadow-[var(--focus-ring)]";
 
-export default function DecisionAnswer({ context, item, targeted, answered, onAnswered, onStale }: {
+export default function DecisionAnswer({ context, item, targeted, answered, readFailed, busyReading, onAnswered, onReread }: {
   context: MutationContext;
   item: InlineDecision;
   targeted: boolean;
   answered: string | undefined;
   onAnswered(answer: string): void;
-  onStale(): void;
+  readFailed: boolean;
+  busyReading: boolean;
+  onReread(): void;
 }) {
   const panel = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -33,9 +35,9 @@ export default function DecisionAnswer({ context, item, targeted, answered, onAn
   const { facts, advice } = splitAdvice(item.readerBrief?.facts ?? [], item.detail);
   const suggestion = suggestedAnswer(advice, item.options);
   const question = plainNames(item.readerBrief?.question ?? "决定问题待发起人补充");
-  const command = useCommand(context, String(item.version), { onStale });
+  const command = useCommand(context, String(item.version), { onStale: onReread });
   const writable = hasDecisionAuthority(context.principal, context.projectId, "task");
-  const disabled = !writable || context.blocked || command.busy || command.unconfirmed || command.stale || command.baselineChanged;
+  const disabled = !writable || context.blocked || readFailed || command.busy || command.unconfirmed || command.stale || command.baselineChanged;
   const asker = dutyName(item.proposedBy, context.principal.actorId) ?? "未登记名称的身份";
 
   useEffect(() => {
@@ -75,14 +77,14 @@ export default function DecisionAnswer({ context, item, targeted, answered, onAn
     </div> : <>
       <div className="flex min-w-0 items-start gap-2 py-2 compact:gap-4">
         <h3 className="m-0 min-w-0 flex-1">
-          <button ref={trigger} type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(value => !value)}
-            className="flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md border-0 bg-transparent py-1.5 text-left outline-none hover:bg-selected focus-visible:shadow-[var(--focus-ring)] compact:gap-3">
+          <Button ref={trigger} variant="row" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(value => !value)}
+            className="min-w-0 items-start gap-2 py-1.5 compact:gap-3">
             <Icon name="chevron-right" size={16} className={cn("mt-0.5 shrink-0 text-muted-foreground", open && "rotate-90")} />
             <span className="flex min-w-0 flex-col gap-0.5">
               <span className="text-figure font-semibold text-foreground">{question}</span>
               {advice && <span data-daily-advice="" className="text-label font-normal" style={{ color: toneColor("waiting") }}>建议：{plainNames(advice)}</span>}
             </span>
-          </button>
+          </Button>
         </h3>
         {suggestion !== null && writable && <Button size="compact" className="mt-1 border border-primary text-primary" disabled={disabled} onClick={() => answer(suggestion)}>按建议</Button>}
       </div>
@@ -123,8 +125,12 @@ export default function DecisionAnswer({ context, item, targeted, answered, onAn
         </div>}
       </div>
       {command.outcome && !command.outcome.applied && <p className="m-0 pb-2 text-label text-destructive compact:pl-7" role="alert">{command.outcome.message}</p>}
-      {command.awaitingReread && <p className={cn(label, "m-0 pb-2 compact:pl-7")}>正在核对请求的新版本，已保留你的输入。</p>}
-      {command.baselineChanged && !command.awaitingReread && <Button variant="link" className="mb-2 compact:ml-7"
+      {readFailed && <div className={cn(label, "flex flex-wrap items-center gap-x-2 pb-2 compact:pl-7")}>
+        <span role="status">暂未读到当前请求，已保留你的输入。</span>
+        <Button variant="link" disabled={busyReading} onClick={onReread}>重试读取请求</Button>
+      </div>}
+      {!readFailed && command.awaitingReread && <p className={cn(label, "m-0 pb-2 compact:pl-7")}>正在核对请求的新版本，已保留你的输入。</p>}
+      {!readFailed && command.baselineChanged && !command.awaitingReread && <Button variant="link" className="mb-2 compact:ml-7"
         onClick={() => { command.rebase(); setOpen(true); }}>查看新版并继续答复</Button>}
       {command.unconfirmed && <Button variant="link" className="mb-2 compact:ml-7" disabled={command.checking}
         onClick={() => void command.readBack()}>核对原操作</Button>}
