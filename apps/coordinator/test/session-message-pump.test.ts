@@ -560,6 +560,53 @@ test('a bound Turn absent from history stays unknown while any never-started pro
   }
 });
 
+// ---- 12-13: a lost start acknowledgement with no bound Turn held the Leader's recovery gate shut ----
+test('an unknown start with no bound Turn and no native Turn begun since the dispatch fails as never started without reading Items',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'unknown');
+  const startedAt='2026-12-13T03:52:02.229Z',now=Date.parse(startedAt)+11*60_000;
+  const proofs:unknown[]=[];let unknown=0,itemReads=0;
+  const service={pending:async()=>[m],session:async()=>session(target),
+    processing:async()=>({operationId:randomUUID(),nativeTurnId:null,state:'unknown',startedAt}),
+    markUnknown:async()=>{unknown++;},bindTurn:async()=>{throw new Error('must not bind');},
+    failNeverStarted:async(_p:string,id:string,proof:unknown)=>{assert.equal(id,m.id);proofs.push(proof);}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},
+    listTurns:async()=>({data:[{id:'turn-newest',status:'completed',completedAtUtc:'2026-12-13T03:51:59.300Z'},
+      {id:'turn-older',status:'completed',completedAtUtc:'2026-12-13T03:50:16.199Z'}],nextCursor:'older'}),
+    // A Leader Turn can hold more Items than the bounded marker scan reads; the proof must not depend on reading them.
+    listItems:async()=>{itemReads++;throw new Error('native history exceeds bounded recovery window');}};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;},nativeTurn:()=>null,now:()=>now});
+  await pump.tick();
+  assert.equal(unknown,0);assert.equal(itemReads,0);
+  assert.deepEqual(proofs,[{nativeTurnId:null,newestTurnId:'turn-newest',newestCompletedAtUtc:'2026-12-13T03:51:59.300Z',processingStartedAt:startedAt}]);
+});
+
+test('an unbound start is not judged never started while dispatching, inside the grace, or after a Turn that ended later',async()=>{
+  const startedAt='2026-12-13T03:52:02.229Z',after=Date.parse(startedAt)+11*60_000;
+  const before={id:'turn-newest',status:'completed',completedAtUtc:'2026-12-13T03:51:59.300Z'};
+  const cases:[string,'unknown'|'dispatching',number,{id:string;status:string;completedAtUtc:string|null}[]][]=[
+    ['still dispatching','dispatching',after,[before]],
+    ['inside the grace','unknown',Date.parse(startedAt)+60_000,[before]],
+    ['newest Turn ended after the dispatch began','unknown',after,[{id:'turn-after',status:'completed',completedAtUtc:'2026-12-13T03:53:00.000Z'},before]],
+    ['newest Turn running','unknown',after,[{id:'turn-live',status:'inProgress',completedAtUtc:null},before]],
+    ['empty history','unknown',after,[]],
+  ];
+  for(const [name,state,now,turns] of cases){
+    const target=randomUUID(),m=message(randomUUID(),target,state==='dispatching'?'processing':'unknown');
+    let failed=0,unknown=0;
+    const service={pending:async()=>[m],session:async()=>session(target),
+      processing:async()=>({operationId:randomUUID(),nativeTurnId:null,state,startedAt}),
+      markUnknown:async()=>{unknown++;},failNeverStarted:async()=>{failed++;}} as unknown as SessionMessageService;
+    const runtime={isReady:()=>true,registerBinding:async()=>{},
+      listTurns:async()=>({data:turns,nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+    const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+      canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;},nativeTurn:()=>null,now:()=>now});
+    await pump.tick();
+    assert.equal(failed,0,name);
+    assert.equal(unknown,state==='dispatching'?1:0,name);
+  }
+});
+
 test('undated native failure on a notLoaded Thread starts a new grace period after unreadable inspection or pump restart',async()=>{
   const target=randomUUID(),m=message(randomUUID(),target,'processing');
   const nativeThreadId=`thread-${target}`;

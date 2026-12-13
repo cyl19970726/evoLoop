@@ -260,6 +260,11 @@ export class SessionMessagePump {
     const first=await runtime.listTurns(binding);
     let nativeTurnId=record.nativeTurnId;
     if(!nativeTurnId){
+      // A lost start acknowledgement with no native Turn begun since this dispatch: no Turn can hold the marker, and without this
+      // the message stayed unknown and held its Session's recovery gate shut (Leader, 12-13). Judged before the marker scan, which
+      // reads every listed Turn's Items and fails outright on a long Turn.
+      const unbound=record.state==='unknown'&&record.startedAt?neverStartedProof(record,first.data,this.deps.now?.()??Date.now()):null;
+      if(unbound){await this.deps.service.failNeverStarted(message.projectId,message.id,unbound);return;}
       const matches:RuntimeTurn[]=[];
       for(const turn of first.data.slice(0,20)){
         const items=await collect(cursor=>runtime.listItems(binding,turn.id,cursor),10);

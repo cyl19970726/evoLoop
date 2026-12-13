@@ -27,7 +27,10 @@ test("never started: each missing proof leaves the message unknown", () => {
     ["terminal Turn without a completion time", neverStartedProof(processing, [{ id: "turn-x", status: "completed", completedAtUtc: null }], later)],
     ["empty history", neverStartedProof(processing, [], later)],
     ["bound Turn is listed", neverStartedProof(processing, [ended("turn-bound", "2026-11-17T21:01:55.000Z")], later)],
-    ["no bound Turn", neverStartedProof({ ...processing, nativeTurnId: null }, history, later)],
+    ["no bound Turn while running", neverStartedProof({ ...processing, state: "running", nativeTurnId: null }, history, later)],
+    ["no bound Turn while dispatching", neverStartedProof({ ...processing, state: "dispatching", nativeTurnId: null }, history, later)],
+    ["no bound Turn, newest Turn ended after the dispatch start", neverStartedProof({ ...processing, nativeTurnId: null }, [ended("turn-after", "2026-11-17T21:19:00.000Z"), ...history], later)],
+    ["no bound Turn, empty history", neverStartedProof({ ...processing, nativeTurnId: null }, [], later)],
     ["already settled", neverStartedProof({ ...processing, state: "failed" }, history, later)],
     ["unreadable start time", neverStartedProof({ ...processing, startedAt: "not a time" }, history, later)],
   ];
@@ -79,5 +82,34 @@ test("never started: the service rejects a proof that does not match the stored 
     const { service } = serviceWith(stored, message, now);
     await assert.rejects(service.failNeverStarted("project", "message-1", proof), /PROCESSING_STATE|does not match/, name);
     assert.equal(message.state, "unknown", name);
+  }
+});
+
+// 12-13: the start acknowledgement was lost before any Turn was bound; the Leader's recovery gate stayed shut behind it.
+test("never started without a bound Turn: an unknown start after which no native Turn began fails once, and only that way", async () => {
+  const unbound = { ...processing, nativeTurnId: null };
+  const proof = neverStartedProof(unbound, history, later)!;
+  assert.deepEqual(proof, { nativeTurnId: null, newestTurnId: "turn-newest", newestCompletedAtUtc: "2026-11-17T21:01:55.000Z", processingStartedAt: started });
+  const stored = { sessionId: "session-1", nativeTurnId: null, state: "unknown", startedAt: started, version: 2,
+    failure: "Native start acknowledgement unavailable; reconcile original marker before any retry" };
+  const message = { state: "unknown", version: 3 };
+  const { service, settled } = serviceWith(stored, message, new Date(later).toISOString());
+  await service.failNeverStarted("project", "message-1", proof);
+  assert.equal(stored.state, "failed"); assert.equal(stored.version, 3);
+  assert.match(String(stored.failure), /start acknowledgement was lost and no Turn was bound.*turn-newest.*Treated as never started; not resent/);
+  assert.equal(message.state, "failed"); assert.deepEqual(settled, ["message-1"]);
+
+  const bad: [string, Record<string, unknown>, Record<string, unknown>][] = [
+    ["an unbound proof against a bound processing", { nativeTurnId: "turn-bound" }, proof],
+    ["a bound proof against an unbound processing", {}, { ...proof, nativeTurnId: "turn-bound" }],
+    ["an unbound proof against a running processing", { state: "running" }, proof],
+    ["an unbound proof against a dispatching processing", { state: "dispatching" }, proof],
+  ];
+  for (const [name, change, wrong] of bad) {
+    const row = { sessionId: "session-1", nativeTurnId: null, state: "unknown", startedAt: started, version: 2, ...change };
+    const msg = { state: "unknown", version: 3 };
+    const { service: other } = serviceWith(row, msg, new Date(later).toISOString());
+    await assert.rejects(other.failNeverStarted("project", "message-1", wrong as never), /PROCESSING_STATE|does not match/, name);
+    assert.equal(msg.state, "unknown", name);
   }
 });

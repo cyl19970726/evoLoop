@@ -563,6 +563,8 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 
 以下情况仍记 `unknown`，等人核对：列表为空、最新一轮还在进行、有一轮在开始时间之后才结束、列表读取出错，或还在宽限期内。
 
+**启动回执丢失、没有绑定任何一轮。** `turn/start` 的回执没收到时，processing 记为 `unknown`（`Native start acknowledgement unavailable; reconcile original marker before any retry`），`nativeTurnId` 为空。泵原来只靠扫最近 20 轮的条目找原操作标记：找不到就一直保持 `unknown`，遇到条目超过 10 页的长轮次还会直接报错；而 `session.message.reconcile` 和 manual stop 都要求精确的 `nativeTurnId`，没有规程内的出路。12-13 Leader 就这样被复盘会话的一条消息挡住：原生线程在这次派发前 3 秒结束了上一轮，之后再没有新的一轮，但恢复门一直是 `blocked`，resume 返回 `SESSION_BUSY`。现在泵在扫标记之前先做上面同一组判断（列表第一页每一轮都早于派发开始就已结束、超过 10 分钟宽限）：为这次派发启动的一轮只会在派发之后开始，第一页既然没有这样的轮次，就不可能有带标记的一轮，消息记为 `failed`，原因写成 `Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch … Treated as never started; not resent.`。只对 `unknown` 生效；还在 `dispatching` 的记录可能正在启动，不做判断。服务端同样按存下的 processing 再核（processing 也必须没有绑定轮次）。不自动重发，恢复门照旧由有决定权的身份 resume。
+
 ## 调度板与调度事件流（Q2，迁移 105）
 
 **数据从哪来。** 迁移 105 建 `sched_event` 表，并在既有表上挂 AFTER 触发器：事件与引起它的状态变化在同一个事务里写一小行，应用代码的写入路径没有改动，也没有第二次写入。触发器取与 `leader_work_change` 相同的项目锁，所以同一项目里序号不会乱序提交。上线要先看发布顺序：105 不得早于 104（通知分级）等更小的号进入正式库；迁移只加表、函数和触发器，不改既有行为。回退：删除 `sched_event_*` 触发器即停止写入，表和已有事件可留。
