@@ -46,6 +46,9 @@ function completedBeforeDispatch(ended:number,started:number,provider:RuntimePro
   // Codex only reports the containing Unix second. Its exclusive upper bound must be at or before dispatch.
   return ended<started&&(provider!=='codex'||ended+1_000<=started);
 }
+export function nativeTurnEndedBeforeDispatch(turn:RuntimeTurn,started:number,provider:RuntimeProvider):boolean{
+  return TERMINAL_TURN.includes(turn.status)&&completedBeforeDispatch(Date.parse(turn.completedAtUtc??''),started,provider);
+}
 /**
  * Task a533cb64. A message whose bound native Turn is not in native history stays unknown and keeps its Session busy, so its
  * recovery gate cannot be resumed (the Leader stalled 11-18 after the host went down between turn/start and the native record).
@@ -54,9 +57,8 @@ function completedBeforeDispatch(ended:number,started:number,provider:RuntimePro
  * longer ago than the grace. An empty history, a Turn still running, one that ended at or after the dispatch began, or a dispatch
  * inside the grace proves nothing: the message stays unknown.
  *
- * The same proof holds with no bound Turn when the start acknowledgement was lost (state `unknown`, `nativeTurnId` null; the
- * Leader stalled on 12-13 behind one such message): a Turn started for this dispatch would have begun after it, so a first page on
- * which every Turn had already ended before the dispatch began holds none, and no later Turn exists. A record still `dispatching`
+ * With no bound Turn, an all-older page is the history part of the proof. The pump also confirms the Thread is idle and no
+ * current native observation points to an unlisted Turn before passing the refreshed proof to the service. A record still `dispatching`
  * or `running` without a Turn is not judged: its start may be in flight. A current writer-refusal proof keeps the operation
  * available for review or continuation.
  */
@@ -67,9 +69,8 @@ export function neverStartedProof(processing:NeverStartedProcessing,
   if(started===null)return null;
   const newest=newestFirst[0];
   if(!newest||newestFirst.some(turn=>turn.id===nativeTurnId))return null;
-  const ended=(turn:RuntimeTurn)=>Date.parse(turn.completedAtUtc??'');
-  if(!newestFirst.every(turn=>TERMINAL_TURN.includes(turn.status)&&completedBeforeDispatch(ended(turn),started,provider)))return null;
-  return {nativeTurnId,newestTurnId:newest.id,newestCompletedAtUtc:new Date(ended(newest)).toISOString(),
+  if(!newestFirst.every(turn=>nativeTurnEndedBeforeDispatch(turn,started,provider)))return null;
+  return {nativeTurnId,newestTurnId:newest.id,newestCompletedAtUtc:new Date(newest.completedAtUtc!).toISOString(),
     processingStartedAt:new Date(started).toISOString()};
 }
 

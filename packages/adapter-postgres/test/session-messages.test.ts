@@ -593,6 +593,84 @@ test('a same-second Codex completion binds the original marker in long history a
   await reviewBlockedMessage(message.id);
 });
 
+test('unbound message recovery waits for complete history and an idle thread before settling', async t=>{
+  for(const variant of ['candidate beyond the Item scan limit','candidate on the next Turn page','active Thread absent from history']){
+    await t.test(variant,async t=>{
+      const targetSessionId=randomUUID(),threadId=randomUUID();
+      await seedFullSession(targetSessionId,threadId);
+      const message={...item(),target:{kind:'owned' as const,sessionId:targetSessionId}};
+      await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(message));
+      const startedAt='2026-12-13T03:52:02.229Z';
+      let observedAt=startedAt;
+      const local=new SessionMessageService({uow,clock:{now:()=>observedAt},ids:{next:randomUUID},
+        grantFor:async()=>({...grant,sessionId:targetSessionId})});
+      const operationId=randomUUID();
+      await local.beginDispatch(projectId,message.id,randomUUID(),operationId,qualified);
+      await local.markUnknown(projectId,message.id,'lost native acknowledgement');
+      observedAt='2026-12-13T04:03:02.229Z';
+      const pending=local.pending.bind(local);
+      t.mock.method(local,'pending',async()=> (await pending(projectId)).filter(record=>record.id===message.id));
+      const before=await local.detail(projectId,message.id);
+      const gateBefore=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId));
+      const previous={id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:51:59.000Z'};
+      const original={id:randomUUID(),status:'completed',completedAtUtc:'2026-12-13T03:52:02.000Z'};
+      const conflicting={...original,id:randomUUID()};
+      const filler=Array.from({length:19},(_,index)=>({...original,id:`candidate-${index}`}));
+      const nativeTurnStatus=variant==='active Thread absent from history';
+      let stage:'ambiguous'|'terminal-not-listed'|'resolved'='ambiguous';
+      let starts=0;
+      const errors:unknown[]=[];
+      const cursors:(string|undefined)[]=[];
+      const runtime={isReady:()=>true,registerBinding:async()=>{},
+        inspect:async()=>({thread:{id:threadId,status:{type:nativeTurnStatus&&stage==='ambiguous'?'active':'idle'}}}),
+        startConversationTurn:async()=>{starts++;throw new Error('must not resend');},
+        listTurns:async(_binding:unknown,cursor?:string)=>{
+          cursors.push(cursor);
+          if(stage==='resolved'){
+            if(variant==='candidate on the next Turn page'&&!cursor)
+              return {data:[{...original,id:'unrelated'}],nextCursor:'older'};
+            return {data:[original,previous],nextCursor:null};
+          }
+          if(nativeTurnStatus)return {data:[previous],nextCursor:null};
+          if(variant==='candidate beyond the Item scan limit')
+            return {data:[original,...filler,conflicting,previous],nextCursor:null};
+          return cursor?{data:[conflicting],nextCursor:null}:{data:[original],nextCursor:'older'};
+        },
+        listItems:async(_binding:unknown,id:string)=>({data:id===original.id||id===conflicting.id?[
+          {type:'userMessage',text:`[evoloop-message-operation:${operationId}] original`},
+          {type:'agentMessage',phase:'final_answer',text:'Recovered original reply'},
+        ]:[],nextCursor:null})};
+      const pump=new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],
+        canStart:async()=>true,canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>Date.parse(observedAt),
+        nativeTurn:()=>nativeTurnStatus&&stage!=='resolved'?{
+          freshness:'live',threadId,status:stage==='ambiguous'?'active':'idle',
+          currentTurn:{id:original.id,status:stage==='ambiguous'?'inProgress':'completed',startedAt:Date.parse(startedAt)/1000,
+            terminalObservedAt:stage==='terminal-not-listed'?observedAt:null,source:null},
+        }:null});
+      await pump.tick();
+      assert.equal((await local.get(projectId,message.id)).state,'unknown');
+      assert.deepEqual(await local.detail(projectId,message.id),before);
+      assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),gateBefore);
+      if(variant==='candidate on the next Turn page')assert.deepEqual(cursors,[undefined,'older']);
+      if(nativeTurnStatus){
+        stage='terminal-not-listed';
+        await pump.tick();
+        assert.deepEqual(await local.detail(projectId,message.id),before);
+      }
+      stage='resolved';
+      await pump.tick();
+      const settled=await local.detail(projectId,message.id);
+      assert.equal(settled.message.state,'replied');
+      assert.equal(settled.processing?.operationId,operationId);
+      assert.equal(settled.processing?.nativeTurnId,original.id);
+      assert.equal(settled.processing?.response,'Recovered original reply');
+      assert.equal(starts,0);
+      assert.deepEqual(errors,[]);
+      assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)))?.phase,'blocked');
+    });
+  }
+});
+
 test('a strictly earlier Codex completion lets an ordinary unknown start settle and release its processing',async t=>{
   const targetSessionId=randomUUID();
   await seedFullSession(targetSessionId);
@@ -607,12 +685,29 @@ test('a strictly earlier Codex completion lets an ordinary unknown start settle 
   observedAt='2026-12-13T04:03:02.000Z';
   const pending=local.pending.bind(local);
   t.mock.method(local,'pending',async()=> (await pending(projectId)).filter(record=>record.id===message.id));
+  const previous={id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:52:01.000Z'};
+  let threadStatus='notLoaded',newest=previous;
   const runtime={isReady:()=>true,registerBinding:async()=>{},
-    listTurns:async()=>({data:[{id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:52:01.000Z'}],nextCursor:null}),
+    inspect:async()=>({thread:{id:`thread-${targetSessionId}`,status:{type:threadStatus}}}),
+    listTurns:async()=>({data:[newest],nextCursor:null}),
     listItems:async()=>{throw new Error('the completion interval already proves the history is older');},
     startConversationTurn:async()=>{throw new Error('must not resend');}};
-  await new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
-    canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;},now:()=>Date.parse(observedAt)}).tick();
+  const pump=new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;},now:()=>Date.parse(observedAt)});
+  const before=await local.detail(projectId,message.id);
+  await pump.tick();
+  assert.deepEqual(await local.detail(projectId,message.id),before,'an unreadable thread is not proof');
+  threadStatus='idle';
+  const freshInspection=runtime.inspect;
+  const inspection=t.mock.method(runtime,'inspect',async()=>{
+    newest={id:'newly visible',status:'completed',completedAtUtc:'2026-12-13T03:52:03.000Z'};
+    return freshInspection();
+  });
+  await pump.tick();
+  assert.deepEqual(await local.detail(projectId,message.id),before,'a Turn that materialized during inspection is not lost');
+  inspection.mock.restore();
+  newest=previous;
+  await pump.tick();
   const settled=await local.detail(projectId,message.id);
   assert.equal(settled.message.state,'failed');
   assert.equal(settled.processing?.state,'failed');

@@ -570,6 +570,7 @@ test('an unknown start with no bound Turn and no native Turn begun since the dis
     markUnknown:async()=>{unknown++;},bindTurn:async()=>{throw new Error('must not bind');},
     failNeverStarted:async(_p:string,id:string,proof:unknown)=>{assert.equal(id,m.id);proofs.push(proof);}} as unknown as SessionMessageService;
   const runtime={isReady:()=>true,registerBinding:async()=>{},
+    inspect:async()=>({thread:{id:`thread-${target}`,status:{type:'idle'}}}),
     listTurns:async()=>({data:[{id:'turn-newest',status:'completed',completedAtUtc:'2026-12-13T03:51:59.300Z'},
       {id:'turn-older',status:'completed',completedAtUtc:'2026-12-13T03:50:16.199Z'}],nextCursor:'older'}),
     // A Leader Turn can hold more Items than the bounded marker scan reads; the proof must not depend on reading them.
@@ -619,7 +620,7 @@ test('an unbound start finds the original marker in a long Turn and settles it o
       canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>Date.parse(startedAt)+11*60_000});
     await pump.tick();await pump.tick();
     assert.deepEqual(errors,[]);
-    assert.deepEqual([bound,settled,starts,previousReads],[1,1,0,1]);
+    assert.deepEqual([bound,settled,starts,previousReads],[1,1,0,0]);
   });
 });
 

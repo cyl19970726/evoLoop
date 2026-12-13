@@ -1,9 +1,9 @@
 import { legacyPreamble, senderPreamble, type SenderClass } from './sender.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { sessionProvider, type RuntimeBinding, type RuntimePage, type RuntimeTurn } from '@evoloop/contracts/runtime';
+import { sessionProvider, type RuntimeBinding, type RuntimePage, type RuntimeProvider, type RuntimeTurn } from '@evoloop/contracts/runtime';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
 import type { SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from '@evoloop/contracts/session-messages';
-import { SessionMessageService, QUIET_FAILURE_GRACE_MS, neverStartedProof } from '@evoloop/core/session-messages';
+import { SessionMessageService, QUIET_FAILURE_GRACE_MS, nativeTurnEndedBeforeDispatch, neverStartedProof } from '@evoloop/core/session-messages';
 import { DomainError } from '@evoloop/contracts/ports';
 import { RuntimeLocalBusyError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from '@evoloop/adapter-codex-app-server';
 import { bindingOf, finalMessages } from '../runtime/runner.js';
@@ -39,6 +39,37 @@ async function scanOriginalMarker(load:(cursor?:string)=>Promise<RuntimePage<unk
     cursor=page.nextCursor;
   }
   return 'incomplete';
+}
+const RECOVERY_TURN_MAX_PAGES=2;
+const RECOVERY_TURN_MAX_CANDIDATES=20;
+
+async function findUnboundTurn(runtime:MessageRuntime,binding:RuntimeBinding,first:RuntimePage<RuntimeTurn>,
+  record:SessionMessageProcessing,provider:RuntimeProvider):Promise<{turn:RuntimeTurn|null;incomplete:boolean}>{
+  let page=first;
+  let match:RuntimeTurn|null=null;
+  let scanned=0;
+  const seenCursors=new Set<string>();
+  const started=Date.parse(record.startedAt);
+  const operationMarker=marker(record.operationId);
+  for(let i=0;i<RECOVERY_TURN_MAX_PAGES;i++){
+    const candidates=page.data.filter(turn=>!nativeTurnEndedBeforeDispatch(turn,started,provider));
+    for(const turn of candidates){
+      if(scanned>=RECOVERY_TURN_MAX_CANDIDATES)return {turn:null,incomplete:true};
+      scanned++;
+      const result=await scanOriginalMarker(cursor=>runtime.listItems(binding,turn.id,cursor),operationMarker);
+      if(result==='incomplete')return {turn:null,incomplete:true};
+      if(result==='found'){
+        if(match)return {turn:null,incomplete:false};
+        match=turn;
+      }
+    }
+    // Both adapters list newest first. A nonempty all-older page also rules out its older continuation.
+    if(!page.nextCursor||(page.data.length>0&&!candidates.length))return {turn:match,incomplete:false};
+    if(i+1===RECOVERY_TURN_MAX_PAGES||seenCursors.has(page.nextCursor))break;
+    seenCursors.add(page.nextCursor);
+    page=await runtime.listTurns(binding,page.nextCursor);
+  }
+  return {turn:null,incomplete:true};
 }
 /**
  * The reply of a Turn that has already ended. The Turn is final, so this read happens once; a very long Turn (a Leader Turn
@@ -98,6 +129,15 @@ export interface SessionMessagePumpDeps {
    * retried a bounded number of times (the recovery gate stays open meanwhile) instead of failing at once; absent, a refusal fails the message as before.
    */
   resumeRefusal?:ResumeRefusalPolicy;
+}
+function hasConflictingNativeObservation(binding:RuntimeBinding,record:SessionMessageProcessing,newest:RuntimeTurn[],
+  observed:ReturnType<NonNullable<SessionMessagePumpDeps['nativeTurn']>>|undefined):boolean{
+  if(observed?.freshness!=='live'||observed.threadId!==binding.nativeThreadId)return false;
+  if(observed.status==='active')return true;
+  const turn=observed.currentTurn;
+  if(!turn||newest.some(candidate=>candidate.id===turn.id))return false;
+  const terminalAt=Date.parse(turn.terminalObservedAt??'');
+  return turn.status==='inProgress'||!Number.isFinite(terminalAt)||terminalAt>=Date.parse(record.startedAt);
 }
 /** One message at a time per owned thread; only the original operation marker can heal an unknown start. */
 export class SessionMessagePump {
@@ -263,40 +303,37 @@ export class SessionMessagePump {
     }
     if(!record)return;
     await runtime.registerBinding(binding);
-    // Bound the automatic native read: at most two pages for a known Turn and
-    // the first 20 listed Turns for an unknown start. A miss remains unknown.
+    // Bound the automatic native reads for each original operation.
     const first=await runtime.listTurns(binding);
     let nativeTurnId=record.nativeTurnId;
+    let turn:RuntimeTurn|undefined;
     if(!nativeTurnId){
-      const unbound=neverStartedProof(record,first.data,this.deps.now?.()??Date.now(),sessionProvider(session));
-      if(unbound){await this.deps.service.failNeverStarted(message.projectId,message.id,unbound);return;}
-      const operationMarker=marker(record.operationId);
-      let match:RuntimeTurn|undefined;
-      let incomplete=false;
-      for(const turn of first.data.slice(0,20)){
-        const result=await scanOriginalMarker(cursor=>runtime.listItems(binding,turn.id,cursor),operationMarker);
-        if(result==='incomplete'){
-          incomplete=true;
-          break;
-        }
-        if(result==='absent')continue;
-        if(match){
-          match=undefined;
-          break;
-        }
-        match=turn;
+      const provider=sessionProvider(session);
+      const now=()=>this.deps.now?.()??Date.now();
+      if(neverStartedProof(record,first.data,now(),provider)){
+        if(!await this.isOriginalThreadIdle(binding))return;
+        // Read the head again after inspection, in case a Turn materialized during the status read.
+        const latest=await runtime.listTurns(binding);
+        const proof=neverStartedProof(record,latest.data,now(),provider);
+        const observed=this.deps.nativeTurn?.(message.projectId,session.id);
+        if(!proof||hasConflictingNativeObservation(binding,record,latest.data,observed))return;
+        await this.deps.service.failNeverStarted(message.projectId,message.id,proof);
+        return;
       }
-      if(!match||incomplete){
-        if(record.state==='dispatching')await this.deps.service.markUnknown(message.projectId,message.id,incomplete
+      const match=await findUnboundTurn(runtime,binding,first,record,provider);
+      if(!match.turn){
+        if(record.state==='dispatching')await this.deps.service.markUnknown(message.projectId,message.id,match.incomplete
           ? 'Original operation marker not confirmed within bounded native history'
           : 'No unique original operation marker in owned native history');
         return;
       }
-      await this.deps.service.bindTurn(message.projectId,message.id,match);
-      nativeTurnId=match.id;
+      turn=match.turn;
+      await this.deps.service.bindTurn(message.projectId,message.id,turn);
+      nativeTurnId=turn.id;
+    }else{
+      turn=first.data.find(t=>t.id===nativeTurnId);
+      if(!turn&&first.nextCursor)turn=(await runtime.listTurns(binding,first.nextCursor)).data.find(t=>t.id===nativeTurnId);
     }
-    let turn=first.data.find(t=>t.id===nativeTurnId);
-    if(!turn&&first.nextCursor)turn=(await runtime.listTurns(binding,first.nextCursor)).data.find(t=>t.id===nativeTurnId);
     if(!turn){
       this.quietTurns.delete(message.id);
       if(message.blockedReason?.startsWith(WAIT_FOR_UNDATED_TURN))await this.deps.service.noteTurnWait(message,nativeTurnId!,null);
@@ -404,6 +441,13 @@ export class SessionMessagePump {
     await this.deps.service.noteBlocked(message.projectId,message.id,
       `${RESUME_RETRY}: thread/resume refused (${error.category}, code ${error.code}) before any Turn start; nothing was sent; attempt ${state.attempts} of ${refusal.maxAttempts}; `+
       `retry in ${Math.round(delay/1000)} s${remedy?`; Codex child ${remedy==='replaced'?'replaced':remedy==='skipped'?'not replaced (other work is running on it)':'replacement failed'}`:''}`);
+  }
+  private async isOriginalThreadIdle(binding:RuntimeBinding):Promise<boolean>{
+    try{
+      const inspected=object(await this.deps.runtime().inspect?.(binding));
+      const thread=object(inspected?.thread);
+      return thread?.id===binding.nativeThreadId&&object(thread.status)?.type==='idle';
+    }catch{return false;}
   }
   private async mayDeferMissingBoundTurn(projectId:string,sessionId:string,binding:RuntimeBinding,nativeTurnId:string):Promise<boolean>{
     const observed=this.deps.nativeTurn?.(projectId,sessionId);
