@@ -98,16 +98,25 @@ test('one saved send attempt survives a new store instance and refuses changed t
 
 test('a matching skip cannot complete a batch with a saved update, while defer can',async()=>{
   const store=new PgConnectorDeliveryDecisions(pool);
+  const routeVersion=(await new PgConnectorRoutes(pool).get(projectId,bindingId))!.version;
+  const claim={routeVersion,tokenHash:'b'.repeat(64)};
   for(const decision of ['skip','defer'] as const){
     const deliveryId=decision==='skip'?8:9;
-    const intent={projectId,bindingId,deliveryId,routeVersion:1,
+    assert.equal(await store.markClaimAttempted(projectId,bindingId,deliveryId,routeVersion),true);
+    assert.equal(await store.markClaimObserved(projectId,bindingId,deliveryId,routeVersion,{
+      owner:'owner',epoch:1,cursorStart:deliveryId,cursorEnd:deliveryId,tokenHash:claim.tokenHash,
+    }),true);
+    const intent={projectId,bindingId,deliveryId,routeVersion,
       routeOwner:'owner',routeEpoch:1,routeSessionRef:'session',conversationId:'a'.repeat(32),
       cursorStart:deliveryId,cursorEnd:deliveryId,decision,requestId:null,content:null};
     const saved=await store.prepare(intent);
-    assert.equal(await store.markCompleteAttempted({...saved,decision:'draft',content:'different'}),false);
-    assert.equal(await store.markCompleteAttempted({...saved,cursorEnd:deliveryId+1}),false);
+    assert.equal(await store.markCompleteAttempted({...saved,decision:'draft',content:'different'},claim),false);
+    assert.equal(await store.markCompleteAttempted({...saved,cursorEnd:deliveryId+1},claim),false);
+    assert.equal(await store.markCompleteAttempted(saved,{...claim,tokenHash:'a'.repeat(64)}),false);
+    assert.equal(await store.markCompleteAttempted(saved,{...claim,routeVersion:routeVersion+1}),false);
+    assert.equal(await store.markCompleteAttempted(saved),false);
     assert.equal((await store.get(projectId,bindingId,deliveryId))?.state,'prepared');
-    assert.equal(await store.markCompleteAttempted(saved),true);
+    assert.equal(await store.markCompleteAttempted(saved,claim),true);
     await pool.query(`INSERT INTO connector_unhandled_event
       (project_id,binding_id,route_version,route_owner,route_epoch,route_session_ref,route_target_thread_id,
        route_policy_hash,provider,connection_id,conversation_id,delivery_id,cursor_start,cursor_end,event_cursor,
@@ -229,7 +238,7 @@ test('only a no-claim receipt can cross pause and resume under the same ordinary
   const claimed={owner:'owner',epoch:1,cursorStart:2,cursorEnd:2,tokenHash:'b'.repeat(64)};
   assert.equal(await store.markClaimObserved(projectId,bindingId,24,original,claimed),true);
   const paused=await changeRoute('paused');
-  assert.deepEqual(await otherStore.pendingClaimedDeliveries(projectId,bindingId),[24],
+  assert.deepEqual(await otherStore.pendingClaimedDeliveries(projectId,bindingId),[8,24],
     'restart on a paused route only discovers the confirmed unresolved receipt');
   for(const example of cases)
     assert.equal(await store.markClaimAttempted(projectId,bindingId,example.id,paused,example.pin),false);

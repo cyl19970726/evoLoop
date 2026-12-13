@@ -249,16 +249,24 @@ export class PgConnectorDeliveryDecisions {
       [input.projectId,input.bindingId,input.deliveryId]);
   }
   /** Persist the irreversible inbox completion attempt before invoking the gateway. */
-  async markCompleteAttempted(input:DeliveryDecision):Promise<boolean>{
+  async markCompleteAttempted(input:DeliveryDecision,claim?:{routeVersion:number;tokenHash:string}):Promise<boolean>{
     const result=await this.db.query(`UPDATE connector_delivery_decision SET state='complete_attempted',updated_at=now()
       WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND observed_reply IS NULL
         AND (state='observed' OR (decision<>'reply' AND state='prepared'))
         AND state=$4 AND route_version=$5 AND route_owner=$6 AND route_epoch=$7 AND route_session_ref=$8
         AND conversation_id=$9 AND cursor_start=$10 AND cursor_end=$11
         AND decision=$12 AND request_id IS NOT DISTINCT FROM $13 AND content IS NOT DISTINCT FROM $14
+        AND (decision='reply' OR EXISTS (
+          SELECT 1 FROM connector_route r JOIN connector_claim_attempt c USING (project_id,binding_id)
+          WHERE r.project_id=$1 AND r.binding_id=$2 AND c.delivery_id=$3 AND r.version=$15
+            AND c.observed_at IS NOT NULL AND NOT c.retry_allowed AND c.claim_route_policy=${claimRoutePolicy}
+            AND COALESCE(c.retry_route_version,c.route_version)=$5 AND c.owner=$6 AND c.epoch=$7
+            AND c.cursor_start=$10 AND c.cursor_end=$11
+            AND COALESCE(c.claim_token_hash,c.standard_claim_token_hash)=$16
+          FOR SHARE OF r,c))
       RETURNING delivery_id`,[input.projectId,input.bindingId,input.deliveryId,input.state,input.routeVersion,
         input.routeOwner,input.routeEpoch,input.routeSessionRef,input.conversationId,input.cursorStart,input.cursorEnd,
-        input.decision,input.requestId,input.content]);
+        input.decision,input.requestId,input.content,claim?.routeVersion??null,claim?.tokenHash??null]);
     return result.rowCount===1;
   }
   async markCompleted(input:DeliveryDecision,terminal:TerminalDeliveryObservation):Promise<boolean>{

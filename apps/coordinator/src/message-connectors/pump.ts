@@ -70,7 +70,7 @@ export interface ConnectorIngressPumpDeps {
     unresolved(projectId:string,bindingId:string):Promise<DeliveryDecision[]>;
     prepare(input:Omit<DeliveryDecision,'state'>):Promise<DeliveryDecision>;
     markAttempted(input:DeliveryDecision):Promise<boolean>;markObserved(input:DeliveryDecision):Promise<void>;
-    markCompleteAttempted(input:DeliveryDecision):Promise<boolean>;
+    markCompleteAttempted(input:DeliveryDecision,claim?:{routeVersion:number;tokenHash:string}):Promise<boolean>;
     markCompleteUnknown(input:DeliveryDecision):Promise<void>;
     markCompleted(input:DeliveryDecision,terminal:{owner:string;epoch:number;sessionRef:string;
       conversationId:string;cursorStart:number;cursorEnd:number;
@@ -572,14 +572,19 @@ export class ConnectorIngressPump {
     if(messages.some(message=>!["replied","completed_without_reply","failed","cancelled"].includes(message.messageState))
       ||planned.action!==saved.decision||saved.content!==(planned.action==="draft"?planned.response:null))
       throw unconfirmed();
-    const canComplete=async()=>{
-      if(!await this.deps.qualifyReceiver(route)||(policy&&!await this.authorized(route,policy,false)))return false;
+    const authorizedVersion=async()=>{
+      if(!await this.deps.qualifyReceiver(route)||(policy&&!await this.authorized(route,policy,false)))return null;
       const current=await this.deps.routes.get(route.projectId,route.bindingId);
-      return !!current&&this.sameDeliveryPolicy(route,current)&&
-        await store.matchesClaimPolicy?.(route.projectId,route.bindingId,delivery.id,current.version)&&await this.live();
+      if(!current||!this.sameDeliveryPolicy(route,current)||
+        !await store.matchesClaimPolicy?.(route.projectId,route.bindingId,delivery.id,current.version)||
+        !await this.live())return null;
+      return current.version;
     };
-    if(!await canComplete())throw unconfirmed();
-    if(saved.state==="prepared"&&(!await store.markCompleteAttempted(saved)||!await canComplete()))throw unconfirmed();
+    const routeVersion=await authorizedVersion();
+    if(routeVersion===null)throw unconfirmed();
+    if(saved.state==="prepared"&&
+      (!await store.markCompleteAttempted(saved,{routeVersion,tokenHash:claim.tokenHash})||await authorizedVersion()===null))
+      throw unconfirmed();
     await this.completeDelivery(saved,shown.token,messages.some(value=>value.responseKind==="bounded_unread"));
   }
   private async processDelivery(route: ConnectorRouteRecord, delivery: Delivery): Promise<void> {
