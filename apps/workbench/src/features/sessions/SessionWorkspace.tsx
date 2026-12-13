@@ -25,6 +25,7 @@ import { modelLabel } from "../../shared/modelPresentation";
 import { timingDuration, timingStageLabel, timingWaitingFor } from "../../shared/taskTiming";
 import { ContextPanelContent, useContextPanel } from "../../shared/ui/ContextPanel";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
+import { GroupSessionBanner, GroupSessionRail } from "../groups";
 import { FactList, mutedText } from "../../shared/ui/PageParts";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { agentDisplayName, agentNameIsGenerated } from "../../shared/agentNamePresentation";
@@ -396,7 +397,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     .sort((a, b) => BigInt(a.sequence) === BigInt(b.sequence) ? 0 : BigInt(a.sequence) > BigInt(b.sequence) ? -1 : 1).slice(0, 300);
   const exactTiming = timing.data && !timing.isError ? timing.data.timing : null;
   // The queue is arrangement (统筹安排); recovery facts are 运行与接入.
-  const queueHref = href(projectId, "arrangement"), recoveryHref = href(projectId, "runtime");
+  const queueHref = href(projectId, "team"), recoveryHref = href(projectId, "runtime");
 
   const now = nowWork({ session, work, assignments: current.assignments, relationLabel, messageRunning, replyingPhrase: replyingPhrase(replyingTo), idleResult, titleOf,
     questionCount: discussionQuestionCount + nativeQuestionCount,
@@ -557,6 +558,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   // The right column (docs/frontend/pages/sessions.md 右栏, the drawing's 智能体信息): the 动态 / 资料库 switch and 重新读取; who
   // this agent is; under 动态 what it does now and next, its context and today's use, its trial and its latest deliveries; under
   // 资料库 what it may use (the duty and what its runtime loads) and everything it delivered. Closing it opens under the identity block, on either tab. Below the cards, for both: what it runs on, and details and sources.
+  const ownedSessionId = session.target.kind === "owned" ? session.target.sessionId : null;
   // The drawing's AgentE column is 340px wide.
   const facts = <ContextPanelContent defaultWidth={340}>
     <Tabs value={panelTab} onValueChange={value => showPanelTab(value as PanelTab)} className="session-panel flex min-w-0 flex-col gap-3">
@@ -579,6 +581,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       {closeOpen && <div id="session-close-panel" className="scroll-mt-3 rounded-xl border border-line-strong p-3.5"><SectionBoundary label="结束会话"><SessionClosePanel context={context} snapshot={current} currentRead={active && readCurrent} onReadAgain={() => void snapshotRead.refetch()} /></SectionBoundary></div>}
       <TabsContent value="activity" tabIndex={-1} className="flex min-w-0 flex-col gap-3">
         <SectionBoundary label="正在做">{nowSection}</SectionBoundary>
+        {/* A session that serves a chat group (features/groups): the group's health, where its messages come from, what it may do. */}
+        {ownedSessionId && <SectionBoundary label="这个群"><GroupSessionRail context={context} sessionId={ownedSessionId} /></SectionBoundary>}
         {nextExtras}
         <SectionBoundary label="上下文与用量">{usageCard}</SectionBoundary>
         {trialCard && <SectionBoundary label="试行">{trialCard}</SectionBoundary>}
@@ -637,6 +641,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       </div>
     </header>
     <div className="flex shrink-0 flex-col gap-2 empty:hidden">
+      {/* Which group it serves and what waits on the group's owner (canvas board GroupAgent); nothing for a session that serves none. */}
+      {ownedSessionId && <SectionBoundary label="这个群"><GroupSessionBanner context={context} sessionId={ownedSessionId} /></SectionBoundary>}
       {snapshotRead.isError && <Notice tone="error">{errorText(snapshotRead.error)}。下面是上次读回，当前待核对；请重新读取。</Notice>}
       {changesError && <Notice tone="error">{changesError}。下面是上次读回，当前待核对。</Notice>}
       {failedRun && <Notice tone="waiting">最近运行{failedRun.state === "failed" ? "失败" : failedRun.state === "interrupted" ? "已中断" : "结果未知"}；{recentRunHref ? <>请先<a className="text-primary hover:underline" href={recentRunHref}>核对这次运行</a>和当前任务，再决定下一步。</> : "这次运行缺少可核对的任务关联，暂不能直达；请重新读取并核对任务的运行记录。"}</Notice>}
