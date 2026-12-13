@@ -1,0 +1,18 @@
+// 群名册 as the service gives it (GET /message-groups). A service released before the roster answers 404: the pages then say the roster is not
+// there yet instead of showing an error, and 团队 draws its duties as before.
+import type { MessageGroupRoster } from "@evoloop/contracts/message-groups";
+import { ApiError, request } from "../../shared/api";
+import { useProjectQuery } from "../../shared/query";
+
+export const groupKeys = { roster: ["groups", "roster"] as const };
+
+export async function readRoster(projectId: string, signal: AbortSignal): Promise<MessageGroupRoster | null> {
+  // Read here, not through the shared client: only the pages of this feature ask for it, and it stays out of the first load.
+  try { return await request<MessageGroupRoster>("", `/api/projects/${encodeURIComponent(projectId)}/message-groups`, 15000, { signal }); }
+  catch (error) { if (error instanceof ApiError && error.status === 404) return null; throw error; }
+}
+
+/** The roster, or null where the service has none yet. Read again every minute: a group waiting on its owner should not wait on a reload. */
+export function useRoster(projectId: string, enabled = true) {
+  return useProjectQuery(projectId, groupKeys.roster, signal => readRoster(projectId, signal), { enabled, refetchInterval: 60_000 });
+}

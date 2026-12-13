@@ -2,6 +2,7 @@
 import { refMarkdown } from "./refs.mjs";
 import { actorId, agentKey, agents, ago, id, metadata, projectId, roles } from "./common.mjs";
 import { revisionIdOf, runIdOf, tasks } from "./work.mjs";
+import { groupRole, groupSessions, groupsOn } from "./groups.mjs";
 
 /** How a line took a Run in (Task c58b83e2): the five sources the agent page words differently. `none` is a Run no entry names. */
 const entry = (source, who, extra = {}) => ({ source, actorId: who, viaController: who === "leader-codex-agent", scheduleId: null, scheduleTitle: null,
@@ -96,11 +97,20 @@ const rowAgents = () => [
   rowAgent(10, { title: "一二三四五六七八九十一二", fields: {} }),
   rowAgent(11, { title: "十六个字的显示名称用来测截断否十六个字的显示名称用来测截断否", fields: {} }),
 ];
+// FIXTURE_GROUPS=1: one session per chat group, all under the duty 群助手 (groups.mjs). They open like the FIXTURE_ROWS agents.
+const groupAgents = () => groupSessions().map(({ sessionId, title }) => {
+  const base = observedSession("design");
+  return { ...base, key: `owned:${sessionId}`, target: { kind: "owned", sessionId }, title,
+    profile: { ...base.profile, target: { kind: "owned", sessionId }, displayName: title, purpose: groupRole.responsibility },
+    identity: { ...base.identity, target: { kind: "owned", sessionId }, color: "green", mark: "dot" }, roles: [{ ...groupRole, state: "trial" }],
+    busy: false, awaitingReader: false, currentTask: null, latestBusinessRun: null, lastProgressAt: ago(20), source: { ...base.source, id: sessionId } };
+});
+const extraAgents = () => [...(process.env.FIXTURE_ROWS ? rowAgents() : []), ...(groupsOn() ? groupAgents() : [])];
 export const directory = (search = "", membership = "current") => {
   // The Leader duty still exists in these scenes. Its directory can be complete and vacant, or a partial read.
   const scenario = process.env.FIXTURE_LEADER_DIRECTORY;
   const names = scenario === "vacant" || scenario === "partial" ? order.filter(name => name !== "lead") : order;
-  const all = [...names.map(observedSession), ...(process.env.FIXTURE_ROWS ? rowAgents() : [])];
+  const all = [...names.map(observedSession), ...extraAgents()];
   const count = m => all.filter(item => item.membership === m).length;
   const observed = scenario === "partial" && membership === "current"
     ? { ...metadata, partial: true, limitations: ["演示目录只读到部分智能体"] } : metadata;
@@ -110,8 +120,14 @@ export const directory = (search = "", membership = "current") => {
     attention: { unansweredQuestions: 1, pendingMessages: 2, pendingAcceptance: 1, unclassifiedSessions: 0 } };
 };
 export const sessionNameOf = key => order.find(name => agentKey(name) === key)
-  ?? (process.env.FIXTURE_ROWS && rowAgents().some(item => item.key === key) ? `row:${key}` : null);
-const rowSession = name => rowAgents().find(item => `row:${item.key}` === name);
+  ?? (extraAgents().some(item => item.key === key) ? `row:${key}` : null);
+const rowSession = name => extraAgents().find(item => `row:${item.key}` === name);
+/** A FIXTURE_ROWS agent shows 开发's activity; a group's session (FIXTURE_GROUPS) has none of its own yet, under its own key. */
+export function rowTimeline(name) {
+  const session = rowSession(name);
+  const base = timeline("dev");
+  return session.roles[0]?.id === groupRole.id ? { ...base, sessionKey: session.key, sessionTitle: session.title, entries: [], turns: [] } : base;
+}
 
 const resource = (value, unit, unavailableReason = null) => ({ value, unit, source: value === null ? null : "runtime", scope: "session",
   observedAt: value === null ? null : ago(3), interval: null, unavailableReason });
