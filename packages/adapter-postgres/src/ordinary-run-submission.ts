@@ -116,7 +116,7 @@ export class PgOrdinaryRunSubmissionStore {
         current.commandHash,current.deliveryOperationId,current.deliveryIntent,current.submittedBy,current.createdAtUtc]))
       throw new DomainError("SUBMISSION_CONFLICT","Run submission original intent cannot change");
     const r=await this.client.query(`UPDATE ordinary_run_submission SET state=$3,version=$4,
-      expected_task_version=$5,terminal_run_version=$6,sealed_by=$7,delivery_id=$8,reason=$9,updated_at_utc=$10,
+      expected_task_version=$5,terminal_run_version=$6,sealed_by=$7,delivery_id=$8,reason=$9,updated_at_utc=GREATEST(updated_at_utc,$10),
       delivery_command_hash=$11 WHERE project_id=$1 AND run_id=$2 AND version=$12`,
       [item.projectId,item.runId,item.state,item.version,item.expectedTaskVersion,item.terminalRunVersion,
         item.sealedBy,item.deliveryId,item.reason,item.updatedAtUtc,item.deliveryCommandHash,expectedVersion]);

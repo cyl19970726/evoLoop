@@ -82,7 +82,7 @@ test("buttons are ink green, selections are neutral with heavier text, and no ke
 
     // The key pages over the fixture: at most one solid primary button on a screen (what is in the viewport), and none filled with the old terracotta.
     const brand = token(mode, "brand");
-    for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const name of ["overview", "tasks", "task", "arrangement", "agent", "team-runtime", "settings"]) {
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const name of ["overview", "tasks", "task", "team", "agent", "team-runtime", "settings"]) {
       const scene = scenes.find((candidate: { name: string }) => candidate.name === name);
       assert.ok(scene, `scene ${name}`);
       const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: mode, locale: "zh-CN" });

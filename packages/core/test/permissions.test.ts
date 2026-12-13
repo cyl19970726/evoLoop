@@ -41,7 +41,7 @@ test("the command table keeps task, document, Session and management ownership d
     if (type.startsWith("task.attention.") || type === "project.create") return "management";
     if (type.startsWith("task.") || type.startsWith("delivery.") || type.startsWith("observation.") ||
         type.startsWith("goal.") || type.startsWith("stage.") || type.startsWith("discussion.") ||
-        type.startsWith("decision.request.")) return "task";
+        type.startsWith("decision.request.") || type === "message.group.health.report") return "task";
     if (type.startsWith("document.")) return "document";
     if (type.startsWith("session.") || type.startsWith("runtime.")) return "session";
     return "management";
@@ -50,9 +50,9 @@ test("the command table keeps task, document, Session and management ownership d
     assert.equal(commandPermissionPolicy[type].permission, expected(type), type);
   for (const type of ["task.start", "stage.review", "document.publish", "runtime.session.reserve",
     "session.message.interrupt", "role.decide", "line.append", "queue.claim",
-    "schedule.dispatch.set", "schedule.directList.set"] as const)
+    "schedule.dispatch.set", "schedule.directList.set", "message.group.register", "message.group.update"] as const)
     assert.equal(commandPolicy(type).decision, true, `${type} is decision-class`);
-  for (const type of ["task.create", "document.create", "session.message.post", "schedule.revise"] as const)
+  for (const type of ["task.create", "document.create", "session.message.post", "schedule.revise", "message.group.health.report"] as const)
     assert.equal(commandPolicy(type).decision, false, `${type} is not decision-class`);
 });
 

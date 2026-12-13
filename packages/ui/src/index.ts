@@ -18,8 +18,9 @@ export {
   Sheet, SheetTrigger, SheetClose, SheetContent, SheetTitle, SheetDescription,
 } from "./components/overlays";
 export {
-  AgentAvatar, AgentMark, AvatarPlaceholder, PersonAvatar, agentMarkColors,
-  type AgentAvatarProps, type AgentMarkColor, type AgentMarkProps, type AgentPresence, type AvatarPlaceholderProps, type AvatarShape, type PersonAvatarProps,
+  AgentAvatar, AgentMark, AvatarPlaceholder, IdentityAvatar, PersonAvatar, agentMarkColors,
+  type AgentAvatarProps, type AgentMarkColor, type AgentMarkProps, type AgentPresence, type AvatarPlaceholderProps, type AvatarShape, type IdentityAvatarProps,
+  type IdentityMarkName, type PersonAvatarProps,
 } from "./components/avatar";
 // The graphic components of the visual language (DEC-058): identity, state, quantity, progress and time each in their own form.
 export { roleTones, roleToneAt, roleToneFor, toneColor, type Ground, type RoleTone, type StateTone, type Tone } from "./lib/tone";
