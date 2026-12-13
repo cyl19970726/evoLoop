@@ -1,3 +1,4 @@
+import { observedPolicy } from "./message-connectors/observed-config.js";
 import { withObservedSources } from "./knowledge/observed-repository.js";
 import { readExternalMaterials } from "./references/materials.js";
 import { createReferenceDependencies } from "./references/routes.js";
@@ -908,11 +909,15 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
     const entry = messageErrorEntry(error, message);
     if (entry) messageErrorLog(entry.key, entry.line);
   } }) : null;
+const observedReplies = integrations.messageConnectors?.observedReplies ?? [];
 const connectorGateway = integrations.messageConnectors ? new WechatGatewayClient({
     executable: integrations.messageConnectors.gateway.executable,
     configPath: integrations.messageConnectors.gateway.configPath,
+    observedApplications: Object.fromEntries(observedReplies.map(row=>[row.conversationId,row.applicationId])),
     allowedMethods: ["binding", "inbox_status", "inbox_claim", "inbox_show", "events",
-      "transport_status", "reserve_turn", "record_turn", "finish_turn", "complete", "send_text", "result"],
+      "transport_status", "reserve_turn", "record_turn", "finish_turn", "complete", "send_text", "result",
+      ...(observedReplies.length ? ["reply_result","complete_observed_reply"] as const : []),
+      ...(observedReplies.some(row=>row.enabled) ? ["create_reply_once"] as const : [])],
   }) : null;
 const qualifyConnectorRoute = async (route:VersionedConnectorRoute):Promise<boolean> => {
     if(route.mode!=='standard'||!runner||!connectorGateway||!runner.nativeStartsAvailable())return false;
@@ -943,6 +948,8 @@ const connectorIngress = runner && connectorGateway && integrations.messageConne
   canWrite: () => lease.canWrite() && runner.nativeStartsAvailable(),
   enabled: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).messageConnectors?.enabled === true,
   qualifyReceiver: qualifyConnectorRoute,
+  observedReply: async route => observedPolicy(integrations.messageConnectors,
+    (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).messageConnectors,route),
   pollIntervalMs: integrations.messageConnectors.pollIntervalMs,
   onError: () => reconciliationLog("Connector ingress needs reconciliation; inspect the original wx delivery and saved source link."),
 }) : null;

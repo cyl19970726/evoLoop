@@ -55,7 +55,8 @@ test("统筹安排 shows who works on what, the unassigned Tasks and the proven 
     assert.doesNotMatch(await writer.innerText(), /新版文档页/);
     const unassigned = page.getByRole("region", { name: /没有承接者的任务/ });
     const unassignedText = await unassigned.innerText();
-    assert.match(unassignedText, /验收新版外壳[\s\S]*等验收者核对交付与实际使用[\s\S]*整理旧文档[\s\S]*等 Leader 指定承接的智能体/);
+    assert.match(unassignedText, /验收新版外壳[\s\S]*等验收者核对交付与实际使用/);
+    assert.doesNotMatch(unassignedText, /整理旧文档|等 Leader 指定承接的智能体/, "the held queue entry already has a place");
     assert.doesNotMatch(unassignedText, internalWords, "the server's next action for agents is not shown to people");
     assert.doesNotMatch(await page.locator(".arrangement-page").innerText(), internalWords);
     assert.doesNotMatch(await page.locator(".arrangement-page").innerText(), /智能体回报/);

@@ -2,6 +2,10 @@ import { acceptorMethodGuidance, type TaskMethodForHandoff } from "../task-metho
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { readLeaderWorkTasks } from "@evoloop/adapter-postgres/work-index";
+import { bindAcceptanceRelayMessage, bumpAcceptanceRelayVersion, cancelQueuedAcceptanceMessage, cancelReassignedAcceptanceMessage,
+  cancelReleasedAcceptanceMessage, cancelSupersededAcceptanceMessage, insertAcceptanceHumanRead, insertAcceptanceObservationLink,
+  insertAcceptanceRelay, insertAcceptanceRelayRelease, insertSessionRetirementDecision, noteAcceptanceRelay, noteQueuedAcceptanceMessage,
+  releaseAcceptanceRelay, supersedeReassignedAcceptanceRelay, updateAcceptanceRelayState } from "@evoloop/adapter-postgres/acceptance-relay";
 import { observationLinkProblem } from "./observation-link.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -165,23 +169,19 @@ export class AcceptanceRelayService {
             [input.projectId,earlier.message_id])).rows[0];
           if(message && !["queued","cancelled","failed"].includes(message.state))
             throw new DomainError("ACCEPTANCE_IN_FLIGHT","Started or unknown acceptance must settle before reassignment");
-          if(message?.state==='queued')await client.query("UPDATE session_message SET state='cancelled',version=version+1,blocked_reason='Acceptance reassigned',updated_at=now() WHERE project_id=$1 AND message_id=$2",
-            [input.projectId,earlier.message_id]);
+          if(message?.state==='queued')await cancelReassignedAcceptanceMessage(client,input.projectId,earlier.message_id);
         }
-        await client.query("UPDATE task_acceptance_relay SET state='superseded',version=version+1,blocked_reason='Reassigned',updated_at=now() WHERE project_id=$1 AND relay_id=$2",
-          [input.projectId,input.supersedesRelayId]);
+        await supersedeReassignedAcceptanceRelay(client,input.projectId,input.supersedesRelayId);
       }
-      const inserted = await client.query(`INSERT INTO task_acceptance_relay(project_id,relay_id,operation_id,request_hash,task_id,task_revision_id,
-        delivery_id,stage,scope_key,scope_description,entrypoint,publication_ref,reason,
-        mode,recipient_actor_id,session_id,native_thread_id,role_id,sender_actor_id,message_id,message_operation_id,
-        state,blocked_reason,arranged_by,supersedes_relay_id,created_at,updated_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,'pending',NULL,$22,$23,now(),now()) RETURNING *`,
-        [input.projectId,input.relayId,input.operationId,hash([principal.actorId,input]),input.taskId,task.current_revision_id,
-          input.deliveryId,input.stage,input.scopeKey,input.scopeDescription,input.entrypoint,input.publicationRef,input.reason,
-          input.mode,input.recipientActorId,input.sessionId,thread,roleId,input.senderActorId,
-          input.messageId,input.messageOperationId,principal.actorId,input.supersedesRelayId??null]);
+      const inserted = await insertAcceptanceRelay(client,{projectId:input.projectId,relayId:input.relayId,operationId:input.operationId,
+        requestHash:hash([principal.actorId,input]),taskId:input.taskId,taskRevisionId:task.current_revision_id,
+        deliveryId:input.deliveryId,stage:input.stage,scopeKey:input.scopeKey,scopeDescription:input.scopeDescription,
+        entrypoint:input.entrypoint,publicationRef:input.publicationRef,reason:input.reason,
+        mode:input.mode,recipientActorId:input.recipientActorId,sessionId:input.sessionId,nativeThreadId:thread,roleId,
+        senderActorId:input.senderActorId,messageId:input.messageId,messageOperationId:input.messageOperationId,
+        arrangedBy:principal.actorId,supersedesRelayId:input.supersedesRelayId??null});
       await client.query("COMMIT");
-      return row(inserted.rows[0]);
+      return row(inserted);
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   }
@@ -381,10 +381,8 @@ export class AcceptanceRelayService {
           item.version!==expectedVersion)throw new DomainError("ACCEPTANCE_CHANGED","Human acceptance arrangement changed",item.version);
         if(!await this.current(row(item)) || !await this.publicationReady(row(item)))
           throw new DomainError("ACCEPTANCE_NOT_READY","Current Delivery or publication is not ready for human review");
-        await client.query("INSERT INTO task_acceptance_human_read(project_id,relay_id,operation_id,actor_id,evidence,read_at) VALUES($1,$2,$3,$4,$5,now())",
-          [projectId,relayId,operationId,principal.actorId,evidence]);
-        await client.query("UPDATE task_acceptance_relay SET version=version+1,updated_at=now() WHERE project_id=$1 AND relay_id=$2",
-          [projectId,relayId]);
+        await insertAcceptanceHumanRead(client,{projectId,relayId,operationId,actorId:principal.actorId,evidence});
+        await bumpAcceptanceRelayVersion(client,projectId,relayId);
       }
       await client.query("COMMIT");
     }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
@@ -428,12 +426,11 @@ export class AcceptanceRelayService {
         if (message && !["queued", "cancelled", "failed", "blocked", "replied", "completed_without_reply"].includes(message.state))
           throw new DomainError("ACCEPTANCE_IN_FLIGHT", "A started or unknown acceptance message must settle before the arrangement is released");
         if (message && ["queued", "blocked"].includes(message.state))
-          await client.query("UPDATE session_message SET state='cancelled',version=version+1,blocked_reason='Acceptance arrangement released',updated_at=now() WHERE project_id=$1 AND message_id=$2 AND state IN ('queued','blocked')", [input.projectId, item.message_id]);
+          await cancelReleasedAcceptanceMessage(client, input.projectId, item.message_id);
       }
-      await client.query("UPDATE task_acceptance_relay SET state='released',version=version+1,blocked_reason=$3,updated_at=now() WHERE project_id=$1 AND relay_id=$2",
-        [input.projectId, input.relayId, `Released: ${input.reason}`.slice(0, 4000)]);
-      await client.query(`INSERT INTO task_acceptance_relay_release(project_id,relay_id,operation_id,actor_id,reason,from_state,from_version,released_at) VALUES($1,$2,$3,$4,$5,$6,$7,now())`,
-        [input.projectId, input.relayId, input.operationId, principal.actorId, input.reason, item.state, item.version]);
+      await releaseAcceptanceRelay(client, input.projectId, input.relayId, `Released: ${input.reason}`.slice(0, 4000));
+      await insertAcceptanceRelayRelease(client, { projectId: input.projectId, relayId: input.relayId, operationId: input.operationId,
+        actorId: principal.actorId, reason: input.reason, fromState: item.state, fromVersion: item.version });
       await client.query("COMMIT");
       return { relayId: input.relayId, state: "released", version: item.version + 1 };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
@@ -493,12 +490,9 @@ export class AcceptanceRelayService {
             sessionId:process.session_id,readReceiptActorId:process.actor_id,afterRead:!!process.after_read}:undefined,item.session_id);
           if(problem)throw problem;
         }
-        await client.query(`INSERT INTO task_acceptance_observation_link(project_id,relay_id,observation_id,
-          operation_id,actor_id,evidence_level,linked_at) VALUES($1,$2,$3,$4,$5,$6,now())`,
-          [projectId,relayId,observationId,operationId,principal.actorId,
-            item.mode==='human'?'human_credential':'actor_message_turn']);
-        await client.query("UPDATE task_acceptance_relay SET version=version+1,updated_at=now() WHERE project_id=$1 AND relay_id=$2",
-          [projectId,relayId]);
+        await insertAcceptanceObservationLink(client,{projectId,relayId,observationId,operationId,actorId:principal.actorId,
+          evidenceLevel:item.mode==='human'?'human_credential':'actor_message_turn'});
+        await bumpAcceptanceRelayVersion(client,projectId,relayId);
       }
       await client.query("COMMIT");
     }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
@@ -586,11 +580,9 @@ export class AcceptanceRelayService {
                 AND tm.state IN ('failed','cancelled')))
           AS blocked`,[input.projectId,input.sessionId]);
         if(pending.rows[0]?.blocked)throw new DomainError("RETIREMENT_BLOCKED","Session still has active or unhanded work");
-        await client.query(`INSERT INTO session_retirement_decision(project_id,decision_id,session_id,
-          close_operation_id,request_hash,expected_session_version,actor_id,reason,handoff_evidence,
-          role_id,native_thread_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())`,
-          [input.projectId,input.decisionId,input.sessionId,input.closeOperationId,requestHash,
-            input.expectedSessionVersion,principal.actorId,input.reason,input.handoffEvidence,s.role_id,s.native_thread_id]);
+        await insertSessionRetirementDecision(client,{projectId:input.projectId,decisionId:input.decisionId,sessionId:input.sessionId,
+          closeOperationId:input.closeOperationId,requestHash,expectedSessionVersion:input.expectedSessionVersion,
+          actorId:principal.actorId,reason:input.reason,handoffEvidence:input.handoffEvidence,roleId:s.role_id,nativeThreadId:s.native_thread_id});
       }
       await client.query("COMMIT");
     }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
@@ -674,8 +666,7 @@ export class AcceptanceRelayService {
       }
       messageId = operation.result.entityId as string;
       await this.write(item.projectId, async client => {
-        await client.query("UPDATE task_acceptance_relay SET message_id=$3,version=version+1,updated_at=now() WHERE project_id=$1 AND relay_id=$2 AND state IN ('pending','blocked')",
-          [item.projectId, item.relayId, messageId]);
+        await bindAcceptanceRelayMessage(client, item.projectId, item.relayId, messageId);
       });
     }
     const message = await this.deps.messages.get(item.projectId,messageId);
@@ -733,15 +724,12 @@ export class AcceptanceRelayService {
   }
   private async note(item: AcceptanceRelayRecord, reason: string): Promise<void> {
     await this.write(item.projectId, async client => {
-      await client.query("UPDATE task_acceptance_relay SET blocked_reason=$4,version=version+1,updated_at=now() WHERE project_id=$1 AND relay_id=$2 AND state=$3 AND blocked_reason IS DISTINCT FROM $4",
-        [item.projectId,item.relayId,"pending",reason]);
+      await noteAcceptanceRelay(client,item.projectId,item.relayId,reason);
     });
   }
   /** Returns how many arrangements changed: 1, or 0 when its state moved on since it was read. */
   private async updateState(client: PoolClient, item: AcceptanceRelayRecord, state: AcceptanceRelayRecord["state"], reason: string | null): Promise<number> {
-    const changed = await client.query("UPDATE task_acceptance_relay SET state=$3,blocked_reason=$4,version=version+1,updated_at=now() WHERE project_id=$1 AND relay_id=$2 AND state=$5",
-      [item.projectId,item.relayId,state,reason,item.state]);
-    return changed.rowCount ?? 0;
+    return updateAcceptanceRelayState(client,{projectId:item.projectId,relayId:item.relayId,fromState:item.state,state,reason});
   }
   private async setState(item: AcceptanceRelayRecord, state: AcceptanceRelayRecord["state"], reason: string | null): Promise<void> {
     await this.write(item.projectId, async client => { await this.updateState(client, item, state, reason); });
@@ -749,15 +737,13 @@ export class AcceptanceRelayService {
   /** Say why a queued acceptance message is not starting; written once (only when the reason changes), never on a message that already started. */
   private async noteMessage(item: AcceptanceRelayRecord, reason: string): Promise<void> {
     if (!item.messageId) return;
-    await this.deps.pool.query(`UPDATE session_message SET blocked_reason=$3,version=version+1,updated_at=now()
-      WHERE project_id=$1 AND message_id=$2 AND state='queued' AND blocked_reason IS DISTINCT FROM $3`, [item.projectId, item.messageId, reason.slice(0, 500)]);
+    await noteQueuedAcceptanceMessage(this.deps.pool, item.projectId, item.messageId, reason.slice(0, 500));
   }
   /** An arrangement that will never run: its queued message is cancelled with the reason, under the project lock and only while still queued. */
   private async retireMessage(item: AcceptanceRelayRecord, reason: string): Promise<void> {
     if (!item.messageId) return;
     await this.write(item.projectId, async client => {
-      await client.query(`UPDATE session_message SET state='cancelled',version=version+1,blocked_reason=$3,updated_at=now()
-        WHERE project_id=$1 AND message_id=$2 AND state='queued'`, [item.projectId, item.messageId, reason.slice(0, 500)]);
+      await cancelQueuedAcceptanceMessage(client, item.projectId, item.messageId!, reason.slice(0, 500));
     });
   }
   /** Called before native start. A stale queued handoff is retired; a started one remains immutable evidence. */
@@ -804,9 +790,7 @@ export class AcceptanceRelayService {
         [projectId,messageId])).rows[0];
       if (["processing","unknown"].includes(message?.state)) return;
       if (await this.updateState(client,item,"superseded","Current Delivery or recipient changed") !== 1) return;
-      await client.query(`UPDATE session_message SET state='cancelled',version=version+1,
-        blocked_reason='Acceptance source superseded',updated_at=now() WHERE project_id=$1 AND message_id=$2 AND state='queued'`,
-        [projectId,messageId]);
+      await cancelSupersededAcceptanceMessage(client,projectId,messageId);
     });
     return false;
   }

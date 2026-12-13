@@ -344,11 +344,17 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
       try { position = Number(sessionStorage.getItem(positionKey)) || 0; } catch { position = 0; }
     }
     let cancelled = false, frame = 0, handle = 0;
+    let restoredY: number | undefined;
     const stop = () => { cancelled = true; cancelAnimationFrame(handle); };
     const restore = () => {
       if (cancelled) return;
+      // A shorter page can clamp a restore to its end. Retry as content arrives, but never
+      // pull a newly revealed link (keyboard focus or scrollIntoView) back out of view.
+      if (restoredY !== undefined && window.scrollY < restoredY - 2 &&
+        window.scrollY + window.innerHeight < document.documentElement.scrollHeight - 2) return;
       window.scrollTo(0, position);
-      if (Math.abs(window.scrollY - position) > 2 && ++frame < 120) handle = requestAnimationFrame(restore);
+      restoredY = window.scrollY;
+      if (Math.abs(restoredY - position) > 2 && ++frame < 120) handle = requestAnimationFrame(restore);
     };
     // The landmark takes focus once, a frame after the page changes. If the person (or code) puts focus on something else after the page
     // changed and before that frame, the choice stays (Task 06868d2a: the frame after sign-in took focus from a link just focused). A focus

@@ -103,3 +103,11 @@ test("the first render after a selection change rejects the previous Task or pro
   assert.equal(matchingTaskDetail(loadedA, "project-two", "A"), null, "same Task id in a different project is not the same selection");
   assert.equal(matchingTaskDetail(null, "project-one", "B"), null);
 });
+
+test("handoff review stays on the open list and survives a task round trip", () => {
+  const view = taskListView("/p/project/work?scope=review&milestone=none&q=example");
+  assert.equal(view.scope, "review");
+  assert.deepEqual(taskListView(taskRoute("project", "task", view)), view);
+  assert.equal(taskListView("/p/project/work?scope=review&state=closed").scope, "all");
+  assert.equal(taskListView("/p/project/work?scope=unknown").scope, "all");
+});

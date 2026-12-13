@@ -81,6 +81,16 @@ test("standard active route admits once, joins unknown Turn, and rejects stale s
     .listRecent(projectId,route.bindingId,10);
   assert.deepEqual(beforeAdmission.map(value=>[value.deliveryId,value.eventCount,value.unhandledCount]),
     [[41,1,1]]);
+  const update={projectId,bindingId:route.bindingId,routeVersion:2,
+    source:{...unhandledSource,deliveryId:40,cursorStart:9,cursorEnd:9,eventCursor:9},
+    eventKind:"message_updated",direction:"incoming",reason:"unsupported_content" as const,contentLength:5,
+    gateway:{owner:route.owner,epoch:route.epoch,sessionRef:route.sessionRef,threadId:route.targetThreadId}};
+  await Promise.all([links.recordUnhandled(update),links.recordUnhandled(update)]);
+  const review=await new PgConnectorDeliveryDecisions(pool).unhandled(projectId,route.bindingId,40);
+  assert.deepEqual(review.map(row=>[row.eventCursor,row.eventKind,row.reason,row.contentLength]),
+    [[9,"message_updated","unsupported_content",5]]);
+  assert.equal(await links.getBySource(projectId,update.source),null);
+  await assert.rejects(links.recordUnhandled({...update,eventKind:"message_observed"}),/different record/);
   const deniedSender=admission(11);
   deniedSender.source.participantId="participant-b";
   await assert.rejects(links.admitTrusted(deniedSender),/Exact active standard route/);
@@ -92,6 +102,8 @@ test("standard active route admits once, joins unknown Turn, and rejects stale s
   assert.equal(first.processingId,null);
   assert.deepEqual(await links.getByMessageId(projectId,intent.messageId),first);
   assert.deepEqual(await links.getBySource(projectId,intent.source),first);
+  assert.deepEqual(await links.getBySource(projectId,intent.source,intent.content),first);
+  assert.equal(await links.getBySource(projectId,intent.source,"changed"),null);
   assert.equal(await links.getBySource(randomUUID(),intent.source),null);
   await assert.rejects(pool.query(`INSERT INTO connector_message_link(project_id,binding_id,route_version,
     route_owner,route_epoch,route_session_ref,route_policy_hash,provider,connection_id,conversation_id,

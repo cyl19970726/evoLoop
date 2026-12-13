@@ -88,9 +88,9 @@ export interface TaskListView { query: string; filter: string; kind: string; sco
 export const defaultTaskListView: TaskListView = { query: "", filter: "open", kind: "all", scope: "all", selected: "", sort: "default", phase: "", milestone: "" };
 export function taskListView(hash: string): TaskListView {
   const query = new URLSearchParams(hash.split("?")[1] ?? "");
-  const sort = query.get("sort");
-  return { query: query.get("q") ?? "", filter: query.get("state") ?? "open",
-    kind: query.get("kind") ?? "all", scope: query.get("scope") === "mine" ? "mine" : "all",
+  const sort = query.get("sort"), scope = query.get("scope"), filter = query.get("state") ?? "open";
+  return { query: query.get("q") ?? "", filter,
+    kind: query.get("kind") ?? "all", scope: scope === "mine" || (scope === "review" && filter === "open") ? scope : "all",
     selected: query.get("selected") ?? "", sort: taskSorts.includes(sort as TaskSort) ? sort as TaskSort : "default", phase: query.get("phase") ?? "", milestone: query.get("milestone") ?? "" };
 }
 /** Only values that differ from the defaults are written, so a plain list keeps a plain address. */

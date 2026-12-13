@@ -3,6 +3,7 @@
 // a port (the identity file says it, a Role does not); the post goes out as the Leader-notice sender. A failure to post is kept as the delivery's reason
 // and tried again next round; an item with no requirements Session to tell is recorded as such, not dropped.
 import { randomUUID } from "node:crypto";
+import { clearSessionAttentionSkip, ensureSessionAttentionDelivery, markSessionAttentionBlocked, markSessionAttentionPosted, recordSessionAttentionSkip } from "@evoloop/adapter-postgres/session-attention";
 
 export interface AttentionItem { projectId: string; attentionId: string; sessionId: string; cause: string; taskId: string; createdAt: string }
 export interface SessionAttentionStore {
@@ -76,11 +77,11 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
       sessionId: String(r.session_id), cause: String(r.cause), taskId: String(r.task_id), createdAt: new Date(String(r.created_at)).toISOString() })),
     deliveries: async (projectId, attentionId) => (await pool.query(`SELECT recipient_session_id,state,message_id FROM session_attention_delivery WHERE project_id=$1 AND attention_id=$2`, [projectId, attentionId])).rows
       .map(r => ({ recipientSessionId: String(r.recipient_session_id), state: r.state as "pending" | "posted" | "blocked", messageId: r.message_id ? String(r.message_id) : null })),
-    ensure: async (projectId, attentionId, recipient) => { await pool.query(`INSERT INTO session_attention_delivery(project_id,attention_id,recipient_session_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [projectId, attentionId, recipient]); },
-    posted: async (projectId, attentionId, recipient, messageId) => { await pool.query(`UPDATE session_attention_delivery SET state='posted',message_id=$4,reason=NULL,updated_at=now() WHERE project_id=$1 AND attention_id=$2 AND recipient_session_id=$3`, [projectId, attentionId, recipient, messageId]); },
-    skipped: async (projectId, attentionId, reason) => { await pool.query(`INSERT INTO session_attention_skip(project_id,attention_id,reason) VALUES($1,$2,$3) ON CONFLICT (project_id,attention_id) DO UPDATE SET reason=EXCLUDED.reason`, [projectId, attentionId, reason]); },
-    clearSkip: async (projectId, attentionId) => { await pool.query(`DELETE FROM session_attention_skip WHERE project_id=$1 AND attention_id=$2`, [projectId, attentionId]); },
-    blocked: async (projectId, attentionId, recipient, reason) => { await pool.query(`UPDATE session_attention_delivery SET state='blocked',reason=$4,updated_at=now() WHERE project_id=$1 AND attention_id=$2 AND recipient_session_id=$3 AND state<>'posted'`, [projectId, attentionId, recipient, reason]); },
+    ensure: (projectId, attentionId, recipient) => ensureSessionAttentionDelivery(pool, projectId, attentionId, recipient),
+    posted: (projectId, attentionId, recipient, messageId) => markSessionAttentionPosted(pool, projectId, attentionId, recipient, messageId),
+    skipped: (projectId, attentionId, reason) => recordSessionAttentionSkip(pool, projectId, attentionId, reason),
+    clearSkip: (projectId, attentionId) => clearSessionAttentionSkip(pool, projectId, attentionId),
+    blocked: (projectId, attentionId, recipient, reason) => markSessionAttentionBlocked(pool, projectId, attentionId, recipient, reason),
   };
 }
 

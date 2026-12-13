@@ -688,7 +688,7 @@
 - 已停止且停在 `unknown`、预检证明未审的 Run 不会自动结束；审阅者沿用预检续接的批准命令，对已停止的 Run 其含义是“证据属实，Run 以 `failed` 结束”，不继续执行，被它关闭的恢复门随之打开。
 - “Run 已按请求停止”是只记录事件，不唤醒 Leader，见 [Leader 通知层](#leader-通知层)；它同时出现在 `work changes` 的 run 变更里。细节见 [Session 运行时](session-runtime.md)。
 
-**代码位置。** `packages/contracts/src/runtime.ts`、`packages/core/src/runtime/reserve.ts`、`packages/core/src/ordinary-run-submission.ts`；迁移 078、079。
+**代码位置。** `packages/contracts/src/runtime.ts`、`packages/core/src/runtime/reserve.ts`、`packages/core/src/ordinary-run-submission.ts`；迁移 078、079、136。
 
 ### 具体承接与职责分开
 
