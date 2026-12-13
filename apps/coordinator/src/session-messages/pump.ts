@@ -43,28 +43,39 @@ async function scanOriginalMarker(load:(cursor?:string)=>Promise<RuntimePage<unk
 const RECOVERY_TURN_MAX_PAGES=2;
 const RECOVERY_TURN_MAX_CANDIDATES=20;
 
+type UnboundTurnSearch={turn:RuntimeTurn;checkedTurns:ReadonlySet<string>}|{turn:null;incomplete:boolean};
+
 async function findUnboundTurn(runtime:MessageRuntime,binding:RuntimeBinding,first:RuntimePage<RuntimeTurn>,
-  record:SessionMessageProcessing,provider:RuntimeProvider):Promise<{turn:RuntimeTurn|null;incomplete:boolean}>{
+  record:SessionMessageProcessing,provider:RuntimeProvider):Promise<UnboundTurnSearch>{
   let page=first;
   let match:RuntimeTurn|null=null;
   let scanned=0;
   const seenCursors=new Set<string>();
+  const checkedTurns=new Set<string>();
   const started=Date.parse(record.startedAt);
   const operationMarker=marker(record.operationId);
   for(let i=0;i<RECOVERY_TURN_MAX_PAGES;i++){
-    const candidates=page.data.filter(turn=>!nativeTurnEndedBeforeDispatch(turn,started,provider));
-    for(const turn of candidates){
+    let hasCandidate=false;
+    for(const turn of page.data){
+      if(nativeTurnEndedBeforeDispatch(turn,started,provider)){
+        checkedTurns.add(turn.id);
+        continue;
+      }
+      hasCandidate=true;
       if(scanned>=RECOVERY_TURN_MAX_CANDIDATES)return {turn:null,incomplete:true};
       scanned++;
       const result=await scanOriginalMarker(cursor=>runtime.listItems(binding,turn.id,cursor),operationMarker);
-      if(result==='incomplete')return {turn:null,incomplete:true};
+      // Absence in an unsettled candidate's Item list cannot rule it out.
+      if(result==='incomplete'||(result==='absent'&&!turn.completedAtUtc))return {turn:null,incomplete:true};
+      checkedTurns.add(turn.id);
       if(result==='found'){
         if(match)return {turn:null,incomplete:false};
         match=turn;
       }
     }
     // Both adapters list newest first. A nonempty all-older page also rules out its older continuation.
-    if(!page.nextCursor||(page.data.length>0&&!candidates.length))return {turn:match,incomplete:false};
+    if(!page.nextCursor||(page.data.length>0&&!hasCandidate))
+      return match?{turn:match,checkedTurns}:{turn:null,incomplete:false};
     if(i+1===RECOVERY_TURN_MAX_PAGES||seenCursors.has(page.nextCursor))break;
     seenCursors.add(page.nextCursor);
     page=await runtime.listTurns(binding,page.nextCursor);
@@ -104,10 +115,13 @@ export interface ResumeRefusalPolicy {
 }
 export const defaultResumeRefusalPolicy:ResumeRefusalPolicy={delaysMs:[5_000,30_000,120_000]};
 const RESUME_RETRY='RESUME_REJECTED_RETRY';
+type CurrentNativeObservation=Pick<NativeObservationRecord,'threadId'|'freshness'|'status'|'currentTurn'>
+  &Partial<Pick<NativeObservationRecord,'lastEventAt'>>;
+
 export interface SessionMessagePumpDeps {
   service:SessionMessageService;runtime():MessageRuntime;projects():Promise<string[]>;
   /** Current in-process native notification state for one exact Session, if available. */
-  nativeTurn?(projectId:string,sessionId:string):(Pick<NativeObservationRecord,'threadId'|'freshness'|'status'|'currentTurn'>&Partial<Pick<NativeObservationRecord,'lastEventAt'>>)|null;
+  nativeTurn?(projectId:string,sessionId:string):CurrentNativeObservation|null;
   now?():number;
   /** Retire a known obsolete queued source before a revoked grant can pin it at the head. */
   beforePreflight?(message:SessionMessageRecord):Promise<boolean>;
@@ -130,12 +144,11 @@ export interface SessionMessagePumpDeps {
    */
   resumeRefusal?:ResumeRefusalPolicy;
 }
-function hasConflictingNativeObservation(binding:RuntimeBinding,record:SessionMessageProcessing,newest:RuntimeTurn[],
-  observed:ReturnType<NonNullable<SessionMessagePumpDeps['nativeTurn']>>|undefined):boolean{
-  if(observed?.freshness!=='live'||observed.threadId!==binding.nativeThreadId)return false;
-  if(observed.status==='active')return true;
-  const turn=observed.currentTurn;
-  if(!turn||newest.some(candidate=>candidate.id===turn.id))return false;
+function hasUncheckedNativeTurn(record:SessionMessageProcessing,checkedTurns:ReadonlySet<string>,
+  observed:CurrentNativeObservation|null):boolean{
+  const turn=observed?.currentTurn;
+  if(!turn)return observed?.status==='active';
+  if(checkedTurns.has(turn.id))return false;
   const terminalAt=Date.parse(turn.terminalObservedAt??'');
   return turn.status==='inProgress'||!Number.isFinite(terminalAt)||terminalAt>=Date.parse(record.startedAt);
 }
@@ -315,16 +328,18 @@ export class SessionMessagePump {
         // Read the head again after inspection, in case a Turn materialized during the status read.
         const latest=await runtime.listTurns(binding);
         const proof=neverStartedProof(record,latest.data,now(),provider);
-        const observed=this.deps.nativeTurn?.(message.projectId,session.id);
-        if(!proof||hasConflictingNativeObservation(binding,record,latest.data,observed))return;
+        const observed=this.liveNativeObservation(message.projectId,session.id,binding);
+        if(!proof||observed?.status==='active'||
+          hasUncheckedNativeTurn(record,new Set(latest.data.map(candidate=>candidate.id)),observed))return;
         await this.deps.service.failNeverStarted(message.projectId,message.id,proof);
         return;
       }
       const match=await findUnboundTurn(runtime,binding,first,record,provider);
-      if(!match.turn){
-        if(record.state==='dispatching')await this.deps.service.markUnknown(message.projectId,message.id,match.incomplete
-          ? 'Original operation marker not confirmed within bounded native history'
-          : 'No unique original operation marker in owned native history');
+      if(!match.turn||hasUncheckedNativeTurn(record,match.checkedTurns,
+        this.liveNativeObservation(message.projectId,session.id,binding))){
+        if(record.state==='dispatching')await this.deps.service.markUnknown(message.projectId,message.id,
+          match.turn||match.incomplete?'Original operation marker not confirmed within bounded native history'
+            :'No unique original operation marker in owned native history');
         return;
       }
       turn=match.turn;
@@ -441,6 +456,10 @@ export class SessionMessagePump {
     await this.deps.service.noteBlocked(message.projectId,message.id,
       `${RESUME_RETRY}: thread/resume refused (${error.category}, code ${error.code}) before any Turn start; nothing was sent; attempt ${state.attempts} of ${refusal.maxAttempts}; `+
       `retry in ${Math.round(delay/1000)} s${remedy?`; Codex child ${remedy==='replaced'?'replaced':remedy==='skipped'?'not replaced (other work is running on it)':'replacement failed'}`:''}`);
+  }
+  private liveNativeObservation(projectId:string,sessionId:string,binding:RuntimeBinding):CurrentNativeObservation|null{
+    const observed=this.deps.nativeTurn?.(projectId,sessionId);
+    return observed?.freshness==='live'&&observed.threadId===binding.nativeThreadId?observed:null;
   }
   private async isOriginalThreadIdle(binding:RuntimeBinding):Promise<boolean>{
     try{

@@ -594,7 +594,8 @@ test('a same-second Codex completion binds the original marker in long history a
 });
 
 test('unbound message recovery waits for complete history and an idle thread before settling', async t=>{
-  for(const variant of ['candidate beyond the Item scan limit','candidate on the next Turn page','active Thread absent from history']){
+  for(const variant of ['candidate beyond the Item scan limit','candidate on the next Turn page','active Thread absent from history',
+    'active competing Turn absent','terminal competing Turn absent','unrelated Turn later visible']){
     await t.test(variant,async t=>{
       const targetSessionId=randomUUID(),threadId=randomUUID();
       await seedFullSession(targetSessionId,threadId);
@@ -617,7 +618,9 @@ test('unbound message recovery waits for complete history and an idle thread bef
       const conflicting={...original,id:randomUUID()};
       const filler=Array.from({length:19},(_,index)=>({...original,id:`candidate-${index}`}));
       const nativeTurnStatus=variant==='active Thread absent from history';
-      let stage:'ambiguous'|'terminal-not-listed'|'resolved'='ambiguous';
+      const liveContender=variant.endsWith('competing Turn absent')||variant==='unrelated Turn later visible';
+      const terminalContender=variant!=='active competing Turn absent';
+      let stage:'ambiguous'|'terminal-not-listed'|'contender-active'|'both-visible'|'resolved'='ambiguous';
       let starts=0;
       const errors:unknown[]=[];
       const cursors:(string|undefined)[]=[];
@@ -632,21 +635,27 @@ test('unbound message recovery waits for complete history and an idle thread bef
             return {data:[original,previous],nextCursor:null};
           }
           if(nativeTurnStatus)return {data:[previous],nextCursor:null};
+          if(stage==='contender-active')
+            return {data:[{...conflicting,status:'inProgress',completedAtUtc:null},original,previous],nextCursor:null};
+          if(liveContender)return {data:stage==='both-visible'?[conflicting,original,previous]:[original,previous],nextCursor:null};
           if(variant==='candidate beyond the Item scan limit')
             return {data:[original,...filler,conflicting,previous],nextCursor:null};
           return cursor?{data:[conflicting],nextCursor:null}:{data:[original],nextCursor:'older'};
         },
-        listItems:async(_binding:unknown,id:string)=>({data:id===original.id||id===conflicting.id?[
+        listItems:async(_binding:unknown,id:string)=>({data:id===original.id||
+          (id===conflicting.id&&variant!=='unrelated Turn later visible')?[
           {type:'userMessage',text:`[evoloop-message-operation:${operationId}] original`},
           {type:'agentMessage',phase:'final_answer',text:'Recovered original reply'},
         ]:[],nextCursor:null})};
       const pump=new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],
         canStart:async()=>true,canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>Date.parse(observedAt),
-        nativeTurn:()=>nativeTurnStatus&&stage!=='resolved'?{
-          freshness:'live',threadId,status:stage==='ambiguous'?'active':'idle',
-          currentTurn:{id:original.id,status:stage==='ambiguous'?'inProgress':'completed',startedAt:Date.parse(startedAt)/1000,
-            terminalObservedAt:stage==='terminal-not-listed'?observedAt:null,source:null},
-        }:null});
+        nativeTurn:()=>{
+          if((!nativeTurnStatus&&!liveContender)||stage==='resolved')return null;
+          const active=stage==='contender-active'||(stage==='ambiguous'&&(nativeTurnStatus||!terminalContender));
+          return {freshness:'live',threadId,status:active?'active':'idle',
+            currentTurn:{id:liveContender?conflicting.id:original.id,status:active?'inProgress':'completed',
+              startedAt:Math.floor(Date.parse(startedAt)/1000),terminalObservedAt:active?null:observedAt,source:null}};
+        }});
       await pump.tick();
       assert.equal((await local.get(projectId,message.id)).state,'unknown');
       assert.deepEqual(await local.detail(projectId,message.id),before);
@@ -657,8 +666,23 @@ test('unbound message recovery waits for complete history and an idle thread bef
         await pump.tick();
         assert.deepEqual(await local.detail(projectId,message.id),before);
       }
-      stage='resolved';
+      if(variant==='unrelated Turn later visible'){
+        stage='contender-active';
+        await pump.tick();
+        assert.deepEqual(await local.detail(projectId,message.id),before,'an unsettled contender cannot be ruled out by its Item list');
+      }
+      if(liveContender){
+        observedAt=new Date(Date.parse(observedAt)+5000).toISOString();
+        stage='both-visible';
+      }else stage='resolved';
       await pump.tick();
+      if(liveContender&&variant!=='unrelated Turn later visible'){
+        assert.deepEqual(await local.detail(projectId,message.id),before,'two visible candidates cannot establish reply ownership');
+        assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),gateBefore);
+        assert.equal(starts,0);
+        assert.deepEqual(errors,[]);
+        return;
+      }
       const settled=await local.detail(projectId,message.id);
       assert.equal(settled.message.state,'replied');
       assert.equal(settled.processing?.operationId,operationId);
