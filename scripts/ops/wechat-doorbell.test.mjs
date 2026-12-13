@@ -9,19 +9,33 @@ import { acquireLock, configFrom, interfaces, poll, stableId, storage } from './
 const projectId = '00000000-0000-4000-8000-000000000001';
 const sessionId = '00000000-0000-4000-8000-000000000002';
 const groupId = '00000000-0000-4000-8000-000000000003';
+const legacySeenAt = Date.parse('2026-12-13T06:00:01Z');
 
-function fixture(t, mode = 'live', binding, { at = 1000, ...config } = {}) {
+// Produced by the #702 script with one observed incoming message and a confirmed
+// wake. No health fields or older unread-message counts exist in this format.
+const legacyCheckpoint = {
+  scope: ['jun', projectId, sessionId, 'test-conversation', 'live'],
+  seen: 1, needsWake: null, sending: null, lastWake: { cursor: 1, id: 'fbc507f5-1e60-5680-8961-2b576268dc94' },
+  unanswered: { cursor: 1, seenAt: legacySeenAt, retriedAt: null }, alerts: [],
+};
+
+function writeCheckpoint(f, checkpoint) {
+  writeFileSync(join(f.c.stateDir, 'doorbell.json'), JSON.stringify(checkpoint) + '\n');
+  f.restart();
+}
+
+function fixture(t, mode = 'live', binding, { at = 1000, autoTick = true, ...config } = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), 'doorbell-test-'));
   t.after(() => rmSync(stateDir, { recursive: true, force: true }));
   const c = configFrom({ projectId, sessionId, cliPath: '/fake/cli', wechatPath: '/fake/wechat.py', owner: 'group-owner',
-    conversationId: 'test-conversation', groupKey: 'jun', stateDir, mode, unansweredSeconds: 10, ...config });
+    conversationId: 'test-conversation', groupKey: 'jun', groupId, stateDir, mode, unansweredSeconds: 10, ...config });
   const f = { c, calls: [], wakes: [], decisions: [], reports: [], logs: [], events: [], time: at, control: 'active', binding,
-    state: 'queued', rosterState: 'active', errors: [] };
+    state: 'queued', rosterState: 'active', rosterReads: [], errors: [] };
   const conversation = { conversation_id: c.conversationId, talker: 'example-chat', name: 'Example group', kind: 'group' };
   const value = (args, key) => args[args.indexOf(key) + 1];
   const run = (file, args) => {
-    f.calls.push([file, ...args]);
     if (file === 'python3') {
+      f.calls.push([file, ...args]);
       const [, verb] = args;
       assert.equal(args[0], c.wechatPath);
       assert.equal(value(args, '--id'), c.conversationId);
@@ -38,14 +52,17 @@ function fixture(t, mode = 'live', binding, { at = 1000, ...config } = {}) {
       if (f.readFailure === after) throw new Error('wx unavailable');
       const events = f.events.slice(after, after + 50);
       const next = after + events.length;
+      f.afterPage?.(after);
       return { conversation, after, events, next_cursor: next, has_more: next < f.events.length,
         latest_cursor: f.events.length, history_complete: false };
     }
     assert.equal(file, c.cliPath);
     if (args[0] === 'get') {
       assert.deepEqual(args, ['get', '/api/projects/' + projectId + '/message-groups']);
+      f.rosterReads.push(args[1]);
       if (f.rosterError) throw new Error('roster unavailable');
-      return { items: [{ id: groupId, state: f.rosterState, sessionId, conversationId: c.conversationId, wake: 'doorbell', ...f.group }] };
+      const row = { id: groupId, state: f.rosterState, sessionId, conversationId: c.conversationId, wake: 'doorbell', ...f.group };
+      return { items: f.rosterDuplicates ? [row, row] : [row] };
     }
     if (args[0] === 'command') {
       assert.equal(args[1], 'run');
@@ -57,9 +74,11 @@ function fixture(t, mode = 'live', binding, { at = 1000, ...config } = {}) {
         f.reports.push(d);
         return { status: 'applied', entityId: groupId, version: 1 };
       }
+      f.calls.push([file, ...args]);
       f.decisions.push(d);
       return { status: 'applied', entityId: d.requestId, version: d.expectedVersion ? d.expectedVersion + 1 : 1 };
     }
+    f.calls.push([file, ...args]);
     if (args[0] === 'receipts') {
       const operationId = args[2];
       return { operationId, state: args[1] === 'retry' ? 'confirmed' : 'pending', result: { status: 'applied' } };
@@ -95,7 +114,7 @@ function fixture(t, mode = 'live', binding, { at = 1000, ...config } = {}) {
       });
     }
   };
-  f.tick();
+  if (autoTick) f.tick();
   return f;
 }
 
@@ -385,6 +404,121 @@ test('human, paused and failed roster reads hold wakes and keep the saved cursor
   assert.deepEqual(f.logs.filter(row => ['human', 'paused'].includes(row.event)).map(row => row.event), ['human', 'paused']);
 });
 
+test('an upgraded live doorbell needs a unique roster row before sending or advancing any saved intent', t => {
+  const f = fixture(t, 'live', undefined, { groupId: undefined, at: legacySeenAt, autoTick: false });
+  f.add('incoming', 'incoming');
+  f.rosterState = 'paused';
+  writeCheckpoint(f, { ...legacyCheckpoint, lastWake: null, sending: { cursor: 1, retry: false } });
+  const checkpoint = join(f.c.stateDir, 'doorbell.json');
+  const before = readFileSync(checkpoint, 'utf8');
+  f.tick();
+  assert.match(f.logs.at(-1).problem, /groupId/);
+  assert.equal(readFileSync(checkpoint, 'utf8'), before);
+  assert.equal(f.wakes.length, 0);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.rosterReads.length, 0);
+  assert.equal(f.reports.length, 0);
+
+  f.c.groupId = groupId;
+  f.restart();
+  f.tick();
+  assert.equal(storage(f.c).state.seen, 1);
+  assert.equal(storage(f.c).state.sending.cursor, 1);
+  assert.equal(f.wakes.length, 0);
+  f.rosterState = 'active';
+  f.rosterDuplicates = true;
+  f.tick();
+  assert.equal(storage(f.c).state.seen, 1);
+  assert.equal(storage(f.c).state.sending.cursor, 1);
+  assert.equal(f.wakes.length, 0);
+  assert.match(f.reports.at(-1).health.problem, /名册/);
+
+  f.rosterDuplicates = false;
+  f.tick(); f.tick();
+  assert.equal(storage(f.c).state.seen, 2);
+  assert.equal(storage(f.c).state.sending, null);
+  assert.deepEqual(f.wakes.map(wake => wake.id), [legacyCheckpoint.lastWake.id]);
+});
+
+test('a #702 checkpoint reports the one known wait after upgrade and restart until a reply is seen', t => {
+  const f = fixture(t, 'live', undefined, {
+    at: legacySeenAt + 12 * 60_000, autoTick: false, unansweredDecisions: false,
+  });
+  f.add('incoming');
+  writeCheckpoint(f, legacyCheckpoint);
+  const observedWait = () => {
+    const { unanswered, unansweredSince, customerMessages, replied, lastCustomerAt, problem } = f.reports.at(-1).health;
+    return { unanswered, unansweredSince, customerMessages, replied, lastCustomerAt, problem };
+  };
+  const knownWait = { unanswered: 1, unansweredSince: new Date(legacySeenAt).toISOString(), customerMessages: 0, replied: 0,
+    lastCustomerAt: new Date(legacySeenAt).toISOString(), problem: null };
+  f.tick();
+  assert.deepEqual(observedWait(), knownWait);
+  assert.equal(storage(f.c).state.seen, 1);
+  f.restart(); f.time += 300_000; f.tick();
+  assert.deepEqual(observedWait(), knownWait);
+  assert.deepEqual(f.wakes.map(wake => wake.id), [stableId('doorbell-jun-1-retry')]);
+  f.time += 300_000; f.add('outgoing'); f.tick();
+  f.restart(); f.time += 300_000; f.tick();
+  assert.deepEqual(observedWait(), { ...knownWait, unanswered: 0, unansweredSince: null });
+  assert.equal(f.decisions.length, 0);
+});
+
+test('health uses each successful page observation when a scan spans Beijing midnight', t => {
+  const begin = Date.parse('2026-12-13T15:59:50Z');
+  const f = fixture(t, 'live', undefined, { at: begin });
+  f.add('incoming', ...Array(49).fill('unknown'), 'outgoing');
+  f.afterPage = after => { f.time = begin + (after === 0 ? 5000 : 15_000); };
+  f.tick();
+  const read = f.reports.at(-1).health;
+  assert.equal(read.day, '2026-12-14');
+  assert.equal(read.customerMessages, 0);
+  assert.equal(read.replied, 0);
+  assert.equal(read.unanswered, 0);
+  assert.equal(read.lastCustomerAt, '2026-12-13T15:59:55.000Z');
+  assert.equal(read.lastReplyAt, '2026-12-13T16:00:05.000Z');
+  assert.equal(storage(f.c).state.seen, 51);
+});
+
+test('a midnight heartbeat during a scan reports the checkpoint, then publishes the completed scan', t => {
+  const begin = Date.parse('2026-12-13T15:59:50Z');
+  const f = fixture(t, 'live', undefined, { at: begin });
+  f.add('incoming', ...Array(49).fill('unknown'), 'outgoing', ...Array(49).fill('unknown'), 'incoming');
+  f.afterPage = after => { f.time = begin + (after === 0 ? 5000 : after === 50 ? 15_000 : 25_000); };
+  f.tick();
+  assert.deepEqual(f.reports.map(({ health }) => [health.day, health.customerMessages, health.unanswered]), [
+    ['2026-12-13', 0, 0],
+    ['2026-12-14', 0, 0],
+    ['2026-12-14', 1, 1],
+  ]);
+  assert.equal(f.reports.at(-1).health.lastCustomerAt, '2026-12-13T16:00:15.000Z');
+  assert.equal(f.reports.at(-1).health.lastReplyAt, '2026-12-13T16:00:05.000Z');
+  assert.equal(storage(f.c).state.seen, 101);
+});
+
+test('a page failure cannot commit observed events and a fresh scan counts them exactly once', t => {
+  const begin = Date.parse('2026-12-13T15:59:50Z');
+  const f = fixture(t, 'live', undefined, { at: begin });
+  f.add('incoming', ...Array(49).fill('unknown'), 'outgoing');
+  f.afterPage = () => { f.time = begin + 5000; };
+  f.readFailure = 50;
+  assert.throws(f.tick, /wx unavailable/);
+  assert.equal(storage(f.c).state.seen, 0);
+  assert.equal(f.reports.at(-1).health.customerMessages, 0);
+  assert.equal(f.wakes.length, 0);
+
+  f.readFailure = null;
+  f.afterPage = after => { f.time = begin + (after === 0 ? 30_000 : 35_000); };
+  f.restart(); f.tick();
+  f.time += 300_000;
+  f.restart(); f.tick();
+  const { day, customerMessages, replied, unanswered, lastCustomerAt, problem } = f.reports.at(-1).health;
+  assert.deepEqual({ day, customerMessages, replied, unanswered, lastCustomerAt, problem },
+    { day: '2026-12-14', customerMessages: 1, replied: 1, unanswered: 0, lastCustomerAt: '2026-12-13T16:00:20.000Z', problem: null });
+  assert.equal(storage(f.c).state.seen, 51);
+  assert.equal(f.wakes.length, 1);
+});
+
 test('unansweredDecisions=false skips both creating and withdrawing requests while reporting waits', t => {
   const f = fixture(t, 'live', undefined, { groupId });
   f.add('incoming'); f.tick();
@@ -406,6 +540,7 @@ test('roster configuration leaves the dry-run read-only', t => {
   const f = fixture(t, 'dry-run', undefined, { groupId });
   f.add('incoming'); f.tick(); f.time += 300_000; f.tick();
   assert.ok(f.calls.every(call => call[0] === 'python3'));
+  assert.equal(f.rosterReads.length, 0);
   assert.equal(f.reports.length, 0);
   assert.equal(f.logs.filter(row => row.event === '会叫醒').length, 1);
 });
@@ -506,7 +641,7 @@ test('entry point reads a configured Python tool and queues only the generated f
   const dir = mkdtempSync(join(tmpdir(), 'doorbell-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = name => join(dir, name);
-  const c = { groupKey: 'jun', projectId, sessionId, mode: 'live', conversationId: 'fake', owner: 'owner',
+  const c = { groupKey: 'jun', groupId, projectId, sessionId, mode: 'live', conversationId: 'fake', owner: 'owner',
     stateDir: path('state'), unansweredSeconds: 60, cliPath: path('cli'), wechatPath: path('wechat.py') };
   writeFileSync(path('config.json'), JSON.stringify(c));
   writeFileSync(c.wechatPath, [
@@ -522,6 +657,14 @@ test('entry point reads a configured Python tool and queues only the generated f
     '#!/usr/bin/env python3',
     'import json, pathlib, sys',
     'a = sys.argv[1:]',
+    'if a[0] == "get":',
+    '    print(json.dumps({"items":[{"id":"' + groupId + '","state":"active","sessionId":"' + sessionId + '","conversationId":"fake","wake":"doorbell"}]}))',
+    '    sys.exit(0)',
+    'if a[:2] == ["command","run"]:',
+    '    x = json.loads(pathlib.Path(a[2]).read_text())',
+    '    assert x["type"] == "message.group.health.report"',
+    '    print(json.dumps({"status":"applied","entityId":x["groupId"]}))',
+    '    sys.exit(0)',
     'assert a[:3] == ["session","input","send"] and a[a.index("--mode")+1] == "queue"',
     'pathlib.Path(__file__).with_name("sent").write_text(pathlib.Path(a[a.index("--file")+1]).read_text())',
     'print(json.dumps({"inputId":a[a.index("--input")+1],"via":"message","messageState":"queued"}))',
