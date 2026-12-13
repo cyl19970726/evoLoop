@@ -581,6 +581,75 @@ test('an unknown start with no bound Turn and no native Turn begun since the dis
   assert.deepEqual(proofs,[{nativeTurnId:null,newestTurnId:'turn-newest',newestCompletedAtUtc:'2026-12-13T03:51:59.300Z',processingStartedAt:startedAt}]);
 });
 
+test('an unbound start finds the original marker in a long Turn and settles it once',async t=>{
+  const cases=[
+    {name:'marker read before a truncated reply',markerPage:0,pageCount:80,replyKind:'bounded_unread'},
+    {name:'marker beyond the old ten-page window',markerPage:11,pageCount:18,replyKind:'native'},
+  ];
+  for(const example of cases) await t.test(example.name,async()=>{
+    const target=randomUUID(),m=message(randomUUID(),target,'unknown');
+    const operationId=randomUUID(),startedAt='2026-12-13T03:52:02.229Z';
+    const original={id:'original',status:'completed',completedAtUtc:'2026-12-13T03:54:00.000Z'};
+    const previous={id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:51:59.300Z'};
+    let pending=true, bound=0, settled=0, starts=0, previousReads=0;
+    const errors:unknown[]=[];
+    const service={pending:async()=>pending?[m]:[],session:async()=>session(target),
+      processing:async()=>({operationId,nativeTurnId:null,state:'unknown',startedAt}),
+      bindTurn:async(_project:string,id:string,turn:typeof original)=>{
+        assert.equal(id,m.id);assert.equal(turn.id,original.id);bound++;
+      },
+      settle:async(_project:string,id:string,turn:typeof original,response:string,kind:string)=>{
+        assert.equal(id,m.id);assert.equal(turn.id,original.id);assert.equal(kind,example.replyKind);
+        assert.equal(response.includes('original final response'),kind==='native');
+        pending=false;settled++;
+      }} as unknown as SessionMessageService;
+    const runtime={isReady:()=>true,registerBinding:async()=>{},
+      startConversationTurn:async()=>{starts++;return original;},
+      listTurns:async()=>({data:[original,previous],nextCursor:null}),
+      listItems:async(_binding:unknown,turnId:string,cursor?:string)=>{
+        if(turnId===previous.id){previousReads++;return {data:[],nextCursor:null};}
+        const index=Number(cursor??0);
+        const data=index===example.markerPage?[{type:'userMessage',text:`[evoloop-message-operation:${operationId}]\nHello`}]:
+          index===example.pageCount-1?[{type:'agentMessage',phase:'final_answer',text:'original final response'}]:
+          [{type:'commandExecution'}];
+        return {data,nextCursor:index===example.pageCount-1?null:String(index+1)};
+      }};
+    const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+      canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>Date.parse(startedAt)+11*60_000});
+    await pump.tick();await pump.tick();
+    assert.deepEqual(errors,[]);
+    assert.deepEqual([bound,settled,starts,previousReads],[1,1,0,1]);
+  });
+});
+
+test('an unread or conflicting candidate keeps an unbound start unknown',async t=>{
+  for(const outcome of ['bounded','repeated cursor','second match'] as const) await t.test(outcome,async()=>{
+    const target=randomUUID(),m=message(randomUUID(),target,'unknown'),operationId=randomUUID();
+    const startedAt='2026-12-13T03:52:02.229Z';
+    const original={id:'seen',status:'completed',completedAtUtc:'2026-12-13T03:54:00.000Z'};
+    const other={...original,id:'other'};
+    let mutations=0, starts=0;
+    const errors:unknown[]=[];
+    const service={pending:async()=>[m],session:async()=>session(target),
+      processing:async()=>({operationId,nativeTurnId:null,state:'unknown',startedAt}),
+      bindTurn:async()=>{mutations++;},settle:async()=>{mutations++;},
+      failNeverStarted:async()=>{mutations++;},markUnknown:async()=>{mutations++;}} as unknown as SessionMessageService;
+    const runtime={isReady:()=>true,registerBinding:async()=>{},
+      startConversationTurn:async()=>{starts++;return original;},
+      listTurns:async()=>({data:[original,other],nextCursor:null}),
+      listItems:async(_binding:unknown,turnId:string,cursor?:string)=>{
+        if(turnId===original.id||outcome==='second match')
+          return {data:[{type:'userMessage',text:`[evoloop-message-operation:${operationId}]`}],nextCursor:null};
+        return {data:[{type:'commandExecution'}],
+          nextCursor:outcome==='repeated cursor'?'same':String(Number(cursor??0)+1)};
+      }};
+    await new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+      canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>Date.parse(startedAt)+11*60_000}).tick();
+    assert.deepEqual(errors,[]);
+    assert.deepEqual([mutations,starts],[0,0]);
+  });
+});
+
 test('an unbound start is not judged never started while dispatching, inside the grace, or after a Turn that ended later',async()=>{
   const startedAt='2026-12-13T03:52:02.229Z',after=Date.parse(startedAt)+11*60_000;
   const before={id:'turn-newest',status:'completed',completedAtUtc:'2026-12-13T03:51:59.300Z'};

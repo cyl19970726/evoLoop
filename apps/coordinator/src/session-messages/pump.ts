@@ -25,12 +25,20 @@ const WAIT_FOR_UNDATED_TURN='等待原生终态核对';
 const object=(v:unknown):Record<string,unknown>|null=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
 const textOf=(v:unknown):string=>{const x=object(v);if(typeof x?.text==='string')return x.text;
   return Array.isArray(x?.content)?x.content.map(p=>object(p)?.text).filter(p=>typeof p==='string').join('\n'):'';};
-async function collect<T>(load:(cursor?:string)=>Promise<RuntimePage<T>>,maxPages:number):Promise<T[]>{
-  const result:T[]=[];let cursor:string|undefined;const seen=new Set<string>();
-  for(let i=0;i<maxPages;i++){const page=await load(cursor);result.push(...page.data);
-    if(!page.nextCursor)return result;if(seen.has(page.nextCursor))throw new Error('native history cursor repeated');
-    seen.add(page.nextCursor);cursor=page.nextCursor;}
-  throw new Error('native history exceeds bounded recovery window');
+const RECOVERY_MARKER_MAX_PAGES=50;
+async function scanOriginalMarker(load:(cursor?:string)=>Promise<RuntimePage<unknown>>,operationMarker:string):
+  Promise<'found'|'absent'|'incomplete'>{
+  let cursor:string|undefined;
+  const seen=new Set<string>();
+  for(let i=0;i<RECOVERY_MARKER_MAX_PAGES;i++){
+    const page=await load(cursor);
+    if(page.data.some(item=>object(item)?.type==='userMessage'&&textOf(item).startsWith(operationMarker)))return 'found';
+    if(!page.nextCursor)return 'absent';
+    if(seen.has(page.nextCursor))return 'incomplete';
+    seen.add(page.nextCursor);
+    cursor=page.nextCursor;
+  }
+  return 'incomplete';
 }
 /**
  * The reply of a Turn that has already ended. The Turn is final, so this read happens once; a very long Turn (a Leader Turn
@@ -260,19 +268,32 @@ export class SessionMessagePump {
     const first=await runtime.listTurns(binding);
     let nativeTurnId=record.nativeTurnId;
     if(!nativeTurnId){
-      // A lost start acknowledgement with no native Turn begun since this dispatch: no Turn can hold the marker, and without this
-      // the message stayed unknown and held its Session's recovery gate shut (Leader, 12-13). Judged before the marker scan, which
-      // reads every listed Turn's Items and fails outright on a long Turn.
       const unbound=record.state==='unknown'&&record.startedAt?neverStartedProof(record,first.data,this.deps.now?.()??Date.now()):null;
       if(unbound){await this.deps.service.failNeverStarted(message.projectId,message.id,unbound);return;}
-      const matches:RuntimeTurn[]=[];
+      const operationMarker=marker(record.operationId);
+      let match:RuntimeTurn|undefined;
+      let incomplete=false;
       for(const turn of first.data.slice(0,20)){
-        const items=await collect(cursor=>runtime.listItems(binding,turn.id,cursor),10);
-        if(items.some(item=>object(item)?.type==='userMessage'&&textOf(item).startsWith(marker(record!.operationId))))matches.push(turn);
+        const result=await scanOriginalMarker(cursor=>runtime.listItems(binding,turn.id,cursor),operationMarker);
+        if(result==='incomplete'){
+          incomplete=true;
+          break;
+        }
+        if(result==='absent')continue;
+        if(match){
+          match=undefined;
+          break;
+        }
+        match=turn;
       }
-      if(matches.length!==1){if(record.state==='dispatching')await this.deps.service.markUnknown(message.projectId,message.id,'No unique original operation marker in owned native history');return;}
-      await this.deps.service.bindTurn(message.projectId,message.id,matches[0]!);
-      nativeTurnId=matches[0]!.id;
+      if(!match||incomplete){
+        if(record.state==='dispatching')await this.deps.service.markUnknown(message.projectId,message.id,incomplete
+          ? 'Original operation marker not confirmed within bounded native history'
+          : 'No unique original operation marker in owned native history');
+        return;
+      }
+      await this.deps.service.bindTurn(message.projectId,message.id,match);
+      nativeTurnId=match.id;
     }
     let turn=first.data.find(t=>t.id===nativeTurnId);
     if(!turn&&first.nextCursor)turn=(await runtime.listTurns(binding,first.nextCursor)).data.find(t=>t.id===nativeTurnId);

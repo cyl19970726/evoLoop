@@ -551,15 +551,21 @@ test('unknown native start only reads original history marker and never resends'
     qualifyConversationThread:async()=>{qualifications++;return{available:true,reason:'',fingerprint:qualified};},
     startConversationTurn:async()=>{starts++;throw new Error('must not resend');},
     listTurns:async()=>({data:found?[{id:'recovered-turn',status:'completed',completedAtUtc:now}]:[],nextCursor:null}),
-    listItems:async()=>({data:[{id:'input',type:'userMessage',text:`[evoloop-message-operation:${operationId}] original`},
-      {id:'answer',type:'agentMessage',phase:'final_answer',text:'A visible reply'}],nextCursor:null})};
+    listItems:async(_binding:unknown,_turnId:string,cursor?:string)=>{
+      const page=Number(cursor??0);
+      if(page===0)return {data:[{id:'input',type:'userMessage',text:`[evoloop-message-operation:${operationId}] original`}],nextCursor:'1'};
+      if(page<17)return {data:[{id:`tool-${page}`,type:'commandExecution'}],nextCursor:String(page+1)};
+      return {data:[{id:'answer',type:'agentMessage',phase:'final_answer',text:'A visible reply'}],nextCursor:null};
+    }};
   const errors:unknown[]=[];
   const pump=new SessionMessagePump({service:roomy,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
     canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e)});
   await pump.tick();assert.equal(starts,0);assert.equal((await service.get(projectId,message.id)).state,'unknown');
   found=true;await pump.tick();assert.equal(starts,0);assert.equal((await service.get(projectId,message.id)).state,'replied');
-  assert.equal((await service.processing(projectId,message.id))?.operationId,operationId);
-  assert.equal((await service.processing(projectId,message.id))?.response,'A visible reply');
+  const processing=await service.processing(projectId,message.id);
+  assert.equal(processing?.operationId,operationId);
+  assert.equal(processing?.nativeTurnId,'recovered-turn');
+  assert.equal(processing?.response,'A visible reply');
   assert.equal(qualifications,0,'reconciliation reads the original marker without a new admission or Turn start');
   assert.deepEqual(errors,[]);
   assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(sessionId)))?.phase,'blocked');
