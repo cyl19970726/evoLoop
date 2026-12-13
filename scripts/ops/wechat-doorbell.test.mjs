@@ -1,0 +1,251 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { acquireLock, configFrom, interfaces, poll, stableId, storage } from './wechat-doorbell.mjs';
+
+const projectId = '00000000-0000-4000-8000-000000000001';
+const sessionId = '00000000-0000-4000-8000-000000000002';
+
+function fixture(t, mode = 'live') {
+  const stateDir = mkdtempSync(join(tmpdir(), 'doorbell-test-'));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const c = configFrom({ projectId, sessionId, cliPath: '/fake/cli', wechatPath: '/fake/wechat.py', owner: 'group-owner',
+    conversationId: 'test-conversation', groupKey: 'jun', stateDir, mode, unansweredSeconds: 10 });
+  const f = { c, calls: [], wakes: [], decisions: [], logs: [], events: [], time: 1000, control: 'active', state: 'queued', errors: [] };
+  const value = (args, key) => args[args.indexOf(key) + 1];
+  const run = (file, args) => {
+    f.calls.push([file, ...args]);
+    if (file === 'python3') {
+      const [, verb] = args;
+      assert.equal(args[0], c.wechatPath);
+      assert.equal(value(args, '--id'), c.conversationId);
+      if (verb === 'status') return { binding: { control: f.control }, latest_cursor: f.events.length };
+      assert.equal(verb, 'read');
+      assert.equal(value(args, '--limit'), '50');
+      const after = Number(value(args, '--after'));
+      if (f.readFailure === after) throw new Error('wx unavailable');
+      const events = f.events.slice(after, after + 50);
+      const next = after + events.length;
+      return { events, next_cursor: next, has_more: next < f.events.length, latest_cursor: f.events.length };
+    }
+    assert.equal(file, c.cliPath);
+    if (args[0] === 'command') {
+      assert.equal(args[1], 'run');
+      const d = JSON.parse(readFileSync(args[2], 'utf8'));
+      f.decisions.push(d);
+      return { status: 'applied', entityId: d.requestId, version: d.expectedVersion ? d.expectedVersion + 1 : 1 };
+    }
+    if (args[0] === 'receipts') {
+      const operationId = args[2];
+      return { operationId, state: args[1] === 'retry' ? 'confirmed' : 'pending', result: { status: 'applied' } };
+    }
+    assert.deepEqual(args.slice(0, 2), ['session', 'input']);
+    assert.equal(args[3], c.sessionId);
+    assert.equal(value(args, '--project'), c.projectId);
+    let inputId;
+    if (args[2] === 'send') {
+      assert.equal(value(args, '--mode'), 'queue');
+      inputId = value(args, '--input');
+      f.wakes.push({ id: inputId, operation: value(args, '--operation'), body: readFileSync(value(args, '--file'), 'utf8') });
+      if (f.errors.length) throw Object.assign(new Error('RESULT_UNCONFIRMED'), { exitCode: f.errors.shift() });
+    } else {
+      assert.equal(args[2], 'show');
+      inputId = args[4];
+    }
+    return { inputId, via: 'message', outcome: 'queued', messageState: f.state };
+  };
+  let io = interfaces(c, run);
+  let disk = storage(c);
+  f.restart = () => { disk = storage(c); io = interfaces(c, run); };
+  f.tick = () => poll(c, io, disk, () => f.time, row => f.logs.push(row));
+  f.add = (...directions) => {
+    for (const direction of directions) f.events.push({ cursor: f.events.length + 1, direction, text: 'PRIVATE-BODY', timestamp: 0 });
+  };
+  f.tick();
+  return f;
+}
+
+test('UUIDv5 matches independent URL namespace vector and separates the three intents', () => {
+  assert.equal(stableId('doorbell-jun-42'), 'faa73cd0-c901-5089-a6f7-b2278f520d53');
+  assert.equal(new Set(['', '-retry', '-unanswered'].map(s => stableId('doorbell-jun-42' + s))).size, 3);
+});
+
+test('no change uses only status; outgoing alone advances the persisted cursor without a wake', t => {
+  const f = fixture(t);
+  f.tick();
+  assert.deepEqual(f.calls.map(a => a[2]), ['status', 'status']);
+  f.add('outgoing');
+  f.tick();
+  f.restart();
+  f.tick();
+  assert.equal(storage(f.c).state.seen, 1);
+  assert.equal(f.calls.filter(a => a[2] === 'read').length, 1);
+  assert.equal(f.wakes.length, 0);
+});
+
+test('bursts coalesce, queued/processing/unknown stay pending, completed messages permit another wake', t => {
+  const f = fixture(t);
+  f.add('incoming', 'incoming');
+  f.tick();
+  assert.deepEqual(f.wakes.map(w => [w.id, w.body]), [[stableId('doorbell-jun-2'), 'JUN 有新消息，游标到 2']]);
+  for (const state of ['queued', 'processing', 'unknown', 'manual_pending']) {
+    f.state = state;
+    f.add('incoming');
+    f.tick();
+    assert.equal(f.wakes.length, 1);
+  }
+  f.state = 'completed_without_reply';
+  f.add('incoming');
+  f.tick();
+  assert.equal(f.wakes[1].id, stableId('doorbell-jun-7'));
+  assert.deepEqual(f.logs.filter(a => a.event === 'incoming').map(a => a.cursor), [1, 2, 3, 4, 5, 6, 7]);
+  assert.doesNotMatch(JSON.stringify([f.logs, f.wakes, storage(f.c).state]), /PRIVATE-BODY/);
+});
+
+test('unconfirmed send survives restart and a newer incoming with the same original input and operation', t => {
+  const f = fixture(t);
+  f.errors.push(3);
+  f.add('incoming');
+  assert.throws(f.tick, /UNCONFIRMED/);
+  f.restart();
+  f.add('incoming');
+  f.tick();
+  f.tick();
+  assert.equal(f.wakes.length, 2);
+  assert.deepEqual(f.wakes[0], f.wakes[1]);
+  assert.equal(f.wakes[0].id, stableId('doorbell-jun-1'));
+});
+
+test('a still-pending CLI receipt is reconciled and replayed by the original operation only', t => {
+  const f = fixture(t);
+  f.errors.push(3, 3);
+  f.add('incoming');
+  assert.throws(f.tick, /UNCONFIRMED/);
+  f.tick();
+  assert.deepEqual(f.calls.filter(a => a[1] === 'receipts').map(a => a.slice(2)), [
+    ['retry', f.wakes[0].operation],
+  ]);
+  assert.equal(storage(f.c).state.lastWake.id, f.wakes[0].id);
+});
+
+test('taken over does not read or wake, including at a retry deadline; missing control fails closed', t => {
+  const f = fixture(t);
+  f.add('incoming'); f.tick();
+  f.control = 'taken_over'; f.time += 20000; f.add('incoming');
+  const count = f.calls.length;
+  f.tick();
+  assert.equal(f.calls.length, count + 1);
+  assert.equal(f.logs.at(-1).event, 'taken_over');
+  f.control = undefined;
+  assert.throws(f.tick, /binding.control/);
+  assert.equal(f.wakes.length, 1);
+});
+
+test('last incoming starts a local timer, then one retry, one unanswered record and one owner request until outgoing', t => {
+  const f = fixture(t);
+  f.add('incoming'); f.tick();
+  f.time += 9000; f.add('incoming'); f.tick();
+  f.time += 9999; f.tick();
+  assert.equal(f.wakes.length, 1);
+  f.time++; f.tick();
+  assert.equal(f.wakes[1].id, stableId('doorbell-jun-2-retry'));
+  f.restart(); f.time += 9999; f.tick();
+  assert.equal(f.decisions.length, 0);
+  f.time++; f.tick(); f.restart(); f.tick();
+  const [create] = f.decisions;
+  assert.equal(create.type, 'decision.request.create');
+  assert.equal(create.requestedFrom, 'group-owner');
+  assert.equal(create.subject, 'JUN 群客户消息超时未回');
+  assert.equal(create.requestId, stableId('doorbell-jun-2-unanswered'));
+  assert.deepEqual(JSON.parse(readFileSync(join(f.c.stateDir, 'unanswered.jsonl'), 'utf8')), {
+    kind: '未回', cursor: 2, seenAt: 10000, at: 30000,
+  });
+  f.add('outgoing'); f.tick(); f.tick();
+  assert.equal(f.decisions.length, 2);
+  const withdraw = f.decisions[1];
+  assert.deepEqual([withdraw.type, withdraw.requestId, withdraw.expectedVersion], ['decision.request.withdraw', create.requestId, 1]);
+  assert.equal(f.wakes.length, 2);
+});
+
+test('dry-run prints each incoming with local time and never calls evoLoop, even across deadlines', t => {
+  const f = fixture(t, 'dry-run');
+  f.add('incoming', 'outgoing', 'incoming');
+  f.tick(); f.time += 90000; f.tick(); f.restart(); f.tick();
+  assert.deepEqual(f.logs.filter(a => a.event === '会叫醒'), [1, 3].map(cursor => ({ event: '会叫醒', cursor, at: 1000 })));
+  assert.ok(f.calls.every(a => a[0] === 'python3' && ['status', 'read'].includes(a[2])));
+  assert.ok(!existsSync(join(f.c.stateDir, 'doorbell.json')));
+  assert.ok(!existsSync(join(f.c.stateDir, 'unanswered.jsonl')));
+});
+
+test('read failure on a later page cannot dispatch, checkpoint or skip events; work per poll is bounded', t => {
+  const f = fixture(t);
+  f.add('incoming', ...Array(500).fill('outgoing'), 'incoming');
+  f.readFailure = 50;
+  assert.throws(f.tick, /wx unavailable/);
+  assert.equal(storage(f.c).state.seen, 0);
+  f.readFailure = null;
+  f.tick();
+  assert.equal(storage(f.c).state.seen, 500);
+  assert.equal(f.wakes.length, 0);
+  f.restart(); f.tick();
+  assert.equal(f.wakes.length, 1);
+  assert.equal(f.wakes[0].body, 'JUN 有新消息，游标到 502');
+});
+
+test('another process cannot take the same state lock until release', t => {
+  const f = fixture(t);
+  const dir = f.c.stateDir;
+  const code = "import {acquireLock} from " + JSON.stringify(new URL('./wechat-doorbell.mjs', import.meta.url).href) + "; acquireLock(process.argv[1])()";
+  const attempt = () => spawnSync(process.execPath, ['--input-type=module', '-e', code, dir], { encoding: 'utf8' });
+  const release = acquireLock(dir);
+  try {
+    const r = attempt();
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /already running/);
+  } finally { release(); }
+  assert.equal(attempt().status, 0);
+});
+
+test('entry point reads a configured Python tool and queues only the generated file through the configured executable', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'doorbell-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = name => join(dir, name);
+  const c = { groupKey: 'jun', projectId, sessionId, mode: 'live', conversationId: 'fake', owner: 'owner',
+    stateDir: path('state'), unansweredSeconds: 60, cliPath: path('cli'), wechatPath: path('wechat.py') };
+  writeFileSync(path('config.json'), JSON.stringify(c));
+  writeFileSync(c.wechatPath, [
+    'import json, pathlib, sys',
+    'cursor = int(pathlib.Path(__file__).with_name("cursor").read_text())',
+    'if sys.argv[1:] == ["status", "--id", "fake"]:',
+    '    print(json.dumps({"binding":{"control":"active"}, "latest_cursor":cursor}))',
+    'elif sys.argv[1:] == ["read", "--id", "fake", "--after","41","--limit","50"]:',
+    '    print(json.dumps({"next_cursor":42,"latest_cursor":42,"has_more":False,"events":[{"cursor":42,"direction":"incoming","text":"do not forward"}]}))',
+    'else: sys.exit(1)',
+  ].join('\n'));
+  writeFileSync(c.cliPath, [
+    '#!/usr/bin/env python3',
+    'import json, pathlib, sys',
+    'a = sys.argv[1:]',
+    'assert a[:3] == ["session","input","send"] and a[a.index("--mode")+1] == "queue"',
+    'pathlib.Path(__file__).with_name("sent").write_text(pathlib.Path(a[a.index("--file")+1]).read_text())',
+    'print(json.dumps({"inputId":a[a.index("--input")+1],"via":"message","messageState":"queued"}))',
+  ].join('\n'), { mode: 0o700 });
+  const once = (...flags) => {
+    const result = spawnSync(process.execPath, [new URL('./wechat-doorbell.mjs', import.meta.url).pathname,
+      '--config', path('config.json'), '--once', ...flags], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  writeFileSync(path('cursor'), '41');
+  once('--dry-run');
+  once();
+  writeFileSync(path('cursor'), '42');
+  assert.match(once('--dry-run'), /会叫醒/);
+  assert.ok(!existsSync(path('sent')));
+  once();
+  assert.equal(readFileSync(path('sent'), 'utf8'), 'JUN 有新消息，游标到 42');
+  assert.equal(storage(c).state.lastWake.id, stableId('doorbell-jun-42'));
+});
