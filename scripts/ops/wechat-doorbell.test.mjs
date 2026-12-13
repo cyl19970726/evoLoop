@@ -8,13 +8,15 @@ import { acquireLock, configFrom, interfaces, poll, stableId, storage } from './
 
 const projectId = '00000000-0000-4000-8000-000000000001';
 const sessionId = '00000000-0000-4000-8000-000000000002';
+const groupId = '00000000-0000-4000-8000-000000000003';
 
-function fixture(t, mode = 'live', binding) {
+function fixture(t, mode = 'live', binding, { at = 1000, ...config } = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), 'doorbell-test-'));
   t.after(() => rmSync(stateDir, { recursive: true, force: true }));
   const c = configFrom({ projectId, sessionId, cliPath: '/fake/cli', wechatPath: '/fake/wechat.py', owner: 'group-owner',
-    conversationId: 'test-conversation', groupKey: 'jun', stateDir, mode, unansweredSeconds: 10 });
-  const f = { c, calls: [], wakes: [], decisions: [], logs: [], events: [], time: 1000, control: 'active', binding, state: 'queued', errors: [] };
+    conversationId: 'test-conversation', groupKey: 'jun', stateDir, mode, unansweredSeconds: 10, ...config });
+  const f = { c, calls: [], wakes: [], decisions: [], reports: [], logs: [], events: [], time: at, control: 'active', binding,
+    state: 'queued', rosterState: 'active', errors: [] };
   const conversation = { conversation_id: c.conversationId, talker: 'example-chat', name: 'Example group', kind: 'group' };
   const value = (args, key) => args[args.indexOf(key) + 1];
   const run = (file, args) => {
@@ -40,9 +42,21 @@ function fixture(t, mode = 'live', binding) {
         latest_cursor: f.events.length, history_complete: false };
     }
     assert.equal(file, c.cliPath);
+    if (args[0] === 'get') {
+      assert.deepEqual(args, ['get', '/api/projects/' + projectId + '/message-groups']);
+      if (f.rosterError) throw new Error('roster unavailable');
+      return { items: [{ id: groupId, state: f.rosterState, sessionId, conversationId: c.conversationId, wake: 'doorbell', ...f.group }] };
+    }
     if (args[0] === 'command') {
       assert.equal(args[1], 'run');
       const d = JSON.parse(readFileSync(args[2], 'utf8'));
+      if (d.type === 'message.group.health.report') {
+        assert.deepEqual(Object.keys(d).sort(), ['groupId', 'health', 'operationId', 'projectId', 'type']);
+        assert.equal(d.groupId, groupId);
+        assert.equal(d.projectId, projectId);
+        f.reports.push(d);
+        return { status: 'applied', entityId: groupId, version: 1 };
+      }
       f.decisions.push(d);
       return { status: 'applied', entityId: d.requestId, version: d.expectedVersion ? d.expectedVersion + 1 : 1 };
     }
@@ -307,6 +321,171 @@ test('read failure on a later page cannot dispatch, checkpoint or skip events; w
   f.restart(); f.tick();
   assert.equal(f.wakes.length, 1);
   assert.equal(f.wakes[0].body, 'JUN 有新消息，游标到 502');
+});
+
+test('reports health at five minutes, with only new incoming and outgoing messages in the counts', t => {
+  const start = Date.parse('2026-12-13T10:00:00Z');
+  const f = fixture(t, 'live', undefined, { groupId, at: start });
+  const clock = seconds => new Date(start + seconds * 1000).toISOString();
+  const tick = seconds => { f.time = start + seconds * 1000; f.tick(); };
+  assert.equal(f.reports.length, 1);
+  assert.equal(f.reports[0].health.customerMessages, 0);
+  f.add('incoming', 'unknown'); tick(5);
+  f.add({ direction: 'incoming', kind: 'message_updated' }, 'incoming'); tick(60);
+  f.add({ direction: 'outgoing', kind: 'message_updated' }); tick(125);
+  f.add('outgoing'); tick(130);
+  f.add('incoming', { direction: 'unknown', kind: 'message_updated' }); tick(150);
+  f.restart();
+  tick(299); assert.equal(f.reports.length, 1);
+  tick(300);
+  assert.deepEqual(f.reports[1].health, {
+    day: '2026-12-13', customerMessages: 3, replied: 2, unanswered: 1, unansweredSince: clock(150),
+    slowestReplyMinutes: 2, lastCustomerAt: clock(150), lastReplyAt: clock(130), problem: null,
+  });
+  tick(600);
+  assert.deepEqual(f.reports[2].health, f.reports[1].health);
+  assert.equal(new Set(f.reports.map(report => report.operationId)).size, 3);
+  assert.doesNotMatch(JSON.stringify([f.reports, storage(f.c).state]), /PRIVATE-BODY|PRIVATE-SENDER/);
+});
+
+test('local midnight resets daily counts while an unanswered customer stays visible', t => {
+  const start = Date.parse('2026-12-13T15:59:00Z');
+  const f = fixture(t, 'live', undefined, { groupId, at: start, unansweredSeconds: 3600 });
+  f.add('incoming'); f.tick();
+  f.time += 30_000; f.add('outgoing', 'incoming'); f.tick();
+  f.time += 30_000; f.tick();
+  assert.deepEqual(f.reports.at(-1).health, {
+    day: '2026-12-14', customerMessages: 0, replied: 0, unanswered: 1, unansweredSince: '2026-12-13T15:59:30.000Z',
+    slowestReplyMinutes: null, lastCustomerAt: '2026-12-13T15:59:30.000Z', lastReplyAt: '2026-12-13T15:59:30.000Z', problem: null,
+  });
+  f.add('incoming', 'outgoing'); f.tick();
+  f.time += 300_000; f.tick();
+  const { day, customerMessages, replied, unanswered } = f.reports.at(-1).health;
+  assert.deepEqual({ day, customerMessages, replied, unanswered }, { day: '2026-12-14', customerMessages: 1, replied: 1, unanswered: 0 });
+  const utc = fixture(t, 'live', undefined, { groupId, at: start + 60_000, healthTimeZone: 'UTC' });
+  assert.equal(utc.reports[0].health.day, '2026-12-13');
+});
+
+test('human, paused and failed roster reads hold wakes and keep the saved cursor until handback', t => {
+  const f = fixture(t, 'live', undefined, { groupId });
+  f.add('incoming');
+  f.rosterState = 'human'; f.time += 300_000; f.tick();
+  assert.equal(f.reports.length, 2);
+  assert.equal(f.reports[1].health.problem, null);
+  f.rosterState = 'paused'; f.tick();
+  f.rosterState = 'active'; f.rosterError = true; f.tick();
+  assert.equal(f.wakes.length, 0);
+  assert.equal(storage(f.c).state.seen, 0);
+  assert.equal(f.calls.filter(call => call[0] === 'python3').length, 1);
+  assert.match(f.reports.at(-1).health.problem, /名册/);
+  f.rosterError = false; f.restart(); f.tick();
+  assert.equal(storage(f.c).state.seen, 1);
+  assert.equal(f.wakes[0].id, stableId('doorbell-jun-1'));
+  assert.equal(f.reports.at(-1).health.problem, null);
+  assert.deepEqual(f.logs.filter(row => ['human', 'paused'].includes(row.event)).map(row => row.event), ['human', 'paused']);
+});
+
+test('unansweredDecisions=false skips both creating and withdrawing requests while reporting waits', t => {
+  const f = fixture(t, 'live', undefined, { groupId });
+  f.add('incoming'); f.tick();
+  f.time += 10_000; f.tick();
+  f.time += 10_000; f.tick();
+  assert.equal(f.decisions[0].type, 'decision.request.create');
+  f.c.unansweredDecisions = false;
+  f.add('outgoing', 'incoming'); f.tick();
+  const waitingSince = new Date(f.time).toISOString();
+  f.time += 10_000; f.tick();
+  f.time += 300_000; f.tick();
+  assert.equal(f.decisions.length, 1);
+  assert.equal(f.reports.at(-1).health.unanswered, 1);
+  assert.equal(f.reports.at(-1).health.unansweredSince, waitingSince);
+  assert.equal(storage(f.c).state.alerts.length, 1);
+});
+
+test('roster configuration leaves the dry-run read-only', t => {
+  const f = fixture(t, 'dry-run', undefined, { groupId });
+  f.add('incoming'); f.tick(); f.time += 300_000; f.tick();
+  assert.ok(f.calls.every(call => call[0] === 'python3'));
+  assert.equal(f.reports.length, 0);
+  assert.equal(f.logs.filter(row => row.event === '会叫醒').length, 1);
+});
+
+test('a configured CLI failure reports a problem, preserving the exact pending wake for restart', t => {
+  const f = fixture(t, 'live', undefined, { groupId });
+  f.add('incoming');
+  f.errors = [1];
+  assert.throws(f.tick, /RESULT_UNCONFIRMED/);
+  assert.match(f.reports.at(-1).health.problem, /CLI/);
+  assert.equal(storage(f.c).state.sending.cursor, 1);
+  f.restart();
+  f.errors = [3];
+  f.tick();
+  assert.deepEqual(f.wakes[1], f.wakes[0]);
+  assert.ok(f.calls.some(call => call[1] === 'receipts' && call[2] === 'retry' && call[3] === f.wakes[0].operation));
+  assert.equal(storage(f.c).state.lastWake.id, f.wakes[0].id);
+  assert.equal(storage(f.c).state.sending, null);
+  assert.equal(f.reports.at(-1).health.problem, null);
+});
+
+test('a roster row for another binding cannot wake or receive these health counts', t => {
+  const f = fixture(t, 'live', undefined, { groupId });
+  f.group = { conversationId: 'other-conversation' };
+  f.add('incoming');
+  assert.throws(f.tick, /does not match/);
+  assert.equal(f.wakes.length, 0);
+  assert.equal(f.reports.length, 1);
+  assert.equal(storage(f.c).state.seen, 0);
+});
+
+test('configured doorbell reports a Python failure or malformed status before the live process exits', async t => {
+  for (const scenario of ['status failure', 'read failure', 'bad status']) {
+    await t.test(scenario, t => {
+      const dir = mkdtempSync(join(tmpdir(), 'doorbell-error-test-'));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const path = name => join(dir, name);
+      const c = { groupKey: 'jun', groupId, projectId, sessionId, mode: 'live', conversationId: 'fake', owner: 'owner',
+        stateDir: path('state'), unansweredSeconds: 60, cliPath: path('cli'), wechatPath: path('wechat.py') };
+      writeFileSync(path('config.json'), JSON.stringify(c));
+      writeFileSync(c.wechatPath, [
+        'import json, pathlib, sys',
+        'failed = pathlib.Path(__file__).with_name("fail").exists()',
+        'scenario = ' + JSON.stringify(scenario),
+        'if failed and (scenario == sys.argv[1] + " failure"):',
+        '    print("PRIVATE-OUTPUT", file=sys.stderr)',
+        '    sys.exit(1)',
+        'if failed and scenario == "bad status":',
+        '    print(json.dumps({"binding": {"control": "INVALID"}, "latest_cursor": 0}))',
+        'else:',
+        '    print(json.dumps({"binding": {}, "latest_cursor": int(failed)}))',
+      ].join('\n'));
+      const roster = { items: [{ id: groupId, state: 'active', sessionId, conversationId: c.conversationId, wake: 'doorbell' }] };
+      writeFileSync(c.cliPath, [
+        '#!/usr/bin/env python3',
+        'import json, pathlib, sys',
+        'if sys.argv[1] == "get":',
+        '    print(' + JSON.stringify(JSON.stringify(roster)) + ')',
+        'else:',
+        '    assert sys.argv[1:3] == ["command", "run"]',
+        '    body = json.loads(pathlib.Path(sys.argv[3]).read_text())',
+        '    assert body["type"] == "message.group.health.report"',
+        '    with pathlib.Path(__file__).with_name("health").open("a") as out:',
+        '        out.write(json.dumps(body["health"]) + "\\n")',
+        '    print(json.dumps({"status": "applied", "entityId": body["groupId"]}))',
+      ].join('\n'), { mode: 0o700 });
+      const run = (...flags) => spawnSync(process.execPath, [new URL('./wechat-doorbell.mjs', import.meta.url).pathname,
+        '--config', path('config.json'), ...flags], { encoding: 'utf8', timeout: 5000 });
+      assert.equal(run('--once').status, 0);
+      writeFileSync(path('fail'), '');
+      const failed = run();
+      assert.equal(failed.status, 1, failed.stderr);
+      const reports = readFileSync(path('health'), 'utf8').trim().split('\n').map(JSON.parse);
+      assert.equal(reports.length, 2);
+      assert.equal(reports[0].problem, null);
+      assert.match(reports[1].problem, /微信|格式/);
+      assert.equal(storage(c).state.seen, 0);
+      assert.doesNotMatch(failed.stdout + failed.stderr + JSON.stringify(reports), /PRIVATE-OUTPUT/);
+    });
+  }
 });
 
 test('another process cannot take the same state lock until release', t => {

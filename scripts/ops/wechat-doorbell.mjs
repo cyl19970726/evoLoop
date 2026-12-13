@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const namespace = Buffer.from('6ba7b8119dad11d180b400c04fd430c8', 'hex'); // RFC 9562 URL namespace
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+const healthInterval = 5 * 60 * 1000;
 export function stableId(name) {
   const bytes = createHash('sha1').update(namespace).update(name).digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 15) | 80;
@@ -23,13 +24,21 @@ function check(ok, message) {
 }
 const cursorOK = value => Number.isSafeInteger(value) && value >= 0;
 export function configFrom(raw, dryRun) {
-  const c = { pollSeconds: 30, mode: 'dry-run', ...raw };
+  const c = { pollSeconds: 30, mode: 'dry-run', unansweredDecisions: true, healthTimeZone: 'Asia/Shanghai', ...raw };
   for (const k of ['cliPath', 'wechatPath', 'stateDir']) check(typeof c[k] === 'string' && isAbsolute(c[k]), k + ' requires an absolute path');
   for (const k of ['projectId', 'sessionId']) check(uuid.test(c[k]), 'Invalid ' + k);
   for (const k of ['owner', 'conversationId']) check(typeof c[k] === 'string' && c[k].trim(), 'Missing ' + k);
   check(c.owner.toLowerCase().trim() !== 'leader', 'Set the group owner');
   check(typeof c.groupKey === 'string' && /^[a-z][a-z0-9-]{0,40}$/.test(c.groupKey), 'Invalid groupKey');
   for (const k of ['pollSeconds', 'unansweredSeconds']) check(Number.isSafeInteger(c[k]) && c[k] > 0, 'Set ' + k + ' in seconds');
+  check(c.groupId === undefined || (typeof c.groupId === 'string' && uuid.test(c.groupId)), 'Invalid groupId');
+  c.groupId = c.groupId?.toLowerCase();
+  check(typeof c.unansweredDecisions === 'boolean', 'Invalid unansweredDecisions');
+  check(typeof c.healthTimeZone === 'string' && c.healthTimeZone, 'Invalid healthTimeZone');
+  try {
+    const dates = new Intl.DateTimeFormat('sv-SE', { timeZone: c.healthTimeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    c.healthDay = at => dates.format(at);
+  } catch { throw new ContractError('Invalid healthTimeZone'); }
   check(['dry-run', 'live'].includes(c.mode), 'Invalid mode');
   if (dryRun) c.mode = 'dry-run';
   return c;
@@ -50,13 +59,16 @@ export function acquireLock(dir) {
 function command(file, args) {
   const r = spawnSync(file, args, { encoding: 'utf8', timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
   // Neither process output nor event content belongs in operator logs.
+  const wxVerb = file === 'python3' ? args[1] : null;
   if (r.status !== 0) {
-    const verb = file === 'python3' ? args[1] : args.slice(0, args[0] === 'session' ? 3 : 2).join(' ');
+    const verb = wxVerb ?? args.slice(0, args[0] === 'session' ? 3 : 2).join(' ');
     const error = new CommandError(verb + ' failed (exit ' + (r.status ?? 'unavailable') + ')');
     error.exitCode = r.status;
+    error.wxVerb = wxVerb;
     throw error;
   }
-  try { return JSON.parse(r.stdout); } catch { throw new CommandError('Invalid command response'); }
+  try { return JSON.parse(r.stdout); }
+  catch { throw Object.assign(new CommandError('Invalid command response'), { wxVerb }); }
 }
 
 export function interfaces(c, run = command) {
@@ -71,7 +83,7 @@ export function interfaces(c, run = command) {
       return result;
     } catch (error) {
       if (error.exitCode !== 3) throw error;
-      if (!uncertain.has(operationId)) {
+      if (!c.groupId && !uncertain.has(operationId)) {
         uncertain.add(operationId);
         throw error; // On the next poll send the same IDs, even after a restart.
       }
@@ -99,6 +111,19 @@ export function interfaces(c, run = command) {
   return {
     status: () => wx('status'),
     read: after => wx('read', '--after', String(after), '--limit', '50'),
+    roster() {
+      const roster = cli('get', '/api/projects/' + c.projectId + '/message-groups');
+      check(Array.isArray(roster?.items), 'Unexpected group roster');
+      const group = roster.items.find(item => item?.id === c.groupId);
+      check(group && ['trial', 'active', 'human', 'paused'].includes(group.state), 'Group missing or invalid on the roster');
+      return group;
+    },
+    report(health) {
+      const operationId = randomUUID();
+      const body = { type: 'message.group.health.report', projectId: c.projectId, operationId, groupId: c.groupId, health };
+      const result = withBody(JSON.stringify(body), path => mutate(['command', 'run', path], operationId));
+      check(result?.status === 'applied' && result.entityId === c.groupId, 'Unexpected health receipt');
+    },
     pending: id => ['queued', 'processing', 'unknown', 'manual_pending'].includes(inputState(id)),
     wake(cursor, retry) {
       const name = 'doorbell-' + c.groupKey + '-' + cursor + (retry ? '-retry' : '');
@@ -165,7 +190,88 @@ function readPage(io, after) {
   }) };
 }
 
+function healthOn(c, state, at) {
+  const day = c.healthDay(at);
+  if (state.health?.groupId !== c.groupId) {
+    state.health = { groupId: c.groupId, timeZone: c.healthTimeZone, day, customerMessages: 0, replied: 0,
+      unanswered: 0, unansweredSince: null, slowestReplyMinutes: null, lastCustomerAt: null, lastReplyAt: null,
+      reportedAt: null, reportedProblem: null };
+  }
+  const health = state.health;
+  if (health.day !== day || health.timeZone !== c.healthTimeZone) {
+    Object.assign(health, { day, timeZone: c.healthTimeZone, customerMessages: 0, replied: 0, slowestReplyMinutes: null, reportedAt: null });
+  }
+  return health;
+}
+
+function recordHealthEvent(c, state, direction, at) {
+  const health = healthOn(c, state, at);
+  const time = new Date(at).toISOString();
+  if (direction === 'incoming') {
+    health.customerMessages++;
+    health.unanswered++;
+    health.unansweredSince ??= time;
+    health.lastCustomerAt = time;
+  } else {
+    if (health.unansweredSince !== null) {
+      const minutes = Math.max(0, Math.floor((at - Date.parse(health.unansweredSince)) / 60_000));
+      health.slowestReplyMinutes = Math.max(health.slowestReplyMinutes ?? 0, minutes);
+    }
+    health.replied = health.customerMessages;
+    health.unanswered = 0;
+    health.unansweredSince = null;
+    health.lastReplyAt = time;
+  }
+}
+
+function publishHealth(c, io, store, now, problem, force = false) {
+  const at = now();
+  const health = healthOn(c, store.state, at);
+  if (!force && problem === health.reportedProblem && health.reportedAt !== null &&
+      at >= health.reportedAt && at - health.reportedAt < healthInterval) return;
+  const { day, customerMessages, replied, unanswered, unansweredSince, slowestReplyMinutes, lastCustomerAt, lastReplyAt } = health;
+  const cap = value => value === null ? null : Math.min(1_000_000, value);
+  io.report({ day, customerMessages: cap(customerMessages), replied: cap(replied), unanswered: cap(unanswered),
+    unansweredSince, slowestReplyMinutes: cap(slowestReplyMinutes), lastCustomerAt, lastReplyAt, problem });
+  health.reportedAt = at;
+  health.reportedProblem = problem;
+  store.save();
+}
+
 export function poll(c, io, store, now = Date.now, log = console.log) {
+  if (c.mode === 'dry-run' || !c.groupId) return pollChannel(c, io, store, now, log);
+
+  function reportProblem(problem, force) {
+    log({ event: 'problem', problem, at: now() });
+    try { publishHealth(c, io, store, now, problem, force); }
+    catch { log({ event: 'health_report_failed', at: now() }); }
+  }
+
+  let group;
+  try { group = io.roster(); }
+  catch { reportProblem('无法读取本群名册状态。', false); return; }
+  check(group.sessionId === c.sessionId && group.conversationId === c.conversationId && group.wake === 'doorbell',
+    'Group roster does not match configured doorbell binding');
+
+  // Keep reporting liveness while the roster holds the group, without consuming the checkpoint.
+  const held = group.state === 'human' || group.state === 'paused';
+  try {
+    if (held) log({ event: group.state, at: now() });
+    else pollChannel(c, io, store, now, log, () => {
+      // A long paginated scan can outlast a polling interval. Report from the saved checkpoint.
+      publishHealth(c, io, store, now, store.state.health?.reportedProblem ?? null);
+    });
+    publishHealth(c, io, store, now, null);
+  } catch (error) {
+    const wxProblems = { status: '无法读取微信状态。', read: '无法读取微信消息。' };
+    const problem = (error instanceof CommandError && wxProblems[error.wxVerb]) ||
+      (error instanceof ContractError ? '门铃数据格式核对失败。' : '门铃轮询或 CLI 命令失败。');
+    reportProblem(problem, true);
+    throw error;
+  }
+}
+
+function pollChannel(c, io, store, now, log, heartbeat) {
   const s = store.state;
   const status = io.status();
   const binding = status?.binding;
@@ -181,6 +287,7 @@ export function poll(c, io, store, now = Date.now, log = console.log) {
     const events = [];
     let more;
     for (let n = 0; n < 10; n++) {
+      if (n > 0) heartbeat?.();
       const page = readPage(io, after);
       events.push(...page.events);
       after = page.next;
@@ -198,9 +305,11 @@ export function poll(c, io, store, now = Date.now, log = console.log) {
         log({ event: c.mode === 'dry-run' ? '会叫醒' : 'incoming', cursor, at: seenAt });
         s.needsWake = cursor;
         if (!edited) s.unanswered = { cursor, seenAt, retriedAt: null };
+        if (!edited && heartbeat) recordHealthEvent(c, s, direction, seenAt);
       } else if (!edited) {
         s.unanswered = null;
         for (const alert of s.alerts) alert.answered = true;
+        if (heartbeat) recordHealthEvent(c, s, direction, now());
       }
     }
     s.seen = after;
@@ -228,6 +337,7 @@ export function poll(c, io, store, now = Date.now, log = console.log) {
     s.sending = null;
     store.save();
   }
+  if (c.unansweredDecisions === false) return;
   if (waiting?.retriedAt != null && now() - waiting.retriedAt >= timeout && !s.alerts.some(a => !a.answered)) {
     s.alerts.push({ cursor: waiting.cursor, seenAt: waiting.seenAt, at: now(), version: null, owner: c.owner, answered: false });
     store.save();
@@ -265,10 +375,15 @@ async function main() {
     do {
       try { poll(c, io, store, Date.now, event => console.log(JSON.stringify(event))); }
       catch (error) {
-        if (!(error instanceof CommandError) || values.once) throw error;
+        if ((c.mode === 'live' && c.groupId) || !(error instanceof CommandError) || values.once) throw error;
         console.error(error.message);
       }
-      if (!values.once) await sleep(c.pollSeconds * 1000);
+      if (!values.once) {
+        const delay = c.pollSeconds * 1000;
+        const at = Date.now();
+        const nextHealth = (store.state.health?.reportedAt ?? at) + healthInterval - at;
+        await sleep(c.mode === 'live' && c.groupId ? Math.min(delay, nextHealth > 0 ? nextHealth : healthInterval) : delay);
+      }
     } while (!values.once);
   } finally { release(); }
 }
