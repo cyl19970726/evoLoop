@@ -69,6 +69,32 @@ test("binding, inbox detail, and completion require exact saved identities",asyn
   }
 });
 
+test("all four completion receipts must match the original decision and reply key",async()=>{
+  const common={conversation_id:cid,delivery_id:4,token:'lease-token'};
+  const reply={...common,decision:'reply' as const,request_id:'key.with.parts'};
+  for(const input of [reply,{...common,decision:'skip' as const},
+    {...common,decision:'defer' as const},{...common,decision:'draft' as const,text:'draft',reason:'Review before sending'}]){
+    assert.equal((await client(['complete']).call('complete',input)).state,'ok',input.decision);
+  }
+  for(const mode of ['wrong_id','wrong_app','missing_request','wrong_decision','wrong_status','wrong_delivery']){
+    assert.equal((await client(['complete'],1000,mode).call('complete',reply)).state,'unknown',mode);
+  }
+  assert.equal((await client(['complete'],1000,'no_app').call('complete',reply)).state,'ok');
+  assert.equal((await client(['complete'],1000,'extra_request').call('complete',{...common,decision:'skip'})).state,'unknown');
+  assert.equal((await client(['inbox_status'],1000,'null_session').call('inbox_status',{conversation_id:cid})).state,'ok');
+});
+
+test("inbox status validates the full history without applying the active transport limit",async()=>{
+  const input={conversation_id:cid};
+  const history=await client(['inbox_status'],1000,'long_history').call('inbox_status',input);
+  assert.equal(history.state,'ok');
+  assert.ok(Array.isArray(history.result.deliveries));
+  assert.equal(history.result.deliveries.length,40);
+  assert.equal(history.result.deliveries.at(-1).delivery_id,40);
+  assert.equal((await client(['inbox_status'],1000,'bad_history_tail').call('inbox_status',input)).state,'unknown');
+  assert.equal((await client(['transport_status'],1000,'long_history').call('transport_status',input)).state,'unknown');
+});
+
 test("incomplete claimed leases and event pages cannot be consumed", async () => {
   const empty = await client(["inbox_claim"], 1000, "empty_claim").call("inbox_claim", { conversation_id: cid });
   assert.equal(empty.state, "ok");
@@ -163,4 +189,30 @@ test("turn methods reject invalid local fields and preserve unknown mutations", 
       assert.equal(outcome.businessRequestId, null);
     }
   }
+});
+
+test("observed reply methods require enrollment, an exact local key and creation, and strict receipts",async()=>{
+  const methods=["create_reply_once","reply_result","complete_observed_reply"] as const;
+  const enrolled=(mode="ok")=>new WechatGatewayClient({executable,configPath:`/synthetic/client-${mode}.json`,
+    allowedMethods:methods,observedApplications:{[cid]:"fixture_app"}});
+  const common={conversation_id:cid,delivery_id:8,request_id:`reply-${cid}-8`,
+    creation_id:"e".repeat(32),turn_id:"original-turn"};
+  const create={...common,token:"a".repeat(48),text:"合成回复 🧪"};
+  const complete={...common,token:create.token,reason:"核".repeat(170)+"ab"};
+  const args={create_reply_once:create,reply_result:common,complete_observed_reply:complete};
+  for(const method of methods){
+    await assert.rejects(client([method]).call(method,args[method]),GatewayInputError);
+    assert.equal((await enrolled().call(method,args[method])).state,"ok",method);
+    for(const mode of ["duplicate","wrong_id","unexpected","malformed","oversize"]){
+      assert.equal((await enrolled(mode).call(method,args[method])).state,"unknown",method+"/"+mode);
+    }
+    for(const patch of [{request_id:"evold"},{delivery_id:9},{creation_id:"other"},{publisher:"caller"}])
+      await assert.rejects(enrolled().call(method,{...args[method],...patch} as never),GatewayInputError);
+  }
+  for(const reason of ["", "a\x00b",complete.reason+"x"])
+    await assert.rejects(enrolled().call("complete_observed_reply",{...complete,reason}),GatewayInputError);
+  for(const mode of ["wrong_digest","wrong_attempt","wrong_creation"])
+    assert.equal((await enrolled(mode).call("create_reply_once",create)).state,"unknown",mode);
+  assert.equal((await enrolled("wrong_decision").call("complete_observed_reply",complete)).state,"unknown");
+  await assert.rejects(enrolled().call("complete_observed_reply",{...complete,text:"not allowed"} as never),GatewayInputError);
 });

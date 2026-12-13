@@ -1,4 +1,4 @@
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { DirectDispatchList, ScheduleDispatchLog, ScheduleDispatchLogPage, ScheduleDispatchPolicy, ScheduleDispatchTransaction } from "@evoloop/contracts/schedule-dispatch";
 
@@ -91,4 +91,36 @@ export class PgScheduleDispatch implements ScheduleDispatchTransaction {
     await this.client.query(`UPDATE schedule_dispatch_log SET state=CASE WHEN state='pending' THEN 'fell_back' ELSE state END,reason=$3,decided_at=CASE WHEN state='pending' THEN $4::timestamptz ELSE decided_at END WHERE project_id=$1 AND task_id=$2 AND state IN ('pending','dispatched')`,
       [this.projectId, taskId, choice === "cancel" ? "WITHDRAWN_CANCELLED" : "WITHDRAWN_TO_LEADER", at]);
   }
+}
+
+type Queryable = Pick<Pool | PoolClient, "query">;
+
+/** The service dispatcher's mark that a pending occurrence's Task was appended to a Session line (only while the log row is still pending). */
+export async function markScheduleDispatched(db: Queryable, value: {
+  projectId: string; scheduleId: string; plannedAt: string; taskId: string; sessionId: string; entryId: string | undefined; now: string;
+}): Promise<void> {
+  await db.query(`UPDATE schedule_dispatch_log SET state='dispatched',task_id=$4,session_id=$5,entry_id=$6,dispatched_at=$7::timestamptz
+    WHERE project_id=$1 AND schedule_id=$2 AND planned_at_utc=$3::timestamptz AND state='pending'`, [value.projectId, value.scheduleId, value.plannedAt, value.taskId, value.sessionId, value.entryId, value.now]);
+}
+
+/** Dispatched Tasks still waiting in their line past the schedule's limit: marked escalated and told to the Leader once, in one statement. */
+export async function escalateWaitingScheduleDispatches(db: Queryable, projectId: string, now: string): Promise<void> {
+  await db.query(`WITH late AS (
+      UPDATE schedule_dispatch_log l SET escalated_at=$2::timestamptz
+      FROM schedule_dispatch_policy p, session_line_entry e
+      WHERE l.project_id=$1 AND l.state='dispatched' AND l.escalated_at IS NULL AND p.project_id=l.project_id AND p.schedule_id=l.schedule_id
+        AND e.project_id=l.project_id AND e.entry_id=l.entry_id AND e.state IN ('queued','suspended','starting')
+        AND $2::timestamptz >= l.dispatched_at + make_interval(mins => p.wait_limit_minutes)
+      RETURNING l.schedule_id, l.planned_at_utc, l.task_id)
+    SELECT enqueue_leader_result_notice($1,'direct_dispatch_blocked',schedule_dispatch_uuid(late.schedule_id,late.planned_at_utc,'wait'),late.task_id,t.current_revision_id,NULL,
+      'dispatcher:schedule','schedule:'||late.schedule_id||':wait-limit@'||late.planned_at_utc,$2::timestamptz)
+    FROM late JOIN task t ON t.project_id=$1 AND t.task_id=late.task_id`, [projectId, now]);
+}
+
+/** Records on the Session line that the dispatcher could not clear a stale scheduled entry; `detail` is stored as JSON. */
+export async function recordScheduleCleanupFailure(db: Queryable, value: {
+  projectId: string; sessionId: string; entryId: string; taskId: string; detail: Record<string, unknown>;
+}): Promise<void> {
+  await db.query(`INSERT INTO session_line_event(project_id,session_id,entry_id,task_id,kind,detail,actor_id,at) VALUES($1,$2,$3,$4,'entry.cleanupFailed',$5::jsonb,'dispatcher:schedule',now())`,
+    [value.projectId, value.sessionId, value.entryId, value.taskId, JSON.stringify(value.detail)]);
 }

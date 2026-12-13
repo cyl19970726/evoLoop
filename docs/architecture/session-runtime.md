@@ -419,7 +419,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | 宿主失联与写者冲突恢复 | 055、056 | 随运行时启用；Codex 自动恢复默认开，`EVOLOOP_RUNTIME_AUTO_RECOVER=off` 关闭 |
 | 托管压缩 | 058 | `runtime.compaction.owned: true`；需 Codex `0.166.0-alpha.6` |
 | 即时输入 | 059、096 | `directInputs` 关闭 |
-| 请求停止 Run | 078、079 | 随运行时启用 |
+| 请求停止 Run | 078、079、136 | 随运行时启用 |
 | 上下文交接与每日用量上限 | 081、112 | `runtime.contextBudget`、`runtime.dailyBudget` 均默认关闭 |
 | 预检失败不关门 | 083 | 随运行时启用 |
 | 原生失败类别与提供方暂停 | 084、085、094 | 随运行时启用 |

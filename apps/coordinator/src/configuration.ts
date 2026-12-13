@@ -130,6 +130,13 @@ const integrationSchema = z.strictObject({
   messageConnectors: z.strictObject({
     enabled: z.boolean().default(false), pollIntervalMs: z.number().int().min(500).max(60000).default(2000),
     gateway: z.strictObject({executable:absolute,configPath:absolute}),
+    observedReplies: z.array(z.strictObject({
+      protocol:z.literal("observed-v1"),enabled:z.boolean(),
+      projectId:z.uuid(),bindingId:z.uuid(),connectionId:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/),
+      conversationId:z.string().regex(/^[0-9a-f]{32}$/),applicationId:z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/)
+    })).max(200).refine(rows=>new Set(rows.map(r=>r.conversationId)).size===rows.length &&
+      new Set(rows.map(r=>`${r.projectId}:${r.bindingId}`)).size===rows.length,
+      "Observed replies require unique conversations and bindings").optional(),
   }).optional(),
   /**
    * Alerts that leave the workbench (Task 5da8b6d9): a provider pause opened or lifted, and a stall (no new Run for `stallMinutes` while work waits).
