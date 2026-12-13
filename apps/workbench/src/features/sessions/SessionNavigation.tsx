@@ -169,7 +169,7 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
           <div className="flex flex-col">{groupLabel(sessionClassLabel[groupName], entries.length, index === 0 ? directoryTools : undefined)}{index === 0 && searchField}</div>
           {entries.map(item)}
           {seats && <>
-            {!grouped.system.some(isLeaderSession) && seat("Leader", emptyLeader.label, "leader", emptyLeader.note, emptyLeader.failed)}
+            {!grouped.system.some(isLeaderSession) && seat("统筹", emptyLeader.label, "leader", emptyLeader.note, emptyLeader.failed)}
             {current.page && <>{!others && seat("复盘", current.hasMore ? "待核对" : "未配置", "replay")}{seat("需求", "在工作台外", "message")}</>}
           </>}</div>;
       })}

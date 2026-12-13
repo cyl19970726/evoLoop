@@ -25,7 +25,8 @@ const render = (patch: Partial<TaskAttentionFollowUp> = {}) => renderToStaticMar
 test("the follow-up summary uses the membership label and the check time, with no form or raw evidence", t => {
   installNameFixture(t);
   const html = render();
-  assert.match(html, /独立验收会话/);
+  // The reader's name for the duty (shared/readerNames.ts, DEC-068), not the stored session name.
+  assert.match(html, /功能开发 · 验收/);
   assert.match(html, /<time [^>]*datetime="2026-11-10T05:45:00.000Z"/i);
   assert.match(html, /已核对 &lt;b&gt;版本&lt;\/b&gt; 与说明/);
   assert.match(html, /查看跟进安排/);
@@ -53,7 +54,9 @@ test("a predecessor is a task, not a member, and an unknown session never expose
 test("the recorded leader is named only when this project's directory resolves the identity", t => {
   installNameFixture(t);
   const known = render({ waitingOn: { kind: "leader", id: "leader" } });
-  assert.match(known, /统筹 · 项目负责人/);
+  // The stored name 项目负责人 reads 统筹 (DEC-068), the label itself, so it is said once.
+  assert.match(known, /等待方<\/span> 统筹</);
+  assert.doesNotMatch(known, /统筹 · 统筹|项目负责人/);
   assert.doesNotMatch(known, /\bleader\b/);
   const unknown = render({ waitingOn: { kind: "leader", id: "absent-leader-id" } });
   assert.match(unknown, /统筹/);
@@ -64,7 +67,7 @@ test("a dated follow-up shows progress after the opening line, using the reader'
   installNameFixture(t);
   const html = render({ actionTaken: "已做例行检查。\n**第二轮**仍有两处排版待改。由 dev-check 核对。" +
     " [报告](https://example.test/record) task:" + followUp.taskId + " 9b832abd" });
-  assert.match(html, /已做例行检查。 第二轮仍有两处排版待改。由独立验收会话核对。 报告/);
+  assert.match(html, /已做例行检查。 第二轮仍有两处排版待改。由功能开发 · 验收核对。 报告/);
   assert.doesNotMatch(html, /example.test|dev-check|71000001|9b832abd|\*\*/);
   assert.equal(html.match(/<time /g)?.length, 2);
 });
