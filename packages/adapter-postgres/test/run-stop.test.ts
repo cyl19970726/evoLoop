@@ -35,9 +35,10 @@ after(async () => {
 });
 
 interface Fixture { runId: string; sessionId: string; taskId: string; revisionId: string; operationId: string; threadId: string }
-async function fixture(state: 'requested' | 'dispatching' | 'running', withMessage = false): Promise<Fixture> {
+async function fixture(state: 'requested' | 'dispatching' | 'running', withMessage = false,
+  now = new Date().toISOString()): Promise<Fixture> {
   const sessionId = randomUUID(), runId = randomUUID(), operationId = randomUUID(), taskId = randomUUID(), revisionId = randomUUID(),
-    basisId = randomUUID(), documentId = randomUUID(), docRevisionId = randomUUID(), now = new Date().toISOString(), threadId = randomUUID();
+    basisId = randomUUID(), documentId = randomUUID(), docRevisionId = randomUUID(), threadId = randomUUID();
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
@@ -73,20 +74,20 @@ async function fixtureRunOn(f: Fixture, state: string): Promise<string> {
     VALUES($1,$2,$3,$4,$5,$6,$7,'Next',$8,$9,1,'worker',$10,$10)`, [project, id, f.taskId, f.revisionId, basis, f.sessionId, randomUUID(), 'f'.repeat(64), state, now]);
   return id;
 }
-const stop = (f: Fixture, expectedVersion = 1, who = reviewer) => workflow.execute(who, { type: 'runtime.run.stop', projectId: project, operationId: randomUUID(), runId: f.runId, expectedVersion, reason: 'Scope changed; stop this Run' } as never);
+const stop = (f: Fixture, expectedVersion = 1, who = reviewer, service = workflow) => service.execute(who, { type: 'runtime.run.stop', projectId: project, operationId: randomUUID(), runId: f.runId, expectedVersion, reason: 'Scope changed; stop this Run' } as never);
 const run = (f: Fixture) => uow.read(project, r => r.getRuntimeRun(f.runId));
 const gatePhase = async (f: Fixture) => (await pool.query('SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2', [project, f.sessionId])).rows[0]?.phase;
 const notices = async (f: Fixture) => (await pool.query("SELECT count(*)::int AS n FROM leader_result_notice WHERE project_id=$1 AND task_id=$2", [project, f.taskId])).rows[0].n;
 const intent = (f: Fixture) => ({ projectId: project, operationId: randomUUID(), submissionId: randomUUID(), runId: f.runId, taskId: f.taskId, sessionId: f.sessionId,
   taskRevisionId: f.revisionId, runInputHash: 'b'.repeat(64), deliveryOperationId: randomUUID(),
   deliveryIntent: { artifactRef: 'repo:test', artifactRevision: 'r1', contentHash: 'a'.repeat(64), technicalResult: 'passed' as const, technicalEvidence: 'e', reason: 'r' } });
-async function signedIntent(f: Fixture) {
+async function signedIntent(f: Fixture, createdAt: string | null = null) {
   const command = intent(f);
   await pool.query(`INSERT INTO ordinary_run_submission(project_id,submission_id,run_id,task_id,session_id,task_revision_id,run_input_hash,operation_id,command_hash,
     delivery_operation_id,delivery_intent,submitted_by,state,version,created_at_utc,updated_at_utc)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,'worker','submitted',1,now(),now())`,
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,'worker','submitted',1,COALESCE($12::timestamptz,now()),COALESCE($12::timestamptz,now()))`,
     [project, command.submissionId, f.runId, f.taskId, f.sessionId, f.revisionId, command.runInputHash, command.operationId,
-      hasher.hash(canonicalJson({ actorId: 'worker', command })), command.deliveryOperationId, JSON.stringify(command.deliveryIntent)]);
+      hasher.hash(canonicalJson({ actorId: 'worker', command })), command.deliveryOperationId, JSON.stringify(command.deliveryIntent), createdAt]);
   return command;
 }
 const insertDelivery = (f: Fixture, runId: string | null) => pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,
@@ -245,6 +246,39 @@ test('F5: the work index reports a stopped Run as stopped on request, not as rew
   await runtime.recordTurn(project, control.runId, `turn-${control.runId}`, 'failed', 'Real failure', { completedAtUtc: new Date().toISOString() });
   assert.equal((await readLeaderWorkTask(pool, project, control.taskId))!.phase, 'rework', 'an ordinary failed Run is still rework');
 });
+
+// Compare in PostgreSQL: decoding timestamps to JS Date would hide the sub-millisecond difference.
+for (const ahead of ['submitted', 'blocked', 'message', 'neither'] as const) {
+  test(`stop preserves row clocks when ${ahead} is ahead of the millisecond stop time`, async () => {
+    const before = '2026-05-01T00:00:00.122Z', requested = '2026-05-01T00:00:00.123Z';
+    const later = '2026-05-01T00:00:00.123456Z';
+    const service = new WorkflowService({ ...deps, clock: { now: () => requested } });
+    const f = await fixture('running', true, before);
+    const signed = await signedIntent(f, ahead === 'submitted' ? later : before);
+    if (ahead === 'blocked') {
+      await pool.query(`UPDATE ordinary_run_submission SET state='blocked',reason='waiting',
+        version=version+1,updated_at_utc=$2 WHERE submission_id=$1`, [signed.submissionId, later]);
+    }
+    if (ahead === 'message') {
+      await pool.query(`UPDATE session_message SET blocked_reason='waiting',version=version+1,
+        updated_at=$2 WHERE session_id=$1`, [f.sessionId, later]);
+    }
+    const result = await stop(f, 1, reviewer, service);
+    assert.equal(result.status, 'applied', JSON.stringify(result));
+    const { rows } = await pool.query(`SELECT r.stop_requested_at=$2::timestamptz AS original_stop,
+      s.state,s.reason,s.version,s.updated_at_utc=$3::timestamptz AS submission_clock,
+      m.state AS message_state,m.version AS message_version,m.updated_at=$4::timestamptz AS message_clock,
+      m.superseded_at=$2 AND m.superseded_by_run=r.run_id AS original_marker
+      FROM runtime_run r JOIN ordinary_run_submission s USING(project_id,run_id)
+      JOIN session_message m ON m.project_id=r.project_id AND m.session_id=r.session_id
+      WHERE r.run_id=$1`, [f.runId, requested, ahead === 'submitted' || ahead === 'blocked' ? later : requested,
+      ahead === 'message' ? later : requested]);
+    assert.deepEqual(rows, [{ original_stop: true, state: 'rejected', reason: 'RUN_STOPPED',
+      version: ahead === 'blocked' ? 3 : 2, submission_clock: true,
+      message_state: 'queued', message_version: ahead === 'message' ? 3 : 2,
+      message_clock: true, original_marker: true }]);
+  });
+}
 
 test('F8: a blocked signed intent is voided and runtime.run.reserve can dispatch the Task again after a stop', async () => {
   const f = await fixture('running');

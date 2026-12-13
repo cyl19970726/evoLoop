@@ -88,31 +88,27 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 | 两个包不依赖 contracts | `ui` 只认调用方传来的文字；`connector-wechat` 只依赖 `zod`，由协调服务把它接到消息合同上 |
 | 只有 coordinator 装配 | 它是唯一依赖 core 和边界包的应用；`workbench` 只依赖 contracts 与 ui，`cli` 只依赖 contracts，`hub` 不依赖任何工作区包 |
 
-这些规则由 `scripts/dependency-boundaries.test.mjs` 检查，随 `npm run test:unit` 和 CI 运行。npm 工作区会把依赖提升到根目录，没声明的包也能被导入，所以要靠这项检查拦住。它读每个工作区 `src/` 下的生产源码，四种情况会失败：
+这些规则由 `scripts/dependency-boundaries.test.mjs` 检查，随 `npm run test:unit` 和 CI 运行。npm 工作区会把依赖提升到根目录，没声明的包也能被导入，所以要靠这项检查拦住。它读每个工作区的源码，下面几种情况会失败：
 
 | 检查 | 失败时怎么办 |
 | --- | --- |
-| 导入了本工作区 `package.json` 没有声明的包 | 在本工作区声明这个依赖 |
-| 用相对路径导入了工作区目录以外的文件 | 改用对方的包名导入 |
+| `src/` 导入了本工作区 `package.json` 没有声明的包 | 在本工作区声明这个依赖 |
+| `src/` 用相对路径导入了工作区目录以外的文件 | 改用对方的包名导入 |
 | 工作区之间出现了上表以外的依赖 | 这是架构变化：改脚本里的 `ALLOWED_WORKSPACE_DEPENDENCIES`，同时改本节的规则表和依赖图 |
-| 协调服务里出现了新的直接写库的文件 | 把写入放进 `adapter-postgres`，经端口调用 |
+| 协调服务里出现了直接写库的文件 | 把写入放进 `adapter-postgres` 导出的函数，协调服务调用它 |
+| `test/` 出现了新的未声明导入，或伸进了新的目录 | 声明为开发依赖或改用包名导入；已有的例外登记在 `TEST_EXCEPTIONS` |
 
-**已登记的例外。** 写入应当经 core 和 `adapter-postgres`，但 `apps/coordinator` 现在有八个文件自己执行 INSERT、UPDATE 或 DELETE，登记在脚本的 `COORDINATOR_DIRECT_WRITES` 里，新增会被拦下，收回一个就从名单里删一个：
+**协调服务的写入。** INSERT、UPDATE、DELETE 语句只写在 `adapter-postgres` 里。协调服务里只有 `lease.ts` 自己写库：单活写者的咨询锁和 `coordinator_lease_epoch` 在它自己的专用连接上，按设计留在那里。事务仍由协调服务里的调用方开启和提交，存储函数接收调用方的连接，在同一个事务里执行。协调服务另有十几个模块直接执行只读查询，这项检查不管。
 
-| 文件 | 写的表 |
+**测试里登记的例外。** 测试遵守同样的两条导入规则，但有三个工作区的测试有意越界，登记在脚本的 `TEST_EXCEPTIONS` 里，只能减少，新增会失败：
+
+| 工作区的测试 | 例外 |
 | --- | --- |
-| `lease.ts` | `coordinator_lease_epoch`；单活写者的咨询锁在自己的专用连接上，按设计留在这里 |
-| `acceptance-relay/service.ts` | `task_acceptance_relay` 及相关表、`session_message`、`session_retirement_decision` |
-| `client-errors/index.ts` | `client_render_error` |
-| `drain/service.ts` | `instance_drain` |
-| `ops-alerts/pump.ts` | `ops_alert` |
-| `runtime/compaction.ts` | `session_compaction` |
-| `scheduling/direct-dispatch.ts` | `schedule_dispatch_log`、`session_line_event` |
-| `session-attention/pump.ts` | `session_attention_delivery`、`session_attention_skip` |
+| `packages/adapter-postgres` | 用相对路径启动协调服务和 CLI、引用 core 源码和 `scripts/`；导入未声明的 `fastify` 和 `@evoloop/adapter-codex-app-server` |
+| `apps/coordinator` | 用相对路径引用 CLI、`adapter-codex-app-server` 源码和 `scripts/` |
+| `apps/workbench` | 用相对路径启动协调服务、引用 `scripts/`；导入未声明的 `@evoloop/core`、`fastify` 和 Playwright |
 
-协调服务另有十几个模块直接执行只读查询，这项检查不管。
-
-**测试不在检查范围内。** 测试目录不受上面的规则约束：`packages/adapter-postgres/test/` 和 `apps/workbench/test/` 里有一些测试用相对路径启动协调服务或 CLI，方向和包依赖相反，只发生在测试里，不进生产依赖。
+这些只发生在测试里，不进生产依赖。
 
 ## 4. 一段逻辑该放在哪
 

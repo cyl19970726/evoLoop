@@ -130,6 +130,10 @@ function StillLine({ projectId, detail, leader, state }: { projectId: string; de
  */
 export function TaskBrief({ projectId, detail, leader, state, reader, me, extra }: { projectId: string; detail: TaskDetail; leader: LeaderWorkTask | null;
   state: ReadState; reader?: TaskReaderState | null | undefined; me: string; extra?: ReactNode }) {
+  // A separate loading row below the opinion collapses the bottom scroll range as the read settles.
+  const pending = (state === "loading" || state === "checking") && <span role="status">
+    {state === "checking" ? "任务或工作安排已在读取期间变化，正在重新核对…" : "正在核对本任务当前的进展与具体责任…"}
+  </span>;
   const terminal = detail.task.state === "done" || detail.task.state === "cancelled";
   if (terminal) {
     const closure = detail.task.state === "done" ? [...(detail.closures ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1) : undefined;
@@ -141,6 +145,7 @@ export function TaskBrief({ projectId, detail, leader, state, reader, me, extra 
         {firstSentence(closure.reason) && <>。结论：<TaskProse projectId={projectId} text={closure.reason} sentence /></>}。</p>
         : detail.task.state === "cancelled" ? <p className="m-0 text-label text-text-secondary">任务取消于 {shortTime(detail.revision.createdAt)}。原因见“任务正文全文、停止条件和排查信息”里的历史。</p>
           : <p className="m-0 text-label text-text-secondary">没有读到关闭记录。</p>}
+      {pending && <span className="text-caption text-muted-foreground">{pending}</span>}
       {extra}
     </section>;
   }
@@ -148,7 +153,7 @@ export function TaskBrief({ projectId, detail, leader, state, reader, me, extra 
     className="tone-wash flex min-w-0 flex-col gap-1.5 rounded-lg border px-5 py-4 [overflow-wrap:anywhere]">
     <span className="tone-ink text-caption font-medium">现在卡在谁手里</span>
     <p className={cn("m-0 text-heading font-semibold leading-(--leading-tight)", state !== "ready" && "text-text-secondary")}>
-      {state !== "ready" ? state === "failed" ? "当前工作安排暂不可读" : "正在核对当前进展…" : !leader ? "当前工作安排未登记"
+      {state !== "ready" ? state === "failed" ? "当前工作安排暂不可读" : pending : !leader ? "当前工作安排未登记"
         : <TaskCurrentResponsibility projectId={projectId} leader={leader} reader={reader} me={me} />}</p>
     {personalWork(leader) || leader?.personalHandoff?.reviewBy ? <p className="m-0 text-label text-text-secondary" data-task-last-step="personal">
       {leader?.plan?.dueAt ? <>任务截止于 {date(leader.plan.dueAt)}</> : "未约定任务截止时间"}
