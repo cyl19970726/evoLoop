@@ -10,7 +10,7 @@ import { queryKeys, useProjectPages, useProjectQuery } from "../../shared/query"
 import { visibleWorkGroups, type WorkTaskStatus } from "../../shared/workStatusPresentation";
 import { isMyCurrentWork, matchingProjection, type TaskListView } from "./taskExperience";
 import { indexItemLimit, readProjectionIndex, useIndexLimit } from "./taskIndexRead";
-import { isMine, matchesFilters, matchesMilestone, matchesPhase, sortTasks, sortUsesProjection, taskOfProjection } from "./taskListModel";
+import { isMine, isMyHandoffReview, matchesFilters, matchesMilestone, matchesPhase, sortTasks, sortUsesProjection, taskOfProjection } from "./taskListModel";
 
 const pageLimit = 50;
 const autoPageLimit = 10;
@@ -120,15 +120,19 @@ export function useTaskList(projectId: string, view: TaskListView, actorId: stri
     [indexItems, singles.map(item => `${item.taskId}:${item.workChangeSequence}`).join(",")]);
 
   // The visible list.
-  const inScope = view.scope === "mine" ? filtered.filter(task => isMine(task, projections[task.id], actorId)) : filtered;
-  const phased = view.phase && view.filter === "open" ? inScope.filter(task => matchesPhase(view.phase, matchingProjection(task, projections[task.id]))) : inScope;
+  const phased = view.phase && view.filter === "open" ? filtered.filter(task => matchesPhase(view.phase, matchingProjection(task, projections[task.id]))) : filtered;
   // A milestone narrows the open list too: the counts on 今天 are open Tasks, and the open list is read whole from the work index.
   const scoped = view.milestone && view.filter === "open" ? phased.filter(task => matchesMilestone(view.milestone, matchingProjection(task, projections[task.id]))) : phased;
-  const visible = useMemo(() => sortTasks(scoped, view.sort, projections), [scoped, view.sort, projections]);
+  // Count the same rows the review button will show, including the current search, milestone and phase.
+  const reviews = scoped.filter(task => isMyHandoffReview(task, projections[task.id], actorId));
+  const reviewComplete = index.complete && !index.error && scoped.every(task => matchingProjection(task, projections[task.id]));
+  const inScope = view.scope === "review" ? reviews : view.scope === "mine" ? scoped.filter(task => isMine(task, projections[task.id], actorId)) : scoped;
+  const visible = useMemo(() => sortTasks(inScope, view.sort, projections), [inScope, view.sort, projections]);
   const classificationUnavailable = !!statusProblem && !Object.keys(statuses).length;
   const groups = visibleWorkGroups(visible, statuses, classificationUnavailable);
   const mineCount = Object.values(projections).filter(item => isMyCurrentWork(item, actorId)).length;
-  const awaitingAssignments = view.scope === "mine" && !index.complete && !index.error;
+  const awaitingReview = view.scope === "review" && !reviewComplete;
+  const awaitingAssignments = awaitingReview || (view.scope === "mine" && !index.complete && !index.error);
   const loading = openMode ? indexRead.isPending : pages.isPending;
   const firstError = !openMode && pages.isError && !pages.data ? errorText(pages.error) : "";
   const pageError = pages.isFetchNextPageError ? errorText(pages.error) : pages.repeatedCursor ? "任务分页游标重复，无法确认后续结果" : "";
@@ -196,7 +200,7 @@ export function useTaskList(projectId: string, view: TaskListView, actorId: stri
   const openList = openMode ? { read: (indexRead.data?.page.items ?? []).length, complete: index.complete, truncated: index.truncated,
     error: index.error, reading: indexRead.isFetching, retry: () => void indexRead.refetch() } : null;
   return {
-    openList, tasks, visible, groups, statuses, projections, index, mineCount,
+    openList, tasks, visible, groups, statuses, projections, index, mineCount, awaitingReview, reviewCount: reviewComplete ? reviews.length : null,
     loading, checking: pages.checking, firstError, pageError, hasMore, loadingMore: pages.isFetchingNextPage, loadMore, reread,
     observedAt: (openMode ? indexRead.dataUpdatedAt : pages.dataUpdatedAt) ? new Date(openMode ? indexRead.dataUpdatedAt : pages.dataUpdatedAt) : null,
     statusProblem, statusRetrying, retryStatuses,

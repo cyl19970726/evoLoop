@@ -6,20 +6,17 @@ import { RuntimeCompactionPreflightError } from '@evoloop/adapter-codex-app-serv
 import { RuntimeServerError, RuntimeUnknownError, type RuntimeBinding, type RuntimeCompactionObservation } from '@evoloop/contracts/runtime';
 import type { RuntimeRunner } from './runner.js';
 import { runtimeForBinding } from './routed.js';
+import {
+  claimSessionCompactionSend, failSessionCompaction, insertSessionCompaction, markSessionCompactionPreflightOrUnknown,
+  recordSessionCompactionAcknowledgement, recordSessionCompactionObservedTurn, recordSessionCompactionRequest,
+  recordSessionCompactionTurn, settleSessionCompaction, type SessionCompactionRow,
+} from '@evoloop/adapter-postgres/session-compaction';
 
 export interface CompactionIntent {
   operationId:string; threadId:string; expectedSessionVersion:number; expectedGateVersion:number;
   evidenceRef:string; reason:string;
 }
-interface Row {
-  project_id:string; operation_id:string; session_id:string; thread_id:string;
-  request_hash:string; gate_version:number; session_version:number; actor_id:string;
-  state:'unknown'|'accepted'|'completed'|'failed'; native_request_id:number|null;
-  native_acknowledged_at:Date|null; native_connection_id:string|null;
-  baseline_turn_id:string|null; native_turn_id:string|null; compaction_item_id:string|null;
-  error_code:string|null; before_input_tokens:string|null; after_input_tokens:string|null;
-  created_at:Date; updated_at:Date;
-}
+type Row=SessionCompactionRow;
 const hash=(input:CompactionIntent)=>createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const assertSame=(row:Row,sessionId:string,input:CompactionIntent,actorId:string)=>{
   if(row.session_id!==sessionId||row.request_hash!==hash(input)||row.actor_id!==actorId)
@@ -156,14 +153,10 @@ export class CompactionMaintenance {
         const priorGate=await client.query(`SELECT 1 FROM session_compaction WHERE project_id=$1
           AND session_id=$2 AND gate_version=$3`,[projectId,sessionId,input.expectedGateVersion]);
         if(priorGate.rowCount)throw new DomainError('COMPACTION_ALREADY_ATTEMPTED','This blocked gate has a saved compaction attempt');
-        const created=await client.query<Row>(`INSERT INTO session_compaction
-          (project_id,operation_id,session_id,thread_id,request_hash,gate_version,session_version,
-           actor_id,evidence_ref,reason,state,baseline_turn_id,before_input_tokens)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'unknown',$11,$12) RETURNING *`,
-          [projectId,input.operationId,sessionId,input.threadId,hash(input),input.expectedGateVersion,
-            input.expectedSessionVersion,principal.actorId,input.evidenceRef,input.reason,
-            before.latestTurnId,before.tokenUsage?.inputTokens??null]);
-        saved=created.rows[0]!;
+        saved=await insertSessionCompaction(client,{projectId,operationId:input.operationId,sessionId,
+          threadId:input.threadId,requestHash:hash(input),gateVersion:input.expectedGateVersion,
+          sessionVersion:input.expectedSessionVersion,actorId:principal.actorId,evidenceRef:input.evidenceRef,
+          reason:input.reason,baselineTurnId:before.latestTurnId,beforeInputTokens:before.tokenUsage?.inputTokens??null});
         inserted=true;
       }
       await client.query('COMMIT');
@@ -177,43 +170,28 @@ export class CompactionMaintenance {
     if(!inserted)return view(saved);
     // A concurrent identical HTTP request can read the same freshly inserted row.
     // Claim the one send with a durable CAS before invoking the adapter.
-    const claim=await this.pool.query(`UPDATE session_compaction SET updated_at=now()
-      WHERE project_id=$1 AND operation_id=$2 AND native_request_id IS NULL AND updated_at=created_at
-      RETURNING operation_id`,[projectId,input.operationId]);
-    if(claim.rowCount!==1)return this.read(principal,projectId,input.operationId);
+    const claimed=await claimSessionCompactionSend(this.pool,projectId,input.operationId);
+    if(claimed!==1)return this.read(principal,projectId,input.operationId);
     try{
       const turnId=await this.runner.compactThread(binding,saved.baseline_turn_id!,async requestId=>{
-        await this.pool.query(`UPDATE session_compaction SET native_request_id=$3,updated_at=now()
-          WHERE project_id=$1 AND operation_id=$2 AND state='unknown'`,[projectId,input.operationId,requestId]);
+        await recordSessionCompactionRequest(this.pool,projectId,input.operationId,requestId);
       },async connectionId=>{
-        const acknowledged=await this.pool.query(`UPDATE session_compaction SET native_acknowledged_at=now(),native_connection_id=$3,updated_at=now()
-          WHERE project_id=$1 AND operation_id=$2 AND state='unknown'
-            AND native_request_id IS NOT NULL AND native_acknowledged_at IS NULL RETURNING operation_id`,
-          [projectId,input.operationId,connectionId]);
-        if(acknowledged.rowCount!==1)
+        const acknowledged=await recordSessionCompactionAcknowledgement(this.pool,projectId,input.operationId,connectionId);
+        if(acknowledged!==1)
           throw new DomainError('COMPACTION_ACK_NOT_SAVED','Native acknowledgement could not be persisted');
       });
-      await this.pool.query(`UPDATE session_compaction SET state=CASE WHEN $3::text IS NULL THEN 'unknown' ELSE 'accepted' END,
-        native_turn_id=$3,updated_at=now()
-        WHERE project_id=$1 AND operation_id=$2 AND state='unknown'`,[projectId,input.operationId,turnId]);
+      await recordSessionCompactionTurn(this.pool,projectId,input.operationId,turnId);
     }catch(error){
       if(error instanceof RuntimeCompactionPreflightError){
-        await this.pool.query(`UPDATE session_compaction SET state='failed',error_code=$3,updated_at=now()
-          WHERE project_id=$1 AND operation_id=$2 AND state='unknown'`,
-          [projectId,input.operationId,`preflight_${error.code}`]);
+        await failSessionCompaction(this.pool,projectId,input.operationId,`preflight_${error.code}`);
       }else if(error instanceof RuntimeServerError){
-        await this.pool.query(`UPDATE session_compaction SET state='failed',error_code=$3,updated_at=now()
-          WHERE project_id=$1 AND operation_id=$2 AND state='unknown'`,
-          [projectId,input.operationId,`native_${error.category}`]);
+        await failSessionCompaction(this.pool,projectId,input.operationId,`native_${error.category}`);
       }else if(error instanceof RuntimeUnknownError && error.observedTurnId){
-        await this.pool.query(`UPDATE session_compaction SET native_turn_id=$3,updated_at=now()
-          WHERE project_id=$1 AND operation_id=$2 AND state='unknown'`,
-          [projectId,input.operationId,error.observedTurnId]);
+        await recordSessionCompactionObservedTurn(this.pool,projectId,input.operationId,error.observedTurnId);
       }else if(!(error instanceof RuntimeUnknownError)){
         // Preflight and unsupported protocol are known before dispatch, but a
         // crash around the call cannot safely be inferred from a missing reply.
-        await this.pool.query(`UPDATE session_compaction SET error_code='preflight_or_unknown',updated_at=now()
-          WHERE project_id=$1 AND operation_id=$2 AND state='unknown'`,[projectId,input.operationId]);
+        await markSessionCompactionPreflightOrUnknown(this.pool,projectId,input.operationId);
       }
     }
     return this.read(principal,projectId,input.operationId);
@@ -255,16 +233,9 @@ export class CompactionMaintenance {
       const completed=seen.compactionItemCompleted&&seen.latestTurnStatus==='completed'&&
         !!seen.latestTurnCompletedAtUtc&&seen.threadStatus==='idle';
       const failed=!!seen.latestTurnCompletedAtUtc&&seen.latestTurnStatus==='failed';
-      await this.pool.query(`UPDATE session_compaction SET state=$3,native_turn_id=$4,
-        compaction_item_id=$5,after_input_tokens=$6,error_code=$7,updated_at=now()
-        WHERE project_id=$1 AND operation_id=$2 AND state IN ('unknown','accepted')
-          AND (native_turn_id IS NULL OR native_turn_id=$4)
-          AND EXISTS (SELECT 1 FROM session_recovery_gate g WHERE g.project_id=$1
-            AND g.session_id=session_compaction.session_id AND g.phase='blocked'
-            AND g.version=session_compaction.gate_version)`,
-        [projectId,operationId,completed?'completed':failed?'failed':saved.state,
-          seen.latestTurnId,seen.compactionItemId,seen.tokenUsage?.inputTokens??null,
-          failed?'native_compaction_failed':null]);
+      await settleSessionCompaction(this.pool,projectId,operationId,{state:completed?'completed':failed?'failed':saved.state,
+        turnId:seen.latestTurnId,compactionItemId:seen.compactionItemId,afterInputTokens:seen.tokenUsage?.inputTokens??null,
+        errorCode:failed?'native_compaction_failed':null});
     }
     return this.read(principal,projectId,operationId);
   }

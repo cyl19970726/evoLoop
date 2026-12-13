@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { isAbsolute, normalize } from "node:path";
 import { z } from "zod";
+import { observedMethods, observedPins, uniqueJson, validObservedResult } from "./observed-reply.js";
 
 const conversationId = z.string().regex(/^[0-9a-f]{32}$/);
 const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/);
@@ -15,7 +16,9 @@ const text = z.string().refine(value => {
 const common = { conversation_id: conversationId };
 const withDelivery = { ...common, delivery_id: positive };
 const transportToken = z.string().min(1).max(512);
+const observed = observedMethods(text);
 const schemas = {
+  ...observed,
   binding: z.strictObject(common),
   inbox_status: z.strictObject(common),
   inbox_claim: z.strictObject({ ...common, lease_seconds: z.number().int().min(30).max(3600).optional() }),
@@ -81,16 +84,30 @@ const deliveryStatusRow = z.object({
   cursor_start:z.number().int().nonnegative().safe(),
   cursor_end:z.number().int().nonnegative().safe(),
   status:z.enum(["pending","claimed","replied","skipped","deferred","draft"]),
-  session_ref:identifier.optional(),
+  session_ref:identifier.nullish(),
 }).passthrough().refine(row=>row.cursor_end>=row.cursor_start,"Invalid delivery cursor range");
+// Unlike active transports, inbox_status includes historical decisions. Validate every
+// row within the existing response byte limit; never truncate an unresolved delivery.
 const inboxStatusView = z.object({conversation_id:conversationId,
-  deliveries:z.array(deliveryStatusRow).max(16)}).passthrough();
+  deliveries:z.array(deliveryStatusRow)}).passthrough();
 const inboxShowView = z.object({
   conversation_id:conversationId,delivery_id:positive,owner:identifier,epoch:positive,
   status:z.literal("claimed"),session_ref:identifier,
   cursor_start:z.number().int().nonnegative().safe(),
   cursor_end:z.number().int().nonnegative().safe(),
 }).passthrough().refine(row=>row.cursor_end>=row.cursor_start,"Invalid delivery cursor range");
+export const deliveryStatus = {
+  reply: "replied", skip: "skipped", defer: "deferred", draft: "draft"
+} as const;
+
+/** The gateway returns application.localKey. The local key itself may contain dots. */
+export function matchesWechatRequest(full: unknown, local: unknown, app?: unknown): boolean {
+  if (typeof full !== "string" || !localRequestId.safeParse(local).success) return false;
+  const namespace = full.slice(0, full.indexOf("."));
+  return applicationId.test(namespace) && (app === undefined || app === namespace)
+    && full === namespace + "." + local;
+}
+
 const completeReceipt = z.object({
   delivery_id:positive,status:z.enum(["replied","skipped","deferred","draft"]),
 }).passthrough();
@@ -172,10 +189,13 @@ function validInboxResult(method: GatewayMethod, params: Record<string, unknown>
   }
   if(method==="complete"){
     const parsed=completeReceipt.safeParse(result);
-    const expected = params.decision === "skip" ? "skipped"
-      : params.decision === "defer" ? "deferred" : params.decision;
-    return parsed.success&&parsed.data.delivery_id===params.delivery_id&&
-      parsed.data.status===expected;
+    const decision = params.decision as keyof typeof deliveryStatus;
+    return parsed.success && parsed.data.delivery_id === params.delivery_id
+      && parsed.data.status === deliveryStatus[decision]
+      && (result.decision === undefined || result.decision === decision)
+      && (decision === "reply"
+        ? matchesWechatRequest(result.request_id, params.request_id, result.application_id)
+        : result.request_id == null);
   }
   return true;
 }
@@ -210,6 +230,8 @@ export interface GatewayClientConfig {
   /** Host policy. A method omitted here cannot start a process. */
   allowedMethods: readonly GatewayMethod[];
   timeoutMs?: number;
+  /** Private host pin per explicitly enrolled conversation. Never accepted from method arguments. */
+  observedApplications?: Readonly<Record<string,string>>;
 }
 
 export class GatewayInputError extends Error {
@@ -224,12 +246,15 @@ export class WechatGatewayClient {
   private readonly configPath: string;
   private readonly allowed: ReadonlySet<GatewayMethod>;
   private readonly timeoutMs: number;
+  private readonly pins: ReadonlyMap<string,string>;
 
   constructor(config: GatewayClientConfig) {
     if (!absolute(config.executable) || !absolute(config.configPath)
         || !Array.isArray(config.allowedMethods) || config.allowedMethods.length === 0
         || config.allowedMethods.some(method => !METHODS.includes(method))
         || !Number.isSafeInteger(config.timeoutMs ?? 35_000) || (config.timeoutMs ?? 35_000) <= 0) throw new GatewayInputError();
+    try { this.pins = observedPins(config.observedApplications); }
+    catch { throw new GatewayInputError(); }
     this.executable = config.executable;
     this.configPath = config.configPath;
     this.allowed = new Set(config.allowedMethods);
@@ -240,6 +265,8 @@ export class WechatGatewayClient {
     if (!this.allowed.has(method)) throw new GatewayInputError();
     const parsed = schemas[method].safeParse(params);
     if (!parsed.success) throw new GatewayInputError();
+    const publisher = this.pins.get(parsed.data.conversation_id);
+    if (Object.hasOwn(observed, method) && !publisher) throw new GatewayInputError();
     const input = JSON.stringify(parsed.data);
     if (Buffer.byteLength(input, "utf8") > MAX_INPUT) throw new GatewayInputError();
     const businessRequestId = "request_id" in parsed.data && typeof parsed.data.request_id === "string" ? parsed.data.request_id : null;
@@ -271,7 +298,7 @@ export class WechatGatewayClient {
       child.on("close", code => {
         if (settled) return;
         let value: unknown;
-        try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
+        try { value = uniqueJson(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
         catch { finish(unknown("response_unknown")); return; }
         const envelope = response.safeParse(value);
         if (!envelope.success) { finish(unknown("response_unknown")); return; }
@@ -281,6 +308,7 @@ export class WechatGatewayClient {
           // Do not accept a successful envelope for a different conversation, delivery, or outbox key.
           if (item.result.conversation_id !== undefined && item.result.conversation_id !== parsed.data.conversation_id
               || "delivery_id" in parsed.data && item.result.delivery_id !== undefined && item.result.delivery_id !== parsed.data.delivery_id
+              || Object.hasOwn(observed, method) && !validObservedResult(method, parsed.data, item.result, publisher)
               || !validInboxResult(method, parsed.data, item.result)
               || !validTransportResult(method, parsed.data, item.result)
               || (method === "send_text" || method === "result")
