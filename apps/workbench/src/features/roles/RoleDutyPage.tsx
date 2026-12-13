@@ -335,9 +335,9 @@ function TookBlock({ revisions, kinds, force, standing, lines, look, now }: {
         <span role="cell" className="font-numeric text-small tabular-nums text-text-secondary">{line.deliveredAt ? new Date(line.deliveredAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }) : "—"}</span>
         <span role="cell" className="min-w-0 text-small text-text-secondary">{workText(line, now)}</span>
       </div>)}
-      {fold && <button type="button" onClick={() => setExpanded(value => !value)} className="flex items-center gap-1.5 border-t border-border py-3 text-left text-small text-primary">
+      {fold && <Button variant="link" size="inline" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex w-full items-center justify-start gap-1.5 rounded-none border-t border-border py-3 text-left text-small no-underline">
         <ChevronRight size={14} aria-hidden="true" className={expanded ? "rotate-90" : undefined} />
-        {expanded ? "收起" : `另外 ${current.length} 个都收到第 ${force.version ?? "—"} 版`}</button>}
+        {expanded ? "收起" : `另外 ${current.length} 个都收到第 ${force.version ?? "—"} 版`}</Button>}
     </div>}
     <p className={cn(mutedText, "m-0")}>之后每次执行和每轮对话，开头只带这一版的读取入口；第一次接手、版本变了或上下文丢了才重读全文。</p>
   </Block>;
@@ -415,7 +415,7 @@ function TextBlock({ ref, context, role, revisions, kinds, force, tab, onTab, re
       </div>
       <p className={cn(mutedText, "m-0")}>只读：导出的是现在生效的这一版，和命令行读写的是同一种职责文件；不含令牌和私有配置。</p>
       {reviseOpen ? <YamlRevise context={context} role={role} initial={yaml} base={shown} onDone={() => onAction(null)} />
-        : <pre className="m-0 max-h-[28rem] overflow-auto rounded-lg border border-border bg-sunken p-4 font-mono text-caption leading-relaxed text-foreground"><code>{yaml}</code></pre>}
+        : <pre className="m-0 max-h-[28rem] overflow-auto rounded-lg border border-border bg-sunken p-4 font-mono text-caption leading-(--leading-body) text-foreground"><code>{yaml}</code></pre>}
     </div>}
     {tab === "diff" && <div className="flex flex-col gap-3" data-duty-diff="">
       {force.pending && force.revisionId && <PendingDiff revisions={revisions} pendingId={force.pending.revisionId} shown={shown} />}
