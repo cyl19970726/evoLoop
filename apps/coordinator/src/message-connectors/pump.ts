@@ -320,6 +320,10 @@ export class ConnectorIngressPump {
       await this.observedStep(this.routeForDelivery(route,delivery),delivery,policy,saved);
       return true;
     }
+    const completing = saved.state === "complete_attempted" || saved.state === "complete_unknown";
+    // A claimed batch can still be waiting on its original completion after a restart.
+    if (completing && row.status === "claimed")
+      throw new ConnectorIngressError("completion_unconfirmed", "Original wx delivery is still claimed after a completion attempt");
     if(saved.decision==="reply"&&policy){
       if(pending.length)throw new Error("wx observed claim cannot inherit a legacy reply");
       if(row.status==="claimed"){
@@ -329,8 +333,7 @@ export class ConnectorIngressPump {
       if(row.turn_state!=="completed"||row.request_id!==policy.applicationId+"."+saved.requestId)
         throw new Error("Original legacy Turn or application remains unresolved");
     }
-    const completing = saved.state === "complete_attempted" || saved.state === "complete_unknown";
-    if (row.status === "claimed") return completing; // Never replay an attempted complete.
+    if (row.status === "claimed") return false;
     const expected = deliveryStatus[saved.decision];
     if (!completing || row.status !== expected || (row.decision !== undefined && row.decision !== saved.decision))
       throw new Error("wx terminal status conflicts with the original decision");
@@ -721,7 +724,8 @@ export class ConnectorIngressPump {
     if(!await store.markCompleteAttempted(decision))
       throw new Error("wx complete attempt was already recorded; inspect original delivery");
     const completed=await this.deps.gateway.call("complete",params);
-    if(completed.state!=="ok")throw new Error(`wx complete ${completed.state}; inspect original delivery`);
+    if(completed.state!=="ok")
+      throw new ConnectorIngressError("completion_unconfirmed", `wx complete ${completed.state}; inspect original delivery`);
   }
   private async admitEvent(route: ConnectorRouteRecord, delivery: Delivery, event: Row): Promise<boolean> {
     const message = object(event.message), content = object(message?.content);

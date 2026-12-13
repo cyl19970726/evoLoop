@@ -10,6 +10,7 @@ export const blockageReason: Record<ConnectorBlockage["reason"], string> = {
   reply_unconfirmed: "未确认原回复或它的处理结果",
   reply_conflict: "原回复标识已被其他请求占用",
   finish_unconfirmed: "未确认原处理回合是否结束",
+  completion_unconfirmed: "未确认原投递是否已结算",
   reconciliation_required: "投递记录待核对",
 };
 import type { StatusTone } from "@evoloop/ui";

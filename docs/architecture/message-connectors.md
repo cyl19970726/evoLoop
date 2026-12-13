@@ -193,7 +193,7 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 | 入队结果不明 | 逐条事件核对：合规文本必须有 ID 匹配的平台消息，其余必须有未处理记录；缺了就保持原认领未结 |
 | `send_text` 回执不明 | 只调 `result` 查原请求 ID；`result` 也查不清就留到下一轮，不生成新请求 ID、不改正文重发 |
 | 已尝试发送，进程在 `complete` 前重启 | 只在原 Turn 已完成、原代表 Turn 与逐条来源和消息相符、正文及原请求 ID 未变时，恢复 `attempted` 或 `observed` 的回复查询。只查原键，不重发。`prepared`、缺记录或身份冲突均停下核对 |
-| `complete` 已尝试或回执不明 | 先按项目和路由找本库未结决定，再与原会话的 `inbox_status` 核对。必须只有一条未结决定、一个匹配的 delivery，且 owner、epoch、Session、游标范围及网关提供的 Thread 都一致。通过下方终态核验后，按原决定和尝试状态条件更新，成功后下一轮才可认领新批次 |
+| `complete` 已尝试或回执不明 | 先按项目和路由找本库未结决定，再与原会话的 `inbox_status` 核对。必须只有一条未结决定、一个匹配的 delivery，且 owner、epoch、Session、游标范围及网关提供的 Thread 都一致。原批次仍为 `claimed` 时，即使重启后也会在路由卡片和日志标出该批次的收尾待确认。通过下方终态核验后，按原决定和尝试状态条件更新，成功后清除提示，下一轮才可认领新批次 |
 | `finish_turn` 之后 | 网关的 `transport_status` 只列出 `reserved`、`recorded` 的活动传输，结束后可能不再列出这个 delivery；缺行不能证明完成，终态从原 `inbox_show` 读 |
 
 **终态核验。** `reply`、`draft`、`skip`、`defer` 分别只接受 `replied`、`draft`、`skipped`、`deferred`。需要人工核对的事件只允许 `defer`。仅随新消息留存的编辑记录按上方的回复规则处理。只有回复可以携带请求 ID，必须与原 `result` 查到的应用前缀和本地键完全相同，并查到已观察状态、一次尝试及与原回复 UTF-8 正文相符的 SHA-256 摘要。查不到本批、出现重复或其他已认领批次、结果冲突、条件更新失败时，保留原记录并停止下一批。其他历史批次不参与判定。收件箱用 `after_delivery_id`、`limit` 分页，按 `has_more` 和 `next_after_delivery_id` 读到最后一页。活动传输单独从 `transport_status` 读。

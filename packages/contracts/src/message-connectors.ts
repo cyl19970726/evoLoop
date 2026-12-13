@@ -55,7 +55,7 @@ export type ConnectorRouteRecord = z.infer<typeof connectorRouteRecordSchema>;
 export type ConnectorBlockage = {
   deliveryId: number | null;
   reason: "observed_capability_missing" | "binding_unavailable" | "inbox_unavailable" | "claim_unconfirmed"
-    | "reply_unconfirmed" | "reply_conflict" | "finish_unconfirmed" | "reconciliation_required";
+    | "reply_unconfirmed" | "reply_conflict" | "finish_unconfirmed" | "completion_unconfirmed" | "reconciliation_required";
 };
 export type ConnectorRoutePage = {
   items: (ConnectorRouteRecord & { blockage?: ConnectorBlockage })[];

@@ -133,6 +133,29 @@ test("微信连接 lists routes with their deliveries and keeps the create form 
     assert.deepEqual(errors, []);
   });
 
+test("微信连接 shows the unsettled batch at both widths and clears it after readback",
+  { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {
+    let settled = false;
+    const path = `/api/projects/${projectId}/message-connectors/routes`;
+    const { page, errors } = await open(t, requested => requested === path
+      ? { value: { items: [settled ? route : {
+        ...route, blockage: { deliveryId: 12, reason: "completion_unconfirmed" },
+      }], nextCursor: null } } : null);
+    const card = page.locator(".connector-card").filter({ hasText: "前端改版群" });
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await card.getByText("未确认原投递是否已结算", { exact: true }).waitFor();
+      assert.match(await card.innerText(), /投递卡住\s*投递 12\s*未确认原投递是否已结算/);
+      assert.equal(await page.evaluate(noOverflow), true);
+      if (shots) await page.screenshot({ path: `${shots}/connectors-unsettled-${width}.png`, fullPage: true });
+    }
+    settled = true;
+    await page.getByRole("button", { name: "重新读取", exact: true }).click();
+    await card.getByText("投递卡住", { exact: true }).waitFor({ state: "hidden" });
+    assert.match(await card.innerText(), /前端改版群\s*启用/);
+    assert.deepEqual(errors, []);
+  });
+
 test("微信连接 keeps an unconfirmed operation's ID under 完整标识, not in the notice",
   { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {
     const operationId = "36000009-0000-4000-8000-000000000009";

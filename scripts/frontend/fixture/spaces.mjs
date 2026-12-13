@@ -132,8 +132,8 @@ const route = (n, label, kind, agent, state) => ({ projectId, bindingId: id(1600
   state, version: 2, createdAt: ago(60 * 24 * 4), updatedAt: ago(60 * 3) });
 export const connectors = {
   routes: () => ({ items: [{ ...route(1, "工作台改版群", "group", "dev", "active"),
-    blockage: { deliveryId: 21, reason: "finish_unconfirmed" } }, route(2, "张审阅（私聊）", "direct", "lead", "paused")], nextCursor: null }),
+    blockage: { deliveryId: 21, reason: "completion_unconfirmed" } }, route(2, "张审阅（私聊）", "direct", "lead", "paused")], nextCursor: null }),
   deliveries: bindingId => bindingId !== id(1601) ? { items: [] } : { items: [
-    { deliveryId: 21, eventCount: 2, unhandledCount: 0, latestMessageState: "replied", decision: { decision: "reply", state: "observed", requestId: "req-21" } },
+    { deliveryId: 21, eventCount: 1, unhandledCount: 1, latestMessageState: "pending", decision: { decision: "defer", state: "complete_attempted", requestId: null } },
     { deliveryId: 20, eventCount: 1, unhandledCount: 1, latestMessageState: "pending", decision: null }] },
 };

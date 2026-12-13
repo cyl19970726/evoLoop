@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import test from "node:test";
+import Fastify from "fastify";
+import type { WorkflowService } from "@evoloop/core";
 import type { ConnectorMessageLink, ConnectorRouteRecord, ConnectorSource,
   ConnectorTrustedAdmission, ConnectorUnhandledEvent } from "@evoloop/contracts/message-connectors";
 import { ConnectorIngressPump, type ConnectorIngressPumpDeps } from "../src/message-connectors/pump.ts";
+import { registerConnectorRouteReads } from "../src/message-connectors/routes.ts";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const conversationId = "a".repeat(32);
@@ -165,7 +168,7 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
   const pendingReview=new Map<number,ConnectorUnhandledEvent>();
   let admissions=0;
   let terminalRows:Record<string,unknown>[]|null=null;
-  let completeUnknown=false,cas=true,casAttempts=0,ambiguous=false;
+  let completeUnknown=false,completeLostBeforeWrite=false,cas=true,casAttempts=0,ambiguous=false;
   let resultApp='app',resultStatus:string|undefined,shownTurnId='native-turn',eventCursor=2;
   const resultKeys:unknown[]=[];
   let resultPatch:Record<string,unknown>={};
@@ -179,6 +182,7 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
   let transportAttempt:{routeVersion:number;recordTurnId:string|null;finishStatus:string|null}|null=null;
   let claimAttempt:{routeVersion:number;observed:boolean}|null=null;
   const calls:string[]=[],errors:unknown[]=[],admitted=new Map<number,ConnectorMessageLink>();
+  const incidents: Parameters<ConnectorIngressPumpDeps["onError"]>[1][]=[];
   const result=(method:string,value:Record<string,unknown>)=>({state:'ok' as const,method,
     businessRequestId:null,correlationId:'fixture',result:value});
   const gateway={call:async(method:string,params:Record<string,unknown>)=>{
@@ -224,6 +228,7 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
       text_sha256:createHash('sha256').update(sentText??'','utf8').digest('hex'),attempt_number:1,...resultPatch});
     if(method==='complete'){assert.equal(savedDecision?.state,'complete_attempted');
       completeParams=params;
+      if(completeLostBeforeWrite)return {state:'unknown',method,reason:'response_unknown'};
       decisionStatus=params.decision==='reply'?'replied':params.decision==='defer'?'deferred':
         params.decision==='draft'?'draft':'skipped';
       if(completeUnknown)return {state:'unknown',method,reason:'response_unknown'};
@@ -278,8 +283,9 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
       getUnhandledBySource:async(_project,source)=>pendingReview.has(source.eventCursor)},
     decisions:decisions as unknown as NonNullable<ConnectorIngressPumpDeps['decisions']>,
     canWrite:()=>true,enabled:async()=>true,qualifyReceiver:async()=>true,pollIntervalMs:1000,
-    onError:error=>errors.push(error)});
-  return {pump:createPump(),createPump,calls,errors,pendingReview,admitted,admissions:()=>admissions,
+    onError:(error,incident)=>{errors.push(error);incidents.push(incident);}});
+  return {pump:createPump(),createPump,calls,errors,incidents,pendingReview,admitted,admissions:()=>admissions,
+    currentRoute:()=>currentRoute,loseCompleteBeforeWrite:()=>{completeLostBeforeWrite=true;},
     finishReply:(text:string|null,kind:ConnectorReplyKind)=>{
       currentRoute={...standard,state:'paused',version:4};
       messageState='replied';processingState='completed';nativeTurnId='native-turn';
@@ -350,6 +356,48 @@ for(const recovery of ['live','restart','unknown','unknown-restart']){
     assert.equal(f.sends(),0);
   });
 }
+test('an unconfirmed defer remains visible after restart until the original batch is settled',async t=>{
+  const f=standardDeliveryFixture('ok',['message_updated']);
+  f.loseCompleteBeforeWrite();
+  await f.pump.tick();await f.pump.tick();
+  assert.equal(f.savedDecision()?.state,'complete_attempted');
+  assert.equal(f.completeParams()?.decision,'defer');
+  f.setTerminal([{...terminalRow,status:'claimed'},nextRow]);
+
+  const restarted=f.createPump();
+  const {projectId,bindingId,version}=f.currentRoute();
+  const app=Fastify();
+  t.after(()=>app.close());
+  app.decorateRequest("principal",null);
+  app.addHook("onRequest",async request=>{
+    request.principal={actorId:"reader",projectIds:[projectId],permissions:[]};
+  });
+  registerConnectorRouteReads(app,{getProject:async()=>({})} as unknown as WorkflowService,{
+    list:async()=>({items:[f.currentRoute()],nextCursor:null}),get:async()=>f.currentRoute(),
+    operation:async()=>null,create:async()=>f.currentRoute(),update:async()=>f.currentRoute(),
+  },()=>true,undefined,undefined,undefined,restarted.blockage.bind(restarted));
+  const listed=async()=>(await app.inject({url:`/api/projects/${projectId}/message-connectors/routes`})).json().items[0];
+
+  const blockage={deliveryId:12,reason:'completion_unconfirmed'};
+  for(let tick=0;tick<8;tick++){
+    await restarted.tick();
+    assert.deepEqual((await listed()).blockage,blockage);
+  }
+  assert.equal(f.savedDecision()?.state,'complete_attempted');
+  assert.deepEqual(f.incidents,Array.from({length:9},()=>({projectId,bindingId,...blockage})));
+  assert.equal(restarted.blockage(projectId,bindingId,version+1),undefined);
+  assert.equal(f.calls.filter(x=>x==='inbox_claim').length,1);
+  assert.equal(f.calls.filter(x=>x==='complete').length,1);
+  assert.equal(f.sends(),0);
+
+  f.setTerminal([terminalRow,nextRow]);
+  await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal((await listed()).blockage,undefined);
+  assert.equal(f.calls.filter(x=>x==='inbox_claim').length,1);
+  assert.equal(f.calls.filter(x=>x==='complete').length,1);
+});
+
 test('reply terminal recovery reconciles the full request against the original result',async()=>{
   for(const fault of ['wrong-app','wrong-key','missing','bounded','queued','none']){
     const f=standardDeliveryFixture();
