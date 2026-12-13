@@ -9,12 +9,12 @@ import { acquireLock, configFrom, interfaces, poll, stableId, storage } from './
 const projectId = '00000000-0000-4000-8000-000000000001';
 const sessionId = '00000000-0000-4000-8000-000000000002';
 
-function fixture(t, mode = 'live') {
+function fixture(t, mode = 'live', binding) {
   const stateDir = mkdtempSync(join(tmpdir(), 'doorbell-test-'));
   t.after(() => rmSync(stateDir, { recursive: true, force: true }));
   const c = configFrom({ projectId, sessionId, cliPath: '/fake/cli', wechatPath: '/fake/wechat.py', owner: 'group-owner',
     conversationId: 'test-conversation', groupKey: 'jun', stateDir, mode, unansweredSeconds: 10 });
-  const f = { c, calls: [], wakes: [], decisions: [], logs: [], events: [], time: 1000, control: 'active', state: 'queued', errors: [] };
+  const f = { c, calls: [], wakes: [], decisions: [], logs: [], events: [], time: 1000, control: 'active', binding, state: 'queued', errors: [] };
   const value = (args, key) => args[args.indexOf(key) + 1];
   const run = (file, args) => {
     f.calls.push([file, ...args]);
@@ -22,7 +22,13 @@ function fixture(t, mode = 'live') {
       const [, verb] = args;
       assert.equal(args[0], c.wechatPath);
       assert.equal(value(args, '--id'), c.conversationId);
-      if (verb === 'status') return { binding: { control: f.control }, latest_cursor: f.events.length };
+      if (verb === 'status') return {
+        conversation: { id: c.conversationId },
+        binding: f.binding === undefined ? { control: f.control } : f.binding,
+        latest_cursor: f.events.length,
+        history_complete: true,
+        imported_controller: null,
+      };
       assert.equal(verb, 'read');
       assert.equal(value(args, '--limit'), '50');
       const after = Number(value(args, '--after'));
@@ -61,8 +67,11 @@ function fixture(t, mode = 'live') {
   let disk = storage(c);
   f.restart = () => { disk = storage(c); io = interfaces(c, run); };
   f.tick = () => poll(c, io, disk, () => f.time, row => f.logs.push(row));
-  f.add = (...directions) => {
-    for (const direction of directions) f.events.push({ cursor: f.events.length + 1, direction, text: 'PRIVATE-BODY', timestamp: 0 });
+  f.add = (...events) => {
+    for (const event of events) {
+      const metadata = typeof event === 'string' ? { direction: event } : event;
+      f.events.push({ cursor: f.events.length + 1, text: 'PRIVATE-BODY', timestamp: 0, ...metadata });
+    }
   };
   f.tick();
   return f;
@@ -131,7 +140,7 @@ test('a still-pending CLI receipt is reconciled and replayed by the original ope
   assert.equal(storage(f.c).state.lastWake.id, f.wakes[0].id);
 });
 
-test('taken over does not read or wake, including at a retry deadline; missing control fails closed', t => {
+test('taken over does not read or wake, including at a retry deadline; unsupported control fails closed', t => {
   const f = fixture(t);
   f.add('incoming'); f.tick();
   f.control = 'taken_over'; f.time += 20000; f.add('incoming');
@@ -139,9 +148,104 @@ test('taken over does not read or wake, including at a retry deadline; missing c
   f.tick();
   assert.equal(f.calls.length, count + 1);
   assert.equal(f.logs.at(-1).event, 'taken_over');
-  f.control = undefined;
-  assert.throws(f.tick, /binding.control/);
+  for (const invalid of [null, 'unexpected']) {
+    f.control = invalid;
+    assert.throws(f.tick, /binding.control/);
+  }
   assert.equal(f.wakes.length, 1);
+});
+
+test('M1 status without control establishes a baseline and wakes on a later incoming event', t => {
+  const f = fixture(t, 'live', {
+    account: 'example-account', channel_id: 'example-channel', encrypted_snapshot: true,
+    self_wxid: 'example-user', session_id: 'example-session', source: 'example', talker: 'example-chat',
+  });
+  assert.equal(storage(f.c).state.seen, 0);
+  f.add('incoming');
+  f.tick();
+  assert.deepEqual(f.wakes.map(w => w.id), [stableId('doorbell-jun-1')]);
+  for (const invalid of [null, 'active', []]) {
+    f.binding = invalid;
+    assert.throws(f.tick, /status binding/);
+  }
+});
+
+test('mixed read pages log all wake-worthy events and coalesce live wakes until the last wake completes', t => {
+  const f = fixture(t);
+  f.add({ direction: 'incoming', kind: 'message_created' }, ...Array(48).fill('outgoing'),
+    { direction: 'unknown', kind: 'message_updated', sender: null },
+    'outgoing', 'incoming');
+  f.tick();
+  const readCursors = () => f.calls.filter(a => a[2] === 'read').map(a => a[a.indexOf('--after') + 1]);
+  assert.deepEqual(readCursors(), ['0', '50']);
+  assert.deepEqual(f.logs.filter(row => row.event === 'incoming').map(row => row.cursor), [1, 52]);
+  assert.deepEqual(f.logs.filter(row => row.event === 'unknown').map(({ cursor, kind }) => ({ cursor, kind })),
+    [{ cursor: 50, kind: 'message_updated' }]);
+  assert.equal(storage(f.c).state.seen, 52);
+  assert.deepEqual(f.wakes.map(w => w.id), [stableId('doorbell-jun-52')]);
+
+  f.add('incoming');
+  f.tick();
+  assert.equal(f.wakes.length, 1);
+  f.state = 'completed_without_reply';
+  for (const cursor of [54, 55]) {
+    f.add('incoming');
+    f.tick();
+    assert.equal(f.wakes.at(-1).id, stableId('doorbell-jun-' + cursor));
+  }
+  f.restart();
+  f.tick();
+  assert.deepEqual(readCursors(), ['0', '50', '52', '53', '54']);
+  assert.deepEqual(f.wakes.map(w => w.id), [52, 54, 55].map(cursor => stableId('doorbell-jun-' + cursor)));
+  assert.doesNotMatch(JSON.stringify([f.logs, f.wakes]), /PRIVATE-BODY|sender/);
+});
+
+test('unknown and edited events preserve unanswered state and a regular outgoing reply clears it', t => {
+  const f = fixture(t);
+  f.state = 'completed_without_reply';
+  f.add('unknown');
+  f.tick();
+  assert.equal(storage(f.c).state.unanswered, null);
+  assert.equal(f.wakes.at(-1).id, stableId('doorbell-jun-1'));
+
+  f.add('incoming');
+  f.tick();
+  const first = storage(f.c).state.unanswered;
+  assert.deepEqual(first, { cursor: 2, seenAt: 1000, retriedAt: null });
+
+  f.time += 4000;
+  f.add({ direction: 'unknown', kind: 'message_updated', sender: null });
+  f.tick();
+  assert.equal(f.wakes.at(-1).id, stableId('doorbell-jun-3'));
+  assert.deepEqual(storage(f.c).state.unanswered, first);
+
+  f.add({ direction: 'incoming', kind: 'message_updated' });
+  f.tick();
+  assert.equal(f.wakes.at(-1).id, stableId('doorbell-jun-4'));
+  assert.deepEqual(storage(f.c).state.unanswered, first);
+
+  f.add({ direction: 'outgoing', kind: 'message_updated' });
+  f.tick();
+  assert.equal(f.wakes.length, 4);
+  assert.deepEqual(storage(f.c).state.unanswered, first);
+
+  f.time = 11000;
+  f.tick();
+  f.time = 21000;
+  f.tick();
+  assert.equal(f.wakes.at(-1).id, stableId('doorbell-jun-2-retry'));
+  assert.equal(f.decisions.length, 1);
+  const unanswered = storage(f.c).state;
+  f.add({ direction: 'outgoing', kind: 'message_updated' }, 'unknown');
+  f.tick();
+  assert.deepEqual(storage(f.c).state.unanswered, unanswered.unanswered);
+  assert.deepEqual(storage(f.c).state.alerts, unanswered.alerts);
+  assert.equal(f.decisions.length, 1);
+
+  f.add('outgoing');
+  f.tick();
+  assert.equal(storage(f.c).state.unanswered, null);
+  assert.equal(f.decisions.at(-1).type, 'decision.request.withdraw');
 });
 
 test('last incoming starts a local timer, then one retry, one unanswered record and one owner request until outgoing', t => {
@@ -172,9 +276,10 @@ test('last incoming starts a local timer, then one retry, one unanswered record 
 
 test('dry-run prints each incoming with local time and never calls evoLoop, even across deadlines', t => {
   const f = fixture(t, 'dry-run');
-  f.add('incoming', 'outgoing', 'incoming');
+  f.add('incoming', 'outgoing', 'incoming', { direction: 'unknown', kind: 'message_updated', sender: null });
   f.tick(); f.time += 90000; f.tick(); f.restart(); f.tick();
   assert.deepEqual(f.logs.filter(a => a.event === '会叫醒'), [1, 3].map(cursor => ({ event: '会叫醒', cursor, at: 1000 })));
+  assert.deepEqual(f.logs.filter(a => a.event === 'unknown'), [{ event: 'unknown', cursor: 4, kind: 'message_updated', at: 1000 }]);
   assert.ok(f.calls.every(a => a[0] === 'python3' && ['status', 'read'].includes(a[2])));
   assert.ok(!existsSync(join(f.c.stateDir, 'doorbell.json')));
   assert.ok(!existsSync(join(f.c.stateDir, 'unanswered.jsonl')));

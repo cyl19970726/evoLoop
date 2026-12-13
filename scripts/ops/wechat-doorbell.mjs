@@ -158,18 +158,22 @@ function readPage(io, after) {
   check(Array.isArray(page.events) && typeof page.has_more === 'boolean' && cursorOK(page.next_cursor) &&
     page.next_cursor >= after && (!page.has_more || page.next_cursor > after), 'Unexpected read pagination');
   let last = after;
-  return { more: page.has_more, next: page.next_cursor, events: page.events.map(({ cursor, direction }) => {
-    check(cursorOK(cursor) && cursor > last && cursor <= page.next_cursor && ['incoming', 'outgoing'].includes(direction), 'Unexpected event metadata');
+  return { more: page.has_more, next: page.next_cursor, events: page.events.map(({ cursor, direction, kind }) => {
+    check(cursorOK(cursor) && cursor > last && cursor <= page.next_cursor && ['incoming', 'outgoing', 'unknown'].includes(direction), 'Unexpected event metadata');
     last = cursor;
-    return { cursor, direction };
+    return { cursor, direction, kind: typeof kind === 'string' ? kind : undefined };
   }) };
 }
 
 export function poll(c, io, store, now = Date.now, log = console.log) {
   const s = store.state;
   const status = io.status();
-  check(['active', 'taken_over'].includes(status.binding?.control) && cursorOK(status.latest_cursor), 'Check status binding.control and latest_cursor');
-  if (status.binding.control !== 'active') { log({ event: 'taken_over', at: now() }); return; }
+  const binding = status?.binding;
+  check(binding && typeof binding === 'object' && !Array.isArray(binding), 'Check status binding');
+  // M1 omits control even for a valid binding.
+  const control = Object.hasOwn(binding, 'control') ? binding.control : 'active';
+  check(['active', 'taken_over'].includes(control) && cursorOK(status.latest_cursor), 'Check status binding.control and latest_cursor');
+  if (control === 'taken_over') { log({ event: 'taken_over', at: now() }); return; }
   if (s.seen === null) { s.seen = status.latest_cursor; store.save(); log({ event: 'baseline', cursor: s.seen }); return; }
   check(status.latest_cursor >= s.seen, 'Channel cursor regressed');
   if (status.latest_cursor > s.seen) {
@@ -184,13 +188,17 @@ export function poll(c, io, store, now = Date.now, log = console.log) {
       if (!more) break;
     }
     check(more || after >= status.latest_cursor, 'Read ended before status cursor');
-    for (const { cursor, direction } of events) {
-      if (direction === 'incoming') {
+    for (const { cursor, direction, kind } of events) {
+      const edited = kind === 'message_updated';
+      if (direction === 'unknown') {
+        log({ event: 'unknown', cursor, kind, at: now() });
+        s.needsWake = cursor;
+      } else if (direction === 'incoming') {
         const seenAt = now();
         log({ event: c.mode === 'dry-run' ? '会叫醒' : 'incoming', cursor, at: seenAt });
         s.needsWake = cursor;
-        s.unanswered = { cursor, seenAt, retriedAt: null };
-      } else {
+        if (!edited) s.unanswered = { cursor, seenAt, retriedAt: null };
+      } else if (!edited) {
         s.unanswered = null;
         for (const alert of s.alerts) alert.answered = true;
       }
