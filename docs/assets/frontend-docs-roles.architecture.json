@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "前端文档在文档体系里的位置",
+    "subtitle": "产品说人要完成什么，架构说数据是什么，前端文档说哪一页、长什么样、为什么",
+    "locale": "zh-CN",
+    "output": "docs/assets/frontend-docs-roles.html",
+    "quality_profile": "showcase",
+    "animation": "none",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "prod",
+      "type": "backend",
+      "label": "产品文档",
+      "sublabel": "人要完成什么 · 以决定为准",
+      "pos": [
+        45,
+        280
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "design",
+      "type": "frontend",
+      "label": "设计的推导",
+      "sublabel": "为什么是这几页 · 规则",
+      "pos": [
+        295,
+        280
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "canvas",
+      "type": "cloud",
+      "label": "画布",
+      "sublabel": "每一页长什么样 · 在仓库外",
+      "pos": [
+        545,
+        280
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "pages",
+      "type": "frontend",
+      "label": "页面说明",
+      "sublabel": "这一页的合同 · 脚本截图",
+      "pos": [
+        795,
+        280
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "code",
+      "type": "database",
+      "label": "工作台代码",
+      "sublabel": "apps/workbench · packages/ui",
+      "pos": [
+        1045,
+        280
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "arch",
+      "type": "backend",
+      "label": "架构文档",
+      "sublabel": "数据、接口、状态 · 以代码为准",
+      "pos": [
+        795,
+        80
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "lang",
+      "type": "frontend",
+      "label": "设计语言",
+      "sublabel": "原则 · 基础 · 组件 · 布局",
+      "pos": [
+        795,
+        480
+      ],
+      "size": [
+        180,
+        64
+      ]
+    }
+  ],
+  "boundaries": [],
+  "connections": [
+    {
+      "from": "prod",
+      "to": "design",
+      "variant": "emphasis",
+      "label": "场景"
+    },
+    {
+      "from": "design",
+      "to": "canvas",
+      "variant": "emphasis",
+      "label": "规则"
+    },
+    {
+      "from": "canvas",
+      "to": "pages",
+      "variant": "emphasis",
+      "label": "样子"
+    },
+    {
+      "from": "pages",
+      "to": "code",
+      "variant": "emphasis",
+      "label": "一起改"
+    },
+    {
+      "from": "arch",
+      "to": "pages",
+      "variant": "default",
+      "label": "字段和状态的含义"
+    },
+    {
+      "from": "lang",
+      "to": "pages",
+      "variant": "default",
+      "label": "颜色、组件、用词"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "前端文档管三件事",
+      "items": [
+        "设计的推导：谁在什么时候打开，要回答什么，所以是这几页。",
+        "页面说明：每页回答什么、放什么、各种状态。",
+        "设计语言：颜色、组件、用词，各页共用。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "画布是样子的依据",
+      "items": [
+        "先在画布上画，所有者看过，再照画布写页面。",
+        "页面说明里的截图由脚本从代码生成。"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "不在前端文档里的",
+      "items": [
+        "业务理由在产品文档，字段和权限在架构文档。",
+        "决定的过程和单次验收的数据不进正文。"
+      ]
+    }
+  ]
+}

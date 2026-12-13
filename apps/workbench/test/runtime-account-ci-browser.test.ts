@@ -14,6 +14,7 @@ test("the runtime and collaboration account pages have their own navigation and 
   const { startFixtureServer } = await import(pathToFileURL(resolve(fixtureDir, "server.mjs")).href);
   const { agents, projectId, token } = await import(pathToFileURL(resolve(fixtureDir, "common.mjs")).href);
   const { runtime } = await import(pathToFileURL(resolve(fixtureDir, "team.mjs")).href);
+  const { capabilities } = await import(pathToFileURL(resolve(fixtureDir, "configuration.mjs")).href);
   const { tasks } = await import(pathToFileURL(resolve(fixtureDir, "work.mjs")).href);
   const fixture = await startFixtureServer(dist);
   t.after(() => fixture.close());
@@ -32,6 +33,9 @@ test("the runtime and collaboration account pages have their own navigation and 
       const recovery = main.getByRole("button", { name: "受控恢复执行连接", exact: true });
       let available = false, recoveries = 0;
       try {
+        // This deployment has the external sync switched on, so 协作回执 is in the account menu (the fixture's own service has it off).
+        await page.route(url => url.pathname === `/api/projects/${projectId}/capabilities`, route => { const view = capabilities();
+          return route.fulfill({ json: { ...view, items: view.items.map((item: { key: string }) => item.key === "feishu" ? { ...item, state: "configured", reason: null, callerGranted: true, callerReason: null } : item) } }); });
         await page.route(url => url.pathname === apiRoot, route => route.fulfill({ json: {
           ...runtime(), configured, available, error: available ? null : configured ? "执行连接已断开" : null,
         } }));
