@@ -47,6 +47,7 @@ const requiredDatabase = new Map([
   ["hub-respond-limit.test.ts", "evoloop_hub_test"],
   ["hub-workbench.test.ts", "evoloop_hub_test"],
   ["hub-workbench-browser.test.ts", "evoloop_hub_test"],
+  ["hub-page-requests-browser.test.ts", "evoloop_hub_test"],
 ]);
 // Older integration fixtures allow only letters/underscores in their dedicated
 // database name; the caller's base may contain digits (for example, v1).

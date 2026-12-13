@@ -20,6 +20,7 @@ import { HubStore } from "../../apps/hub/src/store.js";
 import { MachineStore } from "../../apps/hub/src/machines.js";
 import type { HubConfig } from "../../apps/hub/src/config.js";
 import { buildServer } from "../../apps/coordinator/src/server.js";
+import { createLeaderWorkIndexReader } from "../../apps/coordinator/src/work-management/work-index.js";
 import { HubIdentityVerifier } from "../../apps/coordinator/src/hub/identity.js";
 import { MachineCredentialSource } from "../../apps/coordinator/src/hub/credentials.js";
 import { HubConnector } from "../../apps/coordinator/src/hub/connector.js";
@@ -62,7 +63,7 @@ test("a person signs in at the Hub, sees only their project with its machine, op
   const service = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash: sha } });
   const credentialSource = new MachineCredentialSource(machineDir);
   const verifier = new HubIdentityVerifier({ credentials: () => credentialSource.current(), isLocalProject: async id => (await pool.query("SELECT 1 FROM project WHERE project_id=$1", [id])).rowCount === 1, localActorIds: () => new Set(["local-agent"]) });
-  const coordinator = await buildServer({ service, credentials: [{ token: localToken, actorId: "local-agent", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }], hubIdentity: { verifier } });
+  const coordinator = await buildServer({ service, workIndex: createLeaderWorkIndexReader(pool), credentials: [{ token: localToken, actorId: "local-agent", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }], hubIdentity: { verifier } });
   const coordinatorUrl = await coordinator.listen({ host: "127.0.0.1", port: 0 });
   let connector: HubConnector | null = null;
   const startConnector = () => { connector = new HubConnector({ credentials: credentialSource, coordinatorUrl, backoffMs: { initial: 100, max: 300 }, idleCheckMs: 100 }); connector.start(); };
@@ -98,6 +99,8 @@ test("a person signs in at the Hub, sees only their project with its machine, op
   void createPrivateKey; void sign; void machineRequestMessage;
   assert.equal((await inject(adminCookie, adminCsrf, "POST", "/api/admin/projects", { projectId, name: "Alice project", machineId: answer.machineId, projectAdminAccountId: aliceId })).statusCode, 201);
   assert.equal((await inject(adminCookie, adminCsrf, "POST", "/api/admin/projects", { name: "Bob's project", projectAdminAccountId: bobId })).statusCode, 201);
+  // A single readable project opens directly. Give Alice a second project to exercise the chooser.
+  assert.equal((await inject(adminCookie, adminCsrf, "POST", "/api/admin/projects", { name: "Z other project", projectAdminAccountId: aliceId })).statusCode, 201);
   startConnector();
   const machineState = async () => (await inject(adminCookie, adminCsrf, "GET", "/api/admin/machines")).json<{ machines: Array<{ online: boolean }> }>().machines[0]!.online;
   for (let i = 0; i < 80 && !await machineState(); i++) await wait(100);
@@ -127,9 +130,11 @@ test("a person signs in at the Hub, sees only their project with its machine, op
       await page.getByRole("button", { name: "登录" }).click();
       // Own projects only, each with where it runs.
       await page.getByRole("heading", { name: "你的项目" }).waitFor();
-      await page.getByText("Alice project").waitFor();
+      const target = page.locator(`a[href="/p/${projectId}/overview"]`);
+      await target.getByText("Alice project", { exact: true }).waitFor();
+      await page.getByText("Z other project", { exact: true }).waitFor();
       assert.equal(await page.getByText("Bob's project").count(), 0, "another person's project is not listed");
-      const item = page.locator("[data-machine]").first();
+      const item = target.locator("[data-machine]");
       await item.waitFor();
       assert.match(await item.innerText(), /机器 mac-e2e · 在线/);
       assert.equal(await item.getAttribute("data-machine"), "online");
@@ -143,8 +148,8 @@ test("a person signs in at the Hub, sees only their project with its machine, op
       assert.doesNotMatch(stored, /hub_session|csrf|password-123|Bearer/i, `storage: ${stored}`);
       assert.equal(await page.evaluate(() => document.cookie), "", "the session cookie is HttpOnly: the page cannot read it");
       // Open the project: its content comes from the machine through the Hub.
-      await page.getByRole("link", { name: /Alice project/ }).click();
-      await page.waitForURL(new RegExp(`/p/${projectId}`));
+      await target.click();
+      await page.waitForURL(`${origin}/p/${projectId}/overview`);
       await page.goto(`${origin}/p/${projectId}/documents`);
       await page.getByText("Written on the machine").first().waitFor({ timeout: 15000 });
       if (shots) await page.screenshot({ path: join(shots, `hub-project-documents-${width}x${height}.png`), fullPage: true });
@@ -155,14 +160,14 @@ test("a person signs in at the Hub, sees only their project with its machine, op
       assert.doesNotMatch(notice, /运行失败了|Run 失败|交付失败/);
       if (shots) await page.screenshot({ path: join(shots, `hub-project-offline-${width}x${height}.png`), fullPage: true });
       await page.goto(`${origin}/`);
-      await page.locator('[data-machine="offline"]').waitFor();
-      assert.match(await page.locator("[data-machine]").first().innerText(), /离线 · 暂不可读写（不代表运行失败）/);
+      await target.locator('[data-machine="offline"]').waitFor();
+      assert.match(await item.innerText(), /离线 · 暂不可读写（不代表运行失败）/);
       if (shots) await page.screenshot({ path: join(shots, `hub-projects-offline-${width}x${height}.png`), fullPage: true });
       // It comes back by itself.
       startConnector();
       for (let i = 0; i < 80 && !await machineState(); i++) await wait(100);
       await page.getByRole("button", { name: "刷新项目" }).click();
-      await page.locator('[data-machine="online"]').waitFor({ timeout: 15000 });
+      await target.locator('[data-machine="online"]').waitFor({ timeout: 15000 });
       // Sign out: back to the login form, and the old cookie is no longer a login.
       await page.getByRole("button", { name: "退出" }).click();
       await page.getByLabel("邮箱").waitFor();
