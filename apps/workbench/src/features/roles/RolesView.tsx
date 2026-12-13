@@ -1,7 +1,7 @@
-// 职责 (docs/frontend/pages/team.md): with no duty chosen, the inner rail lists the duty directory and the center the base
-// templates, every duty and the proposal form; with one chosen (`/roles?role=`), the center is that duty's page
-// (RoleDutyPage, its own strip of duties at the top) and the right column its trial and review. `?propose=1` opens the
-// proposal form.
+// 职责 (docs/frontend/pages/team.md): with one chosen (`/roles?role=`), the center is that duty's page (RoleDutyPage, its own
+// strip of duties at the top) and the right column its trial and review. `/roles` with no duty opens 团队 (shared/routes.ts),
+// except `?propose=1`, the strip's 提一项新职责: the inner rail lists the duty directory and the center the base templates,
+// every duty and the open proposal form.
 import { useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import type { RoleRecord } from "@evoloop/contracts/roles";
@@ -82,7 +82,7 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
     {returnTo && <div className="flex flex-wrap items-center gap-2"><ReturnLink projectId={projectId} href={returnTo.href} place={returnTo.place} label={returnTo.label} /></div>}
     {!selected && <ContextRailContent>
       <nav aria-label="职责目录" className="flex flex-col gap-0.5 pt-1">
-        <a href={href(projectId, "roles")} aria-current={!target ? "page" : undefined}
+        <a href={`${href(projectId, "roles")}?propose=1`} aria-current={!target ? "page" : undefined}
           className={cn("selected-mark rounded-lg px-3 py-1.5 text-small outline-none focus-visible:shadow-[var(--focus-ring)]", !target ? "bg-accent font-semibold text-foreground hover:bg-accent" : "text-text-secondary hover:bg-selected")}>全部职责与基础职责</a>
         {list.loading && <span className="px-3 py-2 text-caption text-muted-foreground">正在读取职责…</span>}
         {list.error && <span className="px-3 py-2 text-caption text-destructive">职责{roles.length ? "未读完整，下列是上次读回" : "暂不可读"}；原因见中间页首。</span>}
@@ -118,7 +118,7 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
           </div>
         </header>
         {showProposal && <PageSection title="提出有证据的职责试行" description="提案会保存观察与备选方案；审阅接受后才进入试行。首项任务需通过普通任务流程承接。">
-          <ActionForm context={{ ...context, draftScope: "role:propose" }} embedded requiredPermissions={["management"]} title="提出职责试行" fields={proposalFields}
+          <ActionForm context={{ ...context, draftScope: "role:propose" }} embedded initiallyOpen requiredPermissions={["management"]} title="提出职责试行" fields={proposalFields}
             build={v => ({ type: "role.propose", roleId: crypto.randomUUID(), proposal: buildProposal(v) })} onApplied={() => setProposing(false)} />
         </PageSection>}
         <SectionBoundary label="基础职责"><RoleTemplates projectId={projectId} /></SectionBoundary>

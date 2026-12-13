@@ -226,7 +226,8 @@ test("resident observation keeps acceptance, host authority and task replies dis
   const targetRoleBox=await pageBrowser.locator(`#role-${roleId} h1`).boundingBox();
   assert.ok(targetRoleBox && targetRoleBox.y >= 0 && targetRoleBox.y < 844,`target Role outside first viewport: ${JSON.stringify(targetRoleBox)}`);
   // Every Role states its class: the overview lists all three, including the one without a recorded class.
-  await pageBrowser.evaluate(hash => { window.location.hash = hash; },`/p/${projectId}/roles`);
+  // `/roles` with no duty opens 团队; the overview with every duty is the proposal page.
+  await pageBrowser.evaluate(hash => { window.location.hash = hash; },`/p/${projectId}/roles?propose=1`);
   await pageBrowser.getByRole("link",{name:/Lead.*系统职责/}).waitFor();
   await pageBrowser.getByRole("link",{name:/旧职责.*分类未登记/}).waitFor();
   await pageBrowser.getByRole("link",{name:/实际开发流程.*业务职责/}).waitFor();

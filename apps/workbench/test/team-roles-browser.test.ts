@@ -199,14 +199,16 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   const decide = commands.find(item => item.type === "role.decide")!;
   assert.deepEqual([decide.roleId, decide.expectedVersion, decide.decision, decide.reason], [id(2), 3, "accept-trial", "证据充分，接受两周试行"]);
 
-  // The overview: base templates, every Role, and the proposal form.
-  await page.getByRole("link", { name: "全部职责", exact: true }).click();
+  // The way back is 团队 (`/roles` with no duty opens it); the strip's 提一项新职责 opens the overview with the proposal
+  // form already open: base templates, every Role, and the form.
+  assert.equal(new URL(await page.getByRole("link", { name: "团队", exact: true }).first().getAttribute("href") ?? "", "http://x").pathname, `/p/${projectId}/team`);
+  await page.getByRole("navigation", { name: "职责目录" }).getByRole("link", { name: "提一项新职责" }).click();
   await page.getByRole("heading", { name: "职责", exact: true }).waitFor();
+  await page.getByRole("region", { name: "提出有证据的职责试行" }).getByLabel("职责名称").waitFor();
+  assert.equal(await page.locator("button[aria-pressed]").filter({ hasText: "提出职责试行" }).getAttribute("aria-pressed"), "true");
   const templates = page.getByRole("region", { name: "基础职责" });
   await templates.getByRole("link", { name: "前端实现" }).waitFor();
   assert.equal(await templates.getByRole("listitem").count(), 7);
-  await page.getByRole("button", { name: "提出职责试行" }).click();
-  await page.getByRole("region", { name: "提出有证据的职责试行" }).getByLabel("职责名称").waitFor();
   if (shots) await page.screenshot({ path: `${shots}/team-roles-overview-1440.png` });
 
   // 1024: the right column is a drawer that never opens on its own; 390: no horizontal overflow.
@@ -281,7 +283,7 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   permissions = ["management"]; paged = true; human = false;
   const writer = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   writer.on("pageerror", error => errors.push(error.message));
-  await writer.goto(`${base}/p/${projectId}/roles`);
+  await writer.goto(`${base}/p/${projectId}/roles?propose=1`);
   await writer.getByLabel("访问令牌").fill("fixture-token");
   await writer.getByRole("button", { name: "进入", exact: true }).click();
   const all = writer.getByRole("region", { name: "全部职责" });
@@ -295,7 +297,7 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   await all.getByRole("button", { name: "重新加载下一页" }).click();
   await all.getByRole("link", { name: /第二页职责/ }).waitFor();
   assert.equal(await all.getByRole("link", { name: /前端实现/ }).count(), 1);
-  await writer.getByRole("button", { name: "提出职责试行" }).first().click();
+  // `?propose=1` opened the proposal form already.
   const proposalForm = writer.getByRole("region", { name: "提出有证据的职责试行" });
   await proposalForm.getByLabel("职责名称").waitFor();
   assert.equal(await proposalForm.getByRole("button", { name: "提出职责试行" }).isEnabled(), true, "the management class is enough to propose");

@@ -97,7 +97,7 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
 
   return <article id={`role-${role.id}`} tabIndex={-1} aria-label={`职责 ${role.proposal.title}`} data-duty-page="" className="flex min-w-0 scroll-mt-20 flex-col gap-5 outline-none">
     <div className="flex flex-wrap items-center justify-between gap-2 text-small">
-      <a href={href(projectId, "roles")} className="flex w-fit items-center gap-1 text-primary hover:underline"><ChevronLeft size={14} aria-hidden="true" />全部职责</a>
+      <a href={href(projectId, "team")} className="flex w-fit items-center gap-1 text-primary hover:underline"><ChevronLeft size={14} aria-hidden="true" />团队</a>
       <span className={mutedText} role="status">{checking || reads.standing.isFetching ? "正在核对…" : standing ? `读于 ${new Date(reads.standing.dataUpdatedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}</span>
     </div>
     <DutyStrip projectId={projectId} roles={roles} selectedId={role.id} duties={duties} now={now} />
@@ -413,7 +413,7 @@ function TextBlock({ ref, context, role, revisions, kinds, force, tab, onTab, re
         {(role.state === "trial" || role.state === "active" || role.state === "candidate") &&
           <Button size="compact" variant={reviseOpen ? "primary" : "secondary"} onClick={() => onAction(reviseOpen ? null : "revise")} aria-expanded={reviseOpen}><Pencil size={14} aria-hidden="true" />用 YAML 提修订</Button>}
       </div>
-      <p className={cn(mutedText, "m-0")}>只读：导出的是现在生效的这一版，和 role plan / role apply 读写的是同一种文件；不含令牌和私有配置。</p>
+      <p className={cn(mutedText, "m-0")}>只读：导出的是现在生效的这一版，和命令行读写的是同一种职责文件；不含令牌和私有配置。</p>
       {reviseOpen ? <YamlRevise context={context} role={role} initial={yaml} base={shown} onDone={() => onAction(null)} />
         : <pre className="m-0 max-h-[28rem] overflow-auto rounded-lg border border-border bg-sunken p-4 font-mono text-caption leading-relaxed text-foreground"><code>{yaml}</code></pre>}
     </div>}
