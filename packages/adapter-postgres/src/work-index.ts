@@ -92,7 +92,7 @@ function hasOlderAssignment(row: QueryResultRow): boolean {
     row.assignment_task_revision_id != null && row.assignment_task_revision_id !== row.current_revision_id;
 }
 
-/** A legacy assignment row that could still be a handoff after migration 138. */
+/** A legacy assignment row that could still be a handoff after migration 142. */
 const unresolvedHandoffChangeSql = (change: string) => `EXISTS (
   SELECT 1 FROM task_handoff_revision h
   WHERE h.project_id=${change}.project_id AND h.task_id=${change}.task_id AND h.task_id=${change}.entity_id

@@ -86,21 +86,21 @@ async function fixture(t: import("node:test").TestContext) {
   return { pool, upTo, version, projectId, seedProject, seedTask, seedTeam, handoff, assign, changes, events, progress };
 }
 
-test("138 upgrades the empty 134 schema and can be rerun without applying another migration", async t => {
+test("142 upgrades the empty 134 schema and can be rerun without applying another migration", async t => {
   const f = await fixture(t);
   await f.upTo(134);
   assert.match(await f.version(), /^134_/);
-  assert.equal((await f.upTo(138)).length, 4);
-  assert.match(await f.version(), /^138_/);
-  assert.deepEqual(await f.upTo(138), []);
+  await f.upTo(142);
+  assert.equal(await f.version(), "142_personal_handoff_work_change");
+  assert.deepEqual(await f.upTo(142), []);
 });
 
-test("134 data survives 138, and new same-version events have their own sequences", async t => {
+test("134 data survives 142, and new same-version events have their own sequences", async t => {
   const f = await fixture(t);
   await f.upTo(134);
   await f.seedProject();
   const task = await f.seedTask();
-  await f.upTo(138);
+  await f.upTo(142);
   await f.seedTeam();
   await f.handoff(f.pool, task, handoffAt);
   const handoff = (await f.changes(task.taskId))[0]!;
@@ -117,46 +117,50 @@ test("134 data survives 138, and new same-version events have their own sequence
   assert.equal(row?.timing.latestEffectiveProgress?.kind, "assignment", "the later sequence wins when event times match");
 });
 
-test("135 history keeps cursor positions, without guessing when old timestamps collide", async t => {
+for (const previousVersion of [135, 140]) {
+  test(`${previousVersion} history keeps cursor positions when upgrading to 142, including ambiguous timestamps`, async t => {
+    const f = await fixture(t);
+    await f.upTo(previousVersion);
+    assert.ok((await f.version()).startsWith(`${previousVersion}_`));
+    await f.seedProject();
+    await f.seedTeam();
+    const task = await f.seedTask(), ambiguous = await f.seedTask();
+    await f.handoff(f.pool, task, handoffAt);
+    await f.assign(f.pool, task, handoffAt);
+    const before = await f.changes(task.taskId);
+    assert.deepEqual(before.map(change => change.entity_kind), ["assignment", "assignment"]);
+
+    const client = await f.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const time = (await client.query("SELECT now()::text AS time")).rows[0].time;
+      await f.handoff(client, ambiguous, time);
+      await f.assign(client, ambiguous, time);
+      await client.query("COMMIT");
+    } finally { await client.query("ROLLBACK"); client.release(); }
+    const ambiguousBefore = await f.changes(ambiguous.taskId);
+
+    await f.upTo(142);
+    assert.equal(await f.version(), "142_personal_handoff_work_change");
+    const after = await f.changes(task.taskId);
+    assert.deepEqual(after, [{ ...before[0], entity_kind: "personal_handoff" }, before[1]]);
+    assert.deepEqual((await f.events(task.taskId)).map(event => [event.kind, String(event.sequence)]).sort(),
+      [["assignment", before[1]!.sequence], ["personal_handoff", before[0]!.sequence]]);
+    assert.deepEqual(await f.changes(ambiguous.taskId), ambiguousBefore);
+    assert.deepEqual((await f.events(ambiguous.taskId)).map(event => [event.kind, event.sequence]).sort(),
+      [["assignment", null], ["personal_handoff", null]]);
+    assert.equal((await f.progress(ambiguous.taskId))?.eventName, "交接或分派有更新");
+    assert.deepEqual(await f.upTo(142), []);
+    const sql = readFileSync(new URL("../schema/142_personal_handoff_work_change.sql", import.meta.url), "utf8");
+    await f.pool.query(`BEGIN; ${sql} COMMIT;`);
+    assert.deepEqual(await f.changes(task.taskId), after);
+    assert.deepEqual(await f.changes(ambiguous.taskId), ambiguousBefore);
+  });
+}
+
+test("the 142 handoff trigger waits for the same transaction-scoped project lock", async t => {
   const f = await fixture(t);
-  await f.upTo(135);
-  await f.seedProject();
-  await f.seedTeam();
-  const task = await f.seedTask(), ambiguous = await f.seedTask();
-  await f.handoff(f.pool, task, handoffAt);
-  await f.assign(f.pool, task, handoffAt);
-  const before = await f.changes(task.taskId);
-  assert.deepEqual(before.map(change => change.entity_kind), ["assignment", "assignment"]);
-
-  const client = await f.pool.connect();
-  try {
-    await client.query("BEGIN");
-    const time = (await client.query("SELECT now()::text AS time")).rows[0].time;
-    await f.handoff(client, ambiguous, time);
-    await f.assign(client, ambiguous, time);
-    await client.query("COMMIT");
-  } finally { await client.query("ROLLBACK"); client.release(); }
-  const ambiguousBefore = await f.changes(ambiguous.taskId);
-
-  assert.equal((await f.upTo(138)).length, 3);
-  const after = await f.changes(task.taskId);
-  assert.deepEqual(after, [{ ...before[0], entity_kind: "personal_handoff" }, before[1]]);
-  assert.deepEqual((await f.events(task.taskId)).map(event => [event.kind, String(event.sequence)]).sort(),
-    [["assignment", before[1]!.sequence], ["personal_handoff", before[0]!.sequence]]);
-  assert.deepEqual(await f.changes(ambiguous.taskId), ambiguousBefore);
-  assert.deepEqual((await f.events(ambiguous.taskId)).map(event => [event.kind, event.sequence]).sort(),
-    [["assignment", null], ["personal_handoff", null]]);
-  assert.equal((await f.progress(ambiguous.taskId))?.eventName, "交接或分派有更新");
-  assert.deepEqual(await f.upTo(138), []);
-  const sql = readFileSync(new URL("../schema/138_personal_handoff_work_change.sql", import.meta.url), "utf8");
-  await f.pool.query(`BEGIN; ${sql} COMMIT;`);
-  assert.deepEqual(await f.changes(task.taskId), after);
-  assert.deepEqual(await f.changes(ambiguous.taskId), ambiguousBefore);
-});
-
-test("the 138 handoff trigger waits for the same transaction-scoped project lock", async t => {
-  const f = await fixture(t);
-  await f.upTo(138);
+  await f.upTo(142);
   await f.seedProject();
   await f.seedTeam();
   const task = await f.seedTask();
