@@ -39,7 +39,7 @@ flowchart TD
 
 图是复盘的观察与改进路径，不证明当前每条接力已运行。完整产品依据见[双循环定义](../../../docs/product/definition.md#四张产品卫星图)、[组织改进总图](../../../docs/assets/company-evocation-loop.html)和[跨Session场景](../../../docs/product/core-scenarios.md)。改进结论应对照这些依据及实际运行，不能把目标图原样当现状图。
 
-系统Session是需求、Leader和Evo；执行与验收属于业务Session。Leader负责跨任务取舍、资源冲突和持续编排；Evo负责诊断与改进，需求Session负责需求沟通。User是独立体验职责，可按Task承担指定消费者验收。当前引擎连接Leader与业务Session；需求/Evo在外部用既有Skill＋CLI共享Task/Document，不为复盘另建排程或引擎。
+系统Session是Leader、分工（试行）、Evo和User Session，需求Session按需（DEC-064）；执行与验收属于业务Session。Leader负责跨任务取舍、资源冲突和持续编排；分工负责同职责编制和技能配置；Evo负责诊断与改进；User Session独立亲用并承担每天的需求挖掘，可按Task承担指定消费者验收；需求Session按需负责需求沟通。Evo是实例里的受管Session，每天北京时间08:00由定时任务派工，和Leader、业务Session共享Task/Document，不为复盘另建排程或引擎（DEC-056）。
 
 ## 这轮需要判断什么
 
