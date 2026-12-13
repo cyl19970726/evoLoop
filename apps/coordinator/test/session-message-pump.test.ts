@@ -583,13 +583,14 @@ test('an unknown start with no bound Turn and no native Turn begun since the dis
 
 test('an unbound start finds the original marker in a long Turn and settles it once',async t=>{
   const cases=[
-    {name:'marker read before a truncated reply',markerPage:0,pageCount:80,replyKind:'bounded_unread'},
-    {name:'marker beyond the old ten-page window',markerPage:11,pageCount:18,replyKind:'native'},
+    {name:'marker read before a truncated reply',markerPage:0,pageCount:80,replyKind:'bounded_unread',completedAtUtc:'2026-12-13T03:54:00.000Z'},
+    {name:'marker beyond the old ten-page window',markerPage:11,pageCount:18,replyKind:'native',completedAtUtc:'2026-12-13T03:54:00.000Z'},
+    {name:'Codex reports completion in the same second as dispatch',markerPage:0,pageCount:2,replyKind:'native',completedAtUtc:'2026-12-13T03:52:02.000Z'},
   ];
   for(const example of cases) await t.test(example.name,async()=>{
     const target=randomUUID(),m=message(randomUUID(),target,'unknown');
     const operationId=randomUUID(),startedAt='2026-12-13T03:52:02.229Z';
-    const original={id:'original',status:'completed',completedAtUtc:'2026-12-13T03:54:00.000Z'};
+    const original={id:'original',status:'completed',completedAtUtc:example.completedAtUtc};
     const previous={id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:51:59.300Z'};
     let pending=true, bound=0, settled=0, starts=0, previousReads=0;
     const errors:unknown[]=[];
@@ -623,10 +624,11 @@ test('an unbound start finds the original marker in a long Turn and settles it o
 });
 
 test('an unread or conflicting candidate keeps an unbound start unknown',async t=>{
-  for(const outcome of ['bounded','repeated cursor','second match'] as const) await t.test(outcome,async()=>{
+  for(const outcome of ['bounded','repeated cursor','second match','same-second unread'] as const) await t.test(outcome,async()=>{
     const target=randomUUID(),m=message(randomUUID(),target,'unknown'),operationId=randomUUID();
     const startedAt='2026-12-13T03:52:02.229Z';
-    const original={id:'seen',status:'completed',completedAtUtc:'2026-12-13T03:54:00.000Z'};
+    const original={id:'seen',status:'completed',completedAtUtc:outcome==='same-second unread'
+      ? '2026-12-13T03:52:02.000Z' : '2026-12-13T03:54:00.000Z'};
     const other={...original,id:'other'};
     let mutations=0, starts=0;
     const errors:unknown[]=[];
@@ -648,6 +650,23 @@ test('an unread or conflicting candidate keeps an unbound start unknown',async t
     assert.deepEqual(errors,[]);
     assert.deepEqual([mutations,starts],[0,0]);
   });
+});
+
+test('a writer refusal awaiting review survives a poll with strictly older native history',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'unknown');
+  const startedAt='2026-12-13T03:52:02.229Z';
+  const mutations:string[]=[];
+  const service={pending:async()=>[m],session:async()=>session(target),
+    processing:async()=>({operationId:randomUUID(),nativeTurnId:null,state:'unknown',startedAt,preTurnProof:{status:'observed'}}),
+    failNeverStarted:async()=>{mutations.push('fail');},bindTurn:async()=>{mutations.push('bind');},
+    markUnknown:async()=>{mutations.push('change failure');}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},
+    listTurns:async()=>({data:[{id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:51:59.000Z'}],nextCursor:null}),
+    listItems:async()=>({data:[],nextCursor:null}),
+    startConversationTurn:async()=>{throw new Error('must not restart');}};
+  await new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;},now:()=>Date.parse(startedAt)+11*60_000}).tick();
+  assert.deepEqual(mutations,[]);
 });
 
 test('an unbound start is not judged never started while dispatching, inside the grace, or after a Turn that ended later',async()=>{

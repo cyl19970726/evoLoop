@@ -557,15 +557,15 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 **绑定的一轮从未开始（Task a533cb64）。** 消息已记下绑定的原生 Turn，但这一轮没有出现在原生历史里，以前只能一直是 `unknown`（`Bound native Turn is not currently readable`）。这条 processing 占着 Session，所以恢复门 resume 返回 `SESSION_BUSY`；manual stop 也要先读到这一轮，同样走不通。例如 11-18，主机在 `turn/start` 之后、原生记录写入之前停机，Leader 因此停了 12 个多小时。现在泵在读不到绑定 Turn 时多做一次判断，同时满足下面几条就把消息记为 `failed`：
 - 原生轮次列表读得到（两个适配器都按新到旧排）；
 - 第一页里没有这一轮；
-- 第一页每一轮都已结束，且结束时间早于这条 processing 的开始时间；
+- 第一页每一轮都已结束，且按运行时的精度能确认每一轮都早于这条 processing 的开始时间。Codex 只报完成所在的整秒，完成和派发落在同一秒时仍需查证；
 - 开始时间已超过 10 分钟。
 失败原因写成 `Bound native Turn … never appeared in native history … Treated as never started; not resent.`，并带上作证据的最新一轮 ID 和时间；服务在事务里按存下的 processing 再核一遍。消息不自动重发；之后照常由有决定权的身份 resume 恢复门，被挡住的通知包由 Leader 用 `leader.notice.recover` 恢复。
 
-以下情况仍记 `unknown`，等人核对：列表为空、最新一轮还在进行、有一轮在开始时间之后才结束、列表读取出错，或还在宽限期内。
+以下情况仍记 `unknown`，等人核对：列表为空、最新一轮还在进行、有一轮无法确认在派发前结束、列表读取出错，或还在宽限期内。
 
 **启动回执丢失、没有绑定任何一轮。** `turn/start` 的回执没收到时，processing 记为 `unknown`（`Native start acknowledgement unavailable; reconcile original marker before any retry`），`nativeTurnId` 为空。泵原来只靠扫最近 20 轮的条目找原操作标记：找不到就一直保持 `unknown`，遇到条目超过 10 页的长轮次还会直接报错；而 `session.message.reconcile` 和 manual stop 都要求精确的 `nativeTurnId`，没有规程内的出路。12-13 Leader 就这样被复盘会话的一条消息挡住：原生线程在这次派发前 3 秒结束了上一轮，之后再没有新的一轮，但恢复门一直是 `blocked`，resume 返回 `SESSION_BUSY`。现在泵在扫标记之前先做上面同一组判断（列表第一页每一轮都早于派发开始就已结束、超过 10 分钟宽限）：为这次派发启动的一轮只会在派发之后开始，第一页既然没有这样的轮次，就不可能有带标记的一轮，消息记为 `failed`，原因写成 `Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch … Treated as never started; not resent.`。只对 `unknown` 生效；还在 `dispatching` 的记录可能正在启动，不做判断。服务端同样按存下的 processing 再核（processing 也必须没有绑定轮次）。不自动重发，恢复门照旧由有决定权的身份 resume。
 
-已有轮次可能对应这次派发时，泵逐页核对原操作标记。每轮最多核 50 页。在候选轮次里确认唯一匹配后，沿原轮绑定并结算。候选读不全或出现多个匹配时保留 `unknown`。若已确认原轮结束但回复超出有界读取范围，仍沿原轮结算，并标明没有读到完整回复。
+已有轮次可能对应这次派发时，包括 Codex 只报同秒完成的情况，泵逐页核对原操作标记。每轮最多核 50 页。在候选轮次里确认唯一匹配后，沿原轮绑定并结算。候选读不全或出现多个匹配时保留 `unknown`。若已确认原轮结束但回复超出有界读取范围，仍沿原轮结算，并标明没有读到完整回复。有待复核或接续的 writer 拒绝凭据时，自动结算保留原处理状态，按[精确的原生 writer 拒绝后接续](agent-cli.md#精确的原生-writer-拒绝后接续)办理。
 
 ## 调度板与调度事件流（Q2，迁移 105）
 

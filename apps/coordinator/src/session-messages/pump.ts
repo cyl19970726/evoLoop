@@ -1,6 +1,6 @@
 import { legacyPreamble, senderPreamble, type SenderClass } from './sender.js';
 import { createHash, randomUUID } from 'node:crypto';
-import type { RuntimeBinding, RuntimePage, RuntimeTurn } from '@evoloop/contracts/runtime';
+import { sessionProvider, type RuntimeBinding, type RuntimePage, type RuntimeTurn } from '@evoloop/contracts/runtime';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
 import type { SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from '@evoloop/contracts/session-messages';
 import { SessionMessageService, QUIET_FAILURE_GRACE_MS, neverStartedProof } from '@evoloop/core/session-messages';
@@ -268,7 +268,7 @@ export class SessionMessagePump {
     const first=await runtime.listTurns(binding);
     let nativeTurnId=record.nativeTurnId;
     if(!nativeTurnId){
-      const unbound=record.state==='unknown'&&record.startedAt?neverStartedProof(record,first.data,this.deps.now?.()??Date.now()):null;
+      const unbound=neverStartedProof(record,first.data,this.deps.now?.()??Date.now(),sessionProvider(session));
       if(unbound){await this.deps.service.failNeverStarted(message.projectId,message.id,unbound);return;}
       const operationMarker=marker(record.operationId);
       let match:RuntimeTurn|undefined;
@@ -303,7 +303,7 @@ export class SessionMessagePump {
       if(nativeTurnId&&await this.mayDeferMissingBoundTurn(message.projectId,session.id,binding,nativeTurnId))return;
       // Task a533cb64: the newest native Turn ended before this dispatch began and the grace has passed, so the bound Turn never
       // started (host down between turn/start and the native record). Fail it instead of holding the Session unknown forever.
-      const proof=record.startedAt?neverStartedProof({...record,nativeTurnId},first.data,this.deps.now?.()??Date.now()):null;
+      const proof=neverStartedProof({...record,nativeTurnId},first.data,this.deps.now?.()??Date.now(),sessionProvider(session));
       if(proof){await this.deps.service.failNeverStarted(message.projectId,message.id,proof);return;}
       await this.deps.service.markUnknown(message.projectId,message.id,'Bound native Turn is not currently readable');return;
     }
