@@ -25,8 +25,14 @@ export function markdownFor(projectId?: string, linkify = false) {
   // Fenced code other than a diagram: a head line (language, wrap, copy) over the code; a diff block colours its lines (codeBlockHtml.ts).
   markdown.renderer.rules.fence = (tokens, index) => codeBlockHtml(tokens[index]!.content, tokens[index]!.info);
   markdown.validateLink = value => {
-    if (value.startsWith("#/p/") || value.startsWith("/p/")) return !!fixedWikiHref(value, projectId) ||
-      /^#?\/p\/[a-z0-9-]+\/(?:tasks|documents)\/[a-z0-9-]+(?:\?revision=[a-z0-9-]+)?$/i.test(value);
+    if (value.startsWith("#/p/") || value.startsWith("/p/")) {
+      const path = value.replace(/^#/, "");
+      const prefix = projectId ? `/p/${projectId}/` : null;
+      const projectSelection = prefix && path.startsWith(prefix) &&
+        /^(?:journey\?stage|schedules\?schedule)=[a-z0-9-]+$/i.test(path.slice(prefix.length));
+      return !!projectSelection || !!fixedWikiHref(value, projectId) ||
+        /^#?\/p\/[a-z0-9-]+\/(?:tasks|documents)\/[a-z0-9-]+(?:\?revision=[a-z0-9-]+)?$/i.test(value);
+    }
     if (value.startsWith("#")) return /^#[a-z0-9_-]+$/i.test(value);
     try {
       const url = new URL(value);

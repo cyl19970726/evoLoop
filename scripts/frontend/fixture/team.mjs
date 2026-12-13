@@ -1,6 +1,7 @@
 // Roles (持续职责), the runtime behind them, discussions, organization reviews and collaboration receipts.
 import { actorId, agents, ago, id, projectId, roles } from "./common.mjs";
 import { docs, revisionIdOf, runIdOf, tasks } from "./work.mjs";
+import { groupRole, groupsOn } from "./groups.mjs";
 
 const evidence = [
   { kind: "rework", observation: "上月任务页返工三次", sourceRef: `task://${tasks.t3.id}`, observedAtUtc: ago(60 * 24 * 12) },
@@ -31,7 +32,13 @@ export function roleRecord(key) {
     reviewAtUtc, mergeTargetRoleId: null };
 }
 const roleKeys = Object.keys(roles);
-export const roleList = () => roleKeys.map(roleRecord);
+export const roleList = () => [...roleKeys.map(roleRecord), ...(groupsOn() ? [groupRoleRecord()] : [])];
+/** FIXTURE_GROUPS=1: the duty every group's session holds, on trial (groups.mjs). */
+function groupRoleRecord() {
+  const base = roleRecord("design");
+  return { ...base, id: groupRole.id, currentRevisionId: id(1115), proposal: { ...base.proposal, title: groupRole.title, roleClass: "business", templateKey: null, goal: groupRole.responsibility,
+    ownerScope: "群消息", writableAssets: ["群名册"] } };
+}
 export const roleKeyOf = roleId => roleKeys.find(key => roles[key].id === roleId) ?? null;
 
 const templates = [

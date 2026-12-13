@@ -29,13 +29,13 @@ test("project member names refresh on today, task and team pages", { skip }, asy
         roleTitle: "独立复验", displayName: displayName ? "晚班验收" : null, displayBinding: { kind: "session", id: agents.verify.sessionId } });
       return route.fulfill({ json: view });
     });
-    for (const path of ["overview", "tasks/" + nowTasks.a.id, "arrangement"]) {
+    for (const path of ["overview", "tasks/" + nowTasks.a.id, "team"]) {
       for (displayName of [null, "春晓"]) {
         await page.goto(fixture.base + "/p/" + projectId + "/" + path);
         await page.getByLabel("访问令牌").fill(token);
         await page.getByRole("button", { name: "进入", exact: true }).click();
         const taskPage = path.startsWith("tasks/");
-        const content = page.locator(taskPage ? "[data-task-intro]" : path === "arrangement" ? ".arrangement-page" : "[data-today-block=milestones]").first();
+        const content = page.locator(taskPage ? "[data-task-intro]" : path === "team" ? "[data-team-page]" : "[data-today-block=milestones]").first();
         await content.waitFor();
         if (taskPage) {
           const verifier = page.locator('[data-relay-step="验收"]');
@@ -47,7 +47,7 @@ test("project member names refresh on today, task and team pages", { skip }, asy
             await page.screenshot({ path: shots + "/member-" + width + ".png", animations: "disabled" });
           }
         }
-        if (path === "arrangement") await content.getByText(displayName ? "晚班验收" : "独立复验（未登记名字）", { exact: true }).first().waitFor();
+        if (path === "team") await content.locator("[data-team-person]").getByText(displayName ? "晚班验收" : "独立复验（未登记名字）", { exact: true }).first().waitFor();
         assert.ok(!(await page.locator("body").innerText()).includes(actorId), path + " leaked the sign-in identifier");
         if (width === 390) await page.getByRole("button", { name: "我的：账号与设置" }).click();
         const name = page.locator(width === 390 ? "[data-menu-head]" : "[data-account-row]");

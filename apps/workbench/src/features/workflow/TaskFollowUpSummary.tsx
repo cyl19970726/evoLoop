@@ -13,7 +13,8 @@ export function followUpParty(waiting: TaskAttentionFollowUp["waitingOn"]): stri
   if (kind === "task" || kind === "unknown" || !id) return label;
   const names = currentNames();
   const name = (kind === "session" && names.sessionLabels.get(id.replace(/^owned:/, ""))) || names.labels.get(id);
-  return name && name !== id ? `${label} · ${name}` : label;
+  // A name the reader already knows by the label itself (the 统筹 duty reads 统筹) is said once.
+  return name && name !== id && name !== label ? `${label} · ${name}` : label;
 }
 
 const graphemes = new Intl.Segmenter("zh-CN", { granularity: "grapheme" });

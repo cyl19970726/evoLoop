@@ -17,6 +17,7 @@ import { leaderNoticePacketCommands } from "./leader-notice-packets.js";
 import { sessionLineCommands } from "./session-line.js";
 import { scheduleDispatchCommands } from "./schedule-dispatch.js";
 import { decisionRequestCommands } from "./decision-requests.js";
+import { messageGroupCommands } from "./message-groups.js";
 import { sessionRecoveryCommands } from "./session-recovery.js";
 import { acceptanceConventionCommands, acceptancePreconditionSchema } from "./acceptance-convention.js";
 import { providerHoldCommands } from "./provider-hold.js";
@@ -106,6 +107,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...sessionLineCommands,
   ...scheduleDispatchCommands,
   ...decisionRequestCommands,
+  ...messageGroupCommands,
   ...sessionRecoveryCommands,
   ...acceptanceConventionCommands,
   ...providerHoldCommands,
@@ -257,3 +259,5 @@ export interface DocumentTaskReference extends Pick<Task, "projectId" | "id" | "
 export interface TaskDetail { personalHandoff?: import("./team.js").Handoff | null; task: Task; revision: TaskRevision; basis: BasisSet | null; links: TaskDocumentLink[]; impacts: Impact[]; decisions: BasisDecision[]; proposal?: import("./workflow.js").TaskProposal | null; judgements?: import("./workflow.js").TaskJudgement[]; deliveries?: import("./workflow.js").Delivery[]; observations?: import("./workflow.js").ConsumerObservation[]; closures?: import("./workflow.js").TaskClosure[]; completion?: import("./workflow.js").TaskCompletionView }
 export interface DocumentDetail { document: Document; current: DocumentRevision; adopted: DocumentRevision | null }
 export const capabilities = { processMarkdown: true, basisReview: true, git: false, html: false, feishu: false, wiki: false, runtime: false } as const;
+
+export * from "./host-disk-space.js";
