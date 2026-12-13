@@ -71,7 +71,7 @@
 
 | 命令 | 对象类别 | 决定权 |
 | --- | --- | --- |
-| `decision.request.create` | `task` | 是 |
+| `decision.request.create` | `task` | 否 |
 | `delivery.record` | `task` | 否 |
 | `discussion.action.request` | `task` | 否 |
 | `discussion.handoff.record` | `task` | 否 |
@@ -89,8 +89,8 @@
 | `task.update` | `task` | 否 |
 | `task.stage.set` | `task` | 否 |
 | `decision.request.answer` | `task` | 是 |
-| `decision.request.brief.set` | `task` | 是 |
-| `decision.request.withdraw` | `task` | 是 |
+| `decision.request.brief.set` | `task` | 否 |
+| `decision.request.withdraw` | `task` | 否 |
 | `discussion.action.decide` | `task` | 是 |
 | `discussion.action.execute` | `task` | 是 |
 | `discussion.action.link` | `task` | 是 |
@@ -424,13 +424,13 @@
 
 **负责什么。** 把等当前身份决定的事项集中读出，并给“Leader 请你确认”这类请求一个结构化来源。
 
-**对象与状态。** `decision_request`：被请求的身份、可选 `taskId`、至多 10 个选项、版本，以及可选的发起人亲写短稿 `readerBrief`。`readerBrief.question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行；较早的记录为 null。
+**对象与状态。** `decision_request`：被请求的身份、可选 `taskId`、至多 10 个选项、版本，以及可选的面向答复人的短稿 `readerBrief`。`readerBrief.question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行；较早的记录为 null。
 
 **命令与查询。**
 
 - `GET /api/projects/:projectId/decisions-for-me` 读出：职责提案（`role_definition` 为 candidate）、阶段提案（`project_stage` 为 proposed）——这两类只对有 `management` 类别与决定权的身份列出——、Task 讨论里 `recipientActorId` 指名当前身份的 `question` 消息（当前身份的回复或“已采纳/已解决”回执前一直在），以及发给当前身份的未答复决定请求。每项有类型、标题、说明、提出者、时间和决定位置所需的 ID。
-- `decision.request.create`（`requestedFrom` 是被请求的身份）、`decision.request.answer`（只有被请求的身份，选项非空时答案必须是其中之一，带版本）、`decision.request.withdraw`（只有提出者）。四条决定请求命令都要 `task` 类别与决定权。
-- 发起时可附短稿，也可由原发起人执行 `decision.request.brief.set`，带当前 `expectedVersion`，只更新短稿、版本和更新时间。
+- 有本项目 Task 写权限即可发起请求。被点名者须持有本项目可答复的身份凭据（Task 权限，加上人类身份或显式决定权）。答复由被点名者本人提交，带当前版本，选项非空时须从中选择。
+- 发起人或本项目有 Task 决定权的人可凭当前版本修改开放请求的短稿或撤回请求。修改短稿只更新短稿、版本和更新时间。
 - 每日卡片从当前身份的开放请求投影读取短稿，缺稿时提示发起人补充；链接定位到保留全文和答复入口的原请求。
 - **用量告警按项目时区计日。** 预算的“今天”由服务按私有配置里的项目时区算（`UsageService`），读用量概览的窗口必须包含这一天；UTC 与项目时区最多差一个日历日，所以待我处理读“UTC 日前一天到后一天”（`usageWindow`），告警本身取服务回答的预算状态，不在页面里再按 UTC 日期自己算。
 

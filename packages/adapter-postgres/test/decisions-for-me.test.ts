@@ -13,13 +13,17 @@ const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
 const schema = `el_decide_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
-const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
-  hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") } });
 const p = randomUUID();
 const leader: Principal = { actorId: "leader", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
-const user: Principal = { actorId: "the-user", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true, identityKind: "human" };
+const user: Principal = { actorId: "the-user", projectIds: [p], permissions: ["task", "document", "session", "management"], identityKind: "human" };
 const other: Principal = { actorId: "someone-else", projectIds: [p], permissions: ["task", "document", "session"], decisions: true };
-const noDecision: Principal = { actorId: "no-decision", projectIds: [p], permissions: ["task", "document", "session"] };
+const noDecision: Principal = { actorId: "no-decision", projectIds: [p], permissions: ["task"] };
+
+const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
+  decisionRequestRecipients: [leader, user, other, noDecision,
+    { ...other, actorId: "other-project", projectIds: [randomUUID()] },
+    { ...user, actorId: "read-only-human", permissions: [] }],
+  hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") } });
 
 before(async () => {
   await migrate(url!, schema);
@@ -88,11 +92,11 @@ test("a decision request is listed only for the identity it names, can be answer
   assert.ok(!(await mine()).items.some(i => i.id === requestId), "decided: gone from the list");
   const row = (await pool.query("SELECT state,answer,answered_by FROM decision_request WHERE request_id=$1", [requestId])).rows[0];
   assert.deepEqual(row, { state: "answered", answer: "确认派发", answered_by: user.actorId });
-  // The asker can withdraw an open request; a request cannot be asked of oneself or by someone without review.
+  // The asker can withdraw an open request; a request cannot be addressed to oneself.
   const second = randomUUID();
   await send(leader, { type: "decision.request.create", requestId: second, requestedFrom: user.actorId, subject: "Another", question: "Q?" });
-  const noDecisionAuthority = await send(noDecision, { type: "decision.request.withdraw", requestId: second, expectedVersion: 1, reason: "r" }).catch(e => ({ code: (e as { code: string }).code }));
-  assert.equal((noDecisionAuthority as { code?: string }).code, "FORBIDDEN");
+  const noDecisionAuthority = await send(noDecision, { type: "decision.request.withdraw", requestId: second, expectedVersion: 1, reason: "r" });
+  assert.equal((noDecisionAuthority as { code?: string }).code, "NOT_THE_ASKER");
   assert.equal((await send(leader, { type: "decision.request.withdraw", requestId: second, expectedVersion: 1, reason: "no longer needed" })).status, "applied");
   assert.ok(!(await mine()).items.some(i => i.id === second));
   const self = await send(leader, { type: "decision.request.create", requestId: randomUUID(), requestedFrom: leader.actorId, subject: "x", question: "y" });
@@ -136,9 +140,7 @@ test("reader briefs are authored explicitly, private to the addressee and versio
   const before = await read(requestId);
   assert.ok(before?.kind === "decision_request");
   assert.equal(before.readerBrief, null);
-  assert.equal(resultCode(await send(other, set(1))), "NOT_THE_ASKER");
-  assert.equal(resultCode(await send(user, set(1))), "NOT_THE_ASKER");
-  await assert.rejects(send({ ...noDecision, actorId: leader.actorId }, set(1)), { code: "FORBIDDEN" });
+  assert.equal(resultCode(await send(noDecision, set(1))), "NOT_THE_ASKER");
   await assert.rejects(send({ ...leader, permissions: ["document"] }, set(1)), { code: "FORBIDDEN" });
   assert.equal(resultCode(await send(leader, set(3))), "VERSION_CONFLICT");
   for (const internal of ["查看 https://example.invalid/a", "查看（/p/test/documents）", "查看 ../report.md", "检查 HTTP 409", "检查 MESSAGE_GRANT_MISSING",
@@ -147,7 +149,7 @@ test("reader briefs are authored explicitly, private to the addressee and versio
     assert.equal(resultCode(await send(leader, { ...set(1), readerBrief: { ...brief, facts: [internal] } })), "INVALID_COMMAND");
   }
   assert.deepEqual(await read(requestId), before);
-  assert.equal((await send(leader, set(1))).status, "applied");
+  assert.equal((await send(other, set(1))).status, "applied");
   assert.deepEqual(await read(requestId), { ...before, readerBrief: brief, version: 2 });
   assert.ok(!(await mine(leader.actorId)).items.some(item => item.id === requestId));
   assert.ok(!(await mine(other.actorId)).items.some(item => item.id === requestId));
@@ -166,4 +168,27 @@ test("reader briefs are authored explicitly, private to the addressee and versio
   assert.equal((await send(leader, { type: "decision.request.withdraw", requestId: newId, expectedVersion: 1, reason: "取消原请求" })).status, "applied");
   assert.equal(resultCode(await send(leader, { ...set(2), requestId: newId })), "DECISION_CLOSED");
   assert.equal(await read(newId), undefined);
+});
+
+test("a Task-only requester can maintain its requests while decisions stay with the named authority", async () => {
+  const requestId = randomUUID();
+  const create = (requestedFrom: string) => ({ type: "decision.request.create", requestId, requestedFrom, subject: "Review", question: "Proceed?" });
+  for (const recipient of ["missing", "other-project", "read-only-human", noDecision.actorId]) {
+    const result = await send(leader, create(recipient));
+    assert.ok("code" in result && result.code === "INVALID_DECIDER", JSON.stringify(result));
+  }
+  assert.equal((await send(noDecision, create(other.actorId))).status, "applied");
+  const brief = { question: "Proceed?", facts: ["Ready for review"] };
+  assert.equal((await send(noDecision, { type: "decision.request.brief.set", requestId, expectedVersion: 1, readerBrief: brief })).status, "applied");
+  const answer = { type: "decision.request.answer", requestId, expectedVersion: 2, answer: "yes", reason: "reviewed" };
+  await assert.rejects(send(noDecision, answer), { code: "FORBIDDEN" });
+  await assert.rejects(send({ ...noDecision, actorId: other.actorId }, answer), { code: "FORBIDDEN" });
+  const withdraw = { type: "decision.request.withdraw", requestId, expectedVersion: 2, reason: "resolved" };
+  assert.equal((await send(noDecision, withdraw)).status, "applied");
+  const another = randomUUID();
+  assert.equal((await send(noDecision, { ...create(user.actorId), requestId: another })).status, "applied");
+  assert.equal((await send(leader, { ...withdraw, requestId: another, expectedVersion: 1 })).status, "applied");
+  await assert.rejects(send(noDecision, { type: "task.close", taskId: randomUUID(), expectedVersion: 1, deliveryId: randomUUID(),
+    acceptanceResult: "met", acceptanceEvidence: "used", reason: "done" }), { code: "FORBIDDEN" });
+  await assert.rejects(send(noDecision, { type: "stage.accept", stageId: randomUUID(), expectedVersion: 1, reason: "done" }), { code: "FORBIDDEN" });
 });

@@ -1,4 +1,4 @@
-import type { AppliedResult, Principal } from "@evoloop/contracts";
+import { hasDecisionAuthority, type AppliedResult, type Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { DecisionReaderBrief, DecisionRequestCommand } from "@evoloop/contracts/decision-requests";
 
@@ -8,11 +8,8 @@ function validateReaderBrief(brief: DecisionReaderBrief): void {
     throw new DomainError("INVALID_COMMAND", "Reader brief text must not contain internal references");
 }
 
-/**
- * 待我决定 requests. Create and withdraw need review (the Leader, a reviewer); only the identity a request names answers it, and
- * only while it is open at the version the answerer saw.
- */
-export async function applyDecisionRequest(tx: Transaction, principal: Principal, command: DecisionRequestCommand, now: string):
+export async function applyDecisionRequest(tx: Transaction, principal: Principal, command: DecisionRequestCommand, now: string,
+  recipients: readonly Principal[]):
   Promise<{ result: AppliedResult; effects: Array<{ kind: string; entityId: string; version: number }> }> {
   const store = tx.decisionRequests ?? (() => { throw new DomainError("CAPABILITY_UNAVAILABLE", "Decision request storage is unavailable"); })();
   const ok = (id: string, version: number) => ({ result: { status: "applied" as const, operationId: command.operationId, entityId: id, version },
@@ -20,6 +17,8 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
   if (command.type === "decision.request.create") {
     if (command.taskId && !await tx.getTask(command.taskId)) throw new DomainError("NOT_FOUND", "Task was not found");
     if (command.requestedFrom === principal.actorId) throw new DomainError("DECISION_SELF", "A request is for someone else to decide");
+    if (!recipients.some(actor => actor.actorId === command.requestedFrom && hasDecisionAuthority(actor, command.projectId, "task")))
+      throw new DomainError("INVALID_DECIDER", "The recipient must be registered in this project and able to answer Task decisions");
     if (command.readerBrief) validateReaderBrief(command.readerBrief);
     await store.insertDecisionRequest({ projectId: command.projectId, id: command.requestId, requestedBy: principal.actorId, requestedFrom: command.requestedFrom,
       taskId: command.taskId ?? null, subject: command.subject, question: command.question, options: command.options, readerBrief: command.readerBrief ?? null, state: "open", answer: null, answerReason: null,
@@ -37,13 +36,13 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
       version: request.version + 1, updatedAt: now }, request.version);
     return ok(request.id, request.version + 1);
   }
+  if (principal.actorId !== request.requestedBy && !hasDecisionAuthority(principal, command.projectId, "task"))
+    throw new DomainError("NOT_THE_ASKER", "Only the requester or a Task decision authority can edit or withdraw this request");
   if (command.type === "decision.request.brief.set") {
-    if (principal.actorId !== request.requestedBy) throw new DomainError("NOT_THE_ASKER", "Only who asked can write the reader brief");
     validateReaderBrief(command.readerBrief);
     await store.setDecisionReaderBrief(request.id, command.readerBrief, request.version, now);
     return ok(request.id, request.version + 1);
   }
-  if (principal.actorId !== request.requestedBy) throw new DomainError("NOT_THE_ASKER", "Only who asked can withdraw the request");
   await store.updateDecisionRequest({ ...request, state: "withdrawn", withdrawnReason: command.reason, version: request.version + 1, updatedAt: now }, request.version);
   return ok(request.id, request.version + 1);
 }

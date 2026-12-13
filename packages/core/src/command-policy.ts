@@ -89,10 +89,10 @@ export const commandPermissionPolicy = {
   "discussion.action.decide": task(true),
   "discussion.action.execute": task(true),
 
-  "decision.request.create": task(true),
-  "decision.request.brief.set": task(true),
+  "decision.request.create": task(),
+  "decision.request.brief.set": task(),
   "decision.request.answer": task(true),
-  "decision.request.withdraw": task(true),
+  "decision.request.withdraw": task(),
   // 群名册: connecting a group to an assistant, changing who owns it or taking it over is a decision; the health snapshot comes from the
   // identity the group names as its reporter (checked in core/message-groups), which needs only task permission.
   "message.group.register": management(true),
