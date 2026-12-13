@@ -348,9 +348,9 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
     const stop = () => { cancelled = true; cancelAnimationFrame(handle); };
     const restore = () => {
       if (cancelled) return;
-      // A shorter page can clamp a restore to its end. Retry as content arrives, but never
-      // pull a newly revealed link (keyboard focus or scrollIntoView) back out of view.
-      if (restoredY !== undefined && window.scrollY < restoredY - 2 &&
+      // The task detail may reveal an opinion link while loading. Leave that link in view.
+      // Other pages can shift upward during loading and still need the saved position.
+      if (route.section === "task" && restoredY !== undefined && window.scrollY < restoredY - 2 &&
         window.scrollY + window.innerHeight < document.documentElement.scrollHeight - 2) return;
       window.scrollTo(0, position);
       restoredY = window.scrollY;
@@ -370,7 +370,7 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
     window.addEventListener("wheel", stop, { once: true });
     window.addEventListener("touchstart", stop, { once: true });
     return () => { stop(); window.removeEventListener("wheel", stop); window.removeEventListener("touchstart", stop); };
-  }, [key, positionKey]);
+  }, [key, positionKey, route.section]);
   useEffect(() => {
     const remember = () => {
       positions.current.set(key, window.scrollY);
