@@ -92,11 +92,12 @@ export function ownerOptions(owner: string, read: { data?: RoleRecord[] | undefi
   return roles.some(role => role.value === owner) ? roles : [{ value: owner, label: "当前负责者（未核为使用中的职责）" }, ...roles];
 }
 
-export function TaskActionsTab({ context, detail, leader, leaderState, documents, documentsPending, documentsFailed = false, onRereadDocuments, onRereadLeader, missingOpinionQuestion = false, handledByFollowUp = false, open }: {
+export function TaskActionsTab({ context, detail, leader, leaderState, documents, documentsPending, documentsFailed = false, onRereadDocuments, onRereadLeader, missingOpinionQuestion = false, handledByFollowUp = false, humanReviewBlock, open }: {
   context: MutationContext; detail: TaskDetail; leader: LeaderWorkTask | null; leaderState: ReadState;
   documents: Record<string, DocumentDetail | undefined>; documentsPending: boolean; documentsFailed?: boolean; onRereadDocuments?(): void; onRereadLeader(): void;
   missingOpinionQuestion?: boolean;
   handledByFollowUp?: boolean;
+  humanReviewBlock?: string;
   /** The action opened when the tab first shows (its key). */
   open?: string | undefined;
 }) {
@@ -192,7 +193,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
         description: "记录实际使用经过和结果。",
         element: humanRequired
           ? <CommandForm context={context} submitLabel="记录使用观察" permission="task"
-            paused={leaderState !== "ready" ? "读回当前交付与责任后才能登记。" : undefined}
+            paused={humanReviewBlock || (leaderState !== "ready" ? "读回当前交付与责任后才能登记。" : undefined)}
             options={{ onStale: onRereadLeader, draft: { store: commandDrafts, key: draftKeyFor(context, task.id, "task-acceptance") } }}
             baseline={{ taskVersion: task.version, revisionId: detail.revision.id, deliveryId: latest.id }}
             fields={[{ name: "result", label: "使用结果", kind: "select", options: results },

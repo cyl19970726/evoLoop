@@ -157,6 +157,25 @@ test("the task header offers its fixed question before opening the form for the 
     assert.equal(await now.getByText(/使用者已在需求对话同意/).count(), 0);
     await page.unroute("**/api/projects/" + projectId + "/tasks/" + opinionTask.id + "/attention");
 
+    // If the work projection omits reader, a denied follow-up cannot prove the named human is next.
+    const denied = page.locator("[data-task-follow-up-error]").getByText(/无权/);
+    const attentionRoute = base + "/tasks/" + opinionTask.id + "/attention";
+    await page.route(attentionRoute, route => route.fulfill({ status: 403, json: { message: "不可读取" } }));
+    await open(path);
+    await denied.waitFor();
+    assert.equal(await openOpinion.isDisabled(), true);
+    await openOpinion.press("Enter");
+    assert.equal(await field.count(), 0);
+    const incomplete = base + "/tasks/" + opinionTask.id;
+    await page.route(incomplete, route => route.fulfill({ json: {
+      ...answer, task: { ...answer.task, content: "尚无问题" }, revision: { ...answer.revision, content: "尚无问题" },
+    } }));
+    await open(path);
+    await denied.waitFor();
+    assert.equal(await section.count(), 0, "no unsupported request to supply a missing question");
+    await page.unroute(incomplete);
+    await page.unroute(attentionRoute);
+
     for (const content of [
       "## 请你给意见\n\n决定：暂时沿用目前安排。\n\n## 技术检查\n\n证据里的问句不能成任务问题？",
       "## 请你给意见\n\n## 材料\n\n证据里的问句不能成任务问题？",
@@ -195,6 +214,20 @@ test("the task header offers its fixed question before opening the form for the 
     if (width === 1440) await page.locator('[data-task-diagnostics] [aria-label="状态与下一步"]').filter({ hasText: "回看取消，负责方待跟进" }).waitFor();
     await page.unroute(terminal);
 
+    const acceptanceRoute = base + "/tasks/" + formalAcceptanceTask.id + "/attention";
+    const acceptanceLeader = base + "/work-management/tasks/" + formalAcceptanceTask.id;
+    await page.route(acceptanceRoute, route => route.fulfill({ status: 403, json: { message: "不可读取" } }));
+    await page.route(acceptanceLeader, route => route.fulfill({ json: { ...projection(formalAcceptanceTask), reader: undefined } }));
+    await open(fixture.base + "/p/" + projectId + "/tasks/" + formalAcceptanceTask.id);
+    await denied.waitFor();
+    await page.locator("[data-task-more] > summary").click();
+    await page.getByRole("tab", { name: "任务操作" }).click();
+    await page.getByText("记录本次交付的使用观察", { exact: true }).click();
+    const recordUse = page.getByRole("button", { name: "记录使用观察", exact: true });
+    assert.equal(await recordUse.isDisabled(), true);
+    await page.unroute(acceptanceLeader);
+
+    // The current projection explicitly names this reader. It does not depend on the legacy fallback.
     await open(fixture.base + "/p/" + projectId + "/tasks/" + formalAcceptanceTask.id);
     await page.getByRole("heading", { name: "轮到你验收" }).waitFor();
     assert.equal(await section.count(), 0);
@@ -203,6 +236,9 @@ test("the task header offers its fixed question before opening the form for the 
     await page.getByRole("link", { name: "登记交付或使用观察" }).click();
     await page.getByText("记录本次交付的使用观察", { exact: true }).click();
     await page.getByRole("textbox", { name: "核对经过与结果", exact: true }).waitFor();
+    await denied.waitFor();
+    assert.equal(await recordUse.isEnabled(), true);
+    await page.unroute(acceptanceRoute);
 
     await open(path + "?revision=" + answer.revision.id);
     await section.getByText("这里是当前任务的问题。要给意见，请先返回当前任务。").waitFor();

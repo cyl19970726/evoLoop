@@ -1,8 +1,27 @@
 // The things a Task needs someone to follow up on (the service's task attention items: a stage overdue, activity without progress, a delivery
 // nobody has used yet), read for the whole project so the task list can say on each row how many are open. The task page reads its own
 // (TaskArrangement's useTaskAttention) and holds the forms that follow them up.
-import type { TaskAttentionItem } from "@evoloop/contracts";
-import { request } from "../../shared/api";
+import type { TaskAttentionFollowUp, TaskAttentionItem } from "@evoloop/contracts";
+import { ApiError, request } from "../../shared/api";
+
+export const taskAttentionKey = (taskId: string, revisionId: string) => ["task", taskId, "attention", revisionId] as const;
+
+/** Cache an explicit denial in place of the old answer. A later failed read keeps that denial, never the old data. */
+export async function attentionAccess<T>(response: Promise<T>): Promise<T | null> {
+  try { return await response; }
+  catch (error) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return null;
+    throw error;
+  }
+}
+
+/** Independent reads can straddle a follow-up change. History, when present, starts at the head and is capped. */
+export function followUpHeadMatches(current: TaskAttentionFollowUp | null, history: readonly TaskAttentionFollowUp[]): boolean {
+  if (!history.length) return true;
+  const head = history[0];
+  return !!current && !!head && history.every(row => row?.taskId === current.taskId) && current.taskRevisionId === head.taskRevisionId &&
+    current.version === head.version && current.updatedAt === head.updatedAt;
+}
 
 /** How many pages of 100 the list reads at most; past that it says the marks are incomplete rather than treating the rest as "nothing". */
 export const attentionPageLimit = 5;

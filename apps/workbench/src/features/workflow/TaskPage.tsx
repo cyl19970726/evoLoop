@@ -46,7 +46,8 @@ import { TaskNowLine, TaskRelationBar } from "./TaskNow";
 import { TaskFactChips, TaskHandoff, TaskStepCard, TaskTrail } from "./TaskHead";
 import { CentreSection, TaskAfterClose, TaskProgressTimeline } from "./TaskProgressParts";
 import { signalLabel, TaskArrangementFacts, TaskAttentionSection, useTaskAttention } from "./TaskArrangement";
-import { attentionHref } from "./taskAttentionRead";
+import { TaskFollowUpSummary } from "./TaskFollowUpSummary";
+import { attentionHref, taskAttentionKey } from "./taskAttentionRead";
 import { pageLink, pageMuted } from "../../shared/ui/pageBlocks";
 import { timingSummary, useTaskTiming } from "./TaskScheduleSection";
 import { readerNextText } from "../../shared/workPresentation";
@@ -149,15 +150,22 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   }, [projectId, id, selectedRevision, openAssignmentRecord]);
   const [error, setError] = useState("");
   const [readVersion, setReadVersion] = useState(0);
-  // A click on “N 项要跟进” under the amber block: open both folds around 当前关注 and bring it into view (as a `section=attention` link does).
-  const [attentionJump, setAttentionJump] = useState(0);
+  // Cached Task pages share the same section names. Only expand the folds in this page.
+  const page = useRef<HTMLDivElement>(null);
+  const [attentionJump, setAttentionJump] = useState<{ target: "task-attention" | "task-follow-up" } | null>(null);
+  function openAttention(target: "task-attention" | "task-follow-up") {
+    setMore(true);
+    setAttentionJump({ target });
+  }
   useEffect(() => {
     if (!attentionJump) return;
     const frame = window.requestAnimationFrame(() => {
-      const section = document.getElementById("task-attention");
-      const diagnostics = section?.closest<HTMLDetailsElement>("details[data-task-diagnostics]");
+      const section = page.current?.querySelector<HTMLElement>("#" + attentionJump.target);
+      if (!section || section.closest("[hidden]")) return;
+      const diagnostics = section.closest<HTMLDetailsElement>("details[data-task-diagnostics]");
       if (diagnostics) diagnostics.open = true;
-      section?.scrollIntoView({ block: "start" });
+      section.scrollIntoView({ block: "start" });
+      if (attentionJump.target === "task-follow-up") section.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [attentionJump]);
@@ -169,7 +177,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   useEffect(() => {
     setTab(selectedRevision ? "history" : taskSectionFromHash(currentPath(), projectId, id) ?? "overview");
     setMore(!!selectedRevision || moreRequested(currentPath(), projectId, id));
-    setAttentionJump(0);
+    setAttentionJump(null);
     setAssignmentOpen(assignmentRecordRequested(currentPath(), projectId, id));
     setDetail(null); setLeaderTask(null); setLeaderTaskError(""); setLeaderState("loading"); setResponsibleName(null);
   }, [id, projectId]);
@@ -211,7 +219,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     setMore(true);
     if (section === "task-schedule") setTab("actions");
     const frame = window.requestAnimationFrame(() => {
-      const target = document.getElementById(section === "attention" ? "task-attention" : "task-schedule");
+      const target = page.current?.querySelector<HTMLElement>(section === "attention" ? "#task-attention" : "#task-schedule");
       // 当前关注 sits in 排查信息, a second fold inside the first: both open for the link.
       const diagnostics = section === "attention" ? target?.closest<HTMLDetailsElement>("details[data-task-diagnostics]") : null;
       if (diagnostics) diagnostics.open = true;
@@ -265,18 +273,35 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     });
     return () => { active = false; };
   }, [token, projectId, id, refresh, readVersion, detail?.task.version, detail?.task.currentRevisionId, detail?.personalHandoff?.version]);
+  const queryClient = useQueryClient();
+  const revisionId = detail?.task.currentRevisionId;
   useEffect(() => {
-    const reread = () => { if (document.visibilityState === "visible") setReadVersion(value => value + 1); };
+    if (!active) return;
+    // Follow-ups can advance without a Task revision. Stop even an unfinished first read before refreshing.
+    // Mark the exact key stale on departure so re-enabling its observer rereads once, even inside staleTime.
+    const refreshAttention = (refetchType: "active" | "none") => {
+      if (!revisionId) return;
+      const match = { queryKey: queryKeys.project(projectId, ...taskAttentionKey(id, revisionId)), exact: true };
+      void queryClient.cancelQueries(match);
+      void queryClient.invalidateQueries({ ...match, refetchType });
+    };
+    const reread = () => {
+      if (document.visibilityState !== "visible") return;
+      setReadVersion(value => value + 1);
+      refreshAttention("active");
+    };
     window.addEventListener("focus", reread);
-    return () => window.removeEventListener("focus", reread);
-  }, [id, projectId]);
+    return () => {
+      window.removeEventListener("focus", reread);
+      refreshAttention("none");
+    };
+  }, [active, id, projectId, queryClient, revisionId]);
   useEffect(() => {
     if (active && !wasActive.current) setReadVersion(value => value + 1);
     wasActive.current = active;
   }, [active]);
   // “重新读取当前任务” reads the task again and everything the tabs read about it (assignment, revisions, timing,
   // attention, runs, queues); each read keeps its last answer marked until the new one arrives.
-  const queryClient = useQueryClient();
   const rereadTask = () => {
     setReadVersion(value => value + 1);
     for (const key of [["task", id], ["tasks", "timing", id], ["runtime"], ["resident-queues"], ["document-detail"]])
@@ -284,12 +309,10 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   };
   // A fixed historical revision always opens 历史, where it is read (TaskHistoryTab).
   useEffect(() => { if (selectedRevision) { setTab("history"); setMore(true); } }, [selectedRevision, projectId, id]);
+  // One subscription serves the header, human review and the original follow-up forms, even when no item was flagged.
   const attention = useTaskAttention(projectId, id, detail?.task.currentRevisionId ?? "",
-    active && !selectedRevision && detail?.task.id === id && detail.task.state === "in_progress" &&
-    detail.proposal?.acceptanceMode === "human_required");
-  // The open things to follow up on this revision, for the line under the amber block (the same read 当前关注 makes, so one request serves both).
-  const toFollowRead = useTaskAttention(projectId, id, detail?.task.currentRevisionId ?? "", active && !selectedRevision && detail?.task.id === id && !!leaderTask);
-  const toFollow = (toFollowRead.data?.items ?? []).filter(item => item.state === "open" && item.taskId === id && item.taskRevisionId === detail?.task.currentRevisionId);
+    active && detail?.task.id === id && (!!leaderTask || !selectedRevision && detail.task.state === "in_progress" &&
+      detail.proposal?.acceptanceMode === "human_required"));
   const documents = useTaskDocuments(projectId, detail && detail.task.id === id ? detail : { task: { contentDocumentId: "" }, basis: null, links: [], impacts: [] });
   if (error && !detail) return <div data-ui="" className="mx-auto w-full max-w-[880px] px-6 pt-6"><ErrorState title="任务读取失败" happened={error} next="可以重新读取；读取失败不代表任务不存在。"
     action={<Button size="compact" onClick={() => setReadVersion(value => value + 1)}>重新读取</Button>} /></div>;
@@ -297,8 +320,16 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const taskContext = { ...context, blocked: context.blocked || reading || !!error || !!selectedRevision,
     draftScope: `task:${id}`, draftBaseline: detail.revision.id };
   const reader = leaderTask?.reader;
+  const currentAttention = !selectedRevision && !error && leaderState === "ready" && leaderTask &&
+    leaderProjectionMatchesTask(leaderTask, detail.task) && detail.revision.id === detail.task.currentRevisionId;
+  // A denied follow-up is not an empty one. Only an explicit reader can settle responsibility without it.
+  const attentionUnavailable = attention.isError || attention.data === null;
+  const attentionData = currentAttention && !attentionUnavailable ? attention.data : undefined;
+  const toFollow = (attentionData?.items ?? []).filter(item => item.state === "open" && item.taskId === id && item.taskRevisionId === detail.task.currentRevisionId);
+  const openTask = detail.task.state === "todo" || detail.task.state === "in_progress";
+  const arrangement = openTask && attentionData?.followUp?.taskRevisionId === detail.task.currentRevisionId ? attentionData.followUp : null;
   const followUp = !selectedRevision && leaderState !== "failed"
-    ? currentFollowUpTask(detail, reader, attention.isError ? null : attention.data?.followUp) : null;
+    ? currentFollowUpTask(detail, reader, attentionUnavailable ? null : attention.data?.followUp) : null;
   const opinionRequested = detail.proposal?.acceptancePurpose === "opinion";
   const opinion = !followUp && opinionRequested ? taskOpinionPrompt(detail.task.content) : null;
   const currentDelivery = detail.deliveries?.at(-1);
@@ -306,11 +337,11 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     ? detail.proposal.consumer : null;
   const missingQuestion = !followUp && !opinion && !selectedRevision && leaderState === "ready" &&
     (reader?.kind === "missing-question" || (reader === undefined && !!namedHuman && opinionRequested && detail.task.state === "in_progress" &&
-      !attention.isPending && !attention.isError && currentDelivery?.taskRevisionId === detail.revision.id &&
+      !attention.isPending && !attentionUnavailable && currentDelivery?.taskRevisionId === detail.revision.id &&
       !detail.observations?.some(item => item.deliveryId === currentDelivery.id && item.result === "used" &&
         item.observerKind === "human" && item.actorId === namedHuman && item.observer === namedHuman)));
   const opinionStatus = !selectedRevision && detail.task.state === "in_progress" && detail.proposal?.acceptanceMode === "human_required"
-    ? leaderState === "failed" || !leaderTask && leaderState === "ready" || reader === undefined && attention.isError
+    ? leaderState === "failed" || !leaderTask && leaderState === "ready" || reader === undefined && attentionUnavailable
       ? "当前责任暂无法确认，请重新读取任务。"
       : leaderState !== "ready" || reader === undefined && attention.isPending ? "正在核对谁负责下一步…" : ""
     : "";
@@ -323,7 +354,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   // Why the page may not write now; an unconfirmed operation is reported by the form itself.
   const writeBlock = selectedRevision ? "正在查看历史修订；回到当前任务后再提交。" : error ? "当前任务回读失败，不能按旧版本提交；请先重新读取。"
     : reading ? "正在核对当前任务，读回后再提交。" : "";
-  const openSchedule = () => { selectTab("actions"); window.requestAnimationFrame(() => document.getElementById("task-schedule")?.scrollIntoView({ block: "start" })); };
+  const openSchedule = () => { selectTab("actions"); window.requestAnimationFrame(() => page.current?.querySelector("#task-schedule")?.scrollIntoView({ block: "start" })); };
   const instanceId = selectedRevision ?? "current";
   const tabId = (value: TaskTab) => `task-tab-${projectId}-${id}-${instanceId}-${value}`;
   const tabsId = `task-tabs-${projectId}-${id}-${instanceId}`;
@@ -354,7 +385,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       actorId={context.principal.actorId} linkForTab={linkForTab} openTab={selectTab} />
     <TaskStepCard projectId={projectId} detail={detail} leader={leaderTask} leaderState={leaderState} />
   </>;
-  const sectionOpen = new URLSearchParams(currentPath().split("?")[1] ?? "").get("section");
+  const sectionOpen = active ? new URLSearchParams(currentPath().split("?")[1] ?? "").get("section") : null;
   const openContent = () => panel?.openInPanel({
     id: `document:${detail.task.contentDocumentId}@${detail.task.contentRevisionId}`, title: "主正文",
     ownerTaskId: id,
@@ -364,12 +395,15 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const body = <CentreSection id={`${panelId("overview")}-body`} icon="document" title="正文" data-task-body=""
           meta={panel ? <Button variant="link" className="text-label" onClick={openContent}>在右栏核对固定原件</Button>
             : <a className="text-label text-primary hover:underline" href={href(projectId, "document", detail.task.contentDocumentId, detail.task.contentRevisionId)}>阅读固定原件</a>}>
+          {arrangement && Number.isFinite(Date.parse(detail.revision.createdAt)) && <p className={pageMuted} data-task-body-revision="">
+            本版任务修订于 <time dateTime={detail.revision.createdAt}>{date(detail.revision.createdAt)}</time>。跟进记录单独更新。
+          </p>}
           <MarkdownBody source={detail.task.content} identity={`task-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks />
           <p className="text-caption text-muted-foreground">正文来自任务固定的主文档修订；修改走“任务操作”里的“更新任务内容”，不从文档页绕过任务。</p>
         </CentreSection>;
   const stopCondition = detail.proposal?.stopCondition?.trim();
   const hasConditionReview = !!latestTaskReview(detail.observations ?? [])?.conditionReview;
-  return <TaskWriteBlock.Provider value={writeBlock}><div data-ui="" className={cn(
+  return <TaskWriteBlock.Provider value={writeBlock}><div ref={page} data-ui="" className={cn(
     "flex w-full max-w-[880px] flex-col gap-6 px-10 pb-10 pt-[26px] max-compact:px-4",
     // Let the visible opinion anchor scrolling, not the trail and responsibility text that can wrap above it.
     opinion && "[&>:has(~_[data-task-opinion])]:[overflow-anchor:none]",
@@ -394,8 +428,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       <a className={pageLink} href={attentionHref(href(projectId, "task", id))} onClick={event => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        setMore(true);
-        setAttentionJump(value => value + 1);
+        openAttention("task-attention");
       }}>{toFollow.length} 项要跟进</a>
       <span>{[...new Set(toFollow.map(item => signalLabel[item.signal] ?? "其他"))].join("、")}</span>
     </p>}
@@ -422,6 +455,12 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     </section>}
     {(opinion || missingQuestion) && <TaskOpinion key={id + ":" + taskContext.principal.actorId} context={taskContext} detail={detail} prompt={opinion} leader={leaderTask}
       historical={!!selectedRevision} readBlock={writeBlock || opinionStatus} onReread={rereadTask} />}
+    {arrangement && <TaskFollowUpSummary followUp={arrangement} href={attentionHref(href(projectId, "task", id))}
+      checking={reading || attention.checking} onOpen={() => openAttention("task-follow-up")} />}
+    {currentAttention && openTask && attentionUnavailable && <p className={cn(pageMuted, "-mt-3")} role="status" data-task-follow-up-error="">
+      {!attention.isError && attention.data === null
+        ? "当前身份无权查看跟进安排。" : "跟进安排暂时读不到，请重新读取当前任务。"}
+    </p>}
     {leaderTaskError && <Notice tone="error">{leaderTaskError}</Notice>}
     {detail.task.legacyDecision && <Notice tone="waiting" title={legacyDecisionLabel(detail.task.legacyDecision)}
       action={<Button size="compact" onClick={() => selectTab("history")}>查看历史</Button>}>当前状态为“{taskStateLabel[detail.task.state]}”，请先核对旧判断与理由，再决定是否推进。旧判断理由：{detail.task.legacyDecision.reason}</Notice>}
@@ -471,11 +510,11 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       </TabsContent>
       <TabsContent value="delivery" forceMount hidden={tab !== "delivery"} id={panelId("delivery")} aria-labelledby={tabId("delivery")} className="pt-5 outline-none">
         <SectionBoundary label="交付与使用"><TaskDeliveryTab projectId={projectId} actorId={context.principal.actorId} detail={detail} active={active && tab === "delivery"} actionsHref={linkForTab("actions")} convention={leaderTask?.acceptanceConvention ?? null}
-          context={taskContext} allowHumanRelay={leaderState === "ready" && !selectedRevision && !followUp && !opinionRequested
+          context={taskContext} allowHumanRelay={leaderState === "ready" && !selectedRevision && !opinionStatus && !followUp && !opinionRequested
             && detail.task.state === "in_progress" && currentDelivery?.taskRevisionId === detail.revision.id && currentDelivery.technicalResult === "passed"} /></SectionBoundary>
       </TabsContent>
       <TabsContent value="actions" forceMount hidden={tab !== "actions"} id={panelId("actions")} aria-labelledby={tabId("actions")} className="pt-5 outline-none">
-        <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState} missingOpinionQuestion={missingQuestion} handledByFollowUp={!!followUp}
+        <SectionBoundary label="任务操作"><TaskActionsTab context={taskContext} detail={detail} leader={leaderTask} leaderState={leaderState} missingOpinionQuestion={missingQuestion} handledByFollowUp={!!followUp} humanReviewBlock={opinionStatus}
           documents={documents.documents} documentsPending={documents.pending} documentsFailed={documents.failed} onRereadDocuments={rereadTask}
           onRereadLeader={() => setReadVersion(value => value + 1)} /></SectionBoundary>
       </TabsContent>
@@ -493,7 +532,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
           <p className="text-label text-text-secondary" data-task-responsible={readerView ? undefined : ""}>下一责任：{responsibilityLabel}</p>
           {!personal && <TaskNowLine detail={detail} leader={leaderTask} leaderState={leaderState} linkForTab={linkForTab} openTab={selectTab} />}
           {!personal && linksAndSteps}
-          {leaderTask && <TaskAttentionSection key={`${projectId}:${id}:${detail.task.currentRevisionId}`} context={taskContext} detail={detail} leader={leaderTask} />}
+          {leaderTask && <TaskAttentionSection key={`${projectId}:${id}:${detail.task.currentRevisionId}`} context={taskContext} detail={detail} leader={leaderTask} read={attention} />}
           {leaderTask && <details id="task-timing" className="group border-t border-border pt-3" {...(sectionOpen === "timing" ? { open: true } : {})}>
             <summary className="w-fit cursor-pointer text-label font-medium text-primary hover:underline">阶段区间、计划与来源</summary>
             <div className="mt-3"><TaskArrangementFacts projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} responsibleName={responsibleName} /></div>
