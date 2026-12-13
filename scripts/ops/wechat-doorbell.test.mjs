@@ -15,6 +15,7 @@ function fixture(t, mode = 'live', binding) {
   const c = configFrom({ projectId, sessionId, cliPath: '/fake/cli', wechatPath: '/fake/wechat.py', owner: 'group-owner',
     conversationId: 'test-conversation', groupKey: 'jun', stateDir, mode, unansweredSeconds: 10 });
   const f = { c, calls: [], wakes: [], decisions: [], logs: [], events: [], time: 1000, control: 'active', binding, state: 'queued', errors: [] };
+  const conversation = { conversation_id: c.conversationId, talker: 'example-chat', name: 'Example group', kind: 'group' };
   const value = (args, key) => args[args.indexOf(key) + 1];
   const run = (file, args) => {
     f.calls.push([file, ...args]);
@@ -23,10 +24,10 @@ function fixture(t, mode = 'live', binding) {
       assert.equal(args[0], c.wechatPath);
       assert.equal(value(args, '--id'), c.conversationId);
       if (verb === 'status') return {
-        conversation: { id: c.conversationId },
+        conversation,
         binding: f.binding === undefined ? { control: f.control } : f.binding,
         latest_cursor: f.events.length,
-        history_complete: true,
+        history_complete: false,
         imported_controller: null,
       };
       assert.equal(verb, 'read');
@@ -35,7 +36,8 @@ function fixture(t, mode = 'live', binding) {
       if (f.readFailure === after) throw new Error('wx unavailable');
       const events = f.events.slice(after, after + 50);
       const next = after + events.length;
-      return { events, next_cursor: next, has_more: next < f.events.length, latest_cursor: f.events.length };
+      return { conversation, after, events, next_cursor: next, has_more: next < f.events.length,
+        latest_cursor: f.events.length, history_complete: false };
     }
     assert.equal(file, c.cliPath);
     if (args[0] === 'command') {
@@ -70,7 +72,13 @@ function fixture(t, mode = 'live', binding) {
   f.add = (...events) => {
     for (const event of events) {
       const metadata = typeof event === 'string' ? { direction: event } : event;
-      f.events.push({ cursor: f.events.length + 1, text: 'PRIVATE-BODY', timestamp: 0, ...metadata });
+      const cursor = f.events.length + 1;
+      const sender = { incoming: 'PRIVATE-SENDER', outgoing: 'example-self', unknown: '' }[metadata.direction];
+      f.events.push({
+        cursor, channel_id: 'example-channel', session_id: 'example-session', account: 'example-account',
+        talker: conversation.talker, server_id: cursor, coverage: 'bounded_local_database',
+        history_complete: false, message: { sender, content: { Text: 'PRIVATE-BODY' } }, ...metadata,
+      });
     }
   };
   f.tick();
@@ -172,9 +180,10 @@ test('M1 status without control establishes a baseline and wakes on a later inco
 
 test('mixed read pages log all wake-worthy events and coalesce live wakes until the last wake completes', t => {
   const f = fixture(t);
-  f.add({ direction: 'incoming', kind: 'message_created' }, ...Array(48).fill('outgoing'),
-    { direction: 'unknown', kind: 'message_updated', sender: null },
-    'outgoing', 'incoming');
+  f.add({ direction: 'incoming', kind: 'message_observed' },
+    ...Array(48).fill({ direction: 'outgoing', kind: 'message_observed' }),
+    { direction: 'unknown', kind: 'message_updated' },
+    { direction: 'outgoing', kind: 'message_observed' }, { direction: 'incoming', kind: 'message_observed' });
   f.tick();
   const readCursors = () => f.calls.filter(a => a[2] === 'read').map(a => a[a.indexOf('--after') + 1]);
   assert.deepEqual(readCursors(), ['0', '50']);
@@ -197,7 +206,7 @@ test('mixed read pages log all wake-worthy events and coalesce live wakes until 
   f.tick();
   assert.deepEqual(readCursors(), ['0', '50', '52', '53', '54']);
   assert.deepEqual(f.wakes.map(w => w.id), [52, 54, 55].map(cursor => stableId('doorbell-jun-' + cursor)));
-  assert.doesNotMatch(JSON.stringify([f.logs, f.wakes]), /PRIVATE-BODY|sender/);
+  assert.doesNotMatch(JSON.stringify([f.logs, f.wakes]), /PRIVATE-BODY|PRIVATE-SENDER|sender/);
 });
 
 test('unknown and edited events preserve unanswered state and a regular outgoing reply clears it', t => {
@@ -214,7 +223,7 @@ test('unknown and edited events preserve unanswered state and a regular outgoing
   assert.deepEqual(first, { cursor: 2, seenAt: 1000, retriedAt: null });
 
   f.time += 4000;
-  f.add({ direction: 'unknown', kind: 'message_updated', sender: null });
+  f.add({ direction: 'unknown', kind: 'message_updated' });
   f.tick();
   assert.equal(f.wakes.at(-1).id, stableId('doorbell-jun-3'));
   assert.deepEqual(storage(f.c).state.unanswered, first);
@@ -276,7 +285,7 @@ test('last incoming starts a local timer, then one retry, one unanswered record 
 
 test('dry-run prints each incoming with local time and never calls evoLoop, even across deadlines', t => {
   const f = fixture(t, 'dry-run');
-  f.add('incoming', 'outgoing', 'incoming', { direction: 'unknown', kind: 'message_updated', sender: null });
+  f.add('incoming', 'outgoing', 'incoming', { direction: 'unknown', kind: 'message_updated' });
   f.tick(); f.time += 90000; f.tick(); f.restart(); f.tick();
   assert.deepEqual(f.logs.filter(a => a.event === '会叫醒'), [1, 3].map(cursor => ({ event: '会叫醒', cursor, at: 1000 })));
   assert.deepEqual(f.logs.filter(a => a.event === 'unknown'), [{ event: 'unknown', cursor: 4, kind: 'message_updated', at: 1000 }]);
