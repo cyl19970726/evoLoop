@@ -369,7 +369,11 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         </CentreSection>;
   const stopCondition = detail.proposal?.stopCondition?.trim();
   const hasConditionReview = !!latestTaskReview(detail.observations ?? [])?.conditionReview;
-  return <TaskWriteBlock.Provider value={writeBlock}><div data-ui="" className="flex w-full max-w-[880px] flex-col gap-6 px-10 pb-10 pt-[26px] max-compact:px-4" data-task-page={id}>
+  return <TaskWriteBlock.Provider value={writeBlock}><div data-ui="" className={cn(
+    "flex w-full max-w-[880px] flex-col gap-6 px-10 pb-10 pt-[26px] max-compact:px-4",
+    // Let the visible opinion anchor scrolling, not the trail and responsibility text that can wrap above it.
+    opinion && "[&>:has(~_[data-task-opinion])]:[overflow-anchor:none]",
+  )} data-task-page={id}>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       {sessionReturn && <ReturnLink projectId={projectId} href={sessionReturn.href} place={sessionReturn.place} label={sessionReturn.label} />}
       {viewSwitch}
@@ -418,7 +422,6 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     </section>}
     {(opinion || missingQuestion) && <TaskOpinion key={id + ":" + taskContext.principal.actorId} context={taskContext} detail={detail} prompt={opinion} leader={leaderTask}
       historical={!!selectedRevision} readBlock={writeBlock || opinionStatus} onReread={rereadTask} />}
-    {(leaderState === "loading" || leaderState === "checking") && <p className="m-0 text-caption text-muted-foreground" role="status">{leaderState === "checking" ? "任务或工作安排已在读取期间变化，正在重新核对…" : "正在核对本任务当前的进展与具体责任…"}</p>}
     {leaderTaskError && <Notice tone="error">{leaderTaskError}</Notice>}
     {detail.task.legacyDecision && <Notice tone="waiting" title={legacyDecisionLabel(detail.task.legacyDecision)}
       action={<Button size="compact" onClick={() => selectTab("history")}>查看历史</Button>}>当前状态为“{taskStateLabel[detail.task.state]}”，请先核对旧判断与理由，再决定是否推进。旧判断理由：{detail.task.legacyDecision.reason}</Notice>}
