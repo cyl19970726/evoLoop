@@ -1,0 +1,13 @@
+{
+  "mode": "dry-run",
+  "groupKey": "jun",
+  "conversationId": "replace-with-wechat-conversation-id",
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "sessionId": "00000000-0000-4000-8000-000000000002",
+  "owner": "owner",
+  "wechatPath": "/absolute/path/to/wechat-group-agent/scripts/wechat.py",
+  "cliPath": "/absolute/path/to/wechat-doorbell/evoloop",
+  "stateDir": "/absolute/private/path/to/doorbell-state",
+  "pollSeconds": 30,
+  "unansweredSeconds": 600
+}

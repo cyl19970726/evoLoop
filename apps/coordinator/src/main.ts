@@ -95,6 +95,7 @@ import { RuntimeNotSentError, type RuntimeBinding, type RuntimeSessionRecord, ty
 import { loopIntentId } from "./orchestration/runner.js";
 import { pgLeaderPacketPorts } from "./leader-results/packet-ports.js";
 import { readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
+import { readMessageGroupRoster } from "@evoloop/adapter-postgres/message-groups";
 import { ResidentQueuePump } from "./resident-queue/pump.js";
 import { SessionLinePump } from "./session-line/pump.js";
 import { createClientErrorStore } from "./client-errors/index.js";
@@ -1114,6 +1115,7 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
   sessionAttention: projectId => listSessionAttention(pool as never, projectId),
   clientErrors: createClientErrorStore(pool),
   decisionsForMe: (projectId, actorId, canDecide) => readDecisionsForMe(pool, projectId, actorId, canDecide),
+  messageGroups: projectId => readMessageGroupRoster(pool, projectId),
   leaderNotices: {
     packet: async (projectId, packetId) => {
       const result = await uow.read(projectId, async reader => {
