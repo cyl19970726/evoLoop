@@ -65,7 +65,7 @@
 | Markdown | 排版后的完整正文（字号、行距与颜色只用 token；Mermaid 图在隔离框里静态显示），可切回原文；保留标题、列表、表格、代码块、引用块和附件引用；标题整体排在页面标题之下（正文最高一级从二级起，页面只有一个一级标题），页内目录按原文的二、三级标题（`##`、`###`）列出；不显示原始 HTML 和图片，链接按白名单 | 保存原文和固定修订，渲染结果可重建 |
 | HTML 报告 | 在隔离区域保留原排版、样式和已保存的图片、图表；可查看 HTML 原文 | 原件和所需资源一起保存，绑定同一修订；单文件报告也适用 |
 
-HTML 报告直接作为过程文档保存，脚本不执行，默认静态阅读；交互能力单独验证后再开放。未保存的外部资源列为缺项，这时不称“完整报告”。实现边界见[前端架构](../architecture.md#过程文档表格与完整阅读)。
+报告脚本不执行。HTML 和 Markdown 正文随整页滚到底。原件与资源、修订与发布在右栏默认折叠，窄屏用“版本与来源”打开。未保存的外部资源列为缺项。见[前端架构](../architecture.md#过程文档表格与完整阅读)。
 
 ### 版本与状态
 
@@ -98,7 +98,7 @@ HTML 报告直接作为过程文档保存，脚本不执行，默认静态阅读
 
 ![Markdown 文档阅读，390](../../assets/frontend-pages/document-390.png)
 
-![HTML 报告在隔离区域里阅读，1440](../../assets/frontend-pages/document-html-1440.png)
+![HTML 报告随页面滚动，右栏显示原件和修订入口，1440](../../assets/frontend-pages/document-html-1440.png)
 
 HTML 报告的其他宽度：[390](../../assets/frontend-pages/document-html-390.png)。
 
@@ -112,7 +112,7 @@ HTML 报告的其他宽度：[390](../../assets/frontend-pages/document-html-390
 | --- | --- | --- |
 | 列表与表格 | `DocumentIndex.tsx`、`DocumentGroups.tsx`、`documentGroupModel.ts`、`apps/workbench/src/shared/taskTag.ts`、`apps/workbench/src/shared/actorNames.ts`、`DocumentRail.tsx`（阅读页）、`DocumentTable.tsx`、`DocumentFilters.tsx`、`useDocumentList.ts`、`documentListState.ts`、`documentListModel.ts`、`apps/workbench/src/shared/leaderWorkLoad.ts`（用途与关联补读） | `document-list-ci-browser.test.ts`、`document-list-model.test.ts`、`document-presentation.test.ts`、`discovery-browser.test.ts`、`leader-work-load.test.ts`、`document-original-reading-browser.test.ts`（从侧栏打开后返回的焦点、行悬停） |
 | 阅读页与右栏 | `DocumentPage.tsx`、`DocumentFacts.tsx`（含全部版本）、`apps/workbench/src/shared/documentRevisions.ts`、`apps/workbench/src/shared/useDocumentRevisions.ts`（修订列表逐页读取、按最新文档头重算状态）、`apps/workbench/src/shared/ui/RevisionListStatus.tsx`、`DocumentOutline.tsx`、`TaskPeek.tsx`、`documentPresentation.ts`、`apps/workbench/src/shared/ui/readingProse.ts`、`apps/workbench/src/shared/ui/MarkdownBody.tsx`、`apps/workbench/src/shared/ui/markdownContent.ts`、`apps/workbench/src/shared/revisionPresentation.ts` | `document-presentation.test.ts`、`markdown-content.test.ts`、`document-revisions.test.ts`、`document-original-reading-browser.test.ts`、`document-revisions-browser.test.ts`（第 N 版 / 共 M 版、全部版本，`EVOLOOP_DOCUMENT_REVISIONS_SCREENSHOT_DIR`） |
-| HTML 原件与资源 | `HtmlReport.tsx`、`useOriginal.ts`（HTML 与只存原件的 Markdown 共用）、`apps/workbench/src/shared/ui/OriginalDocumentReader.tsx`（静态副本，任务页也用）、`apps/workbench/src/shared/ui/imagePreview.ts` | `document-full-html-reading-browser.test.ts`、`document-image-preview.test.ts`、`document-original-reading-browser.test.ts` |
+| HTML 原件与资源 | `HtmlReport.tsx`、`useOriginal.ts`（HTML 与只存原件的 Markdown 共用）、`apps/workbench/src/shared/ui/OriginalDocumentReader.tsx`（静态副本，任务页也用）、`apps/workbench/src/shared/ui/imagePreview.ts` | `document-full-html-reading-ci-browser.test.ts`、`document-image-preview.test.ts`、`document-original-reading-browser.test.ts` |
 | 读取与重读 | `apps/workbench/src/shared/ui/rereadOnReturn.ts`、`apps/workbench/src/shared/query.ts`（固定内容不随写入重读；列表逐页读取） | `query.test.ts`、`document-original-reading-browser.test.ts` |
 | 来源与返回 | `DocumentOrigin.tsx`（来源运行写“由一次运行产生 · 开始于 …”，运行、任务版本和输入摘要只在“完整标识”）、`originValidation.ts`、`taskLinks.ts`（打开任务时带上返回）、`apps/workbench/src/shared/ui/returnRoute.ts`、`apps/workbench/src/shared/returnLink.ts`、`apps/workbench/src/shared/ui/ReturnLink.tsx` | `document-origin.test.ts`、`document-origin-refresh-browser.test.ts`、`session-document-return-browser.test.ts`、`return-link.test.ts`、`cross-space-return-browser.test.ts` |
 | 保存与修订 | `DocumentRevise.tsx`、`UploadDocument.tsx`、`uploadCommand.ts` | `upload-command.test.ts`、`document-upload-browser.test.ts`（`EVOLOOP_DOCUMENT_SCREENSHOT_DIR`） |
