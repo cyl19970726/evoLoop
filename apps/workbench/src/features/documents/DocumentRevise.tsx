@@ -1,6 +1,5 @@
-// 修订与发布: the low-frequency write operations on a document. The page folds them under the text (Markdown) or
-// into the reader's foot (HTML). Every form is the shared command form (ActionForm and the upload form on
-// shared/command); each carries the version it was opened on, so a newer version asks the reader to compare first.
+// 修订与发布: the low-frequency write operations in the document's information panel.
+// Each form carries the version it was opened on, so a newer version asks the reader to compare first.
 // While the current version is being read again, or could not be read, the forms say why they wait (CommandBlock).
 import type { DocumentDetail } from "@evoloop/contracts";
 import { Notice } from "@evoloop/ui";
