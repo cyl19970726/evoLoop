@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Task, TaskRevision } from "@evoloop/contracts";
 import type { Reader } from "@evoloop/contracts/ports";
-import { evaluationCommands } from "../../contracts/src/evaluation.js";
+import { evaluationCommands } from "@evoloop/contracts/evaluation";
 import { canonicalTaskInputJson, taskInputSignature } from "../src/task-input.js";
 
 const projectId = "10000000-0000-4000-8000-000000000001";

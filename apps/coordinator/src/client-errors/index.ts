@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
+import { insertClientRenderError, pruneClientRenderErrors } from "@evoloop/adapter-postgres/client-errors";
 
 export const clientRenderErrorSchema = z.strictObject({
   route: z.string().max(2000),
@@ -67,9 +68,9 @@ export function createClientErrorStore(pool: Pool, clock: () => Date = () => new
           [projectId, actorId, fingerprint, new Date(now.getTime() - DEDUPE_SECONDS * 1000)]);
         if (same.rows[0]) { await client.query("COMMIT"); return { record: rowOf(same.rows[0]), duplicate: true }; }
         const id = randomUUID();
-        await client.query(`INSERT INTO client_render_error(project_id,error_id,actor_id,fingerprint,route,message,component_stack,commit,occurred_at,recorded_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [projectId, id, actorId, fingerprint, value.route, value.message, value.componentStack, value.commit, value.occurredAt, now]);
-        await client.query(`DELETE FROM client_render_error WHERE project_id=$1 AND error_id IN (SELECT error_id FROM client_render_error WHERE project_id=$1 ORDER BY recorded_at DESC, error_id OFFSET $2)`, [projectId, KEEP_PER_PROJECT]);
+        await insertClientRenderError(client, { projectId, errorId: id, actorId, fingerprint, route: value.route, message: value.message, componentStack: value.componentStack,
+          commit: value.commit, occurredAt: value.occurredAt, recordedAt: now });
+        await pruneClientRenderErrors(client, projectId, KEEP_PER_PROJECT);
         await client.query("COMMIT");
         return { record: { id, actorId, ...value, recordedAt: now.toISOString() }, duplicate: false };
       } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; } finally { client.release(); }

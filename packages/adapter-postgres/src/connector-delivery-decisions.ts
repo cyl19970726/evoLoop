@@ -1,4 +1,6 @@
 import type { Pool } from 'pg';
+import { claimObservedRoute, pendingClaims, prepareObserved, advanceObserved,
+  type ReplyPin, type ReplyOrigin, type ReplyAction } from './connector-observed-replies.js';
 import { DomainError } from '@evoloop/contracts/ports';
 
 export type DeliveryMessage = {
@@ -6,6 +8,7 @@ export type DeliveryMessage = {
   nativeTurnId:string|null; response:string|null; responseKind:'native'|'bounded_unread'|null;
 };
 export type DeliveryDecision = {
+  observed?:ReplyOrigin;
   projectId:string; bindingId:string; deliveryId:number; routeVersion:number;
   routeOwner:string; routeEpoch:number; routeSessionRef:string; conversationId:string;
   cursorStart:number; cursorEnd:number;
@@ -14,10 +17,11 @@ export type DeliveryDecision = {
 };
 export type TransportAttempt={routeVersion:number;recordTurnId:string|null;
   finishStatus:'completed'|'interrupted'|'failed'|null};
-export type ClaimAttempt={routeVersion:number;observed:boolean;owner:string|null;epoch:number|null;
+export type ClaimAttempt={pin?:ReplyPin;tokenHash?:string;routeVersion:number;observed:boolean;owner:string|null;epoch:number|null;
   cursorStart:number|null;cursorEnd:number|null};
 export type TerminalDeliveryObservation={owner:string;epoch:number;sessionRef:string;
-  conversationId:string;cursorStart:number;cursorEnd:number};
+  conversationId:string;cursorStart:number;cursorEnd:number;
+  status:'replied'|'skipped'|'deferred'|'draft';requestId:string|null};
 export type UnhandledDeliveryEvent={eventCursor:number;eventKind:string;direction:string;
   reason:'unsupported_content'|'empty_text'|'text_too_large'|'sender_not_allowed';contentLength:number;
   routeVersion:number;createdAt:string};
@@ -29,33 +33,39 @@ const of=(row:Record<string,unknown>):DeliveryDecision=>({
   cursorEnd:Number(row.cursor_end),decision:row.decision as DeliveryDecision['decision'],
   requestId:row.request_id as string|null,content:row.content as string|null,
   state:row.state as DeliveryDecision['state'],
+  ...(row.observed_reply ? {observed:row.observed_reply as ReplyOrigin}:{}),
 });
 
 /** Durable original intent, separate from the immutable event to message links. */
 export class PgConnectorDeliveryDecisions {
   constructor(private readonly db:Pool){}
+  pendingObservedClaims(projectId:string,bindingId:string){return pendingClaims(this.db,projectId,bindingId);}
+  prepareObserved(input:Omit<DeliveryDecision,'state'>){return prepareObserved(this.db,input);}
+  advanceObserved(input:DeliveryDecision,action:ReplyAction){return advanceObserved(this.db,input,action);}
   async claim(projectId:string,bindingId:string,deliveryId:number):Promise<ClaimAttempt|null>{
-    const result=await this.db.query(`SELECT route_version,observed_at,owner,epoch,cursor_start,cursor_end
+    const result=await this.db.query(`SELECT route_version,observed_at,owner,epoch,cursor_start,cursor_end,observed_pin,claim_token_hash
       FROM connector_claim_attempt WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3`,
       [projectId,bindingId,deliveryId]);
     const row=result.rows[0];return row?{routeVersion:Number(row.route_version),observed:!!row.observed_at,
+      ...(row.observed_pin?{pin:row.observed_pin,tokenHash:row.claim_token_hash}:{}),
       owner:row.owner??null,epoch:row.epoch===null?null:Number(row.epoch),
       cursorStart:row.cursor_start===null?null:Number(row.cursor_start),
       cursorEnd:row.cursor_end===null?null:Number(row.cursor_end)}:null;
   }
-  async markClaimAttempted(projectId:string,bindingId:string,deliveryId:number,routeVersion:number):Promise<boolean>{
+  async markClaimAttempted(projectId:string,bindingId:string,deliveryId:number,routeVersion:number,pin?:ReplyPin):Promise<boolean>{
+    if(pin)return claimObservedRoute(this.db,projectId,bindingId,deliveryId,routeVersion,pin);
     const result=await this.db.query(`INSERT INTO connector_claim_attempt
       (project_id,binding_id,delivery_id,route_version) VALUES($1,$2,$3,$4)
       ON CONFLICT DO NOTHING RETURNING delivery_id`,[projectId,bindingId,deliveryId,routeVersion]);
     return result.rowCount===1;
   }
   async markClaimObserved(projectId:string,bindingId:string,deliveryId:number,routeVersion:number,
-    value:{owner:string;epoch:number;cursorStart:number;cursorEnd:number}):Promise<boolean>{
+    value:{owner:string;epoch:number;cursorStart:number;cursorEnd:number;tokenHash?:string}):Promise<boolean>{
     const result=await this.db.query(`UPDATE connector_claim_attempt SET observed_at=now(),
-      owner=$5,epoch=$6,cursor_start=$7,cursor_end=$8
+      owner=$5,epoch=$6,cursor_start=$7,cursor_end=$8,claim_token_hash=$9
       WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND route_version=$4
         AND observed_at IS NULL RETURNING delivery_id`,
-      [projectId,bindingId,deliveryId,routeVersion,value.owner,value.epoch,value.cursorStart,value.cursorEnd]);
+      [projectId,bindingId,deliveryId,routeVersion,value.owner,value.epoch,value.cursorStart,value.cursorEnd,value.tokenHash??null]);
     return result.rowCount===1;
   }
   async transport(projectId:string,bindingId:string,deliveryId:number):Promise<TransportAttempt|null>{
@@ -84,7 +94,9 @@ export class PgConnectorDeliveryDecisions {
     const result=await this.db.query(`UPDATE connector_transport_attempt
       SET finish_status=$5,finish_attempted_at=now()
       WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND route_version=$4
-        AND finish_attempted_at IS NULL RETURNING delivery_id`,
+        AND finish_attempted_at IS NULL AND NOT EXISTS (SELECT 1 FROM connector_delivery_decision d
+          WHERE d.project_id=$1 AND d.binding_id=$2 AND d.delivery_id=$3 AND d.observed_reply IS NOT NULL)
+        RETURNING delivery_id`,
       [projectId,bindingId,deliveryId,routeVersion,status]);
     return result.rowCount===1;
   }
@@ -156,17 +168,27 @@ export class PgConnectorDeliveryDecisions {
       WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3`,[projectId,bindingId,deliveryId]);
     return result.rows[0]?of(result.rows[0]):null;
   }
+  /** Read independently of the bounded remote inbox. Two rows already prove ambiguity. */
+  async unresolved(projectId:string,bindingId:string):Promise<DeliveryDecision[]>{
+    const result=await this.db.query(`SELECT * FROM connector_delivery_decision
+      WHERE project_id=$1 AND binding_id=$2 AND state<>'completed'
+      ORDER BY delivery_id LIMIT 2`,[projectId,bindingId]);
+    return result.rows.map(of);
+  }
   async prepare(input:Omit<DeliveryDecision,'state'>):Promise<DeliveryDecision>{
+    if(input.observed)throw new Error("Observed replies require exclusive preparation");
     const result=await this.db.query(`INSERT INTO connector_delivery_decision
       (project_id,binding_id,delivery_id,route_version,route_owner,route_epoch,route_session_ref,
        conversation_id,cursor_start,cursor_end,decision,request_id,content)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+      SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13
+      WHERE $11<>'reply' OR NOT EXISTS (SELECT 1 FROM connector_claim_attempt
+        WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND observed_pin IS NOT NULL)
       ON CONFLICT DO NOTHING RETURNING *`,
       [input.projectId,input.bindingId,input.deliveryId,input.routeVersion,input.routeOwner,
         input.routeEpoch,input.routeSessionRef,input.conversationId,input.cursorStart,input.cursorEnd,
         input.decision,input.requestId,input.content]);
     const saved=result.rows[0]?of(result.rows[0]):await this.get(input.projectId,input.bindingId,input.deliveryId);
-    if(!saved||saved.routeVersion!==input.routeVersion||saved.decision!==input.decision||
+    if(!saved||saved.observed||saved.routeVersion!==input.routeVersion||saved.decision!==input.decision||
       saved.requestId!==input.requestId||saved.content!==input.content||
       saved.routeOwner!==input.routeOwner||saved.routeEpoch!==input.routeEpoch||
       saved.routeSessionRef!==input.routeSessionRef||saved.conversationId!==input.conversationId||
@@ -177,36 +199,50 @@ export class PgConnectorDeliveryDecisions {
   /** Persist an irreversible external attempt before invoking the gateway. */
   async markAttempted(input:DeliveryDecision):Promise<boolean>{
     const result=await this.db.query(`UPDATE connector_delivery_decision SET state='attempted',updated_at=now()
-      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND state='prepared' AND decision='reply'
+      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND observed_reply IS NULL AND state='prepared' AND decision='reply'
       RETURNING delivery_id`,[input.projectId,input.bindingId,input.deliveryId]);
     return result.rowCount===1;
   }
   async markObserved(input:DeliveryDecision):Promise<void>{
     await this.db.query(`UPDATE connector_delivery_decision SET state='observed',updated_at=now()
-      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND state IN ('attempted','observed')`,
+      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND observed_reply IS NULL AND state IN ('attempted','observed')`,
       [input.projectId,input.bindingId,input.deliveryId]);
   }
   async markCompleteUnknown(input:DeliveryDecision):Promise<void>{
     await this.db.query(`UPDATE connector_delivery_decision SET state='complete_unknown',updated_at=now()
-      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND state<>'completed'`,
+      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND observed_reply IS NULL AND state<>'completed'`,
       [input.projectId,input.bindingId,input.deliveryId]);
   }
   /** Persist the irreversible inbox completion attempt before invoking the gateway. */
   async markCompleteAttempted(input:DeliveryDecision):Promise<boolean>{
     const result=await this.db.query(`UPDATE connector_delivery_decision SET state='complete_attempted',updated_at=now()
-      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3
+      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND observed_reply IS NULL
         AND (state='observed' OR (decision<>'reply' AND state='prepared'))
       RETURNING delivery_id`,[input.projectId,input.bindingId,input.deliveryId]);
     return result.rowCount===1;
   }
   async markCompleted(input:DeliveryDecision,terminal:TerminalDeliveryObservation):Promise<boolean>{
-    const result=await this.db.query(`UPDATE connector_delivery_decision SET state='completed',updated_at=now()
-      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3
-        AND state IN ('complete_attempted','complete_unknown')
-        AND route_owner=$4 AND route_epoch=$5 AND route_session_ref=$6 AND conversation_id=$7
-        AND cursor_start=$8 AND cursor_end=$9`,
-      [input.projectId,input.bindingId,input.deliveryId,terminal.owner,terminal.epoch,
-        terminal.sessionRef,terminal.conversationId,terminal.cursorStart,terminal.cursorEnd]);
+    if(input.routeOwner!==terminal.owner || input.routeEpoch!==terminal.epoch ||
+      input.routeSessionRef!==terminal.sessionRef || input.conversationId!==terminal.conversationId ||
+      input.cursorStart!==terminal.cursorStart || input.cursorEnd!==terminal.cursorEnd) return false;
+    const result=await this.db.query(`UPDATE connector_delivery_decision d SET state='completed',updated_at=now()
+      WHERE project_id=$1 AND binding_id=$2 AND delivery_id=$3 AND observed_reply IS NULL
+        AND state IN ('complete_attempted','complete_unknown') AND state=$4
+        AND route_owner=$5 AND route_epoch=$6 AND route_session_ref=$7 AND conversation_id=$8
+        AND cursor_start=$9 AND cursor_end=$10 AND route_version=$11
+        AND decision=$12 AND request_id IS NOT DISTINCT FROM $13 AND content IS NOT DISTINCT FROM $16
+        AND CASE decision WHEN 'reply' THEN 'replied' WHEN 'draft' THEN 'draft'
+          WHEN 'defer' THEN 'deferred' WHEN 'skip' THEN 'skipped' END=$14
+        AND (CASE WHEN decision='reply' THEN
+          split_part($15::text,'.',1) ~ '^[A-Za-z][A-Za-z0-9_-]{0,39}$'
+          AND $15=split_part($15,'.',1)||'.'||request_id
+          ELSE request_id IS NULL AND $15 IS NULL END)
+        AND (decision='defer' OR NOT EXISTS (
+          SELECT 1 FROM connector_unhandled_event u WHERE u.project_id=d.project_id
+            AND u.binding_id=d.binding_id AND u.delivery_id=d.delivery_id))`,
+      [input.projectId,input.bindingId,input.deliveryId,input.state,terminal.owner,terminal.epoch,
+        terminal.sessionRef,terminal.conversationId,terminal.cursorStart,terminal.cursorEnd,
+        input.routeVersion,input.decision,input.requestId,terminal.status,terminal.requestId,input.content]);
     return result.rowCount===1;
   }
 }

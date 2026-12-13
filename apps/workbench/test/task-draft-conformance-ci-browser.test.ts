@@ -82,7 +82,7 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
   assert.notEqual(await routineRow.getAttribute("data-row-glyph"), "cycle", "a running routine task keeps its own shape, not the generic 例行 cycle");
   assert.equal(await routineRow.getAttribute("title"), "运行中", "and its label is the plain state, not padded with 例行");
   await rail.locator(`li[data-task-id="${tasks.t8.id}"] [data-row-outside]`).filter({ hasText: "例行" }).waitFor();
-  await page.unroute(new RegExp(`/api/projects/${projectId}/work-management/index`));
+  await page.unrouteAll({ behavior: "wait" });
 
   await t.test("the same seven tasks are measured after a delayed work-status response regroups them", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
@@ -109,6 +109,7 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
       await checkRailLayout(delayed);
     } finally {
       release.resolve();
+      await delayed.unrouteAll({ behavior: "wait" });
       await context.close();
     }
   });
@@ -128,6 +129,8 @@ test("the task rail: an unselected row's title is the secondary colour, and 例�
   await awaitingRow.waitFor();
   assert.notEqual(await awaitingRow.getAttribute("data-row-glyph"), "cycle", "待接手 keeps its own shape too, not the generic 例行 cycle");
   assert.equal(await awaitingRow.getAttribute("title"), "待接手", "and its label is the plain state, not padded with 例行");
+  // The rail can be ready while a second index handler is still reading the response owned by this context.
+  await page3.unrouteAll({ behavior: "wait" });
   await page3.context().close();
 
   // Unpatched: the same task, back to its real phase (可开始，the generic circle) — now 例行 does take over the icon.
