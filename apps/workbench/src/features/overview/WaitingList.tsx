@@ -27,11 +27,10 @@ import { originText, receiptOrigin, useOriginRead, type ReceiptFacts } from "../
 import { agentLook } from "../sessions";
 import type { StalledTask } from "./overviewFirstScreen";
 import {
-  decisionLook, decisionRequestAnchor, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingRowLimit, waitingPhoneRowLimit as phoneRowLimit, waitingTotal, type WaitingKind,
+  decisionLook, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingRowLimit, waitingPhoneRowLimit as phoneRowLimit, waitingTotal, type WaitingKind,
 } from "./todayPresentation";
 
 const muted = "text-caption text-muted-foreground";
-const DecisionAnswer = React.lazy(() => import("./DecisionAnswer"));
 const sessionHref = (projectId: string, sessionId: string) => `/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${sessionId}`)}`;
 
 /** The reader's day, read once for the whole list (one timer, however many rows). */
@@ -68,7 +67,6 @@ interface RowProps {
   kind: WaitingKind;
   /** The first row of its kind carries the kind's anchor. */
   first: boolean;
-  anchor?: string;
   to?: string | null | undefined;
   icon?: IconName; tone?: Tone;
   /** What it is, in plain text: the row's link when it has a place to open. */
@@ -90,7 +88,7 @@ interface RowProps {
  * One thing that waits: its kind as an icon tile, what it is, who or when, and the arrow to where it is handled. The title is the link and its
  * box covers the whole row (as the 里程碑 table does), so the 详情 button beside it stays a control of its own.
  */
-function Row({ kind, first, anchor, to, icon, tone, title, caption, mark, note, meta, children, open: startOpen = false }: RowProps) {
+function Row({ kind, first, to, icon, tone, title, caption, mark, note, meta, children, open: startOpen = false }: RowProps) {
   const look = waitingKindLook[kind];
   const [open, setOpen] = React.useState(startOpen);
   // A phone cuts the title to one line; its 详情 then says the whole title, and only when it was cut.
@@ -108,9 +106,7 @@ function Row({ kind, first, anchor, to, icon, tone, title, caption, mark, note, 
   // 详情 holds the sentence of what is asked (at every width), who or when (on a phone, where the row has no room for it) and the row's own detail.
   const detail = !!children || !!note;
   const toggle = detail || !!meta;
-  return <li id={anchor ?? (first ? waitingKindAnchor(kind) : undefined)} tabIndex={anchor ? -1 : undefined}
-    data-waiting-decision-target={anchor ? "" : undefined} data-waiting-row={kind} className="scroll-mt-4 border-t border-border first:border-t-0">
-    {anchor && first && <span id={waitingKindAnchor(kind)} aria-hidden="true" className="block scroll-mt-4" />}
+  return <li id={first ? waitingKindAnchor(kind) : undefined} data-waiting-row={kind} className="scroll-mt-4 border-t border-border first:border-t-0">
     {/* As the drawing's .row: 56px high at least, the tile, the title (15px) over the kind (12px), who or when at the end. */}
     <div className={cn("group relative -mx-3 flex min-h-14 items-center gap-3 rounded-row px-3 py-1.5 compact:gap-3.5",
       to && "transition-colors duration-150 hover:bg-selected has-[[data-waiting-link]:focus-visible]:shadow-[var(--focus-ring)] motion-reduce:transition-none")}>
@@ -168,22 +164,19 @@ function HoldRow({ projectId, hold, first, openedAt }: { projectId: string; hold
   </Row>;
 }
 
-function DecisionRow({ context, item, first }: { context: MutationContext; item: DecisionItem; first: boolean }) {
+function DecisionRow({ context, item, first }: { context: MutationContext; item: Exclude<DecisionItem, { kind: "decision_request" }>; first: boolean }) {
   const { projectId } = context;
   const look = decisionLook(item.kind);
   const problem = decisionLinkProblem(item);
   const to = decisionLink(projectId, item, context.principal.actorId);
   // Who asked, as the reader says it (需求会话, 项目负责人 …): the identity's own name stays out of the row, as on every other page.
   const asker = dutyName(item.proposedBy, context.principal.actorId) ?? "未登记名称的身份";
-  // A request with no page of its own is answered right here, and one whose place cannot be opened says why: both start open.
-  return <Row kind="decision" first={first} anchor={item.kind === "decision_request" ? decisionRequestAnchor(item.id) : undefined}
-    icon={look.icon} tone={look.tone} to={to} open={item.kind === "decision_request" || !!problem}
+  return <Row kind="decision" first={first}
+    icon={look.icon} tone={look.tone} to={to} open={!!problem}
     title={item.title} note={decisionKindText[item.kind]}
     meta={<><PersonAvatar name={asker} self={item.proposedBy === context.principal.actorId} size={18} /><span data-decision-asker=""><When label={`${asker}提出`} at={item.at} /></span></>}>
     {problem && <p className="m-0" role="status" data-decision-link-problem="">{problem}</p>}
     {item.detail.trim() && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.detail}</p>}
-    {item.kind === "decision_request" && <div data-decision-answer=""><React.Suspense fallback={<p className={cn(muted, "m-0")} role="status">正在打开答复…</p>}>
-      <DecisionAnswer context={context} requestId={item.id} version={item.version} options={item.options} /></React.Suspense></div>}
     <FullIdentifiers rows={[{ label: item.kind === "task_question" ? "问题事件" : "编号", value: item.id }]} />
   </Row>;
 }
@@ -261,10 +254,12 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const reads = useInboxReads(projectId, context.principal, enabled);
   const { acceptance, impacts, deliveries, decisions, alerts, holds } = reads;
   const held = holdSummary(holds.data);
+  const otherDecisions = decisions.data?.items.filter(item => item.kind !== "decision_request");
+  const requestsAbove = decisions.data?.items.some(item => item.kind === "decision_request");
   const pending = impacts.data?.filter(item => item.state === "pending");
   const total = waitingTotal([
     { kind: "runtime", count: holds.data ? held?.holds.length ?? 0 : undefined, failed: holds.isError },
-    { kind: "decision", count: decisions.data?.items.length, failed: decisions.isError },
+    { kind: "decision", count: otherDecisions?.length, failed: decisions.isError },
     { kind: "acceptance", count: acceptance.data?.items.length, failed: acceptance.isError },
     { kind: "delivery", count: deliveries.data?.items.length, failed: deliveries.isError, incomplete: deliveries.data ? !deliveries.data.complete : false },
     { kind: "impact", count: pending?.length, failed: impacts.isError },
@@ -276,7 +271,7 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const seen = new Set<WaitingKind>();
   const first = (kind: WaitingKind) => { const is = !seen.has(kind); seen.add(kind); return is; };
   for (const hold of held?.holds ?? []) rows.push(<HoldRow key={`hold:${hold.id}`} projectId={projectId} hold={hold} first={first("runtime")} openedAt={opened.get(hold.id)} />);
-  for (const item of decisions.data?.items ?? []) rows.push(<DecisionRow key={`decision:${item.kind}:${item.id}`} context={context} item={item} first={first("decision")} />);
+  for (const item of otherDecisions ?? []) rows.push(<DecisionRow key={`decision:${item.kind}:${item.id}`} context={context} item={item} first={first("decision")} />);
   for (const item of acceptance.data?.items ?? []) rows.push(<AcceptanceRow key={`acceptance:${item.relayId}`} projectId={projectId} actorId={actorId} item={item} first={first("acceptance")} />);
   for (const item of deliveries.data?.items ?? []) rows.push(<DeliveryRow key={`delivery:${item.deliveryId}`} projectId={projectId} actorId={actorId} item={item} first={first("delivery")} />);
   for (const item of pending ?? []) rows.push(<ImpactRow key={`impact:${item.id}`} projectId={projectId} actorId={actorId} item={item} first={first("impact")} />);
@@ -302,7 +297,6 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
       const node = document.getElementById(id);
       if (node || ++tries > 20) {
         (node ?? document.getElementById(waitingAnchor))?.scrollIntoView?.({ block: "start" });
-        if (node?.hasAttribute("data-waiting-decision-target")) node.focus({ preventScroll: true });
         return;
       }
       frame = requestAnimationFrame(go);
@@ -320,7 +314,7 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
       {(rows.length > 0 || !total.reading) && <span data-waiting-count={total.settled ? total.listed : ""} title={total.settled ? `${total.listed} 件等你处理` : "有类别没有读全，数目不是全部"}
         className={cn("inline-flex h-[1.375rem] min-w-[1.375rem] items-center justify-center rounded-(--radius-pill) px-1.5 font-numeric text-figure font-semibold tabular-nums",
           total.settled && total.listed > 0 ? "bg-count-bg text-count-fg" : "bg-field text-muted-foreground")}>{waitingCountText(total)}</span>}
-      <span className={cn(muted, "max-compact:hidden")}>完整清单只在这里</span>
+      {requestsAbove && <span className={muted}>决定请求在上方作答</span>}
     </div>
     {/* The row the list puts first is the one that needs the reader first, so its title is the heavier one (the drawing's first row). A phone shows three rows until the rest is opened. */}
     {rows.length > 0 && <ul aria-label="等你处理的" data-waiting-list="" className={cn("m-0 flex list-none flex-col p-0", rows.length > 1 && "[&>li:first-child_[data-waiting-title]]:font-semibold",
@@ -330,14 +324,13 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
     {rows.length === 0 && total.reading && <p className={cn(muted, "m-0")} role="status">正在读取…</p>}
     {rows.length === 0 && total.settled && <div className="flex min-w-0 items-center gap-3.5 rounded-xl border border-dashed border-line-strong px-4 py-3.5 compact:px-[18px]" data-waiting-empty="">
       <Icon name="tray" size={44} filled={false} className="shrink-0 text-idle" />
-      <p className="m-0 min-w-0 flex-1 text-small text-text-secondary">现在没有等你处理的事。有了会列在这里，并计在“今天”的数上。</p>
+      <p className="m-0 min-w-0 flex-1 text-small text-text-secondary">{requestsAbove ? "这里没有其他待处理事项。" : "现在没有等你处理的事。有了会列在这里，并计在“今天”的数上。"}</p>
     </div>}
-    {rows.length > 0 && total.empty.length > 0 && <p className={cn(muted, "m-0 mt-1.5")} data-waiting-folded="">这些类别当前没有事项：{total.empty.join("、")}。</p>}
+    {rows.length > 0 && total.empty.length > 0 && <p className={cn(muted, "m-0 mt-1.5")} data-waiting-folded="">这些类别当前没有事项：{total.empty.map(kind => kind === waitingKindLabel.decision && requestsAbove ? "提案和讨论问题" : kind).join("、")}。</p>}
     {partial && <p className={cn(muted, "m-0")} role="status">等我使用的交付只读了前 {deliveries.data!.tasksRead} 项未关闭的任务，后面的还没有读到，不能说没有。</p>}
     {total.failed.length > 0 && <p className={cn(muted, "m-0")} role="status" data-waiting-failed="">有 {total.failed.length} 类没读到（{total.failed.join("、")}）：读取失败不代表没有事{rows.length ? "，上面只是读到的部分" : ""}。
       {total.stale.length > 0 && `其中${total.stale.join("、")}的行是上次读回的，当前待核对。`}{retry}</p>}
-    {/* Not in the drawing, kept under the list: where the to-do Tasks are (they are not part of this list); a phone also says here that the list is complete only here. */}
-    <p className={cn(muted, "m-0")} data-waiting-todo-line=""><span className="compact:hidden">完整清单只在这里。</span>待办任务另在
+    <p className={cn(muted, "m-0")} data-waiting-todo-line="">待办任务另在
       <a href={todoTasksHref(projectId)} className="rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" data-waiting-todo="">任务表格的待办</a>里。</p>
   </section></DayContext.Provider>;
 }

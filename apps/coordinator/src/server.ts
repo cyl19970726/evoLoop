@@ -1,12 +1,13 @@
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
 import { registerReferenceRoutes, type ReferenceRouteOptions } from "./references/routes.js";
+import { statfs } from "node:fs/promises";
 import { STATUS_CODES } from "node:http";
 import { relative, sep } from "node:path";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import staticPlugin from "@fastify/static";
-import { commandSchema, capabilities, hasAnyDecisionAuthority, hasDecisionAuthority, hasPermission, isProjectMember,
-  mayAccessSession, idSchema, documentKindSchema, documentListKindSchema, documentStatusSchema, type Command, type Principal, type RuntimeSessionRecord } from "@evoloop/contracts";
+import { commandSchema, minimumFreeBytes, capabilities, hasAnyDecisionAuthority, hasDecisionAuthority, hasPermission, isProjectMember,
+  mayAccessSession, idSchema, documentKindSchema, documentListKindSchema, documentStatusSchema, type Command, type HostDiskSpace, type Principal, type RuntimeSessionRecord } from "@evoloop/contracts";
 import type { StaffingBypassCode } from "@evoloop/contracts/staffing";
 import { DomainError } from "@evoloop/contracts/ports";
 import { sessionPreparationHints } from "@evoloop/contracts/session-preparation";
@@ -220,6 +221,8 @@ export async function buildServer(options: {
   leaderNotices?: LeaderNoticeReader;
   /** 待我决定: what waits for the caller to decide (Role and stage proposals, named questions, decision requests addressed to them). */
   decisionsForMe?: (projectId: string, actorId: string, canDecide: boolean) => Promise<unknown>;
+  /** 群名册: every group an assistant serves that is not retired (any project member may read it). */
+  messageGroups?: (projectId: string) => Promise<unknown>;
   taskAttentionPool?: Pool;
   /** Enables `GET /api/projects/:projectId/jump` (Task 5eb93990). */
   objectJumpPool?: Pool;
@@ -506,6 +509,11 @@ export async function buildServer(options: {
     await options.service.getProject(principal, p.projectId);
     return options.decisionsForMe!(p.projectId, principal.actorId, hasAnyDecisionAuthority(principal, p.projectId));
   });
+  if (options.messageGroups) app.get("/api/projects/:projectId/message-groups", async request => {
+    const p = z.strictObject({ projectId: idSchema }).parse(request.params);
+    await options.service.getProject(who(request.principal), p.projectId);
+    return options.messageGroups!(p.projectId);
+  });
   app.get("/api/projects/:projectId/session-preparation/:sessionId", async request => {
     const p=z.strictObject({projectId:z.uuid(),sessionId:z.uuid()}).parse(request.params);
     const q=z.strictObject({roleId:z.uuid(),cwd:z.string().optional(),authorizationScope:z.string().optional(),
@@ -663,6 +671,12 @@ export async function buildServer(options: {
   });
   app.get("/api/projects/:projectId/runtime/provider-holds", async request =>
     options.service.listProviderHolds(who(request.principal), params(request.params).projectId!));
+  app.get("/api/projects/:projectId/runtime/disk-space", async request => {
+    await options.service.getProject(who(request.principal), params(request.params).projectId!);
+    const minimumBytes = minimumFreeBytes(process.env.EVOLOOP_MIN_FREE_GIB);
+    const availableBytes = await statfs(process.cwd()).then(({ bavail, bsize }) => bavail * bsize, () => null);
+    return { availableBytes, minimumBytes } satisfies HostDiskSpace;
+  });
   if (options.clientErrors) {
     // Any caller who may read the project may leave and read these: the page that broke may be a read-only viewer's. The body is strict, bounded and redacted before it is stored.
     app.post("/api/projects/:projectId/client-errors", async request => {

@@ -18,6 +18,7 @@ import { PgLeaderNoticePackets } from "./leader-notice-packets.js";
 import { PgScheduleDispatch } from "./schedule-dispatch.js";
 import { PgSessionLine } from "./session-line.js";
 import { PgDecisionRequests } from "./decision-requests.js";
+import { PgMessageGroups } from "./message-groups.js";
 import { PgSessionObservation } from "./session-observation.js";
 import { PgAllocationRelations } from "./allocation-relations.js";
 import { PgRoleQueries } from "./roles.js";
@@ -187,6 +188,7 @@ class PgReader implements Reader {
   readonly scheduleHealth: PgRoutineHealth;
   readonly staffing: PgStaffing;
   readonly decisionRequests: PgDecisionRequests;
+  readonly messageGroups: PgMessageGroups;
   protected readonly runtime: PgRuntimeStore;
   protected readonly roles: PgRoleQueries;
   protected readonly residents: PgResidentHosts;
@@ -213,6 +215,7 @@ class PgReader implements Reader {
     this.scheduleHealth = new PgRoutineHealth(client, projectId);
     this.staffing = new PgStaffing(client, projectId);
     this.decisionRequests = new PgDecisionRequests(client, projectId);
+    this.messageGroups = new PgMessageGroups(client, projectId);
     this.roles = new PgRoleQueries(client, projectId);
     this.residents = new PgResidentHosts(client, projectId);
     this.scheduling = new PgSchedulingQueries(client, projectId);

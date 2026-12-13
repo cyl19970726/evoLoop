@@ -4,10 +4,11 @@ import { queryClient } from "./queryClient";
 import { configurationKeys } from "./projectConfiguration";
 import { queryKeys } from "./query";
 import { actorKind } from "./actorKind";
+import { readerName } from "./readerNames";
 
 type NameFields = Pick<ProjectMember, "actorId" | "displayName" | "roleTitle" | "identityKind" | "displayBinding">;
 export function memberName(member: NameFields): string {
-  return member.displayName || (member.roleTitle || (member.identityKind === "human" ? "项目成员" : "智能体")) + "（未登记名字）";
+  return member.displayName ? readerName(member.displayName) : (member.roleTitle ? readerName(member.roleTitle) : member.identityKind === "human" ? "项目成员" : "智能体") + "（未登记名字）";
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

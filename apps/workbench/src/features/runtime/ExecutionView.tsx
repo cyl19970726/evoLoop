@@ -123,7 +123,7 @@ export function ExecutionView({ context, sessionId }: { context: MutationContext
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-title font-semibold text-foreground" tabIndex={-1}>运行与接入</h1>
-            <p className="mt-1 text-small text-text-secondary" data-page-role="">运行与接入：执行服务、连接、恢复，以及本项目授权并由 evoLoop 创建的受管智能体和它们的运行。安排看<a href={href(projectId, "arrangement")} className="text-primary hover:underline">统筹安排</a>；对话与活动在“团队”空间。</p>
+            <p className="mt-1 text-small text-text-secondary" data-page-role="">运行与接入：执行服务、连接、恢复，以及本项目授权并由 evoLoop 创建的受管智能体和它们的运行。谁在做什么看<a href={href(projectId, "team")} className="text-primary hover:underline">团队</a>。</p>
             <p className={cn(mutedText, "mt-1")} role="status">{readLine}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

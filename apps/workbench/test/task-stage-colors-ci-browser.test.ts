@@ -28,7 +28,7 @@ const phases = [
   ["cancelled", "已取消", "--text-muted", "cancelled"],
 ] as const;
 
-test("task rail, header and facts use the phase colours of 统筹安排", {
+test("task rail, header and facts use the phase colours of the task pages", {
   skip: !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   assert.ok(modulePath);
@@ -112,11 +112,9 @@ test("task rail, header and facts use the phase colours of 统筹安排", {
     };
     if (width === 390) await page.getByRole("button", { name: "打开项目导航" }).click();
     // Work status moves the same task between lists, detaching its first SVG. Measure the settled rail.
-    const rail = page.locator("[data-task-rail]");
-    await rail.getByRole("list", { name: "业务工作", exact: true }).waitFor();
-    await rail.getByRole("heading", { name: /^来源与状态待核对 · / }).waitFor({ state: "hidden" });
+    const business = page.locator("[data-task-rail]").getByRole("list", { name: "业务工作", exact: true });
     for (const { task, label, colour } of samples) {
-      const glyph = page.locator(`[data-task-rail] li[data-task-id="${task.id}"] [data-row-glyph] svg`);
+      const glyph = business.locator(`li[data-task-id="${task.id}"] [data-row-glyph] svg`);
       await assertColour(glyph, colour, `左栏图形: ${task.phase}`);
       assert.equal(await glyph.getAttribute("aria-label"), label);
       if (task.phase === "awaiting_acceptance") await snapshot("rail", glyph);
@@ -146,14 +144,6 @@ test("task rail, header and facts use the phase colours of 统筹安排", {
       await facts.waitFor({ state: "hidden" });
     }
 
-    // Start a fresh document for the regular arrangement fixture after removing the synthetic task responses.
-    await page.unrouteAll({ behavior: "wait" });
-    await open("arrangement");
-    const delivery = page.locator("[data-agent-doing]").filter({ hasText: "验收新版外壳" });
-    const markInArrangement = delivery.getByRole("img");
-    await assertColour(markInArrangement, idle, "统筹安排 待交付");
-    assert.equal(await markInArrangement.getAttribute("aria-label"), "待交付", `${width} 统筹安排阶段名称`);
-    await snapshot("arrangement", delivery);
     assert.deepEqual(errors, []);
     await page.context().close();
   }

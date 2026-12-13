@@ -64,6 +64,27 @@ export const scenes = [
     ready: both(heading("项目设置", 1), text("登记 Git 固定来源"), text("重启后会变为未配置"), text("design-notes")) },
   // The report at the normal Today entrance.
   { name: "overview", path: p("overview"), widths: [1440, 390, 1024], prepare: restPointer, ready: both(heading("今天"), dailyReportReady) },
+  { name: "overview-decisions", path: p("overview"), widths: [1440, 390], ready: dailyReportReady,
+    before: page => page.route(`**/api/projects/${projectId}/decisions-for-me`, route => route.fulfill({ json: {
+      observedAt: ago(0), items: [
+        { kind: "decision_request", id: id(950), title: "首轮检查", proposedBy: "leader", at: ago(90), taskId: tasks.t1.id,
+          detail: `第一轮样本已经齐备，说明文档已固定。
+
+[里程碑](${p(`journey?stage=${stages.s1.id}`)}) · [检查说明](${p(`documents/${docs.rule.id}?revision=${docs.rule.rev}`)})`,
+          options: ["开始核对", "先补样本", "改到下一轮"], version: 1,
+          readerBrief: { question: "首轮样本齐了，现在开始核对吗？", facts: ["首轮样本已齐。", "检查说明已固定。", "建议：开始核对。"] } },
+        { kind: "decision_request", id: id(951), title: "回看时间", proposedBy: "leader", at: ago(60), taskId: null,
+          detail: "请选择下一次回看的时间。", options: ["明天上午", "明天下午"], version: 1,
+          readerBrief: { question: "下一次回看安排在什么时候？", facts: ["建议：明天上午。"] } },
+      ],
+    } })),
+    prepare: async page => {
+      await page.getByRole("button", { name: /首轮样本齐了，现在开始核对吗/ }).click();
+      await page.getByText("看完整说明", { exact: true }).click();
+      await page.locator("[data-today-block=decisions] h2").evaluate(node => node.scrollIntoView({ block: "start" }));
+      await restPointer(page);
+    },
+  },
   // One brief read in the center of 今天 (the day before the clock), opened from the inner rail.
   { name: "overview-brief", path: p(`overview?brief=${docs.briefYesterday.id}`), widths: [1440, 390], prepare: restPointer,
     ready: both(heading(docs.briefYesterday.title, 1), text("右栏信息核对开始实现")) },
@@ -156,25 +177,16 @@ export const scenes = [
   // 定时任务 beside the definitions; the link back from a timed Task lands on its item (`?timing=`).
   { name: "schedules-timed", path: p(`schedules?timing=${timedFocus}`), ready: both(heading("日程"), text("定时任务"), text("已停止，不再复制后续时点")) },
 
-  // 团队: 统筹安排 (the one Leader home) with the agent directory below 团队's sections, one agent's conversation.
-  { name: "arrangement", path: p("arrangement"), widths: [1440, 390, 1024], ready: both(heading("统筹安排"), text("前端实现")) },
-  // `/sessions` with no agent shows 统筹安排, the same main content `arrangement` already shoots; the picture is
-  // about the directory below it, so it opens the directory's own search (a documented interaction of its own,
-  // sessions.md) to actually show something `arrangement` does not, not a second copy of the same screen.
-  { name: "agents-directory", path: p("sessions"), widths: [1440, 390], ready: both(heading("统筹安排"), async page => { if ((page.viewportSize()?.width ?? 1440) >= 760) await page.locator(".session-navigation .session-nav-class").first().waitFor(); }),
-    prepare: async page => {
-      const narrow = (page.viewportSize()?.width ?? 1440) < 760;
-      if (narrow) {
-        await page.getByRole("button", { name: "打开项目导航" }).click();
-        await page.locator(".mobile-navigation .session-nav-class").first().waitFor();
-      }
-      const directory = page.getByRole("region", { name: "智能体目录" });
-      await directory.getByRole("button", { name: "搜索智能体" }).click();
-      await page.getByLabel("搜索智能体名称或职责").fill("前端");
-      await directory.getByRole("link", { name: /前端实现/ }).waitFor();
-    } },
-  // 项目用量 at the foot of 统筹安排, reached the way an agent's reminder links to it (the page scrolls to the anchor).
-  { name: "arrangement-usage", path: p("arrangement#project-usage"), ready: both(heading("项目用量"), text("今日与每日上限")) },
+  // 团队 (the team page of 2026-12-11): what is wrong first, then duties and their people, this week's changes and the spend.
+  // 统筹安排, the agent directory and 项目用量 are no longer pages of their own (/arrangement and /sessions open 团队).
+  { name: "team", path: p("team"), widths: [1440, 390, 1024], ready: both(heading("团队"), text("职责和人"), text("花了多少")) },
+  // 群助手 (canvas boards TeamGroups, GroupRoster, GroupAgent): the groups fixture is off by default (fixture/groups.mjs), so these three are shot
+  // with FIXTURE_GROUPS=1, one at a time after the others (screenshots.mjs `env`). 客户群 04 waits on its owner; its page shows the three choices.
+  { name: "team-groups", path: p("team"), widths: [1440, 390], env: { FIXTURE_GROUPS: "1" }, ready: both(heading("团队"), text("按服务对象")) },
+  { name: "team-groups-duty", path: p("team"), widths: [1440, 390], env: { FIXTURE_GROUPS: "1" }, ready: both(heading("团队"), text("按服务对象")),
+    prepare: page => page.locator("[data-team-groups]").evaluate(node => node.closest("section, li, [data-duty]")?.scrollIntoView({ block: "start" }) ?? node.scrollIntoView({ block: "start" })) },
+  { name: "groups", path: p("groups"), widths: [1440, 390, 1024], env: { FIXTURE_GROUPS: "1" }, ready: both(heading("群名册"), text("全部的群"), text("接群")) },
+  { name: "agent-group", path: p(`sessions?session=${encodeURIComponent(`owned:${id(1202)}`)}`), widths: [1440, 390], env: { FIXTURE_GROUPS: "1" }, ready: text("我来回：接管这个群") },
   // The other representative drawer-open 1024 shot (see task-drawer above); 已核对：1024 下右栏默认收起 is the fixture's
   // own confirmation that the default (no drawer) is what a fresh open shows, true for both shots below.
   { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [1440, 390, 1024], ready: agentReady },
@@ -182,12 +194,12 @@ export const scenes = [
   // An idle agent with two Tasks in its Session line: 接下来 in order, the second paused. At 390 the column rises from the bottom.
   { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], drawerButton: "会话详情", ready: text("从这里开始沟通") },
 
-  // 团队 › 职责, 复盘 and 分工讨论; 运行与接入 and 协作回执 open from the account menu.
+  // A duty's trial detail (reached from 团队), 分工讨论, and 复盘 as a filter of 文档; 运行与接入 and 协作回执 open from the account menu.
   // 独立验收 is the duty whose trial is past its review date: the page shows the trial as a span of time with the overdue part striped.
   { name: "team-roles", path: p(`roles?role=${roles.verify.id}`), widths: [1440, 390, 1024], ready: both(heading("独立验收", 1), text("提出依据")) },
   { name: "team-runtime", path: p("runtime"), widths: [1440, 390, 1024], ready: both(heading("运行与接入"), text("受管智能体")) },
   { name: "team-discussions", path: p("discussions"), widths: [1440, 390, 1024], ready: heading("分工讨论") },
-  { name: "team-reviews", path: p("reviews"), ready: both(heading("组织复盘"), text(docs.review.title)) },
+  { name: "team-reviews", path: p("documents?kind=organization_review"), ready: text(docs.review.title) },
   { name: "team-collaboration", path: p("collaboration"), ready: heading("协作回执") },
 
   // The first route's recent deliveries are read on request; open them so the picture shows how they were handled.

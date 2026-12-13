@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readdir, readlink, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readlink, readFile, rm, statfs, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import test from "node:test";
@@ -611,4 +611,60 @@ test("K3. dry run, stopped-window sync, read-only post-check and rollback on tem
   assert.deepEqual(atHooks.slice(-4), [["wait", next], ["stop", next], ["start", old], ["check", old]]);
   assert.equal(recovery.skillSync.commit, old);
   assert.deepEqual(recovery.skillVerification.workspaces[0].differentFiles, []);
+});
+
+test("release retention deletes only superseded and safely failed releases, with the previous worktree still usable for rollback", async t => {
+  const root = await mkdtemp(join(tmpdir(), "release-retention-"));
+  const config = { ...base(root), sourceSubdir: "source" };
+  const git = async (args, { cwd }) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const sha = (await git(["-C", repoRoot, "rev-parse", "HEAD"], { cwd: repoRoot })).trim();
+  const outside = join(config.releaseRoot, "unrelated");
+  t.after(async () => {
+    for (const id of await readdir(config.releaseRoot)) {
+      try { await git(["-C", repoRoot, "worktree", "remove", "--force", join(config.releaseRoot, id, "source")], { cwd: repoRoot }); } catch {}
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(outside, { recursive: true });
+  const readManifest = async () => JSON.stringify({ files: ["db.dump"] });
+  const runIsolated = async (id, extra = {}) => {
+    const fake = sim(extra);
+    const runner = (argv, options) => {
+      if (argv[0] !== "git") return fake.runner(argv, options);
+      if (argv[3] === "fetch") return "";
+      if (argv[3] === "rev-parse" && argv[4] === "origin/main") return sha;
+      if (argv[3] === "merge-base") return git([...argv.slice(1, -1), sha], options);
+      return git(argv.slice(1), options);
+    };
+    return run({ config, id, runner, allowNoPrevious: id === "r1", execute: true, env: ENV,
+      readManifest, log: quiet, listWorkingDirectories: () => [] });
+  };
+  await runIsolated("r1");
+  await assert.rejects(runIsolated("broken", { fail: { sh: 1 } }), /sh failed/);
+  assert.deepEqual((await readdir(config.releaseRoot)).sort(), ["broken", "r1", "unrelated"]);
+  const r2 = await runIsolated("r2");
+  assert.deepEqual(r2.acceptance.retention.removed, ["broken"]);
+  assert.deepEqual((await readdir(config.releaseRoot)).sort(), ["r1", "r2", "unrelated"]);
+  const r3 = await runIsolated("r3");
+  assert.deepEqual(r3.acceptance.retention, { keep: 2, removed: ["r1"], skipped: [] });
+  assert.deepEqual((await readdir(config.releaseRoot)).sort(), ["r2", "r3", "unrelated"]);
+  const worktrees = await git(["-C", repoRoot, "worktree", "list", "--porcelain"], { cwd: repoRoot });
+  assert.ok(!worktrees.includes(join(config.releaseRoot, "r1", "source")));
+  assert.equal((await stateOf(root, "broken")).failedAt, "build");
+  await rollback({ config, id: "r3", execute: true, log: quiet, runner: sim().runner });
+  assert.equal(await readlink(config.currentLink), join(config.releaseRoot, "r2"));
+  assert.equal((await git(["-C", join(config.releaseRoot, "r2", "source"), "rev-parse", "HEAD"], { cwd: repoRoot })).trim(), sha);
+});
+
+test("a threshold higher than available space stops release before hooks, worktrees or a state directory", async t => {
+  const root = await mkdtemp(join(tmpdir(), "pre-release-disk-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { bavail, bsize } = await statfs(root);
+  const env = { ...ENV, EVOLOOP_MIN_FREE_GIB: String(Math.ceil(bavail * bsize / (1024 ** 3)) + 1) };
+  const config = base(root);
+  await assert.rejects(run({ config, id: "low", execute: true, env, log: quiet, runner: () => assert.fail("no command may run") }),
+    /磁盘空间不足，发布尚未开始。剩余 \d+\.\d+ GiB/);
+  assert.deepEqual(await readdir(root), []);
+  assert.throws(() => loadConfig(JSON.stringify({ ...config, retainReleases: 1 }), join(root, "config.json")), /retainReleases/);
+  assert.equal(loadConfig(JSON.stringify({ ...config, retainReleases: 3 }), join(root, "config.json")).retainReleases, 3);
 });

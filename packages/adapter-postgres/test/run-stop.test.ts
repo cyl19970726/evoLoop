@@ -280,6 +280,38 @@ for (const ahead of ['submitted', 'blocked', 'message', 'neither'] as const) {
   });
 }
 
+const appTime = '2026-05-01T00:00:00.123Z';
+const rowTime = '2026-05-01T00:00:00.123456Z';
+
+test('blocking a submission preserves PostgreSQL row precision', async () => {
+  const f = await fixture('running');
+  await signedIntent(f, rowTime);
+  const client = await pool.connect();
+  try {
+    const store = new PgOrdinaryRunSubmissionStore(client, project);
+    const item = (await store.get(f.runId))!;
+    await store.update({ ...item, state: 'blocked', reason: 'waiting', version: 2, updatedAtUtc: appTime }, 1);
+  } finally { client.release(); }
+  const result = await pool.query("SELECT state, updated_at_utc=$2 AS precise FROM ordinary_run_submission WHERE run_id=$1", [f.runId, rowTime]);
+  assert.deepEqual(result.rows, [{ state: 'blocked', precise: true }]);
+});
+
+for (const action of ['confirm', 'cancel'] as const) {
+  test(`${action} preserves PostgreSQL row precision`, async () => {
+    const f = await fixture('running', true, rowTime);
+    const service = new WorkflowService({ ...deps, clock: { now: () => appTime } });
+    if (action === 'confirm') assert.equal((await stop(f, 1, reviewer, service)).status, 'applied');
+    const { message_id, version } = (await pool.query("SELECT message_id,version FROM session_message WHERE session_id=$1", [f.sessionId])).rows[0];
+    const result = await service.execute(reviewer, {
+      type: action === 'confirm' ? 'session.message.confirmSuperseded' : 'session.message.cancel',
+      projectId: project, operationId: randomUUID(), messageId: message_id, expectedVersion: version, reason: 'reviewed',
+    });
+    assert.equal(result.status, 'applied', JSON.stringify(result));
+    const row = await pool.query("SELECT state, updated_at=$2 AS precise, superseded_confirmed_at=$3 AS confirmed FROM session_message WHERE message_id=$1", [message_id, rowTime, appTime]);
+    assert.deepEqual(row.rows, [{ state: action === 'confirm' ? 'queued' : 'cancelled', precise: true, confirmed: action === 'confirm' ? true : null }]);
+  });
+}
+
 test('F8: a blocked signed intent is voided and runtime.run.reserve can dispatch the Task again after a stop', async () => {
   const f = await fixture('running');
   const signed = await signedIntent(f);

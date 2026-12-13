@@ -4,13 +4,10 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 
 ## 统筹安排与智能体目录（Task 0f8c7a15）
 
-| 地址 | 现在 |
+| 地址 | 现在（2026-12-11 团队页起） |
 | --- | --- |
-| `/arrangement`（团队 › 统筹安排，DEC-057；与 `/sessions` 未选智能体时相同） | 统筹安排（第 6 步按画稿重排，见[团队 · 第 6 步定下的五件事](team.md#第-6-步定下的五件事)）：现在的状态、今天的用量、系统层与业务层、冲突与动态，并带编排与执行队列；`?view=flow` 是动态 |
-| `/sessions`（无参数） | Task 34f2a392 起显示统筹安排（原统筹安排页整体搬来，不重排）；智能体目录在侧栏入口的下面，窄屏在“打开项目导航”里 |
-| `/sessions?session=` | 照旧打开具体智能体，保存的链接不变；“接下来”里的“在统筹安排中查看”链到统筹安排 |
-| `/sessions?view=flow` | 同一页的“动态”视图，地址不变 |
-| 现在的截图（三个空间之后） | [统筹安排 1440](../../assets/frontend-pages/arrangement-1440.png)、[智能体目录 1440](../../assets/frontend-pages/agents-directory-1440.png)、[智能体目录 390](../../assets/frontend-pages/agents-directory-390.png) |
+| `/arrangement`、`/sessions`（无参数） | 跳到[团队页](team.md#团队页2026-12-11-画稿)；统筹安排、它的动态视图、编排与执行队列不再是页面 |
+| `/sessions?session=` | 照旧打开具体智能体，侧栏照旧列智能体目录；“接下来”里的“去团队”链到团队页 |
 | Task 0f8c7a15 当时的截图 | [统筹安排 1440](../../assets/frontend-pages/team-arrangement-after-1440.png)、[智能体目录 1440](../../assets/frontend-pages/agents-directory-after-1440.png)、[智能体目录 390](../../assets/frontend-pages/agents-directory-after-390.png) |
 
 ## 这一页回答什么
@@ -197,16 +194,6 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 
 由 `npm run docs:screenshots` 用合成夹具生成，怎样重新生成见[页面截图](../architecture.md#页面截图)。
 
-![统筹安排，1440：右栏内嵌](../../assets/frontend-pages/arrangement-1440.png)
-
-![统筹安排，1024：默认收起右栏，没有第二层栏](../../assets/frontend-pages/arrangement-1024.png)
-
-![统筹安排，390](../../assets/frontend-pages/arrangement-390.png)
-
-![统筹安排的项目用量（从智能体右栏的上限提醒进入），1440](../../assets/frontend-pages/arrangement-usage-1440.png)
-
-![统筹安排的项目用量，390](../../assets/frontend-pages/arrangement-usage-390.png)
-
 ![智能体页，1440：右栏内嵌](../../assets/frontend-pages/agent-1440.png)
 
 ![智能体页，1024：默认收起右栏](../../assets/frontend-pages/agent-1024.png)
@@ -231,14 +218,14 @@ Session 页说明一个具体实例此刻在做什么、做出了什么；“Lea
 | 对话时间线（一轮工作） | `features/sessions/timelineRounds.ts`（把原生条目、保存消息和消息记录合成按时间排的“轮”，来源、折叠与分组规则）、`features/sessions/useMessageFacts.ts`（读消息记录的发送者、发送与开始时间、回复预览）、`features/sessions/businessNodes.ts`、`features/sessions/useBusinessNodes.ts`（业务节点的文字、标记、落点与排位；`session-business-nodes-ci-browser.test.ts`）、`features/sessions/roundPresentation.ts`、`features/sessions/RoundTimes.tsx`、`features/sessions/CoordinationLine.tsx`（折叠的一行与分组）、`features/sessions/SessionTimeline.tsx`（渲染与落点） | `timeline-rounds.test.ts`、`session-timeline-browser.test.ts`、`session-rounds-ci-browser.test.ts`（落在最后一次回复、折叠与分组、时间、来源与状态用语） |
 | 上下文与用量 | `features/sessions/UsageBudgetPanel.tsx`（上下文与用量卡片）、`features/sessions/usagePresentation.ts`（进度、今日、项目上限提醒） | `usage-presentation.test.ts`、`usage-budget-panel.test.ts`、`usage-today-large-browser.test.ts`（今日四格与统筹安排的项目用量在十亿量级下两种宽度可读，单位与完整值都在；无记录与记录为 0 的区别）、`runtime-environment-presentation.test.ts`（运行环境主行与上下文、今日、提醒的说法） |
 | 输入框 | `features/sessions/SessionComposer.tsx`（待办、排队、`/`、`@`、停止、粘贴与拖入文件的提示）、`features/sessions/fileGuard.ts`（拖入拦截与提示用语）、`shared/ui/codeBlock.tsx` 与 `codeBlockHtml.ts`（代码块的块头、复制、换行、改动着色，测试 `code-block.test.ts`、`code-block-ci-browser.test.ts`）、`features/sessions/queuedMessagePresentation.ts`（排队项的中文摘要、授权受阻提示）、`packages/ui` 的 `QueuedMessages`（限高与折叠）、`features/sessions/composerPresentation.ts`（Enter 与 Cmd/Ctrl+Enter 做什么、输入框上方的去向说明、单条回执的阶段）、`features/sessions/useDirectInput.tsx`（即时输入与回执）、`features/sessions/sessionCommand.ts` | `session-grant-blocked-browser.test.ts`（授权受阻的消息可见且页面可用）、`session-queue-area-browser.test.ts`（12 条排队时 1195 与 390 宽：时间线可滚、输入框在屏内、折叠展开、摘要与原文、撤回；无排队不变）、`queued-message-summary.test.ts`、`session-composer-browser.test.ts`（三个宽度，`EVOLOOP_AGENT_SCREENSHOT_DIR` 存截图）、`session-direct-input-layout-browser.test.ts`、`session-message-entry-browser.test.ts`、`session-conversation-presentation.test.ts`、`leader-insert-queue-browser.test.ts`（所有智能体页面同样的两个发送按钮与结果，1440 与 390 宽） |
-| 统筹安排 | `features/sessions/ArrangementPage.tsx`（页面）、`features/sessions/TeamLayers.tsx`（两张卡片、系统层、业务层）、`features/sessions/ArrangementPanel.tsx`（右栏）、`features/sessions/ArrangementParts.tsx`、`features/sessions/teamNowPresentation.ts`、`features/sessions/ProjectUsageSection.tsx`（项目用量块）、`features/sessions/arrangementModel.ts`（看板、空闲与风险规则，含分派是按旧版任务做的）、`features/sessions/arrangementPresentation.ts`（读取状态、“手上没有任务”的用语与阶段用语；按阶段的下一步与总览共用，在 `shared/workPresentation.ts`） | `arrangement-model.test.ts`、`arrangement-presentation.test.ts`、`usage-budget-panel.test.ts`（项目用量块）、`work-presentation.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts`、`arrangement-leader-seat-ci-browser.test.ts`（`FIXTURE_LEADER_DIRECTORY` 的三种读数、读屏与双职责）、`arrangement-browser.test.ts`、`cross-space-return-browser.test.ts` |
+| 统筹安排（旧页，地址已转到团队页；看板与规则仍供团队页用） | `features/sessions/ArrangementPage.tsx`（页面）、`features/sessions/TeamLayers.tsx`（两张卡片、系统层、业务层）、`features/sessions/ArrangementPanel.tsx`（右栏）、`features/sessions/ArrangementParts.tsx`、`features/sessions/teamNowPresentation.ts`、`features/sessions/ProjectUsageSection.tsx`（项目用量块）、`features/sessions/arrangementModel.ts`（看板、空闲与风险规则，含分派是按旧版任务做的）、`features/sessions/arrangementPresentation.ts`（读取状态、“手上没有任务”的用语与阶段用语；按阶段的下一步与总览共用，在 `shared/workPresentation.ts`） | `arrangement-model.test.ts`、`arrangement-presentation.test.ts`、`usage-budget-panel.test.ts`（项目用量块）、`work-presentation.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts`、`team-leader-seat-ci-browser.test.ts`（`FIXTURE_LEADER_DIRECTORY` 的三种读数在团队页和目录里的说法、读屏与双职责）、`arrangement-browser.test.ts`、`cross-space-return-browser.test.ts` |
 | 返回来处 | `features/sessions/sessionReturn.ts`（智能体页认哪些来处）、`shared/returnLink.ts`、`shared/ui/ReturnLink.tsx` | `return-link.test.ts`、`session-conversation-presentation.test.ts`、`cross-space-return-browser.test.ts` |
 | Leader 安排的数据 | `shared/leaderWorkLoad.ts`（任务索引分页与阶段名）、`shared/queueClient.ts`；执行队列 `features/workflow/ResidentQueuePanel.tsx` 与分派、确认 `features/workflow/TaskRuntimeTab.tsx` 显示在任务详情的“运行与关联”，见[任务](tasks.md) | `leader-work-load.test.ts`、`leader-work-overview-browser.test.ts` |
 | 数据来源 | `packages/contracts/src/session-timeline.ts`、`packages/adapter-claude-agent-sdk/src/index.ts`、`packages/adapter-codex-app-server/src/workspace-map.ts`、`apps/coordinator/src/runtime/routed.ts` | — |
 
 ## 相关
 
-- 调度的动态数据流（统筹安排 › 动态，已接真实调度板）：[动态](flow-view.md)
+- 调度的动态数据流（原统筹安排 › 动态）：[动态](flow-view.md)
 
 - 产品：[对象关系与能力职责](../../product/workbench.md#对象关系与能力职责)、[职责与 Session](../../product/division-core-flow.md#职责session-与项目初始安排)、[从需求到 Leader 安排](../../product/leader.md#场景-1从需求到-leader-安排)
 - 合同：[Session 工作观察](../../architecture/contracts.md#session-工作观察有界读取同一份事实)、[职责与 Session](../../architecture/contracts.md#职责与-session)、[具体承接与职责分开](../../architecture/contracts.md#具体承接与职责分开)
