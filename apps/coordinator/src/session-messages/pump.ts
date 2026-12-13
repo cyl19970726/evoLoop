@@ -346,8 +346,12 @@ export class SessionMessagePump {
         return;
       }
       const match=await findUnboundTurn(runtime,binding,first,record,provider);
-      if(!match.turn||hasUncheckedNativeTurn(record,match.checkedTurns,
-        this.liveNativeObservation(message.projectId,session.id,binding))){
+      const observed=this.liveNativeObservation(message.projectId,session.id,binding);
+      // A thread can report activity before the next Turn's identity arrives.
+      const identifiedActiveTurn=match.turn?.status==='inProgress'&&
+        observed?.currentTurn?.status==='inProgress'&&observed.currentTurn.id===match.turn.id;
+      if(!match.turn||(observed?.status==='active'&&!identifiedActiveTurn)||
+        hasUncheckedNativeTurn(record,match.checkedTurns,observed)){
         if(record.state==='dispatching')await this.deps.service.markUnknown(message.projectId,message.id,
           match.turn||match.incomplete?'Original operation marker not confirmed within bounded native history'
             :'No unique original operation marker in owned native history');

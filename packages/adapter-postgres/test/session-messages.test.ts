@@ -11,7 +11,10 @@ import { WorkflowService } from '@evoloop/core';
 import { SessionMessageService,applySessionMessage } from '@evoloop/core/session-messages';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
 import { leaseFencedUnitOfWork } from '../../../apps/coordinator/src/lease.ts';
-import { turnFailure } from '@evoloop/adapter-codex-app-server';
+import { CodexAppServerAdapter,turnFailure } from '@evoloop/adapter-codex-app-server';
+import { NativeObservationService } from '@evoloop/core/native-observation';
+import { NativeObservationBridge } from '../../../apps/coordinator/src/runtime/native-observation.ts';
+import { bindingOf } from '../../../apps/coordinator/src/runtime/runner.ts';
 import { PgSessionMessages } from '../src/session-messages.ts';
 import { commandSchema } from '@evoloop/contracts';
 import type { SessionMessageManualStopEvidence,SessionMessageRecord } from '@evoloop/contracts/session-messages';
@@ -691,6 +694,101 @@ test('unbound message recovery waits for complete history and an idle thread bef
       assert.equal(starts,0);
       assert.deepEqual(errors,[]);
       assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)))?.phase,'blocked');
+    });
+  }
+});
+
+test('ordinary message recovery verifies which Turn owns live thread activity before binding',async t=>{
+  for(const scenario of ['duplicate','unique after activity','identified active','directory ended']){
+    await t.test(scenario,async t=>{
+      const targetSessionId=randomUUID(),threadId=randomUUID(),originalId=randomUUID(),nextId=randomUUID();
+      await seedFullSession(targetSessionId,threadId);
+      const message={...item(),target:{kind:'owned' as const,sessionId:targetSessionId}};
+      await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(message));
+      const startedAt=Date.parse('2026-12-13T03:52:02.229Z');
+      let nowMs=startedAt;
+      const clock={now:()=>new Date(nowMs).toISOString()};
+      const local=new SessionMessageService({uow,clock,ids:{next:randomUUID},
+        grantFor:async()=>({...grant,sessionId:targetSessionId})});
+      const operationId=randomUUID();
+      await local.beginDispatch(projectId,message.id,randomUUID(),operationId,qualified);
+      await local.markUnknown(projectId,message.id,'lost native acknowledgement');
+      const pending=local.pending.bind(local);
+      t.mock.method(local,'pending',async()=> (await pending(projectId)).filter(record=>record.id===message.id));
+      const binds=t.mock.method(local,'bindTurn');
+      const settlements=t.mock.method(local,'settle');
+
+      const session=await local.session(projectId,targetSessionId);
+      assert.ok(session);
+      const binding=bindingOf(session);
+      const fixture=fileURLToPath(new URL('./session-message-history-fixture.mjs',import.meta.url));
+      const runtime=new CodexAppServerAdapter({executable:process.execPath,
+        spawnArgs:[fixture,scenario,threadId,binding.nativeSessionId!,binding.cwd,operationId,originalId,nextId],requestTimeoutMs:3000,
+        verifyBinding:async candidate=>candidate.projectId===projectId&&candidate.sessionId===targetSessionId&&
+          candidate.nativeThreadId===threadId});
+      const bridge=new NativeObservationBridge({service:new NativeObservationService({uow,clock}),
+        canWrite:()=>true,projects:async()=>[projectId],session:(p,id)=>local.session(p,id),now:clock.now});
+      t.after(async()=>{bridge.detach();await runtime.close();await bridge.drain();});
+      await runtime.open();
+      bridge.attach(runtime);
+      await bridge.opened();
+      await runtime.registerBinding(binding);
+      await runtime.listTurns(binding);
+      assert.equal(bridge.current(projectId,targetSessionId)?.currentTurn?.id,originalId);
+
+      const errors:unknown[]=[];
+      const pump=new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],
+        canStart:async()=>true,canWrite:()=>true,pollIntervalMs:1000,onError:error=>errors.push(error),
+        now:()=>nowMs,nativeTurn:(p,id)=>bridge.current(p,id)});
+      const before=await local.detail(projectId,message.id);
+      const gateBefore=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId));
+      assert.equal(before.message.state,'unknown');
+      assert.equal(before.processing?.state,'unknown');
+      assert.equal(before.processing?.nativeTurnId,null);
+      assert.equal(before.processing?.response,null);
+
+      nowMs+=660_000;
+      await pump.tick();
+      const first=await local.detail(projectId,message.id);
+      const observation=bridge.current(projectId,targetSessionId);
+      assert.equal(observation?.status,'active');
+      assert.equal(observation?.currentTurn?.id,originalId);
+      assert.equal(observation?.currentTurn?.status,
+        scenario==='identified active'||scenario==='directory ended'?'inProgress':'completed');
+      if(scenario==='identified active'){
+        assert.equal(first.message.state,'processing');
+        assert.equal(first.processing?.state,'running');
+        assert.equal(first.processing?.nativeTurnId,originalId);
+        assert.equal(binds.mock.callCount(),1);
+      }else{
+        assert.deepEqual(first,before,'unexplained activity must leave both records unknown and unbound');
+        assert.equal(binds.mock.callCount(),0);
+      }
+      assert.equal(settlements.mock.callCount(),0);
+
+      nowMs+=5000;
+      await pump.tick();
+      const result=await local.detail(projectId,message.id);
+      if(scenario==='duplicate'){
+        assert.deepEqual(result,before);
+        assert.equal(binds.mock.callCount(),0);
+        assert.equal(settlements.mock.callCount(),0);
+        assert.equal((await local.pending(projectId)).length,1);
+      }else{
+        assert.equal(result.message.state,'replied');
+        assert.equal(result.processing?.state,'completed');
+        assert.equal(result.processing?.operationId,operationId);
+        assert.equal(result.processing?.nativeTurnId,originalId);
+        assert.equal(result.processing?.response,'Reply from '+originalId);
+        assert.equal(binds.mock.callCount(),1);
+        assert.equal(settlements.mock.callCount(),1);
+        assert.equal((await local.pending(projectId)).length,0);
+      }
+      await pump.tick();
+      assert.deepEqual(await local.detail(projectId,message.id),result);
+      assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),gateBefore);
+      assert.equal((await runtime.inspect(binding) as {turnStarts:number}).turnStarts,0);
+      assert.deepEqual(errors,[]);
     });
   }
 });
