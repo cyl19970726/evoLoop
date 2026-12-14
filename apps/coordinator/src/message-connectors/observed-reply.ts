@@ -3,13 +3,15 @@ import { isDeepStrictEqual } from "node:util";
 import type { ConnectorRouteRecord } from "@evoloop/contracts/message-connectors";
 import type { ConnectorIngressPumpDeps, DeliveryDecision, DeliveryMessage } from "./pump.js";
 import type { ObservedPolicy } from "./observed-config.js";
+import { ConnectorIngressError } from "./blockage.js";
+import { readInbox } from "./inbox-status.js";
 
 type Row=Record<string,unknown>;
 type Route=ConnectorRouteRecord;
 export type Pin={applicationId:string;connectionId:string;conversationId:string;threadId:string;policyHash:string;
   routePolicy:Pick<Route,"targetSessionId"|"senderActorId"|"targetActorId"|"sendTargets"|"senderIds"|"internalTargets">
     & {sendText:boolean;subscribe:boolean}};
-export type Claim={routeVersion:number;observed:boolean;owner?:string|null;epoch?:number|null;
+export type Claim={routeVersion:number;observed:boolean;retryAllowed?:boolean;owner?:string|null;epoch?:number|null;
   cursorStart?:number|null;cursorEnd?:number|null;pin?:Pin;tokenHash?:string};
 export type Origin={applicationId:string;creationId:string;turnId:string;threadId:string;policyHash:string;
   claimTokenHash:string;transportTokenHash:string;sourcesHash:string};
@@ -18,12 +20,13 @@ type Candidate={id:number;start:number;end:number;routeVersion:number};
 type Context={
   deps:ConnectorIngressPumpDeps; route:Route; delivery:Candidate; policy:ObservedPolicy;
   saved:DeliveryDecision|null; sourceIds:Map<number,string>;
+  canCall():boolean;
   authorized(create:boolean):Promise<boolean>;
 };
 
 export const sha=(text:string)=>createHash("sha256").update(text,"utf8").digest("hex");
 function requireMatch(ok:unknown):asserts ok{
-  if(!ok)throw new Error("Observed reply evidence is incomplete or inconsistent; inspect original delivery");
+  if(!ok)throw new ConnectorIngressError("reply_unconfirmed", "Observed reply evidence is incomplete or inconsistent; inspect original delivery");
 }
 function token(value:unknown):string{
   requireMatch(typeof value==="string"&&/^[0-9a-f]{48}$/.test(value));return value;
@@ -36,6 +39,8 @@ export function replyPin(route:Route,policy:ObservedPolicy):Pin{
       sendText:route.capabilities.sendText,subscribe:route.capabilities.subscribe}};
 }
 export function verifyBinding(binding:Row,route:Route,policy:ObservedPolicy){
+  if(binding.observed_reply!==true||binding.application_id===undefined||binding.reply_policy===undefined)
+    throw new ConnectorIngressError("observed_capability_missing", "wx gateway does not advertise observed reply capability");
   requireMatch(binding.observed_reply===true&&binding.application_id===policy.applicationId&&
     binding.reply_policy==="authorized"&&
     binding.conversation_id===route.source.conversationId&&binding.control==="active"&&binding.owner===route.owner&&
@@ -59,6 +64,11 @@ export function responseFor(route:Route,messages:DeliveryMessage[],review:boolea
     Array.from(response).length<=2000&&bytes<=16000&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(response);
   const action=failed||bytes>65536||review||bounded?"defer":response?(sendable?"reply":"draft"):"skip";
   return {action,response} as const;
+}
+type UnhandledEvent = {eventKind?:string};
+export function requiresReview(events:UnhandledEvent[], messages:DeliveryMessage[]) {
+  return events.some(event => messages.length===0 ||
+    event.eventKind!=="message_updated");
 }
 
 function originalMessages(route:Route,messages:DeliveryMessage[],sources:Map<number,string>,turn:string){
@@ -84,12 +94,9 @@ async function observe(ctx:Context){
   requireMatch(attempt?.recordTurnId&&attempt.routeVersion===delivery.routeVersion);
   const turn=attempt.recordTurnId;
   const messages=await store.messages(...args);
-  requireMatch((await store.unhandled(...args)).length===0);
+  requireMatch(!requiresReview(await store.unhandled(...args),messages));
   const original=originalMessages(route,messages,sourceIds,turn);
-  const status=await deps.gateway.call("inbox_status",scope);
-  requireMatch(status.state==="ok"&&status.result.conversation_id===cid&&status.result.owner===route.owner&&
-    status.result.epoch===route.epoch&&Array.isArray(status.result.deliveries));
-  const rows=status.result.deliveries as Row[];
+  const rows=await readInbox(deps.gateway,route,true);
   const matched=rows.filter(r=>r.delivery_id===delivery.id), row=matched[0];
   const identity=(r:Row)=>r.delivery_id===delivery.id&&r.owner===route.owner&&r.epoch===route.epoch&&
     r.session_ref===route.sessionRef&&r.thread_id===route.targetThreadId&&r.turn_id===turn;
@@ -133,35 +140,52 @@ async function observe(ctx:Context){
   return {key,full,shared,original,claimToken,transportToken,replied,final,finish:attempt.finishStatus};
 }
 
-/** One external write at most. Unknown results never authorize a repeated call. */
+/** One external write per tick, using the original immutable intent. */
 export async function driveObserved(ctx:Context):Promise<boolean>{
   const {route,delivery,policy,deps,saved}=ctx;
   const store=deps.decisions!;
+  const createPending=!saved||saved.state==="prepared";
   requireMatch(store.advanceObserved&&store.prepareObserved&&store.claim&&route.mode==="standard"&&
-    route.conversationKind==="group"&&route.source.provider==="wechat"&&await ctx.authorized(!saved));
+    route.conversationKind==="group"&&route.source.provider==="wechat"&&await ctx.authorized(createPending));
   const seen=await observe(ctx);
   const scope={conversation_id:route.source.conversationId,delivery_id:delivery.id};
   const base={...scope,turn_id:seen.shared.turnId,request_id:seen.key};
-  if(!saved){
+  const create=async(creationId:string)=>{
+    if(!ctx.canCall())return;
+    const result=await deps.gateway.call("create_reply_once",{...base,creation_id:creationId,
+      token:seen.claimToken,text:seen.original.content});
+    if(result.state==="ok"|| (result.state==="rejected"&&result.code==="already_created"))return;
+    if(result.state==="rejected"&&result.code==="creation_conflict")
+      throw new ConnectorIngressError("reply_conflict","The original wx reply key belongs to another creation");
+    throw new ConnectorIngressError("reply_unconfirmed","The original wx reply creation must be read back");
+  };
+  if(createPending){
     requireMatch(!seen.replied&&policy.enabled&&seen.finish===null);
-    const creationId=randomBytes(16).toString("hex");
+    const creationId=saved?.observed?.creationId??randomBytes(16).toString("hex");
     const intent={projectId:route.projectId,bindingId:route.bindingId,deliveryId:delivery.id,
       routeVersion:delivery.routeVersion,routeOwner:route.owner,routeEpoch:route.epoch,routeSessionRef:route.sessionRef,
       conversationId:scope.conversation_id,cursorStart:delivery.start,cursorEnd:delivery.end,
       decision:"reply" as const,requestId:seen.key,content:seen.original.content,observed:{...seen.shared,creationId}};
-    requireMatch(await ctx.authorized(true)&&await store.prepareObserved(intent));
+    if(!saved)requireMatch(await ctx.authorized(true)&&await store.prepareObserved(intent));
     requireMatch(await ctx.authorized(true)&&await store.advanceObserved({...intent,state:"prepared"},"attempted"));
-    requireMatch(await ctx.authorized(true));
-    await deps.gateway.call("create_reply_once",{...base,creation_id:creationId,token:seen.claimToken,text:intent.content});
+    await create(creationId);
     return false; // Even a successful create is not an observed send.
   }
-  requireMatch(saved.observed&&saved.state!=="prepared"&&saved.state!=="completed");
+  requireMatch(saved?.observed&&saved.state!=="completed");
   const completing=saved.state==="complete_attempted"||saved.state==="complete_unknown";
-  if(completing&&!seen.replied)return false;
-  requireMatch(completing===seen.replied);
+  requireMatch(!seen.replied||completing);
   const params={...base,creation_id:saved.observed.creationId};
   const result=await deps.gateway.call("reply_result",params);
-  if(result.state!=="ok")return false;
+  if(result.state==="rejected"&&result.code==="not_found"&&saved.state==="attempted"&&!seen.replied){
+    // The upstream transaction proves no creation and no occupation of the fixed key.
+    requireMatch(await ctx.authorized(true));
+    await create(params.creation_id);
+    return false;
+  }
+  if(result.state==="rejected"&&result.code==="creation_conflict")
+    throw new ConnectorIngressError("reply_conflict","The original wx reply key belongs to another creation");
+  if(result.state!=="ok")
+    throw new ConnectorIngressError("reply_unconfirmed","The original wx reply result could not be confirmed");
   const r=result.result;
   requireMatch(r.application_id===policy.applicationId&&r.conversation_id===scope.conversation_id&&
     r.request_id===seen.full&&r.creation_id===params.creation_id&&r.text_sha256===sha(seen.original.content));
@@ -169,16 +193,22 @@ export async function driveObserved(ctx:Context):Promise<boolean>{
   requireMatch((r.status==="ui_observed"||r.status==="recipient_confirmed")&&r.attempt_number===1&&await ctx.authorized(false));
   if(saved.state==="attempted"){
     requireMatch(await store.advanceObserved(saved,"observed"));
-  }else if(saved.state==="observed"){
-    requireMatch(await store.advanceObserved(saved,"complete_attempted")&&await ctx.authorized(false));
-    await deps.gateway.call("complete_observed_reply",{...params,token:seen.claimToken,
+  }else if(!seen.replied){
+    requireMatch(seen.claimToken&&(completing||await store.advanceObserved(saved,"complete_attempted")));
+    if(!ctx.canCall())return false;
+    const completed=await deps.gateway.call("complete_observed_reply",{...params,token:seen.claimToken,
       reason:"Original reply observed for the recorded Turn"});
+    if(completed.state!=="ok")
+      throw new ConnectorIngressError("reply_unconfirmed","The original wx reply association must be read back");
   }else if(seen.final){
     requireMatch(await store.advanceObserved(saved,"completed"));
     return true;
-  }else if(seen.finish===null){
-    requireMatch(await store.advanceObserved(saved,"finish")&&await ctx.authorized(false));
-    await deps.gateway.call("finish_turn",{...scope,token:seen.transportToken,status:"completed"});
+  }else{
+    requireMatch(seen.finish==="completed"||(seen.finish===null&&await store.advanceObserved(saved,"finish")));
+    if(!ctx.canCall())return false;
+    const finished=await deps.gateway.call("finish_turn",{...scope,token:seen.transportToken,status:"completed"});
+    if(finished.state!=="ok")
+      throw new ConnectorIngressError("finish_unconfirmed","The original wx Turn finish must be read back");
   }
   return false;
 }
