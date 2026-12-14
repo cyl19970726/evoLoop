@@ -99,6 +99,44 @@ export interface RoleRuntimeSkill extends SkillCandidate {
 /** Live answer to "what does this Role have now". Computed on every read; nothing here is cached. */
 export interface RoleDescriptionDelivery {
   sessionId: string; name: string | null; currentVersion: number; deliveredVersion: number | null; deliveredAt: string | null;
+  /**
+   * The Session's latest work: a message Turn (its recorded Role pointer gives the exact version) or a Run (matched to
+   * the version accepted when the Run was created). Null when it has done neither.
+   */
+  lastWorkedAt?: string | null; lastWorkedKind?: "run" | "message" | null; lastWorkedVersion?: number | null;
+  /**
+   * Whether this Session's version carries the same working text as the Role's text in force. A binding revision repeats
+   * the accepted text under a new version number, so a lower number alone does not mean the Session is behind.
+   */
+  sameTextAsRole?: boolean;
+}
+/**
+ * Live answer to "is this duty in force, and is it working": who accepted the text agents work by, what is still
+ * pending, which version each bound Session has and last worked with, and the work done in a recent window.
+ * Computed on every read.
+ */
+export interface RoleStanding {
+  projectId: string; roleId: string; windowDays: number; sinceUtc: string;
+  /**
+   * The text in force: the latest trial/active revision that was accepted, kept by a review or pinned by a binding (the
+   * highest version any Session was told). `decision`, `actorId`, `reason` and `atUtc` are the latest acceptance or keeping
+   * review at or before it. Null when the Role has never been accepted.
+   */
+  effective: { revisionId: string; version: number; state: "trial" | "active"; decision: "accept-trial" | "activate" | "continue-trial";
+    actorId: string; reason: string; atUtc: string } | null;
+  /** A revision waiting for role.decide; agents keep working by `effective` meanwhile. */
+  pending: { revisionId: string; version: number; state: "candidate" | "deferred"; proposedBy: string; proposedAtUtc: string; reason: string;
+    deferred: { actorId: string; reason: string; atUtc: string } | null } | null;
+  sessions: RoleDescriptionDelivery[];
+  evidence: {
+    firstTask: { id: string; title: string; state: string } | null;
+    /** Tasks the Role owns now, by state. */
+    tasks: Record<string, number>;
+    /** Runs of the Role's Sessions created in the window, by state. */
+    runs: Record<string, number>;
+    /** Deliveries from those Runs in the window; `reworkedTasks` delivered more than once; `used` observed as used by a consumer. */
+    deliveries: { count: number; tasks: number; reworkedTasks: number; used: number };
+  };
 }
 export interface RoleRuntimeView {
   roleDescriptions?: RoleDescriptionDelivery[];

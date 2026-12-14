@@ -54,11 +54,18 @@ export async function applyRole(tx: RoleTransaction, principal: Principal, input
   if (!previous) return fail("NOT_FOUND", "role not found");
   if (previous.version !== command.expectedVersion) return fail("VERSION_CONFLICT", "role revision changed", previous.version);
   let state = previous.state, reviewAtUtc = previous.reviewAtUtc, mergeTargetRoleId = previous.mergeTargetRoleId, reason = "";
+  let restored: RoleRevision | undefined;
   if (command.type === "role.decide") {
     if (state !== "candidate" && state !== "deferred") return fail("INVALID_STATE", "only candidate or deferred proposals can be decided");
     if (command.decision === "accept-trial" && date(previous.reviewAtUtc) <= date(context.nowUtc)) return fail("INVALID_TRIAL", "trial review date must still be in the future at acceptance");
     state = command.decision === "accept-trial" ? "trial" : command.decision === "reject" ? "rejected" : "deferred";
     reason = command.reason;
+    // A Role accepted before (trial start recorded) is pending only a revision. Rejecting that revision returns the Role
+    // to its last trial/active state and text, which its Sessions still work by, instead of closing the Role.
+    if (command.decision === "reject" && previous.trialStartedAtUtc) {
+      restored = await tx.getLastStandingRevision(previous.id) ?? undefined;
+      if (restored) ({ state, reviewAtUtc, mergeTargetRoleId } = restored);
+    }
   } else if (command.type === "role.review") {
     if (state !== "trial" && state !== "active") return fail("INVALID_STATE", "trial or active role required for review");
     if (command.decision === "continue-trial") {
@@ -115,7 +122,7 @@ export async function applyRole(tx: RoleTransaction, principal: Principal, input
     state = "retired";
     reason = `${command.reason}; knowledge: ${command.knowledgeDisposition}; runtime: ${command.runtimeDisposition}`;
   }
-  const nextProposal = { ...previous.proposal };
+  const nextProposal = { ...(restored?.proposal ?? previous.proposal) };
   if (command.type === "role.classify") {
     nextProposal.roleClass = command.roleClass;
     if (command.templateKey === null) delete nextProposal.templateKey;
