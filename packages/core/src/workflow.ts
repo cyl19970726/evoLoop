@@ -1,3 +1,4 @@
+import { pullRequestBinding, pullRequestUrl } from "@evoloop/contracts";
 import { NEW_TASK_METHOD, acceptanceConditions, hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
 import type {
   AppliedResult,
@@ -21,7 +22,7 @@ import { ArtifactReferenceError, parseArtifactReference } from "@evoloop/contrac
 import type { Transaction } from "@evoloop/contracts/ports";
 import { currentRetentions } from "./runtime/basis.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
-import { assertNotRejectedResubmission } from "./resubmission-guard.js";
+import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmission-guard.js";
 import { appendObservationRework } from "./task-dispatch-guard.js";
 
 type WorkflowCommand = Extract<
@@ -176,12 +177,24 @@ async function newTaskRevision(
  * The `merged` boundary (Task b5993311): the Delivery must name a PR number and its head commit, and the repository must show that PR merged into the main
  * line. What the closer says about it is never read; only `mergeFacts` is.
  */
-async function requireMerged(projectId: string, delivery: { artifactRef: string; artifactRevision: string }, mergeFacts: MergeFactReader | undefined): Promise<void> {
-  const pullRequest = pullRequestNumber(delivery.artifactRef);
-  const head = delivery.artifactRevision.trim().toLowerCase();
-  if (pullRequest === null || !/^[0-9a-f]{40}$/.test(head))
-    throw new DomainError("MERGE_NOT_VERIFIABLE", "this Task closes only when its PR is merged, but the latest Delivery does not name a PR number and a full head commit; record a Delivery whose artifact is the PR (…/pull/N) and whose revision is its head commit");
-  const fact = mergeFacts ? await mergeFacts({ projectId, pullRequest, head }) : { state: "unreadable" as const, detail: "no repository reader is configured for this service" };
+type PrDelivery = Pick<Delivery, "artifactRef" | "artifactRevision">;
+
+function mergeTarget(latest: PrDelivery | undefined, boundUrl: string | null) {
+  if (!latest) return null;
+  const url = pullRequestUrl(latest.artifactRef);
+  if (!url || url !== boundUrl || !/^[a-f0-9]{40}$/i.test(latest.artifactRevision)) return null;
+  const {host, pathname} = new URL(url);
+  const repository = host + pathname.slice(0, pathname.lastIndexOf("/pull/"));
+  return {repository, pullRequest: Number(pathname.split("/").at(-1)), head: latest.artifactRevision.toLowerCase()};
+}
+
+async function requireMerged(projectId: string, deliveries: readonly PrDelivery[], mergeFacts: MergeFactReader | undefined): Promise<void> {
+  const binding = pullRequestBinding(deliveries);
+  if (binding.problem) throw new DomainError(binding.conflict ? "TASK_PR_MISMATCH" : "MERGE_NOT_VERIFIABLE", binding.problem);
+  const target = mergeTarget(deliveries.at(-1), binding.url);
+  if (!target) throw new DomainError("MERGE_NOT_VERIFIABLE", "最新交付缺少可核对的绑定 PR 地址或完整提交。");
+  const {pullRequest, head} = target;
+  const fact = mergeFacts ? await mergeFacts({projectId, ...target}) : { state: "unreadable" as const, detail: "no repository reader is configured for this service" };
   if (fact.state === "merged") return;
   if (fact.state === "unreadable")
     throw new DomainError("MERGE_FACT_UNREADABLE", `the merge of PR #${pullRequest} (head ${head.slice(0, 8)}) could not be read, so the Task cannot close: ${fact.detail}`);
@@ -195,14 +208,18 @@ export function pullRequestNumber(artifactRef: string): number | null {
 }
 
 /** The completion boundary of a Task as it reads back: declared, and met or not met now. `merged` asks the repository (`mergeFacts`); nothing is cached or taken on trust. */
-export async function completionView(projectId: string, boundary: "delivered" | "merged", latest: { artifactRef: string; artifactRevision: string; technicalResult?: string } | null,
+export async function completionView(projectId: string, boundary: "delivered" | "merged", deliveries: readonly PrDelivery[],
   mergeFacts: MergeFactReader | undefined): Promise<TaskCompletionView> {
   if (boundary === "delivered") return { boundary, met: null, pullRequest: null, head: null, fact: null, reason: "边界是 delivered：交付通过技术检查并被使用后即可关闭，不要求 PR 已合并" };
+  const latest = deliveries.at(-1);
+  const binding = pullRequestBinding(deliveries);
+  if (binding.problem) return { boundary, met: null, pullRequest: null, head: null, fact: null, reason: binding.problem };
   if (!latest) return { boundary, met: false, pullRequest: null, head: null, fact: null, reason: "边界是 merged：还没有交付，没有可核对的 PR" };
   const pullRequest = pullRequestNumber(latest.artifactRef), head = latest.artifactRevision.trim().toLowerCase();
-  if (pullRequest === null || !/^[0-9a-f]{40}$/.test(head))
-    return { boundary, met: false, pullRequest, head: head || null, fact: null, reason: "边界是 merged：最新交付没有写明 PR 号（…/pull/N）和完整头提交，系统无法核对合并" };
-  const fact = mergeFacts ? await mergeFacts({ projectId, pullRequest, head }) : { state: "unreadable" as const, detail: "服务没有配置仓库读取" };
+  const target = mergeTarget(latest, binding.url);
+  if (!target)
+    return { boundary, met: null, pullRequest, head: head || null, fact: null, reason: "边界是 merged：最新交付没有写明 PR 号（…/pull/N）和完整头提交，系统无法核对合并" };
+  const fact = mergeFacts ? await mergeFacts({projectId, ...target}) : { state: "unreadable" as const, detail: "服务没有配置仓库读取" };
   if (fact.state === "merged") return { boundary, met: true, pullRequest, head, fact, reason: `边界是 merged：PR #${pullRequest} 已合并进主干（${fact.detail}）` };
   if (fact.state === "not_merged") return { boundary, met: false, pullRequest, head, fact, reason: `边界是 merged：PR #${pullRequest} 还没有合并进主干（${fact.detail}）` };
   return { boundary, met: null, pullRequest, head, fact, reason: `边界是 merged：PR #${pullRequest} 的合并状态读不到，不能判断（${fact.detail}）` };
@@ -445,6 +462,7 @@ export async function applyWorkflow({
       if ((await tx.listRuntimeRuns(task.id)).some(run => ["requested", "dispatching", "running", "unknown"].includes(run.state)))
         throw new DomainError("TASK_BUSY", "resolve the current or uncertain run before recording delivery");
       // A delivery that repeats an artifact the consumer already sent back, against an unchanged Task, is refused (Task 399fdac2).
+      await assertTaskPullRequest(tx, task.id, c);
       await assertNotRejectedResubmission(tx, task.id, { artifactRevision: c.artifactRevision, contentHash: c.contentHash });
       const proposal = await tx.getTaskProposal(task.id);
       let submittedByActorId: string | null = actorId;
@@ -505,6 +523,9 @@ export async function applyWorkflow({
       const task = found(await tx.getTask(c.taskId), "task");
       if (task.state !== "in_progress") throw new DomainError("INVALID_STATE", "consumer observation requires in-progress task");
       const proposal = await tx.getTaskProposal(task.id);
+      if (proposal?.completionBoundary === "merged" && c.result === "used" &&
+          (delivery.taskRevisionId !== task.currentRevisionId || (await tx.listDeliveries(task.id)).at(-1)?.id !== delivery.id))
+        throw new DomainError("STALE_DELIVERY", "请在当前任务修订的最新交付上核对 PR 和完整提交后登记验收。");
       if (proposal?.acceptanceMode && c.result === "used" && delivery.technicalResult === "passed")
         await requireCurrentPassedRun(tx, delivery);
       if (proposal?.acceptanceMode && proposal.consumer && c.observer !== proposal.consumer)
@@ -611,7 +632,7 @@ export async function applyWorkflow({
             throw new DomainError("TRUSTED_HUMAN_REQUIRED", "current Delivery lacks the declared human's use");
         }
         // The completion boundary comes after the delivery and use checks: `merged` adds one condition, it replaces none.
-        if (proposal?.completionBoundary === "merged") await requireMerged(c.projectId, latest, mergeFacts);
+        if (proposal?.completionBoundary === "merged") await requireMerged(c.projectId, deliveries, mergeFacts);
         closureEvidence = {deliveryId:latest.id,decisionId:null,sourceInboxId:null,sourceEventId:null,sourceTaskId:null,waitingInboxId:null,handoffDispatchId:null,handoffTaskId:null};
       } else {
         if (proposal?.useRequired || proposal?.acceptanceMode) throw new DomainError("USE_NOT_OBSERVED", "a cognition decision cannot replace required consumer use");

@@ -261,3 +261,5 @@ export interface DocumentDetail { document: Document; current: DocumentRevision;
 export const capabilities = { processMarkdown: true, basisReview: true, git: false, html: false, feishu: false, wiki: false, runtime: false } as const;
 
 export * from "./host-disk-space.js";
+
+export { pullRequestBinding, pullRequestUrl } from "./pull-request.js";

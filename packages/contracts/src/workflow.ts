@@ -297,10 +297,12 @@ export interface TaskCompletionView {
   pullRequest: number | null;
   head: string | null;
   fact: MergeFact | null;
+  /** The last delivery and its repository evidence when the current revision awaits a new delivery. */
+  previousDelivery?: { id: string; taskRevisionId: string; head: string | null; fact: MergeFact | null; reason: string };
   reason: string;
 }
 /** The repository read behind the `merged` boundary; supplied by the host (the coordinator reads the project's registered repository). */
-export type MergeFactReader = (input: { projectId: string; pullRequest: number; head: string }) => Promise<MergeFact>;
+export type MergeFactReader = (input: { projectId: string; repository: string; pullRequest: number; head: string }) => Promise<MergeFact>;
 export interface TaskJudgement {
   projectId: string;
   id: string;

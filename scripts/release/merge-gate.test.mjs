@@ -1221,3 +1221,111 @@ test("sweep forwards the fixed review request for a blocked candidate and report
   assert.deepEqual(requests,[[339,H,T2,"leader"]]);
   assert.match(reports[0][2],/缺架构审核通过[\s\S]*待架构审核提示未确认/);
 });
+
+test("merge-boundary Task uses the newest delivery's PR and full revision on automatic matching and explicit selection", async () => {
+  const url = "https://github.com/example/repo/pull/339";
+  const original = delivery({ artifactRef: url, artifactRevision: H, technicalResult: "passed", technicalEvidence: "" });
+  const signature = {actorId: "requirements-claude-agent"};
+  const record = taskData(T2, [original], [obs(signature)]);
+  record.proposal.completionBoundary = "merged";
+  record.task.currentRevisionId = original.taskRevisionId = "current-revision";
+  const { adapter } = world({ behind: false, tasks: new Map([[T2, record]]) });
+  const view = adapter.prView;
+  let head = H;
+  adapter.prView = () => ({ ...view(), url, headRefOid: head });
+  const inspect = async (options = {}) => (await checkPr({ adapter, number: 339, options })).result;
+  assert.equal((await inspect()).verdict, "allow");
+  head = H2; // A verified main-only update of the accepted H.
+  assert.equal((await inspect()).accepted.headSha, H);
+  head = AUTHOR;
+  assert.equal((await inspect()).verdict, "refuse");
+  assert.equal((await inspect({manual: {deliveryId: original.id}})).verdict, "refuse");
+  const second = {...original, id: "replacement", artifactRevision: AUTHOR};
+  record.deliveries.push(second);
+  assert.equal((await inspect()).verdict, "refuse");
+  record.observations.push(obs({ ...signature, deliveryId: second.id }));
+  assert.equal((await inspect()).accepted.deliveryId, second.id);
+  head = H;
+  assert.equal((await inspect({manual: {deliveryId: original.id}})).verdict, "refuse");
+});
+
+test("both merge-boundary entry points require the current accepted delivery and clean tree evidence at each step", async () => {
+  const url = "https://github.com/example/repo/pull/339";
+  const accepted = delivery({ artifactRef: url + "/files?view=split#diff-abc", artifactRevision: H, technicalResult: "passed", taskRevisionId: "revision-1" });
+  const signed = obs({ actorId: "requirements-claude-agent" });
+  const data = taskData(T2, [accepted], [obs({result: "failed", createdAt: "2026-11-12T00:00:00Z"}), signed]);
+  data.proposal.completionBoundary = "merged";
+  data.proposal.acceptanceMode = "independent_agent";
+  data.task.currentRevisionId = accepted.taskRevisionId;
+  const parent = sha("aaaa0001"), tip = sha("aaaa0002");
+  const {adapter, log} = world({head: tip, behind: false, tasks: new Map([[T2, data]]),
+    commits: {[tip]: webflow([H2, parent], "tree-2")}, onMain: [M, parent]});
+  const view = adapter.prView;
+  adapter.prView = n => ({...view(n), url});
+  const trees = new Map([[`${H}+${M}`, "tree-update"], [`${H2}+${parent}`, "tree-2"]]);
+  adapter.cleanMergeTree = (first, second) => trees.get(`${first}+${second}`) ?? null;
+  for (const mapping of [{}, {manual: {taskId: T2, deliveryId: accepted.id}}]) {
+    const options = {...mapping, updateBranch: true};
+    const check = async () => (await checkPr({adapter, number: 339, options})).result;
+    assert.equal((await check()).accepted?.headSha, H, "later write wins even after a clock rollback");
+    const blocked = async pattern => {
+      const {merged, result} = await mergePr({adapter, number: 339, options, execute: true, log: () => {}});
+      assert.equal(merged, false);
+      assert.match(result.reasons.join(" "), pattern);
+      assert.deepEqual(log, []);
+    };
+    for (const tree of [null, "different-tree"]) {
+      trees.set(`${H}+${M}`, tree);
+      await blocked(/合并树/);
+    }
+    trees.set(`${H}+${M}`, "tree-update");
+    data.task.currentRevisionId = "revised-conditions";
+    await blocked(/当前任务修订/);
+    data.task.currentRevisionId = accepted.taskRevisionId;
+    data.observations.push({...signed, actorId: "another-actor"});
+    await blocked(/本人/);
+    data.observations.pop();
+    data.deliveries.unshift({...accepted, artifactRef: url.replace("example", "other") + "/files#diff-def"});
+    await blocked(/不同的仓库或 PR/);
+    data.deliveries[0].artifactRef = "#339";
+    await blocked(/核对任务绑定/);
+    data.deliveries.shift();
+  }
+
+});
+
+test("both fixed delivery selectors follow every proved first parent across eight and more main updates", async () => {
+  const url = "https://github.com/example/repo/pull/339";
+  const original = delivery({ artifactRef: url + "#diff-abc", artifactRevision: H,
+    technicalResult: "passed", taskRevisionId: "current" });
+  const record = taskData(T2, [original], [obs({actorId: "requirements-claude-agent"})]);
+  record.proposal.completionBoundary = "merged";
+  record.task.currentRevisionId = original.taskRevisionId;
+  const tips = [H], commits = {}, onMain = [], clean = {};
+  for (let i = 1; i <= 10; i++) {
+    const parent = sha("f" + i.toString(16)), tip = sha("e" + i.toString(16));
+    const first = tips.at(-1);
+    commits[tip] = webflow([first, parent], "tree-" + i);
+    clean[first + "+" + parent] = commits[tip].tree;
+    tips.push(tip);
+    onMain.push(parent);
+  }
+  const {adapter, state, log} = world({behind: false, tasks: new Map([[T2, record]]), commits, onMain, clean});
+  const view = adapter.prView;
+  adapter.prView = () => ({...view(), url});
+  for (const options of [{}, {manual: {taskId: T2, deliveryId: original.id}}]) {
+    for (const tip of tips) {
+      state.head = tip;
+      const {result} = await checkPr({adapter, number: 339, options});
+      assert.equal(result.verdict, "allow", result.reasons.join(" "));
+      assert.equal(result.accepted.headSha, H);
+    }
+    const oldest = H + "+" + onMain[0];
+    const expected = clean[oldest];
+    delete clean[oldest];
+    const attempt = await mergePr({adapter, number: 339, execute: true, options, log: () => {}});
+    assert.equal(attempt.merged, false);
+    assert.deepEqual(log, []);
+    clean[oldest] = expected;
+  }
+});

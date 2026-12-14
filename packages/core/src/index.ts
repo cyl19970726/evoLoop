@@ -202,6 +202,12 @@ function pageLimit(limit = 50): number {
 
 const STAGE_CHOICE_MESSAGE = "Choose one: (a) stageId, the id of an active stage (a stage Task also needs consumer, evidence and stopCondition); or (b) noStageReason, why this Task is not part of any stage (leave stageId out or write null).";
 const STAGE_SET_MESSAGE = "Choose one: stageId (an active stage), or stageId: null plus noStageReason.";
+function checkAcceptanceSequence(boundary: string | null | undefined, precondition: string | null | undefined) {
+  if (boundary === "merged" && precondition === "release")
+    throw new DomainError("ACCEPTANCE_PRECONDITION_CONFLICT",
+      "合并前需要验收，验收前置 release 却要求先发布。开发任务请按候选验收，发布后的核验另登记为 delivered 任务。");
+}
+
 export class WorkflowService {
   constructor(private readonly deps: WorkflowDependencies) {}
 
@@ -486,6 +492,7 @@ export class WorkflowService {
       }
       case "task.create": {
         if (await tx.getTask(command.taskId)) throw new DomainError("ALREADY_EXISTS", "Task already exists");
+        checkAcceptanceSequence(command.completionBoundary, command.acceptancePrecondition);
         if (command.timing?.repeat === "daily" &&
           !await this.deps.taskTimingAuthority?.(command.projectId, actorId, command.owner,taskTimingScopeId(command.taskId)))
           throw new DomainError("TIMING_AUTHORITY_REQUIRED", "No current scheduling grant covers this Task Role and actor");
@@ -616,6 +623,7 @@ export class WorkflowService {
         const acceptanceTarget = command.acceptanceTarget === "decision" ? null
           : command.acceptanceTarget !== undefined ? command.acceptanceTarget : priorProposal?.acceptanceTarget ?? null;
         const acceptancePrecondition = command.acceptancePrecondition !== undefined ? command.acceptancePrecondition : priorProposal?.acceptancePrecondition ?? null;
+        if (command.acceptancePrecondition !== undefined) checkAcceptanceSequence(priorProposal?.completionBoundary, acceptancePrecondition);
         if (command.acceptancePurpose && acceptanceMode !== "human_required")
           throw new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader");
         const acceptancePurpose = command.acceptancePurpose !== undefined ? command.acceptancePurpose :
@@ -1182,7 +1190,21 @@ export class WorkflowService {
   async getTask(principal: Principal, projectId: string, taskId: string): Promise<TaskDetail> {
     const detail = await this.readTask(principal, projectId, taskId);
     if (!detail.proposal?.completionBoundary) return detail;
-    return { ...detail, completion: await completionView(projectId, detail.proposal.completionBoundary, detail.deliveries?.at(-1) ?? null, this.deps.mergeFacts) };
+    const boundary = detail.proposal.completionBoundary;
+    const completion = await completionView(projectId, boundary, detail.deliveries ?? [], this.deps.mergeFacts);
+    const latest = detail.deliveries?.at(-1);
+    // Closing creates a new revision. Its closure explicitly identifies the accepted delivery.
+    const revisionId = detail.task.currentRevisionId;
+    const closedWithLatest = detail.task.state === "done" && detail.closures?.some(
+      closure => closure.taskRevisionId === revisionId && closure.deliveryId === latest?.id);
+    if (boundary === "merged" && latest && latest.taskRevisionId !== revisionId && !closedWithLatest) {
+      return { ...detail, completion: {
+        boundary, met: false, pullRequest: null, head: null, fact: null, reason: "当前任务修订等待新交付",
+        previousDelivery: { id: latest.id, taskRevisionId: latest.taskRevisionId, head: completion.head,
+          fact: completion.fact, reason: completion.reason },
+      } };
+    }
+    return { ...detail, completion };
   }
   private readTask(principal: Principal, projectId: string, taskId: string): Promise<TaskDetail> {
     return this.read(principal, projectId, async (reader) => {
