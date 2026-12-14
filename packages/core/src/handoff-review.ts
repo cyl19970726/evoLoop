@@ -3,6 +3,7 @@ import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { WorkflowDependencies } from "./index.js";
 import { applyWorkflow, type WorkflowOutcome } from "./workflow.js";
 import { assertReportNextTimeLine } from "./required-lines.js";
+import { checkNamedDispatch, requirePersonalRecipient } from "./team.js";
 
 type Review = Extract<Command, {type: "task.handoff.approve" | "task.handoff.sendBack"}>;
 type ReviewStep = Extract<Command, {type: "task.start" | "document.create"}>;
@@ -25,7 +26,17 @@ export async function reviewPersonalHandoff(tx: Transaction, principal: Principa
   if (c.type === "task.handoff.sendBack") {
     const condition = acceptanceConditions(task.acceptance)[c.conditionNumber - 1];
     if (!condition) throw new DomainError("INVALID_CONDITION", "Select a condition from the original Task revision");
-    await store.append({...prior, version, at, actorId, state: "assigned",
+    const current = await store.current();
+    const recipient = current?.spec?.members.find(member => member.actorId === prior.recipientActorId && !member.sessionId);
+    if (!current || !recipient)
+      throw new DomainError("TEAM_MEMBER_UNKNOWN", "The original recipient is no longer available for personal handoff in team show");
+    if (!deps.communicationCheck)
+      throw new DomainError("CAPABILITY_UNAVAILABLE", "Current dispatch authorization is unavailable");
+    await checkNamedDispatch(tx, principal, projectId, taskId, recipient, deps);
+    if (recipient.roleId !== task.owner)
+      throw new DomainError("ROLE_MISMATCH", "The original recipient must still hold the Task's owner Role");
+    await requirePersonalRecipient(deps, projectId, recipient.actorId);
+    await store.append({...prior, version, teamVersion: current.version, at, actorId, state: "assigned",
       note: `原判据 ${c.conditionNumber}：${condition}\n退回原因：${c.reason}`});
   } else {
     // Reuse the ordinary start and delivery guards in this command's savepoint.

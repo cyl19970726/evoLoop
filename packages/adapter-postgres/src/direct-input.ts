@@ -7,6 +7,8 @@ const iso = (v: string | Date): string => v instanceof Date ? v.toISOString() : 
 const map = (r: QueryResultRow): DirectInputRecord => ({
   projectId:r.project_id,sessionId:r.session_id,inputId:r.input_id,operationId:r.operation_id,
   actorId:r.actor_id,content:r.content,mode:r.mode,
+  ...(r.context_task_id ? {context:{taskId:r.context_task_id,taskRevisionId:r.context_task_revision_id}} : {}),
+  ...(r.sender_origin ? {senderOrigin:r.sender_origin} : {}),
   source:{kind:r.source_kind,id:r.source_id,processingId:r.processing_id},
   expectedTurnId:r.expected_turn_id,actualTurnId:r.actual_turn_id,nativeItemId:r.native_item_id,
   state:r.state,reason:r.reason,version:r.version,createdAt:iso(r.created_at),updatedAt:iso(r.updated_at),
@@ -103,7 +105,7 @@ export class PgDirectInputs {
     return {items:await this.withQueued(r.rows.slice(0,limit).map(map)),nextCursor:r.rows.length>limit?r.rows[limit-1]!.input_id:null};
   }
   async reserve(projectId:string,sessionId:string,actorId:string,command:DirectInputCommand,
-    grant:DirectInputGrant,fingerprint:string):Promise<{record:DirectInputRecord;created:boolean}>{
+    grant:DirectInputGrant,fingerprint:string,origin?:"hub"):Promise<{record:DirectInputRecord;created:boolean}>{
     return this.transaction(projectId,async client=>{
       const prior=await client.query(`SELECT * FROM session_direct_input WHERE project_id=$1 AND
         (input_id=$2 OR operation_id=$3) FOR UPDATE`,[projectId,command.inputId,command.operationId]);
@@ -111,7 +113,8 @@ export class PgDirectInputs {
         const old=map(prior.rows[0]);
         if(prior.rows.length!==1||old.inputId!==command.inputId||old.operationId!==command.operationId||
           old.actorId!==actorId||old.sessionId!==sessionId||old.content!==command.content||
-          old.expectedTurnId!==command.expectedTurnId)
+          old.expectedTurnId!==command.expectedTurnId||old.senderOrigin!==origin||
+          old.context?.taskId!==command.context?.taskId||old.context?.taskRevisionId!==command.context?.taskRevisionId)
           throw new DomainError("INPUT_ID_CONFLICT","Original input intent differs; read the saved input");
         return {record:(await this.withQueued([old],client))[0]!,created:false};
       }
@@ -143,16 +146,16 @@ export class PgDirectInputs {
       let source:{kind:"run"|"message";id:string;processingId:string|null};
       if(active){
         // Everything below is refused before any native request: it is saved as one queued message instead of failing the person.
-        if(active.state!=="running"||!turn)return this.queueRefused(client,projectId,sessionId,actorId,command,
+        if(active.state!=="running"||!turn)return this.queueRefused(client,projectId,sessionId,actorId,command,origin,
           "NOT_BOUND: the primary Turn is not bound and running yet; saved as a queued ordinary message");
-        if(command.expectedTurnId!==turn)return this.queueRefused(client,projectId,sessionId,actorId,command,
+        if(command.expectedTurnId!==turn)return this.queueRefused(client,projectId,sessionId,actorId,command,origin,
           "TURN_CHANGED: the Turn changed before the input was added; saved as a queued ordinary message");
         mode="steer";
         if(!grant.canSteer)throw new DomainError("DIRECT_GRANT_MISSING","Direct steer is not authorized");
         source=runs.length?{kind:"run",id:active.run_id,processingId:null}:
           {kind:"message",id:active.message_id,processingId:active.processing_id};
       }else{
-        if(command.expectedTurnId!==null)return this.queueRefused(client,projectId,sessionId,actorId,command,
+        if(command.expectedTurnId!==null)return this.queueRefused(client,projectId,sessionId,actorId,command,origin,
           "TURN_CHANGED: the Turn ended before the input was added; saved as a queued ordinary message");
         // An idle start would begin a new Turn on a held provider and fail the same way, closing the gate again. Refused before
         // anything is reserved; the caller saves the text as a queued message, which goes out with the release.
@@ -168,19 +171,19 @@ export class PgDirectInputs {
         if(!/^[a-f0-9]{64}$/.test(fingerprint))throw new DomainError("NATIVE_ADMISSION_MISSING","Fresh native qualification is required");
         mode="start";source={kind:"message",id:command.inputId,processingId:randomUUID()};
         await client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,
-          sender_actor_id,content,state,version,created_at,updated_at)
-          VALUES($1,$2,$3,'owned',$4,$5,$6,'processing',1,now(),now())`,
-          [projectId,command.inputId,command.operationId,sessionId,actorId,command.content]);
+          sender_actor_id,content,context_task_id,context_task_revision_id,sender_origin,state,version,created_at,updated_at)
+          VALUES($1,$2,$3,'owned',$4,$5,$6,$7,$8,$9,'processing',1,now(),now())`,
+          [projectId,command.inputId,command.operationId,sessionId,actorId,command.content,command.context?.taskId,command.context?.taskRevisionId,origin]);
         await client.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,
           operation_id,receiver_actor_id,state,read_only_policy_fingerprint,version,started_at,updated_at)
           VALUES($1,$2,$3,$4,$5,$6,'dispatching',$7,1,now(),now())`,
           [projectId,source.processingId,command.inputId,sessionId,command.operationId,grant.receiverActorId,fingerprint]);
       }
       const inserted=await client.query(`INSERT INTO session_direct_input(project_id,session_id,input_id,operation_id,
-        actor_id,content,mode,source_kind,source_id,processing_id,expected_turn_id,state,version,created_at,updated_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'attempted',1,now(),now()) RETURNING *`,
+        actor_id,content,mode,source_kind,source_id,processing_id,expected_turn_id,context_task_id,context_task_revision_id,sender_origin,state,version,created_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'attempted',1,now(),now()) RETURNING *`,
         [projectId,sessionId,command.inputId,command.operationId,actorId,command.content,mode,
-          source.kind,source.id,source.processingId,command.expectedTurnId]);
+          source.kind,source.id,source.processingId,command.expectedTurnId,command.context?.taskId,command.context?.taskRevisionId,origin]);
       return {record:needed(inserted.rows[0]),created:true};
     });
   }
@@ -191,16 +194,16 @@ export class PgDirectInputs {
    * checked. Unknown outcomes are never converted: they never reach this point.
    */
   private async queueRefused(client:PoolClient,projectId:string,sessionId:string,actorId:string,
-    command:DirectInputCommand,reason:string):Promise<{record:DirectInputRecord;created:boolean}>{
+    command:DirectInputCommand,origin:"hub"|undefined,reason:string):Promise<{record:DirectInputRecord;created:boolean}>{
     await client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,
-      sender_actor_id,content,state,version,created_at,updated_at)
-      VALUES($1,$2,$3,'owned',$4,$5,$6,'queued',1,now(),now())`,
-      [projectId,command.inputId,command.operationId,sessionId,actorId,command.content]);
+      sender_actor_id,content,context_task_id,context_task_revision_id,sender_origin,state,version,created_at,updated_at)
+      VALUES($1,$2,$3,'owned',$4,$5,$6,$7,$8,$9,'queued',1,now(),now())`,
+      [projectId,command.inputId,command.operationId,sessionId,actorId,command.content,command.context?.taskId,command.context?.taskRevisionId,origin]);
     const mode=command.expectedTurnId===null?"start":"steer";
     const inserted=await client.query(`INSERT INTO session_direct_input(project_id,session_id,input_id,operation_id,
-      actor_id,content,mode,source_kind,source_id,processing_id,expected_turn_id,state,reason,version,created_at,updated_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,'message',$3,NULL,$8,'rejected',$9,1,now(),now()) RETURNING *`,
-      [projectId,sessionId,command.inputId,command.operationId,actorId,command.content,mode,command.expectedTurnId,reason]);
+      actor_id,content,mode,source_kind,source_id,processing_id,expected_turn_id,context_task_id,context_task_revision_id,sender_origin,state,reason,version,created_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'message',$3,NULL,$8,$10,$11,$12,'rejected',$9,1,now(),now()) RETURNING *`,
+      [projectId,sessionId,command.inputId,command.operationId,actorId,command.content,mode,command.expectedTurnId,reason,command.context?.taskId,command.context?.taskRevisionId,origin]);
     return {record:{...needed(inserted.rows[0]),queuedMessageId:command.inputId},created:true};
   }
   async attempt(projectId:string,inputId:string):Promise<DirectInputRecord>{
@@ -231,10 +234,10 @@ export class PgDirectInputs {
       if(!["pending","attempted"].includes(old.state)&&!(options.provedUnsent&&old.state==="unknown"))
         throw new DomainError("INPUT_STATE","Original input attempt has already advanced");
       await client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,
-        sender_actor_id,content,state,version,created_at,updated_at)
-        VALUES($1,$2,$3,'owned',$4,$5,$6,'queued',1,now(),now())
+        sender_actor_id,content,context_task_id,context_task_revision_id,sender_origin,state,version,created_at,updated_at)
+        VALUES($1,$2,$3,'owned',$4,$5,$6,$7,$8,$9,'queued',1,now(),now())
         ON CONFLICT (project_id,message_id) DO NOTHING`,
-        [projectId,old.inputId,old.operationId,old.sessionId,old.actorId,old.content]);
+        [projectId,old.inputId,old.operationId,old.sessionId,old.actorId,old.content,old.context?.taskId,old.context?.taskRevisionId,old.senderOrigin]);
       return {...await this.update(client,old,"rejected",null,null,reason),queuedMessageId:old.inputId};
     });
   }

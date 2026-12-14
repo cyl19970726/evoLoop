@@ -472,7 +472,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       // Whether Enter starts a turn at once is the runtime's own answer, read after the page: answered here so the line settles on one row.
       const starts = name === "运行时能直接开始一轮";
       let capabilityReads = 0;
-      await page.route(/\/direct-input-capability$/, (route: Browserless) => { capabilityReads++; return route.fulfill({ status: 200, contentType: "application/json",
+      await page.route(/\/direct-input-capability(?:\?.*)?$/, (route: Browserless) => { capabilityReads++; return route.fulfill({ status: 200, contentType: "application/json",
         body: JSON.stringify(starts ? { available: true, mode: "start", expectedTurnId: null, reasonCode: "READY_TO_START", observedAt: new Date(NOW).toISOString() }
           : { available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_GRANT_MISSING", observedAt: new Date(NOW).toISOString() }) }); });
       await page.route(/\/session-work\/owned%3A[^/?]+(\?.*)?$/, async (route: Browserless) => {
@@ -512,7 +512,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     subtest.after(() => { process.env.FIXTURE_ACTIVE_ROUND = "1"; });
     const path = `/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`;
     const { page, context, errors } = await open(path, 1440, 900, false, async page => {
-      await page.route(/\/direct-input-capability$/, (route: Browserless) => route.fulfill({ json: {
+      await page.route(/\/direct-input-capability(?:\?.*)?$/, (route: Browserless) => route.fulfill({ json: {
         available: false, mode: null, expectedTurnId: null, reasonCode: "NATIVE_STEER_UNAVAILABLE", observedAt: new Date(NOW).toISOString(),
       } }));
     });
@@ -755,7 +755,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
         await context.clock.setFixedTime(NOW);
         const page = await context.newPage();
         const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
-        await page.route(/\/direct-input-capability$/, (route: Browserless) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(capability) }));
+        await page.route(/\/direct-input-capability(?:\?.*)?$/, (route: Browserless) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(capability) }));
         await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
         await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
         const host = page.locator(".session-composer-host");

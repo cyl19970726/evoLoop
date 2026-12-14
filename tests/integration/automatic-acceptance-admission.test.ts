@@ -1,0 +1,307 @@
+import "../../scripts/test-database-guard.mjs";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import test, { type TestContext } from "node:test";
+import pg from "pg";
+import { readdir } from "node:fs/promises";
+import { runner } from "node-pg-migrate";
+import { fileURLToPath } from "node:url";
+import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
+import { changeAcceptance, deliveryAcceptanceTiming, nextAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
+import { WorkflowService } from "@evoloop/core";
+import { SessionMessageService } from "@evoloop/core/session-messages";
+import type { Principal } from "@evoloop/contracts";
+import { admitAutomaticAcceptance, dispatchAcceptance, tickAcceptanceQueue } from "../../apps/coordinator/src/acceptance-relay/automatic.js";
+import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
+import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
+
+async function fixture(t: TestContext, target: "business_session"|"leader"|"named_agent" = "named_agent", through146 = false) {
+  const database = process.env.TEST_DATABASE_URL!;
+  const schema = "auto_" + randomUUID().replaceAll("-","");
+  if (through146) {
+    const dir = fileURLToPath(new URL("../../packages/adapter-postgres/migrations/", import.meta.url));
+    const count = (await readdir(dir)).filter(name => /^\d{3}_.*\.mjs$/.test(name) && Number(name.slice(0,3)) <= 146).length;
+    const applied = await runner({databaseUrl:database, schema, createSchema:true, createMigrationsSchema:true,
+      dir, migrationsTable:"pgmigrations", direction:"up", count, log:()=>{}});
+    assert.equal(applied.at(-1)?.name, "146_acceptance_queue_admission");
+  } else {
+    await migrate(database,schema);
+  }
+  const pool = new pg.Pool({ connectionString:database,options:`-c search_path=${schema}` });
+  t.after(async () => {
+    await pool.end();
+    const admin = new pg.Client({connectionString:database});
+    await admin.connect();
+    try { await admin.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await admin.end(); }
+  });
+  const projectId=randomUUID(), sessionId=randomUUID(), authorSession=randomUUID();
+  const sender:Principal={actorId:"dispatcher",projectIds:[projectId],permissions:["task","session","management","document"],decisions:true};
+  let now=Date.now();
+  const uow=new PostgresUnitOfWork(pool), clock={now:()=>new Date(now).toISOString()}, ids={next:randomUUID};
+  const workflow=new WorkflowService({uow,clock,ids,hasher:{hash:text=>createHash("sha256").update(text).digest("hex")}});
+  const command=async (input:Record<string,unknown>)=>{
+    const result=await workflow.execute(sender,{...input,operationId:randomUUID(),projectId} as never);
+    assert.equal(result.status,"applied",JSON.stringify(result));
+  };
+  await command({type:"project.create",title:"Acceptance fixtures"});
+  const role=fixtureRoleId("qa");
+  await seedFixtureRole(pool,projectId,role);
+  for (const id of [sessionId,authorSession]) {
+    await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,
+      state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+      VALUES($1,$2,$3,'/tmp/acceptance-fixture','project','danger-full-access','never','ready',1,$4,$5,$6,'fixture',now(),now())`,
+      [projectId,id,role,randomUUID(),randomUUID(),randomUUID()]);
+  }
+  await pool.query(`INSERT INTO role_session_binding(project_id,binding_id,role_id,session_id,role_revision_id,actor_id,note,created_at_utc)
+    SELECT project_id,$2,role_id,$3,current_revision_id,'dispatcher','fixture',now() FROM role_definition
+    WHERE project_id=$1 AND role_id=$4`,[projectId,randomUUID(),sessionId,role]);
+  const route={projectId,sessionId,sender:sender.actorId,recipient:"qa"};
+  const messages=new SessionMessageService({uow,clock,ids,grantFor:async (m,s)=>({projectId,sessionId,enabled:true,
+    senderActorId:m.senderActorId,receiverActorId:"qa",receiverRoleId:role,cwd:s.cwd})});
+  const relay=new AcceptanceRelayService({pool,workflow,messages,canWrite:()=>true,leaderSession:async()=>target==="leader"?sessionId:null,
+    principals:async()=>[sender],qualify:async()=>null,capabilities:async()=>[]});
+  const deps={pool,workflow,relay,canWrite:()=>true,routes:async()=>[route],principals:async()=>[sender],qualify:async()=>null};
+  const register=async (precondition="none",result="passed")=>{
+    const taskId=randomUUID(),deliveryId=randomUUID(),runId=randomUUID();
+    await command({type:"task.create",taskId,title:"Review",content:"Read the fixed evidence",acceptance:"Check the declared behavior",
+      owner:role,consumer:"qa",acceptanceTarget:target,acceptancePrecondition:precondition});
+    await command({type:"task.start",taskId,expectedVersion:1,reason:"test implementation"});
+    const {revision}=await workflow.getTask(sender,projectId,taskId);
+    await pool.query(`INSERT INTO runtime_run(project_id,run_id,task_id,task_revision_id,basis_set_id,session_id,
+      operation_id,input,input_hash,state,version,native_turn_id,actor_id,created_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'fixture',$8,'completed',2,$9,'author',now(),now())`,
+      [projectId,runId,taskId,revision.id,revision.basisSetId,authorSession,randomUUID(),"b".repeat(64),randomUUID()]);
+    const deliver=async (id:string,technicalResult:string)=>pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,run_id,
+      source_run_version,submitted_by_actor_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at)
+      VALUES($1,$2,$3,$4,$5,2,'author','fixture:report','1',$6,$7,'checked','ready','author',now())`,
+      [projectId,id,taskId,revision.id,runId,"a".repeat(64),technicalResult]);
+    await deliver(deliveryId,result);
+    return {taskId,deliveryId,deliver};
+  };
+  const entry=async(id:string)=>(await pool.query("SELECT * FROM delivery_acceptance_queue WHERE project_id=$1 AND delivery_id=$2",[projectId,id])).rows[0];
+  const claim=(id:string)=>messages.beginDispatch(projectId,id,randomUUID(),randomUUID(),"c".repeat(64));
+  return {schema,pool,projectId,sender,sessionId,route,register,command,entry,claim,messages,relay,deps,advance:(ms:number)=>{now+=ms;}};
+}
+
+test("failed deliveries never enqueue; replaced deliveries leave even with an unmet prerequisite",async t=>{
+  const f=await fixture(t);
+  const failed=await f.register("release","failed");
+  assert.equal(await f.entry(failed.deliveryId),undefined);
+  const old=await f.register("release");
+  const replacement=randomUUID();
+  await old.deliver(replacement,"passed");
+  await tickAcceptanceQueue(f.deps);
+  assert.equal((await f.entry(old.deliveryId)).state,"superseded");
+  assert.equal((await f.entry(replacement)).state,"waiting");
+});
+
+for(const target of ["business_session","leader","named_agent"] as const) {
+  test(`${target} rechecks a voided mark at processing claim and resumes the same message after a new mark`,async t=>{
+    const f=await fixture(t,target), {taskId,deliveryId}=await f.register("release");
+    const mark=()=>f.command({type:"task.acceptancePrecondition.mark",taskId,deliveryId,evidence:"fixture release",satisfiedAt:new Date().toISOString()});
+    await tickAcceptanceQueue(f.deps);
+    assert.equal((await f.entry(deliveryId)).state,"waiting");
+    await mark(); await tickAcceptanceQueue(f.deps); await f.relay.tick([f.projectId]);
+    const {message_id:id}=await f.entry(deliveryId);
+    const admitted=async()=>await f.relay.messageAdmission(f.projectId,id) &&
+      await admitAutomaticAcceptance(f.deps,f.projectId,id,async()=>{});
+    assert.ok(await admitted());
+    await f.command({type:"task.acceptancePrecondition.void",taskId,deliveryId,reason:"release superseded"});
+    await assert.rejects(f.claim(id),{code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
+    assert.equal(await admitted(),false);
+    assert.equal(await f.messages.processing(f.projectId,id),null);
+    await mark(); assert.ok(await admitted());
+    const processing=await f.claim(id), turnId=randomUUID();
+    const timing=async()=>(await deliveryAcceptanceTiming(f.pool,f.projectId,taskId))[0]!;
+    assert.equal((await timing()).startedAt,null);
+    f.advance(3000);
+    await f.messages.bindTurn(f.projectId,id,{id:turnId,status:"inProgress"});
+    const started=(await timing()).startedAt;
+    assert.ok(started && started>processing.startedAt);
+    if(target==="leader"){
+      await f.messages.settle(f.projectId,id,{id:turnId,status:"failed",completedAtUtc:new Date().toISOString()},null);
+      assert.equal((await timing()).startedAt,started);
+    } else {
+      f.advance(15*60_000);
+      await f.messages.failNeverStarted(f.projectId,id,{nativeTurnId:turnId,newestTurnId:randomUUID(),
+        newestCompletedAtUtc:new Date(Date.parse(processing.startedAt)-5000).toISOString(),processingStartedAt:processing.startedAt});
+      assert.equal((await timing()).startedAt,null);
+    }
+    for (const [kind,recorder] of [["human","narrator"],["agent","narrator"],["human","qa"],["agent","qa"]]){
+      await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,
+        observer_kind,result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'qa',$5,'used','checked','fixture',$6,now())`,
+        [f.projectId,randomUUID(),taskId,deliveryId,kind,recorder]);
+      assert.equal(!!(await timing()).signedAt,kind==="agent" && recorder==="qa");
+    }
+  });
+}
+
+test("a manual arrangement winning after automatic reservation coalesces the declared scope and preserves explicit additional scopes",async t=>{
+  const f=await fixture(t,"business_session");
+  const {taskId,deliveryId}=await f.register();
+  const job=await nextAcceptance(f.pool,f.route); assert.ok(job);
+  const manual={projectId:f.projectId,taskId,deliveryId,expectedTaskVersion:job.taskVersion,operationId:randomUUID(),
+    relayId:randomUUID(),messageId:randomUUID(),messageOperationId:randomUUID(),stage:"candidate" as const,
+    scopeKey:"manual-use",scopeDescription:job.acceptance,entrypoint:job.artifactRef,mode:"session" as const,
+    sessionId:f.sessionId,senderActorId:f.sender.actorId,recipientActorId:"qa",reason:"manual review"};
+  const prior=await f.relay.arrange(f.sender,manual);
+  await assert.rejects(dispatchAcceptance(job,f.sender,f.deps),{code:"ACCEPTANCE_ALREADY_ASSIGNED"});
+  await tickAcceptanceQueue(f.deps);
+  await f.relay.tick([f.projectId]);
+  assert.equal((await f.entry(deliveryId)).state,"superseded");
+  assert.equal((await f.relay.arrange(f.sender,manual)).relayId,prior.relayId);
+  assert.equal((await f.relay.list(f.projectId,taskId)).length,1);
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM session_message")).rows[0].n,1);
+  await f.relay.arrange(f.sender,{...manual,operationId:randomUUID(),relayId:randomUUID(),messageId:randomUUID(),
+    messageOperationId:randomUUID(),scopeKey:"other-scope",scopeDescription:"Check a different workflow"});
+  assert.equal((await f.relay.list(f.projectId,taskId)).length,2);
+});
+
+test("sender rotation fences late writes, a committed reservation recovers exactly once, and withdrawal checks the reservation version",async t=>{
+  const f=await fixture(t);
+  const first=await f.register(), second=await f.register();
+  const old=await nextAcceptance(f.pool,f.route); assert.ok(old);
+  const route={...f.route,sender:"new-sender"}, sender={...f.sender,actorId:route.sender};
+  assert.equal(await nextAcceptance(f.pool,route),null);
+  const replacement=await nextAcceptance(f.pool,route); assert.ok(replacement);
+  assert.notEqual(replacement.messageOperationId,old.messageOperationId);
+  assert.equal(replacement.messageId,old.messageId);
+  await assert.rejects(dispatchAcceptance(old,f.sender,f.deps));
+  await dispatchAcceptance(replacement,sender,f.deps);
+  await Promise.all(Array.from({length:4},()=>nextAcceptance(f.pool,route)));
+  assert.equal((await f.entry(first.deliveryId)).state,"sent");
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM session_message")).rows[0].n,1);
+  await f.pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE message_id=$1",[replacement.messageId]);
+  const pending=await nextAcceptance(f.pool,route); assert.ok(pending);
+  assert.equal(pending.deliveryId,second.deliveryId);
+  const withdrawal={projectId:f.projectId,operationId:randomUUID(),deliveryId:pending.deliveryId,expectedVersion:1,action:"withdraw" as const,reason:"operator recovery"};
+  await assert.rejects(changeAcceptance(f.pool,withdrawal,"leader"),{code:"VERSION_CONFLICT"});
+  await changeAcceptance(f.pool,{...withdrawal,expectedVersion:(await f.entry(second.deliveryId)).version},"leader");
+  await assert.rejects(dispatchAcceptance(pending,sender,f.deps));
+  assert.equal((await f.entry(second.deliveryId)).state,"withdrawn");
+});
+
+test("a contradictory journal outcome stays reserved for reconciliation",async t=>{
+  const f=await fixture(t);
+  const {deliveryId}=await f.register();
+  const job=await nextAcceptance(f.pool,f.route); assert.ok(job);
+  await f.pool.query(`INSERT INTO operation_journal(project_id,operation_id,actor_id,command_type,command_hash,result,created_at)
+    VALUES($1,$2,$3,'session.message.post',$4,$5,now())`,
+    [f.projectId,job.messageOperationId,f.sender.actorId,"a".repeat(64),{status:"applied",entityId:randomUUID()}]);
+  assert.equal(await nextAcceptance(f.pool,{...f.route,sender:"new-sender"}),null);
+  const entry=await f.entry(deliveryId);
+  assert.equal(entry.state,"reserved");
+  assert.equal(entry.operation_id,job.operationId);
+  assert.ok(entry.last_reason);
+  await assert.rejects(changeAcceptance(f.pool,{projectId:f.projectId,deliveryId,operationId:randomUUID(),
+    expectedVersion:entry.version,action:"withdraw",reason:"inspect"},"leader"),{code:"VERSION_CONFLICT"});
+});
+
+for (const target of ["business_session", "leader"] as const) {
+  test(`${target} reconciles an alternate posted ID and claims that original operation only once`, async t => {
+    const f = await fixture(t, target);
+    const {taskId, deliveryId} = await f.register("release");
+    const mark = () => f.command({type:"task.acceptancePrecondition.mark", taskId, deliveryId,
+      evidence:"release checked", satisfiedAt:new Date().toISOString()});
+    await mark();
+    const job = await nextAcceptance(f.pool, f.route);
+    assert.ok(job);
+    await dispatchAcceptance(job, f.sender, f.deps);
+    const actual = randomUUID();
+    const receipt = await f.deps.workflow.execute(f.sender, {type:"session.message.post", projectId:f.projectId,
+      operationId:job.messageOperationId, messageId:actual, target:{kind:"owned",sessionId:f.sessionId},
+      context:{taskId,taskRevisionId:job.taskRevisionId}, content:"Review this fixed delivery"});
+    assert.equal(receipt.status, "applied");
+    const allowed = (sender = f.route.sender) => admitAutomaticAcceptance({
+      ...f.deps, routes:async () => [{...f.route,sender}],
+      qualify:async input => input.taskId === taskId && input.taskRevisionId === job.taskRevisionId ? null : "wrong task"
+    }, f.projectId, actual, async () => {});
+    assert.equal(await allowed(), false);
+    await assert.rejects(f.claim(actual), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
+    await f.relay.tick([f.projectId]);
+    assert.equal((await f.relay.list(f.projectId, taskId))[0].messageId, actual);
+    assert.equal((await f.entry(deliveryId)).message_id, job.messageId);
+    assert.equal(await allowed(), true);
+    await f.command({type:"task.acceptancePrecondition.void",taskId,deliveryId,reason:"release withdrawn"});
+    assert.equal(await allowed(), false);
+    await assert.rejects(f.claim(actual), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
+    await mark();
+    assert.equal(await allowed("replacement"), false);
+    assert.equal(await f.messages.processing(f.projectId, actual), null);
+    assert.equal(await allowed(), true);
+    await f.claim(actual);
+    await f.relay.tick([f.projectId]);
+    await tickAcceptanceQueue(f.deps);
+    assert.deepEqual((await f.pool.query("SELECT message_id,operation_id FROM session_message")).rows,
+      [{message_id:actual,operation_id:job.messageOperationId}]);
+    assert.deepEqual((await f.pool.query("SELECT message_id FROM session_message_processing")).rows, [{message_id:actual}]);
+  });
+}
+
+for (const sample of ["absent", "proxy", "wrong kind", "signed used", "signed failed"] as const) {
+  test(`waiting for release with ${sample} observation`, async t => {
+    const f = await fixture(t);
+    const {taskId,deliveryId} = await f.register("release");
+    const signed = sample.startsWith("signed");
+    if (sample !== "absent") {
+      await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,
+        observer_kind,result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'qa',$5,$6,'checked','fixture',$7,now())`,
+        [f.projectId,randomUUID(),taskId,deliveryId,sample === "wrong kind" ? "human" : "agent",
+          sample === "signed failed" ? "failed" : "used",sample === "proxy" ? "narrator" : "qa"]);
+    }
+    await tickAcceptanceQueue(f.deps);
+    assert.equal((await f.entry(deliveryId)).state, signed ? "superseded" : "waiting");
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount, 0);
+    const timing = (await deliveryAcceptanceTiming(f.pool,f.projectId,taskId))[0];
+    assert.equal(!!timing.signedAt, sample === "signed used");
+    await f.command({type:"task.acceptancePrecondition.mark",taskId,deliveryId,evidence:"released",satisfiedAt:new Date().toISOString()});
+    await tickAcceptanceQueue(f.deps);
+    await tickAcceptanceQueue(f.deps);
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount, signed ? 0 : 1);
+    assert.equal((await f.pool.query("SELECT 1 FROM consumer_observation")).rowCount, sample === "absent" ? 0 : 1);
+  });
+}
+
+test("a relay reservation keeps a conflicting post receipt for reconciliation", async t => {
+  const f = await fixture(t, "business_session");
+  const {deliveryId} = await f.register();
+  const job = await nextAcceptance(f.pool, f.route);
+  assert.ok(job);
+  await dispatchAcceptance(job, f.sender, f.deps);
+  const unrelated = await f.register();
+  const other = await f.deps.workflow.getTask(f.sender, f.projectId, unrelated.taskId);
+  const actual = randomUUID();
+  const receipt = await f.deps.workflow.execute(f.sender, {type:"session.message.post",projectId:f.projectId,
+    operationId:job.messageOperationId,messageId:actual,target:{kind:"owned",sessionId:f.sessionId},
+    context:{taskId:unrelated.taskId,taskRevisionId:other.revision.id},content:"Other fixed task"});
+  assert.equal(receipt.status, "applied");
+  await f.relay.tick([f.projectId]);
+  assert.equal(await nextAcceptance(f.pool, f.route), null);
+  const entry = await f.entry(deliveryId);
+  assert.equal(entry.state, "reserved");
+  assert.equal(entry.message_id, job.messageId);
+  assert.equal(entry.last_reason, "原操作结果待核对");
+  assert.equal(await admitAutomaticAcceptance(f.deps,f.projectId,actual,async()=>{}), false);
+  await assert.rejects(f.claim(actual), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
+  assert.equal(await f.messages.processing(f.projectId,actual), null);
+});
+
+test("upgrading a 146 queue restores an invalid retirement and preserves signed and withdrawn deliveries", async t => {
+  const f = await fixture(t, "named_agent", true);
+  const proxy = await f.register("release"), own = await f.register("release"), withdrawn = await f.register("release");
+  await changeAcceptance(f.pool, {projectId:f.projectId,deliveryId:withdrawn.deliveryId,expectedVersion:1,
+    action:"withdraw",operationId:randomUUID(),reason:"deferred by operator"}, "leader");
+  for (const [item, signer] of [[proxy, "narrator"], [own, "qa"]] as const) {
+    await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,
+      observer_kind,result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'qa','agent','used','read','fixture',$5,now())`,
+      [f.projectId,randomUUID(),item.taskId,item.deliveryId,signer]);
+  }
+  await tickAcceptanceQueue(f.deps);
+  const states = () => Promise.all([proxy,own,withdrawn].map(async item => (await f.entry(item.deliveryId)).state));
+  assert.deepEqual(await states(), ["superseded","superseded","withdrawn"]);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await migrate(process.env.TEST_DATABASE_URL!, f.schema);
+    assert.deepEqual(await states(), ["waiting","superseded","withdrawn"]);
+    assert.equal((await f.pool.query("SELECT 1 FROM consumer_observation")).rowCount, 2);
+  }
+});

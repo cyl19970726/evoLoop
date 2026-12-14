@@ -1,94 +1,79 @@
 import { hasDecisionAuthority, mayAccessSession, type Command, type Principal } from "@evoloop/contracts";
 import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
-import type { Team, TeamCommand, Handoff, Member } from "@evoloop/contracts/team";
+import type { TeamCommand, Handoff, Member } from "@evoloop/contracts/team";
 import type { WorkflowDependencies } from "./index.js";
 import { applySessionLine } from "./session-line/index.js";
 import { assertTaskDispatchAvailable } from "./task-dispatch-guard.js";
 
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
-const denied = () => fail("TEAM_ROUTE_DENIED", "No directed route for these team members");
+
 const active = (h: Handoff | null | undefined) => h?.state === "assigned" || h?.state === "accepted";
+
+export async function checkNamedDispatch(tx: Transaction, principal: Principal, projectId: string,
+  taskId: string, to: Member, deps: WorkflowDependencies) {
+  const role = await tx.getRole(to.roleId);
+  if (!role || !["active", "trial"].includes(role.state)) fail("ROLE_UNAVAILABLE", "The recipient Role is unavailable");
+  if (to.sessionId) {
+    const session = await tx.getRuntimeSession(to.sessionId);
+    if (session?.state !== "ready" || session.roleId !== to.roleId ||
+        await deps.sessionLineBusinessActor?.(projectId, to.sessionId) !== to.actorId)
+      fail("TEAM_BINDING_CHANGED", "The named recipient no longer signs for this Session");
+  }
+  await deps.communicationCheck?.(tx, { projectId, sender: principal.actorId, origin: principal.origin, sessionId: to.sessionId,
+    receiver: to.actorId, taskId, action: "dispatch" });
+}
+
+export async function requirePersonalRecipient(deps: WorkflowDependencies, projectId: string, actorId: string) {
+  if (!await deps.canReceiveHandoff?.(projectId, actorId))
+    fail("TEAM_MEMBER_UNKNOWN", "The recipient must have a current project Task identity");
+}
 
 export async function requireNoHumanHandoff(reader: Reader, taskId: string) {
   if (active(await reader.team?.handoff(taskId)))
     fail("TASK_HANDED_OFF", "Release the existing personal handoff before dispatching again");
 }
 
-async function route(reader: Reader, team: Team, sender: string, to: Member | undefined, mode: "direct" | "task") {
-  const from = team.members.find(m => m.actorId === sender);
-  if (!from || !to || from === to) return denied();
-  // Either level may restrict the other. A named exception cannot widen a Role boundary.
-  const pair = team.routes.find(r => r.from === from.name && r.to === to.name);
-  const roles = team.roleRoutes?.find(r => r.fromRoleId === from.roleId && r.toRoleId === to.roleId);
-  if ((!pair && !roles) || pair?.via === "deny" || roles?.via === "deny") return denied();
-  if (mode === "direct" && (pair?.via === "task" || roles?.via === "task"))
-    fail("TEAM_TASK_REQUIRED", "This route only accepts a Task. Use work assign, not a message with Task context.");
-  for (const member of [from, to]) {
-    const role = await reader.getRole(member.roleId);
-    if (!role || !["active", "trial"].includes(role.state)) fail("ROLE_UNAVAILABLE", "Team Role is not active or on trial");
-    if (member.sessionId) {
-      const session = await reader.getRuntimeSession(member.sessionId);
-      if (!session || session.state !== "ready" || session.roleId !== member.roleId)
-        fail("TEAM_BINDING_CHANGED", "Team Session no longer matches its ready Role");
-    }
-  }
-  return to;
-}
-
-/** An additional restriction. This never grants project, Session, message or runtime access. */
-export async function requireTeamRoute(reader: Reader, sender: string, sessionId: string, mode: "direct" | "task",
-  receiver?: string | null) {
-  const team = (await reader.team?.current())?.spec;
-  if (!team) return;
-  const target = await route(reader, team, sender, team.members.find(m => m.sessionId === sessionId), mode);
-  if (receiver !== undefined && target.actorId !== receiver)
-    fail("TEAM_BINDING_CHANGED", "The receiver is not this Session's pinned team member");
-}
-
-/** The internal flag comes from the line pump, never the JSON command or a caller-supplied Task reference. */
-export async function guardTeamCommand(tx: Transaction, principal: Principal, c: Command, confirmationEntry?: string) {
-  const sender = principal.actorId;
+/** Route identity comes from the authenticated sender and the target's business binding. */
+export async function guardTeamCommand(tx: Transaction, principal: Principal, c: Command,
+  deps: WorkflowDependencies, confirmationEntry?: string) {
+  const check = (sessionId: string | undefined, action: "message" | "dispatch" | "manual", taskId?: string | null, receiver?: string | null) =>
+    deps.communicationCheck?.(tx, { projectId: c.projectId, sender: principal.actorId, origin: principal.origin,
+      sessionId, action, taskId, receiver });
   if (c.type === "session.message.post" || c.type === "session.message.confirmSuperseded") {
-    const target = c.type === "session.message.post" ? c.target : (await tx.sessionMessages?.getSessionMessage(c.messageId))?.target;
-    if (!target) return;
-    if (target.kind !== "owned") {
-      if ((await tx.team?.current())?.spec) denied();
-      return;
+    const message = c.type === "session.message.post" ? c : await tx.sessionMessages?.getSessionMessage(c.messageId);
+    if (message?.target.kind === "external") await check(undefined, "manual", message.context?.taskId);
+    if (message?.target.kind === "owned") {
+      const sessionId = message.target.sessionId;
+      if (confirmationEntry && c.type === "session.message.post") {
+        const entry = await tx.sessionLines?.getSessionLineEntry(confirmationEntry);
+        if (!entry || entry.state !== "starting" || entry.step !== "assign" || entry.messageId !== c.messageId ||
+            entry.sessionId !== sessionId || entry.taskId !== c.context?.taskId ||
+            (await tx.sessionLines?.getSessionLine(sessionId))?.controllerActorId !== principal.actorId)
+          fail("LINE_CONFIRMATION_INVALID", "The message does not match the active assignment confirmation");
+      }
+      await check(sessionId, "message", message.context?.taskId);
     }
-    if (confirmationEntry && c.type === "session.message.post") {
-      const entry = await tx.sessionLines?.getSessionLineEntry(confirmationEntry);
-      if (!entry || entry.state !== "starting" || entry.step !== "assign" || entry.messageId !== c.messageId ||
-          entry.sessionId !== target.sessionId || entry.taskId !== c.context?.taskId ||
-          (await tx.sessionLines?.getSessionLine(entry.sessionId))?.controllerActorId !== sender) denied();
-      await requireTeamRoute(tx, sender, target.sessionId, "task");
-    } else await requireTeamRoute(tx, sender, target.sessionId, "direct");
   }
-  if (c.type === "line.append" || c.type === "runtime.run.reserve")
-    await requireTeamRoute(tx, sender, c.sessionId, "task");
-  if (c.type === "line.append" && (await tx.team?.current())?.spec && await tx.team?.hasResidentEntry(c.taskId))
+  if (c.type === "line.append" || c.type === "runtime.run.reserve") await check(c.sessionId, "dispatch", c.taskId);
+  if (c.type === "line.append" && await tx.team?.hasResidentEntry(c.taskId))
     fail("TASK_ALREADY_QUEUED", "Release the resident queue entry before adding this Task to a Session line");
   if (c.type === "task.assignment.set") {
-    if (c.target.kind === "owned") await requireTeamRoute(tx, sender, c.target.sessionId, "task", c.recipientActorId);
-    else if ((await tx.team?.current())?.spec) denied();
+    if (c.target.kind === "owned") await check(c.target.sessionId, "dispatch", c.taskId, c.recipientActorId);
+    else await check(undefined, "manual", c.taskId);
   }
-  if (c.type === "queue.create" && (await tx.team?.current())?.spec) {
-    for (const sessionId of new Set(c.entries.map(e => e.sessionId)))
-      await requireTeamRoute(tx, sender, sessionId, "task");
+  if (c.type === "queue.create") {
+    for (const sessionId of new Set(c.entries.map(entry => entry.sessionId))) await check(sessionId, "dispatch");
     for (const entry of c.entries) await tx.sessionLines?.assertNotQueuedInLine(entry.taskId, c.operationId);
   }
-  if (c.type === "queue.adopt" && (await tx.team?.current())?.spec) {
+  if (c.type === "queue.adopt") {
     const entries = (await tx.queue?.getResidentQueue(c.queueId))?.entries ?? [];
     for (const sessionId of new Set(entries.filter(e => e.state !== "released").map(e => e.sessionId)))
-      await requireTeamRoute(tx, sender, sessionId, "task");
+      await check(sessionId, "dispatch");
   }
   if (c.type === "queue.claim" || c.type === "queue.continue" || c.type === "queue.retryFailed" ||
       c.type === "queue.amend" || c.type === "queue.unhold") {
     const entry = (await tx.queue?.getResidentQueue(c.queueId))?.entries.find(e => e.id === c.entryId);
-    if (entry) await requireTeamRoute(tx, sender, entry.sessionId, "task");
-  }
-  if (c.type === "decision.request.create") {
-    const team = (await tx.team?.current())?.spec;
-    if (team) await route(tx, team, sender, team.members.find(m => m.actorId === c.requestedFrom), "direct");
+    if (entry) await check(entry.sessionId, "dispatch", entry.taskId);
   }
   if (c.type === "line.append" || c.type === "task.assignment.set" || c.type === "task.start")
     await requireNoHumanHandoff(tx, c.taskId);
@@ -127,7 +112,8 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
     const current = await store.current();
     if (!current?.spec || current.version !== c.expectedTeamVersion) fail("VERSION_CONFLICT", "Read the active team revision first");
     const team = current.spec;
-    const to = await route(tx, team, actorId, team.members.find(m => m.name === c.to), "task");
+    const to = team.members.find(m => m.name === c.to) ?? fail("TEAM_MEMBER_UNKNOWN", "Read team show and choose a named recipient");
+    await checkNamedDispatch(tx, principal, projectId, task.id, to, deps);
     if (!open) fail("TASK_NOT_OPEN", "A closed Task cannot be assigned");
     if (task.version !== c.expectedTaskVersion) fail("VERSION_CONFLICT", "Task changed");
     if (task.owner !== to.roleId) fail("ROLE_MISMATCH", "Create a scoped Task for the recipient Role; keep the original owner");
@@ -144,8 +130,7 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
         () => deps.ids.next(), deps.sessionLineBusinessActor, deps.taskTimingAuthority, to.actorId);
     }
     if (!hasDecisionAuthority(principal, projectId, "task")) fail("FORBIDDEN", "Task decision authority required");
-    if (!await deps.canReceiveHandoff?.(projectId, to.actorId))
-      fail("TEAM_MEMBER_UNKNOWN", "The recipient must have a current project Task identity");
+    await requirePersonalRecipient(deps, projectId, to.actorId);
     if (!tx.sessionLines) fail("CAPABILITY_UNAVAILABLE", "Session lines unavailable");
     await tx.sessionLines.assertNotQueuedInLine(task.id, operationId);
     await assertTaskDispatchAvailable(tx, task, operationId);

@@ -185,7 +185,7 @@ test("the 142 handoff trigger waits for the same transaction-scoped project lock
   assert.equal((await f.changes(task.taskId))[0]?.entity_kind, "personal_handoff");
 });
 
-test("147 releases a pre-upgrade handoff even after reopening, and leaves ongoing work assigned", async t => {
+test("151 upgrades an installed acceptance queue and retires only the closed historical handoff", async t => {
   const f = await fixture(t);
   await f.upTo(142);
   await f.seedProject();
@@ -203,8 +203,10 @@ test("147 releases a pre-upgrade handoff even after reopening, and leaves ongoin
       await tx.updateTask({...task, state, version: revision.version, currentRevisionId: revision.id}, task.version);
     });
   }
-  await f.upTo(147);
-  assert.deepEqual(await f.upTo(147), []);
+  const applied = await f.upTo(148);
+  assert.deepEqual(applied.map(migration => Number(migration.name.slice(0, 3))), [144, 145, 146, 148]);
+  assert.deepEqual((await f.upTo(151)).map(migration => migration.name), ["151_personal_handoff_review"]);
+  assert.deepEqual(await f.upTo(151), []);
   const history = (id: string) => f.pool.query("SELECT state FROM task_handoff_revision WHERE project_id=$1 AND task_id=$2 ORDER BY version", [f.projectId,id]);
   assert.deepEqual((await history(reopened.taskId)).rows.map(row => row.state), ["assigned", "released"]);
   assert.deepEqual((await history(ongoing.taskId)).rows.map(row => row.state), ["assigned"]);
