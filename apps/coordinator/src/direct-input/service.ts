@@ -157,30 +157,32 @@ export class DirectInputService {
     this.requireSameIntent(principal,sessionId,command,record);
     // Never replay an uncertain native attempt. The only exception is an identical intent the adapter
     // refused before writing; it still carries the same operation ID and has no native attempt.
-    if(!reserved.created&&!retrying)return publicDirectInput(record);
-    // The Turn changed under a steer: reserve saved the text as one queued message and recorded that; nothing is sent.
-    if(record.state==="rejected")return publicDirectInput(record);
+    if(record.state!=="attempted"||!reserved.created&&!retrying)return publicDirectInput(record);
     if(record.mode==="steer"&&!capabilities.delivery.midTurnInput)
       return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,
         "This runtime cannot add input to an active Turn"));
     if(record.mode==="start"&&!capabilities.delivery.idleTurnStart)
       return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,
         "This runtime cannot start an idle Turn directly"));
-    // A revoked grant between reservation and transport rejects this original intent.
-    try{await this.deps.admission(principal,projectId,sessionId,command.context);}
-    catch(error){return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,"Authorization changed before native send"));}
-    const contextualText = record.context ? `Fixed Task context: ${record.context.taskId}@${record.context.taskRevisionId}\n${record.content}` : record.content;
     try{
+      let input = record.context ? `Fixed Task context: ${record.context.taskId}@${record.context.taskRevisionId}\n${record.content}` : record.content;
+      if(record.mode==="start"){
+        // Name the sender before making the final authorization check.
+        const sender=await this.deps.senderClass?.(principal,projectId,record.sessionId)??{kind:"unknown" as const,actorId:principal.actorId};
+        input=`${marker(record.operationId)}\n${senderPreamble(sender)} A reply does not itself record Task delivery or acceptance.\n${input}`;
+      }
+      // A grant for the other action does not authorize the action already reserved on this input.
+      const current=await this.deps.admission(principal,projectId,sessionId,record.context).catch(()=>null);
+      const allowed=record.mode==="start"?current?.grant.canStart:current?.grant.canSteer;
+      if(!allowed)
+        return this.deps.store.reject(projectId,record.inputId,"Authorization changed before native send").then(publicDirectInput);
       if(record.mode==="steer"){
         const turnId=record.expectedTurnId!;
         // The native runtime validates expectedTurnId. A review/start Turn and its execution child
         // can have different IDs in history, so a local history lookup cannot decide steerability.
-        const receipt=await runtime.steerTurn(binding,turnId,contextualText,record.inputId);
+        const receipt=await runtime.steerTurn(binding,turnId,input,record.inputId);
         return publicDirectInput(await this.deps.store.accept(projectId,record.inputId,receipt.turnId,receipt.itemId));
       }
-      // The opening line names who is sending (this is a person at the workbench or an agent on the CLI); only the user's own says so.
-      const sender=await this.deps.senderClass?.(principal,projectId,record.sessionId)??{kind:"unknown" as const,actorId:principal.actorId};
-      const input=`${marker(record.operationId)}\n${senderPreamble(sender)} A reply does not itself record Task delivery or acceptance.\n${contextualText}`;
       const turn=await runtime.startConversationTurn(binding,input,record.inputId);
       const accepted=publicDirectInput(await this.deps.store.accept(projectId,record.inputId,turn.id,null));
       await this.deps.observeEffort?.(projectId,record.sessionId,record.inputId,turn,binding.resumeProfile?.reasoningEffort??null).catch(()=>undefined);
