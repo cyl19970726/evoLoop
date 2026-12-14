@@ -259,7 +259,8 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const requestsAbove = decisions.data?.items.some(item => item.kind === "decision_request");
   const pending = impacts.data?.filter(item => item.state === "pending");
   const total = waitingTotal([
-    { kind: "runtime", count: holds.data && decisions.data ? (held?.holds.length ?? 0) + sessionAttention.length : undefined, failed: holds.isError || decisions.isError },
+    { kind: "runtime", count: holds.data ? (held?.holds.length ?? 0) + sessionAttention.length : undefined,
+      failed: holds.isError, incomplete: !decisions.data || decisions.isError },
     { kind: "decision", count: otherDecisions?.length, failed: decisions.isError },
     { kind: "acceptance", count: acceptance.data?.items.length, failed: acceptance.isError },
     { kind: "delivery", count: deliveries.data?.items.length, failed: deliveries.isError, incomplete: deliveries.data ? !deliveries.data.complete : false },
