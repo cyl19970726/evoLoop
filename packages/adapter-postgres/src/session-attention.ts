@@ -72,24 +72,29 @@ export async function clearSessionAttentionSkip(db: Queryable, projectId: string
 /** A queue that has waited the whole threshold qualifies on its own. If its connection is
  * unavailable now, report both facts; the queue timestamp does not date the disconnection. */
 export async function refreshSessionStalls(db: Queryable, minutes: number, connectionId: string | null, now: Date): Promise<void> {
-  await db.query(`WITH due AS (
+  await db.query(`WITH signals AS (
+      SELECT s.*,NULL::uuid AS entry_id FROM session_stall_signal s
+      UNION ALL
+      SELECT project_id,session_id,cause,started_at,message_id,source_id,priority,session_state,native_thread_id,entry_id
+        FROM session_idle_queue_signal
+    ), due AS (
       SELECT DISTINCT ON (s.project_id,s.session_id) s.project_id,s.session_id,
         CASE WHEN s.cause='queue_overdue' AND s.session_state='ready' AND o.thread_id=s.native_thread_id AND
           (o.connection_id IS DISTINCT FROM $2::uuid OR o.stale_reason='connection_unavailable')
           THEN 'connection_unavailable' ELSE s.cause END AS cause,
-        s.started_at,s.message_id,s.source_id
-        FROM session_stall_signal s
+        s.started_at,s.message_id,s.source_id,s.entry_id
+        FROM signals s
         LEFT JOIN session_native_observation o ON o.project_id=s.project_id AND o.session_id=s.session_id
           AND s.cause='queue_overdue'
-      WHERE s.started_at < $3::timestamptz - $1::int * interval '1 minute'
+      WHERE s.started_at < $3::timestamptz - (CASE WHEN s.cause='idle_queue' THEN 5 ELSE $1::int END) * interval '1 minute'
       ORDER BY s.project_id,s.session_id,s.priority,s.started_at,s.message_id
     ), resolved AS (
       UPDATE session_stall_incident i SET resolved_at=$3
       WHERE i.resolved_at IS NULL AND NOT session_stall_is_current(i)
       RETURNING project_id,attention_id
     ), opened AS (
-      INSERT INTO session_stall_incident(project_id,session_id,cause,started_at,cause_message_id,source_id)
-      SELECT d.project_id,d.session_id,d.cause,d.started_at,d.message_id,d.source_id FROM due d
+      INSERT INTO session_stall_incident(project_id,session_id,cause,started_at,cause_message_id,source_id,cause_queue_entry_id)
+      SELECT d.project_id,d.session_id,d.cause,d.started_at,d.message_id,d.source_id,d.entry_id FROM due d
       WHERE NOT EXISTS (SELECT 1 FROM session_stall_incident i
         WHERE i.project_id=d.project_id AND i.session_id=d.session_id AND i.resolved_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM resolved r WHERE r.project_id=i.project_id AND r.attention_id=i.attention_id))

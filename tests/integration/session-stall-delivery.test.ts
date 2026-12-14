@@ -139,14 +139,28 @@ test("upgrade from 153 preserves an original execution-loss delivery from 152", 
   const content = attentionText({ projectId: f.projectId, attentionId, sessionId: f.source, originalId, cause: "connection_unavailable",
     taskId: null, createdAt: second + ".123Z" });
   assert.deepEqual(await f.post(f.projectId, f.recipient, content, messageId, operationId), { ok: true });
-  await migrate(databaseUrl, f.schema);
+  const dir = resolve("packages/adapter-postgres/migrations");
+  await runner({ databaseUrl, dir, schema: f.schema, migrationsTable: "pgmigrations",
+    direction: "up", count: 1, log: () => {} });
   assert.deepEqual(await ledger(), [...before, "154_session_stall_attention"]);
-  await migrate(databaseUrl, f.schema);
-  assert.deepEqual(await ledger(), [...before, "154_session_stall_attention"]);
-  await f.pump().tick();
+  const checkOriginal = async () => {
+    await f.pump().tick();
+    assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: messageId, operation_id: operationId }]);
+    assert.deepEqual(await f.received(), [{ message_id: messageId, operation_id: operationId, content }]);
+    assert.equal((await listSessionAttention(f.pool, f.projectId)).items[0]?.originalId, originalId);
+  };
   assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: messageId, operation_id: operationId }]);
   assert.deepEqual(await f.received(), [{ message_id: messageId, operation_id: operationId, content }]);
-  assert.equal((await listSessionAttention(f.pool, f.projectId)).items[0]?.originalId, originalId);
+
+  // Verify the exact migration sequence even when later features add migrations.
+  const remaining = (await readdir(dir)).filter(name => /^\d{3}_.*\.mjs$/.test(name) && Number(name.slice(0, 3)) > 154)
+    .sort().map(name => name.slice(0, -4));
+  const expected = [...before, "154_session_stall_attention", ...remaining];
+  for (let pass = 0; pass < 2; pass++) {
+    await migrate(databaseUrl, f.schema);
+    assert.deepEqual(await ledger(), expected);
+    await checkOriginal();
+  }
 });
 
 test("a resolved stall reconciles an accepted message without sending again", async t => {

@@ -408,6 +408,82 @@ test("a Session without a business identity or native thread is unusable and say
     assert.notEqual(next.id,alerts.find(a => a.sessionId === blocked)!.id);
   });
 
+  let browserIdleQueue: { sessionId: string; messageId: string; entryId: string };
+  await t.test("idle open Sessions raise the existing attention with both queue identifiers and clear on progress", async () => {
+    const mixed = await makeSession(), lineOnly = await makeSession(), messageOnly = await makeSession();
+    const gateClosed = await makeSession(), forBrowser = await makeSession();
+    async function addLine(sessionId: string) {
+      const taskId = randomUUID();
+      await apply({ type: "task.create", taskId, title: "Wait in line", content: "# T", acceptance: "Done", owner: roleId });
+      return (await apply({ type: "line.append", sessionId, taskId, expectedTaskVersion: 1, reason: "isolated replay" })).entityId;
+    }
+    async function post(sessionId: string) {
+      const messageId = randomUUID();
+      await apply({ type: "session.message.post", messageId, target: { kind: "owned", sessionId }, content: "Wait for dispatch" });
+      return messageId;
+    }
+    const messageId = await post(mixed), messageOnlyId = await post(messageOnly);
+    const queueEntryId = await addLine(mixed), lineOnlyId = await addLine(lineOnly);
+    browserIdleQueue = { sessionId: forBrowser, entryId: await addLine(forBrowser), messageId: await post(forBrowser) };
+    await post(gateClosed);
+    await pool.query(`UPDATE session_recovery_gate SET phase='blocked',version=version+1,updated_at=now()
+      WHERE project_id=$1 AND session_id=$2`, [projectId, gateClosed]);
+
+    const { rows } = await pool.query(`SELECT created_at FROM session_message
+      WHERE project_id=$1 AND message_id=$2`, [projectId, messageId]);
+    const mixedSince = Math.min(new Date(rows[0].created_at).getTime(),
+      Date.parse((await workflow.listSessionLineEntries(lead, projectId, mixed))[0]!.appendedAt));
+    const scan = (at: number) => refreshSessionStalls(pool, 10, null, new Date(at));
+    async function ownerRead(path: string) {
+      const response = await app.inject({url:`/api/projects/${projectId}${path}`,headers:{authorization:`Bearer ${ownerToken}`}});
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json();
+    }
+    const ownerAlerts = async (): Promise<Awaited<ReturnType<typeof openOwnerSessionAttention>>> =>
+      (await ownerRead("/decisions-for-me")).sessionAttention;
+    await scan(mixedSince + 300_000);
+    assert.equal((await ownerAlerts()).find(alert => alert.sessionId === mixed), undefined, "five minutes exactly is not overdue");
+    const overdue = Date.now() + 300_001;
+    await scan(overdue);
+    const alerts = await ownerAlerts();
+    const alert = alerts.find(item => item.sessionId === mixed)!;
+    assert.deepEqual([alert.reason, alert.causeMessageId, alert.causeQueueEntryId], [
+      "会话空闲，排队事项超过 5 分钟未开始", messageId, queueEntryId,
+    ]);
+    assert.equal(alerts.find(item => item.sessionId === lineOnly)?.causeQueueEntryId, lineOnlyId);
+    assert.equal(alerts.find(item => item.sessionId === messageOnly)?.causeMessageId, messageOnlyId);
+    assert.equal(alerts.find(item => item.sessionId === gateClosed), undefined, "the blocked gate uses its own rule");
+    await scan(overdue + 1);
+    assert.equal((await ownerAlerts()).find(item => item.sessionId === mixed)?.id, alert.id, "one continuing incident");
+    const leaderAlert = (await ownerRead("/session-attention")).items.find((item: { attentionId: string }) => item.attentionId === alert.id);
+    assert.deepEqual([leaderAlert.sessionId, leaderAlert.causeMessageId, leaderAlert.causeQueueEntryId], [mixed, messageId, queueEntryId]);
+
+    await realPump.tick();
+    await realPump.tick();
+    const mixedNotices = (await messagesOf(requirementsC)).filter(message => message.content.includes(queueEntryId));
+    assert.equal(mixedNotices.length, 1);
+    for (const id of [mixed, messageId, queueEntryId]) assert.ok(mixedNotices[0]!.content.includes(id));
+
+    const businessMessages = new SessionMessageService({ ...deps, clock: { now: () => new Date(overdue + 2).toISOString() },
+      grantFor: async (message, session) => ({ projectId, sessionId: session.id, senderActorId: message.senderActorId,
+        receiverActorId: "worker", receiverRoleId: session.roleId, cwd: session.cwd, enabled: true }) });
+    await businessMessages.beginDispatch(projectId, messageId, randomUUID(), randomUUID(), "a".repeat(64));
+    assert.ok(!(await ownerAlerts()).some(item => item.sessionId === mixed), "starting work clears the alert before the next scan");
+    await scan(overdue + 3);
+    const settledAlert = (await ownerRead("/session-attention")).items.find((item: { attentionId: string }) => item.attentionId === alert.id);
+    assert.ok(settledAlert.resolvedAt, "the existing outlet retains the original identifiers after resolution");
+    await businessMessages.bindTurn(projectId, messageId, { id: "resumed-" + messageId, status: "inProgress" });
+    await businessMessages.settle(projectId, messageId, { id: "resumed-" + messageId, status: "completed",
+      completedAtUtc: new Date(overdue + 2).toISOString() }, null);
+    await scan(overdue + 4);
+    assert.ok(!(await ownerAlerts()).some(item => item.sessionId === mixed), "remaining work gets a fresh idle window");
+    await scan(overdue + 300_003);
+    const recurrence = (await ownerAlerts()).find(item => item.sessionId === mixed)!;
+    assert.equal(recurrence.causeQueueEntryId, queueEntryId);
+    assert.equal(recurrence.causeMessageId, null);
+    assert.notEqual(recurrence.id, alert.id);
+  });
+
   // 12. The capacity view (`work acceptance`), run for real: an unbound Session carries the reasons and is not ready for acceptance, a bound one is.
   const relay = new AcceptanceRelayService({ pool, workflow, messages: {} as never, principals: async () => [], canWrite: () => false, leaderSession: async () => null, qualify: async () => null,
     boundRecipient: async () => "worker", capabilities: acceptanceCapabilityProblemsFor({ usability: judge, executionAuthority: async () => true, senderAuthorized: async () => true,
@@ -454,6 +530,16 @@ test("a Session without a business identity or native thread is unusable and say
     await page.getByLabel("访问令牌").fill(ownerToken); await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.getByText("消息仍在排队，当前原生连接不可用", { exact: true }).waitFor();
     assert.ok(await page.locator(`a[href*="${browserAlertSession!}"]`).count() > 0, "the owner's reminder links to its Session");
+    const { sessionId, messageId, entryId } = browserIdleQueue!;
+    const idleAlert = page.getByText("会话空闲，排队事项超过 5 分钟未开始", { exact: true }).filter({ visible: true });
+    const link = idleAlert.and(page.locator(`a[href*="${sessionId}"]`));
+    await link.waitFor();
+    const alertRow = page.locator("li[data-waiting-row=runtime]").filter({ has: link });
+    await alertRow.getByRole("button", { name: /展开详情/ }).click();
+    await alertRow.getByText("来源与完整标识", { exact: true }).click();
+    for (const id of [sessionId, messageId, entryId]) await alertRow.getByText(id, { exact: true }).waitFor();
+    if (process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR)
+      await alertRow.screenshot({ path: `${process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR}/idle-queue-attention.png` });
     assert.deepEqual(errors, []);
     await context.close();
   }
