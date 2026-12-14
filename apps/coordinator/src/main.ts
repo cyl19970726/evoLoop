@@ -10,8 +10,9 @@ import { fileURLToPath } from "node:url";
 import { readFixedSkill, readRoleSkillSource, roleSkillReferences, roleSkillSourceReferences } from "./session-preparation/skills.js";
 import { taskMethodSource } from "./task-methods/index.js";
 import { businessSkillDirs, claudePlanContent, codexSkillConfig, discoverSkills, materializeSkillPlan } from "./session-preparation/role-skills.js";
-import { postRoleNotices, roleDescriptionDeliveries } from "./session-preparation/role-notices.js";
+import { effectiveRoleRevisionId, postRoleNotices, roleDescriptionDeliveries } from "./session-preparation/role-notices.js";
 import { roleRuntimeView } from "./session-preparation/role-runtime-view.js";
+import { roleStanding } from "./session-preparation/role-standing.js";
 import { defaultRoleSkillSelection, type RoleSkillSelection } from "@evoloop/contracts/role-skills";
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
@@ -130,6 +131,7 @@ import { TaskAttentionPump } from "./task-attention/pump.js";
 import { AcceptanceRelayService } from "./acceptance-relay/service.js";
 import { ordinaryRoleContext } from "./session-messages/role-context.js";
 import { ConnectorIngressPump } from "./message-connectors/pump.js";
+import { ConnectorIngressError } from "./message-connectors/blockage.js";
 import { currentConnectorBusinessActor } from "./message-connectors/business-actor.js";
 import { qualifyStandardConnectorRoute } from "./message-connectors/qualification.js";
 import { bindingOf } from "./runtime/runner.js";
@@ -583,7 +585,8 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
     const configured=current.runtime?.roleSkills.find(value=>value.projectId===run.projectId&&value.roleId===session.roleId);
     const paths=configured?.paths??[".agents/skills/evoloop-workflow/SKILL.md"];
     const skills=await roleSkillReferences(skillSourceRoot,paths);
-    return {roleId:role.id,revisionId:role.currentRevisionId,skills};
+    // The accepted revision this Session works by; a pending candidate is not in force yet, so none is null, not the candidate.
+    return {roleId:role.id,revisionId:await effectiveRoleRevisionId(pool,run.projectId,role.id,session.id),skills};
   },
   workerTraceAuthority: (identity, targetRunId) =>
     workerGuardFacts(pool, identity,currentStudyReviewer).fixedRunTrace!(targetRunId),
@@ -856,7 +859,7 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
       [".agents/skills/evoloop-workflow/SKILL.md"];
     const skills=await roleSkillReferences(skillSourceRoot,paths);
     return ordinaryRoleContext({command:material.command,projectId:message.projectId,roleId:role.id,
-      revisionId:role.currentRevisionId,skills});
+      revisionId:await effectiveRoleRevisionId(pool,message.projectId,role.id,session.id),skills});
   },
   nativeTurn: (projectId, sessionId) => nativeObservation.current(projectId, sessionId),
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
@@ -953,7 +956,14 @@ const connectorIngress = runner && connectorGateway && integrations.messageConne
   observedReply: async route => observedPolicy(integrations.messageConnectors,
     (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).messageConnectors,route),
   pollIntervalMs: integrations.messageConnectors.pollIntervalMs,
-  onError: () => reconciliationLog("Connector ingress needs reconciliation; inspect the original wx delivery and saved source link."),
+  onError: (error, incident) => {
+    if (incident) {
+      const detail = error instanceof ConnectorIngressError ? ` (${error.message})` : "";
+      reconciliationLog(`Connector ingress blocked: project=${incident.projectId} binding=${incident.bindingId} delivery=${incident.deliveryId ?? "unknown"} reason=${incident.reason}${detail}`);
+      return;
+    }
+    reconciliationLog("Connector ingress cycle could not read its projects or routes.");
+  },
 }) : null;
 const residentQueue = new ResidentQueuePump({workflow:service,canWrite:lease.canWrite,
   messageBusy: (projectId, sessionId) => messageService.isBusy(projectId, sessionId),
@@ -1107,6 +1117,7 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
   drain: { control: drain, isMaintainer: principal => isInstanceMaintainer(pool, principal) },
   ...(runner ? {compaction:new CompactionMaintenance(pool,runner,{owned:()=>runtimeConfig?.compaction.owned!==false})} : {}),
   connectorRoutes, connectorDeliveries: connectorDecisions, connectorSources: connectorLinks,
+  ...(connectorIngress ? { connectorBlockage: connectorIngress.blockage.bind(connectorIngress) } : {}),
   canActivateConnectorRoute: qualifyConnectorRoute,
   taskAttentionPool: pool,
   objectJumpPool: pool,
@@ -1217,6 +1228,7 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
     mayAccessSession(principal,session.projectId,session.id) &&
     await dynamicAdmission?.canStartConversation(session) === true,
   runtimeGrants: (projectId, actorId) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === projectId && g.actorId === actorId) : [],
+  roleStanding: (principal, projectId, roleId, days) => roleStanding({ pool, service }, principal, projectId, roleId, days),
   roleRuntimeView: (principal, projectId, roleId) => roleRuntimeView({ service, deliveries: (project, role) => roleDescriptionDeliveries(pool, project, role), runtime: runner ?? undefined,
     roleGrants: (project, role) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === project && g.roleId === role)
       .map(g => ({ actorId: g.actorId, cwd: g.cwd })) : [],

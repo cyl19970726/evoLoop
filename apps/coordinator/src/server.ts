@@ -143,6 +143,7 @@ export async function buildServer(options: {
   directInput?: DirectInputService;
   connectorRoutes?: ConnectorRouteReader;
   connectorDeliveries?: ConnectorDeliveryReader;
+  connectorBlockage?: Parameters<typeof registerConnectorRouteReads>[7];
   connectorSources?: ConnectorSourceReader;
   canActivateConnectorRoute?: (route:VersionedConnectorRoute)=>Promise<boolean>;
   sessionTimeline?: SessionTimelineService;
@@ -174,6 +175,7 @@ export async function buildServer(options: {
   runtimeGrants?: (projectId: string, actorId: string) => RuntimeGrant[];
   /** Live runtime binding and skills of a Role; absent when this coordinator cannot read them. */
   roleRuntimeView?: (principal: Principal, projectId: string, roleId: string) => Promise<import("@evoloop/contracts/role-skills").RoleRuntimeView>;
+  roleStanding?: (principal: Principal, projectId: string, roleId: string, days: number) => Promise<import("@evoloop/contracts/role-skills").RoleStanding>;
   /** Model choices of one driven runtime; absent provider means the default runtime. */
   listRuntimeModels?: (provider?: import("@evoloop/contracts/runtime").RuntimeProvider) => Promise<{status:"available"|"empty"|"unavailable";models:string[];
     options?:Array<{model:string;supportedReasoningEfforts:string[];defaultReasoningEffort:string|null}>;
@@ -605,6 +607,12 @@ export async function buildServer(options: {
     if(!options.roleRuntimeView)throw new DomainError("CAPABILITY_UNAVAILABLE","Role runtime view is unavailable");
     return options.roleRuntimeView(who(request.principal),p.projectId,p.roleId.toLowerCase());
   });
+  app.get("/api/projects/:projectId/roles/:roleId/standing", async request => {
+    const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid()}).parse(request.params);
+    const q=z.strictObject({days:z.coerce.number().int().min(1).max(90).default(7)}).parse(request.query);
+    if(!options.roleStanding)throw new DomainError("CAPABILITY_UNAVAILABLE","Role standing is unavailable");
+    return options.roleStanding(who(request.principal),p.projectId,p.roleId.toLowerCase(),q.days);
+  });
   app.get("/api/projects/:projectId/task-methods", async request => {
     const p=z.strictObject({projectId:z.uuid()}).parse(request.params);
     if(!isProjectMember(who(request.principal),p.projectId))throw new DomainError("FORBIDDEN","Project membership is required");
@@ -774,7 +782,7 @@ export async function buildServer(options: {
   if (options.directInput) registerDirectInputRoutes(app, options.directInput);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,
     options.canWrite ?? (() => true), options.connectorDeliveries, options.connectorSources,
-    options.canActivateConnectorRoute);
+    options.canActivateConnectorRoute, options.connectorBlockage);
   app.get("/api/projects/:projectId/session-messages/:id/manual-stop-preview", async request => {
     const {projectId,id}=z.strictObject({projectId:z.uuid(),id:z.uuid()}).parse(request.params);
     const principal=who(request.principal);

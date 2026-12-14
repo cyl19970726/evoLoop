@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { hasDecisionAuthority } from "@evoloop/contracts";
-import type { ConnectorRoute, ConnectorRouteRecord } from "@evoloop/contracts/message-connectors";
+import type { ConnectorRoute, ConnectorRoutePage, ConnectorRouteRecord } from "@evoloop/contracts/message-connectors";
 import { ApiError, errorDiagnostic, errorText } from "../../shared/api";
 import { RefreshCw } from "lucide-react";
 import { Button, EmptyState, ErrorState, Field, Input, ListRow, LoadingState, Notice, RefreshingIndicator, Select, StatusTag, Textarea, cn } from "@evoloop/ui";
@@ -14,7 +14,7 @@ import { agentDisplayName } from "../../shared/agentNamePresentation";
 import type { MutationContext } from "../../shared/ActionForm";
 import { connectorClient, type ConnectorDeliverySummary, type ConnectorDeliveryDetail } from "./client";
 import {
-  agentLinkText, conversationKindLabel, createdNotice, decisionLabel, deliverySummary, messageStateLabel, processingStateLabel,
+  agentLinkText, blockageReason, conversationKindLabel, createdNotice, decisionLabel, deliverySummary, messageStateLabel, processingStateLabel,
   providerLabel, reconciledNotice, routeListView, routeModeLine, routeStateLabel, routeStateTone, stateChangedNotice,
   unhandledEventLabel, unhandledReasonLabel,
 } from "./connectorPresentation";
@@ -92,7 +92,7 @@ const fields: Array<[FormKey, string, string]> = [
 const areas = ([["sendTargets", "允许发送的会话 ID（每行一个，必须含来源）", true], ["senderIds", "允许触发智能体的微信发送者 ID（每行一个，至少一个）", true],
   ["internalTargets", "允许内部转交的智能体 ID（每行一个；留空即禁止）", false]] as const);
 
-type RouteRead = { projectId: string; routes: ConnectorRouteRecord[] | null; cursor: string | null; error: string; reading: boolean };
+type RouteRead = { projectId: string; routes: ConnectorRoutePage["items"] | null; cursor: string | null; error: string; reading: boolean };
 const firstRead = (projectId: string): RouteRead => ({ projectId, routes: null, cursor: null, error: "", reading: true });
 
 export function ConnectorPage({ context }: { context: MutationContext }) {
@@ -229,6 +229,11 @@ export function ConnectorPage({ context }: { context: MutationContext }) {
           </div>
           <p className={cn("text-small text-text-secondary", wrap)}>{providerLabel(route.source.provider)} · {conversationKindLabel(route.conversationKind)} · 连接 {route.source.connectionId}</p>
           <p className={cn("text-small text-text-secondary", wrap)}>转给 <TargetAgent projectId={projectId} sessionId={route.targetSessionId} actorId={principal.actorId} /> · 读回更新 {date(route.updatedAt)}</p>
+          {route.blockage && <p className={cn("flex flex-wrap items-center gap-2 text-small", wrap)}>
+            <StatusTag tone="waiting" label="投递卡住" />
+            {route.blockage.deliveryId !== null && <span>投递 {route.blockage.deliveryId}</span>}
+            <span>{blockageReason[route.blockage.reason]}</span>
+          </p>}
           <details className="text-small"><summary className="cursor-pointer text-text-secondary">完整标识与范围</summary>
             <dl className="mt-2 flex flex-col gap-1.5 text-caption">{([["路由 ID", route.bindingId], ["接收的智能体 ID", route.targetSessionId], ["来源会话 ID", route.source.conversationId],
               ["对话线程 ID", route.targetThreadId], ["允许的发送者", route.senderIds.join("、")], ["接收 / 发送身份", `${route.targetActorId} / ${route.senderActorId}`],

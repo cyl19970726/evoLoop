@@ -96,6 +96,8 @@ class MemoryUow implements UnitOfWork {
         return { items: values.slice(start, start + limit), nextCursor: values[start + limit]?.id ?? null };
       },
       listRevisions: async id => state.roleRevisions.filter(item => item.roleId === id),
+      getLastStandingRevision: async id => state.roleRevisions.filter(item => item.roleId === id && (item.state === "trial" || item.state === "active"))
+        .sort((a, b) => a.version - b.version).at(-1) ?? null,
       listReviews: async id => state.roleReviews.filter(item => item.roleId === id),
       listHandoffs: async id => state.roleHandoffs.filter(item => item.roleId === id),
       listSessionBindings: async id => state.roleBindings.filter(item => item.roleId === id),

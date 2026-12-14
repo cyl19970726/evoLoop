@@ -253,7 +253,7 @@ export interface LeaderWorkDocument {
 
 export interface LeaderWorkChange {
   sequence: number;
-  entityKind: "task" | "document" | "assignment" | "delivery" | "observation" |
+  entityKind: "task" | "document" | "assignment" | "personal_handoff" | "delivery" | "observation" |
     "closure" | "run" | "submission" | "impact" | "queue" | "plan" | "dependency" | "review";
   entityId: string;
   taskId: string | null;

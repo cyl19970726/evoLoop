@@ -275,8 +275,9 @@ export interface RuntimeUsage {
  * compacted by the runtime itself, a lost connection usually clears by itself, and the rest needs a look at the original error.
  */
 export type NativeFailureClass = "quota_or_auth" | "context_too_long" | "connection" | "other";
+/** Null when there is no native error: no category, or "never_started" (the coordinator's finding that the Turn never began). */
 export const nativeFailureClass = (category: string | null | undefined): NativeFailureClass | null =>
-  !category ? null
+  !category || category === "never_started" ? null
     : category === "quota_exhausted" || category === "authentication_failed" ? "quota_or_auth"
     : category === "context_window_exceeded" ? "context_too_long"
     : category === "connection_lost" || category === "provider_unavailable" ? "connection" : "other";

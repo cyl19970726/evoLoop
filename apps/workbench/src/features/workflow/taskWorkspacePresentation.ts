@@ -47,7 +47,8 @@ export function currentProgressLabel(item: LeaderWorkTask | null | undefined, fa
 
 /** What kind of record the latest progress came from, in words (the service's own wording per kind). */
 const progressKindLabel: Record<LeaderWorkChange["entityKind"], string> = {
-  task: "任务内容或状态更新", document: "关联文档事件更新", assignment: "分派或接手更新", delivery: "交付已登记",
+  task: "任务内容或状态更新", document: "关联文档事件更新", assignment: "分派或接手更新",
+  personal_handoff: "个人交接已更新", delivery: "交付已登记",
   observation: "使用观察已登记", closure: "任务已关闭", run: "运行状态已更新", submission: "作者已提交封存意图",
   impact: "依据影响已更新", queue: "队列状态已更新", plan: "工作计划已更新", dependency: "任务依赖已更新", review: "负责人核对已记录",
 };
