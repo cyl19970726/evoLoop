@@ -17,7 +17,7 @@ const p = randomUUID();
 const leader: Principal = { decisionSubject: "local-test-leader", actorId: "leader", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
 const user: Principal = { decisionSubject: "local-test-user", actorId: "the-user", projectIds: [p], permissions: ["task", "document", "session", "management"], identityKind: "human" };
 const other: Principal = { decisionSubject: "local-test-other", actorId: "someone-else", projectIds: [p], permissions: ["task", "document", "session"], decisions: true };
-const noDecision: Principal = { actorId: "no-decision", projectIds: [p], permissions: ["task"] };
+const noDecision: Principal = { actorId: "no-decision", decisionSubject: "local-task-writer", projectIds: [p], permissions: ["task"] };
 
 const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
   decisionRequestRecipients: [leader, user, other, noDecision,
@@ -179,6 +179,11 @@ test("a Task-only requester can maintain its requests while decisions stay with 
   }
   assert.equal((await send(noDecision, create(other.actorId))).status, "applied");
   const brief = { question: "Proceed?", facts: ["Ready for review"] };
+  const sameNameOtherSubject: Principal = { ...noDecision, origin: "hub", decisionSubject: "hub-service-with-same-name" };
+  const setOwnBrief = { type: "decision.request.brief.set", requestId, expectedVersion: 1, readerBrief: brief };
+  assert.equal((await send(sameNameOtherSubject, setOwnBrief) as {code?: string}).code, "NOT_THE_ASKER");
+  assert.equal((await send(sameNameOtherSubject, { type: "decision.request.withdraw", requestId, expectedVersion: 1,
+    reason: "not the original requester" }) as {code?: string}).code, "NOT_THE_ASKER");
   assert.equal((await send(noDecision, { type: "decision.request.brief.set", requestId, expectedVersion: 1, readerBrief: brief })).status, "applied");
   const answer = { type: "decision.request.answer", requestId, expectedVersion: 2, answer: "yes", reason: "reviewed" };
   await assert.rejects(send(noDecision, answer), { code: "FORBIDDEN" });

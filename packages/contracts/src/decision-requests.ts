@@ -26,6 +26,7 @@ export const decisionRequestCommands = [
   z.strictObject({ ...base, type: z.literal("decision.request.brief.set"), requestId: id, expectedVersion: z.number().int().positive(), readerBrief: decisionReaderBriefSchema }),
   z.strictObject({ ...base, type: z.literal("decision.request.answer"), requestId: id, expectedVersion: z.number().int().positive(), answer: text, reason: text }),
   z.strictObject({ ...base, type: z.literal("decision.request.withdraw"), requestId: id, expectedVersion: z.number().int().positive(), reason: text }),
+  z.strictObject({ ...base, type: z.literal("decision.request.recipient.resolve"), requestId: id, expectedVersion: z.number().int().positive(), reason: text }),
 ] as const;
 export type DecisionRequestCommand = z.infer<(typeof decisionRequestCommands)[number]>;
 
@@ -47,8 +48,9 @@ export function recipientProofMessage(machine: string, query: string, kind: stri
 
 export interface DecisionRequest {
   recipientSubjects: string[] | null;
+  requesterSubject: string | null;
   projectId: string; id: string; requestedBy: string; requestedFrom: string; taskId: string | null; subject: string; question: string; options: string[]; readerBrief: DecisionReaderBrief | null;
-  state: "open" | "answered" | "withdrawn"; answer: string | null; answerReason: string | null; answeredBy: string | null; answeredAt: string | null;
+  state: "pending_recipient" | "open" | "answered" | "withdrawn"; answer: string | null; answerReason: string | null; answeredBy: string | null; answeredAt: string | null;
   withdrawnReason: string | null; version: number; createdAt: string; updatedAt: string;
 }
 export interface DecisionRequestTransaction {
@@ -56,6 +58,8 @@ export interface DecisionRequestTransaction {
   insertDecisionRequest(value: DecisionRequest): Promise<void>;
   updateDecisionRequest(value: DecisionRequest, expectedVersion: number): Promise<void>;
   setDecisionReaderBrief(id: string, brief: DecisionReaderBrief, expectedVersion: number, updatedAt: string): Promise<void>;
+  resolveDecisionRecipient(id: string, expectedVersion: number, subjects: string[],
+    evidence: { actorId: string; reason: string; at: string }): Promise<void>;
 }
 
 /** One line of 待我决定. `where` says which page decides it; the app builds the link. */
@@ -64,4 +68,7 @@ export type DecisionItem =
   | { kind: "stage_proposal"; id: string; title: string; detail: string; proposedBy: string; at: string; stageId: string; version: number }
   | { kind: "task_question"; id: string; title: string; detail: string; proposedBy: string; at: string; taskId: string; discussionId: string; eventId: string }
   | { kind: "decision_request"; id: string; title: string; detail: string; proposedBy: string; at: string; taskId: string | null; options: string[]; version: number; readerBrief?: DecisionReaderBrief | null };
-export interface DecisionsForMe { items: DecisionItem[]; observedAt: string }
+export interface DecisionsForMe {
+  items: DecisionItem[]; observedAt: string;
+  pendingMethodReviews?: { id: string; taskId: string; requestedFrom: string; version: number; at: string }[];
+}

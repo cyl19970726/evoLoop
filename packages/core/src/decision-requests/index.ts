@@ -28,7 +28,8 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
     if (!subjects.length)
       throw new DomainError("INVALID_DECIDER", "The recipient must be registered in this project and able to answer Task decisions");
     if (command.readerBrief) validateReaderBrief(command.readerBrief);
-    await store.insertDecisionRequest({ projectId: command.projectId, id: command.requestId, recipientSubjects: subjects, requestedBy: principal.actorId, requestedFrom: command.requestedFrom,
+    await store.insertDecisionRequest({ projectId: command.projectId, id: command.requestId, recipientSubjects: subjects,
+      requesterSubject: principal.decisionSubject ?? null, requestedBy: principal.actorId, requestedFrom: command.requestedFrom,
       taskId: command.taskId ?? null, subject: command.subject, question: command.question, options: command.options, readerBrief: command.readerBrief ?? null, state: "open", answer: null, answerReason: null,
       answeredBy: null, answeredAt: null, withdrawnReason: null, version: 1, createdAt: now, updatedAt: now });
     return ok(command.requestId, 1);
@@ -36,7 +37,22 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
   const request = await store.getDecisionRequest(command.requestId);
   if (!request) throw new DomainError("NOT_FOUND", "Decision request was not found");
   if (request.version !== command.expectedVersion) throw new DomainError("VERSION_CONFLICT", "The request changed", request.version);
-  if (request.state !== "open") throw new DomainError("DECISION_CLOSED", "This request is no longer open");
+  if (command.type === "decision.request.recipient.resolve") {
+    if (request.state !== "pending_recipient") throw new DomainError("DECISION_NOT_PENDING_RECIPIENT", "This request is not waiting for recipient verification");
+    const subjects = subjectsFor(request.requestedFrom);
+    const originalSubjects = request.recipientSubjects;
+    if (!subjects.length || (originalSubjects
+      ? !subjects.some(subject => originalSubjects.includes(subject))
+      : subjects.length !== 1))
+      throw new DomainError("INVALID_DECIDER", "Verify the original recipient's current Task decision authority");
+    if (!originalSubjects && request.requestedFrom === principal.actorId)
+      throw new DomainError("RECIPIENT_REVIEW_REQUIRED", "Another project Task decision holder must verify the original recipient");
+    await store.resolveDecisionRecipient(request.id, request.version, originalSubjects ?? subjects,
+      { actorId: principal.actorId, reason: command.reason, at: now });
+    return ok(request.id, request.version + 1);
+  }
+  if (request.state !== "open" && !(request.state === "pending_recipient" && command.type === "decision.request.withdraw"))
+    throw new DomainError("DECISION_CLOSED", "This request is not open for this action");
   if (command.type === "decision.request.answer") {
     if (principal.actorId !== request.requestedFrom || !principal.decisionSubject || !request.recipientSubjects?.includes(principal.decisionSubject)) throw new DomainError("NOT_THE_DECIDER", "Only the identity the request names can answer it");
     if (request.options.length && !request.options.includes(command.answer)) throw new DomainError("ANSWER_NOT_AN_OPTION", "Choose one of the offered options");
@@ -44,7 +60,9 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
       version: request.version + 1, updatedAt: now }, request.version);
     return ok(request.id, request.version + 1);
   }
-  if (principal.actorId !== request.requestedBy && !hasDecisionAuthority(principal, command.projectId, "task"))
+  const originalRequester = principal.actorId === request.requestedBy && !!principal.decisionSubject &&
+    principal.decisionSubject === request.requesterSubject;
+  if (!originalRequester && !hasDecisionAuthority(principal, command.projectId, "task"))
     throw new DomainError("NOT_THE_ASKER", "Only the requester or a Task decision authority can edit or withdraw this request");
   if (command.type === "decision.request.brief.set") {
     validateReaderBrief(command.readerBrief);

@@ -91,6 +91,7 @@
 | `decision.request.answer` | `task` | 是 |
 | `decision.request.brief.set` | `task` | 否 |
 | `decision.request.withdraw` | `task` | 否 |
+| `decision.request.recipient.resolve` | `task` | 是 |
 | `discussion.action.decide` | `task` | 是 |
 | `discussion.action.execute` | `task` | 是 |
 | `discussion.action.link` | `task` | 是 |
@@ -430,7 +431,8 @@
 
 - `GET /api/projects/:projectId/decisions-for-me` 读出：职责提案（`role_definition` 为 candidate）、阶段提案（`project_stage` 为 proposed）——这两类只对有 `management` 类别与决定权的身份列出——、Task 讨论里 `recipientActorId` 指名当前身份的 `question` 消息（当前身份的回复或“已采纳/已解决”回执前一直在），以及发给当前身份的未答复决定请求。每项有类型、标题、说明、提出者、时间和决定位置所需的 ID。
 - 有本项目 Task 写权限即可发起请求。被点名者须持有本项目可答复的身份凭据（Task 权限，加上人类身份或显式决定权）。答复由被点名者本人提交，带当前版本，选项非空时须从中选择。
-- 发起人或本项目有 Task 决定权的人可凭当前版本修改开放请求的短稿或撤回请求。修改短稿只更新短稿、版本和更新时间。
+- 持有 Task 权限的发起人可凭当前版本修改开放请求的短稿或撤回请求。服务核对原发起主体，本机凭据和 Hub 账号或服务登记即使同名也分别核验。本项目有 Task 决定权的人可代办，缺少发起主体的旧请求也由其处理。修改短稿只更新短稿、版本和更新时间。
+- 新方法及试行方法在 Task 关闭时产生一次回看。收件资格暂不可核实时，关闭回执照常保存，回看以 `pending_recipient` 记录。另有 Task 决定权的人可依据原收件人的身份延续和当前项目资格，登记核验理由并恢复原回看；已固定主体时仍需匹配原主体。恢复沿用原请求和版本链，资格复核在项目写锁外完成。无需回看的关闭跳过远端资格查询。
 - 每日卡片从当前身份的开放请求投影读取短稿，缺稿时提示发起人补充；链接定位到保留全文和答复入口的原请求。
 - **用量告警按项目时区计日。** 预算的“今天”由服务按私有配置里的项目时区算（`UsageService`），读用量概览的窗口必须包含这一天；UTC 与项目时区最多差一个日历日，所以待我处理读“UTC 日前一天到后一天”（`usageWindow`），告警本身取服务回答的预算状态，不在页面里再按 UTC 日期自己算。
 

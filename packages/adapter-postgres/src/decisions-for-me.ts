@@ -38,5 +38,10 @@ export async function readDecisionsForMe(pool: Pool, projectId: string, principa
   for (const r of requests.rows) items.push({ kind: "decision_request", id: r.request_id, title: r.subject, detail: r.question, proposedBy: r.requested_by, at: iso(r.created_at),
     taskId: r.task_id, options: r.options, version: r.version, readerBrief: r.reader_brief });
   items.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
-  return { items, observedAt: new Date().toISOString() };
+  const pending = hasDecisionAuthority(principal, projectId, "task") ? (await pool.query(
+    `SELECT request_id,task_id,requested_from,version,created_at FROM decision_request
+     WHERE project_id=$1 AND state='pending_recipient' ORDER BY created_at,request_id`, [projectId])).rows : [];
+  return { items, observedAt: new Date().toISOString(), ...(pending.length ? { pendingMethodReviews: pending.map(row => ({
+    id: row.request_id, taskId: row.task_id, requestedFrom: row.requested_from, version: row.version, at: iso(row.created_at),
+  })) } : {}) };
 }

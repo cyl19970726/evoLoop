@@ -15,7 +15,7 @@ import type {
 } from "@evoloop/contracts";
 import { parseQueueHandoff, type QueueHandoff } from "@evoloop/contracts/runtime-handoff";
 import { DomainError, PersistenceRejectedError } from "@evoloop/contracts/ports";
-import { applyWorkflow, completionView } from "./workflow.js";
+import { applyWorkflow, completionView, type MethodResultReview } from "./workflow.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";
@@ -213,18 +213,53 @@ export class WorkflowService {
     await this.deps.uow.read(command.projectId, reader => assertRequiredLines(() => reader, command));
   }
 
+  private async prepareMethodResultReview(command: Extract<Command, { type: "task.close" }>,
+    principal: Principal): Promise<MethodResultReview | undefined> {
+    const methods = this.deps.taskMethods;
+    const reviewer = methods?.resultReviewer?.(command.projectId);
+    if (!methods || !reviewer || reviewer === principal.actorId) return;
+    const revision = await this.deps.uow.read(command.projectId, async reader => {
+      const task = await reader.getTask(command.taskId);
+      if (task?.state !== "in_progress" || task.version !== command.expectedVersion) return null;
+      return reader.getTaskRevision(task.id, task.currentRevisionId);
+    });
+    const method = revision?.method;
+    if (!revision || !method) return;
+    const info = method === NEW_TASK_METHOD ? null : await methods.describe(method).catch(() => null);
+    if (info?.maturity === "approved") return;
+    const knownSubjects = [...new Set((this.deps.decisionRequestRecipients ?? []).flatMap(actor =>
+      actor.actorId === reviewer && isProjectMember(actor, command.projectId) && actor.decisionSubject ? [actor.decisionSubject] : []))];
+    return { taskRevisionId: revision.id, reviewer, knownSubjects,
+      methodDescription: method === NEW_TASK_METHOD ? "这类事以前没做过，没有现成方法" : `按试行中的方法「${info?.title ?? method}」做的` };
+  }
+
   async execute(principal: Principal, input: CommandInput, bypassedStaffingChecks: readonly StaffingBypassCode[] = [], confirmationEntry?: string): Promise<CommandResult> {
     const parsed = commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
     authorizeCommand(principal, command);
     const commandHash = this.deps.hasher.hash(canonicalJson({ actorId: principal.actorId, command }));
-    const recipient = command.type === "decision.request.create" ? command.requestedFrom :
-      command.type === "task.close" ? this.deps.taskMethods?.resultReviewer?.(command.projectId) : null;
+    const resolveRecipient = command.type === "decision.request.create" || command.type === "decision.request.recipient.resolve" ||
+      command.type === "task.close" && !!this.deps.taskMethods?.resultReviewer;
+    const previous = resolveRecipient ? await this.deps.uow.read(command.projectId, reader => reader.getOperation(command.operationId)) : null;
+    let methodResultReview: MethodResultReview | undefined;
     let proof: DecisionRecipientProof | null = null;
-    if (recipient && this.deps.hubDecisionRecipient && !this.deps.decisionRequestRecipients?.some(actor => actor.actorId === recipient)) {
-      const prior = await this.deps.uow.read(command.projectId, reader => reader.getOperation(command.operationId));
-      if (!prior) proof = await this.deps.hubDecisionRecipient(command.projectId, recipient);
+    if (resolveRecipient && !previous) {
+      let recipient: string | undefined;
+      if (command.type === "decision.request.create") recipient = command.requestedFrom;
+      if (command.type === "decision.request.recipient.resolve") {
+        recipient = await this.deps.uow.read(command.projectId, async reader => {
+          const request = await reader.decisionRequests?.getDecisionRequest(command.requestId);
+          return request?.state === "pending_recipient" && request.version === command.expectedVersion ? request.requestedFrom : undefined;
+        });
+      }
+      if (command.type === "task.close") {
+        methodResultReview = await this.prepareMethodResultReview(command, principal);
+        recipient = methodResultReview?.reviewer;
+      }
+      if (recipient && this.deps.hubDecisionRecipient && !this.deps.decisionRequestRecipients?.some(actor => actor.actorId === recipient)) {
+        proof = await this.deps.hubDecisionRecipient(command.projectId, recipient).catch(() => null);
+      }
     }
     // The transaction consumes the signed snapshot locally, after waiting for the project lock.
     const subjectsFor = (actorId: string) => recipientSubjects(command.projectId, actorId, this.deps.decisionRequestRecipients ?? [], proof);
@@ -244,7 +279,7 @@ export class WorkflowService {
       let result: CommandResult;
       let effects: Effect[] = [];
       try {
-        const outcome = await tx.savepoint(() => this.apply(tx, principal, command, createdAt, subjectsFor, bypassedStaffingChecks, confirmationEntry));
+        const outcome = await tx.savepoint(() => this.apply(tx, principal, command, createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry));
         result = outcome.result;
         effects = outcome.effects;
       } catch (error) {
@@ -289,7 +324,8 @@ export class WorkflowService {
     if (!latest || latest.id !== delivery.id) throw new DomainError("DELIVERY_NOT_CURRENT", "Only the Task's current delivery can be marked");
     return { task, delivery };
   }
-  private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[], bypassedStaffingChecks: readonly StaffingBypassCode[], confirmationEntry?: string): Promise<Outcome> {
+  private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[],
+    methodResultReview: MethodResultReview | undefined, bypassedStaffingChecks: readonly StaffingBypassCode[], confirmationEntry?: string): Promise<Outcome> {
     if (command.type === "team.configure" || command.type === "team.dispatch" ||
         command.type === "task.handoff.respond" || command.type === "task.handoff.release")
       return applyTeam(tx, principal, command, now, this.deps);
@@ -1090,7 +1126,7 @@ export class WorkflowService {
           return reserveRuntime({ tx, command, principal, now, bypassedStaffingChecks, nextId: () => this.deps.ids.next(), hash: value => this.deps.hasher.hash(value),
             ...(this.deps.runtimeProvider ? { runtimeProvider: this.deps.runtimeProvider } : {}), runtimeProviders: this.runtimeProviders() });
         }
-        return applyWorkflow({ tx, subjectsFor, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}), ...(this.deps.taskMethods ? { taskMethods: this.deps.taskMethods } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
+        return applyWorkflow({ tx, subjectsFor, methodResultReview, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
     }
   }
 

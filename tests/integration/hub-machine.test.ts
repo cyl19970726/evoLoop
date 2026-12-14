@@ -375,6 +375,33 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
     const serviceInbox = await bearer(decider.json().token, "GET", path);
     assert.ok(serviceInbox.json().items.some((item: {id: string}) => item.id === serviceRequest.requestId));
     assert.equal((await bearer(decider.json().token, "POST", "/api/commands", replyTo(serviceRequest.requestId))).json().status, "applied");
+    const sharedName = "decision-task-writer";
+    const registeredWriter = await inject(hubAdmin, "POST", "/api/admin/service-identities", { actorId: sharedName,
+      displayName: "Decision writer", ownerAccountId: alice.accountId, purpose: "review", projectIds: [projectId], permissions: { task: true } });
+    assert.equal(registeredWriter.statusCode, 201, registeredWriter.body);
+    const writerToken = registeredWriter.json().token;
+    const localWriter = { ...credentials[0]!, actorId: sharedName, token: randomUUID(), permissions: ["task" as const],
+      identityKind: "agent" as const, decisions: false };
+    const writers = [...credentials, localWriter];
+    const localAuthority = await buildServer({ service: workflowFor(writers), credentials: writers });
+    const hubCommand = (payload: object) => bearer(writerToken, "POST", "/api/commands", payload);
+    const localCommand = (payload: object) => localAuthority.inject({ method: "POST", url: "/api/commands",
+      headers: { authorization: `Bearer ${localWriter.token}` }, payload });
+    try {
+      for (const [original, sameName] of [[hubCommand, localCommand], [localCommand, hubCommand]] as const) {
+        const requestId = randomUUID();
+        const submit = { type: "decision.request.create", projectId, requestId, operationId: randomUUID(),
+          requestedFrom: localActor, subject: "Independent release check", question: "Proceed?" };
+        assert.equal((await original(submit)).json().status, "applied");
+        const brief = { type: "decision.request.brief.set", projectId, requestId, expectedVersion: 1,
+          readerBrief: { question: "Proceed?", facts: [] } };
+        const withdraw = { type: "decision.request.withdraw", projectId, requestId, expectedVersion: 1, reason: "Resolved" };
+        assert.equal((await sameName({...brief, operationId: randomUUID()})).json().code, "NOT_THE_ASKER");
+        assert.equal((await sameName({...withdraw, operationId: randomUUID()})).json().code, "NOT_THE_ASKER");
+        assert.equal((await original({...brief, operationId: randomUUID()})).json().status, "applied");
+        assert.equal((await original({...withdraw, operationId: randomUUID(), expectedVersion: 2})).json().status, "applied");
+      }
+    } finally { await localAuthority.close(); }
     const shadow = await inject(hubAdmin, "POST", "/api/admin/service-identities", { actorId: "shadowed-agent",
       displayName: "Shadow", ownerAccountId: alice.accountId, purpose: "test", projectIds: [projectId], permissions: { task: true }, decisions: true });
     assert.equal(shadow.statusCode, 201, shadow.body);
