@@ -2132,6 +2132,31 @@ test("killing the real Codex child recovers the runner by itself, with a new chi
   } finally { await runner.stop(); }
 });
 
+test("a Codex capability probe fault leaves the runner ready and does not start recovery", async t => {
+  const { CodexAppServerAdapter } = await import("@evoloop/adapter-codex-app-server");
+  const fixture = new URL("../../../packages/adapter-codex-app-server/test/fixture.mjs", import.meta.url).pathname;
+  const adapter = new CodexAppServerAdapter({ executable: process.execPath, spawnArgs: [fixture, "capability-lists-fault-malformed"],
+    expectedVersion: "codex-cli 0.170.0", initializationTimeoutMs: 5000, requestTimeoutMs: 1000 });
+  let connections = 0, recoveries = 0, diagnostics = 0;
+  const workflow = { getProject: async () => ({ id: projectId }), listRuntimeSessions: async () => [], listRuntimeRuns: async () => [] } as unknown as WorkflowService;
+  const trusted = { recoverDispatching: async () => { recoveries++; return { sessions: [], runs: [] }; },
+    recordNativeChildDiagnostic: async () => { diagnostics++; } } as unknown as RuntimeWorkflowService;
+  const runner = new RuntimeRunner({
+    runtimeFactory: () => { connections++; return adapter; }, workflow, trusted,
+    principals: [{ actorId, projectIds: [projectId], permissions: ["session"], decisions: true }],
+    canWrite: () => true, allowedCwd: async () => true, hasGrant: () => true, autoRecover: { enabled: true },
+  });
+  t.after(() => runner.stop());
+  await runner.start();
+  const owner = adapter.nativeInputConnectionId();
+  const listing = await runner.listCapabilitiesFor("codex", "/tmp/evoloop-fixture");
+  assert.deepEqual(listing?.errors, ["plugin/list", "mcpServerStatus/list"]);
+  assert.equal(runner.status().available, true);
+  assert.equal(runner.status().autoRecover.state, "idle");
+  assert.equal(adapter.nativeInputConnectionId(), owner);
+  assert.deepEqual([connections, recoveries, diagnostics], [1, 1, 0]);
+});
+
 // ---- Replacing a Codex child that is alive but refuses a native operation (defect 548712ac) ----
 test("a ready Codex runtime is replaced on request only when nothing else runs on it; the Claude runtime is not touched", async () => {
   const codex = new FakeRuntime(), claude = new FakeRuntime();

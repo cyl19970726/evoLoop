@@ -24,6 +24,7 @@ const KINDS: Record<string, KindStyle> = {
   "task.released": S("放行或撤下", "↑", "task", "brand"), "task.reordered": S("队伍重排", "⇅", "task", "accent"), "task.run_requested": S("预留 Run", "→", "task", "accent"),
   "task.run_started": S("Run 开始", "▶", "task", "accent"), "task.run_ended": S("Run 结束", "■", "task", "neutral"), "task.delivered": S("交付", "◆", "accept", "neutral"),
   "task.started": S("任务开始", "▶", "task", "accent"), "task.done": S("任务完成", "✓", "task", "neutral"), "task.cancelled": S("任务取消", "×", "task", "neutral"), "task.todo": S("任务回到待办", "↺", "task", "warning"),
+  "runtime.execution_lost": S("Codex 执行连接中断", "!", "notice", "danger"),
   "message.queued": S("消息排队", "✉", "message", "accent"), "message.processing": S("消息开始处理", "✉", "message", "accent"), "message.replied": S("消息已回复", "✉", "message", "neutral"),
   "message.completed_without_reply": S("消息处理完成", "✉", "message", "neutral"), "message.failed": S("消息失败", "!", "message", "danger"), "message.cancelled": S("消息取消", "×", "message", "neutral"),
   "message.inserted": S("插入当前一轮", "↳", "message", "accent"), "message.started": S("即时输入开一轮", "↳", "message", "accent"), "message.stopped": S("叫停", "!", "message", "danger"),
@@ -118,8 +119,11 @@ export const overdueMessageLabel = `消息已等待超过 ${IDLE_MESSAGE_WAIT_MI
 
 export function stuckSpots(board: WorkBoardSnapshot): Array<{ node: NodeId; text: string }> {
   const spots: Array<{ node: NodeId; text: string }> = [];
+  const executionLoss = new Map(board.awaitingLeader.filter(item => item.executionLoss).map(item => [item.id, item.title]));
   for (const s of board.sessions) {
-    if (s.health.recoveryGate !== "open") spots.push({ node: `session:${s.sessionId}`, text: `${s.roleTitle ?? s.roleId}：恢复门 ${s.health.recoveryGate}` });
+    const loss = executionLoss.get(s.sessionId);
+    if (loss) spots.push({ node: `session:${s.sessionId}`, text: loss });
+    else if (s.health.recoveryGate !== "open") spots.push({ node: `session:${s.sessionId}`, text: `${s.roleTitle ?? s.roleId}：恢复门 ${s.health.recoveryGate}` });
     if (s.overdueMessage) spots.push({ node: `session:${s.sessionId}`, text: `${s.roleTitle ?? s.roleId}：${overdueMessageLabel}` });
     if (s.health.providerHeld) spots.push({ node: `session:${s.sessionId}`, text: `${s.roleTitle ?? s.roleId}：模型服务暂停` });
     for (const q of s.queue) if (q.state === "held") spots.push({ node: `session:${s.sessionId}`, text: `${q.taskTitle ?? q.taskId}：队伍项挂起${q.holdCode ? `（${q.holdCode}）` : ""}` });
