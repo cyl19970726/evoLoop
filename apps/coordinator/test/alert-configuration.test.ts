@@ -7,10 +7,16 @@ import { loadIntegrations } from "../src/configuration.js";
 import { buildAlert } from "../src/ops-alerts/message.js";
 import { sendAlert } from "../src/ops-alerts/outlet.js";
 
-const load = async (alerts: unknown) => {
+const load = async (alerts: unknown, sessionStallMinutes?: number) => {
   const dir = await mkdtemp(join(tmpdir(), "alert-config-"));
-  try { const file = join(dir, "integrations.json"); await writeFile(file, JSON.stringify({ alerts })); return await loadIntegrations(file); } finally { await rm(dir, { recursive: true, force: true }); }
+  try { const file = join(dir, "integrations.json"); await writeFile(file, JSON.stringify({ alerts, sessionStallMinutes })); return await loadIntegrations(file); } finally { await rm(dir, { recursive: true, force: true }); }
 };
+
+test("the Session attention threshold defaults to ten minutes and reads the private override", async () => {
+  assert.equal((await load(undefined)).sessionStallMinutes, 10);
+  assert.equal((await load(undefined, 2)).sessionStallMinutes, 2);
+  await assert.rejects(load(undefined, 0), /Invalid integration configuration/);
+});
 
 test("the alert outlet is private configuration: a webhook or an absolute local command, with bounded numbers and defaults", async () => {
   const hook = (await load({ enabled: true, outlet: { kind: "webhook", url: "https://hooks.example.test/x", headers: { authorization: "Bearer t" } } })).alerts!;
