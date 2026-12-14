@@ -59,12 +59,43 @@ BEGIN
   RETURN NEW;
 END $$;
 
--- Restore only previously retired, undispatched entries whose delivery is still
--- current and whose purported observation no longer qualifies.
-UPDATE delivery_acceptance_queue q SET state='waiting',last_reason=NULL,version=q.version+1
-FROM automatic_acceptance_source s
-WHERE q.project_id=s.project_id AND q.delivery_id=s.delivery_id AND NOT s.obsolete
-  AND q.state='superseded' AND q.last_reason='已处理或交付已变更'
-  AND q.session_id IS NULL AND EXISTS (SELECT 1 FROM consumer_observation o
-    WHERE o.project_id=q.project_id AND o.delivery_id=q.delivery_id AND o.observer=q.recipient
-      AND o.result IN ('used','failed') AND (o.actor_id<>o.observer OR o.observer_kind<>'agent'));
+-- Use the same durable evidence at upgrade and on the next worker poll.
+-- Claims and read receipts reference an immutable session_message.
+CREATE VIEW automatic_acceptance_reservation_outcome AS
+SELECT q.project_id, q.delivery_id, CASE
+    WHEN EXISTS (SELECT 1 FROM automatic_acceptance_message_source s WHERE s.project_id=q.project_id
+      AND s.delivery_id=q.delivery_id AND s.confirmed) THEN 'committed'
+    WHEN EXISTS (SELECT 1 FROM task_acceptance_relay a WHERE a.project_id=q.project_id AND a.relay_id=q.relay_id
+      AND a.operation_id=q.operation_id AND a.delivery_id=q.delivery_id AND a.message_operation_id=q.message_operation_id
+      AND a.session_id=q.session_id AND a.sender_actor_id=q.sender AND a.recipient_actor_id=q.recipient)
+      AND NOT EXISTS (SELECT 1 FROM operation_journal j WHERE j.project_id=q.project_id AND j.operation_id=q.message_operation_id)
+      AND NOT EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=q.project_id
+        AND (m.message_id=q.message_id OR m.operation_id=q.message_operation_id)) THEN 'committed'
+    WHEN EXISTS (SELECT 1 FROM operation_journal j WHERE j.project_id=q.project_id AND j.operation_id=q.operation_id)
+      OR EXISTS (SELECT 1 FROM operation_journal j WHERE j.project_id=q.project_id AND j.operation_id=q.message_operation_id
+      AND (j.actor_id<>q.sender OR j.command_type<>'session.message.post' OR j.result->>'status' IS DISTINCT FROM 'rejected'))
+      OR EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=q.project_id AND
+        (m.message_id=q.message_id OR m.operation_id=q.message_operation_id))
+      OR EXISTS (SELECT 1 FROM task_acceptance_relay a WHERE a.project_id=q.project_id AND
+        (a.relay_id=q.relay_id OR a.operation_id=q.operation_id OR a.message_operation_id=q.message_operation_id OR a.message_id=q.message_id)) THEN 'unknown'
+    ELSE 'unwritten' END AS outcome FROM delivery_acceptance_queue q;
+
+-- Only 146's observation-based retirements can be revived. An original write
+-- with unresolved or committed evidence stays reserved for reconciliation.
+WITH retired AS (
+  SELECT q.project_id,q.delivery_id,r.outcome='unwritten' AS unwritten
+  FROM delivery_acceptance_queue q
+  JOIN automatic_acceptance_source s USING(project_id,delivery_id)
+  JOIN automatic_acceptance_reservation_outcome r USING(project_id,delivery_id)
+  WHERE q.state='superseded' AND q.last_reason='已处理或交付已变更' AND NOT s.obsolete
+    AND EXISTS (SELECT 1 FROM consumer_observation o
+      WHERE o.project_id=q.project_id AND o.delivery_id=q.delivery_id AND o.observer=q.recipient
+        AND o.result IN ('used','failed') AND (o.actor_id<>o.observer OR o.observer_kind<>'agent'))
+)
+UPDATE delivery_acceptance_queue q
+SET state=CASE WHEN r.unwritten THEN 'waiting' ELSE 'reserved' END,
+    session_id=CASE WHEN NOT r.unwritten THEN q.session_id END,
+    sender=CASE WHEN NOT r.unwritten THEN q.sender END,
+    task_version=CASE WHEN NOT r.unwritten THEN q.task_version END,
+    last_reason=NULL,version=q.version+1
+FROM retired r WHERE q.project_id=r.project_id AND q.delivery_id=r.delivery_id;
