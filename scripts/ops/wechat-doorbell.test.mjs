@@ -30,7 +30,7 @@ function fixture(t, mode = 'live', binding, { at = 1000, autoTick = true, ...con
   const c = configFrom({ projectId, sessionId, cliPath: '/fake/cli', wechatPath: '/fake/wechat.py', owner: 'group-owner',
     conversationId: 'test-conversation', groupKey: 'jun', groupId, stateDir, mode, unansweredSeconds: 10, ...config });
   const f = { c, calls: [], wakes: [], decisions: [], reports: [], logs: [], events: [], time: at, control: 'active', binding,
-    state: 'queued', rosterState: 'active', rosterReads: [], errors: [] };
+    state: 'queued', inputStates: new Map(), inputCreatedAt: new Map(), rosterState: 'active', rosterReads: [], errors: [] };
   const conversation = { conversation_id: c.conversationId, talker: 'example-chat', name: 'Example group', kind: 'group' };
   const value = (args, key) => args[args.indexOf(key) + 1];
   const run = (file, args) => {
@@ -96,7 +96,9 @@ function fixture(t, mode = 'live', binding, { at = 1000, autoTick = true, ...con
       assert.equal(args[2], 'show');
       inputId = args[4];
     }
-    return { inputId, via: 'message', outcome: 'queued', messageState: f.state };
+    const createdAt = f.inputCreatedAt.get(inputId);
+    return { inputId, via: 'message', outcome: 'queued', messageState: f.inputStates.get(inputId) ?? f.state,
+      ...(createdAt ? { detail: { message: { id: inputId, createdAt } } } : {}) };
   };
   let io = interfaces(c, run);
   let disk = storage(c);
@@ -684,4 +686,151 @@ test('entry point reads a configured Python tool and queues only the generated f
   once();
   assert.equal(readFileSync(path('sent'), 'utf8'), 'JUN 有新消息，游标到 42');
   assert.equal(storage(c).state.lastWake.id, stableId('doorbell-jun-42'));
+});
+
+function coverageFixture(t, { outgoing = true, late = false, sameScan = false } = {}) {
+  const at = time => Date.parse('2026-12-14T' + time + 'Z');
+  const f = fixture(t, 'live', undefined, { at: at('08:07:44'), unansweredSeconds: 600, autoTick: false });
+  const state = () => storage(f.c).state;
+  const original = stableId('doorbell-jun-337');
+  const followUp = stableId('doorbell-jun-348');
+  const retry = stableId('doorbell-jun-348-retry');
+  const tick = time => { f.time = at(time); f.tick(); };
+  f.events.length = 336;
+  f.tick();
+  f.add('incoming');
+  tick('08:07:45');
+  f.inputStates.set(original, 'processing');
+  f.add(...Array(11).fill('incoming'));
+  if (sameScan) f.add('outgoing');
+  tick('08:29:49');
+  f.restart(); // The older input was still processing when the channel recovered.
+  tick('08:33:00');
+  if (outgoing && !late && !sameScan) f.add({ direction: 'outgoing', kind: 'message_observed' });
+  tick('08:37:00');
+  f.inputStates.set(original, 'replied');
+  return { f, at, tick, state, followUp, retry };
+}
+
+test('08:39:48 confirmed follow-up is not retried on the 08:40:21 poll after restart', t => {
+  const { f, at, tick, state, followUp } = coverageFixture(t);
+  tick('08:39:48');
+  assert.deepEqual(f.wakes.map(wake => wake.id), [stableId('doorbell-jun-337'), followUp]);
+  f.restart();
+  tick('08:40:21');
+  assert.equal(f.wakes.length, 2, 'the follow-up was delivered only 33 seconds ago');
+  assert.equal(state().lastWake.id, followUp);
+  assert.equal(state().unanswered.retryFrom, at('08:39:48'));
+});
+
+for (const outcome of ['replied', 'completed_without_reply']) {
+  test('observed outgoing 349 and the exact follow-up ending ' + outcome + ' settle 348', t => {
+    const { f, tick, state, followUp, retry } = coverageFixture(t);
+    tick('08:39:48');
+    f.restart();
+    tick('08:40:21');
+    f.inputStates.set(followUp, outcome);
+    f.inputStates.set(retry, outcome);
+    tick('08:41:00');
+    tick('08:50:21');
+    tick('09:01:00');
+    assert.equal(f.decisions.length, 0, 'no false unanswered decision');
+    assert.equal(state().unanswered, null);
+    const { unanswered, replied, lastReplyAt } = f.reports.at(-1).health;
+    assert.deepEqual({ unanswered, replied, lastReplyAt }, { unanswered: 0, replied: 12, lastReplyAt: '2026-12-14T08:37:00.000Z' });
+  });
+}
+
+for (const { late, outgoing, sameScan, outcome } of [
+  { outgoing: false, outcome: 'replied' },
+  { outgoing: false, outcome: 'completed_without_reply' },
+  { outgoing: true, late: true, outcome: 'completed_without_reply' },
+  { outgoing: true, sameScan: true, outcome: 'completed_without_reply' },
+  { outgoing: true, outcome: 'failed' },
+]) {
+  const label = !outgoing ? 'no outgoing' : late ? 'previous reply seen after the follow-up' :
+    sameScan ? 'incoming and outgoing first seen together' : 'earlier outgoing';
+  test(label + ' with ' + outcome + ' still needs a retry and one decision', t => {
+    const { f, tick, state, followUp, retry } = coverageFixture(t, { outgoing, late, sameScan });
+    tick('08:39:48');
+    if (late) f.add('outgoing');
+    tick('08:40:21'); // The follow-up remains queued.
+    f.inputStates.set(followUp, outcome);
+    tick('08:41:00');
+    assert.equal(state().unanswered.cursor, 348);
+    tick('08:49:47');
+    assert.equal(f.wakes.length, 2);
+    tick('08:49:48');
+    assert.equal(f.wakes.at(-1).id, retry);
+    tick('08:59:47');
+    assert.equal(f.decisions.length, 0);
+    tick('08:59:48');
+    f.restart();
+    tick('09:10:00');
+    assert.equal(f.decisions.length, 1);
+    assert.equal(f.decisions[0].requestId, stableId('doorbell-jun-348-unanswered'));
+  });
+}
+
+test('a new incoming after 349 is not covered by the terminal follow-up for 348', t => {
+  const { f, tick, state, followUp } = coverageFixture(t);
+  tick('08:39:48');
+  f.add('incoming');
+  tick('08:40:21');
+  f.inputStates.set(followUp, 'completed_without_reply');
+  tick('08:41:00');
+  assert.equal(f.wakes.at(-1).id, stableId('doorbell-jun-350'));
+  assert.equal(state().unanswered.cursor, 350);
+  tick('08:51:00');
+  assert.equal(f.wakes.at(-1).id, stableId('doorbell-jun-350-retry'));
+  tick('09:01:00');
+  assert.deepEqual(f.decisions.map(decision => decision.requestId), [stableId('doorbell-jun-350-unanswered')]);
+});
+
+test('an unresolved follow-up neither confirms coverage nor permits a duplicate wake', t => {
+  const { f, tick, state, followUp } = coverageFixture(t);
+  tick('08:39:48');
+  f.inputStates.set(followUp, 'unknown');
+  f.restart();
+  tick('08:50:00');
+  assert.equal(state().unanswered.cursor, 348);
+  assert.equal(f.wakes.length, 2);
+  assert.equal(f.decisions.length, 0);
+  f.inputStates.set(followUp, 'manual_pending');
+  tick('09:00:00');
+  assert.equal(state().unanswered.cursor, 348);
+  assert.equal(f.wakes.length, 2);
+});
+
+test('unconfirmed follow-up reuses the input and operation and keeps the recorded send time', t => {
+  const { f, at, tick, state, followUp, retry } = coverageFixture(t, { outgoing: false });
+  f.inputCreatedAt.set(followUp, '2026-12-14T08:39:48.000Z');
+  f.errors.push(3);
+  assert.throws(() => tick('08:39:48'), /UNCONFIRMED/);
+  f.restart();
+  tick('08:40:21');
+  assert.deepEqual(f.wakes[1], f.wakes[2]);
+  assert.equal(state().unanswered.retryFrom, at('08:39:48'));
+  f.restart();
+  tick('08:49:47');
+  assert.equal(f.wakes.length, 3);
+  tick('08:49:48');
+  assert.equal(f.wakes.at(-1).id, retry);
+});
+
+test('a reply from the original follow-up covers it while its same-cursor retry is queued', t => {
+  const { f, tick, state, followUp, retry } = coverageFixture(t, { late: true });
+  tick('08:39:48');
+  f.add('outgoing');
+  tick('08:40:21');
+  assert.equal(state().unanswered.cursor, 348); // The late reply only settles 337.
+  tick('08:49:48');
+  assert.equal(f.wakes.at(-1).id, retry);
+  f.inputStates.set(followUp, 'processing');
+  f.restart();
+  f.add('outgoing');
+  tick('08:50:00');
+  assert.equal(state().unanswered, null);
+  tick('08:59:48');
+  assert.equal(f.decisions.length, 0);
 });
