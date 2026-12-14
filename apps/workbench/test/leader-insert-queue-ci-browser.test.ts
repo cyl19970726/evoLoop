@@ -42,7 +42,7 @@ test("the Leader's page offers 排到这一轮之后 and 插入当前这一轮 w
   const currentWork = { id: id(30), revisionId: id(31), title: "核对任务", state: "in_progress", owner: "worker", relation: "accepted",
     source: { kind: "task", id: id(30), revision: null, evidence: "project-record", href: "" } };
   let busyOnce = false;
-  let revisionAfterSend: string | null = null;
+  let dispatching = false;
   const taskContext = () => ({ taskId: currentWork.id, taskRevisionId: currentWork.revisionId });
   const leader = agent(leaderId, "统筹", [role(20, "统筹", "lead")], true);
   const worker = agent(workerId, "前端实现", [role(21, "前端实现", null)], true);
@@ -77,6 +77,7 @@ test("the Leader's page offers 排到这一轮之后 and 插入当前这一轮 w
       } else if (url.pathname.endsWith("/direct-input-capability")) {
         const selected = url.searchParams.get("taskId") === currentWork.id && url.searchParams.get("taskRevisionId") === currentWork.revisionId;
         value = !selected ? { available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_GRANT_MISSING", observedAt: stamp }
+          : dispatching ? { available: false, mode: null, expectedTurnId: null, reasonCode: "SESSION_BUSY", observedAt: stamp }
           : capability === "steer"
         ? { available: true, mode: "steer", expectedTurnId: "turn-2", reasonCode: "READY_TO_STEER", observedAt: stamp }
         : capability === "start" ? { available: true, mode: "start", expectedTurnId: null, reasonCode: "READY_TO_START", observedAt: stamp }
@@ -85,8 +86,7 @@ test("the Leader's page offers 排到这一轮之后 and 插入当前这一轮 w
         const input = await body(); requests.push(input);
         if (busyOnce) { busyOnce = false; status = 409; value = { code: "SESSION_INPUT_BUSY", message: "busy" }; }
         else {
-          const made = receipt(input, sessionOf(url.pathname)); directInputs.set(String(input.inputId), made); value = made;
-          if (revisionAfterSend) { currentWork.revisionId = revisionAfterSend; revisionAfterSend = null; }
+          const made = receipt(input, sessionOf(url.pathname)); directInputs.set(String(input.inputId), made); value = made; dispatching = false;
         }
       } else if (/\/direct-inputs\/[^/]+$/.test(url.pathname)) {
         const found = directInputs.get(url.pathname.split("/").at(-1)!);
@@ -95,7 +95,7 @@ test("the Leader's page offers 排到这一轮之后 and 插入当前这一轮 w
         totals: { current: directory.length, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } };
       else if (/\/session-work\/[^/]+$/.test(url.pathname)) { const self = url.pathname.includes(leaderId) ? leader : worker;
         value = { session: { ...self, busy: running, capabilities: { ...self.capabilities,
-          send: { ...self.capabilities.send, available: running } } }, observationCursor: "1", currentWork, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata }; }
+          send: { ...self.capabilities.send, available: running || dispatching } } }, observationCursor: "1", currentWork, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata }; }
       else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = timelinePage(decodeURIComponent(url.pathname.split("/").at(-2)!), { title: "统筹", entries, pending: [],
         turns: [], liveTurns: running ? [runningTurn] : [], activeTurnId: running ? "turn-2" : null });
       else if (url.pathname.endsWith("/timeline/updates")) value = { cursor: "1", resetRequired: false, entries: [], turns: running ? [runningTurn] : [], freshness: "live", limitations: [], activeTurnId: running ? "turn-2" : null };
@@ -197,15 +197,42 @@ test("the Leader's page offers 排到这一轮之后 and 插入当前这一轮 w
     await Promise.all([capabilityRead(null), attach.click()]);
     await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("[aria-label=消息]")?.disabled === true);
     await Promise.all([capabilityRead(currentWork.revisionId), attach.click()]);
-    await page.getByText("Enter 立即开始一轮", { exact: true }).waitFor();
-    // The current work can advance while an input is being acknowledged. The saved command still uses the original revision.
-    const nextRevision = id(viewport.width);
-    const refreshed = capabilityRead(nextRevision);
-    revisionAfterSend = nextRevision;
     await send.click();
     await page.locator("[data-sent-result=started]").waitFor();
-    assert.deepEqual(requests.at(-1), original, "a busy retry preserves IDs, text, turn and original task revision");
-    await refreshed;
+    assert.deepEqual(requests.at(-1), original, "the same draft recovers its busy operation across reload");
+
+    // The same selection stays checked while the session snapshot advances its revision *before* the retry.
+    running = viewport.width === 390;
+    capability = running ? "steer" : "start";
+    await open(leaderId, "统筹");
+    const firstSend = running ? way.getByRole("button", { name: "插入当前这一轮" }) : send;
+    if (!running) await page.getByText("Enter 立即开始一轮", { exact: true }).waitFor();
+    for (const advance of [false, true]) {
+      const text = advance ? "忙碌期间自动换版" : "忙碌期间没有换版";
+      await box.fill(text);
+      busyOnce = true;
+      await firstSend.click();
+      await page.getByText(/原输入编号已保留/).waitFor();
+      const attempt = requests.at(-1)!;
+      assert.deepEqual(attempt.context, taskContext());
+      assert.equal(attempt.expectedTurnId, running ? "turn-2" : null);
+      const postsBeforeRetry = commands.filter(command => command.type === "session.message.post").length;
+      if (advance) {
+        dispatching = true;
+        currentWork.revisionId = id(viewport.width);
+        await capabilityRead(currentWork.revisionId);
+      }
+      await page.getByRole("button", { name: running ? "补充到这一轮" : "发送", exact: true }).click();
+      await page.locator(running ? "[data-sent-result=inserted]" : "[data-sent-result=started]").waitFor();
+      assert.deepEqual(requests.at(-1), attempt);
+      assert.equal(commands.filter(command => command.type === "session.message.post").length, postsBeforeRetry);
+    }
+    if (!running) await page.getByText("Enter 立即开始一轮", { exact: true }).waitFor();
+    await box.fill("办结后的新草稿");
+    await firstSend.click();
+    await page.locator(running ? "[data-sent-result=inserted]" : "[data-sent-result=started]").waitFor();
+    assert.deepEqual(requests.at(-1)?.context, taskContext());
+    assert.notEqual(requests.at(-1)?.operationId, requests.at(-2)?.operationId);
     // Another agent's page works the same way: the default is to queue behind the turn, inserting is the explicit second button.
     running = true; capability = "steer";
     await open(workerId, "前端实现");

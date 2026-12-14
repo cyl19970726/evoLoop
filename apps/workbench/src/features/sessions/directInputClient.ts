@@ -34,7 +34,7 @@ export function explicitlyUnaccepted(error: unknown): boolean {
     (error.status === 503 && (code === "NATIVE_UNAVAILABLE" || code === "DIRECT_RUNTIME_UNAVAILABLE"));
 }
 
-/** A local per-Session admission conflict: nothing was reserved, so retrying the same draft is safe. */
+/** A local per-Session admission conflict: native delivery did not occur. A reservation may exist, so retry only the same intent. */
 export function retryableInputBusy(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.detail !== null &&
     typeof error.detail === "object" && (error.detail as { code?: unknown }).code === "SESSION_INPUT_BUSY";

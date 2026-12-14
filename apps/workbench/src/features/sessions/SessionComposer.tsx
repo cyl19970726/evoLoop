@@ -100,7 +100,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   };
   // The @ copies of a 即时输入 go out once the runtime has received it, whichever way that is found out.
   const afterDirect = useRef<{ content: string; agents: Agent[] } | null>(null);
-  const direct = useDirectInput({ projectId, sessionId: owned ?? "", actorId: principal.actorId, active: !!owned, taskContext, onAccepted: receipt => {
+  const direct = useDirectInput({ projectId, sessionId: owned ?? "", actorId: principal.actorId, active: !!owned, taskContext, draft: messageWithSkill(value.trim(), skill), onAccepted: receipt => {
     command.dropDraft(); command.clear(); sent();
     setWorked(false);
     setDelivered(receipt.queuedMessageId ? { kind: "converted", reason: receipt.reason, messageId: receipt.queuedMessageId }
@@ -116,7 +116,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     (!owned || mayAccessSession(principal, projectId, owned));
   const plan = composerPlan({
     kind: session.kind, canSave: session.capabilities.send.available, saveReason: session.capabilities.send.reason,
-    direct: direct.capability, directPending: direct.pending, running, canWrite: canWriteSession, blocked: context.blocked,
+    direct: direct.capability, retryMode: direct.retryMode, directPending: direct.pending, running, canWrite: canWriteSession, blocked: context.blocked,
     leader: isLeaderSession(session),
   });
 
@@ -299,8 +299,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       tools={linkTask}
       maxLength={16000}
       placeholder={plan.placeholder}
-      disabled={!!plan.disabledReason}
-      busy={sending || command.busy || direct.busy || direct.pending}
+      disabled={!!plan.disabledReason && !(direct.canRestoreDraft && canWriteSession && !context.blocked)}
+      busy={!!plan.disabledReason || sending || command.busy || direct.busy || direct.pending}
       running={plan.running}
       sendMode={plan.sendMode}
       splitSend={plan.split ?? undefined}
