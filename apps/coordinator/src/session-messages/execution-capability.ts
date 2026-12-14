@@ -15,6 +15,7 @@ export interface MessageExecutionReaderDeps {
   readSession(projectId:string,sessionId:string):Promise<RuntimeSessionRecord|null>;
   turnsUsed(projectId:string,sessionId:string,senderActorId:string):Promise<number>;
   cwdIsCurrent(cwd:string):Promise<boolean>;
+  ordinaryGrant?(projectId:string,session:RuntimeSessionRecord,sender:string,origin?: "hub"):Promise<import("@evoloop/contracts/session-messages").SessionMessageDispatchGrant|null>;
   now?():string;
 }
 
@@ -61,8 +62,8 @@ export function createMessageExecutionReader(deps:MessageExecutionReaderDeps){
 
       if(!await deps.canExecuteSession(session))
         return result("blocked","SESSION_EXECUTION_GRANT_MISSING","此会话的当前执行授权不可用；消息保留待处理。");
-      const grant=messages.grants.find(item=>item.enabled&&item.projectId===projectId&&
-        item.sessionId===session.id&&item.senderActorId===principal.actorId&&
+      const grant=deps.ordinaryGrant ? await deps.ordinaryGrant(projectId,session,principal.actorId,principal.origin) : messages.grants.find(item=>item.enabled&&item.projectId===projectId&&
+        (item.senderKind??"local")===(principal.origin??"local")&&item.sessionId===session.id&&item.senderActorId===principal.actorId&&
         item.receiverRoleId===session.roleId&&item.cwd===session.cwd&&
         !!item.receiverActorId.trim()&&item.receiverActorId!==principal.actorId&&
         (item.maxTurns===undefined||Number.isSafeInteger(item.maxTurns)&&item.maxTurns>=1));

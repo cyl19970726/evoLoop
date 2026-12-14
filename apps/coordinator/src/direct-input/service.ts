@@ -1,3 +1,4 @@
+import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import type { DirectInputCommand, DirectInputGrant, DirectInputReceipt, DirectInputRecord, DirectInputCapability } from "@evoloop/contracts/direct-input";
 import { publicDirectInput } from "@evoloop/contracts/direct-input";
@@ -41,7 +42,7 @@ export interface DirectInputServiceDeps {
   /** Shared with the ordinary-message pump; omitted only by isolated callers and tests. */
   lock?:SessionSteerLock;
   /** Re-reads the current direct grant, writer identities and Session execution authority. */
-  admission(principal:Principal,projectId:string,sessionId:string):Promise<{grant:DirectInputGrant;binding:RuntimeBinding}>;
+  admission(principal:Principal,projectId:string,sessionId:string,context?:MessageTaskContext):Promise<{grant:DirectInputGrant;binding:RuntimeBinding}>;
   /** Existing owned binding for read-only reconciliation; a revoked sender grant cannot erase prior evidence. */
   bindingFor(projectId:string,sessionId:string):Promise<RuntimeBinding>;
   /** Who is sending and its class, for the opening line of an idle start. Absent: named with an unrecorded class, never as the user. */
@@ -58,7 +59,7 @@ export class DirectInputService {
   constructor(private readonly deps:DirectInputServiceDeps){
     this.lock=deps.lock??new SessionSteerLock();
   }
-  async capability(principal:Principal,projectId:string,sessionId:string):Promise<DirectInputCapability>{
+  async capability(principal:Principal,projectId:string,sessionId:string,context?:MessageTaskContext):Promise<DirectInputCapability>{
     const result=(available:boolean,mode:DirectInputCapability["mode"],expectedTurnId:string|null,reasonCode:string,detail?:string):DirectInputCapability=>
       ({available,mode,expectedTurnId,reasonCode,observedAt:new Date().toISOString(),...(detail?{detail}:{})});
     if(!hasPermission(principal,projectId,"session")||!mayAccessSession(principal,projectId,sessionId))
@@ -68,7 +69,7 @@ export class DirectInputService {
       return result(false,null,null,"NATIVE_UNAVAILABLE");}
     catch{return result(false,null,null,"NATIVE_UNAVAILABLE");}
     let grant:DirectInputGrant,binding:RuntimeBinding;
-    try{({grant,binding}=await this.deps.admission(principal,projectId,sessionId));}
+    try{({grant,binding}=await this.deps.admission(principal,projectId,sessionId,context));}
     catch(error){
       // Without a grant the reason is still not "no authorization" when the runtime cannot take an addition at all: a Session whose
       // runtime has no mid-turn input (Claude) running a turn is told so, because adding a grant would not change it.
@@ -134,7 +135,7 @@ export class DirectInputService {
       // A later request may reuse the exact intent only after a local admission refusal proved no send.
       if(!retrying)return publicDirectInput(prior);
     }
-    const {grant,binding}=await this.deps.admission(principal,projectId,sessionId);
+    const {grant,binding}=await this.deps.admission(principal,projectId,sessionId,command.context);
     const runtime=this.deps.runtime();
     if(!runtime.isReady())throw new DomainError("NATIVE_UNAVAILABLE","Owned native connection is unavailable");
     await runtime.registerBinding(binding);
@@ -151,7 +152,7 @@ export class DirectInputService {
         throw new DomainError("NATIVE_ADMISSION_MISSING",qualification.reason);
       fingerprint=qualification.fingerprint;
     }
-    const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint);
+    const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin);
     const record=reserved.record;
     this.requireSameIntent(principal,sessionId,command,record);
     // Never replay an uncertain native attempt. The only exception is an identical intent the adapter
@@ -166,19 +167,20 @@ export class DirectInputService {
       return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,
         "This runtime cannot start an idle Turn directly"));
     // A revoked grant between reservation and transport rejects this original intent.
-    try{await this.deps.admission(principal,projectId,sessionId);}
+    try{await this.deps.admission(principal,projectId,sessionId,command.context);}
     catch(error){return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,"Authorization changed before native send"));}
+    const contextualText = record.context ? `Fixed Task context: ${record.context.taskId}@${record.context.taskRevisionId}\n${record.content}` : record.content;
     try{
       if(record.mode==="steer"){
         const turnId=record.expectedTurnId!;
         // The native runtime validates expectedTurnId. A review/start Turn and its execution child
         // can have different IDs in history, so a local history lookup cannot decide steerability.
-        const receipt=await runtime.steerTurn(binding,turnId,record.content,record.inputId);
+        const receipt=await runtime.steerTurn(binding,turnId,contextualText,record.inputId);
         return publicDirectInput(await this.deps.store.accept(projectId,record.inputId,receipt.turnId,receipt.itemId));
       }
       // The opening line names who is sending (this is a person at the workbench or an agent on the CLI); only the user's own says so.
       const sender=await this.deps.senderClass?.(principal,projectId,record.sessionId)??{kind:"unknown" as const,actorId:principal.actorId};
-      const input=`${marker(record.operationId)}\n${senderPreamble(sender)} A reply does not itself record Task delivery or acceptance.\n${record.content}`;
+      const input=`${marker(record.operationId)}\n${senderPreamble(sender)} A reply does not itself record Task delivery or acceptance.\n${contextualText}`;
       const turn=await runtime.startConversationTurn(binding,input,record.inputId);
       const accepted=publicDirectInput(await this.deps.store.accept(projectId,record.inputId,turn.id,null));
       await this.deps.observeEffort?.(projectId,record.sessionId,record.inputId,turn,binding.resumeProfile?.reasoningEffort??null).catch(()=>undefined);
@@ -298,8 +300,9 @@ export class DirectInputService {
   }
   private requireSameIntent(principal:Principal,sessionId:string,command:DirectInputCommand,old:DirectInputRecord){
     this.requireReader(principal,old);
-    if(old.actorId!==principal.actorId||old.sessionId!==sessionId||old.inputId!==command.inputId||
-      old.operationId!==command.operationId||old.content!==command.content||old.expectedTurnId!==command.expectedTurnId)
+    if(old.actorId!==principal.actorId||old.senderOrigin!==principal.origin||old.sessionId!==sessionId||old.inputId!==command.inputId||
+      old.operationId!==command.operationId||old.content!==command.content||old.expectedTurnId!==command.expectedTurnId||
+      old.context?.taskId!==command.context?.taskId||old.context?.taskRevisionId!==command.context?.taskRevisionId)
       throw new DomainError("INPUT_ID_CONFLICT","Read the original input intent before retrying");
   }
 }

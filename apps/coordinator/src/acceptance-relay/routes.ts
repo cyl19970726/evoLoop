@@ -1,3 +1,4 @@
+import { messageTaskContext } from "@evoloop/contracts/session-messages";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { listAcceptanceQueue, changeAcceptance, deliveryAcceptanceTiming, type AcceptanceRoute } from "@evoloop/adapter-postgres/acceptance-queue";
@@ -66,12 +67,13 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
   app.get("/api/projects/:projectId/acceptance-relay/overview", async request => {
     const p=z.strictObject({projectId:z.uuid()}).parse(request.params);
     const q=z.strictObject({limit:z.coerce.number().int().min(1).max(100).default(50),
-      cursor:z.string().min(1).max(500).optional()}).parse(request.query);
+      cursor:z.string().min(1).max(500).optional(), ...messageTaskContext.partial().shape}).parse(request.query);
+    const context = q.taskId || q.taskRevisionId ? messageTaskContext.parse({taskId:q.taskId,taskRevisionId:q.taskRevisionId}) : undefined;
     if(!request.principal)throw new DomainError("FORBIDDEN","Authentication required");
     await workflow.getProject(request.principal,p.projectId);
     return {work:workIndex ? await workIndex.index(request.principal,p.projectId,
       {view:"tasks",limit:q.limit,includeClosed:false,...(q.cursor?{cursor:q.cursor}:{})}) : null,
-      capacity:await relay.capacity(request.principal,p.projectId),
+      capacity:await relay.capacity(request.principal,p.projectId,context),
       observedAt:new Date().toISOString()};
   });
   app.get("/api/projects/:projectId/acceptance-relay/mine", async request => {
