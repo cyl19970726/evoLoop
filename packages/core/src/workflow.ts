@@ -1,4 +1,4 @@
-import { NEW_TASK_METHOD, acceptanceConditions, hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
+import { acceptanceConditions, hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
 import type {
   AppliedResult,
   BasisSet,
@@ -52,16 +52,18 @@ export type WorkflowOutcome = {
   result: AppliedResult;
   effects: WorkflowEffect[];
 };
+export type MethodResultReview = { taskRevisionId: string; reviewer: string; methodDescription: string; knownSubjects: string[] };
 export interface WorkflowContext {
   tx: Transaction;
   command: WorkflowCommand;
   principal: Principal;
   now: string;
   nextId(): string;
+  subjectsFor?: (actorId: string) => string[];
+  methodResultReview?: MethodResultReview | undefined;
+  personalSubmitter?: string; // Taken from the stored personal response, never from delivery.record input.
   /** The repository read behind the `merged` completion boundary; absent: that boundary cannot be verified, so a Task that declares it cannot close. */
   mergeFacts?: MergeFactReader;
-  /** Reads method skills and names who looks at a closed result; absent: closing asks nobody. */
-  taskMethods?: { describe(name: string): Promise<import("@evoloop/contracts").TaskMethodInfo | null>; resultReviewer?(projectId: string): string | null };
 }
 const found = <T>(value: T | null, kind: string): T => {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} not found`);
@@ -75,6 +77,12 @@ const version = (actual: number, expected: number): void => {
       actual,
     );
 };
+async function releaseOnClosure(tx: Transaction, taskId: string, actorId: string, at: string, reason: string) {
+  const prior = await tx.team?.handoff(taskId);
+  if (prior?.state === "assigned" || prior?.state === "accepted")
+    await tx.team!.append({...prior, version: prior.version + 1, state: "released", actorId, at, note: reason});
+}
+
 async function requireCurrentPassedRun(tx: Transaction, delivery: Delivery): Promise<void> {
   if (!delivery.runId) return;
   const run = await tx.getRuntimeRun(delivery.runId);
@@ -102,18 +110,18 @@ const result = (
  * A closed Task whose method is new or still on trial asks the configured identity to look at the result once (待我决定). An approved
  * method, a Task with no method, and a closer who is that identity ask nobody. The answer is evidence for the next review of the method.
  */
-async function askToLookAtResult(tx: Transaction, task: Task, method: string | null, actorId: string, now: string, nextId: () => string,
-  taskMethods: WorkflowContext["taskMethods"]): Promise<void> {
-  const reviewer = method ? taskMethods?.resultReviewer?.(task.projectId) : null;
-  if (!method || !reviewer || reviewer === actorId || !tx.decisionRequests) return;
-  // A method that cannot be read right now is treated as still on trial: closing never fails because of this request.
-  const info = method === NEW_TASK_METHOD ? null : await taskMethods!.describe(method).catch(() => null);
-  if (info?.maturity === "approved") return;
-  const how = method === NEW_TASK_METHOD ? "这类事以前没做过，没有现成方法" : `按试行中的方法「${info?.title ?? method}」做的`;
-  await tx.decisionRequests.insertDecisionRequest({ projectId: task.projectId, id: nextId(), requestedBy: actorId, requestedFrom: reviewer, taskId: task.id,
+async function askToLookAtResult(tx: Transaction, task: Task, principal: Principal, now: string, nextId: () => string,
+  review: WorkflowContext["methodResultReview"], subjectsFor: WorkflowContext["subjectsFor"]): Promise<void> {
+  if (!review || review.taskRevisionId !== task.currentRevisionId || !tx.decisionRequests) return;
+  const subjects = subjectsFor?.(review.reviewer) ?? [];
+  const pendingSubjects = review.knownSubjects.length ? review.knownSubjects : null;
+  await tx.decisionRequests.insertDecisionRequest({ projectId: task.projectId, id: nextId(),
+    requestedBy: principal.actorId, requesterSubject: principal.decisionSubject ?? null, requestedFrom: review.reviewer,
+    recipientSubjects: subjects.length ? subjects : pendingSubjects, taskId: task.id,
     subject: `看一眼结果：${task.title}`.slice(0, 240),
-    question: `这项任务已验收并关闭。${how}，请你像平时使用那样看一眼结果：它做成了任务目的里的那件事吗？不是的话，在理由里写哪里不对，这会写进这一类事的方法。`,
-    options: ["是我要的", "不是我要的"], readerBrief: null, state: "open", answer: null, answerReason: null, answeredBy: null, answeredAt: null, withdrawnReason: null,
+    question: `这项任务已验收并关闭。${review.methodDescription}，请你像平时使用那样看一眼结果：它做成了任务目的里的那件事吗？不是的话，在理由里写哪里不对，这会写进这一类事的方法。`,
+    options: ["是我要的", "不是我要的"], readerBrief: null, state: subjects.length ? "open" : "pending_recipient",
+    answer: null, answerReason: null, answeredBy: null, answeredAt: null, withdrawnReason: null,
     version: 1, createdAt: now, updatedAt: now });
 }
 
@@ -214,8 +222,10 @@ export async function applyWorkflow({
   principal,
   now,
   nextId,
+  personalSubmitter,
   mergeFacts,
-  taskMethods,
+  subjectsFor,
+  methodResultReview,
 }: WorkflowContext): Promise<WorkflowOutcome> {
   const actorId = principal.actorId;
   switch (c.type) {
@@ -432,6 +442,7 @@ export async function applyWorkflow({
         throw new DomainError("INVALID_STATE", "task is already todo");
       if ((await tx.listRuntimeRuns(task.id)).some(run => ["requested", "dispatching", "running", "unknown"].includes(run.state)))
         throw new DomainError("TASK_BUSY", "resolve the current or uncertain run before changing lifecycle");
+      if (c.type === "task.cancel") await releaseOnClosure(tx, task.id, actorId, now, c.reason);
       const next = c.type === "task.cancel" ? "cancelled" : "todo";
       const revision = await newTaskRevision(tx, task, actorId, now, nextId, next, c.reason);
       for (const impact of (await tx.listImpacts(task.id)).filter(item => item.state === "pending"))
@@ -447,7 +458,7 @@ export async function applyWorkflow({
       // A delivery that repeats an artifact the consumer already sent back, against an unchanged Task, is refused (Task 399fdac2).
       await assertNotRejectedResubmission(tx, task.id, { artifactRevision: c.artifactRevision, contentHash: c.contentHash });
       const proposal = await tx.getTaskProposal(task.id);
-      let submittedByActorId: string | null = actorId;
+      let submittedByActorId: string | null = personalSubmitter ?? actorId;
       let sourceRunVersion: number | null = null;
       if (c.runId) {
         const run = found(await tx.getRuntimeRun(c.runId), "source Run");
@@ -660,7 +671,8 @@ export async function applyWorkflow({
         taskRevisionId: revision.id, ...closureEvidence, acceptanceResult: "met",
         acceptanceEvidence: c.acceptanceEvidence, reason: c.reason, actorId, createdAt: now };
       await tx.insertTaskClosure(closure);
-      await askToLookAtResult(tx, task, revision.method ?? null, actorId, now, nextId, taskMethods);
+      await releaseOnClosure(tx, task.id, actorId, now, c.reason);
+      await askToLookAtResult(tx, task, principal, now, nextId, methodResultReview, subjectsFor);
       return result(c.operationId, task.id, revision.id, revision.version);
     }
   }

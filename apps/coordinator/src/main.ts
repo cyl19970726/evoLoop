@@ -27,7 +27,7 @@ import { disposeStalePendingTodo, disposeStaleTodoMessage, getLeaderNotice, getL
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
 import { sessionDenial } from "./scheduling/direct-authorization.js";
 import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-records";
-import { authConfigSchema, hasCurrentStudyReviewer, isProjectWriter, parseAuthConfig } from "./auth.js";
+import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectWriter, parseAuthConfig } from "./auth.js";
 import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
@@ -232,6 +232,8 @@ const lateRunner: { current: { effortAppliesNextTurn(session: RuntimeSessionReco
 const communication = createCommunicationAuthority(() => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), currentIdentity);
 const service = new WorkflowService({
   communicationCheck: communication.check,
+  decisionRequestRecipients: credentials.map(localDecisionPrincipal),
+  hubDecisionRecipient: (projectId, actorId) => hubConnector.decisionRecipientProof(projectId, actorId),
   canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
     entry.actorId === actorId && hasPermission(entry, projectId, "task")),
   memberRegistered: async (projectId, actorId) => (await currentIdentity()).some(entry =>
@@ -1174,7 +1176,7 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
     const { projectOwners } = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return projectOwners.some(owner => owner.projectId === projectId && owner.actorId === actorId);
   },
-  decisionsForMe: (projectId, actorId, canDecide) => readDecisionsForMe(pool, projectId, actorId, canDecide),
+  decisionsForMe: (projectId, principal, canDecide) => readDecisionsForMe(pool, projectId, principal, canDecide),
   messageGroups: projectId => readMessageGroupRoster(pool, projectId),
   leaderNotices: {
     packet: async (projectId, packetId) => {

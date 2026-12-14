@@ -1,4 +1,4 @@
-// Repeated failures and sustained stalls share the same requirements notification outlet.
+// Repeated failures, execution loss and sustained stalls share the requirements notification outlet.
 // Each delivery owns one original message and operation until its receipt is known.
 import { claimSessionAttentionPost, clearSessionAttentionSkip, ensureSessionAttentionDelivery,
   markSessionAttentionBlocked, markSessionAttentionPosted, readSessionAttentionPost, recordSessionAttentionSkip,
@@ -8,7 +8,7 @@ import type { Principal } from "@evoloop/contracts";
 
 const isoTime = (value: unknown) => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
 
-export interface AttentionItem { projectId: string; attentionId: string; sessionId: string; cause: string; taskId: string | null; createdAt: string; startedAt?: string; causeMessageId?: string | null }
+export interface AttentionItem { projectId: string; attentionId: string; sessionId: string; cause: string; taskId: string | null; createdAt: string; originalId?: string; startedAt?: string; causeMessageId?: string | null }
 export interface AttentionRecipient { sessionId: string; actorId: string }
 interface AttentionDelivery {
   recipientSessionId: string;
@@ -49,9 +49,15 @@ export function stallNextStep(messageId: string | null): string {
   const inspect = messageId ? `用 work message ${messageId} 核对原消息和处理记录` : "查看会话恢复闸门记录的原因";
   return `${inspect}，再核对原生连接和回合；处理结果不明时保留原操作，恢复前先确认占用已解除。`;
 }
-export const attentionText = (item: AttentionItem): string => item.startedAt
-  ? `【会话卡住】会话 ${item.sessionId}：${stallReasons[item.cause]}。开始于 ${item.startedAt}。原因消息：${item.causeMessageId ?? "未关联普通消息"}。${stallNextStep(item.causeMessageId ?? null)}`
-  : `【Session 不可用】Session ${item.sessionId} 连续三次因同一原因（${item.cause}）没能开工（启动前失败或预留被拒）。它在 work board 里标为不可用，向它派活会被拒绝；补齐原因（如绑定业务身份、恢复原生线程）后恢复。最近一次涉及的任务：${item.taskId}。这是系统生成的关注项（${item.attentionId}），同一原因只发一次。`;
+export function attentionText(item: AttentionItem): string {
+  if (item.originalId) {
+    return `【Codex 执行连接中断】Session ${item.sessionId} 于 ${item.createdAt} 中断。请从工作台的智能体目录打开该 Session，核对原消息或 Run（${item.originalId}）的原轮次与恢复闸门。`;
+  }
+  if (item.startedAt) {
+    return `【会话卡住】会话 ${item.sessionId}：${stallReasons[item.cause]}。开始于 ${item.startedAt}。原因消息：${item.causeMessageId ?? "未关联普通消息"}。${stallNextStep(item.causeMessageId ?? null)}`;
+  }
+  return `【Session 不可用】Session ${item.sessionId} 连续三次因同一原因（${item.cause}）没能开工（启动前失败或预留被拒）。它在 work board 里标为不可用，向它派活会被拒绝；补齐原因（如绑定业务身份、恢复原生线程）后恢复。最近一次涉及的任务：${item.taskId}。这是系统生成的关注项（${item.attentionId}），同一原因只发一次。`;
+}
 
 export class SessionAttentionPump {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -119,16 +125,29 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
   return {
     open: async days => (await pool.query(`WITH items AS (
       SELECT a.project_id,a.attention_id,a.session_id,a.cause,a.task_id,a.created_at,i.started_at,i.cause_message_id,
-        CASE WHEN i.attention_id IS NOT NULL THEN i.resolved_at IS NULL
-          ELSE a.task_id IS NOT NULL AND a.created_at > now() - ($1::int * interval '1 day') END AS active
+        CASE WHEN i.attention_id IS NULL AND a.task_id IS NULL THEN a.event_id END AS original_id,
+        CASE
+          WHEN i.attention_id IS NOT NULL THEN i.resolved_at IS NULL AND NOT EXISTS (
+            -- Keep the owner's long-stall item. The execution-loss notice already covers this original.
+            SELECT 1 FROM active_execution_loss_attention x
+              WHERE x.project_id=i.project_id AND x.session_id=i.session_id AND x.event_id=i.source_id
+                AND x.created_at > now() - ($1::int * interval '1 day'))
+          WHEN a.task_id IS NOT NULL THEN a.created_at > now() - ($1::int * interval '1 day')
+          ELSE a.created_at > now() - ($1::int * interval '1 day')
+            AND EXISTS (SELECT 1 FROM active_execution_loss_attention x
+              WHERE x.project_id=a.project_id AND x.attention_id=a.attention_id)
+            AND (a.created_at <= now() - interval '10 seconds' OR EXISTS (SELECT 1 FROM session_recovery_gate g
+              WHERE g.project_id=a.project_id AND g.session_id=a.session_id AND g.phase='blocked' AND g.cause_id=a.event_id))
+        END AS active
       FROM session_attention a LEFT JOIN session_stall_incident i USING(project_id,attention_id)
     )
     SELECT a.* FROM items a WHERE a.active OR EXISTS (SELECT 1 FROM session_attention_delivery d
       WHERE d.project_id=a.project_id AND d.attention_id=a.attention_id AND d.state<>'posted'
         AND d.attempted_at IS NOT NULL AND d.reason IS DISTINCT FROM $2)
-    ORDER BY a.created_at`, [days, RESOLVED_ATTENTION_POST_REJECTED])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
+    ORDER BY (a.original_id IS NOT NULL) DESC,a.created_at`, [days, RESOLVED_ATTENTION_POST_REJECTED])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
       sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null, createdAt: isoTime(r.created_at),
       active: r.active === true,
+      ...(r.original_id ? { originalId: String(r.original_id) } : {}),
       ...(r.started_at ? { startedAt: isoTime(r.started_at), causeMessageId: r.cause_message_id ? String(r.cause_message_id) : null } : {}) })),
     deliveries: async (projectId, attentionId) => (await pool.query(`SELECT recipient_session_id,recipient_actor_id,state,message_id,operation_id
       FROM session_attention_delivery WHERE project_id=$1 AND attention_id=$2`, [projectId, attentionId])).rows
@@ -148,23 +167,24 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
 
 export interface SessionStallVisibility { sessionIds?: readonly string[] | undefined }
 
-/** The owner can read new stall details within their Session scope. Existing task attention remains readable. */
+/** The owner can read new stall details within their Session scope. Prior attention keeps its existing access. */
 export async function listSessionAttention(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
   projectId: string, visibility?: SessionStallVisibility) {
   const sessionIds = visibility?.sessionIds?.length ? visibility.sessionIds : null;
   const items = (await pool.query(`SELECT a.*,i.started_at,i.cause_message_id,i.resolved_at FROM session_attention a
     LEFT JOIN session_stall_incident i USING(project_id,attention_id)
-    WHERE a.project_id=$1 AND (a.task_id IS NOT NULL OR ($2 AND ($3::uuid[] IS NULL OR a.session_id=ANY($3))))
+    WHERE a.project_id=$1 AND (i.attention_id IS NULL OR ($2 AND ($3::uuid[] IS NULL OR a.session_id=ANY($3))))
     ORDER BY a.created_at DESC LIMIT 100`, [projectId, !!visibility, sessionIds])).rows;
   const attentionIds = items.map(item => String(item.attention_id));
   const deliveries = (await pool.query(`SELECT d.attention_id,d.recipient_session_id,d.state,d.message_id,d.reason
-    FROM session_attention_delivery d JOIN session_attention a USING(project_id,attention_id)
+    FROM session_attention_delivery d LEFT JOIN session_stall_incident i USING(project_id,attention_id)
     WHERE d.project_id=$1 AND d.attention_id=ANY($2::uuid[])
-      AND (a.task_id IS NOT NULL OR $3::uuid[] IS NULL OR d.recipient_session_id=ANY($3))`, [projectId, attentionIds, sessionIds])).rows;
+      AND (i.attention_id IS NULL OR $3::uuid[] IS NULL OR d.recipient_session_id=ANY($3))`, [projectId, attentionIds, sessionIds])).rows;
   const skips = (await pool.query(`SELECT attention_id,reason FROM session_attention_skip
     WHERE project_id=$1 AND attention_id=ANY($2::uuid[])`, [projectId, attentionIds])).rows;
   return { items: items.map(r => ({ attentionId: String(r.attention_id), sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null, createdAt: isoTime(r.created_at),
     ...(r.started_at ? { startedAt: r.started_at, causeMessageId: r.cause_message_id, resolvedAt: r.resolved_at } : {}),
+    ...(!r.started_at && !r.task_id && r.cause === "connection_unavailable" ? { originalId: String(r.event_id) } : {}),
     deliveries: deliveries.filter(d => d.attention_id === r.attention_id).map(d => ({ recipientSessionId: String(d.recipient_session_id), state: String(d.state), messageId: d.state === "posted" && d.message_id ? String(d.message_id) : null, reason: d.reason ? String(d.reason) : null })),
     skipped: skips.find(k => k.attention_id === r.attention_id)?.reason ?? null })) };
 }

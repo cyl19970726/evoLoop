@@ -5,9 +5,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { SessionMessageService } from "@evoloop/core/session-messages";
+import { localDecisionPrincipal } from "../../../apps/coordinator/src/auth.ts";
 import { createCommunicationAuthority } from "../../../apps/coordinator/src/session-messages/communication.ts";
 import { RuntimeWorkflowService, WorkflowService, communicationRule, type CommunicationCheck } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
+import type { Team } from "@evoloop/contracts/team";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { SessionLinePump, type SessionLinePumpDeps } from "../../../apps/coordinator/src/session-line/pump.ts";
 import { readLeaderWorkTask } from "../src/work-index.ts";
@@ -21,12 +23,14 @@ const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${sch
 const uow = new PostgresUnitOfWork(pool, { lead: async (_client, projectId, actor) => projectId === p && actor === "lead" });
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const businessActors = new Map<string, string>();
+let leadCanDispatch = true;
+let humanCanReceive = true;
 const communicationCheck: CommunicationCheck = async (reader, request) => {
-  const kind = (actor: string | null | undefined) => actor === "lead" || actor === "target-owner" ? "central" : "member";
+  const kind = (actor: string | null | undefined) => (actor === "lead" && leadCanDispatch) || actor === "target-owner" ? "central" : "member";
   await communicationRule(reader, request, {senderClass: kind(request.sender), receiverClass: kind(request.receiver),
     explicitMessageGrant: false});
 };
-const deps = { uow, communicationCheck, canReceiveHandoff: async (_project: string, actor: string) => actor === "human",
+const deps = { uow, communicationCheck, canReceiveHandoff: async (_project: string, actor: string) => actor === "human" && humanCanReceive,
   memberRegistered: async (_project: string, actor: string) => ["lead", "worker", "agent", "human"].includes(actor), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
   sessionLineBusinessActor: async (_projectId: string, sessionId: string) => businessActors.get(sessionId) ?? null };
 const workflow = new WorkflowService(deps);
@@ -926,7 +930,7 @@ test("Q2 defect 52eb5ecf (re-work): a hold made by the line's own pump — not b
   await apply({ type: "line.remove", projectId: p, operationId: randomUUID(), entryId: left.id, expectedVersion: left.version, reason: "hold readback cleanup" });
 });
 
-test("named dispatch preserves personal handoff and the recipient binding while central messages ignore historical routes", async () => {
+test("named dispatch preserves personal handoff and the recipient binding while central messages ignore historical routes", async t => {
   await cleanLine();
   const person = { ...worker, actorId: "human", decisions: false };
   const members = [
@@ -943,9 +947,14 @@ test("named dispatch preserves personal handoff and the recipient binding while 
   await apply(configure);
   assert.equal(await reject({ ...configure, operationId: randomUUID() }), "VERSION_CONFLICT");
   assert.equal((await workflow.getTeam(lead, p))!.version, 1);
+  let teamVersion = 1;
+  const updateTeam = async (spec: Team | null) => {
+    await apply({ ...configure, expectedVersion: teamVersion, operationId: randomUUID(), spec });
+    teamVersion++;
+  };
 
   const dispatch = (taskId: string, to: string) => ({ type: "team.dispatch" as const, projectId: p, operationId: randomUUID(),
-    taskId, expectedTaskVersion: 1, expectedTeamVersion: 1, to, reason: "Check the scoped case and record the result" });
+    taskId, expectedTaskVersion: 1, expectedTeamVersion: teamVersion, to, reason: "Check the scoped case and record the result" });
   const personal = await newTask("Check the missing approval");
   const ask = dispatch(personal, "review");
   assert.equal(await reject({ ...ask, expectedTeamVersion: 2, operationId: randomUUID() }), "VERSION_CONFLICT");
@@ -984,6 +993,91 @@ test("named dispatch preserves personal handoff and the recipient binding while 
   assert.equal((await task(personal)).owner, role);
   assert.deepEqual((await workflow.getHandoffHistory(lead, p, personal, null, 5)).items.map(h => h.state), ["submitted", "accepted", "assigned"]);
   assert.equal((await workflow.listPersonalHandoffs(person, p, null, 5)).items.length, 0);
+  await t.test("only the dispatcher can send evidence back or approve it into one traceable Delivery", async () => {
+    const reviewCommand = {projectId: p, taskId: personal, expectedVersion: 3, operationId: randomUUID(), reason: "Repeat the original check"};
+    const sendBack = {...reviewCommand, type: "task.handoff.sendBack" as const, conditionNumber: 1};
+    assert.equal(await reject({...sendBack, operationId: randomUUID()}, worker), "DISPATCHER_REQUIRED");
+    assert.equal(await reject({...sendBack, operationId: randomUUID(), conditionNumber: 2}), "INVALID_CONDITION");
+    const originalResponse = await workflow.getHandoffHistory(lead, p, personal, null, 5);
+    try {
+      leadCanDispatch = false;
+      assert.equal(await reject({...sendBack, operationId: randomUUID()}), "COMMUNICATION_TASK_REQUIRED");
+      assert.deepEqual(await workflow.getHandoffHistory(lead, p, personal, null, 5), originalResponse);
+      assert.deepEqual((await workflow.listPersonalHandoffs(person, p, null, 5)).items, []);
+
+      leadCanDispatch = true;
+      humanCanReceive = false;
+      assert.equal(await reject({...sendBack, operationId: randomUUID()}), "TEAM_MEMBER_UNKNOWN");
+      assert.deepEqual(await workflow.getHandoffHistory(lead, p, personal, null, 5), originalResponse);
+      assert.deepEqual((await workflow.listPersonalHandoffs(person, p, null, 5)).items, []);
+    } finally {
+      leadCanDispatch = true;
+      humanCanReceive = true;
+    }
+    await updateTeam({ members: members.filter(member => member.actorId !== person.actorId),
+      routes: configure.spec.routes.filter(route => route.to !== "review") });
+    assert.equal(await reject({...sendBack, operationId: randomUUID()}), "TEAM_MEMBER_UNKNOWN");
+    assert.deepEqual(await workflow.getHandoffHistory(lead, p, personal, null, 5), originalResponse);
+    assert.deepEqual((await workflow.listPersonalHandoffs(person, p, null, 5)).items, []);
+    await updateTeam(configure.spec);
+    assert.deepEqual(await apply(sendBack), await apply(sendBack));
+    const [again] = (await workflow.listPersonalHandoffs(person, p, null, 5)).items;
+    assert.equal(again?.state, "assigned");
+    assert.equal(again?.teamVersion, teamVersion);
+    assert.match(again!.note, /1：Result/);
+    assert.match(again!.note, /Repeat the original check/);
+    assert.equal((await readLeaderWorkTask(pool, p, personal))?.personalHandoff?.reviewBy, undefined);
+    const release = {type: "task.handoff.release" as const, projectId: p, operationId: randomUUID(), taskId: personal,
+      expectedVersion: 4, reason: "withdraw"};
+    assert.equal(await reject(release, worker), "DISPATCHER_REQUIRED");
+    await apply(reply(personal, "accept", 4), person);
+    await apply(reply(personal, "submit", 5), person);
+    const approve = {...reviewCommand, type: "task.handoff.approve" as const, operationId: randomUUID(), expectedVersion: 6};
+    assert.equal(await reject({...approve, operationId: randomUUID()}, worker), "DISPATCHER_REQUIRED");
+    assert.equal(await reject({...approve, operationId: randomUUID(), expectedVersion: 3}), "VERSION_CONFLICT");
+    assert.deepEqual(await apply(approve), await apply(approve));
+    const detail = await workflow.getTask(lead, p, personal);
+    assert.equal(detail.personalHandoff?.state, "reviewed");
+    assert.equal(detail.deliveries.length, 1);
+    const delivered = detail.deliveries[0]!;
+    assert.equal(delivered.id, detail.personalHandoff?.deliveryId);
+    assert.equal(delivered.submittedByActorId, person.actorId);
+    assert.equal(delivered.actorId, lead.actorId);
+    assert.equal(delivered.contentHash, hash("scoped evidence"));
+    const docId = /documents\/([^?]+)/.exec(delivered.artifactRef)![1]!;
+    const saved = await uow.read(p, r => r.getDocumentRevision(docId, delivered.artifactRevision));
+    assert.equal(saved?.body, delivered.technicalEvidence);
+    assert.equal(saved?.contentHash, delivered.contentHash);
+    const original = (await workflow.getHandoffHistory(lead, p, personal, 7, 1)).items[0]!;
+    assert.equal(original.version, 6);
+    assert.equal(delivered.technicalEvidence, original.note);
+    assert.equal(detail.observations.length, 0);
+    assert.equal((await readWorkBoard(pool, p)).awaitingLeader.some(t => t.kind === "personal_handoff" && t.taskId === personal), false);
+  });
+  await t.test("withdrawal, closure and cancellation retire active handoffs", async () => {
+    const withdrawn = await newTask("Dispatcher withdraws their assignment");
+    await apply(dispatch(withdrawn, "review"));
+    await apply({type: "task.handoff.release", projectId: p, taskId: withdrawn, expectedVersion: 1, operationId: randomUUID(), reason: "withdraw"});
+    assert.equal((await workflow.getTask(lead, p, withdrawn)).personalHandoff?.state, "released");
+    const cancelled = await newTask("Cancel personal work");
+    await apply(dispatch(cancelled, "review"));
+    await apply({type: "task.cancel", projectId: p, operationId: randomUUID(), taskId: cancelled, expectedVersion: 1, reason: "cancel"});
+    assert.equal((await workflow.getTask(lead, p, cancelled)).personalHandoff?.state, "released");
+    await apply({type: "task.reopen", projectId: p, operationId: randomUUID(), taskId: cancelled, expectedVersion: 2, reason: "later scope"});
+    assert.equal((await workflow.listPersonalHandoffs(person, p, null, 5)).items.some(h => h.taskId === cancelled), false);
+    const closing = await newTask("Close personal work", true);
+    await apply({...dispatch(closing, "review"), expectedTaskVersion: 2});
+    await apply(reply(closing, "accept", 1), person);
+    const d = await apply({type: "delivery.record", projectId: p, operationId: randomUUID(), taskId: closing,
+      expectedVersion: 2, artifactRef: "repo:readme", artifactRevision: "proof", contentHash: hash("proof"),
+      technicalResult: "passed", technicalEvidence: "proof", reason: "record"});
+    await apply({type: "observation.record", projectId: p, operationId: randomUUID(), taskId: closing, deliveryId: d.revisionId!,
+      observer: worker.actorId, observerKind: "agent", result: "used", evidence: "checked delivery", reason: "consumer readback"}, worker);
+    await apply({type: "task.close", projectId: p, operationId: randomUUID(), taskId: closing, expectedVersion: 3,
+      deliveryId: d.revisionId!, acceptanceResult: "met", acceptanceEvidence: "checked", reason: "close"});
+    assert.equal((await workflow.getTask(lead, p, closing)).personalHandoff?.state, "released");
+    assert.equal((await workflow.listPersonalHandoffs(person, p, null, 5)).items.some(h => h.taskId === closing), false);
+  });
   const stale = await newTask("Revised scope");
   await apply(dispatch(stale, "review"));
   await edit(stale);
@@ -991,6 +1085,14 @@ test("named dispatch preserves personal handoff and the recipient binding while 
   assert.equal(await reject(reply(stale, "accept", 1), person), "BASELINE_CHANGED");
   await apply(reply(stale, "return", 1), person);
   assert.equal((await readLeaderWorkTask(pool, p, stale))?.personalHandoff?.reviewBy, undefined);
+  assert.equal(await reject({type: "task.handoff.approve", projectId: p, taskId: stale, expectedVersion: 2, operationId: randomUUID(), reason: "review"}), "HANDOFF_NOT_PENDING");
+  const explained = await newTask("Record a returned explanation");
+  await apply(dispatch(explained, "review"));
+  await apply(reply(explained, "return", 1), person);
+  await apply({type: "task.handoff.approve", projectId: p, taskId: explained, expectedVersion: 2, operationId: randomUUID(), reason: "review"});
+  const explanation = (await workflow.getTask(lead, p, explained)).deliveries[0]!;
+  assert.equal(explanation.technicalResult, "failed");
+  assert.equal(explanation.technicalEvidence, "scoped evidence");
   const back = await newTask("Clarify terms");
   await apply(dispatch(back, "review"));
   await apply(reply(back, "return", 1), person);
@@ -1024,16 +1126,14 @@ test("named dispatch preserves personal handoff and the recipient binding while 
   assert.equal((await entryOf(drift)).state, "suspended");
   assert.equal(await workflow.getTaskAssignment(lead, p, drift), null);
   await cleanLine();
-  await apply({ ...configure, expectedVersion: 1, operationId: randomUUID(),
-    spec: { members, routes: [{ from: "lead", to: "fix", via: "direct" }] } });
+  await updateTeam({ members, routes: [{ from: "lead", to: "fix", via: "direct" }] });
   await apply(chat());
   const memberAllow = { from: "lead", to: "fix", via: "direct" as const };
-  for (const [expectedVersion, via] of [[2, "task"], [3, "deny"]] as const) {
-    await apply({ ...configure, expectedVersion, operationId: randomUUID(), spec: { members, routes: [memberAllow],
-      roleRoutes: [{ fromRoleId: role, toRoleId: role, via }] } });
+  for (const via of ["task", "deny"] as const) {
+    await updateTeam({ members, routes: [memberAllow], roleRoutes: [{ fromRoleId: role, toRoleId: role, via }] });
     await apply(chat());
   }
-  await apply({ ...configure, expectedVersion: 4, operationId: randomUUID(), spec: null });
+  await updateTeam(null);
   await cleanLine();
 });
 
@@ -1112,12 +1212,13 @@ test("resident queues ignore historical team routes and exclude concurrent perso
 
 test("a task-scoped message is saved with its basis and the dispatcher refuses it when the task closes", async () => {
   const reviewer = { ...worker, actorId:"reviewer" };
-  const identities = [lead, worker, reviewer].map(value => ({...value, token:"unused",
-    senderClass:value === lead ? "leader" as const : "session" as const}));
+  const identities = [lead, worker, reviewer].map(value => ({ ...value, token: `fixture-${value.actorId}`,
+    senderClass: value === lead ? "leader" as const : "session" as const }));
+  const decisionPrincipals = identities.map(localDecisionPrincipal);
   const config = {projectOwners:[],sessionMessages:{enabled:true,grants:[]},runtime:{enabled:true,
     materialCli:[{projectId:p,sessionId:session,sessionActorId:worker.actorId,cliActorId:worker.actorId}]}};
   const authority = createCommunicationAuthority(async () => config as never, async () => identities);
-  const service = new WorkflowService({...deps, communicationCheck:authority.check});
+  const service = new WorkflowService({ ...deps, communicationCheck: authority.check, decisionRequestRecipients: decisionPrincipals });
   const messages = new SessionMessageService({...deps,grantFor:(message,target,reader) =>
     authority.ordinaryGrant(reader,{projectId:p,sender:message.senderActorId,taskId:message.context?.taskId,action:"message"},target)});
   const taskId = randomUUID();
@@ -1150,7 +1251,10 @@ test("a task-scoped message is saved with its basis and the dispatcher refuses i
   await assert.rejects(messages.preflightDispatch(p,insert.inputId),/规则三/);
   await assert.rejects(messages.preflightDispatch(p,message.messageId),/规则三/);
   // A closed task does not prevent asking someone to decide, which has its own authority and named recipient.
-  const decision = await service.execute(lead,{type:"decision.request.create",projectId:p,operationId:randomUUID(),
-    requestId:randomUUID(),requestedFrom:worker.actorId,subject:"Review",question:"Proceed?"});
+  const requestId = randomUUID();
+  const decision = await service.execute(decisionPrincipals[0]!, { type: "decision.request.create", projectId: p, operationId: randomUUID(),
+    requestId, requestedFrom: worker.actorId, subject: "Review", question: "Proceed?" });
   assert.equal(decision.status,"applied",JSON.stringify(decision));
+  const saved = await uow.read(p, reader => reader.decisionRequests?.getDecisionRequest(requestId));
+  assert.deepEqual(saved?.recipientSubjects, [decisionPrincipals[1]!.decisionSubject]);
 });

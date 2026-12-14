@@ -16,8 +16,8 @@ export const decisionReaderBriefSchema = z.strictObject({
 export type DecisionReaderBrief = z.infer<typeof decisionReaderBriefSchema>;
 
 /**
- * A structured request for a named identity to decide something (待我决定). The Leader (or anyone with review) creates it; only the
- * identity it names answers it; the creator can withdraw it. It is what 待我处理 lists, not a conversation message.
+ * A structured request for a named identity to decide something (待我决定). A Task writer creates it. The bound recipient answers with current Task decision authority.
+ * The requester or a Task decision authority may withdraw it. It is what 待我处理 lists, not a conversation message.
  */
 export const decisionRequestCommands = [
   z.strictObject({ ...base, type: z.literal("decision.request.create"), requestId: id, requestedFrom: z.string().trim().min(1).max(240),
@@ -26,12 +26,31 @@ export const decisionRequestCommands = [
   z.strictObject({ ...base, type: z.literal("decision.request.brief.set"), requestId: id, expectedVersion: z.number().int().positive(), readerBrief: decisionReaderBriefSchema }),
   z.strictObject({ ...base, type: z.literal("decision.request.answer"), requestId: id, expectedVersion: z.number().int().positive(), answer: text, reason: text }),
   z.strictObject({ ...base, type: z.literal("decision.request.withdraw"), requestId: id, expectedVersion: z.number().int().positive(), reason: text }),
+  z.strictObject({ ...base, type: z.literal("decision.request.recipient.resolve"), requestId: id, expectedVersion: z.number().int().positive(), reason: text }),
 ] as const;
 export type DecisionRequestCommand = z.infer<(typeof decisionRequestCommands)[number]>;
 
+/** Eligibility of a remote subject, checked locally again at admission. */
+export interface DecisionRecipientProof {
+  projectId: string;
+  actorId: string;
+  subject: string;
+  isCurrent(): boolean;
+}
+
+export function hubRecipientSubject(origin: string, machine: string, kind: "human" | "service", id: string): string {
+  return JSON.stringify(["hub", origin, machine, kind, id]);
+}
+
+export function recipientProofMessage(machine: string, query: string, kind: string, id: string, expiresAt: number): string {
+  return JSON.stringify(["evoloop-decision-recipient-v2", machine, query, kind, id, expiresAt]);
+}
+
 export interface DecisionRequest {
+  recipientSubjects: string[] | null;
+  requesterSubject: string | null;
   projectId: string; id: string; requestedBy: string; requestedFrom: string; taskId: string | null; subject: string; question: string; options: string[]; readerBrief: DecisionReaderBrief | null;
-  state: "open" | "answered" | "withdrawn"; answer: string | null; answerReason: string | null; answeredBy: string | null; answeredAt: string | null;
+  state: "pending_recipient" | "open" | "answered" | "withdrawn"; answer: string | null; answerReason: string | null; answeredBy: string | null; answeredAt: string | null;
   withdrawnReason: string | null; version: number; createdAt: string; updatedAt: string;
 }
 export interface DecisionRequestTransaction {
@@ -39,7 +58,8 @@ export interface DecisionRequestTransaction {
   insertDecisionRequest(value: DecisionRequest): Promise<void>;
   updateDecisionRequest(value: DecisionRequest, expectedVersion: number): Promise<void>;
   setDecisionReaderBrief(id: string, brief: DecisionReaderBrief, expectedVersion: number, updatedAt: string): Promise<void>;
-  listOpenDecisionRequests(requestedFrom: string): Promise<DecisionRequest[]>;
+  resolveDecisionRecipient(id: string, expectedVersion: number, subjects: string[],
+    evidence: { actorId: string; reason: string; at: string }): Promise<void>;
 }
 
 /** One line of 待我决定. `where` says which page decides it; the app builds the link. */
@@ -52,4 +72,8 @@ export type DecisionItem =
 export interface SessionStallAttention {
   id: string; sessionId: string; reason: string; startedAt: string; causeMessageId: string | null; nextStep: string;
 }
-export interface DecisionsForMe { items: DecisionItem[]; observedAt: string; sessionAttention?: SessionStallAttention[] }
+export interface DecisionsForMe {
+  items: DecisionItem[]; observedAt: string;
+  pendingMethodReviews?: { id: string; taskId: string; requestedFrom: string; version: number; at: string }[];
+  sessionAttention?: SessionStallAttention[];
+}

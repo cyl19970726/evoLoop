@@ -21,7 +21,7 @@ import { GoalCard, OtherGoals } from "./JourneyGoal";
 import { DraftsContext, type Drafts } from "./JourneyForms";
 import { MilestonesSection, type ChosenMilestone } from "./JourneyMilestones";
 import { link, muted, readState } from "./journeyParts";
-import { defaultSelection, goalTree, groupByStage } from "./journeyPresentation";
+import { defaultJourneyGoal, defaultSelection, goalTree, groupByStage } from "./journeyPresentation";
 import { journeyKey, useGoals, useStageWork, useStages } from "./journeyRead";
 
 type Selection = { stageId: string } | { goalId: string };
@@ -75,14 +75,17 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   // With no stage in the address the milestone opened is the current one the service names, else the first in the table's order (in work first),
   // within the chosen goal when one is chosen; before the projection is read, the first accepted stage. Nothing is chosen before the stages are read.
   const goalOnly = !missingChoice ? selectedGoal : undefined;
-  const inGoal = (row: JourneyMilestone) => !goalOnly || row.stage.goalId === goalOnly.id;
+  const automaticGoal = !goalOnly && (!selectedStageId || missingChoice) && goalsKnown && (stagesKnown || projection)
+    ? defaultJourneyGoal(goals, projection, stages) : undefined;
+  const scope = goalOnly ?? automaticGoal;
+  const inGoal = (row: JourneyMilestone) => !scope || row.stage.goalId === scope.id;
   const firstRow = milestones?.find(row => row.current && inGoal(row)) ?? milestones?.find(inGoal);
-  const fallback = firstRow ? { stageId: firstRow.stage.id } : defaultSelection(goalOnly ? [goalOnly] : goals, goalOnly ? stages.filter(item => item.goalId === goalOnly.id) : stages);
+  const fallback = firstRow ? { stageId: firstRow.stage.id } : defaultSelection(scope ? [scope] : goals, scope ? stages.filter(item => item.goalId === scope.id) : stages);
   const chosenId = selectedStageId && !missingChoice ? selectedStageId : stagesKnown && fallback && "stageId" in fallback ? fallback.stageId : null;
   const stage = chosenId ? stages.find(item => item.id === chosenId) : undefined;
   const chosenRow = chosenId ? milestones?.find(row => row.stage.id === chosenId) : undefined;
   const chosenGoalId = stage?.goalId ?? chosenRow?.stage.goalId;
-  const goal = goalOnly ?? (chosenGoalId ? goals.find(item => item.id === chosenGoalId) : undefined);
+  const goal = scope ?? (chosenGoalId ? goals.find(item => item.id === chosenGoalId) : undefined);
   const summaryGoal = goal ?? (goalsRead.data?.complete && goals.length === 1 ? goals[0] : undefined);
   const visibleMilestones = summaryGoal && milestones ? milestones.filter(row => row.stage.goalId === summaryGoal.id) : milestones;
   const groups = work && stagesKnown ? groupByStage(work.items, stages) : null;

@@ -17,11 +17,11 @@ import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL!;
 
-async function fixture(t: TestContext, legacy = false, now = () => new Date().toISOString()) {
+async function fixture(t: TestContext, before?: number, now = () => new Date().toISOString()) {
   const schema = "stall_" + randomUUID().replaceAll("-", "");
-  if (legacy) {
+  if (before) {
     const dir = resolve("packages/adapter-postgres/migrations");
-    const count = (await readdir(dir)).filter(name => /^\d{3}_.*\.mjs$/.test(name) && Number(name.slice(0, 3)) <= 144).length;
+    const count = (await readdir(dir)).filter(name => /^\d{3}_.*\.mjs$/.test(name) && Number(name.slice(0, 3)) <= before).length;
     await runner({ databaseUrl, dir, schema, createSchema: true, createMigrationsSchema: true,
       migrationsTable: "pgmigrations", direction: "up", count, log: () => {} });
   } else {
@@ -70,7 +70,7 @@ async function fixture(t: TestContext, legacy = false, now = () => new Date().to
 test("upgrade from 144 recovers the real legacy notice and its operation", async t => {
   const second = new Date().toISOString().slice(0, -5);
   let commandTime = second + ".123Z";
-  const f = await fixture(t, true, () => commandTime);
+  const f = await fixture(t, 144, () => commandTime);
   const taskId = randomUUID(), attentionTime = second + ".123456Z";
   const task = await f.workflow.execute(f.sender, { projectId: f.projectId, operationId: randomUUID(), type: "task.create",
     taskId, title: "legacy attention", content: "fixture", acceptance: "check fixture", owner: f.roleId });
@@ -118,6 +118,35 @@ test("upgrade from 144 recovers the real legacy notice and its operation", async
   assert.equal((await receiptFor(unsent)).state, "posted");
   assert.deepEqual(await receiptFor(ambiguous), { state: "blocked", message_id: null, operation_id: null });
   assert.equal(messages.length, 4);
+});
+
+test("upgrade from 153 preserves an original execution-loss delivery from 152", async t => {
+  const second = new Date().toISOString().slice(0, -5);
+  const f = await fixture(t, 153, () => second + ".123Z");
+  const ledger = async () => (await f.pool.query("SELECT name FROM pgmigrations ORDER BY id")).rows.map(row => row.name);
+  const before = await ledger();
+  assert.deepEqual(before.slice(-2), ["152_execution_loss_attention", "153_decision_request_subjects"]);
+  const attentionId = randomUUID(), originalId = randomUUID();
+  const noticeId = (kind: string) => {
+    const hash = createHash("sha256").update(`session-attention:${kind}:${f.projectId}:${attentionId}:${f.recipient}`).digest("hex");
+    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  };
+  const messageId = noticeId("message"), operationId = noticeId("operation");
+  await f.pool.query(`INSERT INTO session_attention(project_id,attention_id,session_id,event_id,cause,created_at)
+    VALUES($1,$2,$3,$4,'connection_unavailable',$5)`, [f.projectId, attentionId, f.source, originalId, second + ".123456Z"]);
+  await f.pool.query(`INSERT INTO session_attention_delivery(project_id,attention_id,recipient_session_id,state,reason)
+    VALUES($1,$2,$3,'blocked','POST_FAILED: lost acknowledgement')`, [f.projectId, attentionId, f.recipient]);
+  const content = attentionText({ projectId: f.projectId, attentionId, sessionId: f.source, originalId, cause: "connection_unavailable",
+    taskId: null, createdAt: second + ".123Z" });
+  assert.deepEqual(await f.post(f.projectId, f.recipient, content, messageId, operationId), { ok: true });
+  await migrate(databaseUrl, f.schema);
+  assert.deepEqual(await ledger(), [...before, "154_session_stall_attention"]);
+  await migrate(databaseUrl, f.schema);
+  assert.deepEqual(await ledger(), [...before, "154_session_stall_attention"]);
+  await f.pump().tick();
+  assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: messageId, operation_id: operationId }]);
+  assert.deepEqual(await f.received(), [{ message_id: messageId, operation_id: operationId, content }]);
+  assert.equal((await listSessionAttention(f.pool, f.projectId)).items[0]?.originalId, originalId);
 });
 
 test("a resolved stall reconciles an accepted message without sending again", async t => {
