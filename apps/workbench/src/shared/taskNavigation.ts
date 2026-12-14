@@ -10,6 +10,7 @@ export function taskSectionHref(projectId: string, taskId: string, target: {revi
 }
 
 export const assignmentRecordSection = "assignment-record";
+export const personalHandoffSection = "personal-handoff";
 
 export function taskAssignmentRecordHref(overviewHref: string): string {
   const [path, query] = overviewHref.split("?");

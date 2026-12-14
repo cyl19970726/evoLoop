@@ -16,6 +16,8 @@ import { queryKeys, useProjectQuery } from "../../shared/query";
 import { queueClient } from "../../shared/queueClient";
 import { decisionRequestHref } from "../../shared/decisionRequestLink";
 import { href } from "../../shared/routes";
+import { withReturn } from "../../shared/returnLink";
+import { personalHandoffSection, taskSectionHref } from "../../shared/taskNavigation";
 import { sessionClient } from "../../shared/sessionClient";
 import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
 import { buildArrangement, identityLook, isLeaderSession, readSessionDirectoryPages, sessionHref, usageTodayBySession, useAgentStatusOf, useUsageRead, type IdentityLook } from "../sessions";
@@ -26,7 +28,7 @@ import {
   personStateWord, shortQuestion, spanText, spendWeek, suggestionOf, taskTail, taskWord, taskWordText, taskWordTone, tasksToAskLater, teamDecisions, trialText, yiFigure,
   type DutyGroup, type Flag, type FlagTarget, type Person, type PersonState,
 } from "./teamModel";
-import { changeDutyLimit, useDutyHistories, useLaterLooks, useReviewNotes, type ReviewNote } from "./teamReads";
+import { changeDutyLimit, useDutyHistories, useLaterLooks, useMyHandoffs, useReviewNotes, type MyHandoff, type ReviewNote } from "./teamReads";
 
 const maxTaskPages = 20;
 async function readOpenTasks(projectId: string, signal: AbortSignal) {
@@ -43,7 +45,7 @@ const presenceOf: Record<PersonState, AgentPresence | undefined> = { doing: "run
 const stateOrder: Record<PersonState, number> = { doing: 0, waiting: 1, stopped: 2, idle: 3, unknown: 4 };
 const stateText: Record<string, string> = { running: "text-running", idle: "text-muted-foreground", blocked: "text-destructive", waiting: "text-warning" };
 
-export function TeamPage({ context, refresh }: { context: MutationContext; refresh: number }) {
+export function TeamPage({ context, refresh, active = true }: { context: MutationContext; refresh: number; active?: boolean }) {
   const { projectId, token, principal } = context;
   const sessions = useProjectQuery(projectId, ["arrangement", "agents"], signal => readSessionDirectoryPages(sessionClient(token, projectId), "current", "", 10, signal));
   const tasks = useProjectQuery(projectId, ["team", "tasks"], signal => readOpenTasks(projectId, signal));
@@ -52,10 +54,11 @@ export function TeamPage({ context, refresh }: { context: MutationContext; refre
   const duties = useDuties(projectId);
   const status = useAgentStatusOf(projectId);
   const decisions = useProjectQuery(projectId, inboxKeys.decisions(principal.actorId), () => readDecisions(projectId));
+  const handoffs = useMyHandoffs(projectId, principal.actorId, active);
   const histories = useDutyHistories(projectId, duties.roles);
   const reviews = useReviewNotes(projectId);
   const teamGroups = useTeamGroups(projectId, Date.now());
-  const reread = () => { teamGroups.reread(); void sessions.refetch(); void tasks.refetch(); void queues.refetch(); void usage.refetch(); duties.reread(); void decisions.refetch(); void histories.refetch(); void reviews.refetch(); };
+  const reread = () => { teamGroups.reread(); void sessions.refetch(); void tasks.refetch(); void queues.refetch(); void usage.refetch(); duties.reread(); void decisions.refetch(); if (active) void handoffs.refetch(); void histories.refetch(); void reviews.refetch(); };
   React.useEffect(() => { if (refresh) reread(); }, [refresh]); // eslint-disable-line react-hooks/exhaustive-deps
   const busy = useIsFetching({ queryKey: queryKeys.project(projectId) }) > 0;
   const now = Date.now();
@@ -124,6 +127,7 @@ export function TeamPage({ context, refresh }: { context: MutationContext; refre
         sub={spend ? `近 7 天 ${amountText(spend.week)} · ${spend.limit}` : usage.isError ? "用量这次没有读到" : "正在读用量"}
         figureArt={spend ? <DayBars height={26} label="近 7 天每天的用量，今天在最右" values={spend.days.map(entry => entry.units)} /> : null} />
     </div>
+    <MyHandoffs projectId={projectId} readerId={principal.actorId} rows={handoffs.data} failed={handoffs.isError} />
     <FlaggedSection ctx={ctx} asked={asked} groups={groups} rows={flagRows} tasksRead={!!tasks.data} tasksError={tasks.isError ? errorText(tasks.error) : null} />
     <PeopleSection ctx={ctx} groups={groups} people={people} tasksRead={!!tasks.data} />
     <ChangesSection projectId={projectId} histories={histories.data ?? null} failed={histories.isError && !histories.data} reviews={notes}
@@ -133,6 +137,37 @@ export function TeamPage({ context, refresh }: { context: MutationContext; refre
   </Frame>;
 }
 
+
+function MyHandoffs({ projectId, readerId, rows, failed }: {
+  projectId: string; readerId: string; rows: readonly MyHandoff[] | undefined; failed: boolean;
+}) {
+  if (failed) return <p className={cn(pagePanel, "m-0 py-3 text-label text-text-secondary")} role="status" data-team-my-handoffs="failed">个人交接未读到</p>;
+  if (!rows?.length) return null;
+
+  const list = <ul className="m-0 min-w-0 list-none divide-y divide-border p-0">
+    {rows.map(row => <li key={row.taskId} className="grid min-w-0 gap-x-4 gap-y-1 py-1.5 compact:grid-cols-[minmax(0,1fr)_auto]">
+      <a className={cn(pageLink, "min-w-0 [overflow-wrap:anywhere]")} href={withReturn(
+        `${taskSectionHref(projectId, row.taskId)}?section=${personalHandoffSection}`,
+        { href: href(projectId, "team"), actorId: readerId },
+      )}>{row.title}</a>
+      <span className="text-text-secondary">{row.state === "assigned" ? "待确认接手" : "待交证据"}</span>
+    </li>)}
+  </ul>;
+
+  return <section aria-labelledby="team-my-handoffs" className={cn(pagePanel, "text-label")} data-team-my-handoffs="">
+    {rows.length === 1
+      ? <div className="grid min-w-0 items-baseline gap-x-4 py-2 compact:grid-cols-[auto_minmax(0,1fr)]">
+          <h2 className="m-0 text-label font-semibold" id="team-my-handoffs">交给我的</h2>
+          {list}
+        </div>
+      : <details open className="py-3">
+          <summary className="w-fit cursor-pointer rounded-sm focus-visible:outline focus-visible:outline-primary">
+            <h2 className="inline text-label font-semibold" id="team-my-handoffs">交给我的</h2>
+          </summary>
+          <div className="mt-2">{list}</div>
+        </details>}
+  </section>;
+}
 
 function todayKeyOf(observedAt: string, timeZone: string): string {
   try { return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(observedAt)); }

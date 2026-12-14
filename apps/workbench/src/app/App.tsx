@@ -419,7 +419,7 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
       ? <SessionWorkspace context={context} refresh={refresh} sessionKey={r.session} active={active} queue={queue => <ResidentQueuePanel context={context} titled={false} {...queue} />} />
       : arrangementPage();
     if (r.section === "arrangement") return arrangementPage();
-    if (r.section === "team") return <TeamPage context={context} refresh={refresh} />;
+    if (r.section === "team") return <TeamPage context={context} refresh={refresh} active={active} />;
     if (r.section === "groups") return <GroupRosterPage context={context} />;
     if (r.section === "schedules") return <SchedulingPanel context={context} refresh={refresh} />;
     if (r.section === "overview") return <ProjectSummary context={context} receipts={operations.map(item => item.receipt)} refresh={refresh} active={active}
