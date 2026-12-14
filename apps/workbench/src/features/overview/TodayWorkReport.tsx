@@ -8,7 +8,7 @@ import { timingDuration } from "../../shared/taskTiming";
 import { useHoldSentence } from "../../shared/ui/HoldSentence";
 import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
 import { href } from "../../shared/ui/shared";
-import { currentFollowUpTask, TaskCurrentResponsibility } from "../workflow";
+import { currentFollowUpTask, goalDeadlineDate, goalShort, TaskCurrentResponsibility } from "../workflow";
 import { reviewInitiation, type DailyWork } from "./dailyReport";
 import { todayGroupLabels, todayGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
 import { originTones, useHumanCheck } from "../../shared/taskSource";
@@ -17,7 +17,6 @@ import { taskObservationHref } from "../../shared/taskNavigation";
 import { OriginChip } from "../../shared/ui/OriginChip";
 import type { ReportTaskFacts } from "../../shared/taskFacts";
 import { dayNumberOf, shortWhen } from "./todayPresentation";
-import { goalDeadlineDate, goalShort } from "../workflow/journeyPresentation";
 import { firstReportSentence, originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type LaterWork, type OriginKind, type TodayMilestone } from "./todayWork";
 
 const link = pageLink;

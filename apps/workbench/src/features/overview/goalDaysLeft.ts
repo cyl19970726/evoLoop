@@ -4,7 +4,7 @@
 import { dayNumberOf } from "../../shared/dayTime";
 import { useTodayKey } from "./briefReads";
 import { goalDigest } from "./dailyReport";
-import { useGoals } from "../workflow/journeyRead";
+import { useGoals } from "../workflow";
 
 export interface GoalDaysLeft {
   /** 还有 2 天 / 今天到期 / 已过 3 天. */

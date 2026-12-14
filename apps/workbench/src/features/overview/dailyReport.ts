@@ -2,7 +2,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { TaskAttentionFollowUp, TaskTimingView } from "@evoloop/contracts";
 import { reportSourceText } from "../../shared/readerText";
 import { dayNumberOf } from "./todayPresentation";
-import { goalDeadlineDate } from "../workflow/journeyPresentation";
+import { goalDeadlineDate } from "../workflow";
 
 export const isOpenWork = (item: LeaderWorkTask) => item.taskState === "todo" || item.taskState === "in_progress";
 
