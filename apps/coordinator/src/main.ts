@@ -1,3 +1,4 @@
+import { requireRequirementsAttentionRecipient, requirementsAttentionRecipient } from "./session-attention/recipient.js";
 import { observedPolicy } from "./message-connectors/observed-config.js";
 import { withObservedSources } from "./knowledge/observed-repository.js";
 import { readExternalMaterials } from "./references/materials.js";
@@ -1023,17 +1024,24 @@ const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentio
   refreshStalls: () => refreshSessionStalls(pool, integrations.sessionStallMinutes, nativeObservation.currentConnectionId(), new Date()),
   requirementsSessions: async projectId => {
     const live = (await pool.query("SELECT session_id FROM runtime_session WHERE project_id=$1 AND state='ready'", [projectId])).rows as Array<{ session_id: string }>;
-    const found: string[] = [];
-    for (const row of live) {
-      const recipient = await lineRecipient(projectId, row.session_id);
-      if (recipient && typeof recipient === "string" && (await senderClassOf({ projectId, actorId: recipient })).kind === "requirements") found.push(row.session_id);
-    }
-    return found;
+    return uow.read(projectId, async reader => {
+      const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+      const identities = await currentIdentity();
+      const recipients = [];
+      for (const row of live) {
+        const recipient = await requirementsAttentionRecipient(reader, config, identities, projectId, row.session_id);
+        if (recipient) recipients.push(recipient);
+      }
+      return recipients;
+    });
   },
-  post: async (projectId, recipientSessionId, content, messageId, operationId) => {
+  post: async (projectId, recipient, content, messageId, operationId) => {
     const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
-    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, recipientSessionId));
-    return postAttentionMessage(service as never, target && sender ? sender : null, projectId, recipientSessionId, content, messageId, operationId);
+    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, recipient.sessionId));
+    return postAttentionMessage(service, sender ?? null, projectId, recipient.sessionId, content, messageId, operationId, async reader => {
+      const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+      await requireRequirementsAttentionRecipient(reader, config, await currentIdentity(), projectId, recipient);
+    });
   },
   onSkipped: (item, reason) => console.error(`Session attention ${item.attentionId} has nobody to tell: ${reason.slice(0, 80)}`),
   onError: () => console.error("Session attention delivery failed; the item stays and is tried again next round.") });
@@ -1137,14 +1145,12 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
-  sessionAttention: projectId => listSessionAttention(pool as never, projectId),
+  sessionAttention: (projectId, visibility) => listSessionAttention(pool, projectId, visibility),
   clientErrors: createClientErrorStore(pool),
-  ownerSessionAttention: async (projectId, principal) => {
+  ownerSessionAttention: (projectId, sessionIds) => openOwnerSessionAttention(pool, projectId, sessionIds),
+  isSessionAttentionOwner: async (projectId, actorId) => {
     const { projectOwners } = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-    if (projectOwners.some(owner => owner.projectId === projectId && owner.actorId === principal.actorId)) {
-      return openOwnerSessionAttention(pool, projectId, principal.sessionIds);
-    }
-    return undefined;
+    return projectOwners.some(owner => owner.projectId === projectId && owner.actorId === actorId);
   },
   decisionsForMe: (projectId, actorId, canDecide) => readDecisionsForMe(pool, projectId, actorId, canDecide),
   messageGroups: projectId => readMessageGroupRoster(pool, projectId),

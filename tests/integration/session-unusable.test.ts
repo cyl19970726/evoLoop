@@ -19,7 +19,7 @@ import { createReserveRecipientCheck } from "../../apps/coordinator/src/runtime/
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import { createSessionUsability } from "../../apps/coordinator/src/runtime/session-usability.js";
-import { SessionAttentionPump, pgSessionAttentionStore, postAttentionMessage, listSessionAttention, openOwnerSessionAttention } from "../../apps/coordinator/src/session-attention/pump.js";
+import { type AttentionRecipient, SessionAttentionPump, pgSessionAttentionStore, postAttentionMessage, listSessionAttention, openOwnerSessionAttention } from "../../apps/coordinator/src/session-attention/pump.js";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
 import { acceptanceCapabilityProblemsFor } from "../../apps/coordinator/src/acceptance-relay/capability.js";
 import { PreflightError, safePreflightReport } from "../../apps/coordinator/src/runtime/preflight-report.js";
@@ -84,10 +84,10 @@ test("a Session without a business identity or native thread is unusable and say
       { token: requirementsToken, actorId: "requirements", projectIds: [projectId], sessionIds: [requirementsC], permissions: ["session"] }],
     sessionMessages: new SessionMessageService({ ...deps, grantFor: async () => null }),
     decisionsForMe: async () => ({ items: [], observedAt: new Date().toISOString() }),
-    ownerSessionAttention: (project: string, principal: Principal) => principal.actorId === "owner"
-      ? openOwnerSessionAttention(pool, project, principal.sessionIds) : Promise.resolve(undefined),
+    isSessionAttentionOwner: async (project: string, actor: string) => project === projectId && actor === "owner",
+    ownerSessionAttention: (project: string, sessionIds?: readonly string[]) => openOwnerSessionAttention(pool, project, sessionIds),
     runtime: { status: () => ({ available: true, error: null, faults: [] }) } as never, listRuntimeModels: async () => ({ status: "available", models: [], error: null, observedAtUtc: new Date().toISOString() }),
-    hasRuntimeGrant: () => true, workBoard: { reads, hub, usability: judge }, sessionWork: new SessionObservationService({ uow }), sessionUsability: judge, sessionAttention: (project: string) => listSessionAttention(pool as never, project),
+    hasRuntimeGrant: () => true, workBoard: { reads, hub, usability: judge }, sessionWork: new SessionObservationService({ uow }), sessionUsability: judge, sessionAttention: (project: string, visibility?: Parameters<typeof listSessionAttention>[2]) => listSessionAttention(pool, project, visibility),
     requireRunRecipient: createReserveRecipientCheck({ uow, loadIntegrations: async () => ({ runtime: { enabled: true, materialCli: config.materialCli as never } }), usability: judge,
       recordRefusal: async (project, session, task, cause) => { await pool.query("SELECT record_session_start_refusal($1,$2,$3,$4)", [project, session, task, cause]); } }) } as never);
   t.after(() => app.close());
@@ -257,9 +257,10 @@ test("a Session without a business identity or native thread is unusable and say
 
   // 10. The item reaches the requirements Session(s): one message each, once; a failing post is kept and retried; nothing to tell is not a crash.
   const requirementsA = await makeSession(), requirementsB = await makeSession();
+  const requirement = (sessionId: string): AttentionRecipient => ({ sessionId, actorId: "requirements" });
   const posts: Array<{ to: string; content: string; messageId: string }> = []; let failB = true;
-  const pump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => [requirementsA, requirementsB],
-    post: async (_p, to, content, messageId) => { if (to === requirementsB && failB) return { ok: false, reason: "MESSAGE_POST_REJECTED:FORBIDDEN" }; posts.push({ to, content, messageId }); return { ok: true }; } });
+  const pump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => [requirementsA, requirementsB].map(requirement),
+    post: async (_p, { sessionId: to }, content, messageId) => { if (to === requirementsB && failB) return { ok: false, reason: "MESSAGE_POST_REJECTED:FORBIDDEN" }; posts.push({ to, content, messageId }); return { ok: true }; } });
   await pump.tick();
   const mine = posts.filter(x => x.content.includes(item[0].attention_id));
   assert.deepEqual(mine.map(x => x.to), [requirementsA], "A got it; B's post failed");
@@ -277,10 +278,10 @@ test("a Session without a business identity or native thread is unusable and say
   // 11. No requirements Session: the item is not dropped. A skip row says why (and is readable over HTTP), the Leader's notice is there, and when a
   //     requirements Session appears the item is delivered through the REAL session.message.post command, once.
   const worker2: Principal = { actorId: "worker", projectIds: [projectId], permissions: ["task", "document", "session"] };
-  const realPost = (_project: string, to: string, content: string, messageId: string, operationId: string) => postAttentionMessage(workflow, worker2, projectId, to, content, messageId, operationId);
+  const realPost = (_project: string, { sessionId: to }: AttentionRecipient, content: string, messageId: string, operationId: string) => postAttentionMessage(workflow, worker2, projectId, to, content, messageId, operationId);
   let requirements: string[] = [];
   const skipped: string[] = [];
-  const realPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => requirements, post: realPost, onSkipped: (_i, reason) => skipped.push(reason) });
+  const realPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => requirements.map(requirement), post: realPost, onSkipped: (_i, reason) => skipped.push(reason) });
   const mine2 = item[0].attention_id as string;
   await realPump.tick(); const toldOnce = skipped.length; await realPump.tick();
   const skipRow = (await pool.query("SELECT reason FROM session_attention_skip WHERE project_id=$1 AND attention_id=$2", [projectId, mine2])).rows[0];
@@ -307,8 +308,8 @@ test("a Session without a business identity or native thread is unusable and say
   assert.equal((await pool.query("SELECT count(*)::int n FROM session_attention_skip WHERE project_id=$1 AND attention_id=$2", [projectId, lonelyItem.attention_id])).rows[0].n, 0, "the skip note is cleared once it is delivered");
   assert.equal((await pool.query("SELECT state FROM session_attention_delivery WHERE project_id=$1 AND attention_id=$2 AND recipient_session_id=$3", [projectId, lonelyItem.attention_id, requirementsC])).rows[0].state, "posted");
   // A real post that is refused is kept with its reason (a Session that does not exist for the sender: no write permission).
-  const refusedPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => [requirementsC],
-    post: (_project, to, content, messageId, operationId) => postAttentionMessage(workflow, { ...worker2, permissions: [] }, projectId, to, content, messageId, operationId) });
+  const refusedPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => [requirement(requirementsC)],
+    post: (_project, { sessionId: to }, content, messageId, operationId) => postAttentionMessage(workflow, { ...worker2, permissions: [] }, projectId, to, content, messageId, operationId) });
   const fourth = await makeSession();
   for (let i = 0; i < 3; i++) await reserve(await newTask(false), fourth);
   await refusedPump.tick();
@@ -364,12 +365,14 @@ test("a Session without a business identity or native thread is unusable and say
       assert.ok(alert.nextStep.includes(id!));
     }
     assert.equal((await get("/decisions-for-me")).sessionAttention, undefined, "an agent does not receive the owner's attention list");
+    assert.ok(!(await get("/session-attention")).items.some((a: { sessionId: string }) => sessions.includes(a.sessionId)),
+      "the legacy history remains readable and hides the new stall incidents");
     const operatorInbox = await app.inject({ url: `/api/projects/${projectId}/decisions-for-me`,
       headers: { authorization: `Bearer ${operatorToken}` } });
     assert.equal(operatorInbox.statusCode, 200, operatorInbox.body);
     assert.equal(operatorInbox.json().sessionAttention, undefined, "management permission alone does not identify the owner");
     const attempts: string[] = [];
-    const unreliable = new SessionAttentionPump({store:pgSessionAttentionStore(pool),canWrite:()=>true,requirementsSessions:async()=>[requirementsC],
+    const unreliable = new SessionAttentionPump({store:pgSessionAttentionStore(pool),canWrite:()=>true,requirementsSessions:async()=>[requirement(requirementsC)],
       post: async (...args) => {
         const result = await realPost(...args);
         if (args[2].includes(original)) {
@@ -389,13 +392,15 @@ test("a Session without a business identity or native thread is unusable and say
     for (const part of [blocked,"恢复闸门被挡住",started.toISOString(),original,"work message"]) {
       assert.ok(notices[0]!.content.includes(part));
     }
-    assert.equal(attempts.length, 2); assert.equal(attempts[0], attempts[1]);
+    assert.equal(attempts.length, 1, "the journal resolves the lost acknowledgement without another send");
     await pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2",[projectId,original,time(602000)]);
     await pool.query("UPDATE session_message SET state='cancelled',version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2",[projectId,follower,time(602000)]);
     await pool.query("UPDATE session_recovery_gate SET phase='open',version=version+1,updated_at=$3 WHERE project_id=$1 AND session_id=$2",[projectId,blocked,time(602000)]);
     await scan(602001);
     assert.ok(!(await inbox()).some(a => a.sessionId === blocked));
-    assert.ok((await get("/session-attention")).items.find((a: { sessionId: string }) => a.sessionId === blocked)?.resolvedAt);
+    const history = await app.inject({url:`/api/projects/${projectId}/session-attention`,headers:{authorization:`Bearer ${ownerToken}`}});
+    assert.equal(history.statusCode,200,history.body);
+    assert.ok(history.json().items.find((a: { sessionId: string }) => a.sessionId === blocked)?.resolvedAt);
     const recurrence = await message(blocked,"queued",time(603000));
     await scan(663001,1);
     const next = (await inbox()).find(a => a.sessionId === blocked)!;

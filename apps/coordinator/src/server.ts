@@ -1,3 +1,4 @@
+import type { SessionStallVisibility } from "./session-attention/pump.js";
 import type { DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
@@ -212,7 +213,7 @@ export async function buildServer(options: {
   /** Pages the workbench could not render, posted by its page boundary and listed back (Task c3a8e5d1). */
   clientErrors?: import("./client-errors/index.js").ClientErrorStore;
   /** Where each repeated-cause attention item went (delivered, blocked with its reason, skipped for lack of a requirements Session). */
-  sessionAttention?: (projectId: string) => Promise<unknown>;
+  sessionAttention?: (projectId: string, visibility?: SessionStallVisibility) => Promise<unknown>;
   /** Whether each Session can start work now: shown on `list sessions`, the Session directory and snapshot, and the work board. Without it nothing is judged and nothing claims usable. */
   sessionUsability?: (projectId: string, sessionIds: string[]) => Promise<Map<string, { usable: boolean; reasons: Array<{ code: string; reason: string }> }>>;
   acceptanceRelay?: AcceptanceRelayService;
@@ -222,7 +223,8 @@ export async function buildServer(options: {
   /** Drain mode (docs/architecture/deployment.md §2): the control and who counts as an instance maintainer. */
   drain?: { control: DrainControl; isMaintainer(principal: Principal): Promise<boolean> };
   leaderNotices?: LeaderNoticeReader;
-  ownerSessionAttention?: (projectId: string, principal: Principal) => Promise<SessionStallAttention[] | undefined>;
+  ownerSessionAttention?: (projectId: string, sessionIds?: readonly string[]) => Promise<SessionStallAttention[]>;
+  isSessionAttentionOwner?: (projectId: string, actorId: string) => Promise<boolean>;
   /** 待我决定: what waits for the caller to decide (Role and stage proposals, named questions, decision requests addressed to them). */
   decisionsForMe?: (projectId: string, actorId: string, canDecide: boolean) => Promise<DecisionsForMe>;
   /** 群名册: every group an assistant serves that is not retired (any project member may read it). */
@@ -507,14 +509,21 @@ export async function buildServer(options: {
     const events = await options.service.listSessionLineEvents(who(request.principal), p.projectId, q.after, q.limit, q.sessionId);
     return { events, nextAfter: events.at(-1)?.seq ?? q.after };
   });
+  const sessionStallVisibility = async (principal: Principal, projectId: string): Promise<SessionStallVisibility | undefined> => {
+    if (principal.identityKind === "human" && hasPermission(principal, projectId, "session") &&
+        await options.isSessionAttentionOwner?.(projectId, principal.actorId)) {
+      return { sessionIds: principal.sessionIds };
+    }
+    return undefined;
+  };
   if (options.decisionsForMe) app.get("/api/projects/:projectId/decisions-for-me", async request => {
     const p = z.strictObject({ projectId: idSchema }).parse(request.params);
     const principal = who(request.principal);
     await options.service.getProject(principal, p.projectId);
     const decisions = await options.decisionsForMe!(p.projectId, principal.actorId, hasAnyDecisionAuthority(principal, p.projectId));
-    if (options.ownerSessionAttention && principal.identityKind === "human" && hasPermission(principal, p.projectId, "session")) {
-      const sessionAttention = await options.ownerSessionAttention(p.projectId, principal);
-      if (sessionAttention !== undefined) return { ...decisions, sessionAttention };
+    const visibility = await sessionStallVisibility(principal, p.projectId);
+    if (visibility && options.ownerSessionAttention) {
+      return { ...decisions, sessionAttention: await options.ownerSessionAttention(p.projectId, visibility.sessionIds) };
     }
     return decisions;
   });
@@ -709,8 +718,9 @@ export async function buildServer(options: {
   }
   if (options.sessionAttention) app.get("/api/projects/:projectId/session-attention", async request => {
     const projectId = params(request.params).projectId!;
-    await options.service.getProject(who(request.principal), projectId);
-    return options.sessionAttention!(projectId);
+    const principal = who(request.principal);
+    await options.service.getProject(principal, projectId);
+    return options.sessionAttention!(projectId, await sessionStallVisibility(principal, projectId));
   });
   app.get("/api/projects/:projectId/runtime/sessions", async request => {
     const projectId = params(request.params).projectId!;

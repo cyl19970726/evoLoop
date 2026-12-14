@@ -1,34 +1,42 @@
-// A Session that cannot start work, refused or failed the same way three times (session_attention, migration 111), is told to the Leader by the
-// notice path and, here, to the requirements Session(s): one message per item per Session, never repeated. Which Sessions are requirements Sessions is
-// a port (the identity file says it, a Role does not); the post goes out as the Leader-notice sender. A failure to post is kept as the delivery's reason
-// and tried again next round; an item with no requirements Session to tell is recorded as such, not dropped.
-import { clearSessionAttentionSkip, ensureSessionAttentionDelivery, markSessionAttentionBlocked, markSessionAttentionPosted, recordSessionAttentionSkip } from "@evoloop/adapter-postgres/session-attention";
+// Repeated failures and sustained stalls share the same requirements notification outlet.
+// Each delivery owns one original message and operation until its receipt is known.
+import { claimSessionAttentionPost, clearSessionAttentionSkip, ensureSessionAttentionDelivery,
+  markSessionAttentionBlocked, markSessionAttentionPosted, readSessionAttentionPost, recordSessionAttentionSkip } from "@evoloop/adapter-postgres/session-attention";
+import type { WorkflowService } from "@evoloop/core";
+import type { Principal } from "@evoloop/contracts";
 
 const isoTime = (value: unknown) => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
 
 export interface AttentionItem { projectId: string; attentionId: string; sessionId: string; cause: string; taskId: string | null; createdAt: string; startedAt?: string; causeMessageId?: string | null }
+export interface AttentionRecipient { sessionId: string; actorId: string }
+interface AttentionDelivery {
+  recipientSessionId: string;
+  recipientActorId: string | null;
+  state: "pending" | "posted" | "blocked";
+  messageId: string | null;
+  operationId: string | null;
+}
+type DeliveryKey = Omit<AttentionDelivery, "state" | "recipientActorId"> & { projectId: string; attentionId: string };
+type IdentifiedDelivery = DeliveryKey & { messageId: string; operationId: string };
 export interface SessionAttentionStore {
-  /** Items created in the last `days` days that have no delivery row for some of `recipients` yet, or whose delivery is still pending. */
-  open(days: number): Promise<AttentionItem[]>;
-  deliveries(projectId: string, attentionId: string): Promise<Array<{ recipientSessionId: string; state: "pending" | "posted" | "blocked"; messageId: string; operationId: string }>>;
-  ensure(projectId: string, attentionId: string, recipientSessionId: string): Promise<void>;
-  posted(projectId: string, attentionId: string, recipientSessionId: string, messageId: string): Promise<void>;
-  blocked(projectId: string, attentionId: string, recipientSessionId: string, reason: string): Promise<void>;
-  /** No requirements Session to tell: say so, with the reason (kept while there is none). */
+  open(days: number): Promise<Array<AttentionItem & { active: boolean }>>;
+  deliveries(projectId: string, attentionId: string): Promise<AttentionDelivery[]>;
+  ensure(projectId: string, attentionId: string, recipient: AttentionRecipient): Promise<void>;
+  claim(delivery: IdentifiedDelivery): Promise<boolean>;
+  receipt(delivery: IdentifiedDelivery): Promise<"posted" | "rejected" | "missing" | "unresolved">;
+  posted(delivery: IdentifiedDelivery): Promise<void>;
+  blocked(delivery: DeliveryKey, reason: string, definitelyRejected?: boolean): Promise<void>;
   skipped(projectId: string, attentionId: string, reason: string): Promise<void>;
-  /** A requirements Session exists now and the item has deliveries: the skip note no longer applies. */
   clearSkip(projectId: string, attentionId: string): Promise<void>;
 }
+export type AttentionPostResult = { ok: true } | { ok: false; reason: string; definitelyRejected?: boolean };
 export interface SessionAttentionDeps {
   store: SessionAttentionStore;
   refreshStalls?(): Promise<void>;
   canWrite(): boolean;
-  /** The requirements Sessions of the project (live, owned). */
-  requirementsSessions(projectId: string): Promise<string[]>;
-  /** Posts one ordinary message to a Session; resolves with how it went. */
-  post(projectId: string, recipientSessionId: string, content: string, messageId: string, operationId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+  requirementsSessions(projectId: string): Promise<AttentionRecipient[]>;
+  post(projectId: string, recipient: AttentionRecipient, content: string, messageId: string, operationId: string): Promise<AttentionPostResult>;
   onError?(error: unknown): void;
-  /** Called when an item found nobody to tell (also recorded in the store). */
   onSkipped?(item: AttentionItem, reason: string): void;
 }
 
@@ -59,52 +67,100 @@ export class SessionAttentionPump {
   private async scan(): Promise<void> {
     if (!this.deps.canWrite()) return;
     try { await this.deps.refreshStalls?.(); } catch (error) { this.deps.onError?.(error); }
-    for (const item of await this.deps.store.open(7)) {
-      const recipients = await this.deps.requirementsSessions(item.projectId);
-      if (!recipients.length) {
-        const reason = "NO_REQUIREMENTS_SESSION: 项目里没有受管的需求 Session（身份文件里 senderClass 为 requirements 且绑定了受管 Session），没有可投递的对象";
-        await this.deps.store.skipped(item.projectId, item.attentionId, reason);
+    const store = this.deps.store;
+    for (const item of await store.open(7)) {
+      // Resolved incidents can reconcile receipts, but can never discover or post to a recipient.
+      const recipients = item.active ? await this.deps.requirementsSessions(item.projectId) : [];
+      if (item.active && !recipients.length) {
+        const reason = "NO_REQUIREMENTS_SESSION: 没有绑定受管会话且可读取该会话的项目需求身份";
+        await store.skipped(item.projectId, item.attentionId, reason);
         if (!this.told.has(item.attentionId)) { this.told.add(item.attentionId); this.deps.onSkipped?.(item, reason); }
-        continue;
       }
-      await this.deps.store.clearSkip(item.projectId, item.attentionId);
-      for (const recipient of recipients) await this.deps.store.ensure(item.projectId, item.attentionId, recipient);
-      for (const delivery of await this.deps.store.deliveries(item.projectId, item.attentionId)) {
-        if (delivery.state === "posted" || !recipients.includes(delivery.recipientSessionId)) continue;
-        // The same ids every time: a retry after a lost answer is the same message, not a second one.
-        const { messageId, operationId } = delivery;
-        const result = await this.deps.post(item.projectId, delivery.recipientSessionId, attentionText(item), messageId, operationId).catch(error => ({ ok: false as const, reason: `POST_FAILED:${error instanceof Error ? error.message.slice(0, 120) : "unknown"}` }));
-        if (result.ok) await this.deps.store.posted(item.projectId, item.attentionId, delivery.recipientSessionId, messageId);
-        else await this.deps.store.blocked(item.projectId, item.attentionId, delivery.recipientSessionId, result.reason);
+      if (recipients.length) {
+        await store.clearSkip(item.projectId, item.attentionId);
+        for (const recipient of recipients) await store.ensure(item.projectId, item.attentionId, recipient);
+      }
+      for (const delivery of await store.deliveries(item.projectId, item.attentionId)) {
+        if (delivery.state === "posted" || !delivery.messageId || !delivery.operationId) continue;
+        const identified = { ...delivery, projectId: item.projectId, attentionId: item.attentionId,
+          messageId: delivery.messageId, operationId: delivery.operationId };
+        const receipt = await store.receipt(identified);
+        if (receipt === "posted") {
+          await store.posted(identified);
+          continue;
+        }
+        if (receipt === "unresolved") {
+          await store.blocked(identified, "ORIGINAL_ATTENTION_RECEIPT_UNVERIFIED");
+          continue;
+        }
+        if (receipt === "rejected") {
+          await store.blocked(identified, "ORIGINAL_ATTENTION_POST_REJECTED", true);
+          continue;
+        }
+        if (!item.active) continue;
+        const recipient = recipients.find(value => value.sessionId === delivery.recipientSessionId && value.actorId === delivery.recipientActorId);
+        if (!recipient) {
+          await store.blocked(identified, "ATTENTION_RECIPIENT_UNAVAILABLE");
+          continue;
+        }
+        if (!this.deps.canWrite() || !await store.claim(identified)) continue;
+        const result = await this.deps.post(item.projectId, recipient, attentionText(item), identified.messageId, identified.operationId)
+          .catch(error => ({ ok: false as const, reason: `POST_FAILED:${error instanceof Error ? error.message.slice(0, 120) : "unknown"}` }));
+        if (result.ok) await store.posted(identified);
+        else await store.blocked(identified, result.reason, "definitelyRejected" in result && result.definitelyRejected);
       }
     }
   }
 }
 
-/** The PostgreSQL store of the pump. `blocked` keeps the reason and the next round tries again (the row is not final until posted). */
-export function pgSessionAttentionStore(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> }): SessionAttentionStore {
+/** A resolved incident stays in the scan only while an attempted delivery still needs a receipt. */
+export function pgSessionAttentionStore(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number | null }> }): SessionAttentionStore {
   return {
-    open: async days => (await pool.query(`SELECT a.project_id,a.attention_id,a.session_id,a.cause,a.task_id,a.created_at,i.started_at,i.cause_message_id FROM session_attention a
-      LEFT JOIN session_stall_incident i USING(project_id,attention_id)
-      WHERE (i.attention_id IS NULL AND a.created_at > now() - ($1::int * interval '1 day')) OR
-        (i.attention_id IS NOT NULL AND i.resolved_at IS NULL) ORDER BY a.created_at`, [days])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
+    open: async days => (await pool.query(`WITH items AS (
+      SELECT a.project_id,a.attention_id,a.session_id,a.cause,a.task_id,a.created_at,i.started_at,i.cause_message_id,
+        CASE WHEN i.attention_id IS NOT NULL THEN i.resolved_at IS NULL
+          ELSE a.task_id IS NOT NULL AND a.created_at > now() - ($1::int * interval '1 day') END AS active
+      FROM session_attention a LEFT JOIN session_stall_incident i USING(project_id,attention_id)
+    )
+    SELECT a.* FROM items a WHERE a.active OR EXISTS (SELECT 1 FROM session_attention_delivery d
+      WHERE d.project_id=a.project_id AND d.attention_id=a.attention_id AND d.state<>'posted' AND d.attempted_at IS NOT NULL)
+    ORDER BY a.created_at`, [days])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
       sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null, createdAt: isoTime(r.created_at),
+      active: r.active === true,
       ...(r.started_at ? { startedAt: isoTime(r.started_at), causeMessageId: r.cause_message_id ? String(r.cause_message_id) : null } : {}) })),
-    deliveries: async (projectId, attentionId) => (await pool.query(`SELECT recipient_session_id,state,message_id,operation_id FROM session_attention_delivery WHERE project_id=$1 AND attention_id=$2`, [projectId, attentionId])).rows
-      .map(r => ({ recipientSessionId: String(r.recipient_session_id), state: r.state as "pending" | "posted" | "blocked", messageId: String(r.message_id), operationId: String(r.operation_id) })),
-    ensure: (projectId, attentionId, recipient) => ensureSessionAttentionDelivery(pool, projectId, attentionId, recipient),
-    posted: (projectId, attentionId, recipient, messageId) => markSessionAttentionPosted(pool, projectId, attentionId, recipient, messageId),
+    deliveries: async (projectId, attentionId) => (await pool.query(`SELECT recipient_session_id,recipient_actor_id,state,message_id,operation_id
+      FROM session_attention_delivery WHERE project_id=$1 AND attention_id=$2`, [projectId, attentionId])).rows
+      .map(r => ({ recipientSessionId: String(r.recipient_session_id), recipientActorId: r.recipient_actor_id ? String(r.recipient_actor_id) : null,
+        state: r.state as AttentionDelivery["state"], messageId: r.message_id ? String(r.message_id) : null,
+        operationId: r.operation_id ? String(r.operation_id) : null })),
+    ensure: (projectId, attentionId, recipient) => ensureSessionAttentionDelivery(pool, projectId, attentionId, recipient.sessionId, recipient.actorId),
+    claim: d => claimSessionAttentionPost(pool, d.projectId, d.attentionId, d.recipientSessionId, d.operationId),
+    receipt: d => readSessionAttentionPost(pool, d.projectId, d.recipientSessionId, d.messageId, d.operationId),
+    posted: d => markSessionAttentionPosted(pool, d.projectId, d.attentionId, d.recipientSessionId, d.messageId, d.operationId),
     skipped: (projectId, attentionId, reason) => recordSessionAttentionSkip(pool, projectId, attentionId, reason),
     clearSkip: (projectId, attentionId) => clearSessionAttentionSkip(pool, projectId, attentionId),
-    blocked: (projectId, attentionId, recipient, reason) => markSessionAttentionBlocked(pool, projectId, attentionId, recipient, reason),
+    blocked: (d, reason, definitelyRejected = false) =>
+      markSessionAttentionBlocked(pool, d.projectId, d.attentionId, d.recipientSessionId, d.operationId, reason, definitelyRejected),
   };
 }
 
-/** What the Leader or a person reads to see where each item went: delivered, blocked with its reason, or skipped because there was nobody to tell. */
-export async function listSessionAttention(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> }, projectId: string) {
-  const items = (await pool.query(`SELECT a.*,i.started_at,i.cause_message_id,i.resolved_at FROM session_attention a LEFT JOIN session_stall_incident i USING(project_id,attention_id) WHERE a.project_id=$1 ORDER BY a.created_at DESC LIMIT 100`, [projectId])).rows;
-  const deliveries = (await pool.query(`SELECT attention_id,recipient_session_id,state,message_id,reason FROM session_attention_delivery WHERE project_id=$1`, [projectId])).rows;
-  const skips = (await pool.query(`SELECT attention_id,reason FROM session_attention_skip WHERE project_id=$1`, [projectId])).rows;
+export interface SessionStallVisibility { sessionIds?: readonly string[] | undefined }
+
+/** The owner can read new stall details within their Session scope. Existing task attention remains readable. */
+export async function listSessionAttention(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
+  projectId: string, visibility?: SessionStallVisibility) {
+  const sessionIds = visibility?.sessionIds?.length ? visibility.sessionIds : null;
+  const items = (await pool.query(`SELECT a.*,i.started_at,i.cause_message_id,i.resolved_at FROM session_attention a
+    LEFT JOIN session_stall_incident i USING(project_id,attention_id)
+    WHERE a.project_id=$1 AND (a.task_id IS NOT NULL OR ($2 AND ($3::uuid[] IS NULL OR a.session_id=ANY($3))))
+    ORDER BY a.created_at DESC LIMIT 100`, [projectId, !!visibility, sessionIds])).rows;
+  const attentionIds = items.map(item => String(item.attention_id));
+  const deliveries = (await pool.query(`SELECT d.attention_id,d.recipient_session_id,d.state,d.message_id,d.reason
+    FROM session_attention_delivery d JOIN session_attention a USING(project_id,attention_id)
+    WHERE d.project_id=$1 AND d.attention_id=ANY($2::uuid[])
+      AND (a.task_id IS NOT NULL OR $3::uuid[] IS NULL OR d.recipient_session_id=ANY($3))`, [projectId, attentionIds, sessionIds])).rows;
+  const skips = (await pool.query(`SELECT attention_id,reason FROM session_attention_skip
+    WHERE project_id=$1 AND attention_id=ANY($2::uuid[])`, [projectId, attentionIds])).rows;
   return { items: items.map(r => ({ attentionId: String(r.attention_id), sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null, createdAt: isoTime(r.created_at),
     ...(r.started_at ? { startedAt: r.started_at, causeMessageId: r.cause_message_id, resolvedAt: r.resolved_at } : {}),
     deliveries: deliveries.filter(d => d.attention_id === r.attention_id).map(d => ({ recipientSessionId: String(d.recipient_session_id), state: String(d.state), messageId: d.state === "posted" && d.message_id ? String(d.message_id) : null, reason: d.reason ? String(d.reason) : null })),
@@ -124,9 +180,11 @@ export async function openOwnerSessionAttention(pool: { query(sql: string, param
 }
 
 /** The post to a requirements Session as the Leader-notice sender, through the real `session.message.post` command (same ids every time). */
-export async function postAttentionMessage(workflow: { execute(principal: never, command: never): Promise<{ status: string; code?: string }> },
-  sender: unknown | null, projectId: string, recipientSessionId: string, content: string, messageId: string, operationId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+export async function postAttentionMessage(workflow: Pick<WorkflowService, "execute">, sender: Principal | null,
+  projectId: string, recipientSessionId: string, content: string, messageId: string, operationId: string,
+  guard?: Parameters<WorkflowService["execute"]>[4]): Promise<AttentionPostResult> {
   if (!sender) return { ok: false, reason: "NOTICE_SENDER_UNAVAILABLE" };
-  const posted = await workflow.execute(sender as never, { type: "session.message.post", projectId, operationId, messageId, target: { kind: "owned", sessionId: recipientSessionId }, content } as never);
-  return posted.status === "rejected" ? { ok: false, reason: `MESSAGE_POST_REJECTED:${posted.code ?? "unknown"}` } : { ok: true };
+  const posted = await workflow.execute(sender, { type: "session.message.post", projectId, operationId, messageId,
+    target: { kind: "owned", sessionId: recipientSessionId }, content }, [], undefined, guard);
+  return posted.status === "rejected" ? { ok: false, reason: `MESSAGE_POST_REJECTED:${posted.code}`, definitelyRejected: true } : { ok: true };
 }
