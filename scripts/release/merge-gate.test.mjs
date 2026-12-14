@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -261,6 +262,7 @@ case "$1" in list) echo '{"items":[{"id":"${T1}"},{"id":"${T2}"}]}';; task) cat 
   const runner = join(dir, "runner.mjs");
   writeFileSync(runner, `
     import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
     import { readFileSync } from "node:fs";
     import { main } from ${JSON.stringify(import.meta.resolve("./merge-gate.mjs"))};
     await main((path, encoding) => {
@@ -637,10 +639,16 @@ test("an earlier named review remains valid across nine individually verified ma
   assert.match((await check()).reasons.join("\n"), /缺架构审核通过/);
 });
 
+function noNoticeOperation() {
+  throw Object.assign(Error("no journal entry"), {status:1,
+    stderr:JSON.stringify({error:{status:404,code:"OPERATION_NOT_FOUND"}})});
+}
+
 test("review notices reuse the decision request for a blocked head", async () => {
   const {requestReview} = await import("./architecture-review.mjs");
   const commands = [];
   const cli = (_command,_run,file) => {
+    if (_command === "get") return noNoticeOperation();
     const command = JSON.parse(readFileSync(file,"utf8"));
     commands.push(command);
     return {status:"applied", operationId:command.operationId, entityId:command.requestId};
@@ -653,10 +661,50 @@ test("review notices reuse the decision request for a blocked head", async () =>
   assert.notEqual(commands[0].operationId,commands[2].operationId);
 });
 
+test("only matching qualification refusals advance a notice; an uncertain successor keeps its operation", async () => {
+  const {requestReview} = await import("./architecture-review.mjs");
+  const journal = new Map(), writes = [];
+  let mode = "reject";
+  function cli(action, target, file) {
+    if (action === "get") {
+      const row = journal.get(target.split("/").at(-1));
+      if (!row) return noNoticeOperation();
+      return mode === "mismatch" ? {...row, commandHash: "wrong"} : row;
+    }
+    if (action === "receipts") throw Error("read unavailable");
+    const command = JSON.parse(readFileSync(file, "utf8"));
+    writes.push(command);
+    if (mode === "unknown") throw Object.assign(Error("response unavailable"), {status:3});
+    const actorId = "requester", id = command.operationId;
+    const ordered = Object.fromEntries(Object.keys(command).sort().map(key => [key, command[key]]));
+    const commandHash = createHash("sha256").update(JSON.stringify({actorId,command:ordered})).digest("hex");
+    const result = mode === "apply" ? {status:"applied", operationId:id, entityId:command.requestId}
+      : {status:"rejected", operationId:id, code:"INVALID_DECIDER"};
+    journal.set(id, {id, actorId, projectId:T1, commandHash, commandType:command.type, result});
+    return result;
+  }
+  const notify = () => requestReview(cli,T1,"org/repo","leader",pr(),T2);
+  for (let i = 0; i < 5; i++) assert.throws(notify, /INVALID_DECIDER/);
+  assert.equal(new Set(writes.map(command => command.operationId)).size, 5);
+  mode = "mismatch";
+  assert.throws(notify, /与原命令不符/);
+  assert.equal(writes.length, 5);
+  mode = "unknown";
+  assert.throws(notify, /read unavailable/);
+  assert.throws(notify, /read unavailable/);
+  mode = "apply";
+  notify();
+  assert.deepEqual(writes.slice(5), Array(3).fill(writes[5]));
+  assert.equal(new Set(writes.map(command => command.requestId)).size, 1);
+  notify();
+  assert.equal(writes.length, 8, "the applied journal receipt settles the request without another write");
+});
+
 test("a lost review-notice receipt is reconciled against its original operation and named request", async () => {
   const {requestReview} = await import("./architecture-review.mjs");
   let command, sends = 0, reads = 0, wrongRequest = false;
   function cli(action, verb, value) {
+    if (action === "get") return noNoticeOperation();
     if (action === "command") {
       command = JSON.parse(readFileSync(value,"utf8"));
       sends++;
@@ -1037,6 +1085,10 @@ if (process.argv[2] !== "get") {
 `);
     stub("notice", `#!/usr/bin/env node
 const fs = require("node:fs");
+if (process.argv[2] === "get") {
+  console.error(JSON.stringify({error:{status:404,code:"OPERATION_NOT_FOUND"}}));
+  process.exit(1);
+}
 const cmd = JSON.parse(fs.readFileSync(process.argv[4]));
 fs.appendFileSync("notices", JSON.stringify(cmd)+"\\n");
 console.log(JSON.stringify({status:"applied", operationId:cmd.operationId, entityId:cmd.requestId}));
@@ -1190,7 +1242,8 @@ test("a nominated PR without a pass reaches the same named reviewer request from
   adapter.reviewFacts = () => ({...emptyFacts(), nominatedTasks:[T2]});
   const {requestReview} = await import("./architecture-review.mjs");
   const notices = [];
-  adapter.notifyReview = (pr, task, leader) => requestReview((_, __, file) => {
+  adapter.notifyReview = (pr, task, leader) => requestReview((action, __, file) => {
+    if (action === "get") return noNoticeOperation();
     const command = JSON.parse(readFileSync(file, "utf8"));
     notices.push(command);
     return {status:"applied", operationId:command.operationId, entityId:command.requestId};
