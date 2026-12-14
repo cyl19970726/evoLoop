@@ -11,7 +11,10 @@ import { WorkflowService } from '@evoloop/core';
 import { SessionMessageService,applySessionMessage } from '@evoloop/core/session-messages';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
 import { leaseFencedUnitOfWork } from '../../../apps/coordinator/src/lease.ts';
-import { turnFailure } from '@evoloop/adapter-codex-app-server';
+import { CodexAppServerAdapter,turnFailure } from '@evoloop/adapter-codex-app-server';
+import { NativeObservationService } from '@evoloop/core/native-observation';
+import { NativeObservationBridge } from '../../../apps/coordinator/src/runtime/native-observation.ts';
+import { bindingOf } from '../../../apps/coordinator/src/runtime/runner.ts';
 import { PgSessionMessages } from '../src/session-messages.ts';
 import { commandSchema } from '@evoloop/contracts';
 import type { SessionMessageManualStopEvidence,SessionMessageRecord } from '@evoloop/contracts/session-messages';
@@ -75,7 +78,9 @@ test('migrated message proof survives readback and grants one reviewed original 
   await seedFullSession(targetSessionId,threadId);
   const original={...item(),target:{kind:'owned' as const,sessionId:targetSessionId}};
   await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(original));
-  const local=new SessionMessageService({uow,clock:{now:()=>new Date().toISOString()},ids:{next:randomUUID},
+  const startedAt='2026-12-13T03:52:02.229Z';
+  let observedAt=startedAt;
+  const local=new SessionMessageService({uow,clock:{now:()=>observedAt},ids:{next:randomUUID},
     grantFor:async()=>({...grant,sessionId:targetSessionId})});
   const processingId=randomUUID(),operationId=randomUUID();
   await local.beginDispatch(projectId,original.id,processingId,operationId,qualified);
@@ -84,6 +89,16 @@ test('migrated message proof survives readback and grants one reviewed original 
   });
   const before=await local.detail(projectId,original.id);
   assert.equal(before.processing?.preTurnProof?.status,'observed');
+  observedAt='2026-12-13T04:03:02.229Z';
+  const staleProof={nativeTurnId:null,newestTurnId:'previous',newestCompletedAtUtc:'2026-12-13T03:51:59.000Z',processingStartedAt:startedAt};
+  const requireUnchangedAfterSettlement=async()=>{
+    const current=await local.detail(projectId,original.id);
+    const currentGate=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId));
+    await assert.rejects(local.failNeverStarted(projectId,original.id,staleProof),/does not match/);
+    assert.deepEqual(await local.detail(projectId,original.id),current);
+    assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),currentGate);
+  };
+  await requireUnchangedAfterSettlement();
   await assert.rejects(pool.query(`UPDATE session_message_processing SET
     pre_turn_proof=jsonb_set(pre_turn_proof,'{status}','"approved"'),version=version+1
     WHERE project_id=$1 AND message_id=$2`,[projectId,original.id]),/blocked gate|durable review/);
@@ -98,6 +113,7 @@ test('migrated message proof survives readback and grants one reviewed original 
   const approved=await local.detail(projectId,original.id);
   assert.equal(approved.processing?.id,processingId);
   assert.equal(approved.processing?.preTurnProof?.decisionReason,'Same native Thread released');
+  await requireUnchangedAfterSettlement();
   const reviewEvents=await pool.query(`SELECT actor_id FROM runtime_record_event WHERE project_id=$1
     AND session_id=$2 AND kind='message.preTurnReviewed'`,[projectId,targetSessionId]);
   assert.deepEqual(reviewEvents.rows.map(row=>row.actor_id),['reviewer']);
@@ -106,6 +122,7 @@ test('migrated message proof survives readback and grants one reviewed original 
     local.claimPreTurnContinuation(projectId,original.id),
   ]);
   assert.equal([a,b].filter(Boolean).length,1);
+  await requireUnchangedAfterSettlement();
   await local.markUnknown(projectId,original.id,'Same Thread still had an external writer',{
     threadId,operationId,requestId:18,code:-32600,inputHash:'a'.repeat(64),
   });
@@ -540,30 +557,371 @@ test('two message processors cannot occupy one Session and direct Task Run INSER
   assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(sessionId)))?.phase,'open');
 });
 
-test('unknown native start only reads original history marker and never resends',async()=>{
+test('a same-second Codex completion binds the original marker in long history and never resends',async t=>{
   const message=item();await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(message));
-  const roomy=new SessionMessageService({uow,clock:{now:()=>new Date().toISOString()},ids:{next:randomUUID},
+  const startedAt='2026-12-13T03:52:02.229Z',completedAtUtc='2026-12-13T03:52:02.000Z';
+  let observedAt=startedAt;
+  const roomy=new SessionMessageService({uow,clock:{now:()=>observedAt},ids:{next:randomUUID},
     grantFor:async()=>({...grant,maxTurns:10})});
   const operationId=randomUUID();await roomy.beginDispatch(projectId,message.id,randomUUID(),operationId,qualified);
   await roomy.markUnknown(projectId,message.id,'lost native acknowledgement');
+  observedAt='2026-12-13T04:03:02.229Z';
+  const sameSecondProof={nativeTurnId:null,newestTurnId:'recovered-turn',newestCompletedAtUtc:completedAtUtc,processingStartedAt:startedAt};
+  await assert.rejects(roomy.failNeverStarted(projectId,message.id,sameSecondProof),/does not match/);
+  const pending=roomy.pending.bind(roomy);
+  t.mock.method(roomy,'pending',async()=> (await pending(projectId)).filter(record=>record.id===message.id));
   let starts=0,qualifications=0,found=false;
   const runtime={isReady:()=>true,registerBinding:async()=>{},
     qualifyConversationThread:async()=>{qualifications++;return{available:true,reason:'',fingerprint:qualified};},
     startConversationTurn:async()=>{starts++;throw new Error('must not resend');},
-    listTurns:async()=>({data:found?[{id:'recovered-turn',status:'completed',completedAtUtc:now}]:[],nextCursor:null}),
-    listItems:async()=>({data:[{id:'input',type:'userMessage',text:`[evoloop-message-operation:${operationId}] original`},
-      {id:'answer',type:'agentMessage',phase:'final_answer',text:'A visible reply'}],nextCursor:null})};
+    listTurns:async()=>({data:found?[{id:'recovered-turn',status:'completed',completedAtUtc}]:[],nextCursor:null}),
+    listItems:async(_binding:unknown,_turnId:string,cursor?:string)=>{
+      const page=Number(cursor??0);
+      if(page===0)return {data:[{id:'input',type:'userMessage',text:`[evoloop-message-operation:${operationId}] original`}],nextCursor:'1'};
+      if(page<17)return {data:[{id:`tool-${page}`,type:'commandExecution'}],nextCursor:String(page+1)};
+      return {data:[{id:'answer',type:'agentMessage',phase:'final_answer',text:'A visible reply'}],nextCursor:null};
+    }};
   const errors:unknown[]=[];
   const pump=new SessionMessagePump({service:roomy,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
-    canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e)});
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>Date.parse(observedAt)});
   await pump.tick();assert.equal(starts,0);assert.equal((await service.get(projectId,message.id)).state,'unknown');
   found=true;await pump.tick();assert.equal(starts,0);assert.equal((await service.get(projectId,message.id)).state,'replied');
-  assert.equal((await service.processing(projectId,message.id))?.operationId,operationId);
-  assert.equal((await service.processing(projectId,message.id))?.response,'A visible reply');
+  const processing=await service.processing(projectId,message.id);
+  assert.equal(processing?.operationId,operationId);
+  assert.equal(processing?.nativeTurnId,'recovered-turn');
+  assert.equal(processing?.response,'A visible reply');
   assert.equal(qualifications,0,'reconciliation reads the original marker without a new admission or Turn start');
   assert.deepEqual(errors,[]);
   assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(sessionId)))?.phase,'blocked');
   await reviewBlockedMessage(message.id);
+});
+
+test('unbound message recovery waits for complete history and an idle thread before settling', async t=>{
+  for(const variant of ['candidate beyond the Item scan limit','candidate on the next Turn page','active Thread absent from history',
+    'active competing Turn absent','terminal competing Turn absent','unrelated Turn later visible']){
+    await t.test(variant,async t=>{
+      const targetSessionId=randomUUID(),threadId=randomUUID();
+      await seedFullSession(targetSessionId,threadId);
+      const message={...item(),target:{kind:'owned' as const,sessionId:targetSessionId}};
+      await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(message));
+      const startedAt='2026-12-13T03:52:02.229Z';
+      let observedAt=startedAt;
+      const local=new SessionMessageService({uow,clock:{now:()=>observedAt},ids:{next:randomUUID},
+        grantFor:async()=>({...grant,sessionId:targetSessionId})});
+      const operationId=randomUUID();
+      await local.beginDispatch(projectId,message.id,randomUUID(),operationId,qualified);
+      await local.markUnknown(projectId,message.id,'lost native acknowledgement');
+      observedAt='2026-12-13T04:03:02.229Z';
+      const pending=local.pending.bind(local);
+      t.mock.method(local,'pending',async()=> (await pending(projectId)).filter(record=>record.id===message.id));
+      const before=await local.detail(projectId,message.id);
+      const gateBefore=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId));
+      const previous={id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:51:59.000Z'};
+      const original={id:randomUUID(),status:'completed',completedAtUtc:'2026-12-13T03:52:02.000Z'};
+      const conflicting={...original,id:randomUUID()};
+      const filler=Array.from({length:19},(_,index)=>({...original,id:`candidate-${index}`}));
+      const nativeTurnStatus=variant==='active Thread absent from history';
+      const liveContender=variant.endsWith('competing Turn absent')||variant==='unrelated Turn later visible';
+      const terminalContender=variant!=='active competing Turn absent';
+      let stage:'ambiguous'|'terminal-not-listed'|'contender-active'|'both-visible'|'resolved'='ambiguous';
+      let starts=0;
+      const errors:unknown[]=[];
+      const cursors:(string|undefined)[]=[];
+      const runtime={isReady:()=>true,registerBinding:async()=>{},
+        inspect:async()=>({thread:{id:threadId,status:{type:nativeTurnStatus&&stage==='ambiguous'?'active':'idle'}}}),
+        startConversationTurn:async()=>{starts++;throw new Error('must not resend');},
+        listTurns:async(_binding:unknown,cursor?:string)=>{
+          cursors.push(cursor);
+          if(stage==='resolved'){
+            if(variant==='candidate on the next Turn page'&&!cursor)
+              return {data:[{...original,id:'unrelated'}],nextCursor:'older'};
+            return {data:[original,previous],nextCursor:null};
+          }
+          if(nativeTurnStatus)return {data:[previous],nextCursor:null};
+          if(stage==='contender-active')
+            return {data:[{...conflicting,status:'inProgress',completedAtUtc:null},original,previous],nextCursor:null};
+          if(liveContender)return {data:stage==='both-visible'?[conflicting,original,previous]:[original,previous],nextCursor:null};
+          if(variant==='candidate beyond the Item scan limit')
+            return {data:[original,...filler,conflicting,previous],nextCursor:null};
+          return cursor?{data:[conflicting],nextCursor:null}:{data:[original],nextCursor:'older'};
+        },
+        listItems:async(_binding:unknown,id:string)=>({data:id===original.id||
+          (id===conflicting.id&&variant!=='unrelated Turn later visible')?[
+          {type:'userMessage',text:`[evoloop-message-operation:${operationId}] original`},
+          {type:'agentMessage',phase:'final_answer',text:'Recovered original reply'},
+        ]:[],nextCursor:null})};
+      const pump=new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],
+        canStart:async()=>true,canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>Date.parse(observedAt),
+        nativeTurn:()=>{
+          if((!nativeTurnStatus&&!liveContender)||stage==='resolved')return null;
+          const active=stage==='contender-active'||(stage==='ambiguous'&&(nativeTurnStatus||!terminalContender));
+          return {freshness:'live',threadId,status:active?'active':'idle',
+            currentTurn:{id:liveContender?conflicting.id:original.id,status:active?'inProgress':'completed',
+              startedAt:Math.floor(Date.parse(startedAt)/1000),terminalObservedAt:active?null:observedAt,source:null}};
+        }});
+      await pump.tick();
+      assert.equal((await local.get(projectId,message.id)).state,'unknown');
+      assert.deepEqual(await local.detail(projectId,message.id),before);
+      assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),gateBefore);
+      if(variant==='candidate on the next Turn page')assert.deepEqual(cursors,[undefined,'older']);
+      if(nativeTurnStatus){
+        stage='terminal-not-listed';
+        await pump.tick();
+        assert.deepEqual(await local.detail(projectId,message.id),before);
+      }
+      if(variant==='unrelated Turn later visible'){
+        stage='contender-active';
+        await pump.tick();
+        assert.deepEqual(await local.detail(projectId,message.id),before,'an unsettled contender cannot be ruled out by its Item list');
+      }
+      if(liveContender){
+        observedAt=new Date(Date.parse(observedAt)+5000).toISOString();
+        stage='both-visible';
+      }else stage='resolved';
+      await pump.tick();
+      if(liveContender&&variant!=='unrelated Turn later visible'){
+        assert.deepEqual(await local.detail(projectId,message.id),before,'two visible candidates cannot establish reply ownership');
+        assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),gateBefore);
+        assert.equal(starts,0);
+        assert.deepEqual(errors,[]);
+        return;
+      }
+      const settled=await local.detail(projectId,message.id);
+      assert.equal(settled.message.state,'replied');
+      assert.equal(settled.processing?.operationId,operationId);
+      assert.equal(settled.processing?.nativeTurnId,original.id);
+      assert.equal(settled.processing?.response,'Recovered original reply');
+      assert.equal(starts,0);
+      assert.deepEqual(errors,[]);
+      assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)))?.phase,'blocked');
+    });
+  }
+});
+
+test('ordinary message recovery verifies which Turn owns live thread activity before binding',async t=>{
+  for(const scenario of ['duplicate','unique after activity','identified active','directory ended']){
+    await t.test(scenario,async t=>{
+      const targetSessionId=randomUUID(),threadId=randomUUID(),originalId=randomUUID(),nextId=randomUUID();
+      await seedFullSession(targetSessionId,threadId);
+      const message={...item(),target:{kind:'owned' as const,sessionId:targetSessionId}};
+      await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(message));
+      const startedAt=Date.parse('2026-12-13T03:52:02.229Z');
+      let nowMs=startedAt;
+      const clock={now:()=>new Date(nowMs).toISOString()};
+      const local=new SessionMessageService({uow,clock,ids:{next:randomUUID},
+        grantFor:async()=>({...grant,sessionId:targetSessionId})});
+      const operationId=randomUUID();
+      await local.beginDispatch(projectId,message.id,randomUUID(),operationId,qualified);
+      await local.markUnknown(projectId,message.id,'lost native acknowledgement');
+      const pending=local.pending.bind(local);
+      t.mock.method(local,'pending',async()=> (await pending(projectId)).filter(record=>record.id===message.id));
+      const binds=t.mock.method(local,'bindTurn');
+      const settlements=t.mock.method(local,'settle');
+
+      const session=await local.session(projectId,targetSessionId);
+      assert.ok(session);
+      const binding=bindingOf(session);
+      const fixture=fileURLToPath(new URL('./session-message-history-fixture.mjs',import.meta.url));
+      const runtime=new CodexAppServerAdapter({executable:process.execPath,
+        spawnArgs:[fixture,scenario,threadId,binding.nativeSessionId!,binding.cwd,operationId,originalId,nextId],requestTimeoutMs:3000,
+        verifyBinding:async candidate=>candidate.projectId===projectId&&candidate.sessionId===targetSessionId&&
+          candidate.nativeThreadId===threadId});
+      const bridge=new NativeObservationBridge({service:new NativeObservationService({uow,clock}),
+        canWrite:()=>true,projects:async()=>[projectId],session:(p,id)=>local.session(p,id),now:clock.now});
+      t.after(async()=>{bridge.detach();await runtime.close();await bridge.drain();});
+      await runtime.open();
+      bridge.attach(runtime);
+      await bridge.opened();
+      await runtime.registerBinding(binding);
+      await runtime.listTurns(binding);
+      assert.equal(bridge.current(projectId,targetSessionId)?.currentTurn?.id,originalId);
+
+      const errors:unknown[]=[];
+      const pump=new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],
+        canStart:async()=>true,canWrite:()=>true,pollIntervalMs:1000,onError:error=>errors.push(error),
+        now:()=>nowMs,nativeTurn:(p,id)=>bridge.current(p,id)});
+      const before=await local.detail(projectId,message.id);
+      const gateBefore=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId));
+      assert.equal(before.message.state,'unknown');
+      assert.equal(before.processing?.state,'unknown');
+      assert.equal(before.processing?.nativeTurnId,null);
+      assert.equal(before.processing?.response,null);
+
+      nowMs+=660_000;
+      await pump.tick();
+      const first=await local.detail(projectId,message.id);
+      const observation=bridge.current(projectId,targetSessionId);
+      assert.equal(observation?.status,'active');
+      assert.equal(observation?.currentTurn?.id,originalId);
+      assert.equal(observation?.currentTurn?.status,
+        scenario==='identified active'||scenario==='directory ended'?'inProgress':'completed');
+      if(scenario==='identified active'){
+        assert.equal(first.message.state,'processing');
+        assert.equal(first.processing?.state,'running');
+        assert.equal(first.processing?.nativeTurnId,originalId);
+        assert.equal(binds.mock.callCount(),1);
+      }else{
+        assert.deepEqual(first,before,'unexplained activity must leave both records unknown and unbound');
+        assert.equal(binds.mock.callCount(),0);
+      }
+      assert.equal(settlements.mock.callCount(),0);
+
+      nowMs+=5000;
+      await pump.tick();
+      const result=await local.detail(projectId,message.id);
+      if(scenario==='duplicate'){
+        assert.deepEqual(result,before);
+        assert.equal(binds.mock.callCount(),0);
+        assert.equal(settlements.mock.callCount(),0);
+        assert.equal((await local.pending(projectId)).length,1);
+      }else{
+        assert.equal(result.message.state,'replied');
+        assert.equal(result.processing?.state,'completed');
+        assert.equal(result.processing?.operationId,operationId);
+        assert.equal(result.processing?.nativeTurnId,originalId);
+        assert.equal(result.processing?.response,'Reply from '+originalId);
+        assert.equal(binds.mock.callCount(),1);
+        assert.equal(settlements.mock.callCount(),1);
+        assert.equal((await local.pending(projectId)).length,0);
+      }
+      await pump.tick();
+      assert.deepEqual(await local.detail(projectId,message.id),result);
+      assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),gateBefore);
+      assert.equal((await runtime.inspect(binding) as {turnStarts:number}).turnStarts,0);
+      assert.deepEqual(errors,[]);
+    });
+  }
+});
+
+test('a strictly earlier Codex completion lets an ordinary unknown start settle and release its processing',async t=>{
+  const targetSessionId=randomUUID();
+  await seedFullSession(targetSessionId);
+  const message={...item(),target:{kind:'owned' as const,sessionId:targetSessionId}};
+  await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(message));
+  let observedAt='2026-12-13T03:52:02.000Z';
+  const local=new SessionMessageService({uow,clock:{now:()=>observedAt},ids:{next:randomUUID},
+    grantFor:async()=>({...grant,sessionId:targetSessionId})});
+  const operationId=randomUUID();
+  await local.beginDispatch(projectId,message.id,randomUUID(),operationId,qualified);
+  await local.markUnknown(projectId,message.id,'lost native acknowledgement');
+  observedAt='2026-12-13T04:03:02.000Z';
+  const pending=local.pending.bind(local);
+  t.mock.method(local,'pending',async()=> (await pending(projectId)).filter(record=>record.id===message.id));
+  const previous={id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:52:01.000Z'};
+  let threadStatus='notLoaded',newest=previous;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},
+    inspect:async()=>({thread:{id:`thread-${targetSessionId}`,status:{type:threadStatus}}}),
+    listTurns:async()=>({data:[newest],nextCursor:null}),
+    listItems:async()=>{throw new Error('the completion interval already proves the history is older');},
+    startConversationTurn:async()=>{throw new Error('must not resend');}};
+  const pump=new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;},now:()=>Date.parse(observedAt)});
+  const before=await local.detail(projectId,message.id);
+  await pump.tick();
+  assert.deepEqual(await local.detail(projectId,message.id),before,'an unreadable thread is not proof');
+  threadStatus='idle';
+  const freshInspection=runtime.inspect;
+  const inspection=t.mock.method(runtime,'inspect',async()=>{
+    newest={id:'newly visible',status:'completed',completedAtUtc:'2026-12-13T03:52:03.000Z'};
+    return freshInspection();
+  });
+  await pump.tick();
+  assert.deepEqual(await local.detail(projectId,message.id),before,'a Turn that materialized during inspection is not lost');
+  inspection.mock.restore();
+  newest=previous;
+  await pump.tick();
+  const settled=await local.detail(projectId,message.id);
+  assert.equal(settled.message.state,'failed');
+  assert.equal(settled.processing?.state,'failed');
+  assert.equal(settled.processing?.operationId,operationId);
+  assert.equal(settled.processing?.nativeTurnId,null);
+  assert.ok(!(await pending(projectId)).some(record=>record.id===message.id));
+  assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)))?.phase,'blocked');
+});
+
+test('a fresh unavailable observation or a replaced connection cancels idle evidence during the second history read',async t=>{
+  for(const status of ['notLoaded','systemError','idle','replaced connection','unavailable then idle'] as const){
+    await t.test(status,async t=>{
+      const targetSessionId=randomUUID(),threadId=randomUUID();
+      await seedFullSession(targetSessionId,threadId);
+      const message={...item(),target:{kind:'owned' as const,sessionId:targetSessionId}};
+      await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(message));
+      let nowMs=Date.parse('2026-12-13T03:52:02.229Z');
+      const now=()=>new Date(nowMs).toISOString();
+      const local=new SessionMessageService({uow,clock:{now},ids:{next:randomUUID},
+        grantFor:async()=>({...grant,sessionId:targetSessionId})});
+      const operationId=randomUUID();
+      await local.beginDispatch(projectId,message.id,randomUUID(),operationId,qualified);
+      await local.markUnknown(projectId,message.id,'lost native acknowledgement');
+      nowMs+=11*60_000;
+      const pending=local.pending.bind(local);
+      t.mock.method(local,'pending',async()=> (await pending(projectId)).filter(record=>record.id===message.id));
+      const before=await local.detail(projectId,message.id);
+      const gateBefore=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId));
+      const previous={id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:51:59.000Z'};
+      const original={id:randomUUID(),status:'completed',completedAtUtc:'2026-12-13T03:52:04.000Z'};
+      let nativeStatus:'idle'|'notLoaded'|'systemError'='idle';
+      let lastEventAt=now(),connectionId='original connection';
+      let lastNonIdleStatusAt:string|null=null;
+      let reads=0,inspections=0,starts=0;
+      let originalVisible=false;
+      const errors:unknown[]=[];
+      const runtime={isReady:()=>true,nativeInputConnectionId:()=>connectionId,registerBinding:async()=>{},
+        inspect:async()=>{
+          inspections++;
+          return {thread:{id:threadId,status:{type:'idle'}}};
+        },
+        startConversationTurn:async()=>{starts++;throw new Error('must not resend');},
+        listTurns:async()=>{
+          reads++;
+          if(reads===2){
+            assert.equal(inspections,1,'status notification occurs during the history read after the idle check');
+            nowMs++;
+            if(status==='replaced connection')connectionId='new connection';
+            else if(status==='unavailable then idle'){
+              lastNonIdleStatusAt=now();
+              nowMs++;
+            }else nativeStatus=status;
+            lastEventAt=now();
+          }
+          return {data:originalVisible?[original,previous]:[previous],nextCursor:null};
+        },
+        listItems:async(_binding:unknown,turnId:string)=>{
+          assert.equal(turnId,original.id);
+          return {data:[
+            {type:'userMessage',text:`[evoloop-message-operation:${operationId}] original`},
+            {type:'agentMessage',phase:'final_answer',text:'Recovered after the native status changed'},
+          ],nextCursor:null};
+        }};
+      const pump=new SessionMessagePump({service:local,runtime:()=>runtime,projects:async()=>[projectId],
+        canStart:async()=>true,canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>nowMs,
+        nativeTurn:()=>({freshness:'live',threadId,status:nativeStatus,currentTurn:null,lastEventAt,lastNonIdleStatusAt})});
+      await pump.tick();
+      assert.equal(reads,2);
+      if(status!=='idle'){
+        assert.equal((await local.get(projectId,message.id)).state,'unknown');
+        assert.deepEqual(await local.detail(projectId,message.id),before);
+        assert.deepEqual(await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)),gateBefore);
+        nowMs+=5000;
+        if(status==='systemError'){
+          originalVisible=true;
+          nativeStatus='idle';
+          lastEventAt=now();
+        }
+        await pump.tick();
+      }
+      const result=await local.detail(projectId,message.id);
+      assert.equal(result.message.state,originalVisible?'replied':'failed');
+      assert.equal(result.processing?.state,originalVisible?'completed':'failed');
+      assert.equal(result.processing?.operationId,operationId);
+      assert.equal(result.processing?.nativeTurnId,originalVisible?original.id:null);
+      assert.equal(inspections,status==='systemError'||status==='idle'?1:2);
+      assert.equal(starts,0);
+      assert.ok(!(await pending(projectId)).some(record=>record.id===message.id));
+      assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(targetSessionId)))?.phase,'blocked');
+      assert.deepEqual(errors,[]);
+    });
+  }
 });
 
 test('direct ordinary processing INSERT cannot cross an active Task Run',async()=>{

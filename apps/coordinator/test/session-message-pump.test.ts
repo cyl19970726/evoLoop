@@ -560,6 +560,142 @@ test('a bound Turn absent from history stays unknown while any never-started pro
   }
 });
 
+// ---- 12-13: a lost start acknowledgement with no bound Turn held the Leader's recovery gate shut ----
+test('an unknown start with no bound Turn and no native Turn begun since the dispatch fails as never started without reading Items',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'unknown');
+  const startedAt='2026-12-13T03:52:02.229Z',now=Date.parse(startedAt)+11*60_000;
+  const proofs:unknown[]=[];let unknown=0,itemReads=0;
+  const service={pending:async()=>[m],session:async()=>session(target),
+    processing:async()=>({operationId:randomUUID(),nativeTurnId:null,state:'unknown',startedAt}),
+    markUnknown:async()=>{unknown++;},bindTurn:async()=>{throw new Error('must not bind');},
+    failNeverStarted:async(_p:string,id:string,proof:unknown)=>{assert.equal(id,m.id);proofs.push(proof);}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},
+    inspect:async()=>({thread:{id:`thread-${target}`,status:{type:'idle'}}}),
+    listTurns:async()=>({data:[{id:'turn-newest',status:'completed',completedAtUtc:'2026-12-13T03:51:59.300Z'},
+      {id:'turn-older',status:'completed',completedAtUtc:'2026-12-13T03:50:16.199Z'}],nextCursor:'older'}),
+    // A Leader Turn can hold more Items than the bounded marker scan reads; the proof must not depend on reading them.
+    listItems:async()=>{itemReads++;throw new Error('native history exceeds bounded recovery window');}};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;},nativeTurn:()=>null,now:()=>now});
+  await pump.tick();
+  assert.equal(unknown,0);assert.equal(itemReads,0);
+  assert.deepEqual(proofs,[{nativeTurnId:null,newestTurnId:'turn-newest',newestCompletedAtUtc:'2026-12-13T03:51:59.300Z',processingStartedAt:startedAt}]);
+});
+
+test('an unbound start finds the original marker in a long Turn and settles it once',async t=>{
+  const cases=[
+    {name:'marker read before a truncated reply',markerPage:0,pageCount:80,replyKind:'bounded_unread',completedAtUtc:'2026-12-13T03:54:00.000Z'},
+    {name:'marker beyond the old ten-page window',markerPage:11,pageCount:18,replyKind:'native',completedAtUtc:'2026-12-13T03:54:00.000Z'},
+    {name:'Codex reports completion in the same second as dispatch',markerPage:0,pageCount:2,replyKind:'native',completedAtUtc:'2026-12-13T03:52:02.000Z'},
+  ];
+  for(const example of cases) await t.test(example.name,async()=>{
+    const target=randomUUID(),m=message(randomUUID(),target,'unknown');
+    const operationId=randomUUID(),startedAt='2026-12-13T03:52:02.229Z';
+    const original={id:'original',status:'completed',completedAtUtc:example.completedAtUtc};
+    const previous={id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:51:59.300Z'};
+    let pending=true, bound=0, settled=0, starts=0, previousReads=0;
+    const errors:unknown[]=[];
+    const service={pending:async()=>pending?[m]:[],session:async()=>session(target),
+      processing:async()=>({operationId,nativeTurnId:null,state:'unknown',startedAt}),
+      bindTurn:async(_project:string,id:string,turn:typeof original)=>{
+        assert.equal(id,m.id);assert.equal(turn.id,original.id);bound++;
+      },
+      settle:async(_project:string,id:string,turn:typeof original,response:string,kind:string)=>{
+        assert.equal(id,m.id);assert.equal(turn.id,original.id);assert.equal(kind,example.replyKind);
+        assert.equal(response.includes('original final response'),kind==='native');
+        pending=false;settled++;
+      }} as unknown as SessionMessageService;
+    const runtime={isReady:()=>true,registerBinding:async()=>{},
+      startConversationTurn:async()=>{starts++;return original;},
+      listTurns:async()=>({data:[original,previous],nextCursor:null}),
+      listItems:async(_binding:unknown,turnId:string,cursor?:string)=>{
+        if(turnId===previous.id){previousReads++;return {data:[],nextCursor:null};}
+        const index=Number(cursor??0);
+        const data=index===example.markerPage?[{type:'userMessage',text:`[evoloop-message-operation:${operationId}]\nHello`}]:
+          index===example.pageCount-1?[{type:'agentMessage',phase:'final_answer',text:'original final response'}]:
+          [{type:'commandExecution'}];
+        return {data,nextCursor:index===example.pageCount-1?null:String(index+1)};
+      }};
+    const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+      canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>Date.parse(startedAt)+11*60_000});
+    await pump.tick();await pump.tick();
+    assert.deepEqual(errors,[]);
+    assert.deepEqual([bound,settled,starts,previousReads],[1,1,0,0]);
+  });
+});
+
+test('an unread or conflicting candidate keeps an unbound start unknown',async t=>{
+  for(const outcome of ['bounded','repeated cursor','second match','same-second unread'] as const) await t.test(outcome,async()=>{
+    const target=randomUUID(),m=message(randomUUID(),target,'unknown'),operationId=randomUUID();
+    const startedAt='2026-12-13T03:52:02.229Z';
+    const original={id:'seen',status:'completed',completedAtUtc:outcome==='same-second unread'
+      ? '2026-12-13T03:52:02.000Z' : '2026-12-13T03:54:00.000Z'};
+    const other={...original,id:'other'};
+    let mutations=0, starts=0;
+    const errors:unknown[]=[];
+    const service={pending:async()=>[m],session:async()=>session(target),
+      processing:async()=>({operationId,nativeTurnId:null,state:'unknown',startedAt}),
+      bindTurn:async()=>{mutations++;},settle:async()=>{mutations++;},
+      failNeverStarted:async()=>{mutations++;},markUnknown:async()=>{mutations++;}} as unknown as SessionMessageService;
+    const runtime={isReady:()=>true,registerBinding:async()=>{},
+      startConversationTurn:async()=>{starts++;return original;},
+      listTurns:async()=>({data:[original,other],nextCursor:null}),
+      listItems:async(_binding:unknown,turnId:string,cursor?:string)=>{
+        if(turnId===original.id||outcome==='second match')
+          return {data:[{type:'userMessage',text:`[evoloop-message-operation:${operationId}]`}],nextCursor:null};
+        return {data:[{type:'commandExecution'}],
+          nextCursor:outcome==='repeated cursor'?'same':String(Number(cursor??0)+1)};
+      }};
+    await new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+      canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e),now:()=>Date.parse(startedAt)+11*60_000}).tick();
+    assert.deepEqual(errors,[]);
+    assert.deepEqual([mutations,starts],[0,0]);
+  });
+});
+
+test('a writer refusal awaiting review survives a poll with strictly older native history',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'unknown');
+  const startedAt='2026-12-13T03:52:02.229Z';
+  const mutations:string[]=[];
+  const service={pending:async()=>[m],session:async()=>session(target),
+    processing:async()=>({operationId:randomUUID(),nativeTurnId:null,state:'unknown',startedAt,preTurnProof:{status:'observed'}}),
+    failNeverStarted:async()=>{mutations.push('fail');},bindTurn:async()=>{mutations.push('bind');},
+    markUnknown:async()=>{mutations.push('change failure');}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},
+    listTurns:async()=>({data:[{id:'previous',status:'completed',completedAtUtc:'2026-12-13T03:51:59.000Z'}],nextCursor:null}),
+    listItems:async()=>({data:[],nextCursor:null}),
+    startConversationTurn:async()=>{throw new Error('must not restart');}};
+  await new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;},now:()=>Date.parse(startedAt)+11*60_000}).tick();
+  assert.deepEqual(mutations,[]);
+});
+
+test('an unbound start is not judged never started while dispatching, inside the grace, or after a Turn that ended later',async()=>{
+  const startedAt='2026-12-13T03:52:02.229Z',after=Date.parse(startedAt)+11*60_000;
+  const before={id:'turn-newest',status:'completed',completedAtUtc:'2026-12-13T03:51:59.300Z'};
+  const cases:[string,'unknown'|'dispatching',number,{id:string;status:string;completedAtUtc:string|null}[]][]=[
+    ['still dispatching','dispatching',after,[before]],
+    ['inside the grace','unknown',Date.parse(startedAt)+60_000,[before]],
+    ['newest Turn ended after the dispatch began','unknown',after,[{id:'turn-after',status:'completed',completedAtUtc:'2026-12-13T03:53:00.000Z'},before]],
+    ['newest Turn running','unknown',after,[{id:'turn-live',status:'inProgress',completedAtUtc:null},before]],
+    ['empty history','unknown',after,[]],
+  ];
+  for(const [name,state,now,turns] of cases){
+    const target=randomUUID(),m=message(randomUUID(),target,state==='dispatching'?'processing':'unknown');
+    let failed=0,unknown=0;
+    const service={pending:async()=>[m],session:async()=>session(target),
+      processing:async()=>({operationId:randomUUID(),nativeTurnId:null,state,startedAt}),
+      markUnknown:async()=>{unknown++;},failNeverStarted:async()=>{failed++;}} as unknown as SessionMessageService;
+    const runtime={isReady:()=>true,registerBinding:async()=>{},
+      listTurns:async()=>({data:turns,nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+    const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+      canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;},nativeTurn:()=>null,now:()=>now});
+    await pump.tick();
+    assert.equal(failed,0,name);
+    assert.equal(unknown,state==='dispatching'?1:0,name);
+  }
+});
+
 test('undated native failure on a notLoaded Thread starts a new grace period after unreadable inspection or pump restart',async()=>{
   const target=randomUUID(),m=message(randomUUID(),target,'processing');
   const nativeThreadId=`thread-${target}`;
