@@ -70,12 +70,15 @@ test("team apply, named dispatch, reply and inbox use the existing actor-bound r
     ["team", "apply", example("team"), "--hash", preview.data.hash],
     ["work", "assign", taskId, "--to", "dev", "--team-version", "1", "--task-version", "2", "--reason", "one case"],
     ["work", "handoff", "return", taskId, "--version", "1", "--reason", "missing approval"],
+    ["work", "handoff", "approve", taskId, "--version", "3", "--reason", "checked result"],
+    ["work", "handoff", "send-back", taskId, "--version", "3", "--reason", "missing detail", "--condition", "2"],
     ["team", "show"], ["work", "inbox"], ["work", "handoffs", taskId],
   ]) {
     const r = await run(args, env);
     assert.equal(r.code, 0, r.err);
   }
-  assert.deepEqual(sent.map(c => c.type), ["team.configure", "team.dispatch", "task.handoff.respond"]);
+  assert.deepEqual(sent.map(c => c.type), ["team.configure", "team.dispatch", "task.handoff.respond", "task.handoff.approve", "task.handoff.sendBack"]);
+  assert.equal(sent[4].conditionNumber, 2);
   assert.equal(sent[1].expectedTaskVersion, 2);
   assert.equal(sent[1].to, "dev");
   assert.equal(sent[2].action, "return");

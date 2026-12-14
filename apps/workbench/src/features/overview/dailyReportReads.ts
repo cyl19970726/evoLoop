@@ -1,31 +1,10 @@
-import { taskOpinionPrompt, type Goal, type TaskTimingView } from "@evoloop/contracts";
+import { taskOpinionPrompt, type TaskTimingView } from "@evoloop/contracts";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
 import type { TaskAttentionFollowUp } from "@evoloop/contracts";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { api } from "../../shared/api";
 import { appendLeaderWorkPage, leaderProjectionMatchesTask } from "../../shared/leaderWorkLoad";
 import { currentWait, isOpenWork } from "./dailyReport";
-
-export async function readDailyGoals(projectId: string) {
-  const goals: Goal[] = [], seen = new Set<string>();
-  let cursor: string | undefined;
-  for (let i = 0; i < 10; i += 1) {
-    try {
-      const page = await api().goals(projectId, cursor);
-      if (page.items.some(item => item.projectId !== projectId || goals.some(goal => goal.id === item.id)))
-        throw new Error("目标响应与当前项目不符");
-      goals.push(...page.items);
-      cursor = page.nextCursor ?? undefined;
-      if (!cursor) return { goals, complete: true };
-      if (seen.has(cursor)) break;
-      seen.add(cursor);
-    } catch (error) {
-      if (i === 0) throw error;
-      break;
-    }
-  }
-  return { goals, complete: false };
-}
 
 export async function readDailyWork(projectId: string, signal: AbortSignal) {
   const client = api();

@@ -21,7 +21,7 @@ import { GoalCard, OtherGoals } from "./JourneyGoal";
 import { DraftsContext, type Drafts } from "./JourneyForms";
 import { MilestonesSection, type ChosenMilestone } from "./JourneyMilestones";
 import { link, muted, readState } from "./journeyParts";
-import { defaultSelection, goalTree, groupByStage } from "./journeyPresentation";
+import { defaultJourneyGoal, defaultSelection, goalTree, groupByStage } from "./journeyPresentation";
 import { journeyKey, useGoals, useStageWork, useStages } from "./journeyRead";
 
 type Selection = { stageId: string } | { goalId: string };
@@ -75,15 +75,19 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   // With no stage in the address the milestone opened is the current one the service names, else the first in the table's order (in work first),
   // within the chosen goal when one is chosen; before the projection is read, the first accepted stage. Nothing is chosen before the stages are read.
   const goalOnly = !missingChoice ? selectedGoal : undefined;
-  const inGoal = (row: JourneyMilestone) => !goalOnly || row.stage.goalId === goalOnly.id;
+  const automaticGoal = !goalOnly && (!selectedStageId || missingChoice) && goalsKnown && (stagesKnown || projection)
+    ? defaultJourneyGoal(goals, projection, stages) : undefined;
+  const scope = goalOnly ?? automaticGoal;
+  const inGoal = (row: JourneyMilestone) => !scope || row.stage.goalId === scope.id;
   const firstRow = milestones?.find(row => row.current && inGoal(row)) ?? milestones?.find(inGoal);
-  const fallback = firstRow ? { stageId: firstRow.stage.id } : defaultSelection(goalOnly ? [goalOnly] : goals, goalOnly ? stages.filter(item => item.goalId === goalOnly.id) : stages);
+  const fallback = firstRow ? { stageId: firstRow.stage.id } : defaultSelection(scope ? [scope] : goals, scope ? stages.filter(item => item.goalId === scope.id) : stages);
   const chosenId = selectedStageId && !missingChoice ? selectedStageId : stagesKnown && fallback && "stageId" in fallback ? fallback.stageId : null;
   const stage = chosenId ? stages.find(item => item.id === chosenId) : undefined;
   const chosenRow = chosenId ? milestones?.find(row => row.stage.id === chosenId) : undefined;
   const chosenGoalId = stage?.goalId ?? chosenRow?.stage.goalId;
-  const goal = goalOnly ?? (chosenGoalId ? goals.find(item => item.id === chosenGoalId) : undefined);
+  const goal = scope ?? (chosenGoalId ? goals.find(item => item.id === chosenGoalId) : undefined);
   const summaryGoal = goal ?? (goalsRead.data?.complete && goals.length === 1 ? goals[0] : undefined);
+  const visibleMilestones = summaryGoal && milestones ? milestones.filter(row => row.stage.goalId === summaryGoal.id) : milestones;
   const groups = work && stagesKnown ? groupByStage(work.items, stages) : null;
   const reread = () => void client.invalidateQueries({ queryKey: queryKeys.project(projectId, journeyKey) });
   const fetching = goalsRead.isFetching || stagesRead.isFetching || workRead.isFetching;
@@ -153,15 +157,16 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
       {header}
       {readNotices}
       {summaryGoal && <GoalCard key={summaryGoal.id} context={context} active={active} goal={summaryGoal} paused={paused} today={projection?.today}
-        milestones={milestones?.filter(row => row.stage.goalId === summaryGoal.id) ?? null} projectionError={projectionRead.isError} />}
+        milestones={visibleMilestones} projectionError={projectionRead.isError} />}
       {projectionRead.isError && !projection && <Notice tone="error">里程碑表没有读到：{errorText(projectionRead.error)}。读不到不代表没有里程碑。</Notice>}
       {states.goals === "loading" && <LoadingState lines={5} label="正在读取目标与里程碑" />}
       {goalsKnown && !stagesKnown && (states.stages === "failed" ? <p className="m-0 text-small text-text-secondary">里程碑没有读回，可以在左栏选一个目标阅读；里程碑读回前不判断目标下有哪些里程碑。</p>
         : <LoadingState lines={4} label="正在读取里程碑" />)}
-      {(milestones || chosenMilestone) && <MilestonesSection context={context} projection={projection} rows={milestones} chosen={chosenMilestone} work={work}
+      {(visibleMilestones || chosenMilestone) && <MilestonesSection context={context} projection={projection} rows={visibleMilestones}
+        projectRows={milestones} scopedToGoal={!!summaryGoal} chosen={chosenMilestone} work={work}
         paused={paused} recordsFresh={recordsFresh} proposeHref={proposeHref} onReread={reread} onApplied={reread} />}
       {projectionRead.isPending && <p role="status" className={cn(muted, "m-0")}>正在读取里程碑表…</p>}
-      {recordsShown && <OtherGoals context={context} goals={goals} shown={summaryGoal} paused={paused} complete={!!goalsRead.data?.complete} />}
+      {recordsShown && <OtherGoals context={context} goals={goals} shown={summaryGoal} milestones={milestones} paused={paused} complete={!!goalsRead.data?.complete} />}
     </>;
   return <DraftsContext.Provider value={drafts}>
     {rail}

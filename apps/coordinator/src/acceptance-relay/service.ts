@@ -1,3 +1,5 @@
+import { hasCurrentAcceptanceScope } from "@evoloop/adapter-postgres/acceptance-queue";
+import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { acceptorMethodGuidance, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -58,9 +60,9 @@ export class AcceptanceRelayService {
     pool: Pool; workflow: WorkflowService; messages: SessionMessageService;
     principals(): Promise<Principal[]>; canWrite(): boolean;
     leaderSession(projectId: string): Promise<string | null>;
-    qualify(input: { projectId: string; session: RuntimeSessionRecord; senderActorId: string; receiverActorId: string }): Promise<string | null>;
+    qualify(input: { taskId: string; taskRevisionId: string; projectId: string; session: RuntimeSessionRecord; senderActorId: string; receiverActorId: string }): Promise<string | null>;
     /** Capability gaps for one exact Session and sender. Read-only; no grant is created here. */
-    capabilities(input: { projectId: string; session: RuntimeSessionRecord; senderActorId: string; receiverActorId: string }): Promise<string[]>;
+    capabilities(input: Partial<MessageTaskContext> & { projectId: string; session: RuntimeSessionRecord; senderActorId: string; receiverActorId: string }): Promise<string[]>;
     /** The business CLI identity this Session signs as: who an arrangement would name as recipient. Null when none is bound. */
     boundRecipient?(projectId: string, session: RuntimeSessionRecord): Promise<string | null>;
     /** The Task revision's method as a handoff states it; absent: acceptance handoffs say nothing about methods. */
@@ -117,10 +119,7 @@ export class AcceptanceRelayService {
         [input.projectId, input.taskId])).rows[0] ?? null, "current Delivery");
       if (latest.delivery_id !== input.deliveryId || latest.task_revision_id !== task.current_revision_id)
         throw new DomainError("DELIVERY_CHANGED", "Only the current Task Delivery may be arranged");
-      if (!input.supersedesRelayId && (await client.query(`SELECT 1 FROM task_acceptance_relay
-        WHERE project_id=$1 AND delivery_id=$2 AND stage=$3 AND scope_key=$4
-          AND state NOT IN ('superseded','released') LIMIT 1`,
-        [input.projectId,input.deliveryId,input.stage,input.scopeKey])).rows[0])
+      if (!input.supersedesRelayId && await hasCurrentAcceptanceScope(client,input))
         throw new DomainError("ACCEPTANCE_ALREADY_ASSIGNED", "This Delivery and acceptance scope already have a current arrangement");
       if (!proposal?.consumer || proposal.consumer !== input.recipientActorId ||
         proposal.acceptance_mode !== (input.mode === "human" ? "human_required" : "independent_agent"))
@@ -149,7 +148,7 @@ export class AcceptanceRelayService {
         thread = session.native_thread_id;
         roleId = session.role_id;
         const bound = await this.deps.workflow.getRuntimeSession(principal,input.projectId,input.sessionId!);
-        const problem = await this.deps.qualify({projectId:input.projectId,session:bound,
+        const problem = await this.deps.qualify({projectId:input.projectId,session:bound,taskId:input.taskId,taskRevisionId:task.current_revision_id,
           senderActorId:input.senderActorId!,receiverActorId:input.recipientActorId});
         if(problem)throw new DomainError(problem,"Recipient lacks the current native, CLI or message authorization");
       }
@@ -297,7 +296,7 @@ export class AcceptanceRelayService {
   }
 
   /** Capacity is a snapshot of persisted obligations. It does not claim native writer ownership. */
-  async capacity(principal: Principal, projectId: string): Promise<unknown[]> {
+  async capacity(principal: Principal, projectId: string, context?: MessageTaskContext): Promise<unknown[]> {
     if (!isProjectMember(principal, projectId))
       throw new DomainError("FORBIDDEN", "Project read authority required");
     const leaderSession = await this.deps.leaderSession(projectId);
@@ -341,7 +340,7 @@ export class AcceptanceRelayService {
           // An arrangement names the Session's CLI-bound identity, not the Session creator (runtime_session.actor_id);
           // with no binding the creator is kept, so RECIPIENT_BINDING_MISSING is still reported for real.
           const receiverActorId = await this.deps.boundRecipient?.(projectId, session) ?? r.actor_id;
-          missingCapabilities = await this.deps.capabilities({ projectId, session,
+          missingCapabilities = await this.deps.capabilities({ projectId, session, ...context,
             senderActorId: principal.actorId, receiverActorId });
         } catch {
           missingCapabilities = ["SESSION_READBACK_FAILED"];
@@ -633,7 +632,7 @@ export class AcceptanceRelayService {
       mayAccessSession(p,item.projectId,item.sessionId!));
     if (!sender) { await hold("SENDER_UNAVAILABLE"); return; }
     const session = await this.deps.workflow.getRuntimeSession(sender,item.projectId,item.sessionId);
-    const problem = await this.deps.qualify({projectId:item.projectId,session,senderActorId:item.senderActorId,receiverActorId:item.recipientActorId});
+    const problem = await this.deps.qualify({projectId:item.projectId,session,taskId:item.taskId,taskRevisionId:item.taskRevisionId,senderActorId:item.senderActorId,receiverActorId:item.recipientActorId});
     if (problem) { await hold(problem); return; }
     const command = {type:"session.message.post" as const,projectId:item.projectId,operationId:item.messageOperationId,
       messageId:item.messageId,target:{kind:"owned" as const,sessionId:item.sessionId},

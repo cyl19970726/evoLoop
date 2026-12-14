@@ -2,7 +2,7 @@
 // message is posted, so a sender without one is told at once what is missing instead of leaving a message queued
 // that can never be delivered. (Connector-receiver Sessions use route grants and are not checked here.)
 export interface OrdinaryMessageGrant {
-  enabled: boolean; projectId: string; sessionId: string; senderActorId: string; receiverActorId: string; receiverRoleId: string; cwd: string;
+  senderKind?: string | undefined; enabled: boolean; projectId: string; sessionId: string; senderActorId: string; receiverActorId: string; receiverRoleId: string; cwd: string;
 }
 export interface SendGrantProblem { code: "MESSAGE_GRANT_MISSING"; message: string }
 
@@ -27,7 +27,7 @@ async function check({ projectId, senderActorId, senderOrigin, session, sessionM
     return fail("没有发送这条消息的授权：服务的私有配置里 sessionMessages 没有启用（sessionMessages.enabled）。消息没有保存。");
   if (!await isSenderWriter(senderActorId, senderOrigin))
     return fail(`没有发送这条消息的授权：发送者身份 ${senderActorId} 在身份文件里对本项目没有 read 与 write（经 Hub 来的账号需要 sessionMessages.grants 里写明 "senderKind":"hub" 的授权）。消息没有保存。`);
-  const forSession = sessionMessages.grants.filter(grant => grant.enabled && grant.projectId === projectId && grant.sessionId === session.id && grant.senderActorId === senderActorId);
+  const forSession = sessionMessages.grants.filter(grant => grant.enabled && grant.projectId === projectId && grant.sessionId === session.id && grant.senderActorId === senderActorId && (grant.senderKind ?? "local") === (senderOrigin ?? "local"));
   const exact = forSession.find(grant => grant.receiverRoleId === session.roleId && grant.cwd === session.cwd);
   if (!exact) {
     const detail = forSession.length
@@ -41,8 +41,8 @@ async function check({ projectId, senderActorId, senderOrigin, session, sessionM
 }
 
 /** The dispatch-time half: the grant entry that lets this stored message start a Turn in this Session (same match as the send check's exact grant). Whether the SENDER may use it at all is decided before, by the sender writer test with the origin stored on the message. */
-export function findDispatchGrant<G extends OrdinaryMessageGrant>(sessionMessages: { grants: G[] }, message: { projectId: string; senderActorId: string },
+export function findDispatchGrant<G extends OrdinaryMessageGrant>(sessionMessages: { grants: G[] }, message: { projectId: string; senderActorId: string; senderOrigin?: "hub" | null | undefined },
   session: { id: string; roleId: string; cwd: string }): G | undefined {
   return sessionMessages.grants.find(g => g.enabled && g.projectId === message.projectId && g.sessionId === session.id &&
-    g.senderActorId === message.senderActorId && g.receiverRoleId === session.roleId && g.cwd === session.cwd);
+    g.senderActorId === message.senderActorId && (g.senderKind ?? "local") === (message.senderOrigin ?? "local") && g.receiverRoleId === session.roleId && g.cwd === session.cwd);
 }

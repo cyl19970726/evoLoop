@@ -11,10 +11,57 @@ import { describeOpenPrConflicts, openPrMigrationConflicts } from "./lib/migrati
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
+// Compare the actual paths with GitHub's independent changed-file count. A truncated
+// list cannot establish that a candidate (or another open PR) has no migration.
+export function checkedPrFiles(pr) {
+  if (!Array.isArray(pr.files) || pr.files.length !== pr.changedFiles ||
+      pr.files.some(file => typeof file?.path !== "string" || !file.path) ||
+      new Set(pr.files.map(file => file.path)).size !== pr.files.length)
+    throw Error(`PR #${pr.number} 的文件清单不完整，无法核对迁移号`);
+  return pr.files;
+}
+
+const inventoryQuery = `query($owner:String!, $name:String!, $after:String) {
+  repository(owner:$owner,name:$name) {
+    pullRequests(states:OPEN,first:50,after:$after,orderBy:{field:CREATED_AT,direction:ASC}) {
+      totalCount pageInfo { hasNextPage endCursor }
+      nodes { number title isDraft headRefOid changedFiles files(first:100) { nodes { path } } }
+    }
+  }
+}`;
+
 /** Reads the open PRs and the base branch's migration files; `exec` is replaced in tests. */
 export function readOpenPrState({ repo, base = "origin/main", exec = execFileSync } = {}) {
   const run = (file, args) => exec(file, args, { encoding: "utf8", maxBuffer: 128 << 20, cwd: root });
-  const prs = JSON.parse(run("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--state", "open", "--limit", "200", "--json", "number,title,isDraft,files"]));
+  const [owner, name] = repo ? repo.split("/") : ["{owner}", "{repo}"];
+  const prs = [];
+  const numbers = new Set(), cursors = new Set();
+  let after, expected;
+  do {
+    const page = JSON.parse(run("gh", ["api", "graphql", "-f", `query=${inventoryQuery}`,
+      "-F", `owner=${owner}`, "-F", `name=${name}`, ...(after ? ["-f", `after=${after}`] : [])])).data.repository.pullRequests;
+    expected ??= page.totalCount;
+    if (!Number.isSafeInteger(expected) || expected !== page.totalCount || typeof page.pageInfo?.hasNextPage !== "boolean")
+      throw Error("开放 PR 清单已变化或不完整");
+    for (const node of page.nodes) {
+      if (!Number.isSafeInteger(node.number) || numbers.has(node.number)) throw Error("开放 PR 清单含无效或重复的编号");
+      numbers.add(node.number);
+      let pr = { ...node, files: node.files?.nodes };
+      if (node.changedFiles > 100) {
+        const detail = JSON.parse(run("gh", ["pr", "view", String(node.number), ...(repo ? ["--repo", repo] : []),
+          "--json", "files,changedFiles,headRefOid"]));
+        if (detail.headRefOid !== node.headRefOid || detail.changedFiles !== node.changedFiles) throw Error(`PR #${node.number} 在核对文件时已变化`);
+        pr = { ...pr, files: detail.files };
+      }
+      checkedPrFiles(pr);
+      prs.push(pr);
+    }
+    after = page.pageInfo.endCursor;
+    if (!page.pageInfo.hasNextPage) break;
+    if (!after || cursors.has(after)) throw Error("开放 PR 清单分页不完整");
+    cursors.add(after);
+  } while (true);
+  if (prs.length !== expected) throw Error("开放 PR 清单数量不符，无法核对迁移号");
   const mainFiles = run("git", ["ls-tree", "-r", "--name-only", base, "--", "packages/adapter-postgres/migrations", "packages/adapter-postgres/schema"]).split("\n").filter(Boolean);
   return { prs, mainFiles };
 }

@@ -26,7 +26,7 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version"]);
+const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition"]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
 const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management"];
 function uuid(value: string | undefined, label: string): string {
@@ -103,6 +103,7 @@ const help = {
     "work acceptance read RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (named human records reading an arrangement)",
     "work acceptance observe RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (recipient links their existing observation)",
     "work retirement SESSION_UUID --project UUID (temporary Session blockers, decision and archive readback)",
+    "request acceptance.queue.change --project UUID --id DELIVERY_UUID --file BODY.json (move a waiting acceptance to the front or withdraw it)",
     "request acceptance.assign --project UUID --id TASK_UUID --file BODY.json (persist one exact Delivery/recipient handoff)",
     "request session.retirement.approve --project UUID --id SESSION_UUID --file BODY.json (approve a temporary instance's exact close operation)",
     "work connectors --project UUID [--limit 1..50 --cursor UUID]; work connector BINDING_UUID --project UUID; work connector-deliveries BINDING_UUID --project UUID [--limit 1..50]; work connector-delivery BINDING_UUID DELIVERY_ID --project UUID; work connector-operation OPERATION_UUID --project UUID (saved route, deliveries and original write receipt)",
@@ -118,7 +119,7 @@ const help = {
     "work leader notices --project UUID [--task TASK_UUID --cursor CURSOR --limit 1..100] (durable result notices and dispatch status)",
     "request leader.notice.recover --project UUID --id BLOCKED_PACKET_UUID --file BODY.json --receipt LOCAL_UUID (body {\"reason\":...}: recover a notice packet that stopped behind a closed recovery gate, after the Session itself was recovered; its items return to the next packet. A notice from before packets keeps the old body: BLOCKED_NOTICE_UUID with expectedOperationId, newNoticeId, newMessageId, newOperationId, reason)",
     "session prepare --file PRIVATE_JSON (prepare or reuse one authorized owned Session; never assigns a Task)",
-    "session input send OWNED_SESSION_UUID --project UUID --mode insert|queue (--content TEXT | --file TEXT_FILE) [--input UUID --operation UUID] (insert: into the running Turn, or open one when idle; queue: ordinary message handled after the current Turn; a missing grant is named)",
+    "session input send OWNED_SESSION_UUID --project UUID --mode insert|queue (--content TEXT | --file TEXT_FILE) [--input UUID --operation UUID] [--context-task UUID --context-revision UUID] (insert: into the running Turn, or open one when idle; queue: ordinary message handled after the current Turn; a missing grant is named)",
     "session input show OWNED_SESSION_UUID INPUT_UUID --project UUID (read only: read back one input by its ID: inserted, started, queued, queued after a Turn change, refused or unknown)",
     "session input reconcile OWNED_SESSION_UUID INPUT_UUID --project UUID (explicit: look for the original input once in the bounded native history; never sends the text again)",
     "session profile show SESSION_UUID --project UUID (configured target, last confirmed profile and recovery state)",
@@ -131,6 +132,7 @@ const help = {
     "team show --project UUID (current revision and exact names)",
     "work assign TASK_UUID --to NAME --task-version N --team-version N --reason TEXT [--operation UUID] --project UUID",
     "work inbox | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID",
+    "work handoff approve|send-back TASK_UUID --version N --reason TEXT [--condition N (required for send-back)] [--operation UUID] --project UUID",
     "work handoff accept|return|submit|release TASK_UUID --version N --reason TEXT [--operation UUID] --project UUID",
     "role runtime show ROLE_UUID --project UUID (bound runtime and the skills the Role has now, read live)",
     "role runtime set ROLE_UUID --project UUID [--provider codex|claude] [--project-skills on|off] [--personal on|off] [--builtin on|off] [--add NAMES|none] [--remove NAMES|none] --reason TEXT [--operation UUID] (binds the runtime once; afterwards only skills change; reads back)",
@@ -241,7 +243,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   }
   if (action === "work" && (args.words[1] === "assign" || args.words[1] === "handoff")) {
     const assign = args.words[1] === "assign";
-    check(args, assign ? 3 : 4, ["project", "operation", "reason", ...(assign ? ["to", "team-version", "task-version"] : ["version"])]);
+    check(args, assign ? 3 : 4, ["project", "operation", "reason", ...(assign ? ["to", "team-version", "task-version"] : ["version", ...(args.words[2] === "send-back" ? ["condition"] : [])])]);
     const n = (key: string) => {
       const value = option(args, key);
       if (!value || !/^[1-9]\d*$/.test(value)) throw new UsageError(`--${key} must be a positive integer.`);
@@ -253,6 +255,8 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if (assign) return issue(commandSchema.parse({ ...base, type: "team.dispatch", to: option(args, "to"),
       expectedTaskVersion: n("task-version"), expectedTeamVersion: n("team-version"), reason }));
     const action = args.words[2], expectedVersion = n("version");
+    if (action === "approve") return issue({ ...base, type: "task.handoff.approve", expectedVersion, reason });
+    if (action === "send-back") return issue({ ...base, type: "task.handoff.sendBack", expectedVersion, reason, conditionNumber: n("condition") });
     return issue(commandSchema.parse(action === "release" ? { ...base, type: "task.handoff.release", expectedVersion, reason }
       : { ...base, type: "task.handoff.respond", expectedVersion, action, evidence: reason }));
   }
@@ -357,7 +361,10 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       }
     }
     if(kind!=="send")throw new UsageError("Use session input send SESSION_UUID --mode insert|queue ..., session input show SESSION_UUID INPUT_UUID, or session input reconcile SESSION_UUID INPUT_UUID.");
-    check(args,4,["project","mode","content","file","input","operation"]);
+    check(args,4,["project","mode","content","file","input","operation","context-task","context-revision"]);
+    const task = option(args,"context-task"), revision = option(args,"context-revision");
+    if (!!task !== !!revision) throw new UsageError("Give --context-task and --context-revision together.");
+    const context = task ? {taskId:uuid(task,"Context Task"),taskRevisionId:uuid(revision,"Context revision")} : undefined;
     const how=option(args,"mode");
     if(how!=="insert"&&how!=="queue")throw new UsageError("--mode must be insert or queue.");
     const file=option(args,"file"),inline=option(args,"content");
@@ -373,6 +380,10 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if(given){
       const found=await saved(inputId);
       if(found){
+        const savedRecord = found.via === "direct-input" ? record(found.value) : record(record(found.value)?.message);
+        const savedContext = record(savedRecord?.context);
+        if (savedContext?.taskId !== context?.taskId || savedContext?.taskRevisionId !== context?.taskRevisionId)
+          throw new ReceiptError("INPUT_ID_REUSED","This input ID belongs to a different Task context.",{inputId});
         const told=answer(found,inputId) as {outcome?:string};
         // Same ID, saved result: answer with it, whichever way the repeat asked. A direct input that was not refused is never queued again.
         if(how==="queue"&&found.via==="direct-input"&&told.outcome!=="queued_after_change"&&told.outcome!=="rejected")
@@ -385,7 +396,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     }
     if(how==="queue"){
       const command=commandSchema.parse({type:"session.message.post",projectId,operationId,messageId:inputId,
-        target:{kind:"owned",sessionId},content});
+        target:{kind:"owned",sessionId},content,context});
       await dispatchMutation(client,store,origin,token,{id:operationId,operationId,projectId,kind:command.type,path:"/api/commands",
         body:command,confirmation:"command",recovery:{kind:"core",path:`${base}/operations/${operationId}`}},
         value=>io.stderr(JSON.stringify(value)+"\n"),await verifiedActor());
@@ -393,14 +404,15 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       return {mode:"queue",...identity,via:"message",...queuedMessageOutcome(detail),detail};
     }
     // Insert: the service reads this sender's authorization and the Session's Turn; a missing grant is named, not guessed.
-    const capability=await client.get(`${base}/sessions/${sessionId}/direct-input-capability`);
+    const query = context ? "?" + new URLSearchParams(context) : "";
+    const capability=await client.get(`${base}/sessions/${sessionId}/direct-input-capability${query}`);
     // Two readings only mean the Turn is in the middle of changing (it just ended, or is not bound yet): not a missing authorization. The
     // service decides under its lock and saves the text as one queued message under this ID, so the person is not sent back to --mode queue.
     const timing=["NATIVE_TURN_NOT_ACTIVE","SESSION_BUSY"].includes(String(record(capability)?.reasonCode));
     const missing=timing?null:missingForInsert(capability);
     if(missing)throw new ReceiptError("INSERT_NOT_AVAILABLE",`Cannot insert into this Session: ${missing}. Use --mode queue to save an ordinary message instead.`,capability);
     const cap=record(capability)!;
-    const body={inputId,operationId,content,expectedTurnId:cap.mode==="steer"&&!timing?cap.expectedTurnId:null};
+    const body={inputId,operationId,content,...(context ? {context} : {}),expectedTurnId:cap.mode==="steer"&&!timing?cap.expectedTurnId:null};
     io.stderr(JSON.stringify({inputId,operationId,note:"keep these IDs: if the outcome is unknown, read them with session input show, or repeat this command with --input and --operation"})+"\n");
     try{
       const receipt=await client.post(`${base}/sessions/${sessionId}/direct-inputs`,body);

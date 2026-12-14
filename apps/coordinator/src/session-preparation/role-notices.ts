@@ -41,13 +41,13 @@ export function roleNoticeText(n: Pick<PendingNotice, "project_id" | "role_id" |
 
 type MessageSettings = {enabled: boolean; grants: Array<OrdinaryMessageGrant & {senderKind?: "local" | "hub" | undefined}>};
 export async function postRoleNotices(pool: Pool, workflow: Pick<WorkflowService, "execute">, sender: Principal,
-  projectId: string, settings: MessageSettings, isWriter: (actorId: string) => Promise<boolean>, canWrite: () => boolean) {
+  projectId: string, settings: MessageSettings, isWriter: (actorId: string) => Promise<boolean>, canWrite: () => boolean, routeCheck?: (sessionId: string) => Promise<boolean>) {
   if (!canWrite() || !settings.enabled || sender.identityKind === "human" || sender.origin === "hub" ||
       !hasPermission(sender, projectId, "session")) return;
   const localSettings = {...settings, grants: settings.grants.filter(g => g.senderKind !== "hub")};
   const authorized = localSettings.grants.filter(g => g.enabled && g.projectId === projectId && g.senderActorId === sender.actorId &&
     mayAccessSession(sender, projectId, g.sessionId)).map(g => g.sessionId);
-  if (!authorized.length) return;
+  if (!routeCheck && !authorized.length) return;
   // Oldest outstanding accepted revision per ready recipient. The message PK protects a concurrent tick
   // and a lost post response. A later retry after a rejected operation gets a fresh operation ID.
   const { rows } = await pool.query<PendingNotice>(`SELECT DISTINCT ON (n.session_id) n.*, r.version,r.proposal,r.reason,
@@ -55,12 +55,13 @@ export async function postRoleNotices(pool: Pool, workflow: Pick<WorkflowService
     FROM role_session_notice n JOIN role_revision r USING(project_id,role_id,revision_id)
     JOIN runtime_session s ON s.project_id=n.project_id AND s.session_id=n.session_id
     LEFT JOIN role_revision prev ON prev.project_id=r.project_id AND prev.role_id=r.role_id AND prev.version=r.version-1
-    WHERE n.project_id=$1 AND n.session_id=ANY($2::uuid[]) AND n.eligible AND s.state='ready'
+    WHERE n.project_id=$1 AND ($2::uuid[] IS NULL OR n.session_id=ANY($2::uuid[])) AND n.eligible AND s.state='ready'
       AND NOT EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=n.project_id AND m.message_id=n.message_id)
-    ORDER BY n.session_id,r.version`, [projectId, authorized]);
+    ORDER BY n.session_id,r.version`, [projectId, routeCheck ? null : authorized]);
   for (const notice of rows) {
     const session = {id: notice.session_id, roleId: notice.role_id, cwd: notice.cwd, authorizationScope: notice.authorization_scope};
-    if (session.authorizationScope.startsWith("connector-receiver:") || await ordinaryMessageGrantProblem({projectId,
+    if (!mayAccessSession(sender, projectId, session.id) || session.authorizationScope.startsWith("connector-receiver:")) continue;
+    if (routeCheck ? !await routeCheck(session.id) : await ordinaryMessageGrantProblem({projectId,
       senderActorId: sender.actorId, session, sessionMessages: localSettings, isProjectWriter: isWriter})) continue;
     if (!canWrite()) return;
     await workflow.execute(sender, {type: "session.message.post", projectId, messageId: notice.message_id,
