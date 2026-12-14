@@ -1,7 +1,8 @@
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { TaskAttentionFollowUp, TaskTimingView } from "@evoloop/contracts";
-import { reportSourceText, reportText } from "../../shared/readerText";
+import { reportSourceText } from "../../shared/readerText";
 import { dayNumberOf } from "./todayPresentation";
+import { goalDeadlineDate } from "../workflow/journeyPresentation";
 
 export const isOpenWork = (item: LeaderWorkTask) => item.taskState === "todo" || item.taskState === "in_progress";
 
@@ -36,16 +37,12 @@ export function reviewInitiation(checkMethod: string | null) {
 
 export const reviewInitiationSentence = (checkMethod: string | null) => reviewInitiation(checkMethod)?.sentence ?? null;
 
-export function goalDigest(outcome: string | undefined, todayKey: string) {
-  const goal = reportText(outcome);
-  // The Goal record has no due-date field. Accept only an unambiguous date stated as its opening deadline.
-  const due = /^(?:到|截至)\s*(\d{4}-\d{2}-\d{2})(?=[\s，、。])/u.exec(goal)?.[1];
+export function goalDigest(outcome: string | undefined, todayKey: string | undefined) {
+  const due = goalDeadlineDate(outcome?.trim() ?? "");
   const finish = dayNumberOf(due), today = dayNumberOf(todayKey);
   const days = finish !== null && today !== null ? finish - today : null;
-  return {
-    outcome: goal.split(/[。：；！？]/u, 1)[0]?.replace(/^(?:到|截至)\s*\d{4}-\d{2}-\d{2}[，、\s]*/u, "").trim(),
-    deadline: days === null ? "目标到期日未登记" : `目标 ${due} 到期（${days > 0 ? `还有 ${days} 天` : days === 0 ? "今天到期" : `已过 ${-days} 天`}）`,
-  };
+  return { deadline: !due ? "目标到期日未登记" : days === null ? `目标 ${due} 到期`
+    : `目标 ${due} 到期（${days > 0 ? `还有 ${days} 天` : days === 0 ? "今天到期" : `已过 ${-days} 天`}）` };
 }
 
 export type WorkWait =
