@@ -437,6 +437,11 @@
       "group": "开发与维护"
     },
     {
+      "path": "docs/development/merge-architecture-review.md",
+      "title": "高风险 PR 的架构审核",
+      "group": "开发与维护"
+    },
+    {
       "path": "docs/development/documentation.md",
       "title": "文档维护",
       "group": "开发与维护"

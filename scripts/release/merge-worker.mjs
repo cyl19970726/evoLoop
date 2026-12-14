@@ -1,9 +1,9 @@
-import { buildLineage } from "./merge-lineage.mjs";
 // One invocation is one timer tick. All writes run on the release host under the same lock as manual merges.
+import { buildLineage } from "./merge-lineage.mjs";
+import { notifyAwaitingReview } from "./architecture-review.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createHash } from "node:crypto";
 
@@ -27,7 +27,7 @@ export async function withReleaseLock(directory, work) {
 }
 
 const requiredChecks = ["app", "unit", "integration", "docs", "browser"];
-export async function automationProblems(adapter, pr, result) {
+export function automationProblems(pr, result) {
   const issues = [];
   for (const name of requiredChecks) {
     const matches = (pr.statusCheckRollup ?? []).filter(c => (c.name ?? c.context) === name);
@@ -36,16 +36,6 @@ export async function automationProblems(adapter, pr, result) {
   if (!["CLEAN","BEHIND"].includes(pr.mergeStateStatus)) issues.push("GitHub 尚未允许合并：" + pr.mergeStateStatus);
   if (!result.accepted) return issues;
   if (result.accepted.observer !== "dev-check") issues.push("缺少 dev-check 对当前交付的 used");
-  let proof;
-  try {
-    proof = await adapter.architecture(pr.number, pr.headRefOid, result.accepted.taskId);
-  } catch {
-    issues.push("无法读取部署方的架构审核判定");
-    return issues;
-  }
-  if (!proof || proof.head !== pr.headRefOid || proof.taskId !== result.accepted.taskId || proof.pr !== pr.number ||
-      !["passed","not-required"].includes(proof.verdict) || typeof proof.evidence !== "string" || !proof.evidence.trim())
-    issues.push("缺少当前 PR、头提交和任务的架构审核通过或免审判定");
   return issues;
 }
 
@@ -117,21 +107,6 @@ export function releaseState(config, adapter) {
   };
 }
 
-export function cliWrite(cli, command) {
-  const dir = mkdtempSync(join(tmpdir(),"evoloop-merge-"));
-  try {
-    const file = join(dir,"command.json");
-    writeFileSync(file,JSON.stringify(command),{mode:0o600});
-    try { return cli("command","run",file); }
-    catch (e) {
-      if (e.status !== 3) throw e;
-      const receipt = cli("receipts","retry",command.operationId);
-      if (receipt.state !== "confirmed" || receipt.operationId !== command.operationId) throw e;
-      return receipt.result;
-    }
-  } finally { rmSync(dir,{recursive:true,force:true}); }
-}
-
 export async function finishIntent(adapter, journal) {
   const intent = journal.intent;
   if (!intent) return;
@@ -182,18 +157,11 @@ export async function sweep({ adapter, journal, baseBranch, checkPr, mergePr }) 
       continue;
     }
     const { pr, result } = checked;
-    // The shared gate names the outstanding review Tasks and their project Leader.
-    // A refused candidate never reaches mergePr, so dispatch its notice during discovery.
-    if (result.awaitingReview) {
-      for (const taskId of result.awaitingReview.tasks) {
-        try { await adapter.notifyReview(pr, taskId, result.awaitingReview.leader); }
-        catch (error) { result.reasons.push("待架构审核提示未确认：" + error.message); }
-      }
-    }
+    await notifyAwaitingReview(adapter, pr, result);
     const taskId = result.accepted?.taskId ?? result.linkedTaskId ?? null;
     const body = result.reasons.join("\n") || "条件已齐，等待串行合并。";
     journal.publish(number, taskId, pr.headRefOid ? `PR #${number} · ${pr.headRefOid}\n\n${body}` : body);
-    if (result.verdict === "allow" || result.canUpdate) ready.push({args, taskId});
+    if (result.verdict === "allow" || result.canUpdate) ready.push({args: {...args, previousReviewNotice: result.reviewNotice}, taskId});
   }
   for (const {args, taskId} of ready) {
     const outcome = await mergeWithJournal({adapter, journal, mergePr, args, progressTaskId: taskId});

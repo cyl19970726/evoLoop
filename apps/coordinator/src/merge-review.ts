@@ -1,0 +1,61 @@
+import type { Pool } from "pg";
+
+const reviewerRole = "b14ec6d9-348a-4737-96c1-42047d023bd8";
+const marker = /^架构审核 (\S+) ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) ([0-9a-f]{40}) (通过|要改|要使用者定|不通过)$/;
+
+export async function mergeReviewFacts(pool: Pool, projectId: string, repository: string, pr: number, leaderActorId: string | null) {
+  const ref = repository.toLowerCase() + "#" + pr;
+  const nominations = await pool.query<{
+    taskId:string; taskRevisionId:string; senderActorId:string; senderClass:string; messageId:string;
+  }>(`
+    SELECT m.context_task_id AS "taskId", m.context_task_revision_id AS "taskRevisionId",
+           m.sender_actor_id AS "senderActorId", m.review_nominator_class AS "senderClass", m.message_id AS "messageId"
+    FROM session_message m JOIN task_revision t ON t.project_id=m.project_id
+      AND t.task_id=m.context_task_id AND t.revision_id=m.context_task_revision_id
+    WHERE m.project_id=$1 AND m.target_kind='owned' AND m.sender_origin IS NULL AND m.content=$2
+      AND m.review_nominator_class IN ('leader','requirements')
+    ORDER BY m.created_at,m.message_id
+  `, [projectId, "要求架构审核 " + ref]);
+
+  const signed = await pool.query<{
+    delivery_id:string; submitted_by:string; at:string; role_revision_id:string; session_id:string; evidence:string; result:string;
+  }>(`
+    SELECT s.delivery_id, s.submitted_by, s.session_id, effective.revision_id AS role_revision_id,
+           to_char(s.created_at_utc AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at,
+           d.technical_evidence AS evidence,d.technical_result AS result
+    FROM ordinary_run_submission s
+    JOIN runtime_run u USING (project_id,run_id,session_id,task_id,task_revision_id)
+    JOIN delivery d ON d.project_id=s.project_id AND d.delivery_id=s.delivery_id AND d.run_id=s.run_id
+      AND d.task_id=s.task_id AND d.actor_id=s.submitted_by AND d.submitted_by_actor_id=s.submitted_by
+    JOIN role_session_binding b ON b.project_id=s.project_id AND b.session_id=s.session_id
+      AND b.role_id=$2 AND b.created_at_utc<=s.created_at_utc
+    CROSS JOIN LATERAL (
+      SELECT r.revision_id FROM role_revision r WHERE r.project_id=b.project_id AND r.role_id=b.role_id
+        AND r.created_at_utc<=s.created_at_utc AND r.state IN ('trial','active')
+        AND (r.revision_id=b.role_revision_id OR EXISTS (SELECT 1 FROM role_decision a
+          WHERE (a.project_id,a.role_id,a.revision_id)=(r.project_id,r.role_id,r.revision_id)
+            AND a.decision='accept-trial' AND a.created_at_utc<=s.created_at_utc)
+          OR EXISTS (SELECT 1 FROM role_trial_review v
+          WHERE (v.project_id,v.role_id,v.revision_id)=(r.project_id,r.role_id,r.revision_id)
+            AND v.decision IN ('activate','continue-trial') AND v.created_at_utc<=s.created_at_utc))
+      ORDER BY r.version DESC LIMIT 1
+    ) effective
+    WHERE s.project_id=$1 AND s.state='sealed' AND strpos(d.technical_evidence,$3)>0
+      AND NOT EXISTS (SELECT 1 FROM role_trial_review v WHERE v.project_id=b.project_id AND v.role_id=b.role_id
+        AND v.decision IN ('merge','retire') AND v.created_at_utc<=s.created_at_utc)
+    ORDER BY s.created_at_utc DESC,s.submission_id DESC
+  `, [projectId, reviewerRole, "架构审核 " + ref + " "]);
+  const reviews = [];
+  for (const row of signed.rows) {
+    for (const line of row.evidence.split(/\r?\n/)) {
+      const match = marker.exec(line);
+      if (match?.[1] !== ref) continue;
+      reviews.push({
+        taskId:match[2]!, head:match[3]!, verdict:match[4]!, passed:match[4] === "通过" && row.result === "passed",
+        deliveryId:row.delivery_id, reviewer:row.submitted_by, at:row.at, sessionId:row.session_id, roleRevisionId:row.role_revision_id,
+      });
+    }
+  }
+  return { projectId, repository, pr, roleId:reviewerRole, leaderActorId, nominations:nominations.rows,
+    nominatedTasks:[...new Set(nominations.rows.map(row => row.taskId))], reviews };
+}

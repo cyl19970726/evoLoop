@@ -15,6 +15,7 @@ const nativeEpoch = (value: unknown): number | null => {
 const message = (r: QueryResultRow): SessionMessageRecord => ({
   projectId:r.project_id,id:r.message_id,operationId:r.operation_id,
   target:r.target_kind==='owned'?{kind:'owned',sessionId:r.session_id}:{kind:'external',linkId:r.link_id},
+  ...(r.review_nominator_class && {reviewNominatorClass:r.review_nominator_class}),
   senderActorId:r.sender_actor_id,...(r.sender_origin==='hub'?{senderOrigin:'hub' as const}:{}),content:r.content,
   context:r.context_task_id?{taskId:r.context_task_id,taskRevisionId:r.context_task_revision_id}:null,
   replyToMessageId:r.reply_to_message_id,state:r.state,version:r.version,
@@ -239,9 +240,9 @@ export class PgSessionMessages implements SessionMessageTransaction {
       throw new DomainError('INPUT_ID_IS_DIRECT_INPUT',live.input_id===v.id
         ?`this ID is already a direct input (state ${live.state}); read it by its input ID instead of queueing the text again`
         :`this operation ID already belongs to a direct input (${live.input_id}, state ${live.state}); read that input instead of queueing the same text again under another message ID`);
-    await this.client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,link_id,sender_actor_id,sender_origin,content,context_task_id,context_task_revision_id,reply_to_message_id,state,version,created_at,updated_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$16,$8,$9,$10,$11,$12,$13,$14,$15)`,
-      [v.projectId,v.id,v.operationId,v.target.kind,v.target.kind==='owned'?v.target.sessionId:null,v.target.kind==='external'?v.target.linkId:null,v.senderActorId,v.content,v.context?.taskId??null,v.context?.taskRevisionId??null,v.replyToMessageId,v.state,v.version,v.createdAt,v.updatedAt,v.senderOrigin==='hub'?'hub':null]);
+    await this.client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,link_id,sender_actor_id,sender_origin,content,context_task_id,context_task_revision_id,reply_to_message_id,state,version,created_at,updated_at,review_nominator_class)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$16,$8,$9,$10,$11,$12,$13,$14,$15,$17)`,
+      [v.projectId,v.id,v.operationId,v.target.kind,v.target.kind==='owned'?v.target.sessionId:null,v.target.kind==='external'?v.target.linkId:null,v.senderActorId,v.content,v.context?.taskId??null,v.context?.taskRevisionId??null,v.replyToMessageId,v.state,v.version,v.createdAt,v.updatedAt,v.senderOrigin==='hub'?'hub':null,v.reviewNominatorClass??null]);
   }
   async updateSessionMessage(v:SessionMessageRecord,expectedVersion:number):Promise<void>{
     this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message SET state=$3,version=$4,updated_at=GREATEST(updated_at,$5),blocked_reason=$7

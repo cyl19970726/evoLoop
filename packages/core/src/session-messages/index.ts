@@ -83,7 +83,8 @@ export function neverStartedProof(processing:NeverStartedProcessing,
 }
 
 /** Called inside the shared command journal transaction; the principal supplies sender identity. */
-export async function applySessionMessage(tx:Transaction,principal:Principal,command:SessionMessageCommand,now:string):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
+export async function applySessionMessage(tx:Transaction,principal:Principal,command:SessionMessageCommand,now:string,
+  classifyNominator?: (projectId:string,actorId:string)=>Promise<"leader"|"requirements"|null>):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
   const store=tx.sessionMessages;
   if(!store)throw new DomainError('SESSION_MESSAGES_UNAVAILABLE','message persistence is not configured');
   if(command.type==='session.message.post'){
@@ -106,8 +107,11 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
       const prior=required(await store.getSessionMessage(command.replyToMessageId),'reply target');
       if(!sameTarget(prior.target,command.target))throw new DomainError('REPLY_TARGET_MISMATCH','reply target has another recipient');
     }
+    const nomination = command.context && command.target.kind === "owned" && principal.origin !== "hub"
+      && /^要求架构审核 [a-z0-9_.-]+\/[a-z0-9_.-]+#[1-9]\d*$/.test(command.content);
+    const reviewNominatorClass = nomination ? await classifyNominator?.(command.projectId, principal.actorId) : null;
     const item:SessionMessageRecord={projectId:command.projectId,id:command.messageId,operationId:command.operationId,
-      target:command.target,senderActorId:principal.actorId,...(principal.origin==='hub'?{senderOrigin:'hub' as const}:{}),content:command.content,context:command.context??null,
+      ...(reviewNominatorClass && {reviewNominatorClass}),target:command.target,senderActorId:principal.actorId,...(principal.origin==='hub'?{senderOrigin:'hub' as const}:{}),content:command.content,context:command.context??null,
       replyToMessageId:command.replyToMessageId??null,state:command.target.kind==='owned'?'queued':'manual_pending',
       version:1,blockedReason:null,readReceipt:null,createdAt:now,updatedAt:now};
     await store.insertSessionMessage(item);

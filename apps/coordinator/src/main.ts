@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { readFixedSkill, readRoleSkillSource, roleSkillReferences, roleSkillSourceReferences } from "./session-preparation/skills.js";
 import { taskMethodSource } from "./task-methods/index.js";
 import { businessSkillDirs, claudePlanContent, codexSkillConfig, discoverSkills, materializeSkillPlan } from "./session-preparation/role-skills.js";
+import { mergeReviewFacts } from "./merge-review.js";
 import { effectiveRoleRevisionId, postRoleNotices, roleDescriptionDeliveries } from "./session-preparation/role-notices.js";
 import { roleRuntimeView } from "./session-preparation/role-runtime-view.js";
 import { roleStanding } from "./session-preparation/role-standing.js";
@@ -226,6 +227,10 @@ const usage = new UsageService({ uow, clock });
 // The runner is built after the service; the recovery authority asks it, once it exists, how effort reaches the runtime.
 const lateRunner: { current: { effortAppliesNextTurn(session: RuntimeSessionRecord): boolean; allowedReasoningEfforts(session: RuntimeSessionRecord): readonly string[] | null } | null } = { current: null };
 const service = new WorkflowService({
+  reviewNominatorClass: async (projectId, actorId) => {
+    const {kind} = await senderClassOf({projectId, actorId});
+    return kind === "leader" || kind === "requirements" ? kind : null;
+  },
   canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
     entry.actorId === actorId && hasPermission(entry, projectId, "task")),
   memberRegistered: async (projectId, actorId) => (await currentIdentity()).some(entry =>
@@ -1227,6 +1232,11 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
     mayAccessSession(principal,session.projectId,session.id) &&
     await dynamicAdmission?.canStartConversation(session) === true,
   runtimeGrants: (projectId, actorId) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === projectId && g.actorId === actorId) : [],
+  mergeReviewFacts: async (projectId, repository, pr) => {
+    const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    const target = config.leaderResultNotices?.targets.find(item => item.projectId === projectId);
+    return mergeReviewFacts(pool, projectId, repository, pr, target?.receiverActorId ?? null);
+  },
   roleStanding: (principal, projectId, roleId, days) => roleStanding({ pool, service }, principal, projectId, roleId, days),
   roleRuntimeView: (principal, projectId, roleId) => roleRuntimeView({ service, deliveries: (project, role) => roleDescriptionDeliveries(pool, project, role), runtime: runner ?? undefined,
     roleGrants: (project, role) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === project && g.roleId === role)

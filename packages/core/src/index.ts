@@ -62,6 +62,7 @@ import type { SessionRecoveryView } from '@evoloop/contracts/session-recovery';
 export { DomainError } from "@evoloop/contracts/ports";
 
 export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFactory; hasher: ContentHasher;
+  reviewNominatorClass?(projectId: string, actorId: string): Promise<"requirements" | "leader" | null>;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
   /** Runtime that Roles not yet bound are bound to when their first Session is reserved; absent means codex. */
@@ -306,7 +307,7 @@ export class WorkflowService {
     if (command.type.startsWith("message.group."))
       return applyMessageGroup(tx, principal, command as import("@evoloop/contracts/message-groups").MessageGroupCommand, now);
     if (command.type.startsWith("session.message."))
-      return applySessionMessage(tx, principal, command as SessionMessageCommand, now);
+      return applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass);
     if (command.type === "session.input.reply")
       return applyNativeInputReply(tx, principal, command, now);
     if (command.type === "session.profile.set" || command.type === "session.identity.set" || command.type.startsWith("task.assignment.")) {

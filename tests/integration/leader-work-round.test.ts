@@ -17,6 +17,7 @@ import { createLeaderWorkIndexReader } from "../../apps/coordinator/src/work-man
 import { listLeaderNotices } from "@evoloop/adapter-postgres/leader-result-notices";
 import { OrdinaryRunSubmissionService } from "../../apps/coordinator/src/ordinary-run-submission/service.js";
 import { createOrdinaryRunSealer } from "../../apps/coordinator/src/ordinary-run-submission/seal.js";
+import { mergeReviewFacts } from "../../apps/coordinator/src/merge-review.js";
 import { prepareRequest } from "../../apps/cli/src/requests.js";
 import { deliveryTarget } from "../../apps/workbench/src/shared/deliveryPresentation.js";
 
@@ -36,7 +37,7 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
     try { await cleanup.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await cleanup.end(); }
   });
 
-  const projectId = randomUUID(), roleId = randomUUID(), roleRevisionId = randomUUID();
+  const projectId = randomUUID(), roleId = "b14ec6d9-348a-4737-96c1-42047d023bd8", roleRevisionId = randomUUID();
   const prerequisiteTaskId = randomUUID(), dependentTaskId = randomUUID();
   const sessionId = randomUUID(), prerequisiteQueueId = randomUUID(), dependentQueueId = randomUUID();
   const prerequisiteEntry = randomUUID(), dependentEntry = randomUUID();
@@ -50,7 +51,9 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
     grant: async () => true, binding: async () => true, lead: async () => true,
     input: async (reader, taskId) => canonicalTaskInputJson(await taskInputSignature(reader, (await reader.getTask(taskId))!)),
   });
-  const workflow = new WorkflowService({ uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
+  let leadCanNominate = true;
+  const workflow = new WorkflowService({ uow,
+    reviewNominatorClass: async (p, actor) => p === projectId && actor === lead.actorId && leadCanNominate ? "leader" : null, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
     hasher: { hash }, collaborationAuthority: {
       actorForRole: async () => worker.actorId, isAuthorizedRoleActor: async () => true,
       isProjectActor: async () => true, hasEngineeringActionGrant: async () => false,
@@ -296,7 +299,7 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
   const deliveryOperationId = randomUUID(), deliveryIntent = {
     artifactRef: `document:${reportId}@${reportRevision}`, artifactRevision: reportRevision,
     contentHash: hash(reportBody), technicalResult: "passed" as const,
-    technicalEvidence: "Independent checks passed", reason: "Signed ordinary result",
+    technicalEvidence: `架构审核 example/test#2 ${dependentTaskId} ${"a".repeat(40)} 要使用者定`, reason: "Signed ordinary result",
   };
   const submission = {
     projectId, operationId: randomUUID(), submissionId: randomUUID(), deliveryOperationId,
@@ -331,6 +334,7 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
   assert.equal(saved.statusCode,200,saved.body);
   assert.equal(saved.json().submission.deliveryIntent.artifactRef,
     `#/p/${projectId}/documents/${reportId}?revision=${reportRevision}`);
+  assert.equal((await mergeReviewFacts(pool, projectId, "example/test", 2, lead.actorId)).reviews.length, 0);
   await trusted.recordTurn(projectId, prerequisiteRunId, `turn-${prerequisiteRunId}`, "completed", "Fixed result completed");
   const sealed = await createOrdinaryRunSealer({
     readSubmission: (p, r) => ordinary.readSubmission(p, r),
@@ -344,6 +348,10 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
     now: () => new Date().toISOString(), canWrite: () => true,
   })(projectId, prerequisiteRunId);
   assert.equal(sealed.status, "sealed", JSON.stringify(sealed));
+  const reviewFacts = () => mergeReviewFacts(pool, projectId, "example/test", 2, lead.actorId);
+  const [architectureRecord] = (await reviewFacts()).reviews;
+  assert.deepEqual([architectureRecord?.deliveryId, architectureRecord?.reviewer, architectureRecord?.roleRevisionId, architectureRecord?.verdict, architectureRecord?.passed],
+    [sealed.deliveryId, worker.actorId, roleRevisionId, "要使用者定", false]);
   const deliveryId = sealed.deliveryId;
   const delivered=(await workflow.getTask(lead,projectId,prerequisiteTaskId)).deliveries?.find(d=>d.id===deliveryId);
   assert.equal(delivered?.artifactRef,`#/p/${projectId}/documents/${reportId}?revision=${reportRevision}`);
@@ -386,4 +394,15 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
   assert.equal(leadReread.statusCode, 200, leadReread.body);
   assert.equal(leadReread.json().latestRun.state, "requested");
   assert.ok(leadReread.json().workChangeSequence > projectedTask.workChangeSequence);
+
+  const post = () => applied({type:"session.message.post", projectId, operationId:randomUUID(), messageId:randomUUID(),
+    target:{kind:"owned",sessionId}, content:"要求架构审核 example/test#2",
+    context:{taskId:prerequisiteTaskId, taskRevisionId:runBefore.taskRevisionId}});
+  const nomination = await post();
+  leadCanNominate = false;
+  await post();
+  const facts = await reviewFacts();
+  assert.deepEqual(facts.nominations.map(n => [n.messageId,n.taskRevisionId,n.senderClass]), [
+    [nomination.entityId,runBefore.taskRevisionId,"leader"],
+  ]);
 });
