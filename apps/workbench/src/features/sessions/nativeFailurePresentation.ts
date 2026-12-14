@@ -1,4 +1,5 @@
 import { nativeFailureClass, type NativeFailureClass } from "@evoloop/contracts/runtime";
+import { NEVER_STARTED_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 
 interface FailureWording { title: string; who: string }
 const wording: Record<NativeFailureClass, FailureWording> = {
@@ -8,10 +9,22 @@ const wording: Record<NativeFailureClass, FailureWording> = {
   other: { title: "原生运行失败", who: "原因未归入已知类别，请核对原始记录" },
 };
 
-/** Null when the failure was not classified (older records, or a Turn that ended without a native error). */
+/** Not a native error: the coordinator checked native history and found the Turn never began. */
+const neverStarted: FailureWording = { title: "历史已证实未启动", who: "原生一侧没有开始这次运行，没有做任何工作；系统不会自动重发" };
+
+/**
+ * Null when the failure was not classified (older records, or a Turn that ended without a native error).
+ * "never_started" gets its own wording and is never shown as a native error.
+ */
 export function nativeFailureWording(category: string | null | undefined): FailureWording | null {
+  if (category === NEVER_STARTED_FAILURE_CATEGORY) return neverStarted;
   const failureClass = nativeFailureClass(category);
   return failureClass ? wording[failureClass] : null;
+}
+
+/** The message detail's failure notice: the class line, when there is one, then the saved failure text. */
+export function messageFailureText(category: string | null | undefined, failure: string): string {
+  return `${nativeFailureLine(category) ?? ""}处理失败：${failure}`;
 }
 
 /** One line for a notice: what stopped, then who has to act. */
