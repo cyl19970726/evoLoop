@@ -20,7 +20,8 @@ const observed = observedMethods(text);
 const schemas = {
   ...observed,
   binding: z.strictObject(common),
-  inbox_status: z.strictObject(common),
+  inbox_status: z.strictObject({ ...common, after_delivery_id: z.number().int().nonnegative().safe().optional(),
+    limit: z.number().int().min(1).max(200).optional() }),
   inbox_claim: z.strictObject({ ...common, lease_seconds: z.number().int().min(30).max(3600).optional() }),
   transport_status: z.strictObject(common),
   reserve_turn: z.strictObject({ ...withDelivery, token: transportToken }),
@@ -162,8 +163,10 @@ function validInboxResult(method: GatewayMethod, params: Record<string, unknown>
       parsed.data.delivery_id===params.delivery_id;
   }
   if (method === "inbox_claim") {
-    if (result.status === "empty") return result.conversation_id === undefined
-      || result.conversation_id === params.conversation_id;
+    if (result.status === "empty" || result.status === "session_busy") {
+      return result.token === undefined && result.delivery_id === undefined
+        && (result.conversation_id === undefined || result.conversation_id === params.conversation_id);
+    }
     if (result.conversation_id !== params.conversation_id) return false;
     return result.status === "claimed" && isPositive(result.delivery_id)
       && typeof result.owner === "string" && result.owner.length > 0
@@ -319,7 +322,10 @@ export class WechatGatewayClient {
             finish(unknown("response_unknown")); return;
           }
           finish({ state: "ok", method, businessRequestId, correlationId: item.id, result: item.result });
-        } else if (!definiteRefusals.has(item.error.code)) {
+        } else if (!definiteRefusals.has(item.error.code)
+          && !(method === "create_reply_once" && ["already_created", "creation_conflict"].includes(item.error.code))
+          && !(method === "reply_result" && ["not_found", "creation_conflict"].includes(item.error.code))
+          && !(method === "inbox_status" && item.error.code === "backend_unavailable")) {
           finish({ state: "unknown", method, businessRequestId, correlationId: item.id, reason: "response_unknown" });
         } else {
           finish({ state: "rejected", method, businessRequestId, correlationId: item.id, code: item.error.code });

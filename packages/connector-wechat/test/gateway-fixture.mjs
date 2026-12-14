@@ -12,10 +12,11 @@ else if (mode === "oversize") process.stdout.write("x".repeat(1024 * 1024 + 1));
 else if (mode === "malformed") process.stdout.write("not json");
 else if (mode === "env") process.stdout.write(JSON.stringify({ protocol_version: 1, id: "fixture-correlation", ok: true,
   result: { application_id: "fixture_app", conversation_id: params.conversation_id, request_id: `fixture_app.${params.request_id}`, leaked: process.env.EVOLOOP_TOKEN ?? null } }));
-else if (mode === "empty_claim" && method === "inbox_claim") {
+else if (["empty_claim", "busy_claim", "busy_with_token"].includes(mode) && method === "inbox_claim") {
   process.stdout.write(JSON.stringify({ protocol_version: 1, id: "fixture-correlation", ok: true,
-    result: { status: "empty" } }));
-} else if (mode === "reject" || mode === "operation_failed" || mode === "response_too_large") {
+    result: { status: mode === "empty_claim" ? "empty" : "session_busy",
+      ...(mode === "busy_with_token" ? { token: "synthetic-lease" } : {}) } }));
+} else if (["reject", "operation_failed", "response_too_large", "already_created", "creation_conflict", "not_found", "backend_unavailable"].includes(mode)) {
   process.stdout.write(JSON.stringify({ protocol_version: 1, id: "fixture-correlation", ok: false,
     error: { code: mode === "reject" ? "permission_denied" : mode } }));
   process.exitCode = 1;

@@ -2,7 +2,7 @@ import { requireTeamRoute } from "../team.js";
 import { holdsProvider, providerHeldMessage } from '@evoloop/contracts/provider-hold';
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
 import type { SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from "@evoloop/contracts/session-messages";
-import { preTurnProofSchema, type PreTurnProof, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
+import { preTurnProofSchema, sessionProvider, type PreTurnProof, type RuntimeProvider, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { Clock, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
@@ -23,28 +23,54 @@ interface QuietFailureEvidence {
   processingVersion:number;
   quietSince:number;
 }
-/** What proves that a bound native Turn never started: the newest native Turn had already ended before this dispatch began. */
-export interface NeverStartedProof { nativeTurnId:string; newestTurnId:string; newestCompletedAtUtc:string; processingStartedAt:string }
+/**
+ * What proves that a native Turn never started: the newest native Turn had already ended before this dispatch began.
+ * `nativeTurnId` is null when the start acknowledgement was lost before any Turn was bound (see neverStartedProof).
+ */
+export interface NeverStartedProof { nativeTurnId:string|null; newestTurnId:string; newestCompletedAtUtc:string; processingStartedAt:string }
 const TERMINAL_TURN=['completed','failed','interrupted'];
+type NeverStartedProcessing=Pick<SessionMessageProcessing,'state'|'nativeTurnId'|'startedAt'|'updatedAt'|'preTurnProof'>;
+
+function neverStartedDispatchTime(processing:NeverStartedProcessing,nowMs:number):number|null{
+  if(processing.nativeTurnId?!['running','unknown'].includes(processing.state):processing.state!=='unknown')return null;
+  const writerProof=processing.preTurnProof;
+  if(!processing.nativeTurnId&&writerProof&&writerProof.status!=='consumed')return null;
+  const started=Date.parse(processing.startedAt);
+  // After an authorized continuation loses its reply, wait a full grace from that recorded loss.
+  const graceSince=!processing.nativeTurnId&&writerProof
+    ? Math.max(started,Date.parse(processing.updatedAt)) : started;
+  return nowMs-graceSince>=NEVER_STARTED_GRACE_MS?started:null;
+}
+
+function completedBeforeDispatch(ended:number,started:number,provider:RuntimeProvider):boolean{
+  // Codex only reports the containing Unix second. Its exclusive upper bound must be at or before dispatch.
+  return ended<started&&(provider!=='codex'||ended+1_000<=started);
+}
+export function nativeTurnEndedBeforeDispatch(turn:RuntimeTurn,started:number,provider:RuntimeProvider):boolean{
+  return TERMINAL_TURN.includes(turn.status)&&completedBeforeDispatch(Date.parse(turn.completedAtUtc??''),started,provider);
+}
 /**
  * Task a533cb64. A message whose bound native Turn is not in native history stays unknown and keeps its Session busy, so its
  * recovery gate cannot be resumed (the Leader stalled 11-18 after the host went down between turn/start and the native record).
  * The Turn provably never started when the first page of native history (newest first, as both adapters list it) is readable,
- * does not contain the bound Turn, and every Turn on it had already ended before this dispatch began, and the dispatch began
+ * does not contain the bound Turn, and every Turn on it had already ended before this dispatch began at the provider's precision, and the dispatch began
  * longer ago than the grace. An empty history, a Turn still running, one that ended at or after the dispatch began, or a dispatch
  * inside the grace proves nothing: the message stays unknown.
+ *
+ * With no bound Turn, an all-older page is the history part of the proof. The pump also confirms the Thread is idle and no
+ * current native observation points to an unlisted Turn before passing the refreshed proof to the service. A record still `dispatching`
+ * or `running` without a Turn is not judged: its start may be in flight. A current writer-refusal proof keeps the operation
+ * available for review or continuation.
  */
-export function neverStartedProof(processing:Pick<SessionMessageProcessing,'state'|'nativeTurnId'|'startedAt'>,
-  newestFirst:readonly RuntimeTurn[],nowMs:number):NeverStartedProof|null{
-  const nativeTurnId=processing.nativeTurnId;
-  if(!nativeTurnId||!['running','unknown'].includes(processing.state))return null;
-  const started=Date.parse(processing.startedAt);
-  if(!Number.isFinite(started)||nowMs-started<NEVER_STARTED_GRACE_MS)return null;
+export function neverStartedProof(processing:NeverStartedProcessing,
+  newestFirst:readonly RuntimeTurn[],nowMs:number,provider:RuntimeProvider='codex'):NeverStartedProof|null{
+  const nativeTurnId=processing.nativeTurnId??null;
+  const started=neverStartedDispatchTime(processing,nowMs);
+  if(started===null)return null;
   const newest=newestFirst[0];
   if(!newest||newestFirst.some(turn=>turn.id===nativeTurnId))return null;
-  const ended=(turn:RuntimeTurn)=>Date.parse(turn.completedAtUtc??'');
-  if(!newestFirst.every(turn=>TERMINAL_TURN.includes(turn.status)&&Number.isFinite(ended(turn))&&ended(turn)<started))return null;
-  return {nativeTurnId,newestTurnId:newest.id,newestCompletedAtUtc:new Date(ended(newest)).toISOString(),
+  if(!newestFirst.every(turn=>nativeTurnEndedBeforeDispatch(turn,started,provider)))return null;
+  return {nativeTurnId,newestTurnId:newest.id,newestCompletedAtUtc:new Date(newest.completedAtUtc!).toISOString(),
     processingStartedAt:new Date(started).toISOString()};
 }
 
@@ -436,7 +462,7 @@ export class SessionMessageService {
     });
   }
   /**
-   * Task a533cb64: the bound native Turn never started (see neverStartedProof). The message fails with that reason and is not
+   * Task a533cb64: the bound native Turn never started (see neverStartedProof); likewise an unknown start with no bound Turn. The message fails with that reason and is not
    * resent; its Session's recovery gate then decides as for any failed message. The proof is checked again against the stored
    * processing, so a stale or mismatched proof changes nothing.
    */
@@ -444,15 +470,18 @@ export class SessionMessageService {
     await this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
       if(['completed','failed'].includes(p.state))return;
-      const started=Date.parse(p.startedAt),ended=Date.parse(proof.newestCompletedAtUtc);
-      if(!['running','unknown'].includes(p.state)||!p.nativeTurnId||p.nativeTurnId!==proof.nativeTurnId||proof.newestTurnId===p.nativeTurnId||
-        !Number.isFinite(started)||started!==Date.parse(proof.processingStartedAt)||!Number.isFinite(ended)||ended>=started||
-        Date.parse(this.deps.clock.now())-started<NEVER_STARTED_GRACE_MS)
+      const now=this.deps.clock.now();
+      const nativeTurnId=p.nativeTurnId??null;
+      const started=neverStartedDispatchTime(p,Date.parse(now));
+      const session=required(await tx.getRuntimeSession(p.sessionId),'Session');
+      if(started===null||nativeTurnId!==proof.nativeTurnId||proof.newestTurnId===nativeTurnId||
+        started!==Date.parse(proof.processingStartedAt)||
+        !completedBeforeDispatch(Date.parse(proof.newestCompletedAtUtc),started,sessionProvider(session)))
         throw new DomainError('PROCESSING_STATE','the never-started proof does not match this processing');
       const m=required(await store.getSessionMessage(messageId),'message');
       if(!['processing','unknown'].includes(m.state))throw new DomainError('MESSAGE_STATE','message is not unresolved');
-      const now=this.deps.clock.now();
-      const failure=`Bound native Turn ${p.nativeTurnId} never appeared in native history: the newest native Turn ${proof.newestTurnId} `+
+      const failure=(nativeTurnId===null?`Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch: the newest native Turn ${proof.newestTurnId} `
+        :`Bound native Turn ${p.nativeTurnId} never appeared in native history: the newest native Turn ${proof.newestTurnId} `)+
         `ended at ${proof.newestCompletedAtUtc}, before this dispatch began at ${proof.processingStartedAt}. Treated as never started; not resent.`;
       await store.updateSessionMessageProcessing({...p,state:'failed',failure:failure.slice(0,4000),version:p.version+1,updatedAt:now},p.version);
       await store.updateSessionMessage({...m,state:'failed',version:m.version+1,updatedAt:now},m.version);
