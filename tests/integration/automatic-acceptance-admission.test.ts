@@ -457,7 +457,7 @@ async function conflictingPost(f: Awaited<ReturnType<typeof fixture>>, job: NonN
   return result;
 }
 
-for (const posted of [false,true]) test(`155 holds a contradictory 148 archive with ${posted ? "a later post" : "no later write"}`, async t => {
+for (const posted of [false,true]) test(`156 holds a contradictory 148 archive with ${posted ? "a later post" : "no later write"}`, async t => {
   const f = await fixture(t,"named_agent",true);
   const {taskId,deliveryId} = await f.register("release");
   const mark = () => f.command({type:"task.acceptancePrecondition.mark",taskId,deliveryId,
