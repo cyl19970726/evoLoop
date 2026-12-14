@@ -34,7 +34,7 @@ export function explicitlyUnaccepted(error: unknown): boolean {
     (error.status === 503 && (code === "NATIVE_UNAVAILABLE" || code === "DIRECT_RUNTIME_UNAVAILABLE"));
 }
 
-/** A local per-Session admission conflict: nothing was reserved, so retrying the same draft is safe. */
+/** A local per-Session admission conflict: native delivery did not occur. A reservation may exist, so retry only the same intent. */
 export function retryableInputBusy(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.detail !== null &&
     typeof error.detail === "object" && (error.detail as { code?: unknown }).code === "SESSION_INPUT_BUSY";
@@ -45,7 +45,10 @@ export function directInputClient(token:string,projectId:string,sessionId:string
   const part=encodeURIComponent;
   const base=`/api/projects/${part(projectId)}/sessions/${part(sessionId)}`;
   return {
-    capability:(signal?:AbortSignal)=>request<CapabilityResponse>(token,`${base}/direct-input-capability`,15000,{signal}).then(checkedCapability),
+    capability:(signal?:AbortSignal, context?: DirectInputCommand["context"]) => {
+      const query = context ? `?${new URLSearchParams(context)}` : "";
+      return request<CapabilityResponse>(token, `${base}/direct-input-capability${query}`, 15000, {signal}).then(checkedCapability);
+    },
     submit:(command:DirectInputCommand,signal?:AbortSignal)=>request<DirectInputReceipt>(token,`${base}/direct-inputs`,30000,
       {method:"POST",body:JSON.stringify(command),signal}),
     read:(inputId:string,signal?:AbortSignal)=>request<DirectInputReceipt>(token,`${base}/direct-inputs/${part(inputId)}`,15000,{signal}),

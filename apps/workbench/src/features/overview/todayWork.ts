@@ -68,10 +68,9 @@ export function todayMilestones(projection: StageProjection, rows: readonly Dail
   });
 }
 
-/** The current goal's milestones, which the opening tile, the sentence and 里程碑走到哪 all count, and how many belong to other goals. */
-export function goalMilestoneSplit<T extends { stage: { goalId?: string | null } }>(milestones: readonly T[], goalId: string | null | undefined) {
-  const current = goalId ? milestones.filter(({ stage }) => stage.goalId === goalId) : [...milestones];
-  return { current, others: milestones.length - current.length };
+/** The same current-goal rows feed the opening figures and milestone list. */
+export function milestonesForGoal<T extends { stage: { goalId?: string | null } }>(milestones: readonly T[], goalId: string | undefined) {
+  return goalId ? milestones.filter(({ stage }) => stage.goalId === goalId) : [];
 }
 
 /**

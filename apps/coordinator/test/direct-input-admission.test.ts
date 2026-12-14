@@ -8,6 +8,7 @@ import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
 import { loadIntegrations } from "../src/configuration.js";
+import { createCommunicationAuthority } from "../src/session-messages/communication.js";
 import { createDirectInputAdmission } from "../src/direct-input/integration.js";
 
 const projectId=randomUUID(),sessionId=randomUUID(),roleId=randomUUID(),cwd="/tmp/direct-input-admission";
@@ -50,11 +51,10 @@ async function admissionFor(value:ReturnType<typeof configuration>, taskOnly = f
   return {result,cleanup:()=>rm(root,{recursive:true,force:true})};
 }
 
-test("a task-only team edge blocks insertion even with a matching direct grant", async()=>{
+test("a historical task-only team edge does not veto explicit ordinary and direct grants", async()=>{
   const {result,cleanup}=await admissionFor(configuration(businessActor),true);
   try {
-    await assert.rejects(result.admission(principal,projectId,sessionId),(e:unknown)=>
-      e instanceof DomainError && e.code==="TEAM_TASK_REQUIRED");
+    assert.equal((await result.admission(principal,projectId,sessionId)).grant.canSteer,true);
   } finally {await cleanup();}
 });
 
@@ -101,4 +101,29 @@ test("a refusal names the item that is missing, and a grant written for the busi
   none.sessionMessages={enabled:true,grants:[]}; none.directInputs={enabled:true,grants:[]};
   const both=await refusal(none);
   assert.match(both,/direct input grant[\s\S]*ordinary message grant/, "both are named when both are missing");
+});
+
+test("task-scoped insertion requires the fixed project revision, both participants and the separate direct grant", async () => {
+  const context = {taskId:randomUUID(),taskRevisionId:randomUUID()};
+  const value = {...configuration(businessActor),projectOwners:[]};
+  value.sessionMessages.grants = [];
+  const settings = async () => value as unknown as Awaited<ReturnType<typeof loadIntegrations>>;
+  const auth = createCommunicationAuthority(settings, async () => [senderActor,businessActor].map(actorId => ({
+    ...principal,actorId,token:"unused",identityKind:"agent" as const,decisions:false,
+  })));
+  const reader = {
+    getRuntimeSession:async () => session,
+    getTaskRevision:async (task:string,rev:string) => task === context.taskId && rev === context.taskRevisionId ? context : null,
+    openTaskCommunicationParticipants:async () => [{actorId:senderActor,sessionId:null},{actorId:businessActor,sessionId}],
+  };
+  const adapter = createDirectInputAdmission({configuration:settings, ordinaryGrant:auth.ordinaryGrant,
+    uow:{read:async (_p:string,fn:(r:typeof reader)=>unknown)=>fn(reader)} as UnitOfWork,
+    pool:{query:async()=>({rows:[{}]})} as never,currentProjectWriter:async()=>true,
+    currentSessionExecutionAuthority:async()=>true,allowedCwd:async()=>true});
+  const admit = (scope?:typeof context) => adapter.admission(principal,projectId,sessionId,scope);
+  await assert.rejects(admit(),/规则三/);
+  await assert.rejects(admit({...context,taskRevisionId:randomUUID()}),/固定修订/);
+  assert.equal((await admit(context)).grant.receiverActorId,businessActor);
+  value.directInputs.grants = [];
+  await assert.rejects(admit(context),/direct input grant/);
 });
