@@ -243,9 +243,16 @@ export class PgSessionMessages implements SessionMessageTransaction {
     if (direct.rows.some(row => row.context_task_id !== (v.context?.taskId ?? null) ||
         row.context_task_revision_id !== (v.context?.taskRevisionId ?? null) || row.sender_origin !== (v.senderOrigin ?? null)))
       throw new DomainError("INPUT_ID_CONFLICT","Queued input must retain the original Task context and sender origin");
-    await this.client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,link_id,sender_actor_id,sender_origin,content,context_task_id,context_task_revision_id,reply_to_message_id,state,version,created_at,updated_at,review_nominator_class)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$16,$8,$9,$10,$11,$12,$13,$14,$15,$17)`,
-      [v.projectId,v.id,v.operationId,v.target.kind,v.target.kind==='owned'?v.target.sessionId:null,v.target.kind==='external'?v.target.linkId:null,v.senderActorId,v.content,v.context?.taskId??null,v.context?.taskRevisionId??null,v.replyToMessageId,v.state,v.version,v.createdAt,v.updatedAt,v.senderOrigin==='hub'?'hub':null,v.reviewNominatorClass??null]);
+    const values = [v.projectId,v.id,v.operationId,v.target.kind,v.target.kind==='owned'?v.target.sessionId:null,
+      v.target.kind==='external'?v.target.linkId:null,v.senderActorId,v.senderOrigin==='hub'?'hub':null,v.content,
+      v.context?.taskId??null,v.context?.taskRevisionId??null,v.replyToMessageId,v.state,v.version,v.createdAt,v.updatedAt];
+    // Ordinary messages also run during pre-150 upgrades. A nomination must persist its class in the same insert.
+    const nomination = v.reviewNominatorClass;
+    if (nomination) values.push(nomination);
+    await this.client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,link_id,
+      sender_actor_id,sender_origin,content,context_task_id,context_task_revision_id,reply_to_message_id,state,version,
+      created_at,updated_at${nomination ? ',review_nominator_class' : ''})
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16${nomination ? ',$17' : ''})`, values);
   }
   async updateSessionMessage(v:SessionMessageRecord,expectedVersion:number):Promise<void>{
     this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message SET state=$3,version=$4,updated_at=GREATEST(updated_at,$5),blocked_reason=$7
