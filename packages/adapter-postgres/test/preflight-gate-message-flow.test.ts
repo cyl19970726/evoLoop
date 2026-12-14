@@ -1,11 +1,13 @@
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
 import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import pg from "pg";
 import { CodexAppServerAdapter } from "@evoloop/adapter-codex-app-server";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
@@ -38,6 +40,7 @@ const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${sch
 const uow = new PostgresUnitOfWork(pool);
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const p = randomUUID(), role = randomUUID(), roleRev = randomUUID();
+const runProcess = promisify(execFile);
 const lead: Principal = { actorId: "lead", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
 const human: Principal = { actorId: "human-actor", projectIds: [p], permissions: ["task", "document", "session"] };
 const clock = { now: () => new Date().toISOString() };
@@ -391,7 +394,12 @@ async function interruptedNoticeFixture() {
   const immediateDelivery = async () => (await pool.query(`SELECT d.state,d.reason,d.message_id,d.operation_id,d.attempted_at::text
     FROM session_attention_delivery d JOIN session_attention a USING(project_id,attention_id)
     WHERE d.project_id=$1 AND a.event_id=$2 AND d.recipient_session_id=$3`, [p, original, recipient])).rows[0];
-  return { original, sessionId, recipient, confirmExit, longThreshold, recover, post, pump, notices, immediateDelivery };
+  const restart = async () => {
+    const script = fileURLToPath(new URL("./session-attention-restart-fixture.ts", import.meta.url));
+    const { stdout } = await runProcess(process.execPath, ["--import", "tsx", script, schema, p, sessionId, recipient], { timeout: 20_000 });
+    assert.deepEqual(JSON.parse(stdout), { postAttempts: 0 }, "a fresh process only reads the original receipt");
+  };
+  return { original, sessionId, recipient, confirmExit, longThreshold, recover, post, pump, restart, notices, immediateDelivery };
 }
 
 for (const first of ["long threshold", "execution loss"] as const) {
@@ -407,9 +415,12 @@ for (const first of ["long threshold", "execution loss"] as const) {
     assert.equal(initial.length, 1);
     if (first === "long threshold") await f.confirmExit();
     else await f.longThreshold();
-    await f.pump().tick();
-    await f.pump().tick();
+    await f.restart();
+    await f.restart();
     assert.deepEqual(await f.notices(), initial);
+    const { rows: receipts } = await pool.query(`SELECT state,message_id FROM session_attention_delivery
+      WHERE project_id=$1 AND operation_id=$2 AND recipient_session_id=$3`, [p, initial[0].operation_id, f.recipient]);
+    assert.deepEqual(receipts, [{ state: "posted", message_id: initial[0].message_id }]);
     assert.ok((await readWorkBoard(pool, p)).awaitingLeader.some(item => item.id === f.sessionId && item.executionLoss));
     await f.recover();
     await refreshSessionStalls(pool, 1, null, new Date());
@@ -468,9 +479,8 @@ for (const outcome of ["applied", "rejected"] as const) {
     const original = await f.immediateDelivery();
     assert.ok(original.attempted_at);
     await f.recover();
-    const restart = () => f.pump(async () => assert.fail("a recovered source must only reconcile its receipt"));
-    await restart().tick();
-    await restart().tick();
+    await f.restart();
+    await f.restart();
     const settled = await f.immediateDelivery();
     assert.equal(settled.operation_id, original.operation_id);
     assert.equal(settled.attempted_at, original.attempted_at);
