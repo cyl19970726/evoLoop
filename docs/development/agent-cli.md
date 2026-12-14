@@ -121,7 +121,7 @@ evoloop work task "$TASK" --brief
 ```
 
 - 有 Session 的成员进入该会话队伍。用 `work assignment "$TASK"` 和 `work board --brief` 核对排队、确认与运行。签署身份变化会挂起，先核对身份再安排。
-- 没有 Session 的成员可在工作台“我的承接”打开任务，或用本人身份读待办，先看原 Task，再按下列路径回应。版本取最新交接的 `version`，每次动作后重读。无法执行时用 `return` 并写清缺项。调度人撤回用 `release`，需要 Task 决定权。
+- 没有 Session 的成员可在工作台“我的承接”打开任务，或用本人身份读待办，先看原 Task，再按下列路径回应。版本取最新交接的 `version`，每次动作后重读。无法执行时用 `return` 并写清缺项。原派单人撤回用 `release`，需要 Task 决定权。
 
 ```sh
 evoloop work inbox
@@ -130,6 +130,15 @@ evoloop work handoff accept "$TASK" --version "$HANDOFF_VERSION" --reason "已�
 evoloop work handoffs "$TASK"
 evoloop work handoff submit "$TASK" --version "$ACCEPTED_VERSION" --reason "$EVIDENCE"
 ```
+
+接收人提交或退回后，原派单人用有 Task 决定权的身份读取 `work handoffs "$TASK"`，取最新交接版本并选择一个动作。
+
+```sh
+evoloop work handoff approve "$TASK" --version "$RESPONSE_VERSION" --reason "已核对原件"
+evoloop work handoff send-back "$TASK" --version "$RESPONSE_VERSION" --condition 2 --reason "缺少第二项要求的回读记录"
+```
+
+接受后，在 Task 详情按交接的 `deliveryId` 回读交付。`technicalEvidence` 是接收人的原文，交付地址指向这段原文的固定文档修订，文档记录原任务修订及交接版本。若任务尚待开始，接受命令在同一事务中按原有开工条件启动它。接受接收人的退回说明会产生技术结果为 failed 的交付。派单人退回重办时，接收人可在待办中读原判据和原因，再次接手并提交。
 
 `work inbox` 只列当前身份未处理完的交接。历史按新到旧返回，两个列表都可用 `--limit` 和 `--cursor` 继续读。提交证据不会自动签署 Delivery 或关闭 Task。失败后按[未知结果与本地回执](#未知结果与本地回执)回查。写操作可给 `--operation UUID`，未知时保留原 ID，不能换 ID 重发。
 

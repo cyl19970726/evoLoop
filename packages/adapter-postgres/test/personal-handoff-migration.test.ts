@@ -184,3 +184,28 @@ test("the 142 handoff trigger waits for the same transaction-scoped project lock
   }
   assert.equal((await f.changes(task.taskId))[0]?.entity_kind, "personal_handoff");
 });
+
+test("147 releases a pre-upgrade handoff even after reopening, and leaves ongoing work assigned", async t => {
+  const f = await fixture(t);
+  await f.upTo(142);
+  await f.seedProject();
+  await f.seedTeam();
+  const reopened = await f.seedTask(), ongoing = await f.seedTask();
+  await f.handoff(f.pool, reopened, handoffAt);
+  await f.handoff(f.pool, ongoing, handoffAt);
+  const uow = new PostgresUnitOfWork(f.pool);
+  for (const state of ["cancelled", "todo"] as const) {
+    await uow.transaction(f.projectId, async tx => {
+      const task = (await tx.getTask(reopened.taskId))!;
+      const prior = (await tx.getTaskRevision(task.id, task.currentRevisionId))!;
+      const revision = {...prior, id: randomUUID(), state, version: prior.version + 1};
+      await tx.insertTaskRevision(revision);
+      await tx.updateTask({...task, state, version: revision.version, currentRevisionId: revision.id}, task.version);
+    });
+  }
+  await f.upTo(147);
+  assert.deepEqual(await f.upTo(147), []);
+  const history = (id: string) => f.pool.query("SELECT state FROM task_handoff_revision WHERE project_id=$1 AND task_id=$2 ORDER BY version", [f.projectId,id]);
+  assert.deepEqual((await history(reopened.taskId)).rows.map(row => row.state), ["assigned", "released"]);
+  assert.deepEqual((await history(ongoing.taskId)).rows.map(row => row.state), ["assigned"]);
+});

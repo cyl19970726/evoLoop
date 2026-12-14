@@ -94,7 +94,7 @@ export async function guardTeamCommand(tx: Transaction, principal: Principal, c:
     await requireNoHumanHandoff(tx, c.taskId);
 }
 
-export async function applyTeam(tx: Transaction, principal: Principal, c: TeamCommand, at: string, deps: WorkflowDependencies) {
+export async function applyTeam(tx: Transaction, principal: Principal, c: Exclude<TeamCommand, {type: "task.handoff.approve" | "task.handoff.sendBack"}>, at: string, deps: WorkflowDependencies) {
   const store = tx.team ?? fail("CAPABILITY_UNAVAILABLE", "Team storage unavailable");
   const { projectId, operationId } = c, actorId = principal.actorId;
   const done = (entityId: string, version: number) => ({
@@ -155,6 +155,7 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: TeamCo
     if (!previous || !active(previous)) fail("HANDOFF_INACTIVE", "No personal handoff to act on");
     if (previous.version !== c.expectedVersion) fail("VERSION_CONFLICT", "Handoff changed");
     if (c.type === "task.handoff.release") {
+      if (actorId !== previous.assignedBy) fail("DISPATCHER_REQUIRED", "Only the original dispatcher may release the handoff");
       await store.append({ ...previous, version, actorId, at, state: "released", note: c.reason });
     } else {
       if (previous.recipientActorId !== actorId) fail("RECIPIENT_MISMATCH", "Only the named recipient may respond");
