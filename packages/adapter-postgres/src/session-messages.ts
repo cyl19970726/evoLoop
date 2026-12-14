@@ -246,7 +246,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
     const values = [v.projectId,v.id,v.operationId,v.target.kind,v.target.kind==='owned'?v.target.sessionId:null,
       v.target.kind==='external'?v.target.linkId:null,v.senderActorId,v.senderOrigin==='hub'?'hub':null,v.content,
       v.context?.taskId??null,v.context?.taskRevisionId??null,v.replyToMessageId,v.state,v.version,v.createdAt,v.updatedAt];
-    // Ordinary messages also run during pre-150 upgrades. A nomination must persist its class in the same insert.
+    // Ordinary messages also run during pre-157 upgrades. A nomination must persist its class in the same insert.
     const nomination = v.reviewNominatorClass;
     if (nomination) values.push(nomination);
     await this.client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,link_id,
