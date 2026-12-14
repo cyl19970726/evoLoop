@@ -2,6 +2,8 @@
 // had nobody to tell (`session_attention_skip`). Each statement runs on its own.
 type Queryable = { query(sql: string, params?: unknown[]): Promise<unknown> };
 
+export const RESOLVED_ATTENTION_POST_REJECTED = "RESOLVED_ATTENTION_POST_REJECTED";
+
 export async function ensureSessionAttentionDelivery(db: Queryable, projectId: string, attentionId: string,
   recipientSessionId: string, recipientActorId: string): Promise<void> {
   await db.query(`INSERT INTO session_attention_delivery AS d(project_id,attention_id,recipient_session_id,recipient_actor_id)
@@ -43,14 +45,23 @@ export async function markSessionAttentionPosted(db: Queryable, projectId: strin
     [projectId, attentionId, recipientSessionId, messageId, operationId]);
 }
 
-/** Rotate only after a definite refusal. An uncertain commit keeps its original identifiers. */
+/** Retry a definite refusal only while the stall is open. Preserve the original receipt after resolution. */
 export async function markSessionAttentionBlocked(db: Queryable, projectId: string, attentionId: string,
   recipientSessionId: string, operationId: string | null, reason: string, definitelyRejected: boolean): Promise<void> {
-  await db.query(`UPDATE session_attention_delivery SET state='blocked',reason=$5,
-    operation_id=CASE WHEN $6 THEN gen_random_uuid() ELSE operation_id END,
-    attempted_at=CASE WHEN $6 THEN NULL ELSE attempted_at END,updated_at=now()
-    WHERE project_id=$1 AND attention_id=$2 AND recipient_session_id=$3 AND operation_id IS NOT DISTINCT FROM $4::uuid AND state<>'posted'`,
-    [projectId, attentionId, recipientSessionId, operationId, reason, definitelyRejected]);
+  await db.query(`WITH stall AS (
+      SELECT resolved_at FROM session_stall_incident WHERE project_id=$1 AND attention_id=$2 AND $6::boolean FOR UPDATE
+    ), decision AS (
+      SELECT EXISTS (SELECT 1 FROM stall WHERE resolved_at IS NOT NULL) AS settled_rejection
+    )
+    UPDATE session_attention_delivery d SET state='blocked',
+      reason=CASE WHEN settled_rejection THEN $7 ELSE $5 END,
+      operation_id=CASE WHEN $6 AND NOT settled_rejection THEN gen_random_uuid() ELSE d.operation_id END,
+      attempted_at=CASE WHEN $6 AND NOT settled_rejection THEN NULL ELSE d.attempted_at END,
+      updated_at=now()
+    FROM decision
+    WHERE d.project_id=$1 AND d.attention_id=$2 AND d.recipient_session_id=$3
+      AND d.operation_id IS NOT DISTINCT FROM $4::uuid AND d.state<>'posted' AND d.reason IS DISTINCT FROM $7`,
+    [projectId, attentionId, recipientSessionId, operationId, reason, definitelyRejected, RESOLVED_ATTENTION_POST_REJECTED]);
 }
 
 export async function recordSessionAttentionSkip(db: Queryable, projectId: string, attentionId: string, reason: string): Promise<void> {

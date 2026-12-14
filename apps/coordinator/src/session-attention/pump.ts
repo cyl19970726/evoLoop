@@ -1,7 +1,8 @@
 // Repeated failures and sustained stalls share the same requirements notification outlet.
 // Each delivery owns one original message and operation until its receipt is known.
 import { claimSessionAttentionPost, clearSessionAttentionSkip, ensureSessionAttentionDelivery,
-  markSessionAttentionBlocked, markSessionAttentionPosted, readSessionAttentionPost, recordSessionAttentionSkip } from "@evoloop/adapter-postgres/session-attention";
+  markSessionAttentionBlocked, markSessionAttentionPosted, readSessionAttentionPost, recordSessionAttentionSkip,
+  RESOLVED_ATTENTION_POST_REJECTED } from "@evoloop/adapter-postgres/session-attention";
 import type { WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 
@@ -123,8 +124,9 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
       FROM session_attention a LEFT JOIN session_stall_incident i USING(project_id,attention_id)
     )
     SELECT a.* FROM items a WHERE a.active OR EXISTS (SELECT 1 FROM session_attention_delivery d
-      WHERE d.project_id=a.project_id AND d.attention_id=a.attention_id AND d.state<>'posted' AND d.attempted_at IS NOT NULL)
-    ORDER BY a.created_at`, [days])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
+      WHERE d.project_id=a.project_id AND d.attention_id=a.attention_id AND d.state<>'posted'
+        AND d.attempted_at IS NOT NULL AND d.reason IS DISTINCT FROM $2)
+    ORDER BY a.created_at`, [days, RESOLVED_ATTENTION_POST_REJECTED])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
       sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null, createdAt: isoTime(r.created_at),
       active: r.active === true,
       ...(r.started_at ? { startedAt: isoTime(r.started_at), causeMessageId: r.cause_message_id ? String(r.cause_message_id) : null } : {}) })),

@@ -50,7 +50,8 @@ WITH legacy AS (
         AND j.result->>'status'='applied' AND j.result->>'entityId'=m.message_id::text
         AND (m.message_id=l.message_id OR m.content=l.legacy_text OR m.operation_id=l.execution_operation)
       WHERE m.project_id=l.project_id AND m.target_kind='owned' AND m.session_id=l.recipient_session_id
-        AND m.created_at>=l.attention_at AND m.context_task_id IS NULL AND m.reply_to_message_id IS NULL
+        -- The command clock records milliseconds, while the original attention timestamp can have microseconds.
+        AND m.created_at>=date_trunc('milliseconds',l.attention_at) AND m.context_task_id IS NULL AND m.reply_to_message_id IS NULL
         AND (m.message_id=l.message_id OR m.message_id=l.execution_message
           OR m.operation_id=l.execution_operation
           OR strpos(m.content,format('这是系统生成的关注项（%s），同一原因只发一次。',l.attention_id))>0)

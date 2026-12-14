@@ -17,7 +17,7 @@ import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL!;
 
-async function fixture(t: TestContext, legacy = false) {
+async function fixture(t: TestContext, legacy = false, now = () => new Date().toISOString()) {
   const schema = "stall_" + randomUUID().replaceAll("-", "");
   if (legacy) {
     const dir = resolve("packages/adapter-postgres/migrations");
@@ -36,7 +36,7 @@ async function fixture(t: TestContext, legacy = false) {
   const projectId = randomUUID(), roleId = fixtureRoleId("stall-fixture"), source = randomUUID(), recipient = randomUUID();
   const sender: Principal = { actorId: "notifier", projectIds: [projectId], permissions: ["task", "session", "document", "management"], decisions: true };
   const uow = new PostgresUnitOfWork(pool);
-  const workflow = new WorkflowService({ uow, clock: { now: () => new Date().toISOString() },
+  const workflow = new WorkflowService({ uow, clock: { now },
     ids: { next: randomUUID }, hasher: { hash: input => createHash("sha256").update(input).digest("hex") } });
   await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'isolated alerts',now())", [projectId]);
   await seedFixtureRole(pool, projectId, roleId);
@@ -68,18 +68,29 @@ async function fixture(t: TestContext, legacy = false) {
 }
 
 test("upgrade from 144 recovers the real legacy notice and its operation", async t => {
-  const f = await fixture(t, true);
-  const taskId = randomUUID(), attentionId = randomUUID(), messageId = randomUUID(), operationId = randomUUID();
+  const second = new Date().toISOString().slice(0, -5);
+  let commandTime = second + ".123Z";
+  const f = await fixture(t, true, () => commandTime);
+  const taskId = randomUUID(), attentionTime = second + ".123456Z";
   const task = await f.workflow.execute(f.sender, { projectId: f.projectId, operationId: randomUUID(), type: "task.create",
     taskId, title: "legacy attention", content: "fixture", acceptance: "check fixture", owner: f.roleId });
   assert.equal(task.status, "applied");
   const { revision } = await f.workflow.getTask(f.sender, f.projectId, taskId);
-  const item = { projectId: f.projectId, attentionId, sessionId: f.source, cause: "RECIPIENT_UNBOUND", taskId, createdAt: new Date().toISOString() };
-  await f.pool.query(`INSERT INTO session_attention(project_id,attention_id,session_id,event_id,cause,task_id,task_revision_id)
-    VALUES($1,$2,$3,$2,$4,$5,$6)`, [f.projectId, attentionId, f.source, item.cause, taskId, revision.id]);
-  await f.pool.query(`INSERT INTO session_attention_delivery(project_id,attention_id,recipient_session_id,state,reason)
-    VALUES($1,$2,$3,'blocked','POST_FAILED: lost acknowledgement')`, [f.projectId, attentionId, f.recipient]);
-  assert.deepEqual(await f.post(f.projectId, f.recipient, attentionText(item), messageId, operationId), { ok: true });
+  const item = { projectId: f.projectId, sessionId: f.source, cause: "RECIPIENT_UNBOUND", taskId, createdAt: attentionTime };
+  const delivered = [
+    { label: "blocked in the same millisecond", state: "blocked", reason: "POST_FAILED: lost acknowledgement", timestamp: second + ".123Z" },
+    { label: "pending in the same millisecond", state: "pending", reason: null, timestamp: second + ".123Z" },
+    { label: "blocked in the following millisecond", state: "blocked", reason: "POST_FAILED: lost acknowledgement", timestamp: second + ".124Z" },
+  ].map(sample => ({ ...sample, attentionId: randomUUID(), messageId: randomUUID(), operationId: randomUUID() }));
+  for (const sample of delivered) {
+    commandTime = sample.timestamp;
+    await f.pool.query(`INSERT INTO session_attention(project_id,attention_id,session_id,event_id,cause,task_id,task_revision_id,created_at)
+      VALUES($1,$2,$3,$2,$4,$5,$6,$7)`, [f.projectId, sample.attentionId, f.source, item.cause, taskId, revision.id, attentionTime]);
+    await f.pool.query(`INSERT INTO session_attention_delivery(project_id,attention_id,recipient_session_id,state,reason)
+      VALUES($1,$2,$3,$4,$5)`, [f.projectId, sample.attentionId, f.recipient, sample.state, sample.reason]);
+    assert.deepEqual(await f.post(f.projectId, f.recipient, attentionText({ ...item, attentionId: sample.attentionId }),
+      sample.messageId, sample.operationId), { ok: true });
+  }
   const unsent = randomUUID(), ambiguous = randomUUID();
   for (const [id, state, reason] of [[unsent, "pending", null], [ambiguous, "blocked", "POST_FAILED: missing old operation"]]) {
     await f.pool.query(`INSERT INTO session_attention(project_id,attention_id,session_id,event_id,cause,task_id,task_revision_id)
@@ -87,6 +98,7 @@ test("upgrade from 144 recovers the real legacy notice and its operation", async
     await f.pool.query(`INSERT INTO session_attention_delivery(project_id,attention_id,recipient_session_id,state,reason)
       VALUES($1,$2,$3,$4,$5)`, [f.projectId, id, f.recipient, state, reason]);
   }
+  commandTime = new Date().toISOString();
   await migrate(databaseUrl, f.schema);
   await migrate(databaseUrl, f.schema);
   await f.pump().tick();
@@ -94,10 +106,18 @@ test("upgrade from 144 recovers the real legacy notice and its operation", async
   const receiptFor = async (id: string) => (await f.pool.query(
     "SELECT state,message_id,operation_id FROM session_attention_delivery WHERE project_id=$1 AND attention_id=$2",
     [f.projectId, id])).rows[0];
-  assert.deepEqual(await receiptFor(attentionId), { state: "posted", message_id: messageId, operation_id: operationId });
+  const messages = await f.received();
+  for (const sample of delivered) {
+    await t.test(sample.label, async () => {
+      assert.deepEqual(messages.filter(message => message.content.includes(sample.attentionId)).map(message => [message.message_id, message.operation_id]),
+        [[sample.messageId, sample.operationId]]);
+      assert.deepEqual(await receiptFor(sample.attentionId),
+        { state: "posted", message_id: sample.messageId, operation_id: sample.operationId });
+    });
+  }
   assert.equal((await receiptFor(unsent)).state, "posted");
   assert.deepEqual(await receiptFor(ambiguous), { state: "blocked", message_id: null, operation_id: null });
-  assert.equal((await f.received()).length, 2);
+  assert.equal(messages.length, 4);
 });
 
 test("a resolved stall reconciles an accepted message without sending again", async t => {
@@ -114,6 +134,47 @@ test("a resolved stall reconciles an accepted message without sending again", as
   await f.pump(async () => { assert.fail("a resolved incident must not send"); }).tick();
   assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: notice.message_id, operation_id: notice.operation_id }]);
   assert.equal((await f.received()).length, 1);
+});
+
+test("a resolved stall retains the original rejected operation and its attempt timestamp", async t => {
+  const f = await fixture(t);
+  const message = await f.queue("2026-12-13T03:52:00Z");
+  await f.scan("2026-12-13T04:02:01Z");
+  const delivery = async () => (await f.pool.query(`SELECT state,reason,operation_id,attempted_at::text
+    FROM session_attention_delivery WHERE project_id=$1`, [f.projectId])).rows[0];
+  const recipientState = (state: "unknown" | "ready") => f.pool.query(
+    "UPDATE runtime_session SET state=$3,version=version+1,updated_at=now() WHERE project_id=$1 AND session_id=$2",
+    [f.projectId, f.recipient, state]);
+  let outcome: Awaited<ReturnType<typeof f.post>> | undefined;
+  await f.pump(async (...args) => {
+    await recipientState("unknown");
+    outcome = await f.post(...args);
+    throw new Error("lost refusal acknowledgement");
+  }).tick();
+  assert.deepEqual(outcome, {
+    ok: false, reason: "MESSAGE_POST_REJECTED:SESSION_NOT_READY", definitelyRejected: true,
+  });
+  const original = await delivery();
+  assert.ok(original.attempted_at);
+  await recipientState("ready");
+  await f.cancel(message, "2026-12-13T04:03:00Z");
+  await f.scan("2026-12-13T04:03:01Z");
+  let sent = 0;
+  const restart = () => f.pump(async () => { sent += 1; throw new Error("resolved incident attempted delivery"); });
+  await restart().tick();
+  await restart().tick();
+  const settled = await delivery();
+  assert.equal(settled.state, "blocked");
+  assert.equal(settled.operation_id, original.operation_id);
+  assert.equal(settled.attempted_at, original.attempted_at);
+  const { rows: [receipt] } = await f.pool.query(
+    "SELECT result FROM operation_journal WHERE project_id=$1 AND operation_id=$2", [f.projectId, settled.operation_id]);
+  assert.equal(receipt?.result.status, "rejected");
+  assert.equal(receipt?.result.code, "SESSION_NOT_READY");
+  assert.equal(sent, 0);
+  assert.deepEqual(await f.received(), []);
+  assert.deepEqual(await pgSessionAttentionStore(f.pool).open(7), []);
+  assert.deepEqual(await openOwnerSessionAttention(f.pool, f.projectId), []);
 });
 
 test("two non-overlapping stalls between scans have separate causes and notifications", async t => {
