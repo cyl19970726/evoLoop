@@ -652,16 +652,19 @@ test('session input CLI inserts into the running Turn, queues, names a missing g
   const inputId = '00000000-0000-4000-8000-000000000023', operationId = '00000000-0000-4000-8000-000000000024';
   const queueId = '00000000-0000-4000-8000-000000000025', queueOperation = '00000000-0000-4000-8000-000000000026';
   const directory = await mkdtemp(join(tmpdir(), 'evoloop-input-cli-'));
+  const context = {taskId:'00000000-0000-4000-8000-000000000027',taskRevisionId:'00000000-0000-4000-8000-000000000028'};
+  const flags = ['--context-task',context.taskId,'--context-revision',context.taskRevisionId];
+  let scopeRead = '';
   const base = `/api/projects/${projectId}`;
   let capability: Record<string, unknown> = { available: true, mode: 'steer', expectedTurnId: 'turn-7', reasonCode: 'READY_TO_STEER' };
   let submitted: Record<string, unknown> | null = null, posted: Record<string, unknown> | null = null, direct: Record<string, unknown> | null = null, queued_posted = false;
   const fetch = mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     if (path === '/api/session') return new Response(JSON.stringify({ principal: { actorId: 'requirements', projectIds: [projectId] } }));
-    if (path === `${base}/sessions/${sessionId}/direct-input-capability`) return new Response(JSON.stringify(capability));
+    if (path === `${base}/sessions/${sessionId}/direct-input-capability`) { scopeRead = new URL(String(url)).searchParams.toString(); return new Response(JSON.stringify(capability)); }
     if (path === `${base}/sessions/${sessionId}/direct-inputs` && init?.method === 'POST') {
       submitted = JSON.parse(String(init.body));
-      direct = { inputId, operationId, mode: 'steer', state: 'accepted', actualTurnId: 'turn-7', reason: null };
+      direct = { inputId, operationId, context, mode: 'steer', state: 'accepted', actualTurnId: 'turn-7', reason: null };
       return new Response(JSON.stringify(direct));
     }
     if (path.startsWith(`${base}/sessions/${sessionId}/direct-inputs/`)) {
@@ -676,9 +679,10 @@ test('session input CLI inserts into the running Turn, queues, names a missing g
   const env = { EVOLOOP_TOKEN: 'fixture', EVOLOOP_STATE_DIR: directory };
   try {
     // insert while the Leader runs: the current Turn ID from the capability is the expected Turn
-    const inserted = await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'insert', '--content', 'Also check X', '--input', inputId, '--operation', operationId], env);
+    const inserted = await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'insert', '--content', 'Also check X', '--input', inputId, '--operation', operationId, ...flags], env);
     assert.equal(inserted.code, 0, inserted.stderr);
-    assert.deepEqual(submitted, { inputId, operationId, content: 'Also check X', expectedTurnId: 'turn-7' });
+    assert.equal(scopeRead,new URLSearchParams(context).toString());
+    assert.deepEqual(submitted, { inputId, operationId, context, content: 'Also check X', expectedTurnId: 'turn-7' });
     const insertedBody = JSON.parse(inserted.stdout);
     assert.equal(insertedBody.outcome, 'inserted'); assert.equal(insertedBody.inputId, inputId);
     assert.match(inserted.stderr, new RegExp(inputId), 'the IDs are printed before the send, so a lost answer can be read back');
@@ -686,8 +690,9 @@ test('session input CLI inserts into the running Turn, queues, names a missing g
     const shown = JSON.parse((await run(['session', 'input', 'show', sessionId, inputId, '--project', projectId], env)).stdout);
     assert.equal(shown.outcome, 'inserted'); assert.equal(shown.via, 'direct-input');
     // queue: an ordinary message with the same ID, read back as queued
-    const queued = await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'queue', '--content', 'After this Turn', '--input', queueId, '--operation', queueOperation], env);
+    const queued = await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'queue', '--content', 'After this Turn', '--input', queueId, '--operation', queueOperation, ...flags], env);
     assert.equal(queued.code, 0, queued.stderr);
+    assert.deepEqual(posted?.context,context);
     assert.equal(posted?.type, 'session.message.post'); assert.equal(posted?.messageId, queueId); assert.equal(posted?.operationId, queueOperation);
     assert.equal(JSON.parse(queued.stdout).outcome, 'queued');
     const shownQueue = JSON.parse((await run(['session', 'input', 'show', sessionId, queueId, '--project', projectId], env)).stdout);

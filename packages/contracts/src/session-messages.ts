@@ -7,10 +7,12 @@ const note = z.string().trim().min(1).max(4000);
 const startIdentity = z.string().trim().min(1).max(240);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const base = { projectId: id, operationId: id };
+export const messageTaskContext = z.strictObject({ taskId: id, taskRevisionId: id });
+export type MessageTaskContext = z.infer<typeof messageTaskContext>;
 export const sessionMessageCommands = [
   z.strictObject({ ...base, type: z.literal("session.message.post"), messageId: id,
     target: sessionTargetSchema, content: z.string().trim().min(1).max(16000),
-    context: z.strictObject({ taskId: id, taskRevisionId: id }).optional(), replyToMessageId: id.optional() }),
+    context: messageTaskContext.optional(), replyToMessageId: id.optional() }),
   z.strictObject({ ...base, type: z.literal("session.message.cancel"), messageId: id,
     expectedVersion: z.number().int().positive(), reason: note }),
   /** The sender keeps a message that a Run stop marked superseded: it becomes deliverable again. (Cancelling it is session.message.cancel.) */

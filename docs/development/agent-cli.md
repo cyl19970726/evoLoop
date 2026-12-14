@@ -34,15 +34,15 @@
 | `runtime.materialCli` | Role 级 CLI 绑定：`{projectId, roleId, sessionActorId, cliActorId, command}`；`sessionActorId` 是调用 `session prepare` 的身份，`command` 是该业务身份 CLI 包装脚本的绝对路径，**只能含字母、数字和 `_ . / -`**（可再带一个以空格分隔的绝对路径参数）；含 `@`、`+`、空格等其他字符的路径会在预检里被直接判为不可用（`material_cli_incompatible`，不会去运行它），看起来像“CLI 太旧”，换到符合的路径即可 | `material_cli`、`material_cli_incompatible` | 每次重读 |
 | `residentQueue.roleActors` | Role → 业务身份映射：`{projectId, roleId, actorId}`；`actorId` 必须等于上一行**Role 级**条目的 `cliActorId`；Session 有自己按 `sessionId` 精确的 `materialCli` 条目时，`session prepare` 按那一条判断，不要求等于这里（见下） | **`role_actor`**（没有这一项）、`material_cli_actor_mismatch`（Session 没有自己的精确绑定，Role 级条目与这里不一致） | 每次重读，**不需要重启** |
 | `residentQueue.enabled` | 为 `true`，上一行才被采用 | `role_actor` | 每次重读 |
-| `sessionMessages.grants`（新业务身份 → Leader） | **必配**：`sessionId` 指 Leader Session，`senderActorId` 是新业务身份，`receiverActorId`、`receiverRoleId` 与 `cwd` 取 Leader 的，`enabled` 为 `true` | 不在 prepare 检查；漏配时发送当场报 `MESSAGE_GRANT_MISSING`，消息不保存 | 每次重读 |
-| `sessionMessages.grants`（Leader → 新业务身份） | **必配**：`sessionId` 指新 Session，`senderActorId` 是 Leader，`receiverActorId`、`receiverRoleId` 与 `cwd` 取新 Session 的，`enabled` 为 `true`；`sessionMessages.enabled` 也须为 `true` | 同上 | 每次重读 |
+| `sessionMessages.enabled` | 启用普通消息。服务根据项目中枢身份和未关闭任务的参与关系核对通路 | 发送时检查 | 每次重读 |
+| `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"` | 发送和派发时检查 | 每次重读 |
 | `runtime.roleSkills` | Role 的业务 skill 路径；缺省为项目业务 skill | `role_skill` | 每次重读 |
 
 `role_actor` 一个代码对应三种情形，`missingDetails` 会说清是哪一种：`residentQueue` 未启用；已启用但没有这个 Role 的映射（要加 `{"projectId":"<项目>","roleId":"<Role>","actorId":"<业务身份>"}`）；有映射但该 `actorId` 在身份文件里对本项目没有任务、文档或 Session 写权限。以上“每次重读”按代码核对（`apps/coordinator/src/main.ts` 的 `sessionPreparation` 每次调用都重读 integrations 与身份文件），未在运行中的实例上逐项验证；仍以所连服务的实际回读为准。
 
-**双向消息授权是编制必配，不是“需要时”。** 上表两个方向都要有；只配别人给新 Session 发消息、或只配新 Session 给 Leader 发消息，都会让另一端在真实对话时被拒绝。`session prepare` 不检查这些 grant，所以准备成功不代表消息通路可用。
+Leader、需求身份和项目所有者可以双向联系项目会话。系统调度、定时和结果通知身份可以向项目会话发消息。私有 integrations 的 `projectOwners` 按 `projectId` 指定一名已登记的本地人类 `actorId`。
 
-**“就绪”不能只看准备检查。** 新 Session 必须成功处理过一条真实消息，并通过反向授权把约定的唯一标记回给 Leader；两个方向都用 `work message` 与 `work status ... --message` 读回 processing、原生 Turn 和回复后才可报告。准备检查通过、配置缺项为空、`runtime_session.state=ready`、发送返回 `applied` 或消息已保存都不算。最小演练步骤见[运行接线手册](runtime-operations.md#6-受管-session-编制所需配置)。
+**“就绪”不能只看准备检查。** 新 Session 必须成功处理过一条真实消息，并把约定的唯一标记回给 Leader；两个方向都用 `work message` 与 `work status ... --message` 读回 processing、原生 Turn 和回复后才可报告。准备检查通过、配置缺项为空、`runtime_session.state=ready`、发送返回 `applied` 或消息已保存都不算。最小演练步骤见[运行接线手册](runtime-operations.md#6-受管-session-编制所需配置)。
 
 **换路径后先实跑一次。** 换 Role、换验收者或换 Session 后，新的路径必须先实际跑通一次才算落地：第一次派单要真的开出 Run，或新 Session 真的处理过一条消息。换验收者时，新的验收安排也要真正送达并由接收 Session 处理；只改配置、只换绑定、只保存一条分派记录或只在文档里写计划，都不算。保留 Run 或消息 ID、实际处理结果与读回证据，作为新路径可用的对照记录。
 
@@ -103,7 +103,7 @@ node apps/cli/dist/main.js team plan examples/agency/team.yml
 
 1. 用 `role plan "$ROLE_FILE"` 阅读实际意图。新职责填 `expectedVersion: 0`，对应 `role.propose`。改版填当前正整数版本和 `reason`，对应 `role.revise`，仍须重新决定。完整字段见 `command schema role.propose`。工作台职责页“原文 → YAML”导出的就是这种文件：内容是现在生效的一版，`expectedVersion` 是职责的当前版本，`reason` 留空待填。页里“用 YAML 提修订”按同样的规则读文件，再核对版本、修订理由、首项任务未关、回看日在试行期内，然后发 `role.revise`；接受仍是另一次 `role.decide`，页面不执行 `team apply`。
 2. 核对项目和摘要后用下列第一条提交。有决定权的人另用 `role.decide` 决定试行。已有可用职责只需复用。准备受管会话见[准备或复用受管 Session](#准备或复用受管-session)。
-3. 用 `team show` 读现行版本，无记录时从 0 开始。编写完整成员表和有向规则，核对每个会话的实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换整份规则，遗漏的方向会被拒绝。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
+3. 用 `team show` 读现行版本，无记录时从 0 开始。为点名交接填写成员名、职责和实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换点名目录。旧成员路由和职责路由均已废弃。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
 
 ```sh
 evoloop role apply "$ROLE_FILE" --project "$PROJECT" --hash "$ROLE_HASH"
@@ -276,6 +276,8 @@ npm run --silent cli -- request work.review.set --project "$PROJECT_ID" --id "$T
 
 除 `work send` 外，这些都是只读查询，不唤醒模型。目录、变化、活动和版本历史的游标不可混用；改变身份、项目或筛选后重建读取位置。消息列表是正文／阻塞／回执预览，完整内容和处理答复从消息详情读取。部分结果、来源未同步和缺失资源指标须原样表达，不把 null 改成 0 或把 roleTasks 当每个会话的当前任务。`currentWork` 的来源顺序：该 Session 上仍在进行（requested、dispatching、running、unknown）的业务 Run 所执行的 Task（`relation` 为 `run`），其次是 Session 承接中的 Task，再次是分派修订等于 Task 当前修订的已分派／已接受 Task。Task 在 Run 开始后修订过，不会让仍在执行的 Run 的 Task 掉出 `currentWork`，队伍里排队的已接受 Task 也不会顶替它；它在 `assignments` 里仍按 `stale` 标出。
 
+业务会话在同一项未关闭任务里交谈，用 `work send KEY --stdin --context-task TASK --context-revision REVISION`。服务按该任务的派单人、经办会话、验收人和当前个人交接收件人核对双方。消息记录的 `context` 保留所依据的任务和修订，开始处理前再次核对。其余工作请建任务交 Leader 安排。即时输入还要目标会话的启动或插入授权。决定请求按原命令权限处理。[通信规则](../architecture/contracts.md#团队通信和点名交接)
+
 Agent 间发送含中文、引号或换行的正文时，用 `work send` 从私有 UTF-8 文件或 stdin 读取，不把正文拼进 shell 参数，也不要用界面自动键入转交正文。CLI 按字节严格解码 UTF-8，按服务端同样规则去掉首尾空白，拒绝空正文、无效 UTF-8、替换字符、超过 16000 字符或没有字母／数字的疑似截断正文，再提交 `session.message.post`。提交后必须回读该消息；只有响应中的 `readbackVerified: true` 且 `message.content` 与发送正文逐字一致才算本命令成功。回读失败或内容不一致分别报 `MESSAGE_READBACK_FAILED`／`MESSAGE_CONTENT_MISMATCH`，保留原 `messageId`、`operationId` 和回执，不能按聊天末句推断已送达。保存仍不等于接收方处理或已读，后续按原消息 ID 核 processing、Turn 和本人 read。
 
 `work timeline` 读取与工作台同一条受权 Session 时间线；`--source` 可选 `both`（默认）、`native` 或 `messages`。响应的 `nextCursor` 与 `messagesCursor` 分别续读原生历史和已保存消息；仅传回实际返回的游标，不把两者合为一个位置。`partial`、`limitations`、`unsupportedKinds`、每条记录的时间与来源都原样保留。`work item` 用返回的 `nativeItemId` 和 `turnId` 选择单条原生记录；公开 Agent 正文和工具原始证据由服务分别按现行权限判断，CLI 不另开原生连接。`work updates` 的 `--after` 使用本服务返回的 `live.cursor`；默认带 `waitMs=0` 即时读取，可用 `--wait-ms 0..10000` 有界等待新更新，默认 CLI 请求期限 15 秒可覆盖最多 10 秒的服务等待与回包。`resetRequired` 表示应重新读时间线，更新流不是跨进程可重放的完整历史。服务拒绝或不可用时，CLI 将其错误正文放在 stderr 的 `error.data`，不改写为“空历史”。
@@ -309,7 +311,7 @@ Task 或 Document 列表使用不可伪造业务含义的 base64url 位置；它
 
 新写入沿用 `command schema TYPE` 和 `command run FILE` 的幂等回执入口。`session.profile.set` 维护项目展示名与用途；`task.assignment.set` 指定同 Role 的实际会话，建议先 start 固定 Task 再分派。指定 actor 用 `task.assignment.acknowledge` 接手；Lead 的实际人工沟通记录另用 `observeAcceptance`，不能冒用执行者。新队列／直接 Run 不得绕过已有的具体分派；旧输入变更后明确重确认。
 
-`session.message.post` 的 `applied` 只证明真实发送者、target、正文及可选固定 Task 上下文已保存。普通 Session 消息用 `work message MESSAGE_ID` 核原消息及处理；Task 问题、答复和结果用该 Run 的 Task discussion 与固定 Document，不拿 discussion 事件证明普通消息已处理。普通对话无需新 Task；新的独立工作仍须正式 Task 与 Lead 排序。保存、原生接受、处理结束、完整回复和显式 read 是不同事实；实际收件人按 `command schema session.message.receipt` 对原消息签 read，发送者看到回复不能代签。 原消息已在精确 Session 绑定真实 Turn 且正在处理时即可签 read，无需为补已读再启动一轮；排队、未绑定和 unknown 仍不可签。已读不改变消息处理状态、队列占用或交付验收，失败或超时仍先按原 operation ID 回读，不能把旧的 rejected 意图换内容重试。撤回只适用于未派发的 queued／manual_pending；unknown 保留原 ID 回查。普通消息与业务 Run 使用相同 Session、Thread、adapter、full/never 配置和常规工具；sender/receiver grant 继续限定身份；缺省不限累计消息次数，显式 `maxTurns` 正整数才限定该发送者和 Session 的处理次数。业务对象仍按各自项目和固定修订授权读取。external 继续人工转交。
+`session.message.post` 的 `applied` 只证明真实发送者、target、正文及可选固定 Task 上下文已保存。普通 Session 消息用 `work message MESSAGE_ID` 核原消息及处理；Task 问题、答复和结果用该 Run 的 Task discussion 与固定 Document，不拿 discussion 事件证明普通消息已处理。普通对话无需新 Task；新的独立工作仍须正式 Task 与 Lead 排序。保存、原生接受、处理结束、完整回复和显式 read 是不同事实；实际收件人按 `command schema session.message.receipt` 对原消息签 read，发送者看到回复不能代签。 原消息已在精确 Session 绑定真实 Turn 且正在处理时即可签 read，无需为补已读再启动一轮；排队、未绑定和 unknown 仍不可签。已读不改变消息处理状态、队列占用或交付验收，失败或超时仍先按原 operation ID 回读，不能把旧的 rejected 意图换内容重试。撤回只适用于未派发的 queued／manual_pending；unknown 保留原 ID 回查。普通消息与业务 Run 使用相同 Session、Thread、adapter、full/never 配置和常规工具；服务按项目通信规则核对发送人与目标；缺省不限累计消息次数，显式 `maxTurns` 正整数才限定该发送者和 Session 的处理次数。业务对象仍按各自项目和固定修订授权读取。external 继续人工转交。
 
 普通消息启动回执丢失时，用 `work message MESSAGE_ID` 核对原消息。若处理记录为 `unknown`、尚未绑定原生回合，且派发已满 10 分钟，系统先检查原生线程最新一页，确认线程当前空闲后再重读这一页。只有该页非空、按运行时的时间精度能确认每一轮都在派发前结束，且同一线程的实时观察没有相反证据，服务端在事务中复核后才将原消息记为 `failed`，释放会话占用。线程仍活跃、状态读不到，或实时观察到的本轮尚未出现在历史里时，保留 `unknown`。从发起空闲检查起，若同线程又报告未加载或系统错误，须重新确认空闲并重读历史。Codex 只报完成所在的整秒。派发与完成落在同一秒时，系统查找原操作标记。只有在读完所有可能匹配的原生回合、确认标记只属于一个回合后，才沿该回合结算。线程活跃时，实时观察和历史目录须确认带唯一标记的是同一在途回合，才能绑定。若实时活动归属不明，或另一个可能匹配的回合尚未进入历史，保留未绑定的 `unknown`，等证据补齐后再核对。
 
@@ -334,6 +336,8 @@ Task 或 Document 列表使用不可伪造业务含义的 base64url 位置；它
 ```sh
 npm run --silent cli -- session input send "$SESSION_UUID" --project "$PROJECT_ID" --mode insert --content "补充：先看 PR 346"
 npm run --silent cli -- session input send "$SESSION_UUID" --project "$PROJECT_ID" --mode queue --file ./note.txt
+# 按任务参与关系联系经办会话，两种 mode 都接受这对参数
+npm run --silent cli -- session input send "$SESSION_UUID" --project "$PROJECT_ID" --mode insert --context-task "$TASK_ID" --context-revision "$TASK_REVISION_ID" --file ./note.txt
 npm run --silent cli -- session input show "$SESSION_UUID" "$INPUT_UUID" --project "$PROJECT_ID"
 ```
 
