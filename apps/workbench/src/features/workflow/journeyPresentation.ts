@@ -2,10 +2,12 @@
 // choices, and which tasks belong to which stage. Pure, so the page and its tests agree. Task rows come from the work
 // index, which names each task's stage from its latest proposal (the same fact the old page read task by task).
 import type { Goal, Stage, StageReview } from "@evoloop/contracts";
+import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Tone, Waypoint } from "@evoloop/ui";
+import { dayNumberOf } from "../../shared/dayTime";
 import { phaseOrder, type StatusPresentation } from "../../shared/taskStatus";
-import { dueCell, type JourneyMilestone, type ProgressGroup } from "../stages";
+import { dueCell, journeyMilestones, type JourneyMilestone, type ProgressGroup } from "../stages";
 
 export const stageStatus: Record<Stage["state"], StatusPresentation> = {
   proposed: { tone: "waiting", label: "待接受" },
@@ -21,6 +23,13 @@ export function goalDeadlineDate(outcome: string): string | undefined {
   if (!date) return undefined;
   const time = Date.parse(date);
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date ? date : undefined;
+}
+
+/** The goal's own words without the date it opens with, up to the first full stop: the card's one line. */
+export function goalShort(outcome: string): string {
+  const text = outcome.trim();
+  const deadline = goalDeadlineDate(text);
+  return ((deadline ? text.replace(/^(?:到|截至)\s*\d{4}-\d{2}-\d{2}[，、。\s]*/u, "") : text).split(/[:：。]|\.(?=\s|$)/u, 1)[0] ?? "").trim();
 }
 
 type StageTask = Pick<LeaderWorkTask, "phase" | "taskState">;
@@ -93,6 +102,26 @@ export function defaultSelection(goals: readonly Pick<Goal, "id">[], stages: rea
   const stage = stages.find(item => item.state === "active") ?? stages[0];
   if (stage) return { stageId: stage.id };
   return goals[0] ? { goalId: goals[0].id } : null;
+}
+
+/** Both entry points keep the Journey milestone order within goals whose deadline has not passed, when there are any. */
+export function defaultJourneyGoal<G extends Pick<Goal, "id" | "outcome">>(
+  goals: readonly G[], projection: StageProjection | undefined,
+  stages: readonly Pick<Stage, "id" | "goalId" | "state">[] = [],
+): G | undefined {
+  const day = dayNumberOf(projection?.today);
+  const upcoming = day === null ? [] : goals.filter(goal => {
+    const deadline = dayNumberOf(goalDeadlineDate(goal.outcome.trim()));
+    return deadline !== null && deadline >= day;
+  });
+  const choices = upcoming.length ? upcoming : goals;
+  const byId = new Map(choices.map(goal => [goal.id, goal]));
+  const rows = projection ? journeyMilestones(projection, new Map()).filter(row => row.stage.goalId && byId.has(row.stage.goalId)) : [];
+  const row = rows.find(item => item.current) ?? rows[0];
+  if (row?.stage.goalId) return byId.get(row.stage.goalId);
+  const candidates = projection ? [] : stages.filter(stage => byId.has(stage.goalId));
+  const stage = candidates.find(item => item.state === "active") ?? candidates[0];
+  return (stage && byId.get(stage.goalId)) ?? choices[0];
 }
 
 /** Goals and their stages for the rail; stages whose goal was not read are listed apart. */
