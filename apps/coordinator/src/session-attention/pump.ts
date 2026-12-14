@@ -126,7 +126,9 @@ export class SessionAttentionPump {
 export function pgSessionAttentionStore(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number | null }> }): SessionAttentionStore {
   return {
     open: async days => (await pool.query(`WITH items AS (
-      SELECT a.project_id,a.attention_id,a.session_id,a.cause,a.task_id,a.created_at,i.started_at,i.cause_message_id,i.cause_queue_entry_id,
+      SELECT a.project_id,a.attention_id,a.session_id,a.cause,a.task_id,a.created_at,i.started_at,i.cause_message_id,
+        -- Preserve the body of an existing notice when its workbench context changes.
+        CASE WHEN i.cause='idle_queue' THEN i.cause_queue_entry_id END AS cause_queue_entry_id,
         CASE WHEN i.attention_id IS NULL AND a.task_id IS NULL THEN a.event_id END AS original_id,
         CASE
           WHEN i.attention_id IS NOT NULL THEN session_stall_is_current(i)

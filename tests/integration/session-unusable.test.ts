@@ -19,7 +19,7 @@ import { createReserveRecipientCheck } from "../../apps/coordinator/src/runtime/
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import { createSessionUsability } from "../../apps/coordinator/src/runtime/session-usability.js";
-import { type AttentionRecipient, SessionAttentionPump, pgSessionAttentionStore, postAttentionMessage, listSessionAttention, openOwnerSessionAttention } from "../../apps/coordinator/src/session-attention/pump.js";
+import { type AttentionRecipient, SessionAttentionPump, attentionText, pgSessionAttentionStore, postAttentionMessage, listSessionAttention, openOwnerSessionAttention } from "../../apps/coordinator/src/session-attention/pump.js";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
 import { acceptanceCapabilityProblemsFor } from "../../apps/coordinator/src/acceptance-relay/capability.js";
 import { PreflightError, safePreflightReport } from "../../apps/coordinator/src/runtime/preflight-report.js";
@@ -408,20 +408,28 @@ test("a Session without a business identity or native thread is unusable and say
     assert.notEqual(next.id,alerts.find(a => a.sessionId === blocked)!.id);
   });
 
+  async function addLine(sessionId: string) {
+    const taskId = randomUUID();
+    await apply({ type: "task.create", taskId, title: "Wait in line", content: "# T", acceptance: "Done", owner: roleId });
+    return (await apply({ type: "line.append", sessionId, taskId, expectedTaskVersion: 1, reason: "isolated replay" })).entityId;
+  }
+  async function post(sessionId: string) {
+    const messageId = randomUUID();
+    await apply({ type: "session.message.post", messageId, target: { kind: "owned", sessionId }, content: "Wait for dispatch" });
+    return messageId;
+  }
+  async function ownerRead(path: string) {
+    const response = await app.inject({url:`/api/projects/${projectId}${path}`,headers:{authorization:`Bearer ${ownerToken}`}});
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  }
+  const ownerAlerts = async (): Promise<Awaited<ReturnType<typeof openOwnerSessionAttention>>> =>
+    (await ownerRead("/decisions-for-me")).sessionAttention;
+
   let browserIdleQueue: { sessionId: string; messageId: string; entryId: string };
   await t.test("idle open Sessions raise the existing attention with both queue identifiers and clear on progress", async () => {
     const mixed = await makeSession(), lineOnly = await makeSession(), messageOnly = await makeSession();
     const gateClosed = await makeSession(), nativeActive = await makeSession(), forBrowser = await makeSession();
-    async function addLine(sessionId: string) {
-      const taskId = randomUUID();
-      await apply({ type: "task.create", taskId, title: "Wait in line", content: "# T", acceptance: "Done", owner: roleId });
-      return (await apply({ type: "line.append", sessionId, taskId, expectedTaskVersion: 1, reason: "isolated replay" })).entityId;
-    }
-    async function post(sessionId: string) {
-      const messageId = randomUUID();
-      await apply({ type: "session.message.post", messageId, target: { kind: "owned", sessionId }, content: "Wait for dispatch" });
-      return messageId;
-    }
     const messageId = await post(mixed), messageOnlyId = await post(messageOnly);
     const queueEntryId = await addLine(mixed), lineOnlyId = await addLine(lineOnly);
     browserIdleQueue = { sessionId: forBrowser, entryId: await addLine(forBrowser), messageId: await post(forBrowser) };
@@ -438,13 +446,6 @@ test("a Session without a business identity or native thread is unusable and say
     const mixedSince = Math.min(new Date(rows[0].created_at).getTime(),
       Date.parse((await workflow.listSessionLineEntries(lead, projectId, mixed))[0]!.appendedAt));
     const scan = (at: number) => refreshSessionStalls(pool, 12, null, new Date(at));
-    async function ownerRead(path: string) {
-      const response = await app.inject({url:`/api/projects/${projectId}${path}`,headers:{authorization:`Bearer ${ownerToken}`}});
-      assert.equal(response.statusCode, 200, response.body);
-      return response.json();
-    }
-    const ownerAlerts = async (): Promise<Awaited<ReturnType<typeof openOwnerSessionAttention>>> =>
-      (await ownerRead("/decisions-for-me")).sessionAttention;
     await scan(mixedSince + 300_000);
     assert.equal((await ownerAlerts()).find(alert => alert.sessionId === mixed), undefined, "five minutes exactly is not overdue");
     const overdue = Date.now() + 300_001;
@@ -496,6 +497,96 @@ test("a Session without a business identity or native thread is unusable and say
     assert.equal(recurrence.causeQueueEntryId, queueEntryId);
     assert.equal(recurrence.causeMessageId, null);
     assert.notEqual(recurrence.id, alert.id);
+  });
+
+  const browserOverlaps: Array<{ sessionId: string; messageId: string; entryId: string; recover(): Promise<void> }> = [];
+  for (const { minutes, firstScan, crossesFiveMinutes } of [
+    { minutes: 2, firstScan: 121_000, crossesFiveMinutes: true },
+    { minutes: 10, firstScan: 661_000, crossesFiveMinutes: false },
+  ]) await t.test(`queue overlap keeps the head and the original notice at a ${minutes}-minute threshold`, async () => {
+    const sessionId = await makeSession();
+    const messageId = await post(sessionId);
+    const previousHead = await addLine(sessionId), entryId = await addLine(sessionId);
+    await apply({ type: "line.move", entryId, expectedVersion: 1, direction: "forward" });
+    const entries = await workflow.listSessionLineEntries(lead, projectId, sessionId);
+    assert.deepEqual(entries.map(entry => entry.id), [entryId, previousHead]);
+    const { rows: [message] } = await pool.query("SELECT created_at FROM session_message WHERE project_id=$1 AND message_id=$2",
+      [projectId, messageId]);
+    const since = message.created_at.getTime();
+    const scan = (elapsed: number) => refreshSessionStalls(pool, minutes, null, new Date(since + elapsed));
+    const current = async () => (await ownerAlerts()).filter(alert => alert.sessionId === sessionId);
+    const attempts: string[] = [];
+    const pump = () => new SessionAttentionPump({ store: pgSessionAttentionStore(pool), canWrite: () => true,
+      requirementsSessions: async () => [requirement(requirementsC)], onError: error => { throw error; },
+      post: async (...args) => {
+        if (args[2].includes(sessionId)) attempts.push(args[4]);
+        return realPost(...args);
+      },
+    });
+    await scan(firstScan);
+    const initial = await current();
+    assert.equal(initial.length, 1);
+    const original = initial[0]!;
+    assert.equal(original.reason, "最早的消息仍在排队");
+    if (crossesFiveMinutes) assert.equal(original.causeQueueEntryId, undefined, "the ordinary notice comes first");
+    await pump().tick();
+    const notice = async () => (await messagesOf(requirementsC)).filter(item => item.content.includes(sessionId));
+    const beforeNotices = await notice();
+    assert.equal(beforeNotices.length, 1);
+    const receipt = async () => (await pool.query(`SELECT d.*,j.command_hash,j.result AS receipt FROM session_attention_delivery d
+      JOIN operation_journal j USING(project_id,operation_id) WHERE d.project_id=$1 AND d.attention_id=$2`,
+      [projectId, original.id])).rows;
+    const beforeReceipt = await receipt();
+    assert.equal(beforeReceipt.length, 1);
+    assert.equal(beforeReceipt[0].state, "posted");
+    assert.equal(beforeReceipt[0].message_id, beforeNotices[0].message_id);
+    assert.ok(beforeReceipt[0].attempted_at);
+    assert.equal(beforeReceipt[0].receipt.status, "applied");
+    assert.deepEqual(attempts, [beforeReceipt[0].operation_id]);
+
+    if (crossesFiveMinutes) {
+      await scan(300_000);
+      assert.equal((await current())[0]?.causeQueueEntryId, undefined);
+      await scan(300_001);
+    }
+    const active = await current();
+    assert.deepEqual(active.map(alert => [alert.id, alert.sessionId, alert.causeMessageId, alert.causeQueueEntryId]),
+      [[original.id, sessionId, messageId, entryId]], "the same incident includes the actual head");
+    if (crossesFiveMinutes) {
+      const head = (await workflow.listSessionLineEntries(lead, projectId, sessionId))[0]!;
+      await apply({ type: "line.move", entryId, expectedVersion: head.version, direction: "back" });
+      await scan(300_002);
+      assert.deepEqual((await current()).map(alert => [alert.id, alert.causeQueueEntryId]), [[original.id, previousHead]]);
+      const moved = (await workflow.listSessionLineEntries(lead, projectId, sessionId))[1]!;
+      await apply({ type: "line.move", entryId, expectedVersion: moved.version, direction: "forward" });
+      await scan(300_003);
+    }
+    const sendItem = (await pgSessionAttentionStore(pool).open(7)).find(item => item.attentionId === original.id);
+    assert.equal(attentionText(sendItem!), beforeNotices[0].content, "workbench context does not change the original notice body");
+    await pump().tick();
+    assert.deepEqual(await receipt(), beforeReceipt);
+    assert.deepEqual(await notice(), beforeNotices);
+    assert.deepEqual(attempts, [beforeReceipt[0].operation_id]);
+
+    const recover = async () => {
+      const elapsed = 662_000;
+      const messages = new SessionMessageService({ ...deps, clock: { now: () => new Date(since + elapsed).toISOString() },
+        grantFor: async (message, session) => ({ projectId, sessionId: session.id, senderActorId: message.senderActorId,
+          receiverActorId: "worker", receiverRoleId: session.roleId, cwd: session.cwd, enabled: true }) });
+      await messages.beginDispatch(projectId, messageId, randomUUID(), randomUUID(), "a".repeat(64));
+      assert.deepEqual(await current(), [], "work starting removes the current alert");
+      await scan(elapsed + 1);
+      await pump().tick();
+      await pump().tick();
+      const history = (await ownerRead("/session-attention")).items.find((alert: { attentionId: string }) => alert.attentionId === original.id);
+      assert.ok(history?.resolvedAt);
+      assert.deepEqual([history.causeMessageId, history.causeQueueEntryId], [messageId, entryId]);
+      assert.deepEqual(await receipt(), beforeReceipt);
+      assert.deepEqual(await notice(), beforeNotices);
+      assert.deepEqual(attempts, [beforeReceipt[0].operation_id], "recovery never sends another notice for the original");
+    };
+    if (playwrightModule) browserOverlaps.push({ sessionId, messageId, entryId, recover });
+    else await recover();
   });
 
   // 12. The capacity view (`work acceptance`), run for real: an unbound Session carries the reasons and is not ready for acceptance, a bound one is.
@@ -554,6 +645,25 @@ test("a Session without a business identity or native thread is unusable and say
     for (const id of [sessionId, messageId, entryId]) await alertRow.getByText(id, { exact: true }).waitFor();
     if (process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR)
       await alertRow.screenshot({ path: `${process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR}/idle-queue-attention.png` });
+    for (const overlap of browserOverlaps) {
+      const row = page.locator("li[data-waiting-row=runtime]").filter({
+        has: page.getByRole("link", { name: "最早的消息仍在排队", exact: true }).and(page.locator(`a[href*="${overlap.sessionId}"]`)),
+      });
+      await row.getByRole("button", { name: /展开详情/ }).click();
+      await row.getByText("来源与完整标识", { exact: true }).click();
+      for (const id of [overlap.sessionId, overlap.messageId, overlap.entryId]) await row.getByText(id, { exact: true }).waitFor();
+      if (process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR)
+        await row.screenshot({ path: `${process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR}/overlap-${overlap.sessionId}.png` });
+    }
+    for (const overlap of browserOverlaps) await overlap.recover();
+    if (browserOverlaps.length) {
+      await page.reload();
+      await page.getByLabel("访问令牌").fill(ownerToken);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+      await page.getByText("消息仍在排队，当前原生连接不可用", { exact: true }).waitFor();
+      for (const overlap of browserOverlaps)
+        assert.equal(await page.locator(`li[data-waiting-row=runtime] a[href*="${overlap.sessionId}"]`).count(), 0);
+    }
     assert.deepEqual(errors, []);
     await context.close();
   }

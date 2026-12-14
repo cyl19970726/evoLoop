@@ -72,11 +72,15 @@ export async function clearSessionAttentionSkip(db: Queryable, projectId: string
 /** A queue that has waited the whole threshold qualifies on its own. If its connection is
  * unavailable now, report both facts; the queue timestamp does not date the disconnection. */
 export async function refreshSessionStalls(db: Queryable, minutes: number, connectionId: string | null, now: Date): Promise<void> {
-  await db.query(`WITH signals AS (
-      SELECT s.*,NULL::uuid AS entry_id FROM session_stall_signal s
+  await db.query(`WITH idle_due AS MATERIALIZED (
+      SELECT * FROM session_idle_queue_signal WHERE started_at < $3::timestamptz - interval '5 minutes'
+    ), signals AS (
+      SELECT s.*,q.entry_id FROM session_stall_signal s
+      LEFT JOIN idle_due q ON q.project_id=s.project_id AND q.session_id=s.session_id AND s.cause='queue_overdue'
+      WHERE s.started_at < $3::timestamptz - $1::int * interval '1 minute'
       UNION ALL
       SELECT project_id,session_id,cause,started_at,message_id,source_id,priority,session_state,native_thread_id,entry_id
-        FROM session_idle_queue_signal
+        FROM idle_due
     ), due AS (
       SELECT DISTINCT ON (s.project_id,s.session_id) s.project_id,s.session_id,
         CASE WHEN s.cause='queue_overdue' AND s.session_state='ready' AND o.thread_id=s.native_thread_id AND
@@ -86,12 +90,21 @@ export async function refreshSessionStalls(db: Queryable, minutes: number, conne
         FROM signals s
         LEFT JOIN session_native_observation o ON o.project_id=s.project_id AND o.session_id=s.session_id
           AND s.cause='queue_overdue'
-      WHERE s.started_at < $3::timestamptz - (CASE WHEN s.cause='idle_queue' THEN 5 ELSE $1::int END) * interval '1 minute'
       ORDER BY s.project_id,s.session_id,s.priority,s.started_at,s.message_id
+    ), incidents AS MATERIALIZED (
+      SELECT i.project_id,i.attention_id,i.session_id,i.cause,i.cause_queue_entry_id,session_stall_is_current(i) AS active
+      FROM session_stall_incident i WHERE i.resolved_at IS NULL
     ), resolved AS (
-      UPDATE session_stall_incident i SET resolved_at=$3
-      WHERE i.resolved_at IS NULL AND NOT session_stall_is_current(i)
-      RETURNING project_id,attention_id
+      UPDATE session_stall_incident i SET resolved_at=$3 FROM incidents s
+      WHERE i.project_id=s.project_id AND i.attention_id=s.attention_id AND i.resolved_at IS NULL AND NOT s.active
+      RETURNING i.project_id,i.attention_id
+    ), refreshed AS (
+      -- The queue head is workbench context for a continuing message stall. Keep the original source and notice receipt.
+      UPDATE session_stall_incident i SET cause_queue_entry_id=q.entry_id
+      FROM incidents s LEFT JOIN idle_due q USING(project_id,session_id)
+      WHERE i.project_id=s.project_id AND i.attention_id=s.attention_id AND i.resolved_at IS NULL
+        AND s.active AND s.cause IN ('queue_overdue','connection_unavailable')
+        AND i.cause_queue_entry_id IS DISTINCT FROM q.entry_id
     ), opened AS (
       INSERT INTO session_stall_incident(project_id,session_id,cause,started_at,cause_message_id,source_id,cause_queue_entry_id)
       SELECT d.project_id,d.session_id,d.cause,d.started_at,d.message_id,d.source_id,d.entry_id FROM due d
