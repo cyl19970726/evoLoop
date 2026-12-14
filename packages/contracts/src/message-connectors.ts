@@ -52,7 +52,15 @@ export const connectorRouteRecordSchema = versionedConnectorRouteSchema.extend({
   createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
 });
 export type ConnectorRouteRecord = z.infer<typeof connectorRouteRecordSchema>;
-export type ConnectorRoutePage = { items: ConnectorRouteRecord[]; nextCursor: string | null };
+export type ConnectorBlockage = {
+  deliveryId: number | null;
+  reason: "observed_capability_missing" | "binding_unavailable" | "inbox_unavailable" | "claim_unconfirmed"
+    | "reply_unconfirmed" | "reply_conflict" | "finish_unconfirmed" | "completion_unconfirmed" | "reconciliation_required";
+};
+export type ConnectorRoutePage = {
+  items: (ConnectorRouteRecord & { blockage?: ConnectorBlockage })[];
+  nextCursor: string | null;
+};
 
 export const connectorSourceSchema = z.strictObject({
   source: connectorConversationSchema,

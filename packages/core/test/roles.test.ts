@@ -162,7 +162,8 @@ test("rejecting a revision returns a once-accepted Role to its last accepted sta
   ].map(item => ({ projectId, roleId, id: randomUUID(), actorId: "manager", reason: "r", createdAtUtc: nowUtc, mergeTargetRoleId: null, ...item }));
   let current: any = live, reads = 0;
   const decisions: any[] = [];
-  const store = { getRole: async () => current, listRevisions: async () => { reads += 1; return history; },
+  const store = { getRole: async () => current,
+    getLastStandingRevision: async () => { reads += 1; return history.filter(item => item.state === "trial" || item.state === "active").at(-1) ?? null; },
     advanceRole: async (value: any) => { current = value; }, addDecision: async (value: any) => { decisions.push(value); } } as unknown as RoleTransaction;
   const decide = (decision: "reject" | "defer" | "accept-trial", expectedVersion = 4) =>
     ({ type: "role.decide", projectId, operationId: randomUUID(), roleId, expectedVersion, decision, reason: "decided" }) as RoleCommand;

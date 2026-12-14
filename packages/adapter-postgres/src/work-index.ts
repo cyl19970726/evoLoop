@@ -92,6 +92,19 @@ function hasOlderAssignment(row: QueryResultRow): boolean {
     row.assignment_task_revision_id != null && row.assignment_task_revision_id !== row.current_revision_id;
 }
 
+/** A legacy assignment row that could still be a handoff after migration 142. */
+const unresolvedHandoffChangeSql = (change: string) => `EXISTS (
+  SELECT 1 FROM task_handoff_revision h
+  WHERE h.project_id=${change}.project_id AND h.task_id=${change}.task_id AND h.task_id=${change}.entity_id
+    AND h.version=${change}.version AND h.at=${change}.changed_at
+    AND NOT EXISTS (
+      SELECT 1 FROM leader_work_change typed
+      WHERE typed.project_id=h.project_id AND typed.task_id=h.task_id
+        AND typed.entity_kind='personal_handoff' AND typed.entity_id=h.task_id
+        AND typed.version=h.version AND typed.changed_at=h.at
+    )
+)`;
+
 function taskPhase(row: QueryResultRow): LeaderWorkPhase {
   if (row.phase) return row.phase as LeaderWorkPhase;
   if (row.state === "cancelled") return "cancelled";
@@ -159,6 +172,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       work_change_latest.work_change_sequence,
       latest_change.sequence AS latest_change_sequence,latest_change.entity_kind AS latest_change_kind,
       latest_change.entity_id AS latest_change_entity_id,latest_change.changed_at AS latest_change_at,
+      latest_change.unresolved_handoff AS latest_change_unresolved_handoff,
       dependency_head.version AS dependency_version,
       plan.version AS plan_version,plan.planned_start_at,plan.due_at,plan.priority,plan.actor_id AS plan_actor_id,
       plan.updated_at AS plan_updated_at,
@@ -272,7 +286,8 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
           WHERE d.project_id=t.project_id AND d.task_id=t.task_id
             AND c.entity_kind IN ('task','closure','queue')),0)
       )::bigint AS work_change_sequence) work_change_latest ON true
-    LEFT JOIN LATERAL (SELECT c.sequence,c.entity_kind,c.entity_id,c.changed_at
+    LEFT JOIN LATERAL (SELECT c.sequence,c.entity_kind,c.entity_id,c.changed_at,
+        (c.entity_kind='assignment' AND ${unresolvedHandoffChangeSql("c")}) AS unresolved_handoff
       FROM leader_work_change c
       WHERE c.project_id=t.project_id AND c.task_id=t.task_id
       ORDER BY c.sequence DESC LIMIT 1) latest_change ON true
@@ -456,7 +471,9 @@ function latestProgressEventName(row: QueryResultRow): string {
   switch (row.latest_change_kind as LeaderWorkChange["entityKind"] | undefined) {
     case "task": return "任务内容或状态更新";
     case "document": return "关联文档事件更新";
+    case "personal_handoff": return "个人交接已更新";
     case "assignment":
+      if (row.latest_change_unresolved_handoff) return "交接或分派有更新";
       return row.assignment_state === "accepted" ? "承接已接受"
         : row.assignment_state === "released" ? "承接已释放" : "任务已分派";
     case "delivery": return "交付已登记";
@@ -481,7 +498,7 @@ interface TimingEvent {
   taskRevisionId?: string | null; sequence?: number | null; taskVersion?: number | null;
 }
 const eventOrder: Record<string, number> = {
-  task: 0, assignment: 1, ack: 2, run_reserved: 3, run_bound: 4,
+  task: 0, personal_handoff: 1, assignment: 1, ack: 2, run_reserved: 3, run_bound: 4,
   run_terminal: 5, submission: 6, delivery: 7, observation: 8,
   publication_ready: 9, publication_published: 10, closure: 11, review: 12,
 };
@@ -588,7 +605,9 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
       if (event.kind === "publication_ready" || event.kind === "publication_published") progress(event);
       continue;
     }
-    if (event.kind === "assignment") {
+    if (event.kind === "personal_handoff") {
+      progress(event);
+    } else if (event.kind === "assignment") {
       // The reserve transaction advances an unacknowledged assignment after inserting
       // its Run. That revision belongs to the Run; it is not a later reassignment.
       if (event.reservationRunId === activeRun?.id && activeRun &&
@@ -906,7 +925,7 @@ async function currentChangeSequence(db: Database, projectId: string): Promise<n
 }
 
 /** Fetch only the page's Task-owned source records; history stays in its original tables. */
-async function readTimingEvents(db: Database, projectId: string, taskIds: string[]): Promise<Map<string, TimingEvent[]>> {
+export async function readTimingEvents(db: Database, projectId: string, taskIds: string[]): Promise<Map<string, TimingEvent[]>> {
   const result = new Map<string, TimingEvent[]>();
   if (!taskIds.length) return result;
   const rows = await db.query(`
@@ -915,6 +934,10 @@ async function readTimingEvents(db: Database, projectId: string, taskIds: string
       SELECT r.task_id,jsonb_build_object('kind','task','id',r.revision_id,'at',r.created_at,
         'state',r.state,'version',r.version,'taskRevisionId',r.revision_id) AS event
         FROM task_revision r WHERE r.project_id=$1 AND r.task_id=ANY($2::uuid[])
+      UNION ALL
+      SELECT h.task_id,jsonb_build_object('kind','personal_handoff','id',h.version::text,'at',h.at,
+        'state',h.state,'version',h.version,'taskRevisionId',h.task_revision_id) AS event
+        FROM task_handoff_revision h WHERE h.project_id=$1 AND h.task_id=ANY($2::uuid[])
       UNION ALL
       SELECT a.task_id,jsonb_build_object('kind','assignment','id',a.task_id::text||':v'||a.version,'at',a.updated_at,
         'state',a.state,'targetId',a.target_id,'version',a.version,'taskRevisionId',a.task_revision_id)
@@ -986,13 +1009,15 @@ async function readTimingEvents(db: Database, projectId: string, taskIds: string
     LEFT JOIN LATERAL (
       SELECT c.sequence FROM leader_work_change c WHERE c.project_id=$1 AND c.task_id=timeline.task_id
         AND c.entity_kind=CASE timeline.event->>'kind'
-          WHEN 'task' THEN 'task' WHEN 'assignment' THEN 'assignment' WHEN 'ack' THEN 'assignment'
+          WHEN 'task' THEN 'task' WHEN 'personal_handoff' THEN 'personal_handoff'
+          WHEN 'assignment' THEN 'assignment' WHEN 'ack' THEN 'assignment'
           WHEN 'run_reserved' THEN 'run' WHEN 'run_bound' THEN 'run'
           WHEN 'run_terminal' THEN 'run' WHEN 'submission' THEN 'submission'
           WHEN 'delivery' THEN 'delivery' WHEN 'observation' THEN 'observation'
           WHEN 'closure' THEN 'closure' END
-        AND (CASE WHEN timeline.event->>'kind' IN ('task','assignment','ack') THEN
+        AND (CASE WHEN timeline.event->>'kind' IN ('task','personal_handoff','assignment','ack') THEN
           c.version=(timeline.event->>'version')::integer ELSE c.entity_id::text=timeline.event->>'id' END)
+        AND (c.entity_kind<>'assignment' OR NOT ${unresolvedHandoffChangeSql("c")})
       ORDER BY CASE WHEN timeline.event->>'kind'='run_terminal' THEN -c.sequence ELSE c.sequence END LIMIT 1
     ) source_change ON true
     LEFT JOIN LATERAL (
