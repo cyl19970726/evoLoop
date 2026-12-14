@@ -119,6 +119,7 @@ import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { createSenderClassOf, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { resolveLineRecipient } from "./session-line/recipient.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
+import { AcceptanceIdentityProbe } from "./acceptance-relay/identity-probe.js";
 import { acceptanceCapabilityProblemsFor } from "./acceptance-relay/capability.js";
 import { SessionAttentionPump, pgSessionAttentionStore, listSessionAttention, postAttentionMessage } from "./session-attention/pump.js";
 import { keyedThrottledLog, messageErrorEntry } from "./session-messages/error-line.js";
@@ -128,6 +129,7 @@ import { createMessageExecutionReader } from "./session-messages/execution-capab
 import { sessionMessageCanStart } from "./session-messages/scheduling.js";
 import { LeaderResultNoticePump } from "./leader-results/pump.js";
 import { TaskAttentionPump } from "./task-attention/pump.js";
+import { admitAutomaticAcceptance, tickAcceptanceQueue } from "./acceptance-relay/automatic.js";
 import { AcceptanceRelayService } from "./acceptance-relay/service.js";
 import { ordinaryRoleContext } from "./session-messages/role-context.js";
 import { ConnectorIngressPump } from "./message-connectors/pump.js";
@@ -712,6 +714,7 @@ const sessionUsability = createSessionUsability({ query: (sql, params) => pool.q
   config: async () => { const configured = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return { materialCli: configured.runtime?.enabled ? configured.runtime.materialCli : [], roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [] }; },
   projectWriter: (projectId, actorId) => currentProjectWriter(projectId, actorId) });
+const acceptanceIdentity = new AcceptanceIdentityProbe();
 const sessionCommunicationGrant = async (projectId: string, session: RuntimeSessionRecord, sender: string,
   origin?: "hub", receiver?: string, taskId?: string, taskRevisionId?: string) => {
   try {
@@ -726,12 +729,20 @@ const acceptanceCapabilityProblems = acceptanceCapabilityProblemsFor({
   config: async () => {
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return {
-      boundRecipient: (projectId, session) => (current.runtime?.enabled ? selectMaterialCli(current.runtime.materialCli, projectId, session.id, session.actorId, undefined, session.roleId) : null)?.cliActorId ?? null,
+      boundRecipient: async (projectId, session) => {
+        const cli = current.runtime?.enabled && selectMaterialCli(current.runtime.materialCli, projectId, session.id, session.actorId, undefined, session.roleId);
+        if (!cli || !await acceptanceIdentity.verify(cli.command,projectId,cli.cliActorId)) return null;
+        return cli.cliActorId;
+      },
       messageGrant: async (projectId, session, sender, receiver, context) =>
         !!await sessionCommunicationGrant(projectId, session, sender, undefined, receiver, context?.taskId, context?.taskRevisionId),
     };
   },
-  executionAuthority: session => currentSessionExecutionAuthority(session), projectWriter: (projectId, actorId) => currentProjectWriter(projectId, actorId), usability: sessionUsability });
+  executionAuthority: currentSessionExecutionAuthority,
+  senderAuthorized: async (projectId, actorId, sessionId) => (await currentIdentity()).some(p =>
+    p.actorId===actorId && mayAccessSession(p,projectId,sessionId)),
+  usability: sessionUsability });
+const acceptanceRoutes = async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).automaticAcceptance;
 const acceptanceRelay = new AcceptanceRelayService({pool,workflow:service,messages:messageService,
   principals:currentIdentity,canWrite:lease.canWrite,
   leaderSession:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets
@@ -744,11 +755,20 @@ const acceptanceRelay = new AcceptanceRelayService({pool,workflow:service,messag
     return (current.runtime?.enabled ? selectMaterialCli(current.runtime.materialCli,projectId,session.id,session.actorId,
       undefined,session.roleId) : null)?.cliActorId??null;
   }});
+const automaticAcceptance = { pool, workflow: service, relay: acceptanceRelay, routes: acceptanceRoutes,
+  principals: currentIdentity, canWrite: lease.canWrite,
+  qualify: async (input: Parameters<typeof acceptanceCapabilityProblems>[0]) => (await acceptanceCapabilityProblems(input))[0] ?? null };
+async function acceptanceMessageAdmission(projectId: string, messageId: string) {
+  if (!await acceptanceRelay.messageAdmission(projectId,messageId)) return false;
+  return admitAutomaticAcceptance(automaticAcceptance, projectId, messageId,
+    reason => messageService.noteBlocked(projectId,messageId,reason));
+}
 let acceptanceTickBusy=false;
 const acceptanceTimer=setInterval(()=>{
   if(acceptanceTickBusy||!lease.canWrite())return;
   acceptanceTickBusy=true;
-  void acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))])
+  void Promise.allSettled([acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))]), tickAcceptanceQueue(automaticAcceptance)])
+    .then(results => { for (const result of results) if (result.status === "rejected") console.error("Acceptance dispatch failed", result.reason?.code ?? "UNAVAILABLE"); })
     .catch(()=>console.error("Acceptance relay needs original-operation reconciliation."))
     .finally(()=>{acceptanceTickBusy=false;});
 },2000);
@@ -878,7 +898,7 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
   pollIntervalMs: integrations.sessionMessages?.pollIntervalMs ?? 2000,
   connectorSource: async message => !!await connectorLinks.getByMessageId(message.projectId,message.id),
   beforePreflight: async message => {
-    if(!await acceptanceRelay.messageAdmission(message.projectId,message.id))return false;
+    if(!await acceptanceMessageAdmission(message.projectId,message.id))return false;
     const admission=await leaderResultNoticePump.messageAdmission(message);
     if(!admission.allowed&&admission.reason)
       await messageService.noteBlocked(message.projectId,message.id,admission.reason);
@@ -886,7 +906,7 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
   },
   holdNewStarts: () => drain.holdNewStarts(),
   canStart: async message => {
-    if(!await acceptanceRelay.messageAdmission(message.projectId,message.id))return false;
+    if(!await acceptanceMessageAdmission(message.projectId,message.id))return false;
     const current = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).sessionMessages;
     if (!current?.enabled) {
       await messageService.noteBlocked(message.projectId, message.id, "普通对话尚未启用，消息保留待处理。");
@@ -1123,8 +1143,10 @@ const hubConnector = new HubConnector({ credentials: machineCredentials, coordin
 // Machine credentials come only from the directory EVOLOOP_MACHINE_DIR names. Without it this coordinator is not a Hub machine, even where `evoloop machine join`
 // left credentials at the default location: a second coordinator (a test, an isolated instance) reading them would fight the real one for the machine's connection.
 if (unusedDefaultCredentials()) console.warn("Hub: machine credentials exist at the default location (~/.evoloop/machine) but EVOLOOP_MACHINE_DIR is not set, so this coordinator is NOT using them and does not connect to the Hub. The machine's own coordinator must be started with EVOLOOP_MACHINE_DIR naming that directory.");
-const app = await buildServer({ service, credentials, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
-  acceptanceRelay, acceptanceRelayCredentials: currentIdentity, milestones: { repoRoot: resolve(fileURLToPath(new URL("../../..", import.meta.url))), startedAt: new Date().toISOString(), repositories: () => integrations.repositories },
+const app = await buildServer({ service, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
+  acceptanceRelay, acceptanceQueue: {pool, routes:acceptanceRoutes, canWrite:lease.canWrite,
+    leader:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.receiverActorId},
+  acceptanceRelayCredentials: currentIdentity, milestones: { repoRoot: resolve(fileURLToPath(new URL("../../..", import.meta.url))), startedAt: new Date().toISOString(), repositories: () => integrations.repositories },
   drain: { control: drain, isMaintainer: principal => isInstanceMaintainer(pool, principal) },
   ...(runner ? {compaction:new CompactionMaintenance(pool,runner,{owned:()=>runtimeConfig?.compaction.owned!==false})} : {}),
   connectorRoutes, connectorDeliveries: connectorDecisions, connectorSources: connectorLinks,
