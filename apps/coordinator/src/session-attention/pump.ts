@@ -127,7 +127,7 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
       SELECT a.project_id,a.attention_id,a.session_id,a.cause,a.task_id,a.created_at,i.started_at,i.cause_message_id,
         CASE WHEN i.attention_id IS NULL AND a.task_id IS NULL THEN a.event_id END AS original_id,
         CASE
-          WHEN i.attention_id IS NOT NULL THEN i.resolved_at IS NULL
+          WHEN i.attention_id IS NOT NULL THEN session_stall_is_current(i)
           WHEN a.task_id IS NOT NULL THEN a.created_at > now() - ($1::int * interval '1 day')
           ELSE a.created_at > now() - ($1::int * interval '1 day')
             AND EXISTS (SELECT 1 FROM active_execution_loss_attention x
@@ -187,8 +187,8 @@ export async function listSessionAttention(pool: { query(sql: string, params?: u
 
 export async function openOwnerSessionAttention(pool: { query(sql: string, params: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
   projectId: string, sessionIds?: readonly string[]) {
-  const { rows } = await pool.query(`SELECT attention_id,session_id,cause,started_at,cause_message_id FROM session_stall_incident
-    WHERE project_id=$1 AND resolved_at IS NULL AND ($2::uuid[] IS NULL OR session_id=ANY($2))
+  const { rows } = await pool.query(`SELECT attention_id,session_id,cause,started_at,cause_message_id FROM session_stall_incident i
+    WHERE project_id=$1 AND session_stall_is_current(i) AND ($2::uuid[] IS NULL OR session_id=ANY($2))
     ORDER BY started_at,attention_id`, [projectId, sessionIds?.length ? sessionIds : null]);
   return rows.map(row => {
     const causeMessageId = row.cause_message_id ? String(row.cause_message_id) : null;

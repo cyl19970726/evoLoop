@@ -78,16 +78,28 @@ ALTER TABLE session_attention_delivery ALTER COLUMN operation_id SET DEFAULT gen
 ALTER TABLE session_attention_delivery ALTER COLUMN message_id SET DEFAULT gen_random_uuid();
 CREATE INDEX session_attention_delivery_operation ON session_attention_delivery(project_id,operation_id);
 
--- Recovery, posting and receipt settlement must read the same source. The immediate
--- attention has no stall row, so lock the original Session's recovery gate instead.
+-- Posting and receipt settlement must check the original signal after taking its
+-- lock, even if the scan still holds an unresolved snapshot of the incident.
 CREATE FUNCTION lock_session_attention_source(notice_project uuid, notice_id uuid) RETURNS boolean
 LANGUAGE plpgsql AS $$
-DECLARE closed_at timestamptz;
-DECLARE source_session uuid;
+DECLARE
+  incident session_stall_incident%ROWTYPE;
+  source_session uuid;
 BEGIN
-  SELECT resolved_at INTO closed_at FROM session_stall_incident
+  SELECT * INTO incident FROM session_stall_incident
     WHERE project_id=notice_project AND attention_id=notice_id FOR UPDATE;
-  IF FOUND THEN RETURN closed_at IS NULL; END IF;
+  IF FOUND THEN
+    IF incident.resolved_at IS NOT NULL THEN RETURN false; END IF;
+    IF incident.cause='recovery_blocked' THEN
+      PERFORM 1 FROM session_recovery_gate
+        WHERE project_id=notice_project AND session_id=incident.session_id FOR UPDATE;
+    ELSE
+      PERFORM 1 FROM session_message
+        WHERE project_id=notice_project AND session_id=incident.session_id AND message_id=incident.source_id
+        FOR UPDATE;
+    END IF;
+    RETURN session_stall_is_current(incident);
+  END IF;
 
   SELECT session_id INTO source_session FROM session_attention
     WHERE project_id=notice_project AND attention_id=notice_id AND task_id IS NULL;
@@ -177,3 +189,31 @@ BEGIN
 END $$;
 CREATE TRIGGER session_gate_stamp_blocked BEFORE INSERT OR UPDATE ON session_recovery_gate
   FOR EACH ROW EXECUTE FUNCTION session_gate_stamp_blocked();
+
+-- Discovery and delivery use the same source and onset for each live signal.
+-- Connection availability only changes the display reason of an overdue queue.
+CREATE VIEW session_stall_signal AS
+  SELECT signal.*, r.state AS session_state, r.native_thread_id
+  FROM (
+    SELECT project_id,session_id,'recovery_blocked' AS cause,COALESCE(blocked_since,updated_at) AS started_at,
+      CASE WHEN cause_kind='message' THEN cause_id END AS message_id,COALESCE(cause_id,session_id) AS source_id,1 AS priority
+      FROM session_recovery_gate WHERE phase='blocked'
+    UNION ALL
+    SELECT project_id,session_id,'message_unknown',COALESCE(unknown_since,updated_at),message_id,message_id,2
+      FROM session_message WHERE target_kind='owned' AND state='unknown'
+    UNION ALL
+    SELECT project_id,session_id,'queue_overdue',created_at,message_id,message_id,3
+      FROM session_message WHERE target_kind='owned' AND state='queued'
+        AND (superseded_at IS NULL OR superseded_confirmed_at IS NOT NULL)
+  ) signal
+  JOIN runtime_session r USING(project_id,session_id)
+  WHERE r.state<>'closed';
+
+CREATE FUNCTION session_stall_is_current(incident session_stall_incident) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT incident.resolved_at IS NULL AND EXISTS (
+    SELECT 1 FROM session_stall_signal s
+      WHERE s.project_id=incident.project_id AND s.session_id=incident.session_id
+        AND s.source_id=incident.source_id AND s.started_at=incident.started_at
+  )
+$$;

@@ -355,8 +355,9 @@ test("an exit confirmation by itself alerts the gate that settled the original a
   assert.match(settled.processing?.failure ?? "", /Native Turn interrupted/);
 });
 
-async function interruptedNoticeFixture() {
-  const sessionId = await newSession(), recipient = await newSession();
+async function interruptedNoticeFixture(existing?: { sessionId: string; recipient: string }) {
+  const sessionId = existing?.sessionId ?? await newSession();
+  const recipient = existing?.recipient ?? await newSession();
   const original = await queueMessage(sessionId, "original execution loss");
   await messagePump.tick();
   const { processing } = await messageService.detail(p, original);
@@ -381,9 +382,10 @@ async function interruptedNoticeFixture() {
   const post = (content: string, messageId: string, operationId: string, guard?: Parameters<WorkflowService["execute"]>[4]) =>
     postAttentionMessage(workflow, lead, p, recipient, content, messageId, operationId, guard);
   const store = pgSessionAttentionStore(pool);
-  const pump = (send = post) => new SessionAttentionPump({
+  const pump = (send = post, refreshStalls?: () => Promise<void>) => new SessionAttentionPump({
     store: { ...store, open: async days => (await store.open(days)).filter(item => item.sessionId === sessionId) },
     canWrite: () => true,
+    ...(refreshStalls ? { refreshStalls } : {}),
     requirementsSessions: async () => [{ sessionId: recipient, actorId: "named-requirements" }],
     post: (_project, _recipient, content, messageId, operationId) => send(content, messageId, operationId),
     onError: error => { throw error; },
@@ -463,6 +465,69 @@ test("an immediate notice cannot create a message after its claimed source has r
   await f.pump().tick();
   assert.deepEqual(await f.notices(), []);
   assert.ok(!(await readWorkBoard(pool, p)).awaitingLeader.some(item => item.id === f.sessionId && item.executionLoss));
+});
+
+for (const refreshAfterRecovery of [false, true]) {
+  test(`same scan skips both recovered notices ${refreshAfterRecovery ? "with" : "without"} a refresh`, async () => {
+    const f = await interruptedNoticeFixture();
+    await f.longThreshold();
+    await f.confirmExit();
+    const active = (await pgSessionAttentionStore(pool).open(7)).filter(row => row.sessionId === f.sessionId);
+    assert.deepEqual(active.map(row => [row.originalId ?? row.causeMessageId, row.active]),
+      [[f.original, true], [f.original, true]]);
+    const attempted: string[] = [];
+    let recovered = false;
+    let refreshCount = 0;
+    await f.pump(async (content, messageId, operationId) => {
+      attempted.push(operationId);
+      if (content.startsWith("【Codex 执行连接中断】")) {
+        if (!(await f.immediateDelivery()).attempted_at) throw new Error("immediate notice was not claimed");
+        await f.recover();
+        if (refreshAfterRecovery) await refreshSessionStalls(pool, 1, null, new Date());
+        recovered = true;
+      }
+      return f.post(content, messageId, operationId);
+    }, async () => {
+      refreshCount++;
+      await f.longThreshold();
+    }).tick();
+    assert.equal(recovered, true);
+    assert.equal(refreshCount, 1, "the pump only refreshed at the start of this scan");
+    assert.deepEqual(await f.notices(), [], "the same snapshot cannot send a second notice after recovery");
+    const immediate = await f.immediateDelivery();
+    assert.deepEqual(attempted, [immediate.operation_id]);
+    const receipt = await uow.read(p, reader => reader.getOperation(immediate.operation_id));
+    assert.equal(receipt?.result.status, "rejected");
+    if (receipt?.result.status === "rejected") assert.equal(receipt.result.code, "STORAGE_REJECTED");
+    const { rows: [long] } = await pool.query(`SELECT resolved_at FROM session_stall_incident
+      WHERE project_id=$1 AND session_id=$2 AND source_id=$3`, [p, f.sessionId, f.original]);
+    assert.equal(long.resolved_at !== null, refreshAfterRecovery);
+    assert.ok(!(await readWorkBoard(pool, p)).awaitingLeader.some(row => row.id === f.sessionId && row.executionLoss));
+    assert.ok(!(await openOwnerSessionAttention(pool, p)).some(row => row.sessionId === f.sessionId));
+
+    const later = await interruptedNoticeFixture(f);
+    await later.longThreshold();
+    await later.pump().tick();
+    const laterNotices = await later.notices();
+    assert.equal(laterNotices.length, 1, "the same recipient can receive a later independent fault");
+    assert.notEqual(laterNotices[0].operation_id, immediate.operation_id);
+  });
+}
+
+test("a claimed long-threshold notice rechecks the original gate at the actual write", async () => {
+  const f = await interruptedNoticeFixture();
+  await f.longThreshold();
+  let attempted: string | undefined;
+  await f.pump(async (content, messageId, operationId) => {
+    attempted = operationId;
+    await f.recover();
+    return f.post(content, messageId, operationId);
+  }).tick();
+  assert.ok(attempted);
+  const receipt = await uow.read(p, reader => reader.getOperation(attempted!));
+  assert.equal(receipt?.result.status, "rejected");
+  if (receipt?.result.status === "rejected") assert.equal(receipt.result.code, "STORAGE_REJECTED");
+  assert.deepEqual(await f.notices(), []);
 });
 
 for (const outcome of ["applied", "rejected"] as const) {
