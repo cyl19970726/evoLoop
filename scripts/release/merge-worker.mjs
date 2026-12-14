@@ -1,0 +1,238 @@
+import { buildLineage } from "./merge-lineage.mjs";
+// One invocation is one timer tick. All writes run on the release host under the same lock as manual merges.
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { createHash } from "node:crypto";
+
+export async function withReleaseLock(directory, work) {
+  // The directory inode is stable across atomic config replacements. Closing the pipe releases the kernel lock.
+  const locker = spawn("python3", ["-c", [
+    "import fcntl, os, sys",
+    "fd = os.open(sys.argv[1], os.O_RDONLY)",
+    "try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)",
+    "except BlockingIOError: sys.exit(75)",
+    "print('locked', flush=True)",
+    "sys.stdin.buffer.read()",
+  ].join("\n"), directory], { stdio: ["pipe", "pipe", "inherit"] });
+  const exited = once(locker, "exit");
+  // Consume spawn failures as well as early exits.
+  const ready = await Promise.race([once(locker.stdout, "data").then(([data]) => data.toString().trim() === "locked"),
+    exited.then(([code]) => { if (code === 75) return false; throw Error("无法取得发布主机合并锁"); })]);
+  if (!ready) return { busy: true };
+  try { return await work(); }
+  finally { locker.stdin.end(); await exited; }
+}
+
+const requiredChecks = ["app", "unit", "integration", "docs", "browser"];
+export async function automationProblems(adapter, pr, result) {
+  const issues = [];
+  for (const name of requiredChecks) {
+    const matches = (pr.statusCheckRollup ?? []).filter(c => (c.name ?? c.context) === name);
+    if (!matches.length || matches.some(c => (c.conclusion || c.state) !== "SUCCESS")) issues.push("等待必需检查通过：" + name);
+  }
+  if (!["CLEAN","BEHIND"].includes(pr.mergeStateStatus)) issues.push("GitHub 尚未允许合并：" + pr.mergeStateStatus);
+  if (!result.accepted) return issues;
+  if (result.accepted.observer !== "dev-check") issues.push("缺少 dev-check 对当前交付的 used");
+  let proof;
+  try {
+    proof = await adapter.architecture(pr.number, pr.headRefOid, result.accepted.taskId);
+  } catch {
+    issues.push("无法读取部署方的架构审核判定");
+    return issues;
+  }
+  if (!proof || proof.head !== pr.headRefOid || proof.taskId !== result.accepted.taskId || proof.pr !== pr.number ||
+      !["passed","not-required"].includes(proof.verdict) || typeof proof.evidence !== "string" || !proof.evidence.trim())
+    issues.push("缺少当前 PR、头提交和任务的架构审核通过或免审判定");
+  return issues;
+}
+
+// Save changes before handing an operation to another process. Retried document writes use the original operation ID.
+function stableId(parts) {
+  const hex = createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+  return [hex.slice(0, 8), hex.slice(8, 12), "8" + hex.slice(13, 16), "a" + hex.slice(17, 20), hex.slice(20, 32)].join("-");
+}
+
+export function releaseState(config, adapter) {
+  const { stateDir, mirror } = config.automation ?? {};
+  if (!config.repo || !isAbsolute(stateDir ?? "") || !isAbsolute(mirror ?? ""))
+    throw Error("部署配置须指定 repo、automation.stateDir 和已登记的绝对镜像目录 mirror");
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const scope = [config.project, config.apiUrl, config.repo, config.baseBranch];
+  const file = join(stateDir, stableId(scope) + ".json");
+  let state;
+  try {
+    state = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    state = { reports: {}, intent: null, pendingReport: null };
+  }
+  function save() {
+    writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600, flush: true });
+    renameSync(file + ".tmp", file);
+  }
+  function writePendingReport() {
+    const command = state.pendingReport;
+    if (!command) return;
+    const receipt = adapter.write(command);
+    if (receipt.status !== "applied" || receipt.operationId !== command.operationId ||
+        receipt.entityId !== command.documentId || receipt.version !== (command.expectedVersion ?? 0) + 1)
+      throw Error("合并进度写入后未取得对应回执");
+    state.reports[command.documentId] = { version: receipt.version, body: command.body };
+    state.pendingReport = null;
+    save();
+  }
+  // A crash can leave the service one version ahead even if GitHub's status has since changed.
+  writePendingReport();
+  return {
+    get intent() { return state.intent; },
+    remember(intent) {
+      state.intent = intent;
+      save();
+    },
+    publish(number, taskId, body) {
+      const documentId = stableId([...scope, number, taskId]);
+      const previous = state.reports[documentId];
+      if (previous?.body === body) return;
+      const operationId = stableId([documentId, previous?.version ?? 0, body]);
+      const common = { projectId: config.project, operationId, documentId, body };
+      state.pendingReport = previous
+        ? { ...common, type: "document.revise", expectedVersion: previous.version, reason: "合并状态变化" }
+        : { ...common, type: "document.create", kind: "report", title: `合并进度 · ${config.repo} #${number}`,
+            ...(taskId && { origin: {taskId} }) };
+      save();
+      writePendingReport();
+    },
+    refresh(number, commit) {
+      const git = (...args) => execFileSync("git", ["-C", mirror, ...args], {encoding: "utf8"});
+      const bare = git("rev-parse", "--is-bare-repository").trim() === "true";
+      const baseRef = "refs/remotes/origin/" + config.baseBranch;
+      git("fetch", "--atomic", "origin", "refs/heads/" + config.baseBranch + ":" + baseRef,
+        "+refs/pull/" + number + "/head:refs/evoloop/pull/" + number + "/head",
+        ...(bare ? ["refs/heads/" + config.baseBranch + ":refs/heads/" + config.baseBranch] : []));
+      git("merge-base", "--is-ancestor", commit, baseRef);
+    },
+  };
+}
+
+export function cliWrite(cli, command) {
+  const dir = mkdtempSync(join(tmpdir(),"evoloop-merge-"));
+  try {
+    const file = join(dir,"command.json");
+    writeFileSync(file,JSON.stringify(command),{mode:0o600});
+    try { return cli("command","run",file); }
+    catch (e) {
+      if (e.status !== 3) throw e;
+      const receipt = cli("receipts","retry",command.operationId);
+      if (receipt.state !== "confirmed" || receipt.operationId !== command.operationId) throw e;
+      return receipt.result;
+    }
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+}
+
+export async function finishIntent(adapter, journal) {
+  const intent = journal.intent;
+  if (!intent) return;
+  const pr = adapter.prView(intent.number);
+  if (pr.number !== intent.number || !/^[a-f0-9]{40}$/i.test(pr.headRefOid)) throw Error(`无法核对原 PR #${intent.number} 的完整头提交`);
+  if (intent.kind === "update") {
+    if (pr.state === "OPEN") {
+      const lineage = pr.headRefOid === intent.head ? [] : await buildLineage(adapter, pr.headRefOid, {maxDepth: Infinity});
+      if (!lineage.some(commit => commit.sha === intent.head)) {
+        const reason = lineage.at(-1)?.why || "仍见更新前的头";
+        journal.publish(intent.number, intent.taskId,
+          `PR #${intent.number} · ${intent.head} 原分支更新等待核对：${reason}。`);
+        return;
+      }
+    } else if (!["MERGED", "CLOSED"].includes(pr.state)) throw Error("无法核对上一次分支更新结果");
+    journal.remember(null);
+    return;
+  }
+  if (pr.state === "MERGED") {
+    if (pr.headRefOid !== intent.head || !pr.mergeCommit?.oid || !pr.mergedAt)
+      throw Error("待记合并事实与 GitHub 头不一致，需发布方核对 PR #"+intent.number);
+    journal.refresh(intent.number, pr.mergeCommit.oid);
+    journal.publish(intent.number,intent.taskId,
+      `PR #${intent.number} 已合并。\n\n头提交 ${intent.head}\n\n合并提交 ${pr.mergeCommit.oid}\n\n合并时间 ${pr.mergedAt}\n\n项目镜像已刷新。`);
+  } else if (pr.state === "OPEN" && pr.headRefOid === intent.head) {
+    const status = intent.submitted ? "已请求合并" : "原合并请求回执未知";
+    journal.publish(intent.number, intent.taskId, `PR #${intent.number} · ${intent.head} ${status}，等待 GitHub 确认。`);
+    return;
+  } else if (!["OPEN", "CLOSED"].includes(pr.state)) throw Error("无法核对上一次合并结果");
+  journal.remember(null);
+  if (pr.state === "MERGED") return intent.number;
+}
+
+export async function sweep({ adapter, journal, baseBranch, checkPr, mergePr }) {
+  await finishIntent(adapter, journal);
+  if (journal.intent) return { merged: false, waiting: journal.intent.number };
+
+  const ids = adapter.taskIds();
+  const options = { automatic: true, updateBranch: true };
+  const ready = [];
+  for (const number of adapter.openNumbers().sort((a, b) => a - b)) {
+    const args = { adapter, number, baseBranch, options, taskIds: ids };
+    let checked;
+    try {
+      checked = await checkPr(args);
+    } catch (error) {
+      journal.publish(number, null, `PR #${number} 无法核对候选：${String(error.message).split("\n")[0]}`);
+      continue;
+    }
+    const { pr, result } = checked;
+    // The shared gate names the outstanding review Tasks and their project Leader.
+    // A refused candidate never reaches mergePr, so dispatch its notice during discovery.
+    if (result.awaitingReview) {
+      for (const taskId of result.awaitingReview.tasks) {
+        try { await adapter.notifyReview(pr, taskId, result.awaitingReview.leader); }
+        catch (error) { result.reasons.push("待架构审核提示未确认：" + error.message); }
+      }
+    }
+    const taskId = result.accepted?.taskId ?? result.linkedTaskId ?? null;
+    const body = result.reasons.join("\n") || "条件已齐，等待串行合并。";
+    journal.publish(number, taskId, pr.headRefOid ? `PR #${number} · ${pr.headRefOid}\n\n${body}` : body);
+    if (result.verdict === "allow" || result.canUpdate) ready.push({args, taskId});
+  }
+  for (const {args, taskId} of ready) {
+    const outcome = await mergeWithJournal({adapter, journal, mergePr, args, progressTaskId: taskId});
+    if (outcome.merged || outcome.waiting || outcome.branchUpdated) return outcome;
+  }
+  return {merged: false};
+}
+
+export async function mergeWithJournal({ adapter, journal, mergePr, args, progressTaskId }) {
+  let outcome;
+  try {
+    outcome = await mergePr({ ...args, execute: true,
+      beforeMerge: intent => journal.remember(intent),
+      beforeUpdate: intent => journal.remember(intent),
+      reconcileUpdate: async () => {
+        await finishIntent(adapter, journal);
+        return !journal.intent;
+      },
+    });
+  } catch (error) {
+    const intent = journal.intent;
+    if (!intent) throw error;
+    // execFileSync reports a spawn failure before gh starts. Other errors can arrive after GitHub acted.
+    if (error.writeDidNotStart) {
+      journal.remember(null);
+      journal.publish(intent.number, intent.taskId, `PR #${intent.number} · ${intent.head} 未能启动 gh，下轮重新核对。`);
+    } else {
+      journal.publish(intent.number, intent.taskId, `PR #${intent.number} · ${intent.head} 原${intent.kind === "update" ? "分支更新" : "合并"}请求回执未知，等待 GitHub 确认。`);
+    }
+    throw error;
+  }
+  if (outcome.merged) {
+    journal.remember({ ...journal.intent, submitted: true });
+    await finishIntent(adapter, journal);
+    if (journal.intent) return { ...outcome, merged: false, waiting: args.number };
+  } else if (args.options.automatic) {
+    const { result } = outcome;
+    journal.publish(args.number, progressTaskId ?? result.accepted?.taskId ?? result.linkedTaskId ?? null,
+      `PR #${args.number}\n\n${outcome.headMoved ? "提交已变，等待重新核对。" : result.reasons.join("\n")}`);
+  }
+  return outcome;
+}

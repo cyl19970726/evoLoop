@@ -58,7 +58,7 @@ function dispatch(grants: Array<OrdinaryMessageGrant & { senderKind: string }>, 
   const senderWriter = createSenderWriter({ isProjectWriter, loadSessionMessages: async () => sessionMessages as never });
   return async (message: { senderActorId: string; senderOrigin?: "hub" | null }) => {
     if (!await senderWriter(projectId, message.senderActorId, message.senderOrigin ?? undefined)) return null;
-    const grant = findDispatchGrant(sessionMessages, { projectId, senderActorId: message.senderActorId }, session);
+    const grant = findDispatchGrant(sessionMessages, { projectId, senderActorId: message.senderActorId, senderOrigin:message.senderOrigin }, session);
     return grant && await isProjectWriter(projectId, grant.receiverActorId) ? grant : null;
   };
 }

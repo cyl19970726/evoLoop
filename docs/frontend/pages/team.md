@@ -23,7 +23,8 @@
 | 旧地址 | 现在 |
 | --- | --- |
 | `/arrangement`、`/sessions`（无参数）、`/roles`（无参数） | 团队页 |
-| `/roles?role=` | 照旧打开这项职责的试行细节 |
+| `/roles?role=` | 打开这项职责的页，依次回答谁确认的、有没有生效、还在不在生效 |
+| `/roles?propose=1` | 提一项新职责的表单（职责页那排职责的末尾进入） |
 | `/reviews` | 文档的“复盘”筛选 |
 | `/runtime`、`/runtime?session={UUID}` | 不变，仍是运行与接入 |
 | `/runtime?session={含冒号的键}` | 跳到智能体对话 `/sessions?session=` |
@@ -53,7 +54,7 @@
 
 - 谁在做什么，谁闲着，谁停住了，接下来是谁的事？
 - 这周分工改了什么，花了多少？
-- 一项职责用哪个运行时和哪些 skill，试行到哪天？
+- 一项职责谁确认的，智能体按哪一版在做，还在生效吗？
 - 受管智能体能不能关闭，挡住它的是什么？
 - 最近有哪些分工讨论和组织复盘，结论落到了哪里？
 
@@ -61,10 +62,10 @@
 
 | 栏 | 职责（`/roles?role=`） | 运行与接入（`/runtime?session=`） | 分工讨论（`/discussions?discussion=`） |
 | --- | --- | --- | --- |
-| 侧栏的对象列表 | 职责目录：业务、系统、提议与已关闭；每行是职责颜色的图标块、名称和试行标签（持续职责、试行中，回看日已过的写“待回看”并用斜纹） | 受管智能体：就绪、准备中、需要核对、已关闭 | 讨论列表：当前分工 / 下一阶段 / 全部；“准备讨论”只在页头（一页一个主操作，同任务页的“新建任务”），列表头不重复 |
-| 中间 | 所选职责：目标与范围、提出依据、承载与业务领域、按状态给出的下一步、修订与交接历史、相关讨论；未选时为基础职责、全部职责和提出试行 | 所选智能体：身份与权限、队列、它的运行、关闭条件、线程历史；未选时为执行服务、全部智能体、新建、运行记录（编排与队列已移到统筹安排）。**执行服务**接通不等于没有问题：服务读回里有 error 或 faults 时，“已接通”后面同时写故障条数，并在块里列出每条故障（阶段、类别、服务自己的说明）和“查看这个智能体”的链接；没有故障时只写“已接通” | 所选讨论：准备 → 交接 → 决定；`?new=1` 打开准备表单 |
+| 侧栏的对象列表 | 选中一项职责时侧栏不列职责，职责之间用中间页首的职责条切换：业务、系统、提议与已关闭的顺序，每项是职责颜色的图标块、名称和试行标签（回看日已过写“待回看”）；超过 8 项只列选中的和要看的；末尾是“提一项新职责”（`/roles?propose=1`，那一页侧栏仍是职责目录） | 受管智能体：就绪、准备中、需要核对、已关闭 | 讨论列表：当前分工 / 下一阶段 / 全部；“准备讨论”只在页头（一页一个主操作，同任务页的“新建任务”），列表头不重复 |
+| 中间 | 所选职责的一页，依次回答谁确认的、有没有生效、还在不在生效。页首一句和四格（谁确认的、有没有生效、一直生效吗、回看）。有修订等人定时最前一块是“等你定”：谁提的、为什么、改了哪几项，接受、暂缓、不采纳都要写理由。其后是**确认**（提出 → 接受试行 → 试行 → 回看 → 转正或撤回，和让这一版生效的那次决定：谁、何时、原话）、**生效**（各版的轨迹，生效的一版绿色、待定的空心；每个智能体收到第几版、何时送达、最近一次带着它干活，没跟上的排前）、**效果**（近 7 天的首项任务、手上的任务、执行、交付与交了不止一次的）、**职责书**（读 / YAML / 和上一版比；YAML 可复制、下载 role.yml，改好后提修订，仍要有人接受才生效）、**可以查的**（运行时与 skill、承载与业务领域、交接绑定与撤回、相关讨论、历次修订、完整标识，默认收起）。各智能体收到哪一版没读到时，谁确认的仍按各版记录写，其余写“没读到”，不写“还没有”。`/roles?propose=1` 为基础职责、全部职责和提出试行 | 所选智能体：身份与权限、队列、它的运行、关闭条件、线程历史；未选时为执行服务、全部智能体、新建、运行记录（编排与队列已移到统筹安排）。**执行服务**接通不等于没有问题：服务读回里有 error 或 faults 时，“已接通”后面同时写故障条数，并在块里列出每条故障（阶段、类别、服务自己的说明）和“查看这个智能体”的链接；没有故障时只写“已接通” | 所选讨论：准备 → 交接 → 决定；`?new=1` 打开准备表单 |
 | 去智能体页 | 承载里的“在团队空间打开”带返回，智能体页首写“返回职责” | “在团队空间打开”、运行的智能体链接写“返回运行与接入” | 关系里的智能体链接写“返回分工讨论”（`shared/returnLink.ts`） |
-| 右栏 | 试行与回看（在试行的职责先画一条时间条：开始日到今天，过了回看日的一段是斜纹，并写“回看日已过 N 天”；不在试行的不画）、运行时与 skill | 所选智能体的事实、执行服务 | 讨论依据、关联的任务 / 职责 / 文档、来源与完整标识 |
+| 右栏 | 试行与回看：在试行的职责先画一条时间条（开始日到今天，过了回看日的一段是斜纹，并写“回看日已过 N 天”），再列回看那天要对照的（试行前、期望效果、成本上限、什么时候提前回看）和“记下回看”；持续职责写哪天转正、转正时写的效果、回看决定和怎样提修订。运行时与 skill 在中间的“可以查的” | 所选智能体的事实、执行服务 | 讨论依据、关联的任务 / 职责 / 文档、来源与完整标识 |
 
 外壳见[布局](../layout.md)。视图由外壳切换（团队的分区；运行与接入、协作回执在账号菜单），App 把所属分区传给页面，懒加载的页面不再从地址推断。旧地址 `/runtime?view=roles` 跳到 `/roles`，`/runtime?session=owned:…` 跳到团队空间里这个智能体的对话；`/runtime?session={ID}` 就是运行与接入里选中该智能体。分工讨论的四种写入都在中间。协作回执是单栏页，右栏放飞书连接与待处理。
 
@@ -133,7 +134,7 @@
 | 群助手与群名册 | `features/groups/groupModel.ts`（状态词、排序、一句话）、`features/groups/groupReads.ts`（读群名册）、`features/groups/TeamGroups.tsx`（团队页的两块）、`features/groups/GroupRosterPage.tsx`、`features/groups/GroupSession.tsx`（智能体页的页首块和右栏卡）、`features/groups/GroupParts.tsx` | `group-model.test.ts`；数据层 `packages/adapter-postgres/test/message-groups.test.ts` |
 | 外壳与组织复盘 | `features/team/TeamWorkspace.tsx`（复盘的两个视图）、`features/team/OrganizationReviewList.tsx`、`shared/routes.ts`、`app/shell/spaces.ts`（分区与图标） | `team-browser.test.ts`、`team-presentation.test.ts`、`team-space-ci-browser.test.ts`、`shell.test.ts` |
 | 职责的颜色与试行状态（团队各页共用） | `shared/duties.ts`、`shared/ui/TrialBar.tsx`（试行时间条）、`features/sessions/agentLook.ts` | `duties.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts` |
-| 职责 | `features/roles/RolesView.tsx`、`features/roles/RoleDetail.tsx`（历史里只有标识的记录者写“未登记名称的身份”，标识在“完整标识”）、`features/roles/RolePresence.tsx`、`features/roles/RoleRuntime.tsx`、`features/roles/RoleTemplates.tsx`、`features/roles/SourceRef.tsx`、`features/roles/rolePresentation.ts` | `role-presentation.test.ts`、`role-runtime-card.test.ts`、`role-template-summary-browser.test.ts`、`role-card-keep-open-browser.test.ts`、`resident-observation-browser.test.ts`、`team-roles-browser.test.ts` |
+| 职责 | `features/roles/RolesView.tsx`、`features/roles/RoleDutyPage.tsx`（职责页与右栏）、`features/roles/roleStanding.ts`（生效的一版、各智能体的版本、页首与各块的话；没读到时按各版记录推出生效的一版）、`features/roles/roleYaml.ts`（导出 YAML 与严格读回）、`features/roles/RoleRecords.tsx`（历次修订；只有标识的记录者写“未登记名称的身份”，标识在“完整标识”）、`features/roles/RolePresence.tsx`、`features/roles/RoleRuntime.tsx`、`features/roles/RoleTemplates.tsx`、`features/roles/SourceRef.tsx`、`features/roles/rolePresentation.ts`、`shared/roleClient.ts` | `role-standing.test.ts`、`role-presentation.test.ts`、`role-runtime-card.test.ts`、`team-page.test.ts`（`/roles?propose=1` 不跳团队页）、`role-template-summary-browser.test.ts`、`role-card-keep-open-browser.test.ts`、`resident-observation-browser.test.ts`、`team-roles-browser.test.ts`、`team-space-ci-browser.test.ts` |
 | 运行与接入 | `features/runtime/ExecutionView.tsx`、`features/runtime/ManagedSessionDetail.tsx`、`features/runtime/ManagedSessionCreate.tsx`、`features/runtime/RunList.tsx`、`features/runtime/AgentName.tsx`、`features/runtime/executionPresentation.ts`、`features/orchestration/OrchestrationPanel.tsx`（编排）、`features/orchestration/presentation.ts` | `execution-presentation.test.ts`、`orchestration-observation.test.ts`、`task-loop-browser.test.ts`、`legacy-bits-browser.test.ts`、`runtime-session-role-browser.test.ts`、`runtime-model-selection-browser.test.ts`、`runtime-reconcile-browser.test.ts` |
 | 分工讨论 | `features/discussions/DiscussionPanel.tsx`、`features/discussions/DiscussionDetail.tsx`（拟交接对象的引用不是链接时只放进“来源与完整标识”）、`features/discussions/DiscussionForms.tsx`、`features/discussions/formParts.tsx`、`shared/command/CommandForm.tsx`、`features/discussions/discussionClient.ts`、`features/discussions/discussionBaseline.ts`、`features/discussions/discussionPresentation.ts`、`features/discussions/commands.ts`、`features/discussions/AllocationRelationsPanel.tsx`、`features/discussions/AllocationBacklinks.tsx`、`features/discussions/useAllocationTraces.ts` | `team-discussions-browser.test.ts`（`EVOLOOP_DISCUSSIONS_SCREENSHOT_DIR`）、`discussion-presentation.test.ts`、`discussion-panel.test.ts`、`allocation-backlink-groups.test.ts`、`allocation-names.test.ts` |
 | 协作回执 | `features/collaboration/CollaborationPanel.tsx`（待核对的写入只写对象名称，对象与原操作 ID 在“完整标识”）、`features/collaboration/collaborationPresentation.ts`、`features/collaboration/client.ts` | `team-collaboration-browser.test.ts`、`team-collaboration-paging-browser.test.ts`（都用 `EVOLOOP_COLLABORATION_SCREENSHOT_DIR`）、`collaboration-presentation.test.ts` |

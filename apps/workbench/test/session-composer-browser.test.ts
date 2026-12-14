@@ -455,6 +455,7 @@ test("a send whose answer was lost, once checked as received or applied, clears 
         if (url.pathname.endsWith("/reconcile")) receipt = { ...receipt, state: "accepted", actualTurnId: "turn-9", nativeItemId: "item-9", version: 2 };
         return json(receipt);
       }
+      if (url.pathname === `${root}/resident-queues`) return json([]);
       if (url.pathname === `${root}/session-work`) return json({ items: [idle], nextCursor: null, observationCursor: "1", metadata,
         totals: { current: 1, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } });
       if (url.pathname === `${root}/session-work/${encodeURIComponent(sessionKey)}`) return json({ session: idle, observationCursor: "1", currentWork: null,
@@ -496,7 +497,7 @@ test("a send whose answer was lost, once checked as received or applied, clears 
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("[aria-label='消息']")?.value === "");
   await box.press("Enter");
   await page.getByRole("link", { name: "统筹安排" }).first().click();
-  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "团队", exact: true }).waitFor();
   await page.goBack();
   await box.waitFor();
   assert.equal(await boxValue(), "", "coming back does not bring the sent text back");

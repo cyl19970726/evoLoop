@@ -184,7 +184,9 @@ export function answer(path, params) {
     if (sub === "/runtime") return ok(team.roleRuntime(key));
     if (sub === "/revisions") return ok(team.roleRevisions(key));
     if (sub === "/bindings") return ok(team.roleBindings(key));
-    if (["/hosts", "/reviews", "/handoffs", "/decisions"].includes(sub)) return ok([]);
+    if (sub === "/reviews") return ok(team.roleReviews(key));
+    if (sub === "/standing") return ok(team.roleStanding(key));
+    if (["/hosts", "/handoffs", "/decisions"].includes(sub)) return ok([]);
     return undefined;
   }
   if ((match = /^\/stages\/([^/]+)\/reviews$/.exec(rest))) return ok(work.stageReviews[match[1]] ?? []);

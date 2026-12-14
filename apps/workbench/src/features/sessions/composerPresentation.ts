@@ -18,6 +18,7 @@ export interface ComposerFacts {
   direct: DirectInputCapability | null | undefined;
   /** An earlier 即时输入 has an unknown outcome: no new one is sent until it is checked. */
   directPending: boolean;
+  retryMode?: "start" | "steer" | null;
   /** A turn is running now (live), or the project record says the agent is busy. */
   running: boolean;
   canWrite: boolean;
@@ -91,6 +92,12 @@ export function composerPlan(facts: ComposerFacts): ComposerPlan {
     if (!facts.canSave) return off(facts.saveReason || "当前不能保存消息。");
     return { ...base, enter: "post", modEnter: "post", sendMode: "send", disabledReason: null,
       hint: "Enter 保存，保存后需人工转交", placeholder: "写给外部智能体，保存后需人工转交…" };
+  }
+  // Capability describes a new input. An explicitly busy operation retains its slot and is reauthorized by submit.
+  if (facts.retryMode && !facts.directPending) {
+    const steer = facts.retryMode === "steer";
+    return { ...base, enter: facts.retryMode, modEnter: steer ? "steer" : null, sendMode: steer ? "steer" : "send",
+      disabledReason: null, hint: "Enter 按原编号重试", queueNote: "这条输入正在等待按原编号重试。" };
   }
   const post = facts.canSave ? "post" as const : null;
   if (running) {
