@@ -7,20 +7,18 @@ export const RESOLVED_ATTENTION_POST_REJECTED = "RESOLVED_ATTENTION_POST_REJECTE
 export async function ensureSessionAttentionDelivery(db: Queryable, projectId: string, attentionId: string,
   recipientSessionId: string, recipientActorId: string): Promise<void> {
   await db.query(`INSERT INTO session_attention_delivery AS d(project_id,attention_id,recipient_session_id,recipient_actor_id)
-    VALUES($1,$2,$3,$4) ON CONFLICT (project_id,attention_id,recipient_session_id) DO UPDATE
+    SELECT $1,$2,$3,$4 WHERE NOT session_attention_has_paired_delivery($1,$2,$3,$4)
+    ON CONFLICT (project_id,attention_id,recipient_session_id) DO UPDATE
     SET recipient_actor_id=EXCLUDED.recipient_actor_id
     WHERE d.recipient_actor_id IS NULL AND d.state<>'posted' AND d.attempted_at IS NULL AND d.operation_id IS NOT NULL`,
     [projectId, attentionId, recipientSessionId, recipientActorId]);
 }
 
-export async function claimSessionAttentionPost(db: { query(sql: string, params: unknown[]): Promise<{ rowCount: number | null }> },
+export async function claimSessionAttentionPost(db: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
   projectId: string, attentionId: string, recipientSessionId: string, operationId: string): Promise<boolean> {
-  const result = await db.query(`UPDATE session_attention_delivery d SET attempted_at=COALESCE(d.attempted_at,now()),updated_at=now()
-    WHERE project_id=$1 AND attention_id=$2 AND recipient_session_id=$3 AND operation_id=$4 AND state<>'posted'
-      AND NOT EXISTS (SELECT 1 FROM session_stall_incident i
-        WHERE i.project_id=d.project_id AND i.attention_id=d.attention_id AND i.resolved_at IS NOT NULL)`,
+  const { rows: [result] } = await db.query("SELECT claim_session_attention_post($1,$2,$3,$4) AS claimed",
     [projectId, attentionId, recipientSessionId, operationId]);
-  return result.rowCount === 1;
+  return result?.claimed === true;
 }
 
 export async function readSessionAttentionPost(db: { query(sql: string, params: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
@@ -48,10 +46,9 @@ export async function markSessionAttentionPosted(db: Queryable, projectId: strin
 /** Retry a definite refusal only while the stall is open. Preserve the original receipt after resolution. */
 export async function markSessionAttentionBlocked(db: Queryable, projectId: string, attentionId: string,
   recipientSessionId: string, operationId: string | null, reason: string, definitelyRejected: boolean): Promise<void> {
-  await db.query(`WITH stall AS (
-      SELECT resolved_at FROM session_stall_incident WHERE project_id=$1 AND attention_id=$2 AND $6::boolean FOR UPDATE
-    ), decision AS (
-      SELECT EXISTS (SELECT 1 FROM stall WHERE resolved_at IS NOT NULL) AS settled_rejection
+  await db.query(`WITH decision AS MATERIALIZED (
+      SELECT CASE WHEN $6::boolean THEN NOT lock_session_attention_source($1,$2)
+        ELSE false END AS settled_rejection
     )
     UPDATE session_attention_delivery d SET state='blocked',
       reason=CASE WHEN settled_rejection THEN $7 ELSE $5 END,

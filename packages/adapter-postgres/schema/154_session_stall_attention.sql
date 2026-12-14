@@ -78,17 +78,74 @@ ALTER TABLE session_attention_delivery ALTER COLUMN operation_id SET DEFAULT gen
 ALTER TABLE session_attention_delivery ALTER COLUMN message_id SET DEFAULT gen_random_uuid();
 CREATE INDEX session_attention_delivery_operation ON session_attention_delivery(project_id,operation_id);
 
--- A claimed delivery may race with recovery. Lock its incident through the original message write.
-CREATE FUNCTION require_open_session_stall_for_notice() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Recovery, posting and receipt settlement must read the same source. The immediate
+-- attention has no stall row, so lock the original Session's recovery gate instead.
+CREATE FUNCTION lock_session_attention_source(notice_project uuid, notice_id uuid) RETURNS boolean
+LANGUAGE plpgsql AS $$
 DECLARE closed_at timestamptz;
+DECLARE source_session uuid;
 BEGIN
-  SELECT i.resolved_at INTO closed_at FROM session_attention_delivery d
-    JOIN session_stall_incident i USING(project_id,attention_id)
+  SELECT resolved_at INTO closed_at FROM session_stall_incident
+    WHERE project_id=notice_project AND attention_id=notice_id FOR UPDATE;
+  IF FOUND THEN RETURN closed_at IS NULL; END IF;
+
+  SELECT session_id INTO source_session FROM session_attention
+    WHERE project_id=notice_project AND attention_id=notice_id AND task_id IS NULL;
+  IF NOT FOUND THEN RETURN true; END IF;
+  PERFORM 1 FROM session_recovery_gate
+    WHERE project_id=notice_project AND session_id=source_session FOR UPDATE;
+  RETURN EXISTS (SELECT 1 FROM active_execution_loss_attention
+    WHERE project_id=notice_project AND attention_id=notice_id);
+END $$;
+
+-- The two attention records keep independent workbench visibility. Only the first
+-- claimed or posted notice covers this original for this named recipient.
+CREATE FUNCTION session_attention_has_paired_delivery(notice_project uuid, notice_id uuid,
+  recipient_session uuid, recipient_actor text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM session_attention a
+    LEFT JOIN session_stall_incident i USING(project_id,attention_id)
+    JOIN session_attention other ON other.project_id=a.project_id AND other.session_id=a.session_id
+      AND other.attention_id<>a.attention_id AND other.task_id IS NULL
+    LEFT JOIN session_stall_incident sibling ON sibling.project_id=other.project_id AND sibling.attention_id=other.attention_id
+    JOIN session_attention_delivery d ON d.project_id=other.project_id AND d.attention_id=other.attention_id
+    WHERE a.project_id=notice_project AND a.attention_id=notice_id AND a.task_id IS NULL
+      AND ((i.attention_id IS NULL AND sibling.source_id=a.event_id)
+        OR (sibling.attention_id IS NULL AND i.source_id=other.event_id))
+      AND (d.recipient_actor_id=recipient_actor OR
+        (d.recipient_session_id=recipient_session AND (d.recipient_actor_id IS NULL OR recipient_actor IS NULL)))
+      AND (d.state='posted' OR (d.attempted_at IS NOT NULL AND d.reason IS DISTINCT FROM 'RESOLVED_ATTENTION_POST_REJECTED'))
+  )
+$$;
+
+-- Claim under the same project lock as business commands so concurrent scans
+-- cannot start different operations for the same notification.
+CREATE FUNCTION claim_session_attention_post(notice_project uuid, notice_id uuid,
+  recipient_session uuid, notice_operation uuid) RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(notice_project::text, 0));
+  IF NOT lock_session_attention_source(notice_project, notice_id) THEN RETURN false; END IF;
+  UPDATE session_attention_delivery d SET attempted_at=COALESCE(d.attempted_at,now()),updated_at=now()
+    WHERE d.project_id=notice_project AND d.attention_id=notice_id AND d.recipient_session_id=recipient_session
+      AND d.operation_id=notice_operation AND d.state<>'posted'
+      AND NOT session_attention_has_paired_delivery(notice_project, notice_id, recipient_session, d.recipient_actor_id);
+  RETURN FOUND;
+END $$;
+
+-- A claimed delivery may race with recovery. Hold the original source lock through the write.
+CREATE FUNCTION require_open_session_stall_for_notice() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE delivery session_attention_delivery%ROWTYPE;
+BEGIN
+  SELECT d.* INTO delivery FROM session_attention_delivery d
     WHERE d.project_id=NEW.project_id AND d.operation_id=NEW.operation_id
-      AND d.message_id=NEW.message_id AND d.recipient_session_id=NEW.session_id
-    FOR UPDATE OF i;
-  IF closed_at IS NOT NULL THEN
+      AND d.message_id=NEW.message_id AND d.recipient_session_id=NEW.session_id;
+  IF NOT FOUND THEN RETURN NEW; END IF;
+  IF NOT lock_session_attention_source(delivery.project_id, delivery.attention_id) THEN
     RAISE check_violation USING MESSAGE='The Session stall resolved before the notice could be written';
+  END IF;
+  IF session_attention_has_paired_delivery(delivery.project_id, delivery.attention_id,
+      delivery.recipient_session_id, delivery.recipient_actor_id) THEN
+    RAISE check_violation USING MESSAGE='The original Session stall already has a notice for this recipient';
   END IF;
   RETURN NEW;
 END $$;

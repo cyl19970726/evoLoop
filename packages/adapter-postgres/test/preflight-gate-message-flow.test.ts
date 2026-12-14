@@ -12,6 +12,7 @@ import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import type { Principal } from "@evoloop/contracts";
+import { DomainError } from "@evoloop/contracts/ports";
 import type { NativeResumeRejection } from "@evoloop/contracts/runtime";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { SessionMessagePump } from "../../../apps/coordinator/src/session-messages/pump.ts";
@@ -313,9 +314,12 @@ for (const [signal, description] of [["SIGTERM", "child termination"], ["SIGUSR2
     assert.equal(reminder?.causeMessageId, original, "the long threshold still makes this cause visible to the owner");
     await createAttention().tick();
     assert.equal(attempts.length, 1, "the existing execution-loss notice covers the same original");
-    const afterNoticeWindow = await pgSessionAttentionStore(pool).open(0);
-    assert.ok(!afterNoticeWindow.some(row => row.attentionId === reminder?.id && row.active),
-      "a posted notice still covers the same blocked original after the immediate delivery window");
+    const store = pgSessionAttentionStore(pool);
+    const reminderId = reminder!.id;
+    assert.ok((await store.open(0)).some(row => row.attentionId === reminderId && row.active));
+    await store.ensure(p, reminderId, { sessionId: requirements, actorId: requirementReader.actorId });
+    assert.deepEqual(await store.deliveries(p, reminderId), [],
+      "a posted notice still covers the recipient after the immediate delivery window");
   });
 }
 
@@ -347,6 +351,136 @@ test("an exit confirmation by itself alerts the gate that settled the original a
   assert.equal(settled.processing?.nativeTurnId, terminal.id);
   assert.match(settled.processing?.failure ?? "", /Native Turn interrupted/);
 });
+
+async function interruptedNoticeFixture() {
+  const sessionId = await newSession(), recipient = await newSession();
+  const original = await queueMessage(sessionId, "original execution loss");
+  await messagePump.tick();
+  const { processing } = await messageService.detail(p, original);
+  assert.equal(processing?.state, "running");
+  const firstLossAtUtc = clock.now();
+  await messageService.settle(p, original, {
+    id: processing!.nativeTurnId!, status: "interrupted", completedAtUtc: clock.now(),
+  }, null);
+  assert.equal((await gate(sessionId)).cause_id, original);
+
+  const exit = { startId: randomUUID(), pid: 12345, startedAtUtc: processing!.startedAt,
+    observedAtUtc: clock.now(), firstLossAtUtc, firstLossReason: "protocol_error" as const,
+    stopReason: "process_exited" as const, exitObserved: true, exitedAtUtc: clock.now(),
+    exitCode: 0, exitSignal: null, nativeTurnOutcome: "unknown" as const };
+  const confirmExit = () => runtime.recordNativeChildDiagnostic(p, exit);
+  const longThreshold = () => refreshSessionStalls(pool, 1, null, new Date(Date.now() + 61_000));
+  const recover = async () => {
+    const result = await resume(sessionId, "reviewed the original interrupted Turn");
+    assert.equal(result.status, "applied", JSON.stringify(result));
+    assert.equal((await gate(sessionId)).phase, "open");
+  };
+  const post = (content: string, messageId: string, operationId: string, guard?: Parameters<WorkflowService["execute"]>[4]) =>
+    postAttentionMessage(workflow, lead, p, recipient, content, messageId, operationId, guard);
+  const store = pgSessionAttentionStore(pool);
+  const pump = (send = post) => new SessionAttentionPump({
+    store: { ...store, open: async days => (await store.open(days)).filter(item => item.sessionId === sessionId) },
+    canWrite: () => true,
+    requirementsSessions: async () => [{ sessionId: recipient, actorId: "named-requirements" }],
+    post: (_project, _recipient, content, messageId, operationId) => send(content, messageId, operationId),
+    onError: error => { throw error; },
+  });
+  const notices = async () => (await pool.query(
+    "SELECT message_id,operation_id,content FROM session_message WHERE project_id=$1 AND session_id=$2 AND strpos(content,$3)>0",
+    [p, recipient, original])).rows;
+  const immediateDelivery = async () => (await pool.query(`SELECT d.state,d.reason,d.message_id,d.operation_id,d.attempted_at::text
+    FROM session_attention_delivery d JOIN session_attention a USING(project_id,attention_id)
+    WHERE d.project_id=$1 AND a.event_id=$2 AND d.recipient_session_id=$3`, [p, original, recipient])).rows[0];
+  return { original, sessionId, recipient, confirmExit, longThreshold, recover, post, pump, notices, immediateDelivery };
+}
+
+for (const first of ["long threshold", "execution loss"] as const) {
+  test(`paired notices keep one original receipt when the ${first} arrives first`, async () => {
+    const f = await interruptedNoticeFixture();
+    if (first === "long threshold") await f.longThreshold();
+    else await f.confirmExit();
+    await f.pump(async (...args) => {
+      assert.deepEqual(await f.post(...args), { ok: true });
+      throw new Error("lost first acknowledgement");
+    }).tick();
+    const initial = await f.notices();
+    assert.equal(initial.length, 1);
+    if (first === "long threshold") await f.confirmExit();
+    else await f.longThreshold();
+    await f.pump().tick();
+    await f.pump().tick();
+    assert.deepEqual(await f.notices(), initial);
+    assert.ok((await readWorkBoard(pool, p)).awaitingLeader.some(item => item.id === f.sessionId && item.executionLoss));
+    await f.recover();
+    await refreshSessionStalls(pool, 1, null, new Date());
+  });
+}
+
+test("concurrent paired notice claims are exclusive for each named recipient", async () => {
+  const f = await interruptedNoticeFixture();
+  await f.confirmExit();
+  await f.longThreshold();
+  const store = pgSessionAttentionStore(pool);
+  const items = (await store.open(7)).filter(item => item.sessionId === f.sessionId);
+  assert.equal(items.length, 2);
+  for (const item of items) await store.ensure(p, item.attentionId, { sessionId: f.recipient, actorId: "named-requirements" });
+  const deliveries = await Promise.all(items.map(async item => {
+    const [delivery] = await store.deliveries(p, item.attentionId);
+    return { projectId: p, attentionId: item.attentionId, recipientSessionId: f.recipient,
+      messageId: delivery!.messageId!, operationId: delivery!.operationId! };
+  }));
+  assert.deepEqual((await Promise.all(deliveries.map(item => store.claim(item)))).sort(), [false, true]);
+
+  const second = await newSession(), attentionId = items[0]!.attentionId;
+  await store.ensure(p, attentionId, { sessionId: second, actorId: "another-requirements" });
+  const other = (await store.deliveries(p, attentionId)).find(row => row.recipientSessionId === second)!;
+  assert.ok(await store.claim({ projectId: p, attentionId, recipientSessionId: second,
+    messageId: other.messageId!, operationId: other.operationId! }));
+  await f.recover();
+});
+
+test("an immediate notice cannot create a message after its claimed source has recovered", async () => {
+  const f = await interruptedNoticeFixture();
+  await f.confirmExit();
+  await f.pump(async (...args) => {
+    assert.ok((await f.immediateDelivery()).attempted_at, "the notice was claimed before recovery");
+    await f.recover();
+    const result = await f.post(...args);
+    assert.equal(result.ok, false);
+    return result;
+  }).tick();
+  await f.pump().tick();
+  assert.deepEqual(await f.notices(), []);
+  assert.ok(!(await readWorkBoard(pool, p)).awaitingLeader.some(item => item.id === f.sessionId && item.executionLoss));
+});
+
+for (const outcome of ["applied", "rejected"] as const) {
+  test(`a recovered immediate notice keeps the original ${outcome} receipt after a lost acknowledgement`, async () => {
+    const f = await interruptedNoticeFixture();
+    await f.confirmExit();
+    await f.pump(async (content, messageId, operationId) => {
+      const sent = await f.post(content, messageId, operationId, outcome === "applied" ? undefined : async () => {
+        throw new DomainError("ATTENTION_RECIPIENT_UNAVAILABLE", "fixture lost recipient qualification");
+      });
+      assert.equal(sent.ok, outcome === "applied");
+      throw new Error("lost original reply");
+    }).tick();
+    const original = await f.immediateDelivery();
+    assert.ok(original.attempted_at);
+    await f.recover();
+    const restart = () => f.pump(async () => assert.fail("a recovered source must only reconcile its receipt"));
+    await restart().tick();
+    await restart().tick();
+    const settled = await f.immediateDelivery();
+    assert.equal(settled.operation_id, original.operation_id);
+    assert.equal(settled.attempted_at, original.attempted_at);
+    assert.equal(settled.state, outcome === "applied" ? "posted" : "blocked");
+    const receipt = await uow.read(p, reader => reader.getOperation(original.operation_id));
+    assert.equal(receipt?.result.status, outcome);
+    if (receipt?.result.status === "rejected") assert.equal(receipt.result.code, "ATTENTION_RECIPIENT_UNAVAILABLE");
+    assert.deepEqual((await f.notices()).map(row => row.message_id), outcome === "applied" ? [original.message_id] : []);
+  });
+}
 
 test("a preflight failure leaves the gate open: the queued message starts through the real pump and the next Run reserves, with no recovery.resume", async () => {
   const sessionId = await newSession();
