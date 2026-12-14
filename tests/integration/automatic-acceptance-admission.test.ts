@@ -538,6 +538,40 @@ for (const stage of ["waiting","reserved","posted","dispatching","running"] as c
   }
 });
 
+test("156 holds an unarchived 148 retry whose last post reused an operation", async t => {
+  const f = await fixture(t,"named_agent",true);
+  assert.equal((await migrateSteps(f.schema,1)).at(-1)?.name,"148_acceptance_message_source");
+  const {deliveryId} = await f.register();
+  const job = await nextAcceptance(f.pool,f.route);
+  assert.ok(job);
+  const rejection = await conflictingPost(f,job);
+
+  // Persist the pre-156 poller's definite-refusal state. It replaced both operation IDs,
+  // kept the message ID and wrote only the error code as evidence of the conflict.
+  const {rows:[{snapshot}]} = await f.pool.query(`UPDATE delivery_acceptance_queue q
+    SET state='waiting',version=version+1,last_reason='OPERATION_REUSED',session_id=NULL,sender=NULL,
+      task_version=NULL,retry_after=now()+interval '1 minute',operation_id=gen_random_uuid(),
+      message_operation_id=gen_random_uuid()
+    WHERE delivery_id=$1 RETURNING to_jsonb(q) AS snapshot`,[deliveryId]);
+  assert.notEqual(snapshot.message_operation_id,job.messageOperationId);
+  assert.equal((await f.pool.query("SELECT 1 FROM delivery_acceptance_retired_reservation")).rowCount,0);
+
+  await migrate(process.env.TEST_DATABASE_URL!,f.schema);
+  await migrate(process.env.TEST_DATABASE_URL!,f.schema);
+  const held = await f.entry(deliveryId);
+  assert.equal(held.state,"reconciliation_required");
+  assert.deepEqual(held.reservation_before_reconciliation,snapshot);
+  assert.equal(held.message_operation_id,snapshot.message_operation_id);
+  assert.equal(held.operation_id,snapshot.operation_id);
+  const receipt = await f.pool.query("SELECT result FROM operation_journal WHERE project_id=$1 AND operation_id=$2",
+    [f.projectId,job.messageOperationId]);
+  assert.deepEqual(receipt.rows[0].result,rejection);
+  await f.pool.query("UPDATE delivery_acceptance_queue SET retry_after=now() WHERE delivery_id=$1",[deliveryId]);
+  await tickAcceptanceQueue(f.deps);
+  assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount,0);
+  assert.equal((await f.pool.query("SELECT 1 FROM session_message_processing")).rowCount,0);
+});
+
 for (const path of ["poll","post result"] as const) {
   test(`a live rejected packet with a conflicting hash stays held at ${path}`, async t => {
     const f = await fixture(t);

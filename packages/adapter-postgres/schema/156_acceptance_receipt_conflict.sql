@@ -40,6 +40,14 @@ SET state='reconciliation_required',version=q.version+1,last_reason='原投递�
     session_id=CASE WHEN c.restore_original THEN c.session_id ELSE q.session_id END
 FROM conflicts c WHERE q.project_id=c.project_id AND q.delivery_id=c.delivery_id;
 
+-- The 148 poller could also rotate both IDs on OPERATION_REUSED without archiving the
+-- reservation. The waiting row records the conflict but cannot identify the old receipt.
+-- Preserve the replacement row intact and leave all original journal entries available.
+UPDATE delivery_acceptance_queue q
+SET state='reconciliation_required', version=q.version+1,
+    reservation_before_reconciliation=to_jsonb(q) - 'reservation_before_reconciliation'
+WHERE q.state='waiting' AND q.last_reason='OPERATION_REUSED';
+
 -- In a live reservation a rejection proves absence of a write only for the exact rejected command.
 ALTER VIEW automatic_acceptance_reservation_outcome RENAME TO automatic_acceptance_write_evidence;
 CREATE VIEW automatic_acceptance_reservation_outcome AS
