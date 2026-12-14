@@ -107,6 +107,8 @@ test("never started: the service fails the message once, with the proof in the r
   await service.failNeverStarted("project", "message-1", proof);
   assert.equal(stored.state, "failed"); assert.equal(stored.version, 4);
   assert.match(String(stored.failure), /never appeared in native history.*turn-newest.*Treated as never started; not resent/);
+  assert.equal((stored as Record<string, unknown>).failureCategory, "never_started", "readers that count work can tell it did none");
+  assert.equal(stored.nativeTurnId, "turn-bound", "the bound Turn id stays for the record");
   assert.equal(message.state, "failed"); assert.equal(message.version, 4);
   assert.deepEqual(settled, ["message-1"]);
   await service.failNeverStarted("project", "message-1", proof);

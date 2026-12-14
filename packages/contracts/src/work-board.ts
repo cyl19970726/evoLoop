@@ -81,11 +81,28 @@ export interface WorkBoardSnapshot {
   graph: { nodes: WorkBoardNode[]; inFlight: WorkBoardInFlight[]; counts: Record<string, number> };
 }
 
-/** Three measures worked out from the events alone. Durations in seconds; null when there is nothing to measure. */
+/** Ordinary message waits identified from queue transitions visible in the selected event window. */
+export interface WorkBoardMessageQueueWait {
+  /** Samples with both enqueue and first processing in the window. */
+  count: number;
+  longest: {
+    waitSeconds: number;
+    queued: Pick<SchedEvent, "seq" | "at">;
+    processing: Pick<SchedEvent, "seq" | "at">;
+  } | null;
+  cancelledBeforeProcessing: number;
+  /** Messages enqueued in the window without a start or cancellation by its end. Null if the event scan was truncated. */
+  waitingAtEnd: number | null;
+  /** Leaving the queue with no enqueue visible in this window, including waits that began before it. */
+  withoutEnqueueInWindow: { processing: number; cancelled: number };
+}
+
+/** Measures worked out from the events alone. Durations in seconds. */
 export interface WorkBoardMetrics {
   from: string; to: string; events: number;
   /** From a Task joining a line (task.queued) to its turn (task.turn), by who added it. */
   queueWait: Array<{ source: string; count: number; medianSeconds: number | null; p95Seconds: number | null }>;
+  messageQueueWait: WorkBoardMessageQueueWait;
   /** Per Session: seconds with nothing running while something was queued (an entry waiting or a message queued) against the whole window. */
   sessionIdle: Array<{ sessionId: string; idleWithWorkSeconds: number; windowSeconds: number }>;
   /** From a notice being created to its packet being sent (opening a Turn or going into one) or the notice itself being sent. */

@@ -38,7 +38,11 @@ export interface SessionRecoveryGate {
   reason:string;queueId:string|null;claimId:string|null;retryRunId:string|null;
   /** Chosen under the failure's Session lock; a later message cannot replace this one. */
   resumeMessageId:string|null;decisionOperationId:string|null;updatedAt:string;
-  /** Native error category of the failed message that closed the gate, when it was classified (RuntimeTurnFailure.category). */
+  /**
+   * failureCategory of the failed message or Run that closed the gate: a native error category (RuntimeTurnFailure.category),
+   * or "never_started" (NEVER_STARTED_FAILURE_CATEGORY in session-messages) when native history proved the message's Turn
+   * never started, which is not a native error. Null when unclassified.
+   */
   failureCategory?:string|null;
 }
 export interface SessionRecoveryDecision {
