@@ -1,4 +1,3 @@
-import { requireTeamRoute } from "../team.js";
 import { holdsProvider, providerHeldMessage } from '@evoloop/contracts/provider-hold';
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
 import type { SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from "@evoloop/contracts/session-messages";
@@ -174,19 +173,17 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
 }
 
 export interface SessionMessageServiceDeps {uow:UnitOfWork;clock:Clock;ids:IdFactory;
-  grantFor(message:SessionMessageRecord,session:RuntimeSessionRecord):Promise<SessionMessageDispatchGrant|null>;
+  grantFor(message:SessionMessageRecord,session:RuntimeSessionRecord,reader:Reader):Promise<SessionMessageDispatchGrant|null>;
   /** Local day for a Turn ledger owned by a runtime without cumulative native observations. */
   usageDay?(at:string):string;
 }
 /** A Task reference alone is not a confirmation. Recover the registered line request and controller. */
-async function checkRoute(reader: Reader, item: SessionMessageRecord, sessionId: string, receiver: string) {
-  if (!reader.team) return;
+async function checkConfirmationRecipient(reader: Reader, item: SessionMessageRecord, sessionId: string, receiver: string) {
   const entry = item.context ? await reader.sessionLines?.getLiveSessionLineEntryForTask(item.context.taskId) : null;
   const confirmation = entry?.messageId === item.id && entry.sessionId === sessionId &&
     (await reader.sessionLines?.getSessionLine(sessionId))?.controllerActorId === item.senderActorId;
   if (confirmation && entry.pinnedActorId && entry.pinnedActorId !== receiver)
     throw new DomainError("TEAM_BINDING_CHANGED", "The confirmation receiver has changed");
-  await requireTeamRoute(reader, item.senderActorId, sessionId, confirmation ? "task" : "direct", receiver);
 }
 
 /** Trusted coordinator path. No public command can claim a native turn or change processing evidence. */
@@ -209,13 +206,13 @@ export class SessionMessageService {
     // A held provider starts no new Turn; the message stays queued with this reason instead of failing.
     const hold=await reader.recovery?.getActiveProviderHold(session.runtimeProvider??'codex');
     if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category));
-    const grant=await this.deps.grantFor(item,session);
+    const grant=await this.deps.grantFor(item,session,reader);
     if(!grant||!grant.enabled||grant.projectId!==projectId||grant.sessionId!==session.id||
       grant.senderActorId!==item.senderActorId||grant.receiverRoleId!==session.roleId||grant.cwd!==session.cwd||
       !grant.receiverActorId?.trim()||grant.receiverActorId===item.senderActorId||
       (grant.maxTurns!==undefined&&(!Number.isSafeInteger(grant.maxTurns)||grant.maxTurns<1)))
       throw new DomainError('MESSAGE_GRANT_MISSING','exact ordinary conversation grant is unavailable');
-    if (!grant.connector) await checkRoute(reader, item, session.id, grant.receiverActorId);
+    if (!grant.connector) await checkConfirmationRecipient(reader, item, session.id, grant.receiverActorId);
     const full=session.sandbox==='danger-full-access'&&session.approvalPolicy==='never'&&!grant.connector;
     const standard=grant.connector?.mode==='standard'&&session.sandbox==='danger-full-access'&&
       session.approvalPolicy==='never'&&!!session.authorizationScope&&
@@ -364,8 +361,8 @@ export class SessionMessageService {
       const session=required(await tx.getRuntimeSession(processing.sessionId),'Session');
       const gate=required(await tx.recovery?.lockRecoveryGate(session.id)??null,'recovery gate');
       const proof=processing.preTurnProof;
-      const grant=await this.deps.grantFor(message,session);
-      if (grant && !grant.connector) await checkRoute(tx, message, session.id, grant.receiverActorId);
+      const grant=await this.deps.grantFor(message,session,tx);
+      if (grant && !grant.connector) await checkConfirmationRecipient(tx, message, session.id, grant.receiverActorId);
       if(message.version!==command.expectedMessageVersion||processing.version!==command.expectedVersion||
         message.state!=='unknown'||processing.state!=='unknown'||processing.nativeTurnId||
         processing.sessionId!==command.sessionId||processing.operationId!==command.originalOperationId||
@@ -409,8 +406,8 @@ export class SessionMessageService {
       const message=required(await store.getSessionMessage(messageId),'message');
       const session=required(await tx.getRuntimeSession(p.sessionId),'Session');
       const gate=required(await tx.recovery?.lockRecoveryGate(session.id)??null,'recovery gate');
-      const grant=await this.deps.grantFor(message,session);
-      if (grant && !grant.connector) await checkRoute(tx, message, session.id, grant.receiverActorId);
+      const grant=await this.deps.grantFor(message,session,tx);
+      if (grant && !grant.connector) await checkConfirmationRecipient(tx, message, session.id, grant.receiverActorId);
       if(message.state!=='unknown'||gate.phase!=='blocked'||gate.causeKind!=='message'||gate.causeId!==message.id||
         gate.version!==p.preTurnProof.gateVersionAtApproval||
         session.state!=='ready'||session.nativeThreadId!==p.preTurnProof.threadId||

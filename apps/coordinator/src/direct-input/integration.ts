@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { describeTurnEffort, requireTeamRoute } from "@evoloop/core";
+import { describeTurnEffort } from "@evoloop/core";
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import type { RuntimeBinding, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { DirectInputGrant } from "@evoloop/contracts/direct-input";
@@ -11,6 +11,8 @@ import { bindingOf } from "../runtime/runner.js";
 import type { SessionSteerLock } from "../runtime/session-steer-lock.js";
 import type { loadIntegrations } from "../configuration.js";
 import { currentConnectorBusinessActor } from "../message-connectors/business-actor.js";
+import { findDispatchGrant } from "../session-messages/send-authority.js";
+import type { OrdinaryGrantResolver } from "../session-messages/communication.js";
 import type { SenderClass } from "../session-messages/sender.js";
 import { DirectInputService } from "./service.js";
 
@@ -28,6 +30,7 @@ async function readSession(uow:UnitOfWork,projectId:string,sessionId:string):Pro
 
 export type DirectInputAdmissionDeps={
   uow:UnitOfWork;pool:Pick<Pool,"query">;
+  ordinaryGrant?: OrdinaryGrantResolver;
   configuration():Promise<CurrentConfiguration>;
   currentProjectWriter(projectId:string,actorId:string):Promise<boolean>;
   currentSessionExecutionAuthority(session:RuntimeSessionRecord):Promise<boolean>;
@@ -49,14 +52,20 @@ export function createDirectInputAdmission(deps:DirectInputAdmissionDeps){
     const direct=configured.directInputs;
     const directGrant=direct?.enabled?direct.grants.find(g=>g.projectId===projectId&&g.sessionId===sessionId&&
       g.senderActorId===principal.actorId&& (g.canStart||g.canSteer)):null;
-    const ordinary=configured.sessionMessages?.enabled?configured.sessionMessages.grants.find(g=>g.enabled&&
-      g.projectId===projectId&&g.sessionId===sessionId&&g.senderActorId===principal.actorId&&
-      g.receiverRoleId===owner.roleId&&g.cwd===owner.cwd):null;
-    await deps.uow.read(projectId, r => requireTeamRoute(r, principal.actorId, sessionId, "direct", ordinary?.receiverActorId));
+    let routeProblem: string | null = null;
+    const ordinary = deps.ordinaryGrant
+      ? await deps.uow.read(projectId, reader => deps.ordinaryGrant!(reader, { projectId, sender: principal.actorId,
+          origin: principal.origin, action: "message" }, owner)).catch(error => {
+          if (!(error instanceof DomainError)) throw error;
+          routeProblem = error.message;
+          return null;
+        })
+      : configured.sessionMessages?.enabled ? findDispatchGrant(configured.sessionMessages,
+          { projectId, senderActorId:principal.actorId, senderOrigin:principal.origin }, owner) : null;
     // Name what is missing, so a refused sender knows which authorization to ask for (no grant values are echoed).
     const missing:string[]=[];
     if(!directGrant)missing.push("direct input grant (steer or start) for this sender and Session");
-    if(!ordinary)missing.push("ordinary message grant for this sender and Session");
+    if(!ordinary)missing.push(routeProblem ?? "ordinary message grant for this sender and Session");
     if(directGrant&&ordinary){
       if(!await deps.currentProjectWriter(projectId,principal.actorId))missing.push("current project writer identity for the sender");
       if(!await currentConnectorBusinessActor(owner,ordinary.receiverActorId,configured,deps.pool,deps.currentProjectWriter))
@@ -76,6 +85,7 @@ export function createDirectInputService(deps:{
   runtime:ConstructorParameters<typeof DirectInputService>[0]["runtime"];
   lock?:SessionSteerLock;
   canWrite():boolean;
+  ordinaryGrant?: OrdinaryGrantResolver;
   configuration():Promise<CurrentConfiguration>;
   currentProjectWriter(projectId:string,actorId:string):Promise<boolean>;
   currentSessionExecutionAuthority(session:RuntimeSessionRecord):Promise<boolean>;

@@ -50,11 +50,10 @@ async function admissionFor(value:ReturnType<typeof configuration>, taskOnly = f
   return {result,cleanup:()=>rm(root,{recursive:true,force:true})};
 }
 
-test("a task-only team edge blocks insertion even with a matching direct grant", async()=>{
+test("a historical task-only team edge does not veto explicit ordinary and direct grants", async()=>{
   const {result,cleanup}=await admissionFor(configuration(businessActor),true);
   try {
-    await assert.rejects(result.admission(principal,projectId,sessionId),(e:unknown)=>
-      e instanceof DomainError && e.code==="TEAM_TASK_REQUIRED");
+    assert.equal((await result.admission(principal,projectId,sessionId)).grant.canSteer,true);
   } finally {await cleanup();}
 });
 

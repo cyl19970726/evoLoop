@@ -77,6 +77,8 @@ const integrationSchema = z.strictObject({
   knowledge: z.strictObject({
     enabled: z.boolean(), baseUrl: z.url(), manifestRoot: absolute, maintainerId: z.string().min(1).max(100), projectIds: z.array(z.uuid()).max(200),
   }).optional(),
+  projectOwners: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().trim().min(1).max(100) }))
+    .refine(entries => new Set(entries.map(e => e.projectId)).size === entries.length, "One owner per project").default([]),
   scheduling: z.strictObject({
     enabled: z.boolean(), grants: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().min(1).max(100), scopeId: z.string().min(1).max(4000).refine(value => value !== "task-timing:*"), roleId: z.string().min(1).max(4000) })).max(200),
     /** Create and continue ordinary daily Task series for this exact project, actor and Role. */
@@ -409,7 +411,7 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     if (roots && await realPathInsideRoots(roots, template.cwd) === null) return null;
     return { template, hash: delegationTemplateHash(template) };
   };
-  return { runtime, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs,
+  return { runtime, projectOwners: configuration.projectOwners, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs,
     messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,

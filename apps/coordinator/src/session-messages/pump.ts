@@ -162,7 +162,7 @@ export class SessionMessagePump {
         catch(error){
           if(error instanceof DomainError){
             // The code leads the saved reason for a missing grant: the queue skips such a message (see listPendingSessionMessages).
-            await this.deps.service.noteBlocked(message.projectId,message.id,error.code==='MESSAGE_GRANT_MISSING'?`MESSAGE_GRANT_MISSING: ${error.message}`:error.message);return;}
+            await this.deps.service.noteBlocked(message.projectId,message.id,['MESSAGE_GRANT_MISSING','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED'].includes(error.code)?`MESSAGE_GRANT_MISSING: ${error.message}`:error.message);return;}
           throw error;
         }
       }
@@ -203,8 +203,8 @@ export class SessionMessagePump {
             await this.deps.service.beginDispatch(message.projectId,message.id,randomUUID(),randomUUID(),qualification.fingerprint,roleContext);
         }
         catch(error){
-          if(error instanceof DomainError&&['SESSION_BUSY','PROVIDER_HELD','MESSAGE_GRANT_MISSING','MESSAGE_BUDGET_EXHAUSTED','SESSION_NOT_READY','MESSAGE_NOT_QUEUED','TODO_SOURCE_SUPERSEDED','ATTENTION_SOURCE_UNKNOWN','ATTENTION_SOURCE_EXPIRED','ACCEPTANCE_SOURCE_SUPERSEDED'].includes(error.code)){
-            await this.deps.service.noteBlocked(message.projectId,message.id,error.code==='MESSAGE_GRANT_MISSING'?`MESSAGE_GRANT_MISSING: ${error.message}`:error.message);return;
+          if(error instanceof DomainError&&['SESSION_BUSY','PROVIDER_HELD','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED','MESSAGE_GRANT_MISSING','MESSAGE_BUDGET_EXHAUSTED','SESSION_NOT_READY','MESSAGE_NOT_QUEUED','TODO_SOURCE_SUPERSEDED','ATTENTION_SOURCE_UNKNOWN','ATTENTION_SOURCE_EXPIRED','ACCEPTANCE_SOURCE_SUPERSEDED'].includes(error.code)){
+            await this.deps.service.noteBlocked(message.projectId,message.id,['MESSAGE_GRANT_MISSING','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED'].includes(error.code)?`MESSAGE_GRANT_MISSING: ${error.message}`:error.message);return;
           }
           throw error;
         }

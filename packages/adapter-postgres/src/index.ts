@@ -321,6 +321,42 @@ class PgReader implements Reader {
   async listStages(goalId?:string):Promise<Stage[]> { const r=await this.client.query("SELECT * FROM project_stage WHERE project_id=$1 AND ($2::uuid IS NULL OR goal_id=$2::uuid) ORDER BY created_at,stage_id LIMIT $3",[this.projectId,goalId??null,maxDetailRows+1]);return bounded(r.rows.map(rowStage),"stages"); }
   async listStageRevisions(stageId:string):Promise<StageRevision[]> {const r=await this.client.query("SELECT * FROM stage_revision WHERE project_id=$1 AND stage_id=$2 ORDER BY version LIMIT $3",[this.projectId,stageId,maxDetailRows+1]);return bounded(r.rows.map(rowStageRevision),"stage revisions");}
   async listStageReviews(stageId:string):Promise<StageReview[]> { const r=await this.client.query("SELECT * FROM stage_review WHERE project_id=$1 AND stage_id=$2 ORDER BY stage_version,review_id LIMIT $3",[this.projectId,stageId,maxDetailRows+1]);return bounded(r.rows.map(rowStageReview),"stage reviews"); }
+  async countLiveSessionsForRole(roleId: string): Promise<number> {
+    const { rows } = await this.client.query("SELECT count(*)::int AS count FROM runtime_session WHERE project_id=$1 AND role_id=$2 AND state<>'closed'", [this.projectId, roleId]);
+    return rows[0].count;
+  }
+  async openTaskCommunicationParticipants(taskId: string) {
+    const { rows } = await this.client.query<{ actor_id: string; session_id: string | null }>(`
+      WITH open_task AS (
+        SELECT current_revision_id FROM task WHERE project_id=$1 AND task_id=$2 AND state NOT IN ('done','cancelled')
+      ), assignment AS (
+        SELECT * FROM task_session_assignment WHERE project_id=$1 AND task_id=$2 AND state IN ('assigned','accepted')
+      ), live_line AS (
+        SELECT * FROM session_line_entry WHERE project_id=$1 AND task_id=$2
+          AND (state IN ('queued','suspended','starting') OR (state='started' AND run_ended_at IS NULL))
+      ), handoff AS (
+        SELECT * FROM task_handoff_revision WHERE project_id=$1 AND task_id=$2 ORDER BY version DESC LIMIT 1
+      ), proposal AS (
+        SELECT p.consumer FROM task_proposal p JOIN task_revision r
+          ON r.project_id=p.project_id AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id
+        WHERE p.project_id=$1 AND p.task_id=$2 ORDER BY r.version DESC LIMIT 1
+      ), participants(actor_id,session_id) AS (
+        SELECT recipient_actor_id, target_id FROM assignment WHERE target_kind='owned'
+        UNION SELECT r.actor_id, NULL FROM assignment a JOIN task_session_assignment_revision r
+          ON r.project_id=a.project_id AND r.task_id=a.task_id AND r.state='assigned'
+          AND r.version=CASE WHEN a.state='assigned' THEN a.version ELSE a.version-1 END
+        UNION SELECT source_actor_id, NULL FROM live_line
+        UNION SELECT pinned_actor_id, session_id FROM live_line
+        UNION SELECT consumer, NULL FROM proposal
+        UNION SELECT recipient_actor_id, session_id FROM task_acceptance_relay JOIN open_task ON task_revision_id=current_revision_id
+          WHERE project_id=$1 AND task_id=$2 AND state IN ('pending','blocked','linked')
+        UNION SELECT recipient_actor_id, NULL FROM handoff JOIN open_task ON task_revision_id=current_revision_id WHERE state IN ('assigned','accepted')
+        UNION SELECT assigned_by, NULL FROM handoff JOIN open_task ON task_revision_id=current_revision_id WHERE state IN ('assigned','accepted')
+      )
+      SELECT actor_id,session_id FROM participants WHERE actor_id<>'' AND EXISTS (SELECT 1 FROM open_task)
+    `, [this.projectId, taskId]);
+    return rows.map(row => ({actorId:row.actor_id, sessionId:row.session_id}));
+  }
   async getTaskProposal(taskId:string,taskRevisionId?:string):Promise<TaskProposal|null> { const r=await this.client.query(`SELECT p.* FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id
     JOIN task_revision target ON target.project_id=p.project_id AND target.task_id=p.task_id
       AND target.revision_id=COALESCE($3::uuid,(SELECT current_revision_id FROM task WHERE project_id=$1 AND task_id=$2))
