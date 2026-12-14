@@ -63,7 +63,7 @@ export async function applyRole(tx: RoleTransaction, principal: Principal, input
     // A Role accepted before (trial start recorded) is pending only a revision. Rejecting that revision returns the Role
     // to its last trial/active state and text, which its Sessions still work by, instead of closing the Role.
     if (command.decision === "reject" && previous.trialStartedAtUtc) {
-      restored = (await tx.listRevisions(previous.id)).filter(item => item.state === "trial" || item.state === "active").at(-1);
+      restored = await tx.getLastStandingRevision(previous.id) ?? undefined;
       if (restored) ({ state, reviewAtUtc, mergeTargetRoleId } = restored);
     }
   } else if (command.type === "role.review") {

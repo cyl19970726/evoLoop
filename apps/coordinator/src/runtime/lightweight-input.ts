@@ -8,7 +8,8 @@ import { taskMethodLines, type TaskMethodForHandoff } from "../task-methods/inde
 
 export const lightweightInputProtocol = "evoloop-lightweight-v1";
 export interface CliBootstrap { command: string; actorId: string }
-export interface RoleContextReference { roleId:string; revisionId:string;
+/** `revisionId` null: the Role has no accepted text yet (its first proposal is pending); the packet says so instead of pointing at the proposal. */
+export interface RoleContextReference { roleId:string; revisionId:string|null;
   skills:Array<{path:string;commit:string;contentHash:string}> }
 const maxInputBytes = 256 * 1024;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -63,7 +64,9 @@ export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevis
       (queue.legacySource ? "本轮还须按接手结果校验读取旧协议来源指令。" : "")+"\n";
     const acceptanceLine = acceptancePolicy?.taskId === run.taskId && acceptancePolicy.projectId === run.projectId && acceptancePolicy.acceptanceMode
       ? `\n验收方式：${acceptancePolicy.acceptanceMode === "human_required" ? "指定真人本人使用" : "不同 Agent 实际使用"}；指定消费者：${acceptancePolicy.consumer || "未指定"}。交付和实际使用分别留证。\n` : "";
-    const roleRead=roleContext&&cliBootstrap ? `\n## 职责与适用 skill\n职责固定修订：${cliBootstrap.command} get /api/projects/${run.projectId}/roles/${roleContext.roleId}/revisions/${roleContext.revisionId}\n`+
+    const roleRead=roleContext&&cliBootstrap ? `\n## 职责与适用 skill\n`+(roleContext.revisionId
+        ? `职责固定修订：${cliBootstrap.command} get /api/projects/${run.projectId}/roles/${roleContext.roleId}/revisions/${roleContext.revisionId}\n`
+        : "职责：还没有生效的职责文本（首个提案仍待决定），不按提案文本行事。\n")+
       roleContext.skills.map(skill=>`${cliBootstrap.command} get '/api/projects/${run.projectId}/roles/${roleContext.roleId}/skills/${skill.path.split("/")[2]}?commit=${skill.commit}&hash=${skill.contentHash}'`).join("\n")+
       "\n首次承接、职责或 skill 变化、上下文不可用时读取这些固定版本；正常接续只需核版本引用。\n" : "";
     const input = `[evoloop-run-operation:${run.operationId}]\n# 任务：${revision.title}\n${shortPurpose}`+
@@ -100,7 +103,7 @@ export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevis
     runInstructionExactInline: inlineInput,
     cliBootstrap: cliBootstrap ? { ...cliBootstrap, source: "verified-run-binding" } : null,
     roleContext:roleContext&&cliBootstrap?{...roleContext,
-      readRole:`${cliBootstrap.command} get /api/projects/${run.projectId}/roles/${roleContext.roleId}/revisions/${roleContext.revisionId}`,
+      readRole:roleContext.revisionId ? `${cliBootstrap.command} get /api/projects/${run.projectId}/roles/${roleContext.roleId}/revisions/${roleContext.revisionId}` : null,
       readSkills:roleContext.skills.map(skill=>`${cliBootstrap.command} get '/api/projects/${run.projectId}/roles/${roleContext.roleId}/skills/${skill.path.split("/")[2]}?commit=${skill.commit}&hash=${skill.contentHash}'`)}:null,
     ...(taskMethod && methodText ? { taskMethod: { ...taskMethod, read: methodRead, guidance: methodText } } : {}),
     runInstructionRead: {

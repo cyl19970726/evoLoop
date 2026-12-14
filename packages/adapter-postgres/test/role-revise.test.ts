@@ -161,3 +161,31 @@ test("rejecting a revision of an accepted Role returns it to its last accepted t
   // The Role can be revised again; a first proposal that was rejected stays closed (previous test).
   assert.equal((await run({ type: "role.revise", expectedVersion: 5, proposal: proposal(second, { title: "Second try" }), reason: "narrower" })).status, "applied");
 });
+
+test("a Role with more than 1000 revisions can still be rejected back to its accepted text and revised again", async () => {
+  const first = await task("long history task", "manager");
+  const roleId = randomUUID();
+  const run = (command: Record<string, unknown>) => workflow.execute(reviewer, { projectId, operationId: randomUUID(), roleId, ...command } as Parameters<typeof workflow.execute>[1]);
+  await workflow.execute(manager, { type: "role.propose", projectId, operationId: randomUUID(), roleId, proposal: proposal(first) });
+  assert.equal((await run({ type: "role.decide", expectedVersion: 1, decision: "accept-trial", reason: "reviewed" })).status, "applied");
+  const accepted = (await uow.read(projectId, r => r.getRole(roleId)))!;
+  // 1000 more pending revisions on top of the accepted one, written as role.revise writes them.
+  await uow.transaction(projectId, async tx => {
+    let role = (await tx.getRole(roleId))!;
+    for (let i = 0; i < 1000; i++) {
+      const next = { ...role, version: role.version + 1, currentRevisionId: randomUUID(), state: "candidate" as const, proposal: proposal(first, { title: `Wording ${i}` }) };
+      await tx.advanceRole(next, role.version, { projectId, roleId, id: next.currentRevisionId, version: next.version, state: "candidate", proposal: next.proposal,
+        actorId: "manager", reason: `revision ${i}`, createdAtUtc: now, reviewAtUtc: next.reviewAtUtc, mergeTargetRoleId: null });
+      role = next;
+    }
+  });
+  await assert.rejects(() => uow.read(projectId, r => r.listRevisions(roleId)), /exceeds read limit/, "the history list keeps its read limit");
+  const rejected = await run({ type: "role.decide", expectedVersion: 1002, decision: "reject", reason: "keep the accepted scope" });
+  assert.equal(rejected.status, "applied", JSON.stringify(rejected));
+  const role = await uow.read(projectId, r => r.getRole(roleId));
+  assert.deepEqual([role?.version, role?.state, role?.proposal, role?.reviewAtUtc], [1003, "trial", accepted.proposal, accepted.reviewAtUtc],
+    "the Role is live again on the accepted text however long its history is");
+  assert.equal((await run({ type: "role.revise", expectedVersion: 1003, proposal: proposal(first, { title: "After the long history" }), reason: "again" })).status, "applied");
+  assert.equal((await run({ type: "role.decide", expectedVersion: 1004, decision: "reject", reason: "still keep it" })).status, "applied");
+  assert.deepEqual(await uow.read(projectId, r => r.getRole(roleId)).then(value => [value?.version, value?.state, value?.proposal.title]), [1005, "trial", accepted.proposal.title]);
+});

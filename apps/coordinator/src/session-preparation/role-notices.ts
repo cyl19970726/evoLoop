@@ -88,7 +88,8 @@ const text = (alias: string) => `(${alias}.proposal - 'roleClass' - 'templateKey
 /**
  * The Role revision a Session works by. A pending revision (candidate or deferred) is not in force until it is accepted,
  * so a Run's first packet and each message's Role context point here, not at the Role's current revision.
- * Null when the Role has never been accepted.
+ * Null when the Role has never been accepted (its first proposal is still pending): callers then say that no duty is in force,
+ * and never fall back to the Role's current revision, which is the pending candidate.
  */
 export async function effectiveRoleRevisionId(pool: Pick<Pool, "query">, projectId: string, roleId: string, sessionId: string): Promise<string | null> {
   const {rows} = await pool.query<{revision_id: string | null}>(`SELECT COALESCE(
@@ -99,7 +100,8 @@ export async function effectiveRoleRevisionId(pool: Pick<Pool, "query">, project
 
 /**
  * Per bound Session: the version in force, the last delivered notice and the last work done.
- * A message Turn records its exact Role pointer. A Run counts as work only once it started (its `run.bound` event, with a native
+ * A message counts as work only once a native Turn is bound to it: its Role pointer is saved at dispatch, before the Turn starts,
+ * and a start that is refused afterwards has done no work. It worked by the exact Role pointer it recorded. A Run counts as work only once it started (its `run.bound` event, with a native
  * Turn): a Run that is only reserved, or was withdrawn or refused before starting, has done no work. Its version is the one in
  * force for this Session when it was dispatched (`run.dispatching`, when its first packet and Role pointer are built), so a
  * version accepted between reserving and starting is the one it worked by.
@@ -119,7 +121,7 @@ export async function roleDescriptionDeliveries(pool: Pool, projectId: string, r
     LEFT JOIN LATERAL (SELECT m.started_at at,r.version FROM session_message_processing m
       LEFT JOIN role_revision r ON r.project_id=m.project_id AND r.role_id=e.role_id AND r.revision_id=
         substring(m.role_context from '@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})')::uuid
-      WHERE m.project_id=e.project_id AND m.session_id=e.session_id AND m.role_context IS NOT NULL
+      WHERE m.project_id=e.project_id AND m.session_id=e.session_id AND m.role_context IS NOT NULL AND m.native_turn_id IS NOT NULL
       ORDER BY m.started_at DESC LIMIT 1) msg ON true
     LEFT JOIN LATERAL (SELECT bound.created_at at,(SELECT a.version FROM role_revision a WHERE a.project_id=e.project_id AND a.role_id=e.role_id
         AND a.created_at_utc<=COALESCE(sent.created_at,bound.created_at) AND ${inForceRevision("a", "a.revision_id=b.role_revision_id")}

@@ -259,6 +259,8 @@ test("role standing names who accepted the text in force, keeps it through a pen
   const standing = (who: Principal = principal) => roleStanding({pool, service: workflow, nowUtc: () => "2026-10-21T09:00:00.000Z"}, who, projectId, roleId, 7);
   const spec = proposal(taskId);
   await run(cmd("role.propose", roleId, {proposal: spec}));
+  // A first proposal still pending, with no binding: nothing is in force, and the pointer is none, not the proposal.
+  assert.equal(await effectiveRoleRevisionId(pool, projectId, roleId, randomUUID()), null);
   await run(cmd("role.decide", roleId, {decision: "accept-trial", expectedVersion: 1, reason: "the user asked for it"}));
   const sessionId = randomUUID(), otherSession = randomUUID();
   for (const id of [sessionId, otherSession]) await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,
@@ -355,4 +357,13 @@ test("role standing names who accepted the text in force, keeps it through a pen
   assert.equal((await standing()).effective?.version, 8);
   await start(reserved, "2026-10-20T16:30:00.000Z", "2026-10-20T16:31:00.000Z");
   assert.deepEqual(await lastWork(), ["run", "2026-10-20T16:31:00.000Z", 8], "the Run worked by the version in force when it was dispatched");
+
+  // A message whose Role pointer was saved at dispatch, but whose native start was then refused (no Turn bound), has done no work.
+  const inForce = (await standing()).effective!.revisionId, messageId = randomUUID();
+  await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'lead','refused start','failed',2,$5,$5)`, [projectId, messageId, randomUUID(), sessionId, "2026-10-20T17:00:00.000Z"]);
+  await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,native_turn_id,
+    failure,read_only_policy_fingerprint,version,started_at,updated_at,role_context) VALUES($1,$2,$3,$4,$5,'reader','failed',NULL,'native start refused',$6,2,$7,$7,$8)`,
+    [projectId, randomUUID(), messageId, sessionId, randomUUID(), "a".repeat(64), "2026-10-20T17:00:00.000Z", `当前 Role 固定修订 ${roleId}@${inForce}`]);
+  assert.deepEqual(await lastWork(), ["run", "2026-10-20T16:31:00.000Z", 8], "a message that never started does not hide the last real work");
 });

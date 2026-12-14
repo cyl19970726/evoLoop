@@ -583,8 +583,8 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
     const configured=current.runtime?.roleSkills.find(value=>value.projectId===run.projectId&&value.roleId===session.roleId);
     const paths=configured?.paths??[".agents/skills/evoloop-workflow/SKILL.md"];
     const skills=await roleSkillReferences(skillSourceRoot,paths);
-    // The accepted revision this Session works by; a pending candidate is not in force yet.
-    return {roleId:role.id,revisionId:await effectiveRoleRevisionId(pool,run.projectId,role.id,session.id)??role.currentRevisionId,skills};
+    // The accepted revision this Session works by; a pending candidate is not in force yet, so none is null, not the candidate.
+    return {roleId:role.id,revisionId:await effectiveRoleRevisionId(pool,run.projectId,role.id,session.id),skills};
   },
   workerTraceAuthority: (identity, targetRunId) =>
     workerGuardFacts(pool, identity,currentStudyReviewer).fixedRunTrace!(targetRunId),
@@ -857,7 +857,7 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
       [".agents/skills/evoloop-workflow/SKILL.md"];
     const skills=await roleSkillReferences(skillSourceRoot,paths);
     return ordinaryRoleContext({command:material.command,projectId:message.projectId,roleId:role.id,
-      revisionId:await effectiveRoleRevisionId(pool,message.projectId,role.id,session.id)??role.currentRevisionId,skills});
+      revisionId:await effectiveRoleRevisionId(pool,message.projectId,role.id,session.id),skills});
   },
   nativeTurn: (projectId, sessionId) => nativeObservation.current(projectId, sessionId),
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],

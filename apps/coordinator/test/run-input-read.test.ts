@@ -40,6 +40,12 @@ test("v2 queue handoff is readable Markdown with one fixed first read and no rep
   assert.doesNotMatch(packet.input,/skill body or private credential/);
   assert.doesNotMatch(packet.input,/Do not lose the final boundary|"taskPreview"|"runInstructionExactInline"/);
   assert.ok(packet.byteLength<3500);
+  // A Role whose first proposal is still pending has no text in force: the packet says so and points at no revision.
+  const unaccepted=buildLightweightInput(run,revision,basis,documents,{command:"/private/bound-cli",actorId:"recipient"},
+    {roleId:randomUUID(),revisionId:null,skills:[{path:".agents/skills/evoloop-workflow/SKILL.md",commit:"a".repeat(40),contentHash:"b".repeat(64)}]});
+  assert.match(unaccepted.input,/职责：还没有生效的职责文本（首个提案仍待决定），不按提案文本行事。/);
+  assert.doesNotMatch(unaccepted.input,/roles\/[0-9a-f-]+\/revisions\//);
+  assert.match(unaccepted.input,/skills\/evoloop-workflow\?commit=/);
   assert.throws(()=>buildLightweightInput(run,revision,basis,documents),/CLI_ENTRY_UNAVAILABLE/);
   assert.throws(()=>buildLightweightInput(run,revision,basis,documents,
     {command:"/private/wrong-cli",actorId:"other"}),/FIXED_SOURCE_INVALID/);
