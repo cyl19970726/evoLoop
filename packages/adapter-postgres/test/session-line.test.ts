@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
+import { SessionMessageService } from "@evoloop/core/session-messages";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
@@ -19,8 +20,9 @@ const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${sch
 const uow = new PostgresUnitOfWork(pool, { lead: async (_client, projectId, actor) => projectId === p && actor === "lead" });
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const businessActors = new Map<string, string>();
+let fixtureTime: string | undefined;
 const deps = { uow, canReceiveHandoff: async (_project: string, actor: string) => actor === "human",
-  memberRegistered: async (_project: string, actor: string) => ["lead", "worker", "agent", "human"].includes(actor), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
+  memberRegistered: async (_project: string, actor: string) => ["lead", "worker", "agent", "human"].includes(actor), clock: { now: () => fixtureTime ?? new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
   sessionLineBusinessActor: async (_projectId: string, sessionId: string) => businessActors.get(sessionId) ?? null };
 const workflow = new WorkflowService(deps);
 const runtime = new RuntimeWorkflowService(deps);
@@ -463,6 +465,101 @@ test("the work board identifies the oldest overdue message only while its Sessio
 });
 
 const runsOf = (taskId: string) => uow.read(p, r => r.listRuntimeRuns(taskId));
+
+async function atTime<T>(at: string, use: () => Promise<T>) {
+  fixtureTime = at;
+  try { return await use(); } finally { fixtureTime = undefined; }
+}
+
+async function postQueuedAt(at: string) {
+  const messageId = randomUUID();
+  await atTime(at, () => apply({ type: "session.message.post", projectId: p, operationId: randomUUID(), messageId,
+    target: { kind: "owned", sessionId: session }, content: "Ordinary message" }));
+  return messageId;
+}
+
+const queueMessages = new SessionMessageService({ ...deps, grantFor: async (message, target) => ({
+  projectId: p, sessionId: target.id, senderActorId: message.senderActorId, receiverActorId: worker.actorId,
+  receiverRoleId: target.roleId, cwd: target.cwd, enabled: true,
+}) });
+const pendingForLine = async () => (await queueMessages.pending(p, 100)).filter(item =>
+  item.target.kind === "owned" && item.target.sessionId === session).map(item => item.id);
+
+async function dispatchQueuedMessage(messageId: string) {
+  assert.ok((await pendingForLine()).includes(messageId), "message candidate from the real ordinary-message query");
+  await queueMessages.beginDispatch(p, messageId, randomUUID(), randomUUID(), "a".repeat(64));
+  assert.equal((await queueMessages.get(p, messageId)).state, "processing");
+}
+
+async function finishQueuedMessage(messageId: string) {
+  const id = "turn-" + messageId;
+  await queueMessages.bindTurn(p, messageId, { id, status: "inProgress" });
+  await queueMessages.settle(p, messageId, { id, status: "completed", completedAtUtc: deps.clock.now() }, null);
+}
+
+for (const direction of ["forward", "back"] as const) {
+  test(`an ordinary message between two entries goes first after a line entry moves ${direction}`, async () => {
+    await cleanLine();
+    try {
+      const first = await newTask("Earlier entry"), second = await newTask("Later entry");
+      await atTime("2026-12-14T08:43:16Z", () => append(first));
+      const message = await postQueuedAt("2026-12-14T08:44:04Z");
+      await atTime("2026-12-14T08:46:10Z", () => append(second));
+      const moved = await entryOf(direction === "forward" ? second : first);
+      await apply({ type: "line.move", projectId: p, operationId: randomUUID(),
+        entryId: moved.id, expectedVersion: moved.version, direction });
+      assert.deepEqual((await entries()).map(item => item.taskId), [second, first]);
+
+      const line = makePump({ messageBusy: (projectId, sessionId) => queueMessages.isBusy(projectId, sessionId) });
+      await line.tick();
+      assert.deepEqual((await entries()).map(item => item.state), ["queued", "queued"]);
+      await dispatchQueuedMessage(message);
+      await line.tick();
+      assert.equal((await entryOf(second)).state, "queued", "an in-flight message occupies the Session");
+      await finishQueuedMessage(message);
+      await line.tick();
+      assert.equal((await entryOf(second)).state, "starting", "the actual head starts after the message");
+      assert.equal((await entryOf(first)).state, "queued");
+    } finally {
+      await cleanLine();
+    }
+  });
+}
+
+test("two ordinary messages around one entry dispatch in message, entry, message order", async () => {
+  await cleanLine();
+  try {
+    const first = await postQueuedAt("2026-12-14T08:44:04Z");
+    const taskId = await newTask("Between ordinary messages");
+    await atTime("2026-12-14T08:45:00Z", () => append(taskId));
+    const second = await postQueuedAt("2026-12-14T08:46:10Z");
+    const line = makePump({ messageBusy: (projectId, sessionId) => queueMessages.isBusy(projectId, sessionId) });
+    await line.tick();
+    assert.equal((await entryOf(taskId)).state, "queued");
+    assert.deepEqual(await pendingForLine(), [first]);
+    await dispatchQueuedMessage(first);
+    await finishQueuedMessage(first);
+    await ticks(line, 2);
+    const head = await entryOf(taskId);
+    assert.equal(head.state, "starting");
+    assert.deepEqual(await pendingForLine(), [head.messageId], "only the head's confirmation may pass a starting entry");
+    await confirmTask(taskId);
+    await ticks(line);
+    const started = await entryOf(taskId);
+    assert.equal(started.state, "started");
+    assert.ok(started.runId);
+    await finishRun(started.runId);
+    if (head.messageId) {
+      const own = await queueMessages.get(p, head.messageId);
+      await apply({ type: "session.message.cancel", projectId: p, operationId: randomUUID(),
+        messageId: own.id, expectedVersion: own.version, reason: "confirmation already supplied by the fixture" });
+    }
+    await dispatchQueuedMessage(second);
+    await finishQueuedMessage(second);
+  } finally {
+    await cleanLine();
+  }
+});
 
 test("review 1: a refusal that only meant wait is retried under fresh ids and the entry starts", async () => {
   await cleanLine();
