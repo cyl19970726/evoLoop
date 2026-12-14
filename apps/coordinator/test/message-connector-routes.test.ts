@@ -57,7 +57,9 @@ test("connector route HTTP preserves project and reviewer boundaries while keepi
     {listRecent:async()=>[{deliveryId:12,eventCount:1,unhandledCount:0,latestMessageState:'replied',decision:null}],
       messages:async()=>[{eventCursor:2,messageId:id(10),nativeTurnId:'native-turn'}],get:async()=>null,
       unhandled:async()=>[]},
-    {getByMessageId:async()=>({bindingId,source:{eventCursor:2,source:{conversationId:'a'.repeat(32)}}})});
+    {getByMessageId:async()=>({bindingId,source:{eventCursor:2,source:{conversationId:'a'.repeat(32)}}})}, undefined,
+    (project, binding, version) => project===projectId&&binding===bindingId&&version===1
+      ? {deliveryId:12,reason:"finish_unconfirmed"} : undefined);
   try {
     const path = `/api/projects/${projectId}/message-connectors/routes`;
     assert.equal((await app.inject({ method: "POST", url: path, payload: { operationId, route }, headers: { authorization: "reader" } })).statusCode, 403);
@@ -67,7 +69,9 @@ test("connector route HTTP preserves project and reviewer boundaries while keepi
     const created = await app.inject({ method: "POST", url: path, payload: { operationId, route }, headers: { authorization: "reviewer" } });
     assert.equal(created.statusCode, 200);
     assert.equal(created.json().route.state, "disabled");
-    assert.equal((await app.inject({ url: path, headers: { authorization: "reader" } })).json().items[0].bindingId, bindingId);
+    const listed = (await app.inject({ url: path, headers: { authorization: "reader" } })).json().items[0];
+    assert.equal(listed.bindingId, bindingId);
+    assert.deepEqual(listed.blockage, {deliveryId:12,reason:"finish_unconfirmed"});
     assert.equal((await app.inject({ url: `${path}/${bindingId}`, headers: { authorization: "none" } })).statusCode, 403);
     assert.equal((await app.inject({url:`${path}/${bindingId}/deliveries`,headers:{authorization:'none'}})).statusCode,403);
     assert.equal((await app.inject({url:`${path}/${bindingId}/deliveries`,headers:{authorization:'reader'}})).json().items[0].deliveryId,12);
@@ -125,7 +129,9 @@ test("production server registers scoped connector status and refuses writes aft
     const path = `/api/projects/${projectId}/message-connectors/routes`;
     assert.equal((await app.inject({ url: path })).statusCode, 401);
     const headers = { authorization: `Bearer ${token}` };
-    assert.equal((await app.inject({ url: path, headers })).json().items[0].bindingId, bindingId);
+    const listed = (await app.inject({ url: path, headers })).json().items[0];
+    assert.equal(listed.bindingId, bindingId);
+    assert.equal(Object.hasOwn(listed,"blockage"),false);
     const blocked = await app.inject({ method: "POST", url: path, headers,
       payload: { operationId, route } });
     assert.equal(blocked.json().code, "UNAVAILABLE");
