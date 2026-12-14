@@ -538,39 +538,62 @@ for (const stage of ["waiting","reserved","posted","dispatching","running"] as c
   }
 });
 
-test("156 holds an unarchived 148 retry whose last post reused an operation", async t => {
-  const f = await fixture(t,"named_agent",true);
-  assert.equal((await migrateSteps(f.schema,1)).at(-1)?.name,"148_acceptance_message_source");
-  const {deliveryId} = await f.register();
-  const job = await nextAcceptance(f.pool,f.route);
-  assert.ok(job);
-  const rejection = await conflictingPost(f,job);
+for (const history of ["original conflict", "diagnosed conflict", "diagnosed ambiguous receipts", "diagnosed matching refusal"]) {
+  test(`156 reconciles an unarchived 148 retry: ${history}`, async t => {
+    const f = await fixture(t,"named_agent",true);
+    assert.equal((await migrateSteps(f.schema,1)).at(-1)?.name,"148_acceptance_message_source");
+    const {deliveryId} = await f.register();
+    const job = await nextAcceptance(f.pool,f.route);
+    assert.ok(job);
+    const conflict = history !== "diagnosed matching refusal";
+    if (conflict) await conflictingPost(f,job);
+    if (!conflict || history === "diagnosed ambiguous receipts") {
+      // The ambiguous case has a second, matching packet under a different ID at the same instant.
+      await f.pool.query("UPDATE runtime_session SET state='unknown',version=version+1 WHERE session_id=$1",[f.sessionId]);
+      const packet = conflict ? {...job,messageOperationId:randomUUID()} : job;
+      await assert.rejects(dispatchAcceptance(packet,f.sender,f.deps),{code:"SESSION_NOT_READY"});
+      await f.pool.query("UPDATE runtime_session SET state='ready',version=version+1 WHERE session_id=$1",[f.sessionId]);
+    }
+    const receipts = async () => (await f.pool.query(
+      "SELECT * FROM operation_journal WHERE command_type='session.message.post' ORDER BY operation_id")).rows;
+    const original = await receipts();
 
-  // Persist the pre-156 poller's definite-refusal state. It replaced both operation IDs,
-  // kept the message ID and wrote only the error code as evidence of the conflict.
-  const {rows:[{snapshot}]} = await f.pool.query(`UPDATE delivery_acceptance_queue q
-    SET state='waiting',version=version+1,last_reason='OPERATION_REUSED',session_id=NULL,sender=NULL,
-      task_version=NULL,retry_after=now()+interval '1 minute',operation_id=gen_random_uuid(),
-      message_operation_id=gen_random_uuid()
-    WHERE delivery_id=$1 RETURNING to_jsonb(q) AS snapshot`,[deliveryId]);
-  assert.notEqual(snapshot.message_operation_id,job.messageOperationId);
-  assert.equal((await f.pool.query("SELECT 1 FROM delivery_acceptance_retired_reservation")).rowCount,0);
+    // Persist the pre-156 poller's definite-refusal state. It replaced both operation IDs,
+    // kept the message ID and wrote only the error code as evidence of the conflict.
+    await f.pool.query(`UPDATE delivery_acceptance_queue q
+      SET state='waiting',version=version+1,last_reason=$2,session_id=NULL,sender=NULL,
+        task_version=NULL,retry_after=now()+interval '1 minute',operation_id=gen_random_uuid(),
+        message_operation_id=gen_random_uuid()
+      WHERE delivery_id=$1`,[deliveryId,conflict ? "OPERATION_REUSED" : "SESSION_NOT_READY"]);
+    const peer = await f.register("release");
+    const peerMark = {type:"task.acceptancePrecondition.mark",taskId:peer.taskId,deliveryId:peer.deliveryId,
+      evidence:"peer ready",satisfiedAt:new Date().toISOString()};
+    if (history !== "original conflict") {
+      await f.command(peerMark);
+      await tickAcceptanceQueue({...f.deps,principals:async()=>[]});
+      assert.equal((await f.entry(deliveryId)).last_reason,"SENDER_IDENTITY_UNAVAILABLE");
+      await f.command({type:"task.acceptancePrecondition.void",taskId:peer.taskId,deliveryId:peer.deliveryId,reason:"test only the retry"});
+    }
+    const {rows:[{snapshot}]} = await f.pool.query(
+      "SELECT to_jsonb(q) AS snapshot FROM delivery_acceptance_queue q WHERE delivery_id=$1",[deliveryId]);
+    assert.notEqual(snapshot.message_operation_id,job.messageOperationId);
+    assert.equal((await f.pool.query("SELECT 1 FROM delivery_acceptance_retired_reservation")).rowCount,0);
 
-  await migrate(process.env.TEST_DATABASE_URL!,f.schema);
-  await migrate(process.env.TEST_DATABASE_URL!,f.schema);
-  const held = await f.entry(deliveryId);
-  assert.equal(held.state,"reconciliation_required");
-  assert.deepEqual(held.reservation_before_reconciliation,snapshot);
-  assert.equal(held.message_operation_id,snapshot.message_operation_id);
-  assert.equal(held.operation_id,snapshot.operation_id);
-  const receipt = await f.pool.query("SELECT result FROM operation_journal WHERE project_id=$1 AND operation_id=$2",
-    [f.projectId,job.messageOperationId]);
-  assert.deepEqual(receipt.rows[0].result,rejection);
-  await f.pool.query("UPDATE delivery_acceptance_queue SET retry_after=now() WHERE delivery_id=$1",[deliveryId]);
-  await tickAcceptanceQueue(f.deps);
-  assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount,0);
-  assert.equal((await f.pool.query("SELECT 1 FROM session_message_processing")).rowCount,0);
-});
+    await migrate(process.env.TEST_DATABASE_URL!,f.schema);
+    await migrate(process.env.TEST_DATABASE_URL!,f.schema);
+    const held = await f.entry(deliveryId);
+    assert.equal(held.state,conflict ? "reconciliation_required" : "waiting");
+    assert.deepEqual(held.reservation_before_reconciliation,conflict ? snapshot : null);
+    assert.equal((await f.entry(peer.deliveryId)).state,"waiting");
+    assert.equal(held.message_operation_id,snapshot.message_operation_id);
+    assert.equal(held.operation_id,snapshot.operation_id);
+    assert.deepEqual(await receipts(),original);
+    await f.pool.query("UPDATE delivery_acceptance_queue SET retry_after=now() WHERE delivery_id=$1",[deliveryId]);
+    await tickAcceptanceQueue(f.deps);
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount,conflict ? 0 : 1);
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message_processing")).rowCount,0);
+  });
+}
 
 for (const path of ["poll","post result"] as const) {
   test(`a live rejected packet with a conflicting hash stays held at ${path}`, async t => {

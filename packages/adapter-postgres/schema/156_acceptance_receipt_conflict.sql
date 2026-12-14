@@ -40,13 +40,40 @@ SET state='reconciliation_required',version=q.version+1,last_reason='原投递�
     session_id=CASE WHEN c.restore_original THEN c.session_id ELSE q.session_id END
 FROM conflicts c WHERE q.project_id=c.project_id AND q.delivery_id=c.delivery_id;
 
--- The 148 poller could also rotate both IDs on OPERATION_REUSED without archiving the
--- reservation. The waiting row records the conflict but cannot identify the old receipt.
--- Preserve the replacement row intact and leave all original journal entries available.
+-- 148's poller could rotate both IDs without archiving the original reservation.
+-- A route-wide diagnostic overwrote the reason even on rows already in backoff.
+-- Fresh waiting rows have no retry deadline and need no reconciliation.
+WITH diagnosed AS (
+  SELECT q.project_id,q.delivery_id,q.task_id,q.target,q.recipient,q.message_id,d.task_revision_id
+  FROM delivery_acceptance_queue q JOIN delivery d USING (project_id,delivery_id)
+  WHERE q.state='waiting' AND q.retry_after IS NOT NULL AND q.last_reason='SENDER_IDENTITY_UNAVAILABLE'
+), possible_posts AS (
+  -- The old queue no longer identifies a sender or operation. Keep ambiguity:
+  -- neither the latest receipt nor a receipt with a nearby timestamp proves identity.
+  SELECT p.project_id,j.*,count(*) OVER (PARTITION BY p.project_id) AS candidates
+  FROM (SELECT DISTINCT project_id FROM diagnosed) p
+  CROSS JOIN LATERAL (
+    SELECT operation_id,actor_id,command_hash,result FROM operation_journal
+    WHERE project_id=p.project_id AND command_type='session.message.post' AND result->>'status'='rejected'
+    LIMIT 2
+  ) j
+), verified_refusals AS (
+  SELECT d.project_id,d.delivery_id FROM diagnosed d
+  JOIN automatic_acceptance_reservation_outcome current_write USING (project_id,delivery_id)
+  JOIN possible_posts j USING (project_id)
+  JOIN runtime_session s ON s.project_id=d.project_id
+  WHERE current_write.outcome='unwritten' AND j.candidates=1 AND d.target='named_agent' AND j.result->>'operationId'=j.operation_id::text
+    AND j.result->>'code'<>'OPERATION_REUSED'
+    AND j.command_hash=acceptance_direct_post_hash(j.actor_id,d.project_id,d.task_id,d.task_revision_id,
+      d.delivery_id,d.recipient,s.session_id,j.operation_id,d.message_id)
+)
 UPDATE delivery_acceptance_queue q
 SET state='reconciliation_required', version=q.version+1,
     reservation_before_reconciliation=to_jsonb(q) - 'reservation_before_reconciliation'
-WHERE q.state='waiting' AND q.last_reason='OPERATION_REUSED';
+WHERE q.state='waiting' AND (q.last_reason='OPERATION_REUSED' OR EXISTS (
+  SELECT 1 FROM diagnosed d WHERE d.project_id=q.project_id AND d.delivery_id=q.delivery_id
+  AND NOT EXISTS (SELECT 1 FROM verified_refusals v WHERE v.project_id=d.project_id AND v.delivery_id=d.delivery_id)
+));
 
 -- In a live reservation a rejection proves absence of a write only for the exact rejected command.
 ALTER VIEW automatic_acceptance_reservation_outcome RENAME TO automatic_acceptance_write_evidence;
