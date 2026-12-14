@@ -147,8 +147,12 @@ test("human and agent acceptance preserve exact Delivery, recipient and temporar
     [projectId,agentDelivery,agentTaskId,agentTask.task.currentRevisionId,runId,"c".repeat(64)]);
   const messages=new SessionMessageService({uow:new PostgresUnitOfWork(pool),clock:{now:()=>new Date().toISOString()},
     ids:{next:randomUUID},grantFor:async()=>null});
+  const qualified: string[] = [];
   const agentRelay=new AcceptanceRelayService({pool,workflow,messages,principals:async()=>[reviewer],
-    canWrite:()=>true,leaderSession:async()=>randomUUID(),qualify:async()=>null,capabilities:async()=>[]});
+    canWrite:()=>true,leaderSession:async()=>randomUUID(),qualify:async scope=>{
+      qualified.push(scope.taskId + "@" + scope.taskRevisionId);
+      return null;
+    },capabilities:async()=>[]});
   const agentInput={...input,taskId:agentTaskId,deliveryId:agentDelivery,
     expectedTaskVersion:agentTask.task.version,operationId:randomUUID(),relayId:randomUUID(),
     scopeKey:"agent-qa",mode:"session" as const,recipientActorId:"qa-recipient",
@@ -158,6 +162,8 @@ test("human and agent acceptance preserve exact Delivery, recipient and temporar
   const arranged=await agentRelay.arrange(reviewer,agentInput);
   await Promise.all([agentRelay.tick([projectId]),agentRelay.tick([projectId])]);
   await agentRelay.tick([projectId]);
+  assert.ok(qualified.length >= 2, "qualify at arrangement and before sending");
+  assert.deepEqual([...new Set(qualified)], [agentTaskId + "@" + agentTask.task.currentRevisionId]);
   assert.equal((await messages.get(projectId,agentInput.messageId!)).state,"queued");
   assert.equal((await agentRelay.list(projectId,agentTaskId))[0] &&
     ((await agentRelay.list(projectId,agentTaskId))[0] as {state:string}).state,"linked");

@@ -234,12 +234,15 @@ export class PgSessionMessages implements SessionMessageTransaction {
     // of unknown outcome, and a message under the same ID would send the same text a second time.
     // One operation ID is one intent too (the direct-input reserve compares it the same way): a message under another ID but the operation of a
     // live direct input is the same text entering the Leader a second time.
-    const direct=await this.client.query(`SELECT input_id,state FROM session_direct_input WHERE project_id=$1 AND (input_id=$2 OR operation_id=$3)`,[v.projectId,v.id,v.operationId]);
+    const direct=await this.client.query(`SELECT input_id,state,context_task_id,context_task_revision_id,sender_origin FROM session_direct_input WHERE project_id=$1 AND (input_id=$2 OR operation_id=$3)`,[v.projectId,v.id,v.operationId]);
     const live=direct.rows.find(row=>row.state!=='rejected');
     if(live)
       throw new DomainError('INPUT_ID_IS_DIRECT_INPUT',live.input_id===v.id
         ?`this ID is already a direct input (state ${live.state}); read it by its input ID instead of queueing the text again`
         :`this operation ID already belongs to a direct input (${live.input_id}, state ${live.state}); read that input instead of queueing the same text again under another message ID`);
+    if (direct.rows.some(row => row.context_task_id !== (v.context?.taskId ?? null) ||
+        row.context_task_revision_id !== (v.context?.taskRevisionId ?? null) || row.sender_origin !== (v.senderOrigin ?? null)))
+      throw new DomainError("INPUT_ID_CONFLICT","Queued input must retain the original Task context and sender origin");
     await this.client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,link_id,sender_actor_id,sender_origin,content,context_task_id,context_task_revision_id,reply_to_message_id,state,version,created_at,updated_at,review_nominator_class)
       VALUES($1,$2,$3,$4,$5,$6,$7,$16,$8,$9,$10,$11,$12,$13,$14,$15,$17)`,
       [v.projectId,v.id,v.operationId,v.target.kind,v.target.kind==='owned'?v.target.sessionId:null,v.target.kind==='external'?v.target.linkId:null,v.senderActorId,v.content,v.context?.taskId??null,v.context?.taskRevisionId??null,v.replyToMessageId,v.state,v.version,v.createdAt,v.updatedAt,v.senderOrigin==='hub'?'hub':null,v.reviewNominatorClass??null]);

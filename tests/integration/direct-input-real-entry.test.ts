@@ -7,8 +7,9 @@ import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
+import { RuntimeLocalBusyError } from "@evoloop/adapter-codex-app-server";
 import { PgDirectInputs } from "@evoloop/adapter-postgres/direct-input";
-import type { DirectInputReceipt } from "@evoloop/contracts/direct-input";
+import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import type { RuntimeBinding, RuntimeCapabilities } from "@evoloop/contracts/runtime";
 import type { NativeWorkspacePage } from "@evoloop/contracts/session-timeline";
 import { buildServer } from "../../apps/coordinator/src/server.js";
@@ -48,6 +49,7 @@ async function setup(t: import("node:test").TestContext, webRoot?: string) {
   type Item = { id: string; type: string; clientId?: string; content?: unknown[]; text?: string; phase?: string };
   const turns: Array<{ id: string; status: string; completedAt: number | null; items: Item[] }> = [];
   let itemCounter = 0;
+  let busyAction: "start" | "steer" | null = null;
   const capabilities = { provider: "codex", process: "shared", delivery: { midTurnInput: true, idleTurnStart: true, callerAssignedTurnKey: false, callerAssignedSessionId: false },
     errors: { notSent: true, rejected: true }, compaction: { autoCompacts: true, mode: "unavailable" }, history: { workTrace: true, workspace: true }, naming: true, archive: "native",
     nativeInput: false, executionProfileActivation: true, modelList: true, usage: "unavailable", cost: false } as RuntimeCapabilities;
@@ -55,11 +57,19 @@ async function setup(t: import("node:test").TestContext, webRoot?: string) {
     isReady: () => true, capabilities: () => capabilities, registerBinding: async () => undefined,
     qualifyConversationThread: async () => ({ available: true, reason: "ok", fingerprint: "b".repeat(64) }),
     startConversationTurn: async (_binding: RuntimeBinding, input: string, operationId: string) => {
+      if (busyAction === "start") {
+        busyAction = null;
+        throw new RuntimeLocalBusyError("turn/start", "another local input is in progress");
+      }
       const turn = { id: `turn-${turns.length + 1}`, status: "inProgress", completedAt: null,
         items: [{ id: `item-${++itemCounter}`, type: "userMessage", clientId: operationId, content: [{ type: "text", text: input }] }] as Item[] };
       turns.push(turn); return { id: turn.id, status: "inProgress", completedAtUtc: null };
     },
     steerTurn: async (_binding: RuntimeBinding, turnId: string, input: string, inputId: string) => {
+      if (busyAction === "steer") {
+        busyAction = null;
+        throw new RuntimeLocalBusyError("turn/steer", "another local input is in progress");
+      }
       const turn = turns.find(x => x.id === turnId)!;
       turn.items.push({ id: `item-${++itemCounter}`, type: "userMessage", clientId: inputId, content: [{ type: "text", text: input }] });
       return { turnId, itemId: null };    // the acknowledgement carries no Item
@@ -72,9 +82,17 @@ async function setup(t: import("node:test").TestContext, webRoot?: string) {
 
   // ---- the real services ----
   const store = new PgDirectInputs(pool);
-  const grant = { projectId, sessionId, senderActorId: owner, receiverRoleId: roleId, receiverActorId: receiver, cwd: binding.cwd, enabled: true, canSteer: true, canStart: true, maxTurns: 20 };
+  let grant = { projectId, sessionId, senderActorId: owner, receiverRoleId: roleId, receiverActorId: receiver, cwd: binding.cwd, enabled: true, canSteer: true, canStart: true, maxTurns: 20 };
+  let grantAfterAdmission: Pick<typeof grant, "canStart" | "canSteer"> | undefined;
   const directInput = new DirectInputService({ store, runtime: () => runtime as never, canWrite: () => true,
-    admission: async () => ({ grant, binding }), bindingFor: async () => binding });
+    admission: async () => {
+      const admitted = grant;
+      if (grantAfterAdmission) {
+        grant = { ...grant, ...grantAfterAdmission };
+        grantAfterAdmission = undefined;
+      }
+      return { grant: admitted, binding };
+    }, bindingFor: async () => binding });
   const history = async (_principal: unknown, _project: string, _session: string, options: { turnId?: string; itemId?: string }): Promise<NativeWorkspacePage> => {
     const selected = options.turnId ? turns.filter(x => x.id === options.turnId) : turns;
     const at = now();
@@ -108,7 +126,9 @@ async function setup(t: import("node:test").TestContext, webRoot?: string) {
     return (response.json().entries as Array<Record<string, any>>).filter(entry => entry.nativeKind === "userMessage");
   };
 
-  return { pool, app, turns, endTurn, directInput, projectId, sessionId, key, token, owner, binding, read, post, inputsOnTimeline, root, auth };
+  return { pool, app, turns, endTurn, busyOnce: (action: "start" | "steer" = "start") => { busyAction = action; },
+    changeAfterNextAdmission: (actions: NonNullable<typeof grantAfterAdmission>) => { grantAfterAdmission = actions; },
+    directInput, projectId, sessionId, key, token, owner, binding, read, post, inputsOnTimeline, root, auth };
 }
 
 test("idle direct start and a later supplement both show their verified sender through the real routes; after the Turn ends the native Items are recorded; a forged identity still fails closed", async t => {
@@ -163,6 +183,45 @@ test("idle direct start and a later supplement both show their verified sender t
   assert.match(conflict?.label ?? "", /冲突/);
 });
 
+for (const mode of ["start", "steer"] as const) {
+  test(`retry of a reserved ${mode} uses the current action permission before native send`, async t => {
+    for (const permitted of [false, true]) {
+      await t.test(permitted ? "original action still permitted" : "only the other action permitted", async t => {
+        const h = await setup(t);
+        if (mode === "steer") await h.post(randomUUID(), "Open a Turn to receive the supplement", null);
+        const payload = { inputId: randomUUID(), operationId: randomUUID(), content: "Retry the original input",
+          expectedTurnId: h.turns[0]?.id ?? null };
+        const submit = () => h.app.inject({ method: "POST", url: `${h.root}/sessions/${h.sessionId}/direct-inputs`, headers: h.auth, payload });
+        const nativeReceipts = () => h.turns.flatMap(turn => turn.items).filter(item => item.clientId === payload.inputId).length;
+        const readSlots = async () => (await h.pool.query("SELECT processing_id FROM session_message_processing WHERE project_id=$1", [h.projectId])).rows;
+        h.busyOnce(mode);
+        const busy = await submit();
+        assert.equal(busy.statusCode, 409, busy.body);
+        const original = await h.read(payload.inputId);
+        assert.deepEqual([original.state, original.mode, original.operationId], ["attempted", mode, payload.operationId]);
+        assert.equal(nativeReceipts(), 0);
+        const slots = await readSlots();
+
+        // The retry's first admission is allowed. The grant changes before the final admission.
+        h.changeAfterNextAdmission({ canStart: mode === "start" ? permitted : !permitted,
+          canSteer: mode === "steer" ? permitted : !permitted });
+        const retried = await submit();
+        assert.equal(retried.statusCode, 200, retried.body);
+        const receipt: DirectInputReceipt = retried.json();
+        assert.deepEqual([receipt.state, receipt.mode, receipt.inputId, receipt.operationId, receipt.queuedMessageId ?? null],
+          [permitted ? "accepted" : "rejected", mode, payload.inputId, payload.operationId, null]);
+        if (!permitted) assert.match(receipt.reason ?? "", /Authorization changed before native send/);
+        const savedReceipt = { ...receipt, queuedMessageId: null };
+        assert.deepEqual(await h.read(payload.inputId), savedReceipt);
+        assert.deepEqual((await submit()).json(), savedReceipt, "the same completed intent is only read back");
+        assert.equal(nativeReceipts(), permitted ? 1 : 0);
+        assert.deepEqual(await readSlots(), slots, "the retry retains the original processing slot");
+        assert.equal((await h.pool.query("SELECT count(*)::integer AS n FROM session_message WHERE project_id=$1 AND state='queued'", [h.projectId])).rows[0].n, 0);
+      });
+    }
+  });
+}
+
 /**
  * Opt-in (needs a Playwright module and the built workbench): the same real coordinator serves the built workbench, and a real browser
  * does what a person does: opens the Session, sends to the idle Session, and watches its send status and timeline.
@@ -193,6 +252,20 @@ test("in a real browser: an idle direct send starts one native Turn and reads ba
   await box.fill(content);
   const directUrl = `${base}${h.root}/sessions/${h.sessionId}/direct-inputs`;
   type InputResponse = { url(): string; request(): { method(): string }; json(): Promise<DirectInputReceipt> };
+  h.busyOnce();
+  const [busyResponse] = await Promise.all([
+    page.waitForResponse((r: InputResponse) => r.url() === directUrl && r.request().method() === "POST"),
+    box.press("Enter"),
+  ]);
+  assert.equal(busyResponse.status(), 409);
+  const original = busyResponse.request().postDataJSON();
+  await page.getByText(/原输入编号已保留/).waitFor();
+  const capabilityResponse = await page.waitForResponse(async (r: { url(): string; json(): Promise<DirectInputCapability> }) =>
+    r.url().includes("/direct-input-capability") && (await r.json()).reasonCode === "SESSION_BUSY");
+  assert.equal(capabilityResponse.status(), 200);
+  const slot = await h.pool.query("SELECT processing_id, state FROM session_message_processing WHERE project_id=$1", [h.projectId]);
+  assert.deepEqual(slot.rows.map(row => row.state), ["dispatching"]);
+  assert.equal(h.turns.length, 0);
   const [acceptedResponse] = await Promise.all([
     page.waitForResponse((response: InputResponse) => response.url() === directUrl && response.request().method() === "POST"),
     box.press("Enter"),
@@ -200,6 +273,13 @@ test("in a real browser: an idle direct send starts one native Turn and reads ba
   assert.equal(acceptedResponse.status(), 200);
   const accepted: DirectInputReceipt = await acceptedResponse.json();
   assert.equal(h.turns.length, 1, "the browser's send started one native Turn");
+  assert.deepEqual(acceptedResponse.request().postDataJSON(), original);
+  assert.deepEqual((await h.pool.query("SELECT input_id, operation_id, state FROM session_direct_input WHERE project_id=$1", [h.projectId])).rows,
+    [{ input_id: original.inputId, operation_id: original.operationId, state: "accepted" }]);
+  assert.deepEqual((await h.pool.query("SELECT processing_id, state FROM session_message_processing WHERE project_id=$1", [h.projectId])).rows,
+    [{ processing_id: slot.rows[0].processing_id, state: "running" }]);
+  assert.deepEqual((await h.pool.query("SELECT message_id, state FROM session_message WHERE project_id=$1", [h.projectId])).rows,
+    [{ message_id: original.inputId, state: "processing" }]);
   const turn = h.turns[0]!;
   const [input] = turn.items;
   assert.ok(input?.type === "userMessage" && input.clientId);

@@ -18,8 +18,7 @@ export type LineRecipient = { actorId: string } | { unresolved: string };
  *  3. otherwise the line refuses, naming the Session and what to configure, before any assignment, confirmation or Run exists.
  * The result must also be a current project writer.
  */
-export async function resolveLineRecipient(session: LineSession, config: LineRecipientConfig,
-  liveSessionsOfRole: number, projectWriter: (projectId: string, actorId: string) => Promise<boolean>): Promise<LineRecipient> {
+export function lineRecipientBinding(session: LineSession, config: LineRecipientConfig, liveSessionsOfRole: number) {
   const exact = config.materialCli.find(entry => entry.projectId === session.projectId && entry.sessionId === session.id &&
     entry.sessionActorId === session.actorId && entry.taskId === undefined);
   let actorId = exact?.cliActorId;
@@ -33,7 +32,14 @@ export async function resolveLineRecipient(session: LineSession, config: LineRec
   if (!actorId) return { unresolved: liveSessionsOfRole > 1
     ? `Session ${session.id} shares its Role with ${liveSessionsOfRole - 1} other live Session(s) and has no runtime.materialCli entry of its own (sessionId ${session.id}, sessionActorId ${session.actorId}); the business identity is not guessed from the Role`
     : `Session ${session.id} has no configured business identity (no runtime.materialCli entry and no resident-queue actor for its Role)` };
-  if (!await projectWriter(session.projectId, actorId))
-    return { unresolved: `Session ${session.id}: ${how} names ${actorId}, which is not a current project writer` };
-  return { actorId };
+  return { actorId, how };
+}
+
+export async function resolveLineRecipient(session: LineSession, config: LineRecipientConfig,
+  liveSessionsOfRole: number, projectWriter: (projectId: string, actorId: string) => Promise<boolean>): Promise<LineRecipient> {
+  const binding = lineRecipientBinding(session, config, liveSessionsOfRole);
+  if (binding.unresolved !== undefined) return { unresolved: binding.unresolved };
+  if (!await projectWriter(session.projectId, binding.actorId))
+    return { unresolved: `Session ${session.id}: ${binding.how} names ${binding.actorId}, which is not a current project writer` };
+  return { actorId: binding.actorId };
 }
