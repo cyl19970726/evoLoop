@@ -645,10 +645,6 @@ export class AcceptanceRelayService {
       operation = await this.deps.workflow.getOperation(sender,item.projectId,item.messageOperationId);
     }
     if (!operation) { await hold("MESSAGE_POST_UNCONFIRMED"); return; }
-    if (operation.actorId !== item.senderActorId || operation.commandType !== "session.message.post") {
-      await hold("MESSAGE_POST_RECEIPT_CONFLICT");
-      return;
-    }
     let messageId = item.messageId;
     if (operation.result.status !== "applied") {
       if (!retry) await this.setState(item,"blocked",`MESSAGE_POST_${operation.result.status}`);
