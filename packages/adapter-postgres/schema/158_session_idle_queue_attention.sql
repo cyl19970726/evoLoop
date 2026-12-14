@@ -12,6 +12,8 @@ CREATE VIEW session_idle_queue_signal AS
     'idle_queue'::text AS cause,r.session_id AS source_id,4 AS priority,m.message_id,head.entry_id,
     -- Work that was queued behind a live Run or message gets a fresh window when it ends.
     GREATEST(LEAST(m.created_at,head.appended_at),r.created_at,g.updated_at,
+      CASE WHEN pg_input_is_valid(o.projection->'currentTurn'->>'terminalObservedAt', 'timestamptz')
+        THEN (o.projection->'currentTurn'->>'terminalObservedAt')::timestamptz END,
       (SELECT max(w.updated_at) FROM runtime_run w WHERE w.project_id=r.project_id AND w.session_id=r.session_id),
       (SELECT max(p.updated_at) FROM session_message_processing p WHERE p.project_id=r.project_id AND p.session_id=r.session_id),
       (SELECT max(e.at) FROM session_line_event e WHERE e.project_id=r.project_id AND e.session_id=r.session_id
@@ -19,6 +21,8 @@ CREATE VIEW session_idle_queue_signal AS
     ) AS started_at
   FROM runtime_session r
   LEFT JOIN session_recovery_gate g USING(project_id,session_id)
+  LEFT JOIN session_native_observation o ON o.project_id=r.project_id AND o.session_id=r.session_id
+    AND o.thread_id=r.native_thread_id AND o.freshness='live'
   -- Match the queue head and ordinary message candidates in session-dispatch-order.ts.
   LEFT JOIN LATERAL (
     SELECT e.entry_id,e.state,e.appended_at FROM session_line_entry e
@@ -40,8 +44,7 @@ CREATE VIEW session_idle_queue_signal AS
       AND w.state IN ('requested','dispatching','running','unknown'))
     AND NOT EXISTS (SELECT 1 FROM session_message_processing p WHERE p.project_id=r.project_id AND p.session_id=r.session_id
       AND p.state IN ('dispatching','running','unknown'))
-    AND NOT EXISTS (SELECT 1 FROM session_native_observation o WHERE o.project_id=r.project_id AND o.session_id=r.session_id
-      AND o.thread_id=r.native_thread_id AND o.freshness='live' AND o.projection->'currentTurn'->>'status'='inProgress');
+    AND (o.projection->'currentTurn'->>'status') IS DISTINCT FROM 'inProgress';
 
 CREATE OR REPLACE FUNCTION session_stall_is_current(incident session_stall_incident) RETURNS boolean
 LANGUAGE sql STABLE AS $$

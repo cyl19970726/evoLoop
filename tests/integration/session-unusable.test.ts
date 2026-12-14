@@ -411,7 +411,7 @@ test("a Session without a business identity or native thread is unusable and say
   let browserIdleQueue: { sessionId: string; messageId: string; entryId: string };
   await t.test("idle open Sessions raise the existing attention with both queue identifiers and clear on progress", async () => {
     const mixed = await makeSession(), lineOnly = await makeSession(), messageOnly = await makeSession();
-    const gateClosed = await makeSession(), forBrowser = await makeSession();
+    const gateClosed = await makeSession(), nativeActive = await makeSession(), forBrowser = await makeSession();
     async function addLine(sessionId: string) {
       const taskId = randomUUID();
       await apply({ type: "task.create", taskId, title: "Wait in line", content: "# T", acceptance: "Done", owner: roleId });
@@ -426,6 +426,10 @@ test("a Session without a business identity or native thread is unusable and say
     const queueEntryId = await addLine(mixed), lineOnlyId = await addLine(lineOnly);
     browserIdleQueue = { sessionId: forBrowser, entryId: await addLine(forBrowser), messageId: await post(forBrowser) };
     await post(gateClosed);
+    const nativeMessage = await post(nativeActive);
+    await pool.query(`INSERT INTO session_native_observation(project_id,session_id,thread_id,connection_id,version,observed_at,last_event_at,freshness,projection)
+      VALUES($1,$2,$3,$4,1,now(),now(),'live','{"currentTurn":{"id":"external","status":"inProgress"}}')`,
+      [projectId, nativeActive, `thread-${nativeActive}`, randomUUID()]);
     await pool.query(`UPDATE session_recovery_gate SET phase='blocked',version=version+1,updated_at=now()
       WHERE project_id=$1 AND session_id=$2`, [projectId, gateClosed]);
 
@@ -433,7 +437,7 @@ test("a Session without a business identity or native thread is unusable and say
       WHERE project_id=$1 AND message_id=$2`, [projectId, messageId]);
     const mixedSince = Math.min(new Date(rows[0].created_at).getTime(),
       Date.parse((await workflow.listSessionLineEntries(lead, projectId, mixed))[0]!.appendedAt));
-    const scan = (at: number) => refreshSessionStalls(pool, 10, null, new Date(at));
+    const scan = (at: number) => refreshSessionStalls(pool, 12, null, new Date(at));
     async function ownerRead(path: string) {
       const response = await app.inject({url:`/api/projects/${projectId}${path}`,headers:{authorization:`Bearer ${ownerToken}`}});
       assert.equal(response.statusCode, 200, response.body);
@@ -453,6 +457,11 @@ test("a Session without a business identity or native thread is unusable and say
     assert.equal(alerts.find(item => item.sessionId === lineOnly)?.causeQueueEntryId, lineOnlyId);
     assert.equal(alerts.find(item => item.sessionId === messageOnly)?.causeMessageId, messageOnlyId);
     assert.equal(alerts.find(item => item.sessionId === gateClosed), undefined, "the blocked gate uses its own rule");
+    assert.equal(alerts.find(item => item.sessionId === nativeActive), undefined, "a live native Turn counts as work");
+    await pool.query(`UPDATE session_native_observation SET version=version+1,projection=$3
+      WHERE project_id=$1 AND session_id=$2`, [projectId, nativeActive, JSON.stringify({ currentTurn: {
+      id: "external", status: "completed", terminalObservedAt: new Date(overdue).toISOString(),
+    } })]);
     await scan(overdue + 1);
     assert.equal((await ownerAlerts()).find(item => item.sessionId === mixed)?.id, alert.id, "one continuing incident");
     const leaderAlert = (await ownerRead("/session-attention")).items.find((item: { attentionId: string }) => item.attentionId === alert.id);
@@ -477,8 +486,13 @@ test("a Session without a business identity or native thread is unusable and say
       completedAtUtc: new Date(overdue + 2).toISOString() }, null);
     await scan(overdue + 4);
     assert.ok(!(await ownerAlerts()).some(item => item.sessionId === mixed), "remaining work gets a fresh idle window");
+    assert.ok(!(await ownerAlerts()).some(item => item.sessionId === nativeActive), "the completed native Turn starts a fresh idle window");
     await scan(overdue + 300_003);
-    const recurrence = (await ownerAlerts()).find(item => item.sessionId === mixed)!;
+    const afterIdleWindow = await ownerAlerts();
+    const nativeAlert = afterIdleWindow.find(item => item.sessionId === nativeActive);
+    assert.equal(nativeAlert?.causeMessageId, nativeMessage);
+    assert.equal(nativeAlert?.reason, alert.reason);
+    const recurrence = afterIdleWindow.find(item => item.sessionId === mixed)!;
     assert.equal(recurrence.causeQueueEntryId, queueEntryId);
     assert.equal(recurrence.causeMessageId, null);
     assert.notEqual(recurrence.id, alert.id);
