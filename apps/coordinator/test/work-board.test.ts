@@ -23,6 +23,45 @@ test("queue wait is task.queued to task.turn of the same entry, grouped by who a
   assert.deepEqual(m.queueWait, [{ source: "leader", count: 1, medianSeconds: 60, p95Seconds: 60 }, { source: "scheduler", count: 1, medianSeconds: 90, p95Seconds: 90 }]);
 });
 
+function messageEvent(s: number, kind: string, id: string, prior: string | null, next: string): SchedEvent {
+  return ev(s, "message." + kind, id, { prior, next, subject: { kind: "message", id, title: "internal title", link: "/internal" } });
+}
+
+test("message queue wait pairs the first start by ID and accounts for cancellation, waiting and visible carry-in", () => {
+  const a = messageEvent(1, "queued", "a", null, "queued");
+  const b = messageEvent(1, "queued", "b", null, "queued");
+  const startedB = messageEvent(11.125, "processing", "b", "queued", "processing");
+  const startedA = messageEvent(11.125, "processing", "a", "queued", "processing");
+  const events = [
+    a, b, startedB, startedA,
+    messageEvent(12, "processing", "a", "unknown", "processing"),
+    messageEvent(20, "queued", "cancel", null, "queued"),
+    messageEvent(21, "cancelled", "cancel", "queued", "cancelled"),
+    messageEvent(22, "queued", "waiting", null, "queued"),
+    messageEvent(23, "processing", "carry-start", "queued", "processing"),
+    messageEvent(24, "processing", "carry-start", "unknown", "processing"),
+    messageEvent(25, "cancelled", "carry-cancel", "queued", "cancelled"),
+    messageEvent(26, "cancelled", "external", "manual_pending", "cancelled"),
+    messageEvent(27, "queued", "old-direct-input", null, "processing"),
+  ];
+  const summary = computeBoardMetrics(events, at(0), at(60)).messageQueueWait;
+  assert.deepEqual(summary, {
+    count: 2,
+    longest: { waitSeconds: 10.125, queued: { seq: a.seq, at: a.at }, processing: { seq: startedA.seq, at: startedA.at } },
+    cancelledBeforeProcessing: 1, waitingAtEnd: 1, withoutEnqueueInWindow: { processing: 1, cancelled: 1 },
+  });
+  assert.equal(computeBoardMetrics(events, at(0), at(60), true).messageQueueWait.waitingAtEnd, null);
+});
+
+test("message queue wait returns a zero-duration sample for distinct events at the same time", () => {
+  const queued = messageEvent(1, "queued", "same-time", null, "queued");
+  const started = messageEvent(1, "processing", "same-time", "queued", "processing");
+  const summary = computeBoardMetrics([queued, started], at(0), at(2)).messageQueueWait;
+  assert.equal(summary.count, 1);
+  assert.equal(summary.longest?.waitSeconds, 0);
+  assert.equal(computeBoardMetrics([], at(0), at(2)).messageQueueWait.longest, null);
+});
+
 test("a Session is idle with work waiting only while nothing runs and something queued", () => {
   const s = "session-1";
   const events = [

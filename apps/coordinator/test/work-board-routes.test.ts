@@ -4,7 +4,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import Fastify from "fastify";
-import type { SchedEvent, SchedEventsPage } from "@evoloop/contracts/work-board";
+import type { SchedEvent, SchedEventsPage, WorkBoardMetrics } from "@evoloop/contracts/work-board";
 import { SchedEventHub } from "../src/work-board/hub.ts";
 import { registerWorkBoardRoutes } from "../src/work-board/routes.ts";
 
@@ -13,7 +13,7 @@ const event = (seq: number): SchedEvent => ({ seq, at: new Date(Date.UTC(2026, 1
   sessionId: null, taskId: null, subject: { kind: "queue_entry", id: randomUUID(), title: null, link: null }, prior: null, next: "queued" });
 
 /** A scripted event table: seqs 1..head, with a purge floor. Counts the reads the routes and the hub make. */
-function fixture(initial: { head: number; floor?: number }) {
+function fixture(initial: { head: number; floor?: number; makeEvent?: (seq: number) => SchedEvent }) {
   const state = { head: initial.head, floor: initial.floor ?? 0, reads: 0, heads: 0 };
   const reads = {
     board: async () => { throw new Error("not used"); },
@@ -21,7 +21,7 @@ function fixture(initial: { head: number; floor?: number }) {
       state.reads++;
       const after = query.after ?? 0;
       if (query.after !== undefined && (query.after < state.floor || query.after > state.head)) return { items: [], cursor: state.head, head: state.head, resetRequired: true, more: false };
-      const items = Array.from({ length: Math.max(0, Math.min(query.limit, state.head - after)) }, (_, i) => event(after + i + 1));
+      const items = Array.from({ length: Math.max(0, Math.min(query.limit, state.head - after)) }, (_, i) => (initial.makeEvent ?? event)(after + i + 1));
       return { items, cursor: items.at(-1)?.seq ?? after, head: state.head, resetRequired: false, more: after + items.length < state.head };
     },
   };
@@ -60,6 +60,39 @@ test("no read permission: nothing is returned", async () => {
     for (const path of ["/events", "/metrics", ""]) assert.equal((await fetch(`${base}${path}`)).status, 403, path);
     assert.equal(f.state.reads, 0);
   } finally { await app.close(); }
+});
+
+test("work metrics follows event pages and its message references open the original events", async t => {
+  const send = (seq: number) => {
+    const row = event(seq);
+    if (seq !== 499 && seq !== 503) return row;
+    const enqueued = seq === 499;
+    const at = enqueued ? "2026-11-12T00:01:00.001Z" : "2026-11-12T00:10:53.961Z";
+    return { ...row, at, category: "message" as const, kind: enqueued ? "message.queued" : "message.processing",
+      prior: enqueued ? null : "queued", next: enqueued ? "queued" : "processing",
+      subject: { kind: "message" as const, id: "same-message", title: "internal title", link: "/internal" } };
+  };
+  const f = fixture({ head: 505, makeEvent: send });
+  const { app, base } = await build(f);
+  t.after(() => app.close());
+  const res = await fetch(`${base}/metrics?from=2026-11-12T00:00:00Z&to=2026-11-12T01:00:00Z`);
+  assert.equal(res.status, 200);
+  const raw = await res.text();
+  assert.doesNotMatch(raw, /internal|same-message/);
+  const result = JSON.parse(raw) as WorkBoardMetrics;
+  assert.equal(result.from, "2026-11-12T00:00:00Z");
+  assert.equal(result.to, "2026-11-12T01:00:00Z");
+  assert.equal(result.events, 505);
+  assert.equal(f.state.reads, 2);
+  assert.equal(result.messageQueueWait.count, 1);
+  const longest = result.messageQueueWait.longest;
+  assert.ok(longest);
+  assert.equal(longest.waitSeconds, 593.960);
+  for (const ref of [longest.queued, longest.processing]) {
+    const original = await (await fetch(`${base}/events?after=${ref.seq - 1}&limit=1`)).json() as SchedEventsPage;
+    assert.deepEqual(original.items, [send(ref.seq)]);
+    assert.equal(original.items[0]?.at, ref.at);
+  }
 });
 
 test("long poll returns at once with news, waits on the shared hub without its own query, and wakes for a new event", async () => {

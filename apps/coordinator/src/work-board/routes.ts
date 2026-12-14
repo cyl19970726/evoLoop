@@ -128,6 +128,7 @@ export function registerWorkBoardRoutes(app: FastifyInstance, deps: WorkBoardRou
       if (!page.more || events.length >= MAX_METRIC_EVENTS) break;
       after = page.cursor; // time reads page by seq: continue behind the last one
     }
-    return { ...computeBoardMetrics(events, from, to), truncated: events.length >= MAX_METRIC_EVENTS };
+    const truncated = events.length >= MAX_METRIC_EVENTS;
+    return { ...computeBoardMetrics(events, from, to, truncated), truncated };
   });
 }
