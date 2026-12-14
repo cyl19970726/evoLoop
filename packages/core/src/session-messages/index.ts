@@ -347,7 +347,7 @@ export class SessionMessageService {
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
       if(!['dispatching','unknown'].includes(p.state)||!turn.id)throw new DomainError('PROCESSING_STATE','message cannot bind Turn');
       if(p.nativeTurnId&&p.nativeTurnId!==turn.id)throw new DomainError('TURN_CONFLICT','message already bound to another Turn');
-      await store.updateSessionMessageProcessing({...p,state:'running',nativeTurnId:turn.id,
+      await store.updateSessionMessageProcessing({...p,state:'running',nativeTurnId:turn.id,nativeStartObservedAt:p.nativeStartObservedAt??this.deps.clock.now(),
         preTurnProof:p.preTurnProof?{...p.preTurnProof,status:'consumed'}:null,
         version:p.version+1,updatedAt:this.deps.clock.now()},p.version);
       const m=required(await store.getSessionMessage(messageId),'message');
@@ -492,7 +492,7 @@ export class SessionMessageService {
       const failure=(nativeTurnId===null?`Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch: the newest native Turn ${proof.newestTurnId} `
         :`Bound native Turn ${p.nativeTurnId} never appeared in native history: the newest native Turn ${proof.newestTurnId} `)+
         `ended at ${proof.newestCompletedAtUtc}, before this dispatch began at ${proof.processingStartedAt}. ${NEVER_STARTED_FAILURE_ENDING}`;
-      await store.updateSessionMessageProcessing({...p,state:'failed',failure:failure.slice(0,4000),failureCategory:NEVER_STARTED_FAILURE_CATEGORY,
+      await store.updateSessionMessageProcessing({...p,state:'failed',nativeStartObservedAt:null,failure:failure.slice(0,4000),failureCategory:NEVER_STARTED_FAILURE_CATEGORY,
         version:p.version+1,updatedAt:now},p.version);
       await store.updateSessionMessage({...m,state:'failed',version:m.version+1,updatedAt:now},m.version);
       await store.markSessionMessageSettled(p.sessionId,messageId,now);

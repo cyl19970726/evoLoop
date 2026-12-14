@@ -579,3 +579,26 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 ## 群名册
 
 外部聊天群由哪个会话服务、谁是本群负责人，记在群名册里（合同见[群名册](../architecture/contracts.md#群名册message-group)）。登记和改动是决定：`command run` 提交 `message.group.register`（`command schema message.group.register`：`groupId`、`provider`、`connectionId`、`conversationId`、`label`、`audience`、`ownerActorId`、`sessionId`、`wake`，可选 `reporterActorId`、`replyLimitMinutes`、`connectionLabel`、`conversationKind`、`state`、`trialUntil`）或 `message.group.update`（带 `expectedVersion` 和 `note`，接管写 `state: "human"`，暂停写 `paused`，交还写 `active`），都要项目管理的决定权。门铃或连接器用 `message.group.health.report` 报当天的计数（`groupId`、`health`），只有登记为上报者的身份能报，至少每 5 分钟一次，超过 15 分钟没报，工作台就把这个群写成“停住了”。读全部：`get /api/projects/PROJECT/message-groups`（项目成员读取）。状态是 `human` 或 `paused` 的群，群助手不在群里回话。
+
+### 交付自动排入独立验收
+
+技术检查通过后，交付登记事务按固定修订的验收约定，将需要独立使用的交付排入声明接收者的队列。先登记的先派。验收者已有运行或普通消息时，待派项留在队列中。旧交付换版或失效后退出待派队列。人工验收和征求意见继续使用各自的入口，迁移前的交付保留原安排。
+
+在协调器的私有 integrations 配置中用 `automaticAcceptance` 指定发件身份与接收会话。例如：
+
+```json
+{
+  "automaticAcceptance": [{
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "sessionId": "00000000-0000-4000-8000-000000000002",
+    "recipient": "dev-check",
+    "sender": "acceptance-dispatcher"
+  }]
+}
+```
+
+每个项目内，一个接收身份对应一个会话。协调器用绑定的 CLI 向本服务核验具名智能体及其本项目 Task 权限。发件身份须有本项目 Session 权限、目标会话范围和普通消息授权，安排业务会话或统筹接力还需 Task 决定权。协调器每两秒检查待派队列。具名直送、业务会话和统筹接力都在开始领取时重核固定交付及有效前置标记。前置作废后，原消息等重新标记。接力回执带回另一消息编号时，协调器保留预留编号，按原操作核对实际消息的发件人、会话、任务和修订。核对期间暂停领取；关联成功后，按实际消息编号检查前置和当前发件资格。
+
+用 `get /api/projects/PROJECT/runtime/sessions/SESSION/acceptance-queue` 读待派项的顺序、交付编号和版本。统筹用 `request acceptance.queue.change --project PROJECT --id DELIVERY --file BODY.json` 调整待派项。正文包含 `projectId`、`deliveryId`、`operationId`、`expectedVersion`、理由 `reason` 和动作 `action`。用 `first` 将等待项移到队首，用 `withdraw` 撤回。回复丢失时沿用原操作编号，或用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY` 查记录。已领取的项在发件身份轮换后按原操作、消息及接力编号核对。已提交则关联原件，确定尚未写入则可按当前版本撤回或重新排队，旧预留随即失效。回执矛盾时显示“原操作结果待核对”。
+
+在任务的「交付与使用」查看逐次耗时。排队从交付登记计到原生开始回执或本人阅读，已证实从未启动的预留排除在外。签收计到符合当次身份和独立性约定的验收者首次亲自登记 `used`。历史代述保留原始观察，交付继续等待具名验收者。具名独立验收者本人以智能体身份签署的有效 used 或 failed 会让该交付退出待派队列。缺少开始或签收回执时，对应时长显示缺项。开发流程维护可以按这两个时长复量积压，是否增加验收席位由使用者决定。

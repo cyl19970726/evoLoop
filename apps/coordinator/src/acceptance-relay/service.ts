@@ -1,3 +1,4 @@
+import { hasCurrentAcceptanceScope } from "@evoloop/adapter-postgres/acceptance-queue";
 import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { acceptorMethodGuidance, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
@@ -118,10 +119,7 @@ export class AcceptanceRelayService {
         [input.projectId, input.taskId])).rows[0] ?? null, "current Delivery");
       if (latest.delivery_id !== input.deliveryId || latest.task_revision_id !== task.current_revision_id)
         throw new DomainError("DELIVERY_CHANGED", "Only the current Task Delivery may be arranged");
-      if (!input.supersedesRelayId && (await client.query(`SELECT 1 FROM task_acceptance_relay
-        WHERE project_id=$1 AND delivery_id=$2 AND stage=$3 AND scope_key=$4
-          AND state NOT IN ('superseded','released') LIMIT 1`,
-        [input.projectId,input.deliveryId,input.stage,input.scopeKey])).rows[0])
+      if (!input.supersedesRelayId && await hasCurrentAcceptanceScope(client,input))
         throw new DomainError("ACCEPTANCE_ALREADY_ASSIGNED", "This Delivery and acceptance scope already have a current arrangement");
       if (!proposal?.consumer || proposal.consumer !== input.recipientActorId ||
         proposal.acceptance_mode !== (input.mode === "human" ? "human_required" : "independent_agent"))

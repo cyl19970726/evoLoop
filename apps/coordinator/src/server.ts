@@ -52,7 +52,7 @@ import type { DeliveryStore } from "@evoloop/contracts/delivery";
 import type { ScheduleGrant, SchedulingPump } from "./scheduling/pump.js";
 import { registerKnowledgeRoutes, type KnowledgeRouteOptions } from "./knowledge/routes.js";
 import { registerWorkManagementRoutes } from "./work-management/routes.js";
-import { registerAcceptanceRelayRoutes } from "./acceptance-relay/routes.js";
+import { type AcceptanceQueueRoutes, currentAcceptancePrincipal, registerAcceptanceRelayRoutes } from "./acceptance-relay/routes.js";
 import { registerMilestoneRoutes } from "./milestones/index.js";
 import { registerDrainRoutes } from "./drain/routes.js";
 import type { DrainControl } from "./drain/service.js";
@@ -132,6 +132,7 @@ async function dispatchOfSessions(judge: BuildServerOptionsUsability | undefined
 }
 
 export async function buildServer(options: {
+  observeAcceptanceIdentity?(challenge: string, principal: Principal): void;
   service: WorkflowService; credentials: AuthConfig; webRoot?: string; canWrite?: () => boolean;
   runtime?: RuntimeRunner; allowedRuntimeCwds?: (projectId: string) => string[];
   compaction?: CompactionMaintenance;
@@ -215,6 +216,7 @@ export async function buildServer(options: {
   sessionAttention?: (projectId: string) => Promise<unknown>;
   /** Whether each Session can start work now: shown on `list sessions`, the Session directory and snapshot, and the work board. Without it nothing is judged and nothing claims usable. */
   sessionUsability?: (projectId: string, sessionIds: string[]) => Promise<Map<string, { usable: boolean; reasons: Array<{ code: string; reason: string }> }>>;
+  acceptanceQueue?: AcceptanceQueueRoutes;
   acceptanceRelay?: AcceptanceRelayService;
   acceptanceRelayCredentials?: () => Promise<AuthConfig>;
   /** The deployed checkout: serves GET /api/version (public) and the project version and ladder reads from its build-info.json. */
@@ -335,7 +337,14 @@ export async function buildServer(options: {
     sourceConfiguration: options.sourceConfiguration?.(principal) ?? {git: false, wiki: false},
   });
   app.get("/health", async () => ({ status: options.canWrite?.() === false ? "unavailable" : "ok", capabilities: currentCapabilities() }));
-  app.get("/api/session", async request => ({ principal: who(request.principal), capabilities: currentCapabilities(request.principal) }));
+  app.get<{ Querystring: { acceptanceChallenge?: string } }>("/api/session", async request => {
+    const principal = who(request.principal);
+    if (options.observeAcceptanceIdentity && typeof request.query.acceptanceChallenge === "string" && !request.workerIdentity) {
+      const current = await currentAcceptancePrincipal(request,options.acceptanceRelayCredentials);
+      if (current) options.observeAcceptanceIdentity(request.query.acceptanceChallenge, current);
+    }
+    return { principal, capabilities: currentCapabilities(principal) };
+  });
   app.post("/api/commands", async (request, reply) => {
     const command = commandSchema.parse(request.body);
     let bypassedStaffingChecks: StaffingBypassCode[] = [];
@@ -1027,7 +1036,7 @@ export async function buildServer(options: {
   if (options.workBoard) registerWorkBoardRoutes(app, { service: options.service, ...options.workBoard });
   if (options.drain) registerDrainRoutes(app, { ...options.drain, projectAccess: (principal, projectId) => options.service.getProject(principal, projectId) });
   if (options.acceptanceRelay) registerAcceptanceRelayRoutes(app, options.service, options.acceptanceRelay,
-    options.workIndex, options.acceptanceRelayCredentials);
+    options.workIndex, options.acceptanceRelayCredentials, options.acceptanceQueue);
   if (options.milestones) registerMilestoneRoutes(app, { service: options.service, ...options.milestones });
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);

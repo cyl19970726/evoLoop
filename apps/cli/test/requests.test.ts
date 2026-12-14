@@ -16,7 +16,7 @@ test("registry exposes every bounded named route and target/body requirements", 
     "document.import", "knowledge.propose", "knowledge.review", "knowledge.publish", "knowledge.reconcile", "knowledge.retract-source",
     "reference.git-register", "reference.formal-decide", "reference.task-decide",
     "work.plan.set", "work.dependencies.set", "work.review.set", "leader.notice.recover",
-    "acceptance.assign", "acceptance.read", "acceptance.observe", "acceptance.release", "session.retirement.approve",
+    "acceptance.assign", "acceptance.read", "acceptance.observe", "acceptance.queue.change", "acceptance.release", "session.retirement.approve",
     "runtime.reconcile", "runtime.recover", "runtime.compact.start", "runtime.compact.reconcile", "ordinary.submit",
   ]);
   assert.ok(names.find(item => item.name === "document.import")?.requiredBodyKeys.includes("command.operationId"));
@@ -194,4 +194,14 @@ test("runtime observation requests need local receipts and never invent server o
   assert.equal(recover.confirmation, "runtime-recover");
   assert.throws(() => prepareRequest("runtime.recover", project, {}), /--receipt/);
   assert.throws(() => prepareRequest("runtime.recover", project, { operationId: operation }, undefined, receipt), /no server operationId/);
+});
+
+
+test("acceptance queue changes pin the delivery and preserve the operation for readback", () => {
+  const body = {projectId:project,deliveryId:target,operationId:operation,expectedVersion:1,action:"first",reason:"Priority"};
+  const intent = prepareRequest("acceptance.queue.change",project,body,target);
+  assert.equal(intent.path,`/api/projects/${project}/acceptance-queue/${target}/change`);
+  assert.equal(intent.operationId,operation);
+  assert.deepEqual(intent.recovery,{kind:"manual",path:`/api/projects/${project}/acceptance-queue/${target}`});
+  assert.throws(()=>prepareRequest("acceptance.queue.change",project,body,other),RequestInputError);
 });
