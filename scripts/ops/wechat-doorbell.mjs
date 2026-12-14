@@ -9,6 +9,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const namespace = Buffer.from('6ba7b8119dad11d180b400c04fd430c8', 'hex'); // RFC 9562 URL namespace
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const healthInterval = 5 * 60 * 1000;
+const unresolvedWake = ['unknown', 'manual_pending'];
+const pendingWake = ['queued', 'processing', ...unresolvedWake];
 export function stableId(name) {
   const bytes = createHash('sha1').update(namespace).update(name).digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 15) | 80;
@@ -118,12 +120,14 @@ export function interfaces(c, run = command) {
       const result = withBody(JSON.stringify(body), path => mutate(['command', 'run', path], operationId));
       check(result?.status === 'applied' && result.entityId === c.groupId, 'Unexpected health receipt');
     },
-    pending: id => ['queued', 'processing', 'unknown', 'manual_pending'].includes(inputState(id)),
-    wake(cursor, retry, recovering) {
+    wakeState: inputState,
+    wake(cursor, retry, recovering, fromCursor) {
       const name = 'doorbell-' + c.groupKey + '-' + cursor + (retry ? '-retry' : '');
       const id = stableId(name), operationId = stableId(name + '-send');
       const args = ['session', 'input', 'send', c.sessionId, '--project', c.projectId, '--mode', 'queue', '--input', id, '--operation', operationId];
-      const result = withBody(label + ' 有新消息，游标到 ' + cursor, path => mutate([...args, '--file', path], operationId, recovering));
+      const start = fromCursor === undefined ? '' : '从游标 ' + fromCursor + ' 起，';
+      const result = withBody(label + ' 有新消息，' + start + '游标到 ' + cursor,
+        path => mutate([...args, '--file', path], operationId, recovering));
       if (result.inputId !== id || result.via !== 'message') inputState(id);
       return id;
     },
@@ -197,32 +201,48 @@ function healthFor(c, state, day) {
       lastReplyAt: null, reportedAt: null, reportedDay: null, reportedProblem: null };
   }
   const health = state.health;
+  if (!health.waits) {
+    // Old checkpoints have only a count and the latest known cursor. Keep
+    // that count together until an outgoing event can cover the whole range.
+    health.waits = health.unanswered ? [{
+      cursor: state.unanswered?.cursor ?? state.seen, time: health.unansweredSince, count: health.unanswered,
+      day: health.day, dailyCount: health.customerMessages - health.replied,
+    }] : [];
+  }
   if (health.timeZone !== c.healthTimeZone) {
     Object.assign(health, { day, timeZone: c.healthTimeZone, customerMessages: 0, replied: 0, slowestReplyMinutes: null, reportedAt: null });
+    for (const wait of health.waits) wait.dailyCount = 0;
   }
   return health;
 }
 
-function recordHealthEvent(c, state, direction, at) {
+function recordHealthEvent(c, state, direction, at, cursor) {
   const day = c.healthDay(at);
   const health = healthFor(c, state, day);
   if (health.day !== day) Object.assign(health, { day, customerMessages: 0, replied: 0, slowestReplyMinutes: null });
   const time = new Date(at).toISOString();
   if (direction === 'incoming') {
+    health.waits.push({ cursor, time, count: 1, day, dailyCount: 1 });
     health.customerMessages++;
     health.unanswered++;
     health.unansweredSince ??= time;
     health.lastCustomerAt = time;
-  } else {
-    if (health.unansweredSince !== null) {
-      const minutes = Math.max(0, Math.floor((at - Date.parse(health.unansweredSince)) / 60_000));
-      health.slowestReplyMinutes = Math.max(health.slowestReplyMinutes ?? 0, minutes);
-    }
-    health.replied = health.customerMessages;
-    health.unanswered = 0;
-    health.unansweredSince = null;
-    health.lastReplyAt = time;
+    return;
   }
+  health.lastReplyAt = time;
+  const first = health.waits[0];
+  if (!first || first.cursor > cursor) return;
+  const minutes = Math.max(0, Math.floor((at - Date.parse(first.time)) / 60_000));
+  health.slowestReplyMinutes = Math.max(health.slowestReplyMinutes ?? 0, minutes);
+  let covered = 0;
+  for (const wait of health.waits) {
+    if (wait.cursor > cursor) break;
+    health.unanswered -= wait.count;
+    if (wait.day === day) health.replied += wait.dailyCount;
+    covered++;
+  }
+  health.waits.splice(0, covered);
+  health.unansweredSince = health.waits[0]?.time ?? null;
 }
 
 function publishHealth(c, io, store, now, problem, force = false) {
@@ -288,6 +308,23 @@ export function poll(c, io, store, now = Date.now, log = console.log) {
 function pollChannel(c, io, store, now, log, heartbeat) {
   const s = store.state;
   const retryingSavedWake = s.sending !== null;
+  let lastWakeState;
+  function previousWakeState() {
+    return s.lastWake ? (lastWakeState ??= io.wakeState(s.lastWake.id)) : null;
+  }
+  function rememberWake(cursor) {
+    s.needsWakeFrom ??= s.needsWake ?? cursor;
+    s.needsWake = cursor;
+  }
+  function stageWake(cursor, retry) {
+    s.sending = { cursor, retry };
+    if (s.needsWake !== null && cursor >= s.needsWake) {
+      if (s.lastWake) s.sending.fromCursor = s.needsWakeFrom ?? s.needsWake;
+      s.needsWake = null;
+      delete s.needsWakeFrom;
+    }
+    store.save();
+  }
   const status = io.status();
   const binding = status?.binding;
   check(binding && typeof binding === 'object' && !Array.isArray(binding), 'Check status binding');
@@ -310,21 +347,34 @@ function pollChannel(c, io, store, now, log, heartbeat) {
       if (!more) break;
     }
     check(more || after >= status.latest_cursor, 'Read ended before status cursor');
+    // Read wake status before applying events. A CLI error can publish a
+    // health report, which must still use the previous complete checkpoint.
+    const wake = s.sending ?? s.lastWake;
+    const mayAnswerEarlierWake = c.mode === 'live' && wake &&
+      (s.needsWake > wake.cursor || events.some(e => e.cursor > wake.cursor && e.direction !== 'outgoing')) &&
+      events.some(e => e.direction === 'outgoing' && e.kind !== 'message_updated') &&
+      (s.sending || previousWakeState() !== 'queued');
     for (const { cursor, direction, kind, observedAt } of events) {
       const edited = kind === 'message_updated';
       if (direction === 'unknown') {
         log({ event: 'unknown', cursor, kind, at: observedAt });
-        s.needsWake = cursor;
+        rememberWake(cursor);
       } else if (direction === 'incoming') {
         const seenAt = observedAt;
         log({ event: c.mode === 'dry-run' ? '会叫醒' : 'incoming', cursor, at: seenAt });
-        s.needsWake = cursor;
+        rememberWake(cursor);
         if (!edited) s.unanswered = { cursor, seenAt, retriedAt: null };
-        if (!edited && heartbeat) recordHealthEvent(c, s, direction, seenAt);
+        if (!edited && heartbeat) recordHealthEvent(c, s, direction, seenAt, cursor);
       } else if (!edited) {
-        s.unanswered = null;
-        for (const alert of s.alerts) alert.answered = true;
-        if (heartbeat) recordHealthEvent(c, s, direction, observedAt);
+        let covered = cursor - 1;
+        // WeChat gives the outgoing event's position, not which customer it
+        // answers. Limit the preceding wake to the cursor it carried.
+        if (mayAnswerEarlierWake && s.needsWake > wake.cursor) covered = Math.min(covered, wake.cursor);
+        if (s.unanswered?.cursor <= covered) s.unanswered = null;
+        for (const alert of s.alerts) {
+          if (alert.cursor <= covered) alert.answered = true;
+        }
+        if (heartbeat) recordHealthEvent(c, s, direction, observedAt, covered);
       }
     }
     s.seen = after;
@@ -333,22 +383,27 @@ function pollChannel(c, io, store, now, log, heartbeat) {
   }
   if (c.mode === 'dry-run') return;
 
-  if (!s.sending && s.needsWake !== null) {
-    if (!s.lastWake || !io.pending(s.lastWake.id)) s.sending = { cursor: s.needsWake, retry: false };
-    s.needsWake = null;
-    store.save();
+  if (!s.sending && s.needsWake !== null && !pendingWake.includes(previousWakeState())) {
+    stageWake(s.needsWake, false);
   }
   const waiting = s.unanswered;
   const timeout = c.unansweredSeconds * 1000;
-  if (!s.sending && waiting && waiting.retriedAt === null && now() - waiting.seenAt >= timeout) {
-    s.sending = { cursor: waiting.cursor, retry: true };
-    store.save();
+  if (!s.sending && waiting && waiting.retriedAt === null && now() - (waiting.retryFrom ?? waiting.seenAt) >= timeout) {
+    const state = previousWakeState();
+    if (!unresolvedWake.includes(state) && !(state === 'processing' && s.needsWake !== null)) {
+      stageWake(waiting.cursor, true);
+    }
   }
   if (s.sending) {
-    const { cursor, retry } = s.sending;
-    const id = io.wake(cursor, retry, retryingSavedWake);
+    const { cursor, retry, fromCursor } = s.sending;
+    const id = io.wake(cursor, retry, retryingSavedWake, fromCursor);
     s.lastWake = { cursor, id };
     if (retry && waiting?.cursor === cursor) waiting.retriedAt = now();
+    // A follow-up held past its timeout gets a chance to run before retry.
+    if (!retry && waiting?.retriedAt === null && waiting.cursor >= fromCursor && waiting.cursor <= cursor) {
+      const sentAt = now();
+      if (sentAt - waiting.seenAt >= timeout) waiting.retryFrom = sentAt;
+    }
     s.sending = null;
     store.save();
   }
