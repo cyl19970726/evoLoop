@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { SessionMessageService } from "@evoloop/core/session-messages";
+import { localDecisionPrincipal } from "../../../apps/coordinator/src/auth.ts";
 import { createCommunicationAuthority } from "../../../apps/coordinator/src/session-messages/communication.ts";
 import { RuntimeWorkflowService, WorkflowService, communicationRule, type CommunicationCheck } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
@@ -1112,12 +1113,13 @@ test("resident queues ignore historical team routes and exclude concurrent perso
 
 test("a task-scoped message is saved with its basis and the dispatcher refuses it when the task closes", async () => {
   const reviewer = { ...worker, actorId:"reviewer" };
-  const identities = [lead, worker, reviewer].map(value => ({...value, token:"unused",
-    senderClass:value === lead ? "leader" as const : "session" as const}));
+  const identities = [lead, worker, reviewer].map(value => ({ ...value, token: `fixture-${value.actorId}`,
+    senderClass: value === lead ? "leader" as const : "session" as const }));
+  const decisionPrincipals = identities.map(localDecisionPrincipal);
   const config = {projectOwners:[],sessionMessages:{enabled:true,grants:[]},runtime:{enabled:true,
     materialCli:[{projectId:p,sessionId:session,sessionActorId:worker.actorId,cliActorId:worker.actorId}]}};
   const authority = createCommunicationAuthority(async () => config as never, async () => identities);
-  const service = new WorkflowService({...deps, communicationCheck:authority.check});
+  const service = new WorkflowService({ ...deps, communicationCheck: authority.check, decisionRequestRecipients: decisionPrincipals });
   const messages = new SessionMessageService({...deps,grantFor:(message,target,reader) =>
     authority.ordinaryGrant(reader,{projectId:p,sender:message.senderActorId,taskId:message.context?.taskId,action:"message"},target)});
   const taskId = randomUUID();
@@ -1150,7 +1152,10 @@ test("a task-scoped message is saved with its basis and the dispatcher refuses i
   await assert.rejects(messages.preflightDispatch(p,insert.inputId),/规则三/);
   await assert.rejects(messages.preflightDispatch(p,message.messageId),/规则三/);
   // A closed task does not prevent asking someone to decide, which has its own authority and named recipient.
-  const decision = await service.execute(lead,{type:"decision.request.create",projectId:p,operationId:randomUUID(),
-    requestId:randomUUID(),requestedFrom:worker.actorId,subject:"Review",question:"Proceed?"});
+  const requestId = randomUUID();
+  const decision = await service.execute(decisionPrincipals[0]!, { type: "decision.request.create", projectId: p, operationId: randomUUID(),
+    requestId, requestedFrom: worker.actorId, subject: "Review", question: "Proceed?" });
   assert.equal(decision.status,"applied",JSON.stringify(decision));
+  const saved = await uow.read(p, reader => reader.decisionRequests?.getDecisionRequest(requestId));
+  assert.deepEqual(saved?.recipientSubjects, [decisionPrincipals[1]!.decisionSubject]);
 });
