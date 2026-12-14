@@ -103,6 +103,7 @@ const help = {
     "work acceptance read RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (named human records reading an arrangement)",
     "work acceptance observe RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (recipient links their existing observation)",
     "work retirement SESSION_UUID --project UUID (temporary Session blockers, decision and archive readback)",
+    "request acceptance.queue.change --project UUID --id DELIVERY_UUID --file BODY.json (move a waiting acceptance to the front or withdraw it)",
     "request acceptance.assign --project UUID --id TASK_UUID --file BODY.json (persist one exact Delivery/recipient handoff)",
     "request session.retirement.approve --project UUID --id SESSION_UUID --file BODY.json (approve a temporary instance's exact close operation)",
     "work connectors --project UUID [--limit 1..50 --cursor UUID]; work connector BINDING_UUID --project UUID; work connector-deliveries BINDING_UUID --project UUID [--limit 1..50]; work connector-delivery BINDING_UUID DELIVERY_ID --project UUID; work connector-operation OPERATION_UUID --project UUID (saved route, deliveries and original write receipt)",
