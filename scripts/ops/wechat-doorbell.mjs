@@ -318,6 +318,12 @@ function pollChannel(c, io, store, now, log, heartbeat) {
   }
   function stageWake(cursor, retry) {
     s.sending = { cursor, retry };
+    // Persist the previous wake's boundary through send confirmation. A
+    // timeout retry of a still-queued wake inherits the same boundary.
+    let previousReplyCursor;
+    if (!retry) previousReplyCursor = s.lastWake?.cursor;
+    else if (previousWakeState() === 'queued') previousReplyCursor = s.lastWake.previousReplyCursor;
+    if (previousReplyCursor < cursor) s.sending.previousReplyCursor = previousReplyCursor;
     if (s.needsWake !== null && cursor >= s.needsWake) {
       if (s.lastWake) s.sending.fromCursor = s.needsWakeFrom ?? s.needsWake;
       s.needsWake = null;
@@ -350,9 +356,16 @@ function pollChannel(c, io, store, now, log, heartbeat) {
     // Read wake status before applying events. A CLI error can publish a
     // health report, which must still use the previous complete checkpoint.
     const wake = s.sending ?? s.lastWake;
-    const mayAnswerEarlierWake = c.mode === 'live' && wake &&
+    const hasOutgoing = c.mode === 'live' && events.some(e => e.direction === 'outgoing' && e.kind !== 'message_updated');
+    // While the latest wake has no confirmed execution, an outgoing event
+    // can be the preceding wake's reply arriving late.
+    let previousReplyCursor;
+    if (hasOutgoing && wake?.previousReplyCursor !== undefined &&
+        (s.sending || ['queued', ...unresolvedWake].includes(previousWakeState()))) {
+      previousReplyCursor = wake.previousReplyCursor;
+    }
+    const mayAnswerEarlierWake = hasOutgoing && wake &&
       (s.needsWake > wake.cursor || events.some(e => e.cursor > wake.cursor && e.direction !== 'outgoing')) &&
-      events.some(e => e.direction === 'outgoing' && e.kind !== 'message_updated') &&
       (s.sending || previousWakeState() !== 'queued');
     for (const { cursor, direction, kind, observedAt } of events) {
       const edited = kind === 'message_updated';
@@ -366,9 +379,9 @@ function pollChannel(c, io, store, now, log, heartbeat) {
         if (!edited) s.unanswered = { cursor, seenAt, retriedAt: null };
         if (!edited && heartbeat) recordHealthEvent(c, s, direction, seenAt, cursor);
       } else if (!edited) {
-        let covered = cursor - 1;
         // WeChat gives the outgoing event's position, not which customer it
         // answers. Limit the preceding wake to the cursor it carried.
+        let covered = Math.min(cursor - 1, previousReplyCursor ?? Infinity);
         if (mayAnswerEarlierWake && s.needsWake > wake.cursor) covered = Math.min(covered, wake.cursor);
         if (s.unanswered?.cursor <= covered) s.unanswered = null;
         for (const alert of s.alerts) {
@@ -395,9 +408,9 @@ function pollChannel(c, io, store, now, log, heartbeat) {
     }
   }
   if (s.sending) {
-    const { cursor, retry, fromCursor } = s.sending;
+    const { cursor, retry, fromCursor, previousReplyCursor } = s.sending;
     const id = io.wake(cursor, retry, retryingSavedWake, fromCursor);
-    s.lastWake = { cursor, id };
+    s.lastWake = { cursor, id, previousReplyCursor };
     if (retry && waiting?.cursor === cursor) waiting.retriedAt = now();
     // A follow-up held past its timeout gets a chance to run before retry.
     if (!retry && waiting?.retriedAt === null && waiting.cursor >= fromCursor && waiting.cursor <= cursor) {
