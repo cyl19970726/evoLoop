@@ -8,8 +8,7 @@
 //                   e.g. "#339 bb46b90a". A later push changes the head, so an older Delivery no longer matches.
 //   Acceptance:     the latest Observation on that Delivery must be `used`, signed by the Task's designated
 //                   consumer, and not by the Delivery's own submitter.
-// Private values (CLI wrapper path, project id) come from a config file OUTSIDE the repository:
-// EVOLOOP_MERGE_CONFIG = {"cli": ["/abs/path/evoloop"], "project": "UUID", "baseBranch": "main", "mergeMethod": "merge"}.
+// The deployment owns the acceptance origin, project and CLI. All commands read the same fixed config.
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
@@ -26,7 +25,11 @@ export function loadConfig(text, path) {
   const config = JSON.parse(text);
   if (!Array.isArray(config.cli) || !config.cli.length || config.cli.some(part => typeof part !== "string") || !isAbsolute(config.cli[0])) throw new Error("config.cli must be an argv array starting with an absolute path");
   if (!/^[0-9a-f-]{36}$/i.test(config.project ?? "")) throw new Error("config.project must be the project UUID");
-  return { baseBranch: "main", mergeMethod: "merge", ...config };
+  if (!URL.canParse(config.apiUrl)) throw new Error("config.apiUrl must be the development instance HTTP(S) origin");
+  const api = new URL(config.apiUrl);
+  if (!["http:", "https:"].includes(api.protocol) || ![api.origin, api.origin + "/"].includes(config.apiUrl))
+    throw new Error("config.apiUrl must be the development instance HTTP(S) origin");
+  return { baseBranch: "main", mergeMethod: "merge", ...config, apiUrl: api.origin };
 }
 
 const HEX = "[0-9a-fA-F]";
@@ -238,7 +241,9 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
 
 export function makeAdapters(config, exec = execFileSync) {
   const run = (file, args) => exec(file, args, { encoding: "utf8", maxBuffer: 64 << 20 });
-  const cli = (...args) => JSON.parse(run(config.cli[0], [...config.cli.slice(1), ...args]));
+  const cli = (...args) => JSON.parse(exec(config.cli[0], [...config.cli.slice(1), ...args], {
+    encoding: "utf8", maxBuffer: 64 << 20, env: { ...process.env, EVOLOOP_API_URL: config.apiUrl }
+  }));
   const gh = (...args) => run("gh", args);
   const repoArgs = config.repo ? ["--repo", config.repo] : [];
   let slug = config.repo ?? null;
@@ -377,22 +382,26 @@ export async function mergePr({ adapter, number, options = {}, baseBranch = "mai
 }
 
 const isMain = () => { try { return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); } catch { return false; } };
-if (isMain()) {
+const deploymentConfigPath = "/etc/evoloop/merge-gate.json";
+
+export async function main(readConfigFile = readFileSync) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     pr: { type: "string" }, execute: { type: "boolean", default: false }, "no-task-reason": { type: "string" }, "expect-title": { type: "string" },
     "update-branch": { type: "boolean", default: false }, delivery: { type: "string" }, task: { type: "string" },
     json: { type: "boolean", default: false }, all: { type: "boolean", default: false }, config: { type: "string" },
   } });
   const command = positionals[0];
-  const path = values.config ?? process.env.EVOLOOP_MERGE_CONFIG;
+  const requestedPath = values.config ?? process.env.EVOLOOP_MERGE_CONFIG;
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!["check", "merge", "pending"].includes(command) || !path || (command !== "pending" && !/^\d+$/.test(values.pr ?? "")) ||
+  if (!["check", "merge", "pending"].includes(command) || (command !== "pending" && !/^\d+$/.test(values.pr ?? "")) ||
       (values.delivery && !uuid.test(values.delivery)) || (values.task && !uuid.test(values.task)) || (values.task && !values.delivery)) {
-    console.error("usage: merge-gate.mjs pending [--all] [--json]\n       merge-gate.mjs check|merge --pr N [--no-task-reason TEXT] [--delivery DELIVERY_UUID [--task TASK_UUID]] [--update-branch] [--expect-title TEXT] [--execute]\nconfig: --config PATH or EVOLOOP_MERGE_CONFIG (outside the repository)");
+    console.error("usage: merge-gate.mjs pending [--all] [--json]\n       merge-gate.mjs check|merge --pr N [--no-task-reason TEXT] [--delivery DELIVERY_UUID [--task TASK_UUID]] [--update-branch] [--expect-title TEXT] [--execute]\nconfig: /etc/evoloop/merge-gate.json (fixed development deployment config)");
     process.exit(2);
   }
   try {
-    const config = loadConfig(readFileSync(path, "utf8"), resolve(path));
+    if (requestedPath !== undefined && requestedPath !== deploymentConfigPath)
+      throw new Error("验收只信任开发实例的固定配置 " + deploymentConfigPath + "，请移除其他配置路径。");
+    const config = loadConfig(readConfigFile(deploymentConfigPath, "utf8"), deploymentConfigPath);
     const adapter = makeAdapters(config);
     const options = { noTaskReason: values["no-task-reason"], expectTitle: values["expect-title"], updateBranch: values["update-branch"],
       manual: values.delivery ? { deliveryId: values.delivery, taskId: values.task } : undefined };
@@ -405,3 +414,5 @@ if (isMain()) {
     }
   } catch (error) { console.error(error.message); process.exit(1); }
 }
+
+if (isMain()) await main();

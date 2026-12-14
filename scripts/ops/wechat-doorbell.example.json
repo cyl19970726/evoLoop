@@ -1,6 +1,7 @@
 {
   "mode": "dry-run",
   "groupKey": "jun",
+  "groupId": "00000000-0000-4000-8000-000000000003",
   "conversationId": "replace-with-wechat-conversation-id",
   "projectId": "00000000-0000-4000-8000-000000000001",
   "sessionId": "00000000-0000-4000-8000-000000000002",
@@ -9,5 +10,7 @@
   "cliPath": "/absolute/path/to/wechat-doorbell/evoloop",
   "stateDir": "/absolute/private/path/to/doorbell-state",
   "pollSeconds": 30,
-  "unansweredSeconds": 600
+  "unansweredSeconds": 600,
+  "unansweredDecisions": true,
+  "healthTimeZone": "Asia/Shanghai"
 }
