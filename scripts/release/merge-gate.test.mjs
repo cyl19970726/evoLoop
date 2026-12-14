@@ -194,14 +194,34 @@ test("pending lists only accepted open PRs, longest-waiting first, with the wait
 });
 
 test("the config must live outside the repository and name an absolute CLI and a project UUID", () => {
-  const ok = JSON.stringify({ cli: ["/opt/evoloop"], project: T2 });
+  const ok = JSON.stringify({ cli: ["/opt/evoloop"], project: T2, apiUrl: "http://127.0.0.1:4318" });
   assert.equal(loadConfig(ok, "/etc/merge.json").baseBranch, "main");
+  for (const apiUrl of [undefined, "file:///tmp/local", "https://localhost/path", "https://user@localhost"]) {
+    assert.throws(() => loadConfig(JSON.stringify({ ...JSON.parse(ok), apiUrl }), "/etc/merge.json"), /apiUrl/);
+  }
   assert.throws(() => loadConfig(ok, join(repoRoot, "merge.json")), /outside the repository/);
   assert.throws(() => loadConfig(JSON.stringify({ cli: ["evoloop"], project: T2 }), "/etc/m.json"), /absolute path/);
   assert.throws(() => loadConfig(JSON.stringify({ cli: ["/opt/evoloop"], project: "x" }), "/etc/m.json"), /project UUID/);
 });
 
-test("end to end: the real script, with a fake gh and CLI, refuses the mistyped number and never calls merge", () => {
+test("command-line and environment config selectors must name the deployed development config", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gate-source-"));
+  const alternate = join(dir, "alternate.json");
+  // An empty config is sufficient: the gate must reject its location before reading it.
+  writeFileSync(alternate, "{}");
+  for (const command of ["pending", "check", "merge"]) {
+    const options = command === "pending" ? [] : ["--pr", "330"];
+    for (const selector of [[], ["--config", alternate]]) {
+      const result = spawnSync(process.execPath, [join(repoRoot, "scripts/release/merge-gate.mjs"), command, ...options, ...selector], {
+        encoding: "utf8", env: { ...process.env, EVOLOOP_MERGE_CONFIG: alternate }
+      });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /开发实例.*固定配置/);
+    }
+  }
+});
+
+test("deployed source gates the merge on its project and acceptance, even with a different ambient API URL", () => {
   const dir = mkdtempSync(join(tmpdir(), "gate-"));
   const calls = join(dir, "gh-calls.log");
   const typo = { number: 330, title: "feat(runtime): run stop request", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "feat/run-stop-request",
@@ -210,17 +230,43 @@ test("end to end: the real script, with a fake gh and CLI, refuses the mistyped 
   writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> ${JSON.stringify(calls)}\ncase "$*" in *"pr merge"*) exit 0;; *) cat ${JSON.stringify(join(dir, "pr.json"))};; esac\n`);
   chmodSync(join(dir, "gh"), 0o755);
   writeFileSync(join(dir, "pr.json"), JSON.stringify(typo));
-  const taskJson = JSON.stringify(taskData(T1, [delivery({ technicalEvidence: "#330 cafe0000 全绿" })], []));
-  writeFileSync(join(dir, "evoloop"), `#!/bin/sh\ncase "$1" in list) echo '{"items":[{"id":"${T1}"},{"id":"${T2}"}]}';; task) echo '${taskJson.replaceAll("'", "")}';; esac\n`);
+  const taskFile = join(dir, "task.json");
+  const record = taskData(T1, [delivery({ technicalEvidence: "#330 cafe0000 全绿" })], []);
+  writeFileSync(taskFile, JSON.stringify(record));
+  writeFileSync(join(dir, "evoloop"), `#!/bin/sh
+[ "$EVOLOOP_API_URL" = "http://127.0.0.1:4318" ] || exit 1
+case "$*" in *"--project ${T2}"*) ;; *) exit 1 ;; esac
+case "$1" in list) echo '{"items":[{"id":"${T1}"},{"id":"${T2}"}]}';; task) cat ${JSON.stringify(taskFile)};; esac
+`);
   chmodSync(join(dir, "evoloop"), 0o755);
-  writeFileSync(join(dir, "config.json"), JSON.stringify({ cli: [join(dir, "evoloop")], project: T2 }));
-  const script = join(repoRoot, "scripts/release/merge-gate.mjs");
+  const deploymentPath = "/etc/evoloop/merge-gate.json";
+  const fixtureConfig = join(dir, "config.json");
+  writeFileSync(fixtureConfig, JSON.stringify({ cli: [join(dir, "evoloop")], project: T2, apiUrl: "http://127.0.0.1:4318" }));
+  // Exercise the CLI with an isolated deployment, without touching the machine's installed gate.
+  const runner = join(dir, "runner.mjs");
+  writeFileSync(runner, `
+    import assert from "node:assert/strict";
+    import { readFileSync } from "node:fs";
+    import { main } from ${JSON.stringify(import.meta.resolve("./merge-gate.mjs"))};
+    await main((path, encoding) => {
+      assert.equal(path, ${JSON.stringify(deploymentPath)});
+      return readFileSync(${JSON.stringify(fixtureConfig)}, encoding);
+    });
+  `);
+  const invoke = extra => spawnSync(process.execPath, [runner, "merge", "--pr", "330", "--execute", ...extra], {
+    encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, EVOLOOP_API_URL: "http://localhost:9999", EVOLOOP_MERGE_CONFIG: deploymentPath }
+  });
   for (const extra of [[], ["--no-task-reason", "my docs PR"]]) {
-    const run = spawnSync(process.execPath, [script, "merge", "--pr", "330", "--execute", ...extra], { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, EVOLOOP_MERGE_CONFIG: join(dir, "config.json") } });
+    const run = invoke(extra);
     assert.equal(run.status, 1, run.stderr);
     assert.match(run.stdout, /拒绝合并 PR #330/);
   }
   assert.ok(!readFileSync(calls, "utf8").includes("pr merge"));
+  writeFileSync(taskFile, JSON.stringify({ ...record, observations: [obs()] }));
+  writeFileSync(join(dir, "pr.json"), JSON.stringify({ ...typo, files: [{ path: "packages/core/src/runtime.ts" }] }));
+  const accepted = invoke(["--config", deploymentPath]);
+  assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  assert.ok(readFileSync(calls, "utf8").includes(`pr merge 330 --merge --match-head-commit ${typo.headRefOid}`));
 });
 
 // ---- behind-main update, lineage and hand mapping ----
