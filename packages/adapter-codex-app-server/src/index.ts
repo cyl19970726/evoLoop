@@ -234,6 +234,8 @@ export interface NativeChildDiagnostic {
  * the host it is kept. `recentProtocol` is the last protocol lines in both directions with their method names and ids only, never their parameters or results.
  */
 export interface NativeChildExitDetail {
+  purpose?: 'capability_probe';
+  firstLossDetail?: string | null;
   startId: string;
   pid: number | null;
   startedAtUtc: string;
@@ -389,6 +391,9 @@ export class CodexAppServerAdapter implements RuntimePort {
   private connectionId: string | null = null;
   private childStartedAtUtc: string | null = null;
   private childDiagnostics: NativeChildDiagnostic[] = [];
+  private readonly childLossDetails = new WeakMap<ChildProcess, string>();
+  private capabilityProbe: CodexAppServerAdapter | null = null;
+  private openingCapabilityProbe: Promise<CodexAppServerAdapter> | null = null;
   /** The current child's last protocol lines (see NativeChildExitDetail); replaced for each child. */
   private protocolTail: NativeChildExitDetail['recentProtocol'] | null = null;
   private childDiagnosticListeners = new Set<(diagnostic:NativeChildDiagnostic)=>void|Promise<void>>();
@@ -546,6 +551,37 @@ export class CodexAppServerAdapter implements RuntimePort {
     if (!this.isReady()) throw new RuntimeProtocolError("App Server not ready");
     if (!this.features.capabilityLists) throw new RuntimeProtocolError("capability lists require a newer Codex protocol");
     if (!cwd.startsWith("/") || resolve(cwd) !== cwd) throw new RuntimeProtocolError("invalid cwd");
+    const probe = await this.getCapabilityProbe();
+    return probe.readCapabilities(cwd, options);
+  }
+
+  private async getCapabilityProbe(): Promise<CodexAppServerAdapter> {
+    if (this.openingCapabilityProbe) return this.openingCapabilityProbe;
+    if (this.capabilityProbe?.isReady()) return this.capabilityProbe;
+    this.openingCapabilityProbe = this.openCapabilityProbe().finally(() => { this.openingCapabilityProbe = null; });
+    return this.openingCapabilityProbe;
+  }
+
+  private async openCapabilityProbe(): Promise<CodexAppServerAdapter> {
+    // Wait for a lost probe's exit before opening another one. The catalog
+    // child uses the same configuration and pin, without Turn ownership hooks.
+    if (this.capabilityProbe) await this.capabilityProbe.close();
+    if (this.closed || !this.isReady()) throw new RuntimeProtocolError("App Server not ready");
+    const probe = new CodexAppServerAdapter({
+      executable: this.executable, environment: this.environment, expectedVersion: this.expectedVersion,
+      protocolCheck: this.protocolCheck, minimumVersion: this.minimumVersion, blockedVersions: this.blockedVersions,
+      ...(this.options.clientVersion === undefined ? {} : { clientVersion: this.options.clientVersion }),
+      ...(this.options.spawnArgs === undefined ? {} : { spawnArgs: this.options.spawnArgs }),
+      maxLineBytes: this.maxLineBytes, requestTimeoutMs: this.timeout, initializationTimeoutMs: this.initializationTimeout,
+      onChildDetail: detail => this.options.onChildDetail?.({ ...detail, purpose: 'capability_probe' }),
+    });
+    this.capabilityProbe = probe;
+    await probe.open();
+    return probe;
+  }
+
+  private async readCapabilities(cwd: string, options: { skillsOnly?: boolean }): Promise<RuntimeCapabilityListing> {
+    if (!this.features.capabilityLists) throw new RuntimeProtocolError("capability lists require a newer Codex protocol");
     const timeout = Math.min(this.timeout, CAPABILITY_LIST_TIMEOUT_MS);
     const listed = object(await this.request("skills/list", { cwds: [cwd], forceReload: true }, timeout, undefined, undefined, true));
     if (!Array.isArray(listed?.data)) throw new RuntimeProtocolError("invalid skills/list response");
@@ -709,6 +745,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       const diagnostic=this.childDiagnostics.find(entry=>entry.startId===startId);
       try{this.options.onChildDetail({startId,pid:Number.isSafeInteger(child.pid)?child.pid!:null,startedAtUtc:diagnostic?.startedAtUtc??this.childStartedAtUtc??exitInfo.at,
         exitedAtUtc:exitInfo.at,exitCode:exitInfo.code,exitSignal:exitInfo.signal,firstLossReason:diagnostic?.firstLossReason??null,stopReason:diagnostic?.stopReason??null,
+        firstLossDetail:this.childLossDetails.get(child)??null,
         stderrTail:stderrTail.toString("utf8"),stderrTruncated,recentProtocol:[...protocol]});}catch{/* a diagnostics sink cannot break transport */}
     };
     // After stdio closed the stderr tail is complete; if a grandchild keeps the pipes open, send what there is shortly after the exit.
@@ -1105,6 +1142,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     const wasConnected = this.ready || !!this.child;
     if(this.child&&this.connectionId&&this.childStartedAtUtc){
       const observedAtUtc=new Date().toISOString();
+      this.childLossDetails.set(this.child, reason);
       this.childDiagnostics.push({startId:this.connectionId,
         pid:Number.isSafeInteger(this.child.pid)?this.child.pid!:null,
         startedAtUtc:this.childStartedAtUtc,observedAtUtc,firstLossAtUtc:observedAtUtc,
@@ -2009,6 +2047,14 @@ export class CodexAppServerAdapter implements RuntimePort {
 
   async close(): Promise<void> {
     this.closed = true;
+    try { await this.closeOwnChild(); }
+    finally {
+      await this.openingCapabilityProbe?.catch(() => undefined);
+      await this.capabilityProbe?.close();
+    }
+  }
+
+  private async closeOwnChild(): Promise<void> {
     const child = this.ownedProcess ?? this.child;
     if (!child){await this.flushChildDiagnostics();return;}
     const exited = this.processExit ?? Promise.resolve();

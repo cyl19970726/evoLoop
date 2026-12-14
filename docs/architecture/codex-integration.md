@@ -81,9 +81,11 @@ Agent 的常规业务入口是项目内 `evoloop-workflow` 技能和 CLI；CLI �
 | `archiveThread`、`isThreadArchived`、`isThreadListed` | `thread/archive`、`thread/list`（`archived`、cwd、`useStateDbOnly`，每页 100，最多 20 页） | 空回包不是归档证据；只有列表里核到同一身份才算 |
 | `compactThread`、`observeCompaction` | `thread/compact/start`、`thread/turns/list(itemsView: "summary")`、`thread/items/list` 找 `contextCompaction` Item | 只在 alpha.6；托管压缩的规则见 [Session 运行时](session-runtime.md) |
 | `listModels` | `model/list`（每页 100，最多 5 页，缓存 10 秒） | 只说明协议能列出该模型，不证明 Turn 会接受它或它就是实际运行的模型；新模型由 Lead 核实 |
-| `listCapabilities(cwd)` | `skills/list`、`plugin/list`、`mcpServerStatus/list` | 只读；技能列表失败即报错，插件和 MCP 列表尽力而为 |
+| `listCapabilities(cwd)` | `skills/list`、`plugin/list`、`mcpServerStatus/list` | 在独立的只读探测子进程执行。技能列表失败时返回错误，插件和 MCP 列表尽力而为 |
 | `respondToInput` 等原生提问方法 | 回答 `item/tool/requestUserInput` | 见[原生提问](#原生提问与业务问答) |
-| `close()` | 结束共享子进程及其进程组 | 只关闭共享子进程，不代表逐个 Session 关闭 |
+| `close()` | 结束执行子进程和能力探测子进程及各自进程组 | 关闭运行时连接，Session 的独立关闭仍沿自身流程 |
+
+首次查询能力时，适配器用同一 CLI 版本和 Codex 配置启动探测子进程。它只接收能力查询，执行连接继续持有原 Thread、Turn 和操作凭据。探测失败只影响当前列表，下一次查询会等待原探测进程退出后再建连接。宿主私有诊断用 `codex-capability-probe-*.json` 区分探测和执行，`firstLossDetail` 记录适配器检测到的具体断开条件。执行子进程自身断开时按 [Session 恢复规程](session-runtime.md#宿主失联的三种情况) 对账。
 
 即时输入在端口之外由适配器的专用方法提供：运行中补入用 `turn/steer(expectedTurnId)`，只针对数据库与原生都确认仍在运行的那个 Turn，回执的 `turnId` 必须等于期望值，回执只确认入队，不确认已被消费；原 Thread 空闲时用普通消息的 `turn/start` 直接开一轮（`startOwnedIdleTurn`）。补入不新建 Turn、不改原 Run 的固定输入；每条输入的 `inputId`、期望与实际 Turn 和状态保存在 `session_direct_input`，回执丢失记 `unknown` 只读核对；不可补入的回合被明确拒绝后，内容转为一条普通排队消息。哪些版本支持补入见[下表](#协议版本与可选能力)，设计和两种运行时的差别见 [Session 运行时](session-runtime.md)。
 

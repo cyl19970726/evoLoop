@@ -45,6 +45,8 @@ export const teamCommands = [
   z.strictObject({ ...base, type: z.literal("team.dispatch"), expectedTeamVersion: version, to: name, taskId: id, expectedTaskVersion: version, reason }),
   z.strictObject({ ...base, type: z.literal("task.handoff.respond"), taskId: id, expectedVersion: version,
     action: z.enum(["accept", "return", "submit"]), evidence: reason }),
+  z.strictObject({ ...base, type: z.literal("task.handoff.approve"), taskId: id, expectedVersion: version, reason }),
+  z.strictObject({ ...base, type: z.literal("task.handoff.sendBack"), taskId: id, expectedVersion: version, conditionNumber: version, reason }),
   z.strictObject({ ...base, type: z.literal("task.handoff.release"), taskId: id, expectedVersion: version, reason }),
 ] as const;
 export type TeamCommand = z.infer<(typeof teamCommands)[number]>;
@@ -54,7 +56,8 @@ export interface TeamRevision {
 export interface Handoff {
   projectId: string; taskId: string; taskRevisionId: string; version: number; teamVersion: number;
   recipientActorId: string; assignedBy: string; actorId: string; at: string; note: string;
-  state: "assigned" | "accepted" | "returned" | "submitted" | "released";
+  state: "assigned" | "accepted" | "returned" | "submitted" | "released" | "reviewed";
+  deliveryId?: string;
 }
 export interface TeamReader {
   current(): Promise<TeamRevision | null>;
@@ -63,6 +66,7 @@ export interface TeamReader {
   inbox(actorId: string, after: string | null, limit: number): Promise<Array<Handoff & { title: string; stale: boolean }>>;
 }
 export interface TeamTransaction extends TeamReader {
+  isPendingReview(taskId: string, version: number): Promise<boolean>;
   hasResidentEntry(taskId: string): Promise<boolean>;
   configure(revision: TeamRevision): Promise<void>;
   append(handoff: Handoff): Promise<void>;

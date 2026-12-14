@@ -11,7 +11,7 @@ import type { StageProjection, StageProjectionStage } from "@evoloop/contracts/s
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { DailyWork } from "../src/features/overview/dailyReport.ts";
 import {
-  completedInLastDay as todayCompleted, goalMilestoneSplit, originKind as todayOriginKind, todayFactsKey, todayFactsOptions, todayMilestones, todayWorkGroups,
+  completedInLastDay as todayCompleted, milestonesForGoal, originKind as todayOriginKind, todayFactsKey, todayFactsOptions, todayMilestones, todayWorkGroups,
 } from "../src/features/overview/todayWork.ts";
 import { journeyMilestones } from "../src/features/stages/journeyMilestones.ts";
 import { shortTime } from "../src/features/workflow/taskReadingPresentation.ts";
@@ -49,10 +49,10 @@ test("A: 今天 and the goal page put a milestone in the same group with the sam
   assert.deepEqual(today.slice(0, 4).map(row => row.shortStatus), ["在做", "在做", "等你回看", "等你回看"]);
 });
 
-test("F: the opening tile and 里程碑走到哪 count the current goal's milestones; the others are counted for one link", () => {
+test("F: the opening tile and 里程碑走到哪 count only the current goal's milestones", () => {
   const rows = [{ stage: { goalId: "a" } }, { stage: { goalId: "b" } }, { stage: { goalId: "a" } }];
-  assert.deepEqual(goalMilestoneSplit(rows, "a"), { current: [rows[0], rows[2]], others: 1 });
-  assert.deepEqual(goalMilestoneSplit(rows, undefined), { current: rows, others: 0 });
+  assert.deepEqual(milestonesForGoal(rows, "a"), [rows[0], rows[2]]);
+  assert.deepEqual(milestonesForGoal(rows, undefined), []);
 });
 
 test("B: 不用今天管的 on 今天 and 约好以后再看 on the list are one rule", () => {

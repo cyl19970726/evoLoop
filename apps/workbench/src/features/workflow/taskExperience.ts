@@ -17,7 +17,7 @@ export function personalWork(item: Pick<LeaderWorkTask, "personalHandoff" | "tas
 
 export function personalStatus(state: NonNullable<LeaderWorkTask["personalHandoff"]>["state"]) {
   return { assigned: "待确认接手", accepted: "已接手，待提交证据", submitted: "已提交证据，仍需核对结果",
-    returned: "已退回，需重新安排", released: "已撤销交接" }[state];
+    returned: "已退回，需重新安排", released: "已撤销交接", reviewed: "派单人已复核" }[state];
 }
 
 /** Responsibility is not assignment: a Role or an old/released assignment is never "mine". */

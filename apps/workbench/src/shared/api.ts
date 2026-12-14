@@ -171,6 +171,9 @@ export function api(token = "", timeoutMs = 15000) {
     jump: (p: string, text: string, signal?: AbortSignal) => call<JumpResult>(`${projectPath(p)}/jump?q=${key(text)}`, signal ? { signal } : undefined),
     /** Body links: what up to 50 candidates found in a text name in this project (one read per page). */
     jumpRefs: (p: string, candidates: readonly string[], signal?: AbortSignal) => call<JumpBatchResult>(`${projectPath(p)}/jump/refs?q=${key(candidates.join(","))}`, signal ? { signal } : undefined),
+    personalHandoffs: (p: string, cursor: string | null, signal: AbortSignal) =>
+      call<Page<import("@evoloop/contracts/team").Handoff & { title: string; stale: boolean }>>(
+        `${projectPath(p)}/handoffs/inbox?limit=100${cursor ? `&cursor=${key(cursor)}` : ""}`, { signal, cache: "no-store" }),
     providerHolds: (p: string) => call<ProviderHoldListing>(`${projectPath(p)}/runtime/provider-holds`),
     /** Repositories configured for this project; `unavailable` is not "none". */
     projectRepositories: async (p: string) => checkedProjectView<ProjectRepositoriesView>(await call<unknown>(`${projectPath(p)}/repositories`), p),

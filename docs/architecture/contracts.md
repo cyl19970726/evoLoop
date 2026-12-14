@@ -71,7 +71,7 @@
 
 | 命令 | 对象类别 | 决定权 |
 | --- | --- | --- |
-| `decision.request.create` | `task` | 是 |
+| `decision.request.create` | `task` | 否 |
 | `delivery.record` | `task` | 否 |
 | `discussion.action.request` | `task` | 否 |
 | `discussion.handoff.record` | `task` | 否 |
@@ -89,8 +89,9 @@
 | `task.update` | `task` | 否 |
 | `task.stage.set` | `task` | 否 |
 | `decision.request.answer` | `task` | 是 |
-| `decision.request.brief.set` | `task` | 是 |
-| `decision.request.withdraw` | `task` | 是 |
+| `decision.request.brief.set` | `task` | 否 |
+| `decision.request.withdraw` | `task` | 否 |
+| `decision.request.recipient.resolve` | `task` | 是 |
 | `discussion.action.decide` | `task` | 是 |
 | `discussion.action.execute` | `task` | 是 |
 | `discussion.action.link` | `task` | 是 |
@@ -424,13 +425,14 @@
 
 **负责什么。** 把等当前身份决定的事项集中读出，并给“Leader 请你确认”这类请求一个结构化来源。
 
-**对象与状态。** `decision_request`：被请求的身份、可选 `taskId`、至多 10 个选项、版本，以及可选的发起人亲写短稿 `readerBrief`。`readerBrief.question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行；较早的记录为 null。
+**对象与状态。** `decision_request`：被请求的身份、可选 `taskId`、至多 10 个选项、版本，以及可选的面向答复人的短稿 `readerBrief`。`readerBrief.question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行；较早的记录为 null。
 
 **命令与查询。**
 
 - `GET /api/projects/:projectId/decisions-for-me` 读出：职责提案（`role_definition` 为 candidate）、阶段提案（`project_stage` 为 proposed）——这两类只对有 `management` 类别与决定权的身份列出——、Task 讨论里 `recipientActorId` 指名当前身份的 `question` 消息（当前身份的回复或“已采纳/已解决”回执前一直在），以及发给当前身份的未答复决定请求。每项有类型、标题、说明、提出者、时间和决定位置所需的 ID。
-- `decision.request.create`（`requestedFrom` 是被请求的身份）、`decision.request.answer`（只有被请求的身份，选项非空时答案必须是其中之一，带版本）、`decision.request.withdraw`（只有提出者）。四条决定请求命令都要 `task` 类别与决定权。
-- 发起时可附短稿，也可由原发起人执行 `decision.request.brief.set`，带当前 `expectedVersion`，只更新短稿、版本和更新时间。
+- 有本项目 Task 写权限即可发起请求。被点名者须持有本项目可答复的身份凭据（Task 权限，加上人类身份或显式决定权）。答复由被点名者本人提交，带当前版本，选项非空时须从中选择。
+- 持有 Task 权限的发起人可凭当前版本修改开放请求的短稿或撤回请求。服务核对原发起主体，本机凭据和 Hub 账号或服务登记即使同名也分别核验。本项目有 Task 决定权的人可代办，缺少发起主体的旧请求也由其处理。修改短稿只更新短稿、版本和更新时间。
+- 新方法及试行方法在 Task 关闭时产生一次回看。收件资格暂不可核实时，关闭回执照常保存，回看以 `pending_recipient` 记录。另有 Task 决定权的人可依据原收件人的身份延续和当前项目资格，登记核验理由并恢复原回看；已固定主体时仍需匹配原主体。恢复沿用原请求和版本链，资格复核在项目写锁外完成。无需回看的关闭跳过远端资格查询。
 - 每日卡片从当前身份的开放请求投影读取短稿，缺稿时提示发起人补充；链接定位到保留全文和答复入口的原请求。
 - **用量告警按项目时区计日。** 预算的“今天”由服务按私有配置里的项目时区算（`UsageService`），读用量概览的窗口必须包含这一天；UTC 与项目时区最多差一个日历日，所以待我处理读“UTC 日前一天到后一天”（`usageWindow`），告警本身取服务回答的预算状态，不在页面里再按 UTC 日期自己算。
 
@@ -608,13 +610,15 @@
 | --- | --- |
 | `team.configure` | 管理决定权。整份替换并追加版本。只绑定试行或启用中的职责。会话须 ready 且签署身份匹配。传当前版本、理由和 `spec: null` 可清空点名目录 |
 | `team.dispatch` | 管理决定权。核团队和 Task 版本、责任角色、现有分派和在途占用。有 Session 时还核 Session 范围，进入原有队伍并固定接收人。个人交接另需 Task 决定权，收件人须有 Task 权限 |
-| `task.handoff.respond` | 指定身份按交接版本接手、退回或提交。仅已接手者能提交。原 Task 改版或关闭后只能退回，不能沿用旧范围提交 |
-| `task.handoff.release` | 有 Task 决定权者撤销未结束的个人交接。进行中的个人交接挡住重复指派、排队、启动与预留运行 |
+| `task.handoff.respond` | 指定身份按交接版本接手、退回或提交。仅已接手者能提交。原 Task 改版后只能退回，不能沿用旧范围提交 |
+| `task.handoff.release` | 原派单人凭 Task 决定权撤销进行中的个人交接。进行中的个人交接挡住重复指派、排队、启动与预留运行 |
+| `task.handoff.approve` | 原派单人凭 Task 决定权复核当前待核对的回应。以接收人签署的交接版本为原件登记交付，交接进入 reviewed，可在交接记录上读到 deliveryId。接收人提交的证据记为 passed，接收人退回的说明记为 failed。使用观察仍由任务指定的消费者签署 |
+| `task.handoff.sendBack` | 原派单人按固定任务的判据编号退回。写入前检查当前派单授权，并确认原具名收件人可接收个人交接、仍属 Task 责任角色且有本项目 Task 权限。任一检查失败时保留原回应和交接版本。通过时原因和原判据随新交接版本回到原收件人待办 |
 | 项目下的 `GET /team`、`GET /handoffs/inbox`、`GET /tasks/:id/handoffs` | 分别返回当前规则、本人待办、项目内该任务的交接历史。注明接手、退回或提交的证据，业务验收另按原合同 |
 
 常驻队列创建、采纳与恢复时复核派单权限。排队中、已暂停或已认领的条目释放前不能重复点名。前置条件受阻时仍由派单人核对当前个人回应，工作板和工作安排共用同一回流判断。
 
-个人交接有独立版本。工作台同时核 Task 与交接版本，当前个人接手只计入接收人的“我的承接”。本人提交或退回后，工作安排以 `personalHandoff.reviewBy` 标识待核对的派单人，工作板在 `awaitingLeader` 列出 `personal_handoff`，不把这条回应当作无人接手或已验收。重新安排、改版或关闭后查看历史。
+个人交接有独立版本。工作台同时核 Task 与交接版本，当前个人接手只计入接收人的“我的承接”。本人提交或退回后，工作安排以 `personalHandoff.reviewBy` 标识待核对的派单人，工作板在 `awaitingLeader` 列出 `personal_handoff`，不把这条回应当作无人接手或已验收。重新安排、改版或关闭后查看历史。任务关闭或取消时，进行中的个人交接追加 released 版本，重新打开任务时仍保留撤回记录。
 
 这是一组通信和派单约束。项目成员的读权限、讨论区、独立的外部连接授权和已在运行的工作分别由原合同管理。需要租户间保密时应分项目隔离数据与凭据。
 

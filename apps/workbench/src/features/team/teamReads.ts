@@ -73,3 +73,34 @@ export function useLaterLooks(projectId: string, tasks: readonly LeaderWorkTask[
     return looks;
   }, { enabled: tasks.length > 0, retry: false, keepPrevious: true });
 }
+
+export interface MyHandoff {
+  taskId: string;
+  title: string;
+  state: "assigned" | "accepted";
+}
+
+/** The inbox is scoped by the service to the signed-in recipient. Old handoffs remain in that inbox for return. */
+export function useMyHandoffs(projectId: string, actorId: string, active: boolean) {
+  return useProjectQuery(projectId, ["team", "my-handoffs", actorId], async signal => {
+    const items = new Map<string, MyHandoff>();
+    const cursors = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const page = await api().personalHandoffs(projectId, cursor, signal);
+      if (!Array.isArray(page.items) || (page.nextCursor !== null && typeof page.nextCursor !== "string"))
+        throw new Error("个人交接读取不完整");
+      for (const row of page.items) {
+        if (row.projectId === projectId && row.recipientActorId === actorId && row.stale === false &&
+            (row.state === "assigned" || row.state === "accepted"))
+          items.set(row.taskId, { taskId: row.taskId, title: row.title, state: row.state });
+      }
+      cursor = page.nextCursor;
+      if (cursor !== null) {
+        if (!cursor || cursors.has(cursor)) throw new Error("个人交接读取不完整");
+        cursors.add(cursor);
+      }
+    } while (cursor !== null);
+    return [...items.values()];
+  }, { enabled: active, retry: false });
+}
