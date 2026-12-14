@@ -255,7 +255,7 @@ for (const [signal, description] of [["SIGTERM", "child termination"], ["SIGUSR2
 
     const boardMs = Date.now() - began;
     if (page) {
-      await page.getByRole("region", { name: "调度动态" }).getByText(/执行连接中断，待核对原轮次/).first().waitFor({ timeout: 40_000 });
+      await page.getByRole("region", { name: "调度动态" }).getByText(item!.title!).first().waitFor({ timeout: 40_000 });
       t.diagnostic(`live workbench showed the alert after ${Date.now() - began} ms`);
     }
     while (!attempts.length && Date.now() - began < 10_000) await delay(25);
