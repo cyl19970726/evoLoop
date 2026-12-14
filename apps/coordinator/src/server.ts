@@ -224,7 +224,7 @@ export async function buildServer(options: {
   drain?: { control: DrainControl; isMaintainer(principal: Principal): Promise<boolean> };
   leaderNotices?: LeaderNoticeReader;
   /** 待我决定: what waits for the caller to decide (Role and stage proposals, named questions, decision requests addressed to them). */
-  decisionsForMe?: (projectId: string, actorId: string, canDecide: boolean) => Promise<unknown>;
+  decisionsForMe?: (projectId: string, principal: Principal, canDecide: boolean) => Promise<unknown>;
   /** 群名册: every group an assistant serves that is not retired (any project member may read it). */
   messageGroups?: (projectId: string) => Promise<unknown>;
   taskAttentionPool?: Pool;
@@ -518,7 +518,7 @@ export async function buildServer(options: {
     const p = z.strictObject({ projectId: idSchema }).parse(request.params);
     const principal = who(request.principal);
     await options.service.getProject(principal, p.projectId);
-    return options.decisionsForMe!(p.projectId, principal.actorId, hasAnyDecisionAuthority(principal, p.projectId));
+    return options.decisionsForMe!(p.projectId, principal, hasAnyDecisionAuthority(principal, p.projectId));
   });
   if (options.messageGroups) app.get("/api/projects/:projectId/message-groups", async request => {
     const p = z.strictObject({ projectId: idSchema }).parse(request.params);

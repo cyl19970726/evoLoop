@@ -1,4 +1,5 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
+import { hubRecipientSubject } from "@evoloop/contracts/decision-requests";
 import { z } from "zod";
 import type { MachineCredentials, Principal } from "@evoloop/contracts";
 
@@ -108,6 +109,10 @@ export class HubIdentityVerifier {
       ...(payload.decisions ? { decisions: true } : {}),
       ...(payload.sessionIds.length ? { sessionIds: [...payload.sessionIds] } : {}),
     };
+    const id = payload.sub.kind === "human" ? payload.sub.accountId : payload.sub.serviceIdentityId;
+    if (id) Object.defineProperty(principal, "decisionSubject", {
+      value: hubRecipientSubject(credentials.hubOrigin, credentials.machineId, payload.sub.kind, id),
+    });
     return { principal, identity: payload };
   }
 }

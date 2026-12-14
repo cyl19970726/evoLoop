@@ -1,4 +1,5 @@
-import { createHash, createPrivateKey, randomUUID, sign } from "node:crypto";
+import { hubRecipientSubject, recipientProofMessage, type DecisionRecipientProof } from "@evoloop/contracts/decision-requests";
+import { createHash, createPrivateKey, randomUUID, sign, verify } from "node:crypto";
 import { FORWARDED_METHODS, FORWARDED_PATH, HUB_IDENTITY_HEADER, machineRequestMessage, type MachineCredentials } from "@evoloop/contracts";
 import type { MachineCredentialSource } from "./credentials.js";
 
@@ -132,6 +133,31 @@ export class HubConnector {
       method: "POST", headers: { ...this.signed(credentials, action, body), ...(body ? { "content-type": MACHINE_CONTENT_TYPE } : {}) },
       ...(body ? { body } : {}), ...(signal ? { signal } : {}), redirect: "manual",
     });
+  }
+
+  /** Only a fresh eligibility proof from the joined Hub can authorize naming a remote recipient. */
+  async decisionRecipientProof(projectId: string, actorId: string): Promise<DecisionRecipientProof | null> {
+    const credentials = this.options.credentials.current();
+    if (!credentials) return null;
+    const body = JSON.stringify({ projectId, actorId, challenge: randomUUID() });
+    try {
+      const response = await this.post(credentials, "decision-recipient", body, AbortSignal.timeout(3000));
+      if (!response.ok) return null;
+      const { kid, signature, kind, id, expiresAt } = await response.json();
+      const key = credentials.hubPublicKeys.find(item => item.kid === kid);
+      if (!key || typeof signature !== "string" || (kind !== "human" && kind !== "service") ||
+          typeof id !== "string" || !id || !Number.isSafeInteger(expiresAt) || expiresAt > Date.now() + 15_000) return null;
+      const message = recipientProofMessage(credentials.machineId, body, kind, id, expiresAt);
+      if (!verify(null, Buffer.from(message), key.publicKey, Buffer.from(signature, "base64url"))) return null;
+      const isCurrent = () => {
+        const current = this.options.credentials.current();
+        return Date.now() < expiresAt && current?.machineId === credentials.machineId &&
+          current.hubOrigin === credentials.hubOrigin && current.hubPublicKeys.some(k => k.kid === kid && k.publicKey === key.publicKey);
+      };
+      return isCurrent() ? { projectId, actorId, subject: hubRecipientSubject(credentials.hubOrigin, credentials.machineId, kind, id), isCurrent } : null;
+    } catch {
+      return null;
+    }
   }
 
   private async connect(credentials: MachineCredentials): Promise<void> {

@@ -1,4 +1,4 @@
-import { createPublicKey, randomUUID } from "node:crypto";
+import { createPublicKey, randomUUID, sign } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { authenticate, assertCsrf, type Principal } from "./auth.js";
 import type { HubConfig } from "./config.js";
@@ -196,6 +196,26 @@ export function registerMachineRoutes(app: FastifyInstance, deps: {
     const accepted = gateway.respond(machine.machineId, { id, status, contentType: typeof record.contentType === "string" ? record.contentType : null, body }, instanceOf(request));
     if (!accepted) throw new HubError(404, "REQUEST_NOT_PENDING", "No request with this ID is waiting on this machine.");
     return reply.code(204).send();
+  });
+
+  app.post("/api/machine/decision-recipient", async (request, reply) => {
+    const raw = rawBody(request);
+    const machine = await machineFor(request, "decision-recipient", raw);
+    let input: unknown;
+    try { input = JSON.parse(raw); } catch { throw new HubError(400, "INVALID_INPUT", "Invalid recipient query."); }
+    const { projectId, actorId, challenge } = asRecord(input);
+    if (typeof projectId !== "string" || !UUID.test(projectId) || typeof challenge !== "string" || !UUID.test(challenge)
+      || typeof actorId !== "string" || !actorId.length || actorId.length > 100)
+      throw new HubError(400, "INVALID_INPUT", "Invalid recipient query.");
+    const recipient = await store.decisionRecipient(machine.machineId, projectId, actorId);
+    if (!recipient)
+      throw new HubError(404, "INVALID_DECIDER", "No eligible recipient for this machine and project.");
+    const key = await machines.activeSigningKey(clock());
+    // This signs only an eligibility check. The proof cannot authenticate a forwarded command.
+    const expiresAt = clock().getTime() + 10_000;
+    const message = JSON.stringify(["evoloop-decision-recipient-v2", machine.machineId, raw, recipient.kind, recipient.id, expiresAt]);
+    const signature = sign(null, Buffer.from(message), key.privateKey);
+    return reply.send({ kid: key.kid, ...recipient, expiresAt, signature: signature.toString("base64url") });
   });
 
   app.post("/api/machine/status", async (request, reply) => {
