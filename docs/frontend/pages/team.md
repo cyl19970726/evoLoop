@@ -7,6 +7,7 @@
 | 块 | 写什么 | 读哪份数据 |
 | --- | --- | --- |
 | 页首一句和四格 | “N 个智能体里几个正在做、几个闲着……团队有几件事等你定：（每件问题的第一句，最多两件）。今天用了多少”；四格是团队的事等你、现在（每人一段的条）、出了状况、今天用了（近 7 天小柱） | 智能体目录与状态、任务索引、用量账本、待我决定 |
+| 交给我的 | 四格下面只列本人待确认接手或待交证据的个人交接。点标题定位到任务的个人交接。没有时省略，读取失败时写「个人交接未读到」。该行独立于团队计数。示例见 [1440](../../assets/frontend-pages/team-personal-1440.png) 和 [390](../../assets/frontend-pages/team-personal-390.png) | 本人的交接收件箱 |
 | 出了状况的 | 等你的排最前，整块琥珀，链到今天页的决定；其余一行一条：状态点和词、谁、一句话（怎么了、多久、接下来是谁的事）、链接。等你的之外最多 5 行，同类合并成一行，超出写“还有几条”。一行数了几项任务时，链接写“看这 N 项”，点开就在这一行下面列出这 N 项（每项链到任务），不跳到任务列表，所以行里的数和点开的清单总是同一批。“被打回”把被打回后没人接的也算上，和任务列表“被打回，等重交”是同一个数；“没人接”里有被打回的、有约好以后再看的，行里照实写“其中 1 项是被打回的，1 项约好 12-13 09:00 再看” | 停住了、闲了一天多、被打回后搁着、有任务没人接、要重新确认、试行该回看；“约好再看”读任务的跟进记录，规则和任务列表“约好以后再看”相同（`shared/taskGroups.ts` 的 `laterWait`），只问没人接的任务和闲了一天的人手上唯一的那项 |
 | 职责和人 | 一项职责一行：名字、业务/系统、几个人什么状态、手上几项、今天用量、试行到哪天。8 个人以内全部展开；更多时只展开有状况的职责，有状况的人排前，其余收成“另外几个没出状况”，并有按状态筛的一行。展开后一人一行：头像与状态点（头像是这个智能体自己的颜色和图形，见下）、手上的任务（词写卡在谁手里和等了多久）、上次动、今天用量；没人接的任务单列“还没人接” | 同上；“上次动”只知道账本里的那一天时只写日子 |
 | 这周分工改了什么 | 近 7 天（含今天）职责与人手的变化按时间排，每条先写改了哪几项（开工时机、做法、交接边界……），理由跟在后面；“展开”再列更早的，最多 30 条，其余在各职责的历次修订里。右边是最近一份复盘和统筹怎么回各一句，都链到文档 | 职责的修订（生效的一版和上一生效版逐项比）与承接记录；复盘和回应取第一句说了决定或结论的话，只有时间、截止点、校验值、版本号的句子跳过，取不到就只写“统筹回应了”和链接 |
@@ -128,7 +129,7 @@
 
 | 范围 | 源码（`apps/workbench/src/`） | 测试（`apps/workbench/test/`） |
 | --- | --- | --- |
-| 团队页 | `features/team/TeamPage.tsx`、`features/team/TeamRail.tsx`（侧栏）、`features/team/teamModel.ts`（状态、出了状况、分组、用量与变化的规则）、`features/team/teamReads.ts`（职责历史与复盘的读取）、`shared/readerNames.ts` | `team-page.test.ts`、`team-space-ci-browser.test.ts`、`team-reads-ci-browser.test.ts`、`team-leader-seat-ci-browser.test.ts`、`shell.test.ts`、`same-rules.test.ts` |
+| 团队页 | `features/team/TeamPage.tsx`、`features/team/TeamRail.tsx`（侧栏）、`features/team/teamModel.ts`（状态、出了状况、分组、用量与变化的规则）、`features/team/teamReads.ts`（个人交接、职责历史与复盘的读取）、`shared/readerNames.ts` | `team-page.test.ts`、`team-handoffs-ci-browser.test.ts`、`team-space-ci-browser.test.ts`、`team-reads-ci-browser.test.ts`、`team-leader-seat-ci-browser.test.ts`、`shell.test.ts`、`same-rules.test.ts` |
 | 群助手与群名册 | `features/groups/groupModel.ts`（状态词、排序、一句话）、`features/groups/groupReads.ts`（读群名册）、`features/groups/TeamGroups.tsx`（团队页的两块）、`features/groups/GroupRosterPage.tsx`、`features/groups/GroupSession.tsx`（智能体页的页首块和右栏卡）、`features/groups/GroupParts.tsx` | `group-model.test.ts`；数据层 `packages/adapter-postgres/test/message-groups.test.ts` |
 | 外壳与组织复盘 | `features/team/TeamWorkspace.tsx`（复盘的两个视图）、`features/team/OrganizationReviewList.tsx`、`shared/routes.ts`、`app/shell/spaces.ts`（分区与图标） | `team-browser.test.ts`、`team-presentation.test.ts`、`team-space-ci-browser.test.ts`、`shell.test.ts` |
 | 职责的颜色与试行状态（团队各页共用） | `shared/duties.ts`、`shared/ui/TrialBar.tsx`（试行时间条）、`features/sessions/agentLook.ts` | `duties.test.ts`、`team-now-presentation.test.ts`、`team-space-ci-browser.test.ts` |
