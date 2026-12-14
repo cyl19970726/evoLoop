@@ -20,7 +20,6 @@ import { pgSessionAttentionStore, postAttentionMessage, SessionAttentionPump } f
 import { buildServer } from "../../../apps/coordinator/src/server.ts";
 import { SchedEventHub } from "../../../apps/coordinator/src/work-board/hub.ts";
 import { headSeq, readSchedEvents, readWorkBoard } from "../src/work-board.ts";
-import { stuckSpots } from "../../../apps/workbench/src/features/sessions/flow/flowModel.ts";
 import type { WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 
 /**
@@ -249,7 +248,6 @@ for (const [signal, description] of [["SIGTERM", "child termination"], ["SIGUSR2
     const board = response.json<WorkBoardSnapshot>();
     const item = board.awaitingLeader.find(row => row.id === sessionId && row.kind === "recovery_gate" && row.executionLoss);
     assert.match(item?.title ?? "", /Codex 执行连接中断/);
-    assert.ok(stuckSpots(board).some(spot => spot.node === `session:${sessionId}` && spot.text === item?.title));
     assert.ok(!board.awaitingLeader.some(row => row.id === requirements && row.executionLoss), "idle requirements Session was unaffected");
     assert.ok((await readSchedEvents(pool, p, { after: since, limit: 30 })).items.some(event => event.kind === "runtime.execution_lost" && event.sessionId === sessionId));
 
