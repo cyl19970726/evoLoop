@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import pg from "pg";
+import { readdir } from "node:fs/promises";
+import { runner } from "node-pg-migrate";
+import { fileURLToPath } from "node:url";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { changeAcceptance, deliveryAcceptanceTiming, nextAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
 import { WorkflowService } from "@evoloop/core";
@@ -12,10 +15,18 @@ import { admitAutomaticAcceptance, dispatchAcceptance, tickAcceptanceQueue } fro
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
-async function fixture(t: TestContext, target: "business_session"|"leader"|"named_agent" = "named_agent") {
+async function fixture(t: TestContext, target: "business_session"|"leader"|"named_agent" = "named_agent", through146 = false) {
   const database = process.env.TEST_DATABASE_URL!;
   const schema = "auto_" + randomUUID().replaceAll("-","");
-  await migrate(database,schema);
+  if (through146) {
+    const dir = fileURLToPath(new URL("../../packages/adapter-postgres/migrations/", import.meta.url));
+    const count = (await readdir(dir)).filter(name => /^\d{3}_.*\.mjs$/.test(name) && Number(name.slice(0,3)) <= 146).length;
+    const applied = await runner({databaseUrl:database, schema, createSchema:true, createMigrationsSchema:true,
+      dir, migrationsTable:"pgmigrations", direction:"up", count, log:()=>{}});
+    assert.equal(applied.at(-1)?.name, "146_acceptance_queue_admission");
+  } else {
+    await migrate(database,schema);
+  }
   const pool = new pg.Pool({ connectionString:database,options:`-c search_path=${schema}` });
   t.after(async () => {
     await pool.end();
@@ -69,7 +80,7 @@ async function fixture(t: TestContext, target: "business_session"|"leader"|"name
   };
   const entry=async(id:string)=>(await pool.query("SELECT * FROM delivery_acceptance_queue WHERE project_id=$1 AND delivery_id=$2",[projectId,id])).rows[0];
   const claim=(id:string)=>messages.beginDispatch(projectId,id,randomUUID(),randomUUID(),"c".repeat(64));
-  return {pool,projectId,sender,sessionId,route,register,command,entry,claim,messages,relay,deps,advance:(ms:number)=>{now+=ms;}};
+  return {schema,pool,projectId,sender,sessionId,route,register,command,entry,claim,messages,relay,deps,advance:(ms:number)=>{now+=ms;}};
 }
 
 test("failed deliveries never enqueue; replaced deliveries leave even with an unmet prerequisite",async t=>{
@@ -273,4 +284,24 @@ test("a relay reservation keeps a conflicting post receipt for reconciliation", 
   assert.equal(await admitAutomaticAcceptance(f.deps,f.projectId,actual,async()=>{}), false);
   await assert.rejects(f.claim(actual), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
   assert.equal(await f.messages.processing(f.projectId,actual), null);
+});
+
+test("upgrading a 146 queue restores an invalid retirement and preserves signed and withdrawn deliveries", async t => {
+  const f = await fixture(t, "named_agent", true);
+  const proxy = await f.register("release"), own = await f.register("release"), withdrawn = await f.register("release");
+  await changeAcceptance(f.pool, {projectId:f.projectId,deliveryId:withdrawn.deliveryId,expectedVersion:1,
+    action:"withdraw",operationId:randomUUID(),reason:"deferred by operator"}, "leader");
+  for (const [item, signer] of [[proxy, "narrator"], [own, "qa"]] as const) {
+    await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,
+      observer_kind,result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'qa','agent','used','read','fixture',$5,now())`,
+      [f.projectId,randomUUID(),item.taskId,item.deliveryId,signer]);
+  }
+  await tickAcceptanceQueue(f.deps);
+  const states = () => Promise.all([proxy,own,withdrawn].map(async item => (await f.entry(item.deliveryId)).state));
+  assert.deepEqual(await states(), ["superseded","superseded","withdrawn"]);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await migrate(process.env.TEST_DATABASE_URL!, f.schema);
+    assert.deepEqual(await states(), ["waiting","superseded","withdrawn"]);
+    assert.equal((await f.pool.query("SELECT 1 FROM consumer_observation")).rowCount, 2);
+  }
 });
