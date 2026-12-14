@@ -1,3 +1,4 @@
+import { localDecisionPrincipal } from "../../apps/coordinator/src/auth.js";
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL.
 import "../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
@@ -10,7 +11,7 @@ import test from "node:test";
 import pg from "pg";
 import { PostgresUnitOfWork, migrate } from "@evoloop/adapter-postgres";
 import { WorkflowService } from "@evoloop/core";
-import { machineRequestMessage, mayAccessSession, principalFromAuthEntry, type AuthConfig, type Principal } from "@evoloop/contracts";
+import { machineRequestMessage, mayAccessSession, type AuthConfig, type Principal } from "@evoloop/contracts";
 import { HUB_IDENTITY_HEADER } from "@evoloop/contracts";
 import { buildHubApp } from "../../apps/hub/src/server.js";
 import { applyHubMigrations } from "../../apps/hub/src/migrations.js";
@@ -81,8 +82,10 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
     { token: requesterToken, actorId: "local-requester", projectIds: [projectId], permissions: ["task"] },
     { token: randomUUID(), actorId: "shadowed-agent", projectIds: [foreignProjectId], permissions: ["task"], decisions: true },
   ];
-  const service = new WorkflowService({ decisionRequestRecipients: credentials.map(principalFromAuthEntry),
-    hubDecisionRecipient: (project, actor) => connector.canAnswerDecision(project, actor), uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash: sha } });
+  const workflowFor = (entries: AuthConfig) => new WorkflowService({ decisionRequestRecipients: entries.map(localDecisionPrincipal),
+    hubDecisionRecipient: (project, actor) => (eligibilityConnector ?? connector).decisionRecipientProof(project, actor), uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash: sha } });
+  let eligibilityConnector: HubConnector | undefined;
+  const service = workflowFor(credentials);
   const credentialSource = new MachineCredentialSource(machineDir);
   const accepted: HubIdentity[] = [], rejected: string[] = [];
   const verifier = new HubIdentityVerifier({ credentials: () => credentialSource.current(),
@@ -247,10 +250,9 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
     assert.equal(session.principal.actorId, alice.actorId);
   });
 
-  const createDecision = async (recipient: string) => {
-    const requestId = randomUUID();
+  const createDecision = async (recipient: string, requestId = randomUUID(), operationId = randomUUID()) => {
     const response = await direct("/api/commands", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type: "decision.request.create", operationId: randomUUID(), projectId, requestId,
+      body: JSON.stringify({ type: "decision.request.create", operationId, projectId, requestId,
         requestedFrom: recipient, subject: "Release", question: "Ship?", options: ["yes", "no"] }) }, requesterToken);
     return { requestId, result: await response.json() };
   };
@@ -266,11 +268,92 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
     assert.equal(added.statusCode, 201, added.body);
     assert.equal((await store.getMembership(projectId, member.accountId))?.isProjectAdmin, false);
     const memberToken = await personalToken(member, projectId);
-    const { requestId, result } = await createDecision(member.actorId);
+    const requestId = randomUUID(), operationId = randomUUID();
+    const received = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    let lookups = 0;
+    eligibilityConnector = new HubConnector({ credentials: credentialSource, coordinatorUrl, fetchImpl: async (url, init) => {
+      lookups++;
+      const response = await fetch(url, init);
+      received.resolve();
+      await release.promise;
+      return response;
+    } });
+    const pending = createDecision(member.actorId, requestId, operationId);
+    let result;
+    try {
+      await Promise.race([received.promise, pending.then(() => { throw Error("expected an eligibility lookup"); })]);
+      const localWrite = await direct("/api/commands", { method: "POST", headers: { "content-type": "application/json" },
+        signal: AbortSignal.timeout(2500), body: JSON.stringify(createDocumentCommand("Local write while Hub reply is pending")) });
+      assert.equal((await localWrite.json()).status, "applied");
+      release.resolve();
+      result = (await pending).result;
+      assert.deepEqual((await createDecision(member.actorId, requestId, operationId)).result, result);
+      assert.equal(lookups, 1);
+    } finally {
+      release.resolve();
+      eligibilityConnector = undefined;
+      await pending;
+    }
     assert.equal(result.status, "applied", JSON.stringify(result));
+    // Start with a genuine proof, then remove this machine's trust while the command waits for the project lock.
+    let joined = true;
+    const transient = new class extends MachineCredentialSource {
+      override current() { return joined ? super.current() : null; }
+    }(machineDir);
+    const verified = Promise.withResolvers<void>();
+    eligibilityConnector = new class extends HubConnector {
+      override async decisionRecipientProof(project: string, actor: string) {
+        const proof = await super.decisionRecipientProof(project, actor);
+        if (!proof) throw Error("expected a trusted Hub response");
+        verified.resolve();
+        return proof;
+      }
+    }({ credentials: transient, coordinatorUrl });
+    const locker = await pool.connect();
+    try {
+      await locker.query("BEGIN");
+      await locker.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [projectId]);
+      const creating = createDecision(member.actorId);
+      await Promise.race([verified.promise, creating.then(() => { throw Error("expected proof before project lock"); }),
+        wait(2500).then(() => { throw Error("eligibility lookup held up by project lock"); })]);
+      joined = false;
+      await locker.query("COMMIT");
+      const denied = await creating;
+      assert.equal(denied.result.code, "INVALID_DECIDER");
+      assert.equal((await pool.query("SELECT 1 FROM decision_request WHERE project_id=$1 AND request_id=$2",
+        [projectId, denied.requestId])).rowCount, 0);
+    } finally {
+      await locker.query("ROLLBACK");
+      locker.release();
+      eligibilityConnector = undefined;
+    }
     const inbox = await bearer(memberToken, "GET", `/api/projects/${projectId}/decisions-for-me`);
     assert.equal(inbox.statusCode, 200, inbox.body);
     assert.ok(inbox.json().items.some((item: { id: string }) => item.id === requestId));
+    // A restarted local configuration owns this name. Both configurations read the same database.
+    const localMember = { ...credentials[0]!, actorId: member.actorId, token: randomUUID() };
+    const roster = [...credentials, localMember];
+    const alternate = await buildServer({ service: workflowFor(roster), credentials: roster,
+      decisionsForMe: (project, actor, decide) => readDecisionsForMe(pool, project, actor, decide) });
+    const path = `/api/projects/${projectId}/decisions-for-me`;
+    const sendLocal = (payload: object, token: string) => alternate.inject({ method: "POST", url: "/api/commands",
+      headers: { authorization: `Bearer ${token}` }, payload });
+    const replyTo = (id: string) => ({ type: "decision.request.answer", projectId, requestId: id,
+      operationId: randomUUID(), expectedVersion: 1, answer: "yes", reason: "Reviewed" });
+    const localId = randomUUID();
+    try {
+      const inbox = await alternate.inject({ url: path, headers: { authorization: `Bearer ${localMember.token}` } });
+      assert.equal(inbox.statusCode, 200);
+      assert.ok(!inbox.json().items.some((item: {id: string}) => item.id === requestId));
+      assert.equal((await sendLocal(replyTo(requestId), localMember.token)).json().code, "NOT_THE_DECIDER");
+      assert.equal((await sendLocal({ type: "decision.request.create", projectId, requestId: localId,
+        operationId: randomUUID(), requestedFrom: member.actorId, subject: "Local decision", question: "Proceed?" }, requesterToken)).json().status, "applied");
+      const hubInbox = await bearer(memberToken, "GET", path);
+      assert.equal(hubInbox.statusCode, 200);
+      assert.ok(!hubInbox.json().items.some((item: {id: string}) => item.id === localId));
+      assert.equal((await bearer(memberToken, "POST", "/api/commands", replyTo(localId))).json().code, "NOT_THE_DECIDER");
+      assert.equal((await sendLocal(replyTo(localId), localMember.token)).json().status, "applied");
+    } finally { await alternate.close(); }
     const answer = await bearer(memberToken, "POST", "/api/commands", { type: "decision.request.answer",
       projectId, requestId, operationId: randomUUID(), expectedVersion: 1, answer: "yes", reason: "Reviewed" });
     assert.equal(answer.statusCode, 200, answer.body);
@@ -284,14 +367,22 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
     await assertNoRequest(hubAdmin.actorId);
     await assertNoRequest(bob.actorId);
     await assertNoRequest("absent");
+    const decider = await inject(hubAdmin, "POST", "/api/admin/service-identities", { actorId: "decision-agent",
+      displayName: "Agent", ownerAccountId: alice.accountId, purpose: "review", projectIds: [projectId], permissions: { task: true }, decisions: true });
+    assert.equal(decider.statusCode, 201, decider.body);
+    const serviceRequest = await createDecision("decision-agent");
+    assert.equal(serviceRequest.result.status, "applied");
+    const serviceInbox = await bearer(decider.json().token, "GET", path);
+    assert.ok(serviceInbox.json().items.some((item: {id: string}) => item.id === serviceRequest.requestId));
+    assert.equal((await bearer(decider.json().token, "POST", "/api/commands", replyTo(serviceRequest.requestId))).json().status, "applied");
     const shadow = await inject(hubAdmin, "POST", "/api/admin/service-identities", { actorId: "shadowed-agent",
       displayName: "Shadow", ownerAccountId: alice.accountId, purpose: "test", projectIds: [projectId], permissions: { task: true }, decisions: true });
     assert.equal(shadow.statusCode, 201, shadow.body);
-    assert.equal(await connector.canAnswerDecision(projectId, "shadowed-agent"), true);
+    assert.equal(!!await connector.decisionRecipientProof(projectId, "shadowed-agent"), true);
     await assertNoRequest("shadowed-agent");
     const revoked = await inject(hubAdmin, "DELETE", `/api/admin/service-identities/${shadow.json().identity.serviceIdentityId}`);
     assert.equal(revoked.statusCode, 204, revoked.body);
-    assert.equal(await connector.canAnswerDecision(projectId, "shadowed-agent"), false);
+    assert.equal(!!await connector.decisionRecipientProof(projectId, "shadowed-agent"), false);
 
     // The same signed reply is valid only for the first query, even for the same actor.
     let cached: Response | undefined;
@@ -299,8 +390,8 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
       cached ??= await fetch(url, init);
       return cached.clone();
     }});
-    assert.equal(await cachedReply.canAnswerDecision(projectId, member.actorId), true);
-    assert.equal(await cachedReply.canAnswerDecision(projectId, member.actorId), false);
+    assert.equal(!!await cachedReply.decisionRecipientProof(projectId, member.actorId), true);
+    assert.equal(!!await cachedReply.decisionRecipientProof(projectId, member.actorId), false);
   });
 
   // ---- 3. identities that must not be accepted ----

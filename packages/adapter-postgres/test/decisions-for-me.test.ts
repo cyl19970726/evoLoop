@@ -14,9 +14,9 @@ if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) thr
 const schema = `el_decide_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
 const p = randomUUID();
-const leader: Principal = { actorId: "leader", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
-const user: Principal = { actorId: "the-user", projectIds: [p], permissions: ["task", "document", "session", "management"], identityKind: "human" };
-const other: Principal = { actorId: "someone-else", projectIds: [p], permissions: ["task", "document", "session"], decisions: true };
+const leader: Principal = { decisionSubject: "local-test-leader", actorId: "leader", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
+const user: Principal = { decisionSubject: "local-test-user", actorId: "the-user", projectIds: [p], permissions: ["task", "document", "session", "management"], identityKind: "human" };
+const other: Principal = { decisionSubject: "local-test-other", actorId: "someone-else", projectIds: [p], permissions: ["task", "document", "session"], decisions: true };
 const noDecision: Principal = { actorId: "no-decision", projectIds: [p], permissions: ["task"] };
 
 const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
@@ -36,7 +36,7 @@ after(async () => {
 });
 
 const send = (who: Principal, command: Record<string, unknown>) => workflow.execute(who, { projectId: p, operationId: randomUUID(), ...command } as never);
-const mine = (actorId = user.actorId, canDecide = true) => readDecisionsForMe(pool, p, actorId, canDecide);
+const mine = (actorId = user.actorId, canDecide = true) => readDecisionsForMe(pool, p, [user, other, leader].find(actor => actor.actorId === actorId)!, canDecide);
 
 /** Heavy history rows (Role revision, Goal, Stage, collaboration channel) are written past their foreign keys and guards: only their reading is under test. */
 async function seed(fn: (query: (sql: string, values?: unknown[]) => Promise<unknown>) => Promise<void>) {
@@ -191,4 +191,27 @@ test("a Task-only requester can maintain its requests while decisions stay with 
   await assert.rejects(send(noDecision, { type: "task.close", taskId: randomUUID(), expectedVersion: 1, deliveryId: randomUUID(),
     acceptanceResult: "met", acceptanceEvidence: "used", reason: "done" }), { code: "FORBIDDEN" });
   await assert.rejects(send(noDecision, { type: "stage.accept", stageId: randomUUID(), expectedVersion: 1, reason: "done" }), { code: "FORBIDDEN" });
+});
+
+test("an open legacy request stays held, and a bound request resumes only for its original eligible subject", async () => {
+  const legacy = randomUUID(), bound = randomUUID();
+  await pool.query(`INSERT INTO decision_request(project_id,request_id,requested_by,requested_from,subject,question,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,$4,'Earlier request','Proceed?','open',1,now(),now())`, [p, legacy, leader.actorId, user.actorId]);
+  assert.equal((await send(leader, { type: "decision.request.create", requestId: bound, requestedFrom: user.actorId,
+    subject: "Current request", question: "Proceed?" })).status, "applied");
+  const answer = (actor: Principal, requestId: string) => send(actor, { type: "decision.request.answer",
+    expectedVersion: 1, requestId, answer: "yes", reason: "Reviewed" });
+  for (const actor of [user, { ...user, decisionSubject: "replacement" }]) {
+    const inbox = await readDecisionsForMe(pool, p, actor, true);
+    assert.ok(!inbox.items.some(item => item.id === legacy));
+    assert.ok(!inbox.items.some(item => item.id === bound) || actor === user);
+    assert.match(JSON.stringify(await answer(actor, legacy)), /NOT_THE_DECIDER/);
+  }
+  const demoted = { ...user, permissions: [] };
+  assert.ok(!(await readDecisionsForMe(pool, p, demoted, false)).items.some(item => item.id === bound));
+  await assert.rejects(answer(demoted, bound), { code: "FORBIDDEN" });
+  assert.match(JSON.stringify(await answer({ ...user, decisionSubject: "replacement" }, bound)), /NOT_THE_DECIDER/);
+  assert.equal((await answer(user, bound)).status, "applied");
+  assert.equal((await send(leader, { type: "decision.request.withdraw", requestId: legacy, expectedVersion: 1,
+    reason: "Reissue for the verified recipient" })).status, "applied");
 });

@@ -32,7 +32,8 @@ export { requireTeamRoute } from "./team.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
 import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
 import { applySessionLine } from "./session-line/index.js";
-import { applyDecisionRequest } from "./decision-requests/index.js";
+import type { DecisionRecipientProof } from "@evoloop/contracts/decision-requests";
+import { applyDecisionRequest, recipientSubjects } from "./decision-requests/index.js";
 import { applyMessageGroup } from "./message-groups/index.js";
 import type { SessionAssignmentCommand } from "@evoloop/contracts/session-assignments";
 import type { DomainRoute, HostLink } from "@evoloop/contracts/resident-hosts";
@@ -63,7 +64,7 @@ export { DomainError } from "@evoloop/contracts/ports";
 
 export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFactory; hasher: ContentHasher;
   decisionRequestRecipients?: readonly Principal[];
-  hubDecisionRecipient?(projectId: string, actorId: string): Promise<boolean>;
+  hubDecisionRecipient?(projectId: string, actorId: string): Promise<DecisionRecipientProof | null>;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
   /** Runtime that Roles not yet bound are bound to when their first Session is reserved; absent means codex. */
@@ -218,6 +219,15 @@ export class WorkflowService {
     const command = parsed.data;
     authorizeCommand(principal, command);
     const commandHash = this.deps.hasher.hash(canonicalJson({ actorId: principal.actorId, command }));
+    const recipient = command.type === "decision.request.create" ? command.requestedFrom :
+      command.type === "task.close" ? this.deps.taskMethods?.resultReviewer?.(command.projectId) : null;
+    let proof: DecisionRecipientProof | null = null;
+    if (recipient && this.deps.hubDecisionRecipient && !this.deps.decisionRequestRecipients?.some(actor => actor.actorId === recipient)) {
+      const prior = await this.deps.uow.read(command.projectId, reader => reader.getOperation(command.operationId));
+      if (!prior) proof = await this.deps.hubDecisionRecipient(command.projectId, recipient);
+    }
+    // The transaction consumes the signed snapshot locally, after waiting for the project lock.
+    const subjectsFor = (actorId: string) => recipientSubjects(command.projectId, actorId, this.deps.decisionRequestRecipients ?? [], proof);
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
@@ -234,7 +244,7 @@ export class WorkflowService {
       let result: CommandResult;
       let effects: Effect[] = [];
       try {
-        const outcome = await tx.savepoint(() => this.apply(tx, principal, command, createdAt, bypassedStaffingChecks, confirmationEntry));
+        const outcome = await tx.savepoint(() => this.apply(tx, principal, command, createdAt, subjectsFor, bypassedStaffingChecks, confirmationEntry));
         result = outcome.result;
         effects = outcome.effects;
       } catch (error) {
@@ -279,7 +289,7 @@ export class WorkflowService {
     if (!latest || latest.id !== delivery.id) throw new DomainError("DELIVERY_NOT_CURRENT", "Only the Task's current delivery can be marked");
     return { task, delivery };
   }
-  private async apply(tx: Transaction, principal: Principal, command: Command, now: string, bypassedStaffingChecks: readonly StaffingBypassCode[], confirmationEntry?: string): Promise<Outcome> {
+  private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[], bypassedStaffingChecks: readonly StaffingBypassCode[], confirmationEntry?: string): Promise<Outcome> {
     if (command.type === "team.configure" || command.type === "team.dispatch" ||
         command.type === "task.handoff.respond" || command.type === "task.handoff.release")
       return applyTeam(tx, principal, command, now, this.deps);
@@ -304,7 +314,7 @@ export class WorkflowService {
       return applySessionLine(tx, principal, command as import("@evoloop/contracts/session-line").SessionLineCommand, now,
         () => this.deps.ids.next(), this.deps.sessionLineBusinessActor, this.deps.taskTimingAuthority);
     if (command.type.startsWith("decision.request."))
-      return applyDecisionRequest(tx, principal, command as import("@evoloop/contracts/decision-requests").DecisionRequestCommand, now, this.deps.decisionRequestRecipients ?? [], this.deps.hubDecisionRecipient);
+      return applyDecisionRequest(tx, principal, command as import("@evoloop/contracts/decision-requests").DecisionRequestCommand, now, subjectsFor);
     if (command.type.startsWith("message.group."))
       return applyMessageGroup(tx, principal, command as import("@evoloop/contracts/message-groups").MessageGroupCommand, now);
     if (command.type.startsWith("session.message."))
@@ -1080,7 +1090,7 @@ export class WorkflowService {
           return reserveRuntime({ tx, command, principal, now, bypassedStaffingChecks, nextId: () => this.deps.ids.next(), hash: value => this.deps.hasher.hash(value),
             ...(this.deps.runtimeProvider ? { runtimeProvider: this.deps.runtimeProvider } : {}), runtimeProviders: this.runtimeProviders() });
         }
-        return applyWorkflow({ tx, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}), ...(this.deps.taskMethods ? { taskMethods: this.deps.taskMethods } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
+        return applyWorkflow({ tx, subjectsFor, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}), ...(this.deps.taskMethods ? { taskMethods: this.deps.taskMethods } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
     }
   }
 

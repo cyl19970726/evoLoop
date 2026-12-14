@@ -568,15 +568,17 @@ export class HubStore {
     return { ...serviceIdentityOf(row), projectIds: scopes.rows.map(scope => scope.project_id) };
   }
 
-  async canAnswerDecision(machineId: string, projectId: string, actorId: string): Promise<boolean> {
-    const eligible = await this.pool.query(`SELECT 1 FROM hub_project p
-      WHERE p.project_id=$1 AND p.machine_id=$2 AND (
-        EXISTS (SELECT 1 FROM hub_project_member m JOIN hub_account a USING(account_id)
-          WHERE m.project_id=p.project_id AND a.actor_id=$3 AND m.can_task)
-        OR EXISTS (SELECT 1 FROM hub_service_identity_project g JOIN hub_service_identity s USING(service_identity_id)
-          WHERE g.project_id=p.project_id AND s.actor_id=$3 AND s.revoked_at IS NULL AND g.can_task AND g.decisions)
-      )`, [projectId, machineId, actorId]);
-    return eligible.rowCount === 1;
+  async decisionRecipient(machineId: string, projectId: string, actorId: string) {
+    const eligible = await this.pool.query<{ kind: "human" | "service"; id: string }>(`
+      SELECT 'human' AS kind, a.account_id AS id FROM hub_project p
+        JOIN hub_project_member m USING(project_id) JOIN hub_account a USING(account_id)
+        WHERE p.project_id=$1 AND p.machine_id=$2 AND a.actor_id=$3 AND m.can_task
+      UNION ALL
+      SELECT 'service', s.service_identity_id FROM hub_project p
+        JOIN hub_service_identity_project g USING(project_id) JOIN hub_service_identity s USING(service_identity_id)
+        WHERE p.project_id=$1 AND p.machine_id=$2 AND s.actor_id=$3 AND s.revoked_at IS NULL AND g.can_task AND g.decisions
+    `, [projectId, machineId, actorId]);
+    return eligible.rows.length === 1 ? eligible.rows[0] : null;
   }
 
   async getServiceGrant(serviceIdentityId: string, projectId: string): Promise<ServiceGrant | null> {

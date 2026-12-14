@@ -1,6 +1,6 @@
 import { hasDecisionAuthority, type AppliedResult, type Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
-import type { DecisionReaderBrief, DecisionRequestCommand } from "@evoloop/contracts/decision-requests";
+import type { DecisionReaderBrief, DecisionRecipientProof, DecisionRequestCommand } from "@evoloop/contracts/decision-requests";
 
 const technicalReference = /https?:\/\/|(?:^|[\s（(：:])(?:\.{0,2}\/|~\/|[A-Za-z]:\\)[^\s）)。]+|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\bHTTP[ \t]*[1-5][0-9]{2}\b/iu;
 function validateReaderBrief(brief: DecisionReaderBrief): void {
@@ -8,8 +8,15 @@ function validateReaderBrief(brief: DecisionReaderBrief): void {
     throw new DomainError("INVALID_COMMAND", "Reader brief text must not contain internal references");
 }
 
+export function recipientSubjects(projectId: string, actorId: string, recipients: readonly Principal[], proof?: DecisionRecipientProof | null): string[] {
+  const local = recipients.filter(actor => actor.actorId === actorId);
+  if (local.length) return [...new Set(local.flatMap(actor =>
+    actor.decisionSubject && hasDecisionAuthority(actor, projectId, "task") ? [actor.decisionSubject] : []))];
+  return proof?.projectId === projectId && proof.actorId === actorId && proof.isCurrent() ? [proof.subject] : [];
+}
+
 export async function applyDecisionRequest(tx: Transaction, principal: Principal, command: DecisionRequestCommand, now: string,
-  recipients: readonly Principal[], hubDecisionRecipient?: (projectId: string, actorId: string) => Promise<boolean>):
+  subjectsFor: (actorId: string) => string[]):
   Promise<{ result: AppliedResult; effects: Array<{ kind: string; entityId: string; version: number }> }> {
   const store = tx.decisionRequests ?? (() => { throw new DomainError("CAPABILITY_UNAVAILABLE", "Decision request storage is unavailable"); })();
   const ok = (id: string, version: number) => ({ result: { status: "applied" as const, operationId: command.operationId, entityId: id, version },
@@ -17,14 +24,11 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
   if (command.type === "decision.request.create") {
     if (command.taskId && !await tx.getTask(command.taskId)) throw new DomainError("NOT_FOUND", "Task was not found");
     if (command.requestedFrom === principal.actorId) throw new DomainError("DECISION_SELF", "A request is for someone else to decide");
-    // Hub forwarding refuses any actor ID owned by a local credential, even in another project.
-    const local = recipients.filter(actor => actor.actorId === command.requestedFrom);
-    const eligible = local.length ? local.some(actor => hasDecisionAuthority(actor, command.projectId, "task"))
-      : await hubDecisionRecipient?.(command.projectId, command.requestedFrom);
-    if (!eligible)
+    const subjects = subjectsFor(command.requestedFrom);
+    if (!subjects.length)
       throw new DomainError("INVALID_DECIDER", "The recipient must be registered in this project and able to answer Task decisions");
     if (command.readerBrief) validateReaderBrief(command.readerBrief);
-    await store.insertDecisionRequest({ projectId: command.projectId, id: command.requestId, requestedBy: principal.actorId, requestedFrom: command.requestedFrom,
+    await store.insertDecisionRequest({ projectId: command.projectId, id: command.requestId, recipientSubjects: subjects, requestedBy: principal.actorId, requestedFrom: command.requestedFrom,
       taskId: command.taskId ?? null, subject: command.subject, question: command.question, options: command.options, readerBrief: command.readerBrief ?? null, state: "open", answer: null, answerReason: null,
       answeredBy: null, answeredAt: null, withdrawnReason: null, version: 1, createdAt: now, updatedAt: now });
     return ok(command.requestId, 1);
@@ -34,7 +38,7 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
   if (request.version !== command.expectedVersion) throw new DomainError("VERSION_CONFLICT", "The request changed", request.version);
   if (request.state !== "open") throw new DomainError("DECISION_CLOSED", "This request is no longer open");
   if (command.type === "decision.request.answer") {
-    if (principal.actorId !== request.requestedFrom) throw new DomainError("NOT_THE_DECIDER", "Only the identity the request names can answer it");
+    if (principal.actorId !== request.requestedFrom || !principal.decisionSubject || !request.recipientSubjects?.includes(principal.decisionSubject)) throw new DomainError("NOT_THE_DECIDER", "Only the identity the request names can answer it");
     if (request.options.length && !request.options.includes(command.answer)) throw new DomainError("ANSWER_NOT_AN_OPTION", "Choose one of the offered options");
     await store.updateDecisionRequest({ ...request, state: "answered", answer: command.answer, answerReason: command.reason, answeredBy: principal.actorId, answeredAt: now,
       version: request.version + 1, updatedAt: now }, request.version);

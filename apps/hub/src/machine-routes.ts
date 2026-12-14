@@ -1,3 +1,4 @@
+import { recipientProofMessage } from "@evoloop/contracts/decision-requests";
 import { createPublicKey, randomUUID, sign } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { authenticate, assertCsrf, type Principal } from "./auth.js";
@@ -207,12 +208,15 @@ export function registerMachineRoutes(app: FastifyInstance, deps: {
     if (typeof projectId !== "string" || !UUID.test(projectId) || typeof challenge !== "string" || !UUID.test(challenge)
       || typeof actorId !== "string" || !actorId.length || actorId.length > 100)
       throw new HubError(400, "INVALID_INPUT", "Invalid recipient query.");
-    if (!await store.canAnswerDecision(machine.machineId, projectId, actorId))
+    const recipient = await store.decisionRecipient(machine.machineId, projectId, actorId);
+    if (!recipient)
       throw new HubError(404, "INVALID_DECIDER", "No eligible recipient for this machine and project.");
     const key = await machines.activeSigningKey(clock());
     // This signs only an eligibility check. The proof cannot authenticate a forwarded command.
-    const signature = sign(null, Buffer.from(`evoloop-decision-recipient-v1\n${machine.machineId}\n${raw}`), key.privateKey);
-    return reply.send({ kid: key.kid, signature: signature.toString("base64url") });
+    const expiresAt = clock().getTime() + 10_000;
+    const message = recipientProofMessage(machine.machineId, raw, recipient.kind, recipient.id, expiresAt);
+    const signature = sign(null, Buffer.from(message), key.privateKey);
+    return reply.send({ kid: key.kid, ...recipient, expiresAt, signature: signature.toString("base64url") });
   });
 
   app.post("/api/machine/status", async (request, reply) => {
