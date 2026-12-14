@@ -1,5 +1,5 @@
 import { nativeFailureClass, type NativeFailureClass } from "@evoloop/contracts/runtime";
-import { NEVER_STARTED_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
+import { NEVER_STARTED_FAILURE_CATEGORY, type SessionMessageProcessingState } from "@evoloop/contracts/session-messages";
 
 interface FailureWording { title: string; who: string }
 const wording: Record<NativeFailureClass, FailureWording> = {
@@ -22,9 +22,16 @@ export function nativeFailureWording(category: string | null | undefined): Failu
   return failureClass ? wording[failureClass] : null;
 }
 
-/** The message detail's failure notice: the class line, when there is one, then the saved failure text. */
-export function messageFailureText(category: string | null | undefined, failure: string): string {
-  return `${nativeFailureLine(category) ?? ""}处理失败：${failure}`;
+/**
+ * The message detail's notice for the saved failure text, by the processing's actual state. The same field holds the reason a
+ * result is still being checked (markUnknown: start acknowledgement lost, bound Turn not readable yet), which is not a failure.
+ * Only a failed processing gets the class line and "处理失败".
+ */
+export function messageFailureNotice(state: SessionMessageProcessingState, category: string | null | undefined, failure: string):
+  { tone: "error" | "waiting"; text: string } {
+  if (state === "failed") return { tone: "error", text: `${nativeFailureLine(category) ?? ""}处理失败：${failure}` };
+  if (state === "unknown") return { tone: "waiting", text: `处理结果尚未确认，待核原因：${failure}` };
+  return { tone: "waiting", text: `此前记录的待核原因：${failure}` };
 }
 
 /** One line for a notice: what stopped, then who has to act. */
