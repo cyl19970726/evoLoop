@@ -50,6 +50,6 @@ export type DecisionItem =
   | { kind: "decision_request"; id: string; title: string; detail: string; proposedBy: string; at: string; taskId: string | null; options: string[]; version: number; readerBrief?: DecisionReaderBrief | null };
 /** Runtime attention displayed alongside the owner's other pending work; it is never counted as a decision. */
 export interface SessionStallAttention {
-  id: string; sessionId: string; reason: string; startedAt: string; causeMessageId: string | null; nextStep: string;
+  id: string; sessionId: string; reason: string; startedAt: string; causeMessageId: string | null; causeQueueEntryId?: string; nextStep: string;
 }
 export interface DecisionsForMe { items: DecisionItem[]; observedAt: string; sessionAttention?: SessionStallAttention[] }

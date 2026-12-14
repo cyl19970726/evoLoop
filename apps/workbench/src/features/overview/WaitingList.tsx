@@ -276,7 +276,11 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
     to={sessionHref(projectId, item.sessionId)} title={item.reason} caption="会话卡住" tone="blocked" note={item.nextStep}
     meta={<ClockWhen label="开始于" at={item.startedAt} />}>
     <AgentWho projectId={projectId} sessionId={item.sessionId} />
-    <FullIdentifiers rows={[{ label: "会话", value: item.sessionId }, { label: "原因消息", value: item.causeMessageId ?? "未关联普通消息" }]} />
+    <FullIdentifiers rows={[
+      { label: "会话", value: item.sessionId },
+      { label: "原因消息", value: item.causeMessageId ?? "未关联普通消息" },
+      ...(item.causeQueueEntryId ? [{ label: "队伍项", value: item.causeQueueEntryId }] : []),
+    ]} />
   </Row>);
   for (const item of otherDecisions ?? []) rows.push(<DecisionRow key={`decision:${item.kind}:${item.id}`} context={context} item={item} first={first("decision")} />);
   for (const item of acceptance.data?.items ?? []) rows.push(<AcceptanceRow key={`acceptance:${item.relayId}`} projectId={projectId} actorId={actorId} item={item} first={first("acceptance")} />);
