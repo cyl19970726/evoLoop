@@ -3,7 +3,7 @@
 // never starts a new send: an unknown outcome is checked by that ID only. An explicit refusal before anything was
 // reserved leaves an audit receipt instead.
 import { useEffect, useState } from "react";
-import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
+import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { Button, Notice } from "@evoloop/ui";
 import { ApiError, errorText } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
@@ -44,6 +44,25 @@ const storage = {
   remove: (key: string) => { try { sessionStorage.removeItem(key); } catch { /* nothing kept */ } },
 };
 
+// Only a confirmed local busy refusal may be retried. All other saved IDs must be reconciled by receipt.
+type BusyRetry = Pick<DirectInputCommand, "inputId" | "operationId" | "expectedTurnId"> & { draftHash: string };
+function readBusyRetry(key: string): BusyRetry | null {
+  try {
+    const saved = JSON.parse(storage.get(`${key}:busy-retry`) ?? "null") as BusyRetry | null;
+    return saved && typeof saved.inputId === "string" && saved.inputId === storage.get(key) &&
+      typeof saved.operationId === "string" && saved.operationId === storage.get(`${key}:operation`) &&
+      (saved.expectedTurnId === null || typeof saved.expectedTurnId === "string") &&
+      /^[a-f0-9]{64}$/.test(saved.draftHash) ? saved : null;
+  } catch { return null; }
+}
+
+// The body stays in page memory. After reload the same text and task selection can still identify the original input.
+async function draftHash(content: string, context: DirectInputCommand["context"]) {
+  const body = JSON.stringify([content, context?.taskId, context?.taskRevisionId]);
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** `skipped`: nothing was sent (no capability, an earlier input still unknown, empty text). */
 export type DirectSendResult = "accepted" | "queued" | "rejected" | "unknown" | "skipped";
 
@@ -61,22 +80,22 @@ export interface DirectInput {
 }
 
 /** `active` is false for agents the runtime does not manage (external ones): nothing is read or sent. */
-export function useDirectInput({ projectId, sessionId, actorId, active, onAccepted }: {
-  projectId: string; sessionId: string; actorId: string; active: boolean; onAccepted(receipt: DirectInputReceipt): void;
+export function useDirectInput({ projectId, sessionId, actorId, active, taskContext, onAccepted }: {
+  projectId: string; sessionId: string; actorId: string; active: boolean; taskContext?: DirectInputCommand["context"]; onAccepted(receipt: DirectInputReceipt): void;
 }): DirectInput {
   const client = directInputClient("", projectId, sessionId);
   const storageKey = `direct-input:${projectId}:${sessionId}:${actorId}`;
   const operationStorageKey = `${storageKey}:operation`;
   const auditStorageKey = `${storageKey}:explicit-audit`;
-  const capability = useProjectQuery(projectId, ["session-direct-input", sessionId, "capability"],
-    signal => client.capability(signal), { enabled: active, refetchInterval: 3000 });
-  const [pendingId, setPendingId] = useState(() => active ? storage.get(storageKey) : null);
+  const capability = useProjectQuery(projectId, ["session-direct-input", sessionId, "capability", taskContext?.taskId, taskContext?.taskRevisionId],
+    signal => client.capability(signal, taskContext), { enabled: active, refetchInterval: 3000, staleTime: 0 });
+  const [pendingId, setPendingId] = useState(() => active && !readBusyRetry(storageKey) ? storage.get(storageKey) : null);
   const [receipt, setReceipt] = useState<DirectInputReceipt | null>(null);
   const [audit, setAudit] = useState<ExplicitAudit | null>(() => active ? readAudit(storage.get(auditStorageKey)) : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    setPendingId(active ? storage.get(storageKey) : null); setAudit(active ? readAudit(storage.get(auditStorageKey)) : null);
+    setPendingId(active && !readBusyRetry(storageKey) ? storage.get(storageKey) : null); setAudit(active ? readAudit(storage.get(auditStorageKey)) : null);
     setReceipt(null); setError("");
   }, [storageKey, active]);
   // Every path that learns the outcome (the answer, a reread of the receipt, 核对结果) comes through here; an accepted
@@ -96,12 +115,12 @@ export function useDirectInput({ projectId, sessionId, actorId, active, onAccept
     return "unknown";
   };
   useEffect(() => {
-    if (!pendingId || !active) return;
+    if (!pendingId || !active || busy) return;
     let live = true;
     void client.read(pendingId).then(value => { if (live) finish(value, pendingId); })
       .catch(cause => { if (live) setError(`原输入回执暂不可读取：${errorText(cause)}`); });
     return () => { live = false; };
-  }, [projectId, sessionId, pendingId, active]);
+  }, [projectId, sessionId, pendingId, active, busy]);
   // An accepted input learns its native Item only after its Turn ends (the service reads the history back then); look again until it does.
   useEffect(() => {
     if (!active || !receipt || receipt.state !== "accepted" || receipt.nativeItemId) return;
@@ -119,15 +138,26 @@ export function useDirectInput({ projectId, sessionId, actorId, active, onAccept
   async function send(content: string): Promise<DirectSendResult> {
     if (!current?.available || !current.mode || busy || pendingId || !content.trim()) return "skipped";
     // A local busy refusal proves nothing was reserved; reuse the exact IDs the caller already saw.
-    const inputId = storage.get(storageKey) ?? crypto.randomUUID();
-    const operationId = storage.get(operationStorageKey) ?? crypto.randomUUID();
+    const retry = readBusyRetry(storageKey);
+    setBusy(true);
+    const text = content.trim();
+    let hash: string;
+    try { hash = await draftHash(text, taskContext); }
+    catch { setError("无法核验输入草稿，请稍后再试。"); setBusy(false); return "skipped"; }
+    const original = retry?.draftHash === hash ? retry : null;
+    const command: DirectInputCommand = {
+      inputId: original?.inputId ?? crypto.randomUUID(), operationId: original?.operationId ?? crypto.randomUUID(), content: text,
+      expectedTurnId: original ? original.expectedTurnId : current.expectedTurnId, ...(taskContext && { context: taskContext }),
+    };
+    const { inputId, operationId } = command;
+    storage.remove(`${storageKey}:busy-retry`);
     storage.set(storageKey, inputId); storage.set(operationStorageKey, operationId); storage.remove(auditStorageKey);
-    setAudit(null); setPendingId(inputId); setReceipt(null); setError(""); setBusy(true);
+    setAudit(null); setPendingId(inputId); setReceipt(null); setError("");
     try {
-      return finish(await client.submit({ inputId, operationId, content: content.trim(),
-        expectedTurnId: current.mode === "steer" ? current.expectedTurnId : null }), inputId);
+      return finish(await client.submit(command), inputId);
     } catch (cause) {
       if (retryableInputBusy(cause)) {
+        storage.set(`${storageKey}:busy-retry`, JSON.stringify({ inputId, operationId, expectedTurnId: command.expectedTurnId, draftHash: hash }));
         // Keep both IDs: the next send retries this exact input instead of creating a second intent.
         setAudit(null); setPendingId(null); setReceipt(null);
         setError("这个智能体正在开始另一轮或接收另一条输入，稍后再试；原输入编号已保留，可重试");

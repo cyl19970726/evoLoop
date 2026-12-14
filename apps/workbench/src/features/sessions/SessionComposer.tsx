@@ -73,6 +73,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const owned = session.kind === "owned" && session.target.kind === "owned" ? session.target.sessionId : null;
   const draftKey = `${principal.actorId}:${projectId}:session-composer:${session.key}`;
   const [taskAttached, setTaskAttached] = useState(true);
+  const taskContext = owned && taskAttached && snapshot.currentWork
+    ? { taskId: snapshot.currentWork.id, taskRevisionId: snapshot.currentWork.revisionId } : undefined;
   const [skill, setSkill] = useState<Skill | null>(null);
   const [picked, setPicked] = useState<Agent[]>([]);
   const [sending, setSending] = useState(false);
@@ -98,7 +100,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   };
   // The @ copies of a 即时输入 go out once the runtime has received it, whichever way that is found out.
   const afterDirect = useRef<{ content: string; agents: Agent[] } | null>(null);
-  const direct = useDirectInput({ projectId, sessionId: owned ?? "", actorId: principal.actorId, active: !!owned, onAccepted: receipt => {
+  const direct = useDirectInput({ projectId, sessionId: owned ?? "", actorId: principal.actorId, active: !!owned, taskContext, onAccepted: receipt => {
     command.dropDraft(); command.clear(); sent();
     setWorked(false);
     setDelivered(receipt.queuedMessageId ? { kind: "converted", reason: receipt.reason, messageId: receipt.queuedMessageId }
@@ -241,7 +243,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       // Copies follow only an applied message; the hook calls back once it is applied, now or after it is checked.
       const messageId = crypto.randomUUID();
       await command.submit(() => ({ type: "session.message.post", messageId, target: session.target, content,
-        ...(session.kind === "owned" && taskAttached && snapshot.currentWork ? { context: { taskId: snapshot.currentWork.id, taskRevisionId: snapshot.currentWork.revisionId } } : {}) }),
+        ...(taskContext && { context: taskContext }) }),
       () => { setWorked(false); setDelivered({ kind: "queued", messageId }); void sendCopies(content, agents); });
       return;
     }
@@ -258,7 +260,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   // Files and images cannot be sent from this page (fileGuard refuses a pasted or dropped one), so there is no attach or image button.
   const linkable = session.kind === "owned" ? snapshot.currentWork : null;
   // The drawing's 36px icon button; whether the Task is linked is the chip 关联任务 · … beside the label, so the button itself has no pressed fill.
-  const linkTask = linkable ? <IconButton label="关联当前任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!!plan.disabledReason}
+  const linkTask = linkable ? <IconButton label="关联当前任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!canWriteSession || context.blocked || sending || direct.pending}
     title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
     className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);

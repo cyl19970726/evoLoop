@@ -45,7 +45,10 @@ export function directInputClient(token:string,projectId:string,sessionId:string
   const part=encodeURIComponent;
   const base=`/api/projects/${part(projectId)}/sessions/${part(sessionId)}`;
   return {
-    capability:(signal?:AbortSignal)=>request<CapabilityResponse>(token,`${base}/direct-input-capability`,15000,{signal}).then(checkedCapability),
+    capability:(signal?:AbortSignal, context?: DirectInputCommand["context"]) => {
+      const query = context ? `?${new URLSearchParams(context)}` : "";
+      return request<CapabilityResponse>(token, `${base}/direct-input-capability${query}`, 15000, {signal}).then(checkedCapability);
+    },
     submit:(command:DirectInputCommand,signal?:AbortSignal)=>request<DirectInputReceipt>(token,`${base}/direct-inputs`,30000,
       {method:"POST",body:JSON.stringify(command),signal}),
     read:(inputId:string,signal?:AbortSignal)=>request<DirectInputReceipt>(token,`${base}/direct-inputs/${part(inputId)}`,15000,{signal}),
