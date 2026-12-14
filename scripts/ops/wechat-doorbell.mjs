@@ -96,11 +96,11 @@ export function interfaces(c, run = command) {
     writeFileSync(path, text, { mode: 0o600 });
     try { return send(path); } finally { unlinkSync(path); }
   }
-  function inputState(id) {
+  function inputRecord(id) {
     const r = cli('session', 'input', 'show', c.sessionId, id, '--project', c.projectId);
     check(r.inputId === id && r.via === 'message', 'Unexpected input readback');
     check(['queued', 'processing', 'unknown', 'manual_pending', 'replied', 'completed_without_reply', 'failed', 'cancelled'].includes(r.messageState), 'Unknown message state');
-    return r.messageState;
+    return r;
   }
   return {
     status: () => wx('status'),
@@ -120,16 +120,18 @@ export function interfaces(c, run = command) {
       const result = withBody(JSON.stringify(body), path => mutate(['command', 'run', path], operationId));
       check(result?.status === 'applied' && result.entityId === c.groupId, 'Unexpected health receipt');
     },
-    wakeState: inputState,
+    wakeState: id => inputRecord(id).messageState,
     wake(cursor, retry, recovering, fromCursor) {
       const name = 'doorbell-' + c.groupKey + '-' + cursor + (retry ? '-retry' : '');
       const id = stableId(name), operationId = stableId(name + '-send');
       const args = ['session', 'input', 'send', c.sessionId, '--project', c.projectId, '--mode', 'queue', '--input', id, '--operation', operationId];
       const start = fromCursor === undefined ? '' : '从游标 ' + fromCursor + ' 起，';
-      const result = withBody(label + ' 有新消息，' + start + '游标到 ' + cursor,
+      let result = withBody(label + ' 有新消息，' + start + '游标到 ' + cursor,
         path => mutate([...args, '--file', path], operationId, recovering));
-      if (result.inputId !== id || result.via !== 'message') inputState(id);
-      return id;
+      if (result.inputId !== id || result.via !== 'message') result = inputRecord(id);
+      const message = result.detail?.message;
+      const sentAt = message?.id === id ? Date.parse(message.createdAt) : NaN;
+      return { id, sentAt: Number.isFinite(sentAt) ? sentAt : null };
     },
     decision(cursor, version, owner) {
       const name = 'doorbell-' + c.groupKey + '-' + cursor + '-unanswered';
@@ -230,15 +232,21 @@ function recordHealthEvent(c, state, direction, at, cursor) {
     return;
   }
   health.lastReplyAt = time;
+  coverHealthWaits(health, cursor, at, day);
+}
+
+function coverHealthWaits(health, cursor, at, day) {
   const first = health.waits[0];
   if (!first || first.cursor > cursor) return;
-  const minutes = Math.max(0, Math.floor((at - Date.parse(first.time)) / 60_000));
-  health.slowestReplyMinutes = Math.max(health.slowestReplyMinutes ?? 0, minutes);
+  if (health.day === day) {
+    const minutes = Math.max(0, Math.floor((at - Date.parse(first.time)) / 60_000));
+    health.slowestReplyMinutes = Math.max(health.slowestReplyMinutes ?? 0, minutes);
+  }
   let covered = 0;
   for (const wait of health.waits) {
     if (wait.cursor > cursor) break;
     health.unanswered -= wait.count;
-    if (wait.day === day) health.replied += wait.dailyCount;
+    if (wait.day === day && health.day === day) health.replied += wait.dailyCount;
     covered++;
   }
   health.waits.splice(0, covered);
@@ -314,6 +322,12 @@ function pollChannel(c, io, store, now, log, heartbeat) {
     if (!wakeStates.has(wake.id)) wakeStates.set(wake.id, io.wakeState(wake.id));
     return wakeStates.get(wake.id);
   }
+  function clearCoveredWait(cursor) {
+    if (s.unanswered?.cursor <= cursor) s.unanswered = null;
+    for (const alert of s.alerts) {
+      if (alert.cursor <= cursor) alert.answered = true;
+    }
+  }
   function rememberWake(cursor) {
     s.needsWakeFrom ??= s.needsWake ?? cursor;
     s.needsWake = cursor;
@@ -376,6 +390,7 @@ function pollChannel(c, io, store, now, log, heartbeat) {
     const mayAnswerEarlierWake = hasOutgoing && wake &&
       (s.needsWake > wake.cursor || events.some(e => e.cursor > wake.cursor && e.direction !== 'outgoing')) &&
       (s.sending || wakeState(s.lastWake) !== 'queued');
+    const previousWait = s.unanswered;
     for (const { cursor, direction, kind, observedAt } of events) {
       const edited = kind === 'message_updated';
       if (direction === 'unknown') {
@@ -392,10 +407,17 @@ function pollChannel(c, io, store, now, log, heartbeat) {
         // answers. Limit the preceding wake to the cursor it carried.
         let covered = Math.min(cursor - 1, previousReplyCursor ?? Infinity);
         if (mayAnswerEarlierWake && s.needsWake > wake.cursor) covered = Math.min(covered, wake.cursor);
-        if (s.unanswered?.cursor <= covered) s.unanswered = null;
-        for (const alert of s.alerts) {
-          if (alert.cursor <= covered) alert.answered = true;
+        const waiting = s.unanswered;
+        // A normal outgoing may cover the pending customer range if it was
+        // observed during the earlier input, before the follow-up was queued.
+        // Retain the fact until the exact follow-up finishes. A late outgoing
+        // seen after dispatch cannot confirm that follow-up's older wait.
+        if (waiting && waiting === previousWait && waiting.cursor === s.needsWake &&
+            covered < waiting.cursor && waiting.cursor < cursor &&
+            !s.sending && wakeState(wake) === 'processing') {
+          waiting.replyEvidence ??= { outgoingCursor: cursor, observedAt };
         }
+        clearCoveredWait(covered);
         if (heartbeat) recordHealthEvent(c, s, direction, observedAt, covered);
       }
     }
@@ -405,6 +427,16 @@ function pollChannel(c, io, store, now, log, heartbeat) {
   }
   if (c.mode === 'dry-run') return;
 
+  const evidence = s.unanswered?.replyEvidence;
+  if (evidence?.followUpId && s.needsWake === null) {
+    const outcome = wakeState({ id: evidence.followUpId });
+    if (outcome === 'replied' || outcome === 'completed_without_reply') {
+      const cursor = s.unanswered.cursor;
+      clearCoveredWait(cursor);
+      if (heartbeat) coverHealthWaits(s.health, cursor, evidence.observedAt, c.healthDay(evidence.observedAt));
+      store.save();
+    }
+  }
   if (!s.sending && s.needsWake !== null && !pendingWake.includes(wakeState(s.lastWake))) {
     stageWake(s.needsWake, false);
   }
@@ -418,13 +450,15 @@ function pollChannel(c, io, store, now, log, heartbeat) {
   }
   if (s.sending) {
     const { cursor, retry, fromCursor, previousReplyCursor, originalWake } = s.sending;
-    const id = io.wake(cursor, retry, retryingSavedWake, fromCursor);
+    const { id, sentAt } = io.wake(cursor, retry, retryingSavedWake, fromCursor);
     s.lastWake = { cursor, id, previousReplyCursor, originalWake };
-    if (retry && waiting?.cursor === cursor) waiting.retriedAt = now();
-    // A follow-up held past its timeout gets a chance to run before retry.
+    const confirmedAt = sentAt ?? now();
+    if (retry && waiting?.cursor === cursor) waiting.retriedAt = confirmedAt;
+    // A follow-up gets a full wait before retry, even when queued just
+    // before the original deadline. A recovered receipt keeps its send time.
     if (!retry && waiting?.retriedAt === null && waiting.cursor >= fromCursor && waiting.cursor <= cursor) {
-      const sentAt = now();
-      if (sentAt - waiting.seenAt >= timeout) waiting.retryFrom = sentAt;
+      if (confirmedAt > (waiting.retryFrom ?? waiting.seenAt)) waiting.retryFrom = confirmedAt;
+      if (waiting.replyEvidence && waiting.cursor === cursor) waiting.replyEvidence.followUpId = id;
     }
     s.sending = null;
     store.save();
