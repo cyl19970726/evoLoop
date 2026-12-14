@@ -11,6 +11,7 @@ import { SessionMessagePump } from "../../apps/coordinator/src/session-messages/
 import type { RuntimeBinding, RuntimeTurn } from "@evoloop/contracts/runtime";
 import { createSenderClassOf, senderFromMessage } from "../../apps/coordinator/src/session-messages/sender.js";
 import { effectiveRoleRevisionId, postRoleNotices, roleDescriptionDeliveries } from "../../apps/coordinator/src/session-preparation/role-notices.js";
+import { NEVER_STARTED_FAILURE_CATEGORY, NEVER_STARTED_FAILURE_ENDING } from "@evoloop/core/session-messages";
 import { roleStanding } from "../../apps/coordinator/src/session-preparation/role-standing.js";
 import { ordinaryRoleContext } from "../../apps/coordinator/src/session-messages/role-context.js";
 import pg from "pg";
@@ -366,4 +367,20 @@ test("role standing names who accepted the text in force, keeps it through a pen
     failure,read_only_policy_fingerprint,version,started_at,updated_at,role_context) VALUES($1,$2,$3,$4,$5,'reader','failed',NULL,'native start refused',$6,2,$7,$7,$8)`,
     [projectId, randomUUID(), messageId, sessionId, randomUUID(), "a".repeat(64), "2026-10-20T17:00:00.000Z", `当前 Role 固定修订 ${roleId}@${inForce}`]);
   assert.deepEqual(await lastWork(), ["run", "2026-10-20T16:31:00.000Z", 8], "a message that never started does not hide the last real work");
+  // A message that got a Turn id, which native history then proved never started (settled failed, the id kept), did no work either;
+  // so did one settled that way before the category was written (only its failure text says so). One whose Turn ran and failed did.
+  const message = async (at: string, failure: string, category: string | null) => {
+    const id = randomUUID();
+    await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+      VALUES($1,$2,$3,'owned',$4,'lead','work','failed',3,$5,$5)`, [projectId, id, randomUUID(), sessionId, at]);
+    await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,native_turn_id,
+      failure,failure_category,read_only_policy_fingerprint,version,started_at,updated_at,role_context) VALUES($1,$2,$3,$4,$5,'reader','failed',$6,$7,$8,$9,3,$10,$10,$11)`,
+      [projectId, randomUUID(), id, sessionId, randomUUID(), `turn-${randomUUID()}`, failure, category, "a".repeat(64), at, `当前 Role 固定修订 ${roleId}@${inForce}`]);
+  };
+  await message("2026-10-20T18:00:00.000Z", `Bound native Turn x never appeared in native history: the newest native Turn y ended earlier. ${NEVER_STARTED_FAILURE_ENDING}`,
+    NEVER_STARTED_FAILURE_CATEGORY);
+  await message("2026-10-20T18:30:00.000Z", `Bound native Turn z never appeared in native history. ${NEVER_STARTED_FAILURE_ENDING}`, null);
+  assert.deepEqual(await lastWork(), ["run", "2026-10-20T16:31:00.000Z", 8], "a message proved never started does not hide the last real work");
+  await message("2026-10-20T19:00:00.000Z", "Native Turn failed", "turn_failed");
+  assert.deepEqual(await lastWork(), ["message", "2026-10-20T19:00:00.000Z", 8], "a message whose Turn ran and then failed did work");
 });

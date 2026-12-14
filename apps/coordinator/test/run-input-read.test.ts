@@ -150,3 +150,29 @@ test("a stable Session CLI still packages each Task's own sealed document revisi
   assert.equal(second.packet.fixedDocuments[0]?.revisionId,second.revisionId);
   assert.notEqual(first.revisionId,second.revisionId);
 });
+
+test("a non-queue Run packet with no accepted Role text says so, keeps the skill reads, and asks for no Role read", () => {
+  const projectId=randomUUID(),taskId=randomUUID(),taskRevisionId=randomUUID(),basisSetId=randomUUID(),documentId=randomUUID(),revisionId=randomUUID();
+  const input="Do the release check as written.";
+  const run={projectId,id:randomUUID(),taskId,taskRevisionId,basisSetId,sessionId:randomUUID(),operationId:randomUUID(),input,inputHash:hash(input)} as RuntimeRunRecord;
+  const revision={projectId,taskId,id:taskRevisionId,title:"Release check",content:"Check the release.",contentDocumentId:documentId,
+    contentRevisionId:revisionId,acceptance:"Checked"} as TaskRevision;
+  const basis={id:basisSetId,taskRevisionId,members:[{documentId,revisionId}]} as BasisSet;
+  const documents=[{documentId,revisionId,contentHash:hash("Check the release."),format:"markdown",mediaType:"text/markdown",bodyBytes:18,assetCount:0,assetBytes:0}];
+  const skills=[{path:".agents/skills/evoloop-workflow/SKILL.md",commit:"a".repeat(40),contentHash:"b".repeat(64)}];
+  const cli={command:"/private/bound-cli",actorId:"recipient"};
+  const packet=(revisionIdOrNull:string|null)=>{
+    const built=buildLightweightInput(run,revision,basis,documents,cli,{roleId:"role-1",revisionId:revisionIdOrNull,skills});
+    assert.equal(built.protocol,"evoloop-lightweight-v1");
+    const [,json,...rest]=built.input.split("\n");
+    return {fixed:JSON.parse(json!),tail:rest.join("\n")};
+  };
+  const none=packet(null);
+  assert.deepEqual([none.fixed.roleContext.inForce,none.fixed.roleContext.readRole],[false,null]);
+  assert.match(none.fixed.roleContext.readSkills[0],/skills\/evoloop-workflow\?commit=/);
+  assert.match(none.tail,/roleContext\.inForce is false: this Role has no accepted text in force yet/);
+  assert.doesNotMatch(none.tail,/read its fixed Role and skill versions/);
+  const accepted=packet("revision-7");
+  assert.deepEqual([accepted.fixed.roleContext.inForce,accepted.fixed.roleContext.readRole],[true,"/private/bound-cli get /api/projects/"+projectId+"/roles/role-1/revisions/revision-7"]);
+  assert.match(accepted.tail,/If roleContext exists, read its fixed Role and skill versions/);
+});

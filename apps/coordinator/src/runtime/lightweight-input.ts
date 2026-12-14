@@ -102,7 +102,7 @@ export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevis
     runInstructionPreview: { ...preview(run.input, 4096), inputHash: run.inputHash },
     runInstructionExactInline: inlineInput,
     cliBootstrap: cliBootstrap ? { ...cliBootstrap, source: "verified-run-binding" } : null,
-    roleContext:roleContext&&cliBootstrap?{...roleContext,
+    roleContext:roleContext&&cliBootstrap?{...roleContext,inForce:!!roleContext.revisionId,
       readRole:roleContext.revisionId ? `${cliBootstrap.command} get /api/projects/${run.projectId}/roles/${roleContext.roleId}/revisions/${roleContext.revisionId}` : null,
       readSkills:roleContext.skills.map(skill=>`${cliBootstrap.command} get '/api/projects/${run.projectId}/roles/${roleContext.roleId}/skills/${skill.path.split("/")[2]}?commit=${skill.commit}&hash=${skill.contentHash}'`)}:null,
     ...(taskMethod && methodText ? { taskMethod: { ...taskMethod, read: methodRead, guidance: methodText } } : {}),
@@ -116,7 +116,11 @@ export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevis
     taskCatalogPath: `/api/projects/${run.projectId}/tasks/${run.taskId}/revisions/${run.taskRevisionId}/materials`,
   };
   const input = `[evoloop-run-operation:${run.operationId}]\n${JSON.stringify(fixed)}\n` +
-    "This is a bounded handoff, not the full Task or original materials. Before acting, use runInstructionRead.command when supplied to read and verify the complete exact Run instruction with its fixed inputHash; this includes queue answers, continuation, retry and Task-channel directions even when the preview looks complete. The exact Run instruction is also included inline when short enough; verify it against inputHash. If roleContext exists, read its fixed Role and skill versions on first assignment, after a revision change, or when context is unavailable. Do not guess a CLI path or search for credentials. For catalog commands, replace their illustrative 'evoloop' prefix with cliBootstrap.command. Read the fixed Task material catalog, then page through required text and fetch selected assets separately. Verify returned revision IDs and SHA-256. Read complete Task acceptance when its excerpt is truncated. Preserve the fixed basis; a newer current revision is not a substitute. Native Turn completion is not Delivery or consumer use.";
+    "This is a bounded handoff, not the full Task or original materials. Before acting, use runInstructionRead.command when supplied to read and verify the complete exact Run instruction with its fixed inputHash; this includes queue answers, continuation, retry and Task-channel directions even when the preview looks complete. The exact Run instruction is also included inline when short enough; verify it against inputHash. " +
+    (roleContext && cliBootstrap && !roleContext.revisionId
+      ? "roleContext.inForce is false: this Role has no accepted text in force yet (its first proposal is still pending), so there is no fixed Role to read and the proposal text is not your duty. Read its fixed skill versions (roleContext.readSkills) on first assignment, after a change, or when context is unavailable. "
+      : "If roleContext exists, read its fixed Role and skill versions on first assignment, after a revision change, or when context is unavailable. ") +
+    "Do not guess a CLI path or search for credentials. For catalog commands, replace their illustrative 'evoloop' prefix with cliBootstrap.command. Read the fixed Task material catalog, then page through required text and fetch selected assets separately. Verify returned revision IDs and SHA-256. Read complete Task acceptance when its excerpt is truncated. Preserve the fixed basis; a newer current revision is not a substitute. Native Turn completion is not Delivery or consumer use.";
   const byteLength = Buffer.byteLength(input, "utf8");
   if (byteLength > maxInputBytes) throw new PreflightError("INPUT_LIMIT", { kind: "task", id: run.taskId, revisionId: run.taskRevisionId }, byteLength, maxInputBytes);
   return { protocol: lightweightInputProtocol, input, contentHash: hash(input), byteLength };
