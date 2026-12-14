@@ -381,6 +381,11 @@ test("role standing names who accepted the text in force, keeps it through a pen
     NEVER_STARTED_FAILURE_CATEGORY);
   await message("2026-10-20T18:30:00.000Z", `Bound native Turn z never appeared in native history. ${NEVER_STARTED_FAILURE_ENDING}`, null);
   assert.deepEqual(await lastWork(), ["run", "2026-10-20T16:31:00.000Z", 8], "a message proved never started does not hide the last real work");
-  await message("2026-10-20T19:00:00.000Z", "Native Turn failed", "turn_failed");
-  assert.deepEqual(await lastWork(), ["message", "2026-10-20T19:00:00.000Z", 8], "a message whose Turn ran and then failed did work");
+  // Turns that ran and then ended badly are work. The settlement usually writes no category for them (no native error class).
+  await message("2026-10-20T19:00:00.000Z", "Native Turn failed", null);
+  assert.deepEqual(await lastWork(), ["message", "2026-10-20T19:00:00.000Z", 8], "a Turn that ran and failed, with no category, did work");
+  await message("2026-10-20T19:10:00.000Z", "原生一侧已中断，没有完成时间", null);
+  assert.deepEqual(await lastWork(), ["message", "2026-10-20T19:10:00.000Z", 8], "a Turn that ran and was interrupted, with no category, did work");
+  await message("2026-10-20T19:20:00.000Z", "Native Turn failed", "turn_failed");
+  assert.deepEqual(await lastWork(), ["message", "2026-10-20T19:20:00.000Z", 8], "a Turn that ran and failed with a native error class did work");
 });
