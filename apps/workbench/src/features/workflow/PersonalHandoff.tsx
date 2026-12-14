@@ -13,7 +13,7 @@ export function PersonalHandoff({ context, detail, block }: { context: MutationC
   const mine = live && principal.actorId === record.recipientActorId;
   const primary = record.state === "assigned" ? { value: "accept", label: "确认接手" } : { value: "submit", label: "提交证据" };
   const actor = (id: string) => <TaskActor projectId={projectId} actor={id} me={principal.actorId} />;
-  return <section aria-label="个人交接" data-personal-handoff={record.state} className="min-w-0 space-y-2 rounded-lg border border-border bg-panel px-5 py-4 [overflow-wrap:anywhere]">
+  return <section aria-label="个人交接" tabIndex={-1} data-personal-handoff={record.state} className="min-w-0 scroll-mt-16 space-y-2 rounded-lg border border-border bg-panel px-5 py-4 [overflow-wrap:anywhere]">
     <h2 className="m-0 text-label font-semibold">个人交接 · {actor(record.assignedBy)} 交给 {actor(record.recipientActorId)}</h2>
     <p className="m-0 text-label text-text-secondary">{date(record.at)} · {record.taskRevisionId !== task.currentRevisionId && "旧版 · "}{personalStatus(record.state)}</p>
     <details className="text-label">

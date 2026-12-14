@@ -121,7 +121,7 @@ evoloop work task "$TASK" --brief
 ```
 
 - 有 Session 的成员进入该会话队伍。用 `work assignment "$TASK"` 和 `work board --brief` 核对排队、确认与运行。签署身份变化会挂起，先核对身份再安排。
-- 没有 Session 的成员可在工作台“我的承接”打开任务，或用本人身份读待办，先看原 Task，再按下列路径回应。版本取最新交接的 `version`，每次动作后重读。无法执行时用 `return` 并写清缺项。调度人撤回用 `release`，需要 Task 决定权。
+- 没有 Session 的成员可在工作台“我的承接”打开任务，或用本人身份读待办，先看原 Task，再按下列路径回应。版本取最新交接的 `version`，每次动作后重读。无法执行时用 `return` 并写清缺项。原派单人撤回用 `release`，需要 Task 决定权。
 
 ```sh
 evoloop work inbox
@@ -130,6 +130,15 @@ evoloop work handoff accept "$TASK" --version "$HANDOFF_VERSION" --reason "已�
 evoloop work handoffs "$TASK"
 evoloop work handoff submit "$TASK" --version "$ACCEPTED_VERSION" --reason "$EVIDENCE"
 ```
+
+接收人提交或退回后，原派单人用有 Task 决定权的身份读取 `work handoffs "$TASK"`，取最新交接版本并选择一个动作。
+
+```sh
+evoloop work handoff approve "$TASK" --version "$RESPONSE_VERSION" --reason "已核对原件"
+evoloop work handoff send-back "$TASK" --version "$RESPONSE_VERSION" --condition 2 --reason "缺少第二项要求的回读记录"
+```
+
+接受后，在 Task 详情按交接的 `deliveryId` 回读交付。`technicalEvidence` 是接收人的原文，交付地址指向这段原文的固定文档修订，文档记录原任务修订及交接版本。若任务尚待开始，接受命令在同一事务中按原有开工条件启动它。接受接收人的退回说明会产生技术结果为 failed 的交付。退回重办被拒时，先用 `work handoffs "$TASK"` 回读原回应，再按[个人交接合同](../architecture/contracts.md#团队通信和点名交接)核对当前派单授权和原收件人资格。资格恢复后可重新提交。退回成功时，原收件人可在待办中读原判据和原因，再次接手并提交。
 
 `work inbox` 只列当前身份未处理完的交接。历史按新到旧返回，两个列表都可用 `--limit` 和 `--cursor` 继续读。提交证据不会自动签署 Delivery 或关闭 Task。失败后按[未知结果与本地回执](#未知结果与本地回执)回查。写操作可给 `--operation UUID`，未知时保留原 ID，不能换 ID 重发。
 
@@ -230,6 +239,8 @@ npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 **两条必写行由代码检查（Task 3797cbdd）。** `delivery.record`、`ordinary.submit` 与受管 worker 的 `worker.submit`（提交时检查，不等封存）按交付的 `contentHash` 找本项目里同 hash 的报告 Document 修订，正文没有“下次同类工作先要知道的事”一行、空着或写“待定”就拒绝（`REPORT_NEXT_TIME_LINE_REQUIRED`，信息指向 results.md，写“无”可以）。原文不是报告 Document、找不到同 hash 的修订、或只有 HTML 原件（没有可读正文）的交付不检查，只检查读到的内容。`task.create`、`schedule.create` 和启用状态的 `schedule.revise` 拒绝没有“关闭后下一步”一行、空着或写“待定”的正文（`TASK_AFTER_CLOSE_LINE_REQUIRED`，指向 DEC-052，写“无”可以）。检查在 `/api/commands` 入口、普通提交和 `worker.submit` 里，不在核心 `execute`（封存器直接写交付，所以 worker 的报告要在提交时拦）：日程到点按已有模板生成的 Task 和系统自己建的 Task 不受影响，已有 Task、交付和模板不改；只查这一行在不在，不评内容好坏。
 
 **交付要引用 CI 结果时，在本轮前台等完再提交。** Run 就是本轮对话：本轮结束，Run 也就结束了，放到后台的检查（后台命令、稍后再看的轮询）不会回到这个 Run，等不到的结果不能写进交付。用前台阻塞命令等到结果，例如 `gh pr checks PR号 --watch`，五项作业都出结果后再写报告、再 `ordinary.submit`；本机测试同理。
+
+提交交付、签署验收观察或审核结论前，按[用完当场清理](standards.md#用完当场清理)固定证据并记录最后一行。没有临时产物时写 `清理：已清；本轮无新建、已删或保留项`。
 
 **PR 与交付文字怎么写，合并门禁才能把它们对上。** PR 描述里写完整的 Task 编号（不写缩写）；交付的 `artifactRef` 写 PR 地址，`artifactRevision` 写 40 位头提交；交付文字（`technicalEvidence` 或 `reason`）里写“#PR 号 加头提交前 8 位”，例如 `#352 975b569d`，这个头必须是交付那一刻 PR 的头：推送之后原交付不再对得上，要按新头重新交付。合并脚本为兼容旧交付仍认 8 位的 Task 前缀和至少 7 位的头提交前缀，新写的一律写完整编号和 8 位。同样的规则在 `.agents/skills/evoloop-workflow/SKILL.md` 的“Delivering a repository PR”一条和 [标准](standards.md) 的“PR 与验收怎样对上”里，三处写法一致。
 
