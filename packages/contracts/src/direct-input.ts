@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { SessionMessageDispatchGrant } from "./session-messages.js";
+import { messageTaskContext, type MessageTaskContext, type SessionMessageDispatchGrant } from "./session-messages.js";
 
 export interface DirectInputGrant extends SessionMessageDispatchGrant {
   canSteer: boolean;
@@ -10,6 +10,7 @@ export interface DirectInputGrant extends SessionMessageDispatchGrant {
 export const directInputCommand = z.strictObject({
   inputId: z.uuid(), operationId: z.uuid(),
   content: z.string().trim().min(1).max(16000),
+  context: messageTaskContext.optional(),
   expectedTurnId: z.string().trim().min(1).max(256).nullable(),
 });
 export type DirectInputCommand = z.infer<typeof directInputCommand>;
@@ -18,6 +19,8 @@ export type DirectInputSource = { kind: "run" | "message"; id: string; processin
 export interface DirectInputRecord {
   projectId: string; sessionId: string; inputId: string; operationId: string;
   actorId: string; content: string; mode: "steer" | "start";
+  context?: MessageTaskContext;
+  senderOrigin?: "hub";
   source: DirectInputSource; expectedTurnId: string | null; actualTurnId: string | null;
   nativeItemId: string | null; state: DirectInputState; reason: string | null;
   version: number; createdAt: string; updatedAt: string;

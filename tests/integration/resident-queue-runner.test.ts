@@ -209,6 +209,9 @@ for(const scenario of ['normal','lost','rework-completed','rework-failed','rewor
     AND kind='runtime.run.requested'`,[projectId,attempt.operationId])).rowCount,1);
   const channel=(await workflow.listDiscussions(controller,projectId)).items.find(x=>x.collaboration?.runId===attempt.runId)!;
   assert.equal(channel?.collaboration?.recipientActorId,businessActor);
+  const participants = await uow.read(projectId, reader => reader.openTaskCommunicationParticipants!(taskId));
+  assert.ok(participants.some(p => p.actorId === businessActor && p.sessionId === sessionId));
+  assert.ok(participants.some(p => p.actorId === channel.collaboration!.issuerActorId));
   if(rework){
     const failed=await trusted.rejectDispatch(projectId,attempt.runId,'Controlled native preflight failure');
     assert.equal(failed.state,'failed');
