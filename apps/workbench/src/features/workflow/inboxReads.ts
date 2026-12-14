@@ -56,7 +56,7 @@ export function useInboxReads(projectId: string, principal: Principal | undefine
     signal => canUseDelivery ? readDeliveries(projectId, actorId, signal, canRespond) : Promise.resolve(emptyDeliveries),
     { enabled: enabled && canUseDelivery });
   const deliveryRead = canUseDelivery ? deliveryQuery : { ...deliveryQuery, data: emptyDeliveries, isError: false };
-  const decisions = useProjectQuery(projectId, inboxKeys.decisions(actorId), () => readDecisions(projectId), { enabled: enabled && !!actorId });
+  const decisions = useProjectQuery(projectId, inboxKeys.decisions(actorId), () => readDecisions(projectId), { enabled: enabled && !!actorId, refetchInterval: 30_000 });
   const alerts = useProjectQuery(projectId, inboxKeys.usage, async () => (await import("./inboxUsage")).readUsageAlerts(projectId), { enabled });
   const holds = useProviderHolds(projectId, enabled);
   // A named relay for the same fixed delivery is the more specific route to the same formal acceptance.
@@ -77,6 +77,6 @@ export function useInboxCount(projectId: string, principal: Principal | undefine
     { label: "依据变化", count: impacts.data?.filter(item => item.state === "pending").length, failed: impacts.isError },
     { label: "等我使用的交付", count: deliveries.data?.items.length, failed: deliveries.isError, incomplete: deliveries.data ? !deliveries.data.complete : false },
     { label: "用量与上下文告警", count: alerts.data?.length, failed: alerts.isError },
-    { label: "只有你能办的运行问题", count: holds.data?.items.filter(hold => hold.state === "held").length, failed: holds.isError },
+    { label: "只有你能办的运行问题", count: holds.data && decisions.data ? holds.data.items.filter(hold => hold.state === "held").length + (decisions.data.sessionAttention?.length ?? 0) : undefined, failed: holds.isError || decisions.isError },
   ]);
 }

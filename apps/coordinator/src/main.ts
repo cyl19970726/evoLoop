@@ -120,7 +120,8 @@ import { createSenderClassOf, senderFromMessage, type SenderClass, type SenderFr
 import { resolveLineRecipient } from "./session-line/recipient.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
 import { acceptanceCapabilityProblemsFor } from "./acceptance-relay/capability.js";
-import { SessionAttentionPump, pgSessionAttentionStore, listSessionAttention, postAttentionMessage } from "./session-attention/pump.js";
+import { refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { SessionAttentionPump, pgSessionAttentionStore, listSessionAttention, openOwnerSessionAttention, postAttentionMessage } from "./session-attention/pump.js";
 import { keyedThrottledLog, messageErrorEntry } from "./session-messages/error-line.js";
 import { throttledLog } from "./log-throttle.js";
 import { materialCliRecipientMatches, createReserveRecipientCheck, requireOrdinaryRecipient } from "./runtime/recipient-preflight.js";
@@ -1007,6 +1008,7 @@ const trialReviewPump = new TrialReviewPump({ canWrite: lease.canWrite,
   integrations.staffing?.pollIntervalMs ?? 300000);
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: lease.canWrite,
+  refreshStalls: () => refreshSessionStalls(pool, integrations.sessionStallMinutes, nativeObservation.currentConnectionId(), new Date()),
   requirementsSessions: async projectId => {
     const live = (await pool.query("SELECT session_id FROM runtime_session WHERE project_id=$1 AND state='ready'", [projectId])).rows as Array<{ session_id: string }>;
     const found: string[] = [];
@@ -1018,7 +1020,7 @@ const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentio
   },
   post: async (projectId, recipientSessionId, content, messageId, operationId) => {
     const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
-    const sender = (await currentIdentity()).find((p: { actorId: string; projectIds: string[]; permissions: string[] }) => p.actorId === target?.senderActorId && p.projectIds.includes(projectId) && p.permissions.includes("read") && p.permissions.includes("write"));
+    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, recipientSessionId));
     return postAttentionMessage(service as never, target && sender ? sender : null, projectId, recipientSessionId, content, messageId, operationId);
   },
   onSkipped: (item, reason) => console.error(`Session attention ${item.attentionId} has nobody to tell: ${reason.slice(0, 80)}`),
@@ -1125,6 +1127,7 @@ const app = await buildServer({ service, credentials, canWrite: lease.canWrite, 
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
   sessionAttention: projectId => listSessionAttention(pool as never, projectId),
   clientErrors: createClientErrorStore(pool),
+  ownerSessionAttention: (projectId, sessionIds) => openOwnerSessionAttention(pool, projectId, sessionIds),
   decisionsForMe: (projectId, actorId, canDecide) => readDecisionsForMe(pool, projectId, actorId, canDecide),
   messageGroups: projectId => readMessageGroupRoster(pool, projectId),
   leaderNotices: {

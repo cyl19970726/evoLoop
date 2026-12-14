@@ -253,12 +253,13 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const todayKey = useTodayKey();
   const reads = useInboxReads(projectId, context.principal, enabled);
   const { acceptance, impacts, deliveries, decisions, alerts, holds } = reads;
+  const sessionAttention = decisions.data?.sessionAttention ?? [];
   const held = holdSummary(holds.data);
   const otherDecisions = decisions.data?.items.filter(item => item.kind !== "decision_request");
   const requestsAbove = decisions.data?.items.some(item => item.kind === "decision_request");
   const pending = impacts.data?.filter(item => item.state === "pending");
   const total = waitingTotal([
-    { kind: "runtime", count: holds.data ? held?.holds.length ?? 0 : undefined, failed: holds.isError },
+    { kind: "runtime", count: holds.data && decisions.data ? (held?.holds.length ?? 0) + sessionAttention.length : undefined, failed: holds.isError || decisions.isError },
     { kind: "decision", count: otherDecisions?.length, failed: decisions.isError },
     { kind: "acceptance", count: acceptance.data?.items.length, failed: acceptance.isError },
     { kind: "delivery", count: deliveries.data?.items.length, failed: deliveries.isError, incomplete: deliveries.data ? !deliveries.data.complete : false },
@@ -271,6 +272,12 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const seen = new Set<WaitingKind>();
   const first = (kind: WaitingKind) => { const is = !seen.has(kind); seen.add(kind); return is; };
   for (const hold of held?.holds ?? []) rows.push(<HoldRow key={`hold:${hold.id}`} projectId={projectId} hold={hold} first={first("runtime")} openedAt={opened.get(hold.id)} />);
+  for (const item of sessionAttention) rows.push(<Row key={item.id} kind="runtime" first={first("runtime")}
+    to={sessionHref(projectId, item.sessionId)} title={item.reason} caption="会话卡住" tone="blocked" note={item.nextStep}
+    meta={<ClockWhen label="开始于" at={item.startedAt} />}>
+    <AgentWho projectId={projectId} sessionId={item.sessionId} />
+    <FullIdentifiers rows={[{ label: "会话", value: item.sessionId }, { label: "原因消息", value: item.causeMessageId ?? "未关联普通消息" }]} />
+  </Row>);
   for (const item of otherDecisions ?? []) rows.push(<DecisionRow key={`decision:${item.kind}:${item.id}`} context={context} item={item} first={first("decision")} />);
   for (const item of acceptance.data?.items ?? []) rows.push(<AcceptanceRow key={`acceptance:${item.relayId}`} projectId={projectId} actorId={actorId} item={item} first={first("acceptance")} />);
   for (const item of deliveries.data?.items ?? []) rows.push(<DeliveryRow key={`delivery:${item.deliveryId}`} projectId={projectId} actorId={actorId} item={item} first={first("delivery")} />);
