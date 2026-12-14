@@ -144,7 +144,11 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   const confirmed = detail.getByRole("region", { name: "这份职责书怎么定下来的" });
   assert.match(await confirmed.locator("[data-confirm-decision]").innerText(), /接受试行[\s\S]*证据充分，先试两周/);
   await confirmed.locator("summary", { hasText: "当初为什么要这项职责" }).click();
-  assert.match(await confirmed.innerText(), /反复返工.*三次返工.*同职责增实例/s);
+  const comparison = confirmed.locator("details").filter({ has: page.locator("summary", { hasText: "当初为什么要这项职责" }) });
+  assert.match(await comparison.innerText(), /反复返工.*三次返工/s);
+  const instanceOption = comparison.locator("dt").filter({ hasText: /^同职责增实例$/ });
+  assert.equal(await instanceOption.count(), 1, "应展示同职责增实例的备选条目");
+  assert.equal(await instanceOption.locator("+ dd").innerText(), "无实例；估计成本 中");
   assert.doesNotMatch(await detail.innerText(), /\brework\b|another-instance/, "service values never reach the screen raw");
   const effect = detail.getByRole("region", { name: "在这项职责下做了什么" });
   assert.match(await effect.locator("[data-effect=执行]").innerText(), /3\s*次/);
