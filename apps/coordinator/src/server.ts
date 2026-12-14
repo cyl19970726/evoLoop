@@ -52,7 +52,7 @@ import type { DeliveryStore } from "@evoloop/contracts/delivery";
 import type { ScheduleGrant, SchedulingPump } from "./scheduling/pump.js";
 import { registerKnowledgeRoutes, type KnowledgeRouteOptions } from "./knowledge/routes.js";
 import { registerWorkManagementRoutes } from "./work-management/routes.js";
-import { registerAcceptanceRelayRoutes } from "./acceptance-relay/routes.js";
+import { type AcceptanceQueueRoutes, registerAcceptanceRelayRoutes } from "./acceptance-relay/routes.js";
 import { registerMilestoneRoutes } from "./milestones/index.js";
 import { registerDrainRoutes } from "./drain/routes.js";
 import type { DrainControl } from "./drain/service.js";
@@ -213,6 +213,7 @@ export async function buildServer(options: {
   sessionAttention?: (projectId: string) => Promise<unknown>;
   /** Whether each Session can start work now: shown on `list sessions`, the Session directory and snapshot, and the work board. Without it nothing is judged and nothing claims usable. */
   sessionUsability?: (projectId: string, sessionIds: string[]) => Promise<Map<string, { usable: boolean; reasons: Array<{ code: string; reason: string }> }>>;
+  acceptanceQueue?: AcceptanceQueueRoutes;
   acceptanceRelay?: AcceptanceRelayService;
   acceptanceRelayCredentials?: () => Promise<AuthConfig>;
   /** The deployed checkout: serves GET /api/version (public) and the project version and ladder reads from its build-info.json. */
@@ -1012,7 +1013,7 @@ export async function buildServer(options: {
   if (options.workBoard) registerWorkBoardRoutes(app, { service: options.service, ...options.workBoard });
   if (options.drain) registerDrainRoutes(app, { ...options.drain, projectAccess: (principal, projectId) => options.service.getProject(principal, projectId) });
   if (options.acceptanceRelay) registerAcceptanceRelayRoutes(app, options.service, options.acceptanceRelay,
-    options.workIndex, options.acceptanceRelayCredentials);
+    options.workIndex, options.acceptanceRelayCredentials, options.acceptanceQueue);
   if (options.milestones) registerMilestoneRoutes(app, { service: options.service, ...options.milestones });
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);

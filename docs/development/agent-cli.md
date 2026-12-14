@@ -575,3 +575,26 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 ## 群名册
 
 外部聊天群由哪个会话服务、谁是本群负责人，记在群名册里（合同见[群名册](../architecture/contracts.md#群名册message-group)）。登记和改动是决定：`command run` 提交 `message.group.register`（`command schema message.group.register`：`groupId`、`provider`、`connectionId`、`conversationId`、`label`、`audience`、`ownerActorId`、`sessionId`、`wake`，可选 `reporterActorId`、`replyLimitMinutes`、`connectionLabel`、`conversationKind`、`state`、`trialUntil`）或 `message.group.update`（带 `expectedVersion` 和 `note`，接管写 `state: "human"`，暂停写 `paused`，交还写 `active`），都要项目管理的决定权。门铃或连接器用 `message.group.health.report` 报当天的计数（`groupId`、`health`），只有登记为上报者的身份能报，至少每 5 分钟一次，超过 15 分钟没报，工作台就把这个群写成“停住了”。读全部：`get /api/projects/PROJECT/message-groups`（项目成员读取）。状态是 `human` 或 `paused` 的群，群助手不在群里回话。
+
+### 交付自动排入独立验收
+
+登记交付的事务会按该次交付固定修订的验收约定，将需要独立使用的交付排入声明接收者的队列。登记两份交付时，先登记的先派。验收者已有运行或普通消息时，待派项留在队列中。人工验收和征求意见继续使用各自的入口，迁移前的交付保留原安排。
+
+在协调器的私有 integrations 配置中用 `automaticAcceptance` 指定发件身份与接收会话。例如：
+
+```json
+{
+  "automaticAcceptance": [{
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "sessionId": "00000000-0000-4000-8000-000000000002",
+    "recipient": "dev-check",
+    "sender": "acceptance-dispatcher"
+  }]
+}
+```
+
+每个项目内，一个接收身份对应一个会话。配置沿用会话绑定的 CLI、普通消息授权和可执行性检查。发起业务会话或统筹验收接力的发件身份还需 Task 决定权。协调器每两秒检查一次待派队列，验收先决条件须有有效标记。具名智能体收到含固定任务修订和交付编号的普通消息，以本人的业务身份登记使用观察。业务会话与统筹通过验收接力核对同一交付。
+
+用 `get /api/projects/PROJECT/runtime/sessions/SESSION/acceptance-queue` 读待派项的顺序、交付编号和版本。统筹用 `request acceptance.queue.change --project PROJECT --id DELIVERY --file BODY.json` 调整仍在等待的项。正文包含 `projectId`、`deliveryId`、`operationId`、`expectedVersion`、理由 `reason` 和动作 `action`。用 `first` 将该项放到本接收者的队首，用 `withdraw` 撤回。遇到回复丢失时沿用原操作编号，或用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY` 查已登记的调序和撤回。派发已领取的项会返回版本冲突。
+
+在任务的「交付与使用」查看逐次耗时。排队从交付登记计到有原生回合佐证的接收者消息处理开始，人工接力取本人登记的阅读时间。签收计到声明验收者首次登记 `used` 的时间。历史记录缺少开始证据时显示缺项。开发流程维护可以按这两个时长复量积压，是否增加验收席位由使用者决定。

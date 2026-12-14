@@ -172,7 +172,7 @@ export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorI
       {!deliveries.length && <p className="text-label text-text-secondary">还没有交付。任务状态和运行结束都不代替成果与使用记录。</p>}
       <div className="flex flex-col">
         {[...deliveries].reverse().map(delivery => <DeliveryRecord key={delivery.id} projectId={projectId} detail={detail} delivery={delivery}
-          latest={delivery.id === latestId} title={titles[delivery.id]} run={delivery.runId ? runs[delivery.runId] : undefined}
+          timing={relays.data?.timings?.find(t => t.deliveryId === delivery.id)} latest={delivery.id === latestId} title={titles[delivery.id]} run={delivery.runId ? runs[delivery.runId] : undefined}
           active={active} actorId={actorId} onCheckRun={id => setRequested(current => current.includes(id) ? current : [...current, id])} />)}
       </div>
     </TabSection>
@@ -218,7 +218,16 @@ export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorI
   </div>;
 }
 
-function DeliveryRecord({ projectId, detail, delivery, latest, title, run, active, onCheckRun, actorId }: {
+function elapsed(from: string, to: string) {
+  const seconds = Math.floor((Date.parse(to) - Date.parse(from)) / 1000);
+  if (!Number.isFinite(seconds) || seconds < 0) return "时间待核对";
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
+}
+
+function DeliveryRecord({ timing, projectId, detail, delivery, latest, title, run, active, onCheckRun, actorId }: {
+  timing?: import("@evoloop/contracts/acceptance-relay").DeliveryAcceptanceTiming | undefined;
   projectId: string; detail: TaskDetail; delivery: Delivery; latest: boolean; title?: { title: string | null; checked: boolean };
   run?: { data: RuntimeRunRecord | undefined; error: unknown; isFetching: boolean }; active: boolean; onCheckRun(id: string): void;
   actorId?: string | undefined;
@@ -235,6 +244,10 @@ function DeliveryRecord({ projectId, detail, delivery, latest, title, run, activ
       {latest && !current && (detail.task.state === "todo" || detail.task.state === "in_progress") && <StatusTag tone="history" label="属于旧修订" />}
     </div>
     <Fine>登记于 {date(delivery.createdAt)} · 登记者 {actorText(delivery.actorId)}{delivery.submittedByActorId ? ` · 提交者 ${actorText(delivery.submittedByActorId)}` : ""}</Fine>
+    {timing && <Fine>登记至开始验收 · {timing.startedAt ? elapsed(timing.registeredAt,timing.startedAt)
+      : timing.queueState === "withdrawn" ? "已撤回" : timing.queueState === "superseded" ? "已失效"
+      : !timing.signedAt && timing.queueState ? "已等待 " + elapsed(timing.registeredAt,new Date().toISOString()) : "缺开始记录"}
+      {"　"}登记至签收 · {timing.signedAt ? elapsed(timing.registeredAt,timing.signedAt) : "待签收"}</Fine>}
     <div className="flex flex-col gap-1">
       <p className="text-caption text-muted-foreground">固定成果</p>
       {target.kind === "document"
