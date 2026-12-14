@@ -128,10 +128,13 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
         CASE WHEN i.attention_id IS NULL AND a.task_id IS NULL THEN a.event_id END AS original_id,
         CASE
           WHEN i.attention_id IS NOT NULL THEN i.resolved_at IS NULL AND NOT EXISTS (
-            -- Keep the owner's long-stall item. The execution-loss notice already covers this original.
+            -- Keep the owner's long-stall item. An outstanding or posted execution-loss notice covers the same original.
             SELECT 1 FROM active_execution_loss_attention x
               WHERE x.project_id=i.project_id AND x.session_id=i.session_id AND x.event_id=i.source_id
-                AND x.created_at > now() - ($1::int * interval '1 day'))
+                AND (x.created_at > now() - ($1::int * interval '1 day') OR EXISTS (
+                  SELECT 1 FROM session_attention_delivery d
+                    WHERE d.project_id=x.project_id AND d.attention_id=x.attention_id
+                      AND (d.state='posted' OR d.attempted_at IS NOT NULL))))
           WHEN a.task_id IS NOT NULL THEN a.created_at > now() - ($1::int * interval '1 day')
           ELSE a.created_at > now() - ($1::int * interval '1 day')
             AND EXISTS (SELECT 1 FROM active_execution_loss_attention x

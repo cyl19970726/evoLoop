@@ -313,6 +313,9 @@ for (const [signal, description] of [["SIGTERM", "child termination"], ["SIGUSR2
     assert.equal(reminder?.causeMessageId, original, "the long threshold still makes this cause visible to the owner");
     await createAttention().tick();
     assert.equal(attempts.length, 1, "the existing execution-loss notice covers the same original");
+    const afterNoticeWindow = await pgSessionAttentionStore(pool).open(0);
+    assert.ok(!afterNoticeWindow.some(row => row.attentionId === reminder?.id && row.active),
+      "a posted notice still covers the same blocked original after the immediate delivery window");
   });
 }
 
