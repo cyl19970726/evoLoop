@@ -152,18 +152,23 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
       awaiting.push({ kind: "blocked_packet", id: r.packet_id, taskId: null, title: null, state: "blocked", since: iso(r.created_at)! });
     for (const r of await q(`SELECT request_id,task_id,question,created_at FROM decision_request WHERE project_id=$1 AND state='open' ORDER BY created_at LIMIT 20`))
       awaiting.push({ kind: "decision", id: r.request_id, taskId: r.task_id ?? null, title: String(r.question).slice(0, 80), state: "open", since: iso(r.created_at)! });
-    // A recovery gate closed for the threshold with messages queued behind it waits for someone to resume it.
-    for (const r of await q(`SELECT g.session_id,g.phase,g.updated_at,
+    // Show execution loss as soon as it is recorded. Other blocked gates use the existing age and queue threshold.
+    for (const r of await q(`SELECT g.session_id,g.phase,COALESCE(loss.created_at,g.updated_at) AS since,loss.attention_id AS loss_id,
         (SELECT count(*)::int FROM session_message m WHERE m.project_id=g.project_id AND m.session_id=g.session_id AND m.target_kind='owned' AND m.state='queued') AS queued,
         (SELECT rr.proposal->>'title' FROM runtime_session s JOIN role_definition d ON d.project_id=s.project_id AND d.role_id::text=s.role_id::text
            JOIN role_revision rr ON rr.project_id=d.project_id AND rr.role_id=d.role_id AND rr.revision_id=d.current_revision_id
           WHERE s.project_id=g.project_id AND s.session_id=g.session_id) AS role_title,
         (SELECT x.actor_id FROM session_recovery_decision x WHERE x.project_id=g.project_id AND x.session_id=g.session_id ORDER BY x.created_at DESC LIMIT 1) AS controller
-      FROM session_recovery_gate g WHERE g.project_id=$1 AND g.phase='blocked' AND g.updated_at < now() - make_interval(mins => ${GATE_ATTENTION_MINUTES})
-        AND EXISTS(SELECT 1 FROM session_message m WHERE m.project_id=g.project_id AND m.session_id=g.session_id AND m.target_kind='owned' AND m.state='queued')
-      ORDER BY g.updated_at LIMIT 20`))
-      awaiting.push({ kind: "recovery_gate", id: r.session_id, taskId: null, state: r.phase, since: iso(r.updated_at)!,
-        title: `${r.role_title ?? r.session_id}：恢复门 ${r.phase} 超过 ${GATE_ATTENTION_MINUTES} 分钟，${r.queued} 条消息排在后面`,
+      FROM session_recovery_gate g
+      LEFT JOIN LATERAL (SELECT a.attention_id,a.created_at FROM active_execution_loss_attention a
+        WHERE a.project_id=g.project_id AND a.session_id=g.session_id ORDER BY a.created_at,a.attention_id LIMIT 1) loss ON true
+      WHERE g.project_id=$1 AND (loss.attention_id IS NOT NULL OR (
+        g.phase='blocked' AND g.updated_at < now() - make_interval(mins => ${GATE_ATTENTION_MINUTES})
+        AND EXISTS(SELECT 1 FROM session_message m WHERE m.project_id=g.project_id AND m.session_id=g.session_id AND m.target_kind='owned' AND m.state='queued')))
+      ORDER BY (loss.attention_id IS NOT NULL) DESC,since LIMIT 20`))
+      awaiting.push({ kind: "recovery_gate", id: r.session_id, taskId: null, state: r.phase, since: iso(r.since)!,
+        ...(r.loss_id ? { executionLoss: true } : {}),
+        title: r.loss_id ? `${r.role_title ?? r.session_id}：Codex 执行连接中断，待核对原轮次（${r.queued} 条消息排队）` : `${r.role_title ?? r.session_id}：恢复门 ${r.phase} 超过 ${GATE_ATTENTION_MINUTES} 分钟，${r.queued} 条消息排在后面`,
         waitingOn: r.controller ? { kind: "actor", id: r.controller } : { kind: "reviewer", id: null } });
     // Closed recovery gates first, in the full snapshot as in the brief.
     awaiting.sort((a, b) => Number(b.kind === "recovery_gate") - Number(a.kind === "recovery_gate"));

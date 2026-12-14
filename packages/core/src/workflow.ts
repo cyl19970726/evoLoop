@@ -61,6 +61,7 @@ export interface WorkflowContext {
   nextId(): string;
   subjectsFor?: (actorId: string) => string[];
   methodResultReview?: MethodResultReview | undefined;
+  personalSubmitter?: string; // Taken from the stored personal response, never from delivery.record input.
   /** The repository read behind the `merged` completion boundary; absent: that boundary cannot be verified, so a Task that declares it cannot close. */
   mergeFacts?: MergeFactReader;
 }
@@ -76,6 +77,12 @@ const version = (actual: number, expected: number): void => {
       actual,
     );
 };
+async function releaseOnClosure(tx: Transaction, taskId: string, actorId: string, at: string, reason: string) {
+  const prior = await tx.team?.handoff(taskId);
+  if (prior?.state === "assigned" || prior?.state === "accepted")
+    await tx.team!.append({...prior, version: prior.version + 1, state: "released", actorId, at, note: reason});
+}
+
 async function requireCurrentPassedRun(tx: Transaction, delivery: Delivery): Promise<void> {
   if (!delivery.runId) return;
   const run = await tx.getRuntimeRun(delivery.runId);
@@ -215,6 +222,7 @@ export async function applyWorkflow({
   principal,
   now,
   nextId,
+  personalSubmitter,
   mergeFacts,
   subjectsFor,
   methodResultReview,
@@ -434,6 +442,7 @@ export async function applyWorkflow({
         throw new DomainError("INVALID_STATE", "task is already todo");
       if ((await tx.listRuntimeRuns(task.id)).some(run => ["requested", "dispatching", "running", "unknown"].includes(run.state)))
         throw new DomainError("TASK_BUSY", "resolve the current or uncertain run before changing lifecycle");
+      if (c.type === "task.cancel") await releaseOnClosure(tx, task.id, actorId, now, c.reason);
       const next = c.type === "task.cancel" ? "cancelled" : "todo";
       const revision = await newTaskRevision(tx, task, actorId, now, nextId, next, c.reason);
       for (const impact of (await tx.listImpacts(task.id)).filter(item => item.state === "pending"))
@@ -449,7 +458,7 @@ export async function applyWorkflow({
       // A delivery that repeats an artifact the consumer already sent back, against an unchanged Task, is refused (Task 399fdac2).
       await assertNotRejectedResubmission(tx, task.id, { artifactRevision: c.artifactRevision, contentHash: c.contentHash });
       const proposal = await tx.getTaskProposal(task.id);
-      let submittedByActorId: string | null = actorId;
+      let submittedByActorId: string | null = personalSubmitter ?? actorId;
       let sourceRunVersion: number | null = null;
       if (c.runId) {
         const run = found(await tx.getRuntimeRun(c.runId), "source Run");
@@ -662,6 +671,7 @@ export async function applyWorkflow({
         taskRevisionId: revision.id, ...closureEvidence, acceptanceResult: "met",
         acceptanceEvidence: c.acceptanceEvidence, reason: c.reason, actorId, createdAt: now };
       await tx.insertTaskClosure(closure);
+      await releaseOnClosure(tx, task.id, actorId, now, c.reason);
       await askToLookAtResult(tx, task, principal, now, nextId, methodResultReview, subjectsFor);
       return result(c.operationId, task.id, revision.id, revision.version);
     }

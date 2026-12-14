@@ -13,14 +13,7 @@ import { dayNumber, type JourneyMilestone } from "../stages";
 import { GoalGaps } from "./JourneyGoalGaps";
 import { GoalCreateForm, GoalReviseForm, StageProposeForm, goalFieldLabels } from "./JourneyForms";
 import { Disclosure, RevisionHistory, link, muted } from "./journeyParts";
-import { goalDeadlineDate, milestonePath } from "./journeyPresentation";
-
-/** The goal's own words without the date it opens with, up to the first full stop: the card's one line. */
-export function goalShort(outcome: string): string {
-  const text = outcome.trim();
-  const deadline = goalDeadlineDate(text);
-  return ((deadline ? text.replace(/^(?:到|截至)\s*\d{4}-\d{2}-\d{2}[，、。\s]*/u, "") : text).split(/[:：。]|\.(?=\s|$)/u, 1)[0] ?? "").trim();
-}
+import { goalDeadlineDate, goalShort, milestonePath } from "./journeyPresentation";
 
 export function GoalCard({ context, active, goal, paused, today, milestones, projectionError }: {
   context: MutationContext; active: boolean; goal: Goal; paused: string | null; today: string | undefined;

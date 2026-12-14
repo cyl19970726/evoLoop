@@ -133,7 +133,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
         ...base, id: row.stageId, shortName: row.shortName, state: status === "achieved" ? "reviewed" : "active", status,
         tasks: { inProgress: counts.total - counts.closed, blocked: 0, notStarted: 0, ...counts }, goalId: key(9), checkMethod,
       });
-      await route.fulfill({ json: { ...value, stages: [stage(active, { total: 3, closed: 0 }), stage(review, { total: 1, closed: 0 }, "overdue_awaiting_review", reviewMethod),
+      await route.fulfill({ json: { ...value, today: now.toISOString().slice(0, 10), stages: [stage(active, { total: 3, closed: 0 }), stage(review, { total: 1, closed: 0 }, "overdue_awaiting_review", reviewMethod),
         stage(idle, { total: 0, closed: 0 }), stage(achieved, { total: 1, closed: 1 }, "achieved", reviewMethod),
         stage(needsReview, { total: 2, closed: 2 }, "overdue_awaiting_review", reviewCheckMethod),
         stage(noReviewer, { total: 1, closed: 1 }, "overdue_awaiting_review", comparisonMethod)], currentStageId: active.stageId } });

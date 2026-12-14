@@ -20,6 +20,9 @@ function projectRoutes(params) {
     // The one pending basis change of the featured task (its detail lists the same impact).
     "/impacts": work.taskDetail(work.tasks.t1).impacts,
     "/acceptance-relay/mine": { items: [] },
+    "/handoffs/inbox": page(process.env.FIXTURE_TEAM_HANDOFF === "1" ? [{
+      ...work.taskDetail(work.personalTask).personalHandoff, title: work.personalTask.title, stale: false,
+    }] : []),
     "/tasks": work.taskListPage(),
     "/work-management/index": params.get("view") === "documents" ? work.documentWorkIndex() : work.workIndex(includeClosed),
     "/jump/titles": jumpTitles(params.get("q") ?? ""),

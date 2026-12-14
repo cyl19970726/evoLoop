@@ -23,7 +23,7 @@ import { ContextPanelContent, useContextPanel } from "../../shared/ui/ContextPan
 import { ReturnLink } from "../../shared/ui/ReturnLink";
 import { taskOrigin } from "./taskOrigin";
 import { legacyDecisionLabel } from "./taskListPresentation";
-import { assignmentRecordSection, navigateTaskTab, scrollToTaskSection, taskSectionHref, taskRunFromHash, taskSectionFromHash, taskSessionReturn, type TaskSection } from "../../shared/taskNavigation";
+import { assignmentRecordSection, personalHandoffSection, navigateTaskTab, scrollToTaskSection, taskSectionHref, taskRunFromHash, taskSectionFromHash, taskSessionReturn, type TaskSection } from "../../shared/taskNavigation";
 import { leaderProjectionMatchesTask } from "../../shared/leaderWorkLoad";
 import { ResponsibleName, RoleName } from "../../shared/ui/RecordName";
 import type { ReadState } from "./taskFactsPresentation";
@@ -72,7 +72,7 @@ function moreRequested(path: string, projectId: string, taskId: string): boolean
   const [pathname, query = ""] = path.split("?");
   if (pathname !== taskSectionHref(projectId, taskId)) return false;
   const params = new URLSearchParams(query);
-  return params.get("section") !== assignmentRecordSection && ["tab", "revision", "run", "section", "observation"].some(key => params.has(key));
+  return params.get("section") !== assignmentRecordSection && params.get("section") !== personalHandoffSection && ["tab", "revision", "run", "section", "observation"].some(key => params.has(key));
 }
 
 function assignmentRecordRequested(path: string, projectId: string, taskId: string): boolean {
@@ -210,6 +210,24 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     });
     return () => window.cancelAnimationFrame(frame);
   }, [detail, id, projectId, selectedRevision, tab, landingVersion]);
+  const handoffLanding = useRef<string | null>(null);
+  useEffect(() => {
+    const [path, query] = currentPath().split("?");
+    const section = new URLSearchParams(query).get("section");
+    if (!active || path !== taskSectionHref(projectId, id) || section !== personalHandoffSection) {
+      handoffLanding.current = null;
+      return;
+    }
+    if (handoffLanding.current === path || tab !== "overview" || selectedRevision || detail?.task.id !== id) return;
+    const frame = window.requestAnimationFrame(() => {
+      const target = page.current?.querySelector<HTMLElement>("[data-personal-handoff]");
+      if (!target || target.closest("[hidden]")) return;
+      handoffLanding.current = path;
+      target.scrollIntoView({ block: "start" });
+      target.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [active, detail, id, landingVersion, leaderTask, projectId, selectedRevision, tab]);
   useEffect(() => {
     if (!active || !detail || detail.task.id !== id || selectedRevision) return;
     const params = new URLSearchParams(currentPath().split("?")[1] ?? "");

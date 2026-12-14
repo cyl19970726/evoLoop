@@ -1,4 +1,5 @@
 import type { CSSProperties, LiHTMLAttributes, ReactNode } from "react";
+import type { Goal } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Chip, Meter, StackedBar, cn, toneColor, type Tone } from "@evoloop/ui";
 import { holdSummary, holdTarget } from "../../shared/providerHoldPresentation";
@@ -7,7 +8,7 @@ import { timingDuration } from "../../shared/taskTiming";
 import { useHoldSentence } from "../../shared/ui/HoldSentence";
 import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
 import { href } from "../../shared/ui/shared";
-import { currentFollowUpTask, TaskCurrentResponsibility } from "../workflow";
+import { currentFollowUpTask, goalDeadlineDate, goalShort, TaskCurrentResponsibility } from "../workflow";
 import { reviewInitiation, type DailyWork } from "./dailyReport";
 import { todayGroupLabels, todayGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
 import { originTones, useHumanCheck } from "../../shared/taskSource";
@@ -15,7 +16,7 @@ import { returnReason as sharedReturnReason } from "../../shared/readerText";
 import { taskObservationHref } from "../../shared/taskNavigation";
 import { OriginChip } from "../../shared/ui/OriginChip";
 import type { ReportTaskFacts } from "../../shared/taskFacts";
-import { shortWhen } from "./todayPresentation";
+import { dayNumberOf, shortWhen } from "./todayPresentation";
 import { firstReportSentence, originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type LaterWork, type OriginKind, type TodayMilestone } from "./todayWork";
 
 const link = pageLink;
@@ -204,9 +205,13 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
   </section>;
 }
 
+const journeyGoalHref = (projectId: string, goalId?: string) =>
+  href(projectId, "journey") + (goalId ? `?goal=${encodeURIComponent(goalId)}` : "");
+
 /** The opening figures: what waits on the reader, today's work by whose hands it is in, the rolling day, and the way to the goal. */
-export function SummaryTiles({ projectId, decisions, rows, lastDay, deadline, milestones, milestoneState, pending }: { projectId: string; decisions: number | null;
-  rows: readonly DailyWork[]; lastDay: LastDayFacts; deadline: string; milestones: readonly Milestone[];
+export function SummaryTiles({ projectId, decisions, rows, lastDay, goalId, goalName, deadline, milestones, milestoneState, pending }: {
+  projectId: string; decisions: number | null; rows: readonly DailyWork[]; lastDay: LastDayFacts; goalId?: string; goalName?: string;
+  deadline: string; milestones: readonly Milestone[];
   /** What the tile says when there is no milestone to count: 还没有里程碑, 正在读取里程碑 or 里程碑暂未读回. */
   milestoneState: string; pending: boolean }) {
   const tileBase = "rounded-lg border shadow-card flex min-w-0 flex-col gap-0.5 px-4 py-3.5 text-foreground no-underline outline-none transition-colors duration-150 focus-visible:shadow-[var(--focus-ring)] [overflow-wrap:anywhere]";
@@ -236,22 +241,34 @@ export function SummaryTiles({ projectId, decisions, rows, lastDay, deadline, mi
       <span className={figure}>{pending ? "—" : lastDay.completed.length}<span className={unit}>项完成</span></span>
       <span className={note}>{pending ? "正在核对" : `${lastDay.returned.length} 项被打回 · ${lastDay.proposed.length} 项新提出`}</span>
     </a>
-    <a data-today-figure="milestones" href={href(projectId, "journey")} className={tile}>
+    <a data-today-figure="milestones" href={journeyGoalHref(projectId, goalId)} className={tile}>
+      {goalName && <span className={cn(note, "font-medium")}>{goalName}</span>}
       <span className={muted}>{deadline}</span>
       <StackedBar className="py-3" label={`${milestones.length} 个里程碑`} segments={[
         { value: achieved, tone: "idle", label: "已达成" }, { value: review, tone: "waiting", label: "等你回看" },
         { value: working, tone: "running", label: "在做" }, ...(other > 0 ? [{ value: other, tone: "violet" as const, label: "其他" }] : [])]} />
-      <span className={note}>{milestones.length ? `${milestones.length} 个里程碑：${achieved} 已达成 · ${review} 等你回看 · ${working} 在做` : milestoneState}</span>
+      <span className={note}>{milestones.length ? `${milestones.length} 个里程碑：${achieved} 已达成 · ${review} 等你回看 · ${working + other} ${other ? "没做完" : "在做"}` : milestoneState}</span>
     </a>
   </div>;
 }
 
-/** The current goal's milestones (the same set the opening tile counts); the other goals' are one link to the goal page. */
-export function MilestoneSection({ projectId, milestones, others, loading, failed }: { projectId: string; milestones: readonly Milestone[]; others: number; loading: boolean; failed: boolean }) {
+/** The current goal's milestones and links to the other goals' own pages. */
+export function MilestoneSection({ projectId, goalId, milestones, goals, allMilestones, today, loading, failed }: {
+  projectId: string; goalId?: string; milestones: readonly Milestone[]; goals: readonly Goal[]; allMilestones: readonly Milestone[];
+  today?: string; loading: boolean; failed: boolean;
+}) {
+  const day = dayNumberOf(today);
+  const selected = goals.find(goal => goal.id === goalId);
+  const selectedDue = dayNumberOf(goalDeadlineDate(selected?.outcome.trim() ?? ""));
+  const otherGoals = goalId ? goals.filter(goal => goal.id !== goalId) : [];
+  const reviewsByGoal = new Map<string, number>();
+  for (const { group, stage } of allMilestones) {
+    if (group === "review" && stage.goalId) reviewsByGoal.set(stage.goalId, (reviewsByGoal.get(stage.goalId) ?? 0) + 1);
+  }
   return <section aria-labelledby="today-milestones" data-today-block="milestones" className={section}>
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
       <h2 id="today-milestones" className={heading}>里程碑走到哪</h2>
-      <a className={cn(link, "text-label")} href={href(projectId, "journey")}>看目标与里程碑</a>
+      <a className={cn(link, "text-label")} href={journeyGoalHref(projectId, goalId)}>看目标与里程碑</a>
     </div>
     {(loading || failed) && <p role="status" className={cn(muted, "m-0")}>{failed ? "里程碑暂未读回。" : "正在读取里程碑。"}</p>}
     {milestones.length > 0 && <ul className={cn(todayPanel, "m-0 list-none divide-y divide-border py-1")}>{milestones.map(({ stage, group, shortStatus, gap, awaitingReview, successors }) => {
@@ -268,7 +285,14 @@ export function MilestoneSection({ projectId, milestones, others, loading, faile
           {successors.map(next => <span key={next.id}> · 等<a className={link} href={href(projectId, "task", next.id)}>{todayText(next.title) || "后续任务"}</a></span>)}</span>
       </li>;
     })}</ul>}
-    {!loading && !failed && !milestones.length && <p className="m-0 text-small text-text-secondary">{others ? "当前目标还没有里程碑。" : "还没有里程碑。"}</p>}
-    {others > 0 && <a data-daily-other-milestones="" className={cn(link, "text-label")} href={href(projectId, "journey")}>其他目标的 {others} 个里程碑</a>}
+    {!loading && !failed && !milestones.length && <p className="m-0 text-small text-text-secondary">{goalId ? "当前目标还没有里程碑。" : "当前目标的里程碑未核出。"}</p>}
+    {otherGoals.map(goal => {
+      const due = goalDeadlineDate(goal.outcome.trim());
+      const finish = dayNumberOf(due);
+      const earlier = day !== null && finish !== null && finish < Math.min(day, selectedDue ?? day);
+      return <a key={goal.id} data-daily-other-milestones={goal.id} className={cn(link, "text-label [overflow-wrap:anywhere]")} href={journeyGoalHref(projectId, goal.id)}>
+        {earlier ? "更早的目标" : "其他目标"} · {todayText(goalShort(goal.outcome)) || "目标尚未登记"} · {loading || failed ? "待回看数未读回" : `${reviewsByGoal.get(goal.id) ?? 0} 个等你回看`}
+      </a>;
+    })}
   </section>;
 }

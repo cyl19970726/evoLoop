@@ -18,6 +18,8 @@ export const commandPermissionPolicy = {
   "team.configure": management(true),
   "team.dispatch": management(true),
   "task.handoff.respond": task(),
+  "task.handoff.approve": task(true),
+  "task.handoff.sendBack": task(true),
   "task.handoff.release": task(true),
   "project.create": management(),
   "project.member.name.set": management(),

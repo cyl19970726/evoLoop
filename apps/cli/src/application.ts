@@ -26,7 +26,7 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version"]);
+const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition"]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
 const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management"];
 function uuid(value: string | undefined, label: string): string {
@@ -132,6 +132,7 @@ const help = {
     "team show --project UUID (current revision and exact names)",
     "work assign TASK_UUID --to NAME --task-version N --team-version N --reason TEXT [--operation UUID] --project UUID",
     "work inbox | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID",
+    "work handoff approve|send-back TASK_UUID --version N --reason TEXT [--condition N (required for send-back)] [--operation UUID] --project UUID",
     "work handoff accept|return|submit|release TASK_UUID --version N --reason TEXT [--operation UUID] --project UUID",
     "role runtime show ROLE_UUID --project UUID (bound runtime and the skills the Role has now, read live)",
     "role runtime set ROLE_UUID --project UUID [--provider codex|claude] [--project-skills on|off] [--personal on|off] [--builtin on|off] [--add NAMES|none] [--remove NAMES|none] --reason TEXT [--operation UUID] (binds the runtime once; afterwards only skills change; reads back)",
@@ -242,7 +243,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   }
   if (action === "work" && (args.words[1] === "assign" || args.words[1] === "handoff")) {
     const assign = args.words[1] === "assign";
-    check(args, assign ? 3 : 4, ["project", "operation", "reason", ...(assign ? ["to", "team-version", "task-version"] : ["version"])]);
+    check(args, assign ? 3 : 4, ["project", "operation", "reason", ...(assign ? ["to", "team-version", "task-version"] : ["version", ...(args.words[2] === "send-back" ? ["condition"] : [])])]);
     const n = (key: string) => {
       const value = option(args, key);
       if (!value || !/^[1-9]\d*$/.test(value)) throw new UsageError(`--${key} must be a positive integer.`);
@@ -254,6 +255,8 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if (assign) return issue(commandSchema.parse({ ...base, type: "team.dispatch", to: option(args, "to"),
       expectedTaskVersion: n("task-version"), expectedTeamVersion: n("team-version"), reason }));
     const action = args.words[2], expectedVersion = n("version");
+    if (action === "approve") return issue({ ...base, type: "task.handoff.approve", expectedVersion, reason });
+    if (action === "send-back") return issue({ ...base, type: "task.handoff.sendBack", expectedVersion, reason, conditionNumber: n("condition") });
     return issue(commandSchema.parse(action === "release" ? { ...base, type: "task.handoff.release", expectedVersion, reason }
       : { ...base, type: "task.handoff.respond", expectedVersion, action, evidence: reason }));
   }
