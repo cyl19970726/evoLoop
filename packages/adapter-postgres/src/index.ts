@@ -326,7 +326,7 @@ class PgReader implements Reader {
     return rows[0].count;
   }
   async openTaskCommunicationParticipants(taskId: string) {
-    const { rows } = await this.client.query<{ actor_id: string; session_id: string | null }>(`
+    const { rows } = await this.client.query<{ actor_id: string | null; session_id: string | null }>(`
       WITH open_task AS (
         SELECT current_revision_id FROM task WHERE project_id=$1 AND task_id=$2 AND state NOT IN ('done','cancelled')
       ), assignment AS (
@@ -340,20 +340,34 @@ class PgReader implements Reader {
         SELECT p.consumer FROM task_proposal p JOIN task_revision r
           ON r.project_id=p.project_id AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id
         WHERE p.project_id=$1 AND p.task_id=$2 ORDER BY r.version DESC LIMIT 1
+      ), claimed_channel AS (
+        SELECT d.collaboration_recipient_actor_id recipient, d.collaboration_issuer_actor_id issuer, c.session_id
+        FROM resident_queue_claim c
+        JOIN LATERAL (SELECT a.run_id FROM resident_queue_attempt a
+          WHERE a.project_id=c.project_id AND a.claim_id=c.claim_id ORDER BY a.sequence DESC LIMIT 1) latest ON true
+        JOIN discussion d ON d.project_id=c.project_id AND d.collaboration_run_id=latest.run_id
+          AND d.task_id=c.task_id AND d.collaboration_session_id=c.session_id AND d.kind='task_collaboration'
+        WHERE c.project_id=$1 AND c.task_id=$2 AND c.released_at IS NULL
       ), participants(actor_id,session_id) AS (
-        SELECT recipient_actor_id, target_id FROM assignment WHERE target_kind='owned'
+        SELECT recipient,session_id FROM claimed_channel
+        UNION SELECT issuer,NULL FROM claimed_channel
+        UNION SELECT NULL,u.session_id FROM runtime_run u WHERE u.project_id=$1 AND u.task_id=$2
+          AND u.state IN ('requested','dispatching','running','unknown')
+          AND NOT EXISTS (SELECT 1 FROM resident_queue_attempt a WHERE a.project_id=u.project_id AND a.run_id=u.run_id)
+        UNION
+        SELECT recipient_actor_id, target_id FROM assignment WHERE target_kind='owned' AND recipient_actor_id IS NOT NULL
         UNION SELECT r.actor_id, NULL FROM assignment a JOIN task_session_assignment_revision r
           ON r.project_id=a.project_id AND r.task_id=a.task_id AND r.state='assigned'
           AND r.version=CASE WHEN a.state='assigned' THEN a.version ELSE a.version-1 END
         UNION SELECT source_actor_id, NULL FROM live_line
-        UNION SELECT pinned_actor_id, session_id FROM live_line
+        UNION SELECT pinned_actor_id, session_id FROM live_line WHERE pinned_actor_id IS NOT NULL
         UNION SELECT consumer, NULL FROM proposal
         UNION SELECT recipient_actor_id, session_id FROM task_acceptance_relay JOIN open_task ON task_revision_id=current_revision_id
           WHERE project_id=$1 AND task_id=$2 AND state IN ('pending','blocked','linked')
         UNION SELECT recipient_actor_id, NULL FROM handoff JOIN open_task ON task_revision_id=current_revision_id WHERE state IN ('assigned','accepted')
         UNION SELECT assigned_by, NULL FROM handoff JOIN open_task ON task_revision_id=current_revision_id WHERE state IN ('assigned','accepted')
       )
-      SELECT actor_id,session_id FROM participants WHERE actor_id<>'' AND EXISTS (SELECT 1 FROM open_task)
+      SELECT actor_id,session_id FROM participants WHERE (actor_id<>'' OR session_id IS NOT NULL) AND EXISTS (SELECT 1 FROM open_task)
     `, [this.projectId, taskId]);
     return rows.map(row => ({actorId:row.actor_id, sessionId:row.session_id}));
   }

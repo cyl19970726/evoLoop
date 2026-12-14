@@ -229,12 +229,15 @@ test("a busy Session makes entries wait; on its Run's end the first entry is con
   const busyRun = randomUUID();
   await apply({ type: "runtime.run.reserve", projectId: p, operationId: randomUUID(), runId: busyRun, taskId: busy, sessionId: session,
     expectedVersion: (await task(busy)).version, input: "Current work" });
+  const directParticipants = () => uow.read(p, reader => reader.openTaskCommunicationParticipants!(busy));
+  assert.ok((await directParticipants()).some(row => row.sessionId === session && row.actorId === null));
   const a = await newTask("Line A"), b = await newTask("Line B");
   await append(a); await append(b);
   await settle();
   assert.deepEqual((await entries()).map(e => e.state), ["queued", "queued"], "busy: both wait, nothing is suspended");
 
   await finishRun(busyRun);
+  assert.ok(!(await directParticipants()).some(row => row.sessionId === session));
   await settle();
   let entryA = await entryOf(a);
   assert.equal(entryA.state, "starting"); assert.equal(entryA.step, "confirm", "the Session is asked first");
@@ -1130,8 +1133,21 @@ test("a task-scoped message is saved with its basis and the dispatcher refuses i
   assert.equal((await service.execute(reviewer,message)).status,"applied");
   assert.deepEqual((await workflow.getSessionMessageRecord(lead,p,message.messageId))!.context,message.context);
   await messages.preflightDispatch(p,message.messageId);
+  const {PgDirectInputs} = await import("../src/direct-input.ts");
+  const inputs = new PgDirectInputs(pool);
+  const insert = {inputId:randomUUID(),operationId:randomUUID(),content:"related work",
+    expectedTurnId:"already-ended",context:message.context};
+  const grant = {projectId:p,sessionId:session,senderActorId:reviewer.actorId,receiverActorId:worker.actorId,
+    receiverRoleId:role,cwd:"/tmp/line",enabled:true,canSteer:true,canStart:true};
+  const fallback = await inputs.reserve(p,session,reviewer.actorId,insert,grant,"");
+  assert.equal(fallback.record.queuedMessageId,insert.inputId);
+  assert.deepEqual(fallback.record.context,message.context);
+  assert.deepEqual((await workflow.getSessionMessageRecord(lead,p,insert.inputId))!.context,message.context);
+  await assert.rejects(inputs.reserve(p,session,reviewer.actorId,{...insert,context:undefined},grant,""),{code:"INPUT_ID_CONFLICT"});
+  await messages.preflightDispatch(p,insert.inputId);
   await apply({type:"task.cancel",projectId:p,operationId:randomUUID(),expectedVersion:1,taskId,reason:"case closed"});
   assert.deepEqual(await actors(),[]);
+  await assert.rejects(messages.preflightDispatch(p,insert.inputId),/规则三/);
   await assert.rejects(messages.preflightDispatch(p,message.messageId),/规则三/);
   // A closed task does not prevent asking someone to decide, which has its own authority and named recipient.
   const decision = await service.execute(lead,{type:"decision.request.create",projectId:p,operationId:randomUUID(),

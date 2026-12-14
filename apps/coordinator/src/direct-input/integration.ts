@@ -1,3 +1,4 @@
+import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { describeTurnEffort } from "@evoloop/core";
@@ -43,7 +44,7 @@ export type DirectInputAdmissionDeps={
  */
 export function createDirectInputAdmission(deps:DirectInputAdmissionDeps){
   const session=(projectId:string,sessionId:string)=>readSession(deps.uow,projectId,sessionId);
-  const admission=async(principal:Principal,projectId:string,sessionId:string):
+  const admission=async(principal:Principal,projectId:string,sessionId:string,context?:MessageTaskContext):
     Promise<{grant:DirectInputGrant;binding:RuntimeBinding}>=>{
     if(!hasPermission(principal,projectId,"session")||!mayAccessSession(principal,projectId,sessionId))
       throw new DomainError("FORBIDDEN","Session writer required");
@@ -55,12 +56,12 @@ export function createDirectInputAdmission(deps:DirectInputAdmissionDeps){
     let routeProblem: string | null = null;
     const ordinary = deps.ordinaryGrant
       ? await deps.uow.read(projectId, reader => deps.ordinaryGrant!(reader, { projectId, sender: principal.actorId,
-          origin: principal.origin, action: "message" }, owner)).catch(error => {
+          origin: principal.origin, ...context, action: "message" }, owner)).catch(error => {
           if (!(error instanceof DomainError)) throw error;
           routeProblem = error.message;
           return null;
         })
-      : configured.sessionMessages?.enabled ? findDispatchGrant(configured.sessionMessages,
+      : !context && configured.sessionMessages?.enabled ? findDispatchGrant(configured.sessionMessages,
           { projectId, senderActorId:principal.actorId, senderOrigin:principal.origin }, owner) : null;
     // Name what is missing, so a refused sender knows which authorization to ask for (no grant values are echoed).
     const missing:string[]=[];
@@ -110,8 +111,8 @@ export function createDirectInputService(deps:{
     },
     // Drain mode: while new Turns are held, an idle Session cannot be started by direct input (it is saved as a queued message);
     // adding to a Turn already running is unaffected.
-    admission:async(principal,projectId,sessionId)=>{
-      const admitted=await admission(principal,projectId,sessionId);
+    admission:async(principal,projectId,sessionId,context)=>{
+      const admitted=await admission(principal,projectId,sessionId,context);
       return {...admitted,grant:{...admitted.grant,canStart:admitted.grant.canStart&&!(await deps.holdNewStarts?.())}};
     },
   });

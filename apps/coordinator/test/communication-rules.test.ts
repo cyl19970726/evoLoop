@@ -71,3 +71,26 @@ test("explicit grants retain their bound quota and Hub authority matches the pre
   config.sessionMessages!.grants.push({...grant,senderActorId:"reviewer"});
   assert.equal((await send("reviewer","worker")).maxTurns,3);
 });
+
+test("an active direct Run identifies its exact business signer independently of the reservation actor", async () => {
+  const {authority, reader} = fixture();
+  const scopedReader = {...reader,
+    getRuntimeSession:async (id:string) => id === target("worker").id ? target("worker") : null,
+    getTaskRevision: async (id:string, rev:string) => id==="open" && rev==="fixed" ? {} : null,
+    openTaskCommunicationParticipants: async () => [{actorId:null, sessionId:target("worker").id},{actorId:"reviewer",sessionId:null}],
+  } as Reader;
+  const send = (from:string, to:string, revision="fixed") => authority.ordinaryGrant(scopedReader,
+    {projectId,sender:from,action:"message",taskId:"open",taskRevisionId:revision},target(to));
+  assert.equal((await send("worker","reviewer")).receiverActorId,"reviewer");
+  assert.equal((await send("reviewer","worker")).receiverActorId,"worker");
+  await assert.rejects(send("reviewer","other-human"),/规则三/);
+  await assert.rejects(send("worker","reviewer","unrelated"),{code:"TASK_REVISION_MISMATCH"});
+});
+
+test("an explicitly declared business identity takes precedence over the notice recipient", async () => {
+  const {config, reader} = fixture();
+  const auth = credentials.map(e => e.actorId === "lead" ? {...e,senderClass:"session" as const} : e);
+  const authority = createCommunicationAuthority(async()=>config,async()=>auth);
+  await assert.rejects(authority.ordinaryGrant(reader,{projectId,sender:"lead",action:"message"},target("worker")), /业务会话.*冲突/);
+  await assert.rejects(authority.ordinaryGrant(reader,{projectId,sender:"worker",action:"message"},target("lead")), /业务会话.*冲突/);
+});

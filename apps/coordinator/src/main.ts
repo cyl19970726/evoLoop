@@ -701,7 +701,7 @@ const messageService = new SessionMessageService({ uow, clock, ids,
   }
   if (!await currentSessionExecutionAuthority(session)) return null;
   const grant = await communication.ordinaryGrant(reader, {projectId:message.projectId, sender:message.senderActorId,
-    origin:message.senderOrigin, action:"message", taskId:message.context?.taskId}, session);
+    origin:message.senderOrigin, action:"message", ...message.context}, session);
   if (!grant || !await currentProjectWriter(message.projectId, grant.receiverActorId)) return null;
   try { return await realpath(session.cwd) === session.cwd ? grant : null; } catch { return null; }
 } });
@@ -711,10 +711,10 @@ const sessionUsability = createSessionUsability({ query: (sql, params) => pool.q
     return { materialCli: configured.runtime?.enabled ? configured.runtime.materialCli : [], roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [] }; },
   projectWriter: (projectId, actorId) => currentProjectWriter(projectId, actorId) });
 const sessionCommunicationGrant = async (projectId: string, session: RuntimeSessionRecord, sender: string,
-  origin?: "hub", receiver?: string, taskId?: string) => {
+  origin?: "hub", receiver?: string, taskId?: string, taskRevisionId?: string) => {
   try {
     return await uow.read(projectId, reader => communication.ordinaryGrant(reader,
-      { projectId, sender, origin, receiver, taskId, action: "message" }, session));
+      { projectId, sender, origin, receiver, taskId, taskRevisionId, action: "message" }, session));
   } catch (error) {
     if (!(error instanceof DomainError)) throw error;
     return null;
@@ -725,8 +725,8 @@ const acceptanceCapabilityProblems = acceptanceCapabilityProblemsFor({
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return {
       boundRecipient: (projectId, session) => (current.runtime?.enabled ? selectMaterialCli(current.runtime.materialCli, projectId, session.id, session.actorId, undefined, session.roleId) : null)?.cliActorId ?? null,
-      messageGrant: async (projectId, session, sender, receiver) =>
-        !!await sessionCommunicationGrant(projectId, session, sender, undefined, receiver),
+      messageGrant: async (projectId, session, sender, receiver, context) =>
+        !!await sessionCommunicationGrant(projectId, session, sender, undefined, receiver, context?.taskId, context?.taskRevisionId),
     };
   },
   executionAuthority: session => currentSessionExecutionAuthority(session), projectWriter: (projectId, actorId) => currentProjectWriter(projectId, actorId), usability: sessionUsability });
@@ -841,7 +841,7 @@ const businessBeforeMessage = sessionMessageCanStart({ workflow: service, servic
 /** Who sent a message, as the receiving Session is told (sender.ts resolveSenderClass): from the identity file's stated senderClass, never from a Role. */
 const senderClassResolver = async (): Promise<(from: SenderFrom) => SenderClass> => {
   const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-  return createSenderClassOf({ identities: await currentIdentity(), notices: projectId => current.leaderResultNotices?.targets.find(t => t.projectId === projectId),
+  return createSenderClassOf({ identities: await currentIdentity(), notices: projectId => current.leaderResultNotices?.enabled ? current.leaderResultNotices.targets.find(t => t.projectId === projectId) : undefined,
     grants: current.sessionMessages?.enabled ? current.sessionMessages.grants : [] });
 };
 const senderClassOf = async (from: SenderFrom): Promise<SenderClass> => (await senderClassResolver())(from);
@@ -856,7 +856,7 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
     const session=await messageService.session(message.projectId,message.target.sessionId);
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     const grant = await sessionCommunicationGrant(message.projectId, session, message.senderActorId,
-      message.senderOrigin ?? undefined, undefined, message.context?.taskId);
+      message.senderOrigin ?? undefined, undefined, message.context?.taskId, message.context?.taskRevisionId);
     const material=current.runtime?.enabled ? selectMaterialCli(current.runtime.materialCli,message.projectId,
       session.id,session.actorId,undefined,session.roleId) : null;
     if(!grant||!material||material.cliActorId!==grant.receiverActorId||

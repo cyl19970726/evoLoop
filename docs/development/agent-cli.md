@@ -332,6 +332,8 @@ Task 或 Document 列表使用不可伪造业务含义的 base64url 位置；它
 ```sh
 npm run --silent cli -- session input send "$SESSION_UUID" --project "$PROJECT_ID" --mode insert --content "补充：先看 PR 346"
 npm run --silent cli -- session input send "$SESSION_UUID" --project "$PROJECT_ID" --mode queue --file ./note.txt
+# 按任务参与关系联系经办会话，两种 mode 都接受这对参数
+npm run --silent cli -- session input send "$SESSION_UUID" --project "$PROJECT_ID" --mode insert --context-task "$TASK_ID" --context-revision "$TASK_REVISION_ID" --file ./note.txt
 npm run --silent cli -- session input show "$SESSION_UUID" "$INPUT_UUID" --project "$PROJECT_ID"
 ```
 

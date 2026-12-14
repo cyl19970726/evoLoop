@@ -103,7 +103,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   listTaskClosures(taskId: string): Promise<TaskClosure[]>;
   listMemberNames?(): Promise<{ memberId: string; displayName: string | null; version: number }[]>;
   /** Current participants of an open Task, from project-scoped assignment, line, handoff and acceptance records. */
-  openTaskCommunicationParticipants?(taskId: string): Promise<Array<{ actorId: string; sessionId: string | null }>>;
+  openTaskCommunicationParticipants?(taskId: string): Promise<Array<{ actorId: string | null; sessionId: string | null }>>;
   getProject(): Promise<Project | null>;
   getDocument(id: string): Promise<Document | null>;
   getDocumentRevision(documentId: string, revisionId: string): Promise<DocumentRevision | null>;

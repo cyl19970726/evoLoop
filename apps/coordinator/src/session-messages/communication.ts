@@ -8,6 +8,7 @@ import { isProjectWriter } from "../auth.js";
 import type { loadIntegrations } from "../configuration.js";
 import { scheduleGrantCredential } from "../scheduling/pump.js";
 import { lineRecipientBinding } from "../session-line/recipient.js";
+import { resolveSenderClass } from "./sender.js";
 import { findDispatchGrant } from "./send-authority.js";
 
 type Settings = Awaited<ReturnType<typeof loadIntegrations>>;
@@ -17,11 +18,12 @@ function identityClass(config: Settings, identities: AuthConfig, projectId: stri
   if (!actorId) return null;
   const entry = identities.find(e => e.actorId === actorId && e.projectIds.includes(projectId));
   if (!entry) return null;
-  const notice = config.leaderResultNotices?.enabled && config.leaderResultNotices.targets.find(t => t.projectId === projectId);
-  if (entry.senderClass === "leader" || entry.senderClass === "requirements" || notice && notice.receiverActorId === actorId ||
-      entry.identityKind === "human" && config.projectOwners.some(o => o.projectId === projectId && o.actorId === actorId)) return "central";
+  const notice = config.leaderResultNotices?.enabled ? config.leaderResultNotices.targets.find(t => t.projectId === projectId) : undefined;
+  const { kind } = resolveSenderClass(identities, notice, projectId, actorId);
+  if (kind === "leader" || kind === "requirements" ||
+      (kind === "user" && config.projectOwners.some(o => o.projectId === projectId && o.actorId === actorId))) return "central";
   const scheduling = config.scheduling;
-  if (notice && notice.senderActorId === actorId) return "scheduler";
+  if (kind === "system") return "scheduler";
   if (scheduling?.enabled) {
     const matches = (grant: { projectId: string; actorId: string }) => grant.projectId === projectId && grant.actorId === actorId;
     if (scheduling.grants.some(matches) && scheduleGrantCredential(identities, {projectId, actorId}, "management") ||
@@ -41,14 +43,13 @@ export function createCommunicationAuthority(configuration: () => Promise<Settin
       throw new DomainError("MESSAGE_GRANT_MISSING", "本实例尚未启用普通会话消息。");
     const explicit = action === "message" && messages?.enabled && session
       ? findDispatchGrant(messages, { projectId, senderActorId: sender, senderOrigin: request.origin }, session) : undefined;
+    const signer = async (target: RuntimeSessionRecord) => lineRecipientBinding(target, {
+      materialCli: config.runtime?.enabled ? config.runtime.materialCli : [],
+      roleActors: config.residentQueue?.enabled ? config.residentQueue.roleActors : [],
+    }, await reader.countLiveSessionsForRole?.(target.roleId) ?? 0).actorId ?? null;
     let receiver = request.receiver;
     if (session) {
-      const materialCli = config.runtime?.enabled ? config.runtime.materialCli : [];
-      const liveCount = await reader.countLiveSessionsForRole?.(session.roleId) ?? 0;
-      const bound = lineRecipientBinding(session, {
-        materialCli, roleActors: config.residentQueue?.enabled ? config.residentQueue.roleActors : [],
-      }, liveCount);
-      const business = bound.actorId;
+      const business = await signer(session);
       receiver = business ?? explicit?.receiverActorId;
       if ((request.receiver && receiver !== request.receiver) || (explicit && receiver !== explicit.receiverActorId))
         throw new DomainError("SESSION_BINDING_CHANGED", "接收会话的签署身份已变化，请重新核对接收人。");
@@ -60,6 +61,14 @@ export function createCommunicationAuthority(configuration: () => Promise<Settin
       senderClass: identityClass(config, identities, projectId, sender),
       receiverClass: identityClass(config, identities, projectId, receiver),
       explicitMessageGrant: !!explicit,
+      sessionSigner: async id => {
+        const target = id === session?.id ? session : await reader.getRuntimeSession(id);
+        return target && target.projectId === projectId ? signer(target) : null;
+      },
+      identityDiagnostic: config.leaderResultNotices?.enabled && config.leaderResultNotices.targets.some(n =>
+        n.projectId === projectId && (n.receiverActorId === sender || n.receiverActorId === receiver) &&
+        identities.some(e => e.projectIds.includes(projectId) && e.actorId === n.receiverActorId && e.senderClass === "session"))
+        ? "项目身份已声明为业务会话，与 Leader 通知收件登记冲突；按已声明的业务职责检查。" : undefined,
     });
     return { receiver, explicit };
   }
