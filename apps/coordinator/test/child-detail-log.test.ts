@@ -38,6 +38,24 @@ test("a child's private detail is one 0600 file in a 0700 directory; the log lin
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("failed probes retain their own private diagnostics without evicting execution evidence", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-probe-detail-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const lines: string[] = [];
+  const sink = createChildDetailSink({ directory, keep: 1, log: line => lines.push(line) });
+  sink(detail(1));
+  for (const n of [2, 3]) {
+    sink({ ...detail(n), purpose: "capability_probe", firstLossReason: "protocol_error", firstLossDetail: "malformed JSON" });
+  }
+  assert.deepEqual((await readdir(directory)).sort(), [
+    "codex-capability-probe-20261116100300-00000003.json", "codex-child-20261116100100-00000001.json",
+  ]);
+  const saved = JSON.parse(await readFile(join(directory, "codex-capability-probe-20261116100300-00000003.json"), "utf8"));
+  assert.equal(saved.firstLossDetail, "malformed JSON");
+  assert.match(lines.at(-1)!, /^Codex capability probe ended:/);
+  assert.doesNotMatch(lines.join("\n"), /malformed JSON|boom private path/);
+});
+
 test("a refused request's native words are one private 0600 file; the log line names the file and has none of the text; the newest stay", async () => {
   const directory = await mkdtemp(join(tmpdir(), "evoloop-refusal-"));
   try {
