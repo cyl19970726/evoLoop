@@ -8,6 +8,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
+import { NEVER_STARTED_FAILURE_CATEGORY } from '@evoloop/contracts/session-messages';
 
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const sameTarget = (a:SessionMessageRecord['target'],b:SessionMessageRecord['target']) =>
@@ -19,7 +20,7 @@ const applied = (op:string,id:string,version:number):AppliedResult => ({status:'
  * bound Turn id for the record. Readers that count work (Role standing) exclude it by the category, and by the fixed ending of its
  * failure text for records settled before the category was written.
  */
-export const NEVER_STARTED_FAILURE_CATEGORY = 'never_started';
+export { NEVER_STARTED_FAILURE_CATEGORY } from '@evoloop/contracts/session-messages';
 export const NEVER_STARTED_FAILURE_ENDING = 'Treated as never started; not resent.';
 /** How long a dispatch must have been under way before a missing bound Turn may be judged never started (Task a533cb64). */
 export const NEVER_STARTED_GRACE_MS=10*60_000;

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nativeFailureLine, nativeFailureWording } from "../src/features/sessions/nativeFailurePresentation.ts";
+import { messageFailureText, nativeFailureLine, nativeFailureWording } from "../src/features/sessions/nativeFailurePresentation.ts";
 import { recoveryReasonSummary } from "../src/features/sessions/recoveryPresentation.ts";
+import { nativeFailureClass } from "@evoloop/contracts/runtime";
 
 test("a quota or authentication failure says work is blocked and who must act", () => {
   for (const category of ["quota_exhausted", "authentication_failed"]) {
@@ -32,4 +33,23 @@ test("the recovery gate summary names the class of the failed message, and stays
     decisionOperationId: null, updatedAt: "2026-11-11T00:00:00.000Z", failureCategory });
   assert.match(recoveryReasonSummary(gate("quota_exhausted")), /运行受阻.*账户使用者.*原消息处理已记录为失败/);
   assert.equal(recoveryReasonSummary(gate(null)), "原消息处理已记录为失败");
+});
+
+test("a message native history proved never started reads as such, never as a native error, in message detail and recovery", () => {
+  const line = nativeFailureLine("never_started")!;
+  assert.match(line, /^历史已证实未启动。/);
+  assert.match(line, /没有做任何工作/);
+  assert.doesNotMatch(line, /原生运行失败|原因未归入已知类别|运行受阻/);
+  assert.equal(nativeFailureClass("never_started"), null, "not one of the native failure classes");
+  const failure = "Bound native Turn t never appeared in native history: the newest native Turn n ended at x, before this dispatch began at y. Treated as never started; not resent.";
+  assert.equal(messageFailureText("never_started", failure), `${line}处理失败：${failure}`);
+  assert.equal(messageFailureText("native_failure", "boom"), "原生运行失败。原因未归入已知类别，请核对原始记录。处理失败：boom");
+  assert.equal(messageFailureText(null, "Native Turn failed"), "处理失败：Native Turn failed");
+  const gate = (causeState: string, failureCategory: string | null) => ({ projectId: "p", sessionId: "s", version: 1, phase: "blocked" as const,
+    causeKind: "message" as const, causeId: "m", causeState, reason: "x", queueId: null, claimId: null, retryRunId: null, resumeMessageId: null,
+    decisionOperationId: null, updatedAt: "2026-12-14T00:00:00.000Z", failureCategory });
+  // Proved never started, a real native failure, and a result still unconfirmed each read differently.
+  assert.equal(recoveryReasonSummary(gate("failed", "never_started")), `${line}原消息处理已记录为失败`);
+  assert.equal(recoveryReasonSummary(gate("failed", "native_failure")), "原生运行失败。原因未归入已知类别，请核对原始记录。原消息处理已记录为失败");
+  assert.equal(recoveryReasonSummary(gate("unknown", null)), "原消息处理结果尚未确认");
 });
