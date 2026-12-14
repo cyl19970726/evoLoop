@@ -25,7 +25,7 @@ import { DocumentFacts } from "./DocumentFacts";
 import { documentOrigin, taskLinkFrom } from "./taskLinks";
 import { DocumentRail } from "./DocumentRail";
 import { DocumentRevise, canRevise } from "./DocumentRevise";
-import { Foot, HtmlReport } from "./HtmlReport";
+import { DocumentOriginal, HtmlReport, usePreparedHtml } from "./HtmlReport";
 import { documentReturnPlace, kindText, markdownSource, publishedEditionText, readingStanding } from "./documentPresentation";
 import { ReturnLink } from "../../shared/ui/ReturnLink";
 import { readProblem } from "./useDocumentList";
@@ -89,14 +89,21 @@ function Reader({ context, projectId, detail, revision, body, rail, back, checki
   const revisions = useDocumentRevisions(projectId, document.id);
   const numbered = revisionNumberText(revision.revisionNumber, revisions.model?.count);
   const html = revision.format === "html";
+  const original = useOriginal(projectId, document.id, revision.id, html || revision.body === null);
+  const available = original.data?.status === "available" ? original.data : null;
+  const report = usePreparedHtml(html ? available : null, true);
+  const originalTitle = html ? "原件信息、HTML 原文与配套资源" : "原件信息";
+  const assetCount = available?.assets.length;
   const from = documentOrigin(projectId, document, context.principal.actorId);
   const revise = canRevise(detail) && <DocumentRevise context={context} detail={detail} checking={checking} failed={!!failure} />;
   const review = revision.organizationReview;
   const zone = review?.timeZone;
   return <div data-ui="" className={cn("flex w-full flex-col",
-    html ? "h-[calc(100dvh-48px)] px-3 pb-2 pt-2.5 compact:h-[calc(100dvh-16px)] compact:px-6 compact:pt-3" : "mx-auto max-w-[920px] px-4 py-5 compact:px-10 compact:py-7")}>
+    html ? "px-3 pb-4 pt-2.5 compact:px-6 compact:pt-3" : "mx-auto max-w-[920px] px-4 py-5 compact:px-10 compact:py-7")}>
     {rail}
-    <DocumentFacts projectId={projectId} detail={detail} revision={revision} body={body} actorId={context.principal.actorId} revisions={revisions} />
+    <DocumentFacts projectId={projectId} detail={detail} revision={revision} body={body} actorId={context.principal.actorId} revisions={revisions}
+      originalTitle={assetCount ? `${originalTitle} · ${assetCount} 项` : originalTitle}
+      original={<DocumentOriginal revision={revision} query={original} />} revise={revise} reportLinks={report?.internalLinks} />
     <header className={cn("flex flex-none flex-col", html ? "gap-1 pb-2" : "gap-2 pb-5")}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 compact:pr-12">
         {back}
@@ -126,16 +133,10 @@ function Reader({ context, projectId, detail, revision, body, rail, back, checki
         ? <a href={taskLinkFrom(projectId, document.primaryTaskId, from)} className="text-primary hover:underline">所属任务</a> : "所属任务"}。</Notice>}
       {failure && <Notice tone="error" title="当前文档这次没有读回">{failure}。页面保留上次读到的内容，不能当作当前状态；草稿仍留在本页。</Notice>}
     </header>
-    {html ? <section aria-label="文档完整正文" className="flex min-h-0 flex-1 flex-col">
-      <HtmlReport projectId={projectId} documentId={document.id} revisionId={revision.id}
-        foot={revise && <Foot summary="修订与发布">{revise}</Foot>} />
+    <section aria-label="文档完整正文" ref={html ? undefined : body} className="min-w-0">
+      {html ? <HtmlReport query={original} prepared={report} />
+        : <MarkdownText revision={revision} projectId={projectId} title={document.title} original={original} />}
     </section>
-      : <>
-        <section aria-label="文档完整正文" ref={body}>
-          <MarkdownText projectId={projectId} revision={revision} title={document.title} />
-        </section>
-        {revise && <details className="mt-10 border-t border-border pt-4"><summary className="w-fit cursor-pointer text-small font-medium text-foreground">修订与发布</summary><div className="mt-3">{revise}</div></details>}
-      </>}
   </div>;
 }
 
@@ -144,8 +145,9 @@ function Reader({ context, projectId, detail, revision, body, rail, back, checki
  * keeps only the original (an uploaded .md file, an import). Reading, a failed read and an unusable original are each
  * said as they are; a summary never stands in for the text.
  */
-function MarkdownText({ projectId, revision, title }: { projectId: string; revision: DocumentRevision; title: string }) {
-  const original = useOriginal(projectId, revision.documentId, revision.id, revision.body === null);
+function MarkdownText({ projectId, revision, title, original }: {
+  projectId: string; revision: DocumentRevision; title: string; original: ReturnType<typeof useOriginal>;
+}) {
   const source = markdownSource(revision.body, original);
   const retry = () => void original.refetch();
   if (source.state === "reading") return <LoadingState lines={6} label="正在读取原件" />;
