@@ -194,9 +194,9 @@ export const scenes = [
   // An idle agent with two Tasks in its Session line: 接下来 in order, the second paused. At 390 the column rises from the bottom.
   { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], drawerButton: "会话详情", ready: text("从这里开始沟通") },
 
-  // A duty's trial detail (reached from 团队), 分工讨论, and 复盘 as a filter of 文档; 运行与接入 and 协作回执 open from the account menu.
-  // 独立验收 is the duty whose trial is past its review date: the page shows the trial as a span of time with the overdue part striped.
-  { name: "team-roles", path: p(`roles?role=${roles.verify.id}`), widths: [1440, 390, 1024], ready: both(heading("独立验收", 1), text("提出依据")) },
+  // A duty's page (reached from 团队), 分工讨论, and 复盘 as a filter of 文档; 运行与接入 and 协作回执 open from the account menu.
+  // 独立验收 is the duty whose trial is past its review date: the right column shows the trial as a span of time with the overdue part striped.
+  { name: "team-roles", path: p(`roles?role=${roles.verify.id}`), widths: [1440, 390, 1024], ready: both(heading("独立验收", 1), text("这份职责书怎么定下来的")) },
   { name: "team-runtime", path: p("runtime"), widths: [1440, 390, 1024], ready: both(heading("运行与接入"), text("受管智能体")) },
   { name: "team-discussions", path: p("discussions"), widths: [1440, 390, 1024], ready: heading("分工讨论") },
   { name: "team-reviews", path: p("documents?kind=organization_review"), ready: text(docs.review.title) },
