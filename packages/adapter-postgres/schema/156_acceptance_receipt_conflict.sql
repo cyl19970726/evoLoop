@@ -12,6 +12,7 @@ $$;
 
 -- No pending worker selects this state. The existing insert and claim guards also fence late writers.
 ALTER TABLE delivery_acceptance_queue DROP CONSTRAINT delivery_acceptance_queue_state_check,
+  ADD COLUMN reservation_before_reconciliation jsonb,
   ADD CHECK (state IN ('waiting','reserved','sent','withdrawn','superseded','reconciliation_required'));
 
 -- 148 archived the original reservation and gave the queue fresh IDs. Recover it while keeping
@@ -31,6 +32,8 @@ WITH conflicts AS (
 )
 UPDATE delivery_acceptance_queue q
 SET state='reconciliation_required',version=q.version+1,last_reason='原投递回执与命令不符，保留原操作待核',
+    -- A worker can hold the replacement reservation before any journal entry exists.
+    reservation_before_reconciliation=to_jsonb(q) - 'reservation_before_reconciliation',
     operation_id=CASE WHEN c.restore_original THEN c.operation_id ELSE q.operation_id END,
     message_operation_id=CASE WHEN c.restore_original THEN c.message_operation_id ELSE q.message_operation_id END,
     sender=CASE WHEN c.restore_original THEN c.actor_id ELSE q.sender END,

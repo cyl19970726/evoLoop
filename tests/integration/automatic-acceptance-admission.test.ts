@@ -457,7 +457,8 @@ async function conflictingPost(f: Awaited<ReturnType<typeof fixture>>, job: NonN
   return result;
 }
 
-for (const posted of [false,true]) test(`156 holds a contradictory 148 archive with ${posted ? "a later post" : "no later write"}`, async t => {
+for (const stage of ["waiting","reserved","posted","dispatching","running"] as const) test(`156 preserves a conflicting 148 reservation at ${stage}`, async t => {
+  const posted = ["posted","dispatching","running"].includes(stage);
   const f = await fixture(t,"named_agent",true);
   const {taskId,deliveryId} = await f.register("release");
   const mark = () => f.command({type:"task.acceptancePrecondition.mark",taskId,deliveryId,
@@ -478,13 +479,30 @@ for (const posted of [false,true]) test(`156 holds a contradictory 148 archive w
   const restored = await f.entry(deliveryId);
   assert.equal(restored.state,"waiting");
   assert.notEqual(restored.message_operation_id,job.messageOperationId);
-  if (posted) {
+  let pending: Awaited<ReturnType<typeof nextAcceptance>> = null;
+  if (stage !== "waiting") {
     await mark();
     await f.pool.query("UPDATE delivery_acceptance_queue SET retry_after=now() WHERE delivery_id=$1", [deliveryId]);
-    await tickAcceptanceQueue(f.deps);
-    assert.equal((await f.entry(deliveryId)).state,"sent");
+    if (stage === "reserved") {
+      pending = await nextAcceptance(f.pool,f.route);
+      assert.ok(pending);
+    } else {
+      await tickAcceptanceQueue(f.deps);
+      assert.equal((await f.entry(deliveryId)).state,"sent");
+      if (stage === "dispatching" || stage === "running") await f.claim(job.messageId);
+      if (stage === "running") await f.messages.bindTurn(f.projectId,job.messageId,{id:randomUUID(),status:"inProgress"});
+    }
     await f.command({type:"task.acceptancePrecondition.void",taskId,deliveryId,reason:"release withdrawn again"});
   }
+  const snapshot = async () => ({
+    messages:(await f.pool.query("SELECT * FROM session_message")).rows,
+    claims:(await f.pool.query("SELECT * FROM session_message_processing")).rows,
+    receipts:(await f.pool.query("SELECT * FROM operation_journal WHERE operation_id=ANY($1::uuid[]) ORDER BY operation_id",
+      [[job.messageOperationId,restored.message_operation_id]])).rows,
+  });
+  const before = await snapshot();
+  assert.equal(before.claims[0]?.state, stage === "running" || stage === "dispatching" ? stage : undefined);
+  const beforeQueue = (await f.pool.query("SELECT to_jsonb(q) AS row FROM delivery_acceptance_queue q WHERE delivery_id=$1",[deliveryId])).rows[0].row;
   await migrate(process.env.TEST_DATABASE_URL!,f.schema);
   await mark();
   const sender = {...f.sender,actorId:"replacement"};
@@ -505,8 +523,19 @@ for (const posted of [false,true]) test(`156 holds a contradictory 148 archive w
   assert.deepEqual(receipt.rows[0].result,rejected);
   assert.equal((await listAcceptanceQueue(f.pool,f.route))[0].state,held.state);
   assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount,posted ? 1 : 0);
-  if (posted) await assert.rejects(f.claim(job.messageId), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
-  assert.equal((await f.pool.query("SELECT 1 FROM session_message_processing")).rowCount,0);
+  assert.deepEqual(held.reservation_before_reconciliation,beforeQueue);
+  if (stage === "posted") await assert.rejects(f.claim(job.messageId), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
+  assert.deepEqual(await snapshot(),before);
+  if (pending) {
+    await assert.rejects(dispatchAcceptance(pending,f.sender,f.deps), {code:"STORAGE_REJECTED"});
+    const after = await snapshot();
+    assert.deepEqual(after.messages,before.messages);
+    assert.deepEqual(after.claims,before.claims);
+    const late = after.receipts.find(row => row.operation_id === pending.messageOperationId);
+    assert.equal(late?.result.code,"STORAGE_REJECTED");
+    assert.match(late.result.message,/acceptance reservation changed/);
+    assert.deepEqual(after.receipts.filter(row => row !== late),before.receipts);
+  }
 });
 
 for (const path of ["poll","post result"] as const) {
@@ -521,6 +550,8 @@ for (const path of ["poll","post result"] as const) {
     const held = await f.entry(deliveryId);
     assert.equal(held.state,"reconciliation_required");
     assert.equal(held.message_operation_id,job.messageOperationId);
+    assert.equal(held.reservation_before_reconciliation.state,"reserved");
+    assert.equal(held.reservation_before_reconciliation.message_operation_id,job.messageOperationId);
     assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount,0);
   });
 }

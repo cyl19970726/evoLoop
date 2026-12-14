@@ -44,7 +44,8 @@ async function reservationOutcome(c: PoolClient, projectId: string, deliveryId: 
 }
 
 async function holdReceiptConflict(c: PoolClient, projectId: string, deliveryId: string, operationId: string) {
-  await c.query(`UPDATE delivery_acceptance_queue SET state='reconciliation_required',version=version+1,
+  await c.query(`UPDATE delivery_acceptance_queue q SET state='reconciliation_required',version=version+1,
+    reservation_before_reconciliation=to_jsonb(q) - 'reservation_before_reconciliation',
     last_reason='原投递回执与命令不符，保留原操作待核'
     WHERE project_id=$1 AND delivery_id=$2 AND operation_id=$3 AND state='reserved'`, [projectId,deliveryId,operationId]);
 }
