@@ -73,29 +73,54 @@ SELECT q.project_id, q.delivery_id, CASE
         AND (m.message_id=q.message_id OR m.operation_id=q.message_operation_id)) THEN 'committed'
     WHEN EXISTS (SELECT 1 FROM operation_journal j WHERE j.project_id=q.project_id AND j.operation_id=q.operation_id)
       OR EXISTS (SELECT 1 FROM operation_journal j WHERE j.project_id=q.project_id AND j.operation_id=q.message_operation_id
-      AND (j.actor_id<>q.sender OR j.command_type<>'session.message.post' OR j.result->>'status' IS DISTINCT FROM 'rejected'))
+      AND (q.session_id IS NULL OR j.actor_id IS DISTINCT FROM q.sender OR j.command_type<>'session.message.post'
+        OR j.result->>'operationId' IS DISTINCT FROM q.message_operation_id::text
+        OR j.result->>'status' IS DISTINCT FROM 'rejected'))
       OR EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=q.project_id AND
         (m.message_id=q.message_id OR m.operation_id=q.message_operation_id))
       OR EXISTS (SELECT 1 FROM task_acceptance_relay a WHERE a.project_id=q.project_id AND
         (a.relay_id=q.relay_id OR a.operation_id=q.operation_id OR a.message_operation_id=q.message_operation_id OR a.message_id=q.message_id)) THEN 'unknown'
     ELSE 'unwritten' END AS outcome FROM delivery_acceptance_queue q;
 
+-- A rejected message operation remains bound to its original sender in the journal.
+-- Keep the reservation that produced it before assigning the recovered item fresh operation IDs.
+CREATE TABLE delivery_acceptance_retired_reservation (
+  project_id uuid NOT NULL, delivery_id uuid NOT NULL, session_id uuid NOT NULL,
+  operation_id uuid NOT NULL, message_operation_id uuid NOT NULL, message_id uuid NOT NULL,
+  PRIMARY KEY (project_id, delivery_id),
+  FOREIGN KEY (project_id, delivery_id) REFERENCES delivery_acceptance_queue(project_id, delivery_id),
+  FOREIGN KEY (project_id, message_operation_id) REFERENCES operation_journal(project_id, operation_id)
+);
+
 -- Only 146's observation-based retirements can be revived. An original write
 -- with unresolved or committed evidence stays reserved for reconciliation.
 WITH retired AS (
-  SELECT q.project_id,q.delivery_id,r.outcome='unwritten' AS unwritten
+  SELECT q.project_id,q.delivery_id,q.session_id,q.operation_id,q.message_operation_id,q.message_id,
+    r.outcome='unwritten' AS unwritten, j.created_at AS receipt_at
   FROM delivery_acceptance_queue q
   JOIN automatic_acceptance_source s USING(project_id,delivery_id)
   JOIN automatic_acceptance_reservation_outcome r USING(project_id,delivery_id)
+  LEFT JOIN operation_journal j ON j.project_id=q.project_id AND j.operation_id=q.message_operation_id
   WHERE q.state='superseded' AND q.last_reason='已处理或交付已变更' AND NOT s.obsolete
     AND EXISTS (SELECT 1 FROM consumer_observation o
       WHERE o.project_id=q.project_id AND o.delivery_id=q.delivery_id AND o.observer=q.recipient
         AND o.result IN ('used','failed') AND (o.actor_id<>o.observer OR o.observer_kind<>'agent'))
+), rejected AS (
+  INSERT INTO delivery_acceptance_retired_reservation
+    (project_id,delivery_id,session_id,operation_id,message_operation_id,message_id)
+  SELECT project_id,delivery_id,session_id,operation_id,message_operation_id,message_id
+  FROM retired WHERE unwritten AND receipt_at IS NOT NULL
+  RETURNING project_id,delivery_id
 )
 UPDATE delivery_acceptance_queue q
 SET state=CASE WHEN r.unwritten THEN 'waiting' ELSE 'reserved' END,
     session_id=CASE WHEN NOT r.unwritten THEN q.session_id END,
     sender=CASE WHEN NOT r.unwritten THEN q.sender END,
     task_version=CASE WHEN NOT r.unwritten THEN q.task_version END,
+    operation_id=CASE WHEN rejected.delivery_id IS NULL THEN q.operation_id ELSE gen_random_uuid() END,
+    message_operation_id=CASE WHEN rejected.delivery_id IS NULL THEN q.message_operation_id ELSE gen_random_uuid() END,
+    retry_after=CASE WHEN rejected.delivery_id IS NULL THEN q.retry_after
+      ELSE greatest(q.retry_after,r.receipt_at + interval '1 minute') END,
     last_reason=NULL,version=q.version+1
-FROM retired r WHERE q.project_id=r.project_id AND q.delivery_id=r.delivery_id;
+FROM retired r LEFT JOIN rejected USING(project_id,delivery_id)
+WHERE q.project_id=r.project_id AND q.delivery_id=r.delivery_id;

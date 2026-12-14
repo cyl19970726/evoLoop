@@ -374,3 +374,68 @@ for (const evidence of ["unwritten", "posted and claimed", "unmatched post recei
     assert.equal(timing.startedAt, started);
   });
 }
+
+for (const rotated of [false, true]) {
+  test(`148 retries a retired, rejected post with the ${rotated ? "replacement" : "original"} sender`, async t => {
+    const f = await fixture(t, "named_agent", true);
+    const {projectId, sessionId} = f;
+    const {taskId, deliveryId} = await f.register("release");
+    const mark = () => f.command({type:"task.acceptancePrecondition.mark", taskId, deliveryId,
+      evidence:"release checked", satisfiedAt:new Date().toISOString()});
+    await mark();
+    const job = await nextAcceptance(f.pool, f.route);
+    assert.ok(job);
+    const original = await f.entry(deliveryId);
+
+    await f.pool.query("UPDATE runtime_session SET state='unknown',version=version+1 WHERE session_id=$1", [sessionId]);
+    await assert.rejects(dispatchAcceptance(job, f.sender, f.deps), {code:"SESSION_NOT_READY"});
+    await f.pool.query("UPDATE runtime_session SET state='ready',version=version+1 WHERE session_id=$1", [sessionId]);
+    await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,
+      observer_kind,result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'qa','agent','used','read','fixture','proxy',now())`,
+      [projectId,randomUUID(),taskId,deliveryId]);
+    const retired = await f.pool.query(`UPDATE delivery_acceptance_queue q SET state='superseded',
+      version=q.version+1,last_reason='已处理或交付已变更' FROM automatic_acceptance_source s
+      WHERE q.project_id=s.project_id AND q.delivery_id=s.delivery_id AND s.obsolete AND q.state='reserved'`);
+    assert.equal(retired.rowCount, 1);
+    await f.command({type:"task.acceptancePrecondition.void", taskId, deliveryId, reason:"release withdrawn"});
+    await migrate(process.env.TEST_DATABASE_URL!, f.schema);
+    const restored = await f.entry(deliveryId);
+    assert.equal(restored.state, "waiting");
+    assert.equal(restored.position, original.position);
+    assert.notEqual(restored.message_operation_id, job.messageOperationId);
+    const audit = await f.pool.query(`SELECT a.operation_id,a.session_id,a.message_id,j.actor_id,j.result,j.created_at
+      FROM delivery_acceptance_retired_reservation a JOIN operation_journal j
+        ON j.project_id=a.project_id AND j.operation_id=a.message_operation_id
+      WHERE a.project_id=$1 AND a.delivery_id=$2`, [projectId,deliveryId]);
+    assert.equal(audit.rowCount, 1);
+    const receipt = audit.rows[0];
+    assert.equal(receipt.operation_id, job.operationId);
+    assert.equal(receipt.session_id, sessionId);
+    assert.equal(receipt.message_id, job.messageId);
+    assert.equal(receipt.actor_id, f.sender.actorId);
+    assert.equal(receipt.result.operationId, job.messageOperationId);
+    assert.equal(receipt.result.code, "SESSION_NOT_READY");
+    assert.equal(restored.retry_after.getTime(), receipt.created_at.getTime() + 60_000);
+
+    const sender = rotated ? {...f.sender, actorId:"new-dispatcher"} : f.sender;
+    const deps = {...f.deps, routes:async () => [{...f.route, sender:sender.actorId}], principals:async () => [sender]};
+    const poll = () => tickAcceptanceQueue(deps);
+    await mark();
+    await poll();
+    assert.equal((await f.entry(deliveryId)).state, "waiting");
+    await f.command({type:"task.acceptancePrecondition.void", taskId, deliveryId, reason:"release withdrawn again"});
+    // Expire the backoff on the isolated queue row to check the prerequisite independently.
+    await f.pool.query("UPDATE delivery_acceptance_queue SET retry_after=now() WHERE delivery_id=$1", [deliveryId]);
+    await poll();
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount, 0);
+    await mark();
+    await poll();
+    await f.claim(job.messageId);
+    await migrate(process.env.TEST_DATABASE_URL!, f.schema);
+    await poll();
+    const delivered = await f.pool.query("SELECT message_id,operation_id,sender_actor_id FROM session_message");
+    assert.deepEqual(delivered.rows, [{message_id:job.messageId, operation_id:restored.message_operation_id, sender_actor_id:sender.actorId}]);
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message_processing WHERE receiver_actor_id='qa'")).rowCount, 1);
+    assert.equal((await f.entry(deliveryId)).state, "sent");
+  });
+}
