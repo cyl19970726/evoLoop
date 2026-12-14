@@ -24,12 +24,14 @@ let selectedModel = mode==='model-effort-active'?'new-model':'old-model';
 let selectedEffort = mode==='model-effort-active'?'max':'high';
 const sequenceInputs = [];
 const catalogFault = mode.startsWith('capability-lists-fault-');
+const ownedTurnFixture = catalogFault || mode === 'execution-loss';
 const catalogTurns = new Map();
 if (catalogFault) {
   process.on('SIGTERM', () => {
     process.stderr.write('failed to record rollout items: thread fixture not found\n', () => process.exit(0));
   });
 }
+if (mode === 'execution-loss') process.on('SIGUSR2', () => process.stdout.end());
 let unloaded = mode.startsWith('full-unloaded')||mode==='model-effort-unloaded';
 if (mode === "grandchild") {
   // A tool process the App Server started; close must reach it through the process group.
@@ -114,27 +116,33 @@ for await (const line of lines) {
   if (mode === 'workspace-history' && method === 'thread/turns/list') {
     send({id,result:{data:[{id:'turn-1',status:'completed',startedAt:1700000000,completedAt:1700000001,items:[]}],nextCursor:null}});continue;
   }
-  if (catalogFault && method === 'thread/start') {
-    const idForThread = 'fixture-thread-' + (catalogTurns.size + 1);
+  if (ownedTurnFixture && method === 'thread/start') {
+    const idForThread = (mode === 'execution-loss' ? process.argv[3] : 'fixture-thread') + '-' + (catalogTurns.size + 1);
     catalogTurns.set(idForThread, []);
     send({ id, result: { thread: { ...thread, id: idForThread, sessionId: idForThread },
       model: params.model, modelProvider: 'openai', cwd: thread.cwd, approvalPolicy: params.approvalPolicy, sandbox: { type: 'dangerFullAccess' } } });
     continue;
   }
-  if (catalogFault && method === 'turn/start') {
+  if (ownedTurnFixture && method === 'turn/start') {
     const turns = catalogTurns.get(params.threadId);
     const turn = { id: params.threadId + '-turn-' + (turns.length + 1), status: 'inProgress' };
     turns.push(turn);
     send({ id, result: { turn } });
     continue;
   }
-  if (catalogFault && method === 'thread/read') {
+  if (mode === 'execution-loss' && method === 'thread/resume') {
+    send({ id, result: { thread: { ...thread, id: params.threadId, sessionId: params.threadId, model: params.model, status: { type: 'idle' } },
+      model: params.model, modelProvider: 'openai', cwd: thread.cwd, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } } });
+    continue;
+  }
+  if (ownedTurnFixture && method === 'thread/read') {
     send({ id, result: { thread: { ...thread, id: params.threadId, sessionId: params.threadId,
+      ...(mode === 'execution-loss' ? { model: 'gpt-6-sol', status: { type: 'idle' } } : {}),
       turns: params.includeTurns ? catalogTurns.get(params.threadId) : [] } } });
     continue;
   }
-  if (catalogFault && method === 'thread/turns/list') {
-    send({ id, result: { data: catalogTurns.get(params.threadId), nextCursor: null } });
+  if (ownedTurnFixture && method === 'thread/turns/list') {
+    send({ id, result: { data: catalogTurns.get(params.threadId) ?? [], nextCursor: null } });
     continue;
   }
   if (mode.startsWith("capability-lists") && method === "skills/list") {

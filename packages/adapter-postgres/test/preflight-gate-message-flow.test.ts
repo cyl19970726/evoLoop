@@ -2,15 +2,26 @@
 import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
+import { CodexAppServerAdapter } from "@evoloop/adapter-codex-app-server";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import { SessionMessageService } from "@evoloop/core/session-messages";
+import { SessionObservationService } from "@evoloop/core/session-observation";
 import type { Principal } from "@evoloop/contracts";
 import type { NativeResumeRejection } from "@evoloop/contracts/runtime";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { SessionMessagePump } from "../../../apps/coordinator/src/session-messages/pump.ts";
 import { RuntimeRunner } from "../../../apps/coordinator/src/runtime/runner.ts";
+import { pgSessionAttentionStore, postAttentionMessage, SessionAttentionPump } from "../../../apps/coordinator/src/session-attention/pump.ts";
+import { buildServer } from "../../../apps/coordinator/src/server.ts";
+import { SchedEventHub } from "../../../apps/coordinator/src/work-board/hub.ts";
+import { headSeq, readSchedEvents, readWorkBoard } from "../src/work-board.ts";
+import { stuckSpots } from "../../../apps/workbench/src/features/sessions/flow/flowModel.ts";
+import type { WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 
 /**
  * Task 94a753a6 (11-12 rework): the queued-message flow after a failed Run, end to end through the real message pump.
@@ -61,14 +72,21 @@ const rejection = async (command: Record<string, unknown>, who: Principal = lead
   workflow.execute(who, { projectId: p, operationId: randomUUID(), ...command } as never).catch(error => ({ status: "rejected" as const, code: (error as { code: string }).code }));
 
 /** A ready, bound Session of the Role, with its (open) recovery gate. */
-async function newSession(): Promise<string> {
+async function newSession(adapter?: CodexAppServerAdapter): Promise<string> {
   const sessionId = randomUUID();
-  await apply({ type: "runtime.session.reserve", sessionId, roleId: role, cwd: "/tmp/pfgate", authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" });
+  const cwd = adapter ? "/tmp/evoloop-fixture" : "/tmp/pfgate";
+  await apply({ type: "runtime.session.reserve", sessionId, roleId: role, cwd, authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never",
+    ...(adapter ? { model: "gpt-6-sol" } : {}) });
   await runtime.beginSessionCreate(p, sessionId);
   const saved = (await uow.read(p, r => r.getRuntimeSession(sessionId)))!;
-  await runtime.bindSession(p, sessionId, { owner: "evoloop-codex-app-server", projectId: p, sessionId, roleId: role, cwd: "/tmp/pfgate", authorizationScope: "project",
-    nativeThreadId: `thread-${sessionId}`, nativeSessionId: `native-${sessionId}`, resumeProfile: { actorId: saved.actorId, model: saved.model, sandbox: saved.sandbox,
-      approvalPolicy: saved.approvalPolicy, executionProfileRevisionId: saved.executionProfile!.revision.revisionId } });
+  const model = adapter ? "gpt-6-sol" : saved.model;
+  const revisionId = saved.executionProfile!.revision.revisionId;
+  const spec = { projectId: p, sessionId, roleId: role, cwd, authorizationScope: "project", actorId: saved.actorId,
+    model, sandbox: saved.sandbox, approvalPolicy: saved.approvalPolicy, executionProfileRevisionId: revisionId };
+  const binding = adapter ? await adapter.create(spec) : { owner: "evoloop-codex-app-server", ...spec,
+    nativeThreadId: `thread-${sessionId}`, nativeSessionId: `native-${sessionId}`,
+    resumeProfile: { actorId: saved.actorId, model, sandbox: saved.sandbox, approvalPolicy: saved.approvalPolicy, executionProfileRevisionId: revisionId } };
+  await runtime.bindSession(p, sessionId, binding);
   return sessionId;
 }
 const startedTask = async (title: string) => {
@@ -122,6 +140,158 @@ const resume = async (sessionId: string, reason: string) => {
     expectedCauseId: g.cause_id, resumeMessageId: g.resume_message_id, evidenceRef: "test:explicit-resume", reason } as never);
 };
 const proof = (operationId: string): NativeResumeRejection => ({ kind: "native_resume_rejected", operationId, code: -32603, category: "thread_unavailable" });
+
+let lossRequirementsSession: string | undefined;
+for (const [signal, description] of [["SIGTERM", "child termination"], ["SIGUSR2", "execution connection closure"]] as const) {
+  test(`${description} alerts the workboard and requirements, with the original pending and unreplayed`, { timeout: 60_000 }, async t => {
+    const fixture = resolve("packages/adapter-codex-app-server/test/fixture.mjs");
+    const fixtureThread = randomUUID();
+    const children: CodexAppServerAdapter[] = [];
+    const runner = new RuntimeRunner({
+      runtimeFactory: () => {
+        const adapter = new CodexAppServerAdapter({
+          executable: process.execPath, spawnArgs: [fixture, "execution-loss", fixtureThread], expectedVersion: "codex-cli 0.170.0",
+          verifyBinding: async binding => {
+            await runtime.verifyBinding(binding.projectId, binding);
+            return true;
+          },
+        });
+        children.push(adapter);
+        return adapter;
+      },
+      workflow, trusted: runtime, principals: [lead], canWrite: () => true, allowedCwd: async () => true,
+      hasGrant: () => true, autoRecover: { enabled: true },
+    });
+    t.after(() => runner.stop());
+    await runner.start();
+    const sessionId = await newSession(children[0]);
+    const requirements = lossRequirementsSession ??= await newSession();
+    const requirementReader: Principal = { ...lead, actorId: "fixture-requirements", sessionIds: [requirements], senderClass: "requirements" };
+    const token = randomUUID() + randomUUID();
+    const reads = { board: (id: string) => readWorkBoard(pool, id), events: (id: string, query: Parameters<typeof readSchedEvents>[2]) => readSchedEvents(pool, id, query) };
+    const hub = new SchedEventHub({ head: id => headSeq(pool, id), read: (id, after, limit) => readSchedEvents(pool, id, { after, limit }) }, 500);
+    const playwrightModule = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+    const webRoot = playwrightModule ? resolve("apps/workbench/dist") : undefined;
+    const app = await buildServer({ ...(webRoot ? { webRoot } : {}), service: workflow, credentials: [{ token, ...requirementReader }], sessionMessages: messageService,
+      sessionWork: new SessionObservationService({ uow }), workBoard: { reads, hub } });
+    let closeBrowser: (() => Promise<void>) | undefined;
+    t.after(async () => { await closeBrowser?.(); await app.close(); });
+    const get = (path: string) => app.inject({ url: `/api/projects/${p}/${path}`, headers: { authorization: `Bearer ${token}` } });
+    let startCalls = 0;
+    const pumpErrors: unknown[] = [];
+    const messagePump = new SessionMessagePump({ service: messageService,
+      runtime: () => {
+        const adapter = children.at(-1)!;
+        return {
+          isReady: () => runner.status().available && adapter.isReady(),
+          registerBinding: binding => adapter.registerBinding(binding),
+          listTurns: binding => adapter.listTurns(binding),
+          listItems: (binding, turnId) => adapter.listItems(binding, turnId),
+          qualifyConversationThread: binding => adapter.qualifyConversationThread(binding),
+          startConversationTurn: (binding, input, operationId) => {
+            startCalls++;
+            return adapter.startConversationTurn(binding, input, operationId);
+          },
+        };
+      },
+      projects: async () => [p], canStart: async message => message.target.kind === "owned" && message.target.sessionId === sessionId,
+      canWrite: () => true, pollIntervalMs: 1000, onError: error => pumpErrors.push(error),
+    });
+    const original = await queueMessage(sessionId, "original private input");
+    await messagePump.tick();
+    const dispatched = await messageService.detail(p, original);
+    assert.equal(dispatched.processing?.state, "running", dispatched.processing?.failure ?? pumpErrors.map(String).join("\n"));
+    await apply({ type: "session.message.receipt", messageId: original, stage: "read", evidence: "read before interruption" }, { ...lead, actorId: "receiver" });
+    const saved = await messageService.detail(p, original);
+    const queued = await queueMessage(sessionId, "successor");
+    const since = (await readWorkBoard(pool, p)).eventSeq;
+    const page = await (async () => {
+      if (!playwrightModule) return null;
+      const { chromium } = (await import(pathToFileURL(playwrightModule).href)).default;
+      const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH;
+      const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+      closeBrowser = () => browser.close();
+      const address = await app.listen({ host: "127.0.0.1", port: 0 });
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await page.goto(`${address}/p/${p}/overview`);
+      await page.getByLabel("访问令牌").fill(token);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+      try {
+        await page.locator('[data-overview-block="organisation"] summary').click({ timeout: 8_000 });
+        await page.getByRole("region", { name: "调度动态" }).getByText("此刻卡住的地方", { exact: false }).waitFor({ timeout: 8_000 });
+      } catch (error) {
+        throw new Error(`${String(error)}\n${page.url()}\n${(await page.locator("body").innerText()).slice(0, 1800)}`);
+      }
+      return page;
+    })();
+    const attempts: Array<{ messageId: string; operationId: string }> = [];
+    const createAttention = () => new SessionAttentionPump({
+      store: pgSessionAttentionStore(pool), canWrite: () => true, requirementsSessions: async () => [requirements],
+      post: async (projectId, target, content, messageId, operationId) => {
+        attempts.push({ messageId, operationId });
+        const result = await postAttentionMessage(workflow, lead, projectId, target, content, messageId, operationId);
+        if (attempts.length === 1 && result.ok) throw new Error("fixture lost acknowledgement");
+        return result;
+      },
+      onError: error => pumpErrors.push(error),
+    });
+    const attention = createAttention();
+    t.after(() => attention.stop());
+    attention.start();
+    await attention.tick();
+    const child = children[0] as unknown as { ownedProcess: { pid: number } };
+    const began = Date.now();
+    process.kill(child.ownedProcess.pid, signal);
+    while (!children[0]!.listChildDiagnostics().length && Date.now() - began < 5_000) await delay(10);
+    await children[0]!.flushChildDiagnostics();
+    const response = await get("work-board");
+    assert.equal(response.statusCode, 200, response.body);
+    const board = response.json<WorkBoardSnapshot>();
+    const item = board.awaitingLeader.find(row => row.id === sessionId && row.kind === "recovery_gate" && row.executionLoss);
+    assert.match(item?.title ?? "", /Codex 执行连接中断/);
+    assert.ok(stuckSpots(board).some(spot => spot.node === `session:${sessionId}` && spot.text === item?.title));
+    assert.ok(!board.awaitingLeader.some(row => row.id === requirements && row.executionLoss), "idle requirements Session was unaffected");
+    assert.ok((await readSchedEvents(pool, p, { after: since, limit: 30 })).items.some(event => event.kind === "runtime.execution_lost" && event.sessionId === sessionId));
+
+    const boardMs = Date.now() - began;
+    if (page) {
+      await page.getByRole("region", { name: "调度动态" }).getByText(/执行连接中断，待核对原轮次/).first().waitFor({ timeout: 40_000 });
+      t.diagnostic(`live workbench showed the alert after ${Date.now() - began} ms`);
+    }
+    while (!attempts.length && Date.now() - began < 10_000) await delay(25);
+    attention.stop();
+    await attention.tick();
+    await createAttention().tick();
+    assert.ok(attempts.length >= 2);
+    assert.deepEqual(attempts[1], attempts[0], "retry uses the same saved post after losing its acknowledgement");
+    assert.equal(new Set(attempts.map(attempt => attempt.operationId)).size, 1);
+    const notices = (await pool.query("SELECT content FROM session_message WHERE project_id=$1 AND session_id=$2 AND strpos(content,$3)>0", [p, requirements, original])).rows;
+    assert.equal(notices.length, 1);
+    assert.match(notices[0].content, /Codex 执行连接中断/);
+    assert.ok(notices[0].content.includes(original));
+    assert.ok(!notices[0].content.includes("original private input"));
+    const received = await get(`session-messages/${attempts[0]!.messageId}`);
+    assert.equal(received.statusCode, 200, received.body);
+    assert.match(received.body, /Codex 执行连接中断/);
+    t.diagnostic(`workboard and named requirements inbox observed after ${boardMs} ms and ${Date.now() - began} ms`);
+    assert.ok(Date.now() - began < 60_000);
+
+    while (children.length < 2 || !runner.status().available) {
+      assert.ok(Date.now() - began < 10_000, "execution child reconnects");
+      await delay(20);
+    }
+    await messagePump.tick();
+    const after = await messageService.detail(p, original);
+    assert.equal(after.message.state, "unknown", pumpErrors.map(String).join("\n"));
+    assert.equal((await gate(sessionId)).phase, "blocked");
+    assert.equal((await messageState(queued)).state, "queued");
+    assert.equal(startCalls, 1);
+    assert.deepEqual(after.message.readReceipt, saved.message.readReceipt);
+    for (const key of ["id", "operationId", "nativeTurnId", "readOnlyPolicyFingerprint", "receiverActorId"] as const)
+      assert.equal(after.processing?.[key], saved.processing?.[key], key);
+    assert.equal((await readWorkBoard(pool, p)).awaitingLeader.filter(row => row.id === sessionId && row.executionLoss).length, 1);
+  });
+}
 
 test("a preflight failure leaves the gate open: the queued message starts through the real pump and the next Run reserves, with no recovery.resume", async () => {
   const sessionId = await newSession();
