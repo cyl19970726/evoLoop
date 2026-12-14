@@ -180,6 +180,13 @@ export const scenes = [
   // 团队 (the team page of 2026-12-11): what is wrong first, then duties and their people, this week's changes and the spend.
   // 统筹安排, the agent directory and 项目用量 are no longer pages of their own (/arrangement and /sessions open 团队).
   { name: "team", path: p("team"), widths: [1440, 390, 1024], ready: both(heading("团队"), text("职责和人"), text("花了多少")) },
+  // 群助手 (canvas boards TeamGroups, GroupRoster, GroupAgent): the groups fixture is off by default (fixture/groups.mjs), so these three are shot
+  // with FIXTURE_GROUPS=1, one at a time after the others (screenshots.mjs `env`). 客户群 04 waits on its owner; its page shows the three choices.
+  { name: "team-groups", path: p("team"), widths: [1440, 390], env: { FIXTURE_GROUPS: "1" }, ready: both(heading("团队"), text("按服务对象")) },
+  { name: "team-groups-duty", path: p("team"), widths: [1440, 390], env: { FIXTURE_GROUPS: "1" }, ready: both(heading("团队"), text("按服务对象")),
+    prepare: page => page.locator("[data-team-groups]").evaluate(node => node.closest("section, li, [data-duty]")?.scrollIntoView({ block: "start" }) ?? node.scrollIntoView({ block: "start" })) },
+  { name: "groups", path: p("groups"), widths: [1440, 390, 1024], env: { FIXTURE_GROUPS: "1" }, ready: both(heading("群名册"), text("全部的群"), text("接群")) },
+  { name: "agent-group", path: p(`sessions?session=${encodeURIComponent(`owned:${id(1202)}`)}`), widths: [1440, 390], env: { FIXTURE_GROUPS: "1" }, ready: text("我来回：接管这个群") },
   // The other representative drawer-open 1024 shot (see task-drawer above); 已核对：1024 下右栏默认收起 is the fixture's
   // own confirmation that the default (no drawer) is what a fresh open shows, true for both shots below.
   { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [1440, 390, 1024], ready: agentReady },
@@ -187,9 +194,9 @@ export const scenes = [
   // An idle agent with two Tasks in its Session line: 接下来 in order, the second paused. At 390 the column rises from the bottom.
   { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], drawerButton: "会话详情", ready: text("从这里开始沟通") },
 
-  // A duty's trial detail (reached from 团队), 分工讨论, and 复盘 as a filter of 文档; 运行与接入 and 协作回执 open from the account menu.
-  // 独立验收 is the duty whose trial is past its review date: the page shows the trial as a span of time with the overdue part striped.
-  { name: "team-roles", path: p(`roles?role=${roles.verify.id}`), widths: [1440, 390, 1024], ready: both(heading("独立验收", 1), text("提出依据")) },
+  // A duty's page (reached from 团队), 分工讨论, and 复盘 as a filter of 文档; 运行与接入 and 协作回执 open from the account menu.
+  // 独立验收 is the duty whose trial is past its review date: the right column shows the trial as a span of time with the overdue part striped.
+  { name: "team-roles", path: p(`roles?role=${roles.verify.id}`), widths: [1440, 390, 1024], ready: both(heading("独立验收", 1), text("这份职责书怎么定下来的")) },
   { name: "team-runtime", path: p("runtime"), widths: [1440, 390, 1024], ready: both(heading("运行与接入"), text("受管智能体")) },
   { name: "team-discussions", path: p("discussions"), widths: [1440, 390, 1024], ready: heading("分工讨论") },
   { name: "team-reviews", path: p("documents?kind=organization_review"), ready: text(docs.review.title) },

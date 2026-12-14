@@ -28,11 +28,12 @@ import { applyNativeInputReply } from "./native-input/index.js";
 export { NativeInputService } from "./native-input/index.js";
 import type { SessionMessageCommand } from "@evoloop/contracts/session-messages";
 import { applyTeam, guardTeamCommand } from "./team.js";
-export { requireTeamRoute } from "./team.js";
+export * from "./communication.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
 import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
 import { applySessionLine } from "./session-line/index.js";
 import { applyDecisionRequest } from "./decision-requests/index.js";
+import { applyMessageGroup } from "./message-groups/index.js";
 import type { SessionAssignmentCommand } from "@evoloop/contracts/session-assignments";
 import type { DomainRoute, HostLink } from "@evoloop/contracts/resident-hosts";
 import { applySchedule } from "./scheduling/commands.js";
@@ -61,6 +62,8 @@ import type { SessionRecoveryView } from '@evoloop/contracts/session-recovery';
 export { DomainError } from "@evoloop/contracts/ports";
 
 export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFactory; hasher: ContentHasher;
+  /** The coordinator supplies the same project communication policy to public and internal command paths. */
+  communicationCheck?: import("./communication.js").CommunicationCheck;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
   /** Runtime that Roles not yet bound are bound to when their first Session is reserved; absent means codex. */
@@ -280,7 +283,7 @@ export class WorkflowService {
     if (command.type === "team.configure" || command.type === "team.dispatch" ||
         command.type === "task.handoff.respond" || command.type === "task.handoff.release")
       return applyTeam(tx, principal, command, now, this.deps);
-    await guardTeamCommand(tx, principal, command, confirmationEntry);
+    await guardTeamCommand(tx, principal, command, this.deps, confirmationEntry);
     if (command.type.startsWith("task.attention."))
       return applyTaskAttention(tx, command as import("@evoloop/contracts").TaskAttentionCommand,
         principal.actorId, now);
@@ -302,6 +305,8 @@ export class WorkflowService {
         () => this.deps.ids.next(), this.deps.sessionLineBusinessActor, this.deps.taskTimingAuthority);
     if (command.type.startsWith("decision.request."))
       return applyDecisionRequest(tx, principal, command as import("@evoloop/contracts/decision-requests").DecisionRequestCommand, now);
+    if (command.type.startsWith("message.group."))
+      return applyMessageGroup(tx, principal, command as import("@evoloop/contracts/message-groups").MessageGroupCommand, now);
     if (command.type.startsWith("session.message."))
       return applySessionMessage(tx, principal, command as SessionMessageCommand, now);
     if (command.type === "session.input.reply")

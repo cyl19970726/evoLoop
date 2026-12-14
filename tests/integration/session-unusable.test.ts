@@ -17,6 +17,7 @@ import { buildServer } from "../../apps/coordinator/src/server.js";
 import { SchedEventHub } from "../../apps/coordinator/src/work-board/hub.js";
 import { createReserveRecipientCheck } from "../../apps/coordinator/src/runtime/recipient-preflight.js";
 import { SessionObservationService } from "@evoloop/core/session-observation";
+import { SessionMessageService } from "@evoloop/core/session-messages";
 import { createSessionUsability } from "../../apps/coordinator/src/runtime/session-usability.js";
 import { SessionAttentionPump, pgSessionAttentionStore, postAttentionMessage, listSessionAttention, openOwnerSessionAttention } from "../../apps/coordinator/src/session-attention/pump.js";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
@@ -51,8 +52,7 @@ test("a Session without a business identity or native thread is unusable and say
     await c.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,proposal,actor_id,reason,created_at_utc,review_at_utc) VALUES($1,$2,$3,1,'trial','{}'::jsonb,'lead','trial',now(),now()+interval '1 day')`, [projectId, roleId, revId]);
     await c.query("COMMIT");
   } finally { c.release(); }
-  const makeSession = async () => {
-    const sessionId = randomUUID();
+  const makeSession = async (sessionId = randomUUID()) => {
     await apply({ type: "runtime.session.reserve", sessionId, roleId, cwd: "/tmp/unusable", authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" });
     await runtime.beginSessionCreate(projectId, sessionId);
     const saved = (await uow.read(projectId, r => r.getRuntimeSession(sessionId)))!;
@@ -75,11 +75,17 @@ test("a Session without a business identity or native thread is unusable and say
   // Opt-in (EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE + the built workbench): the same real server also serves the workbench, and step 13 reads the page back.
   const playwrightModule = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
   const webRoot = playwrightModule ? (process.env.EVOLOOP_BROWSER_TEST_DIST ?? resolve(import.meta.dirname, "../../apps/workbench/dist")) : undefined;
-  const ownerToken = randomUUID() + randomUUID();
-  const app = await buildServer({ ...(webRoot ? { webRoot } : {}), service: workflow, credentials: [{ token, actorId: "lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true },
-      { token: ownerToken, actorId: "owner", projectIds: [projectId], identityKind: "human", permissions: ["session","management","task"] }],
+  const ownerToken = randomUUID() + randomUUID(), operatorToken = randomUUID() + randomUUID();
+  const requirementsC = randomUUID(), requirementsToken = randomUUID() + randomUUID();
+  const app = await buildServer({ ...(webRoot ? { webRoot } : {}), service: workflow, credentials: [
+      { token, actorId: "lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true },
+      { token: ownerToken, actorId: "owner", projectIds: [projectId], identityKind: "human", permissions: ["session","task"] },
+      { token: operatorToken, actorId: "operator", projectIds: [projectId], identityKind: "human", permissions: ["session","management","task"] },
+      { token: requirementsToken, actorId: "requirements", projectIds: [projectId], sessionIds: [requirementsC], permissions: ["session"] }],
+    sessionMessages: new SessionMessageService({ ...deps, grantFor: async () => null }),
     decisionsForMe: async () => ({ items: [], observedAt: new Date().toISOString() }),
-    ownerSessionAttention: (project: string, ids?: string[]) => openOwnerSessionAttention(pool, project, ids),
+    ownerSessionAttention: (project: string, principal: Principal) => principal.actorId === "owner"
+      ? openOwnerSessionAttention(pool, project, principal.sessionIds) : Promise.resolve(undefined),
     runtime: { status: () => ({ available: true, error: null, faults: [] }) } as never, listRuntimeModels: async () => ({ status: "available", models: [], error: null, observedAtUtc: new Date().toISOString() }),
     hasRuntimeGrant: () => true, workBoard: { reads, hub, usability: judge }, sessionWork: new SessionObservationService({ uow }), sessionUsability: judge, sessionAttention: (project: string) => listSessionAttention(pool as never, project),
     requireRunRecipient: createReserveRecipientCheck({ uow, loadIntegrations: async () => ({ runtime: { enabled: true, materialCli: config.materialCli as never } }), usability: judge,
@@ -284,7 +290,7 @@ test("a Session without a business identity or native thread is unusable and say
   assert.match(readBack.skipped, /NO_REQUIREMENTS_SESSION/, "readable over HTTP"); assert.deepEqual(readBack.deliveries.filter((d: any) => d.recipientSessionId === requirementsA || d.recipientSessionId === requirementsB).map((d: any) => d.state).sort(), ["posted", "posted"], "earlier deliveries are listed too");
   assert.equal((await notices(stuck)).length, 1, "the Leader still has its notice");
   const messagesOf = async (sessionId: string) => (await pool.query("SELECT message_id, content FROM session_message WHERE project_id=$1 AND session_id=$2", [projectId, sessionId])).rows;
-  const requirementsC = await makeSession();
+  await makeSession(requirementsC);
   // A second item for a Session with no requirements Session at all: use a fresh streak.
   const lonely = await makeSession();
   for (let i = 0; i < 3; i++) await reserve(await newTask(false), lonely);
@@ -357,7 +363,11 @@ test("a Session without a business identity or native thread is unusable and say
       assert.deepEqual([alert.reason,alert.causeMessageId,alert.startedAt],[reason,id,started.toISOString()]);
       assert.ok(alert.nextStep.includes(id!));
     }
-    assert.equal((await get("/decisions-for-me")).sessionAttention, undefined, "a non-owner does not receive the owner's attention list");
+    assert.equal((await get("/decisions-for-me")).sessionAttention, undefined, "an agent does not receive the owner's attention list");
+    const operatorInbox = await app.inject({ url: `/api/projects/${projectId}/decisions-for-me`,
+      headers: { authorization: `Bearer ${operatorToken}` } });
+    assert.equal(operatorInbox.statusCode, 200, operatorInbox.body);
+    assert.equal(operatorInbox.json().sessionAttention, undefined, "management permission alone does not identify the owner");
     const attempts: string[] = [];
     const unreliable = new SessionAttentionPump({store:pgSessionAttentionStore(pool),canWrite:()=>true,requirementsSessions:async()=>[requirementsC],
       post: async (...args) => {
@@ -369,9 +379,16 @@ test("a Session without a business identity or native thread is unusable and say
         return result;
       } });
     await unreliable.tick(); await unreliable.tick(); await realPump.tick();
-    const received = (await messagesOf(requirementsC)).filter(m => m.content.includes(original));
-    assert.equal(received.length, 1);
-    for (const part of [blocked,"恢复闸门被挡住",started.toISOString(),original,"work message"]) assert.ok(received[0].content.includes(part));
+    const received = await app.inject({
+      url: `/api/projects/${projectId}/session-work/${encodeURIComponent(`owned:${requirementsC}`)}/messages`,
+      headers: { authorization: `Bearer ${requirementsToken}` },
+    });
+    assert.equal(received.statusCode, 200, received.body);
+    const notices = (received.json().items as Array<{ content: string }>).filter(item => item.content.includes(original));
+    assert.equal(notices.length, 1);
+    for (const part of [blocked,"恢复闸门被挡住",started.toISOString(),original,"work message"]) {
+      assert.ok(notices[0]!.content.includes(part));
+    }
     assert.equal(attempts.length, 2); assert.equal(attempts[0], attempts[1]);
     await pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2",[projectId,original,time(602000)]);
     await pool.query("UPDATE session_message SET state='cancelled',version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2",[projectId,follower,time(602000)]);

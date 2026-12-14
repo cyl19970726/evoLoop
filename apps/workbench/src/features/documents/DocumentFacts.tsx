@@ -1,4 +1,4 @@
-// The right column for an open document (docs/frontend/layout.md 右栏): 版本 → 全部版本 → 来源 → 引用它的任务 → 页内目录,
+// The right column for an open document (docs/frontend/layout.md 右栏): 版本 → 全部版本 → 来源 → 引用它的任务 → 原件信息 → 修订与发布 → 页内目录,
 // each a block that folds on its own. Raw IDs and hashes live here, in the source layer, never in the text.
 import React, { type RefObject } from "react";
 import { ChevronRight } from "lucide-react";
@@ -12,6 +12,7 @@ import { useProjectQuery } from "../../shared/query";
 import { useRevisionOrigin } from "../../shared/useRevisionOrigin";
 import { href } from "../../shared/routes";
 import { ContextPanelContent, useContextPanel } from "../../shared/ui/ContextPanel";
+import type { InternalLink } from "../../shared/ui/OriginalDocumentReader";
 import { date } from "../../shared/ui/shared";
 import { DocumentOrigin } from "./DocumentOrigin";
 import { documentOrigin, taskLinkFrom } from "./taskLinks";
@@ -28,7 +29,7 @@ const pageLimit = 20, itemLimit = 1000;
 function Block({ title, children, defaultOpen = true }: { title: string; children: React.ReactNode; defaultOpen?: boolean }) {
   return <details open={defaultOpen} className="group border-b border-border py-3 first:pt-0 last:border-b-0">
     <summary className="flex cursor-pointer list-none items-center gap-1.5 text-label font-semibold text-foreground outline-none focus-visible:shadow-[var(--focus-ring)] [&::-webkit-details-marker]:hidden">
-      <ChevronRight size={14} aria-hidden="true" className="text-muted-foreground transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none" />{title}
+      <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none" />{title}
     </summary>
     <div className="mt-2.5 pl-5">{children}</div>
   </details>;
@@ -76,12 +77,13 @@ function AllVersions({ projectId, documentId, reading, revisions }: { projectId:
   </div>;
 }
 
-export function DocumentFacts({ projectId, detail, revision, body, actorId, revisions }: {
+export function DocumentFacts({ projectId, detail, revision, body, actorId, revisions, originalTitle, original, revise, reportLinks }: {
   projectId: string; detail: DocumentDetail; revision: DocumentRevision; body: RefObject<HTMLElement | null>;
   /** The reader, so a task opened from here comes back to this document. */
   actorId?: string;
   /** The document's revision list (read by the page, which says 第 N 版 / 共 M 版 too). */
   revisions: DocumentRevisionList;
+  originalTitle: string; original: React.ReactNode; revise?: React.ReactNode; reportLinks?: InternalLink[];
 }) {
   const { document } = detail;
   const panel = useContextPanel();
@@ -144,6 +146,14 @@ export function DocumentFacts({ projectId, detail, revision, body, actorId, revi
         </a></li>)}</ul>
         : !tasks.isError && !tasks.data.partial && <p className="text-label text-text-secondary">目前没有任务引用这份文档。</p>)}
     </Block>
+    <Block title={originalTitle} defaultOpen={false}>{original}</Block>
+    {revise && <Block title="修订与发布" defaultOpen={false}>{revise}</Block>}
+    {!!reportLinks?.length && <Block title={`报告里的站内链接 · ${reportLinks.length}`} defaultOpen={false}>
+      <p className="mb-1 text-caption text-muted-foreground">打开后可以用浏览器返回这份报告。</p>
+      <ul className="flex flex-col gap-1">{reportLinks.map(link => <li key={link.href}>
+        <a href={link.href} className="text-label text-primary [overflow-wrap:anywhere] hover:underline">{link.label}</a>
+      </li>)}</ul>
+    </Block>}
     {revision.format === "markdown" && <Block title="页内目录"><DocumentOutline body={body} revision={revision.id} /></Block>}
   </div></ContextPanelContent>;
 }

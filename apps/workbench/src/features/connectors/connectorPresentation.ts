@@ -1,7 +1,18 @@
 // Pure wording for the 微信连接 page: route states, delivery records and save notices in product language.
 // Raw values from the server (states, providers, IDs) never reach the page text directly; IDs stay in the
 // 完整标识 layer of the route card.
-import type { ConnectorRouteRecord } from "@evoloop/contracts/message-connectors";
+import type { ConnectorBlockage, ConnectorRouteRecord } from "@evoloop/contracts/message-connectors";
+export const blockageReason: Record<ConnectorBlockage["reason"], string> = {
+  observed_capability_missing: "微信网关还未提供已观察回复能力",
+  binding_unavailable: "微信网关未确认会话绑定",
+  inbox_unavailable: "未读全微信网关的收件记录",
+  claim_unconfirmed: "未确认原投递是否已领取",
+  reply_unconfirmed: "未确认原回复或它的处理结果",
+  reply_conflict: "原回复标识已被其他请求占用",
+  finish_unconfirmed: "未确认原处理回合是否结束",
+  completion_unconfirmed: "未确认原投递是否已结算",
+  reconciliation_required: "投递记录待核对",
+};
 import type { StatusTone } from "@evoloop/ui";
 
 type RouteState = ConnectorRouteRecord["state"];

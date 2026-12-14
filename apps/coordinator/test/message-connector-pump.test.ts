@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import test from "node:test";
+import Fastify from "fastify";
+import type { WorkflowService } from "@evoloop/core";
 import type { ConnectorMessageLink, ConnectorRouteRecord, ConnectorSource,
   ConnectorTrustedAdmission, ConnectorUnhandledEvent } from "@evoloop/contracts/message-connectors";
 import { ConnectorIngressPump, type ConnectorIngressPumpDeps } from "../src/message-connectors/pump.ts";
+import { registerConnectorRouteReads } from "../src/message-connectors/routes.ts";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const conversationId = "a".repeat(32);
@@ -160,12 +163,15 @@ test("an incoming sender outside the reviewed allowlist is recorded and denied",
 });
 
 type ConnectorReplyKind='native'|'bounded_unread';
-function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok', kinds=['message_observed']){
+function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok', kinds=['message_observed'], missingEditSender=false){
   const end=kinds.length+1;
   const pendingReview=new Map<number,ConnectorUnhandledEvent>();
   let admissions=0;
   let terminalRows:Record<string,unknown>[]|null=null;
-  let completeUnknown=false,cas=true,casAttempts=0,ambiguous=false;
+  let completeUnknown=false,completeLostBeforeWrite=false,cas=true,casAttempts=0,ambiguous=false;
+  let qualified=true,claimToken='claim-token',tokenEvidence=true,claimPolicyMatches=true;
+  let qualificationChecksLeft=Infinity;
+  let notAcquiredOnce=false;
   let resultApp='app',resultStatus:string|undefined,shownTurnId='native-turn',eventCursor=2;
   const resultKeys:unknown[]=[];
   let resultPatch:Record<string,unknown>={};
@@ -177,8 +183,9 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
   let savedDecision:Record<string,unknown>|null=null,resultCalls=0;
   let sentText:string|null=null,completeParams:Record<string,unknown>|null=null;
   let transportAttempt:{routeVersion:number;recordTurnId:string|null;finishStatus:string|null}|null=null;
-  let claimAttempt:{routeVersion:number;observed:boolean}|null=null;
+  let claimAttempt:Record<string,unknown>|null=null;
   const calls:string[]=[],errors:unknown[]=[],admitted=new Map<number,ConnectorMessageLink>();
+  const incidents: Parameters<ConnectorIngressPumpDeps["onError"]>[1][]=[];
   const result=(method:string,value:Record<string,unknown>)=>({state:'ok' as const,method,
     businessRequestId:null,correlationId:'fixture',result:value});
   const gateway={call:async(method:string,params:Record<string,unknown>)=>{
@@ -189,12 +196,13 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
       deliveries:terminalRows??[{delivery_id:12,owner:'owner',epoch:7,cursor_start:2,cursor_end:end,
         request_id:decisionStatus==='replied'?'app.'+savedDecision?.requestId:null,
         session_ref:'standard-session',status:decisionStatus??(claimed?'claimed':'pending')}]});
-    if(method==='inbox_claim'){assert.equal(claimAttempt?.routeVersion,3);
+    if(method==='inbox_claim'){assert.equal(claimAttempt?.routeVersion,currentRoute.version);
+      if(notAcquiredOnce){notAcquiredOnce=false;return result(method,{status:'session_busy'});}
       assert.equal(claimAttempt?.observed,false);claimed=true;return result(method,{conversation_id:conversationId,
       status:'claimed',delivery_id:12,owner:'owner',epoch:7,token:'claim-token',cursor_start:2,cursor_end:end});}
     if(method==='inbox_show')return result(method,{conversation_id:conversationId,delivery_id:12,
       owner:'owner',epoch:7,status:'claimed',session_ref:'standard-session',
-      cursor_start:2,cursor_end:end,token:'claim-token',turn_state:turnState,
+      cursor_start:2,cursor_end:end,token:claimToken,turn_state:turnState,
       ...(turnState==='completed'?{turn_id:shownTurnId,thread_id:standard.targetThreadId}:{})});
     if(method==='transport_status')return result(method,{conversation_id:conversationId,
       deliveries:turnState==='reserved'||turnState==='recorded'?[{delivery_id:12,
@@ -205,7 +213,8 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
       session_ref:'standard-session',already_reserved:false});}
     if(method==='events')return result(method,{conversation_id:conversationId,delivery_id:12,
       events:kinds.map((kind,index)=>({cursor:index+2,kind:kind==='image'?'message_observed':kind,
-        direction:'incoming',message:{sender:'peer',content:kind==='image'?{Image:{}}:{Text:'hello'}}})),
+        direction:'incoming',message:{sender:missingEditSender&&kind==='message_updated'?null:'peer',
+          content:kind==='image'?{Image:{}}:{Text:'hello'}}})),
       next_cursor:end,has_more:false});
     if(method==='record_turn'){assert.equal(params.turn_id,'native-turn');turnState='recorded';
       return result(method,{delivery_id:12,turn_state:'recorded',thread_id:'thread',turn_id:'native-turn'});}
@@ -222,7 +231,9 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
       request_id:resultApp+'.'+params.request_id,status:resultStatus??(resultCalls++===0?'pending':'ui_observed'),
       text_sha256:createHash('sha256').update(sentText??'','utf8').digest('hex'),attempt_number:1,...resultPatch});
     if(method==='complete'){assert.equal(savedDecision?.state,'complete_attempted');
+      assert.equal(params.token,claimToken);
       completeParams=params;
+      if(completeLostBeforeWrite)return {state:'unknown',method,reason:'response_unknown'};
       decisionStatus=params.decision==='reply'?'replied':params.decision==='defer'?'deferred':
         params.decision==='draft'?'draft':'skipped';
       if(completeUnknown)return {state:'unknown',method,reason:'response_unknown'};
@@ -231,14 +242,19 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
   }};
   const decisions={unhandled:async()=>[...pendingReview.values()],messages:async()=>admitted.size===0?[]:[{eventCursor,messageId:admitted.get(2)?.messageId,messageState,processingState,
     nativeTurnId,response,responseKind}],
-    claim:async()=>claimAttempt,
+    claim:async()=>claimAttempt&&{...claimAttempt,tokenHash:tokenEvidence?claimAttempt.tokenHash:undefined},
     markClaimAttempted:async(_project:string,_binding:string,_delivery:number,routeVersion:number)=>{
-      if(claimAttempt)return false;claimAttempt={routeVersion,observed:false};return true;},
-    markClaimObserved:async()=>{if(!claimAttempt||claimAttempt.observed)return false;
-      claimAttempt={...claimAttempt,observed:true};return true;},
+      if(claimAttempt&&!claimAttempt.retryAllowed)return false;
+      claimAttempt={routeVersion,observed:false};return true;},
+    markClaimNotAcquired:async()=>{claimAttempt={...claimAttempt,retryAllowed:true};return true;},
+    markClaimObserved:async(_p:string,_b:string,_d:number,_v:number,value:Record<string,unknown>)=>{
+      if(!claimAttempt||claimAttempt.observed)return false;
+      claimAttempt={...claimAttempt,...value,observed:true};return true;},
+    matchesClaimPolicy:async()=>claimPolicyMatches,
+    pendingClaimedDeliveries:async()=>claimAttempt?.observed&&savedDecision?.state!=='completed'?[12]:[],
     transport:async()=>transportAttempt,
-    markReserve:async()=>{if(transportAttempt)return false;
-      transportAttempt={routeVersion:3,recordTurnId:null,finishStatus:null};return true;},
+    markReserve:async(_p:string,_b:string,_d:number,routeVersion:number)=>{if(transportAttempt)return false;
+      transportAttempt={routeVersion,recordTurnId:null,finishStatus:null};return true;},
     markRecord:async(_project:string,_binding:string,_delivery:number,_version:number,turnId:string)=>{
       if(!transportAttempt||transportAttempt.recordTurnId)return false;
       transportAttempt.recordTurnId=turnId;return true;},
@@ -276,9 +292,14 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
       },
       getUnhandledBySource:async(_project,source)=>pendingReview.has(source.eventCursor)},
     decisions:decisions as unknown as NonNullable<ConnectorIngressPumpDeps['decisions']>,
-    canWrite:()=>true,enabled:async()=>true,qualifyReceiver:async()=>true,pollIntervalMs:1000,
-    onError:error=>errors.push(error)});
-  return {pump:createPump(),createPump,calls,errors,pendingReview,admitted,admissions:()=>admissions,
+    canWrite:()=>true,enabled:async()=>true,qualifyReceiver:async()=>qualified&&qualificationChecksLeft-- > 0,pollIntervalMs:1000,
+    onError:(error,incident)=>{errors.push(error);incidents.push(incident);}});
+  return {pump:createPump(),createPump,calls,errors,incidents,pendingReview,admitted,admissions:()=>admissions,
+    currentRoute:()=>currentRoute,loseCompleteBeforeWrite:()=>{completeLostBeforeWrite=true;},
+    restoreComplete:()=>{completeLostBeforeWrite=false;},qualify:(value:boolean)=>{qualified=value;},
+    limitQualificationChecks:(count:number)=>{qualificationChecksLeft=count;},
+    changeClaimToken:()=>{claimToken='another-claim-token';},omitTokenEvidence:()=>{tokenEvidence=false;},changeClaimPolicy:()=>{claimPolicyMatches=false;},
+    refuseFirstClaim:()=>{notAcquiredOnce=true;},pause:()=>{currentRoute={...standard,state:'paused',version:4};},
     finishReply:(text:string|null,kind:ConnectorReplyKind)=>{
       currentRoute={...standard,state:'paused',version:4};
       messageState='replied';processingState='completed';nativeTurnId='native-turn';
@@ -304,6 +325,23 @@ function standardDeliveryFixture(sendOutcome:'ok'|'unknown'|'managed_queued'='ok
 const terminalRow={delivery_id:12,owner:'owner',epoch:7,session_ref:'standard-session',
   cursor_start:2,cursor_end:2,status:'deferred',request_id:null};
 const nextRow={...terminalRow,delivery_id:13,cursor_start:3,cursor_end:3,status:'pending'};
+test('an explicitly unacquired standard batch uses the reactivated route version after restart',async()=>{
+  const f=standardDeliveryFixture('ok',['message_updated']);
+  f.refuseFirstClaim();
+  await f.pump.tick();
+  assert.equal(f.calls.filter(x=>x==='inbox_claim').length,1);
+  f.pause();
+  const restarted=f.createPump();
+  await restarted.tick();
+  assert.equal(f.calls.filter(x=>x==='inbox_claim').length,1);
+  f.resume();
+  for(let i=0;i<4;i++)await restarted.tick();
+  assert.equal(f.calls.filter(x=>x==='inbox_claim').length,2);
+  assert.equal(f.savedDecision()?.routeVersion,5);
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal(f.sends(),0);
+});
+
 for(const recovery of ['live','restart','unknown','unknown-restart']){
   test('terminal conflicts block both completion and the next claim: '+recovery,async()=>{
     for(const fault of ['skipped','replied','draft','duplicate','missing','session','epoch','cursor','conversation',
@@ -349,6 +387,216 @@ for(const recovery of ['live','restart','unknown','unknown-restart']){
     assert.equal(f.sends(),0);
   });
 }
+test('an unconfirmed defer remains visible after restart until the original batch is settled',async t=>{
+  const f=standardDeliveryFixture('ok',['message_updated']);
+  f.loseCompleteBeforeWrite();
+  await f.pump.tick();await f.pump.tick();
+  f.omitTokenEvidence();
+  assert.equal(f.savedDecision()?.state,'complete_attempted');
+  assert.equal(f.completeParams()?.decision,'defer');
+  f.setTerminal([{...terminalRow,status:'claimed'},nextRow]);
+
+  const restarted=f.createPump();
+  const {projectId,bindingId,version}=f.currentRoute();
+  const app=Fastify();
+  t.after(()=>app.close());
+  app.decorateRequest("principal",null);
+  app.addHook("onRequest",async request=>{
+    request.principal={actorId:"reader",projectIds:[projectId],permissions:[]};
+  });
+  registerConnectorRouteReads(app,{getProject:async()=>({})} as unknown as WorkflowService,{
+    list:async()=>({items:[f.currentRoute()],nextCursor:null}),get:async()=>f.currentRoute(),
+    operation:async()=>null,create:async()=>f.currentRoute(),update:async()=>f.currentRoute(),
+  },()=>true,undefined,undefined,undefined,restarted.blockage.bind(restarted));
+  const listed=async()=>(await app.inject({url:`/api/projects/${projectId}/message-connectors/routes`})).json().items[0];
+
+  const blockage={deliveryId:12,reason:'completion_unconfirmed'};
+  for(let tick=0;tick<8;tick++){
+    await restarted.tick();
+    assert.deepEqual((await listed()).blockage,blockage);
+  }
+  assert.equal(f.savedDecision()?.state,'complete_attempted');
+  assert.deepEqual(f.incidents,Array.from({length:9},()=>({projectId,bindingId,...blockage})));
+  f.qualify(false);
+  await restarted.tick();
+  assert.deepEqual((await listed()).blockage,{deliveryId:12,reason:'binding_unavailable'});
+  assert.equal(f.savedDecision()?.state,'complete_attempted');
+  assert.equal(f.casAttempts(),0);
+  f.qualify(true);
+  assert.equal(restarted.blockage(projectId,bindingId,version+1),undefined);
+  assert.equal(f.calls.filter(x=>x==='inbox_claim').length,1);
+  assert.equal(f.calls.filter(x=>x==='complete').length,1);
+  assert.equal(f.sends(),0);
+
+  f.setTerminal([terminalRow,nextRow]);
+  await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal((await listed()).blockage,undefined);
+  assert.equal(f.calls.filter(x=>x==='inbox_claim').length,1);
+  assert.equal(f.calls.filter(x=>x==='complete').length,1);
+});
+
+test('a durable claim without a decision identifies the original batch after a restart',async()=>{
+  const f=standardDeliveryFixture();
+  await f.pump.tick();
+  assert.equal(f.admissions(),1);
+  assert.equal(f.savedDecision(),null);
+  f.qualify(false);
+  const restarted=f.createPump();
+  await restarted.tick();
+  let {projectId,bindingId,version}=f.currentRoute();
+  assert.deepEqual(restarted.blockage(projectId,bindingId,version),{deliveryId:12,reason:'binding_unavailable'});
+  f.pause();
+  version=f.currentRoute().version;
+  await restarted.tick();
+  assert.deepEqual(restarted.blockage(projectId,bindingId,version),{deliveryId:12,reason:'binding_unavailable'});
+  assert.equal(f.admissions(),1);
+  assert.equal(f.calls.filter(method=>method==='inbox_claim').length,1);
+});
+
+test('a paused route reads back the original terminal batch after restart without claiming again',async t=>{
+  const f=standardDeliveryFixture('ok',['message_updated']);
+  f.loseComplete();
+  await f.pump.tick();
+  await f.pump.tick();
+  assert.equal(f.savedDecision()?.state,'complete_attempted');
+  f.pause();
+  f.qualify(false);
+  f.setTerminal([terminalRow,nextRow]);
+  const restarted=f.createPump();
+  const {projectId}=f.currentRoute();
+  const app=Fastify();
+  t.after(()=>app.close());
+  app.decorateRequest("principal",null);
+  app.addHook("onRequest",async request=>{
+    request.principal={actorId:"reader",projectIds:[projectId],permissions:[]};
+  });
+  registerConnectorRouteReads(app,{getProject:async()=>({})} as unknown as WorkflowService,{
+    list:async()=>({items:[f.currentRoute()],nextCursor:null}),get:async()=>f.currentRoute(),
+    operation:async()=>null,create:async()=>f.currentRoute(),update:async()=>f.currentRoute(),
+  },()=>true,undefined,undefined,undefined,restarted.blockage.bind(restarted));
+  const listed=async()=>(await app.inject({url:`/api/projects/${projectId}/message-connectors/routes`})).json().items[0];
+  await restarted.tick();
+  assert.deepEqual((await listed()).blockage,{deliveryId:12,reason:'binding_unavailable'});
+  assert.equal(f.casAttempts(),0);
+  f.qualify(true);
+  await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal((await listed()).blockage,undefined);
+  assert.equal((await listed()).state,'paused');
+  await restarted.tick();
+  assert.equal(f.casAttempts(),1);
+  assert.equal(f.calls.filter(method=>method==='inbox_claim').length,1);
+  assert.equal(f.calls.filter(method=>method==='complete').length,1);
+  assert.equal(f.sends(),0);
+});
+
+for(const resultStatus of ['unknown','managed_queued','pending']){
+  test('paused restart reports the original reply while its result is '+resultStatus,async()=>{
+    const f=standardDeliveryFixture();
+    await f.pump.tick();
+    f.finishReply('answer','native');
+    f.loseComplete();
+    for(let i=0;i<8&&!f.completeParams();i++)await f.pump.tick();
+    assert.equal(f.savedDecision()?.state,'complete_attempted');
+    const original=f.savedDecision()?.requestId;
+    assert.ok(original);
+    const restarted=f.createPump();
+    const {projectId,bindingId,version}=f.currentRoute();
+    f.setResult(resultStatus);
+    await restarted.tick();
+    assert.deepEqual(restarted.blockage(projectId,bindingId,version),{deliveryId:12,reason:'reply_unconfirmed'});
+    assert.deepEqual(f.incidents.at(-1),{projectId,bindingId,deliveryId:12,reason:'reply_unconfirmed'});
+    f.qualify(false);
+    await restarted.tick();
+    assert.deepEqual(restarted.blockage(projectId,bindingId,version),{deliveryId:12,reason:'binding_unavailable'});
+    f.qualify(true);
+    await restarted.tick();
+    assert.deepEqual(restarted.blockage(projectId,bindingId,version),{deliveryId:12,reason:'reply_unconfirmed'});
+    assert.deepEqual(f.incidents.at(-1),{projectId,bindingId,deliveryId:12,reason:'reply_unconfirmed'});
+    assert.equal(f.savedDecision()?.state,'complete_attempted');
+    assert.equal(f.casAttempts(),0);
+    f.setResult('ui_observed');
+    await restarted.tick();
+    assert.equal(f.savedDecision()?.state,'completed');
+    assert.equal(restarted.blockage(projectId,bindingId,version),undefined);
+    assert.deepEqual(new Set(f.resultKeys),new Set([original]));
+    assert.equal(f.casAttempts(),1);
+    assert.equal(f.calls.filter(method=>method==='inbox_claim').length,1);
+    assert.equal(f.calls.filter(method=>method==='complete').length,1);
+    assert.equal(f.sends(),1);
+  });
+}
+
+test('failed final qualification leaves the paused terminal batch visible until it can be recorded',async()=>{
+  const f=standardDeliveryFixture('ok',['message_updated']);
+  f.loseComplete();
+  await f.pump.tick();
+  await f.pump.tick();
+  f.pause();
+  const {projectId,bindingId,version}=f.currentRoute();
+  const restarted=f.createPump();
+  f.limitQualificationChecks(2);
+  await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'complete_attempted');
+  assert.equal(f.casAttempts(),0);
+  assert.deepEqual(restarted.blockage(projectId,bindingId,version),{deliveryId:12,reason:'binding_unavailable'});
+  assert.deepEqual(f.incidents.at(-1),{projectId,bindingId,deliveryId:12,reason:'binding_unavailable'});
+  f.limitQualificationChecks(Infinity);
+  await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal(restarted.blockage(projectId,bindingId,version),undefined);
+  assert.equal(f.casAttempts(),1);
+  assert.equal(f.sends(),0);
+});
+
+for(const drift of ['token','missing evidence','policy','qualification'] as const){
+  test('a prepared non-sending decision keeps its original checkpoint when the '+drift+' changes',async()=>{
+    const f=standardDeliveryFixture();
+    await f.pump.tick();f.finishReply(null,'native');
+    for(let i=0;i<4&&!f.calls.includes('finish_turn');i++)await f.pump.tick();
+    assert.ok(f.calls.includes('finish_turn'));
+    f.seedDecision('skip');
+    f.resume();
+    if(drift==='token')f.changeClaimToken();
+    if(drift==='missing evidence')f.omitTokenEvidence();
+    if(drift==='policy')f.changeClaimPolicy();
+    if(drift==='qualification')f.qualify(false);
+    const restarted=f.createPump();
+    await restarted.tick();
+    await restarted.tick();
+    const {projectId,bindingId,version}=f.currentRoute();
+    assert.equal(f.savedDecision()?.state,'prepared');
+    assert.deepEqual(restarted.blockage(projectId,bindingId,version),
+      {deliveryId:12,reason:drift==='qualification'?'binding_unavailable':'completion_unconfirmed'});
+    assert.equal(f.calls.filter(method=>method==='complete').length,0);
+    assert.equal(f.calls.filter(method=>method==='inbox_claim').length,1);
+    assert.equal(f.sends(),0);
+  });
+}
+
+for(const interruption of ['before write','after write','changed token'] as const){
+  test('non-sending completion recovers only the original attempt: '+interruption,async()=>{
+    const f=standardDeliveryFixture('ok',['message_updated']);
+    if(interruption==='after write')f.loseComplete();
+    else f.loseCompleteBeforeWrite();
+    await f.pump.tick();await f.pump.tick();
+    assert.equal(f.savedDecision()?.state,'complete_attempted');
+    const original=f.completeParams();
+    f.restoreComplete();
+    if(interruption==='changed token')f.changeClaimToken();
+    const restarted=f.createPump();
+    await restarted.tick();
+    if(interruption==='before write')assert.equal(f.savedDecision()?.state,'complete_attempted');
+    await restarted.tick();
+    assert.equal(f.savedDecision()?.state,interruption==='changed token'?'complete_attempted':'completed');
+    assert.deepEqual(f.completeParams(),original);
+    assert.equal(f.calls.filter(x=>x==='complete').length,interruption==='before write'?2:1);
+    assert.equal(f.calls.filter(x=>x==='inbox_claim').length,1);
+    assert.equal(f.sends(),0);
+  });
+}
+
 test('reply terminal recovery reconciles the full request against the original result',async()=>{
   for(const fault of ['wrong-app','wrong-key','missing','bounded','queued','none']){
     const f=standardDeliveryFixture();
@@ -479,7 +727,7 @@ test('incoming update alone remains reviewable after restart without a new messa
   assert.equal(fixture.calls.filter(method=>method==='inbox_claim').length,1);
 });
 
-for (const kind of ['image','message_updated']) {
+for (const kind of ['image']) {
   test(`text mixed with ${kind} retains review across replay and suppresses automatic reply`,async()=>{
     const fixture=standardDeliveryFixture('ok',['message_observed',kind]);
     await fixture.pump.tick();
@@ -496,6 +744,53 @@ for (const kind of ['image','message_updated']) {
     assert.equal(fixture.calls.filter(method=>method==='inbox_claim').length,1);
   });
 }
+
+test('a mixed edit stays inspectable while the reply to a fresh message can finish',async()=>{
+  const f=standardDeliveryFixture('ok',['message_observed','message_updated'],true);
+  await f.pump.tick();
+  f.finishReply('answer to the fresh message','native');
+  for(let tick=0;tick<8;tick++)await f.pump.tick();
+  assert.deepEqual([...f.admitted.keys()],[2]);
+  assert.equal(f.pendingReview.get(3)?.eventKind,'message_updated');
+  assert.equal(f.sends(),1);
+  assert.equal(f.completeParams()?.decision,'reply');
+  assert.deepEqual(f.errors,[]);
+});
+
+test('restart after finishing the transport and before saving its decision recovers once',async()=>{
+  const f=standardDeliveryFixture('ok',['message_observed']);
+  await f.pump.tick();
+  f.finishReply('answer','native');
+  for(let tick=0;tick<4&&!f.calls.includes('finish_turn');tick++)await f.pump.tick();
+  assert.ok(f.calls.includes('finish_turn'));
+  assert.equal(f.savedDecision(),null);
+  f.resume();
+  const restarted=f.createPump();
+  for(let tick=0;tick<8;tick++)await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal(f.sends(),1);
+  assert.equal(f.admissions(),1);
+  assert.equal(f.calls.filter(method=>method==='finish_turn').length,1);
+  assert.deepEqual(f.errors,[]);
+});
+
+test('restart after preparing a skip completes the original finished batch',async()=>{
+  const f=standardDeliveryFixture();
+  await f.pump.tick();
+  f.finishReply(null,'native');
+  for(let tick=0;tick<4&&!f.calls.includes('finish_turn');tick++)await f.pump.tick();
+  assert.ok(f.calls.includes('finish_turn'));
+  f.seedDecision('skip');
+  f.resume();
+  const restarted=f.createPump();
+  for(let tick=0;tick<6;tick++)await restarted.tick();
+  assert.equal(f.savedDecision()?.state,'completed');
+  assert.equal(f.completeParams()?.decision,'skip');
+  assert.equal(f.sends(),0);
+  assert.equal(f.admissions(),1);
+  assert.equal(f.calls.filter(method=>method==='finish_turn').length,1);
+  assert.deepEqual(f.errors,[]);
+});
 
 test('an update without a restart cannot be silently skipped or converted to a reply',async()=>{
   const fixture=standardDeliveryFixture('ok',['message_updated']);

@@ -233,18 +233,21 @@ export class PgSessionMessages implements SessionMessageTransaction {
     // of unknown outcome, and a message under the same ID would send the same text a second time.
     // One operation ID is one intent too (the direct-input reserve compares it the same way): a message under another ID but the operation of a
     // live direct input is the same text entering the Leader a second time.
-    const direct=await this.client.query(`SELECT input_id,state FROM session_direct_input WHERE project_id=$1 AND (input_id=$2 OR operation_id=$3)`,[v.projectId,v.id,v.operationId]);
+    const direct=await this.client.query(`SELECT input_id,state,context_task_id,context_task_revision_id,sender_origin FROM session_direct_input WHERE project_id=$1 AND (input_id=$2 OR operation_id=$3)`,[v.projectId,v.id,v.operationId]);
     const live=direct.rows.find(row=>row.state!=='rejected');
     if(live)
       throw new DomainError('INPUT_ID_IS_DIRECT_INPUT',live.input_id===v.id
         ?`this ID is already a direct input (state ${live.state}); read it by its input ID instead of queueing the text again`
         :`this operation ID already belongs to a direct input (${live.input_id}, state ${live.state}); read that input instead of queueing the same text again under another message ID`);
+    if (direct.rows.some(row => row.context_task_id !== (v.context?.taskId ?? null) ||
+        row.context_task_revision_id !== (v.context?.taskRevisionId ?? null) || row.sender_origin !== (v.senderOrigin ?? null)))
+      throw new DomainError("INPUT_ID_CONFLICT","Queued input must retain the original Task context and sender origin");
     await this.client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,link_id,sender_actor_id,sender_origin,content,context_task_id,context_task_revision_id,reply_to_message_id,state,version,created_at,updated_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$16,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [v.projectId,v.id,v.operationId,v.target.kind,v.target.kind==='owned'?v.target.sessionId:null,v.target.kind==='external'?v.target.linkId:null,v.senderActorId,v.content,v.context?.taskId??null,v.context?.taskRevisionId??null,v.replyToMessageId,v.state,v.version,v.createdAt,v.updatedAt,v.senderOrigin==='hub'?'hub':null]);
   }
   async updateSessionMessage(v:SessionMessageRecord,expectedVersion:number):Promise<void>{
-    this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message SET state=$3,version=$4,updated_at=$5,blocked_reason=$7
+    this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message SET state=$3,version=$4,updated_at=GREATEST(updated_at,$5),blocked_reason=$7
       WHERE project_id=$1 AND message_id=$2 AND version=$6`,[v.projectId,v.id,v.state,v.version,v.updatedAt,expectedVersion,v.blockedReason]);
     if(!r.rowCount)throw new DomainError('VERSION_CONFLICT','message changed',(await this.getSessionMessage(v.id))?.version);
   }
@@ -299,7 +302,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
     await this.client.query("UPDATE session_message SET blocked_reason=$3,version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2 AND state='queued' AND blocked_reason IS DISTINCT FROM $3 AND (superseded_at IS NULL OR superseded_confirmed_at IS NOT NULL)",[this.projectId,messageId,reason?.slice(0,4000)??null]);
   }
   async confirmSessionMessageSuperseded(messageId:string,actorId:string,at:string):Promise<void>{
-    const r=await this.client.query("UPDATE session_message SET superseded_confirmed_at=$3,superseded_confirmed_by=$4,blocked_reason=NULL,version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2 AND state='queued' AND superseded_at IS NOT NULL AND superseded_confirmed_at IS NULL",[this.projectId,messageId,at,actorId]);
+    const r=await this.client.query("UPDATE session_message SET superseded_confirmed_at=$3,superseded_confirmed_by=$4,blocked_reason=NULL,version=version+1,updated_at=GREATEST(updated_at,$3) WHERE project_id=$1 AND message_id=$2 AND state='queued' AND superseded_at IS NOT NULL AND superseded_confirmed_at IS NULL",[this.projectId,messageId,at,actorId]);
     if(!r.rowCount)throw new DomainError('NOT_SUPERSEDED','the message is not a queued, unconfirmed superseded message');
   }
   async markSessionMessageSettled(sessionId:string,messageId:string,at:string):Promise<void>{

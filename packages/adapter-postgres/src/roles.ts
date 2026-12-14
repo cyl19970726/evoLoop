@@ -29,7 +29,15 @@ export class PgRoleQueries implements RoleTransaction, RoleReader {
   async listRevisions(roleId: string): Promise<RoleRevision[]> {
     const result = await this.client.query("SELECT * FROM role_revision WHERE project_id=$1 AND role_id=$2 ORDER BY version LIMIT 1001", [this.projectId,roleId]);
     if (result.rows.length > 1000) throw new PgRoleConflict("role revision history exceeds read limit");
-    return result.rows.map(row => ({ projectId: row.project_id, roleId: row.role_id, id: row.revision_id, version: row.version, state: row.state, proposal: row.proposal, actorId: row.actor_id, reason: row.reason, createdAtUtc: iso(row.created_at_utc), reviewAtUtc: iso(row.review_at_utc), mergeTargetRoleId: row.merge_target_role_id }));
+    return result.rows.map(row => this.revision(row));
+  }
+  async getLastStandingRevision(roleId: string): Promise<RoleRevision | null> {
+    const result = await this.client.query(`SELECT * FROM role_revision WHERE project_id=$1 AND role_id=$2 AND state IN ('trial','active')
+      ORDER BY version DESC LIMIT 1`, [this.projectId,roleId]);
+    return result.rows[0] ? this.revision(result.rows[0]) : null;
+  }
+  private revision(row: any): RoleRevision {
+    return { projectId: row.project_id, roleId: row.role_id, id: row.revision_id, version: row.version, state: row.state, proposal: row.proposal, actorId: row.actor_id, reason: row.reason, createdAtUtc: iso(row.created_at_utc), reviewAtUtc: iso(row.review_at_utc), mergeTargetRoleId: row.merge_target_role_id };
   }
   async listReviews(roleId: string): Promise<RoleTrialReview[]> {
     const result = await this.client.query("SELECT * FROM role_trial_review WHERE project_id=$1 AND role_id=$2 ORDER BY created_at_utc,review_id LIMIT 1001", [this.projectId,roleId]);

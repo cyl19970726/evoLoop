@@ -84,6 +84,7 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   const chosenGoalId = stage?.goalId ?? chosenRow?.stage.goalId;
   const goal = goalOnly ?? (chosenGoalId ? goals.find(item => item.id === chosenGoalId) : undefined);
   const summaryGoal = goal ?? (goalsRead.data?.complete && goals.length === 1 ? goals[0] : undefined);
+  const visibleMilestones = summaryGoal && milestones ? milestones.filter(row => row.stage.goalId === summaryGoal.id) : milestones;
   const groups = work && stagesKnown ? groupByStage(work.items, stages) : null;
   const reread = () => void client.invalidateQueries({ queryKey: queryKeys.project(projectId, journeyKey) });
   const fetching = goalsRead.isFetching || stagesRead.isFetching || workRead.isFetching;
@@ -153,15 +154,16 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
       {header}
       {readNotices}
       {summaryGoal && <GoalCard key={summaryGoal.id} context={context} active={active} goal={summaryGoal} paused={paused} today={projection?.today}
-        milestones={milestones?.filter(row => row.stage.goalId === summaryGoal.id) ?? null} projectionError={projectionRead.isError} />}
+        milestones={visibleMilestones} projectionError={projectionRead.isError} />}
       {projectionRead.isError && !projection && <Notice tone="error">里程碑表没有读到：{errorText(projectionRead.error)}。读不到不代表没有里程碑。</Notice>}
       {states.goals === "loading" && <LoadingState lines={5} label="正在读取目标与里程碑" />}
       {goalsKnown && !stagesKnown && (states.stages === "failed" ? <p className="m-0 text-small text-text-secondary">里程碑没有读回，可以在左栏选一个目标阅读；里程碑读回前不判断目标下有哪些里程碑。</p>
         : <LoadingState lines={4} label="正在读取里程碑" />)}
-      {(milestones || chosenMilestone) && <MilestonesSection context={context} projection={projection} rows={milestones} chosen={chosenMilestone} work={work}
+      {(visibleMilestones || chosenMilestone) && <MilestonesSection context={context} projection={projection} rows={visibleMilestones}
+        projectRows={milestones} scopedToGoal={!!summaryGoal} chosen={chosenMilestone} work={work}
         paused={paused} recordsFresh={recordsFresh} proposeHref={proposeHref} onReread={reread} onApplied={reread} />}
       {projectionRead.isPending && <p role="status" className={cn(muted, "m-0")}>正在读取里程碑表…</p>}
-      {recordsShown && <OtherGoals context={context} goals={goals} shown={summaryGoal} paused={paused} complete={!!goalsRead.data?.complete} />}
+      {recordsShown && <OtherGoals context={context} goals={goals} shown={summaryGoal} milestones={milestones} paused={paused} complete={!!goalsRead.data?.complete} />}
     </>;
   return <DraftsContext.Provider value={drafts}>
     {rail}

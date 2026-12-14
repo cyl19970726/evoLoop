@@ -1,7 +1,7 @@
 -- Ordinary messages need not belong to a Task. Keep the original attention item immutable;
 -- the episode below records its resolution independently of notice delivery.
 ALTER TABLE session_attention ALTER COLUMN task_id DROP NOT NULL, ALTER COLUMN task_revision_id DROP NOT NULL;
-ALTER TABLE session_attention ADD CHECK (
+ALTER TABLE session_attention ADD CONSTRAINT session_attention_check CHECK (
   (task_id IS NOT NULL AND task_revision_id IS NOT NULL) OR
   (task_id IS NULL AND task_revision_id IS NULL AND cause IN ('recovery_blocked','message_unknown','queue_overdue','connection_unavailable'))
 );

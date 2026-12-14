@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { CLAIM_WINDOW, checkPr, deliveryClaims, evaluatePr, formatPending, loadConfig, mergePr, pendingMerges, repoRoot, resolveTasks, taskReferences } from "./merge-gate.mjs";
+
+import { sweep } from "./merge-worker.mjs";
 
 const T1 = "bcce4633-1111-4222-8333-444455556666"; // the #330 Task: delivered, never accepted
 const T2 = "1a886c5b-d5cb-4d62-b026-58d2660f236b"; // an accepted Task
@@ -101,7 +103,7 @@ test("the Delivery must name this PR number, not just any commit", () => {
 
 test("REGRESSION #330: a mistyped PR number must not merge a Task's unaccepted PR, with or without --no-task-reason", () => {
   // The merger meant their own documentation PR but typed #330, a code PR whose Task was delivered and never accepted.
-  const typo = pr({ number: 330, headRefOid: "cafe0000cafe0000cafe0000cafe0000cafe0000", body: `Task ${T1.slice(0, 8)}`, title: "feat(runtime): run stop request" });
+  const typo = pr({ number: 330, changedFiles: 1, headRefOid: "cafe0000cafe0000cafe0000cafe0000cafe0000", body: `Task ${T1.slice(0, 8)}`, title: "feat(runtime): run stop request" });
   const tasks = new Map([[T1, taskData(T1, [delivery({ technicalEvidence: "#330 cafe0000 全绿" })], [])]]);
   const files = ["packages/adapter-postgres/migrations/078_run_stop_request.mjs", "docs/architecture/overview.md"];
   const plain = evaluatePr({ pr: typo, files, tasks, taskIds: [T1, T2], options: {} });
@@ -142,8 +144,12 @@ test("draft, closed, wrong base and failing checks are refused even when accepte
 });
 
 const adapterFor = (prs, tasks, log = []) => ({
-  prView: number => ({ ...prs.find(item => item.number === number), files: (prs.find(item => item.number === number).files ?? []).map(path => ({ path })) }),
-  prOpen: () => prs, taskIds: () => [T1, T2], task: id => tasks.get(id),
+  prView(number) {
+    const item = prs.find(pr => pr.number === number);
+    const files = (item.files ?? []).map(path => ({path}));
+    return {...item, files, changedFiles: files.length};
+  },
+  openNumbers: () => prs.map(pr => pr.number), taskIds: () => [T1, T2], task: id => tasks.get(id),
   merge: (number, head) => { log.push(["merge", number, head]); },
 });
 
@@ -182,7 +188,7 @@ test("pending lists only accepted open PRs, longest-waiting first, with the wait
   const second = pr({ number: 340, headRefOid: "aaaaaaaa1234567890abcdef1234567890abcdef", body: `Task ${T2.slice(0, 8)}`, title: "second" });
   const t2 = taskData(T2, [delivery(), delivery({ id: "d2", technicalEvidence: "#340 aaaaaaaa" })],
     [obs(), obs({ id: "o9", deliveryId: "d2", createdAt: "2026-11-11T09:00:00Z" })]);
-  const unaccepted = pr({ number: 330, headRefOid: "cafe0000cafe0000cafe0000cafe0000cafe0000", body: `Task ${T1.slice(0, 8)}` });
+  const unaccepted = pr({ number: 330, changedFiles: 1, headRefOid: "cafe0000cafe0000cafe0000cafe0000cafe0000", body: `Task ${T1.slice(0, 8)}` });
   const adapter = adapterFor([pr(), second, unaccepted], new Map([[T2, t2], [T1, taskData(T1, [], [])]]));
   const now = new Date("2026-11-11T13:00:00Z").getTime();
   const rows = await pendingMerges({ adapter, now });
@@ -194,33 +200,85 @@ test("pending lists only accepted open PRs, longest-waiting first, with the wait
 });
 
 test("the config must live outside the repository and name an absolute CLI and a project UUID", () => {
-  const ok = JSON.stringify({ cli: ["/opt/evoloop"], project: T2 });
+  const ok = JSON.stringify({ cli: ["/opt/evoloop"], project: T2, apiUrl: "http://127.0.0.1:4318" });
   assert.equal(loadConfig(ok, "/etc/merge.json").baseBranch, "main");
+  for (const apiUrl of [undefined, "file:///tmp/local", "https://localhost/path", "https://user@localhost"]) {
+    assert.throws(() => loadConfig(JSON.stringify({ ...JSON.parse(ok), apiUrl }), "/etc/merge.json"), /apiUrl/);
+  }
   assert.throws(() => loadConfig(ok, join(repoRoot, "merge.json")), /outside the repository/);
   assert.throws(() => loadConfig(JSON.stringify({ cli: ["evoloop"], project: T2 }), "/etc/m.json"), /absolute path/);
   assert.throws(() => loadConfig(JSON.stringify({ cli: ["/opt/evoloop"], project: "x" }), "/etc/m.json"), /project UUID/);
 });
 
-test("end to end: the real script, with a fake gh and CLI, refuses the mistyped number and never calls merge", () => {
+test("command-line and environment config selectors must name the deployed development config", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gate-source-"));
+  const alternate = join(dir, "alternate.json");
+  // An empty config is sufficient: the gate must reject its location before reading it.
+  writeFileSync(alternate, "{}");
+  for (const command of ["pending", "check", "merge"]) {
+    const options = command === "pending" ? [] : ["--pr", "330"];
+    for (const selector of [[], ["--config", alternate]]) {
+      const result = spawnSync(process.execPath, [join(repoRoot, "scripts/release/merge-gate.mjs"), command, ...options, ...selector], {
+        encoding: "utf8", env: { ...process.env, EVOLOOP_MERGE_CONFIG: alternate }
+      });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /开发实例.*固定配置/);
+    }
+  }
+});
+
+test("deployed source gates the merge on its project and acceptance, even with a different ambient API URL", () => {
   const dir = mkdtempSync(join(tmpdir(), "gate-"));
   const calls = join(dir, "gh-calls.log");
   const typo = { number: 330, title: "feat(runtime): run stop request", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "feat/run-stop-request",
-    headRefOid: "cafe0000cafe0000cafe0000cafe0000cafe0000", body: `Task ${T1.slice(0, 8)}`, files: [{ path: "packages/adapter-postgres/migrations/078_run_stop_request.mjs" }],
+    changedFiles: 1, headRefOid: "cafe0000cafe0000cafe0000cafe0000cafe0000", body: `Task ${T1.slice(0, 8)}`, files: [{ path: "packages/adapter-postgres/migrations/078_run_stop_request.mjs" }],
     statusCheckRollup: [{ name: "app", conclusion: "SUCCESS" }] };
   writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> ${JSON.stringify(calls)}\ncase "$*" in *"pr merge"*) exit 0;; *) cat ${JSON.stringify(join(dir, "pr.json"))};; esac\n`);
   chmodSync(join(dir, "gh"), 0o755);
   writeFileSync(join(dir, "pr.json"), JSON.stringify(typo));
-  const taskJson = JSON.stringify(taskData(T1, [delivery({ technicalEvidence: "#330 cafe0000 全绿" })], []));
-  writeFileSync(join(dir, "evoloop"), `#!/bin/sh\ncase "$1" in list) echo '{"items":[{"id":"${T1}"},{"id":"${T2}"}]}';; task) echo '${taskJson.replaceAll("'", "")}';; esac\n`);
+  const taskFile = join(dir, "task.json");
+  const record = taskData(T1, [delivery({ technicalEvidence: "#330 cafe0000 全绿" })], []);
+  writeFileSync(taskFile, JSON.stringify(record));
+  writeFileSync(join(dir, "evoloop"), `#!/bin/sh
+[ "$EVOLOOP_API_URL" = "http://127.0.0.1:4318" ] || exit 1
+case "$*" in *"--project ${T2}"*) ;; *) exit 1 ;; esac
+case "$1" in list) echo '{"items":[{"id":"${T1}"},{"id":"${T2}"}]}';; task) cat ${JSON.stringify(taskFile)};; esac
+`);
   chmodSync(join(dir, "evoloop"), 0o755);
-  writeFileSync(join(dir, "config.json"), JSON.stringify({ cli: [join(dir, "evoloop")], project: T2 }));
-  const script = join(repoRoot, "scripts/release/merge-gate.mjs");
+  const deploymentPath = "/etc/evoloop/merge-gate.json";
+  const fixtureConfig = join(dir, "config.json");
+  writeFileSync(fixtureConfig, JSON.stringify({ cli: [join(dir, "evoloop")], project: T2, apiUrl: "http://127.0.0.1:4318" }));
+  // Exercise the CLI with an isolated deployment, without touching the machine's installed gate.
+  const runner = join(dir, "runner.mjs");
+  writeFileSync(runner, `
+    import assert from "node:assert/strict";
+    import { readFileSync } from "node:fs";
+    import { main } from ${JSON.stringify(import.meta.resolve("./merge-gate.mjs"))};
+    await main((path, encoding) => {
+      assert.equal(path, ${JSON.stringify(deploymentPath)});
+      return readFileSync(${JSON.stringify(fixtureConfig)}, encoding);
+    }, ${JSON.stringify(dir)});
+  `);
+  const invoke = extra => spawnSync(process.execPath, [runner, "merge", "--pr", "330", "--execute", ...extra], {
+    encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, EVOLOOP_API_URL: "http://localhost:9999", EVOLOOP_MERGE_CONFIG: deploymentPath }
+  });
   for (const extra of [[], ["--no-task-reason", "my docs PR"]]) {
-    const run = spawnSync(process.execPath, [script, "merge", "--pr", "330", "--execute", ...extra], { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, EVOLOOP_MERGE_CONFIG: join(dir, "config.json") } });
+    const run = invoke(extra);
     assert.equal(run.status, 1, run.stderr);
     assert.match(run.stdout, /拒绝合并 PR #330/);
   }
   assert.ok(!readFileSync(calls, "utf8").includes("pr merge"));
+  writeFileSync(taskFile, JSON.stringify({ ...record, observations: [obs()] }));
+  writeFileSync(join(dir, "pr.json"), JSON.stringify({ ...typo, files: [{ path: "packages/core/src/runtime.ts" }] }));
+  // While the real manual command holds its lock in the GitHub writer, run a timer tick on the same host.
+  const timerResult = join(dir, "timer-result.json");
+  const gh = join(dir, "gh");
+  writeFileSync(gh, readFileSync(gh, "utf8").replace('*) exit 0;;', '*) ' + JSON.stringify(process.execPath)
+    + " " + JSON.stringify(runner) + " sweep --execute > " + JSON.stringify(timerResult) + ' || exit 2; exit 0;;'));
+  const accepted = invoke(["--config", deploymentPath]);
+  assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(timerResult, "utf8")), {busy: true});
+  assert.ok(readFileSync(calls, "utf8").includes(`pr merge 330 --merge --match-head-commit ${typo.headRefOid}`));
 });
 
 // ---- behind-main update, lineage and hand mapping ----
@@ -231,13 +289,13 @@ const webflow = (parents, tree = "tree-update") => ({ parents, tree, committerEm
 const handmade = (parents, tree) => ({ parents, tree, committerEmail: "dev@example.com", verified: false });
 
 /** A fake GitHub: commits, which commits are on main, and a PR whose head moves when "Update branch" is requested. */
-const world = ({ head = H, behind = true, commits = {}, onMain = [M], afterUpdate = {}, clean = {}, checks = [{ name: "app", conclusion: "SUCCESS" }, { name: "docs", conclusion: "SUCCESS" }], tasks, log = [], updateTo = H2 } = {}) => {
+const world = ({ head = H, behind = true, commits = {}, onMain = [M], afterUpdate = {}, clean = {[`${H}+${M}`]: "tree-update"}, checks = [{ name: "app", conclusion: "SUCCESS" }, { name: "docs", conclusion: "SUCCESS" }], tasks, log = [], updateTo = H2 } = {}) => {
   const state = { head, behind, checks };
-  const base = { number: 339, title: "ci: parallel", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "ci/x", body: `Task ${T2.slice(0, 8)}`, files: [{ path: "scripts/x.mjs" }] };
+  const base = { number: 339, title: "ci: parallel", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "ci/x", body: `Task ${T2.slice(0, 8)}`, changedFiles: 1, files: [{ path: "scripts/x.mjs" }] };
   const view = () => ({ ...base, headRefOid: state.head, mergeStateStatus: state.behind ? "BEHIND" : "CLEAN", statusCheckRollup: state.checks });
   const graph = { [H]: handmade([sha("0000dead")], "t-h"), [M]: webflow([sha("0000dead")]), [H2]: webflow([H, M]), ...commits };
   return { log, state, adapter: {
-    prView: () => view(), prOpen: () => [view()], taskIds: () => [T1, T2],
+    prView: () => view(), openNumbers: () => [339], taskIds: () => [T1, T2],
     task: id => (tasks ?? new Map([[T2, taskData(T2, [delivery({ technicalEvidence: `#339 ${H.slice(0, 8)} 全绿` })], [obs()])]])).get(id),
     commit: async hash => graph[hash] ? { sha: hash, ...graph[hash] } : { sha: hash, parents: [], tree: "x" },
     onMain: async hash => onMain.includes(hash), cleanMergeTree: async (a, b) => clean[`${a}+${b}`] ?? null,
@@ -404,7 +462,7 @@ test("hand mapping refuses a Delivery that belongs to a different Task, or an un
 
 test("hand mapping without --task needs the PR description to name the Task", async () => {
   const noTask = world({ head: H, behind: false });
-  noTask.adapter.prView = () => ({ number: 351, title: "fix", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "x", headRefOid: H, body: "no task id here", mergeStateStatus: "CLEAN", files: [], statusCheckRollup: [{ name: "app", conclusion: "SUCCESS" }] });
+  noTask.adapter.prView = () => ({ number: 351, title: "fix", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "x", headRefOid: H, changedFiles: 0, body: "no task id here", mergeStateStatus: "CLEAN", files: [], statusCheckRollup: [{ name: "app", conclusion: "SUCCESS" }] });
   const outcome = await mergePr({ adapter: noTask.adapter, number: 351, options: { manual: { deliveryId: "d1111111-0000-4000-8000-000000000001" } }, execute: true, log: () => {} });
   assert.equal(outcome.merged, false);
   assert.match(outcome.result.reasons.join("\n"), /请加 --task/);
@@ -451,7 +509,7 @@ const withMigrationState = (state, calls) => {
   adapter.openMigrationState = () => { calls.push("read"); if (state instanceof Error) throw state; return state; };
   return adapter;
 };
-const other = (number, title, n, name) => ({ number, title, isDraft: false, files: [{ path: `${MIG}/${n}_${name}.mjs` }, { path: `${SCH}/${n}_${name}.sql` }] });
+const other = (number, title, n, name) => ({ number, title, headRefOid: HEAD, isDraft: false, files: [{ path: `${MIG}/${n}_${name}.mjs` }, { path: `${SCH}/${n}_${name}.sql` }] });
 
 test("G1. an accepted PR is refused when another open PR holds its migration number, with both PRs named", async () => {
   const calls = [];
@@ -481,4 +539,455 @@ test("G3. if the open PRs cannot be read, a PR that touches migrations is not le
   const { result } = await checkPr({ adapter, number: 339 });
   assert.equal(result.verdict, "refuse");
   assert.match(result.reasons.join("\n"), /无法核对其他开放 PR 是否占用同一个迁移号\(gh: HTTP 502\)/);
+});
+
+const allGreen = ["app", "unit", "integration", "docs", "browser"].map(name => ({ name, conclusion: "SUCCESS" }));
+
+const prUrl = number => `https://github.com/example/project/pull/${number}`;
+const signedDelivery = (number, fields = {}) => delivery({
+  artifactRef: prUrl(number), artifactRevision: H, technicalResult: "passed", technicalEvidence: `#${number} abcdef12`, ...fields,
+});
+
+function timerFixture({ checks = allGreen, observations = [obs({observer: "dev-check", actorId: "dev-check"})], behind = false } = {}) {
+  const record = taskData(T2, [signedDelivery(339)], observations, "dev-check");
+  const { adapter, log } = world({ checks, behind, tasks: new Map([[T2, record]]) });
+  const view = adapter.prView;
+  const closed = new Map();
+  adapter.prView = n => ({ ...view(), number: n, url: prUrl(n), ...closed.get(n) });
+  adapter.openNumbers = () => [339, 340].filter(n => !closed.has(n));
+  adapter.architecture = (pr, head, taskId) => ({ pr, head, taskId, verdict: "passed", evidence: "review-1" });
+  adapter.merge = (n, head) => {
+    log.push(["merge", n, head]);
+    closed.set(n, {state: "MERGED", mergeCommit: {oid: M}, mergedAt: "2026-12-14T12:00:00Z"});
+  };
+  record.deliveries.push(signedDelivery(340, {id: "d2"}));
+  record.observations.push(obs({ deliveryId: "d2", observer: "dev-check", actorId: "dev-check" }));
+  const reports = [];
+  const journal = {
+    intent: null,
+    remember(intent) { this.intent = intent; },
+    publish(...args) { reports.push(args); },
+    refresh(number, commit) { log.push(["refresh", number, commit]); },
+  };
+  const tick = () => sweep({ adapter, journal, checkPr, baseBranch: "main",
+    mergePr: args => mergePr({...args, waits: fast, sleep: quick, log: () => {}}) });
+  return { adapter, journal, log, reports, tick };
+}
+
+test("timer updates one accepted branch and rechecks reviews for the new head before refreshing its mirror and Task", async () => {
+  const { tick, adapter, log, reports } = timerFixture({ behind: true });
+  const proof = adapter.architecture, heads = [];
+  adapter.architecture = (...args) => { heads.push(args[1]); return proof(...args); };
+  assert.equal((await tick()).merged, true);
+  assert.deepEqual(log, [["update",339,H], ["merge",339,H2], ["refresh",339,M]]);
+  assert.ok(heads.includes(H) && heads.includes(H2));
+  assert.equal(reports.at(-1)[1], T2);
+  assert.ok(reports.at(-1)[2].includes(H2) && reports.at(-1)[2].includes(M));
+});
+
+test("timer refuses failed or missing checks, missing acceptance and unavailable or obsolete architecture review", async () => {
+  for (const [settings, review, reason] of [
+    [{observations: []}, undefined, /还没有验收/],
+    [{checks: allGreen.slice(1)}, undefined, /必需检查通过：app/],
+    [{checks: [...allGreen, {name:"docs",conclusion:"FAILURE"}]}, undefined, /docs/],
+    [{}, () => null, /缺少.*架构/],
+    [{}, () => { throw Error("unavailable"); }, /无法读取.*架构/],
+    [{}, (pr, head, taskId) => ({pr, head: H2, taskId, verdict:"passed", evidence:"old"}), /缺少.*架构/],
+  ]) {
+    const { tick, adapter, reports, log } = timerFixture({ ...settings, behind: true });
+    adapter.openNumbers = () => [339];
+    if (review) adapter.architecture = review;
+    assert.equal((await tick()).merged, false);
+    assert.match(reports[0][2], reason);
+    assert.deepEqual(log, []);
+  }
+});
+
+test("a successful update cannot reuse the previous architecture result", async () => {
+  const { tick, adapter, log } = timerFixture({ behind: true });
+  const proof = adapter.architecture;
+  adapter.architecture = (n, head, task) => proof(n, H, task);
+  assert.equal((await tick()).merged, false);
+  assert.deepEqual(log, [["update",339,H]]);
+});
+
+test("a mirror outage after merge leaves the exact intent for recovery before another merge", async () => {
+  const { tick, adapter, journal, log, reports } = timerFixture();
+  adapter.openNumbers = () => log.some(([op]) => op === "merge") ? [] : [339];
+  const refresh = journal.refresh;
+  journal.refresh = () => { throw Error("offline"); };
+  await assert.rejects(tick(), /offline/);
+  assert.equal(journal.intent.head, H);
+  journal.refresh = refresh;
+  await tick();
+  assert.equal(journal.intent, null);
+  assert.deepEqual(log, [["merge",339,H], ["refresh",339,M]]);
+  assert.match(reports.at(-1)[2], /已合并/);
+});
+
+test("timer checks the fixed delivery and actual independent signature before updating a branch", async () => {
+  const cases = [
+    [{artifactRef: "https://github.com/example/other/pull/339"}, {}, /固定交付地址/],
+    [{artifactRef: prUrl(341)}, {}, /固定交付地址/],
+    [{artifactRevision: H.slice(0, 8)}, {}, /完整提交/],
+    [{artifactRevision: H.slice(0, 8) + "1".repeat(32)}, {}, /完整提交/],
+    [{technicalResult: "failed"}, {}, /技术结果/],
+    [{submittedByActorId: null}, {}, /提交者/],
+    [{submittedByActorId: "dev-check"}, {}, /独立验收/],
+    [{}, {actorId: "other"}, /签名/],
+    [{}, {observerKind: "human"}, /签名/],
+  ];
+  for (const [deliveryFields, observationFields, expected] of cases) {
+    const {adapter, tick, reports, log} = timerFixture({behind: true});
+    adapter.openNumbers = () => [339];
+    const data = adapter.task(T2);
+    Object.assign(data.deliveries[0], deliveryFields);
+    Object.assign(data.observations[0], observationFields);
+    assert.equal((await tick()).merged, false);
+    assert.match(reports[0][2], expected);
+    assert.deepEqual(log, []);
+  }
+});
+
+test("signed delivery identifies the PR and full head without a text claim", async () => {
+  const {adapter, tick, log} = timerFixture({behind: true});
+  adapter.task(T2).deliveries[0].technicalEvidence = "";
+  assert.equal((await tick()).merged, true);
+  assert.deepEqual(log, [["update",339,H], ["merge",339,H2], ["refresh",339,M]]);
+});
+
+test("timer reconciles a lost merge receipt while GitHub still shows the head open", async () => {
+  const {adapter, journal, tick, log, reports} = timerFixture();
+  const merge = adapter.merge;
+  let requests = 0;
+  adapter.openNumbers = () => [339];
+  adapter.merge = () => { requests++; throw Error("receipt lost"); };
+  await assert.rejects(tick(), /receipt lost/);
+  assert.equal(journal.intent.head, H);
+  assert.equal((await tick()).waiting, 339);
+  assert.match(reports.at(-1)[2], /回执未知/);
+  assert.equal(requests, 1);
+  merge(339, H); // The original request becomes visible.
+  adapter.openNumbers = () => [];
+  await tick();
+  await tick();
+  assert.equal(journal.intent, null);
+  assert.deepEqual(log, [["merge",339,H], ["refresh",339,M]]);
+  assert.equal(reports.filter(row => row[2].includes("已合并")).length, 1);
+});
+
+test("a behind migration PR with a conflict or unreadable inventory yields to a ready PR", async () => {
+  for (const unreadable of [false, true]) {
+    const {adapter, tick, log, reports} = timerFixture();
+    const view = adapter.prView;
+    adapter.prView = n => n === 339
+      ? {...view(n), changedFiles: 2, files: other(n, "first", "111", "mine").files, mergeStateStatus: "BEHIND"} : view(n);
+    adapter.openMigrationState = () => {
+      if (unreadable) throw Error("inventory unavailable");
+      return {prs: [{...other(339, "first", "111", "mine"), headRefOid: H}, other(448, "other", "111", "other")], mainFiles: []};
+    };
+    assert.equal((await tick()).merged, true);
+    assert.match(reports[0][2], unreadable ? /无法核对/ : /迁移号 111/);
+    assert.deepEqual(log, [["merge",340,H], ["refresh",340,M]]);
+  }
+});
+
+test("a merge command that demonstrably never started can be checked and submitted next tick", async () => {
+  const {adapter, journal, tick, log} = timerFixture();
+  const merge = adapter.merge;
+  adapter.merge = () => { throw Object.assign(Error("missing gh"), {syscall: "spawnSync gh", code: "ENOENT"}); };
+  await assert.rejects(tick(), /missing gh/);
+  assert.equal(journal.intent, null);
+  adapter.merge = merge;
+  assert.equal((await tick()).merged, true);
+  assert.deepEqual(log, [["merge",339,H], ["refresh",339,M]]);
+});
+
+test("unreadable candidate details or incomplete candidate files leave a reason and yield to the next ready PR", async () => {
+  for (const failure of ["details", "files"]) {
+    const {adapter, tick, reports, log} = timerFixture();
+    const view = adapter.prView;
+    adapter.prView = number => {
+      if (number !== 339) return view(number);
+      if (failure === "details") throw Error("detail unavailable");
+      return {...view(number), files: [], changedFiles: 2};
+    };
+    assert.equal((await tick()).merged, true);
+    assert.match(reports[0][2], /PR #339.*(detail unavailable|文件清单不完整)/);
+    assert.deepEqual(log, [["merge", 340, H], ["refresh", 340, M]]);
+  }
+});
+
+function cliFixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "merge-recover-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const {adapter} = timerFixture();
+  const candidate = adapter.prView(339);
+  const save = (file, data) => writeFileSync(join(dir, file), JSON.stringify(data));
+  const stub = (name, source) => writeFileSync(join(dir, name), source, {mode: 0o700});
+  save("pr.json", candidate);
+  save("task.json", adapter.task(T2));
+  save("config", {repo: "example/project", apiUrl: "http://fixture.test", project: T2, cli: [join(dir, "cli")],
+    automation: {stateDir: join(dir, "state"), mirror: dir, architectureCheck: join(dir, "review")}});
+  stub("gh", `#!/bin/sh
+case "$1 $2" in
+'pr view') cat pr.json ;;
+'api --paginate') [ -f merged ] || echo 339 ;;
+'pr merge') echo "$*" >> requests; echo 'receipt lost' >&2; exit 1 ;;
+*) exit 2 ;;
+esac
+`);
+  stub("cli", `#!/usr/bin/env node
+const fs = require('node:fs');
+switch(process.argv[2]) {
+case 'list': console.log(JSON.stringify({items:[{id:${JSON.stringify(T2)}}, ...(fs.existsSync('additional-task.json') ? [{id:${JSON.stringify(T1)}}] : [])]})); break;
+case 'task': console.log(fs.readFileSync(process.argv[3] === ${JSON.stringify(T1)} ? 'additional-task.json' : 'task.json','utf8')); break;
+case 'command': {
+  const cmd = JSON.parse(fs.readFileSync(process.argv[4],'utf8'));
+  fs.appendFileSync('reports', JSON.stringify(cmd) + '\\n');
+  console.log(JSON.stringify({status:'applied', operationId:cmd.operationId, entityId:cmd.documentId, version:(cmd.expectedVersion ?? 0)+1}));
+  break;
+}
+default: process.exit(2);
+}
+`);
+  stub("review", `#!/usr/bin/env node
+console.log(JSON.stringify({...JSON.parse(require('node:fs').readFileSync(0,'utf8')),verdict:'passed',evidence:'fixed review'}));
+`);
+  stub("git", `#!/bin/sh
+case "$3" in
+rev-parse) echo true ;;
+fetch|merge-base) echo "$*" >> mirror-log ;;
+*) exit 2 ;;
+esac
+`);
+  writeFileSync(join(dir, "entry.mjs"), `
+    import {main} from ${JSON.stringify(import.meta.resolve("./merge-gate.mjs"))};
+    import {readFileSync} from "node:fs";
+    await main(() => readFileSync("config", "utf8"), process.cwd());
+  `);
+  const invoke = (side, env = {}, flags = []) => spawnSync(process.execPath, ["entry.mjs", ...(side === "manual" ? ["merge", "--pr", "339", ...flags] : ["sweep"]), "--execute"], {
+    cwd: dir, encoding: "utf8", env: {...process.env, ...env, PATH: dir + ":" + process.env.PATH, EVOLOOP_MERGE_CONFIG: "/etc/evoloop/merge-gate.json"},
+  });
+  return {dir, adapter, candidate, save, stub, invoke};
+}
+
+for (const first of ["manual", "timer"]) {
+  test(`${first} sends first: both CLI entry points recover the same lost receipt across restarts`, t => {
+    const {dir, candidate, save, invoke} = cliFixture(t);
+    const sent = invoke(first);
+    assert.equal(sent.status, 1);
+    assert.match(sent.stderr, /receipt lost/);
+    for (const side of [first === "manual" ? "timer" : "manual", "timer", "timer"]) {
+      const retry = invoke(side);
+      assert.equal(readFileSync(join(dir, "requests"), "utf8").trim().split("\n").length, 1, "receiver counted merge requests");
+      assert.equal(retry.status, side === "manual" ? 1 : 0, retry.stderr);
+      assert.match(retry.stdout + retry.stderr, /waiting|等待 GitHub/);
+    }
+    save("pr.json", {...candidate, state: "MERGED", mergeCommit: {oid: M}, mergedAt: "2026-12-14T05:00:00Z"});
+    save("merged", true);
+    for (let i = 0; i < 2; i++) {
+      const done = invoke("timer");
+      assert.equal(done.status, 0, done.stderr);
+    }
+    const lines = file => readFileSync(join(dir, file), "utf8").trim().split("\n");
+    assert.deepEqual(lines("requests"), [`pr merge 339 --repo example/project --merge --match-head-commit ${H}`]);
+    const reports = lines("reports").map(line => JSON.parse(line));
+    const terminal = reports.filter(command => command.body.includes("已合并"));
+    assert.equal(terminal.length, 1);
+    assert.ok(terminal[0].body.includes(H) && terminal[0].body.includes(M));
+    assert.deepEqual(reports.find(cmd => cmd.documentId === terminal[0].documentId).origin, {taskId:T2});
+    assert.equal(lines("mirror-log").filter(line => line.includes("fetch --atomic")).length, 1);
+  });
+}
+
+for (const first of ["manual", "timer"]) {
+  test(`${first} updates first: switching callers reconciles the original update before merging`, t => {
+    const {dir, candidate, save, invoke, stub} = cliFixture(t);
+    const other = first === "manual" ? "timer" : "manual";
+    const run = side => invoke(side, {}, ["--update-branch"]);
+    const lines = file => readFileSync(join(dir, file), "utf8").trim().split("\n");
+    save("pr.json", {...candidate, mergeStateStatus:"BEHIND"});
+    stub("gh", `#!/bin/sh
+case "$1 $2" in
+'api -X') echo "$*" >> updates; echo 'update receipt lost' >&2; exit 1 ;;
+'api --paginate') [ -f closed ] || echo 339 ;;
+'pr view') cat pr.json ;;
+'pr merge') echo "$*" >> merges; echo 'merge receipt lost' >&2; exit 1 ;;
+*) case "$2" in
+  */commits/${H2}) echo '{"sha":"${H2}","parents":[{"sha":"${H}"},{"sha":"${M}"}],"commit":{"tree":{"sha":"${H2}"}}}' ;;
+  */commits/*) echo '{"parents":[],"commit":{"tree":{"sha":"${H}"}}}' ;;
+  */compare/*) echo '{"status":"behind"}' ;;
+  *) exit 2 ;;
+esac ;;
+esac
+`);
+    stub("git", `#!/bin/sh
+case "$3" in
+diff) printf README.md ;;
+merge-tree) echo ${H2} ;;
+rev-parse) echo true ;;
+fetch|merge-base) echo "$*" >> mirror-log ;;
+*) exit 2 ;;
+esac
+`);
+    const sent = run(first);
+    assert.match(sent.stderr, /update receipt lost/);
+    for (const side of [other, first]) {
+      const waiting = run(side);
+      assert.match(waiting.stdout + waiting.stderr, /waiting|等待 GitHub/);
+    }
+    save("pr.json", {...candidate, headRefOid:AUTHOR});
+    for (const side of [other, first]) {
+      const unproven = run(side);
+      assert.match(unproven.stdout + unproven.stderr, /waiting|等待 GitHub/);
+    }
+    assert.deepEqual(lines("updates"), [`api -X PUT repos/example/project/pulls/339/update-branch -f expected_head_sha=${H}`]);
+    save("pr.json", {...candidate, headRefOid:H2});
+    assert.match(run(other).stderr, /merge receipt lost/);
+    save("pr.json", {...candidate, headRefOid:H2, state:"MERGED", mergedAt:"2026-12-14T05:00:00Z", mergeCommit:{oid:M}});
+    save("closed", true);
+    for (let i = 0; i < 2; i++) assert.equal(run("timer").status, 0);
+    assert.equal(lines("updates").length, 1);
+    assert.deepEqual(lines("merges"), [`pr merge 339 --repo example/project --merge --match-head-commit ${H2}`]);
+    assert.equal(lines("reports").map(JSON.parse).filter(report => report.body.includes("已合并")).length, 1);
+    assert.equal(lines("mirror-log").filter(line => line.includes("fetch --atomic")).length, 1);
+  });
+}
+
+test("if details become unreadable on the final check, the next ready PR can still merge", async () => {
+  const {adapter, tick, reports, log} = timerFixture();
+  const view = adapter.prView;
+  let reads = 0;
+  adapter.prView = n => {
+    if (n === 339 && ++reads === 4) throw Error("final detail unavailable");
+    return view(n);
+  };
+  assert.equal((await tick()).merged, true);
+  assert.ok(reports.some(([number, taskId, body]) => number === 339 && taskId === T2 && body.includes("final detail unavailable")));
+  assert.deepEqual(log, [["merge", 340, H], ["refresh", 340, M]]);
+});
+
+test("ready and final read failures revise the discovered Task progress and merge its eligible successor", async t => {
+  const {dir, adapter, candidate, save, stub, invoke} = cliFixture(t);
+  const realGit = execFileSync("which", ["git"], {encoding:"utf8"}).trim();
+  const git = (...args) => execFileSync(realGit, args, {cwd:dir, encoding:"utf8"}).trim();
+  git("init", "--quiet", "-b", "main");
+  git("config", "user.email", "fixture@example.invalid");
+  git("config", "user.name", "fixture");
+  git("commit", "--allow-empty", "-qm", "base");
+  git("switch", "-qc", "topic");
+  writeFileSync(join(dir, "feature"), "feature");
+  git("add", "feature");
+  git("commit", "-qm", "feature");
+  const accepted = git("rev-parse", "HEAD");
+  git("switch", "-q", "main");
+  writeFileSync(join(dir, "other"), "main change");
+  git("add", "other");
+  git("commit", "-qm", "main");
+  const base = git("rev-parse", "HEAD");
+  git("switch", "-q", "topic");
+  git("merge", "-q", "--no-edit", "main");
+  const head = git("rev-parse", "HEAD");
+  assert.equal(git("merge-tree", "--write-tree", accepted, base), git("rev-parse", "HEAD^{tree}"));
+
+  const task = adapter.task(T2);
+  task.deliveries.find(d => d.artifactRef === prUrl(339)).artifactRevision = accepted;
+  save("task.json", task);
+  save("additional-task.json", taskData(T1, [], []));
+  save("first.json", {...candidate, headRefOid:head, body:`Tasks ${T1} and ${T2}`});
+  save("second.json", {...candidate, number:340, url:prUrl(340)});
+  // Git objects come from the isolated checkout. The merge request receiver is a local log.
+  stub("git", `#!/bin/sh
+case "$3" in
+  fetch) exit 0 ;;
+  merge-tree) shift 2; exec "$FIXTURE_GIT" "$@" ;;
+  rev-parse) echo true ;;
+  merge-base) exit 0 ;;
+  *) exit 2 ;;
+esac
+`);
+  stub("gh", `#!/usr/bin/env node
+const fs = require("node:fs");
+const git = (...args) => require("node:child_process").execFileSync(process.env.FIXTURE_GIT, args, {encoding:"utf8"}).trim();
+const [cmd, sub, value] = process.argv.slice(2);
+const emit = value => console.log(JSON.stringify(value));
+function readEvidence(kind) {
+  if (process.env.FAIL_KIND !== kind) return;
+  const n = (fs.existsSync("count") ? Number(fs.readFileSync("count")) : 0) + 1;
+  fs.writeFileSync("count", String(n));
+  if (n === Number(process.env.FAIL_READ)) { if (kind === "files") return true; console.error("fixture evidence unavailable"); process.exit(1); }
+}
+if (cmd === "pr" && sub === "view") {
+  const pr = JSON.parse(fs.readFileSync(value === "339" ? "first.json" : "second.json"));
+  if (pr.number === 339) {
+    readEvidence("details");
+    if (readEvidence("files")) pr.changedFiles = pr.files.length + 1;
+  }
+  if (pr.number === 340 && fs.existsSync("done")) Object.assign(pr,{state:"MERGED",mergedAt:"2026-12-14T00:00:00Z",mergeCommit:{oid:pr.headRefOid}});
+  emit(pr);
+} else if (sub === "--paginate") console.log("339\\n340");
+else if (cmd === "api" && sub.includes("/commits/")) {
+  const sha = sub.split("/").pop();
+  if (sha === ${JSON.stringify(head)}) readEvidence("commit");
+  const parents = git("show","-s","--format=%P",sha);
+  emit({sha, parents:parents ? parents.split(" ").map(sha=>({sha})) : [], commit:{tree:{sha:git("show","-s","--format=%T",sha)}}});
+} else if (cmd === "api" && sub.includes("/compare/")) {
+  readEvidence("compare");
+  git("merge-base","--is-ancestor",sub.split("...").pop(),"main"); emit({status:"behind"});
+} else if (cmd === "pr" && sub === "merge") {
+  fs.appendFileSync("writes", "merge "+value+"\\n"); fs.writeFileSync("done","");
+} else { fs.appendFileSync("writes",process.argv.slice(2).join(" ")+"\\n"); process.exit(2); }
+`);
+  for (const kind of ["commit", "compare", "details", "files"]) {
+    const phases = ["ready recheck", "final recheck"];
+    if (kind === "details" || kind === "files") phases.splice(1, 0, "head reread");
+    for (const [index, phase] of phases.entries()) {
+      const read = index + 2;
+      await t.test(kind + " on " + phase, () => {
+        for (const path of ["state", "count", "done", "reports", "writes"]) rmSync(join(dir,path), {force:true,recursive:true});
+        const run = invoke("timer", {FIXTURE_GIT:realGit,FAIL_KIND:kind,FAIL_READ:String(read)});
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(readFileSync(join(dir,"writes"),"utf8"), "merge 340\n");
+        const reports = readFileSync(join(dir,"reports"),"utf8").trim().split("\n").map(JSON.parse);
+        const blocked = reports.filter(item => item.body.includes("PR #339")).at(-1);
+        const original = reports.find(item => item.body.includes("PR #339"));
+        assert.deepEqual(original.origin, {taskId:T2});
+        assert.equal(blocked.documentId, original.documentId);
+        assert.match(blocked.body, {commit:/无法读取提交/, compare:/无法核对父提交/, details:/详情或文件/, files:/详情或文件/}[kind]);
+        if (kind === "commit" || kind === "compare") assert.ok(blocked.body.includes(kind === "commit" ? head : base));
+        assert.equal(reports.filter(item => item.body.includes("已合并")).length, 1);
+      });
+    }
+  }
+});
+
+test("the read-only list and sweep both consider the eligible PR after 200 blocked candidates", async () => {
+  const {adapter, tick, log} = timerFixture();
+  adapter.openNumbers = () => [...Array.from({length:200}, (_, i) => i + 1), 340];
+  const view = adapter.prView;
+  adapter.prView = n => ({...view(n), isDraft:n !== 340});
+  const rows = await pendingMerges({adapter, all:true});
+  assert.equal(rows.length, 201);
+  assert.ok(rows.some(row => row.pr === 340 && row.ready));
+  assert.equal((await tick()).merged, true);
+  assert.deepEqual(log, [["merge",340,H],["refresh",340,M]]);
+});
+
+test("sweep forwards the fixed review request for a blocked candidate and reports unconfirmed notices", async () => {
+  const {adapter, journal, reports} = timerFixture();
+  adapter.openNumbers = () => [339];
+  const requests = [];
+  adapter.notifyReview = (pr, task, leader) => {
+    requests.push([pr.number, pr.headRefOid, task, leader]);
+    throw Error("notice receipt unavailable");
+  };
+  const checked = async () => ({pr:adapter.prView(339),result:{
+    verdict:"refuse",linkedTaskId:T2,reasons:["缺架构审核通过"],awaitingReview:{tasks:[T2],leader:"leader"},
+  }});
+  const result = await sweep({adapter,journal,baseBranch:"main",checkPr:checked,
+    mergePr:() => assert.fail("awaiting review")});
+  assert.equal(result.merged,false);
+  assert.deepEqual(requests,[[339,H,T2,"leader"]]);
+  assert.match(reports[0][2],/缺架构审核通过[\s\S]*待架构审核提示未确认/);
 });

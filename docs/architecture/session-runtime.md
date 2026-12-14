@@ -147,7 +147,7 @@
 
 #### 原生失败类别
 
-Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余额，HTTP 402）、`authentication_failed`、`context_window_exceeded`、`connection_lost`、`provider_unavailable`、`rate_limited` 等。消息失败记在 `session_message_processing.failure_category`，Run 失败记在 `runtime_run.failure_category`，都随恢复门读出。工作台把它们归为四类显示：额度或鉴权（运行受阻，需账户使用者充值或重新授权）、上下文超长、连接中断、其他。类别只说明原因，不改变恢复门的决定规则。
+Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余额，HTTP 402）、`authentication_failed`、`context_window_exceeded`、`connection_lost`、`provider_unavailable`、`rate_limited` 等。消息失败记在 `session_message_processing.failure_category`，Run 失败记在 `runtime_run.failure_category`，都随恢复门读出。工作台把它们归为四类显示：额度或鉴权（运行受阻，需账户使用者充值或重新授权）、上下文超长、连接中断、其他。消息还有一个不是原生错误的类别 `never_started`：协调器核对原生历史，证实已绑定（或回执丢失）的 Turn 从未启动时写入，保留原 Turn 编号，不重发；消息详情和恢复说明显示“历史已证实未启动”，不归入任何原生错误类。类别只说明原因，不改变恢复门的决定规则。
 
 分类只认结构化事实：
 

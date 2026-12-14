@@ -55,6 +55,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   listDiscussions(limit: number, cursor?: string, kind?: DiscussionRecord['kind']): Promise<Page<DiscussionRecord>>;
   listDiscussionEvents(id: string): Promise<DiscussionEvent[]>;
   getRuntimeSession(id: string): Promise<RuntimeSessionRecord | null>;
+  countLiveSessionsForRole?(roleId: string): Promise<number>;
   listRuntimeSessions(): Promise<RuntimeSessionRecord[]>;
   getRuntimeRun(id: string): Promise<RuntimeRunRecord | null>;
   listRuntimeRuns(taskId?: string): Promise<RuntimeRunRecord[]>;
@@ -101,6 +102,8 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   listObservations(taskId: string): Promise<ConsumerObservation[]>;
   listTaskClosures(taskId: string): Promise<TaskClosure[]>;
   listMemberNames?(): Promise<{ memberId: string; displayName: string | null; version: number }[]>;
+  /** Current participants of an open Task, from project-scoped assignment, line, handoff and acceptance records. */
+  openTaskCommunicationParticipants?(taskId: string): Promise<Array<{ actorId: string | null; sessionId: string | null }>>;
   getProject(): Promise<Project | null>;
   getDocument(id: string): Promise<Document | null>;
   getDocumentRevision(documentId: string, revisionId: string): Promise<DocumentRevision | null>;
@@ -183,6 +186,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   sessionLines?: SessionLineTransaction;
   scheduleDispatch?: import("./schedule-dispatch.js").ScheduleDispatchTransaction;
   decisionRequests?: DecisionRequestTransaction;
+  messageGroups?: import("./message-groups.js").MessageGroupTransaction;
   setMemberName?(memberId: string, name: string | null, expectedVersion: number, actorId: string, reason: string, at: string): Promise<void>;
   insertDiscussion(value: DiscussionRecord, event: DiscussionEvent): Promise<void>;
   updateDiscussion(value: DiscussionRecord, expectedVersion: number, event: DiscussionEvent): Promise<void>;

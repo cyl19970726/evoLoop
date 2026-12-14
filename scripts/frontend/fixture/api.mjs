@@ -4,6 +4,7 @@ import { actorId, ago, id, otherProject, page, project, projectId, root } from "
 import * as work from "./work.mjs";
 import * as agents from "./agents.mjs";
 import * as team from "./team.mjs";
+import * as groups from "./groups.mjs";
 import * as spaces from "./spaces.mjs";
 import * as configuration from "./configuration.mjs";
 import { jump, jumpRefs, jumpTitles } from "./jump.mjs";
@@ -45,6 +46,7 @@ function projectRoutes(params) {
     "/orchestration/status": team.orchestrationStatus(),
     "/orchestration/work-status": { items: (params.get("taskIds") ?? "").split(",").filter(Boolean).map(work.workStatus) },
     "/roles": page(team.roleList()),
+    "/message-groups": groups.roster(),
     "/role-templates": team.roleTemplates(),
     "/domains": [],
     "/task-attention/items": page(work.attentionItems()),
@@ -146,7 +148,7 @@ export function answer(path, params) {
     if (!name) return missing("没有这个智能体");
     const sub = match[2];
     if (!sub) return ok(agents.snapshot(name));
-    if (name.startsWith("row:")) return sub === "/messages" ? ok({ items: [], nextCursor: null, metadata: agents.directory().metadata }) : sub === "/timeline" ? ok(agents.timeline("dev")) : undefined;
+    if (name.startsWith("row:")) return sub === "/messages" ? ok({ items: [], nextCursor: null, metadata: agents.directory().metadata }) : sub === "/timeline" ? ok(agents.rowTimeline(name)) : undefined;
     if (sub === "/timeline") return ok(agents.timeline(name));
     const itemRead = /^\/timeline\/items\/([^/]+)$/.exec(sub ?? "");
     if (itemRead) {
@@ -179,7 +181,9 @@ export function answer(path, params) {
     if (sub === "/runtime") return ok(team.roleRuntime(key));
     if (sub === "/revisions") return ok(team.roleRevisions(key));
     if (sub === "/bindings") return ok(team.roleBindings(key));
-    if (["/hosts", "/reviews", "/handoffs", "/decisions"].includes(sub)) return ok([]);
+    if (sub === "/reviews") return ok(team.roleReviews(key));
+    if (sub === "/standing") return ok(team.roleStanding(key));
+    if (["/hosts", "/handoffs", "/decisions"].includes(sub)) return ok([]);
     return undefined;
   }
   if ((match = /^\/stages\/([^/]+)\/reviews$/.exec(rest))) return ok(work.stageReviews[match[1]] ?? []);

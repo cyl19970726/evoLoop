@@ -1,19 +1,26 @@
-import { requireTeamRoute } from "../team.js";
 import { holdsProvider, providerHeldMessage } from '@evoloop/contracts/provider-hold';
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
 import type { SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from "@evoloop/contracts/session-messages";
-import { preTurnProofSchema, type PreTurnProof, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
+import { preTurnProofSchema, sessionProvider, type PreTurnProof, type RuntimeProvider, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { Clock, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
+import { NEVER_STARTED_FAILURE_CATEGORY } from '@evoloop/contracts/session-messages';
 
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const sameTarget = (a:SessionMessageRecord['target'],b:SessionMessageRecord['target']) =>
   a.kind===b.kind && (a.kind==='owned' && b.kind==='owned'?a.sessionId===b.sessionId:a.kind==='external' && b.kind==='external' && a.linkId===b.linkId);
 const applied = (op:string,id:string,version:number):AppliedResult => ({status:'applied',operationId:op,entityId:id,version});
 
+/**
+ * A message settled by failNeverStarted: native history proved its Turn never started, so it did no work. The processing keeps its
+ * bound Turn id for the record. Readers that count work (Role standing) exclude it by the category, and by the fixed ending of its
+ * failure text for records settled before the category was written.
+ */
+export { NEVER_STARTED_FAILURE_CATEGORY } from '@evoloop/contracts/session-messages';
+export const NEVER_STARTED_FAILURE_ENDING = 'Treated as never started; not resent.';
 /** How long a dispatch must have been under way before a missing bound Turn may be judged never started (Task a533cb64). */
 export const NEVER_STARTED_GRACE_MS=10*60_000;
 export const QUIET_FAILURE_GRACE_MS=10*60_000;
@@ -23,28 +30,54 @@ interface QuietFailureEvidence {
   processingVersion:number;
   quietSince:number;
 }
-/** What proves that a bound native Turn never started: the newest native Turn had already ended before this dispatch began. */
-export interface NeverStartedProof { nativeTurnId:string; newestTurnId:string; newestCompletedAtUtc:string; processingStartedAt:string }
+/**
+ * What proves that a native Turn never started: the newest native Turn had already ended before this dispatch began.
+ * `nativeTurnId` is null when the start acknowledgement was lost before any Turn was bound (see neverStartedProof).
+ */
+export interface NeverStartedProof { nativeTurnId:string|null; newestTurnId:string; newestCompletedAtUtc:string; processingStartedAt:string }
 const TERMINAL_TURN=['completed','failed','interrupted'];
+type NeverStartedProcessing=Pick<SessionMessageProcessing,'state'|'nativeTurnId'|'startedAt'|'updatedAt'|'preTurnProof'>;
+
+function neverStartedDispatchTime(processing:NeverStartedProcessing,nowMs:number):number|null{
+  if(processing.nativeTurnId?!['running','unknown'].includes(processing.state):processing.state!=='unknown')return null;
+  const writerProof=processing.preTurnProof;
+  if(!processing.nativeTurnId&&writerProof&&writerProof.status!=='consumed')return null;
+  const started=Date.parse(processing.startedAt);
+  // After an authorized continuation loses its reply, wait a full grace from that recorded loss.
+  const graceSince=!processing.nativeTurnId&&writerProof
+    ? Math.max(started,Date.parse(processing.updatedAt)) : started;
+  return nowMs-graceSince>=NEVER_STARTED_GRACE_MS?started:null;
+}
+
+function completedBeforeDispatch(ended:number,started:number,provider:RuntimeProvider):boolean{
+  // Codex only reports the containing Unix second. Its exclusive upper bound must be at or before dispatch.
+  return ended<started&&(provider!=='codex'||ended+1_000<=started);
+}
+export function nativeTurnEndedBeforeDispatch(turn:RuntimeTurn,started:number,provider:RuntimeProvider):boolean{
+  return TERMINAL_TURN.includes(turn.status)&&completedBeforeDispatch(Date.parse(turn.completedAtUtc??''),started,provider);
+}
 /**
  * Task a533cb64. A message whose bound native Turn is not in native history stays unknown and keeps its Session busy, so its
  * recovery gate cannot be resumed (the Leader stalled 11-18 after the host went down between turn/start and the native record).
  * The Turn provably never started when the first page of native history (newest first, as both adapters list it) is readable,
- * does not contain the bound Turn, and every Turn on it had already ended before this dispatch began, and the dispatch began
+ * does not contain the bound Turn, and every Turn on it had already ended before this dispatch began at the provider's precision, and the dispatch began
  * longer ago than the grace. An empty history, a Turn still running, one that ended at or after the dispatch began, or a dispatch
  * inside the grace proves nothing: the message stays unknown.
+ *
+ * With no bound Turn, an all-older page is the history part of the proof. The pump also confirms the Thread is idle and no
+ * current native observation points to an unlisted Turn before passing the refreshed proof to the service. A record still `dispatching`
+ * or `running` without a Turn is not judged: its start may be in flight. A current writer-refusal proof keeps the operation
+ * available for review or continuation.
  */
-export function neverStartedProof(processing:Pick<SessionMessageProcessing,'state'|'nativeTurnId'|'startedAt'>,
-  newestFirst:readonly RuntimeTurn[],nowMs:number):NeverStartedProof|null{
-  const nativeTurnId=processing.nativeTurnId;
-  if(!nativeTurnId||!['running','unknown'].includes(processing.state))return null;
-  const started=Date.parse(processing.startedAt);
-  if(!Number.isFinite(started)||nowMs-started<NEVER_STARTED_GRACE_MS)return null;
+export function neverStartedProof(processing:NeverStartedProcessing,
+  newestFirst:readonly RuntimeTurn[],nowMs:number,provider:RuntimeProvider='codex'):NeverStartedProof|null{
+  const nativeTurnId=processing.nativeTurnId??null;
+  const started=neverStartedDispatchTime(processing,nowMs);
+  if(started===null)return null;
   const newest=newestFirst[0];
   if(!newest||newestFirst.some(turn=>turn.id===nativeTurnId))return null;
-  const ended=(turn:RuntimeTurn)=>Date.parse(turn.completedAtUtc??'');
-  if(!newestFirst.every(turn=>TERMINAL_TURN.includes(turn.status)&&Number.isFinite(ended(turn))&&ended(turn)<started))return null;
-  return {nativeTurnId,newestTurnId:newest.id,newestCompletedAtUtc:new Date(ended(newest)).toISOString(),
+  if(!newestFirst.every(turn=>nativeTurnEndedBeforeDispatch(turn,started,provider)))return null;
+  return {nativeTurnId,newestTurnId:newest.id,newestCompletedAtUtc:new Date(newest.completedAtUtc!).toISOString(),
     processingStartedAt:new Date(started).toISOString()};
 }
 
@@ -174,19 +207,17 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
 }
 
 export interface SessionMessageServiceDeps {uow:UnitOfWork;clock:Clock;ids:IdFactory;
-  grantFor(message:SessionMessageRecord,session:RuntimeSessionRecord):Promise<SessionMessageDispatchGrant|null>;
+  grantFor(message:SessionMessageRecord,session:RuntimeSessionRecord,reader:Reader):Promise<SessionMessageDispatchGrant|null>;
   /** Local day for a Turn ledger owned by a runtime without cumulative native observations. */
   usageDay?(at:string):string;
 }
 /** A Task reference alone is not a confirmation. Recover the registered line request and controller. */
-async function checkRoute(reader: Reader, item: SessionMessageRecord, sessionId: string, receiver: string) {
-  if (!reader.team) return;
+async function checkConfirmationRecipient(reader: Reader, item: SessionMessageRecord, sessionId: string, receiver: string) {
   const entry = item.context ? await reader.sessionLines?.getLiveSessionLineEntryForTask(item.context.taskId) : null;
   const confirmation = entry?.messageId === item.id && entry.sessionId === sessionId &&
     (await reader.sessionLines?.getSessionLine(sessionId))?.controllerActorId === item.senderActorId;
   if (confirmation && entry.pinnedActorId && entry.pinnedActorId !== receiver)
     throw new DomainError("TEAM_BINDING_CHANGED", "The confirmation receiver has changed");
-  await requireTeamRoute(reader, item.senderActorId, sessionId, confirmation ? "task" : "direct", receiver);
 }
 
 /** Trusted coordinator path. No public command can claim a native turn or change processing evidence. */
@@ -209,13 +240,13 @@ export class SessionMessageService {
     // A held provider starts no new Turn; the message stays queued with this reason instead of failing.
     const hold=await reader.recovery?.getActiveProviderHold(session.runtimeProvider??'codex');
     if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category));
-    const grant=await this.deps.grantFor(item,session);
+    const grant=await this.deps.grantFor(item,session,reader);
     if(!grant||!grant.enabled||grant.projectId!==projectId||grant.sessionId!==session.id||
       grant.senderActorId!==item.senderActorId||grant.receiverRoleId!==session.roleId||grant.cwd!==session.cwd||
       !grant.receiverActorId?.trim()||grant.receiverActorId===item.senderActorId||
       (grant.maxTurns!==undefined&&(!Number.isSafeInteger(grant.maxTurns)||grant.maxTurns<1)))
       throw new DomainError('MESSAGE_GRANT_MISSING','exact ordinary conversation grant is unavailable');
-    if (!grant.connector) await checkRoute(reader, item, session.id, grant.receiverActorId);
+    if (!grant.connector) await checkConfirmationRecipient(reader, item, session.id, grant.receiverActorId);
     const full=session.sandbox==='danger-full-access'&&session.approvalPolicy==='never'&&!grant.connector;
     const standard=grant.connector?.mode==='standard'&&session.sandbox==='danger-full-access'&&
       session.approvalPolicy==='never'&&!!session.authorizationScope&&
@@ -364,8 +395,8 @@ export class SessionMessageService {
       const session=required(await tx.getRuntimeSession(processing.sessionId),'Session');
       const gate=required(await tx.recovery?.lockRecoveryGate(session.id)??null,'recovery gate');
       const proof=processing.preTurnProof;
-      const grant=await this.deps.grantFor(message,session);
-      if (grant && !grant.connector) await checkRoute(tx, message, session.id, grant.receiverActorId);
+      const grant=await this.deps.grantFor(message,session,tx);
+      if (grant && !grant.connector) await checkConfirmationRecipient(tx, message, session.id, grant.receiverActorId);
       if(message.version!==command.expectedMessageVersion||processing.version!==command.expectedVersion||
         message.state!=='unknown'||processing.state!=='unknown'||processing.nativeTurnId||
         processing.sessionId!==command.sessionId||processing.operationId!==command.originalOperationId||
@@ -409,8 +440,8 @@ export class SessionMessageService {
       const message=required(await store.getSessionMessage(messageId),'message');
       const session=required(await tx.getRuntimeSession(p.sessionId),'Session');
       const gate=required(await tx.recovery?.lockRecoveryGate(session.id)??null,'recovery gate');
-      const grant=await this.deps.grantFor(message,session);
-      if (grant && !grant.connector) await checkRoute(tx, message, session.id, grant.receiverActorId);
+      const grant=await this.deps.grantFor(message,session,tx);
+      if (grant && !grant.connector) await checkConfirmationRecipient(tx, message, session.id, grant.receiverActorId);
       if(message.state!=='unknown'||gate.phase!=='blocked'||gate.causeKind!=='message'||gate.causeId!==message.id||
         gate.version!==p.preTurnProof.gateVersionAtApproval||
         session.state!=='ready'||session.nativeThreadId!==p.preTurnProof.threadId||
@@ -436,7 +467,7 @@ export class SessionMessageService {
     });
   }
   /**
-   * Task a533cb64: the bound native Turn never started (see neverStartedProof). The message fails with that reason and is not
+   * Task a533cb64: the bound native Turn never started (see neverStartedProof); likewise an unknown start with no bound Turn. The message fails with that reason and is not
    * resent; its Session's recovery gate then decides as for any failed message. The proof is checked again against the stored
    * processing, so a stale or mismatched proof changes nothing.
    */
@@ -444,17 +475,21 @@ export class SessionMessageService {
     await this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
       if(['completed','failed'].includes(p.state))return;
-      const started=Date.parse(p.startedAt),ended=Date.parse(proof.newestCompletedAtUtc);
-      if(!['running','unknown'].includes(p.state)||!p.nativeTurnId||p.nativeTurnId!==proof.nativeTurnId||proof.newestTurnId===p.nativeTurnId||
-        !Number.isFinite(started)||started!==Date.parse(proof.processingStartedAt)||!Number.isFinite(ended)||ended>=started||
-        Date.parse(this.deps.clock.now())-started<NEVER_STARTED_GRACE_MS)
+      const now=this.deps.clock.now();
+      const nativeTurnId=p.nativeTurnId??null;
+      const started=neverStartedDispatchTime(p,Date.parse(now));
+      const session=required(await tx.getRuntimeSession(p.sessionId),'Session');
+      if(started===null||nativeTurnId!==proof.nativeTurnId||proof.newestTurnId===nativeTurnId||
+        started!==Date.parse(proof.processingStartedAt)||
+        !completedBeforeDispatch(Date.parse(proof.newestCompletedAtUtc),started,sessionProvider(session)))
         throw new DomainError('PROCESSING_STATE','the never-started proof does not match this processing');
       const m=required(await store.getSessionMessage(messageId),'message');
       if(!['processing','unknown'].includes(m.state))throw new DomainError('MESSAGE_STATE','message is not unresolved');
-      const now=this.deps.clock.now();
-      const failure=`Bound native Turn ${p.nativeTurnId} never appeared in native history: the newest native Turn ${proof.newestTurnId} `+
-        `ended at ${proof.newestCompletedAtUtc}, before this dispatch began at ${proof.processingStartedAt}. Treated as never started; not resent.`;
-      await store.updateSessionMessageProcessing({...p,state:'failed',failure:failure.slice(0,4000),version:p.version+1,updatedAt:now},p.version);
+      const failure=(nativeTurnId===null?`Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch: the newest native Turn ${proof.newestTurnId} `
+        :`Bound native Turn ${p.nativeTurnId} never appeared in native history: the newest native Turn ${proof.newestTurnId} `)+
+        `ended at ${proof.newestCompletedAtUtc}, before this dispatch began at ${proof.processingStartedAt}. ${NEVER_STARTED_FAILURE_ENDING}`;
+      await store.updateSessionMessageProcessing({...p,state:'failed',failure:failure.slice(0,4000),failureCategory:NEVER_STARTED_FAILURE_CATEGORY,
+        version:p.version+1,updatedAt:now},p.version);
       await store.updateSessionMessage({...m,state:'failed',version:m.version+1,updatedAt:now},m.version);
       await store.markSessionMessageSettled(p.sessionId,messageId,now);
     });

@@ -3,7 +3,7 @@ import type { NativeObservationRecord } from "@evoloop/contracts/native-observat
 import { NativeObservationService, reduceNativeObservation } from "@evoloop/core/native-observation";
 
 type ObservableRuntime = RuntimePort & { onDisconnect(listener: (reason: string) => void): () => void };
-type Entry = { value: NativeObservationRecord; sequence: number; dirty: boolean };
+type Entry = { value: NativeObservationRecord; sequence: number; dirty: boolean; lastNonIdleStatusAt: string | null };
 type PendingUsage = { sequence: number; value: NonNullable<NativeObservationRecord["usage"]> };
 export type NativeObservationView = Omit<NativeObservationRecord, "connectionId" | "diff"> & {
   diff: (NonNullable<NativeObservationRecord["diff"]> & { contentProtected?: boolean }) | null;
@@ -74,7 +74,10 @@ export class NativeObservationBridge {
         const sequence = (prior?.sequence ?? 0) + 1;
         if (event.method === "thread/tokenUsage/updated" && value.usage)
           this.usage.set(key, [...(this.usage.get(key) ?? []), { sequence, value: value.usage }]);
-        this.entries.set(key, { value, sequence, dirty: true });
+        // A later idle notification cannot validate a history read that crossed a non-idle state.
+        const lastNonIdleStatusAt = event.method === "thread/status/changed" && value.status !== null && value.status !== "idle"
+          ? value.lastEventAt : prior?.value.connectionId === connectionId ? prior.lastNonIdleStatusAt : null;
+        this.entries.set(key, { value, sequence, dirty: true, lastNonIdleStatusAt });
       }
     } catch { this.errors.add(key); }
   }
@@ -136,11 +139,11 @@ export class NativeObservationBridge {
    * does not consult persisted history: callers that must distinguish a bound
    * in-flight Turn from an actually unknown one need the current connection only.
    */
-  current(projectId: string, sessionId: string): NativeObservationView | null {
+  current(projectId: string, sessionId: string): (NativeObservationView & { lastNonIdleStatusAt: string | null }) | null {
     const key = keyOf(projectId, sessionId), entry = this.entries.get(key);
     if (!entry || this.errors.has(key) || entry.value.connectionId !== this.runtime?.nativeInputConnectionId?.()) return null;
     const { connectionId: _connectionId, ...view } = entry.value;
-    return view;
+    return { ...view, lastNonIdleStatusAt: entry.lastNonIdleStatusAt };
   }
   async drain(): Promise<void> { await this.writes; }
   detach(): void { this.unsubscribe?.(); this.disconnect?.(); this.unsubscribe = null; this.disconnect = null; this.runtime = null; }

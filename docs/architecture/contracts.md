@@ -157,6 +157,9 @@
 | `line.started` | `management` | 是 |
 | `line.suspend` | `management` | 是 |
 | `line.withdrawReturned` | `management` | 是 |
+| `message.group.health.report` | `task` | 否 |
+| `message.group.register` | `management` | 是 |
+| `message.group.update` | `management` | 是 |
 | `project.create` | `management` | 否 |
 | `project.member.name.set` | `management` | 否 |
 | `queue.adopt` | `management` | 是 |
@@ -435,6 +438,23 @@
 
 **代码位置。** `packages/contracts/src/decision-requests.ts`；迁移 102（`decision_request`）、126（`readerBrief`）。
 
+### 群名册（message group）
+
+**负责什么。** 记下每个外部聊天群（或私聊）由哪个会话服务、谁是本群负责人、服务对象是谁，以及上报者看到的当天健康。渠道和服务对象是会话上的标记，不是职责：每个群一个会话，都在同一项“群助手”职责下（[消息路由](message-connectors.md)仍只按连接、会话、发送者把消息送到这个会话）。
+
+**对象与状态。** `message_group`：来源（`provider`、`connectionId`、`conversationId`）、名字、群或私聊、服务对象（`agency`、`customer`、`internal`）、本群负责人、服务它的会话、唤醒方式（`doorbell` 门铃或 `connector`）、上报者身份、响应时限（分钟，默认 10）、连接说明、状态（`trial`、`active`、`human` 真人接管、`paused`、`retired`）、试运行到哪天、最近一次改动的说明和改动者、版本。健康是一张快照：当天客户消息数、回了多少、没回几条和最早一条没回的时间、最慢一次回复、最后一条客户消息与回复的时间、一句问题；只有计数，消息正文留在渠道里。“等你”（没回超过响应时限）和“停住了”（有问题，或上报者超过 15 分钟没报）由工作台从健康读出来，不存。
+
+**命令与查询。**
+
+- `message.group.register`（分工或负责人，`management` 决定）：一个来源、一个会话各只能登记一个未退役的群；会话必须存在。
+- `message.group.update`（同上，带 `expectedVersion` 和必填的 `note`）：改状态（接管、暂停、交还、退役）或任何设置；什么都没改时拒绝。
+- `message.group.health.report`（`task`）：只有登记的上报者或真人能报；健康不推进版本，所以上报永远不会和人的改动冲突。
+- `GET /api/projects/:projectId/message-groups` 读出未退役的群，按登记先后；项目成员可读。
+
+**不变量与失败保证。** 退役的群不再占用来源和会话，可以重新登记。登记、改动都写进操作记录；健康上报覆盖上一张快照，不留历史。
+
+**代码位置。** `packages/contracts/src/message-groups.ts`、`packages/core/src/message-groups/`、`packages/adapter-postgres/src/message-groups.ts`；迁移 140（`message_group`）。
+
 ## 文档与来源
 
 [![evoLoop 的 PostgreSQL 管 Task、过程 Document、固定依据、Role Session Run 记录和操作记录；文件存储、Git 仓库和运行时只被引用](../assets/arch-authority.png)](../assets/arch-authority.html)
@@ -559,6 +579,8 @@
 - 分类沿 Role 的不可变修订与 reviewer CAS 决定更新。持续的新责任走 `role.propose` 与试行审阅；业务 Role 走普通的 `role.propose` / `role.decide`。
 - **空项目的第一个 Role** 用 `role.bootstrap`：项目已有 `project.create` 操作，但尚无任何 Role（连 candidate、retired 也算已有）时，具备 `management` 类别与决定权的身份可提交不含 `firstTaskId`、但保留其余 proposal 规则与四条备选的同一个 system `lead` 提案，并给出 `projectCreateOperationId` 与理由。服务端校验该操作确为同项目已应用的 `project.create`，原子创建版本 1 的 trial Lead、该修订及 `accept-trial` 决定；proposal 至少一条依据须引用 `project:<projectId>`。
 - **修订既有职责**用 `role.revise`（`roleId`、`expectedVersion`、同 `role.propose` 的 `proposal`、可选 `reason`）：只给同一 Role 追加一条不可变修订（版本加一、新修订 ID，不新建 Role 行；旧修订、旧决定、Task owner 与 Session 都不动），要求 `management` 类别、决定权与版本 CAS，Role 须是 candidate、trial 或 active；proposal 与 `role.propose` 一样校验分类与模板、受限的试行期和仍未完成的首 Task。新修订的状态是 candidate，须再经 `role.decide` 才回到 trial。
+- **待定的修订不生效。** 修订被接受之前（candidate 或 deferred），已绑定的 Session 仍按此前接受的文本工作：职责说明通知、每个消息 Turn 的 Role 指针和受管 Run 首包都指向该 Session 生效的修订（`session_effective_role_description`），不指向 Role 的当前修订；从未被接受的 Role（首个提案待定）没有生效修订，消息指针、队列首包和非队列首包都写明尚无生效职责（只保留已固定的 skill 读取），不回退到候选。`role.decide` 对修订作 `defer` 时修订仍待定；作 `reject` 时，曾被接受过的 Role（已记试行开始时间）回到最近一条 trial/active 修订的状态、文本、回看日与合并目标（追加一条新修订，拒绝决定记在其上），不关闭 Role，也不发新的职责说明；从未接受过的首个提案被拒仍关闭为 rejected。
+- **职责现状**：`GET /api/projects/:projectId/roles/:roleId/standing?days=1..90`（默认 7）返回生效文本（被接受、经回看保留或由绑定固定的最新 trial/active 修订，及其之前最近一次接受或保留的决定人、理由和时间）、待定修订（提出人、理由、暂缓决定）、每个绑定 Session 的生效版本、送达版本、是否与生效文本相同、最近一次工作（只算真正开始的工作：消息须已绑定原生 Turn，且未被原生历史证实从未启动——这类结算保留原 Turn 编号但不算工作，开始后失败的仍算；Run 须已开始。消息按其记录的 Role 指针取确切版本；Run 按派发时对该 Session 已生效的版本推算）以及窗口内的工作证据：首项任务、Role 拥有的任务按状态计数、Role 的 Session 的 Run 按状态计数、这些 Run 的交付数、涉及任务数、多次交付的任务数和被使用的交付数。只能访问部分 Session 的身份只看到这些 Session 及其工作。实现 `apps/coordinator/src/session-preparation/role-standing.ts`。
 - 只读领域路由仅对当前 trial/active Role 给出承载状态。
 
 **不变量与失败保证。**
@@ -572,33 +594,29 @@
 
 ### 团队通信和点名交接
 
-一个项目可以在现有授权之上增加团队规则。未配置的项目沿用原有授权。启用后，协调服务从已认证身份确定发起人，以项目内唯一的名字定位成员，受管会话还要匹配角色与业务签署人。相同职责的多个会话可以独立限制。每个成员使用独立的账号，不能用一个共享密钥冒充多个角色。
+1. **中枢。** Leader、项目所有者、需求身份可双向联系项目会话。项目内有效的调度、每日任务、定时直派和结果通知身份可向项目会话发起通信。服务按项目身份文件的 `senderClass`、私有配置的 `projectOwners` 及启用的调度、通知登记识别身份。所有者登记须匹配本项目的人类身份。
+2. **任务内。** 两个业务会话可随普通消息提交共同参与的开放任务 ID 和固定修订。服务读当前分派的派单人和接收身份、在途队伍项的派单人和固定接收人、声明或有效安排的验收人，以及当前个人交接的交接双方。发送和派发均核对，任务完成或取消后该通道关闭。消息详情保留 `context.taskId` 和 `context.taskRevisionId`。
+3. **其余走任务。** 跨任务协作请建任务，由 Leader 排序、派单及安排验收。拒绝信息提示补充哪项任务依据或交 Leader 安排。具名的 `sessionMessages.grants` 继续补充普通消息通路并保留次数限制。Hub 身份必须匹配该目标的显式 Hub 授权。
 
-[![有向规则分别限制普通消息和任务交接，真人凭本人身份回应，受管会话凭队伍项确认](../assets/team-handoff.png)](../assets/team-handoff.html)
+常驻队列领取生效期间，任务讨论固定的收件身份、经办会话和派单方属于该任务。直接预留的 Run 在进行期间按目标会话的业务签署身份认定经办人。同职责的其他会话和预留操作人不能据此取得经办资格。显式会话职责优先于通知收件登记；两者冲突时按显式职责判定，规则三拒绝时说明冲突。
 
-[打开交互图](../assets/team-handoff.html) · [Archify 图源](../assets/team-handoff.workflow.json) · [YAML 和派单命令](../development/agent-cli.md#用-yaml-定义职责并点名派单)
+即时输入和验收转交从准入到发送前复查都使用同一任务及固定修订。即时输入转为普通排队消息时，回执与消息保留原依据，领取时复核当前参与关系。
 
-| 当前方向 | 可以做什么 | 边界 |
-| --- | --- | --- |
-| `direct` | 可按已有授权发送消息或交任务 | 普通消息、即时输入、Session 范围、决定权与运行授权继续分别检查 |
-| `task` | 可派有责任角色和版本的 Task | 普通消息即使附上 Task ID 仍被拒绝，不能即时插入或另发决定请求 |
-| `deny` 或未声明 | 停止此方向的消息和派单 | 不推导反向关系，不通过其他成员自动转发 |
-
-`roleRoutes` 按 `fromRoleId → toRoleId` 匹配，`routes` 按 `from → to` 的成员名匹配。同时命中取更严的一项。未登记、本人指向自己、在团队外的手工 HostLink 不能用这些入口派单或直聊。普通消息在写入和派发时都核规则。队伍引擎有专用的接手通知路径，核验真实队伍项、控制人、目标、消息和 Task。客户端不能用正文或上下文申请这个例外。
+团队成员名用于点名交接。`routes`、`roleRoutes` 已废弃，历史表保留。三条规则适用于普通消息、即时输入和派单入口。项目权限、会话范围、即时输入启动或插入授权及运行授权仍分别核对。决定请求的发起、简报和撤回按各自命令权限处理。[YAML 和派单命令](../development/agent-cli.md#用-yaml-定义职责并点名派单)
 
 | 命令或查询 | 合同 |
 | --- | --- |
-| `team.configure` | 管理决定权。整份替换并追加版本。只绑定试行或启用中的职责。会话须 ready 且签署身份匹配。显式以当前版本、理由和 `spec: null` 提交核心命令可停用规则，恢复原授权范围 |
+| `team.configure` | 管理决定权。整份替换并追加版本。只绑定试行或启用中的职责。会话须 ready 且签署身份匹配。传当前版本、理由和 `spec: null` 可清空点名目录 |
 | `team.dispatch` | 管理决定权。核团队和 Task 版本、责任角色、现有分派和在途占用。有 Session 时还核 Session 范围，进入原有队伍并固定接收人。个人交接另需 Task 决定权，收件人须有 Task 权限 |
 | `task.handoff.respond` | 指定身份按交接版本接手、退回或提交。仅已接手者能提交。原 Task 改版或关闭后只能退回，不能沿用旧范围提交 |
 | `task.handoff.release` | 有 Task 决定权者撤销未结束的个人交接。进行中的个人交接挡住重复指派、排队、启动与预留运行 |
 | 项目下的 `GET /team`、`GET /handoffs/inbox`、`GET /tasks/:id/handoffs` | 分别返回当前规则、本人待办、项目内该任务的交接历史。注明接手、退回或提交的证据，业务验收另按原合同 |
 
-常驻队列创建、采纳与恢复时复核任务路由。排队中、已暂停或已认领的条目释放前不能重复点名。前置条件受阻时仍由派单人核对当前个人回应，工作板和工作安排共用同一回流判断。
+常驻队列创建、采纳与恢复时复核派单权限。排队中、已暂停或已认领的条目释放前不能重复点名。前置条件受阻时仍由派单人核对当前个人回应，工作板和工作安排共用同一回流判断。
 
 个人交接有独立版本。工作台同时核 Task 与交接版本，当前个人接手只计入接收人的“我的承接”。本人提交或退回后，工作安排以 `personalHandoff.reviewBy` 标识待核对的派单人，工作板在 `awaitingLeader` 列出 `personal_handoff`，不把这条回应当作无人接手或已验收。重新安排、改版或关闭后查看历史。
 
-这是一组通信和派单约束。项目成员的读权限、讨论区、独立的外部连接授权和已在运行的工作分别由原合同管理。需要租户间保密时应分项目隔离数据与凭据。启用前要把运行中的控制者、通知发送者、验收服务和目标会话纳入核对。普通内部通知若走受限方向也会被拒绝。
+这是一组通信和派单约束。项目成员的读权限、讨论区、独立的外部连接授权和已在运行的工作分别由原合同管理。需要租户间保密时应分项目隔离数据与凭据。
 
 合同见 `packages/contracts/src/team.ts`，执行见 `packages/core/src/team.ts` 和 `apps/coordinator/src/direct-input/integration.ts`，派发复查见 `packages/core/src/session-messages/index.ts` 与 `apps/coordinator/src/session-line/pump.ts`。个人交接不伪造 Session、Run、交付或验收。
 
@@ -825,7 +843,7 @@
 | `GET /api/projects/{id}/work-board[?brief=true]` | 快照：每个 Session 的当前工作、队伍项、能力与健康（恢复门阶段、模型服务暂停、可用与否）、就绪但没进任何队伍的 Task、等 Leader 决定的事项、给页面用的 `graph`（节点：Leader、通知包、各 Session；在途对象；各步数量）和 `eventSeq`。简要输出不超过 6 KB。 |
 | `GET .../work-board/events` | 按序号（`after`）或按时间段（`from`、`to`）读事件，可按 `category` 筛，返回 `{items, cursor, head, resetRequired, more}`；`wait` 为长轮询。 |
 | `GET .../work-board/stream` | SSE。帧：`sched`（每条事件带 `id: 序号`）、`ready`、`reset`、保活注释；用 `Last-Event-ID` 或 `after` 续传。 |
-| `GET .../work-board/metrics` | 由事件算出的三项指标。 |
+| `GET .../work-board/metrics` | 按事件计算 Task 队列等待、普通消息队列等待、Session 空转与通知纳入时间。普通消息的最长已开始样本返回入队及处理事件的序号和时点。 |
 
 事件 `SchedEvent` 的字段：序号、时间、`category`（`notice`、`task`、`message`、`acceptance`）、`kind`、`from`、`to`、`sessionId`、`taskId`、`subject`（种类、编号、Task 标题、可打开的接口路径）、`prior`、`next`。
 

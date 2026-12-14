@@ -40,6 +40,12 @@ test("v2 queue handoff is readable Markdown with one fixed first read and no rep
   assert.doesNotMatch(packet.input,/skill body or private credential/);
   assert.doesNotMatch(packet.input,/Do not lose the final boundary|"taskPreview"|"runInstructionExactInline"/);
   assert.ok(packet.byteLength<3500);
+  // A Role whose first proposal is still pending has no text in force: the packet says so and points at no revision.
+  const unaccepted=buildLightweightInput(run,revision,basis,documents,{command:"/private/bound-cli",actorId:"recipient"},
+    {roleId:randomUUID(),revisionId:null,skills:[{path:".agents/skills/evoloop-workflow/SKILL.md",commit:"a".repeat(40),contentHash:"b".repeat(64)}]});
+  assert.match(unaccepted.input,/职责：还没有生效的职责文本（首个提案仍待决定），不按提案文本行事。/);
+  assert.doesNotMatch(unaccepted.input,/roles\/[0-9a-f-]+\/revisions\//);
+  assert.match(unaccepted.input,/skills\/evoloop-workflow\?commit=/);
   assert.throws(()=>buildLightweightInput(run,revision,basis,documents),/CLI_ENTRY_UNAVAILABLE/);
   assert.throws(()=>buildLightweightInput(run,revision,basis,documents,
     {command:"/private/wrong-cli",actorId:"other"}),/FIXED_SOURCE_INVALID/);
@@ -143,4 +149,30 @@ test("a stable Session CLI still packages each Task's own sealed document revisi
   assert.equal(first.packet.fixedDocuments[0]?.revisionId,first.revisionId);
   assert.equal(second.packet.fixedDocuments[0]?.revisionId,second.revisionId);
   assert.notEqual(first.revisionId,second.revisionId);
+});
+
+test("a non-queue Run packet with no accepted Role text says so, keeps the skill reads, and asks for no Role read", () => {
+  const projectId=randomUUID(),taskId=randomUUID(),taskRevisionId=randomUUID(),basisSetId=randomUUID(),documentId=randomUUID(),revisionId=randomUUID();
+  const input="Do the release check as written.";
+  const run={projectId,id:randomUUID(),taskId,taskRevisionId,basisSetId,sessionId:randomUUID(),operationId:randomUUID(),input,inputHash:hash(input)} as RuntimeRunRecord;
+  const revision={projectId,taskId,id:taskRevisionId,title:"Release check",content:"Check the release.",contentDocumentId:documentId,
+    contentRevisionId:revisionId,acceptance:"Checked"} as TaskRevision;
+  const basis={id:basisSetId,taskRevisionId,members:[{documentId,revisionId}]} as BasisSet;
+  const documents=[{documentId,revisionId,contentHash:hash("Check the release."),format:"markdown",mediaType:"text/markdown",bodyBytes:18,assetCount:0,assetBytes:0}];
+  const skills=[{path:".agents/skills/evoloop-workflow/SKILL.md",commit:"a".repeat(40),contentHash:"b".repeat(64)}];
+  const cli={command:"/private/bound-cli",actorId:"recipient"};
+  const packet=(revisionIdOrNull:string|null)=>{
+    const built=buildLightweightInput(run,revision,basis,documents,cli,{roleId:"role-1",revisionId:revisionIdOrNull,skills});
+    assert.equal(built.protocol,"evoloop-lightweight-v1");
+    const [,json,...rest]=built.input.split("\n");
+    return {fixed:JSON.parse(json!),tail:rest.join("\n")};
+  };
+  const none=packet(null);
+  assert.deepEqual([none.fixed.roleContext.inForce,none.fixed.roleContext.readRole],[false,null]);
+  assert.match(none.fixed.roleContext.readSkills[0],/skills\/evoloop-workflow\?commit=/);
+  assert.match(none.tail,/roleContext\.inForce is false: this Role has no accepted text in force yet/);
+  assert.doesNotMatch(none.tail,/read its fixed Role and skill versions/);
+  const accepted=packet("revision-7");
+  assert.deepEqual([accepted.fixed.roleContext.inForce,accepted.fixed.roleContext.readRole],[true,"/private/bound-cli get /api/projects/"+projectId+"/roles/role-1/revisions/revision-7"]);
+  assert.match(accepted.tail,/If roleContext exists, read its fixed Role and skill versions/);
 });

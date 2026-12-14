@@ -98,6 +98,9 @@ test("inbox status validates the full history without applying the active transp
 test("incomplete claimed leases and event pages cannot be consumed", async () => {
   const empty = await client(["inbox_claim"], 1000, "empty_claim").call("inbox_claim", { conversation_id: cid });
   assert.equal(empty.state, "ok");
+  const busy = await client(["inbox_claim"], 1000, "busy_claim").call("inbox_claim", { conversation_id: cid });
+  assert.equal(busy.state === "ok" && busy.result.status, "session_busy");
+  assert.equal((await client(["inbox_claim"], 1000, "busy_with_token").call("inbox_claim", { conversation_id: cid })).state, "unknown");
   const missingToken = await client(["inbox_claim"], 1000, "missing_token").call("inbox_claim", { conversation_id: cid });
   assert.equal(missingToken.state, "unknown");
   const badRange = await client(["inbox_claim"], 1000, "bad_range").call("inbox_claim", { conversation_id: cid });
@@ -209,6 +212,12 @@ test("observed reply methods require enrollment, an exact local key and creation
     for(const patch of [{request_id:"evold"},{delivery_id:9},{creation_id:"other"},{publisher:"caller"}])
       await assert.rejects(enrolled().call(method,{...args[method],...patch} as never),GatewayInputError);
   }
+  for(const [method,code] of [["create_reply_once","already_created"],["create_reply_once","creation_conflict"],
+    ["reply_result","not_found"],["reply_result","creation_conflict"]] as const){
+    const result=await enrolled(code).call(method,args[method]);
+    assert.equal(result.state==="rejected"&&result.code,code);
+  }
+  assert.equal((await enrolled("not_found").call("create_reply_once",create)).state,"unknown");
   for(const reason of ["", "a\x00b",complete.reason+"x"])
     await assert.rejects(enrolled().call("complete_observed_reply",{...complete,reason}),GatewayInputError);
   for(const mode of ["wrong_digest","wrong_attempt","wrong_creation"])
