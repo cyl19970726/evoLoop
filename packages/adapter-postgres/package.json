@@ -24,6 +24,7 @@
     "./leader-event-records": "./dist/leader-event-records.js",
     "./schedule-dispatch": "./dist/schedule-dispatch.js",
     "./acceptance-relay": "./dist/acceptance-relay.js",
+    "./acceptance-queue": "./dist/acceptance-queue.js",
     "./client-errors": "./dist/client-errors.js",
     "./instance-drain": "./dist/instance-drain.js",
     "./ops-alerts": "./dist/ops-alerts.js",
