@@ -1,0 +1,37 @@
+const short = sha => (sha ?? "").slice(0, 8);
+
+/**
+ * Lineage of the PR head, newest first: [{ sha, safe, why }]. An entry is `safe` when that commit is only the
+ * result of bringing main into the commit below it: exactly two parents, the second one already on main, and
+ * its tree equals the clean merge of both parents. A missing proof stops the walk at that commit.
+ */
+export async function buildLineage(adapter, headSha, { maxDepth = 8 } = {}) {
+  const lineage = [];
+  const visited = new Set();
+  let current = headSha;
+  for (let depth = 0; depth < maxDepth && current; depth += 1) {
+    if (visited.has(current)) break;
+    visited.add(current);
+    let firstParent, safe = false, why = "";
+    let evidence = `无法读取提交 ${current}`;
+    try {
+      const commit = await adapter.commit(current);
+      firstParent = commit.parents[0];
+      const second = commit.parents[1];
+      evidence = `无法核对父提交 ${second} 与主干的关系`;
+      if (commit.parents.length !== 2) why = `${short(current)} 不是合并提交(${commit.parents.length} 个父提交),是作者的提交`;
+      else if (!await adapter.onMain(second)) why = `${short(current)} 的第二个父提交 ${short(second)} 不在 main 上`;
+      else {
+        evidence = `无法重算提交 ${current} 的干净合并树`;
+        safe = Boolean(commit.tree && await adapter.cleanMergeTree(firstParent, second) === commit.tree);
+        if (!safe) why = `${short(current)} 无法证明内容只是把 main 合进来（合并树不符或无法重算）`;
+      }
+    } catch {
+      why = evidence;
+    }
+    lineage.push({ sha: current, safe, why });
+    if (!safe) break;
+    current = firstParent;
+  }
+  return lineage;
+}
