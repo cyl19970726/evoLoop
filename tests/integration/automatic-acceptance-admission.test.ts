@@ -185,3 +185,92 @@ test("a contradictory journal outcome stays reserved for reconciliation",async t
   await assert.rejects(changeAcceptance(f.pool,{projectId:f.projectId,deliveryId,operationId:randomUUID(),
     expectedVersion:entry.version,action:"withdraw",reason:"inspect"},"leader"),{code:"VERSION_CONFLICT"});
 });
+
+for (const target of ["business_session", "leader"] as const) {
+  test(`${target} reconciles an alternate posted ID and claims that original operation only once`, async t => {
+    const f = await fixture(t, target);
+    const {taskId, deliveryId} = await f.register("release");
+    const mark = () => f.command({type:"task.acceptancePrecondition.mark", taskId, deliveryId,
+      evidence:"release checked", satisfiedAt:new Date().toISOString()});
+    await mark();
+    const job = await nextAcceptance(f.pool, f.route);
+    assert.ok(job);
+    await dispatchAcceptance(job, f.sender, f.deps);
+    const actual = randomUUID();
+    const receipt = await f.deps.workflow.execute(f.sender, {type:"session.message.post", projectId:f.projectId,
+      operationId:job.messageOperationId, messageId:actual, target:{kind:"owned",sessionId:f.sessionId},
+      context:{taskId,taskRevisionId:job.taskRevisionId}, content:"Review this fixed delivery"});
+    assert.equal(receipt.status, "applied");
+    const allowed = (sender = f.route.sender) => admitAutomaticAcceptance({
+      ...f.deps, routes:async () => [{...f.route,sender}],
+      qualify:async input => input.taskId === taskId && input.taskRevisionId === job.taskRevisionId ? null : "wrong task"
+    }, f.projectId, actual, async () => {});
+    assert.equal(await allowed(), false);
+    await assert.rejects(f.claim(actual), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
+    await f.relay.tick([f.projectId]);
+    assert.equal((await f.relay.list(f.projectId, taskId))[0].messageId, actual);
+    assert.equal((await f.entry(deliveryId)).message_id, job.messageId);
+    assert.equal(await allowed(), true);
+    await f.command({type:"task.acceptancePrecondition.void",taskId,deliveryId,reason:"release withdrawn"});
+    assert.equal(await allowed(), false);
+    await assert.rejects(f.claim(actual), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
+    await mark();
+    assert.equal(await allowed("replacement"), false);
+    assert.equal(await f.messages.processing(f.projectId, actual), null);
+    assert.equal(await allowed(), true);
+    await f.claim(actual);
+    await f.relay.tick([f.projectId]);
+    await tickAcceptanceQueue(f.deps);
+    assert.deepEqual((await f.pool.query("SELECT message_id,operation_id FROM session_message")).rows,
+      [{message_id:actual,operation_id:job.messageOperationId}]);
+    assert.deepEqual((await f.pool.query("SELECT message_id FROM session_message_processing")).rows, [{message_id:actual}]);
+  });
+}
+
+for (const sample of ["absent", "proxy", "wrong kind", "signed used", "signed failed"] as const) {
+  test(`waiting for release with ${sample} observation`, async t => {
+    const f = await fixture(t);
+    const {taskId,deliveryId} = await f.register("release");
+    const signed = sample.startsWith("signed");
+    if (sample !== "absent") {
+      await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,
+        observer_kind,result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'qa',$5,$6,'checked','fixture',$7,now())`,
+        [f.projectId,randomUUID(),taskId,deliveryId,sample === "wrong kind" ? "human" : "agent",
+          sample === "signed failed" ? "failed" : "used",sample === "proxy" ? "narrator" : "qa"]);
+    }
+    await tickAcceptanceQueue(f.deps);
+    assert.equal((await f.entry(deliveryId)).state, signed ? "superseded" : "waiting");
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount, 0);
+    const timing = (await deliveryAcceptanceTiming(f.pool,f.projectId,taskId))[0];
+    assert.equal(!!timing.signedAt, sample === "signed used");
+    await f.command({type:"task.acceptancePrecondition.mark",taskId,deliveryId,evidence:"released",satisfiedAt:new Date().toISOString()});
+    await tickAcceptanceQueue(f.deps);
+    await tickAcceptanceQueue(f.deps);
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount, signed ? 0 : 1);
+    assert.equal((await f.pool.query("SELECT 1 FROM consumer_observation")).rowCount, sample === "absent" ? 0 : 1);
+  });
+}
+
+test("a relay reservation keeps a conflicting post receipt for reconciliation", async t => {
+  const f = await fixture(t, "business_session");
+  const {deliveryId} = await f.register();
+  const job = await nextAcceptance(f.pool, f.route);
+  assert.ok(job);
+  await dispatchAcceptance(job, f.sender, f.deps);
+  const unrelated = await f.register();
+  const other = await f.deps.workflow.getTask(f.sender, f.projectId, unrelated.taskId);
+  const actual = randomUUID();
+  const receipt = await f.deps.workflow.execute(f.sender, {type:"session.message.post",projectId:f.projectId,
+    operationId:job.messageOperationId,messageId:actual,target:{kind:"owned",sessionId:f.sessionId},
+    context:{taskId:unrelated.taskId,taskRevisionId:other.revision.id},content:"Other fixed task"});
+  assert.equal(receipt.status, "applied");
+  await f.relay.tick([f.projectId]);
+  assert.equal(await nextAcceptance(f.pool, f.route), null);
+  const entry = await f.entry(deliveryId);
+  assert.equal(entry.state, "reserved");
+  assert.equal(entry.message_id, job.messageId);
+  assert.equal(entry.last_reason, "原操作结果待核对");
+  assert.equal(await admitAutomaticAcceptance(f.deps,f.projectId,actual,async()=>{}), false);
+  await assert.rejects(f.claim(actual), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
+  assert.equal(await f.messages.processing(f.projectId,actual), null);
+});

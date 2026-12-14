@@ -38,11 +38,14 @@ export async function hasCurrentAcceptanceScope(c: PoolClient, input: Pick<Accep
 // acquired an old reservation but has not reached the database yet.
 async function reservationOutcome(c: PoolClient, projectId: string, deliveryId: string) {
   const {rows} = await c.query(`SELECT CASE
-    WHEN EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=q.project_id AND m.message_id=q.message_id
-      AND m.operation_id=q.message_operation_id AND m.sender_actor_id=q.sender AND m.session_id=q.session_id)
-    OR EXISTS (SELECT 1 FROM task_acceptance_relay a WHERE a.project_id=q.project_id AND a.relay_id=q.relay_id
+    WHEN EXISTS (SELECT 1 FROM automatic_acceptance_message_source s WHERE s.project_id=q.project_id
+      AND s.delivery_id=q.delivery_id AND s.confirmed) THEN 'committed'
+    WHEN EXISTS (SELECT 1 FROM task_acceptance_relay a WHERE a.project_id=q.project_id AND a.relay_id=q.relay_id
       AND a.operation_id=q.operation_id AND a.delivery_id=q.delivery_id AND a.message_operation_id=q.message_operation_id
-      AND a.session_id=q.session_id AND a.sender_actor_id=q.sender) THEN 'committed'
+      AND a.session_id=q.session_id AND a.sender_actor_id=q.sender AND a.recipient_actor_id=q.recipient)
+      AND NOT EXISTS (SELECT 1 FROM operation_journal j WHERE j.project_id=q.project_id AND j.operation_id=q.message_operation_id)
+      AND NOT EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=q.project_id
+        AND (m.message_id=q.message_id OR m.operation_id=q.message_operation_id)) THEN 'committed'
     WHEN EXISTS (SELECT 1 FROM operation_journal j WHERE j.project_id=q.project_id AND j.operation_id=q.message_operation_id
       AND (j.actor_id<>q.sender OR j.command_type<>'session.message.post' OR j.result->>'status' IS DISTINCT FROM 'rejected'))
       OR EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=q.project_id AND
@@ -147,21 +150,24 @@ export async function deferAcceptance(pool: Pool, job: AcceptanceJob, code: stri
 
 // Both direct and relayed automatic messages retain the reservation’s fixed delivery and recipient.
 export async function automaticAcceptanceSource(pool: Pool, projectId: string, messageId: string) {
-  const {rows} = await pool.query(`SELECT q.recipient,q.sender,q.session_id AS "sessionId",
-      source.obsolete,source.ready
-    FROM delivery_acceptance_queue q JOIN automatic_acceptance_source source ON source.project_id=q.project_id AND source.delivery_id=q.delivery_id
-    WHERE q.project_id=$1 AND q.message_id=$2`,[projectId,messageId]);
-  return rows[0] as {recipient:string;sender:string;sessionId:string;obsolete:boolean;ready:boolean} | undefined;
+  const {rows} = await pool.query(`SELECT recipient,sender,session_id AS "sessionId",
+      task_id AS "taskId",task_revision_id AS "taskRevisionId",obsolete,ready,confirmed
+    FROM automatic_acceptance_message_source WHERE project_id=$1 AND message_id=$2
+    ORDER BY confirmed LIMIT 1`,[projectId,messageId]);
+  return rows[0] as {recipient:string;sender:string;sessionId:string;taskId:string;taskRevisionId:string;obsolete:boolean;ready:boolean;confirmed:boolean} | undefined;
 }
 
 export async function cancelStaleAcceptance(pool: Pool, projectId: string, messageId: string) {
   const reason = "验收依据已变更或交付已处理";
   await transaction(pool, async c => {
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[projectId]);
+    const source = await c.query(`SELECT delivery_id FROM automatic_acceptance_message_source
+      WHERE project_id=$1 AND message_id=$2 AND confirmed AND obsolete`,[projectId,messageId]);
+    if (source.rowCount !== 1) return;
     const cancelled = await c.query(`UPDATE session_message SET state='cancelled',version=version+1,blocked_reason=$3,
       updated_at=greatest(now(),updated_at) WHERE project_id=$1 AND message_id=$2 AND state='queued'`,[projectId,messageId,reason]);
     if (cancelled.rowCount) await c.query(`UPDATE delivery_acceptance_queue SET state='superseded',version=version+1,last_reason=$3
-      WHERE project_id=$1 AND message_id=$2 AND state IN ('reserved','sent')`,[projectId,messageId,reason]);
+      WHERE project_id=$1 AND delivery_id=$2 AND state IN ('reserved','sent')`,[projectId,source.rows[0].delivery_id,reason]);
   });
 }
 

@@ -8,7 +8,7 @@ import type { AcceptanceRelayService } from "./service.js";
 export interface AutomaticAcceptanceDeps {
   pool: Pool; workflow: WorkflowService; relay: AcceptanceRelayService;
   routes(): Promise<AcceptanceRoute[]>; principals(): Promise<Principal[]>; canWrite(): boolean;
-  qualify(input: {projectId:string; session:RuntimeSessionRecord; senderActorId:string; receiverActorId:string}): Promise<string | null>;
+  qualify(input: {projectId:string; taskId:string; taskRevisionId:string; session:RuntimeSessionRecord; senderActorId:string; receiverActorId:string}): Promise<string | null>;
 }
 
 export async function dispatchAcceptance(job: AcceptanceJob, sender: Principal, deps: Pick<AutomaticAcceptanceDeps, "workflow"|"relay">) {
@@ -31,6 +31,10 @@ export async function admitAutomaticAcceptance(deps: AutomaticAcceptanceDeps, pr
   noteBlocked: (reason: string) => Promise<void>) {
   const job = await automaticAcceptanceSource(deps.pool,projectId,messageId);
   if (!job) return true;
+  if (!job.confirmed) {
+    await noteBlocked("验收消息与原操作回执待核对");
+    return false;
+  }
   if (job.obsolete) {
     await cancelStaleAcceptance(deps.pool, projectId, messageId);
     return false;
@@ -45,7 +49,7 @@ export async function admitAutomaticAcceptance(deps: AutomaticAcceptanceDeps, pr
     mayAccessSession(p,projectId,job.sessionId));
   if (!sender) { await noteBlocked("验收发件身份不可用"); return false; }
   const session = await deps.workflow.getRuntimeSession(sender,projectId,job.sessionId);
-  const problem = await deps.qualify({projectId,session,senderActorId:job.sender,receiverActorId:job.recipient});
+  const problem = await deps.qualify({projectId,session,taskId:job.taskId,taskRevisionId:job.taskRevisionId,senderActorId:job.sender,receiverActorId:job.recipient});
   if (problem) await noteBlocked(problem);
   return !problem;
 }
@@ -67,14 +71,15 @@ export async function tickAcceptanceQueue(deps: AutomaticAcceptanceDeps) {
         continue;
       }
       const session = await deps.workflow.getRuntimeSession(sender,route.projectId,route.sessionId);
-      const problem = await deps.qualify({projectId:route.projectId,session,senderActorId:route.sender,receiverActorId:route.recipient});
-      if (problem) {
-        await noteAcceptanceRouteProblem(deps.pool,route,problem);
-        continue;
-      }
       const job = await nextAcceptance(deps.pool,route);
       if (!job) continue;
       try {
+        const problem = await deps.qualify({projectId:route.projectId,session,taskId:job.taskId,
+          taskRevisionId:job.taskRevisionId,senderActorId:route.sender,receiverActorId:route.recipient});
+        if (problem) {
+          await deferAcceptance(deps.pool,job,problem);
+          continue;
+        }
         if (job.target !== "named_agent" && !hasDecisionAuthority(sender,route.projectId,"task"))
           throw new DomainError("FORBIDDEN","Configured sender lacks acceptance arrangement authority");
         await dispatchAcceptance(job,sender,deps);
