@@ -55,13 +55,23 @@ export interface SessionMessageRecord {
   createdAt: string; updatedAt: string;
 }
 export type SessionMessageProcessingState = "dispatching" | "running" | "unknown" | "completed" | "failed";
+/**
+ * failureCategory of a message that native history proved never started (failNeverStarted). The coordinator writes it from
+ * its own check of native history; it is not a native error, so readers must not show it as one. The processing keeps its
+ * bound Turn id, if any, for the record. The message did no work and is not resent.
+ */
+export const NEVER_STARTED_FAILURE_CATEGORY = "never_started";
 export interface SessionMessageProcessing {
   projectId: string; id: string; messageId: string; sessionId: string; operationId: string;
   state: SessionMessageProcessingState; nativeTurnId: string | null; response: string | null;
   responseKind: SessionMessageResponseKind;
   /** Legacy field name retained for immutable processing records; new values identify the full Session admission profile. */
   failure: string | null;
-  /** Native failure category (RuntimeTurnFailure.category) when the Turn failed with a classified native error. */
+  /**
+   * Native failure category (RuntimeTurnFailure.category) when the Turn failed with a classified native error; or
+   * NEVER_STARTED_FAILURE_CATEGORY when native history proved the Turn never started, which is not a native error.
+   * Null when the Turn ended without a classified native error.
+   */
   failureCategory?: string | null;
   readOnlyPolicyFingerprint?: string | null; receiverActorId?: string | null;
   /** Fixed Role/Skill read instructions captured before the first native start. */

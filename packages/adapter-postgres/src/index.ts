@@ -808,6 +808,7 @@ class PgTransaction extends PgReader implements Transaction {
 
   createRole(record: RoleRecord, revision: RoleRevision) { return this.roles.createRole(record, revision); }
   advanceRole(record: RoleRecord, expectedVersion: number, revision: RoleRevision) { return this.roles.advanceRole(record, expectedVersion, revision); }
+  getLastStandingRevision(id: string) { return this.roles.getLastStandingRevision(id); }
   addDecision(value: RoleDecision) { return this.roles.addDecision(value); }
   addReview(value: RoleTrialReview) { return this.roles.addReview(value); }
   getHandoff(id: string) { return this.roles.getHandoff(id); }
