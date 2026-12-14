@@ -28,7 +28,7 @@ const processing = (r: QueryResultRow): SessionMessageProcessing => ({
   operationId:r.operation_id,state:r.state,nativeTurnId:r.native_turn_id,response:r.response,
   responseKind:r.response_kind,
   failure:r.failure,failureCategory:r.failure_category??null,readOnlyPolicyFingerprint:r.read_only_policy_fingerprint,receiverActorId:r.receiver_actor_id,
-  roleContext:r.role_context??null,
+  roleContext:r.role_context??null,nativeStartObservedAt:r.native_start_observed_at?iso(r.native_start_observed_at):null,
   nativeEnvironmentEpoch:nativeEpoch(r.native_environment_epoch),
   preTurnProof:r.pre_turn_proof==null?null:preTurnProofSchema.parse(r.pre_turn_proof),
   interruptOperationId:r.interrupt_operation_id??null,interruptActorId:r.interrupt_actor_id??null,
@@ -233,12 +233,15 @@ export class PgSessionMessages implements SessionMessageTransaction {
     // of unknown outcome, and a message under the same ID would send the same text a second time.
     // One operation ID is one intent too (the direct-input reserve compares it the same way): a message under another ID but the operation of a
     // live direct input is the same text entering the Leader a second time.
-    const direct=await this.client.query(`SELECT input_id,state FROM session_direct_input WHERE project_id=$1 AND (input_id=$2 OR operation_id=$3)`,[v.projectId,v.id,v.operationId]);
+    const direct=await this.client.query(`SELECT input_id,state,context_task_id,context_task_revision_id,sender_origin FROM session_direct_input WHERE project_id=$1 AND (input_id=$2 OR operation_id=$3)`,[v.projectId,v.id,v.operationId]);
     const live=direct.rows.find(row=>row.state!=='rejected');
     if(live)
       throw new DomainError('INPUT_ID_IS_DIRECT_INPUT',live.input_id===v.id
         ?`this ID is already a direct input (state ${live.state}); read it by its input ID instead of queueing the text again`
         :`this operation ID already belongs to a direct input (${live.input_id}, state ${live.state}); read that input instead of queueing the same text again under another message ID`);
+    if (direct.rows.some(row => row.context_task_id !== (v.context?.taskId ?? null) ||
+        row.context_task_revision_id !== (v.context?.taskRevisionId ?? null) || row.sender_origin !== (v.senderOrigin ?? null)))
+      throw new DomainError("INPUT_ID_CONFLICT","Queued input must retain the original Task context and sender origin");
     await this.client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,link_id,sender_actor_id,sender_origin,content,context_task_id,context_task_revision_id,reply_to_message_id,state,version,created_at,updated_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$16,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [v.projectId,v.id,v.operationId,v.target.kind,v.target.kind==='owned'?v.target.sessionId:null,v.target.kind==='external'?v.target.linkId:null,v.senderActorId,v.content,v.context?.taskId??null,v.context?.taskRevisionId??null,v.replyToMessageId,v.state,v.version,v.createdAt,v.updatedAt,v.senderOrigin==='hub'?'hub':null]);
@@ -264,10 +267,10 @@ export class PgSessionMessages implements SessionMessageTransaction {
   }
   async updateSessionMessageProcessing(v:SessionMessageProcessing,expectedVersion:number):Promise<void>{
     this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message_processing SET state=$3,native_turn_id=$4,response=$5,response_kind=$16,failure=$6,version=$7,updated_at=$8,
-      interrupt_operation_id=$10,interrupt_actor_id=$11,interrupt_reason=$12,interrupt_requested_at=$13,pre_turn_proof=$14::jsonb,failure_category=$15
+      interrupt_operation_id=$10,interrupt_actor_id=$11,interrupt_reason=$12,interrupt_requested_at=$13,pre_turn_proof=$14::jsonb,failure_category=$15,native_start_observed_at=$17
       WHERE project_id=$1 AND processing_id=$2 AND version=$9`,[v.projectId,v.id,v.state,v.nativeTurnId,v.response,v.failure,v.version,v.updatedAt,expectedVersion,
       v.interruptOperationId??null,v.interruptActorId??null,v.interruptReason??null,v.interruptRequestedAt??null,
-      v.preTurnProof?JSON.stringify(preTurnProofSchema.parse(v.preTurnProof)):null,v.failureCategory??null,v.responseKind]);
+      v.preTurnProof?JSON.stringify(preTurnProofSchema.parse(v.preTurnProof)):null,v.failureCategory??null,v.responseKind,v.nativeStartObservedAt??null]);
     if(!r.rowCount)throw new DomainError('VERSION_CONFLICT','message processing changed');
   }
   async insertSessionMessageManualStopEvidence(v:SessionMessageManualStopEvidence):Promise<void>{

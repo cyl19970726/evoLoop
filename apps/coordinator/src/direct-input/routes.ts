@@ -1,3 +1,4 @@
+import { messageTaskContext } from "@evoloop/contracts/session-messages";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { directInputCommand } from "@evoloop/contracts/direct-input";
@@ -15,7 +16,8 @@ export function registerDirectInputRoutes(app:FastifyInstance,service:DirectInpu
   app.get("/api/projects/:projectId/sessions/:sessionId/direct-input-capability",async request=>{
     const {projectId,sessionId}=params.parse(request.params);
     if(!request.principal)throw new DomainError("FORBIDDEN","Authentication required");
-    return service.capability(request.principal,projectId,sessionId);
+    const context = z.strictObject({}).safeParse(request.query).success ? undefined : messageTaskContext.parse(request.query);
+    return service.capability(request.principal,projectId,sessionId,context);
   });
   app.get("/api/projects/:projectId/sessions/:sessionId/direct-inputs",async request=>{
     const {projectId,sessionId}=params.parse(request.params);

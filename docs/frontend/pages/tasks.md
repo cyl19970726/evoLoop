@@ -215,3 +215,5 @@
 - 合同：[Leader 工作投影与处理决定](../../architecture/contracts.md#coordinator派发对账与恢复)、[具体承接与职责分开](../../architecture/contracts.md#具体承接与职责分开)
 - 开发：[定时任务的编辑与历史](../../references/task-timing-copy-design.md#时间编辑与历史)、[验收安排的 CLI](../../development/agent-cli.md#观察会话具体接手与普通消息)
 - 前端：[布局](../layout.md)、[设计原则](../principles.md)、[实景旅程](../journeys/current-work.md#1-在列表横向查看任务同时保留右侧摘要)
+
+「交付与使用」列出登记至开始、签收的耗时。缺证据时注明“缺开始记录”或“缺本人签收记录”。

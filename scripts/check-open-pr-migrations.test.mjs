@@ -48,20 +48,25 @@ test("O4. --pr limits the answer to the conflicts that involve that PR; drafts c
   assert.match(describeOpenPrConflicts(all), /PR #2（草稿）|PR #2\(草稿\)/);
 });
 
+function page(prs, totalCount = prs.length, endCursor = null) {
+  return JSON.stringify({data: {repository: {pullRequests: {totalCount, pageInfo: {endCursor, hasNextPage: endCursor !== null},
+    nodes: prs.map(pr => ({...pr, changedFiles: pr.files.length, files: {nodes: pr.files}}))}}}});
+}
+
 test("O5. readOpenPrState asks gh for the open PRs with their files and git for the base branch's migration files", () => {
   const calls = [];
-  const exec = (file, args) => { calls.push([file, ...args]); return file === "gh" ? JSON.stringify([pr(1, "a", pair("111", "a"))]) : `${MAIN.join("\n")}\n`; };
+  const exec = (file, args) => { calls.push([file, ...args]); return file === "gh" ? page([pr(1, "a", pair("111", "a"))]) : `${MAIN.join("\n")}\n`; };
   const state = readOpenPrState({ repo: "o/r", exec });
   assert.deepEqual(state.mainFiles, MAIN); assert.equal(state.prs.length, 1);
-  assert.deepEqual(calls[0].slice(0, 7), ["gh", "pr", "list", "--repo", "o/r", "--state", "open"]);
-  assert.ok(calls[0].includes("number,title,isDraft,files"));
+  assert.deepEqual(calls[0].slice(0, 3), ["gh", "api", "graphql"]);
+  assert.ok(calls[0].includes("owner=o") && calls[0].includes("name=r"));
   assert.deepEqual(calls[1].slice(0, 5), ["git", "ls-tree", "-r", "--name-only", "origin/main"]);
 });
 
 test("O6. the command: exit 1 naming both PRs for a clash that involves --pr, exit 0 when only other PRs clash, exit 2 when gh cannot answer", () => {
   const bin = mkdtempSync(join(tmpdir(), "gh-")), data = join(bin, "prs.json");
   const prs = [pr(442, "mine", pair("111", "mine")), pr(448, "theirs", pair("111", "theirs")), pr(500, "alone", pair("120", "alone")), pr(600, "p", pair("130", "p")), pr(601, "q", pair("130", "q"))];
-  writeFileSync(data, JSON.stringify(prs));
+  writeFileSync(data, page(prs));
   writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ -f "${join(bin, "broken")}" ] && { echo boom >&2; exit 1; }\ncat "${data}"\n`); chmodSync(join(bin, "gh"), 0o755);
   const run = (...args) => spawnSync(process.execPath, ["scripts/check-open-pr-migrations.mjs", "--base", "HEAD", ...args], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
   const clash = run("--pr", "442");
@@ -72,4 +77,30 @@ test("O6. the command: exit 1 naming both PRs for a clash that involves --pr, ex
   writeFileSync(join(bin, "broken"), "");
   const broken = run("--pr", "442");
   assert.equal(broken.status, 2); assert.match(broken.stderr, /could not run/);
+});
+
+test("open migration inventory includes a conflict beyond PR 200 and refuses an incomplete last page", () => {
+  const prs = Array.from({length: 201}, (_, i) => pr(i + 1, "candidate", i === 0 || i === 200 ? pair("111", "new") : []));
+  const read = truncate => readOpenPrState({repo: "o/r", exec(file, args) {
+    if (file === "git") return "";
+    const start = Number(args.find(arg => arg.startsWith("after="))?.slice(6) ?? 0);
+    const next = start + 50;
+    return page(prs.slice(start, next), prs.length, next < prs.length && !(truncate && next === 200) ? String(next) : null);
+  }});
+  assert.deepEqual(openPrMigrationConflicts({...read(false), only: 1}).conflicts[0].prs.map(p => p.number), [1, 201]);
+  assert.throws(() => read(true), /清单数量不符/);
+});
+
+test("large file lists require the full file count from the same head", () => {
+  const files = Array.from({length: 101}, (_, i) => ({path: `src/file-${i}`}));
+  const headRefOid = "a".repeat(40);
+  const response = JSON.parse(page([pr(7, "large", [])]));
+  Object.assign(response.data.repository.pullRequests.nodes[0], {headRefOid, changedFiles: 101, files: {nodes: files.slice(0, 100)}});
+  const read = detail => readOpenPrState({repo: "o/r", exec(file, args) {
+    if (file === "git") return "";
+    return JSON.stringify(args[0] === "api" ? response : {files, changedFiles: 101, headRefOid, ...detail});
+  }});
+  assert.deepEqual(read({}).prs[0].files, files);
+  assert.throws(() => read({files: files.slice(0, 100)}), /清单不完整/);
+  assert.throws(() => read({headRefOid: "b".repeat(40)}), /已变化/);
 });
