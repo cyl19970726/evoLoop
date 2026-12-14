@@ -199,7 +199,9 @@ test("daily report shows current decisions, milestones and real waiting parties 
         proposal: null, deliveries: [], observations: [],
       } });
       return route.fulfill({ json: { ...base, task: { ...base.task, id, version: item.version, currentRevisionId: item.currentRevisionId },
-        proposal: { evidence: "由需求会话在本周回看后登记。第二句不显示。" },
+        proposal: { evidence: item === toRelease
+          ? "运营值守的现场核对及使用者原话，Leader 原消息 8f000000-0000-4000-8000-000000000078。第二句不显示。"
+          : "由需求会话在本周回看后登记。第二句不显示。" },
         observations: item === returned ? [{ id: returnedId, result: "failed", reason: "原报告缺少实测计数。" }] : [],
       } });
     });
@@ -269,6 +271,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await returnedSource.locator("[data-origin-kind=session]").waitFor();
     assert.match(await returnedSource.innerText(), /由需求会话在本周回看后登记。/);
     assert.doesNotMatch(await returnedSource.innerText(), /第二句不显示/);
+    const releaseSource = closing.locator(`[data-daily-task="${toRelease.taskId}"] [data-daily-origin]`);
+    await releaseSource.locator("[data-origin-kind=session]").waitFor();
+    const sourceText = await releaseSource.innerText();
+    assert.match(sourceText, /运营值守的现场核对及使用者原话，统筹原消息。/);
+    assert.doesNotMatch(sourceText, /Leader|8f000000|第二句不显示/);
     assert.match(await returnedRow.innerText(), /重新交付[\s\S]*原报告缺少实测计数/);
     const scheduledSource = advance.locator(`[data-daily-task="${scheduled.taskId}"] [data-daily-origin]`);
     assert.match(await scheduledSource.innerText(), /每日发布日程/);
@@ -342,6 +349,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.ok((await decision.boundingBox())!.y < height - 64, "the decision starts on the first screen");
     assert.ok((await report.getByRole("heading", { name: /今天要推进的任务/ }).boundingBox())!.y < height - 64);
     if (shots) {
+      await releaseSource.screenshot({ path: `${shots}/today-source-${width}.png` });
       await page.screenshot({ path: `${shots}/today-${width}-full.png`, fullPage: true });
       await awaitingAck.evaluate(node => node.scrollIntoView({ block: "center" }));
       await page.screenshot({ path: `${shots}/today-assignment-${width}.png` });

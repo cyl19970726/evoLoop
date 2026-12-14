@@ -12,6 +12,7 @@ import { currentFollowUpTask, goalDeadlineDate, goalShort, TaskCurrentResponsibi
 import { reviewInitiation, type DailyWork } from "./dailyReport";
 import { todayGroupLabels, todayGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
 import { originTones, useHumanCheck } from "../../shared/taskSource";
+import { readerName } from "../../shared/readerNames";
 import { returnReason as sharedReturnReason } from "../../shared/readerText";
 import { taskObservationHref } from "../../shared/taskNavigation";
 import { OriginChip } from "../../shared/ui/OriginChip";
@@ -48,7 +49,8 @@ function Source({ projectId, today, facts, returned = false }: { projectId: stri
   if (!facts?.detail) return <>{chips}登记来源暂未读回</>;
   const unchecked = facts.origin === undefined || facts.timing === undefined;
   const evidence = facts.detail.proposal?.evidence?.trim();
-  const sentence = firstReportSentence(evidence);
+  const readableEvidence = evidence?.replace(/(?<![\w-])Leader(?![\w-])(?:[ \t]+(?=\p{Script=Han}))?/gu, readerName("Leader"));
+  const sentence = firstReportSentence(readableEvidence).replace(/\s+(?=[，。！？；])/gu, "");
   return <>{chips}{sentence || (evidence ? "登记依据见任务原文" : "登记时没有写来源")}{unchecked && "（定时来源待核对）"}</>;
 }
 
