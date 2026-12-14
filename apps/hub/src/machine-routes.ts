@@ -1,4 +1,3 @@
-import { recipientProofMessage } from "@evoloop/contracts/decision-requests";
 import { createPublicKey, randomUUID, sign } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { authenticate, assertCsrf, type Principal } from "./auth.js";
@@ -214,7 +213,7 @@ export function registerMachineRoutes(app: FastifyInstance, deps: {
     const key = await machines.activeSigningKey(clock());
     // This signs only an eligibility check. The proof cannot authenticate a forwarded command.
     const expiresAt = clock().getTime() + 10_000;
-    const message = recipientProofMessage(machine.machineId, raw, recipient.kind, recipient.id, expiresAt);
+    const message = JSON.stringify(["evoloop-decision-recipient-v2", machine.machineId, raw, recipient.kind, recipient.id, expiresAt]);
     const signature = sign(null, Buffer.from(message), key.privateKey);
     return reply.send({ kid: key.kid, ...recipient, expiresAt, signature: signature.toString("base64url") });
   });
