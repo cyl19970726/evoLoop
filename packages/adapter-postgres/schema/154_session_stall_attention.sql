@@ -75,6 +75,24 @@ UPDATE session_attention_delivery d
 
 ALTER TABLE session_attention_delivery ALTER COLUMN operation_id SET DEFAULT gen_random_uuid();
 ALTER TABLE session_attention_delivery ALTER COLUMN message_id SET DEFAULT gen_random_uuid();
+CREATE INDEX session_attention_delivery_operation ON session_attention_delivery(project_id,operation_id);
+
+-- A claimed delivery may race with recovery. Lock its incident through the original message write.
+CREATE FUNCTION require_open_session_stall_for_notice() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE closed_at timestamptz;
+BEGIN
+  SELECT i.resolved_at INTO closed_at FROM session_attention_delivery d
+    JOIN session_stall_incident i USING(project_id,attention_id)
+    WHERE d.project_id=NEW.project_id AND d.operation_id=NEW.operation_id
+      AND d.message_id=NEW.message_id AND d.recipient_session_id=NEW.session_id
+    FOR UPDATE OF i;
+  IF closed_at IS NOT NULL THEN
+    RAISE check_violation USING MESSAGE='The Session stall resolved before the notice could be written';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER session_stall_notice_must_be_open BEFORE INSERT ON session_message
+  FOR EACH ROW WHEN (NEW.target_kind='owned') EXECUTE FUNCTION require_open_session_stall_for_notice();
 
 -- A changed reason or another attempt to inspect an unknown message must not restart its clock.
 ALTER TABLE session_message ADD COLUMN unknown_since timestamptz;

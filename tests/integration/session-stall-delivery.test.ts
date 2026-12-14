@@ -201,3 +201,23 @@ test("settlement of a never-sent incident preserves zero deliveries", async t =>
   await f.pump(async () => { assert.fail("a resolved incident cannot start a delivery"); }).tick();
   assert.equal((await f.received()).length, 0);
 });
+
+test("a post claimed before recovery cannot write after resolution", async t => {
+  const f = await fixture(t);
+  const message = await f.queue("2026-12-13T03:52:00Z");
+  await f.scan("2026-12-13T04:02:01Z");
+  let claimed = false;
+  await f.pump(async (...args) => {
+    claimed = true;
+    await f.cancel(message, "2026-12-13T04:03:00Z");
+    await f.scan("2026-12-13T04:03:01Z");
+    const result = await f.post(...args);
+    assert.deepEqual(result, {
+      ok: false, reason: "MESSAGE_POST_REJECTED:STORAGE_REJECTED", definitelyRejected: true,
+    });
+    return result;
+  }).tick();
+  assert.equal(claimed, true);
+  await f.pump(async () => { assert.fail("a resolved incident cannot retry its post"); }).tick();
+  assert.equal((await f.received()).length, 0);
+});
