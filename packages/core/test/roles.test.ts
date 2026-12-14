@@ -149,3 +149,38 @@ test("role.revise refuses a stale version, a missing Role, a closed Role, and a 
   for (const state of ["candidate", "trial", "active"]) { role = { ...base, state }; await applyRole(store, principal, revise(), { nowUtc, nextId: randomUUID }); }
   assert.equal(advanced, 3);
 });
+
+test("rejecting a revision returns a once-accepted Role to its last accepted state; a first proposal still closes", async () => {
+  const accepted: RoleProposal = { ...proposal, title: "Accepted text" };
+  const live: any = { projectId, id: roleId, version: 4, currentRevisionId: randomUUID(), state: "candidate", proposal: { ...proposal, title: "Pending text" },
+    proposedBy: "manager", createdAtUtc: nowUtc, trialStartedAtUtc: "2026-10-10T00:00:00.000Z", reviewAtUtc: "2026-10-30T09:00:00.000Z", mergeTargetRoleId: null };
+  const history = [
+    { version: 1, state: "candidate", proposal: accepted, reviewAtUtc: proposal.reviewAtUtc },
+    { version: 2, state: "trial", proposal: accepted, reviewAtUtc: proposal.reviewAtUtc },
+    { version: 3, state: "active", proposal: { ...accepted, roleClass: "business" }, reviewAtUtc: "2026-10-28T09:00:00.000Z" },
+    { version: 4, state: "candidate", proposal: live.proposal, reviewAtUtc: live.reviewAtUtc },
+  ].map(item => ({ projectId, roleId, id: randomUUID(), actorId: "manager", reason: "r", createdAtUtc: nowUtc, mergeTargetRoleId: null, ...item }));
+  let current: any = live, reads = 0;
+  const decisions: any[] = [];
+  const store = { getRole: async () => current,
+    getLastStandingRevision: async () => { reads += 1; return history.filter(item => item.state === "trial" || item.state === "active").at(-1) ?? null; },
+    advanceRole: async (value: any) => { current = value; }, addDecision: async (value: any) => { decisions.push(value); } } as unknown as RoleTransaction;
+  const decide = (decision: "reject" | "defer" | "accept-trial", expectedVersion = 4) =>
+    ({ type: "role.decide", projectId, operationId: randomUUID(), roleId, expectedVersion, decision, reason: "decided" }) as RoleCommand;
+
+  await applyRole(store, principal, decide("reject"), { nowUtc, nextId: randomUUID });
+  assert.deepEqual([current.version, current.state, current.proposal, current.reviewAtUtc, current.trialStartedAtUtc],
+    [5, "active", history[2]!.proposal, "2026-10-28T09:00:00.000Z", live.trialStartedAtUtc]);
+  assert.equal(decisions[0].decision, "reject");
+  assert.equal(decisions[0].revisionId, current.currentRevisionId);
+
+  current = live;
+  await applyRole(store, principal, decide("defer"), { nowUtc, nextId: randomUUID });
+  assert.deepEqual([current.state, current.proposal.title], ["deferred", "Pending text"], "a deferred revision stays pending");
+  assert.equal(reads, 1, "only a reject reads the history");
+
+  current = { ...live, trialStartedAtUtc: null };
+  await applyRole(store, principal, decide("reject"), { nowUtc, nextId: randomUUID });
+  assert.deepEqual([current.state, current.proposal.title], ["rejected", "Pending text"], "a never-accepted proposal is closed");
+  assert.equal(reads, 1);
+});

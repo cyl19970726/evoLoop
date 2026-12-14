@@ -8,12 +8,20 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
+import { NEVER_STARTED_FAILURE_CATEGORY } from '@evoloop/contracts/session-messages';
 
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const sameTarget = (a:SessionMessageRecord['target'],b:SessionMessageRecord['target']) =>
   a.kind===b.kind && (a.kind==='owned' && b.kind==='owned'?a.sessionId===b.sessionId:a.kind==='external' && b.kind==='external' && a.linkId===b.linkId);
 const applied = (op:string,id:string,version:number):AppliedResult => ({status:'applied',operationId:op,entityId:id,version});
 
+/**
+ * A message settled by failNeverStarted: native history proved its Turn never started, so it did no work. The processing keeps its
+ * bound Turn id for the record. Readers that count work (Role standing) exclude it by the category, and by the fixed ending of its
+ * failure text for records settled before the category was written.
+ */
+export { NEVER_STARTED_FAILURE_CATEGORY } from '@evoloop/contracts/session-messages';
+export const NEVER_STARTED_FAILURE_ENDING = 'Treated as never started; not resent.';
 /** How long a dispatch must have been under way before a missing bound Turn may be judged never started (Task a533cb64). */
 export const NEVER_STARTED_GRACE_MS=10*60_000;
 export const QUIET_FAILURE_GRACE_MS=10*60_000;
@@ -482,8 +490,9 @@ export class SessionMessageService {
       if(!['processing','unknown'].includes(m.state))throw new DomainError('MESSAGE_STATE','message is not unresolved');
       const failure=(nativeTurnId===null?`Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch: the newest native Turn ${proof.newestTurnId} `
         :`Bound native Turn ${p.nativeTurnId} never appeared in native history: the newest native Turn ${proof.newestTurnId} `)+
-        `ended at ${proof.newestCompletedAtUtc}, before this dispatch began at ${proof.processingStartedAt}. Treated as never started; not resent.`;
-      await store.updateSessionMessageProcessing({...p,state:'failed',nativeStartObservedAt:null,failure:failure.slice(0,4000),version:p.version+1,updatedAt:now},p.version);
+        `ended at ${proof.newestCompletedAtUtc}, before this dispatch began at ${proof.processingStartedAt}. ${NEVER_STARTED_FAILURE_ENDING}`;
+      await store.updateSessionMessageProcessing({...p,state:'failed',nativeStartObservedAt:null,failure:failure.slice(0,4000),failureCategory:NEVER_STARTED_FAILURE_CATEGORY,
+        version:p.version+1,updatedAt:now},p.version);
       await store.updateSessionMessage({...m,state:'failed',version:m.version+1,updatedAt:now},m.version);
       await store.markSessionMessageSettled(p.sessionId,messageId,now);
     });
