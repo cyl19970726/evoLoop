@@ -256,7 +256,10 @@ for (const [signal, description] of [["SIGTERM", "child termination"], ["SIGUSR2
       await page.getByRole("region", { name: "调度动态" }).getByText(item!.title!).first().waitFor({ timeout: 40_000 });
       t.diagnostic(`live workbench showed the alert after ${Date.now() - began} ms`);
     }
-    while (!attempts.length && Date.now() - began < 10_000) await delay(25);
+    while (!attempts.length && Date.now() - began < 20_000) {
+      if (children.length > 1 && runner.status().available) await messagePump.tick();
+      await delay(25);
+    }
     attention.stop();
     await attention.tick();
     await createAttention().tick();
@@ -290,6 +293,35 @@ for (const [signal, description] of [["SIGTERM", "child termination"], ["SIGUSR2
     assert.equal((await readWorkBoard(pool, p)).awaitingLeader.filter(row => row.id === sessionId && row.executionLoss).length, 1);
   });
 }
+
+test("an exit confirmation by itself alerts the gate that settled the original as interrupted", async () => {
+  const sessionId = await newSession();
+  const messageId = await queueMessage(sessionId, "original interrupted turn");
+  await messagePump.tick();
+  const original = await messageService.detail(p, messageId);
+  assert.equal(original.processing?.state, "running");
+  const firstLossAtUtc = clock.now();
+  const terminal = { id: original.processing!.nativeTurnId!, status: "interrupted" as const, completedAtUtc: clock.now() };
+  await messageService.settle(p, messageId, terminal, null);
+  assert.equal((await gate(sessionId)).cause_id, messageId);
+
+  const exit = { startId: randomUUID(), pid: 12345, startedAtUtc: original.processing!.startedAt,
+    observedAtUtc: clock.now(), firstLossAtUtc, firstLossReason: "protocol_error" as const,
+    stopReason: "process_exited" as const, exitObserved: true, exitedAtUtc: clock.now(),
+    exitCode: 0, exitSignal: null, nativeTurnOutcome: "unknown" as const };
+  await runtime.recordNativeChildDiagnostic(p, exit);
+  await runtime.recordNativeChildDiagnostic(p, exit);
+
+  const item = (await readWorkBoard(pool, p)).awaitingLeader.find(row => row.id === sessionId && row.executionLoss);
+  assert.equal(item?.since, firstLossAtUtc);
+  assert.equal(item?.state, "blocked");
+  const pending = (await pgSessionAttentionStore(pool).open(7)).filter(row => row.originalId === messageId);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0]!.sessionId, sessionId);
+  const settled = await messageService.detail(p, messageId);
+  assert.equal(settled.processing?.nativeTurnId, terminal.id);
+  assert.match(settled.processing?.failure ?? "", /Native Turn interrupted/);
+});
 
 test("a preflight failure leaves the gate open: the queued message starts through the real pump and the next Run reserves, with no recovery.resume", async () => {
   const sessionId = await newSession();

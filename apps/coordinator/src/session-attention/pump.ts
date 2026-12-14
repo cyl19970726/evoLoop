@@ -80,10 +80,14 @@ export class SessionAttentionPump {
 /** The PostgreSQL store of the pump. `blocked` keeps the reason and the next round tries again (the row is not final until posted). */
 export function pgSessionAttentionStore(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> }): SessionAttentionStore {
   return {
+    // The board shows the loss immediately. Give normal reconnection a short window to find
+    // a completed Turn before posting to requirements, unless the original already closed its gate.
     open: async days => (await pool.query(`SELECT a.project_id,a.attention_id,a.session_id,a.cause,a.event_id,a.task_id,a.created_at FROM session_attention a
       WHERE a.created_at > now() - ($1::int * interval '1 day')
         AND (a.task_id IS NOT NULL OR EXISTS (SELECT 1 FROM active_execution_loss_attention active
-          WHERE active.project_id=a.project_id AND active.attention_id=a.attention_id))
+          WHERE active.project_id=a.project_id AND active.attention_id=a.attention_id
+            AND (a.created_at <= now() - interval '10 seconds' OR EXISTS (SELECT 1 FROM session_recovery_gate g
+              WHERE g.project_id=a.project_id AND g.session_id=a.session_id AND g.phase='blocked' AND g.cause_id=a.event_id))))
       ORDER BY (a.task_id IS NULL) DESC,a.created_at`, [days])).rows.map(r => ({ projectId: String(r.project_id), attentionId: String(r.attention_id),
       sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null,
       ...(r.task_id === null ? { originalId: String(r.event_id) } : {}), createdAt: new Date(String(r.created_at)).toISOString() })),

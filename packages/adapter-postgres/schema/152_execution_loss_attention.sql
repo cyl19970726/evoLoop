@@ -14,9 +14,9 @@ DECLARE
   lost_at timestamptz;
   affected record;
 BEGIN
-  -- The probe is a separate child and never writes owned execution diagnostics.
-  IF COALESCE(diagnostic->>'firstLossReason','') NOT IN ('protocol_error','process_exited','stdout_closed','stdin_error')
-    OR diagnostic->>'exitObserved' IS DISTINCT FROM 'false' THEN RETURN NEW;
+  -- A confirmed exit carries the original loss facts even if its first snapshot was missed.
+  -- The separate probe does not write owned execution diagnostics.
+  IF COALESCE(diagnostic->>'firstLossReason','') NOT IN ('protocol_error','process_exited','stdout_closed','stdin_error') THEN RETURN NEW;
   END IF;
   lost_at := (diagnostic->>'firstLossAtUtc')::timestamptz;
   FOR affected IN
@@ -24,14 +24,20 @@ BEGIN
       SELECT m.session_id, m.message_id AS original_id
         FROM session_message_processing m
        WHERE m.project_id=NEW.project_id AND m.started_at <= lost_at
-         AND (m.state IN ('dispatching','running') OR (m.state='unknown' AND m.updated_at >= lost_at))
+         AND (m.state IN ('dispatching','running') OR (m.updated_at >= lost_at AND (
+           m.state='unknown' OR EXISTS (SELECT 1 FROM session_recovery_gate g
+             WHERE g.project_id=m.project_id AND g.session_id=m.session_id AND g.phase='blocked'
+               AND g.cause_kind='message' AND g.cause_id=m.message_id))))
       UNION ALL
       SELECT r.session_id, r.run_id
         FROM runtime_run r
        WHERE r.project_id=NEW.project_id AND EXISTS (
          SELECT 1 FROM runtime_record_event e WHERE e.project_id=r.project_id AND e.run_id=r.run_id
            AND e.kind='run.dispatching' AND e.created_at <= lost_at)
-         AND (r.state IN ('dispatching','running') OR (r.state='unknown' AND r.updated_at >= lost_at))
+         AND (r.state IN ('dispatching','running') OR (r.updated_at >= lost_at AND (
+           r.state='unknown' OR EXISTS (SELECT 1 FROM session_recovery_gate g
+             WHERE g.project_id=r.project_id AND g.session_id=r.session_id AND g.phase='blocked'
+               AND g.cause_kind='run' AND g.cause_id=r.run_id))))
     )
     INSERT INTO session_attention(project_id,session_id,cause,event_id,created_at)
       SELECT NEW.project_id,s.session_id,'connection_unavailable',o.original_id,lost_at
