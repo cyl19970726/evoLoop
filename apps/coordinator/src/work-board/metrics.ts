@@ -1,4 +1,4 @@
-import type { SchedEvent, WorkBoardMetrics } from "@evoloop/contracts/work-board";
+import type { SchedEvent, WorkBoardMessageQueueWait, WorkBoardMetrics } from "@evoloop/contracts/work-board";
 
 const seconds = (a: string, b: string) => Math.max(0, (Date.parse(b) - Date.parse(a)) / 1000);
 function percentile(values: number[], p: number): number | null {
@@ -8,15 +8,49 @@ function percentile(values: number[], p: number): number | null {
 }
 const median = (values: number[]) => percentile(values, 0.5);
 
+function messageQueueWait(events: SchedEvent[], truncated: boolean): WorkBoardMessageQueueWait {
+  const waiting = new Map<string, Pick<SchedEvent, "seq" | "at">>();
+  const leftQueue = new Set<string>();
+  let count = 0, cancelledBeforeProcessing = 0;
+  let longest: WorkBoardMessageQueueWait["longest"] = null;
+  const withoutEnqueueInWindow = { processing: 0, cancelled: 0 };
+  for (const e of events) {
+    const { id, kind } = e.subject;
+    if (kind !== "message" || leftQueue.has(id)) continue;
+    if (e.kind === "message.queued" && e.next === "queued") {
+      if (!waiting.has(id)) waiting.set(id, { seq: e.seq, at: e.at });
+      continue;
+    }
+    if (e.prior !== "queued" || (e.kind !== "message.processing" && e.kind !== "message.cancelled")) continue;
+    leftQueue.add(id);
+    const queued = waiting.get(id);
+    if (!queued) {
+      withoutEnqueueInWindow[e.kind === "message.processing" ? "processing" : "cancelled"]++;
+      continue;
+    }
+    waiting.delete(id);
+    if (e.kind === "message.cancelled") {
+      cancelledBeforeProcessing++;
+      continue;
+    }
+    count++;
+    const waitSeconds = seconds(queued.at, e.at);
+    if (!longest || waitSeconds > longest.waitSeconds || (waitSeconds === longest.waitSeconds && queued.seq < longest.queued.seq)) {
+      longest = { waitSeconds, queued, processing: { seq: e.seq, at: e.at } };
+    }
+  }
+  return { count, longest, cancelledBeforeProcessing, waitingAtEnd: truncated ? null : waiting.size, withoutEnqueueInWindow };
+}
+
 /**
- * The three scheduling measures, from the event stream alone (events in seq order, as read). Whatever started before the first event given is
- * not seen: an object whose start is outside the window is left out, never guessed.
+ * Scheduling measures from the event stream alone, in seq order. Durations need both endpoints in the selected window.
  *  - queueWait: task.queued -> task.turn of the same queue entry, grouped by who added it (the event's `from`).
+ *  - messageQueueWait: message.queued -> first message.processing from queued, for the same message.
  *  - sessionIdle: per Session, the time with nothing running while something waited (a queue entry, a queued message), over the window.
  *  - noticeIntake: notice.created -> the first of notice.delivered / notice.seen of its packet (found through notice.packed, whose `to` is the
  *    packet), or notice.sent of the notice itself when it never travelled in a packet.
  */
-export function computeBoardMetrics(events: SchedEvent[], from: string, to: string): WorkBoardMetrics {
+export function computeBoardMetrics(events: SchedEvent[], from: string, to: string, truncated = false): WorkBoardMetrics {
   // queue wait
   const queuedAt = new Map<string, { at: string; source: string }>();
   const bySource = new Map<string, number[]>();
@@ -70,6 +104,6 @@ export function computeBoardMetrics(events: SchedEvent[], from: string, to: stri
     const end = packet ? firstRead.get(packet) ?? sentLegacy.get(packet) : sentLegacy.get(noticeId);
     if (end) intake.push(seconds(at, end));
   }
-  return { from, to, events: events.length, queueWait, sessionIdle,
+  return { from, to, events: events.length, queueWait, messageQueueWait: messageQueueWait(events, truncated), sessionIdle,
     noticeIntake: { count: intake.length, medianSeconds: median(intake), p95Seconds: percentile(intake, 0.95) } };
 }
