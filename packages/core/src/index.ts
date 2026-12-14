@@ -63,6 +63,7 @@ export { DomainError } from "@evoloop/contracts/ports";
 
 export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFactory; hasher: ContentHasher;
   decisionRequestRecipients?: readonly Principal[];
+  hubDecisionRecipient?(projectId: string, actorId: string): Promise<boolean>;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
   /** Runtime that Roles not yet bound are bound to when their first Session is reserved; absent means codex. */
@@ -303,7 +304,7 @@ export class WorkflowService {
       return applySessionLine(tx, principal, command as import("@evoloop/contracts/session-line").SessionLineCommand, now,
         () => this.deps.ids.next(), this.deps.sessionLineBusinessActor, this.deps.taskTimingAuthority);
     if (command.type.startsWith("decision.request."))
-      return applyDecisionRequest(tx, principal, command as import("@evoloop/contracts/decision-requests").DecisionRequestCommand, now, this.deps.decisionRequestRecipients ?? []);
+      return applyDecisionRequest(tx, principal, command as import("@evoloop/contracts/decision-requests").DecisionRequestCommand, now, this.deps.decisionRequestRecipients ?? [], this.deps.hubDecisionRecipient);
     if (command.type.startsWith("message.group."))
       return applyMessageGroup(tx, principal, command as import("@evoloop/contracts/message-groups").MessageGroupCommand, now);
     if (command.type.startsWith("session.message."))

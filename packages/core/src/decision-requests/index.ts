@@ -9,7 +9,7 @@ function validateReaderBrief(brief: DecisionReaderBrief): void {
 }
 
 export async function applyDecisionRequest(tx: Transaction, principal: Principal, command: DecisionRequestCommand, now: string,
-  recipients: readonly Principal[]):
+  recipients: readonly Principal[], hubDecisionRecipient?: (projectId: string, actorId: string) => Promise<boolean>):
   Promise<{ result: AppliedResult; effects: Array<{ kind: string; entityId: string; version: number }> }> {
   const store = tx.decisionRequests ?? (() => { throw new DomainError("CAPABILITY_UNAVAILABLE", "Decision request storage is unavailable"); })();
   const ok = (id: string, version: number) => ({ result: { status: "applied" as const, operationId: command.operationId, entityId: id, version },
@@ -17,7 +17,11 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
   if (command.type === "decision.request.create") {
     if (command.taskId && !await tx.getTask(command.taskId)) throw new DomainError("NOT_FOUND", "Task was not found");
     if (command.requestedFrom === principal.actorId) throw new DomainError("DECISION_SELF", "A request is for someone else to decide");
-    if (!recipients.some(actor => actor.actorId === command.requestedFrom && hasDecisionAuthority(actor, command.projectId, "task")))
+    // Hub forwarding refuses any actor ID owned by a local credential, even in another project.
+    const local = recipients.filter(actor => actor.actorId === command.requestedFrom);
+    const eligible = local.length ? local.some(actor => hasDecisionAuthority(actor, command.projectId, "task"))
+      : await hubDecisionRecipient?.(command.projectId, command.requestedFrom);
+    if (!eligible)
       throw new DomainError("INVALID_DECIDER", "The recipient must be registered in this project and able to answer Task decisions");
     if (command.readerBrief) validateReaderBrief(command.readerBrief);
     await store.insertDecisionRequest({ projectId: command.projectId, id: command.requestId, requestedBy: principal.actorId, requestedFrom: command.requestedFrom,

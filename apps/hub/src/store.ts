@@ -568,6 +568,17 @@ export class HubStore {
     return { ...serviceIdentityOf(row), projectIds: scopes.rows.map(scope => scope.project_id) };
   }
 
+  async canAnswerDecision(machineId: string, projectId: string, actorId: string): Promise<boolean> {
+    const eligible = await this.pool.query(`SELECT 1 FROM hub_project p
+      WHERE p.project_id=$1 AND p.machine_id=$2 AND (
+        EXISTS (SELECT 1 FROM hub_project_member m JOIN hub_account a USING(account_id)
+          WHERE m.project_id=p.project_id AND a.actor_id=$3 AND m.can_task)
+        OR EXISTS (SELECT 1 FROM hub_service_identity_project g JOIN hub_service_identity s USING(service_identity_id)
+          WHERE g.project_id=p.project_id AND s.actor_id=$3 AND s.revoked_at IS NULL AND g.can_task AND g.decisions)
+      )`, [projectId, machineId, actorId]);
+    return eligible.rowCount === 1;
+  }
+
   async getServiceGrant(serviceIdentityId: string, projectId: string): Promise<ServiceGrant | null> {
     const result = await this.pool.query<{ can_task: boolean; can_document: boolean; can_session: boolean; session_ids: string[]; decisions: boolean }>(
       `SELECT can_task, can_document, can_session, session_ids, decisions FROM hub_service_identity_project

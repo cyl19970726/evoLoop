@@ -10,7 +10,7 @@ import test from "node:test";
 import pg from "pg";
 import { PostgresUnitOfWork, migrate } from "@evoloop/adapter-postgres";
 import { WorkflowService } from "@evoloop/core";
-import { machineRequestMessage, mayAccessSession, type Principal } from "@evoloop/contracts";
+import { machineRequestMessage, mayAccessSession, principalFromAuthEntry, type AuthConfig, type Principal } from "@evoloop/contracts";
 import { HUB_IDENTITY_HEADER } from "@evoloop/contracts";
 import { buildHubApp } from "../../apps/hub/src/server.js";
 import { applyHubMigrations } from "../../apps/hub/src/migrations.js";
@@ -22,6 +22,7 @@ import type { HubConfig } from "../../apps/hub/src/config.js";
 import { buildServer } from "../../apps/coordinator/src/server.js";
 import { HubIdentityVerifier, type HubIdentity } from "../../apps/coordinator/src/hub/identity.js";
 import { MachineCredentialSource } from "../../apps/coordinator/src/hub/credentials.js";
+import { readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
 import { HubConnector } from "../../apps/coordinator/src/hub/connector.js";
 import { loadIntegrations } from "../../apps/coordinator/src/configuration.js";
 
@@ -74,13 +75,21 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
   const projectId = randomUUID(), foreignProjectId = randomUUID();
   const localToken = `${randomUUID()}${randomUUID()}`;
   const localActor = "local-team-agent";
-  const service = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash: sha } });
+  const requesterToken = randomUUID();
+  const credentials: AuthConfig = [
+    { token: localToken, actorId: localActor, projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true },
+    { token: requesterToken, actorId: "local-requester", projectIds: [projectId], permissions: ["task"] },
+    { token: randomUUID(), actorId: "shadowed-agent", projectIds: [foreignProjectId], permissions: ["task"], decisions: true },
+  ];
+  const service = new WorkflowService({ decisionRequestRecipients: credentials.map(principalFromAuthEntry),
+    hubDecisionRecipient: (project, actor) => connector.canAnswerDecision(project, actor), uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash: sha } });
   const credentialSource = new MachineCredentialSource(machineDir);
   const accepted: HubIdentity[] = [], rejected: string[] = [];
   const verifier = new HubIdentityVerifier({ credentials: () => credentialSource.current(),
     isLocalProject: async id => (await pool.query("SELECT 1 FROM project WHERE project_id=$1", [id])).rowCount === 1,
-    localActorIds: () => new Set([localActor]) });
-  const coordinator = await buildServer({ service, credentials: [{ token: localToken, actorId: localActor, projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }],
+    localActorIds: () => new Set(credentials.map(entry => entry.actorId)) });
+  const coordinator = await buildServer({ service, credentials,
+    decisionsForMe: (project, actor, decide) => readDecisionsForMe(pool, project, actor, decide),
     hubIdentity: { verifier, onAccepted: identity => { accepted.push(identity); }, onRejected: reason => { rejected.push(reason); } } });
   const coordinatorUrl = await coordinator.listen({ host: "127.0.0.1", port: 0 });
   let connector = new HubConnector({ credentials: credentialSource, coordinatorUrl, log: message => logs.push(message), backoffMs: { initial: 100, max: 300 }, idleCheckMs: 100 });
@@ -238,6 +247,62 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
     assert.equal(session.principal.actorId, alice.actorId);
   });
 
+  const createDecision = async (recipient: string) => {
+    const requestId = randomUUID();
+    const response = await direct("/api/commands", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "decision.request.create", operationId: randomUUID(), projectId, requestId,
+        requestedFrom: recipient, subject: "Release", question: "Ship?", options: ["yes", "no"] }) }, requesterToken);
+    return { requestId, result: await response.json() };
+  };
+  const assertNoRequest = async (recipient: string) => {
+    const { requestId, result } = await createDecision(recipient);
+    assert.equal(result.code, "INVALID_DECIDER", JSON.stringify(result));
+    assert.equal((await pool.query("SELECT 1 FROM decision_request WHERE project_id=$1 AND request_id=$2", [projectId, requestId])).rowCount, 0);
+  };
+  await t.test("a Task writer can name a Hub-only Task member who receives and answers their new request", async () => {
+    const member = await register("reviewer@example.test", "reviewer");
+    const added = await inject(alice, "POST", `/api/projects/${projectId}/members`, {
+      email: "reviewer@example.test", permissions: { task: true, document: false, session: false } });
+    assert.equal(added.statusCode, 201, added.body);
+    assert.equal((await store.getMembership(projectId, member.accountId))?.isProjectAdmin, false);
+    const memberToken = await personalToken(member, projectId);
+    const { requestId, result } = await createDecision(member.actorId);
+    assert.equal(result.status, "applied", JSON.stringify(result));
+    const inbox = await bearer(memberToken, "GET", `/api/projects/${projectId}/decisions-for-me`);
+    assert.equal(inbox.statusCode, 200, inbox.body);
+    assert.ok(inbox.json().items.some((item: { id: string }) => item.id === requestId));
+    const answer = await bearer(memberToken, "POST", "/api/commands", { type: "decision.request.answer",
+      projectId, requestId, operationId: randomUUID(), expectedVersion: 1, answer: "yes", reason: "Reviewed" });
+    assert.equal(answer.statusCode, 200, answer.body);
+    const row = await pool.query("SELECT state, answered_by FROM decision_request WHERE project_id=$1 AND request_id=$2", [projectId, requestId]);
+    assert.deepEqual(row.rows, [{state: "answered", answered_by: member.actorId}]);
+    assert.equal((await createDecision(localActor)).result.status, "applied");
+
+    const other = await inject(hubAdmin, "POST", "/api/admin/projects", { projectId: foreignProjectId,
+      name: "Other project", machineId, projectAdminAccountId: hubAdmin.accountId });
+    assert.equal(other.statusCode, 201, other.body);
+    await assertNoRequest(hubAdmin.actorId);
+    await assertNoRequest(bob.actorId);
+    await assertNoRequest("absent");
+    const shadow = await inject(hubAdmin, "POST", "/api/admin/service-identities", { actorId: "shadowed-agent",
+      displayName: "Shadow", ownerAccountId: alice.accountId, purpose: "test", projectIds: [projectId], permissions: { task: true }, decisions: true });
+    assert.equal(shadow.statusCode, 201, shadow.body);
+    assert.equal(await connector.canAnswerDecision(projectId, "shadowed-agent"), true);
+    await assertNoRequest("shadowed-agent");
+    const revoked = await inject(hubAdmin, "DELETE", `/api/admin/service-identities/${shadow.json().identity.serviceIdentityId}`);
+    assert.equal(revoked.statusCode, 204, revoked.body);
+    assert.equal(await connector.canAnswerDecision(projectId, "shadowed-agent"), false);
+
+    // The same signed reply is valid only for the first query, even for the same actor.
+    let cached: Response | undefined;
+    const cachedReply = new HubConnector({ credentials: credentialSource, coordinatorUrl, fetchImpl: async (url, init) => {
+      cached ??= await fetch(url, init);
+      return cached.clone();
+    }});
+    assert.equal(await cachedReply.canAnswerDecision(projectId, member.actorId), true);
+    assert.equal(await cachedReply.canAnswerDecision(projectId, member.actorId), false);
+  });
+
   // ---- 3. identities that must not be accepted ----
   const hubKey = await machines.activeSigningKey();
   const identity = (overrides: Partial<Omit<RequestIdentity, "v" | "kid">> = {}, url = `/api/projects/${projectId}/documents`, method = "GET"): { header: string; url: string } => {
@@ -346,6 +411,8 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
   await t.test("the machine's coordinator keeps working while the Hub is down; the machine reconnects by itself after the Hub or the machine restarts", async () => {
     const before = listeningPorts();
     await hub.close();
+    await assertNoRequest(alice.actorId);
+    assert.equal((await createDecision(localActor)).result.status, "applied");
     // Nothing on the machine depends on the Hub: its own team keeps reading and writing through 127.0.0.1.
     const local = createDocumentCommand("Written while the Hub is down");
     const written = await direct("/api/commands", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(local) });

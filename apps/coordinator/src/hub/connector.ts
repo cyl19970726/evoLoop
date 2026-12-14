@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, randomUUID, sign } from "node:crypto";
+import { createHash, createPrivateKey, randomUUID, sign, verify } from "node:crypto";
 import { FORWARDED_METHODS, FORWARDED_PATH, HUB_IDENTITY_HEADER, machineRequestMessage, type MachineCredentials } from "@evoloop/contracts";
 import type { MachineCredentialSource } from "./credentials.js";
 
@@ -132,6 +132,26 @@ export class HubConnector {
       method: "POST", headers: { ...this.signed(credentials, action, body), ...(body ? { "content-type": MACHINE_CONTENT_TYPE } : {}) },
       ...(body ? { body } : {}), ...(signal ? { signal } : {}), redirect: "manual",
     });
+  }
+
+  /** Only a fresh eligibility proof from the joined Hub can authorize naming a remote recipient. */
+  async canAnswerDecision(projectId: string, actorId: string): Promise<boolean> {
+    const credentials = this.options.credentials.current();
+    if (!credentials) return false;
+    const body = JSON.stringify({ projectId, actorId, challenge: randomUUID() });
+    try {
+      const response = await this.post(credentials, "decision-recipient", body, AbortSignal.timeout(3000));
+      if (!response.ok) return false;
+      const { kid, signature } = await response.json() as { kid?: string; signature?: string };
+      const current = this.options.credentials.current();
+      if (!current || current.machineId !== credentials.machineId || current.hubOrigin !== credentials.hubOrigin) return false;
+      const key = current.hubPublicKeys.find(item => item.kid === kid);
+      if (!key || typeof signature !== "string") return false;
+      return verify(null, Buffer.from(`evoloop-decision-recipient-v1\n${current.machineId}\n${body}`),
+        key.publicKey, Buffer.from(signature, "base64url"));
+    } catch {
+      return false;
+    }
   }
 
   private async connect(credentials: MachineCredentials): Promise<void> {
