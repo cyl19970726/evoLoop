@@ -7,7 +7,8 @@ import type { NativeChildExitDetail } from "@evoloop/adapter-codex-app-server";
 export const privateDiagnosticsDirectory = (env: NodeJS.ProcessEnv = process.env): string =>
   env.EVOLOOP_DIAGNOSTICS_DIR?.trim() || join(homedir(), ".evoloop", "diagnostics");
 
-const FILE = /^codex-child-.*\.json$/;
+const OWNER_FILE = /^codex-child-.*\.json$/;
+const PROBE_FILE = /^codex-capability-probe-.*\.json$/;
 const LINE_LIMIT = 600;
 
 /**
@@ -18,17 +19,21 @@ const LINE_LIMIT = 600;
 export function createChildDetailSink(options: { directory?: string; keep?: number; log?: (line: string) => void } = {}): (detail: NativeChildExitDetail) => void {
   const directory = options.directory ?? privateDiagnosticsDirectory(), keep = options.keep ?? 20, log = options.log ?? (line => console.error(line));
   return detail => {
+    const probe = detail.purpose === 'capability_probe';
+    const label = probe ? 'Codex capability probe' : 'Codex child';
+    const prefix = probe ? 'codex-capability-probe' : 'codex-child';
+    const files = probe ? PROBE_FILE : OWNER_FILE;
     try {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       chmodSync(directory, 0o700);
       const stamp = detail.exitedAtUtc.replace(/[^0-9]/g, "").slice(0, 14);
-      const path = join(directory, `codex-child-${stamp}-${detail.startId.slice(0, 8)}.json`);
+      const path = join(directory, `${prefix}-${stamp}-${detail.startId.slice(0, 8)}.json`);
       const stderrTail = detail.stderrTail.split("\n").map(line => line.length > LINE_LIMIT ? `${line.slice(0, LINE_LIMIT)}…` : line).join("\n");
       writeFileSync(path, `${JSON.stringify({ ...detail, stderrTail }, null, 2)}\n`, { mode: 0o600 });
-      for (const stale of readdirSync(directory).filter(name => FILE.test(name)).sort().slice(0, -keep)) rmSync(join(directory, stale), { force: true });
-      log(`Codex child ended: startId=${detail.startId.slice(0, 8)} pid=${detail.pid ?? "?"} exit=${detail.exitCode ?? detail.exitSignal ?? "unknown"} firstLoss=${detail.firstLossReason ?? "none"} stderrBytes=${Buffer.byteLength(detail.stderrTail)} detail=${path}`);
+      for (const stale of readdirSync(directory).filter(name => files.test(name)).sort().slice(0, -keep)) rmSync(join(directory, stale), { force: true });
+      log(`${label} ended: startId=${detail.startId.slice(0, 8)} pid=${detail.pid ?? "?"} exit=${detail.exitCode ?? detail.exitSignal ?? "unknown"} firstLoss=${detail.firstLossReason ?? "none"} stderrBytes=${Buffer.byteLength(detail.stderrTail)} detail=${path}`);
     } catch {
-      log(`Codex child ended: startId=${detail.startId.slice(0, 8)} exit=${detail.exitCode ?? detail.exitSignal ?? "unknown"}; its private detail could not be written.`);
+      log(`${label} ended: startId=${detail.startId.slice(0, 8)} exit=${detail.exitCode ?? detail.exitSignal ?? "unknown"}; its private detail could not be written.`);
     }
   };
 }

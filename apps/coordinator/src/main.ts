@@ -1050,8 +1050,8 @@ const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentio
   },
   post: async (projectId, recipientSessionId, content, messageId, operationId) => {
     const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
-    const sender = (await currentIdentity()).find((p: { actorId: string; projectIds: string[]; permissions: string[] }) => p.actorId === target?.senderActorId && p.projectIds.includes(projectId) && p.permissions.includes("read") && p.permissions.includes("write"));
-    return postAttentionMessage(service as never, target && sender ? sender : null, projectId, recipientSessionId, content, messageId, operationId);
+    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, recipientSessionId));
+    return postAttentionMessage(service as never, sender ?? null, projectId, recipientSessionId, content, messageId, operationId);
   },
   onSkipped: (item, reason) => console.error(`Session attention ${item.attentionId} has nobody to tell: ${reason.slice(0, 80)}`),
   onError: () => console.error("Session attention delivery failed; the item stays and is tried again next round.") });
