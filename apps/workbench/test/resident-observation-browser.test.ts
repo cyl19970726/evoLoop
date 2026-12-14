@@ -226,12 +226,19 @@ test("resident observation keeps acceptance, host authority and task replies dis
   const targetRoleBox=await pageBrowser.locator(`#role-${roleId} h1`).boundingBox();
   assert.ok(targetRoleBox && targetRoleBox.y >= 0 && targetRoleBox.y < 844,`target Role outside first viewport: ${JSON.stringify(targetRoleBox)}`);
   // Every Role states its class: the overview lists all three, including the one without a recorded class.
-  await pageBrowser.evaluate(hash => { window.location.hash = hash; },`/p/${projectId}/roles`);
+  // `/roles` with no duty opens 团队; the overview with every duty is the proposal page.
+  await pageBrowser.evaluate(hash => { window.location.hash = hash; },`/p/${projectId}/roles?propose=1`);
   await pageBrowser.getByRole("link",{name:/Lead.*系统职责/}).waitFor();
   await pageBrowser.getByRole("link",{name:/旧职责.*分类未登记/}).waitFor();
   await pageBrowser.getByRole("link",{name:/实际开发流程.*业务职责/}).waitFor();
+  // 承载与业务领域 is folded under 可以查的 on the duty's page: open it each time the page is drawn afresh.
+  const openPresence = async () => {
+    const row = pageBrowser.locator(`#role-${roleId} details`).filter({ has: pageBrowser.locator("summary", { hasText: "承载与业务领域" }) }).first();
+    if (await row.getAttribute("open") === null) await row.locator("summary").first().click();
+  };
   await pageBrowser.evaluate(hash => { window.location.hash = hash; },`/p/${projectId}/roles?role=${roleId}`);
   await pageBrowser.locator(`#role-${roleId}`).waitFor();
+  await openPresence();
   const presence=pageBrowser.getByRole("region",{name:"承载与业务领域"});
   const presenceReread=presence.getByRole("button",{name:"重新读取承载"});
   const presenceRead=presence.locator("[data-presence-read]");
@@ -450,6 +457,7 @@ test("resident observation keeps acceptance, host authority and task replies dis
   assert.match(await pageBrowser.locator("[data-role-target]").innerText(),/完整标识/,"the full ID is offered under 完整标识, not in the sentence");
   await pageBrowser.evaluate(({projectId,roleId})=>{location.hash=`/p/${projectId}/roles?role=${roleId}`;},{projectId,roleId});
   await pageBrowser.locator(`#role-${roleId}`).waitFor();
+  await openPresence();
   await fetch(`${base}/__fixture/restore-hosts`);
   await presenceReread.click();
   await pageBrowser.getByRole("link",{name:"请求在 Codex Desktop 打开聊天"}).waitFor();
@@ -460,6 +468,7 @@ test("resident observation keeps acceptance, host authority and task replies dis
   assert.equal(await (await fetch(`${base}/__fixture/held-host-list-count`)).text(),"2");
   await pageBrowser.evaluate(({otherProjectId,roleId})=>{location.hash=`/p/${otherProjectId}/roles?role=${roleId}`;},{otherProjectId,roleId});
   await pageBrowser.locator(`#role-${roleId}`).waitFor();
+  await openPresence();
   await pageBrowser.getByText(/读取失败：新项目承载暂不可读/).waitFor();
   assert.match(await presence.innerText(),/当前身份尚未读回/);
   assert.equal(await pageBrowser.getByRole("link",{name:"请求在 Codex Desktop 打开聊天"}).count(),0);

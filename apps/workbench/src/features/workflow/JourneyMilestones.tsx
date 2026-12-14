@@ -6,6 +6,7 @@ import { plainNames } from "../../shared/actorNames";
 import { hasPermission, type Stage, type StageRevision } from "@evoloop/contracts";
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { Flag } from "lucide-react";
 import { Button, Chip, ErrorState, LoadingState, Meter, Notice, RefreshingIndicator, Select, StatusTag, cn } from "@evoloop/ui";
 import { api, errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
@@ -46,8 +47,9 @@ export interface ChosenMilestone {
   tasks: LeaderWorkTask[] | null; workState: ReadState; workError: unknown; workComplete: boolean; workProblem: string | undefined;
 }
 
-export function MilestonesSection({ context, projection, rows, chosen, work, paused, recordsFresh, proposeHref, onReread, onApplied }: {
+export function MilestonesSection({ context, projection, rows, projectRows, scopedToGoal, chosen, work, paused, recordsFresh, proposeHref, onReread, onApplied }: {
   context: MutationContext; projection: StageProjection | undefined; rows: JourneyMilestone[] | null; chosen: ChosenMilestone | null;
+  projectRows: JourneyMilestone[] | null; scopedToGoal: boolean;
   work: { items: LeaderWorkTask[]; complete: boolean } | undefined; paused: string | null; recordsFresh: boolean; proposeHref: string; onReread(): void; onApplied(): void;
 }) {
   const projectId = context.projectId;
@@ -77,6 +79,7 @@ export function MilestonesSection({ context, projection, rows, chosen, work, pau
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
       <h2 id="journey-milestones" className="m-0 text-body font-semibold text-foreground">里程碑{rows ? <span className="text-muted-foreground"> · {rows.length}</span> : null}</h2>
       {rows && rows.length > 1 && <span className={muted}>按 在做 → 等你回看 → 已达成 排；点一行看它名下的任务和检查方法</span>}
+      {scopedToGoal && rows?.length === 0 && !chosen && <span className={muted}>这个目标名下的里程碑</span>}
     </div>
     {chosen && <MilestoneCard context={context} chosen={chosen} paused={paused} recordsFresh={recordsFresh} proposeHref={proposeHref} onReread={onReread} />}
     {rest.length > 0 && <ul aria-label="其余里程碑" className={cn(panel, "m-0 flex list-none flex-col border-border px-4.5 py-1")}>{rest.map(row =>
@@ -87,8 +90,18 @@ export function MilestonesSection({ context, projection, rows, chosen, work, pau
         <Closed row={row} />
         <span data-stage-gap="" className="min-w-0 flex-[1_1_16.25rem] text-label text-text-secondary [overflow-wrap:anywhere]"><span className="sr-only">还差什么 </span>{milestoneGapLine(row)}</span>
       </li>)}</ul>}
-    {rows && !rows.length && <p className="m-0 text-small text-text-secondary" data-no-stages="">这个项目还没有里程碑。可以在“展开目标全文”里为目标提出里程碑。</p>}
-    {projection && <Unassigned context={context} projection={projection} work={work} rows={rows ?? []} onApplied={onApplied} />}
+    {rows?.length === 0 && !chosen && (scopedToGoal
+      ? <div className="flex items-start gap-4 rounded-lg border border-dashed border-line-strong px-5 py-5 compact:px-6" data-no-stages="">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-line-strong text-muted-foreground">
+          <Flag aria-hidden="true" className="size-3.5" />
+        </span>
+        <div className="flex flex-col gap-1">
+          <p className="m-0 text-small font-semibold text-foreground">这个目标还没有里程碑</p>
+          <p className="m-0 text-label text-text-secondary">里程碑登记后会列在这里。</p>
+        </div>
+      </div>
+      : <p className="m-0 text-small text-text-secondary" data-no-stages="">这个项目还没有里程碑。可以在“展开目标全文”里为目标提出里程碑。</p>)}
+    {projection && <Unassigned context={context} projection={projection} work={work} rows={projectRows ?? []} onApplied={onApplied} />}
   </section>;
 }
 

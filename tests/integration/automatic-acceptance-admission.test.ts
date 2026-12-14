@@ -297,11 +297,145 @@ test("upgrading a 146 queue restores an invalid retirement and preserves signed 
       [f.projectId,randomUUID(),item.taskId,item.deliveryId,signer]);
   }
   await tickAcceptanceQueue(f.deps);
-  const states = () => Promise.all([proxy,own,withdrawn].map(async item => (await f.entry(item.deliveryId)).state));
-  assert.deepEqual(await states(), ["superseded","superseded","withdrawn"]);
+  const replaced = await f.register("release");
+  await replaced.deliver(randomUUID(), "passed");
+  await tickAcceptanceQueue(f.deps);
+  const states = () => Promise.all([proxy,own,withdrawn,replaced].map(async item => (await f.entry(item.deliveryId)).state));
+  assert.deepEqual(await states(), ["superseded","superseded","withdrawn","superseded"]);
   for (let attempt = 0; attempt < 2; attempt++) {
     await migrate(process.env.TEST_DATABASE_URL!, f.schema);
-    assert.deepEqual(await states(), ["waiting","superseded","withdrawn"]);
+    assert.deepEqual(await states(), ["waiting","superseded","withdrawn","superseded"]);
     assert.equal((await f.pool.query("SELECT 1 FROM consumer_observation")).rowCount, 2);
   }
 });
+
+for (const evidence of ["unwritten", "posted and claimed", "unmatched post receipt", "unmatched arrangement receipt"] as const) {
+  test(`148 reconciles a 146 proxy retirement with a reserved session: ${evidence}`, async t => {
+    const f = await fixture(t, "named_agent", true);
+    const {taskId, deliveryId} = await f.register("release");
+    const mark = () => f.command({type:"task.acceptancePrecondition.mark", taskId, deliveryId,
+      evidence:"release checked", satisfiedAt:new Date().toISOString()});
+    await mark();
+    const job = await nextAcceptance(f.pool, f.route);
+    assert.ok(job);
+    if (evidence === "posted and claimed") {
+      await dispatchAcceptance(job, f.sender, f.deps);
+      await f.claim(job.messageId);
+      f.advance(3000);
+      await f.messages.bindTurn(f.projectId,job.messageId,{id:randomUUID(),status:"inProgress"});
+    } else if (evidence !== "unwritten") {
+      const operation = evidence === "unmatched post receipt" ? job.messageOperationId : job.operationId;
+      await f.pool.query(`INSERT INTO operation_journal(project_id,operation_id,actor_id,command_type,command_hash,result,created_at)
+        VALUES($1,$2,$3,'session.message.post',$4,$5,now())`,
+        [f.projectId,operation,f.sender.actorId,"a".repeat(64),{status:"applied",entityId:randomUUID()}]);
+    }
+    await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,
+      observer_kind,result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'qa','agent','used','read','fixture','proxy',now())`,
+      [f.projectId,randomUUID(),taskId,deliveryId]);
+    // Use the obsolete decision of the installed 146 view and its original retirement reason.
+    const retired = await f.pool.query(`UPDATE delivery_acceptance_queue q SET state='superseded',
+      version=q.version+1,last_reason='已处理或交付已变更' FROM automatic_acceptance_source s
+      WHERE q.project_id=s.project_id AND q.delivery_id=s.delivery_id AND s.obsolete AND q.state='reserved'`);
+    assert.equal(retired.rowCount, 1);
+    await f.command({type:"task.acceptancePrecondition.void", taskId, deliveryId, reason:"release withdrawn"});
+    const observations = () => f.pool.query("SELECT * FROM consumer_observation").then(result => result.rows);
+    const processing = () => f.pool.query("SELECT * FROM session_message_processing").then(result => result.rows);
+    const priorObservations = await observations();
+    const priorProcessing = await processing();
+    const started = priorProcessing[0]?.native_start_observed_at?.toISOString() ?? null;
+    assert.equal(Boolean(started), evidence === "posted and claimed");
+
+    await migrate(process.env.TEST_DATABASE_URL!, f.schema);
+    const restored = await f.entry(deliveryId);
+    assert.equal(restored.state, evidence === "unwritten" ? "waiting" : "reserved");
+    assert.equal(restored.message_operation_id, job.messageOperationId);
+    await tickAcceptanceQueue(f.deps);
+    if (evidence === "unwritten") assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount, 0);
+    await mark();
+    await tickAcceptanceQueue(f.deps);
+    await migrate(process.env.TEST_DATABASE_URL!, f.schema);
+    await tickAcceptanceQueue(f.deps);
+    const final = await f.entry(deliveryId);
+    const messages = (await f.pool.query("SELECT message_id,operation_id,session_id FROM session_message")).rows;
+    if (evidence === "unwritten" || evidence === "posted and claimed") {
+      assert.equal(final.state, "sent");
+      assert.deepEqual(messages, [{message_id:job.messageId,operation_id:job.messageOperationId,session_id:f.sessionId}]);
+    } else {
+      assert.equal(final.state, "reserved");
+      assert.equal(final.last_reason, "原操作结果待核对");
+      assert.deepEqual(messages, []);
+    }
+    assert.equal(final.operation_id, job.operationId);
+    assert.equal(final.message_operation_id, job.messageOperationId);
+    assert.deepEqual(await observations(), priorObservations);
+    assert.deepEqual(await processing(), priorProcessing);
+    const [timing] = await deliveryAcceptanceTiming(f.pool, f.projectId, taskId);
+    assert.equal(timing.signedAt, null);
+    assert.equal(timing.startedAt, started);
+  });
+}
+
+for (const rotated of [false, true]) {
+  test(`148 retries a retired, rejected post with the ${rotated ? "replacement" : "original"} sender`, async t => {
+    const f = await fixture(t, "named_agent", true);
+    const {projectId, sessionId} = f;
+    const {taskId, deliveryId} = await f.register("release");
+    const mark = () => f.command({type:"task.acceptancePrecondition.mark", taskId, deliveryId,
+      evidence:"release checked", satisfiedAt:new Date().toISOString()});
+    await mark();
+    const job = await nextAcceptance(f.pool, f.route);
+    assert.ok(job);
+    const original = await f.entry(deliveryId);
+
+    await f.pool.query("UPDATE runtime_session SET state='unknown',version=version+1 WHERE session_id=$1", [sessionId]);
+    await assert.rejects(dispatchAcceptance(job, f.sender, f.deps), {code:"SESSION_NOT_READY"});
+    await f.pool.query("UPDATE runtime_session SET state='ready',version=version+1 WHERE session_id=$1", [sessionId]);
+    await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,
+      observer_kind,result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'qa','agent','used','read','fixture','proxy',now())`,
+      [projectId,randomUUID(),taskId,deliveryId]);
+    const retired = await f.pool.query(`UPDATE delivery_acceptance_queue q SET state='superseded',
+      version=q.version+1,last_reason='已处理或交付已变更' FROM automatic_acceptance_source s
+      WHERE q.project_id=s.project_id AND q.delivery_id=s.delivery_id AND s.obsolete AND q.state='reserved'`);
+    assert.equal(retired.rowCount, 1);
+    await f.command({type:"task.acceptancePrecondition.void", taskId, deliveryId, reason:"release withdrawn"});
+    await migrate(process.env.TEST_DATABASE_URL!, f.schema);
+    const restored = await f.entry(deliveryId);
+    assert.equal(restored.state, "waiting");
+    assert.equal(restored.position, original.position);
+    assert.notEqual(restored.message_operation_id, job.messageOperationId);
+    const audit = await f.pool.query(`SELECT a.operation_id,a.session_id,a.message_id,j.actor_id,j.result,j.created_at
+      FROM delivery_acceptance_retired_reservation a JOIN operation_journal j
+        ON j.project_id=a.project_id AND j.operation_id=a.message_operation_id
+      WHERE a.project_id=$1 AND a.delivery_id=$2`, [projectId,deliveryId]);
+    assert.equal(audit.rowCount, 1);
+    const receipt = audit.rows[0];
+    assert.equal(receipt.operation_id, job.operationId);
+    assert.equal(receipt.session_id, sessionId);
+    assert.equal(receipt.message_id, job.messageId);
+    assert.equal(receipt.actor_id, f.sender.actorId);
+    assert.equal(receipt.result.operationId, job.messageOperationId);
+    assert.equal(receipt.result.code, "SESSION_NOT_READY");
+    assert.equal(restored.retry_after.getTime(), receipt.created_at.getTime() + 60_000);
+
+    const sender = rotated ? {...f.sender, actorId:"new-dispatcher"} : f.sender;
+    const deps = {...f.deps, routes:async () => [{...f.route, sender:sender.actorId}], principals:async () => [sender]};
+    const poll = () => tickAcceptanceQueue(deps);
+    await mark();
+    await poll();
+    assert.equal((await f.entry(deliveryId)).state, "waiting");
+    await f.command({type:"task.acceptancePrecondition.void", taskId, deliveryId, reason:"release withdrawn again"});
+    // Expire the backoff on the isolated queue row to check the prerequisite independently.
+    await f.pool.query("UPDATE delivery_acceptance_queue SET retry_after=now() WHERE delivery_id=$1", [deliveryId]);
+    await poll();
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount, 0);
+    await mark();
+    await poll();
+    await f.claim(job.messageId);
+    await migrate(process.env.TEST_DATABASE_URL!, f.schema);
+    await poll();
+    const delivered = await f.pool.query("SELECT message_id,operation_id,sender_actor_id FROM session_message");
+    assert.deepEqual(delivered.rows, [{message_id:job.messageId, operation_id:restored.message_operation_id, sender_actor_id:sender.actorId}]);
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message_processing WHERE receiver_actor_id='qa'")).rowCount, 1);
+    assert.equal((await f.entry(deliveryId)).state, "sent");
+  });
+}

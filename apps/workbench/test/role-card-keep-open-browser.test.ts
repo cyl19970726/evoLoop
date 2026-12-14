@@ -47,7 +47,7 @@ test("role card shows accepted vs delivered descriptions and keeps the role sele
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r)); t.after(() => server.close());
   const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) }); t.after(() => browser.close());
   const page = await browser.newPage();
-  // The old address still opens 职责; the directory selects the Role, whose runtime and skills are in the right column.
+  // The old address still opens 职责; the directory selects the Role, whose runtime and skills are under 可以查的.
   const directory = page.getByRole("navigation", { name: "职责目录" });
   async function openRole() {
     await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/p/${projectId}/runtime?view=roles`);
@@ -55,7 +55,8 @@ test("role card shows accepted vs delivered descriptions and keeps the role sele
     await page.getByRole("button", { name: "进入", exact: true }).click();
     await directory.getByRole("link", { name: /真实功能开发职责/ }).click();
     await page.locator(`#role-${roleId}`).waitFor();
-    if (await page.getByRole("button", { name: "展开右栏" }).count()) await page.getByRole("button", { name: "展开右栏" }).click();
+    // Runtime and skills are folded under 可以查的 on the duty's page.
+    await page.locator(`#role-${roleId}`).locator("summary", { hasText: "运行时与 skill" }).click();
   }
   await openRole();
   const panel = page.getByRole("region", { name: "运行时与 skill" });

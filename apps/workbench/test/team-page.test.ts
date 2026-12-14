@@ -15,12 +15,14 @@ test("团队页: one plain name per identity and duty, exact names only", () => 
   assert.equal(readerName("Leader 每日排程对账"), "Leader 每日排程对账", "running text is not rewritten");
 });
 
-test("团队页: old addresses open 团队, 复盘 opens in 文档, a duty's trial detail stays reachable", () => {
+test("团队页: old addresses open 团队, 复盘 opens in 文档, a duty's page and the proposal form stay reachable", () => {
   assert.equal(legacyTeamAddress("/p/a/arrangement"), "/p/a/team");
   assert.equal(legacyTeamAddress("/p/a/sessions"), "/p/a/team");
   assert.equal(legacyTeamAddress("/p/a/roles"), "/p/a/team");
   assert.equal(legacyTeamAddress("/p/a/reviews"), "/p/a/documents?kind=organization_review");
   assert.equal(legacyTeamAddress("/p/a/roles?role=r1"), null);
+  assert.equal(legacyTeamAddress("/p/a/roles?propose=1"), null, "提一项新职责 on the duty page opens the proposal form");
+  assert.equal(legacyTeamAddress("/p/a/roles?propose=0"), "/p/a/team");
   assert.equal(legacyTeamAddress("/p/a/sessions?session=s1"), null);
 });
 

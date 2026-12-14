@@ -70,17 +70,25 @@ export function GoalCard({ context, active, goal, paused, today, milestones, pro
  * The dashed card at the foot of the page: the project's other goals, each a link to read it here, and 建立一个目标 folded in it. With no goal at all the
  * form is open, since there is nothing else to do on the page.
  */
-export function OtherGoals({ context, goals, shown, paused, complete }: { context: MutationContext; goals: readonly Goal[]; shown: Goal | undefined; paused: string | null; complete: boolean }) {
+export function OtherGoals({ context, goals, shown, milestones, paused, complete }: {
+  context: MutationContext; goals: readonly Goal[]; shown: Goal | undefined; milestones: JourneyMilestone[] | null; paused: string | null; complete: boolean;
+}) {
   const others = goals.filter(goal => goal.id !== shown?.id);
   const journeyHref = href(context.projectId, "journey");
   return <section aria-label="其他目标" className="flex flex-col gap-3 rounded-lg border border-dashed border-line-strong px-4.5 py-4" data-other-goals="">
-    {others.map(goal => <div key={goal.id} className="flex flex-wrap items-center gap-x-5 gap-y-2" data-other-goal={goal.id}>
-      <div className="flex min-w-0 flex-[999_1_30rem] flex-col gap-0.5">
-        <span className={muted}>{shown ? "另一个目标" : "目标"}{goalDeadlineDate(goal.outcome.trim()) ? ` · ${goalDeadlineDate(goal.outcome.trim())!.slice(5)} 到期` : ""}</span>
-        <span className="text-figure font-medium text-foreground [overflow-wrap:anywhere]">{goalShort(goal.outcome) || "目标尚未登记"}</span>
-      </div>
-      <a className={cn(link, "font-medium text-primary")} href={`${journeyHref}?goal=${goal.id}`}>看这个目标</a>
-    </div>)}
+    {others.map(goal => {
+      const owned = milestones?.filter(row => row.stage.goalId === goal.id);
+      const awaitingReview = owned?.filter(row => row.group === "review").length ?? 0;
+      const achieved = owned?.filter(row => row.group === "achieved").length ?? 0;
+      return <div key={goal.id} className="flex flex-wrap items-center gap-x-5 gap-y-2" data-other-goal={goal.id}>
+        <div className="flex min-w-0 flex-[999_1_30rem] flex-col gap-0.5">
+          <span className={muted}>{shown ? "另一个目标" : "目标"}{goalDeadlineDate(goal.outcome.trim()) ? ` · ${goalDeadlineDate(goal.outcome.trim())!.slice(5)} 到期` : ""}</span>
+          <span className="text-figure font-medium text-foreground [overflow-wrap:anywhere]">{goalShort(goal.outcome) || "目标尚未登记"}</span>
+          {owned && <span className={muted}>{owned.length} 个里程碑 · <span className={awaitingReview ? "text-warning" : undefined}>{awaitingReview} 个等你回看</span> · {achieved} 个已达成</span>}
+        </div>
+        <a className={cn(link, "font-medium text-primary")} href={`${journeyHref}?goal=${goal.id}`}>看这个目标</a>
+      </div>;
+    })}
     <Disclosure summary={goals.length ? "建立一个目标" : complete ? "还没有目标：建立一个目标" : "已读范围内没有目标：建立一个目标"} defaultOpen={!goals.length}>
       {!goals.length && <p className={cn(muted, "m-0 mb-3")}>先写下想达成的结果、谁会使用成果和授权范围，再提出里程碑。这里不会自动创建示例数据。</p>}
       <GoalCreateForm context={context} paused={paused} />

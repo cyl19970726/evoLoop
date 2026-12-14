@@ -37,22 +37,8 @@ export async function hasCurrentAcceptanceScope(c: PoolClient, input: Pick<Accep
 // All callers hold the project write lock. The stable IDs also fence a writer that
 // acquired an old reservation but has not reached the database yet.
 async function reservationOutcome(c: PoolClient, projectId: string, deliveryId: string) {
-  const {rows} = await c.query(`SELECT CASE
-    WHEN EXISTS (SELECT 1 FROM automatic_acceptance_message_source s WHERE s.project_id=q.project_id
-      AND s.delivery_id=q.delivery_id AND s.confirmed) THEN 'committed'
-    WHEN EXISTS (SELECT 1 FROM task_acceptance_relay a WHERE a.project_id=q.project_id AND a.relay_id=q.relay_id
-      AND a.operation_id=q.operation_id AND a.delivery_id=q.delivery_id AND a.message_operation_id=q.message_operation_id
-      AND a.session_id=q.session_id AND a.sender_actor_id=q.sender AND a.recipient_actor_id=q.recipient)
-      AND NOT EXISTS (SELECT 1 FROM operation_journal j WHERE j.project_id=q.project_id AND j.operation_id=q.message_operation_id)
-      AND NOT EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=q.project_id
-        AND (m.message_id=q.message_id OR m.operation_id=q.message_operation_id)) THEN 'committed'
-    WHEN EXISTS (SELECT 1 FROM operation_journal j WHERE j.project_id=q.project_id AND j.operation_id=q.message_operation_id
-      AND (j.actor_id<>q.sender OR j.command_type<>'session.message.post' OR j.result->>'status' IS DISTINCT FROM 'rejected'))
-      OR EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=q.project_id AND
-        (m.message_id=q.message_id OR m.operation_id=q.message_operation_id))
-      OR EXISTS (SELECT 1 FROM task_acceptance_relay a WHERE a.project_id=q.project_id AND
-        (a.relay_id=q.relay_id OR a.operation_id=q.operation_id)) THEN 'unknown'
-    ELSE 'unwritten' END AS outcome FROM delivery_acceptance_queue q WHERE project_id=$1 AND delivery_id=$2`,
+  const {rows} = await c.query(`SELECT outcome FROM automatic_acceptance_reservation_outcome
+    WHERE project_id=$1 AND delivery_id=$2`,
     [projectId,deliveryId]);
   return rows[0].outcome as 'committed'|'unknown'|'unwritten';
 }
