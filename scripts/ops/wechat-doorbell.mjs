@@ -308,9 +308,11 @@ export function poll(c, io, store, now = Date.now, log = console.log) {
 function pollChannel(c, io, store, now, log, heartbeat) {
   const s = store.state;
   const retryingSavedWake = s.sending !== null;
-  let lastWakeState;
-  function previousWakeState() {
-    return s.lastWake ? (lastWakeState ??= io.wakeState(s.lastWake.id)) : null;
+  const wakeStates = new Map();
+  function wakeState(wake) {
+    if (!wake) return null;
+    if (!wakeStates.has(wake.id)) wakeStates.set(wake.id, io.wakeState(wake.id));
+    return wakeStates.get(wake.id);
   }
   function rememberWake(cursor) {
     s.needsWakeFrom ??= s.needsWake ?? cursor;
@@ -318,12 +320,15 @@ function pollChannel(c, io, store, now, log, heartbeat) {
   }
   function stageWake(cursor, retry) {
     s.sending = { cursor, retry };
-    // Persist the previous wake's boundary through send confirmation. A
-    // timeout retry of a still-queued wake inherits the same boundary.
-    let previousReplyCursor;
-    if (!retry) previousReplyCursor = s.lastWake?.cursor;
-    else if (previousWakeState() === 'queued') previousReplyCursor = s.lastWake.previousReplyCursor;
-    if (previousReplyCursor < cursor) s.sending.previousReplyCursor = previousReplyCursor;
+    // A retry can queue behind the original input. Keep its reply boundary
+    // and input ID together so that either attempt can account for a reply.
+    if (!retry && s.lastWake?.cursor < cursor) {
+      s.sending.previousReplyCursor = s.lastWake.cursor;
+    } else if (retry && s.lastWake?.previousReplyCursor < cursor && wakeState(s.lastWake) === 'queued') {
+      const { id, cursor: previousCursor, previousReplyCursor, originalWake } = s.lastWake;
+      s.sending.previousReplyCursor = previousReplyCursor;
+      s.sending.originalWake = originalWake ?? { id, cursor: previousCursor };
+    }
     if (s.needsWake !== null && cursor >= s.needsWake) {
       if (s.lastWake) s.sending.fromCursor = s.needsWakeFrom ?? s.needsWake;
       s.needsWake = null;
@@ -361,12 +366,16 @@ function pollChannel(c, io, store, now, log, heartbeat) {
     // can be the preceding wake's reply arriving late.
     let previousReplyCursor;
     if (hasOutgoing && wake?.previousReplyCursor !== undefined &&
-        (s.sending || ['queued', ...unresolvedWake].includes(previousWakeState()))) {
+        (s.sending || ['queued', ...unresolvedWake].includes(wakeState(s.lastWake)))) {
+      const originalState = wakeState(wake.originalWake);
       previousReplyCursor = wake.previousReplyCursor;
+      if (['processing', 'replied', 'completed_without_reply'].includes(originalState)) {
+        previousReplyCursor = Math.max(previousReplyCursor, wake.originalWake.cursor);
+      }
     }
     const mayAnswerEarlierWake = hasOutgoing && wake &&
       (s.needsWake > wake.cursor || events.some(e => e.cursor > wake.cursor && e.direction !== 'outgoing')) &&
-      (s.sending || previousWakeState() !== 'queued');
+      (s.sending || wakeState(s.lastWake) !== 'queued');
     for (const { cursor, direction, kind, observedAt } of events) {
       const edited = kind === 'message_updated';
       if (direction === 'unknown') {
@@ -396,21 +405,21 @@ function pollChannel(c, io, store, now, log, heartbeat) {
   }
   if (c.mode === 'dry-run') return;
 
-  if (!s.sending && s.needsWake !== null && !pendingWake.includes(previousWakeState())) {
+  if (!s.sending && s.needsWake !== null && !pendingWake.includes(wakeState(s.lastWake))) {
     stageWake(s.needsWake, false);
   }
   const waiting = s.unanswered;
   const timeout = c.unansweredSeconds * 1000;
   if (!s.sending && waiting && waiting.retriedAt === null && now() - (waiting.retryFrom ?? waiting.seenAt) >= timeout) {
-    const state = previousWakeState();
+    const state = wakeState(s.lastWake);
     if (!unresolvedWake.includes(state) && !(state === 'processing' && s.needsWake !== null)) {
       stageWake(waiting.cursor, true);
     }
   }
   if (s.sending) {
-    const { cursor, retry, fromCursor, previousReplyCursor } = s.sending;
+    const { cursor, retry, fromCursor, previousReplyCursor, originalWake } = s.sending;
     const id = io.wake(cursor, retry, retryingSavedWake, fromCursor);
-    s.lastWake = { cursor, id, previousReplyCursor };
+    s.lastWake = { cursor, id, previousReplyCursor, originalWake };
     if (retry && waiting?.cursor === cursor) waiting.retriedAt = now();
     // A follow-up held past its timeout gets a chance to run before retry.
     if (!retry && waiting?.retriedAt === null && waiting.cursor >= fromCursor && waiting.cursor <= cursor) {
