@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const namespace = Buffer.from('6ba7b8119dad11d180b400c04fd430c8', 'hex'); // RFC 9562 URL namespace
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+const healthInterval = 5 * 60 * 1000;
 export function stableId(name) {
   const bytes = createHash('sha1').update(namespace).update(name).digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 15) | 80;
@@ -23,13 +24,21 @@ function check(ok, message) {
 }
 const cursorOK = value => Number.isSafeInteger(value) && value >= 0;
 export function configFrom(raw, dryRun) {
-  const c = { pollSeconds: 30, mode: 'dry-run', ...raw };
+  const c = { pollSeconds: 30, mode: 'dry-run', unansweredDecisions: true, healthTimeZone: 'Asia/Shanghai', ...raw };
   for (const k of ['cliPath', 'wechatPath', 'stateDir']) check(typeof c[k] === 'string' && isAbsolute(c[k]), k + ' requires an absolute path');
   for (const k of ['projectId', 'sessionId']) check(uuid.test(c[k]), 'Invalid ' + k);
   for (const k of ['owner', 'conversationId']) check(typeof c[k] === 'string' && c[k].trim(), 'Missing ' + k);
   check(c.owner.toLowerCase().trim() !== 'leader', 'Set the group owner');
   check(typeof c.groupKey === 'string' && /^[a-z][a-z0-9-]{0,40}$/.test(c.groupKey), 'Invalid groupKey');
   for (const k of ['pollSeconds', 'unansweredSeconds']) check(Number.isSafeInteger(c[k]) && c[k] > 0, 'Set ' + k + ' in seconds');
+  check(c.groupId === undefined || (typeof c.groupId === 'string' && uuid.test(c.groupId)), 'Invalid groupId');
+  c.groupId = c.groupId?.toLowerCase();
+  check(typeof c.unansweredDecisions === 'boolean', 'Invalid unansweredDecisions');
+  check(typeof c.healthTimeZone === 'string' && c.healthTimeZone, 'Invalid healthTimeZone');
+  try {
+    const dates = new Intl.DateTimeFormat('sv-SE', { timeZone: c.healthTimeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    c.healthDay = at => dates.format(at);
+  } catch { throw new ContractError('Invalid healthTimeZone'); }
   check(['dry-run', 'live'].includes(c.mode), 'Invalid mode');
   if (dryRun) c.mode = 'dry-run';
   return c;
@@ -50,36 +59,31 @@ export function acquireLock(dir) {
 function command(file, args) {
   const r = spawnSync(file, args, { encoding: 'utf8', timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
   // Neither process output nor event content belongs in operator logs.
+  const wxVerb = file === 'python3' ? args[1] : null;
   if (r.status !== 0) {
-    const verb = file === 'python3' ? args[1] : args.slice(0, args[0] === 'session' ? 3 : 2).join(' ');
+    const verb = wxVerb ?? args.slice(0, args[0] === 'session' ? 3 : 2).join(' ');
     const error = new CommandError(verb + ' failed (exit ' + (r.status ?? 'unavailable') + ')');
     error.exitCode = r.status;
+    error.wxVerb = wxVerb;
     throw error;
   }
-  try { return JSON.parse(r.stdout); } catch { throw new CommandError('Invalid command response'); }
+  try { return JSON.parse(r.stdout); }
+  catch { throw Object.assign(new CommandError('Invalid command response'), { wxVerb }); }
 }
 
 export function interfaces(c, run = command) {
   const label = c.groupKey.toUpperCase();
   const wx = (verb, ...args) => run('python3', [c.wechatPath, verb, '--id', c.conversationId, ...args]);
   const cli = (...args) => run(c.cliPath, args);
-  const uncertain = new Set();
-  function mutate(args, operationId) {
+  function mutate(args, operationId, recover = true) {
     try {
-      const result = run(c.cliPath, args);
-      uncertain.delete(operationId);
-      return result;
+      return run(c.cliPath, args);
     } catch (error) {
-      if (error.exitCode !== 3) throw error;
-      if (!uncertain.has(operationId)) {
-        uncertain.add(operationId);
-        throw error; // On the next poll send the same IDs, even after a restart.
-      }
+      if (error.exitCode !== 3 || !recover) throw error;
       // 18590227 keeps an unconfirmed local receipt. Reissuing command run
       // alone cannot dispatch it again. Retry only its immutable stored intent.
       const receipt = cli('receipts', 'retry', operationId); // CLI reconciles before replay.
       if (receipt.state !== 'confirmed' || receipt.operationId !== operationId) throw error;
-      uncertain.delete(operationId);
       return receipt.result;
     }
   }
@@ -99,12 +103,27 @@ export function interfaces(c, run = command) {
   return {
     status: () => wx('status'),
     read: after => wx('read', '--after', String(after), '--limit', '50'),
+    roster() {
+      const roster = cli('get', '/api/projects/' + c.projectId + '/message-groups');
+      check(Array.isArray(roster?.items), '群名册返回格式无法核对。');
+      const groups = roster.items.filter(item => item?.id === c.groupId);
+      check(groups.length === 1, '群名册中没有与 groupId 唯一匹配的登记项。');
+      const [group] = groups;
+      check(['trial', 'active', 'human', 'paused'].includes(group.state), '群名册中的本群状态无法确认。');
+      return group;
+    },
+    report(health) {
+      const operationId = randomUUID();
+      const body = { type: 'message.group.health.report', projectId: c.projectId, operationId, groupId: c.groupId, health };
+      const result = withBody(JSON.stringify(body), path => mutate(['command', 'run', path], operationId));
+      check(result?.status === 'applied' && result.entityId === c.groupId, 'Unexpected health receipt');
+    },
     pending: id => ['queued', 'processing', 'unknown', 'manual_pending'].includes(inputState(id)),
-    wake(cursor, retry) {
+    wake(cursor, retry, recovering) {
       const name = 'doorbell-' + c.groupKey + '-' + cursor + (retry ? '-retry' : '');
       const id = stableId(name), operationId = stableId(name + '-send');
       const args = ['session', 'input', 'send', c.sessionId, '--project', c.projectId, '--mode', 'queue', '--input', id, '--operation', operationId];
-      const result = withBody(label + ' 有新消息，游标到 ' + cursor, path => mutate([...args, '--file', path], operationId));
+      const result = withBody(label + ' 有新消息，游标到 ' + cursor, path => mutate([...args, '--file', path], operationId, recovering));
       if (result.inputId !== id || result.via !== 'message') inputState(id);
       return id;
     },
@@ -153,20 +172,122 @@ export function storage(c) {
   };
 }
 
-function readPage(io, after) {
+function readPage(io, after, now) {
   const page = io.read(after);
+  const observedAt = now();
   check(Array.isArray(page.events) && typeof page.has_more === 'boolean' && cursorOK(page.next_cursor) &&
     page.next_cursor >= after && (!page.has_more || page.next_cursor > after), 'Unexpected read pagination');
   let last = after;
   return { more: page.has_more, next: page.next_cursor, events: page.events.map(({ cursor, direction, kind }) => {
     check(cursorOK(cursor) && cursor > last && cursor <= page.next_cursor && ['incoming', 'outgoing', 'unknown'].includes(direction), 'Unexpected event metadata');
     last = cursor;
-    return { cursor, direction, kind: typeof kind === 'string' ? kind : undefined };
+    return { cursor, direction, kind: typeof kind === 'string' ? kind : undefined, observedAt };
   }) };
 }
 
+function healthFor(c, state, day) {
+  if (state.health?.groupId !== c.groupId) {
+    const waiting = state.unanswered;
+    // #702 kept the latest unanswered message, so only that wait can be recovered.
+    const knownWait = waiting && cursorOK(waiting.cursor) && state.seen !== null && waiting.cursor <= state.seen &&
+      cursorOK(waiting.seenAt) && Number.isFinite(new Date(waiting.seenAt).valueOf());
+    const since = knownWait ? new Date(waiting.seenAt).toISOString() : null;
+    state.health = { groupId: c.groupId, timeZone: c.healthTimeZone, day, customerMessages: 0, replied: 0,
+      unanswered: knownWait ? 1 : 0, unansweredSince: since, slowestReplyMinutes: null, lastCustomerAt: since,
+      lastReplyAt: null, reportedAt: null, reportedDay: null, reportedProblem: null };
+  }
+  const health = state.health;
+  if (health.timeZone !== c.healthTimeZone) {
+    Object.assign(health, { day, timeZone: c.healthTimeZone, customerMessages: 0, replied: 0, slowestReplyMinutes: null, reportedAt: null });
+  }
+  return health;
+}
+
+function recordHealthEvent(c, state, direction, at) {
+  const day = c.healthDay(at);
+  const health = healthFor(c, state, day);
+  if (health.day !== day) Object.assign(health, { day, customerMessages: 0, replied: 0, slowestReplyMinutes: null });
+  const time = new Date(at).toISOString();
+  if (direction === 'incoming') {
+    health.customerMessages++;
+    health.unanswered++;
+    health.unansweredSince ??= time;
+    health.lastCustomerAt = time;
+  } else {
+    if (health.unansweredSince !== null) {
+      const minutes = Math.max(0, Math.floor((at - Date.parse(health.unansweredSince)) / 60_000));
+      health.slowestReplyMinutes = Math.max(health.slowestReplyMinutes ?? 0, minutes);
+    }
+    health.replied = health.customerMessages;
+    health.unanswered = 0;
+    health.unansweredSince = null;
+    health.lastReplyAt = time;
+  }
+}
+
+function publishHealth(c, io, store, now, problem, force = false) {
+  const at = now();
+  const day = c.healthDay(at);
+  const health = healthFor(c, store.state, day);
+  if (!force && day === health.reportedDay && problem === health.reportedProblem && health.reportedAt !== null &&
+      at >= health.reportedAt && at - health.reportedAt < healthInterval) return false;
+  const { customerMessages, replied, unanswered, unansweredSince, slowestReplyMinutes, lastCustomerAt, lastReplyAt } = health;
+  // A heartbeat can run while a scan is staging pages. Project today's snapshot
+  // without rolling the stored counters ahead of those pages.
+  const today = health.day === day;
+  const cap = value => value === null ? null : Math.min(1_000_000, value);
+  io.report({ day, customerMessages: today ? cap(customerMessages) : 0, replied: today ? cap(replied) : 0,
+    unanswered: cap(unanswered), unansweredSince, slowestReplyMinutes: today ? cap(slowestReplyMinutes) : null,
+    lastCustomerAt, lastReplyAt, problem });
+  health.reportedAt = at;
+  health.reportedDay = day;
+  health.reportedProblem = problem;
+  store.save();
+  return true;
+}
+
 export function poll(c, io, store, now = Date.now, log = console.log) {
+  if (c.mode === 'dry-run') return pollChannel(c, io, store, now, log);
+  if (!c.groupId) {
+    log({ event: 'problem', problem: '正式轮询缺少 groupId。请填写群名册登记项的 ID，再重启门铃。', at: now() });
+    return;
+  }
+
+  function reportProblem(problem, force) {
+    log({ event: 'problem', groupId: c.groupId, problem, at: now() });
+    try { publishHealth(c, io, store, now, problem, force); }
+    catch { log({ event: 'health_report_failed', at: now() }); }
+  }
+
+  let group;
+  try { group = io.roster(); }
+  catch (error) { reportProblem(error instanceof ContractError ? error.message : '无法读取本群名册状态。', false); return; }
+  check(group.sessionId === c.sessionId && group.conversationId === c.conversationId && group.wake === 'doorbell',
+    'Group roster does not match configured doorbell binding');
+
+  // Keep reporting liveness while the roster holds the group, without consuming the checkpoint.
+  const held = group.state === 'human' || group.state === 'paused';
+  try {
+    healthFor(c, store.state, c.healthDay(now()));
+    let reportedBeforeCommit = false;
+    if (held) log({ event: group.state, at: now() });
+    else pollChannel(c, io, store, now, log, () => {
+      // A long paginated scan can outlast a polling interval. Report from the saved checkpoint.
+      if (publishHealth(c, io, store, now, store.state.health?.reportedProblem ?? null)) reportedBeforeCommit = true;
+    });
+    publishHealth(c, io, store, now, null, reportedBeforeCommit);
+  } catch (error) {
+    const wxProblems = { status: '无法读取微信状态。', read: '无法读取微信消息。' };
+    const problem = (error instanceof CommandError && wxProblems[error.wxVerb]) ||
+      (error instanceof ContractError ? '门铃数据格式核对失败。' : '门铃轮询或 CLI 命令失败。');
+    reportProblem(problem, true);
+    throw error;
+  }
+}
+
+function pollChannel(c, io, store, now, log, heartbeat) {
   const s = store.state;
+  const retryingSavedWake = s.sending !== null;
   const status = io.status();
   const binding = status?.binding;
   check(binding && typeof binding === 'object' && !Array.isArray(binding), 'Check status binding');
@@ -181,26 +302,29 @@ export function poll(c, io, store, now = Date.now, log = console.log) {
     const events = [];
     let more;
     for (let n = 0; n < 10; n++) {
-      const page = readPage(io, after);
+      if (n > 0) heartbeat?.();
+      const page = readPage(io, after, now);
       events.push(...page.events);
       after = page.next;
       more = page.more;
       if (!more) break;
     }
     check(more || after >= status.latest_cursor, 'Read ended before status cursor');
-    for (const { cursor, direction, kind } of events) {
+    for (const { cursor, direction, kind, observedAt } of events) {
       const edited = kind === 'message_updated';
       if (direction === 'unknown') {
-        log({ event: 'unknown', cursor, kind, at: now() });
+        log({ event: 'unknown', cursor, kind, at: observedAt });
         s.needsWake = cursor;
       } else if (direction === 'incoming') {
-        const seenAt = now();
+        const seenAt = observedAt;
         log({ event: c.mode === 'dry-run' ? '会叫醒' : 'incoming', cursor, at: seenAt });
         s.needsWake = cursor;
         if (!edited) s.unanswered = { cursor, seenAt, retriedAt: null };
+        if (!edited && heartbeat) recordHealthEvent(c, s, direction, seenAt);
       } else if (!edited) {
         s.unanswered = null;
         for (const alert of s.alerts) alert.answered = true;
+        if (heartbeat) recordHealthEvent(c, s, direction, observedAt);
       }
     }
     s.seen = after;
@@ -222,12 +346,13 @@ export function poll(c, io, store, now = Date.now, log = console.log) {
   }
   if (s.sending) {
     const { cursor, retry } = s.sending;
-    const id = io.wake(cursor, retry);
+    const id = io.wake(cursor, retry, retryingSavedWake);
     s.lastWake = { cursor, id };
     if (retry && waiting?.cursor === cursor) waiting.retriedAt = now();
     s.sending = null;
     store.save();
   }
+  if (c.unansweredDecisions === false) return;
   if (waiting?.retriedAt != null && now() - waiting.retriedAt >= timeout && !s.alerts.some(a => !a.answered)) {
     s.alerts.push({ cursor: waiting.cursor, seenAt: waiting.seenAt, at: now(), version: null, owner: c.owner, answered: false });
     store.save();
@@ -265,10 +390,15 @@ async function main() {
     do {
       try { poll(c, io, store, Date.now, event => console.log(JSON.stringify(event))); }
       catch (error) {
-        if (!(error instanceof CommandError) || values.once) throw error;
+        if ((c.mode === 'live' && c.groupId) || !(error instanceof CommandError) || values.once) throw error;
         console.error(error.message);
       }
-      if (!values.once) await sleep(c.pollSeconds * 1000);
+      if (!values.once) {
+        const delay = c.pollSeconds * 1000;
+        const at = Date.now();
+        const nextHealth = (store.state.health?.reportedAt ?? at) + healthInterval - at;
+        await sleep(c.mode === 'live' && c.groupId ? Math.min(delay, nextHealth > 0 ? nextHealth : healthInterval) : delay);
+      }
     } while (!values.once);
   } finally { release(); }
 }
