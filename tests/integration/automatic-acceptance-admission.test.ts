@@ -7,7 +7,7 @@ import { readdir } from "node:fs/promises";
 import { runner } from "node-pg-migrate";
 import { fileURLToPath } from "node:url";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
-import { changeAcceptance, deliveryAcceptanceTiming, nextAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
+import { changeAcceptance, deferAcceptance, deliveryAcceptanceTiming, listAcceptanceQueue, nextAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
 import { WorkflowService } from "@evoloop/core";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import type { Principal } from "@evoloop/contracts";
@@ -15,14 +15,18 @@ import { admitAutomaticAcceptance, dispatchAcceptance, tickAcceptanceQueue } fro
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
+const migrationsDir = fileURLToPath(new URL("../../packages/adapter-postgres/migrations/", import.meta.url));
+function migrateSteps(schema: string, count: number) {
+  return runner({databaseUrl:process.env.TEST_DATABASE_URL!, schema, createSchema:true, createMigrationsSchema:true,
+    dir:migrationsDir, migrationsTable:"pgmigrations", direction:"up", count, log:()=>{}});
+}
+
 async function fixture(t: TestContext, target: "business_session"|"leader"|"named_agent" = "named_agent", through146 = false) {
   const database = process.env.TEST_DATABASE_URL!;
   const schema = "auto_" + randomUUID().replaceAll("-","");
   if (through146) {
-    const dir = fileURLToPath(new URL("../../packages/adapter-postgres/migrations/", import.meta.url));
-    const count = (await readdir(dir)).filter(name => /^\d{3}_.*\.mjs$/.test(name) && Number(name.slice(0,3)) <= 146).length;
-    const applied = await runner({databaseUrl:database, schema, createSchema:true, createMigrationsSchema:true,
-      dir, migrationsTable:"pgmigrations", direction:"up", count, log:()=>{}});
+    const count = (await readdir(migrationsDir)).filter(name => /^\d{3}_.*\.mjs$/.test(name) && Number(name.slice(0,3)) <= 146).length;
+    const applied = await migrateSteps(schema,count);
     assert.equal(applied.at(-1)?.name, "146_acceptance_queue_admission");
   } else {
     await migrate(database,schema);
@@ -437,5 +441,86 @@ for (const rotated of [false, true]) {
     assert.deepEqual(delivered.rows, [{message_id:job.messageId, operation_id:restored.message_operation_id, sender_actor_id:sender.actorId}]);
     assert.equal((await f.pool.query("SELECT 1 FROM session_message_processing WHERE receiver_actor_id='qa'")).rowCount, 1);
     assert.equal((await f.entry(deliveryId)).state, "sent");
+  });
+}
+
+// Record the real core rejection for a different packet under the reserved operation ID.
+async function conflictingPost(f: Awaited<ReturnType<typeof fixture>>, job: NonNullable<Awaited<ReturnType<typeof nextAcceptance>>>) {
+  await f.pool.query("UPDATE runtime_session SET state='unknown',version=version+1 WHERE session_id=$1", [f.sessionId]);
+  const result = await f.deps.workflow.execute(f.sender, {type:"session.message.post",projectId:f.projectId,
+    operationId:job.messageOperationId,messageId:job.messageId,target:{kind:"owned",sessionId:f.sessionId},
+    context:{taskId:job.taskId,taskRevisionId:job.taskRevisionId},content:"Different review instructions"});
+  assert.equal(result.status, "rejected");
+  assert.ok(result.status === "rejected" && result.code === "SESSION_NOT_READY");
+  await f.pool.query("UPDATE runtime_session SET state='ready',version=version+1 WHERE session_id=$1", [f.sessionId]);
+  await assert.rejects(dispatchAcceptance(job,f.sender,f.deps), {code:"OPERATION_REUSED"});
+  return result;
+}
+
+for (const posted of [false,true]) test(`155 holds a contradictory 148 archive with ${posted ? "a later post" : "no later write"}`, async t => {
+  const f = await fixture(t,"named_agent",true);
+  const {taskId,deliveryId} = await f.register("release");
+  const mark = () => f.command({type:"task.acceptancePrecondition.mark",taskId,deliveryId,
+    evidence:"release available",satisfiedAt:new Date().toISOString()});
+  await mark();
+  const job = await nextAcceptance(f.pool,f.route);
+  assert.ok(job);
+  const rejected = await conflictingPost(f,job);
+  await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,
+    observer_kind,result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'qa','agent','used','read','fixture','proxy',now())`,
+    [f.projectId,randomUUID(),taskId,deliveryId]);
+  await f.pool.query(`UPDATE delivery_acceptance_queue q SET state='superseded',version=q.version+1,last_reason='已处理或交付已变更'
+    FROM automatic_acceptance_source s WHERE q.project_id=s.project_id AND q.delivery_id=s.delivery_id AND s.obsolete`);
+  await f.command({type:"task.acceptancePrecondition.void",taskId,deliveryId,reason:"release withdrawn"});
+  // On this schema the remaining migrations through 148 consist of the single 148 step.
+  const applied = await migrateSteps(f.schema,1);
+  assert.equal(applied.at(-1)?.name,"148_acceptance_message_source");
+  const restored = await f.entry(deliveryId);
+  assert.equal(restored.state,"waiting");
+  assert.notEqual(restored.message_operation_id,job.messageOperationId);
+  if (posted) {
+    await mark();
+    await f.pool.query("UPDATE delivery_acceptance_queue SET retry_after=now() WHERE delivery_id=$1", [deliveryId]);
+    await tickAcceptanceQueue(f.deps);
+    assert.equal((await f.entry(deliveryId)).state,"sent");
+    await f.command({type:"task.acceptancePrecondition.void",taskId,deliveryId,reason:"release withdrawn again"});
+  }
+  await migrate(process.env.TEST_DATABASE_URL!,f.schema);
+  await mark();
+  const sender = {...f.sender,actorId:"replacement"};
+  const deps = {...f.deps,routes:async () => [{...f.route,sender:sender.actorId}],principals:async () => [sender]};
+  await tickAcceptanceQueue(deps);
+  await migrate(process.env.TEST_DATABASE_URL!,f.schema);
+  await tickAcceptanceQueue(deps);
+  const held = await f.entry(deliveryId);
+  assert.equal(held.state,"reconciliation_required");
+  assert.equal(held.operation_id,posted ? restored.operation_id : job.operationId);
+  assert.equal(held.message_operation_id,posted ? restored.message_operation_id : job.messageOperationId);
+  const archive = await f.pool.query("SELECT message_operation_id FROM delivery_acceptance_retired_reservation WHERE project_id=$1 AND delivery_id=$2",
+    [f.projectId,deliveryId]);
+  assert.equal(archive.rows[0].message_operation_id,job.messageOperationId);
+  assert.equal(held.position,restored.position);
+  const receipt = await f.pool.query("SELECT result FROM operation_journal WHERE project_id=$1 AND operation_id=$2",
+    [f.projectId,job.messageOperationId]);
+  assert.deepEqual(receipt.rows[0].result,rejected);
+  assert.equal((await listAcceptanceQueue(f.pool,f.route))[0].state,held.state);
+  assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount,posted ? 1 : 0);
+  if (posted) await assert.rejects(f.claim(job.messageId), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
+  assert.equal((await f.pool.query("SELECT 1 FROM session_message_processing")).rowCount,0);
+});
+
+for (const path of ["poll","post result"] as const) {
+  test(`a live rejected packet with a conflicting hash stays held at ${path}`, async t => {
+    const f = await fixture(t);
+    const {deliveryId} = await f.register();
+    const job = await nextAcceptance(f.pool,f.route);
+    assert.ok(job);
+    await conflictingPost(f,job);
+    if (path === "post result") await deferAcceptance(f.pool,job,"OPERATION_REUSED");
+    assert.equal(await nextAcceptance(f.pool,{...f.route,sender:"replacement"}),null);
+    const held = await f.entry(deliveryId);
+    assert.equal(held.state,"reconciliation_required");
+    assert.equal(held.message_operation_id,job.messageOperationId);
+    assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount,0);
   });
 }

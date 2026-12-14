@@ -40,7 +40,13 @@ async function reservationOutcome(c: PoolClient, projectId: string, deliveryId: 
   const {rows} = await c.query(`SELECT outcome FROM automatic_acceptance_reservation_outcome
     WHERE project_id=$1 AND delivery_id=$2`,
     [projectId,deliveryId]);
-  return rows[0].outcome as 'committed'|'unknown'|'unwritten';
+  return rows[0].outcome as 'committed'|'unknown'|'unwritten'|'conflict';
+}
+
+async function holdReceiptConflict(c: PoolClient, projectId: string, deliveryId: string, operationId: string) {
+  await c.query(`UPDATE delivery_acceptance_queue SET state='reconciliation_required',version=version+1,
+    last_reason='原投递回执与命令不符，保留原操作待核'
+    WHERE project_id=$1 AND delivery_id=$2 AND operation_id=$3 AND state='reserved'`, [projectId,deliveryId,operationId]);
 }
 
 // Reserve one recipient's next item. The durable IDs belong to the delivery and survive coordinator restarts.
@@ -64,6 +70,10 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
     if (!item) return null;
     if (item.state === "reserved") {
       const outcome = await reservationOutcome(c,route.projectId,item.delivery_id);
+      if (outcome === "conflict") {
+        await holdReceiptConflict(c,route.projectId,item.delivery_id,item.operation_id);
+        return null;
+      }
       if (outcome === "committed") {
         await c.query("UPDATE delivery_acceptance_queue SET state='sent',version=version+1,last_reason=NULL WHERE project_id=$1 AND delivery_id=$2",
           [route.projectId,item.delivery_id]);
@@ -125,7 +135,12 @@ export async function acceptanceSent(pool: Pool, job: AcceptanceJob) {
 export async function deferAcceptance(pool: Pool, job: AcceptanceJob, code: string) {
   await transaction(pool, async c => {
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[job.projectId]);
-    if (await reservationOutcome(c,job.projectId,job.deliveryId) !== "unwritten") return;
+    const outcome = await reservationOutcome(c,job.projectId,job.deliveryId);
+    if (code === "OPERATION_REUSED" || outcome === "conflict") {
+      await holdReceiptConflict(c,job.projectId,job.deliveryId,job.operationId);
+      return;
+    }
+    if (outcome !== "unwritten") return;
     await c.query(`UPDATE delivery_acceptance_queue SET state=CASE WHEN $4='ACCEPTANCE_ALREADY_ASSIGNED' THEN 'superseded' ELSE 'waiting' END,
       version=version+1,last_reason=$4,session_id=NULL,sender=NULL,task_version=NULL,retry_after=now()+interval '1 minute',
       operation_id=gen_random_uuid(),message_operation_id=gen_random_uuid()
@@ -207,7 +222,7 @@ export async function noteAcceptanceRouteProblem(pool: Pool, route: AcceptanceRo
 
 export async function listAcceptanceQueue(pool: Pool, route: AcceptanceRoute) {
   return (await pool.query(`SELECT delivery_id AS "deliveryId",task_id AS "taskId",state,version,last_reason AS "reason",enqueued_at AS "enqueuedAt"
-    FROM delivery_acceptance_queue WHERE project_id=$1 AND recipient=$2 AND state IN ('waiting','reserved')
+    FROM delivery_acceptance_queue WHERE project_id=$1 AND recipient=$2 AND state IN ('waiting','reserved','reconciliation_required')
     ORDER BY (state='reserved') DESC,position,delivery_id`,[route.projectId,route.recipient])).rows;
 }
 

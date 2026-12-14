@@ -246,6 +246,7 @@ function DeliveryRecord({ timing, projectId, detail, delivery, latest, title, ru
     <Fine>登记于 {date(delivery.createdAt)} · 登记者 {actorText(delivery.actorId)}{delivery.submittedByActorId ? ` · 提交者 ${actorText(delivery.submittedByActorId)}` : ""}</Fine>
     {timing && <Fine>登记至开始验收 · {timing.startedAt ? elapsed(timing.registeredAt,timing.startedAt)
       : timing.queueState === "withdrawn" ? "已撤回" : timing.queueState === "superseded" ? "已失效"
+      : timing.queueState === "reconciliation_required" ? "原投递回执待核"
       : !timing.signedAt && (timing.queueState === "waiting" || timing.queueState === "reserved")
         ? "已等待 " + elapsed(timing.registeredAt,new Date().toISOString()) : "缺开始记录"}
       {"　"}登记至签收 · {timing.signedAt ? elapsed(timing.registeredAt,timing.signedAt)
