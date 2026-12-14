@@ -264,11 +264,16 @@ test("daily report shows current decisions, milestones and real waiting parties 
     for (const item of [toClose, toRelease]) {
       assert.equal(await closing.getByRole("link", { name: item.title, exact: true }).getAttribute("href"), `/p/${projectId}/tasks/${item.taskId}`);
     }
-    assert.match(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /会话发现[\s\S]*11-09 11:00 登记[\s\S]*重新交付[\s\S]*原报告缺少实测计数/);
-    // A session's own working note (its 依据) is not the row's origin line: the row says who registered it and when; the note stays on the task page.
-    assert.doesNotMatch(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /本周回看后登记|第二句不显示/);
-    assert.match(await advance.locator(`[data-daily-task="${scheduled.taskId}"]`).innerText(), /每日发布日程/);
-    assert.match(await advance.locator(`[data-daily-task="${parked.taskId}"]`).innerText(), /会话发现[\s\S]*登记/);
+    const returnedRow = advance.locator(`[data-daily-task="${returned.taskId}"]`);
+    const returnedSource = returnedRow.locator("[data-daily-origin]");
+    await returnedSource.locator("[data-origin-kind=session]").waitFor();
+    assert.match(await returnedSource.innerText(), /由需求会话在本周回看后登记。/);
+    assert.doesNotMatch(await returnedSource.innerText(), /第二句不显示/);
+    assert.match(await returnedRow.innerText(), /重新交付[\s\S]*原报告缺少实测计数/);
+    const scheduledSource = advance.locator(`[data-daily-task="${scheduled.taskId}"] [data-daily-origin]`);
+    assert.match(await scheduledSource.innerText(), /每日发布日程/);
+    assert.doesNotMatch(await scheduledSource.innerText(), /本周回看后登记/);
+    assert.match(await advance.locator(`[data-daily-task="${parked.taskId}"] [data-daily-origin]`).innerText(), /登记时没有写来源/);
     for (const { item, action, group, screenshot } of responsibilityCases) {
       const row = advance.locator(`[data-daily-task="${item.taskId}"]`);
       const todaySentence = row.locator("[data-task-responsibility]");
@@ -310,7 +315,20 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await deferred.locator("summary").press("Enter");
     const last = report.locator("[data-today-block=last-day]");
     assert.equal(await last.locator("[data-history]").count(), 4);
-    assert.match(await last.locator("[data-history=completed]").innerText(), /真实版本上线[\s\S]*发布[\s\S]*发布准备工作结束[\s\S]*关闭|发布准备工作结束[\s\S]*关闭[\s\S]*真实版本上线[\s\S]*发布/);
+    const completions = last.locator("[data-history=completed]");
+    assert.match(await completions.locator("dt").innerText(), /任务完成/);
+    assert.doesNotMatch(await completions.locator("dt").innerText(), /上线/);
+    for (const [item, label, at] of [
+      [closed, "已关闭", closed.dates.completedAt],
+      [published, "已上线", returnedAt],
+    ] as const) {
+      const link = page.getByRole("link", { name: item.title, exact: true });
+      const historyRow = completions.getByRole("listitem").filter({ has: link });
+      assert.equal(await historyRow.getByRole("link").getAttribute("href"), `/p/${projectId}/tasks/${item.taskId}`);
+      assert.equal(await historyRow.locator("time").getAttribute("datetime"), at);
+      assert.equal(await historyRow.getByText(label, { exact: true }).count(), 1);
+      assert.equal(await historyRow.getByText(label === "已上线" ? "已关闭" : "已上线", { exact: true }).count(), 0);
+    }
     assert.match(await last.locator("[data-history=returned]").innerText(), /1 次[\s\S]*：原报告缺少实测计数/);
     assert.match(await last.locator("[data-history=stalled]").innerText(), /等候分派达两天[\s\S]*功能开发安排人接手/);
     assert.match(await last.locator("[data-history=proposed]").innerText(), /新登记/);

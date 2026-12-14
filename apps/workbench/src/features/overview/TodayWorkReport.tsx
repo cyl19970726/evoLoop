@@ -47,10 +47,9 @@ function Source({ projectId, today, facts, returned = false }: { projectId: stri
   if (facts?.timing?.executeAtUtc) return <>{chips}{facts.timing.repeat === "daily" ? "每天到点自动生成" : "登记时定了时间"} · 本次 <When at={facts.timing.executeAtUtc} today={today} /></>;
   if (!facts?.detail) return <>{chips}登记来源暂未读回</>;
   const unchecked = facts.origin === undefined || facts.timing === undefined;
-  // A session's registration says who found it and when (the design drawing: “项目负责人登记”). What that session wrote as its basis is its own working
-  // note, often a list of records; it stays on the task page under 怎么来的, where the whole registration is read.
-  if (kind === "session") return <>{chips}<span data-origin-author="">{todayActor(facts.author) ?? "会话"}</span>{facts.registeredAt && <> <When at={facts.registeredAt} today={today} /></>} 登记{unchecked && "（定时来源待核对）"}</>;
-  return <>{chips}{firstReportSentence(facts.detail.proposal?.evidence) || (unchecked ? "登记依据未读到" : "登记时没有写来源")}{unchecked && "（定时来源待核对）"}</>;
+  const evidence = facts.detail.proposal?.evidence?.trim();
+  const sentence = firstReportSentence(evidence);
+  return <>{chips}{sentence || (evidence ? "登记依据见任务原文" : "登记时没有写来源")}{unchecked && "（定时来源待核对）"}</>;
 }
 
 function returnReason(facts: ReportTaskFacts | undefined, observationId: string | undefined) {
@@ -104,7 +103,7 @@ export function AdvanceSection({ context, rows, later, complete, pending }: { co
             <div className="flex min-w-0 flex-col gap-1">
               <span className="text-figure font-medium"><TaskLink projectId={projectId} item={item} /></span>
               <span className={muted}>里程碑 · {item.stage ? <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(item.stage.stageId)}`}>{todayText(item.stage.shortName) || "名称未登记"}</a> : item.stageOwnership?.state === "none" ? "不属于里程碑" : "未归属里程碑"}</span>
-              <span className={cn(muted, "line-clamp-2 text-text-secondary")} data-daily-origin=""><Source projectId={projectId} today={today} facts={facts?.get(item.taskId)} returned={item.phase === "rework"} /></span>
+              <span className={cn(muted, "text-text-secondary")} data-daily-origin=""><Source projectId={projectId} today={today} facts={facts?.get(item.taskId)} returned={item.phase === "rework"} /></span>
             </div>
             <div className="flex min-w-0 flex-col gap-1.5 text-foreground">
               <span><NextWork {...context} work={work} /></span>
@@ -167,10 +166,10 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
   return <section aria-labelledby="today-last-day" data-today-block="last-day" className={section}>
     <h2 id="today-last-day" className={heading}>昨天到今天<span className={count}> · 过去 24 小时</span></h2>
     <dl className="m-0 grid min-w-0 gap-3 desktop:grid-cols-2">
-      <HistoryCard label="完成并上线" kind="completed" tone="green" count={completed.length} complete={complete}
+      <HistoryCard label="任务完成" kind="completed" tone="green" count={completed.length} complete={complete}
         sub={completed[0] && <>最近一次 <When at={completed[0].at} today={today} /></>}
         rows={completed.map(({ item, at, label }) => <HistoryRow key={item.taskId} at={<When at={at} today={today} />}>
-          <TaskLink projectId={projectId} item={item} /> <span className={muted}>{label}</span></HistoryRow>)} />
+          <TaskLink projectId={projectId} item={item} /> <span className={muted}>{label === "发布" ? "已上线" : "已关闭"}</span></HistoryRow>)} />
       <HistoryCard label="被打回" kind="returned" tone="waiting" count={returned.length} complete={complete} sub={returns > 0 && `共 ${returns} 次`}
         rows={returned.map(({ item, events }) => <HistoryRow key={item.taskId} at={`${events.length} 次`}>
           <TaskLink projectId={projectId} item={item} observationId={events[0]?.id} />：{returnReason(facts?.get(item.taskId), events[0]?.id)}</HistoryRow>)} />
