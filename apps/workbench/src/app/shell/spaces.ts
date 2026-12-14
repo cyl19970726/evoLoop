@@ -69,7 +69,7 @@ export function listedEntries(items: readonly NavItem[], present: ReadonlySet<Se
 
 /** The page each section shows in the header and the browser title. */
 export const sectionLabels: Record<Section, string> = {
-  overview: "今天", work: "任务", team: "团队", "create-task": "新建任务", inbox: "今天", task: "任务", documents: "文档",
+  overview: "今天", work: "任务", team: "团队", groups: "群名册", "create-task": "新建任务", inbox: "今天", task: "任务", documents: "文档",
   document: "文档", knowledge: "知识空间", sessions: "智能体", journey: "目标与里程碑", discussions: "分工讨论", reviews: "组织复盘",
   collaboration: "协作回执", runtime: "运行与接入", arrangement: "统筹安排", schedules: "日程", roles: "职责", repository: "仓库规范",
   operations: "结果未知的操作", evaluations: "评价与后果", settings: "项目设置", connectors: "微信连接", go: "跳到", "not-found": "找不到页面",
@@ -87,7 +87,7 @@ export function pageLabel(route: Pick<Route, "section" | "session">): string {
 
 const todaySections: readonly Section[] = ["overview", "journey", "inbox", "operations"];
 const workSections: readonly Section[] = ["work", "task", "create-task", "evaluations", "documents", "document", "knowledge", "schedules", "reviews"];
-const teamSections: readonly Section[] = ["team", "sessions", "arrangement", "roles", "discussions"];
+const teamSections: readonly Section[] = ["team", "groups", "sessions", "arrangement", "roles", "discussions"];
 
 /**
  * The space a page belongs to. Null for the pages of the account menu (项目设置, 运行与接入, 微信连接, 协作回执, and 仓库规范,
@@ -109,7 +109,7 @@ export function spaceOf(route: Route): Space | null {
 export function entryOf(route: Pick<Route, "section" | "session">): Section | null {
   const { section } = route;
   if (section === "operations" || section === "inbox") return "overview";
-  if (section === "discussions" || section === "roles" || section === "arrangement") return "team";
+  if (section === "discussions" || section === "roles" || section === "arrangement" || section === "groups") return "team";
   if (section === "reviews") return "documents";
   if (section === "task" || section === "create-task" || section === "evaluations") return "work";
   if (section === "document") return "documents";

@@ -18,7 +18,7 @@ const projectId = id(1), mdDoc = id(2), mdRev = id(3), htmlDoc = id(4), htmlRev 
 const taskId = id(9), impactId = id(10);
 const stamp = "2026-11-09T08:00:00.000Z";
 const markdown = ["# 上传的 Markdown 方案", "", "从原件读出的完整正文。", "",
-  ...["第一节 背景", "第二节 方案", "第三节 结论"].flatMap((heading, index) => [`## ${heading}`, "", `${"这一节的正文较长，用来确认原件里的段落都能读到。".repeat(6)}`, "",
+  ...["第一节 背景", "第二节 方案", "第三节 结论"].flatMap((heading, index) => [`## ${heading}`, "", `${Array(14).fill("这一节的正文较长，用来确认原件里的段落都能读到。".repeat(5)).join("\n\n")}`, "",
     ...(index === 1 ? ["| 项目 | 说明 |", "| --- | --- |", "| 原件 | 上传时保存 |", ""] : [])]),
   "原件末段：读到这里说明正文完整。"].join("\n");
 const longCss = ".report-row{color:#123456;background:#fafafa}".repeat(120);
@@ -158,9 +158,20 @@ test("an uploaded Markdown document is read in full from its original, with its 
   await page.setViewportSize({ width: 390, height: 844 });
   await body.getByRole("heading", { name: "第一节 背景" }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "no sideways scroll at 390");
-  if (shots) {
+  for (const [width, height] of [[390, 844], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
     await page.evaluate(() => scrollTo(0, 0));
-    await page.screenshot({ path: `${shots}/document-uploaded-markdown-390x844.png` });
+    if (width === 390) await page.getByRole("dialog").waitFor({ state: "hidden" });
+    if (shots) await page.screenshot({ path: `${shots}/document-uploaded-markdown-${width}x${height}.png` });
+    assert.equal(await body.locator("xpath=following-sibling::*").count(), 0);
+    const box = await body.boundingBox();
+    assert.ok(box && box.height > height);
+    await page.mouse.move(Math.round(box.x + box.width / 2), height - 100);
+    await page.mouse.wheel(0, box.height + height);
+    await page.waitForFunction(() => scrollY >= document.scrollingElement!.scrollHeight - innerHeight - 1);
+    const end = await body.getByText("原件末段：读到这里说明正文完整。").boundingBox();
+    assert.ok(end && end.y >= 0 && end.y + end.height <= height);
+    if (shots) await page.screenshot({ path: `${shots}/markdown-${width}-last.png` });
   }
   assert.equal(read(`original:${mdRev}`), 1, "the original is read once");
   assert.deepEqual(errors, []);
@@ -173,8 +184,8 @@ test("an HTML original that is loading, failing or unusable keeps 修订与发�
   fixture.htmlMode = "hold";
   const { page, errors } = await open(route(htmlDoc));
   const reader = page.getByRole("region", { name: "文档完整正文" }).last();
-  // In an HTML report 修订与发布 is the last fold under the frame, inside the reading region.
-  const revise = reader.getByText("修订与发布", { exact: true });
+  const facts = page.getByRole("region", { name: "文档版本、来源与关联" });
+  const revise = facts.getByText("修订与发布", { exact: true });
   await page.getByRole("heading", { name: "上传的 HTML 报告", level: 1 }).waitFor();
   await reader.getByText("正在读取原件及其资源").waitFor({ state: "attached" });
   await revise.waitFor();
@@ -192,13 +203,13 @@ test("an HTML original that is loading, failing or unusable keeps 修订与发�
   assert.match(await reader.innerText(), /payload missing/);
   await revise.waitFor();
   await revise.click();
-  await reader.getByText("归档文档", { exact: true }).first().waitFor();
+  await facts.getByText("归档文档", { exact: true }).first().waitFor();
 
   fixture.htmlMode = "available";
   await reader.getByRole("button", { name: "重新核对" }).click();
   const frame = reader.locator("iframe[data-report-frame]");
   await frame.waitFor();
-  assert.equal(await frame.getAttribute("sandbox"), "");
+  assert.equal(await frame.getAttribute("sandbox"), "allow-scripts");
   await revise.waitFor();
   assert.deepEqual(errors, []);
 });
@@ -216,7 +227,8 @@ test("a write rereads the current versions once and never a visited fixed revisi
   await page.locator("iframe[data-report-frame]").last().waitFor();
   await go(route(htmlDoc));
   const reader = page.getByRole("region", { name: "文档完整正文" }).last();
-  const revise = reader.getByText("修订与发布", { exact: true });
+  const facts = page.getByRole("region", { name: "文档版本、来源与关联" });
+  const revise = facts.getByText("修订与发布", { exact: true });
   await reader.locator("iframe[data-report-frame]").waitFor();
   await settle();
   const before = {
@@ -226,8 +238,8 @@ test("a write rereads the current versions once and never a visited fixed revisi
   const aborted: string[] = [];
   page.on("requestfailed", request => aborted.push(request.url()));
   if (!await revise.evaluate(el => (el.parentElement as HTMLDetailsElement).open)) await revise.click();
-  const archive = reader.getByRole("form", { name: "归档文档" });
-  if (!await archive.isVisible()) await reader.locator("summary", { hasText: "归档文档" }).click();
+  const archive = facts.getByRole("form", { name: "归档文档" });
+  if (!await archive.isVisible()) await facts.locator("summary", { hasText: "归档文档" }).click();
   await archive.getByLabel("归档理由").fill("夹具：确认写入后不重读固定内容");
   await archive.getByRole("button", { name: "归档文档" }).click();
   for (let attempt = 0; attempt < 40 && (fixture.commands < 1 || read(`detail:${htmlDoc}`) === before.htmlDetail); attempt++)
