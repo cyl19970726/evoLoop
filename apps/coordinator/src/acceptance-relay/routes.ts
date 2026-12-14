@@ -18,19 +18,21 @@ export interface AcceptanceQueueRoutes {
   leader(projectId: string): Promise<string | undefined>;
 }
 
+export async function currentAcceptancePrincipal(request: FastifyRequest, readCredentials?: () => Promise<AuthConfig>) {
+  const caller = request.principal;
+  // Hub permissions are verified per request. A local recheck can narrow the authenticated credential.
+  if (!caller || caller.origin === "hub" || !readCredentials) return caller;
+  const current = authenticate(request.headers.authorization, await readCredentials());
+  if (!current || current.actorId !== caller.actorId || current.identityKind !== caller.identityKind) return null;
+  return { ...caller, projectIds: caller.projectIds.filter(projectId => current.projectIds.includes(projectId)),
+    permissions: caller.permissions.filter(permission => current.permissions.includes(permission)) };
+}
+
 export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: WorkflowService,
   relay: AcceptanceRelayService, workIndex?: LeaderWorkIndexReader, readCredentials?: () => Promise<AuthConfig>, queue?: AcceptanceQueueRoutes): void {
   const params = z.strictObject({projectId:z.uuid(),taskId:z.uuid()});
   const relayParams = z.strictObject({projectId:z.uuid(),taskId:z.uuid(),relayId:z.uuid()});
-  const currentLinkPrincipal = async (request: FastifyRequest) => {
-    const caller = request.principal;
-    // Hub permissions are verified per request. A local recheck can narrow the authenticated credential.
-    if (!caller || caller.origin === "hub" || !readCredentials) return caller;
-    const current = authenticate(request.headers.authorization, await readCredentials());
-    if (!current || current.actorId !== caller.actorId || current.identityKind !== caller.identityKind) return null;
-    return { ...caller, projectIds: caller.projectIds.filter(projectId => current.projectIds.includes(projectId)),
-      permissions: caller.permissions.filter(permission => current.permissions.includes(permission)) };
-  };
+  const currentLinkPrincipal = (request: FastifyRequest) => currentAcceptancePrincipal(request, readCredentials);
   if (queue) {
     app.get("/api/projects/:projectId/runtime/sessions/:sessionId/acceptance-queue", async request => {
       const {projectId,sessionId} = z.strictObject({projectId:z.uuid(),sessionId:z.uuid()}).parse(request.params);

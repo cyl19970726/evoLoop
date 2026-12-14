@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Principal, type RuntimeSessionRecord } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
-import { acceptanceSent, cancelStaleAcceptance, directAcceptanceSource, deferAcceptance, hasPendingAcceptance, nextAcceptance, type AcceptanceJob, type AcceptanceRoute } from "@evoloop/adapter-postgres/acceptance-queue";
+import { acceptanceSent, cancelStaleAcceptance, automaticAcceptanceSource, deferAcceptance, noteAcceptanceRouteProblem, hasPendingAcceptance, nextAcceptance, type AcceptanceJob, type AcceptanceRoute } from "@evoloop/adapter-postgres/acceptance-queue";
 import type { AcceptanceRelayService } from "./service.js";
 
 export interface AutomaticAcceptanceDeps {
@@ -27,9 +27,9 @@ export async function dispatchAcceptance(job: AcceptanceJob, sender: Principal, 
     sessionId:job.sessionId,messageId:job.messageId,messageOperationId:job.messageOperationId,reason:"交付登记后按声明的验收者排队"});
 }
 
-export async function admitDirectAcceptance(deps: AutomaticAcceptanceDeps, projectId: string, messageId: string,
+export async function admitAutomaticAcceptance(deps: AutomaticAcceptanceDeps, projectId: string, messageId: string,
   noteBlocked: (reason: string) => Promise<void>) {
-  const job = await directAcceptanceSource(deps.pool,projectId,messageId);
+  const job = await automaticAcceptanceSource(deps.pool,projectId,messageId);
   if (!job) return true;
   if (job.obsolete) {
     await cancelStaleAcceptance(deps.pool, projectId, messageId);
@@ -62,9 +62,16 @@ export async function tickAcceptanceQueue(deps: AutomaticAcceptanceDeps) {
       if (!await hasPendingAcceptance(deps.pool,route)) continue;
       const sender = principals.find(p => p.actorId === route.sender && p.identityKind !== "human" &&
         hasPermission(p,route.projectId,"session") && mayAccessSession(p,route.projectId,route.sessionId));
-      if (!sender) continue;
+      if (!sender) {
+        await noteAcceptanceRouteProblem(deps.pool,route,"SENDER_IDENTITY_UNAVAILABLE");
+        continue;
+      }
       const session = await deps.workflow.getRuntimeSession(sender,route.projectId,route.sessionId);
-      if (await deps.qualify({projectId:route.projectId,session,senderActorId:route.sender,receiverActorId:route.recipient})) continue;
+      const problem = await deps.qualify({projectId:route.projectId,session,senderActorId:route.sender,receiverActorId:route.recipient});
+      if (problem) {
+        await noteAcceptanceRouteProblem(deps.pool,route,problem);
+        continue;
+      }
       const job = await nextAcceptance(deps.pool,route);
       if (!job) continue;
       try {

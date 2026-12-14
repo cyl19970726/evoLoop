@@ -305,8 +305,8 @@ test("a Session without a business identity or native thread is unusable and say
 
   // 12. The capacity view (`work acceptance`), run for real: an unbound Session carries the reasons and is not ready for acceptance, a bound one is.
   const relay = new AcceptanceRelayService({ pool, workflow, messages: {} as never, principals: async () => [], canWrite: () => false, leaderSession: async () => null, qualify: async () => null,
-    boundRecipient: async () => "worker", capabilities: acceptanceCapabilityProblemsFor({ usability: judge, executionAuthority: async () => true, projectWriter: async () => true,
-      config: async () => ({ boundRecipient: () => "worker", messageGrant: () => true }) }) });
+    boundRecipient: async () => "worker", capabilities: acceptanceCapabilityProblemsFor({ usability: judge, executionAuthority: async () => true, senderAuthorized: async () => true,
+      config: async () => ({ boundRecipient: async () => "worker", messageGrant: () => true }) }) });
   const capacity = (await relay.capacity(lead, projectId)) as Array<{ sessionId: string; missingCapabilities: string[]; readyForAcceptance: boolean }>;
   const cap = (id: string) => capacity.find(x => x.sessionId === id)!;
   assert.ok(cap(stuck).missingCapabilities.includes("BUSINESS_IDENTITY_UNBOUND"), `capacity reads back the reason: ${JSON.stringify(cap(stuck).missingCapabilities)}`); assert.equal(cap(stuck).readyForAcceptance, false);

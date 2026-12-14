@@ -61,6 +61,7 @@ export interface SessionMessageProcessing {
   failure: string | null;
   /** Native failure category (RuntimeTurnFailure.category) when the Turn failed with a classified native error. */
   failureCategory?: string | null;
+  nativeStartObservedAt?: string | null;
   readOnlyPolicyFingerprint?: string | null; receiverActorId?: string | null;
   /** Fixed Role/Skill read instructions captured before the first native start. */
   roleContext?: string | null;

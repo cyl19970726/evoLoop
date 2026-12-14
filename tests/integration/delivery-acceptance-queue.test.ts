@@ -8,7 +8,7 @@ import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { listAcceptanceQueue, changeAcceptance, deliveryAcceptanceTiming } from "@evoloop/adapter-postgres/acceptance-queue";
 import { WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
-import { admitDirectAcceptance, tickAcceptanceQueue } from "../../apps/coordinator/src/acceptance-relay/automatic.js";
+import { admitAutomaticAcceptance, tickAcceptanceQueue } from "../../apps/coordinator/src/acceptance-relay/automatic.js";
 import { buildServer } from "../../apps/coordinator/src/server.js";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
@@ -56,8 +56,8 @@ test("registration queues independent acceptance immediately; Leader changes ord
       owner:role,consumer:"reviewer",acceptanceTarget:target,acceptancePrecondition});
     const task = await workflow.getTask(sender,projectId,taskId);
     await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,
-      artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at)
-      VALUES($1,$2,$3,$4,'fixture:report','1',$5,'passed','checked','ready','author',now())`,
+      artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,submitted_by_actor_id,created_at)
+      VALUES($1,$2,$3,$4,'fixture:report','1',$5,'passed','checked','ready','author','author',now())`,
       [projectId,deliveryId,taskId,task.task.currentRevisionId,"a".repeat(64)]);
     return {taskId,deliveryId};
   };
@@ -93,8 +93,8 @@ test("registration queues independent acceptance immediately; Leader changes ord
   const start = new Date(Date.parse(pending.registeredAt)+63000), signed = new Date(start.getTime()+125000);
   await pool.query("UPDATE session_message SET state='processing',version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2",[projectId,messages[0].message_id]);
   await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
-    native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at)
-    VALUES($1,$2,$3,$4,$5,'reviewer','completed',$6,$7,1,$8,$8)`,
+    native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at,native_start_observed_at)
+    VALUES($1,$2,$3,$4,$5,'reviewer','completed',$6,$7,1,$8,$8,$8)`,
     [projectId,randomUUID(),messages[0].message_id,sessionId,randomUUID(),randomUUID(),"a".repeat(64),start]);
   await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
     VALUES($1,$2,$3,$4,'reviewer','agent','used','verified','used fixed delivery','reviewer',$5)`,
@@ -107,7 +107,7 @@ test("registration queues independent acceptance immediately; Leader changes ord
   await tickAcceptanceQueue(deps);
   const dispatched = (await ordinaryMessages()).rows;
   assert.deepEqual(dispatched.map(r=>r.context_task_id),[third.taskId,first.taskId]);
-  const admission = (messageId:string) => admitDirectAcceptance(deps,projectId,messageId,async()=>{});
+  const admission = (messageId:string) => admitAutomaticAcceptance(deps,projectId,messageId,async()=>{});
   assert.equal(await admission(dispatched[1].message_id),true);
   // The reviewer finished by another authorized path while the automatic message was still queued.
   await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)

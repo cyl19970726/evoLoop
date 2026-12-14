@@ -578,7 +578,7 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 ### 交付自动排入独立验收
 
-登记交付的事务会按该次交付固定修订的验收约定，将需要独立使用的交付排入声明接收者的队列。登记两份交付时，先登记的先派。验收者已有运行或普通消息时，待派项留在队列中。人工验收和征求意见继续使用各自的入口，迁移前的交付保留原安排。
+技术检查通过后，交付登记事务按固定修订的验收约定，将需要独立使用的交付排入声明接收者的队列。先登记的先派。验收者已有运行或普通消息时，待派项留在队列中。旧交付换版或失效后退出待派队列。人工验收和征求意见继续使用各自的入口，迁移前的交付保留原安排。
 
 在协调器的私有 integrations 配置中用 `automaticAcceptance` 指定发件身份与接收会话。例如：
 
@@ -593,8 +593,8 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 }
 ```
 
-每个项目内，一个接收身份对应一个会话。配置沿用会话绑定的 CLI、普通消息授权和可执行性检查。发起业务会话或统筹验收接力的发件身份还需 Task 决定权。协调器每两秒检查一次待派队列，验收先决条件须有有效标记。具名智能体收到含固定任务修订和交付编号的普通消息，以本人的业务身份登记使用观察。业务会话与统筹通过验收接力核对同一交付。
+每个项目内，一个接收身份对应一个会话。协调器用绑定的 CLI 向本服务核验具名智能体及其本项目 Task 权限。发件身份须有本项目 Session 权限、目标会话范围和普通消息授权，安排业务会话或统筹接力还需 Task 决定权。协调器每两秒检查待派队列。具名直送、业务会话和统筹接力都在开始领取时重核固定交付及有效前置标记。前置作废后，原消息等重新标记。
 
-用 `get /api/projects/PROJECT/runtime/sessions/SESSION/acceptance-queue` 读待派项的顺序、交付编号和版本。统筹用 `request acceptance.queue.change --project PROJECT --id DELIVERY --file BODY.json` 调整仍在等待的项。正文包含 `projectId`、`deliveryId`、`operationId`、`expectedVersion`、理由 `reason` 和动作 `action`。用 `first` 将该项放到本接收者的队首，用 `withdraw` 撤回。遇到回复丢失时沿用原操作编号，或用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY` 查已登记的调序和撤回。派发已领取的项会返回版本冲突。
+用 `get /api/projects/PROJECT/runtime/sessions/SESSION/acceptance-queue` 读待派项的顺序、交付编号和版本。统筹用 `request acceptance.queue.change --project PROJECT --id DELIVERY --file BODY.json` 调整待派项。正文包含 `projectId`、`deliveryId`、`operationId`、`expectedVersion`、理由 `reason` 和动作 `action`。用 `first` 将等待项移到队首，用 `withdraw` 撤回。回复丢失时沿用原操作编号，或用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY` 查记录。已领取的项在发件身份轮换后按原操作、消息及接力编号核对。已提交则关联原件，确定尚未写入则可按当前版本撤回或重新排队，旧预留随即失效。回执矛盾时显示“原操作结果待核对”。
 
-在任务的「交付与使用」查看逐次耗时。排队从交付登记计到有原生回合佐证的接收者消息处理开始，人工接力取本人登记的阅读时间。签收计到声明验收者首次登记 `used` 的时间。历史记录缺少开始证据时显示缺项。开发流程维护可以按这两个时长复量积压，是否增加验收席位由使用者决定。
+在任务的「交付与使用」查看逐次耗时。排队从交付登记计到原生开始回执或本人阅读，已证实从未启动的预留排除在外。签收计到符合当次身份和独立性约定的验收者首次亲自登记 `used`。历史代述保留原始观察，缺少相应回执时显示缺项。开发流程维护可以按这两个时长复量积压，是否增加验收席位由使用者决定。

@@ -52,7 +52,7 @@ import type { DeliveryStore } from "@evoloop/contracts/delivery";
 import type { ScheduleGrant, SchedulingPump } from "./scheduling/pump.js";
 import { registerKnowledgeRoutes, type KnowledgeRouteOptions } from "./knowledge/routes.js";
 import { registerWorkManagementRoutes } from "./work-management/routes.js";
-import { type AcceptanceQueueRoutes, registerAcceptanceRelayRoutes } from "./acceptance-relay/routes.js";
+import { type AcceptanceQueueRoutes, currentAcceptancePrincipal, registerAcceptanceRelayRoutes } from "./acceptance-relay/routes.js";
 import { registerMilestoneRoutes } from "./milestones/index.js";
 import { registerDrainRoutes } from "./drain/routes.js";
 import type { DrainControl } from "./drain/service.js";
@@ -132,6 +132,7 @@ async function dispatchOfSessions(judge: BuildServerOptionsUsability | undefined
 }
 
 export async function buildServer(options: {
+  observeAcceptanceIdentity?(challenge: string, principal: Principal): void;
   service: WorkflowService; credentials: AuthConfig; webRoot?: string; canWrite?: () => boolean;
   runtime?: RuntimeRunner; allowedRuntimeCwds?: (projectId: string) => string[];
   compaction?: CompactionMaintenance;
@@ -334,7 +335,14 @@ export async function buildServer(options: {
     sourceConfiguration: options.sourceConfiguration?.(principal) ?? {git: false, wiki: false},
   });
   app.get("/health", async () => ({ status: options.canWrite?.() === false ? "unavailable" : "ok", capabilities: currentCapabilities() }));
-  app.get("/api/session", async request => ({ principal: who(request.principal), capabilities: currentCapabilities(request.principal) }));
+  app.get<{ Querystring: { acceptanceChallenge?: string } }>("/api/session", async request => {
+    const principal = who(request.principal);
+    if (options.observeAcceptanceIdentity && typeof request.query.acceptanceChallenge === "string" && !request.workerIdentity) {
+      const current = await currentAcceptancePrincipal(request,options.acceptanceRelayCredentials);
+      if (current) options.observeAcceptanceIdentity(request.query.acceptanceChallenge, current);
+    }
+    return { principal, capabilities: currentCapabilities(principal) };
+  });
   app.post("/api/commands", async (request, reply) => {
     const command = commandSchema.parse(request.body);
     let bypassedStaffingChecks: StaffingBypassCode[] = [];
