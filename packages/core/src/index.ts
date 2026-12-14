@@ -27,6 +27,7 @@ import { applySessionMessage } from "./session-messages/index.js";
 import { applyNativeInputReply } from "./native-input/index.js";
 export { NativeInputService } from "./native-input/index.js";
 import type { SessionMessageCommand } from "@evoloop/contracts/session-messages";
+import { reviewPersonalHandoff } from "./handoff-review.js";
 import { applyTeam, guardTeamCommand } from "./team.js";
 export * from "./communication.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
@@ -280,6 +281,9 @@ export class WorkflowService {
     return { task, delivery };
   }
   private async apply(tx: Transaction, principal: Principal, command: Command, now: string, bypassedStaffingChecks: readonly StaffingBypassCode[], confirmationEntry?: string): Promise<Outcome> {
+    if (command.type === "task.handoff.approve" || command.type === "task.handoff.sendBack")
+      return reviewPersonalHandoff(tx, principal, command, now, this.deps,
+        nested => this.apply(tx, principal, nested, now, bypassedStaffingChecks));
     if (command.type === "team.configure" || command.type === "team.dispatch" ||
         command.type === "task.handoff.respond" || command.type === "task.handoff.release")
       return applyTeam(tx, principal, command, now, this.deps);

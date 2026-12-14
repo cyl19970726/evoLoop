@@ -1,6 +1,6 @@
 import { hasDecisionAuthority, mayAccessSession, type Command, type Principal } from "@evoloop/contracts";
 import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
-import type { TeamCommand, Handoff } from "@evoloop/contracts/team";
+import type { TeamCommand, Handoff, Member } from "@evoloop/contracts/team";
 import type { WorkflowDependencies } from "./index.js";
 import { applySessionLine } from "./session-line/index.js";
 import { assertTaskDispatchAvailable } from "./task-dispatch-guard.js";
@@ -8,6 +8,25 @@ import { assertTaskDispatchAvailable } from "./task-dispatch-guard.js";
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 
 const active = (h: Handoff | null | undefined) => h?.state === "assigned" || h?.state === "accepted";
+
+export async function checkNamedDispatch(tx: Transaction, principal: Principal, projectId: string,
+  taskId: string, to: Member, deps: WorkflowDependencies) {
+  const role = await tx.getRole(to.roleId);
+  if (!role || !["active", "trial"].includes(role.state)) fail("ROLE_UNAVAILABLE", "The recipient Role is unavailable");
+  if (to.sessionId) {
+    const session = await tx.getRuntimeSession(to.sessionId);
+    if (session?.state !== "ready" || session.roleId !== to.roleId ||
+        await deps.sessionLineBusinessActor?.(projectId, to.sessionId) !== to.actorId)
+      fail("TEAM_BINDING_CHANGED", "The named recipient no longer signs for this Session");
+  }
+  await deps.communicationCheck?.(tx, { projectId, sender: principal.actorId, origin: principal.origin, sessionId: to.sessionId,
+    receiver: to.actorId, taskId, action: "dispatch" });
+}
+
+export async function requirePersonalRecipient(deps: WorkflowDependencies, projectId: string, actorId: string) {
+  if (!await deps.canReceiveHandoff?.(projectId, actorId))
+    fail("TEAM_MEMBER_UNKNOWN", "The recipient must have a current project Task identity");
+}
 
 export async function requireNoHumanHandoff(reader: Reader, taskId: string) {
   if (active(await reader.team?.handoff(taskId)))
@@ -60,7 +79,7 @@ export async function guardTeamCommand(tx: Transaction, principal: Principal, c:
     await requireNoHumanHandoff(tx, c.taskId);
 }
 
-export async function applyTeam(tx: Transaction, principal: Principal, c: TeamCommand, at: string, deps: WorkflowDependencies) {
+export async function applyTeam(tx: Transaction, principal: Principal, c: Exclude<TeamCommand, {type: "task.handoff.approve" | "task.handoff.sendBack"}>, at: string, deps: WorkflowDependencies) {
   const store = tx.team ?? fail("CAPABILITY_UNAVAILABLE", "Team storage unavailable");
   const { projectId, operationId } = c, actorId = principal.actorId;
   const done = (entityId: string, version: number) => ({
@@ -94,16 +113,7 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: TeamCo
     if (!current?.spec || current.version !== c.expectedTeamVersion) fail("VERSION_CONFLICT", "Read the active team revision first");
     const team = current.spec;
     const to = team.members.find(m => m.name === c.to) ?? fail("TEAM_MEMBER_UNKNOWN", "Read team show and choose a named recipient");
-    const role = await tx.getRole(to.roleId);
-    if (!role || !["active", "trial"].includes(role.state)) fail("ROLE_UNAVAILABLE", "The recipient Role is unavailable");
-    if (to.sessionId) {
-      const session = await tx.getRuntimeSession(to.sessionId);
-      if (session?.state !== "ready" || session.roleId !== to.roleId ||
-          await deps.sessionLineBusinessActor?.(projectId, to.sessionId) !== to.actorId)
-        fail("TEAM_BINDING_CHANGED", "The named recipient no longer signs for this Session");
-    }
-    await deps.communicationCheck?.(tx, { projectId, sender: actorId, origin: principal.origin, sessionId: to.sessionId,
-      receiver: to.actorId, taskId: task.id, action: "dispatch" });
+    await checkNamedDispatch(tx, principal, projectId, task.id, to, deps);
     if (!open) fail("TASK_NOT_OPEN", "A closed Task cannot be assigned");
     if (task.version !== c.expectedTaskVersion) fail("VERSION_CONFLICT", "Task changed");
     if (task.owner !== to.roleId) fail("ROLE_MISMATCH", "Create a scoped Task for the recipient Role; keep the original owner");
@@ -120,8 +130,7 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: TeamCo
         () => deps.ids.next(), deps.sessionLineBusinessActor, deps.taskTimingAuthority, to.actorId);
     }
     if (!hasDecisionAuthority(principal, projectId, "task")) fail("FORBIDDEN", "Task decision authority required");
-    if (!await deps.canReceiveHandoff?.(projectId, to.actorId))
-      fail("TEAM_MEMBER_UNKNOWN", "The recipient must have a current project Task identity");
+    await requirePersonalRecipient(deps, projectId, to.actorId);
     if (!tx.sessionLines) fail("CAPABILITY_UNAVAILABLE", "Session lines unavailable");
     await tx.sessionLines.assertNotQueuedInLine(task.id, operationId);
     await assertTaskDispatchAvailable(tx, task, operationId);
@@ -131,6 +140,7 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: TeamCo
     if (!previous || !active(previous)) fail("HANDOFF_INACTIVE", "No personal handoff to act on");
     if (previous.version !== c.expectedVersion) fail("VERSION_CONFLICT", "Handoff changed");
     if (c.type === "task.handoff.release") {
+      if (actorId !== previous.assignedBy) fail("DISPATCHER_REQUIRED", "Only the original dispatcher may release the handoff");
       await store.append({ ...previous, version, actorId, at, state: "released", note: c.reason });
     } else {
       if (previous.recipientActorId !== actorId) fail("RECIPIENT_MISMATCH", "Only the named recipient may respond");
