@@ -1,6 +1,6 @@
 // Opt-in built-app regression: build workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE.
-// 团队: the inner rail's sections (统筹安排, 职责, 复盘) open their pages and 职责 lists the roles; a role link opens its card; 复盘 lists the review
-// documents and switches to 分工讨论 in its own header (the views are no longer rail rows since the three spaces, docs/frontend/pages/team.md).
+// Under DEC-068 the project navigation opens 文档, where the 复盘 filter finds the reports.
+// The duty directory still links to each role on the dedicated role pages.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
@@ -29,6 +29,10 @@ const roles = [role(1, "前端实现", "active", "business"), role(2, "统筹", 
 const review = (n: number, title: string) => ({ projectId, id: id(100 + n), version: 1, currentRevisionId: id(200 + n), title, kind: "organization_review",
   status: "published", createdAt: stamp, updatedAt: stamp,
   organizationReview: { observedFrom: "2026-11-01T00:00:00.000Z", observedTo: "2026-11-08T00:00:00.000Z", timeZone: "Asia/Shanghai" } });
+const reviews = [review(1, "第 3 轮组织复盘"), review(2, "第 2 轮组织复盘")];
+const reviewBody = "第 2 轮的结论已记录，下一轮复核分工。";
+const revision = { projectId, documentId: reviews[1].id, id: reviews[1].currentRevisionId, revisionNumber: 1,
+  body: reviewBody, format: "markdown", mediaType: "text/markdown", author: "reviewer", createdAt: stamp };
 
 test("团队 opens its duty directory and organization reviews from project navigation",
   { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {
@@ -44,7 +48,12 @@ test("团队 opens its duty directory and organization reviews from project navi
         else if (url.pathname.startsWith(`${root}/roles/`) && (url.pathname.endsWith("/hosts") || url.pathname.endsWith("/bindings"))) value = [];
         else if (url.pathname.startsWith(`${root}/roles/`)) value = roles.find(item => url.pathname.includes(item.id)) ?? {};
         else if (url.pathname === `${root}/role-templates`) value = { templates: initialRoleTemplates.map(item => ({ ...item, state: "not-established", roleIds: [] })), roles, nextCursor: null };
-        else if (url.pathname === `${root}/documents` && url.searchParams.get("kind") === "organization_review") value = { items: [review(1, "第 3 轮组织复盘"), review(2, "第 2 轮组织复盘")], nextCursor: null };
+        else if (url.pathname === `${root}/documents` && url.searchParams.get("kind") === "organization_review") {
+          const search = url.searchParams.get("search") ?? "";
+          value = { items: reviews.filter(document => document.title.includes(search)), nextCursor: null };
+        }
+        else if (url.pathname === `${root}/documents/${reviews[1].id}`) value = { document: reviews[1], current: revision, adopted: revision };
+        else if (url.pathname === `${root}/documents/${reviews[1].id}/revisions/${revision.id}`) value = revision;
         else if (url.pathname === `${root}/runtime`) value = { available: true, error: null, allowedCwds: [], grants: [] };
         else if ([`${root}/runtime/sessions`, `${root}/runtime/runs`, `${root}/resident-queues`, `${root}/impacts`].includes(url.pathname)) value = [];
         else if (url.pathname === `${root}/orchestration/status`) value = { state: "active", running: false, busy: false, faults: [], lastError: null };
@@ -68,8 +77,9 @@ test("团队 opens its duty directory and organization reviews from project navi
     await page.goto(`${base}/p/${projectId}/roles`);
     await page.getByLabel("访问令牌").fill("fixture-token");
     await page.getByRole("button", { name: "进入", exact: true }).click();
+    await page.waitForURL(url => url.pathname === `/p/${projectId}/team`);
+    await page.evaluate(path => { location.hash = path; }, `/p/${projectId}/roles?propose=1`);
     await page.getByRole("heading", { name: "职责", exact: true }).waitFor();
-    const views = page.locator("aside[aria-label=项目导航]");
     const directory = page.getByRole("navigation", { name: "职责目录" });
     await directory.getByRole("link", { name: /前端实现/ }).waitFor();
     assert.deepEqual(await directory.locator(":scope > div > span").allTextContents(), ["业务职责 · 2", "系统职责 · 1", "提议与已关闭 · 1"]);
@@ -79,24 +89,26 @@ test("团队 opens its duty directory and organization reviews from project navi
     await page.locator(`#role-${id(3)}`).getByRole("heading", { name: "测试验收" }).waitFor();
     if (shots) await page.screenshot({ path: `${shots}/team-roles-1440.png` });
 
-    await views.getByRole("link", { name: "复盘", exact: true }).click();
-    await page.waitForURL(new RegExp(`/p/${projectId}/reviews`));
-    await page.getByRole("heading", { name: "组织复盘", exact: true }).waitFor();
-    const list = page.getByRole("list", { name: "复盘文档" });
-    await list.getByRole("link").first().waitFor();
-    assert.deepEqual(await list.getByRole("link").evaluateAll(links => links.map(link => link.querySelector("span.font-semibold")?.textContent)), ["第 3 轮组织复盘", "第 2 轮组织复盘"]);
-    assert.equal(await list.getByRole("link").first().getAttribute("href"), `/p/${projectId}/documents/${id(101)}?revision=${id(201)}`);
-    await page.getByLabel("搜索复盘文档").fill("第 2");
-    assert.equal(await list.getByRole("link").count(), 1);
+    await page.locator("[data-shell=sidebar]").getByRole("link", { name: "文档", exact: true }).click();
+    await page.getByRole("button", { name: "按时间查看", exact: true }).click();
+    await page.getByLabel("文档类型筛选").selectOption({ label: "复盘" });
+    await page.waitForURL(url => url.pathname === `/p/${projectId}/documents` && url.searchParams.get("kind") === "organization_review");
+    const list = page.getByRole("table").locator("a[data-document-title]");
+    await list.filter({ hasText: "第 2 轮组织复盘" }).waitFor();
+    assert.deepEqual(await list.allTextContents(), ["第 3 轮组织复盘", "第 2 轮组织复盘"]);
+    assert.equal(await list.first().getAttribute("href"), `/p/${projectId}/documents/${reviews[0].id}`);
+    await page.getByRole("searchbox", { name: "搜索文档" }).fill("第 2");
+    await list.filter({ hasText: "第 3 轮组织复盘" }).waitFor({ state: "detached" });
+    assert.deepEqual(await list.allTextContents(), ["第 2 轮组织复盘"]);
     if (shots) await page.screenshot({ path: `${shots}/team-reviews-1440.png` });
 
-    await page.getByRole("navigation", { name: "复盘的视图" }).getByRole("link", { name: "分工讨论", exact: true }).click();
-    await page.getByRole("heading", { name: "分工讨论", exact: true }).waitFor();
+    await page.getByRole("table").getByRole("link", { name: "第 2 轮组织复盘", exact: true }).click();
+    await page.waitForURL(url => url.pathname === `/p/${projectId}/documents/${reviews[1].id}`);
+    await page.getByRole("heading", { name: "第 2 轮组织复盘", exact: true, level: 1 }).waitFor();
+    await page.getByRole("tabpanel", { name: "排版", exact: true }).getByText(reviewBody, { exact: true }).waitFor();
     assert.equal(await page.getByRole("navigation", { name: "职责目录" }).count(), 0, "the role directory only shows with 职责");
 
-    // The section's name may carry its hint (N 个待回看) after it.
-    await views.getByRole("link", { name: /^职责/ }).first().click();
-    await page.waitForURL(url => url.pathname.endsWith("/roles"));
+    await page.evaluate(path => { location.hash = path; }, `/p/${projectId}/roles?role=${id(3)}`);
     await directory.getByRole("link", { name: /测试验收/ }).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), true, "no horizontal overflow at 390px");
