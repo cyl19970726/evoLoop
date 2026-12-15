@@ -26,7 +26,7 @@
 共同规则见[设计原则](../principles.md)。本页要分清的事实：
 
 - **目标卡片**用正文第一句和开头登记的日期；全文、约束、修订、提出里程碑和改动记录收在“展开目标全文”里。下面是里程碑路径（Waypoints）：按到期日等距排开，节点下写名字和“到期日 · 状态”；任务全关的实心；已达成灰、等回看琥珀、在做蓝，下附各状态个数。日期或进度没有读回时照实显示。
-- **离到期还差什么**分成并排的卡片：“还差你的 N 个回看结论”列出等回看的里程碑，链接到今天页的“要你决定”，没有不出；“还差 N 个里程碑在做”每个一句还差什么；“挡着的事”只在模型服务暂停时出，与外壳顶部提示同一读取、同一句话。
+- **离到期还差什么**用并排卡片列出回看、在做及阻塞。有 Task 决定权时，点里程碑名称直达当前目标中该项的“记录里程碑回看”；只有一项时也有同名入口。只读身份点名称查看详情。模型服务暂停时，“挡着的事”沿用外壳的提示。
 - **里程碑**只列页首目标的里程碑，按在做、等回看、其他状态、达成排列。没有时显示 0 项，其他目标计数留在底部卡片。打开的里程碑（`?stage=`，进入时滚入视野）显示到期日、状态、进度、“算做成”和任务；回看、接受、改动记录可折叠。其余每行显示名称、到期日、状态、进度和还差什么。
 - **还差什么**用未关闭任务数及状态；任务全关且未回看时写等回看结论；过期的前面写过期几天；缺记录时写未登记。
 - **所属任务**：按任务的里程碑归属。没关的在前，每项一行：一枚标签（被打回、在做、等验收、没人接等，同今天页的分组），任务名（点到任务页），以及“现在卡在谁手里”一句，与今天页、任务页一字不差。已关闭和已取消的收进“已关闭的 N 项”，展开后保留中文下一步和完整标识。
@@ -57,7 +57,7 @@
 | --- | --- | --- |
 | 页面、左栏 | `features/workflow/JourneyPage.tsx`（读入页首的返回入口）；任务的下一步与下一责任在 `apps/workbench/src/shared/workPresentation.ts`，名称在 `apps/workbench/src/shared/ui/RecordName.tsx` | `journey-browser.test.ts`、`decision-return-browser.test.ts` |
 | 里程碑状态、下一步、任务归属、回看先后 | `features/workflow/journeyPresentation.ts` | `journey-presentation.test.ts` |
-| 目标卡片、里程碑路径、还差什么的卡片 | `features/workflow/JourneyGoal.tsx`、`JourneyGoalGaps.tsx`、`journeyPresentation.ts`；路径图是 `packages/ui/src/components/progress.tsx` 的 Waypoints | `journey-presentation.test.ts`、`packages/ui/test/graphics.test.ts`、`stages-ci-browser.test.ts` |
+| 目标卡片、里程碑路径、还差什么的卡片 | `features/workflow/JourneyGoal.tsx`、`JourneyGoalGaps.tsx`、`journeyPresentation.ts`；路径图是 `packages/ui/src/components/progress.tsx` 的 Waypoints | `journey-presentation.test.ts`、`packages/ui/test/graphics.test.ts`、`stages-ci-browser.test.ts`、`goal-review-link-ci-browser.test.ts` |
 | 打开的里程碑、其余里程碑、未归属区 | `features/workflow/JourneyMilestones.tsx`、`journeyParts.tsx`；行的数据 `features/stages/journeyMilestones.ts` | `journey-goal-scope-ci-browser.test.ts`、`stages-ci-browser.test.ts`、`stage-closeout-ci-browser.test.ts` |
 | 读取 | `features/workflow/journeyRead.ts` | `journey-browser.test.ts` |
 | 目标与里程碑的写入、草稿与版本 | `features/workflow/JourneyForms.tsx`、`shared/command/CommandForm.tsx`、`shared/command/useCommand.ts` | `journey-drafts.test.ts`、`journey-browser.test.ts` |

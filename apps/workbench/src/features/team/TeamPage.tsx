@@ -4,7 +4,7 @@
 import * as React from "react";
 import { useIsFetching } from "@tanstack/react-query";
 import { AgentAvatar, Button, DayBars, ErrorState, Icon, IconButton, IdentityAvatar, LoadingState, Meter, Notice, StackedBar, StatusDot, cn, type AgentPresence, type Ground, type Tone } from "@evoloop/ui";
-import type { DecisionItem } from "@evoloop/contracts/decision-requests";
+import type { DecisionItem, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { MutationContext } from "../../shared/ActionForm";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
@@ -20,6 +20,7 @@ import { withReturn } from "../../shared/returnLink";
 import { personalHandoffSection, taskSectionHref } from "../../shared/taskNavigation";
 import { sessionClient } from "../../shared/sessionClient";
 import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
+import { taskBlockage } from "../../shared/workPresentation";
 import { buildArrangement, identityLook, isLeaderSession, readSessionDirectoryPages, sessionHref, usageTodayBySession, useAgentStatusOf, useUsageRead, type IdentityLook } from "../sessions";
 import { inboxKeys, readDecisions } from "../workflow";
 import { TeamGroupBlock, TeamGroupFlags, groupDutyLine, useTeamGroups, type GroupReading, type TeamGroups } from "../groups";
@@ -93,8 +94,15 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   const dutyCount = groups.filter(group => group.role).length;
   const notes = reviews.data?.notes ?? null;
   const leader = people.find(person => isLeaderSession(person.session)) ?? null;
+  const sessionAttention = decisions.data?.sessionAttention;
+  const attentionRead = Array.isArray(sessionAttention);
+  const attentionNote = decisions.isError && attentionRead ? "会话提醒这次重读没成功，下面沿用上次读到的提醒。"
+    : decisions.isError || (decisions.data && !attentionRead) ? "会话提醒这次没有读到。" : null;
   const ctx: RowContext = { projectId, duties, now, askedTasks, tasksRead: !!tasks.data, laterAt, usageRead: !!usage.data,
-    leaderKey: leader?.key ?? null, leaderNote: notes?.find(note => note.author === "leader") ?? null, unheldIds: new Set(board.unassigned.map(task => task.taskId)), readerId: principal.actorId, groups: teamGroups };
+    leaderKey: leader?.key ?? null, leaderNote: notes?.find(note => note.author === "leader") ?? null, unheldIds: new Set(board.unassigned.map(task => task.taskId)),
+    readerId: principal.actorId, groups: teamGroups,
+    sessionAttention: new Map(attentionRead ? sessionAttention.map(item => [`owned:${item.sessionId}`, item]) : []),
+    sessionStateText: session => status.rowStatusOf(session).text };
   const groupFlags = teamGroups.flagged.length;
   // A group whose customer waited past its limit waits on its owner: when that is the reader, it is one of the things that wait on them.
   const groupsAsking = teamGroups.flagged.filter(reading => reading.word === "you" && reading.group.ownerActorId === principal.actorId).map(reading => reading.group.label);
@@ -128,7 +136,8 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
         figureArt={spend ? <DayBars height={26} label="近 7 天每天的用量，今天在最右" values={spend.days.map(entry => entry.units)} /> : null} />
     </div>
     <MyHandoffs projectId={projectId} readerId={principal.actorId} rows={handoffs.data} failed={handoffs.isError} />
-    <FlaggedSection ctx={ctx} asked={asked} groups={groups} rows={flagRows} tasksRead={!!tasks.data} tasksError={tasks.isError ? errorText(tasks.error) : null} />
+    <FlaggedSection ctx={ctx} asked={asked} groups={groups} rows={flagRows} tasksRead={!!tasks.data}
+      tasksError={tasks.isError ? errorText(tasks.error) : null} attentionNote={attentionNote} />
     <PeopleSection ctx={ctx} groups={groups} people={people} tasksRead={!!tasks.data} />
     <ChangesSection projectId={projectId} histories={histories.data ?? null} failed={histories.isError && !histories.data} reviews={notes}
       reviewer={groups.find(group => /复盘/u.test(group.name))?.people[0] ?? null} leader={leader}
@@ -179,7 +188,10 @@ interface RowContext { projectId: string; duties: Duties; now: number; askedTask
   laterAt: ReadonlyMap<string, string>; usageRead: boolean; leaderKey: string | null; leaderNote: ReviewNote | null;
   /** The open tasks nobody holds. */
   unheldIds: ReadonlySet<string>;
-  readerId: string; groups: TeamGroups }
+  readerId: string; groups: TeamGroups;
+  sessionAttention: ReadonlyMap<string, SessionStallAttention>;
+  sessionStateText(session: Person["session"]): string;
+}
 
 /** One agent as itself: its own colour and mark (the team drawing gives every agent its own), with the state dot. */
 function PersonAvatar({ person, size = 28, ground = "card", dot = true, className }: { person: Person; size?: number; ground?: Ground; dot?: boolean; className?: string }) {
@@ -244,7 +256,9 @@ function flagHref(projectId: string, to: FlagTarget): string {
 const exceptionGrid = "grid min-w-0 grid-cols-1 items-center gap-x-5 gap-y-2 py-3.5 compact:grid-cols-[132px_200px_minmax(0,1fr)_auto]";
 const exceptionRow = `${exceptionGrid} border-t first:border-t-0`;
 
-function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError }: { ctx: RowContext; asked: DecisionItem[]; groups: DutyGroup[]; rows: Flag[]; tasksRead: boolean; tasksError: string | null }) {
+function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, attentionNote }: {
+  ctx: RowContext; asked: DecisionItem[]; groups: DutyGroup[]; rows: Flag[]; tasksRead: boolean; tasksError: string | null; attentionNote: string | null;
+}) {
   const shownAsked = asked.slice(0, flagRowLimit);
   const shown = rows.slice(0, flagRowLimit);
   const hidden = rows.slice(shown.length);
@@ -255,6 +269,7 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError }: { c
   const total = asked.length + rows.length + groupFlags.length;
   return <section aria-labelledby="team-flagged" id="team-flagged-block" className={pageSection}>
     <Heading id="team-flagged" text="出了状况的" count={tasksRead ? String(total) : undefined} warn={total > 0} side="等你的排最前；每行：怎么了 · 谁 · 接下来是谁的事" />
+    {attentionNote && <p className={cn(pageMuted, "m-0")} role="status">{attentionNote}</p>}
     {tasksError && !tasksRead && <Notice tone="error" title="任务这次没有读到">{tasksError}。谁手上有什么、哪些没人接，现在都说不准。</Notice>}
     {tasksError && tasksRead && <p className="m-0 text-caption text-warning" data-team-tasks-kept="">任务这次重读没成功，下面沿用上次读到的，可能已经变了。</p>}
     {(shownAsked.length > 0 || groupAsked > 0) && <div className="rounded-lg border border-warning/40 bg-warning-soft px-4 compact:px-4.5" data-team-asked="">
@@ -393,7 +408,20 @@ function TaskLine({ ctx, task, unheld = false, as }: { ctx: RowContext; task: Le
           <span className={stateTextFor(taskWordTone[word])}>{taskWordText[word]}</span></span>}
       <a href={href(ctx.projectId, "task", task.taskId)} className={pageLink}>{task.title}</a>
     </span>
+    {!as && task.phase === "blocked" && <TaskBlockage projectId={ctx.projectId} task={task} />}
     {tail && <span className="block text-caption text-muted-foreground">{tail}</span>}
+  </span>;
+}
+
+function TaskBlockage({ projectId, task }: { projectId: string; task: LeaderWorkTask }) {
+  const { impact, prerequisites, remaining, queue } = taskBlockage(task);
+  return <span className="block text-caption text-text-secondary [overflow-wrap:anywhere]">
+    {impact && <span className="block">{impact}</span>}
+    {prerequisites.length > 0 && <span className="block">等待前置任务{prerequisites.map(item =>
+      <React.Fragment key={item.taskId}>「<a href={href(projectId, "task", item.taskId)} className={pageLink}>{item.title}</a>」</React.Fragment>
+    )}{remaining}通过验收</span>}
+    {queue && <span className="block">{queue}</span>}
+    {!impact && !prerequisites.length && !queue && "任务受阻原因待核对"}
   </span>;
 }
 const dotTone = (tone: Tone): "running" | "waiting" | "blocked" | "idle" => tone === "running" || tone === "waiting" || tone === "blocked" ? tone : "idle";
@@ -405,15 +433,22 @@ function PersonRow({ ctx, person, top }: { ctx: RowContext; person: Person; top:
   const idleLong = person.idleMs !== null && person.idleMs > 24 * 3_600_000;
   // 统筹 with nothing in hand: when it last wrote its response, with the way to it (the drawing: 手上没有任务。…今天 09:14 写完。读今天的对账).
   const note = person.key === ctx.leaderKey ? ctx.leaderNote : null;
-  const word = idleLong ? `闲了 ${spanText(person.idleMs!)}` : personStateWord[person.state];
+  const word = idleLong ? `闲了 ${spanText(person.idleMs!)}`
+    : person.state === "stopped" ? "会话停住了" : personStateWord[person.state];
+  const sessionReason = person.state === "stopped" ? ctx.sessionStateText(person.session) : null;
+  const attention = ctx.sessionAttention.get(person.key);
   return <div className={personRow} data-team-person={person.name} data-state={person.state}>
-    <a href={sessionHref(ctx.projectId, person.key)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline hover:underline">
-      <PersonAvatar person={person} />
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate font-medium">{person.name}</span>
-        <span className={cn("text-caption", idleLong ? "text-warning" : stateText[personStateTone[person.state]])}>{word}</span>
-      </span>
-    </a>
+    <div className="min-w-0">
+      <a href={sessionHref(ctx.projectId, person.key)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline hover:underline">
+        <PersonAvatar person={person} />
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate font-medium">{person.name}</span>
+          <span className={cn("text-caption", idleLong ? "text-warning" : stateText[personStateTone[person.state]])}>{word}</span>
+        </span>
+      </a>
+      {sessionReason && <p className={cn(pageMuted, "m-0 mt-1 [overflow-wrap:anywhere]")}>{sessionReason}</p>}
+      {attention && <p className={cn(pageMuted, "m-0 mt-1 [overflow-wrap:anywhere]")}>会话提醒 · {attention.reason?.trim() || "原因暂未读到"}</p>}
+    </div>
     <div className="flex min-w-0 flex-col gap-1.5">
       {person.tasks.length ? person.tasks.slice(0, 3).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} />)
         : <span className="text-small text-text-secondary">{ctx.tasksRead ? "手上没有任务。" : "任务没读到，说不准手上有什么。"}

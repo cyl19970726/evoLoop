@@ -108,19 +108,23 @@ const queueHolds: Record<string, string> = {
 };
 type BlockFacts = Pick<LeaderWorkTask, "pendingImpactCount" | "dependencies" | "queueHold">;
 
-/** Each fact that holds this work, in words: "1 项依据变化待复核", "等待前置任务「前置结果」通过验收", "队列暂停：…". */
-export function blockedReasons(item: BlockFacts): string[] {
-  const reasons: string[] = [];
-  if (item.pendingImpactCount > 0) reasons.push(`${item.pendingImpactCount} 项依据变化待复核`);
+/** The same blockers feed plain-language next steps and task links on the team page. */
+export function taskBlockage(item: BlockFacts) {
+  const impact = item.pendingImpactCount > 0 ? `${item.pendingImpactCount} 项依据变化待复核` : null;
   const waiting = item.dependencies.filter(dependency => !dependency.acceptanceSatisfied);
-  if (waiting.length) {
-    const named = waiting.slice(0, 3).map(dependency => `「${dependency.title.trim() || "名称待读取"}」`).join("");
-    reasons.push(`等待前置任务${named}${waiting.length > 3 ? `等 ${waiting.length} 项` : ""}通过验收`);
-  }
+  const prerequisites = waiting.slice(0, 3).map(dependency => ({ taskId: dependency.taskId, title: dependency.title.trim() || "名称待读取" }));
+  const remaining = waiting.length > prerequisites.length ? `等 ${waiting.length} 项` : "";
   // A dependency hold says the same as the prerequisites above; acceptance is not a block.
-  if (item.queueHold && item.queueHold !== "awaiting_acceptance" && !(item.queueHold === "dependency" && waiting.length))
-    reasons.push(`队列暂停：${queueHolds[item.queueHold] ?? "原因待核对"}`);
-  return reasons;
+  const queue = item.queueHold && item.queueHold !== "awaiting_acceptance" && !(item.queueHold === "dependency" && waiting.length)
+    ? `队列暂停：${queueHolds[item.queueHold] ?? "原因待核对"}` : null;
+  return { impact, prerequisites, remaining, queue };
+}
+
+/** The words for a Task's next step. */
+export function blockedReasons(item: BlockFacts): string[] {
+  const { impact, prerequisites, remaining, queue } = taskBlockage(item);
+  const named = prerequisites.map(dependency => `「${dependency.title}」`).join("");
+  return [impact, named ? `等待前置任务${named}${remaining}通过验收` : null, queue].filter((reason): reason is string => reason !== null);
 }
 
 /** The next step for one piece of work: blocked work names what holds it, rework after the consumer's answer says so; every other phase uses `workNextStep`. */
