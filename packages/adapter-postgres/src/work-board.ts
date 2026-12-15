@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import { readLeaderWorkPhaseCounts } from "./work-index.js";
 import { GATE_ATTENTION_MINUTES, IDLE_MESSAGE_WAIT_MINUTES, type SchedEvent, SchedEventsPage, WorkBoardInFlight, WorkBoardLeaderItem, WorkBoardQueueItem, WorkBoardSession, WorkBoardSnapshot, WorkBoardWaitingTask, WorkBoardWork } from "@evoloop/contracts/work-board";
+import type { WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode } from "@evoloop/contracts/work-board";
 
 type Db = Pick<Pool, "query">;
 const iso = (v: Date | string | null): string | null => v === null ? null : v instanceof Date ? v.toISOString() : v;
@@ -72,6 +73,84 @@ export async function readSchedEvents(db: Db, projectId: string, query: SchedEve
     prior: r.prior_state, next: r.new_state,
   }));
   return { items, cursor: items.at(-1)?.seq ?? (timed ? head : query.after ?? head), head, resetRequired: false, more: rows.length > query.limit };
+}
+
+interface RecoveryDecisionRow {
+  decision_id: string;
+  session_id: string;
+  cause_id: string;
+  kind: WorkBoardRecoveryDecision["kind"];
+  actor_id: string;
+  created_at: Date;
+}
+
+function recoveryDecision(projectId: string, row: RecoveryDecisionRow): WorkBoardRecoveryDecision {
+  return {
+    id: row.decision_id, sessionId: row.session_id, causeId: row.cause_id, kind: row.kind, actorId: row.actor_id,
+    at: row.created_at.toISOString(), link: `/api/projects/${projectId}/work-board/recovery-decisions/${row.decision_id}`,
+  };
+}
+
+export async function readWorkBoardRecoveryDecision(db: Db, projectId: string, id: string): Promise<WorkBoardRecoveryDecision | null> {
+  const { rows: [row] } = await db.query<RecoveryDecisionRow>(`SELECT decision_id,session_id,cause_id,kind,actor_id,created_at
+    FROM session_recovery_decision WHERE project_id=$1 AND decision_id=$2`, [projectId, id]);
+  return row ? recoveryDecision(projectId, row) : null;
+}
+
+const MAX_RECOVERY_EPISODES = 10_000;
+
+/** One consistent read of confirmed endpoints. A terminal event alone does not prove the recovery gate closed. */
+export async function readWorkBoardRecovery(db: Db, projectId: string, from: string, through: string): Promise<{
+  episodes: WorkBoardRecoveryEpisode[]; truncated: boolean;
+}> {
+  if (Date.parse(through) <= Date.parse(from)) return { episodes: [], truncated: false };
+  const { rows } = await db.query(`
+    WITH decisions AS (
+      SELECT decision_id,session_id,cause_id,kind,actor_id,created_at,
+        lag(created_at) OVER (PARTITION BY session_id ORDER BY expected_gate_version) AS prior_recovery
+      FROM session_recovery_decision WHERE project_id=$1 AND kind IN ('resume','retry_failed')
+    ), endpoints AS (
+      SELECT *, NULL::timestamptz AS blocked_since, NULL::integer AS gate_version, NULL::timestamptz AS gate_updated_at
+      FROM decisions WHERE created_at >= $2
+      UNION ALL
+      SELECT NULL,g.session_id,g.cause_id,NULL,NULL,NULL,
+        (SELECT max(d.created_at) FROM decisions d WHERE d.session_id=g.session_id),
+        g.blocked_since,g.version,g.updated_at
+      FROM session_recovery_gate g
+      WHERE g.project_id=$1 AND g.phase='blocked' AND (g.blocked_since IS NULL OR g.blocked_since < $3)
+    ), failures AS (
+      SELECT session_id,subject_id,at,seq FROM sched_event
+      WHERE project_id=$1 AND at < $3
+        AND ((subject_kind='message' AND kind IN ('message.unknown','message.failed'))
+          OR (subject_kind='run' AND kind='task.run_ended' AND new_state IN ('unknown','failed','interrupted')))
+    ), matched AS (
+      SELECT DISTINCT ON (p.session_id,p.decision_id)
+        p.*, f.seq AS event_seq,f.at AS event_at
+      FROM endpoints p LEFT JOIN failures f
+        ON f.session_id=p.session_id AND f.subject_id=p.cause_id
+        AND (p.blocked_since IS NULL OR f.at=p.blocked_since)
+        AND (p.prior_recovery IS NULL OR f.at > p.prior_recovery)
+        AND f.at <= COALESCE(p.created_at,p.gate_updated_at)
+      ORDER BY p.session_id,p.decision_id,f.at,f.seq
+    )
+    SELECT m.*,rr.proposal->>'title' AS role_title
+    FROM matched m
+    JOIN runtime_session s ON s.project_id=$1 AND s.session_id=m.session_id
+    LEFT JOIN role_definition d ON d.project_id=$1 AND d.role_id::text=s.role_id
+    LEFT JOIN role_revision rr ON rr.project_id=$1 AND rr.role_id=d.role_id AND rr.revision_id=d.current_revision_id
+    WHERE m.event_seq IS NOT NULL OR m.blocked_since IS NOT NULL
+      OR m.created_at < $3 OR (m.decision_id IS NULL AND m.gate_updated_at < $3)
+    ORDER BY COALESCE(m.event_at,m.blocked_since,m.created_at,m.gate_updated_at),m.session_id,m.decision_id
+    LIMIT $4
+  `, [projectId, from, through, MAX_RECOVERY_EPISODES + 1]);
+  const episodes: WorkBoardRecoveryEpisode[] = rows.slice(0, MAX_RECOVERY_EPISODES).map(row => ({
+    sessionId: row.session_id, roleTitle: row.role_title, causeId: row.cause_id,
+    start: row.event_seq !== null ? { kind: "event", at: iso(row.event_at)!, seq: num(row.event_seq) }
+      : row.blocked_since ? { kind: "gate", at: iso(row.blocked_since)!, version: row.gate_version,
+        link: `/api/projects/${projectId}/runtime/sessions/${row.session_id}/recovery` } : null,
+    recovery: row.decision_id ? recoveryDecision(projectId, row as RecoveryDecisionRow) : null,
+  }));
+  return { episodes, truncated: rows.length > MAX_RECOVERY_EPISODES };
 }
 
 const LIMITS = { sessions: 200, queue: 600, ready: 100, leader: 100, flight: 300 };
