@@ -1,8 +1,9 @@
 // Built-app regression for the finish of the team space and the agent page against the drawings (tools/design-canvas TeamE and AgentE,
-// docs/frontend/pages/team.md and sessions.md). The agent page: the header's small line is the layer alone (the status sentence is the chip's
-// hint), the conversation is one column at most 720px wide from the left with 18px between entries, a reply's and a message's quiet line shows on
-// hover, the round in progress says what it said and then shows its activity card open, a step's duration shows on hover, the composer is a
-// 1px line-strong card whose hint lines take no room until it is used, and the right column's first row ends with 收起右栏. 统筹安排: the
+// docs/frontend/pages/team.md and sessions.md; the agent page as the owner approved it on 2026-12-15). The agent page: the header's small line says
+// what the seat does and its duty (the status sentence is the chip's hint), the conversation is one column at most 720px wide from the left with 18px
+// between entries, a reply's and a message's quiet line shows on hover, every round's steps fold to one line and open in place to the activity card,
+// a step's duration shows on hover, the composer is a 1px line-strong card whose hint lines take no room until it is used, and the right column keeps
+// the shell's head row with 收起右栏. 统筹安排: the
 // business table's columns are the drawing's, a row's expand button shows on hover, 今天的用量's limit links to 项目用量, and 重新读取 turns
 // until every read it asked for is back. 分工讨论 offers 准备讨论 once, in its header; a question's 其他 text box has the composer's edge.
 // Over the screenshot fixture (FIXTURE_ACTIVE_ROUND adds a round in progress) at 1440 × 900 unless a subtest says otherwise.
@@ -42,22 +43,51 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     return { page, context, errors };
   };
   const opacity = (locator: Browserless) => locator.evaluate((el: HTMLElement) => Number(getComputedStyle(el).opacity));
+  // Where a fade ends: under load a transition can start a frame late (no animation yet to wait on), so read again until it settles (at most 2 s).
+  const settle = async (page: Browserless, locator: Browserless, want: number) => {
+    for (let i = 0; i < 40; i++) { const now = await opacity(locator); if (now === want) return now; await page.waitForTimeout(50); }
+    return opacity(locator);
+  };
   const finishTransitions = (locator: Browserless) => locator.evaluateAll(async (elements: HTMLElement[]) => {
-    await Promise.all(elements.flatMap(el => el.getAnimations()).map(animation => animation.finished));
+    // A transition that another one replaces is cancelled (its promise rejects); the opacity read after this says where it ended.
+    // Wait again while a replacing transition still runs (at most a few rounds).
+    for (let round = 0; round < 10; round++) {
+      const running = elements.flatMap(el => el.getAnimations());
+      if (!running.length) break;
+      await Promise.all(running.map(animation => animation.finished.catch(() => undefined)));
+    }
   });
+  // A round's steps start folded to one line (owner-approved drawing of 2026-12-15, decision 3): open every folded round on screen.
+  const openSteps = async (page: Browserless) => {
+    const folded = page.locator(".workspace-tools-toggle[aria-expanded=false]").filter({ visible: true });
+    for (let guard = 0; guard < 20 && await folded.count(); guard++) await folded.first().click();
+    await page.waitForTimeout(400);   // the last fold has finished opening
+  };
+  const groupOf = (page: Browserless, entry: string) => page.getByRole("log", { name: "消息与工具时间线" }).locator(".workspace-tools").filter({ has: page.locator(`[data-steps-of~="${entry}"]`) }).locator(".workspace-tools-toggle");
+  // 运行环境与诊断 (and, inside it, 记录、来源与原始标识): reached from the ··· menu on every width; on a phone it opens the column as a sheet.
+  const openDiagnostics = async (page: Browserless, records = false) => {
+    await page.locator("[data-agent-menu]").filter({ visible: true }).first().click();
+    await page.getByRole("menuitem", { name: /运行环境与诊断/ }).click();
+    const fold = page.locator("[data-agent-diagnostics]").filter({ visible: true }).first();
+    await fold.locator("[data-state=open]").first().waitFor();
+    if (records) await fold.getByRole("button", { name: "记录、来源与原始标识" }).click();
+    return fold;
+  };
 
   await t.test("the agent page", async () => {
     const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
     t.after(() => context.close());
     const timeline = page.getByRole("log", { name: "消息与工具时间线" });
     await timeline.locator('[data-workspace-entry="answer-active"]').waitFor();
+    assert.equal(await page.locator(".workspace-tools-toggle[aria-expanded=true]").filter({ visible: true }).count(), 0, "every round's steps start folded, the one in progress too");
+    await openSteps(page);
     await timeline.locator('[data-workspace-entry="tool-change"]').waitFor();
 
-    // Header: 16px above and below, 32px at the sides; the small line is the layer alone; the status sentence is the chip's hint and is read with it.
+    // Header: 16px above and below, 32px at the sides; the small line says what the seat does and its duty; the status sentence is the chip's hint and is read with it.
     const header = page.locator(".session-detail-header");
     const pad = await header.evaluate((el: HTMLElement) => { const s = getComputedStyle(el); return [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft].join(" "); });
     assert.equal(pad, "16px 32px 16px 32px", "the header band's padding is the drawing's");
-    assert.equal((await header.locator("h1 + p").innerText()).trim(), "业务层的智能体", "the small line under the name says the layer and nothing else");
+    assert.equal((await header.locator("h1 + p").innerText()).trim(), "实现工作台页面并交付可用版本 · 业务职责「功能开发」", "the small line under the name says what the seat does and its duty");
     const status = header.locator("[data-header-status]");
     const sentence = (await status.locator(".session-status-badge").textContent())!.trim();
     assert.ok(sentence.length > 0);
@@ -84,8 +114,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(await replyLine.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the line is laid over the gap, so the rhythm stays");
     assert.equal(await opacity(replyLine), 0, "at rest it is not shown");
     await reply.hover();
-    await finishTransitions(replyLine);
-    assert.equal(await opacity(replyLine), 1, "hovering the reply shows it");
+    assert.equal(await settle(page, replyLine, 1), 1, "hovering the reply shows it");
     // Shown, it lies in the 18px gap and ends above the next entry: it never takes a press meant for what follows.
     const clear = (line: Browserless) => line.evaluate((el: HTMLElement) => { const entry = el.closest("[data-workspace-entry]")!;
       let next = entry.nextElementSibling; while (next && next.getBoundingClientRect().height === 0) next = next.nextElementSibling;
@@ -100,15 +129,18 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(await bubble.locator("xpath=..").evaluate((el: HTMLElement) => getComputedStyle(el).maxWidth), "80%", "at most 80% of the column, as the drawing's");
     const messageLine = message.locator("[data-bubble-footer=quiet]");
     await page.mouse.move(5, 5);
-    await finishTransitions(messageLine);
-    assert.equal(await opacity(messageLine), 0);
-    await message.locator("[data-bubble-footer]").locator("xpath=preceding-sibling::div[1]").hover();
-    await finishTransitions(messageLine);
-    assert.equal(await opacity(messageLine), 1);
+    assert.equal(await settle(page, messageLine, 0), 0);
+    // The live conversation can scroll a little while it refreshes, moving the bubble from under a still pointer: point at it again until its line shows.
+    let shown = 0;
+    for (let i = 0; i < 10 && shown !== 1; i++) {
+      await message.locator("[data-bubble-footer]").locator("xpath=preceding-sibling::div[1]").hover();
+      shown = await settle(page, messageLine, 1);
+    }
+    assert.equal(shown, 1, "hovering the message shows its line");
     const messageClear = await clear(messageLine);
     assert.ok(messageClear !== null && messageClear >= 1, `the message's line ends above the next entry (${messageClear}px)`);
 
-    // The round in progress, as the drawing: what it said first, then its activity card, open, with every step in the record's order.
+    // The round in progress: what it said first, then its activity card (opened above), with every step in the record's order.
     const order = await timeline.evaluate((el: HTMLElement) => {
       const said = el.querySelector('[data-workspace-entry="answer-active"]'), card = el.querySelector('[data-workspace-entry="tool-read-1"]')?.closest(".workspace-tools");
       return said && card ? !!(said.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
@@ -140,47 +172,44 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.ok(((await host.boundingBox())?.width ?? 0) <= 720.5, "the composer is at most 720px wide");
     // The running fixture offers both choices. The destination stays above the box and the key hints take no room.
     const note = host.locator("[data-destination]"), hints = host.locator("[data-composer-hints]");
-    const ways = host.getByRole("group", { name: "发送方式" });
-    await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).waitFor();
-    assert.equal(await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).isVisible(), true);
+    const ways = host.getByRole("radiogroup", { name: "发送方式" });
+    await ways.getByRole("radio", { name: "插话" }).waitFor();
+    assert.equal(await host.getByRole("button", { name: "发送（排队）", exact: true }).isVisible(), true);
     assert.match(await note.innerText(), /默认排在这一轮之后，不打断它/, "where the message goes is shown without focus");
     assert.ok(((await note.boundingBox())?.height ?? 0) > 10);
     assert.equal((await note.innerText()).match(/排在这一轮之后/g)?.length, 1, "the default is stated once in the destination");
     assert.equal(await host.locator("[data-composer-meta]").getByText(/排在这一轮之后/).count(), 0);
-    assert.match(await hints.innerText(), /模型[\s\S]*Enter 排到这一轮之后 · ⌘\/Ctrl\+Enter 插入当前这一轮/);
+    assert.match(await hints.innerText(), /模型[\s\S]*⌘\/Ctrl\+Enter 插话/);
     assert.equal(await hints.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the hints take no room");
     assert.equal(await opacity(hints), 0);
     const sendAt = await host.locator("[data-composer-tools] button").last().boundingBox();
     await box.focus();
-    await finishTransitions(hints);
-    assert.equal(await opacity(hints), 1, "the hints show while the composer holds the focus");
+    assert.equal(await settle(page, hints, 1), 1, "the hints show while the composer holds the focus");
     assert.deepEqual(await host.locator("[data-composer-tools] button").last().boundingBox(), sendAt, "showing them moves no button under a click");
     const link = host.getByRole("button", { name: "关联当前任务" });
     assert.equal(Math.round((await link.boundingBox())?.width ?? 0), 36, "关联当前任务 is the drawing's 36px button");
 
-    // The right column's first row: the switch, 重新读取 and 收起右栏, which closes the column (会话详情 in the header opens it again).
-    const panel = page.locator(".session-panel").filter({ visible: true }).first();
-    const close = panel.getByRole("button", { name: "收起右栏" });
-    const [closeBox, tabsBox] = [await close.boundingBox(), await panel.getByRole("tablist", { name: "动态与资料库" }).boundingBox()];
-    assert.ok(closeBox && tabsBox && Math.abs((closeBox.y + closeBox.height / 2) - (tabsBox.y + tabsBox.height / 2)) < 4 && closeBox.x > tabsBox.x + tabsBox.width, "收起右栏 ends the switch's row");
-    await close.click();
+    // The right column keeps the shell's head row: 收起右栏 closes the column and 展开右栏 brings it back.
+    const rightColumn = page.getByRole("complementary", { name: "右栏" });
+    await rightColumn.getByRole("button", { name: "收起右栏" }).click();
     await page.locator(".session-panel").filter({ visible: true }).waitFor({ state: "detached" }).catch(() => undefined);
     assert.equal(await page.locator(".session-panel").filter({ visible: true }).count(), 0, "the column is closed");
-    assert.equal(await header.getByRole("button", { name: "会话详情" }).getAttribute("aria-expanded"), "false");
+    await page.getByRole("button", { name: "展开右栏" }).filter({ visible: true }).first().click();
+    await page.locator(".session-panel").filter({ visible: true }).first().locator("section[aria-label=手上的活]").waitFor();
     assert.deepEqual(errors, []);
   });
 
-  await t.test("at 1280 with the right column open, the header keeps its chips on the name's row and no status sentence to cut", async () => {
+  await t.test("at 1280 with the right column open, the header keeps its chip and ··· on the name's row and no status sentence to cut", async () => {
     const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, 1280, 800);
     t.after(() => context.close());
     const header = page.locator(".session-detail-header");
     await header.locator("[data-header-status]").waitFor();
-    if (await header.getByRole("button", { name: "会话详情" }).getAttribute("aria-expanded") !== "true") await header.getByRole("button", { name: "会话详情" }).click();
-    await page.locator(".session-panel").filter({ visible: true }).first().waitFor();
+    // At 1100 and up the page opens the column on arrival, beside the page.
+    await page.locator(".session-panel").filter({ visible: true }).first().locator("section[aria-label=手上的活]").waitFor();
     assert.equal(await page.getByRole("dialog").count(), 0, "at 1280 the column stands beside the page, not over it");
-    const [name, chip, task] = [await header.locator("h1").boundingBox(), await header.locator("[data-header-status]").boundingBox(), await header.locator("[data-header-status] + a").boundingBox()];
+    const [heading, chip, menu] = [await header.locator("h1").locator("xpath=..").boundingBox(), await header.locator("[data-header-status]").boundingBox(), await header.locator("[data-agent-menu]").boundingBox()];
     const middle = (box: { y: number; height: number } | null) => box ? box.y + box.height / 2 : NaN;
-    assert.ok(Math.abs(middle(chip) - middle(name)) < 14 && Math.abs(middle(task) - middle(name)) < 14, `the state and the task chips are on the name's row (${JSON.stringify({ name, chip, task })})`);
+    assert.ok(Math.abs(middle(chip) - middle(heading)) < 14 && Math.abs(middle(menu) - middle(heading)) < 14, `the state chip and ··· are on the name's row (${JSON.stringify({ heading, chip, menu })})`);
     assert.equal(await header.locator("h1 + p").evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth), true, "the small line is whole");
     assert.deepEqual(errors, []);
   });
@@ -189,10 +218,12 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
     t.after(() => context.close());
     const timeline = page.getByRole("log", { name: "消息与工具时间线" });
-    await timeline.locator('[data-workspace-entry="tool-change"]').waitFor();
-    const cardOf = (entry: string) => timeline.locator(".workspace-tools").filter({ has: page.locator(`[data-workspace-entry="${entry}"]`) }).locator(".workspace-tools-toggle");
-    assert.equal(await cardOf("tool-3").getAttribute("aria-expanded"), "true", "the newest finished round is open");
-    // A folded card lists no steps, so the oldest round is the first group.
+    await timeline.locator('[data-workspace-entry="answer-active"]').waitFor();
+    const cardOf = (entry: string) => groupOf(page, entry);
+    // Every round starts folded; the reader opens the newest finished one.
+    assert.equal(await cardOf("tool-3").getAttribute("aria-expanded"), "false", "the newest finished round starts folded");
+    await cardOf("tool-3").click();
+    await timeline.locator('[data-workspace-entry="tool-3"]').waitFor();
     const oldest = timeline.locator(".workspace-tools").first().locator(".workspace-tools-toggle");
     assert.equal(await oldest.getAttribute("aria-expanded"), "false", "an older one is folded");
     // The round in progress ends and the next one starts, as the live read says it.
@@ -203,9 +234,9 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       entries: [{ id: "tool-next", kind: "tool", name: "Read file", summary: "Read file docs/frontend/pages/sessions.md", state: "running", turnId: "turn-6", nativeItemId: "tool-next",
         nativeKind: null, author: { kind: "native", id: null, label: "原生工具" }, origin: null, occurredAt: stamp(0.4), observedAt: stamp(0.4), freshness: "live", truncated: false,
         durationMs: null, exitCode: null, detailAvailable: false, detailReason: null }] }) }));
-    await timeline.locator('[data-workspace-entry="tool-next"]').waitFor();
-    assert.equal(await cardOf("tool-next").getAttribute("aria-expanded"), "true", "the new round's card is open");
-    assert.equal(await cardOf("tool-change").getAttribute("aria-expanded"), "true", "the round that just ended is open");
+    await timeline.locator('[data-steps-of~="tool-next"]').waitFor();
+    assert.equal(await cardOf("tool-next").getAttribute("aria-expanded"), "false", "the new round's steps are one folded line");
+    assert.equal(await cardOf("tool-change").getAttribute("aria-expanded"), "false", "the round that just ended stays folded");
     assert.equal(await cardOf("tool-3").getAttribute("aria-expanded"), "true", "the card the reader had open stays open: what they read does not jump");
     assert.equal(await oldest.getAttribute("aria-expanded"), "false", "a card first seen folded stays folded");
     assert.deepEqual(errors, []);
@@ -215,7 +246,9 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, 1440, 640);
     t.after(() => context.close());
     const timeline = page.getByRole("log", { name: "消息与工具时间线" });
-    await timeline.locator('[data-workspace-entry="tool-change"]').waitFor();
+    await timeline.locator('[data-workspace-entry="answer-active"]').waitFor();
+    await groupOf(page, "tool-3").click();   // the reader opened the round before
+    await timeline.locator('[data-workspace-entry="tool-3"]').waitFor();
     await page.waitForTimeout(600);   // the landing on the last reply has settled
     const card = timeline.locator(".workspace-tools").filter({ has: page.locator('[data-workspace-entry="tool-3"]') });
     assert.equal(await card.locator(".workspace-tools-toggle").getAttribute("aria-expanded"), "true");
@@ -253,7 +286,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       entries: [{ id: "tool-next", kind: "tool", name: "Read file", summary: "Read file docs/frontend/pages/sessions.md", state: "running", turnId: "turn-6", nativeItemId: "tool-next",
         nativeKind: null, author: { kind: "native", id: null, label: "原生工具" }, origin: null, occurredAt: stamp(0.4), observedAt: stamp(0.4), freshness: "live", truncated: false,
         durationMs: null, exitCode: null, detailAvailable: false, detailReason: null }] }) }));
-    await timeline.locator('[data-workspace-entry="tool-next"]').waitFor({ state: "attached" });
+    await timeline.locator('[data-steps-of~="tool-next"]').waitFor({ state: "attached" });
     await page.waitForTimeout(600);
     const after = await at();
     assert.ok(Math.abs(after - before.top) <= 1, `what the reader is on stays where it was (${before.top} → ${after})`);
@@ -274,7 +307,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     for (const path of [`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`]) {
       const { page, context, errors } = await open(path, 1180, 820, true);
       assert.deepEqual(await page.evaluate(() => [matchMedia("(pointer: coarse)").matches, matchMedia("(hover: hover)").matches]), [true, false], "the page sees a touch screen without hover");
-      if (path.includes("sessions")) await page.locator('[data-workspace-entry="tool-change"]').waitFor(); else await page.locator("[data-agent-detail-toggle]").first().waitFor();
+      if (path.includes("sessions")) { await page.locator('[data-workspace-entry="answer-active"]').waitFor(); await openSteps(page); await page.locator('[data-workspace-entry="tool-change"]').waitFor(); }
+      else await page.locator("[data-agent-detail-toggle]").first().waitFor();
       await page.waitForTimeout(260);
       const parts = await quietParts(page);
       const kinds = path.includes("sessions") ? ["message", "reply", "duration", "detail"] : ["expand"];
@@ -289,9 +323,10 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
   await t.test("on a phone the column is a sheet with its own close button, and the page's 收起右栏 stays out of it", async () => {
     const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, 390, 844);
     t.after(() => context.close());
-    await page.locator(".session-detail-header").getByRole("button", { name: "会话详情" }).click();
+    await page.getByRole("button", { name: "展开右栏" }).filter({ visible: true }).first().click();
     const sheet = page.locator(".session-panel").filter({ visible: true }).first();
-    await sheet.getByRole("tab", { name: "动态" }).waitFor();
+    await sheet.locator("[data-agent-diagnostics]").waitFor();
+    await page.getByRole("button", { name: "关闭右栏" }).filter({ visible: true }).first().waitFor();
     assert.equal(await sheet.getByRole("button", { name: "收起右栏" }).filter({ visible: true }).count(), 0, "one way to close: the sheet's own");
     assert.deepEqual(errors, []);
   });
@@ -304,6 +339,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`, width, height, touch);
       const timeline = page.getByRole("log", { name: "消息与工具时间线" });
       await timeline.locator('[data-workspace-entry="message:m3"]').waitFor();
+      await openSteps(page);
+      await timeline.locator('[data-step-action]').first().waitFor();
       if (font) { await page.addStyleTag({ content: `*, *::before, *::after { font-family: "${font}" !important; }` }); await page.waitForTimeout(300); }
       // Down the middle of each action, every half pixel: where a press lands on the action, and how far that reach ends above the next entry.
       // A faded line lets the pointer through (F-16): each action is focused first, which brings its line up, as hovering its entry does.
@@ -332,7 +369,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     }
   });
 
-  await t.test("how many ordinary replies the grant has used, and when the execution state was read, are small lines under 详情与来源: a phone reaches them through 会话详情, an unread count is not 0, and a failed reread says it is the earlier one", async () => {
+  await t.test("how many ordinary replies the grant has used, and when the execution state was read, are small lines under 记录、来源与原始标识: a phone reaches them through ··· → 运行环境与诊断, an unread count is not 0, and a failed reread says it is the earlier one", async () => {
     const path = `/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`;
     for (const [width, height, touch] of [[1440, 900, false], [390, 844, true]] as const) {
       const label = `${width}`;
@@ -351,9 +388,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       await page.locator("[data-workspace-entry]").first().waitFor();
       const composer = page.locator(".session-composer-host");
       assert.doesNotMatch(await composer.innerText(), /读于/, `${label}: the composer does not carry it`);
-      // A tap on 会话详情 on a phone opens the sheet with 详情与来源 open; on a wide screen the section is at the foot of the column.
-      if (touch) await page.locator(".session-detail-header").getByRole("button", { name: "会话详情" }).tap();
-      else await page.locator(".session-panel").filter({ visible: true }).first().locator("summary", { hasText: "详情与来源" }).click();
+      // ··· → 运行环境与诊断 → 记录、来源与原始标识, on a phone in the column's sheet; on a wide screen at the foot of the column.
+      await openDiagnostics(page, true);
       const line = page.locator("[data-execution-read]").filter({ visible: true });
       await line.waitFor();
       assert.match(await line.innerText(), /^执行状态读于 \S.*\d$/, `${label}: the line says when, and nothing more while the read is current`);
@@ -380,6 +416,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     try {
       const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
       const panel = page.locator(".session-panel").filter({ visible: true }).first();
+      await openDiagnostics(page);
       const materials = panel.locator("section[aria-label=它能用的资料]");
       await materials.scrollIntoViewIfNeeded();
       const duties = materials.locator("[data-duty-materials]");
@@ -405,6 +442,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
     t.after(() => context.close());
     const timeline = page.getByRole("log", { name: "消息与工具时间线" });
+    await timeline.locator('[data-workspace-entry="answer-active"]').waitFor();
+    await openSteps(page);
     await timeline.locator('[data-workspace-entry="tool-change"]').waitFor();
     await page.mouse.move(5, 5);
     const shown = (locator: Browserless) => locator.evaluate((el: HTMLElement) => Number(getComputedStyle(el).opacity));
@@ -430,7 +469,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await details.waitFor({ state: "attached" });
     assert.equal(await shown(messageLine), 0, "message:m3 starts with its footer hidden");
     assert.equal(await focused(), false);
-    for (let tab = 0; tab < 50 && !await focused(); tab++) await page.keyboard.press("Tab");
+    // Focus starts at the opened steps and Tab wraps round the whole page (rail, sidebar, header) before it reaches the message above them.
+    for (let tab = 0; tab < 80 && !await focused(); tab++) await page.keyboard.press("Tab");
     assert.ok(await focused(), "Tab must reach 消息详情 on message:m3");
     await waitForFooterOpacity(messageFooter, 1, "message:m3 消息详情");
     assert.ok(await focused(), "消息详情 still holds focus when its footer is fully visible");
@@ -460,10 +500,11 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
   await t.test("the composer's lines follow the table in sessions.md, and none promises more than the service says", async subtest => {
     const grant = "配置准入已核对；执行前仍需核对原生完整执行配置、Task 答复顺序与持久占用。保存消息不保证回复。";
     const idle: Array<[string, { state: string; reason: string } | null, string]> = [
-      ["执行前待核验", { state: "unverified", reason: grant }, `它现在空闲。这条消息保存为待处理消息。${grant}`],
-      ["普通自动回复未启用", { state: "disabled", reason: "普通自动回复未启用；保存后当前不会启动此会话。" }, "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。"],
-      ["受限", { state: "blocked", reason: "当前发送人与接收会话没有完整的精确授权。" }, "它现在空闲。这条消息保存为待处理消息，现在不能预期自动处理。当前发送人与接收会话没有完整的精确授权。"],
-      ["旧服务没给状态", null, "它现在空闲。这条消息保存为待处理消息，不能预期回复。服务没有给出普通回复的执行状态。"],
+      // Plain words: the service's operator sentence (the reason) is never repeated on the line; a cause shows only from a reason code.
+      ["执行前待核验", { state: "unverified", reason: grant }, "它现在空闲：这条消息按顺序交给它，不保证回复。"],
+      ["普通自动回复未启用", { state: "disabled", reason: "普通自动回复未启用；保存后当前不会启动此会话。" }, "它现在空闲：这条消息会存下，但它不会自己处理。"],
+      ["受限", { state: "blocked", reason: "当前发送人与接收会话没有完整的精确授权。" }, "它现在空闲：这条消息会存下，但它现在处理不了。"],
+      ["旧服务没给状态", null, "它现在空闲：这条消息会存下，但这里确定不了它会不会处理。"],
     ];
     for (const [name, execution, above] of [...idle, ["运行时能直接开始一轮", { state: "unverified", reason: grant }, "它现在空闲：这条消息会马上开始新的一轮。"]] as typeof idle) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
@@ -502,7 +543,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       assert.equal(await host.locator("[data-composer-meta]").count(), 0, `${name}: nothing under the box while idle`);
       assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, `${name}: no line promises processing`);
       assert.ok(((await host.locator("[data-destination]").innerText()).match(/不保证回复/g)?.length ?? 0) <= 1, `${name}: said once`);
-      if (off) await page.getByRole("region", { name: "排队消息" }).getByText("普通自动回复未启用，不会自动处理").waitFor();
+      if (off) await page.getByRole("region", { name: "排队消息" }).getByText("它不会自己处理，要有人叫它").waitFor();
       assert.equal(await host.locator("[data-composer-hints]").getByText(starts ? "Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息" : "Enter 保存", { exact: true }).count(), 1,
         `${name}: the hint names the keys only`);
       await context.close();
@@ -521,11 +562,11 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await host.locator("[data-composer-meta]").getByText("这一轮的实时状态未读回，暂不能从这里停止", { exact: true }).waitFor();
     await host.getByText("不能插入当前这一轮：当前运行时不支持插入正在进行的一轮", { exact: true }).waitFor();
     assert.equal(await host.locator("[data-composer-meta]").evaluate((el: HTMLElement) => getComputedStyle(el).position !== "absolute" && Number(getComputedStyle(el).opacity) === 1), true, "always shown, in place");
-    // The fixture's reason is the service's own sentence, which already says 保存消息不保证回复: ours is not repeated.
-    assert.match(await host.locator("[data-destination]").innerText(), /^它正在(工作|做任务「[^」]+」)。这条消息只能排在这一轮之后。配置准入已核对.*保存消息不保证回复。$/);
+    // In plain words, without the fixture's operator sentence.
+    assert.match(await host.locator("[data-destination]").innerText(), /^它正在(工作|做任务「[^」]+」)。这条消息排在这一轮之后，按顺序交给它，不保证回复。$/);
     // 详情与来源 → 原聊天入口 says what the entry is, and nothing about what happens to a message (that is the composer's line alone).
     const column = page.locator(".session-panel").filter({ visible: true }).first();
-    await column.locator(".session-information > summary").click();
+    await openDiagnostics(page, true);
     assert.equal((await column.locator("[data-original-entry]").innerText()).trim(), "项目受管：这里打开它原来的对话线程。");
     assert.doesNotMatch(await column.innerText(), /按顺序|真实处理/, "the right column makes no promise either");
     assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, "no line promises processing while it works either");
@@ -665,19 +706,16 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       const at = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
       // Straight into the gap, onto where the line's action sits, from outside the entry.
       await page.mouse.move(at.x, at.y);
-      await finishTransitions(line);
-      assert.equal(await opacity(line), 0, `${kind}: a pointer resting in the gap leaves the line faded`);
+      assert.equal(await settle(page, line, 0), 0, `${kind}: a pointer resting in the gap leaves the line faded`);
       assert.equal(await page.evaluate(({ x, y }: { x: number; y: number }) => !!document.elementFromPoint(x, y)?.closest("[data-bubble-footer], [data-reply-footer]"), at), false,
         `${kind}: the faded line lets the pointer through`);
       // The entry hovered (its own box, just above the line), then down onto the action: up, and kept up, and the press lands on it.
       const group = line.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' group/bubble ') or contains(concat(' ', normalize-space(@class), ' '), ' group/entry ')][1]");
       const own = (await group.boundingBox())!;
       await page.mouse.move(Math.min(Math.max(at.x, own.x + 4), own.x + own.width - 4), own.y + own.height - 4);
-      await finishTransitions(line);
-      assert.equal(await opacity(line), 1, `${kind}: hovering the entry brings it up`);
+      assert.equal(await settle(page, line, 1), 1, `${kind}: hovering the entry brings it up`);
       await page.mouse.move(at.x, at.y, { steps: 6 });
-      await finishTransitions(line);
-      assert.equal(await opacity(line), 1, `${kind}: moving down onto it keeps it up`);
+      assert.equal(await settle(page, line, 1), 1, `${kind}: moving down onto it keeps it up`);
       assert.equal(await action.evaluate((el: HTMLElement, p: { x: number; y: number }) => el.contains(document.elementFromPoint(p.x, p.y)), at), true, `${kind}: the press lands on its action`);
     }
     assert.deepEqual(errors, []);
@@ -709,13 +747,14 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
                 page.setDefaultTimeout(12000);
                 await scene.ready(page);
               }
-              const ways = host.getByRole("group", { name: "发送方式" });
+              const ways = host.getByRole("radiogroup", { name: "发送方式" });
               await ways.waitFor({ timeout: 12000 });
-              assert.equal(await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).isVisible(), true);
-              assert.equal(await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).isVisible(), true);
+              assert.equal(await host.getByRole("button", { name: "发送（排队）", exact: true }).isVisible(), true);
+              assert.equal(await ways.getByRole("radio", { name: "插话" }).isVisible(), true);
             } else {
-              await host.getByRole("button", { name: "发送", exact: true }).waitFor({ timeout: 12000 });
-              assert.equal(await host.getByRole("group", { name: "发送方式" }).count(), 0);
+              // An external agent's message is only saved for a person to hand over, and its button says so.
+              await host.getByRole("button", { name: key === `owned:${rowAgentId(6)}` ? "保存" : "发送", exact: true }).waitFor({ timeout: 12000 });
+              assert.equal(await host.getByRole("radiogroup", { name: "发送方式" }).count(), 0);
               assert.equal(await host.locator("[data-composer-meta]").count(), 0, "no insertion or stop explanation");
             }
             assert.match(await host.locator("[data-destination]").innerText(), destination);
@@ -728,7 +767,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
             assert.ok(shape.width > 0 && shape.width <= Math.min(720.5, width), `${width}: the card fits`);
             if (width === 390 && running) {
               const input = await host.getByRole("combobox", { name: "消息" }).boundingBox();
-              const actions = await host.getByRole("group", { name: "发送方式" }).boundingBox();
+              const actions = await host.getByRole("radiogroup", { name: "发送方式" }).boundingBox();
               assert.ok(input && actions && input.width >= shape.width - 32 && actions.y >= input.y + input.height,
                 "phone: both named actions sit below the full-width input");
             }
@@ -759,17 +798,19 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
         await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
         await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
         const host = page.locator(".session-composer-host");
-        const line = host.locator("[data-composer-meta]").getByText(said, { exact: true });
+        // Why 插入 cannot be used sits beside the buttons (draft b411de20), always shown.
+        const line = host.locator("[data-send-why]", { hasText: said });
         await line.waitFor();
+        assert.equal((await line.innerText()).trim(), said);
         const label = `${width} ${"reasonCode" in capability ? capability.reasonCode : "detail only"}`;
         assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".session-composer-host")), false, `${label}: nothing in the composer has the focus`);
-        assert.equal(await line.evaluate((el: HTMLElement) => { const meta = el.closest("[data-composer-meta]") as HTMLElement; const css = getComputedStyle(meta);
+        assert.equal(await line.evaluate((el: HTMLElement) => { const css = getComputedStyle(el);
           return css.position !== "absolute" && Number(css.opacity) === 1 && css.visibility !== "hidden" && el.getBoundingClientRect().height > 8; }), true, `${label}: always shown, in place`);
         assert.equal(await line.getAttribute("title"), detail, `${label}: hover carries the exact service wording when available`);
         const described = await host.getByRole("combobox", { name: "消息" }).evaluate((el: HTMLElement) =>
           el.ariaDescribedByElements?.map(description => description.textContent) ?? []);
         assert.deepEqual(described, detail ? [detail] : [], `${label}: screen readers get the same wording as a description of the input`);
-        assert.match(await host.locator("[data-destination]").innerText(), /这条消息只能排在这一轮之后/, `${label}: the line above still says what happens to the message`);
+        assert.match(await host.locator("[data-destination]").innerText(), /这条消息排在这一轮之后/, `${label}: the line above still says what happens to the message`);
         assert.deepEqual(errors, []);
       } finally { await context.close(); }
     }
@@ -795,7 +836,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(key)}`);
       await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
       await page.locator(".session-composer-host [data-destination]").getByText(/外部智能体/).waitFor();
-      await page.locator(".session-panel").filter({ visible: true }).first().locator("summary", { hasText: "详情与来源" }).click();
+      await openDiagnostics(page, true);
       const line = page.locator("[data-execution-read]").filter({ visible: true });
       await line.waitFor();
       assert.match(await line.innerText(), /^执行状态读于 \S.*\d$/, "the read time, as for a managed agent");

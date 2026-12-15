@@ -105,7 +105,7 @@ export function RecentResultsCard({ results, partial, projectId, taskHref, sourc
     </div>
     {latest.length ? <ul className="flex min-w-0 flex-col">{latest.map(item => <ResultLine key={item.deliveryId} item={item} projectId={projectId} taskHref={taskHref} sourceUrl={sourceUrl} />)}</ul>
       : <p className="flex min-h-11 items-center gap-2.5 rounded-md border border-dashed border-line-strong px-2.5 text-small text-muted-foreground">
-        <Icon name="box" size={16} filled={false} />{partial ? "已读范围内没有交付记录" : "还没有交付记录"}</p>}
+        <Icon name="box" size={16} filled={false} />{partial ? "还没有交付记录（这次没读全）" : "还没有交付记录"}</p>}
   </section>;
 }
 
@@ -130,6 +130,6 @@ export function ResultsLibrary({ results, partial, projectId, taskHref, sourceUr
         </div>
       </li>;
     })}</ul> : <p className="flex min-h-11 items-center gap-2.5 rounded-md border border-dashed border-line-strong px-2.5 text-small text-muted-foreground">
-      <Icon name="box" size={16} filled={false} />{partial ? "已读范围内没有交付记录；来源只读到部分记录。" : "还没有交付记录。"}</p>}
+      <Icon name="box" size={16} filled={false} />{partial ? "还没有交付记录（这次没读全）。" : "还没有交付记录。"}</p>}
   </section>;
 }

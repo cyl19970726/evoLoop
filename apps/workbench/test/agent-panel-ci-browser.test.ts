@@ -1,10 +1,10 @@
-// Built-app regression (CI: build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE): the agent page's header and
-// right column follow the design drawing (tools/design-canvas AgentE, docs/frontend/pages/sessions.md 页头、右栏) and every figure
-// in them is a reading: the header's avatar, name, layer, state chip and Task chip with the long status kept on its second line;
-// the 动态 / 资料库 switch and 重新读取; the identity block (glowing only while running); 正在做 with its step bar and 接下来;
-// the context ring and today's use against the project's daily limit with seven day-columns (a day without a record is dashed);
-// the trial as a span of time (none for a duty not on trial); the latest deliveries. An unread usage answer draws no figure.
-// Everything is the screenshot fixture (scripts/frontend/fixture/) at its fixed clock.
+// Built-app regression (CI: build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE): the agent page follows the drawing the
+// owner approved on 2026-12-15 (docs/frontend/pages/sessions.md 智能体页) and every figure on it is a reading: the header (name, what the
+// seat does and its duty, the state chip with its time, the ··· menu); 现在在做 with its step bar; the right column's four cards — 手上的活
+// numbered with the one in progress lit and the unqueued assignment said apart, 最近做完 with its use, 花了多少 (today, the team share, the
+// conversation ring, seven day-columns where a day without a record is dashed), 你能对它做什么 — and 运行环境与诊断 folded under them, where
+// the trial is a span of time (none for a duty not on trial). Below 1100px the cards are four tabs under the 现在 card. Closing is in ···,
+// which says what it does first. Everything is the screenshot fixture (scripts/frontend/fixture/) at its fixed clock.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolve } from "node:path";
@@ -40,11 +40,11 @@ test("the agent page's header and right column draw the drawing's figures from r
     await page.getByRole("heading", { level: 1 }).filter({ visible: true }).first().waitFor();
     // The header is checked before a narrow window's drawer covers it.
     if (checkHeader) await checkHeader(page);
-    if (width < 1100) { await page.getByRole("button", { name: "会话详情" }).click(); await page.getByRole("dialog").first().waitFor(); }
     const panel = page.locator(".session-panel").filter({ visible: true }).first();
-    await panel.locator("section[aria-label=正在做]").waitFor();
+    if (width >= 1100) await panel.locator("section[aria-label=手上的活]").waitFor();
+    else await page.locator("section[aria-label=现在在做]").filter({ visible: true }).first().waitFor();
     let last = -1;
-    for (let tries = 0; tries < 40; tries++) { const top = (await panel.boundingBox())?.y ?? -1; if (top === last) break; last = top; await page.waitForTimeout(100); }
+    for (let tries = 0; tries < 40; tries++) { const top = (await page.locator("section[aria-label=现在在做]").filter({ visible: true }).first().boundingBox())?.y ?? -1; if (top === last) break; last = top; await page.waitForTimeout(100); }
     return { page, panel, errors, context };
   }
   const sideways = (page: Browserless) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -54,83 +54,89 @@ test("the agent page's header and right column draw the drawing's figures from r
   const roleRoute = (key: string, change: Record<string, unknown>) => (page: Browserless) => page.route(/\/roles(\?|$)/, (route: Browserless) => route.fulfill({
     status: 200, contentType: "application/json",
     body: JSON.stringify({ items: Object.keys(roles).map(item => item === key ? { ...roleRecord(item), ...change } : roleRecord(item)), nextCursor: null }) }));
+  const diagnostics = async (page: Browserless) => {
+    await page.locator("[data-agent-menu]").filter({ visible: true }).first().click();
+    await page.getByRole("menuitem", { name: /运行环境与诊断/ }).click();
+    const fold = page.locator("[data-agent-diagnostics]").filter({ visible: true }).first();
+    await fold.locator("[data-state=open]").first().waitFor();
+    return fold;
+  };
 
   // 前端实现: running a Task, its duty established (持续职责, no trial card).
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const header = async (page: Browserless) => {
       const header = page.locator(".session-detail-header");
       assert.equal((await header.getByRole("heading", { level: 1 }).innerText()).trim(), "前端实现");
-      assert.match(await header.innerText(), /业务层的智能体/);
-      // The long status stays on the header's second line, with the same judgement's tone.
-      const status = header.locator(".session-status-badge");
-      assert.match(await status.innerText(), /^正在做任务「任务列表与筛选」/);
+      assert.match(await header.locator("[data-agent-line]").innerText(), /^实现工作台页面并交付可用版本 · 业务职责「功能开发」/, `${width}: what the seat does, then its duty`);
+      assert.doesNotMatch(await header.innerText(), /Leader|Evocation|[0-9a-f]{8}/, "no system words and no identifier in the header");
+      // The long status is read with the chip, in the same judgement's tone as the directory row.
+      const status = page.locator(".session-status-badge");
+      assert.equal(await status.count(), 1);
+      assert.match(await status.textContent() ?? "", /^正在做任务「任务列表与筛选」/);
       assert.equal(await status.getAttribute("data-tone"), "progress");
-      const chip = header.locator("[data-tone=running]").filter({ hasText: "运行中" });
-      assert.equal(await chip.locator("[data-live]").count(), 1, `${width}: the running chip has its pulsing dot`);
-      const taskChip = header.getByRole("link", { name: "任务列表与筛选" });
-      assert.match(await taskChip.getAttribute("href") ?? "", new RegExp(`/p/${projectId}/tasks/[^?]+\\?return=`));
-      for (const label of ["重新读取", "会话详情", "关闭受管智能体"]) assert.equal(await header.getByRole("button", { name: label }).count(), 1, `${width}: ${label} stays in the header`);
+      const chipHost = width >= 760 ? header.locator("[data-header-status]") : page.locator("[data-agent-state-line]");
+      assert.match(await chipHost.innerText(), /^在做 · 1 小时/, `${width}: the chip says it is working and for how long`);
+      assert.equal(await chipHost.locator("[data-live]").count(), 1, `${width}: the working chip has its pulsing dot`);
+      assert.equal(await header.locator("[data-agent-menu]").count(), 1, `${width}: one ··· menu, no row of header buttons`);
+      assert.equal(await header.getByRole("button", { name: /关闭受管智能体|会话详情/ }).count(), 0);
     };
     const { page, panel, errors, context } = await open("dev", width, height, undefined, header);
-    // Top row: the segmented switch and 重新读取.
-    await panel.getByRole("tab", { name: "动态" }).waitFor();
-    assert.equal(await panel.getByRole("tab", { name: "动态" }).getAttribute("aria-selected"), "true");
-    const top = panel.locator(":scope > div").first();
-    assert.equal(await top.getByRole("tablist").count(), 1);
-    assert.equal(await top.getByRole("button", { name: "重新读取智能体信息", exact: true }).count(), 1, "重新读取 sits beside the switch, under its own name");
-    // Identity: the running glow, what the duty is for, the layer and the duty's standing.
-    const identity = panel.locator("section[aria-label=智能体]");
-    assert.equal(await identity.locator("[data-running]").count(), 1, "the avatar glows while the agent runs");
-    assert.match(await identity.innerText(), /前端实现[\s\S]*实现工作台页面并交付可用版本[\s\S]*业务层[\s\S]*持续职责/);
-    // What the drawing has no place for sits under the chips as a line anyone can read (not a hover hint): the duty's name, whose it is, where it belongs.
-    assert.match(await identity.locator("[data-identity-facts]").innerText(), /^功能开发 · 项目受管 · 当前团队 · /);
-    // 正在做: the Task, its step bar placed from its phase (running → 进行), and 接下来 in the same card.
-    const now = panel.locator("section[aria-label=正在做]");
+    // 现在在做: the Task (a link back to it), its step bar placed from its phase (running → 进行).
+    const now = page.locator("section[aria-label=现在在做]").filter({ visible: true }).first();
+    assert.equal(await now.getAttribute("data-now-card"), "task");
     const steps = now.locator("[data-figure=steps]");
     assert.equal(await steps.getAttribute("aria-label"), "进度：进行，第 2 步，共 4 步");
     assert.match(await steps.locator("[aria-current=step]").innerText(), /^进行/);
-    assert.match(await now.locator(".session-next-work").innerText(), /接下来\s*2 项[\s\S]*日程提醒接入/);
-    // 上下文: a ring with its reading.
-    const usage = panel.locator("section[aria-label=上下文与用量]");
-    await usage.locator("[data-figure=ring]").waitFor();
-    assert.equal(await usage.locator("[data-figure=ring]").getAttribute("aria-label"), "上下文已用 48%，9.6 万 / 20 万（48%）");
-    // 今天的用量: the big figure in 万, the share of the project's daily limit (said as such), seven columns with only today read.
-    const figure = usage.locator(".session-usage-figure");
-    assert.match(await figure.innerText(), /18\.2\s*万 token[\s\S]*输入占项目日上限 150 万的 12%/);
-    assert.match(await figure.locator("[data-figure=meter]").getAttribute("aria-label") ?? "", /^这个智能体今天的输入占项目日上限 150 万的 12%$/);
-    const bars = figure.locator("[data-figure=day-bars]");
-    assert.equal(await bars.locator("[data-no-reading]").count(), 6, "the six days the service lists no row for are no reading, not 0");
-    assert.equal(await bars.locator("[data-now]").count(), 1, "today is lit");
-    assert.match(await bars.getAttribute("aria-label") ?? "", /11-04 到 11-10[\s\S]*无读数、无读数、无读数、无读数、无读数、无读数、18\.24$/);
-    // No trial card for an established duty; the latest delivery as a row with its kind and use.
-    assert.equal(await panel.locator("section[aria-label=试行]").count(), 0);
-    const recent = panel.locator("section[aria-label=最近的成果]");
-    assert.match(await recent.innerText(), /右栏信息核对\s*没有使用记录/);
-    assert.equal(await recent.getByRole("img", { name: "代码修订" }).count(), 1);
-    // Everything the column offered before is still there, below the cards.
-    for (const section of ["运行环境"]) await panel.locator(`section[aria-label=${section}]`).waitFor({ state: "attached" });
-    await panel.locator(".session-information").waitFor({ state: "attached" });
-    assert.ok(await sideways(page) <= 1, `${width}: no sideways scroll`);
-    assert.deepEqual(await outside(panel), [], `${width}: nothing sticks out of the right column`);
-    // 资料库: the deliveries as rows with icon tiles.
-    await panel.getByRole("tab", { name: "资料库" }).click();
-    await panel.getByRole("heading", { name: "成果与使用" }).waitFor();
-    assert.equal(await panel.locator(".session-results li").getByRole("img", { name: "代码修订" }).count(), 1);
-    if (shots) { await panel.getByRole("tab", { name: "动态" }).click(); await page.waitForTimeout(300); await panel.screenshot({ path: `${shots}/dev-panel-${width}.png` }); await page.screenshot({ path: `${shots}/dev-page-${width}.png` }); }
-    // 关闭受管智能体 opens its panel where the reader sees it (under the identity block, scrolled into view), not below the cards.
-    if (width === 1440) {
-      await panel.getByRole("tab", { name: "动态" }).click();
-      const closeButton = page.locator(".session-workspace-actions").getByRole("button", { name: "关闭受管智能体" });
-      assert.match(await closeButton.innerText(), /关闭受管智能体/, "the action that ends something keeps its words on a wide screen");
-      await closeButton.click();
-      const closePanel = page.locator("#session-close-panel");
-      await closePanel.waitFor();
-      await page.waitForTimeout(400);
-      const box = await closePanel.boundingBox();
-      assert.ok(box && box.y >= 0 && box.y < 600, `the close panel is on the first screen (y=${box?.y})`);
-      assert.equal(await closeButton.getAttribute("aria-expanded"), "true");
-      await closeButton.click();
-      await closePanel.waitFor({ state: "detached" });
+    assert.match(await now.getByRole("link", { name: "任务列表与筛选" }).first().getAttribute("href") ?? "", new RegExp(`/p/${projectId}/tasks/[^?]+\\?return=`));
+    assert.match(await now.innerText(), /已做\s*1 小时[\s\S]*上次动静\s*3 分钟前/);
+    const hands = async (scope: Browserless) => {
+      const card = scope.locator("section[aria-label=手上的活]");
+      assert.match(await card.innerText(), /3 项[\s\S]*1\s*任务列表与筛选\s*正在做[\s\S]*2\s*日程提醒接入[\s\S]*已分派但没排进队：1 项[\s\S]*智能体返回入口/);
+      assert.equal(await card.locator("[data-hand-current]").count(), 1, "the one in progress is lit");
+    };
+    const done = async (scope: Browserless) => assert.match(await scope.locator("section[aria-label=最近做完]").innerText(), /等验收[\s\S]*右栏信息核对/);
+    const spend = async (scope: Browserless) => {
+      const card = scope.locator("section[aria-label=花了多少]");
+      assert.match(await card.innerText(), /一天从 08:00 算[\s\S]*21\s*万\s*token[\s\S]*团队今天 58 万，它占 36%/);
+      assert.equal(await card.locator("[data-figure=ring]").getAttribute("aria-label"), "对话已用满 48%，到线会换新会话");
+      const bars = card.locator("[data-figure=day-bars]");
+      assert.equal(await bars.locator("[data-no-reading]").count(), 6, "the six days the service lists no row for are no reading, not 0");
+      assert.equal(await bars.locator("[data-now]").count(), 1, "today is lit");
+      // The agent-page drawing's line: no money until bills are connected (usage is counted, not converted; reports/spend-1215/notes.md).
+      assert.match(await card.innerText(), /金额：没接账单，暂不能折算/, "no made-up money");
+      assert.doesNotMatch(await card.innerText(), /\$|估算/, "no estimate from public prices");
+    };
+    const cards = async (scope: Browserless) => { await hands(scope); await done(scope); await spend(scope); };
+    if (width >= 1100) {
+      await cards(panel);
+      assert.match(await panel.locator("section[aria-label=你能对它做什么]").innerText(), /发消息[\s\S]*插话[\s\S]*停止这一轮[\s\S]*关闭它[\s\S]*会退出团队/);
+      const fold = await diagnostics(page);
+      assert.match(await fold.innerText(), /运行环境[\s\S]*它能用的资料[\s\S]*记录、来源与原始标识/);
+      assert.equal(await panel.locator("section[aria-label=试行]").count(), 0, "no trial card for an established duty");
+      assert.ok(await sideways(page) <= 1, `${width}: no sideways scroll`);
+      assert.deepEqual(await outside(panel), [], `${width}: nothing sticks out of the right column`);
+      if (shots) { await panel.screenshot({ path: `${shots}/dev-panel-${width}.png` }); await page.screenshot({ path: `${shots}/dev-page-${width}.png` }); }
+      // ··· says what closing does before the reader chooses it; choosing it opens the check in a dialog.
+      await page.locator("[data-agent-menu]").filter({ visible: true }).first().click();
+      const item = page.getByRole("menuitem", { name: /关闭这个智能体/ });
+      assert.match(await item.innerText(), /会退出团队，不再接新活；手上还有没做完的活时关不了，要先交出或改派/);
+      await item.click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("heading", { name: "关闭「前端实现」？" }).waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+    } else {
+      // Four tabs under the 现在 card; counts on 手上 and 做完; the two tiles say the same as the cards.
+      assert.deepEqual(await page.getByRole("tab").filter({ visible: true }).allInnerTexts(), ["对话", "手上3", "做完1", "花费"]);
+      assert.match(await page.locator("[data-phone-tiles]").innerText(), /手上\s*3 项[\s\S]*今天花了\s*21 万[\s\S]*占团队 36%/);
+      // Each tab shows its card (an inactive tab is not drawn); 对话 stays mounted so the draft and the place survive.
+      const page390 = page.locator(".agent-page").filter({ visible: true }).first();
+      for (const [tab, check] of [[/^手上/, hands], [/^做完/, done], ["花费", spend]] as const) {
+        await page.getByRole("tab", { name: tab }).click();
+        await check(page390.locator("[role=tabpanel][data-state=active]"));
+      }
+      assert.ok(await sideways(page) <= 1, `${width}: no sideways scroll`);
+      if (shots) await page.screenshot({ path: `${shots}/dev-page-${width}.png` });
     }
     assert.deepEqual(errors, []);
     await context.close();
@@ -139,15 +145,20 @@ test("the agent page's header and right column draw the drawing's figures from r
   // 设计走查: not running (it asked the reader a question that is still open), its duty on trial with the review date five days ahead.
   {
     const { page, panel, errors, context } = await open("design", 1440, 900);
-    const identity = panel.locator("section[aria-label=智能体]");
-    await identity.getByText("试行中").waitFor();
-    assert.equal(await identity.locator("[data-running]").count(), 0, "no glow while it is not running");
     assert.equal((await page.locator(".session-detail-header .session-status-badge").innerText()).trim().startsWith("等你处理"), true, "an agent that waits for the reader is not called 空闲");
     // No Task in hand: no step bar.
-    const now = panel.locator("section[aria-label=正在做]");
+    const now = page.locator("section[aria-label=现在在做]").filter({ visible: true }).first();
     assert.equal(await now.locator("[data-figure=steps]").count(), 0);
     assert.match(await now.innerText(), /没有正在做的任务或消息/);
-    const trial = panel.locator("section[aria-label=试行]");
+    assert.match(await panel.locator("section[aria-label=手上的活]").innerText(), /手上没有排着的活/);
+    assert.match(await panel.locator("section[aria-label=最近做完]").innerText(), /还没有交过东西/);
+    // No usage record at all: a dashed ring and dashed columns, said in words, never 0.
+    const spend = panel.locator("section[aria-label=花了多少]");
+    assert.match(await spend.innerText(), /今天没有记录，不按 0 算/);
+    assert.equal(await spend.locator("[data-figure=day-bars] [data-no-reading]").count(), 7);
+    assert.match(await spend.locator("[data-figure=ring]").getAttribute("aria-label") ?? "", /^对话长度没有读数/);
+    const fold = await diagnostics(page);
+    const trial = fold.locator("section[aria-label=试行]");
     await trial.waitFor();
     assert.match(await trial.innerText(), /11-01 开始[\s\S]*11-15 回看日[\s\S]*还有 5 天到回看日/);
     assert.equal(await trial.locator("[data-tone=overdue]").count(), 0);
@@ -156,70 +167,32 @@ test("the agent page's header and right column draw the drawing's figures from r
     assert.equal(target.pathname, `/p/${projectId}/roles`);
     assert.equal(target.searchParams.get("role"), roles.design.id);
     assert.match(target.searchParams.get("return") ?? "", /\/sessions\?session=/);
-    // No usage record at all: a dashed ring and dashed columns, said in words, never 0.
-    const usage = panel.locator("section[aria-label=上下文与用量]");
-    await usage.getByText("这个智能体还没有用量记录，不按 0 计").waitFor();
-    assert.equal(await usage.locator("[data-figure=meter]").count(), 0);
-    assert.equal(await usage.locator("[data-figure=day-bars] [data-no-reading]").count(), 7);
-    assert.match(await usage.locator("[data-figure=ring]").getAttribute("aria-label") ?? "", /^上下文没有读数/);
-    // No delivery: a dashed row that says so.
-    assert.match(await panel.locator("section[aria-label=最近的成果]").innerText(), /还没有交付记录/);
     if (shots) await panel.screenshot({ path: `${shots}/design-panel-1440.png` });
     assert.deepEqual(errors, []);
     await context.close();
   }
 
-  // The same trial five days past its review date: striped past the date, 待回看, and 去回看 to the duty.
+  // The same trial five days past its review date, on a phone: ··· → 运行环境与诊断 opens the column as a drawer; the trial is striped past the date.
   {
     const review = new Date(NOW - 5 * 86_400_000).toISOString();
-    const { panel, errors, context } = await open("design", 390, 844, roleRoute("design", { reviewAtUtc: review, trialStartedAtUtc: new Date(NOW - 19 * 86_400_000).toISOString() }));
-    const trial = panel.locator("section[aria-label=试行]");
+    const { page, errors, context } = await open("design", 390, 844, roleRoute("design", { reviewAtUtc: review, trialStartedAtUtc: new Date(NOW - 19 * 86_400_000).toISOString() }));
+    const fold = await diagnostics(page);
+    const trial = fold.locator("section[aria-label=试行]");
     await trial.getByText("回看日已过 5 天").waitFor();
     assert.equal(await trial.locator("[data-tone=overdue]").count(), 1, "the part past the review date is striped");
     assert.match(await trial.innerText(), /10-22 开始[\s\S]*11-05 回看日[\s\S]*今天/);
     await trial.getByRole("link", { name: "去回看" }).waitFor();
-    await panel.locator("section[aria-label=智能体]").getByText("待回看").waitFor();
-    if (shots) await panel.screenshot({ path: `${shots}/design-overdue-390.png` });
+    if (shots) await page.screenshot({ path: `${shots}/design-overdue-390.png` });
     assert.deepEqual(errors, []);
     await context.close();
   }
 
-  // 文档整理: its duty is only proposed (not on trial), so there is no trial card and no trial chip; no project limit, no meter.
+  // 文档整理: its duty is only proposed (not on trial), so there is no trial card.
   {
-    const unlimited = usageFixture();
-    unlimited.budget = { configured: false, state: "unconfigured", limitKind: null, limit: null, used: null, ratio: null, warningRatio: 0.8, pauseOrdinaryTurns: false, costComplete: true, reason: null };
-    const { panel, errors, context } = await open("docs", 1440, 900, page => page.route(/\/runtime\/usage\?/, (route: Browserless) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(unlimited) })));
-    const usage = panel.locator("section[aria-label=上下文与用量]");
-    await usage.locator(".session-usage-figure").getByText("项目没有设每日上限，只记录用量").waitFor();
-    assert.equal(await usage.locator("[data-figure=meter]").count(), 0, "no limit, no meter");
+    const { page, panel, errors, context } = await open("docs", 1440, 900);
+    await panel.locator("section[aria-label=花了多少]").waitFor();
+    await diagnostics(page);
     assert.equal(await panel.locator("section[aria-label=试行]").count(), 0, "a duty not on trial has no trial card");
-    const chips = await panel.locator("section[aria-label=智能体]").innerText();
-    assert.doesNotMatch(chips, /试行中|待回看|持续职责/);
-    assert.deepEqual(errors, []);
-    await context.close();
-  }
-
-  // A cost limit cannot be turned into a share of tokens: no meter, and the caption says why.
-  {
-    const costly = usageFixture();
-    costly.budget = { ...costly.budget, limitKind: "cost_usd", limit: 20, used: 3, ratio: 0.15 };
-    const { panel, errors, context } = await open("dev", 1440, 900, page => page.route(/\/runtime\/usage\?/, (route: Browserless) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(costly) })));
-    const usage = panel.locator("section[aria-label=上下文与用量]");
-    await usage.getByText(/项目每日上限按费用计/).waitFor();
-    assert.equal(await usage.locator("[data-figure=meter]").count(), 0);
-    assert.deepEqual(errors, []);
-    await context.close();
-  }
-
-  // An unread usage answer draws no ring, meter or columns and says so; the rest of the column is unaffected.
-  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-    const { page, panel, errors, context } = await open("dev", width, height, page => page.route(/\/runtime\/usage\?/, (route: Browserless) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ message: "服务暂不可用" }) })));
-    const usage = panel.locator("section[aria-label=上下文与用量]");
-    await usage.getByText(/用量暂不可读取/).waitFor();
-    for (const kind of ["ring", "meter", "day-bars"]) assert.equal(await usage.locator(`[data-figure=${kind}]`).count(), 0, `${width}: no ${kind} without a reading`);
-    assert.doesNotMatch(await usage.innerText(), /\b0%|0 万/);
-    await panel.locator("section[aria-label=正在做] [data-figure=steps]").waitFor();
-    assert.ok(await sideways(page) <= 1, `${width}: no sideways scroll`);
     assert.deepEqual(errors, []);
     await context.close();
   }

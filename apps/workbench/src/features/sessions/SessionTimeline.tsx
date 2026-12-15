@@ -19,7 +19,10 @@ import {
 } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
-import { date } from "../../shared/ui/shared";
+import { ShortTime } from "../../shared/ui/ShortTime";
+import { dayLabel, fullTime, shanghaiDay } from "../../shared/shanghaiTime";
+import { StepStrip } from "./AgentPageParts";
+import { stepStrip, stepsLine, type ComposerSummary, type RoundStats, type StripMark } from "./agentPagePresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { readingProse } from "../../shared/ui/readingProse";
@@ -31,7 +34,7 @@ import { agentLook, type AgentLook } from "./agentLook";
 import { useSessionTimeline } from "./useSessionTimeline";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 import { settleEndedTools, workspaceReadingGroups } from "./workspaceTimelineModel";
-import { buildRounds, isCoordinationRound, lastReplyId, openActivityRounds, roundEntries, timelineRows, type Round } from "./timelineRounds";
+import { buildRounds, isCoordinationRound, lastReplyId, roundEntries, timelineRows, type Round } from "./timelineRounds";
 import { nodeHref, nodeMark, nodeText, rowsWithNodes } from "./businessNodes";
 import { useBusinessNodes } from "./useBusinessNodes";
 import { useMessageFacts } from "./useMessageFacts";
@@ -41,7 +44,7 @@ import { reworkHref, runSourceLabel, sentAndStarted, type SentStarted } from "./
 import { replyingPhrase } from "./sessionStatusPresentation";
 import { api } from "../../shared/api";
 import {
-  elapsedText, entryStateLabel, isFailedEntry, toolStepKind, liveStatusText, pinnedToolIds, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupStatus, toolGroupSummary,
+  elapsedText, entryStateLabel, isFailedEntry, toolStepKind, liveStatusText, pinnedToolIds, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupSummary,
   entryAuthorText, reasoningSourceLabel, reasoningTextParts, recentReadFiles, toolDuration, toolKind, toolLabel, toolStepParts, toolStepState, toolStepText, turnLabel, turnReasoningTokensText, turnSummaries, type ToolKind,
 } from "./conversationPresentation";
 import { SessionIdentityMark } from "./SessionIdentityMark";
@@ -51,6 +54,7 @@ import { LongMessage } from "./LongMessage";
 import { foldAtBlock } from "./longText";
 import { SourceLimitations } from "./SourceLimitations";
 import type { NativeProgressView } from "./NativeSessionPanel";
+import { shownTaskTitle } from "../../shared/taskTitle";
 
 const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "待派发", processing: "原会话处理中", replied: "已回复", completed_without_reply: "已完成但无回复", failed: "失败", unknown: "结果未知", cancelled: "已取消", manual_pending: "待人工转交" };
 const originKinds: Record<string, string> = { run: "任务运行", message: "普通消息", native: "原生来源" };
@@ -172,13 +176,27 @@ const toolKindLabel: Record<ToolKind, string> = {
 /** How many of a group's latest steps the open card shows before the earlier ones fold behind one line (100+ steps stay usable). */
 const cardSteps = 6;
 
-function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal, defaultOpen }: { entries: WorkspaceTool[]; scope: string; context: MutationContext; sessionKey: string; mayReadOriginal: boolean; defaultOpen: boolean }) {
+/** A step's mark in the one-line strip: done, failed, the running one, or not settled. */
+function stepMark(entry: WorkspaceTool): StripMark {
+  const kind = toolStepKind(entry);
+  return kind === "failed" ? "failed" : kind === "running" ? "running" : kind === "completed" ? "done" : "other";
+}
+/** "做了 27 步 · 1 步失败已重试": a failure counts as retried when a later step of the same tool finished. */
+function stepsOf(entries: readonly WorkspaceTool[]): RoundStats {
+  const failed = entries.flatMap((entry, index) => isFailedEntry(entry) ? [index] : []);
+  const retried = failed.length > 0 && failed.every(index => entries.slice(index + 1).some(later => later.name === entries[index]!.name && toolStepKind(later) === "completed"));
+  return { total: entries.length, failed: failed.length, retried, running: entries.some(entry => entry.state === "running" && entry.freshness === "live"),
+    marks: stepStrip(entries.map(stepMark)), startedAt: entries[0]?.occurredAt ?? null };
+}
+
+/**
+ * A round's tool steps fold to one line by default (owner-approved decision 3): the strip, how many steps and how many failed, and 展开步骤. Opened,
+ * they are the drawing's activity card, in place (height and opacity over 200ms; none with reduced motion). The reader's choice is kept per entry.
+ */
+function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal }: { entries: WorkspaceTool[]; scope: string; context: MutationContext; sessionKey: string; mayReadOriginal: boolean }) {
   const [choice, setChoice] = useState<boolean | null>(() => entries.map(entry => expandedTools.get(scope)?.get(entry.id)).find(value => value !== undefined) ?? null);
-  // A card that was shown open stays open when its round stops being the newest (a new round started below it): folding it by itself would pull the
-  // text the reader is on upwards. Only the reader folds it then. A card first seen folded (an older round) stays folded until opened.
-  const [shownOpen, setShownOpen] = useState(defaultOpen);
-  useEffect(() => { if (defaultOpen) setShownOpen(true); }, [defaultOpen]);
-  const open = choice ?? (defaultOpen || shownOpen);
+  const open = choice ?? false;
+  const stats = stepsOf(entries);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const pinned = pinnedToolIds(entries, selectedId);
   const toggle = (next: boolean) => {
@@ -187,17 +205,27 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal, defau
     expandedTools.delete(scope); expandedTools.set(scope, saved);
     while (expandedTools.size > 2) expandedTools.delete(expandedTools.keys().next().value!);
     setChoice(next);
+    // Opened by the reader: once it has grown (200ms, none with reduced motion), bring as much of the list into view as fits, its top first.
+    if (next) {
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.setTimeout(() => holder.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" }), reduced ? 0 : 220);
+    }
   };
+  const holder = useRef<HTMLDivElement>(null);
   // The card sits in the reply's column, under the text (the drawing's AgentE: 40px in, past the agent's avatar).
-  return <ToolSummary
+  return <div ref={holder} className="min-w-0 scroll-my-3"><ToolSummary
     className="workspace-tools pl-10"
     triggerClassName="workspace-tools-toggle"
     open={open}
     onOpenChange={toggle}
     card
     limit={cardSteps}
-    summary={toolGroupSummary(entries)}
-    status={<span className={entries.some(isFailedEntry) ? "text-destructive" : undefined}>{toolGroupStatus(entries)}</span>}
+    summary={<span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-steps-line="" data-steps-of={entries.map(entry => entry.id).join(" ")} title={toolGroupSummary(entries)}>
+      <StepStrip marks={stats.marks} />
+      <span className={stats.failed ? "text-text-secondary" : undefined}>{stepsLine(stats)}</span>
+      <span className="text-primary" aria-hidden="true">{open ? "收起步骤" : "展开步骤"}</span>
+    </span>}
+    status=""
     steps={entries.map(entry => {
       const category = toolKind(entry);
       const label = mayReadOriginal ? toolLabel(entry.name) : toolKindLabel[category];
@@ -216,7 +244,7 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal, defau
         // The end mark says done or running; the words stay for what the mark cannot say (time taken, not confirmed, failed).
         meta: exit ? [exit, kind === "failed" ? toolDuration(entry.durationMs) : time].filter(Boolean).join(" · ") : time,
         failed: isFailedEntry(entry), state: kind,
-        running: entry.state === "running" && entry.freshness === "live", pinned: pinned.has(entry.id),
+        running: entry.state === "running" && entry.freshness === "live", pinned: open && pinned.has(entry.id),
         rowProps: { className: cn("workspace-tool [&>div:first-child]:cursor-pointer", entry.state), "data-workspace-entry": entry.id, "data-turn-id": entry.turnId ?? undefined,
           onClick: event => {
             const target = event.target;
@@ -230,7 +258,7 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal, defau
           <EntryInspector key={entry.id} entry={entry} context={context} sessionKey={sessionKey} mayReadOriginal={mayReadOriginal} readToolOnOpen={!!preview} />
         </div> : undefined,
       };
-    })} />;
+    })} /></div>;
 }
 
 /** The agent's answer to a saved message, from the message list, for a round whose Turn the timeline has not shown. */
@@ -239,11 +267,11 @@ const agentAvatar = (look: AgentLook, size: number) => <AgentAvatar glyph={look.
 
 function ReplyRecord({ id, reply, title, look, lastReply, projectId, onFull }: { id: string; reply: { body: string; truncated: boolean; at: string | null }; title: string; look: AgentLook; lastReply: boolean; projectId: string; onFull(): void }) {
   return <article aria-label={title} className="group/entry relative flex min-w-0 gap-3" data-workspace-entry={id} data-reply-record="" {...(lastReply ? { "data-last-reply": "" } : {})}>
-    <span className="mt-0.5 inline-flex shrink-0" title={`${title}${reply.at ? ` · ${date(reply.at)}` : ""}`}>{agentAvatar(look, 28)}</span>
+    <span className="mt-0.5 inline-flex shrink-0" title={`${title}${reply.at ? ` · ${fullTime(reply.at)}` : ""}`}>{agentAvatar(look, 28)}</span>
     <div className="min-w-0 flex-1">
-      <AgentMessage className={replyProse}><MarkdownBody source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks /></AgentMessage>
+      <AgentMessage className={replyProse}><MarkdownBody source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
       {(reply.at || reply.truncated) && <footer data-reply-footer={reply.truncated ? "" : "quiet"} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", !reply.truncated && quietReplyLine)}>
-        {reply.at && <time className="text-muted-foreground" dateTime={reply.at}>{date(reply.at)}</time>}
+        {reply.at && <ShortTime at={reply.at} className="text-muted-foreground" />}
         {reply.truncated && <><span className="text-text-secondary" data-reply-cut="">已显示前一部分，后面还有内容</span><Button variant="link" className={lineAction} onClick={onFull}>读取完整回复</Button></>}
       </footer>}
     </div>
@@ -253,7 +281,7 @@ function ReplyRecord({ id, reply, title, look, lastReply, projectId, onFull }: {
 function RunStrip({ id, turnId, label, at, href, reworkHref = null }: { id: string; turnId: string | null; label: string; at: string | null; href: string | null; reworkHref?: string | null }) {
   return <article className="workspace-system-strip flex flex-wrap items-center gap-x-2 gap-y-1 self-center rounded-md bg-muted px-3 py-1.5 text-caption text-text-secondary" data-workspace-entry={id} data-round-source="" data-turn-id={turnId ?? undefined}>
     <FileText size={14} aria-hidden="true" /><strong className="font-medium text-foreground">{label}</strong>
-    {at && <time dateTime={at}>{date(at)}</time>}
+    {at && <ShortTime at={at} />}
     {href && <a className="text-primary hover:underline" href={href}>查看任务与指令</a>}
     {reworkHref && <a className="text-primary hover:underline" href={reworkHref} data-rework-link="">查看退回意见</a>}
   </article>;
@@ -266,7 +294,7 @@ function BusinessNodeLine({ item, href, me }: { item: import("./businessNodes").
     <StatusTag tone={mark.tone} label={mark.label} />
     <a className="min-w-0 text-text-secondary [overflow-wrap:anywhere] hover:text-foreground hover:underline" href={href}>{nodeText(item.node, me)}</a>
     {item.node.kind !== "accepted" && <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">「{item.node.title}」</span>}
-    {item.occurredAt && <time dateTime={item.occurredAt}>{date(item.occurredAt)}</time>}
+    {item.occurredAt && <ShortTime at={item.occurredAt} />}
   </article>;
 }
 
@@ -309,7 +337,7 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
   const uncheckedMessage = item.kind === "message" && item.role === "input" && item.inputBinding === "unchecked";
   const inputCheck = uncheckedMessage && <span data-input-binding-check="" className="text-muted-foreground">原生对应待核对</span>;
   const cutShort = assistant && !expandedBody && item.truncated;
-  const rawBody = expandedBody?.body ?? (uncheckedNotice ? "这条输入的来源还在核对，展开可核对；这不表示来源不明。" : item.kind === "tool" ? toolStepText(item) : item.body);
+  const rawBody = expandedBody?.body ?? (uncheckedNotice ? "" : item.kind === "tool" ? toolStepText(item) : item.body);
   const body = cutShort ? foldAtBlock(rawBody).shown : rawBody;
   const runHref = item.origin?.kind === "run" && item.origin.taskId ? `${taskHref(item.origin.taskId)}${taskHref(item.origin.taskId).includes("?") ? "&" : "?"}run=${encodeURIComponent(item.origin.id)}` : null;
   const failedInput = item.kind === "message" && item.role === "input" && ["failed", "unknown", "interrupted"].includes(item.state);
@@ -324,9 +352,9 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
     {(uncheckedMessage || !messageId && !mine) && item.nativeItemId && <Button variant="link" className={lineAction} onClick={() => onDetail(item)}>查看来源</Button>}
   </>;
   const input = item.kind === "message" && item.role === "input";
-  const time = input ? (times ? <RoundTimes times={times} /> : item.occurredAt ? <time dateTime={item.occurredAt}>{date(item.occurredAt)}</time> : null)
-    : replyAt ? <time dateTime={replyAt.at}>{replyAt.fromTurnStart ? "本轮开始 " : ""}{date(replyAt.at)}</time>
-      : item.occurredAt ? <time dateTime={item.occurredAt}>{date(item.occurredAt)}</time> : null;
+  const time = input ? (times ? <RoundTimes times={times} /> : item.occurredAt ? <ShortTime at={item.occurredAt} /> : null)
+    : replyAt ? <ShortTime at={replyAt.at} prefix={replyAt.fromTurnStart ? "本轮开始 " : ""} />
+      : item.occurredAt ? <ShortTime at={item.occurredAt} /> : null;
   // A plan the native source wrote as numbered steps folds into one line; the running turn's plan is also pinned above the composer.
   const steps = item.kind === "plan" ? planSteps(item.body) : null;
   if (item.kind === "plan" && steps) {
@@ -338,7 +366,12 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
       </CollapsibleRow>
     </article>;
   }
-  const stale = item.freshness === "stale" && <span className="workspace-stale">上次观察</span>;
+  const stale = item.freshness === "stale" && <span className="workspace-stale">上次读到的</span>;
+  // An input the runtime recorded that is not matched to a sent message yet: one grey line, its source a click away (it is not "unknown").
+  if (uncheckedNotice) return <article aria-label="系统输入" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 pl-[38px] text-caption text-muted-foreground" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} data-system-input="">
+    <span className="font-medium text-text-secondary">系统输入</span>{time}
+    {item.nativeItemId && <Button variant="link" className={lineAction} onClick={() => onDetail(item)}>看来源</Button>}
+  </article>;
   // Who sent it, when, and 消息详情 are quiet (shown on hover or focus) unless the line also says something the reader must see: a state (排队中, 失败 …),
   // an earlier read, a cut body.
   const urgent = uncheckedMessage || !!stateTag || !!stale || cutShort || !!(expandedBody?.truncated ?? item.truncated);
@@ -348,12 +381,12 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
   </article>;
   return <article aria-label={label} className={cn("group/entry relative flex min-w-0 gap-3", item.kind !== "message" && "text-small")} data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} {...(input ? { "data-round-source": "" } : {})} {...(lastReply ? { "data-last-reply": "" } : {})}>
     {/* The agent's reply is its avatar and the text, as the drawing has it: who and when move to the avatar's hint and a quiet line under the text. */}
-    {assistant ? <span className="mt-0.5 inline-flex shrink-0" title={`${label}${replyAt ? ` · ${date(replyAt.at)}` : item.occurredAt ? ` · ${date(item.occurredAt)}` : ""}`}>{agentAvatar(look, 28)}</span>
+    {assistant ? <span className="mt-0.5 inline-flex shrink-0" title={`${label}${replyAt ? ` · ${fullTime(replyAt.at)}` : item.occurredAt ? ` · ${fullTime(item.occurredAt)}` : ""}`}>{agentAvatar(look, 28)}</span>
       : <span className="mt-0.5 flex size-[26px] shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden="true">{item.author.kind === "actor" ? <Users size={14} /> : <Info size={14} />}</span>}
     <div className="min-w-0 flex-1">
       {!assistant && <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{label}</strong>{inputCheck}{time}{stale}{stateTag}</header>}
       {heading && <h3 className="mb-1 text-label font-medium text-text-secondary">{heading}</h3>}
-      {body ? <AgentMessage className={cn(replyProse, item.kind !== "message" && "text-small text-text-secondary")}><MarkdownBody source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks /></AgentMessage>
+      {body ? <AgentMessage className={cn(replyProse, item.kind !== "message" && "text-small text-text-secondary")}><MarkdownBody source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
         : item.kind === "message" && <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
       {bodyError && <p role="alert" className="mt-1 text-caption text-destructive">{bodyError}</p>}
       <footer data-reply-footer={assistant && !urgent ? "quiet" : ""} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", assistant && !urgent && quietReplyLine)}>
@@ -400,7 +433,7 @@ function EntryInspector({ entry, context, sessionKey, mayReadOriginal, readToolO
   }, [scope, autoReadTool]);
   const block = "max-h-[42vh] overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-caption [overflow-wrap:anywhere]";
   return <>
-    <p className="text-caption text-muted-foreground">{entryAuthorText(value.author, agentName, context.principal.actorId)}{value.occurredAt ? ` · ${date(value.occurredAt)}` : " · 来源未提供时间"}</p>
+    <p className="text-caption text-muted-foreground">{entryAuthorText(value.author, agentName, context.principal.actorId)}{value.occurredAt ? ` · ${fullTime(value.occurredAt)}` : " · 来源未提供时间"}</p>
     <ActorIdentifiers actors={[["发送者", value.author.kind === "actor" ? value.author.id ?? value.author.label : null]]} />
     {value.kind === "tool" ? <>
       <p className="font-medium">{mayReadOriginal ? toolLabel(value.name) : toolKindLabel[toolKind(value)]}</p>
@@ -428,7 +461,7 @@ function EntryInspector({ entry, context, sessionKey, mayReadOriginal, readToolO
     <FullIdentifiers summary="来源标识与读取范围" rows={[
       { label: "轮次 ID", value: value.turnId || "未提供" }, { label: "条目 ID", value: value.nativeItemId || "未提供" },
       { label: "来源", value: value.origin ? originKinds[value.origin.kind] ?? "来源类型未识别" : "未关联业务来源", text: true },
-      { label: "读取于", value: date(value.observedAt), text: true },
+      { label: "读取于", value: fullTime(value.observedAt) ?? "没读到", text: true },
     ]} />
   </>;
 }
@@ -456,12 +489,12 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
   return <div className="flex min-w-0 flex-col gap-3 text-small">
     {read.isError && <Notice tone="error">重新读取失败：{errorText(read.error)}；下面是上次读回，当前待核对。</Notice>}
     <h3 className="text-label font-semibold">消息详情 · {messageStates[message.state]}</h3>
-    <p className="text-caption text-muted-foreground">发送于 {date(message.createdAt)}{message.senderActorId === context.principal.actorId ? " · 由我发送" : ""}{senderClassLabel(message.senderClass) ? ` · 发送者：${senderClassLabel(message.senderClass)}` : ""}</p>
+    <p className="text-caption text-muted-foreground">发送于 {fullTime(message.createdAt)}{message.senderActorId === context.principal.actorId ? " · 由我发送" : ""}{senderClassLabel(message.senderClass) ? ` · 发送者：${senderClassLabel(message.senderClass)}` : ""}</p>
     <div className={replyProse}><MarkdownBody source={message.content} identity={`message-detail-${message.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div>
     {processing?.response && <><h3 className="text-label font-semibold">回复</h3><div className={replyProse}><MarkdownBody source={processing.response} identity={`message-response-${processing.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div></>}
     {failureNotice && <Notice tone={failureNotice.tone}>{failureNotice.text}</Notice>}
     {message.blockedReason && <p className="text-text-secondary">等待原因：{grantBlockText(message.blockedReason) ?? message.blockedReason}</p>}
-    {message.readReceipt && <p className="text-text-secondary">已读回执：{message.readReceipt.evidence} · {date(message.readReceipt.at)}</p>}
+    {message.readReceipt && <p className="text-text-secondary">已读回执：{message.readReceipt.evidence} · {fullTime(message.readReceipt.at)}</p>}
     {canRead && <ActionForm context={{ ...context, draftScope: `message-read:${message.id}` }} requiredPermissions={["session"]} title="记录本人已读原消息" fields={[{ name: "evidence", label: "阅读证据", kind: "textarea" }]} build={v => ({ type: "session.message.receipt", messageId: message.id, stage: "read", evidence: v.evidence })} onApplied={applied} />}
     {(["queued", "manual_pending"].includes(message.state)) && message.senderActorId === context.principal.actorId && <ActionForm context={{ ...context, draftScope: `message-cancel:${message.id}`, draftBaseline: String(message.version) }} requiredPermissions={["session"]} title="取消待处理消息" fields={[{ name: "reason", label: "取消原因", kind: "textarea" }]} build={v => ({ type: "session.message.cancel", messageId: message.id, expectedVersion: message.version, reason: v.reason })} onApplied={applied} />}
     {message.state === "manual_pending" && <p className="text-caption text-muted-foreground">外部消息仍待人工转交；保存不代表已送达或已读。</p>}
@@ -469,11 +502,17 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
   </div>;
 }
 
-export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, composerFacts = [], holdReason = null, onReadFiles, children }: {
+export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, composerFacts = [], holdReason = null, onReadFiles, onRound, onReach, pinned, children }: {
   context: MutationContext; snapshot: SessionSnapshot; onApplied(): void; taskHref(taskId: string): string; titleOf?(taskId: string): string | null; refresh?: number; reauthorizeVersion?: number;
   progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; composerFacts?: string[]; holdReason?: string | null;
   /** The files the steps read back so far say they read (newest first), for the right column's 最近读过的文件. Called when they change. */
   onReadFiles?(files: { path: string; at: string | null }[]): void;
+  /** The latest round's steps (how many, how many failed, the strip), for the page's 现在 card. Called when they change. */
+  onRound?(stats: RoundStats | null): void;
+  /** What can be done to the agent now, from the composer, for the page's 你能对它做什么. */
+  onReach?(summary: ComposerSummary): void;
+  /** Pinned above the composer, outside the scrolling conversation: the agent's open decision request (对话与确认, ChatAsk). */
+  pinned?: ReactNode;
   children?: ReactNode;
 }) {
   const timeline = useSessionTimeline(context.token, context.projectId, context.principal.actorId, snapshot.session.key, refresh, reauthorizeVersion);
@@ -500,6 +539,18 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const onReadFilesRef = useRef(onReadFiles); onReadFilesRef.current = onReadFiles;
   useEffect(() => { onReadFilesRef.current?.(readFiles); }, [readFilesKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const roundRows = useMemo(() => timelineRows(rounds), [rounds]);
+  // The latest round's steps go up to the 现在 card.
+  const latestStats = useMemo(() => {
+    const last = rounds.at(-1);
+    const tools = last ? last.body.filter((entry): entry is WorkspaceTool => entry.kind === "tool") : [];
+    return tools.length ? stepsOf(tools) : null;
+  }, [rounds]);
+  const statsKey = latestStats ? `${latestStats.total}:${latestStats.failed}:${latestStats.retried}:${latestStats.running}:${latestStats.marks.join("")}` : "";
+  const onRoundRef = useRef(onRound); onRoundRef.current = onRound;
+  useEffect(() => { onRoundRef.current?.(latestStats); }, [statsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The stop dialog opens from the live line's 停止这一轮… (the composer holds it and says whether stopping is possible now).
+  const [stopOpen, setStopOpen] = useState(false);
+  const [reach, setReach] = useState<ComposerSummary | null>(null);
   // The business nodes of the Tasks this agent accepted, from the earliest round on the page: reading history further back brings the nodes of its range.
   const historyLeft = !!(timeline.nextCursor || timeline.messagesCursor);
   const since = useMemo(() => {
@@ -516,7 +567,6 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const deliveryFacts = useMemo(() => nodeRead.loaded && !nodeRead.error ? nodeRead.nodes.flatMap(item => item.node.kind === "delivered" && item.occurredAt
     ? [{ taskId: item.node.taskId, deliveryId: item.node.deliveryId, number: item.node.number, label: item.node.artifact.label, at: item.occurredAt }] : []) : null, [nodeRead]);
   const lastReply = useMemo(() => lastReplyId(rounds), [rounds]);
-  const openRounds = useMemo(() => openActivityRounds(rounds, timeline.turns), [rounds, timeline.turns]);
   // Titles of the Tasks the rounds are for: what the page already knows, then one read for the rest (the newest few).
   const unknownTasks = useMemo(() => [...new Set(rounds.flatMap(round => round.taskId && !knownTitleOf?.(round.taskId) && round.taskId !== snapshot.currentWork?.id ? [round.taskId] : []))].slice(-12).sort(), [rounds, knownTitleOf, snapshot.currentWork?.id]);
   const taskFacts = useProjectQuery(context.projectId, ["round-task-titles", ...unknownTasks], async () => {
@@ -525,7 +575,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     settled.forEach((result, index) => { if (result.status === "fulfilled" && result.value.taskId === unknownTasks[index]) titles[unknownTasks[index]!] = result.value.title; });
     return titles;
   }, { enabled: unknownTasks.length > 0 && !timeline.denied, retry: false, keepPrevious: true });
-  const titleOf = (taskId: string): string | null => snapshot.currentWork?.id === taskId ? snapshot.currentWork.title : knownTitleOf?.(taskId) ?? taskFacts.data?.[taskId] ?? null;
+  const titleOf = (taskId: string): string | null => shownTaskTitle(snapshot.currentWork?.id === taskId ? snapshot.currentWork.title : knownTitleOf?.(taskId) ?? taskFacts.data?.[taskId] ?? null);
   const taskLink = (taskId: string, runId: string) => `${taskHref(taskId)}${taskHref(taskId).includes("?") ? "&" : "?"}run=${encodeURIComponent(runId)}`;
   const grantNotice = useMemo(() => grantBlockedNotice(items), [items]);
   const summaries = useMemo(() => turnSummaries(items, timeline.turns, snapshot.results, waitingTurnIds, deliveryFacts), [items, timeline.turns, snapshot.results, waitingTurnIds, deliveryFacts]);
@@ -641,7 +691,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const delivered = line?.delivery
       ? <a className="text-primary hover:underline" href={nodeHref({ kind: "delivered", taskId: line.delivery.taskId, deliveryId: line.delivery.deliveryId, title: "", number: line.delivery.number, artifact: { kind: "other", label: "" }, technicalResult: "passed", by: "" }, taskHref)} data-turn-delivery="">{line.delivered}</a>
       : line?.delivered;
-    return line ? <TurnSummary key={`summary:${id}`} produced={line.produced} delivered={delivered} next={line.next} /> : null;
+    // One line per round (drawing AgentE): the steps line already counts what the tools did, so this line keeps only what it does not say —
+    // what was delivered and who moves next — and is left out when there is neither.
+    return line && (delivered || line.next) ? <TurnSummary key={`summary:${id}`} delivered={delivered} next={line.next} /> : null;
   };
   const turnOf = (turnId: string | null) => turnId === null ? undefined : timeline.turns.find(turn => turn.id === turnId);
   /** A reply's time: when the source gave one, else when the Turn finished (its last reply) or began, said as such. */
@@ -671,7 +723,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     return body.map(group => group.kind === "reasoning"
       ? [<ReasoningGroup key={`reasoning:${group.id}`} entries={group.entries} turn={timeline.turns.find(turn => turn.id === group.turnId)} context={context} />, summaryFor(group.entries.at(-1)!.id)]
       : group.kind === "tools"
-        ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} defaultOpen={running || openRounds.has(round.key)} />, summaryFor(group.entries.at(-1)!.id)]
+        ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} />, summaryFor(group.entries.at(-1)!.id)]
         : group.kind === "images"
           ? [<ImageViews key={group.id} entries={group.entries} mayReadOriginal={mayReadOriginal} />, summaryFor(group.entries.at(-1)!.id)]
           : [entryView(round, group.entry), summaryFor(group.entry.id)]);
@@ -690,13 +742,17 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       {reply && <ReplyRecord key={`reply:${round.key}`} id={`reply:${round.key}`} reply={reply} title={agentDisplayName(snapshot.session)} look={look}
         lastReply={`reply:${round.key}` === lastReply} projectId={context.projectId} onFull={() => round.messageId && inspect({ messageId: round.messageId })} />}</Fragment>;
   };
+  const rowDay = (row: (typeof rows)[number]): string | null => shanghaiDay(row.kind === "node" ? row.item.occurredAt
+    : row.kind === "coordination-group" ? row.rounds[0]?.at ?? row.rounds[0]?.sentAt ?? null : row.round.at ?? row.round.sentAt ?? null);
+  // Each row's day, carrying the last known day over rows without a time.
+  const rowDays = rows.reduce<(string | null)[]>((days, row, index) => [...days, rowDay(row) ?? (index > 0 ? days[index - 1]! : null)], []);
   // The limits of this read are said where they matter: only when there is one. (The standing “消息怎样处理与读取范围” block is gone.)
   const readingLimits = limitations.length > 0 || timeline.page?.partial ? <details className="workspace-reading-limits text-caption text-muted-foreground">
-    <summary className="w-fit cursor-pointer hover:text-foreground">这次读取有限制{timeline.page?.partial ? "，只显示了已读到的部分" : ""}</summary>
+    <summary className="w-fit cursor-pointer hover:text-foreground">{timeline.page?.partial ? "更早的内容这次没读到" : "有些内容这次没读到"} · 看原因</summary>
     <div className="mt-1.5 flex flex-col gap-1"><SourceLimitations items={limitations} /></div>
   </details> : null;
   const routing = { held: holdReason, replying: source?.kind === "message",
-    taskTitle: source?.kind === "run" && source.taskId && snapshot.currentWork?.id === source.taskId ? snapshot.currentWork.title : null };
+    taskTitle: source?.kind === "run" && source.taskId && snapshot.currentWork?.id === source.taskId ? shownTaskTitle(snapshot.currentWork.title) : null };
   return <section className="session-conversation unified-session-timeline flex min-h-0 flex-1 flex-col gap-2 overflow-hidden" aria-label="活动与对话">
     {snapshot.session.kind === "external" && <p className="flex items-center gap-1.5 text-caption text-muted-foreground"><Info size={13} aria-hidden="true" />外部智能体 · 这里只显示已同步的内容，消息保存后需人工转交。</p>}
     {timeline.error && <Notice tone="error" action={<Button size="compact" onClick={timeline.reread}>重新读取活动</Button>}>活动暂不可读取：{timeline.error}
@@ -704,7 +760,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     {grantNotice && <Notice tone="waiting"><span role="status" data-grant-blocked-notice="">有 {grantNotice.count} 条来自 {grantNotice.senders.join("、")} 的消息因缺少消息授权而受阻：补上授权前不会送达，它们没有占用队列，后面的消息照常处理。{grantNotice.reason}</span></Notice>}
     <div className="relative flex min-h-0 flex-1 flex-col">
     {/* The conversation reads in a column of at most 720px from the left (the drawing's AgentE), 18px between entries; the scroll bar stays at the edge. */}
-    <div ref={scroll} className="session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto" role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded} onScroll={event => {
+    <div ref={scroll} className="session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_24px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto" role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded} onScroll={event => {
       const node = event.currentTarget;
       if (!node.clientHeight || timeline.denied || cacheGeneration.current !== viewCacheGeneration) return;
       // A resize may scroll the viewport before ResizeObserver restores its prior reading position.
@@ -717,14 +773,20 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       {(timeline.nextCursor || timeline.messagesCursor) && <Button variant="ghost" size="compact" className="h-auto self-center px-3 py-1 text-caption font-normal text-primary hover:bg-accent hover:text-primary disabled:text-muted-foreground disabled:opacity-100" disabled={timeline.moreBusy || timeline.reconciling} onClick={() => void more()}>{timeline.reconciling ? "正在校准历史…" : timeline.moreBusy ? "正在读取更早内容…" : "加载更早的消息与活动"}</Button>}
       {!timeline.loaded && <p className="flex items-center gap-2 text-small text-muted-foreground" role="status"><LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />正在读取对话…</p>}
       {timeline.loaded && !timeline.error && !rows.length && !children && !activeTurn && <div className="session-conversation-empty flex flex-col items-center gap-1.5 py-10 text-center text-small text-muted-foreground"><MessageCircle size={25} aria-hidden="true" /><strong className="text-body font-medium text-foreground">{timeline.page?.partial ? "当前来源尚未提供可读的活动" : "从这里开始沟通"}</strong><span>{timeline.page?.partial ? "这不代表原来没有历史记录，可在读取范围中查看原因。" : "发送消息后，这个智能体的回复与工具活动会连续显示在这里。"}</span></div>}
-      {rows.map(row => row.kind === "node" ? <BusinessNodeLine key={row.id} item={row.item} href={nodeHref(row.item.node, taskHref)} me={context.principal.actorId} />
-        : row.kind === "coordination-group"
-        ? <CoordinationGroup key={row.id} rounds={row.rounds} projectId={context.projectId} titleOf={titleOf} taskHref={taskHref} onMessage={messageId => inspect({ messageId })} />
-        : renderRound(row.round))}
+      {rows.map((row, index) => {
+        // A day line where the Shanghai day changes (以上海时间分日), so short times ("01:02") never mislead.
+        const day = rowDay(row), before = index > 0 ? rowDays[index - 1] : null;
+        const view = row.kind === "node" ? <BusinessNodeLine key={row.id} item={row.item} href={nodeHref(row.item.node, taskHref)} me={context.principal.actorId} />
+          : row.kind === "coordination-group"
+            ? <CoordinationGroup key={row.id} rounds={row.rounds} projectId={context.projectId} titleOf={titleOf} taskHref={taskHref} onMessage={messageId => inspect({ messageId })} />
+            : renderRound(row.round);
+        return day && day !== before ? <Fragment key={`day:${day}:${index}`}><p role="separator" aria-label={dayLabel(day)} className="flex items-center gap-3 text-caption text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border" data-day-line="">{dayLabel(day)}</p>{view}</Fragment> : view;
+      })}
       {activeTurn && (live
         ? <LiveStatusLine className="workspace-turn-state" avatar={agentAvatar(look, 20)}
           text={liveStatusText(currentTool, replying)} elapsed={elapsedText(activeTurn.startedAt, now) ?? undefined}>
-          {source?.taskId && <a className="text-primary hover:underline" href={taskHref(source.taskId)}>{snapshot.currentWork?.id === source.taskId ? `任务「${snapshot.currentWork.title}」` : "查看关联任务"}</a>}
+          {source?.taskId && <a className="text-primary hover:underline" href={taskHref(source.taskId)}>{snapshot.currentWork?.id === source.taskId ? `任务「${shownTaskTitle(snapshot.currentWork.title)}」` : "查看关联任务"}</a>}
+          {reach?.stop.ok && <>{source?.taskId ? " · " : ""}<Button variant="ghost" size="compact" className="ml-1 h-6 rounded-md border border-destructive px-2 text-caption text-destructive hover:bg-danger-soft hover:text-destructive" onClick={() => setStopOpen(true)} data-stop-turn="">停止这一轮…</Button></>}
         </LiveStatusLine>
         : <p className="workspace-turn-state stale text-label text-muted-foreground" role="status">上次读回时这一轮在进行，当前连接状态待核对。</p>)}
       {waitingSince && !timeline.denied && <LiveStatusLine className="workspace-turn-state" avatar={agentAvatar(look, 20)}
@@ -734,7 +796,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     </div>
     {!nearBottom && items.length > 0 && <Button size="compact" className="h-auto shrink-0 gap-1.5 self-center bg-raised px-3 py-1 text-caption font-normal hover:bg-selected" onClick={() => { if (scroll.current) scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); follow.current = true; setNearBottom(true); }}><ArrowDown size={15} aria-hidden="true" />回到最新内容</Button>}
     {readingLimits}
-    <SessionComposer context={context} snapshot={snapshot} entries={items} activeTurn={activeTurn} live={live} progress={progress} facts={composerFacts} routing={routing} onApplied={applied} />
+    {!timeline.denied && pinned}
+    <SessionComposer context={context} snapshot={snapshot} entries={items} activeTurn={activeTurn} live={live} progress={progress} facts={composerFacts} routing={routing} onApplied={applied}
+      stopOpen={stopOpen} onStopOpenChange={setStopOpen} onReach={value => { setReach(value); onReach?.(value); }} onMessageDetail={messageId => inspect({ messageId })} />
     <Dialog open={inspector !== null && !timeline.denied} onOpenChange={open => { if (!open) setInspector(null); }}>
       <DialogContent className="workspace-inspector max-h-[85dvh] w-[min(640px,calc(100vw-32px))] overflow-y-auto" aria-describedby="workspace-inspector-description" onCloseAutoFocus={event => { const trigger = inspectorTrigger.current; if (trigger?.isConnected && trigger.getClientRects().length) { event.preventDefault(); trigger.focus({ preventScroll: true }); } inspectorTrigger.current = null; }}>
         <DialogTitle>活动详情</DialogTitle>

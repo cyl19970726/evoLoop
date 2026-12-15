@@ -314,7 +314,9 @@ test("figures grow, and move to a new reading, in 300 to 500ms; only two motions
   const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
   for (const name of ["duration-grow-short", "duration-grow", "duration-grow-long"]) assert.match(reduced, new RegExp(`--${name}: 0ms`), `${name} is zero under reduced motion`);
   const moving = [...graphics.matchAll(/@utility ([\w-]+) \{[^}]*animation:([^;}]*)/g)].map(match => ({ name: match[1]!, value: match[2]! }));
-  assert.deepEqual(moving.map(item => item.name).sort(), ["figure-arc", "figure-grow-x", "figure-grow-y", "figure-pop", "live-pulse", "step-spin"]);
+  // fold-motion: a folded row opening or closing once per click (CollapsibleRow); it does not loop and stops under reduced motion like the rest.
+  // card-arrive: a decision card that arrives after the first reading fades in once; undo-drain: the 5-second undo bar drains once (对话与确认).
+  assert.deepEqual(moving.map(item => item.name).sort(), ["card-arrive", "figure-arc", "figure-grow-x", "figure-grow-y", "figure-pop", "fold-motion", "live-pulse", "step-spin", "undo-drain"]);
   assert.deepEqual(moving.filter(item => /infinite/.test(item.value)).map(item => item.name).sort(), ["live-pulse", "step-spin"], "the running dot and the step in progress are the only two that keep going");
   const stopped = graphics.match(/@media \(prefers-reduced-motion: reduce\) \{\s*([^{]*)\{\s*animation: none;/)?.[1] ?? "";
   for (const item of moving) assert.ok(stopped.includes(`.${item.name}`), `.${item.name} stops under reduced motion`);
