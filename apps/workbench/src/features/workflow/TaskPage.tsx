@@ -6,7 +6,7 @@ import { TaskBrief } from "./TaskBrief";
 import { TaskAcceptance, TaskReasons, TaskRelay } from "./TaskIntro";
 import { latestTaskReview } from "./taskPagePresentation";
 import { TaskVisuals } from "./TaskVisuals";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { mayRespondAsHuman, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { Plus } from "lucide-react";
@@ -211,7 +211,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     return () => window.cancelAnimationFrame(frame);
   }, [detail, id, projectId, selectedRevision, tab, landingVersion]);
   const handoffLanding = useRef<string | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const [path, query] = currentPath().split("?");
     const section = new URLSearchParams(query).get("section");
     if (!active || path !== taskSectionHref(projectId, id) || section !== personalHandoffSection) {
@@ -219,14 +219,12 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       return;
     }
     if (handoffLanding.current === path || tab !== "overview" || selectedRevision || detail?.task.id !== id) return;
-    const frame = window.requestAnimationFrame(() => {
-      const target = page.current?.querySelector<HTMLElement>("[data-personal-handoff]");
-      if (!target || target.closest("[hidden]")) return;
-      handoffLanding.current = path;
-      target.scrollIntoView({ block: "start" });
-      target.focus({ preventScroll: true });
-    });
-    return () => window.cancelAnimationFrame(frame);
+    // The handoff section is in the DOM now. A later read can replace this effect before an animation frame runs.
+    const target = page.current?.querySelector<HTMLElement>("[data-personal-handoff]");
+    if (!target || target.closest("[hidden]")) return;
+    target.scrollIntoView({ block: "start" });
+    target.focus({ preventScroll: true });
+    if (document.activeElement === target) handoffLanding.current = path;
   }, [active, detail, id, landingVersion, leaderTask, projectId, selectedRevision, tab]);
   useEffect(() => {
     if (!active || !detail || detail.task.id !== id || selectedRevision) return;
