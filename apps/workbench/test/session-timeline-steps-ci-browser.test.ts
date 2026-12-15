@@ -34,6 +34,9 @@ test("conversation previews, reasoning and image groups respect detail permissio
         await page.getByLabel("访问令牌").fill(token);
         await page.getByRole("button", { name: "进入", exact: true }).click();
         await page.getByText("完成了这轮步骤预览演示。", { exact: true }).waitFor();
+        // A round's steps start folded to one line (owner-approved drawing of 2026-12-15); the reader opens them.
+        const folded = page.locator(".workspace-tools-toggle[aria-expanded=false]").filter({ visible: true });
+        while (await folded.count()) await folded.first().click();
         const card = page.locator("[data-activity-card]");
         const command = card.locator('[data-workspace-entry="steps-command"]');
         const commandPreview = command.locator("[data-step-target]");

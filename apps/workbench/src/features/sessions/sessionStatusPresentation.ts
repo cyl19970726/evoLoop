@@ -29,7 +29,8 @@ export function runStateLabel(state: string): string {
  * did not judge: the label is the old one.
  */
 export function unusableLabel(session: StatusSource): string | null {
-  if (session.kind !== "owned" || session.dispatch?.usable !== false) return null;
+  // A closed or closing Session cannot take work by design: its lifecycle (已关闭, 关闭中) says so, not the dispatch check's English reason.
+  if (session.kind !== "owned" || session.dispatch?.usable !== false || session.runtimeState === "closed" || session.runtimeState === "closing") return null;
   const first = session.dispatch.reasons[0]?.reason ?? "原因待核对";
   return `不可用 · ${first.length > 40 ? `${first.slice(0, 39)}…` : first}`;
 }
@@ -93,7 +94,7 @@ export interface HeaderFacts {
   replyingTo?: "me" | string | null;
   /** The title of the Task being worked on, when read. */
   taskTitle?: string | null;
-  /** How the Run in progress was dispatched, already in words ("Leader 派发"); null when not read. */
+  /** How the Run in progress was dispatched, already in words ("统筹派发"); null when not read. */
   dispatch?: string | null;
   /** How long the agent has been idle, already in words ("3 小时"); null when no time is known. */
   idleFor?: string | null;

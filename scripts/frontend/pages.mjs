@@ -19,9 +19,9 @@ const toTop = page => page.evaluate(() => {
   window.scrollTo(0, 0);
 });
 const agentReady = both(text("已核对：1024 下右栏默认收起"), async page => {
-  const ways = page.getByRole("group", { name: "发送方式" });
-  await ways.getByRole("button", { name: "排到这一轮之后", exact: true }).waitFor();
-  await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).waitFor();
+  // The agent page's composer (drawing of 2026-12-15): 排队发送 first, 插入当前这一轮 beside it while a round runs.
+  await page.getByRole("button", { name: "排队发送", exact: true }).filter({ visible: true }).first().waitFor();
+  await page.getByRole("button", { name: "插入当前这一轮", exact: true }).filter({ visible: true }).first().waitFor();
 });
 const taskReady = both(heading(tasks.t1.title, 1), heading("怎样算做成"));
 /** The report renders inside an isolated frame; wait for its last section. */
@@ -219,9 +219,9 @@ export const scenes = [
   // The other representative drawer-open 1024 shot (see task-drawer above); 已核对：1024 下右栏默认收起 is the fixture's
   // own confirmation that the default (no drawer) is what a fresh open shows, true for both shots below.
   { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [1440, 390, 1024], ready: agentReady },
-  { name: "agent-drawer", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [], drawer: [1024], drawerButton: "会话详情", ready: agentReady },
+  { name: "agent-drawer", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [], drawer: [1024], ready: agentReady },
   // An idle agent with two Tasks in its Session line: 接下来 in order, the second paused. At 390 the column rises from the bottom.
-  { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], drawerButton: "会话详情", ready: text("从这里开始沟通") },
+  { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], ready: text("从这里开始沟通") },
 
   // A duty's page (reached from 团队), 分工讨论, and 复盘 as a filter of 文档; 运行与接入 and 协作回执 open from the account menu.
   // 独立验收 is the duty whose trial is past its review date: the right column shows the trial as a span of time with the overdue part striped.

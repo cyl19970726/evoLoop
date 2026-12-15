@@ -71,6 +71,18 @@
    would show as a dot at zero, so it is hidden there: only once it has shrunk (step-end), and shown again at once (step-start). */
 .figure-move-arc[data-empty] { opacity: 0; transition-timing-function: var(--ease-out), step-end; }
 
+/* A folded row opening and closing in place (CollapsibleRow, Radix Collapsible): its height runs from 0 to the measured content height and
+   back, with the opacity, once per click. The reader's scroll position is kept because the content above does not move. */
+@keyframes fold-open { from { height: 0; opacity: 0; } to { height: var(--radix-collapsible-content-height); opacity: 1; } }
+@keyframes fold-close { from { height: var(--radix-collapsible-content-height); opacity: 1; } to { height: 0; opacity: 0; } }
+@utility fold-motion {
+  overflow: hidden;
+  &[data-state="open"] { animation: fold-open var(--duration-base) var(--ease-out); }
+  &[data-state="closed"] { animation: fold-close var(--duration-fast) var(--ease-out); }
+}
+/* A short time that shows its full moment on hover or focus (ShortTime): the hint fades in, it does not jump. */
+@utility time-hint { transition: opacity var(--duration-fast) var(--ease-out); }
+
 /* The only two motions that keep going: the dot of something running, and the mark of the step in progress. */
 @keyframes live-pulse {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone) 55%, transparent); }
@@ -82,8 +94,9 @@
 
 /* With 减少动态效果 on, nothing here moves: figures are drawn at their reading, the dot and the step mark stand still. */
 @media (prefers-reduced-motion: reduce) {
-  .figure-grow-x, .figure-grow-y, .figure-arc, .figure-pop, .live-pulse, .step-spin { animation: none; }
+  .figure-grow-x, .figure-grow-y, .figure-arc, .figure-pop, .live-pulse, .step-spin, .fold-motion { animation: none; }
   .figure-move-x, .figure-move-y, .figure-move-arc { transition: none; }
+  .time-hint { transition: none; }
 }
 
 /* The dashed outline of an empty seat (AvatarPlaceholder). In the dark palette it is the canvas's own line colour; in the light one that line is too

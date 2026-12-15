@@ -191,14 +191,14 @@ export function lineEntryCaption(entry: Pick<SessionLineEntry, "state" | "step" 
 }
 
 /** What comes next, in a stated order: the Session line, then the execution queue, then assignments not in either. */
-export function nextWork({ kind, currentTaskId, line, queue, assignments, partial, titleOf, phaseOf = () => null }: {
+export function nextWork({ kind, currentTaskId, line, queue, assignments, titleOf, phaseOf = () => null }: {
   kind: "owned" | "external";
   currentTaskId: string | null;
   line: LineRead;
   queue: SessionQueueItem[];
   assignments: Assignment[];
-  /** The snapshot itself says it read only part of its sources. */
-  partial: boolean;
+  /** The snapshot itself says it read only part of its sources (older history); it does not change what is in hand, so it is not used here. */
+  partial?: boolean;
   titleOf: (taskId: string) => string | null;
   /** The Task's phase in the Leader index (待验收, 待返工 …), when read; an assignment alone does not say whose move it is. */
   phaseOf?: (taskId: string) => LeaderWorkPhase | null;
@@ -241,12 +241,12 @@ export function nextWork({ kind, currentTaskId, line, queue, assignments, partia
         : phase && phase !== "running" ? { tone: phaseStatus[phase].tone, label: phaseStatus[phase].label }
           : item.assignment.state === "assigned" ? { tone: "waiting", label: "待确认接手" } : null });
   }
-  const note = line.status === "loading" ? "正在读取智能体队伍…"
-    : line.status === "failed" ? `智能体队伍暂不可读取：${line.message}。下面只有执行队列和分派，接下来做哪项不能完全确认。` : null;
+  const note = line.status === "loading" ? "正在读它排着的活…"
+    : line.status === "failed" ? `它排着的活没读到（${line.message}）：下面只有已分派给它的，先后顺序说不准。` : null;
   const empty = items.length ? null
-    : line.status === "loading" ? "正在读取智能体队伍，读完前不能说没有排队的任务。"
-      : line.status === "failed" ? "接下来做哪项暂时无法判断。"
-        : kind === "external" ? "没有分派给它的任务；外部接入的智能体没有队伍。"
-          : partial ? "已读范围内没有排队的任务；来源只读到部分记录。" : "没有排队的任务。";
+    : line.status === "loading" ? "正在读它排着的活…"
+      : line.status === "failed" ? "接下来做哪件暂时说不准。"
+        : kind === "external" ? "没有分派给它的活；外部接入的智能体不排队。"
+          : "手上没有排着的活。";
   return { items, ended, empty, note };
 }

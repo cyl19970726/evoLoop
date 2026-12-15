@@ -1,5 +1,5 @@
 // Opt-in built-app regression: build workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE.
-// The Leader's page while it works: two named buttons, 插入当前这一轮 and 排队, each followed by its own result line
+// The Leader's page while it works: two named buttons, 插入当前这一轮 and 排队发送 (the primary), each followed by its own result line
 // (已插入, 已排队, and 没有插入，已转排队 with the reason when the Turn changed); idle it has one 发送; another agent's
 // page keeps the keys. EVOLOOP_AGENT_SCREENSHOT_DIR saves a screenshot per width.
 import assert from "node:assert/strict";
@@ -31,7 +31,7 @@ function agent(sessionId: string, title: string, roles: ReturnType<typeof role>[
     source: { kind: "session", id: sessionId, revision: null, evidence: "project-record", href: "" }, metadata };
 }
 
-test("the Leader's page offers 排到这一轮之后 and 插入当前这一轮 while it works, tells each result, and keeps one 发送 when idle", {
+test("the Leader's page offers 排队发送 and 插入当前这一轮 while it works, tells each result, and keeps one 发送 when idle", {
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
@@ -135,7 +135,7 @@ test("the Leader's page offers 排到这一轮之后 and 插入当前这一轮 w
     const way = page.getByRole("group", { name: "发送方式" });
     // Working, insert open: two named buttons, no hidden arrow.
     await way.getByRole("button", { name: "插入当前这一轮" }).waitFor();
-    await way.getByRole("button", { name: "排到这一轮之后", exact: true }).waitFor();
+    await way.getByRole("button", { name: "排队发送", exact: true }).waitFor();
     assert.equal(await way.getByRole("button").count(), 2);
     assert.equal(await page.locator("[data-send-way]").count(), 2);
     const sizes = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, width: innerWidth,
@@ -154,7 +154,7 @@ test("the Leader's page offers 排到这一轮之后 and 插入当前这一轮 w
     if (shots) await page.screenshot({ path: join(shots, `leader-inserted-${viewport.width}.png`) });
     // 排队: an ordinary message, and says 已排队.
     await box.fill("这一轮之后再看文档");
-    await way.getByRole("button", { name: "排到这一轮之后", exact: true }).click();
+    await way.getByRole("button", { name: "排队发送", exact: true }).click();
     await page.locator("[data-sent-result=queued]").getByText("已排队").waitFor();
     const posts = commands.filter(command => command.type === "session.message.post");
     assert.equal(posts.length, 1); assert.equal(posts[0]!.content, "这一轮之后再看文档");
@@ -222,7 +222,7 @@ test("the Leader's page offers 排到这一轮之后 and 插入当前这一轮 w
         currentWork.revisionId = id(viewport.width);
         await capabilityRead(currentWork.revisionId);
       }
-      await page.getByRole("button", { name: running ? "补充到这一轮" : "发送", exact: true }).click();
+      await page.getByRole("button", { name: running ? "插入当前这一轮" : "发送", exact: true }).click();
       await page.locator(running ? "[data-sent-result=inserted]" : "[data-sent-result=started]").waitFor();
       assert.deepEqual(requests.at(-1), attempt);
       assert.equal(commands.filter(command => command.type === "session.message.post").length, postsBeforeRetry);
@@ -239,7 +239,7 @@ test("the Leader's page offers 排到这一轮之后 and 插入当前这一轮 w
     await page.getByRole("combobox", { name: "消息" }).fill("补一句");
     await page.getByRole("group", { name: "发送方式" }).getByRole("button", { name: "插入当前这一轮" }).waitFor();
     assert.equal(await page.locator("[data-send-way]").count(), 2, "every agent's page has the same two ways");
-    assert.equal(await page.locator("[data-send-way=queue]").first().innerText(), "排到这一轮之后", "the first (Enter) button is the safe default");
+    assert.equal(await page.locator("[data-send-primary]").filter({ visible: true }).first().innerText(), "排队发送", "the primary (Enter) button is the safe default");
     assert.deepEqual(errors, [], `${viewport.width}: no page errors`);
     await context.close();
   }

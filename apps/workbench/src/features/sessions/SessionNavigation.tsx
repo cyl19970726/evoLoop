@@ -84,8 +84,9 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   const totals = current.page?.totals;
   const grouped = groupSessionsByClass(current.items);
   const historicalCount = (totals?.historical ?? 0) + (totals?.unclassified ?? 0);
-  // Agents that would show the same name are told apart by their short identifier, first on the second line.
-  const collisions = agentNameCollisions([...current.items, ...historical.items, ...unclassified.items]);
+  // A closed agent says 已关闭 after its name; agents still open that would show the same name are told apart by their short identifier (a last
+  // resort: business seats are numbered by duty, rememberSeats, so this is left for two open agents of one system duty).
+  const collisions = agentNameCollisions([...current.items, ...historical.items, ...unclassified.items].filter(session => session.runtimeState !== "closed"));
   // One judgement of each agent's state, shared with 统筹安排 and the agent's page header (useAgentStatusOf), and one colour per duty (shared/duties.ts).
   const judged = useAgentStatusOf(projectId);
   const duties = useDuties(projectId);
@@ -97,7 +98,8 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   // 统筹安排) is the avatar's hover hint and part of the link's accessible name. Engineering identifiers live in the right column.
   function item(session: ObservedSession) {
     const name = agentDisplayName(session);
-    const short = collisions.get(session.key)?.slice(0, 4);
+    const closed = session.kind === "owned" && session.runtimeState === "closed";
+    const short = closed ? null : collisions.get(session.key)?.slice(0, 4);
     const status = statusOf(session);
     const selected = selectedId === session.key;
     const look = agentLook(session, duties.toneOf);
@@ -107,7 +109,8 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
       {/* Keep the hover hint on the decorative avatar so it cannot duplicate the link's accessible name. */}
       <span aria-hidden="true" title={`${name}：${status.text}`} className="inline-flex shrink-0"><AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} presence={presenceOf(judged.statusOf(session).kind)} ground="shell" size={28} /></span>
       <span className="session-nav-name flex min-w-0 flex-1 items-baseline gap-1.5"><span className="truncate">{name}</span>
-        {short && <span className="session-nav-short shrink-0 text-caption font-normal text-muted-foreground">{short}</span>}</span>
+        {short && <span className="session-nav-short shrink-0 text-caption font-normal text-muted-foreground">{short}</span>}
+        {closed && <span className="session-nav-closed shrink-0 text-caption font-normal text-muted-foreground" aria-hidden="true">已关闭</span>}</span>
       <span className="sr-only" data-nav-status="">，{status.text}</span>
       {status.waitingOnMe && <span className="shrink-0 text-caption font-normal text-warning" aria-hidden="true" data-nav-waiting="">等你</span>}
     </a>;
