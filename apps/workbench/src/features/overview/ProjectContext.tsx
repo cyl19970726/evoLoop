@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useState, useSyncExternalStore, type ReactNode } from "react";
 import { plainNames } from "../../shared/actorNames";
 import { useQueries } from "@tanstack/react-query";
 import { hasPermission, mayRespondAsHuman, type Principal } from "@evoloop/contracts";
@@ -6,6 +6,7 @@ import type { DecisionItem } from "@evoloop/contracts/decision-requests";
 import { Icon, cn, toneColor } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
 import { ApiError } from "../../shared/api";
+import { permissionText } from "../../shared/command";
 import { actorText } from "../../shared/actorPresentation";
 import { appHistory, onAddressChange } from "../../shared/navigation";
 import { decisionRequestAnchor } from "../../shared/decisionRequestLink";
@@ -20,7 +21,7 @@ import { goalDigest, reportText } from "./dailyReport";
 import { readReportTaskFacts } from "../../shared/taskFacts";
 import { readDailyWork, readDiscussionQuestion, readOpinion } from "./dailyReportReads";
 import { dayKeyOf } from "./todayPresentation";
-import { milestonesForGoal, inLastDay, lastDayFacts, returnedObservations, splitAdvice, todayActor, todayFactsKey, todayFactsOptions, todayMilestones, todayWorkGroups } from "./todayWork";
+import { milestonesForGoal, otherGoalReviews, reviewCards, reviewGroups, inLastDay, lastDayFacts, returnedObservations, splitAdvice, todayActor, todayFactsKey, todayFactsOptions, todayMilestones, todayWorkGroups } from "./todayWork";
 import { AdvanceSection, LastDaySection, MilestoneSection, SummaryTiles, todayHeading, todayPanel } from "./TodayWorkReport";
 import { useMinuteNow } from "../../shared/useMinuteNow";
 import { StalledList, WaitingList } from "./WaitingList";
@@ -134,7 +135,10 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const decisionIncomplete = decisions.isError || work.isError || (!!work.data && !complete) || unreadOpinion ||
     prompts.some(prompt => prompt.isError) || questions.some(question => question.isError);
   const decisionLoading = decisions.isPending || work.isPending || prompts.some(prompt => prompt.isPending) || questions.some(question => question.isPending);
-  const pendingDecisions = cards.filter(card => !card.request || !answeredById.has(card.id)).length;
+  // 待你回看: milestones waiting for the reader's look-back count in 要你决定 as their own group; each opens the goal page's look-back.
+  const reviews = milestones.data && permissionText(principal, projectId, ["task"], true) === null
+    ? reviewCards(reportMilestones, href(projectId, "journey"), goal?.id, id => reportText(goalShort(goalsRead.find(item => item.id === id)?.outcome ?? "")) || null) : [];
+  const pendingDecisions = cards.filter(card => !card.request || !answeredById.has(card.id)).length + reviews.length;
   const decisionSummary = decisionLoading ? "正在核对要你决定的事" : decisionIncomplete ? (pendingDecisions && !decisions.isError ? `已确认 ${pendingDecisions} 件事要你决定` : "今天要你决定的事暂未核对完整")
     : pendingDecisions ? `今天有 ${pendingDecisions} 件事要你决定` : "今天没有要你决定的事";
   const lastDay = lastDayFacts(observable, rows, later, reportMilestones, now);
@@ -143,7 +147,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     needed.every(item => details.data?.get(item.taskId)?.origin !== undefined || item.taskState !== "todo");
   const workSummary = tasksPending ? "正在核对今天的任务" : tasksComplete ? `今天要推进 ${advance.length} 项任务` : `已确认 ${advance.length} 项今天要推进的任务`;
   const milestoneSummary = milestones.isError ? "里程碑暂未读回" : milestones.isPending || work.isPending
-    ? "正在核对里程碑" : goal ? `还差 ${review.length} 个里程碑等你回看、${working.length} 个${working.some(row => row.group === "other") ? "没做完" : "在做"}` : "当前目标的里程碑未核出";
+    ? "正在核对里程碑" : goal ? `还差 ${review.length} 个里程碑等你回看、${working.length} 个${working.some(row => row.group === "other") ? "没做完" : "在做"}${otherGoalReviews(reviews.map(review => ({ ...review, goal: review.goal === null ? null : plainNames(review.goal) })))}` : "当前目标的里程碑未核出";
   const milestoneState = milestones.isError ? "里程碑暂未读回" : milestones.isPending ? "正在读取里程碑"
     : goal ? "当前目标还没有里程碑" : "当前目标的里程碑未核出";
   return <div data-today-report="" className={pageStack}>
@@ -153,8 +157,8 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     <SummaryTiles projectId={projectId} decisions={decisionLoading || decisionIncomplete ? null : pendingDecisions} rows={advance} lastDay={lastDay}
       goalId={goal?.id} goalName={goalName} deadline={deadline} milestones={goalMilestones} pending={tasksPending} milestoneState={milestoneState} />
     <section aria-labelledby="today-decisions" data-today-block="decisions" className="flex min-w-0 flex-col gap-3">
-      <h2 id="today-decisions" className={cn(todayHeading, "scroll-mt-16")}>要你决定{cards.length > 0 && !decisions.isError && <span className="font-normal" style={{ color: toneColor("waiting") }}> · {pendingDecisions}</span>}</h2>
-      {cards.length > 0 && <div className={cn(todayPanel, "py-1")}>{cards.map(card => {
+      <h2 id="today-decisions" className={cn(todayHeading, "scroll-mt-16")}>要你决定{(cards.length > 0 || reviews.length > 0) && !decisions.isError && <span className="font-normal" style={{ color: toneColor("waiting") }}> · {pendingDecisions}</span>}</h2>
+      {(cards.length > 0 || reviews.length > 0) && <div className={cn(todayPanel, "py-1")}>{cards.map(card => {
         if (card.request) {
           const item = card.request;
           return <Suspense key={item.id} fallback={<p className={cn(muted, "my-2")} role="status">正在打开决定请求…</p>}>
@@ -176,9 +180,25 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
           {advice && <span data-daily-advice="" className="min-w-0 flex-[1_1_12.5rem] text-label" style={{ color: toneColor("waiting") }}>建议：{plainNames(advice)}</span>}
           <a className={cn(link, "inline-flex min-h-8 items-center gap-1 whitespace-nowrap text-small font-medium")} href={card.to}>{card.linkText}<Icon name="chevron-right" size={14} /></a>
         </article>;
-      })}</div>}
-      {(!cards.length || decisionIncomplete) && <p className={cn(secondary, "m-0")} role={decisionLoading || decisionIncomplete ? "status" : undefined}>
-        {cards.length ? "还有来源暂未核对完整。" : `${decisionSummary}。`}
+      })}
+      {reviews.length > 0 && <div role="group" aria-labelledby="today-reviews" data-today-reviews="" className="flex min-w-0 flex-col border-t border-border pt-2.5 first:border-t-0">
+        <h3 id="today-reviews" className="m-0 flex items-center gap-2 text-label font-semibold" style={{ color: toneColor("waiting") }}>
+          <Icon name="flag" size={14} />待你回看<span className="font-normal"> · {reviews.length}</span></h3>
+        {reviewGroups(reviews).map((group, index) => <Fragment key={`${index}-${group.goal ?? ""}`}>
+          {group.goal && <p className="m-0 border-t border-border pt-3 text-label text-text-secondary" data-today-review-goal="">属于目标「{plainNames(group.goal)}」 · {group.rows.length} 个</p>}
+          {group.rows.map(review => <article key={review.id} data-today-review={review.id}
+          className={cn("flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 border-t border-border py-3.5 [overflow-wrap:anywhere]", (index === 0 && group.rows[0] === review || group.goal && group.rows[0] === review) && "border-t-0")}>
+          <div className="flex min-w-0 flex-[999_1_30rem] flex-col gap-0.5">
+            <h4 className="m-0 text-figure font-medium text-foreground">「{plainNames(review.name)}」算达成了吗？</h4>
+            {review.status && <p className="m-0 text-label text-text-secondary">{review.status}</p>}
+            <span className={muted}>{review.why}</span>
+          </div>
+          <a className={cn(link, "inline-flex min-h-8 items-center gap-1 whitespace-nowrap text-small font-medium")} href={review.to}
+            aria-label={`记录「${plainNames(review.name)}」的回看`}>记录回看<Icon name="chevron-right" size={14} /></a>
+        </article>)}</Fragment>)}
+      </div>}</div>}
+      {((!cards.length && !reviews.length) || decisionIncomplete) && <p className={cn(secondary, "m-0")} role={decisionLoading || decisionIncomplete ? "status" : undefined}>
+        {cards.length ? "还有来源暂未核对完整。" : reviews.length ? (decisionIncomplete ? "除了待你回看，其他要你决定的事暂未核对完整。" : "") : `${decisionSummary}。`}
       </p>}
     </section>
     <AdvanceSection context={reportContext} rows={advance} later={later} complete={tasksComplete} pending={tasksPending} />
