@@ -119,6 +119,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。[四张产�
 | [Session 运行时](architecture/session-runtime.md) | Session 怎样创建、停止和恢复，执行中收到的消息与压缩怎样处理，Codex 与 Claude 能力有何不同 | 运行时适配责任者 |
 | [Codex 接入](architecture/codex-integration.md) | 一次派发怎样经 Codex App Server 启动、回读和对账，协议版本与历史读取 | 运行时适配责任者 |
 | [消息 Connector](architecture/message-connectors.md) | 外部平台的一条消息怎样进来、路由到哪个 Session、怎样回复和恢复 | 消息集成与运行时责任者 |
+| [对话里的图片、附件、改动、PR 与页面](architecture/chat-media-diff-preview.md) | Agent 看过的图和上传的文件存在哪，怎样读工作目录文件，每轮改了什么，PR 状态与 Agent 发布的页面怎样安全显示 | 运行时与页面责任者 |
 | [微信 Connector 接入与核验](development/wechat-standard-connector.md) | 精确配置、启停与原操作读回 | 运行维护者与测试者 |
 | [Hub 账号、邀请与项目成员](architecture/hub.md) | Hub 怎样管理账号、登录、令牌与成员，机器怎样加入并经 Hub 转发，工作台怎样经 Hub 登录 | 账号、成员与多机器接入责任者 |
 | [部署与迁移](architecture/deployment.md) | 常驻实例由什么组成，怎样发布新版本，迁移主机时搬什么、不搬什么 | 平台维护者 |
