@@ -36,10 +36,10 @@ test("the phone navigation returns focus to content on selection and to its trig
   })()`);
   await page.getByLabel("打开项目导航", {exact:true}).click();
   await observeMenuClose();
-  // From 今天's drawer to another page (its 团队现在 card opens 统筹安排): a cold route, then the drawer closes and focus goes to the content.
+  // From 今天's drawer, the 团队现在 card opens the Team page and focus goes to the content.
   await page.getByRole("dialog").getByRole("link", {name:/^团队现在/}).press("Enter");
-  await page.waitForURL(/\/arrangement$/);
-  await page.locator("#workspace-main").getByRole("heading", {name:"统筹安排"}).first().waitFor();
+  await page.waitForURL(/\/team$/);
+  await page.locator("#workspace-main").getByRole("heading", {name:"团队", exact:true}).waitFor();
   await page.getByRole("dialog").waitFor({state:"hidden"});
   await page.locator("#workspace-main:focus").waitFor();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -50,8 +50,8 @@ test("the phone navigation returns focus to content on selection and to its trig
     "after the cold route and close lifecycle, next Tab starts in content");
   await page.getByLabel("打开项目导航", {exact:true}).click();
   await observeMenuClose();
-  // The page the reader is on, chosen again from the drawer (统筹安排 in 团队's list): no route change, focus still goes to the content.
-  const currentPage = page.getByRole("dialog").getByRole("link", {name:"统筹安排",exact:true});
+  // Selecting Team again from the drawer still hands focus to the content.
+  const currentPage = page.getByRole("dialog").getByRole("link", {name:"团队",exact:true});
   assert.equal(await currentPage.getAttribute("aria-current"), "page");
   await currentPage.press("Enter");
   await page.getByRole("dialog").waitFor({state:"hidden"});
