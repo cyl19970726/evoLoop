@@ -35,7 +35,19 @@ BEGIN
 END $$;
 CREATE TRIGGER session_message_resume_receipt AFTER UPDATE ON session_message
   FOR EACH ROW WHEN (
-    NEW.blocked_reason LIKE 'RESUME_REJECTED_RETRY:%' OR OLD.blocked_reason LIKE 'RESUME_REJECTED_RETRY:%'
+    (NEW.blocked_reason LIKE 'RESUME_REJECTED_RETRY:%' OR OLD.blocked_reason LIKE 'RESUME_REJECTED_RETRY:%'
     OR NEW.blocked_reason LIKE 'Retry dispatched;%'
     OR OLD.blocked_reason LIKE 'Retry dispatched;%')
+    AND NOT (COALESCE(OLD.blocked_reason LIKE 'RESUME_REJECTED_RETRY:%',false)
+      AND COALESCE(NEW.blocked_reason LIKE 'RESUME_REJECTED_RETRY:%',false)))
   EXECUTE FUNCTION record_message_resume_receipt();
+
+-- A native rejection can authorize one retry of its own dispatch. The RPC id is scoped to its connection.
+CREATE TABLE session_message_resume_attempt (
+  project_id uuid NOT NULL, processing_id uuid NOT NULL, operation_id uuid NOT NULL,
+  attempt integer NOT NULL CHECK (attempt > 0), connection_id text NOT NULL,
+  request_id bigint NOT NULL, input_hash text NOT NULL,
+  PRIMARY KEY (project_id, processing_id, attempt),
+  UNIQUE (project_id, connection_id, request_id),
+  FOREIGN KEY (project_id, processing_id) REFERENCES session_message_processing(project_id, processing_id)
+);

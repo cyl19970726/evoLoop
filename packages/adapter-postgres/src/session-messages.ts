@@ -1,6 +1,6 @@
 import type { PoolClient, QueryResultRow } from "pg";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
-import type { SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
+import type { ResumeRefusalReceipt, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
 import { DomainError } from "@evoloop/contracts/ports";
 import { preTurnProofSchema } from "@evoloop/contracts/runtime";
 import { taskAttentionNoticeCurrent } from "./task-attention.js";
@@ -250,6 +250,14 @@ export class PgSessionMessages implements SessionMessageTransaction {
     this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message SET state=$3,version=$4,updated_at=GREATEST(updated_at,$5),blocked_reason=$7
       WHERE project_id=$1 AND message_id=$2 AND version=$6`,[v.projectId,v.id,v.state,v.version,v.updatedAt,expectedVersion,v.blockedReason]);
     if(!r.rowCount)throw new DomainError('VERSION_CONFLICT','message changed',(await this.getSessionMessage(v.id))?.version);
+  }
+  async recordResumeRefusal(processing:SessionMessageProcessing,receipt:ResumeRefusalReceipt):Promise<boolean>{
+    this.scope(processing.projectId);
+    const result=await this.client.query(`INSERT INTO session_message_resume_attempt
+      (project_id,processing_id,operation_id,attempt,connection_id,request_id,input_hash)
+      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+      [this.projectId,processing.id,processing.operationId,receipt.attempt,receipt.connectionId,receipt.requestId,receipt.inputHash]);
+    return result.rowCount===1;
   }
   async insertSessionMessageProcessing(v:SessionMessageProcessing):Promise<void>{
     this.scope(v.projectId);
