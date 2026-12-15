@@ -8,6 +8,7 @@ import { exportOriginal, readOriginal, readTaskContext, MaterialError } from "./
 import { ReceiptError, ReceiptStore, dispatchMutation, reconcileReceipt, retryReceipt, record, type VerifiedActor } from "./receipts.js";
 import { prepareRequest, requestTypes, requestSchema, RequestInputError } from "./requests.js";
 import { readManifest } from "./team-manifest.js";
+import { projectHash, projectPlan, projectProblems, readProjectDirectory, type AppliedState } from "./project-manifest.js";
 import { flowProblems, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import type { Team } from "@evoloop/contracts/team";
@@ -29,7 +30,7 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition"]);
+const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation"]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
 const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management", "settings-only"];
 function uuid(value: string | undefined, label: string): string {
@@ -134,6 +135,8 @@ const help = {
     "role|team apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (Role proposal/revision or directed Team rules)",
     "role apply FILE.yml --project UUID --hash SHA256 [--settings-only] (also applies the file's skills, can and runtime as role.settings.configure; --settings-only skips the Role text)",
     "role settings --project UUID (current skills, can and runtime of every Role that has them)",
+    "project plan DIR --project UUID [--create-operation UUID] (role, team and flow files checked against each other and the project; one diff and one SHA-256; no writes)",
+    "project apply DIR --project UUID --hash SHA256 [--create-operation UUID] (Roles and their settings, then the team, then flows; stops at the first refusal)",
     "team show --project UUID (current revision and exact names)",
     "flow plan FILE.yml [--project UUID] (offline validation, flow.configure and SHA-256; with --project also reads team and flows and lists unknown or unbound members and claimed task kinds; no writes)",
     "flow apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (one revision of one named Flow)",
@@ -244,17 +247,55 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   };
   const operation = () => uuid(option(args, "operation") ?? randomUUID(), "Operation");
   if ((action === "team" || action === "role") && args.words[1] === "apply") {
-    check(args, 3, ["project", "operation", "hash", ...(action === "role" ? ["settings-only"] : [])]);
+    check(args, 3, ["project", "operation", "hash", ...(action === "role" ? ["settings-only", "create-operation"] : [])]);
     const manifest = await readManifest(args.words[2]!, action);
     if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
       throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
     const settingsOnly = args.options.get("settings-only") === true;
     if (settingsOnly && !manifest.settingsCommand) throw new UsageError("This role.yml has no skills, can or runtime to apply.");
     // The Role's text first (a new Role must exist before its settings), then its settings under their own operation.
-    const role = settingsOnly ? undefined : await issue(manifest.command(operation()));
+    const origin = option(args, "create-operation");
+    const role = settingsOnly ? undefined : await issue(manifest.command(operation(),
+      origin ? { projectCreateOperationId: uuid(origin, "Operation") } : {}));
     if (!manifest.settingsCommand) return role;
     const settings = await issue(manifest.settingsCommand(randomUUID()));
     return role === undefined ? settings : { role, settings };
+  }
+  if (action === "project" && (args.words[1] === "plan" || args.words[1] === "apply")) {
+    const applying = args.words[1] === "apply";
+    check(args, 3, ["project", "create-operation", ...(applying ? ["hash"] : [])]);
+    const dir = await readProjectDirectory(args.words[2]!);
+    if (dir.projectId !== project()) throw new UsageError("Project mismatch. The directory names another project.");
+    const roles: AppliedState["roles"] = [];
+    for (let cursor: string | undefined, page = 0; page < 20; page++) {
+      const result = record(await client.get(`/api/projects/${project()}/roles?limit=100${cursor ? `&cursor=${cursor}` : ""}`));
+      roles.push(...(Array.isArray(result?.items) ? result.items as AppliedState["roles"] : []));
+      cursor = typeof result?.nextCursor === "string" ? result.nextCursor : undefined;
+      if (!cursor) break;
+    }
+    const list = (value: unknown) => { const r = record(value); return Array.isArray(r?.items) ? r.items : []; };
+    const teamRead = record(await client.get(`/api/projects/${project()}/team`));
+    const applied: AppliedState = { roles, roleSettings: list(await client.get(`/api/projects/${project()}/role-settings`)) as AppliedState["roleSettings"],
+      team: teamRead && typeof teamRead.version === "number" ? { version: teamRead.version, spec: (teamRead.spec ?? null) as Team | null } : null,
+      flows: list(await client.get(`/api/projects/${project()}/flows`)) as AppliedState["flows"] };
+    const problems = projectProblems(dir.files, applied);
+    if (problems.length) throw new RequestInputError("The project directory does not hold together: " + problems.map(p => `${p.path} ${p.code} ${p.message}`).join("; "));
+    const createOperation = option(args, "create-operation");
+    const plan = projectPlan(dir.files, applied, createOperation ? { createOperationId: uuid(createOperation, "Operation") } : {});
+    const hash = projectHash(dir.files, applied);
+    if (!applying) return { status: "preview", hash, changes: plan.changes, steps: plan.steps.map(s => `${s.label} ${s.path}`) };
+    if (option(args, "hash") !== hash) throw new UsageError("The directory or the project changed since the plan. Run project plan again.");
+    const applied_: Array<{ step: string; result: unknown }> = [];
+    for (const step of plan.steps) {
+      try { applied_.push({ step: `${step.label} ${step.path}`, result: await issue(step.command(randomUUID())) }); }
+      catch (error) {
+        if (!(error instanceof ReceiptError)) throw error;
+        throw new ReceiptError("PROJECT_APPLY_STOPPED", `Stopped at ${step.label} ${step.path} after ${applied_.length} applied step(s). ` +
+          "Fix what it names (a Role awaiting decision, a missing Session or Task), then plan and apply again.",
+          { applied: applied_.map(a => a.step), rejection: error.data });
+      }
+    }
+    return { status: "applied", applied: applied_ };
   }
   if (action === "role" && args.words[1] === "settings") {
     check(args, 2, ["project"]);

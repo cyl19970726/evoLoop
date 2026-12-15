@@ -670,6 +670,10 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 合同见 `packages/contracts/src/flow.ts`，执行见 `packages/core/src/flow.ts`，命令见[用 YAML 写流转](../development/agent-cli.md#用-yaml-写流转)。
 
+### 项目目录
+
+一个团队的 `role.yml`、`team.yml`、`flow.yml` 可以放进一个目录一起核对和写入（CLI `project plan`、`project apply`，`apps/cli/src/project-manifest.ts`）。这不是新命令：目录按依赖顺序展开成已有命令，`role.bootstrap`、`role.propose` 或 `role.revise`、`role.settings.configure`、`team.configure`、`flow.configure`，服务对每条照常核对。计划时的检查和服务的检查是同一套规则（Flow 引用用同一个 `flowProblems`），另加文件之间的：成员的职责要在目录或项目里，写了 `channels` 时每个有 Session 的成员要能被找到。一个 `hash` 覆盖文件字节和项目现有版本，计划之后任何一方变了都要重新计划。身份、令牌和 Session 不在目录里，成员引用已存在的 Session。见[用一个目录组成团队](../development/agent-cli.md#用一个目录组成团队)。
+
 ### 同职责容量与职责增减
 
 **负责什么。** 决定同一 Role 增减 Session，以及新增或撤回长期职责（DEC-038、DEC-059）。
