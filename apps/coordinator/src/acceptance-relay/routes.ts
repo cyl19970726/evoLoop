@@ -110,7 +110,14 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
     const response = {items, ...(queue ? {timings:await deliveryAcceptanceTiming(queue.pool,p.projectId,p.taskId)} : {}), canLinkObservation: !!current && hasPermission(current,p.projectId,"task")};
     const q = directQuery.parse(request.query);
     if (q.direct !== "1" && q.direct !== "true") return response;
-    return { ...response, direct: current ? await relay.directForTask(current, p.projectId, p.taskId) : null };
+    try {
+      return { ...response, direct: current ? await relay.directForTask(current, p.projectId, p.taskId) : null };
+    } catch (error) {
+      const code = (error as { code?: string }).code ?? "DIRECT_UNAVAILABLE";
+      request.log.error({ err: error, ...p, code }, "acceptance-relay task: direct acceptance could not be read");
+      return { ...response, direct: null, directComplete: false, directError: code,
+        directMessage: `该任务的直接验收没有读到（${code}），请稍后重读。` };
+    }
   });
   app.post("/api/projects/:projectId/tasks/:taskId/acceptance-relay", async request => {
     const p = params.parse(request.params);

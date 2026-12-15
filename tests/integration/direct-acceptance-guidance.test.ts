@@ -52,13 +52,22 @@ test("a declared agent can record direct use from either CLI read after removing
   const mine = await cli(["work", "acceptance", "mine"]);
   const item = mine.direct.find((entry: { taskId: string }) => entry.taskId === taskId);
   assert.ok(item);
-  assert.deepEqual((await cli(["work", "acceptance", taskId])).direct, item);
+  const taskRead = await cli(["work", "acceptance", taskId]);
+  assert.deepEqual(taskRead.direct, item);
   assert.deepEqual(item.observation, { type: "observation.record", observer: consumer.actorId, observerKind: "agent",
     conditionResults: { required: false, count: 2 }, omit: ["acceptanceBaseline", "opinionBaseline"] });
   const elsewhere = await app.inject({ url: `/api/projects/${f.projectId}/tasks/${taskId}/acceptance-relay?direct=1`,
     headers: { authorization: `Bearer ${otherToken}` } });
   assert.equal(elsewhere.statusCode, 200, elsewhere.body);
   assert.equal(elsewhere.json().direct, null);
+  const unavailable = t.mock.method(relay, "directForTask", async () => { throw new Error("fixture read failed"); });
+  try {
+    const partial = await cli(["work", "acceptance", taskId]);
+    assert.deepEqual(partial.items, taskRead.items);
+    assert.equal(partial.canLinkObservation, taskRead.canLinkObservation);
+    assert.equal(partial.directComplete, false);
+    assert.equal(partial.directError, "DIRECT_UNAVAILABLE");
+  } finally { unavailable.mock.restore(); }
   const schema = await cli(["command", "schema", "observation.record"]);
   assert.match(schema.properties.acceptanceBaseline.description, /formal acceptance.*declared human.*passed/);
   assert.match(schema.properties.opinionBaseline.description, /declared human.*requests an opinion/);
