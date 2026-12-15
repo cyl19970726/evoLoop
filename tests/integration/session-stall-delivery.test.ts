@@ -16,13 +16,20 @@ import { SessionAttentionPump, attentionText, listSessionAttention, openOwnerSes
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL!;
+const migrationsDir = resolve("packages/adapter-postgres/migrations");
+
+async function migrationNames() {
+  return (await readdir(migrationsDir))
+    .filter(name => /^\d{3}_.*\.mjs$/.test(name))
+    .sort()
+    .map(name => name.slice(0, -4));
+}
 
 async function fixture(t: TestContext, before?: number, now = () => new Date().toISOString()) {
   const schema = "stall_" + randomUUID().replaceAll("-", "");
   if (before) {
-    const dir = resolve("packages/adapter-postgres/migrations");
-    const count = (await readdir(dir)).filter(name => /^\d{3}_.*\.mjs$/.test(name) && Number(name.slice(0, 3)) <= before).length;
-    await runner({ databaseUrl, dir, schema, createSchema: true, createMigrationsSchema: true,
+    const count = (await migrationNames()).filter(name => Number(name.slice(0, 3)) <= before).length;
+    await runner({ databaseUrl, dir: migrationsDir, schema, createSchema: true, createMigrationsSchema: true,
       migrationsTable: "pgmigrations", direction: "up", count, log: () => {} });
   } else {
     await migrate(databaseUrl, schema);
@@ -139,10 +146,12 @@ test("upgrade from 153 preserves an original execution-loss delivery from 152", 
   const content = attentionText({ projectId: f.projectId, attentionId, sessionId: f.source, originalId, cause: "connection_unavailable",
     taskId: null, createdAt: second + ".123Z" });
   assert.deepEqual(await f.post(f.projectId, f.recipient, content, messageId, operationId), { ok: true });
+  const expected = await migrationNames();
+  assert.deepEqual(expected.slice(0, before.length + 1), [...before, "154_session_stall_attention"]);
   await migrate(databaseUrl, f.schema);
-  assert.deepEqual(await ledger(), [...before, "154_session_stall_attention"]);
+  assert.deepEqual(await ledger(), expected);
   await migrate(databaseUrl, f.schema);
-  assert.deepEqual(await ledger(), [...before, "154_session_stall_attention"]);
+  assert.deepEqual(await ledger(), expected);
   await f.pump().tick();
   assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: messageId, operation_id: operationId }]);
   assert.deepEqual(await f.received(), [{ message_id: messageId, operation_id: operationId, content }]);
