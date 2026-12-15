@@ -30,7 +30,15 @@ export const flowSpecSchema = z.strictObject({
   for: z.strictObject({ taskKind: z.array(taskKindSchema).min(1).max(6) }),
   checks: z.array(check).min(1).max(10),
   onNotUsed: z.literal("author").default("author"),
-  escalate: z.strictObject({ notStarted: flowDurationSchema.optional() }).optional(),
+  /**
+   * When the Leader is told, once per case, as an immediate notice: a check not started in time; the same numbered
+   * acceptance condition failed this many times on one Task revision; this many Deliveries of one Task sent back.
+   */
+  escalate: z.strictObject({
+    notStarted: flowDurationSchema.optional(),
+    sameConditionFailed: z.number().int().min(2).max(10).optional(),
+    roundTrips: z.number().int().min(2).max(10).optional(),
+  }).optional(),
 }).superRefine((spec, ctx) => {
   const ids = spec.checks.map(c => c.id);
   if (new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", path: ["checks"], message: "Duplicate check id" });
