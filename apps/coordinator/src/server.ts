@@ -495,6 +495,8 @@ export async function buildServer(options: {
     options.service.getTeam(who(request.principal), params(request.params).projectId!));
   app.get("/api/projects/:projectId/flows", request =>
     options.service.getFlows(who(request.principal), params(request.params).projectId!));
+  app.get("/api/projects/:projectId/role-settings", request =>
+    options.service.getRoleSettings(who(request.principal), params(request.params).projectId!));
   const handoffLimit = z.coerce.number().int().min(1).max(100).default(50);
   app.get("/api/projects/:projectId/handoffs/inbox", request => {
     const { cursor, limit } = z.strictObject({ cursor: idSchema.optional(), limit: handoffLimit }).parse(request.query);

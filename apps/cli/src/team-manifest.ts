@@ -7,12 +7,16 @@ import { roleProposalSchema } from "@evoloop/contracts/roles";
 import { teamSchema } from "@evoloop/contracts/team-spec";
 import { flowNameSchema, flowSpecSchema } from "@evoloop/contracts/flow";
 import { manifestCommandSchema } from "@evoloop/contracts/manifests";
+import { roleSettingsSpecSchema } from "@evoloop/contracts/role-settings";
 import { RequestInputError } from "./requests.js";
 
 const base = { apiVersion: z.literal("evoloop/v1"), projectId: z.uuid(), expectedVersion: z.number().int().nonnegative() };
 const reason = z.string().trim().min(1).max(4000);
 const manifestSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ ...base, kind: z.literal("Role"), roleId: z.uuid(), spec: roleProposalSchema, reason: reason.optional() }),
+  z.strictObject({ ...base, kind: z.literal("Role"), roleId: z.uuid(), spec: roleProposalSchema, reason: reason.optional(),
+    // How the Role runs, apart from its decided text: written by role.settings.configure, not by a Role revision.
+    skills: roleSettingsSpecSchema.shape.skills, can: roleSettingsSpecSchema.shape.can, runtime: roleSettingsSpecSchema.shape.runtime,
+    settingsVersion: z.number().int().nonnegative().optional() }),
   z.strictObject({ ...base, kind: z.literal("Team"), spec: teamSchema, reason }),
   z.strictObject({ ...base, kind: z.literal("Flow"), name: flowNameSchema, spec: flowSpecSchema, reason }),
 ]);
@@ -57,9 +61,20 @@ export async function readManifest(path: string, kind: "role" | "team" | "flow")
     : m.kind === "Flow" ? { type: "flow.configure", projectId, name: m.name, expectedVersion, spec: m.spec, reason: m.reason }
     : { type: expectedVersion ? "role.revise" : "role.propose", projectId, roleId: m.roleId, proposal: m.spec,
         ...(expectedVersion ? { expectedVersion, reason: m.reason } : {}) };
+  let settingsIntent: Record<string, unknown> | undefined;
+  if (m.kind === "Role") {
+    const settings = { ...(m.skills ? { skills: m.skills } : {}), ...(m.can ? { can: m.can } : {}), ...(m.runtime ? { runtime: m.runtime } : {}) };
+    if (Object.keys(settings).length) {
+      const spec = roleSettingsSpecSchema.safeParse(settings);
+      if (!spec.success) throw new RequestInputError("Invalid manifest fields: " + spec.error.issues.slice(0, 4).map(i => i.message).join(", "));
+      settingsIntent = { type: "role.settings.configure", projectId, roleId: m.roleId, expectedVersion: m.settingsVersion ?? 0, spec: spec.data,
+        reason: m.reason ?? "Set from role.yml" };
+    } else if (m.settingsVersion !== undefined) throw new RequestInputError("settingsVersion applies only with skills, can or runtime.");
+  }
   // The digest covers the exact input, including review edits. An operation ID is issued only at explicit apply.
   const hash = createHash("sha256").update(bytes).digest("hex");
   const command = (operationId: string): Command =>
     m.kind !== "Role" ? manifestCommandSchema.parse({ ...intent, operationId }) : commandSchema.parse({ ...intent, operationId });
-  return { projectId, hash, intent, command };
+  const settingsCommand = settingsIntent ? (operationId: string): Command => manifestCommandSchema.parse({ ...settingsIntent, operationId }) : undefined;
+  return { projectId, hash, intent, command, ...(settingsIntent ? { settingsIntent } : {}), settingsCommand };
 }

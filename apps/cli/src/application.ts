@@ -31,7 +31,7 @@ class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
 const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition"]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
-const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management"];
+const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management", "settings-only"];
 function uuid(value: string | undefined, label: string): string {
   if (!idSchema.safeParse(value).success) throw new UsageError(`${label} must be a UUID.`);
   return value!;
@@ -132,6 +132,8 @@ const help = {
     "models --project UUID (read authorized, currently available App Server models before session prepare)",
     "role|team plan FILE.yml (offline validation, proposed command and SHA-256, no writes)",
     "role|team apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (Role proposal/revision or directed Team rules)",
+    "role apply FILE.yml --project UUID --hash SHA256 [--settings-only] (also applies the file's skills, can and runtime as role.settings.configure; --settings-only skips the Role text)",
+    "role settings --project UUID (current skills, can and runtime of every Role that has them)",
     "team show --project UUID (current revision and exact names)",
     "flow plan FILE.yml [--project UUID] (offline validation, flow.configure and SHA-256; with --project also reads team and flows and lists unknown or unbound members and claimed task kinds; no writes)",
     "flow apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (one revision of one named Flow)",
@@ -211,8 +213,8 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   }
   if ((action === "team" || action === "role") && args.words[1] === "plan") {
     check(args, 3);
-    const { hash, intent } = await readManifest(args.words[2]!, action);
-    return { status: "preview", hash, intent };
+    const { hash, intent, settingsIntent } = await readManifest(args.words[2]!, action);
+    return { status: "preview", hash, intent, ...(settingsIntent ? { settingsIntent } : {}) };
   }
   if (action === "flow" && args.words[1] === "plan" && !option(args, "project")) {
     check(args, 3, ["project"]);
@@ -242,11 +244,21 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   };
   const operation = () => uuid(option(args, "operation") ?? randomUUID(), "Operation");
   if ((action === "team" || action === "role") && args.words[1] === "apply") {
-    check(args, 3, ["project", "operation", "hash"]);
+    check(args, 3, ["project", "operation", "hash", ...(action === "role" ? ["settings-only"] : [])]);
     const manifest = await readManifest(args.words[2]!, action);
     if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
       throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
-    return issue(manifest.command(operation()));
+    const settingsOnly = args.options.get("settings-only") === true;
+    if (settingsOnly && !manifest.settingsCommand) throw new UsageError("This role.yml has no skills, can or runtime to apply.");
+    // The Role's text first (a new Role must exist before its settings), then its settings under their own operation.
+    const role = settingsOnly ? undefined : await issue(manifest.command(operation()));
+    if (!manifest.settingsCommand) return role;
+    const settings = await issue(manifest.settingsCommand(randomUUID()));
+    return role === undefined ? settings : { role, settings };
+  }
+  if (action === "role" && args.words[1] === "settings") {
+    check(args, 2, ["project"]);
+    return client.get(`/api/projects/${project()}/role-settings`);
   }
   if (action === "flow" && args.words[1] === "plan") {
     check(args, 3, ["project"]);

@@ -25,6 +25,7 @@
     "./team-spec": "./dist/team-spec.js",
     "./flow": "./dist/flow.js",
     "./manifests": "./dist/manifests.js",
+    "./role-settings": "./dist/role-settings.js",
     "./roles": "./dist/roles.js",
     "./role-skills": "./dist/role-skills.js",
     "./resident-hosts": "./dist/resident-hosts.js",

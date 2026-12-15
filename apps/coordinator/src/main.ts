@@ -68,7 +68,8 @@ import { brokeredCliForRun } from "./runtime/brokered-cli.js";
 import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
-import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { readRoleCompositions, type RoleComposition } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -169,19 +170,24 @@ const drain = new DrainControl(pool);
 // Applied team.yml files that carry channels or notices replace those projects' grants, notice target and Role actors
 // from the private file (./team-composition.ts). The snapshot refreshes every 5 seconds; each change of source is logged.
 let teamSnapshot: TeamComposition[] = [];
+let roleSnapshot: RoleComposition[] = [];
 let teamSourcesLogged = "";
 const refreshTeams = async () => {
-  try { teamSnapshot = await readTeamCompositions(pool); } catch { return; }
+  try { [teamSnapshot, roleSnapshot] = await Promise.all([readTeamCompositions(pool), readRoleCompositions(pool)]); } catch { return; }
   const report = compositionReport(teamSnapshot);
-  const line = JSON.stringify(report);
+  const roleLine = roleSnapshot.map(r => `${r.projectId}/${r.roleId}:${Object.keys(r.settings).sort().join("+")}`).sort();
+  const line = JSON.stringify([report, roleLine]);
   if (line === teamSourcesLogged) return;
   teamSourcesLogged = line;
   if (!report.length) console.info("Team composition: every project uses the private integrations file for grants, notices and Role actors.");
   for (const r of report) console.info(`Team composition for project ${r.projectId}: messages and steering from ${r.messages === "team" ? "team.yml channels" : "the private file"}, ` +
     `result notices from ${r.notices === "team" ? "team.yml notices" : "the private file"}, Role actors from team.yml members.`);
+  console.info(roleLine.length ? `Role settings from role.yml (project/Role: fields): ${roleLine.join(", ")}; other Roles use the private file.`
+    : "Role settings: every Role uses the private integrations file for skills, models and action grants.");
 };
 await refreshTeams();
 useTeamCompositions(() => teamSnapshot);
+useRoleCompositions(() => roleSnapshot);
 setInterval(() => { void refreshTeams(); }, 5000).unref();
 const integrations = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
 const configuredUsageTimeZone = integrations.runtime?.dailyBudget?.timeZone ?? "UTC";
