@@ -97,13 +97,13 @@ test("the agent page's header and right column draw the drawing's figures from r
     const done = async (scope: Browserless) => assert.match(await scope.locator("section[aria-label=最近做完]").innerText(), /等验收[\s\S]*右栏信息核对/);
     const spend = async (scope: Browserless) => {
       const card = scope.locator("section[aria-label=花了多少]");
-      assert.match(await card.innerText(), /一天从 08:00 算[\s\S]*21\s*万\s*token[\s\S]*团队今天 58 万，它占 36%/);
+      assert.match(await card.innerText(), /今天[\s\S]*21\s*万\s*token[\s\S]*团队 58 万 · 占 36%/);
       assert.equal(await card.locator("[data-figure=ring]").getAttribute("aria-label"), "对话已用满 48%，到线会换新会话");
       const bars = card.locator("[data-figure=day-bars]");
       assert.equal(await bars.locator("[data-no-reading]").count(), 6, "the six days the service lists no row for are no reading, not 0");
       assert.equal(await bars.locator("[data-now]").count(), 1, "today is lit");
-      // The agent-page drawing's line: no money until bills are connected (usage is counted, not converted; reports/spend-1215/notes.md).
-      assert.match(await card.innerText(), /金额：没接账单，暂不能折算/, "no made-up money");
+      // No money line until bills are connected (usage is counted, not converted; reports/spend-1215/notes.md), and no sentence saying so.
+      assert.equal(await card.locator("[data-spend-money]").count(), 0, "no made-up money");
       assert.doesNotMatch(await card.innerText(), /\$|估算/, "no estimate from public prices");
     };
     const cards = async (scope: Browserless) => { await hands(scope); await done(scope); await spend(scope); };
@@ -116,10 +116,9 @@ test("the agent page's header and right column draw the drawing's figures from r
       assert.ok(await sideways(page) <= 1, `${width}: no sideways scroll`);
       assert.deepEqual(await outside(panel), [], `${width}: nothing sticks out of the right column`);
       if (shots) { await panel.screenshot({ path: `${shots}/dev-panel-${width}.png` }); await page.screenshot({ path: `${shots}/dev-page-${width}.png` }); }
-      // ··· says what closing does before the reader chooses it; choosing it opens the check in a dialog.
+      // Choosing 关闭这个智能体… in ··· opens the check in a dialog, which says what closing does (no small line in the menu).
       await page.locator("[data-agent-menu]").filter({ visible: true }).first().click();
       const item = page.getByRole("menuitem", { name: /关闭这个智能体/ });
-      assert.match(await item.innerText(), /会退出团队，不再接新活；手上还有没做完的活时关不了，要先交出或改派/);
       await item.click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("heading", { name: "关闭「前端实现」？" }).waitFor();

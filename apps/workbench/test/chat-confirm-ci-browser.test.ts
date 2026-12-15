@@ -71,7 +71,8 @@ test("对话与确认：智能体问你的事钉在输入框上面，5 秒内可
     assert.ok(cardBox && composerBox && cardBox.y + cardBox.height <= composerBox.y + 1, "the card stands right above the composer");
     assert.match(await card.innerText(), /影响：所有人打开任务表格时看到的列 · 能否撤回：之后在设置里随时能改/, "the facts are one line in the conversation");
     const waiting = page.locator("aside[aria-label=右栏] section[aria-label=等你]");
-    assert.match(await waiting.innerText(), /等你[\s\S]*1 件[\s\S]*表格默认只显示标题、状态、负责三列，可以吗？[\s\S]*输入框上面那张卡/);
+    assert.match(await waiting.innerText(), /等你[\s\S]*1 件[\s\S]*表格默认只显示标题、状态、负责三列，可以吗？[\s\S]*已等/);
+    assert.doesNotMatch(await waiting.innerText(), /输入框上面那张卡/, "no explanation line");
     assert.match(await card.getByRole("link", { name: "也在今天页" }).getAttribute("href") ?? "", new RegExp(`/p/${projectId}/overview#`));
     // The advised option is the main button; a click opens 5 seconds to undo and nothing is sent.
     const advised = card.getByRole("button", { name: "按我的方案", exact: true });

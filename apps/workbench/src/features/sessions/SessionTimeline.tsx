@@ -502,9 +502,9 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
   </div>;
 }
 
-export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, composerFacts = [], holdReason = null, onReadFiles, onRound, onReach, pinned, children }: {
+export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, pinned, children }: {
   context: MutationContext; snapshot: SessionSnapshot; onApplied(): void; taskHref(taskId: string): string; titleOf?(taskId: string): string | null; refresh?: number; reauthorizeVersion?: number;
-  progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; composerFacts?: string[]; holdReason?: string | null;
+  progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; holdReason?: string | null;
   /** The files the steps read back so far say they read (newest first), for the right column's 最近读过的文件. Called when they change. */
   onReadFiles?(files: { path: string; at: string | null }[]): void;
   /** The latest round's steps (how many, how many failed, the strip), for the page's 现在 card. Called when they change. */
@@ -797,7 +797,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     {!nearBottom && items.length > 0 && <Button size="compact" className="h-auto shrink-0 gap-1.5 self-center bg-raised px-3 py-1 text-caption font-normal hover:bg-selected" onClick={() => { if (scroll.current) scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); follow.current = true; setNearBottom(true); }}><ArrowDown size={15} aria-hidden="true" />回到最新内容</Button>}
     {readingLimits}
     {!timeline.denied && pinned}
-    <SessionComposer context={context} snapshot={snapshot} entries={items} activeTurn={activeTurn} live={live} progress={progress} facts={composerFacts} routing={routing} onApplied={applied}
+    <SessionComposer context={context} snapshot={snapshot} entries={items} activeTurn={activeTurn} live={live} progress={progress} routing={routing} onApplied={applied}
       stopOpen={stopOpen} onStopOpenChange={setStopOpen} onReach={value => { setReach(value); onReach?.(value); }} onMessageDetail={messageId => inspect({ messageId })} />
     <Dialog open={inspector !== null && !timeline.denied} onOpenChange={open => { if (!open) setInspector(null); }}>
       <DialogContent className="workspace-inspector max-h-[85dvh] w-[min(640px,calc(100vw-32px))] overflow-y-auto" aria-describedby="workspace-inspector-description" onCloseAutoFocus={event => { const trigger = inspectorTrigger.current; if (trigger?.isConnected && trigger.getClientRects().length) { event.preventDefault(); trigger.focus({ preventScroll: true }); } inspectorTrigger.current = null; }}>

@@ -176,10 +176,9 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     await page.locator(".workspace-turn-state").getByText("正在执行命令").waitFor();
     await page.getByRole("region", { name: "排队消息" }).getByText("顺便看一下 390 宽。").waitFor();
     await page.getByRole("button", { name: "停止这一轮" }).waitFor();
-    // Beside the switch from 760 up; on a phone the switch alone says it (the hint is hidden there).
-    if (viewport.width >= 760) await page.locator("[data-send-hint]").getByText("它正在做别的：Enter 排到这一轮之后").waitFor();
-    await page.locator("[data-composer-hints]").getByText("⌘/Ctrl+Enter 插话").waitFor();
-    await page.locator("[data-destination]").getByText("排在这一轮之后，不打断").waitFor();
+    // No small lines around the box (owner 12-15): the placeholder says where the message goes.
+    assert.equal(await box.getAttribute("placeholder"), "发消息，排在这一轮之后…");
+    for (const quiet of ["[data-send-hint]", "[data-composer-hints]", "[data-destination]", "[data-composer-meta]"]) assert.equal(await page.locator(quiet).count(), 0, quiet);
     // Layout: the whole composer is on screen (above the bottom tabs on a phone) and nothing scrolls sideways.
     const layout = await page.evaluate(() => {
       const composer = document.querySelector<HTMLElement>(".session-composer-host")!.getBoundingClientRect();
@@ -282,11 +281,11 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     const queueShot = (name: string) => shots ? page.locator(".session-composer-host").filter({ visible: true }).first().screenshot({ path: join(shots, `queue-${name}-${viewport.width}.png`) }) : Promise.resolve();
     await queueShot("1-ready");
     await box.fill("有字时先不插");
-    await queueArea.locator("[data-queued-insert-why]").getByText("先把输入框里的字发出或清空，再插这一条。").waitFor();
+    await page.waitForFunction(() => document.querySelector("[data-queued-insert]")?.getAttribute("title") === "先把输入框里的字发出或清空，再插这一条。");
     assert.equal(await insertOne.isDisabled(), true, `${viewport.width}: a typed draft is never mixed with the queued text`);
     await queueShot("2-typing");
     await box.fill("");
-    await page.waitForFunction(() => !document.querySelector("[data-queued-insert-why]"));
+    await page.waitForFunction(() => !document.querySelector("[data-queued-insert]")?.hasAttribute("title"));
     const insertBefore = { direct: directInputs.length, cancels: posted("session.message.cancel").length };
     await insertOne.click();
     await queueShot("3-inserting");
@@ -316,13 +315,11 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     // A runtime that cannot take additions: Enter queues for the next turn, and the page says why.
     steer = false;
     await page.locator("[data-agent-menu]").click(); await page.getByRole("menuitem", { name: /^重新读取/ }).click();
-    // Said once, in the destination line above the box; the key (Enter 排队) is among the hints under it.
-    await page.locator("[data-destination]").getByText(/这条消息排在这一轮之后/).waitFor({ timeout: 8000 });
-    // The queued message's 插入这一轮 is greyed with the reason, said once in plain words.
-    await page.getByRole("region", { name: "排队消息" }).locator("[data-queued-insert-why]").getByText(/^现在插不了：.*消息只能等这一轮结束。$/).waitFor();
+    // 插话 greys; the queued message's 插入这一轮 greys too, with the reason in plain words as its tooltip.
+    await page.waitForFunction(() => document.querySelector<HTMLButtonElement>(".session-composer-host [data-send-option=steer]")?.disabled === true, undefined, { timeout: 8000 });
+    await page.waitForFunction(() => /^现在插不了：.*消息只能等这一轮结束。$/.test(document.querySelector("[data-queued-insert]")?.getAttribute("title") ?? ""));
     assert.equal(await page.getByRole("button", { name: "把第 1 条消息插进这一轮" }).isDisabled(), true);
     if (shots) await page.locator(".session-composer-host").filter({ visible: true }).first().screenshot({ path: join(shots, `queue-4-no-steer-${viewport.width}.png`) });
-    assert.equal(await page.locator("[data-composer-hints]").getByText("Enter 排队", { exact: true }).count(), 1);
     await box.fill("没法补充时排队");
     await page.getByRole("button", { name: "发送（排队）", exact: true }).waitFor();   // the one way left while 插话 cannot be used
     assert.equal(await page.getByRole("radio", { name: "插话" }).isDisabled(), true, "插话 stays in view, disabled, with the reason beside it");
@@ -361,7 +358,7 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     // No ordinary message can be saved but the turn takes additions: Cmd/Ctrl+Enter does nothing and says why.
     steer = true; canSave = false;
     await page.locator("[data-agent-menu]").click(); await page.getByRole("menuitem", { name: /^重新读取/ }).click();
-    await page.getByText("Enter 补充到这一轮", { exact: true }).waitFor({ timeout: 8000 });
+    await page.locator(".session-composer-host[data-enter=steer]").waitFor({ timeout: 8000 });
     const noQueue = { direct: directInputs.length, posts: commands.length };
     await box.fill("不能排队的一句");
     await box.press("Control+Enter");
@@ -402,7 +399,7 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
       await page.getByLabel("访问令牌").fill("fixture-token");
       await page.getByRole("button", { name: "进入", exact: true }).click();
       await page.getByRole("heading", { name: "外部协作者" }).waitFor();
-      await page.getByText("Enter 保存，保存后需人工转交").waitFor();
+      await page.getByPlaceholder("写给外部智能体，保存后需人工转交…").waitFor();
       await page.getByRole("combobox", { name: "消息" }).fill("请转交给外部协作者");
       await page.getByRole("combobox", { name: "消息" }).press("Enter");
       await page.getByText("已发出，已排队", { exact: false }).waitFor();
@@ -516,7 +513,7 @@ test("a send whose answer was lost, once checked as received or applied, clears 
   const boxValue = () => box.inputValue();
 
   // 即时输入: the answer is lost; the draft stays and nothing can be sent until the original input is checked.
-  await page.getByText("Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息").waitFor();
+  await page.locator(".session-composer-host[data-enter=start][data-other=post]").waitFor();
   await box.fill("第一条即时输入");
   await box.press("Enter");
   await page.getByText("发送结果未知，需核对原操作").waitFor();

@@ -721,7 +721,7 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await directPage.goto(`${base}/p/${projectId}/sessions?session=${encodeURIComponent(sessionKey)}&tab=activity`);
   await directPage.getByLabel("访问令牌").fill("fixture-token");
   await directPage.getByRole("button", { name: "进入", exact: true }).click();
-  await directPage.getByText("Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息").waitFor();
+  await directPage.locator(".session-composer-host[data-enter=start][data-other=post]").waitFor();
   await directPage.getByRole("combobox", { name: "消息" }).fill("请核对这一条独立输入");
   await directPage.getByRole("combobox", { name: "消息" }).press("Enter");
   await directPage.getByText("发送结果未知，需核对原操作").waitFor();
@@ -748,7 +748,7 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await uncertainPage.goto(`${base}/p/${projectId}/sessions?session=${encodeURIComponent(sessionKey)}&tab=activity`);
   await uncertainPage.getByLabel("访问令牌").fill("fixture-token");
   await uncertainPage.getByRole("button", { name: "进入", exact: true }).click();
-  await uncertainPage.getByText("Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息").waitFor();
+  await uncertainPage.locator(".session-composer-host[data-enter=start][data-other=post]").waitFor();
   await uncertainPage.getByRole("combobox", { name: "消息" }).fill("保留未知的原输入");
   await uncertainPage.getByRole("combobox", { name: "消息" }).press("Enter");
   await uncertainPage.getByText("发送结果未知；保留原输入 ID，请核对后继续。").waitFor();
@@ -777,7 +777,7 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await rejectedPage.goto(`${base}/p/${projectId}/sessions?session=${encodeURIComponent(sessionKey)}&tab=activity`);
   await rejectedPage.getByLabel("访问令牌").fill("fixture-token");
   await rejectedPage.getByRole("button", { name: "进入", exact: true }).click();
-  await rejectedPage.getByText("Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息").waitFor();
+  await rejectedPage.locator(".session-composer-host[data-enter=start][data-other=post]").waitFor();
   await rejectedPage.getByRole("combobox", { name: "消息" }).fill("明确未接收的输入");
   await rejectedPage.getByRole("combobox", { name: "消息" }).press("Enter");
   await rejectedPage.getByText("明确未接收 · 查看审计回执", { exact: true }).click();
