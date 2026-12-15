@@ -1,6 +1,6 @@
 // Roles (持续职责), the runtime behind them, discussions, organization reviews and collaboration receipts.
 import { actorId, agents, ago, id, projectId, roles } from "./common.mjs";
-import { docs, revisionIdOf, runIdOf, tasks } from "./work.mjs";
+import { docs, projection, revisionIdOf, runIdOf, tasks, workIndex } from "./work.mjs";
 import { groupRole, groupsOn } from "./groups.mjs";
 
 const evidence = [
@@ -113,6 +113,12 @@ export const roleRuntime = key => ({ projectId, roleId: roles[key].id, binding: 
 const grant = { projectId, actorId, roleId: roles.dev.id, authorizationScope: "前端任务", cwd: "/srv/evoloop/workbench", sandbox: "workspace-write",
   approvalPolicy: "never", networkAccess: true, models: ["gpt-6-sol"] };
 export const runtime = () => ({ available: true, error: null, allowedCwds: ["/srv/evoloop/workbench"], grants: [grant] });
+// One member is working on t2 and still owns t4, whose prerequisite is t2.
+export function teamTaskBlockageIndex() {
+  const running = projection(tasks.t2);
+  const waiting = { ...projection(tasks.t4), assignment: running.assignment, queueHold: "dependency" };
+  return { ...workIndex(false), items: [running, waiting], total: 2, counts: { running: 1, blocked: 1 } };
+}
 export const runtimeRuns = () => [tasks.t2, tasks.t1].map(t => ({ projectId, id: runIdOf(t), taskId: t.id, taskRevisionId: revisionIdOf(t),
   basisSetId: null, sessionId: agents.dev.sessionId, operationId: runIdOf(t), input: `执行任务：${t.title}`, inputHash: "a",
   state: t.run, version: 3, nativeTurnId: "turn", interruptRequested: false, resultSummary: t.run === "completed" ? "已交付，等待验收" : null,

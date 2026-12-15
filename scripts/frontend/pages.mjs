@@ -5,6 +5,7 @@
 import { actorId, agentKey, ago, id, projectId, roles } from "./fixture/common.mjs";
 import { docs, formalAcceptanceTask, nowTasks, opinionTask, personalTask, stages, tasks, workIndex } from "./fixture/work.mjs";
 import { evaluations, knowledge, schedules, timedFocus } from "./fixture/spaces.mjs";
+import { teamTaskBlockageIndex } from "./fixture/team.mjs";
 
 const p = path => `/p/${projectId}/${path}`;
 const heading = (name, level) => page => page.getByRole("heading", { name, exact: true, ...(level ? { level } : {}) }).filter({ visible: true }).first().waitFor();
@@ -180,6 +181,10 @@ export const scenes = [
   // 团队 (the team page of 2026-12-11): what is wrong first, then duties and their people, this week's changes and the spend.
   // 统筹安排, the agent directory and 项目用量 are no longer pages of their own (/arrangement and /sessions open 团队).
   { name: "team", path: p("team"), widths: [1440, 390, 1024], ready: both(heading("团队"), text("职责和人"), text("花了多少")) },
+  { name: "team-task-blockage", path: p("team"), ready: both(heading("团队"), text("等待前置任务")),
+    before: page => page.route(`**/api/projects/${projectId}/work-management/index?view=tasks&*`,
+      route => route.fulfill({ json: teamTaskBlockageIndex() })),
+    prepare: page => page.locator("[data-team-person]").filter({ hasText: "等待前置任务" }).evaluate(row => row.scrollIntoView({ block: "center" })) },
   { name: "team-personal", path: p("team"), env: { FIXTURE_TEAM_HANDOFF: "1" },
     ready: both(heading("团队"), heading("交给我的"), text("待交证据"), text("花了多少")),
     prepare: async page => {
