@@ -124,6 +124,46 @@ test("Team shows only the signed-in recipient's current handoffs and returns to 
     await handoffs.getByText("待确认接手", { exact: true }).waitFor();
     assert.deepEqual(writes, []);
 
+    // The handoff is ready when it is visible, even when animation frames are delayed.
+    // Then release the workspace frame without letting it observe the handoff's focusin.
+    await own.focus();
+    await page.evaluate(`(() => {
+      const requestFrame = window.requestAnimationFrame;
+      const cancelFrame = window.cancelAnimationFrame;
+      const pending = new Map();
+      let nextFrame = -1;
+      const hideHandoffFocus = event => {
+        if (event.target.matches("[data-personal-handoff]")) event.stopImmediatePropagation();
+      };
+      document.addEventListener("focusin", hideHandoffFocus, true);
+      window.requestAnimationFrame = callback => {
+        const id = nextFrame--;
+        pending.set(id, callback);
+        return id;
+      };
+      window.cancelAnimationFrame = id => {
+        if (id < 0) pending.delete(id);
+        else cancelFrame.call(window, id);
+      };
+      document.addEventListener("test:resume-animation-frames", () => {
+        window.requestAnimationFrame = requestFrame;
+        window.cancelAnimationFrame = cancelFrame;
+        for (const callback of pending.values()) callback(performance.now());
+        document.removeEventListener("focusin", hideHandoffFocus, true);
+      }, { once: true });
+    })()`);
+    await page.keyboard.press("Enter");
+    await card.waitFor();
+    assert.deepEqual(await card.evaluate(node => {
+      const beforeFrames = document.activeElement;
+      document.dispatchEvent(new Event("test:resume-animation-frames"));
+      return [beforeFrames, document.activeElement].map(element =>
+        element === node ? node.getAttribute("data-personal-handoff") : element?.id || element?.tagName);
+    }), ["assigned", "assigned"], `${width}px: focus lands before animation frames and stays after they run`);
+    await page.getByRole("link", { name: "返回团队" }).click();
+    await own.waitFor();
+    assert.deepEqual(writes, []);
+
     behavior = "pages";
     await page.getByRole("button", { name: "重新读取", exact: true }).click();
     await handoffs.getByRole("link", { name: "第二页交接" }).waitFor();

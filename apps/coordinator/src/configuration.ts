@@ -66,6 +66,7 @@ export async function runtimeThreadConfigForSession(grants: RuntimeGrant[], spec
   return runtimeThreadConfig(grants,spec);
 }
 const integrationSchema = z.strictObject({
+  sessionStallMinutes: z.number().int().min(1).max(10080).default(10),
   directInputs: directInputConfigurationSchema.optional(),
   repositories: z.array(z.strictObject({ projectId:z.uuid(), repositoryId:z.string().min(1).max(100), root:absolute, allowedPaths:z.array(z.string().min(1).max(1024)).min(1).max(200) })).max(200).default([]),
   feishu: z.strictObject({
@@ -417,8 +418,9 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     if (roots && await realPathInsideRoots(roots, template.cwd) === null) return null;
     return { template, hash: delegationTemplateHash(template) };
   };
-  return { runtime, projectOwners: configuration.projectOwners, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs,
-    automaticAcceptance: configuration.automaticAcceptance, messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
+  return { runtime, projectOwners: configuration.projectOwners, sessionStallMinutes: configuration.sessionStallMinutes,
+    sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs, automaticAcceptance: configuration.automaticAcceptance,
+    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
     scheduling: configuration.scheduling, staffing: configuration.staffing, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,

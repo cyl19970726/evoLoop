@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { DailyWork } from "../src/features/overview/dailyReport.ts";
+import { todayReaderText } from "../src/features/overview/todayPresentation.ts";
 import { advanceGroup, groupAdvance } from "../src/shared/taskGroups.ts";
 import type { ReportTaskFacts } from "../src/shared/taskFacts.ts";
 import { completedInLastDay, originKind, firstReportSentence, inLastDay, returnedObservations, splitAdvice, suggestedAnswer, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
@@ -10,6 +11,20 @@ import { completedInLastDay, originKind, firstReportSentence, inLastDay, returne
 const now = Date.parse("2026-12-08T00:01:00+08:00");
 const hour = 3_600_000;
 const iso = (at: number) => new Date(at).toISOString();
+
+test("Today renders the observed internal names and references while preserving ordinary identifiers", () => {
+  for (const [source, displayed] of [
+    ["每日复盘：让 User 实际用一遍当天的成果", "每日复盘：让独立体验实际用一遍当天的成果"],
+    ["Leader 每日排程对账", "统筹每日排程对账"],
+    ["#699 发布后核验：长时间卡住告警、解除与去重", "发布后核验：长时间卡住告警、解除与去重"],
+    ["Codex 会话 01a2664c 第 34792 行的说法", "会话记录的说法"],
+    ["流程检查发现 PR merge 不进去。", "流程检查发现合并请求无法合入。"],
+    ["核对 PR #699，保留 5 项 CI 结果。", "核对合并请求，保留 5 项自动检查结果。"],
+    ["原消息丢失（#695 补登记）", "原消息丢失（补登记）"],
+    ["DEC-068、HTTP 409、迁移 135–138、12 月 17 日、第 2 行", "DEC-068、HTTP 409、迁移 135–138、12 月 17 日、第 2 行"],
+    ["比较 Leader 总览、UserProfile、Skill.md 和 api/Task", "比较 Leader 总览、UserProfile、Skill.md 和 api/Task"],
+  ] as const) assert.equal(todayReaderText(source), displayed);
+});
 
 test("the rolling window keeps yesterday after midnight and excludes expired and future timestamps", () => {
   assert.equal(inLastDay("2026-12-07T23:59:00+08:00", now), true);

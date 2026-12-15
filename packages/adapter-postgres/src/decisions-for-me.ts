@@ -1,3 +1,4 @@
+import { hasDecisionAuthority, type Principal } from "@evoloop/contracts";
 import type { Pool } from "pg";
 import type { DecisionItem, DecisionsForMe } from "@evoloop/contracts/decision-requests";
 
@@ -8,7 +9,8 @@ const iso = (v: Date | string): string => v instanceof Date ? v.toISOString() : 
  * Role proposals and stage proposals (only for an identity that can decide them, i.e. with review), questions in a Task discussion that name
  * the identity and are not yet answered or resolved, and open decision requests addressed to it.
  */
-export async function readDecisionsForMe(pool: Pool, projectId: string, actorId: string, canDecide: boolean): Promise<DecisionsForMe> {
+export async function readDecisionsForMe(pool: Pool, projectId: string, principal: Principal, canDecide: boolean): Promise<DecisionsForMe> {
+  const { actorId } = principal;
   const items: DecisionItem[] = [];
   if (canDecide) {
     const roles = await pool.query(`SELECT d.role_id,d.version,d.proposed_by,d.created_at_utc,r.proposal->>'title' AS title,r.proposal->>'goal' AS goal
@@ -31,9 +33,15 @@ export async function readDecisionsForMe(pool: Pool, projectId: string, actorId:
     ORDER BY e.created_at,e.event_id`, [projectId, actorId]);
   for (const q of questions.rows) items.push({ kind: "task_question", id: q.event_id, title: q.title, detail: "Task 讨论里有一个问题指名问你，还没有回答", proposedBy: q.actor_id,
     at: iso(q.created_at), taskId: q.task_id, discussionId: q.discussion_id, eventId: q.event_id });
-  const requests = await pool.query(`SELECT * FROM decision_request WHERE project_id=$1 AND requested_from=$2 AND state='open' ORDER BY created_at,request_id`, [projectId, actorId]);
+  const requests = await pool.query(`SELECT * FROM decision_request WHERE project_id=$1 AND requested_from=$2 AND $3=ANY(recipient_subjects) AND state='open' ORDER BY created_at,request_id`,
+    [projectId, actorId, hasDecisionAuthority(principal, projectId, "task") ? principal.decisionSubject ?? null : null]);
   for (const r of requests.rows) items.push({ kind: "decision_request", id: r.request_id, title: r.subject, detail: r.question, proposedBy: r.requested_by, at: iso(r.created_at),
     taskId: r.task_id, options: r.options, version: r.version, readerBrief: r.reader_brief });
   items.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
-  return { items, observedAt: new Date().toISOString() };
+  const pending = hasDecisionAuthority(principal, projectId, "task") ? (await pool.query(
+    `SELECT request_id,task_id,requested_from,version,created_at FROM decision_request
+     WHERE project_id=$1 AND state='pending_recipient' ORDER BY created_at,request_id`, [projectId])).rows : [];
+  return { items, observedAt: new Date().toISOString(), ...(pending.length ? { pendingMethodReviews: pending.map(row => ({
+    id: row.request_id, taskId: row.task_id, requestedFrom: row.requested_from, version: row.version, at: iso(row.created_at),
+  })) } : {}) };
 }

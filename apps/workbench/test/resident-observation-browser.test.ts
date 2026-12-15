@@ -431,7 +431,7 @@ test("resident observation keeps acceptance, host authority and task replies dis
     assert.fail(`Task collaboration missing: ${await pageBrowser.locator("body").innerText()} ${pageErrors.join(" | ")}`);
   });
   await pageBrowser.locator("[data-task-collaboration] details > summary").first().click();
-  await pageBrowser.getByText(/提问 · 致 项目负责人 · 已答复/).waitFor();
+  await pageBrowser.getByText("提问 · 致 统筹 · 已答复", { exact:true }).waitFor();
   await pageBrowser.getByText(/已记录采用到后续运行/).waitFor();
   await pageBrowser.getByText(/工程动作请求 · 合并 · 有独立执行回执，结果另核/).waitFor();
   await pageBrowser.getByText(/工程动作决定 · 批准/).waitFor();
@@ -445,7 +445,7 @@ test("resident observation keeps acceptance, host authority and task replies dis
   await fetch(`${base}/__fixture/fail-discussions`);
   await pageBrowser.getByRole("button",{name:"重新读取协作"}).click();
   await pageBrowser.getByText(/重新读取协作失败/).waitFor();
-  assert.equal(await pageBrowser.getByText(/提问 · 致 项目负责人 · 已答复/).count(),1);
+  assert.equal(await pageBrowser.getByText("提问 · 致 统筹 · 已答复", { exact:true }).count(),1);
   await fetch(`${base}/__fixture/long-discussions`);
   await pageBrowser.evaluate(({projectId,taskB})=>{location.hash=`/p/${projectId}/tasks/${taskB}?tab=overview`;},{projectId,taskB});
   await pageBrowser.getByText(/协作列表已读到 20 页或 20 个关联频道的上限/).waitFor();

@@ -26,6 +26,8 @@ export interface Principal {
    * Where this principal came from, set only by the code that verified it: `hub` for an identity the Hub signed for this one request (HubIdentityVerifier). The local token file
    * cannot set it (principalFromAuthEntry copies fields by name), and nothing may infer it from an actor ID. A sender grant marked `senderKind: "hub"` counts only for `hub`.
    */
+  /** Set by the authenticating adapter, never taken from a command. */
+  decisionSubject?: string | undefined;
   origin?: "hub" | undefined;
 }
 

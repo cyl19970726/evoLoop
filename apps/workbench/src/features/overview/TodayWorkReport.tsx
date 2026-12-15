@@ -12,12 +12,12 @@ import { currentFollowUpTask, goalDeadlineDate, goalShort, TaskCurrentResponsibi
 import { reviewInitiation, type DailyWork } from "./dailyReport";
 import { todayGroupLabels, todayGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
 import { originTones, useHumanCheck } from "../../shared/taskSource";
-import { returnReason as sharedReturnReason } from "../../shared/readerText";
+import { firstVisibleSentence, returnReason as sharedReturnReason } from "../../shared/readerText";
 import { taskObservationHref } from "../../shared/taskNavigation";
 import { OriginChip } from "../../shared/ui/OriginChip";
 import type { ReportTaskFacts } from "../../shared/taskFacts";
-import { dayNumberOf, shortWhen } from "./todayPresentation";
-import { firstReportSentence, originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type LaterWork, type OriginKind, type TodayMilestone } from "./todayWork";
+import { dayNumberOf, shortWhen, todayReaderText } from "./todayPresentation";
+import { originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type LaterWork, type OriginKind, type TodayMilestone } from "./todayWork";
 
 const link = pageLink;
 const muted = pageMuted;
@@ -31,7 +31,7 @@ type Milestone = TodayMilestone;
 
 function TaskLink({ projectId, item, observationId }: { projectId: string; item: Pick<LeaderWorkTask, "taskId" | "title">; observationId?: string }) {
   const target = href(projectId, "task", item.taskId);
-  return <a className={link} href={observationId ? taskObservationHref(target, observationId) : target}>{todayText(item.title) || "任务名称未登记"}</a>;
+  return <a className={link} href={observationId ? taskObservationHref(target, observationId) : target}>{todayReaderText(item.title) || "任务名称未登记"}</a>;
 }
 
 function When({ at, today }: { at: string; today: string }) {
@@ -43,18 +43,17 @@ const chip = "mr-1.5 align-baseline";
 function Source({ projectId, today, facts, returned = false }: { projectId: string; today: string; facts: ReportTaskFacts | undefined; returned?: boolean }) {
   const kind = originKind(facts, useHumanCheck(projectId));
   const chips = <>{returned && <OriginChip kind="returned" className={chip} />}<OriginChip kind={kind} className={chip} /></>;
-  if (facts?.origin) return <>{chips}<a className={link} href={`${href(projectId, "schedules")}?schedule=${encodeURIComponent(facts.origin.scheduleId)}`}>{todayText(facts.origin.scheduleName) || "已登记的日程"}</a> · 本次 <When at={facts.origin.plannedAtUtc} today={today} /></>;
+  if (facts?.origin) return <>{chips}<a className={link} href={`${href(projectId, "schedules")}?schedule=${encodeURIComponent(facts.origin.scheduleId)}`}>{todayReaderText(facts.origin.scheduleName) || "已登记的日程"}</a> · 本次 <When at={facts.origin.plannedAtUtc} today={today} /></>;
   if (facts?.timing?.executeAtUtc) return <>{chips}{facts.timing.repeat === "daily" ? "每天到点自动生成" : "登记时定了时间"} · 本次 <When at={facts.timing.executeAtUtc} today={today} /></>;
   if (!facts?.detail) return <>{chips}登记来源暂未读回</>;
   const unchecked = facts.origin === undefined || facts.timing === undefined;
-  // A session's registration says who found it and when (the design drawing: “项目负责人登记”). What that session wrote as its basis is its own working
-  // note, often a list of records; it stays on the task page under 怎么来的, where the whole registration is read.
-  if (kind === "session") return <>{chips}<span data-origin-author="">{todayActor(facts.author) ?? "会话"}</span>{facts.registeredAt && <> <When at={facts.registeredAt} today={today} /></>} 登记{unchecked && "（定时来源待核对）"}</>;
-  return <>{chips}{firstReportSentence(facts.detail.proposal?.evidence) || (unchecked ? "登记依据未读到" : "登记时没有写来源")}{unchecked && "（定时来源待核对）"}</>;
+  const evidence = facts.detail.proposal?.evidence?.trim();
+  const sentence = firstVisibleSentence(todayReaderText(evidence));
+  return <>{chips}{sentence || (evidence ? "登记依据见任务原文" : "登记时没有写来源")}{unchecked && "（定时来源待核对）"}</>;
 }
 
 function returnReason(facts: ReportTaskFacts | undefined, observationId: string | undefined) {
-  return sharedReturnReason(facts?.detail?.observations, observationId);
+  return todayReaderText(sharedReturnReason(facts?.detail?.observations, observationId)) || "退回原因暂未读回";
 }
 
 interface ReportContext { projectId: string; actorId: string; today: string; now: number; facts: Facts }
@@ -80,7 +79,7 @@ function LaterWork({ projectId, today, work }: Pick<ReportContext, "projectId" |
   const { item, wait, later } = work;
   const at = later.at;
   const delivered = item.delivery?.taskRevisionId === item.currentRevisionId && item.delivery?.technicalResult === "passed";
-  return <>{delivered && "已交付，"}{wait?.kind === "task" ? <>等 <a className={link} href={href(projectId, "task", wait.id)}>{todayText(wait.title) || "后续任务"}</a></>
+  return <>{delivered && "已交付，"}{wait?.kind === "task" ? <>等 <a className={link} href={href(projectId, "task", wait.id)}>{todayReaderText(wait.title) || "后续任务"}</a></>
     : later.reason === "follow-up" ? "已交给后续任务" : later.reason === "start" ? "约好了开始时间" : "已约定处理时间"}
     {at && <> · <When at={at} today={today} />{delivered ? " 回看" : " 处理"}</>}</>;
 }
@@ -104,7 +103,7 @@ export function AdvanceSection({ context, rows, later, complete, pending }: { co
             <div className="flex min-w-0 flex-col gap-1">
               <span className="text-figure font-medium"><TaskLink projectId={projectId} item={item} /></span>
               <span className={muted}>里程碑 · {item.stage ? <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(item.stage.stageId)}`}>{todayText(item.stage.shortName) || "名称未登记"}</a> : item.stageOwnership?.state === "none" ? "不属于里程碑" : "未归属里程碑"}</span>
-              <span className={cn(muted, "line-clamp-2 text-text-secondary")} data-daily-origin=""><Source projectId={projectId} today={today} facts={facts?.get(item.taskId)} returned={item.phase === "rework"} /></span>
+              <span className={cn(muted, "text-text-secondary")} data-daily-origin=""><Source projectId={projectId} today={today} facts={facts?.get(item.taskId)} returned={item.phase === "rework"} /></span>
             </div>
             <div className="flex min-w-0 flex-col gap-1.5 text-foreground">
               <span><NextWork {...context} work={work} /></span>
@@ -167,10 +166,10 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
   return <section aria-labelledby="today-last-day" data-today-block="last-day" className={section}>
     <h2 id="today-last-day" className={heading}>昨天到今天<span className={count}> · 过去 24 小时</span></h2>
     <dl className="m-0 grid min-w-0 gap-3 desktop:grid-cols-2">
-      <HistoryCard label="完成并上线" kind="completed" tone="green" count={completed.length} complete={complete}
+      <HistoryCard label="任务完成" kind="completed" tone="green" count={completed.length} complete={complete}
         sub={completed[0] && <>最近一次 <When at={completed[0].at} today={today} /></>}
         rows={completed.map(({ item, at, label }) => <HistoryRow key={item.taskId} at={<When at={at} today={today} />}>
-          <TaskLink projectId={projectId} item={item} /> <span className={muted}>{label}</span></HistoryRow>)} />
+          <TaskLink projectId={projectId} item={item} /> <span className={muted}>{label === "发布" ? "已上线" : "已关闭"}</span></HistoryRow>)} />
       <HistoryCard label="被打回" kind="returned" tone="waiting" count={returned.length} complete={complete} sub={returns > 0 && `共 ${returns} 次`}
         rows={returned.map(({ item, events }) => <HistoryRow key={item.taskId} at={`${events.length} 次`}>
           <TaskLink projectId={projectId} item={item} observationId={events[0]?.id} />：{returnReason(facts?.get(item.taskId), events[0]?.id)}</HistoryRow>)} />
@@ -183,7 +182,7 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
             const { item, wait } = work;
             return <HistoryRow key={item.taskId} data-daily-stalled={item.taskId} at={<When at={new Date(since).toISOString()} today={today} />}>
               <TaskLink projectId={projectId} item={item} />：<WorkResponsibility projectId={projectId} actorId={actorId} work={work} facts={facts} />
-              {wait?.kind === "task" && item.reader?.kind !== "followed" && <> · <a className={link} href={href(projectId, "task", wait.id)}>{todayText(wait.title) || "前置任务"}</a></>}</HistoryRow>;
+              {wait?.kind === "task" && item.reader?.kind !== "followed" && <> · <a className={link} href={href(projectId, "task", wait.id)}>{todayReaderText(wait.title) || "前置任务"}</a></>}</HistoryRow>;
           }),
           ...overdue.map(({ stage }) => <HistoryRow key={stage.id} at={stage.dueOn ? `${stage.dueOn.slice(5)} 到期` : "已过期"}>
             <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.id)}`}>{todayText(stage.shortName) || "里程碑名称未登记"}</a>：等你回看</HistoryRow>),
@@ -282,7 +281,7 @@ export function MilestoneSection({ projectId, goalId, milestones, goals, allMile
           <Meter thin className="min-w-12 flex-1" tone={awaitingReview ? "waiting" : group === "working" ? "running" : "idle"} percent={stage.tasks.total ? stage.tasks.closed / stage.tasks.total * 100 : null}
             label={`${stage.tasks.total} 项任务已关闭 ${stage.tasks.closed} 项`} />{stage.tasks.closed}/{stage.tasks.total}</span>
         <span className="text-label text-text-secondary" data-daily-gap="">{gap}{initiator && <span data-daily-review-next="">，等{initiator}发起</span>}
-          {successors.map(next => <span key={next.id}> · 等<a className={link} href={href(projectId, "task", next.id)}>{todayText(next.title) || "后续任务"}</a></span>)}</span>
+          {successors.map(next => <span key={next.id}> · 等<a className={link} href={href(projectId, "task", next.id)}>{todayReaderText(next.title) || "后续任务"}</a></span>)}</span>
       </li>;
     })}</ul>}
     {!loading && !failed && !milestones.length && <p className="m-0 text-small text-text-secondary">{goalId ? "当前目标还没有里程碑。" : "当前目标的里程碑未核出。"}</p>}

@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { authConfigSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
   principalFromAuthEntry, type AuthConfig, type Permission, type Principal } from "@evoloop/contracts";
 export { authConfigSchema, legacyAuthConfigSchema, migrateLegacyAuthConfig, parseAuthConfig,
@@ -44,12 +44,21 @@ export function credentialMayReadSession(credentials: AuthConfig, projectId: str
   });
 }
 
+export function localDecisionPrincipal(entry: AuthConfig[number]): Principal {
+  const principal = principalFromAuthEntry(entry);
+  const credential = createHash("sha256").update("decision-recipient-v1\0").update(entry.token).digest("hex");
+  // Keep credential-derived identifiers out of serialized session and audit responses.
+  return Object.defineProperty(principal, "decisionSubject", {
+    value: JSON.stringify(["local", principal.identityKind, credential]),
+  });
+}
+
 export function authenticate(header: string | undefined, credentials: AuthConfig): Principal | null {
   if (!header?.startsWith("Bearer ")) return null;
   const token = Buffer.from(header.slice(7));
   for (const entry of credentials) {
     const expected = Buffer.from(entry.token);
-    if (token.length === expected.length && timingSafeEqual(token, expected)) return principalFromAuthEntry(entry);
+    if (token.length === expected.length && timingSafeEqual(token, expected)) return localDecisionPrincipal(entry);
   }
   return null;
 }
