@@ -113,7 +113,7 @@ export async function previewPage(prepared: PreparedPage, options: { out?: strin
     const cdp = await Cdp.connect(page.webSocketDebuggerUrl);
     try {
       await cdp.send("Page.enable"); await cdp.send("Runtime.enable"); await cdp.send("Log.enable");
-      await cdp.send("Emulation.setDeviceMetricsOverride", { width: options.width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: options.width, height: 100, deviceScaleFactor: 1, mobile: false });
       await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: options.theme }] });
       await cdp.send("Page.navigate", { url: `file://${htmlPath}` });
       const deadline = Date.now() + 15_000;

@@ -1312,3 +1312,15 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **端到端合同验收。** 第一条端到端试点至少贯穿：来源入库 → 两个 Session 的相反解释 → PostgreSQL 任务引用固定修订并执行 → 交付后的实际亲用 → 依据效果形成下一任务或职责试行。随后演练文档旧基线写、任务出站成功但丢响应、来源撤回、协调者重启及新 Session 独立消费。每项报告分开记录“原生能力、官方 Skill/模型行为、项目适配、人工操作、尚未观察”。任何实现只能在验证后的边界内向上暴露能力；升级后重新跑相应案例。已验证的是 PostgreSQL 内部事务、同基线竞争与固定依据（[实测报告](../research/design-review-20261020.md)），不能外推到未接入的合同。测试与代码约定见[开发规范](../development/standards.md)。
 - **尚未承诺的保证。** 跨平台恰好一次执行、外部投影立即一致、可靠的通知送达、多个协调进程同时写与自动接管，现在都没有证据可承诺。
 - **通知包送入 Leader 正在进行的一轮。** 现在通知包只在 Leader 空闲时开新的一轮（DEC-045）。
+
+## 对话里的图片、附件、改动、PR 与页面（只加字段）
+
+这些合同只给已有对象加可选字段，旧读取方不受影响；规则与限制见[对话里的图片、附件、改动、PR 与页面](chat-media-diff-preview.md)。
+
+- 时间线条目（`WorkspaceEntry`）新增 `media[]`：`mediaId, kind, state(stored|skipped), name, width, height, byteSize, reason`；字节经 `GET …/sessions/:sessionId/media/:mediaId?variant=thumb|original` 读取。
+- 时间线 Turn（`WorkspaceTurn`）新增 `diffSummary`：`filesChanged, added, removed, truncated`；每文件补丁经 `GET …/sessions/:sessionId/turns/:turnId/diff` 读取，不可用时返回 `available:false` 与原因。
+- 时间线记录（`WorkspaceRecord`，`notice`、标签 `Page`）新增 `page`：`id, title, height, createdAt`。
+- 即时输入命令新增 `attachmentIds`（≤ 8）；上传 `POST …/sessions/:sessionId/attachments`。运行时能力 `delivery.imageInput` 为假时，带图片的输入以 `IMAGE_INPUT_UNSUPPORTED` 拒绝。
+- 文件读取 `GET …/sessions/:sessionId/files?path=`，返回 `text|html|image|binary`；工作目录之外一律拒绝并说明原因。
+- PR 状态 `GET …/tasks/:taskId/pull-requests`、`GET …/sessions/:sessionId/pull-requests`、`GET …/pull-requests/:number`。
+- 发布页面 `POST …/sessions/:sessionId/pages`。

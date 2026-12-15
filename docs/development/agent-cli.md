@@ -2,6 +2,31 @@
 
 默认路径是：人先在工作台看进展、变化和依据，在现有 Agent 会话中沟通目标、授权范围或需要自己的取舍；Agent 通过项目内的 `evoloop-workflow` 业务技能和 CLI 读取固定证据、执行大多数常规修改；人再从同一项目查询看结果，必要时亲用并反馈。工作台主要给人观察、阅读、追溯和反馈，直接人工操作可按需保留，不要求人替 Agent 点击或批准每个常规步骤。CLI 使用与工作台相同的 coordinator API、权限及领域规则；沟通中的意图不能让技能自行增权。CLI 不接管现有 Codex Desktop 聊天，也不创建新的永久职责。开始前需有已授权的项目身份、可访问的服务和 Node.js 24；本机服务准备见[本机运行](local-run.md)。业务对象、固定修订及消费者反馈的含义见[项目数据](../architecture/project-data.md)和[日常闭环](../product/core-scenarios.md)。
 
+## 把算出来的结果画成页面（预览与发布）
+
+Agent 可以把一页自己写的 HTML 画进对话：先在本机预览，确认没问题再发布。预览只在 Agent 本机运行，需要本机有 Chrome（用 `EVOLOOP_CHROME` 指定可执行文件，默认是 macOS 的 Google Chrome）；发布走协调服务，需要 Session 权限。
+
+```bash
+evoloop page preview week.html --out week.png --width 720 --theme dark
+evoloop page publish week.html --project "$EVOLOOP_PROJECT" --session OWNED_SESSION_UUID --title "本周数字"
+```
+
+预览返回内容高度、控制台输出、没加载出来的图片、没能打包的本地文件，以及（给了 `--out` 时）截图路径；这些只回给调用的 Agent。发布时 CLI 先把本地图片（同目录下的 png、jpg、gif、webp、svg、woff2）内嵌成 `data:`，再上传；服务端存下页面，并在 Session 的时间线里加一条“它画了这个”（标题与高度）。
+
+**写页面的规范**
+
+| 项 | 要求 |
+| --- | --- |
+| 大小 | 整页（含内嵌的图）≤ 512 KB |
+| 宽度 | 内容宽度由嵌入方决定，约 640–760 px；用自适应布局，不要写死宽度，不要横向滚动 |
+| 高度 | 内容高度 ≤ 1200 px，超出的部分不显示；不要自带滚动条；不要用 `vh` 单位或 `height:100%` 撑满（预览用很矮的窗口量内容高度，撑满的页面会量成窗口高度） |
+| 颜色 | 用页面自带的变量，随明暗主题自动变：`--bg --fg --muted --accent --border --surface --good --warn --bad`；不要写死白底黑字 |
+| 联网 | 页面没有网络：不能引用 http/https 地址，不能 `fetch`；图片要内嵌，样式和脚本写在页面里 |
+| 禁止 | `<iframe>`、`<object>`、`<embed>`、`<base>`、`<form>`、`<meta http-equiv=refresh>` |
+| 数据 | 页面是静态快照：把算好的数字直接写进页面，不要指望它再去读任何接口 |
+
+页面在不同于工作台的来源里、不透明沙箱中运行，脚本能执行，但读不到工作台的任何数据，也不能调用工作台接口。
+
 ## 先发现能力，再读任务
 
 ### 排空模式（发布前）

@@ -326,3 +326,44 @@ test("a steer error is queued only when it proves nothing was applied: -32600 is
   await structured.service.submit(principal, projectId, sessionId, structured.value);
   assert.deepEqual(structured.calls, ["queue"]);
 });
+
+test("attachments: images reach the runtime as image input, a runtime without it refuses before anything is reserved", async () => {
+  const first = { ...command(), attachmentIds: [randomUUID()] };
+  const seen: Array<{ input: string; extra: unknown }> = [];
+  const consumed: string[][] = [];
+  let reserved = 0;
+  const store = {
+    get: async () => null, hasPrimary: async () => false,
+    reserve: async (_p: string, _s: string, _a: string, value: DirectInputCommand) => { reserved++; return { record: record(value, "start"), created: true }; },
+    accept: async (_p: string, id: string) => ({ ...record(first, "start"), inputId: id, state: "accepted" as const }),
+  } as never;
+  const withImages = (imageInput: boolean) => {
+    const caps = capabilities(true, true);
+    return { ...caps, delivery: { ...caps.delivery, imageInput } };
+  };
+  const runtimeFor = (imageInput: boolean) => ({
+    isReady: () => true, capabilitiesFor: () => withImages(imageInput), registerBinding: async () => {},
+    qualifyConversationThread: async () => ({ available: true, reason: "ready", fingerprint: "a".repeat(64) }),
+    startConversationTurn: async (_b: RuntimeBinding, input: string, _id: string, extra: unknown) => {
+      seen.push({ input, extra }); return { id: "turn-1", status: "inProgress", completedAtUtc: null };
+    },
+    listTurns: async () => ({ data: [], nextCursor: null }),
+  }) as never;
+  const attachments = {
+    prepare: async (_p: string, _s: string, ids: string[] | undefined, supportsImages: boolean, label: string) => {
+      if (!supportsImages) throw new DomainError("IMAGE_INPUT_UNSUPPORTED", `runtime ${label} has no image input`);
+      return { imagePaths: ["/media/a.png"], note: "\n\n[附件 n.txt 已放在 /work/n.txt]", ids: ids ?? [] };
+    },
+    consumed: async (_p: string, ids: string[]) => { consumed.push(ids); },
+  };
+  const make = (imageInput: boolean, withAttachments = true) => new DirectInputService({ store, runtime: () => runtimeFor(imageInput), canWrite: () => true,
+    admission: async () => ({ grant, binding }), bindingFor: async () => binding, ...(withAttachments ? { attachments } : {}) });
+  await assert.rejects(make(false).submit(principal, projectId, sessionId, first), (e: unknown) => e instanceof DomainError && e.code === "IMAGE_INPUT_UNSUPPORTED");
+  assert.equal(reserved, 0, "nothing was reserved for a refused input");
+  await assert.rejects(make(true, false).submit(principal, projectId, sessionId, first), (e: unknown) => e instanceof DomainError && e.code === "ATTACHMENTS_UNAVAILABLE");
+  await make(true).submit(principal, projectId, sessionId, first);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0]!.extra, { images: ["/media/a.png"] });
+  assert.ok(seen[0]!.input.endsWith("[附件 n.txt 已放在 /work/n.txt]"));
+  assert.deepEqual(consumed, [first.attachmentIds]);
+});
