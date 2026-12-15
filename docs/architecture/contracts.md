@@ -444,7 +444,7 @@
 
 **到期。** 协调服务每两秒检查一次，到期的开放请求置为 `expired`，默认答案生效并投给会话。到期之后再提交答复会被拒（`DECISION_EXPIRED`）：使用者想改主意，就给那个会话发一条普通消息。
 
-**代码位置。** `packages/contracts/src/decision-requests.ts`；`packages/adapter-postgres/src/decision-delivery.ts`；`apps/coordinator/src/decision-delivery/pump.ts`；迁移 102（`decision_request`）、126（`readerBrief`）、161（会话与轮次、到期、标记、投递）。
+**代码位置。** `packages/contracts/src/decision-requests.ts`；`packages/adapter-postgres/src/decision-delivery.ts`；`apps/coordinator/src/decision-delivery/pump.ts`；迁移 102（`decision_request`）、126（`readerBrief`）、170（会话与轮次、到期、标记、投递）。
 
 ### 群名册（message group）
 

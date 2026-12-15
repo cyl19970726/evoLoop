@@ -119,8 +119,8 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `task_attention_threshold` / `_revision` | 054 | 项目或阶段的关注门槛，以修订留历史，修订不可变 |
 | `task_attention_follow_up` / `_revision` | 054 | 单个 Task 的检查点：在等谁、决定、已采取的动作、下次检查时间，以修订留历史 |
 | `task_attention_item` / `_event` | 054 | 同一 Task 的同一信号同时只有一条打开的关注项；变化逐条追加为不可变事件。语义见[阶段等待](contracts.md#阶段等待由事实推导) |
-| `decision_request` | 102、126、161 | “请你确认”的结构化来源：请求人、被请求身份、可选 Task、主题、问题、选项、状态 `open`/`answered`/`withdrawn`/`expired`、答复与理由（可空）、发起会话与轮次、到期时间与默认答案、卡片标记、版本；只有被请求的身份能答复；`reader_brief` 是请求人给读者“今天”卡片写的可选说明。语义见[待我决定与决定请求](contracts.md#待我决定与决定请求) |
-| `decision_request_delivery` | 161 | 答复或到期后送回发起会话的记录：每条请求一行，固定消息编号和操作编号，状态 `pending`/`posted`/`blocked`/`skipped`、目标会话、是否送到原会话、原因、尝试次数、投递时间。“会话已读”不存这里，取自该消息的处理记录 |
+| `decision_request` | 102、126、170 | “请你确认”的结构化来源：请求人、被请求身份、可选 Task、主题、问题、选项、状态 `open`/`answered`/`withdrawn`/`expired`、答复与理由（可空）、发起会话与轮次、到期时间与默认答案、卡片标记、版本；只有被请求的身份能答复；`reader_brief` 是请求人给读者“今天”卡片写的可选说明。语义见[待我决定与决定请求](contracts.md#待我决定与决定请求) |
+| `decision_request_delivery` | 170 | 答复或到期后送回发起会话的记录：每条请求一行，固定消息编号和操作编号，状态 `pending`/`posted`/`blocked`/`skipped`、目标会话、是否送到原会话、原因、尝试次数、投递时间。“会话已读”不存这里，取自该消息的处理记录 |
 | `business_domain` / `_revision` | 026 | 业务领域及负责的 Role、路由理由和授权证据；`task.domain_id` 指向它，旧 Task 为空 |
 | `discussion` / `discussion_event` | 011、028 | 讨论（`allocation`、`direction`）及其事件（`prepared`、`handoff`、`decision`、`action`）；任务协作沿用这套日志并加 `collaboration_*` 列，正文仍在 DocumentRevision |
 | `process_document` | 001、012、017、119 | 见上 |
