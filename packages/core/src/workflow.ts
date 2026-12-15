@@ -122,7 +122,8 @@ async function askToLookAtResult(tx: Transaction, task: Task, principal: Princip
     question: `这项任务已验收并关闭。${review.methodDescription}，请你像平时使用那样看一眼结果：它做成了任务目的里的那件事吗？不是的话，在理由里写哪里不对，这会写进这一类事的方法。`,
     options: ["是我要的", "不是我要的"], readerBrief: null, state: subjects.length ? "open" : "pending_recipient",
     answer: null, answerReason: null, answeredBy: null, answeredAt: null, withdrawnReason: null,
-    version: 1, createdAt: now, updatedAt: now });
+    version: 1, createdAt: now, updatedAt: now, sessionId: null, turnId: null, expiresAt: null, defaultAnswer: null, category: null,
+    expiredAt: null, expiryNote: null });
 }
 
 async function newTaskRevision(

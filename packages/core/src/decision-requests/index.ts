@@ -1,4 +1,4 @@
-import { hasDecisionAuthority, type AppliedResult, type Principal } from "@evoloop/contracts";
+import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import type { DecisionReaderBrief, DecisionRecipientProof, DecisionRequestCommand } from "@evoloop/contracts/decision-requests";
 
@@ -28,10 +28,22 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
     if (!subjects.length)
       throw new DomainError("INVALID_DECIDER", "The recipient must be registered in this project and able to answer Task decisions");
     if (command.readerBrief) validateReaderBrief(command.readerBrief);
+    if ((command.expiresAt === undefined) !== (command.defaultAnswer === undefined))
+      throw new DomainError("INVALID_COMMAND", "expiresAt and defaultAnswer go together: give both or neither");
+    const expiresAt = command.expiresAt === undefined ? null : new Date(command.expiresAt).toISOString();
+    if (expiresAt && Date.parse(expiresAt) <= Date.parse(now)) throw new DomainError("INVALID_COMMAND", "expiresAt must be in the future");
+    if (command.defaultAnswer !== undefined && command.options.length && !command.options.includes(command.defaultAnswer))
+      throw new DomainError("INVALID_COMMAND", "defaultAnswer must be one of the offered options");
+    if (command.sessionId && !mayAccessSession(principal, command.projectId, command.sessionId))
+      throw new DomainError("FORBIDDEN", "This identity is not granted access to that Session");
+    const origin = await store.resolveRequestOrigin?.(principal.actorId, command.sessionId ?? null, command.turnId ?? null, principal.sessionIds) ?? null;
+    if (command.sessionId && !origin) throw new DomainError("NOT_FOUND", "Session was not found in this project");
     await store.insertDecisionRequest({ projectId: command.projectId, id: command.requestId, recipientSubjects: subjects,
       requesterSubject: principal.decisionSubject ?? null, requestedBy: principal.actorId, requestedFrom: command.requestedFrom,
       taskId: command.taskId ?? null, subject: command.subject, question: command.question, options: command.options, readerBrief: command.readerBrief ?? null, state: "open", answer: null, answerReason: null,
-      answeredBy: null, answeredAt: null, withdrawnReason: null, version: 1, createdAt: now, updatedAt: now });
+      answeredBy: null, answeredAt: null, withdrawnReason: null, version: 1, createdAt: now, updatedAt: now,
+      sessionId: origin?.sessionId ?? null, turnId: origin?.turnId ?? null, expiresAt, defaultAnswer: command.defaultAnswer ?? null,
+      category: command.category ?? null, expiredAt: null, expiryNote: null });
     return ok(command.requestId, 1);
   }
   const request = await store.getDecisionRequest(command.requestId);
@@ -56,7 +68,10 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
   if (command.type === "decision.request.answer") {
     if (principal.actorId !== request.requestedFrom || !principal.decisionSubject || !request.recipientSubjects?.includes(principal.decisionSubject)) throw new DomainError("NOT_THE_DECIDER", "Only the identity the request names can answer it");
     if (request.options.length && !request.options.includes(command.answer)) throw new DomainError("ANSWER_NOT_AN_OPTION", "Choose one of the offered options");
-    await store.updateDecisionRequest({ ...request, state: "answered", answer: command.answer, answerReason: command.reason, answeredBy: principal.actorId, answeredAt: now,
+    // The default is applied at expiry. An answer after that time would race the settlement; the owner who changed their mind tells the Session in a message.
+    if (request.expiresAt && Date.parse(request.expiresAt) <= Date.parse(now))
+      throw new DomainError("DECISION_EXPIRED", "This request ran out of time; its default applies. Tell the Session in a message to change course.");
+    await store.updateDecisionRequest({ ...request, state: "answered", answer: command.answer, answerReason: command.reason ?? null, answeredBy: principal.actorId, answeredAt: now,
       version: request.version + 1, updatedAt: now }, request.version);
     return ok(request.id, request.version + 1);
   }
