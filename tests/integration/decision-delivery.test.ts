@@ -233,6 +233,8 @@ test("the expiry pair and the default are validated when the request is made", a
   assert.equal((await bad({ defaultAnswer: "先不发" })).code, "INVALID_COMMAND");
   assert.equal((await bad({ expiresAt: future, defaultAnswer: "随便" })).code, "INVALID_COMMAND");
   assert.equal((await bad({ expiresAt: new Date(Date.now() - 1000).toISOString(), defaultAnswer: "先不发" })).code, "INVALID_COMMAND");
+  assert.equal((await bad({ expiresAt: "tomorrow", defaultAnswer: "先不发" })).code, "INVALID_COMMAND", "not an ISO date-time");
+  assert.equal((await bad({ expiresAt: future.slice(0, 19), defaultAnswer: "先不发" })).code, "INVALID_COMMAND", "no offset");
   assert.equal((await bad({ sessionId: randomUUID() })).code, "FORBIDDEN", "a Session outside the caller's scope");
 });
 

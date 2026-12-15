@@ -30,7 +30,9 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
     if (command.readerBrief) validateReaderBrief(command.readerBrief);
     if ((command.expiresAt === undefined) !== (command.defaultAnswer === undefined))
       throw new DomainError("INVALID_COMMAND", "expiresAt and defaultAnswer go together: give both or neither");
-    const expiresAt = command.expiresAt === undefined ? null : new Date(command.expiresAt).toISOString();
+    const expiresMs = command.expiresAt === undefined ? null : Date.parse(command.expiresAt);
+    if (expiresMs !== null && (Number.isNaN(expiresMs) || !/^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)$/.test(command.expiresAt!))) throw new DomainError("INVALID_COMMAND", "expiresAt must be an ISO date-time with an offset");
+    const expiresAt = expiresMs === null ? null : new Date(expiresMs).toISOString();
     if (expiresAt && Date.parse(expiresAt) <= Date.parse(now)) throw new DomainError("INVALID_COMMAND", "expiresAt must be in the future");
     if (command.defaultAnswer !== undefined && command.options.length && !command.options.includes(command.defaultAnswer))
       throw new DomainError("INVALID_COMMAND", "defaultAnswer must be one of the offered options");

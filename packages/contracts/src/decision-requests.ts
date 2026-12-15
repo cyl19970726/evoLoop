@@ -29,9 +29,9 @@ export const decisionRequestCommands = [
     /** The Session that raised the request. Omitted: taken from the caller's single `sessionIds` entry, or from the one Session of this identity that is in the middle of a Turn. */
     sessionId: id.optional(),
     /** The native Turn it was raised in, for opening the conversation at that place. Omitted: the Session's running Turn, when there is one. */
-    turnId: z.string().trim().min(1).max(256).optional(),
-    /** Both or neither. When the time passes unanswered the request becomes `expired` and the default is applied and delivered. */
-    expiresAt: z.iso.datetime({ offset: true }).optional(), defaultAnswer: text.optional(),
+    turnId: text.optional(),
+    /** An ISO date-time with offset (checked by the service, not here, to keep the schema out of the first page load). Both or neither. When the time passes unanswered the request becomes `expired` and the default is applied and delivered. */
+    expiresAt: text.optional(), defaultAnswer: text.optional(),
     category: z.enum(decisionCategories).optional() }),
   z.strictObject({ ...base, type: z.literal("decision.request.brief.set"), requestId: id, expectedVersion: z.number().int().positive(), readerBrief: decisionReaderBriefSchema }),
   z.strictObject({ ...base, type: z.literal("decision.request.answer"), requestId: id, expectedVersion: z.number().int().positive(), answer: text, reason: text.optional() }),
