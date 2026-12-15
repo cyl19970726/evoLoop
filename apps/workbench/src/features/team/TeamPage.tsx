@@ -151,8 +151,8 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
       nameOfSession={id => { const person = people.find(item => item.key === `owned:${id}`); return person?.name ?? null; }} now={now} />
     <TeamSpendSection spend={spend} usage={usage.data ?? null} failed={usage.isError && !usage.data} looks={{
       colorOf: id => { const own = dutyIdentity(groups.find(group => group.id === id)); return own ? `var(--identity-${own.color})` : "var(--figure-rest)"; },
-      avatarOf: id => { const group = groups.find(item => item.id === id); if (group) return <DutyAvatar group={group} duties={duties} size={22} />;
-        const look = duties.lookOf(id); return <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="card" size={22} />; },
+      avatarOf: (id, size = 22) => { const group = groups.find(item => item.id === id); if (group) return <DutyAvatar group={group} duties={duties} size={size} />;
+        const look = duties.lookOf(id); return <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="card" size={size} />; },
     }} />
   </Frame>;
 }

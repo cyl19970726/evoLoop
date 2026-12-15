@@ -16,7 +16,8 @@ export function dayUse(day: Pick<UsageDay, "inputTokens" | "outputTokens"> | nul
 /** "16.3 亿", "1602 万", "8400": the page's way to write a count. */
 export function amountText(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "没有记录";
-  if (value >= 100_000_000) return `${Number((value / 100_000_000).toFixed(1))} 亿`;
+  // One decimal in 亿 always (7.0 亿, not 7 亿), as the drawing writes it, so a figure reads the same in the bars, the cells and the sentence.
+  if (value >= 100_000_000) return `${(value / 100_000_000).toFixed(1)} 亿`;
   if (value >= 10_000) return `${Math.round(value / 10_000)} 万`;
   return String(Math.round(value));
 }

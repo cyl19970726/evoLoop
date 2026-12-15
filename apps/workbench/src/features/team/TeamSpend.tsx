@@ -12,12 +12,12 @@ import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 export interface SpendLooks {
   /** The duty's colour (a CSS colour), the same as its agents' identity. */
   colorOf(dutyId: string | null): string;
-  avatarOf(dutyId: string | null): React.ReactNode;
+  avatarOf(dutyId: string | null, size?: number): React.ReactNode;
 }
 
 const clock = (at: string | number) => new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
 /** The bars' own labels, in the unit the panel's title names: 亿 with one decimal once a day reaches 1 亿, otherwise whole 万. */
-const barUnit = (top: number) => top >= 100_000_000 ? { name: "亿", text: (value: number) => String(Number((value / 100_000_000).toFixed(value >= 10_000_000 ? 1 : 2))) }
+const barUnit = (top: number) => top >= 100_000_000 ? { name: "亿", text: (value: number) => (value / 100_000_000).toFixed(value >= 10_000_000 ? 1 : 2) }
   : { name: "万", text: (value: number) => String(Math.round(value / 10_000)) };
 
 export function TeamSpendSection({ spend, usage, failed, looks }: { spend: Spend | null; usage: UsageOverview | null; failed: boolean; looks: SpendLooks }) {
@@ -178,7 +178,7 @@ function tagView(tag: UsualTag) {
   if (!tag) return <span className={pageMuted}>—</span>;
   const mark = tag.kind === "up" ? "▲ " : tag.kind === "down" ? "▼ " : tag.kind === "same" ? "≈ " : "";
   return <span className={cn("inline-flex w-fit items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-caption",
-    tag.kind === "new" ? "border-primary/40 text-primary" : "border-border text-text-secondary")} data-spend-tag={tag.kind}>{mark}{tag.text}</span>;
+    tag.kind === "new" ? "border-primary/40 text-primary" : "border-border text-text-secondary", "shrink-0")} data-spend-tag={tag.kind}>{mark}{tag.text}</span>;
 }
 
 function cellView(cell: SpendCell, top: number, color: string, today: boolean) {
@@ -188,7 +188,7 @@ function cellView(cell: SpendCell, top: number, color: string, today: boolean) {
     style={{ backgroundColor: `color-mix(in oklab, ${color} ${strength}%, transparent)` }}>{amountText(cell.use)}</span>;
 }
 
-const columns = "grid min-w-0 grid-cols-[minmax(0,1fr)_repeat(7,64px)_150px_116px] items-center gap-1.5";
+const columns = "grid min-w-0 grid-cols-[minmax(0,1fr)_repeat(7,60px)_176px_116px] items-center gap-1.5";
 
 function DutyTable({ spend, looks }: { spend: Spend; looks: SpendLooks }) {
   const wide = useMediaQuery("(min-width: 1100px)");
@@ -204,7 +204,7 @@ function DutyTable({ spend, looks }: { spend: Spend; looks: SpendLooks }) {
       </div>
       {spend.duties.map(duty => <CollapsibleRow key={duty.key} className="gap-1.5" triggerClassName="w-full self-stretch text-foreground hover:text-foreground"
         summary={<span className={cn(columns, "w-full")} role="row" data-spend-duty={duty.name}>{rowCells(duty, spend, looks, top, weekTop, true, looks.avatarOf(duty.id))}</span>}>
-        <div className="flex flex-col gap-1.5">{duty.agents.map(agent => <div key={agent.key} className={columns} role="row" data-spend-agent={agent.name}>{rowCells(agent, spend, looks, top, weekTop, false, null, duty.id)}</div>)}</div>
+        <div className="flex flex-col gap-1.5">{duty.agents.map(agent => <div key={agent.key} className={columns} role="row" data-spend-agent={agent.name}>{rowCells(agent, spend, looks, top, weekTop, false, looks.avatarOf(duty.id, 18), duty.id)}</div>)}</div>
       </CollapsibleRow>)}
       <div className={cn(columns, "border-t border-border pl-[18px] pt-2 text-small")} role="row">
         <b className="font-semibold" role="cell">全部</b>
@@ -215,13 +215,18 @@ function DutyTable({ spend, looks }: { spend: Spend; looks: SpendLooks }) {
       <p className={cn(pageMuted, "m-0")}>颜色越深用得越多；点一项职责看它名下每个智能体。</p>
     </div> : <ul className="m-0 flex list-none flex-col gap-2 p-0">
       {spend.duties.map(duty => <li key={duty.key} className="rounded-md border border-border px-3 py-2.5" data-spend-duty={duty.name}>
-        <CollapsibleRow className="gap-2" triggerClassName="w-full self-stretch text-foreground hover:text-foreground" summary={<span className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <CollapsibleRow className="gap-2" triggerClassName="w-full self-stretch text-foreground hover:text-foreground [&>svg:first-child]:hidden" summary={<span className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="flex min-w-0 items-center gap-2">{looks.avatarOf(duty.id)}<b className="min-w-0 flex-1 truncate text-small font-semibold">{duty.name}</b>{duty.agents.length > 1 && <span className={pageMuted}>{duty.agents.length} 个</span>}
             <MiniBars cells={duty.cells} color={looks.colorOf(duty.id)} /></span>
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-secondary">今天 <b className="font-semibold text-foreground">{amountText(duty.today)}</b>{tagView(duty.tag)}<span>近 7 天 {amountText(duty.week)} · {Math.round(duty.share * 100)}%</span></span>
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 pl-[30px]">
+            <b className="text-title font-semibold tabular-nums text-foreground" data-spend-today="">{amountText(duty.today)}</b>
+            <span className="text-caption text-muted-foreground">今天 · 近 7 天 {amountText(duty.week)} · {Math.round(duty.share * 100)}%</span>
+            <span className="ml-auto">{tagView(duty.tag)}</span>
+          </span>
         </span>}>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">{duty.agents.map(agent => <li key={agent.key} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption text-text-secondary" data-spend-agent={agent.name}>
-            <span className="min-w-0 flex-1 truncate text-foreground">{agent.name}</span>今天 {amountText(agent.today)}{tagView(agent.tag)}</li>)}</ul>
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0 pl-3">{duty.agents.map(agent => <li key={agent.key} className="flex min-w-0 items-center gap-2 text-caption text-text-secondary" data-spend-agent={agent.name}>
+            {looks.avatarOf(duty.id, 16)}<span className="min-w-0 flex-1 truncate text-foreground">{agent.name.startsWith(`${duty.name} · `) ? agent.name.slice(duty.name.length + 3) : agent.name}</span>
+            <span className="tabular-nums">{amountText(agent.today)}</span></li>)}</ul>
         </CollapsibleRow>
       </li>)}
     </ul>}
@@ -235,7 +240,7 @@ function rowCells(row: SpendRow, spend: Spend, looks: SpendLooks, top: number, w
     <span role="cell" className={cn("flex min-w-0 items-center gap-2 text-left", duty ? "text-small font-semibold text-foreground" : "pl-6 text-small text-text-secondary")}>{avatar}<span className="min-w-0 truncate">{row.name}</span></span>
     {row.cells.map((cell, index) => <span key={index} role="cell">{cellView(cell, top, color, index === spend.days.length - 1)}</span>)}
     <span role="cell" className="flex min-w-0 items-center gap-2">
-      {duty && row.today !== null && <span aria-hidden="true" className="relative block h-1.5 w-12 shrink-0 rounded-full bg-border">
+      {row.today !== null && <span aria-hidden="true" className="relative block h-1.5 w-12 shrink-0 rounded-full bg-border">
         <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${row.today / max * 100}%`, backgroundColor: color }} />
         {row.usual !== null && <span className="absolute -top-1 h-3.5 w-px bg-foreground" style={{ left: `${row.usual / max * 100}%` }} />}
       </span>}
