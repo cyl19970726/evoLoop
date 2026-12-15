@@ -6,8 +6,8 @@
 // duty names, Leader a square with the flag, an empty seat a dashed circle and the reader 你; the unlit parts of a figure and Leader's square
 // avatar show on their surface (3:1). Motion: a figure grows from zero the first time it appears and never again, not when its row changes place and not
 // when it is hidden and shown; when the data is read again it moves from its last reading to the new one in 300 to 500ms without
-// going back to zero; only the running dot and the step in progress keep moving; and with 减少动态效果 on nothing moves at all. Type: Latin text is set in Barlow (three upright weights, and an
-// italic file fetched once emphasis is on the page) and numbers in the narrow numeric face (two weights), Chinese stays in the system face, every file comes from
+// going back to zero; only the running dot and the step in progress keep moving; and with 减少动态效果 on nothing moves at all. Type: text is set in the system face since 12-15 (no Barlow
+// file is fetched) and numbers in the narrow numeric face (two weights), every file comes from
 // the workbench's own origin, and the page asks no other host for anything.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_GRAPHICS_SCREENSHOT_DIR keeps screenshots of each section.
 import assert from "node:assert/strict";
@@ -77,7 +77,7 @@ test("the graphic components on the sample page: named, readable in both palette
     assert.ok(names.icons >= 50, `${mode}: the icon set is on the page (${names.icons})`);
     assert.equal(names.looseIcons, 0, `${mode}: an icon is either named or hidden from screen readers`);
 
-    // 1b. Latin text is set in Barlow and numbers in the narrow numeric face, every weight loaded from this origin; Chinese stays in the system face; nothing is fetched from anywhere else.
+    // 1b. Text is set in the system face and numbers in the narrow numeric face, loaded from this origin; nothing is fetched from anywhere else.
     const type: { faces: string[]; latin: string[]; ring: string; ringWidth: number; systemWidth: number; body: string; latinWidth: number; latinSystemWidth: number; chineseWidth: number; chineseSystemWidth: number } = await page.evaluate(`(async () => { await document.fonts.ready;
       const ring = document.querySelector('[data-figure="ring"] span');
       const system = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -93,27 +93,17 @@ test("the graphic components on the sample page: named, readable in both palette
     assert.deepEqual(type.faces, ["500:loaded", "600:loaded"], `${mode}: both weights of the numeric face are loaded`);
     assert.match(type.ring, /^"?Barlow Semi Condensed/, `${mode}: the ring's reading is set in the numeric face`);
     assert.ok(type.ringWidth < type.systemWidth * 0.95, `${mode}: its digits are narrower than the system face's (${type.ringWidth.toFixed(1)} against ${type.systemWidth.toFixed(1)})`);
-    assert.deepEqual(type.latin, ["400:loaded", "500:loaded", "600:loaded"], `${mode}: the three weights of the Latin face are loaded`);
-    assert.match(type.body, /^"?Barlow"?, -apple-system/, `${mode}: the page's text is set in Barlow first, then the system face`);
-    assert.ok(Math.abs(type.latinWidth - type.latinSystemWidth) > 2, `${mode}: Latin text is drawn in Barlow, not the system face (${type.latinWidth.toFixed(1)} against ${type.latinSystemWidth.toFixed(1)})`);
-    assert.equal(type.chineseWidth, type.chineseSystemWidth, `${mode}: Chinese text falls through to the system face`);
+    // Since 12-15 interface text is the system face (the owner's choice): Barlow stays declared but nothing uses it, so it is never fetched.
+    assert.deepEqual(type.latin.map(face => face.split(":")[1]), ["unloaded", "unloaded", "unloaded"], `${mode}: no Barlow file is fetched`);
+    assert.match(type.body, /^-apple-system, [^,]+, "?PingFang SC"?/, `${mode}: the page's text is set in the system face (${type.body})`);
+    assert.equal(type.latinWidth, type.latinSystemWidth, `${mode}: Latin text is drawn in the system face`);
+    assert.equal(type.chineseWidth, type.chineseSystemWidth, `${mode}: Chinese text is the system face`);
     const fonts = requested.filter(url => /\.woff2(\?|$)/.test(url));
-    assert.equal(fonts.length, 5, `${mode}: five font files are requested, three of the Latin face and two of the numeric one`);
-    // English emphasis has an italic file of its own (the page never synthesises a slant); it is fetched once such text is on the page.
-    const slanted: { faces: string[]; style: string } = await page.evaluate(`(async () => {
-      const probe = document.createElement("em"); probe.textContent = "Session"; probe.style.cssText = "position:absolute;visibility:hidden"; document.body.append(probe);
-      probe.getBoundingClientRect(); await document.fonts.ready;
-      const faces = [...document.fonts].filter(face => face.family.replaceAll('"', "") === "Barlow" && face.style === "italic").map(face => face.weight + ":" + face.status).sort();
-      const style = getComputedStyle(probe).fontStyle; probe.remove(); return { faces, style };
-    })()`);
-    assert.equal(slanted.style, "italic", `${mode}: emphasis is italic`);
-    // Two italic weights are declared; the one the probe uses is loaded. Whether the other is fetched depends on what else the page shows
-    // (bold emphasis would fetch 600), so it is not pinned; what is pinned is that only the italic weights in use are fetched (inventory B34).
-    assert.deepEqual(slanted.faces.map(face => face.split(":")[0]), ["400", "600"], `${mode}: Barlow italic in 400 and 600`);
-    assert.ok(slanted.faces.includes("400:loaded"), `${mode}: emphasised Latin text is drawn from the italic file`);
-    const italicFiles = requested.filter(url => /italic[^/]*\.woff2(\?|$)/.test(url)).length;
-    assert.equal(italicFiles, slanted.faces.filter(face => face.endsWith(":loaded")).length, `${mode}: only the italic weights in use are fetched`);
-    assert.equal(requested.filter(url => /\.woff2(\?|$)/.test(url)).length, 5 + italicFiles, `${mode}: the italic files come after the five upright ones`);
+    assert.equal(fonts.length, 2, `${mode}: only the two files of the numeric face are requested`);
+    // Emphasis is italic in the system face (SF has real italics); no Barlow italic is fetched.
+    const style: string = await page.evaluate(`(() => { const probe = document.createElement("em"); probe.textContent = "Session"; document.body.append(probe);
+      const value = getComputedStyle(probe).fontStyle; probe.remove(); return value; })()`);
+    assert.equal(style, "italic", `${mode}: emphasis is italic`);
     const elsewhere = requested.filter(url => !url.startsWith(fixture.base) && !/^(data|blob):/.test(url));
     assert.deepEqual(elsewhere, [], `${mode}: every request, the fonts included, goes to the workbench's own origin`);
 
