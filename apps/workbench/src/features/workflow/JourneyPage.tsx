@@ -9,6 +9,7 @@ import { Plus, RefreshCw } from "lucide-react";
 import { Button, ErrorState, ListRow, LoadingState, Notice, RefreshingIndicator, StatusTag, cn } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
+import { permissionText } from "../../shared/command";
 import { currentPath, onNavigate } from "../../shared/navigation";
 import { queryKeys } from "../../shared/query";
 import { readReturn } from "../../shared/returnLink";
@@ -24,17 +25,18 @@ import { link, muted, readState } from "./journeyParts";
 import { defaultJourneyGoal, defaultSelection, goalTree, groupByStage } from "./journeyPresentation";
 import { journeyKey, useGoals, useStageWork, useStages } from "./journeyRead";
 
-type Selection = { stageId: string } | { goalId: string };
+type Selection = { stageId: string; review: boolean } | { goalId: string };
 
 function selectionFrom(path: string): Selection | null {
   const query = new URLSearchParams(path.split("?")[1] ?? "");
   const stageId = query.get("stage"), goalId = query.get("goal");
-  return stageId ? { stageId } : goalId ? { goalId } : null;
+  return stageId ? { stageId, review: query.get("action") === "review" } : goalId ? { goalId } : null;
 }
 const isPropose = (path: string) => new URLSearchParams(path.split("?")[1] ?? "").get("action") === "propose";
 
 export function JourneyPage({ context, active, propose }: { context: MutationContext; active: boolean; propose: boolean }) {
   const { projectId } = context;
+  const canReview = permissionText(context.principal, projectId, ["task"], true) === null;
   const returnTo = readReturn(currentPath(), projectId, context.principal.actorId);
   const drafts = React.useRef<Drafts>(new Map()).current;
   const client = useQueryClient();
@@ -66,7 +68,8 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   const paused = recordsFresh ? null : "目标与里程碑正在核对或没有读回最新状态，提交暂停；读回后再提交，草稿会保留。";
   const projection = projectionRead.data;
   const milestones = projection ? journeyMilestones(projection, new Map(stages.map(item => [item.id, item.deliverable]))) : null;
-  const selectedStageId = selection && "stageId" in selection ? selection.stageId : null;
+  const selectedStage = selection && "stageId" in selection ? selection : null;
+  const selectedStageId = selectedStage?.stageId ?? null;
   const selectedGoal = selection && "goalId" in selection ? goals.find(item => item.id === selection.goalId) : undefined;
   // A stage is known from its record or from the projection (which also lists milestones whose record is not among those read).
   const stageKnown = (id: string) => stages.some(item => item.id === id) || !!milestones?.some(row => row.stage.id === id);
@@ -149,6 +152,7 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   </>;
   const chosenMilestone: ChosenMilestone | null = chosenId && (stage || chosenRow) ? {
     stage, row: chosenRow, name: chosenRow?.name ?? (stage ? labelOf(stage).name : ""),
+    openReview: canReview && stage?.state === "active" && selectedStage?.stageId === chosenId && selectedStage.review,
     tasks: work ? work.items.filter(task => task.stage?.stageId === chosenId) : null, workState: states.work, workError: workRead.error, workComplete: !!work?.complete, workProblem: work?.problem,
   } : null;
   const center = propose
@@ -156,7 +160,7 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
     : <>
       {header}
       {readNotices}
-      {summaryGoal && <GoalCard key={summaryGoal.id} context={context} active={active} goal={summaryGoal} paused={paused} today={projection?.today}
+      {summaryGoal && <GoalCard key={summaryGoal.id} context={context} active={active} goal={summaryGoal} paused={paused} today={projection?.today} canReview={canReview}
         milestones={visibleMilestones} projectionError={projectionRead.isError} />}
       {projectionRead.isError && !projection && <Notice tone="error">里程碑表没有读到：{errorText(projectionRead.error)}。读不到不代表没有里程碑。</Notice>}
       {states.goals === "loading" && <LoadingState lines={5} label="正在读取目标与里程碑" />}
