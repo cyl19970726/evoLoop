@@ -196,3 +196,13 @@ test("the shortcut compares with the profile in force: a pending model change bl
   await revise(fresh, "deepseek/deepseek-flash", "low");                  // a spelled level is accepted
   assert.equal((await profileOf(fresh)).executionProfile!.revision.reasoningEffort, "low");
 });
+
+test("initial reasoning effort belongs to the first immutable reservation revision",async()=>{
+  const sessionId=randomUUID();
+  await apply({type:"runtime.session.reserve",sessionId,roleId:role,cwd:"/tmp/effort",authorizationScope:"project",
+    model:"configured",reasoningEffort:"medium",sandbox:"danger-full-access",approvalPolicy:"never"});
+  const profile=(await profileOf(sessionId)).executionProfile!;
+  assert.equal(profile.revision.version,1);
+  assert.equal(profile.revision.reasoningEffort,"medium");
+  assert.equal(profile.revision.provenance,"reserved");
+});

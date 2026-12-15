@@ -37,7 +37,7 @@ const text = z.string().trim().min(1).max(4000);
 const common = { projectId: id, operationId: id };
 export const runtimeCommands = [
   z.strictObject({ ...common, type:z.literal("runtime.handoff.record"),runId:id,stage:z.enum(["received","read","adopted","effect"]),evidence:text }),
-  z.strictObject({ ...common, type: z.literal("runtime.session.reserve"), sessionId: id, roleId: text, cwd: z.string().min(1).max(1024).regex(/^\//), authorizationScope: text, model: text.optional(), sandbox: z.literal("danger-full-access").default("danger-full-access"), approvalPolicy: z.literal("never").default("never"),
+  z.strictObject({ ...common, type: z.literal("runtime.session.reserve"), sessionId: id, roleId: text, cwd: z.string().min(1).max(1024).regex(/^\//), authorizationScope: text, model: text.optional(), reasoningEffort:z.string().trim().min(1).max(100).optional(), sandbox: z.literal("danger-full-access").default("danger-full-access"), approvalPolicy: z.literal("never").default("never"),
     /** The written reason for adding this Session although the staffing check has blockers (DEC-038, DEC-055); kept in the reservation event. */
     staffingException: staffingExceptionSchema.optional() }),
   z.strictObject({ ...common, type: z.literal("runtime.session.close"), sessionId: id, expectedVersion: z.number().int().positive(), reason: text }),

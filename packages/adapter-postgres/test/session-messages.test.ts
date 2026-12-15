@@ -11,7 +11,7 @@ import { WorkflowService } from '@evoloop/core';
 import { SessionMessageService,applySessionMessage } from '@evoloop/core/session-messages';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
 import { leaseFencedUnitOfWork } from '../../../apps/coordinator/src/lease.ts';
-import { CodexAppServerAdapter,turnFailure } from '@evoloop/adapter-codex-app-server';
+import { RuntimeServerError,CodexAppServerAdapter,turnFailure } from '@evoloop/adapter-codex-app-server';
 import { NativeObservationService } from '@evoloop/core/native-observation';
 import { NativeObservationBridge } from '../../../apps/coordinator/src/runtime/native-observation.ts';
 import { bindingOf } from '../../../apps/coordinator/src/runtime/runner.ts';
@@ -71,6 +71,81 @@ before(async()=>{
     state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
     VALUES($1,$2,$3,$4,'project','danger-full-access','never','ready',1,$5,$6,$7,'receiver',$8,$8)`,
     [projectId,sessionId,roleId,grant.cwd,'thread-'+sessionId,'native-'+sessionId,randomUUID(),now]);
+});
+
+test('first dispatch refusal persists its backoff across pump restarts, then fails and closes the gate',async()=>{
+  const target=randomUUID(),thread=randomUUID();
+  await seedFullSession(target,thread);
+  const msg={...item(),target:{kind:'owned' as const,sessionId:target}};
+  await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(msg));
+  let time=Date.now(),attempts=0,granted=true;
+  const scoped=new SessionMessageService({uow,clock:{now:()=>new Date(time).toISOString()},ids:{next:randomUUID},
+    grantFor:async()=>granted?{...grant,sessionId:target}:null});
+  const runtime={isReady:()=>true,registerBinding:async()=>{},qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:qualified}),
+    startConversationTurn:async()=>{attempts++;throw new RuntimeServerError('thread/resume',1,-32600,'no rollout found for thread id '+thread);},
+    listTurns:async()=>assert.fail('A known refusal must use the reserved retry'),listItems:async()=>assert.fail()};
+  const tick=()=>new SessionMessagePump({service:scoped,runtime:()=>runtime,projects:async()=>[projectId],canStart:async m=>m.id===msg.id,
+    canWrite:()=>true,resumeRefusal:{delaysMs:[5000,30000,120000]},now:()=>time,pollIntervalMs:1000,
+    onError:(e,m)=>{if(!m||m.id===msg.id)throw e;}}).tick();
+  for(const [i,ms] of [5000,30000,120000].entries()){
+    await tick();assert.equal(attempts,i+1);
+    assert.match((await scoped.get(projectId,msg.id)).blockedReason??'',/^RESUME_REJECTED_RETRY:/);
+    time+=ms-1;await tick();assert.equal(attempts,i+1);time++;
+    if(i===0){
+      granted=false;
+      await assert.rejects(tick(),/grant is unavailable/);
+      assert.equal(attempts,1);
+      granted=true;
+    }
+  }
+  await tick();assert.equal(attempts,4);
+  assert.equal((await scoped.get(projectId,msg.id)).state,'failed');
+  assert.equal((await scoped.processing(projectId,msg.id))?.nativeTurnId,null);
+  const gate=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(target));
+  assert.equal(gate?.phase,'blocked');assert.equal(gate.causeId,msg.id);
+  await tick();assert.equal(attempts,4);
+  const receipts=await pool.query('SELECT * FROM session_message_resume_receipt WHERE project_id=$1 AND message_id=$2 ORDER BY message_version',[projectId,msg.id]);
+  assert.equal(receipts.rows.filter(r=>r.reason?.startsWith('RESUME_REJECTED_RETRY:')).length,3);
+  assert.equal(new Set(receipts.rows.map(r=>r.operation_id)).size,1);
+  assert.equal(receipts.rows.at(-1)?.state,'failed');
+  assert.match(receipts.rows.at(-1)?.failure,/after 4 attempts/);
+});
+
+test('a consumed refusal cannot authorize another send after the retry loses its acknowledgement',async()=>{
+  const target=randomUUID(),thread=randomUUID();
+  await seedFullSession(target,thread);
+  const m={...item(),target:{kind:'owned' as const,sessionId:target}};
+  await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(m));
+  let now=Date.now(),starts=0;
+  let entered!:()=>void,release!:()=>void;
+  const entering=new Promise<void>(resolve=>{entered=resolve;});
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  const scoped=new SessionMessageService({uow,clock:{now:()=>new Date(now).toISOString()},ids:{next:randomUUID},
+    grantFor:async()=>({...grant,sessionId:target})});
+  const runtime={isReady:()=>true,registerBinding:async()=>{},qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:qualified}),
+    startConversationTurn:async()=>{
+      starts++;
+      if(starts===1)throw new RuntimeServerError('thread/resume',1,-32600,'no rollout found for thread id '+thread);
+      entered();await held;throw new Error('acknowledgement lost');
+    },
+    listTurns:async()=>{throw new RuntimeServerError('thread/turns/list',2,-32600,'no rollout found for thread id '+thread);},
+    listItems:async()=>assert.fail()};
+  const tick=()=>new SessionMessagePump({service:scoped,runtime:()=>runtime,projects:async()=>[projectId],
+    canStart:async item=>item.id===m.id,canWrite:()=>true,resumeRefusal:{delaysMs:[5000]},now:()=>now,
+    pollIntervalMs:1000,onError:(e,item)=>{if(!item||item.id===m.id)throw e;}}).tick();
+  await tick();const old=await scoped.get(projectId,m.id);
+  now+=5000;
+  const active=tick();
+  try{
+    await entering;
+    const p=(await scoped.processing(projectId,m.id))!;
+    assert.equal(await scoped.noteDispatchRetry(projectId,m.id,p.operationId,old.blockedReason!,null),false);
+    await tick();
+    assert.equal(starts,2);
+  }finally{release();await active;}
+  await tick();
+  assert.equal(starts,2);
+  assert.equal((await scoped.get(projectId,m.id)).state,'unknown');
 });
 
 test('migrated message proof survives readback and grants one reviewed original processing continuation',async()=>{

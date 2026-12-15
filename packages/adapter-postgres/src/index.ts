@@ -824,7 +824,7 @@ class PgTransaction extends PgReader implements Transaction {
   insertDocumentPayloadRevision(value: DocumentPayloadRevision) { return this.payloads.insertDocumentPayloadRevision(value); }
   registerDocumentBlob(value: RegisteredDocumentBlob) { return this.payloads.registerDocumentBlob(value); }
   insertGitSourceRef(id: string, ref: GitSourceRef, state: "reachable" | "unavailable" | "withdrawn", observedAt: string) { return this.payloads.insertGitSourceRef(id, ref, state, observedAt); }
-  insertRuntimeSession(item: import("@evoloop/contracts").RuntimeSessionRecord) { return this.runtime.insertRuntimeSession(item); }
+  insertRuntimeSession(item: import("@evoloop/contracts").RuntimeSessionRecord, reasoningEffort?: string) { return this.runtime.insertRuntimeSession(item,reasoningEffort); }
   updateRuntimeSession(item: import("@evoloop/contracts").RuntimeSessionRecord, expectedVersion: number) { return this.runtime.updateRuntimeSession(item, expectedVersion); }
   recordSessionActualModel(sessionId: string, model: string, at: string) { return this.runtime.recordSessionActualModel(sessionId, model, at); }
   insertRuntimeRun(item: import("@evoloop/contracts").RuntimeRunRecord) { return this.runtime.insertRuntimeRun(item); }

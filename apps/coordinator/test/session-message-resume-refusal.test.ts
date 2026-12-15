@@ -25,6 +25,7 @@ function harness(options:{refusals:number;policyDelays?:number[];remedy?:ResumeR
   const service={pending:async()=>m.state==='failed'?[]:[m],session:async()=>session(target),processing:async()=>dispatched?processRecord:null,preflightDispatch:async()=>{},
     beginDispatch:async()=>{log.dispatches++;dispatched=true;m.state='processing';return processRecord;},
     bindTurn:async()=>{log.bound++;processRecord.state='running';processRecord.nativeTurnId='turn-after-retry';},
+    noteDispatchRetry:async(_p:string,_id:string,_op:string,reason:string)=>{log.blocked.push(reason);m.blockedReason=reason;return true;},
     noteBlocked:async(_p:string,_id:string,reason:string|null)=>{log.blocked.push(reason??'');m.blockedReason=reason;},
     markUnknown:async()=>{log.unknown++;},
     failBeforeStart:async(_p:string,_id:string,reason:string)=>{log.failed.push(reason);m.state='failed';}} as unknown as SessionMessageService;
@@ -71,7 +72,7 @@ test('the Codex child is replaced once, before the second retry; the backoff gro
   assert.equal(h.log.starts,4,'one try and three retries, then it stops');
   assert.equal(h.log.remedies,1,'the child is replaced once per message, not on every refusal');
   assert.equal(h.log.failed.length,1);
-  assert.match(h.log.failed[0]!,/^Native pre-turn rejection after 4 attempts: thread\/resume: native runtime rejected request \(server_rejected, code -32600\)$/,'the attempts are in the reason, not the native text');
+  assert.match(h.log.failed[0]!,/^Native pre-turn rejection after 4 attempts: thread\/resume: native runtime rejected request \(server_rejected, code -32600\); input=[0-9a-f]{64}; request=7@unknown$/,'the attempts are in the reason, not the native text');
   assert.equal(h.m.state,'failed');
   assert.match(h.log.blocked.find(reason=>/attempt 2 of 4/.test(reason))!,/Codex child replaced/);
   const before=h.log.starts;await h.pump.tick();assert.equal(h.log.starts,before,'a failed message is not retried again');

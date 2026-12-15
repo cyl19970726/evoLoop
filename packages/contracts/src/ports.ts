@@ -191,7 +191,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   setMemberName?(memberId: string, name: string | null, expectedVersion: number, actorId: string, reason: string, at: string): Promise<void>;
   insertDiscussion(value: DiscussionRecord, event: DiscussionEvent): Promise<void>;
   updateDiscussion(value: DiscussionRecord, expectedVersion: number, event: DiscussionEvent): Promise<void>;
-  insertRuntimeSession(session: RuntimeSessionRecord): Promise<void>;
+  insertRuntimeSession(session: RuntimeSessionRecord, reasoningEffort?: string): Promise<void>;
   updateRuntimeSession(session: RuntimeSessionRecord, expectedVersion: number): Promise<void>;
   /** Write the milestone row (insert at version 1 when expectedVersion is 0, otherwise replace at expectedVersion + 1) and append the same state to its history. */
   putStageMilestone?(value: import("./workflow.js").StageMilestone, expectedVersion: number): Promise<void>;

@@ -264,7 +264,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     if (!nonempty(spec.sessionId) || !nonempty(spec.roleId) || !nonempty(spec.projectId) || !nonempty(spec.authorizationScope) ||
       !isAbsolute(spec.cwd) || resolve(spec.cwd) !== spec.cwd) throw new RuntimeProtocolError("invalid session scope or cwd");
     if (!fullProfile(spec)) throw new RuntimeProtocolError("new Session requires danger-full-access and approval never");
-    if (spec.reasoningEffort != null) throw new RuntimeProtocolError("reasoning effort can only be set by execution profile activation");
+    if (spec.reasoningEffort != null && (!spec.actorId || !spec.executionProfileRevisionId || !EFFORTS.has(spec.reasoningEffort)))
+      throw new RuntimeProtocolError("initial reasoning effort requires an immutable profile and supported effort");
     if (spec.model != null && safeModel(spec.model) === null) throw new RuntimeProtocolError("invalid model identity");
     const nativeId = randomUUID();
     await this.ledger.append(spec.projectId, nativeId, { kind: "session", at: this.now(), projectId: spec.projectId,
@@ -274,7 +275,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       cwd: spec.cwd, nativeThreadId: nativeId, nativeSessionId: nativeId, owner: OWNER,
       // Nothing native has acknowledged a model or provider yet.
       observedModel: null, observedProvider: null,
-      ...(spec.actorId ? { resumeProfile: { actorId: spec.actorId, model: spec.model ?? null, sandbox: spec.sandbox,
+      ...(spec.actorId ? { resumeProfile: { actorId: spec.actorId, model: spec.model ?? null, ...(spec.reasoningEffort?{reasoningEffort:spec.reasoningEffort}:{}), sandbox: spec.sandbox,
         approvalPolicy: spec.approvalPolicy, ...(spec.executionProfileRevisionId ? { executionProfileRevisionId: spec.executionProfileRevisionId } : {}) } } : {}),
     };
     this.remember(binding);

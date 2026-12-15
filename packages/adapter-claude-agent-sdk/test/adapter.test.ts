@@ -429,6 +429,29 @@ test("bindings and execution profiles are checked before any process starts", as
   } finally { await h.cleanup(); }
 });
 
+for(const entry of ["message","run"] as const)test("the first Claude "+entry+" uses the reserved effort and native Session",async()=>{
+  const h=await setup();
+  try{
+    const revisionId=randomUUID();
+    const binding=await h.adapter.create({...h.spec,reasoningEffort:"high",executionProfileRevisionId:revisionId});
+    assert.equal(binding.resumeProfile?.reasoningEffort,"high");
+    const operationId=randomUUID(),input=marker(operationId)+"\nHello";
+    let turn:RuntimeTurn;
+    if(entry==="message"){
+      assert.equal((await h.adapter.qualifyConversationThread(binding)).available,true);
+      turn=await h.adapter.startConversationTurn(binding,input,operationId);
+    }else{
+      turn=await h.adapter.startTurn(binding,input,operationId,{revisionId,version:1,provenance:"reserved",
+        model:binding.resumeProfile!.model,reasoningEffort:"high",sandbox:h.spec.sandbox,
+        approvalPolicy:h.spec.approvalPolicy,cwd:binding.cwd,authorizationScope:binding.authorizationScope});
+    }
+    assert.equal((await settled(h.adapter,binding,turn.id)).status,"completed");
+    const [launch]=await h.launches();
+    assert.deepEqual(flagValues(launch!.argv,"effort"),["high"]);
+    assert.deepEqual(flagValues(launch!.argv,"session-id"),[binding.nativeSessionId]);
+  }finally{await h.cleanup();}
+});
+
 test("an effort-only revision applies from the next Turn: the adapter says so and re-registers the verified binding", async () => {
   const h = await setup();
   try {

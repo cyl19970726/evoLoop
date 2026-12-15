@@ -227,11 +227,11 @@ export class SessionMessageService {
       await reader.sessionMessages?.getSessionMessageManualStopPreflight(messageId)??null);
   }
   constructor(private readonly deps:SessionMessageServiceDeps){}
-  private async admission(projectId:string,messageId:string,reader:Reader){
+  private async admission(projectId:string,messageId:string,reader:Reader,retry=false){
     const store=reader.sessionMessages;
     if(!store)throw new DomainError('SESSION_MESSAGES_UNAVAILABLE','message persistence is not configured');
     const item=required(await store.getSessionMessage(messageId),'message');
-    if(item.state!=='queued'||item.target.kind!=='owned')throw new DomainError('MESSAGE_NOT_QUEUED','only an owned queued message may dispatch');
+    if(item.state!==(retry?'processing':'queued')||item.target.kind!=='owned')throw new DomainError('MESSAGE_NOT_QUEUED','only an owned queued message may dispatch');
     if(item.supersededAt&&!item.supersededConfirmedAt)
       throw new DomainError('MESSAGE_SUPERSEDED','its Task Run was stopped on request; the sender must confirm the message before it can be delivered, or cancel it');
     const session=required(await reader.getRuntimeSession(item.target.sessionId),'Session');
@@ -263,7 +263,7 @@ export class SessionMessageService {
       await store.assertCurrentConnectorSource(item.id,grant.connector!);
     }
     if(grant.maxTurns!==undefined&&
-      await store.countSessionMessageTurns(session.id,item.senderActorId)>=grant.maxTurns)
+      await store.countSessionMessageTurns(session.id,item.senderActorId) - (retry ? 1 : 0) >= grant.maxTurns)
       throw new DomainError('MESSAGE_BUDGET_EXHAUSTED','ordinary conversation grant is exhausted');
     return{item,session,grant};
   }
@@ -309,6 +309,25 @@ export class SessionMessageService {
   async isBusy(projectId:string,sessionId:string){return this.deps.uow.read(projectId,async r=>await r.sessionMessages?.hasActiveSessionMessage(sessionId)??false);}
   async noteBlocked(projectId:string,messageId:string,reason:string|null){await this.deps.uow.transaction(projectId,async tx=>{
     await tx.sessionMessages?.setSessionMessageBlockedReason(messageId,reason);});}
+  /** Reserve or consume a pre-start retry under the same transaction as its message. */
+  async noteDispatchRetry(projectId:string,messageId:string,operationId:string,reason:string,expectedReason:string|null,claim=false):Promise<boolean>{
+    return this.deps.uow.transaction(projectId,async tx=>{
+      const store=tx.sessionMessages!;
+      const p=await store.getSessionMessageProcessing(messageId);
+      const m=await store.getSessionMessage(messageId);
+      if(!m||m.state!=='processing'||p?.operationId!==operationId||p.state!=='dispatching'||p.nativeTurnId||
+        m.blockedReason!==expectedReason)return false;
+      if(claim){
+        const {session,grant}=await this.admission(projectId,messageId,tx,true);
+        if(grant.receiverActorId!==p.receiverActorId)return false;
+        await store.assertCurrentLeaderSource(messageId);
+        await tx.recovery?.assertStartupAllowed(session.id,'message',messageId);
+      }
+      if(m.blockedReason===reason)return true;
+      await store.updateSessionMessage({...m,blockedReason:reason,version:m.version+1,updatedAt:this.deps.clock.now()},m.version);
+      return true;
+    });
+  }
   async noteTurnWait(message:SessionMessageRecord,turnId:string,reason:string|null):Promise<void>{
     if(message.blockedReason===reason)return;
     await this.deps.uow.transaction(message.projectId,async tx=>{
@@ -347,7 +366,7 @@ export class SessionMessageService {
         preTurnProof:p.preTurnProof?{...p.preTurnProof,status:'consumed'}:null,
         version:p.version+1,updatedAt:this.deps.clock.now()},p.version);
       const m=required(await store.getSessionMessage(messageId),'message');
-      if(m.state==='unknown')await store.updateSessionMessage({...m,state:'processing',version:m.version+1,updatedAt:this.deps.clock.now()},m.version);
+      if(m.state==='unknown'||m.blockedReason)await store.updateSessionMessage({...m,state:'processing',blockedReason:null,version:m.version+1,updatedAt:this.deps.clock.now()},m.version);
       if(turn.observedModel)await tx.recordSessionActualModel?.(p.sessionId,turn.observedModel,this.deps.clock.now());
       // The Turn started with an effort: say what was asked and what the Thread then reported for this very Turn.
       const note=describeTurnEffort(requestedEffort,turn);
@@ -455,15 +474,16 @@ export class SessionMessageService {
     });
   }
   /** An explicit native rejection or pre-turn policy drift proves no Turn was accepted. */
-  async failBeforeStart(projectId:string,messageId:string,reason:string):Promise<void>{
+  async failBeforeStart(projectId:string,messageId:string,reason:string,expectedReason?:string|null):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
       if(p.state!=='dispatching'||p.nativeTurnId)throw new DomainError('PROCESSING_STATE','cannot reject an uncertain or started native Turn');
       const m=required(await store.getSessionMessage(messageId),'message');
       if(m.state!=='processing')throw new DomainError('MESSAGE_STATE','message is not dispatching');
+      if(expectedReason!==undefined&&m.blockedReason!==expectedReason)return;
       const now=this.deps.clock.now();
       await store.updateSessionMessageProcessing({...p,state:'failed',failure:reason.slice(0,4000),version:p.version+1,updatedAt:now},p.version);
-      await store.updateSessionMessage({...m,state:'failed',version:m.version+1,updatedAt:now},m.version);
+      await store.updateSessionMessage({...m,state:'failed',blockedReason:null,version:m.version+1,updatedAt:now},m.version);
     });
   }
   /**

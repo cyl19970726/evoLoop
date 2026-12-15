@@ -435,6 +435,9 @@ for await (const line of lines) {
     lastTurnSummary = params.summary ?? null;
     turnStarts++;
     if(unloaded){send({id,error:{code:-32000,message:'ThreadNotLoaded'}});continue;}
+    if(mode==='full-initial-effort' && params.effort!=='high'){
+      send({id,error:{code:-32602,message:'reserved effort missing on first Turn'}});continue;
+    }
     if(mode.startsWith('model-effort')&&(params.model!=='new-model'||params.effort!=='max')){
       send({id,error:{code:-32602,message:'model and effort missing'}});continue;
     }
