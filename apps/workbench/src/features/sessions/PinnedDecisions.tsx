@@ -45,7 +45,7 @@ export function usePinnedDecisions(context: MutationContext, sessionId: string |
         onTouched={() => setTouched(previous => new Map(previous).set(shown.id, shown))}
         onAnswered={answer => setAnswered(previous => new Map(previous).set(shown.id, { item: shown, answer }))} />
     </Suspense>
-    {pending.length > 1 && <a className="w-fit rounded-sm text-caption text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" href={todayHref}>它还问了你 {pending.length - 1} 件，在今天页</a>}
+    {pending.length > 1 && <a className="w-fit rounded-sm text-small text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" href={todayHref}>它还问了你 {pending.length - 1} 件，在今天页</a>}
   </div> : null;
 
   const first = pending[0];
@@ -58,8 +58,8 @@ export function usePinnedDecisions(context: MutationContext, sessionId: string |
     </div>
     {first ? <>
       <p className="m-0 text-small font-medium text-foreground [overflow-wrap:anywhere]">{plainNames(first.readerBrief?.question ?? first.title)}</p>
-      <p className="m-0 text-caption" style={{ color: toneColor("waiting") }}>已等 {agoText(Date.now() - Date.parse(first.at)).replace(/前$/u, "")} · 输入框上面那张卡</p>
-    </> : <p className="m-0 text-caption text-text-secondary">{answered.size ? `你刚答了它 ${answered.size} 件` : "它没有要你答的事"}</p>}
+      <p className="m-0 text-caption" style={{ color: toneColor("waiting") }}>已等 {agoText(Date.now() - Date.parse(first.at)).replace(/前$/u, "")}</p>
+    </> : <p className="m-0 text-small text-text-secondary">{answered.size ? `你刚答了它 ${answered.size} 件` : "它没有要你答的事"}</p>}
   </section> : null;
   return { pinned, waiting, count: pending.length };
 }

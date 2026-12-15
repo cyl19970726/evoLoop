@@ -6,13 +6,13 @@
 import { useState, type ReactNode } from "react";
 import { MoreHorizontal } from "lucide-react";
 import {
-  AgentAvatar, Button, Chip, DayBars, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+  AgentAvatar, Button, Chip, DayBars, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
   Icon, IconButton, Ring, StatusTag, Steps, cn, type LitTone, type StatusTone, type Tone,
 } from "@evoloop/ui";
 import { ShortTime } from "../../shared/ui/ShortTime";
-import { shortTime, spanText } from "../../shared/shanghaiTime";
+import { spanText } from "../../shared/shanghaiTime";
 import { taskSteps } from "../../shared/taskSteps";
-import { amountText, spendDayNote, usdText } from "../../shared/spendPresentation";
+import { amountText, usdText } from "../../shared/spendPresentation";
 import { modelPriceSource } from "../../shared/modelPrices";
 import type { AgentLook } from "./agentLook";
 import type { StripMark } from "./agentPagePresentation";
@@ -37,12 +37,11 @@ function StatusSentence({ chip }: { chip: HeadChip }) {
   return <><span className="sr-only">，</span><span className="session-status-badge sr-only" data-tone={chip.statusTone}>{chip.title}</span></>;
 }
 
-export function AgentHeader({ name, look, line, chip, readAt, menu, back }: {
+export function AgentHeader({ name, look, line, chip, menu, back }: {
   name: string; look: AgentLook;
   /** This seat's own job, then which duty it belongs to: “独立验收别人的交付，只验不改 · 业务职责「功能开发」5 人之一”. */
   line: string;
   chip: HeadChip;
-  readAt: string | null;
   menu: HeaderMenuAction[];
   back?: ReactNode;
 }) {
@@ -58,7 +57,6 @@ export function AgentHeader({ name, look, line, chip, readAt, menu, back }: {
       <Chip tone={chip.tone} live={chip.live} className="transition-colors duration-200 motion-reduce:transition-none">{chip.label}</Chip>
       {chip.inHeader && <StatusSentence chip={chip} />}
     </span>
-    <p className="hidden shrink-0 text-right text-caption text-muted-foreground min-[1280px]:block" data-agent-time-note="">时间均为上海时间<br />{readAt ? `读于 ${shortTime(readAt)} · 自动刷新` : "正在读取…"}</p>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton label="更多：重新读取、诊断、关闭这个智能体" icon={<MoreHorizontal aria-hidden="true" strokeWidth={1.8} />} variant="secondary" data-agent-menu="" />
@@ -66,7 +64,6 @@ export function AgentHeader({ name, look, line, chip, readAt, menu, back }: {
       <DropdownMenuContent align="end" className="w-[min(320px,calc(100vw-24px))]">
         {menu.map((item, index) => <div key={item.key}>
           {item.danger && index > 0 && <DropdownMenuSeparator />}
-          {item.danger && <DropdownMenuLabel className="text-caption font-normal text-muted-foreground">会改变团队的操作</DropdownMenuLabel>}
           <DropdownMenuItem danger={item.danger} disabled={item.disabled} onSelect={item.onSelect} className="flex flex-col items-start gap-0.5">
             <span>{item.label}</span>
             {item.detail && <span className="text-caption font-normal text-muted-foreground [overflow-wrap:anywhere]">{item.detail}</span>}
@@ -77,11 +74,10 @@ export function AgentHeader({ name, look, line, chip, readAt, menu, back }: {
   </header>;
 }
 
-/** On a phone the chip and the time note move under the header, on their own line (the 390 drawing). */
-export function AgentStateLine({ chip, readAt }: { chip: HeadChip; readAt: string | null }) {
+/** On a phone the chip moves under the header, on its own line (the 390 drawing). */
+export function AgentStateLine({ chip }: { chip: HeadChip }) {
   return <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 compact:hidden" data-agent-state-line="">
     <span title={chip.title} className="inline-flex"><Chip tone={chip.tone} live={chip.live}>{chip.label}</Chip>{!chip.inHeader && <StatusSentence chip={chip} />}</span>
-    <span className="text-caption text-muted-foreground">上海时间{readAt ? ` · 读于 ${shortTime(readAt)}` : ""}</span>
   </div>;
 }
 
@@ -124,7 +120,7 @@ export function NowCard({ view }: { view: NowCardView }) {
         <a href={view.taskHref} className="min-w-0 text-body font-semibold leading-(--leading-tight) text-foreground [overflow-wrap:anywhere] hover:underline">{view.taskTitle}</a>
         {/* A step that was not read draws no empty strip: the note under the title says so in words. */}
         {view.step !== null && <Steps compact steps={taskSteps} current={view.step} tone={view.tone} className="my-0.5 max-w-[420px]" />}
-        {view.stepNote && <p className="text-caption text-muted-foreground">{view.stepNote}</p>}
+        {view.stepNote && <p className="text-small text-text-secondary">{view.stepNote}</p>}
         {factRow(view.facts)}
         {view.flag && <span className="w-fit"><StatusTag tone="blocked" label={view.flag} /></span>}
       </div>
@@ -156,7 +152,7 @@ export function NowCard({ view }: { view: NowCardView }) {
       <p className="text-caption text-muted-foreground">现在</p>
       <p className="flex items-center gap-2 text-body font-semibold text-foreground"><Icon name="circle" size={16} filled={false} className="text-muted-foreground" />{view.summary}</p>
       {view.last && <p className="text-small text-text-secondary">上一件：<a className="text-foreground hover:underline" href={view.last.href}>{view.last.title}</a>{view.last.at && <>（<ShortTime at={view.last.at} /> 做完）</>}</p>}
-      {view.note && <p className="text-caption text-muted-foreground">{view.note}</p>}
+      {view.note && <p className="text-small text-text-secondary">{view.note}</p>}
       {/* The same facts row as a working card, so an idle card is not an empty band of the height every state keeps. */}
       {factRow(view.facts)}
     </div>}
@@ -197,10 +193,10 @@ export function HandsCard({ rows, unordered, empty, note, teamHref, onRetry, com
     {unordered.length > 0 && <div className="flex min-w-0 items-start gap-2.5 text-warning" data-hands-unordered="">
       <span aria-hidden="true" className="mt-px flex size-5 shrink-0 items-center justify-center rounded-sm bg-warning-soft text-caption font-semibold">!</span>
       <span className="flex min-w-0 flex-col gap-0.5 text-small">已分派但没排进队：{unordered.length} 项
-        <span className="text-caption text-muted-foreground">{unordered.slice(0, 2).map(row => row.title).join("、")}{unordered.length > 2 ? " 等" : ""} · 统筹要排一下 · <a className="text-primary hover:underline" href={teamHref}>去团队页</a></span></span>
+        <span className="text-caption text-muted-foreground">{unordered.slice(0, 2).map(row => row.title).join("、")}{unordered.length > 2 ? " 等" : ""} · <a className="text-primary hover:underline" href={teamHref}>去团队页</a></span></span>
     </div>}
     {!total && empty && <p className="text-small text-text-secondary">{empty}</p>}
-    {note && <p className="text-caption text-text-secondary [overflow-wrap:anywhere]">{note}{onRetry && <> <Button variant="link" className="text-caption" onClick={onRetry}>重读</Button></>}</p>}
+    {note && <p className="text-small text-text-secondary [overflow-wrap:anywhere]">{note}{onRetry && <> <Button variant="link" className="text-small" onClick={onRetry}>重读</Button></>}</p>}
   </section>;
 }
 
@@ -233,7 +229,7 @@ export interface SpendView {
 /** 花了多少: today's use (read, re-read included, plus written), its share of the team, seven days, an estimate in dollars, and the context ring. */
 export function SpendCard({ view, tone }: { view: SpendView; tone: LitTone }) {
   return <section aria-label="花了多少" className={panelCard} data-spend-card="">
-    {heading(<Icon name="bars" size={12} />, "花了多少", `今天 · ${spendDayNote}`)}
+    {heading(<Icon name="bars" size={12} />, "花了多少", "今天")}
     {view.status === "loading" && <p role="status" className="text-small text-muted-foreground">正在读用量…</p>}
     {view.status === "failed" && <p className="text-small text-text-secondary">用量没读到：{view.message}</p>}
     {view.status === "none" && <p className="text-small text-text-secondary">{view.message}</p>}
@@ -244,23 +240,22 @@ export function SpendCard({ view, tone }: { view: SpendView; tone: LitTone }) {
             ? <p className="flex items-baseline gap-1"><span className="font-numeric text-title font-semibold leading-(--leading-tight) text-foreground">{amountText(view.today).replace(/ (亿|万)$/, "")}</span>
               <span className="text-caption text-text-secondary">{/(亿|万)$/.exec(amountText(view.today))?.[1] ?? ""} token</span></p>
             : <p className="text-small text-text-secondary">今天没有记录，不按 0 算</p>}
-          <p className="text-caption text-muted-foreground [overflow-wrap:anywhere]">
-            {view.team ? `团队今天 ${amountText(view.team)}${view.share !== null && view.share !== undefined ? `，它占 ${Math.max(1, Math.round(view.share))}%` : ""}` : "团队今天没有记录"}
-          </p>
-          {view.reread !== null && view.reread !== undefined && <p className="text-caption text-muted-foreground">其中 {Math.round(view.reread)}% 是重读前面读过的</p>}
+          {/* Figures only (owner, 12-15): no explanatory small lines. What each figure means is in its tooltip. */}
+          {view.team ? <p className="font-numeric text-caption text-text-secondary" title="团队今天一共用的 token，和它占多少">
+            团队 {amountText(view.team)}{view.share !== null && view.share !== undefined ? ` · 占 ${Math.max(1, Math.round(view.share))}%` : ""}</p> : null}
+          {view.reread !== null && view.reread !== undefined && <p className="font-numeric text-caption text-text-secondary" title="重读前面已经读过的内容占多少">重读 {Math.round(view.reread)}%</p>}
         </div>
         {view.context && <div className="flex w-[92px] shrink-0 flex-col items-center gap-1 text-center" data-spend-context="">
           <Ring size={56} percent={view.context.percent} tone={view.context.tone === "waiting" ? "waiting" : view.context.tone === "blocked" ? "blocked" : view.context.tone}
             label={view.context.percent === null ? `对话长度没有读数：${view.context.text}` : `对话已用满 ${Math.round(view.context.percent)}%，${view.context.text}`} />
-          <p className="text-caption leading-(--leading-tight) text-muted-foreground">{view.context.percent === null ? "对话长度没读到" : `对话用了 ${Math.round(view.context.percent)}%`}<br />{view.context.text}</p>
+          <p className="text-caption leading-(--leading-tight) text-muted-foreground" title={view.context.text}>对话长度</p>
         </div>}
       </div>
-      <p className="text-caption text-muted-foreground [overflow-wrap:anywhere]" data-spend-money="" title={view.money?.usd != null ? `${modelPriceSource.label}，读于 ${modelPriceSource.readOn}；不是账单` : undefined}>
-        {view.money?.usd !== null && view.money?.usd !== undefined ? <>金额 <b className="font-semibold text-foreground">约 {usdText(view.money.usd)}</b> · 估算：按公开单价折算，不是账单</> : `金额：${view.money?.note ?? "暂不能估算"}`}
-      </p>
+      {view.money?.usd !== null && view.money?.usd !== undefined && <p className="text-small text-text-secondary" data-spend-money=""
+        title={`按公开单价估算（${modelPriceSource.label}，读于 ${modelPriceSource.readOn}），不是账单`}>约 <b className="font-numeric font-semibold text-foreground">{usdText(view.money.usd)}</b></p>}
       {view.week && view.week.length > 0 && <div className="flex min-w-0 items-end gap-2.5">
         <DayBars className="max-w-[180px] flex-1" tone={tone} height={30} values={view.week} label="最近 7 天它每天用了多少（token），今天在最右" />
-        <span className="text-caption text-muted-foreground">近 7 天，今天在最右</span>
+        <span className="text-caption text-muted-foreground">近 7 天</span>
       </div>}
     </>}
   </section>;

@@ -59,8 +59,8 @@ import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import { useUsageRead } from "./UsageBudgetPanel";
 import { contextPercent } from "./usagePresentation";
 import { readerName } from "../../shared/readerNames";
-import { agoText, spanText } from "../../shared/shanghaiTime";
-import { agentSpend, amountText, spendDayNote } from "../../shared/spendPresentation";
+import { agoText, shortTime as clockTime, spanText } from "../../shared/shanghaiTime";
+import { agentSpend, amountText } from "../../shared/spendPresentation";
 import { afterStep, sinceActivity, doneTag, isStuck, waitWho, type ComposerSummary, type RoundStats } from "./agentPagePresentation";
 import { ActionsCard, AgentHeader, AgentStateLine, DoneCard, HandsCard, NowCard, PhoneTiles, SpendCard,
   type ActionRow, type DoneRow, type HandRow, type HeadChip, type HeaderMenuAction, type NowCardView, type SpendView } from "./AgentPageParts";
@@ -611,6 +611,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const stepIndex = nowStep?.kind === "at" ? nowStep.current : null;
   const roundView = round && round.total > 0 ? { total: round.total, failed: round.failed, marks: round.marks, running: round.running } : null;
   const lastSign = { label: "上次动静", value: agoText(sinceProgress) };
+  // An idle seat that still holds a Task (a standing one, say) is not doing it: the card names it as work in hand and does not count hours spent.
+  const holding = !!now.task && !running && chipKind === "idle";
   const latestResult = [...current.results].sort((a, b) => Date.parse(b.submittedAt) - Date.parse(a.submittedAt))[0] ?? null;
   const nowView: NowCardView = now.task && stuck ? {
     kind: "stuck", label: `卡住了 · ${spanText(elapsedMs)}没有进展`, taskTitle: (shownTaskTitle(now.task.title) || "任务标题没读到"), taskHref: taskHref(now.task.id), step: stepIndex,
@@ -624,10 +626,10 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     kind: "message", label: "现在在回消息", summary: replyingPhrase(replyingTo),
     facts: [lastSign, { label: "手上的任务", value: (shownTaskTitle(now.task.title) || "任务标题没读到") }], round: roundView,
   } : now.task ? {
-    kind: "task", label: `现在在做${headerFacts.dispatch ? ` · ${headerFacts.dispatch}` : ""}`, taskTitle: (shownTaskTitle(now.task.title) || "任务标题没读到"), taskHref: taskHref(now.task.id),
+    kind: "task", label: `${holding ? "手上挂着的活" : "现在在做"}${headerFacts.dispatch ? ` · ${headerFacts.dispatch}` : ""}`, taskTitle: (shownTaskTitle(now.task.title) || "任务标题没读到"), taskHref: taskHref(now.task.id),
     step: stepIndex, tone: ownTone ?? "blue",
     stepNote: nowStep?.kind === "none" ? "任务已取消，不再标步骤" : nowStep?.kind === "unread" ? (timing.isLoading || taskFacts.isLoading ? "正在读任务走到哪一步…" : "没读到任务走到哪一步") : null,
-    facts: [{ label: "已做", value: elapsedMs !== null ? spanText(elapsedMs) : "没读到" }, lastSign,
+    facts: [...(holding ? [] : [{ label: "已做", value: elapsedMs !== null ? spanText(elapsedMs) : "没读到" }]), lastSign,
       ...(waitingText && !waitingText.startsWith("它自己") ? [{ label: "在等", value: waitingText }] : [])],
     flag: now.questions, round: roundView, after: afterStep(stepIndex),
   } : chipKind === "replying" || messageRunning ? {
@@ -642,7 +644,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const ordered = next.items.filter(item => item.order !== null);
   const handRows: HandRow[] = [
     ...(now.task ? [{ key: `now:${now.task.id}`, order: 1, title: (shownTaskTitle(now.task.title) || "任务标题没读到"), href: taskHref(now.task.id), now: true,
-      caption: stuck ? `卡住 · ${spanText(elapsedMs)}` : `正在做${elapsedMs !== null ? ` · ${spanText(elapsedMs)}` : ""}` }] : []),
+      caption: stuck ? `卡住 · ${spanText(elapsedMs)}` : holding ? "挂着，没在做" : `正在做${elapsedMs !== null ? ` · ${spanText(elapsedMs)}` : ""}` }] : []),
     ...ordered.map((item, index) => ({ key: item.key, order: (now.task ? 2 : 1) + index, title: shownTaskTitle(item.title) || "任务标题没读到", href: taskHref(item.taskId),
       caption: `${index === 0 ? "下一件 · " : ""}${item.caption}`, flag: item.flag ? { tone: item.flag.tone, label: item.flag.label } : null })),
   ];
@@ -709,14 +711,14 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     window.setTimeout(() => document.getElementById("session-information-panel")?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }), 120);
   };
   const menu: HeaderMenuAction[] = [
-    { key: "reread", label: "重新读取", detail: "马上再读一次它的状态和对话", onSelect: reread, disabled: snapshotRead.isFetching && !snapshotRead.isRefetching },
-    { key: "diagnose", label: "运行环境与诊断", detail: "模型、它能用的资料、执行队列和原始记录", onSelect: openDiagnostics },
-    { key: "close", label: session.kind === "owned" ? "关闭这个智能体…" : "归档与归类…", detail: closeConsequence, danger: true, onSelect: () => setCloseOpen(true) },
+    { key: "reread", label: "重新读取", detail: snapshotRead.dataUpdatedAt ? `读于 ${clockTime(new Date(snapshotRead.dataUpdatedAt).toISOString())}` : undefined, onSelect: reread, disabled: snapshotRead.isFetching && !snapshotRead.isRefetching },
+    { key: "diagnose", label: "运行环境与诊断", onSelect: openDiagnostics },
+    { key: "close", label: session.kind === "owned" ? "关闭这个智能体…" : "归档与归类…", danger: true, onSelect: () => setCloseOpen(true) },
   ];
 
   const timelineView = active && <SessionTimeline pinned={asks.pinned} key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
     refresh={refresh + readAgain} reauthorizeVersion={accessReadAgain} onApplied={() => void snapshotRead.refetch()} progress={observation.progress}
-    waitingTurnIds={waitingTurnIds} composerFacts={configuredModel ? [`模型 ${String(configuredModel)}`] : []} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach}>
+    waitingTurnIds={waitingTurnIds} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach}>
     {session.kind === "owned" && session.target.kind === "owned" && (native.questions.some(request => request.state === "pending" || request.state === "response_saved") || native.error) &&
       <NativeSessionPanel projectId={projectId} sessionId={session.target.sessionId} questions={native.questions} progress={observation.progress} progressError={observation.error} progressCurrentRead={nativeReadCurrent && !observation.error}
         readError={(snapshotRead.isError ? errorText(snapshotRead.error) : "") || native.error}
@@ -743,9 +745,9 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const spendFigure = spendView.status === "ready" && spendView.today !== null && spendView.today !== undefined ? `${amountText(spendView.today)}` : spendView.status === "loading" ? "读取中" : "没有记录";
   return <div ref={pageRef} data-ui="" className={cn("session-workspace agent-page mx-auto flex min-h-0 w-full min-w-0 max-w-[1480px] flex-1 flex-col px-3 compact:px-8 compact:pb-2", !wideLayout && "overflow-y-auto")}>
     {source && <ReturnLink projectId={projectId} href={source.href} place={source.place} label={source.label} className="mb-1 w-fit" />}
-    <AgentHeader name={name} look={look} line={headerLine} chip={headChip} readAt={snapshotRead.dataUpdatedAt ? new Date(snapshotRead.dataUpdatedAt).toISOString() : null} menu={menu} />
+    <AgentHeader name={name} look={look} line={headerLine} chip={headChip} menu={menu} />
     <div className="flex min-w-0 shrink-0 flex-col gap-2.5 pt-3">
-      <AgentStateLine chip={headChip} readAt={snapshotRead.dataUpdatedAt ? new Date(snapshotRead.dataUpdatedAt).toISOString() : null} />
+      <AgentStateLine chip={headChip} />
       {/* Which group it serves and what waits on the group's owner (canvas board GroupAgent); nothing for a session that serves none. */}
       {ownedSessionId && <SectionBoundary label="这个群"><GroupSessionBanner context={context} sessionId={ownedSessionId} /></SectionBoundary>}
       {snapshotRead.isError && <Notice tone="error">{errorText(snapshotRead.error)}。下面是上次读到的，现在可能已经变了；请重新读取。</Notice>}
@@ -755,7 +757,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         <Notice tone="waiting" action={<Button size="compact" variant="ghost" onClick={openDiagnostics}>看运行环境与诊断</Button>}>{session.runtimeState === "closed" ? "这个智能体已经关闭。" : "现在没读清它在不在运行。"}</Notice>}
       <SectionBoundary label="现在在做"><NowCard view={nowView} /></SectionBoundary>
       {!wideLayout && <PhoneTiles hands={{ count: handsCount, caption: unorderedRows.length ? `${unorderedRows.length} 项没排进队` : now.task ? "1 项在做" : "没有在做的" }}
-        spend={{ figure: spendFigure, caption: spendView.status === "ready" && spendView.share !== null && spendView.share !== undefined ? `占团队 ${Math.max(1, Math.round(spendView.share))}%` : spendDayNote }}
+        spend={{ figure: spendFigure, caption: spendView.status === "ready" && spendView.share !== null && spendView.share !== undefined ? `占团队 ${Math.max(1, Math.round(spendView.share))}%` : "" }}
         onHands={() => choosePhoneTab("hands")} onSpend={() => choosePhoneTab("spend")} />}
     </div>
     {wideLayout ? timelineView : <Tabs value={phoneTab} onValueChange={value => choosePhoneTab(value as PhoneTab)} className="agent-phone-tabs mt-3 flex flex-none flex-col gap-3">

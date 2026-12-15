@@ -187,7 +187,7 @@ test("the Leader's page offers 排队发送 and 插入当前这一轮 while it w
       return url.pathname.endsWith("/direct-input-capability") && url.searchParams.get("taskRevisionId") === revision &&
         url.searchParams.get("taskId") === (revision ? currentWork.id : null);
     });
-    await page.getByText("Enter 立即开始一轮", { exact: true }).waitFor();
+    await page.locator(".session-composer-host[data-enter=start]").waitFor();
     await box.fill("核对原输入依据");
     busyOnce = true;
     await send.click();
@@ -195,7 +195,7 @@ test("the Leader's page offers 排队发送 and 插入当前这一轮 while it w
     const original = requests.at(-1)!;
     assert.deepEqual(original.context, taskContext());
     await open(leaderId, "统筹");
-    await page.getByText("Enter 立即开始一轮", { exact: true }).waitFor();
+    await page.locator(".session-composer-host[data-enter=start]").waitFor();
     assert.equal(await box.inputValue(), "", "private body text is not persisted on reload");
     assert.ok(!await page.evaluate(() => JSON.stringify(sessionStorage).includes("核对原输入依据")));
     await box.fill("核对原输入依据");
@@ -212,7 +212,7 @@ test("the Leader's page offers 排队发送 and 插入当前这一轮 while it w
     await open(leaderId, "统筹");
     if (running) await way.getByRole("radio", { name: "插话" }).click();
     const firstSend = running ? page.getByRole("button", { name: "发送（插话）", exact: true }) : send;
-    if (!running) await page.getByText("Enter 立即开始一轮", { exact: true }).waitFor();
+    if (!running) await page.locator(".session-composer-host[data-enter=start]").waitFor();
     for (const advance of [false, true]) {
       const text = advance ? "忙碌期间自动换版" : "忙碌期间没有换版";
       await box.fill(text);
@@ -233,7 +233,7 @@ test("the Leader's page offers 排队发送 and 插入当前这一轮 while it w
       assert.deepEqual(requests.at(-1), attempt);
       assert.equal(commands.filter(command => command.type === "session.message.post").length, postsBeforeRetry);
     }
-    if (!running) await page.getByText("Enter 立即开始一轮", { exact: true }).waitFor();
+    if (!running) await page.locator(".session-composer-host[data-enter=start]").waitFor();
     await box.fill("办结后的新草稿");
     await firstSend.click();
     await page.locator(running ? "[data-sent-result=inserted]" : "[data-sent-result=started]").waitFor();

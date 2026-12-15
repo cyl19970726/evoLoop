@@ -26,7 +26,7 @@ import { sessionClient } from "../../shared/sessionClient";
 import type { SubmissionOutcome } from "../../shared/submissionOutcome";
 import { href } from "../../shared/ui/shared";
 import type { NativeProgressView } from "./NativeSessionPanel";
-import { composerPlan, contextUseText, executionReading, mentionCandidates, mentionedAgents, messageOutlook, messageWithSkill, queueOnlyHint, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
+import { composerPlan, executionReading, mentionCandidates, mentionedAgents, messageOutlook, messageWithSkill, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
 import { isLeaderSession } from "./arrangementModel";
 import { latestPlan, planExplanation, planSteps } from "./conversationPresentation";
 import { agentStatusLabel } from "./sessionStatusPresentation";
@@ -67,9 +67,9 @@ type TurnSource = { kind: "message" | "run"; id: string };
 /** What the page already knows about where a message would go: the provider's pause, the Task being worked on, whom the turn answers. */
 export interface ComposerRouting { held: string | null; taskTitle: string | null; replying: boolean }
 
-export function SessionComposer({ context, snapshot, entries, activeTurn, live, progress, facts, routing, onApplied, stopOpen: stopOpenProp, onStopOpenChange, onReach, onMessageDetail }: {
+export function SessionComposer({ context, snapshot, entries, activeTurn, live, progress, routing, onApplied, stopOpen: stopOpenProp, onStopOpenChange, onReach, onMessageDetail }: {
   context: MutationContext; snapshot: SessionSnapshot; entries: WorkspaceEntry[]; activeTurn: WorkspaceTurn | undefined; live: boolean;
-  progress: NativeProgressView | null; facts: string[]; routing: ComposerRouting; onApplied(): void;
+  progress: NativeProgressView | null; routing: ComposerRouting; onApplied(): void;
   /** The stop dialog, when the page opens it from its own button (the live line's 停止这一轮…). */
   stopOpen?: boolean | undefined; onStopOpenChange?: ((open: boolean) => void) | undefined;
   /** What can be done to the agent now (send, insert, stop), for the page's 你能对它做什么. Called when it changes. */
@@ -303,8 +303,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const linkTask = linkable ? <IconButton label="关联当前任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!canWriteSession || context.blocked || sending || direct.pending}
     title={taskAttached ? `已关联任务「${shownTaskTitle(linkable.title)}」，再按一次取消关联` : `关联当前任务「${shownTaskTitle(linkable.title)}」`}
     className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
-  const usage = contextUseText(progress?.usage);
-  // While a round runs: 排队 (default) or 插话; when inserting is not possible 插话 stays, disabled, and the reason is written next to it. Idle: one send key.
+  // While a round runs: 排队 (default) or 插话; when inserting is not possible 插话 stays, disabled, and its tooltip says why. Idle: one send key.
   const steerOk = running && (plan.enter === "steer" || plan.modEnter === "steer");
   const steerCause = plan.steerNote ? plan.steerNote.replace(/^不能插入当前这一轮：/, "") : null;
   const typing = !!value.trim();
@@ -334,8 +333,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const sendAction = steering ? "steer" as const : pair ? queueAction : plan.enter === "steer" ? null : plan.enter;
   // ⌘/Ctrl+Enter is the switch's other way; where the round cannot take 插话 both keys queue.
   const otherAction = pair ? (steering ? queueAction : steerOk ? "steer" as const : queueAction) : plan.modEnter;
-  const whyText = !plan.disabledReason && pair && !steerOk && plan.steerNote && !plan.steerNote.startsWith("正在核对") ? plan.steerNote : null;
-  const wayHint = !pair ? null : steering ? "Enter 插进这一轮，它这一轮里就能看到" : "它正在做别的：Enter 排到这一轮之后";
+  // No small explanation lines anywhere (owner, 12-15): where the message goes is said by the switch and the placeholder.
+  const placeholder = !pair || plan.disabledReason ? plan.placeholder : steering ? "插进这一轮，它这一轮里就能看到…" : "发消息，排在这一轮之后…";
   const sendLabel = sending || command.busy ? "正在发…" : session.kind === "external" ? "保存" : steering ? "发送（插话）" : pair ? "发送（排队）" : "发送";
   const sendButton = session.kind === "external"
     ? <Button variant="primary" disabled={!sendAction || !typing || busyNow} onClick={() => { if (sendAction) void deliver(sendAction, value); }} data-send-primary="">{sendLabel}</Button>
@@ -343,9 +342,6 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       className="rounded-full [@media(max-height:859px)]:size-8" onClick={() => { if (sendAction) void deliver(sendAction, value); }} data-send-primary="" data-send-way={pair ? way : undefined}>
       {sending || command.busy ? <Icon name="progress" size={18} className="step-spin" /> : <Icon name="arrow-up" size={18} />}</Button>;
   const actions = <>
-    {(whyText || wayHint) && <span className={cn("min-w-0 flex-1 basis-[180px] text-right text-caption text-muted-foreground [overflow-wrap:anywhere] max-compact:text-left",
-      !whyText && "max-compact:hidden")}
-      title={whyText ? plan.steerDetail ?? undefined : undefined} data-send-why={whyText ? "" : undefined} data-send-hint="">{whyText ?? wayHint}</span>}
     {pair && <Segmented role="radiogroup" aria-label="发送方式" ground="card" className="shrink-0" data-send-switch=""
       onKeyDown={event => {
         // One tab stop; the arrow keys move between 排队 and 插话 (a radio group).
@@ -357,20 +353,15 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       }}>
       <SegmentedItem role="radio" selected={!steering} tabIndex={steering ? -1 : 0} disabled={!queueAction} onClick={() => setWay("queue")} className="gap-1 px-2.5 text-label" data-send-option="queue">
         <Icon name="lines" size={14} />排队</SegmentedItem>
-      <SegmentedItem role="radio" selected={steering} tabIndex={steering ? 0 : -1} disabled={!steerOk} title={steerOk ? "插进这一轮，它这一轮里就能看到" : steerCause ?? "现在不能插话"}
+      <SegmentedItem role="radio" selected={steering} tabIndex={steering ? 0 : -1} disabled={!steerOk} title={steerOk ? "插进这一轮，它这一轮里就能看到" : [steerCause ?? "现在不能插话", plan.steerDetail].filter(Boolean).join("\n")}
         onClick={() => setWay("steer")} className="gap-1 px-2.5 text-label disabled:cursor-not-allowed disabled:text-muted-foreground disabled:opacity-60" data-send-insert="" data-send-option="steer">
         <Icon name="next" size={14} />插话</SegmentedItem>
     </Segmented>}
     {sendButton}
   </>;
-  // Under the box only what the buttons do not already say: why nothing can be sent, or a refusal from the service.
-  const said = outlook.below.filter(item => item !== plan.steerNote);
   const steerDescriptionId = useId();
   const shortWindow = useMediaQuery("(max-height: 959px)");
   const steerDetail = plan.steerNote && outlook.below.includes(plan.steerNote) ? plan.steerDetail : null;
-  // While the switch shows (a round runs), Enter is the switch's way and the hint beside it says so; only the other way's keys are listed here.
-  const pairHint = pair && queueAction ? (steering ? "⌘/Ctrl+Enter 排队" : steerOk ? "⌘/Ctrl+Enter 插话" : queueAction ? "Enter 排队" : null) : undefined;
-  const hints = [...facts, ...(usage ? [usage] : []), ...(pairHint !== undefined ? (pairHint ? [pairHint] : []) : plan.hint ? [plan.hint === queueOnlyHint ? "Enter 排队" : plan.hint] : [])];
   // What the page's 你能对它做什么 says, from the same plan as the buttons.
   const reach: ComposerSummary = {
     send: { ok: !plan.disabledReason, text: plan.disabledReason ?? (session.kind === "external" ? "保存下来，等人工转交" : running ? "排到这一轮之后，不打断它" : plan.enter === "start" ? "发出后马上开始新的一轮" : outlook.queueNote) },
@@ -387,7 +378,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   // Busy is not blocked (executionReading): a message behind another piece of work is an ordinary queue, never red.
   const reading = executionReading(execution);
   const queueTone: "blocked" | "unknown" | "normal" = grantBlocked || reading.state === "blocked" ? "blocked" : reading.state === "unknown" ? "unknown" : "normal";
-  // 插入这一轮 beside each queued message, only while a round runs on an agent of ours. Why it cannot be pressed is said once, under the list.
+  // 插入这一轮 beside each queued message, only while a round runs on an agent of ours. Why it cannot be pressed is its tooltip.
   const insertRow = running && session.kind === "owned";
   const insertWhy = !insertRow || inserting ? null : context.blocked ? null : !steerOk ? `现在插不了：${steerCause ?? "这一轮现在收不了插话"}，消息只能等这一轮结束。`
     : typing || skill ? "先把输入框里的字发出或清空，再插这一条。" : null;
@@ -398,7 +389,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     <div className="flex min-w-0 flex-col gap-1 [@media(max-height:959px)]:flex-row [@media(max-height:959px)]:flex-wrap [@media(max-height:959px)]:items-baseline [@media(max-height:959px)]:gap-x-2">
     <h2 className={cn("text-label font-semibold", queueTone === "blocked" ? "text-destructive" : "text-foreground")}>
       {queueTone === "blocked" ? "会话受阻，需恢复" : queueTone === "unknown" ? "没读清它什么时候处理" : running ? "前面还有一轮在处理" : "消息已入队"}</h2>
-    <p className="text-caption text-text-secondary [overflow-wrap:anywhere]">
+    <p className="text-small text-text-secondary [overflow-wrap:anywhere]">
       {queueTone === "blocked" ? grantBlocked ? "缺少消息授权：补上之前这些消息不会送达。请把消息详情交给运营值守，由值守补上授权后恢复。已发送的消息不用再发。"
         : `${reading.cause ? `${reading.cause}。` : "它现在处理不了。"}消息都存着，不会丢；请把消息详情交给运营值守，由值守恢复。已发送的消息不用再发。`
         : queueTone === "unknown" ? "消息已经存下，不会丢；读清以后这里会更新。"
@@ -420,25 +411,28 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
           aria-label={busy ? "正在撤回这条消息" : `撤回第 ${index + 1} 条消息，原文放回输入框`} onClick={() => void withdraw(id)}>{busy ? "正在撤回…" : "撤回"}</Button>
       </li>; })}
     </ol>
-    {insertRow && insertWhy && <p className="text-caption text-text-secondary [overflow-wrap:anywhere]" data-queued-insert-why="">{insertWhy}</p>}
   </section>;
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
   // At most 720px, as the conversation above it, and 24px above the panel's foot on a wide screen (the drawing's AgentE); on a phone it sits on the
   // tab bar as before, so the conversation keeps its height.
-  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}>
+  // data-enter / data-other: what Enter and ⌘/Ctrl+Enter do now (no hint line says it any more; tests and tools read it here).
+  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}
+    data-enter={sendAction ?? undefined} data-other={otherAction ?? undefined}>
     {/* On a short window the checklist folds to one line (and the box keeps one empty line while a checklist or queue sits above it), so the conversation keeps its room. */}
     {todo && <TodoList items={todo.items} note={todo.note || undefined} fold={shortWindow} className="max-compact:py-2" />}
     {queueBlock}
     {direct.receipt}
-    {command.outcome?.failed && <p role={command.outcome.failed ? "alert" : "status"} className="text-caption text-destructive">{command.outcome.message}
+    {command.outcome?.failed && <p role={command.outcome.failed ? "alert" : "status"} className="text-small text-destructive">{command.outcome.message}
       {/* The service's original answer, folded: for a missing message grant that is only the code (no configuration text, no local path). */}
       {command.outcome.detail && <ErrorDetails failure={{ text: command.outcome.message, detail: command.outcome.detail }} />}</p>}
     {/* One receipt for one message, updated in place. A failure or an unchecked result has its own notice above and is never mixed in here. */}
-    {delivered && phase && <p role="status" data-sent-result={delivered.kind} data-receipt-phase={phase} className="text-caption text-muted-foreground">{phase === "sent" ? sentResultText(delivered) : receiptText[phase]}</p>}
-    {outcome && <p role={outcome.failed ? "alert" : "status"} className={outcome.failed ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>{outcome.text}</p>}
-    {/* Why nothing can be sent now, or the provider's pause: said above the box. Otherwise the buttons' own line says where the message goes. */}
-    {/* What will happen to the message (or why nothing can be sent now), in the service's words: always shown, and the one place the queue is explained. */}
-    <p data-destination="" role="note" className="text-caption text-muted-foreground">{outlook.above}</p>
+    {delivered && phase && <p role="status" data-sent-result={delivered.kind} data-receipt-phase={phase} className="text-small text-text-secondary">{phase === "sent" ? sentResultText(delivered) : receiptText[phase]}</p>}
+    {outcome && <p role={outcome.failed ? "alert" : "status"} className={outcome.failed ? "text-small text-destructive" : "text-small text-text-secondary"}>{outcome.text}</p>}
+    {/* Only a real blocker is said above the box, as a notice at reading size: nothing can be sent, or the provider paused it. Otherwise the
+        placeholder and the switch say where the message goes. */}
+    {(plan.disabledReason || routing.held !== null) && <p data-destination="" role="note"
+      className="flex items-start gap-2 rounded-md border border-border bg-raised px-3 py-2 text-small text-text-secondary [overflow-wrap:anywhere]">
+      <Icon name="warning" size={16} className="mt-0.5 shrink-0 text-muted-foreground" />{outlook.above}</p>}
     <Composer
       value={value}
       onChange={change}
@@ -448,7 +442,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       rows={shortWindow && (todo || queued.length > 0) ? 1 : 2}
       tools={linkTask}
       maxLength={16000}
-      placeholder={plan.placeholder}
+      placeholder={placeholder}
       disabled={!!plan.disabledReason && !(direct.canRestoreDraft && canWriteSession && !context.blocked)}
       busy={busyNow}
       running={plan.running}
@@ -474,11 +468,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       }}
       agents={agents}
       onPickAgent={agent => { const found = agents.find(item => item.id === agent.id); if (found) setPicked(old => [...old.filter(item => item.id !== found.id), found]); }}
-      meta={said.length ? <>
-        {said.map(item => <span key={item}>{item}</span>)}
-      </> : undefined}
-      hints={hints.length ? hints.map(item => <span key={item}>{item}</span>) : undefined}
-    />
+/>
     {steerDetail && <span id={steerDescriptionId} className="sr-only">{steerDetail}</span>}
     {mayStop && source && <StopTurn context={context} sessionId={owned!} source={source} open={stopOpen} onOpenChange={setStopOpen}
       onStopped={() => { setStopOpen(false); onApplied(); }} />}

@@ -170,22 +170,14 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.equal(border.width, "1px"); assert.equal(border.colour, border.want, "the line is the line-strong token"); assert.notEqual(border.colour, border.text, "not the text colour");
     assert.equal(border.radius, "16px");
     assert.ok(((await host.boundingBox())?.width ?? 0) <= 720.5, "the composer is at most 720px wide");
-    // The running fixture offers both choices. The destination stays above the box and the key hints take no room.
-    const note = host.locator("[data-destination]"), hints = host.locator("[data-composer-hints]");
+    // The running fixture offers both choices. No small lines above or under the box (owner 12-15): the placeholder says where the message goes.
     const ways = host.getByRole("radiogroup", { name: "发送方式" });
     await ways.getByRole("radio", { name: "插话" }).waitFor();
     assert.equal(await host.getByRole("button", { name: "发送（排队）", exact: true }).isVisible(), true);
-    assert.match(await note.innerText(), /默认排在这一轮之后，不打断它/, "where the message goes is shown without focus");
-    assert.ok(((await note.boundingBox())?.height ?? 0) > 10);
-    assert.equal((await note.innerText()).match(/排在这一轮之后/g)?.length, 1, "the default is stated once in the destination");
-    assert.equal(await host.locator("[data-composer-meta]").getByText(/排在这一轮之后/).count(), 0);
-    assert.match(await hints.innerText(), /模型[\s\S]*⌘\/Ctrl\+Enter 插话/);
-    assert.equal(await hints.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the hints take no room");
-    assert.equal(await opacity(hints), 0);
-    const sendAt = await host.locator("[data-composer-tools] button").last().boundingBox();
-    await box.focus();
-    assert.equal(await settle(page, hints, 1), 1, "the hints show while the composer holds the focus");
-    assert.deepEqual(await host.locator("[data-composer-tools] button").last().boundingBox(), sendAt, "showing them moves no button under a click");
+    assert.equal(await host.getByRole("combobox", { name: "消息" }).getAttribute("placeholder"), "发消息，排在这一轮之后…", "where the message goes is in the placeholder");
+    for (const quiet of ["[data-destination]", "[data-composer-meta]", "[data-composer-hints]", "[data-send-hint]"])
+      assert.equal(await host.locator(quiet).count(), 0, `${quiet}: no small line around the box`);
+    void settle;
     const link = host.getByRole("button", { name: "关联当前任务" });
     assert.equal(Math.round((await link.boundingBox())?.width ?? 0), 36, "关联当前任务 is the drawing's 36px button");
 
@@ -539,13 +531,12 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
       const host = page.locator(".session-composer-host");
       await page.waitForFunction(() => true); for (let i = 0; i < 100 && !capabilityReads; i++) await page.waitForTimeout(50);
-      await host.locator("[data-destination]").getByText(above, { exact: true }).waitFor();
-      assert.equal(await host.locator("[data-composer-meta]").count(), 0, `${name}: nothing under the box while idle`);
-      assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, `${name}: no line promises processing`);
-      assert.ok(((await host.locator("[data-destination]").innerText()).match(/不保证回复/g)?.length ?? 0) <= 1, `${name}: said once`);
+      void above; void starts;
+      await host.getByRole("combobox", { name: "消息" }).waitFor();
       if (off) await page.getByRole("region", { name: "排队消息" }).getByText("它不会自己处理，要有人叫它").waitFor();
-      assert.equal(await host.locator("[data-composer-hints]").getByText(starts ? "Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息" : "Enter 保存", { exact: true }).count(), 1,
-        `${name}: the hint names the keys only`);
+      for (const quiet of ["[data-destination]", "[data-composer-meta]", "[data-composer-hints]"])
+        assert.equal(await host.locator(quiet).count(), 0, `${name}: ${quiet}: no small line around the box while idle`);
+      assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, `${name}: no line promises processing`);
       await context.close();
     }
     // Exercise the queue-only row with an explicit refusal and no bound live turn to stop from here.
@@ -559,11 +550,13 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     });
     subtest.after(() => context.close());
     const host = page.locator(".session-composer-host");
-    await host.locator("[data-composer-meta]").getByText("这一轮的实时状态未读回，暂不能从这里停止", { exact: true }).waitFor();
-    await host.getByText("不能插入当前这一轮：当前运行时不支持插入正在进行的一轮", { exact: true }).waitFor();
-    assert.equal(await host.locator("[data-composer-meta]").evaluate((el: HTMLElement) => getComputedStyle(el).position !== "absolute" && Number(getComputedStyle(el).opacity) === 1), true, "always shown, in place");
-    // In plain words, without the fixture's operator sentence.
-    assert.match(await host.locator("[data-destination]").innerText(), /^它正在(工作|做任务「[^」]+」)。这条消息排在这一轮之后，按顺序交给它，不保证回复。$/);
+    // Why 插话 cannot be used is the disabled option's tooltip; nothing is written under the box.
+    const insert = host.getByRole("radio", { name: "插话" });
+    await insert.waitFor();
+    assert.equal(await insert.isDisabled(), true);
+    assert.match(await insert.getAttribute("title") ?? "", /^当前运行时不支持插入正在进行的一轮/);
+    assert.equal(await host.locator("[data-composer-meta]").count(), 0, "no line under the box");
+    assert.equal(await host.locator("[data-destination]").count(), 0, "no line above the box");
     // 详情与来源 → 原聊天入口 says what the entry is, and nothing about what happens to a message (that is the composer's line alone).
     const column = page.locator(".session-panel").filter({ visible: true }).first();
     await openDiagnostics(page, true);
@@ -731,11 +724,11 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       for (const width of [1440, 390]) {
         const height = width === 1440 ? 900 : 844;
         for (const [key, destination] of [
-          [agentKey("dev"), /默认排在这一轮之后/],
-          [replying, /默认排在这一轮之后/],
-          [agentKey("docs"), /它现在空闲/],
-          [`owned:${rowAgentId(3)}`, /它现在空闲/],
-          [`owned:${rowAgentId(6)}`, /这是外部智能体.*需要人工转交/],
+          [agentKey("dev"), /^发消息，排在这一轮之后…$/],
+          [replying, /^发消息，排在这一轮之后…$/],
+          [agentKey("docs"), /^发消息，\/ 调用技能/],
+          [`owned:${rowAgentId(3)}`, /^发消息，\/ 调用技能/],
+          [`owned:${rowAgentId(6)}`, /外部智能体.*人工转交/],
         ] as const) {
           const { page, context, errors } = await open(`/p/${projectId}/sessions?session=${encodeURIComponent(key)}`, width, height, width === 390);
           try {
@@ -757,7 +750,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
               assert.equal(await host.getByRole("radiogroup", { name: "发送方式" }).count(), 0);
               assert.equal(await host.locator("[data-composer-meta]").count(), 0, "no insertion or stop explanation");
             }
-            assert.match(await host.locator("[data-destination]").innerText(), destination);
+            assert.match(await host.getByRole("combobox", { name: "消息" }).getAttribute("placeholder") ?? "", destination);
+            assert.equal(await host.locator("[data-destination]").count(), 0, "no line above the box");
             assert.equal(await host.getByText("正在核对能否插入当前这一轮").count(), 0);
             const card = host.locator("[data-composer-tools]").locator("xpath=ancestor::div[contains(@class,'rounded-xl')][1]");
             const shape = await card.evaluate((el: HTMLElement) => {
@@ -798,19 +792,18 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
         await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
         await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
         const host = page.locator(".session-composer-host");
-        // Why 插入 cannot be used sits beside the buttons (draft b411de20), always shown.
-        const line = host.locator("[data-send-why]", { hasText: said });
+        // Why 插话 cannot be used is the disabled option's tooltip (owner 12-15: no small lines beside the switch).
+        const line = host.getByRole("radio", { name: "插话" });
         await line.waitFor();
-        assert.equal((await line.innerText()).trim(), said);
+        await page.waitForFunction(text => document.querySelector(".session-composer-host [data-send-option=steer]")?.getAttribute("title")?.startsWith(text), said.replace(/^不能插入当前这一轮：/, ""));
         const label = `${width} ${"reasonCode" in capability ? capability.reasonCode : "detail only"}`;
         assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".session-composer-host")), false, `${label}: nothing in the composer has the focus`);
-        assert.equal(await line.evaluate((el: HTMLElement) => { const css = getComputedStyle(el);
-          return css.position !== "absolute" && Number(css.opacity) === 1 && css.visibility !== "hidden" && el.getBoundingClientRect().height > 8; }), true, `${label}: always shown, in place`);
-        assert.equal(await line.getAttribute("title"), detail, `${label}: hover carries the exact service wording when available`);
+        assert.equal(await line.isDisabled(), true, `${label}: 插话 is greyed`);
+        if (detail) assert.ok((await line.getAttribute("title"))?.includes(detail), `${label}: hover carries the exact service wording when available`);
         const described = await host.getByRole("combobox", { name: "消息" }).evaluate((el: HTMLElement) =>
           el.ariaDescribedByElements?.map(description => description.textContent) ?? []);
         assert.deepEqual(described, detail ? [detail] : [], `${label}: screen readers get the same wording as a description of the input`);
-        assert.match(await host.locator("[data-destination]").innerText(), /这条消息排在这一轮之后/, `${label}: the line above still says what happens to the message`);
+        assert.equal(await host.getByRole("combobox", { name: "消息" }).getAttribute("placeholder"), "发消息，排在这一轮之后…", `${label}: the placeholder says what happens to the message`);
         assert.deepEqual(errors, []);
       } finally { await context.close(); }
     }
@@ -835,7 +828,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       });
       await page.goto(`${fixture.base}/p/${projectId}/sessions?session=${encodeURIComponent(key)}`);
       await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
-      await page.locator(".session-composer-host [data-destination]").getByText(/外部智能体/).waitFor();
+      await page.locator(".session-composer-host").getByPlaceholder(/外部智能体/).waitFor();
       await openDiagnostics(page, true);
       const line = page.locator("[data-execution-read]").filter({ visible: true });
       await line.waitFor();

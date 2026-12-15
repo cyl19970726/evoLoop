@@ -79,7 +79,7 @@ test("unknown direct input keeps a readable long history at the original window 
     await page.goto(`${base}/p/${projectId}/sessions?session=${encodeURIComponent(key)}&tab=activity`);
     await page.getByLabel("访问令牌").fill("fixture-token");
     await page.getByRole("button", { name: "进入", exact: true }).click();
-    await page.getByText("Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息").waitFor();
+    await page.locator(".session-composer-host[data-enter=start][data-other=post]").waitFor();
     await page.getByRole("combobox", { name: "消息" }).fill("独立验收夹具：核对原输入未知结果，不启动模型。");
     await page.getByRole("button", { name: "发送", exact: true }).click();
     await page.getByText("发送结果未知；保留原输入 ID，请核对后继续。").waitFor();
@@ -198,7 +198,7 @@ test("a pre-reservation direct grant denial clears unknown pending and leaves on
   await page.goto(`${base}/p/${projectId}/sessions?session=${encodeURIComponent(key)}&tab=activity`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
-  await page.getByText("Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息").waitFor();
+  await page.locator(".session-composer-host[data-enter=start][data-other=post]").waitFor();
   await page.getByRole("combobox", { name: "消息" }).fill("提前授权拒绝的输入");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await page.getByText("明确未接收 · 查看审计回执", { exact: true }).click();
