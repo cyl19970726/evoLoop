@@ -142,16 +142,36 @@ export class PgSessionMessages implements SessionMessageTransaction {
         throw new DomainError('CONNECTOR_SOURCE_STALE','Standard receiver profile changed');
     }
   }
+  private async readMessages(rows: QueryResultRow[]): Promise<SessionMessageRecord[]> {
+    const records = rows.map(message);
+    const candidates = records.filter(m => m.context && m.target.kind === 'owned' &&
+      !m.senderOrigin && m.content.startsWith('要求架构审核 '));
+    if (!candidates.length) return records;
+
+    // Historical upgrade fixtures can read messages before migration 162.
+    const schema = await this.client.query(
+      "SELECT to_regclass(format('%I.session_message_review_nomination', current_schema())) AS nominations");
+    if (!schema.rows[0].nominations) return records;
+    const facts = await this.client.query<{message_id: string; nominator_class: 'leader' | 'requirements'}>(
+      'SELECT message_id,nominator_class FROM session_message_review_nomination WHERE project_id=$1 AND message_id=ANY($2::uuid[])',
+      [this.projectId, candidates.map(m => m.id)]);
+    const classes = new Map(facts.rows.map(f => [f.message_id, f.nominator_class]));
+    for (const candidate of candidates) {
+      const nomination = classes.get(candidate.id);
+      if (nomination) candidate.reviewNominatorClass = nomination;
+    }
+    return records;
+  }
   async getSessionMessage(id:string):Promise<SessionMessageRecord|null>{
     const r=await this.client.query(`${SELECT_MESSAGE} WHERE m.project_id=$1 AND m.message_id=$2`,[this.projectId,id]);
-    return r.rows[0]?message(r.rows[0]):null;
+    return (await this.readMessages(r.rows))[0] ?? null;
   }
   async getSessionMessages(ids:string[]):Promise<SessionMessageRecord[]>{
     const unique=[...new Set(ids)];
     if(unique.length>100)throw new RangeError('message source page exceeds 100');
     if(!unique.length)return[];
     const r=await this.client.query(`${SELECT_MESSAGE} WHERE m.project_id=$1 AND m.message_id=ANY($2::uuid[])`,[this.projectId,unique]);
-    return r.rows.map(message);
+    return this.readMessages(r.rows);
   }
   async listSessionMessages(target:SessionTarget,limit:number,cursor?:string):Promise<{items:SessionMessageRecord[];nextCursor:string|null}>{
     if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError('message limit must be 1..100');
@@ -159,7 +179,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
     const r=await this.client.query(`${SELECT_MESSAGE} WHERE m.project_id=$1 AND m.target_kind=$2 AND m.${key}=$3
       AND ($4::uuid IS NULL OR (m.created_at,m.message_id)<(SELECT created_at,message_id FROM session_message WHERE project_id=$1 AND message_id=$4))
       ORDER BY m.created_at DESC,m.message_id DESC LIMIT $5`,[this.projectId,target.kind,value,cursor??null,limit+1]);
-    const rows=r.rows.slice(0,limit);return{items:rows.map(message),nextCursor:r.rows.length>limit?rows.at(-1)!.message_id:null};
+    const rows=r.rows.slice(0,limit);return{items:await this.readMessages(rows),nextCursor:r.rows.length>limit?rows.at(-1)!.message_id:null};
   }
   async listPendingSessionMessages(limit:number,offset=0):Promise<SessionMessageRecord[]>{
     if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError('message limit must be 1..100');
@@ -185,7 +205,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
           AND (older.created_at,older.message_id)<(m.created_at,m.message_id))))
       ORDER BY CASE WHEN m.state IN ('processing','unknown') THEN 0 ELSE 1 END,
         CASE WHEN m.blocked_reason IS NULL THEN 0 ELSE 1 END,m.created_at,m.message_id LIMIT $2 OFFSET $3`,[this.projectId,limit,offset]);
-    return r.rows.map(message);
+    return this.readMessages(r.rows);
   }
   async getSessionMessageProcessing(messageId:string):Promise<SessionMessageProcessing|null>{
     const r=await this.client.query('SELECT * FROM session_message_processing WHERE project_id=$1 AND message_id=$2',[this.projectId,messageId]);
@@ -245,16 +265,25 @@ export class PgSessionMessages implements SessionMessageTransaction {
     if (direct.rows.some(row => row.context_task_id !== (v.context?.taskId ?? null) ||
         row.context_task_revision_id !== (v.context?.taskRevisionId ?? null) || row.sender_origin !== (v.senderOrigin ?? null)))
       throw new DomainError("INPUT_ID_CONFLICT","Queued input must retain the original Task context and sender origin");
+    if (v.reviewNominatorClass) {
+      if (v.target.kind !== 'owned' || v.senderOrigin || !v.context)
+        throw new DomainError('INVALID_REVIEW_NOMINATION', 'A nomination requires a local sender, owned recipient and fixed Task context');
+      // This insert also creates the original message, under its existing locks and constraints.
+      await this.client.query(`INSERT INTO session_message_review_nomination
+        (project_id,message_id,operation_id,nominator_class,sender_actor_id,session_id,
+         context_task_id,context_task_revision_id,content,reply_to_message_id,created_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [v.projectId,v.id,v.operationId,v.reviewNominatorClass,v.senderActorId,v.target.sessionId,
+         v.context.taskId,v.context.taskRevisionId,v.content,v.replyToMessageId,v.createdAt]);
+      return;
+    }
     const values = [v.projectId,v.id,v.operationId,v.target.kind,v.target.kind==='owned'?v.target.sessionId:null,
       v.target.kind==='external'?v.target.linkId:null,v.senderActorId,v.senderOrigin==='hub'?'hub':null,v.content,
       v.context?.taskId??null,v.context?.taskRevisionId??null,v.replyToMessageId,v.state,v.version,v.createdAt,v.updatedAt];
-    // Ordinary messages also run during pre-157 upgrades. A nomination must persist its class in the same insert.
-    const nomination = v.reviewNominatorClass;
-    if (nomination) values.push(nomination);
     await this.client.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,link_id,
       sender_actor_id,sender_origin,content,context_task_id,context_task_revision_id,reply_to_message_id,state,version,
-      created_at,updated_at${nomination ? ',review_nominator_class' : ''})
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16${nomination ? ',$17' : ''})`, values);
+      created_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, values);
   }
   async updateSessionMessage(v:SessionMessageRecord,expectedVersion:number):Promise<void>{
     this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message SET state=$3,version=$4,updated_at=GREATEST(updated_at,$5),blocked_reason=$7
