@@ -89,18 +89,22 @@ test("close-out: no verification ladder on either page, and the milestone rail s
     if (width >= 1000) {
       // 目标与里程碑's left column: two lines per milestone, the name alone, then due date, task count and status. The name column is the column.
       const journeyRail = journey.locator('nav[aria-label="目标与里程碑"]'); await journeyRail.locator("[data-stage-label]").first().waitFor({ timeout: 20000 });
-      const labels = journeyRail.locator("a:has([data-stage-label])"); assert.equal(await labels.count(), 4);
-      const jr = await Promise.all([0, 1, 2, 3].map(index => labels.nth(index).evaluate(node => {
+      const labels = journeyRail.locator("a:has([data-stage-label])");
+      const factsOf = () => labels.evaluateAll(nodes => nodes.map(node => {
         const name = node.querySelector<HTMLElement>("[data-stage-label-name]")!; const facts = node.querySelector<HTMLElement>("[data-stage-facts]")!; const due = facts.querySelector<HTMLElement>("[data-stage-label-due]");
         const row = node.getBoundingClientRect(); return { name: name.textContent, nameInName: node.querySelector("[data-stage-label-name] [data-stage-label-due]") === null, cut: name.scrollWidth > name.clientWidth, nameWidth: name.getBoundingClientRect().width,
-          due: due?.textContent ?? null, dueRight: due ? due.getBoundingClientRect().right : null, rowRight: row.right, below: facts.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 1, facts: facts.innerText }; })));
-      // The rail lists milestones under their goal: the first goal's three, then the second goal's one.
-      assert.deepEqual(jr.map(item => item.due), ["12-02", "未定", "12-14", "12-14"]);
+          due: due?.textContent ?? null, dueRight: due ? due.getBoundingClientRect().right : null, rowRight: row.right, below: facts.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 1, facts: facts.innerText }; }));
+      const jr = await factsOf();
+      assert.deepEqual(jr.map(item => item.due), ["12-02", "未定", "12-14"], "only the current goal's milestones");
       assert.ok(jr.every(item => item.below && item.nameInName), "the facts are the second line");
       assert.equal(jr[0]!.name, name24); assert.ok(jr[0]!.cut, "the 24-character name is cut"); assert.ok(jr[0]!.nameWidth > 150, `the name column is wide (${jr[0]!.nameWidth})`);
       assert.equal(jr[1]!.name, "旧阶段的名字", "the 名称： label is not part of the name"); assert.ok(!jr[1]!.cut);
-      assert.ok(jr.some(item => item.name!.startsWith("没有名称前缀的第一行正文")), "an old milestone without the 名称： label keeps its first line");
-      for (const item of jr) { assert.ok(item.dueRight! <= item.rowRight + 0.5, "the due date is inside the column"); assert.match(item.facts, /项任务/); }
+      await journeyRail.getByRole("link", { name: /整理第二季度的对外说明/ }).click();
+      await labels.getByText(/没有名称前缀的第一行正文/).waitFor();
+      const other = await factsOf();
+      assert.deepEqual(other.map(item => item.due), ["12-14"]);
+      assert.ok(other[0]!.name!.startsWith("没有名称前缀的第一行正文"), "an old milestone without the 名称： label keeps its first line");
+      for (const item of [...jr, ...other]) { assert.ok(item.dueRight! <= item.rowRight + 0.5, "the due date is inside the column"); assert.match(item.facts, /项任务/); }
     }
     await noOverflow(journey);
     if (shots) await journey.screenshot({ path: `${shots}/closeout-journey-${width}-${scheme}.png` });
