@@ -20,24 +20,29 @@ export const preTurnContinueSchema = z.strictObject({
 export const messagePreTurnContinueSchema = preTurnContinueSchema.extend({
   expectedMessageVersion: z.number().int().positive(),
 });
-export const preTurnProofSchema = z.strictObject({
-  threadId: z.uuid(), operationId: z.uuid(), requestId: z.number().int().positive(),
-  code: z.literal(-32600), inputHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
-  observedAtUtc: z.string().datetime({ offset: true }),
-  status: z.enum(["observed", "approved", "attempting", "consumed"]),
-  decisionOperationId: z.uuid().nullable(), reviewerActorId: z.string().min(1).max(240).nullable(),
-  evidenceRef: z.string().min(1).max(4000).nullable(),
-  decisionReason: z.string().min(1).max(4000).nullable().optional(),
-  gateVersionAtApproval: z.number().int().positive().optional(),
-});
+// Only the coordinator and persistence adapters parse native refusal proofs.
+export const preTurnProofSchema = /* @__PURE__ */ createPreTurnProofSchema();
+function createPreTurnProofSchema() {
+  return z.strictObject({
+    threadId: z.uuid(), operationId: z.uuid(), requestId: z.number().int().positive(),
+    code: z.literal(-32600), inputHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+    observedAtUtc: z.string().datetime({ offset: true }),
+    status: z.enum(["observed", "approved", "attempting", "consumed"]),
+    decisionOperationId: z.uuid().nullable(), reviewerActorId: z.string().min(1).max(240).nullable(),
+    evidenceRef: z.string().min(1).max(4000).nullable(),
+    decisionReason: z.string().min(1).max(4000).nullable().optional(),
+    gateVersionAtApproval: z.number().int().positive().optional(),
+  });
+}
 export type PreTurnProof = z.infer<typeof preTurnProofSchema>;
 
 const id = z.uuid();
-const text = z.string().trim().min(1).max(4000);
+const boundedText = (max: number) => z.string().trim().min(1).max(max);
+const text = boundedText(4000);
 const common = { projectId: id, operationId: id };
 export const runtimeCommands = [
   z.strictObject({ ...common, type:z.literal("runtime.handoff.record"),runId:id,stage:z.enum(["received","read","adopted","effect"]),evidence:text }),
-  z.strictObject({ ...common, type: z.literal("runtime.session.reserve"), sessionId: id, roleId: text, cwd: z.string().min(1).max(1024).regex(/^\//), authorizationScope: text, model: text.optional(), reasoningEffort:z.string().trim().min(1).max(100).optional(), sandbox: z.literal("danger-full-access").default("danger-full-access"), approvalPolicy: z.literal("never").default("never"),
+  z.strictObject({ ...common, type: z.literal("runtime.session.reserve"), sessionId: id, roleId: text, cwd: z.string().min(1).max(1024).regex(/^\//), authorizationScope: text, model: text.optional(), reasoningEffort: boundedText(100).optional(), sandbox: z.literal("danger-full-access").default("danger-full-access"), approvalPolicy: z.literal("never").default("never"),
     /** The written reason for adding this Session although the staffing check has blockers (DEC-038, DEC-055); kept in the reservation event. */
     staffingException: staffingExceptionSchema.optional() }),
   z.strictObject({ ...common, type: z.literal("runtime.session.close"), sessionId: id, expectedVersion: z.number().int().positive(), reason: text }),
