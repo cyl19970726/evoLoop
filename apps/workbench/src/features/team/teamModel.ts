@@ -98,7 +98,7 @@ export const monthDay = (iso: string) => { const d = new Date(iso); return `${pa
 
 /** Whose hands a task is in, in the eight words of the design (卡在谁手里). */
 export type TaskWord = "you" | "none" | "take" | "doing" | "acceptance" | "back" | "stopped" | "done";
-export const taskWordText: Record<TaskWord, string> = { you: "等你", none: "没人接", take: "等接手", doing: "正在做", acceptance: "等验收", back: "被打回", stopped: "停住了", done: "做完了" };
+export const taskWordText: Record<TaskWord, string> = { you: "等你", none: "没人接", take: "等接手", doing: "正在做", acceptance: "等验收", back: "被打回", stopped: "任务受阻", done: "做完了" };
 export const taskWordTone: Record<TaskWord, Tone> = { you: "waiting", none: "idle", take: "violet", doing: "running", acceptance: "sky", back: "waiting", stopped: "blocked", done: "idle" };
 
 export function taskWord(task: Pick<LeaderWorkTask, "phase" | "taskState" | "responsible" | "sessionLine">, askedOfYou = false): TaskWord {
