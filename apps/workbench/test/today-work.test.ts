@@ -154,3 +154,13 @@ test("待你回看: every active milestone waiting for the look-back, the curren
   assert.equal(cards[2]!.why, "名下的任务都做完了，等你看算不算达成。接手的后续任务还没做完：补齐样本。");
   assert.deepEqual([cards[3]!.status, cards[3]!.goal, cards[3]!.why], ["过期 5 天，等你回看", "旧目标", "过了到期日 5 天，还没有回看结论。"]);
 });
+
+test("the opening sentence names the look-backs of other goals, so its count agrees with 待你回看; rows under one other goal share one line", async () => {
+  const { otherGoalReviews, reviewGroups } = await import("../src/features/overview/todayWork.ts");
+  const own = { goal: null, current: true }, old = { goal: "第一批任务做完", current: false };
+  assert.equal(otherGoalReviews([own]), "");
+  assert.equal(otherGoalReviews([own, old, old, old, old]), "；另有 4 个属于目标「第一批任务做完」");
+  assert.equal(otherGoalReviews([own, old, { goal: "别的", current: false }]), "；另有 2 个属于别的目标");
+  assert.equal(otherGoalReviews([own, { goal: null, current: false }]), "；另有 1 个属于别的目标", "a goal whose name was not read is not called the current one");
+  assert.deepEqual(reviewGroups([own, old, old]).map(group => [group.goal, group.rows.length]), [[null, 1], ["第一批任务做完", 2]]);
+});

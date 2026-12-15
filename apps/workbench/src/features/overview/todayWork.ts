@@ -70,7 +70,7 @@ export function todayMilestones(projection: StageProjection, rows: readonly Dail
 }
 
 /** A milestone waiting for the reader's look-back, as 要你决定 lists it in its own group 待你回看 (the owner's 12-15 decision). */
-export interface ReviewCard { id: string; name: string; status: string; why: string; goal: string | null; to: string }
+export interface ReviewCard { id: string; name: string; status: string; why: string; goal: string | null; /** The current goal's own. */ current: boolean; to: string }
 
 /**
  * Every milestone the reader can look back on now: the goal page's 等你回看 group, still active (an accepted milestone whose Tasks are all
@@ -89,8 +89,31 @@ export function reviewCards(milestones: readonly TodayMilestone[], journeyHref: 
           : !row.stage.latestReview && row.stage.tasks.total > 0 && row.stage.tasks.total === row.stage.tasks.closed && todayActor(reviewInitiation(row.stage.checkMethod)?.actor)
             ? `说好由${todayActor(reviewInitiation(row.stage.checkMethod)?.actor)}先发起回看。` : ""].join(""),
       goal: row.stage.goalId && row.stage.goalId !== currentGoalId ? goalName(row.stage.goalId) : null,
+      current: !!currentGoalId && row.stage.goalId === currentGoalId,
       to: `${journeyHref}?stage=${row.stage.id}&action=review`,
     }));
+}
+
+/**
+ * What the opening sentence adds about look-backs outside the current goal, so its count agrees with the 待你回看 list: "；另有 4 个属于目标「X」"
+ * (one goal named) or "；另有 4 个属于别的目标" (several, or a name not read). Empty when every look-back is the current goal's.
+ */
+export function otherGoalReviews(reviews: readonly Pick<ReviewCard, "goal" | "current">[]): string {
+  const rest = reviews.filter(review => !review.current), others = rest.length;
+  if (others <= 0) return "";
+  const names = [...new Set(rest.map(review => review.goal))];
+  return names.length === 1 && names[0] ? `；另有 ${others} 个属于目标「${names[0]}」` : `；另有 ${others} 个属于别的目标`;
+}
+
+/** Consecutive look-backs under one other goal, shown under one 属于目标「X」 line instead of repeating it on every row. */
+export function reviewGroups<T extends Pick<ReviewCard, "goal" | "current">>(reviews: readonly T[]): Array<{ goal: string | null; rows: T[] }> {
+  const groups: Array<{ goal: string | null; rows: T[] }> = [];
+  for (const review of reviews) {
+    const last = groups.at(-1);
+    const goal = review.current ? null : review.goal ?? "名称没读到的目标";
+    if (last && last.goal === goal) last.rows.push(review); else groups.push({ goal, rows: [review] });
+  }
+  return groups;
 }
 
 /** The same current-goal rows feed the opening figures and milestone list. */
