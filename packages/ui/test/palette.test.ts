@@ -57,8 +57,8 @@ const specification: Array<[string, string, string]> = [
   ["brand-soft-pressed", "#ececea", "#283142"],
   ["logo", "#2a52a8", "#2f5fd0"],
   ["on-logo", "#ffffff", "#ffffff"],
-  ["user-bubble", "#ececea", "#eceff4"],
-  ["on-user-bubble", "#171717", "#0b0e14"],
+  ["user-bubble", "#ececea", "#232a37"],
+  ["on-user-bubble", "#171717", "#ebe9e6"],
   ["count-bg", "#171717", "#ff6b7d"],
   ["count-fg", "#ffffff", "#0b0e14"],
   // Duties (DEC-058). The dark values are the confirmed drawings' (docs/frontend/visual-language-design.md, 取值); the light ones keep each hue and are dark enough for text.
