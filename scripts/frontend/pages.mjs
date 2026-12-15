@@ -213,6 +213,12 @@ export const scenes = [
     await page.getByText(/投递 21/).first().waitFor();
   } },
 
+  { name: "journey-goal-rail", path: p("journey"), widths: [1440, 390], ready: both(heading("目标与里程碑"), text("首个可用版本")),
+    prepare: async page => {
+      if (page.viewportSize()?.width === 390) await page.getByRole("button", { name: "打开项目导航" }).click();
+      await page.getByRole("navigation", { name: "目标与里程碑", exact: true }).getByText("首个可用版本", { exact: true }).waitFor();
+    } },
+
   // The component samples (no project, no reads).
   { name: "ui-samples", path: "/ui", login: false, ready: heading("按钮与输入") },
 ];
