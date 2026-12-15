@@ -257,7 +257,7 @@ test("what the composer says will happen to a message, row by row of the table i
     ["6″ 运行中 · 只能排队 · 不能插入也停不了", { ...base, running: true, steerNote: noInsert, stopNote: stuck },
       `它正在工作。这条消息排在这一轮之后，${q}。`, [noInsert, stuck], `这一轮结束后${q}`],
     ["7 运行中 · 可以插入", { ...base, running: true, taskTitle: "做表格", modEnter: "steer" },
-      `它正在做任务「做表格」。这条消息默认排在这一轮之后，不打断它；${q}。要现在就插入这项任务「做表格」，点“插入当前这一轮”。`,
+      `它正在做任务「做表格」。这条消息默认排在这一轮之后，不打断它；${q}。要现在就插入这项任务「做表格」，把发送方式切到“插话”再发。`,
       [], `这一轮结束后${q}`],
     ["8 运行中 · 自动回复未启用", { ...base, running: true, replying: true, execution: { state: "disabled", reason: "" } },
       "它正在回复一条消息。这条消息排在这一轮之后，会存下，但它不会自己处理。", [], "它不会自己处理，要有人叫它"],

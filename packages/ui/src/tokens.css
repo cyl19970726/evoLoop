@@ -253,6 +253,8 @@
   /* The two motions that keep going (graphics.css): the pulse of a running dot, one turn of the step-in-progress mark */
   --duration-pulse: 2000ms;
   --duration-spin: 1100ms;
+  --duration-arrive: 180ms;   /* a decision card that arrives: fade in and move down 8px (对话与确认 drawing) */
+  --duration-undo: 5000ms;    /* the undo window after an answer; the bar drains once, it is a deadline and not motion */
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -356,5 +358,6 @@
     --duration-grow-short: 0ms;
     --duration-grow: 0ms;
     --duration-grow-long: 0ms;
+    --duration-arrive: 0ms;
   }
 }

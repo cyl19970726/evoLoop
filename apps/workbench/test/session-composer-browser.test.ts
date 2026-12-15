@@ -176,7 +176,9 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     await page.locator(".workspace-turn-state").getByText("正在执行命令").waitFor();
     await page.getByRole("region", { name: "排队消息" }).getByText("顺便看一下 390 宽。").waitFor();
     await page.getByRole("button", { name: "停止这一轮" }).waitFor();
-    await page.getByText("Enter 排到这一轮之后 · ⌘/Ctrl+Enter 插入当前这一轮").waitFor();
+    // Beside the switch from 760 up; on a phone the switch alone says it (the hint is hidden there).
+    if (viewport.width >= 760) await page.locator("[data-send-hint]").getByText("它正在做别的：Enter 排到这一轮之后").waitFor();
+    await page.locator("[data-composer-hints]").getByText("⌘/Ctrl+Enter 插话").waitFor();
     await page.locator("[data-destination]").getByText("排在这一轮之后，不打断").waitFor();
     // Layout: the whole composer is on screen (above the bottom tabs on a phone) and nothing scrolls sideways.
     const layout = await page.evaluate(() => {
@@ -214,10 +216,11 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     itemRecorded = false;   // each width starts with a supplement whose Item is not recorded yet
     const before = { direct: directInputs.length, posts: posted("session.message.post").length };
     await box.fill("把颜色改成 token");
-    await page.getByRole("button", { name: "插入当前这一轮" }).waitFor();
-    // The two ways are the page's shared text buttons (38px, 14px at 600; the drawing draws only the round send key of an idle agent).
-    assert.deepEqual(await page.locator("[role=group][aria-label=发送方式] button").evaluateAll((buttons: HTMLElement[]) => buttons.map(button => {
-      const style = getComputedStyle(button); return `${Math.round(button.getBoundingClientRect().height)} ${style.fontSize} ${style.fontWeight}`; })), ["38 14px 600", "38 14px 600"]);
+    // One send key and the 排队 / 插话 switch (对话与确认, ChatAsk): 排队 is chosen, ⌘/Ctrl+Enter is the other way.
+    const ways = page.getByRole("radiogroup", { name: "发送方式" });
+    await ways.getByRole("radio", { name: "插话" }).waitFor();
+    assert.equal(await ways.getByRole("radio", { name: "排队" }).getAttribute("aria-checked"), "true");
+    assert.equal(await page.locator("[data-send-primary]").filter({ visible: true }).first().getAttribute("aria-label"), "发送（排队）");
     await box.press("Control+Enter");
     await page.waitForFunction(count => document.querySelector<HTMLTextAreaElement>("[aria-label='消息']")?.value === "" , before.direct);
     assert.equal(directInputs.length, before.direct + 1, "the explicit second way adds to the running turn");
@@ -321,7 +324,8 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     if (shots) await page.locator(".session-composer-host").filter({ visible: true }).first().screenshot({ path: join(shots, `queue-4-no-steer-${viewport.width}.png`) });
     assert.equal(await page.locator("[data-composer-hints]").getByText("Enter 排队", { exact: true }).count(), 1);
     await box.fill("没法补充时排队");
-    await page.getByRole("button", { name: "排队发送", exact: true }).waitFor();   // the one way left while 插入 cannot be used
+    await page.getByRole("button", { name: "发送（排队）", exact: true }).waitFor();   // the one way left while 插话 cannot be used
+    assert.equal(await page.getByRole("radio", { name: "插话" }).isDisabled(), true, "插话 stays in view, disabled, with the reason beside it");
     const directBefore = directInputs.length;
     await box.press("Enter");
     await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("[aria-label='消息']")?.value === "");

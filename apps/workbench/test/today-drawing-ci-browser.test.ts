@@ -402,12 +402,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
     requestCommands.length = 0;
     await requestsReport.getByText(/今天有 6 件事要你决定/).waitFor();
     const brief = requestsReport.locator(`[data-daily-decision="${request.id}"]`);
-    const expand = brief.getByRole("button", { name: new RegExp(request.readerBrief.question.replace("？", "")) });
-    await expand.waitFor();
-    assert.doesNotMatch(await brief.innerText(), /HTTP 409|准备工作已经完成/);
+    // The card as it stands (对话与确认, TodayStates): who asks, the question, the facts and the options, nothing to open first.
+    await brief.getByRole("heading", { name: request.readerBrief.question }).waitFor();
+    assert.doesNotMatch(await brief.innerText(), /HTTP 409/);
+    assert.match(await brief.innerText(), /准备工作已经完成。[\s\S]*本轮仍可安排一次复核。/);
     assert.ok((await brief.boundingBox())!.y < height - 64);
-    await expand.press("Enter");
-    assert.deepEqual(await brief.locator("ul").first().locator("li").allTextContents(), request.readerBrief.facts.slice(0, 2));
     await brief.getByText("看完整说明").click();
     await brief.getByText(/完整请求：HTTP 409/).waitFor();
     // Who asked, in the reader's name for the duty (shared/readerNames.ts, DEC-068): the stored 项目负责人 reads 统筹.
@@ -419,43 +418,48 @@ test("daily report shows current decisions, milestones and real waiting parties 
       ["PR #42", "https://github.com/example/sample/pull/42"],
     ] as const) assert.equal(await brief.locator("[data-decision-evidence]").getByRole("link", { name: label, exact: true }).getAttribute("href"), target);
     assert.equal(await brief.getByRole("combobox").count(), 0);
-    await brief.getByRole("button", { name: "继续核对 建议" }).waitFor();
+    // The suggested option is the main button; at 390 it is a 48px full-width row.
+    const advised = brief.getByRole("button", { name: "继续核对", exact: true });
+    assert.equal(await advised.getAttribute("data-variant") ?? await advised.evaluate((el: HTMLElement) => el.className.includes("bg-warning") ? "primary" : "other"), "primary");
+    if (width === 390) {
+      const [box, card] = [await advised.boundingBox(), await brief.boundingBox()];
+      assert.ok(box && card && box.height >= 47.5 && box.width >= card.width - 40, `390: the advised option is a full-width 48px row ${JSON.stringify(box)}`);
+    }
     assert.equal(await requestsPage.evaluate(() => document.documentElement.scrollWidth), width);
-    await brief.getByRole("button", { name: "按建议", exact: true }).click();
-    await brief.getByText("已答复：继续核对").waitFor();
+    // A click opens 5 seconds to undo, and nothing is sent until they pass.
+    await advised.click();
+    await brief.locator("[data-decision-undo]").getByText("你答了：继续核对").waitFor();
+    await brief.getByRole("button", { name: "撤销" }).click();
+    await advised.waitFor();
+    assert.equal(requestCommands.length, 0, "undone inside the window: nothing was sent");
+    await advised.click();
+    await brief.getByText("已答复：继续核对").waitFor({ timeout: 15000 });
     await requestsReport.getByText(/今天有 5 件事要你决定/).waitFor();
-    assert.deepEqual(requestCommands.map(({ answer, reason }) => [answer, reason]), [["继续核对", "未填写理由"]]);
+    assert.deepEqual(requestCommands.map(({ answer, reason }) => [answer, reason]), [["继续核对", "未填写理由"]], "a blank reason still sends");
 
     const missing = requestsReport.locator(`[data-daily-decision="${legacyRequest.id}"]`);
     assert.equal(await missing.getByRole("heading").textContent(), "决定问题待发起人补充");
-    assert.equal(await missing.getByRole("button", { name: "按建议" }).count(), 0);
-    await missing.getByRole("button", { name: "决定问题待发起人补充" }).click();
-    const submit = missing.getByRole("button", { name: "答复", exact: true });
-    await submit.click();
-    await missing.getByText("先选一个").waitFor();
-    assert.equal(requestCommands.length, 1);
+    assert.equal(await missing.locator("[data-decision-option].bg-warning").count(), 0, "no advice, no main option");
+    await missing.getByRole("button", { name: "加一句话" }).click();
+    await missing.getByLabel("理由（选填）").fill("本轮先收尾");
     const choice = missing.getByRole("button", { name: "本轮结束", exact: true });
     await choice.click();
-    await missing.getByLabel("理由（选填）").fill("本轮先收尾");
-    await submit.click();
-    await missing.getByRole("alert").waitFor();
+    // The first answer meets a newer version: the request is read again (the read fails here first), and the reason is kept.
     const reread = missing.getByRole("button", { name: "重试读取请求" });
-    await reread.waitFor();
+    await reread.waitFor({ timeout: 15000 });
     assert.equal(await missing.getByLabel("理由（选填）").inputValue(), "本轮先收尾");
-    assert.equal(await choice.getAttribute("aria-pressed"), "true");
     allowDecisionReread = true;
     await reread.click();
     await missing.getByRole("button", { name: "查看新版并继续答复" }).click();
-    await submit.click();
-    await missing.getByText("已答复：本轮结束").waitFor();
+    await choice.click();
+    await missing.getByText("已答复：本轮结束").waitFor({ timeout: 15000 });
     assert.deepEqual(requestCommands.slice(1).map(({ answer, reason, expectedVersion }) => [answer, reason, expectedVersion]), [
       ["本轮结束", "本轮先收尾", 2], ["本轮结束", "本轮先收尾", 3],
     ]);
     const free = requestsReport.locator(`[data-daily-decision="${freeRequest.id}"]`);
-    await free.getByRole("button", { name: freeRequest.readerBrief.question }).click();
     await free.getByRole("textbox", { name: "你的决定" }).fill("先查覆盖率");
     await free.getByRole("button", { name: "答复", exact: true }).click();
-    await free.getByText("已答复：先查覆盖率").waitFor();
+    await free.getByText("已答复：先查覆盖率").waitFor({ timeout: 15000 });
     // Every request answered: the three milestones waiting for the look-back are what is left to decide.
     await requestsReport.getByText(/今天有 3 件事要你决定/).waitFor();
     assert.deepEqual(await requestsReport.locator("[data-daily-decision]").evaluateAll(rows => rows.map(row => row.getAttribute("data-daily-decision"))),

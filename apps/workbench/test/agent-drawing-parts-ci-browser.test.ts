@@ -2,7 +2,7 @@
 // drawing gives their own form (the owner-approved agent page drawing of 2026-12-15, docs/frontend/pages/sessions.md). Every round's steps
 // fold to one line (做了 N 步, a strip of marks, 展开步骤); a click opens the activity card in place (a kind icon, the verb, the path in
 // monospace, a grey check or the turning arc). The composer is a card with 发给… above the box and 关联当前任务 in its tool row (no attach or
-// image button: files cannot be sent), and while a round runs 排队发送 is the primary button at the right end with 插入当前这一轮 before it.
+// image button: files cannot be sent), and while a round runs one send key is at the right end with the 排队 / 插话 switch before it.
 // The header is one band with the chip on the name's row, and the right column starts with 手上的活. 它能用的资料 sits under 运行环境与诊断:
 // the duty with its version and what the duty's runtime loads, asked of the runtime only once the block is opened and in view; an unread
 // runtime is said in words.
@@ -123,13 +123,15 @@ test("the agent page draws the activity card, the composer card, one header band
     assert.equal(await link.count(), 1);
     assert.equal(await link.getAttribute("aria-pressed"), "true", "the current Task is linked by default, as the chip says");
     assert.equal(await composer.getByRole("button", { name: /文件|图片/ }).count(), 0, "no attach or image button: files cannot be sent from this page");
-    const ways = composer.getByRole("group", { name: "发送方式" });
-    const queue = ways.getByRole("button", { name: "排队发送", exact: true });
-    const insert = ways.getByRole("button", { name: "插入当前这一轮", exact: true });
-    const [linkBox, queueBox, insertBox, waysBox] = await Promise.all([link.boundingBox(), queue.boundingBox(), insert.boundingBox(), ways.boundingBox()]);
-    assert.ok(queueBox && insertBox && insertBox.x < queueBox.x, `${width}: 插入当前这一轮 comes before the primary 排队发送`);
-    assert.ok(queueBox && waysBox && queueBox.x + queueBox.width >= waysBox.x + waysBox.width - 2, `${width}: 排队发送 is at the row's right end`);
-    assert.ok(linkBox && insertBox && (linkBox.x < insertBox.x || linkBox.y < insertBox.y), `${width}: 关联当前任务 comes before the send choices`);
+    // One send key at the right end, the 排队 / 插话 switch before it (对话与确认, ChatAsk; replaces b411de20's two buttons).
+    const ways = composer.getByRole("radiogroup", { name: "发送方式" });
+    const send = composer.getByRole("button", { name: "发送（排队）", exact: true });
+    const insert = ways.getByRole("radio", { name: "插话" });
+    assert.equal(await ways.getByRole("radio", { name: "排队" }).getAttribute("aria-checked"), "true", `${width}: 排队 is the default`);
+    const [linkBox, sendBox, waysBox] = await Promise.all([link.boundingBox(), send.boundingBox(), ways.boundingBox()]);
+    assert.ok(sendBox && waysBox && waysBox.x < sendBox.x, `${width}: the switch comes before the send key`);
+    assert.ok(linkBox && waysBox && (linkBox.x < waysBox.x || linkBox.y < waysBox.y), `${width}: 关联当前任务 comes before the send choices`);
+    assert.equal(await insert.count(), 1);
     await link.click();
     assert.equal(await link.getAttribute("aria-pressed"), "false");
     assert.equal(await composer.getByText(/^关联任务 · /).count(), 0, "unlinking takes the chip away");

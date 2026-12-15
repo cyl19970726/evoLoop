@@ -13,7 +13,7 @@ import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-t
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import {
   AgentAvatar, Button, Composer, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Icon, IconButton, Textarea, TodoList, cn,
-  composerMenu, type ComposerAgent, type ComposerAttachment, type ComposerCommand,
+  composerMenu, type ComposerAgent, type ComposerAttachment, type ComposerCommand, Segmented, SegmentedItem
 } from "@evoloop/ui";
 import { commandDrafts, useCommand, type MutationContext } from "../../shared/command";
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
@@ -87,6 +87,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const [skill, setSkill] = useState<Skill | null>(null);
   const [picked, setPicked] = useState<Agent[]>([]);
   const [sending, setSending] = useState(false);
+  // 排队 / 插话 (对话与确认 drawing, ChatAsk): one send key, and while a round runs a switch for where the message goes. 排队 by default.
+  const [way, setWay] = useState<"queue" | "steer">("queue");
   const [outcome, setOutcome] = useState<{ text: ReactNode; failed: boolean } | null>(null);
   // How the last message went out (inserted, started, queued, queued after the Turn changed); kept until the next send.
   // The one receipt of the last message: it changes in place (已发出 → 处理中 → 已回复) and goes when the next message is typed.
@@ -302,8 +304,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     title={taskAttached ? `已关联任务「${shownTaskTitle(linkable.title)}」，再按一次取消关联` : `关联当前任务「${shownTaskTitle(linkable.title)}」`}
     className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);
-  // The two ways out of the box (b411de20): 排队发送 first, 插入当前这一轮 beside it only while a round runs; when inserting is not possible the button
-  // stays, disabled, and the reason is written next to it. Idle, one button: 发送.
+  // While a round runs: 排队 (default) or 插话; when inserting is not possible 插话 stays, disabled, and the reason is written next to it. Idle: one send key.
   const steerOk = running && (plan.enter === "steer" || plan.modEnter === "steer");
   const steerCause = plan.steerNote ? plan.steerNote.replace(/^不能插入当前这一轮：/, "") : null;
   const typing = !!value.trim();
@@ -324,29 +325,52 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       } finally { setInserting(null); }
     })();
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
-  const sendAction = plan.enter === "steer" ? null : plan.enter;
-  // Beside the buttons only why 插入当前这一轮 cannot be used now (draft b411de20); where the message goes is the destination line's alone.
-  const whyText = !plan.disabledReason && running && session.kind === "owned" && !steerOk && plan.steerNote && !plan.steerNote.startsWith("正在核对") ? plan.steerNote : null;
-  // While a round runs on an agent of this project the two ways of sending stand side by side (data-send-way marks the pair).
+  // One send key (对话与确认, replacing b411de20's 排队发送 + 插入当前这一轮). While a round runs on an agent of this project the switch says where
+  // the message goes: 排队 (after this round) or 插话 (into it). 插话 stays visible but disabled when the round cannot take it, with the reason.
+  const queueAction = plan.enter !== "steer" ? plan.enter : plan.modEnter !== "steer" ? plan.modEnter : null;
   const pair = running && session.kind === "owned";
-  const sendButton = <Button variant="primary" disabled={!sendAction || !typing || busyNow} onClick={() => { if (sendAction) void deliver(sendAction, value); }} data-send-primary="" data-send-way={pair ? "" : undefined}>
-    {sending || command.busy ? "正在发…" : session.kind === "external" ? "保存" : running ? "排队发送" : "发送"}</Button>;
+  // Where no ordinary message can be saved but the round takes additions, 插话 is the only way and the switch stands on it.
+  const steering = pair && steerOk && (way === "steer" || !queueAction);
+  const sendAction = steering ? "steer" as const : pair ? queueAction : plan.enter === "steer" ? null : plan.enter;
+  // ⌘/Ctrl+Enter is the switch's other way; where the round cannot take 插话 both keys queue.
+  const otherAction = pair ? (steering ? queueAction : steerOk ? "steer" as const : queueAction) : plan.modEnter;
+  const whyText = !plan.disabledReason && pair && !steerOk && plan.steerNote && !plan.steerNote.startsWith("正在核对") ? plan.steerNote : null;
+  const wayHint = !pair ? null : steering ? "Enter 插进这一轮，它这一轮里就能看到" : "它正在做别的：Enter 排到这一轮之后";
+  const sendLabel = sending || command.busy ? "正在发…" : session.kind === "external" ? "保存" : steering ? "发送（插话）" : pair ? "发送（排队）" : "发送";
+  const sendButton = session.kind === "external"
+    ? <Button variant="primary" disabled={!sendAction || !typing || busyNow} onClick={() => { if (sendAction) void deliver(sendAction, value); }} data-send-primary="">{sendLabel}</Button>
+    : <Button variant="primary" size="icon" aria-label={sendLabel} title={sendLabel} disabled={!sendAction || !typing || busyNow} aria-keyshortcuts="Enter"
+      className="rounded-full [@media(max-height:859px)]:size-8" onClick={() => { if (sendAction) void deliver(sendAction, value); }} data-send-primary="" data-send-way={pair ? way : undefined}>
+      {sending || command.busy ? <Icon name="progress" size={18} className="step-spin" /> : <Icon name="arrow-up" size={18} />}</Button>;
   const actions = <>
-    {whyText && <span className="min-w-0 flex-1 basis-[220px] text-caption text-muted-foreground [overflow-wrap:anywhere]" title={plan.steerDetail ?? undefined} data-send-why="">{whyText}</span>}
-    {pair ? <span role="group" aria-label="发送方式" className="inline-flex shrink-0 items-center gap-2">
-      <Button variant="secondary" disabled={!steerOk || !typing || busyNow} title={steerOk ? undefined : steerCause ?? "现在不能插入"}
-        // Not allowed at all (not just an empty box): a dashed outline and muted text, so it never reads as a button that works.
-        className={cn(!steerOk && "disabled:cursor-not-allowed disabled:border-dashed disabled:border-line-strong disabled:bg-transparent disabled:text-muted-foreground disabled:opacity-100")}
-        onClick={() => void deliver("steer", value)} data-send-insert="" data-send-way="">插入当前这一轮</Button>
-      {sendButton}
-    </span> : sendButton}
+    {(whyText || wayHint) && <span className={cn("min-w-0 flex-1 basis-[180px] text-right text-caption text-muted-foreground [overflow-wrap:anywhere] max-compact:text-left",
+      !whyText && "max-compact:hidden")}
+      title={whyText ? plan.steerDetail ?? undefined : undefined} data-send-why={whyText ? "" : undefined} data-send-hint="">{whyText ?? wayHint}</span>}
+    {pair && <Segmented role="radiogroup" aria-label="发送方式" ground="card" className="shrink-0" data-send-switch=""
+      onKeyDown={event => {
+        // One tab stop; the arrow keys move between 排队 and 插话 (a radio group).
+        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+        event.preventDefault();
+        const next = steering ? "queue" : steerOk ? "steer" : "queue";
+        setWay(next);
+        event.currentTarget.querySelector<HTMLElement>(`[data-send-option=${next}]`)?.focus();
+      }}>
+      <SegmentedItem role="radio" selected={!steering} tabIndex={steering ? -1 : 0} disabled={!queueAction} onClick={() => setWay("queue")} className="gap-1 px-2.5 text-label" data-send-option="queue">
+        <Icon name="lines" size={14} />排队</SegmentedItem>
+      <SegmentedItem role="radio" selected={steering} tabIndex={steering ? 0 : -1} disabled={!steerOk} title={steerOk ? "插进这一轮，它这一轮里就能看到" : steerCause ?? "现在不能插话"}
+        onClick={() => setWay("steer")} className="gap-1 px-2.5 text-label disabled:cursor-not-allowed disabled:text-muted-foreground disabled:opacity-60" data-send-insert="" data-send-option="steer">
+        <Icon name="next" size={14} />插话</SegmentedItem>
+    </Segmented>}
+    {sendButton}
   </>;
   // Under the box only what the buttons do not already say: why nothing can be sent, or a refusal from the service.
   const said = outlook.below.filter(item => item !== plan.steerNote);
   const steerDescriptionId = useId();
   const shortWindow = useMediaQuery("(max-height: 959px)");
   const steerDetail = plan.steerNote && outlook.below.includes(plan.steerNote) ? plan.steerDetail : null;
-  const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint ? [plan.hint === queueOnlyHint ? "Enter 排队" : plan.hint] : [])];
+  // While the switch shows (a round runs), Enter is the switch's way and the hint beside it says so; only the other way's keys are listed here.
+  const pairHint = pair && queueAction ? (steering ? "⌘/Ctrl+Enter 排队" : steerOk ? "⌘/Ctrl+Enter 插话" : queueAction ? "Enter 排队" : null) : undefined;
+  const hints = [...facts, ...(usage ? [usage] : []), ...(pairHint !== undefined ? (pairHint ? [pairHint] : []) : plan.hint ? [plan.hint === queueOnlyHint ? "Enter 排队" : plan.hint] : [])];
   // What the page's 你能对它做什么 says, from the same plan as the buttons.
   const reach: ComposerSummary = {
     send: { ok: !plan.disabledReason, text: plan.disabledReason ?? (session.kind === "external" ? "保存下来，等人工转交" : running ? "排到这一轮之后，不打断它" : plan.enter === "start" ? "发出后马上开始新的一轮" : outlook.queueNote) },
@@ -433,8 +457,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       notice={guard.notice ? { text: guard.notice, onDismiss: guard.dismiss } : undefined}
       fileDrag={guard.dragging}
       onPasteFiles={files => guard.setNotice(noticeFor(files))}
-      onSend={text => { if (plan.enter) void deliver(plan.enter, text); }}
-      onQueue={plan.modEnter ? text => void deliver(plan.modEnter!, text) : undefined}
+      onSend={text => { if (sendAction) void deliver(sendAction, text); }}
+      onQueue={otherAction ? text => void deliver(otherAction, text) : undefined}
       onQueueUnavailable={() => setOutcome({ text: plan.queueNote ?? "现在不能排到下一轮。", failed: false })}
       onStop={mayStop ? () => setStopOpen(true) : undefined}
       attachments={attachments}
