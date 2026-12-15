@@ -8,6 +8,8 @@ import { exportOriginal, readOriginal, readTaskContext, MaterialError } from "./
 import { ReceiptError, ReceiptStore, dispatchMutation, reconcileReceipt, retryReceipt, record, type VerifiedActor } from "./receipts.js";
 import { prepareRequest, requestTypes, requestSchema, RequestInputError } from "./requests.js";
 import { readManifest } from "./team-manifest.js";
+import { flowProblems, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
+import type { Team } from "@evoloop/contracts/team";
 import { sessionWorkPath } from "./session-work.js";
 import { briefAcceptanceOverview, briefIndex, briefRelays, briefTaskWithRelays } from "./brief.js";
 import { sessionStatus } from "./session-status.js";
@@ -130,6 +132,9 @@ const help = {
     "role|team plan FILE.yml (offline validation, proposed command and SHA-256, no writes)",
     "role|team apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (Role proposal/revision or directed Team rules)",
     "team show --project UUID (current revision and exact names)",
+    "flow plan FILE.yml [--project UUID] (offline validation, flow.configure and SHA-256; with --project also reads team and flows and lists unknown or unbound members and claimed task kinds; no writes)",
+    "flow apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (one revision of one named Flow)",
+    "flow show --project UUID (latest revision of every Flow name)",
     "work assign TASK_UUID --to NAME --task-version N --team-version N --reason TEXT [--operation UUID] --project UUID",
     "work inbox | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID",
     "work handoff approve|send-back TASK_UUID --version N --reason TEXT [--condition N (required for send-back)] [--operation UUID] --project UUID",
@@ -208,6 +213,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     const { hash, intent } = await readManifest(args.words[2]!, action);
     return { status: "preview", hash, intent };
   }
+  if (action === "flow" && args.words[1] === "plan" && !option(args, "project")) {
+    check(args, 3, ["project"]);
+    const { hash, intent } = await readManifest(args.words[2]!, "flow");
+    return { status: "preview", hash, intent, references: "unchecked" };
+  }
   if (!env.EVOLOOP_TOKEN) throw new UsageError("Set EVOLOOP_TOKEN using a private environment; do not pass it as a command argument.");
   const timeoutMs = Number(env.EVOLOOP_TIMEOUT_MS ?? 15000);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new UsageError("EVOLOOP_TIMEOUT_MS must be 1..300000.");
@@ -236,6 +246,29 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
       throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
     return issue(manifest.command(operation()));
+  }
+  if (action === "flow" && args.words[1] === "plan") {
+    check(args, 3, ["project"]);
+    const manifest = await readManifest(args.words[2]!, "flow");
+    if (manifest.projectId !== project()) throw new UsageError("Project mismatch. The file names another project.");
+    const intent = manifest.intent as { name: string; spec: FlowSpec };
+    const team = record(await client.get(`/api/projects/${project()}/team`));
+    const flows = record(await client.get(`/api/projects/${project()}/flows`));
+    const problems = flowProblems(intent.name, intent.spec, (record(team?.spec) as Team | undefined) ?? null,
+      Array.isArray(flows?.items) ? flows.items as FlowRevision[] : []);
+    if (problems.length) throw new RequestInputError("Flow references are invalid: " + problems.map(p => `${p.path}: ${p.message}`).join("; "));
+    return { status: "preview", hash: manifest.hash, intent: manifest.intent, references: "checked", teamVersion: team?.version ?? null };
+  }
+  if ((action === "flow") && args.words[1] === "apply") {
+    check(args, 3, ["project", "operation", "hash"]);
+    const manifest = await readManifest(args.words[2]!, "flow");
+    if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
+      throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
+    return issue(manifest.command(operation()));
+  }
+  if (action === "flow" && args.words[1] === "show") {
+    check(args, 2, ["project"]);
+    return client.get(`/api/projects/${project()}/flows`);
   }
   if (action === "team" && args.words[1] === "show") {
     check(args, 2, ["project"]);

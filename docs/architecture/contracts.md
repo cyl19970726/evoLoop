@@ -624,6 +624,25 @@
 
 合同见 `packages/contracts/src/team.ts`，执行见 `packages/core/src/team.ts` 和 `apps/coordinator/src/direct-input/integration.ts`，派发复查见 `packages/core/src/session-messages/index.ts` 与 `apps/coordinator/src/session-line/pump.ts`。个人交接不伪造 Session、Run、交付或验收。
 
+### 流转 Flow
+
+Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列。一种工作写一份：这类任务交付以后排给谁检查、检查没通过回给谁、多久没人接就找统筹。每一步写**团队成员名**，不写职责：同一职责的几个席位靠成员名区分。
+
+| 字段 | 规则 |
+| --- | --- |
+| `name` | 项目内唯一，`^[a-z][a-z0-9-]{0,62}$`，按名字各自追加版本 |
+| `spec.for.taskKind` | 至少一种 Task 类型（`kind`）；同一项目两份现行 Flow 不能认领同一种 |
+| `spec.checks[]` | 1 到 10 步，`id` 在 Flow 内唯一；`to` 是 1 到 10 个当前团队成员名，成员须绑定 Session；`required` 默认 `true`，全为 `false` 时拒绝 |
+| `spec.onNotUsed` | 第一版只收 `author` |
+| `spec.escalate.notStarted` | 可选，`5m` 到 `24h` |
+
+| 命令或查询 | 合同 |
+| --- | --- |
+| `flow.configure` | 管理决定权。按 `name` 和 `expectedVersion` 追加一版；`spec: null` 退役这个名字，历史保留。写入时核对当前团队版本里每个成员名都存在且绑定了 Session，并记下所核的团队版本；再核对没有别的现行 Flow 认领同一种任务。拒绝码 `FLOW_MEMBER_INVALID`、`FLOW_KIND_CLAIMED`、`VERSION_CONFLICT`、`FLOW_NOT_FOUND` |
+| 项目下的 `GET /flows` | 每个名字的最新一版，退役的 `spec` 为 `null` |
+
+存储是只追加的 `flow_revision`（迁移 160），视图 `flow_current` 取每个名字的最新一版。本版只保存和核对清单，引擎还不按它排验收。合同见 `packages/contracts/src/flow.ts`，执行见 `packages/core/src/flow.ts`，命令见[用 YAML 写流转](../development/agent-cli.md#用-yaml-写流转)。
+
 ### 同职责容量与职责增减
 
 **负责什么。** 决定同一 Role 增减 Session，以及新增或撤回长期职责（DEC-038、DEC-059）。

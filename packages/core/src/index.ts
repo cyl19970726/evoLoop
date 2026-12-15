@@ -29,6 +29,7 @@ export { NativeInputService } from "./native-input/index.js";
 import type { SessionMessageCommand } from "@evoloop/contracts/session-messages";
 import { reviewPersonalHandoff } from "./handoff-review.js";
 import { applyTeam, guardTeamCommand } from "./team.js";
+import { applyFlow } from "./flow.js";
 export * from "./communication.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
 import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
@@ -337,6 +338,7 @@ export class WorkflowService {
     if (command.type === "task.handoff.approve" || command.type === "task.handoff.sendBack")
       return reviewPersonalHandoff(tx, principal, command, now, this.deps,
         nested => this.apply(tx, principal, nested, now, subjectsFor, methodResultReview, bypassedStaffingChecks));
+    if (command.type === "flow.configure") return applyFlow(tx, principal, command, now);
     if (command.type === "team.configure" || command.type === "team.dispatch" ||
         command.type === "task.handoff.respond" || command.type === "task.handoff.release")
       return applyTeam(tx, principal, command, now, this.deps);
@@ -1466,6 +1468,10 @@ export class WorkflowService {
   }
   getTeam(principal: Principal, projectId: string) {
     return this.read(principal, projectId, reader => reader.team?.current() ?? Promise.resolve(null));
+  }
+  /** The latest revision of every Flow name in the project, retired ones included (spec null). */
+  getFlows(principal: Principal, projectId: string) {
+    return this.read(principal, projectId, async reader => ({ items: await reader.flows?.current() ?? [] }));
   }
   listPersonalHandoffs(principal: Principal, projectId: string, after: string | null, limit: number) {
     return this.read(principal, projectId, async reader => {

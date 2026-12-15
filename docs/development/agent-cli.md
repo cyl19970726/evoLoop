@@ -111,6 +111,21 @@ evoloop team apply "$TEAM_FILE" --project "$PROJECT" --hash "$TEAM_HASH"
 evoloop team show --project "$PROJECT"
 ```
 
+### 用 YAML 写流转
+
+Flow 写一种工作交付后排给谁检查、没通过回给谁、多久没人开工找统筹。步骤里写团队成员名，所以先 `team apply`，再写 Flow。示例在 `examples/flows/`，格式和校验规则见[流转合同](../architecture/contracts.md#流转-flow)。
+
+```sh
+node apps/cli/dist/main.js flow plan examples/flows/dev-team.flow.yml
+evoloop flow plan "$FLOW_FILE" --project "$PROJECT"
+evoloop flow apply "$FLOW_FILE" --project "$PROJECT" --hash "$FLOW_HASH"
+evoloop flow show --project "$PROJECT"
+```
+
+1. 不带 `--project` 的 `flow plan` 只做本地校验，和 role、team 同一套：一个普通 YAML 文档，拒绝重名键、锚点、别名、标签和未知字段，返回 `flow.configure` 意图和原文件的 `hash`。
+2. 带 `--project` 时还读当前团队和现行 Flow，指出步骤引用了不存在或没绑会话的成员、和别的 Flow 认领了同一种任务。有问题时以退出码 2 列出，不写入。
+3. `expectedVersion` 填这个名字的当前版本，新名字填 0。`flow apply` 核对项目和摘要后提交，服务再按同样规则核一遍。改版后用 `flow show` 读回。
+
 ### 交给某个人或某个会话
 
 以下命令使用已配置的 `EVOLOOP_PROJECT`。调度人先从 `team show` 取当前版本和确切名称，从 `task "$TASK"` 取 Task 版本。交给另一职责时，先为对方登记范围清晰的 Task，在正文中写回原案引用、允许使用的材料、交付证据和验收人。原案仍由原负责人跟进。

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { workflowCommands } from "./workflow.js";
 import { runtimeCommands } from "./runtime.js";
 import { teamCommands } from "./team.js";
+import { flowCommands } from "./flow.js";
 import { roleCommands } from "./roles.js";
 import { scheduleCommands } from "./scheduling.js";
 import { discussionCommands } from "./discussions.js";
@@ -69,7 +70,8 @@ export type { TaskTimingInput, TaskTimingView, TaskTimingCommand, TaskTimingSeri
 export const documentBasisSchema = z.strictObject({ documentId: idSchema, revisionId: idSchema });
 export type DocumentBasis = z.infer<typeof documentBasisSchema>;
 const basisSchema = z.array(documentBasisSchema).min(1).max(20);
-export const taskKindSchema = z.enum(["implementation", "research", "validation", "defect", "documentation", "operation"]);
+import { taskKindSchema } from "./task-kind.js";
+export { taskKindSchema };
 /** A Task's method: the project skill (`.agents/skills/<name>/SKILL.md`) that says how this kind of work is done and accepted. `new` marks a kind not done before. */
 export const taskMethodSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 export const NEW_TASK_METHOD = "new";
@@ -100,6 +102,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...runtimeCommands,
   ...roleCommands,
   ...teamCommands,
+  ...flowCommands,
   ...residentCommands,
   ...sessionMessageCommands,
   ...sessionAssignmentCommands,
