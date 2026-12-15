@@ -606,6 +606,13 @@
 
 团队成员名用于点名交接。`routes`、`roleRoutes` 已废弃，历史表保留。三条规则适用于普通消息、即时输入和派单入口。项目权限、会话范围、即时输入启动或插入授权及运行授权仍分别核对。决定请求的发起、简报和撤回按各自命令权限处理。[YAML 和派单命令](../development/agent-cli.md#用-yaml-定义职责并点名派单)
 
+**通道和通知写进 `team.yml`。** 团队清单可以再写两项，写了就由它决定这个项目的通路，私有 integrations 里同一项目的对应条目不再生效；没写的项目照旧用私有文件。
+
+- `channels`：谁能直接给谁发消息。`{between: [成员名…], within: task}` 表示这些成员只在共同参与的开放 Task 里互相发（规则二仍要求两边都是参与者，`channels` 再收窄到写出的组合）；`within: project` 表示随时可发（每个方向一条显式授权）。`{from: [成员名或身份…], to: 成员名, steer: true}` 表示这些发送者随时可给该成员的 Session 发消息，`steer` 再允许插入正在跑的 Turn，`start` 允许直接开 Turn。它代替 `sessionMessages.grants` 和 `directInputs.grants`。写了 `channels` 的项目，Flow 检查发送者自动能给每个成员的 Session 发检查项。
+- `notices`：`{to: 成员名, sender: 身份, level: all|immediate}`。结果通知包发给这个成员的 Session，由 `sender` 发出。`immediate` 只送立即级通知，汇总级留给每日汇总。它代替 `leaderResultNotices.targets`。
+- 写了其中任一项，职责到身份的映射也改由成员表给出（一个职责只有一个成员身份时），代替 `residentQueue.roleActors`。
+- `enabled`、轮询间隔、通知包开关这些实例级开关仍在私有文件。协调器每 5 秒重读各项目最新的团队版本；启动和每次来源变化时，日志逐个项目写明消息、通知和职责身份来自 `team.yml` 还是私有文件。成员的 Session 关闭后，指向它的授权随之失效。
+
 | 命令或查询 | 合同 |
 | --- | --- |
 | `team.configure` | 管理决定权。整份替换并追加版本。只绑定试行或启用中的职责。会话须 ready 且签署身份匹配。传当前版本、理由和 `spec: null` 可清空点名目录。合同在 `@evoloop/contracts/team-spec`，经 `manifestCommandSchema` 核对，见下面流转一节 |

@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { teamSchema } from "@evoloop/contracts/team-spec";
+import { composeTeams, compositionReport, type TeamComposition } from "../src/team-composition.js";
+
+const P = "00000000-0000-4000-8000-000000000001", Q = "00000000-0000-4000-8000-000000000002";
+const role = (n: number) => `00000000-0000-4000-8000-0000000001${String(n).padStart(2, "0")}`;
+const session = (n: number) => `00000000-0000-4000-8000-0000000002${String(n).padStart(2, "0")}`;
+const team = teamSchema.parse({
+  members: [
+    { name: "leader", roleId: role(1), actorId: "lead", sessionId: session(1) },
+    { name: "dev", roleId: role(2), actorId: "dev", sessionId: session(2) },
+    { name: "check", roleId: role(3), actorId: "check", sessionId: session(3) },
+    { name: "check-2", roleId: role(3), actorId: "check-2", sessionId: session(4) },
+  ],
+  routes: [],
+  channels: [
+    { between: ["dev", "check"], within: "task" },
+    { between: ["dev", "leader"], within: "project" },
+    { from: ["owner", "leader"], to: "dev", steer: true },
+  ],
+  notices: { to: "leader", sender: "notice-bot", level: "immediate" },
+});
+const sessions = new Map([1, 2, 3, 4].map(n => [session(n), { cwd: "/work", roleId: role(n === 4 ? 3 : n) }]));
+const composition: TeamComposition = { projectId: P, team, sessions };
+const other = { projectId: Q, sessionId: session(9), senderActorId: "x", receiverActorId: "y", receiverRoleId: role(9), cwd: "/q", enabled: true, senderKind: "local" as const };
+const config = () => ({
+  sessionMessages: { enabled: true, grants: [other, { ...other, projectId: P, senderActorId: "stale" }] },
+  directInputs: { enabled: true, grants: [{ projectId: P, sessionId: session(2), senderActorId: "stale", canSteer: true, canStart: true }] },
+  leaderResultNotices: { enabled: true, targets: [{ projectId: P, sessionId: session(9), receiverRoleId: role(9), receiverActorId: "old", senderActorId: "old-bot" }] },
+  residentQueue: { roleActors: [{ projectId: P, roleId: role(9), actorId: "old" }, { projectId: Q, roleId: role(9), actorId: "q" }] },
+  flowCheckSenders: [{ projectId: P, sender: "flow-dispatcher" }],
+});
+
+test("a team with channels and notices replaces its project's private grants, target and Role actors, and only its project's", () => {
+  const out = composeTeams(config(), [composition]);
+  const grants = out.sessionMessages.grants.filter(g => g.projectId === P).map(g => `${g.senderActorId}>${g.receiverActorId}`).sort();
+  assert.deepEqual(grants, ["dev>lead", "flow-dispatcher>check", "flow-dispatcher>check-2", "flow-dispatcher>dev", "flow-dispatcher>lead",
+    "lead>dev", "owner>dev"]);
+  assert.ok(out.sessionMessages.grants.includes(other));
+  assert.deepEqual(out.directInputs.grants.map(g => [g.senderActorId, g.canSteer, g.canStart]), [["owner", true, false], ["lead", true, false]]);
+  assert.deepEqual(out.leaderResultNotices.targets, [{ projectId: P, sessionId: session(1), receiverRoleId: role(1), receiverActorId: "lead",
+    senderActorId: "notice-bot", level: "immediate" }]);
+  // check and check-2 share a Role, so that Role names no single actor.
+  assert.deepEqual(out.residentQueue.roleActors.filter(r => r.projectId === P).map(r => r.actorId).sort(), ["dev", "lead"]);
+  assert.ok(out.residentQueue.roleActors.some(r => r.projectId === Q));
+  assert.deepEqual([...out.teamTaskChannels.get(P)!].sort(), ["check\ndev", "dev\ncheck", "dev\nlead", "lead\ndev"]);
+  assert.deepEqual(compositionReport([composition]), [{ projectId: P, messages: "team", notices: "team", roleActors: "team" }]);
+});
+
+test("a member without a live Session gets no grant, and a team without channels or notices changes nothing", () => {
+  const out = composeTeams(config(), [{ ...composition, sessions: new Map([...sessions].filter(([id]) => id !== session(2))) }]);
+  assert.ok(!out.sessionMessages.grants.some(g => g.receiverActorId === "dev"));
+  assert.deepEqual(out.directInputs.grants, []);
+  const plain = { projectId: P, team: teamSchema.parse({ members: team.members, routes: [] }), sessions };
+  const untouched = composeTeams(config(), [plain]);
+  assert.deepEqual(untouched.sessionMessages, config().sessionMessages);
+  assert.equal(untouched.teamTaskChannels.size, 0);
+  assert.deepEqual(compositionReport([plain]), []);
+});
+
+test("team.yml refuses a channel to an unbound member and notices sent by the receiver itself", () => {
+  const members = [{ name: "a", roleId: role(1), actorId: "a", sessionId: session(1) }, { name: "b", roleId: role(2), actorId: "b" }];
+  assert.throws(() => teamSchema.parse({ members, routes: [], channels: [{ from: ["owner"], to: "b" }] }), /bound to a Session/);
+  assert.throws(() => teamSchema.parse({ members, routes: [], channels: [{ between: ["a", "zz"], within: "task" }] }), /registered member/);
+  assert.throws(() => teamSchema.parse({ members, routes: [], notices: { to: "a", sender: "a" } }), /another identity/);
+});
