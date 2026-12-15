@@ -150,8 +150,8 @@ export const scenes = [
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...index, items: index.items.map(mine) }) });
     }); } },
   { name: "journey", path: p("journey"), widths: [1440, 390, 1024],
-    ready: both(heading("目标与里程碑"), text("首个可用版本"),
-      page => page.getByRole("link", { name: "记录里程碑回看", exact: true }).waitFor()),
+    ready: both(heading("目标与里程碑"), text("首个可用版本")),
+    prepare: page => page.getByRole("link", { name: "记录里程碑回看", exact: true }).waitFor(),
     before: page => page.route(`**/api/projects/${projectId}/stages/milestones*`, async route => {
       const response = await route.fetch();
       const projection = await response.json();
