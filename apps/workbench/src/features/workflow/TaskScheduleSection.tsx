@@ -10,7 +10,7 @@ import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { href } from "../../shared/ui/shared";
 import { CommandForm, type FormField } from "../../shared/command";
 import { seriesCurrentPromptCommand, seriesFuturePromptCommand, taskStateLabel } from "./taskCommands";
-import { ActionRow, Fact, Fine, ReadNote, TabSection, reasonField } from "./TaskForms";
+import { ActionRow, Fact, Say, ReadNote, TabSection, reasonField } from "./TaskForms";
 import { formatScheduled, nextTimingLabel, repeatLabel, timingFormPayload, timingStopPayload, timingVersion, timingWaitingText } from "./taskTimingPresentation";
 import { browserTimezone } from "./taskCreate";
 import { timeFieldValue, timezoneOptions } from "../../shared/zonedTime";
@@ -104,9 +104,9 @@ export function TaskScheduleSection({ context, detail }: { context: MutationCont
     {versionError && <p role="alert" className="text-label text-destructive">执行时间暂不可核对：{versionError}</p>}
     {read.data !== undefined && (timing ? <TimingFacts projectId={projectId} timing={timing} />
       : <p className="text-label text-text-secondary">这项任务没有执行时间。</p>)}
-    {read.data !== undefined && !editableThis && <Fine>本次任务已经开始或结束，本次的执行依据保持固定。{timing?.repeat === "daily" ? "仍可修改以后的要求或停止以后重复。" : ""}</Fine>}
+    {read.data !== undefined && !editableThis && <Say>本次任务已经开始或结束，本次的执行依据保持固定。{timing?.repeat === "daily" ? "仍可修改以后的要求或停止以后重复。" : ""}</Say>}
     {shown.length > 0 && <div className="flex flex-col">{shown.map(action => <ActionRow key={action.key} title={action.title} description={action.description}>{action.form}</ActionRow>)}</div>}
-    {hidden > 0 && <Fine>另有 {hidden} 项时间调整需要任务决定权限，当前身份不能执行。</Fine>}
+    {hidden > 0 && <Say>另有 {hidden} 项时间调整需要任务决定权限，当前身份不能执行。</Say>}
   </TabSection>;
 }
 

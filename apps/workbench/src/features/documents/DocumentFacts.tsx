@@ -149,7 +149,6 @@ export function DocumentFacts({ projectId, detail, revision, body, actorId, revi
     <Block title={originalTitle} defaultOpen={false}>{original}</Block>
     {revise && <Block title="修订与发布" defaultOpen={false}>{revise}</Block>}
     {!!reportLinks?.length && <Block title={`报告里的站内链接 · ${reportLinks.length}`} defaultOpen={false}>
-      <p className="mb-1 text-caption text-muted-foreground">打开后可以用浏览器返回这份报告。</p>
       <ul className="flex flex-col gap-1">{reportLinks.map(link => <li key={link.href}>
         <a href={link.href} className="text-label text-primary [overflow-wrap:anywhere] hover:underline">{link.label}</a>
       </li>)}</ul>

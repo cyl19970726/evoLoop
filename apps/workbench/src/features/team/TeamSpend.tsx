@@ -30,7 +30,7 @@ export function TeamSpendSection({ spend, usage, failed, looks }: { spend: Spend
       <h2 id="team-spend" className={pageHeading}>花了多少{spend && <span className={pageCount}> · 今天 {amountText(spend.today)} · 近 7 天 {amountText(spend.week)}</span>}</h2>
       {at && <span className="ml-auto rounded-full border border-border px-2.5 py-0.5 text-caption text-text-secondary" data-spend-cutoff="">截至今天 {at} · {spendDayNote}</span>}
     </div>
-    {failed ? <p className="m-0 text-small text-text-secondary">用量这次没有读到，所以这里不写数。</p> : !spend || !usage ? <p className={cn(pageMuted, "m-0")}>正在读用量…</p> : <>
+    {failed ? <p className="m-0 text-small text-text-secondary">用量这次没有读到，所以这里不写数。</p> : !spend || !usage ? <p className="m-0 text-small text-text-secondary">正在读用量…</p> : <>
       <p className="m-0 max-w-[900px] text-body text-foreground [overflow-wrap:anywhere]" data-spend-sentence="">{sentenceOf(spend, at)}</p>
       <div className="grid min-w-0 grid-cols-1 gap-3 desktop:grid-cols-[3fr_2fr]">
         <div className={cn(pagePanel, "flex flex-col gap-4 py-4")}>
@@ -40,12 +40,14 @@ export function TeamSpendSection({ spend, usage, failed, looks }: { spend: Spend
         <Cap usage={usage} spend={spend} dayStart={dayStart} />
       </div>
       <DutyTable spend={spend} looks={looks} />
-      <dl className="m-0 grid grid-cols-1 gap-x-8 gap-y-1.5 text-caption text-text-secondary compact:grid-cols-2" data-spend-definitions="">
+      <details className="group" data-spend-definitions="">
+      <summary className="w-fit cursor-pointer rounded-sm text-label text-text-secondary outline-none hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">口径</summary>
+      <dl className="m-0 mt-2 grid grid-cols-1 gap-x-8 gap-y-1.5 text-small text-text-secondary compact:grid-cols-2">
         <div><dt className="inline font-semibold text-foreground">用量：</dt><dd className="inline m-0">模型读进去的加写出来的，按模型自己的计数，不折成钱。读进去的里面包括重读前面读过的内容{spend.parts && spend.today ? `（今天占 ${Math.round(spend.parts.reread / spend.today * 100)}%）` : ""}，每日上限也按读进去的总数算。</dd></div>
         <div><dt className="inline font-semibold text-foreground">一天：</dt><dd className="inline m-0">北京时间 08:00 到第二天 08:00。“今天”{hours !== null ? `才过 ${Number(hours.toFixed(1))} 小时` : "还没过完"}；“平时”是前 6 天里有记录的那些天的平均。</dd></div>
         <div><dt className="inline font-semibold text-foreground">截止：</dt><dd className="inline m-0">{at ? `读于今天 ${at}（北京时间）。` : "读取时间没读到。"}每项职责是它名下所有智能体加起来。</dd></div>
-        <div><dt className="inline font-semibold text-foreground">运行时长：</dt><dd className="inline m-0">服务还没有给出每个智能体忙了多久，这里先不画。</dd></div>
       </dl>
+      </details>
     </>}
   </section>;
 }
@@ -98,7 +100,7 @@ function DayStack({ spend, looks, hours }: { spend: Spend; looks: SpendLooks; ho
 
 function Parts({ spend }: { spend: Spend }) {
   const parts = spend.parts;
-  if (!parts || !spend.today) return <p className={cn(pageMuted, "m-0")}>今天的用量里重读、新读入和写出各多少，这次没有读到。</p>;
+  if (!parts || !spend.today) return <p className="m-0 text-small text-text-secondary">今天的用量里重读、新读入和写出各多少，这次没有读到。</p>;
   const total = parts.reread + parts.fresh + parts.written;
   const rows = [
     { key: "reread", label: "重读前面读过的", value: parts.reread, className: "bg-figure-rest" },
@@ -109,7 +111,6 @@ function Parts({ spend }: { spend: Spend }) {
   return <div className="flex flex-col gap-2 border-t border-border pt-3" data-spend-parts="">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <span className="text-label text-text-secondary">今天这 {amountText(spend.today)} 是什么</span>
-      <span className={pageMuted}>按字数算，不折成钱</span>
     </div>
     <span role="img" aria-label={rows.map(row => `${row.label} ${pct(row.value)}`).join("，")} className="flex h-2.5 min-w-0 overflow-hidden rounded-full bg-border">
       {rows.map(row => <span key={row.key} className={cn("figure-grow-x", row.className)} style={{ width: `${row.value / total * 100}%`, minWidth: row.value > 0 ? 3 : 0 }} />)}
@@ -212,7 +213,6 @@ function DutyTable({ spend, looks }: { spend: Spend; looks: SpendLooks }) {
         <span role="cell">{tagView(spend.ratio !== null ? { kind: spend.ratio >= 1.15 ? "up" : spend.ratio <= 0.85 ? "down" : "same", text: (usualPhrase(spend.ratio) ?? "").replace(/^是/, "") } : null)}</span>
         <b className="font-semibold tabular-nums" role="cell">{amountText(spend.week)}</b>
       </div>
-      <p className={cn(pageMuted, "m-0")}>颜色越深用得越多；点一项职责看它名下每个智能体。</p>
     </div> : <ul className="m-0 flex list-none flex-col gap-2 p-0">
       {spend.duties.map(duty => <li key={duty.key} className="rounded-md border border-border px-3 py-2.5" data-spend-duty={duty.name}>
         <CollapsibleRow className="gap-2" triggerClassName="w-full self-stretch text-foreground hover:text-foreground [&>svg:first-child]:hidden" summary={<span className="flex min-w-0 flex-1 flex-col gap-1.5">

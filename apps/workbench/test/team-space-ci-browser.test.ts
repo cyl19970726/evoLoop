@@ -95,6 +95,7 @@ test("团队: the sentence, four figures, 出了状况的, people by duty and th
     const duty = spend.locator("[data-spend-duty]").first();
     await duty.locator("xpath=ancestor-or-self::*[self::button][1]").or(duty.getByRole("button").first()).first().click();
     await spend.locator("[data-spend-agent]").first().waitFor();
+    await spend.locator("[data-spend-definitions] summary").click();
     assert.match(await spend.locator("[data-spend-definitions]").innerText(), /北京时间 08:00 到第二天 08:00/);
 
     // 5. No sideways scroll on a phone.

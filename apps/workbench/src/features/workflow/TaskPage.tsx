@@ -84,7 +84,7 @@ function assignmentRecordRequested(path: string, projectId: string, taskId: stri
 /** The one line the task's text gives its timing; changing it is in 任务操作. */
 function TimingLine({ projectId, taskId, onOpen }: { projectId: string; taskId: string; onOpen(): void }) {
   const read = useTaskTiming(projectId, taskId);
-  if (!read.data) return read.error ? <p className="text-caption text-muted-foreground">执行时间暂不可读取：{errorText(read.error)}</p> : null;
+  if (!read.data) return read.error ? <p className="text-small text-text-secondary">执行时间暂不可读取：{errorText(read.error)}</p> : null;
   return <p className="text-label text-text-secondary">定时任务：{timingSummary(read.data)} · <Button variant="link" onClick={onOpen}>调整定时任务</Button></p>;
 }
 
@@ -170,7 +170,6 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     return () => window.cancelAnimationFrame(frame);
   }, [attentionJump]);
   const wasActive = useRef(active);
-  const [observedAt, setObservedAt] = useState<Date | null>(null);
   const [reading, setReading] = useState(false);
   const leaderRequestRef = useRef(0);
   const mismatchRef = useRef("");
@@ -249,7 +248,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     api(token).task(projectId, id).then(value => {
       if (!active) return;
       if (!validTaskDetail(value, id)) throw new Error("任务记录没读到：响应缺少必要字段");
-      setDetail(value); setObservedAt(new Date()); setReading(false);
+      setDetail(value); setReading(false);
     }).catch(cause => { if (active) { setError(errorText(cause)); setReading(false); } });
     return () => { active = false; };
   }, [token, projectId, id, refresh, readVersion]);
@@ -409,13 +408,12 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     render: () => <PeekBoundary><TaskDocumentPeek projectId={projectId} documentId={detail.task.contentDocumentId} revisionId={detail.task.contentRevisionId} relation="主正文 · 任务固定的修订" /></PeekBoundary>,
   });
   const body = <CentreSection id={`${panelId("overview")}-body`} icon="document" title="正文" data-task-body=""
-          meta={panel ? <Button variant="link" className="text-label" onClick={openContent}>在右栏核对固定原件</Button>
-            : <a className="text-label text-primary hover:underline" href={href(projectId, "document", detail.task.contentDocumentId, detail.task.contentRevisionId)}>阅读固定原件</a>}>
+          meta={panel ? <Button variant="link" className="text-label" title="正文来自任务固定的主文档修订；修改走“任务操作”里的“更新任务内容”，不从文档页绕过任务。" onClick={openContent}>在右栏核对固定原件</Button>
+            : <a title="正文来自任务固定的主文档修订；修改走“任务操作”里的“更新任务内容”，不从文档页绕过任务。" className="text-label text-primary hover:underline" href={href(projectId, "document", detail.task.contentDocumentId, detail.task.contentRevisionId)}>阅读固定原件</a>}>
           {arrangement && Number.isFinite(Date.parse(detail.revision.createdAt)) && <p className={pageMuted} data-task-body-revision="">
-            本版任务修订于 <time dateTime={detail.revision.createdAt}>{date(detail.revision.createdAt)}</time>。跟进记录单独更新。
+            本版任务修订于 <time dateTime={detail.revision.createdAt}>{date(detail.revision.createdAt)}</time>
           </p>}
           <MarkdownBody source={detail.task.content} identity={`task-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks />
-          <p className="text-caption text-muted-foreground">正文来自任务固定的主文档修订；修改走“任务操作”里的“更新任务内容”，不从文档页绕过任务。</p>
         </CentreSection>;
   const stopCondition = detail.proposal?.stopCondition?.trim();
   const hasConditionReview = !!latestTaskReview(detail.observations ?? [])?.conditionReview;
@@ -428,7 +426,6 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       {sessionReturn && <ReturnLink projectId={projectId} href={sessionReturn.href} place={sessionReturn.place} label={sessionReturn.label} />}
       {viewSwitch}
       <span className="flex-1" />
-      <span className="text-caption text-muted-foreground">{reading ? "正在核对当前任务…" : observedAt ? `读于 ${date(observedAt.toISOString())}` : "尚未读回"}</span>
       <Button size="compact" variant="ghost" onClick={rereadTask}>重新读取当前任务</Button>
       {/* Below 1100px the right column is a drawer: its facts open from here. */}
       {panel && <Button size="compact" className="min-[1100px]:hidden" onClick={() => panel.setOpen(true)}>任务信息</Button>}
@@ -473,7 +470,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
       historical={!!selectedRevision} readBlock={writeBlock || opinionStatus} onReread={rereadTask} />}
     {arrangement && <TaskFollowUpSummary followUp={arrangement} href={attentionHref(href(projectId, "task", id))}
       checking={reading || attention.checking} onOpen={() => openAttention("task-follow-up")} />}
-    {currentAttention && openTask && attentionUnavailable && <p className={cn(pageMuted, "-mt-3")} role="status" data-task-follow-up-error="">
+    {currentAttention && openTask && attentionUnavailable && <p className="-mt-3 text-small text-text-secondary" role="status" data-task-follow-up-error="">
       {!attention.isError && attention.data === null
         ? "当前身份无权查看跟进安排。" : "跟进安排暂时读不到，请重新读取当前任务。"}
     </p>}
@@ -509,15 +506,14 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
         {goal && <CentreSection id={`${panelId("overview")}-goal`} icon="target" title="目标">
           <MarkdownBody source={goal} identity={`task-goal-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks />
         </CentreSection>}
-        <TaskAfterClose id={`${panelId("overview")}-after`} projectId={projectId} taskId={id} closed={detail.task.state === "done" || detail.task.state === "cancelled"} />
+        <TaskAfterClose id={`${panelId("overview")}-after`} projectId={projectId} taskId={id} />
         {body}
         <CentreSection id={`${panelId("overview")}-progress`} icon="message" title="进展与讨论" className="gap-3 border-t border-border pt-6" data-task-progress="">
           <TaskProgressTimeline projectId={projectId} detail={detail} leader={leaderTask} leaderState={leaderState} actorId={context.principal.actorId}
             historyHref={linkForTab("history")} openHistory={() => selectTab("history")} currentInHeader={readerView} />
           <TimingLine projectId={projectId} taskId={id} onOpen={openSchedule} />
           <TaskCollaborationThread projectId={projectId} taskId={id} refresh={refresh + readVersion} from={taskOrigin(projectId, detail.task, context.principal.actorId)} />
-          <details data-task-owner="" className="border-t border-border pt-3"><summary className="w-fit cursor-pointer text-label font-medium text-primary hover:underline">负责职责与同职责的其他智能体</summary>
-            <p className="mt-2 text-caption text-muted-foreground">职责是持续的分工，具体承接看右栏的绑定与接受记录；同职责的其他智能体不代表承接了本任务。</p>
+          <details data-task-owner="" className="border-t border-border pt-3"><summary title="职责是持续的分工，具体承接看右栏的绑定与接受记录；同职责的其他智能体不代表承接了本任务。" className="w-fit cursor-pointer text-label font-medium text-primary hover:underline">负责职责与同职责的其他智能体</summary>
             <div className="mt-2"><TaskOwner projectId={projectId} from={taskOrigin(projectId, detail.task, context.principal.actorId)} owner={detail.task.owner} readKey={`${refresh}:${readVersion}:${detail.revision.id}`} onResolved={setResponsibleName} /></div></details>
         </CentreSection>
       </TabsContent>

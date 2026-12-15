@@ -149,10 +149,9 @@ test("the run-blocked bar is one plain line, goes to the affected object, and �
     assert.equal(await rows.count(), 2, "the list has as many rows as the line says");
     assert.match(await rows.first().innerText(), /统筹 Leader/);
     assert.equal((await holdRow.locator("[data-waiting-title]").innerText()).trim(), (await line(page).innerText()).trim().split("\n")[0], "the row says the bar's own sentence");
-    const emptyLine = page.locator("[data-waiting-folded]");
-    await emptyLine.waitFor();
-    assert.match(await emptyLine.innerText(), /待我决定.*待我验收.*等我使用的交付.*依据变化.*用量与上下文告警/);
-    assert.doesNotMatch(await emptyLine.innerText(), /只有你能办的运行问题/, "the kind with content is not folded");
+    const emptyKinds = await page.locator("[data-today-block=waiting] [data-waiting-count]").getAttribute("title") ?? "";
+    assert.match(emptyKinds, /待我决定.*待我验收.*等我使用的交付.*依据变化.*用量与上下文告警/);
+    assert.doesNotMatch(emptyKinds, /只有你能办的运行问题/, "the kind with content is not among the empty ones");
     assert.equal(await page.locator("[data-today-block=waiting] [data-waiting-row]").first().getAttribute("data-waiting-row"), "runtime", "the runtime problem is first");
     await scrollWaitingRowIntoView(page);
     await shot(page, `today-runtime-${width}`);
