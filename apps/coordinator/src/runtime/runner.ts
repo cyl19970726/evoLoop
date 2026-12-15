@@ -510,10 +510,10 @@ export class RuntimeRunner {
       if(this.workspaceRuntime!==runtime||this.stopped||!this.available)return;
       for(const listener of this.workspaceUpdates)try{listener(event)}catch{/* observers cannot break transport */}
     })??null;
-    this.unsubscribeRuntimeEvent=runtime.onEvent(event=>{
+    this.unsubscribeRuntimeEvent=runtime.onEvent?.(event=>{
       if(this.workspaceRuntime!==runtime||this.stopped)return;
       for(const listener of this.runtimeEvents)try{listener(event)}catch{/* observers cannot break transport */}
-    });
+    })??null;
     this.unsubscribeDisconnect = runtime.onDisconnect(reason => {
       if (this.stopped||this.workspaceRuntime!==runtime) return;
       this.available = false;
