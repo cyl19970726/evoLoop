@@ -124,6 +124,39 @@ test("Team shows only the signed-in recipient's current handoffs and returns to 
     await handoffs.getByText("待确认接手", { exact: true }).waitFor();
     assert.deepEqual(writes, []);
 
+    // Hold the workspace navigation frame until the handoff has taken focus. Exercise the
+    // focus fallback when it can read activeElement but did not observe that focusin event.
+    await page.evaluate(`(() => {
+      const requestFrame = window.requestAnimationFrame;
+      const hideHandoffFocus = event => {
+        if (event.target.matches("[data-personal-handoff]")) event.stopImmediatePropagation();
+      };
+      document.addEventListener("focusin", hideHandoffFocus, true);
+      window.requestAnimationFrame = callback => {
+        if (new URLSearchParams(location.search).get("section") !== "personal-handoff") {
+          return requestFrame.call(window, callback);
+        }
+        window.requestAnimationFrame = requestFrame;
+        return requestFrame.call(window, timestamp => {
+          document.addEventListener("test:restore-workspace-focus", () => {
+            document.removeEventListener("focusin", hideHandoffFocus, true);
+            callback(timestamp);
+          }, { once: true });
+          document.documentElement.dataset.workspaceFocusHeld = "true";
+        });
+      };
+    })()`);
+    await own.click();
+    await page.waitForFunction(() => document.documentElement.dataset.workspaceFocusHeld === "true" &&
+      document.activeElement?.matches("[data-personal-handoff]"));
+    assert.equal(await page.evaluate(() => {
+      document.dispatchEvent(new Event("test:restore-workspace-focus"));
+      return document.activeElement?.getAttribute("data-personal-handoff") ?? document.activeElement?.id;
+    }), "assigned", "the workspace frame keeps focus on the handoff in the active page");
+    await page.getByRole("link", { name: "返回团队" }).click();
+    await own.waitFor();
+    assert.deepEqual(writes, []);
+
     behavior = "pages";
     await page.getByRole("button", { name: "重新读取", exact: true }).click();
     await handoffs.getByRole("link", { name: "第二页交接" }).waitFor();
