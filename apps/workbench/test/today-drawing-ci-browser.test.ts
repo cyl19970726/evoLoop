@@ -54,11 +54,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const taskWait = clone(6, { title: "建议已落实，等分工回看 stage_overdue", stage: review,
     reader: { kind: "followed", nextTask: { id: next.taskId, title: next.title, state: "open" }, nextCheckAt: later } });
   const timeWait = clone(7, { title: "阶段数字到时复核", stage: active });
-  const closed = clone(8, { title: "发布准备工作结束", stage: achieved, taskState: "done", timing: undefined, dates: { completedAt: now.toISOString() } });
+  const closed = clone(8, { title: "Leader 每日排程对账", stage: achieved, taskState: "done", timing: undefined, dates: { completedAt: now.toISOString() } });
   const returnedAt = "2026-12-06T03:00:00Z";
   const returnedId = key(80);
   const returnedInterval = { stage: "rework", startedAt: returnedAt, source: { kind: "observation", id: returnedId }, waitingFor: { kind: "role", id: null } };
-  const returned = clone(31, { title: "补交正式样本", phase: "rework", reader: null, responsible: { kind: "consumer", id: "dev-impl" },
+  const returned = clone(31, { title: "#699 发布后核验：长时间卡住告警、解除与去重", phase: "rework", reader: null, responsible: { kind: "consumer", id: "dev-impl" },
     timing: { current: returnedInterval, rounds: [{ intervals: [returnedInterval] }], createdAt: "2026-12-06T00:00:00Z" } });
   const scheduled = clone(34, { title: "每天核对发布", taskState: "todo", phase: "ready", delivery: null, reader: null });
   const role = { kind: "role", id: roles.dev.id, label: roles.dev.title };
@@ -99,7 +99,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     { item: toClose, action: "等统筹关闭任务" },
     { item: unrecorded, action: "下一责任未登记" },
   ];
-  const published = clone(39, { title: "真实版本上线", taskState: "done", dates: { completedAt: "2026-12-04T03:00:00Z" },
+  const published = clone(39, { title: "每日复盘：让 User 实际用一遍当天的成果", taskState: "done", dates: { completedAt: "2026-12-04T03:00:00Z" },
     timing: { publication: { at: returnedAt, source: "explicit" }, rounds: [] } });
   const completedWork = [
     clone(12, { title: "早班评估", stage: needsReview, taskState: "done" }),
@@ -201,6 +201,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
       return route.fulfill({ json: { ...base, task: { ...base.task, id, version: item.version, currentRevisionId: item.currentRevisionId },
         proposal: { evidence: item === toRelease
           ? "运营值守的现场核对及使用者原话，Leader 原消息 8f000000-0000-4000-8000-000000000078。第二句不显示。"
+          : item === returned ? "流程检查发现 PR merge 不进去。第二句不显示。"
+          : item === next ? "Codex 会话 000000ac 第 34792 行的说法。第二句不显示。"
           : "由需求会话在本周回看后登记。第二句不显示。" },
         observations: item === returned ? [{ id: returnedId, result: "failed", reason: "原报告缺少实测计数。" }] : [],
       } });
@@ -267,10 +269,13 @@ test("daily report shows current decisions, milestones and real waiting parties 
       assert.equal(await closing.getByRole("link", { name: item.title, exact: true }).getAttribute("href"), `/p/${projectId}/tasks/${item.taskId}`);
     }
     const returnedRow = advance.locator(`[data-daily-task="${returned.taskId}"]`);
+    const returnedTitle = "发布后核验：长时间卡住告警、解除与去重";
+    assert.equal(await returnedRow.getByRole("link", { name: returnedTitle, exact: true }).getAttribute("href"), `/p/${projectId}/tasks/${returned.taskId}`);
     const returnedSource = returnedRow.locator("[data-daily-origin]");
     await returnedSource.locator("[data-origin-kind=session]").waitFor();
-    assert.match(await returnedSource.innerText(), /由需求会话在本周回看后登记。/);
+    assert.match(await returnedSource.innerText(), /流程检查发现合并请求无法合入。/);
     assert.doesNotMatch(await returnedSource.innerText(), /第二句不显示/);
+    assert.match(await advance.locator(`[data-daily-task="${next.taskId}"] [data-daily-origin]`).innerText(), /会话记录的说法。/);
     const releaseSource = closing.locator(`[data-daily-task="${toRelease.taskId}"] [data-daily-origin]`);
     await releaseSource.locator("[data-origin-kind=session]").waitFor();
     const sourceText = await releaseSource.innerText();
@@ -325,11 +330,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
     const completions = last.locator("[data-history=completed]");
     assert.match(await completions.locator("dt").innerText(), /任务完成/);
     assert.doesNotMatch(await completions.locator("dt").innerText(), /上线/);
-    for (const [item, label, at] of [
-      [closed, "已关闭", closed.dates.completedAt],
-      [published, "已上线", returnedAt],
+    for (const [item, title, label, at] of [
+      [closed, "统筹每日排程对账", "已关闭", closed.dates.completedAt],
+      [published, "每日复盘：让独立体验实际用一遍当天的成果", "已上线", returnedAt],
     ] as const) {
-      const link = page.getByRole("link", { name: item.title, exact: true });
+      const link = page.getByRole("link", { name: title, exact: true });
       const historyRow = completions.getByRole("listitem").filter({ has: link });
       assert.equal(await historyRow.getByRole("link").getAttribute("href"), `/p/${projectId}/tasks/${item.taskId}`);
       assert.equal(await historyRow.locator("time").getAttribute("datetime"), at);
@@ -337,6 +342,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
       assert.equal(await historyRow.getByText(label === "已上线" ? "已关闭" : "已上线", { exact: true }).count(), 0);
     }
     assert.match(await last.locator("[data-history=returned]").innerText(), /1 次[\s\S]*：原报告缺少实测计数/);
+    assert.equal(await last.locator("[data-history=returned]").getByRole("link", { name: returnedTitle, exact: true }).getAttribute("href"),
+      `/p/${projectId}/tasks/${returned.taskId}?tab=delivery&observation=${returnedId}`);
     assert.match(await last.locator("[data-history=stalled]").innerText(), /等候分派达两天[\s\S]*功能开发安排人接手/);
     assert.match(await last.locator("[data-history=proposed]").innerText(), /新登记/);
     assert.match(await last.locator("[data-proposed-count]").innerText(), /新登记 \d+ 项任务：.*(?:你提的|定时到点|会话发现) \d+ 项/);
@@ -349,6 +356,9 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.ok((await decision.boundingBox())!.y < height - 64, "the decision starts on the first screen");
     assert.ok((await report.getByRole("heading", { name: /今天要推进的任务/ }).boundingBox())!.y < height - 64);
     if (shots) {
+      await returnedRow.screenshot({ path: `${shots}/today-reader-title-and-source-${width}.png` });
+      await advance.locator(`[data-daily-task="${next.taskId}"]`).screenshot({ path: `${shots}/today-reader-record-${width}.png` });
+      await completions.screenshot({ path: `${shots}/today-reader-events-${width}.png` });
       await releaseSource.screenshot({ path: `${shots}/today-source-${width}.png` });
       await page.screenshot({ path: `${shots}/today-${width}-full.png`, fullPage: true });
       await awaitingAck.evaluate(node => node.scrollIntoView({ block: "center" }));
@@ -363,8 +373,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
     for (const instant of ["2026-12-06T23:59:00+08:00", "2026-12-07T00:01:00+08:00"]) {
       await page.clock.setFixedTime(new Date(instant));
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await last.locator("[data-history=completed]").getByRole("link", { name: "发布准备工作结束" }).waitFor();
-      assert.equal(await last.locator("[data-history=returned]").getByRole("link", { name: "补交正式样本" }).count(), 1);
+      await last.locator("[data-history=completed]").getByRole("link", { name: "统筹每日排程对账", exact: true }).waitFor();
+      assert.equal(await last.locator("[data-history=returned]").getByRole("link", { name: returnedTitle, exact: true }).count(), 1);
     }
     await page.clock.setFixedTime(now);
     await page.goto(`${fixture.base}/p/${projectId}/work`);

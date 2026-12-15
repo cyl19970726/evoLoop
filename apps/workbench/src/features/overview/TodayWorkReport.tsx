@@ -12,13 +12,12 @@ import { currentFollowUpTask, goalDeadlineDate, goalShort, TaskCurrentResponsibi
 import { reviewInitiation, type DailyWork } from "./dailyReport";
 import { todayGroupLabels, todayGroupTones as groupTones, groupAdvance } from "../../shared/taskGroups";
 import { originTones, useHumanCheck } from "../../shared/taskSource";
-import { readerName } from "../../shared/readerNames";
-import { returnReason as sharedReturnReason } from "../../shared/readerText";
+import { firstVisibleSentence, returnReason as sharedReturnReason } from "../../shared/readerText";
 import { taskObservationHref } from "../../shared/taskNavigation";
 import { OriginChip } from "../../shared/ui/OriginChip";
 import type { ReportTaskFacts } from "../../shared/taskFacts";
-import { dayNumberOf, shortWhen } from "./todayPresentation";
-import { firstReportSentence, originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type LaterWork, type OriginKind, type TodayMilestone } from "./todayWork";
+import { dayNumberOf, shortWhen, todayReaderText } from "./todayPresentation";
+import { originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type LaterWork, type OriginKind, type TodayMilestone } from "./todayWork";
 
 const link = pageLink;
 const muted = pageMuted;
@@ -32,7 +31,7 @@ type Milestone = TodayMilestone;
 
 function TaskLink({ projectId, item, observationId }: { projectId: string; item: Pick<LeaderWorkTask, "taskId" | "title">; observationId?: string }) {
   const target = href(projectId, "task", item.taskId);
-  return <a className={link} href={observationId ? taskObservationHref(target, observationId) : target}>{todayText(item.title) || "任务名称未登记"}</a>;
+  return <a className={link} href={observationId ? taskObservationHref(target, observationId) : target}>{todayReaderText(item.title) || "任务名称未登记"}</a>;
 }
 
 function When({ at, today }: { at: string; today: string }) {
@@ -44,18 +43,17 @@ const chip = "mr-1.5 align-baseline";
 function Source({ projectId, today, facts, returned = false }: { projectId: string; today: string; facts: ReportTaskFacts | undefined; returned?: boolean }) {
   const kind = originKind(facts, useHumanCheck(projectId));
   const chips = <>{returned && <OriginChip kind="returned" className={chip} />}<OriginChip kind={kind} className={chip} /></>;
-  if (facts?.origin) return <>{chips}<a className={link} href={`${href(projectId, "schedules")}?schedule=${encodeURIComponent(facts.origin.scheduleId)}`}>{todayText(facts.origin.scheduleName) || "已登记的日程"}</a> · 本次 <When at={facts.origin.plannedAtUtc} today={today} /></>;
+  if (facts?.origin) return <>{chips}<a className={link} href={`${href(projectId, "schedules")}?schedule=${encodeURIComponent(facts.origin.scheduleId)}`}>{todayReaderText(facts.origin.scheduleName) || "已登记的日程"}</a> · 本次 <When at={facts.origin.plannedAtUtc} today={today} /></>;
   if (facts?.timing?.executeAtUtc) return <>{chips}{facts.timing.repeat === "daily" ? "每天到点自动生成" : "登记时定了时间"} · 本次 <When at={facts.timing.executeAtUtc} today={today} /></>;
   if (!facts?.detail) return <>{chips}登记来源暂未读回</>;
   const unchecked = facts.origin === undefined || facts.timing === undefined;
   const evidence = facts.detail.proposal?.evidence?.trim();
-  const readableEvidence = evidence?.replace(/(?<![\w-])Leader(?![\w-])(?:[ \t]+(?=\p{Script=Han}))?/gu, readerName("Leader"));
-  const sentence = firstReportSentence(readableEvidence).replace(/\s+(?=[，。！？；])/gu, "");
+  const sentence = firstVisibleSentence(todayReaderText(evidence));
   return <>{chips}{sentence || (evidence ? "登记依据见任务原文" : "登记时没有写来源")}{unchecked && "（定时来源待核对）"}</>;
 }
 
 function returnReason(facts: ReportTaskFacts | undefined, observationId: string | undefined) {
-  return sharedReturnReason(facts?.detail?.observations, observationId);
+  return todayReaderText(sharedReturnReason(facts?.detail?.observations, observationId)) || "退回原因暂未读回";
 }
 
 interface ReportContext { projectId: string; actorId: string; today: string; now: number; facts: Facts }
@@ -81,7 +79,7 @@ function LaterWork({ projectId, today, work }: Pick<ReportContext, "projectId" |
   const { item, wait, later } = work;
   const at = later.at;
   const delivered = item.delivery?.taskRevisionId === item.currentRevisionId && item.delivery?.technicalResult === "passed";
-  return <>{delivered && "已交付，"}{wait?.kind === "task" ? <>等 <a className={link} href={href(projectId, "task", wait.id)}>{todayText(wait.title) || "后续任务"}</a></>
+  return <>{delivered && "已交付，"}{wait?.kind === "task" ? <>等 <a className={link} href={href(projectId, "task", wait.id)}>{todayReaderText(wait.title) || "后续任务"}</a></>
     : later.reason === "follow-up" ? "已交给后续任务" : later.reason === "start" ? "约好了开始时间" : "已约定处理时间"}
     {at && <> · <When at={at} today={today} />{delivered ? " 回看" : " 处理"}</>}</>;
 }
@@ -184,7 +182,7 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
             const { item, wait } = work;
             return <HistoryRow key={item.taskId} data-daily-stalled={item.taskId} at={<When at={new Date(since).toISOString()} today={today} />}>
               <TaskLink projectId={projectId} item={item} />：<WorkResponsibility projectId={projectId} actorId={actorId} work={work} facts={facts} />
-              {wait?.kind === "task" && item.reader?.kind !== "followed" && <> · <a className={link} href={href(projectId, "task", wait.id)}>{todayText(wait.title) || "前置任务"}</a></>}</HistoryRow>;
+              {wait?.kind === "task" && item.reader?.kind !== "followed" && <> · <a className={link} href={href(projectId, "task", wait.id)}>{todayReaderText(wait.title) || "前置任务"}</a></>}</HistoryRow>;
           }),
           ...overdue.map(({ stage }) => <HistoryRow key={stage.id} at={stage.dueOn ? `${stage.dueOn.slice(5)} 到期` : "已过期"}>
             <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.id)}`}>{todayText(stage.shortName) || "里程碑名称未登记"}</a>：等你回看</HistoryRow>),
@@ -283,7 +281,7 @@ export function MilestoneSection({ projectId, goalId, milestones, goals, allMile
           <Meter thin className="min-w-12 flex-1" tone={awaitingReview ? "waiting" : group === "working" ? "running" : "idle"} percent={stage.tasks.total ? stage.tasks.closed / stage.tasks.total * 100 : null}
             label={`${stage.tasks.total} 项任务已关闭 ${stage.tasks.closed} 项`} />{stage.tasks.closed}/{stage.tasks.total}</span>
         <span className="text-label text-text-secondary" data-daily-gap="">{gap}{initiator && <span data-daily-review-next="">，等{initiator}发起</span>}
-          {successors.map(next => <span key={next.id}> · 等<a className={link} href={href(projectId, "task", next.id)}>{todayText(next.title) || "后续任务"}</a></span>)}</span>
+          {successors.map(next => <span key={next.id}> · 等<a className={link} href={href(projectId, "task", next.id)}>{todayReaderText(next.title) || "后续任务"}</a></span>)}</span>
       </li>;
     })}</ul>}
     {!loading && !failed && !milestones.length && <p className="m-0 text-small text-text-secondary">{goalId ? "当前目标还没有里程碑。" : "当前目标的里程碑未核出。"}</p>}
