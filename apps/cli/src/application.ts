@@ -8,7 +8,8 @@ import { exportOriginal, readOriginal, readTaskContext, MaterialError } from "./
 import { ReceiptError, ReceiptStore, dispatchMutation, reconcileReceipt, retryReceipt, record, type VerifiedActor } from "./receipts.js";
 import { prepareRequest, requestTypes, requestSchema, RequestInputError } from "./requests.js";
 import { readManifest } from "./team-manifest.js";
-import { flowCommandSchema, flowProblems, isFlowCommand, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
+import { flowProblems, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
+import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import type { Team } from "@evoloop/contracts/team";
 import { sessionWorkPath } from "./session-work.js";
 import { briefAcceptanceOverview, briefIndex, briefRelays, briefTaskWithRelays } from "./brief.js";
@@ -81,7 +82,7 @@ const orchestrationReads: Record<string, { path: string; modes: string[] }> = {
   policy: { path: "policies", modes: [] }, binding: { path: "bindings", modes: [] },
   study: { path: "study-declarations", modes: [] },
 };
-const allCommandSchemas = [...commandSchema.options, flowCommandSchema, ...orchestrationCommandSchema.options];
+const allCommandSchemas = [...commandSchema.options, ...manifestCommandSchema.options, ...orchestrationCommandSchema.options];
 const help = {
   name: "evoLoop Agent CLI", output: "JSON stdout, diagnostic JSON stderr; no automatic POST retries",
   commands: ["id", "identity migrate --input LEGACY_JSON [--out NEW_JSON --confirm-review-as-management] (converts read/write/review; prints a before/after table and refuses legacy review without explicit confirmation)", "session", "project UUID", `list ${[...Object.keys(listPaths), ...Object.keys(orchestrationLists)].join("|")} --project UUID [--loop UUID for inbox/dispatches] [--limit 1..100] [--cursor CURSOR]`,
@@ -535,11 +536,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     check(args, args.words[1] === "run" ? 3 : 2);
     if (!file) throw new UsageError("command run requires a JSON file.");
     const source = JSON.parse(await readFile(file, "utf8"));
-    const business = isFlowCommand(source) ? flowCommandSchema.safeParse(source) : commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
+    const business = isManifestCommand(source) ? manifestCommandSchema.safeParse(source) : commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
     if (!business.success && !orchestration?.success) {
       // Name the failing fields and the schema's own message (it carries accepted formats and examples) rather than only pointing at the schema.
       const type = record(source)?.type;
-      const known = typeof type === "string" && [...commandSchema.options, flowCommandSchema].some(option => option.shape.type.value === type);
+      const known = typeof type === "string" && [...commandSchema.options, ...manifestCommandSchema.options].some(option => option.shape.type.value === type);
       const issues = (known ? business.error : orchestration!.error).issues.slice(0, 3)
         .map(issue => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ");
       throw new UsageError(`Input does not match a business or orchestration command schema; use command schema TYPE. ${issues}`);
