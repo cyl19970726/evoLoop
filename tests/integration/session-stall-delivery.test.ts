@@ -140,9 +140,14 @@ test("upgrade from 153 preserves an original execution-loss delivery from 152", 
     taskId: null, createdAt: second + ".123Z" });
   assert.deepEqual(await f.post(f.projectId, f.recipient, content, messageId, operationId), { ok: true });
   await migrate(databaseUrl, f.schema);
-  assert.deepEqual(await ledger(), [...before, "154_session_stall_attention"]);
+  const after = await ledger();
+  const subsequent = (await readdir(resolve("packages/adapter-postgres/migrations")))
+    .filter(file => /^\d{3}_.*\.mjs$/.test(file) && Number(file.slice(0, 3)) > 153)
+    .sort().map(file => file.slice(0, -4));
+  assert.equal(subsequent[0], "154_session_stall_attention");
+  assert.deepEqual(after, [...before, ...subsequent]);
   await migrate(databaseUrl, f.schema);
-  assert.deepEqual(await ledger(), [...before, "154_session_stall_attention"]);
+  assert.deepEqual(await ledger(), after);
   await f.pump().tick();
   assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: messageId, operation_id: operationId }]);
   assert.deepEqual(await f.received(), [{ message_id: messageId, operation_id: operationId, content }]);
