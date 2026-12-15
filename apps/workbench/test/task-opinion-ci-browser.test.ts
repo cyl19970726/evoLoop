@@ -456,13 +456,17 @@ for (const [width, height, returning] of [[1440, 900, false], [390, 844, false],
       const hit = () => link.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), point);
       await page.mouse.move(point.x, point.y);
       assert.equal(await hit(), true, "the initial press lands on the record link");
+      const geometry = () => page.evaluate(() => { const b = document.querySelector("[data-task-brief]")!.getBoundingClientRect(); const l = document.querySelector("[data-task-opinion] a[href*=observation]")!.getBoundingClientRect();
+        return { scrollY, max: document.documentElement.scrollHeight - innerHeight, briefH: Math.round(b.height), briefTop: Math.round(b.top), linkTop: Math.round(l.top), linkH: Math.round(l.height), font: getComputedStyle(document.body).fontFamily.slice(0, 40) }; });
+      const before = await geometry();
       await page.mouse.down();
       release.resolve();
       await pending.waitFor({ state: "hidden" });
       await page.locator("[data-task-brief] [data-task-responsibility]").waitFor();
       const onLink = await hit();
+      const after = await geometry();
       await page.mouse.up();
-      assert.equal(onLink, true, "the same release position still lands on the record link");
+      assert.equal(onLink, true, `the same release position still lands on the record link (point ${JSON.stringify(point)} before ${JSON.stringify(before)} after ${JSON.stringify(after)})`);
       const current = page.locator('[data-observation="' + observationId + '"][aria-current="true"]');
       await current.waitFor();
       assert.equal(new URL(page.url()).searchParams.get("observation"), observationId);
